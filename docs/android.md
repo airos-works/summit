@@ -1068,9 +1068,18 @@ use the app UID.
   reads that copy, so its release fence stays with the copy when the
   renderer gets the shared buffer back. The app polls the fence at
   the next draw into that slot. A busy or failed fence retires the
-  copy without stalling input. `SUMMIT_TRACE_FRAMES=1` records buffer
-  lock, copy and unlock times. Check the screen too, since a WebGL
-  readback only sees the contents of the canvas.
+  copy without stalling input.
+- WPE sends the rectangles that changed since the previous frame.
+  Each reused display buffer needs all changes since **its own** last
+  copy. The view keeps the bounds of the last eight updates and copies
+  the rectangle enclosing the ones that buffer missed. The app copies
+  the full frame for new buffers and those older than the history,
+  after a dropped frame or resize, or if damage is missing or invalid.
+  If a driver rejects a partial lock, the app retries the whole buffer.
+  `SUMMIT_SOFTWARE_FRAME_DAMAGE=0` forces full copies.
+  `SUMMIT_TRACE_FRAMES=1` logs the copied width and height after
+  `area` alongside the lock, copy and unlock times. Check the screen
+  too, since a WebGL readback only sees the contents of the canvas.
 - The GPU process plays media files and sends the latest decoded frame
   through a read-only bitmap. Only one frame can be in flight. Live
   streams and Media Source Extensions keep their GStreamer graphs in the
@@ -1195,6 +1204,37 @@ What still keeps isolation opt-in:
   remote canvas, not built for WPE) would close that gap.
 
 Isolation stays opt-in, in debug builds only.
+
+### Android 16 emulator checks, 21 December 2026
+
+**Display copies.** Serve
+[`android-frame-damage.html`](../tests/fixtures/android-frame-damage.html)
+on localhost. Tap the page to animate one of six rectangles per frame
+for 120 frames. Compare the page at “Done” with and without
+`SUMMIT_SOFTWARE_FRAME_DAMAGE=0`, restarting between runs. In both
+runs enable isolation and frame tracing. The host test
+`summit_software_frame_damage` checks the history across buffer reuse,
+including when a buffer stays off screen longer than eight frames.
+
+In a 720 × 1426 view, the x86-64 debug APK copied an average of
+298,175 pixels per frame instead of 1,026,720 (71% fewer). Median
+time in the pixel conversion loop fell from 1.01 ms to 0.45 ms.
+These measurements exclude locking and unlocking the buffer. The
+emulator spent more time in the lock than in the copy.
+
+**WebGL buffer transport.** Plan on sending hardware buffers directly
+from the GPU process to the UI process. The renderer can refer to them
+by identifier. In a standalone test on the x86-64 emulator with
+SwiftShader and SELinux enforcing, the app sent a 1024 × 1024 RGBA8
+hardware buffer with the WebGL framebuffer and sampled-image usage
+flags over a Unix `SOCK_SEQPACKET` pair. With Summit's renderer filter
+installed, an ordinary service received it and sent it back with the
+same buffer ID. In two isolated services,
+`AHardwareBuffer_recvHandleFromUnixSocket` returned −38 (“no fd header”).
+SELinux denied the isolated UID use of the graphics allocator's
+`/dev/goldfish_address_space` descriptor. This rules out relying on
+the renderer to forward the handle on every device. The phone's
+allocator has yet to be tested.
 
 ## Automated tests (WebDriver)
 

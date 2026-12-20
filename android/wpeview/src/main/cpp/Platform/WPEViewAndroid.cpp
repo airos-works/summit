@@ -19,6 +19,7 @@
 #include "WPEViewAndroid.h"
 
 #include "Logging.h"
+#include "SoftwareFrameDamage.h"
 #include "WPEGestureControllerAndroid.h"
 #include "WPEScreenAndroid.h"
 
@@ -45,6 +46,7 @@ struct _WPEViewAndroid {
     WPEToplevelAndroid* toplevel;
     ASurfaceControl* surfaceControl;
     WPEBuffer* frontBuffer;
+    SoftwareFrameDamage softwareDamage;
     // The toplevel whose root the layer is under: the one the view is in, or the one it left while its layer still
     // shows there. Null while the layer is out of the window.
     WPEToplevelAndroid* layerToplevel;
@@ -68,6 +70,7 @@ struct PresentationCopy {
     AHardwareBuffer* buffer;
     int releaseFence {-1};
     bool submitted {false};
+    uint64_t frame {0};
 
     explicit PresentationCopy(AHardwareBuffer* buffer)
         : buffer(buffer)
@@ -391,6 +394,7 @@ static void wpeViewAndroidUpdateFrameRate(WPEViewAndroid* view, ASurfaceTransact
 // next one, and waits for the frame to be drawn before it draws into the buffer again.
 static void wpeViewAndroidDropFrame(WPEView* view, WPEBuffer* buffer)
 {
+    WPE_VIEW_ANDROID(view)->softwareDamage.invalidate();
     struct DroppedFrame {
         WPEView* view;
         WPEBuffer* buffer;
@@ -421,14 +425,15 @@ static void wpeViewAndroidDropFrame(WPEView* view, WPEBuffer* buffer)
         });
 }
 
-static AHardwareBuffer* copySoftwareFrame(WPEBufferSHM* image)
+static AHardwareBuffer* copySoftwareFrame(WPEBufferSHM* image, SoftwareFrameDamage& history,
+    const WPERectangle* damage, guint nDamageRects)
 {
     auto start = traceFrames() ? g_get_monotonic_time() : 0;
     auto* buffer = WPE_BUFFER(image);
     int w = wpe_buffer_get_width(buffer), h = wpe_buffer_get_height(buffer);
     if (w <= 0 || h <= 0 || w > 16384 || h > 16384 || wpe_buffer_shm_get_format(image) != WPE_PIXEL_FORMAT_ARGB8888)
         return nullptr;
-    size_t rowBytes = static_cast<size_t>(w) * 4;
+    const size_t rowBytes = static_cast<size_t>(w) * 4;
     size_t stride = wpe_buffer_shm_get_stride(image);
     gsize length = 0;
     auto* bytes = static_cast<const uint8_t*>(g_bytes_get_data(wpe_buffer_shm_get_data(image), &length));
@@ -463,26 +468,45 @@ static AHardwareBuffer* copySoftwareFrame(WPEBufferSHM* image)
             delete static_cast<PresentationCopy*>(value);
         });
     }
+    static const bool useDamage = g_strcmp0(g_getenv("SUMMIT_SOFTWARE_FRAME_DAMAGE"), "0") != 0;
+    history.record(w, h, damage, nDamageRects);
+    auto bounds = history.since(useDamage ? copy->frame : 0);
+    ARect rect { bounds.left, bounds.top, bounds.right, bounds.bottom };
     AHardwareBuffer_describe(target, &desc);
     void* address = nullptr;
-    if (desc.stride < desc.width || AHardwareBuffer_lock(target, AHARDWAREBUFFER_USAGE_CPU_WRITE_OFTEN, -1, nullptr, &address)) {
+    if (desc.stride < desc.width) {
+        g_object_set_data(G_OBJECT(buffer), presentationCopy, nullptr);
+        return nullptr;
+    }
+    // A driver that rejects a partial lock can still take the whole frame.
+    const bool partial = rect.right - rect.left != w || rect.bottom - rect.top != h;
+    auto lock = [&](const ARect* area) {
+        return AHardwareBuffer_lock(target, AHARDWAREBUFFER_USAGE_CPU_WRITE_OFTEN, -1, area, &address);
+    };
+    int result = lock(partial ? &rect : nullptr);
+    if (result && partial) {
+        rect = { 0, 0, w, h };
+        result = lock(nullptr);
+    }
+    if (result) {
         g_object_set_data(G_OBJECT(buffer), presentationCopy, nullptr);
         return nullptr;
     }
     auto locked = start ? g_get_monotonic_time() : 0;
-    for (int y = 0; y < h; ++y) {
+    const size_t end = static_cast<size_t>(rect.right) * 4;
+    for (int y = rect.top; y < rect.bottom; ++y) {
         uint8_t* out = static_cast<uint8_t*>(address) + size_t(y) * desc.stride * 4;
         const uint8_t* in = bytes + y * stride;
         // Convert four BGRA pixels together. Each row can have its own padding.
         using Pixels = uint8_t __attribute__((ext_vector_type(16)));
-        size_t x = 0;
-        for (; x + sizeof(Pixels) <= rowBytes; x += sizeof(Pixels)) {
+        size_t x = static_cast<size_t>(rect.left) * 4;
+        for (; x + sizeof(Pixels) <= end; x += sizeof(Pixels)) {
             Pixels v;
             std::memcpy(&v, in + x, sizeof(v));
             v = __builtin_shufflevector(v, v, 2, 1, 0, 3, 6, 5, 4, 7, 10, 9, 8, 11, 14, 13, 12, 15);
             std::memcpy(out + x, &v, sizeof(v));
         }
-        for (; x < rowBytes; x += 4) {
+        for (; x < end; x += 4) {
             out[x] = in[x + 2];
             out[x + 1] = in[x + 1];
             out[x + 2] = in[x];
@@ -494,19 +518,18 @@ static AHardwareBuffer* copySoftwareFrame(WPEBufferSHM* image)
         g_object_set_data(G_OBJECT(buffer), presentationCopy, nullptr);
         return nullptr;
     }
+    copy->frame = history.frame;
     copy->submitted = true;
     if (start)
-        Logging::logDebug("frame: software %dx%d %s lock %" G_GINT64_FORMAT " copy %" G_GINT64_FORMAT " unlock %" G_GINT64_FORMAT " us",
-            w, h, reused ? "cached" : "new", locked - start, copied - locked, g_get_monotonic_time() - copied);
+        Logging::logDebug("frame: software %dx%d %s lock %" G_GINT64_FORMAT " copy %" G_GINT64_FORMAT " unlock %" G_GINT64_FORMAT " us area %dx%d",
+            w, h, reused ? "cached" : "new", locked - start, copied - locked, g_get_monotonic_time() - copied,
+            rect.right - rect.left, rect.bottom - rect.top);
     return target;
 }
 
 static gboolean wpeViewAndroidRenderBuffer(
     WPEView* view, WPEBuffer* buffer, const WPERectangle* damage, guint nDamageRects, GError**)
 {
-    UNUSED_PARAM(damage);
-    UNUSED_PARAM(nDamageRects);
-
     auto* viewAndroid = WPE_VIEW_ANDROID(view);
     if (traceFrames())
         Logging::logDebug("frame: render %p awaitsFirstPage %d layer %p", buffer, viewAndroid->awaitsFirstPage, viewAndroid->surfaceControl);
@@ -532,7 +555,10 @@ static gboolean wpeViewAndroidRenderBuffer(
     }
 
     bool shared = WPE_IS_BUFFER_SHM(buffer);
-    AHardwareBuffer* hardwareBuffer = shared ? copySoftwareFrame(WPE_BUFFER_SHM(buffer))
+    if (!shared && viewAndroid->softwareDamage.width)
+        viewAndroid->softwareDamage.invalidate();
+    AHardwareBuffer* hardwareBuffer = shared
+        ? copySoftwareFrame(WPE_BUFFER_SHM(buffer), viewAndroid->softwareDamage, damage, nDamageRects)
         : wpe_buffer_android_get_hardware_buffer(WPE_BUFFER_ANDROID(buffer));
     if (!hardwareBuffer) {
         wpeViewAndroidDropFrame(view, buffer);

@@ -152,8 +152,8 @@ add_library(
     capi/WPEToplevel.cpp
     capi/WPEView.cpp)
 target_configure_quality(WPEAndroidRuntime)
-# The isolated renderer sends a full frame. Keep the pixel swizzle
-# vectorized in debug builds, including the frame trace.
+# Keep the isolated renderer’s BGRA-to-RGBA copy vectorized in debug
+# builds, including the frame trace.
 set_source_files_properties(Platform/WPEViewAndroid.cpp PROPERTIES COMPILE_OPTIONS "$<$<CONFIG:Debug>:-O2>")
 target_include_directories(WPEAndroidRuntime PRIVATE Platform Runtime capi)
 target_link_libraries(

@@ -1,0 +1,38 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Ready</title>
+<style>
+    body { margin: 0; min-height: 100vh; background: repeating-linear-gradient(77deg, #abc, #fed 40px); }
+    div { position: absolute; width: 71px; height: 43px; }
+</style>
+<body>
+<script>
+// Change one of six separate rectangles per frame. A presentation buffer
+// that missed a change needs to catch up when it comes around again.
+// Tap to start. Compare the final screen with SUMMIT_SOFTWARE_FRAME_DAMAGE=0.
+const blocks = Array.from({ length: 6 }, (_, index) => {
+    const block = document.createElement("div");
+    block.style.top = (5 + 10 * index) + "vh";
+    return document.body.appendChild(block);
+});
+
+function go() {
+    if (document.title === "Running")
+        return;
+    document.title = "Running";
+    let i = 0;
+    function frame() {
+        const index = i % blocks.length;
+        const block = blocks[index];
+        block.style.background = 'hsl(' + (i * 13 % 360) + ' 75% 50%)';
+        block.style.left = (17 + 23 * index + i % 11) + 'px';
+        if (++i < 120)
+            requestAnimationFrame(frame);
+        else
+            document.title = "Done";
+    }
+    requestAnimationFrame(frame);
+}
+document.addEventListener("click", go);
+</script>
