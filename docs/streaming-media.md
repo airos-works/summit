@@ -312,3 +312,9 @@ guest with user networking. Keep the tab visible. The page sets the video
 source directly, without a JavaScript streaming player. Both streams must
 present frames, seek to eight seconds and resume. The page title and
 `window.playback` report the result. Muted playback does not test speakers.
+
+For a stream with dependent pictures at the start of a segment, use
+[Apple’s 4:3 HLS sample](https://devstreaming-cdn.apple.com/videos/streaming/examples/bipbop_4x3/bipbop_4x3_variant.m3u8).
+Seek to ten seconds as soon as playback starts. Check that pictures
+continue after the seek. On the GStreamer ports, libav H.264 and Android
+MediaCodec wait for a sync point after a flush in regular playback (#701).
