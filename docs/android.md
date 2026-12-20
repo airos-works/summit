@@ -1204,6 +1204,8 @@ What still keeps isolation opt-in:
   remote canvas, not built for WPE) would close that gap.
 
 Isolation stays opt-in, in debug builds only.
+[Issue #708](https://github.com/airos-works/summit/issues/708) tracks enabling
+it by default in release builds and the performance targets above.
 
 ### Android 16 emulator checks, 21 December 2026
 
@@ -1233,8 +1235,57 @@ same buffer ID. In two isolated services,
 `AHardwareBuffer_recvHandleFromUnixSocket` returned −38 (“no fd header”).
 SELinux denied the isolated UID use of the graphics allocator's
 `/dev/goldfish_address_space` descriptor. This rules out relying on
-the renderer to forward the handle on every device. The phone's
-allocator has yet to be tested.
+the renderer to forward the handle on every device.
+
+### POCO C95 Pro checks, 21 December 2026 (#477)
+
+An ARM64 debug build of 29528d32 ran alongside the installed browser
+on Android 16. The test APK used a separate application ID, kept the
+screen on during the run and included the buffer transport test.
+Fingerprinting protection was off for localhost in the test profile
+for the exact readback checks.
+
+With `SUMMIT_ISOLATE_WEB_PROCESSES=1`, three web processes had
+distinct isolated UIDs. All 103 threads sampled across those processes
+reported `NoNewPrivs: 1` and `Seccomp: 2` in
+`/proc/<pid>/task/<tid>/status`. Each process logged a successful
+filter installation. The network and GPU processes kept the app UID.
+With isolation off, the web processes also used the app UID.
+
+On the same 120-frame animation as the emulator, the 720 × 1486
+view copied an average of 252,528 pixels per frame with damage tracking
+and 1,069,920 with full copies (76% fewer). Median copy time fell from
+1.89 ms to 0.76 ms. Including lock and unlock, the median fell from
+2.08 ms to 0.94 ms. The visible page matched pixel for pixel at the
+end of each of five comparisons. These covered the animation, scrolling
+at mobile and desktop page scales with fixed and sticky elements, an
+overflow scroller and an iframe, and both WebGL fixtures. In each mode
+`webgl-process.html` passed 53 checks and `webgl-packing.html` passed 45.
+
+The phone reproduced the emulator's buffer transport result. The
+ordinary service returned the same buffer ID. Both isolated services
+reported −38 and SELinux logged a denial for the allocator's
+`anon_inode:gralloc_extra` descriptor. The opt-in path uses a
+shared bitmap for WebGL, so it does not depend on that transfer.
+
+For comparison we ran the same debug APK with ordinary and isolated
+renderers, frame tracing off and partial copies enabled. Android
+reported thermal status 0 throughout the samples. These are diagnostic
+runs. Use matched release builds for the rollout decision in #708.
+
+| Workload | Ordinary | Isolated |
+| --- | --- | --- |
+| Scrolling, 300 frames, two runs | 59.83, 60.05 fps | 59.07, 59.81 fps |
+| Aquarium, 500 fish, median of eight samples | 60 fps | 16 fps |
+| 1080p30 H.264 file, 30 s | 898 frames, CPU 87% | 738 frames, CPU 228% |
+| Same through Media Source Extensions | 897 frames, CPU 89% | 891 frames, CPU 258% |
+
+The video fixture sampled playback quality after a 30 s timer. The
+isolated MSE sample ran for 30.39 s, the others for 30.00–30.02 s.
+CPU is the approximate combined process time during playback, with
+100% equal to one core. The first isolated navigation from Aquarium
+stayed on that page. We discarded that attempt, restarted on localhost
+and checked the video URL and playback time for both isolated runs.
 
 ## Automated tests (WebDriver)
 
