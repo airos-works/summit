@@ -44,6 +44,8 @@ $identity
 | $installer | \`$(cut -d' ' -f1 SHA256SUMS)\` |
 
 You can verify SHA256SUMS with Summit's [release key](https://github.com/$GH_REPO/blob/$GITHUB_SHA/src/core/ReleaseSignature.h).
+[Code signing policy](https://github.com/$GH_REPO/blob/$GITHUB_SHA/docs/windows.md#code-signing-policy)
+
 See the [build instructions and media library sources](https://github.com/$GH_REPO/blob/$GITHUB_SHA/docs/windows.md).
 EOF
 assets=(ffmpeg-9.1.tar.xz nv-codec-headers-13.0.19.1.tar.gz)

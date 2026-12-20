@@ -57,6 +57,7 @@ publish() {
 publish 9
 grep -q '^release create latest-windows ' log
 grep -Fq 'The installer is not Authenticode signed.' notes
+grep -Fq "[Code signing policy](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/docs/windows.md#code-signing-policy)" notes
 echo Summit-0.1.9.1-x64-Setup.exe >assets
 publish 10
 grep -q '^release edit latest-windows ' log

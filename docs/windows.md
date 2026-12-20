@@ -16,7 +16,8 @@ files in Default apps. You choose whether to make it your default. For an
 unattended installation pass `/S` to Setup.
 
 **The current preview is unsigned in Windows.** An unknown publisher
-warning is possible. When a release has an Authenticode signature, the
+warning is possible. See the [Code signing policy](#code-signing-policy).
+When a release has an Authenticode signature, the
 [download page](https://summitbrowser.works/download/#windows) and its
 release notes name the expected publisher. Open the installer's
 **Properties → Digital Signatures → Details** before running it. Check
@@ -378,27 +379,58 @@ the graphics process. The browser and network processes can avoid both.
 All these files ship with Setup. The staging step verifies the imports of
 delay-loaded DLLs along with the ordinary imports.
 
+### Code signing policy
+
+**The Windows preview has a signed update manifest and an unsigned
+installer.** [Authenticode.json](../windows/Authenticode.json) selects
+that policy explicitly. A missing or unknown policy stops the build.
+Summit verifies the minisign signature and rejects rollbacks in both modes.
+
+Summit has selected [SignPath Foundation](https://signpath.org/) for the
+Windows installer, subject to approval. The proposed arrangement is
+“Free code signing provided by [SignPath.io](https://about.signpath.io/),
+certificate by [SignPath Foundation](https://signpath.org/)”.
+For an approved release, expect **SignPath Foundation** as the Windows
+publisher. Check the release notes for your exact filename, since the
+release also retains older installers.
+
+[Project maintainer @jmgasper](https://github.com/jmgasper) is the committer
+and reviewer and the proposed signing approver. Before enabling signing,
+require MFA for GitHub and SignPath, review outside contributions, and
+require manual approval of each signing request against the source commit,
+workflow and installer version. Only Summit Setup is in scope. See the
+[privacy policy and connections to third parties](https://summitbrowser.works/privacy/)
+and [Windows network settings](#install-and-update).
+
 ### Installer signing in CI
 
-Public Authenticode signing is pending approval of a publisher, signing
-service and timestamp authority. [Authenticode.json](../windows/Authenticode.json)
-explicitly selects the unsigned preview. A missing policy or unknown
-mode fails the build. The update manifest and rollback checks apply in
-both modes.
+The [Foundation terms](https://signpath.org/terms) require a verifiable
+build. The [GitHub integration](https://docs.signpath.io/trusted-build-systems/github)
+requires GitHub-hosted jobs through submission for open source projects.
+Summit currently cross-compiles WebKit and builds Setup on a self-hosted
+runner. Moving just the submission to a hosted job would leave the build
+ineligible. Confirm a supported build arrangement with the Foundation
+or move the complete build to hosted runners before enabling signing.
 
-To enable signing after approval, provision `summit-authenticode` in the
-Linux runner's signing directory (`/data2/signing` by default). The
-executable takes two paths, the original Setup and a new output file.
-Have the service sign the final NSIS installer with SHA-256 and obtain
-an RFC 3161 timestamp with SHA-256. It must return a nonzero exit code
-on failure. Keep access to the service on the protected release runner.
-No certificate private key belongs in the checkout or artifact.
-
-In the same rollout, set `mode` to `required`, `publisher` to the exact
-simple name of the approved signing certificate and `certificateSha256`
-to the 64 lowercase hexadecimal digits of its DER SHA-256 fingerprint.
-Review certificate renewals with the same care. Update the preview notice
-above once the first signed release has passed the download checks.
+1. Have the Foundation review the [workflow](../.github/workflows/windows.yml),
+   bundled components and [artifact configuration](../windows/SignPath.xml).
+   Submit a ZIP containing only the final NSIS installer at its root.
+   Set `version` to the four-part build version. Windows CI checks the
+   filename, product, company and versions against these restrictions.
+2. Restrict signing to `airos-works/summit` on `main`. Use the approved
+   trusted build integration to submit the artifact for manual approval.
+   Require SHA-256 Authenticode and a SHA-256 RFC 3161 timestamp.
+   The current [runner adapter](../tools/windows/authenticode.py) expects
+   `summit-authenticode INPUT OUTPUT` in the signing directory. It cannot
+   establish SignPath build provenance on its own. Feed only the returned
+   Setup into the checksum step. A failed or denied request must stop
+   publication. Keep credentials out of the build and artifacts.
+3. Obtain the signing certificate independently from the approved project.
+   Review its Windows simple name and SHA-256 fingerprint over the DER
+   certificate. Set `mode` to `required`, `publisher` to the exact name
+   and `certificateSha256` to the 64 lowercase hex digits in the same
+   change that enables the integration. Review renewals the same way.
+   Remove the preview notices after verifying the first signed download.
 
 The build hashes Setup after signing. Before executing it, the Windows
 job checks the checksum and filename. In signed mode, it also requires
@@ -410,18 +442,30 @@ verifies it against the browser's release keys. For a signed build, CI
 downloads the public installer, manifest and signature and compares them
 byte for byte before updating the website.
 
-For the initial rollout, test the public download in clean Windows 10
-and 11 x64 accounts. Install SignTool from the Windows SDK, use the
-checkout for that release, verify the minisign signature as described
-above, then run the following with the downloaded version number.
+#### Check a published release
+
+On clean Windows 10 and 11 x64 systems, install SignTool from the Windows
+SDK and put [minisign](https://jedisct1.github.io/minisign/) on PATH.
+Use a trusted checkout of the source commit in the release notes. Download
+the named Setup, SHA256SUMS and SHA256SUMS.minisig together into a new
+directory. Substitute the announced version in this PowerShell command.
 
 ```powershell
-./tools/windows/Test-Installer.ps1 -BuildDirectory C:\Downloads -Version 0.1.0.1
+./tools/windows/Test-Installer.ps1 -Published -BuildDirectory C:\Downloads -Version 0.1.176.1 | Format-List
 ```
 
-Compare the printed hash and publisher with the download page. Test
-upgrading a previous version with a saved profile. Record the version
-after restart and any reputation warnings separately.
+`-Published` checks the manifest against the browser's release keys and
+requires a signed comment for this Windows version. CI omits it before
+publication because the manifest is signed only after installation tests.
+For the signed rollout, require `Valid`, `Timestamped` set to `True`, the
+approved publisher and the exact SHA-256 on the download page. An unsigned
+preview reports `NotSigned` and cannot satisfy the rollout check.
+
+Record the OS build, installer version, hash, publisher, timestamp result
+and any SmartScreen warning separately. Test a fresh install. In another
+account with the previous version, save a bookmark, run **Check for updates…**,
+restart and verify the new version and saved bookmark. Keep the results
+for both systems on [#602](https://github.com/airos-works/summit/issues/602).
 
 ## Reproducing the Windows tests
 
@@ -436,8 +480,9 @@ and differences in files downloaded after publication.
 
 To run the CI installation test manually, copy the build output (including
 the Tests directory), `tests/windows`, `tests/sync/run.py`,
-`tools/windows/Test-Installer.ps1` and `windows/Authenticode.json` to a
-clean Windows test account with Python 3 on the path. Keep the repository
+`tools/windows/Test-Installer.ps1`, `windows/SignPath.xml` and
+`windows/Authenticode.json` to a clean Windows test account with Python 3
+on the path. Keep the repository
 directory structure. In PowerShell run
 `./tests/windows/Install.ps1 -BuildDirectory C:\build -Version 0.1.0.1`,
 substituting the build's actual path and version. The test leaves its user

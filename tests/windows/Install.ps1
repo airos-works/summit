@@ -14,6 +14,17 @@ if ((Test-Path $install) -or (Test-Path $key) -or (Test-Path $profileRoot)) {
 $name = "Summit-$Version-x64-Setup.exe"
 $setup = Join-Path $BuildDirectory $name
 $verified = & "$PSScriptRoot\..\..\tools\windows\Test-Installer.ps1" -BuildDirectory $BuildDirectory -Version $Version
+# Check the actual NSIS version resource against the SignPath restrictions
+# even on unsigned preview builds.
+[xml]$config = Get-Content -LiteralPath "$PSScriptRoot\..\..\windows\SignPath.xml" -Raw
+$pe = $config.'artifact-configuration'.'zip-file'.'pe-file'
+$info = (Get-Item -LiteralPath $setup).VersionInfo
+if ($name -cne $pe.path.Replace('${version}', $Version) -or
+    $info.ProductName -cne $pe.'product-name' -or $info.CompanyName -cne $pe.'company-name' -or
+    $info.ProductVersion -cne $pe.'product-version'.Replace('${version}', $Version) -or
+    $info.FileVersion -cne $pe.'file-version'.Replace('${version}', $Version)) {
+    throw 'Setup metadata does not match the SignPath artifact configuration.'
+}
 $hash = $verified.Hash
 $watch = [Diagnostics.Stopwatch]::StartNew()
 $process = Start-Process -FilePath $setup -ArgumentList '/S' -Wait -PassThru

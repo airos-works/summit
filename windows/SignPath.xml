@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<artifact-configuration xmlns="http://signpath.io/artifact-configuration/v1">
+  <parameters>
+    <parameter name="version" required="true" />
+  </parameters>
+  <zip-file>
+    <pe-file path="Summit-${version}-x64-Setup.exe" product-name="Summit" company-name="air/OS"
+             product-version="${version}" file-version="${version}">
+      <authenticode-sign hash-algorithm="sha256" description="Summit Setup"
+                         description-url="https://summitbrowser.works/" />
+    </pe-file>
+  </zip-file>
+</artifact-configuration>
