@@ -318,3 +318,9 @@ For a stream with dependent pictures at the start of a segment, use
 Seek to ten seconds as soon as playback starts. Check that pictures
 continue after the seek. On the GStreamer ports, libav H.264 and Android
 MediaCodec wait for a sync point after a flush in regular playback (#701).
+
+For the Linux software decoder, alternate the Apple sample above with
+[Mux HLS](https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8) on the same
+video element. Check for new frames after each source change. For
+`.m3u8` paths, libav H.264 keeps its own reference frames so changes
+in resolution do not rely on reusing a GL buffer of the right size (#702).

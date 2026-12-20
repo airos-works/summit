@@ -67227,7 +67227,7 @@ index 6e63e89c1f1061f1817ac6ae2c353ff95b06e187..e662e57487e9592ac1e1c00429f9214a
      else
          types = GStreamerRegistryScanner().mimeTypeSet(GStreamerRegistryScanner::Configuration::Decoding);
 diff --git a/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp b/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp
-index 25c5744816ddb47f35a0556914e303ce64fb4013..c7d26c18a7d36079ba0e8858df1c504e9b383929 100644
+index 25c5744816ddb47f35a0556914e303ce64fb4013..7eea23f7f74e174de771f73899621b5d85556090 100644
 --- a/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp
 +++ b/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp
 @@ -25,6 +25,9 @@
@@ -67551,7 +67551,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..c7d26c18a7d36079ba0e8858df1c504e
          hasSoftwareColorBalance = 0;
          hasDeinterlace = 0;
      }
-@@ -4048,6 +4231,14 @@ void MediaPlayerPrivateGStreamer::configureAudioDecoder(GstElement* decoder)
+@@ -4048,6 +4231,21 @@ void MediaPlayerPrivateGStreamer::configureAudioDecoder(GstElement* decoder)
  void MediaPlayerPrivateGStreamer::configureVideoDecoder(GstElement* decoder)
  {
      auto name = GMallocString::unsafeAdoptFromUTF8(gst_element_get_name(decoder));
@@ -67559,14 +67559,21 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..c7d26c18a7d36079ba0e8858df1c504e
 +    // A seek can land in an HLS segment that starts with dependent pictures.
 +    // After a flush, feeding those to libav or MediaCodec before a keyframe
 +    // can abort decoding or stall the pipeline (#701).
-+    if (m_isLegacyPlaybin && GST_IS_VIDEO_DECODER(decoder)
-+        && (gstElementFactoryEquals(decoder, "avdec_h264"_s) || startsWith(name.span(), "amcvideodec-"_s)))
-+        gst_video_decoder_set_needs_sync_point(GST_VIDEO_DECODER(decoder), TRUE);
++    if (m_isLegacyPlaybin && GST_IS_VIDEO_DECODER(decoder)) {
++        bool isLibAVH264 = gstElementFactoryEquals(decoder, "avdec_h264"_s);
++        if (isLibAVH264 || startsWith(name.span(), "amcvideodec-"_s))
++            gst_video_decoder_set_needs_sync_point(GST_VIDEO_DECODER(decoder), TRUE);
++
++        // HLS renditions can change dimensions. Keep libav's reference
++        // frames out of the downstream GL pool during renegotiation (#702).
++        if (isLibAVH264 && m_url.path().endsWithIgnoringASCIICase(".m3u8"_s))
++            g_object_set(decoder, "direct-rendering", FALSE, nullptr);
++    }
 +#endif
      if (startsWith(name.span(), "v4l2"_s))
          m_videoDecoderPlatform = GstVideoDecoderPlatform::Video4Linux;
      else if (startsWith(name.span(), "imxvpudec"_s))
-@@ -4425,6 +4616,12 @@ void MediaPlayerPrivateGStreamer::triggerRepaint(GRefPtr<GstSample>&& sample)
+@@ -4425,6 +4623,12 @@ void MediaPlayerPrivateGStreamer::triggerRepaint(GRefPtr<GstSample>&& sample)
          if (caps && (!m_videoInfo || !m_sample || caps != gst_sample_get_caps(m_sample.get())))
              m_videoInfo = VideoFrameGStreamer::infoFromCaps(GRefPtr(caps));
          m_sample = WTF::move(sample);
@@ -67579,7 +67586,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..c7d26c18a7d36079ba0e8858df1c504e
      }
  
      if (shouldTriggerResize) {
-@@ -4555,6 +4752,28 @@ void MediaPlayerPrivateGStreamer::setViewportVisibility(ViewportVisibility visib
+@@ -4555,6 +4759,28 @@ void MediaPlayerPrivateGStreamer::setViewportVisibility(ViewportVisibility visib
      managePlayerSuspend();
  }
  
@@ -67608,7 +67615,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..c7d26c18a7d36079ba0e8858df1c504e
  void MediaPlayerPrivateGStreamer::managePlayerSuspend()
  {
      if (!m_pipeline || isMediaStreamPlayer())
-@@ -4572,6 +4791,9 @@ void MediaPlayerPrivateGStreamer::managePlayerSuspend()
+@@ -4572,6 +4798,9 @@ void MediaPlayerPrivateGStreamer::managePlayerSuspend()
  
      bool muted = isMuted();
      bool shouldBeSuspended = (player && player->isVideoPlayer()) && muted && !m_isVisibleInViewport && !allowPlaybackOfInvisibleVideos;
@@ -67618,7 +67625,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..c7d26c18a7d36079ba0e8858df1c504e
      GST_INFO_OBJECT(m_pipeline.get(), "%s %s player %svisible in viewport", muted ? "Muted" : "Un-muted", (player && player->isVideoPlayer()) ? "video" : "audio", m_isVisibleInViewport ? "" : "not ");
  
      if (shouldBeSuspended && !isSuspended()) {
-@@ -4580,6 +4802,23 @@ void MediaPlayerPrivateGStreamer::managePlayerSuspend()
+@@ -4580,6 +4809,23 @@ void MediaPlayerPrivateGStreamer::managePlayerSuspend()
          GstState actualState = pendingState != GST_STATE_VOID_PENDING ? pendingState : currentState;
          m_isSuspended = true;
          auto targetState = suspendTargetState();
@@ -67642,7 +67649,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..c7d26c18a7d36079ba0e8858df1c504e
          // Suspending must never raise the state: an MSE pipeline still in GST_STATE_NULL has no URI yet,
          // so setting it to GST_STATE_PAUSED fails and breaks the later preroll.
          if (actualState <= targetState) {
-@@ -4597,6 +4836,9 @@ void MediaPlayerPrivateGStreamer::managePlayerSuspend()
+@@ -4597,6 +4843,9 @@ void MediaPlayerPrivateGStreamer::managePlayerSuspend()
          m_isPipelinePlaying = false;
      } else if (!shouldBeSuspended && isSuspended()) {
          m_isSuspended = false;
@@ -67652,7 +67659,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..c7d26c18a7d36079ba0e8858df1c504e
  
          if (m_stateToResume == GST_STATE_VOID_PENDING)
              return;
-@@ -4610,6 +4852,27 @@ void MediaPlayerPrivateGStreamer::managePlayerSuspend()
+@@ -4610,6 +4859,27 @@ void MediaPlayerPrivateGStreamer::managePlayerSuspend()
      }
  }
  
