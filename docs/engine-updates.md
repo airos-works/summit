@@ -111,8 +111,16 @@ in `/data3/airos/summit-upstream`):
    X399 (the sites and media of the December check); retrain the x86_64 PGO
    profile (`engine/pgo.json`); Speedometer 3.1 ABBA against the old engine;
    the Interop kit when layout or DOM code moved a lot.
-5. Land; CI builds air/OS, Linux and Android from it. Note the move in the
-   table above.
+5. Rebase the Windows overlays (`engine/windows/*.patch`, applied on top of
+   the port patch by `tools/windows/prepare.sh`): commit each on the old tree,
+   cherry-pick them onto the merged tree, and write each one again from its
+   commit with the same context lines. Check `engine/windows/platform` against
+   the new APIs as well.
+6. Before landing, run the Linux, Android and Windows workflows on the branch
+   (they publish only from `main`): they compile code that the Haiku build
+   never does. Do not run `airos.yml` on a branch, because it publishes.
+7. Land; CI builds air/OS, Linux, Android and Windows from it. Note the move
+   in the table above.
 
 ## Who does what
 
