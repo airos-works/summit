@@ -8,7 +8,7 @@
 #      in the notes;
 #   2. rewrites the README's "Latest Android build" section (between its
 #      markers, after the Linux builds) with links to them, and pushes that as a
-#      "[skip ci]" commit.
+#      "[skip ci]" commit on the branch's newest commit.
 # summitbrowser.works reads the release (its scripts/sync.py); the workflow
 # then pushes the site's new snapshot (airos-ci summit/update-website.sh).
 #
@@ -127,11 +127,30 @@ section=$(mktemp)
     echo "Open the APK on the device and allow installing from that app, or \`adb install summit-*-universal.apk\` ([Summit for Android](docs/android.md))."
     echo "<!-- summit-android:builds:end -->"
 } > "$section"
-python3 - "$section" <<'EOF'
+
+# The README commit is made on the branch's newest commit, not on the built
+# one, and pushed without touching the checkout: other README commits (the
+# air/OS, Haiku and Linux builds', or the section of an Android build that ran
+# while this one was queued behind it) land while a build runs, and rebasing
+# this section over another Android build's conflicted (run 50542384000,
+# 2026-12-20). Each try fetches the branch again and rewrites its README.
+readme=$(mktemp)
+index=$(mktemp -u)
+trap 'rm -rf "$stage" "${notes:-}" "${section:-}" "$readme" "$index"' EXIT
+# The bot's name for the commit (the runner's user has none).
+export GIT_AUTHOR_NAME="github-actions[bot]" GIT_COMMITTER_NAME="github-actions[bot]"
+export GIT_AUTHOR_EMAIL="41898282+github-actions[bot]@users.noreply.github.com"
+export GIT_COMMITTER_EMAIL="$GIT_AUTHOR_EMAIL"
+for attempt in 1 2 3 4 5; do
+    [ "$attempt" = 1 ] || sleep $((attempt * 5))
+    git fetch -q --depth=1 origin "refs/heads/$GITHUB_REF_NAME" || continue
+    head=$(git rev-parse FETCH_HEAD)
+    git show "$head:README.md" > "$readme"
+    python3 - "$readme" "$section" <<'EOF'
 import pathlib, re, sys
-readme = pathlib.Path('README.md')
+readme = pathlib.Path(sys.argv[1])
 text = readme.read_text()
-section = pathlib.Path(sys.argv[1]).read_text().rstrip('\n')
+section = pathlib.Path(sys.argv[2]).read_text().rstrip('\n')
 pattern = re.compile(r'<!-- summit-android:builds:start -->.*?<!-- summit-android:builds:end -->', re.S)
 if pattern.search(text):
     text = pattern.sub(lambda _: section, text)
@@ -147,19 +166,17 @@ else:
         text = text[:at] + '\n\n' + section + '\n' + text[at:]
 readme.write_text(text)
 EOF
-if git diff --quiet -- README.md; then
-    echo "README already up to date"
-    exit 0
-fi
-# The bot's name for the commit and for the rebase onto a newer main below
-# (the runner's user has none).
-export GIT_AUTHOR_NAME="github-actions[bot]" GIT_COMMITTER_NAME="github-actions[bot]"
-export GIT_AUTHOR_EMAIL="41898282+github-actions[bot]@users.noreply.github.com"
-export GIT_COMMITTER_EMAIL="$GIT_AUTHOR_EMAIL"
-git commit -q -m "README: latest Android build ($short) [skip ci]" -- README.md
-for attempt in 1 2 3 4 5; do
-    git push -q origin "HEAD:$GITHUB_REF_NAME" && exit 0
-    git pull -q --rebase origin "$GITHUB_REF_NAME"
+    blob=$(git hash-object -w "$readme")
+    if [ "$blob" = "$(git rev-parse "$head:README.md")" ]; then
+        echo "README already up to date"
+        exit 0
+    fi
+    rm -f "$index"
+    GIT_INDEX_FILE=$index git read-tree "$head"
+    GIT_INDEX_FILE=$index git update-index --cacheinfo "100644,$blob,README.md"
+    tree=$(GIT_INDEX_FILE=$index git write-tree)
+    commit=$(git commit-tree "$tree" -p "$head" -m "README: latest Android build ($short) [skip ci]")
+    git push -q origin "$commit:refs/heads/$GITHUB_REF_NAME" && exit 0
 done
 echo "could not push the README" >&2
 exit 1
