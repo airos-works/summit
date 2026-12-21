@@ -286,8 +286,19 @@ bool Browser::setContainerRule(const std::string& host, uint32_t container)
         return false;
     if (!summit::SetContainerRule(fProfile.containerRules, clean, container))
         return false;
+    resolveContainerRules();
     saveSoon();
     return true;
+}
+
+void Browser::resolveContainerRules()
+{
+    std::vector<summit::NamedContainer> containers;
+    for (const auto& container : fContainers)
+        if (!isTemporaryContainer(container.id))
+            containers.push_back({ container.id, container.name });
+    if (summit::ResolveContainerRules(fProfile.containerRules, containers))
+        saveSoon();
 }
 
 void Browser::setNewTabContainer(int64_t choice)

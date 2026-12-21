@@ -46,16 +46,65 @@ bool SetContainerRule(std::vector<ContainerRule>& rules, std::string_view input,
     if (found != rules.end()) {
         if (found->container == container) return false;
         found->container = container;
+        found->name.clear();
         return true;
     }
-    rules.push_back({ host, container });
+    rules.push_back({ host, container, {} });
     return true;
+}
+
+bool ResolveContainerRules(std::vector<ContainerRule>& rules, const std::vector<NamedContainer>& containers)
+{
+    bool changed = false;
+    for (auto& rule : rules) {
+        auto found = std::find_if(containers.begin(), containers.end(), [&](const NamedContainer& container) {
+            return container.id && !container.name.empty() && container.name.size() <= kMaxContainerNameLength
+                && (rule.container ? container.id == rule.container : container.name == rule.name);
+        });
+        if (found == containers.end() || (rule.container == found->id && rule.name == found->name)) continue;
+        rule.container = found->id;
+        rule.name = found->name;
+        changed = true;
+    }
+    return changed;
+}
+
+std::vector<ContainerRule> MergeContainerRules(const std::vector<ContainerRule>& local, const std::vector<ContainerRule>& merged)
+{
+    std::map<std::string, std::string> names;
+    for (const auto& rule : merged) names[rule.host] = rule.name;
+    auto placed = [&](const std::string& host, const std::string& name) {
+        auto known = std::find_if(local.begin(), local.end(), [&](const ContainerRule& rule) { return rule.container && rule.name == name; });
+        return ContainerRule { host, known == local.end() ? 0 : known->container, name };
+    };
+    std::vector<ContainerRule> rules;
+    for (const auto& rule : local) {
+        auto found = names.find(rule.host);
+        if (found == names.end()) {
+            // Removed elsewhere, unless it was never sent.
+            if (rule.name.empty()) rules.push_back(rule);
+            continue;
+        }
+        rules.push_back(found->second == rule.name ? rule : placed(rule.host, found->second));
+        names.erase(found);
+    }
+    for (const auto& [host, name] : names) rules.push_back(placed(host, name));
+    return rules;
+}
+
+std::map<std::string, std::vector<std::string>> WaitingContainerRules(const std::vector<ContainerRule>& rules)
+{
+    std::map<std::string, std::vector<std::string>> waiting;
+    for (const auto& rule : rules)
+        if (!rule.container && !rule.name.empty()) waiting[rule.name].push_back(rule.host);
+    for (auto& [name, hosts] : waiting) std::sort(hosts.begin(), hosts.end());
+    return waiting;
 }
 
 size_t PruneContainerRules(std::vector<ContainerRule>& rules, const std::set<uint32_t>& existing)
 {
     const auto before = rules.size();
-    std::erase_if(rules, [&](const ContainerRule& rule) { return !existing.count(rule.container); });
+    std::erase_if(rules, [&](const ContainerRule& rule) { return rule.container && !existing.count(rule.container); });
     return before - rules.size();
 }
 

@@ -103,6 +103,7 @@ void VisitPreferences(A& from, B& to, Visitor visit)
     FIELD(skipTrackingRedirects);
     FIELD(skipAMP);
     FIELD(forgetBounceTrackers);
+    FIELD(containerRules);
 #undef FIELD
 }
 
@@ -113,7 +114,7 @@ bool PortableHome(const std::string& url)
 
 // A list of exceptions is not a single choice. Give every site its own
 // revision so two devices can edit different sites or forget just one.
-enum class Setting { Single, Sites, Values };
+enum class Setting { Single, Sites, Values, Rules };
 
 Setting SettingKind(std::string_view field)
 {
@@ -122,6 +123,9 @@ Setting SettingKind(std::string_view field)
         || field == "customEngines") return Setting::Values;
     if (field == "passwordNever" || field == "crossSiteCookieSites" || field == "contentBlockingOff"
         || field == "fingerprintingOff" || field == "translationSites") return Setting::Sites;
+    // "Always open this site in" (#683): the container by its name, as its
+    // identifier is this device's own.
+    if (field == "containerRules") return Setting::Rules;
     return Setting::Single;
 }
 
@@ -139,6 +143,12 @@ void CollectSetting(Rows& rows, const std::string& field, const Json& value)
         case Setting::Values:
             for (const auto& [site, setting] : value.items())
                 rows[prefix + "/" + Hash(site)] = Json::array({site, setting});
+            break;
+        case Setting::Rules:
+            for (const auto& rule : value) {
+                const auto& host = rule.at("host").get_ref<const std::string&>();
+                if (rule.contains("name")) rows[prefix + "/" + Hash(host)] = Json::array({host, rule.at("name")});
+            }
             break;
     }
 }
@@ -159,12 +169,16 @@ void RestoreSetting(Json& doc, const std::string& key, const Json& value)
         return;
     }
     Require(slash != key.npos);
-    const bool map = kind == Setting::Values;
+    const bool map = kind == Setting::Values || kind == Setting::Rules;
     if (map) Require(value.is_array() && value.size() == 2);
     const auto& site = (map ? value.at(0) : value).get_ref<const std::string&>();
     Require(!site.empty() && Hash(site) == key.substr(slash + 1));
     auto& collection = field == "translationSites" ? doc["translation"]["neverSites"] : doc[field];
-    if (map) collection[site] = value.at(1);
+    if (kind == Setting::Rules) {
+        const auto& name = value.at(1).get_ref<const std::string&>();
+        Require(ContainerRuleHost(site) == site && !name.empty() && name.size() <= kMaxContainerNameLength);
+        collection.push_back({{"host", site}, {"container", 0u}, {"name", name}});
+    } else if (map) collection[site] = value.at(1);
     else collection.push_back(site);
     if (collection.size() > (field == "siteZoom" ? 5000u : 10000u)) throw Error(kFull);
 }
@@ -513,6 +527,7 @@ void Materialize(MergeResult& result, const Snapshot& input, const Rows& rows, u
         Require(PortableHome(profile.homeURL));
         if (!PortableHome(input.profile.homeURL)) profile.homeURL = input.profile.homeURL;
         profile.translation.history = input.profile.translation.history;
+        profile.containerRules = MergeContainerRules(input.profile.containerRules, profile.containerRules);
     }
     if ((groups & Bookmarks) && profile.bookmarks.Count() + profile.bookmarks.FolderCount() + profile.bookmarks.SeparatorCount()
             != result.next.bookmarkIDs.size())

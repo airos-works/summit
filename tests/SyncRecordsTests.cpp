@@ -363,8 +363,79 @@ static void Spaces()
     CHECK(!pa.spaces.contains(play) && pa.spaces.size() == 2 && pa.spaceContainers.at(work) == 3);
 }
 
+// "Always open this site in" (#683): the rule names its container by name,
+// as each device has identifiers of its own.
+static void ContainerRules()
+{
+    Archive archive;
+    Client a, b;
+    a.groups = b.groups = Preferences;
+    auto& ra = a.data.profile.containerRules;
+    auto& rb = b.data.profile.containerRules;
+    const std::vector<summit::NamedContainer> onA {{1, "Personal"}, {2, "Work"}, {9, "Travel"}};
+    const std::vector<summit::NamedContainer> onB {{1, "Personal"}, {5, "Work"}};
+    CHECK(summit::SetContainerRule(ra, "work.example", 2) && summit::SetContainerRule(ra, "air.example", 9));
+    // Not sent before the front end named its container.
+    a.run(archive);
+    b.run(archive);
+    CHECK(rb.empty() && ra.size() == 2);
+    CHECK(summit::ResolveContainerRules(ra, onA) && !summit::ResolveContainerRules(ra, onA));
+    a.run(archive);
+    CHECK(b.run(archive).changed == Preferences && rb.size() == 2);
+    // No local rule knows either name yet: both wait, and do nothing.
+    CHECK(!summit::ContainerForHost(rb, "work.example") && summit::WaitingContainerRules(rb).size() == 2);
+    CHECK(summit::ResolveContainerRules(rb, onB));
+    CHECK(summit::ContainerForHost(rb, "work.example") == 5u && !summit::ContainerForHost(rb, "air.example"));
+    CHECK(summit::WaitingContainerRules(rb).at("Travel") == std::vector<std::string> {"air.example"});
+    // Kept in the profile, waiting ones too.
+    std::string error;
+    CHECK(summit::Profile::FromJSON(Json::parse(b.data.profile.Serialize()), error).containerRules == rb && error.empty());
+    // A device's identifiers are not a change to send, nor is the order.
+    CHECK(!b.run(archive).sent && !a.run(archive).changed && !b.run(archive).changed);
+    CHECK(ra[0].container == 2 && ra[1].container == 9);
+    // A rule of a container this device already uses applies at once.
+    CHECK(summit::SetContainerRule(ra, "mail.example", 2) && summit::ResolveContainerRules(ra, onA));
+    a.run(archive);
+    b.run(archive);
+    CHECK(summit::ContainerForHost(rb, "mail.example") == 5u);
+    // A container of the name appears: the waiting rule applies.
+    auto more = onB;
+    more.push_back({7, "Travel"});
+    CHECK(summit::ResolveContainerRules(rb, more) && summit::ContainerForHost(rb, "air.example") == 7u);
+    CHECK(!b.run(archive).sent);
+    // Another container for a site; a rule removed; a container removed.
+    CHECK(summit::SetContainerRule(rb, "mail.example", 1) && summit::ResolveContainerRules(rb, more));
+    CHECK(summit::SetContainerRule(rb, "work.example", 0));
+    b.run(archive);
+    a.run(archive);
+    CHECK(summit::ContainerForHost(ra, "mail.example") == 0u || !summit::ContainerForHost(ra, "mail.example"));
+    CHECK(summit::ResolveContainerRules(ra, onA) && summit::ContainerForHost(ra, "mail.example") == 1u);
+    CHECK(!summit::ContainerForHost(ra, "work.example") && ra.size() == 2);
+    CHECK(summit::PruneContainerRules(ra, {1, 2}) == 1);
+    a.run(archive);
+    b.run(archive);
+    CHECK(rb.size() == 1 && rb[0].host == "mail.example");
+    // A container renamed: its rules follow.
+    CHECK(summit::ResolveContainerRules(rb, {{1, "Home"}}));
+    b.run(archive);
+    a.run(archive);
+    CHECK(ra.size() == 1 && !ra[0].container && ra[0].name == "Home");
+    // Bad records are refused.
+    for (const Json& bad : {Json::array({"mail.example", ""}), Json::array({"mail.example", 1}), Json::array({"other.example", "Home"}),
+        Json::array({"mail.example"})}) {
+        Archive broken = archive;
+        broken.rows.at("s/containerRules/" + Hash("mail.example")).value = bad;
+        Client c;
+        c.groups = Preferences;
+        bool refused = false;
+        try { Merge(broken, c.checkpoint, c.data, c.groups, c.id); } catch (const std::exception&) { refused = true; }
+        CHECK(refused);
+    }
+}
+
 int main()
 {
+    ContainerRules();
     MultipleHeads();
     CompetingPasswords();
     CustomSearchEngines();

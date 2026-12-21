@@ -712,7 +712,7 @@ public:
         PrepareTemporaryContainers();
         if (fWebKitContext->SetContainerListener(BMessenger(this)) == B_OK)
             summit::Containers::Shared().Sync(fWebKitContext);
-        fShared->Read([](const summit::Profile& profile) { summit::Containers::Shared().SetRules(profile.containerRules); });
+        ResolveContainerRules();
 #endif
         fShared->Read([](const summit::Profile& profile) { profile.ApplySearchSettings(); });
         // !bangs (#624): Kagi's list, read from the executable's resources
@@ -891,6 +891,7 @@ public:
             if (fWebKitContext && !fQuitting) summit::Containers::Shared().Sync(fWebKitContext);
             // A removed container's rules, and the choice of it for new tabs, go (#634, #635).
             if (!strcmp(message->GetString("event", ""), "removed")) ForgetContainer(message->GetUInt32("container", 0));
+            ResolveContainerRules();
             SendPreferencesState();
             BMessage changed(summit::kContainersChanged);
             changed.AddString("event", message->GetString("event", ""));
@@ -3317,6 +3318,7 @@ private:
         ApplyExtensionPrivacy();
         GiveNetworkSettings();
         CheckBlockerNotice();
+        ResolveContainerRules();
     }
     static constexpr uint32 kExtensionProxyChanged = 'expx', kForgettingPulse = 'fgpl', kInternalForget = 'fgin', kMemoryCheck = 'amem',
         kReleaseFreeMemory = 'rfrm';
@@ -3375,6 +3377,22 @@ private:
             });
         }
         containers.SetTemporary(fresh, BMessenger(this));
+    }
+    // The website rules with the containers there are now: their names, by
+    // which the rules sync, and a container for a rule from another device
+    // that waited for one of its name (#683). The navigation filter gets them.
+    void ResolveContainerRules()
+    {
+        std::vector<summit::NamedContainer> containers;
+        for (const auto& info : summit::Containers::Shared().List())
+            if (!info.temporary) containers.push_back({ info.id, info.name });
+        std::vector<summit::ContainerRule> rules;
+        fShared->Change([&](summit::Profile& profile) -> uint32 {
+            const bool changed = summit::ResolveContainerRules(profile.containerRules, containers);
+            rules = profile.containerRules;
+            return changed ? summit::SharedProfile::kSettingsChanged : 0;
+        });
+        summit::Containers::Shared().SetRules(std::move(rules));
     }
     // A container that is gone: its rules, the choice of it for new tabs,
     // and its place in the list of temporary ones.
@@ -3515,7 +3533,9 @@ private:
         }
         json result = fShared->Read([](const summit::Profile& profile) {
             json rules = json::array();
-            for (const auto& rule : profile.containerRules) rules.push_back({{"host", rule.host}, {"container", rule.container}});
+            // container 0: waits for a container of that name (#683).
+            for (const auto& rule : profile.containerRules)
+                rules.push_back({{"host", rule.host}, {"container", rule.container}, {"name", rule.name}});
             return json{{"rules", rules}, {"newTabContainer", profile.newTabContainer}, {"temporaryContainers", profile.temporaryContainers}};
         });
         result["containers"] = json::array();
@@ -3599,17 +3619,14 @@ private:
         } else if (action == "remove") {
             report(fWebKitContext->RemoveContainer(container));
         } else if (action == "rule") {
-            std::vector<summit::ContainerRule> rules;
             const std::string host = summit::ContainerRuleHost(message.GetString("host", ""));
             if (host.empty()) return;
             // Not a temporary container: it would not last.
             if (container && summit::Containers::Shared().IsTemporary(container)) return;
             fShared->Change([&](summit::Profile& profile) -> uint32 {
-                const bool changed = summit::SetContainerRule(profile.containerRules, host, container);
-                rules = profile.containerRules;
-                return changed ? summit::SharedProfile::kSettingsChanged : 0;
+                return summit::SetContainerRule(profile.containerRules, host, container) ? summit::SharedProfile::kSettingsChanged : 0;
             });
-            summit::Containers::Shared().SetRules(std::move(rules));
+            ResolveContainerRules();
         } else if (action == "new_tabs") {
             const int64 value = message.GetInt64("value", summit::kNewTabsNoContainer);
             fShared->Change([&](summit::Profile& profile) -> uint32 {
@@ -5182,6 +5199,12 @@ private:
                 for (const auto& rule : profile.containerRules)
                     if (rule.container == info.id) container.AddString("site", rule.host.c_str());
                 state.AddMessage("container", &container);
+            }
+            for (const auto& [name, hosts] : summit::WaitingContainerRules(profile.containerRules)) {
+                BMessage waiting;
+                waiting.AddString("name", name.c_str());
+                for (const auto& host : hosts) waiting.AddString("site", host.c_str());
+                state.AddMessage("waiting_rules", &waiting);
             }
             state.AddInt64("new_tab_container", profile.newTabContainer);
 #endif

@@ -72,7 +72,7 @@ that the original vault is present before accepting the new session.
 
 | Category | Behavior |
 | --- | --- |
-| Preferences and site settings | On by default. Includes portable home page, search, appearance, accessibility, zoom, autoplay, tracking and content blocking settings, selected site exceptions, translation preferences and Global Privacy Control. See `VisitPreferences` and `CopyPreferences` in [SyncRecords.cpp](../src/core/SyncRecords.cpp) for the list. Some changes take effect on the next page load or restart. |
+| Preferences and site settings | On by default. Includes portable home page, search, appearance, accessibility, zoom, autoplay, tracking and content blocking settings, selected site exceptions, the sites that always open in a container (by the container’s name), translation preferences and Global Privacy Control. See `VisitPreferences` and `CopyPreferences` in [SyncRecords.cpp](../src/core/SyncRecords.cpp) for the list. Some changes take effect on the next page load or restart. |
 | Bookmarks | On by default. Includes folders, ordering, separators and bookmark metadata in both roots. |
 | Reading List | On by default. The entries travel. Local copies saved for offline reading stay on that device. |
 | Browsing history | Optional. Merges web visits with their timestamps, within the profile's limits. Excludes private browsing and Summit Sync authorization links. |

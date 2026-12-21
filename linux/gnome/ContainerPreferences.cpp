@@ -383,6 +383,29 @@ void Fill(Page* page)
         adw_preferences_group_add(page->list, row);
         page->rows.push_back(row);
     }
+    // Rules from another device for a container this one does not have (#683).
+    for (const auto& [name, hosts] : summit::WaitingContainerRules(browser.profile().containerRules)) {
+        for (const auto& host : hosts) {
+            auto* row = adw_action_row_new();
+            adw_preferences_row_set_use_markup(ADW_PREFERENCES_ROW(row), FALSE);
+            adw_preferences_row_set_title(ADW_PREFERENCES_ROW(row), host.c_str());
+            g_autofree char* why = g_markup_printf_escaped("Synced rule: waits for a container named “%s”", name.c_str());
+            adw_action_row_set_subtitle(ADW_ACTION_ROW(row), why);
+            auto* remove = gtk_button_new_from_icon_name("user-trash-symbolic");
+            gtk_widget_add_css_class(remove, "flat");
+            gtk_widget_set_valign(remove, GTK_ALIGN_CENTER);
+            gtk_widget_set_tooltip_text(remove, "Remove");
+            g_object_set_data_full(G_OBJECT(remove), "summit-host", g_strdup(host.c_str()), g_free);
+            g_signal_connect(remove, "clicked", G_CALLBACK(+[](GtkButton* button, gpointer) {
+                Browser::shared().setContainerRule(static_cast<const char*>(g_object_get_data(G_OBJECT(button), "summit-host")), 0);
+                if (auto* page = PageOf(GTK_WIDGET(button)))
+                    FillLater(page);
+            }), nullptr);
+            adw_action_row_add_suffix(ADW_ACTION_ROW(row), remove);
+            adw_preferences_group_add(page->list, row);
+            page->rows.push_back(row);
+        }
+    }
     if (page->rows.empty()) {
         auto* none = adw_action_row_new();
         adw_preferences_row_set_title(ADW_PREFERENCES_ROW(none), "No containers");

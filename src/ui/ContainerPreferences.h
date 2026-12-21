@@ -57,6 +57,7 @@ private:
     BButton* fDelete = nullptr;
     BButton* fClear = nullptr;
     BStringView* fData = nullptr;
+    BStringView* fWaiting = nullptr;
     BColumnListView* fSites = nullptr;
     BTextControl* fSite = nullptr;
     BButton* fAddSite = nullptr;

@@ -1786,6 +1786,9 @@ private:
     // A container that is gone: its rules, the choice of it for new tabs,
     // its place among the temporary ones.
     void forgetContainer(uint32_t id);
+    // The rules' container names, by which they sync, and a container for
+    // the synced ones that waited for one of their name (#683).
+    void resolveContainerRules();
     // Website rules (#635) in the main frame's navigation decision: true
     // when the navigation was ignored (it opens in a new tab of the rule's
     // container). Routed tabs keep their first page's loads.

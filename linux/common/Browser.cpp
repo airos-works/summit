@@ -2164,6 +2164,7 @@ std::string Browser::open(WPEDisplay* display)
         webkit_web_context_set_spell_checking_languages(fContext, preferred.data());
 
     loadContainers();
+    resolveContainerRules();
     fDownloads = std::make_unique<Downloads>(*this);
     fDownloads->load(fDataDir / "downloads.json");
     // Extensions start with the normal session, before its first page.
@@ -2512,6 +2513,7 @@ void Browser::containersChanged(const std::string& event, uint32_t container)
         // temporary ones (#634, #635).
         forgetContainer(container);
     }
+    resolveContainerRules();
     // Its tabs' marks (a new colour) and the windows' container menus.
     for (auto& window : windows()) {
         if (window->delegate())
@@ -2990,6 +2992,7 @@ void Browser::serviceSync()
         fProfile.ApplySearchSettings();
         applySettings();
         applyCrossSiteCookies();
+        resolveContainerRules();
     }
     if (changes & (sync::Bookmarks | sync::Preferences)) bookmarksEdited();
     else if (changes & sync::History) updateFamiliarHosts();

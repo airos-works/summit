@@ -779,8 +779,14 @@ Profile Profile::FromJSON(const json& j, std::string& error)
                 if (!item.is_object() || !item.contains("container") || !item["container"].is_number_unsigned()
                     || !item.contains("host") || !item["host"].is_string()) continue;
                 const auto container = item["container"].get<uint64_t>();
-                if (container && container <= UINT32_MAX)
-                    SetContainerRule(profile.containerRules, item.value("host", std::string()), static_cast<uint32_t>(container));
+                std::string name;
+                if (auto found = item.find("name"); found != item.end() && found->is_string()
+                    && found->get_ref<const std::string&>().size() <= kMaxContainerNameLength) name = found->get<std::string>();
+                const auto host = ContainerRuleHost(item["host"].get_ref<const std::string&>());
+                // One without a container waits for a container of its name (#683).
+                if (host.empty() || container > UINT32_MAX || (!container && name.empty())) continue;
+                std::erase_if(profile.containerRules, [&](const ContainerRule& rule) { return rule.host == host; });
+                profile.containerRules.push_back({ host, static_cast<uint32_t>(container), std::move(name) });
             }
         if (auto temporary = j.find("temporaryContainers"); temporary != j.end() && temporary->is_array() && temporary->size() <= 1000)
             for (const auto& item : *temporary)
@@ -1786,7 +1792,10 @@ std::string Profile::Serialize() const
             }()},
             {"containerRules", [&] {
                 json rules = json::array();
-                for (const auto& rule : containerRules) rules.push_back({{"host", rule.host}, {"container", rule.container}});
+                for (const auto& rule : containerRules) {
+                    rules.push_back({{"host", rule.host}, {"container", rule.container}});
+                    if (!rule.name.empty()) rules.back()["name"] = rule.name;
+                }
                 return rules;
             }()},
             {"temporaryContainers", temporaryContainers}, {"newTabContainer", newTabContainer},

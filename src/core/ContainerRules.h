@@ -5,6 +5,7 @@
 // contextualIdentities: BWebKitContext::GetContainers, CreateContainer, ...);
 // these are the rules every front end shares.
 #include <cstdint>
+#include <map>
 #include <optional>
 #include <set>
 #include <string>
@@ -18,6 +19,11 @@ namespace summit {
 struct ContainerRule {
     std::string host;
     uint32_t container = 0;
+    // The container's name as last seen here (ResolveContainerRules()). A
+    // synced rule names its container by it, as identifiers are a device's
+    // own (#683). With container 0 the rule came from another device and
+    // waits for a container of that name; it does nothing until then.
+    std::string name;
     bool operator==(const ContainerRule&) const = default;
 };
 // The host a rule takes from what the user typed or a page's address
@@ -33,7 +39,25 @@ std::optional<uint32_t> ContainerForHost(const std::vector<ContainerRule>&, std:
 // Sets host's rule (container != 0) or removes it (0). False when nothing
 // changed or the host is not usable.
 bool SetContainerRule(std::vector<ContainerRule>&, std::string_view host, uint32_t container);
-// Removes the rules of containers that are gone; how many went.
+// A container that lasts (not a temporary one): its identifier and name.
+struct NamedContainer {
+    uint32_t id = 0;
+    std::string name;
+};
+// Gives every rule its container's present name, and a waiting rule the
+// (first) container of the name it waits for. Front ends call it with their
+// containers when these or the rules changed. True when a rule changed.
+bool ResolveContainerRules(std::vector<ContainerRule>&, const std::vector<NamedContainer>&);
+// What a sync brought (merged: hosts and names, no identifiers) as this
+// device's rules: a rule that did not change keeps its container and its
+// place, another gets the container a local rule knows by that name, or
+// waits. Local rules without a name yet are kept.
+std::vector<ContainerRule> MergeContainerRules(const std::vector<ContainerRule>& local, const std::vector<ContainerRule>& merged);
+// The waiting rules' hosts, sorted, by the name they wait for.
+std::map<std::string, std::vector<std::string>> WaitingContainerRules(const std::vector<ContainerRule>&);
+constexpr size_t kMaxContainerNameLength = 1024;
+// Removes the rules of containers that are gone; how many went. Waiting
+// rules stay.
 size_t PruneContainerRules(std::vector<ContainerRule>&, const std::set<uint32_t>& existing);
 // The hosts that open in container, sorted.
 std::vector<std::string> ContainerRuleHosts(const std::vector<ContainerRule>&, uint32_t container);

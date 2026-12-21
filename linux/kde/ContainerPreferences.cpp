@@ -94,6 +94,7 @@ struct ContainersPage {
     QLineEdit* site = nullptr;
     QPushButton* addSite = nullptr;
     QPushButton* removeSite = nullptr;
+    QLabel* waiting = nullptr;
     std::map<uint32_t, uint64_t> sizes;
     bool sizesKnown = false;
     bool filling = false;
@@ -143,6 +144,16 @@ struct ContainersPage {
         if (!chosen && list->topLevelItemCount())
             chosen = list->topLevelItem(0);
         list->setCurrentItem(chosen);
+        // Rules from another device for a container this one does not have (#683).
+        QStringList lines;
+        for (const auto& [name, hosts] : summit::WaitingContainerRules(browser.profile().containerRules)) {
+            QStringList names;
+            for (const auto& host : hosts)
+                names << qt(host);
+            lines << QStringLiteral("Synced rules wait for a container named “%1”: %2").arg(qt(name), names.join(QStringLiteral(", ")));
+        }
+        waiting->setText(lines.join(QLatin1Char('\n')));
+        waiting->setVisible(!lines.isEmpty());
         filling = false;
         showSelected();
     }
@@ -219,7 +230,7 @@ QWidget* containersPage(QWidget* parent)
     page->list->setHeaderLabels({ QStringLiteral("Container"), QStringLiteral("Colour"), QStringLiteral("Sites"), QStringLiteral("Website data") });
     page->list->setRootIsDecorated(false);
     page->list->header()->setSectionResizeMode(0, QHeaderView::Stretch);
-    page->list->setMinimumHeight(140);
+    page->list->setMinimumHeight(110);
     layout->addWidget(page->list, 1);
 
     auto* editor = new QFormLayout;
@@ -253,6 +264,7 @@ QWidget* containersPage(QWidget* parent)
     layout->addWidget(sitesTitle);
     page->sites = new QListWidget(widget);
     page->sites->setMaximumHeight(110);
+    page->sites->setMinimumHeight(48);
     layout->addWidget(page->sites);
     auto* siteRow = new QHBoxLayout;
     page->site = new QLineEdit(widget);
@@ -267,6 +279,11 @@ QWidget* containersPage(QWidget* parent)
     sitesHint->setWordWrap(true);
     sitesHint->setEnabled(false);
     layout->addWidget(sitesHint);
+    page->waiting = new QLabel(widget);
+    page->waiting->setTextFormat(Qt::PlainText);
+    page->waiting->setWordWrap(true);
+    page->waiting->hide();
+    layout->addWidget(page->waiting);
 
     QObject::connect(page->newTabs, &QComboBox::currentIndexChanged, widget, [page](int) {
         if (!page->filling)

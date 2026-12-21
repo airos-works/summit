@@ -116,6 +116,8 @@ ContainerPreferences::ContainerPreferences(BMessenger owner)
     auto* sitesHint = new BStringView("container-sites-hint",
         "A site listed here (with its subdomains) always opens in this container, also from links in other containers.");
     sitesHint->SetHighUIColor(B_PANEL_TEXT_COLOR, B_DARKEN_2_TINT);
+    fWaiting = new BStringView("container-waiting", "");
+    fWaiting->SetTruncation(B_TRUNCATE_END);
     BLayoutBuilder::Group<>(this)
         .SetInsets(B_USE_WINDOW_SPACING)
         .Add(title)
@@ -142,7 +144,9 @@ ContainerPreferences::ContainerPreferences(BMessenger owner)
             .Add(fRemoveSite)
         .End()
         .Add(sitesHint)
+        .Add(fWaiting)
         .AddGlue();
+    fWaiting->Hide();
     ShowSelected();
 }
 
@@ -188,6 +192,16 @@ void ContainerPreferences::ShowState(const BMessage& state)
         for (int32 j = 0; item.FindString("site", j, &site) == B_OK; ++j) entry.sites.push_back(site);
         if (entry.id) fEntries.push_back(std::move(entry));
     }
+    // Rules from another device for a container this one does not have (#683).
+    std::string waiting;
+    for (int32 i = 0; state.FindMessage("waiting_rules", i, &item) == B_OK; ++i) {
+        std::string sites;
+        const char* site = nullptr;
+        for (int32 j = 0; item.FindString("site", j, &site) == B_OK; ++j) sites += (sites.empty() ? "" : ", ") + std::string(site);
+        waiting += (waiting.empty() ? "" : "\n") + ("Synced rules wait for a container named “" + std::string(item.GetString("name", "")) + "”: " + sites);
+    }
+    fWaiting->SetText(waiting.c_str());
+    if (waiting.empty() != fWaiting->IsHidden(fWaiting)) waiting.empty() ? fWaiting->Hide() : fWaiting->Show();
     fNewTabs = state.GetInt64("new_tab_container", kNewTabsNoContainer);
     if (!Selected()) fSelected = 0;
     ShowList();

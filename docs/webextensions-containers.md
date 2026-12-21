@@ -80,7 +80,7 @@ longer temporary). A website rule cannot name a temporary container.
 ### Website rules: always open a site in a container (#635)
 
 A rule sends a site and its subdomains to a container
-(`containerRules`: `{host, container}` in profile.json). The tab menu's
+(`containerRules`: `{host, container, name}` in profile.json). The tab menu's
 **Always Open This Site in ▸** sets one for the tab's site (its registrable
 domain, `www.facebook.com` → `facebook.com`) and moves the tab now; Any
 Container removes it. Preferences › Containers lists and edits them. The
@@ -119,8 +119,18 @@ Containers are in the air/OS, GNOME and KDE front ends (docs/linux.md
 describes the Linux menus and markers). Android has the four containers
 (#548, docs/android.md) but none of these yet. Matching and the move-once rules
 are in `src/core/ContainerRules.cpp` and tested on the host
-(tests/CoreTests.cpp). Rules are kept in the profile and not synced: a
-container's identifier differs between devices.
+(tests/CoreTests.cpp).
+
+Rules sync with "Preferences and site settings" (#683, [sync.md](sync.md)).
+A container's identifier is a device's own, so the record names the
+container: `s/containerRules/<host's hash>` is `[host, container name]`, and
+the receiving device uses its (first) container of that name. The containers
+themselves do not sync. A rule for a name the device has no container of
+waits: it does nothing, Preferences › Containers shows it, and it applies
+once a container of that name exists. Renaming a container renames it in its
+rules on the other devices too, where they wait if the new name is unknown.
+Deleting a container deletes its rules everywhere. A rule set for a
+temporary container cannot exist, so none is sent.
 
 An off-the-record visit (#345, [off-the-record.md](off-the-record.md)) from a
 container tab gets a fresh private session of its own, not the container's;
