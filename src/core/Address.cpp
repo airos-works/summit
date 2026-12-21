@@ -66,7 +66,23 @@ const std::vector<SearchEngine> builtinEngines {
     {"bing", "Bing", "https://www.bing.com/search?q={searchTerms}", {}},
 };
 std::mutex engineLock;
+std::vector<SearchEngine> customEngines, extensionEngines;
 std::vector<SearchEngine> engines = builtinEngines;
+// With the lock held.
+void ListEngines()
+{
+    engines = builtinEngines;
+    engines.insert(engines.end(), customEngines.begin(), customEngines.end());
+    engines.insert(engines.end(), extensionEngines.begin(), extensionEngines.end());
+}
+// An extension's keyword as it is; the user's own also with a capital a
+// phone's keyboard put there.
+bool OwnsWord(const SearchEngine& engine, std::string_view word)
+{
+    if (engine.keyword.empty() || engine.keyword.size() != word.size()) return false;
+    return engine.keyword == word || (engine.id.starts_with("custom:") && std::equal(word.begin(), word.end(), engine.keyword.begin(),
+        [](char a, char b) { return (a >= 'A' && a <= 'Z' ? a - 'A' + 'a' : a) == b; }));
+}
 std::string chosenEngine = "duckduckgo";
 std::string fallbackEngine = "duckduckgo";
 std::string privateEngine;
@@ -80,19 +96,25 @@ std::vector<SearchEngine> SearchEngines()
 
 void SetExtensionSearchEngines(std::vector<SearchEngine> extensions)
 {
-    auto updated = builtinEngines;
-    for (auto& engine : extensions)
-        updated.push_back(std::move(engine));
     std::lock_guard lock(engineLock);
-    engines = std::move(updated);
+    extensionEngines = std::move(extensions);
+    ListEngines();
+}
+
+void SetCustomSearchEngines(std::vector<SearchEngine> custom)
+{
+    std::lock_guard lock(engineLock);
+    customEngines = std::move(custom);
+    ListEngines();
 }
 
 void UpdateExtensionSearchEngine(const std::string& identifier, std::optional<SearchEngine> provider)
 {
     const auto id = "extension:" + identifier;
     std::lock_guard lock(engineLock);
-    std::erase_if(engines, [&](const auto& engine) { return engine.id == id; });
-    if (provider) engines.push_back(std::move(*provider));
+    std::erase_if(extensionEngines, [&](const auto& engine) { return engine.id == id; });
+    if (provider) extensionEngines.push_back(std::move(*provider));
+    ListEngines();
 }
 
 void SetSearchEngine(std::string_view id, std::string_view fallback)
@@ -112,8 +134,8 @@ SearchEngine CurrentSearchEngine(bool privateMode)
 {
     if (privateMode) {
         std::lock_guard lock(engineLock);
-        for (const auto& engine : builtinEngines)
-            if (!privateEngine.empty() && engine.id == privateEngine) return engine;
+        for (const auto& engine : engines)
+            if (!privateEngine.empty() && engine.id == privateEngine && !engine.id.starts_with("extension:")) return engine;
     }
     return CurrentSearchEngine();
 }
@@ -123,7 +145,7 @@ SearchEngine CurrentSearchEngine()
     std::lock_guard lock(engineLock);
     for (const auto& engine : engines)
         if (engine.id == chosenEngine) return engine;
-    for (const auto& engine : builtinEngines)
+    for (const auto& engine : engines)
         if (engine.id == fallbackEngine) return engine;
     return builtinEngines.front();
 }
@@ -169,7 +191,7 @@ Address ResolveAddress(std::string_view input, const std::function<bool(std::str
         const auto keyword = std::string_view(text).substr(0, space);
         std::lock_guard lock(engineLock);
         for (const auto& engine : engines) {
-            if (!engine.keyword.empty() && engine.keyword == keyword)
+            if (OwnsWord(engine, keyword))
                 return {engine.URL(std::string_view(text).substr(space + 1)), {}, true, Trim(std::string_view(text).substr(space + 1))};
         }
     }
@@ -179,7 +201,7 @@ Address ResolveAddress(std::string_view input, const std::function<bool(std::str
             {
                 std::lock_guard lock(engineLock);
                 for (const auto& engine : engines)
-                    if (!engine.keyword.empty() && engine.keyword == word) return true;
+                    if (OwnsWord(engine, word)) return true;
             }
             return keyword && keyword(word);
         };
@@ -260,7 +282,7 @@ std::vector<SearchEngine> SearchChoices(std::string_view text, bool privateMode)
     const auto keyword = query.substr(0, query.find_first_of(" \t"));
     auto engines = SearchEngines();
     for (const auto& engine : engines)
-        if (!engine.keyword.empty() && engine.keyword == keyword && keyword.size() != query.size()) return {};
+        if (OwnsWord(engine, keyword) && keyword.size() != query.size()) return {};
     const auto current = CurrentSearchEngine(privateMode).id;
     std::erase_if(engines, [&](const auto& engine) {
         return engine.id == current || (privateMode && engine.id.starts_with("extension:"));

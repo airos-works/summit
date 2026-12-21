@@ -70,6 +70,8 @@ void VisitPreferences(A& from, B& to, Visitor visit)
     FIELD(linkRouting);
     FIELD(mouse);
     FIELD(interfaceStyle);
+    // Before the choice, which may be one of them.
+    FIELD(customEngines);
     FIELD(searchEngine);
     FIELD(searchEngineFallback);
     FIELD(userAgent);
@@ -112,7 +114,8 @@ enum class Setting { Single, Sites, Values };
 Setting SettingKind(std::string_view field)
 {
     // Spaces (#629): one record per space, by its id.
-    if (field == "siteShields" || field == "siteZoom" || field == "spaces" || field == "pageTweaks") return Setting::Values;
+    if (field == "siteShields" || field == "siteZoom" || field == "spaces" || field == "pageTweaks"
+        || field == "customEngines") return Setting::Values;
     if (field == "passwordNever" || field == "crossSiteCookieSites" || field == "contentBlockingOff"
         || field == "fingerprintingOff" || field == "translationSites") return Setting::Sites;
     return Setting::Single;

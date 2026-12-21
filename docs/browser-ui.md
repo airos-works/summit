@@ -274,6 +274,31 @@ actions (keys from the application's accelerators), KDE to its menu actions.
 `tests/CommandsTests.cpp` covers the evaluator, the scorer, the five commands
 above, settings search, quick create and learning.
 
+## Site search and engines of your own (#721)
+
+- Type a site's address or an engine's keyword (`youtube.com`, `w`) and press
+  **Tab**: the address field shows **Search YouTube** and what is typed next
+  is searched for on that site. Enter with nothing typed opens the site.
+  Backspace in the empty field, or Escape, goes back.
+- Known sites are the search engines' own, the user's engines and some 8,000
+  sites from the list of !bangs (not with bangs turned off). A bookmark whose
+  keyword is the same word keeps it, and `!w` is still a bang.
+- **Engines of your own** have a name, an address with `%s` where the text
+  goes, an optional keyword (`w red oak` in the address field) and an
+  optional address for suggestions (kept; Summit does not ask an engine for
+  suggestions). One can be the usual engine or private
+  windows' engine. They are in `profile.json` as `customEngines` and sync
+  with Preferences; older versions of Summit leave them alone. An address
+  is http or https, has one `%s`, not in the site's name, and no user name.
+- A page that offers a search description (OpenSearch) can fill the same
+  form. It is fetched only when asked for, at most 64 KB; one that declares a
+  document type or entities, or that needs a POST, is refused.
+
+`src/core/SiteSearch.{h,cpp}` has the checks, the description's reader and the
+address field's state (`SiteSearchMode`); `bangs::ForHost` finds a site's
+bang. The header says how a front end uses them. `summit_site_search` tests
+them.
+
 ## Search in Preferences (#727)
 
 `src/core/SettingsIndex.{h,cpp}` lists every single setting of the desktop

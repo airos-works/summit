@@ -17,6 +17,10 @@ struct Index {
     std::string text;
     // Each trigger and the offset of its line, sorted by trigger.
     std::vector<std::pair<std::string_view, uint32_t>> triggers;
+    // Each site (without "www.") and the offset of a line that searches it,
+    // sorted; made when a site is first asked for.
+    mutable std::once_flag sitesOnce;
+    mutable std::vector<std::pair<std::string_view, uint32_t>> sites;
 };
 
 std::mutex gLock;
@@ -188,6 +192,36 @@ std::optional<Line> Find(const State& state, std::string_view trigger)
 }
 }
 
+namespace {
+// The host an address searches, without "www."; empty for a search Kagi runs
+// itself and for one whose text would be part of the host.
+std::string_view SearchedHost(const Line& line)
+{
+    auto address = line.address;
+    if (address.starts_with('?')) return {};
+    if (address.starts_with("http://")) address.remove_prefix(7);
+    const auto host = address.substr(0, address.find_first_of("/?#"));
+    if (host.find('{') != std::string_view::npos || address.find("{s}") == std::string_view::npos) return {};
+    return host.starts_with("www.") ? host.substr(4) : host;
+}
+
+const std::vector<std::pair<std::string_view, uint32_t>>& Sites(const Index& index)
+{
+    std::call_once(index.sitesOnce, [&] {
+        const std::string_view all(index.text);
+        for (size_t start = 0; start < all.size() && !index.triggers.empty();) {
+            const auto line = ParseLine(index, static_cast<uint32_t>(start));
+            if (const auto host = SearchedHost(line); !host.empty()) index.sites.emplace_back(host, static_cast<uint32_t>(start));
+            const auto end = all.find('\n', start);
+            if (end == std::string_view::npos) break;
+            start = end + 1;
+        }
+        std::stable_sort(index.sites.begin(), index.sites.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+    });
+    return index.sites;
+}
+}
+
 void SetListLoader(std::function<std::string()> load)
 {
     std::lock_guard lock(gLock);
@@ -231,6 +265,50 @@ std::optional<Bang> Resolve(std::string_view input, const Reserved& reserved)
             }
         }
         start = end;
+    }
+    return std::nullopt;
+}
+
+std::optional<SiteBang> ForHost(std::string_view host)
+{
+    if (host.size() < 4 || host.size() > 253) return std::nullopt;
+    const auto state = Current();
+    if (!state) return std::nullopt;
+    const auto& sites = Sites(*state->index);
+    const auto& triggers = state->index->triggers;
+    const auto english = "en." + std::string(host);
+    for (const std::string_view name : {host, std::string_view(english)}) {
+        // "reddit" rather than "r" (its subreddits) for reddit.com; then an
+        // address that looks like a search; then the one with the fewest
+        // other parameters (a part of the site); then the shortest trigger.
+        const auto label = host.substr(0, host.find('.'));
+        std::optional<SiteBang> best;
+        std::tuple<int, size_t, size_t> bestRank;
+        for (auto it = std::lower_bound(sites.begin(), sites.end(), name, [](const auto& site, std::string_view key) { return site.first < key; });
+             it != sites.end() && it->first == name; ++it) {
+            const auto line = ParseLine(*state->index, it->second);
+            if (!state->ai && line.Has('a')) continue;
+            const auto extras = static_cast<size_t>(std::count(line.address.begin(), line.address.end(), '&'));
+            // Not a page named by the text ("twitch.tv/{s}") or its summary.
+            const auto lower = Lower(line.address);
+            const bool search = lower.find("search") != std::string::npos || lower.find("q={s}") != std::string::npos;
+            if (!search && (lower.find("url={s}") != std::string::npos || lower.find('?') == std::string::npos || lower.find('?') > lower.find("{s}"))) continue;
+            for (auto words = line.triggers; !words.empty();) {
+                const auto space = words.find(' ');
+                const auto word = words.substr(0, space);
+                // Only a trigger that is this line's (an earlier line keeps one both name).
+                const auto found = std::lower_bound(triggers.begin(), triggers.end(), word,
+                    [](const auto& entry, std::string_view key) { return entry.first < key; });
+                const std::tuple rank{(word == label ? 0 : 2) + (search ? 0 : 1), extras, word.size()};
+                if (!word.empty() && found != triggers.end() && found->first == word && found->second == it->second && (!best || rank < bestRank)) {
+                    best = SiteBang{std::string(word), std::string(line.name)};
+                    bestRank = rank;
+                }
+                if (space == std::string_view::npos) break;
+                words.remove_prefix(space + 1);
+            }
+        }
+        if (best) return best;
     }
     return std::nullopt;
 }

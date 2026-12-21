@@ -86,6 +86,32 @@ static void LateHistoryTitle()
     CHECK(desktop.data.profile.history.empty());
 }
 
+// Search engines of the user's own (#721) travel one by one, before the choice
+// of one of them.
+static void CustomSearchEngines()
+{
+    Archive archive;
+    Client desk, laptop;
+    desk.groups = laptop.groups = Preferences;
+    auto& mine = desk.data.profile;
+    auto& other = laptop.data.profile;
+    CHECK(mine.SaveCustomEngine({{}, "Wiki", "w", "https://wiki.example/?q=%s", "https://wiki.example/s?q=%s"}).empty());
+    const auto wiki = mine.customEngines.begin()->first;
+    CHECK(mine.ChooseSearchEngine(wiki));
+    CHECK(other.SaveCustomEngine({{}, "Orchard", "w", "https://orchard.example/%s", {}}).empty());
+    desk.run(archive);
+    laptop.run(archive);
+    desk.run(archive);
+    // Both stay, also with the same keyword.
+    CHECK(mine.customEngines.size() == 2 && other.customEngines == mine.customEngines && other.searchEngine == wiki);
+    CHECK(mine.RemoveCustomEngine(wiki));
+    desk.run(archive);
+    laptop.run(archive);
+    CHECK(other.customEngines.size() == 1 && other.searchEngine == "duckduckgo");
+    mine.ApplySearchSettings();
+    summit::Profile().ApplySearchSettings();
+}
+
 static void PhoneAndWindowsStore()
 {
     const auto path = std::filesystem::temp_directory_path() / ("sign-ins-" + Hex(RandomBytes(16)));
@@ -341,6 +367,7 @@ int main()
 {
     MultipleHeads();
     CompetingPasswords();
+    CustomSearchEngines();
     LateHistoryTitle();
     PhoneAndWindowsStore();
     IndependentSites();

@@ -27,15 +27,21 @@ std::string LogAddress(std::string_view address, bool hidden);
 struct SearchEngine {
     std::string id, name, urlTemplate, keyword;
     bool requestsDefault = false;
+    // Where its suggestions come from ({searchTerms}); empty for none.
+    std::string suggestTemplate = {};
     std::string URL(std::string_view terms) const;
 };
 // The settings UI holds a snapshot while extensions load and unload.
 std::vector<SearchEngine> SearchEngines();
 void SetExtensionSearchEngines(std::vector<SearchEngine>);
+// The user's own engines (#721, SiteSearch.h; Profile::ApplySearchSettings
+// gives them): in the list between Summit's and the extensions'.
+void SetCustomSearchEngines(std::vector<SearchEngine>);
 void UpdateExtensionSearchEngine(const std::string& identifier, std::optional<SearchEngine>);
 void SetSearchEngine(std::string_view id, std::string_view fallback = "duckduckgo");
 // Private windows' own engine (#624, Orion's): empty for the normal one.
-// Only Summit's built-in engines: extensions' engines are not used there.
+// Summit's built-in engines and the user's own: extensions' engines are not
+// used there.
 void SetPrivateSearchEngine(std::string_view id);
 SearchEngine CurrentSearchEngine();
 SearchEngine CurrentSearchEngine(bool privateMode);

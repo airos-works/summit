@@ -29,8 +29,10 @@ after Helium's native bangs and Ardia's command bar.
     leaves out the 14 bangs Kagi lists as "AI Chatbots");
   - **Private windows** / **Search engine in private windows**: an engine of
     their own for private windows (Orion's option), "Same as above" by
-    default. Only Summit's built-in engines are offered, as extensions'
-    engines are not used in private windows.
+    default. Summit's built-in engines and the user's own are offered, as
+    extensions' engines are not used in private windows.
+- Tab after a site's address searches that site with its bang: see "Site
+  search and engines of your own" in `docs/browser-ui.md` (#721).
 
 Front ends: the logic is in `src/core`, so air/OS, Linux (GNOME, KDE) and
 Android resolve bangs; Preferences rows and the suggestions are on air/OS and

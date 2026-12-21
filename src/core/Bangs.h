@@ -38,6 +38,13 @@ struct Bang {
 // list's format flags say.
 std::optional<Bang> Resolve(std::string_view text, const Reserved& reserved = {});
 
+// The bang that searches a site, for "Tab to search" (SiteSearch.h): by host
+// ("youtube.com", without "www."; "wikipedia.org" is also its English site).
+struct SiteBang {
+    std::string trigger, name;
+};
+std::optional<SiteBang> ForHost(std::string_view host);
+
 struct Match {
     std::string trigger, name, host;
     // The text with this trigger in place of the one being typed.

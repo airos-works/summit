@@ -9,6 +9,7 @@
 #include "PageTweaks.h"
 #include "Protocol.h"
 #include "ReadingList.h"
+#include "SiteSearch.h"
 #include "Spaces.h"
 #include <cstdint>
 #include <tuple>
@@ -436,7 +437,15 @@ struct Profile {
     std::string interfaceStyle = "haiku";
     // The engine that searches text typed in the address field (SearchEngines()).
     std::string searchEngine = "duckduckgo", searchEngineFallback = "duckduckgo";
-    // Private windows' engine (#624): empty for the one above; a built-in one.
+    // Search engines and site searches of the user's own (#721, SiteSearch.h),
+    // synced. Saving one tidies and checks it (the answer is what is wrong,
+    // "" when it was saved) and gives a new one its id; removing the chosen
+    // engine goes back to the one before it. Both tell the address field.
+    CustomEngines customEngines;
+    std::string SaveCustomEngine(CustomEngine);
+    bool RemoveCustomEngine(const std::string& id);
+    // Private windows' engine (#624): empty for the one above; a built-in
+    // one or one of the user's own.
     std::string privateSearchEngine;
     // !bangs in the address field (#624, Bangs.h), and whether AI answer
     // services are among them.

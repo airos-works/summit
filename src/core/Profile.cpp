@@ -3,6 +3,7 @@
 #include "TabOrganizer.h"
 #include "EnergySaver.h"
 #include "Bangs.h"
+#include "AutoFill.h"
 #include "TimeCompat.h"
 #include "HistoryVisits.h"
 #include "UserAgent.h"
@@ -831,19 +832,37 @@ Profile Profile::FromJSON(const json& j, std::string& error)
             profile.interfaceStyle = style->get<std::string>();
             if (profile.interfaceStyle != "haiku" && profile.interfaceStyle != "safari") profile.interfaceStyle = "haiku";
         }
+        // The user's own engines (#721): unusable ones are left out. As many as
+        // sync can bring from several devices (SyncRecords.cpp), since one that
+        // is left out here is one the next sync deletes everywhere.
+        if (auto own = j.find("customEngines"); own != j.end() && own->is_object())
+            for (const auto& [id, item] : own->items()) {
+                if (profile.customEngines.size() >= 10000) break;
+                if (!IsCustomEngineID(id) || !item.is_object()) continue;
+                const auto text = [&](const char* name) {
+                    const auto value = item.find(name);
+                    return value != item.end() && value->is_string() ? value->get<std::string>() : std::string();
+                };
+                CustomEngine engine{id, text("name"), text("keyword"), text("address"), text("suggestions")};
+                // Two devices may have given two engines one keyword: both stay.
+                if (CheckCustomEngine(engine).empty()) profile.customEngines[id] = std::move(engine);
+            }
+        const auto usable = [&](const std::string& id) {
+            if (IsCustomEngineID(id)) return profile.customEngines.contains(id);
+            const auto known = SearchEngines();
+            return !id.starts_with("extension:") && std::any_of(known.begin(), known.end(), [&](const auto& engine) { return engine.id == id; });
+        };
         const auto fallback = j.value("searchEngineFallback", std::string("duckduckgo"));
-        for (const auto& known : SearchEngines())
-            if (!known.id.starts_with("extension:") && known.id == fallback) profile.searchEngineFallback = fallback;
+        if (usable(fallback)) profile.searchEngineFallback = fallback;
         if (auto engine = j.find("searchEngine"); engine != j.end()) {
             const auto id = engine->get<std::string>();
-            if (id.starts_with("extension:") && id.size() <= 512) profile.searchEngine = id;
-            for (const auto& known : SearchEngines())
-                if (id == known.id) profile.searchEngine = id;
+            if ((id.starts_with("extension:") && id.size() <= 512) || usable(id)) profile.searchEngine = id;
+            // One of the user's own that is gone (removed on another device).
+            else if (id.starts_with("custom:")) profile.searchEngine = profile.searchEngineFallback;
         }
         if (auto engine = j.find("privateSearchEngine"); engine != j.end() && engine->is_string()) {
             const auto id = engine->get<std::string>();
-            for (const auto& known : SearchEngines())
-                if (!known.id.starts_with("extension:") && id == known.id) profile.privateSearchEngine = id;
+            if (usable(id)) profile.privateSearchEngine = id;
         }
         profile.bangs = j.value("bangs", true);
         profile.bangsAI = j.value("bangsAI", true);
@@ -1791,6 +1810,14 @@ std::string Profile::Serialize() const
                 return apps;
             }()},
             {"interfaceStyle", interfaceStyle}, {"searchEngine", searchEngine}, {"searchEngineFallback", searchEngineFallback},
+            {"customEngines", [&] {
+                json list = json::object();
+                for (const auto& [id, engine] : customEngines) {
+                    list[id] = {{"name", engine.name}, {"keyword", engine.keyword}, {"address", engine.address}};
+                    if (!engine.suggestions.empty()) list[id]["suggestions"] = engine.suggestions;
+                }
+                return list;
+            }()},
             {"privateSearchEngine", privateSearchEngine}, {"bangs", bangs}, {"bangsAI", bangsAI}, {"commandPicks", [&] {
                 json picks = json::object();
                 for (const auto& [command, prefixes] : commandPicks)
@@ -1960,9 +1987,37 @@ bool Profile::SetExtensionActionPinned(const std::string& id, bool pinned)
 
 void Profile::ApplySearchSettings() const
 {
+    // By name, as the menus list them.
+    std::vector<SearchEngine> own;
+    for (const auto& [id, engine] : customEngines) own.push_back(AsSearchEngine(engine));
+    std::sort(own.begin(), own.end(), [](const auto& a, const auto& b) { return std::tie(a.name, a.id) < std::tie(b.name, b.id); });
+    SetCustomSearchEngines(std::move(own));
     SetSearchEngine(searchEngine, searchEngineFallback);
     SetPrivateSearchEngine(privateSearchEngine);
     bangs::Configure(bangs, bangsAI);
+}
+
+std::string Profile::SaveCustomEngine(CustomEngine engine)
+{
+    if (auto wrong = CheckCustomEngine(engine, customEngines); !wrong.empty()) return wrong;
+    if (!customEngines.contains(engine.id)) {
+        if (customEngines.size() >= kMaxCustomEngines) return "There are too many search engines. Remove one first.";
+        engine.id = "custom:" + autofill::NewID();
+    }
+    const auto id = engine.id;
+    customEngines[id] = std::move(engine);
+    ApplySearchSettings();
+    return {};
+}
+
+bool Profile::RemoveCustomEngine(const std::string& id)
+{
+    if (!customEngines.erase(id)) return false;
+    if (searchEngineFallback == id) searchEngineFallback = Profile().searchEngineFallback;
+    if (searchEngine == id) searchEngine = searchEngineFallback;
+    if (privateSearchEngine == id) privateSearchEngine.clear();
+    ApplySearchSettings();
+    return true;
 }
 
 bool Profile::ChooseSearchEngine(const std::string& id)

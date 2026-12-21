@@ -9,7 +9,7 @@ file(STRINGS ${CMAKE_SOURCE_DIR}/vendor/cld2/sources.list SUMMIT_CLD2_SOURCES)
 list(TRANSFORM SUMMIT_CLD2_SOURCES PREPEND "vendor/cld2/")
 add_library(summit_cld2 STATIC ${SUMMIT_CLD2_SOURCES})
 add_library(summit_core src/core/SavedDetails.cpp src/core/LocalSignIns.cpp src/core/SyncVault.cpp src/core/SyncRecords.cpp src/core/SyncTransport.cpp src/core/SyncPanel.cpp src/core/CloudSync.cpp
-    src/core/Address.cpp src/core/Bangs.cpp src/core/Calculator.cpp src/core/Commands.cpp src/core/SettingsIndex.cpp src/core/Shortcuts.cpp src/core/FirstRun.cpp src/core/PageLinks.cpp src/core/AutoFill.cpp src/core/PaymentCards.cpp src/core/Protocol.cpp src/core/HistoryVisits.cpp src/core/Profile.cpp src/core/ProfileWriter.cpp src/core/Bookmarks.cpp src/core/BookmarkIO.cpp src/core/BookmarkKeywords.cpp src/core/BookmarkQueries.cpp src/core/ExtensionBrowserData.cpp src/core/ExtensionPrivacy.cpp src/core/ExtensionArchiveInstall.cpp src/core/ExtensionCatalog.cpp src/core/ExtensionIdentity.cpp src/core/ExtensionStore.cpp src/core/ExtensionBlocklist.cpp
+    src/core/Address.cpp src/core/Bangs.cpp src/core/Calculator.cpp src/core/Commands.cpp src/core/SettingsIndex.cpp src/core/SiteSearch.cpp src/core/Shortcuts.cpp src/core/FirstRun.cpp src/core/PageLinks.cpp src/core/AutoFill.cpp src/core/PaymentCards.cpp src/core/Protocol.cpp src/core/HistoryVisits.cpp src/core/Profile.cpp src/core/ProfileWriter.cpp src/core/Bookmarks.cpp src/core/BookmarkIO.cpp src/core/BookmarkKeywords.cpp src/core/BookmarkQueries.cpp src/core/ExtensionBrowserData.cpp src/core/ExtensionPrivacy.cpp src/core/ExtensionArchiveInstall.cpp src/core/ExtensionCatalog.cpp src/core/ExtensionIdentity.cpp src/core/ExtensionStore.cpp src/core/ExtensionBlocklist.cpp
     src/core/ExtensionShortcut.cpp src/core/ExtensionUpdate.cpp src/core/ExtensionUpdateCheck.cpp src/core/ExtensionManagement.cpp src/core/UserAgent.cpp
     src/core/ExtensionPackage.cpp src/core/StoreOffer.cpp src/core/DownloadText.cpp src/core/DownloadHistory.cpp src/core/FormHistory.cpp src/core/Favicon.cpp src/core/InternalPages.cpp src/core/Zoom.cpp src/core/Suggest.cpp src/core/DevTools.cpp src/core/DevToolsFormat.cpp src/core/DevToolsElements.cpp src/core/PageSource.cpp
     src/core/Mcp.cpp src/core/McpHttp.cpp src/core/McpClients.cpp src/core/McpAgent.cpp src/core/McpInspector.cpp src/core/WebAppManifest.cpp src/core/Feeds.cpp src/core/FeedPages.cpp src/core/TabTiling.cpp src/core/TabHygiene.cpp src/core/TabOrganizer.cpp src/core/LinkRouting.cpp src/core/MouseGestures.cpp src/core/MemorySaver.cpp src/core/CloseQuestions.cpp src/core/SiteDefaults.cpp src/core/Spaces.cpp src/core/UpdateCheck.cpp src/core/ReleaseSignature.cpp src/core/ListsManifest.cpp src/core/Spelling.cpp src/core/PageLanguage.cpp src/core/TranslationModels.cpp src/core/LoadError.cpp src/core/TestingSwitches.cpp src/core/ProfileLock.cpp src/core/BrowserProfiles.cpp
@@ -206,6 +206,9 @@ add_test(NAME summit_commands COMMAND summit_commands_tests)
 add_executable(summit_settings_index_tests tests/SettingsIndexTests.cpp)
 target_link_libraries(summit_settings_index_tests PRIVATE summit_core)
 add_test(NAME summit_settings_index COMMAND summit_settings_index_tests ${CMAKE_SOURCE_DIR})
+add_executable(summit_site_search_tests tests/SiteSearchTests.cpp)
+target_link_libraries(summit_site_search_tests PRIVATE summit_core)
+add_test(NAME summit_site_search COMMAND summit_site_search_tests ${CMAKE_SOURCE_DIR}/resources/bangs)
 add_executable(summit_shortcuts_tests tests/ShortcutsTests.cpp)
 target_link_libraries(summit_shortcuts_tests PRIVATE summit_core)
 add_test(NAME summit_shortcuts COMMAND summit_shortcuts_tests)
