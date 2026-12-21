@@ -157,11 +157,14 @@ bool McpPrivateWindowsAllowed()
     return sPrivateWindows;
 }
 
-std::string RemoteControlDescription()
+std::string RemoteControlDescription(bool mcp)
 {
+    const auto activity = mcp ? mcp::Clients::Shared().Active(mcp::SteadySeconds()) : mcp::Clients::Activity();
     std::lock_guard lock(sRemoteControlLock);
-    if (!sMcpListening.empty() && !sAutomation.empty()) return sMcpListening + "; " + sAutomation;
-    return sMcpListening.empty() ? sAutomation : sMcpListening;
+    if (!activity || sMcpListening.empty()) return sAutomation;
+    const std::string use = (activity.client.empty() ? std::string("An MCP client") : "“" + activity.client + "”")
+        + " is using Summit. " + sMcpListening;
+    return sAutomation.empty() ? use : use + "; " + sAutomation;
 }
 
 void SetAutomationActive(const std::string& address)

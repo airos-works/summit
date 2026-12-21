@@ -20,7 +20,7 @@ Browser& browser()
 void BrowserWindow::remoteControlChanged()
 {
     auto& mcp = browser().mcp();
-    const auto description = mcp.remoteControlDescription();
+    const auto description = mcp.remoteControlDescription(*fModel);
     // The tabs whose dot changes.
     std::map<uint64_t, std::string> controlled;
     for (const auto& tab : fModel->tabs())
@@ -40,7 +40,8 @@ void BrowserWindow::remoteControlChanged()
     if (control)
         tip = control->client + " is acting in this tab through Summit's MCP server. Stop ends its session"
             + (control->agentTab ? " and closes its tabs." : ".");
-    const bool visible = !tip.empty();
+    // Not for a client's own tab while the client is idle: only Stop then.
+    const bool visible = !description.empty();
     auto* field = fAppTitle ? fAppTitle : fAddress;
     if (visible)
         gtk_widget_add_css_class(field, "remote-control");

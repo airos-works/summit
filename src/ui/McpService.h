@@ -69,11 +69,13 @@ std::vector<McpWindowEntry> McpWindows();
 std::vector<McpWindowEntry> McpAllWindows();
 bool McpPrivateWindowsAllowed();
 
-// Whether Summit is under remote control (the MCP server listening, or the
-// WebDriver automation socket open), for the address bar indicator
-// (#488): a short description, empty when it is not. Windows are sent
-// kRemoteControlChanged when it changes.
-std::string RemoteControlDescription();
+// Whether Summit is under remote control (an MCP client using its tools now,
+// mcp::Clients::Active, or the WebDriver automation socket open), for the
+// address bar indicator (#488): a short description, empty when it is not. A
+// server that only listens is not shown. mcp: whether MCP clients reach the
+// window that asks. Windows are sent kRemoteControlChanged when the server or
+// the socket changes, kAgentTabsChanged when a client starts using the tools.
+std::string RemoteControlDescription(bool mcp);
 void SetAutomationActive(const std::string& address);
 constexpr uint32 kRemoteControlChanged = 'mcrc';
 void McpRegisterWindow(const McpWindowEntry&);

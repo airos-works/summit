@@ -1,4 +1,5 @@
 #include "Mcp.h"
+#include "McpClients.h"
 #include <algorithm>
 #include <cctype>
 #include <exception>
@@ -199,6 +200,12 @@ Json Server::HandleMessage(const Json& message)
     if (method == "prompts/list") return Result(id, {{"prompts", Json::array()}});
     if (method == "tools/call") {
         if (!params.contains("name") || !params["name"].is_string()) return Error(id, -32602, "tools/call needs a tool name");
+        // The browser shows that a client is using it (Clients::Active).
+        struct Use {
+            const Caller caller = CurrentCaller();
+            Use() { Clients::Shared().ToolStarted(caller, SteadySeconds()); }
+            ~Use() { Clients::Shared().ToolFinished(caller.session, SteadySeconds()); }
+        } use;
         ToolResult result;
         try {
             result = Call(params["name"], params.value("arguments", Json::object()));

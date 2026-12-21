@@ -1965,6 +1965,8 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
     BLayoutBuilder::Group<>(fToolbar).Add(fStopAgent);
     fStopAgent->Hide();
     ShowRemoteControl();
+    // Opened while a client is using Summit: the indicator lapses here too.
+    PostMessage(kAgentTabsChanged);
 #endif
     if (fPrivate) {
         BLayoutBuilder::Group<>(fToolbar).Add(new PrivateBadge(fTor));
@@ -4484,23 +4486,24 @@ void BrowserWindow::OpenTabsForCommand(const BMessage& message, uint64 identifie
 void BrowserWindow::ShowRemoteControl()
 {
     if (!fStopAgent) return;
-    std::string description = RemoteControlDescription();
+    std::string description = RemoteControlDescription(!fPrivate || McpPrivateWindowsAllowed());
     if (description.empty() && fAutomated) description = "WebDriver automation";
+    const std::string control = fAgentClient.empty() ? std::string()
+        : "“" + fAgentClient + "” controls this tab. Stop ends its session and closes its tabs.";
     std::string tip;
-    if (!description.empty()) {
-        if (!fAgentClient.empty())
-            tip = "“" + fAgentClient + "” controls this tab. Stop ends its session and closes its tabs.\n";
-        tip += description + "\nPrograms with access can read and control pages. See Preferences › Developer.";
-    }
+    if (!description.empty())
+        tip = (control.empty() ? control : control + "\n") + description
+            + "\nPrograms with access can read and control pages. See Preferences › Developer.";
     static_cast<AddressControl*>(fAddress)->SetRemoteControl(tip);
-    if (description.empty() || fAgentSession.empty()) {
+    // Stop stays with a client's own tab between its actions.
+    if (fAgentSession.empty()) {
         if (!fStopAgent->IsHidden(fStopAgent)) fStopAgent->Hide();
         return;
     }
     auto* stop = new BMessage(kStopMcpClient);
     stop->AddString("session", fAgentSession.c_str());
     fStopAgent->SetMessage(stop);
-    fStopAgent->SetToolTip(tip.c_str());
+    fStopAgent->SetToolTip(control.c_str());
     if (fStopAgent->IsHidden(fStopAgent)) fStopAgent->Show();
 }
 

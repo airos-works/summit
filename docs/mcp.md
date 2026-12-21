@@ -39,9 +39,12 @@ Tor windows too). Preferences then say "(set by SUMMIT_MCP in the
 environment)". These are testing switches: an installed Summit ignores them
 unless it was started with `--testing` (#411), and then every window says so.
 
-While the server listens, the address bar shows a robot icon and diagonal
-stripes. Hover over the robot to see the address and port and any open
-WebDriver automation socket.
+While a client is using the tools, the address bar shows a robot icon and
+diagonal stripes, until 20 seconds after its last tool call. Hover over the
+robot to see the client's name, the address and port, and any open WebDriver
+automation socket. A server that only listens, and a client that is connected
+but idle, show nothing; Preferences › Developer says whether the server is on.
+Private and Tor windows show it only when clients may reach them.
 
 Connecting from the build host:
 
@@ -151,8 +154,8 @@ For an agent that uses sites rather than debugs them (after Ardia's
   preload no media (`leanLoading`, a page setting of the engine).
 - **Who is in control.** A tab an MCP client acted in during the last 20
   seconds, or one of its agent tabs, has an orange dot on its icon in the
-  tab strip. Select that tab and hover over the robot to see the client's
-  name from `initialize`. The toolbar also shows **Stop**. Clicking it ends
+  tab strip. Select that tab and hover over **Stop** in the toolbar to see the
+  client's name from `initialize`. Clicking Stop ends
   the session immediately, closes its agent tabs, and makes the client's
   next request return 403. The client must initialize again and get
   approval again if required.

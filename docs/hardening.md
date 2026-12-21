@@ -26,7 +26,8 @@ network neighbour, from the audit's issues #427, #488, #454, #476, #461, #456,
   saved as `"network"`); it reaches private and Tor windows only with "Also in
   private and Tor windows"; it stays off when no random token can be made;
   `/health` needs the token. The address bar shows a robot icon and diagonal
-  stripes while the server listens or WebDriver's automation socket is open.
+  stripes while a client is using the MCP tools (until 20 seconds after its
+  last call) or WebDriver's automation socket is open.
 - WebDriver: `summitdriver` listens on 127.0.0.1 by default (`--host=all` for
   every interface; Host and Origin are checked upstream); Summit opens the
   automation socket only on 127.0.0.1 (`SUMMIT_REMOTE_AUTOMATION=1`, a

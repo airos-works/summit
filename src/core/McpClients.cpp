@@ -76,6 +76,7 @@ void Clients::End(const std::string& id, bool stopped)
         auto it = fSessions.find(id);
         if (it == fSessions.end()) return;
         for (const auto& [tab, lean] : it->second.agentTabs) tabs.push_back(tab);
+        fToolUse.erase(id);
         if (stopped) {
             // Stop: the client must be approved again, whatever it had.
             fAllowedUntil.erase(ClientKey(it->second.caller));
@@ -194,6 +195,51 @@ std::vector<Clients::Driving> Clients::DrivenTabs(int64_t now) const
     return driven;
 }
 
+void Clients::ToolStarted(const Caller& caller, int64_t now)
+{
+    bool fresh = false;
+    {
+        std::lock_guard lock(fLock);
+        // Stopped or ended since the request came in.
+        if (!caller.session.empty()) {
+            auto it = fSessions.find(caller.session);
+            if (it == fSessions.end() || it->second.approval == Approval::Denied) return;
+        }
+        const Activity before = ActiveLocked(now);
+        ToolUse& use = fToolUse[caller.session];
+        use.client = caller.client;
+        use.last = now;
+        ++use.running;
+        fresh = !before || before.client != caller.client;
+    }
+    if (fresh) Changed();
+}
+
+void Clients::ToolFinished(const std::string& session, int64_t now)
+{
+    std::lock_guard lock(fLock);
+    auto it = fToolUse.find(session);
+    if (it == fToolUse.end()) return;
+    if (it->second.running > 0) --it->second.running;
+    it->second.last = now;
+}
+
+Clients::Activity Clients::ActiveLocked(int64_t now) const
+{
+    Activity activity;
+    for (const auto& [session, use] : fToolUse) {
+        const int64_t seconds = use.running ? kDrivingSeconds : kDrivingSeconds - (now - use.last);
+        if (seconds > activity.seconds) activity = {seconds, use.client};
+    }
+    return activity;
+}
+
+Clients::Activity Clients::Active(int64_t now) const
+{
+    std::lock_guard lock(fLock);
+    return ActiveLocked(now);
+}
+
 void Clients::AddAgentTab(const std::string& id, const std::string& tab, bool lean)
 {
     {
@@ -254,6 +300,7 @@ void Clients::Reset()
     std::lock_guard lock(fLock);
     fSessions.clear();
     fAllowedUntil.clear();
+    fToolUse.clear();
 }
 
 void Clients::Changed()

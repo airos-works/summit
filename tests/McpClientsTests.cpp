@@ -81,6 +81,30 @@ int main()
     Expect(!clients.Exists(idle) && closed == std::vector<std::string>({"2.1"}), "idle sessions end with their tabs");
     Expect(LocalAddress("127.0.0.1") && LocalAddress("::1") && !LocalAddress("10.0.2.2"), "local addresses");
 
+    // In use: from a tool call until kDrivingSeconds after it finished.
+    clients.Reset();
+    const auto worker = clients.Begin("Claude Code", "127.0.0.1", 400);
+    Expect(!clients.Active(400), "connected only: not in use");
+    changes = 0;
+    clients.ToolStarted({worker, "Claude Code", "127.0.0.1"}, 400);
+    Expect(changes == 1 && clients.Active(400).client == "Claude Code", "a tool call: in use, told once");
+    Expect(bool(clients.Active(500)), "a long call stays in use");
+    clients.ToolFinished(worker, 500);
+    Expect(clients.Active(505).seconds == Clients::kDrivingSeconds - 5, "seconds left");
+    clients.ToolStarted({worker, "Claude Code", "127.0.0.1"}, 510);
+    clients.ToolFinished(worker, 510);
+    Expect(changes == 1, "still in use: not told again");
+    Expect(!clients.Active(510 + Clients::kDrivingSeconds), "then no longer in use");
+    clients.ToolStarted({worker, "Claude Code", "127.0.0.1"}, 600);
+    clients.End(worker, true);
+    Expect(!clients.Active(600), "Stop ends it at once");
+    clients.ToolFinished(worker, 601);
+    clients.ToolStarted({worker, "Claude Code", "127.0.0.1"}, 601);
+    Expect(!clients.Active(601), "a stopped session does not count");
+    clients.ToolStarted({}, 700);
+    clients.ToolFinished({}, 700);
+    Expect(clients.Active(701) && clients.Active(701).client.empty(), "a client without a session counts");
+
     // Through the transport: initialize gives a session id; approval is asked.
     clients.Reset();
     Server server("Summit", "1", "");
@@ -106,6 +130,15 @@ int main()
     request.body = R"({"jsonrpc":"2.0","id":2,"method":"tools/list"})";
     response = RespondHttp(server, options, request, keepAlive);
     Expect(response.starts_with("HTTP/1.1 200") && asked == 1, "then not asked again");
+    Expect(!clients.Active(SteadySeconds()), "initialize and tools/list are not use");
+    bool during = false;
+    server.Add({"probe", "", Schema(), [&](const Json&) {
+        during = bool(clients.Active(SteadySeconds()));
+        return ToolResult::Text("ok");
+    }});
+    request.body = R"({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"probe"}})";
+    RespondHttp(server, options, request, keepAlive);
+    Expect(during && clients.Active(SteadySeconds()).client == "mcp.py", "tools/call is use");
     request.headers["mcp-session-id"] = "summit-bogus";
     Expect(RespondHttp(server, options, request, keepAlive).starts_with("HTTP/1.1 404"), "unknown session: 404");
     request.headers.erase("mcp-session-id");

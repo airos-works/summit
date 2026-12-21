@@ -702,13 +702,15 @@ void BrowserWindow::AgentTabsChanged()
     };
     std::set<int64> agentTabs;
     std::string session, client;
-    bool driven = false;
+    // Seconds until something shown here lapses; 0: nothing does.
+    int64_t lapse = clients.Active(now).seconds;
     int64_t newest = 0;
     for (const auto& item : clients.DrivenTabs(now)) {
         const int64 id = idOf(item.tab);
         if (!id || !FindTabByID(id)) continue;
         agentTabs.insert(id);
-        driven = true;
+        const int64_t left = item.when + mcp::Clients::kDrivingSeconds - now;
+        lapse = lapse ? std::min(lapse, left) : left;
         if (id == fSelected && item.when >= newest) {
             // The tooltip names the client that acted last.
             newest = item.when;
@@ -726,20 +728,19 @@ void BrowserWindow::AgentTabsChanged()
             client = caller && !caller->client.empty() ? caller->client : "An MCP client";
         }
     }
-    // Driving lapses kDrivingSeconds after a client's last action: look again then.
+    // The robot and the driven tabs lapse kDrivingSeconds after a client's
+    // last action: look again then.
     fAgentRunner.reset();
-    if (driven) {
+    if (lapse > 0) {
         BMessage again(kAgentTabsChanged);
         fAgentRunner = std::make_unique<BMessageRunner>(BMessenger(this), &again,
-            bigtime_t(mcp::Clients::kDrivingSeconds + 1) * 1000000, 1);
+            bigtime_t(lapse) * 1000000, 1);
     }
     const bool changed = agentTabs != fAgentTabs;
     fAgentTabs = std::move(agentTabs);
-    if (session != fAgentSession || client != fAgentClient) {
-        fAgentSession = session;
-        fAgentClient = client;
-        ShowRemoteControl();
-    }
+    fAgentSession = session;
+    fAgentClient = client;
+    ShowRemoteControl();
     if (changed) RefreshChrome();
 }
 

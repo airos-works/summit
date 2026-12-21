@@ -69,6 +69,20 @@ public:
         int64_t when = 0;
     };
     std::vector<Driving> DrivenTabs(int64_t now) const;
+    // Tool calls, in a tab or not and with a session or not: while one runs
+    // and for kDrivingSeconds after the last, a client is using the browser
+    // (the address bar's robot and stripes). Connecting, listing the tools
+    // and pings do not count. Server::HandleMessage reports them.
+    void ToolStarted(const Caller&, int64_t now);
+    void ToolFinished(const std::string& session, int64_t now);
+    struct Activity {
+        // Seconds until it lapses if nothing more happens; 0: not in use.
+        int64_t seconds = 0;
+        // The client that acted last; empty when it gave no name.
+        std::string client;
+        explicit operator bool() const { return seconds > 0; }
+    };
+    Activity Active(int64_t now) const;
     // Agent-owned tabs: opened by a session, closed when it ends.
     void AddAgentTab(const std::string& session, const std::string& tab, bool lean);
     bool AgentTab(const std::string& tab, std::string* session = nullptr, bool* lean = nullptr) const;
@@ -90,9 +104,17 @@ private:
         std::map<std::string, int64_t> acted;
         std::map<std::string, bool> agentTabs;
     };
+    struct ToolUse {
+        std::string client;
+        int64_t last = 0;
+        int running = 0;
+    };
+    Activity ActiveLocked(int64_t now) const;
     void Changed();
     mutable std::mutex fLock;
     std::map<std::string, Session> fSessions;
+    // By session; "" for clients that send none.
+    std::map<std::string, ToolUse> fToolUse;
     // Allowed for 30 minutes, by ClientKey: until when.
     std::map<std::string, int64_t> fAllowedUntil;
     std::set<std::string> fAlways;

@@ -851,12 +851,19 @@ void McpService::controlChanged()
     for (const auto& window : fBrowser.windows())
         if (window->delegate())
             window->delegate()->remoteControlChanged();
-    // Driving ends kDrivingSeconds after a client's last action: look again then.
+    // The indicator and the driven tabs lapse kDrivingSeconds after a client's
+    // last action: look again then.
     if (fControlSource)
         g_source_remove(fControlSource);
     fControlSource = 0;
-    if (!summit::mcp::Clients::Shared().DrivenTabs(summit::mcp::SteadySeconds()).empty())
-        fControlSource = g_timeout_add_seconds_once(summit::mcp::Clients::kDrivingSeconds + 1, [](gpointer data) {
+    const auto now = summit::mcp::SteadySeconds();
+    int64_t lapse = summit::mcp::Clients::Shared().Active(now).seconds;
+    for (const auto& driven : summit::mcp::Clients::Shared().DrivenTabs(now)) {
+        const int64_t left = driven.when + summit::mcp::Clients::kDrivingSeconds - now;
+        lapse = lapse ? std::min(lapse, left) : left;
+    }
+    if (lapse > 0)
+        fControlSource = g_timeout_add_seconds_once(static_cast<guint>(lapse), [](gpointer data) {
             auto* self = static_cast<McpService*>(data);
             self->fControlSource = 0;
             self->controlChanged();
@@ -1060,11 +1067,14 @@ std::string McpService::clientConfiguration() const
     return entry.dump(2) + "\n\nclaude mcp add --transport http summit " + url + " --header \"Authorization: Bearer " + token() + "\"\n";
 }
 
-std::string McpService::remoteControlDescription() const
+std::string McpService::remoteControlDescription(const Window& window) const
 {
-    if (!running())
+    if (!running() || (window.isPrivate() && !gPrivateAllowed))
         return {};
-    return "Debugging tools can control Summit (MCP server on " + fListening + (localOnly() ? ", this computer only" : ", every network interface")
+    const auto activity = summit::mcp::Clients::Shared().Active(summit::mcp::SteadySeconds());
+    if (!activity)
+        return {};
+    return (activity.client.empty() ? std::string("An MCP client") : activity.client) + " is using Summit (MCP server on " + fListening + (localOnly() ? ", this computer only" : ", every network interface")
         + "). Preferences › Developer turns it off.";
 }
 

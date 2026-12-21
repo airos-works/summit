@@ -59,8 +59,9 @@ public:
     std::string status() const;
     // The client configuration: an mcpServers entry and a claude command.
     std::string clientConfiguration() const;
-    // For the windows' badge (#488): "" when no client can connect.
-    std::string remoteControlDescription() const;
+    // For a window's address bar indicator (#488): "" unless a client that
+    // reaches the window is using the tools now (mcp::Clients::Active).
+    std::string remoteControlDescription(const Window&) const;
     // A client in control of a tab (#648, core/McpClients.h): one that acted
     // in it in the last seconds, or the session whose agent tab it is.
     // Main loop; the interfaces show it in the tab and the toolbar.

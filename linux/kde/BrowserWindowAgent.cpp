@@ -43,7 +43,7 @@ QString qt(const std::string& text)
 void BrowserWindow::remoteControlChanged()
 {
     auto& mcp = browser().mcp();
-    const auto description = mcp.remoteControlDescription();
+    const auto description = mcp.remoteControlDescription(*m_model);
     std::map<uint64_t, std::string> controlled;
     for (const auto& tab : m_model->tabs())
         if (const auto control = mcp.control(*m_model, *tab))
@@ -62,7 +62,8 @@ void BrowserWindow::remoteControlChanged()
     if (control)
         tip = control->client + " is acting in this tab through Summit's MCP server. Stop ends its session"
             + (control->agentTab ? " and closes its tabs." : ".");
-    const bool visible = !tip.empty();
+    // Not for a client's own tab while the client is idle: only Stop then.
+    const bool visible = !description.empty();
     m_remoteControl->setToolTip(qt(tip));
     m_remoteControl->setAccessibleDescription(qt(tip));
     m_stopAgent->setToolTip(qt(tip));

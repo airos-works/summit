@@ -531,7 +531,8 @@ public:
     // Block Element… (#320, ElementPicker.h): an element was picked; ask for
     // the rule (ElementPicker::preview and finish, once). close: the page
     // went, the question goes (finish is not called then).
-    // The MCP server started or stopped (#488): the address field indicator
+    // An MCP client started or stopped using the tools, or the server did
+    // (#488): the address field indicator
     // (Browser::mcp().remoteControlDescription(), "" for none).
     virtual void remoteControlChanged() { }
     // An MCP client's first request (#648, McpClients.h) when Preferences ›
