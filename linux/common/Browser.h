@@ -25,6 +25,7 @@
 #include "common/AutoFill.h"
 #include "core/BookmarkIcons.h"
 #include "core/BrowserProfiles.h"
+#include "core/ChromeReveal.h"
 #include "core/FirstRun.h"
 #include "core/McpClients.h"
 #include "core/TabTiling.h"
@@ -494,6 +495,17 @@ public:
     virtual void tabPinnedChanged(Tab&) { }
     // The window's type ("popup": no tab strip), or its title preface changed.
     virtual void windowChromeChanged() { }
+    // Compact Mode and Focus Mode (#686): one was turned on or off, or what
+    // shows of the hidden chrome changed (Window::chromeShown): shows that.
+    virtual void chromeChanged() { }
+    // While hidden chrome is revealed: how far down and right it reaches in
+    // the window, and whether it is in use (its text field has the focus, a
+    // menu or dialog is open, a button pressed in it is down), so stays.
+    struct ChromeInUse {
+        double top = 0, side = 0;
+        bool held = false;
+    };
+    virtual ChromeInUse chromeInUse() { return {}; }
     // A newer Summit is out (#481): offer its release page (page), where the
     // packages are.
     virtual void updateAvailable(const std::string& version, const std::string& page) { }
@@ -788,6 +800,24 @@ public:
     // group's tabs joins it, and a pinned one leaves. After tabs change.
     void normalizeGroups();
 
+    // Compact Mode and Focus Mode (#686, WindowChrome.cpp), as air/OS's: the
+    // window's chrome hides until the pointer rests at the window's edge.
+    // Compact Mode is remembered for new windows, Focus Mode for a web app's
+    // next window; both are in the session. Pop-ups have neither.
+    bool compactMode() const { return fCompact; }
+    bool focusMode() const { return fFocus; }
+    void setCompactMode(bool);
+    void setFocusMode(bool);
+    void restoreChrome(const summit::WindowSession&);
+    bool chromeHides() const { return fReveal.hides(); }
+    summit::ChromeReveal::Shown chromeShown() const { return fReveal.shown(); }
+    // The pointer in the window (its size), and gone from it.
+    void chromePointerMoved(double x, double y, double width, double height);
+    void chromePointerLeft();
+    // Shows hidden chrome at once: before the address field takes the
+    // focus, or a menu of the toolbar opens.
+    void revealChrome(bool top = true, bool side = false);
+
     // "normal", or "popup" for a window an extension opened as one (no tab strip).
     const std::string& type() const { return fType; }
     void setType(const std::string&);
@@ -820,6 +850,16 @@ private:
     RecentTabCycle<uint64_t> fTabCycle;
     bool fClosing = false;
     bool fAttention = false;
+    // Compact Mode and Focus Mode (WindowChrome.cpp).
+    bool fCompact = false, fFocus = false, fPageFullscreen = false;
+    summit::ChromeReveal fReveal;
+    guint fChromeSource = 0;
+    std::vector<uint64_t> fOpenedBehind;
+    // The modes, the tabs' place or a full-screen page changed.
+    void updateChrome(bool modeChanged = false);
+    void setPageFullscreen(bool);
+    void timeChrome();
+    void noticeBackgroundTab(const Tab&);
     // The tab close() is taking out of the interface: GNOME's tab view asks
     // to close it again from inside that, which must not close it twice.
     Tab* fRemoving = nullptr;

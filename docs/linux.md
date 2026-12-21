@@ -933,6 +933,13 @@ used a key (its `doneWithKeyEvent` is empty), so Summit's command always
 wins (air/OS's "Summit's command"); the per-command choice and "press
 again" are not offered.
 
+## Compact Mode and Focus Mode (#686)
+
+View › Compact Mode (Ctrl+Alt+S) and View › Focus Mode (Ctrl+Shift+F) hide
+the bars and the tabs until the pointer rests at the window's edge or the
+keyboard asks for them. The rules, the differences from air/OS and what was
+checked are in [browser-ui.md](browser-ui.md) "Compact Mode and Focus Mode".
+
 ## First-run setup (#647)
 
 Added 18 December 2026. As air/OS's ([first-run.md](first-run.md)): over

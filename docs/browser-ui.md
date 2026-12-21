@@ -581,8 +581,9 @@ writes; PNG images and style sheets load from the archive).
 
 ## Compact Mode and Focus Mode (#630)
 
-Two ways to give the page the whole window on air/OS. GNOME and KDE are a
-follow-up (#686).
+Two ways to give the page the whole window. This section is air/OS's; GNOME
+and KDE have the same two modes, with the differences under "On GNOME and
+KDE" below (#686).
 
 - **View › Compact Mode** (Command-Option-S) hides the menu bar, the
   toolbar, the bookmarks bar and the tabs: the tab row, or the vertical
@@ -646,6 +647,45 @@ used on llvmpipe, so whether the revealed bars stay clean over a playing
 GPU video was not seen; the design above is why they should. A web app
 window opening in Focus Mode was not tried in the VM either (the code path
 is the window's own Focus Mode, read from the app's setting).
+
+### On GNOME and KDE (#686)
+
+The settings, the sessions and the rules above are the same (the 6-pixel
+edges, the 120 ms rest, 150 ms after the pointer leaves the bars, one second
+after it leaves the window). Different:
+
+- **Shortcuts:** Ctrl+Alt+S for Compact Mode, Ctrl+Shift+F for Focus Mode.
+  Both are in View, in the command palette and in Preferences › Shortcuts.
+- **GNOME floats the bars over the page**: it keeps its size, only the
+  sidebar moves it aside. **KDE pushes the page down**, as air/OS does: its
+  page is a GL widget among the window's others.
+- **By keyboard:** Ctrl+L, Ctrl+T and F10 (the main menu) bring the bars;
+  Tab from the address field goes on through the toolbar and also shows the
+  sidebar. Escape in the bars goes back to the page, and they hide. In the
+  address field the first Escape closes the suggestions, the second restores
+  the address and goes to the page.
+- KDE's title bar is the window manager's and stays; GNOME's window buttons
+  are in the bars and hide with them.
+- The notice for a tab opened in the background is GNOME's toast and KDE's
+  message line.
+
+**How it works.** `src/core/ChromeReveal.h` decides what shows (pointer,
+rests, holds, times; `summit_chrome_reveal_tests`).
+`linux/common/WindowChrome.cpp` has a window's modes and a 50 ms timer that
+runs only while an edge is touched or bars are shown. Each shell's
+`BrowserWindowChrome.cpp` reports the pointer and what is in use (the focus,
+menus, dialogs, a dragged tab) and shows and hides its widgets. Crossing
+events do not count as pointer moves: the toolkits send them, with places
+the pointer never was at, when a menu closes.
+
+**Checked** 22 December 2026 in the test container (cage, headless, 1280 x
+720), on both shells: both modes with horizontal and vertical tabs and a
+bookmarks bar, by pointer and by keyboard alone; both modes after quitting
+and starting; a new window opening compact; a web app opening in Focus Mode;
+the background-tab notice. 45 screenshots in a row while the bars, and then
+the sidebar, came and went four times: the page was drawn whole in all 180.
+**Not checked:** a desktop session with a real screen and mouse, touch, and
+dragging a tab with the bars hidden.
 
 ## Website colours, Page Tweaks and media cards (#643, #637, #646)
 

@@ -305,6 +305,7 @@ GtkWidget* ShortcutsWindow()
             { "New Tab", "win.new-tab" }, { "Close Tab", "win.close-tab" }, { "Close Window", "win.close-window" },
             { "Reopen Closed Tab", "win.reopen-tab" }, { "Open File", "win.open-file" },
             { "Next Tab", "win.next-tab" }, { "Previous Tab", "win.previous-tab" }, { "Full Screen", "win.fullscreen" },
+            { "Compact Mode", "win.compact-mode" }, { "Focus Mode", "win.focus-mode" },
             { "Quit", "app.quit" } } },
         { "Navigation", {
             { "Back", "win.back" }, { "Forward", "win.forward" }, { "Home", "win.home" }, { "Reload", "win.reload" },
@@ -652,6 +653,8 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
         // AutoFill's list, while it shows, has Up, Down, Enter and Escape.
         if (self->autoFillKey(keyval))
             return TRUE;
+        if (self->chromeKey(keyval, state))
+            return TRUE;
         auto shortcut = ExtensionKeys(keyval, state);
         return shortcut && self->fModel && browser().extensions().handleShortcut(*shortcut, *self->fModel);
     }), this);
@@ -837,6 +840,8 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     g_menu_append(viewMenu, "Vertical Tabs", "win.vertical-tabs");
     g_menu_append(viewMenu, "Collapse Sidebar", "win.collapse-tabs");
     g_menu_append(viewMenu, "Bookmarks Bar", "win.bookmarks-bar");
+    g_menu_append(viewMenu, "Compact Mode", "win.compact-mode");
+    g_menu_append(viewMenu, "Focus Mode", "win.focus-mode");
     g_menu_append(viewMenu, "Page Tweaks…", "win.page-tweaks");
     g_menu_append_submenu(section, "View", G_MENU_MODEL(viewMenu));
     g_object_unref(viewMenu);
@@ -945,6 +950,7 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     g_menu_append_section(menu, nullptr, G_MENU_MODEL(section));
     g_object_unref(section);
     auto* menuButton = gtk_menu_button_new();
+    fMenuButton = menuButton;
     gtk_menu_button_set_icon_name(GTK_MENU_BUTTON(menuButton), "open-menu-symbolic");
     gtk_menu_button_set_menu_model(GTK_MENU_BUTTON(menuButton), G_MENU_MODEL(menu));
     gtk_menu_button_set_primary(GTK_MENU_BUTTON(menuButton), TRUE);
@@ -1600,17 +1606,8 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     auto* addressKeys = gtk_event_controller_key_new();
     gtk_event_controller_set_propagation_phase(addressKeys, GTK_PHASE_CAPTURE);
     g_signal_connect(addressKeys, "key-pressed", G_CALLBACK(+[](GtkEventControllerKey*, guint keyval, guint, GdkModifierType, BrowserWindow* self) -> gboolean {
-        if (keyval == GDK_KEY_Escape) {
-            if (gtk_widget_get_visible(self->fSuggestions)) {
-                self->hideSuggestions();
-                return TRUE;
-            }
-            self->fEditingAddress = false;
-            self->updateAddress(true);
-            if (auto* tab = self->selectedTab(); tab && tab->view())
-                gtk_widget_grab_focus(self->tabContainer(*tab));
-            return TRUE;
-        }
+        if (keyval == GDK_KEY_Escape)
+            return self->escapeAddress();
         if ((keyval == GDK_KEY_Down || keyval == GDK_KEY_Up) && gtk_widget_get_visible(self->fSuggestions)) {
             auto* list = GTK_LIST_BOX(self->fSuggestionList);
             auto* row = gtk_list_box_get_selected_row(list);
@@ -1900,6 +1897,7 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     }), this);
 
     installActions();
+    installChrome();
     installExtensionActions();
     updateToolbar();
     updateBookmarksBar();
@@ -2057,6 +2055,9 @@ void BrowserWindow::installActions()
             }
         } },
         { "stop", [](BrowserWindow* self, GVariant*) {
+            // The window's accelerator has Escape before the focused widget.
+            if (self->escapeAddress() || self->chromeKey(GDK_KEY_Escape, GdkModifierType(0)))
+                return;
             if (auto* tab = self->selectedTab())
                 browser().stop(*tab);
         } },
@@ -2624,8 +2625,7 @@ void BrowserWindow::installActions()
                     if (auto url = summit::WebActionURL(text); !url.empty()) {
                         window->fEditingAddress = false;
                         window->fModel->goResolved(url);
-                        if (auto* selected = window->selectedTab(); selected && selected->view())
-                            gtk_widget_grab_focus(window->tabContainer(*selected));
+                        window->focusPage();
                     } else {
                         window->fEditingAddress = true;
                         window->fSettingAddress = true;
@@ -4015,8 +4015,7 @@ void BrowserWindow::activateAddress()
     hideSuggestions();
     fEditingAddress = false;
     fModel->acceptSuggestion(text, tabID, engine);
-    if (auto* tab = selectedTab(); tab && tab->view())
-        gtk_widget_grab_focus(tabContainer(*tab));
+    focusPage();
 }
 
 std::string BrowserWindow::updateSuggestions(bool complete)
@@ -4132,6 +4131,7 @@ std::string_view CommandAction(std::string_view id)
         {"copy-clean-link", "win.copy-clean-link"}, {"copy-address", "win.copy-address"}, {"copy-markdown", "win.copy-markdown"},
         {"copy-highlight-link", "win.copy-highlight-link"}, {"start-speaking", "win.start-speaking"}, {"share", "win.share"},
         {"install-app", "win.install-app"}, {"vertical-tabs", "win.vertical-tabs"}, {"bookmarks-bar", "win.bookmarks-bar"},
+        {"compact-mode", "win.compact-mode"}, {"focus-mode", "win.focus-mode"}, {"task-manager", "win.task-manager"},
         {"lock-private-windows", "win.lock-private-windows"}, {"preferences", "app.preferences"},
     };
     for (const auto& [command, action] : actions)
@@ -4178,14 +4178,29 @@ void BrowserWindow::runCommand(const std::string& id, const std::string& typed)
     hideSuggestions();
     fEditingAddress = false;
     updateAddress(true);
-    if (auto* tab = selectedTab(); tab && tab->view())
-        gtk_widget_grab_focus(tabContainer(*tab));
+    focusPage();
     if (summit::commands::IsSettings(*command)) {
         if (browser().preferencesOpener) browser().preferencesOpener(std::string(summit::commands::Section(*command)));
         return;
     }
     if (const auto action = commandAction(id); !action.empty())
         gtk_widget_activate_action(fWindow, action.c_str(), nullptr);
+}
+
+// Escape in the address field: first the suggestions go, then the typed text
+// and the focus goes to the page.
+bool BrowserWindow::escapeAddress()
+{
+    if (!addressHasFocus())
+        return false;
+    if (gtk_widget_get_visible(fSuggestions)) {
+        hideSuggestions();
+        return true;
+    }
+    fEditingAddress = false;
+    updateAddress(true);
+    focusPage();
+    return true;
 }
 
 // GTK 4 gives the focus to the entry's text widget, not to the entry.
@@ -4204,6 +4219,9 @@ void BrowserWindow::hideSuggestions()
 
 void BrowserWindow::focusAddressField()
 {
+    // Compact Mode's hidden toolbar comes back first (#686).
+    if (fModel)
+        fModel->revealChrome(true);
     gtk_widget_grab_focus(fAddress);
     gtk_editable_select_region(GTK_EDITABLE(fAddress), 0, -1);
 }
@@ -4355,7 +4373,7 @@ void BrowserWindow::tabChanged(Tab& tab, unsigned changes)
         updatePasswords();
     if (changes & HoverChanged) {
         gtk_label_set_text(GTK_LABEL(fStatus), tab.hoveredLink().c_str());
-        gtk_widget_set_visible(fStatus, !tab.hoveredLink().empty());
+        gtk_widget_set_visible(fStatus, !tab.hoveredLink().empty() && fModel->chromeShown().status);
     }
     if (changes & ZoomChanged) {
         if (!summit::IsDefaultZoom(tab.zoom())) {
@@ -4582,7 +4600,7 @@ void BrowserWindow::updateTabLayout()
     gtk_widget_set_visible(fTitleBar, shown && !vertical);
     adw_header_bar_set_show_start_title_buttons(ADW_HEADER_BAR(fToolbar), !shown || vertical);
     adw_header_bar_set_show_end_title_buttons(ADW_HEADER_BAR(fToolbar), !shown || vertical);
-    gtk_widget_set_visible(fTabSidebar, shown && vertical);
+    gtk_widget_set_visible(fTabSidebar, shown && vertical && fModel->chromeShown().side);
     if (vertical != !!fTabSelection) {
         if (vertical) {
             // The view's pages: the pinned ones as the grid's tiles, the
@@ -4696,8 +4714,7 @@ void BrowserWindow::fullscreenChanged(Tab&, bool fullscreen)
 {
     fFullscreenPage = fullscreen;
     gtk_widget_set_visible(fSidebarBox, !fullscreen && fSidebarView);
-    updateTabLayout();
-    adw_toolbar_view_set_reveal_top_bars(ADW_TOOLBAR_VIEW(fToolbarView), !fullscreen);
+    chromeChanged(); // the bars and the tabs hide too
     if (fullscreen)
         gtk_window_fullscreen(GTK_WINDOW(fWindow));
     else

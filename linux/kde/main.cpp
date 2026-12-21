@@ -91,6 +91,7 @@ bool openSessionWindows(const std::vector<summit::WindowSession>& session)
             // Pinned, with its page and name; its last use (#632, #633).
             Browser::shared().restoreTab(tab, saved, i);
         }
+        model.restoreChrome(saved);
         model.restoreTilings(saved.tilings);
         model.restoreGroups(saved.groups, saved.tabGroups);
         Browser::shared().extensions().restoreSidebar(model, saved.sidebar);

@@ -200,6 +200,8 @@ public:
     void websiteColorChanged() override;
     void pageTweaksChanged() override;
     void mediaCardsChanged() override;
+    void chromeChanged() override;
+    ChromeInUse chromeInUse() override;
     void profilesChanged() override;
     void showTorSettings() override;
     // Tab tiling (#336): the tile area shows the selected tab's tiling.
@@ -222,6 +224,7 @@ public:
 protected:
     void closeEvent(QCloseEvent*) override;
     void showEvent(QShowEvent*) override;
+    void resizeEvent(QResizeEvent*) override;
     void roundTorSize();
     bool m_torSized = false;
     void reportCoverage();
@@ -377,6 +380,23 @@ private:
     QWidget* m_mediaCards = nullptr; // at the sidebar's foot
     // The extension's theme, which website colours (#643) are put into.
     desktop::ExtensionTheme m_extensionTheme;
+    // Compact Mode and Focus Mode (#686, BrowserWindowChrome.cpp).
+    void installChrome();
+    void chromePointerEvent(QEvent*);
+    ChromeInUse chromeExtent() const;
+    bool focusInChrome() const;
+    bool bookmarksBarWanted() const;
+    void showChromeParts();
+    void focusPage();
+    void withChrome(std::function<void()>);
+    void openExtensionPopup(const summit::desktop::Extensions::Popup&);
+    QAction* m_compactMode = nullptr;
+    QAction* m_focusMode = nullptr;
+    QWidget* m_revealStrip = nullptr; // Focus Mode's line at the top
+    QPointer<QObject> m_chromeWindow; // whose events chromePointerEvent sees
+    bool m_chromePressed = false; // a button pressed in the chrome is down
+    int m_chromeWanted = 0; // withChrome's waits
+    uint64_t m_popupSerial = 0; // the extension popup asked for last
 
     summit::desktop::Window* m_model = nullptr;
     QToolBar* m_toolbar = nullptr;

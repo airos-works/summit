@@ -132,6 +132,11 @@ void BrowserWindow::showDownloads()
         m_downloadsPanel->raise();
         return;
     }
+    // Under its button, which Compact Mode may have hidden (#686).
+    if (m_model->chromeHides() && !m_model->chromeShown().top) {
+        withChrome([this] { showDownloads(); });
+        return;
+    }
     auto* panel = new DownloadsPanel(m_downloadsButton, this);
     panel->setAttribute(Qt::WA_DeleteOnClose);
     panel->setFrameShape(QFrame::StyledPanel);

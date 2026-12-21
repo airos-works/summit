@@ -87,6 +87,7 @@
 #include <QToolButton>
 #include <QUrl>
 #include <QVBoxLayout>
+#include <QWindow>
 
 #include <algorithm>
 #include <ctime>
@@ -1340,23 +1341,25 @@ BrowserWindow::BrowserWindow(bool isPrivate, bool tor)
     addAction(showBar);
     connect(showBar, &QAction::toggled, this, [this](bool shown) {
         menuBar()->setProperty("showMenuBar", shown);
-        menuBar()->setVisible(shown && !m_fullscreenPage);
+        menuBar()->setVisible(shown && !m_fullscreenPage && (!m_model || m_model->chromeShown().top));
     });
     menuBar()->hide();
     menuButton->setMenu(menu);
     auto* openMenu = new QAction(this);
     openMenu->setShortcut(QKeySequence(Qt::Key_F10));
     connect(openMenu, &QAction::triggered, this, [this, menuButton, menu] {
-        if (!m_fullscreenPage) {
-            auto* anchor = menuButton->isVisible() ? static_cast<QWidget*>(menuButton) : m_toolbar;
-            menu->popup(anchor->mapToGlobal(QPoint(anchor->width() - menu->sizeHint().width(), anchor->height())));
-        }
+        if (!m_fullscreenPage)
+            withChrome([this, menuButton, menu] {
+                auto* anchor = menuButton->isVisible() ? static_cast<QWidget*>(menuButton) : m_toolbar;
+                menu->popup(anchor->mapToGlobal(QPoint(anchor->width() - menu->sizeHint().width(), anchor->height())));
+            });
     });
     addAction(openMenu);
     m_toolbar->addWidget(menuButton);
     updateTabLayout();
     updateToolbar();
     updateBookmarksBar();
+    installChrome();
     setExtensionTheme(browser().extensions().defaultTheme());
     if (m_model->isTor()) {
         setWindowTitle(QStringLiteral("Summit — Private with Tor"));
@@ -1455,6 +1458,10 @@ void BrowserWindow::setPagesOccluded(bool occluded)
 void BrowserWindow::showEvent(QShowEvent* event)
 {
     QMainWindow::showEvent(event);
+    if (QObject* window = windowHandle(); window && m_chromeWindow != window) {
+        m_chromeWindow = window;
+        window->installEventFilter(this);
+    }
     // A Tor window's page rounded to Tor Browser's steps once it is laid out (#556).
     if (m_model && m_model->isTor() && !m_torSized) {
         m_torSized = true;
@@ -1819,6 +1826,17 @@ void BrowserWindow::buildMenus()
         browser().setVerticalTabsCollapsed(!browser().profile().verticalTabsCollapsed);
     });
     m_collapseButton->setDefaultAction(m_collapseTabs);
+    // Compact Mode and Focus Mode (#686), as air/OS's.
+    m_compactMode = add(view, QStringLiteral("Compact &Mode"), { QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_S) }, [this] {
+        m_model->setCompactMode(!m_model->compactMode());
+        m_compactMode->setChecked(m_model->compactMode());
+    });
+    m_compactMode->setCheckable(true);
+    m_focusMode = add(view, QStringLiteral("Foc&us Mode"), { QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_F) }, [this] {
+        m_model->setFocusMode(!m_model->focusMode());
+        m_focusMode->setChecked(m_model->focusMode());
+    });
+    m_focusMode->setCheckable(true);
     // Accessibility aids, as air/OS's View menu (Browser::setAid).
     {
         auto* aids = view->addMenu(QStringLiteral("Accessi&bility"));
@@ -1850,6 +1868,11 @@ void BrowserWindow::buildMenus()
             browser().reload(*tab, true);
     });
     add(view, QStringLiteral("&Stop"), { QKeySequence(Qt::Key_Escape) }, [this] {
+        // From bars that Compact Mode hides, back to the page (#686).
+        if (m_model->chromeHides() && focusInChrome()) {
+            focusPage();
+            return;
+        }
         if (auto* tab = selectedTab())
             browser().stop(*tab);
     }, "process-stop");
@@ -2632,7 +2655,7 @@ void BrowserWindow::updateToolbar()
     m_bookmark->setChecked(bookmarked);
     m_bookmark->setIcon(bookmarked ? navigationIcon(NavigationIcon::Saved, palette().color(QPalette::Highlight)) : navigationIcon(NavigationIcon::Star));
     m_bookmark->setText(bookmarked ? QStringLiteral("Remove Bookmark") : QStringLiteral("Bookmark This Page"));
-    m_progress->setVisible(loading);
+    m_progress->setVisible(loading && (!m_model || m_model->chromeShown().top));
     if (loading)
         m_progress->setValue(std::max(10, static_cast<int>(tab->progress() * 100)));
     QString title = tab ? qt(tab->displayTitle()) : QStringLiteral("Summit");
@@ -3060,6 +3083,11 @@ bool BrowserWindow::tileDropEvent(QEvent* event)
 
 bool BrowserWindow::eventFilter(QObject* object, QEvent* event)
 {
+    // The hidden chrome's edges (#686): seen, not taken.
+    if (m_chromeWindow && object == m_chromeWindow) {
+        chromePointerEvent(event);
+        return false;
+    }
     // A bookmarks bar button's middle click: the bookmark in a new tab.
     if (event->type() == QEvent::MouseButtonRelease && static_cast<QMouseEvent*>(event)->button() == Qt::MiddleButton)
         if (const auto url = object->property("summitBookmarkURL").toString(); !url.isEmpty()) {
@@ -3340,7 +3368,8 @@ QAction* BrowserWindow::commandAction(std::string_view id) const
         {"privacy-report", "Privacy Report"}, {"copy-clean-link", "Copy Clean Link"},
         {"copy-address", "Copy Address"}, {"copy-markdown", "Copy as Markdown"}, {"copy-highlight-link", "Copy Link with Highlight"}, {"start-speaking", "Start Speaking"},
         {"share", "Share"}, {"install-app", "Install as App"}, {"vertical-tabs", "Vertical Tabs"},
-        {"bookmarks-bar", "Bookmarks Bar"}, {"lock-private-windows", "Lock Private Windows"}, {"preferences", "Configure Summit"},
+        {"bookmarks-bar", "Bookmarks Bar"}, {"compact-mode", "Compact Mode"}, {"focus-mode", "Focus Mode"},
+        {"task-manager", "Task Manager"}, {"lock-private-windows", "Lock Private Windows"}, {"preferences", "Configure Summit"},
     };
     // The toolbar's, whose texts change with the page.
     if (id == "reader") return m_reader;
@@ -3381,6 +3410,9 @@ void BrowserWindow::runCommand(const std::string& id, const std::string& typed)
 
 void BrowserWindow::focusAddressField()
 {
+    // Compact Mode's hidden toolbar comes back first (#686).
+    if (m_model)
+        m_model->revealChrome(true);
     m_address->setFocus(Qt::ShortcutFocusReason);
     m_address->selectAll();
 }
@@ -3573,7 +3605,7 @@ void BrowserWindow::tabChanged(Tab& tab, unsigned changes)
         m_status->setText(qt(tab.hoveredLink()));
         m_status->adjustSize();
         m_status->move(0, m_stack->height() - m_status->height());
-        m_status->setVisible(!tab.hoveredLink().empty());
+        m_status->setVisible(!tab.hoveredLink().empty() && m_model->chromeShown().status);
         m_status->raise();
     }
     if ((changes & ZoomChanged) && !summit::IsDefaultZoom(tab.zoom()))
@@ -4023,7 +4055,6 @@ void BrowserWindow::updateTabLayout()
 {
     const bool vertical = browser().profile().verticalTabs;
     const bool compact = vertical && browser().profile().verticalTabsCollapsed;
-    const bool shown = !m_fullscreenPage && m_model->type() != "popup" && m_model->webApp().empty();
     m_verticalTabs->setChecked(vertical);
     m_collapseTabs->setEnabled(vertical);
     m_collapseTabs->setText(compact ? QStringLiteral("Expand Sidebar") : QStringLiteral("Collapse Sidebar"));
@@ -4072,9 +4103,7 @@ void BrowserWindow::updateTabLayout()
     for (const auto& tab : m_model->tabs())
         updateTab(*tab);
     m_tabBar->updateGeometry();
-    m_tabRow->parentWidget()->setVisible(shown && !vertical);
-    m_tabSidebar->setVisible(shown && vertical);
-    m_tabEdge->setVisible(shown && vertical);
+    showChromeParts();
     if (!m_tabWidthDragged && !compact) {
         // Expanding restores the width last dragged (in any window).
         if (const int width = browser().profile().verticalTabsWidth)
@@ -4438,10 +4467,8 @@ void BrowserWindow::fullscreenChanged(Tab&, bool fullscreen)
 {
     m_fullscreenPage = fullscreen;
     m_sidebar->setVisible(!fullscreen && m_sidebarView);
-    menuBar()->setVisible(!fullscreen && menuBar()->property("showMenuBar").toBool());
-    m_toolbar->setVisible(!fullscreen);
     if (m_model)
-        updateTabLayout(); // the tab strip or sidebar hides too
+        updateTabLayout(); // the bars, the tab strip or the sidebar hide too
     statusBar()->setVisible(!fullscreen && !statusBar()->currentMessage().isEmpty());
     if (fullscreen)
         setWindowState(windowState() | Qt::WindowFullScreen);
@@ -5393,12 +5420,10 @@ void BrowserWindow::updateBookmarksBar()
         return;
     if (m_bookmarksBarToggle)
         m_bookmarksBarToggle->setChecked(browser().bookmarksBarShown());
-    // Not in pop-ups and web apps, as air/OS's; with vertical tabs, the items
-    // are in the tabs' sidebar instead.
     fillSidebarBookmarks();
-    const bool shown = browser().bookmarksBarShown() && m_model->type() != "popup" && m_model->webApp().empty()
-        && !browser().profile().verticalTabs;
-    m_bookmarksBar->setVisible(shown && !browser().profile().bookmarks.Bar().children.empty());
+    const bool shown = bookmarksBarWanted();
+    m_bookmarksBar->setVisible(shown && !browser().profile().bookmarks.Bar().children.empty()
+        && m_model->chromeShown().top && !m_fullscreenPage);
     m_bookmarkIcons.clear();
     // clear() detaches actions. The toolbar still owns the old actions
     // (including their icons) and the folders' menus until we delete them.

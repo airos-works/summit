@@ -339,6 +339,8 @@ void Startup(GApplication* application, gpointer)
         { "win.bookmarks-bar", { "<Control><Shift>b" } },
         { "win.vertical-tabs", { "<Control><Alt>v" } },
         { "win.collapse-tabs", { "<Control><Alt>b" } },
+        { "win.compact-mode", { "<Control><Alt>s" } },
+        { "win.focus-mode", { "<Control><Shift>f" } },
         { "win.close-window", { "<Control><Shift>w" } },
         { "win.stop", { "Escape" } },
         // As Chrome's and air/OS's (#640).
@@ -377,6 +379,7 @@ bool OpenSessionWindows(GApplication* application, const std::vector<summit::Win
             // Pinned, with its page and name; its last use (#632, #633).
             Browser::shared().restoreTab(tab, saved, i);
         }
+        model.restoreChrome(saved);
         model.restoreTilings(saved.tilings);
         model.restoreGroups(saved.groups, saved.tabGroups);
         Browser::shared().extensions().restoreSidebar(model, saved.sidebar);

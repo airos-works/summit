@@ -73,6 +73,9 @@ const std::vector<Command> kCommands {
     {"install-app", "Install as App", "web app, pwa", "", kPage | kNotTor},
     {"vertical-tabs", "Vertical Tabs", "tab sidebar, sidebar", "Mod+Option+V", 0},
     {"bookmarks-bar", "Bookmarks Bar", "show bookmarks bar, hide bookmarks bar, favorites bar", "Mod+Shift+B", 0},
+    {"compact-mode", "Compact Mode", "hide toolbar, hide tabs, zen mode, auto-hide", "Mod+Option+S", 0},
+    {"focus-mode", "Focus Mode", "distraction free, hide everything, frameless", "Mod+Shift+F", 0},
+    {"task-manager", "Task Manager", "processes, memory, cpu, activity monitor", "", 0},
     {"lock-private-windows", "Lock Private Windows", "lock private", "", 0},
     {"preferences", "Preferences", "settings, options", "Mod+,", 0},
     // Preferences sections (settings search), with what is in them.

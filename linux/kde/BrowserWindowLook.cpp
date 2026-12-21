@@ -95,6 +95,11 @@ void BrowserWindow::showTweaksPanel()
         m_tweaksPanel->close();
         return;
     }
+    // Under its button, which Compact Mode may have hidden (#686).
+    if (m_model->chromeHides() && !m_model->chromeShown().top) {
+        withChrome([this] { showTweaksPanel(); });
+        return;
+    }
     Tab* tab = selectedTab();
     const std::string host = tab ? summit::PageTweakHost(tab->url()) : std::string();
     m_tweaksTab = tab ? tab->id() : 0;

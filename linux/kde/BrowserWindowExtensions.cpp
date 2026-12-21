@@ -274,6 +274,16 @@ void BrowserWindow::extensionActionsChanged()
 
 void BrowserWindow::showExtensionPopup(const Extensions::Popup& popup)
 {
+    // Its button may be in hidden bars (Compact Mode, a keyboard command).
+    const auto serial = ++m_popupSerial;
+    withChrome([this, serial, popup] {
+        if (serial == m_popupSerial)
+            openExtensionPopup(popup);
+    });
+}
+
+void BrowserWindow::openExtensionPopup(const Extensions::Popup& popup)
+{
     if (m_popup) {
         m_popupClosing = m_popup;
         m_popup->close();
@@ -330,6 +340,7 @@ void BrowserWindow::resizeExtensionPopup(const Extensions::Popup&, int width, in
 
 void BrowserWindow::closeExtensionPopup(const Extensions::Popup&)
 {
+    ++m_popupSerial;
     if (!m_popup)
         return;
     m_popupClosing = m_popup;

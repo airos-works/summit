@@ -119,6 +119,9 @@ public:
     void websiteColorChanged() override;
     void pageTweaksChanged() override;
     void mediaCardsChanged() override;
+    // Compact Mode and Focus Mode (#686, BrowserWindowChrome.cpp).
+    void chromeChanged() override;
+    ChromeInUse chromeInUse() override;
     void chooseFile(const std::string& title, bool save, const std::string& suggestedName,
         std::function<void(const std::string&)> answer) override;
     // The window of a model window's id, while it is open.
@@ -203,6 +206,7 @@ private:
     std::string updateSuggestions(bool complete);
     void hideSuggestions();
     bool addressHasFocus() const;
+    bool escapeAddress();
     void activateAddress();
     // The command palette (#631): a registry id's action ("win.reader"),
     // whether this window has it, its keys, and running it.
@@ -248,6 +252,20 @@ private:
     // The extension's theme, which website colours (#643) are put into.
     desktop::ExtensionTheme fExtensionTheme;
     GtkCssProvider* fThemeProvider = nullptr;
+    // Compact Mode and Focus Mode (BrowserWindowChrome.cpp).
+    void installChrome();
+    ChromeInUse chromeExtent() const;
+    bool focusInChrome() const;
+    void placeSidebar();
+    void focusPage();
+    void withChrome(std::function<void()>);
+    void openExtensionPopup(const summit::desktop::Extensions::Popup&);
+    bool chromeKey(guint keyval, GdkModifierType);
+    GtkWidget* fRevealStrip = nullptr; // Focus Mode's line at the top
+    GtkWidget* fMenuButton = nullptr; // GtkMenuButton: the main menu
+    bool fChromePressed = false; // a button pressed in the chrome is down
+    int fChromeWanted = 0; // withChrome's waits
+    uint64_t fPopupSerial = 0; // the extension popup asked for last
     GtkWidget* fWindow = nullptr; // AdwApplicationWindow
     summit::desktop::Window* fModel = nullptr;
     GtkWidget* fToolbarView = nullptr;

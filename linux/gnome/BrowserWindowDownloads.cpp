@@ -98,7 +98,7 @@ GtkWidget* BrowserWindow::buildDownloadsButton()
 void BrowserWindow::showDownloads()
 {
     gtk_widget_set_visible(fDownloadsButton, TRUE);
-    gtk_menu_button_popup(GTK_MENU_BUTTON(fDownloadsButton));
+    withChrome([this] { gtk_menu_button_popup(GTK_MENU_BUTTON(fDownloadsButton)); });
 }
 
 void BrowserWindow::downloadStarted()

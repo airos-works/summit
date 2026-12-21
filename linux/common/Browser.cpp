@@ -365,6 +365,8 @@ Tab& Window::newTab(const std::string& url, bool select, Tab* after, uint64_t op
     // Opened between two tabs of a group: in it.
     if (!fGroups.empty())
         normalizeGroups();
+    if (!select)
+        noticeBackgroundTab(inserted);
     // A new Tor tab shows the Tor page, which has a search field of its own once tor is connected.
     if (select && !fTor && (url.empty() || url == "about:blank") && fDelegate)
         fDelegate->focusAddressField();
@@ -973,6 +975,7 @@ void Window::setType(const std::string& type)
     if (type == fType || (type != "normal" && type != "popup"))
         return;
     fType = type;
+    updateChrome();
     if (fDelegate)
         fDelegate->windowChromeChanged();
     fBrowser->tabsChanged();
@@ -2923,6 +2926,8 @@ void Browser::saveSession()
             }
         }
         session.tilings = window->sessionTilings();
+        session.compact = window->fCompact;
+        session.focus = window->fFocus;
         session.sidebar = fExtensions ? fExtensions->sessionSidebar(*window) : std::string();
         window->sessionGroups(session.groups, session.tabGroups);
         windows.push_back(std::move(session));
@@ -2939,6 +2944,10 @@ bool Browser::makeWebApp(Window& window, const std::string& id)
     window.fWebApp = app->id;
     window.fWebAppName = app->name;
     window.fWebAppScope = app->scope;
+    // As its last window was (#630).
+    window.fCompact = false;
+    window.fFocus = app->focusMode;
+    window.updateChrome(true);
     window.newTab(app->startURL, true);
     return true;
 }
@@ -3080,6 +3089,9 @@ void Browser::quit()
 Window& Browser::newWindow(bool isPrivate, WindowDelegate* delegate, bool tor)
 {
     fWindows.push_back(std::unique_ptr<Window>(new Window(*this, fNextWindowId++, isPrivate, tor, delegate)));
+    // Compact Mode as last chosen (#686); the interface is made after this.
+    fWindows.back()->fCompact = fProfile.compactMode;
+    fWindows.back()->fReveal.setModes({ fProfile.compactMode, false, fProfile.verticalTabs, false });
     if (!fFocused)
         fFocused = fWindows.back().get();
     if (!fEnergySource && !fQuitting)
@@ -3172,6 +3184,8 @@ void Browser::closeWindow(Window& window)
         fExtensions->windowClosed(window);
     window.closePreview();
     window.fDelegate = nullptr;
+    if (window.fChromeSource)
+        g_source_remove(std::exchange(window.fChromeSource, 0));
     if (window.fCleanUpSource)
         g_source_remove(std::exchange(window.fCleanUpSource, 0));
     if (window.fCoverageSource)
@@ -4909,6 +4923,7 @@ void Browser::setVerticalTabs(bool vertical)
     fProfile.verticalTabs = vertical;
     saveSoon();
     for (auto& window : fWindows) {
+        window->updateChrome();
         if (window->fDelegate)
             window->fDelegate->windowChromeChanged();
     }
@@ -6661,12 +6676,14 @@ void Browser::configurePage(Tab& tab)
     }));
     connect("enter-fullscreen", G_CALLBACK(+[](WebKitWebView*, Tab* tab) -> gboolean {
         Browser::shared().look().fullscreenChanged(*tab, true);
+        tab->window().setPageFullscreen(true);
         if (auto* delegate = tab->window().delegate())
             delegate->fullscreenChanged(*tab, true);
         return FALSE;
     }));
     connect("leave-fullscreen", G_CALLBACK(+[](WebKitWebView*, Tab* tab) -> gboolean {
         Browser::shared().look().fullscreenChanged(*tab, false);
+        tab->window().setPageFullscreen(false);
         if (auto* delegate = tab->window().delegate())
             delegate->fullscreenChanged(*tab, false);
         return FALSE;

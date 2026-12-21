@@ -211,7 +211,7 @@ void BrowserWindow::installLookActions()
     auto* tweaks = g_simple_action_new("page-tweaks", nullptr);
     g_signal_connect(tweaks, "activate", G_CALLBACK(+[](GSimpleAction*, GVariant*, BrowserWindow* self) {
         if (self->fTweaks && gtk_widget_get_visible(self->fTweaks))
-            gtk_menu_button_popup(GTK_MENU_BUTTON(self->fTweaks));
+            self->withChrome([self] { gtk_menu_button_popup(GTK_MENU_BUTTON(self->fTweaks)); });
     }), this);
     g_action_map_add_action(G_ACTION_MAP(fWindow), G_ACTION(tweaks));
     g_object_unref(tweaks);

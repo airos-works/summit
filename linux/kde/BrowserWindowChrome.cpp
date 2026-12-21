@@ -1,0 +1,207 @@
+// Summit for KDE: Compact Mode and Focus Mode (#686), as air/OS's
+// (src/ui/BrowserWindowCompact.cpp); the shared part is
+// linux/common/WindowChrome.cpp. Revealed bars push the page down, as
+// showing the bookmarks bar does. docs/browser-ui.md.
+#include "BrowserWindow.h"
+#include "WebViewWidget.h"
+
+#include <QAction>
+#include <QApplication>
+#include <QDragMoveEvent>
+#include <QLabel>
+#include <QLineEdit>
+#include <QListWidget>
+#include <QMenuBar>
+#include <QMouseEvent>
+#include <QProgressBar>
+#include <QTimer>
+#include <QToolBar>
+
+using summit::desktop::Browser;
+
+namespace summit::kde {
+
+namespace {
+Browser& browser()
+{
+    return Browser::shared();
+}
+}
+
+void BrowserWindow::installChrome()
+{
+    // Focus Mode's thin line along the window's top: the toolbar is up there.
+    m_revealStrip = new QWidget(this);
+    m_revealStrip->setAttribute(Qt::WA_TransparentForMouseEvents);
+    m_revealStrip->setAutoFillBackground(true);
+    {
+        QPalette palette = m_revealStrip->palette();
+        palette.setColor(QPalette::Window, this->palette().color(QPalette::Mid));
+        m_revealStrip->setPalette(palette);
+    }
+    m_revealStrip->hide();
+    // Hidden toolbars' actions keep their keys: Qt ignores an action whose
+    // widgets are all hidden.
+    for (QAction* action : { m_back, m_forward, m_reload, m_bookmark })
+        addAction(action);
+    // Going on from the address field with Tab: the sidebar shows as well,
+    // to be reached by the keyboard.
+    connect(qApp, &QApplication::focusChanged, this, [this](QWidget*, QWidget* now) {
+        if (m_model && now && now->window() == this && m_model->chromeHides() && testAttribute(Qt::WA_KeyboardFocusChange)
+            && now != m_address && focusInChrome())
+            m_model->revealChrome(true, true);
+    });
+    chromeChanged();
+}
+
+// Every pointer move in the window, the page's and a drag's included: the
+// window's own events, before they go to a widget.
+void BrowserWindow::chromePointerEvent(QEvent* event)
+{
+    if (!m_model || !m_model->chromeHides())
+        return;
+    auto moved = [this](const QPointF& at) { m_model->chromePointerMoved(at.x(), at.y(), width(), height()); };
+    switch (event->type()) {
+    case QEvent::MouseMove:
+        // No button is down any more (a drag's release goes to the drag).
+        if (static_cast<QMouseEvent*>(event)->buttons() == Qt::NoButton)
+            m_chromePressed = false;
+        moved(static_cast<QMouseEvent*>(event)->position());
+        break;
+    // Not Enter: it also comes when a menu closes, with a place the pointer
+    // may never have been at.
+    case QEvent::DragEnter:
+    case QEvent::DragMove:
+        moved(static_cast<QDragMoveEvent*>(event)->position());
+        break;
+    case QEvent::Leave:
+    case QEvent::DragLeave:
+        m_model->chromePointerLeft();
+        break;
+    case QEvent::MouseButtonPress: {
+        const auto at = static_cast<QMouseEvent*>(event)->position();
+        const auto use = chromeExtent();
+        const auto shown = m_model->chromeShown();
+        m_chromePressed = (shown.top && at.y() <= use.top) || (shown.side && at.x() <= use.side);
+        break;
+    }
+    case QEvent::MouseButtonRelease:
+        m_chromePressed = false;
+        break;
+    default:
+        break;
+    }
+}
+
+// How far down and right the bars and the sidebar reach.
+BrowserWindow::ChromeInUse BrowserWindow::chromeExtent() const
+{
+    ChromeInUse use;
+    use.top = centralWidget()->y();
+    use.side = m_tabEdge->isVisible() ? m_tabEdge->mapTo(this, QPoint(m_tabEdge->width(), 0)).x() : 0;
+    return use;
+}
+
+// The keyboard's focus is in the bars or the sidebar.
+bool BrowserWindow::focusInChrome() const
+{
+    auto* focus = focusWidget();
+    if (!focus)
+        return false;
+    for (QWidget* part : { static_cast<QWidget*>(m_toolbar), static_cast<QWidget*>(m_bookmarksBar), m_tabRow->parentWidget(), m_tabSidebar })
+        if (part && (focus == part || part->isAncestorOf(focus)))
+            return true;
+    return false;
+}
+
+BrowserWindow::ChromeInUse BrowserWindow::chromeInUse()
+{
+    auto use = chromeExtent();
+    use.held = m_chromePressed || m_chromeWanted || focusWidget() == m_address || m_suggestions->isVisible()
+        // Reached with Tab, not left focused by a click.
+        || (testAttribute(Qt::WA_KeyboardFocusChange) && focusInChrome())
+        || QApplication::activePopupWidget() || QApplication::activeModalWidget() || m_downloadsPanel;
+    return use;
+}
+
+bool BrowserWindow::bookmarksBarWanted() const
+{
+    // Not in pop-ups and web apps, as air/OS's; with vertical tabs, the items
+    // are in the tabs' sidebar instead.
+    return browser().bookmarksBarShown() && m_model->type() != "popup" && m_model->webApp().empty()
+        && !browser().profile().verticalTabs;
+}
+
+// What of the bars and the tabs shows now.
+void BrowserWindow::showChromeParts()
+{
+    const auto shown = m_model->chromeShown();
+    const bool top = shown.top && !m_fullscreenPage;
+    const bool tabs = !m_fullscreenPage && m_model->type() != "popup" && m_model->webApp().empty();
+    const bool vertical = browser().profile().verticalTabs;
+    menuBar()->setVisible(top && menuBar()->property("showMenuBar").toBool());
+    m_tabRow->parentWidget()->setVisible(top && tabs && !vertical);
+    m_toolbar->setVisible(top);
+    m_bookmarksBar->setVisible(top && bookmarksBarWanted() && !browser().profile().bookmarks.Bar().children.empty());
+    m_tabSidebar->setVisible(tabs && vertical && shown.side);
+    m_tabEdge->setVisible(tabs && vertical && shown.side);
+    auto* tab = selectedTab();
+    m_progress->setVisible(top && tab && tab->loading());
+    if (!shown.status)
+        m_status->setVisible(false);
+    if (!m_revealStrip)
+        return;
+    m_revealStrip->setGeometry(0, 0, width(), 3);
+    m_revealStrip->setVisible(shown.strip && !m_fullscreenPage);
+    m_revealStrip->raise();
+}
+
+void BrowserWindow::chromeChanged()
+{
+    if (!m_model || !m_revealStrip)
+        return;
+    m_compactMode->setChecked(m_model->compactMode());
+    m_focusMode->setChecked(m_model->focusMode());
+    for (auto* action : { m_compactMode, m_focusMode })
+        action->setEnabled(m_model->type() != "popup");
+    // The focus does not stay in bars that go.
+    if (!m_model->chromeShown().top && focusInChrome())
+        focusPage();
+    showChromeParts();
+    revealSelectedTab();
+    // Its cards are in the shown sidebar, else on the toolbar's button.
+    mediaCardsChanged();
+}
+
+void BrowserWindow::focusPage()
+{
+    if (auto* tab = selectedTab(); tab && pageWidget(*tab))
+        pageWidget(*tab)->setFocus();
+    else if (auto* focus = focusWidget())
+        focus->clearFocus();
+}
+
+// Runs THEN with the bars shown and in their place: at once, or once hidden
+// ones are laid out (a menu asked for with the keyboard opens at its button).
+void BrowserWindow::withChrome(std::function<void()> then)
+{
+    if (!m_model || !m_model->chromeHides() || (m_model->chromeShown().top && !m_chromeWanted)) {
+        then();
+        return;
+    }
+    ++m_chromeWanted;
+    m_model->revealChrome(true);
+    QTimer::singleShot(40, this, [this, then = std::move(then)] {
+        --m_chromeWanted;
+        then();
+    });
+}
+
+void BrowserWindow::resizeEvent(QResizeEvent* event)
+{
+    QMainWindow::resizeEvent(event);
+    if (m_revealStrip)
+        m_revealStrip->setGeometry(0, 0, width(), 3);
+}
+
+} // namespace summit::kde
