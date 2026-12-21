@@ -389,8 +389,7 @@ SUMMIT_JNI(jint, clearHistory)(JNIEnv*, jclass, jlong since)
     summit::android::ForgetSinceLastVisit(since);
     if (since <= 0) {
         jint count = static_cast<jint>(gProfile.history.size());
-        gProfile.history.clear();
-        gProfile.closedSessions.clear();
+        gProfile.ClearHistory();
         return count;
     }
     return static_cast<jint>(gProfile.ForgetVisitsSince(since));
@@ -1053,15 +1052,11 @@ public:
     {
         std::lock_guard lock(gLock);
         summit::android::ForgetSinceLastVisit(0);
-        gProfile.history.clear();
-        gProfile.closedSessions.clear();
+        gProfile.ClearHistory();
         if (gOpen && gWritable) {
             gProfileWriter.Schedule(gProfile, gProfilePath);
             gProfileWriter.Flush();
-            summit::Profile::ScrubBackups(gProfilePath, [](summit::Profile& profile) {
-                profile.history.clear();
-                profile.closedSessions.clear();
-            });
+            summit::Profile::ScrubBackups(gProfilePath, [](summit::Profile& profile) { profile.ClearHistory(); });
         }
     }
 };

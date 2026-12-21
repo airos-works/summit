@@ -12,7 +12,7 @@ set(sources CloudSync SyncPanel SyncRecords SyncTransport SyncVault SavedDetails
     ExtensionArchiveInstall ExtensionBlocklist ExtensionCatalog ExtensionIdentity ExtensionManagement ExtensionPackage
     ExtensionUpdate ExtensionUpdateCheck WebAppManifest
     FindReplace
-    Address Bangs BookmarkKeywords BookmarkQueries Bookmarks ContentBlocker ContentBlockerService DownloadHistory DownloadText EnergySaver
+    Address AddressField Bangs BookmarkKeywords BookmarkQueries Bookmarks ContentBlocker ContentBlockerService DownloadHistory DownloadText EnergySaver
     Favicon HistoryVisits InternalPages LinkPrivacy ListsManifest NetworkSettings PrivacyStats Profile ProfileWriter Protocol
     PageTweaks ReadingList ReleaseSignature SinceLastVisit SinceLastVisitScript Suggest Tor UpdateCheck UserAgent Zoom
     Calculator Commands ContainerRules SettingsIndex Shortcuts SiteSearch Spaces

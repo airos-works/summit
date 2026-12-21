@@ -4,6 +4,7 @@
 #include "EnergySaver.h"
 #include "Bangs.h"
 #include "AutoFill.h"
+#include "AddressField.h"
 #include "TimeCompat.h"
 #include "HistoryVisits.h"
 #include "UserAgent.h"
@@ -864,6 +865,25 @@ Profile Profile::FromJSON(const json& j, std::string& error)
             const auto id = engine->get<std::string>();
             if (usable(id)) profile.privateSearchEngine = id;
         }
+        if (auto first = j.find("openTabFirst"); first != j.end() && first->is_boolean()) profile.openTabFirst = first->get<bool>();
+        if (auto led = j.find("typedRedirects"); led != j.end() && led->is_array())
+            for (const auto& item : *led) {
+                if (profile.typedRedirects.size() >= kMaxTypedRedirects) break;
+                if (!item.is_object()) continue;
+                TypedRedirect redirect;
+                const auto text = [&](const char* name, std::string& to) {
+                    if (auto value = item.find(name); value != item.end() && value->is_string()) to = value->get<std::string>();
+                };
+                text("url", redirect.url);
+                text("target", redirect.target);
+                text("title", redirect.title);
+                if (auto visits = item.find("visits"); visits != item.end() && visits->is_number_integer())
+                    redirect.visits = static_cast<int>(std::clamp<int64_t>(visits->get<int64_t>(), 1, 1000000));
+                if (auto time = item.find("visited"); time != item.end() && time->is_number_integer()) redirect.visited = time->get<int64_t>();
+                if (auto exact = item.find("exact"); exact != item.end() && exact->is_boolean()) redirect.exact = exact->get<bool>();
+                if (redirect.url.size() <= 8192 && redirect.target.size() <= 8192 && LeavesSite(redirect.url, redirect.target))
+                    profile.typedRedirects.push_back(std::move(redirect));
+            }
         profile.bangs = j.value("bangs", true);
         profile.bangsAI = j.value("bangsAI", true);
         if (auto picks = j.find("commandPicks"); picks != j.end() && picks->is_object() && picks->size() <= 512)
@@ -1818,6 +1838,13 @@ std::string Profile::Serialize() const
                 }
                 return list;
             }()},
+            {"openTabFirst", openTabFirst}, {"typedRedirects", [&] {
+                json list = json::array();
+                for (const auto& redirect : typedRedirects)
+                    list.push_back({{"url", redirect.url}, {"target", redirect.target}, {"title", redirect.title},
+                        {"visits", redirect.visits}, {"visited", redirect.visited}, {"exact", redirect.exact}});
+                return list;
+            }()},
             {"privateSearchEngine", privateSearchEngine}, {"bangs", bangs}, {"bangsAI", bangsAI}, {"commandPicks", [&] {
                 json picks = json::object();
                 for (const auto& [command, prefixes] : commandPicks)
@@ -2128,6 +2155,10 @@ bool Profile::ForgetVisitsBetween(int64_t start, int64_t end, std::vector<std::s
     bool changed = ForgetClosedPages([&](const PageRecord& page, int64_t time) {
         return time >= start / 1000000 && time <= end / 1000000 && (!selected || selected(page.url));
     }) != 0;
+    changed |= std::erase_if(typedRedirects, [&](const auto& redirect) {
+        return redirect.visited >= start / 1000000 && redirect.visited <= end / 1000000
+            && (!selected || selected(redirect.url) || selected(redirect.target));
+    }) != 0;
     history.erase(std::remove_if(history.begin(), history.end(), [&](PageRecord& page) {
         if (selected && !selected(page.url)) return false;
         auto times = HistoryVisitTimes(page);
@@ -2181,6 +2212,9 @@ size_t Profile::ForgetSiteHistory(const std::string& site)
 {
     if (site.empty()) return 0;
     ForgetClosedPages([&](const PageRecord& page, int64_t) { return RegistrableDomain(page.url) == site; });
+    std::erase_if(typedRedirects, [&](const auto& redirect) {
+        return RegistrableDomain(redirect.url) == site || RegistrableDomain(redirect.target) == site;
+    });
     const size_t before = history.size();
     history.erase(std::remove_if(history.begin(), history.end(), [&](const PageRecord& page) {
         return RegistrableDomain(page.url) == site;
@@ -2228,8 +2262,50 @@ bool Profile::ForgetSite(const std::string& site)
     return changed;
 }
 
+void Profile::ClearHistory()
+{
+    history.clear();
+    closedSessions.clear();
+    recentlyCleaned.clear();
+    commandPicks.clear();
+    typedRedirects.clear();
+}
+
+bool Profile::RememberTypedRedirect(TypedRedirect redirect, int64_t now)
+{
+    const auto known = std::find_if(typedRedirects.begin(), typedRedirects.end(), [&](const auto& entry) { return entry.url == redirect.url; });
+    if (redirect.target.empty()) {
+        // It stays on its own site now.
+        if (known == typedRedirects.end()) return false;
+        typedRedirects.erase(known);
+        return true;
+    }
+    if (redirect.url.size() > 8192 || redirect.target.size() > 8192 || !LeavesSite(redirect.url, redirect.target)) return false;
+    // A query can carry a token of that one visit: it is not kept.
+    if (const auto query = redirect.target.find_first_of("?#"); query != std::string::npos) {
+        redirect.exact = redirect.target[query] == '#';
+        redirect.target.resize(query);
+    }
+    redirect.title = DisplayText(redirect.title, 1024);
+    const bool same = known != typedRedirects.end() && known->target == redirect.target;
+    // Only a title for one that is known; without a visit nothing is new.
+    if (redirect.visits <= 0) {
+        if (!same || redirect.title.empty() || known->title == redirect.title) return false;
+        known->title = std::move(redirect.title);
+        return true;
+    }
+    if (same && redirect.title.empty()) redirect.title = known->title;
+    redirect.visits = known == typedRedirects.end() ? 1 : std::min(known->visits + 1, 1000000);
+    redirect.visited = now;
+    if (known != typedRedirects.end()) typedRedirects.erase(known);
+    typedRedirects.insert(typedRedirects.begin(), std::move(redirect));
+    if (typedRedirects.size() > kMaxTypedRedirects) typedRedirects.resize(kMaxTypedRedirects);
+    return true;
+}
+
 size_t Profile::ForgetVisitsSince(int64_t since)
 {
+    std::erase_if(typedRedirects, [&](const auto& redirect) { return redirect.visited >= since; });
     std::erase_if(closedSessions, [&](const ClosedSession& session) { return session.time >= since; });
     // Tabs closed as unused then (#633).
     std::erase_if(recentlyCleaned, [&](const PageRecord& page) { return page.visited >= since; });

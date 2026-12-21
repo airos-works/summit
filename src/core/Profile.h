@@ -294,6 +294,19 @@ struct ClosedSession {
 void WriteProfileFile(const std::filesystem::path&, const std::string& bytes);
 
 struct ProfileLoad;
+// An address that was typed and led to another site (#722, AddressField.h).
+struct TypedRedirect {
+    // As typed, with its scheme; and where it led, without query or fragment
+    // (exact: it had none, so it can be opened as it is).
+    std::string url, target, title;
+    int visits = 1;
+    // Seconds since the epoch.
+    int64_t visited = 0;
+    bool exact = true;
+    const std::string& Opens() const { return exact ? target : url; }
+    bool operator==(const TypedRedirect&) const = default;
+};
+
 struct Profile {
     // Open windows, front to back as they were created. Older builds only
     // read "tabs" and "selected", which hold the first window.
@@ -444,6 +457,15 @@ struct Profile {
     CustomEngines customEngines;
     std::string SaveCustomEngine(CustomEngine);
     bool RemoveCustomEngine(const std::string& id);
+    // Return goes to a tab that has the typed address open instead of loading
+    // it again (#722, AddressField.h). Synced.
+    bool openTabFirst = false;
+    // Where typed addresses led (#722, AddressField.h), newest first. Part of
+    // the history: forgotten with it, never synced, not in private windows.
+    std::vector<TypedRedirect> typedRedirects;
+    // What a TypedRedirectWatch returned; false when nothing changed. now:
+    // seconds since the epoch.
+    bool RememberTypedRedirect(TypedRedirect, int64_t now);
     // Private windows' engine (#624): empty for the one above; a built-in
     // one or one of the user's own.
     std::string privateSearchEngine;
@@ -766,6 +788,10 @@ struct Profile {
     bool VisitDownload(const PageRecord& page, int64_t startedMicros);
     // The destination name may arrive later. Never recreate cleared history.
     bool SetDownloadTitle(const std::string& url, int64_t startedMicros, const std::string& filename);
+    // Forgets every page visited and what goes with it: recently closed and
+    // cleaned up tabs, commands chosen, where typed addresses led. What
+    // "Clear History" calls, and Profile::ScrubBackups with it.
+    void ClearHistory();
     // Forgets the visits from since (seconds since the epoch) on, and the
     // pages visited only then (and the commands chosen then, #631); returns
     // how many visits went.

@@ -61,7 +61,7 @@ int main()
     // per-site record Profile::ForgetSite() (or the history, or the caller for
     // certificate exceptions) removes, or not about sites. A new field fails
     // here until it is put in one list or the other.
-    const std::set<std::string> perSite = { "history", "siteZoom", "trustedCertificates", "sitePermissions", "crossSiteCookieSites",
+    const std::set<std::string> perSite = { "history", "typedRedirects", "siteZoom", "trustedCertificates", "sitePermissions", "crossSiteCookieSites",
         "contentBlockingOff", "siteShields", "fingerprintingOff", "protocolHandlers", "declinedProtocolHandlers", "passwordNever",
         "translation", "sinceLastVisit", "externalApplications", "closedSessions", "containerRules", "recentlyCleaned", "tabPreferences", "energySaver", "pageTweaks",
         "mutedSites", "startPages", "linkRouting" };
@@ -69,7 +69,7 @@ int main()
         "showBookmarksBar", "verticalTabs", "verticalTabsCollapsed", "verticalTabsWidth", "spaces", "spaceContainers", "compactMode", "showVpnButton", "spellingLanguage", "zoomTextOnly", "caretBrowsing", "reduceMotion", "increaseContrast",
         "minimumFontSize", "overrideColors", "useWebsiteColors", "unloadWhenMemoryIsLow", "freezeHiddenTabs", "restoreSession", "recentTabOrder", "backgroundNotifications", "interfaceStyle",
         "startUnloaded", "closeWarnings", "blockNotificationRequests", "mouse", "memorySaver",
-        "customEngines", "searchEngine", "searchEngineFallback", "privateSearchEngine", "bangs", "bangsAI", "commandPicks", "shortcuts", "setupDone", "userAgent", "unpinnedExtensions", "extensionActionAreas", "preventCrossSiteTracking", "httpsFirst", "contentBlocking",
+        "customEngines", "openTabFirst", "searchEngine", "searchEngineFallback", "privateSearchEngine", "bangs", "bangsAI", "commandPicks", "shortcuts", "setupDone", "userAgent", "unpinnedExtensions", "extensionActionAreas", "preventCrossSiteTracking", "httpsFirst", "contentBlocking",
         "contentBlockingNoticeShown", "fingerprintingProtection", "showPrivacyStats", "removeTrackingParameters",
         "skipTrackingRedirects", "skipAMP", "forgetBounceTrackers", "forgetSitesOnClose", "clearOnQuit", "network",
         "containerProxies", "mcp", "savePasswords", "autoFill", "autoFillAddresses", "formHistory", "spellChecking", "autoplay",

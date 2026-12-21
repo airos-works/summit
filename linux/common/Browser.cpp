@@ -2556,12 +2556,7 @@ std::function<void(summit::Profile&)> Browser::historyRemoval(int64_t since)
     // All time: every page, also those of older profiles that have no visit
     // times, and the recently closed tabs (as air/OS's ClearHistory).
     if (since <= 0) {
-        return [](summit::Profile& profile) {
-            profile.history.clear();
-            profile.closedSessions.clear();
-            profile.recentlyCleaned.clear();
-            profile.commandPicks.clear();
-        };
+        return [](summit::Profile& profile) { profile.ClearHistory(); };
     }
     return [since](summit::Profile& profile) { profile.ForgetVisitsSince(since); };
 }

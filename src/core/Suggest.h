@@ -36,8 +36,8 @@ struct OpenTab {
 
 struct Suggestion {
     // Command, Calculator and QuickCreate: the command palette (#631,
-    // Commands.h).
-    enum class Kind { History, Bookmark, Tab, Command, Calculator, QuickCreate };
+    // Commands.h). Site: an e-mail address's site (AddressField.h).
+    enum class Kind { History, Bookmark, Tab, Command, Calculator, QuickCreate, Site };
     std::string url;
     std::string title;
     Kind kind = Kind::History;
@@ -46,6 +46,7 @@ struct Suggestion {
     std::string label = {};
     // Kind::Command: the command's id (commands::Command::id), and whether
     // it was chosen for this text before, so Enter runs it (first row).
+    // Kind::Tab: preferred when Enter goes to the tab (PreferOpenTab).
     std::string command = {};
     bool preferred = false;
 };

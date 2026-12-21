@@ -482,10 +482,7 @@ void Window::command(unsigned id)
     case ClearHistory:
         if (MessageBoxW(hwnd, L"Clear history and recently closed tabs? Bookmarks and site data will remain.",
                 L"Summit", MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION) == IDYES) {
-            auto clear = [](Profile& copy) {
-                copy.history.clear();
-                copy.closedSessions.clear();
-            };
+            auto clear = [](Profile& copy) { copy.ClearHistory(); };
             clear(profile);
             if (app.sinceLastVisit) app.sinceLastVisit->forgetAll();
             for (auto& window : app.windows) window->dismiss();

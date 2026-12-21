@@ -74,6 +74,7 @@ void VisitPreferences(A& from, B& to, Visitor visit)
     FIELD(customEngines);
     FIELD(searchEngine);
     FIELD(searchEngineFallback);
+    FIELD(openTabFirst);
     FIELD(userAgent);
     FIELD(siteZoom);
     FIELD(autoplay);

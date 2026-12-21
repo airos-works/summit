@@ -92,6 +92,24 @@ working like Firefox's address bar:
   ×100 within 4 days, ×70 within 2 weeks, ×50 within a month, ×30 within three
   months, ×10 after that. Bookmarks count as one recent visit. Sites whose name
   starts with the typed text rank above pages that only contain it.
+- **Where an address leads (#722).** When a typed site lands on another one
+  (gmail.com on mail.google.com) within 20 seconds, Summit remembers it:
+  typing its start suggests the page it led to. At most 500 per profile, in
+  `profile.json` as `typedRedirects`, without the landing address's query;
+  the entry then opens the address as typed. Forgotten with the history and
+  with Forget This Site, and when the address stops leading elsewhere. Not in
+  private or Tor windows, and never synced.
+- **E-mail addresses (#722).** `ann@orchard-works.com` offers the site
+  orchard-works.com. Mail services everyone uses and local names do not.
+  Return still searches.
+- **Return goes to an open tab first (#722)**, in Preferences › General (off
+  by default, `openTabFirst`, synced): when the typed or completed address is
+  open in a tab, or a tab is on the site whose front page was typed, Return
+  switches to it.
+- **Rows hold still (#722).** Suggestions that arrive late are put around the
+  row under the pointer and the selected one.
+- `src/core/AddressField.{h,cpp}` has these four, with
+  `tests/AddressFieldTests.cpp`; its header says how a front end uses them.
 - The logic is in `src/core/Suggest.{h,cpp}` (host-tested in
   `tests/CoreTests.cpp`); the list is `src/ui/AddressSuggestions.{h,cpp}`, a
   borderless window floating over the browser window that never takes the
