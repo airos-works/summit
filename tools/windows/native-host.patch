@@ -1,0 +1,81 @@
+diff --git a/Source/ThirdParty/skia/CMakeLists.txt b/Source/ThirdParty/skia/CMakeLists.txt
+index 6a333b3..b39efad 100644
+--- a/Source/ThirdParty/skia/CMakeLists.txt
++++ b/Source/ThirdParty/skia/CMakeLists.txt
+@@ -1007,19 +1007,28 @@ target_include_directories(Skia
+         "${Skia_FRAMEWORK_HEADERS_DIR}/mod"
+ )
+ 
++# Windows symbolic links need Developer Mode or an administrator: use junctions.
++function(SKIA_LINK_DIRECTORY _target _link)
++    if (CMAKE_HOST_WIN32)
++        if (NOT IS_DIRECTORY "${_link}")
++            file(TO_NATIVE_PATH "${_target}" _native_target)
++            file(TO_NATIVE_PATH "${_link}" _native_link)
++            execute_process(COMMAND cmd /c mklink /J "${_native_link}" "${_native_target}"
++                OUTPUT_QUIET RESULT_VARIABLE _result)
++            if (_result)
++                message(FATAL_ERROR "Could not create the junction ${_link}")
++            endif ()
++        endif ()
++    else ()
++        file(CREATE_LINK "${_target}" "${_link}" SYMBOLIC)
++    endif ()
++endfunction()
++
+ file(MAKE_DIRECTORY "${Skia_FRAMEWORK_HEADERS_DIR}/top")
+-file(CREATE_LINK
+-    "${CMAKE_CURRENT_SOURCE_DIR}/include"
+-    "${Skia_FRAMEWORK_HEADERS_DIR}/top/skia"
+-    SYMBOLIC
+-)
++SKIA_LINK_DIRECTORY("${CMAKE_CURRENT_SOURCE_DIR}/include" "${Skia_FRAMEWORK_HEADERS_DIR}/top/skia")
+ 
+ file(MAKE_DIRECTORY "${Skia_FRAMEWORK_HEADERS_DIR}/mod/skia/modules")
+-file(CREATE_LINK
+-    "${CMAKE_CURRENT_SOURCE_DIR}/modules/svg/include"
+-    "${Skia_FRAMEWORK_HEADERS_DIR}/mod/skia/modules/svg"
+-    SYMBOLIC
+-)
++SKIA_LINK_DIRECTORY("${CMAKE_CURRENT_SOURCE_DIR}/modules/svg/include" "${Skia_FRAMEWORK_HEADERS_DIR}/mod/skia/modules/svg")
+ 
+ target_compile_definitions(Skia PRIVATE
+     SKIA_IMPLEMENTATION=1
+diff --git a/Source/cmake/WebKitMacros.cmake b/Source/cmake/WebKitMacros.cmake
+index 6e6edcc..922e0f1 100644
+--- a/Source/cmake/WebKitMacros.cmake
++++ b/Source/cmake/WebKitMacros.cmake
+@@ -1410,7 +1410,32 @@ function(WEBKIT_SYMLINK_FILES target_name)
+             file(MAKE_DIRECTORY ${opt_DESTINATION}/${file_dir})
+             set(dst_file ${opt_DESTINATION}/${file})
+         endif ()
+-        if (CMAKE_HOST_UNIX)
++        if (CMAKE_HOST_WIN32 AND NOT dst_file MATCHES "\\.(h|hh|hpp|hxx|inc|def)$")
++            # Scripts and data files are run or read, not included: copy them.
++            set(command ${CMAKE_COMMAND} -E copy_if_different)
++        elseif (CMAKE_HOST_WIN32)
++            # Windows symbolic links need Developer Mode or an administrator, and
++            # clang tells copies and hard links apart by path, so #pragma once
++            # would let a header in twice. A forwarding header has one real file.
++            set(forward "#include \"${src_file}\"\n")
++            set(old_forward "")
++            if (EXISTS ${dst_file})
++                file(READ ${dst_file} old_forward)
++            endif ()
++            if (NOT old_forward STREQUAL forward)
++                # Remove first: never write through a link to the source.
++                file(REMOVE ${dst_file})
++                file(WRITE ${dst_file} "${forward}")
++            endif ()
++            # Keep the dependency, so generated headers exist before their users build.
++            add_custom_command(OUTPUT ${dst_file}
++                COMMAND ${CMAKE_COMMAND} -E touch_nocreate ${dst_file}
++                MAIN_DEPENDENCY ${src_file}
++                VERBATIM
++            )
++            list(APPEND dst_files ${dst_file})
++            continue ()
++        elseif (CMAKE_HOST_UNIX)
+             set(command ln -sfn)
+         else ()
+             set(command ${CMAKE_COMMAND} -E create_symlink)

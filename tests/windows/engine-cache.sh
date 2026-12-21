@@ -76,4 +76,7 @@ build
 echo '# New archive reader build' >>tools/windows/build-zip.sh
 build
 [[ $(xargs <steps) == 'configure compile configure compile configure configure configure configure' ]]
+echo '# New engine option' >>tools/windows/engine-options.cmake
+build
+[[ $(xargs <steps) == 'configure compile configure compile configure configure configure configure configure' ]]
 echo 'Windows engine cache and lock tests passed.'

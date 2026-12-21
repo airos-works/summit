@@ -1,3 +1,134 @@
+diff --git a/Source/JavaScriptCore/runtime/Options.cpp b/Source/JavaScriptCore/runtime/Options.cpp
+index 1b8e7c4b1b..2145b97c40 100644
+--- a/Source/JavaScriptCore/runtime/Options.cpp
++++ b/Source/JavaScriptCore/runtime/Options.cpp
+@@ -590,4 +590,15 @@ static void overrideDefaults()
+     }
+ 
++#if OS(WINDOWS) && USE(SUMMIT)
++    // With four or fewer cores, a second DFG compiler thread and the extra FTL
++    // ones crowd the page's own thread out of the cores and the shared cache:
++    // on a four-core Intel N100, Speedometer 3.1 scored 12.6 with the defaults
++    // (2 DFG, 3 FTL) and 13.4 with one of each; 2 DFG and 1 FTL scored 12.0.
++    if (WTF::numberOfProcessorCores() <= 4) {
++        Options::numberOfDFGCompilerThreads() = 1;
++        Options::numberOfFTLCompilerThreads() = 1;
++    }
++#endif
++
+ #if OS(DARWIN) && CPU(ARM64)
+     {
+@@ -640,5 +651,7 @@ static void overrideDefaults()
+ #endif
+ 
+-#if OS(LINUX) && !OS(ANDROID) && CPU(ARM64)
++#if (OS(LINUX) && !OS(ANDROID) && CPU(ARM64)) || (OS(WINDOWS) && USE(SUMMIT))
++    // Windows: on a four-core Intel N100, Speedometer 3.1 scored 13.3 with the
++    // default thresholds and 14.0 with them scaled by four (14.2 without FTL).
+     constexpr int maxCoresForThresholdScaling = 4;
+     if (WTF::numberOfProcessorCores() <= maxCoresForThresholdScaling) {
+diff --git a/Source/WTF/wtf/CurrentTime.cpp b/Source/WTF/wtf/CurrentTime.cpp
+index f4b97e5614..7bab3b25c8 100644
+--- a/Source/WTF/wtf/CurrentTime.cpp
++++ b/Source/WTF/wtf/CurrentTime.cpp
+@@ -310,4 +310,17 @@ MonotonicTime MonotonicTime::now()
+ #elif OS(HAIKU)
+     return fromRawSeconds(static_cast<double>(system_time_nsecs() / 1.0e9));
++#elif OS(WINDOWS) && USE(SUMMIT)
++    // QueryPerformanceCounter is monotonic and consistent across processors on
++    // the Windows versions Summit supports. Deriving monotonic time from the
++    // wall clock, as below, costs three system calls per call (every DOM event
++    // asks for a timestamp) and jumps when the clock is set.
++    static const double secondsPerTick = [] {
++        LARGE_INTEGER frequency;
++        QueryPerformanceFrequency(&frequency);
++        return 1.0 / static_cast<double>(frequency.QuadPart);
++    }();
++    LARGE_INTEGER counter;
++    QueryPerformanceCounter(&counter);
++    return fromRawSeconds(static_cast<double>(counter.QuadPart) * secondsPerTick);
+ #else
+     static double lastTime = 0;
+diff --git a/Source/WTF/wtf/PlatformWin.cmake b/Source/WTF/wtf/PlatformWin.cmake
+index ca183f21cf..cd0fd157e9 100644
+--- a/Source/WTF/wtf/PlatformWin.cmake
++++ b/Source/WTF/wtf/PlatformWin.cmake
+@@ -33,4 +33,5 @@ list(APPEND WTF_PUBLIC_HEADERS
+     win/PathWalker.h
+     win/SoftLinking.h
++    win/SummitPGOWriter.h
+     win/WTFCRTDebug.h
+     win/Win32Handle.h
+diff --git a/Source/WTF/wtf/Threading.cpp b/Source/WTF/wtf/Threading.cpp
+index d92d9548ed..990ebc8142 100644
+--- a/Source/WTF/wtf/Threading.cpp
++++ b/Source/WTF/wtf/Threading.cpp
+@@ -26,5 +26,5 @@
+ 
+ #include "config.h"
+-#if defined(SUMMIT_PGO_GENERATE)
++#if defined(SUMMIT_PGO_GENERATE) && !OS(WINDOWS) // Windows: wtf/win/SummitPGOWriter.h
+ #include <chrono>
+ #include <string>
+@@ -502,5 +502,5 @@ ThreadSpecificKey Thread::s_key = InvalidThreadSpecificKey;
+ #endif
+ 
+-#if defined(SUMMIT_PGO_GENERATE)
++#if defined(SUMMIT_PGO_GENERATE) && !OS(WINDOWS) // Windows: wtf/win/SummitPGOWriter.h
+ // Summit's instrumented Android engine (profile-guided optimization): Android
+ // ends app processes without exit(), when LLVM's runtime would write the
+@@ -535,5 +535,5 @@ void initialize()
+     static std::once_flag onceKey;
+     std::call_once(onceKey, [] {
+-#if defined(SUMMIT_PGO_GENERATE)
++#if defined(SUMMIT_PGO_GENERATE) && !OS(WINDOWS) // Windows: wtf/win/SummitPGOWriter.h
+         startWritingProfileCountersSummit();
+ #endif
+diff --git a/Source/WTF/wtf/Threading.h b/Source/WTF/wtf/Threading.h
+index a4c871982e..880f0d9dd0 100644
+--- a/Source/WTF/wtf/Threading.h
++++ b/Source/WTF/wtf/Threading.h
+@@ -68,4 +68,7 @@ extern "C" void* tls_get(int32_t index);
+ #if OS(WINDOWS)
+ #include <array>
++#if USE(SUMMIT) && CPU(X86_64)
++#include <intrin.h>
++#endif
+ #endif
+ 
+@@ -308,5 +311,11 @@ public:
+ 
+     // Returns nullptr if thread-specific storage was not initialized.
+-#if OS(WINDOWS)
++#if OS(WINDOWS) && USE(SUMMIT) && CPU(X86_64)
++    NODELETE static Thread* currentMayBeNull();
++    NODELETE WTF_EXPORT_PRIVATE static Thread* currentMayBeNullSlow();
++    // The byte offset in the TEB of a TlsAlloc slot that caches the current
++    // Thread, or 0 before it exists or if no inline slot was free.
++    static WTF_EXPORT_PRIVATE size_t s_tebSlotOffset;
++#elif OS(WINDOWS)
+     NODELETE WTF_EXPORT_PRIVATE static Thread* currentMayBeNull();
+ #else
+@@ -458,4 +467,19 @@ public:
+ };
+ 
++#if OS(WINDOWS) && USE(SUMMIT) && CPU(X86_64)
++inline Thread* Thread::currentMayBeNull()
++{
++    // Like Haiku's native slot above: the thread_local in ThreadingWin.cpp has
++    // a destructor, so reading it is an exported call and a TLS guard check.
++    // JSLockHolder, JSExecState and the atom string table ask for the current
++    // thread on every DOM callback. The TEB's inline TLS slots start at 0x1480.
++    if (size_t offset = s_tebSlotOffset) [[likely]] {
++        if (auto* thread = reinterpret_cast<Thread*>(__readgsqword(static_cast<unsigned long>(offset)))) [[likely]]
++            return thread;
++    }
++    return currentMayBeNullSlow();
++}
++#endif
++
+ #if !OS(WINDOWS)
+ inline Thread* Thread::currentMayBeNull()
 diff --git a/Source/WTF/wtf/win/MemoryFootprintWin.cpp b/Source/WTF/wtf/win/MemoryFootprintWin.cpp
 index 1fc2051a5f..7c661af392 100644
 --- a/Source/WTF/wtf/win/MemoryFootprintWin.cpp
@@ -68,7 +199,7 @@ index 1fc2051a5f..7c661af392 100644
      return memoryFootprintFromWorkingSetList();
  }
 diff --git a/Source/WTF/wtf/win/RunLoopWin.cpp b/Source/WTF/wtf/win/RunLoopWin.cpp
-index b51e97f817..675dac6fc4 100644
+index b51e97f817..693b53a17b 100644
 --- a/Source/WTF/wtf/win/RunLoopWin.cpp
 +++ b/Source/WTF/wtf/win/RunLoopWin.cpp
 @@ -28,4 +28,7 @@
@@ -137,22 +268,42 @@ index b51e97f817..675dac6fc4 100644
 +#endif
  }
  
-@@ -124,6 +172,14 @@ void RunLoop::fireTimers()
+@@ -123,9 +171,34 @@ void RunLoop::fireTimers()
+         auto timer = m_timers.last();
          if (timer->m_nextFireDate > now)
-             return;
 +#if USE(SUMMIT)
-+        // If the Windows queue is full, leave this deadline due. The
-+        // next cycle will retry after draining the waiting messages.
-+        if (!::PostMessage(m_runLoopMessageWindow, FireTimerMessage, 0, 0LL))
-+            return;
++            break;
++        // Fire due timers here, as the other ports' run loops do. A posted
++        // FireTimerMessage per timer cost a system call and a window
++        // procedure dispatch each (3 % of a TodoMVC suite's main thread).
 +        m_timersToFire.append(timer);
 +#else
+             return;
          m_timersToFire.append(timer);
          ::PostMessage(m_runLoopMessageWindow, FireTimerMessage, 0, 0LL);
 +#endif
          m_timers.removeLast();
      }
-@@ -224,4 +280,16 @@ RunLoop::CycleResult RunLoop::cycle(RunLoopMode)
++#if USE(SUMMIT)
++    locker.unlockEarly();
++    // One at a time under the lock: stop() removes a timer from
++    // m_timersToFire, so a callback may stop or delete another due timer.
++    // Timers due again (repeating, or restarted by a callback) wait in
++    // m_timers for the next cycle, after the waiting messages.
++    for (;;) {
++        TimerBase* timer = nullptr;
++        {
++            Locker fireLocker { m_loopLock };
++            if (m_timersToFire.isEmpty())
++                break;
++            timer = m_timersToFire.takeFirst();
++        }
++        timer->timerFired();
++    }
++#endif
+ }
+ 
+@@ -224,4 +297,16 @@ RunLoop::CycleResult RunLoop::cycle(RunLoopMode)
          runLoop.dispatchMessage(message);
      }
 +#if USE(SUMMIT)
@@ -169,7 +320,7 @@ index b51e97f817..675dac6fc4 100644
 +#endif
      return CycleResult::Continue;
  }
-@@ -279,4 +347,11 @@ void RunLoop::TimerBase::start(Seconds interval, bool repeat)
+@@ -279,4 +364,11 @@ void RunLoop::TimerBase::start(Seconds interval, bool repeat)
              return this == t;
          });
 +#if USE(SUMMIT)
@@ -181,7 +332,7 @@ index b51e97f817..675dac6fc4 100644
 +#endif
      }
  
-@@ -288,6 +363,13 @@ void RunLoop::TimerBase::start(Seconds interval, bool repeat)
+@@ -288,6 +380,13 @@ void RunLoop::TimerBase::start(Seconds interval, bool repeat)
          return m_nextFireDate > otherTimer->m_nextFireDate;
      });
 +#if USE(SUMMIT)
@@ -194,6 +345,184 @@ index b51e97f817..675dac6fc4 100644
      if (m_runLoop->m_timers.last() == this)
 +#endif
          ::PostMessage(m_runLoop->m_runLoopMessageWindow, SetTimerMessage, std::bit_cast<uintptr_t>(this), interval.millisecondsAs<UINT>());
+ }
+diff --git a/Source/WTF/wtf/win/SummitPGOWriter.h b/Source/WTF/wtf/win/SummitPGOWriter.h
+new file mode 100644
+index 0000000000..70c1053217
+--- /dev/null
++++ b/Source/WTF/wtf/win/SummitPGOWriter.h
+@@ -0,0 +1,82 @@
++/*
++ * Copyright (C) 2026 Summit contributors
++ *
++ * Redistribution and use in source and binary forms, with or without
++ * modification, are permitted provided that the following conditions
++ * are met:
++ * 1. Redistributions of source code must retain the above copyright
++ *    notice, this list of conditions and the following disclaimer.
++ * 2. Redistributions in binary form must reproduce the above copyright
++ *    notice, this list of conditions and the following disclaimer in the
++ *    documentation and/or other materials provided with the distribution.
++ *
++ * THIS SOFTWARE IS PROVIDED BY THE AUTHORS ``AS IS'' AND ANY EXPRESS OR
++ * IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES
++ * OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED.
++ * IN NO EVENT SHALL THE AUTHORS BE LIABLE FOR ANY DIRECT, INDIRECT,
++ * INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT
++ * NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
++ * DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
++ * THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
++ * (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF
++ * THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
++ */
++
++#pragma once
++
++// Summit's instrumented Windows engine (SUMMIT_WINDOWS_PGO=generate in
++// OptionsWin.cmake). Every DLL links its own copy of LLVM's profile runtime,
++// and helper processes end without running exit handlers, so each DLL that
++// includes this header once writes its own counters every 10 seconds to
++// %SUMMIT_PGO_DIR%\<pid>-<module>.profraw (default %TEMP%\summit-pgo),
++// cumulatively. LLVM's runtime appends a whole profile at each write, so each
++// write goes to a new file that then replaces the last.
++#if defined(SUMMIT_PGO_GENERATE) && OS(WINDOWS)
++
++#include <stdio.h>
++#include <stdlib.h>
++#include <windows.h>
++
++extern "C" int __llvm_profile_write_file(void);
++extern "C" void __llvm_profile_set_filename(const char*);
++
++namespace WTF {
++namespace SummitPGO {
++
++static DWORD WINAPI writeCounters(void* moduleName)
++{
++    char directory[MAX_PATH];
++    DWORD length = GetEnvironmentVariableA("SUMMIT_PGO_DIR", directory, MAX_PATH);
++    if (!length || length >= MAX_PATH) {
++        length = GetTempPathA(MAX_PATH, directory);
++        if (!length || length + 12 >= MAX_PATH)
++            return 0;
++        strcat_s(directory, "summit-pgo");
++    }
++    CreateDirectoryA(directory, nullptr);
++    char path[MAX_PATH + 64];
++    char writing[MAX_PATH + 80];
++    snprintf(path, sizeof(path), "%s\\%lu-%s.profraw", directory, GetCurrentProcessId(), static_cast<const char*>(moduleName));
++    snprintf(writing, sizeof(writing), "%s.writing", path);
++    for (;;) {
++        Sleep(10000);
++        DeleteFileA(writing);
++        __llvm_profile_set_filename(writing);
++        if (!__llvm_profile_write_file())
++            MoveFileExA(writing, path, MOVEFILE_REPLACE_EXISTING);
++    }
++}
++
++// One per DLL: internal linkage, started when the DLL is loaded.
++static struct Starter {
++    explicit Starter(const char* moduleName)
++    {
++        if (HANDLE thread = CreateThread(nullptr, 0, writeCounters, const_cast<char*>(moduleName), 0, nullptr))
++            CloseHandle(thread);
++    }
++} starter { SUMMIT_PGO_MODULE_NAME };
++
++} // namespace SummitPGO
++} // namespace WTF
++
++#endif
+diff --git a/Source/WTF/wtf/win/ThreadingWin.cpp b/Source/WTF/wtf/win/ThreadingWin.cpp
+index 50f93b2e5b..9cc1e6bfab 100644
+--- a/Source/WTF/wtf/win/ThreadingWin.cpp
++++ b/Source/WTF/wtf/win/ThreadingWin.cpp
+@@ -100,4 +100,9 @@
+ #include <wtf/ThreadingPrimitives.h>
+ 
++#if defined(SUMMIT_PGO_GENERATE)
++#define SUMMIT_PGO_MODULE_NAME "JavaScriptCore"
++#include <wtf/win/SummitPGOWriter.h>
++#endif
++
+ namespace WTF {
+ 
+@@ -341,7 +346,37 @@ void Thread::establishPlatformSpecificHandle(HANDLE handle, ThreadIdentifier thr
+ }
+ 
++#if USE(SUMMIT) && CPU(X86_64)
++// Thread::currentMayBeNull() reads this TEB slot inline (Threading.h); it
++// caches s_threadHolder's pointer and is cleared before the holder lets go.
++size_t Thread::s_tebSlotOffset { 0 };
++static DWORD s_tebSlotIndex { TLS_OUT_OF_INDEXES };
++
++static void setTEBSlot(Thread* thread)
++{
++    static std::once_flag once;
++    std::call_once(once, [] {
++        DWORD index = TlsAlloc();
++        if (index == TLS_OUT_OF_INDEXES)
++            return;
++        if (index >= 64) {
++            // Only the 64 inline slots are at a fixed offset.
++            TlsFree(index);
++            return;
++        }
++        s_tebSlotIndex = index;
++        Thread::s_tebSlotOffset = 0x1480 + index * sizeof(void*);
++    });
++    if (s_tebSlotIndex != TLS_OUT_OF_INDEXES)
++        TlsSetValue(s_tebSlotIndex, thread);
++}
++#endif
++
+ struct Thread::ThreadHolder {
+     ~ThreadHolder()
+     {
++#if USE(SUMMIT) && CPU(X86_64)
++        if (s_tebSlotIndex != TLS_OUT_OF_INDEXES)
++            TlsSetValue(s_tebSlotIndex, nullptr);
++#endif
+         if (processIsShuttingDown())
+             return;
+@@ -352,4 +387,9 @@ struct Thread::ThreadHolder {
+             thread->didExit();
+         }
++#if USE(SUMMIT) && CPU(X86_64)
++        // destroySlots() may have asked for the current thread again.
++        if (s_tebSlotIndex != TLS_OUT_OF_INDEXES)
++            TlsSetValue(s_tebSlotIndex, nullptr);
++#endif
+     }
+ 
+@@ -359,12 +399,27 @@ struct Thread::ThreadHolder {
+ thread_local static Thread::ThreadHolder s_threadHolder;
+ 
++#if USE(SUMMIT) && CPU(X86_64)
++Thread* Thread::currentMayBeNullSlow()
++{
++    // The slot is empty: a thread that has not asked since initializeTLS()
++    // ran on another thread first, or one that is not WTF's (null).
++    Thread* thread = s_threadHolder.thread.get();
++    if (thread && s_tebSlotOffset)
++        TlsSetValue(s_tebSlotIndex, thread);
++    return thread;
++}
++#else
+ Thread* Thread::currentMayBeNull()
+ {
+     return s_threadHolder.thread.get();
+ }
++#endif
+ 
+ Thread& Thread::initializeTLS(Ref<Thread>&& thread)
+ {
+     s_threadHolder.thread = WTF::move(thread);
++#if USE(SUMMIT) && CPU(X86_64)
++    setTEBSlot(s_threadHolder.thread.get());
++#endif
+     return *s_threadHolder.thread;
  }
 diff --git a/Source/WebCore/Modules/mediasource/MediaSource.cpp b/Source/WebCore/Modules/mediasource/MediaSource.cpp
 index 25b63df3a0..0460151d82 100644
@@ -392,6 +721,54 @@ index 75c036ae51..cf414f63ae 100644
 +#endif
      if (keyEvent.type() == PlatformEventType::KeyDown)
          return UserGestureType::ActivationTriggering;
+diff --git a/Source/WebCore/platform/RunLoopObserver.cpp b/Source/WebCore/platform/RunLoopObserver.cpp
+index e5573f5ab8..076c0da25f 100644
+--- a/Source/WebCore/platform/RunLoopObserver.cpp
++++ b/Source/WebCore/platform/RunLoopObserver.cpp
+@@ -50,6 +50,10 @@ void RunLoopObserver::runLoopObserverFired()
+ }
+ 
+-#if PLATFORM(HAIKU)
++#if PLATFORM(HAIKU) || (PLATFORM(WIN) && USE(SUMMIT))
+ 
++// Windows (Summit): without an observer the opportunistic scheduler never ran,
++// so sweeping and collections deferred while a page was busy were dropped and
++// came back as synchronous collections in the middle of script.
++//
+ // The coordinated renderers drive every rendering update through this observer,
+ // so a port without one paints nothing at all. CF and GLib run the callback as
+@@ -149,5 +153,5 @@ bool RunLoopObserver::isScheduled() const
+ }
+ 
+-#endif // PLATFORM(HAIKU)
++#endif // PLATFORM(HAIKU) || (PLATFORM(WIN) && USE(SUMMIT))
+ 
+ } // namespace WebCore
+diff --git a/Source/WebCore/platform/RunLoopObserver.h b/Source/WebCore/platform/RunLoopObserver.h
+index 46f6306061..bba16ef45e 100644
+--- a/Source/WebCore/platform/RunLoopObserver.h
++++ b/Source/WebCore/platform/RunLoopObserver.h
+@@ -35,5 +35,5 @@
+ #if USE(GLIB_EVENT_LOOP)
+ #include <wtf/Lock.h>
+-#elif PLATFORM(HAIKU)
++#elif PLATFORM(HAIKU) || (PLATFORM(WIN) && USE(SUMMIT))
+ #include <wtf/Lock.h>
+ #endif
+@@ -45,5 +45,5 @@ using PlatformRunLoop = struct __CFRunLoop*;
+ using PlatformRunLoopObserver = ActivityObserver;
+ using PlatformRunLoop = RefPtr<RunLoop>;
+-#elif PLATFORM(HAIKU)
++#elif PLATFORM(HAIKU) || (PLATFORM(WIN) && USE(SUMMIT))
+ // The compositor schedules its observers on the main run loop from its own
+ // thread, so the run loop that is asked for has to be carried through.
+@@ -114,5 +114,5 @@ private:
+     mutable Lock m_runLoopObserverLock;
+     RefPtr<ActivityObserver> m_runLoopObserver WTF_GUARDED_BY_LOCK(m_runLoopObserverLock);
+-#elif PLATFORM(HAIKU)
++#elif PLATFORM(HAIKU) || (PLATFORM(WIN) && USE(SUMMIT))
+     // A zero delay timer stands in for the CF and GLib observers. It must be a
+     // timer rather than RunLoop::dispatch(): see the implementation. It is
 diff --git a/Source/WebCore/platform/audio/FFTFrame.h b/Source/WebCore/platform/audio/FFTFrame.h
 index a7feac6f97..1dee2bbfc9 100644
 --- a/Source/WebCore/platform/audio/FFTFrame.h
@@ -2296,6 +2673,20 @@ index 55dd6e0986..3e69008aae 100644
 +#endif
  #if PLATFORM(HAIKU)
      // The main thread is WTF's first thread (initializeMainThread asserts
+diff --git a/Source/WebKit/Shared/win/AuxiliaryProcessMainWin.cpp b/Source/WebKit/Shared/win/AuxiliaryProcessMainWin.cpp
+index b321d93d23..79e4ad9647 100644
+--- a/Source/WebKit/Shared/win/AuxiliaryProcessMainWin.cpp
++++ b/Source/WebKit/Shared/win/AuxiliaryProcessMainWin.cpp
+@@ -32,4 +32,9 @@
+ #include <wtf/win/WTFCRTDebug.h>
+ 
++#if defined(SUMMIT_PGO_GENERATE)
++#define SUMMIT_PGO_MODULE_NAME "WebKit2"
++#include <wtf/win/SummitPGOWriter.h>
++#endif
++
+ namespace WebKit {
+ 
 diff --git a/Source/WebKit/UIProcess/API/APIContentRuleListStore.cpp b/Source/WebKit/UIProcess/API/APIContentRuleListStore.cpp
 index 551091ae6e..294667f89c 100644
 --- a/Source/WebKit/UIProcess/API/APIContentRuleListStore.cpp
@@ -2468,6 +2859,29 @@ index a851fa1c5a..9ed3ceb755 100644
 +#endif
  #endif
  };
+diff --git a/Source/WebKit/UIProcess/WebBackForwardList.h b/Source/WebKit/UIProcess/WebBackForwardList.h
+index 1b417405c5..6fd6e02783 100644
+--- a/Source/WebKit/UIProcess/WebBackForwardList.h
++++ b/Source/WebKit/UIProcess/WebBackForwardList.h
+@@ -144,4 +144,7 @@ private:
+     void backForwardListContainsItem(WebCore::BackForwardItemIdentifier, CompletionHandler<void(bool)>&&);
+     void backForwardListCounts(CompletionHandler<void(WebBackForwardListCounts&&)>&&);
++#if PLATFORM(WIN) && USE(SUMMIT)
++    void backForwardListCountsAsync(CompletionHandler<void(WebBackForwardListCounts&&)>&& completionHandler) { backForwardListCounts(WTF::move(completionHandler)); }
++#endif
+ 
+     WeakPtr<WebPageProxy> m_page;
+diff --git a/Source/WebKit/UIProcess/WebBackForwardList.messages.in b/Source/WebKit/UIProcess/WebBackForwardList.messages.in
+index 77f7dcca9b..038fd18a1d 100644
+--- a/Source/WebKit/UIProcess/WebBackForwardList.messages.in
++++ b/Source/WebKit/UIProcess/WebBackForwardList.messages.in
+@@ -37,3 +37,6 @@ messages -> WebBackForwardList {
+     BackForwardListContainsItem(WebCore::BackForwardItemIdentifier itemID) -> (bool contains) Synchronous
+     BackForwardListCounts() -> (struct WebKit::WebBackForwardListCounts counts) Synchronous
++#if PLATFORM(WIN) && USE(SUMMIT)
++    BackForwardListCountsAsync() -> (struct WebKit::WebBackForwardListCounts counts)
++#endif
+ }
 diff --git a/Source/WebKit/UIProcess/skia/BackingStoreSkia.cpp b/Source/WebKit/UIProcess/skia/BackingStoreSkia.cpp
 index 05e0e9a5ac..75fc5c9ebb 100644
 --- a/Source/WebKit/UIProcess/skia/BackingStoreSkia.cpp
@@ -2657,6 +3071,35 @@ index 501f6a06f5..9e9bdd8c0d 100644
 +#endif
      WebKit::WebProcessMain(argc, argv);
  }
+diff --git a/Source/WebKit/WebProcess/WebCoreSupport/WebChromeClient.cpp b/Source/WebKit/WebProcess/WebCoreSupport/WebChromeClient.cpp
+index 83068c92d8..0f9dbc3863 100644
+--- a/Source/WebKit/WebProcess/WebCoreSupport/WebChromeClient.cpp
++++ b/Source/WebKit/WebProcess/WebCoreSupport/WebChromeClient.cpp
+@@ -294,4 +294,24 @@ FloatRect WebChromeClient::windowRect() const
+     // screenY, outerWidth or outerHeight read (summit#308).
+     return FloatRect({ }, page->size());
++#elif PLATFORM(WIN) && USE(SUMMIT)
++    // Summit's window answers GetWindowFrame with the GetWindowRect of the
++    // top-level window that parents this view (windows/Tab.cpp). Read it here:
++    // a synchronous round trip for every window.screenX, screenY, outerWidth
++    // or outerHeight read crossed four threads in two processes, and with
++    // every core busy a single read could wait 10 ms or more for them to be
++    // scheduled. Speedometer's runner reads screenX and screenY for each
++    // synthetic mouse event. Match the UI process's per-monitor DPI awareness
++    // so the coordinates are the ones it would report.
++    if (HWND view = reinterpret_cast<HWND>(page->nativeWindowHandle())) {
++        if (HWND window = ::GetAncestor(view, GA_ROOT)) {
++            auto previousContext = ::SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
++            RECT rect { };
++            bool haveRect = ::GetWindowRect(window, &rect);
++            if (previousContext)
++                ::SetThreadDpiAwarenessContext(previousContext);
++            if (haveRect)
++                return FloatRect(rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top);
++        }
++    }
+ #endif
+ 
 diff --git a/Source/WebKit/WebProcess/WebPage/DrawingArea.cpp b/Source/WebKit/WebProcess/WebPage/DrawingArea.cpp
 index 351cf5e6e6..aacb261354 100644
 --- a/Source/WebKit/WebProcess/WebPage/DrawingArea.cpp
@@ -2675,6 +3118,101 @@ index 351cf5e6e6..aacb261354 100644
 +#if USE(SUMMIT) && !USE(GRAPHICS_LAYER_WC)
  #if USE(COORDINATED_GRAPHICS)
      // Tiles, painted on a worker pool and composited, rather than one bitmap
+diff --git a/Source/WebKit/WebProcess/WebPage/WebBackForwardListProxy.cpp b/Source/WebKit/WebProcess/WebPage/WebBackForwardListProxy.cpp
+index a0caab8462..e5e150b055 100644
+--- a/Source/WebKit/WebProcess/WebPage/WebBackForwardListProxy.cpp
++++ b/Source/WebKit/WebProcess/WebPage/WebBackForwardListProxy.cpp
+@@ -68,6 +68,33 @@ void WebBackForwardListProxy::addItem(Ref<HistoryItem>&& itemMoveIn)
+ 
+     LOG_WITH_STREAM(BackForward, stream << "(Back/Forward) WebProcess pid "_s << getCurrentProcessID() << " setting item "_s << item.ptr() << " for id "_s << item->itemID().toString() << " with url "_s << item->urlString());
++#if PLATFORM(WIN) && USE(SUMMIT)
++    // history.length after pushState asked the UI process synchronously, which
++    // answers only after it has updated the window for the new URL: up to
++    // 20 ms a read under load, a third of NewsSite-Nuxt's main thread. Apply
++    // WebBackForwardList::addItem's rule instead (forward entries dropped, the
++    // current one kept behind the new one) and confirm it asynchronously; the
++    // answer replaces the prediction unless the list changed again meanwhile.
++    // Counts of 0/0 may mean an empty list, and a full list drops its oldest
++    // entry, so neither is predicted.
++    auto previousCounts = m_cachedBackForwardListCounts;
++    auto generation = ++m_countsGeneration;
+     m_cachedBackForwardListCounts = std::nullopt;
+     page->send(Messages::WebBackForwardList::BackForwardAddItem(toFrameState(item.get())));
++    constexpr uint32_t listCapacity = 100; // WebBackForwardList::DefaultCapacity
++    if (previousCounts && (previousCounts->backCount || previousCounts->forwardCount) && previousCounts->backCount + 2 < listCapacity)
++        m_cachedBackForwardListCounts = WebBackForwardListCounts { previousCounts->backCount + 1, 0 };
++    // Confirm even without a prediction: the UI process's invalidation for
++    // this item arrives after a synchronous read of the new counts and would
++    // otherwise discard them, so the next item could never be predicted.
++    ++m_confirmationsInFlight;
++    protect(WebProcess::singleton().parentProcessConnection())->sendWithAsyncReply(Messages::WebBackForwardList::BackForwardListCountsAsync(), [protectedThis = Ref { *this }, generation](WebBackForwardListCounts&& counts) {
++        --protectedThis->m_confirmationsInFlight;
++        if (protectedThis->m_countsGeneration == generation)
++            protectedThis->m_cachedBackForwardListCounts = counts;
++    }, page->identifier());
++#else
++    m_cachedBackForwardListCounts = std::nullopt;
++    page->send(Messages::WebBackForwardList::BackForwardAddItem(toFrameState(item.get())));
++#endif
+ }
+ 
+@@ -85,4 +112,7 @@ void WebBackForwardListProxy::goToItem(HistoryItem& item)
+ 
+     m_cachedBackForwardListCounts = std::nullopt;
++#if PLATFORM(WIN) && USE(SUMMIT)
++    ++m_countsGeneration;
++#endif
+     page->send(Messages::WebBackForwardList::BackForwardGoToItem(item.itemID()));
+ }
+@@ -155,4 +185,7 @@ void WebBackForwardListProxy::clearCachedListCounts()
+ {
+     m_cachedBackForwardListCounts = WebBackForwardListCounts { };
++#if PLATFORM(WIN) && USE(SUMMIT)
++    ++m_countsGeneration;
++#endif
+ }
+ 
+@@ -162,4 +195,7 @@ void WebBackForwardListProxy::close()
+     m_page = nullptr;
+     m_cachedBackForwardListCounts = WebBackForwardListCounts { };
++#if PLATFORM(WIN) && USE(SUMMIT)
++    ++m_countsGeneration;
++#endif
+ }
+ 
+diff --git a/Source/WebKit/WebProcess/WebPage/WebBackForwardListProxy.h b/Source/WebKit/WebProcess/WebPage/WebBackForwardListProxy.h
+index b9c9b4a055..6d953a183a 100644
+--- a/Source/WebKit/WebProcess/WebPage/WebBackForwardListProxy.h
++++ b/Source/WebKit/WebProcess/WebPage/WebBackForwardListProxy.h
+@@ -43,5 +43,16 @@ public:
+ 
+     NODELETE void clearCachedListCounts();
+-    void invalidateCachedListCounts() { m_cachedBackForwardListCounts = std::nullopt; }
++    void invalidateCachedListCounts()
++    {
++#if PLATFORM(WIN) && USE(SUMMIT)
++        // The UI process sends this after every change to the list, including
++        // the ones this process predicted. A confirmation still on its way
++        // was answered after those changes, so let it settle the counts.
++        if (m_confirmationsInFlight)
++            return;
++        ++m_countsGeneration;
++#endif
++        m_cachedBackForwardListCounts = std::nullopt;
++    }
+ 
+ private:
+@@ -66,4 +77,10 @@ private:
+     WeakPtr<WebPage> m_page;
+     mutable std::optional<WebBackForwardListCounts> m_cachedBackForwardListCounts;
++#if PLATFORM(WIN) && USE(SUMMIT)
++    // Bumped whenever this process changes or forgets the counts, so a late
++    // confirmation of an older prediction cannot replace newer counts.
++    uint64_t m_countsGeneration { 0 };
++    unsigned m_confirmationsInFlight { 0 };
++#endif
+ };
+ 
 diff --git a/Source/WebKit/WebProcess/WebPage/WebPage.cpp b/Source/WebKit/WebProcess/WebPage/WebPage.cpp
 index 30f1d8bb50..9a2d675a45 100644
 --- a/Source/WebKit/WebProcess/WebPage/WebPage.cpp
@@ -2906,7 +3444,7 @@ index ff8ba29028..99f7cd7e34 100644
  #endif
  
 diff --git a/Source/cmake/OptionsWin.cmake b/Source/cmake/OptionsWin.cmake
-index 87c02caf12..8e460dc173 100644
+index 87c02caf12..0529a9dada 100644
 --- a/Source/cmake/OptionsWin.cmake
 +++ b/Source/cmake/OptionsWin.cmake
 @@ -121,4 +121,7 @@ SET_AND_EXPOSE_TO_BUILD(ENABLE_WEBDRIVER_MOUSE_INTERACTIONS ON)
@@ -2917,6 +3455,59 @@ index 87c02caf12..8e460dc173 100644
 +
  set(USE_ANGLE_EGL ON)
  
+@@ -136,4 +139,52 @@ SET_AND_EXPOSE_TO_BUILD(HAVE_GL_FENCE ON)
+ SET_AND_EXPOSE_TO_BUILD(ENABLE_DEVELOPER_MODE ${DEVELOPER_MODE})
+ 
++# Profile-guided optimization with Clang, as Summit for Android has it
++# (OptionsWPE.cmake). SUMMIT_WINDOWS_PGO=generate builds an instrumented
++# engine: each of its DLLs writes its counters every 10 seconds
++# (wtf/win/SummitPGOWriter.h), because helper processes end without running
++# exit handlers. Any other value is the .profdata `llvm-profdata merge` made
++# of them; Ninja does not track its contents, so give a new profile a new name.
++set(SUMMIT_WINDOWS_PGO "" CACHE STRING "generate, or a .profdata to optimize with")
++if (SUMMIT_WINDOWS_PGO STREQUAL "generate")
++    # Indirect-call targets are profiled (hot virtual calls become checked
++    # direct calls); memcpy/memset sizes are not (see OptionsWPE.cmake).
++    add_compile_options(-fprofile-generate "SHELL:-mllvm -pgo-instr-memop=false")
++    add_compile_definitions(SUMMIT_PGO_GENERATE)
++    # lld-link is called directly, so name Clang's profile runtime, which
++    # lives beside its builtins library.
++    execute_process(COMMAND ${CMAKE_CXX_COMPILER} /clang:-print-libgcc-file-name /clang:--rtlib=compiler-rt
++        OUTPUT_VARIABLE _summit_builtins OUTPUT_STRIP_TRAILING_WHITESPACE)
++    string(REPLACE "clang_rt.builtins" "clang_rt.profile" _summit_profile_runtime "${_summit_builtins}")
++    if (NOT EXISTS "${_summit_profile_runtime}")
++        message(FATAL_ERROR "Clang's profile runtime is missing: ${_summit_profile_runtime}")
++    endif ()
++    link_libraries("${_summit_profile_runtime}")
++elseif (SUMMIT_WINDOWS_PGO)
++    if (NOT EXISTS "${SUMMIT_WINDOWS_PGO}")
++        message(FATAL_ERROR "SUMMIT_WINDOWS_PGO: no such profile: ${SUMMIT_WINDOWS_PGO}")
++    endif ()
++    add_compile_options(-fprofile-use=${SUMMIT_WINDOWS_PGO} -Wno-profile-instr-unprofiled -Wno-profile-instr-out-of-date -Wno-backend-plugin)
++endif ()
++# ThinLTO (LTO_MODE=thin, WebKitCompilerFlags.cmake): lld-link's code
++# generation threads each hold a slice of WebKit2.dll in memory, so cap them
++# (SUMMIT_LTO_JOBS) on small machines, and keep their output for relinks.
++if (LTO_MODE)
++    set(SUMMIT_LTO_JOBS "" CACHE STRING "lld-link ThinLTO jobs (empty: one per core)")
++    add_link_options("/lldltocache:${CMAKE_BINARY_DIR}/thinlto-cache" "/lldltocachepolicy:cache_size_bytes=20g")
++    if (SUMMIT_LTO_JOBS)
++        add_link_options("/opt:lldltojobs=${SUMMIT_LTO_JOBS}")
++    endif ()
++endif ()
++# The oldest x86-64 microarchitecture level the engine's C and C++ may use
++# (empty: the plain x86-64 baseline). JavaScriptCore's JITs detect CPU
++# features at run time either way.
++set(SUMMIT_WINDOWS_X86_LEVEL "" CACHE STRING "x86-64 level: empty, v2 or v3")
++if (SUMMIT_WINDOWS_X86_LEVEL)
++    if (NOT SUMMIT_WINDOWS_X86_LEVEL MATCHES "^v[23]$")
++        message(FATAL_ERROR "SUMMIT_WINDOWS_X86_LEVEL must be empty, v2 or v3, not ${SUMMIT_WINDOWS_X86_LEVEL}")
++    endif ()
++    add_compile_options("$<$<COMPILE_LANGUAGE:C,CXX>:/clang:-march=x86-64-${SUMMIT_WINDOWS_X86_LEVEL}>")
++endif ()
++
+ # See if OpenSSL implementation is BoringSSL
+ cmake_push_check_state()
 diff --git a/Source/cmake/WebKitMacros.cmake b/Source/cmake/WebKitMacros.cmake
 index ca8f5be243..6e6edcc679 100644
 --- a/Source/cmake/WebKitMacros.cmake

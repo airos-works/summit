@@ -467,6 +467,53 @@ account with the previous version, save a bookmark, run **Check for updates…**
 restart and verify the new version and saved bookmark. Keep the results
 for both systems on [#602](https://github.com/airos-works/summit/issues/602).
 
+## Building on Windows
+
+Release builds come from the Linux cross-build above.
+[tools/windows/native-build.ps1](../tools/windows/native-build.ps1) runs
+the same steps on a Windows x64 host for development, profiling and
+benchmarking. It uses the same pinned inputs and patches. It also applies
+[native-host.patch](../tools/windows/native-host.patch) for a host without
+symbolic-link rights. The staged copy in `<Root>\run` runs with the
+third-party DLLs of an installed Summit.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\windows\native-build.ps1
+powershell -ExecutionPolicy Bypass -File tools\windows\native-build.ps1 -Step engine,stage
+```
+
+Use a short root such as the default `C:\sw`, because WebKit's paths
+exceed the 260-character limit under deep folders. `-EngineDir` and
+`-RunDir` keep a second build beside the first for A/B runs.
+
+The engine supports Clang profile-guided optimization and ThinLTO
+(`SUMMIT_WINDOWS_PGO` and `LTO_MODE` in `OptionsWin.cmake`). To train a
+profile, build an instrumented engine, stage it and run
+[pgo-train.ps1](../tools/windows/pgo-train.ps1). The training runs
+Speedometer 3.1 and merges the counters into one `.profdata`. Then build
+with the profile:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\windows\native-build.ps1 -Step engine,stage -Pgo generate -EngineDir C:\sw\engine-pgogen -RunDir C:\sw\run-pgogen
+powershell -ExecutionPolicy Bypass -File tools\windows\pgo-train.ps1 -Exe C:\sw\run-pgogen\Summit.exe -Speedometer C:\src\speedometer-3.1 -Out C:\sw\pgo\summit-windows-x64.profdata
+powershell -ExecutionPolicy Bypass -File tools\windows\native-build.ps1 -Step engine,stage -Pgo C:\sw\pgo\summit-windows-x64.profdata -Lto thin -EngineDir C:\sw\engine-pgo -RunDir C:\sw\run-pgo
+```
+
+The profile depends on the source and the compiler, not on the host.
+Ninja does not track the profile's contents, so give each new profile a
+new name. Each instrumented DLL writes its counters every 10 seconds,
+because helper processes exit without running exit handlers.
+
+On a four-core Intel N100 with Windows 10, Speedometer 3.1 scored 9.0
+with the plain local build and about 12 with PGO and ThinLTO. With the
+engine changes in [port.patch](../engine/windows/port.patch), the score
+is about 14; Microsoft Edge scores about 15 on the same machine.
+
+`-X86Level v2` or `v3` (`SUMMIT_WINDOWS_X86_LEVEL`) lets the engine's C
+and C++ code assume a newer CPU. Release builds keep the plain x86-64
+baseline. On the N100, x86-64-v2 scored 13.85 against 13.77 for the
+baseline, over five interleaved runs each.
+
 ## Reproducing the Windows tests
 
 On the Linux builder, run `tests/windows/engine-cache.sh` to check that
