@@ -2,12 +2,13 @@ package works.airos.summit.ui
 
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -18,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -44,13 +46,18 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
@@ -62,11 +69,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.round
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
+import kotlin.math.roundToInt
 import works.airos.summit.browser.Browser
 import works.airos.summit.browser.Tab
 import works.airos.summit.core.SummitCore
-import kotlin.math.roundToInt
 
 // The vertical tabs' widths, in dp (the profile's logical pixels, Profile::verticalTabsWidth).
 private val CollapsedContent = 56.dp
@@ -75,6 +84,15 @@ private val MinExpanded = 150.dp
 private val MaxExpanded = 480.dp
 private val CollapseBelow = 120.dp
 private val TileMinWidth = 52.dp
+private val TileHeight = 44.dp
+private val TabRowHeight = 48.dp
+
+/** Where a dragged tab is drawn: under the finger, over the others. */
+@Composable
+private fun Modifier.lifted(reorder: TabReorder, tab: Tab, corner: Dp): Modifier =
+  if (reorder.tab !== tab) this
+  else this.zIndex(1f).offset { reorder.offset.round() }.shadow(6.dp, RoundedCornerShape(corner))
+    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
 
 /**
  * Wide windows' vertical tabs, laid out as on air/OS and Linux: a fixed header (sidebar toggle, New tab, All tabs),
@@ -198,8 +216,18 @@ private fun ColumnScope.SidebarContent(browser: Browser, narrow: Boolean, showBo
   val bar = remember(browser.bookmarksVersion, showBookmarks) {
     if (showBookmarks) runCatching { SummitCore.barBookmarks() }.getOrDefault(emptyList()) else emptyList()
   }
-  Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 4.dp)) {
-    if (pinned.isNotEmpty()) PinnedTiles(browser, pinned, selected, narrow)
+  val scroll = rememberScrollState()
+  // Dragging a tab (after a long press) moves it, the pinned tiles among themselves and the others below.
+  val reorder = rememberTabReorder(browser)
+  val rowHeight = with(LocalDensity.current) { TabRowHeight.toPx() }
+  var rowsTop by remember { mutableFloatStateOf(0f) }
+  reorder.tabs = { browser.tabs.filter { it.private == (browser.selected?.private == true) && !it.pinned } }
+  reorder.step = Offset(1f, rowHeight)
+  TabReorderScroll(reorder, scroll, vertical = true, extent = rowHeight, viewport = { scroll.viewportSize }) {
+    reorder.tab?.let { rowsTop + reorder.tabs().indexOf(it) * rowHeight + reorder.offset.y - scroll.value }
+  }
+  Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll).padding(horizontal = 4.dp)) {
+    if (pinned.isNotEmpty()) PinnedTiles(browser, pinned, selected, narrow, scroll)
     if (bar.isNotEmpty()) {
       if (pinned.isNotEmpty()) Spacer(Modifier.height(4.dp))
       for (item in bar) key(item.id) { BookmarkRow(browser, item, narrow) }
@@ -207,8 +235,11 @@ private fun ColumnScope.SidebarContent(browser: Browser, narrow: Boolean, showBo
     if (pinned.isNotEmpty() || bar.isNotEmpty()) {
       HorizontalDivider(Modifier.padding(horizontal = 8.dp, vertical = 6.dp), color = MaterialTheme.colorScheme.outlineVariant)
     }
-    for ((index, tab) in tabs.withIndex()) {
-      if (!tab.pinned) key(tab.id) { TabRow(browser, tab, (index + 1).toString(), tab === selected, narrow) }
+    Column(Modifier.onPlaced { rowsTop = it.positionInParent().y }) {
+      for ((index, tab) in tabs.withIndex()) {
+        // The key outermost: a moved row must stay the same one, or its drag ends.
+        key(tab.id) { if (!tab.pinned) TabRow(browser, tab, (index + 1).toString(), tab === selected, narrow, reorder) }
+      }
     }
     Spacer(Modifier.height(4.dp))
   }
@@ -216,17 +247,28 @@ private fun ColumnScope.SidebarContent(browser: Browser, narrow: Boolean, showBo
 
 /** Pinned tabs as icon tiles, as many to a row as fit (one column collapsed), like Arc's Favorites. */
 @Composable
-private fun PinnedTiles(browser: Browser, pinned: List<Tab>, selected: Tab?, narrow: Boolean) {
+private fun PinnedTiles(browser: Browser, pinned: List<Tab>, selected: Tab?, narrow: Boolean, scroll: ScrollState) {
   BoxWithConstraints(Modifier.fillMaxWidth().padding(top = 2.dp)) {
     val gap = 6.dp
     // Fewer tiles than fit share the row, as Arc's do.
     val columns = if (narrow) 1 else ((maxWidth + gap) / (TileMinWidth + gap)).toInt().coerceIn(1, pinned.size.coerceAtLeast(1))
     val tileWidth = (maxWidth - gap * (columns - 1)) / columns
-    Column(verticalArrangement = Arrangement.spacedBy(gap)) {
-      for (row in pinned.chunked(columns)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
-          for (tab in row) key(tab.id) { PinnedTile(browser, tab, tab === selected, Modifier.width(tileWidth).height(44.dp)) }
-        }
+    val reorder = rememberTabReorder(browser)
+    reorder.tabs = { browser.tabs.filter { it.private == (browser.selected?.private == true) && it.pinned } }
+    reorder.columns = columns
+    val tile = with(LocalDensity.current) {
+      reorder.step = Offset((tileWidth + gap).toPx(), (TileHeight + gap).toPx())
+      TileHeight.toPx()
+    }
+    TabReorderScroll(reorder, scroll, vertical = true, extent = tile, viewport = { scroll.viewportSize }) {
+      reorder.tab?.let { reorder.tabs().indexOf(it) / columns * reorder.step.y + reorder.offset.y - scroll.value }
+    }
+    // Placed by hand rather than in rows: a tile moved to another row must stay the same one, or its drag ends.
+    Box(Modifier.fillMaxWidth().height((TileHeight + gap) * ((pinned.size + columns - 1) / columns) - gap)) {
+      for ((index, tab) in pinned.withIndex()) key(tab.id) {
+        PinnedTile(browser, tab, tab === selected,
+          Modifier.offset((tileWidth + gap) * (index % columns), (TileHeight + gap) * (index / columns))
+            .lifted(reorder, tab, 12.dp).size(tileWidth, TileHeight), reorder)
       }
     }
   }
@@ -234,7 +276,7 @@ private fun PinnedTiles(browser: Browser, pinned: List<Tab>, selected: Tab?, nar
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun PinnedTile(browser: Browser, tab: Tab, current: Boolean, modifier: Modifier) {
+private fun PinnedTile(browser: Browser, tab: Tab, current: Boolean, modifier: Modifier, reorder: TabReorder) {
   var menu by remember { mutableStateOf(false) }
   val requester = remember { BringIntoViewRequester() }
   LaunchedEffect(current) { if (current) requester.bringIntoView() }
@@ -243,7 +285,8 @@ private fun PinnedTile(browser: Browser, tab: Tab, current: Boolean, modifier: M
       Modifier.fillMaxSize().bringIntoViewRequester(requester).clip(RoundedCornerShape(12.dp))
         .background(if (current) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerHighest)
         .containerMark(tab.container)
-        .combinedClickable(role = Role.Tab, onLongClickLabel = "Tab options", onLongClick = { menu = true }) { browser.select(tab) }
+        .clickable(role = Role.Tab) { browser.select(tab) }
+        .tabReorder(reorder, tab, back = "Move tab back", forward = "Move tab forward") { menu = true }
         .semantics {
           contentDescription = "Pinned: " + tab.displayTitle
           this.selected = current
@@ -261,16 +304,17 @@ private fun PinnedTile(browser: Browser, tab: Tab, current: Boolean, modifier: M
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun TabRow(browser: Browser, tab: Tab, number: String, current: Boolean, narrow: Boolean) {
+private fun TabRow(browser: Browser, tab: Tab, number: String, current: Boolean, narrow: Boolean, reorder: TabReorder) {
   var menu by remember { mutableStateOf(false) }
   val requester = remember { BringIntoViewRequester() }
   LaunchedEffect(current) { if (current) requester.bringIntoView() }
-  Box {
+  Box(Modifier.lifted(reorder, tab, 10.dp)) {
     Row(
-      Modifier.fillMaxWidth().height(48.dp).bringIntoViewRequester(requester).clip(RoundedCornerShape(10.dp))
+      Modifier.fillMaxWidth().height(TabRowHeight).bringIntoViewRequester(requester).clip(RoundedCornerShape(10.dp))
         .background(tabColor(tab, current))
         .containerMark(tab.container)
-        .combinedClickable(role = Role.Tab, onLongClickLabel = "Tab options", onLongClick = { menu = true }) { browser.select(tab) }
+        .clickable(role = Role.Tab) { browser.select(tab) }
+        .tabReorder(reorder, tab, back = "Move tab up", forward = "Move tab down") { menu = true }
         .semantics {
           this.selected = current
           if (narrow) contentDescription = tab.displayTitle

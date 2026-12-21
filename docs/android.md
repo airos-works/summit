@@ -392,7 +392,7 @@ profile format matches the compiler's.
   (a menu of every tab), then pinned tabs as icon tiles, the Bookmarks Bar
   folder's bookmarks (**Settings › Tabs and appearance › Bookmarks bar**; a folder
   opens as a menu, a long press opens a bookmark in a new tab), a divider and
-  the other tabs. A long press on a tab offers Pin/Unpin and Close. Drag the
+  the other tabs. A long press on a tab opens its menu. Drag the
   handle on the sidebar's edge to resize it (150-480 dp, at most half the
   window); dragging it under 120 dp collapses it to icons and dragging a
   collapsed one past that expands it. The width and the collapsed state are the
@@ -404,6 +404,12 @@ profile format matches the compiler's.
   `WebView` shows the selected one. A grid switcher with Tabs | Private
   segments, swipe or ✕ to close, Close All, and pictures of the pages.
   When a picture is unavailable the card shows the site and page title.
+  A long press and drag moves a tab in the grid, the tablet's row of tabs and
+  the vertical tabs (`TabReorder.kt`, used by all three): it takes a
+  neighbour's place once past half of it, scrolls the tabs when held over
+  their edge, and stays among the pinned tabs or among the others. Lifting the
+  finger without a drag opens the tab's menu instead. TalkBack has the menu
+  and a move each way as actions.
   Reduce motion in Tabs and appearance turns off panel transitions, tab
   rearrangement animations and the spring back after a short swipe.
   Links with `target=_blank` and `window.open` open a tab next to the page;

@@ -48,14 +48,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
+import androidx.compose.ui.draw.shadow
 import kotlin.math.abs
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -66,7 +70,7 @@ import works.airos.summit.core.SummitCore
 /**
  * The tab switcher: a grid of the open pages (Chrome's grid, as on air/OS
  * Mobile) with Tabs | Private segments. Tap a card to go to it; ✕ or a
- * sideways swipe closes it.
+ * sideways swipe closes it; a long press and drag moves it.
  */
 @Composable
 fun TabSwitcher(browser: Browser, columns: Int, cardAspect: Float = 0.8f, onDone: () -> Unit) {
@@ -98,9 +102,26 @@ fun TabSwitcher(browser: Browser, columns: Int, cardAspect: Float = 0.8f, onDone
       // Dispose the previous grid immediately, even when individual cards animate on removal.
       key(private) {
         val first = tabs.indexOf(browser.selected).coerceAtLeast(0) / columns * columns
+        val grid = rememberLazyGridState(initialFirstVisibleItemIndex = first)
+        val reorder = rememberTabReorder(browser)
+        fun cell(tab: Tab) = grid.layoutInfo.visibleItemsInfo.firstOrNull { it.key == tab.id }
+        reorder.tabs = { browser.tabs.filter { it.private == private } }
+        reorder.columns = columns
+        reorder.onMoved = { from, to ->
+          // The grid follows its first visible card when that one moves, which would scroll it from under the finger.
+          if (minOf(from, to) <= grid.firstVisibleItemIndex)
+            grid.requestScrollToItem(grid.firstVisibleItemIndex, grid.firstVisibleItemScrollOffset)
+        }
+        val gap = with(LocalDensity.current) { 12.dp.toPx() }
+        val card = reorder.tab?.let(::cell)?.size
+        if (card != null) reorder.step = Offset(card.width + gap, card.height + gap)
+        TabReorderScroll(reorder, grid, vertical = true, extent = card?.height?.toFloat() ?: 0f,
+          viewport = { grid.layoutInfo.viewportSize.height }) {
+          reorder.tab?.let(::cell)?.let { it.offset.y + reorder.offset.y }
+        }
         LazyVerticalGrid(
           columns = GridCells.Fixed(columns),
-          state = rememberLazyGridState(initialFirstVisibleItemIndex = first),
+          state = grid,
           modifier = Modifier.weight(1f).panelEntrance(),
           contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp),
           horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -108,7 +129,9 @@ fun TabSwitcher(browser: Browser, columns: Int, cardAspect: Float = 0.8f, onDone
         ) {
           items(tabs, key = { it.id }) { tab ->
             TabCard(browser, tab, current = tab === browser.selected, aspect = cardAspect,
-              modifier = if (reduceMotion) Modifier else Modifier.animateItem(), reduceMotion = reduceMotion,
+              // The dragged card is where the finger is, not on its way to its new cell.
+              modifier = if (reduceMotion || reorder.tab === tab) Modifier else Modifier.animateItem(),
+              reduceMotion = reduceMotion, reorder = reorder,
               onOpen = {
                 browser.select(tab)
                 onDone()
@@ -153,7 +176,9 @@ fun TabSwitcher(browser: Browser, columns: Int, cardAspect: Float = 0.8f, onDone
 
 @Composable
 private fun TabCard(browser: Browser, tab: Tab, current: Boolean, aspect: Float, modifier: Modifier,
-  reduceMotion: Boolean, onOpen: () -> Unit, onClose: () -> Unit) {
+  reduceMotion: Boolean, reorder: TabReorder, onOpen: () -> Unit, onClose: () -> Unit) {
+  var menu by remember { mutableStateOf(false) }
+  val lifted = reorder.tab === tab
   var dragX by remember { mutableFloatStateOf(0f) }
   val scope = rememberCoroutineScope()
   var settling by remember { mutableStateOf<Job?>(null) }
@@ -171,16 +196,23 @@ private fun TabCard(browser: Browser, tab: Tab, current: Boolean, aspect: Float,
     else -> colors.outlineVariant
   }
   Column(
-    modifier.graphicsLayer {
-      translationX = dragX
+    modifier.zIndex(if (lifted) 1f else 0f).graphicsLayer {
+      translationX = dragX + if (lifted) reorder.offset.x else 0f
+      translationY = if (lifted) reorder.offset.y else 0f
+      if (lifted) {
+        scaleX = 1.04f
+        scaleY = 1.04f
+      }
       alpha = (1f - abs(dragX) / size.width.coerceAtLeast(1f)).coerceAtLeast(0.2f)
-    }.pointerInput(tab.id) {
+    }.then(if (lifted) Modifier.shadow(8.dp, shape).background(colors.surfaceContainerHigh) else Modifier)
+      .pointerInput(tab.id) {
       detectHorizontalDragGestures(
         onDragStart = { settling?.cancel() },
         onDragEnd = { if (abs(dragX) > size.width * 0.4f) onClose() else settle() },
         onDragCancel = { settle() },
       ) { _, amount -> dragX += amount }
-    }.semantics { selected = current }.clickable(onClickLabel = "Open tab", onClick = onOpen),
+    }.semantics { selected = current }.clickable(onClickLabel = "Open tab", onClick = onOpen)
+      .tabReorder(reorder, tab, back = "Move tab back", forward = "Move tab forward") { menu = true },
   ) {
     val icon = tab.icon
     Row(Modifier.fillMaxWidth().height(44.dp).padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -197,7 +229,6 @@ private fun TabCard(browser: Browser, tab: Tab, current: Boolean, aspect: Float,
       Text(tab.displayTitle, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge,
         color = if (current) colors.primary else colors.onSurface, modifier = Modifier.weight(1f))
       Box {
-        var menu by remember { mutableStateOf(false) }
         IconButton(onClick = { menu = true }, modifier = Modifier.size(40.dp)) {
           Icon(SummitIcons.More, if (tab.pinned) "Pinned tab options" else "Tab options", Modifier.size(19.dp))
         }
