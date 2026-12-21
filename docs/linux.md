@@ -1528,6 +1528,33 @@ unanswered question closed itself before two minutes, the request got 403
 and a late click where its buttons had been changed nothing. Always Allow
 kept in the profile was checked on air/OS only.
 
+## Recovering a YouTube seek
+
+On a YouTube watch page, if a video has played and then spends five
+seconds seeking without a playable frame, Summit offers **Reload at This
+Position**. This reopens the same watch URL with the requested start
+time in seconds. Press Play if the page waits for a gesture. Playback
+and other navigation dismiss the offer. Summit never reloads on its own.
+The script runs in an isolated world on www.youtube.com and ignores
+previews outside the main player, ads and live streams.
+
+On Fedora 45, we tested two long videos while signed out,
+[clip A](https://www.youtube.com/watch?v=FMhzyWRZwxg) and
+[clip B](https://www.youtube.com/watch?v=3URtTIdnXIk). After
+about four seconds of playback, seeking to 95 seconds left the old
+buffered range unchanged in Summit and Firefox 158. Some media requests
+returned HTTP 200 with fewer than 200 bytes. The cause is unresolved.
+See also the [earlier cross-browser comparison](windows.md#youtube-playback-comparison).
+Local VP9 and Opus playback with Media Source advanced after five seeks
+in both interfaces, including two where data arrived after the seek.
+
+To check recovery, play either clip and seek beyond its buffer. If the
+seek stalls, use the button and check that playback advances from the
+requested time. At 135 seconds this worked on the first clip in GNOME
+and the second in KDE. To check cancellation, seek back into the buffered
+range before using the button. Run the offline checks with
+`node tests/YouTubeSeekTests.js`.
+
 ## Picture in Picture
 
 As on air/OS: pages get `requestPictureInPicture`, `exitPictureInPicture`

@@ -29,6 +29,7 @@
 #include "core/UpdateCheck.h"
 #include "core/UserAgent.h"
 #include "core/Zoom.h"
+#include "core/YouTubeSeek.h"
 
 #include <glib/gi18n.h>
 #include <libsoup/soup.h>
@@ -85,6 +86,7 @@ namespace summit::desktop {
 
 namespace {
 
+constexpr char kSeekNotice[] = "YouTube is still waiting for video at this position.";
 constexpr int64_t kNewPageGraceMs = 30'000;
 
 int64_t NowSeconds()
@@ -397,6 +399,8 @@ void Window::select(Tab& tab, const std::set<Tab*>& highlighted)
             fDelegate->tabChanged(*candidate, HighlightChanged);
     }
     if (fSelected != &tab) {
+        if (fDelegate)
+            fDelegate->dismissNotice(kSeekNotice);
         const summit::TabTiling* before = shownTiling();
         // A link preview (#645) belongs to the tab it was opened over.
         if (fPreview && tab.fId != fPreviewSource)
@@ -2673,6 +2677,52 @@ void Browser::addSelectionScript(WebKitWebView* view)
     }, this);
 }
 
+namespace {
+constexpr char kSeekWorld[] = "summit-youtube-seek";
+
+void SeekMessage(WebKitUserContentManager* manager, JSCValue* value, Browser* browser)
+{
+    g_autofree char* page = jsc_value_is_string(value) ? jsc_value_to_string(value) : nullptr;
+    if (!page)
+        return;
+    for (auto& window : browser->windows()) {
+        auto* tab = window->selected();
+        auto* delegate = window->delegate();
+        if (!delegate || !tab || !tab->view() || webkit_web_view_get_user_content_manager(tab->view()) != manager)
+            continue;
+        if (!*page) {
+            delegate->dismissNotice(kSeekNotice);
+            continue;
+        }
+        // A popup can share its opener's manager. Only the selected watch
+        // page can offer a retry, and the isolated script checks again at click.
+        if (!g_str_has_prefix(page, "https://www.youtube.com/watch?") || g_strcmp0(page, webkit_web_view_get_uri(tab->view())))
+            continue;
+        delegate->actionNotice(kSeekNotice, { { "Reload at This Position", [id = tab->id()] {
+            auto* current = Browser::shared().findTab(id);
+            if (current && current->view() && current->window().selected() == current)
+                webkit_web_view_evaluate_javascript(current->view(), "window.summitRetrySeek?.()", -1, kSeekWorld, nullptr, nullptr, nullptr, nullptr);
+        } } });
+    }
+}
+
+void AddSeekRecovery(WebKitWebView* view)
+{
+    auto* manager = webkit_web_view_get_user_content_manager(view);
+    if (!manager || !summit::testing::PageScriptEnabled("youtube-seek") || g_object_get_data(G_OBJECT(manager), kSeekWorld))
+        return;
+    if (!webkit_user_content_manager_register_script_message_handler(manager, "summitSeek", kSeekWorld))
+        return;
+    g_object_set_data(G_OBJECT(manager), kSeekWorld, GINT_TO_POINTER(1));
+    g_signal_connect(manager, "script-message-received::summitSeek", G_CALLBACK(SeekMessage), &Browser::shared());
+    const char* sites[] = { "https://www.youtube.com/*", nullptr };
+    auto* script = webkit_user_script_new_for_world(summit::kYouTubeSeekScript, WEBKIT_USER_CONTENT_INJECT_TOP_FRAME,
+        WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START, kSeekWorld, sites, nullptr);
+    webkit_user_content_manager_add_script(manager, script);
+    webkit_user_script_unref(script);
+}
+} // namespace
+
 void Browser::updateFollowers()
 {
     // Which managers have a leader in follower mode.
@@ -4459,6 +4509,8 @@ void Browser::enforceBudget()
 
 void Browser::changed(Tab& tab, unsigned changes)
 {
+    if ((changes & (AddressChanged | CrashedChanged)) && tab.window().selected() == &tab && tab.window().delegate())
+        tab.window().delegate()->dismissNotice(kSeekNotice);
     if (changes & (AudioChanged | CaptureChanged)) {
         scheduleBudgetCheck();
         // Sound and capture keep a tab from the clean-up (#633).
@@ -6383,6 +6435,7 @@ void Browser::configurePage(Tab& tab)
     fPages->installHistoryScript(view);
     addFollowerScript(view);
     addSelectionScript(view);
+    AddSeekRecovery(view);
     updateFollowers();
     // navigator.share() (summit#145): Tor pages have none (their settings).
     if (!tab.isTor())
