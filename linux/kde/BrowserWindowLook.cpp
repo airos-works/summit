@@ -4,6 +4,7 @@
 // PageTweaksPanel.cpp, BrowserWindowMediaCards.cpp); the shared part is
 // linux/common/Look.cpp.
 #include "BrowserWindow.h"
+#include "NavigationIcon.h"
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -80,10 +81,9 @@ void BrowserWindow::buildTweaksButton()
 {
     m_tweaksButton = new QToolButton(m_toolbar);
     m_tweaksButton->setAutoRaise(true);
-    m_tweaksButton->setIcon(QIcon::fromTheme(QStringLiteral("draw-brush"), QIcon::fromTheme(QStringLiteral("preferences-desktop-color"))));
-    // Without an icon theme: its name, as the toolbar's other buttons.
+    m_tweaksButton->setIcon(navigationIcon(NavigationIcon::Tweaks));
     m_tweaksButton->setText(QStringLiteral("Tweaks"));
-    m_tweaksButton->setToolButtonStyle(m_tweaksButton->icon().isNull() ? Qt::ToolButtonTextOnly : Qt::ToolButtonIconOnly);
+    m_tweaksButton->setToolButtonStyle(Qt::ToolButtonIconOnly);
     m_tweaksButton->setToolTip(QStringLiteral("Page Tweaks: this site's look"));
     connect(m_tweaksButton, &QToolButton::clicked, this, [this] { showTweaksPanel(); });
     m_toolbar->addWidget(m_tweaksButton);

@@ -6,6 +6,7 @@
 // hardened mode, staying signed in when Summit clears data on quit, and
 // Forget This Site.
 #include "BrowserWindow.h"
+#include "NavigationIcon.h"
 
 #include <QPlainTextEdit>
 #include <QDialogButtonBox>
@@ -75,7 +76,7 @@ void BrowserWindow::buildShieldButton()
     m_shield = new QToolButton(m_toolbar);
     m_shield->setAutoRaise(true);
     m_shield->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-    m_shield->setIcon(QIcon::fromTheme(QStringLiteral("security-high")));
+    m_shield->setAccessibleName(QStringLiteral("Site protections"));
     connect(m_shield, &QToolButton::clicked, this, [this] { showShieldPanel(); });
     m_toolbar->addWidget(m_shield);
 }
@@ -90,7 +91,7 @@ void BrowserWindow::updateShield()
     const auto shields = site.empty() ? summit::SiteShields() : browser().profile().ShieldChoices(site).shields;
     const bool down = !site.empty() && (shields.off || shields.compatibility);
     const size_t count = tab ? tab->protections().Stopped() : 0;
-    m_shield->setIcon(QIcon::fromTheme(down ? QStringLiteral("security-low") : QStringLiteral("security-high")));
+    m_shield->setIcon(navigationIcon(down ? NavigationIcon::ShieldOff : NavigationIcon::Shield));
     m_shield->setText(count ? QString::number(count) : QString());
     m_shield->setToolButtonStyle(count ? Qt::ToolButtonTextBesideIcon : Qt::ToolButtonIconOnly);
     m_shield->setToolTip(down ? QStringLiteral("Shields are down for this site")

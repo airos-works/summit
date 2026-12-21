@@ -665,26 +665,32 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     fToolbar = header;
     gtk_widget_add_css_class(header, "summit-toolbar");
     {
-        // Compact rows, so the page keeps as much of the window as Firefox
-        // and Chrome leave it: libadwaita's 47-pixel header bar and 46-pixel
-        // tab bar become a 36-pixel strip and a 38-pixel toolbar, and the
-        // bookmarks bar's buttons lose their toolbar height.
+        // Let the desktop supply the foreground, background and accent
+        // colours, including its dark and high-contrast variants.
         static bool styled = false;
         if (!styled) {
             styled = true;
             auto* provider = gtk_css_provider_new();
             gtk_css_provider_load_from_string(provider,
+                ".summit-tab-strip { background-color: alpha(currentColor, 0.055); }"
+                ".summit-tab-strip tabbar tab { border-radius: 9px; }"
+                ".summit-tab-strip tabbar tab:selected { background-color: @window_bg_color;"
+                " box-shadow: 0 1px 3px alpha(black, 0.15), inset 0 -2px @accent_bg_color; }"
                 ".summit-tab-strip windowcontrols.start { margin-left: 6px; margin-right: 2px; }"
                 ".summit-tab-strip windowcontrols.end { margin-left: 2px; margin-right: 6px; }"
                 ".summit-tab-strip windowcontrols > button { min-height: 22px; min-width: 22px; padding: 3px; }"
                 ".summit-tab-strip tabbar .box { padding: 0; }"
-                ".summit-tab-strip tabbar tabbox { min-height: 28px; padding-top: 4px; padding-bottom: 4px; }"
-                ".summit-tab-strip tabbar tab { min-height: 24px; padding: 2px 4px; }"
+                ".summit-tab-strip tabbar tabbox { min-height: 30px; padding-top: 5px; padding-bottom: 5px; }"
+                ".summit-tab-strip tabbar tab { min-height: 26px; padding: 2px 7px; }"
                 ".summit-tab-strip tabbar .start-action,"
                 " .summit-tab-strip tabbar .end-action { padding-top: 4px; padding-bottom: 4px; }"
                 ".summit-tab-strip tabbar .end-action button { min-height: 24px; min-width: 24px; padding: 2px; }"
                 "headerbar.summit-toolbar { min-height: 0; }"
-                "headerbar.summit-toolbar > windowhandle > box { padding: 2px 6px; }"
+                "headerbar.summit-toolbar > windowhandle > box { padding: 4px 8px; }"
+                "entry.summit-address { border-radius: 16px; padding: 0 12px; min-height: 32px;"
+                " box-shadow: inset 0 0 0 1px alpha(currentColor, 0.12); }"
+                "entry.summit-address:focus-within { box-shadow: inset 0 0 0 2px @accent_bg_color; }"
+                ".summit-bookmark:checked { color: @accent_color; }"
                 ".summit-bookmarks-bar button { min-height: 20px; padding: 2px 8px; }"
                 ".summit-bookmarks-bar separator { margin-top: 4px; margin-bottom: 4px; }");
             gtk_style_context_add_provider_for_display(gdk_display_get_default(), GTK_STYLE_PROVIDER(provider),
@@ -721,13 +727,19 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     adw_header_bar_pack_start(ADW_HEADER_BAR(header), fForward);
     adw_header_bar_pack_start(ADW_HEADER_BAR(header), fReload);
 
+    adw_header_bar_pack_start(ADW_HEADER_BAR(header), buildShieldButton());
     fAddress = gtk_entry_new();
+    gtk_widget_add_css_class(fAddress, "summit-address");
     auto* pasteMenu = g_menu_new();
     g_menu_append(pasteMenu, "Paste and Go", "win.paste-and-go");
     gtk_entry_set_extra_menu(GTK_ENTRY(fAddress), G_MENU_MODEL(pasteMenu));
     g_object_unref(pasteMenu);
     gtk_widget_set_hexpand(fAddress, TRUE);
-    gtk_entry_set_placeholder_text(GTK_ENTRY(fAddress), "Search or enter address");
+    // A generous natural width lets the title widget use the space left
+    // by the buttons even when one side has more of them than the other.
+    gtk_editable_set_width_chars(GTK_EDITABLE(fAddress), 8);
+    gtk_editable_set_max_width_chars(GTK_EDITABLE(fAddress), 120);
+    gtk_entry_set_placeholder_text(GTK_ENTRY(fAddress), "Search or enter an address");
     gtk_entry_set_input_purpose(GTK_ENTRY(fAddress), GTK_INPUT_PURPOSE_URL);
     // The selected tab's container (#528), before the address as Firefox
     // shows it in the address bar.
@@ -757,7 +769,8 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     gtk_box_append(GTK_BOX(addressBox), fContainerChip);
     gtk_box_append(GTK_BOX(addressBox), fAddress);
     auto* clamp = adw_clamp_new();
-    adw_clamp_set_maximum_size(ADW_CLAMP(clamp), 860);
+    adw_clamp_set_maximum_size(ADW_CLAMP(clamp), 1100);
+    adw_clamp_set_tightening_threshold(ADW_CLAMP(clamp), 900);
     adw_clamp_set_child(ADW_CLAMP(clamp), addressBox);
     gtk_widget_set_hexpand(clamp, TRUE);
     adw_header_bar_set_title_widget(ADW_HEADER_BAR(header), clamp);
@@ -926,10 +939,8 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     gtk_button_set_icon_name(GTK_BUTTON(fBookmark), "non-starred-symbolic");
     gtk_widget_set_tooltip_text(fBookmark, "Bookmark This Page");
     gtk_actionable_set_action_name(GTK_ACTIONABLE(fBookmark), "win.bookmark");
-    adw_header_bar_pack_end(ADW_HEADER_BAR(header), fBookmark);
-    // The shield (#483), left of the star.
-    adw_header_bar_pack_end(ADW_HEADER_BAR(header), buildShieldButton());
-    // Page Tweaks (#637), next to the shield, and what other tabs play (#646).
+    gtk_widget_add_css_class(fBookmark, "summit-bookmark");
+    // Page Tweaks (#637) and what other tabs play (#646).
     adw_header_bar_pack_end(ADW_HEADER_BAR(header), buildTweaksButton());
     adw_header_bar_pack_end(ADW_HEADER_BAR(header), buildMediaButton());
     // The VPN button (#333), left of the shield.
@@ -1005,7 +1016,7 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     gtk_menu_button_set_icon_name(GTK_MENU_BUTTON(fCapture), "camera-web-symbolic");
     gtk_widget_set_visible(fCapture, FALSE);
     adw_header_bar_pack_end(ADW_HEADER_BAR(header), fCapture);
-    // The extensions' actions, left of the bookmark star.
+    // Extension actions.
     fActionButtons = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
     adw_header_bar_pack_end(ADW_HEADER_BAR(header), fActionButtons);
     fActionMenuButton = gtk_menu_button_new();
@@ -1017,6 +1028,7 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     gtk_menu_button_set_popover(GTK_MENU_BUTTON(fActionMenuButton), actionPanel);
     adw_header_bar_pack_end(ADW_HEADER_BAR(header), fActionMenuButton);
     gtk_widget_set_visible(fActionMenuButton, FALSE);
+    adw_header_bar_pack_end(ADW_HEADER_BAR(header), fBookmark);
 
     fTabView = GTK_WIDGET(adw_tab_view_new());
     fTabBar = GTK_WIDGET(adw_tab_bar_new());
@@ -1029,7 +1041,7 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     fTabActions = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
     // New Tab, at the strip's end (or under a vertical list), then the
     // extensions' tab-strip actions.
-    fNewTabButton = gtk_button_new_from_icon_name("tab-new-symbolic");
+    fNewTabButton = gtk_button_new_from_icon_name("list-add-symbolic");
     gtk_widget_add_css_class(fNewTabButton, "flat");
     gtk_widget_set_tooltip_text(fNewTabButton, "New Tab");
     gtk_actionable_set_action_name(GTK_ACTIONABLE(fNewTabButton), "win.new-tab");
@@ -6035,7 +6047,8 @@ void BrowserWindow::updateBookmarksBar()
     // instead (when the bar is on).
     const bool normal = fModel->type() != "popup" && fModel->webApp().empty();
     const bool vertical = browser().profile().verticalTabs;
-    const bool barShown = browser().bookmarksBarShown() && normal && !vertical;
+    const auto& bar = browser().profile().bookmarks.Bar();
+    const bool barShown = browser().bookmarksBarShown() && normal && !vertical && !bar.children.empty();
     const bool sidebarShown = browser().bookmarksBarShown() && normal && vertical;
     const bool actions = gtk_widget_get_visible(fBookmarkActions) && gtk_widget_get_first_child(fBookmarkActions);
     gtk_widget_set_visible(fBookmarksRow, barShown || actions);
@@ -6045,7 +6058,6 @@ void BrowserWindow::updateBookmarksBar()
         gtk_box_remove(GTK_BOX(fBookmarksBox), child);
     while (auto* child = gtk_widget_get_first_child(fSidebarBookmarks))
         gtk_box_remove(GTK_BOX(fSidebarBookmarks), child);
-    const auto& bar = browser().profile().bookmarks.Bar();
     gtk_widget_set_visible(fSidebarBookmarks, sidebarShown && !bar.children.empty());
     if (sidebarShown) {
         const bool collapsed = browser().profile().verticalTabsCollapsed;
@@ -6057,13 +6069,6 @@ void BrowserWindow::updateBookmarksBar()
     }
     if (!barShown)
         return;
-    if (bar.children.empty()) {
-        auto* hint = gtk_label_new("Add favourite pages here with the menu’s Add to Bookmarks Bar");
-        gtk_widget_add_css_class(hint, "dim-label");
-        gtk_widget_set_margin_top(hint, 6);
-        gtk_widget_set_margin_bottom(hint, 6);
-        gtk_box_append(GTK_BOX(fBookmarksBox), hint);
-    }
     for (const auto& item : bar.children) {
         if (item.separator) {
             // Its menu (Delete Separator) comes from the bar's own gesture.

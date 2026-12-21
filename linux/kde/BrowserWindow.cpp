@@ -1,5 +1,6 @@
 // Summit for KDE: a browser window (BrowserWindow.h).
 #include "BrowserWindow.h"
+#include "NavigationIcon.h"
 #include "TileArea.h"
 #include "core/WebAppManifest.h"
 #include "common/Secrets.h"
@@ -147,8 +148,12 @@ protected:
     }
     QSize tabSizeHint(int index) const override
     {
-        if (!vertical())
-            return QTabBar::tabSizeHint(index);
+        if (!vertical()) {
+            auto size = QTabBar::tabSizeHint(index);
+            if (!tabText(index).isEmpty())
+                size.setWidth(std::clamp(size.width(), 150, 240));
+            return size.expandedTo(QSize(0, fontMetrics().height() + 16));
+        }
         // As wide as the sidebar, which sets the bar's width.
         return QSize(std::max(width(), 40), std::max(34, fontMetrics().height() + 16));
     }
@@ -591,9 +596,18 @@ BrowserWindow::BrowserWindow(bool isPrivate, bool tor)
     resize(1280, 860);
     setWindowIcon(QIcon::fromTheme(QStringLiteral("works.airos.Summit")));
 
+    // Keep the strip above navigation, including when the bookmarks bar
+    // is shown. Its contents move to the sidebar in vertical mode.
+    auto* strip = addToolBar(QStringLiteral("Tabs"));
+    strip->setObjectName(QStringLiteral("tabStrip"));
+    strip->setMovable(false);
+    strip->setFloatable(false);
+    strip->setContextMenuPolicy(Qt::PreventContextMenu);
+    addToolBarBreak();
     m_toolbar = addToolBar(QStringLiteral("Navigation"));
     m_toolbar->setObjectName(QStringLiteral("navigation"));
     m_toolbar->setMovable(false);
+    m_toolbar->setIconSize(QSize(19, 19));
     m_toolbar->setFloatable(false);
     m_toolbar->setContextMenuPolicy(Qt::PreventContextMenu);
     addToolBarBreak();
@@ -617,7 +631,10 @@ BrowserWindow::BrowserWindow(bool isPrivate, bool tor)
     });
 
     m_address = new QLineEdit(this);
-    m_address->setPlaceholderText(QStringLiteral("Search or enter address"));
+    m_address->setPlaceholderText(QStringLiteral("Search or enter an address"));
+    m_address->setAccessibleName(QStringLiteral("Address and search"));
+    m_address->setMinimumWidth(110);
+    m_address->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     m_address->setClearButtonEnabled(false);
     m_address->installEventFilter(this);
     m_address->setContextMenuPolicy(Qt::CustomContextMenu);
@@ -649,6 +666,8 @@ BrowserWindow::BrowserWindow(bool isPrivate, bool tor)
     connect(m_passwords, &QAction::triggered, this, [this] { showPasswordMenu(); });
 
     buildActions();
+    m_toolbar->addSeparator();
+    buildShieldButton();
     // The selected tab's container (#528), before the address as Firefox
     // shows it in the address bar.
     m_containerChip = new QLabel(m_toolbar);
@@ -656,7 +675,8 @@ BrowserWindow::BrowserWindow(bool isPrivate, bool tor)
     m_containerChipAction = m_toolbar->addWidget(m_containerChip);
     m_containerChipAction->setVisible(false);
     m_addressAction = m_toolbar->addWidget(m_address);
-    // The extensions' actions, left of the bookmark star.
+    m_toolbar->addAction(m_bookmark);
+    m_toolbar->addSeparator();
     auto actionBar = [](QWidget* parent) {
         auto* bar = new QWidget(parent);
         auto* row = new QHBoxLayout(bar);
@@ -676,7 +696,7 @@ BrowserWindow::BrowserWindow(bool isPrivate, bool tor)
     m_actionMenu = m_toolbar->addWidget(m_actionMenuButton);
     m_actionMenu->setVisible(false);
     // Reader view, shown for pages with an article.
-    m_reader = new QAction(QIcon::fromTheme(QStringLiteral("view-readermode"), QIcon::fromTheme(QStringLiteral("text-x-generic"))),
+    m_reader = new QAction(navigationIcon(NavigationIcon::Reader),
         QStringLiteral("Show Reader View"), this);
     m_reader->setCheckable(true);
     m_reader->setShortcut(QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_R));
@@ -786,7 +806,7 @@ BrowserWindow::BrowserWindow(bool isPrivate, bool tor)
     m_otrButton->setStyleSheet(QStringLiteral("QToolButton { color: #8e44ad; font-weight: bold; }"));
     m_otrAction = m_toolbar->addWidget(m_otrButton);
     m_otrAction->setVisible(false);
-    // The VPN button (#333), left of the shield.
+    // The VPN button (#333).
     m_vpnButton = new QToolButton(m_toolbar);
     m_vpnButton->setAutoRaise(true);
     m_vpnButton->setPopupMode(QToolButton::InstantPopup);
@@ -794,13 +814,11 @@ BrowserWindow::BrowserWindow(bool isPrivate, bool tor)
     connect(m_vpnButton->menu(), &QMenu::aboutToShow, this, [this] { fillVpnMenu(); });
     m_vpnAction = m_toolbar->addWidget(m_vpnButton);
     vpnChanged(browser().vpn().state());
-    buildShieldButton();
-    // Page Tweaks (#637), next to the shield, and what other tabs play (#646).
+    // Page Tweaks (#637) and what other tabs play (#646).
     buildTweaksButton();
     buildMediaButton();
-    m_toolbar->addAction(m_bookmark);
     m_downloadsButton = new QToolButton(m_toolbar);
-    m_downloadsButton->setIcon(QIcon::fromTheme(QStringLiteral("download")));
+    m_downloadsButton->setIcon(navigationIcon(NavigationIcon::Download));
     m_downloadsButton->setToolTip(QStringLiteral("Downloads"));
     m_downloadsButton->setAutoRaise(true);
     connect(m_downloadsButton, &QToolButton::clicked, this, [this] { showDownloads(); });
@@ -812,22 +830,21 @@ BrowserWindow::BrowserWindow(bool isPrivate, bool tor)
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(0);
     m_tabBar = new ThemeTabBar(central);
-    m_tabBar->setTabsClosable(true);
     m_tabBar->setMovable(true);
     m_tabBar->setDocumentMode(true);
     m_tabBar->setExpanding(false);
     m_tabBar->setElideMode(Qt::ElideRight);
     m_tabBar->setUsesScrollButtons(true);
     m_tabBar->setSelectionBehaviorOnRemove(QTabBar::SelectRightTab);
-    m_tabRow = new QWidget(central);
+    m_tabRow = new QWidget(strip);
+    m_tabRow->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     auto* tabRow = new QHBoxLayout(m_tabRow);
-    tabRow->setContentsMargins(0, 0, 0, 0);
+    tabRow->setContentsMargins(6, 4, 6, 4);
+    tabRow->setSpacing(3);
     tabRow->addWidget(m_tabBar, 1);
     auto* newTab = new QToolButton(central);
     m_newTabButton = newTab;
-    newTab->setIcon(QIcon::fromTheme(QStringLiteral("tab-new")));
-    if (newTab->icon().isNull())
-        newTab->setText(QStringLiteral("+"));
+    newTab->setIcon(navigationIcon(NavigationIcon::NewTab));
     newTab->setAutoRaise(true);
     newTab->setToolTip(QStringLiteral("New Tab"));
     newTab->setAccessibleName(QStringLiteral("New Tab"));
@@ -841,7 +858,22 @@ BrowserWindow::BrowserWindow(bool isPrivate, bool tor)
     tabRow->addWidget(newTab);
     m_tabActions = actionBar(central);
     tabRow->addWidget(m_tabActions);
-    layout->addWidget(m_tabRow);
+    auto* listTabs = new QToolButton(m_tabRow);
+    listTabs->setIcon(navigationIcon(NavigationIcon::Tabs));
+    listTabs->setAutoRaise(true);
+    listTabs->setToolTip(QStringLiteral("List All Tabs"));
+    listTabs->setAccessibleName(listTabs->toolTip());
+    connect(listTabs, &QToolButton::clicked, this, [this, listTabs] {
+        QMenu menu(this);
+        fillAllTabsMenu(&menu);
+        menu.exec(listTabs->mapToGlobal(QPoint(0, listTabs->height())));
+    });
+    tabRow->addWidget(listTabs);
+    strip->addWidget(m_tabRow);
+    strip->setStyleSheet(QStringLiteral(
+        "QToolBar#tabStrip { border: none; padding: 0; background: rgba(99, 130, 150, 32); }"
+        "QToolBar#tabStrip > QWidget > QToolButton { border: none; border-radius: 7px; padding: 7px; }"
+        "QToolButton:hover, QToolButton:focus { background: rgba(99, 130, 150, 40); }"));
     // The vertical tabs' sidebar (Arc's layout), left of the pages: a fixed
     // header, then the pinned tabs' tiles, the bookmarks bar's items, a
     // divider and the other tabs, which scroll together.
@@ -865,8 +897,7 @@ BrowserWindow::BrowserWindow(bool isPrivate, bool tor)
         header->addStretch(1);
         m_allTabsButton = new QToolButton(m_tabHeader);
         m_allTabsButton->setAutoRaise(true);
-        m_allTabsButton->setIcon(QIcon::fromTheme(QStringLiteral("arrow-down"), QIcon::fromTheme(QStringLiteral("go-down"),
-            style()->standardIcon(QStyle::SP_ArrowDown))));
+        m_allTabsButton->setIcon(navigationIcon(NavigationIcon::Tabs));
         m_allTabsButton->setToolTip(QStringLiteral("List All Tabs"));
         m_allTabsButton->setAccessibleName(QStringLiteral("List All Tabs"));
         connect(m_allTabsButton, &QToolButton::clicked, this, [this] {
@@ -1254,6 +1285,35 @@ BrowserWindow::BrowserWindow(bool isPrivate, bool tor)
     });
 
     buildMenus();
+    // Share the existing menus, including extensions and custom shortcuts.
+    auto* menuButton = new QToolButton(m_toolbar);
+    menuButton->setIcon(navigationIcon(NavigationIcon::Menu));
+    menuButton->setAccessibleName(QStringLiteral("Main Menu"));
+    menuButton->setToolTip(QStringLiteral("Main Menu (F10)"));
+    menuButton->setPopupMode(QToolButton::InstantPopup);
+    auto* menu = new QMenu(menuButton);
+    menu->addActions(menuBar()->actions());
+    menu->addSeparator();
+    auto* showBar = menu->addAction(QStringLiteral("Show Menu Bar"));
+    showBar->setCheckable(true);
+    showBar->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_M));
+    addAction(showBar);
+    connect(showBar, &QAction::toggled, this, [this](bool shown) {
+        menuBar()->setProperty("showMenuBar", shown);
+        menuBar()->setVisible(shown && !m_fullscreenPage);
+    });
+    menuBar()->hide();
+    menuButton->setMenu(menu);
+    auto* openMenu = new QAction(this);
+    openMenu->setShortcut(QKeySequence(Qt::Key_F10));
+    connect(openMenu, &QAction::triggered, this, [this, menuButton, menu] {
+        if (!m_fullscreenPage) {
+            auto* anchor = menuButton->isVisible() ? static_cast<QWidget*>(menuButton) : m_toolbar;
+            menu->popup(anchor->mapToGlobal(QPoint(anchor->width() - menu->sizeHint().width(), anchor->height())));
+        }
+    });
+    addAction(openMenu);
+    m_toolbar->addWidget(menuButton);
     updateTabLayout();
     updateToolbar();
     updateBookmarksBar();
@@ -1286,11 +1346,29 @@ void BrowserWindow::setExtensionTheme(const desktop::ExtensionTheme& given)
     };
     // A colour set on the bar is not its buttons' (style sheets do not pass
     // it down).
-    m_toolbar->setStyleSheet(rule("QToolBar", "toolbar", "toolbar_text") + rule("QToolBar QToolButton", nullptr, "toolbar_text"));
-    m_address->setStyleSheet(rule("QLineEdit", "toolbar_field", "toolbar_field_text")
+    m_toolbar->setStyleSheet(QStringLiteral(
+        "QToolBar#navigation { border: none; padding: 5px 7px; spacing: 2px; }"
+        "QToolBar#navigation::separator { width: 1px; background: palette(mid); margin: 7px 5px; }"
+        "QToolBar#navigation > QToolButton { border: none; padding: 7px; border-radius: 7px; }"
+        "QToolBar#navigation > QToolButton:hover, QToolBar#navigation > QToolButton:focus { background: palette(midlight); }"
+        "QToolBar#navigation > QToolButton:pressed { background: palette(mid); }"
+        "QToolBar#navigation > QToolButton::menu-indicator { image: none; }")
+        + rule("QToolBar", "toolbar", "toolbar_text") + rule("QToolBar QToolButton", nullptr, "toolbar_text"));
+    m_address->setStyleSheet(QStringLiteral(
+        "QLineEdit { background: rgba(99, 130, 150, 23); border: 2px solid transparent; padding: 5px 11px; border-radius: 15px; }"
+        "QLineEdit:focus { background: palette(base); border-color: palette(highlight); }")
+        + rule("QLineEdit", "toolbar_field", "toolbar_field_text")
         + rule("QLineEdit:focus", "toolbar_field_focus", "toolbar_field_text_focus"));
     m_tabBar->setFrameImage(theme.frameImage);
-    m_tabBar->setStyleSheet(rule("QTabBar", "frame", "tab_background_text")
+    m_tabBar->setDrawBase(false);
+    m_tabBar->setStyleSheet(QStringLiteral(
+        "QTabBar::tab { border: 1px solid transparent; padding: 3px 9px; margin: 0 2px; border-radius: 8px; }"
+        "QTabBar::tab:hover { background: palette(window); }"
+        "QTabBar::tab:selected { background: palette(base); border-color: rgba(99, 130, 150, 65); border-bottom: 2px solid palette(highlight); color: palette(text); }"
+        "QTabBar::tab:selected:focus { border-color: palette(highlight); }"
+        "QTabBar > QToolButton { padding: 0; border: none; border-radius: 6px; }"
+        "QTabBar > QToolButton:hover { background: rgba(99, 130, 150, 50); }")
+        + rule("QTabBar", "frame", "tab_background_text")
         + rule("QTabBar::tab", "frame", "tab_background_text")
         + rule("QTabBar::tab:selected", "tab_selected", "tab_text"));
 }
@@ -1380,19 +1458,19 @@ void BrowserWindow::closeEvent(QCloseEvent* event)
 
 void BrowserWindow::buildActions()
 {
-    m_back = new QAction(QIcon::fromTheme(QStringLiteral("go-previous")), QStringLiteral("Back"), this);
+    m_back = new QAction(navigationIcon(NavigationIcon::Back), QStringLiteral("Back"), this);
     m_back->setShortcuts({ QKeySequence(Qt::ALT | Qt::Key_Left), QKeySequence(Qt::Key_Back) });
     connect(m_back, &QAction::triggered, this, [this] {
         if (auto* tab = selectedTab())
             browser().goBack(*tab);
     });
-    m_forward = new QAction(QIcon::fromTheme(QStringLiteral("go-next")), QStringLiteral("Forward"), this);
+    m_forward = new QAction(navigationIcon(NavigationIcon::Forward), QStringLiteral("Forward"), this);
     m_forward->setShortcuts({ QKeySequence(Qt::ALT | Qt::Key_Right), QKeySequence(Qt::Key_Forward) });
     connect(m_forward, &QAction::triggered, this, [this] {
         if (auto* tab = selectedTab())
             browser().goForward(*tab);
     });
-    m_reload = new QAction(QIcon::fromTheme(QStringLiteral("view-refresh")), QStringLiteral("Reload"), this);
+    m_reload = new QAction(navigationIcon(NavigationIcon::Reload), QStringLiteral("Reload"), this);
     m_reload->setShortcuts({ QKeySequence(Qt::CTRL | Qt::Key_R), QKeySequence(Qt::Key_F5) });
     connect(m_reload, &QAction::triggered, this, [this] {
         if (auto* tab = selectedTab()) {
@@ -1402,7 +1480,7 @@ void BrowserWindow::buildActions()
                 browser().reload(*tab);
         }
     });
-    m_bookmark = new QAction(QIcon::fromTheme(QStringLiteral("bookmark-new")), QStringLiteral("Bookmark This Page"), this);
+    m_bookmark = new QAction(navigationIcon(NavigationIcon::Star), QStringLiteral("Bookmark This Page"), this);
     m_bookmark->setCheckable(true);
     m_bookmark->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_D));
     connect(m_bookmark, &QAction::triggered, this, [this] {
@@ -2041,7 +2119,7 @@ void BrowserWindow::becomeWebApp()
 {
     if (!m_model || m_model->webApp().empty())
         return;
-    m_tabRow->hide();
+    m_tabRow->parentWidget()->hide();
     m_addressAction->setVisible(false);
     m_bookmark->setVisible(false);
     m_newTabAction->setEnabled(false);
@@ -2505,11 +2583,11 @@ void BrowserWindow::updateToolbar()
         m_hardened->setChecked(web && browser().hardeningFor(*tab).enabled);
     }
     bool loading = tab && tab->loading();
-    m_reload->setIcon(QIcon::fromTheme(loading ? QStringLiteral("process-stop") : QStringLiteral("view-refresh")));
+    m_reload->setIcon(navigationIcon(loading ? NavigationIcon::Stop : NavigationIcon::Reload));
     m_reload->setText(loading ? QStringLiteral("Stop") : QStringLiteral("Reload"));
     bool bookmarked = tab && browser().isBookmarked(tab->url());
     m_bookmark->setChecked(bookmarked);
-    m_bookmark->setIcon(QIcon::fromTheme(bookmarked ? QStringLiteral("bookmarks") : QStringLiteral("bookmark-new")));
+    m_bookmark->setIcon(bookmarked ? navigationIcon(NavigationIcon::Saved, palette().color(QPalette::Highlight)) : navigationIcon(NavigationIcon::Star));
     m_bookmark->setText(bookmarked ? QStringLiteral("Remove Bookmark") : QStringLiteral("Bookmark This Page"));
     m_progress->setVisible(loading);
     if (loading)
@@ -3334,6 +3412,19 @@ void BrowserWindow::tabInserted(Tab& tab, size_t index)
     m_updatingTabs = true;
     int at = m_tabBar->insertTab(static_cast<int>(index), QString());
     m_tabBar->setTabData(at, QVariant::fromValue<qulonglong>(tab.id()));
+    auto* close = new QToolButton(m_tabBar);
+    close->setAutoRaise(true);
+    close->setFixedSize(24, 22);
+    close->setIconSize(QSize(13, 13));
+    close->setIcon(navigationIcon(NavigationIcon::Stop));
+    close->setAccessibleName(QStringLiteral("Close Tab"));
+    close->setToolTip(close->accessibleName());
+    close->setFocusPolicy(Qt::NoFocus);
+    connect(close, &QToolButton::clicked, this, [this, id = tab.id()] {
+        if (auto* current = m_model->find(id))
+            m_model->closeByUser(*current);
+    });
+    m_tabBar->setTabButton(at, QTabBar::RightSide, close);
     // A pinned tab is a tile in the sidebar, not a row.
     m_tabBar->setTabVisible(at, !(m_tabBar->vertical() && tab.pinned()));
     m_updatingTabs = false;
@@ -3915,9 +4006,10 @@ void BrowserWindow::updateTabLayout()
             header->insertWidget(at, m_newTabButton);
             header->insertWidget(at + 1, m_tabActions);
         } else {
-            row->addWidget(m_tabBar, 1);
-            row->addWidget(m_newTabButton);
-            row->addWidget(m_tabActions);
+            // List All Tabs stays at the end of the horizontal strip.
+            row->insertWidget(0, m_tabBar, 1);
+            row->insertWidget(1, m_newTabButton);
+            row->insertWidget(2, m_tabActions);
         }
         m_tabBar->setShape(vertical ? QTabBar::RoundedWest : QTabBar::RoundedNorth);
         m_tabBar->setSizePolicy(vertical ? QSizePolicy::Ignored : QSizePolicy::Expanding, QSizePolicy::Fixed);
@@ -3937,7 +4029,7 @@ void BrowserWindow::updateTabLayout()
     for (const auto& tab : m_model->tabs())
         updateTab(*tab);
     m_tabBar->updateGeometry();
-    m_tabRow->setVisible(shown && !vertical);
+    m_tabRow->parentWidget()->setVisible(shown && !vertical);
     m_tabSidebar->setVisible(shown && vertical);
     m_tabEdge->setVisible(shown && vertical);
     if (!m_tabWidthDragged && !compact) {
@@ -4303,7 +4395,7 @@ void BrowserWindow::fullscreenChanged(Tab&, bool fullscreen)
 {
     m_fullscreenPage = fullscreen;
     m_sidebar->setVisible(!fullscreen && m_sidebarView);
-    menuBar()->setVisible(!fullscreen);
+    menuBar()->setVisible(!fullscreen && menuBar()->property("showMenuBar").toBool());
     m_toolbar->setVisible(!fullscreen);
     if (m_model)
         updateTabLayout(); // the tab strip or sidebar hides too
@@ -4377,15 +4469,11 @@ void BrowserWindow::vpnChanged(const summit::desktop::VpnState& state)
     if (!m_vpnButton)
         return;
     m_vpnAction->setVisible(browser().profile().showVpnButton);
-    const QString name = state.up() ? QStringLiteral("network-vpn") : state.busy() ? QStringLiteral("network-vpn-acquiring")
-                                                                                  : QStringLiteral("network-vpn-disconnected");
-    QIcon icon = QIcon::fromTheme(name, QIcon::fromTheme(QStringLiteral("network-vpn")));
-    if (icon.isNull())
-        m_vpnButton->setText(state.up() ? QStringLiteral("VPN ●") : QStringLiteral("VPN"));
-    else
-        m_vpnButton->setIcon(icon);
+    m_vpnButton->setIcon(navigationIcon(NavigationIcon::Vpn, state.up() ? QColor(46, 155, 82) : palette().color(QPalette::WindowText)));
+    m_vpnButton->setText(state.busy() ? QStringLiteral("…") : QStringLiteral("VPN"));
+    m_vpnButton->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
     m_vpnButton->setToolTip(qt(summit::desktop::VpnSummary(state)));
-    m_vpnButton->setStyleSheet(state.up() ? QStringLiteral("QToolButton { color: #2e7d32; font-weight: bold; }") : QString());
+    m_vpnButton->setStyleSheet(state.up() ? QStringLiteral("QToolButton { font-weight: bold; }") : QString());
 }
 
 void BrowserWindow::fillVpnMenu()
@@ -5267,7 +5355,7 @@ void BrowserWindow::updateBookmarksBar()
     fillSidebarBookmarks();
     const bool shown = browser().bookmarksBarShown() && m_model->type() != "popup" && m_model->webApp().empty()
         && !browser().profile().verticalTabs;
-    m_bookmarksBar->setVisible(shown);
+    m_bookmarksBar->setVisible(shown && !browser().profile().bookmarks.Bar().children.empty());
     m_bookmarkIcons.clear();
     // clear() detaches actions. The toolbar still owns the old actions
     // (including their icons) and the folders' menus until we delete them.
@@ -5281,13 +5369,6 @@ void BrowserWindow::updateBookmarksBar()
     if (!shown)
         return;
     const auto& bar = browser().profile().bookmarks.Bar();
-    if (bar.children.empty()) {
-        auto* hint = new QLabel(QStringLiteral("Add favourite pages here with Bookmarks › Add to Bookmarks Bar"), m_bookmarksBar);
-        hint->setEnabled(false);
-        hint->setContentsMargins(6, 0, 0, 0);
-        m_bookmarksBar->addWidget(hint);
-        return;
-    }
     auto open = [this](const std::string& url) { m_model->go(url); };
     auto openAll = [this](int64_t id) { browser().openFolderInTabs(*m_model, id); };
     for (const auto& item : bar.children) {

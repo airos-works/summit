@@ -740,17 +740,15 @@ they carry the run's random token and come from the page itself.
   while it loads, Bookmark This Page (or Remove Bookmark), Add to Reading
   List, Copy Page Address, Copy Clean Link, Select All, Save Page As… and
   Print…. Tests: `kit/ui/steps/ctxmenu.txt`, `ctxmenu-kde.txt`.
-- **The GNOME window's rows**, as Firefox's and Chrome's: the tab strip on
-  top, beside the window's buttons (at the sides the desktop's decoration
-  layout puts them), with New Tab and extensions' tab-strip actions at its
-  end; then the toolbar (Back, Forward, Reload, the address field, the
-  page's buttons, the menu); then the bookmarks bar. The strip's free room
-  moves the window, and a double click maximizes it, as a title bar's.
-  Tabs are as wide as their titles need, up to 220 pixels. The rows are
-  compact (a 36-pixel strip, a 38-pixel toolbar) rather than libadwaita's
-  47-pixel header bar and 46-pixel tab bar. With vertical tabs, in pop-ups,
-  web apps and full screen there is no strip, and the toolbar has the
-  window's buttons.
+- **Tabs and navigation**. Both interfaces place horizontal tabs above
+  the address field. The shield to its left opens site protections and
+  the star to its right bookmarks the page. The empty bookmarks bar takes
+  no space. Adding the first bookmark to the bar shows it if enabled.
+  GNOME puts window controls on the strip. Drag empty space to move the
+  window or double click it to maximize. KDE has a List All Tabs button
+  beside New Tab. The main menu (F10) contains the menus from the
+  traditional menu bar. Show Menu Bar (Ctrl+M) toggles that bar for the
+  current window.
 - **Vertical tabs' sidebar** (View › Vertical Tabs, Ctrl+Alt+V), laid out
   as Arc's: a fixed header with the sidebar toggle (Collapse Sidebar /
   Expand Sidebar, also View › Collapse Sidebar, Ctrl+Alt+B) at its start
@@ -782,7 +780,7 @@ they carry the run's random token and come from the page itself.
   air/OS's, Open, Open in New Tab, Copy Address, Edit…, Remove from
   Bookmarks Bar (into Other Bookmarks) and Delete on a bookmark, Open All in
   Tabs, Edit Folder…, New Folder… and Delete on a folder, Delete Separator on
-  a separator and New Folder… on the empty bar, then Show All Bookmarks and
+  a separator and New Folder… on free space in the bar, then Show All Bookmarks and
   Hide Bookmarks Bar; what does not fit is under ». **Add to Bookmarks Bar**
   (GNOME's menu, KDE's Bookmarks menu) puts the page at its end. Shown or
   hidden for every window with View › Bookmarks Bar or the menu's
@@ -820,8 +818,8 @@ they carry the run's random token and come from the page itself.
   shows in one file, the default), `.html` its source as it came, `.txt` its
   text. Anything else (a picture, a PDF) is downloaded as it is. Test:
   `kit/ui/steps/savepage.txt`.
-- **The Bookmarks menu**, as air/OS's: KDE's menu bar, GNOME's main menu
-  › Bookmarks (Bookmark This Page, Edit Bookmark…, Add to Bookmarks Bar,
+- **The Bookmarks menu** is in both interfaces’ main menus under
+  Bookmarks (Bookmark This Page, Edit Bookmark…, Add to Bookmarks Bar,
   Bookmarks Bar, Show All Bookmarks, then the bar's folder and Other
   Bookmarks, filled as the menu opens). Test: `kit/ui/steps/mainbm.txt`.
 - **Edit Bookmark…** (the Bookmarks menu on both, and the
