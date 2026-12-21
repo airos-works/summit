@@ -15,6 +15,9 @@ newest upstream release with `git ls-remote --tags`.
 library-reviews.json records reviewed reports for precise source pins and
 file hashes. Keep the original OSV response in the JSON artifact and link
 the evidence in the table. An unrecognized input requires a fresh review.
+OSV publishes records again every few days with nothing changed but the time:
+a review holds while the report says the same ("content", content_of()), or
+has the reviewed time ("modified").
 
   library-watch.py --airos-ci DIR [--cerbero DIR] [--json FILE] [--offline | --issues REPO]
 
@@ -203,9 +206,21 @@ def osv(repo, tag):
             request.data = json.dumps({"package": {"name": repo, "ecosystem": "GIT"}, "version": tag, "page_token": token}).encode()
     except Exception as error:  # noqa: BLE001: reported, the run goes on
         return {"error": str(error)}
-    return {"vulns": [{"id": vuln["id"], "modified": vuln.get("modified"),
+    return {"vulns": [{"id": vuln["id"], "modified": vuln.get("modified"), "content": content_of(vuln),
                        "aliases": vuln.get("aliases", []), "summary": vuln.get("summary", "")[:120]}
                       for vuln in vulns]}
+
+
+def content_of(vuln):
+    """A digest of what a report says: its text, whether it was withdrawn, and
+    the packages, versions and commits it affects. Not its times, references
+    or the databases' own notes."""
+    affected = [{key: entry[key] for key in ("package", "ranges", "versions") if key in entry} for entry in vuln.get("affected", [])]
+    for entry in affected:
+        entry["ranges"] = [{key: value for key, value in span.items() if key != "database_specific"} for span in entry.get("ranges", [])]
+    said = {"summary": vuln.get("summary", ""), "details": vuln.get("details", ""), "withdrawn": bool(vuln.get("withdrawn")),
+            "affected": affected}
+    return hashlib.sha256(json.dumps(said, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
 
 TAGS = {}
@@ -249,7 +264,8 @@ def apply_reviews(libraries):
         matched = {}
         for report in (item.get("osv") or {}).get("vulns", []):
             evidence = review["reports"].get(report["id"])
-            if evidence and report.get("modified") and report["modified"] == evidence["modified"]:
+            if evidence and ((report.get("modified") and report["modified"] == evidence["modified"])
+                             or (report.get("content") and report["content"] == evidence.get("content"))):
                 matched[report["id"]] = evidence["url"]
         if matched:
             item["reviewed"] = matched

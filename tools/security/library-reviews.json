@@ -13,28 +13,34 @@
     },
     "reports": {
       "CVE-2026-137951": {
-        "modified": "2026-12-17T17:27:58.716369078Z",
-        "url": "https://github.com/libexpat/libexpat/pull/1534"
+        "modified": "2026-12-20T17:28:33.823894342Z",
+        "url": "https://github.com/libexpat/libexpat/pull/1534",
+        "content": "75fd189a84b361d4e5a64aeb786ad1c934f25e38ef0bf998bf63f596b2879daa"
       },
       "CVE-2026-141595": {
         "modified": "2026-12-08T06:45:37.465186791Z",
-        "url": "https://github.com/libexpat/libexpat/pull/1535"
+        "url": "https://github.com/libexpat/libexpat/pull/1535",
+        "content": "cba979b1d9923f54b203a848abc85b137ed40fb4e275237f3f455ce13488c48d"
       },
       "CVE-2026-137992": {
-        "modified": "2026-12-17T17:28:00.878080775Z",
-        "url": "https://github.com/libexpat/libexpat/pull/1537"
+        "modified": "2026-12-20T17:28:13.386179063Z",
+        "url": "https://github.com/libexpat/libexpat/pull/1537",
+        "content": "ac2effd5b7aa3f6a977e35525caafe55426c4501cfd57c56046c2a242b6ec668"
       },
       "CVE-2026-139881": {
-        "modified": "2026-12-17T17:27:59.344308159Z",
-        "url": "https://github.com/libexpat/libexpat/pull/1542"
+        "modified": "2026-12-20T17:27:58.388507028Z",
+        "url": "https://github.com/libexpat/libexpat/pull/1542",
+        "content": "463c94db12e72edcbcb3cc536c4466b7b614246a153e445ff7cbfcff83b09250"
       },
       "CVE-2026-141596": {
         "modified": "2026-12-08T06:46:07.740859835Z",
-        "url": "https://github.com/libexpat/libexpat/pull/1545"
+        "url": "https://github.com/libexpat/libexpat/pull/1545",
+        "content": "361c0c0cb3bbd98781ddfa3db362feebf342ca5f7dd657bdc1e7a829ccda6da3"
       },
       "CVE-2026-154165": {
-        "modified": "2026-12-16T21:00:25.608720018Z",
-        "url": "https://github.com/libexpat/libexpat/pull/1575"
+        "modified": "2026-12-18T20:02:35.223264313Z",
+        "url": "https://github.com/libexpat/libexpat/pull/1575",
+        "content": "1197d9f3ffed41441d8bf6b62b77c6c2f8f180792338bc9ee2498e1d8f04fd33"
       }
     }
   },
@@ -50,11 +56,13 @@
     "reports": {
       "OSV-2020-2308": {
         "modified": "2026-10-26T14:45:05.493387452Z",
-        "url": "https://issues.oss-fuzz.com/42492835"
+        "url": "https://issues.oss-fuzz.com/42492835",
+        "content": "13b294b082f7d1f12a93fb6a5f76afb3dd26c2477f22017dd2aab452212f61bf"
       },
       "OSV-2023-1129": {
         "modified": "2026-10-26T15:00:02.645799547Z",
-        "url": "https://issues.oss-fuzz.com/42529955"
+        "url": "https://issues.oss-fuzz.com/42529955",
+        "content": "5b230d3dca17523519e87ef4c733d4cbd917911e8cb3f836994e798ef0ca5b36"
       }
     }
   },
@@ -71,11 +79,13 @@
     "reports": {
       "OSV-2022-608": {
         "modified": "2026-11-12T14:30:04.060883164Z",
-        "url": "https://issues.oss-fuzz.com/42513614"
+        "url": "https://issues.oss-fuzz.com/42513614",
+        "content": "abafbb20715a071a085eba36fcc3e7f113ad0e1166e9b37ca989c1c7ac834ac4"
       },
       "OSV-2022-725": {
         "modified": "2026-11-12T14:30:05.299150450Z",
-        "url": "https://issues.oss-fuzz.com/42514746"
+        "url": "https://issues.oss-fuzz.com/42514746",
+        "content": "d79366fe9e0cfcce2b4b97c3338b7960562390f7bec078743fe4980cfae04963"
       }
     }
   }
