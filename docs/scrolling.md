@@ -128,3 +128,22 @@ in an air/OS VM at 100%, 175% and 200%. At 175%, live YouTube Shorts
 also passed 12 successive wheel
 transitions, three forward and three back repeated twice. Each time the
 visible card, URL and playing video agreed.
+
+## The toolbar goes while scrolling down (#732)
+
+Off by default (`hideToolbarWhileScrolling` in the profile, synced), for the
+desktop front ends; Android has [its own](android.md). The rule is
+`scrollchrome::Toolbar` in `src/core/ScrollChrome.{h,cpp}`, fed by a passive
+scroll listener in an isolated world, which reports at most every 60 ms and only
+while the setting is on.
+
+- Hides after 56 points down, returns after 32 points up, at the top, when the
+  toolbar gets the focus, and for another tab or page.
+- Stays for pages with less than half a view (or three toolbar heights) to
+  scroll, and for pages with vertical `scroll-snap-type`, which would snap again
+  when the view's height changes.
+- For 0.4 s after a change, and whenever the page is laid out again, positions
+  are a new start and not scrolling. Without that, a page at its end is pushed
+  up when the toolbar goes, and the toolbar would come straight back.
+- An element that is scrolled in the page's place (at least 60 % of the view)
+  counts as the page; smaller lists do not.

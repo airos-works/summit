@@ -623,6 +623,8 @@ Profile Profile::FromJSON(const json& j, std::string& error)
                 std::pair { "useWebsiteColors", &profile.useWebsiteColors },
                 std::pair { "recordDownloadOrigin", &profile.recordDownloadOrigin },
                 std::pair { "shiftContextMenu", &profile.shiftContextMenu },
+                std::pair { "selectionSearchButton", &profile.selectionSearchButton },
+                std::pair { "hideToolbarWhileScrolling", &profile.hideToolbarWhileScrolling },
                 std::pair { "backgroundNotifications", &profile.backgroundNotifications } })
             if (auto value = j.find(name); value != j.end() && value->is_boolean()) *field = value->get<bool>();
         // Page Tweaks (#637): unusable hosts and values are left out.
@@ -1753,6 +1755,7 @@ std::string Profile::Serialize() const
                 {"unreadBadgesOff", tabPreferences.unreadBadgesOff}, {"closeUnusedHours", tabPreferences.closeUnusedHours},
                 {"newTabsNextToCurrent", tabPreferences.newTabsNextToCurrent}, {"returnToOpener", tabPreferences.returnToOpener},
                 {"linkPreviewClick", tabPreferences.linkPreviewClick}, {"switchToOpen", tabPreferences.switchToOpen}}},
+            {"selectionSearchButton", selectionSearchButton}, {"hideToolbarWhileScrolling", hideToolbarWhileScrolling},
             {"startUnloaded", startUnloaded}, {"startPages", startPages},
             {"closeWarnings", {{"window", closeWarnings.window}, {"group", closeWarnings.group}, {"downloads", closeWarnings.downloads}}},
             {"blockNotificationRequests", blockNotificationRequests}, {"mutedSites", mutedSites},

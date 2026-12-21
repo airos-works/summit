@@ -59,6 +59,8 @@ void VisitPreferences(A& from, B& to, Visitor visit)
     FIELD(overrideColors);
     FIELD(useWebsiteColors);
     FIELD(pageTweaks);
+    FIELD(selectionSearchButton);
+    FIELD(hideToolbarWhileScrolling);
     FIELD(spellingLanguage);
     FIELD(restoreSession);
     FIELD(recentTabOrder);

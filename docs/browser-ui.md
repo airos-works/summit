@@ -733,3 +733,27 @@ visible lines in the page (CodeMirror, Monaco).
 Checked in Summit for Linux (22 December 2026, headless) in an input, an e-mail
 field, a text area, editable text, shadow DOM and a frame, with undo by the page
 and by the bar, and with the focus in the browser's own find bar.
+
+## Search button for selected text (#720)
+
+Shared code: `src/core/SelectionSearch.{h,cpp}`. Off by default
+(`selectionSearchButton` in the profile, synced). With it on, selecting text in
+a page shows a small Search button of the browser's own under the end of the
+selection (above it when it was made upwards); it searches for the text in a new
+tab.
+
+- A script in an isolated world waits until the selection has been still for
+  about 0.2 s and tells the browser the text and its place. The page cannot see
+  that script, its messages or the button.
+- No button for text in an editable field, for one character, for more than 300
+  characters, for punctuation only, or for a selection made by the page's own
+  scripts. It goes away on a press, Escape, and while the page scrolls.
+- Text in a frame of another site gets none: the frame does not know where it is
+  in the window. Same-site frames and open shadow trees work.
+
+## Jump to Selection and Use Selection for Find (#740)
+
+Shared scripts: `src/core/PageSelection.{h,cpp}`. Jump to Selection scrolls the
+selection to the middle of the view, through every scroller and same-site frame
+around it. Use Selection for Find puts its first line in the find field without
+opening the find bar or touching the clipboard. Password fields are never read.

@@ -466,7 +466,8 @@ def main():
                    'src/core/SinceLastVisit.cpp', 'src/core/SinceLastVisitScript.cpp', 'src/ui/BrowserWindowSinceLastVisit.cpp', 'src/ui/SinceLastVisitPreferencesView.cpp', 'src/ui/ShortcutsPreferences.cpp', 'src/ui/FirstRunWindow.cpp',
                    'src/core/EnergySaver.cpp', 'src/ui/PowerSource.cpp', 'src/ui/BrowserWindowEnergy.cpp', 'src/ui/TaskManagerWindow.cpp',
                    # Tools for the page (#710-#740).
-                   'src/core/FindReplace.cpp',
+                   'src/core/FindReplace.cpp', 'src/core/PageSelection.cpp', 'src/core/ScrollChrome.cpp',
+                   'src/core/SelectionSearch.cpp',
                    # Website colours (#643), Page Tweaks (#637), media and call cards (#646).
                    'src/core/PageTweaks.cpp', 'src/ui/BrowserWindowWebsiteColors.cpp', 'src/ui/BrowserWindowPageTweaks.cpp', 'src/ui/PageTweaksPanel.cpp', 'src/ui/BrowserWindowMediaCards.cpp', 'src/ui/MediaPanel.cpp',
                    # The built-in ad and tracker blocker (#318).

@@ -75,7 +75,7 @@ int main()
         "containerProxies", "mcp", "savePasswords", "autoFill", "autoFillAddresses", "formHistory", "spellChecking", "autoplay",
         "webApps", "updates", "lockPrivateWindows", "lastClosedSessionID", "closePrivateWindows", "lockPrivateWindowsOnScreenSaver",
         "deviceAccess", "extensions", "fingerprintingBlendIn", "hardenedEverywhere", "hardenUnfamiliar", "httpsOnly", "preloadPages",
-        "recordDownloadOrigin", "shiftContextMenu", "vpnNetworkLock", "vpnTimeZoneLookup", "webrtcIPPolicy", "services", "webFonts",
+        "recordDownloadOrigin", "shiftContextMenu", "selectionSearchButton", "hideToolbarWhileScrolling", "vpnNetworkLock", "vpnTimeZoneLookup", "webrtcIPPolicy", "services", "webFonts",
         "newTabContainer", "temporaryContainers" };
     const auto directory = std::filesystem::temp_directory_path() / ("summit-forget-test-" + std::to_string(getpid()));
     std::filesystem::create_directories(directory);

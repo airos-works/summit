@@ -390,6 +390,11 @@ struct Profile {
     // Shift+right-click opens Summit's own menu even where a page cancels
     // or replaces the context menu (#638); the page does not see that click.
     bool shiftContextMenu = true;
+    // Tools for the page, all off by default and synced: a Search button
+    // beside selected text (#720, SelectionSearch.h) and the toolbar going
+    // away while the page is scrolled down (#732, ScrollChrome.h).
+    bool selectionSearchButton = false;
+    bool hideToolbarWhileScrolling = false;
     // Whether Summit starts with the windows and tabs open when it last quit
     // (or the system shut down), where they were; otherwise with one window.
     bool restoreSession = true;
