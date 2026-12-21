@@ -269,6 +269,9 @@ private:
         std::shared_ptr<BBitmap> mediaArtwork;
         double mediaPosition = -1, mediaDuration = -1;
         bool mediaPaused = false, mediaSession = false, mediaVideo = false;
+        int32 mediaVolume = -1;
+        bool mediaSeekable = false;
+        void ResetMedia();
         // Page Tweaks (#637): the host whose text size was put on the tab
         // and that size (1: none), and Edit Text on its page.
         std::string tweakTextHost;
@@ -721,9 +724,12 @@ private:
     // the card's poll and the one-second wait before a card shows.
     void UpdateMediaCards();
     void MediaCardCommand(const BMessage& message);
-    void PollMediaCard();
+    void PollMediaCard(bool discover = false);
+    void ReadMedia(Tab& tab, const std::string& command = {}, int32 value = 0);
+    void SendMediaPanelState();
+    BMessenger fMediaPanel;
     void MediaCardResult(const BMessage& message);
-    void ShowMediaMenu(BPoint where);
+    void ToggleMediaPanel();
     int64 fMediaCardTab = 0, fMediaCardDismissed = 0, fAudibleOrder = 0;
     std::unique_ptr<BMessageRunner> fMediaPoll, fMediaWait;
     BButton* fMediaButton = nullptr;

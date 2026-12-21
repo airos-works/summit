@@ -41,6 +41,7 @@ class Tab(val id: Long, val private: Boolean, url: String, title: String = "", v
   /** The page as it was last seen, for the tab switcher. */
   var picture by mutableStateOf<ImageBitmap?>(null)
   var icon by mutableStateOf<ImageBitmap?>(null)
+  internal var mediaDocument by mutableIntStateOf(0)
   var playingAudio by mutableStateOf(false)
   /** The page's web process ended while the tab was shown. */
   var crashed by mutableStateOf(false)

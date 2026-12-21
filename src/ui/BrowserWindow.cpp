@@ -1617,6 +1617,7 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
             return bitmap;
         }));
     AddItem(view, "View Page Source", kViewPageSource, 'U');
+    AddItem(view, "Media Controls", kMediaMenu);
     AddItem(view, "Picture in Picture", kPictureInPicture, 'P', B_SHIFT_KEY);
     auto* translation = new BMessage(kTranslatePage);
     translation->AddBool("offer", true);
@@ -1771,9 +1772,8 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
         return row;
     };
     fTabRow = actionRow("tab-row", fTabStrip, fTabActions);
-    // What another tab plays or its call (#646), when the sidebar's cards
-    // are not there to show it.
-    fMediaButton = new ToolButton("media", "Now playing in another tab", Icon::Media, kMediaMenu);
+    // Media and calls across this window, including the selected tab.
+    fMediaButton = new ToolButton("media", "Media controls", Icon::Media, kMediaMenu);
     static_cast<BGroupLayout*>(fTabRow->GetLayout())->AddView(1, fMediaButton, 0);
     fMediaButton->Hide();
     fBookmarksRow = actionRow("bookmarks-row", fBookmarksBar, fBookmarkActions);
@@ -2191,6 +2191,7 @@ BrowserWindow::~BrowserWindow()
     if (fCertificateWindow.IsValid()) fCertificateWindow.SendMessage(B_QUIT_REQUESTED);
     DownloadList::Default().RemoveListener(BMessenger(this));
     if (fVpnButtonShown) VpnService::Default().RemoveListener(BMessenger(this));
+    if (fMediaPanel.IsValid()) fMediaPanel.SendMessage(B_QUIT_REQUESTED);
     CloseDownloadsPanel(true);
     CloseShieldPanel(true);
     if (fTweaksPanel.LockTarget()) {
@@ -2780,12 +2781,7 @@ void BrowserWindow::AttachPageView(Tab& tab, BWebKitView* webView, bool extensio
     tab.tweakTextHost = "\n";
     tab.tweakTextZoom = tab.textZoom = 1;
     tab.editingGeneration = -1;
-    tab.mediaTitle.clear();
-    tab.mediaArtist.clear();
-    tab.mediaArtworkURL.clear();
-    tab.mediaArtwork.reset();
-    tab.mediaPosition = tab.mediaDuration = -1;
-    tab.mediaSession = tab.mediaVideo = false;
+    tab.ResetMedia();
     if (!extensionPage) ApplyPageTweaks(webView);
 #ifdef B_WEBKIT_HAS_PAGE_COLORS
     if (fUseWebsiteColors && !fPrivate && !fTor) webView->SetPageColorSampling(true);
@@ -5468,6 +5464,7 @@ void BrowserWindow::SetLocked(bool locked)
     if ((!fPrivate && !fTor) || fLocked == locked) return;
     fLocked = locked;
     if (locked) {
+        if (fMediaPanel.IsValid()) fMediaPanel.SendMessage(B_QUIT_REQUESTED);
         // Nothing plays on while nobody can see the window (#430).
         for (auto& tab : fTabs)
             if (tab.view) tab.view->SendMediaCommand("pause");
@@ -10497,6 +10494,7 @@ void BrowserWindow::WebKitStateChanged(const BMessage& message)
             tab->insecureDownloadURL.clear();
             tab->drmKeySystem.clear();
             tab->pipToken.clear();
+            tab->ResetMedia();
             if (tab->id == fSelected) RefreshNoticeBar();
         }
         tab->loadGeneration = generation;

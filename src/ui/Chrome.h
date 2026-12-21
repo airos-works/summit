@@ -301,7 +301,7 @@ struct SpaceLabel {
 // "previous", "next", "mute", "pip", "close", "microphone", "camera";
 // "show" for the rest of the card) to the window.
 constexpr uint32 kMediaCardCommand = 'mdcc';
-// The tab row's music note (shown when cards do not fit): its menu.
+// The tab row's music note and View > Media Controls.
 constexpr uint32 kMediaMenu = 'mdcm';
 struct MediaCardLabel {
     int64 tab = 0;

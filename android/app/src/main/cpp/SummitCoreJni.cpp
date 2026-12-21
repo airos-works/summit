@@ -19,6 +19,7 @@
 #include "core/Fingerprinting.h"
 #include "core/HistoryVisits.h"
 #include "core/LoadError.h"
+#include "core/MediaControls.h"
 #include "core/NetworkSettings.h"
 #include "core/PageLanguage.h"
 #include "core/TranslationModels.h"
@@ -98,6 +99,11 @@ int64_t Now()
 } // namespace
 
 #define SUMMIT_JNI(ret, name) extern "C" JNIEXPORT ret JNICALL Java_works_airos_summit_core_SummitCore_##name
+
+SUMMIT_JNI(jstring, mediaControls)(JNIEnv* env, jclass)
+{
+    return ToJava(env, summit::kMediaControls);
+}
 
 // Profile names come as ordinary UTF-8 so a non-BMP character survives
 // the shared 40-byte name limit and the trip through profiles.json.

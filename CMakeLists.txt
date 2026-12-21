@@ -214,10 +214,11 @@ add_test(NAME summit_tab_hygiene COMMAND summit_tab_hygiene_tests)
 add_executable(summit_page_links_tests tests/PageLinksTests.cpp)
 target_link_libraries(summit_page_links_tests PRIVATE summit_core)
 add_test(NAME summit_page_links COMMAND summit_page_links_tests)
-# Copy Link with Highlight's page script (#644), where Node.js is installed.
+# Browser scripts, where Node.js is installed.
 find_program(SUMMIT_NODE node)
 if(SUMMIT_NODE)
     add_test(NAME summit_text_fragment COMMAND ${SUMMIT_NODE} ${CMAKE_SOURCE_DIR}/tools/test-text-fragment.mjs)
+    add_test(NAME summit_media_controls COMMAND ${SUMMIT_NODE} ${CMAKE_SOURCE_DIR}/tools/test-media-controls.mjs)
 endif()
 add_executable(summit_tor_tests tests/TorTests.cpp)
 target_link_libraries(summit_tor_tests PRIVATE summit_core)
@@ -322,6 +323,8 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Haiku")
         src/ui/TorService.cpp src/ui/BrowserWindowTor.cpp src/ui/TorPreferences.cpp src/ui/BrowserWindowOffTheRecord.cpp
         src/ui/Vpn.cpp src/ui/BrowserWindowVpn.cpp src/ui/TranslateWindow.cpp src/ui/LanguagePreferences.cpp src/ui/FeedService.cpp src/ui/BrowserWindowFeeds.cpp src/ui/BrowserWindowTiling.cpp src/ui/BrowserWindowSpaces.cpp src/ui/BrowserWindowCompact.cpp src/ui/BrowserWindowExtensionTabs.cpp src/ui/BrowserWindowExtensionUI.cpp src/ui/BrowserWindowCommands.cpp src/ui/ShortcutsPreferences.cpp src/ui/FirstRunWindow.cpp src/ui/BrowserWindowCopyLinks.cpp
         src/ui/ContentBlockerPreferences.cpp src/ui/BlockElementWindow.cpp src/ui/BrowserWindowElementPicker.cpp
+        src/ui/BrowserWindowWebsiteColors.cpp src/ui/BrowserWindowPageTweaks.cpp src/ui/PageTweaksPanel.cpp
+        src/ui/BrowserWindowMediaCards.cpp src/ui/MediaPanel.cpp
         src/ui/BrowserWindowEnergy.cpp src/ui/TaskManagerWindow.cpp src/ui/PowerSource.cpp)
     target_include_directories(Summit PRIVATE ${SUMMIT_WEBKIT_INCLUDE_DIR} /boot/system/develop/headers/private/netservices)
     target_compile_options(Summit PRIVATE -Wno-multichar)

@@ -959,6 +959,7 @@ void BrowserWindow::ShowMobileActions()
     if (web) sheet->AddActivity("Copy Link", B_GLYPH_PAGES, BMessage(kMobileCopyLink));
     sheet->AddActivity("Find on Page", B_GLYPH_SEARCH, BMessage(kFind));
 #if SUMMIT_MODERN_WEBKIT
+    sheet->AddActivity("Media Controls", B_GLYPH_PLAY, BMessage(kMediaMenu));
     if (tab->readerAvailable || tab->readerActive)
         sheet->AddActivity(tab->readerActive ? "Leave Reader" : "Reader", B_GLYPH_BOOK, BMessage(kToggleReader));
 #endif

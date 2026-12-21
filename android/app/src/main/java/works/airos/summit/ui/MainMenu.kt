@@ -70,7 +70,7 @@ internal fun sharePage(context: Context, browser: Browser, tab: Tab) {
   runCatching { context.startActivity(Intent.createChooser(send, null)) }
 }
 
-private enum class MenuPage { Main, Extensions }
+private enum class MenuPage { Main, Extensions, Media }
 
 /**
  * The ⋮ menu, laid out as Firefox's: the places a tap away (Bookmarks, History, Downloads, Sign-ins) as tiles, then
@@ -106,6 +106,10 @@ internal fun MainMenu(
     action()
   }
   MenuSheet(onDismiss, top) {
+    if (page == MenuPage.Media) {
+      MediaControls(browser, tab, onBack = { page = MenuPage.Main }, onDismiss = onDismiss)
+      return@MenuSheet
+    }
     if (page == MenuPage.Extensions) {
       ExtensionActions(browser, onBack = { page = MenuPage.Main }, onDismiss = onDismiss, onExtensions = onExtensions)
       return@MenuSheet
@@ -129,6 +133,7 @@ internal fun MainMenu(
       MenuTile(SummitIcons.Download, Accent.Blue, "Downloads", Modifier.weight(1f), badge = active, onClick = onDownloads)
       MenuTile(SummitIcons.Key, Accent.Teal, "Sign-ins", Modifier.weight(1f), onClick = onSignIns)
     }
+    MenuCard { MenuRow(SummitIcons.Audio, "Media controls") { page = MenuPage.Media } }
     if (tab != null && !(tab.private && browser.privateLocked)) PageItems(browser, tab, context, onDismiss)
     MenuCard {
       MenuRow(SummitIcons.Add, "New Tab", onClick = run { browser.newTab() })
@@ -289,7 +294,7 @@ private fun MenuSheet(onDismiss: () -> Unit, top: Boolean, content: @Composable 
 }
 
 @Composable
-private fun MenuCard(color: Color = cardColor(), content: @Composable ColumnScope.() -> Unit) {
+internal fun MenuCard(color: Color = cardColor(), content: @Composable ColumnScope.() -> Unit) {
   Surface(shape = cardShape, color = color, modifier = Modifier.fillMaxWidth()) {
     Column(Modifier.padding(vertical = 4.dp), content = content)
   }

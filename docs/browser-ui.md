@@ -607,17 +607,28 @@ is the window's own Focus Mode, read from the app's setting).
   Media Session), Play/Pause, Mute, and Picture in Picture when the page has
   one video. Clicking the card selects its tab. A tab on a call (camera or
   microphone in use) that is not selected gets a call card with Mute
-  Microphone, Turn Off Camera and Show Tab. With tabs across the top, or a
-  sidebar too short for cards, a music note at the end of the tab row
-  offers the same as a menu.
+  Microphone, Turn Off Camera and Show Tab.
+
+  On air/OS, click the music note in the tab row or choose **View › Media
+  Controls**. In mobile mode, choose **Media Controls** in the actions menu.
+  The panel lists playing and paused tabs in this window, including the
+  selected tab, and calls. Select a row to play or pause, skip ten seconds
+  in either direction, seek with the timeline, or change the player's volume.
+  **Mute Tab** silences the whole tab independently. **Show Tab** or a
+  double-click takes you to the page. The panel keeps the card's track,
+  Picture in Picture and call actions.
+
+  The panel checks loaded tabs when opened and refreshes media once a
+  second while open. The sliders use the primary audio or video element
+  in the main document. Players inside frames and Web Audio can lack
+  these controls. Seeking needs a finite duration and a playable range.
 
   A media card waits until the tab has played for a second (a notification
   sound gets none) and hides while its tab is selected, in Picture in
-  Picture or full screen. The page is read (one script in the browser's
-  isolated world: Media Session metadata, the playing element's time) once
-  a second while its card shows it playing, and not at all otherwise; the
-  artwork is drawn once from the page's own image. Nothing runs while
-  nothing plays. `src/ui/BrowserWindowMediaCards.cpp`, drawn by `TabStrip`
+  Picture or full screen. With the panel closed, only a playing sidebar
+  card needs periodic updates. A final check when sound stops distinguishes
+  paused playback from a finished clip. Artwork comes from the page's own
+  image. `src/ui/BrowserWindowMediaCards.cpp`, drawn by `TabStrip`
   in `src/ui/Chrome.cpp`. Picture in Picture from a card selects the tab
   first (the video's own window needs the page on screen to start); the
   card then hides because its tab is in Picture in Picture.

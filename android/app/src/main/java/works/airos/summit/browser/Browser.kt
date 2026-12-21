@@ -1098,6 +1098,7 @@ class Browser private constructor(private val appContext: Context) {
     var visitAwaitingTitle = 0L
     page.setClient(object : WebPageClient() {
       override fun onPageStarted(page: WebPage, url: String) {
+        tab.mediaDocument++
         // The error page of a failed load starts at the failed address; any other load ends the failure.
         if (tab.errorPageComing && url == tab.failedLoad) tab.errorPageComing = false
         else tab.failedLoad = ""

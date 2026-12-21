@@ -466,7 +466,7 @@ def main():
                    'src/core/SinceLastVisit.cpp', 'src/core/SinceLastVisitScript.cpp', 'src/ui/BrowserWindowSinceLastVisit.cpp', 'src/ui/SinceLastVisitPreferencesView.cpp', 'src/ui/ShortcutsPreferences.cpp', 'src/ui/FirstRunWindow.cpp',
                    'src/core/EnergySaver.cpp', 'src/ui/PowerSource.cpp', 'src/ui/BrowserWindowEnergy.cpp', 'src/ui/TaskManagerWindow.cpp',
                    # Website colours (#643), Page Tweaks (#637), media and call cards (#646).
-                   'src/core/PageTweaks.cpp', 'src/ui/BrowserWindowWebsiteColors.cpp', 'src/ui/BrowserWindowPageTweaks.cpp', 'src/ui/PageTweaksPanel.cpp', 'src/ui/BrowserWindowMediaCards.cpp',
+                   'src/core/PageTweaks.cpp', 'src/ui/BrowserWindowWebsiteColors.cpp', 'src/ui/BrowserWindowPageTweaks.cpp', 'src/ui/PageTweaksPanel.cpp', 'src/ui/BrowserWindowMediaCards.cpp', 'src/ui/MediaPanel.cpp',
                    # The built-in ad and tracker blocker (#318).
                    'src/core/ContentBlocker.cpp', 'src/core/ContentBlockerService.cpp', 'src/ui/ContentBlockerPlatformHaiku.cpp', 'src/ui/ContentBlockerPreferences.cpp', 'src/ui/ProtectionEvents.cpp',
                    # Block Element… (#320).

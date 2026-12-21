@@ -828,6 +828,16 @@ profile format matches the compiler's.
   update, return to the menu and choose **Install Summit**.
   Only the `sideload` variant declares `REQUEST_INSTALL_PACKAGES`.
 
+### Media controls
+
+Open **⋮ › Media controls** to see playing and paused audio and video
+in the current browsing mode. Private tabs remain separate. Each card has
+Play or Pause, ten-second skips, a timeline, volume and **Show tab**.
+The menu uses the same main-document player selection as air/OS
+(`src/core/MediaControls.h`). Embedded frames and Web Audio may have
+no accessible player. Streams without a finite seekable timeline keep
+playback and volume controls. Closing the menu stops the updates.
+
 ### Tabs and memory
 
 Summit keeps at most a few pages loaded: 2 on low-memory devices and under
