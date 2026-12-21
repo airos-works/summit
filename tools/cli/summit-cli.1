@@ -1,0 +1,79 @@
+.TH SUMMIT-CLI 1 "2026-12-22" "Summit" "User Commands"
+.SH NAME
+summit-cli \- drive the running Summit browser from scripts
+.SH SYNOPSIS
+.B summit-cli
+.RB [ \-\-profile
+.IR FOLDER ]
+.RB [ \-\-json ]
+.I COMMAND
+.RI [ ARGUMENT ...]
+.SH DESCRIPTION
+Lists, opens, closes and drives the tabs of the running Summit through its
+debugging server, which must be turned on in Preferences, Developer (Let
+debugging tools connect to Summit). Summit asks before a new command may act,
+unless it was allowed for 30 minutes or always.
+.PP
+A tab is named by its window and number, such as 1.2, as
+.B summit-cli tabs
+lists them. Without one, commands act on the selected tab.
+.SH COMMANDS
+.TP
+.B tabs
+List windows and tabs.
+.TP
+.BI open " URL " "\fR[\fB\-\-background\fR] [\fB\-\-window\fR \fIN\fR]"
+Open an address in a new tab.
+.TP
+.BR window " [\fIURL\fR] [\fB\-\-private\fR]"
+Open a window.
+.TP
+.BR select ", " close ", " mute ", " unmute ", " pin ", " unpin " \fITAB\fR"
+Act on a tab.
+.TP
+.BR go " [\fITAB\fR] \fIURL\fR"
+Load an address in a tab.
+.TP
+.BR back ", " forward ", " reload ", " stop " [\fITAB\fR]"
+Go through a tab's history or reload it.
+.TP
+.BR read " [\fITAB\fR]"
+Print the page's text.
+.TP
+.BR snapshot " [\fITAB\fR]"
+Print the page's links, buttons and fields with their refs.
+.TP
+.BR click " [\fITAB\fR] (\fB\-\-ref\fR \fIR\fR | \fB\-\-text\fR \fIT\fR | \fB\-\-label\fR \fIL\fR | \fB\-\-selector\fR \fICSS\fR)"
+Click an element.
+.TP
+.BR type " [\fITAB\fR] \fITEXT\fR, " key " [\fITAB\fR] \fIKEY\fR"
+Type text, or press a key.
+.TP
+.BR eval " [\fITAB\fR] \fISCRIPT\fR"
+Print the value of a JavaScript expression.
+.TP
+.BR screenshot " [\fITAB\fR] \fIFILE\fR"
+Write the page as a PNG file.
+.TP
+.BR wait " [\fITAB\fR] [\fB\-\-url\fR \fIPART\fR] [\fB\-\-title\fR \fIPART\fR] [\fB\-\-script\fR \fIJS\fR] [\fB\-\-timeout\fR \fISECONDS\fR]"
+Wait until the tab has loaded and all conditions hold (30 seconds at most by default).
+.TP
+.BR watch " [\fB\-\-interval\fR \fISECONDS\fR]"
+Print a line of JSON for every tab opened, closed, selected, navigated, titled or loaded.
+.TP
+.BR tools ", " call " \fITOOL\fR [\fIJSON\fR]"
+List the server's tools, or call one with its arguments.
+.SH OPTIONS
+.TP
+.B \-\-json
+Print the whole answer as JSON.
+.TP
+.BI \-\-profile " FOLDER"
+Use the browser running with this profile folder.
+.SH EXIT STATUS
+0 done, 1 failed, 2 wrong usage, 3 Summit not reachable, 4 not allowed, 5 the wait timed out.
+.SH EXAMPLES
+.nf
+summit-cli open https://example.com
+summit-cli wait --title Example && summit-cli read
+.fi

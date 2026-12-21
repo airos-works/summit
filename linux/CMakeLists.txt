@@ -104,6 +104,12 @@ if (SUMMIT_GNOME)
     install(TARGETS summit-gnome RUNTIME DESTINATION bin)
 endif ()
 
+# summit-cli (#738): drives the running Summit from scripts, over its MCP server.
+add_executable(summit-cli "${SUMMIT_ROOT}/tools/cli/summit-cli.cpp" "${SUMMIT_ROOT}/src/core/CommandLine.cpp")
+target_include_directories(summit-cli PRIVATE "${SUMMIT_ROOT}/src" "${SUMMIT_ROOT}/vendor")
+target_compile_definitions(summit-cli PRIVATE SUMMIT_VERSION="${SUMMIT_VERSION}")
+install(TARGETS summit-cli RUNTIME DESTINATION bin)
+
 # ---------------------------------------------------------------- KDE
 
 if (SUMMIT_KDE)

@@ -325,6 +325,36 @@ report](resource-usage-2026-10-22.md).
 - **Frames per view.** A message filter on every tab's view keeps when the
   last 1024 frames arrived (`src/ui/FrameHistory.h`).
 
+## The summit-cli command
+
+`summit-cli` (#738) drives the running Summit from a shell, a script or an
+agent without an MCP client. It is a small client of this server, so the same
+switch, token, approval and private window rules hold; it reads the port and
+the token from the profile, which only its owner can read, and speaks only to
+this computer.
+
+```
+summit-cli tabs
+summit-cli open https://example.com --background
+summit-cli wait 1.2 --title Example
+summit-cli read 1.2
+summit-cli --json call network '{"tab": "1.2"}'
+summit-cli watch            # one JSON line per tab event
+```
+
+`summit-cli --help` lists the commands, `summit-cli tools` everything
+the server offers. Each run is a session of its own named "summit-cli": Allow
+Once is for that run, Allow for 30 Minutes and Always Allow for the later
+ones. The exit status tells apart a failure (1), wrong usage (2), no running
+Summit (3), a refusal (4) and a wait that timed out (5). `--profile FOLDER`
+names another profile than the default one.
+
+The commands and answers are in `src/core/CommandLine`, the program in
+`tools/cli/summit-cli.cpp`. The front ends name some arguments differently;
+the command reads the server's tool list and fits its calls to it.
+`tests/CommandLineTests.cpp` runs the program against the real transport.
+Windows gets it together with its MCP server.
+
 ## Testing
 
 Host: `tests/McpTests.cpp` (protocol, HTTP parsing and responses, a real
