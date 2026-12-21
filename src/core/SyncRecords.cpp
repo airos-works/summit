@@ -62,6 +62,13 @@ void VisitPreferences(A& from, B& to, Visitor visit)
     FIELD(spellingLanguage);
     FIELD(restoreSession);
     FIELD(recentTabOrder);
+    FIELD(startUnloaded);
+    FIELD(startPages);
+    FIELD(closeWarnings);
+    FIELD(blockNotificationRequests);
+    FIELD(mutedSites);
+    FIELD(linkRouting);
+    FIELD(mouse);
     FIELD(interfaceStyle);
     FIELD(searchEngine);
     FIELD(searchEngineFallback);

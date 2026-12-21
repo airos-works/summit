@@ -15,7 +15,8 @@ set(sources CloudSync SyncPanel SyncRecords SyncTransport SyncVault SavedDetails
     Address Bangs BookmarkKeywords BookmarkQueries Bookmarks ContentBlocker ContentBlockerService DownloadHistory DownloadText EnergySaver
     Favicon HistoryVisits InternalPages LinkPrivacy ListsManifest NetworkSettings PrivacyStats Profile ProfileWriter Protocol
     PageTweaks ReadingList ReleaseSignature SinceLastVisit SinceLastVisitScript Suggest Tor UpdateCheck UserAgent Zoom
-    Calculator Commands ContainerRules SettingsIndex Shortcuts Spaces)
+    Calculator Commands ContainerRules SettingsIndex Shortcuts Spaces
+    TabHygiene TabOrganizer LinkRouting MouseGestures MemorySaver CloseQuestions SiteDefaults)
 list(TRANSFORM sources PREPEND "${core}/")
 list(TRANSFORM sources APPEND ".cpp")
 add_library(summit_core STATIC ${sources})

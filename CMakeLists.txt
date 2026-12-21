@@ -12,7 +12,7 @@ add_library(summit_core src/core/SavedDetails.cpp src/core/LocalSignIns.cpp src/
     src/core/Address.cpp src/core/Bangs.cpp src/core/Calculator.cpp src/core/Commands.cpp src/core/SettingsIndex.cpp src/core/Shortcuts.cpp src/core/FirstRun.cpp src/core/PageLinks.cpp src/core/AutoFill.cpp src/core/PaymentCards.cpp src/core/Protocol.cpp src/core/HistoryVisits.cpp src/core/Profile.cpp src/core/ProfileWriter.cpp src/core/Bookmarks.cpp src/core/BookmarkIO.cpp src/core/BookmarkKeywords.cpp src/core/BookmarkQueries.cpp src/core/ExtensionBrowserData.cpp src/core/ExtensionPrivacy.cpp src/core/ExtensionArchiveInstall.cpp src/core/ExtensionCatalog.cpp src/core/ExtensionIdentity.cpp src/core/ExtensionStore.cpp src/core/ExtensionBlocklist.cpp
     src/core/ExtensionShortcut.cpp src/core/ExtensionUpdate.cpp src/core/ExtensionUpdateCheck.cpp src/core/ExtensionManagement.cpp src/core/UserAgent.cpp
     src/core/ExtensionPackage.cpp src/core/StoreOffer.cpp src/core/DownloadText.cpp src/core/DownloadHistory.cpp src/core/FormHistory.cpp src/core/Favicon.cpp src/core/InternalPages.cpp src/core/Zoom.cpp src/core/Suggest.cpp src/core/DevTools.cpp src/core/DevToolsFormat.cpp src/core/DevToolsElements.cpp src/core/PageSource.cpp
-    src/core/Mcp.cpp src/core/McpHttp.cpp src/core/McpClients.cpp src/core/McpAgent.cpp src/core/McpInspector.cpp src/core/WebAppManifest.cpp src/core/Feeds.cpp src/core/FeedPages.cpp src/core/TabTiling.cpp src/core/TabHygiene.cpp src/core/Spaces.cpp src/core/UpdateCheck.cpp src/core/ReleaseSignature.cpp src/core/ListsManifest.cpp src/core/Spelling.cpp src/core/PageLanguage.cpp src/core/TranslationModels.cpp src/core/LoadError.cpp src/core/TestingSwitches.cpp src/core/ProfileLock.cpp src/core/BrowserProfiles.cpp
+    src/core/Mcp.cpp src/core/McpHttp.cpp src/core/McpClients.cpp src/core/McpAgent.cpp src/core/McpInspector.cpp src/core/WebAppManifest.cpp src/core/Feeds.cpp src/core/FeedPages.cpp src/core/TabTiling.cpp src/core/TabHygiene.cpp src/core/TabOrganizer.cpp src/core/LinkRouting.cpp src/core/MouseGestures.cpp src/core/MemorySaver.cpp src/core/CloseQuestions.cpp src/core/SiteDefaults.cpp src/core/Spaces.cpp src/core/UpdateCheck.cpp src/core/ReleaseSignature.cpp src/core/ListsManifest.cpp src/core/Spelling.cpp src/core/PageLanguage.cpp src/core/TranslationModels.cpp src/core/LoadError.cpp src/core/TestingSwitches.cpp src/core/ProfileLock.cpp src/core/BrowserProfiles.cpp
     src/core/SafeBrowsing.cpp src/core/PasswordHealth.cpp src/core/ReadingList.cpp src/core/ContentBlocker.cpp src/core/ContentBlockerService.cpp src/core/Fingerprinting.cpp src/core/PrivacyStats.cpp src/core/LinkPrivacy.cpp src/core/NetworkSettings.cpp src/core/SiteForgetting.cpp
     src/core/PageProtections.cpp src/core/Tor.cpp src/core/PrivacyTest.cpp src/core/RequestOtr.cpp src/core/SinceLastVisit.cpp src/core/SinceLastVisitScript.cpp src/core/PageTweaks.cpp
     src/core/FindReplace.cpp
@@ -218,6 +218,15 @@ add_test(NAME summit_mcp_clients COMMAND summit_mcp_clients_tests)
 add_executable(summit_tab_hygiene_tests tests/TabHygieneTests.cpp)
 target_link_libraries(summit_tab_hygiene_tests PRIVATE summit_core)
 add_test(NAME summit_tab_hygiene COMMAND summit_tab_hygiene_tests)
+add_executable(summit_tab_organizer_tests tests/TabOrganizerTests.cpp)
+target_link_libraries(summit_tab_organizer_tests PRIVATE summit_core)
+add_test(NAME summit_tab_organizer COMMAND summit_tab_organizer_tests)
+add_executable(summit_link_routing_tests tests/LinkRoutingTests.cpp)
+target_link_libraries(summit_link_routing_tests PRIVATE summit_core)
+add_test(NAME summit_link_routing COMMAND summit_link_routing_tests)
+add_executable(summit_browsing_rules_tests tests/BrowsingRulesTests.cpp)
+target_link_libraries(summit_browsing_rules_tests PRIVATE summit_core)
+add_test(NAME summit_browsing_rules COMMAND summit_browsing_rules_tests)
 add_executable(summit_page_links_tests tests/PageLinksTests.cpp)
 target_link_libraries(summit_page_links_tests PRIVATE summit_core)
 add_test(NAME summit_page_links COMMAND summit_page_links_tests)

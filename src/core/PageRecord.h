@@ -41,6 +41,9 @@ struct PageRecord {
     // (#627; BWebKitView::SessionState, WPE's serialized session state).
     // Empty when unknown; never kept for history or bookmarks.
     std::string sessionState {};
+    // A tab: the name and the icon the user gave it (#712, TabOrganizer.h);
+    // empty for the page's own.
+    std::string tabName {}, tabIcon {};
     bool operator==(const PageRecord&) const = default;
 };
 constexpr size_t kMaxEarlierVisits = 60;

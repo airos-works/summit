@@ -1,0 +1,65 @@
+# Tabs, links and questions: the shared rules
+
+What every front end shares for #712, #715, #717, #718, #723, #724, #728, #729, #730, #731 and #735. The rules are
+in `src/core`, without toolkit types, with tests on the host; each front end shows them and owns its tabs. Which
+platform has what is in each issue.
+
+| Feature | Rules | Saved as | Synced |
+|---|---|---|---|
+| Tab names and icons (#712) | `TabOrganizer.h`: `CleanTabName`, `CleanTabIcon`, `TabLabel` | `name`, `icon` of each tab in the session and in closed tabs (`PageRecord::tabName`, `tabIcon`) | no |
+| Tidy Tabs, suggested group names (#723) | `PlanTidy`, `SuggestGroupName` | - | - |
+| The tab that already shows a link (#731) | `FindOpenTab` | `tabPreferences.switchToOpen`: `off` (default), `window`, `all` | no |
+| Undo Tab Change (#724) | `ChangeStack.h` | never | - |
+| Link routing (#715) | `LinkRouting.h` | `linkRouting` | yes |
+| Gestures, mouse buttons, autoscroll, wheel zoom (#717, #718, #740) | `MouseGestures.h` | `mouse` | yes |
+| Startup (#728) | - | `restoreSession`, `startUnloaded`, `startPages` | yes |
+| Questions before closing (#729) | `CloseQuestions.h` | `closeWarnings` | yes |
+| Muted sites, notification requests (#730) | `SiteDefaults.h` | `mutedSites`, `blockNotificationRequests` | yes |
+| Memory Saver (#735) | `MemorySaver.h` | `memorySaver` | no |
+
+`Profile::ForgetSite` removes a site from the muted sites, the start pages, the link rules and the rewritten hosts.
+
+## Tab names and icons
+
+A name shows in place of the page's title in the strip, the lists of tabs, the tab search and the window's title. It
+stays through navigation, moving, unloading, a restart and Reopen Closed Tab, until it is emptied. Sites, extensions
+and the history keep seeing the page's own title. The icon is one emoji, or one or two letters, shown in place of the
+site's icon.
+
+## Tidy Tabs
+
+Loose tabs of one site go to the group that already holds most of that site's tabs, or, when there are two or more of
+them, to a new group named after what their titles share or after the site. Pinned, tiled and playing tabs, tabs in
+other spaces and existing groups stay as they are, and a site the person split evenly between groups is left alone.
+Everything happens on the device. One Undo Tab Change takes it back.
+
+## Link routing
+
+The first rule that matches a link decides where it opens; links from other applications that no rule catches can have
+their own place. Rules apply to links followed in pages only when they say so. An address that a browser and a rule
+could read differently (user names, backslashes, percent signs in the host, unusual numeric hosts) matches no rule and
+opens as usual. Containers, spaces and profiles are named, so that a synced rule means the same everywhere; a name
+this device lacks makes the link open as usual. Host rewrites change only the host and are never applied twice.
+A link followed in a private or Tor window never leaves it.
+
+## Mouse gestures
+
+Off by default. With the right button held, 24 logical pixels in one direction make a stroke; a gesture is one or two
+strokes. A press that never got that far is a right click and reaches the page. Defaults:
+
+| Strokes | Command | Strokes | Command |
+|---|---|---|---|
+| ← | Back | ↓→ | Close Tab |
+| → | Forward | ←↑ | Reopen Closed Tab |
+| ↑ | Top of Page | →↑ | New Tab |
+| ↓ | Bottom of Page | ↑← | Previous Tab |
+| ↑↓ | Reload | ↑→ | Next Tab |
+
+## Memory Saver
+
+Balanced by default. On a machine with 16 GiB it keeps 8 tabs loaded and unloads the ones unused for 20 minutes
+beyond that; Moderate keeps 16 (60 minutes), Maximum 4 (10 minutes). Above a quarter of the RAM (1.5 to 3.5 GiB) in
+Summit's own processes the heaviest tabs unused for five minutes go, above 35 % (2.5 to 4.5 GiB) those unused for one;
+Moderate allows twice that. At most four tabs go at a time. The exceptions are those of
+[tab discarding](tab-discarding.md): playing or capturing tabs, downloads, edited forms, private tabs, POST pages and
+sites kept awake never unload.

@@ -1,4 +1,6 @@
 #include "Profile.h"
+#include "MemorySaver.h"
+#include "TabOrganizer.h"
 #include "EnergySaver.h"
 #include "Bangs.h"
 #include "TimeCompat.h"
@@ -180,6 +182,8 @@ static json EncodeTabs(const std::vector<PageRecord>& tabs, size_t& budget)
     for (const auto& tab : tabs) {
         auto item = EncodePage(tab);
         if (KeepTabState(tab, budget)) item["sessionState"] = Base64(tab.sessionState);
+        if (!tab.tabName.empty()) item["name"] = tab.tabName;
+        if (!tab.tabIcon.empty()) item["icon"] = tab.tabIcon;
         result.push_back(std::move(item));
     }
     return result;
@@ -187,6 +191,8 @@ static json EncodeTabs(const std::vector<PageRecord>& tabs, size_t& budget)
 static void DecodeTabStates(const json& value, std::vector<PageRecord>& tabs)
 {
     for (size_t i = 0; i < tabs.size() && i < value.size(); ++i) {
+        if (auto name = value[i].find("name"); name != value[i].end() && name->is_string()) tabs[i].tabName = CleanTabName(name->get_ref<const std::string&>());
+        if (auto icon = value[i].find("icon"); icon != value[i].end() && icon->is_string()) tabs[i].tabIcon = CleanTabIcon(icon->get_ref<const std::string&>());
         auto state = value[i].find("sessionState");
         if (state == value[i].end() || !state->is_string() || state->get_ref<const std::string&>().size() > kMaxTabSessionState / 3 * 4 + 4)
             continue;
@@ -631,6 +637,29 @@ Profile Profile::FromJSON(const json& j, std::string& error)
             profile.spellingLanguage = language->get<std::string>();
         if (auto restore = j.find("restoreSession"); restore != j.end()) profile.restoreSession = restore->get<bool>();
         if (auto order = j.find("recentTabOrder"); order != j.end() && order->is_boolean()) profile.recentTabOrder = order->get<bool>();
+        if (auto unloaded = j.find("startUnloaded"); unloaded != j.end() && unloaded->is_boolean()) profile.startUnloaded = unloaded->get<bool>();
+        if (auto pages = j.find("startPages"); pages != j.end() && pages->is_array())
+            for (const auto& page : *pages) {
+                if (profile.startPages.size() >= kMaxStartPages) break;
+                if (page.is_string() && page.get_ref<const std::string&>().size() <= 65536 && !WebActionURL(page.get_ref<const std::string&>()).empty())
+                    profile.startPages.push_back(page.get<std::string>());
+            }
+        if (auto warnings = j.find("closeWarnings"); warnings != j.end() && warnings->is_object()) {
+            auto flag = [&](const char* name, bool& into) {
+                if (auto value = warnings->find(name); value != warnings->end() && value->is_boolean()) into = value->get<bool>();
+            };
+            flag("window", profile.closeWarnings.window);
+            flag("group", profile.closeWarnings.group);
+            flag("downloads", profile.closeWarnings.downloads);
+        }
+        if (auto block = j.find("blockNotificationRequests"); block != j.end() && block->is_boolean()) profile.blockNotificationRequests = block->get<bool>();
+        if (auto muted = j.find("mutedSites"); muted != j.end() && muted->is_array() && muted->size() <= 10000)
+            for (const auto& host : *muted)
+                if (host.is_string() && !host.get_ref<const std::string&>().empty() && host.get_ref<const std::string&>().size() < 256) profile.mutedSites.insert(host.get<std::string>());
+        if (auto rules = j.find("linkRouting"); rules != j.end()) profile.linkRouting = routing::FromJson(*rules);
+        if (auto settings = j.find("mouse"); settings != j.end()) profile.mouse = mouse::FromJson(*settings);
+        if (auto saver = j.find("memorySaver"); saver != j.end() && saver->is_string())
+            profile.memorySaver = memory::ModeName(memory::ParseMode(saver->get_ref<const std::string&>()));
         if (auto tabs = j.find("tabPreferences"); tabs != j.end() && tabs->is_object()) {
             auto& prefs = profile.tabPreferences;
             auto text = [&](const char* name, std::string& into) {
@@ -642,6 +671,7 @@ Profile Profile::FromJSON(const json& j, std::string& error)
             };
             text("pinnedClose", prefs.pinnedClose);
             text("linkPreviewClick", prefs.linkPreviewClick);
+            text("switchToOpen", prefs.switchToOpen);
             flag("unreadBadges", prefs.unreadBadges);
             flag("newTabsNextToCurrent", prefs.newTabsNextToCurrent);
             flag("returnToOpener", prefs.returnToOpener);
@@ -1683,7 +1713,11 @@ std::string Profile::Serialize() const
             {"tabPreferences", {{"pinnedClose", tabPreferences.pinnedClose}, {"unreadBadges", tabPreferences.unreadBadges},
                 {"unreadBadgesOff", tabPreferences.unreadBadgesOff}, {"closeUnusedHours", tabPreferences.closeUnusedHours},
                 {"newTabsNextToCurrent", tabPreferences.newTabsNextToCurrent}, {"returnToOpener", tabPreferences.returnToOpener},
-                {"linkPreviewClick", tabPreferences.linkPreviewClick}}},
+                {"linkPreviewClick", tabPreferences.linkPreviewClick}, {"switchToOpen", tabPreferences.switchToOpen}}},
+            {"startUnloaded", startUnloaded}, {"startPages", startPages},
+            {"closeWarnings", {{"window", closeWarnings.window}, {"group", closeWarnings.group}, {"downloads", closeWarnings.downloads}}},
+            {"blockNotificationRequests", blockNotificationRequests}, {"mutedSites", mutedSites},
+            {"linkRouting", routing::ToJson(linkRouting)}, {"mouse", mouse::ToJson(mouse)}, {"memorySaver", memorySaver},
             {"recentlyCleaned", Encode(recentlyCleaned)},
             {"backgroundNotifications", backgroundNotifications},
             {"savePasswords", savePasswords}, {"passwordNever", passwordNever}, {"spellChecking", spellChecking},
@@ -2127,6 +2161,15 @@ bool Profile::ForgetSite(const std::string& site)
     changed |= std::erase_if(containerRules, [&](const ContainerRule& rule) { return ofSite(rule.host); }) > 0;
     // A pinned site's unread count switched off (#632).
     changed |= std::erase_if(tabPreferences.unreadBadgesOff, ofSite) > 0;
+    // Muted (#730), opened at start (#728), and link rules about it (#715).
+    changed |= std::erase_if(mutedSites, ofSite) > 0;
+    changed |= std::erase_if(startPages, ofSite) > 0;
+    changed |= std::erase_if(linkRouting.rules, [&](const routing::Rule& rule) {
+        auto host = rule.match == routing::Match::Any ? std::string() : rule.text.substr(0, rule.text.find('/'));
+        if (host.starts_with("*.")) host.erase(0, 2);
+        return !host.empty() && ofSite(host);
+    }) > 0;
+    changed |= std::erase_if(linkRouting.rewrites, [&](const routing::HostRewrite& rewrite) { return ofSite(rewrite.from) || ofSite(rewrite.to); }) > 0;
     return changed;
 }
 

@@ -1,0 +1,138 @@
+// Mouse gestures, Memory Saver, closing questions and defaults for sites
+// (#717, #729, #730, #735), and their saved form.
+#include "core/CloseQuestions.h"
+#include "core/Commands.h"
+#include "core/MemorySaver.h"
+#include "core/MouseGestures.h"
+#include "core/SiteDefaults.h"
+#include <iostream>
+
+using namespace summit;
+
+namespace {
+int failures = 0;
+void Expect(bool condition, const std::string& what)
+{
+    if (condition) return;
+    std::cerr << "FAIL: " << what << "\n";
+    ++failures;
+}
+std::optional<std::string> Draw(const std::vector<std::pair<double, double>>& path, const mouse::Settings& settings, bool* gesture = nullptr)
+{
+    mouse::Recognizer recognizer;
+    recognizer.Begin(500, 500);
+    double x = 500, y = 500;
+    for (auto [dx, dy] : path)
+        for (int i = 0; i < 20; ++i) recognizer.Move(x += dx / 20, y += dy / 20);
+    auto command = recognizer.End(settings);
+    if (gesture) *gesture = recognizer.WasGesture();
+    return command;
+}
+memory::Tab Idle(uint64_t id, int64_t lastUsed, uint64_t mib = 0)
+{
+    memory::Tab tab;
+    tab.tab.id = id;
+    tab.tab.url = "https://a.test/";
+    tab.tab.lastUsed = lastUsed;
+    tab.memory = mib * memory::kMiB;
+    return tab;
+}
+}
+
+int main()
+{
+    // Gestures.
+    mouse::Settings settings;
+    bool gesture = true;
+    Expect(!Draw({ { 10, 5 } }, settings, &gesture) && !gesture, "a shaky click is a click");
+    Expect(Draw({ { -120, 8 } }, settings) == "back", "left");
+    Expect(Draw({ { 0, 100 }, { 100, 0 } }, settings) == "close-tab", "down, right");
+    Expect(Draw({ { 0, -90 }, { 0, 90 } }, settings) == "reload", "up, down");
+    Expect(!Draw({ { 0, 100 }, { 100, 0 }, { 0, 100 } }, settings, &gesture) && gesture, "three strokes mean nothing");
+    Expect(!Draw({ { 0, 100 }, { -100, 0 } }, settings, &gesture) && gesture, "strokes without a command");
+    settings.strokes = { { "DL", "print" }, { "L", "" } };
+    Expect(Draw({ { 0, 100 }, { -100, 0 } }, settings) == "print" && !Draw({ { -120, 0 } }, settings), "own gestures");
+    mouse::Recognizer cancelled;
+    cancelled.Begin(0, 0);
+    cancelled.Move(-100, 0);
+    cancelled.Cancel();
+    Expect(!cancelled.End(settings) && cancelled.WasGesture() && !cancelled.Active(), "cancelled");
+    Expect(mouse::CommandForButton(settings, 4) == "back" && mouse::CommandForButton(settings, 5) == "forward" && mouse::CommandForButton(settings, 3).empty(), "buttons");
+    settings.buttons = { { "4", "" }, { "8", "new-tab" } };
+    Expect(mouse::CommandForButton(settings, 4).empty() && mouse::CommandForButton(settings, 8) == "new-tab", "own buttons");
+    Expect(mouse::StrokeArrows("DR") == "\xE2\x86\x93\xE2\x86\x92" && !mouse::ValidStrokes("LL") && !mouse::ValidStrokes("LRU") && mouse::ValidStrokes("UD"), "strokes");
+    for (const auto& item : mouse::DefaultGestures()) Expect(commands::Find(item.command), "command " + std::string(item.command));
+    Expect(mouse::Autoscrolls(settings, false) && !mouse::Autoscrolls(settings, true), "autoscroll by default");
+    settings.autoscroll = "on";
+    Expect(mouse::Autoscrolls(settings, true), "autoscroll on");
+    settings.gestures = true;
+    settings.wheelZoom = false;
+    Expect(mouse::FromJson(mouse::ToJson(settings)) == settings, "mouse round trip");
+    Expect(mouse::FromJson(nlohmann::json::parse(R"({"strokes":{"XX":"back","L":"no-such"},"buttons":{"2":"back","x":"back"},"autoscroll":3})")) == mouse::Settings(), "bad settings");
+
+    // Memory budget.
+    using namespace memory;
+    const auto balanced = BudgetFor(Mode::Balanced, 16 * kGiB);
+    Expect(balanced.awake == 8 && balanced.idle == 20 * 60000 && balanced.soft == 3584 * kMiB && balanced.hard == 4608 * kMiB, "16 GiB");
+    Expect(BudgetFor(Mode::Moderate, 16 * kGiB).awake == 16 && BudgetFor(Mode::Maximum, 16 * kGiB).awake == 4, "modes");
+    Expect(BudgetFor(Mode::Balanced, 4 * kGiB).soft == 1536 * kMiB && BudgetFor(Mode::Balanced, 128 * kGiB).awake == 14, "limits");
+    Expect(BudgetFor(Mode::Off, 16 * kGiB).awake == 0 && BudgetFor(Mode::Balanced, 0).awake == 0, "off");
+    Expect(PressureOf(3500 * kMiB, balanced, Pressure::None) == Pressure::None && PressureOf(3500 * kMiB, balanced, Pressure::Soft) == Pressure::Soft
+        && PressureOf(4400 * kMiB, balanced, Pressure::Hard) == Pressure::Hard && PressureOf(3000 * kMiB, balanced, Pressure::Hard) == Pressure::None, "hysteresis");
+    const int64_t now = 100 * 60000, minute = 60000;
+    std::vector<memory::Tab> tabs;
+    for (uint64_t i = 1; i <= 11; ++i) tabs.push_back(Idle(i, now - int64_t(40 - i) * minute, i == 6 ? 900 : 100));
+    Expect(TabsToUnload(tabs, now, 0, balanced, Pressure::None, {}) == std::vector<uint64_t> { 1, 2, 3 }, "longest unused over the number");
+    tabs[0].pinned = true;
+    tabs[1].switches = 20;
+    tabs[2].reopened = now - minute;
+    Expect(TabsToUnload(tabs, now, 0, balanced, Pressure::None, {}) == std::vector<uint64_t> { 4, 5, 6 }, "pins last, valued tabs stay");
+    Expect(TabsToUnload(tabs, now, 3900 * kMiB, balanced, Pressure::Soft, {}).front() == 6, "heaviest first");
+    auto few = std::vector<memory::Tab> { Idle(1, now - 2 * minute, 500), Idle(2, now - 9 * minute, 200), Idle(3, now - 9 * minute, 300) };
+    Expect(TabsToUnload(few, now, 3600 * kMiB, balanced, Pressure::Soft, {}) == std::vector<uint64_t> { 3 }, "only as many as needed, none used lately");
+    Expect(TabsToUnload(few, now, 5000 * kMiB, balanced, Pressure::Hard, {}) == std::vector<uint64_t> { 1, 3 }, "hard pressure");
+    few[2].tab.audible = true;
+    Expect(TabsToUnload(few, now, 9000 * kMiB, balanced, Pressure::Hard, {}) == std::vector<uint64_t> { 1, 2 }, "playing tabs stay always");
+    Expect(TabsToUnload(few, now, 9000 * kMiB, balanced, Pressure::Hard, { "a.test" }).empty(), "sites kept awake");
+    for (auto mode : { Mode::Off, Mode::Moderate, Mode::Balanced, Mode::Maximum }) Expect(ParseMode(ModeName(mode)) == mode, "mode names");
+
+    // Questions.
+    Profile profile;
+    ClosingState state;
+    state.tabs = 3;
+    Expect(AskBeforeClosing(Closing::Window, state, profile).has_value(), "window");
+    state.lastWindow = true;
+    Expect(!AskBeforeClosing(Closing::Window, state, profile), "the last window comes back");
+    state.privateWindow = true;
+    Expect(AskBeforeClosing(Closing::Window, state, profile).has_value(), "private tabs do not");
+    state.tabs = 1;
+    Expect(!AskBeforeClosing(Closing::Window, state, profile) && !AskBeforeClosing(Closing::Group, state, profile) && !AskBeforeClosing(Closing::Quit, state, profile), "nothing to ask");
+    state.downloads = 2;
+    Expect(AskBeforeClosing(Closing::Quit, state, profile)->title == "Quit and stop 2 downloads?", "downloads");
+    StopAsking(Closing::Quit, profile);
+    Expect(!AskBeforeClosing(Closing::Quit, state, profile) && profile.closeWarnings.window, "each has its own switch");
+
+    // Sites.
+    Expect(SetSiteMuted(profile.mutedSites, "https://www.a.test/x", true) && SiteMuted(profile.mutedSites, "http://a.test/") && !SiteMuted(profile.mutedSites, "https://b.a.test/"), "muted");
+    Expect(!SetSiteMuted(profile.mutedSites, "about:blank", true), "no site");
+    profile.sitePermissions["notifications"]["https://a.test"] = true;
+    Expect(AnswerNotificationRequest(profile.sitePermissions, "https://a.test", true) == NotificationAnswer::Allow
+        && AnswerNotificationRequest(profile.sitePermissions, "https://b.test", true) == NotificationAnswer::Deny
+        && AnswerNotificationRequest(profile.sitePermissions, "https://b.test", false) == NotificationAnswer::Ask, "notifications");
+
+    // The profile keeps all of it.
+    profile.blockNotificationRequests = profile.startUnloaded = true;
+    profile.startPages = { "https://a.test/", "https://b.test/" };
+    profile.mouse = settings;
+    profile.memorySaver = "maximum";
+    routing::Rule rule;
+    rule.text = "a.test";
+    profile.linkRouting.rules = { rule };
+    std::string error;
+    const auto read = Profile::FromJSON(nlohmann::json::parse(profile.Serialize()), error);
+    Expect(error.empty() && read.blockNotificationRequests && read.startUnloaded && read.startPages == profile.startPages && read.mouse == settings
+        && read.memorySaver == "maximum" && read.linkRouting == profile.linkRouting && read.mutedSites == profile.mutedSites && read.closeWarnings == profile.closeWarnings, "profile " + error);
+    Expect(profile.ForgetSite("a.test") && profile.mutedSites.empty() && profile.linkRouting.rules.empty() && profile.startPages == std::vector<std::string> { "https://b.test/" }, "forget a site");
+    if (!failures) std::cout << "Browsing rules tests passed\n";
+    return failures != 0;
+}

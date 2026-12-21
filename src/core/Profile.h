@@ -3,6 +3,8 @@
 #include "NetworkSettings.h"
 #include "Bookmarks.h"
 #include "ContainerRules.h"
+#include "LinkRouting.h"
+#include "MouseGestures.h"
 #include "PageRecord.h"
 #include "PageTweaks.h"
 #include "Protocol.h"
@@ -378,6 +380,29 @@ struct Profile {
     // (or the system shut down), where they were; otherwise with one window.
     bool restoreSession = true;
     bool recentTabOrder = false;
+    // Starting (#728). With restoreSession: the windows and tabs come back
+    // but none loads until it is selected (startUnloaded). Pages opened at
+    // every start, after the restored ones (at most kMaxStartPages).
+    bool startUnloaded = false;
+    std::vector<std::string> startPages;
+    static constexpr size_t kMaxStartPages = 20;
+    // Questions before closing (#729; "closeWarnings"; CloseQuestions.h):
+    // a window with several tabs, a tab group, quitting while downloading.
+    struct CloseWarnings {
+        bool window = true, group = true, downloads = true;
+        bool operator==(const CloseWarnings&) const = default;
+    } closeWarnings;
+    // Defaults for every site (#730): no site may ask to send notifications
+    // (those already allowed keep it), and the sites whose sound is off
+    // (host names; SiteMuted).
+    bool blockNotificationRequests = false;
+    std::set<std::string> mutedSites;
+    // Link routing (#715), gestures and mouse buttons (#717, #718, #740).
+    routing::Rules linkRouting;
+    mouse::Settings mouse;
+    // Memory Saver (#735; MemorySaver.h): "off", "moderate", "balanced" or
+    // "maximum". Not synced.
+    std::string memorySaver = "balanced";
     // Tabs (#632, #633, #645; "tabPreferences" in profile.json; TabHygiene.h
     // parses the names): what closing a pinned tab does ("reset", "unload",
     // "close"); unread counts from pinned tabs' titles as badges, except on
@@ -392,6 +417,9 @@ struct Profile {
         bool newTabsNextToCurrent = false;
         bool returnToOpener = false;
         std::string linkPreviewClick = "shift";
+        // A link or address already open goes to its tab (#731,
+        // TabOrganizer.h): "off", "window" or "all".
+        std::string switchToOpen = "off";
         bool operator==(const TabPreferences&) const = default;
     } tabPreferences;
     // Recently Cleaned (#633): tabs "Close tabs not used for" closed, oldest
