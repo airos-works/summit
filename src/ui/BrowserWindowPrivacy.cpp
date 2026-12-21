@@ -91,7 +91,7 @@ bool WritePage(const std::filesystem::path& path, const std::string& html)
 
 std::filesystem::path BrowserWindow::GeneratedStartPagePath() const
 {
-    return fShared->Path().parent_path() / "Pages" / "start.html";
+    return fShared->PagesDirectory() / "start.html";
 }
 
 std::string BrowserWindow::StartPageURL()
@@ -128,7 +128,7 @@ std::string BrowserWindow::PrivacyTestURL()
     // Tor windows reach no server on this computer (tor refuses it).
     const std::string url = fTor ? std::string() : privacytest::Service::Shared().Start(settings, &error);
     if (!url.empty()) return url;
-    const auto path = fShared->Path().parent_path() / "Pages" / "privacy-test.html";
+    const auto path = fShared->PagesDirectory() / "privacy-test.html";
     const std::string why = fTor ? "The privacy test cannot run in a Tor window: its test server is on this computer, which Tor "
         "does not connect to. Run it in a normal or private window."
         : "The privacy test's server could not start: " + error;

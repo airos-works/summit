@@ -1580,9 +1580,11 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
         if (self->fSettingAddress)
             return;
         self->fEditingAddress = true;
-        // Inline completion when typing forward at the end (not when deleting).
+        // Inline completion when typing forward at the end, a character at a
+        // time: not when deleting, nor for a paste or a drop, which is taken
+        // as it is (#664).
         std::string text = gtk_editable_get_text(editable);
-        bool forward = text.size() > self->fTypedAddress.size() && text.compare(0, self->fTypedAddress.size(), self->fTypedAddress) == 0
+        bool forward = g_utf8_strlen(text.c_str(), -1) == g_utf8_strlen(self->fTypedAddress.c_str(), -1) + 1 && text.compare(0, self->fTypedAddress.size(), self->fTypedAddress) == 0
             && gtk_editable_get_position(editable) == static_cast<int>(g_utf8_strlen(text.c_str(), -1));
         self->fTypedAddress = text;
         auto completed = self->updateSuggestions(forward);

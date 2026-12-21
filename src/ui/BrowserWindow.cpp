@@ -434,6 +434,21 @@ private:
     BTextControl& fControl;
 };
 
+// Text pasted or dropped into the address field is taken as it is, without
+// inline completion (#664): notes it for the modification that follows.
+class AddressPasteFilter final : public BMessageFilter {
+public:
+    AddressPasteFilter()
+        : BMessageFilter(B_ANY_DELIVERY, B_ANY_SOURCE) { }
+    filter_result Filter(BMessage* message, BHandler**) override
+    {
+        if (message->what == B_PASTE || message->WasDropped()) fPasted = true;
+        else if (message->what == B_KEY_DOWN) fPasted = false;
+        return B_DISPATCH_MESSAGE;
+    }
+    bool fPasted = false;
+};
+
 // The address field's menu (a secondary click): the text view's own editing
 // commands and Copy Clean Link (#324).
 class AddressMenuFilter final : public BMessageFilter {
@@ -540,6 +555,8 @@ public:
         SetFlags(Flags() | B_DRAW_ON_CHILDREN);
         fFilter = new AddressEnterFilter(*this);
         TextView()->AddFilter(fFilter);
+        fPasteFilter = new AddressPasteFilter;
+        TextView()->AddFilter(fPasteFilter);
         TextView()->SetStylable(true);
         TextView()->AddFilter(new AddressPlainFilter([this] { Plain(); }));
 #if SUMMIT_MODERN_WEBKIT
@@ -597,6 +614,8 @@ public:
     }
 
     void SetKeyHandler(std::function<bool(char)> handler) { fFilter->fKeyHandler = std::move(handler); }
+    // Whether the last change was a paste or a drop, not typing.
+    bool Pasted() const { return fPasteFilter->fPasted; }
 
     // While it is not edited, the field dims all but the site's registrable
     // domain and keeps that in view: a long host loses its start instead
@@ -1043,6 +1062,7 @@ public:
 
 private:
     AddressEnterFilter* fFilter;
+    AddressPasteFilter* fPasteFilter;
 #if SUMMIT_MODERN_WEBKIT
     static bool HasButton(BView* button) { return button && !button->IsHidden(button); }
     RemoteControlIcon* fRemoteControl = nullptr;
@@ -2411,14 +2431,14 @@ std::string BrowserWindow::StoredURL(const BString& url) const
     if (matches(fStartURL)) return "summit:home";
 #if SUMMIT_MODERN_WEBKIT
     if (fTor) {
-        const std::string torPage = FileURL((fShared->Path().parent_path() / "Pages" / "tor.html").string());
+        const std::string torPage = FileURL((fShared->PagesDirectory() / "tor.html").string());
         const std::string withoutFragment = value.substr(0, value.find('#'));
         if (matches(torPage) || (withoutFragment != value && (withoutFragment == torPage
                 || (torPage.rfind("file:///", 0) == 0 && withoutFragment == "file:" + torPage.substr(7)))))
             return "summit:tor";
     }
 #endif
-    if (fPrivate && matches(FileURL((fShared->Path().parent_path() / "Pages" / "private.html").string()))) return "summit:home";
+    if (fPrivate && matches(FileURL((fShared->PagesDirectory() / "private.html").string()))) return "summit:home";
     if (matches(FileURL(GeneratedStartPagePath().string()))) return "summit:home";
     for (const char* page : {kHistoryPage, kBookmarksPage, kReadingListPage, kPrivacyReportPage, kFeedsPage})
         if (matches(InternalPageLocation(page)) || matches(FileURL(InternalPagePath(page).string()))) return page;
@@ -3979,7 +3999,8 @@ void BrowserWindow::AddressModified()
     // leaves a prefix of what was there) keeps what was typed, as in Firefox.
     // Typing over a selected address is typing forward too.
     const bool deleted = text.size() <= fAddressTyped.size() && fAddressTyped.compare(0, text.size(), text) == 0;
-    const bool forward = start == end && end == static_cast<int32>(text.size()) && !deleted;
+    const bool forward = start == end && end == static_cast<int32>(text.size()) && !deleted
+        && !static_cast<AddressControl*>(fAddress)->Pasted();
     fAddressTyped = text;
     fAddressShown = text;
     fAutofill = { };
@@ -6675,7 +6696,7 @@ int64 BrowserWindow::BookmarkQueryForURL(const BString& url, unsigned* section) 
 #if SUMMIT_MODERN_WEBKIT
     std::string prefix = "summit-page:///";
 #else
-    auto prefix = FileURL((fShared->Path().parent_path() / "Pages").string()) + "/";
+    auto prefix = FileURL(fShared->PagesDirectory().string()) + "/";
 #endif
     const std::string value = url.String();
     if (value.rfind(prefix, 0) != 0 && prefix.rfind("file:///", 0) == 0) prefix = "file:" + prefix.substr(7);
@@ -6698,7 +6719,7 @@ void BrowserWindow::UpdateBookmarkQueryLocation(Tab& tab, const BString& url)
 }
 std::filesystem::path BrowserWindow::InternalPagePath(const std::string& url, int64 bookmarkQuery, unsigned section) const
 {
-    return fShared->Path().parent_path() / "Pages" / (url == kHistoryPage ? "history.html"
+    return fShared->PagesDirectory() / (url == kHistoryPage ? "history.html"
         : url == kReadingListPage ? "reading-list.html"
         : url == kPrivacyReportPage ? "privacy-report.html"
         : url == kFeedsPage ? "feeds.html"
@@ -6806,7 +6827,7 @@ std::string BrowserWindow::LoadableURL(const std::string& url)
 #endif
     if (url == "summit:home" && fPrivate) {
         // Written each time, for the search engine chosen now.
-        const auto path = fShared->Path().parent_path() / "Pages" / "private.html";
+        const auto path = fShared->PagesDirectory() / "private.html";
         const auto& engine = CurrentSearchEngine();
         std::error_code error;
         std::filesystem::create_directories(path.parent_path(), error);
@@ -6822,6 +6843,9 @@ std::string BrowserWindow::LoadableURL(const std::string& url)
     // With the privacy statistics' card (#342), written for each load.
     if (url == "summit:home") return StartPageURL();
     if (url == "summit:privacy-test") return PrivacyTestURL();
+    // An offline copy a session saved before the copies moved (#709).
+    if (const auto old = FileURL((fShared->Path().parent_path() / "ReadingList").string()) + "/"; url.rfind(old, 0) == 0)
+        return FileURL(fShared->ReadingListDirectory().string()) + url.substr(old.size() - 1);
 #if SUMMIT_MODERN_WEBKIT
     if (const auto feed = FeedPreviewTarget(url); !feed.empty()) return FeedPreviewFile(feed);
 #endif

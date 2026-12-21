@@ -282,7 +282,11 @@ the network process (TLS roots, Certificate Transparency's log list, the
 CRLSet, the HSTS preload list and stores) in the profile's `WebKit/Network`
 folder, inside the data store's folder. Kept in the profile folder, as before
 20 December 2026, they could not be read there, so every https site failed
-with "Secure connection failed" (no trusted roots). A test profile under the
+with "Secure connection failed" (no trusted roots). The pages Summit writes
+and loads as files (the start pages, feed previews) and the Reading List's
+offline copies are in `WebKit/Pages` and `WebKit/ReadingList` for the same
+reason (#709; `SharedProfile::PagesDirectory()`); in the profile folder, as
+before 22 December 2026, the start page did not open. A test profile under the
 home folder does not show this, since the home folder's folders are listed;
 `~/config` is not.
 

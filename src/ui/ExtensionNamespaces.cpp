@@ -367,7 +367,7 @@ ExtensionNamespaces::Answer ExtensionNamespaces::ReadingList(const std::string& 
     auto result = ExtensionReadingListCommand(store, method, arguments, std::time(nullptr));
     // Offline copies of removed pages (BrowserWindow::ReadingListDirectory).
     for (const auto& id : result.removed)
-        if (IsReadingListID(id)) std::remove((fShared->Path().parent_path() / "ReadingList" / ReadingListArchiveName(id)).c_str());
+        if (IsReadingListID(id)) std::remove((fShared->ReadingListDirectory() / ReadingListArchiveName(id)).c_str());
     // The events before the answer, as Chrome sends them.
     ReadingListChanged();
     const auto& data = result.answer;

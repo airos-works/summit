@@ -63,6 +63,11 @@ public:
     // Writes what has not been saved yet.
     ~SharedProfile();
     const std::filesystem::path& Path() const { return fPath; }
+    // The pages and offline copies the engine loads as files. The network
+    // process reads them, and on air/OS it may only use its data store's
+    // folder of the profile (restrict_team(), #523, #709).
+    std::filesystem::path PagesDirectory() const { return fPath.parent_path() / "WebKit" / "Pages"; }
+    std::filesystem::path ReadingListDirectory() const { return fPath.parent_path() / "WebKit" / "ReadingList"; }
     // Why the saved profile could not be read; then the copy that was
     // loaded instead and when it was saved (none: the profile starts
     // afresh), and where the damaged file was put. Without that, or when
@@ -314,6 +319,7 @@ private:
     // The pages written from history (History, Privacy Report, smart
     // folders, feed previews): they are written again when next opened.
     void RemoveHistoryPages() const;
+    void MovePageFiles() const;
     void Announce(uint32 changes, const BMessenger& sender, const std::string& iconURL = std::string(),
         const BMessage* details = nullptr);
     mutable std::mutex fMutex;

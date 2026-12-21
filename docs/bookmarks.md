@@ -218,7 +218,7 @@ added on 22 October 2026 for #110.
   the 2000 most recent. WebPositive's `BrowsingHistory` (a flattened message
   of "history item"s with `BDateTime` archives) is read in
   `src/ui/BookmarkImport.cpp`.
-- **The Bookmarks tab** is still a file written to `<profile>/Pages`
+- **The Bookmarks tab** is still a file written to `<profile>/WebKit/Pages`
   (`RenderBookmarksPage` in `src/core/InternalPages.cpp`). It changes
   bookmarks by navigating to `summit-bookmarks:ACTION?token=…&id=…` links
   (save, delete, move, new-folder, import, export). No page can show that

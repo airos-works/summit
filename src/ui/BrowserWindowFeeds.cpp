@@ -69,9 +69,9 @@ const char* kFeedProbeScript = R"((() => {
   return {feeds, xml: /xml/.test(type) && !/xhtml/.test(type)};
 })())";
 
-std::filesystem::path PreviewPath(const std::filesystem::path& profile, const std::string& feedURL)
+std::filesystem::path PreviewPath(const std::filesystem::path& pages, const std::string& feedURL)
 {
-    return profile / "Pages" / ("feed-" + FeedID(feedURL) + ".html");
+    return pages / ("feed-" + FeedID(feedURL) + ".html");
 }
 bool WriteText(const std::filesystem::path& path, const std::string& text)
 {
@@ -187,14 +187,14 @@ std::string BrowserWindow::FeedPreviewFile(const std::string& feedURL)
         Feeds().Preview(feedURL, BMessenger(this));
     }
     WriteFeedPreview(feedURL);
-    return FileURL(PreviewPath(fShared->Path().parent_path(), feedURL).string());
+    return FileURL(PreviewPath(fShared->PagesDirectory(), feedURL).string());
 }
 
 std::string BrowserWindow::FeedPreviewForFile(const std::string& fileURL) const
 {
     if (fileURL.find("/Pages/feed-") == std::string::npos) return {};
     for (const auto& [url, preview] : fFeedPreviews) {
-        const auto file = FileURL(PreviewPath(fShared->Path().parent_path(), url).string());
+        const auto file = FileURL(PreviewPath(fShared->PagesDirectory(), url).string());
         if (fileURL == file || (file.starts_with("file:///") && fileURL == "file:" + file.substr(7))) return FeedPreviewAddress(url);
     }
     return {};
@@ -207,7 +207,7 @@ bool BrowserWindow::WriteFeedPreview(const std::string& feedURL)
     if (auto followed = store->FindURL(feedURL)) preview.followed = followed->id;
     // Loading only until the first answer.
     preview.loading = !preview.feed && preview.error.empty();
-    const auto path = PreviewPath(fShared->Path().parent_path(), feedURL);
+    const auto path = PreviewPath(fShared->PagesDirectory(), feedURL);
     const auto html = RenderFeedPreview(preview, Folders(*store), FeedsSecret());
     std::ifstream current(path, std::ios::binary);
     std::ostringstream text;

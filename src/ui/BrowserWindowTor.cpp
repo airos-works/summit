@@ -51,7 +51,7 @@ std::string BrowserWindow::TorPageURL(const std::string& next)
     }
     if (page.phase == "stopped") page.phase = "starting";
     page.token = TorPageSecret();
-    const auto path = fShared->Path().parent_path() / "Pages" / "tor.html";
+    const auto path = fShared->PagesDirectory() / "tor.html";
     std::error_code error;
     std::filesystem::create_directories(path.parent_path(), error);
     const auto temporary = path.string() + ".tmp";

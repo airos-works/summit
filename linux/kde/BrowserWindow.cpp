@@ -1289,7 +1289,10 @@ BrowserWindow::BrowserWindow(bool isPrivate, bool tor)
     connect(m_address, &QLineEdit::returnPressed, this, &BrowserWindow::activateAddress);
     connect(m_address, &QLineEdit::textEdited, this, [this](const QString& text) {
         m_editingAddress = true;
-        bool forward = text.size() > m_typed.size() && text.startsWith(m_typed) && m_address->cursorPosition() == text.size();
+        // A paste or a drop, which adds more than a character at once, is
+        // taken as it is (#664).
+        bool forward = text.size() > m_typed.size() && text.toUcs4().size() == m_typed.toUcs4().size() + 1
+            && text.startsWith(m_typed) && m_address->cursorPosition() == text.size();
         m_typed = text;
         QString completed = qt(updateSuggestions(text, forward));
         if (completed.size() <= text.size() || !completed.startsWith(text, Qt::CaseInsensitive))

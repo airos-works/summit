@@ -75,7 +75,7 @@ constexpr uint64 kArchiveRequestBit = uint64(1) << 60;
 
 std::filesystem::path BrowserWindow::ReadingListDirectory() const
 {
-    return fShared->Path().parent_path() / "ReadingList";
+    return fShared->ReadingListDirectory();
 }
 
 std::string BrowserWindow::ReadingListCopyItem(const std::string& url) const

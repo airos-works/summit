@@ -407,7 +407,7 @@ per-command choice and press again are not offered.
   distinct icon; hrefs are only emitted for http, https and file URLs.
 - `summit:history` and `summit:bookmarks` are real addresses (`ResolveAddress`),
   restored with the session like `summit:home`. The window writes them to
-  `<profile>/Pages/{history,bookmarks}.html` and loads the file;
+  `<profile>/WebKit/Pages/{history,bookmarks}.html` and loads the file;
   `BrowserWindow::StoredURL` maps the file URL back, so the address bar stays
   empty and nothing reaches history.
 - `src/core/Favicon.*` — `.ico` entry choice (closest to 32 px) and DIB
@@ -556,7 +556,7 @@ Pages to read later, as in Safari, each with an offline copy.
 - **Read state.** Opening an item from the page or the menu marks it read.
 - **Offline copy.** A page added from its tab is saved at once as a web
   archive (`GetPageContents(B_WEBKIT_PAGE_ARCHIVE)`, as Save Page As) in the
-  profile's `ReadingList/<id>.mhtml` (a page still loading is saved when it
+  profile's `WebKit/ReadingList/<id>.mhtml` (a page still loading is saved when it
   has loaded). A link added from its menu is not fetched in the background:
   its copy is saved the first time it is opened from the Reading List. An
   item opened while the computer has no network shows its copy; and any load

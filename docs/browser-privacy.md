@@ -127,7 +127,7 @@ like an address) use it. Saved as `searchEngine` in `profile.json`.
 - `BrowserWindow` takes `BrowserWindowOptions::privateBrowsing`; `fPrivate`
   skips `Profile::Visit`, history titles, `SaveSession` and on-disk icons
   (`FaviconCache(…, persistent = false)`). `summit:home` loads
-  `<profile>/Pages/private.html`, written by `RenderPrivateStartPage`.
+  `<profile>/WebKit/Pages/private.html`, written by `RenderPrivateStartPage`.
 - Colours: `SetPrivateWindow()` registers the window; `ChromeColorsFor(view)`
   gives Summit's own views (tabs, buttons, bookmarks bar, zoom button, badge)
   the purple palette, and the window colours the toolbar, address control and
@@ -403,7 +403,7 @@ open sandboxed (no scripts, forms or plug-ins, an origin of their own: the
 engine's `DocumentWriter`). A feed's channel link is used only when it is
 http(s).
 
-Not done: the pages are still `file://` documents in `<profile>/Pages` with
+Not done: the pages are still `file://` documents in `<profile>/WebKit/Pages` with
 their action token in the file; serving them from a custom scheme with the
 token kept in memory (as the reader view and feeds are) remains to do.
 

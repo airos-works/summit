@@ -54,6 +54,7 @@ SharedProfile::SharedProfile(std::filesystem::path path) : fPath(std::move(path)
     if (!fLoadError.empty() && fWritable) { ++fRevision; fUnsavedOtherChanges = true; }
     fSavedWindows = std::move(fProfile.windows);
     fProfile.windows.clear();
+    if (fWritable) MovePageFiles();
     fForms = std::make_unique<FormHistory>(fPath.parent_path() / "form-history.json", fWritable);
     fSinceLastVisit = std::make_unique<sincelastvisit::Store>(fPath.parent_path() / "since-last-visit");
     // The tracked pages are read at once (the page menus ask whether a page
@@ -456,9 +457,27 @@ void SharedProfile::ScrubCopies(const std::function<void(Profile&)>& removal)
     Profile::ScrubBackups(fPath, removal);
 }
 
+// Summit before 22 December 2026 kept these in the profile folder itself.
+// The offline copies move; the pages are written again for each load.
+void SharedProfile::MovePageFiles() const
+{
+    std::error_code error;
+    const auto pages = fPath.parent_path() / "Pages", copies = fPath.parent_path() / "ReadingList";
+    if (std::filesystem::is_directory(pages, error)) std::filesystem::remove_all(pages, error);
+    if (!std::filesystem::is_directory(copies, error)) return;
+    std::filesystem::create_directories(ReadingListDirectory(), error);
+    for (auto entry = std::filesystem::directory_iterator(copies, error);
+        !error && entry != std::filesystem::directory_iterator(); entry.increment(error)) {
+        std::error_code ignored;
+        const auto target = ReadingListDirectory() / entry->path().filename();
+        if (!std::filesystem::exists(target, ignored)) std::filesystem::rename(entry->path(), target, ignored);
+    }
+    std::filesystem::remove(copies, error); // Only when empty.
+}
+
 void SharedProfile::RemoveHistoryPages() const
 {
-    const auto pages = fPath.parent_path() / "Pages";
+    const auto pages = PagesDirectory();
     std::error_code ignored;
     for (auto entry = std::filesystem::directory_iterator(pages, ignored);
         !ignored && entry != std::filesystem::directory_iterator(); entry.increment(ignored)) {
