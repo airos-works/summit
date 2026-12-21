@@ -658,3 +658,35 @@ is the window's own Focus Mode, read from the app's setting).
   used 5 ms of CPU and the window thread none; a tab playing with its card
   shown, 108 ms (73 ms in the window thread, the once-a-second read and
   redraw). GNOME and KDE, nothing playing: 40 ms a minute.
+
+## Find and Replace in text fields (#710)
+
+Shared code: `src/core/FindReplace.{h,cpp}`; the header says how a front end
+uses it. It works on the focused input, text area or editable region of the
+page (`contenteditable`, `designMode`), in open shadow roots and frames of the
+same site. Password fields, and fields marked for passwords, one-time codes or
+card numbers, are never read.
+
+- Replacements are made with `document.execCommand("insertText")`, so the
+  page's undo takes them back and its `beforeinput` and `input` events fire. An
+  editor that takes the event and changes its text itself a moment later
+  (tested up to 400 ms) is waited for; one that refuses is reported.
+- Replace All goes from the last match to the first, so a replacement that
+  contains the searched text is not replaced again. In a small field it is one
+  edit and one step of undo; else one step for each match, which the bar's Undo
+  takes back together.
+- The engine's editing takes 2 to 5 ms for a match in a text area of 87 KB and
+  about 25 ms in one of 1 MB. Each call into the page therefore works for a
+  fifth of a second; when more than 5 seconds are left, the person is asked
+  whether to go on without Undo, which takes 0.1 to 0.4 s for 24,000 matches in
+  1 MB.
+- A replacement that would not fit the field's `maxlength` changes nothing.
+- In an editable region a match can cross bold text or a link, not two
+  paragraphs.
+
+Not covered: editors that draw their own text (Google Docs) or keep only the
+visible lines in the page (CodeMirror, Monaco).
+
+Checked in Summit for Linux (22 December 2026, headless) in an input, an e-mail
+field, a text area, editable text, shadow DOM and a frame, with undo by the page
+and by the bar, and with the focus in the browser's own find bar.
