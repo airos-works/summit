@@ -1,0 +1,305 @@
+#include "SettingsIndex.h"
+#include "Commands.h"
+#include <algorithm>
+
+namespace summit::settings {
+namespace {
+constexpr uint32_t A = kAirOS, G = kGNOME, K = kKDE, W = kWindows, L = G | K, D = A | L, All4 = D | W;
+
+// By section, in the order of air/OS's Preferences. Ids are air/OS's view
+// names where it has the setting.
+const std::vector<Setting> kSettings {
+    // General.
+    {"make-default-browser", "Default browser", "general", "make default, open links from other apps", All4,
+        "Make Summit the Default Browser", "", "", "Choose default browser"},
+    {"home-url", "Home page", "general", "homepage, start page, home button", D, "", "Home page (empty for a blank page)"},
+    {"search-engine", "Search engine", "general", "default search, google, duckduckgo, bing, kagi", All4},
+    {"private-search-engine", "Search engine in private windows", "general", "private search, incognito search", D, "Private windows", "", "Private windows"},
+    {"bangs", "Go straight to sites with !bangs", "general", "bang, search shortcuts, site search, duckduckgo bangs", D},
+    {"bangs-ai", "Include AI answer services in !bangs", "general", "ai, chatgpt, claude, perplexity", D, "Include AI answer services, such as !chatgpt",
+        "Include AI answer services, such as !chatgpt", "Include AI answer services, such as !chatgpt"},
+    {"restore-session", "Reopen windows and tabs from last time", "general", "restore, session, startup, start, continue where you left off", All4,
+        "Reopen the windows and tabs from last time when Summit starts", "", "", "Restore tabs on startup"},
+    {"background-run", "Keep running after the last window closes", "general", "background, notifications, quit", L},
+    {"recent-tabs", "Cycle through recently used tabs with Ctrl+Tab", "general", "tab switching, recent order, mru", D},
+    {"tabs-next", "Open new tabs next to the current tab", "general", "new tab position, tab order", D},
+    {"tabs-opener", "Return to the opener when closing a tab", "general", "close tab, parent tab", D, "Closing a tab goes back to the tab that opened it"},
+    {"tabs-unread", "Show unread counts on pinned tabs", "general", "badge, notifications, unread", D, "Show unread counts from pinned tabs' titles"},
+    {"close-unused-field", "Close tabs not used for", "general", "archive tabs, old tabs, auto close, tab clean up", D},
+    {"pinned-close-field", "When closing a pinned tab", "general", "pinned tabs, pin", D, "Closing a pinned tab"},
+    {"preview-click-field", "Preview links with", "general", "link preview, peek, glance", D, "Preview a link with"},
+    {"check-for-updates", "Check for updates", "general", "update, upgrade, new version, automatic updates", All4,
+        "Check for a new build of Summit once a day", "", "", "Automatically install updates"},
+    {"vertical-tabs", "Show vertical tabs on the left", "general", "sidebar, side tabs, tab list, appearance", D},
+    {"show-bookmarks-bar", "Show the bookmarks bar under the toolbar", "general", "favorites bar, bookmark toolbar, appearance", D},
+    {"website-colors", "Use website colours for the toolbar and the selected tab", "general", "website colors, theme, tint, appearance", D},
+    {"style-haiku", "Look of buttons and tabs", "general", "theme, style, appearance, haiku, safari", A, "Haiku: buttons and tabs like other Haiku applications"},
+    {"show-vpn-button", "Show the VPN button in the toolbar", "general", "proton vpn, vpn", D, "", "", "", "", "network"},
+    {"vpn-network-lock", "Stop loading pages when Proton VPN disconnects", "general", "kill switch, network lock, vpn", D, "", "", "", "", "network"},
+
+    {"profiles", "Profiles", "profiles", "add profile, other person, work, switch user", D},
+    {"manage-extensions", "Manage extensions", "general", "add-ons, addons, plugins", W},
+
+    // Sync: core/SyncPanel's rows (Row::id after "sync:").
+    {"sync:provider", "Cloud storage for sync", "sync", "google drive, proton drive, webdav, nextcloud, backup, sync account", All4,
+        "Cloud storage", "Cloud storage", "Cloud storage", "Cloud storage"},
+    {"sync:interval", "Automatic sync", "sync", "how often, sync interval", All4},
+    {"sync:data-1", "Sync preferences and site settings", "sync", "what to sync", All4, "Preferences and site settings", "Preferences and site settings", "Preferences and site settings", "Preferences and site settings"},
+    {"sync:data-2", "Sync bookmarks", "sync", "what to sync", All4, "Bookmarks", "Bookmarks", "Bookmarks", "Bookmarks"},
+    {"sync:data-64", "Sync the reading list", "sync", "what to sync", All4, "Reading List", "Reading List", "Reading List", "Reading List"},
+    {"sync:data-4", "Sync browsing history", "sync", "what to sync", All4, "Browsing history", "Browsing history", "Browsing history", "Browsing history"},
+    {"sync:data-8", "Sync addresses and form history", "sync", "what to sync, autofill", All4, "Addresses and form history", "Addresses and form history", "Addresses and form history", "Addresses and form history"},
+    {"sync:data-16", "Sync saved passwords", "sync", "what to sync, logins, sign-ins", All4, "Saved website passwords", "Saved website passwords", "Saved website passwords", "Saved website passwords"},
+    {"sync:data-32", "Sync passkeys", "sync", "what to sync, webauthn", All4, "Eligible Summit passkeys", "Eligible Summit passkeys", "Eligible Summit passkeys", "Eligible Summit passkeys"},
+
+    // Browsing.
+    {"autoplay", "Media that play by themselves", "browsing", "autoplay, video, sound, audio", D, "Media that start by themselves"},
+    {"spell-checking", "Check spelling while typing", "browsing", "spell check, spelling, dictionary, typos", D},
+    {"spelling-language", "Spelling language", "browsing", "dictionary, spell check language", A, "Language"},
+    {"caret-browsing", "Move through pages with a text cursor", "browsing", "caret browsing, f7, keyboard, accessibility", D},
+    {"reduce-motion", "Ask sites to reduce motion and animation", "browsing", "animations, prefers-reduced-motion, accessibility", D},
+    {"increase-contrast", "Ask sites for more contrast", "browsing", "high contrast, accessibility", D},
+    {"override-colors", "Override the colours pages choose", "browsing", "dark mode, dark pages, night, colors, light text on black, accessibility", D},
+    {"zoom-text-only", "Zoom text only", "browsing", "text zoom, larger text, accessibility", L},
+    {"minimum-font-size", "Smallest text size", "browsing", "minimum font size, small text, fonts, accessibility", D},
+    {"unload-tabs", "Unload tabs left in the background when memory runs low", "browsing", "memory, ram, discard, sleep tabs", A,
+        "Unload tabs left in the background for 5 minutes when memory runs low"},
+    {"freeze-tabs", "Freeze tabs left in the background for 5 minutes", "browsing", "sleep tabs, pause tabs, memory, cpu", D},
+    {"energy-saver", "Energy Saver", "browsing", "battery, power, laptop, low power", D},
+    {"unload-unused", "While saving, unload tabs not used for", "browsing", "energy saver, unload tabs, sleep tabs, discard", D},
+    {"keep-awake", "Keep these sites awake", "browsing", "never unload, never sleep, energy saver exceptions", D, "", "Keep these sites awake (between commas)"},
+    {"busy-tabs", "Warn about background tabs that use a lot of power", "browsing", "busy tabs, cpu, battery", D,
+        "Tell me when a background tab keeps using a lot of power"},
+    {"shift-context-menu", "Shift+right-click shows Summit's menu", "browsing", "context menu, right click blocked", D, "", "", "", "", "autofill"},
+    {"download-origin", "Record where downloaded files came from", "browsing", "downloads, quarantine, file origin", A},
+    {"save-passwords", "Offer to save passwords", "browsing", "password manager, sign-ins, logins, accounts", D, "", "", "", "", "autofill"},
+    {"saved-passwords", "Saved passwords", "browsing", "password list, sign-ins, logins, accounts, show password", All4,
+        "Show Password", "", "Show Password", "Saved sign-ins", "autofill"},
+    {"import-passwords", "Import passwords", "browsing", "csv, move passwords", D, "Import", "Import", "Import", "", "autofill"},
+    {"export-passwords", "Export passwords", "browsing", "csv, back up passwords", D, "Export", "Export", "Export", "", "autofill"},
+    {"primary-password", "Primary password", "browsing", "master password, lock passwords", A, "Primary Password"},
+    {"check-passwords", "Check passwords", "browsing", "weak passwords, reused passwords, breach, leaked, pwned", D, "Check Passwords", "Check Passwords", "Check Passwords", "", "autofill"},
+    {"web-apps", "Web apps", "browsing", "installed apps, pwa, remove app, uninstall", D, "Web Apps", "Web Apps", "Web Apps"},
+
+    // AutoFill.
+    {"autofill-enabled", "Fill in addresses", "autofill", "autofill, auto fill, forms, address, e-mail, telephone, cards", D,
+        "Fill in forms with saved addresses and cards, and offer to save new ones"},
+    {"add-address", "Saved addresses", "autofill", "contact information, autofill, forms", D, "Contact information and addresses", "Saved Addresses", "Remove Address"},
+    {"add-card", "Saved cards", "autofill", "credit cards, payment cards, debit card, add card, wallet", D, "Payment cards", "Saved Cards", "Add Card"},
+    {"form-history-enabled", "Remember what you type into forms", "autofill", "form history, form suggestions", D, "Remember what I type in forms"},
+    {"clear-form-history", "Clear form history", "autofill", "delete form history, forget forms", D, "Clear Form History", "Form history", "Clear Form History"},
+
+    // Languages.
+    {"translation-target", "Translate pages to", "languages", "translation, translate, language", D, "Translate pages and text into"},
+    {"translation-offer", "Offer to translate pages", "languages", "translation, translate, foreign language", D},
+    {"translation-blend", "Translate automatically when Blend in is on", "languages", "translation, automatic translation", D,
+        "Translate automatically with downloaded languages when Blend in is on"},
+    {"add-rule", "Translation rules", "languages", "always translate, never translate, site rules", A, "Add Rule"},
+    {"download-pack", "Language packs", "languages", "download languages, offline translation", A},
+
+    {"since-last-visit", "Offer Track Changes in the page menu", "since-last-visit", "since last visit, tracked pages, changed pages, diff, watch page", All4,
+        "", "", "", "Offer Track changes in the ⋯ menu"},
+    {"since-last-visit-style", "Show changes on tracked pages", "since-last-visit", "track changes, highlight, marks", All4, "Show changes", "Show changes", "Show changes", "Show changes"},
+    {"since-last-visit-keep", "Stop tracking pages not visited for", "since-last-visit", "track changes, forget tracked pages", All4},
+    {"since-last-visit-stop-all", "Stop tracking every page", "since-last-visit", "track changes, tracked pages, remove", All4,
+        "Stop Tracking All", "Stop Tracking All", "Stop Tracking All", "Stop tracking all pages"},
+
+    {"shortcuts-search", "Keyboard shortcuts", "shortcuts", "keys, hotkeys, key bindings, record keys", D, "", "Keyboard Shortcuts", "Reset All"},
+    {"shortcuts-policy", "When a page uses the keys", "shortcuts", "shortcut conflict, press again", A},
+    {"shortcuts-extensions", "Extension shortcuts", "shortcuts", "add-on keys", A, "Extension Shortcuts"},
+    {"shortcuts-reset-all", "Reset all shortcuts", "shortcuts", "default keys", D, "Reset All", "Reset All", "Reset All"},
+
+    {"user-agent", "Browser identity (user agent)", "compatibility", "identify as, website compatibility, chrome, safari, firefox", All4,
+        "User agent", "Identify as", "Identify as", "Compatibility (user agent)"},
+
+    // Privacy.
+    {"content-blocking", "Block trackers and ads", "privacy", "adblock, ad block, ad blocker, ads, easylist, ublock, content blocking, tracking protection", All4,
+        "", "", "", "Block ads and trackers"},
+    {"web-fonts", "Web fonts", "privacy", "block fonts, download fonts, font blocking", D},
+    {"content-blocking-cookie-notices", "Hide cookie notices", "privacy", "cookie banner, cookie consent, gdpr", A},
+    {"content-blocking-chat", "Hide chat widgets", "privacy", "chat bubble, support chat, annoyances", A},
+    {"content-blocking-social", "Hide social media buttons and sign-in prompts", "privacy", "like button, share buttons, sign in with google, annoyances", A},
+    {"content-blocking-notices", "Hide newsletter and open-in-app pop-ups", "privacy", "newsletter, open in app, annoyances", A},
+    {"content-blocking-embeds", "Click to load embedded videos and posts", "privacy", "youtube, facebook, instagram, tiktok, embeds", D},
+    {"content-blocking-lists", "Filter lists", "privacy", "adblock lists, easylist, hosts file, subscriptions, adguard", A, "Filter Lists"},
+    {"my-filters", "My filters", "privacy", "own rules, cosmetic filters, block element, custom filters", D, "My Filters"},
+    {"content-blocking-sites", "Sites with their own blocking settings", "privacy", "blocking exceptions, allow ads, whitelist, shield", A, "Sites with their own settings"},
+    {"prevent-tracking", "Prevent cross-site tracking", "privacy", "third-party cookies, cross-site cookies, cookies, itp", D},
+    {"cross-site-cookie-site", "Sites allowed cross-site cookies", "privacy", "third-party cookies, cookie exceptions", A},
+    {"https-first", "Load pages over HTTPS when the site supports it", "privacy", "https upgrade, secure connection", A},
+    {"https-only", "Always use HTTPS", "privacy", "https only, secure connection, http warning", D, "", "", "", "", "security"},
+    {"hardened-field", "Hardened mode", "privacy", "lockdown mode, jit, javascript hardening, security", D},
+    {"preload-pages", "Preload pages and connect to sites ahead of time", "privacy", "prefetch, prerender, preconnect, faster pages", D},
+    {"device-access", "Let websites ask to use USB, HID and Bluetooth devices", "privacy", "webusb, webhid, web bluetooth", A},
+    {"webrtc-ip-policy-field", "WebRTC may use", "privacy", "webrtc leak, ip address, calls, local address", D},
+    {"show-privacy-stats", "Show privacy statistics on the start page", "privacy", "privacy report, trackers blocked, start page", A},
+    {"remove-tracking-parameters", "Remove tracking parameters from links", "privacy", "clean links, utm, fbclid, gclid, link tracking", D},
+    {"skip-tracking-redirects", "Skip tracking redirects", "privacy", "redirectors, debounce, link tracking", D},
+    {"skip-amp", "Open publishers' pages instead of AMP copies", "privacy", "amp, google amp", A},
+    {"forget-bounce-trackers", "Forget sites that pages only bounce through", "privacy", "bounce tracking, redirect tracking", D},
+    {"global-privacy-control", "Tell websites not to sell or share my data", "privacy", "global privacy control, gpc, do not track, dnt", D},
+    {"partition-network-state", "Keep other sites' caches and connections separate for each site", "privacy", "partitioning, state partitioning, cache isolation", A},
+    {"fingerprinting-protection", "Protect against fingerprinting", "privacy", "canvas, webgl, farbling, resist fingerprinting", D},
+    {"fingerprinting-blend-in", "Blend in: tell protected sites this is Safari on a Mac", "privacy", "resist fingerprinting, identity, time zone", D},
+    {"tor-bridges", "Tor bridges", "privacy", "onion, snowflake, obfs4, meek, censorship", All4, "Connect", "Bridges", "Bridges", "Bridges"},
+    {"tor-custom-bridges", "Your own Tor bridges", "privacy", "bridge lines", D, "Use These Bridges", "Your bridges", "Your bridges"},
+    {"tor-open-onion", "Open sites' .onion addresses automatically in Tor windows", "privacy", "onion location", D},
+    {"tor-updates", "Use Tor for lists, updates and extension downloads", "privacy", "tor for own connections", A},
+    {"own-connections-enabled", "Let Summit make its own connections", "privacy", "telemetry, phone home, background requests, offline", All4,
+        "", "", "", "Summit’s own connections"},
+
+    {"safe-browsing", "Warn about fraudulent and malicious websites", "security", "safe browsing, phishing, malware, scam, dangerous sites", D},
+    {"safe-browsing-update", "Update the lists of fraudulent websites", "security", "safe browsing lists, phishing lists", D, "Update Now", "Update Now", "Update Now"},
+
+    // Network.
+    {"proxy-manual", "Proxy", "network", "http proxy, socks, socks5, pac, manual proxy, system proxy", D, "Manual proxy", "Connect", "Connect"},
+    {"proxy-pac", "Automatic proxy configuration (PAC)", "network", "pac file, wpad", A},
+    {"proxy-socks-dns", "Proxy DNS lookups when using SOCKS5", "network", "remote dns, dns leak", A},
+    {"proxy-bypass", "Hosts that skip the proxy", "network", "no proxy, proxy exceptions, bypass", D, "No proxy for", "No proxy for", "No proxy for"},
+    {"proxy-check", "Exit country or zone for Blend in", "network", "proxy time zone, exit location, check with proton", D, "Check with Proton"},
+    {"proxy-scope", "Another proxy for private windows", "network", "private proxy, proxy for all windows", A, "Settings for"},
+    {"secure-dns", "Secure DNS", "network", "dns over https, doh, name server, cloudflare, quad9", D},
+    {"secure-dns-nextdns", "NextDNS configuration", "network", "nextdns id", D, "NextDNS ID", "NextDNS configuration ID", "NextDNS configuration ID"},
+    {"secure-dns-custom", "DNS over HTTPS address", "network", "custom dns, doh server", D, "Address", "DNS over HTTPS address (https://…)"},
+
+    // Containers.
+    {"container-new-tabs", "Container for new tabs", "containers", "temporary container, new tabs open in", D, "New tabs open in", "New tabs open in", "New tabs open in"},
+    {"container-create", "Containers", "containers", "new container, multi-account, separate cookies, contextual identities", D,
+        "New Container", "New Container", "New Container"},
+    {"container-sites", "Sites that always open in a container", "containers", "assign site, always opens here", D, "Always opens here",
+        "Add a site that always opens here", "Add Site"},
+
+    // History and data.
+    {"clear-history", "Clear history", "data", "delete history, clear browsing data, erase", All4, "Clear History",
+        "Clear History and Website Data", "Clear History and Website Data", "Clear history"},
+    {"clear-cache", "Clear the cache", "data", "delete cache, cached files", D, "Clear Cache", "Clear History and Website Data", "Clear History and Website Data"},
+    {"clear-site-data", "Clear cookies and site data", "data", "delete cookies, website data, storage, sign out everywhere", D,
+        "Clear Cookies and Site Data", "Clear History and Website Data", "Clear History and Website Data"},
+    {"quit-history", "When Summit quits, clear", "data", "clear on exit, delete on close, clear cookies on quit, forget history", D, "History and form values"},
+    {"forget-on-close", "Forget sites when their last tab closes", "data", "forgetful browsing, delete cookies, keep these sites", A},
+    {"lock-private", "Lock private and Tor windows", "data", "private windows password, fingerprint, lock incognito", D},
+    {"lock-private-saver", "Lock private windows when the screen saver starts", "data", "screen lock", D, "Also when the screen saver starts",
+        "Also lock them when the screen saver starts", "Also when the screen saver starts"},
+    {"close-private", "Close private and Tor windows", "data", "close incognito, idle", D},
+    {"site-data", "Site data", "data", "stored data, storage used, remove site data", A},
+    {"forget-certificates", "Trusted certificates", "data", "accepted certificates, tls exceptions, certificate errors", D,
+        "Forget Trusted Certificates", "Accepted certificates", "Accepted certificates", "", "sites"},
+
+    {"site-permissions", "Site permissions", "sites", "camera, microphone, location, notifications, pop-ups, sound, allow, block, remove", D,
+        "Site Permissions", "Saved answers", "Site Permissions"},
+    {"link-handlers", "Link handlers", "links", "mailto, protocols, e-mail links, schemes", A, "Link Handlers"},
+
+    // Developer.
+    {"mcp-enabled", "Let debugging tools connect to Summit", "developer", "mcp, mcp server, claude, automation, remote debugging", D},
+    {"mcp-port", "Port of the debugging server", "developer", "mcp port", D, "Port", "Port", "Port"},
+    {"mcp-local", "Debugging tools only from this computer", "developer", "mcp, network, localhost", D, "Only from this computer", "Only from this computer", "Only from this computer"},
+    {"mcp-private", "Debugging tools in private windows", "developer", "mcp", D, "Also in private and Tor windows", "Also in private windows", "Also in private windows"},
+    {"mcp-ask", "Ask before new MCP clients act", "developer", "mcp approval", D, "Ask before a new client acts"},
+    {"mcp-forget", "Forget allowed MCP clients", "developer", "mcp approval, clients allowed always", D, "Forget Allowed Clients", "Clients allowed always", "Forget Clients Allowed Always"},
+    {"mcp-new-token", "New access token", "developer", "mcp token, reset token", D, "New Access Token", "New Access Token", "New Access Token"},
+    {"automation-allowed", "Allow remote automation (WebDriver)", "developer", "selenium, webdriver, testing", D},
+    {"extension-developer-mode", "Extension developer mode", "developer", "unpacked extension, sideload, unsigned extension", D},
+};
+
+// Below a word's start a name counts (commands::Score's classes); less is
+// letters scattered through a long title, unless most of them are together.
+constexpr double kWordStartScore = 4e4;
+constexpr double kEveryWordScore = 3e4;
+constexpr double kSectionScore = 1e4;
+
+double Scored(std::string_view typed, std::string_view name)
+{
+    const double score = commands::Score(typed, name);
+    if (score >= kWordStartScore) return score;
+    return score >= std::max(92.0, 30.0 * typed.size()) ? score : 0;
+}
+
+template<class Visit>
+void Split(std::string_view text, char separator, Visit visit)
+{
+    while (!text.empty()) {
+        const auto end = text.find(separator);
+        auto part = text.substr(0, end);
+        while (!part.empty() && part.front() == ' ') part.remove_prefix(1);
+        while (!part.empty() && part.back() == ' ') part.remove_suffix(1);
+        if (!part.empty()) visit(part);
+        if (end == std::string_view::npos) break;
+        text.remove_prefix(end + 1);
+    }
+}
+
+double Best(std::string_view typed, const Setting& setting, std::string_view row)
+{
+    double best = std::max(Scored(typed, setting.label), Scored(typed, row));
+    Split(setting.synonyms, ',', [&](std::string_view synonym) { best = std::max(best, Scored(typed, synonym) * 0.9); });
+    return best;
+}
+}
+
+const std::vector<Setting>& All() { return kSettings; }
+
+const Setting* Find(std::string_view id)
+{
+    for (const auto& setting : kSettings)
+        if (setting.id == id) return &setting;
+    return nullptr;
+}
+
+std::string_view SectionOn(const Setting& setting, Platform platform)
+{
+    return (platform == kGNOME || platform == kKDE) && !setting.linuxSection.empty() ? setting.linuxSection : setting.section;
+}
+
+std::string_view RowOn(const Setting& setting, Platform platform)
+{
+    const auto own = platform == kAirOS ? setting.airos : platform == kGNOME ? setting.gnome : platform == kKDE ? setting.kde
+        : platform == kWindows ? setting.windows : std::string_view();
+    return own.empty() ? setting.label : own;
+}
+
+std::string_view SectionName(std::string_view section)
+{
+    if (section == "autofill") return "AutoFill";
+    if (section == "languages") return "Languages";
+    if (section == "shortcuts") return "Shortcuts";
+    if (section == "profiles") return "Profiles";
+    if (section == "data") return "History and Data";
+    for (const auto& command : commands::All())
+        if (commands::IsSettings(command) && commands::Section(command) == section) {
+            auto name = command.label;
+            constexpr std::string_view kSuffix = " Settings";
+            if (name.ends_with(kSuffix)) name.remove_suffix(kSuffix.size());
+            return name;
+        }
+    return {};
+}
+
+std::vector<Found> Search(std::string_view typed, Platform platform, size_t limit, const std::function<bool(const Setting&)>& shown)
+{
+    while (!typed.empty() && typed.front() == ' ') typed.remove_prefix(1);
+    while (!typed.empty() && typed.back() == ' ') typed.remove_suffix(1);
+    std::vector<Found> found;
+    if (typed.empty() || typed.size() > 256) return found;
+    std::vector<std::string_view> words;
+    Split(typed, ' ', [&](std::string_view word) { words.push_back(word); });
+    for (const auto& setting : kSettings) {
+        if (!(setting.platforms & platform) || (shown && !shown(setting))) continue;
+        const auto row = RowOn(setting, platform);
+        const auto section = SectionName(SectionOn(setting, platform));
+        double score = Best(typed, setting, row);
+        if (score < kWordStartScore && words.size() > 1) {
+            // Every word starts one of its words, in any order.
+            const bool every = std::all_of(words.begin(), words.end(), [&](std::string_view word) {
+                return Best(word, setting, row) >= kWordStartScore * 0.9 || commands::Score(word, section) >= kWordStartScore;
+            });
+            if (every) score = std::max(score, kEveryWordScore - setting.label.size());
+        }
+        // One letter is the start of too much to list whole sections.
+        if (score < kSectionScore && typed.size() > 1 && commands::Score(typed, section) >= kWordStartScore) score = kSectionScore;
+        if (score > 0) found.push_back({&setting, score});
+    }
+    std::stable_sort(found.begin(), found.end(), [](const Found& a, const Found& b) { return a.score > b.score; });
+    if (found.size() > limit) found.resize(limit);
+    return found;
+}
+}

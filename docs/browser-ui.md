@@ -230,7 +230,7 @@ On air/OS and on Linux (GNOME and KDE). The rules are shared in
 
 ## Commands in the address field (#631)
 
-The address field doubles as a command palette (Zen's, Arc's and Ardia's
+The address field doubles as a command palette (as Zen's and Arc's
 command bars), on air/OS, GNOME and KDE:
 
 - **Commands.** Typing part of a command's name or another word for it
@@ -273,6 +273,23 @@ commands: air/OS to the menu items' messages
 actions (keys from the application's accelerators), KDE to its menu actions.
 `tests/CommandsTests.cpp` covers the evaluator, the scorer, the five commands
 above, settings search, quick create and learning.
+
+## Search in Preferences (#727)
+
+`src/core/SettingsIndex.{h,cpp}` lists every single setting of the desktop
+Preferences: a stable id (air/OS's view name, so `FindView(id)` finds the
+row), a label, the section that has it (Linux can name another one), other
+words for it ("adblock", "restore", "dark", "doh") and the platforms that
+show it, with a row's own title where it differs from the label.
+`settings::Search(text, platform)` ranks them with the command palette's
+scorer: the name first, then other words, then several words in any order,
+then everything in a section whose name was typed. The header says how a
+front end shows a result and goes to its row. What is typed is not kept.
+
+`summit_settings_index` checks that ids are unique, that every section exists
+in `Commands.cpp` and that each platform's sources still have the row, so a
+setting that is added, renamed or removed changes its line in the same
+commit.
 
 ## Keyboard shortcuts (#642)
 
