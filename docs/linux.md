@@ -30,12 +30,23 @@ There are three packages:
   it brings, the `summit` launcher in `/usr/bin`), the desktop entry
   `works.airos.Summit`, icons and AppStream data;
 - `summit-browser-gnome` and `summit-browser-kde`: the interfaces. Install one
-  or both; `summit` starts the KDE one on Plasma and LXQt and the GNOME one
-  elsewhere (`SUMMIT_SHELL=gnome` or `kde` chooses).
+  or both. With one installed, `summit` uses that interface everywhere.
+  With both, it starts KDE on Plasma and LXQt and GNOME elsewhere.
+  Quit Summit before switching interfaces with `SUMMIT_SHELL=gnome` or
+  `SUMMIT_SHELL=kde`. An existing instance handles new windows.
+
+Choose one command for your distribution and desktop. These examples
+assume one x86-64 release in the current directory.
 
 ```sh
+# Debian or Ubuntu with GNOME
 sudo apt install ./summit-browser_*_amd64.deb ./summit-browser-gnome_*_amd64.deb
+# Fedora Workstation with GNOME
+sudo dnf install ./summit-browser-[0-9]*.x86_64.rpm ./summit-browser-gnome-*.x86_64.rpm
+# Fedora KDE Plasma
 sudo dnf install ./summit-browser-[0-9]*.x86_64.rpm ./summit-browser-kde-*.x86_64.rpm
+# Fedora with both interfaces
+sudo dnf install ./summit-browser-[0-9]*.x86_64.rpm ./summit-browser-gnome-*.x86_64.rpm ./summit-browser-kde-*.x86_64.rpm
 ```
 
 The latest builds are on the [latest-linux release](https://github.com/airos-works/summit/releases/tag/latest-linux),
@@ -127,7 +138,10 @@ sudo curl -fsSLo /etc/pki/rpm-gpg/RPM-GPG-KEY-summit-browser \
     https://github.com/airos-works/summit/releases/download/latest-linux/summit-browser.asc
 sudo curl -fsSLo /etc/yum.repos.d/summit-browser.repo \
     https://raw.githubusercontent.com/airos-works/summit/main/linux/data/summit-browser.repo
-sudo dnf install summit-browser summit-browser-kde
+# Choose one
+sudo dnf install summit-browser summit-browser-gnome  # Fedora Workstation
+sudo dnf install summit-browser summit-browser-kde    # KDE Plasma
+sudo dnf install summit-browser summit-browser-gnome summit-browser-kde  # Both
 ```
 
 (These files are the ones the packages install, `linux/data/summit-browser.*`,

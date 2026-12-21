@@ -102,9 +102,9 @@ Built automatically by CI from commit `29528d3` on 2026-12-20 ([all files](https
 Other distributions (Arch, openSUSE and others with glibc 2.39 or later): AppImage [x86_64](https://github.com/airos-works/summit/releases/download/latest-linux/Summit-0.1.0.git20261220.2337-x86_64.AppImage) · [arm64](https://github.com/airos-works/summit/releases/download/latest-linux/Summit-0.1.0.git20261220.2337-aarch64.AppImage),
 with both interfaces: `chmod +x Summit-*.AppImage` and start it.
 
-Install the engine package and an interface together, for example
-`sudo apt install ./summit-browser_*.deb ./summit-browser-gnome_*.deb` or
-`sudo dnf install ./summit-browser-[0-9]*.rpm ./summit-browser-kde-*.rpm` ([Summit for Linux](docs/linux.md)).
+Choose the [install command for your desktop](https://summitbrowser.works/download/#linux).
+On Fedora Workstation, choose GNOME. With both interfaces installed, Summit
+selects one at launch. See [Summit for Linux](docs/linux.md).
 <!-- summit-linux:builds:end -->
 
 <!-- summit-android:builds:start -->

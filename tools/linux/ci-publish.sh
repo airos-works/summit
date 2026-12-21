@@ -117,9 +117,9 @@ appimages=()
         echo "with both interfaces: \`chmod +x Summit-*.AppImage\` and start it."
     fi
     echo
-    echo "Install the engine package and an interface together, for example"
-    echo "\`sudo apt install ./summit-browser_*.deb ./summit-browser-gnome_*.deb\` or"
-    echo "\`sudo dnf install ./summit-browser-[0-9]*.rpm ./summit-browser-kde-*.rpm\` ([Summit for Linux](docs/linux.md))."
+    echo "Choose the [install command for your desktop](https://summitbrowser.works/download/#linux)."
+    echo "On Fedora Workstation, choose GNOME. With both interfaces installed, Summit"
+    echo "selects one at launch. See [Summit for Linux](docs/linux.md)."
     echo "<!-- summit-linux:builds:end -->"
 } > "$section"
 # Puts the section into the README file given (replacing the old one, or after
