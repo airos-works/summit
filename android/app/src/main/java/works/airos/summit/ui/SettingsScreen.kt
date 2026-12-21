@@ -2,20 +2,24 @@ package works.airos.summit.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -27,66 +31,87 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.dp
 import works.airos.summit.browser.AndroidSettings
 import works.airos.summit.browser.Browser
 import works.airos.summit.browser.UpdateCheck
 import works.airos.summit.browser.UserCertificates
 import works.airos.summit.core.SummitCore
 
-/** The settings air/OS Mobile's Settings page has; the values are the shared profile's. */
 @Composable
-fun SettingsScreen(browser: Browser, onDone: () -> Unit) {
-  var connections by remember { mutableStateOf(false) }
-  if (connections) {
-    OwnConnectionsScreen { connections = false }
-    return
-  }
-  var signIns by remember { mutableStateOf(false) }
-  if (signIns) {
-    SavedSignInsScreen(browser) { signIns = false }
-    return
-  }
-  var sync by remember { mutableStateOf(false) }
-  if (sync) {
-    SyncScreen(browser) { sync = false }
-    return
-  }
+internal fun SettingsScreen(browser: Browser, initial: SettingsPage?, onDone: () -> Unit) {
+  var page by remember(initial) { mutableStateOf(initial) }
+  var query by remember { mutableStateOf("") }
+  val homeScroll = rememberScrollState()
+  val detailScroll = androidx.compose.runtime.key(page) { rememberScrollState() }
   var filterLists by remember { mutableStateOf(false) }
-  if (filterLists) {
-    FilterListsScreen(browser.contentBlocker, onDone = { filterLists = false })
-    return
+  fun finish() {
+    browser.saveSession()
+    browser.selected?.let { browser.applySettings(it) }
+    onDone()
   }
-  var sitePermissions by remember { mutableStateOf(false) }
-  if (sitePermissions) {
-    SitePermissionsScreen(browser, onDone = { sitePermissions = false })
-    return
-  }
-  Column(Modifier.fillMaxSize()) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-      Text("Settings", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f).padding(12.dp))
-      TextButton(onClick = {
-        browser.saveSession()
-        browser.selected?.let { browser.applySettings(it) }
-        onDone()
-      }) { Text("Done") }
+  fun back() {
+    when {
+      filterLists -> filterLists = false
+      page != null -> page = null
+      query.isNotEmpty() -> query = ""
+      else -> finish()
     }
-    Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
-      ProfileSettings(browser)
-      HorizontalDivider(Modifier.padding(vertical = 8.dp))
-      if (browser.selected?.private != true && browser.selected?.tor != true && !browser.showingPrivate) {
-        Row(Modifier.padding(horizontal = 8.dp)) {
-          TextButton(onClick = { sync = true }) { Text("Sync") }
-          TextButton(onClick = { signIns = true }) { Text("Saved sign-ins") }
+  }
+  BackHandler { back() }
+  val current = page
+  Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+    Column(Modifier.widthIn(max = 680.dp).fillMaxSize().panelEntrance(current ?: "home")) {
+      when {
+        filterLists -> FilterListsScreen(browser.contentBlocker, ::back)
+        current == SettingsPage.Connections -> OwnConnectionsScreen(::back)
+        current == SettingsPage.SignIns -> SavedSignInsScreen(browser, ::back)
+        current == SettingsPage.Sync -> SyncScreen(browser, ::back)
+        current == SettingsPage.Permissions -> SitePermissionsScreen(browser, ::back)
+        current == null -> {
+          PanelTitle("Settings", ::finish)
+          Column(Modifier.weight(1f).verticalScroll(homeScroll).padding(horizontal = 16.dp, vertical = 8.dp)) {
+            SettingsHome(browser, query, { query = it }, { page = it })
+          }
         }
-        HorizontalDivider(Modifier.padding(vertical = 8.dp))
+        else -> {
+          PanelTitle(current.title, ::finish, ::back)
+          Column(Modifier.weight(1f).verticalScroll(detailScroll).padding(horizontal = 12.dp, vertical = 8.dp)) {
+            Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
+              Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+                SettingsContent(browser, current) { filterLists = true }
+              }
+            }
+          }
+        }
       }
-      Heading("Appearance")
+    }
+  }
+}
+
+@Composable
+private fun SettingsContent(browser: Browser, page: SettingsPage, onFilterLists: () -> Unit) {
+  when (page) {
+    SettingsPage.Tabs -> {
       Toggle("Vertical tabs", "verticalTabs", "Show tabs on the left on tablets and unfolded screens.")
       Toggle("Bookmarks bar", "showBookmarksBar", "Show the Bookmarks Bar folder above the vertical tabs.")
       HorizontalDivider(Modifier.padding(vertical = 8.dp))
+      Heading("Tab behavior")
+      Toggle("Reopen tabs at start", "restoreSession")
+      Toggle("Cycle through recently used tabs with Ctrl+Tab", "recentTabOrder")
+      Toggle("Reduce motion", "reduceMotion")
+      Toggle("Unload tabs when memory is low", "unloadWhenMemoryIsLow")
+      Text(
+        "Summit keeps up to ${browser.maxLivePages} pages loaded on this device; other tabs keep their place " +
+          "and load again when you go back to them.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(16.dp),
+      )
+    }
+    SettingsPage.Search -> {
       Heading("Search Engine")
       var engine by remember { mutableStateOf(SummitCore.setting("searchEngine")) }
       for (choice in SummitCore.engines()) {
@@ -111,50 +136,42 @@ fun SettingsScreen(browser: Browser, onDone: () -> Unit) {
           SummitCore.setSetting("homeURL", it)
         }
       }, modifier = Modifier.padding(horizontal = 8.dp)) { Text("Use This Page as Home Page") }
-      HorizontalDivider(Modifier.padding(vertical = 8.dp))
-      Toggle("Reopen tabs at start", "restoreSession")
-      Toggle("Cycle through recently used tabs with Ctrl+Tab", "recentTabOrder")
-      TrackersAndAds(browser, onFilterLists = { filterLists = true })
-      TextButton(onClick = { connections = true }, modifier = Modifier.padding(horizontal = 8.dp)) {
-        Text("Summit’s own connections")
-      }
-      HorizontalDivider(Modifier.padding(vertical = 8.dp))
+    }
+    SettingsPage.Blocking -> TrackersAndAds(browser, onFilterLists)
+    SettingsPage.Privacy -> {
       Toggle("Prevent cross-site tracking", "preventCrossSiteTracking")
       Toggle("Tell websites not to sell or share my data", "globalPrivacyControl",
         "Global Privacy Control, for the pages loaded from now on. Always on in private and Tor tabs.")
-      Toggle("Secure connections first (HTTPS)", "httpsFirst")
-      // #529: HTTPS-Only, link tracking protection and bounce tracking (PrivacySettings.kt).
-      HttpsOnlySetting(browser)
       LinkPrivacySettings(browser)
       // #416 preloading, #342 privacy statistics (PrivacyReportScreen.kt).
       PreloadAndReportSettings(browser)
-      Toggle("Reduce motion", "reduceMotion")
-      Toggle("Unload tabs when memory is low", "unloadWhenMemoryIsLow")
-      Toggle("Record where downloads came from", "recordDownloadOrigin",
-        "Apps that list your Downloads can show the address of each file (never for private tabs).")
-      HorizontalDivider(Modifier.padding(vertical = 8.dp))
-      SinceLastVisitSettings()
-      HorizontalDivider(Modifier.padding(vertical = 8.dp))
-      TextButton(onClick = { sitePermissions = true }, modifier = Modifier.padding(horizontal = 8.dp)) { Text("Site Permissions") }
-      HorizontalDivider(Modifier.padding(vertical = 8.dp))
-      HistoryAndDataSettings(browser)
+    }
+    SettingsPage.Security -> {
+      Toggle("Secure connections first (HTTPS)", "httpsFirst")
+      HttpsOnlySetting(browser)
       HorizontalDivider(Modifier.padding(vertical = 8.dp))
       SecuritySettings(browser)
-      HorizontalDivider(Modifier.padding(vertical = 8.dp))
+    }
+    SettingsPage.Downloads -> {
+      Toggle("Record where downloads came from", "recordDownloadOrigin",
+        "Apps that list your Downloads can show the address of each file (never for private tabs).")
+    }
+    SettingsPage.Changes -> SinceLastVisitSettings()
+    SettingsPage.History -> HistoryAndDataSettings(browser)
+    SettingsPage.Network -> {
       ProxySettings(browser)
       HorizontalDivider(Modifier.padding(vertical = 8.dp))
       SecureDnsSettings(browser)
       HorizontalDivider(Modifier.padding(vertical = 8.dp))
+      WebRTCSettings(browser)
+    }
+    SettingsPage.Fingerprinting -> {
       FingerprintingSettings(browser)
       HorizontalDivider(Modifier.padding(vertical = 8.dp))
-      WebRTCSettings(browser)
       HardenedSettings(browser)
-      if (browser.torAvailable) {
-        HorizontalDivider(Modifier.padding(vertical = 8.dp))
-        TorSettings(browser)
-      }
-      HorizontalDivider(Modifier.padding(vertical = 8.dp))
-      Heading("Autoplay")
+    }
+    SettingsPage.Tor -> TorSettings(browser)
+    SettingsPage.Media -> {
       var autoplay by remember { mutableStateOf(SummitCore.setting("autoplay")) }
       for ((id, label) in listOf("allow" to "Allow", "block-audio" to "Block audio", "block" to "Block all")) {
         Row(Modifier.fillMaxWidth().clickable {
@@ -165,21 +182,14 @@ fun SettingsScreen(browser: Browser, onDone: () -> Unit) {
           Text(label)
         }
       }
-      HorizontalDivider(Modifier.padding(vertical = 8.dp))
-      // The same switch as air/OS's Preferences › Developer (#443).
-      Heading("Developer")
+    }
+    SettingsPage.Developer -> {
       Toggle("Extension developer mode", "extensionDeveloperMode",
         "Lets you add extensions that neither the Chrome Web Store nor Mozilla signed (a folder, a ZIP file, a package " +
           "you were sent). Such a package can claim another extension's identity: turn this on only for your own.")
-      HorizontalDivider(Modifier.padding(vertical = 8.dp))
-      Text(
-        "Summit keeps up to ${browser.maxLivePages} pages loaded on this device; other tabs keep their place " +
-          "and load again when you go back to them.",
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(16.dp),
-      )
     }
+    // These have their own navigation bars and scrolling.
+    SettingsPage.Sync, SettingsPage.SignIns, SettingsPage.Connections, SettingsPage.Permissions -> Unit
   }
 }
 
@@ -238,7 +248,6 @@ private fun SinceLastVisitChoices(title: String, key: String, choices: List<Pair
 /** Preferences › Since Last Visit on air/OS (docs/since-last-visit.md): the same choices, and the tracked pages. */
 @Composable
 private fun SinceLastVisitSettings() {
-  Heading("Since Last Visit")
   Text("Choose Track Changes in the menu on a page. When you come back to it, what is new or changed is marked, and " +
     "you keep tracking it from there or stop. Not in private or Tor tabs.",
     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -332,7 +341,6 @@ private fun Toggle(label: String, key: String, detail: String? = null) {
 @Composable
 private fun TrackersAndAds(browser: Browser, onFilterLists: () -> Unit) {
   val blocker = browser.contentBlocker
-  Heading("Trackers and Ads")
   var level by remember { mutableStateOf(blocker.level()) }
   for ((id, label, detail) in listOf(
     Triple("off", "Off", "Nothing is blocked."),
@@ -492,7 +500,6 @@ private fun FilterListsScreen(blocker: works.airos.summit.browser.ContentBlocker
 /** Settings › Tor (#357, air/OS's Preferences › Privacy › Tor): bridges, onion addresses, tor's state. */
 @Composable
 private fun TorSettings(browser: Browser) {
-  Heading("Tor")
   var settings by remember { mutableStateOf(org.json.JSONObject(browser.torSettings)) }
   fun change(key: String, value: Any) {
     browser.torSettings = org.json.JSONObject(settings.toString()).put(key, value).toString()
@@ -724,7 +731,6 @@ private fun Connection(name: String, description: String) {
 @Composable
 private fun SecuritySettings(browser: Browser) {
   val context = LocalContext.current
-  Heading("Security")
   val safe = browser.safeBrowsing
   AndroidToggle("Warn about fraudulent and malicious websites", AndroidSettings.SAFE_BROWSING,
     "Checks pages, frames and downloads against lists stored on this device. Summit checks for new lists hourly.",

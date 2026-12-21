@@ -117,7 +117,7 @@ import kotlinx.coroutines.flow.first
 import works.airos.summit.browser.Tab
 import works.airos.summit.core.SummitCore
 
-private enum class Panel { Page, Tabs, Library, Settings, Extensions, SignIns }
+private enum class Panel { Page, Tabs, Library, Downloads, Settings, Extensions, SignIns }
 
 /**
  * Summit's window. Phones get the address field at the top and the toolbar
@@ -137,12 +137,18 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
   val privateShown = browser.showingPrivate || tab?.private == true
   LaunchedEffect(privateShown) { onPrivateShown(privateShown) }
   var panel by remember { mutableStateOf(Panel.Page) }
+  var settingsPage by remember { mutableStateOf<SettingsPage?>(null) }
+  fun settings(page: SettingsPage? = null) {
+    settingsPage = page
+    panel = Panel.Settings
+  }
   // The stores' card's Manage Extension.
   LaunchedEffect(browser) {
     browser.extensions.showExtensions = { panel = Panel.Extensions }
     if (browser.extensions.options != null) panel = Panel.Extensions
     // The Tor page's Tor Settings.
-    browser.showTorSettings = { panel = Panel.Settings }
+    browser.showTorSettings = { settings(SettingsPage.Tor) }
+    browser.showDownloads = { panel = Panel.Downloads }
     browser.showSyncAuthorization = { panel = Panel.Page }
   }
   var menuOpen by remember { mutableStateOf(false) }
@@ -262,8 +268,9 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
               browser.go(url)
               panel = Panel.Page
             }, onDone = { panel = Panel.Page })
+            Panel.Downloads -> DownloadsScreen(browser, tab?.private == true) { panel = Panel.Page }
             Panel.SignIns -> SavedSignInsScreen(browser) { panel = Panel.Page }
-            Panel.Settings -> SettingsScreen(browser, onDone = { panel = Panel.Page })
+            Panel.Settings -> SettingsScreen(browser, settingsPage, onDone = { panel = Panel.Page })
             Panel.Extensions -> {
               val context = LocalContext.current
               ExtensionsScreen(browser.extensions, onAddFromFile = {
@@ -397,12 +404,12 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
         if (browser.shieldPanel && tab != null && panel == Panel.Page) ShieldSheet(browser, tab, onDismiss = { browser.shieldPanel = false },
           onSettings = {
             browser.shieldPanel = false
-            panel = Panel.Settings
+            settings(SettingsPage.Blocking)
           })
         if (menuOpen) {
           MainMenu(browser, tab, top = wide, onDismiss = { menuOpen = false }, onSettings = {
             menuOpen = false
-            panel = Panel.Settings
+            settings()
           }, onExtensions = {
             menuOpen = false
             panel = Panel.Extensions
@@ -410,6 +417,9 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
             menuOpen = false
             librarySection = section
             panel = Panel.Library
+          }, onDownloads = {
+            menuOpen = false
+            panel = Panel.Downloads
           }, onSignIns = {
             menuOpen = false
             panel = Panel.SignIns

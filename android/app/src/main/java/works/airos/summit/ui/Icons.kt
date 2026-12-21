@@ -14,6 +14,8 @@ object SummitIcons {
       .addPath(PathParser().parsePathString(path).toNodes(), fill = SolidColor(Color.Black), pathFillType = fillType)
       .build()
 
+  val Sync = icon("sync", "M12,4V1L8,5l4,4V6c3.31,0 6,2.69 6,6 0,1.01 -0.25,1.97 -0.7,2.8l1.46,1.46A8,8 0,0 0,12 4zM12,18a6,6 0,0 1,-5.3 -8.8L5.24,7.74A8,8 0,0 0,12 20v3l4,-4 -4,-4z")
+  val Check = icon("check", "M9,16.17L4.83,12l-1.42,1.41L9,19 21,7l-1.41,-1.41z")
   val Back = icon("back", "M20,11H7.83l5.59,-5.59L12,4l-8,8 8,8 1.41,-1.41L7.83,13H20v-2z")
   val Forward = icon("forward", "M12,4l-1.41,1.41L16.17,11H4v2h12.17l-5.58,5.59L12,20l8,-8z")
   val Reload = icon(

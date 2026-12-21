@@ -10,6 +10,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.wpewebkit.wpeview.WPEDownload
 import java.io.File
 
@@ -19,23 +23,31 @@ import java.io.File
  * them. No storage permission is needed for that on Android 10 and later.
  */
 class Downloads(private val context: Context) {
-  class Item(val name: String, val url: String) {
+  class Item(val name: String, val url: String, val private: Boolean = false, val tor: Boolean = false) {
+    fun visibleIn(privateTab: Boolean, privateLocked: Boolean) = private == privateTab && !(private && privateLocked)
+
+    val progress: Float?
+      get() = if (total > 0) (received.toFloat() / total).coerceIn(0f, 1f) else null
+    var saving by mutableStateOf(false)
     var received by mutableStateOf(0L)
     var total by mutableStateOf(0L)
     var state by mutableStateOf("active") // active, done, failed
     /** A page's download: its number for chrome.downloads (0 for extensions' own), and what it reports there. */
     var id = 0L
     internal var download: WPEDownload? = null
-    internal var private = false
     var finalUrl = ""
     var mimeType = ""
     /** The file in the shared Downloads (where it will be, while it downloads into the cache). */
     var path = ""
+    // MediaStore may rename a file on collision, even adding a suffix after its extension.
+    val displayName get() = if (state == "done" && id != 0L) File(path).name else name
     var error = ""
     var cancelled = false
   }
 
   val items = mutableStateListOf<Item>()
+  // WPE transfers outlive their tab and the activity. Keep publication in the same process-wide owner.
+  private val scope = CoroutineScope(Dispatchers.Main.immediate)
   private var nextId = 1L
 
   /**
@@ -54,7 +66,7 @@ class Downloads(private val context: Context) {
   var onMessage: ((item: Item, text: String) -> Unit)? = null
 
   private fun tell(item: Item, text: String) {
-    if (!showToasts()) return
+    if (!showToasts() || (item.private && item !in items)) return
     onMessage?.invoke(item, text) ?: toast(text)
   }
 
@@ -74,10 +86,9 @@ class Downloads(private val context: Context) {
     val name = safeName(download.suggestedFileName.ifBlank { download.url.lastPathSegment ?: "download" })
     val dir = File(Profiles.cache(context), "downloads").apply { mkdirs() }
     val partial = File(dir, "${System.nanoTime()}-$name")
-    val item = Item(name, (download.requestedUrl ?: download.url).toString())
+    val item = Item(name, (download.requestedUrl ?: download.url).toString(), private, tor)
     item.id = nextId++
     item.download = download
-    item.private = private
     item.finalUrl = download.url.toString()
     item.mimeType = download.mimeType
     item.total = download.contentLength.coerceAtLeast(0)
@@ -119,21 +130,30 @@ class Downloads(private val context: Context) {
         // Where it came from (#436), for apps that show it (the Downloads collection's DOWNLOAD_URI and REFERER_URI);
         // never for private tabs, and not when Settings › Downloads turns it off.
         val record = !private && works.airos.summit.core.SummitCore.flag("recordDownloadOrigin")
-        val uri = publishUri(partial, name, download.mimeType,
-          if (record) download.url.toString() else null, if (record) referrer else null)
-        item.state = if (uri != null) "done" else "failed"
-        if (uri != null) {
-          item.path = sharedPath(uri) ?: nominal
-          // downloads.open() and show() of this file use the shared copy.
-          published[item.path] = uri
-          if (!private) origins[item.path] = item.finalUrl
-        } else item.error = "FILE_FAILED"
-        partial.delete()
-        item.received = maxOf(item.received, item.total)
-        // A Tor tab's file (#357): the app that opens it connects outside Tor if it loads anything.
-        tell(item, if (item.state != "done") "Could not save $name"
-          else if (tor) "Downloaded $name. An app that opens it may connect outside Tor." else "Downloaded $name")
-        report("finished", item)
+        val mime = download.mimeType
+        item.received = length
+        item.saving = true
+        scope.launch {
+          val (uri, path) = withContext(Dispatchers.IO) {
+            val saved = publishUri(partial, name, mime,
+              if (record) item.finalUrl else null, if (record) referrer else null)
+            partial.delete()
+            saved to saved?.let { sharedPath(it) }
+          }
+          item.saving = false
+          item.state = if (uri != null) "done" else "failed"
+          if (uri != null) {
+            item.path = path ?: nominal
+            // downloads.open() and show() of this file use the shared copy.
+            if (!private || item in items) published[item.path] = uri
+            if (!private) origins[item.path] = item.finalUrl
+          } else item.error = "FILE_FAILED"
+          // A Tor tab's file (#357): the app that opens it connects outside Tor if it loads anything.
+          tell(item, if (item.state != "done") "Could not save $name"
+            else if (tor) "Downloaded ${item.displayName}. An app that opens it may connect outside Tor."
+            else "Downloaded ${item.displayName}")
+          report("finished", item)
+        }
       }
 
       override fun onFailed(download: WPEDownload, errorCode: Int, description: String) {
@@ -149,12 +169,16 @@ class Downloads(private val context: Context) {
     })
   }
 
-  /** downloads.cancel() of a page's download (the engine's 'wxdc'); false when it is not running. */
+  /** Cancel from the pane or downloads.cancel(). A transfer already being published cannot be stopped. */
   fun cancel(id: Long): Boolean {
     val item = items.firstOrNull { it.id == id } ?: return false
     val download = item.download ?: return false
     item.cancelled = true
+    // WPEDownload.cancel detaches its listener. No onFailed callback follows.
     download.cancel()
+    item.download = null
+    item.state = "failed"
+    report("finished", item)
     return true
   }
 
@@ -169,6 +193,14 @@ class Downloads(private val context: Context) {
   /** Forgets the finished downloads (browsingData's "downloads"); those still running stay. */
   fun clearFinished() {
     items.removeAll { it.state != "active" }
+  }
+
+  /** Forget even active rows on leaving private browsing. WPE still saves the requested files. */
+  fun forgetPrivate() {
+    items.removeAll { item ->
+      if (item.private && item.state == "done") published.remove(item.path)
+      item.private
+    }
   }
 
   /** Files extensions downloaded (chrome.downloads), by path, as published to the shared Downloads. */
@@ -189,18 +221,19 @@ class Downloads(private val context: Context) {
   }
 
   /** downloads.open(): the file in the app that handles its type; a risky one only once the person agrees (#436). */
-  fun open(file: File) {
-    if (works.airos.summit.core.SummitCore.riskyToOpen(file.name)) {
+  fun open(file: File, originalName: String = file.name) {
+    if (works.airos.summit.core.SummitCore.riskyToOpen(file.name) ||
+        (originalName != file.name && works.airos.summit.core.SummitCore.riskyToOpen(originalName))) {
       val from = origins[file.path]?.let { android.net.Uri.parse(it).host }.orEmpty()
-      confirmOpen(file.name, from) { openNow(file) }
+      confirmOpen(file.name, from) { openNow(file, originalName) }
       return
     }
-    openNow(file)
+    openNow(file, originalName)
   }
 
-  private fun openNow(file: File) {
+  private fun openNow(file: File, originalName: String) {
     val uri = publishExtensionDownload(file) ?: return
-    val intent = android.content.Intent(android.content.Intent.ACTION_VIEW).setDataAndType(uri, mimeTypeOf(file))
+    val intent = android.content.Intent(android.content.Intent.ACTION_VIEW).setDataAndType(uri, mimeTypeOf(File(originalName)))
       .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
     runCatching { context.startActivity(intent) }.onFailure {
       Toast.makeText(context, "No app opens ${file.name}", Toast.LENGTH_SHORT).show()
@@ -212,6 +245,8 @@ class Downloads(private val context: Context) {
     runCatching {
       context.startActivity(android.content.Intent(android.app.DownloadManager.ACTION_VIEW_DOWNLOADS)
         .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+    }.onFailure {
+      Toast.makeText(context, "No app can show Android Downloads", Toast.LENGTH_SHORT).show()
     }
   }
 

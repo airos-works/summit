@@ -46,12 +46,6 @@ private fun SwitchRow(label: String, detail: String?, initial: Boolean, onChange
   }
 }
 
-@Composable
-private fun SectionHeading(text: String) {
-  Text(text, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary,
-    modifier = Modifier.padding(start = 16.dp, top = 12.dp, bottom = 4.dp))
-}
-
 /** Settings › Privacy: link tracking protection (#324, #326) and forgetting bounce trackers (#326). */
 @Composable
 fun LinkPrivacySettings(browser: Browser) {
@@ -82,7 +76,6 @@ fun HttpsOnlySetting(browser: Browser) {
 fun HistoryAndDataSettings(browser: Browser) {
   val privacy = browser.privacy
   var clearing by remember { mutableStateOf(false) }
-  SectionHeading("History and Data")
   TextButton(onClick = { clearing = true }, modifier = Modifier.padding(horizontal = 8.dp)) { Text("Clear Browsing Data…") }
   Text("When Summit quits, clear", modifier = Modifier.padding(start = 16.dp, top = 8.dp))
   Text("Quit is in the page menu while something is chosen here; removing Summit from the recent apps counts too. " +

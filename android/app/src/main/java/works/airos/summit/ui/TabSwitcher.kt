@@ -1,5 +1,7 @@
 package works.airos.summit.ui
 
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -10,23 +12,23 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import works.airos.summit.core.SummitCore
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -36,25 +38,30 @@ import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.key
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import kotlin.math.abs
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import works.airos.summit.browser.Browser
 import works.airos.summit.browser.Tab
-import kotlin.math.abs
-import kotlin.math.roundToInt
+import works.airos.summit.core.SummitCore
 
 /**
  * The tab switcher: a grid of the open pages (Chrome's grid, as on air/OS
@@ -64,20 +71,17 @@ import kotlin.math.roundToInt
 @Composable
 fun TabSwitcher(browser: Browser, columns: Int, cardAspect: Float = 0.8f, onDone: () -> Unit) {
   val private = browser.showingPrivate
+  val reduceMotion = remember { SummitCore.flag("reduceMotion") }
   val tabs = browser.tabs.filter { it.private == private }
   var confirmCloseAll by remember { mutableStateOf(false) }
-  // Opens on the current tab's row, as Chrome's grid: with many tabs it would be out of sight below.
-  val grid = key(private) {
-    rememberLazyGridState(initialFirstVisibleItemIndex = tabs.indexOf(browser.selected).coerceAtLeast(0) / columns * columns)
-  }
-
-  Column(Modifier.fillMaxSize()) {
-    Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+  Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+    Row(Modifier.widthIn(max = 440.dp).fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
       SingleChoiceSegmentedButtonRow(Modifier.weight(1f)) {
         SegmentedButton(selected = !private, onClick = { browser.showingPrivate = false },
           shape = SegmentedButtonDefaults.itemShape(0, 2)) { Text("Tabs (${browser.tabs.count { !it.private }})") }
         SegmentedButton(selected = private, onClick = { browser.showingPrivate = true },
-          shape = SegmentedButtonDefaults.itemShape(1, 2)) { Text("Private") }
+          shape = SegmentedButtonDefaults.itemShape(1, 2),
+          icon = { Icon(SummitIcons.Private, null, Modifier.size(18.dp)) }) { Text("Private") }
       }
     }
     if (private && browser.privateLocked && tabs.isNotEmpty()) {
@@ -91,35 +95,43 @@ fun TabSwitcher(browser: Browser, columns: Int, cardAspect: Float = 0.8f, onDone
         )
       }
     } else {
-      LazyVerticalGrid(
-        columns = GridCells.Fixed(columns),
-        state = grid,
-        modifier = Modifier.weight(1f),
-        contentPadding = PaddingValues(12.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-      ) {
-        items(tabs, key = { it.id }) { tab ->
-          TabCard(browser, tab, current = tab === browser.selected, aspect = cardAspect, onOpen = {
-            browser.select(tab)
-            onDone()
-          }, onClose = { browser.close(tab) })
+      // Dispose the previous grid immediately, even when individual cards animate on removal.
+      key(private) {
+        val first = tabs.indexOf(browser.selected).coerceAtLeast(0) / columns * columns
+        LazyVerticalGrid(
+          columns = GridCells.Fixed(columns),
+          state = rememberLazyGridState(initialFirstVisibleItemIndex = first),
+          modifier = Modifier.weight(1f).panelEntrance(),
+          contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp),
+          horizontalArrangement = Arrangement.spacedBy(12.dp),
+          verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+          items(tabs, key = { it.id }) { tab ->
+            TabCard(browser, tab, current = tab === browser.selected, aspect = cardAspect,
+              modifier = if (reduceMotion) Modifier else Modifier.animateItem(), reduceMotion = reduceMotion,
+              onOpen = {
+                browser.select(tab)
+                onDone()
+              }, onClose = { browser.close(tab) })
+          }
         }
       }
     }
-    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-      TextButton(onClick = { confirmCloseAll = true }, enabled = tabs.isNotEmpty()) { Text("Close All") }
-      Spacer(Modifier.weight(1f))
-      IconButton(onClick = {
+    Row(Modifier.widthIn(max = 480.dp).fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+      Box(Modifier.weight(1f)) {
+        TextButton(onClick = { confirmCloseAll = true }, enabled = tabs.isNotEmpty()) { Text("Close All") }
+      }
+      FilledIconButton(onClick = {
         // In the private list, a Tor tab's switcher opens a Tor tab.
         browser.newTab(private = private, tor = private && browser.selected?.tor == true)
         onDone()
       }) { Icon(SummitIcons.Add, "New tab") }
-      Spacer(Modifier.weight(1f))
-      TextButton(onClick = {
-        if (browser.selected?.private != private) tabs.lastOrNull()?.let { browser.select(it) }
-        onDone()
-      }) { Text("Done") }
+      Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
+        TextButton(onClick = {
+          if (browser.selected?.private != private) tabs.lastOrNull()?.let { browser.select(it) }
+          onDone()
+        }) { Text("Done") }
+      }
     }
   }
 
@@ -140,55 +152,93 @@ fun TabSwitcher(browser: Browser, columns: Int, cardAspect: Float = 0.8f, onDone
 }
 
 @Composable
-private fun TabCard(browser: Browser, tab: Tab, current: Boolean, aspect: Float, onOpen: () -> Unit, onClose: () -> Unit) {
+private fun TabCard(browser: Browser, tab: Tab, current: Boolean, aspect: Float, modifier: Modifier,
+  reduceMotion: Boolean, onOpen: () -> Unit, onClose: () -> Unit) {
   var dragX by remember { mutableFloatStateOf(0f) }
-  val shape = RoundedCornerShape(14.dp)
+  val scope = rememberCoroutineScope()
+  var settling by remember { mutableStateOf<Job?>(null) }
+  fun settle() {
+    if (reduceMotion) dragX = 0f
+    else settling = scope.launch {
+      animate(dragX, 0f, animationSpec = spring(dampingRatio = 1f, stiffness = 550f)) { value, _ -> dragX = value }
+    }
+  }
+  val shape = RoundedCornerShape(18.dp)
+  val colors = MaterialTheme.colorScheme
+  val edge = when {
+    current -> colors.primary
+    tab.highlighted -> colors.secondary
+    else -> colors.outlineVariant
+  }
   Column(
-    Modifier
-      .offset { IntOffset(dragX.roundToInt(), 0) }
-      .alpha((1f - abs(dragX) / 600f).coerceIn(0.2f, 1f))
-      .pointerInput(tab.id) {
-        detectHorizontalDragGestures(
-          onDragEnd = { if (abs(dragX) > size.width * 0.4f) onClose() else dragX = 0f },
-          onDragCancel = { dragX = 0f },
-        ) { _, amount -> dragX += amount }
-      }
-      .clip(shape)
-      .border(if (current || tab.highlighted) 3.dp else 1.dp,
-        if (current) MaterialTheme.colorScheme.primary else if (tab.highlighted) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.outlineVariant, shape)
-      .background(MaterialTheme.colorScheme.surfaceContainer)
-      .clickable(onClick = onOpen),
+    modifier.graphicsLayer {
+      translationX = dragX
+      alpha = (1f - abs(dragX) / size.width.coerceAtLeast(1f)).coerceAtLeast(0.2f)
+    }.pointerInput(tab.id) {
+      detectHorizontalDragGestures(
+        onDragStart = { settling?.cancel() },
+        onDragEnd = { if (abs(dragX) > size.width * 0.4f) onClose() else settle() },
+        onDragCancel = { settle() },
+      ) { _, amount -> dragX += amount }
+    }.semantics { selected = current }.clickable(onClickLabel = "Open tab", onClick = onOpen),
   ) {
-    Row(Modifier.fillMaxWidth().height(36.dp).padding(start = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-      tab.container?.let { ContainerBadge(it) }
-      if (tab.tor) {
-        Text("Tor", style = MaterialTheme.typography.labelSmall, color = androidx.compose.ui.graphics.Color.White,
-          modifier = Modifier.padding(end = 6.dp).clip(RoundedCornerShape(6.dp))
-            .background(androidx.compose.ui.graphics.Color(0xFF7D4698)).padding(horizontal = 4.dp))
+    val icon = tab.icon
+    Row(Modifier.fillMaxWidth().height(44.dp).padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+      val glyph = Modifier.padding(end = 6.dp).size(18.dp)
+      when {
+        tab.tor -> Icon(SummitIcons.Onion, "Tor", glyph, tint = colors.primary)
+        tab.container != null -> ContainerBadge(tab.container)
+        tab.pinned -> Icon(SummitIcons.Pin, "Pinned", glyph, tint = colors.primary)
+        icon != null -> Image(icon, null, glyph)
+        tab.private -> Icon(SummitIcons.Private, null, glyph)
+        else -> Icon(SummitIcons.Layers, null, glyph, tint = colors.onSurfaceVariant)
       }
       Text(tab.displayTitle, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge,
-        modifier = Modifier.weight(1f))
+        color = if (current) colors.primary else colors.onSurface, modifier = Modifier.weight(1f))
       Box {
         var menu by remember { mutableStateOf(false) }
-        IconButton(onClick = { menu = true }, modifier = Modifier.size(32.dp)) {
-          Icon(SummitIcons.More, if (tab.pinned) "Pinned tab options" else "Tab options", Modifier.size(18.dp))
+        IconButton(onClick = { menu = true }, modifier = Modifier.size(40.dp)) {
+          Icon(SummitIcons.More, if (tab.pinned) "Pinned tab options" else "Tab options", Modifier.size(19.dp))
         }
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
           TabMenuItems(browser, tab, dismiss = { menu = false }, onOpen = onOpen)
         }
       }
-      IconButton(onClick = onClose, modifier = Modifier.size(32.dp)) { Icon(SummitIcons.Close, "Close", Modifier.size(16.dp)) }
     }
-    Box(Modifier.fillMaxWidth().aspectRatio(aspect).background(MaterialTheme.colorScheme.surfaceContainerHighest)) {
+    Box(Modifier.fillMaxWidth().aspectRatio(aspect).clip(shape)
+      .background(if (current) colors.primaryContainer else colors.surfaceContainer)
+      .border(if (current || tab.highlighted) 3.dp else 1.dp, edge, shape)) {
       val picture = tab.picture
       if (picture != null) {
         // Cropped from the top left, where a page starts: a page wider than the card would lose its left edge.
         Image(picture, contentDescription = null, contentScale = ContentScale.Crop, alignment = Alignment.TopStart,
           modifier = Modifier.fillMaxSize())
       } else {
-        Text(tab.url.takeUnless { it.isBlank() || it == "about:blank" } ?: "New Tab", maxLines = 3, overflow = TextOverflow.Ellipsis,
-          style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-          modifier = Modifier.padding(10.dp))
+        val host = remember(tab.url) { android.net.Uri.parse(tab.url).host?.removePrefix("www.") }
+        val title = tab.displayTitle
+        Column(Modifier.align(Alignment.Center).padding(horizontal = 12.dp),
+          horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+          Box(Modifier.size(48.dp).background(colors.surface, RoundedCornerShape(16.dp)), contentAlignment = Alignment.Center) {
+            when {
+              icon != null -> Image(icon, null, Modifier.size(28.dp))
+              tab.private -> Icon(SummitIcons.Private, null, tint = colors.primary)
+              !host.isNullOrEmpty() -> Text(host.take(1).uppercase(), style = MaterialTheme.typography.headlineSmall,
+                color = colors.primary)
+              else -> Icon(SummitIcons.Home, null, tint = colors.primary)
+            }
+          }
+          Text(title, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
+            style = MaterialTheme.typography.titleSmall)
+          if (!host.isNullOrEmpty() && title != tab.url && title != host)
+            Text(host, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall,
+              color = colors.onSurfaceVariant)
+        }
+      }
+      IconButton(onClick = onClose, modifier = Modifier.align(Alignment.TopEnd)) {
+        Box(Modifier.size(28.dp).background(colors.surfaceContainerHighest.copy(alpha = 0.96f), CircleShape),
+          contentAlignment = Alignment.Center) {
+          Icon(SummitIcons.Close, "Close", Modifier.size(16.dp), tint = colors.onSurface)
+        }
       }
     }
   }

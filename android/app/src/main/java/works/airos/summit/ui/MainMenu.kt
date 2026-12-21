@@ -26,6 +26,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -45,13 +47,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.unit.TextUnit
-import androidx.compose.ui.platform.LocalDensity
 import works.airos.summit.browser.Browser
 import works.airos.summit.browser.Tab
 import works.airos.summit.core.SummitCore
@@ -85,6 +87,7 @@ internal fun MainMenu(
   onSettings: () -> Unit,
   onExtensions: () -> Unit,
   onLibrary: (section: Int) -> Unit,
+  onDownloads: () -> Unit,
   onSignIns: () -> Unit,
 ) {
   val context = LocalContext.current
@@ -118,10 +121,13 @@ internal fun MainMenu(
       }
     }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-      MenuTile(SummitIcons.Bookmarks, "Bookmarks", Modifier.weight(1f)) { onLibrary(0) }
-      MenuTile(SummitIcons.History, "History", Modifier.weight(1f)) { onLibrary(2) }
-      MenuTile(SummitIcons.Download, "Downloads", Modifier.weight(1f), run { browser.downloads.showAll() })
-      MenuTile(SummitIcons.Key, "Sign-ins", Modifier.weight(1f), onSignIns)
+      MenuTile(SummitIcons.Bookmarks, Accent.Amber, "Bookmarks", Modifier.weight(1f)) { onLibrary(0) }
+      MenuTile(SummitIcons.History, Accent.Violet, "History", Modifier.weight(1f)) { onLibrary(2) }
+      val active = browser.downloads.items.count {
+        it.visibleIn(tab?.private == true, browser.privateLocked) && it.state == "active"
+      }
+      MenuTile(SummitIcons.Download, Accent.Blue, "Downloads", Modifier.weight(1f), badge = active, onClick = onDownloads)
+      MenuTile(SummitIcons.Key, Accent.Teal, "Sign-ins", Modifier.weight(1f), onClick = onSignIns)
     }
     if (tab != null && !(tab.private && browser.privateLocked)) PageItems(browser, tab, context, onDismiss)
     MenuCard {
@@ -262,7 +268,7 @@ private fun MenuSheet(onDismiss: () -> Unit, top: Boolean, content: @Composable 
       color = sheetColor,
       tonalElevation = 3.dp,
       shadowElevation = if (top) 8.dp else 0.dp,
-      modifier = Modifier.widthIn(max = if (top) 380.dp else 560.dp).fillMaxWidth()
+      modifier = Modifier.widthIn(max = if (top) 380.dp else 560.dp).fillMaxWidth().panelEntrance()
         .then(if (top) Modifier.padding(end = 8.dp, bottom = 8.dp) else Modifier)
         .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {},
     ) {
@@ -290,10 +296,12 @@ private fun MenuCard(color: Color = cardColor(), content: @Composable ColumnScop
 }
 
 @Composable
-private fun MenuTile(icon: ImageVector, label: String, modifier: Modifier, onClick: () -> Unit) {
+private fun MenuTile(icon: ImageVector, accent: Accent, label: String, modifier: Modifier, badge: Int = 0, onClick: () -> Unit) {
   Surface(onClick = onClick, shape = cardShape, color = cardColor(), modifier = modifier) {
-    Column(Modifier.padding(horizontal = 4.dp, vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-      Icon(icon, null, Modifier.size(24.dp))
+    Column(Modifier.padding(horizontal = 4.dp, vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+      BadgedBox(badge = {
+        if (badge > 0) Badge { Text(badge.toString()) }
+      }) { PanelIcon(icon, accent) }
       Spacer(Modifier.height(6.dp))
       // The labels of the four tiles grow with the font size up to what fits a phone's quarter (14 dp), and shrink
       // further only on a narrow screen: "Bookmarks" was "Book…" at Android's largest font size.

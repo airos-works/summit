@@ -159,6 +159,7 @@ class Browser private constructor(private val appContext: Context) {
 
   val savedDetails = SavedDetails(this)
   val downloads = Downloads(appContext)
+  var showDownloads: (() -> Unit)? = null
   /** Summit's WebExtensions (the same engine code as air/OS's). */
   val extensions = works.airos.summit.extensions.Extensions(appContext, this)
   /** Fingerprinting protection (#350, as air/OS's #322 and #323). */
@@ -228,7 +229,13 @@ class Browser private constructor(private val appContext: Context) {
   init {
     // A finished download offers to open the file, as Chrome's bar does; a failed one says so (it was silent).
     downloads.onMessage = { item, text ->
-      showBarMessage(if (item.state == "done") BarMessage(text, "Open") { downloads.open(java.io.File(item.path)) } else BarMessage(text))
+      if (item.visibleIn(selected?.private == true, privateLocked)) {
+        showBarMessage(when (item.state) {
+          "active" -> BarMessage(text, "View", item) { showDownloads?.invoke() }
+          "done" -> BarMessage(text, "Open", item) { downloads.open(java.io.File(item.path), item.name) }
+          else -> BarMessage(text, download = item)
+        })
+      }
     }
     downloads.confirmOpen = { name, site, open ->
       ask(Question("Open $name?", (if (site.isNotEmpty()) "It came from $site. " else "") +
@@ -759,7 +766,7 @@ class Browser private constructor(private val appContext: Context) {
    * A short message at the foot of the page or the tabs (MessageBar), with an action, as Chrome's: "Tab closed ·
    * Undo", "Downloaded … · Open". The next one replaces it; it goes after a few seconds.
    */
-  class BarMessage(val text: String, val action: String? = null, val run: () -> Unit = {})
+  class BarMessage(val text: String, val action: String? = null, val download: Downloads.Item? = null, val run: () -> Unit = {})
 
   var barMessage by mutableStateOf<BarMessage?>(null)
     private set
@@ -876,7 +883,11 @@ class Browser private constructor(private val appContext: Context) {
       showBarMessage(message)
       undoMessage = message
     } else if (undoable || recorded.isNotEmpty()) forgetClosedTabs()
-    if (tabs.none { it.private }) privateLocked = false
+    if (tabs.none { it.private }) {
+      privateLocked = false
+      if (closing.any { it.private }) downloads.forgetPrivate()
+      barMessage?.takeIf { it.download?.private == true }?.let { dismissBarMessage(it) }
+    }
     for (visit in visits) {
       if (tabs.any { it.visit === visit }) continue
       extensions.visitEnded(visit.context.networkSessionHandle)

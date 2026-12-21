@@ -377,7 +377,7 @@ profile format matches the compiler's.
   Forward, Share, Bookmarks, Tabs and the ⋮ menu at the bottom (as on air/OS
   Mobile). **Share** opens Android's share sheet directly with the page's
   clean link (#529). The **⋮ menu** is laid out like Firefox's. It starts
-  with tiles for Bookmarks, History, Downloads (Android's Downloads) and saved
+  with tiles for Bookmarks, History, Downloads and saved
   Sign-ins. Cards follow for this page (bookmark, Find on Page, Translate, a
   Desktop Site switch, and **More** for Add to Reading List, Copy Clean Link,
   Block Element…, off-the-record visits and a new Tor connection), for new
@@ -386,11 +386,11 @@ profile format matches the compiler's.
   Phones get it as a sheet from the bottom; wide windows get a panel under
   the toolbar's ⋮, next to its Share button.
   Windows 600 dp and wider (tablets, unfolded foldables, desktop mode) get one
-  toolbar with a row of tabs under it by default. **Settings › Appearance ›
+  toolbar with a row of tabs under it by default. **Settings › Tabs and appearance ›
   Vertical tabs** puts the tabs beside the page at these widths, laid out as
   on air/OS and Linux: a header with the sidebar toggle, New tab and All tabs
   (a menu of every tab), then pinned tabs as icon tiles, the Bookmarks Bar
-  folder's bookmarks (**Settings › Appearance › Bookmarks bar**; a folder
+  folder's bookmarks (**Settings › Tabs and appearance › Bookmarks bar**; a folder
   opens as a menu, a long press opens a bookmark in a new tab), a divider and
   the other tabs. A long press on a tab offers Pin/Unpin and Close. Drag the
   handle on the sidebar's edge to resize it (150-480 dp, at most half the
@@ -403,6 +403,9 @@ profile format matches the compiler's.
 - **Tabs**: each tab owns an engine page (`WebPage`); the window's one
   `WebView` shows the selected one. A grid switcher with Tabs | Private
   segments, swipe or ✕ to close, Close All, and pictures of the pages.
+  When a picture is unavailable the card shows the site and page title.
+  Reduce motion in Tabs and appearance turns off panel transitions, tab
+  rearrangement animations and the spring back after a short swipe.
   Links with `target=_blank` and `window.open` open a tab next to the page;
   Back on its first page closes it and returns to the opener. Private tabs
   use an ephemeral engine context that is destroyed with the last private
@@ -412,6 +415,18 @@ profile format matches the compiler's.
   allowed, web notifications as Android notifications, downloads into the
   shared Downloads collection, fullscreen with the system bars hidden, error
   pages, and a page for a web process that ended.
+- **Downloads**. Tap **View** when a page starts downloading a file, or
+  **⋮ › Downloads**. The badge counts transfers in the current browsing
+  mode. The pane shows bytes received and, when the server supplies a
+  length, the total and percentage. Cancel stops a running transfer.
+  Saving copies the file to shared storage in the background. Completed,
+  cancelled and failed rows last for the browser session. Private rows are
+  visible only in unlocked private tabs and disappear when the last private
+  tab closes. Files already saved remain in **Open Android Downloads**.
+  Extension-initiated downloads appear once the extension publishes the file.
+- **Settings**. Search by category or by a control such as “secure DNS”.
+  Back returns to the filtered list. Done applies the settings and returns
+  to browsing.
 - **Resource use**: see *Tabs and memory* below.
 
 ### Privacy and security (December 2026 audit)
@@ -558,7 +573,7 @@ profile format matches the compiler's.
   so it saves nothing about the site; its fingerprinting switch lasts the
   private session. Of the saved site permissions only refusals
   apply, and answers given in a private tab are not saved.
-- **Blend in** (#549). Settings › Fingerprinting › Blend in reports US
+- **Blend in** (#549). Settings › Fingerprinting and language › Blend in reports US
   English to sites throughout a protected session, even on sites where
   the shield has an exception. It keeps the reduced mobile user agent
   and the user's desktop-site choice. Protected pages already limit
@@ -595,7 +610,7 @@ profile format matches the compiler's.
   Mode for a site's pages, in web processes of their own started without the
   JavaScript JIT and WebAssembly (and without WebGL, WebGPU, Web Audio and
   the other features Lockdown Mode turns off). Downloaded fonts must match
-  WebCore's hash list (#518, `hardening.md`). Settings › Privacy › Hardened
+  WebCore's hash list (#518, `hardening.md`). Settings › Fingerprinting and language › Hardened
   mode offers only chosen sites (default), unfamiliar sites or every site.
   A bookmark or visits on two days make that host familiar (#517). Private
   tabs follow explicit saved choices without the history and bookmark
@@ -705,15 +720,15 @@ profile format matches the compiler's.
   until Summit quits); file names lose bidi controls, leading dots and
   trailing dots or spaces; files in the shared Downloads record their address
   and page (`DOWNLOAD_URI`, `REFERER_URI`; never for private tabs; Settings ›
-  *Record where downloads came from*); `downloads.open()` of a program,
+  Downloads › *Record where downloads came from*); `downloads.open()` of a program,
   package, script or HTML file asks first, naming its site
-  (`core::RiskyToOpen`). Android has no downloads list of its own.
-- **Proxy** (#484): Settings › Proxy: the network's proxy (Android's Wi-Fi
+  (`core::RiskyToOpen`). The Open button in the pane uses the same check.
+- **Proxy** (#484): Settings › Network › Proxy: the network's proxy (Android's Wi-Fi
   proxy, `ConnectivityManager.getDefaultProxy`, followed when it changes; a
   PAC address is not), none, or manual HTTP/HTTPS/SOCKS 5 with exceptions
   (the profile's `network.proxy`, as Linux's Preferences). An extension's
   `proxy.settings` takes precedence; Tor tabs keep Tor.
-- **Secure DNS** (#484): Settings › Secure DNS: Off, Automatic (DNS over
+- **Secure DNS** (#484): Settings › Network › Secure DNS: Off, Automatic (DNS over
   HTTPS when the network's name server is a provider Summit knows, its
   servers from `ConnectivityManager`, followed when the network changes),
   a provider or a custom DoH address, as air/OS's and Linux's (the profile's

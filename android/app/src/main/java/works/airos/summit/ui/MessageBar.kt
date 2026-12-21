@@ -33,6 +33,13 @@ private const val MESSAGE_BAR_MS = 6000L
 @Composable
 internal fun MessageBar(browser: Browser, modifier: Modifier) {
   val message = browser.barMessage ?: return
+  val item = message.download
+  if (item != null && (!item.visibleIn(browser.selected?.private == true, browser.privateLocked) ||
+      item !in browser.downloads.items ||
+      (item.state != "active" && item.cancelled))) {
+    LaunchedEffect(message) { browser.dismissBarMessage(message) }
+    return
+  }
   val accessibility = LocalAccessibilityManager.current
   key(message) {
     // Taps on it are its own, not the page's under it (MainActivity.pageUnder).
