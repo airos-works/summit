@@ -47,14 +47,14 @@ automated only when **Preferences › Developer › Allow remote automation
 (WebDriver) of this profile** is ticked, as Safari's "Allow Remote
 Automation"; Chrome refuses its default profile outright. Refusals are written
 to stderr, and the driver reports that the browser did not open its socket.
-While the socket is open every window's toolbar shows the orange **Remote
-control** badge.
+While the socket is open, a robot icon and diagonal stripes appear in
+each window's address bar.
 
 ## What a session looks like
 
 Each browsing context is a window (or a tab of the session's window when the
-client asks for a tab) that Summit opens for the session. Its address field is
-orange, as in Safari, and its title ends in "(Automated)".
+client asks for a tab) that Summit opens for the session. The window title
+ends in "(Automated)".
 
 Plain HTTP works without Selenium:
 

@@ -1,5 +1,5 @@
 // Summit for GNOME: MCP clients in the window (#648, docs/mcp.md "Agent
-// browsing"): the toolbar's badge names the client in control of the
+// browsing"): the robot's tooltip names the client in control of the
 // selected tab, with Stop; tabs a client controls have an orange dot
 // (updateTabPage); a new client is asked about before it acts.
 #include "BrowserWindow.h"
@@ -36,18 +36,20 @@ void BrowserWindow::remoteControlChanged()
     const auto control = tab ? mcp.control(*fModel, *tab) : std::nullopt;
     fAgentSession = control ? control->session : std::string();
     gtk_widget_set_visible(fStopAgent, control.has_value());
-    if (control) {
-        gtk_label_set_text(GTK_LABEL(fRemoteControl), (control->client + " in control").c_str());
-        const std::string tip = control->client + " is acting in this tab through Summit's MCP server. Stop ends its session"
+    std::string tip = description;
+    if (control)
+        tip = control->client + " is acting in this tab through Summit's MCP server. Stop ends its session"
             + (control->agentTab ? " and closes its tabs." : ".");
-        gtk_widget_set_tooltip_text(fRemoteControl, tip.c_str());
-        gtk_widget_set_tooltip_text(fStopAgent, tip.c_str());
-        gtk_widget_set_visible(fRemoteControl, TRUE);
-        return;
-    }
-    gtk_label_set_text(GTK_LABEL(fRemoteControl), "Remote control");
-    gtk_widget_set_visible(fRemoteControl, !description.empty());
-    gtk_widget_set_tooltip_text(fRemoteControl, description.c_str());
+    const bool visible = !tip.empty();
+    auto* field = fAppTitle ? fAppTitle : fAddress;
+    if (visible)
+        gtk_widget_add_css_class(field, "remote-control");
+    else
+        gtk_widget_remove_css_class(field, "remote-control");
+    gtk_widget_set_visible(fRemoteControl, visible);
+    gtk_widget_set_tooltip_text(fRemoteControl, tip.c_str());
+    gtk_accessible_update_property(GTK_ACCESSIBLE(fRemoteControl), GTK_ACCESSIBLE_PROPERTY_LABEL, tip.c_str(), -1);
+    gtk_widget_set_tooltip_text(fStopAgent, tip.c_str());
 }
 
 void BrowserWindow::askMcpClient(const std::string& client, const std::string& address,

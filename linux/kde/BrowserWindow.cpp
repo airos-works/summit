@@ -1,5 +1,6 @@
 // Summit for KDE: a browser window (BrowserWindow.h).
 #include "BrowserWindow.h"
+#include "ui/RemoteControlIcon.h"
 #include "NavigationIcon.h"
 #include "TileArea.h"
 #include "core/WebAppManifest.h"
@@ -65,6 +66,7 @@
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QPainter>
+#include <QPainterPath>
 #include <QPaintEvent>
 #include <QStyle>
 #include <QPen>
@@ -416,6 +418,46 @@ Browser& browser()
     return Browser::shared();
 }
 
+class AddressField final : public QLineEdit {
+public:
+    explicit AddressField(QWidget* parent)
+        : QLineEdit(parent)
+    {
+        using namespace summit::ui;
+        const QImage image(reinterpret_cast<const uchar*>(robotPixels.data()), robotSize, robotSize, QImage::Format_ARGB32);
+        robot->setPixmap(QPixmap::fromImage(image));
+        robot->setFixedSize(robotSize, robotSize);
+        robot->setAccessibleName(QStringLiteral("Remote control"));
+        robot->hide();
+    }
+
+    QLabel* robot = new QLabel(this);
+
+protected:
+    void resizeEvent(QResizeEvent* event) override
+    {
+        QLineEdit::resizeEvent(event);
+        if (robot->parentWidget() == this)
+            robot->move(11, (height() - robot->height()) / 2);
+    }
+
+    void paintEvent(QPaintEvent* event) override
+    {
+        QLineEdit::paintEvent(event);
+        if (robot->isHidden() || robot->parentWidget() != this)
+            return;
+        // Leave the theme's field colour and focus ring in place.
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        QPainterPath field;
+        field.addRoundedRect(rect().adjusted(2, 2, -2, -2), 13, 13);
+        painter.setClipPath(field);
+        painter.setPen(QPen(QColor(255, 159, 10, 51), 8));
+        for (int x = -height(); x < width(); x += 23)
+            painter.drawLine(x, height(), x + height(), 0);
+    }
+};
+
 // The address field's key: the theme's, else a key drawn in the text color
 // (desktops without an icon theme that has one).
 QIcon PasswordIcon(const QColor& color)
@@ -630,7 +672,9 @@ BrowserWindow::BrowserWindow(bool isPrivate, bool tor)
         showBookmarkMenu(action ? action->data().toLongLong() : 0, m_bookmarksBar->mapToGlobal(where));
     });
 
-    m_address = new QLineEdit(this);
+    auto* field = new AddressField(this);
+    m_address = field;
+    m_remoteControl = field->robot;
     m_address->setPlaceholderText(QStringLiteral("Search or enter an address"));
     m_address->setAccessibleName(QStringLiteral("Address and search"));
     m_address->setMinimumWidth(110);
@@ -762,10 +806,6 @@ BrowserWindow::BrowserWindow(bool isPrivate, bool tor)
     m_profileLabelAction = m_toolbar->addWidget(m_profileLabel);
     m_profileLabelAction->setVisible(false);
     profilesChanged();
-    m_remoteControl = new QLabel(QStringLiteral("Remote control"), m_toolbar);
-    m_remoteControl->setStyleSheet(QStringLiteral("QLabel { color: white; background: #e66100; border-radius: 4px; padding: 2px 6px; font-weight: bold; }"));
-    m_remoteControlAction = m_toolbar->addWidget(m_remoteControl);
-    m_remoteControlAction->setVisible(false);
     // An MCP client in control of the tab (#648): Stop ends its session.
     m_stopAgent = m_toolbar->addAction(QIcon::fromTheme(QStringLiteral("process-stop")), QStringLiteral("Stop"));
     m_stopAgent->setVisible(false);
@@ -2120,6 +2160,9 @@ void BrowserWindow::becomeWebApp()
     if (!m_model || m_model->webApp().empty())
         return;
     m_tabRow->parentWidget()->hide();
+    // Web apps have no address field. Keep the warning in their toolbar.
+    if (!m_remoteControlAction)
+        m_remoteControlAction = m_toolbar->insertWidget(m_addressAction, m_remoteControl);
     m_addressAction->setVisible(false);
     m_bookmark->setVisible(false);
     m_newTabAction->setEnabled(false);
@@ -2681,7 +2724,7 @@ void BrowserWindow::updateTab(Tab& tab)
     // Unloaded tabs are drawn faded (#632).
     const bool faded = tab.unloaded() && &tab != selectedTab();
     const auto unread = tab.unread();
-    // An MCP client in control of it (#648): orange, as the badge.
+    // An MCP client in control of it (#648): orange tab text.
     const auto control = browser().mcp().control(*m_model, tab);
     m_tabBar->setTabTextColor(index, control ? QColor(0xe6, 0x61, 0x00) : tab.highlighted() ? palette().color(QPalette::Highlight)
             : faded ? palette().color(QPalette::Disabled, QPalette::WindowText) : QColor());

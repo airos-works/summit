@@ -1331,10 +1331,10 @@ client such as Claude Code can look inside the running browser on the
 computer that shows a problem. It is off unless Preferences › General ›
 Debugging Tools turns it on (the same `mcp` profile entry as air/OS: port,
 only from this computer, also in private windows, the access token). While
-it listens, every window shows an orange "Remote control" badge in its
-toolbar; its tooltip says where. Copy Client Configuration puts the
-`mcpServers` entry and the `claude mcp add` line on the clipboard; New Access
-Token cuts off clients that have the old one. With `--testing`,
+it listens, the address bar shows a robot icon and diagonal stripes. Hover
+over the robot to see where the server listens. Copy Client Configuration
+puts the `mcpServers` entry and the `claude mcp add` line on the clipboard.
+New Access Token cuts off clients that have the old one. With `--testing`,
 `SUMMIT_MCP=1`, `SUMMIT_MCP_PORT`, `SUMMIT_MCP_TOKEN`, `SUMMIT_MCP_LOCAL=0`
 and `SUMMIT_MCP_PRIVATE=1` set it for one run, and Preferences only show it.
 
@@ -1508,11 +1508,11 @@ while something holds it, so `RunScript` adds an empty user script of that
 world to the view's content manager (without it every call got a new world
 and refs were gone by the next call). A tab a client acts in, or its agent
 tab, is marked (GNOME an orange dot, KDE orange text, the tooltip names the
-client); with it selected the toolbar badge reads "<client> in control" with
-Stop, which ends the session. Preferences › Developer: "Ask before new MCP
-clients act" and forgetting the clients allowed always; the question (Deny,
-Allow Once, Allow for 30 Minutes, Always Allow) goes after 115 s, as the
-request gives up at 120 s.
+client). When you select that tab, the robot's tooltip names the client
+and the toolbar shows **Stop**, which ends the session. In Preferences ›
+Developer you can enable "Ask before new MCP clients act" and forget
+previously approved clients. The approval dialog closes after 115 seconds.
+The request times out after 120 seconds.
 
 Checked 18 December 2026 in the test container on both shells with the login
 fixture: the question came for a new client ("Claude Code"); Allow for 30

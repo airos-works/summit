@@ -119,29 +119,6 @@ public:
 private:
     bool fHover = false;
 };
-// "Remote control" in orange (Safari's colour for automation) at the end of
-// every window's toolbar while the MCP server listens or WebDriver's
-// automation socket is open (#488); its tooltip says which.
-// While an MCP client drives the selected tab (#648): "<client> in
-// control" and a Stop part, which sends stop (with the session) to target.
-class RemoteControlBadge : public BView {
-public:
-    RemoteControlBadge();
-    void Draw(BRect update) override;
-    void MouseDown(BPoint where) override;
-    BSize MinSize() override;
-    BSize MaxSize() override;
-    BSize PreferredSize() override;
-    // Empty client: plain "Remote control".
-    void SetClient(const std::string& client, const BMessage& stop, BMessenger target);
-    BRect StopRect() const;
-
-private:
-    std::string Label() const;
-    std::string fClient;
-    BMessage fStop;
-    BMessenger fTarget;
-};
 // "Private" with a mask, at the end of a private window's toolbar; "Tor"
 // with an onion in a Tor window's.
 class PrivateBadge : public BView {

@@ -1,5 +1,6 @@
 // Summit for GNOME: a browser window (BrowserWindow.h).
 #include "BrowserWindow.h"
+#include "ui/RemoteControlIcon.h"
 #include "Preferences.h"
 #include "core/BookmarkQueries.h"
 #include "core/WebAppManifest.h"
@@ -690,6 +691,10 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
                 "entry.summit-address { border-radius: 16px; padding: 0 12px; min-height: 32px;"
                 " box-shadow: inset 0 0 0 1px alpha(currentColor, 0.12); }"
                 "entry.summit-address:focus-within { box-shadow: inset 0 0 0 2px @accent_bg_color; }"
+                ".summit-address.remote-control { padding-left: 38px; }"
+                ".summit-address.remote-control:dir(rtl) { padding: 0 38px 0 12px; }"
+                ".summit-address.remote-control { background-image: repeating-linear-gradient(135deg,"
+                " transparent 0px, transparent 8px, rgba(255, 159, 10, 0.20) 8px, rgba(255, 159, 10, 0.20) 16px); }"
                 ".summit-bookmark:checked { color: @accent_color; }"
                 ".summit-bookmarks-bar button { min-height: 20px; padding: 2px 8px; }"
                 ".summit-bookmarks-bar separator { margin-top: 4px; margin-bottom: 4px; }");
@@ -767,7 +772,24 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     }
     auto* addressBox = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
     gtk_box_append(GTK_BOX(addressBox), fContainerChip);
-    gtk_box_append(GTK_BOX(addressBox), fAddress);
+    // Keep both entry icon slots available for site security and AutoFill.
+    auto* field = gtk_overlay_new();
+    auto* fieldContent = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+    gtk_box_append(GTK_BOX(fieldContent), fAddress);
+    gtk_overlay_set_child(GTK_OVERLAY(field), fieldContent);
+    using namespace summit::ui;
+    auto* bytes = g_bytes_new_static(robotPixels.data(), sizeof(robotPixels));
+    auto* robot = gdk_memory_texture_new(robotSize, robotSize, GDK_MEMORY_DEFAULT, bytes, robotSize * 4);
+    g_bytes_unref(bytes);
+    fRemoteControl = gtk_image_new_from_paintable(GDK_PAINTABLE(robot));
+    g_object_unref(robot);
+    gtk_image_set_pixel_size(GTK_IMAGE(fRemoteControl), robotSize);
+    gtk_widget_set_halign(fRemoteControl, GTK_ALIGN_START);
+    gtk_widget_set_valign(fRemoteControl, GTK_ALIGN_CENTER);
+    gtk_widget_set_margin_start(fRemoteControl, 11);
+    gtk_widget_set_visible(fRemoteControl, FALSE);
+    gtk_overlay_add_overlay(GTK_OVERLAY(field), fRemoteControl);
+    gtk_box_append(GTK_BOX(addressBox), field);
     auto* clamp = adw_clamp_new();
     adw_clamp_set_maximum_size(ADW_CLAMP(clamp), 1100);
     adw_clamp_set_tightening_threshold(ADW_CLAMP(clamp), 900);
@@ -987,12 +1009,6 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
         adw_header_bar_pack_end(ADW_HEADER_BAR(header), badge);
     }
     profilesChanged();
-    // While the MCP server listens, every window says so (#488).
-    fRemoteControl = gtk_label_new("Remote control");
-    gtk_widget_add_css_class(fRemoteControl, "warning");
-    gtk_widget_add_css_class(fRemoteControl, "caption-heading");
-    gtk_widget_set_margin_start(fRemoteControl, 6);
-    gtk_widget_set_margin_end(fRemoteControl, 6);
     // An MCP client in control of the tab (#648): Stop ends its session.
     fStopAgent = gtk_button_new_with_label("Stop");
     gtk_widget_add_css_class(fStopAgent, "destructive-action");
@@ -1004,7 +1020,6 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
             browser().mcp().stop(self->fAgentSession);
     }), this);
     adw_header_bar_pack_end(ADW_HEADER_BAR(header), fStopAgent);
-    adw_header_bar_pack_end(ADW_HEADER_BAR(header), fRemoteControl);
     fTranslate = gtk_toggle_button_new();
     gtk_button_set_icon_name(GTK_BUTTON(fTranslate),
         gtk_icon_theme_has_icon(gtk_icon_theme_get_for_display(gdk_display_get_default()), "translate-symbolic")
@@ -3150,8 +3165,11 @@ void BrowserWindow::becomeWebApp()
     // The page's title (and its site, when it is not the app's) where the
     // address field was.
     fAppTitle = adw_window_title_new(fModel->webAppName().c_str(), "");
-    if (auto* header = gtk_widget_get_ancestor(fAddress, ADW_TYPE_HEADER_BAR))
-        adw_header_bar_set_title_widget(ADW_HEADER_BAR(header), fAppTitle);
+    // Keep the remote-control indicator over the title in app windows.
+    gtk_widget_set_visible(fAddress, FALSE);
+    gtk_widget_add_css_class(fAppTitle, "summit-address");
+    gtk_widget_set_hexpand(fAppTitle, TRUE);
+    gtk_box_append(GTK_BOX(gtk_widget_get_parent(fAddress)), fAppTitle);
     // Browser-only items: in a browser window.
     for (const char* name : { "install-app", "new-tab", "feeds" })
         if (auto* action = g_action_map_lookup_action(G_ACTION_MAP(fWindow), name))

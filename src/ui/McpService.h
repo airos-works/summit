@@ -70,7 +70,7 @@ std::vector<McpWindowEntry> McpAllWindows();
 bool McpPrivateWindowsAllowed();
 
 // Whether Summit is under remote control (the MCP server listening, or the
-// WebDriver automation socket open), for the badge every window shows
+// WebDriver automation socket open), for the address bar indicator
 // (#488): a short description, empty when it is not. Windows are sent
 // kRemoteControlChanged when it changes.
 std::string RemoteControlDescription();

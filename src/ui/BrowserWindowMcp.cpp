@@ -710,7 +710,7 @@ void BrowserWindow::AgentTabsChanged()
         agentTabs.insert(id);
         driven = true;
         if (id == fSelected && item.when >= newest) {
-            // The client that acted last names the badge.
+            // The tooltip names the client that acted last.
             newest = item.when;
             session = item.session;
             client = item.client.empty() ? "An MCP client" : item.client;

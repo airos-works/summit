@@ -39,9 +39,9 @@ Tor windows too). Preferences then say "(set by SUMMIT_MCP in the
 environment)". These are testing switches: an installed Summit ignores them
 unless it was started with `--testing` (#411), and then every window says so.
 
-While the server listens, every browser window shows an orange **Remote
-control** badge at the end of its toolbar; its tooltip names the address and
-port (and WebDriver's automation socket, when that is open).
+While the server listens, the address bar shows a robot icon and diagonal
+stripes. Hover over the robot to see the address and port and any open
+WebDriver automation socket.
 
 Connecting from the build host:
 
@@ -151,11 +151,11 @@ For an agent that uses sites rather than debugs them (after Ardia's
   preload no media (`leanLoading`, a page setting of the engine).
 - **Who is in control.** A tab an MCP client acted in during the last 20
   seconds, or one of its agent tabs, has an orange dot on its icon in the
-  tab strip; while the selected tab is one, the toolbar's orange badge reads
-  "Claude Code in control" (the client's name from `initialize`) with
-  **Stop**. Stop ends the session at once: its agent tabs close, and its
-  next request gets 403 (the client must initialize and, with asking on, be
-  allowed again).
+  tab strip. Select that tab and hover over the robot to see the client's
+  name from `initialize`. The toolbar also shows **Stop**. Clicking it ends
+  the session immediately, closes its agent tabs, and makes the client's
+  next request return 403. The client must initialize again and get
+  approval again if required.
 
 On three sites an MCP client finished a task with `snapshot` and element
 actions only (18 December 2026, air/OS VM, 100 %): Wikipedia's search form

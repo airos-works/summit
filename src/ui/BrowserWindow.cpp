@@ -39,6 +39,7 @@
 #include "core/ExtensionStoreDownload.h"
 #include "FrameHistory.h"
 #include "McpService.h"
+#include "RemoteControlIcon.h"
 #include "ExtensionNamespaces.h"
 #include "UpdateChecker.h"
 #include "core/StoreOffer.h"
@@ -508,10 +509,35 @@ private:
     std::function<void()> fPlain;
 };
 
+class RemoteControlIcon final : public BView {
+public:
+    RemoteControlIcon()
+        : BView("remote-control", B_WILL_DRAW)
+        , fRobot(BRect(0, 0, ui::robotSize - 1, ui::robotSize - 1), B_RGBA32)
+    {
+        SetViewColor(B_TRANSPARENT_COLOR);
+        if (fRobot.IsValid()) std::memcpy(fRobot.Bits(), ui::robotPixels.data(), sizeof(ui::robotPixels));
+    }
+    void Draw(BRect) override
+    {
+        if (!fRobot.IsValid()) return;
+        const float size = std::min(Bounds().Height(), Bounds().Width());
+        const float x = floorf((Bounds().Width() - size) / 2);
+        const float y = floorf((Bounds().Height() - size) / 2);
+        SetDrawingMode(B_OP_OVER);
+        DrawBitmap(&fRobot, fRobot.Bounds(), BRect(x, y, x + size, y + size), B_FILTER_BITMAP_BILINEAR);
+    }
+
+private:
+    BBitmap fRobot;
+};
+
 class AddressControl final : public BTextControl {
 public:
     AddressControl() : BTextControl("address", nullptr, "", new BMessage(kNavigate))
     {
+        // app_server needs this flag when the view is attached, before MCP starts.
+        SetFlags(Flags() | B_DRAW_ON_CHILDREN);
         fFilter = new AddressEnterFilter(*this);
         TextView()->AddFilter(fFilter);
         TextView()->SetStylable(true);
@@ -521,6 +547,9 @@ public:
 #endif
         SetModificationMessage(new BMessage(kAddressModified));
 #if SUMMIT_MODERN_WEBKIT
+        fRemoteControl = new RemoteControlIcon;
+        AddChild(fRemoteControl);
+        fRemoteControl->Hide();
         // An off-the-record visit (#345): a mask first, before the shield;
         // its menu ends the visit.
         fOffTheRecord = new ToolButton("off-the-record", "", Icon::OffTheRecord, kOffTheRecordIndicator);
@@ -780,7 +809,12 @@ public:
         }
         BTextControl::MouseDown(where);
     }
-    void SetButtonVisible(BButton* button, bool visible)
+    void SetRemoteControl(const std::string& tip)
+    {
+        fRemoteControl->SetToolTip(tip.empty() ? nullptr : tip.c_str());
+        SetButtonVisible(fRemoteControl, !tip.empty());
+    }
+    void SetButtonVisible(BView* button, bool visible)
     {
         if (visible == !button->IsHidden(button)) return;
         if (visible) button->Show(); else button->Hide();
@@ -890,9 +924,9 @@ public:
             }
             return;
         }
-        if (!HasButton(fOffTheRecord) && !HasButton(fShield) && !HasButton(fCertificate) && !HasButton(fReader) && !HasButton(fTranslate)
-            && !HasButton(fFeed) && !HasButton(fOnionLocation) && !HasButton(fCamera) && !HasButton(fMicrophone)
-            && !HasButton(fScreen)) {
+        if (!HasButton(fRemoteControl) && !HasButton(fOffTheRecord) && !HasButton(fShield) && !HasButton(fCertificate)
+            && !HasButton(fReader) && !HasButton(fTranslate) && !HasButton(fFeed) && !HasButton(fOnionLocation)
+            && !HasButton(fCamera) && !HasButton(fMicrophone) && !HasButton(fScreen)) {
             BTextControl::Draw(update);
             return;
         }
@@ -904,6 +938,20 @@ public:
         SetHighColor(TextView()->ViewColor());
         FillRect(frame.InsetByCopy(2, 2));
         be_control_look->DrawTextControlBorder(this, frame, update, ViewColor(), flags);
+    }
+    void DrawAfterChildren(BRect) override
+    {
+        if (fMobile || !HasButton(fRemoteControl)) return;
+        // The native text view paints an opaque background. Tint the field
+        // lightly, leaving the robot, security controls and focus border clear.
+        const BRect text = TextView()->Frame();
+        ClipToRect(text);
+        SetDrawingMode(B_OP_ALPHA);
+        SetBlendingMode(B_CONSTANT_ALPHA, B_ALPHA_OVERLAY);
+        SetHighColor(255, 159, 10, 51);
+        SetPenSize(8);
+        for (float x = text.left - text.Height(); x < text.right + 8; x += 23)
+            StrokeLine(BPoint(x - 4, text.bottom + 4), BPoint(x + text.Height() + 4, text.top - 4));
     }
     void DoLayout() override
     {
@@ -920,6 +968,11 @@ public:
             if (fShieldShown) text.left = MobileShieldRect().right + 12;
             if (fCertificateShown) text.left = MobileLockRect().right + 6;
             if (fReaderShown) text.right = MobileReaderRect().left - 6;
+            if (HasButton(fRemoteControl)) {
+                fRemoteControl->MoveTo(text.LeftTop());
+                fRemoteControl->ResizeTo(line, text.Height());
+                text.left += line + 4;
+            }
             TextView()->MoveTo(text.LeftTop());
             TextView()->ResizeTo(std::max(1.0f, text.Width()), text.Height());
             TextView()->SetTextRect(TextView()->Bounds());
@@ -927,6 +980,11 @@ public:
         } else fFullTextFrame = TextView()->Frame();
         constexpr float width = 28;
         BRect text = fFullTextFrame;
+        if (HasButton(fRemoteControl)) {
+            fRemoteControl->MoveTo(text.LeftTop());
+            fRemoteControl->ResizeTo(width, fFullTextFrame.Height());
+            text.left += width + 2;
+        }
         if (HasButton(fOffTheRecord)) {
             fOffTheRecord->MoveTo(text.LeftTop());
             fOffTheRecord->ResizeTo(width, fFullTextFrame.Height());
@@ -986,7 +1044,8 @@ public:
 private:
     AddressEnterFilter* fFilter;
 #if SUMMIT_MODERN_WEBKIT
-    static bool HasButton(BButton* button) { return button && !button->IsHidden(button); }
+    static bool HasButton(BView* button) { return button && !button->IsHidden(button); }
+    RemoteControlIcon* fRemoteControl = nullptr;
     ToolButton* fOffTheRecord = nullptr;
     bool fOffTheRecordShown = false;
     ShieldButton* fShield = nullptr;
@@ -1902,9 +1961,9 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
     ShowProfile();
 #endif
 #if SUMMIT_MODERN_WEBKIT
-    fRemoteControlBadge = new RemoteControlBadge;
-    BLayoutBuilder::Group<>(fToolbar).Add(fRemoteControlBadge);
-    fRemoteControlBadge->Hide();
+    fStopAgent = new BButton("stop-agent", "Stop", nullptr);
+    BLayoutBuilder::Group<>(fToolbar).Add(fStopAgent);
+    fStopAgent->Hide();
     ShowRemoteControl();
 #endif
     if (fPrivate) {
@@ -4428,38 +4487,32 @@ void BrowserWindow::OpenTabsForCommand(const BMessage& message, uint64 identifie
 
 void BrowserWindow::ShowRemoteControl()
 {
-    if (!fRemoteControlBadge) return;
-    const std::string description = RemoteControlDescription();
-    if (description.empty()) {
-        if (!fRemoteControlBadge->IsHidden()) fRemoteControlBadge->Hide();
+    if (!fStopAgent) return;
+    std::string description = RemoteControlDescription();
+    if (description.empty() && fAutomated) description = "WebDriver automation";
+    std::string tip;
+    if (!description.empty()) {
+        if (!fAgentClient.empty())
+            tip = "“" + fAgentClient + "” controls this tab. Stop ends its session and closes its tabs.\n";
+        tip += description + "\nPrograms with access can read and control pages. See Preferences › Developer.";
+    }
+    static_cast<AddressControl*>(fAddress)->SetRemoteControl(tip);
+    if (description.empty() || fAgentSession.empty()) {
+        if (!fStopAgent->IsHidden(fStopAgent)) fStopAgent->Hide();
         return;
     }
-    BMessage stop(kStopMcpClient);
-    stop.AddString("session", fAgentSession.c_str());
-    fRemoteControlBadge->SetClient(fAgentClient, stop, BMessenger(this));
-    fRemoteControlBadge->SetToolTip(((fAgentClient.empty() ? std::string() : "“" + fAgentClient
-        + "” acts in this tab through Summit's debugging server; Stop ends its session and closes the tabs it opened. ")
-        + "Summit is under remote control: " + description
-        + ". Programs with access can read pages and act in them. Preferences › Developer").c_str());
-    if (fRemoteControlBadge->IsHidden()) fRemoteControlBadge->Show();
+    auto* stop = new BMessage(kStopMcpClient);
+    stop->AddString("session", fAgentSession.c_str());
+    fStopAgent->SetMessage(stop);
+    fStopAgent->SetToolTip(tip.c_str());
+    if (fStopAgent->IsHidden(fStopAgent)) fStopAgent->Show();
 }
 
 void BrowserWindow::MarkAutomated()
 {
     if (fAutomated) return;
     fAutomated = true;
-    // Safari's colour for a window under remote control, on the field that
-    // otherwise shows the address; the page title says it too.
-    static constexpr rgb_color orange = {255, 159, 10, 255};
-    static constexpr rgb_color ink = {30, 30, 30, 255};
-    BTextView* text = fAddress->TextView();
-    text->SetViewColor(orange);
-    text->SetLowColor(orange);
-    BFont font;
-    text->GetFont(&font);
-    text->SetFontAndColor(&font, B_FONT_ALL, &ink);
-    text->Invalidate();
-    fAddress->Invalidate();
+    ShowRemoteControl();
     RefreshChrome();
 }
 
@@ -9431,7 +9484,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
         case kAgentTabsChanged: AgentTabsChanged(); break;
         case kCloseAgentTabs: CloseAgentTabs(*message); break;
         case kStopMcpClient:
-            // Stop in the badge (#648): the clients driving the selected tab
+            // Stop in the toolbar (#648): the clients driving the selected tab
             // lose their sessions and the tabs they opened.
             if (!mcp::Clients::Shared().StopTab(std::to_string(fKey) + "." + std::to_string(fSelected), mcp::SteadySeconds()))
                 mcp::Clients::Shared().End(message->GetString("session", ""), true);

@@ -1,5 +1,5 @@
 // Summit for KDE: MCP clients in the window (#648, docs/mcp.md "Agent
-// browsing"): the toolbar's badge names the client in control of the
+// browsing"): the robot's tooltip names the client in control of the
 // selected tab, with Stop; tabs a client controls are orange (updateTab); a
 // new client is asked about before it acts. And the keys the user gave
 // commands (#642, core/Shortcuts.h) on the window's actions.
@@ -10,6 +10,7 @@
 #include <QAbstractButton>
 #include <QAction>
 #include <QLabel>
+#include <QLineEdit>
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QPushButton>
@@ -57,18 +58,21 @@ void BrowserWindow::remoteControlChanged()
     const auto control = tab ? mcp.control(*m_model, *tab) : std::nullopt;
     m_agentSession = control ? control->session : std::string();
     m_stopAgent->setVisible(control.has_value());
-    if (control) {
-        const std::string tip = control->client + " is acting in this tab through Summit's MCP server. Stop ends its session"
+    std::string tip = description;
+    if (control)
+        tip = control->client + " is acting in this tab through Summit's MCP server. Stop ends its session"
             + (control->agentTab ? " and closes its tabs." : ".");
-        m_remoteControl->setText(qt(control->client + " in control"));
-        m_remoteControl->setToolTip(qt(tip));
-        m_stopAgent->setToolTip(qt(tip));
-        m_remoteControlAction->setVisible(true);
-        return;
+    const bool visible = !tip.empty();
+    m_remoteControl->setToolTip(qt(tip));
+    m_remoteControl->setAccessibleDescription(qt(tip));
+    m_stopAgent->setToolTip(qt(tip));
+    if (m_remoteControlAction)
+        m_remoteControlAction->setVisible(visible);
+    else if (visible == m_remoteControl->isHidden()) {
+        m_remoteControl->setVisible(visible);
+        m_address->setTextMargins(visible ? m_remoteControl->width() + 6 : 0, 0, 0, 0);
+        m_address->update();
     }
-    m_remoteControl->setText(QStringLiteral("Remote control"));
-    m_remoteControlAction->setVisible(!description.empty());
-    m_remoteControl->setToolTip(qt(description));
 }
 
 void BrowserWindow::askMcpClient(const std::string& client, const std::string& address,

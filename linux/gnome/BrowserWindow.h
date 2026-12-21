@@ -353,7 +353,7 @@ private:
     // list of profiles.
     GtkWidget* fProfileLabel = nullptr;
     GMenu* fProfilesMenu = nullptr;
-    GtkWidget* fRemoteControl = nullptr; // GtkLabel: the MCP server listens (#488)
+    GtkWidget* fRemoteControl = nullptr; // GtkImage over the address field (#488)
     // An MCP client in control of the selected tab (#648): Stop ends its
     // session; the tabs it controls (their dots).
     GtkWidget* fStopAgent = nullptr;

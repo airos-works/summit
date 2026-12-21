@@ -1149,8 +1149,7 @@ private:
     };
     void BrowserCommand(const BMessage&);
     void OpenTabsForCommand(const BMessage&, uint64 identifier, bool window);
-    // A window a WebDriver session drives (--automation): Safari's orange
-    // address field and "(Automated)" in the title.
+    // WebDriver session windows also say "(Automated)" in the title.
     void MarkAutomated();
     void CloseTabsForCommand(uint64 identifier, const std::vector<int64>&, bool clearHighlightsOnActiveClose = false);
     void TabOpenedForCommand(uint64 command, Tab*, const std::string& error);
@@ -1546,12 +1545,12 @@ private:
     BMenu* fProfileMenu = nullptr;
     class ProfileBadge* fProfileBadge = nullptr;
     // While Summit is under remote control (#488, McpService.h).
-    class RemoteControlBadge* fRemoteControlBadge = nullptr;
+    BButton* fStopAgent = nullptr;
     void ShowRemoteControl();
     // Agent browsing (#648, BrowserWindowMcp.cpp): McpAgent's scripts in a
     // tab's isolated world, answered when the engine replies; the tabs an
     // MCP client drives or owns (a dot in the strip) and the client in
-    // control of the selected tab (the toolbar badge, with Stop).
+    // control of the selected tab (the robot tooltip, with Stop in the toolbar).
     bool McpIsolated(BMessage* request);
     bool McpIsolatedResult(const BMessage& result);
     void AgentTabsChanged();
