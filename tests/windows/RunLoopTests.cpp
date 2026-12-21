@@ -11,14 +11,39 @@
 
 using WTF::RunLoop;
 
+// scheduleTimer()'s own function can run only once. Replace it, so that the
+// tests can rearm the timer after a delivery.
+static Ref<RunLoop::DispatchTimer> makeTimer(RunLoop& loop, Function<void()>&& function)
+{
+    auto timer = loop.scheduleTimer(0_s, [] { });
+    timer->setFunction(WTF::move(function));
+    return timer;
+}
+
 static bool rearm(RunLoop& loop)
 {
+    // cycle() delivers every timer that is due before it handles messages. Two
+    // timers due together each rearm the other, so whichever comes first must
+    // take back the delivery already queued for the second.
     unsigned ticks = 0;
-    auto timer = loop.scheduleTimer(0_s, [&] { ++ticks; });
-    // cycle() queues the elapsed timer behind this already posted task.
+    RefPtr<RunLoop::DispatchTimer> first, second;
+    first = makeTimer(loop, [&] { ++ticks; second->startOneShot(60_s); });
+    second = makeTimer(loop, [&] { ++ticks; first->startOneShot(60_s); });
+    RunLoop::cycle();
+    if (ticks != 1 || first->isActive() == second->isActive()) {
+        std::puts("Delivered the old timer deadline after another timer moved it");
+        return false;
+    }
+    first->stop();
+    second->stop();
+
+    // A posted task may rearm a timer too, after its one delivery.
+    ticks = 0;
+    auto timer = makeTimer(loop, [&] { ++ticks; });
     loop.dispatch([&] { timer->startOneShot(60_s); });
     RunLoop::cycle();
-    if (ticks || !timer->isActive()) {
+    RunLoop::cycle();
+    if (ticks > 1 || !timer->isActive()) {
         std::puts("Delivered the old timer deadline after rearming");
         return false;
     }
@@ -31,6 +56,7 @@ static bool rearm(RunLoop& loop)
         std::puts("Rescheduling a local timer filled the message queue");
         return false;
     }
+    ticks = 0;
     timer->startOneShot(0_s);
     RunLoop::cycle();
     return ticks == 1 && !timer->isActive();
