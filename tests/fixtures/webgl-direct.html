@@ -1,0 +1,106 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>WebGL canvases in every place</title>
+<style>
+  body { margin: 0; height: 2400px; font: 14px system-ui; color: #fff;
+    background: linear-gradient(#024 0, #084 600px, #a40 1200px, #408 2400px); }
+  .row { display: flex; gap: 11px; padding: 9px; }
+  .solid { background: #369; }
+  .box { position: relative; width: 105px; height: 81px; }
+  canvas { display: block; width: 100%; height: 100%; }
+  .round { overflow: hidden; border-radius: 24px; }
+  .over { position: absolute; left: 21px; top: 17px; width: 60px; height: 40px; background: #0008; border: 1px solid #ff0; }
+  .second { position: absolute; left: 40px; top: 30px; }
+  .fixed { position: fixed; right: 9px; bottom: 9px; width: 70px; height: 70px; }
+  .scroller { height: 81px; overflow: auto; width: 105px; }
+</style>
+<!-- Compare a picture of this page from an isolated renderer with one from an
+     ordinary renderer: they show the same. ?animate moves a bar in each
+     canvas; ?scroll=N scrolls there first; ?resize changes sizes; ?frames=N
+     stops after N frames (5). window.directResult holds the counts. -->
+<div class="row solid"></div>
+<div class="row"></div>
+<div class="row solid"></div>
+<div class="row"></div>
+<div style="height: 500px"></div>
+<div class="row"></div>
+<script>
+const query = new URLSearchParams(location.search);
+const rows = [...document.querySelectorAll('.row')];
+const canvases = [];
+const result = window.directResult = { frames: 0, lost: 0, done: false };
+
+function add(row, attributes, wrap = '', size = [210, 162]) {
+    const box = document.createElement('div');
+    box.className = 'box ' + wrap;
+    const canvas = document.createElement('canvas');
+    [canvas.width, canvas.height] = size;
+    box.append(canvas);
+    rows[row].append(box);
+    const gl = canvas.getContext('webgl', { antialias: false, ...attributes });
+    canvas.addEventListener('webglcontextlost', () => ++result.lost);
+    canvases.push({ canvas, gl, straight: attributes.premultipliedAlpha === false });
+    return box;
+}
+
+// Opaque; half transparent; its own resolution.
+add(0, { alpha: false });
+add(0, {});
+add(0, {}, '', [53, 40]);
+// The same over a gradient, and straight alpha (never shown directly).
+add(1, { alpha: false });
+add(1, {});
+add(1, { premultipliedAlpha: false });
+// Cut by a round corner, below other content, two that overlap.
+add(2, {}, 'round');
+add(2, {}).insertAdjacentHTML('beforeend', '<div class="over">above</div>');
+const pair = add(2, {});
+const second = add(2, { alpha: false }, 'second');
+second.style.width = second.style.height = '50px';
+pair.append(second);
+// Half opaque, rotated and blended content: painted into the page.
+add(3, {}).style.opacity = 0.5;
+add(3, {}).style.transform = 'rotate(8deg)';
+const scroller = document.createElement('div');
+scroller.className = 'scroller';
+scroller.append(add(3, {}));
+scroller.insertAdjacentHTML('beforeend', '<div style="height: 200px">below</div>');
+rows[3].append(scroller);
+if (!query.has('nofixed'))
+    add(4, {}, 'fixed');
+add(4, {});
+
+function draw({ canvas, gl, straight }, n) {
+    const w = canvas.width, h = canvas.height;
+    const fill = (x, y, width, height, r, g, b, a) => {
+        gl.scissor(x, y, width, height);
+        gl.clearColor(...(straight ? [r, g, b] : [r * a, g * a, b * a]), a);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+    };
+    gl.enable(gl.SCISSOR_TEST);
+    fill(0, 0, w, h, 0, 0, 0, 0);
+    fill(0, h / 2, w / 2, h / 2, 1, 0, 0, 1); // Top left: red.
+    fill(w / 2, h / 2, w / 2, h / 2, 0, 1, 0, 0.5); // Top right: half green.
+    fill(0, 0, w / 2, h / 2, 0, 0, 1, 0.25); // Bottom left: a quarter blue.
+    if (query.has('animate'))
+        fill(n * 3 % w, 0, w / 16, h, 1, 1, 0, 1);
+}
+
+const last = Number(query.get('frames') || (query.has('animate') ? Infinity : 5));
+function frame() {
+    const n = ++result.frames;
+    if (query.has('resize') && n % 30 === 0) {
+        canvases[0].canvas.width = 150 + n % 90;
+        canvases[1].canvas.style.height = 40 + n % 41 + 'px';
+    }
+    for (const canvas of canvases)
+        draw(canvas, n);
+    if (n < last)
+        requestAnimationFrame(frame);
+    else
+        result.done = true;
+}
+scrollTo(0, Number(query.get('scroll') || 0));
+requestAnimationFrame(frame);
+</script>

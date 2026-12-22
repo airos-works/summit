@@ -132,6 +132,7 @@ add_library(
     Platform/WPEScreenAndroid.cpp
     Platform/WPEScreenSyncObserverAndroid.cpp
     Platform/WPEToplevelAndroid.cpp
+    Platform/CanvasLayers.cpp
     Platform/WPEViewAndroid.cpp
     Runtime/EntryPoint.cpp
     Runtime/MessagePump.cpp

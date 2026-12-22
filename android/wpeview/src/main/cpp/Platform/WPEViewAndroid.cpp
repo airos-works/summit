@@ -18,6 +18,7 @@
 
 #include "WPEViewAndroid.h"
 
+#include "CanvasLayers.h"
 #include "Logging.h"
 #include "SoftwareFrameDamage.h"
 #include "WPEGestureControllerAndroid.h"
@@ -47,6 +48,7 @@ struct _WPEViewAndroid {
     ASurfaceControl* surfaceControl;
     WPEBuffer* frontBuffer;
     SoftwareFrameDamage softwareDamage;
+    CanvasLayers* canvasLayers;
     // The toplevel whose root the layer is under: the one the view is in, or the one it left while its layer still
     // shows there. Null while the layer is out of the window.
     WPEToplevelAndroid* layerToplevel;
@@ -104,20 +106,15 @@ static PresentationCopy* softwareCopy(WPEBuffer* buffer)
 
 // The callbacks of a transaction hold the view weakly: the view owns the layer that the transaction holds until it
 // completes, and a view that WebKit let go has nobody to tell anymore.
-// What WebKit's AcceleratedBackingStore puts on a frame's buffer as "summit-frame-done": a sender of the frame's
-// "shown" message that works from any thread (the same layout as there).
-struct SummitFrameDone {
-    void (*ref)(void*);
-    void (*unref)(void*);
-    void (*send)(void*);
-    void* data;
-};
-
 struct BufferRenderedCallbackData {
     GWeakRef view;
     WPEBuffer* buffer;
-    // Sent from SurfaceFlinger's callback thread when the transaction commits, before the main loop hears of it.
+    // What WebKit's AcceleratedBackingStore puts on a frame's buffer as "summit-frame-done": a sender of the frame's
+    // "shown" message that works from any thread. Sent from SurfaceFlinger's callback thread when the transaction
+    // commits, before the main loop hears of it.
     SummitFrameDone frameDone {};
+    // Only canvases changed: WebKit has the sender alone, and the page's buffer was reported when it came.
+    bool canvasesOnly {false};
 
     BufferRenderedCallbackData(WPEView* view, WPEBuffer* buffer)
         : buffer(static_cast<WPEBuffer*>(g_object_ref(buffer)))
@@ -143,10 +140,14 @@ struct BufferReleasedCallbackData {
     ASurfaceControl* surfaceControl;
     // Previous-buffer release fence, owned until it is handed over to wpe_buffer_set_release_fence().
     int releaseFence {-1};
+    std::vector<CanvasLayers::ReplacedFrame> canvasFrames;
 
-    BufferReleasedCallbackData(WPEView* view, WPEBuffer* buffer, ASurfaceControl* surfaceControl)
-        : buffer(static_cast<WPEBuffer*>(g_object_ref(buffer)))
+    // Without a buffer only canvases release theirs.
+    BufferReleasedCallbackData(WPEView* view, WPEBuffer* buffer, ASurfaceControl* surfaceControl,
+        std::vector<CanvasLayers::ReplacedFrame>&& canvasFrames)
+        : buffer(buffer ? static_cast<WPEBuffer*>(g_object_ref(buffer)) : nullptr)
         , surfaceControl(surfaceControl)
+        , canvasFrames(std::move(canvasFrames))
     {
         g_weak_ref_init(&this->view, view);
         ASurfaceControl_acquire(surfaceControl);
@@ -158,7 +159,7 @@ struct BufferReleasedCallbackData {
             close(releaseFence);
         ASurfaceControl_release(surfaceControl);
         g_weak_ref_clear(&view);
-        g_object_unref(buffer);
+        g_clear_object(&buffer);
     }
 
     BufferReleasedCallbackData(const BufferReleasedCallbackData&) = delete;
@@ -182,6 +183,13 @@ static void wpeViewAndroidOnTransactionCommitted(void* context, ASurfaceTransact
     UNUSED_PARAM(stats);
     if (auto& frameDone = static_cast<BufferRenderedCallbackData*>(context)->frameDone; frameDone.data)
         frameDone.send(frameDone.data);
+    if (static_cast<BufferRenderedCallbackData*>(context)->canvasesOnly) {
+        // The view and the buffer go on the main thread, as below.
+        g_main_context_invoke_full(
+            nullptr, G_PRIORITY_DEFAULT, +[](gpointer) -> gboolean { return G_SOURCE_REMOVE; }, context,
+            +[](gpointer userData) { delete static_cast<BufferRenderedCallbackData*>(userData); });
+        return;
+    }
     g_main_context_invoke_full(
         nullptr, G_PRIORITY_DEFAULT,
         +[](gpointer userData) -> gboolean {
@@ -206,9 +214,19 @@ static void wpeViewAndroidOnTransactionCompleted(void* context, ASurfaceTransact
     ASurfaceControl** surfaceControls = nullptr;
     size_t surfaceControlsSize = 0;
     ASurfaceTransactionStats_getASurfaceControls(stats, &surfaceControls, &surfaceControlsSize);
-    if (std::find(surfaceControls, surfaceControls + surfaceControlsSize, data->surfaceControl)
-        != surfaceControls + surfaceControlsSize)
-    {
+    auto isListed = [&](ASurfaceControl* surfaceControl) {
+        return std::find(surfaceControls, surfaceControls + surfaceControlsSize, surfaceControl)
+            != surfaceControls + surfaceControlsSize;
+    };
+    for (auto& frame : data->canvasFrames) {
+        frame.setReleaseFence(isListed(frame.layer())
+                ? ASurfaceTransactionStats_getPreviousReleaseFenceFd(stats, frame.layer())
+                : ASurfaceTransactionStats_getPresentFenceFd(stats));
+    }
+    data->canvasFrames.clear();
+    if (!data->buffer) {
+        // Nothing to release here.
+    } else if (isListed(data->surfaceControl)) {
         data->releaseFence = ASurfaceTransactionStats_getPreviousReleaseFenceFd(stats, data->surfaceControl);
         // When SurfaceFlinger latched the frame: frames shown per second, and the refreshes a frame missed.
         if (traceFrames())
@@ -221,6 +239,8 @@ static void wpeViewAndroidOnTransactionCompleted(void* context, ASurfaceTransact
         nullptr, G_PRIORITY_DEFAULT,
         +[](gpointer userData) -> gboolean {
             auto* data = static_cast<BufferReleasedCallbackData*>(userData);
+            if (!data->buffer)
+                return G_SOURCE_REMOVE;
             if (WPE_IS_BUFFER_SHM(data->buffer)) {
                 if (auto* copy = softwareCopy(data->buffer); copy && copy->submitted) {
                     copy->releaseFence = std::exchange(data->releaseFence, -1);
@@ -286,11 +306,18 @@ static void wpeViewAndroidDispose(GObject* object)
         if (view->layerToplevel) {
             ASurfaceTransaction* transaction = ASurfaceTransaction_create();
             ASurfaceTransaction_reparent(transaction, view->surfaceControl, nullptr);
+            if (view->canvasLayers && !view->canvasLayers->isEmpty()) {
+                ASurfaceTransaction_setOnComplete(transaction,
+                    new BufferReleasedCallbackData {
+                        WPE_VIEW(view), nullptr, view->surfaceControl, view->canvasLayers->clear(transaction)},
+                    wpeViewAndroidOnTransactionCompleted);
+            }
             ASurfaceTransaction_apply(transaction);
             ASurfaceTransaction_delete(transaction);
         }
         g_clear_pointer(&view->surfaceControl, ASurfaceControl_release);
     }
+    delete std::exchange(view->canvasLayers, nullptr);
     g_clear_object(&view->frontBuffer);
     view->layerToplevel = nullptr;
     g_clear_object(&view->toplevel);
@@ -372,15 +399,22 @@ static void wpeViewAndroidEnsureScreenObserver(WPEViewAndroid* view, WPEScreen* 
     }
 }
 
+// The display's highest rate while the page animates (WPEDisplay.java); SurfaceFlinger lowers the display again
+// when nothing changes.
+static float wpeViewAndroidPreferredFrameRate(WPEScreen* screen)
+{
+    if (!screen)
+        return 0;
+    guint32 preferred = WPE_IS_SCREEN_ANDROID(screen) ? wpe_screen_android_get_preferred_frame_rate(screen) : 0;
+    return (preferred ? preferred : wpe_screen_get_refresh_rate(screen)) / 1000.0F;
+}
+
 static void wpeViewAndroidUpdateFrameRate(WPEViewAndroid* view, ASurfaceTransaction* transaction, WPEScreen* screen)
 {
     if (!screen || !view->frameRateDirty)
         return;
 
-    // The display's highest rate while the page animates (WPEDisplay.java); SurfaceFlinger lowers the display again
-    // when nothing changes.
-    guint32 preferred = WPE_IS_SCREEN_ANDROID(screen) ? wpe_screen_android_get_preferred_frame_rate(screen) : 0;
-    float refreshRateHz = (preferred ? preferred : wpe_screen_get_refresh_rate(screen)) / 1000.0F;
+    float refreshRateHz = wpeViewAndroidPreferredFrameRate(screen);
     if (refreshRateHz <= 0.0F)
         return;
 
@@ -527,16 +561,55 @@ static AHardwareBuffer* copySoftwareFrame(WPEBufferSHM* image, SoftwareFrameDama
     return target;
 }
 
+// New frames of canvases under the page that is shown.
+static void wpeViewAndroidRenderCanvases(WPEView* view, const SummitDirectCanvases& canvases)
+{
+    auto* viewAndroid = WPE_VIEW_ANDROID(view);
+    ASurfaceTransaction* transaction = ASurfaceTransaction_create();
+    if (!viewAndroid->canvasLayers)
+        viewAndroid->canvasLayers = new CanvasLayers;
+    auto replaced = viewAndroid->canvasLayers->update(&canvases, viewAndroid->surfaceControl,
+        wpeViewAndroidPreferredFrameRate(wpe_view_get_screen(view)), transaction);
+
+    auto* renderedData = new BufferRenderedCallbackData {view, viewAndroid->frontBuffer};
+    canvases.canvasesOnly->ref(canvases.canvasesOnly->data);
+    renderedData->frameDone = *canvases.canvasesOnly;
+    renderedData->canvasesOnly = true;
+    ASurfaceTransaction_setOnCommit(transaction, renderedData, wpeViewAndroidOnTransactionCommitted);
+    if (!replaced.empty()) {
+        ASurfaceTransaction_setOnComplete(transaction,
+            new BufferReleasedCallbackData {view, nullptr, viewAndroid->surfaceControl, std::move(replaced)},
+            wpeViewAndroidOnTransactionCompleted);
+    }
+    ASurfaceTransaction_apply(transaction);
+    ASurfaceTransaction_delete(transaction);
+}
+
 static gboolean wpeViewAndroidRenderBuffer(
     WPEView* view, WPEBuffer* buffer, const WPERectangle* damage, guint nDamageRects, GError**)
 {
     auto* viewAndroid = WPE_VIEW_ANDROID(view);
-    if (traceFrames())
-        Logging::logDebug("frame: render %p awaitsFirstPage %d layer %p", buffer, viewAndroid->awaitsFirstPage, viewAndroid->surfaceControl);
-    if (viewAndroid->awaitsFirstPage) {
-        wpeViewAndroidDropFrame(view, buffer);
+    const auto* canvases = static_cast<SummitDirectCanvases*>(g_object_get_data(G_OBJECT(buffer), CanvasLayers::dataName));
+    const SummitFrameDone* canvasesOnly = canvases ? canvases->canvasesOnly : nullptr;
+    if (canvasesOnly && viewAndroid->surfaceControl && viewAndroid->frontBuffer == buffer) {
+        wpeViewAndroidRenderCanvases(view, *canvases);
         return TRUE;
     }
+    // Otherwise the page's own frame was dropped, and it is shown with its canvases now. WebKit heard of that buffer
+    // already, so a second report would be one too many.
+    if (canvasesOnly)
+        damage = nullptr;
+    auto dropFrame = [&] {
+        if (canvasesOnly)
+            canvasesOnly->send(canvasesOnly->data);
+        else
+            wpeViewAndroidDropFrame(view, buffer);
+        return TRUE;
+    };
+    if (traceFrames())
+        Logging::logDebug("frame: render %p awaitsFirstPage %d layer %p", buffer, viewAndroid->awaitsFirstPage, viewAndroid->surfaceControl);
+    if (viewAndroid->awaitsFirstPage)
+        return dropFrame();
 
     WPEToplevelAndroid* toplevel = viewAndroid->toplevel;
     ASurfaceControl* root = toplevel ? wpe_toplevel_android_get_root_surface_control(toplevel) : nullptr;
@@ -549,10 +622,8 @@ static gboolean wpeViewAndroidRenderBuffer(
             viewAndroid->layerToplevel = toplevel;
         viewAndroid->frameRateDirty = true;
     }
-    if (!viewAndroid->surfaceControl) {
-        wpeViewAndroidDropFrame(view, buffer);
-        return TRUE;
-    }
+    if (!viewAndroid->surfaceControl)
+        return dropFrame();
 
     bool shared = WPE_IS_BUFFER_SHM(buffer);
     if (!shared && viewAndroid->softwareDamage.width)
@@ -560,10 +631,8 @@ static gboolean wpeViewAndroidRenderBuffer(
     AHardwareBuffer* hardwareBuffer = shared
         ? copySoftwareFrame(WPE_BUFFER_SHM(buffer), viewAndroid->softwareDamage, damage, nDamageRects)
         : wpe_buffer_android_get_hardware_buffer(WPE_BUFFER_ANDROID(buffer));
-    if (!hardwareBuffer) {
-        wpeViewAndroidDropFrame(view, buffer);
-        return TRUE;
-    }
+    if (!hardwareBuffer)
+        return dropFrame();
     int fenceFD = wpe_buffer_take_rendering_fence(buffer);
     WPEBuffer* previousFrontBuffer
         = viewAndroid->frontBuffer ? WPE_BUFFER(g_object_ref(viewAndroid->frontBuffer)) : nullptr;
@@ -575,20 +644,33 @@ static gboolean wpeViewAndroidRenderBuffer(
     if (newLayer)
         ASurfaceTransaction_setZOrder(transaction, viewAndroid->surfaceControl, s_layerZOrder);
     ASurfaceTransaction_setBuffer(transaction, viewAndroid->surfaceControl, hardwareBuffer, fenceFD);
+    std::vector<CanvasLayers::ReplacedFrame> replacedCanvasFrames;
+    if (canvases || viewAndroid->canvasLayers) {
+        if (!viewAndroid->canvasLayers)
+            viewAndroid->canvasLayers = new CanvasLayers;
+        // No canvas shows outside of its page: the crop holds for the layers below too.
+        ASurfaceTransaction_setCrop(transaction, viewAndroid->surfaceControl,
+            ARect {0, 0, wpe_buffer_get_width(buffer), wpe_buffer_get_height(buffer)});
+        replacedCanvasFrames = viewAndroid->canvasLayers->update(
+            canvases, viewAndroid->surfaceControl, wpeViewAndroidPreferredFrameRate(screen), transaction);
+    }
     wpeViewAndroidUpdateFrameRate(viewAndroid, transaction, screen);
 
     auto* renderedData = new BufferRenderedCallbackData {view, buffer};
-    if (auto* frameDone = static_cast<SummitFrameDone*>(g_object_get_data(G_OBJECT(buffer), "summit-frame-done"))) {
+    renderedData->canvasesOnly = canvasesOnly;
+    if (const auto* frameDone = canvasesOnly
+            ? canvasesOnly
+            : static_cast<SummitFrameDone*>(g_object_get_data(G_OBJECT(buffer), "summit-frame-done"))) {
         frameDone->ref(frameDone->data);
         renderedData->frameDone = *frameDone;
     }
     ASurfaceTransaction_setOnCommit(transaction, renderedData, wpeViewAndroidOnTransactionCommitted);
 
-    if (previousFrontBuffer) {
+    if (previousFrontBuffer || !replacedCanvasFrames.empty()) {
         ASurfaceTransaction_setOnComplete(transaction,
-            new BufferReleasedCallbackData {view, previousFrontBuffer, viewAndroid->surfaceControl},
+            new BufferReleasedCallbackData {
+                view, previousFrontBuffer, viewAndroid->surfaceControl, std::move(replacedCanvasFrames)},
             wpeViewAndroidOnTransactionCompleted);
-        g_object_unref(previousFrontBuffer);
     }
 
     // A layer that waited out of the window, with a last frame of another size, comes back with the first frame that
@@ -604,6 +686,7 @@ static gboolean wpeViewAndroidRenderBuffer(
         Logging::logDebug("frame: apply %p previous %s", buffer, previousFrontBuffer ? "yes" : "no");
     ASurfaceTransaction_apply(transaction);
     ASurfaceTransaction_delete(transaction);
+    g_clear_object(&previousFrontBuffer);
 
     return TRUE;
 }
