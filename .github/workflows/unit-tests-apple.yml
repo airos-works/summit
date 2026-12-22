@@ -1,0 +1,82 @@
+# The shared core's unit tests on macOS and in the iOS simulator. Apart from the
+# other platforms' (unit-tests.yml), because GitHub can take hours to find an
+# arm64 Mac, and the next run would wait for this one. "The job was not acquired
+# by Runner" is that shortage, not a failed test: run it again.
+name: Unit tests on macOS and iOS
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - 'docs/**'
+      - 'artifacts/**'
+      - 'README.md'
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: unit-tests-apple-${{ github.ref }}
+  # On main a run finishes, and the newest push waits: pushes come faster than runs.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  macos:
+    name: macOS and iOS simulator, arm64
+    runs-on: macos-26
+    timeout-minutes: 60
+    env:
+      # As tools/linux/build-deps.sh.
+      OPENSSL_VERSION: 3.5.10
+      OPENSSL_SHA256: 809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Tools
+        run: |
+          brew install -q ninja openssl@3
+          echo "OPENSSL_ROOT_DIR=$(brew --prefix openssl@3)" >> "$GITHUB_ENV"
+      - name: Build for macOS
+        run: |
+          # An older target than the runner's: newer library functions are errors.
+          cmake -S . -B build-host -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0
+          cmake --build build-host -- -k 0
+      - name: Test on macOS
+        run: ctest --test-dir build-host --output-on-failure --no-tests=error --timeout 600 -j 4
+
+      # GitHub has few arm64 Macs: iOS shares the job (and its queue) with macOS.
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        id: openssl
+        if: ${{ !cancelled() }}
+        with:
+          path: ~/openssl-ios
+          key: openssl-iossimulator-arm64-${{ env.OPENSSL_VERSION }}
+      - name: OpenSSL for the simulator
+        if: ${{ !cancelled() && steps.openssl.outputs.cache-hit != 'true' }}
+        run: |
+          curl -fsSLo openssl.tar.gz "https://github.com/openssl/openssl/releases/download/openssl-$OPENSSL_VERSION/openssl-$OPENSSL_VERSION.tar.gz"
+          echo "$OPENSSL_SHA256  openssl.tar.gz" | shasum -a 256 -c
+          tar xzf openssl.tar.gz -C "$RUNNER_TEMP"
+          cd "$RUNNER_TEMP/openssl-$OPENSSL_VERSION"
+          ./Configure iossimulator-arm64-xcrun no-shared no-tests no-docs no-apps --prefix="$HOME/openssl-ios" --libdir=lib
+          make -j4 build_libs > /dev/null
+          make install_dev > /dev/null
+      - name: Build for iOS
+        if: ${{ !cancelled() }}
+        run: |
+          cmake -S . -B build-ios -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+              -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=iphonesimulator -DCMAKE_OSX_ARCHITECTURES=arm64 \
+              -DCMAKE_OSX_DEPLOYMENT_TARGET=18.0 -DCMAKE_MACOSX_BUNDLE=OFF \
+              -DCMAKE_CROSSCOMPILING_EMULATOR="$PWD/tools/ios/run-in-simulator.sh" \
+              -DOPENSSL_INCLUDE_DIR="$HOME/openssl-ios/include" -DOPENSSL_CRYPTO_LIBRARY="$HOME/openssl-ios/lib/libcrypto.a"
+          cmake --build build-ios -- -k 0
+      - name: Start a simulator
+        if: ${{ !cancelled() }}
+        run: |
+          device=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(d["udid"] for r, l in reversed(sorted(json.load(sys.stdin)["devices"].items())) if "iOS" in r for d in l if "iPhone" in d["name"]))')
+          xcrun simctl boot "$device"
+          xcrun simctl bootstatus "$device" -b
+      - name: Test in the iOS simulator
+        if: ${{ !cancelled() }}
+        run: ctest --test-dir build-ios --output-on-failure --no-tests=error --timeout 600 -j 4

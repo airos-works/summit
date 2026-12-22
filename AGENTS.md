@@ -22,9 +22,10 @@ shared, and how", `docs/linux.md` and `docs/windows.md`.
 ## Tests
 
 `.github/workflows/unit-tests.yml` builds `src/core` and runs its tests on
-Linux (x86_64, arm64, and with sanitizers), Windows, macOS, the iOS simulator,
-Haiku and the Android emulator, on every push to `main`. `airos-tests.yml` does
-so on air/OS, in QEMU (`tools/haiku-vm/test-core.py`, which also runs by hand).
+Linux (x86_64, arm64, and with sanitizers), Windows, Haiku and the Android
+emulator, on every push to `main`; `unit-tests-apple.yml` does so on macOS and
+the iOS simulator, and `airos-tests.yml` on air/OS, in QEMU
+(`tools/haiku-vm/test-core.py`, which also runs by hand).
 
 - New logic in `src/core` comes with a test in `tests/`, registered in
   `CMakeLists.txt`. A bug fix comes with a test that fails without it.
