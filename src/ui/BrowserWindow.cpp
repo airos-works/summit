@@ -1314,6 +1314,13 @@ static constexpr const char* kOverrideColorsStyle =
     " ::selection { background-color: #fff !important; color: #000 !important; }"
     " img, video, canvas, svg, picture, iframe { background-color: transparent !important; }";
 
+static void ApplyLeanLoading(BWebKitView* view)
+{
+    BMessage settings;
+    settings.AddBool("leanLoading", true);
+    view->SetPageSettings(settings);
+}
+
 static void ApplyAccessibilityAids(BWebKitView* view, const BrowserWindow::AccessibilityAids& aids)
 {
     if (!view) return;
@@ -2464,6 +2471,15 @@ void BrowserWindow::SimulateScroll(const BMessage& message, BMessage& reply)
     reply.AddFloat("delta", delta);
     reply.AddPoint("at", at);
 }
+#if SUMMIT_MODERN_WEBKIT
+// Before the page's images are asked for: the setting reaches the web
+// process right after the load that has just begun.
+void BrowserWindow::MakeTabLean(Tab& tab)
+{
+    tab.lean = true;
+    if (tab.view) ApplyLeanLoading(tab.view);
+}
+#endif
 std::string BrowserWindow::StoredURL(const BString& url) const
 {
     // Haiku's URL notification can use file:/path before WebKit commits
@@ -2943,6 +2959,7 @@ std::string BrowserWindow::DiscardTab(int64 id, bool force)
         delete webView;
         return "Could not create the unloaded page.";
     }
+    if (tab->lean) ApplyLeanLoading(webView);
     if (fAids != AccessibilityAids { }) ApplyAccessibilityAids(webView, fAids);
     webView->SetExplicitMinSize(fPopup ? BSize(160, 100) : BSize(320, 200));
     webView->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNLIMITED));
@@ -2996,6 +3013,7 @@ bool BrowserWindow::MoveTabToSession(Tab& tab, std::shared_ptr<OffTheRecordVisit
         delete webView;
         return false;
     }
+    if (tab.lean) ApplyLeanLoading(webView);
     if (fAids != AccessibilityAids { }) ApplyAccessibilityAids(webView, fAids);
     webView->SetExplicitMinSize(fPopup ? BSize(160, 100) : BSize(320, 200));
     webView->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNLIMITED));
@@ -8029,8 +8047,14 @@ void BrowserWindow::MessageReceived(BMessage* message)
             PostMessage(&key, nullptr);
             break;
         }
-        // "Press again" (#642): the page kept an "ask" command's keys.
-        case 'skto': PageKeyTimedOut(*message); break;
+        // "Press again" (#642): the page used an "ask" command's keys.
+        case B_WEBKIT_KEY_HANDLED: {
+            BMessenger view;
+            BMessage key;
+            if (message->FindMessenger("view", &view) == B_OK && message->FindMessage("message", &key) == B_OK && FindTab(view))
+                PageKeyUsed(key);
+            break;
+        }
 #endif
 #ifdef B_WEBKIT_HAS_DIALOG_WAITING
         case B_WEBKIT_DIALOG_WAITING: {

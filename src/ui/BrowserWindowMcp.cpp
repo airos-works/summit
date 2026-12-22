@@ -248,9 +248,11 @@ std::string BrowserWindow::McpRequest(const std::string& text)
         CreateTab(url.empty() ? NewTabAddress() : url, request.value("select", true), nullptr, -1, 0, 0, 0,
             request.value("container", uint32(0)));
         json opened = {{"opened", std::to_string(fKey) + "." + std::to_string(fNextID - 1)}};
-        // Lean loading (#648) needs an engine setting the air/OS engine does
-        // not have yet (Linux has it): the tab loads as any other.
-        if (request.value("lean", false)) opened["lean"] = false;
+        if (request.value("lean", false)) {
+            auto* made = FindTabByID(fNextID - 1);
+            if (made) MakeTabLean(*made);
+            opened["lean"] = made != nullptr;
+        }
         return opened.dump();
     }
     if (!tab) return fail(tabID ? "This window has no tab " + std::to_string(tabID) : "This window has no tab");

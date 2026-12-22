@@ -69,8 +69,8 @@ add-on), whose own libvpx and libopus calls must not bind to these copies.
 ### Capture (`WebCore/platform/mediastream/haiku`)
 
 Capture runs in the browser (the UI process, #525): it lists the devices,
-checks a request's constraints and records the devices a page was granted
-(`UIProcess/haiku/UserMediaCaptureProxyHaiku.cpp`); the web process's sources
+checks a request's constraints and records the devices a page was granted,
+for the origin it showed (`UIProcess/haiku/UserMediaCaptureProxyHaiku.cpp`); the web process's sources
 (`WebProcess/haiku/RemoteCaptureHaiku.cpp`) get the samples as messages and
 the pictures through shared buffers ([hardening.md](hardening.md)). With
 `SUMMIT_CAPTURE_IN_WEB_PROCESS=1` it runs in the web process, as on GTK and

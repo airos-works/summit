@@ -428,9 +428,8 @@ sets the menu items' shortcuts from the profile (in two passes: BWindow
 keeps one shortcut per key, so keys are cleared before any are given);
 `DispatchMessage` keeps a Browser-policy key (and a press-again hit) from
 the page. The page answers a Command key it did not use with
-`B_WEBKIT_KEY_NOT_HANDLED`; an "ask" key with no answer within 400 ms was
-used by the page, which starts the press-again notice (an answer after
-that still runs the command and takes the notice away). The editor is
+`B_WEBKIT_KEY_NOT_HANDLED` and one it used with `B_WEBKIT_KEY_HANDLED`,
+which starts the press-again notice for an "ask" key. The editor is
 `src/ui/ShortcutsPreferences.cpp`.
 
 On Linux (GNOME and KDE, [linux.md](linux.md) "Keyboard shortcuts") the

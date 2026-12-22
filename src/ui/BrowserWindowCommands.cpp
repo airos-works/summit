@@ -255,42 +255,33 @@ bool BrowserWindow::ShortcutReserved(const BMessage& keyDown, const std::string&
 }
 
 // The page answers every Command key it is given: B_WEBKIT_KEY_NOT_HANDLED
-// when it did not use it (Summit's shortcut then runs), nothing when it did.
-// Within this time the answer has come for a page that is not hung.
-constexpr bigtime_t kPageKeyAnswerMs = 400;
-constexpr uint32 kPageKeyTimedOut = 'skto';
+// when it did not use it (Summit's shortcut then runs), B_WEBKIT_KEY_HANDLED
+// when it did (PageKeyUsed).
 
 void BrowserWindow::GaveKeyToPage(const BMessage& keyDown, const std::string& command)
 {
     if (command.empty() || keyDown.GetInt32("be:key_repeat", 0) > 0 || fFullScreenTab
         || shortcuts::PolicyFor(fShortcutSettings, command) != shortcuts::Policy::Ask)
         return;
-    fAskPending = {command, ShortcutKeysOf(keyDown), ++fAskSerial};
-    BMessage timedOut(kPageKeyTimedOut);
-    timedOut.AddInt32("serial", fAskSerial);
-    fAskTimer = std::make_unique<BMessageRunner>(BMessenger(this), &timedOut, kPageKeyAnswerMs * 1000, 1);
+    fAskPending = {command, ShortcutKeysOf(keyDown)};
 }
 
 void BrowserWindow::PageKeyReturned(const BMessage& keyDown)
 {
     // The page did not use it: Summit's command runs (the caller), and a
-    // notice shown for a slow answer goes.
-    if (fAskPending.serial && fAskPending.keys == ShortcutKeysOf(keyDown)) {
-        fAskPending = {};
-        fAskTimer.reset();
-    }
+    // notice for an earlier press goes.
+    if (!fAskPending.command.empty() && fAskPending.keys == ShortcutKeysOf(keyDown)) fAskPending = {};
     if (fPressAgain.Take(ShortcutKeysOf(keyDown), NowMs()).size() && !fFullScreenNotice->IsHidden(fFullScreenNotice))
         fFullScreenNotice->Hide();
 }
 
 // The page used an "ask" command's keys: "Press Alt+L again to Focus
 // Address", for 3 s.
-void BrowserWindow::PageKeyTimedOut(const BMessage& message)
+void BrowserWindow::PageKeyUsed(const BMessage& keyDown)
 {
-    if (!fAskPending.serial || message.GetInt32("serial", 0) != fAskPending.serial) return;
+    if (fAskPending.command.empty() || fAskPending.keys != ShortcutKeysOf(keyDown)) return;
     const auto pending = fAskPending;
     fAskPending = {};
-    fAskTimer.reset();
     const auto* entry = commands::Find(pending.command);
     if (!entry || fFullScreenTab) return;
     fPressAgain.PageUsed(pending.command, pending.keys, NowMs());

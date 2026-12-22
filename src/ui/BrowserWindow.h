@@ -258,6 +258,8 @@ private:
         // A JavaScript dialog is shown or waits for the tab (#432).
         bool dialogWaiting = false;
         bool highlighted = false;
+        // An MCP client's lean tab (#648): its pages load no images.
+        bool lean = false;
         // The page's colour for the chrome (#643, BrowserWindowWebsiteColors.cpp):
         // its theme-color, else the colour of its top or background; alpha
         // 0 for none.
@@ -1078,14 +1080,13 @@ private:
     void ApplyShortcutSettings();
     std::string CommandForKey(const BMessage& keyDown) const;
     bool ShortcutReserved(const BMessage& keyDown, const std::string& command);
-    // An "ask" command's keys went to the page: the page used them unless
-    // B_WEBKIT_KEY_NOT_HANDLED brings them back within kPageKeyAnswerMs.
+    // An "ask" command's keys went to the page, which answers that it used
+    // them (B_WEBKIT_KEY_HANDLED) or not (B_WEBKIT_KEY_NOT_HANDLED).
+    void MakeTabLean(Tab& tab);
     void GaveKeyToPage(const BMessage& keyDown, const std::string& command);
     void PageKeyReturned(const BMessage& keyDown);
-    void PageKeyTimedOut(const BMessage& message);
-    struct { std::string command, keys; int32 serial = 0; } fAskPending;
-    int32 fAskSerial = 0;
-    std::unique_ptr<BMessageRunner> fAskTimer;
+    void PageKeyUsed(const BMessage& keyDown);
+    struct { std::string command, keys; } fAskPending;
     Profile::ShortcutSettings fShortcutSettings;
     bool fShortcutsApplied = false;
     std::map<std::string, std::pair<char, uint32>, std::less<>> fMenuShortcutDefaults;

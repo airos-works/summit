@@ -306,13 +306,13 @@ void RegisterMcpBrowserTools(mcp::Server& server, const std::shared_ptr<McpConte
     server.Add({"open_tab",
         "Opens a tab (in the front window, or the given window) with an address or search text. agent: the tab "
         "is this session's own, opened in the background unless select is given, and closes when the session "
-        "ends (or the user presses Stop); lean (Linux; not yet on air/OS): its pages load no images.",
+        "ends (or the user presses Stop); lean: its pages load no images and preload no media.",
         Schema().String("url", "Address (or text to search for); omitted: the new tab page", false)
             .Integer("window", "Window key (from tabs); omitted: the front window")
             .Boolean("select", "Select the new tab (default true; false for agent tabs)")
             .Integer("container", "Open the tab in this container (Firefox's firefox-container-N); omitted: none")
             .Boolean("agent", "The session's own tab, closed with the session")
-            .Boolean("lean", "No images in this tab (Linux; answered lean=false on air/OS)"),
+            .Boolean("lean", "No images in this tab"),
         [](const Json& arguments) {
             Json windowArgument = Json::object();
             if (mcp::HasArgument(arguments, "window"))

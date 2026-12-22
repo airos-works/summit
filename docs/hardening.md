@@ -170,9 +170,16 @@ them, as Cocoa's GPU process does for Safari.
   microphones; cameras; screens, windows and the computer's sound
   (`UserMediaCaptureProxyHaiku`). Any other request is refused, and a
   malformed one (constraints that are not valid, a source that exists, a
-  buffer that is not one) ends the web process. The grant lasts as long as
-  the process, as with the GPU process on Cocoa. When the process ends, its
-  sources stop.
+  buffer that is not one) ends the web process. The grant is for the page
+  and frame that asked and the origin of the document the frame showed
+  (#691), where the GPU process on Cocoa grants the whole process for its
+  life. Before it creates or starts a source the browser checks that the
+  frame is still in that process and still shows that origin (a frame on
+  about:blank or about:srcdoc counts with its parent's). When a frame
+  commits a new document, what its earlier document was granted ends (with
+  the main frame, what the whole page was granted), and the sources no
+  grant covers any more stop, as the web process is told. When the process
+  ends, its sources stop.
 - The web process's sources (`RemoteCaptureHaiku`) start, stop, end and apply
   constraints through the browser and get its settings, mute and
   interruption changes. Samples come as messages (interleaved float, as the
@@ -199,9 +206,11 @@ them, as Cocoa's GPU process does for Safari.
 What it does not do: the media services do not check who asks, and a web
 process keeps media_server and media_addon_server for sound output (#523,
 below), so a compromised web process could still ask them for a microphone
-or a camera itself. A web process that was granted one kind of capture
-keeps it while it lives, also for a later page of another site that lands
-in it.
+or a camera itself. The browser knows what a frame shows from what the
+web process tells it, so a grant ends with the navigation the process
+reports; and a source request names only its page, so a compromised
+process could use a grant of one frame for another frame of the same page
+while that grant holds.
 
 ## Compiled-script cache (#461)
 
