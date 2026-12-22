@@ -97,6 +97,9 @@ MousePreferences::MousePreferences(std::shared_ptr<SharedProfile> profile)
         .Add(new ProfileCheckBox("command-wheel-zoom", "Zoom the page with Command and the mouse wheel", fProfile,
             [](const Profile& profile) { return profile.mouse.wheelZoom; },
             [](Profile& profile, bool on) { profile.mouse.wheelZoom = on; }))
+        .Add(new ProfileCheckBox("middle-scroll", "Scroll by pressing the middle button on a page", fProfile,
+            [](const Profile& profile) { return mouse::Autoscrolls(profile.mouse, false); },
+            [](Profile& profile, bool on) { profile.mouse.autoscroll = on ? "on" : "off"; }))
         .Add(fList)
         .AddGroup(B_HORIZONTAL, 8).Add(fCommand).AddGlue().Add(fReset).End()
         .End();

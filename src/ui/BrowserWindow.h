@@ -1138,6 +1138,7 @@ private:
     void QuitGestureLabel();
     void ReadMousePreferences();
     mouse::Settings fMouse;
+    void ApplyAutoscroll(BWebKitView* view);
     mouse::Recognizer fGesture;
     int64 fGestureTab = 0;
     BMessage fGesturePress;

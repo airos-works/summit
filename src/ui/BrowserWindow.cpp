@@ -2798,6 +2798,7 @@ void BrowserWindow::CreateTab(const std::string& input, bool select, BWebView* a
         return;
     }
     if (fAids != AccessibilityAids { }) ApplyAccessibilityAids(webView, fAids);
+    ApplyAutoscroll(webView);
 #else
     auto* webView = adopted ? adopted : new BWebView("web-page");
 #endif
@@ -3070,6 +3071,7 @@ std::string BrowserWindow::DiscardTab(int64 id, bool force)
     }
     if (tab->lean) ApplyLeanLoading(webView);
     if (fAids != AccessibilityAids { }) ApplyAccessibilityAids(webView, fAids);
+    ApplyAutoscroll(webView);
     webView->SetExplicitMinSize(fPopup ? BSize(160, 100) : BSize(320, 200));
     webView->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNLIMITED));
     if (!IsDefaultZoom(tab->pageZoom)) webView->SetZoomFactor(tab->pageZoom);
@@ -3124,6 +3126,7 @@ bool BrowserWindow::MoveTabToSession(Tab& tab, std::shared_ptr<OffTheRecordVisit
     }
     if (tab.lean) ApplyLeanLoading(webView);
     if (fAids != AccessibilityAids { }) ApplyAccessibilityAids(webView, fAids);
+    ApplyAutoscroll(webView);
     webView->SetExplicitMinSize(fPopup ? BSize(160, 100) : BSize(320, 200));
     webView->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNLIMITED));
     if (!IsDefaultZoom(tab.pageZoom)) webView->SetZoomFactor(tab.pageZoom);
@@ -6782,6 +6785,7 @@ void BrowserWindow::ShowSidebar(const std::string& extension, const std::string&
     view->SetExplicitMinSize(BSize(160, 100));
     view->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNLIMITED));
     if (fAids != AccessibilityAids { }) ApplyAccessibilityAids(view, fAids);
+    ApplyAutoscroll(view);
     fSidebar->GetLayout()->AddView(view);
     fSidebarView = view;
     fSidebarExtension = extension;

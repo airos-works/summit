@@ -182,3 +182,6 @@ wheel; also reloading the page, hiding the box, going to another tab and closing
 tab while it scrolls. Speed 583 to 588 points a second at 100 points. It does not
 start in a `<select>` list box. The Linux and Windows code compiles, but has not
 been run yet.
+
+On air/OS and Haiku the switch is **Scroll by pressing the middle button on a
+page** in Preferences › Shortcuts › Mouse, on by default.

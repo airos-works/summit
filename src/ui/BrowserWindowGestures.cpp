@@ -82,9 +82,25 @@ private:
 };
 }
 
+// Middle-click autoscroll (#718) is the engine's, which has it off by itself.
+// A message of its own: an engine that does not know a setting refuses the
+// others that come with it.
+void BrowserWindow::ApplyAutoscroll(BWebKitView* view)
+{
+    if (!view) return;
+    BMessage settings;
+    settings.AddBool("middleClickAutoscroll", mouse::Autoscrolls(fMouse, false));
+    view->SetPageSettings(settings);
+}
+
 void BrowserWindow::ReadMousePreferences()
 {
+    const bool scrolled = mouse::Autoscrolls(fMouse, false);
     fMouse = fShared->Read([](const Profile& profile) { return profile.mouse; });
+    if (mouse::Autoscrolls(fMouse, false) != scrolled) {
+        for (auto& tab : fTabs) ApplyAutoscroll(tab.view);
+        ApplyAutoscroll(fSidebarView);
+    }
 }
 
 void BrowserWindow::DrawGesture(bool more)
