@@ -1,6 +1,7 @@
 #include "BrowserWindow.h"
 #include "CloseQuestionWindow.h"
 #include "MemorySaverService.h"
+#include "LinkRouter.h"
 #include "core/SiteDefaults.h"
 #include "core/RequestOtr.h"
 #include "AppNetwork.h"
@@ -1475,8 +1476,9 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
     // In a private window only extensions allowed there show (the engine
     // leaves the others out).
     fExtensionsEnabled = extensionsEnabled;
-    fPopup = options.popup || options.extensionPopup;
+    fPopup = options.popup || options.extensionPopup || options.smallWindow;
     fExtensionPopup = options.extensionPopup;
+    fSmall = options.smallWindow;
     // windows.create({focused: false}): shown behind the active window
     // (OpenTabsForCommand lets it take the focus again).
     if (!options.focused) SetFlags(Flags() | B_AVOID_FOCUS);
@@ -1567,6 +1569,7 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
     // the profile's network.
     if (fWebApp.empty() && !fTor) AddItem(file, "Install as App…", kInstallWebApp);
     else AddItem(file, "Open in Summit", kOpenInBrowser);
+    if (fWebApp.empty()) AddItem(file, fSmall ? "Open in Main Window" : "Open in Small Window", kSmallWindow, 'N', B_OPTION_KEY);
     AddItem(file, "Save Page As…", kSavePage, 'S');
     AddItem(file, "Share…", kSharePage);
     AddItem(file, "Save as PDF…", kSaveAsPDF, 'S', B_SHIFT_KEY);
@@ -2054,6 +2057,12 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
 #endif
     fZoomButton->Hide();
 #if SUMMIT_MODERN_WEBKIT
+    if (fSmall) {
+        homeButton->Hide();
+        fToolbar->GroupLayout()->AddView(new BButton("open-in-main-window", "Open in Main Window", new BMessage(kSmallWindow)));
+    }
+#endif
+#if SUMMIT_MODERN_WEBKIT
     // Browser profiles (#157): the window's profile, while there are several.
     if (!fPrivate && fWebApp.empty()) {
         fProfileBadge = new ProfileBadge;
@@ -2170,7 +2179,12 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
         if (options.newPage) CreateTab(options.newPageURL, true, nullptr, -1, 0, 0, options.newPage, options.container);
         else
 #endif
-        if (!options.urls.empty()) for (const auto& url : options.urls) CreateTab(url);
+        if (!options.urls.empty()) for (const auto& url : options.urls)
+#if SUMMIT_MODERN_WEBKIT
+            CreateTab(url, true, nullptr, -1, 0, 0, 0, options.container);
+#else
+            CreateTab(url);
+#endif
         else if (!options.session.tabs.empty()) {
 #if SUMMIT_MODERN_WEBKIT
             fRestoringSession = true;
@@ -5829,7 +5843,7 @@ void BrowserWindow::RefreshChrome()
     // Close tabs not used for… (#633): the timer follows the tabs.
     ScheduleTabCleanUp();
     // An extension's pop-up window has no tab strip while it has one tab.
-    if (fExtensionPopup && fWebApp.empty()) {
+    if ((fExtensionPopup || fSmall) && fWebApp.empty()) {
         const bool strip = fTabs.size() > 1 && !fFullScreenTab;
         if (strip && fTabRow->IsHidden(fTabRow)) fTabRow->Show();
         else if (!strip && !fTabRow->IsHidden(fTabRow)) fTabRow->Hide();
@@ -7708,8 +7722,9 @@ void BrowserWindow::SaveSession()
     if (fClosingWindow) return;
 #endif
     // Private windows are not reopened, nor are web apps' (their launchers
-    // do), nor extensions' popup windows (a wallet's confirmation).
-    if (fPrivate || !fWebApp.empty() || fExtensionPopup) return;
+    // do), nor extensions' popup windows (a wallet's confirmation), nor small
+    // windows (#716).
+    if (fPrivate || !fWebApp.empty() || fExtensionPopup || fSmall) return;
     WindowSession session;
     const int64 selected = SelectedTabID();
     for (size_t i = 0; i < fTabs.size(); ++i) {
@@ -8151,6 +8166,11 @@ void BrowserWindow::MessageReceived(BMessage* message)
             }
 #endif
 #if SUMMIT_MODERN_WEBKIT
+            // A small window has one page (#716).
+            if (fSmall && !fTabs.empty()) {
+                OpenInMainWindow(message->GetString("url", NewTabAddress().c_str()), false, message->GetUInt32("container", 0));
+                break;
+            }
             // In the container Preferences › Containers name (#634); the
             // message comes back with it.
             if (OpenNewTabInDefaultContainer(*message)) break;
@@ -8160,6 +8180,18 @@ void BrowserWindow::MessageReceived(BMessage* message)
             // A new tab shows the home page; its address is selected, ready to type over.
             // Next to the current tab when the preference says so (#633).
             const int64 opener = SelectedTabID(), before = fNextID;
+#if SUMMIT_MODERN_WEBKIT
+            // A link a rule sends to a space (#715): the window follows it.
+            if (const std::string space = message->GetString("space", ""); !space.empty() && space != fSpace) {
+                CreateTab(message->GetString("url", ""), false, nullptr, -1, 0, 0, 0, message->GetUInt32("container", 0));
+                if (auto* made = FindTabByID(before)) {
+                    made->space = space;
+                    SelectTab(before);
+                    SaveSession();
+                }
+                break;
+            }
+#endif
             CreateTab(message->FindString("url", &url) == B_OK ? url : NewTabAddress(), true, nullptr, NewTabIndex(), 0, 0, 0,
                 message->GetUInt32("container", 0));
             NoteOpener(before, opener);
@@ -8976,6 +9008,10 @@ void BrowserWindow::MessageReceived(BMessage* message)
             else ShowError("Only web pages can be installed as apps.");
             break;
         case kWebAppInstalled: WebAppInstalled(*message); break;
+        case kSmallWindow:
+            if (const char* link = message->GetString("url", nullptr); link && *link) OpenSmallWindow(link);
+            else SmallWindowCommand();
+            break;
         case kOpenInBrowser:
             if (tab) {
                 RequestNewWindow({ tab->url }, fPrivate, fTor);
@@ -9725,6 +9761,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
                 // A link of an off-the-record visit's site stays in the visit (#345).
                 if (tab && tab->offTheRecord && !message->HasUInt32("container") && requestotr::OnSite(url, tab->offTheRecord->site))
                     fNewTabVisit = tab->offTheRecord;
+                if (OpenInMainWindow(url, true, message->GetUInt32("container", tab ? tab->container : 0))) break;
                 const int64 openerID = tab ? tab->id : 0, before = fNextID;
                 CreateTab(url, false, nullptr, BackgroundTabIndex(), 0, 0, 0, message->GetUInt32("container", tab ? tab->container : 0));
                 NoteOpener(before, openerID);
@@ -10128,6 +10165,9 @@ void BrowserWindow::ShowPageContextMenu(const BMessage& message)
             withURL(kOpenLinkInNewWindow, link));
         windowItem->SetEnabled(!script);
         menu->AddItem(windowItem);
+        auto* smallItem = new BMenuItem("Open Link in Small Window", withURL(kSmallWindow, link));
+        smallItem->SetEnabled(!script);
+        menu->AddItem(smallItem);
         if (!fPrivate) {
             auto* privateItem = new BMenuItem("Open Link in New Private Window", withURL(kOpenLinkInNewPrivateWindow, link));
             privateItem->SetEnabled(!script);
@@ -10705,8 +10745,19 @@ void BrowserWindow::NewPageRequested(const BMessage& message)
             CreateTab(target, true, nullptr, -1, 0, 0, 0, opener->container, false, opener->id);
             return;
         }
+    // A clicked link that a rule sends elsewhere (#715).
+    if (!fPrivate && !opener->offTheRecord && button == B_PRIMARY_MOUSE_BUTTON && !message.GetBool("popup", false)
+        && message.GetBool("user_gesture", false) && RegistrableDomain(url) != RegistrableDomain(opener->url)
+        && RoutesPageLink(url.c_str(), opener->url.c_str())) {
+        BWebKitView::DeclineNewPage(identifier);
+        BMessage route(kRouteLink);
+        route.AddString("url", url.c_str());
+        be_app->PostMessage(&route);
+        return;
+    }
     // A web app's window has no tabs: what its pages open goes in a window.
-    if (message.GetBool("popup", false) || (modifiers & B_SHIFT_KEY && !(modifiers & B_COMMAND_KEY)) || !fWebApp.empty()) {
+    // So has a small window one page (#716).
+    if (message.GetBool("popup", false) || (modifiers & B_SHIFT_KEY && !(modifiers & B_COMMAND_KEY)) || !fWebApp.empty() || fSmall) {
         // A sized pop-up (sign-in and payment windows) or Shift-click: its own window.
         BMessage request(kNewWindow);
         request.AddUInt64("new_page", identifier);
@@ -10733,6 +10784,7 @@ void BrowserWindow::NewPageRequested(const BMessage& message)
         }
         request.AddRect("frame", frame);
         request.AddBool("popup", sized);
+        request.AddBool("small", fSmall && !sized);
         if (be_app->PostMessage(&request) != B_OK) BWebKitView::DeclineNewPage(identifier);
         return;
     }
@@ -10766,6 +10818,19 @@ void BrowserWindow::LinkOpenRequested(const BMessage& message)
     const auto* opener = FindTab(sender);
     const uint32 container = opener ? opener->container : 0;
     const int64 openerID = opener ? opener->id : 0, before = fNextID;
+    // A rule sends the link elsewhere (#715). A private window keeps it.
+    if (message.GetBool("routed", false)) {
+        auto* page = FindTab(sender);
+        if (!page) return;
+        if (fPrivate || page->offTheRecord) {
+            page->view->LoadURL(url);
+            return;
+        }
+        BMessage route(kRouteLink);
+        route.AddString("url", url);
+        be_app->PostMessage(&route);
+        return;
+    }
     // A click with the preview modifiers (#645), or a pinned tab's link to
     // another site (#632): a preview over the tab, else a tab beside it.
     if (message.GetBool("preview", false) || message.GetBool("outside", false)) {
@@ -10781,6 +10846,7 @@ void BrowserWindow::LinkOpenRequested(const BMessage& message)
         NoteOpener(before, openerID);
         return;
     }
+    if (OpenInMainWindow(url, !(modifiers & B_SHIFT_KEY), container)) return;
     // A link of an off-the-record visit's site opens in the visit (#345).
     if (opener && opener->offTheRecord && requestotr::OnSite(url, opener->offTheRecord->site)) fNewTabVisit = opener->offTheRecord;
     // Shift brings the new tab to the front, as in other browsers.

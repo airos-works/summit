@@ -207,6 +207,9 @@ const std::vector<Setting> kSettings {
     {"site-autoplay", "Media that start by themselves", "sites", "autoplay, video, sound, audio, play", A},
     {"block-notifications", "Don't let sites ask to send notifications", "sites", "notification requests, push, block, prompts", A},
     {"site-permissions", "Site permissions", "sites", "camera, microphone, location, notifications, pop-ups, sound, allow, block, remove", All4, "Site Permissions", "Saved answers", "Site Permissions"},
+    {"link-rules", "Where links open", "links", "link routing, rules, open links in, container for site, small window, other apps", A, "Where Links Open"},
+    {"link-rewrites", "Other site names", "links", "rewrite, redirect, replace site, old reddit, alternative front end", A, "Other Site Names"},
+    {"link-test", "Test a link", "links", "link rules, where does this link open", A},
     {"link-handlers", "Link handlers", "links", "mailto, protocols, e-mail links, schemes", A, "Link Handlers"},
 
     // Developer.

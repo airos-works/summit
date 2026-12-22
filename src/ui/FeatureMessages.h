@@ -73,6 +73,14 @@ constexpr uint32 kTabGroupAction = 'tgac';
 // (a pointer to the detached tab, which it then owns) and "index".
 constexpr uint32 kTransferTab = 'ttrn';
 constexpr uint32 kDetachTab = 'tdet';
+// Open in Small Window, and in one Open in Main Window (#716); kTransferTab's
+// "main" takes the frontmost ordinary window. kOpenInMainWindow, to the
+// application: "url", "private", "tor", "background", "container".
+constexpr uint32 kSmallWindow = 'tsmw';
+constexpr uint32 kOpenInMainWindow = 'tomw';
+// To the application: a link followed in a page, "url", that a rule sends
+// elsewhere (#715).
+constexpr uint32 kRouteLink = 'trlk';
 constexpr uint32 kAdoptTab = 'tadp';
 // File › Print… and Save as PDF…; the print job's pages come back as
 // B_WEBKIT_PRINT_PAGES.

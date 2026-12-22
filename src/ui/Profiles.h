@@ -33,6 +33,9 @@ constexpr uint32 kOpenProfileWindow = 'bpfw';
 constexpr uint32 kQuitWithOtherProfiles = 'bpfq';
 // A start that only opens a new window (in the running Summit of the profile).
 constexpr const char* kNewWindowArgument = "--new-window";
+// The pages come from another profile's Summit: the link rules (#715) do not
+// send them on again.
+constexpr const char* kRoutedArgument = "--routed-link";
 
 // This process's profile, set once as Summit starts (application thread).
 void SetCurrentProfile(const std::filesystem::path& base, const std::string& id);

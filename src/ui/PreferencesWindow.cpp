@@ -23,6 +23,7 @@
 #include "ShortcutsPreferences.h"
 #include "StartupPreferences.h"
 #include "SiteDefaultsPreferences.h"
+#include "LinkRulesPreferences.h"
 #include "NetworkPreferences.h"
 #include "ContainerPreferences.h"
 #include "ForgettingPreferences.h"
@@ -473,6 +474,7 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
     ShowProtocolHandlers({});
     auto* protocols = new BGroupView("Link Handlers", B_VERTICAL, 8);
     BLayoutBuilder::Group<>(protocols).SetInsets(18)
+        .Add(new LinkRulesPreferences(state.profile))
         .Add(SectionTitle("link-handlers-title", "Link Handlers"))
         .Add(new BStringView("link-handlers-intro", "Applications and websites chosen to open links."))
         .Add(fProtocols)

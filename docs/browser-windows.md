@@ -330,3 +330,25 @@ changes). The previous launcher is `Summit-current.pre-windows-20260926.sh`.
 A Summit already running from another bundle keeps the old interface until it
 is restarted. Test launches used `/boot/home/summit/claude-mw-launch.sh BUNDLE`
 with the profile `/boot/home/summit/claude-mw-profile`.
+
+## The small window (#716, air/OS)
+
+File › Open in Small Window (Command+Option+N) shows the page, or an empty address field from the start page, in a
+window with one page, its address and no tabs (`BrowserWindowSmall.cpp`). Open in Main Window, or the same keys, moves
+the page as it is into a tab of the frontmost ordinary window. New tabs and middle-clicked links of a small window open
+in that window too; a link that opens a page of its own gets another small window. Small windows are not part of the
+session, and links from other applications never open in one unless a rule says so.
+
+## Where links open (#715, air/OS)
+
+Preferences › Link Handlers has the rules of [tabs-and-links.md](tabs-and-links.md#link-routing), the place for other
+links from applications, other names for sites, and a field to test an address (`LinkRulesPreferences.cpp`).
+`LinkRouter.cpp` keeps them for every thread and turns names into this computer's containers, spaces and profiles.
+
+- **Links from applications**: every start of Summit hands its pages to the running one, with the signature of the
+  application that started it (its parent team; a shell has none). `OpenRoutedLink()` in `main.cpp` opens them.
+- **Links between sites**: a clicked link that opens a page of its own is routed by the window; for the others the
+  engine asks `RoutesPageLink()` (`BWebKitView::SetLinkRouter`). Private windows and visits off the record keep theirs.
+- **Another profile** gets the link with `--routed-link`, so that its own rules do not send it back.
+- **Other site names** are put in by the navigation filter (`LinkPrivacyService.cpp`), once a navigation: a site that
+  redirects back to its first name is left alone.

@@ -90,6 +90,9 @@ class ProtocolHandlers;
 class PageTranslator;
 struct ExtensionStoreItem;
 // How a new window starts.
+// Where a new small window (#716) goes.
+BRect SmallWindowFrame();
+
 struct BrowserWindowOptions {
     // The window's place in the saved session (windows are saved in key order).
     uint64 key = 0;
@@ -124,6 +127,8 @@ struct BrowserWindowOptions {
     // An extension's windows.create({type: "popup"}): popup, and without
     // the tab strip while it has one tab.
     bool extensionPopup = false;
+    // The small window (#716): one page, its address and no tabs.
+    bool smallWindow = false;
     // windows.create({focused: false}): it opens behind the active window.
     bool focused = true;
 };
@@ -1055,6 +1060,11 @@ private:
     void MemorySaverUnload(int64 id);
     bool MemorySaverFormResult(const BMessage&);
     void UnloadTabGroup(int64 group);
+    // The small window (#716). OpenInMainWindow: false when this is no small
+    // window and the page may open here.
+    void SmallWindowCommand();
+    void OpenSmallWindow(const std::string& url);
+    bool OpenInMainWindow(const std::string& url, bool background, uint32 container);
     void BusyNoticeAnswer(const BMessage&);
     bool BusyNotice();
     energy::BusyMonitor fBusy;
@@ -1812,6 +1822,7 @@ private:
     bool fPopup = false;
     // An extension's pop-up window: no tab strip while it has one tab.
     bool fExtensionPopup = false;
+    bool fSmall = false;
     // The frame the zoom button (or windows.update({state: "maximized"}))
     // gave the window; invalid when it was zoomed back.
     BRect fMaximizedFrame;

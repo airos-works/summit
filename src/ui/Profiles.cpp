@@ -159,8 +159,9 @@ status_t StartProfile(const std::string& id, bool newWindow, std::string& error,
         const bool arguments = newWindow || !url.empty();
         BMessage start(arguments ? uint32(B_ARGV_RECEIVED) : uint32(B_SILENT_RELAUNCH));
         if (arguments) {
-            start.AddInt32("argc", 2);
+            start.AddInt32("argc", url.empty() ? 2 : 3);
             start.AddString("argv", "Summit");
+            if (!url.empty()) start.AddString("argv", kRoutedArgument);
             start.AddString("argv", url.empty() ? kNewWindowArgument : url.c_str());
         }
         SendToTeam(team, start);
@@ -176,7 +177,7 @@ status_t StartProfile(const std::string& id, bool newWindow, std::string& error,
         return B_ENTRY_NOT_FOUND;
     }
     std::vector<std::string> arguments { executable, "--profile", directory.string() };
-    if (!url.empty()) arguments.push_back(url);
+    if (!url.empty()) arguments.insert(arguments.end(), { kRoutedArgument, url });
     // The environment of this Summit, except that a debugging server set up
     // in it (SUMMIT_MCP_PORT, as test runs do) moves to a port of the
     // profile's own: the base port plus the profile's place in the list.

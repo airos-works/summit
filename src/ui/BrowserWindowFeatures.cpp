@@ -696,6 +696,8 @@ void BrowserWindow::AdoptTab(BMessage& message)
     fCards->AddView(tab->view);
     tab->messenger = BMessenger(tab->view);
     tab->view->SetNotificationTarget(BMessenger(this));
+    // From a pop-up or a small window, whose pages may be smaller.
+    tab->view->SetExplicitMinSize(fPopup ? BSize(160, 100) : BSize(320, 200));
     tab->devTools = BMessenger();
     // From another window: into this one's space (#629).
     tab->space = ActiveSpace().id;

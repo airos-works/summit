@@ -13,6 +13,7 @@
 #include "ui/BrowserWindow.h"
 #include "ui/CloseQuestionWindow.h"
 #include "ui/MemorySaverService.h"
+#include "ui/LinkRouter.h"
 #if SUMMIT_MODERN_WEBKIT
 #include "ui/DevToolsWindow.h"
 #include "ui/HaikuExit.h"
@@ -281,8 +282,21 @@ public:
             for (int32 i = 1; i < argc; ++i) fRelaunchArguments.push_back(argv[i]);
             return;
         }
+#if SUMMIT_MODERN_WEBKIT
+        // Which application a link comes from (#715): told by the start
+        // that hands its pages over, else the one that started this Summit.
+        const auto* current = CurrentMessage();
+        std::string source = current ? current->GetString("source", "") : "";
+        if (source.empty() && fWindows.empty()) source = summit::StartingApplication();
+#endif
         for (int32 i = 1; i < argc; ++i) {
             std::string argument = argv[i];
+#if SUMMIT_MODERN_WEBKIT
+            if (argument == summit::kRoutedArgument) {
+                source = summit::kRoutedArgument;
+                continue;
+            }
+#endif
             // Only the start's own: a running Summit keeps its profile.
             if (argument == "--profile" && i + 1 < argc) {
                 ++i;
@@ -329,6 +343,10 @@ public:
                 if (fWindows.empty()) fSafeMode = true;
                 continue;
             }
+#if SUMMIT_MODERN_WEBKIT
+            if (fWindows.empty()) fURLSource = source;
+            if (!fWindows.empty() && OpenRoutedLink(argument, source)) continue;
+#endif
             if (!fWindows.empty()) OpenInNormalWindow(argument);
             else fURLs.push_back(argument);
         }
@@ -366,6 +384,18 @@ public:
                 if (const auto url = summit::RefURL(ref); !url.empty()) fRelaunchArguments.push_back(url);
             return;
         }
+#if SUMMIT_MODERN_WEBKIT
+        // Bookmark files' links go where the rules say (#715).
+        if (!fWindows.empty()) {
+            BMessage others(*message);
+            others.RemoveName("refs");
+            entry_ref ref;
+            for (int32 i = 0; message->FindRef("refs", i, &ref) == B_OK; ++i)
+                if (const auto url = summit::RefURL(ref); url.empty() || !OpenRoutedLink(url, message->GetString("source", ""))) others.AddRef("refs", &ref);
+            if (!others.HasRef("refs")) return;
+            *message = others;
+        } else if (fURLSource.empty()) fURLSource = summit::StartingApplication();
+#endif
         if (!fWindows.empty()) {
             if (FrontNormalWindow().IsValid()) FrontNormalWindow().SendMessage(message);
             else {
@@ -1288,6 +1318,8 @@ public:
             options.newPageURL = message->GetString("new_page_url", "about:blank");
             options.container = message->GetUInt32("container", 0);
             options.popup = options.newPage && message->GetBool("popup", false);
+            options.smallWindow = message->GetBool("small", false);
+            if (options.smallWindow && !options.frame.IsValid()) options.frame = summit::SmallWindowFrame();
             if (fQuitting) {
                 if (options.newPage) BWebKitView::DeclineNewPage(options.newPage);
                 return;
@@ -1732,6 +1764,14 @@ public:
             return;
         }
 #if SUMMIT_MODERN_WEBKIT
+        if (message->what == summit::kRouteLink) {
+            if (!fQuitting) OpenRoutedLink(message->GetString("url", ""), {}, false);
+            return;
+        }
+        if (message->what == summit::kOpenInMainWindow) {
+            if (!fQuitting) OpenInMainWindow(*message);
+            return;
+        }
         if (message->what == summit::kTransferTab) {
             TransferTab(*message);
             return;
@@ -2568,8 +2608,22 @@ private:
         });
         return pages;
     }
+#if SUMMIT_MODERN_WEBKIT
+    // Links the rules send somewhere (#715) leave the start's own pages.
+    std::vector<std::string> TakeRoutedLinks()
+    {
+        std::vector<std::string> routed;
+        if (!summit::LinkRules()->Empty() && fURLSource != summit::kRoutedArgument)
+            for (const auto& url : fURLs) if (summit::PlaceOfLink(url, fURLSource, true)) routed.push_back(url);
+        std::erase_if(fURLs, [&](const auto& url) { return std::find(routed.begin(), routed.end(), url) != routed.end(); });
+        return routed;
+    }
+#endif
     void OpenStartupWindows(const std::string& startupURL)
     {
+#if SUMMIT_MODERN_WEBKIT
+        const auto routed = fSafeMode ? std::vector<std::string>() : TakeRoutedLinks();
+#endif
         // Reopen every window of the last session unless Preferences say to
         // start afresh; pages named at the start open beside them (#94).
         const auto saved = fShared->SavedWindows();
@@ -2608,7 +2662,12 @@ private:
             summit::BrowserWindowOptions options;
             options.urls = StartPages({});
             options.urls.insert(options.urls.end(), fURLs.begin(), fURLs.end());
-            OpenWindow(options);
+            bool elsewhere = false;
+#if SUMMIT_MODERN_WEBKIT
+            // Only a link that opens in a window of its own, a small one say.
+            elsewhere = options.urls.empty() && !routed.empty() && summit::PlaceOfLink(routed.front(), fURLSource, true)->profile.empty();
+#endif
+            if (!elsewhere) OpenWindow(options);
         } else {
             // Tabs come back without loading (#728), but not after an
             // update: that start goes on where it was.
@@ -2627,6 +2686,7 @@ private:
             for (const auto& url : fURLs) OpenInNormalWindow(url);
         }
 #if SUMMIT_MODERN_WEBKIT
+        for (const auto& url : routed) OpenRoutedLink(url, fURLSource);
         // The system may ask for access to saved sign-ins when Summit is
         // first installed or updated. Showing a full-screen window over the
         // keyring prompt leaves the user unable to see what sync awaits.
@@ -2748,6 +2808,8 @@ private:
         bool tor = false;
         // A web app's window (#75), which links from elsewhere never open in.
         std::string webApp;
+        // A pop-up or small window (#716): one page, no place for others.
+        bool onePage = false;
     };
     // Most recently active first.
     std::vector<WindowRecord> fWindows;
@@ -2783,9 +2845,68 @@ private:
     // The most recently active window that is not private.
     BMessenger FrontNormalWindow() const
     {
-        for (const auto& window : fWindows) if (!window.privateBrowsing && window.webApp.empty()) return window.messenger;
+        return FrontWindow(false, false);
+    }
+    // The frontmost window that takes tabs.
+    BMessenger FrontWindow(bool privateBrowsing, bool tor) const
+    {
+        for (const auto& window : fWindows)
+            if (window.privateBrowsing == privateBrowsing && window.tor == tor && window.webApp.empty() && !window.onePage) return window.messenger;
         return BMessenger();
     }
+#if SUMMIT_MODERN_WEBKIT
+    // The place the link rules (#715) name; false: it opens as usual.
+    bool OpenRoutedLink(const std::string& url, const std::string& source, bool external = true)
+    {
+        if (source == summit::kRoutedArgument) return false;
+        const auto place = summit::PlaceOfLink(url, source, external);
+        if (!place) return false;
+        if (!place->profile.empty()) {
+            std::string error;
+            return summit::StartProfile(place->profile, false, error, url) == B_OK;
+        }
+        if (place->target == summit::routing::Target::Tab) {
+            if (auto window = FrontNormalWindow(); window.IsValid()) {
+                BMessage open(summit::kNewTab);
+                open.AddString("url", url.c_str());
+                open.AddUInt32("container", place->container);
+                if (place->space.empty()) open.AddBool("external", true);
+                else open.AddString("space", place->space.c_str());
+                window.SendMessage(&open);
+                return true;
+            }
+        }
+        summit::BrowserWindowOptions options;
+        options.urls.push_back(url);
+        options.container = place->container;
+        options.session.space = place->space;
+        options.privateBrowsing = place->target == summit::routing::Target::PrivateWindow;
+        options.smallWindow = place->target == summit::routing::Target::SmallWindow;
+        options.frame = options.smallWindow ? summit::SmallWindowFrame() : CascadedFrame();
+        OpenWindow(options);
+        return true;
+    }
+    // From a small window (#716), or a routed link: a tab in a main window of its kind.
+    void OpenInMainWindow(const BMessage& request)
+    {
+        const char* url = request.GetString("url", "");
+        summit::BrowserWindowOptions options;
+        options.privateBrowsing = request.GetBool("private", false);
+        options.tor = request.GetBool("tor", false);
+        if (auto window = FrontWindow(options.privateBrowsing || options.tor, options.tor); window.IsValid()) {
+            const bool background = request.GetBool("background", false);
+            BMessage open(background ? summit::kOpenLinkInNewTab : summit::kNewTab);
+            open.AddString("url", url);
+            open.AddUInt32("container", request.GetUInt32("container", 0));
+            window.SendMessage(&open);
+            return;
+        }
+        options.urls.push_back(url);
+        options.container = request.GetUInt32("container", 0);
+        options.frame = CascadedFrame();
+        OpenWindow(options);
+    }
+#endif
     void OpenInNormalWindow(const std::string& url, bool syncAuthorization = false)
     {
         if (auto window = FrontNormalWindow(); window.IsValid()) {
@@ -3422,6 +3543,9 @@ private:
     void GiveLinkPrivacyChoices()
     {
         if (!fShared) return;
+#ifdef B_WEBKIT_HAS_LINK_ROUTER
+        BWebKitView::SetLinkRouter(summit::RoutesPageLink);
+#endif
         auto choices = fShared->Read([](const summit::Profile& profile) {
             summit::LinkPrivacyService::Choices choices;
             choices.removeParameters = profile.removeTrackingParameters;
@@ -3433,6 +3557,13 @@ private:
             return choices;
         });
         summit::LinkPrivacyService::Shared().SetChoices(std::move(choices));
+#if SUMMIT_MODERN_WEBKIT
+        // Where links open, and names rewritten (#715).
+        auto [rules, spaces] = fShared->Read([](const summit::Profile& profile) {
+            return std::pair { profile.linkRouting, summit::OrderedSpaces(profile.spaces, profile.spaceContainers) };
+        });
+        summit::SetLinkRules(std::move(rules), std::move(spaces));
+#endif
     }
 #if SUMMIT_MODERN_WEBKIT
     // Temporary containers at start (#634): last run's are removed with
@@ -4991,7 +5122,7 @@ private:
         if (message.FindMessenger("target", &target) != B_OK && message.FindPoint("where", &where) == B_OK) {
             for (const auto& record : fWindows) {
                 // Not a web app's window, which shows only its own pages.
-                if (record.messenger == source || record.privateBrowsing != privateTab || record.tor != torTab || !record.webApp.empty()) continue;
+                if (record.messenger == source || record.privateBrowsing != privateTab || record.tor != torTab || !record.webApp.empty() || record.onePage) continue;
                 // status_t: B_OK (0) is success. Testing it as a bool kept every locked
                 // window locked for good (#273).
                 if (record.window->LockWithTimeout(200000) != B_OK) continue;
@@ -5000,6 +5131,7 @@ private:
                 if (under) { target = record.messenger; break; }
             }
         }
+        if (message.GetBool("main", false)) target = FrontWindow(privateTab || torTab, torTab);
         if (!target.IsValid()) {
             // A window's only tab dropped outside every window stays put.
             if (message.GetBool("last", false)) return;
@@ -5088,7 +5220,8 @@ private:
         if (!options.focused)
             for (const auto& other : fWindows)
                 if (other.window && other.window->IsActive()) { behind = other.window; break; }
-        fWindows.insert(fWindows.begin(), {BMessenger(window), window, options.key, options.privateBrowsing, options.tor, options.webApp});
+        fWindows.insert(fWindows.begin(), {BMessenger(window), window, options.key, options.privateBrowsing, options.tor, options.webApp,
+            options.popup || options.extensionPopup || options.smallWindow});
 #if SUMMIT_MODERN_WEBKIT
         if (!fExtensionTheme.IsEmpty()) window->PostMessage(&fExtensionTheme);
 #endif
@@ -6428,6 +6561,10 @@ private:
 #if SUMMIT_MODERN_WEBKIT
         if (!fAutomation.empty()) arguments.insert(arguments.end(), {"--automation", fAutomation});
 #endif
+#if SUMMIT_MODERN_WEBKIT
+        if (fURLSource == summit::kRoutedArgument) arguments.push_back(summit::kRoutedArgument);
+        else if (!fURLSource.empty()) start.AddString("source", fURLSource.c_str());
+#endif
         arguments.insert(arguments.end(), fURLs.begin(), fURLs.end());
 #if SUMMIT_MODERN_WEBKIT
         // Browser profiles (#157).
@@ -6671,6 +6808,10 @@ private:
     int fExitStatus = 0;
     std::filesystem::path fProfile;
     std::vector<std::string> fURLs;
+#if SUMMIT_MODERN_WEBKIT
+    // Where they come from: an application's signature, or kRoutedArgument.
+    std::string fURLSource;
+#endif
     // --automation ADDRESS:PORT (StartAutomation), empty without it.
     std::string fAutomation;
     // The profile is Summit's own settings folder (no --profile).

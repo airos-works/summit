@@ -1,6 +1,7 @@
 #include "core/OwnConnections.h"
 #include "core/ListsManifest.h"
 #include "LinkPrivacyService.h"
+#include "LinkRouter.h"
 #include "Containers.h"
 #include "Messages.h"
 #include "SafeBrowsingService.h"
@@ -10,10 +11,12 @@
 #include <Resources.h>
 #include <Roster.h>
 #include <nlohmann/json.hpp>
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <ctime>
 #include <fstream>
+#include <map>
 #include <optional>
 #include <sstream>
 
@@ -87,6 +90,7 @@ public:
     bool FilterNavigation(const BWebKitNavigationFilterRequest& request, std::string& replacement) override
     {
         auto cleaned = Clean(request);
+        if (auto rewritten = OtherName(request, cleaned ? *cleaned : std::string(request.url ? request.url : ""))) cleaned = std::move(rewritten);
         if (Route(request, cleaned ? *cleaned : std::string(request.url ? request.url : ""))) {
             replacement = B_WEBKIT_NAVIGATION_DROP;
             return true;
@@ -97,6 +101,25 @@ public:
     }
 
 private:
+    // Another site name for the page (#715), once a navigation: the site may
+    // redirect back to the first one.
+    std::optional<std::string> OtherName(const BWebKitNavigationFilterRequest& request, const std::string& url)
+    {
+        const auto rules = LinkRules();
+        if (rules->rewrites.empty() || request.formSubmission) return std::nullopt;
+        BLooper* looper = nullptr;
+        const auto* view = request.view.Target(&looper);
+        std::lock_guard lock(fRewrittenLock);
+        const auto last = fRewritten.find(view);
+        // The engine asks about the address given to it as a navigation of its own.
+        if (last != fRewritten.end() && !request.redirect && last->second != url) fRewritten.erase(last);
+        else if (last != fRewritten.end()) return std::nullopt;
+        auto rewritten = routing::Rewrite(*rules, url);
+        // Views long gone leave their addresses here.
+        if (fRewritten.size() > 256) fRewritten.clear();
+        if (rewritten) fRewritten[view] = *rewritten;
+        return rewritten;
+    }
     // Website rules (#635): true when the navigation goes to a new tab of
     // the container a rule names instead (the window opens it).
     bool Route(const BWebKitNavigationFilterRequest& request, const std::string& url)
@@ -197,6 +220,8 @@ private:
     LinkPrivacyService& fService;
     bool fPrivate;
     uint32 fContainer;
+    std::mutex fRewrittenLock;
+    std::map<const BHandler*, std::string> fRewritten;
 };
 
 LinkPrivacyService& LinkPrivacyService::Shared()

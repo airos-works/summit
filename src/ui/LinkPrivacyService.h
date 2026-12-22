@@ -64,9 +64,11 @@ public:
     // Updates the lists now (Preferences › Privacy › Update).
     void UpdateNow();
 
+    // The lists in use; null until they are read.
+    std::shared_ptr<const linkprivacy::Rules> Rules() const;
+
 private:
     class NavigationFilter;
-    std::shared_ptr<const linkprivacy::Rules> Rules() const;
     void Load();
     void Run();
     bool Update(std::string& error);
