@@ -97,6 +97,13 @@ int main()
     stack.Clear();
     Expect(!stack.CanUndo() && !stack.CanRedo(), "clear");
 
+    // The strip an undo goes back to.
+    using Ids = std::vector<int>;
+    Expect(OrderAfterUndo(Ids { 3, 1, 2 }, Ids { 1, 2, 3 }) == Ids { 1, 2, 3 }, "moved back");
+    Expect(OrderAfterUndo(Ids { 1, 9, 3, 8 }, Ids { 3, 2, 1 }) == Ids { 3, 8, 1, 9 }, "closed since, opened since");
+    Expect(OrderAfterUndo(Ids { 9, 8, 1 }, Ids { 1 }) == Ids { 9, 8, 1 }, "opened first");
+    Expect(OrderAfterUndo(Ids { 1, 2 }, Ids { }) == Ids { 1, 2 }, "nothing saved");
+
     // The session keeps names and icons, for closed tabs too.
     Profile profile;
     WindowSession window;

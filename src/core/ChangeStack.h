@@ -14,12 +14,14 @@
 //   page or in the window, has the focus; then the keys are the field's.
 // - Opening, selecting and loading a page are not changes. A tab opened
 //   since stays where it is; a tab closed since is skipped.
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
 #include <optional>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace summit {
 
@@ -74,5 +76,22 @@ private:
     int64_t fLast = 0;
     bool fOpen = false;
 };
+
+// The order of a strip that goes back to saved: the tabs saved names, in its
+// order, as far as they are open (now lists the open ones, reopened ones
+// too); a tab opened since keeps its place after its left neighbour.
+template<typename Id>
+std::vector<Id> OrderAfterUndo(const std::vector<Id>& now, const std::vector<Id>& saved)
+{
+    auto has = [](const std::vector<Id>& list, const Id& id) { return std::find(list.begin(), list.end(), id) != list.end(); };
+    std::vector<Id> order;
+    for (const auto& id : saved) if (has(now, id) && !has(order, id)) order.push_back(id);
+    for (size_t i = 0; i < now.size(); ++i) {
+        if (has(order, now[i])) continue;
+        // now[i - 1] is in order already: saved, or put there before.
+        order.insert(i ? std::next(std::find(order.begin(), order.end(), now[i - 1])) : order.begin(), now[i]);
+    }
+    return order;
+}
 
 } // namespace summit
