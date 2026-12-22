@@ -123,6 +123,7 @@ void BrowserWindow::ReadTabPreferences()
 {
     fTabPrefs = fShared->Read([](const Profile& profile) { return profile.tabPreferences; });
     ReadMousePreferences();
+    ReadPageToolPreferences();
     PublishOpenTabs();
     if (fTabStrip) fTabStrip->SetHoverCards(fTabPrefs.hoverCards);
     if (!fTabPrefs.hoverCards) CloseTabCard();

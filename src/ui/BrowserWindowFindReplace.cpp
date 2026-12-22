@@ -222,6 +222,7 @@ void BrowserWindow::FindReplaceCommand(BMessage& message)
             fFindBar->Hide();
             if (auto* tab = ActiveTab(); tab && tab->view) tab->view->HideFindUI();
         }
+        PageToolsLeavePage();
         if (!ReplaceBarShown()) bar.view->Show();
         StartReplace();
         bar.find->MakeFocus();

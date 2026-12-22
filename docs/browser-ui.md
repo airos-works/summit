@@ -858,6 +858,11 @@ tab.
 - Text in a frame of another site gets none: the frame does not know where it is
   in the window. Same-site frames and open shadow trees work.
 
+On air/OS and Haiku the switch is in Preferences › General, below the search
+engine (`src/ui/BrowserWindowPageTools.cpp`). Pages that are open when it is turned on
+have the button after their next load. The search opens in a new tab in the
+page's container, in a private or Tor window with that window's search engine.
+
 ## Jump to Selection and Use Selection for Find (#740)
 
 Shared scripts: `src/core/PageSelection.{h,cpp}`. Jump to Selection scrolls the
@@ -899,3 +904,11 @@ canvas and WebGL are (checked in Summit for Linux with software rendering).
   the page without scrolling. In an air/OS VM: the view, parts off screen, 1121 x
   4096 points in 0.12 s, canvas and WebGL, 150 % zoom and 200 %
   display scale. The Linux and Windows calls have not been run yet.
+
+On air/OS and Haiku the three are in File › Capture Page and in the address
+field's commands (`src/ui/BrowserWindowCapture.cpp`). The picture opens in a small
+window with its size, Copy and Save…, which suggests the Downloads folder
+(`src/ui/CapturedPictureWindow.cpp`). Copy puts a PNG file on the clipboard and, up
+to 25 million pixels, also the plain bitmap that older programs read. While a full
+page is taken, a small window with Cancel shows over it; Escape cancels too, and so
+does another tab or page.

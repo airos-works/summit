@@ -162,6 +162,13 @@ constexpr uint32 kCloseFind = 'cfin';
 constexpr uint32 kFindReplace = 'frop', kCloseFindReplace = 'frcl', kReplaceEdited = 'fred', kReplaceNext = 'frnx',
     kReplacePrevious = 'frpv', kReplaceOne = 'fron', kReplaceAll = 'fral', kReplaceUndo = 'frun', kReplaceContinue = 'frco',
     kReplaceAnswer = 'fran';
+// The Search button beside selected text (#720): "text".
+constexpr uint32 kSearchSelection = 'srsl';
+// Pictures of the page (#711): the commands; Cancel; "serial" of the capture
+// for its next step, the engine's "bitmap" and the question's answer; "text"
+// for the status line once the picture was copied or saved.
+constexpr uint32 kCaptureVisible = 'pxvs', kCapturePage = 'pxpg', kCaptureArea = 'pxar', kCaptureCancel = 'pxcn',
+    kCaptureContinue = 'pxco', kCaptureTaken = 'pxtk', kCaptureAnswer = 'pxan', kCaptureSaved = 'pxsv';
 constexpr uint32 kFindSelection = 'fisl', kJumpToSelection = 'jpsl', kEmailPage = 'empg';
 constexpr uint32 kZoomIn = 'zmin';
 constexpr uint32 kZoomOut = 'zmot';

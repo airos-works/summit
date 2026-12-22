@@ -1593,6 +1593,11 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
     fSendPageMenu->SetEnabled(false);
     file->AddItem(fSendPageMenu);
     AddItem(file, "Save as PDF…", kSaveAsPDF, 'S', B_SHIFT_KEY);
+    auto* capture = new BMenu("Capture Page");
+    AddItem(capture, "Capture Visible Page", kCaptureVisible);
+    AddItem(capture, "Capture Full Page", kCapturePage);
+    AddItem(capture, "Capture Area", kCaptureArea);
+    file->AddItem(capture);
     AddItem(file, "Page Setup…", kPageSetup);
     AddItem(file, "Print…", kPrint, 'P');
 #endif
@@ -2353,6 +2358,8 @@ BrowserWindow::~BrowserWindow()
     QuitTabCards();
     QuitGroupPanel();
     QuitGestureLabel();
+    QuitSearchButton();
+    StopCapture();
     PublishOpenTabs();
     PublishMemorySaverTabs(fKey, BMessenger(), {});
 #endif
@@ -2975,6 +2982,8 @@ void BrowserWindow::AttachPageView(Tab& tab, BWebKitView* webView, bool extensio
     // Local: web pages cannot link to it, and its History rows can open file:// pages.
     webView->SetURLSchemeHandler("summit-page", BMessenger(this), B_WEBKIT_SCHEME_LOCAL);
     if (!extensionPage) AddPageScripts(webView, Unrecorded(tab));
+    tab.pageToolScripts = 0;
+    AddPageToolScripts(tab);
     // Page Tweaks (#637) and website colours (#643). A new view (also one
     // that replaces an unloaded tab's) starts at the plain text size and
     // without the last page's media.
@@ -3524,6 +3533,7 @@ void BrowserWindow::SelectTab(int64 id, bool forClose, const std::set<int64>& hi
         fSelected = id;
 #if SUMMIT_MODERN_WEBKIT
         ReplacePageChanged();
+        PageToolsLeavePage();
         LeaveSiteSearch();
         HideSuggestions();
         if (!forClose) fTabs[i].selectionOrder = ++fTabOrder;
@@ -4139,6 +4149,7 @@ void BrowserWindow::FrameMoved(BPoint where)
     BrowserWindowBase::FrameMoved(where);
     HideSuggestions();
 #if SUMMIT_MODERN_WEBKIT
+    HideSearchButton();
     PlaceDockedDeveloperTools();
     CloseAutoFill();
     fWebKitContext->SetBrowserWindowFrame(BMessenger(this), Frame());
@@ -4151,6 +4162,9 @@ void BrowserWindow::FrameResized(float width, float height)
 {
     BrowserWindowBase::FrameResized(width, height);
     HideSuggestions();
+#if SUMMIT_MODERN_WEBKIT
+    HideSearchButton();
+#endif
     // A Tor window's page area keeps a rounded size (#462): after the user
     // resizes or zooms it, the window is fitted again once it stops changing.
     if (fTor && fTorSized) {
@@ -5243,6 +5257,7 @@ void BrowserWindow::DispatchMessage(BMessage* message, BHandler* handler)
         return;
     }
     if (message && GestureMouse(*message, handler)) return;
+    if (message && fSearchButtonShown && message->what == B_KEY_DOWN && message->GetString("bytes", "")[0] == B_ESCAPE) HideSearchButton();
     // The user clicked or typed: the page's next download is theirs (#436).
     if (message && (message->what == B_MOUSE_DOWN || message->what == B_KEY_DOWN) && dynamic_cast<BWebKitView*>(handler))
         if (auto* tab = ActiveTab(); tab && handler == tab->view) tab->downloadsSinceInput = 0;
@@ -5341,6 +5356,11 @@ void BrowserWindow::DispatchMessage(BMessage* message, BHandler* handler)
     if (fFullScreenTab && message && message->what == B_KEY_DOWN
         && message->GetString("bytes", "")[0] == B_ESCAPE) {
         ExitPageFullScreen();
+        return;
+    }
+    // An area is chosen in the page, which has its own Escape.
+    if (fCapture.progress && message && message->what == B_KEY_DOWN && message->GetString("bytes", "")[0] == B_ESCAPE) {
+        StopCapture("Capture cancelled");
         return;
     }
     if (fPreviewPage && message && message->what == B_KEY_DOWN && message->GetString("bytes", "")[0] == B_ESCAPE) {
@@ -5712,7 +5732,10 @@ void BrowserWindow::WindowActivated(bool active)
 #if SUMMIT_MODERN_WEBKIT
     if (!active && fTabCycle.Active()) { fTabCycle.Cancel(); HideTabSwitcher(); fStatus->SetText(""); }
     if (!active && fCardTab && !fCardFocused) CloseTabCard();
-    if (!active) CancelGesture();
+    if (!active) {
+        CancelGesture();
+        HideSearchButton();
+    }
     if (fTabStrip && fExtensionColors.HasUInt32("frame_inactive")) fTabStrip->Invalidate();
 #endif
     SyncBrowserWindow();
@@ -7004,6 +7027,7 @@ void BrowserWindow::SetTabZoom(Tab& tab, double zoom)
 {
     if (tab.zoomDisabled) zoom = 1.0;
     if (std::fabs(zoom - tab.pageZoom) >= 0.001) {
+        if (tab.id == fSelected) HideSearchButton();
         tab.view->SetZoomFactor(zoom);
         tab.pageZoom = zoom;
     }
@@ -8622,7 +8646,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
             if (HighlightLinkResult(*message)) break;
             if (SearchLinksResult(*message)) break;
             if (UndoFocusResult(*message)) break;
-            if (ReplaceResult(*message) || SelectionResult(*message)) break;
+            if (ReplaceResult(*message) || SelectionResult(*message) || CaptureResult(*message)) break;
             if (TrackChangesResult(*message)) break;
             if (EnergyFormResult(*message) || MemorySaverFormResult(*message)) break;
 #endif
@@ -9474,10 +9498,16 @@ void BrowserWindow::MessageReceived(BMessage* message)
             break;
         case kFindSelection: case kJumpToSelection: SelectionCommand(message->what); break;
         case kEmailPage: EmailPageAddress(); break;
+        case kCaptureVisible: case kCapturePage: case kCaptureArea: case kCaptureCancel: case kCaptureContinue:
+        case kCaptureTaken: case kCaptureAnswer: case kCaptureSaved:
+            CaptureMessage(*message);
+            break;
+        case kSearchSelection: SearchSelection(message->GetString("text", "")); break;
 #endif
         case kFind:
 #if SUMMIT_MODERN_WEBKIT
             if (ReplaceBarShown()) fReplace.view->Hide();
+            PageToolsLeavePage();
 #endif
             if (fFindBar->IsHidden(fFindBar)) fFindBar->Show(); fFindText->MakeFocus(); fFindText->TextView()->SelectAll(); break;
         case kCloseFind:
@@ -11102,7 +11132,10 @@ void BrowserWindow::WebKitStateChanged(const BMessage& message)
             if (tab->id == fSelected) RefreshNoticeBar();
         }
         tab->loadGeneration = generation;
-        if (tab->id == fSelected) ReplacePageChanged();
+        if (tab->id == fSelected) {
+            ReplacePageChanged();
+            PageToolsLeavePage();
+        }
         tab->connectionCertificate.MakeEmpty();
         message.FindMessage("connectionCertificate", &tab->connectionCertificate);
         if (message.FindString("loadOutcome", &value) == B_OK && value) tab->loadOutcome = value;

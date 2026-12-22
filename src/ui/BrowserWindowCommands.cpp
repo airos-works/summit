@@ -46,6 +46,7 @@ constexpr Binding kBindings[] = {
     {"reader", kToggleReader, false}, {"picture-in-picture", kPictureInPicture}, {"translate-page", kTranslatePage},
     {"find", kFind}, {"find-replace", kFindReplace}, {"find-selection", kFindSelection},
     {"jump-to-selection", kJumpToSelection}, {"email-page", kEmailPage}, {"print", kPrint}, {"save-page", kSavePage}, {"save-pdf", kSaveAsPDF},
+    {"capture-visible", kCaptureVisible}, {"capture-page", kCapturePage}, {"capture-area", kCaptureArea},
     {"view-source", kViewPageSource}, {"developer-tools", kShowDeveloperTools}, {"responsive-design", kResponsiveDesign},
     {"zoom-in", kZoomIn}, {"zoom-out", kZoomOut}, {"actual-size", kZoomReset}, {"bookmark", kBookmark},
     {"show-bookmarks", kShowBookmarks}, {"show-history", kShowHistory}, {"clear-history", kClearHistory},

@@ -344,6 +344,9 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
             .End()
             .Add(bangsHint)
 #if SUMMIT_MODERN_WEBKIT
+            .Add(new ProfileCheckBox("selection-search", "Show a Search button at selected text", state.profile,
+                [](const Profile& profile) { return profile.selectionSearchButton; },
+                [](Profile& profile, bool on) { profile.selectionSearchButton = on; }))
             .Add(new SearchEnginePreferences(state.profile))
 #endif
             .AddStrut(4)
@@ -400,6 +403,9 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
             .Add(fVerticalTabs)
             .Add(fWebsiteColors)
 #if SUMMIT_MODERN_WEBKIT
+            .Add(new ProfileCheckBox("scroll-toolbar", "Hide the toolbar while scrolling down", state.profile,
+                [](const Profile& profile) { return profile.hideToolbarWhileScrolling; },
+                [](Profile& profile, bool on) { profile.hideToolbarWhileScrolling = on; }))
             .AddStrut(2)
             .Add(fVpnButton)
             .Add(fVpnLock)

@@ -133,6 +133,8 @@ void BrowserWindow::ConcealChrome()
             wanted.push_back(view);
         if (!sidebar) wanted.push_back(fTabRow);
     }
+    // Gone while the page is scrolled down (#732).
+    if (!hides && fScrollToolbar.Hidden()) wanted = {static_cast<BView*>(fToolbar), fBookmarksRow};
     // Focus Mode: the sidebar too, and the status line; Compact Mode: the
     // sidebar until the left edge reveals it.
     if (hides && sidebar && (fFocus || !fRevealSide)) wanted.push_back(fTabRow);
@@ -171,6 +173,7 @@ void BrowserWindow::ConcealChrome()
 
 void BrowserWindow::RevealChrome(bool top, bool side)
 {
+    if (top) ShowScrolledToolbar();
     if (!ChromeHides()) return;
     const bool sidebar = fTabRow->Parent() == static_cast<BView*>(fTabSplit);
     // Focus Mode shows the toolbar alone.
@@ -212,7 +215,7 @@ bool BrowserWindow::ChromeHeld() const
 void BrowserWindow::ChromePointerMoved(BPoint where)
 {
     fChromePointer = where;
-    if (!ChromeHides()) return;
+    if (!ChromeHides() && !fScrollToolbar.Hidden()) return;
     const BRect bounds = Bounds();
     const bool sidebar = fTabRow->Parent() == static_cast<BView*>(fTabSplit) && fCompact && !fFocus;
     int zone = 0;
@@ -233,12 +236,18 @@ void BrowserWindow::ChromePointerMoved(BPoint where)
 
 void BrowserWindow::ChromeTick()
 {
+    const bigtime_t now = system_time();
     if (!ChromeHides()) {
+        // The toolbar that went with the scrolling comes back for a pointer
+        // that rests at the top, until the page is scrolled down again.
+        if (fScrollToolbar.Hidden() && fEdgeZone == 1) {
+            if (now - fEdgeSince < kEdgeRest) return;
+            ShowScrolledToolbar();
+        }
         fChromeTimer.reset();
         fEdgeZone = 0;
         return;
     }
-    const bigtime_t now = system_time();
     // A rest in an edge zone reveals its part.
     if (fEdgeZone && now - fEdgeSince >= kEdgeRest) {
         const int zone = fEdgeZone;

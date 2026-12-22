@@ -1,7 +1,10 @@
 #pragma once
 #include "core/FindReplace.h"
+#include "core/PageCapture.h"
 #include "core/MouseGestures.h"
 #include "core/PageProtections.h"
+#include "core/ScrollChrome.h"
+#include "core/SelectionSearch.h"
 #include "core/Profile.h"
 #include "core/FeedPages.h"
 #include "core/TabTiling.h"
@@ -270,6 +273,8 @@ private:
         int64 id;
         BrowserWebView* view;
         std::string url, title;
+        // The scripts of BrowserWindowPageTools.cpp its view has (bits).
+        uint32 pageToolScripts = 0;
         bool loading = false, back = false, forward = false;
         // The page captures the camera, microphone or a screen.
         bool capturingCamera = false, capturingMicrophone = false, capturingScreen = false;
@@ -1102,6 +1107,19 @@ private:
     void SmallWindowCommand();
     void OpenSmallWindow(const std::string& url);
     bool OpenInMainWindow(const std::string& url, bool background, uint32 container);
+    // The Search button beside selected text (#720) and the toolbar that goes while scrolling down (#732).
+    void AddPageToolScripts(Tab&);
+    void ReadPageToolPreferences();
+    bool PageToolMessage(Tab*, const std::string& name, const BMessage&);
+    void ShowSearchButton(Tab&, const selectionsearch::Selection&);
+    void HideSearchButton();
+    void SearchSelection(const std::string& text);
+    void ShowScrolledToolbar();
+    void PageToolsLeavePage();
+    void QuitSearchButton();
+    bool fSelectionSearch = false, fScrollHides = false, fSearchButtonShown = false;
+    BWindow* fSearchButton = nullptr;
+    scrollchrome::Toolbar fScrollToolbar { 40 };
     // Find and Replace in the page's text fields (#710), and the commands
     // about the selection and the page's address (#740).
     BView* BuildReplaceBar();
@@ -1114,6 +1132,29 @@ private:
     void FindReplaceCommand(BMessage&);
     void SelectionCommand(uint32 what);
     bool SelectionResult(const BMessage&);
+    // Pictures of the page (#711, BrowserWindowCapture.cpp).
+    struct Capture {
+        enum class Step { None, Preparing, Hiding, Measuring, Asking, Taking, Picking } step = Step::None;
+        uint32 what = 0;            // the command
+        int64 tab = 0;
+        uint64 generation = 0;
+        uint32 serial = 0;          // tells late answers apart
+        bool picking = false;       // the area's overlay is there
+        pagecapture::Area area;
+        pagecapture::Plan plan;
+        size_t next = 0;            // tile
+        std::unique_ptr<BBitmap> picture;
+        BWindow* progress = nullptr;
+        BMessenger question;
+    } fCapture;
+    void CaptureCommand(uint32 what);
+    Tab* CaptureTab();
+    void CaptureStep(Capture::Step, const char* script);
+    void StopCapture(const std::string& said = {});
+    bool CaptureResult(const BMessage&);
+    void CaptureTiles();
+    void CaptureTaken(std::unique_ptr<BBitmap>);
+    void CaptureMessage(BMessage&);
     void EmailPageAddress();
     struct {
         BGroupView* view = nullptr;

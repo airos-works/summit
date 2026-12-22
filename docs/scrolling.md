@@ -148,6 +148,13 @@ while the setting is on.
 - An element that is scrolled in the page's place (at least 60 % of the view)
   counts as the page; smaller lists do not.
 
+On air/OS and Haiku (Preferences › General › Appearance, `ConcealChrome` in
+`src/ui/BrowserWindowCompact.cpp`) the toolbar and the bookmarks bar go in one
+step, not a slide: every step would lay the page out again. The tabs stay.
+A pointer that rests at the window's top edge brings them back, as do Command+L,
+Find in Page and another tab. Compact Mode, Focus Mode, pop-up windows and web
+apps have rules of their own and are left alone.
+
 ## Middle-click autoscroll (#718)
 
 A middle click on the page starts scrolling by the pointer's distance from the

@@ -34,6 +34,8 @@ const std::vector<Setting> kSettings {
     {"background-notifications", "Keep running after the last window closes", "general", "background, notifications, quit, deskbar", A},
     {"recent-tabs", "Cycle through recently used tabs with Ctrl+Tab", "general", "tab switching, recent order, mru", D},
     {"tab-switcher", "Show cards of the tabs while Ctrl+Tab is held", "general", "tab switcher, thumbnails, previews, ctrl tab", D},
+    {"selection-search", "Show a Search button at selected text", "general", "highlight, selection, quick search", A},
+    {"scroll-toolbar", "Hide the toolbar while scrolling down", "general", "auto hide, address bar, more room, compact", A},
     {"tab-cards", "Show a card with the page when pointing at a tab", "general", "hover card, thumbnail, preview, memory use", D},
     {"tabs-next", "Open new tabs next to the current tab", "general", "new tab position, tab order", All4},
     {"tabs-opener", "Return to the opener when closing a tab", "general", "close tab, parent tab", All4, "Closing a tab goes back to the tab that opened it"},

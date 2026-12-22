@@ -301,6 +301,7 @@ void BrowserWindow::PageScriptMessage(BMessage& message)
         if (token) BWebKitView::ReplyToScriptMessage(token, reply.c_str());
         return;
     }
+    if (PageToolMessage(tab, name, message)) return;
     if (name == sincelastvisit::kHandlerName) {
         SinceLastVisitMessage(tab, message, token);
         return;
