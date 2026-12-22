@@ -1,4 +1,8 @@
 #include "McpHttp.h"
+#ifdef _WIN32
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#else
 #include <arpa/inet.h>
 #include <fcntl.h>
 #include <netinet/in.h>
@@ -6,15 +10,75 @@
 #include <poll.h>
 #include <sys/socket.h>
 #include <unistd.h>
+#endif
 #include <algorithm>
 #include <cerrno>
 #include <chrono>
 #include <cstring>
 #include <mutex>
+#include <system_error>
 #include <thread>
 
 namespace summit::mcp {
 namespace {
+#ifdef _WIN32
+using Socket = SOCKET;
+constexpr Socket kNoSocket = INVALID_SOCKET;
+constexpr int kAddressInUse = WSAEADDRINUSE;
+int LastError() { return WSAGetLastError(); }
+bool Interrupted() { return false; }
+void Close(Socket socket) { closesocket(socket); }
+int Poll(pollfd* waits, unsigned count, int milliseconds) { return WSAPoll(waits, count, milliseconds); }
+void NotInherited(Socket socket) { SetHandleInformation(reinterpret_cast<HANDLE>(socket), HANDLE_FLAG_INHERIT, 0); }
+void PrepareSockets()
+{
+    static const int started = [] { WSADATA data; return WSAStartup(MAKEWORD(2, 2), &data); }();
+    (void)started;
+}
+// Two servers could share a port with SO_REUSEADDR.
+constexpr int kListenOption = SO_EXCLUSIVEADDRUSE;
+// Windows waits for sockets only: one that hears itself.
+bool MakeSignal(Socket (&ends)[2])
+{
+    sockaddr_in address {};
+    address.sin_family = AF_INET;
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    int length = sizeof(address);
+    ends[0] = socket(AF_INET, SOCK_DGRAM, 0);
+    return ends[0] != kNoSocket && bind(ends[0], reinterpret_cast<sockaddr*>(&address), length) == 0
+        && getsockname(ends[0], reinterpret_cast<sockaddr*>(&address), &length) == 0
+        && connect(ends[0], reinterpret_cast<sockaddr*>(&address), length) == 0;
+}
+void Signal(const Socket (&ends)[2])
+{
+    const char stop = 0;
+    send(ends[0], &stop, 1, 0);
+}
+#else
+using Socket = int;
+constexpr Socket kNoSocket = -1;
+constexpr int kAddressInUse = EADDRINUSE;
+int LastError() { return errno; }
+bool Interrupted() { return errno == EINTR; }
+void Close(Socket socket) { close(socket); }
+int Poll(pollfd* waits, unsigned count, int milliseconds) { return poll(waits, count, milliseconds); }
+void NotInherited(Socket socket) { fcntl(socket, F_SETFD, FD_CLOEXEC); }
+void PrepareSockets() { }
+constexpr int kListenOption = SO_REUSEADDR;
+bool MakeSignal(Socket (&ends)[2]) { return pipe(ends) == 0; }
+void Signal(const Socket (&ends)[2])
+{
+    const char stop = 0;
+    if (write(ends[1], &stop, 1) < 0) { }
+}
+#endif
+std::string ErrorText(int error) { return std::system_category().message(error); }
+void SetOption(Socket socket, int level, int option)
+{
+    const int on = 1;
+    setsockopt(socket, level, option, reinterpret_cast<const char*>(&on), sizeof(on));
+}
+
 constexpr size_t kMaximumHeader = 64 * 1024;
 constexpr size_t kMaximumBody = 32 * 1024 * 1024;
 // A connection with no request for this long is closed.
@@ -63,12 +127,13 @@ std::string Response(int status, const std::string& type, const std::string& bod
     return response;
 }
 
-bool SendAll(int fd, const std::string& data)
+bool SendAll(Socket socket, const std::string& data)
 {
     size_t done = 0;
     while (done < data.size()) {
-        const ssize_t written = send(fd, data.data() + done, data.size() - done, 0);
-        if (written < 0 && errno == EINTR) continue;
+        // An int's worth at a time: Windows counts in ints.
+        const auto written = send(socket, data.data() + done, static_cast<int>(std::min<size_t>(data.size() - done, 1 << 20)), 0);
+        if (written < 0 && Interrupted()) continue;
         if (written <= 0) return false;
         done += static_cast<size_t>(written);
     }
@@ -236,17 +301,17 @@ std::string RespondHttp(Server& server, const HttpOptions& options, const HttpRe
 
 struct HttpServer::State {
     std::atomic<bool> running { false };
-    std::atomic<int> listener { -1 };
+    std::atomic<Socket> listener { kNoSocket };
     std::atomic<uint64_t> requests { 0 };
     mutable std::mutex lock;
     std::string lastPeer;
     // Stop() writes to it: the server's threads wait for their sockets and
     // this, without waking four times a second to look at running (#621).
-    int stop[2] { -1, -1 };
+    Socket stop[2] { kNoSocket, kNoSocket };
     ~State()
     {
-        for (int fd : stop)
-            if (fd >= 0) close(fd);
+        for (Socket end : stop)
+            if (end != kNoSocket) Close(end);
     }
 };
 
@@ -264,59 +329,60 @@ std::string HttpServer::Start()
 {
     if (IsRunning()) return { };
     if (fOptions.token.empty() && !fOptions.handler) return "no access token";
-    const int fd = socket(AF_INET, SOCK_STREAM, 0);
-    if (fd < 0) return std::strerror(errno);
+    PrepareSockets();
+    const Socket fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (fd == kNoSocket) return ErrorText(LastError());
     // Processes Summit starts (the engine's, a restarted Summit) must not
     // keep the port.
-    fcntl(fd, F_SETFD, FD_CLOEXEC);
-    int one = 1;
-    setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+    NotInherited(fd);
+    SetOption(fd, SOL_SOCKET, kListenOption);
     sockaddr_in address {};
     address.sin_family = AF_INET;
     address.sin_port = htons(fOptions.port);
     if (inet_pton(AF_INET, fOptions.address.c_str(), &address.sin_addr) != 1) {
-        close(fd);
+        Close(fd);
         return "not an IPv4 address: " + fOptions.address;
     }
     // A server just stopped closes its socket within a quarter of a second.
     // Sleeping may change errno (it does on macOS), so keep bind's.
     int failure = 0;
     for (int attempt = 0; attempt < 8; ++attempt) {
-        failure = bind(fd, reinterpret_cast<sockaddr*>(&address), sizeof(address)) == 0 ? 0 : errno;
-        if (failure != EADDRINUSE) break;
+        failure = bind(fd, reinterpret_cast<sockaddr*>(&address), sizeof(address)) == 0 ? 0 : LastError();
+        if (failure != kAddressInUse) break;
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
     }
-    if (!failure && listen(fd, 16) < 0) failure = errno;
+    if (!failure && listen(fd, 16) < 0) failure = LastError();
     if (failure) {
-        const std::string error = failure == EADDRINUSE ? "port " + std::to_string(fOptions.port) + " is in use"
-            : std::strerror(failure);
-        close(fd);
+        const std::string error = failure == kAddressInUse ? "port " + std::to_string(fOptions.port) + " is in use"
+            : ErrorText(failure);
+        Close(fd);
         return error;
     }
     socklen_t length = sizeof(address);
     if (getsockname(fd, reinterpret_cast<sockaddr*>(&address), &length) == 0) fBoundPort = ntohs(address.sin_port);
     auto state = std::make_shared<State>();
     state->listener = fd;
-    if (pipe(state->stop) != 0) {
-        close(fd);
-        return std::strerror(errno);
+    if (!MakeSignal(state->stop)) {
+        const int error = LastError();
+        Close(fd);
+        return ErrorText(error);
     }
-    for (int end : state->stop) fcntl(end, F_SETFD, FD_CLOEXEC);
+    for (Socket end : state->stop)
+        if (end != kNoSocket) NotInherited(end);
     state->running = true;
     fState = state;
     std::thread([state, server = fServer, options = fOptions] {
         while (state->running) {
             pollfd waits[] { { state->listener, POLLIN, 0 }, { state->stop[0], POLLIN, 0 } };
-            const int ready = poll(waits, 2, -1);
+            const int ready = Poll(waits, 2, -1);
             if (!state->running) break;
             if (ready <= 0 || !(waits[0].revents & POLLIN)) continue;
             sockaddr_in peer {};
             socklen_t peerLength = sizeof(peer);
-            const int connection = accept(state->listener, reinterpret_cast<sockaddr*>(&peer), &peerLength);
-            if (connection < 0) continue;
-            fcntl(connection, F_SETFD, FD_CLOEXEC);
-            int on = 1;
-            setsockopt(connection, IPPROTO_TCP, TCP_NODELAY, &on, sizeof(on));
+            const Socket connection = accept(state->listener, reinterpret_cast<sockaddr*>(&peer), &peerLength);
+            if (connection == kNoSocket) continue;
+            NotInherited(connection);
+            SetOption(connection, IPPROTO_TCP, TCP_NODELAY);
             char name[INET_ADDRSTRLEN] = "?";
             inet_ntop(AF_INET, &peer.sin_addr, name, sizeof(name));
             const std::string peerName = std::string(name) + ":" + std::to_string(ntohs(peer.sin_port));
@@ -331,11 +397,11 @@ std::string HttpServer::Start()
                         pollfd waits[] { { connection, POLLIN, 0 }, { state->stop[0], POLLIN, 0 } };
                         // Stop() wakes it; an idle connection closes after kIdleMilliseconds.
                         int ready = 0;
-                        do ready = poll(waits, 2, kIdleMilliseconds);
-                        while (ready < 0 && errno == EINTR);
+                        do ready = Poll(waits, 2, kIdleMilliseconds);
+                        while (ready < 0 && Interrupted());
                         if (ready <= 0 || !state->running || !(waits[0].revents & (POLLIN | POLLHUP | POLLERR))) { parsed = -1; break; }
                         char chunk[65536];
-                        const ssize_t got = recv(connection, chunk, sizeof(chunk), 0);
+                        const auto got = recv(connection, chunk, sizeof(chunk), 0);
                         if (got <= 0) { parsed = -1; break; }
                         buffer.append(chunk, static_cast<size_t>(got));
                         parsed = ParseHttpRequest(buffer, request);
@@ -355,11 +421,11 @@ std::string HttpServer::Start()
                         : RespondHttp(*server, options, request, keepAlive);
                     if (!SendAll(connection, answer)) break;
                 }
-                close(connection);
+                Close(connection);
             }).detach();
         }
-        const int listener = state->listener.exchange(-1);
-        if (listener >= 0) close(listener);
+        const Socket listener = state->listener.exchange(kNoSocket);
+        if (listener != kNoSocket) Close(listener);
     }).detach();
     return { };
 }
@@ -368,8 +434,7 @@ void HttpServer::Stop()
 {
     if (!fState) return;
     fState->running = false;
-    const char stop = 0;
-    if (fState->stop[1] >= 0 && write(fState->stop[1], &stop, 1) < 0) { }
+    Signal(fState->stop);
     fState.reset();
 }
 

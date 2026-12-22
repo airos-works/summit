@@ -22,13 +22,13 @@ bool IsTestingSwitch(std::string_view name);
 // The command-line flag that keeps them in a release install.
 inline constexpr std::string_view kTestingArgument = "--testing";
 
-// Called first in main(). environ is the process's environment (names are
+// Called first in main(). environment is the process's environment (names are
 // read from "NAME=value" entries); ownFolder is the folder of Summit's
 // binary, where WEBKIT_EXEC_PATH may point (a bundle's own helpers).
 // Returns the switches that stay on in a release install started with
 // --testing (and records them for ActiveSwitches); without --testing it
 // unsets every switch and returns nothing. In other copies nothing changes.
-std::vector<std::string> GateEnvironment(bool releaseInstall, bool testingFlag, char** environ,
+std::vector<std::string> GateEnvironment(bool releaseInstall, bool testingFlag, char** environment,
     const std::string& ownFolder);
 
 // Whether the browser adds its page script NAME to pages (#614, for measuring

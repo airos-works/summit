@@ -24,7 +24,10 @@ std::string FormatBookmarkVisitTime(int64_t microseconds)
         || !std::strftime(date, sizeof(date), "%Y-%m-%d %H:%M:%S", &local))
         return std::to_string(microseconds) + " µs since Unix epoch";
 #ifdef _WIN32
-    const long minutes = static_cast<long>((_mkgmtime(&local) - clock) / 60);
+    // Before 1970: see TimeCompat.h.
+    std::tm utc = local;
+    if (clock < 86400) utc.tm_year += 400;
+    const long minutes = static_cast<long>((_mkgmtime(&utc) - (clock < 86400 ? kCalendarCycle : 0) - clock) / 60);
 #else
     // Haiku's strftime %z prints negative offsets as large positive numbers
     // on x86_64. localtime_r supplies the correct signed offset in tm_gmtoff.

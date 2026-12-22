@@ -34,13 +34,25 @@ constexpr std::string_view kSwitches[] = {
 // (#456).
 constexpr std::string_view kPrefixes[] = { "SUMMIT_SAFE_BROWSING_", "SUMMIT_WEBAUTHN_", "JSC_" };
 
+#ifdef _WIN32
+// An empty value removes the variable.
+void setenv(const char* name, const char* value, int) { _putenv_s(name, value); }
+void unsetenv(const char* name) { _putenv_s(name, ""); }
+#endif
+
 std::vector<std::string> gActive;
 std::vector<std::string> gIgnored;
 
 bool Inside(const std::string& path, const std::string& folder)
 {
     if (folder.empty() || path.size() < folder.size() || path.compare(0, folder.size(), folder)) return false;
-    return path.size() == folder.size() || path[folder.size()] == '/' || folder.back() == '/';
+    const auto separator = [](char c) {
+#ifdef _WIN32
+        if (c == '\\') return true;
+#endif
+        return c == '/';
+    };
+    return path.size() == folder.size() || separator(path[folder.size()]) || separator(folder.back());
 }
 
 } // namespace

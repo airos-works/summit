@@ -1,10 +1,16 @@
 #include "core/Mcp.h"
 #include "core/McpHttp.h"
 #include "core/McpInspector.h"
+#ifdef _WIN32
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#else
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
 #include <unistd.h>
+static int closesocket(int socket) { return close(socket); }
+#endif
 #include <iostream>
 #include <string>
 
@@ -166,18 +172,21 @@ static void TestHttpResponses()
 
 static std::string Exchange(uint16_t port, const std::string& text)
 {
-    const int fd = socket(AF_INET, SOCK_STREAM, 0);
+    const auto fd = socket(AF_INET, SOCK_STREAM, 0);
     sockaddr_in address {};
     address.sin_family = AF_INET;
     address.sin_port = htons(port);
     inet_pton(AF_INET, "127.0.0.1", &address.sin_addr);
-    if (connect(fd, reinterpret_cast<sockaddr*>(&address), sizeof(address)) != 0) { close(fd); return { }; }
-    send(fd, text.data(), text.size(), 0);
+    if (connect(fd, reinterpret_cast<sockaddr*>(&address), sizeof(address)) != 0) { closesocket(fd); return { }; }
+    send(fd, text.data(), static_cast<int>(text.size()), 0);
     std::string reply;
     char chunk[4096];
-    ssize_t got;
-    while ((got = recv(fd, chunk, sizeof(chunk), 0)) > 0) reply.append(chunk, static_cast<size_t>(got));
-    close(fd);
+    for (;;) {
+        const auto got = recv(fd, chunk, sizeof(chunk), 0);
+        if (got <= 0) break;
+        reply.append(chunk, static_cast<size_t>(got));
+    }
+    closesocket(fd);
     return reply;
 }
 

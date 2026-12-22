@@ -618,16 +618,21 @@ bool ReadVisitTimes(ImportDatabase& database, bool firefox, const std::map<int64
         if (available) {
             const std::string column = firefox ? "visit_date" : "visit_time";
             const std::string where = " FROM " + table + " WHERE " + (firefox ? "place_id" : "url") + "=" + std::to_string(id);
+            // The latest visits, and the last one of every quarter of an hour
+            // before them, from which SetHistoryVisitTimes takes the last of
+            // each day (days begin on a quarter everywhere). Not SQLite's
+            // date(): on Windows it does not tell local days apart.
+            size_t visits = 0;
+            int64_t quarter = -1;
             auto read = [&](void* row) {
                 auto time = database.Int(row, 0);
                 if (!firefox) time = time > kWindowsEpochSeconds * 1000000 ? time - kWindowsEpochSeconds * 1000000 : 0;
-                if (time > 0) times.push_back(time);
+                if (time <= 0) return;
+                if (visits++ < kRecentHistoryVisits || time / 900000000 != quarter) times.push_back(time);
+                quarter = time / 900000000;
             };
-            const auto recent = "SELECT " + column + where + " ORDER BY " + column + " DESC LIMIT " + std::to_string(kRecentHistoryVisits);
-            const auto epochSeconds = column + "/1000000" + (firefox ? "" : "-" + std::to_string(kWindowsEpochSeconds));
-            const auto daily = "SELECT MAX(" + column + ")" + where + " GROUP BY date(" + epochSeconds
-                + ", 'unixepoch', 'localtime') ORDER BY 1 DESC LIMIT " + std::to_string(kMaxEarlierVisits + 1);
-            if (!database.Query(recent.c_str(), read, error) || !database.Query(daily.c_str(), read, error)) return false;
+            const auto query = "SELECT " + column + where + " ORDER BY " + column + " DESC";
+            if (!database.Query(query.c_str(), read, error)) return false;
         }
         SetHistoryVisitTimes(history[index], std::move(times));
         if (transitionTypes && !history[index].visitTimes.empty()) {

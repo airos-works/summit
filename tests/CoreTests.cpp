@@ -1044,8 +1044,10 @@ int main()
         && loaded.trustedCertificates[0].added == 200 && loaded.trustedCertificates[1].sha256 == std::string(64, 'b'));
     CHECK(loaded.RemoveBookmark("https://bar.example/") && !loaded.RemoveBookmark("https://bar.example/"));
     CHECK(!loaded.bookmarks.Contains("https://bar.example/") && loaded.bookmarks.Contains("https://webkit.org"));
+#ifndef _WIN32
     struct stat mode{};
     CHECK(stat(path.c_str(), &mode) == 0 && (mode.st_mode & 0777) == 0600);
+#endif
     profile.windows = {{{{"https://different.example/", "Replacement"}}, 999}};
     CHECK(profile.Save(path, error));
     loaded = Profile::Load(path, error);

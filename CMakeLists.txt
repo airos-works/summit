@@ -57,11 +57,6 @@ if(MSVC)
     file(WRITE ${CMAKE_BINARY_DIR}/icu/unicode/ucnv.h "#include <icu.h>\n")
     target_include_directories(summit_core PRIVATE ${CMAKE_BINARY_DIR}/icu)
     target_link_libraries(summit_core PUBLIC icu ws2_32)
-    # Written for POSIX: file locks, sockets and the environment.
-    get_target_property(SUMMIT_CORE_SOURCES summit_core SOURCES)
-    list(REMOVE_ITEM SUMMIT_CORE_SOURCES src/core/BrowserProfiles.cpp src/core/McpHttp.cpp src/core/ProfileLock.cpp
-        src/core/TestingSwitches.cpp)
-    set_target_properties(summit_core PROPERTIES SOURCES "${SUMMIT_CORE_SOURCES}")
 else()
     target_compile_options(summit_core PRIVATE -Wall -Wextra -Wpedantic)
 endif()
@@ -287,10 +282,14 @@ add_test(NAME summit_tab_hygiene COMMAND summit_tab_hygiene_tests)
 add_executable(summit-cli tools/cli/summit-cli.cpp src/core/CommandLine.cpp)
 if(CMAKE_SYSTEM_NAME STREQUAL "Haiku")
     target_link_libraries(summit-cli PRIVATE network)
+elseif(WIN32)
+    target_link_libraries(summit-cli PRIVATE ws2_32)
 endif()
 target_include_directories(summit-cli PRIVATE src vendor)
 target_compile_features(summit-cli PRIVATE cxx_std_20)
-target_compile_options(summit-cli PRIVATE -Wall -Wextra)
+if(NOT MSVC)
+    target_compile_options(summit-cli PRIVATE -Wall -Wextra)
+endif()
 add_executable(summit_command_line_tests tests/CommandLineTests.cpp src/core/CommandLine.cpp)
 target_link_libraries(summit_command_line_tests PRIVATE summit_core)
 add_test(NAME summit_command_line COMMAND summit_command_line_tests $<TARGET_FILE:summit-cli>)
@@ -402,17 +401,14 @@ if(EXISTS ${SUMMIT_ENGINE_SPEECH_DIR}/SpeechEndpointerHaiku.h)
     target_compile_options(summit_engine_speech_endpoint_tests PRIVATE -Wall -Wextra -Wpedantic)
     add_test(NAME summit_engine_speech_endpoint COMMAND summit_engine_speech_endpoint_tests)
 endif()
-if(MSVC)
-    # Tests that do not build on Windows yet: ctest lists them as disabled, so
-    # the gap stays visible. Take a test out of the list when it is ported.
-    set_tests_properties(summit_core summit_testing_switches summit_mcp summit_mcp_clients summit_privacy_test
-        summit_command_line summit_extension_catalog PROPERTIES DISABLED ON)
-    # They need time zones by name (TZ=America/New_York), which the C library lacks.
-    set_tests_properties(summit_bookmark_date_queries summit_bookmark_visit_queries summit_bookmark_time_queries
-        summit_bookmark_transition_queries PROPERTIES DISABLED ON)
-    set_target_properties(summit_tests summit_testing_switches_tests summit_mcp_tests summit_mcp_clients_tests
-        summit_privacy_test_tests summit-cli summit_command_line_tests summit_extension_catalog_tests
-        PROPERTIES EXCLUDE_FROM_ALL ON)
+# The engine's file names for downloads, with Haiku's BString.
+set(SUMMIT_ENGINE_DOWNLOAD_DIR ${CMAKE_SOURCE_DIR}/.cache/WebKit/Source/WebKitLegacy/haiku/API)
+if(CMAKE_SYSTEM_NAME STREQUAL "Haiku" AND EXISTS ${SUMMIT_ENGINE_DOWNLOAD_DIR}/DownloadFilename.h)
+    add_executable(summit_engine_download_tests tests/EngineDownloadTests.cpp)
+    target_include_directories(summit_engine_download_tests PRIVATE ${SUMMIT_ENGINE_DOWNLOAD_DIR})
+    target_compile_options(summit_engine_download_tests PRIVATE "-DPLATFORM(name)=1")
+    target_link_libraries(summit_engine_download_tests PRIVATE be)
+    add_test(NAME summit_engine_download COMMAND summit_engine_download_tests)
 endif()
 if(CMAKE_SYSTEM_NAME STREQUAL "Haiku" AND NOT SUMMIT_TESTS_ONLY)
     if(SUMMIT_MODERN_WEBKIT)

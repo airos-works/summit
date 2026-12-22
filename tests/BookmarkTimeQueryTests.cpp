@@ -22,7 +22,7 @@ static bool SQL(const std::string& library, const std::filesystem::path& path, c
     auto exec = reinterpret_cast<int (*)(void*, const char*, void*, void*, char**)>(dlsym(handle, "sqlite3_exec"));
     auto close = reinterpret_cast<int (*)(void*)>(dlsym(handle, "sqlite3_close"));
     void* database = nullptr;
-    const bool ok = open && exec && close && open(path.string().c_str(), &database) == 0 && exec(database, sql.c_str(), nullptr, nullptr, nullptr) == 0;
+    const bool ok = open && exec && close && open(path.string().c_str(), &database) == 0 && exec(database, ("BEGIN;" + sql + "COMMIT;").c_str(), nullptr, nullptr, nullptr) == 0;
     if (database) close(database);
     dlclose(handle);
     return ok;

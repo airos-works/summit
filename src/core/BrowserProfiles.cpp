@@ -1,4 +1,5 @@
 #include "BrowserProfiles.h"
+#include "FileLock.h"
 #include <nlohmann/json.hpp>
 #include <algorithm>
 #include <cctype>
@@ -7,9 +8,6 @@
 #include <fstream>
 #include <set>
 #include <sstream>
-#include <fcntl.h>
-#include <sys/file.h>
-#include <unistd.h>
 
 namespace summit {
 using nlohmann::json;
@@ -118,19 +116,23 @@ bool BrowserProfiles::Save(const std::filesystem::path& base, std::string& error
     const std::string data = json({{"version", 1}, {"profiles", list}}).dump(2) + "\n";
     const auto path = base / kFile;
     const auto temporary = base / (std::string(kFile) + ".new");
-    const int fd = ::open(temporary.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+    const int fd = file::Open(temporary, true);
     if (fd < 0) {
         error = std::strerror(errno);
         return false;
     }
-    bool written = ::write(fd, data.data(), data.size()) == static_cast<ssize_t>(data.size()) && ::fsync(fd) == 0;
+    bool written = file::Write(fd, data) && file::Flush(fd);
     if (!written) error = std::strerror(errno);
-    ::close(fd);
-    if (written && ::rename(temporary.c_str(), path.c_str()) != 0) {
-        error = std::strerror(errno);
-        written = false;
+    file::Close(fd);
+    std::error_code failure;
+    if (written) {
+        std::filesystem::rename(temporary, path, failure);
+        if (failure) {
+            error = failure.message();
+            written = false;
+        }
     }
-    if (!written) ::unlink(temporary.c_str());
+    if (!written) std::filesystem::remove(temporary, failure);
     return written;
 }
 
@@ -139,12 +141,12 @@ bool BrowserProfiles::Update(const std::filesystem::path& base, const std::funct
 {
     std::error_code ignored;
     std::filesystem::create_directories(base, ignored);
-    const int lock = ::open((base / "profiles.lock").c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
-    if (lock >= 0) while (::flock(lock, LOCK_EX) != 0 && errno == EINTR) { }
+    const int lock = file::Open(base / "profiles.lock");
+    if (lock >= 0) file::Lock(lock, true);
     auto profiles = Load(base);
     bool result = true;
     if (change(profiles)) result = profiles.Save(base, error);
-    if (lock >= 0) ::close(lock);
+    if (lock >= 0) file::Close(lock);
     return result;
 }
 

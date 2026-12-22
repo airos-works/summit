@@ -8,7 +8,9 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#ifndef _WIN32
 #include <sys/wait.h>
+#endif
 #include "TestPosix.h"
 
 using namespace summit::cli;
@@ -52,7 +54,11 @@ int RunProgram(const std::string& command, std::string& output)
     char buffer[4096];
     while (size_t count = fread(buffer, 1, sizeof(buffer), pipe)) output.append(buffer, count);
     const int status = pclose(pipe);
+#ifdef _WIN32
+    return status;
+#else
     return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+#endif
 }
 }
 
@@ -132,7 +138,7 @@ int main(int argc, char** argv)
         save(true, "secret");
         Expect(RunProgram(program + "tabs", output) == kOk && output == "1.1\t*\thttps://a.test/\tA\n" && client == "summit-cli", "tabs: " + output);
         Expect(RunProgram(program + "--json tabs", output) == kOk && Tabs(Json::parse(output)).size() == 1, "tabs as JSON");
-        Expect(RunProgram(program + "eval 'a b'", output) == kOk && output == "a b\n", "eval: " + output);
+        Expect(RunProgram(program + "eval \"a b\"", output) == kOk && output == "a b\n", "eval: " + output);
         Expect(RunProgram(program + "screenshot " + profile + "/shot", output) == kOk && std::filesystem::file_size(profile + "/shot") == 2, "screenshot: " + output);
         Expect(RunProgram(program + "wait --url a.test --timeout 1", output) == kOk, "wait: " + output);
         Expect(RunProgram(program + "wait --url z.test --timeout 0.3", output) == kTimeout, "wait times out");

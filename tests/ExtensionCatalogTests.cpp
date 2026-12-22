@@ -20,6 +20,37 @@ static std::string read(const fs::path& path)
     std::ifstream input(path, std::ios::binary);
     return { std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>() };
 }
+#ifdef _WIN32
+// A ZIP archive of the folder's manifest, stored as it is: Windows takes
+// extensions as archives only.
+static fs::path Package(const fs::path& folder)
+{
+    const auto data = read(folder / "manifest.json");
+    uint32_t crc = ~0u;
+    for (unsigned char byte : data) {
+        crc ^= byte;
+        for (int bit = 0; bit < 8; ++bit) crc = crc >> 1 ^ (crc & 1 ? 0xedb88320u : 0);
+    }
+    const auto number = [](uint32_t value, int bytes) {
+        std::string text;
+        for (int i = 0; i < bytes; ++i) text += static_cast<char>(value >> 8 * i);
+        return text;
+    };
+    const std::string name = "manifest.json";
+    // Version, flags, method, time, date, checksum, sizes, lengths of the name and extra field.
+    const auto fields = number(20, 2) + number(0, 8) + number(~crc, 4) + number(static_cast<uint32_t>(data.size()), 4)
+        + number(static_cast<uint32_t>(data.size()), 4) + number(static_cast<uint32_t>(name.size()), 2) + number(0, 2);
+    const auto file = "PK\3\4" + fields + name + data;
+    const auto directory = "PK\1\2" + number(20, 2) + fields + number(0, 14) + name;
+    const auto end = "PK\5\6" + number(0, 4) + number(1, 2) + number(1, 2) + number(static_cast<uint32_t>(directory.size()), 4)
+        + number(static_cast<uint32_t>(file.size()), 4) + number(0, 2);
+    const auto path = folder.string() + ".zip";
+    put(path, file + directory + end);
+    return path;
+}
+#else
+static fs::path Package(const fs::path& folder) { return folder; }
+#endif
 int main()
 {
     using namespace summit;
@@ -56,7 +87,7 @@ int main()
         fs::create_directory(source);
         ExtensionCatalog privateCatalog(directory);
         put(source / "manifest.json", R"({"incognito":"spanning"})");
-        auto package = privateCatalog.Stage(source, error);
+        auto package = privateCatalog.Stage(Package(source), error);
         auto granted = entry;
         granted.allowPrivateBrowsing = true;
         CHECK(package && privateCatalog.Install(*package, granted, error));
@@ -66,7 +97,7 @@ int main()
         // An update can withdraw a previously granted private-window capability.
         for (const auto* mode : { "split", "not_allowed" }) {
             put(source / "manifest.json", nlohmann::json({{"incognito", mode}}).dump());
-            auto update = privateCatalog.Stage(source, error);
+            auto update = privateCatalog.Stage(Package(source), error);
             CHECK(update && privateCatalog.Replace(*update, granted, error));
             CHECK(privateCatalog.Load(restored, error) && !restored.at(0).allowPrivateBrowsing);
             CHECK(!privateCatalog.SetAllowPrivateBrowsing(entry.identifier, true, error));
@@ -79,7 +110,7 @@ int main()
             CHECK(privateCatalog.Load(restored, error) && !restored.at(0).allowPrivateBrowsing);
         }
         put(source / "manifest.json", "{}");
-        auto update = privateCatalog.Stage(source, error);
+        auto update = privateCatalog.Stage(Package(source), error);
         CHECK(update && privateCatalog.Replace(*update, restored.at(0), error));
         CHECK(privateCatalog.Load(restored, error) && !restored.at(0).allowPrivateBrowsing);
         CHECK(privateCatalog.SetAllowPrivateBrowsing(entry.identifier, true, error));
@@ -88,7 +119,7 @@ int main()
         chrome.identifier = std::string(32, 'a');
         chrome.allowPrivateBrowsing = false;
         put(source / "manifest.json", R"({"incognito":"split"})");
-        auto split = privateCatalog.Stage(source, error);
+        auto split = privateCatalog.Stage(Package(source), error);
         CHECK(split && privateCatalog.Install(*split, chrome, error));
         auto legacy = nlohmann::json::parse(read(directory / "catalog.json"));
         for (auto& item : legacy["extensions"]) {
@@ -107,7 +138,7 @@ int main()
         const auto package = root / "provider";
         fs::create_directory(package);
         put(package / "manifest.json", R"({"chrome_settings_overrides":{"startup_pages":["__MSG_start__"]}})");
-        auto provider = startup.Stage(package, error);
+        auto provider = startup.Stage(Package(package), error);
         CHECK(provider && startup.Install(*provider, entry, error) && startup.MayOverrideStartup());
         auto legacy = nlohmann::json::parse(read(root / "Startup/catalog.json"));
         legacy["extensions"][0].erase("declares_startup_page");
@@ -116,7 +147,7 @@ int main()
         CHECK(startup.SetEnabled(entry.identifier, false, error) && !startup.MayOverrideStartup());
         CHECK(startup.SetEnabled(entry.identifier, true, error) && startup.MayOverrideStartup());
         put(package / "manifest.json", "{}");
-        auto replacement = startup.Stage(package, error);
+        auto replacement = startup.Stage(Package(package), error);
         CHECK(replacement && startup.Replace(*replacement, entry, error) && !startup.MayOverrideStartup());
     }
     auto malformed = entry;
@@ -136,10 +167,12 @@ int main()
     CHECK(entries[0].identifier == entry.identifier && entries[0].name == entry.name && entries[0].version == entry.version);
     CHECK(entries[0].enabled && entries[0].allowFileURLs && !entries[0].allowPrivateBrowsing);
     CHECK(entries[0].fingerprint == entry.fingerprint && catalog.PackagePath(entries[0]) == installedPath);
+#ifndef _WIN32
     struct stat status { };
     CHECK(!::stat((storage / "catalog.json").c_str(), &status) && (status.st_mode & 0777) == 0600);
     CHECK(!::stat(installedPath.c_str(), &status) && (status.st_mode & 0777) == 0600);
     CHECK(!::stat(installedPath.parent_path().c_str(), &status) && (status.st_mode & 0777) == 0700);
+#endif
     CHECK(catalog.SetEnabled(entry.identifier, false, error));
     CHECK(catalog.Load(entries, error) && !entries[0].enabled);
     auto saved = read(storage / "catalog.json");
@@ -251,6 +284,7 @@ int main()
         CHECK(ordered.Load(restored, error) && restored[1].package != oldPackage);
         CHECK(restored[1].installationOrder > restored[0].installationOrder);
     }
+#ifndef _WIN32
     auto directory = root / "directory";
     fs::create_directories(directory / "nested");
     put(directory / "manifest.json", "{\"manifest_version\":2}");
@@ -262,16 +296,19 @@ int main()
         CHECK(unpacked && fs::read_symlink(unpacked->Path() / "alias.js") == "nested/code.js");
         CHECK(unpacked && read(unpacked->Path() / "manifest.json") == "{\"manifest_version\":2}");
     }
+#endif
     fs::create_symlink(source, root / "linked.xpi");
     CHECK(!catalog.Stage(root / "linked.xpi", error));
     CHECK(!catalog.Stage(root / "missing", error));
     CHECK(!catalog.Stage(root, error));
+#ifndef _WIN32
     // Android does not let its shell user make one.
     const bool pipe = ::mkfifo((directory / "pipe").c_str(), 0600) == 0;
 #ifndef __ANDROID__
     CHECK(pipe);
 #endif
     if (pipe) CHECK(!catalog.Stage(directory, error));
+#endif
     size_t packages = 0;
     for (const auto& ignored : fs::directory_iterator(storage / "packages")) { (void)ignored; ++packages; }
     CHECK(packages == 1); // Failed and abandoned imports all cleaned up.

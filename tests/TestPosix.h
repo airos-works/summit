@@ -3,11 +3,13 @@
 // system's SQLite, which some of them write databases with.
 #ifdef _WIN32
 #include <core/TimeCompat.h>
+#include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <process.h>
 #include <random>
 #include <string>
+#include <utility>
 #include <windows.h>
 namespace summit {
 constexpr const char* kSqliteLibrary = "winsqlite3.dll";
@@ -19,8 +21,21 @@ inline void* dlopen(const char* name, int) { return reinterpret_cast<void*>(Load
 inline void* dlsym(void* library, const char* name) { return reinterpret_cast<void*>(GetProcAddress(static_cast<HMODULE>(library), name)); }
 inline int dlclose(void* library) { return FreeLibrary(static_cast<HMODULE>(library)) ? 0 : -1; }
 inline int getpid() { return _getpid(); }
-inline int setenv(const char* name, const char* value, int) { return _putenv_s(name, value); }
+inline int setenv(const char* name, const char* value, int)
+{
+    // The C library knows time zones by their rules only (and only the USA's
+    // for summer time), not by name.
+    constexpr std::pair<const char*, const char*> kZones[] = { { "UTC", "UTC0" }, { "America/New_York", "EST5EDT" },
+        { "America/St_Johns", "NST3:30NDT" }, { "Asia/Kathmandu", "NPT-5:45" } };
+    if (std::string(name) == "TZ") {
+        for (const auto& [zone, rule] : kZones)
+            if (std::string(value) == zone) value = rule;
+    }
+    return _putenv_s(name, value);
+}
 inline int unsetenv(const char* name) { return _putenv_s(name, ""); }
+inline FILE* popen(const char* command, const char* mode) { return _popen(command, mode); }
+inline int pclose(FILE* pipe) { return _pclose(pipe); }
 // The tests' folder may be one that only POSIX systems have, as /tmp.
 inline char* mkdtemp(char* path)
 {
