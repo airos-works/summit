@@ -1,5 +1,30 @@
 # Summit performance: Speedometer 3.1 baseline, where the time goes, stress test
 
+## 23 December 2026 — mimalloc gives back only what stays unused (#765)
+
+mimalloc hands free memory back to the system one second after it was freed.
+Everything free at that moment went, also what the page had freed a millisecond
+before, so a busy page kept faulting its own memory in again: 1.4 % of the main
+thread in Speedometer 3.1. Slices freed since the last cycle now stay for one
+more, and go then if nothing used them. A forced collection still takes all.
+
+The bundled version (3.2.8) could also lose a purge: a check that found no arena
+due cleared the common deadline although one was still waiting, and nothing went
+back until a forced collection. In a stress program on Linux, 200 freed MiB
+stayed for good in 2 of 3 runs; now they go after two seconds in each.
+
+X399, five runs each, alternating:
+
+| | Before | After | Never purging |
+|---|---|---|---|
+| Speedometer 3.1 | 14.56 | 14.66 | 14.68 |
+| Mean of iterations 2 to 10 | 77.6 ms | 76.9 ms | 76.4 ms |
+| Page process 25 s after the end | 526 MiB | 546 MiB | 648 MiB |
+| 90 s after leaving the page | 513 MiB | 519 MiB | 648 MiB |
+
+(Memory: one run of four iterations each; the last column's was read the day
+before.)
+
 ## 22 December 2026 — What air/OS's kernel gives Speedometer: +5 % from the scheduler, 1 % from large pages
 
 Speedometer 3.1 on the X399 (Threadripper 1950X), fresh Summit for each run.
