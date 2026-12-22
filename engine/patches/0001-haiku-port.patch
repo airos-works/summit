@@ -29157,48 +29157,8 @@ index 2cc176672f25768f84331b5969325be6206a853e..008965878e7864a00546f1dd17df2d1c
      if (oldFocus) {
          if (auto* wrapper = oldFocus->wrapper())
              wrapper->stateChanged("focused", false);
-diff --git a/Source/WebCore/accessibility/atspi/AccessibilityAtspi.cpp b/Source/WebCore/accessibility/atspi/AccessibilityAtspi.cpp
-index cbb4ae64ecf676e2282521cd2f824b1c9b67b0e4..10713e2cd04086eb60f21e9e592f431be23a0032 100644
---- a/Source/WebCore/accessibility/atspi/AccessibilityAtspi.cpp
-+++ b/Source/WebCore/accessibility/atspi/AccessibilityAtspi.cpp
-@@ -320,6 +320,17 @@ const char* AccessibilityAtspi::uniqueName() const
-     return m_connection ? g_dbus_connection_get_unique_name(m_connection.get()) : nullptr;
- }
- 
-+#if USE(SUMMIT)
-+void AccessibilityAtspi::embedRemoteRootHaiku(const String& rootReference, const String& parentPath)
-+{
-+    auto slash = rootReference.find('/');
-+    if (!m_connection || slash == notFound || !slash || rootReference[slash - 1] != ':')
-+        return;
-+    g_dbus_connection_call(m_connection.get(), makeUTF8CString(rootReference.left(slash - 1)).legacyCStringPointer(), makeUTF8CString(rootReference.substring(slash)).legacyCStringPointer(),
-+        "org.a11y.atspi.Socket", "Embedded", g_variant_new("(s)", makeUTF8CString(parentPath).legacyCStringPointer()), nullptr, G_DBUS_CALL_FLAGS_NO_AUTO_START, -1, nullptr, nullptr, nullptr);
-+}
-+#endif
-+
- GVariant* AccessibilityAtspi::nullReference() const
- {
-     return g_variant_new("(so)", uniqueName(), "/org/a11y/atspi/null");
-diff --git a/Source/WebCore/accessibility/atspi/AccessibilityAtspi.h b/Source/WebCore/accessibility/atspi/AccessibilityAtspi.h
-index 201d0570763056bc21154e702d178a548d2cc9ae..4c13de15deb304534f482029f1a4913dbd286611 100644
---- a/Source/WebCore/accessibility/atspi/AccessibilityAtspi.h
-+++ b/Source/WebCore/accessibility/atspi/AccessibilityAtspi.h
-@@ -91,6 +91,13 @@ public:
- 
-     static const char* localizedRoleName(AccessibilityRole);
- 
-+#if USE(SUMMIT)
-+    // Site isolation (#455): makes the root of a frame another web process
-+    // renders ("bus name:path") a child of this process's object at parentPath,
-+    // as a socket embeds a plug.
-+    void embedRemoteRootHaiku(const String& rootReference, const String& parentPath);
-+#endif
-+
- #if ENABLE(DEVELOPER_MODE)
-     using NotificationObserverParameter = Variant<std::nullptr_t, String, bool, unsigned, Ref<AccessibilityObjectAtspi>>;
-     using NotificationObserver = Function<void(AccessibilityObjectAtspi&, const char*, NotificationObserverParameter)>;
 diff --git a/Source/WebCore/accessibility/atspi/AccessibilityObjectAtspi.cpp b/Source/WebCore/accessibility/atspi/AccessibilityObjectAtspi.cpp
-index d0908c2560d403289026662f5110bb3898785eb2..5f13438e86335ada3f25573215968b510d62fe21 100644
+index d0908c2560d403289026662f5110bb3898785eb2..9c7fc52af69b735dc1b7ace20c47285cb30166f7 100644
 --- a/Source/WebCore/accessibility/atspi/AccessibilityObjectAtspi.cpp
 +++ b/Source/WebCore/accessibility/atspi/AccessibilityObjectAtspi.cpp
 @@ -27,6 +27,12 @@
@@ -29214,7 +29174,7 @@ index d0908c2560d403289026662f5110bb3898785eb2..5f13438e86335ada3f25573215968b51
  #include "ElementInlines.h"
  #include "HTMLSpanElement.h"
  #include "RenderAncestorIterator.h"
-@@ -387,6 +393,36 @@ static Atspi::Role atspiRole(AccessibilityRole role)
+@@ -387,6 +393,39 @@ static Atspi::Role atspiRole(AccessibilityRole role)
      RELEASE_ASSERT_NOT_REACHED();
  }
  
@@ -29222,7 +29182,8 @@ index d0908c2560d403289026662f5110bb3898785eb2..5f13438e86335ada3f25573215968b51
 +// Site isolation (#455): an iframe another web process renders has an
 +// AXRemoteFrame here, whose one child is the root of the frame's tree in that
 +// process ("bus name:path"). The first time it is given out, that root is
-+// told that this object is its parent.
++// told, through the UI process, that this object is its parent
++// (AccessibilityRootAtspi::remoteFrameParentHaiku()).
 +static GVariant* remoteFrameChildReferenceHaiku(AXCoreObject* coreObject, AccessibilityObjectAtspi& wrapper)
 +{
 +    if (!coreObject || coreObject->role() != AccessibilityRole::RemoteFrame)
@@ -29241,8 +29202,10 @@ index d0908c2560d403289026662f5110bb3898785eb2..5f13438e86335ada3f25573215968b51
 +    auto& parentPath = wrapper.path();
 +    auto& embeddedAs = embedded->add(frameID, String { }).iterator->value;
 +    if (embeddedAs != makeString(reference, ' ', parentPath)) {
-+        embeddedAs = makeString(reference, ' ', parentPath);
-+        AccessibilityAtspi::singleton().embedRemoteRootHaiku(reference, parentPath);
++        if (auto* uniqueName = AccessibilityAtspi::singleton().uniqueName()) {
++            embeddedAs = makeString(reference, ' ', parentPath);
++            AccessibilityRootAtspi::remoteFrameParentHaiku(frameID, makeString(String::fromUTF8(uniqueName), ':', parentPath));
++        }
 +    }
 +    return g_variant_new("(so)", makeUTF8CString(reference.left(slash - 1)).legacyCStringPointer(), makeUTF8CString(reference.substring(slash)).legacyCStringPointer());
 +}
@@ -29251,7 +29214,7 @@ index d0908c2560d403289026662f5110bb3898785eb2..5f13438e86335ada3f25573215968b51
  GDBusInterfaceVTable AccessibilityObjectAtspi::s_accessibleFunctions = {
      // method_call
      [](GDBusConnection*, const gchar*, const gchar*, const gchar*, const gchar* methodName, GVariant* parameters, GDBusMethodInvocation* invocation, gpointer userData) {
-@@ -420,10 +456,25 @@ GDBusInterfaceVTable AccessibilityObjectAtspi::s_accessibleFunctions = {
+@@ -420,10 +459,25 @@ GDBusInterfaceVTable AccessibilityObjectAtspi::s_accessibleFunctions = {
          else if (!g_strcmp0(methodName, "GetChildAtIndex")) {
              int index;
              g_variant_get(parameters, "(i)", &index);
@@ -29277,7 +29240,7 @@ index d0908c2560d403289026662f5110bb3898785eb2..5f13438e86335ada3f25573215968b51
              for (const auto& wrapper : atspiObject->children())
                  g_variant_builder_add(&builder, "@(so)", wrapper->reference());
              g_dbus_method_invocation_return_value(invocation, g_variant_new("(a(so))", &builder));
-@@ -456,8 +507,15 @@ GDBusInterfaceVTable AccessibilityObjectAtspi::s_accessibleFunctions = {
+@@ -456,8 +510,15 @@ GDBusInterfaceVTable AccessibilityObjectAtspi::s_accessibleFunctions = {
          }
          if (!g_strcmp0(propertyName, "Parent"))
              return atspiObject->parentReference();
@@ -29295,7 +29258,7 @@ index d0908c2560d403289026662f5110bb3898785eb2..5f13438e86335ada3f25573215968b51
          g_set_error(error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED, "Unknown property '%s'", propertyName);
          return nullptr;
 diff --git a/Source/WebCore/accessibility/atspi/AccessibilityRootAtspi.cpp b/Source/WebCore/accessibility/atspi/AccessibilityRootAtspi.cpp
-index fc2a5985690cc3c67b5f94c97eafa838fae25fc5..e2f7917f8f5779d3a44d2523ed2fb5f4e713d9d7 100644
+index fc2a5985690cc3c67b5f94c97eafa838fae25fc5..21cce763874b9d6f5d90ce351e74d114c428c300 100644
 --- a/Source/WebCore/accessibility/atspi/AccessibilityRootAtspi.cpp
 +++ b/Source/WebCore/accessibility/atspi/AccessibilityRootAtspi.cpp
 @@ -31,6 +31,8 @@
@@ -29326,7 +29289,7 @@ index fc2a5985690cc3c67b5f94c97eafa838fae25fc5..e2f7917f8f5779d3a44d2523ed2fb5f4
      if (!localMainFrame)
          return nullptr;
  
-@@ -224,6 +238,27 @@ AccessibilityObjectAtspi* AccessibilityRootAtspi::child() const
+@@ -224,6 +238,52 @@ AccessibilityObjectAtspi* AccessibilityRootAtspi::child() const
      return rootObject ? rootObject->wrapper() : nullptr;
  }
  
@@ -29349,16 +29312,41 @@ index fc2a5985690cc3c67b5f94c97eafa838fae25fc5..e2f7917f8f5779d3a44d2523ed2fb5f4
 +{
 +    return remoteFrameReferencesHaiku().get(frameID);
 +}
++
++static Function<void(FrameIdentifier, const String&)>& remoteFrameParentHandlerHaiku()
++{
++    static NeverDestroyed<Function<void(FrameIdentifier, const String&)>> handler;
++    return handler;
++}
++
++void AccessibilityRootAtspi::setRemoteFrameParentHandlerHaiku(Function<void(FrameIdentifier, const String&)>&& handler)
++{
++    remoteFrameParentHandlerHaiku() = WTF::move(handler);
++}
++
++void AccessibilityRootAtspi::remoteFrameParentHaiku(FrameIdentifier frameID, const String& parentReference)
++{
++    if (auto& handler = remoteFrameParentHandlerHaiku())
++        handler(frameID, parentReference);
++}
++
++void AccessibilityRootAtspi::setRemoteParentHaiku(const String& parentReference)
++{
++    auto slash = parentReference.find('/');
++    if (slash == notFound || !slash || parentReference[slash - 1] != ':')
++        return;
++    embedded(makeUTF8CString(parentReference.left(slash - 1)).legacyCStringPointer(), makeUTF8CString(parentReference.substring(slash)).legacyCStringPointer());
++}
 +#endif
 +
  void AccessibilityRootAtspi::childAdded(AccessibilityObjectAtspi& child)
  {
      AccessibilityAtspi::singleton().childrenChanged(*this, child, AccessibilityAtspi::ChildrenChanged::Added);
 diff --git a/Source/WebCore/accessibility/atspi/AccessibilityRootAtspi.h b/Source/WebCore/accessibility/atspi/AccessibilityRootAtspi.h
-index d623080a4ee20bcb548a109d66104567a5188623..243a79296dceb59064cc60fc89e178219332768c 100644
+index d623080a4ee20bcb548a109d66104567a5188623..328920e5ab888a22274ffe55edfbb6a76d8aa30b 100644
 --- a/Source/WebCore/accessibility/atspi/AccessibilityRootAtspi.h
 +++ b/Source/WebCore/accessibility/atspi/AccessibilityRootAtspi.h
-@@ -22,6 +22,10 @@
+@@ -22,7 +22,12 @@
  #if USE(ATSPI)
  #include "AccessibilityAtspiEnums.h"
  #include "IntRect.h"
@@ -29367,9 +29355,11 @@ index d623080a4ee20bcb548a109d66104567a5188623..243a79296dceb59064cc60fc89e17821
 +#include <wtf/text/WTFString.h>
 +#endif
  #include <wtf/FastMalloc.h>
++#include <wtf/Function.h>
  #include <wtf/RefCountedAndCanMakeWeakPtr.h>
  #include <wtf/WeakPtr.h>
-@@ -54,6 +58,14 @@ public:
+ 
+@@ -54,6 +59,22 @@ public:
  
      void serialize(GVariantBuilder*) const;
  
@@ -29379,6 +29369,14 @@ index d623080a4ee20bcb548a109d66104567a5188623..243a79296dceb59064cc60fc89e17821
 +    // process. The frame's AXRemoteFrame shows it as its child.
 +    WEBCORE_EXPORT static void setRemoteFrameReferenceHaiku(FrameIdentifier, const String&);
 +    static String remoteFrameReferenceHaiku(FrameIdentifier);
++    // The other way: this process's object for that AXRemoteFrame ("bus
++    // name:path"), for the frame's root to give as its parent. A sandboxed
++    // web process may not call another one on the bus, so the handler
++    // (WebPageGLib.cpp) sends it through the UI process.
++    WEBCORE_EXPORT static void setRemoteFrameParentHandlerHaiku(Function<void(FrameIdentifier, const String&)>&&);
++    static void remoteFrameParentHaiku(FrameIdentifier, const String& parentReference);
++    // This root's parent, when it is a frame's in another process's tree.
++    WEBCORE_EXPORT void setRemoteParentHaiku(const String& parentReference);
 +#endif
 +
  private:
@@ -49597,6 +49595,52 @@ index aab3c52a7283232a6dc370810925203a469254c9..ff10d02ff52483748a4cdbb537188301
  }
  
  NODELETE static LayoutUnit convertOffsetUnit(float input, float /* scaleFactor */)
+diff --git a/Source/WebCore/page/scrolling/ScrollingCoordinator.cpp b/Source/WebCore/page/scrolling/ScrollingCoordinator.cpp
+index 5bfa572004d3aa5f03451ed6783f206d723fe53a..29e75dae21475dc22242fef30408bee6993eb9e2 100644
+--- a/Source/WebCore/page/scrolling/ScrollingCoordinator.cpp
++++ b/Source/WebCore/page/scrolling/ScrollingCoordinator.cpp
+@@ -75,12 +75,29 @@ void ScrollingCoordinator::pageDestroyed()
+     m_page = nullptr;
+ }
+ 
++#if USE(SUMMIT) && USE(COORDINATED_GRAPHICS)
++// The web process has one scrolling tree per page here, with the main frame at its root. With site isolation a page can
++// have further root frames (a frame of the main frame's site inside a cross-site frame), and they have no place in it.
++// They scroll on the main thread.
++static bool isOutsideScrollingTreeHaiku(const Page& page, const LocalFrame& frame)
++{
++    if (!page.settings().siteIsolationEnabled())
++        return false;
++    RefPtr localMainFrame = page.localMainFrame();
++    return localMainFrame && &frame.rootFrame() != localMainFrame.get();
++}
++#endif
++
+ bool ScrollingCoordinator::coordinatesScrollingForFrameView(const LocalFrameView& frameView) const
+ {
+     ASSERT(isMainThread());
+     ASSERT(m_page);
+ 
+     Ref localFrame = frameView.frame();
++#if USE(SUMMIT) && USE(COORDINATED_GRAPHICS)
++    if (isOutsideScrollingTreeHaiku(*m_page, localFrame.get()))
++        return false;
++#endif
+     if (!localFrame->isMainFrame() && !m_page->settings().scrollingTreeIncludesFrames()
+ #if PLATFORM(MAC) || USE(COORDINATED_GRAPHICS)
+         && !m_page->settings().asyncFrameScrollingEnabled()
+@@ -99,6 +116,11 @@ bool ScrollingCoordinator::coordinatesScrollingForOverflowLayer(const RenderLaye
+     ASSERT(isMainThread());
+     ASSERT(m_page);
+ 
++#if USE(SUMMIT) && USE(COORDINATED_GRAPHICS)
++    if (isOutsideScrollingTreeHaiku(*m_page, protect(layer.renderer().frame()).get()))
++        return false;
++#endif
++
+     return layer.hasCompositedScrollableOverflow();
+ }
+ 
 diff --git a/Source/WebCore/page/scrolling/ScrollingTree.cpp b/Source/WebCore/page/scrolling/ScrollingTree.cpp
 index c32b226fd7e2320129d9a062bf40b11ecba5f1e7..a0a2f128ff5211e92ec108c5cc88a5c2579c8be9 100644
 --- a/Source/WebCore/page/scrolling/ScrollingTree.cpp
@@ -49865,6 +49909,26 @@ index 0e02243a74a870071beacd21882dfa3f2f7c8a96..f34e9e217e5131da9f790418be7a5ff6
      RelatedNodesMap m_overflowRelatedNodesMap;
  
      HashSet<Ref<ScrollingTreeOverflowScrollProxyNode>> m_activeOverflowScrollProxyNodes;
+diff --git a/Source/WebCore/page/scrolling/ThreadedScrollingCoordinator.cpp b/Source/WebCore/page/scrolling/ThreadedScrollingCoordinator.cpp
+index 0b18ccd872a8239ab84d900d2934ad769fc769b5..3ba6a714149bcdc811aefedd1cb12cf4a0b3bbd0 100644
+--- a/Source/WebCore/page/scrolling/ThreadedScrollingCoordinator.cpp
++++ b/Source/WebCore/page/scrolling/ThreadedScrollingCoordinator.cpp
+@@ -58,7 +58,15 @@ void ThreadedScrollingCoordinator::pageDestroyed()
+ 
+ void ThreadedScrollingCoordinator::commitTreeStateIfNeeded()
+ {
++#if USE(SUMMIT) && USE(COORDINATED_GRAPHICS)
++    // Another root frame's tree would replace the main frame's in the one scrolling tree of this process.
++    RefPtr localMainFrame = page() ? page()->localMainFrame() : nullptr;
++#endif
+     scrollingStateTrees().forEach([&](auto& key, auto& value) {
++#if USE(SUMMIT) && USE(COORDINATED_GRAPHICS)
++        if (localMainFrame && key != localMainFrame->frameID())
++            return;
++#endif
+         willCommitTree(key);
+ 
+         LOG_WITH_STREAM(Scrolling, stream << "ThreadedScrollingCoordinator::commitTreeState, has changes " << value->hasChangedProperties());
 diff --git a/Source/WebCore/page/scrolling/ThreadedScrollingTree.cpp b/Source/WebCore/page/scrolling/ThreadedScrollingTree.cpp
 index 845fed3a8ce41f83aa3c7c00f1806319382fa913..028210f1a4e694136a228d9fa9c1f630453e751f 100644
 --- a/Source/WebCore/page/scrolling/ThreadedScrollingTree.cpp
@@ -253433,7 +253497,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..505a302ab5808ec861295d7d4a889240
  #if ENABLE(ENCRYPTED_MEDIA)
  INSTANTIATE_SEND_TO_PROCESS_CONTAINING_FRAME(WebPage::MediaKeySystemWasGranted);
 diff --git a/Source/WebKit/UIProcess/WebPageProxy.h b/Source/WebKit/UIProcess/WebPageProxy.h
-index f9af47b7641e1b5dceedfe0ba32623e5d58dea7a..2a6a471df3e47beeb555e333e535b865971b9f6a 100644
+index f9af47b7641e1b5dceedfe0ba32623e5d58dea7a..6eb5bf007ac2d935f32bc180f2c4b89ed516fd66 100644
 --- a/Source/WebKit/UIProcess/WebPageProxy.h
 +++ b/Source/WebKit/UIProcess/WebPageProxy.h
 @@ -64,6 +64,10 @@
@@ -253486,7 +253550,7 @@ index f9af47b7641e1b5dceedfe0ba32623e5d58dea7a..2a6a471df3e47beeb555e333e535b865
      void resourceLoadDidSendRequest(ResourceLoadInfo&&, WebCore::ResourceRequest&&);
      void resourceLoadDidPerformHTTPRedirection(ResourceLoadInfo&&, WebCore::ResourceResponse&&, WebCore::ResourceRequest&&);
      void resourceLoadDidReceiveChallenge(ResourceLoadInfo&&, WebCore::AuthenticationChallenge&&);
-@@ -1255,6 +1270,44 @@ public:
+@@ -1255,6 +1270,49 @@ public:
      void clearSelection(std::optional<WebCore::FrameIdentifier> = std::nullopt);
      void restoreSelectionInFocusedEditableElement();
  
@@ -253513,10 +253577,15 @@ index f9af47b7641e1b5dceedfe0ba32623e5d58dea7a..2a6a471df3e47beeb555e333e535b865
 +    void pictureInPictureEndedSummit();
 +    // Site isolation (#455): a cross-site iframe's surface, whose pictures go
 +    // to the parent frame's process (RemoteFrameSurfaceRelayHaiku.cpp).
-+    void didCreateRemoteFrameSurfaceHaiku(IPC::Connection&, WebCore::FrameIdentifier, uint64_t surfaceID);
++    // slot: the frame's part of the surface's pictures, in pixels (empty: all).
++    void didCreateRemoteFrameSurfaceHaiku(IPC::Connection&, WebCore::FrameIdentifier, uint64_t surfaceID, const WebCore::IntRect& slot);
 +    void remoteFrameReleaseBufferHaiku(IPC::Connection&, WebCore::LayerHostingContextIdentifier, RendererBufferIdentifier);
++    // A picture of a frame of the main frame's site inside a cross-site iframe,
++    // for that iframe's process.
++    void nestedRootFramePictureHaiku(IPC::Connection&, WebCore::FrameIdentifier, WebCore::ShareableBitmapHandle&&, CompletionHandler<void()>&&);
 +#if USE(ATSPI)
 +    void bindRemoteFrameAccessibilityHaiku(IPC::Connection&, WebCore::FrameIdentifier, const String& plugID);
++    void remoteFrameAccessibilityParentHaiku(IPC::Connection&, WebCore::FrameIdentifier, const String& parentReference);
 +#endif
 +#endif
 +#if ENABLE(CUSTOM_PROTOCOL_HANDLERS)
@@ -253531,7 +253600,7 @@ index f9af47b7641e1b5dceedfe0ba32623e5d58dea7a..2a6a471df3e47beeb555e333e535b865
      NODELETE PageClient* pageClient() const;
  
      void setViewNeedsDisplay(const WebCore::Region&);
-@@ -2045,6 +2098,9 @@ public:
+@@ -2045,6 +2103,9 @@ public:
  #if PLATFORM(GTK) || PLATFORM(WPE)
      void startDrag(WebCore::SelectionData&&, OptionSet<WebCore::DragOperation>, std::optional<WebCore::ShareableBitmapHandle>&& dragImage, WebCore::IntPoint&& dragImageHotspot);
  #endif
@@ -253541,7 +253610,7 @@ index f9af47b7641e1b5dceedfe0ba32623e5d58dea7a..2a6a471df3e47beeb555e333e535b865
  #if ENABLE(MODEL_PROCESS)
      void modelDragEnded(const WebCore::NodeIdentifier);
  #endif
-@@ -2159,6 +2215,9 @@ public:
+@@ -2159,6 +2220,9 @@ public:
  #endif
  
      void preferencesDidChange();
@@ -253551,7 +253620,7 @@ index f9af47b7641e1b5dceedfe0ba32623e5d58dea7a..2a6a471df3e47beeb555e333e535b865
  
  #if ENABLE(CONTEXT_MENUS)
      // Called by the WebContextMenuProxy.
-@@ -2272,6 +2331,9 @@ public:
+@@ -2272,6 +2336,9 @@ public:
      bool mayStartMediaWhenInWindow() const { return m_mayStartMediaWhenInWindow; }
      void setMediaCaptureEnabled(bool);
      bool mediaCaptureEnabled() const { return m_mediaCaptureEnabled; }
@@ -253561,7 +253630,7 @@ index f9af47b7641e1b5dceedfe0ba32623e5d58dea7a..2a6a471df3e47beeb555e333e535b865
      void stopMediaCapture(WebCore::MediaProducerMediaCaptureKind);
      void stopMediaCapture(WebCore::MediaProducerMediaCaptureKind, CompletionHandler<void()>&&);
  
-@@ -2385,6 +2447,9 @@ public:
+@@ -2385,6 +2452,9 @@ public:
      void unwrapCryptoKey(WebCore::WrappedCryptoKey&&, CompletionHandler<void(std::optional<Vector<uint8_t>>&&)>&&);
  
      // These paint the document of the main frame, or of the frame given as the root, with its subframes. The rect is in the contents coordinates of that frame's view.
@@ -253571,7 +253640,7 @@ index f9af47b7641e1b5dceedfe0ba32623e5d58dea7a..2a6a471df3e47beeb555e333e535b865
      void takeSnapshotLegacy(const WebCore::IntRect&, const WebCore::IntSize& bitmapSize, SnapshotOptions, CompletionHandler<void(std::optional<WebCore::ShareableBitmapHandle>&&)>&&);
      void takeSnapshotLegacy(std::optional<WebCore::FrameIdentifier> rootFrameID, const WebCore::IntRect&, const WebCore::IntSize& bitmapSize, SnapshotOptions, CompletionHandler<void(std::optional<WebCore::ShareableBitmapHandle>&&)>&&);
  #if PLATFORM(COCOA)
-@@ -3689,6 +3754,11 @@ private:
+@@ -3689,6 +3759,11 @@ private:
  
  #if ENABLE(MEDIA_STREAM)
      UserMediaPermissionRequestManagerProxy& userMediaPermissionRequestManager() LIFETIME_BOUND;
@@ -253583,7 +253652,7 @@ index f9af47b7641e1b5dceedfe0ba32623e5d58dea7a..2a6a471df3e47beeb555e333e535b865
      void requestUserMediaPermissionForFrame(IPC::Connection&, WebCore::UserMediaRequestIdentifier, FrameInfoData&&, IPC::Untrusted<WebCore::SecurityOriginData>&& userMediaDocumentOriginIdentifier, IPC::Untrusted<WebCore::SecurityOriginData>&& topLevelDocumentOriginIdentifier, WebCore::MediaStreamRequest&&);
      void enumerateMediaDevicesForFrame(IPC::Connection&, WebCore::FrameIdentifier, IPC::Untrusted<WebCore::SecurityOriginData>&& userMediaDocumentOriginData, IPC::Untrusted<WebCore::SecurityOriginData>&& topLevelDocumentOriginData, CompletionHandler<void(const Vector<WebCore::CaptureDeviceWithCapabilities>&, WebCore::MediaDeviceHashSalts&&)>&&);
      void beginMonitoringCaptureDevices();
-@@ -3831,6 +3901,10 @@ private:
+@@ -3831,6 +3906,10 @@ private:
  
      // Spelling and grammar.
      void checkSpellingOfString(const String& text, CompletionHandler<void(int32_t misspellingLocation, int32_t misspellingLength)>&&);
@@ -253594,7 +253663,7 @@ index f9af47b7641e1b5dceedfe0ba32623e5d58dea7a..2a6a471df3e47beeb555e333e535b865
      void checkGrammarOfString(const String& text, CompletionHandler<void(Vector<WebCore::GrammarDetail>&&, int32_t badGrammarLocation, int32_t badGrammarLength)>&&);
      void spellingUIIsShowing(CompletionHandler<void(bool)>&&);
      void updateSpellingUIWithMisspelledWord(const String& misspelledWord);
-@@ -4368,6 +4442,13 @@ private:
+@@ -4368,6 +4447,13 @@ private:
      Ref<WebProcessProxy> m_legacyMainFrameProcess;
      const Ref<WebPageGroup> m_pageGroup;
      Ref<WebPreferences> m_preferences;
@@ -253608,7 +253677,7 @@ index f9af47b7641e1b5dceedfe0ba32623e5d58dea7a..2a6a471df3e47beeb555e333e535b865
  
      const Ref<WebUserContentControllerProxy> m_userContentController;
  
-@@ -4581,6 +4662,9 @@ private:
+@@ -4581,6 +4667,9 @@ private:
  
      // Whether WebPageProxy::close() has been called on this page.
      bool m_isClosed { false };
@@ -253618,7 +253687,7 @@ index f9af47b7641e1b5dceedfe0ba32623e5d58dea7a..2a6a471df3e47beeb555e333e535b865
  
      // Whether it can run modal child web pages.
      bool m_canRunModal { false };
-@@ -4834,6 +4918,10 @@ private:
+@@ -4834,6 +4923,10 @@ private:
      RefPtr<WebDeviceOrientationUpdateProviderProxy> m_webDeviceOrientationUpdateProviderProxy;
  #endif
  
@@ -253630,10 +253699,10 @@ index f9af47b7641e1b5dceedfe0ba32623e5d58dea7a..2a6a471df3e47beeb555e333e535b865
  
  #if ENABLE(APP_BOUND_DOMAINS)
 diff --git a/Source/WebKit/UIProcess/WebPageProxy.messages.in b/Source/WebKit/UIProcess/WebPageProxy.messages.in
-index 0a95eebc9f1cfe6606ff93e931f636a16ca58a97..96ae6afe17fb3faf8c6419e29f008b658d875378 100644
+index 0a95eebc9f1cfe6606ff93e931f636a16ca58a97..53f90ceeff5b13ceb5335a83c1b94707af6f3d53 100644
 --- a/Source/WebKit/UIProcess/WebPageProxy.messages.in
 +++ b/Source/WebKit/UIProcess/WebPageProxy.messages.in
-@@ -27,8 +27,32 @@ Copyright (C) 2010-2024 Apple Inc. All rights reserved.
+@@ -27,8 +27,34 @@ Copyright (C) 2010-2024 Apple Inc. All rights reserved.
      SharedPreferencesNeedsConnection
  ]
  messages -> WebPageProxy {
@@ -253643,10 +253712,12 @@ index 0a95eebc9f1cfe6606ff93e931f636a16ca58a97..96ae6afe17fb3faf8c6419e29f008b65
 +#if USE(SUMMIT) && PLATFORM(WPE)
 +    PictureInPictureFrameSummit(int32_t width, int32_t height, Vector<uint8_t> pixels, bool paused, double time, double duration, double volume, bool muted)
 +    PictureInPictureEndedSummit()
-+    DidCreateRemoteFrameSurfaceHaiku(WebCore::FrameIdentifier frameID, uint64_t surfaceID)
++    DidCreateRemoteFrameSurfaceHaiku(WebCore::FrameIdentifier frameID, uint64_t surfaceID, WebCore::IntRect slot)
 +    RemoteFrameReleaseBufferHaiku(WebCore::LayerHostingContextIdentifier host, WebKit::RendererBufferIdentifier bufferID)
++    NestedRootFramePictureHaiku(WebCore::FrameIdentifier frameID, WebCore::ShareableBitmapHandle picture) -> ()
 +#if USE(ATSPI)
 +    BindRemoteFrameAccessibilityHaiku(WebCore::FrameIdentifier frameID, String plugID)
++    RemoteFrameAccessibilityParentHaiku(WebCore::FrameIdentifier frameID, String parentReference)
 +#endif
 +#endif
 +#if PLATFORM(HAIKU) || (USE(SUMMIT) && USE(ATSPI))
@@ -253666,7 +253737,7 @@ index 0a95eebc9f1cfe6606ff93e931f636a16ca58a97..96ae6afe17fb3faf8c6419e29f008b65
      ShowPage()
      ClosePage()
      RunJavaScriptAlert(WebCore::FrameIdentifier frameID, struct WebKit::FrameInfoData frameInfo, String message) -> () Synchronous
-@@ -99,7 +123,7 @@ messages -> WebPageProxy {
+@@ -99,7 +125,7 @@ messages -> WebPageProxy {
      DidChangeScrollbarsForMainFrame(bool hasHorizontalScrollbar, bool hasVerticalScrollbar)
      DidChangeScrollOffsetPinningForMainFrame(WebCore::RectEdges<bool> pinnedState)
      DidChangePageCount(unsigned pageCount)
@@ -253675,7 +253746,7 @@ index 0a95eebc9f1cfe6606ff93e931f636a16ca58a97..96ae6afe17fb3faf8c6419e29f008b65
      ThemeColorChanged(WebCore::Color themeColor)
  #endif
      PageExtendedBackgroundColorDidChange(WebCore::Color backgroundColor)
-@@ -339,6 +363,11 @@ messages -> WebPageProxy {
+@@ -339,6 +365,11 @@ messages -> WebPageProxy {
  
  #if ENABLE(MEDIA_STREAM)
      # MediaSteam messages
@@ -253687,7 +253758,7 @@ index 0a95eebc9f1cfe6606ff93e931f636a16ca58a97..96ae6afe17fb3faf8c6419e29f008b65
      RequestUserMediaPermissionForFrame(WebCore::UserMediaRequestIdentifier userMediaID, struct WebKit::FrameInfoData frameInfo, IPC::Untrusted<WebCore::SecurityOriginData> userMediaDocumentOriginIdentifier, IPC::Untrusted<WebCore::SecurityOriginData> topLevelDocumentOriginIdentifier, struct WebCore::MediaStreamRequest request)
      EnumerateMediaDevicesForFrame(WebCore::FrameIdentifier frameID, IPC::Untrusted<WebCore::SecurityOriginData> userMediaDocumentOriginIdentifier, IPC::Untrusted<WebCore::SecurityOriginData> topLevelDocumentOriginIdentifier) -> (Vector<WebCore::CaptureDeviceWithCapabilities> devices, struct WebCore::MediaDeviceHashSalts mediaDeviceIdentifierHashSalts)
      BeginMonitoringCaptureDevices()
-@@ -358,6 +387,10 @@ messages -> WebPageProxy {
+@@ -358,6 +389,10 @@ messages -> WebPageProxy {
      CheckTextOfParagraph(String text, OptionSet<WebCore::TextCheckingType> checkingTypes, int32_t insertionPoint) -> (Vector<WebCore::TextCheckingResult> results) Synchronous
  #endif
      CheckSpellingOfString(String text) -> (int32_t misspellingLocation, int32_t misspellingLength) Synchronous
@@ -253698,7 +253769,7 @@ index 0a95eebc9f1cfe6606ff93e931f636a16ca58a97..96ae6afe17fb3faf8c6419e29f008b65
      CheckGrammarOfString(String text) -> (Vector<WebCore::GrammarDetail> results, int32_t badGrammarLocation, int32_t badGrammarLength) Synchronous
      SpellingUIIsShowing() -> (bool isShowing) Synchronous
      UpdateSpellingUIWithMisspelledWord(String misspelledWord)
-@@ -377,6 +410,10 @@ messages -> WebPageProxy {
+@@ -377,6 +412,10 @@ messages -> WebPageProxy {
      StartDrag(WebCore::SelectionData selectionData, OptionSet<WebCore::DragOperation> dragOperationMask, std::optional<WebCore::ShareableBitmapHandle> dragImage, WebCore::IntPoint dragImageHotspot)
  #endif
  
@@ -253709,7 +253780,7 @@ index 0a95eebc9f1cfe6606ff93e931f636a16ca58a97..96ae6afe17fb3faf8c6419e29f008b65
  #if PLATFORM(IOS_FAMILY) && ENABLE(DRAG_SUPPORT)
      WillReceiveEditDragSnapshot()
      DidReceiveEditDragSnapshot(RefPtr<WebCore::TextIndicator> textIndicator)
-@@ -531,6 +568,10 @@ messages -> WebPageProxy {
+@@ -531,6 +570,10 @@ messages -> WebPageProxy {
      ContentRuleListMatchedRule(struct WebCore::ContentRuleListMatchedRule matchedRule)
  #endif
  
@@ -253910,7 +253981,7 @@ index cb440dcb247303a30f6c3c29a46b5629b9318e34..fc8d136635b1cb52acb4ff90b00eb42b
          }
      }
 diff --git a/Source/WebKit/UIProcess/WebProcessPool.cpp b/Source/WebKit/UIProcess/WebProcessPool.cpp
-index 6f4a40bade22ad33c98253da38e0711e9641f4a1..b7e50fe4fca92929174845cd1f8a5b0fdcbcfb73 100644
+index 6f4a40bade22ad33c98253da38e0711e9641f4a1..e0826d0d6cc625cfd056c58fc5f841b1de23dfb4 100644
 --- a/Source/WebKit/UIProcess/WebProcessPool.cpp
 +++ b/Source/WebKit/UIProcess/WebProcessPool.cpp
 @@ -25,6 +25,13 @@
@@ -254086,7 +254157,23 @@ index 6f4a40bade22ad33c98253da38e0711e9641f4a1..b7e50fe4fca92929174845cd1f8a5b0f
      auto enhancedSecurity = defaultEnhancedSecurity(*this, lockdownMode, protect(m_defaultPageGroup->preferences()));
      if (shouldPrewarmEnhancedSecurityProcessForSharedProcess(lockdownMode, enhancedSecurity))
          enhancedSecurity = EnhancedSecurity::EnabledPolicy;
-@@ -2702,6 +2771,101 @@ void WebProcessPool::prepareProcessForNavigation(Ref<WebProcessProxy>&& processM
+@@ -2547,7 +2616,15 @@ unsigned WebProcessPool::prewarmedProcessCountLimit() const
+     if (unsigned limit = m_configuration->prewarmedProcessCountLimitForTesting())
+         return limit;
+ 
++#if USE(SUMMIT)
++    // Summit's choice: one spare, also once site isolation is on. Upstream
++    // keeps two then, as each cross-site iframe takes a process; a spare is
++    // 15-20 MiB that a page with eight such frames was paying twice (#455),
++    // and the spare is made again as soon as one is taken.
++    return 1;
++#else
+     return m_hasUsedSiteIsolation ? 2 : 1;
++#endif
+ }
+ 
+ void WebProcessPool::processForNavigation(WebPageProxy& page, WebFrameProxy& frame, const API::Navigation& navigation, WebProcessProxy& processInitiatingNavigation, const URL& sourceURL, BrowsingContextGroup& browsingContextGroup, WebProcessProxy::IsolatedProcessType isolatedProcessType, const Site& mainFrameSite, ProcessSwapRequestedByClient processSwapRequestedByClient, WebProcessProxy::LockdownMode lockdownMode, EnhancedSecurity enhancedSecurity, LoadedWebArchive loadedWebArchive, const FrameInfoData& frameInfo, Ref<WebsiteDataStore>&& dataStoreMoveIn, const std::optional<InheritedSite>& backForwardInheritedSite, CompletionHandler<void(Ref<WebProcessProxy>&&, SuspendedPageProxy*, ASCIILiteral)>&& completionHandler)
+@@ -2702,6 +2779,101 @@ void WebProcessPool::prepareProcessForNavigation(Ref<WebProcessProxy>&& processM
      });
  }
  
@@ -254188,7 +254275,7 @@ index 6f4a40bade22ad33c98253da38e0711e9641f4a1..b7e50fe4fca92929174845cd1f8a5b0f
  std::tuple<Ref<WebProcessProxy>, RefPtr<SuspendedPageProxy>, ASCIILiteral> WebProcessPool::processForNavigationInternal(WebPageProxy& page, WebFrameProxy& frame, const API::Navigation& navigation, WebProcessProxy& processInitiatingNavigation, const URL& pageSourceURL, BrowsingContextGroup& browsingContextGroup, WebProcessProxy::IsolatedProcessType isolatedProcessType, const Site& mainFrameSite, ProcessSwapRequestedByClient processSwapRequestedByClient, WebProcessProxy::LockdownMode lockdownMode, EnhancedSecurity enhancedSecurity, const FrameInfoData& frameInfo, Ref<WebsiteDataStore>&& dataStoreMoveIn, const std::optional<InheritedSite>& backForwardInheritedSite)
  {
      const Ref dataStore = WTF::move(dataStoreMoveIn);
-@@ -2796,7 +2960,20 @@ std::tuple<Ref<WebProcessProxy>, RefPtr<SuspendedPageProxy>, ASCIILiteral> WebPr
+@@ -2796,7 +2968,20 @@ std::tuple<Ref<WebProcessProxy>, RefPtr<SuspendedPageProxy>, ASCIILiteral> WebPr
      }
  
      bool isProcessInUseBySingleFrame = !siteIsolationEnabled || (sourceProcess->frameProcessCount() == 1 && frame.frameProcess().frameCount() <= 1);
@@ -254209,7 +254296,7 @@ index 6f4a40bade22ad33c98253da38e0711e9641f4a1..b7e50fe4fca92929174845cd1f8a5b0f
          tryPrewarmWithDomainInformation(sourceProcess, targetSite.domain());
          return { WTF::move(sourceProcess), nullptr, "Process has not yet committed any provisional loads"_s };
      }
-@@ -2922,6 +3099,17 @@ std::tuple<Ref<WebProcessProxy>, RefPtr<SuspendedPageProxy>, ASCIILiteral> WebPr
+@@ -2922,6 +3107,17 @@ std::tuple<Ref<WebProcessProxy>, RefPtr<SuspendedPageProxy>, ASCIILiteral> WebPr
          return { WTF::move(sourceProcess), nullptr, "Navigation within the same non-HTTP(s) protocol"_s };
  
      bool sourceURLIsInvalid = !sourceURL.isValid() || sourceURL.isEmpty();
@@ -254227,7 +254314,7 @@ index 6f4a40bade22ad33c98253da38e0711e9641f4a1..b7e50fe4fca92929174845cd1f8a5b0f
      if (!siteIsolationEnabled && (sourceURLIsInvalid || !targetURL.isValid() || targetSite.domain().matches(sourceURL)))
          return { WTF::move(sourceProcess), nullptr, "Navigation is same-site"_s };
  
-@@ -2968,6 +3156,10 @@ std::tuple<Ref<WebProcessProxy>, RefPtr<SuspendedPageProxy>, ASCIILiteral> WebPr
+@@ -2968,6 +3164,10 @@ std::tuple<Ref<WebProcessProxy>, RefPtr<SuspendedPageProxy>, ASCIILiteral> WebPr
          }
      }
  
@@ -278196,10 +278283,10 @@ index 907d28cfa4929ab75e38a4e968d713f7e6ddbe45..228bba921791e89408618694ab4c4c8a
          g_warning("Failed to render frame: %s", error->message);
 diff --git a/Source/WebKit/UIProcess/wpe/RemoteFrameSurfaceRelayHaiku.cpp b/Source/WebKit/UIProcess/wpe/RemoteFrameSurfaceRelayHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..4b8b15911d0096c0022aa99d3636fddacd944818
+index 0000000000000000000000000000000000000000..bde535c269cb2271e31c496069ef104f32d865ab
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/wpe/RemoteFrameSurfaceRelayHaiku.cpp
-@@ -0,0 +1,251 @@
+@@ -0,0 +1,421 @@
 +/*
 + * Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause
 + */
@@ -278231,6 +278318,7 @@ index 0000000000000000000000000000000000000000..4b8b15911d0096c0022aa99d3636fdda
 +#include <WebCore/LayerHostingContextIdentifier.h>
 +#include <WebCore/ShareableBitmap.h>
 +#include <wtf/HashMap.h>
++#include <wtf/HashSet.h>
 +#include <wtf/NeverDestroyed.h>
 +#include <wtf/RefCounted.h>
 +#include <wtf/WeakPtr.h>
@@ -278238,11 +278326,15 @@ index 0000000000000000000000000000000000000000..4b8b15911d0096c0022aa99d3636fdda
 +namespace WebKit {
 +using namespace WebCore;
 +
++// One surface of a frame's process, and the iframes it shows: a page whose
++// main frame is in another process paints all its root frames into one
++// picture, each in its slot (WebPage::remoteRootFrameSlotsHaiku()), so several
++// cross-site iframes of a site share a surface.
 +class RemoteFrameSurfaceRelayHaiku final : public IPC::MessageReceiver, public RefCounted<RemoteFrameSurfaceRelayHaiku> {
 +public:
-+    static Ref<RemoteFrameSurfaceRelayHaiku> create(WebFrameProxy& frame, WebProcessProxy& frameProcess, uint64_t surfaceID, WebProcessProxy& hostProcess, PageIdentifier hostPageID)
++    static Ref<RemoteFrameSurfaceRelayHaiku> create(WebProcessProxy& frameProcess, uint64_t surfaceID)
 +    {
-+        return adoptRef(*new RemoteFrameSurfaceRelayHaiku(frame, frameProcess, surfaceID, hostProcess, hostPageID));
++        return adoptRef(*new RemoteFrameSurfaceRelayHaiku(frameProcess, surfaceID));
 +    }
 +
 +    ~RemoteFrameSurfaceRelayHaiku()
@@ -278254,34 +278346,113 @@ index 0000000000000000000000000000000000000000..4b8b15911d0096c0022aa99d3636fdda
 +    void ref() const final { RefCounted::ref(); }
 +    void deref() const final { RefCounted::deref(); }
 +
-+    bool isAlive() const { return m_frameProcess && m_hostProcess && WebFrameProxy::webFrame(m_frameID); }
-+    WebProcessProxy* hostProcess() const { return m_hostProcess.get(); }
++    WebProcessProxy* frameProcess() const { return m_frameProcess.get(); }
++    bool hasViews() const { return !m_views.isEmpty(); }
++    // The frame's process makes a surface's buffers once: without them a frame
++    // shown later from the same surface would have no pictures.
++    bool hasBuffers() const { return !m_sharedMemory.isEmpty() || !m_dmaBuf.isEmpty(); }
++    bool hasView(LayerHostingContextIdentifier host) const { return m_views.contains(host); }
 +
-+    void releaseBuffer(RendererBufferIdentifier bufferID)
++    // Drops the iframes that are gone, have navigated to another process or
++    // whose parents' processes are gone; false once the frame's process is
++    // gone too.
++    bool prune()
 +    {
-+        if (RefPtr process = m_frameProcess.get())
-+            process->send(Messages::AcceleratedSurface::ReleaseBuffer(bufferID, { }), m_surfaceID);
++        Vector<LayerHostingContextIdentifier> gone;
++        for (auto& [host, view] : m_views) {
++            RefPtr frame = WebFrameProxy::webFrame(view.frameID);
++            if (!view.hostProcess || !frame || &frame->process() != m_frameProcess.get())
++                gone.append(host);
++        }
++        for (auto host : gone)
++            removeView(host);
++        return !!m_frameProcess;
++    }
++
++    // The iframe host shows the frame frameID from this surface; slot: its part
++    // of the pictures (empty: all of them).
++    void setView(LayerHostingContextIdentifier host, FrameIdentifier frameID, WebProcessProxy& hostProcess, PageIdentifier hostPageID, const IntRect& slot)
++    {
++        auto it = m_views.find(host);
++        if (it != m_views.end() && it->value.hostProcess.get() == &hostProcess && it->value.hostPageID == hostPageID && it->value.frameID == frameID) {
++            it->value.slot = slot;
++            return;
++        }
++        m_views.set(host, View { frameID, WeakPtr { hostProcess }, hostPageID, slot });
++        auto& view = m_views.find(host)->value;
++        // Buffers of an earlier surface for this frame (another process before
++        // a navigation) are gone; their identifiers may come again.
++        send(view, host, Messages::WebPage::RemoteFrameSurfaceResetHaiku(host, false));
++        for (auto& [bufferID, handle] : m_sharedMemory)
++            send(view, host, Messages::WebPage::RemoteFrameSHMBufferHaiku(host, bufferID, ShareableBitmap::Handle { *handle }));
++        for (auto& [bufferID, attributes] : m_dmaBuf)
++            send(view, host, Messages::WebPage::RemoteFrameDMABufBufferHaiku(host, bufferID, duplicate(attributes)));
++    }
++
++    void removeView(LayerHostingContextIdentifier host)
++    {
++        if (!m_views.remove(host))
++            return;
++        // What that iframe still held goes back.
++        for (auto& [bufferID, holders] : m_presented)
++            holders.remove(host);
++        releaseUnheldBuffers();
++    }
++
++    // The parent of the iframe host has replaced the buffer: it goes back to
++    // the frame's process once no iframe shows it.
++    void releaseBuffer(IPC::Connection& connection, LayerHostingContextIdentifier host, RendererBufferIdentifier bufferID)
++    {
++        auto view = m_views.find(host);
++        if (view == m_views.end() || !view->value.hostProcess || !view->value.hostProcess->hasConnection(connection))
++            return;
++        auto it = m_presented.find(bufferID);
++        if (it == m_presented.end())
++            return;
++        it->value.remove(host);
++        releaseUnheldBuffers();
 +    }
 +
 +private:
-+    RemoteFrameSurfaceRelayHaiku(WebFrameProxy& frame, WebProcessProxy& frameProcess, uint64_t surfaceID, WebProcessProxy& hostProcess, PageIdentifier hostPageID)
-+        : m_frameID(frame.frameID())
-+        , m_host(frame.layerHostingContextIdentifier())
-+        , m_frameProcess(frameProcess)
++    struct View {
++        FrameIdentifier frameID;
++        WeakPtr<WebProcessProxy> hostProcess;
++        PageIdentifier hostPageID;
++        IntRect slot;
++    };
++
++    RemoteFrameSurfaceRelayHaiku(WebProcessProxy& frameProcess, uint64_t surfaceID)
++        : m_frameProcess(frameProcess)
 +        , m_surfaceID(surfaceID)
-+        , m_hostProcess(hostProcess)
-+        , m_hostPageID(hostPageID)
 +    {
 +        frameProcess.addMessageReceiver(Messages::AcceleratedBackingStore::messageReceiverName(), m_surfaceID, *this);
-+        // Buffers of an earlier surface for this frame (another process before
-+        // a navigation) are gone; their identifiers may come again.
-+        sendToHost(Messages::WebPage::RemoteFrameSurfaceResetHaiku(m_host, false));
 +    }
 +
-+    template<typename Message> void sendToHost(Message&& message)
++    static DMABufBufferAttributes duplicate(const DMABufBufferAttributes& attributes)
 +    {
-+        if (RefPtr process = m_hostProcess.get())
-+            process->send(std::forward<Message>(message), m_hostPageID);
++        return DMABufBufferAttributes { attributes.size, attributes.fourcc, WTF::map(attributes.fds, [](auto& fd) {
++            return fd.duplicate();
++        }), attributes.offsets, attributes.strides, attributes.modifier };
++    }
++
++    template<typename Message> void send(const View& view, LayerHostingContextIdentifier, Message&& message)
++    {
++        if (RefPtr process = view.hostProcess.get())
++            process->send(std::forward<Message>(message), view.hostPageID);
++    }
++
++    void releaseUnheldBuffers()
++    {
++        Vector<RendererBufferIdentifier> released;
++        for (auto& [bufferID, holders] : m_presented) {
++            if (holders.isEmpty())
++                released.append(bufferID);
++        }
++        for (auto bufferID : released) {
++            m_presented.remove(bufferID);
++            if (RefPtr process = m_frameProcess.get())
++                process->send(Messages::AcceleratedSurface::ReleaseBuffer(bufferID, { }), m_surfaceID);
++        }
 +    }
 +
 +    void didReceiveMessage(IPC::Connection& connection, IPC::Decoder& decoder) final
@@ -278300,57 +278471,109 @@ index 0000000000000000000000000000000000000000..4b8b15911d0096c0022aa99d3636fdda
 +
 +    void didCreateDMABufBuffer(RendererBufferIdentifier bufferID, DMABufBufferAttributes&& attributes, RendererBufferFormat::Usage)
 +    {
-+        sendToHost(Messages::WebPage::RemoteFrameDMABufBufferHaiku(m_host, bufferID, WTF::move(attributes)));
++        for (auto& [host, view] : m_views)
++            send(view, host, Messages::WebPage::RemoteFrameDMABufBufferHaiku(host, bufferID, duplicate(attributes)));
++        m_dmaBuf.set(bufferID, WTF::move(attributes));
 +    }
 +
++    // Kept unmapped: a copy of a handle is a copy of its descriptor, for each
++    // iframe and for those shown later. (A mapped SharedMemory keeps none.)
 +    void didCreateSHMBuffer(RendererBufferIdentifier bufferID, ShareableBitmap::Handle&& handle)
 +    {
-+        sendToHost(Messages::WebPage::RemoteFrameSHMBufferHaiku(m_host, bufferID, WTF::move(handle)));
++        for (auto& [host, view] : m_views)
++            send(view, host, Messages::WebPage::RemoteFrameSHMBufferHaiku(host, bufferID, ShareableBitmap::Handle { handle }));
++        m_sharedMemory.set(bufferID, makeUniqueWithoutFastMallocCheck<ShareableBitmap::Handle>(WTF::move(handle)));
 +    }
 +
 +    void didDestroyBuffer(RendererBufferIdentifier bufferID)
 +    {
-+        sendToHost(Messages::WebPage::RemoteFrameDestroyBufferHaiku(m_host, bufferID));
++        m_sharedMemory.remove(bufferID);
++        m_dmaBuf.remove(bufferID);
++        m_presented.remove(bufferID);
++        for (auto& [host, view] : m_views)
++            send(view, host, Messages::WebPage::RemoteFrameDestroyBufferHaiku(host, bufferID));
 +    }
 +
 +    void frame(RendererBufferIdentifier bufferID, Vector<IntRect, 1>&&, UnixFileDescriptor&& renderingFence)
 +    {
-+        if (!m_hostProcess) {
-+            releaseBuffer(bufferID);
-+            return;
++        prune();
++        auto& holders = m_presented.add(bufferID, HashSet<LayerHostingContextIdentifier> { }).iterator->value;
++        for (auto& [host, view] : m_views) {
++            holders.add(host);
++            send(view, host, Messages::WebPage::RemoteFrameFrameHaiku(host, bufferID, renderingFence.duplicate(), view.slot));
 +        }
-+        sendToHost(Messages::WebPage::RemoteFrameFrameHaiku(m_host, bufferID, WTF::move(renderingFence)));
-+        // The frame's process renders its next frame when it likes; the
++        // No iframe to show it in: back at once.
++        releaseUnheldBuffers();
++        // The frame's process renders its next frame when it likes; each
 +        // parent shows the latest it has, and gives back the one it replaced.
 +        if (RefPtr process = m_frameProcess.get())
 +            process->send(Messages::AcceleratedSurface::FrameDone(), m_surfaceID);
 +    }
 +
-+    const FrameIdentifier m_frameID;
-+    const LayerHostingContextIdentifier m_host;
 +    WeakPtr<WebProcessProxy> m_frameProcess;
 +    const uint64_t m_surfaceID;
-+    WeakPtr<WebProcessProxy> m_hostProcess;
-+    const PageIdentifier m_hostPageID;
++    HashMap<LayerHostingContextIdentifier, View> m_views;
++    HashMap<RendererBufferIdentifier, std::unique_ptr<ShareableBitmap::Handle>> m_sharedMemory;
++    HashMap<RendererBufferIdentifier, DMABufBufferAttributes> m_dmaBuf;
++    // The buffers given to iframes, and which still hold each one.
++    HashMap<RendererBufferIdentifier, HashSet<LayerHostingContextIdentifier>> m_presented;
 +};
 +
-+static HashMap<LayerHostingContextIdentifier, Ref<RemoteFrameSurfaceRelayHaiku>>& remoteFrameSurfaceRelaysHaiku()
++struct RemoteFrameSurfaceKeyHaiku {
++    ProcessIdentifier process;
++    uint64_t surfaceID;
++    friend bool operator==(const RemoteFrameSurfaceKeyHaiku&, const RemoteFrameSurfaceKeyHaiku&) = default;
++};
++
++// The relays by the frame's process and surface; and, for each iframe shown,
++// the relay it is shown from.
++struct RemoteFrameSurfacesHaiku {
++    Vector<std::pair<RemoteFrameSurfaceKeyHaiku, Ref<RemoteFrameSurfaceRelayHaiku>>> relays;
++    HashMap<LayerHostingContextIdentifier, RefPtr<RemoteFrameSurfaceRelayHaiku>> hosts;
++
++    RefPtr<RemoteFrameSurfaceRelayHaiku> find(const RemoteFrameSurfaceKeyHaiku& key) const
++    {
++        for (auto& [relayKey, relay] : relays) {
++            if (relayKey == key)
++                return relay.ptr();
++        }
++        return nullptr;
++    }
++
++    void prune()
++    {
++        hosts.removeIf([](auto& entry) {
++            return !entry.value->prune() || !entry.value->hasView(entry.key);
++        });
++        relays.removeAllMatching([](auto& entry) {
++            return !entry.second->prune() || (!entry.second->hasViews() && !entry.second->hasBuffers());
++        });
++    }
++
++    // The iframe host no longer shows anything from this surface.
++    void removeHost(LayerHostingContextIdentifier host)
++    {
++        if (auto relay = hosts.take(host))
++            relay->removeView(host);
++        prune();
++    }
++};
++
++static RemoteFrameSurfacesHaiku& remoteFrameSurfacesHaiku()
 +{
-+    static NeverDestroyed<HashMap<LayerHostingContextIdentifier, Ref<RemoteFrameSurfaceRelayHaiku>>> relays;
-+    return relays;
++    static NeverDestroyed<RemoteFrameSurfacesHaiku> surfaces;
++    return surfaces;
 +}
 +
 +#if USE(ATSPI)
 +static void deliverPendingRemoteFrameAccessibilityHaiku(WebFrameProxy&, WebProcessProxy& frameProcess, WebProcessProxy& hostProcess, PageIdentifier hostPageID);
 +#endif
 +
-+void WebPageProxy::didCreateRemoteFrameSurfaceHaiku(IPC::Connection& connection, FrameIdentifier frameID, uint64_t surfaceID)
++void WebPageProxy::didCreateRemoteFrameSurfaceHaiku(IPC::Connection& connection, FrameIdentifier frameID, uint64_t surfaceID, const IntRect& slot)
 +{
-+    auto& relays = remoteFrameSurfaceRelaysHaiku();
++    auto& surfaces = remoteFrameSurfacesHaiku();
 +    // Relays of frames that are gone, or whose processes are.
-+    relays.removeIf([](auto& entry) {
-+        return !entry.value->isAlive();
-+    });
++    surfaces.prune();
 +
 +    RefPtr frame = WebFrameProxy::webFrame(frameID);
 +    if (!frame || frame->page() != this)
@@ -278364,32 +278587,49 @@ index 0000000000000000000000000000000000000000..4b8b15911d0096c0022aa99d3636fdda
 +    Ref hostProcess = parent->process();
 +    if (hostProcess.ptr() == frameProcess.ptr())
 +        return;
++    auto host = frame->layerHostingContextIdentifier();
++    auto hostPageID = webPageIDInProcess(hostProcess);
 +
-+    // Unregisters the earlier relay's receiver before the new one registers.
-+    relays.remove(frame->layerHostingContextIdentifier());
-+    // Surface 0: the frame's process no longer shows it (several frames in
-+    // one process); the parent shows nothing in its place.
++    RemoteFrameSurfaceKeyHaiku key { frameProcess->coreProcessIdentifier(), surfaceID };
++    auto shownFrom = surfaces.hosts.get(host);
++    if (shownFrom && (!surfaceID || shownFrom != surfaces.find(key)))
++        surfaces.removeHost(host);
++    // Surface 0: the frame's process no longer shows it; the parent shows
++    // nothing in its place.
 +    if (!surfaceID) {
-+        hostProcess->send(Messages::WebPage::RemoteFrameSurfaceResetHaiku(frame->layerHostingContextIdentifier(), true), webPageIDInProcess(hostProcess));
++        hostProcess->send(Messages::WebPage::RemoteFrameSurfaceResetHaiku(host, true), hostPageID);
 +        return;
 +    }
-+    relays.add(frame->layerHostingContextIdentifier(), RemoteFrameSurfaceRelayHaiku::create(*frame, frameProcess, surfaceID, hostProcess, webPageIDInProcess(hostProcess)));
++    RefPtr relay = surfaces.find(key);
++    if (!relay) {
++        relay = RemoteFrameSurfaceRelayHaiku::create(frameProcess, surfaceID);
++        surfaces.relays.append(std::pair<RemoteFrameSurfaceKeyHaiku, Ref<RemoteFrameSurfaceRelayHaiku>> { key, *relay });
++    }
++    relay->setView(host, frameID, hostProcess, hostPageID, slot);
++    surfaces.hosts.set(host, relay);
 +#if USE(ATSPI)
-+    deliverPendingRemoteFrameAccessibilityHaiku(*frame, frameProcess, hostProcess, webPageIDInProcess(hostProcess));
++    deliverPendingRemoteFrameAccessibilityHaiku(*frame, frameProcess, hostProcess, hostPageID);
 +#endif
 +}
 +
 +void WebPageProxy::remoteFrameReleaseBufferHaiku(IPC::Connection& connection, LayerHostingContextIdentifier host, RendererBufferIdentifier bufferID)
 +{
-+    auto& relays = remoteFrameSurfaceRelaysHaiku();
-+    auto it = relays.find(host);
-+    if (it == relays.end())
-+        return;
-+    // Only the process that shows the frame gives its buffers back.
-+    RefPtr hostProcess = it->value->hostProcess();
-+    if (!hostProcess || !hostProcess->hasConnection(connection))
-+        return;
-+    it->value->releaseBuffer(bufferID);
++    // Only the process that shows the frame gives its buffers back (checked by the relay).
++    if (RefPtr relay = remoteFrameSurfacesHaiku().hosts.get(host))
++        relay->releaseBuffer(connection, host, bufferID);
++}
++
++void WebPageProxy::nestedRootFramePictureHaiku(IPC::Connection& connection, FrameIdentifier frameID, ShareableBitmap::Handle&& picture, CompletionHandler<void()>&& completionHandler)
++{
++    // The frame may have come from a process that showed it from a surface.
++    remoteFrameSurfacesHaiku().prune();
++
++    RefPtr frame = WebFrameProxy::webFrame(frameID);
++    RefPtr parent = frame ? frame->parentFrame() : nullptr;
++    if (!parent || frame->page() != this || !frame->process().hasConnection(connection) || &parent->process() == &frame->process())
++        return completionHandler();
++    Ref hostProcess = parent->process();
++    hostProcess->sendWithAsyncReply(Messages::WebPage::NestedRootFramePictureHaiku(frame->layerHostingContextIdentifier(), WTF::move(picture)), WTF::move(completionHandler), webPageIDInProcess(hostProcess));
 +}
 +
 +#if USE(ATSPI)
@@ -278445,6 +278685,23 @@ index 0000000000000000000000000000000000000000..4b8b15911d0096c0022aa99d3636fdda
 +    if (hostProcess.ptr() == &frame->process())
 +        return;
 +    hostProcess->send(Messages::WebPage::RemoteFrameAccessibilityHaiku(frameID, plugID), webPageIDInProcess(hostProcess));
++}
++
++// The other way: the parent process's object for the iframe ("bus name:path"),
++// for the root of the frame's tree to give as its parent. A sandboxed web
++// process may not call another one on the accessibility bus.
++void WebPageProxy::remoteFrameAccessibilityParentHaiku(IPC::Connection& connection, FrameIdentifier frameID, const String& parentReference)
++{
++    RefPtr frame = WebFrameProxy::webFrame(frameID);
++    if (!frame || frame->page() != this || parentReference.isEmpty())
++        return;
++    RefPtr parent = frame->parentFrame();
++    if (!parent || !parent->process().hasConnection(connection))
++        return;
++    Ref frameProcess = frame->process();
++    if (frameProcess.ptr() == &parent->process())
++        return;
++    frameProcess->send(Messages::WebPage::RemoteFrameAccessibilityParentHaiku(frameID, parentReference), webPageIDInProcess(frameProcess));
 +}
 +#endif
 +
@@ -310720,6 +310977,99 @@ index 11a9f97d3c360532ed0983b3db2b1183d805e56d..1b549f4ff6179ef4876082f2d2a0e252
  #if ENABLE(GPU_PROCESS)
      if (m_useGPUProcess)
          return WebCore::SharedAudioDestination::create(options, [] (auto& options) {
+diff --git a/Source/WebKit/WebProcess/InjectedBundle/API/glib/WebKitFrame.cpp b/Source/WebKit/WebProcess/InjectedBundle/API/glib/WebKitFrame.cpp
+index d5d7bba72d452de8a8e14b77afadb1c4b981aa6c..cfed9a0462b2f71e0858d7f11386ce88504b8845 100644
+--- a/Source/WebKit/WebProcess/InjectedBundle/API/glib/WebKitFrame.cpp
++++ b/Source/WebKit/WebProcess/InjectedBundle/API/glib/WebKitFrame.cpp
+@@ -66,11 +66,18 @@ static void webkit_frame_class_init(WebKitFrameClass*)
+ 
+ static UTF8CString getURL(WebFrame* webFrame)
+ {
+-    RefPtr documentLoader = webFrame->coreLocalFrame()->loader().provisionalDocumentLoader();
++    // With site isolation a load can start in a provisional frame, and a frame of another process has no local frame at all.
++    RefPtr localFrame = webFrame->provisionalFrame() ? webFrame->provisionalFrame() : webFrame->coreLocalFrame();
++    if (!localFrame)
++        return { };
++
++    RefPtr documentLoader = localFrame->loader().provisionalDocumentLoader();
+     if (!documentLoader)
+-        documentLoader = webFrame->coreLocalFrame()->loader().documentLoader();
++        documentLoader = localFrame->loader().documentLoader();
+ 
+     ASSERT(documentLoader);
++    if (!documentLoader)
++        return { };
+ 
+     if (!documentLoader->unreachableURL().isEmpty())
+         return makeUTF8CString(documentLoader->unreachableURL().string());
+diff --git a/Source/WebKit/WebProcess/InjectedBundle/API/glib/WebKitWebPage.cpp b/Source/WebKit/WebProcess/InjectedBundle/API/glib/WebKitWebPage.cpp
+index fe11a050233e17d8c94976da345214e0eb5dc2e1..b57cee62635aa06941c211efbda1a94f4dffad2c 100644
+--- a/Source/WebKit/WebProcess/InjectedBundle/API/glib/WebKitWebPage.cpp
++++ b/Source/WebKit/WebProcess/InjectedBundle/API/glib/WebKitWebPage.cpp
+@@ -118,6 +118,12 @@ WEBKIT_DEFINE_FINAL_TYPE(WebKitWebPage, webkit_web_page, G_TYPE_OBJECT, GObject)
+ 
+ static void webFrameDestroyed(WebFrame*);
+ 
++// With site isolation a load can start in a provisional frame, while the core frame still is the remote one it replaces.
++static LocalFrame* loadingLocalFrame(WebFrame& webFrame)
++{
++    return webFrame.provisionalFrame() ? webFrame.provisionalFrame() : webFrame.coreLocalFrame();
++}
++
+ class WebKitFrameWrapper final: public FrameDestructionObserver, public RefCounted<WebKitFrameWrapper> {
+     WTF_MAKE_TZONE_ALLOCATED_INLINE(WebKitFrameWrapper);
+ public:
+@@ -134,7 +140,7 @@ public:
+ 
+ private:
+     WebKitFrameWrapper(WebFrame& webFrame)
+-        : FrameDestructionObserver(webFrame.coreLocalFrame())
++        : FrameDestructionObserver(loadingLocalFrame(webFrame))
+         , m_webkitFrame(adoptGRef(webkitFrameCreate(&webFrame)))
+     {
+     }
+@@ -213,7 +219,12 @@ private:
+         if (!webKitFrame && !frame.isMainFrame())
+             return;
+ 
+-        const auto uri = getDocumentLoaderURL(frame.coreLocalFrame()->loader().provisionalDocumentLoader());
++        RefPtr localFrame = loadingLocalFrame(frame);
++        RefPtr documentLoader = localFrame ? localFrame->loader().provisionalDocumentLoader() : nullptr;
++        if (!documentLoader)
++            return;
++
++        const auto uri = getDocumentLoaderURL(documentLoader.get());
+ 
+         if (webKitFrame)
+             webkitFrameSetURI(webKitFrame, uri);
+@@ -228,7 +239,12 @@ private:
+         if (!webKitFrame && !frame.isMainFrame())
+             return;
+ 
+-        const auto uri = getDocumentLoaderURL(frame.coreLocalFrame()->loader().provisionalDocumentLoader());
++        RefPtr localFrame = loadingLocalFrame(frame);
++        RefPtr documentLoader = localFrame ? localFrame->loader().provisionalDocumentLoader() : nullptr;
++        if (!documentLoader)
++            return;
++
++        const auto uri = getDocumentLoaderURL(documentLoader.get());
+ 
+         if (webKitFrame)
+             webkitFrameSetURI(webKitFrame, uri);
+@@ -258,7 +274,12 @@ private:
+         if (!webKitFrame && !frame.isMainFrame())
+             return;
+ 
+-        const auto uri = getDocumentLoaderURL(frame.coreLocalFrame()->loader().documentLoader());
++        RefPtr localFrame = frame.coreLocalFrame();
++        RefPtr documentLoader = localFrame ? localFrame->loader().documentLoader() : nullptr;
++        if (!documentLoader)
++            return;
++
++        const auto uri = getDocumentLoaderURL(documentLoader.get());
+ 
+         if (webKitFrame)
+             webkitFrameSetURI(webKitFrame, uri);
 diff --git a/Source/WebKit/WebProcess/InjectedBundle/InjectedBundleScriptWorld.h b/Source/WebKit/WebProcess/InjectedBundle/InjectedBundleScriptWorld.h
 index 22f1725c1408fc9ff2c33bbff3196923e3df0b85..f38ac7d7bb225526d68278e707c962c0c6401f74 100644
 --- a/Source/WebKit/WebProcess/InjectedBundle/InjectedBundleScriptWorld.h
@@ -317160,7 +317510,7 @@ index fff337cb2657c87acbfa68cbe921ad339d221124..bb8d2ad81ac3934c6da17c1d8ab19fd5
  #include "UpdateInfo.h"
  #include "WebDisplayRefreshMonitor.h"
 diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/DrawingAreaCoordinatedGraphicsGLib.cpp b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/DrawingAreaCoordinatedGraphicsGLib.cpp
-index b75d89c5cf3d27f1e34ae716c98e513317d8757d..71aa3682c0db519c379b08e87277a3d559076604 100644
+index b75d89c5cf3d27f1e34ae716c98e513317d8757d..be9e55114827ec1af26f8b01f46443d80ea36e29 100644
 --- a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/DrawingAreaCoordinatedGraphicsGLib.cpp
 +++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/DrawingAreaCoordinatedGraphicsGLib.cpp
 @@ -42,6 +42,9 @@
@@ -317251,7 +317601,7 @@ index b75d89c5cf3d27f1e34ae716c98e513317d8757d..71aa3682c0db519c379b08e87277a3d5
      setNeedsDisplay();
  }
  
-@@ -116,6 +176,14 @@ void DrawingAreaCoordinatedGraphics::updatePreferences(const WebPreferencesStore
+@@ -116,6 +176,36 @@ void DrawingAreaCoordinatedGraphics::updatePreferences(const WebPreferencesStore
  {
      Ref page = *m_webPage->corePage();
      Settings& settings = page->settings();
@@ -317263,13 +317613,41 @@ index b75d89c5cf3d27f1e34ae716c98e513317d8757d..71aa3682c0db519c379b08e87277a3d5
 +        settings.setCanvasUsesAcceleratedDrawing(false);
 +    }
 +#endif
++#if USE(SUMMIT) && PLATFORM(WPE)
++    // Site isolation (#455): a page here only for the cross-site iframes of a
++    // page in another process paints them on the CPU without compositing, so
++    // the process makes no GL context: on Mesa's llvmpipe that was 32 threads
++    // and about 45 MiB of the 82 MiB such a process cost. WebGL still makes
++    // its own context when a frame asks (WebChromeClient). The choice is made
++    // with the page; SUMMIT_REMOTE_FRAME_COMPOSITING=1 composites them on the
++    // GPU instead, one frame a process. The settings come from the
++    // preferences again at each update, so the change is made again each time.
++    if (!m_renderer && !m_frameOnlyHaiku && !is<LocalFrame>(page->mainFrame())) {
++        const char* value = getenv("SUMMIT_REMOTE_FRAME_COMPOSITING");
++        m_frameOnlyHaiku = !value || !strcmp(value, "0");
++    }
++    if (m_frameOnlyHaiku) {
++        m_frameOnlySettingsHaiku.hardwareAcceleration = settings.hardwareAccelerationEnabled();
++        m_frameOnlySettingsHaiku.acceleratedCompositing = settings.acceleratedCompositingEnabled();
++        m_frameOnlySettingsHaiku.canvasAcceleration = settings.canvasUsesAcceleratedDrawing();
++        settings.setHardwareAccelerationEnabled(false);
++        settings.setAcceleratedCompositingEnabled(false);
++        settings.setCanvasUsesAcceleratedDrawing(false);
++    }
++#endif
  #if PLATFORM(GTK) || ENABLE(WPE_PLATFORM)
      if (settings.hardwareAccelerationEnabled()) {
          WebProcess::singleton().initializePlatformDisplayIfNeeded();
-@@ -123,6 +191,39 @@ void DrawingAreaCoordinatedGraphics::updatePreferences(const WebPreferencesStore
+@@ -123,6 +213,45 @@ void DrawingAreaCoordinatedGraphics::updatePreferences(const WebPreferencesStore
      }
  #endif
      settings.setForceCompositingMode(store.getBoolValueForKey(WebPreferencesKey::forceCompositingModeKey()));
++#if USE(SUMMIT) && PLATFORM(WPE)
++    if (m_frameOnlyHaiku) {
++        m_frameOnlySettingsHaiku.forceCompositing = settings.forceCompositingMode();
++        settings.setForceCompositingMode(false);
++    }
++#endif
 +#if USE(SUMMIT) && OS(ANDROID)
 +    if (isolated)
 +        settings.setForceCompositingMode(false);
@@ -317306,7 +317684,7 @@ index b75d89c5cf3d27f1e34ae716c98e513317d8757d..71aa3682c0db519c379b08e87277a3d5
      // Fixed position elements need to be composited and create stacking contexts
      // in order to be scrolled by the ScrollingCoordinator.
      settings.setAcceleratedCompositingForFixedPositionEnabled(settings.acceleratedCompositingEnabled());
-@@ -135,6 +236,17 @@ void DrawingAreaCoordinatedGraphics::updatePreferences(const WebPreferencesStore
+@@ -135,6 +264,17 @@ void DrawingAreaCoordinatedGraphics::updatePreferences(const WebPreferencesStore
              m_supportsAsyncScrolling = false;
      }
  #endif
@@ -317324,7 +317702,7 @@ index b75d89c5cf3d27f1e34ae716c98e513317d8757d..71aa3682c0db519c379b08e87277a3d5
  
      // If async scrolling is disabled, we have to force-disable async frame and overflow scrolling
      // to keep the non-async scrolling on those elements working.
-@@ -147,10 +259,22 @@ void DrawingAreaCoordinatedGraphics::updatePreferences(const WebPreferencesStore
+@@ -147,10 +287,22 @@ void DrawingAreaCoordinatedGraphics::updatePreferences(const WebPreferencesStore
  bool DrawingAreaCoordinatedGraphics::enterAcceleratedCompositingModeIfNeeded()
  {
      Ref webPage = m_webPage;
@@ -317348,7 +317726,27 @@ index b75d89c5cf3d27f1e34ae716c98e513317d8757d..71aa3682c0db519c379b08e87277a3d5
  
      if (m_renderer) {
          if (m_layerTreeStateIsFrozen)
-@@ -270,10 +394,30 @@ void DrawingAreaCoordinatedGraphics::triggerRenderingUpdate()
+@@ -246,11 +398,18 @@ GraphicsLayerFactory* DrawingAreaCoordinatedGraphics::graphicsLayerFactory()
+     return m_renderer->graphicsLayerFactory();
+ }
+ 
+-void DrawingAreaCoordinatedGraphics::setRootCompositingLayer(WebCore::Frame&, GraphicsLayer* graphicsLayer)
++void DrawingAreaCoordinatedGraphics::setRootCompositingLayer(WebCore::Frame& frame, GraphicsLayer* graphicsLayer)
+ {
+     if (!m_renderer)
+         return;
+ 
++#if USE(SUMMIT)
++    // With site isolation the main frame's process can hold another root frame of the page, inside a cross-site frame.
++    // Its layers do not replace the main frame's: the frame that holds it gets a picture (nestedRootFramesDidRenderHaiku()).
++    if (!frame.isMainFrame() && is<LocalFrame>(frame.mainFrame()))
++        return;
++#endif
++
+     m_renderer->setRootCompositingLayer(graphicsLayer);
+ }
+ 
+@@ -270,10 +429,30 @@ void DrawingAreaCoordinatedGraphics::triggerRenderingUpdate()
      m_renderer->scheduleRenderingUpdate();
  }
  
@@ -317379,17 +317777,21 @@ index b75d89c5cf3d27f1e34ae716c98e513317d8757d..71aa3682c0db519c379b08e87277a3d5
  
  void DrawingAreaCoordinatedGraphics::activityStateDidChange(OptionSet<ActivityState> changed, ActivityStateChangeID, CompletionHandler<void()>&& completionHandler)
  {
-@@ -386,8 +530,62 @@ void DrawingAreaCoordinatedGraphics::resumePainting()
+@@ -386,8 +565,108 @@ void DrawingAreaCoordinatedGraphics::resumePainting()
          m_renderer->resume();
  }
  
 +#if USE(SUMMIT) && PLATFORM(WPE)
 +// Site isolation (#455): a page whose main frame is in another process renders
-+// only its root frame, an iframe of that frame. Its pictures are not the view's:
-+// the UI process passes them on to the process of the iframe's parent, which
-+// shows them in the iframe's layer. The page's drawing area proxy is the view's,
++// only its root frames, iframes of that page. Their pictures are not the view's:
++// the UI process passes them on to the processes of the iframes' parents, which
++// show them in the iframes' layers. The page's drawing area proxy is the view's,
 +// so it is not told to enter compositing mode (which would hand the view to
-+// this surface). Returns false for a page with a local main frame.
++// this surface). Painted on the CPU (m_frameOnlyHaiku), all the root frames are
++// in one picture, each in its slot; composited, a surface shows one frame, and
++// several are not shown rather than in each other's places. Sent when that
++// changes: at each root frame's commit and after each rendering update.
++// Returns false for a page with a local main frame.
 +bool DrawingAreaCoordinatedGraphics::sendRemoteFrameSurfaceIfNeededHaiku()
 +{
 +    Ref webPage = m_webPage;
@@ -317398,37 +317800,78 @@ index b75d89c5cf3d27f1e34ae716c98e513317d8757d..71aa3682c0db519c379b08e87277a3d5
 +        return false;
 +    if (!m_renderer)
 +        return true;
-+    RefPtr<LocalFrame> rootFrame;
-+    unsigned rootFrames = 0;
-+    for (auto& frame : corePage->rootFrames()) {
-+        if (!frame->isMainFrame()) {
-+            rootFrame = frame.ptr();
-+            ++rootFrames;
++    auto slots = webPage->remoteRootFrameSlotsHaiku();
++    HashMap<FrameIdentifier, std::pair<uint64_t, IntRect>> shown;
++    if (m_frameOnlyHaiku) {
++        for (auto& [frameID, slot] : slots) {
++            auto pixels = slot;
++            pixels.scale(webPage->deviceScaleFactor());
++            shown.add(frameID, std::pair { m_renderer->surfaceID(), pixels });
 +        }
++    } else if (slots.size() == 1)
++        shown.add(slots[0].first, std::pair { m_renderer->surfaceID(), IntRect { } });
++    if (shown == m_remoteFrameSurfacesHaiku)
++        return true;
++    for (auto& frameID : m_remoteFrameSurfacesHaiku.keys()) {
++        if (!shown.contains(frameID))
++            webPage->send(Messages::WebPageProxy::DidCreateRemoteFrameSurfaceHaiku(frameID, 0, { }));
 +    }
-+    // No root frame yet: the page's first commit (WebPage::didCommitLoad()) calls again.
-+    if (!rootFrames)
-+        return true;
-+    // The page's one surface shows one frame. Several cross-site iframes in
-+    // this process (the shared process of upstream's site isolation) are not
-+    // shown at all rather than in each other's places: the one shown so far
-+    // is withdrawn (surface 0).
-+    if (rootFrames > 1) {
-+        if (auto shown = std::exchange(m_remoteFrameSurfaceHaiku, std::nullopt))
-+            webPage->send(Messages::WebPageProxy::DidCreateRemoteFrameSurfaceHaiku(shown->first, 0));
-+        return true;
++    for (auto& [frameID, surface] : shown) {
++        auto it = m_remoteFrameSurfacesHaiku.find(frameID);
++        if (it == m_remoteFrameSurfacesHaiku.end() || it->value != surface)
++            webPage->send(Messages::WebPageProxy::DidCreateRemoteFrameSurfaceHaiku(frameID, surface.first, surface.second));
 +    }
-+    std::pair surface { rootFrame->frameID(), m_renderer->surfaceID() };
-+    if (m_remoteFrameSurfaceHaiku == surface)
-+        return true;
-+    if (m_remoteFrameSurfaceHaiku && m_remoteFrameSurfaceHaiku->first != surface.first)
-+        webPage->send(Messages::WebPageProxy::DidCreateRemoteFrameSurfaceHaiku(m_remoteFrameSurfaceHaiku->first, 0));
-+    m_remoteFrameSurfaceHaiku = surface;
-+    webPage->send(Messages::WebPageProxy::DidCreateRemoteFrameSurfaceHaiku(surface.first, surface.second));
++    m_remoteFrameSurfacesHaiku = WTF::move(shown);
 +#if USE(ATSPI)
 +    // Its accessibility tree, if that was ready before the frame.
 +    webPage->sendRemoteFrameAccessibilityIfNeededHaiku();
 +#endif
++    return true;
++}
++
++// Before the surface's first buffer is made: the UI process passes on the
++// buffers of surfaces it knows, so it must know this one first (both go
++// over the same connection, in order).
++void DrawingAreaCoordinatedGraphics::willStartRenderingUpdateDisplay()
++{
++    sendRemoteFrameSurfaceIfNeededHaiku();
++    DrawingArea::willStartRenderingUpdateDisplay();
++}
++
++void DrawingAreaCoordinatedGraphics::didCompleteRenderingUpdateDisplay()
++{
++    DrawingArea::didCompleteRenderingUpdateDisplay();
++    // A root frame added, removed or resized (its slot moves).
++    if (!sendRemoteFrameSurfaceIfNeededHaiku())
++        protect(m_webPage)->nestedRootFramesDidRenderHaiku();
++}
++
++// The page's main frame has come to this process (a link in the iframe that
++// opens in the tab): the page is the view's now, painted as any other.
++bool DrawingAreaCoordinatedGraphics::leaveFrameOnlyRenderingIfNeededHaiku()
++{
++    Ref webPage = m_webPage;
++    RefPtr corePage = webPage->corePage();
++    if (!m_frameOnlyHaiku || !corePage || !is<LocalFrame>(corePage->mainFrame()))
++        return false;
++    m_frameOnlyHaiku = false;
++    auto& settings = corePage->settings();
++    settings.setHardwareAccelerationEnabled(m_frameOnlySettingsHaiku.hardwareAcceleration);
++    settings.setAcceleratedCompositingEnabled(m_frameOnlySettingsHaiku.acceleratedCompositing);
++    settings.setForceCompositingMode(m_frameOnlySettingsHaiku.forceCompositing);
++    settings.setCanvasUsesAcceleratedDrawing(m_frameOnlySettingsHaiku.canvasAcceleration);
++    settings.setAcceleratedCompositingForFixedPositionEnabled(settings.acceleratedCompositingEnabled());
++#if ENABLE(WPE_PLATFORM)
++    if (settings.hardwareAccelerationEnabled()) {
++        WebProcess::singleton().initializePlatformDisplayIfNeeded();
++        WebProcess::singleton().initializeVulkanIfNeeded();
++    }
++#endif
++    for (auto& frameID : m_remoteFrameSurfacesHaiku.keys())
++        webPage->send(Messages::WebPageProxy::DidCreateRemoteFrameSurfaceHaiku(frameID, 0, { }));
++    m_remoteFrameSurfacesHaiku.clear();
++    m_renderer = nullptr;
++    enterAcceleratedCompositingModeIfNeeded();
 +    return true;
 +}
 +#endif
@@ -317436,6 +317879,7 @@ index b75d89c5cf3d27f1e34ae716c98e513317d8757d..71aa3682c0db519c379b08e87277a3d5
  void DrawingAreaCoordinatedGraphics::sendEnterAcceleratedCompositingModeIfNeeded()
  {
 +#if USE(SUMMIT) && PLATFORM(WPE)
++    leaveFrameOnlyRenderingIfNeededHaiku();
 +    if (sendRemoteFrameSurfaceIfNeededHaiku())
 +        return;
 +#endif
@@ -317443,7 +317887,7 @@ index b75d89c5cf3d27f1e34ae716c98e513317d8757d..71aa3682c0db519c379b08e87277a3d5
          return;
  
 diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/DrawingAreaCoordinatedGraphicsGLib.h b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/DrawingAreaCoordinatedGraphicsGLib.h
-index cbde15f67a2042b059008abc160656a5e65488d8..207282451ca9c4471c08f645ee111b65199ba868 100644
+index cbde15f67a2042b059008abc160656a5e65488d8..f48e01fc28d72ec3ef1fe65e2eb47148b14b2f3d 100644
 --- a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/DrawingAreaCoordinatedGraphicsGLib.h
 +++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/DrawingAreaCoordinatedGraphicsGLib.h
 @@ -90,8 +90,16 @@ private:
@@ -317463,7 +317907,7 @@ index cbde15f67a2042b059008abc160656a5e65488d8..207282451ca9c4471c08f645ee111b65
  
      void activityStateDidChange(OptionSet<WebCore::ActivityState>, ActivityStateChangeID, CompletionHandler<void()>&&) override;
      void attachViewOverlayGraphicsLayer(WebCore::FrameIdentifier, WebCore::GraphicsLayer*) override;
-@@ -134,6 +142,13 @@ private:
+@@ -134,6 +142,27 @@ private:
      std::unique_ptr<FrameRenderer> m_renderer;
  
      bool m_supportsAsyncScrolling { true };
@@ -317471,8 +317915,22 @@ index cbde15f67a2042b059008abc160656a5e65488d8..207282451ca9c4471c08f645ee111b65
 +    bool m_notifiedSoftwareRenderingHaiku { false };
 +#endif
 +#if USE(SUMMIT) && PLATFORM(WPE)
++    // Site isolation (#455): a page whose main frame is in another process.
 +    bool sendRemoteFrameSurfaceIfNeededHaiku();
-+    std::optional<std::pair<WebCore::FrameIdentifier, uint64_t>> m_remoteFrameSurfaceHaiku;
++    bool leaveFrameOnlyRenderingIfNeededHaiku();
++    void willStartRenderingUpdateDisplay() override;
++    void didCompleteRenderingUpdateDisplay() override;
++    // The root frames shown, with their surface and slot.
++    HashMap<WebCore::FrameIdentifier, std::pair<uint64_t, WebCore::IntRect>> m_remoteFrameSurfacesHaiku;
++    // Painted on the CPU without compositing (updatePreferences()); the
++    // settings that changed, for when the main frame comes to this process.
++    bool m_frameOnlyHaiku { false };
++    struct FrameOnlySettingsHaiku {
++        bool hardwareAcceleration { true };
++        bool acceleratedCompositing { true };
++        bool forceCompositing { false };
++        bool canvasAcceleration { true };
++    } m_frameOnlySettingsHaiku;
 +#endif
  
  #if PLATFORM(GTK)
@@ -318700,10 +319158,18 @@ index 4d2dba40997d1d333f7347a3d12c09318739f402..144e6f9a10f281b515d310fbb2c9c1b0
      bool m_compositionRequired { false };
  #if ENABLE(SCROLLING_THREAD)
 diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/NonCompositedFrameRenderer.cpp b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/NonCompositedFrameRenderer.cpp
-index 6a5e1c93d430bcb26356ab5d33b91f7903c6f4f4..e5ff62dbc8a282ad2eb17f696fdc76f797b45482 100644
+index 6a5e1c93d430bcb26356ab5d33b91f7903c6f4f4..7ace587bee43b0568061efbe8d06cd701c2ff2b6 100644
 --- a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/NonCompositedFrameRenderer.cpp
 +++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/NonCompositedFrameRenderer.cpp
-@@ -41,6 +41,14 @@
+@@ -33,6 +33,7 @@
+ #include "WebPageInlines.h"
+ #include <WebCore/GLContext.h>
+ #include <WebCore/GraphicsContextSkia.h>
++#include <WebCore/LocalFrame.h>
+ #include <WebCore/Page.h>
+ #include <WebCore/PlatformDisplay.h>
+ #include <WebCore/Settings.h>
+@@ -41,6 +42,14 @@
  #include <wtf/SetForScope.h>
  #include <wtf/SystemTracing.h>
  
@@ -318718,7 +319184,17 @@ index 6a5e1c93d430bcb26356ab5d33b91f7903c6f4f4..e5ff62dbc8a282ad2eb17f696fdc76f7
  namespace WebKit {
  using namespace WebCore;
  
-@@ -85,6 +93,43 @@ NonCompositedFrameRenderer::~NonCompositedFrameRenderer()
+@@ -71,6 +80,9 @@ bool NonCompositedFrameRenderer::initialize()
+     }
+ 
+     m_surface->didCreateCompositingRunLoop(RunLoop::mainSingleton());
++#if USE(SUMMIT) && PLATFORM(WPE)
++    updateRemoteRootFrameSlotsHaiku();
++#endif
+     return true;
+ }
+ 
+@@ -85,6 +97,75 @@ NonCompositedFrameRenderer::~NonCompositedFrameRenderer()
      m_surface->willDestroyCompositingRunLoop();
  }
  
@@ -318759,10 +319235,83 @@ index 6a5e1c93d430bcb26356ab5d33b91f7903c6f4f4..e5ff62dbc8a282ad2eb17f696fdc76f7
 +}
 +#endif
 +
++IntRect NonCompositedFrameRenderer::paintBounds() const
++{
++#if USE(SUMMIT) && PLATFORM(WPE)
++    if (m_hasRemoteMainFrameHaiku) {
++        IntRect bounds;
++        for (auto& [frameID, slot] : m_remoteRootFrameSlotsHaiku)
++            bounds.unite(slot);
++        return bounds;
++    }
++#endif
++    return m_webPage->bounds();
++}
++
++#if USE(SUMMIT) && PLATFORM(WPE)
++// Site isolation (#455): a page whose main frame is in another process paints
++// its root frames, stacked (WebPage::remoteRootFrameSlotsHaiku()); the picture
++// is theirs, not the view's. Called after each layout.
++void NonCompositedFrameRenderer::updateRemoteRootFrameSlotsHaiku()
++{
++    Ref webPage = m_webPage.get();
++    RefPtr page = webPage->corePage();
++    bool remote = page && !is<LocalFrame>(page->mainFrame());
++    auto slots = remote ? webPage->remoteRootFrameSlotsHaiku() : Vector<std::pair<FrameIdentifier, IntRect>> { };
++    if (remote == m_hasRemoteMainFrameHaiku && slots == m_remoteRootFrameSlotsHaiku)
++        return;
++    m_hasRemoteMainFrameHaiku = remote;
++    m_remoteRootFrameSlotsHaiku = WTF::move(slots);
++    resetFrameDamage();
++    addDirtyRect(paintBounds());
++}
++#endif
++
  void NonCompositedFrameRenderer::addDirtyRect(const IntRect& rect)
  {
      if (!m_frameDamage)
-@@ -116,6 +161,73 @@ void NonCompositedFrameRenderer::setNeedsDisplayInRect(const IntRect& rect)
+@@ -97,7 +178,10 @@ void NonCompositedFrameRenderer::addDirtyRect(const IntRect& rect)
+ 
+ void NonCompositedFrameRenderer::setNeedsDisplay()
+ {
+-    auto dirtyRect = m_webPage->bounds();
++#if USE(SUMMIT) && PLATFORM(WPE)
++    updateRemoteRootFrameSlotsHaiku();
++#endif
++    auto dirtyRect = paintBounds();
+     if (dirtyRect.isEmpty())
+         return;
+ 
+@@ -107,8 +191,27 @@ void NonCompositedFrameRenderer::setNeedsDisplay()
+ 
+ void NonCompositedFrameRenderer::setNeedsDisplayInRect(const IntRect& rect)
+ {
++#if USE(SUMMIT) && PLATFORM(WPE)
++    // A root frame's rect, in its own coordinates; which frame's is not said,
++    // so it is taken as any of them.
++    updateRemoteRootFrameSlotsHaiku();
++    if (m_hasRemoteMainFrameHaiku) {
++        bool added = false;
++        for (auto& [frameID, slot] : m_remoteRootFrameSlotsHaiku) {
++            auto dirtyRect = intersection(rect, IntRect { { }, slot.size() });
++            if (dirtyRect.isEmpty())
++                continue;
++            dirtyRect.move(slot.x(), slot.y());
++            addDirtyRect(dirtyRect);
++            added = true;
++        }
++        if (added)
++            scheduleRenderingUpdate();
++        return;
++    }
++#endif
+     auto dirtyRect = rect;
+-    dirtyRect.intersect(m_webPage->bounds());
++    dirtyRect.intersect(paintBounds());
+     if (dirtyRect.isEmpty())
+         return;
+ 
+@@ -116,9 +219,76 @@ void NonCompositedFrameRenderer::setNeedsDisplayInRect(const IntRect& rect)
      scheduleRenderingUpdate();
  }
  
@@ -318835,8 +319384,12 @@ index 6a5e1c93d430bcb26356ab5d33b91f7903c6f4f4..e5ff62dbc8a282ad2eb17f696fdc76f7
 +
  void NonCompositedFrameRenderer::resetFrameDamage()
  {
-     auto scaledRect = m_webPage->bounds();
-@@ -140,6 +252,9 @@ void NonCompositedFrameRenderer::resetFrameDamage()
+-    auto scaledRect = m_webPage->bounds();
++    auto scaledRect = paintBounds();
+     scaledRect.scale(m_webPage->deviceScaleFactor());
+ 
+     const auto& settings = m_webPage->corePage()->settings();
+@@ -140,8 +310,11 @@ void NonCompositedFrameRenderer::resetFrameDamage()
  
  void NonCompositedFrameRenderer::sizeDidChange()
  {
@@ -318844,9 +319397,49 @@ index 6a5e1c93d430bcb26356ab5d33b91f7903c6f4f4..e5ff62dbc8a282ad2eb17f696fdc76f7
 +    m_pendingScrollSummit = std::nullopt;
 +#endif
      resetFrameDamage();
-     addDirtyRect(m_webPage->bounds());
+-    addDirtyRect(m_webPage->bounds());
++    addDirtyRect(paintBounds());
  
-@@ -219,10 +334,24 @@ void NonCompositedFrameRenderer::updateRendering()
+     if (canUpdateRendering())
+         updateRendering();
+@@ -153,7 +326,11 @@ void NonCompositedFrameRenderer::scheduleRenderingUpdate()
+ {
+     WTFEmitSignpost(this, NonCompositedScheduleRenderingUpdate, "canRenderNextFrame %s", canUpdateRendering() ? "yes" : "no");
+ 
+-    if (m_layerTreeStateIsFrozen || m_isSuspended || m_webPage->size().isEmpty())
++#if USE(SUMMIT) && PLATFORM(WPE)
++    // A root frame added or resized since the last rendering.
++    updateRemoteRootFrameSlotsHaiku();
++#endif
++    if (m_layerTreeStateIsFrozen || m_isSuspended || paintBounds().isEmpty())
+         return;
+ 
+     if (!canUpdateRendering()) {
+@@ -184,6 +361,9 @@ void NonCompositedFrameRenderer::updateRendering()
+     webPage->updateRendering();
+     webPage->finalizeRenderingUpdate({ });
+     webPage->flushPendingEditorStateUpdate();
++#if USE(SUMMIT) && PLATFORM(WPE)
++    updateRemoteRootFrameSlotsHaiku();
++#endif
+ 
+     if (m_frameDamage && m_frameDamage->isEmpty() && !m_forcedRepaintAsyncCallback) {
+         webPage->didUpdateRendering({ });
+@@ -191,7 +371,7 @@ void NonCompositedFrameRenderer::updateRendering()
+         return;
+     }
+ 
+-    IntSize scaledSize = webPage->size();
++    IntSize scaledSize = paintBounds().size();
+     scaledSize.scale(webPage->deviceScaleFactor());
+ 
+     RefPtr drawingArea = webPage->drawingArea();
+@@ -215,14 +395,28 @@ void NonCompositedFrameRenderer::updateRendering()
+         // GrSurfaceOrigin to leave skia handle that.
+         if (m_surface->shouldPaintMirrored() && !canvas->recordingContext()) {
+             SkMatrix matrix;
+-            matrix.setScaleTranslate(1, -1, 0, webPage->size().height());
++            matrix.setScaleTranslate(1, -1, 0, paintBounds().height());
              canvas->concat(matrix);
          }
  
@@ -318871,7 +319464,7 @@ index 6a5e1c93d430bcb26356ab5d33b91f7903c6f4f4..e5ff62dbc8a282ad2eb17f696fdc76f7
  #endif
              m_surface->setFrameDamage(WTF::move(*m_frameDamage));
              resetFrameDamage();
-@@ -244,7 +373,11 @@ void NonCompositedFrameRenderer::updateRendering()
+@@ -244,7 +438,11 @@ void NonCompositedFrameRenderer::updateRendering()
                  clearPaint.setBlendMode(SkBlendMode::kSrc);
              }
  
@@ -318883,11 +319476,62 @@ index 6a5e1c93d430bcb26356ab5d33b91f7903c6f4f4..e5ff62dbc8a282ad2eb17f696fdc76f7
                  auto scaledRect = rect;
                  scaledRect.scale(1 / webPage->deviceScaleFactor());
                  if (clearColor)
+@@ -254,7 +452,7 @@ void NonCompositedFrameRenderer::updateRendering()
+         } else {
+             if (auto clearColor = m_surface->skiaClearColor({ }))
+                 canvas->clear(*clearColor);
+-            drawRect(webPage->bounds());
++            drawRect(paintBounds());
+         }
+ 
+         canvas->restore();
+@@ -313,13 +511,17 @@ void NonCompositedFrameRenderer::updateRenderingWithForcedRepaint()
+         return;
+ 
+     protect(m_webPage)->corePage()->forceRepaintAllFrames();
+-    addDirtyRect(m_webPage->bounds());
++    addDirtyRect(paintBounds());
+     updateRendering();
+ }
+ 
+ bool NonCompositedFrameRenderer::ensureDrawing()
+ {
+-    if (m_layerTreeStateIsFrozen || m_isSuspended || m_webPage->size().isEmpty())
++#if USE(SUMMIT) && PLATFORM(WPE)
++    // A root frame added or resized since the last rendering.
++    updateRemoteRootFrameSlotsHaiku();
++#endif
++    if (m_layerTreeStateIsFrozen || m_isSuspended || paintBounds().isEmpty())
+         return false;
+ 
+     setNeedsDisplay();
 diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/NonCompositedFrameRenderer.h b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/NonCompositedFrameRenderer.h
-index 9365e5c7aa6eeafa436a244cd8006e53fe7d1a6c..cbb4c753c0080763573522e7660a0c19efcc8035 100644
+index 9365e5c7aa6eeafa436a244cd8006e53fe7d1a6c..13bde4e10d84a8a735237d074a8787696f989b1c 100644
 --- a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/NonCompositedFrameRenderer.h
 +++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/NonCompositedFrameRenderer.h
-@@ -56,6 +56,9 @@ private:
+@@ -28,6 +28,9 @@
+ #if USE(COORDINATED_GRAPHICS)
+ #include "AcceleratedSurface.h"
+ #include "FrameRenderer.h"
++#if USE(SUMMIT) && PLATFORM(WPE)
++#include <WebCore/FrameIdentifier.h>
++#endif
+ 
+ namespace WebCore {
+ class GLContext;
+@@ -49,6 +52,11 @@ private:
+ 
+     void resetFrameDamage();
+     void addDirtyRect(const WebCore::IntRect&);
++    // What is painted: the page's bounds, or its root frames' (#455).
++    WebCore::IntRect paintBounds() const;
++#if USE(SUMMIT) && PLATFORM(WPE)
++    void updateRemoteRootFrameSlotsHaiku();
++#endif
+     void finishRenderingUpdate();
+     void frameComplete();
+ 
+@@ -56,6 +64,9 @@ private:
      uint64_t surfaceID() const override { return m_surface->surfaceID(); }
      void setNeedsDisplay() override;
      void setNeedsDisplayInRect(const WebCore::IntRect&) override;
@@ -318897,7 +319541,7 @@ index 9365e5c7aa6eeafa436a244cd8006e53fe7d1a6c..cbb4c753c0080763573522e7660a0c19
      void updateRenderingWithForcedRepaint() override;
      void scheduleRenderingUpdate() override;
      bool canUpdateRendering() const override;
-@@ -77,6 +80,15 @@ private:
+@@ -77,6 +88,15 @@ private:
  
      void releaseMemory(WTF::Critical) override;
  
@@ -318913,7 +319557,7 @@ index 9365e5c7aa6eeafa436a244cd8006e53fe7d1a6c..cbb4c753c0080763573522e7660a0c19
      const WeakRef<WebPage> m_webPage;
      const Ref<AcceleratedSurface> m_surface;
      std::unique_ptr<WebCore::GLContext> m_context;
-@@ -84,6 +96,15 @@ private:
+@@ -84,6 +104,19 @@ private:
      bool m_isWaitingForFrameComplete { false };
      bool m_shouldRenderFollowupFrame { false };
      std::optional<WebCore::Damage> m_frameDamage;
@@ -318925,6 +319569,10 @@ index 9365e5c7aa6eeafa436a244cd8006e53fe7d1a6c..cbb4c753c0080763573522e7660a0c19
 +        WebCore::IntSize delta;
 +    };
 +    std::optional<PendingScrollSummit> m_pendingScrollSummit;
++#endif
++#if USE(SUMMIT) && PLATFORM(WPE)
++    bool m_hasRemoteMainFrameHaiku { false };
++    Vector<std::pair<WebCore::FrameIdentifier, WebCore::IntRect>> m_remoteRootFrameSlotsHaiku;
 +#endif
  #if ENABLE(DAMAGE_TESTING)
      std::optional<Vector<WebCore::Region>> m_frameDamageHistoryForTesting;
@@ -322190,7 +322838,7 @@ index b7411c6e56ce7f9eddc0fc4fdd7b22d4729a38c1..305dd0ef4ce337311208fb23fb812c06
  
  bool WebCookieJar::isEligibleForCache(WebFrame& frame, const URL& firstPartyForCookies, const URL& resourceURL) const
 diff --git a/Source/WebKit/WebProcess/WebPage/WebPage.cpp b/Source/WebKit/WebProcess/WebPage/WebPage.cpp
-index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..30f1d8bb506b36fa70b8961826a0a612c3198989 100644
+index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..4f8523ca88b57eb5352aa0cd2b429c97e0d4d9b0 100644
 --- a/Source/WebKit/WebProcess/WebPage/WebPage.cpp
 +++ b/Source/WebKit/WebProcess/WebPage/WebPage.cpp
 @@ -27,6 +27,9 @@
@@ -322422,8 +323070,16 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..30f1d8bb506b36fa70b8961826a0a612
  #if ENABLE(ACCESSIBILITY_ISOLATED_TREE)
      cacheAXSize(m_viewSize);
  #endif
-@@ -3304,6 +3429,15 @@ void WebPage::drawRect(GraphicsContext& graphicsContext, const IntRect& rect)
+@@ -3302,8 +3427,23 @@ void WebPage::drawRect(GraphicsContext& graphicsContext, const IntRect& rect)
+     GraphicsContextStateSaver stateSaver(graphicsContext);
+     graphicsContext.clip(rect);
  
++#if USE(SUMMIT) && PLATFORM(WPE)
++    // Site isolation (#455): a page whose main frame is in another process
++    // paints its root frames, each in its slot (WebPageRemoteFramesHaiku.cpp).
++    if (paintRemoteRootFramesHaiku(graphicsContext, rect))
++        return;
++#endif
      protect(m_mainFrame->coreLocalFrame()->view())->paint(graphicsContext, rect);
  
 +#if USE(SUMMIT)
@@ -322438,7 +323094,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..30f1d8bb506b36fa70b8961826a0a612
  #if PLATFORM(GTK) || PLATFORM(WIN) || PLATFORM(PLAYSTATION) || PLATFORM(WPE)
      if (!m_page->settings().acceleratedCompositingEnabled() && m_page->inspectorController().enabled() && m_page->inspectorController().shouldShowOverlay()) {
          graphicsContext.beginTransparencyLayer(1);
-@@ -3461,9 +3595,17 @@ void WebPage::didScalePageInViewCoordinates(double scale, const IntPoint& origin
+@@ -3461,9 +3601,17 @@ void WebPage::didScalePageInViewCoordinates(double scale, const IntPoint& origin
      RefPtr frameView = localMainFrameView();
      if (!frameView)
          return;
@@ -322456,7 +323112,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..30f1d8bb506b36fa70b8961826a0a612
  
      didScalePage(scale, adjustedOrigin);
  }
-@@ -3612,6 +3754,10 @@ void WebPage::setUseFixedLayout(bool fixed)
+@@ -3612,6 +3760,10 @@ void WebPage::setUseFixedLayout(bool fixed)
      view->setUseFixedLayout(fixed);
      if (!fixed)
          setFixedLayoutSize(IntSize());
@@ -322467,7 +323123,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..30f1d8bb506b36fa70b8961826a0a612
  
      send(Messages::WebPageProxy::UseFixedLayoutDidChange(fixed));
  }
-@@ -3738,7 +3884,14 @@ void WebPage::viewportPropertiesDidChange(const ViewportArguments& viewportArgum
+@@ -3738,7 +3890,14 @@ void WebPage::viewportPropertiesDidChange(const ViewportArguments& viewportArgum
          int minimumLayoutFallbackWidth = std::max<int>(settings.layoutFallbackWidth(), m_viewSize.width());
          ViewportAttributes attr = computeViewportAttributes(viewportArguments, minimumLayoutFallbackWidth, deviceWidth, deviceHeight, 1, m_viewSize);
          setFixedLayoutSize(roundedIntSize(attr.layoutSize));
@@ -322482,7 +323138,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..30f1d8bb506b36fa70b8961826a0a612
      }
  #else
      UNUSED_PARAM(viewportArguments);
-@@ -3749,9 +3902,20 @@ void WebPage::viewportPropertiesDidChange(const ViewportArguments& viewportArgum
+@@ -3749,9 +3908,20 @@ void WebPage::viewportPropertiesDidChange(const ViewportArguments& viewportArgum
  
  FloatSize WebPage::screenSizeForFingerprintingProtections(const LocalFrame& frame, FloatSize defaultSize) const
  {
@@ -322503,7 +323159,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..30f1d8bb506b36fa70b8961826a0a612
  
      // The view size including scrollbars, not the zoomed unobscuredContentRectIncludingScrollbars(), since
      // letting the zoom through would leak the value we're hiding here.
-@@ -4265,9 +4429,23 @@ void WebPage::pageDidScroll()
+@@ -4265,9 +4435,23 @@ void WebPage::pageDidScroll()
  
  void WebPage::pageStoppedScrolling()
  {
@@ -322527,7 +323183,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..30f1d8bb506b36fa70b8961826a0a612
  }
  
  void WebPage::setHasActiveAnimatedScrolls(bool hasActiveAnimatedScrolls)
-@@ -4335,6 +4513,18 @@ void WebPage::unfreezeLayerTree(LayerTreeFreezeReason reason)
+@@ -4335,6 +4519,18 @@ void WebPage::unfreezeLayerTree(LayerTreeFreezeReason reason)
      m_layerTreeFreezeReasons.remove(reason);
      WEBPAGE_RELEASE_LOG_FORWARDABLE(ProcessSuspension, WebPageUnfreezeLayerTree, static_cast<unsigned>(reason), m_layerTreeFreezeReasons.toRaw(), oldReasons);
      updateDrawingAreaLayerTreeFreezeState();
@@ -322546,7 +323202,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..30f1d8bb506b36fa70b8961826a0a612
  }
  
  void WebPage::updateDrawingAreaLayerTreeFreezeState()
-@@ -4787,6 +4977,42 @@ void WebPage::dispatchWheelEventWithoutScrolling(FrameIdentifier frameID, Ref<We
+@@ -4787,6 +4983,42 @@ void WebPage::dispatchWheelEventWithoutScrolling(FrameIdentifier frameID, Ref<We
  
  void WebPage::keyEvent(FrameIdentifier frameID, Ref<WebKeyboardEvent>&& keyboardEventRefMoveIn, CompletionHandler<void(bool)>&& completionHandler)
  {
@@ -322589,7 +323245,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..30f1d8bb506b36fa70b8961826a0a612
      const Ref keyboardEvent = WTF::move(keyboardEventRefMoveIn);
      SetForScope userIsInteractingChange { m_userIsInteracting, true };
  
-@@ -5148,6 +5374,9 @@ void WebPage::connectInspector(Inspector::FrontendChannel::ConnectionType connec
+@@ -5148,6 +5380,9 @@ void WebPage::connectInspector(Inspector::FrontendChannel::ConnectionType connec
  void WebPage::disconnectInspector()
  {
      ensureInspectorTarget()->disconnect();
@@ -322599,7 +323255,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..30f1d8bb506b36fa70b8961826a0a612
  }
  
  void WebPage::sendMessageToTargetBackend(const String& message)
-@@ -5353,6 +5582,11 @@ void WebPage::setActivityState(OptionSet<ActivityState> activityState, ActivityS
+@@ -5353,6 +5588,11 @@ void WebPage::setActivityState(OptionSet<ActivityState> activityState, ActivityS
  
      ASSERT_WITH_MESSAGE(m_page, "setActivityState called on %" PRIu64 " but WebCore page was null", identifier().toUInt64());
      if (RefPtr page = m_page) {
@@ -322611,7 +323267,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..30f1d8bb506b36fa70b8961826a0a612
          SetForScope currentlyChangingActivityState { m_lastActivityStateChanges, changed };
          page->setActivityState(activityState);
      }
-@@ -5465,7 +5699,17 @@ void WebPage::setUserAgent(String&& userAgent)
+@@ -5465,7 +5705,17 @@ void WebPage::setUserAgent(String&& userAgent)
  
  void WebPage::setHasCustomUserAgent(bool hasCustomUserAgent)
  {
@@ -322629,7 +323285,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..30f1d8bb506b36fa70b8961826a0a612
  }
  
  void WebPage::suspendActiveDOMObjectsAndAnimations()
-@@ -5478,6 +5722,21 @@ void WebPage::resumeActiveDOMObjectsAndAnimations()
+@@ -5478,6 +5728,21 @@ void WebPage::resumeActiveDOMObjectsAndAnimations()
      protect(corePage())->resumeActiveDOMObjectsAndAnimations();
  }
  
@@ -322651,7 +323307,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..30f1d8bb506b36fa70b8961826a0a612
  void WebPage::suspend(CompletionHandler<void(bool)>&& completionHandler)
  {
      RefPtr page = m_page;
-@@ -5575,6 +5834,11 @@ void WebPage::runJavaScript(WebFrame* frame, RunJavaScriptParameters&& parameter
+@@ -5575,6 +5840,11 @@ void WebPage::runJavaScript(WebFrame* frame, RunJavaScriptParameters&& parameter
          completionHandler(makeUnexpected(ExceptionDetails { "Unable to execute JavaScript: Target frame could not be found in the page"_s, 0, 0, ExceptionDetails::Type::InvalidTargetFrame }));
          return;
      }
@@ -322663,7 +323319,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..30f1d8bb506b36fa70b8961826a0a612
  
      RefPtr world = m_userContentController->worldForIdentifier(worldIdentifier);
      if (!world) {
-@@ -5886,6 +6150,17 @@ void WebPage::adjustSettingsForLockdownMode(Settings& settings, const WebPrefere
+@@ -5886,6 +6156,17 @@ void WebPage::adjustSettingsForLockdownMode(Settings& settings, const WebPrefere
      settings.disableUnstableFeaturesForModernWebKit();
      Settings::disableGlobalUnstableFeaturesForModernWebKit();
      settings.disableFeaturesForLockdownMode();
@@ -322681,7 +323337,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..30f1d8bb506b36fa70b8961826a0a612
  
      // Though these settings are still unstable, the web process must stay in sync with the UI process to avoid state mismatches.
      if (originalSiteIsolationEnabled)
-@@ -5893,7 +6168,9 @@ void WebPage::adjustSettingsForLockdownMode(Settings& settings, const WebPrefere
+@@ -5893,7 +6174,9 @@ void WebPage::adjustSettingsForLockdownMode(Settings& settings, const WebPrefere
      if (originalUseUIProcessForBackForwardItemLoading)
          settings.setUseUIProcessForBackForwardItemLoading(true);
  
@@ -322692,7 +323348,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..30f1d8bb506b36fa70b8961826a0a612
      if (settings.downloadableBinaryFontTrustedTypes() != DownloadableBinaryFontTrustedTypes::None) {
          auto downloadableBinaryFontTrustedTypes = DownloadableBinaryFontTrustedTypes::Restricted;
  #if HAVE(CTFONTMANAGER_CREATEMEMORYSAFEFONTDESCRIPTORFROMDATA)
-@@ -5922,7 +6199,7 @@ void WebPage::updateSettings(const WebPreferencesStore& store, Settings& setting
+@@ -5922,7 +6205,7 @@ void WebPage::updateSettings(const WebPreferencesStore& store, Settings& setting
  {
      updateSettingsGenerated(store, settings);
  
@@ -322701,7 +323357,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..30f1d8bb506b36fa70b8961826a0a612
      if (!settings.acceleratedCompositingEnabled()) {
          RELEASE_LOG(Layers, "updateSettings: acceleratedCompositingEnabled setting was false. WebKit cannot function in this mode; changing setting to true");
          settings.setAcceleratedCompositingEnabled(true);
-@@ -6160,15 +6437,25 @@ void WebPage::didUpdateRendering(OptionSet<DidUpdateRenderingFlags> flags)
+@@ -6160,15 +6443,25 @@ void WebPage::didUpdateRendering(OptionSet<DidUpdateRenderingFlags> flags)
  #endif
      }
  
@@ -322731,7 +323387,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..30f1d8bb506b36fa70b8961826a0a612
  }
  
  bool WebPage::shouldTriggerRenderingUpdate(unsigned rescheduledRenderingUpdateCount) const
-@@ -7116,6 +7403,40 @@ void WebPage::didReceiveGeolocationPermissionDecision(GeolocationIdentifier geol
+@@ -7116,6 +7409,40 @@ void WebPage::didReceiveGeolocationPermissionDecision(GeolocationIdentifier geol
  
  #if ENABLE(MEDIA_STREAM)
  
@@ -322772,7 +323428,21 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..30f1d8bb506b36fa70b8961826a0a612
  void WebPage::userMediaAccessWasGranted(UserMediaRequestIdentifier userMediaID, WebCore::CaptureDevice&& audioDevice, WebCore::CaptureDevice&& videoDevice, WebCore::MediaDeviceHashSalts&& mediaDeviceIdentifierHashSalts, Vector<SandboxExtension::Handle>&& handles, CompletionHandler<void()>&& completionHandler)
  {
      SandboxExtension::consumePermanently(handles);
-@@ -8458,6 +8779,13 @@ void WebPage::didChangeOrMoveSelection(LocalFrame& frame)
+@@ -7910,8 +8237,12 @@ void WebPage::paintRemoteFrameContents(FrameIdentifier frameID, const IntRect& r
+ {
+ #if ENABLE(GPU_PROCESS)
+     // Painting remote frames supported only for snapshot purposes.
+-    if (!m_remoteSnapshotState || m_remoteSnapshotState->recorder.ptr() != &context)
++    if (!m_remoteSnapshotState || m_remoteSnapshotState->recorder.ptr() != &context) {
++#if USE(SUMMIT) && PLATFORM(WPE)
++        paintRemoteFramePictureHaiku(frameID, context);
++#endif
+         return;
++    }
+     // A frame can be painted more than once, as one straddling a page break is when printing. Each
+     // placeholder draws the frame where it was painted, under the clip it was painted with, so the
+     // frame records once, covering every part that was painted, at the largest scale it was painted at.
+@@ -8458,6 +8789,13 @@ void WebPage::didChangeOrMoveSelection(LocalFrame& frame)
  {
      didChangeSelectionOrOverflowScrollPosition();
  
@@ -322786,7 +323456,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..30f1d8bb506b36fa70b8961826a0a612
      if (m_userIsInteracting && frame.selection().isRange())
          m_userInteractionsSincePageTransition.add(UserInteractionFlag::SelectedRange);
  
-@@ -9060,6 +9388,10 @@ static void setUseDynamicViewportUnitsAsDefaultIfNeeded(LocalFrame* frame)
+@@ -9060,6 +9398,10 @@ static void setUseDynamicViewportUnitsAsDefaultIfNeeded(LocalFrame* frame)
  
  void WebPage::didCommitLoad(WebFrame* frame)
  {
@@ -322797,7 +323467,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..30f1d8bb506b36fa70b8961826a0a612
  #if ENABLE(UI_SIDE_COMPOSITING)
      // Lets updateVisibleContentRects() throw away visible rect updates the UI process queued before this
      // navigation. With UI-side compositing off at runtime there are no transactions, but there are no visible
-@@ -9077,6 +9409,13 @@ void WebPage::didCommitLoad(WebFrame* frame)
+@@ -9077,6 +9419,13 @@ void WebPage::didCommitLoad(WebFrame* frame)
      dismissVolumetricScenesForDetachedElements();
  #endif
  
@@ -322811,7 +323481,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..30f1d8bb506b36fa70b8961826a0a612
      if (frame->isMainFrame())
          m_textManipulationIncludesSubframes = false;
      else if (m_textManipulationIncludesSubframes)
-@@ -9140,6 +9479,15 @@ void WebPage::didCommitLoad(WebFrame* frame)
+@@ -9140,6 +9489,15 @@ void WebPage::didCommitLoad(WebFrame* frame)
              scalePage(1, IntPoint());
      }
  
@@ -322827,7 +323497,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..30f1d8bb506b36fa70b8961826a0a612
      // This timer can race with loading and clobber the scroll position saved on the current history item.
      m_pageScrolledHysteresis.cancel();
  
-@@ -9408,7 +9756,7 @@ void WebPage::loadAndDecodeImage(WebCore::ResourceRequest&& request, std::option
+@@ -9408,7 +9766,7 @@ void WebPage::loadAndDecodeImage(WebCore::ResourceRequest&& request, std::option
      });
  }
  
@@ -322836,7 +323506,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..30f1d8bb506b36fa70b8961826a0a612
  void WebPage::flushPendingThemeColorChange()
  {
      if (!m_pendingThemeColorChange)
-@@ -9678,6 +10026,17 @@ void WebPage::didChangeScrollOffsetForFrame(LocalFrame& frame)
+@@ -9678,6 +10036,17 @@ void WebPage::didChangeScrollOffsetForFrame(LocalFrame& frame)
          return;
  
      updateMainFrameScrollOffsetPinning();
@@ -322855,7 +323525,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..30f1d8bb506b36fa70b8961826a0a612
  
  void WebPage::postMessage(const String& messageName, API::Object* messageBody)
 diff --git a/Source/WebKit/WebProcess/WebPage/WebPage.h b/Source/WebKit/WebProcess/WebPage/WebPage.h
-index d303785b6c6536e462531495bfb9783b6d69877f..d833d1ba18ee7003125a8565c4f59cae9ce44773 100644
+index d303785b6c6536e462531495bfb9783b6d69877f..f12b5df127553506ade74ccdfa530995df65b5fe 100644
 --- a/Source/WebKit/WebProcess/WebPage/WebPage.h
 +++ b/Source/WebKit/WebProcess/WebPage/WebPage.h
 @@ -25,6 +25,10 @@
@@ -322891,7 +323561,7 @@ index d303785b6c6536e462531495bfb9783b6d69877f..d833d1ba18ee7003125a8565c4f59cae
  class CachedPage;
  class CaptureDevice;
  class DocumentLoader;
-@@ -990,6 +1001,67 @@ public:
+@@ -990,6 +1001,84 @@ public:
      bool suspendForProcessSwap();
  
      void sendSetWindowFrame(const WebCore::FloatRect&);
@@ -322907,12 +323577,29 @@ index d303785b6c6536e462531495bfb9783b6d69877f..d833d1ba18ee7003125a8565c4f59cae
 +    void remoteFrameDMABufBufferHaiku(WebCore::LayerHostingContextIdentifier, RendererBufferIdentifier, WebCore::DMABufBufferAttributes&&);
 +    void remoteFrameSHMBufferHaiku(WebCore::LayerHostingContextIdentifier, RendererBufferIdentifier, WebCore::ShareableBitmapHandle&&);
 +    void remoteFrameDestroyBufferHaiku(WebCore::LayerHostingContextIdentifier, RendererBufferIdentifier);
-+    void remoteFrameFrameHaiku(WebCore::LayerHostingContextIdentifier, RendererBufferIdentifier, UnixFileDescriptor&&);
++    void remoteFrameFrameHaiku(WebCore::LayerHostingContextIdentifier, RendererBufferIdentifier, UnixFileDescriptor&&, const WebCore::IntRect& slot);
++    // A page whose main frame is in another process renders only its root
++    // frames (cross-site iframes of that page), stacked top to bottom in one
++    // picture: each one's slot there, in the page's coordinates.
++    Vector<std::pair<WebCore::FrameIdentifier, WebCore::IntRect>> remoteRootFrameSlotsHaiku() const;
++    // Paints them into their slots; false for a page with a local main frame.
++    bool paintRemoteRootFramesHaiku(WebCore::GraphicsContext&, const WebCore::IntRect&);
++    // Paints the last picture of an iframe another process renders, in a page
++    // painted without layers or a snapshot; false if there is none.
++    bool paintRemoteFramePictureHaiku(WebCore::FrameIdentifier, WebCore::GraphicsContext&);
++    // A frame of the main frame's site inside a cross-site iframe is in this
++    // page too, but not in its picture: it goes to the iframe's process as
++    // pictures of its own, after the page's rendering updates.
++    void nestedRootFramesDidRenderHaiku();
++    void sendNestedRootFramePicturesHaiku();
++    void nestedRootFramePictureHaiku(WebCore::LayerHostingContextIdentifier, WebCore::ShareableBitmapHandle&&, CompletionHandler<void()>&&);
 +#if USE(ATSPI)
 +    // The AT-SPI root of a cross-site iframe rendered here goes to the
-+    // iframe's parent (WebPageGLib.cpp); a parent gets one.
++    // iframe's parent (WebPageGLib.cpp); a parent gets one, and gives back
++    // the object the root is a child of.
 +    void sendRemoteFrameAccessibilityIfNeededHaiku();
 +    void remoteFrameAccessibilityHaiku(WebCore::FrameIdentifier, const String& plugID);
++    void remoteFrameAccessibilityParentHaiku(WebCore::FrameIdentifier, const String& parentReference);
 +#endif
 +#endif
 +#if PLATFORM(HAIKU)
@@ -322959,7 +323646,7 @@ index d303785b6c6536e462531495bfb9783b6d69877f..d833d1ba18ee7003125a8565c4f59cae
  
      double textZoomFactor() const;
      void didSetTextZoomFactor(double);
-@@ -1931,7 +2003,7 @@ public:
+@@ -1931,7 +2020,7 @@ public:
  #endif
  
      void themeColorChanged() { m_pendingThemeColorChange = true; }
@@ -322968,7 +323655,7 @@ index d303785b6c6536e462531495bfb9783b6d69877f..d833d1ba18ee7003125a8565c4f59cae
      void flushPendingThemeColorChange();
  #endif
  
-@@ -2014,7 +2086,7 @@ public:
+@@ -2014,7 +2103,7 @@ public:
  #if ENABLE(WK_WEB_EXTENSIONS)
      WebExtensionControllerProxy* webExtensionControllerProxy() const
      {
@@ -322977,7 +323664,7 @@ index d303785b6c6536e462531495bfb9783b6d69877f..d833d1ba18ee7003125a8565c4f59cae
          return m_webExtensionController.get();
  #else
          return nullptr;
-@@ -2683,6 +2755,13 @@ private:
+@@ -2683,6 +2772,13 @@ private:
      void runJavaScript(WebFrame*, RunJavaScriptParameters&&, ContentWorldIdentifier, bool, CompletionHandler<void(RunJavaScriptResult&&)>&&);
      void runJavaScriptInFrameInScriptWorld(RunJavaScriptParameters&&, std::optional<WebCore::FrameIdentifier>, const ContentWorldData&, bool, CompletionHandler<void(RunJavaScriptResult&&)>&&);
      void clearContentWorld(ContentWorldIdentifier, CompletionHandler<void()>&&);
@@ -322991,7 +323678,7 @@ index d303785b6c6536e462531495bfb9783b6d69877f..d833d1ba18ee7003125a8565c4f59cae
      void getAccessibilityTreeData(CompletionHandler<void(const std::optional<IPC::SharedBufferReference>&)>&&);
      void updateRenderingWithForcedRepaint(CompletionHandler<void()>&&);
      void takeSnapshot(std::optional<WebCore::FrameIdentifier> rootFrameID, WebCore::IntRect snapshotRect, WebCore::IntSize bitmapSize, SnapshotOptions, CompletionHandler<void(std::optional<ImageBufferBackendHandle>&&, WebCore::Headroom)>&&);
-@@ -2806,6 +2885,15 @@ private:
+@@ -2806,6 +2902,15 @@ private:
      void didReceiveGeolocationPermissionDecision(GeolocationIdentifier, const String& authorizationToken, WebCore::AccuracyMode);
  
  #if ENABLE(MEDIA_STREAM)
@@ -323007,7 +323694,7 @@ index d303785b6c6536e462531495bfb9783b6d69877f..d833d1ba18ee7003125a8565c4f59cae
      void userMediaAccessWasGranted(WebCore::UserMediaRequestIdentifier, WebCore::CaptureDevice&& audioDeviceUID, WebCore::CaptureDevice&& videoDeviceUID, WebCore::MediaDeviceHashSalts&& mediaDeviceIdentifierHashSalt, Vector<SandboxExtensionHandle>&&, CompletionHandler<void()>&&);
      void userMediaAccessWasDenied(WebCore::UserMediaRequestIdentifier, uint64_t reason, String&& message, WebCore::MediaConstraintType);
  #endif
-@@ -3188,6 +3276,10 @@ private:
+@@ -3188,6 +3293,10 @@ private:
  
  #if USE(ATSPI)
      const RefPtr<WebCore::AccessibilityRootAtspi> m_accessibilityRootObject;
@@ -323018,7 +323705,7 @@ index d303785b6c6536e462531495bfb9783b6d69877f..d833d1ba18ee7003125a8565c4f59cae
  #endif
  
  #if USE(GRAPHICS_LAYER_TEXTURE_MAPPER) || USE(GRAPHICS_LAYER_WC)
-@@ -3264,8 +3356,28 @@ private:
+@@ -3264,8 +3373,28 @@ private:
  
      const Ref<WebUserContentController> m_userContentController;
  
@@ -323050,7 +323737,7 @@ index d303785b6c6536e462531495bfb9783b6d69877f..d833d1ba18ee7003125a8565c4f59cae
  
      const UniqueRef<WebScreenOrientationManager> m_screenOrientationManager;
 diff --git a/Source/WebKit/WebProcess/WebPage/WebPage.messages.in b/Source/WebKit/WebProcess/WebPage/WebPage.messages.in
-index 519835784c5e7a430f8db02f176af9fbe34c6475..bfd8825e76b470682a28faf5afb62e120d6a954d 100644
+index 519835784c5e7a430f8db02f176af9fbe34c6475..97e5afee99ec9d83151c8283968670aac86469de 100644
 --- a/Source/WebKit/WebProcess/WebPage/WebPage.messages.in
 +++ b/Source/WebKit/WebProcess/WebPage/WebPage.messages.in
 @@ -306,6 +306,11 @@ messages -> WebPage WantsAsyncDispatchMessage {
@@ -323081,7 +323768,7 @@ index 519835784c5e7a430f8db02f176af9fbe34c6475..bfd8825e76b470682a28faf5afb62e12
      UserMediaAccessWasGranted(WebCore::UserMediaRequestIdentifier userMediaID, WebCore::CaptureDevice audioDevice, WebCore::CaptureDevice videoDevice, struct WebCore::MediaDeviceHashSalts mediaDeviceIdentifierHashSalts, Vector<WebKit::SandboxExtensionHandle> sandboxExtensionHandles) -> ()
      UserMediaAccessWasDenied(WebCore::UserMediaRequestIdentifier userMediaID, uint64_t reason, String messsage, enum:uint8_t WebCore::MediaConstraintType invalidConstraint)
      CaptureDevicesChanged()
-@@ -581,6 +595,32 @@ messages -> WebPage WantsAsyncDispatchMessage {
+@@ -581,6 +595,34 @@ messages -> WebPage WantsAsyncDispatchMessage {
  #endif
      DrawToPDF(std::optional<WebCore::FloatRect> rect, bool allowTransparentBackground) -> (RefPtr<WebCore::SharedBuffer> data)
  #endif
@@ -323104,17 +323791,19 @@ index 519835784c5e7a430f8db02f176af9fbe34c6475..bfd8825e76b470682a28faf5afb62e12
 +    RemoteFrameSurfaceResetHaiku(WebCore::LayerHostingContextIdentifier host, bool clear)
 +    RemoteFrameDMABufBufferHaiku(WebCore::LayerHostingContextIdentifier host, WebKit::RendererBufferIdentifier bufferID, WebCore::DMABufBufferAttributes attributes)
 +    RemoteFrameSHMBufferHaiku(WebCore::LayerHostingContextIdentifier host, WebKit::RendererBufferIdentifier bufferID, WebCore::ShareableBitmapHandle handle)
++    NestedRootFramePictureHaiku(WebCore::LayerHostingContextIdentifier host, WebCore::ShareableBitmapHandle picture) -> ()
 +    RemoteFrameDestroyBufferHaiku(WebCore::LayerHostingContextIdentifier host, WebKit::RendererBufferIdentifier bufferID)
-+    RemoteFrameFrameHaiku(WebCore::LayerHostingContextIdentifier host, WebKit::RendererBufferIdentifier bufferID, UnixFileDescriptor renderingFence)
++    RemoteFrameFrameHaiku(WebCore::LayerHostingContextIdentifier host, WebKit::RendererBufferIdentifier bufferID, UnixFileDescriptor renderingFence, WebCore::IntRect slot)
 +#if USE(ATSPI)
 +    RemoteFrameAccessibilityHaiku(WebCore::FrameIdentifier frameID, String plugID)
++    RemoteFrameAccessibilityParentHaiku(WebCore::FrameIdentifier frameID, String parentReference)
 +#endif
 +    DrawPagesForPrintingSummit(WebCore::FrameIdentifier frameID, struct WebKit::PrintInfo printInfo, bool printBackgrounds) -> (std::optional<WebCore::SharedMemory::Handle> data, uint32_t pageCount)
 +#endif
  #if PLATFORM(GTK)
      DrawPagesForPrinting(WebCore::FrameIdentifier frameID, struct WebKit::PrintInfo printInfo) -> (std::optional<WebCore::SharedMemory::Handle> data, WebCore::ResourceError error)
      DrawPagesForPrintingDuringDOMPrintOperation(WebCore::FrameIdentifier frameID, struct WebKit::PrintInfo printInfo) -> (std::optional<WebCore::SharedMemory::Handle> data, WebCore::ResourceError error) AllowedWhenWaitingForSyncReplyDuringUnboundedIPC
-@@ -666,6 +706,12 @@ messages -> WebPage WantsAsyncDispatchMessage {
+@@ -666,6 +708,12 @@ messages -> WebPage WantsAsyncDispatchMessage {
      SetWritingSuggestion(String text, struct WebKit::EditingRange selectionRange)
      ConfirmCompositionAsync()
  #endif
@@ -323202,14 +323891,38 @@ index 7d7e74bb72c0b2670df82dacb2e3139876103072..5ae8e5b2cf112254bf35f47196f817e7
      documentLoader.setHTTPSByDefaultMode(websitePolicies.httpsByDefaultMode);
  
 diff --git a/Source/WebKit/WebProcess/WebPage/glib/WebPageGLib.cpp b/Source/WebKit/WebProcess/WebPage/glib/WebPageGLib.cpp
-index 5beee6f4e7099f8887818451e05631d1a95f1cbd..09e2e1ef323011d83e45a3e1e9d2831b3e2af0a0 100644
+index 5beee6f4e7099f8887818451e05631d1a95f1cbd..53af42848cfbca7465c57aca8b32c668d6a443ee 100644
 --- a/Source/WebKit/WebProcess/WebPage/glib/WebPageGLib.cpp
 +++ b/Source/WebKit/WebProcess/WebPage/glib/WebPageGLib.cpp
-@@ -85,6 +85,15 @@ void WebPage::platformInitialize(const WebPageCreationParameters&)
+@@ -35,6 +35,7 @@
+ #include "WebKitUserMessage.h"
+ #include "WebKitWebPagePrivate.h"
+ #include "WebPageProxyMessages.h"
++#include "WebFrame.h"
+ #include "WebProcess.h"
+ #include "WebProcessExtensionManager.h"
+ #include <WebCore/DocumentView.h>
+@@ -56,6 +57,7 @@
+ #include <WebCore/UserAgent.h>
+ #include <WebCore/VisiblePosition.h>
+ #include <WebCore/VisibleUnits.h>
++#include <mutex>
+ #include <wtf/text/MakeString.h>
+ 
+ #if ENABLE(2022_GLIB_API)
+@@ -85,6 +87,23 @@ void WebPage::platformInitialize(const WebPageCreationParameters&)
      if (RefPtr page = corePage()) {
          lazyInitialize(m_accessibilityRootObject, AccessibilityRootAtspi::create(*page));
          m_accessibilityRootObject->registerObject([&](const String& plugID) {
 +#if USE(SUMMIT) && PLATFORM(WPE)
++            static std::once_flag once;
++            std::call_once(once, [] {
++                AccessibilityRootAtspi::setRemoteFrameParentHandlerHaiku([](FrameIdentifier frameID, const String& parentReference) {
++                    RefPtr frame = WebProcess::singleton().webFrame(frameID);
++                    if (RefPtr webPage = frame ? frame->page() : nullptr)
++                        webPage->send(Messages::WebPageProxy::RemoteFrameAccessibilityParentHaiku(frameID, parentReference));
++                });
++            });
 +            // Site isolation (#455): the tree of a cross-site iframe rendered
 +            // here belongs under the iframe in its parent's tree, not in the view.
 +            if (RefPtr currentPage = corePage(); currentPage && !is<LocalFrame>(currentPage->mainFrame())) {
@@ -323221,7 +323934,7 @@ index 5beee6f4e7099f8887818451e05631d1a95f1cbd..09e2e1ef323011d83e45a3e1e9d2831b
              if (!plugID.isEmpty())
                  send(Messages::WebPageProxy::BindAccessibilityTree(plugID));
          });
-@@ -92,6 +101,29 @@ void WebPage::platformInitialize(const WebPageCreationParameters&)
+@@ -92,6 +111,38 @@ void WebPage::platformInitialize(const WebPageCreationParameters&)
  #endif
  }
  
@@ -323245,6 +323958,15 @@ index 5beee6f4e7099f8887818451e05631d1a95f1cbd..09e2e1ef323011d83e45a3e1e9d2831b
 +void WebPage::remoteFrameAccessibilityHaiku(FrameIdentifier frameID, const String& plugID)
 +{
 +    AccessibilityRootAtspi::setRemoteFrameReferenceHaiku(frameID, plugID);
++}
++
++// The parent's object for the iframe whose tree this page's root is.
++void WebPage::remoteFrameAccessibilityParentHaiku(FrameIdentifier frameID, const String& parentReference)
++{
++    RefPtr frame = WebProcess::singleton().webFrame(frameID);
++    if (!frame || frame->page() != this || !frame->coreLocalFrame() || !frame->isRootFrame() || !m_accessibilityRootObject)
++        return;
++    m_accessibilityRootObject->setRemoteParentHaiku(parentReference);
 +}
 +#endif
 +
@@ -327196,10 +327918,10 @@ index 0000000000000000000000000000000000000000..37ed025535a4f26f558d9fa7422f29a3
 +#endif // USE(SUMMIT) && PLATFORM(WPE)
 diff --git a/Source/WebKit/WebProcess/WebPage/wpe/WebPageRemoteFramesHaiku.cpp b/Source/WebKit/WebProcess/WebPage/wpe/WebPageRemoteFramesHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..fea639834ab6304c867bcbe1fec28926b0f63ec8
+index 0000000000000000000000000000000000000000..aacfeeceba168012ea90e271790c58dbd245a326
 --- /dev/null
 +++ b/Source/WebKit/WebProcess/WebPage/wpe/WebPageRemoteFramesHaiku.cpp
-@@ -0,0 +1,185 @@
+@@ -0,0 +1,496 @@
 +/*
 + * Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause
 + */
@@ -327214,6 +327936,18 @@ index 0000000000000000000000000000000000000000..fea639834ab6304c867bcbe1fec28926
 +// A shared-memory picture (software rendering) is copied and given back at
 +// once. A DMA-BUF picture is shown as it is and given back when the compositor
 +// has replaced it with a newer one.
++//
++// The frame's side: a page whose main frame is in another process paints its
++// root frames on the CPU, without compositing (DrawingAreaCoordinatedGraphics::
++// updatePreferences()), all into one picture with a slot each
++// (remoteRootFrameSlotsHaiku()); a parent copies only its iframe's slot. Such a
++// page may itself be the parent of a cross-site iframe: it has no layers, so it
++// paints that frame's last picture with the rest (paintRemoteFramePictureHaiku()).
++//
++// A frame of the main frame's own site inside a cross-site iframe (A in B in A)
++// is in the main frame's process, whose page composites. It is painted on the
++// CPU after the page's rendering updates and sent as a picture when it changed
++// (sendNestedRootFramePicturesHaiku()).
 +
 +#include "config.h"
 +#include "WebPage.h"
@@ -327221,16 +327955,30 @@ index 0000000000000000000000000000000000000000..fea639834ab6304c867bcbe1fec28926
 +#if USE(SUMMIT) && PLATFORM(WPE)
 +
 +#include "MessageSenderInlines.h"
++#include "WebFrame.h"
 +#include "WebPageProxyMessages.h"
 +#include "WebProcess.h"
 +#include <WebCore/CoordinatedPlatformLayerBuffer.h>
 +#include <WebCore/DMABufBufferAttributes.h>
 +#include <WebCore/CoordinatedPlatformLayerBufferProxy.h>
 +#include <WebCore/CoordinatedPlatformLayerBufferSkiaImage.h>
++#include <WebCore/DocumentView.h>
++#include <WebCore/GraphicsContext.h>
 +#include <WebCore/GraphicsLayerCoordinated.h>
++#include <WebCore/LocalFrame.h>
++#include <WebCore/LocalFrameView.h>
++#include <WebCore/NativeImage.h>
++#include <WebCore/Page.h>
++#include <WebCore/RemoteFrame.h>
++#include <WebCore/RemoteFrameView.h>
++#include <WebCore/RenderWidget.h>
++#include <WebCore/Settings.h>
 +#include <WebCore/ShareableBitmap.h>
++#include <algorithm>
 +#include <wtf/HashMap.h>
 +#include <wtf/NeverDestroyed.h>
++#include <wtf/RunLoop.h>
++#include <wtf/StdLibExtras.h>
 +#include <wtf/ThreadSafeRefCounted.h>
 +
 +#if USE(GBM)
@@ -327292,13 +328040,85 @@ index 0000000000000000000000000000000000000000..fea639834ab6304c867bcbe1fec28926
 +    return buffers;
 +}
 +
++// The last picture of each iframe shown here (null: a DMA-BUF, shown only by the
++// compositor), for a page that paints without layers and for snapshots.
++struct RemoteFramePictureHaiku {
++    FrameIdentifier frameID;
++    sk_sp<SkImage> image;
++};
++
++static HashMap<LayerHostingContextIdentifier, RemoteFramePictureHaiku>& remoteFramePicturesHaiku()
++{
++    static NeverDestroyed<HashMap<LayerHostingContextIdentifier, RemoteFramePictureHaiku>> pictures;
++    return pictures;
++}
++
++static RefPtr<RemoteFrame> remoteFrameHaiku(FrameIdentifier frameID, LayerHostingContextIdentifier host)
++{
++    RefPtr webFrame = WebProcess::singleton().webFrame(frameID);
++    RefPtr frame = webFrame ? webFrame->coreRemoteFrame() : nullptr;
++    return frame && frame->layerHostingContextIdentifier() == host ? frame : nullptr;
++}
++
++static void setRemoteFramePictureHaiku(Page& page, LayerHostingContextIdentifier host, sk_sp<SkImage>&& image)
++{
++    RefPtr<RemoteFrame> remoteFrame;
++    for (RefPtr<Frame> frame = &page.mainFrame(); frame; frame = frame->tree().traverseNext()) {
++        if (auto* candidate = dynamicDowncast<RemoteFrame>(*frame); candidate && candidate->layerHostingContextIdentifier() == host) {
++            remoteFrame = candidate;
++            break;
++        }
++    }
++    if (!remoteFrame) {
++        remoteFramePicturesHaiku().remove(host);
++        return;
++    }
++    remoteFramePicturesHaiku().set(host, RemoteFramePictureHaiku { remoteFrame->frameID(), WTF::move(image) });
++    if (page.settings().acceleratedCompositingEnabled())
++        return;
++    if (CheckedPtr renderer = remoteFrame->ownerRenderer())
++        renderer->repaint();
++}
++
++bool WebPage::paintRemoteFramePictureHaiku(FrameIdentifier frameID, GraphicsContext& context)
++{
++    RefPtr webFrame = WebProcess::singleton().webFrame(frameID);
++    RefPtr remoteFrame = webFrame ? webFrame->coreRemoteFrame() : nullptr;
++    RefPtr view = remoteFrame ? remoteFrame->view() : nullptr;
++    if (!view || !remoteFrame->layerHostingContextIdentifier())
++        return false;
++    auto it = remoteFramePicturesHaiku().find(*remoteFrame->layerHostingContextIdentifier());
++    if (it == remoteFramePicturesHaiku().end() || !it->value.image)
++        return false;
++    RefPtr image = NativeImage::create(sk_sp<SkImage> { it->value.image });
++    if (!image)
++        return false;
++    // The picture is what the frame shows: it scrolls in its own process.
++    context.drawNativeImage(*image, FloatRect { view->scrollPosition(), view->size() }, FloatRect { { }, image->size() }, { CompositeOperator::SourceOver });
++    return true;
++}
++
 +void WebPage::remoteFrameSurfaceResetHaiku(LayerHostingContextIdentifier host, bool clear)
 +{
++    // Pictures of iframes that are gone.
++    Vector<LayerHostingContextIdentifier> gone;
++    for (auto& [pictureHost, picture] : remoteFramePicturesHaiku()) {
++        if (!remoteFrameHaiku(picture.frameID, pictureHost))
++            gone.append(pictureHost);
++    }
++    for (auto pictureHost : gone) {
++        remoteFramePicturesHaiku().remove(pictureHost);
++        remoteFrameBuffersHaiku().remove(pictureHost);
++        GraphicsLayerCoordinated::clearRemoteFrameContentsHaiku(pictureHost);
++    }
++
 +    // The picture shown stays until the new surface's first one, unless the
 +    // frame is no longer shown at all.
 +    remoteFrameBuffersHaiku().remove(host);
 +    if (!clear)
 +        return;
++    if (RefPtr page = corePage())
++        setRemoteFramePictureHaiku(*page, host, nullptr);
 +    GraphicsLayerCoordinated::setRemoteFrameContentsHaiku(host, [](CoordinatedPlatformLayerBufferProxy&) -> std::unique_ptr<CoordinatedPlatformLayerBuffer> {
 +        SkBitmap bitmap;
 +        if (!bitmap.tryAllocPixels(SkImageInfo::MakeN32Premul(1, 1)))
@@ -327338,7 +328158,16 @@ index 0000000000000000000000000000000000000000..fea639834ab6304c867bcbe1fec28926
 +#endif
 +}
 +
-+void WebPage::remoteFrameFrameHaiku(LayerHostingContextIdentifier host, RendererBufferIdentifier bufferID, UnixFileDescriptor&& renderingFence)
++static void showRemoteFrameImageHaiku(WebPage& webPage, LayerHostingContextIdentifier host, sk_sp<SkImage>&& image)
++{
++    if (RefPtr page = webPage.corePage())
++        setRemoteFramePictureHaiku(*page, host, sk_sp<SkImage> { image });
++    GraphicsLayerCoordinated::setRemoteFrameContentsHaiku(host, [image = WTF::move(image)](CoordinatedPlatformLayerBufferProxy&) -> std::unique_ptr<CoordinatedPlatformLayerBuffer> {
++        return makeUnique<CoordinatedPlatformLayerBufferSkiaImage>(sk_sp<SkImage> { image }, image->isOpaque() ? CoordinatedPlatformLayerBuffer::AlphaMode::Opaque : CoordinatedPlatformLayerBuffer::AlphaMode::Premultiplied, CoordinatedPlatformLayerBuffer::Rotation::None);
++    });
++}
++
++void WebPage::remoteFrameFrameHaiku(LayerHostingContextIdentifier host, RendererBufferIdentifier bufferID, UnixFileDescriptor&& renderingFence, const IntRect& slot)
 +{
 +    auto releaseNow = [&] {
 +        send(Messages::WebPageProxy::RemoteFrameReleaseBufferHaiku(host, bufferID));
@@ -327351,19 +328180,32 @@ index 0000000000000000000000000000000000000000..fea639834ab6304c867bcbe1fec28926
 +    }
 +
 +    if (auto bitmap = it->value.sharedMemory.get(bufferID)) {
-+        // Copied, so the frame's process can render into the buffer again.
-+        sk_sp<SkImage> image = bitmap->createPlatformImage(BackingStoreCopy::CopyBackingStore);
++        // Copied, so the frame's process can render into the buffer again:
++        // only the frame's slot when the picture has several frames.
++        sk_sp<SkImage> image;
++        auto part = intersection(slot, IntRect { { }, bitmap->size() });
++        if (slot.isEmpty() || part == IntRect { { }, bitmap->size() })
++            image = bitmap->createPlatformImage(BackingStoreCopy::CopyBackingStore);
++        else if (!part.isEmpty()) {
++            if (sk_sp<SkImage> whole = bitmap->createPlatformImage(BackingStoreCopy::DontCopyBackingStore)) {
++                SkBitmap copy;
++                if (copy.tryAllocPixels(whole->imageInfo().makeWH(part.width(), part.height())) && whole->readPixels(nullptr, copy.pixmap(), part.x(), part.y())) {
++                    copy.setImmutable();
++                    image = copy.asImage();
++                }
++            }
++        }
 +        releaseNow();
 +        if (!image)
 +            return;
-+        GraphicsLayerCoordinated::setRemoteFrameContentsHaiku(host, [image = WTF::move(image)](CoordinatedPlatformLayerBufferProxy&) -> std::unique_ptr<CoordinatedPlatformLayerBuffer> {
-+            return makeUnique<CoordinatedPlatformLayerBufferSkiaImage>(sk_sp<SkImage> { image }, image->isOpaque() ? CoordinatedPlatformLayerBuffer::AlphaMode::Opaque : CoordinatedPlatformLayerBuffer::AlphaMode::Premultiplied, CoordinatedPlatformLayerBuffer::Rotation::None);
-+        });
++        showRemoteFrameImageHaiku(*this, host, WTF::move(image));
 +        return;
 +    }
 +
 +#if USE(GBM)
 +    if (auto dmaBuf = it->value.dmaBuf.get(bufferID)) {
++        if (RefPtr page = corePage())
++            setRemoteFramePictureHaiku(*page, host, nullptr);
 +        auto presented = PresentedRemoteFrameBufferHaiku::create(messageSenderDestinationID(), host, bufferID);
 +        GraphicsLayerCoordinated::setRemoteFrameContentsHaiku(host, [dmaBuf = Ref { *dmaBuf }, presented = WTF::move(presented), renderingFence = WTF::move(renderingFence)](CoordinatedPlatformLayerBufferProxy& proxy) mutable -> std::unique_ptr<CoordinatedPlatformLayerBuffer> {
 +            // The fence is waited for once: a layer made later for the frame
@@ -327380,6 +328222,197 @@ index 0000000000000000000000000000000000000000..fea639834ab6304c867bcbe1fec28926
 +#endif
 +
 +    releaseNow();
++}
++
++static bool isCommittedRootFrameHaiku(LocalFrame& frame)
++{
++    // A frame whose load is still provisional here is a root frame of the page
++    // already, but the UI process does not take it for this process's until it
++    // commits.
++    RefPtr webFrame = WebProcess::singleton().webFrame(frame.frameID());
++    return !frame.isMainFrame() && frame.view() && webFrame && webFrame->coreLocalFrame() == &frame;
++}
++
++// The page's root frames (cross-site iframes of a page in another process),
++// by frame identifier, each in a slot below the one before.
++static Vector<std::pair<Ref<LocalFrame>, IntRect>> remoteRootFramesHaiku(Page& page)
++{
++    Vector<std::pair<Ref<LocalFrame>, IntRect>> frames;
++    if (is<LocalFrame>(page.mainFrame()))
++        return frames;
++    for (auto& frame : page.rootFrames()) {
++        if (isCommittedRootFrameHaiku(frame.get()))
++            frames.append(std::pair<Ref<LocalFrame>, IntRect> { frame.get(), IntRect { } });
++    }
++    std::sort(frames.begin(), frames.end(), [](auto& a, auto& b) {
++        return a.first->frameID().toUInt64() < b.first->frameID().toUInt64();
++    });
++    int y = 0;
++    for (auto& [frame, slot] : frames) {
++        auto size = frame->view()->size();
++        slot = IntRect { 0, y, std::max(size.width(), 0), std::max(size.height(), 0) };
++        // A multiple of 4: whole device pixels at 125, 150 and 175 % too.
++        y += (slot.height() + 3) & ~3;
++    }
++    return frames;
++}
++
++Vector<std::pair<FrameIdentifier, IntRect>> WebPage::remoteRootFrameSlotsHaiku() const
++{
++    RefPtr page = corePage();
++    if (!page)
++        return { };
++    return WTF::map(remoteRootFramesHaiku(*page), [](const auto& entry) {
++        return std::pair { entry.first->frameID(), entry.second };
++    });
++}
++
++bool WebPage::paintRemoteRootFramesHaiku(GraphicsContext& context, const IntRect& rect)
++{
++    RefPtr page = corePage();
++    if (!page || is<LocalFrame>(page->mainFrame()))
++        return false;
++    for (auto& [frame, slot] : remoteRootFramesHaiku(*page)) {
++        auto dirty = intersection(rect, slot);
++        RefPtr view = frame->view();
++        if (dirty.isEmpty() || !view)
++            continue;
++        // The view paints itself at its place in the parent (its frame rect's
++        // location); here that is the slot's.
++        auto origin = view->frameRect().location();
++        GraphicsContextStateSaver stateSaver(context);
++        context.translate(slot.x() - origin.x(), slot.y() - origin.y());
++        dirty.move(origin.x() - slot.x(), origin.y() - slot.y());
++        context.clip(dirty);
++        // A frame without a background shows its parent through; the buffer
++        // still has an earlier picture.
++        context.clearRect(dirty);
++        view->paint(context, dirty);
++    }
++    return true;
++}
++
++struct NestedRootFramesHaiku {
++    struct Picture {
++        RefPtr<ShareableBitmap> last;
++        // One picture at a time is on its way; another is due when it arrives.
++        bool isInFlight { false };
++        bool isDue { false };
++    };
++
++    explicit NestedRootFramesHaiku(PageIdentifier pageID)
++        : timer(RunLoop::mainSingleton(), "WebPage::NestedRootFramesTimerHaiku"_s, [pageID] {
++            if (RefPtr webPage = WebProcess::singleton().webPage(pageID))
++                webPage->sendNestedRootFramePicturesHaiku();
++        })
++    {
++    }
++
++    RunLoop::Timer timer;
++    HashMap<FrameIdentifier, Picture> pictures;
++};
++
++static HashMap<PageIdentifier, std::unique_ptr<NestedRootFramesHaiku>>& nestedRootFramesHaiku()
++{
++    static NeverDestroyed<HashMap<PageIdentifier, std::unique_ptr<NestedRootFramesHaiku>>> pages;
++    return pages;
++}
++
++void WebPage::nestedRootFramesDidRenderHaiku()
++{
++    // Without site isolation a page's main frame is its only root frame.
++    RefPtr page = corePage();
++    if (!page || page->rootFrames().size() < 2)
++        return;
++    auto& state = *nestedRootFramesHaiku().ensure(identifier(), [&] {
++        return makeUniqueWithoutFastMallocCheck<NestedRootFramesHaiku>(identifier());
++    }).iterator->value;
++    // What changed in the frame is not known (its layers have no compositor),
++    // so it is painted at most 30 times a second while the page renders.
++    if (!state.timer.isActive())
++        state.timer.startOneShot(33_ms);
++}
++
++void WebPage::sendNestedRootFramePicturesHaiku()
++{
++    auto& pages = nestedRootFramesHaiku();
++    pages.removeIf([](auto& entry) {
++        return !WebProcess::singleton().webPage(entry.key);
++    });
++    auto it = pages.find(identifier());
++    RefPtr page = corePage();
++    if (it == pages.end() || !page)
++        return;
++    auto& state = *it->value;
++
++    Vector<Ref<LocalFrame>> frames;
++    if (is<LocalFrame>(page->mainFrame())) {
++        for (auto& frame : page->rootFrames()) {
++            if (isCommittedRootFrameHaiku(frame.get()))
++                frames.append(frame.get());
++        }
++    }
++    state.pictures.removeIf([&](auto& entry) {
++        return !frames.containsIf([&](auto& frame) {
++            return frame->frameID() == entry.key;
++        });
++    });
++
++    auto scale = deviceScaleFactor();
++    for (auto& frame : frames) {
++        auto frameID = frame->frameID();
++        auto& picture = state.pictures.ensure(frameID, [] {
++            return NestedRootFramesHaiku::Picture { };
++        }).iterator->value;
++        if (picture.isInFlight) {
++            picture.isDue = true;
++            continue;
++        }
++        RefPtr view = frame->view();
++        auto pixels = expandedIntSize(FloatSize { view->size() } * scale);
++        if (pixels.isEmpty())
++            continue;
++        RefPtr bitmap = ShareableBitmap::create({ pixels });
++        auto context = bitmap ? bitmap->createGraphicsContext() : nullptr;
++        if (!context)
++            continue;
++        view->updateLayoutAndStyleIfNeededRecursive();
++        auto location = view->location();
++        context->scale(scale);
++        context->translate(-location.x(), -location.y());
++        view->paintContentsForSnapshot(*context, IntRect { location, view->size() }, nullptr, LocalFrameView::IncludeSelection, LocalFrameView::ViewCoordinates);
++        context = nullptr;
++        if (picture.last && picture.last->size() == pixels && equalSpans(std::as_const(*picture.last).span(), std::as_const(*bitmap).span()))
++            continue;
++        auto handle = bitmap->createReadOnlyHandle();
++        if (!handle)
++            continue;
++        picture.last = WTF::move(bitmap);
++        picture.isInFlight = true;
++        sendWithAsyncReply(Messages::WebPageProxy::NestedRootFramePictureHaiku(frameID, WTF::move(*handle)), [pageID = identifier(), frameID] {
++            auto& pages = nestedRootFramesHaiku();
++            auto it = pages.find(pageID);
++            if (it == pages.end())
++                return;
++            auto picture = it->value->pictures.find(frameID);
++            if (picture == it->value->pictures.end())
++                return;
++            picture->value.isInFlight = false;
++            if (std::exchange(picture->value.isDue, false) && !it->value->timer.isActive())
++                it->value->timer.startOneShot(0_s);
++        });
++    }
++}
++
++// In the process of the iframe that holds the frame. The frame's process does
++// not paint into a picture it has sent, so it is not copied.
++void WebPage::nestedRootFramePictureHaiku(LayerHostingContextIdentifier host, ShareableBitmap::Handle&& handle, CompletionHandler<void()>&& completionHandler)
++{
++    if (RefPtr bitmap = ShareableBitmap::create(WTF::move(handle), SharedMemory::Protection::ReadOnly)) {
++        if (auto image = bitmap->createPlatformImage(BackingStoreCopy::DontCopyBackingStore))
++            showRemoteFrameImageHaiku(*this, host, WTF::move(image));
++    }
++    completionHandler();
 +}
 +
 +} // namespace WebKit
