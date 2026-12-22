@@ -270,6 +270,7 @@ void Tab::configureCapture(WKPageUIClientV13& ui)
         if (std::exchange(tab.audible, audible) != audible && !tab.window.closing) {
             tab.window.layoutStrip();
             if (audible) tab.media.heard = GetTickCount64();
+            else tab.audibleUntil = TabUseNow();
             // Paused, or at its end: a paused player keeps its controls.
             MediaPanel::ask(tab);
             tab.window.mediaChanged();

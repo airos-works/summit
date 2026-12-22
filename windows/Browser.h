@@ -108,6 +108,12 @@ struct Tab {
     std::string muteSite;
     bool mutedBySite = false;
     void applySiteMute();
+    // For Memory Saver, in seconds since the epoch: when it last played, was
+    // unloaded and then loaded again, and was selected. postPage: the page
+    // answered a form.
+    int64_t audibleUntil = 0, unloadedAt = 0, reopened = 0;
+    std::vector<int64_t> selections;
+    bool postPage = false, posting = false;
     // record.sessionState is older than the page's back list.
     bool sessionChanged = false;
     static int64_t newID();
@@ -179,6 +185,7 @@ struct Tab {
     void resized(RECT);
     Tab* followerFor(WKNavigationActionRef) const;
     bool toOpenTab(WKNavigationActionRef);
+    void noteMethod(WKNavigationActionRef);
     void setZoom(double);
     void applyUserAgent();
     void changed();
@@ -393,6 +400,7 @@ struct Window {
     void group(Tab&, int64_t group = 0);
     void nameGroup(int64_t);
     void closeGroup(int64_t);
+    void unloadGroup(int64_t);
     // MoveTabs.cpp (#733, #734)
     bool takesTabsOf(const Window&) const;
     void moveMenu(PopupMenu&, Tab&);
@@ -552,6 +560,12 @@ struct Application {
     Window* switchToOpenTab(const std::string& url, Tab* source, const Window* here = nullptr);
     void openOutside(Window&, const std::string& url);
     void setSiteMuted(const std::string& url, bool);
+    // MemorySaver.cpp (#735)
+    UINT_PTR memoryTimer = 0;
+    int memoryPressure = 0;
+    void startMemorySaver();
+    void checkMemoryIn(unsigned delay);
+    void checkMemory();
     // MoveTabs.cpp
     Tab* transfer(Tab&, Window& to, size_t index, bool merging = false);
     void moveToWindow(Tab&, Window&);
@@ -600,6 +614,8 @@ struct Application {
     void noteBlockerReady();
     int run(std::wstring_view);
 };
+// MemorySaver.cpp: a process's own memory in bytes, 0: unknown.
+uint64_t processMemory(DWORD pid);
 // The tab with this id in any window (Script.cpp).
 Tab* tabWithID(int64_t id);
 // Icons.cpp: site icons, drawn by the page and kept per site. icon() gives a

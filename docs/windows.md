@@ -152,6 +152,9 @@ the strip is `src/core/TabStrip`.
   with their page, back list, groups and split views; so does dragging a tab out of the window or onto another. Tabs
   never go between ordinary, private and Tor windows (#733). Tabs that are not loaded stay so, and extensions keep
   knowing a tab by the same id: the window that gets it tells them first.
+* **Preferences → Browsing → Memory Saver** unloads the heaviest unused tabs by this computer's memory (#735, rules in
+  [tabs-and-links.md](tabs-and-links.md)). It counts all that each process has allocated, in RAM or not; a tab's card shows what is in RAM, as Task Manager does.
+  `SUMMIT_MEMORY_MIB` pretends to have that much, for tests. A group's menu has **Unload tabs**.
 * Files and links dropped on the window open in new tabs, in the strip where they are dropped. A `.crx` or `.xpi`
   package starts the extension manager's install question (#734). Pages do not get files dropped on them yet: the
   engine's Windows port has no drag and drop.

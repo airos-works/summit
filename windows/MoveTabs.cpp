@@ -29,6 +29,11 @@ std::unique_ptr<Tab> Tab::moved(Window& to)
     next->pinTarget = pinTarget;
     next->pinTitle = pinTitle;
     next->audible = audible;
+    next->audibleUntil = audibleUntil;
+    next->reopened = reopened;
+    next->unloadedAt = unloadedAt;
+    next->selections = selections;
+    next->postPage = postPage;
     next->muted = muted;
     next->muteSite = muteSite;
     next->mutedBySite = mutedBySite;

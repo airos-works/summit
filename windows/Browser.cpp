@@ -634,6 +634,7 @@ int Application::run(std::wstring_view argument)
     if (!(profile.restoreSession && profile.startUnloaded))
         for (const auto& tab : windows.back()->tabs)
             if (tab->unloaded() && std::ranges::find(profile.startPages, tab->record.url) != profile.startPages.end()) tab->load();
+    startMemorySaver();
     if (startup.entry) startup.record(path.parent_path());
     // The content blocker starts once the windows exist; their pages wait
     // for its lists (holdNavigation, #599).

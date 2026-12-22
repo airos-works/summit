@@ -104,7 +104,7 @@ void Tab::connect()
             auto request = adopt(WKNavigationActionCopyRequest(action));
             WKFramePolicyListenerIgnore(listener);
             tab.window.open({ urlString(adopt(WKURLRequestCopyURL(request.get())).get()) }, false, nullptr, &tab);
-        } else if (from(info).toOpenTab(action)) {
+        } else if (from(info).noteMethod(action), from(info).toOpenTab(action)) {
             WKFramePolicyListenerIgnore(listener);
         } else if (!from(info).window.app.holdNavigation(sender, action, listener))
             WKSummitUsePolicy(sender, action, listener);
@@ -333,6 +333,15 @@ void Tab::changed()
     PostMessageW(window.hwnd, refreshPage, 0, 0);
 }
 
+// Whether the page to come answers a form: loading it again would send it.
+void Tab::noteMethod(WKNavigationActionRef action)
+{
+    const auto frame = adopt(WKNavigationActionCopyTargetFrameInfo(action));
+    if (!frame || !WKFrameInfoGetIsMainFrame(frame.get())) return;
+    const auto method = adopt(WKURLRequestCopyHTTPMethod(adopt(WKNavigationActionCopyRequest(action)).get()));
+    posting = method && string(method.get()) == L"POST";
+}
+
 // A plain click on a link to a page another tab shows (#731).
 bool Tab::toOpenTab(WKNavigationActionRef action)
 {
@@ -353,6 +362,7 @@ void Tab::committed()
 {
     auto url = urlString(adopt(WKPageCopyActiveURL(page)).get());
     if (!url.empty()) record.url = std::move(url);
+    postPage = std::exchange(posting, false);
     if (!window.privateMode)
         if (auto redirect = window.app.typedWatch.Committed(id, record.url, {}, int64_t(GetTickCount64())))
             if (window.app.profile.RememberTypedRedirect(*redirect, std::time(nullptr))) window.app.schedule();

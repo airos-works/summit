@@ -6,6 +6,7 @@
 #include "Translation.h"
 #include "core/Commands.h"
 #include "core/ContentBlockerService.h"
+#include "core/EnergySaver.h"
 #include "core/ExtensionPrivacy.h"
 #include "core/SettingsIndex.h"
 #include "core/Shortcuts.h"
@@ -16,6 +17,7 @@
 #include <curl/curl.h>
 #include <mutex>
 #include <shellapi.h>
+#include <sstream>
 #include <WebKit/WKHTTPCookieStoreRef.h>
 #include <WebKit/WKPreferencesRef.h>
 #include <WebKit/WKPreferencesRefPrivate.h>
@@ -322,6 +324,26 @@ PreferencePage browsing(Application& app)
     rows.push_back(names(app, "autoplay", L"Media that play by themselves", profile.autoplay,
         { { "allow", L"Allow" }, { "block-audio", L"Only without sound" }, { "block", L"Block" } }, L"For pages opened from now on.", &Application::applyPreferences));
     rows.push_back(toggle(app, "preload-pages", L"Preload pages and connect to sites ahead of time", profile.preloadPages, L"Never in private windows.", &Application::applyPreferences));
+    rows.push_back(heading(L"Memory"));
+    rows.push_back(names(app, "memory-saver", L"Memory Saver", profile.memorySaver,
+        { { "off", L"Off" }, { "moderate", L"Moderate" }, { "balanced", L"Balanced" }, { "maximum", L"Maximum" } },
+        L"Keeps as many tabs loaded as this computer’s memory allows, and unloads the heaviest unused ones first. They load again when selected.", &Application::startMemorySaver));
+    std::string awake;
+    for (const auto& site : profile.keepAwakeSites) awake += (awake.empty() ? "" : ", ") + site;
+    rows.push_back(text("keep-awake", L"Keep these sites awake", awake, L"mail.example.com, example.org", [&app](const std::wstring& typed) -> std::wstring {
+        std::vector<std::string> sites;
+        std::string words = utf8(typed);
+        std::ranges::replace_if(words, [](char c) { return c == ',' || c == ';'; }, ' ');
+        std::istringstream list(words);
+        for (std::string word; list >> word;) {
+            auto site = energy::NormalizeSite(word);
+            if (site.empty()) return L"“" + wide(DisplayText(word, 60)) + L"” is not a site.";
+            if (std::ranges::find(sites, site) == sites.end()) sites.push_back(std::move(site));
+        }
+        app.profile.keepAwakeSites = std::move(sites);
+        app.schedule();
+        return {};
+    }, L"Memory Saver never unloads them. A site covers its subdomains."));
     rows.push_back(heading(L"Text and accessibility"));
     constexpr int sizes[] = { 0, 9, 10, 11, 12, 14, 16, 18, 20, 24 };
     std::vector<std::wstring> labels;

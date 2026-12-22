@@ -52,6 +52,8 @@ void Tab::load()
 {
     if (page || record.url.empty() || record.url == "summit:home") return;
     const auto saved = record;
+    // Needed again soon after it went: Memory Saver leaves it for a while.
+    if (const auto at = std::exchange(unloadedAt, 0); at && TabUseNow() - at < 30 * 60) reopened = TabUseNow();
     // Tor windows wait for tor, and pages for their extensions, with the
     // address alone.
     if (saved.sessionState.empty() || window.tor || (window.app.extensions && !window.privateMode && window.app.extensions->starting())) {
@@ -767,6 +769,10 @@ void Window::groupMenu(int64_t id, POINT screen)
         strip.Dissolve(id);
         follow();
     });
+    menu.add(L"Un&load tabs", [this, id] { unloadGroup(id); }, std::ranges::any_of(strip.Members(id), [this](int64_t member) {
+        auto* tab = findTab(member);
+        return tab && tab->page && !onScreen(*tab);
+    }));
     menu.add(L"&Close group", [this, id] { closeGroup(id); });
     menu.show(hwnd, screen);
 }

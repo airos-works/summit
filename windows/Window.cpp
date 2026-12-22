@@ -222,6 +222,7 @@ void Window::select(size_t index)
     editing = false;
     palette->leaveSite();
     tab()->lastUsed = TabUseNow();
+    if (tab()->selections.size() < 100) tab()->selections.push_back(TabUseNow());
     openerReturn.Selected(tab()->id);
     if (const auto* group = strip.FindGroup(strip.Find(tab()->id)->group)) strip.SetCollapsed(group->id, false);
     focusKey = leftKey = 0;
