@@ -17,12 +17,13 @@ set(sources CloudSync SyncPanel SyncRecords SyncTabs SyncTransport SyncVault Sav
     PageTweaks ReadingList ReleaseSignature SinceLastVisit SinceLastVisitScript Suggest Tor UpdateCheck UserAgent Zoom
     Calculator Commands PageLinks ContainerRules SettingsIndex Shortcuts SiteSearch Spaces
     TabHygiene TabOrganizer TabStrip TabTiling LinkRouting MouseGestures MemorySaver CloseQuestions SiteDefaults TabGroups LiveFolders
-    PageLanguage TranslationModels)
+    PageLanguage TranslationModels
+    Mcp McpAgent McpClients McpHttp)
 list(TRANSFORM sources PREPEND "${core}/")
 list(TRANSFORM sources APPEND ".cpp")
 add_library(summit_core STATIC ${sources})
 target_include_directories(summit_core PUBLIC "${root}/src" "${root}/vendor" "${DEPS}/include")
-target_link_libraries(summit_core PUBLIC "${DEPS}/lib/libcrypto.lib" "${DEPS}/lib/icuuc.lib")
+target_link_libraries(summit_core PUBLIC "${DEPS}/lib/libcrypto.lib" "${DEPS}/lib/icuuc.lib" ws2_32)
 # The language detector of translation, as in the root CMakeLists.txt.
 file(STRINGS "${root}/vendor/cld2/sources.list" SUMMIT_CLD2_SOURCES)
 list(TRANSFORM SUMMIT_CLD2_SOURCES PREPEND "${root}/vendor/cld2/")
@@ -39,6 +40,17 @@ set(resources "${CMAKE_CURRENT_BINARY_DIR}/Summit.rc" Summit.manifest)
 add_executable(Launcher WIN32 Launcher.cpp ${resources})
 set_target_properties(Launcher PROPERTIES MSVC_RUNTIME_LIBRARY MultiThreaded)
 target_link_options(Launcher PRIVATE /entry:SummitLaunch)
+# summit-cli (#738): drives the running Summit from scripts, over its debugging
+# server. One file beside the launcher, so with the static C++ runtime. The C
+# library is Windows' own (ucrtbase.dll, in every Windows 10 and later): the
+# static one calls its initialisers through Control Flow Guard, but lld-link
+# leaves them out of the guard table, so the program ended before it began.
+add_executable(summit-cli "${root}/tools/cli/summit-cli.cpp" "${core}/CommandLine.cpp" ${resources})
+set_target_properties(summit-cli PROPERTIES MSVC_RUNTIME_LIBRARY MultiThreaded)
+target_include_directories(summit-cli PRIVATE "${root}/src" "${root}/vendor")
+target_compile_definitions(summit-cli PRIVATE SUMMIT_VERSION="${SUMMIT_VERSION}")
+target_link_libraries(summit-cli PRIVATE ws2_32 shell32 ole32)
+target_link_options(summit-cli PRIVATE /nodefaultlib:libucrt.lib /defaultlib:ucrt.lib)
 add_executable(SignatureTests "${root}/tests/ReleaseSignatureTests.cpp")
 target_link_libraries(SignatureTests PRIVATE summit_core)
 add_executable(UpdateTests "${root}/tests/UpdateCheckTests.cpp")
@@ -70,6 +82,9 @@ target_include_directories(Summit PRIVATE "${HEADERS}")
 target_link_libraries(Summit PRIVATE summit_core "${ENGINE}/lib/WebKit2.lib" comctl32 comdlg32 shlwapi dwmapi d2d1 dwrite dxgi crypt32 runtimeobject uxtheme ws2_32)
 target_sources(Summit PRIVATE TranslateText.cpp)
 target_sources(Summit PRIVATE PanelDialog.cpp DeviceTabs.cpp Import.cpp LiveFolders.cpp LinkRules.cpp)
+# The debugging server (#738); screenshots become PNG with windowscodecs.
+target_sources(Summit PRIVATE Mcp.cpp McpTools.cpp)
+target_link_libraries(Summit PRIVATE ws2_32 windowscodecs)
 # Hidden tabs and covered windows (#692); wtsapi32 tells of a locked session.
 target_sources(Summit PRIVATE Freezing.cpp StorageAccess.cpp)
 target_link_libraries(Summit PRIVATE wtsapi32)

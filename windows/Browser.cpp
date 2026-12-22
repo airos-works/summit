@@ -9,6 +9,7 @@
 #include "Sync.h"
 #include "Translation.h"
 #include "MainThread.h"
+#include "Mcp.h"
 #include "SinceLastVisit.h"
 #include "core/ContentBlockerService.h"
 #include "core/ExtensionPrivacy.h"
@@ -308,6 +309,7 @@ void Application::setSyncTimer(UINT interval)
 
 Application::~Application()
 {
+    mcp.reset();
     cleanUpDownloads();
     removeNotification();
     ContentBlockerService::Shared().Stop();
@@ -657,6 +659,8 @@ int Application::run(std::wstring_view argument)
     if (sync) setSyncTimer(USER_TIMER_MINIMUM);
     openSentTabs(*this);
     schedule();
+    mcp = std::make_unique<McpService>(*this);
+    if (profile.mcpEnabled) mcp->apply();
     updateTimer = SetTimer(nullptr, 0, UpdateCheckDelaySeconds(true) * 1000, [](HWND, UINT, UINT_PTR, DWORD) {
         if (application) application->check();
     });

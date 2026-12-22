@@ -1,5 +1,7 @@
 #include "SinceLastVisit.h"
 #include "Browser.h"
+#include "Mcp.h"
+#include "Preferences.h"
 #include "PictureInPicture.h"
 #include "MediaPanel.h"
 #include "TabCards.h"
@@ -554,6 +556,8 @@ void Window::command(unsigned id)
         break;
     }
     case DismissToast: hideToast(); break;
+    case RemoteControl: showPreferences("developer"); break;
+    case StopAgent: if (app.mcp) app.mcp->stop(*tab()); break;
     case FocusStrip: focusChrome(true, tab()->id); break;
     case AddressBar: focusAddress(); break;
     case OpenFile: {

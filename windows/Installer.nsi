@@ -121,6 +121,11 @@ Section "Summit"
     ${If} ${Errors}
         Abort "Setup could not write the browser files."
     ${EndIf}
+    ; The command line tool. A script that uses it keeps the old one.
+    SetOverwrite try
+    File /oname=summit-cli.exe "${CLI}"
+    SetOverwrite on
+    ClearErrors
     WriteRegStr HKCU "${KEY}" "Version" "${VERSION}"
     ${If} ${Errors}
         Abort "Setup could not activate this version."
@@ -176,6 +181,7 @@ Section "Uninstall"
     Delete "$SMPROGRAMS\Summit.lnk"
     Delete "$INSTDIR\Summit.exe"
     Delete "$INSTDIR\Uninstall.exe"
+    Delete "$INSTDIR\summit-cli.exe"
     RMDir "$INSTDIR"
     DeleteRegKey HKCU "${KEY}"
     DeleteRegKey HKCU "${UNINSTALL}"

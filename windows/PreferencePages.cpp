@@ -1,6 +1,7 @@
 #include "Preferences.h"
 #include "Browser.h"
 #include "LinkRules.h"
+#include "Mcp.h"
 #include "Menu.h"
 #include "SinceLastVisit.h"
 #include "Sync.h"
@@ -786,6 +787,56 @@ PreferencePage data(Application& app)
     return page;
 }
 
+PreferencePage developer(Application& app)
+{
+    auto& profile = app.profile;
+    PreferencePage page { "developer", L"Developer", L"\uE943" };
+    auto& rows = page.rows;
+    const auto applied = [&app] {
+        app.schedule();
+        if (app.mcp) app.mcp->apply();
+    };
+    const auto option = [&](const char* id, const wchar_t* title, bool& value, const wchar_t* detail) {
+        auto row = toggle(app, id, title, value, detail);
+        row.toggle = [&value, applied](bool on) {
+            value = on;
+            applied();
+        };
+        rows.push_back(std::move(row));
+    };
+    option("mcp-enabled", L"Let debugging tools connect to Summit", profile.mcpEnabled,
+        L"An MCP server for tools such as Claude Code, and for summit-cli. Whoever has its access token can read every page and act in it.");
+    rows.push_back(action("mcp-status", L"Status", app.mcp ? app.mcp->status() : L"Off.", { { L"Copy client configuration", [&app](int) {
+        if (app.mcp) copyText(owner(), app.mcp->clientConfiguration());
+    } } }));
+    rows.back().enabled = app.mcp && !profile.mcpToken.empty();
+    rows.push_back(text("mcp-port", L"Port", std::to_string(profile.mcpPort), L"7790", [&app, applied](const std::wstring& typed) -> std::wstring {
+        const auto value = Trim(utf8(typed));
+        const int port = value.empty() || value.size() > 5 || value.find_first_not_of("0123456789") != value.npos ? 0 : std::stoi(value);
+        if (port < 1 || port > 65535) return L"Enter a number from 1 to 65535.";
+        app.profile.mcpPort = port;
+        applied();
+        return {};
+    }));
+    option("mcp-local", L"Only from this computer", profile.mcpLocalOnly, L"Turned off, other computers can connect, without encryption: only on a network of your own.");
+    option("mcp-private", L"Also in private and Tor windows", profile.mcpPrivateWindows, L"");
+    option("mcp-ask", L"Ask before a new client acts", profile.mcpAskClients, L"Allow it once, for 30 minutes or always. Clients on other computers are asked about too.");
+    // The first start turns it on (McpService::apply), so it is no choice before.
+    if (profile.mcpToken.empty()) rows.back().on = true, rows.back().enabled = false;
+    std::vector<std::wstring> allowed;
+    for (const auto& client : profile.mcpApprovedClients) allowed.push_back(wide(DisplayText(client, 80)));
+    rows.push_back(list("mcp-forget", L"Clients allowed always", L"", std::move(allowed), { { L"Forget all", [&app, applied](int) {
+        app.profile.mcpApprovedClients.clear();
+        applied();
+    } } }));
+    rows.back().empty = L"None.";
+    rows.push_back(action("mcp-new-token", L"New access token", L"Clients that have the old one can no longer connect.", { { L"New token…", [&app](int) {
+        if (app.mcp && askQuestion(owner(), L"New access token", L"Every client needs the new configuration afterwards.", L"New token")) app.mcp->newToken();
+        refreshPreferences();
+    } } }));
+    return page;
+}
+
 PreferencePage compatibility(Application& app)
 {
     PreferencePage page { "compatibility", L"Compatibility", L"\uE9F9" };
@@ -810,6 +861,7 @@ std::vector<PreferencePage> preferencePages(Application& app)
     pages.push_back(shortcutsPage(app));
     pages.push_back(data(app));
     pages.push_back(compatibility(app));
+    pages.push_back(developer(app));
     return pages;
 }
 
@@ -818,7 +870,7 @@ std::string_view preferencePageFor(std::string_view section)
     if (section == "sync") return "autofill";
     if (section == "links") return "sites";
     if (section == "security") return "privacy";
-    for (std::string_view page : { "general", "browsing", "autofill", "since-last-visit", "shortcuts", "compatibility", "privacy", "network", "data", "sites", "languages" })
+    for (std::string_view page : { "general", "browsing", "autofill", "since-last-visit", "shortcuts", "compatibility", "developer", "privacy", "network", "data", "sites", "languages" })
         if (page == section) return page;
     return {};
 }

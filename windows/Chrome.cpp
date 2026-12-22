@@ -5,8 +5,10 @@
 #include "Translation.h"
 #include "Menu.h"
 #include "Palette.h"
+#include "ui/RemoteControlIcon.h"
 #include "core/UserAgent.h"
 #include "core/Zoom.h"
+#include <tuple>
 #include <commctrl.h>
 #include <dwmapi.h>
 
@@ -86,6 +88,7 @@ void Window::layout()
     }
     buttons.clear();
     if (liveList && !side) liveList->place({});
+    std::tie(remoteTip, agentTip) = remoteTexts();
     if (fullscreen || !width) {
         stripRect = {};
         layoutStrip();
@@ -152,12 +155,15 @@ void Window::layout()
         right += px(38);
     }
     addressRect = { px(compact ? 118 : 152), toolbar + px(6), width - right, toolbar + px(42) };
+    // In place of the field's icon (docs/mcp.md).
+    if (!remoteTip.empty()) button(RemoteControl, addressRect.left + px(2), toolbar + px(8), L"", remoteTip.c_str());
     // Buttons for the page, at the field's end.
     addressEnd = addressRect.right - px(12);
     auto pageButton = [&](unsigned id, const wchar_t* glyph, const wchar_t* help) {
         addressEnd -= px(addressEnd == addressRect.right - px(12) ? 22 : 32);
         button(id, addressEnd, toolbar + px(8), glyph, help);
     };
+    if (!agentTip.empty()) pageButton(StopAgent, L"\uE71A", agentTip.c_str());
     if (tab() && !tab()->failed && (tab()->readerAvailable || tab()->readerActive))
         pageButton(ReaderView, L"\uE736", tab()->readerActive ? L"Leave Reader view (Ctrl+Alt+R)" : L"Reader view (Ctrl+Alt+R)");
     if (tab() && app.translation && app.translation->offered(*tab()))
@@ -402,6 +408,38 @@ void Window::paintStart(HDC buffer, const Colors& color, Tab& shown, RECT area, 
     SetViewportOrgEx(buffer, -origin.x, -origin.y, nullptr);
 }
 
+// The field while a debugging client uses Summit: diagonal stripes and a robot.
+static void stripes(HDC dc, RECT area, COLORREF color, int width)
+{
+    const int state = SaveDC(dc), height = area.bottom - area.top;
+    IntersectClipRect(dc, area.left, area.top, area.right, area.bottom);
+    SelectObject(dc, GetStockObject(NULL_PEN));
+    SelectObject(dc, GetStockObject(DC_BRUSH));
+    SetDCBrushColor(dc, color);
+    for (int x = area.left - height; x < area.right; x += 2 * width) {
+        const POINT band[] { { x, area.bottom }, { x + height, area.top }, { x + height + width, area.top }, { x + width, area.bottom } };
+        Polygon(dc, band, 4);
+    }
+    RestoreDC(dc, state);
+}
+
+static void paintRobot(HDC dc, RECT place, int side)
+{
+    BITMAPINFO info {};
+    info.bmiHeader = { sizeof(BITMAPINFOHEADER), ui::robotSize, -ui::robotSize, 1, 32, BI_RGB };
+    void* pixels = nullptr;
+    auto bitmap = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &pixels, nullptr, 0);
+    if (!bitmap) return;
+    std::copy(ui::robotPixels.begin(), ui::robotPixels.end(), static_cast<uint32_t*>(pixels));
+    auto source = CreateCompatibleDC(dc);
+    auto old = SelectObject(source, bitmap);
+    GdiAlphaBlend(dc, (place.left + place.right - side) / 2, (place.top + place.bottom - side) / 2, side, side, source, 0, 0, ui::robotSize, ui::robotSize,
+        { AC_SRC_OVER, 0, 255, AC_SRC_ALPHA });
+    SelectObject(source, old);
+    DeleteDC(source);
+    DeleteObject(bitmap);
+}
+
 void Window::paint(HDC target, RECT dirty)
 {
     if (!tab() || IsRectEmpty(&dirty)) return;
@@ -456,7 +494,9 @@ void Window::paint(HDC target, RECT dirty)
         fill(addressRect, editing ? accent : strip, 9);
         InflateRect(&inside, -px(editing ? 2 : 1), -px(editing ? 2 : 1));
         fill(inside, input, 8);
-        text({ inside.left + px(4), inside.top, inside.left + px(33), inside.bottom }, icons,
+        if (!remoteTip.empty()) stripes(buffer, { inside.left + px(3), inside.top + px(1), inside.right - px(3), inside.bottom - px(1) },
+            mix(input, RGB(240, 150, 40), dark ? 34 : 26), px(7));
+        else text({ inside.left + px(4), inside.top, inside.left + px(33), inside.bottom }, icons,
             tab()->failed ? RGB(216, 98, 58) : soft,
             tab()->failed ? L"\uE7BA" : tab()->page && !editing ? L"\uE774" : L"\uE721");
         if (!IsRectEmpty(&siteRect)) {
@@ -504,6 +544,11 @@ void Window::paint(HDC target, RECT dirty)
                 fill(b.rect, color, 12);
                 auto status = torStatus();
                 text(b.rect, smallFont, RGB(255, 255, 255), status.c_str());
+                continue;
+            }
+            if (b.id == RemoteControl) {
+                if (hover == b.id) fill(b.rect, over, 6);
+                paintRobot(buffer, b.rect, px(ui::robotSize));
                 continue;
             }
             if (b.id == ToastAction) {

@@ -316,7 +316,7 @@ Ctrl+comma, **Preferences…** in the toolbar menu or a settings row of the addr
 has the sections of the other desktops for what Windows has: General, Search (default and private engine, !bangs, your
 own engines), Tabs, Browsing (text size, text cursor, reduced motion, more contrast), Privacy (blocker and
 its exceptions, WebRTC), Network (proxy, Tor bridges), Sites (autoplay, permission answers, muted sites and zoom levels), Languages, Sign-ins and sync,
-Since Last Visit, Shortcuts, History and data, and Compatibility. A change counts at once.
+Since Last Visit, Shortcuts, History and data, Compatibility, and Developer. A change counts at once.
 
 * **General** has what a start opens (the windows and tabs of last time, the same with no page loaded until its tab is
   selected, or one new window), pages to open at every start, and Summit in Windows' list of startup apps (#728).
@@ -350,6 +350,58 @@ cookies in its requests and none in `document.cookie`, except partitioned ones (
 
 A frame that calls `document.requestStorageAccess()` makes Summit ask (`windows/StorageAccess.cpp`). A remembered answer
 is under **Sites → Site permissions**; any other lasts until the tab is closed. Private windows remember nothing.
+
+## Debugging tools and summit-cli
+
+Preferences > Developer turns on the same MCP server as on air/OS and Linux
+([mcp.md](mcp.md)): the switch, the port, **Only from this computer** (on),
+**Also in private and Tor windows** (off), **Ask before a new client acts**
+(on), the clients allowed always, a new access token, and **Copy client
+configuration**. With **Only from this computer** off, Windows' firewall may
+ask about Summit too. The `SUMMIT_MCP` environment switches do not exist here.
+
+While a client acts, the address field shows stripes and a robot, whose tip
+names the client and which opens these settings. The tabs it acts in have an
+orange dot, and in such a tab the field has a **Stop** button, which ends the
+client's session and closes the tabs it opened for itself.
+
+The tools have Linux's names and arguments: `summit_info`, `tabs`, `open_tab`
+(without `container` and `lean`), `open_window`, `navigate`, `tab_control`,
+`evaluate` (in the page's own world), `dom`, `snapshot`, `select_option`,
+`click`, `type_text`, `press_key`, `scroll`, `screenshot`, `content_blocker`,
+`extensions`, `processes`, `threads`, `cpu` and `memory`. The tools that need
+the Web Inspector's protocol (`console`, `network`, `timeline`, `heap` and the
+like), logs, stacks, downloads, bookmarks and settings are not there yet.
+Clicks, keys and the wheel are window messages to the page's window, with the
+keys said to be held set for that time, so the page sees trusted events. They
+need the tab on screen; elements named by ref, role, text or label also work in
+other tabs, by script. `summit_info` says with `isolated_world` whether the
+engine runs the tools' own scripts apart from the page's.
+
+`type_text` and `press_key` answer once the page has had the keys (the engine
+hands them over one by one), so a click or a script that follows finds the
+text. `click` takes `button`, `count` and `modifiers` for named elements too;
+where the element is covered or its tab is not on screen, only a plain click
+works. Each `summit-cli` command is a session of its own that ends with it, so
+the robot shows only while the command runs.
+
+A tab is not frozen while a client acts in it, and its page keeps drawing when
+another window, such as the client's terminal, covers Summit.
+
+Setup puts `summit-cli.exe` beside Summit, in
+`%LOCALAPPDATA%\Programs\Summit`. It is one file and not on the `PATH`:
+
+```powershell
+& "$env:LOCALAPPDATA\Programs\Summit\summit-cli.exe" tabs
+```
+
+Windows PowerShell 5.1 drops the double quotes inside an argument: write
+`eval "document.title + '!'"` with single quotes in the script, and the JSON of
+`call` with `\"`.
+
+The code: `windows/Mcp.cpp` (the server's settings, the question, what the
+window shows), `windows/McpTools.cpp` (the tools), and the shared
+`src/core/Mcp*.cpp`, whose HTTP server runs on Winsock here.
 
 ## Extensions
 

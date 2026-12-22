@@ -82,7 +82,7 @@ enum Command : unsigned {
     SplitView = 220, NextPane, PreviousPane, ReaderView, ReaderAlways, PopVideo, MediaMenu, TranslateMenu, TranslatePage, TranslateText, RenameTab, TabIcon, TidyTabs, MuteSite, MergeWindows, TabToNewWindow, JumpToSelection, FindSelection,
     DuplicateTab, PinTab, MuteTab, GroupTab, MoveTabBack, MoveTabForward, CloseOtherTabs, CloseDuplicateTabs, SortBySite, SortByTitle,
     UnloadOtherTabs, VerticalTabs, SidebarCollapse, ToastAction, DismissToast, TabMenu, FocusStrip,
-    TorBridges = 900, CloseUnused = 950, NoticeButton = 970,
+    TorBridges = 900, CloseUnused = 950, NoticeButton = 970, RemoteControl = 980, StopAgent,
     SearchProvider = 1000, AgentProvider = 1500,
     // Since Last Visit's menu items and settings (SinceLastVisit.cpp).
     SinceLastVisitToggle = 1700, SinceLastVisitStyle = 1710, SinceLastVisitKeep = 1730, SinceLastVisitStopAll = 1740,
@@ -98,6 +98,7 @@ enum Command : unsigned {
 class WinSync;
 class WinSinceLastVisit;
 class WinExtensions;
+class McpService;
 class Palette;
 class PopupMenu;
 class PictureInPicture;
@@ -278,6 +279,7 @@ struct Window {
     const bool compact;
     // The empty tab of a window made for another, which takes its place.
     int64_t blankTab = 0;
+    const int64_t id = Tab::newID();
     HWND hwnd = nullptr, address = nullptr, find = nullptr, tip = nullptr;
     UINT dpi = 96;
     HFONT font = nullptr, smallFont = nullptr, largeFont = nullptr, icons = nullptr, tinyFont = nullptr, tinyIcons = nullptr;
@@ -585,6 +587,14 @@ struct Window {
     bool scrollStrip(int delta, POINT screen);
     void setVertical(bool);
 
+    // Mcp.cpp: while a debugging client uses Summit (docs/mcp.md), the texts of
+    // the robot in the address field and of the Stop button, and the tabs a
+    // client acts in.
+    std::wstring remoteTip, agentTip;
+    std::vector<int64_t> remoteTabs;
+    std::pair<std::wstring, std::wstring> remoteTexts() const;
+    bool remoteChanged();
+
     // Access.cpp: UI Automation and the keyboard focus in the chrome.
     LRESULT accessible(WPARAM, LPARAM);
     void accessChanged(int64_t selected);
@@ -614,6 +624,7 @@ struct Application {
     std::unique_ptr<WinSinceLastVisit> sinceLastVisit;
     std::unique_ptr<WinSync> sync;
     std::unique_ptr<WinExtensions> extensions;
+    std::unique_ptr<McpService> mcp;
     UINT_PTR saveTimer = 0, updateTimer = 0, syncTimer = 0;
     UINT syncInterval = 0;
     std::unique_ptr<TorService> tor;

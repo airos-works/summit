@@ -11,7 +11,9 @@ processes write to stderr, stack traces and a sampling profiler for any of its
 processes. It is off unless it is turned on.
 
 Summit for Linux has the same server with a Linux tool set; see
-[linux.md](linux.md#debugging-tools-mcp-server).
+[linux.md](linux.md#debugging-tools-mcp-server). Summit for Windows has the
+server with a part of the tools; see
+[windows.md](windows.md#debugging-tools-and-summit-cli).
 
 ## Turning it on
 
@@ -353,7 +355,8 @@ The commands and answers are in `src/core/CommandLine`, the program in
 `tools/cli/summit-cli.cpp`. The front ends name some arguments differently;
 the command reads the server's tool list and fits its calls to it.
 `tests/CommandLineTests.cpp` runs the program against the real transport.
-Windows gets it together with its MCP server.
+On Windows it is `summit-cli.exe` beside Summit
+([windows.md](windows.md#debugging-tools-and-summit-cli)).
 
 ## Testing
 

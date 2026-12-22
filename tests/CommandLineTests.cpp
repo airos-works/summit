@@ -56,7 +56,13 @@ std::string Events(const std::vector<Json>& events)
 int RunProgram(const std::string& command, std::string& output)
 {
     output.clear();
+#ifdef _WIN32
+    // cmd takes the first and the last quote of the line away.
+    FILE* pipe = popen(("\"" + command + " 2>&1\"").c_str(), "r");
+#else
     FILE* pipe = popen((command + " 2>&1").c_str(), "r");
+#endif
+    if (!pipe) return -1;
     char buffer[4096];
     while (size_t count = fread(buffer, 1, sizeof(buffer), pipe)) output.append(buffer, count);
     const int status = pclose(pipe);
@@ -64,6 +70,14 @@ int RunProgram(const std::string& command, std::string& output)
     return status;
 #else
     return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+#endif
+}
+std::string Quote(const std::string& text)
+{
+#ifdef _WIN32
+    return '"' + text + '"';
+#else
+    return "'" + text + "'";
 #endif
 }
 }
@@ -142,13 +156,13 @@ int main(int argc, char** argv)
         const auto save = [&](bool enabled, const std::string& token) {
             std::ofstream(profile + "/profile.json") << Json({ { "mcp", { { "enabled", enabled }, { "port", http.BoundPort() }, { "token", token } } } });
         };
-        const std::string program = std::string(argv[1]) + " --profile " + profile + " ";
+        const std::string program = Quote(argv[1]) + " --profile " + Quote(profile) + " ";
         std::string output;
         save(true, "secret");
         Expect(RunProgram(program + "tabs", output) == kOk && output == "1.1\t*\thttps://a.test/\tA\n" && client == "summit-cli", "tabs: " + output);
         Expect(RunProgram(program + "--json tabs", output) == kOk && Tabs(Json::parse(output)).size() == 1, "tabs as JSON");
-        Expect(RunProgram(program + "eval \"a b\"", output) == kOk && output == "a b\n", "eval: " + output);
-        Expect(RunProgram(program + "screenshot " + profile + "/shot", output) == kOk && std::filesystem::file_size(profile + "/shot") == 2, "screenshot: " + output);
+        Expect(RunProgram(program + "eval " + Quote("a b"), output) == kOk && output == "a b\n", "eval: " + output);
+        Expect(RunProgram(program + "screenshot " + Quote(profile + "/shot"), output) == kOk && std::filesystem::file_size(profile + "/shot") == 2, "screenshot: " + output);
         Expect(RunProgram(program + "wait --url a.test --timeout 1", output) == kOk, "wait: " + output);
         Expect(RunProgram(program + "wait --url z.test --timeout 0.3", output) == kTimeout, "wait times out");
         Expect(RunProgram(program + "wait 9.9", output) == kFailed, "no such tab");

@@ -36,11 +36,13 @@ def stage(root, dest, commit):
                 engine / "WebKitWebProcess.exe", engine / "WebKitNetworkProcess.exe",
                 engine / "WebKitGPUProcess.exe", engine / "libEGL.dll", engine / "libGLESv2.dll"]
     # The launcher sits one directory above the payload and uses only the OS.
+    # So does the command line tool beside it.
     launcher = app / "Launcher.exe"
+    alone = {launcher, app / "summit-cli.exe"}
     seen = set()
     imports = []
     exports = {}
-    required.append(launcher)
+    required.extend(sorted(alone))
     while required:
         binary = required.pop()
         if binary in seen:
@@ -55,7 +57,7 @@ def stage(root, dest, commit):
             sections = subprocess.check_output(["llvm-readobj-20", "--sections", binary], text=True)
             if "IMAGE_SCN_MEM_WRITE" in sections:
                 raise SystemExit(f"Writable ICU data in {binary.name}. Check the ICU linker options.")
-        if binary != launcher:
+        if binary not in alone:
             shutil.copy2(binary, dest)
         # Check the export table in the actual DLL. A port can build a
         # working import library against a stub and leave an export out of
@@ -68,7 +70,7 @@ def stage(root, dest, commit):
             name = dep.lower()
             if name.startswith(("api-ms-", "ext-ms-")) or name.rsplit(".", 1)[0] in system:
                 continue
-            if binary == launcher or name not in runtime:
+            if binary in alone or name not in runtime:
                 raise SystemExit(f"Unresolved import {dep} in {binary.name}")
             required.append(runtime[name])
             for symbol, ordinal in re.findall(r"^ +Symbol: (.*?) \((\d+)\)$", table, re.M):
@@ -131,7 +133,7 @@ def stage(root, dest, commit):
         "This build uses libraries from the FFmpeg project under LGPL 2.1 or later.\r\n"
         "Their source is available with the Windows release at\r\n"
         "https://github.com/airos-works/summit/releases/tag/latest-windows\r\n", encoding="utf-8")
-    print(f"Staged {len(seen) - 1} x64 binaries for {commit}")
+    print(f"Staged {len(seen) - len(alone)} x64 binaries for {commit}")
 
 
 if __name__ == "__main__":

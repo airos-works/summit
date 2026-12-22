@@ -239,6 +239,12 @@ void Window::paintTab(const Painter& paint, const Colors& color, const StripItem
     if (shown.loading && shown.page) paint.text({ x, middle, x + size, middle + size }, icons, color.accent, L"\uE72C");
     else if (auto bitmap = icon(shown, size)) paint.icon(bitmap, size, x, middle, faded ? 110 : 255);
     else paint.text({ x - px(2), middle, x + size + px(2), middle + size }, icons, color.soft, L"\uE80F");
+    // A debugging client acts in it (docs/mcp.md).
+    if (std::ranges::find(remoteTabs, shown.id) != remoteTabs.end()) {
+        const RECT dot { x - px(4), middle - px(4), x + px(5), middle + px(5) };
+        paint.fill(dot, here ? color.bar : color.strip, px(5));
+        paint.fill({ dot.left + px(1), dot.top + px(1), dot.right - px(1), dot.bottom - px(1) }, RGB(240, 130, 20), px(4));
+    }
     const auto unread = entry->pinned && app.profile.tabPreferences.unreadBadges
             && !app.profile.tabPreferences.unreadBadgesOff.contains(AddressHost(shown.pinTarget.empty() ? shown.record.url : shown.pinTarget))
         ? ParseUnreadTitle(shown.record.title).count : 0;

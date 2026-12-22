@@ -229,13 +229,13 @@ const std::vector<Setting> kSettings {
     {"link-handlers", "Link handlers", "links", "mailto, protocols, e-mail links, schemes", A, "Link Handlers"},
 
     // Developer.
-    {"mcp-enabled", "Let debugging tools connect to Summit", "developer", "mcp, mcp server, claude, automation, remote debugging", D},
-    {"mcp-port", "Port of the debugging server", "developer", "mcp port", D, "Port", "Port", "Port"},
-    {"mcp-local", "Debugging tools only from this computer", "developer", "mcp, network, localhost", D, "Only from this computer", "Only from this computer", "Only from this computer"},
-    {"mcp-private", "Debugging tools in private windows", "developer", "mcp", D, "Also in private and Tor windows", "Also in private windows", "Also in private windows"},
-    {"mcp-ask", "Ask before new MCP clients act", "developer", "mcp approval", D, "Ask before a new client acts"},
-    {"mcp-forget", "Forget allowed MCP clients", "developer", "mcp approval, clients allowed always", D, "Forget Allowed Clients", "Clients allowed always", "Forget Clients Allowed Always"},
-    {"mcp-new-token", "New access token", "developer", "mcp token, reset token", D, "New Access Token", "New Access Token", "New Access Token"},
+    {"mcp-enabled", "Let debugging tools connect to Summit", "developer", "mcp, mcp server, claude, automation, remote debugging", All4},
+    {"mcp-port", "Port of the debugging server", "developer", "mcp port", All4, "Port", "Port", "Port", "Port"},
+    {"mcp-local", "Debugging tools only from this computer", "developer", "mcp, network, localhost", All4, "Only from this computer", "Only from this computer", "Only from this computer", "Only from this computer"},
+    {"mcp-private", "Debugging tools in private windows", "developer", "mcp", All4, "Also in private and Tor windows", "Also in private windows", "Also in private windows", "Also in private and Tor windows"},
+    {"mcp-ask", "Ask before new MCP clients act", "developer", "mcp approval", All4, "Ask before a new client acts", "", "", "Ask before a new client acts"},
+    {"mcp-forget", "Forget allowed MCP clients", "developer", "mcp approval, clients allowed always", All4, "Forget Allowed Clients", "Clients allowed always", "Forget Clients Allowed Always", "Clients allowed always"},
+    {"mcp-new-token", "New access token", "developer", "mcp token, reset token", All4, "New Access Token", "New Access Token", "New Access Token"},
     {"automation-allowed", "Allow remote automation (WebDriver)", "developer", "selenium, webdriver, testing", D},
     {"extension-developer-mode", "Extension developer mode", "developer", "unpacked extension, sideload, unsigned extension", D},
 };
