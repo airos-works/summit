@@ -63,6 +63,9 @@ void addStartRows(QFormLayout*, QWidget* parent);
 // was not clicked or tabbed to.
 void keepFromWheel(QWidget* page);
 QGroupBox* closingGroup(QWidget* parent);
+// Links and Mouse (#715, #717; LinkPreferences.cpp, MousePreferences.cpp).
+QGroupBox* linksGroup(QWidget* parent);
+QGroupBox* mouseGroup(QWidget* parent);
 QGroupBox* siteDefaultsGroup(QWidget* parent);
 void addMemorySaverRow(QFormLayout*, QWidget* parent);
 QWidget* syncPage(QWidget* parent);
@@ -430,6 +433,14 @@ private:
     // Copy Link with Highlight (#644): the selection's link, to the clipboard.
     void copyLinkWithHighlight();
     QAction* commandAction(std::string_view id) const;
+    // Small windows, and what gestures and mouse buttons run (#716, #717,
+    // BrowserWindowLinks.cpp).
+    void installLinkCommands();
+    void updateSmallWindow();
+    void runCommandById(const std::string& id);
+    std::map<std::string, QAction*, std::less<>> m_commands; // those no menu has
+    QAction* m_mainWindow = nullptr;
+    QAction* m_smallWindow = nullptr;
     void runCommand(const std::string& id, const std::string& typed);
     void find(bool forward, bool again);
     // Force Paste (#638): the clipboard's text into the page's field as typing.

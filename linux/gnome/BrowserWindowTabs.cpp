@@ -219,6 +219,8 @@ void BrowserWindow::fillTabNameMenu()
     g_menu_remove_all(fTabMoveMenu);
     g_menu_append(fTabMoveMenu, "Move Tab to New Window", "win.tab-move-window");
     const Tab* tab = menuTab();
+    if (tab && browser().canBeSmall(*tab))
+        g_menu_append(fTabMoveMenu, "Open in Small Window", "win.small-window");
     if (!tab)
         return;
     auto targets = [this](const char* label, const std::vector<Browser::TabTarget>& list, const char* action) {

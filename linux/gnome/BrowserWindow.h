@@ -271,6 +271,11 @@ private:
     // The command palette (#631): a registry id's action ("win.reader"),
     // whether this window has it, its keys, and running it.
     std::string commandAction(std::string_view id) const;
+    // Small windows, and what gestures and mouse buttons run (#716, #717,
+    // BrowserWindowLinks.cpp).
+    void installLinkActions();
+    void updateSmallWindow();
+    GtkWidget* fMainWindowButton = nullptr;
     bool hasCommand(std::string_view id) const;
     std::string commandShortcut(std::string_view id) const;
     void runCommand(const std::string& id, const std::string& typed);

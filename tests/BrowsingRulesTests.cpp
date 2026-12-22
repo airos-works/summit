@@ -63,6 +63,18 @@ int main()
     settings.buttons = { { "4", "" }, { "8", "new-tab" } };
     Expect(mouse::CommandForButton(settings, 4).empty() && mouse::CommandForButton(settings, 8) == "new-tab", "own buttons");
     Expect(mouse::StrokeArrows("DR") == "\xE2\x86\x93\xE2\x86\x92" && !mouse::ValidStrokes("LL") && !mouse::ValidStrokes("LRU") && mouse::ValidStrokes("UD"), "strokes");
+    Expect(mouse::AllStrokes().size() == 16 && mouse::StrokeWords("DR") == "Down, then right", "editor's gestures");
+    for (const auto& strokes : mouse::AllStrokes()) Expect(mouse::ValidStrokes(strokes), "gesture " + strokes);
+    mouse::Settings edited;
+    mouse::SetStrokes(edited, "L", "");
+    mouse::SetStrokes(edited, "RD", "new-tab");
+    mouse::SetButton(edited, 6, "close-tab");
+    mouse::SetButton(edited, 3, "close-tab");
+    Expect(mouse::CommandForStrokes(edited, "L").empty() && mouse::CommandForStrokes(edited, "RD") == "new-tab" && edited.buttons.size() == 1, "edited gestures");
+    mouse::SetStrokes(edited, "L", "back");
+    mouse::SetStrokes(edited, "RD", "");
+    mouse::SetButton(edited, 6, "");
+    Expect(edited == mouse::Settings(), "defaults are not kept");
     for (const auto& item : mouse::DefaultGestures()) Expect(commands::Find(item.command), "command " + std::string(item.command));
     Expect(mouse::Autoscrolls(settings, false) && !mouse::Autoscrolls(settings, true), "autoscroll by default");
     settings.autoscroll = "on";

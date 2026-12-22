@@ -57,6 +57,45 @@ std::string StrokeArrows(std::string_view strokes)
     return arrows;
 }
 
+const std::vector<std::string>& AllStrokes()
+{
+    static const std::vector<std::string> kAll = [] {
+        const std::string directions = "LRUD";
+        std::vector<std::string> all;
+        for (char stroke : directions) all.push_back({ stroke });
+        for (char first : directions)
+            for (char second : directions)
+                if (first != second) all.push_back({ first, second });
+        return all;
+    }();
+    return kAll;
+}
+
+std::string StrokeWords(std::string_view strokes)
+{
+    std::string words;
+    for (char stroke : strokes) {
+        const char* word = stroke == 'L' ? "left" : stroke == 'R' ? "right" : stroke == 'U' ? "up" : stroke == 'D' ? "down" : "";
+        words += (words.empty() ? "" : ", then ") + std::string(word);
+    }
+    if (!words.empty()) words[0] = char(words[0] - 'a' + 'A');
+    return words;
+}
+
+void SetStrokes(Settings& settings, const std::string& strokes, const std::string& command)
+{
+    if (!ValidStrokes(strokes)) return;
+    settings.strokes.erase(strokes);
+    if (CommandForStrokes(settings, strokes) != command) settings.strokes[strokes] = command;
+}
+
+void SetButton(Settings& settings, int button, const std::string& command)
+{
+    if (button < 4 || button > kLastButton) return;
+    settings.buttons.erase(std::to_string(button));
+    if (CommandForButton(settings, button) != command) settings.buttons[std::to_string(button)] = command;
+}
+
 bool Autoscrolls(const Settings& settings, bool middleButtonPastes)
 {
     return settings.autoscroll == "on" || (settings.autoscroll != "off" && !middleButtonPastes);

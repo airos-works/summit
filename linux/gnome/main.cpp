@@ -295,6 +295,7 @@ void Startup(GApplication* application, gpointer)
     };
     static const Accel accels[] = {
         { "app.new-window", { "<Control>n" } },
+        { "win.new-small-window", { "<Control><Alt>n" } },
         { "app.new-private-window", { "<Control><Shift>n", "<Control><Shift>p" } },
         { "app.new-tor-window", { "<Shift><Alt>n" } },
         { "win.new-tor-connection", { "<Control><Shift>u" } },
@@ -352,7 +353,6 @@ void Startup(GApplication* application, gpointer)
         { "win.next-space", { "<Control><Alt>Page_Down" } },
         { "win.previous-space", { "<Control><Alt>Page_Up" } },
         { "win.close-window", { "<Control><Shift>w" } },
-        { "win.stop", { "Escape" } },
         // As Chrome's and air/OS's (#640).
         { "win.task-manager", { "<Shift>Escape" } },
     };
@@ -633,6 +633,8 @@ void ShowPreferences(GtkApplication* application, const std::string& page)
         adw_preferences_page_add(ADW_PREFERENCES_PAGE(general), ADW_PREFERENCES_GROUP(tabs));
     }
     summit::gnome::AddClosingGroup(ADW_PREFERENCES_PAGE(general));
+    summit::gnome::AddLinksGroup(ADW_PREFERENCES_PAGE(general));
+    summit::gnome::AddMouseGroup(ADW_PREFERENCES_PAGE(general));
 
     auto* searching = adw_preferences_group_new();
     adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(searching), "Browsing");

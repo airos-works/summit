@@ -31,6 +31,7 @@ const std::vector<Command> kCommands {
     {"redo-tabs", "Redo Tab Change", "", "", 0},
     {"mute-site", "Mute Site", "unmute site, silence, sound off", "", kPage},
     {"merge-windows", "Merge All Windows", "combine windows, move all tabs here", "", kOrdinary},
+    {"new-small-window", "New Small Window", "mini window, little window, quick search", "Mod+Option+N", 0},
     {"small-window", "Open in Small Window", "mini window, little window", "", kPage},
     {"back", "Back", "previous page", "", kPage},
     {"forward", "Forward", "next page", "", kPage},

@@ -53,6 +53,14 @@ std::string CommandForButton(const Settings&, int button);
 bool ValidStrokes(std::string_view strokes);
 // "↓→" for "DR".
 std::string StrokeArrows(std::string_view strokes);
+// For the editor of both: every gesture there can be, in words ("Down, then
+// right"), and a changed command ("" for nothing). What equals the default
+// is not kept, so later defaults reach it.
+const std::vector<std::string>& AllStrokes();
+std::string StrokeWords(std::string_view strokes);
+void SetStrokes(Settings&, const std::string& strokes, const std::string& command);
+constexpr int kLastButton = 9;
+void SetButton(Settings&, int button, const std::string& command);
 bool Autoscrolls(const Settings&, bool middleButtonPastes);
 
 class Recognizer {

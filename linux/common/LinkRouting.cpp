@@ -1,0 +1,210 @@
+// Where links open (#715, core's LinkRouting.h) and small windows (#716), for
+// GNOME and KDE. docs/linux.md.
+#include "Browser.h"
+#include "Protections.h"
+
+#include "core/BrowserProfiles.h"
+#include "core/LinkPrivacy.h"
+#include "core/LinkRouting.h"
+
+#include <algorithm>
+
+namespace summit::desktop {
+
+namespace routing = summit::routing;
+
+namespace {
+
+bool SameName(const std::string& a, const std::string& b)
+{
+    return !g_ascii_strcasecmp(a.c_str(), b.c_str());
+}
+
+} // namespace
+
+// ---------------------------------------------------------------- rules (#715)
+
+bool Browser::openRouted(const std::string& url, const routing::Decision& decision, Tab* from, bool select)
+{
+    // A name this computer lacks: as if the rule were not there.
+    if (!decision.profile.empty()) {
+        const auto all = profiles();
+        const auto found = std::find_if(all.entries.begin(), all.entries.end(), [&](const auto& entry) { return SameName(entry.name, decision.profile); });
+        if (found == all.entries.end())
+            return false;
+        if (found->id != CurrentProfileID())
+            return openProfile(found->id, url).empty();
+    }
+    uint32_t container = 0;
+    if (!decision.container.empty()) {
+        const auto found = std::find_if(fContainers.begin(), fContainers.end(), [&](const auto& entry) { return SameName(entry.name, decision.container); });
+        if (found == fContainers.end())
+            return false;
+        container = found->id;
+    }
+    const summit::SpaceEntry* space = nullptr;
+    if (!decision.space.empty()) {
+        for (const auto& entry : spaces())
+            if (SameName(entry.space.name, decision.space))
+                space = &entry;
+        if (!space)
+            return false;
+    }
+
+    Window* window = nullptr;
+    switch (decision.target) {
+    case routing::Target::Default:
+        return false;
+    case routing::Target::SmallWindow:
+        return openSmallWindow(url, false, container);
+    case routing::Target::PrivateWindow:
+        return openInPrivateWindow(url);
+    case routing::Target::Window:
+        window = windowFactory ? windowFactory(false) : nullptr;
+        break;
+    case routing::Target::Tab:
+        // Where a followed link would load is right already.
+        if (from && from->container() == container && (!space || from->window().spaceOf(*from).id == space->id))
+            return false;
+        window = from ? &from->window().tabHome() : outsideWindow();
+        break;
+    }
+    if (!window)
+        return false;
+    {
+        StripChange quiet(*window, {});
+        Tab& tab = window->newTab(url, select && !space, from && &from->window() == window && !space ? from : nullptr, 0, container);
+        if (from)
+            tab.fOpenerId = from->fId;
+        if (space) {
+            window->moveTabToSpace(tab, space->id);
+            // (Which shows its space.)
+            if (select)
+                window->select(tab);
+        }
+    }
+    if ((!from || (select && &from->window() != window)) && window->delegate())
+        window->delegate()->presentWindow();
+    return true;
+}
+
+bool Browser::routeOutside(const std::string& url)
+{
+    if (fProfile.linkRouting.Empty())
+        return false;
+    // Known redirectors are taken off first: a rule means the page.
+    const std::string address = fProtections->filterNavigation(url, "", false).value_or(url);
+    return openRouted(address, routing::Route(fProfile.linkRouting, { address, "", true }), nullptr, true);
+}
+
+bool Browser::routeFollowed(Tab& tab, const std::string& url, bool select)
+{
+    if (tab.unrecorded() || !tab.window().webApp().empty()
+        || std::none_of(fProfile.linkRouting.rules.begin(), fProfile.linkRouting.rules.end(), [](const auto& rule) { return rule.enabled && rule.pages; }))
+        return false;
+    const std::string address = fProtections->filterNavigation(url, tab.url(), false).value_or(url);
+    if (summit::linkprivacy::SameSite(address, tab.url()))
+        return false;
+    const auto decision = routing::Route(fProfile.linkRouting, { address, "", false });
+    if (decision.rule < 0)
+        return false;
+    return openRouted(address, decision, &tab, select);
+}
+
+std::optional<std::string> Browser::rewrittenAddress(const std::string& url) const
+{
+    return fProfile.linkRouting.rewrites.empty() ? std::nullopt : routing::Rewrite(fProfile.linkRouting, url);
+}
+
+Window* Browser::outsideWindow()
+{
+    auto browserWindow = [](Window* window) { return window && !window->isPrivate() && window->webApp().empty() && !window->fSmall; };
+    if (browserWindow(fFocused))
+        return fFocused;
+    for (auto it = fWindows.rbegin(); it != fWindows.rend(); ++it)
+        if (browserWindow(it->get()))
+            return it->get();
+    return windowFactory ? windowFactory(false) : nullptr;
+}
+
+// ---------------------------------------------------------------- small windows (#716)
+
+Window* Browser::makeSmallWindow(bool isPrivate)
+{
+    Window* window = windowFactory ? windowFactory(isPrivate) : nullptr;
+    if (!window)
+        return nullptr;
+    window->fSmall = true;
+    // For extensions, too, a window without tabs.
+    window->setType("popup");
+    if (window->delegate())
+        window->delegate()->setWindowSize(520, 720);
+    return window;
+}
+
+Window* Browser::openSmallWindow(const std::string& url, bool isPrivate, uint32_t container)
+{
+    Window* window = makeSmallWindow(isPrivate);
+    if (window) {
+        window->newTab(url, true, nullptr, 0, container);
+        if (window->delegate())
+            window->delegate()->presentWindow();
+    }
+    return window;
+}
+
+bool Browser::canBeSmall(const Tab& tab) const
+{
+    const Window& window = tab.window();
+    return !window.fSmall && !window.isTor() && window.webApp().empty() && window.type() == "normal";
+}
+
+void Browser::moveToSmallWindow(Tab& tab)
+{
+    if (!canBeSmall(tab))
+        return;
+    // Its window's only tab: that window would close under the new one.
+    if (Window* window = makeSmallWindow(tab.isPrivate())) {
+        transferTab(tab, *window, 0);
+        if (window->delegate())
+            window->delegate()->presentWindow();
+    }
+}
+
+void Browser::openInMainWindow(Window& small)
+{
+    Tab* tab = small.selected();
+    if (!small.fSmall || !tab)
+        return;
+    Window& home = small.tabHome();
+    if (&home == &small || !transferTab(*tab, home, home.tabs().size()))
+        return;
+    home.select(*tab);
+    if (home.delegate())
+        home.delegate()->presentWindow();
+}
+
+Window& Window::tabHome()
+{
+    if (!fSmall || fClosing)
+        return *this;
+    // The window used last among those that may hold its tabs, else a new one.
+    Window* home = nullptr;
+    for (const auto& window : fBrowser->fWindows)
+        if (window->fType == "normal" && window->fWebApp.empty() && window->fPrivate == fPrivate && window->fTor == fTor && !window->fClosing
+            && (!home || (window->selected() && (!home->selected() || window->selected()->fSelectionOrder > home->selected()->fSelectionOrder))))
+            home = window.get();
+    if (!home && !fTor && fBrowser->windowFactory)
+        home = fBrowser->windowFactory(fPrivate);
+    return home ? *home : *this;
+}
+
+void Browser::scrollToEnd(Tab& tab, bool bottom)
+{
+    if (tab.view())
+        webkit_web_view_evaluate_javascript(tab.view(), bottom ? "scrollTo(scrollX, (document.scrollingElement || document.documentElement).scrollHeight)"
+                                                               : "scrollTo(scrollX, 0)",
+            -1, "summit-scroll", nullptr, nullptr, nullptr, nullptr);
+}
+
+} // namespace summit::desktop

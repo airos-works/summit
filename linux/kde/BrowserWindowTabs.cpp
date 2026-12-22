@@ -177,6 +177,11 @@ void BrowserWindow::addTabMoveMenu(QMenu& menu, uint64_t id)
     const Tab* tab = m_model->find(id);
     if (!tab)
         return;
+    if (Browser::shared().canBeSmall(*tab))
+        menu.addAction(QStringLiteral("Open in Small Window"), this, [this, id] {
+            if (Tab* tab = m_model ? m_model->find(id) : nullptr; tab && Browser::shared().canBeSmall(*tab))
+                Browser::shared().moveToSmallWindow(*tab);
+        });
     auto targets = [&](const QString& label, const std::vector<Browser::TabTarget>& list, auto move) {
         if (list.empty())
             return;

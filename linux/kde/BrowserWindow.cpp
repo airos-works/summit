@@ -1208,6 +1208,7 @@ BrowserWindow::BrowserWindow(bool isPrivate, bool tor)
     setAcceptDrops(true);
     installTabCards(m_tabBar);
     installDrops(m_tabBar);
+    installLinkCommands();
     m_tabBar->containerColor = [this](int index) {
         Tab* tab = tabAt(index);
         const auto* container = tab ? browser().findContainer(tab->container()) : nullptr;
@@ -1707,6 +1708,10 @@ void BrowserWindow::buildMenus()
         window->window().newTab();
         window->show();
     }, "security-high");
+    if (!m_model->isTor())
+        // For a quick search: a blank page, the address field ready.
+        add(file, QStringLiteral("New &Small Window"), { QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_N) },
+            [this] { browser().openSmallWindow("about:blank", m_model->isPrivate(), 0); }, "window-new");
     // As air/OS's Window menu (#430).
     add(file, QStringLiteral("&Lock Private Windows"), {}, [] { browser().lockPrivateWindows(); }, "object-locked");
     if (m_model->isTor()) {
@@ -3529,6 +3534,7 @@ QAction* BrowserWindow::commandAction(std::string_view id) const
     // that run them, without "&" and "…".
     static const std::pair<std::string_view, const char*> texts[] = {
         {"new-tab", "New Tab"}, {"focus-address", "Open Location"}, {"new-window", "New Window"}, {"new-private-window", "New Private Window"},
+        {"new-small-window", "New Small Window"},
         {"new-tor-window", "New Private Window with Tor"}, {"new-tor-circuit", "New Tor Connection for This Site"},
         {"reopen-closed-tab", "Reopen Closed Tab"}, {"close-tab", "Close Tab"}, {"picture-in-picture", "Picture in Picture"},
         {"translate-page", "Translate Page"}, {"find", "Find"}, {"print", "Print"}, {"save-page", "Save Page As"},
@@ -3548,6 +3554,7 @@ QAction* BrowserWindow::commandAction(std::string_view id) const
     };
     // Whose texts say what they undo.
     if (id == "undo-tabs") return m_undoTabs;
+    if (const auto found = m_commands.find(id); found != m_commands.end()) return found->second;
     if (id == "redo-tabs") return m_redoTabs;
     if (id == "merge-windows") return m_mergeWindows;
     if (id == "mute-site") return m_muteSite;
@@ -3810,10 +3817,7 @@ void BrowserWindow::pageCreated(Tab& tab)
         responsiveChanged(tab);
     if (m_model->tilingOf(tab))
         applyTiling();
-    connect(page, &WebViewWidget::navigationButton, this, [this](bool forward) {
-        if (auto* tab = selectedTab())
-            forward ? browser().goForward(*tab) : browser().goBack(*tab);
-    });
+    connect(page, &WebViewWidget::commandChosen, this, [this](const QString& id) { runCommandById(id.toStdString()); });
     if (&tab == selectedTab() && !tab.url().empty() && tab.url() != "about:blank" && !m_address->hasFocus())
         page->setFocus();
 }
@@ -4662,6 +4666,7 @@ void BrowserWindow::sidebarBookmarkActivated(QListWidgetItem* item, bool newTab)
 
 void BrowserWindow::windowChromeChanged()
 {
+    updateSmallWindow();
     if (m_model)
         updateTabLayout();
     extensionActionsChanged();
@@ -5270,6 +5275,11 @@ bool BrowserWindow::showContextMenu(ContextMenuInfo& info)
                 this, [this, address] { openInNewWindow(address); });
             if (!m_model->isPrivate())
                 menu->addAction(QStringLiteral("Open Link in New Private Window"), this, [address] { browser().openInPrivateWindow(address.toStdString()); });
+            if (!m_model->isTor() && m_model->webApp().empty())
+                menu->addAction(QStringLiteral("Open Link in Small Window"), this, [this, address] {
+                    auto* source = selectedTab();
+                    browser().openSmallWindow(address.toStdString(), m_model->isPrivate(), source ? source->container() : 0);
+                });
             if (!m_model->isTor() && (address.startsWith(QLatin1String("http://")) || address.startsWith(QLatin1String("https://"))))
                 menu->addAction(QStringLiteral("Open Link in New Tor Window"), this, [address] { browser().openInTorWindow(address.toStdString()); });
             // Tab tiling (#336).

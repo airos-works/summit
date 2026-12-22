@@ -5,6 +5,7 @@
 #include "common/FrameFence.h"
 #include "common/FrameStats.h"
 #include "common/Keymap.h"
+#include "common/PageMouse.h"
 
 #include <epoxy/egl.h>
 #include <gio/gio.h>
@@ -20,6 +21,7 @@
 #endif
 #ifdef GDK_WINDOWING_X11
 #include <gdk/x11/gdkx.h>
+#include <adwaita.h>
 #endif
 
 #include <algorithm>
@@ -135,6 +137,7 @@ struct _SummitWebViewWidget {
     // where the page is in the widget (centred over a grey background).
     int pageWidth, pageHeight;
     int pageX, pageY;
+    summit::desktop::PageMouse* mouse; // gestures and extra buttons (#717)
     // The page's accessibility tree, in the web process (the view's plugID).
     GtkAccessible* pageAccessible;
 };
@@ -1287,6 +1290,23 @@ static void sendEvent(SummitWebViewWidget* widget, WPEEvent* event)
     wpe_event_unref(event);
 }
 
+// A right click held back for a gesture that was none (#717).
+static void widgetSendClick(SummitWebViewWidget* widget, double x, double y, guint32 time, WPEInputSource source)
+{
+    widget->lastX = x;
+    widget->lastY = y;
+    const guint count = wpe_view_compute_press_count(widget->view, x, y, 3, time);
+    for (bool down : { true, false })
+        sendEvent(widget, wpe_event_pointer_button_new(down ? WPE_EVENT_POINTER_DOWN : WPE_EVENT_POINTER_UP, widget->view, source, time,
+            static_cast<WPEModifiers>(0), 3, x, y, count));
+}
+
+static void widgetCancelGesture(SummitWebViewWidget* widget)
+{
+    if (widget->mouse->cancel())
+        gtk_widget_queue_draw(GTK_WIDGET(widget));
+}
+
 static gboolean widgetLegacyEvent(GtkEventControllerLegacy* controller, GdkEvent* event, SummitWebViewWidget* widget)
 {
     if (!widget->view)
@@ -1309,11 +1329,25 @@ static gboolean widgetLegacyEvent(GtkEventControllerLegacy* controller, GdkEvent
         widget->lastX = x;
         widget->lastY = y;
         guint button = gdk_button_event_get_button(event);
-        // Button 8 and 9 (side buttons) go back and forward in the shell.
-        if (button > 7)
-            return FALSE;
-        if (type == GDK_BUTTON_PRESS && !gtk_widget_has_focus(GTK_WIDGET(widget)))
+        if (button <= 7 && type == GDK_BUTTON_PRESS && !gtk_widget_has_focus(GTK_WIDGET(widget)))
             gtk_widget_grab_focus(GTK_WIDGET(widget));
+        if (type == GDK_BUTTON_PRESS) {
+            if (widget->mouse->pressed(widget->webView, button, x, y)) {
+                gtk_widget_queue_draw(GTK_WIDGET(widget));
+                return TRUE;
+            }
+        } else if (const auto release = widget->mouse->released(button); release.taken) {
+            gtk_widget_queue_draw(GTK_WIDGET(widget));
+            if (release.click)
+                widgetSendClick(widget, release.x, release.y, time, source);
+            else if (!release.command.empty()) {
+                // (Which may close the tab.)
+                g_object_ref(widget);
+                gtk_widget_activate_action(GTK_WIDGET(widget), "win.run-command", "s", release.command.c_str());
+                g_object_unref(widget);
+            }
+            return TRUE;
+        }
         bool down = type == GDK_BUTTON_PRESS;
         guint count = down ? wpe_view_compute_press_count(widget->view, x, y, button, time) : wpe_view_get_press_count(widget->view, button);
         sendEvent(widget, wpe_event_pointer_button_new(down ? WPE_EVENT_POINTER_DOWN : WPE_EVENT_POINTER_UP, widget->view, source, time, modifiers, button, x, y, count));
@@ -1327,6 +1361,11 @@ static gboolean widgetLegacyEvent(GtkEventControllerLegacy* controller, GdkEvent
         widget->lastX = x;
         widget->lastY = y;
         widget->pointerInside = true;
+        if (widget->mouse->moved(x, y)) {
+            if (widget->mouse->drawing())
+                gtk_widget_queue_draw(GTK_WIDGET(widget));
+            return TRUE;
+        }
         sendEvent(widget, wpe_event_pointer_move_new(WPE_EVENT_POINTER_MOVE, widget->view, source, time, modifiers, x, y, dx, dy));
         return TRUE;
     }
@@ -1344,6 +1383,7 @@ static gboolean widgetLegacyEvent(GtkEventControllerLegacy* controller, GdkEvent
         return FALSE;
     }
     case GDK_SCROLL: {
+        widgetCancelGesture(widget);
         if (!eventPosition(widget, event, &x, &y)) {
             x = widget->lastX;
             y = widget->lastY;
@@ -1392,6 +1432,10 @@ static gboolean widgetKeyPressed(GtkEventControllerKey* controller, guint keyval
 {
     if (!widget->view)
         return FALSE;
+    if (keyval == GDK_KEY_Escape && widget->mouse->cancel()) {
+        gtk_widget_queue_draw(GTK_WIDGET(widget));
+        return TRUE;
+    }
     GdkEvent* event = gtk_event_controller_get_current_event(GTK_EVENT_CONTROLLER(controller));
     guint32 time = event ? gdk_event_get_time(event) : GDK_CURRENT_TIME;
     sendEvent(widget, wpe_event_keyboard_new(WPE_EVENT_KEYBOARD_KEY_DOWN, widget->view, WPE_INPUT_SOURCE_KEYBOARD, time, wpeModifiers(state), keycode, keyval));
@@ -1415,6 +1459,7 @@ static void widgetFocusEnter(GtkEventControllerFocus*, SummitWebViewWidget* widg
 
 static void widgetFocusLeave(GtkEventControllerFocus*, SummitWebViewWidget* widget)
 {
+    widgetCancelGesture(widget);
     if (widget->view)
         wpe_view_focus_out(widget->view);
 }
@@ -1455,6 +1500,48 @@ static void widgetSizeAllocate(GtkWidget* gtkWidget, int width, int height, int 
     }
 }
 
+// The gesture's trail, and what letting go would do (#717).
+static void widgetDrawGesture(SummitWebViewWidget* widget, GtkSnapshot* snapshot)
+{
+    auto* gtkWidget = GTK_WIDGET(widget);
+    const double width = gtk_widget_get_width(gtkWidget), height = gtk_widget_get_height(gtkWidget);
+    GdkRGBA accent { 0.21f, 0.52f, 0.89f, 1 };
+#if ADW_CHECK_VERSION(1, 6, 0)
+    g_autoptr(GdkRGBA) chosen = adw_style_manager_get_accent_color_rgba(adw_style_manager_get_default());
+    accent = *chosen;
+#endif
+    graphene_rect_t bounds = GRAPHENE_RECT_INIT(0, 0, static_cast<float>(width), static_cast<float>(height));
+    cairo_t* cr = gtk_snapshot_append_cairo(snapshot, &bounds);
+    cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+    cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
+    // Seen on any page: white around the accent.
+    for (const auto& [line, color] : { std::pair { 7.0, GdkRGBA { 1, 1, 1, 0.8f } }, std::pair { 4.0, accent } }) {
+        cairo_new_path(cr);
+        for (const auto& [x, y] : widget->mouse->points())
+            cairo_line_to(cr, x + widget->pageX, y + widget->pageY);
+        cairo_set_line_width(cr, line);
+        gdk_cairo_set_source_rgba(cr, &color);
+        cairo_stroke(cr);
+    }
+    if (const auto text = widget->mouse->label(); !text.empty()) {
+        g_autoptr(PangoLayout) layout = gtk_widget_create_pango_layout(gtkWidget, text.c_str());
+        int textWidth, textHeight;
+        pango_layout_get_pixel_size(layout, &textWidth, &textHeight);
+        const double x = std::round((width - textWidth) / 2), y = std::round(height * 0.8);
+        const double radius = textHeight / 2.0 + 8;
+        cairo_new_path(cr);
+        cairo_arc(cr, x - 4, y + textHeight / 2.0, radius, G_PI / 2, 3 * G_PI / 2);
+        cairo_arc(cr, x + textWidth + 4, y + textHeight / 2.0, radius, -G_PI / 2, G_PI / 2);
+        cairo_close_path(cr);
+        cairo_set_source_rgba(cr, 0.1, 0.1, 0.1, 0.85);
+        cairo_fill(cr);
+        cairo_set_source_rgb(cr, 1, 1, 1);
+        cairo_move_to(cr, x, y);
+        pango_cairo_show_layout(cr, layout);
+    }
+    cairo_destroy(cr);
+}
+
 static void widgetSnapshot(GtkWidget* gtkWidget, GtkSnapshot* snapshot)
 {
     auto* widget = SUMMIT_WEB_VIEW_WIDGET(gtkWidget);
@@ -1465,6 +1552,8 @@ static void widgetSnapshot(GtkWidget* gtkWidget, GtkSnapshot* snapshot)
         gtk_snapshot_append_color(snapshot, &grey, &bounds);
     }
     gtk_widget_snapshot_child(gtkWidget, widget->offload, snapshot);
+    if (widget->mouse->drawing())
+        widgetDrawGesture(widget, snapshot);
 }
 
 // Whether the page's view is this widget's: a tab dragged to another window
@@ -1547,6 +1636,12 @@ static void widgetDispose(GObject* object)
     }
     g_clear_object(&widget->webView);
     G_OBJECT_CLASS(summit_web_view_widget_parent_class)->dispose(object);
+}
+
+static void widgetFinalize(GObject* object)
+{
+    delete SUMMIT_WEB_VIEW_WIDGET(object)->mouse;
+    G_OBJECT_CLASS(summit_web_view_widget_parent_class)->finalize(object);
 }
 
 // page_frame (MCP): the frame the widget shows, or the one its view kept
@@ -1640,6 +1735,7 @@ static void summit_web_view_widget_class_init(SummitWebViewWidgetClass* klass)
 {
     summit::desktop::frames::SetGrabber(grabViewFrame);
     G_OBJECT_CLASS(klass)->dispose = widgetDispose;
+    G_OBJECT_CLASS(klass)->finalize = widgetFinalize;
     auto* widgetClass = GTK_WIDGET_CLASS(klass);
     widgetClass->measure = widgetMeasure;
     widgetClass->size_allocate = widgetSizeAllocate;
@@ -1655,6 +1751,7 @@ static void summit_web_view_widget_class_init(SummitWebViewWidgetClass* klass)
 static void summit_web_view_widget_init(SummitWebViewWidget* widget)
 {
     auto* gtkWidget = GTK_WIDGET(widget);
+    widget->mouse = new summit::desktop::PageMouse;
     gtk_widget_set_focusable(gtkWidget, TRUE);
     gtk_widget_set_hexpand(gtkWidget, TRUE);
     gtk_widget_set_vexpand(gtkWidget, TRUE);

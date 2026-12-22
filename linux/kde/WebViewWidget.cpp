@@ -12,6 +12,7 @@
 #include <QInputMethodEvent>
 #include <QKeyEvent>
 #include <QMouseEvent>
+#include <QPainter>
 #include <QPixmap>
 #include <QTouchEvent>
 #include <QWheelEvent>
@@ -431,13 +432,112 @@ static void sendEvent(WPEView* view, WPEEvent* event)
     wpe_event_unref(event);
 }
 
+namespace {
+
+// As GDK numbers them (PageMouse): 8 and 9 for the back and forward buttons.
+unsigned mouseButton(Qt::MouseButton button)
+{
+    if (guint page = wpeButton(button))
+        return page;
+    unsigned number = 8;
+    for (unsigned bit = Qt::BackButton; bit && number < 32; bit <<= 1, ++number)
+        if (bit == static_cast<unsigned>(button))
+            return number;
+    return 0;
+}
+
+// The gesture's trail over the page, and what letting go would do (#717).
+class GestureTrail final : public QWidget {
+public:
+    GestureTrail(const summit::desktop::PageMouse& mouse, QWidget* parent)
+        : QWidget(parent)
+        , m_mouse(mouse)
+    {
+        setAttribute(Qt::WA_TransparentForMouseEvents);
+        setAttribute(Qt::WA_NoSystemBackground);
+    }
+
+protected:
+    void paintEvent(QPaintEvent*) override
+    {
+        if (!m_mouse.drawing())
+            return;
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        QPolygonF line;
+        for (const auto& [x, y] : m_mouse.points())
+            line << QPointF(x, y);
+        // Seen on any page: white around the highlight colour.
+        painter.setPen(QPen(QColor(255, 255, 255, 200), 7, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        painter.drawPolyline(line);
+        painter.setPen(QPen(palette().color(QPalette::Highlight), 4, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        painter.drawPolyline(line);
+        const QString text = QString::fromStdString(m_mouse.label());
+        if (text.isEmpty())
+            return;
+        QRectF box(QPointF(), QSizeF(fontMetrics().size(Qt::TextSingleLine, text)) + QSizeF(28, 14));
+        box.moveCenter(QPointF(width() / 2.0, height() * 0.8));
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(QColor(25, 25, 25, 217));
+        painter.drawRoundedRect(box, box.height() / 2, box.height() / 2);
+        painter.setPen(Qt::white);
+        painter.drawText(box, Qt::AlignCenter, text);
+    }
+
+private:
+    const summit::desktop::PageMouse& m_mouse;
+};
+
+} // namespace
+
+void WebViewWidget::showTrail()
+{
+    if (!m_mouse.drawing()) {
+        if (m_trail)
+            m_trail->hide();
+        return;
+    }
+    if (!m_trail)
+        m_trail = new GestureTrail(m_mouse, this);
+    m_trail->setGeometry(rect());
+    m_trail->show();
+    m_trail->raise();
+    m_trail->update();
+}
+
+void WebViewWidget::sendClick(const summit::desktop::PageMouse::Release& release, QMouseEvent* event)
+{
+    // A right click held back for a gesture that was none.
+    m_lastPointer = QPointF(release.x, release.y);
+    const QPointF position = pagePoint(m_lastPointer);
+    const guint32 time = static_cast<guint32>(event->timestamp());
+    const guint count = wpe_view_compute_press_count(m_view, position.x(), position.y(), 3, time);
+    for (bool down : { true, false })
+        sendEvent(m_view, wpe_event_pointer_button_new(down ? WPE_EVENT_POINTER_DOWN : WPE_EVENT_POINTER_UP, m_view, wpeSource(event), time,
+            wpeModifiers(event->modifiers(), down ? Qt::RightButton : Qt::NoButton), 3, position.x(), position.y(), count));
+}
+
 void WebViewWidget::sendButton(QMouseEvent* event, bool down)
 {
-    if (event->button() == Qt::BackButton || event->button() == Qt::ForwardButton) {
-        if (!down)
-            Q_EMIT navigationButton(event->button() == Qt::ForwardButton);
-        event->accept();
-        return;
+    if (const unsigned number = m_view ? mouseButton(event->button()) : 0) {
+        const bool onPage = QRectF(pageRect()).contains(event->position());
+        if (down && onPage && m_mouse.pressed(m_webView, number, event->position().x(), event->position().y())) {
+            showTrail();
+            event->accept();
+            return;
+        }
+        if (!down) {
+            if (const auto release = m_mouse.released(number); release.taken) {
+                showTrail();
+                event->accept();
+                if (release.click)
+                    sendClick(release, event);
+                else if (!release.command.empty())
+                    // Not from inside this event: it may close the tab.
+                    QMetaObject::invokeMethod(this, [this, id = QString::fromStdString(release.command)] { Q_EMIT commandChosen(id); }, Qt::QueuedConnection);
+                return;
+            }
+        }
     }
     guint button = wpeButton(event->button());
     if (!button || !m_view)
@@ -484,6 +584,11 @@ void WebViewWidget::mouseMoveEvent(QMouseEvent* event)
     m_lastPointer = event->position();
     QPointF position = pagePoint(event->position());
     m_pointerInside = true;
+    if (m_mouse.moved(event->position().x(), event->position().y())) {
+        showTrail();
+        event->accept();
+        return;
+    }
     sendEvent(m_view, wpe_event_pointer_move_new(WPE_EVENT_POINTER_MOVE, m_view, wpeSource(event), static_cast<guint32>(event->timestamp()),
         wpeModifiers(event->modifiers(), event->buttons()), position.x(), position.y(), delta.x(), delta.y()));
     event->accept();
@@ -493,6 +598,8 @@ void WebViewWidget::wheelEvent(QWheelEvent* event)
 {
     if (!m_view)
         return;
+    if (m_mouse.cancel())
+        showTrail();
     QPointF position = pagePoint(event->position());
     double dx, dy;
     gboolean precise;
@@ -517,6 +624,11 @@ void WebViewWidget::keyPressEvent(QKeyEvent* event)
 {
     if (!m_view)
         return;
+    if (event->key() == Qt::Key_Escape && m_mouse.cancel()) {
+        showTrail();
+        event->accept();
+        return;
+    }
     // X keysyms (Qt gives the platform's on xcb and Wayland alike) and evdev keycodes.
     guint keyval = event->nativeVirtualKey();
     guint keycode = event->nativeScanCode();
@@ -612,6 +724,8 @@ void WebViewWidget::focusInEvent(QFocusEvent* event)
 
 void WebViewWidget::focusOutEvent(QFocusEvent* event)
 {
+    if (m_mouse.cancel())
+        showTrail();
     if (m_view)
         wpe_view_focus_out(m_view);
     QOpenGLWidget::focusOutEvent(event);

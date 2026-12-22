@@ -1031,6 +1031,40 @@ password or cookie reaches a log or a file of Summit's own. **Import from a
 File…** reads a bookmarks file (`core/BookmarkIO`: Netscape bookmarks HTML,
 Chrome's Bookmarks or History, Firefox's places.sqlite).
 
+## Link rules and small windows (#715, #716)
+
+The rules are core's (`LinkRouting.h`, docs/tabs-and-links.md);
+`linux/common/LinkRouting.cpp` carries them out for GNOME and KDE.
+
+- A link of another application goes through `Browser::openFromOutside`: the
+  rules first, then the tab that shows it, then a tab of the browser window
+  used last. Linux does not say which application a link comes from, so rules
+  for one (made on another device) never match.
+- A link followed in a page asks the rules marked "Also links from one site to
+  another", in the policy decision, when it leaves the site. Private, Tor and
+  off-the-record tabs never do.
+- "Sites to replace" change every main-frame address before it loads, except
+  redirects, Back and Forward, and Reload.
+- Preferences › General › Links has the editor (`LinkPreferences.cpp` of each
+  interface) with Test a Link. A rule that is not finished says why, and is
+  not saved.
+
+A small window (**New Small Window**, Ctrl+Alt+N; **Open in Small Window** of a
+tab or a link) is a `Window` with `fSmall`: one page and its address, no tabs,
+not in the saved session. What it opens in a tab goes to
+`Window::tabHome()`, the browser window used last. **Open in Main Window** in
+its bar moves the tab with its page.
+
+## Mouse gestures and buttons (#717)
+
+`linux/common/PageMouse.cpp` feeds core's recogniser (`MouseGestures.h`) from
+the page widgets, before an event goes to the page: with gestures on, a right
+press is held back, and the page gets the click after all when nothing was
+drawn. Escape, another button and the wheel stop a gesture. A full-screen page
+and the Web Inspector keep the right button. Buttons 4 and up run a command
+too (4 and 5: Back and Forward). Preferences › General › Mouse turns gestures
+on and lists what each does.
+
 ## Keyboard shortcuts (#642)
 
 Added 18 December 2026. Preferences › Shortcuts, as air/OS's

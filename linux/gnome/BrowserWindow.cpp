@@ -304,7 +304,7 @@ GtkWidget* ShortcutsWindow()
     static const Group groups[] = {
         { "Windows and Tabs", {
             { "New Window", "app.new-window" }, { "New Private Window", "app.new-private-window" },
-            { "New Private Window with Tor", "app.new-tor-window" }, { "New Tor Connection for This Site", "win.new-tor-connection" },
+            { "New Private Window with Tor", "app.new-tor-window" }, { "New Small Window", "win.new-small-window" }, { "New Tor Connection for This Site", "win.new-tor-connection" },
             { "New Tab", "win.new-tab" }, { "Close Tab", "win.close-tab" }, { "Close Window", "win.close-window" },
             { "Reopen Closed Tab", "win.reopen-tab" }, { "Open File", "win.open-file" },
             { "Next Tab", "win.next-tab" }, { "Previous Tab", "win.previous-tab" }, { "Next Space", "win.next-space" },
@@ -640,10 +640,11 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     gtk_event_controller_set_propagation_phase(keys, GTK_PHASE_CAPTURE);
     g_signal_connect(keys, "key-pressed", G_CALLBACK(+[](GtkEventControllerKey*, guint keyval, guint, GdkModifierType state, BrowserWindow* self) -> gboolean {
         // Slash is text in the address bar and in Preferences (including
-        // storage URLs and passwords). A window accelerator steals it.
+        // storage URLs and passwords), and the page's own key: its text
+        // fields need it.
         if (keyval == GDK_KEY_slash && !(state & gtk_accelerator_get_default_mod_mask())) {
             auto* focus = gtk_root_get_focus(GTK_ROOT(self->fWindow));
-            if (focus && gtk_widget_is_ancestor(focus, self->fTabView) && !GTK_IS_EDITABLE(focus)) {
+            if (focus && gtk_widget_is_ancestor(focus, self->fTabView) && !GTK_IS_EDITABLE(focus) && !SUMMIT_IS_WEB_VIEW_WIDGET(focus)) {
                 self->showFindBar(true);
                 return TRUE;
             }
@@ -668,6 +669,14 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
             return TRUE;
         if (self->chromeKey(keyval, state))
             return TRUE;
+        // Stops the page, which gets the key all the same: it may close a
+        // dialog of its own with it. (An accelerator would keep it.)
+        if (keyval == GDK_KEY_Escape && !(state & gtk_accelerator_get_default_mod_mask())) {
+            if (self->escapeAddress())
+                return TRUE;
+            if (auto* tab = self->selectedTab(); tab && tab->loading())
+                browser().stop(*tab);
+        }
         auto shortcut = ExtensionKeys(keyval, state);
         return shortcut && self->fModel && browser().extensions().handleShortcut(*shortcut, *self->fModel);
     }), this);
@@ -829,6 +838,8 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     g_menu_append(section, "New Window", "app.new-window");
     g_menu_append(section, "New Private Window", "app.new-private-window");
     g_menu_append(section, "New Private Window with Tor", "app.new-tor-window");
+    if (!fModel->isTor())
+        g_menu_append(section, "New Small Window", "win.new-small-window");
     g_menu_append(section, "Lock Private Windows", "win.lock-private-windows");
     if (fModel->isTor())
         g_menu_append(section, "New Tor Connection for This Site", "win.new-tor-connection");
@@ -1961,6 +1972,7 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     installTabCards();
     installDrops();
     installDeviceActions();
+    installLinkActions();
     installExtensionActions();
     updateToolbar();
     updateBookmarksBar();
@@ -2120,9 +2132,6 @@ void BrowserWindow::installActions()
             }
         } },
         { "stop", [](BrowserWindow* self, GVariant*) {
-            // The window's accelerator has Escape before the focused widget.
-            if (self->escapeAddress() || self->chromeKey(GDK_KEY_Escape, GdkModifierType(0)))
-                return;
             if (auto* tab = self->selectedTab())
                 browser().stop(*tab);
         } },
@@ -4230,6 +4239,8 @@ std::string_view CommandAction(std::string_view id)
         {"lock-private-windows", "win.lock-private-windows"}, {"preferences", "app.preferences"},
         {"next-tab", "win.next-tab"}, {"previous-tab", "win.previous-tab"}, {"back", "win.back"}, {"forward", "win.forward"},
         {"rename-tab", "win.rename-tab"}, {"tab-icon", "win.tab-icon"}, {"tidy-tabs", "win.tidy-tabs"},
+        {"new-small-window", "win.new-small-window"}, {"small-window", "win.small-window"},
+        {"scroll-top", "win.scroll-top"}, {"scroll-bottom", "win.scroll-bottom"},
         {"mute-site", "win.mute-site"}, {"merge-windows", "win.merge-windows"}, {"undo-tabs", "win.undo-tabs"}, {"redo-tabs", "win.redo-tabs"},
         {"add-search-engine", "win.add-search-engine"},
         {"device-tabs", "win.device-tabs"}, {"import-browser", "win.import-browser"},
@@ -4782,6 +4793,7 @@ void BrowserWindow::updateTabLayout()
 
 void BrowserWindow::windowChromeChanged()
 {
+    updateSmallWindow();
     updateTabLayout();
     extensionActionsChanged();
     updateToolbar();
@@ -5514,6 +5526,8 @@ bool BrowserWindow::showContextMenu(ContextMenuInfo& info)
             "win.open-new-window", info.linkUrl);
         if (!fModel->isPrivate())
             AppendItem(part, "Open Link in New Private Window", "win.open-private-window", info.linkUrl);
+        if (!fModel->isTor() && fModel->webApp().empty())
+            AppendItem(part, "Open Link in Small Window", "win.open-small-window", info.linkUrl);
         // Containers (#528): not offered in private and Tor windows, which have none.
         if (!fModel->isPrivate() && fModel->webApp().empty())
             AppendItem(part, "Open Link in New Temporary Container", "win.open-container-tab", "t " + info.linkUrl);

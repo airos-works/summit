@@ -911,6 +911,7 @@ public:
     void setFocusMode(bool);
     void restoreChrome(const summit::WindowSession&);
     bool chromeHides() const { return fReveal.hides(); }
+    bool pageFullscreen() const { return fPageFullscreen; }
     summit::ChromeReveal::Shown chromeShown() const { return fReveal.shown(); }
     // The pointer in the window (its size), and gone from it.
     void chromePointerMoved(double x, double y, double width, double height);
@@ -962,6 +963,11 @@ public:
     // the first, which is selected as long as it is the only one.
     void beginRestoring() { fRestoring = true; }
     void closeWithoutAsking() { fCloseAnswered = true; }
+    // A small window (#716): one page and its address, no tabs. What it
+    // opens in a tab goes to tabHome(), another window (or this one, when it
+    // is not small); it is not part of the saved session.
+    bool small() const { return fSmall; }
+    Window& tabHome();
     // Whether tabs of other may move here (#733).
     bool takesTabsOf(const Window& other) const;
     void setType(const std::string&);
@@ -1001,6 +1007,7 @@ private:
     // nobody has to be asked.
     bool fAskingToClose = false, fCloseAnswered = false;
     bool fRestoring = false; // no page is made (beginRestoring)
+    bool fSmall = false;
     bool fAttention = false;
     // Compact Mode and Focus Mode (WindowChrome.cpp).
     bool fCompact = false, fFocus = false, fPageFullscreen = false;
@@ -1654,7 +1661,22 @@ public:
     // Links from other applications (and a web app's to other sites): each
     // in the tab that shows it, else in a normal browser window, shown. That
     // window, or null.
-    Window* openFromOutside(const std::vector<std::string>& urls);
+    // routed: by the rules for links (#715), and to a small window.
+    Window* openFromOutside(const std::vector<std::string>& urls, bool routed = true);
+    // Where links open (#715, core's LinkRouting.h, LinkRouting.cpp). A link
+    // of another application, opened by the rules; one followed in tab to
+    // another site; and the address to load instead of url, if any.
+    bool routeOutside(const std::string& url);
+    bool routeFollowed(Tab&, const std::string& url, bool select);
+    std::optional<std::string> rewrittenAddress(const std::string& url) const;
+    // Small windows (#716): for an address (empty: a blank page, to search
+    // from), for a tab with its page, and back to a tab.
+    Window* openSmallWindow(const std::string& url, bool isPrivate, uint32_t container);
+    bool canBeSmall(const Tab&) const;
+    void moveToSmallWindow(Tab&);
+    void openInMainWindow(Window& small);
+    // The page's start or end (Scroll to Top and Bottom, #717).
+    void scrollToEnd(Tab&, bool bottom);
     // Draws a tab's chosen icon (#712), an emoji or letters: the front end's.
     std::function<Icon(const std::string& text)> drawTabIcon;
     // What a closed tab leaves: its page, back/forward list, name and icon;
@@ -2275,6 +2297,9 @@ private:
     int fMemoryPressure = 0; // memory::Pressure
     // The questions before closing (#729, Closing.cpp): true when one is
     // asked, and then runs once the person goes on.
+    bool openRouted(const std::string& url, const summit::routing::Decision&, Tab* from, bool select);
+    Window* outsideWindow();
+    Window* makeSmallWindow(bool isPrivate);
     bool ask(Window&, summit::Closing, const summit::ClosingState&, std::function<void()> then);
     bool fStartPagesTaken = false;
     void unresponsiveChanged(Tab&);

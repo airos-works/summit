@@ -38,6 +38,9 @@ void AddOwnConnectionsGroup(AdwPreferencesPage*);
 // every site (#730) and Memory Saver (#735): StartPreferences.cpp.
 void AddStartRows(AdwPreferencesGroup*);
 void AddClosingGroup(AdwPreferencesPage*);
+// Links and Mouse (#715, #717; LinkPreferences.cpp, MousePreferences.cpp).
+void AddLinksGroup(AdwPreferencesPage*);
+void AddMouseGroup(AdwPreferencesPage*);
 void AddSiteDefaultsGroups(AdwPreferencesPage*);
 void AddMemorySaverRow(AdwPreferencesGroup*);
 void AddSitePermissionsPage(AdwPreferencesDialog*);

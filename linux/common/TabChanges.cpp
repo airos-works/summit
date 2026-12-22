@@ -426,21 +426,15 @@ bool Browser::switchToOpenTab(const std::string& url, uint32_t container, Tab* s
     return true;
 }
 
-Window* Browser::openFromOutside(const std::vector<std::string>& urls)
+Window* Browser::openFromOutside(const std::vector<std::string>& urls, bool routed)
 {
     std::vector<std::string> opening;
     for (const auto& url : urls)
-        if (!switchToOpenTab(url, 0, nullptr))
+        if (!(routed && routeOutside(url)) && !switchToOpenTab(url, 0, nullptr))
             opening.push_back(url);
     if (opening.empty())
         return fFocused;
-    auto browserWindow = [](Window* window) { return window && !window->isPrivate() && window->webApp().empty(); };
-    Window* target = browserWindow(fFocused) ? fFocused : nullptr;
-    for (auto it = fWindows.rbegin(); !target && it != fWindows.rend(); ++it)
-        if (browserWindow(it->get()))
-            target = it->get();
-    if (!target && windowFactory)
-        target = windowFactory(false);
+    Window* target = outsideWindow();
     if (!target)
         return nullptr;
     for (size_t i = 0; i < opening.size(); ++i)

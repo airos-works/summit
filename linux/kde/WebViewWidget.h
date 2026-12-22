@@ -24,6 +24,7 @@
 
 #include "common/FrameFence.h"
 #include "common/FrameStats.h"
+#include "common/PageMouse.h"
 
 namespace summit::kde {
 
@@ -65,8 +66,8 @@ public:
     static void setWindowOccluded(QWidget* window, bool occluded);
 
 Q_SIGNALS:
-    // The mouse's back and forward buttons, which go to the shell.
-    void navigationButton(bool forward);
+    // What a gesture or an extra mouse button runs (#717, core/Commands).
+    void commandChosen(const QString& id);
 
 protected:
     void initializeGL() override;
@@ -99,6 +100,8 @@ private:
     void frameSwapped();
     void flushRendered();
     void sendButton(QMouseEvent*, bool down);
+    void sendClick(const summit::desktop::PageMouse::Release&, QMouseEvent*);
+    void showTrail();
     void bindToplevel();
     unsigned textureForBuffer(WPEBuffer*);
     // The page's size and place in the widget now; a point of the widget as
@@ -122,6 +125,8 @@ private:
     unsigned m_texture = 0;
     WPEBuffer* m_textureBuffer = nullptr;
     QPointF m_lastPointer; // the widget's coordinates
+    summit::desktop::PageMouse m_mouse; // gestures and extra buttons (#717)
+    QWidget* m_trail = nullptr;
     bool m_pointerInside = false;
     QSize m_pageSize;
     WPEInputMethodContext* m_imContext = nullptr;

@@ -342,6 +342,15 @@ Tab* Window::find(uint64_t id) const
 Tab& Window::newTab(const std::string& url, bool select, Tab* after, uint64_t openerCommand, uint32_t container,
     const std::string& savedTitle, const std::string& sessionState)
 {
+    // A small window has one page (#716).
+    if (fSmall && !fTabs.empty()) {
+        if (Window& home = tabHome(); &home != this) {
+            Tab& tab = home.newTab(url, select, nullptr, openerCommand, container, savedTitle, sessionState);
+            if (select && home.fDelegate)
+                home.fDelegate->presentWindow();
+            return tab;
+        }
+    }
     auto tab = std::unique_ptr<Tab>(new Tab(*this, fBrowser->fNextTabId++, fPrivate));
     // Its back/forward list, restored when its page is made (#627).
     if (!fPrivate && !sessionState.empty() && sessionState.size() <= summit::kMaxTabSessionState) {
@@ -2939,7 +2948,7 @@ void Browser::saveSession()
     // private ones, or Summit is quitting) it stays what it was when the
     // last one closed.
     // Apps' windows are not part of it (#75): their launchers open them.
-    bool anyNormal = std::any_of(fWindows.begin(), fWindows.end(), [](auto& w) { return !w->isPrivate() && w->webApp().empty(); });
+    bool anyNormal = std::any_of(fWindows.begin(), fWindows.end(), [](auto& w) { return !w->isPrivate() && w->webApp().empty() && !w->fSmall; });
     // A WebDriver run's windows are never the profile's session, nor Safe
     // Mode's until the last session is restored (#628).
     if (fQuitting || !anyNormal || fAutomation || fKeepSavedSession) {
@@ -2948,7 +2957,7 @@ void Browser::saveSession()
     }
     std::vector<summit::WindowSession> windows;
     for (auto& window : fWindows) {
-        if (window->isPrivate() || window->tabs().empty() || !window->webApp().empty())
+        if (window->isPrivate() || window->tabs().empty() || !window->webApp().empty() || window->fSmall)
             continue;
         summit::WindowSession session;
         for (auto& tab : window->tabs()) {
@@ -3013,7 +3022,7 @@ Window* Browser::webAppWindow(const std::string& id) const
 
 void Browser::openInBrowser(const std::string& url)
 {
-    openFromOutside({ url });
+    openFromOutside({ url }, false);
 }
 
 void Browser::serviceSync()
@@ -4447,6 +4456,8 @@ std::vector<Tab*> Browser::reopen(const ClosedSession& session, Window* window)
         }
         return tabs;
     }
+    if (window)
+        window = &window->tabHome();
     if (!window || window->isPrivate()) {
         window = fFocused && !fFocused->isPrivate() ? fFocused : nullptr;
         for (auto& candidate : fWindows) {
@@ -6815,7 +6826,7 @@ void Browser::configurePage(Tab& tab)
     // takes no reference of its own).
     connect("create", G_CALLBACK(+[](WebKitWebView* view, WebKitNavigationAction*, Tab* tab) -> WebKitWebView* {
         auto& browser = Browser::shared();
-        Window& window = tab->window();
+        Window& window = tab->window().tabHome();
         auto owned = std::unique_ptr<Tab>(new Tab(window, browser.fNextTabId++, tab->fPrivate));
         owned->fOpenerId = tab->fId;
         // A pop-up stays in its opener's container (#528): the related view
@@ -6831,6 +6842,10 @@ void Browser::configurePage(Tab& tab)
     }));
     connect("ready-to-show", G_CALLBACK(+[](WebKitWebView*, Tab* tab) {
         tab->window().select(*tab);
+        // A small window's (#716), in another window.
+        if (Window* focused = Browser::shared().fFocused; focused && focused->fSmall && focused != &tab->window() && focused->find(tab->fOpenerId)
+            && tab->window().delegate())
+            tab->window().delegate()->presentWindow();
     }));
     connect("enter-fullscreen", G_CALLBACK(+[](WebKitWebView*, Tab* tab) -> gboolean {
         Browser::shared().look().fullscreenChanged(*tab, true);
@@ -6941,6 +6956,13 @@ void Browser::configurePage(Tab& tab)
             // Link preview (#645): a click with Preferences' modifier.
             if (webkit_navigation_action_is_user_gesture(action) && uri && button == 1 && Browser::previewClick(modifiers)
                 && tab->window().previewLink(*tab, uri)) {
+                webkit_policy_decision_ignore(decision);
+                return TRUE;
+            }
+            // A rule for links to another site (#715).
+            if (webkit_navigation_action_is_user_gesture(action) && uri && (background || button == 1)
+                && webkit_navigation_action_get_navigation_type(action) == WEBKIT_NAVIGATION_TYPE_LINK_CLICKED
+                && Browser::shared().routeFollowed(*tab, uri, !background)) {
                 webkit_policy_decision_ignore(decision);
                 return TRUE;
             }
@@ -7056,6 +7078,13 @@ void Browser::configurePage(Tab& tab)
                 Browser::shared().openInBrowser(target);
                 return TRUE;
             }
+            // A rule for links to another site (#715).
+            if (target && webkit_navigation_action_is_user_gesture(action) && !webkit_navigation_action_is_redirect(action)
+                && webkit_navigation_action_get_navigation_type(action) == WEBKIT_NAVIGATION_TYPE_LINK_CLICKED
+                && (!linkFrame || webkit_frame_info_is_main_frame(linkFrame)) && Browser::shared().routeFollowed(*tab, target, true)) {
+                webkit_policy_decision_ignore(decision);
+                return TRUE;
+            }
             // A link for another application (mailto:, tel:, ...) (#437).
             if (target && Browser::isExternalLink(target)) {
                 webkit_policy_decision_ignore(decision);
@@ -7096,9 +7125,14 @@ void Browser::configurePage(Tab& tab)
             if (target && (!frame || webkit_frame_info_is_main_frame(frame)) && type != WEBKIT_NAVIGATION_TYPE_FORM_SUBMITTED
                 && type != WEBKIT_NAVIGATION_TYPE_FORM_RESUBMITTED && (!method || !strcmp(method, "GET"))) {
                 const char* current = webkit_web_view_get_uri(view);
-                if (auto replacement = Browser::shared().fProtections->filterNavigation(target, current ? current : "", tab->fPrivate)) {
-                    if (!tab->unrecorded())
-                        Browser::shared().fProtections->recordParametersStripped();
+                auto replacement = Browser::shared().fProtections->filterNavigation(target, current ? current : "", tab->fPrivate);
+                if (replacement && !tab->unrecorded())
+                    Browser::shared().fProtections->recordParametersStripped();
+                // The addresses that are rewritten (#715).
+                if (!webkit_navigation_action_is_redirect(action) && type != WEBKIT_NAVIGATION_TYPE_BACK_FORWARD && type != WEBKIT_NAVIGATION_TYPE_RELOAD)
+                    if (auto rewritten = Browser::shared().rewrittenAddress(replacement ? *replacement : std::string(target)))
+                        replacement = std::move(rewritten);
+                if (replacement) {
                     webkit_policy_decision_ignore(decision);
                     tab->fFilteredNavigation = *replacement;
                     tab->fFilteredUserStarted = userStarted;
