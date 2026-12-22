@@ -95,7 +95,6 @@ SettingsSearch::SettingsSearch()
     fField = new BTextControl("preferences-search", "Search:", "", nullptr);
     fField->SetModificationMessage(new BMessage(kSettingsSearchChanged));
     fField->SetExplicitMinSize(BSize(18 * be_plain_font->Size(), B_SIZE_UNSET));
-    fField->SetToolTip("Finds a setting by its name or by another word for it (Command+F)");
     fList = new FoundList();
     fList->SetInvocationMessage(new BMessage(kSettingsSearchChosen));
     fNone = new BStringView("preferences-found-none", "No settings found");
