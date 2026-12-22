@@ -114,7 +114,7 @@ void BrowserWindow::OpenDroppedPages(const std::vector<std::string>& urls, int64
 {
     auto at = std::find_if(fTabs.begin(), fTabs.end(), [&](const Tab& tab) { return tab.id == before; });
     // Between two tabs of a group, the pages join it.
-    const int64 group = at != fTabs.end() && at != fTabs.begin() && at->group && (at - 1)->group == at->group ? at->group : 0;
+    const int64 group = at != fTabs.end() && at != fTabs.begin() ? CommonGroup((at - 1)->group, at->group) : 0;
     int32 index = at == fTabs.end() ? int32(fTabs.size()) : int32(at - fTabs.begin());
     const int32 pinned = int32(std::count_if(fTabs.begin(), fTabs.end(), [](const Tab& tab) { return tab.pinned; }));
     index = std::max(index, pinned);

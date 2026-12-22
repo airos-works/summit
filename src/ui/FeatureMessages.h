@@ -61,10 +61,20 @@ constexpr uint32 kCloseTabsToRight = 'ctrt';
 // kRemoveTabFromGroup: tab "id" out of its group. kTabGroupAction: "group"
 // and "action": "title" (with "title"), "color" (with "color", a Chrome
 // colour name), "rename" (asks for the title), "collapse", "newtab",
-// "ungroup", "close".
+// "ungroup", "close", "put" (into the group "into", 0: to the top),
+// "sort-site", "sort-title", "list" (its tabs in a panel).
 constexpr uint32 kAddTabToGroup = 'tgad';
 constexpr uint32 kRemoveTabFromGroup = 'tgrm';
 constexpr uint32 kTabGroupAction = 'tgac';
+// Folders of pinned tabs (#736). kPinFolderAction: "action" is "new" and
+// "add" (pin "id" into a new folder, into "folder"), "take" (pin "id" out of
+// its folder), "rename", "title" (with "title"), "list" and "remove" (of
+// "folder"). kGroupPanelPick: the tab "id" chosen in the panel that lists a
+// closed group's or a folder's tabs.
+constexpr uint32 kPinFolderAction = 'pfac';
+constexpr uint32 kGroupPanelTimer = 'gptm';
+constexpr uint32 kGroupPanelClosed = 'gpcl';
+constexpr uint32 kGroupPanelPick = 'gppk';
 // Moving a live tab to another window. kTransferTab, to the application:
 // "window" (the messenger of the window that has it), "id", and "where" (a
 // screen point: the window under it gets the tab, else a new window there)

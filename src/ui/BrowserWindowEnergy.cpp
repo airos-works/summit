@@ -291,7 +291,7 @@ bool BrowserWindow::MemorySaverFormResult(const BMessage& message)
 void BrowserWindow::UnloadTabGroup(int64 group)
 {
     std::vector<int64> ids;
-    for (const auto& tab : fTabs) if (tab.group == group && tab.deferredURL.empty()) ids.push_back(tab.id);
+    for (const auto& tab : fTabs) if (InGroup(tab, group) && tab.deferredURL.empty()) ids.push_back(tab.id);
     size_t unloaded = 0;
     for (const int64 id : ids) unloaded += DiscardTab(id).empty();
     const size_t kept = ids.size() - unloaded;

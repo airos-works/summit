@@ -6,6 +6,7 @@
 #include <PropertyInfo.h>
 #include "core/Address.h"
 #include "core/ExtensionPackage.h"
+#include "core/TabGroups.h"
 #include <DataIO.h>
 #include <TranslationUtils.h>
 #include "core/Bookmarks.h"
@@ -1012,7 +1013,8 @@ void TabStripView::SetTabs(std::vector<StripTab> tabs, int64 selected, std::vect
     // The window sends the whole list for every state change of any tab
     // (progress, audio, a title): when nothing shown changed, nothing is
     // drawn again (#217).
-    if (fHadTabs && selected == fSelected && tabs == fTabs && groups == fGroups) return;
+    if (fHadTabs && selected == fSelected && tabs == fTabs && groups == fGroups && !fFoldersChanged) return;
+    fFoldersChanged = false;
     // A window being set up (a restored session) opens its tabs before it
     // shows; only tabs opened later draw attention.
     const bool shown = Window() && !Window()->IsHidden();
@@ -1022,6 +1024,7 @@ void TabStripView::SetTabs(std::vector<StripTab> tabs, int64 selected, std::vect
     const bool selectionChanged = !fHadTabs || selected != fSelected;
     fTabs = std::move(tabs); fSelected = selected;
     fGroups = std::move(groups);
+    NestTabs();
     fHadTabs = fHadTabs || !fTabs.empty();
     if (fDragTab && IndexOf(fDragTab) < 0) fDragTab = 0, fDragging = false, StopRepeat();
     // The selected tab comes into sight; a tab opened behind it too, when
@@ -1040,6 +1043,60 @@ void TabStripView::SetTabs(std::vector<StripTab> tabs, int64 selected, std::vect
     fScroll = std::clamp(offset, 0.0f, MaxScroll());
     UpdateAttention();
     Invalidate();
+}
+void TabStripView::SetPinFolders(std::vector<PinFolderLabel> folders)
+{
+    if (folders == fPinFolders) return;
+    fPinFolders = std::move(folders);
+    fFoldersChanged = true;
+}
+// Groups in groups (#736): core's rows, by tab.
+void TabStripView::NestTabs()
+{
+    fNested.assign(fTabs.size(), {});
+    if (fGroups.empty()) return;
+    std::vector<groups::Group> nested;
+    for (const auto& group : fGroups) nested.push_back({ group.id, group.parent, group.title, group.collapsed });
+    std::vector<groups::Tab> tabs;
+    const size_t first = PinnedCount();
+    for (size_t i = first; i < fTabs.size(); ++i) tabs.push_back({ fTabs[i].id, fTabs[i].group });
+    const auto rows = groups::Rows(nested, tabs, fSelected);
+    size_t row = 0;
+    for (size_t i = first; i < fTabs.size(); ++i) {
+        const auto path = groups::Path(nested, fTabs[i].group);
+        auto& tab = fNested[i];
+        tab.depth = int(path.size());
+        for (; row < rows.size() && rows[row].header && std::find(path.begin(), path.end(), rows[row].id) != path.end(); ++row)
+            tab.labels.push_back({ rows[row].id, rows[row].depth });
+        tab.shown = row < rows.size() && !rows[row].header && rows[row].id == fTabs[i].id;
+        if (tab.shown) ++row;
+    }
+}
+bool TabStripView::GroupInside(int64 group, int64 around) const
+{
+    for (int depth = 0; group && around && depth <= groups::kMaxDepth; ++depth) {
+        if (group == around) return true;
+        const auto* label = Group(group);
+        group = label ? label->parent : 0;
+    }
+    return false;
+}
+int64 TabStripView::CommonGroup(int64 a, int64 b) const
+{
+    for (int depth = 0; a && b && depth <= groups::kMaxDepth; ++depth) {
+        if (GroupInside(b, a)) return a;
+        const auto* label = Group(a);
+        a = label ? label->parent : 0;
+    }
+    return 0;
+}
+BRect TabStripView::GroupFrame(int64 group, int64 folder) const
+{
+    const Layout layout = ComputeLayout();
+    BRect frame;
+    for (const auto& chip : layout.chips) if (group && chip.group == group) frame = ChipRect(layout, chip);
+    for (const auto& tile : layout.folders) if (folder && tile.id == folder) frame = FolderRect(layout, tile);
+    return frame.IsValid() ? frame & layout.area : frame;
 }
 BRect TabStripView::TabFrame(int64 id) const
 {
@@ -1121,6 +1178,7 @@ TabStripView::Layout TabStripView::ComputeLayout() const
     // A group's label goes before its first tab; a collapsed group's other
     // tabs are not shown (its selected one is, as in Firefox).
     std::vector<bool> shown(fTabs.size(), false);
+    // The width of the labels before each tab.
     std::vector<float> chip(fTabs.size(), 0);
     size_t count = 0;
     float chips = 0;
@@ -1128,9 +1186,10 @@ TabStripView::Layout TabStripView::ComputeLayout() const
     const size_t tiles = fVertical ? PinnedCount() : 0;
     for (size_t i = 0; i < tiles; ++i) shown[i] = true;
     for (size_t i = pinned + tiles; i < fTabs.size(); ++i) {
-        const TabGroupLabel* group = fTabs[i].group ? Group(fTabs[i].group) : nullptr;
-        if (group && (i == pinned || fTabs[i - 1].group != fTabs[i].group)) chips += chip[i] = fVertical ? Height() : ChipWidth(*group);
-        shown[i] = !group || !group->collapsed || fTabs[i].id == fSelected;
+        for (const auto& [id, depth] : fNested[i].labels)
+            if (const auto* group = Group(id)) chip[i] += fVertical ? Height() : ChipWidth(*group);
+        chips += chip[i];
+        shown[i] = fNested[i].shown;
         if (shown[i]) ++count;
     }
     // Where each tab goes along the strip; the length of them all. In a
@@ -1143,22 +1202,36 @@ TabStripView::Layout TabStripView::ComputeLayout() const
         layout.crossLeft.assign(total, 0);
         layout.crossRight.assign(total, 1);
         layout.chips.clear();
+        layout.folders.clear();
         float x = 0;
         if (fVertical) {
             // Pinned tabs: a grid of icon tiles (Arc's favourites), one a
             // row in a collapsed sidebar.
             if (tiles) {
                 const float tile = layout.width + 4;
+                // A folder of pinned tabs is one tile (#736).
+                std::vector<uint32_t> folderOf(tiles, 0);
+                for (size_t k = 0; k < tiles; ++k)
+                    for (size_t f = 0; f < fPinFolders.size(); ++f)
+                        if (fPinFolders[f].id == fTabs[k].pinFolder) folderOf[k] = uint32_t(f) + 1;
+                const auto grid = groups::Tiles(folderOf, fPinFolders.size());
                 // As many as fit a row, sharing it when there are fewer.
                 const size_t columns = fCollapsed ? 1
-                    : std::min(tiles, std::max<size_t>(1, size_t((bounds.Width() - 6) / std::ceil(50 * scale))));
-                for (size_t k = 0; k < tiles; ++k) {
-                    layout.tabLeft[k] = x + 2 + (k / columns) * tile;
-                    layout.tabWidth[k] = tile;
-                    layout.crossLeft[k] = float(k % columns) / columns;
-                    layout.crossRight[k] = float(k % columns + 1) / columns;
+                    : std::min(grid.size(), std::max<size_t>(1, size_t((bounds.Width() - 6) / std::ceil(50 * scale))));
+                for (size_t k = 0; k < grid.size(); ++k) {
+                    const float top = x + 2 + (k / columns) * tile, from = float(k % columns) / columns, to = float(k % columns + 1) / columns;
+                    if (grid[k].folder) {
+                        layout.folders.push_back({ fPinFolders[grid[k].folder - 1].id, top, tile, from, to, { grid[k].pins.begin(), grid[k].pins.end() } });
+                        for (const auto pin : grid[k].pins) layout.tabLeft[pin] = top;
+                        continue;
+                    }
+                    const auto pin = grid[k].pins.front();
+                    layout.tabLeft[pin] = top;
+                    layout.tabWidth[pin] = tile;
+                    layout.crossLeft[pin] = from;
+                    layout.crossRight[pin] = to;
                 }
-                x += 2 + ((tiles + columns - 1) / columns) * tile + 2;
+                x += 2 + ((grid.size() + columns - 1) / columns) * tile + 2;
             }
             // The bookmarks bar's bookmarks, a row each.
             layout.bookmarksAt = x;
@@ -1171,9 +1244,12 @@ TabStripView::Layout TabStripView::ComputeLayout() const
             }
         }
         for (size_t i = pinned + tiles; i < total; ++i) {
-            if (chip[i] > 0) {
-                layout.chips.push_back({fTabs[i].group, x, chip[i]});
-                x += chip[i];
+            for (const auto& [id, depth] : fNested[i].labels) {
+                const auto* group = Group(id);
+                if (!group) continue;
+                const float width = fVertical ? Height() : ChipWidth(*group);
+                layout.chips.push_back({id, x, width, depth});
+                x += width;
             }
             layout.tabLeft[i] = x;
             if (!shown[i]) continue;
@@ -1268,7 +1344,7 @@ BRect TabStripView::ChipRect(const Layout& layout, const Layout::Chip& chip) con
 {
     if (fVertical) {
         const float top = std::floor(layout.area.top + chip.left - fScroll);
-        return BRect(3, top, Bounds().right - 3, top + chip.width - 2);
+        return BRect(3 + Indent(chip.depth), top, Bounds().right - 3, top + chip.width - 2);
     }
     const float position = layout.area.left + chip.left - fScroll;
     const float left = std::floor(position), next = std::floor(position + chip.width);
@@ -1280,6 +1356,20 @@ int64 TabStripView::ChipAt(BPoint where) const
     const Layout layout = ComputeLayout();
     if (!layout.area.Contains(where)) return 0;
     for (const auto& chip : layout.chips) if (ChipRect(layout, chip).Contains(where)) return chip.group;
+    return 0;
+}
+BRect TabStripView::FolderRect(const Layout& layout, const Layout::Folder& folder) const
+{
+    const float top = std::floor(layout.area.top + folder.top - fScroll), span = Bounds().right - 6;
+    return BRect(std::floor(3 + folder.left * span) + (folder.left > 0 ? 1 : 0), top,
+        std::floor(3 + folder.right * span) - (folder.right < 1 ? 1 : 0), top + folder.height - 2);
+}
+int64 TabStripView::FolderAt(BPoint where) const
+{
+    if (!fVertical || fPinFolders.empty()) return 0;
+    const Layout layout = ComputeLayout();
+    if (!layout.area.Contains(where)) return 0;
+    for (const auto& folder : layout.folders) if (FolderRect(layout, folder).Contains(where)) return folder.id;
     return 0;
 }
 BRect TabStripView::TabRect(size_t index) const { return TabRect(ComputeLayout(), index); }
@@ -1300,7 +1390,8 @@ BRect TabStripView::TabRect(const Layout& layout, size_t index) const
     if (index >= layout.tabLeft.size()) return BRect();
     if (fVertical) {
         const float top = std::floor(layout.area.top + layout.tabLeft[index] - fScroll);
-        float left = 3, right = Bounds().right - 3;
+        // The tabs of an inner group are indented as its label is.
+        float left = 3 + Indent(index < fNested.size() ? std::max(0, fNested[index].depth - 1) : 0), right = Bounds().right - 3;
         if (index < layout.crossLeft.size() && (layout.crossLeft[index] > 0 || layout.crossRight[index] < 1)) {
             // A tiling's cell, a pixel apart from its neighbours.
             const float span = right - left;
@@ -1604,7 +1695,10 @@ void TabStripView::DrawGroups(const Layout& layout, rgb_color base, bool haiku)
         // or a dot when it has none.
         const float middle = std::floor((slot.top + (haiku ? 2 : 0) + slot.bottom) / 2);
         const float half = std::ceil(9 * scale);
-        if (group->title.empty() || fCollapsed) {
+        // In a column a group is inside the one around it; across the top it
+        // carries its name.
+        const std::string& label = fVertical ? group->name : group->title;
+        if (label.empty() || fCollapsed) {
             SetHighColor(group->color);
             FillEllipse(BPoint(std::floor((slot.left + slot.right) / 2) + 0.5f, middle + 0.5f), 5 * scale, 5 * scale);
         } else {
@@ -1615,7 +1709,7 @@ void TabStripView::DrawGroups(const Layout& layout, rgb_color base, bool haiku)
             const float luminance = (0.299f * group->color.red + 0.587f * group->color.green + 0.114f * group->color.blue) / 255;
             SetHighColor(luminance > 0.62f ? rgb_color{32, 33, 36, 255} : rgb_color{255, 255, 255, 255});
             SetLowColor(group->color);
-            BString title(group->title.c_str());
+            BString title(label.c_str());
             TruncateString(&title, B_TRUNCATE_END, std::max(0.0f, pill.Width() - 12 * scale));
             const float width = StringWidth(title.String());
             SetDrawingMode(B_OP_OVER);
@@ -1628,9 +1722,17 @@ void TabStripView::DrawGroups(const Layout& layout, rgb_color base, bool haiku)
         if (fVertical) {
             SetHighColor(group->color);
             for (size_t i = 0; i < fTabs.size(); ++i) {
-                if (fTabs[i].group != group->id || !layout.tabWidth[i]) continue;
-                BRect rect = TabRect(layout, i);
-                FillRect(BRect(rect.left, rect.top, rect.left + 2, rect.bottom));
+                if (!layout.tabWidth[i] || !GroupInside(fTabs[i].group, group->id)) continue;
+                const BRect rect = TabRect(layout, i);
+                const float left = 3 + Indent(chip.depth);
+                // Beside the groups inside it too, with their labels; those
+                // indented no further have their own colour.
+                if (fTabs[i].group != group->id && fCollapsed) continue;
+                float top = rect.top;
+                if (fTabs[i].group != group->id)
+                    for (const auto& inner : layout.chips)
+                        if (inner.depth > chip.depth && GroupInside(fTabs[i].group, inner.group)) top = std::min(top, ChipRect(layout, inner).top);
+                FillRect(BRect(left, top, left + 2, rect.bottom));
             }
             continue;
         }
@@ -1643,6 +1745,45 @@ void TabStripView::DrawGroups(const Layout& layout, rgb_color base, bool haiku)
         FillRect(BRect(slot.left + 4 * scale, bottom - 2, right - (haiku ? 1 : 3), bottom));
     }
     SetLowColor(base);
+}
+// A folder of pinned tabs: a tile with the icons of its first four, lit with
+// the selected tab in it, and a dot when one of them has something unread.
+void TabStripView::DrawFolders(const Layout& layout, rgb_color base, rgb_color text)
+{
+    const auto accent = ui_color(B_CONTROL_HIGHLIGHT_COLOR);
+    for (const auto& folder : layout.folders) {
+        const BRect rect = FolderRect(layout, folder);
+        if (rect.bottom < layout.area.top || rect.top > layout.area.bottom) continue;
+        bool selected = false, unread = false;
+        for (const size_t pin : folder.pins) {
+            selected |= fTabs[pin].id == fSelected;
+            unread |= fTabs[pin].unread != 0;
+        }
+        SetHighColor(selected ? ThemeColorFor(this, "tab_selected", Mix(base, accent, 0.32f)) : Mix(base, text, 0.08f));
+        FillRoundRect(rect, 5, 5);
+        SetHighColor(selected || fDropFolder == folder.id ? accent : Mix(base, text, 0.22f));
+        if (fDropFolder == folder.id) SetPenSize(2);
+        StrokeRoundRect(rect, 5, 5);
+        SetPenSize(1);
+        const float size = std::floor(std::min(12 * Scale(), (rect.Height() - 6) / 2));
+        const float left = std::floor((rect.left + rect.right) / 2 - size) - 1, top = std::floor((rect.top + rect.bottom) / 2 - size) - 1;
+        for (size_t k = 0; k < std::min<size_t>(4, folder.pins.size()); ++k) {
+            const BPoint at(left + (k % 2) * (size + 2), top + (k / 2) * (size + 2));
+            const BRect cell(at.x, at.y, at.x + size - 1, at.y + size - 1);
+            if (const auto& icon = fTabs[folder.pins[k]].icon) {
+                SetDrawingMode(B_OP_ALPHA);
+                DrawBitmap(icon.get(), icon->Bounds(), cell, B_FILTER_BITMAP_BILINEAR);
+                SetDrawingMode(B_OP_COPY);
+            } else {
+                SetHighColor(Mix(text, base, 0.5f));
+                StrokeEllipse(cell.InsetByCopy(1.5f, 1.5f));
+            }
+        }
+        if (unread) {
+            SetHighColor(accent);
+            FillEllipse(BPoint(rect.right - 6, rect.top + 6), 3, 3);
+        }
+    }
 }
 void TabStripView::DrawTilings(const Layout& layout, rgb_color base)
 {
@@ -1708,6 +1849,7 @@ void TabStripView::ShowBookmarkFolder(size_t index)
 // header's toggle and the edge, over everything.
 void TabStripView::DrawSidebar(const Layout& layout, rgb_color base, rgb_color text)
 {
+    DrawFolders(layout, base, text);
     font_height metrics;
     GetFontHeight(&metrics);
     const auto& bookmarks = SidebarBookmarks();
@@ -2545,6 +2687,13 @@ void TabStripView::MouseDown(BPoint point)
         Window()->PostMessage(&message);
         return;
     }
+    if (const int64 folder = FolderAt(point)) {
+        BMessage message((buttons & B_SECONDARY_MOUSE_BUTTON) ? kPinFolderMenu : kShowGroupPanel);
+        message.AddInt64("folder", folder);
+        message.AddPoint("where", ConvertToScreen(point));
+        Window()->PostMessage(&message);
+        return;
+    }
     if (const int32 index = TabAt(point); index >= 0) {
         const size_t i = size_t(index);
         if (buttons & B_SECONDARY_MOUSE_BUTTON) {
@@ -2629,6 +2778,16 @@ void TabStripView::MouseUp(BPoint where)
             join.AddInt64("anchor", anchor);
             join.AddInt32("drag", fDragSerial);
             Window()->PostMessage(&join);
+        }
+        Invalidate();
+    }
+    if (const int64 folder = std::exchange(fDropFolder, 0)) {
+        if (fDragTab && fDragging && !fDragOutside) {
+            BMessage put(kPinFolderAction);
+            put.AddString("action", "add");
+            put.AddInt64("id", fDragTab);
+            put.AddInt64("folder", folder);
+            Window()->PostMessage(&put);
         }
         Invalidate();
     }
@@ -2804,7 +2963,8 @@ void TabStripView::MouseMoved(BPoint where, uint32 transit, const BMessage* drag
                     else if (AudioRect(i).Contains(where))
                         tip = (fTabs[i].audio == TabAudio::Muted ? "Unmute " : "Mute ") + tip;
                 } else if (const auto* group = Group(ChipAt(where)))
-                    tip = group->title.empty() ? "Unnamed group" : group->title;
+                    // A closed one's tabs show in a panel.
+                    tip = group->collapsed ? "" : group->title.empty() ? "Unnamed group" : group->title;
                 else if (hoverBookmark >= 0) {
                     const auto& item = SidebarBookmarks()[hoverBookmark];
                     tip = item.separator ? std::string() : item.folder || item.title.empty() ? item.title
@@ -2836,10 +2996,18 @@ void TabStripView::MouseMoved(BPoint where, uint32 transit, const BMessage* drag
         const int32 i = TabAt(where);
         return i >= 0 ? fTabs[i].id : 0;
     }();
-    if (hoverTab != fHoverTab) {
+    // And the panel with the tabs of a closed group or a folder (#736).
+    const bool inside = transit != B_EXITED_VIEW && transit != B_OUTSIDE_VIEW && !hoverTab;
+    const auto* hovered = inside ? Group(ChipAt(where)) : nullptr;
+    const int64 hoverGroup = hovered && hovered->collapsed ? hovered->id : 0, hoverFolder = inside ? FolderAt(where) : 0;
+    if (hoverTab != fHoverTab || hoverGroup != fHoverGroup || hoverFolder != fHoverFolder) {
         fHoverTab = hoverTab;
+        fHoverGroup = hoverGroup;
+        fHoverFolder = hoverFolder;
         BMessage hover(kTabHover);
         hover.AddInt64("id", hoverTab);
+        hover.AddInt64("group", hoverGroup);
+        hover.AddInt64("folder", hoverFolder);
         Window()->PostMessage(&hover);
     }
     if (hoverTab && fHoverCards && !hoverClose) tip.clear();
@@ -2892,6 +3060,10 @@ void TabStripView::DragTo(BPoint where)
         return;
     }
     const bool pinned = fTabs[from].pinned;
+    // Over a folder's tile a pinned tab would go into it.
+    const int64 folder = pinned ? FolderAt(where) : 0;
+    if (std::exchange(fDropFolder, folder) != folder) Invalidate();
+    if (folder) return;
     const Layout layout = ComputeLayout();
     float along = fVertical ? where.y : where.x;
     if ((!pinned || fVertical) && layout.overflow) {
@@ -2957,13 +3129,14 @@ void TabStripView::DragTo(BPoint where)
         fTabs.insert(fTabs.begin() + to, std::move(moved));
         const int64 left = size_t(to) > partStart ? fTabs[to - 1].group : 0;
         const int64 right = size_t(to) + 1 < partEnd ? fTabs[to + 1].group : 0;
-        if (left && left == right) group = left;
-        else if (!group || (left != group && right != group)) group = 0;
+        if (left == right) group = left;
+        else if (!group || (left != group && right != group)) group = CommonGroup(left, right);
     } else if (!pinned && group) {
         const BRect rect = TabRect(from);
-        const bool first = size_t(from) == partStart || fTabs[from - 1].group != group;
-        const bool last = size_t(from) + 1 == partEnd || fTabs[from + 1].group != group;
-        if ((first && along < Start(rect)) || (last && along > End(rect))) group = 0;
+        const bool first = size_t(from) == partStart || !GroupInside(fTabs[from - 1].group, group);
+        const bool last = size_t(from) + 1 == partEnd || !GroupInside(fTabs[from + 1].group, group);
+        // Out of an inner group it is in the one around it.
+        if ((first && along < Start(rect)) || (last && along > End(rect))) group = Group(group) ? Group(group)->parent : 0;
     } else if (to != from) {
         auto moved = std::move(fTabs[from]);
         fTabs.erase(fTabs.begin() + from);
@@ -2971,6 +3144,7 @@ void TabStripView::DragTo(BPoint where)
     }
     if (to == from && group == fTabs[from].group) return;
     fTabs[to].group = group;
+    NestTabs();
     Invalidate();
     BMessage move(kMoveTab);
     move.AddInt64("id", fDragTab);

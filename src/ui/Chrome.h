@@ -44,6 +44,10 @@ constexpr uint32 kTabListMenu = 'tblm';
 // menu ("group", "where").
 constexpr uint32 kToggleTabGroup = 'tgtg';
 constexpr uint32 kTabGroupMenu = 'tgmn';
+// A folder of pinned tabs ("folder", #736): its menu at "where", and the
+// panel with its tabs.
+constexpr uint32 kPinFolderMenu = 'pfmn';
+constexpr uint32 kShowGroupPanel = 'gpsh';
 // Spaces (#629), sent to the window by the sidebar's foot and its menus:
 // select "space" (string); the next or previous one ("direction", int32,
 // -1 or 1: also a sideways swipe over the sidebar); a space's menu
@@ -203,6 +207,8 @@ struct StripTab {
     bool containerTemporary = false;
     // The tab group it is in (TabGroupLabel::id), 0 for none.
     int64 group = 0;
+    // A pinned tab's folder (PinFolderLabel::id, #736), 0 for none.
+    int64 pinFolder = 0;
     // The tiling it is a tile of (#336), 0 for none, and whether that tiling
     // is the one on screen.
     int64 tiling = 0;
@@ -229,7 +235,7 @@ struct StripTab {
             && cellLeft == other.cellLeft && cellRight == other.cellRight && cellTop == other.cellTop
             && cellBottom == other.cellBottom && cellRows == other.cellRows
             && capturing == other.capturing && dialog == other.dialog && pinned == other.pinned && audio == other.audio && url == other.url
-            && container == other.container && containerName == other.containerName && group == other.group
+            && container == other.container && containerName == other.containerName && group == other.group && pinFolder == other.pinFolder
             && containerColor.red == other.containerColor.red && containerColor.green == other.containerColor.green
             && containerColor.blue == other.containerColor.blue && containerColor.alpha == other.containerColor.alpha;
     }
@@ -242,11 +248,21 @@ struct TabGroupLabel {
     std::string title;
     rgb_color color = {95, 99, 104, 255};
     bool collapsed = false;
+    // The group it is in (#736), and its own title: the vertical tabs show
+    // it inside that one, the tabs across the top "Outer / Inner" (title).
+    int64 parent = 0;
+    std::string name;
     bool operator==(const TabGroupLabel& other) const
     {
-        return id == other.id && title == other.title && collapsed == other.collapsed && color.red == other.color.red
+        return id == other.id && title == other.title && parent == other.parent && name == other.name && collapsed == other.collapsed && color.red == other.color.red
             && color.green == other.color.green && color.blue == other.color.blue && color.alpha == other.color.alpha;
     }
+};
+// A folder of pinned tabs (#736): one tile in the vertical tabs.
+struct PinFolderLabel {
+    int64 id = 0;
+    std::string title;
+    bool operator==(const PinFolderLabel&) const = default;
 };
 struct BookmarkButton;
 // Draws a site icon, or a neutral globe when there is none (faded: lighter).
@@ -348,6 +364,10 @@ public:
     status_t GetSupportedSuites(BMessage*) override;
     void SetThemeFrame(const char* package, const char* resource);
     void SetTabs(std::vector<StripTab> tabs, int64 selected, std::vector<TabGroupLabel> groups = {});
+    // Before SetTabs, which draws them.
+    void SetPinFolders(std::vector<PinFolderLabel> folders);
+    // The label of a group or the tile of a folder, invalid out of sight.
+    BRect GroupFrame(int64 group, int64 folder) const;
     // A tab's place in the strip (its cell in a tiling's entry), invalid
     // when it is not in sight. For testing drags (MCP strip_drag).
     BRect TabFrame(int64 id) const;
@@ -424,8 +444,11 @@ private:
         // Across the strip, in a column: a tiling's cell (fractions of the
         // tab's width; 0 and 1 for a whole one).
         std::vector<float> crossLeft, crossRight;
-        struct Chip { int64 group; float left, width; };
+        struct Chip { int64 group; float left, width; int depth; };
         std::vector<Chip> chips;
+        // The tiles of the folders of pinned tabs, in a column.
+        struct Folder { int64 id; float top, height, left, right; std::vector<size_t> pins; };
+        std::vector<Folder> folders;
         float contentWidth = 0;
     };
     Layout ComputeLayout() const;
@@ -440,6 +463,20 @@ private:
     // A group's label, and the group whose label is under a point (0: none).
     BRect ChipRect(const Layout&, const Layout::Chip&) const;
     int64 ChipAt(BPoint where) const;
+    // The rows of the tabs with their groups (core TabGroups.h), made when
+    // the tabs change: the labels before each tab, whether it shows and how
+    // many groups it is in.
+    struct NestedTab { std::vector<std::pair<int64, int>> labels; bool shown = true; int depth = 0; };
+    std::vector<NestedTab> fNested;
+    void NestTabs();
+    bool GroupInside(int64 group, int64 around) const;
+    int64 CommonGroup(int64 a, int64 b) const;
+    float Indent(int depth) const { return fVertical && !fCollapsed ? depth * std::ceil(12 * Scale()) : 0; }
+    std::vector<PinFolderLabel> fPinFolders;
+    bool fFoldersChanged = false;
+    BRect FolderRect(const Layout&, const Layout::Folder&) const;
+    int64 FolderAt(BPoint where) const;
+    void DrawFolders(const Layout&, rgb_color base, rgb_color text);
     const TabGroupLabel* Group(int64 id) const;
     float ChipWidth(const TabGroupLabel&) const;
     // The labels and the lines under the groups' tabs.
@@ -496,7 +533,9 @@ private:
     std::vector<StripTab> fTabs;
     int64 fSelected = 0;
     int64 fHoverClose = 0;
-    int64 fHoverTab = 0;
+    int64 fHoverTab = 0, fHoverGroup = 0, fHoverFolder = 0;
+    // The folder a pinned tab is dragged over.
+    int64 fDropFolder = 0;
     // Pages dragged over the strip (#734): the tab they would go before (as
     // an index; the number of tabs: at the end), or -1.
     int32 fPageDrop = -1;

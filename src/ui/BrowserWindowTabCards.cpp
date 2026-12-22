@@ -286,7 +286,10 @@ void BrowserWindow::QuitTabCards()
 bool BrowserWindow::TabCardMessage(const BMessage& message)
 {
     switch (message.what) {
-    case kTabHover: TabHovered(message.GetInt64("id", 0)); return true;
+    case kTabHover:
+        TabHovered(message.GetInt64("id", 0));
+        GroupHovered(message.GetInt64("group", 0), message.GetInt64("folder", 0));
+        return true;
     case kTabCardTimer: TabCardTimer(message); return true;
     case kTabCardClosed: CloseTabCard(); return true;
     case kTabCardRefresh: if (fCardTab) ShowTabCard(fCardTab, fCardFocused); return true;

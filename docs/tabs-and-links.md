@@ -91,3 +91,15 @@ first pin (`Tiles`). A folder goes with its last pin.
 Both are kept with the window (`WindowSession::TabGroup::parent`,
 `pinFolders`, `pinFolderOf`). Older versions of Summit ignore them and show
 the groups side by side.
+
+On air/OS (`BrowserWindowNesting.cpp`, `TabStripView::NestTabs`): the menu of a
+group's label has **Sort Tabs**, **Move Group Into** and **Move Out of**; a tab's
+menu has the same commands under **Tab Group**, for the keyboard, and **Add Tab to
+Group › New Group Inside This One**. Whatever is done to a group (close, move,
+tile, unload) is done to the groups inside it. A tab dragged out of an inner
+group is in the one around it. A pinned tab's menu has **Move to Folder**; in the
+vertical tabs a pinned tab can also be dropped on a folder's tile. Rest the
+pointer on a closed group's label or a folder's tile, or click the folder, for a
+panel that lists its tabs, with a filter (`GroupPanel.cpp`): it takes the keyboard
+only when it is clicked. Across the top the pinned tabs of a folder stay side by
+side. Extensions see each group on its own, by its own title.

@@ -485,6 +485,7 @@ void BrowserWindow::MoveTabTo(int64 id, size_t index, std::optional<int64> group
     // Dragged into or out of a group along the strip.
     if (group && !moved.pinned && (!*group || FindTabGroup(*group))) moved.group = *group;
     fTabs.insert(fTabs.begin() + index, std::move(moved));
+    if (!group) GroupMovedTab(id);
     SyncBrowserWindow({ id });
     RefreshChrome();
     SaveSession();
@@ -628,18 +629,13 @@ void BrowserWindow::DetachTab(int64 id, const BMessenger& target, int32 index, u
     BMessage adopt(kAdoptTab);
     adopt.AddPointer("tab", moved);
     adopt.AddInt32("index", index);
-    if (fMovingTabGroup && std::find(fMovingTabGroup->second.begin(), fMovingTabGroup->second.end(), id) != fMovingTabGroup->second.end()) {
-        const auto& group = fMovingTabGroup->first;
-        adopt.AddInt64("group", group.id);
-        adopt.AddString("group_title", group.title.c_str());
-        adopt.AddString("group_color", group.color.c_str());
-        adopt.AddBool("group_collapsed", group.collapsed);
-    }
-    else if (const auto* group = fMergingAway && moved->group ? FindTabGroup(moved->group) : nullptr) {
-        adopt.AddInt64("group", group->id);
-        adopt.AddString("group_title", group->title.c_str());
-        adopt.AddString("group_color", group->color.c_str());
-        adopt.AddBool("group_collapsed", group->collapsed);
+    if (fMovingTabGroup && fMovingTabGroup->tabs.contains(id)) AddGroupsTo(adopt, fMovingTabGroup->groups, fMovingTabGroup->tabs[id]);
+    else if (fMergingAway && moved->group) AddGroupsTo(adopt, fTabGroups, moved->group);
+    if (const auto* folder = fMergingAway && moved->pinned ? FindPinFolder(moved->pinFolder) : nullptr) {
+        adopt.AddInt64("folder", folder->id);
+        adopt.AddString("folder_title", folder->title.c_str());
+        adopt.AddString("folder_icon", folder->icon.c_str());
+        adopt.AddString("folder_color", folder->color.c_str());
     }
     if (fMergingAway) adopt.AddBool("quiet", true);
     if (command) adopt.AddUInt64("command", command);
@@ -686,13 +682,11 @@ void BrowserWindow::AdoptTab(BMessage& message)
     // A tab of a group moved here with its group (tabGroups.move) stays in
     // it; any other leaves its group behind.
     tab->selectionOrder = 0;
-    tab->group = 0;
-    if (const int64 group = message.GetInt64("group", 0)) {
-        if (!FindTabGroup(group))
-            fTabGroups.push_back({group, message.GetString("group_title", ""), message.GetString("group_color", "grey"),
-                message.GetBool("group_collapsed", false)});
-        tab->group = group;
-    }
+    tab->group = TakeGroupsFrom(message);
+    tab->pinFolder = message.GetInt64("folder", 0);
+    if (tab->pinFolder && !FindPinFolder(tab->pinFolder))
+        fPinFolders.push_back({tab->pinFolder, message.GetString("folder_title", ""), message.GetString("folder_icon", ""),
+            message.GetString("folder_color", "")});
     fCards->AddView(tab->view);
     tab->messenger = BMessenger(tab->view);
     tab->view->SetNotificationTarget(BMessenger(this));
@@ -708,6 +702,15 @@ void BrowserWindow::AdoptTab(BMessage& message)
     const int32 index = message.GetInt32("index", -1);
     size_t position = tab->pinned ? pinned : fTabs.size();
     if (index >= 0) position = tab->pinned ? std::min<size_t>(index, pinned) : std::clamp<size_t>(index, pinned, fTabs.size());
+    if (tab->group) {
+        // Its group's tabs come one after another; the first not into the
+        // middle of another group.
+        const int64 root = groups::Path(CoreGroups(), tab->group).front();
+        size_t after = 0;
+        for (size_t i = 0; i < fTabs.size(); ++i) if (InGroup(fTabs[i], root)) after = i + 1;
+        if (after) position = after;
+        else while (position > pinned && position < fTabs.size() && CommonGroup(fTabs[position - 1].group, fTabs[position].group)) ++position;
+    }
     fTabs.insert(fTabs.begin() + position, std::move(*tab));
     if (command) {
         // The extension moved it: this window is not brought forward.
@@ -1923,14 +1926,14 @@ bool IsGroupColor(const std::string& name)
 // Unique among the windows: extensions name groups by it.
 std::atomic<int64> sNextTabGroup { 1 };
 
-// Asks for a group's title; the answer goes to the browser window as a
-// kTabGroupAction "title".
+// Asks for the name of a group or a folder of pinned tabs; the answer goes
+// to the browser window with it as "title".
 class TabGroupNameWindow final : public BWindow {
 public:
-    TabGroupNameWindow(BWindow* owner, int64 group, const std::string& title)
-        : BWindow(BRect(0, 0, 320, 80), "Name Group", B_MODAL_WINDOW_LOOK, B_MODAL_SUBSET_WINDOW_FEEL,
+    TabGroupNameWindow(BWindow* owner, const char* window, const std::string& title, const BMessage& answer)
+        : BWindow(BRect(0, 0, 320, 80), window, B_MODAL_WINDOW_LOOK, B_MODAL_SUBSET_WINDOW_FEEL,
             B_NOT_RESIZABLE | B_NOT_ZOOMABLE | B_ASYNCHRONOUS_CONTROLS | B_AUTO_UPDATE_SIZE_LIMITS | B_CLOSE_ON_ESCAPE),
-          fOwner(owner), fGroup(group)
+          fOwner(owner), fAnswer(answer)
     {
         AddToSubset(owner);
         fTitle = new BTextControl("title", "Name:", title.c_str(), nullptr);
@@ -1951,18 +1954,20 @@ public:
     void MessageReceived(BMessage* message) override
     {
         if (message->what != 'done') { BWindow::MessageReceived(message); return; }
-        BMessage title(kTabGroupAction);
-        title.AddInt64("group", fGroup);
-        title.AddString("action", "title");
-        title.AddString("title", fTitle->Text());
-        BMessenger(fOwner).SendMessage(&title);
+        fAnswer.AddString("title", fTitle->Text());
+        fOwner.SendMessage(&fAnswer);
         Quit();
     }
 private:
-    BWindow* fOwner;
-    int64 fGroup;
+    BMessenger fOwner;
+    BMessage fAnswer;
     BTextControl* fTitle;
 };
+}
+
+void BrowserWindow::AskForName(const char* window, const std::string& name, BMessage answer)
+{
+    (new TabGroupNameWindow(this, window, name, answer))->Show();
 }
 
 rgb_color BrowserWindow::TabGroupColor(const std::string& name)
@@ -1986,31 +1991,57 @@ bool BrowserWindow::NormalizeTabGroups()
     if (fRestoringSession) return false;
     bool changed = false;
     auto clear = [&](Tab& tab) { if (tab.group) { tab.group = 0; changed = true; } };
+    changed = NormalizePinFolders();
     for (auto& tab : fTabs) if (tab.pinned || (tab.group && !FindTabGroup(tab.group))) clear(tab);
-    // A tab put between two tabs of a group (a link opened there) joins it.
-    for (size_t i = 1; i + 1 < fTabs.size(); ++i)
-        if (!fTabs[i].group && !fTabs[i].pinned && fTabs[i - 1].group && fTabs[i - 1].group == fTabs[i + 1].group) {
-            fTabs[i].group = fTabs[i - 1].group;
-            changed = true;
-        }
-    // A group's tabs stay together: its longest run keeps it.
-    for (const auto& group : fTabGroups) {
+    if (fTabGroups.empty()) return changed;
+    // Groups in groups (#736): a damaged session, or a group that is gone.
+    auto nested = CoreGroups();
+    if (groups::Repair(nested)) {
+        for (size_t i = 0; i < nested.size(); ++i) fTabGroups[i].parent = nested[i].parent;
+        changed = true;
+    }
+    // A tab put between two tabs of a group (a link opened there) joins it,
+    // also from the group around that one.
+    auto join = [&] {
+        for (size_t i = 1; i + 1 < fTabs.size(); ++i)
+            if (!fTabs[i].pinned && fTabs[i - 1].group && fTabs[i + 1].group)
+                if (const int64 common = CommonGroup(fTabs[i - 1].group, fTabs[i + 1].group);
+                    common && common != fTabs[i].group && CommonGroup(common, fTabs[i].group) == fTabs[i].group) {
+                    fTabs[i].group = common;
+                    changed = true;
+                }
+    };
+    join();
+    // A group's tabs, those of the groups inside it among them, stay
+    // together: its longest run keeps it. The outer groups first.
+    std::vector<std::pair<size_t, int64>> byDepth;
+    for (const auto& group : fTabGroups) byDepth.push_back({groups::Path(nested, group.id).size(), group.id});
+    std::stable_sort(byDepth.begin(), byDepth.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+    for (const auto& [depth, id] : byDepth) {
         size_t bestStart = 0, bestLength = 0;
         for (size_t i = 0; i < fTabs.size();) {
-            if (fTabs[i].group != group.id) { ++i; continue; }
+            if (!InGroup(fTabs[i], id)) { ++i; continue; }
             size_t end = i;
-            while (end < fTabs.size() && fTabs[end].group == group.id) ++end;
+            while (end < fTabs.size() && InGroup(fTabs[end], id)) ++end;
             if (end - i > bestLength) bestStart = i, bestLength = end - i;
             i = end;
         }
+        // One that falls out of it is still in the group around it.
+        const int64 around = FindTabGroup(id)->parent;
         for (size_t i = 0; i < fTabs.size(); ++i)
-            if (fTabs[i].group == group.id && (i < bestStart || i >= bestStart + bestLength)) clear(fTabs[i]);
+            if ((i < bestStart || i >= bestStart + bestLength) && InGroup(fTabs[i], id)) {
+                fTabs[i].group = around;
+                changed = true;
+            }
     }
+    join();
     const size_t before = fTabGroups.size();
-    std::erase_if(fTabGroups, [&](const TabGroup& group) {
-        return std::none_of(fTabs.begin(), fTabs.end(), [&](const Tab& tab) { return tab.group == group.id; })
-            && std::none_of(fRestoredTabGroups.begin(), fRestoredTabGroups.end(), [&](const auto& pending) { return pending.second == group.id; });
-    });
+    // A group goes with the last tab in it or in the groups inside it.
+    std::set<int64> used;
+    auto use = [&](int64 id) { for (const auto step : groups::Path(nested, id)) used.insert(step); };
+    for (const auto& tab : fTabs) if (tab.group && !used.contains(tab.group)) use(tab.group);
+    for (const auto& pending : fRestoredTabGroups) use(pending.second);
+    std::erase_if(fTabGroups, [&](const TabGroup& group) { return !used.contains(group.id); });
     return changed || before != fTabGroups.size();
 }
 
@@ -2024,7 +2055,9 @@ void BrowserWindow::ReportTabGroups()
         reported.color = group.color;
         reported.collapsed = group.collapsed;
         for (const auto& tab : fTabs) if (tab.group == group.id) reported.views.push_back(tab.view);
-        groups.push_back(std::move(reported));
+        // Extensions know no groups in groups: one that only holds others
+        // has no tab to them.
+        if (!reported.views.empty()) groups.push_back(std::move(reported));
     }
     // In the order of their tabs.
     std::sort(groups.begin(), groups.end(), [&](const BWebKitTabGroup& a, const BWebKitTabGroup& b) {
@@ -2045,11 +2078,11 @@ void BrowserWindow::TabGroupsChanged(const std::vector<int64>& moved)
     SaveSession();
 }
 
-int64 BrowserWindow::GroupTabs(const std::vector<int64>& tabs, int64 group, const std::string& title, const std::string& color)
+int64 BrowserWindow::GroupTabs(const std::vector<int64>& tabs, int64 group, const std::string& title, const std::string& color, int64 inside)
 {
     std::vector<int64> ids;
     for (const int64 id : tabs) if (FindTabByID(id) && std::find(ids.begin(), ids.end(), id) == ids.end()) ids.push_back(id);
-    if (ids.empty() || (group && !FindTabGroup(group))) return 0;
+    if (ids.empty() || (group && !FindTabGroup(group)) || (inside && !FindTabGroup(inside))) return 0;
     TabChange change(*this, "Group Tabs");
     // Pinned tabs are unpinned first, as in Chrome.
     for (const int64 id : ids) {
@@ -2074,13 +2107,13 @@ int64 BrowserWindow::GroupTabs(const std::vector<int64>& tabs, int64 group, cons
             if (std::none_of(fTabGroups.begin(), fTabGroups.end(), [&](const TabGroup& existing) { return existing.color == kGroupColors[i].name; }))
                 chosen = kGroupColors[i].name;
         if (chosen.empty()) chosen = kGroupColors[fTabGroups.size() % std::size(kGroupColors)].name;
-        fTabGroups.push_back({group, title, chosen, false});
+        fTabGroups.push_back({group, title, chosen, false, inside});
         // Where the first of the tabs is.
         position = indexOf(ids.front());
     } else {
         // After the group's last tab.
         position = 0;
-        for (size_t i = 0; i < fTabs.size(); ++i) if (fTabs[i].group == group) position = i + 1;
+        for (size_t i = 0; i < fTabs.size(); ++i) if (InGroup(fTabs[i], group)) position = i + 1;
     }
     // The tabs go there one after another, in the order given.
     std::vector<Tab> moving;
@@ -2091,10 +2124,14 @@ int64 BrowserWindow::GroupTabs(const std::vector<int64>& tabs, int64 group, cons
         fTabs.erase(fTabs.begin() + index);
     }
     position = std::clamp(position, std::min(pinned, fTabs.size()), fTabs.size());
-    // A new group goes after a group it was in the middle of.
+    // A new group goes after a group it was in the middle of, unless it is
+    // made inside that one.
     if (moving.front().group != group)
-        while (position > pinned && position < fTabs.size() && fTabs[position - 1].group && fTabs[position - 1].group == fTabs[position].group)
+        while (position > pinned && position < fTabs.size()) {
+            const int64 common = CommonGroup(fTabs[position - 1].group, fTabs[position].group);
+            if (!common || (inside && GroupInside(inside, common))) break;
             ++position;
+        }
     for (auto& tab : moving) {
         tab.group = group;
         fTabs.insert(fTabs.begin() + position++, std::move(tab));
@@ -2112,10 +2149,12 @@ void BrowserWindow::UngroupTabs(const std::vector<int64>& tabs)
     for (const int64 id : tabs) {
         auto* tab = FindTabByID(id);
         if (!tab || !tab->group) continue;
-        // To the place after its group, so that the group stays together.
-        const int64 group = tab->group;
+        // To the place after its group (the outermost one it is in), so that
+        // the group stays together.
+        const auto path = groups::Path(CoreGroups(), tab->group);
+        const int64 group = path.empty() ? tab->group : path.front();
         size_t last = 0;
-        for (size_t i = 0; i < fTabs.size(); ++i) if (fTabs[i].group == group) last = i;
+        for (size_t i = 0; i < fTabs.size(); ++i) if (InGroup(fTabs[i], group)) last = i;
         auto found = std::find_if(fTabs.begin(), fTabs.end(), [&](const Tab& candidate) { return candidate.id == id; });
         Tab moved = std::move(*found);
         fTabs.erase(found);
@@ -2130,14 +2169,18 @@ void BrowserWindow::UngroupTabs(const std::vector<int64>& tabs)
 void BrowserWindow::UngroupTabGroup(int64 group)
 {
     NoteTabChange("Ungroup");
-    for (auto& tab : fTabs) if (tab.group == group) tab.group = 0;
+    // What is directly in it goes to the group around it (#736).
+    const auto* found = FindTabGroup(group);
+    const int64 around = found ? found->parent : 0;
+    for (auto& tab : fTabs) if (tab.group == group) tab.group = around;
+    for (auto& other : fTabGroups) if (other.parent == group) other.parent = around;
+    std::erase_if(fTabGroups, [&](const TabGroup& candidate) { return candidate.id == group; });
     TabGroupsChanged();
 }
 
 void BrowserWindow::CloseTabGroup(int64 group, bool ask)
 {
-    std::vector<int64> closing;
-    for (const auto& tab : fTabs) if (tab.group == group) closing.push_back(tab.id);
+    const auto closing = TabsInGroup(group);
     if (ask) {
         if (fCloseQuestion.IsValid()) return;
         ClosingState state;
@@ -2159,11 +2202,13 @@ void BrowserWindow::NewTabInGroup(int64 group)
 {
     if (!FindTabGroup(group)) return;
     int32 position = 0;
-    for (size_t i = 0; i < fTabs.size(); ++i) if (fTabs[i].group == group) position = int32(i) + 1;
+    for (size_t i = 0; i < fTabs.size(); ++i) if (InGroup(fTabs[i], group)) position = int32(i) + 1;
     const int64 id = fNextID;
     CreateTab(NewTabAddress(), true, nullptr, position);
-    if (auto* tab = FindTabByID(id)) tab->group = group;
-    if (auto* found = FindTabGroup(group)) found->collapsed = false;
+    if (auto* tab = FindTabByID(id)) {
+        tab->group = group;
+        ExpandGroupsOf(*tab);
+    }
     TabGroupsChanged();
     fAddress->MakeFocus();
     fAddress->TextView()->SelectAll();
@@ -2174,22 +2219,27 @@ void BrowserWindow::MoveTabGroup(int64 group, int32 index)
     NoteTabChange("Move Group");
     std::vector<Tab> moving;
     for (size_t i = 0; i < fTabs.size();) {
-        if (fTabs[i].group == group) { moving.push_back(std::move(fTabs[i])); fTabs.erase(fTabs.begin() + i); }
+        if (InGroup(fTabs[i], group)) { moving.push_back(std::move(fTabs[i])); fTabs.erase(fTabs.begin() + i); }
         else ++i;
     }
     if (moving.empty()) return;
     size_t pinned = 0;
     while (pinned < fTabs.size() && fTabs[pinned].pinned) ++pinned;
     size_t position = index < 0 ? fTabs.size() : std::clamp<size_t>(size_t(index), pinned, fTabs.size());
-    // Not into the middle of another group: after it.
-    while (position > pinned && position < fTabs.size() && fTabs[position - 1].group && fTabs[position - 1].group == fTabs[position].group)
-        ++position;
-    std::vector<int64> moved;
+    // Not into the middle of another group: after it. One in a group stays
+    // in it there, and is on its own elsewhere.
+    auto* moved = FindTabGroup(group);
+    auto common = [&] { return position > pinned && position < fTabs.size() ? CommonGroup(fTabs[position - 1].group, fTabs[position].group) : 0; };
+    while (common() && !GroupInside(moved->parent, common())) ++position;
+    const bool beside = moved->parent && ((position > pinned && InGroup(fTabs[position - 1], moved->parent))
+        || (position < fTabs.size() && InGroup(fTabs[position], moved->parent)));
+    if (!beside) moved->parent = 0;
+    std::vector<int64> ids;
     for (auto& tab : moving) {
-        moved.push_back(tab.id);
+        ids.push_back(tab.id);
         fTabs.insert(fTabs.begin() + position++, std::move(tab));
     }
-    TabGroupsChanged(moved);
+    TabGroupsChanged(ids);
 }
 
 void BrowserWindow::ShowTabGroupMenu(const BMessage& message)
@@ -2198,13 +2248,23 @@ void BrowserWindow::ShowTabGroupMenu(const BMessage& message)
     BPoint where;
     const auto* group = FindTabGroup(id);
     if (!group || message.FindPoint("where", &where) != B_OK || IsClosing()) return;
+    CloseGroupPanel();
+    auto* menu = new CancellableMenu("tab-group", fMenusCancelled);
+    FillTabGroupMenu(menu, id);
+    menu->SetAsyncAutoDestruct(true);
+    menu->Go(where, true, false, true);
+}
+
+void BrowserWindow::FillTabGroupMenu(BMenu* menu, int64 id)
+{
+    const auto* group = FindTabGroup(id);
+    if (!group) return;
     auto action = [id](const char* label, const char* name) {
         auto* invocation = new BMessage(kTabGroupAction);
         invocation->AddInt64("group", id);
         invocation->AddString("action", name);
         return new BMenuItem(label, invocation);
     };
-    auto* menu = new CancellableMenu("tab-group", fMenusCancelled);
     menu->AddItem(action("Name Group…", "rename"));
     auto* colors = new BMenu("Color");
     for (const auto& color : kGroupColors) {
@@ -2219,15 +2279,44 @@ void BrowserWindow::ShowTabGroupMenu(const BMessage& message)
     colors->SetTargetForItems(this);
     menu->AddItem(colors);
     menu->AddItem(action(group->collapsed ? "Expand Group" : "Collapse Group", "collapse"));
+    menu->AddItem(action("Show Tabs…", "list"));
     menu->AddSeparatorItem();
     menu->AddItem(action("New Tab in Group", "newtab"));
+    auto* sort = new BMenu("Sort Tabs");
+    sort->AddItem(action("By Site", "sort-site"));
+    sort->AddItem(action("By Title", "sort-title"));
+    sort->SetTargetForItems(this);
+    auto* sortItem = new BMenuItem(sort);
+    sortItem->SetEnabled(std::count_if(fTabs.begin(), fTabs.end(), [&](const Tab& tab) { return tab.group == id; }) > 1);
+    menu->AddItem(sortItem);
+    // Groups in groups (#736).
+    const auto nested = CoreGroups();
+    auto* into = new BMenu("Move Group Into");
+    for (const auto& other : fTabGroups) {
+        if (other.id == group->parent || !groups::CanMove(nested, id, other.id)) continue;
+        auto* invocation = new BMessage(kTabGroupAction);
+        invocation->AddInt64("group", id);
+        invocation->AddString("action", "put");
+        invocation->AddInt64("into", other.id);
+        into->AddItem(NewColorMenuItem(TabGroupTitle(other.id).c_str(), invocation, TabGroupColor(other.color)));
+    }
+    into->SetTargetForItems(this);
+    auto* intoItem = new BMenuItem(into);
+    intoItem->SetEnabled(into->CountItems() > 0);
+    menu->AddItem(intoItem);
+    if (const auto* around = FindTabGroup(group->parent)) {
+        BString name(around->title.c_str());
+        be_plain_font->TruncateString(&name, B_TRUNCATE_END, 20 * be_plain_font->Size());
+        const std::string label = around->title.empty() ? std::string("Move Out of Its Group") : std::string("Move Out of “") + name.String() + "”";
+        auto* out = action(label.c_str(), "put");
+        out->Message()->AddInt64("into", around->parent);
+        menu->AddItem(out);
+    }
     menu->AddItem(action("Unload Tabs", "unload"));
     menu->AddSeparatorItem();
     menu->AddItem(action("Ungroup", "ungroup"));
     menu->AddItem(action("Close Group", "close"));
     menu->SetTargetForItems(this);
-    menu->SetAsyncAutoDestruct(true);
-    menu->Go(where, true, false, true);
 }
 
 void BrowserWindow::TabGroupMessage(const BMessage& message)
@@ -2237,7 +2326,7 @@ void BrowserWindow::TabGroupMessage(const BMessage& message)
         // A new group is named after what its tabs share (#723).
         const std::vector<int64> tabs { message.GetInt64("id", 0) };
         const int64 group = message.GetInt64("group", 0);
-        GroupTabs(tabs, group, group ? std::string() : SuggestedGroupName(tabs));
+        GroupTabs(tabs, group, group ? std::string() : SuggestedGroupName(tabs), {}, message.GetInt64("inside", 0));
         return;
     }
     if (message.what == kRemoveTabFromGroup) {
@@ -2255,9 +2344,11 @@ void BrowserWindow::TabGroupMessage(const BMessage& message)
     const std::string action = message.GetString("action", "");
     if (action == "rename") {
         // One without a name: what its tabs share (#723).
-        std::vector<int64> tabs;
-        for (const auto& tab : fTabs) if (tab.group == id) tabs.push_back(tab.id);
-        (new TabGroupNameWindow(this, id, group->title.empty() ? SuggestedGroupName(tabs) : group->title))->Show();
+        const auto tabs = TabsInGroup(id);
+        BMessage answer(kTabGroupAction);
+        answer.AddInt64("group", id);
+        answer.AddString("action", "title");
+        AskForName("Name Group", group->title.empty() ? SuggestedGroupName(tabs) : group->title, answer);
     }
     else if (action == "title") { NoteTabChange("Name Group"); group->title = message.GetString("title", ""); TabGroupsChanged(); }
     else if (action == "color") {
@@ -2268,6 +2359,9 @@ void BrowserWindow::TabGroupMessage(const BMessage& message)
     else if (action == "unload") UnloadTabGroup(id);
     else if (action == "ungroup") UngroupTabGroup(id);
     else if (action == "close") CloseTabGroup(id, true);
+    else if (action == "put") PutTabGroup(id, message.GetInt64("into", 0));
+    else if (action == "sort-site" || action == "sort-title") SortTabGroup(id, action == "sort-site" ? TabSort::Site : TabSort::Title);
+    else if (action == "list") ShowGroupPanel(id, 0, true);
 }
 
 void BrowserWindow::TabGroupsCommand(const BMessage& message, uint64 identifier)
@@ -2322,10 +2416,14 @@ void BrowserWindow::TabGroupsCommand(const BMessage& message, uint64 identifier)
             // last one's adoption answers.
             // The group leaves this window at once (extensions see it removed
             // here and created there, as in Chrome), its tabs one by one.
-            std::vector<int64> moving;
-            for (auto& tab : fTabs) if (tab.group == groupId) { moving.push_back(tab.id); tab.group = 0; }
-            fMovingTabGroup = std::pair { *group, moving };
-            std::erase_if(fTabGroups, [&](const TabGroup& candidate) { return candidate.id == groupId; });
+            const auto moving = TabsInGroup(groupId);
+            MovingTabGroup with;
+            for (const auto& candidate : fTabGroups) if (GroupInside(candidate.id, groupId)) with.groups.push_back(candidate);
+            for (auto& candidate : with.groups) if (candidate.id == groupId) candidate.parent = 0;
+            for (const int64 id : moving) with.tabs[id] = std::exchange(FindTabByID(id)->group, 0);
+            std::erase_if(fTabGroups, [&](const TabGroup& candidate) {
+                return std::any_of(with.groups.begin(), with.groups.end(), [&](const TabGroup& gone) { return gone.id == candidate.id; }); });
+            fMovingTabGroup = std::move(with);
             for (size_t i = 0; i < moving.size(); ++i)
                 DetachTab(moving[i], target, index < 0 ? -1 : index + int32(i), i + 1 == moving.size() ? identifier : 0);
             fMovingTabGroup.reset();

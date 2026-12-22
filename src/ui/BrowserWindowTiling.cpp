@@ -456,8 +456,7 @@ int64 BrowserWindow::UntileTab(int64 tab, bool refresh)
 
 std::string BrowserWindow::TileGroup(int64 group)
 {
-    std::vector<int64> tabs;
-    for (const auto& tab : fTabs) if (tab.group == group) tabs.push_back(tab.id);
+    auto tabs = TabsInGroup(group);
     if (tabs.size() < 2) return "The group has only one tab.";
     NoteTabChange("Tile Tabs");
     const bool cut = tabs.size() > kMaxTiles;

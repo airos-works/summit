@@ -2216,6 +2216,15 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
                 groupIDs.push_back(NewTabGroupID());
                 fTabGroups.push_back({groupIDs.back(), group.title, group.color.empty() ? "grey" : group.color, group.collapsed});
             }
+            // A group in a group (#736); one that cannot be is at the top.
+            for (size_t i = 0; i < groupIDs.size(); ++i)
+                if (const uint32 parent = options.session.groups[i].parent; parent && parent <= groupIDs.size())
+                    fTabGroups[fTabGroups.size() - groupIDs.size() + i].parent = groupIDs[parent - 1];
+            std::vector<int64> folderIDs;
+            for (const auto& folder : options.session.pinFolders) {
+                folderIDs.push_back(NewPinFolderID());
+                fPinFolders.push_back({folderIDs.back(), folder.title, folder.icon, folder.color});
+            }
             for (size_t i = 0; i < options.session.tabs.size(); ++i) {
                 const auto& page = options.session.tabs[i];
                 fRestoringTitle = page.title;
@@ -2245,6 +2254,8 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
                     tab->pinned = true;
                     tab->pinTarget = options.session.PinTarget(i);
                     tab->pinTitle = options.session.PinTitle(i);
+                    if (i < options.session.pinFolderOf.size())
+                        if (const uint32 folder = options.session.pinFolderOf[i]; folder && folder <= folderIDs.size()) tab->pinFolder = folderIDs[folder - 1];
                     fWebKitContext->SetBrowserTabPinned(tab->view, true);
                 }
             }
@@ -2326,6 +2337,7 @@ BrowserWindow::~BrowserWindow()
 #if SUMMIT_MODERN_WEBKIT
     fClosingWindow = true;
     QuitTabCards();
+    QuitGroupPanel();
     QuitGestureLabel();
     PublishOpenTabs();
     PublishMemorySaverTabs(fKey, BMessenger(), {});
@@ -4214,7 +4226,7 @@ std::vector<OpenTab> BrowserWindow::SuggestibleTabs()
         if (tab.offTheRecord != current->offTheRecord || tab.closeQueued || tab.closeRequested) continue;
         if (tab.container)
             if (auto container = Containers::Shared().Find(tab.container)) label += " · " + container->name;
-        if (auto* group = FindTabGroup(tab.group); group && !group->title.empty()) label += " · " + group->title;
+        if (const auto group = groups::FullTitle(CoreGroups(), tab.group); !group.empty()) label += " · " + group;
         // Its own name (#712), findable by the page's title too.
         if (!tab.name.empty() && !tab.ShownTitle().empty() && tab.name != tab.ShownTitle()) label += " · " + tab.ShownTitle();
         tabs.push_back({tab.id, tab.ShownURL(), TabListTitle(tab), std::move(label)});
@@ -4233,7 +4245,7 @@ bool BrowserWindow::ChooseAddressAction(int32 index)
         HideSuggestions();
         if (HasOpenTab(SuggestibleTabs(), id)) {
 #if SUMMIT_MODERN_WEBKIT
-            if (auto* group = FindTabGroup(FindTabByID(id)->group)) group->collapsed = false;
+            ExpandGroupsOf(*FindTabByID(id));
 #endif
             SelectTab(id);
         }
@@ -4927,7 +4939,9 @@ void BrowserWindow::BrowserCommand(const BMessage& message)
             Tab moved = std::move(*moving);
             fTabs.erase(moving);
             const size_t position = index < 0 ? fTabs.size() : std::min(static_cast<size_t>(index), fTabs.size());
+            const int64 movedID = moved.id;
             fTabs.insert(fTabs.begin() + position, std::move(moved));
+            GroupMovedTab(movedID);
             SyncBrowserWindow({ fTabs[position].id });
             RefreshChrome();
             SaveSession();
@@ -5804,7 +5818,13 @@ void BrowserWindow::RefreshChrome()
         SyncBrowserWindow();
         SaveSession();
     }
-    for (const auto& group : fTabGroups) groupLabels.push_back({group.id, group.title, TabGroupColor(group.color), group.collapsed});
+    // Across the top each group is one of its own, "Outer / Inner" (#736).
+    for (const auto& group : fTabGroups)
+        groupLabels.push_back({group.id, group.parent ? groups::FullTitle(CoreGroups(), group.id) : group.title, TabGroupColor(group.color),
+            group.collapsed, group.parent, group.title});
+    std::vector<PinFolderLabel> folderLabels;
+    for (const auto& folder : fPinFolders) folderLabels.push_back({folder.id, PinFolderTitle(folder.id)});
+    fTabStrip->SetPinFolders(std::move(folderLabels));
 #endif
     for (const auto& tab : fTabs) {
         // Firefox's tabs.hide(), and other spaces' tabs (#629): not in the
@@ -5825,6 +5845,7 @@ void BrowserWindow::RefreshChrome()
 #if SUMMIT_MODERN_WEBKIT
         labels.back().pinned = tab.pinned;
         labels.back().group = tab.group;
+        labels.back().pinFolder = tab.pinned ? tab.pinFolder : 0;
         labels.back().audio = tab.audioMuted ? TabAudio::Muted : tab.playingAudio ? TabAudio::Playing : TabAudio::None;
         if (tab.container) {
             if (auto container = summit::Containers::Shared().Find(tab.container)) {
@@ -6224,6 +6245,11 @@ void BrowserWindow::ShowTabMenu(const BMessage& message, const BMessage* items)
     // Tab groups: a new one, or one of the window's; pinned tabs are in none.
     auto* groups = new BMenu("Add Tab to Group");
     groups->AddItem(item("New Group", kAddTabToGroup));
+    if (clicked && clicked->group && summit::groups::Path(CoreGroups(), clicked->group).size() < size_t(summit::groups::kMaxDepth)) {
+        auto* inside = item("New Group Inside This One", kAddTabToGroup);
+        inside->Message()->AddInt64("inside", clicked->group);
+        groups->AddItem(inside);
+    }
     bool separated = false;
     for (const auto& group : fTabGroups) {
         if (clicked && clicked->group == group.id) continue;
@@ -6231,13 +6257,20 @@ void BrowserWindow::ShowTabMenu(const BMessage& message, const BMessage* items)
         auto* add = new BMessage(kAddTabToGroup);
         add->AddInt64("id", id);
         add->AddInt64("group", group.id);
-        groups->AddItem(NewColorMenuItem(group.title.empty() ? "Unnamed group" : group.title.c_str(), add, TabGroupColor(group.color)));
+        groups->AddItem(NewColorMenuItem(TabGroupTitle(group.id).c_str(), add, TabGroupColor(group.color)));
     }
     groups->SetTargetForItems(this);
     auto* addToGroup = new BMenuItem(groups);
     addToGroup->SetEnabled(clicked && !clicked->pinned);
     menu->AddItem(addToGroup);
-    if (clicked && clicked->group) menu->AddItem(item("Remove from Group", kRemoveTabFromGroup));
+    if (clicked && clicked->group) {
+        menu->AddItem(item("Remove from Group", kRemoveTabFromGroup));
+        // What its label's menu has, for the keyboard.
+        auto* group = new BMenu("Tab Group");
+        FillTabGroupMenu(group, clicked->group);
+        menu->AddItem(group);
+    }
+    if (clicked && clicked->pinned) AddPinFolderItems(menu, *clicked);
     // Spaces (#629): the other spaces, or a new one; pinned tabs show by
     // their container instead.
     if (SpacesOn()) {
@@ -6371,15 +6404,22 @@ void BrowserWindow::ShowTabListMenu(const BMessage& message)
     auto* menu = new CancellableMenu("tab-list", fMenusCancelled);
 #if SUMMIT_MODERN_WEBKIT
     int64 previousGroup = 0;
+    const auto listGroups = CoreGroups();
 #endif
     for (const auto& tab : fTabs) {
 #if SUMMIT_MODERN_WEBKIT
         // A group's tabs under its name (and colour), indented; a collapsed
         // group's too, so that they can be reached.
         if (tab.group != previousGroup) {
-            if (previousGroup || tab.group) menu->AddSeparatorItem();
-            if (const auto* group = FindTabGroup(tab.group)) {
-                std::string name = group->title.empty() ? "Unnamed group" : group->title;
+            // An inner group is indented under the one around it (#736).
+            const auto before = groups::Path(listGroups, previousGroup), path = groups::Path(listGroups, tab.group);
+            size_t depth = 0;
+            while (depth < path.size() && depth < before.size() && path[depth] == before[depth]) ++depth;
+            if (!depth) menu->AddSeparatorItem();
+            for (; depth < path.size(); ++depth) {
+                const auto* group = FindTabGroup(path[depth]);
+                if (!group) continue;
+                std::string name = std::string(4 * depth, ' ') + (group->title.empty() ? "Unnamed group" : group->title);
                 if (group->collapsed) name += "  (collapsed)";
                 auto* toggle = new BMessage(kToggleTabGroup);
                 toggle->AddInt64("group", group->id);
@@ -6407,7 +6447,7 @@ void BrowserWindow::ShowTabListMenu(const BMessage& message)
         auto* select = new BMessage(kSelectTab);
         select->AddInt64("id", tab.id);
 #if SUMMIT_MODERN_WEBKIT
-        if (tab.group) label = "    " + label;
+        label = std::string(4 * groups::Path(listGroups, tab.group).size(), ' ') + label;
 #endif
 #if SUMMIT_MODERN_WEBKIT
         // An unloaded tab's icon faded, as in the strip (#632).
@@ -7798,7 +7838,12 @@ void BrowserWindow::SaveSession()
     session.windowValues = fWindowSessionValues;
 #endif
 #if SUMMIT_MODERN_WEBKIT
-    for (const auto& group : fTabGroups) session.groups.push_back({group.title, group.color, group.collapsed});
+    for (const auto& group : fTabGroups) {
+        uint32 parent = 0;
+        for (size_t g = 0; g < fTabGroups.size(); ++g) if (group.parent && fTabGroups[g].id == group.parent) parent = uint32(g) + 1;
+        session.groups.push_back({group.title, group.color, group.collapsed, parent});
+    }
+    SavePinFolders(session);
     if (session.groups.empty()) session.tabGroups.clear();
     session.tilings = SessionTilings();
     // An open sidebar opens again with the window (#389).
@@ -8752,6 +8797,9 @@ void BrowserWindow::MessageReceived(BMessage* message)
         case kTabGroupMenu: ShowTabGroupMenu(*message); break;
         case kSelectSpace: case kSwitchSpace: case kSpaceMenu: case kNewSpace: case kSpaceAction: case kMoveTabToSpace:
             SpaceMessage(message);
+            break;
+        case kPinFolderMenu: case kPinFolderAction: case kGroupPanelTimer: case kShowGroupPanel: case kGroupPanelClosed: case kGroupPanelPick:
+            PinFolderMessage(*message);
             break;
         case kToggleTabGroup: case kAddTabToGroup: case kRemoveTabFromGroup: case kTabGroupAction: TabGroupMessage(*message); break;
 #if SUMMIT_MODERN_WEBKIT

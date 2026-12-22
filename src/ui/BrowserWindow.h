@@ -12,6 +12,7 @@
 #include "core/Shortcuts.h"
 #include "core/TabSelection.h"
 #include "core/LinkPreview.h"
+#include "core/TabGroups.h"
 #include "core/TabHygiene.h"
 #include "core/ChangeStack.h"
 #include "core/TabOrganizer.h"
@@ -420,6 +421,8 @@ private:
         std::string pinTarget;
         // Its own name from Edit Pin… (#632), empty for the page's title.
         std::string pinTitle;
+        // The folder of pinned tabs it is in (PinFolder::id, #736), 0 for none.
+        int64 pinFolder = 0;
         // The name and icon the user gave it (#712), shown in place of the
         // page's title and the site's icon; saved with the session.
         std::string name, icon;
@@ -1461,13 +1464,70 @@ private:
         int64 id = 0;
         std::string title, color;
         bool collapsed = false;
+        // The group it is in (#736), 0 for none.
+        int64 parent = 0;
     };
+    // Groups in groups and folders of pinned tabs (#736): core TabGroups.h,
+    // BrowserWindowNesting.cpp. Whatever is done to a group is done to the
+    // groups inside it.
+    std::vector<summit::groups::Group> CoreGroups() const;
+    // Whether a group is another one or somewhere inside it; a tab's.
+    bool GroupInside(int64 group, int64 around) const;
+    bool InGroup(const Tab& tab, int64 group) const { return tab.group && GroupInside(tab.group, group); }
+    std::vector<int64> TabsInGroup(int64 group) const;
+    // A tab that was moved without saying into which group: the group it was
+    // put into the middle of, or out of its own when it left that. Without
+    // this the longest run would decide, and could split the group it passed.
+    void GroupMovedTab(int64 id);
+    // The innermost group both are in, 0 for none.
+    int64 CommonGroup(int64 a, int64 b) const;
+    // "Outer / Inner", as the menus and lists name a group.
+    std::string TabGroupTitle(int64 group) const;
+    // The groups around a tab are opened, so that it shows.
+    void ExpandGroupsOf(const Tab& tab);
+    // Into another group, or to the top (0).
+    void PutTabGroup(int64 group, int64 into);
+    void SortTabGroup(int64 group, summit::TabSort by);
+    // Asks for a name; the answer is sent here with it as "title".
+    void AskForName(const char* window, const std::string& name, BMessage answer);
+    // The commands of a group: its label's menu and the tab menu's Tab Group.
+    void FillTabGroupMenu(BMenu* menu, int64 group);
+    // The group a tab of another window comes from, with those around it.
+    void AddGroupsTo(BMessage& adopt, const std::vector<TabGroup>& groups, int64 group) const;
+    int64 TakeGroupsFrom(const BMessage& adopt);
+    struct PinFolder {
+        int64 id = 0;
+        std::string title, icon, color;
+    };
+    std::vector<PinFolder> fPinFolders;
+    PinFolder* FindPinFolder(int64 id);
+    static int64 NewPinFolderID();
+    std::string PinFolderTitle(int64 id) const;
+    // The pins of folders that are gone and folders without pins.
+    bool NormalizePinFolders();
+    void PinFoldersChanged();
+    void PutInPinFolder(int64 tab, int64 folder);
+    void PinFolderMessage(const BMessage& message);
+    void FillPinFolderMenu(BMenu* menu, int64 folder);
+    void AddPinFolderItems(BMenu* menu, const Tab& tab);
+    void SavePinFolders(summit::WindowSession& session) const;
+    // The panel that lists the tabs of a closed group or a folder.
+    class GroupPanelWindow* fGroupPanel = nullptr;
+    int64 fPanelGroup = 0, fPanelFolder = 0, fPanelHoverGroup = 0, fPanelHoverFolder = 0;
+    int32 fPanelSerial = 0;
+    std::unique_ptr<BMessageRunner> fPanelRunner;
+    void GroupHovered(int64 group, int64 folder);
+    void GroupPanelTimer(const BMessage& message);
+    void ShowGroupPanel(int64 group, int64 folder, bool focus);
+    void CloseGroupPanel();
+    void QuitGroupPanel();
     TabGroup* FindTabGroup(int64 id);
     static rgb_color TabGroupColor(const std::string& name);
     static int64 NewTabGroupID();
     // A new group of the tabs (moved next to the first), or the tabs added
-    // to the end of group; pinned tabs are unpinned. The group, 0 if none.
-    int64 GroupTabs(const std::vector<int64>& tabs, int64 group = 0, const std::string& title = {}, const std::string& color = {});
+    // to the end of group; pinned tabs are unpinned. inside: the group a new
+    // one is in. The group, 0 if none.
+    int64 GroupTabs(const std::vector<int64>& tabs, int64 group = 0, const std::string& title = {}, const std::string& color = {}, int64 inside = 0);
     // Out of their groups, each to the place after its group.
     void UngroupTabs(const std::vector<int64>& tabs);
     void UngroupTabGroup(int64 group);
@@ -1551,9 +1611,11 @@ private:
             bool pinned = false;
             int64 group = 0;
             std::string space, pinTarget, pinTitle, name, icon;
+            int64 pinFolder = 0;
         };
         std::vector<Entry> tabs;
         std::vector<TabGroup> groups;
+        std::vector<PinFolder> pinFolders;
         std::vector<TabTiling> tilings;
         int64 selected = 0;
         // The tabs that leaving this state reopened: going back to it (Redo
@@ -2352,8 +2414,13 @@ private:
     BButton* fSplitPreview = nullptr;
     BButton* fDismissPreview = nullptr;
     std::vector<TabGroup> fTabGroups;
-    // The group whose tabs DetachTab is moving to another window with them.
-    std::optional<std::pair<TabGroup, std::vector<int64>>> fMovingTabGroup;
+    // The group whose tabs DetachTab is moving to another window with them,
+    // the groups inside it, and the group each of the tabs was in.
+    struct MovingTabGroup {
+        std::vector<TabGroup> groups;
+        std::map<int64, int64> tabs;
+    };
+    std::optional<MovingTabGroup> fMovingTabGroup;
     // Restored extension pages still to be made (the index CreateTab asked
     // for) and the group each one is in.
     std::vector<std::pair<int32, int64>> fRestoredTabGroups;

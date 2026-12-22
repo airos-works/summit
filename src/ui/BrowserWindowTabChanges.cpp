@@ -281,8 +281,9 @@ BrowserWindow::StripState BrowserWindow::CaptureStrip() const
     StripState state;
     state.tabs.reserve(fTabs.size());
     for (const auto& tab : fTabs)
-        state.tabs.push_back({ tab.id, tab.pinned, tab.group, tab.space, tab.pinTarget, tab.pinTitle, tab.name, tab.icon });
+        state.tabs.push_back({ tab.id, tab.pinned, tab.group, tab.space, tab.pinTarget, tab.pinTitle, tab.name, tab.icon, tab.pinFolder });
     state.groups = fTabGroups;
+    state.pinFolders = fPinFolders;
     state.tilings = fTilings;
     state.selected = SelectedTabID();
     return state;
@@ -361,6 +362,10 @@ void BrowserWindow::StepTabChange(bool redo)
             }
             else fTabGroups.push_back(saved);
         }
+        for (const auto& saved : state->pinFolders) {
+            if (auto* folder = FindPinFolder(saved.id)) *folder = saved;
+            else fPinFolders.push_back(saved);
+        }
         // Undo of a close: the tabs again. A tab moved to another window, or
         // closed too long ago, is passed over.
         for (const auto& entry : state->tabs) {
@@ -387,6 +392,7 @@ void BrowserWindow::StepTabChange(bool redo)
                 fWebKitContext->SetBrowserTabPinned(tab->view, entry.pinned);
             }
             tab->group = tab->pinned ? 0 : entry.group;
+            tab->pinFolder = tab->pinned ? entry.pinFolder : 0;
             tab->space = entry.space;
             tab->name = entry.name;
             tab->icon = entry.icon;
