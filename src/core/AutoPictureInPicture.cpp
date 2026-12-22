@@ -27,7 +27,10 @@ const describe = (video) => {
   try {
     const tracks = stream ? stream.getVideoTracks() : [];
     own = tracks.length > 0 && tracks.every((track) => !!(track.getSettings && track.getSettings().deviceId));
-    silent = stream ? !stream.getAudioTracks().length : !!video.audioTracks && video.readyState > 0 && !video.audioTracks.length;
+    // An engine that lists no tracks at all (Haiku's) says nothing about
+    // sound; whether the tab is audible decides then.
+    silent = stream ? !stream.getAudioTracks().length
+      : video.readyState > 0 && !!(video.videoTracks && video.videoTracks.length) && !!video.audioTracks && !video.audioTracks.length;
   } catch (error) { }
   return { playing: !video.paused && !video.ended && video.readyState > 0, sound: !video.muted && video.volume > 0 && !silent,
     stream: !!stream, own, live: !stream && video.duration === Infinity, seconds: isFinite(video.duration) ? video.duration : 0,
