@@ -815,3 +815,25 @@ Shared scripts: `src/core/PageSelection.{h,cpp}`. Jump to Selection scrolls the
 selection to the middle of the view, through every scroller and same-site frame
 around it. Use Selection for Find puts its first line in the find field without
 opening the find bar or touching the clipboard. Password fields are never read.
+
+## Pictures of a page (#711)
+
+Shared code: `src/core/PageCapture.{h,cpp}`: the page scripts, the tiles, the
+limits and the file name; the header says how a front end uses them. Capture
+Visible Page, Capture Full Page and Capture Area paint the page with the engine,
+so the browser's own interface and other windows are never in the picture; video,
+canvas and WebGL are (checked in Summit for Linux with software rendering).
+
+- For the full page the page is first scrolled down once, so that it loads what
+  it loads only when seen (ten seconds at most). A header that stays on the
+  screen is in the picture once, at the top; other boxes that stay, such as cookie
+  bars, are hidden, and sticky ones are put where they belong. Afterwards
+  everything, the scroll position included, is as before.
+- A picture is at most 32,000 pixels high and 100 million pixels large (40
+  million on Android). A taller page is not cut silently: the person is asked
+  whether to capture its first part.
+- The area is dragged with the mouse, or moved with the arrow keys and sized with
+  Shift and the arrow keys; Enter takes it and Escape cancels. A page that
+  listens for keys and pointers on its own window can hear of these.
+- A page that scrolls inside one of its elements (mail, chat) is captured as it is
+  seen.

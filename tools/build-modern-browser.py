@@ -468,6 +468,7 @@ def main():
                    # Tools for the page (#710-#740).
                    'src/core/FindReplace.cpp', 'src/core/PageSelection.cpp', 'src/core/ScrollChrome.cpp',
                    'src/core/SelectionSearch.cpp', 'src/core/AutoPictureInPicture.cpp', 'src/core/DarkPages.cpp',
+                   'src/core/PageCapture.cpp',
                    # Website colours (#643), Page Tweaks (#637), media and call cards (#646).
                    'src/core/PageTweaks.cpp', 'src/ui/BrowserWindowWebsiteColors.cpp', 'src/ui/BrowserWindowPageTweaks.cpp', 'src/ui/PageTweaksPanel.cpp', 'src/ui/BrowserWindowMediaCards.cpp', 'src/ui/MediaPanel.cpp',
                    # The built-in ad and tracker blocker (#318).

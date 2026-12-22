@@ -16,7 +16,7 @@ add_library(summit_core src/core/SavedDetails.cpp src/core/LocalSignIns.cpp src/
     src/core/SafeBrowsing.cpp src/core/PasswordHealth.cpp src/core/ReadingList.cpp src/core/ContentBlocker.cpp src/core/ContentBlockerService.cpp src/core/Fingerprinting.cpp src/core/PrivacyStats.cpp src/core/LinkPrivacy.cpp src/core/NetworkSettings.cpp src/core/SiteForgetting.cpp
     src/core/PageProtections.cpp src/core/Tor.cpp src/core/PrivacyTest.cpp src/core/RequestOtr.cpp src/core/SinceLastVisit.cpp src/core/SinceLastVisitScript.cpp src/core/PageTweaks.cpp
     src/core/FindReplace.cpp
-    src/core/AutoPictureInPicture.cpp src/core/DarkPages.cpp src/core/PageSelection.cpp src/core/ScrollChrome.cpp src/core/SelectionSearch.cpp
+    src/core/AutoPictureInPicture.cpp src/core/DarkPages.cpp src/core/PageCapture.cpp src/core/PageSelection.cpp src/core/ScrollChrome.cpp src/core/SelectionSearch.cpp
     src/core/CertificateRevocations.cpp src/core/ContainerRules.cpp src/core/EnergySaver.cpp)
 target_compile_features(summit_core PUBLIC cxx_std_20)
 target_link_libraries(summit_core PUBLIC OpenSSL::Crypto Threads::Threads ${CMAKE_DL_LIBS})
@@ -102,6 +102,9 @@ add_test(NAME summit_auto_pip COMMAND summit_auto_pip_tests)
 add_executable(summit_dark_pages_tests tests/DarkPagesTests.cpp)
 target_link_libraries(summit_dark_pages_tests PRIVATE summit_core)
 add_test(NAME summit_dark_pages COMMAND summit_dark_pages_tests)
+add_executable(summit_page_capture_tests tests/PageCaptureTests.cpp)
+target_link_libraries(summit_page_capture_tests PRIVATE summit_core)
+add_test(NAME summit_page_capture COMMAND summit_page_capture_tests)
 add_executable(summit_page_tools_tests tests/PageToolsTests.cpp)
 target_link_libraries(summit_page_tools_tests PRIVATE summit_core)
 add_test(NAME summit_page_tools COMMAND summit_page_tools_tests)
