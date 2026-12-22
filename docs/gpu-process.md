@@ -264,10 +264,9 @@ WebGL, WebGPU when on, capture, and recovery after the GPU process exits.
    (DMA-BUF targets, memfd tiles).
 7. GPU tile painting in the GPU process where it measures faster (NVK).
 
-Status, 19 December 2026: steps 1 and 2, damage, step 3 (presenting on
-llvmpipe; on zink not yet, see below), step 4 for WebGL and tiles that
-follow an animation are in, behind the switch. Step 5 and steps 6 and 7
-are to do; paused for review.
+Status, 23 December 2026: steps 1 and 2, damage, step 3 (not tested on
+zink yet, see the end), step 4 for WebGL and tiles that follow an animation
+are in, behind the switch. Steps 5, 6 and 7 are to do.
 
 ## Steps 1 and 2: what is in
 
@@ -302,10 +301,14 @@ a framebuffer that it reads into an area. The web process
 (`RemoteCompositorProxyHaiku`) talks to it over a stream connection, from
 the compositing thread:
 
-- `CreateTarget` makes the area for each target of the swap chain. The web
-  process clones it and names the clone to the UI process as a shared
-  target, since the UI process takes only areas of the web process's own
-  team (#476).
+- `CreateTarget` names the area for each target of the swap chain. The web
+  process makes it and names it to the UI process as a shared target, since
+  the UI process takes only areas of the web process's own team (#476). The
+  GPU process maps it, after checking that it is that web process's (the UI
+  process says which team that is, `GPUProcessConnectionParameters`). Until
+  22 December the GPU process made the area and the web process cloned it,
+  which a restricted web process (`restrict_team()`, #523) may not do: with
+  the restriction on, a page with `=1` stayed blank.
 - `Composite` (synchronous) carries the frame: the layers removed, the
   encoded commits, a table of their handles, and one piece of shared memory
   with the pixels of the tiles painted since the last frame and of contents
@@ -315,7 +318,15 @@ the compositing thread:
 When the GPU process exits, the compositor recovers as it does from a lost
 GL context: every layer is repainted and sent in full to a compositor in a
 new GPU process (after three failures in a row, the page gets a new web
-process).
+process). Contents that nothing would make again, such as the last frame of
+a WebGL canvas that does not handle `webglcontextrestored`, are kept in the
+web process and sent again, as when a hidden page is shown
+(`releaseCommittedLayersWhileHiddenHaiku()`). The full repaint configures
+every canvas's layer again, which takes the contents from one whose context
+is lost. With `=1` such a context keeps its layer's display delegate, so the
+picture stays (`WebGLRenderingContextBase::layerContentsDisplayDelegate()`).
+With the switch off the picture stays only until something configures the
+layer again, such as a change of the canvas's style or a zoom.
 
 With `=1` the web process paints its tiles on the CPU. Pictures and WebGL
 frames (shared bitmaps from the GPU process) are copied as they are. Video
@@ -382,16 +393,31 @@ frame by frame, whether a frame goes into the screen or through
 app_server (`AcceleratedSurface::frameGoesThroughAppServerHaiku`), now
 before the frame is drawn, and asks the GPU process to present it. The GPU
 process presents from its own framebuffer with the web process's presenter
-(`createDirectPresenterHaiku` and `presentDirectlyAndWaitHaiku` in
+(`createDirectPresenterHaiku` and `presentDirectlyHaiku` in
 `AcceleratedSurface.cpp`), into the UI process's state area, which it takes
-only from its parent team and only with the state's magic in it. It
-answers once the copy is in the screen, so the reply paces the web
-process's next frame, and the web process sends `DirectFrame` as it does
-for its own presents. Frames presented that way do not write the target's
-area; the next frame through app_server reads back everything they
-changed. The GPU process has no `BApplication`, so its presents are not
-timed to the scan (`ScanTimingHaiku`). `SUMMIT_GPU_PROCESS_DIRECT_PRESENT=0`
-sends every frame through app_server.
+only from its parent team and only with the state's magic in it. Frames
+presented that way do not write the target's area; the next frame through
+app_server waits for their copies and reads back everything they changed.
+`SUMMIT_GPU_PROCESS_DIRECT_PRESENT=0` sends every frame through app_server.
+
+- **Format.** The framebuffers are stored as `GL_BGRA8_EXT` where
+  `GL_EXT_texture_format_BGRA8888` and `GL_EXT_read_format_bgra` are there,
+  else, or when that fails, as `GL_RGBA8_OES`, as `AcceleratedSurface` does
+  for its own (`SUMMIT_BGRA_TARGET=0` keeps RGBA). zink presents only BGRA
+  images (`zink_haiku_present` returns -2 for others).
+- **Completion.** The reply to `Composite` does not wait for the copy. It
+  carries the copy's number, the web process asks to be told when that one
+  is done (`WaitForDirectCopy`, an asynchronous reply), and sends
+  `DirectFrame`, which paces the page, then. With a Mesa without deferred
+  presents there is no number, and the frame is reported at once, as for
+  frames the web process presents itself.
+- **Scan timing.** The GPU process has no `BApplication`, so it cannot ask
+  app_server where the screen's scan is. The web process asks, about once a
+  second while the page presents, on a thread of its own (the answer can
+  wait for a blank), and sends it (`SetScanTiming`). The presenter times its
+  copies with that answer (`ScanTimingHaiku::createSupplied()`) for up to
+  5 s. `SUMMIT_TEST_SCAN_PERIOD_US` makes one up, for machines whose display
+  driver has no blanks.
 
 **WebGL frames by identifier (step 4).** `PrepareForDisplayAsync` returns
 a version with the frame's bitmap. While the web process has a compositor
@@ -400,7 +426,13 @@ each context there (`RemoteCompositorHaiku::addWebGLDisplay`), and the web
 process names the frame it shows by context and version instead of
 sending its pixels (`CoordinatedPlatformLayerBuffer::remoteDisplaySummit`).
 The compositor wraps the bitmap without copying it (or takes the newer
-one, if the named one is gone). The frame is still read back from WebGL's
+one, if the named one is gone). The name says which connection to a GPU
+process it belongs to: a frame named by a GPU process that has gone since is
+sent as pixels, which the web process has too. A frame is kept until its
+context goes. That can be before a compositor asks for it: a GPU process
+that hangs for a while loses contexts and lives on. So a compositor gets the
+first frame of each layer as pixels, and when a named frame has gone, the
+layer keeps the one before. The frame is still read back from WebGL's
 framebuffer into the bitmap and uploaded to the compositor's context: the
 two contexts share no textures yet. WebGPU is off on air/OS and was not
 done.
@@ -419,8 +451,8 @@ on NVK and zink, 1920x1080, the same frame size):
 | --- | --- | --- |
 | Pixels against the switch off (composite, composited-filters, a damage page) | 0 to 1 px, 1 level | at most 758 px, 1 level (6 levels on 3 px) |
 | Damage drawn and read back per frame (canvas, WebGL, idle pages) | 0.00 to 0.04 Mpx (was 0.60) | 0.06 to 0.07 Mpx (was 0.60) |
-| Frames presented directly from the GPU process | 60 of 60 once settled | 0 (falls back; see below) |
-| Round trip a frame, GPU process time | 0.96 ms, 0.18 ms (presented directly) | 2.6 ms, 2.5 ms |
+| Frames presented directly from the GPU process | none (see below) | 0 (fell back; RGBA then) |
+| Round trip a frame, GPU process time | 0.96 ms, 0.18 ms (frames that changed nothing) | 2.6 ms, 2.5 ms |
 | Compositor total median, load / scroll / WebGL / canvas, off | | 0.6 / 0.1 / 0.3 / 0.3 ms |
 | The same, `=1` | | 3.9 / 2.9 / 2.1 / 3.7 ms (step 2: 3.9 / 2.4 / 3.2 / 3.7) |
 | rAF scroll, 4 s | | 16.0 ms median, p90 18.0, the same off and on |
@@ -431,25 +463,53 @@ WebGL (counter and colour moving) behave the same off and on, on both. On
 the VM's WebGL page, 60 frames carried 0.1 MB of pixels into the GPU
 process: WebGL frames go by identifier.
 
-**Not yet:**
+This table first said that the VM presented 60 of 60 frames directly. It
+cannot: Mesa's present works on zink alone, and the VM has llvmpipe. The
+counter took frames that changed nothing for presented ones, without asking
+the presenter. It asks now, which also presents the page in full when its
+window has moved and nothing else changed.
 
-- Direct present from the GPU process does not happen on zink. Its
-  target's colour buffer is `GL_RGBA8_OES`, and zink presents only BGRA
-  images (`zink_haiku_present` returns -2). The fix is to store it as
-  `GL_BGRA8_EXT` when `GL_EXT_texture_format_BGRA8888` and
-  `GL_EXT_read_format_bgra` are there, as `AcceleratedSurface` does for
-  its own targets (that also saves zink's conversion on read-back). Until
-  then those frames are read back and go through app_server, correctly.
-- After the GPU process is killed with `=1`, a WebGL canvas stays blank
-  (the page lives and its counter runs); with the switch off it comes
-  back. This was so in step 2 already.
-- The GPU process has no `BApplication`, so its direct presents are not
-  timed to the scan, and pacing is the reply waiting for the copy, not an
-  asynchronous completion.
+**Measured on 22 December 2026** in the air/OS VM (llvmpipe, 6 cores, a
+1121x538 frame, team restrictions on), one build with the switch off and on
+in alternating order. Each value is the median of 3 or 4 runs of 8 s; CPU
+is in percent of one core.
+
+| Page (animates every frame) | fps off, on | 99th percentile interval off, on | CPU off: web + GPU process | CPU on: web + GPU process |
+| --- | --- | --- | --- | --- |
+| Scrolling text | 59.9, 60.0 | 20, 20 ms | 137 + 0 | 21 + 114 |
+| 12 transformed layers | 59.9, 59.9 | 19, 20 ms | 163 + 0 | 24 + 135 |
+| WebGL, 200 draws | 60.0, 59.9 | 18, 21 ms | 159 + 160 | 15 + 314 |
+| 2D canvas, 300 arcs | 60.0, 60.0 | 18, 20 ms | 144 + 0 | 89 + 95 |
+
+The round trip has a median of 8.0 ms a frame, 0.9 ms of it the hop. The 2D
+canvas costs 27 % more CPU with the switch on: it is drawn in the web
+process, read back and uploaded again (step 5).
+
+Direct present was exercised in the VM with a stand-in for Mesa's present
+calls that copies with the CPU and, as zink, takes only BGRA. This tests
+Summit's side of it, not zink:
+
+- 56 to 59 of 60 frames a second are presented from the GPU process; with
+  `SUMMIT_BGRA_TARGET=0` none (-2).
+- With a copy that takes 8 ms, the round trip stays at 5 ms and the page at
+  60 fps.
+- With a made-up scan of 16.7 ms, 6 of 282 copies waited for it, 3.5 ms on
+  average (the page covered a small part of the screen).
+- An idle page is presented in full after its window moves.
+
+**What stands between `=1` and the default:**
+
+- A run on a real GPU: direct present, scan timing and completion on zink
+  (NVK, then radv and Panfrost) are not tested.
+- 2D canvas and video frames are drawn and read back in the web process
+  (step 5, #524). Accelerated 2D canvas is 2.3 times faster than a CPU
+  canvas on the X399 (59.9 against 26.3 fps, 1500 arcs and 3000 lines), so
+  it has to move to the GPU process, not fall back to the CPU.
 - WebGL frames are still read back into a bitmap in the GPU process and
   uploaded again to the compositor's context (no shared textures).
-  Step 5 (2D canvas, video and decoding, #524) is to do: accelerated
-  2D canvas is 2.3 times faster than a CPU canvas on the X399 (59.9
-  against 26.3 fps, 1500 arcs and 3000 lines), so it has to move to the
-  GPU process, not fall back to the CPU.
-
+- Tiles are painted on the CPU, which costs MotionMark 619 to 457 on NVK
+  (step 7).
+- A GL context lost inside a GPU process that lives on is not recovered by
+  its compositor.
+- Mesa lets two presents be in flight for each process, which all pages in
+  the GPU process share.
