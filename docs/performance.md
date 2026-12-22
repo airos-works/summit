@@ -22,6 +22,13 @@ three within a quarter of an hour. The cause is not known.
 Keeping every thread of the web process on one L3 cache (4 cores) is worse than
 leaving them free (13.00 against 13.57): the helper threads need the cores.
 
+**Deeper sleep for idle cores (airos-works/haiku#358, 23 December).** A busy
+core only gets its full boost clock while enough others sleep deeply. air/OS let
+a core of the X399 do so only after idle periods of 4 ms; now 0.8 ms are enough.
+Ten runs each, alternating: 14.19 before, 14.55 after. The R1/beta6 engine: 14.7
+and 14.9. The idle machine takes 3 W less; a thread woken on a sleeping core can
+wait up to half a millisecond. None of 17 runs since had a slow stretch.
+
 **Large pages (#750).** The allocator's heap on 2 MiB pages gave 1.0 % (geomean
 time, 4 runs) for about 87 MiB more memory in the
 benchmark's web process and 14 in a small one, hot code on them
