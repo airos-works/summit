@@ -32,6 +32,7 @@ import org.json.JSONObject;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.HashSet;
 import java.util.Set;
 
@@ -720,26 +721,86 @@ public final class WebKitWebView {
 
     private final HashMap<String, ScriptMessageHandler> scriptMessageHandlers = new HashMap<>();
 
-    /** {@link #addWorldScript(String, String, String, ScriptMessageHandler, boolean)} in the main frame only. */
+    /** {@link #addWorldScript(String, String, String, ScriptMessageHandler, boolean, boolean)} in the main frame only. */
     public boolean addWorldScript(@NonNull String world, @NonNull String name, @NonNull String script,
                                   @NonNull ScriptMessageHandler handler) {
-        return addWorldScript(world, name, script, handler, false);
+        return addWorldScript(world, name, script, handler, false, false);
     }
 
     /**
-     * Runs {@code script} at the end of the loading of every page of this view (the main frame, or every frame when
-     * {@code allFrames}), in the world {@code world}, which the page's own scripts cannot reach. There
+     * Runs {@code script} at the end of the loading of every page of this view, or when its document starts
+     * ({@code atStart}), in the main frame, or every frame when {@code allFrames}, in the world {@code world}, which the page's own scripts cannot reach. There
      * {@code window.webkit.messageHandlers[name].postMessage(body)} returns a promise of the string {@code handler}
      * answers with. False if the view's pages do not use its own content manager (a window another page opened, whose
      * frames run the scripts of its opener's, and whose messages come to the opener's handlers) or the name is taken.
      */
     public boolean addWorldScript(@NonNull String world, @NonNull String name, @NonNull String script,
-                                  @NonNull ScriptMessageHandler handler, boolean allFrames) {
+                                  @NonNull ScriptMessageHandler handler, boolean allFrames, boolean atStart) {
         if (mNativePtr == 0 || scriptMessageHandlers.containsKey(name) ||
-            !nativeAddWorldScript(mNativePtr, world, name, script, allFrames))
+            !nativeAddWorldScript(mNativePtr, world, name, script, allFrames, atStart))
             return false;
         scriptMessageHandlers.put(name, handler);
         return true;
+    }
+
+    /** The next pages do without the script of this handler, which keeps hearing the pages that are open. */
+    public void removeWorldScript(@NonNull String name) {
+        if (mNativePtr != 0)
+            nativeRemoveWorldScript(mNativePtr, name);
+    }
+
+    /** The app's style sheet {@code name}, for pages of these URL patterns, in the page shown too. None: taken away. */
+    public boolean setUserStyle(@NonNull String name, @NonNull String css, @NonNull List<String> patterns) {
+        return mNativePtr != 0 && nativeSetUserStyle(mNativePtr, name, css, String.join("\n", patterns));
+    }
+
+    /** A video of the page in the app's own window: each picture, or null when it ended. On the main thread. */
+    public interface PictureInPictureListener {
+        void onFrame(@Nullable Bitmap picture, boolean paused, double time, double duration, boolean muted);
+    }
+
+    private PictureInPictureListener pictureInPictureListener = null;
+    // One is shown while the other is filled.
+    private final Bitmap[] pictureInPictureBitmaps = new Bitmap[3];
+    private int pictureInPictureBitmapIndex = 0;
+
+    /** False without an engine that has it. The video is the one marked {@code data-summit-pip=token}. */
+    public boolean enterPictureInPicture(@NonNull String token, int width, int height,
+                                         @NonNull PictureInPictureListener listener) {
+        pictureInPictureListener = listener;
+        return mNativePtr != 0 && nativeEnterPictureInPicture(mNativePtr, token, width, height);
+    }
+
+    /** "toggle", "play", "pause", "seek:" and "skip:" with seconds: as the person's own action. */
+    public void pictureInPictureCommand(@NonNull String command) {
+        if (mNativePtr != 0)
+            nativePictureInPictureCommand(mNativePtr, command);
+    }
+
+    /** The video goes on in the page. The listener is not called again. */
+    public void exitPictureInPicture() {
+        pictureInPictureListener = null;
+        java.util.Arrays.fill(pictureInPictureBitmaps, null);
+        if (mNativePtr != 0)
+            nativeExitPictureInPicture(mNativePtr);
+    }
+
+    @Keep
+    private Bitmap pictureInPictureBitmap(int width, int height) {
+        pictureInPictureBitmapIndex = (pictureInPictureBitmapIndex + 1) % pictureInPictureBitmaps.length;
+        Bitmap bitmap = pictureInPictureBitmaps[pictureInPictureBitmapIndex];
+        if (bitmap == null || bitmap.getWidth() != width || bitmap.getHeight() != height) {
+            bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+            pictureInPictureBitmaps[pictureInPictureBitmapIndex] = bitmap;
+        }
+        return bitmap;
+    }
+
+    @Keep
+    private void onPictureInPictureFrame(Bitmap picture, boolean paused, double time, double duration, boolean muted) {
+        PictureInPictureListener current = pictureInPictureListener;
+        if (current != null)
+            current.onFrame(picture, paused, time, duration, muted);
     }
 
     @Keep
@@ -1057,7 +1118,12 @@ public final class WebKitWebView {
     private native void nativeScriptDialogAnswer(long nativePtr, long dialogId, boolean confirm, @Nullable String text);
     private native String nativeTranslationOrigin(long nativePtr, String directory, String modelHashes);
     private native boolean nativeAddWorldScript(long nativePtr, String world, String name, String script,
-                                                boolean allFrames);
+                                                boolean allFrames, boolean atStart);
+    private native void nativeRemoveWorldScript(long nativePtr, String name);
+    private native boolean nativeSetUserStyle(long nativePtr, String name, String css, String patterns);
+    private native boolean nativeEnterPictureInPicture(long nativePtr, String token, int width, int height);
+    private native void nativePictureInPictureCommand(long nativePtr, String command);
+    private native void nativeExitPictureInPicture(long nativePtr);
     private native void nativeScriptMessageReply(long nativePtr, long replyId, @Nullable String value);
     private native void nativeTerminateWebProcess(long nativePtr);
     private native byte[] nativeSaveState(long nativePtr);

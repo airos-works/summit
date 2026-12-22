@@ -756,16 +756,45 @@ public final class WebPage {
     }
 
     /**
-     * Runs a script in the page and gives its result to {@code callback}, if any, on the main thread, as a JSON value.
-     * Does nothing once the page is destroyed: the script does not run, and the callback is not called.
-     */
-    /**
      * Runs {@code script} in every page this one loads from now on, in the world {@code world}, which the page cannot
      * reach, with the message handler {@code name} answered by {@code handler} (WebKitWebView#addWorldScript).
      */
     public boolean addWorldScript(@NonNull String world, @NonNull String name, @NonNull String script,
                                   @NonNull WebKitWebView.ScriptMessageHandler handler) {
         return !destroyed && webKitWebView.addWorldScript(world, name, script, handler);
+    }
+
+    /** As above, when the document of each frame starts. */
+    public boolean addStartScript(@NonNull String world, @NonNull String name, @NonNull String script,
+                                  @NonNull WebKitWebView.ScriptMessageHandler handler) {
+        return !destroyed && webKitWebView.addWorldScript(world, name, script, handler, true, true);
+    }
+
+    /** The pages loaded from now on do without it (WebKitWebView#removeWorldScript). */
+    public void removeWorldScript(@NonNull String name) {
+        if (!destroyed)
+            webKitWebView.removeWorldScript(name);
+    }
+
+    /** The app's own style for pages of these URL patterns (WebKitWebView#setUserStyle). */
+    public boolean setUserStyle(@NonNull String name, @NonNull String css, @NonNull List<String> patterns) {
+        return !destroyed && webKitWebView.setUserStyle(name, css, patterns);
+    }
+
+    /** A video of the page in the app's own window (WebKitWebView#enterPictureInPicture). */
+    public boolean enterPictureInPicture(@NonNull String token, int width, int height,
+                                         @NonNull WebKitWebView.PictureInPictureListener listener) {
+        return !destroyed && webKitWebView.enterPictureInPicture(token, width, height, listener);
+    }
+
+    public void pictureInPictureCommand(@NonNull String command) {
+        if (!destroyed)
+            webKitWebView.pictureInPictureCommand(command);
+    }
+
+    public void exitPictureInPicture() {
+        if (!destroyed)
+            webKitWebView.exitPictureInPicture();
     }
 
     /** Creates a local origin for a dedicated, ephemeral translation page. Only this view can read the worker
@@ -792,7 +821,7 @@ public final class WebPage {
             String script = PageAutofill.script(context.getApplicationContext());
             if (script == null ||
                 !webKitWebView.addWorldScript(PageAutofill.WORLD, PageAutofill.HANDLER, script,
-                                              (body, reply) -> PageAutofill.onMessage(this, body, reply), true))
+                                              (body, reply) -> PageAutofill.onMessage(this, body, reply), true, false))
                 return;
         } else if (!root.autofillEnabled || root.destroyed) {
             return;
@@ -816,6 +845,10 @@ public final class WebPage {
             webKitWebView.evaluateJavascriptInWorld(world, script, callback != null ? callback::onResult : null);
     }
 
+    /**
+     * Runs a script in the page and gives its result to {@code callback}, if any, on the main thread, as a JSON value.
+     * Does nothing once the page is destroyed: the script does not run, and the callback is not called.
+     */
     public void evaluateJavascript(@NonNull String script, @Nullable JavascriptCallback callback) {
         checkThread();
         if (!destroyed)

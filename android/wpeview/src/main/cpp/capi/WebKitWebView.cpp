@@ -101,6 +101,15 @@ extern "C" __attribute__((weak)) void webkit_summit_web_view_set_scroll_handler(
 // they slide). Weak, as above.
 extern "C" __attribute__((weak)) void webkit_summit_web_view_set_obscured_bottom(WebKitWebView*, double);
 // The selected match of the last found-text (Summit's engine; -1 if not known).
+// Summit's Picture in Picture: the video with the token plays in the app's own window, frame by frame.
+typedef void (*WebKitSummitPictureInPictureFunc)(WebKitWebView*, int width, int height, const guint8* pixels,
+    gboolean paused, double time, double duration, double volume, gboolean muted, gpointer);
+extern "C" __attribute__((weak)) void webkit_summit_web_view_set_picture_in_picture_handler(
+    WebKitWebView*, WebKitSummitPictureInPictureFunc, gpointer);
+extern "C" __attribute__((weak)) void webkit_summit_web_view_enter_picture_in_picture(
+    WebKitWebView*, const char* token, int width, int height);
+extern "C" __attribute__((weak)) void webkit_summit_web_view_picture_in_picture_command(WebKitWebView*, const char*);
+extern "C" __attribute__((weak)) void webkit_summit_web_view_exit_picture_in_picture(WebKitWebView*);
 extern "C" __attribute__((weak)) gint webkit_summit_find_controller_get_match_index(WebKitFindController*);
 
 static GQuark webViewBridgeQuark()
@@ -124,6 +133,8 @@ struct WebKitWebViewBridge {
             webkit_summit_web_view_set_accessibility_handler(m_webView, nullptr, nullptr);
         if (webkit_summit_web_view_set_scroll_handler)
             webkit_summit_web_view_set_scroll_handler(m_webView, nullptr, nullptr);
+        if (webkit_summit_web_view_set_picture_in_picture_handler)
+            webkit_summit_web_view_set_picture_in_picture_handler(m_webView, nullptr, nullptr);
         for (gulong id : m_signalIds)
             g_signal_handler_disconnect(m_webView, id);
         m_signalIds.clear();
@@ -167,6 +178,10 @@ struct WebKitWebViewBridge {
                 webkit_user_content_manager_unregister_script_message_handler(m_scriptManager, name.c_str(), world.c_str());
             g_object_unref(m_scriptManager);
         }
+        for (auto& [name, script] : m_worldScripts)
+            webkit_user_script_unref(script);
+        for (auto& [name, sheet] : m_userStyles)
+            webkit_user_style_sheet_unref(sheet);
         if (m_backForwardListChangedId)
             g_signal_handler_disconnect(webkit_web_view_get_back_forward_list(m_webView), m_backForwardListChangedId);
         if (m_downloadStartedId)
@@ -271,6 +286,10 @@ struct WebKitWebViewBridge {
     WebKitUserContentManager* m_scriptManager {nullptr};
     std::vector<std::pair<std::string, std::string>> m_scriptHandlers;
     std::vector<gulong> m_scriptSignalIds;
+    // The scripts by their handler's name, to take them away (nativeRemoveWorldScript), and the app's style sheets by
+    // the name it gave them (nativeSetUserStyle).
+    std::unordered_map<std::string, WebKitUserScript*> m_worldScripts;
+    std::unordered_map<std::string, WebKitUserStyleSheet*> m_userStyles;
     std::unordered_map<jlong, std::pair<WebKitScriptMessageReply*, JSCValue*>> m_scriptReplies;
     jlong m_lastScriptReplyId {0};
     // The navigations of the page and its frames since the page committed, with and without a user gesture, by the key
@@ -423,6 +442,9 @@ public:
         , m_onAccessibilityChanged(getMethod<void(jlong, jstring, jboolean, jstring, jboolean)>("onAccessibilityChanged"))
         , m_onPageScroll(getMethod<void(jint, jint)>("onPageScroll"))
         , m_onScriptMessage(getMethod<void(jlong, jstring, jstring)>("onScriptMessage"))
+        , m_pictureInPictureBitmap(getMethod<JNIBitmap(jint, jint)>("pictureInPictureBitmap"))
+        , m_onPictureInPictureFrame(
+              getMethod<void(JNIBitmap, jboolean, jdouble, jdouble, jboolean)>("onPictureInPictureFrame"))
     {
         registerNativeMethods(JNI::NativeMethod<jlong(jlong, jlong, jlong, jlong, jlong)>("nativeInit", nativeInit),
             JNI::NativeMethod<jlong(jlong, jlong)>("nativeInitRelated", nativeInitRelated),
@@ -459,7 +481,14 @@ public:
                 "nativeCaptureSnapshot", nativeCaptureSnapshot),
             JNI::NativeMethod<void(jlong, jlong, jboolean, jstring)>(
                 "nativeScriptDialogAnswer", nativeScriptDialogAnswer),
-            JNI::NativeMethod<jboolean(jlong, jstring, jstring, jstring, jboolean)>("nativeAddWorldScript", nativeAddWorldScript),
+            JNI::NativeMethod<jboolean(jlong, jstring, jstring, jstring, jboolean, jboolean)>(
+                "nativeAddWorldScript", nativeAddWorldScript),
+            JNI::NativeMethod<void(jlong, jstring)>("nativeRemoveWorldScript", nativeRemoveWorldScript),
+            JNI::NativeMethod<jboolean(jlong, jstring, jstring, jstring)>("nativeSetUserStyle", nativeSetUserStyle),
+            JNI::NativeMethod<jboolean(jlong, jstring, jint, jint)>(
+                "nativeEnterPictureInPicture", nativeEnterPictureInPicture),
+            JNI::NativeMethod<void(jlong, jstring)>("nativePictureInPictureCommand", nativePictureInPictureCommand),
+            JNI::NativeMethod<void(jlong)>("nativeExitPictureInPicture", nativeExitPictureInPicture),
             JNI::NativeMethod<jstring(jlong, jstring, jstring)>("nativeTranslationOrigin", nativeTranslationOrigin),
             JNI::NativeMethod<void(jlong, jlong, jstring)>("nativeScriptMessageReply", nativeScriptMessageReply),
             JNI::NativeMethod<void(jlong)>("nativeTerminateWebProcess", nativeTerminateWebProcess),
@@ -527,6 +556,8 @@ public:
     const JNI::Method<void(jlong, jstring, jboolean, jstring, jboolean)> m_onAccessibilityChanged;
     const JNI::Method<void(jint, jint)> m_onPageScroll;
     const JNI::Method<void(jlong, jstring, jstring)> m_onScriptMessage;
+    const JNI::Method<JNIBitmap(jint, jint)> m_pictureInPictureBitmap;
+    const JNI::Method<void(JNIBitmap, jboolean, jdouble, jdouble, jboolean)> m_onPictureInPictureFrame;
 
 private:
     static void onClose(WebKitWebView*, WebKitWebViewBridge* bridge);
@@ -636,8 +667,17 @@ private:
     static void nativeScriptDialogAnswer(
         JNIEnv*, jobject, jlong nativePtr, jlong dialogId, jboolean confirm, jstring text);
     static jstring nativeTranslationOrigin(JNIEnv*, jobject, jlong nativePtr, jstring directory, jstring modelHashes);
-    static jboolean nativeAddWorldScript(
-        JNIEnv*, jobject, jlong nativePtr, jstring world, jstring name, jstring script, jboolean allFrames);
+    static jboolean nativeAddWorldScript(JNIEnv*, jobject, jlong nativePtr, jstring worldName, jstring handlerName,
+        jstring scriptText, jboolean allFrames, jboolean atStart);
+    static void nativeRemoveWorldScript(JNIEnv*, jobject, jlong nativePtr, jstring handlerName);
+    static jboolean nativeSetUserStyle(
+        JNIEnv*, jobject, jlong nativePtr, jstring name, jstring source, jstring patterns);
+    static jboolean nativeEnterPictureInPicture(
+        JNIEnv*, jobject, jlong nativePtr, jstring token, jint width, jint height);
+    static void nativePictureInPictureCommand(JNIEnv*, jobject, jlong nativePtr, jstring command);
+    static void nativeExitPictureInPicture(JNIEnv*, jobject, jlong nativePtr);
+    static void onPictureInPictureFrame(WebKitWebView*, int width, int height, const guint8* pixels, gboolean paused,
+        double time, double duration, double volume, gboolean muted, gpointer);
     static gboolean onScriptMessage(
         WebKitUserContentManager*, JSCValue* value, WebKitScriptMessageReply* reply, gpointer handler);
     static void nativeScriptMessageReply(JNIEnv*, jobject, jlong nativePtr, jlong replyId, jstring value);
@@ -2652,7 +2692,7 @@ jstring JNIWebKitWebViewCache::nativeTranslationOrigin(JNIEnv* env, jobject, jlo
 }
 
 jboolean JNIWebKitWebViewCache::nativeAddWorldScript(
-    JNIEnv*, jobject, jlong nativePtr, jstring worldName, jstring handlerName, jstring scriptText, jboolean allFrames)
+    JNIEnv*, jobject, jlong nativePtr, jstring worldName, jstring handlerName, jstring scriptText, jboolean allFrames, jboolean atStart)
 {
     auto* bridge = JNI::from_jlong<WebKitWebViewBridge>(nativePtr);
     auto world = JNI::String(worldName);
@@ -2678,10 +2718,101 @@ jboolean JNIWebKitWebViewCache::nativeAddWorldScript(
         +[](gpointer data, GClosure*) { delete static_cast<ScriptMessageHandler*>(data); }, static_cast<GConnectFlags>(0)));
     auto* userScript = webkit_user_script_new_for_world(scriptContent.get(),
         allFrames ? WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES : WEBKIT_USER_CONTENT_INJECT_TOP_FRAME,
-        WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_END, worldContent.get(), nullptr, nullptr);
+        atStart ? WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START : WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_END,
+        worldContent.get(), nullptr, nullptr);
     webkit_user_content_manager_add_script(manager, userScript);
-    webkit_user_script_unref(userScript);
+    bridge->m_worldScripts.emplace(nameContent.get(), userScript);
     return JNI_TRUE;
+}
+
+// The next documents do without the script. Its handler stays: a page that is open may still use it, and the world
+// keeps what the script left there.
+void JNIWebKitWebViewCache::nativeRemoveWorldScript(JNIEnv*, jobject, jlong nativePtr, jstring handlerName)
+{
+    auto* bridge = JNI::from_jlong<WebKitWebViewBridge>(nativePtr);
+    auto name = JNI::String(handlerName);
+    auto found = bridge->m_worldScripts.find(name.getContent().get());
+    if (found == bridge->m_worldScripts.end())
+        return;
+    webkit_user_content_manager_remove_script(bridge->m_scriptManager, found->second);
+    webkit_user_script_unref(found->second);
+    bridge->m_worldScripts.erase(found);
+}
+
+// One style sheet of the app by name, at the user level, for the lines of patterns (WebKit's URL patterns); it works
+// at once in the page shown. No patterns: none. False if the pages use another view's content manager.
+jboolean JNIWebKitWebViewCache::nativeSetUserStyle(
+    JNIEnv*, jobject, jlong nativePtr, jstring name, jstring source, jstring patterns)
+{
+    auto* bridge = JNI::from_jlong<WebKitWebViewBridge>(nativePtr);
+    auto* manager = webkit_web_view_get_user_content_manager(bridge->m_webView);
+    if (!manager)
+        return JNI_FALSE;
+    auto key = JNI::String(name);
+    auto css = JNI::String(source);
+    auto list = JNI::String(patterns);
+    if (auto found = bridge->m_userStyles.find(key.getContent().get()); found != bridge->m_userStyles.end()) {
+        webkit_user_content_manager_remove_style_sheet(manager, found->second);
+        webkit_user_style_sheet_unref(found->second);
+        bridge->m_userStyles.erase(found);
+    }
+    auto text = list.getContent();
+    if (!text || !*text.get())
+        return JNI_TRUE;
+    g_auto(GStrv) allowed = g_strsplit(text.get(), "\n", -1);
+    auto* sheet = webkit_user_style_sheet_new(css.getContent().get(), WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES,
+        WEBKIT_USER_STYLE_LEVEL_USER, allowed, nullptr);
+    webkit_user_content_manager_add_style_sheet(manager, sheet);
+    bridge->m_userStyles.emplace(key.getContent().get(), sheet);
+    return JNI_TRUE;
+}
+
+// The video marked data-summit-pip=token goes to Java's onPictureInPictureFrame, also while the page is hidden.
+jboolean JNIWebKitWebViewCache::nativeEnterPictureInPicture(
+    JNIEnv*, jobject, jlong nativePtr, jstring token, jint width, jint height)
+{
+    if (!webkit_summit_web_view_set_picture_in_picture_handler || !webkit_summit_web_view_enter_picture_in_picture)
+        return JNI_FALSE;
+    auto* bridge = JNI::from_jlong<WebKitWebViewBridge>(nativePtr);
+    webkit_summit_web_view_set_picture_in_picture_handler(bridge->m_webView, onPictureInPictureFrame, bridge);
+    webkit_summit_web_view_enter_picture_in_picture(
+        bridge->m_webView, JNI::String(token).getContent().get(), width, height);
+    return JNI_TRUE;
+}
+
+void JNIWebKitWebViewCache::nativePictureInPictureCommand(JNIEnv*, jobject, jlong nativePtr, jstring command)
+{
+    if (webkit_summit_web_view_picture_in_picture_command)
+        webkit_summit_web_view_picture_in_picture_command(
+            JNI::from_jlong<WebKitWebViewBridge>(nativePtr)->m_webView, JNI::String(command).getContent().get());
+}
+
+void JNIWebKitWebViewCache::nativeExitPictureInPicture(JNIEnv*, jobject, jlong nativePtr)
+{
+    auto* webView = JNI::from_jlong<WebKitWebViewBridge>(nativePtr)->m_webView;
+    if (webkit_summit_web_view_exit_picture_in_picture)
+        webkit_summit_web_view_exit_picture_in_picture(webView);
+    if (webkit_summit_web_view_set_picture_in_picture_handler)
+        webkit_summit_web_view_set_picture_in_picture_handler(webView, nullptr, nullptr);
+}
+
+// Without pixels: it ended, by the page or because the video went away.
+void JNIWebKitWebViewCache::onPictureInPictureFrame(WebKitWebView*, int width, int height, const guint8* pixels,
+    gboolean paused, double time, double duration, double, gboolean muted, gpointer userData)
+{
+    auto* bridge = static_cast<WebKitWebViewBridge*>(userData);
+    auto& cache = getJNIWebKitWebViewCache();
+    JNI::ProtectedType<JNIBitmap> bitmap;
+    if (pixels && width > 0 && height > 0) {
+        bitmap = cache.m_pictureInPictureBitmap.invoke(bridge->m_javaRef.get(), width, height);
+        if (!bitmap
+            || !fillBitmap(JNI::getCurrentThreadJNIEnv(), bitmap.get(), pixels, width, height, width * 4,
+                scaledImageSize(width, height, width, height)))
+            return;
+    }
+    if (!cache.m_onPictureInPictureFrame.invoke(bridge->m_javaRef.get(), bitmap.get(), static_cast<jboolean>(paused),
+            time, duration, static_cast<jboolean>(muted)))
+        Logging::logError("cannot deliver WebKitWebView onPictureInPictureFrame callback");
 }
 
 gboolean JNIWebKitWebViewCache::onScriptMessage(
