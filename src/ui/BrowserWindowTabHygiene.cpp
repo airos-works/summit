@@ -333,7 +333,7 @@ void BrowserWindow::CloseTabsWithUndo(const std::vector<int64>& ids, const std::
 void BrowserWindow::NoteTabClosing(const Tab& tab, size_t index)
 {
     if (!fBulkClose.pending.contains(tab.id) || tab.offTheRecord) return;
-    fBulkClose.closed.push_back({ index, tab.url, tab.title, tab.sessionState, tab.group, tab.container, tab.id, tab.name, tab.icon });
+    fBulkClose.closed.push_back({ index, tab.url, tab.title, tab.sessionState, tab.group, tab.container, tab.id, tab.name, tab.icon, tab.space });
 }
 
 void BrowserWindow::BulkCloseSettled(int64 id)
@@ -522,7 +522,7 @@ void BrowserWindow::TabHygieneCommand(const BMessage& message)
         std::vector<int64> left;
         for (const auto& tab : fTabs) {
             if (tab.id == id) break;
-            if (!tab.pinned) left.push_back(tab.id);
+            if (!tab.pinned && InStrip(tab)) left.push_back(tab.id);
         }
         CloseTabsWithUndo(left, " to the left", false);
         return;

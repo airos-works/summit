@@ -325,6 +325,8 @@ int64 BrowserWindow::ReopenForUndo(const ClosedForUndo& closed)
     tab->lastUsed = TabUseNow();
     tab->name = closed.name;
     tab->icon = closed.icon;
+    // In its space again, not the one on show.
+    if (SpacesOn() && !fSpaceList.empty()) tab->space = ResolveSpace(fSpaceList, closed.space).id;
     if (closed.id) {
         fReopenedTabs[closed.id] = tab->id;
         // It is open again: not for Reopen Closed Tab any more.

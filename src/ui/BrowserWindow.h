@@ -1375,7 +1375,7 @@ private:
         int64 group = 0;
         uint32 container = 0;
         int64 id = 0;
-        std::string name, icon;
+        std::string name, icon, space;
     };
     struct BulkClose {
         std::set<int64> pending;

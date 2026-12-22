@@ -3933,7 +3933,7 @@ void BrowserWindow::FinishCloseTab(int64 id)
             fClosedTabs.back().page.tabName = fTabs[i].name;
             fClosedTabs.back().page.tabIcon = fTabs[i].icon;
             fClosedDetails.push_back({i, fTabs[i].url, fTabs[i].title, fTabs[i].sessionState, fTabs[i].group, fTabs[i].container, id,
-                fTabs[i].name, fTabs[i].icon});
+                fTabs[i].name, fTabs[i].icon, fTabs[i].space});
             if (fClosedDetails.size() > 200) fClosedDetails.erase(fClosedDetails.begin());
 #else
             fClosedTabs.push_back({{fTabs[i].url, fTabs[i].title}});
@@ -6284,18 +6284,25 @@ void BrowserWindow::ShowTabMenu(const BMessage& message, const BMessage* items)
     menu->AddSeparatorItem();
     menu->AddItem(item("Close Tab", kCloseTab));
     auto* others = item("Close Other Tabs", kCloseOtherTabs);
+#if SUMMIT_MODERN_WEBKIT
+    // Tabs of other spaces and hidden ones are not on show, and stay.
+    const auto closes = [&](const Tab& tab) { return tab.id != id && InStrip(tab); };
+    others->SetEnabled(std::any_of(fTabs.begin(), fTabs.end(), [&](const Tab& tab) { return !tab.pinned && closes(tab); }));
+#else
     others->SetEnabled(fTabs.size() > 1);
+#endif
     menu->AddItem(others);
 #if SUMMIT_MODERN_WEBKIT
     auto* all = new BMenuItem("Bookmark All Tabs", new BMessage(kBookmarkAllTabs));
     menu->AddItem(all);
     // #633: pinned tabs stay.
     auto* left = hygiene("Close Tabs to the Left", "close-left");
-    left->SetEnabled(std::any_of(fTabs.begin(), fTabs.end(), [&](const Tab& tab) { return !tab.pinned && tab.id != id; })
-        && !fTabs.empty() && fTabs.front().id != id && !(clicked && clicked->pinned));
+    const auto place = std::find_if(fTabs.begin(), fTabs.end(), [&](const Tab& tab) { return tab.id == id; });
+    left->SetEnabled(std::any_of(fTabs.begin(), place, [&](const Tab& tab) { return !tab.pinned && closes(tab); })
+        && !(clicked && clicked->pinned));
     menu->AddItem(left);
     auto* right = item("Close Tabs to the Right", kCloseTabsToRight);
-    right->SetEnabled(!fTabs.empty() && fTabs.back().id != id);
+    right->SetEnabled(std::any_of(place, fTabs.end(), closes));
     menu->AddItem(right);
     auto* duplicates = hygiene("Close Duplicate Tabs", "close-duplicates");
     duplicates->SetEnabled(!DuplicateTabs(HygieneTabs()).empty());
@@ -8359,11 +8366,14 @@ void BrowserWindow::MessageReceived(BMessage* message)
                 // Pinned tabs hold their place (#632); the notice's Undo
                 // reopens the others (#633).
                 std::vector<int64> others;
-                for (const auto& page : fTabs) if (page.id != id && !page.pinned) others.push_back(page.id);
+                // First, as it can change the window's space.
                 SelectTab(id);
 #if SUMMIT_MODERN_WEBKIT
+                // Those of the strip: tabs of other spaces and hidden ones are not on show.
+                for (const auto& page : fTabs) if (page.id != id && !page.pinned && InStrip(page)) others.push_back(page.id);
                 CloseTabsWithUndo(others, "", false);
 #else
+                for (const auto& page : fTabs) if (page.id != id && !page.pinned) others.push_back(page.id);
                 for (auto other : others) CloseTab(other);
 #endif
             }
@@ -8743,7 +8753,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
             std::vector<int64> right;
             bool after = false;
             for (const auto& candidate : fTabs) {
-                if (after) right.push_back(candidate.id);
+                if (after && InStrip(candidate)) right.push_back(candidate.id);
                 if (candidate.id == id) after = true;
             }
             // One action, which the notice's Undo reopens (#633).

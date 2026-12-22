@@ -45,6 +45,10 @@ Front ends: air/OS, GNOME and KDE (#685).
   (Switch to Tab in the address field, Ctrl-Tab in recently used order,
   List All Tabs, an extension's `tabs.update({active: true})`) switches to its space first. Command-1…9, Ctrl-Tab in strip order and the
   tab after a closed one stay in the space.
+- **Closing several tabs** (Close Other Tabs, Close Tabs to the Left or
+  Right) takes only the tabs on show in the strip: those of other spaces and
+  those an extension has hidden stay (#766). Undo puts a closed tab back in
+  the space it was in.
 - **Pinned tabs** (the sidebar's tiles) are shared by container (Zen's
   "separate essentials"): a pinned tab shows in the spaces whose container
   is its container, so a Work space with the Work container shows the Work
