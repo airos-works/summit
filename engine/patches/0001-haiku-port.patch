@@ -36226,7 +36226,7 @@ index 514d2d1fc8694ffefe2a8dda2c4981fb3397ed64..0dee89c66fe2d4a5654319e986510d51
  
  } // namespace WebCore
 diff --git a/Source/WebCore/dom/DocumentFullscreen.cpp b/Source/WebCore/dom/DocumentFullscreen.cpp
-index fbdcf22bb187bf378cbd279b18fb784bdabceb0f..e48f2993a18cd888e392218f5f8065e7f9b34581 100644
+index fbdcf22bb187bf378cbd279b18fb784bdabceb0f..eac6826c0930209f9e1efc1c2274fc29b2207f89 100644
 --- a/Source/WebCore/dom/DocumentFullscreen.cpp
 +++ b/Source/WebCore/dom/DocumentFullscreen.cpp
 @@ -594,14 +594,18 @@ void DocumentFullscreen::exitFullscreen(CompletionHandler<void(ExceptionOr<void>
@@ -36251,6 +36251,23 @@ index fbdcf22bb187bf378cbd279b18fb784bdabceb0f..e48f2993a18cd888e392218f5f8065e7
          }
      });
  }
+@@ -782,10 +786,16 @@ void DocumentFullscreen::dispatchPendingEvents()
+     while (!pendingEvents.isEmpty()) {
+         auto [eventType, element] = pendingEvents.takeFirst();
+ 
++#if !(OS(ANDROID) && USE(SUMMIT))
+         // Gaining or losing fullscreen state may change viewport arguments
+         protect(element->document())->updateViewportArguments();
+         if (&element->document() != &document())
+             protect(document())->updateViewportArguments();
++#else
++        // Fullscreen changes none of them here, and WebPage::viewportPropertiesDidChange()
++        // fits the page into the view anew each time: at its initial zoom and scrolled to the top, after
++        // WebFullScreenManager had put the scroll position back (summit#668).
++#endif
+ 
+ #if ENABLE(VIDEO)
+         if (eventType == EventType::Change) {
 diff --git a/Source/WebCore/dom/Element.cpp b/Source/WebCore/dom/Element.cpp
 index cc9c78beeb71655e813c358b36c9efad6d150dda..bdff21f013a12d5ac421856cfa9cc541ac54ba27 100644
 --- a/Source/WebCore/dom/Element.cpp
@@ -134944,7 +134961,7 @@ index d81f3f5555ebade37a1d7e4f249b6e5417a83cb7..ecfe2db21ad14c0e543d160402cf8ff6
      auto resolvedFormData = formData->resolveBlobReferences();
      uint64_t length = 0;
 diff --git a/Source/WebCore/platform/network/soup/ResourceResponseSoup.cpp b/Source/WebCore/platform/network/soup/ResourceResponseSoup.cpp
-index 445f08d97f887e47f3b95da068279574fc4a27da..6fc521ca97e2acef7ffd17413ea6f1b792a4d73b 100644
+index 445f08d97f887e47f3b95da068279574fc4a27da..8083bdebac42b2ca2247462908fc7a222783ffa1 100644
 --- a/Source/WebCore/platform/network/soup/ResourceResponseSoup.cpp
 +++ b/Source/WebCore/platform/network/soup/ResourceResponseSoup.cpp
 @@ -30,6 +30,9 @@
@@ -134970,6 +134987,29 @@ index 445f08d97f887e47f3b95da068279574fc4a27da..6fc521ca97e2acef7ffd17413ea6f1b7
  
      auto* responseHeaders = soup_message_get_response_headers(soupMessage);
      updateFromSoupMessageHeaders(responseHeaders);
+@@ -156,10 +165,22 @@ String ResourceResponse::platformSuggestedFilename() const
+ 
+     if (contentDisposition.is8Bit())
+         contentDisposition = String::fromUTF8WithLatin1Fallback(contentDisposition.span8());
++#if USE(SUMMIT)
++    // soup_message_headers_get_content_disposition() also replaces the spaces of the name with underscores
++    // (summit#679). Everything else it takes out or replaces, sanitizeFilename() does too, so only the parameters are
++    // parsed here. A header with nothing but parameters is taken as libsoup takes it.
++    auto equals = contentDisposition.find('=');
++    auto semicolon = contentDisposition.find(';');
++    if (equals == notFound)
++        return { };
++    auto parameters = equals < semicolon ? contentDisposition : contentDisposition.substring(semicolon + 1);
++    GRefPtr<GHashTable> params = adoptGRef(soup_header_parse_semi_param_list(makeUTF8CString(parameters).legacyCStringPointer()));
++#else
+     GUniquePtr<SoupMessageHeaders> soupHeaders(soup_message_headers_new(SOUP_MESSAGE_HEADERS_RESPONSE));
+     soup_message_headers_append(soupHeaders.get(), "Content-Disposition", makeUTF8CString(contentDisposition).legacyCStringPointer());
+     GRefPtr<GHashTable> params;
+     soup_message_headers_get_content_disposition(soupHeaders.get(), nullptr, &params.outPtr());
++#endif
+     auto filename = params ? String::fromUTF8(static_cast<char*>(g_hash_table_lookup(params.get(), "filename"))) : String();
+     return sanitizeFilename(filename);
+ }
 diff --git a/Source/WebCore/platform/network/soup/SoupNetworkSession.cpp b/Source/WebCore/platform/network/soup/SoupNetworkSession.cpp
 index 8f49c13ae943b8aeacb0b5c0fb3c08060961097d..da3ed98a9c6a787f05afcc84ffa97a851ab6924c 100644
 --- a/Source/WebCore/platform/network/soup/SoupNetworkSession.cpp
@@ -157982,7 +158022,7 @@ index 0000000000000000000000000000000000000000..7260fae707832a6aa88c00a5031e933d
 +
 +} // namespace WebKit
 diff --git a/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.cpp b/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.cpp
-index 51eba53bd94d83d4ce210d46f3224f5a2af06823..7580ba0d40ff93805d6ec48910ffc593e770c1e3 100644
+index 51eba53bd94d83d4ce210d46f3224f5a2af06823..6020de5ff66054204ed6d8cf1bff38e3c1dc215b 100644
 --- a/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.cpp
 +++ b/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.cpp
 @@ -29,13 +29,18 @@
@@ -158437,7 +158477,28 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..7580ba0d40ff93805d6ec48910ffc593
      task->didGetHeaders();
  }
  
-@@ -1472,6 +1769,25 @@ void NetworkDataTaskSoup::startingCallback(SoupMessage* soupMessage, NetworkData
+@@ -1371,6 +1668,20 @@ void NetworkDataTaskSoup::didFinishDownload()
+ {
+     ASSERT(!m_response.isNull());
+     ASSERT(m_downloadOutputStream);
++#if USE(SUMMIT)
++    // libsoup reads a response whose connection will not be reused (HTTP/1.0, Connection: close) until the connection
++    // closes, whatever its Content-Length says, so a piece of the file looked like all of it (summit#679). The bytes are
++    // counted before they are decoded, so a Content-Encoding makes no difference. HTTP/2 checks the length itself.
++    if (m_soupMessage && soup_message_get_http_version(m_soupMessage.get()) != SOUP_HTTP_2_0) {
++        auto* headers = soup_message_get_response_headers(m_soupMessage.get());
++        auto* metrics = soup_message_get_metrics(m_soupMessage.get());
++        if (metrics && soup_message_headers_get_encoding(headers) == SOUP_ENCODING_CONTENT_LENGTH
++            && soup_message_metrics_get_response_body_bytes_received(metrics) < static_cast<guint64>(soup_message_headers_get_content_length(headers))) {
++            didFail(ResourceError { errorDomainWebKitInternal, 0, m_response.url(), "The connection ended before the whole file arrived"_s });
++            return;
++        }
++    }
++#endif
+     g_output_stream_close(m_downloadOutputStream.get(), nullptr, nullptr);
+     m_downloadOutputStream = nullptr;
+ 
+@@ -1472,6 +1783,25 @@ void NetworkDataTaskSoup::startingCallback(SoupMessage* soupMessage, NetworkData
          return;
  
      ASSERT(task->m_soupMessage.get() == soupMessage);
@@ -158463,7 +158524,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..7580ba0d40ff93805d6ec48910ffc593
      task->didStartRequest();
  }
  
-@@ -1543,6 +1859,14 @@ void NetworkDataTaskSoup::restartedCallback(SoupMessage* soupMessage, NetworkDat
+@@ -1543,6 +1873,14 @@ void NetworkDataTaskSoup::restartedCallback(SoupMessage* soupMessage, NetworkDat
  
  void NetworkDataTaskSoup::didRestart()
  {
@@ -183381,10 +183442,10 @@ index c31803950d4d66cc02796e2cd192d50bb31994e5..640849f11ec62305d51527982cce3b9f
  RefPtr<WebKit::WebExtension> webkitWebExtensionToImpl(WebKitWebExtension*);
  
 diff --git a/Source/WebKit/UIProcess/API/glib/WebKitWebView.cpp b/Source/WebKit/UIProcess/API/glib/WebKitWebView.cpp
-index 50cd6b7c4d09a91e325928b320296d9bc1f4fb1d..b798d025b712bd8e6a96c1a65946a2c56c244c2d 100644
+index 50cd6b7c4d09a91e325928b320296d9bc1f4fb1d..1592946ff304e57aba87389ee07699a646975ee7 100644
 --- a/Source/WebKit/UIProcess/API/glib/WebKitWebView.cpp
 +++ b/Source/WebKit/UIProcess/API/glib/WebKitWebView.cpp
-@@ -71,9 +71,23 @@
+@@ -71,9 +71,26 @@
  #include "WebKitWebResourcePrivate.h"
  #include "WebKitWebViewInternal.h"
  #include "WebKitWebViewPrivate.h"
@@ -183395,6 +183456,9 @@ index 50cd6b7c4d09a91e325928b320296d9bc1f4fb1d..b798d025b712bd8e6a96c1a65946a2c5
 +#include "SummitSpareProcess.h"
 +#include "WebProcessPool.h"
 +#include <wtf/MemoryPressureHandler.h>
++#endif
++#if USE(SUMMIT)
++#include "WebProcessProxy.h"
 +#endif
 +#if ENABLE(CONTENT_EXTENSIONS) && USE(SUMMIT) && PLATFORM(WPE)
 +#include "SummitContentBlockerWPE.h"
@@ -183408,7 +183472,7 @@ index 50cd6b7c4d09a91e325928b320296d9bc1f4fb1d..b798d025b712bd8e6a96c1a65946a2c5
  #include "WebKitWindowPropertiesPrivate.h"
  #include "WebPageMessages.h"
  #include <JavaScriptCore/APICast.h>
-@@ -82,12 +96,14 @@
+@@ -82,12 +99,14 @@
  #include <WebCore/FloatSize.h>
  #include <WebCore/JSDOMExceptionHandling.h>
  #include <WebCore/RunJavaScriptParameters.h>
@@ -183423,7 +183487,7 @@ index 50cd6b7c4d09a91e325928b320296d9bc1f4fb1d..b798d025b712bd8e6a96c1a65946a2c5
  #include <wtf/SetForScope.h>
  #include <wtf/StdLibExtras.h>
  #include <wtf/TZoneMallocInlines.h>
-@@ -140,9 +156,13 @@
+@@ -140,9 +159,13 @@
  #include "WebKitJavascriptResultPrivate.h"
  #endif
  
@@ -183438,7 +183502,7 @@ index 50cd6b7c4d09a91e325928b320296d9bc1f4fb1d..b798d025b712bd8e6a96c1a65946a2c5
  
  using namespace WebKit;
  using namespace WebCore;
-@@ -273,7 +293,7 @@ enum {
+@@ -273,7 +296,7 @@ enum {
      PROP_PAGE_ICONS,
  #endif
  
@@ -183447,7 +183511,7 @@ index 50cd6b7c4d09a91e325928b320296d9bc1f4fb1d..b798d025b712bd8e6a96c1a65946a2c5
      PROP_WEB_EXTENSION_CONTEXT,
  #endif
  
-@@ -467,7 +487,7 @@ struct _WebKitWebViewPrivate {
+@@ -467,7 +490,7 @@ struct _WebKitWebViewPrivate {
  #if ENABLE(WEBXR) && USE(OPENXR)
      bool isImmersiveModeEnabled;
  #endif
@@ -183456,7 +183520,7 @@ index 50cd6b7c4d09a91e325928b320296d9bc1f4fb1d..b798d025b712bd8e6a96c1a65946a2c5
      GWeakPtr<WebKitWebExtensionContext> webExtensionContext;
  #endif
  };
-@@ -744,7 +764,7 @@ static WebKitFaviconDatabase* webkitWebViewGetFaviconDatabase(WebKitWebView* web
+@@ -744,7 +767,7 @@ static WebKitFaviconDatabase* webkitWebViewGetFaviconDatabase(WebKitWebView* web
  }
  #endif // PLATFORM(GTK) || ENABLE(2021_GLIB_API)
  
@@ -183465,7 +183529,7 @@ index 50cd6b7c4d09a91e325928b320296d9bc1f4fb1d..b798d025b712bd8e6a96c1a65946a2c5
  WebKitWebExtensionContext* webkitWebViewGetWebExtensionContext(WebKitWebView *webView)
  {
      return webView->priv->webExtensionContext.get();
-@@ -847,6 +867,41 @@ static bool webkitWebViewIsConstructed(WebKitWebView* webView)
+@@ -847,6 +870,41 @@ static bool webkitWebViewIsConstructed(WebKitWebView* webView)
      return !!webView->priv->loadObserver;
  }
  
@@ -183507,7 +183571,7 @@ index 50cd6b7c4d09a91e325928b320296d9bc1f4fb1d..b798d025b712bd8e6a96c1a65946a2c5
  static void webkitWebViewUpdateSettings(WebKitWebView* webView)
  {
      // The "settings" property is set on construction, and in that
-@@ -857,6 +912,10 @@ static void webkitWebViewUpdateSettings(WebKitWebView* webView)
+@@ -857,6 +915,10 @@ static void webkitWebViewUpdateSettings(WebKitWebView* webView)
  
      Ref page = getPage(webView);
      WebKitSettings* settings = webView->priv->settings.get();
@@ -183518,7 +183582,7 @@ index 50cd6b7c4d09a91e325928b320296d9bc1f4fb1d..b798d025b712bd8e6a96c1a65946a2c5
      page->setPreferences(*webkitSettingsGetPreferences(settings));
      page->setCanRunModal(webkit_settings_get_allow_modal_dialogs(settings));
      page->setCustomUserAgent(String::fromUTF8(webkit_settings_get_user_agent(settings)));
-@@ -907,6 +966,11 @@ static Ref<API::PageConfiguration> webkitWebViewCreatePageConfiguration(WebKitWe
+@@ -907,6 +969,11 @@ static Ref<API::PageConfiguration> webkitWebViewCreatePageConfiguration(WebKitWe
      auto pageConfiguration = API::PageConfiguration::create();
      pageConfiguration->setProcessPool(&webkitWebContextGetProcessPool(priv->context.get()));
      pageConfiguration->setPreferences(webkitSettingsGetPreferences(priv->settings.get()));
@@ -183530,7 +183594,7 @@ index 50cd6b7c4d09a91e325928b320296d9bc1f4fb1d..b798d025b712bd8e6a96c1a65946a2c5
      pageConfiguration->preferences().setAllowTestOnlyIPC(pageConfiguration->allowTestOnlyIPC());
      pageConfiguration->preferences().setUsesSingleWebProcess(pageConfiguration->processPool().usesSingleWebProcess());
      pageConfiguration->setRelatedPage(priv->relatedView ? &webkitWebViewGetPage(priv->relatedView) : nullptr);
-@@ -924,7 +988,7 @@ static Ref<API::PageConfiguration> webkitWebViewCreatePageConfiguration(WebKitWe
+@@ -924,7 +991,7 @@ static Ref<API::PageConfiguration> webkitWebViewCreatePageConfiguration(WebKitWe
          break;
      }
  
@@ -183539,7 +183603,7 @@ index 50cd6b7c4d09a91e325928b320296d9bc1f4fb1d..b798d025b712bd8e6a96c1a65946a2c5
      if (WebKitWebExtensionContext *ctx = webkitWebViewGetWebExtensionContext(webView); priv->webExtensionMode != WEBKIT_WEB_EXTENSION_MODE_NONE && ctx) {
          RefPtr<WebExtensionContext> context = webkitWebExtensionContextToImpl(ctx);
          pageConfiguration->setCrossOriginAccessControlCheckEnabled(false);
-@@ -950,6 +1014,20 @@ static Ref<API::PageConfiguration> webkitWebViewCreatePageConfiguration(WebKitWe
+@@ -950,6 +1017,20 @@ static Ref<API::PageConfiguration> webkitWebViewCreatePageConfiguration(WebKitWe
  
      pageConfiguration->setDefaultWebsitePolicies(webkitWebsitePoliciesGetWebsitePolicies(priv->websitePolicies.get()));
  
@@ -183560,7 +183624,7 @@ index 50cd6b7c4d09a91e325928b320296d9bc1f4fb1d..b798d025b712bd8e6a96c1a65946a2c5
      return pageConfiguration;
  }
  
-@@ -965,6 +1043,14 @@ static void webkitWebViewCreatePage(WebKitWebView* webView, Ref<API::PageConfigu
+@@ -965,6 +1046,14 @@ static void webkitWebViewCreatePage(WebKitWebView* webView, Ref<API::PageConfigu
          webView->priv->view = WKWPE::ViewPlatform::create(webkit_web_view_get_display(webView), configuration.get());
          if (auto* wpeView = webView->priv->view->wpeView())
              g_signal_connect_object(wpeView, "closed", G_CALLBACK(webkitWebViewClosePage), webView, G_CONNECT_SWAPPED);
@@ -183575,7 +183639,7 @@ index 50cd6b7c4d09a91e325928b320296d9bc1f4fb1d..b798d025b712bd8e6a96c1a65946a2c5
          return;
  #if USE(LIBWPE)
      }
-@@ -1061,7 +1147,7 @@ static void webkitWebViewConstructed(GObject* object)
+@@ -1061,7 +1150,7 @@ static void webkitWebViewConstructed(GObject* object)
      }
  #endif
  
@@ -183584,7 +183648,7 @@ index 50cd6b7c4d09a91e325928b320296d9bc1f4fb1d..b798d025b712bd8e6a96c1a65946a2c5
      if (!priv->websitePolicies && priv->webExtensionMode != WEBKIT_WEB_EXTENSION_MODE_NONE)
          priv->websitePolicies = adoptGRef(webkit_website_policies_new_with_policies("autoplay", WEBKIT_AUTOPLAY_ALLOW, nullptr));
  #endif
-@@ -1070,6 +1156,10 @@ static void webkitWebViewConstructed(GObject* object)
+@@ -1070,6 +1159,10 @@ static void webkitWebViewConstructed(GObject* object)
  
      Ref configuration = priv->relatedView && priv->relatedView->priv->configurationForNextRelatedView ? priv->relatedView->priv->configurationForNextRelatedView.releaseNonNull() : webkitWebViewCreatePageConfiguration(webView);
      webkitWebViewCreatePage(webView, WTF::move(configuration));
@@ -183595,7 +183659,7 @@ index 50cd6b7c4d09a91e325928b320296d9bc1f4fb1d..b798d025b712bd8e6a96c1a65946a2c5
      webkitWebContextWebViewCreated(priv->context.get(), webView);
  
      priv->loadObserver = PageLoadStateObserver::create(webView);
-@@ -1205,7 +1295,7 @@ static void webkitWebViewSetProperty(GObject* object, guint propId, const GValue
+@@ -1205,7 +1298,7 @@ static void webkitWebViewSetProperty(GObject* object, guint propId, const GValue
      case PROP_DEFAULT_CONTENT_SECURITY_POLICY:
          webView->priv->defaultContentSecurityPolicy = UTF8CString::unsafeFromUTF8(g_value_get_string(value));
          break;
@@ -183604,7 +183668,7 @@ index 50cd6b7c4d09a91e325928b320296d9bc1f4fb1d..b798d025b712bd8e6a96c1a65946a2c5
      case PROP_WEB_EXTENSION_CONTEXT:
          webView->priv->webExtensionContext.reset(static_cast<WebKitWebExtensionContext*>(g_value_get_object(value)));
          break;
-@@ -1340,7 +1430,7 @@ static void webkitWebViewGetProperty(GObject* object, guint propId, GValue* valu
+@@ -1340,7 +1433,7 @@ static void webkitWebViewGetProperty(GObject* object, guint propId, GValue* valu
          g_value_set_boxed(value, webkit_web_view_get_page_icons(webView));
          break;
  #endif
@@ -183613,7 +183677,7 @@ index 50cd6b7c4d09a91e325928b320296d9bc1f4fb1d..b798d025b712bd8e6a96c1a65946a2c5
      case PROP_WEB_EXTENSION_CONTEXT:
          g_value_set_object(value, webkitWebViewGetWebExtensionContext(webView));
          break;
-@@ -1962,7 +2052,7 @@ static void webkit_web_view_class_init(WebKitWebViewClass* webViewClass)
+@@ -1962,7 +2055,7 @@ static void webkit_web_view_class_init(WebKitWebViewClass* webViewClass)
          FALSE,
          WEBKIT_PARAM_READABLE);
  
@@ -183622,7 +183686,7 @@ index 50cd6b7c4d09a91e325928b320296d9bc1f4fb1d..b798d025b712bd8e6a96c1a65946a2c5
      /**
       * WebKitWebView:web-extension-context:
       *
-@@ -2808,8 +2898,64 @@ void webkitWebViewWillStartLoad(WebKitWebView* webView)
+@@ -2808,8 +2901,64 @@ void webkitWebViewWillStartLoad(WebKitWebView* webView)
          error.get());
  }
  
@@ -183687,7 +183751,7 @@ index 50cd6b7c4d09a91e325928b320296d9bc1f4fb1d..b798d025b712bd8e6a96c1a65946a2c5
      WebKitWebViewPrivate* priv = webView->priv;
      switch (loadEvent) {
      case WEBKIT_LOAD_STARTED:
-@@ -3243,6 +3389,12 @@ void webkitWebViewPopulateContextMenu(WebKitWebView* webView, const Vector<WebCo
+@@ -3243,6 +3392,12 @@ void webkitWebViewPopulateContextMenu(WebKitWebView* webView, const Vector<WebCo
          webkit_context_menu_set_user_data(WEBKIT_CONTEXT_MENU(contextMenu.get()), userData);
      if (auto* contextMenuProxy = getPage(webView).activeContextMenu())
          webkitContextMenuSetPosition(contextMenu.get(), contextMenuProxy->menuLocation());
@@ -183700,7 +183764,7 @@ index 50cd6b7c4d09a91e325928b320296d9bc1f4fb1d..b798d025b712bd8e6a96c1a65946a2c5
  
      GRefPtr<WebKitHitTestResult> hitTestResult = adoptGRef(webkitHitTestResultCreate(hitTestResultData));
      gboolean returnValue;
-@@ -3785,6 +3937,128 @@ void webkit_web_view_load_request(WebKitWebView* webView, WebKitURIRequest* requ
+@@ -3785,6 +3940,142 @@ void webkit_web_view_load_request(WebKitWebView* webView, WebKitURIRequest* requ
      getPage(webView).loadRequest(WTF::move(resourceRequest));
  }
  
@@ -183826,10 +183890,24 @@ index 50cd6b7c4d09a91e325928b320296d9bc1f4fb1d..b798d025b712bd8e6a96c1a65946a2c5
 +#endif
 +#endif
 +
++#if USE(SUMMIT)
++// Energy Saver (Summit #626; Linux and Android): every page's low power mode,
++// as WebKit's LowPowerModeNotifier sets it when power-profiles-daemon saves
++// power (30 rendering updates a second, wider timer alignment); off gives the
++// pages that notifier's own state back. Pages of web processes started later
++// get it too. Main thread.
++extern "C" WEBKIT_API void webkit_summit_set_low_power_mode(gboolean enabled);
++
++void webkit_summit_set_low_power_mode(gboolean enabled)
++{
++    WebProcessProxy::setLowPowerModeSummit(enabled);
++}
++#endif
++
  /**
   * webkit_web_view_get_page_id:
   * @web_view: a #WebKitWebView
-@@ -6327,3 +6601,143 @@ void webkitWebViewLoadServiceWorker(WebKitWebView* webView, const URL& url, bool
+@@ -6327,3 +6618,143 @@ void webkitWebViewLoadServiceWorker(WebKitWebView* webView, const URL& url, bool
          completionHandler(success);
      });
  }
@@ -193254,10 +193332,10 @@ index 79fdb7699f9cf3593d7865a50948a0bd3cc7b06b..2c61901be6a9407abed02a3e7f641c9d
  
 diff --git a/Source/WebKit/UIProcess/API/wpe/SummitDiagnosticsWPE.cpp b/Source/WebKit/UIProcess/API/wpe/SummitDiagnosticsWPE.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..08f99917c5be40ff118b964950b771ccc9d57972
+index 0000000000000000000000000000000000000000..f666ec818ce5930ccdb2f5d33b736f3a9b1f7e48
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/API/wpe/SummitDiagnosticsWPE.cpp
-@@ -0,0 +1,189 @@
+@@ -0,0 +1,179 @@
 +/* Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +// Summit for Linux: engine internals for the browser's debugging tools (its
@@ -193432,16 +193510,6 @@ index 0000000000000000000000000000000000000000..08f99917c5be40ff118b964950b771cc
 +        malloc_trim(0);
 +#endif
 +    })->detach();
-+}
-+
-+// Energy Saver (Summit #626): every page's low power mode, as WebKit's
-+// LowPowerModeNotifier sets it when power-profiles-daemon saves power (30
-+// rendering updates a second, wider timer alignment); off gives the pages
-+// that notifier's own state back. Pages of web processes started later get
-+// it too. Main thread.
-+WK_EXPORT void webkit_summit_set_low_power_mode(gboolean enabled)
-+{
-+    WebProcessProxy::setLowPowerModeSummit(enabled);
 +}
 +
 +} // extern "C"
@@ -310034,6 +310102,83 @@ index 23d7607afabe58ed6cf2f6d4c62b775f3a0dfd16..47e23a0d10cc9310fb97db6c1b22f62d
  
 -#endif // ENABLE(WK_WEB_EXTENSIONS)
 +#endif // ENABLE(WK_WEB_EXTENSIONS) && !USE(SUMMIT_EXTENSIONS)
+diff --git a/Source/WebKit/WebProcess/FullScreen/WebFullScreenManager.cpp b/Source/WebKit/WebProcess/FullScreen/WebFullScreenManager.cpp
+index 7ac006504fe7bdcfde49ed8d95519f63aef27df2..c4e21291a29f8ce1a962217f293bf2edbbbcfef7 100644
+--- a/Source/WebKit/WebProcess/FullScreen/WebFullScreenManager.cpp
++++ b/Source/WebKit/WebProcess/FullScreen/WebFullScreenManager.cpp
+@@ -493,6 +493,9 @@ void WebFullScreenManager::performEnterFullScreen()
+     if (RefPtr page = m_page->corePage()) {
+         if (RefPtr view = protect(page->mainFrame())->virtualView())
+             m_scrollPosition = view->scrollPosition();
++#if USE(SUMMIT)
++        m_scrollPositionPageScale = page->pageScaleFactor();
++#endif
+     }
+ 
+     if (m_pendingMode == HTMLMediaElementEnums::VideoFullscreenModeInWindow) {
+@@ -785,7 +788,11 @@ void WebFullScreenManager::didExitFullScreen(CompletionHandler<void()>&& complet
+         // Make sure overflow: hidden is unapplied from the root element before restoring.
+         RefPtr view = localMainFrame->view();
+         view->forceLayout();
++#if USE(SUMMIT)
++        view->setScrollPosition(scrollPositionAtCurrentPageScale(m_scrollPosition));
++#else
+         view->setScrollPosition(m_scrollPosition);
++#endif
+     }
+ }
+ 
+@@ -1009,7 +1016,23 @@ void WebFullScreenManager::saveScrollPositionInMainFrame()
+         return;
+     if (RefPtr view = localMainFrame->view())
+         m_mainFrameScrollPositionToRestore = view->scrollPosition();
++#if USE(SUMMIT)
++    if (RefPtr page = m_page->corePage())
++        m_scrollPositionPageScale = page->pageScaleFactor();
++#endif
++}
++
++#if USE(SUMMIT)
++// Scroll positions are in scaled coordinates, and the page's scale can change in fullscreen: on a phone, a page laid
++// out wider than the screen is fitted to it again when a video turns the screen to landscape (summit#668).
++IntPoint WebFullScreenManager::scrollPositionAtCurrentPageScale(IntPoint position) const
++{
++    RefPtr page = m_page->corePage();
++    if (page && m_scrollPositionPageScale > 0 && page->pageScaleFactor() != m_scrollPositionPageScale)
++        position.scale(page->pageScaleFactor() / m_scrollPositionPageScale);
++    return position;
+ }
++#endif
+ 
+ void WebFullScreenManager::exitFullScreenInMainFrame(CompletionHandler<void()>&& completionHandler)
+ {
+@@ -1023,7 +1046,11 @@ void WebFullScreenManager::exitFullScreenInMainFrame(CompletionHandler<void()>&&
+             document->updateLayout();
+         if (auto scrollPosition = std::exchange(m_mainFrameScrollPositionToRestore, std::nullopt)) {
+             if (RefPtr view = localMainFrame->view())
++#if USE(SUMMIT)
++                view->setScrollPosition(scrollPositionAtCurrentPageScale(*scrollPosition));
++#else
+                 view->setScrollPosition(*scrollPosition);
++#endif
+         }
+     }
+     completionHandler();
+diff --git a/Source/WebKit/WebProcess/FullScreen/WebFullScreenManager.h b/Source/WebKit/WebProcess/FullScreen/WebFullScreenManager.h
+index 0f6d109600de050765f95e4d3398448d0d29ef0e..c8eb339f622b9639cb1fb2611e1514fb4eb17c16 100644
+--- a/Source/WebKit/WebProcess/FullScreen/WebFullScreenManager.h
++++ b/Source/WebKit/WebProcess/FullScreen/WebFullScreenManager.h
+@@ -112,6 +112,10 @@ protected:
+     WebCore::IntRect m_finalFrameInMainFrameCoordinates;
+     WebCore::IntPoint m_scrollPosition;
+     std::optional<WebCore::IntPoint> m_mainFrameScrollPositionToRestore;
++#if USE(SUMMIT)
++    WebCore::IntPoint scrollPositionAtCurrentPageScale(WebCore::IntPoint) const;
++    float m_scrollPositionPageScale { 1 };
++#endif
+     const Ref<WebPage> m_page;
+     RefPtr<WebCore::Element> m_element;
+     WeakPtr<WebCore::Element, WebCore::WeakPtrImplWithEventTargetData> m_elementToRestore;
 diff --git a/Source/WebKit/WebProcess/GPU/graphics/RemoteGraphicsContextGLProxy.cpp b/Source/WebKit/WebProcess/GPU/graphics/RemoteGraphicsContextGLProxy.cpp
 index 2541ced76c686d1b10ee6b2f9976385526d88186..e28c09b95b8926531f040c9f7dd1a0613c060dd6 100644
 --- a/Source/WebKit/WebProcess/GPU/graphics/RemoteGraphicsContextGLProxy.cpp
