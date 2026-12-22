@@ -29,6 +29,8 @@
 #include "LinkPrivacyPreferences.h"
 #include "NetworkPreferences.h"
 #include "ScrollingPanel.h"
+#include "SettingsSearch.h"
+#include "core/SettingsIndex.h"
 #include "core/Address.h"
 #include "core/OwnConnections.h"
 #include "core/Profile.h"
@@ -822,11 +824,15 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
     AddSection("links", protocols);
     AddSection("developer", developer);
     fSections->ItemAt(0)->SetMarked(true);
+    fSearch = new SettingsSearch();
+    pages->AddChild(fSearch);
+    AddShortcut('F', B_COMMAND_KEY, new BMessage(kSettingsSearchFocus));
     BLayoutBuilder::Group<>(this, B_VERTICAL, 0)
         .AddGroup(B_HORIZONTAL)
             .SetInsets(B_USE_WINDOW_SPACING, B_USE_SMALL_SPACING, B_USE_WINDOW_SPACING, 0)
             .Add(new BMenuField("section", "Section:", fSections))
             .AddGlue()
+            .Add(fSearch->Field())
         .End()
         .Add(pages);
     // What the window adds around a section: the section menu, the insets
@@ -1666,8 +1672,13 @@ void PreferencesWindow::MessageReceived(BMessage* message)
             if (fTor) fTor->ShowTorState(nlohmann::json::parse(message->GetString("state", "{}"), nullptr, false));
             break;
 #endif
+        case kSettingsSearchChanged: case kSettingsSearchChosen: case kSettingsSearchReveal: case kSettingsSearchSeen:
+        case kSettingsSearchFocus:
+            SearchMessage(message);
+            break;
         case kShowPreferences:
             Activate();
+            if (message->HasString("tab")) fSearch->Clear();
             if (const char* tab = nullptr; message->FindString("tab", &tab) == B_OK && tab) {
                 if (std::strcmp(tab, "tor") == 0) tab = "privacy";
                 int32 index = 0;
@@ -1746,7 +1757,70 @@ void PreferencesWindow::DispatchMessage(BMessage* message, BHandler* handler)
         return;
     }
 #endif
+    if (message && message->what == B_KEY_DOWN && fSearch && fSearch->KeyDown(*message)) return;
     BWindow::DispatchMessage(message, handler);
+}
+
+// Search in Preferences (#727).
+void PreferencesWindow::SearchMessage(BMessage* message)
+{
+    auto sectionIndex = [this](std::string_view id) -> int32 {
+        for (int32 i = 0; auto* item = fSections->ItemAt(i); ++i)
+            if (id == item->Message()->GetString("tab", "")) return i;
+        return -1;
+    };
+    switch (message->what) {
+    case kSettingsSearchFocus:
+        fSearch->Field()->MakeFocus();
+        fSearch->Field()->TextView()->SelectAll();
+        break;
+    case kSettingsSearchChanged: {
+        const int32 section = std::max<int32>(0, fSections->IndexOf(fSections->FindMarked()));
+        if (fSearch->Active()) {
+            std::vector<std::pair<std::string, BView*>> sections;
+            for (int32 i = 0; auto* item = fSections->ItemAt(i); ++i)
+                sections.emplace_back(item->Message()->GetString("tab", ""), fSectionContents[i]);
+            fSearch->Update(sections);
+            fPages->SetVisibleItem(fPages->IndexOfView(fSearch));
+        } else if (fPages->VisibleIndex() != section) fPages->SetVisibleItem(section);
+        break;
+    }
+    case kSettingsSearchChosen: {
+        const std::string id = message->GetString("id", "");
+        const auto* setting = settings::Find(id);
+        if (!setting) {
+            // From the list itself.
+            if (id.empty()) fSearch->ChooseCurrent();
+            break;
+        }
+        if (const auto* before = settings::Find(fRevealing); before)
+            if (const int32 index = sectionIndex(settings::SectionOn(*before, settings::kAirOS)); index >= 0)
+                HighlightInPanel(fSectionContents[index], nullptr);
+        const auto section = settings::SectionOn(*setting, settings::kAirOS);
+        if (sectionIndex(section) < 0) break;
+        BMessage show(kShowPreferences);
+        show.AddString("tab", std::string(section).c_str());
+        PostMessage(&show);
+        // The window takes the section's size first.
+        fRevealing = id;
+        BMessage reveal(kSettingsSearchReveal);
+        fRevealRunner = std::make_unique<BMessageRunner>(BMessenger(this), &reveal, 150000, 1);
+        break;
+    }
+    case kSettingsSearchReveal: case kSettingsSearchSeen: {
+        const auto* setting = settings::Find(fRevealing);
+        const int32 index = setting ? sectionIndex(settings::SectionOn(*setting, settings::kAirOS)) : -1;
+        if (index < 0) break;
+        if (message->what == kSettingsSearchSeen) {
+            HighlightInPanel(fSectionContents[index], nullptr);
+            break;
+        }
+        SettingsSearch::Reveal(fSectionContents[index], fRevealing);
+        BMessage seen(kSettingsSearchSeen);
+        fRevealRunner = std::make_unique<BMessageRunner>(BMessenger(this), &seen, 2000000, 1);
+        break;
+    }
+    }
 }
 
 bool PreferencesWindow::QuitRequested()

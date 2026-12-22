@@ -380,6 +380,12 @@ scorer: the name first, then other words, then several words in any order,
 then everything in a section whose name was typed. The header says how a
 front end shows a result and goes to its row. What is typed is not kept.
 
+On air/OS the field is at the top right of the Preferences window (Command-F
+from anywhere in it). The results take the place of the section: the arrow
+keys choose, Return or a click goes to the setting, which gets the focus and,
+for two seconds, a frame around it; Escape goes back to the section.
+`src/ui/SettingsSearch.{h,cpp}` finds a setting's view by its id.
+
 `summit_settings_index` checks that ids are unique, that every section exists
 in `Commands.cpp` and that each platform's sources still have the row, so a
 setting that is added, renamed or removed changes its line in the same

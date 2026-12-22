@@ -480,7 +480,7 @@ def main():
                    # The shield button and its panel (#319).
                    'src/core/PageProtections.cpp', 'src/core/PrivacyTest.cpp', 'src/ui/ShieldPanel.cpp', 'src/ui/BrowserWindowShields.cpp', 'src/ui/ContainerPreferences.cpp', 'src/ui/BrowserWindowContainers.cpp', 'src/ui/Vpn.cpp', 'src/ui/BrowserWindowVpn.cpp', 'src/ui/TranslateWindow.cpp', 'src/ui/LanguagePreferences.cpp',
                    # Fingerprinting protection (#322, #323).
-                   'src/core/Fingerprinting.cpp', 'src/ui/FingerprintingPreferences.cpp', 'src/ui/ScrollingPanel.cpp',
+                   'src/core/Fingerprinting.cpp', 'src/ui/FingerprintingPreferences.cpp', 'src/ui/ScrollingPanel.cpp', 'src/ui/SettingsSearch.cpp',
                    # Link privacy, network settings and forgetting sites (#324-#329, #338).
                    'src/core/LinkPrivacy.cpp', 'src/core/NetworkSettings.cpp', 'src/core/SiteForgetting.cpp',
                    'src/core/Tor.cpp', 'src/ui/TorService.cpp', 'src/ui/BrowserWindowTor.cpp', 'src/ui/TorPreferences.cpp',

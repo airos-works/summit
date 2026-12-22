@@ -156,6 +156,11 @@ private:
     // Sizes the window to show the section without scrolling, as far as the
     // screen allows.
     void FitSection(int32 index);
+    // Search in Preferences (#727), SettingsSearch.h.
+    class SettingsSearch* fSearch = nullptr;
+    std::string fRevealing;
+    std::unique_ptr<BMessageRunner> fRevealRunner;
+    void SearchMessage(BMessage*);
     BPopUpMenu* fSections;
     BCardLayout* fPages;
     // Each section's settings, by index, and the window around them.

@@ -10,7 +10,7 @@ namespace {
 class ScrollingTarget : public BView {
 public:
     explicit ScrollingTarget(BView* content)
-        : BView("scrolling-panel", B_FRAME_EVENTS | B_SUPPORTS_LAYOUT | B_SCROLL_VIEW_AWARE | B_DRAW_ON_CHILDREN)
+        : BView("scrolling-panel", B_WILL_DRAW | B_FRAME_EVENTS | B_SUPPORTS_LAYOUT | B_SCROLL_VIEW_AWARE | B_DRAW_ON_CHILDREN)
         , fContent(content)
     {
         SetViewUIColor(B_PANEL_BACKGROUND_COLOR);
@@ -35,6 +35,31 @@ public:
         BView::ScrollTo(where);
         // Nested list views can leave stale pixels when scrolled into view.
         if (Bounds().LeftTop() != before) Invalidate();
+    }
+
+    void Highlight(BView* view)
+    {
+        fHighlight = view ? ConvertFromScreen(view->ConvertToScreen(view->Bounds())).InsetByCopy(-5, -4) : BRect();
+        if (view) {
+            // With some room around it; a list taller than the panel from its top.
+            const BRect bounds = Bounds();
+            float y = bounds.top;
+            if (fHighlight.bottom + 24 > y + bounds.Height()) y = fHighlight.bottom + 24 - bounds.Height();
+            if (fHighlight.top - 24 < y) y = fHighlight.top - 24;
+            if (auto* bar = ScrollBar(B_VERTICAL)) bar->SetValue(y);
+        }
+        Invalidate();
+    }
+
+    void DrawAfterChildren(BRect) override
+    {
+        if (!fHighlight.IsValid()) return;
+        PushState();
+        SetDrawingMode(B_OP_ALPHA);
+        SetHighColor(ui_color(B_KEYBOARD_NAVIGATION_COLOR));
+        SetPenSize(2);
+        StrokeRoundRect(fHighlight, 4, 4);
+        PopState();
     }
 
 private:
@@ -63,6 +88,7 @@ private:
     }
 
     BView* fContent;
+    BRect fHighlight;
 };
 
 } // namespace
@@ -70,6 +96,11 @@ private:
 BScrollView* MakeScrollingPanel(BView* content)
 {
     return new BScrollView("section-scroll", new ScrollingTarget(content), 0, true, true, B_NO_BORDER);
+}
+
+void HighlightInPanel(BView* content, BView* view)
+{
+    if (auto* panel = dynamic_cast<ScrollingTarget*>(content->Parent())) panel->Highlight(view);
 }
 
 } // namespace summit
