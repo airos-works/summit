@@ -37,7 +37,8 @@ struct ImportOutcome {
 };
 // Reads what path holds (ReadImport; WebPositive's folder with its history),
 // copies it into the profile and announces the change. Any thread.
-ImportOutcome ImportBookmarksFrom(SharedProfile& shared, const std::filesystem::path& path, bool history);
+// source: the browser's name, when it is known better than the file says.
+ImportOutcome ImportBookmarksFrom(SharedProfile& shared, const std::filesystem::path& path, bool history, const std::string& source = {});
 // Writes every bookmark to path as Netscape bookmarks HTML (text/html);
 // returns how many, with error set when it could not.
 size_t ExportBookmarksFile(SharedProfile& shared, const char* path, std::string& error);

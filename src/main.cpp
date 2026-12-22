@@ -45,6 +45,7 @@
 #include "ui/McpApproval.h"
 #include "ui/SitePermissions.h"
 #include "ui/BookmarkImport.h"
+#include "ui/BrowserImportWindow.h"
 #include "ui/UpdateChecker.h"
 #include "ui/PageTranslation.h"
 #include "ui/SafeBrowsingService.h"
@@ -1353,6 +1354,29 @@ public:
             options.frame = CascadedFrame();
             OpenWindow(options);
             if (fWebKitContext) fWebKitContext->NotifySessionsChanged();
+            return;
+        }
+        // Another browser's open tabs (#726): a window as a saved one, its
+        // tabs load when they are first shown.
+        if (message->what == summit::kOpenImportedWindow) {
+            if (fQuitting) return;
+            summit::BrowserWindowOptions options;
+            const char* url = nullptr;
+            for (int32 i = 0; message->FindString("url", i, &url) == B_OK; ++i) {
+                options.session.tabs.push_back({url, message->GetString("title", i, "")});
+                // Pinned tabs come first, as everywhere.
+                if (message->GetBool("pinned", i, false) && options.session.pinned == size_t(i)) {
+                    ++options.session.pinned;
+                    options.session.pinTargets.push_back(url);
+                }
+            }
+            if (options.session.tabs.empty()) return;
+            options.session.selected = std::min<size_t>(std::max<int32>(0, message->GetInt32("selected", 0)), options.session.tabs.size() - 1);
+            if (!fWindows.empty()) options.frame = CascadedFrame();
+            OpenWindow(options);
+            // What the import says is not left behind the new window.
+            BMessenger report;
+            if (message->FindMessenger("report", &report) == B_OK) report.SendMessage(summit::kOpenImportedWindow);
             return;
         }
 #endif

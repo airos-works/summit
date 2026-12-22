@@ -1247,6 +1247,11 @@ uses it; bookmarks and history stay with `BookmarkIO`.
   on Windows keeps its cookies to itself while it runs; the import then says to
   close it.
 - Passwords and keys are never logged, and are wiped from memory after use.
+- On air/OS: **File › Import from Another Browser…**
+  (`src/ui/BrowserImportWindow`). Passwords and cookies are not ticked to
+  begin with. An account or a cookie that is there already stays, unless
+  replacing passwords is ticked; cookies go to the ordinary windows' store.
+  The window then says what came over and what was left out.
 - `tests/BrowserImportTests.cpp` reads fixtures written by Chromium 159,
   Firefox 162 and 72, and Falkon. The Windows key formats are tested with data
   made for the test.

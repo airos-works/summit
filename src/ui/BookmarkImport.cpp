@@ -133,7 +133,7 @@ static std::string Count(size_t count, const char* one, const char* many)
     return std::to_string(count) + " " + (count == 1 ? one : many);
 }
 
-ImportOutcome ImportBookmarksFrom(SharedProfile& shared, const std::filesystem::path& path, bool history)
+ImportOutcome ImportBookmarksFrom(SharedProfile& shared, const std::filesystem::path& path, bool history, const std::string& source)
 {
     ImportOutcome outcome;
     BookmarkImportOptions options;
@@ -150,6 +150,7 @@ ImportOutcome ImportBookmarksFrom(SharedProfile& shared, const std::filesystem::
         outcome.message = error;
         return outcome;
     }
+    if (!source.empty()) imported.source = source;
     if (history && imported.source == "WebPositive") ReadWebPositiveHistory(imported.history);
     const std::string folderTitle = "Imported from " + imported.source;
     BookmarkImportResult result;

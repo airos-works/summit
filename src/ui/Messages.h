@@ -457,4 +457,6 @@ constexpr uint32 kAddSearchEngine = 'adse';
 constexpr uint32 kSyncTabsCommand = 'sytb';
 // View › New Live Folder… (#737).
 constexpr uint32 kNewLiveFolder = 'nlvf';
+// File › Import from Another Browser… (#726, BrowserImportWindow.h).
+constexpr uint32 kImportFromBrowser = 'imfb';
 }

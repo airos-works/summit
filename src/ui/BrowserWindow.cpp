@@ -36,6 +36,7 @@
 #include "LinkPrivacyService.h"
 #include "BookmarkEditor.h"
 #include "BookmarkImport.h"
+#include "BrowserImportWindow.h"
 #if SUMMIT_MODERN_WEBKIT
 #include "DevToolsWindow.h"
 #include "PageSourceWindow.h"
@@ -1597,6 +1598,7 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
 #endif
     file->AddSeparatorItem();
     AddItem(file, "Import Bookmarks and History…", kImportBookmarks);
+    AddItem(file, "Import from Another Browser…", kImportFromBrowser);
     AddItem(file, "Export Bookmarks…", kExportBookmarks);
     file->AddSeparatorItem();
     AddItem(file, "Close Window", kCloseWindow, 'W', B_SHIFT_KEY);
@@ -9378,6 +9380,23 @@ void BrowserWindow::MessageReceived(BMessage* message)
             break;
         }
         case kImportBookmarks: ShowBookmarkImportWindow(fShared, Frame()); break;
+#if SUMMIT_MODERN_WEBKIT
+        case kImportFromBrowser: {
+            // Cookies go through a page of this window's ordinary store; a
+            // private window has none, and the import then says so.
+            ShowBrowserImportWindow(fShared, Frame(), [target = BMessenger(this)](const std::function<void(BWebKitView&)>& function) {
+                BLooper* looper = nullptr;
+                if (!target.LockTarget()) return false;
+                target.Target(&looper);
+                auto* window = dynamic_cast<BrowserWindow*>(looper);
+                auto* page = window ? window->OrdinaryPage() : nullptr;
+                if (page) function(*page);
+                if (looper) looper->Unlock();
+                return page != nullptr;
+            });
+            break;
+        }
+#endif
 #if SUMMIT_MODERN_WEBKIT
         case kShowFirstRun: {
             // The first-run setup (#647) as a sheet over this window.
