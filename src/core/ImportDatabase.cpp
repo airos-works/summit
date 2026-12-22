@@ -46,7 +46,7 @@ std::string Stamp(const std::filesystem::path& source)
         const auto size = std::filesystem::file_size(path, missing);
         if (missing) stamp += "-,";
         else stamp += std::to_string(size) + ":"
-            + std::to_string(std::filesystem::last_write_time(path, ignored).time_since_epoch().count()) + ",";
+            + std::to_string(static_cast<long long>(std::filesystem::last_write_time(path, ignored).time_since_epoch().count())) + ",";
     }
     return stamp;
 }
