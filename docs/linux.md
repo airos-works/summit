@@ -1846,78 +1846,106 @@ bordered and transformed frames and navigation. Compare with references
 rendered with isolation off, since some references use cross-site
 iframes too. These are display checks with Summit, outside WebKitTestRunner.
 
-#### Remote frames on WPE (18 December 2026)
+#### Remote frames on WPE
 
-Since 18 December the engine composites cross-site frames on WPE, as
-WinCairo does, using the same buffers a page uses:
+With the switch on, a cross-site frame is rendered in its own process and
+shown in the parent page's layer for the iframe. Since 22 December 2026:
 
-- **Child process.** A page whose main frame is remote renders its root
-  frame into the page's own surface (`AcceleratedSurface`), sized to the
-  frame (`LayerTreeHost`). It tells the UI process the frame and surface
-  (`DidCreateRemoteFrameSurfaceHaiku`) instead of entering compositing
-  mode in the view. A process that holds several root frames of one page
-  shows none of them. One surface cannot show several frames.
-- **UI process** (`RemoteFrameSurfaceRelayHaiku.cpp`). It takes the
-  child surface's buffer and frame messages and passes them to the
-  parent frame's process. It acknowledges each frame to the child, and
-  passes buffer releases from the parent back to it.
-- **Parent process** (`WebPageRemoteFramesHaiku.cpp`).
-  `GraphicsLayerCoordinated::setContentsToPlatformLayerHost()` gives the
-  iframe's layer a buffer proxy, as video uses. Shared-memory frames are
-  copied and returned at once. DMA-BUF frames are shown as they are and
-  released when the compositor replaces them. Clipping, transforms,
-  scrolling and opacity come from the parent's layer tree.
-- **Input** needs no separate routing: the frame that receives a click
-  is now the one the user sees.
-- **Accessibility (AT-SPI).** The child page's root is not bound to the
-  view. The UI process passes it to the parent process, and the parent's
-  `AXRemoteFrame` (role unknown) gives it as its one child. A screen
-  reader walking down the parent's tree reaches the frame's content in
-  the other process.
+- **Child process.** A page whose main frame is in another process exists
+  only for that page's cross-site frames. It paints them on the CPU without
+  compositing (`NonCompositedFrameRenderer`), so the process needs no GL
+  context. WebGL still makes its own when a frame asks for one. All root
+  frames of the page in this process are in one picture, each in its own slot
+  (`WebPage::remoteRootFrameSlotsHaiku()`).
+  `SUMMIT_REMOTE_FRAME_COMPOSITING=1` composites them on the GPU instead. A
+  process with several root frames then shows none of them.
+- **UI process** (`RemoteFrameSurfaceRelayHaiku.cpp`). It takes the child
+  surface's buffer and frame messages and passes them, once per iframe with
+  its slot, to the process of the frame that holds the iframe. It
+  acknowledges each frame to the child and passes buffer releases back.
+- **Parent process** (`WebPageRemoteFramesHaiku.cpp`). The iframe's layer
+  gets a buffer proxy, as video does, and shows its slot of the picture.
+  Clipping, transforms, scrolling and opacity come from the parent's layer
+  tree. A parent that is itself a cross-site frame paints the picture into
+  its own.
+- **A frame of the main page's site inside a cross-site frame** is a second
+  root frame in the main frame's process. Its layers and scrolling nodes stay
+  out of the page's own: there is one renderer and one scrolling tree per
+  page. It scrolls on the main thread. After the page's rendering updates it
+  is painted into a picture for the iframe's process, at most 30 times a
+  second and only sent when it changed.
+- **Input** needs no separate routing: the frame that receives a click is the
+  one the user sees.
+- **Accessibility (AT-SPI).** The parent's `AXRemoteFrame` gives the child
+  page's root as its one child, and that root names it as its `Parent`. Both
+  references go through the UI process, since the sandbox's D-Bus proxy lets a
+  web process call only the AT-SPI registry. A page has one AT-SPI root, so
+  several cross-site frames of one process share it.
+- **One spare process.** Upstream keeps two prewarmed processes once site
+  isolation has been used, Summit one.
 
-With the switch off none of this runs: the child-only paths need a page
-whose main frame is remote.
+With the switch off a page has one root frame and none of this runs.
 
-Measured on 18 December under Xvfb/Weston (software rendering, so
-shared-memory frames): `site-isolation.py` passed with the switch on and
-off on GNOME and KDE. The cross-site frame is painted where the parent
-places it after translation and scrolling, and receives the click. On
-the Tesla P4 machine, the same frame appeared on both desktops with
-headless Weston. The front ends found no DRM device there, so frames were
-shared memory too. The DMA-BUF path is built but has not yet run.
+`site-isolation.py` checks a same-site frame, a cross-site frame, two frames of
+one other site, a frame of the page's own site and one of a third site inside a
+cross-site frame, and going to another site and back. Set `SITE_SCREEN_DIR` to
+keep the screen each check read, and look at the pictures: a frame can take
+clicks without being drawn. `--memory busy` loads a long article with eight
+cross-site embeds that each run a script and a canvas.
 
-With the switch on, on both GNOME and KDE, the parent page's AT-SPI root
-reaches the iframe's button in the other process. This was checked by
-walking the accessibility bus with `GetChildren`. With the switch off,
-the page has one root, which reaches both buttons. The frame root's
-`Parent` is still unset when the web processes are sandboxed. The parent
-process's `Socket.Embedded` call is refused by the sandbox's D-Bus proxy,
-which lets a web process call only the AT-SPI registry. That call has to
-go through the UI process instead.
+Measured on 22 December 2026 in containers with Xvfb, Weston and software
+rendering. "Before" is the release build of 21 December on the same machine
+(remote frames composited, one frame a process), except its WPT count, which
+is from 19 December:
 
-Memory is unchanged by this work. With `--memory cross` and the switch on,
-GNOME used 1, 4, 5, 7 and 11 web processes for 0, 1, 2, 4 and 8 frames,
-and 841–853 MiB PSS at eight frames: one process per frame, plus the
-main page's and two spares. The two spares are WebKit's prewarmed
-processes. Upstream keeps two once site isolation has been used. They cost 15–20 MiB PSS each.
-Each frame process costs about 82 MiB PSS (68 MiB anonymous) for a tiny
-document. That is the cost of a loaded web process, and it is what keeps
-eight frames above the 450 MiB target. `MIMALLOC_PURGE_DELAY=0` and
-`MIMALLOC_ARENA_EAGER_COMMIT=0` made no difference.
+| | Isolation off | Isolation on, before | Isolation on |
+| --- | ---: | ---: | ---: |
+| `site-isolation.py`, GNOME and KDE | all pass | fails at two frames (GNOME) | all pass |
+| Layout renderings that match isolation off | 13 of 13 | 4 of 13 | 11 of 13 |
+| WPT `html/browsers` full passes (838 URLs) | 613 | 534 | 621 |
+| Eight cross-site frames, PSS | 202 MiB | 850 MiB | 352-361 MiB |
+| PSS per added frame | - | 83 MiB | 24-25 MiB |
+| Busy page, PSS (GNOME) | 302-306 MiB | 1274 MiB | 494-535 MiB |
+| Busy page, PSS (KDE) | 318 MiB | - | 488 MiB |
+
+The two renderings that differ are the rotated frames. Only pixels on their
+edges differ: the compositor clips a rotated frame without antialiasing.
+
+The 613 full passes with isolation off are the release build's; this engine
+had 610. The three others come and go. Repeated about 20 times on each build
+with isolation off, `script-closable.html` had an error 12 of 19 times (18 of
+20 on the release build), `consume-user-activation/window-open.html` crashed 7
+of 18 times (5 of 20), and `pageswap-push-from-click.html` always passed.
+
+Going to another site and back passes too, and frames keep drawing an
+animated canvas. The accessibility walk finds the button of a cross-site frame
+from the parent's root and the parent from the button on both desktops.
+
+Most of the old WPT gap was one crash. A main frame that went to another site
+crashed its new web process, since the GLib page client read the frame's local
+frame while the load was still in the provisional one. Every later command of
+the session then timed out.
 
 Thresholds for turning the switch on by default on Linux:
 
-- WPT `html/browsers`: at least the 612 full passes of the default, with
-  no new timeouts or crashes. It was 537 on 16 December. 70 of the 82 new
-  timeouts are under `html/browsers/origin/` (origin-keyed agent clusters
-  and window properties), which composition does not touch. Not rerun.
-- `LayoutTests/http/tests/site-isolation` renderings matching their
-  references: the subset of 16 December has not been rerun.
-- At most about 40 MiB PSS per added frame process: not met (about 82).
-- No idle spares counted per frame: two spares of 15–20 MiB remain.
-- Busy-site tab memory at most 1.5× the default: not measured.
+- WPT `html/browsers`: at least the default's full passes, with no new timeouts
+  or crashes. Met for the count (621 against 613). New timeouts: `going-back.sub.https.html` (going back in a
+  frame that went to another process) and two variants of
+  `about-blank-popup-navigated-by-non-opener.window.html`. No crash.
+- `LayoutTests/http/tests/site-isolation` renderings matching isolation off:
+  11 of the 13 sampled, the other two but for their edges.
+- At most about 40 MiB PSS per added frame process: met (about 25).
+- No idle spares counted per frame: met (one spare, whatever the number of frames).
+- Busy-site tab memory at most 1.5 times the default: not met (1.62 to 1.75
+  times on GNOME, 1.53 on KDE).
 
-The switch therefore stays off by default.
+The switch therefore stays off by default. Also missing before that: the mouse
+wheel over a cross-site frame scrolls the main page, not the frame. The reply
+of `EventDispatcher::WheelEvent` has no place for the remote frame under the
+pointer; only the macOS path (`WebPage::HandleWheelEvent`) passes the event
+on. A fix also has to scroll the page when the frame itself cannot scroll. Not
+tested: DMA-BUF buffers (a real GPU), video inside a cross-site frame, and
+fractional scales.
 
 The GNOME front end now embeds the page's AT-SPI tree in the window's (see
 [Accessibility](#accessibility)). KDE does not.

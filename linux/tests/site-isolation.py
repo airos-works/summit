@@ -4,6 +4,10 @@
 Requires Pillow, ImageMagick, xdotool and a running WPEWebDriver in the
 same test environment, with an empty HOME and SUMMIT_HTTPS_FIRST=0.
 Pass the absolute path to summit-gnome or summit-kde. See docs/linux.md.
+It checks a same-site frame, a cross-site frame, two cross-site frames of one
+site, and a cross-site frame filled by a frame of the main page's site and by
+one of a third site, and that the main frame can go to another site and back.
+SITE_SCREEN_DIR keeps the screen each check read.
 """
 import argparse
 import contextlib
@@ -11,16 +15,21 @@ import http.client
 import http.server
 import io
 import json
+import os
 from pathlib import Path
 import statistics
 import subprocess
 import sys
 import threading
 import time
+from urllib.parse import urlsplit
 
 from PIL import Image
 
-MARKER = {"/same": "#d0068f", "/cross": "#db0712"}
+MARKER = {"/same": "#d0068f", "/cross": "#db0712", "/cross2": "#c8a00c",
+          "/crossback": "#0cb8c8", "/crossthird": "#e06c10"}
+# The third site: http://127.0.0.2 on a port of its own (run()).
+THIRD_SITE = []
 
 CHILD = b"""<!doctype html>
 <style>html { background: #0a9b37 }</style>
@@ -34,6 +43,37 @@ class Fixture(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path == "/child":
             body = CHILD
+        elif self.path == "/child2":
+            body = CHILD.replace(b"#0a9b37", b"#2a5bd7")
+        elif self.path in ("/around/crossback", "/around/crossthird"):
+            inner = f"http://127.0.0.1:{self.server.server_port}" if self.path.endswith("back") else THIRD_SITE[0]
+            body = f"""<!doctype html>
+<style>body {{ margin: 0; background: #ff0 }} iframe {{ display: block; border: 0; width: 240px; height: 150px }}</style>
+<script>onmessage = e => parent.postMessage(e.data, "*");</script>
+<iframe src="{inner}/child"></iframe>""".encode()
+        elif self.path == "/widget":
+            # A third-party embed: an ad or a social widget with a script.
+            items = "".join(f"<li><a href='#{i}'>Item {i}</a> <span>{i * 7} views</span></li>" for i in range(300))
+            body = f"""<!doctype html><style>body {{ margin: 0; font: 12px sans-serif }}</style>
+<canvas width=300 height=250></canvas><ul>{items}</ul>
+<script>
+    const c = document.querySelector('canvas').getContext('2d');
+    let n = 0;
+    setInterval(() => {{ c.fillStyle = `hsl(${{n++ % 360}} 60% 50%)`; c.fillRect(0, 0, 300, 250); }}, 250);
+    window.data = Array.from({{ length: 20000 }}, (_, i) => ({{ i, s: 'x' + i }}));
+    parent.postMessage("ready", "*");
+</script>""".encode()
+        elif self.path.startswith("/busy"):
+            # A busy page: a long article, scripts and third-party frames.
+            hosts = self.path.split("?", 1)[1].split(",") if "?" in self.path else []
+            paras = "".join(f"<section><h2>Story {i}</h2>" + f"<p>{'Lorem ipsum dolor sit amet. ' * 12}</p>" * 4 + "</section>" for i in range(250))
+            frames = "".join(f"<iframe width=300 height=250 src='http://{h}/widget'></iframe>" for h in hosts)
+            body = f"""<!doctype html><body>{frames}{paras}
+<script>
+    window.received = new Set();
+    onmessage = e => {{ if (e.data === "ready") received.add(e.source); }};
+    window.model = Array.from({{ length: 100000 }}, (_, i) => ({{ i, s: 'story' + i }}));
+</script>""".encode()
         elif self.path == "/memory":
             body = b"""<!doctype html><body>Main page
 <script>
@@ -41,8 +81,10 @@ class Fixture(http.server.BaseHTTPRequestHandler):
     onmessage = e => { if (e.data === "ready") received.add(e.source); };
 </script>"""
         elif self.path in MARKER:
-            host = "localhost" if self.path == "/cross" else "127.0.0.1"
+            host = "localhost" if self.path.startswith("/cross") else self.server.server_address[0]
             origin = f"http://{host}:{self.server.server_port}"
+            second = f'<iframe class=b src="{origin}/child2"></iframe>' if self.path == "/cross2" else ""
+            child = "/around" + self.path if self.path in ("/crossback", "/crossthird") else "/child"
             body = f"""<!doctype html>
 <style>
     body {{ background: #18186c; margin: 0; height: 2000px }}
@@ -50,16 +92,20 @@ class Fixture(http.server.BaseHTTPRequestHandler):
            background: {MARKER[self.path]} }}
     iframe {{ position: absolute; top: 0; left: 0; width: 240px; height: 150px;
               border: 0; transform: translate(140px, 180px) }}
+    iframe.b {{ transform: translate(400px, 180px) }}
 </style>
 <div></div>
 <script>
     window.received = [];
+    window.received1 = [];
     onmessage = e => {{
         if (e.origin === "{origin}" && e.source === frames[0])
             received.push(e.data);
+        if (e.origin === "{origin}" && e.source === frames[1])
+            received1.push(e.data);
     }};
 </script>
-<iframe src="{origin}/child"></iframe>""".encode()
+<iframe src="{origin}{child}"></iframe>{second}""".encode()
         else:
             self.send_error(404)
             return
@@ -102,12 +148,12 @@ def wait_for(check):
     return False
 
 
-def desktop_frame(marker):
+def desktop_frame(marker, name):
     # Wait for this page's marker to avoid measuring the previous frame.
     pixels = bytes.fromhex(marker[1:]) * 20
-    point = None
+    point, painted = None, False
     deadline = time.monotonic() + 5
-    while time.monotonic() < deadline:
+    while not painted and time.monotonic() < deadline:
         raw = subprocess.check_output(["import", "-window", "root", "-depth", "8", "png:-"])
         screen = Image.open(io.BytesIO(raw)).convert("RGB")
         offset = screen.tobytes().find(pixels)
@@ -117,15 +163,21 @@ def desktop_frame(marker):
             x, y = x + 100, y + 80
             point = x + 120, y + 75
             child = screen.crop((x, y, x + 240, y + 150))
-            if child.getextrema() == ((10, 10), (155, 155), (55, 55)):
-                return point, True
-        time.sleep(0.2)
+            painted = child.getextrema() == ((10, 10), (155, 155), (55, 55))
+            if marker == MARKER["/cross2"]:
+                # The second frame, 260 pixels to the right, in its own colour.
+                second = screen.crop((x + 260, y, x + 500, y + 150))
+                painted = painted and second.getextrema() == ((42, 42), (91, 91), (215, 215))
+        if not painted:
+            time.sleep(0.2)
+    if os.environ.get("SITE_SCREEN_DIR"):
+        screen.save(os.path.join(os.environ["SITE_SCREEN_DIR"], f"{name}.png"))
     if not point:
         raise RuntimeError("Cannot locate the marker. Use an unobscured 1x test display.")
-    return point, False
+    return point, painted
 
 
-def check_frame(session, url, marker):
+def check_frame(session, url, marker, name):
     def js(script):
         return request("POST", session + "/execute/sync", {"script": script, "args": []})
 
@@ -140,9 +192,15 @@ def check_frame(session, url, marker):
     if not wait_for(lambda: js("return scrollY === 80")):
         print(url, "scroll failed")
         return False
-    (x, y), painted = desktop_frame(marker)
+    if marker == MARKER["/cross2"] and not wait_for(lambda: js("return received1.includes('ready')")):
+        print(url, "no ready message from the second frame")
+        return False
+    (x, y), painted = desktop_frame(marker, name)
     subprocess.run(["xdotool", "mousemove", str(x), str(y), "click", "1"], check=True)
     clicked = wait_for(lambda: js("return received.includes('clicked')"))
+    if marker == MARKER["/cross2"]:
+        subprocess.run(["xdotool", "mousemove", str(x + 260), str(y), "click", "1"], check=True)
+        clicked = clicked and wait_for(lambda: js("return received1.includes('clicked') && !received.slice(received.indexOf('clicked') + 1).includes('clicked')"))
     print(url, "ready, painted", painted, "clicked", clicked, flush=True)
     return painted and clicked
 
@@ -200,17 +258,58 @@ def measure_frames(session, origin, mode):
     return True
 
 
-def run(origin, binary, memory):
+def measure_page(session, origin, memory, stack):
+    def js(script, *args):
+        return request("POST", session + "/execute/sync", {"script": script, "args": args})
+
+    if memory == "busy":
+        hosts = [serve(stack, f"127.0.0.{i + 2}")[len("http://"):] for i in range(8)]
+        url, count = origin + "/busy?" + ",".join(hosts), len(hosts)
+    else:
+        url, count = memory, None
+    request("POST", session + "/url", {"url": url})
+    deadline = time.monotonic() + 40
+    while time.monotonic() < deadline:
+        try:
+            if js("return document.readyState") == "complete" and (count is None or js("return window.received?.size") == count):
+                break
+        except RuntimeError:
+            pass
+        time.sleep(0.5)
+    else:
+        print("page did not finish loading in 40 s", flush=True)
+    time.sleep(12)
+    samples = []
+    for _ in range(7):
+        samples.append(memory_sample())
+        time.sleep(0.5)
+    processes, pss = map(statistics.median, zip(*samples))
+    try:
+        frames = js("return frames.length")
+    except RuntimeError:
+        frames = "?"
+    print("page,frames,web_processes,pss_MiB", flush=True)
+    print(f"{'busy' if count else url},{frames},{processes},{pss:.1f}", flush=True)
+    return True
+
+
+def run(origin, binary, memory, stack):
     options = {"binary": binary, "args": ["--testing", "--automation", "--profile", "wpt"]}
     caps = {"wpe:browserOptions": options, "pageLoadStrategy": "none"}
     session = "/session/" + request("POST", "/session", {"capabilities": {"alwaysMatch": caps}})["sessionId"]
     try:
-        if memory:
+        if memory in ("same", "cross"):
             return measure_frames(session, origin, memory)
+        if memory:
+            return measure_page(session, origin, memory, stack)
+        THIRD_SITE.append(serve(stack, "127.0.0.2"))
         results = []
-        for path, marker in MARKER.items():
+        pages = [origin + path for path in MARKER]
+        # The main frame goes to another site and back again.
+        pages += [THIRD_SITE[0] + "/same", origin + "/cross"]
+        for number, url in enumerate(pages):
             subprocess.run(["xdotool", "mousemove", "0", "0"], check=True)
-            results.append(check_frame(session, origin + path, marker))
+            results.append(check_frame(session, url, MARKER["/" + url.rsplit("/", 1)[1]], f"{number}-{urlsplit(url).hostname}-{urlsplit(url).path[1:]}"))
         return all(results)
     finally:
         request("DELETE", session)
@@ -219,7 +318,7 @@ def run(origin, binary, memory):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary")
-    parser.add_argument("--memory", choices=("same", "cross"), help="measure web process count and PSS")
+    parser.add_argument("--memory", help="measure web process count and PSS: same, cross (frames added one by one), busy (a local busy page) or a URL")
     args = parser.parse_args()
     with contextlib.ExitStack() as stack:
-        sys.exit(0 if run(serve(stack, "127.0.0.1"), args.binary, args.memory) else 1)
+        sys.exit(0 if run(serve(stack, "127.0.0.1"), args.binary, args.memory, stack) else 1)
