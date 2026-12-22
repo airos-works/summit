@@ -102,7 +102,15 @@ jobs:
             pkgman install -y cmake ninja openssl3_devel sqlite || pkgman search -a openssl
             cmake -S . -B build-host -G Ninja -DCMAKE_BUILD_TYPE=Release -DSUMMIT_TESTS_ONLY=ON
             cmake --build build-host -- -k 0 -j 4
-            ctest --test-dir build-host --output-on-failure --no-tests=error --timeout 600 -j 4
+            # A crashed program would wait for an answer to an alert: save a report instead.
+            mkdir -p ~/config/settings/system/debug_server
+            echo "default_action report" > ~/config/settings/system/debug_server/settings
+            ctest --test-dir build-host --output-on-failure --no-tests=error --timeout 600 -j 4 || {
+              for report in ~/Desktop/*.report; do
+                [ ! -f "$report" ] || { echo "== $report"; sed '/Registers:/,/^Protection Flags/d' "$report"; }
+              done
+              exit 1
+            }
 
   android:
     name: Android x86_64

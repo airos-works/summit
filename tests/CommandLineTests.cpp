@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <thread>
 #ifndef _WIN32
 #include <sys/wait.h>
 #endif
@@ -132,6 +133,9 @@ int main(int argc, char** argv)
             if (allow) mcp::Clients::Shared().Approve(caller.session, mcp::Approval::Once, mcp::SteadySeconds());
             return allow;
         };
+        // A fork() (popen) while a program's first thread starts can stop it on
+        // Haiku R1/beta6, whose heap counts its locks too early: start one now.
+        std::thread([] { }).join();
         mcp::HttpServer http(server, options);
         Expect(http.Start().empty(), "the test server starts");
         const std::string profile = summit::MakeTestFolder("summit-cli-test");
