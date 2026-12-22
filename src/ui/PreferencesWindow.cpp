@@ -21,6 +21,7 @@
 #include "LinkPrivacyPreferences.h"
 #include "SinceLastVisitPreferencesView.h"
 #include "ShortcutsPreferences.h"
+#include "ProfileCheckBox.h"
 #include "StartupPreferences.h"
 #include "SiteDefaultsPreferences.h"
 #include "LinkRulesPreferences.h"
@@ -367,6 +368,11 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
             .Add(fSwitcherCards)
             .Add(fTabsNextToCurrent)
             .Add(fReturnToOpener)
+#if SUMMIT_MODERN_WEBKIT
+            .Add(new ProfileCheckBox("popups-as-tabs", "Open pop-up windows as tabs", state.profile,
+                [](const Profile& profile) { return profile.PopUpsAsTabs(false); },
+                [](Profile& profile, bool on) { profile.popUps = on ? "tabs" : "windows"; }))
+#endif
             .AddGroup(B_HORIZONTAL, 0)
                 .Add(switchToOpenField)
                 .AddGlue()

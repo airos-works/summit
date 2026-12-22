@@ -559,6 +559,9 @@ void BrowserWindow::ShowMobilePanel(int32 panel)
     ShowView(ui.bottom, fMobile && page && ui.compact);
     ShowView(ui.tabBar, fMobile && page && !ui.compact);
     if (!page && !fFindBar->IsHidden(fFindBar)) PostMessage(kCloseFind);
+#if SUMMIT_MODERN_WEBKIT
+    if (!page && ReplaceBarShown()) PostMessage(kCloseFindReplace);
+#endif
     switch (panel) {
         case kTabsPanel:
             // The grid's size decides where the page on show is.
@@ -959,6 +962,7 @@ void BrowserWindow::ShowMobileActions()
     if (web) sheet->AddActivity("Copy Link", B_GLYPH_PAGES, BMessage(kMobileCopyLink));
     sheet->AddActivity("Find on Page", B_GLYPH_SEARCH, BMessage(kFind));
 #if SUMMIT_MODERN_WEBKIT
+    sheet->AddActivity("Find and Replace", B_GLYPH_SEARCH, BMessage(kFindReplace));
     sheet->AddActivity("Media Controls", B_GLYPH_PLAY, BMessage(kMediaMenu));
     if (tab->readerAvailable || tab->readerActive)
         sheet->AddActivity(tab->readerActive ? "Leave Reader" : "Reader", B_GLYPH_BOOK, BMessage(kToggleReader));

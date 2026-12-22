@@ -1,4 +1,5 @@
 #pragma once
+#include "core/FindReplace.h"
 #include "core/MouseGestures.h"
 #include "core/PageProtections.h"
 #include "core/Profile.h"
@@ -39,6 +40,7 @@
 #include <vector>
 
 class BButton;
+class BCheckBox;
 class BMenuBar;
 class BCardLayout;
 class BSplitView;
@@ -144,10 +146,14 @@ using BrowserWebView = BWebView;
 #endif
 // Whether Summit has the command (core/Commands.h) on this system.
 bool HasCommand(std::string_view id);
+// Text for a mailto: link's fields.
+std::string MailtoEncode(const std::string& text);
 
 class BrowserWindow : public BrowserWindowBase {
 public:
 #if SUMMIT_MODERN_WEBKIT
+    // Command and the wheel zoom the page (#740). The window's thread.
+    bool WheelZooms() const { return fMouse.wheelZoom; }
     BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string startURL, const BrowserWindowOptions& options,
         std::shared_ptr<BWebKitContext> context, bool extensionsEnabled = false);
 #else
@@ -1069,6 +1075,34 @@ private:
     void SmallWindowCommand();
     void OpenSmallWindow(const std::string& url);
     bool OpenInMainWindow(const std::string& url, bool background, uint32 container);
+    // Find and Replace in the page's text fields (#710), and the commands
+    // about the selection and the page's address (#740).
+    BView* BuildReplaceBar();
+    bool ReplaceBarShown() const;
+    void StartReplace();
+    void ReplacePageChanged();
+    void ReplaceStep(findreplace::Action);
+    void ShowReplaceState(bool usable, const std::string& text);
+    bool ReplaceResult(const BMessage&);
+    void FindReplaceCommand(BMessage&);
+    void SelectionCommand(uint32 what);
+    bool SelectionResult(const BMessage&);
+    void EmailPageAddress();
+    struct {
+        BGroupView* view = nullptr;
+        BTextControl *find = nullptr, *with = nullptr;
+        BCheckBox *matchCase = nullptr, *wholeWords = nullptr;
+        BStringView* count = nullptr;
+        BButton *previous = nullptr, *next = nullptr, *one = nullptr, *all = nullptr, *undo = nullptr;
+        // The page the bar works on; serial tells late messages apart.
+        int64 tab = 0;
+        uint64 generation = 0;
+        uint32 serial = 0;
+        findreplace::Action action = findreplace::Action::Start;
+        std::optional<findreplace::Action> queued;
+        bool waiting = false, going = false, withoutUndo = false;
+        int replaced = 0;
+    } fReplace;
     // Mouse gestures and extra buttons (#717). GestureMouse: true when the
     // message was a gesture's and goes no further.
     bool GestureMouse(BMessage&, BHandler*);

@@ -20,6 +20,9 @@ public:
         std::function<void(const std::string&)> navigate, std::function<void(const std::string&)> error);
     ~ProtocolHandlers() override;
     void Open(const std::string& url, int64 tab, const std::string& source, bool askAlways = false);
+    // For a command of the person's own (E-mail Page Address), not a link of
+    // the page's: asks only when no application or site is known for it.
+    void OpenOwn(const std::string& url, int64 tab, const std::string& source);
     void Register(const std::string& scheme, const std::string& target, bool remove, int64 tab, const std::string& source);
     void MessageReceived(BMessage*) override;
 private:
@@ -29,6 +32,7 @@ private:
         std::string scheme, url, source;
         ProtocolHandler handler;
         bool registration = false;
+        bool own = false;
     };
     std::optional<ProtocolHandler> Saved(const std::string& scheme) const;
     void Save(const Request&);

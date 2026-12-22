@@ -835,6 +835,12 @@ Checked in Summit for Linux (22 December 2026, headless) in an input, an e-mail
 field, a text area, editable text, shadow DOM and a frame, with undo by the page
 and by the bar, and with the focus in the browser's own find bar.
 
+On air/OS and Haiku: Edit › Find and Replace… (Command+Option+F) opens a bar of
+two lines at the bottom of the window (`src/ui/BrowserWindowFindReplace.cpp`).
+Return finds the next match, Shift+Return the previous one, Return in the
+replacement replaces, Escape closes the bar and gives the page's field the focus
+back. The bar starts again when another tab or page is shown.
+
 ## Search button for selected text (#720)
 
 Shared code: `src/core/SelectionSearch.{h,cpp}`. Off by default
@@ -858,6 +864,14 @@ Shared scripts: `src/core/PageSelection.{h,cpp}`. Jump to Selection scrolls the
 selection to the middle of the view, through every scroller and same-site frame
 around it. Use Selection for Find puts its first line in the find field without
 opening the find bar or touching the clipboard. Password fields are never read.
+
+On air/OS and Haiku both are in the Edit menu (Command+E takes the selection for
+Find, Command+Option+J jumps to it). File › E-mail Page Address starts a message
+in the system's e-mail application, or the site that handles e-mail links, with
+the page's title and its address without tracking parameters. All three are also
+commands in the address field. Preferences › General › Tabs › Open pop-up windows
+as tabs, and Preferences › Shortcuts › Mouse › Zoom the page with Command and the
+mouse wheel, are the two switches.
 
 ## Pictures of a page (#711)
 

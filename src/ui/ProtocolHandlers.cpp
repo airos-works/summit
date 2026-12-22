@@ -205,6 +205,18 @@ void ProtocolHandlers::Open(const std::string& url, int64 tab, const std::string
     fRequest = std::move(request);
     Confirm();
 }
+void ProtocolHandlers::OpenOwn(const std::string& url, int64 tab, const std::string& source)
+{
+    const auto scheme = URLScheme(url);
+    if (!IsExternalScheme(scheme) || !fCheck(tab, source) || fRequest) return;
+    Request request { ++fNext, tab, scheme, url, source, {}, false, true };
+    entry_ref ref;
+    if (auto saved = Saved(scheme); saved && (saved->kind != "app" || Application(saved->target, ref))) request.handler = *saved;
+    else request.handler = Recommended(scheme);
+    if (!request.handler.target.empty()) { Launch(request); return; }
+    fRequest = std::move(request);
+    Confirm();
+}
 void ProtocolHandlers::Register(const std::string& scheme, const std::string& target, bool remove,
     int64 tab, const std::string& source)
 {
@@ -245,7 +257,7 @@ void ProtocolHandlers::Confirm()
         text += fPrivate ? "Use this website for links in this private window?"
             : "Remember this website? You can remove it in Preferences › Link Handlers.";
     } else {
-        const auto source = ProtocolOrigin(request.source);
+        const auto source = request.own ? std::string() : ProtocolOrigin(request.source);
         std::vector<std::string> lines;
         lines.push_back(source.empty() ? "Open this link in another application?" : source + " wants to open a link in another application.");
         lines.push_back(request.url);

@@ -1158,6 +1158,9 @@ public:
         auto* window = dynamic_cast<BWindow*>(Looper());
         const uint32 keys = window && window->IsActive() ? fModifiers : modifiers();
         if (!(keys & B_COMMAND_KEY)) return B_DISPATCH_MESSAGE;
+#if SUMMIT_MODERN_WEBKIT
+        if (auto* browser = dynamic_cast<BrowserWindow*>(Looper()); browser && !browser->WheelZooms()) return B_DISPATCH_MESSAGE;
+#endif
         float delta = 0;
         if (message->FindFloat("be:wheel_delta_y", &delta) != B_OK || delta == 0)
             message->FindFloat("be:wheel_delta_x", &delta);
@@ -1583,6 +1586,7 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
     if (fWebApp.empty()) AddItem(file, fSmall ? "Open in Main Window" : "Open in Small Window", kSmallWindow, 'N', B_OPTION_KEY);
     AddItem(file, "Save Page As…", kSavePage, 'S');
     AddItem(file, "Share…", kSharePage);
+    AddItem(file, "E-mail Page Address", kEmailPage);
     AddItem(file, "Save as PDF…", kSaveAsPDF, 'S', B_SHIFT_KEY);
     AddItem(file, "Page Setup…", kPageSetup);
     AddItem(file, "Print…", kPrint, 'P');
@@ -1630,6 +1634,9 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
     AddItem(edit, "Find in Page…", kFind, 'F');
     AddItem(edit, "Find Next", kFindNext, 'G');
 #if SUMMIT_MODERN_WEBKIT
+    AddItem(edit, "Find and Replace…", kFindReplace, 'F', B_OPTION_KEY);
+    AddItem(edit, "Use Selection for Find", kFindSelection, 'E');
+    AddItem(edit, "Jump to Selection", kJumpToSelection, 'J', B_OPTION_KEY);
     edit->AddSeparatorItem();
     fSpellingItem = new BMenuItem("Check Spelling While Typing", new BMessage(kToggleSpellChecking));
     edit->AddItem(fSpellingItem);
@@ -2002,6 +2009,9 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
         .End()
 #else
         .Add(fPages, 1)
+#endif
+#if SUMMIT_MODERN_WEBKIT
+        .Add(BuildReplaceBar())
 #endif
         .Add(fFindBar).Add(statusLine);
     fLayout = static_cast<BGroupLayout*>(GetLayout());
@@ -3484,6 +3494,7 @@ void BrowserWindow::SelectTab(int64 id, bool forClose, const std::set<int64>& hi
             tab.highlighted = tab.id != id && highlighted.contains(tab.id);
         fSelected = id;
 #if SUMMIT_MODERN_WEBKIT
+        ReplacePageChanged();
         LeaveSiteSearch();
         HideSuggestions();
         if (!forClose) fTabs[i].selectionOrder = ++fTabOrder;
@@ -6470,7 +6481,6 @@ void BrowserWindow::ShowBackForwardMenu(const BMessage& message)
 #endif
 
 #if SUMMIT_MODERN_WEBKIT
-namespace {
 // RFC 6068: everything but unreserved characters escaped, lines as CRLF.
 std::string MailtoEncode(const std::string& text)
 {
@@ -6484,6 +6494,7 @@ std::string MailtoEncode(const std::string& text)
     }
     return encoded;
 }
+namespace {
 // A shared file's name as a name in the Downloads folder.
 std::string SharedFileName(std::string name)
 {
@@ -6581,7 +6592,7 @@ void BrowserWindow::ShareChosen(const BMessage& message)
         if (!url.empty()) body += (body.empty() ? "" : "\n\n") + url;
         const std::string mailto = "mailto:?subject=" + MailtoEncode(title) + "&body=" + MailtoEncode(body);
         if (auto* tab = FindTabByID(share.GetInt64("tab", 0)); tab && tab->id == fSelected)
-            fProtocolHandlers->Open(mailto, tab->id, tab->url);
+            fProtocolHandlers->OpenOwn(mailto, tab->id, tab->url);
         else shared = false;
     } else if (action == "files") shared = SaveSharedFiles(share);
     if (identifier) BWebKitView::AnswerShareRequest(identifier, shared);
@@ -8538,6 +8549,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
             if (HighlightLinkResult(*message)) break;
             if (SearchLinksResult(*message)) break;
             if (UndoFocusResult(*message)) break;
+            if (ReplaceResult(*message) || SelectionResult(*message)) break;
             if (TrackChangesResult(*message)) break;
             if (EnergyFormResult(*message) || MemorySaverFormResult(*message)) break;
 #endif
@@ -9362,7 +9374,19 @@ void BrowserWindow::MessageReceived(BMessage* message)
             } else fStatus->SetText("This page cannot be used as the home page.");
             break;
         case kProfileChanged: ProfileChanged(*message); break;
-        case kFind: if (fFindBar->IsHidden(fFindBar)) fFindBar->Show(); fFindText->MakeFocus(); fFindText->TextView()->SelectAll(); break;
+#if SUMMIT_MODERN_WEBKIT
+        case kFindReplace: case kCloseFindReplace: case kReplaceEdited: case kReplaceNext: case kReplacePrevious: case kReplaceOne:
+        case kReplaceAll: case kReplaceUndo: case kReplaceContinue: case kReplaceAnswer:
+            FindReplaceCommand(*message);
+            break;
+        case kFindSelection: case kJumpToSelection: SelectionCommand(message->what); break;
+        case kEmailPage: EmailPageAddress(); break;
+#endif
+        case kFind:
+#if SUMMIT_MODERN_WEBKIT
+            if (ReplaceBarShown()) fReplace.view->Hide();
+#endif
+            if (fFindBar->IsHidden(fFindBar)) fFindBar->Show(); fFindText->MakeFocus(); fFindText->TextView()->SelectAll(); break;
         case kCloseFind:
             if (!fFindBar->IsHidden(fFindBar)) fFindBar->Hide();
             if (tab) {
@@ -10787,7 +10811,10 @@ void BrowserWindow::NewPageRequested(const BMessage& message)
     }
     // A web app's window has no tabs: what its pages open goes in a window.
     // So has a small window one page (#716).
-    if (message.GetBool("popup", false) || (modifiers & B_SHIFT_KEY && !(modifiers & B_COMMAND_KEY)) || !fWebApp.empty() || fSmall) {
+    // The windows pages size themselves can open as tabs (#740).
+    const bool ownWindow = message.GetBool("popup", false)
+        && !fShared->Read([](const Profile& profile) { return profile.PopUpsAsTabs(false); });
+    if (ownWindow || (modifiers & B_SHIFT_KEY && !(modifiers & B_COMMAND_KEY)) || !fWebApp.empty() || fSmall) {
         // A sized pop-up (sign-in and payment windows) or Shift-click: its own window.
         BMessage request(kNewWindow);
         request.AddUInt64("new_page", identifier);
@@ -10803,7 +10830,7 @@ void BrowserWindow::NewPageRequested(const BMessage& message)
             // Room for the page plus the window's own bars: this window's,
             // less those a pop-up does not have or show yet.
             float chrome = Bounds().Height() - fPages->Bounds().Height();
-            for (BView* bar : std::initializer_list<BView*>{fBookmarksRow, fNoticeBar, fFindBar})
+            for (BView* bar : std::initializer_list<BView*>{fBookmarksRow, fNoticeBar, fFindBar, fReplace.view})
                 if (bar && !bar->IsHidden(bar)) chrome -= bar->Bounds().Height() + 1;
             // A BRect's width is one pixel short of the pixels it covers.
             frame.right = frame.left + std::clamp(width, 200.0f, 4000.0f) - 1;
@@ -10978,6 +11005,7 @@ void BrowserWindow::WebKitStateChanged(const BMessage& message)
             if (tab->id == fSelected) RefreshNoticeBar();
         }
         tab->loadGeneration = generation;
+        if (tab->id == fSelected) ReplacePageChanged();
         tab->connectionCertificate.MakeEmpty();
         message.FindMessage("connectionCertificate", &tab->connectionCertificate);
         if (message.FindString("loadOutcome", &value) == B_OK && value) tab->loadOutcome = value;

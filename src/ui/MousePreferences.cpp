@@ -3,6 +3,7 @@
 
 #include "BrowserWindow.h"
 #include "Messages.h"
+#include "ProfileCheckBox.h"
 #include "SharedProfile.h"
 #include "core/Commands.h"
 #include "core/MouseGestures.h"
@@ -93,6 +94,9 @@ MousePreferences::MousePreferences(std::shared_ptr<SharedProfile> profile)
         .AddGroup(B_VERTICAL, 8).SetInsets(12, 0, 0, 0)
         .Add(fGestures)
         .Add(hint)
+        .Add(new ProfileCheckBox("wheel-zoom", "Zoom the page with Command and the mouse wheel", fProfile,
+            [](const Profile& profile) { return profile.mouse.wheelZoom; },
+            [](Profile& profile, bool on) { profile.mouse.wheelZoom = on; }))
         .Add(fList)
         .AddGroup(B_HORIZONTAL, 8).Add(fCommand).AddGlue().Add(fReset).End()
         .End();

@@ -157,6 +157,12 @@ constexpr uint32 kFind = 'find';
 constexpr uint32 kFindNext = 'fnxt';
 constexpr uint32 kFindPrevious = 'fprv';
 constexpr uint32 kCloseFind = 'cfin';
+// Find and Replace in the page's text fields (#710), and the small commands
+// about the selection and the page's address (#740).
+constexpr uint32 kFindReplace = 'frop', kCloseFindReplace = 'frcl', kReplaceEdited = 'fred', kReplaceNext = 'frnx',
+    kReplacePrevious = 'frpv', kReplaceOne = 'fron', kReplaceAll = 'fral', kReplaceUndo = 'frun', kReplaceContinue = 'frco',
+    kReplaceAnswer = 'fran';
+constexpr uint32 kFindSelection = 'fisl', kJumpToSelection = 'jpsl', kEmailPage = 'empg';
 constexpr uint32 kZoomIn = 'zmin';
 constexpr uint32 kZoomOut = 'zmot';
 constexpr uint32 kZoomReset = 'zres';
