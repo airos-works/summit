@@ -69,7 +69,7 @@ enum Command : unsigned {
     DismissNotice, StopCapture, ForgetCapture, TorWindow, TorMenu, TorNewCircuits, TorEndSession,
     // Tabs (Tabs.cpp, Strip.cpp; #743).
     UndoTabs = 180, RedoTabs, ScrollTop, ScrollBottom, CopyAddress, CopyCleanLink, CopyMarkdown, EmailPage, Preferences, AddEngine,
-    SplitView = 220, NextPane, PreviousPane, ReaderView, ReaderAlways,
+    SplitView = 220, NextPane, PreviousPane, ReaderView, ReaderAlways, PopVideo,
     DuplicateTab, PinTab, MuteTab, GroupTab, MoveTabBack, MoveTabForward, CloseOtherTabs, CloseDuplicateTabs, SortBySite, SortByTitle,
     UnloadOtherTabs, VerticalTabs, SidebarCollapse, ToastAction, DismissToast, TabMenu, FocusStrip,
     TorBridges = 900, CloseUnused = 950,
@@ -85,6 +85,7 @@ class WinSinceLastVisit;
 class WinExtensions;
 class Palette;
 class PopupMenu;
+class PictureInPicture;
 struct Application;
 struct Window;
 struct Tab {
@@ -104,6 +105,10 @@ struct Tab {
     HWND child = nullptr;
     // On screen: the selected tab, a tile beside it, or the link preview.
     bool visible = false;
+    // Its page is in the Picture in Picture window.
+    bool popped = false;
+    // The window that has the keyboard when the tab has it.
+    HWND keys() const;
     bool covered = false; // Nothing drawn yet: the window shows its own background.
     void uncover();
     // Counts the pages it has shown: an answer for an earlier one is dropped.
@@ -447,6 +452,7 @@ struct Application {
     UINT_PTR saveTimer = 0, updateTimer = 0, syncTimer = 0;
     UINT syncInterval = 0;
     std::unique_ptr<TorService> tor;
+    std::unique_ptr<PictureInPicture> pip;
     // Where typed addresses lead (core/AddressField.h).
     TypedRedirectWatch typedWatch;
     Application();

@@ -1,6 +1,7 @@
 #include "Browser.h"
 #include "Extensions.h"
 #include "Menu.h"
+#include "PictureInPicture.h"
 #include "Sync.h"
 #include "core/UserAgent.h"
 #include "core/ContentBlockerService.h"
@@ -36,6 +37,7 @@ void Tab::release()
 {
     waitingForExtensions = false;
     if (!page) return;
+    if (window.app.pip) window.app.pip->gone(*this);
     if (window.app.sync && !window.privateMode) window.app.sync->detach(*this);
     WKPageSetPageStateClient(page, nullptr);
     WKPageSetPageNavigationClient(page, nullptr);
@@ -279,9 +281,11 @@ void Tab::uncover()
     if (std::exchange(covered, false) && child) SetWindowRgn(child, nullptr, TRUE);
 }
 
+HWND Tab::keys() const { return popped ? window.hwnd : child; }
+
 void Tab::show(bool on)
 {
-    if (!view) return;
+    if (!view || popped) return;
     visible = on && !failed;
     WKViewSetIsInWindow(view.get(), visible);
     if (visible) resized(window.frameOf(*this));
@@ -290,7 +294,7 @@ void Tab::show(bool on)
 
 void Tab::resized(RECT r)
 {
-    if (child) SetWindowPos(child, nullptr, r.left, r.top, r.right - r.left, r.bottom - r.top,
+    if (child && !popped) SetWindowPos(child, nullptr, r.left, r.top, r.right - r.left, r.bottom - r.top,
         SWP_NOZORDER | SWP_NOACTIVATE);
 }
 

@@ -266,6 +266,14 @@ void Window::paintStart(HDC buffer, const Colors& color, Tab& shown, RECT area, 
 {
     const auto [ink, soft, faint, bar, input, strip, over, accent, page] = color;
     const Painter painter { buffer };
+    if (shown.popped) {
+        const int middle = (area.top + area.bottom) / 2;
+        painter.fill(area, page);
+        painter.text({ area.left, middle - px(60), area.right, middle - px(20) }, icons, soft, L"\uE7F4");
+        painter.text({ area.left, middle - px(16), area.right, middle + px(12) }, font, ink, L"The video plays in Picture in Picture.");
+        painter.text({ area.left, middle + px(14), area.right, middle + px(40) }, smallFont, soft, L"Click here to bring it back.");
+        return;
+    }
     if (shown.page && !shown.failed) {
         if (shown.covered) painter.fill(area, RGB(255, 255, 255));
         return;
@@ -326,7 +334,7 @@ void Window::paint(HDC target, RECT dirty)
 {
     if (!tab() || IsRectEmpty(&dirty)) return;
     const auto* split = shownTiling();
-    const bool start = split || !tab()->page || tab()->failed || tab()->covered;
+    const bool start = split || !tab()->page || tab()->failed || tab()->covered || tab()->popped;
     if (!start && dirty.bottom > pageRect.top) {
         // The page paints itself: the bar above it and the sidebar are left.
         RECT above = dirty, beside {};
@@ -553,6 +561,8 @@ void Window::menu(unsigned kind)
         const bool web = webPage();
         add(page, ReaderView, tab()->readerActive ? L"Leave &Reader view\tCtrl+Alt+R" : L"&Reader view\tCtrl+Alt+R", web && (tab()->readerAvailable || tab()->readerActive));
         add(page, ReaderAlways, L"&Always use Reader on this site", web && !privateMode, web && readerAlways());
+        separator(page);
+        add(page, PopVideo, L"&Picture in Picture\tCtrl+Shift+P", web, tab()->popped);
         add(root, Find, L"&Find on page\tCtrl+F", tab()->page);
         add(root, Fullscreen, L"Full screen\tF11", true, fullscreen);
         add(root, Inspect, L"Web &Inspector\tF12", tab()->page);

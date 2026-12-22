@@ -184,7 +184,7 @@ void Window::closePreview()
     }
     if (!closing) {
         SetActiveWindow(hwnd);
-        if (tab() && tab()->child) SetFocus(tab()->child);
+        if (tab() && tab()->child) SetFocus(tab()->keys());
     }
 }
 

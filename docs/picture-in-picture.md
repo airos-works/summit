@@ -131,6 +131,24 @@ for half a second (15 ticks) whatever changed, and one more when the video's
 not only the new time. The commands are documented in `WebKitView.h`. With an
 older engine the new commands do nothing and the window shows volume 1.
 
+### On Windows (#745)
+
+`windows/PictureInPicture.cpp`. The ways in are the same: the button on a
+video, the page API, Picture in Picture in the video's context menu, the
+Summit menu's Page and Ctrl+Shift+P. The engine cannot hand a video's frames
+to a Windows program yet, so the page itself moves: its document goes full
+screen, the video fills it (in the top layer, so that no transformed or
+clipped player holds it back) and the tab's WebKit window becomes a child of
+a small window above all others. The tab shows a note instead, and a click on
+it brings the page back. So the rest of that page cannot be used while its
+video is out; other tabs can.
+
+The window has back and forward 10 seconds, play, mute, back to tab and
+close; Space, the arrow keys, M, Escape and Ctrl+W work in it, and Ctrl
+shortcuts of the browser go to the tab's window. It keeps the video's shape
+when it is resized and opens where the last one was. There is no volume
+slider or timeline as on the other platforms: Up and Down set the volume.
+
 ## Checked
 
 On the X399 (NVIDIA, 200%), with test engine `pipe1` (CI's tree with the two

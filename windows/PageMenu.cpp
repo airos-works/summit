@@ -1,4 +1,5 @@
 #include "Browser.h"
+#include "PictureInPicture.h"
 #include <WebKit/WKArray.h>
 #include <WebKit/WKContextMenuItem.h>
 #include <WebKit/WKHitTestResultRef.h>
@@ -44,6 +45,11 @@ void Tab::configureMenu()
         Items link { tab, {} };
         const auto address = urlString(adopt(WKHitTestResultCopyAbsoluteLinkURL(hit)).get());
         if (!address.empty()) linkItems(link, address);
+        Items page { tab, {} };
+        if (tab.window.app.pip && tab.window.app.pip->contextVideo(tab)) {
+            page.add(L"Picture in Picture", [](Tab& tab) { tab.window.app.pip->enterContext(tab); });
+            page.separator();
+        }
         auto menu = adopt(WKMutableArrayCreate());
         auto append = [&](std::vector<WKTypeRef>& list) {
             for (auto item : list) {
@@ -52,6 +58,7 @@ void Tab::configureMenu()
             }
             list.clear();
         };
+        append(page.list);
         const auto count = WKArrayGetSize(proposed);
         // Under the engine's own ways to open a link.
         size_t after = count;

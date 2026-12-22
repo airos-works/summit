@@ -1,5 +1,6 @@
 #include "SinceLastVisit.h"
 #include "Browser.h"
+#include "PictureInPicture.h"
 #include "Palette.h"
 #include "core/Shortcuts.h"
 #include "Extensions.h"
@@ -130,7 +131,7 @@ bool Window::create(const WindowSession* session)
     ShowWindow(hwnd, SW_SHOWNORMAL);
     UpdateWindow(hwnd);
     if (!tab()->page) focusAddress();
-    else SetFocus(tab()->child);
+    else SetFocus(tab()->keys());
     return true;
 }
 
@@ -233,11 +234,13 @@ void Window::select(size_t index)
                 tile->lastUsed = TabUseNow();
                 if (tile->unloaded()) tile->load();
             }
+    // Looking at the page again brings its video back.
+    if (selected->popped && !drag.key) app.pip->end();
     showPages();
     if (app.extensions) app.extensions->changed(*this);
     chrome();
     if (!selected->page) focusAddress();
-    else SetFocus(selected->child);
+    else SetFocus(selected->keys());
     invalidate();
     accessChanged(selected->id);
     scheduleCleanUp();
@@ -272,7 +275,7 @@ void Window::navigate(std::string url)
     palette->leaveSite();
     app.typedWatch.Closed(tab()->id);
     tab()->navigate(std::move(url));
-    if (tab()->child) SetFocus(tab()->child);
+    if (tab()->child) SetFocus(tab()->keys());
     chrome();
     if (!privateMode) app.schedule();
 }
@@ -316,7 +319,7 @@ void Window::leaveAddress()
     palette->leaveSite();
     editing = false;
     chrome();
-    SetFocus(tab() && tab()->child ? tab()->child : hwnd);
+    SetFocus(tab() && tab()->child ? tab()->keys() : hwnd);
 }
 
 void Window::showFind(bool on)
@@ -331,7 +334,7 @@ void Window::showFind(bool on)
         SendMessageW(find, EM_SETSEL, 0, -1);
     } else if (tab()->page) {
         WKPageHideFindUI(tab()->page);
-        SetFocus(tab()->child);
+        SetFocus(tab()->keys());
     }
     invalidate();
 }
@@ -357,6 +360,7 @@ void Window::hideFullscreenHint()
 
 bool Window::pageFullscreen(Tab& requester, bool enter)
 {
+    if (app.pip && app.pip->fullscreen(requester, enter)) return true;
     if (!enter) {
         if (&requester == fullscreenTab) {
             fullscreenTab = nullptr;
@@ -402,7 +406,7 @@ void Window::toggleFullscreen()
         const auto& r = monitor.rcMonitor;
         SetWindowLongPtrW(hwnd, GWL_STYLE, GetWindowLongPtrW(hwnd, GWL_STYLE) & ~WS_OVERLAPPEDWINDOW);
         SetWindowPos(hwnd, HWND_TOP, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_FRAMECHANGED);
-        if (tab()->child) SetFocus(tab()->child);
+        if (tab()->child) SetFocus(tab()->keys());
     } else {
         SetWindowLongPtrW(hwnd, GWL_STYLE, GetWindowLongPtrW(hwnd, GWL_STYLE) | WS_OVERLAPPEDWINDOW);
         SetWindowPlacement(hwnd, &placement);
@@ -716,7 +720,7 @@ bool Window::handle(MSG& msg)
             else if (msg.hwnd == hwnd && focusInStrip && !shift && tab()->child) id = 0;
             else id = shift && msg.hwnd != hwnd ? FocusStrip : AddressBar;
             if (!id) {
-                SetFocus(tab()->child);
+                SetFocus(tab()->keys());
                 return true;
             }
             break;
@@ -734,7 +738,7 @@ bool Window::handle(MSG& msg)
                     if (button.enabled) { focusChrome(false, button.id); return true; }
             }
             if (msg.hwnd == address && palette->enterSite()) return true;
-            if (msg.hwnd == address && tab()->child) { SetFocus(tab()->child); return true; }
+            if (msg.hwnd == address && tab()->child) { SetFocus(tab()->keys()); return true; }
             break;
         case VK_DOWN: case VK_UP: case VK_NEXT: case VK_PRIOR:
             if (msg.hwnd == address && palette->move(key)) return true;
@@ -881,7 +885,7 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
         }
         break;
     case WM_SETFOCUS:
-        if (focusKey) return 0;
+        if (focusKey || (tab() && tab()->popped)) return 0;
         if (tab()) SetFocus(tab()->child && !tab()->failed && !editing ? tab()->child : address);
         return 0;
     case WM_ERASEBKGND: return 1;
@@ -963,6 +967,10 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
                         selectTab(id);
                         return 0;
                     }
+        if (msg == WM_LBUTTONUP && tab()->popped && PtInRect(&pageRect, point)) {
+            app.pip->end();
+            return 0;
+        }
         auto id = hit(point);
         if (msg == WM_LBUTTONUP && id) command(id);
         else if (id == ReaderView) {

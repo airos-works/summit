@@ -196,6 +196,9 @@ The Summit menu's **Page** has what can be done with the page shown (#745).
 
 * **Reader view** (Ctrl+Alt+R, or the book at the end of the address field) shows an article without the rest of its
   page: [reader-mode.md](reader-mode.md).
+* **Picture in Picture** (Ctrl+Shift+P, the button on a video, its context menu, or the page's own button) shows a
+  video in a small window above all others. The page moves there with it, so its tab shows a note until the video is
+  back: [picture-in-picture.md](picture-in-picture.md#on-windows-745).
 * Pages follow Windows' dark mode (`prefers-color-scheme`), except in Tor windows.
 
 ## Preferences

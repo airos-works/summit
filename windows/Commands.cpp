@@ -1,4 +1,5 @@
 #include "Browser.h"
+#include "PictureInPicture.h"
 #include "Preferences.h"
 #include "Script.h"
 #include "core/Commands.h"
@@ -26,7 +27,7 @@ constexpr Entry entries[] = {
     { "show-bookmarks", BookmarksMenu }, { "show-history", HistoryMenu }, { "clear-history", ClearHistory }, { "downloads", Downloads },
     { "extensions", ManageExtensions }, { "copy-address", CopyAddress }, { "copy-clean-link", CopyCleanLink },
     { "copy-markdown", CopyMarkdown }, { "email-page", EmailPage }, { "vertical-tabs", VerticalTabs },
-    { "preferences", Preferences }, { "reader", ReaderView }, { "split-view", SplitView }, { "next-pane", NextPane }, { "previous-pane", PreviousPane }, { "add-search-engine", AddEngine },
+    { "preferences", Preferences }, { "reader", ReaderView }, { "picture-in-picture", PopVideo }, { "split-view", SplitView }, { "next-pane", NextPane }, { "previous-pane", PreviousPane }, { "add-search-engine", AddEngine },
 };
 
 // Copy Clean Link's lists, read when it is first used.
@@ -182,6 +183,7 @@ bool Window::pageCommand(unsigned id)
     case Preferences: showPreferences(); return true;
     case SplitView: toggleSplit(); return true;
     case ReaderView: current->toggleReader(); return true;
+    case PopVideo: app.pip->toggle(*current); return true;
     case ReaderAlways: setReaderAlways(!readerAlways()); return true;
     case NextPane: stepTile(1); return true;
     case PreviousPane: stepTile(-1); return true;

@@ -10,6 +10,7 @@
 #include "core/ExtensionPrivacy.h"
 #include "core/UpdateCheck.h"
 #include "ui/PageScripts.h"
+#include "PictureInPicture.h"
 #include <commctrl.h>
 #include <ctime>
 #include <dxgi1_2.h>
@@ -195,6 +196,7 @@ void installPageScripts(WKUserContentControllerRef controller)
     WKUserContentControllerAddUserScript(controller, script.get());
     WKUserContentControllerAddScriptMessageHandler(controller, adopt(WKStringCreateWithUTF8CString("summitDrm")).get(),
         protectedMedia, nullptr);
+    PictureInPicture::install(controller);
 }
 
 // With only a software rasterizer, uploading a full-size video frame
@@ -294,6 +296,7 @@ Application::~Application()
     if (syncTimer) KillTimer(nullptr, syncTimer);
     if (heldTimer) KillTimer(nullptr, heldTimer);
     windows.clear();
+    pip.reset();
     extensions.reset();
     sync.reset();
     sinceLastVisit.reset();
@@ -589,6 +592,7 @@ int Application::run(std::wstring_view argument)
             tabs.push_back({ std::move(url) });
         }
     }
+    pip = std::make_unique<PictureInPicture>(*this);
     if (!open(false, last) && windows.empty()) throw std::runtime_error("Unable to open Summit.");
     if (startup.entry) startup.record(path.parent_path());
     // The content blocker starts once the windows exist; their pages wait
@@ -602,6 +606,7 @@ int Application::run(std::wstring_view argument)
     WKViewRunMessageLoop([](MSG* message) {
         if (!message->hwnd) return false;
         if (preferencesMessage(*message)) return true;
+        if (application->pip && application->pip->key(*message)) return true;
         auto root = GetAncestor(message->hwnd, GA_ROOT);
         for (const auto& window : application->windows)
             if (window->hwnd == root || window->palette->list == root || (window->preview.frame && window->preview.frame == root)) return window->handle(*message);
