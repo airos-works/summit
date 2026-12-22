@@ -2303,6 +2303,39 @@ reading it back. (At 1920x1280 before the monitor changed: 21-25 fps,
 Summit twice that, as it shares the memory bus with the compositor and
 app_server's two copies of each frame.
 
+### Experimental shared frames on Iris Xe and Radeon 8060S
+
+With the patched x86_64 WebKit engine, set `SUMMIT_PINNED_FRAMES=1`
+before launching Summit to try a persistent pixel pack buffer for each
+unmirrored GL TextureMapper target. The X12 uses system Iris and the
+Framework uses bundled Zink on RADV GFX1151. Both Mesa builds accept
+the external virtual memory buffer target through GLES without listing
+the extension. This is opt-in. `SUMMIT_SHARED_TARGETS=0` or
+`SUMMIT_ZERO_COPY_PRESENT=0` disables it.
+
+The web process allocates an anonymous area for the UI process to clone.
+It imports the same pages into GL once, reads damaged rectangles at their
+actual stride and waits for completion before publishing the frame. On
+first use it checks a pixel against a conventional read. If the check
+fails, the producer reads directly into that same area. Failed imports
+use the ordinary bitmap path. A process may reserve up to 128 MiB. If
+the context cannot safely release a buffer, its area stays charged to
+that limit until exit.
+
+For the offscreen test, generate C++ with
+`python3 tools/test-engine-pinned-frames.py > pinned.cpp`. Compile for
+Haiku x86_64 with C++17, Mesa headers and `-lEGL -lGLESv2`. Use Summit's
+EGL vendor manifest and libraries. On 22 December 2026 the X12 and
+Framework each passed 108 frames at 1916×1080, including disjoint
+updates, rejected geometry, a forced fallback, the reservation limit
+and the lifetime of a UI clone after the producer exits its target.
+
+This verifies the GL producer separately from the desktop. The compositor
+prototype can sample the ordinary window buffer directly. The view still
+calls DrawBitmap to transfer the page into that window. Validate scrolling,
+resizing, tab changes, capture and context teardown in a rebuilt Summit
+before enabling this path by default.
+
 ### Shared targets: the frame's memory is a V3D buffer
 
 Mesa (mesa-rpi4, two commits handed to airos-ci) now exports
