@@ -23,7 +23,8 @@ Keeping every thread of the web process on one L3 cache (4 cores) is worse than
 leaving them free (13.00 against 13.57): the helper threads need the cores.
 
 **Large pages (#750).** The allocator's heap on 2 MiB pages gave 1.0 % (geomean
-time, 4 runs) for about 45 MiB more memory per web process, hot code on them
+time, 4 runs) for about 87 MiB more memory in the
+benchmark's web process and 14 in a small one, hot code on them
 nothing. Summit does not ask for them. The kernel side is fixed:
 `madvise(MADV_HUGEPAGE)` works, and touching fresh memory is faster with
 large pages than with small ones.
