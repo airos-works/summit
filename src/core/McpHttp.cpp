@@ -279,15 +279,17 @@ std::string HttpServer::Start()
         return "not an IPv4 address: " + fOptions.address;
     }
     // A server just stopped closes its socket within a quarter of a second.
-    int bound = -1;
+    // Sleeping may change errno (it does on macOS), so keep bind's.
+    int failure = 0;
     for (int attempt = 0; attempt < 8; ++attempt) {
-        bound = bind(fd, reinterpret_cast<sockaddr*>(&address), sizeof(address));
-        if (bound == 0 || errno != EADDRINUSE) break;
+        failure = bind(fd, reinterpret_cast<sockaddr*>(&address), sizeof(address)) == 0 ? 0 : errno;
+        if (failure != EADDRINUSE) break;
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
     }
-    if (bound < 0 || listen(fd, 16) < 0) {
-        const std::string error = errno == EADDRINUSE ? "port " + std::to_string(fOptions.port) + " is in use"
-            : std::strerror(errno);
+    if (!failure && listen(fd, 16) < 0) failure = errno;
+    if (failure) {
+        const std::string error = failure == EADDRINUSE ? "port " + std::to_string(fOptions.port) + " is in use"
+            : std::strerror(failure);
         close(fd);
         return error;
     }

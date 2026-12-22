@@ -3,11 +3,11 @@
 // element hiding rules a site lists.
 #include "core/PageTweaks.h"
 #include "core/Profile.h"
+#include "TestPosix.h"
 #include <nlohmann/json.hpp>
 #include <cstdio>
 #include <filesystem>
 #include <string>
-#include <unistd.h>
 static int failures = 0;
 #define CHECK(x) do { if (!(x)) { std::fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #x); ++failures; } } while (0)
 

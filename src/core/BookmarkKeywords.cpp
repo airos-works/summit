@@ -85,6 +85,10 @@ std::string InCharset(const std::string& input, const std::string& charset)
 #ifdef __HAIKU__
         void* library = dlopen("libiconv.so.2", RTLD_LAZY | RTLD_LOCAL);
         const char* prefix = "libiconv";
+#elif defined(__APPLE__)
+        // Not part of the C library, on macOS and iOS.
+        void* library = dlopen("/usr/lib/libiconv.2.dylib", RTLD_LAZY | RTLD_LOCAL);
+        const char* prefix = "iconv";
 #else
         void* library = dlopen(nullptr, RTLD_LAZY | RTLD_LOCAL);
         const char* prefix = "iconv";

@@ -100,6 +100,9 @@ echo "== APKs"
 export SUMMIT_ANDROID_VERSION_NAME="0.1.0.git$(TZ=UTC git -C "$ROOT" log -1 --format=%cd --date=format-local:%Y%m%d.%H%M)"
 export SUMMIT_ANDROID_VERSION_CODE="$(( $(git -C "$ROOT" log -1 --format=%ct) / 60 ))"
 echo "== version $SUMMIT_ANDROID_VERSION_NAME ($SUMMIT_ANDROID_VERSION_CODE)"
+# The app's unit tests first: they need the staged libraries' Java classes, so
+# they run here and not in .github/workflows/unit-tests.yml.
+(cd "$ROOT/android" && ./gradlew --no-daemon -q :app:testDebugUnitTest)
 (cd "$ROOT/android" && ./gradlew --no-daemon -q -Psummit.universalApk=true \
     :app:assembleDebug :app:assembleSideload :app:bundleRelease)
 cp "$ROOT/android/app/build/outputs/bundle/release/app-release.aab" "$OUT/summit-release-unsigned.aab"

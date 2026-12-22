@@ -4,11 +4,11 @@
 #include "core/FirstRun.h"
 #include "core/OwnConnections.h"
 #include "core/Profile.h"
+#include "TestPosix.h"
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <nlohmann/json.hpp>
-#include <unistd.h>
 
 using namespace summit;
 

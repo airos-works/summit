@@ -403,7 +403,8 @@ bool WriteFile(const std::filesystem::path& path, const std::string& text)
         file << text;
         if (!file.flush()) { std::remove(temporary.c_str()); return false; }
     }
-    return std::rename(temporary.c_str(), path.c_str()) == 0;
+    std::filesystem::rename(temporary, path, error);
+    return !error;
 }
 json PostJSON(const FeedPost& post)
 {

@@ -2,9 +2,9 @@
 // events, as air/OS and Android answer extensions.
 #include "core/ExtensionBrowserData.h"
 #include "core/HistoryVisits.h"
+#include "TestPosix.h"
 #include <fstream>
 #include <iostream>
-#include <unistd.h>
 
 static int checks = 0, failures = 0;
 #define CHECK(x) do { ++checks; if (!(x)) { ++failures; std::cerr << __FILE__ << ':' << __LINE__ << ": " #x "\n"; } } while (0)

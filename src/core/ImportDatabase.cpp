@@ -25,6 +25,8 @@ void* Load(const std::string& name)
 {
 #ifdef __HAIKU__
     const char* standard = "/boot/system/lib/libsqlite3.so.0";
+#elif defined(__APPLE__)
+    const char* standard = "/usr/lib/libsqlite3.dylib";
 #else
     const char* standard = "libsqlite3.so.0";
 #endif

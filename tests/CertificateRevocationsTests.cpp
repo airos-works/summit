@@ -1,10 +1,10 @@
 
 #include "core/CertificateRevocations.h"
+#include "TestPosix.h"
 #include <nlohmann/json.hpp>
 #include <algorithm>
 #include <fstream>
 #include <iostream>
-#include <unistd.h>
 
 using namespace summit::revocations;
 using nlohmann::json;

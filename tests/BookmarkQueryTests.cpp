@@ -3,9 +3,9 @@
 #include "core/BookmarkIO.h"
 #include "core/InternalPages.h"
 #include "core/Profile.h"
+#include "TestPosix.h"
 #include <filesystem>
 #include <iostream>
-#include <unistd.h>
 
 using namespace summit;
 static int checks = 0, failures = 0;

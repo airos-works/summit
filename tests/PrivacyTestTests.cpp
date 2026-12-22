@@ -1,6 +1,8 @@
 // The privacy self-test's server and verdicts (#473), without a browser:
 // the requests a protected and an unprotected browser would make.
 #include "core/PrivacyTest.h"
+// Release builds define NDEBUG, which would turn every check below off.
+#undef NDEBUG
 #include <cassert>
 #include <cstdio>
 

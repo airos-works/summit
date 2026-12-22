@@ -2,11 +2,11 @@
 // "press again" and what a profile keeps.
 #include "core/Profile.h"
 #include "core/Shortcuts.h"
+#include "TestPosix.h"
 #include <filesystem>
 #include <nlohmann/json.hpp>
 #include <fstream>
 #include <iostream>
-#include <unistd.h>
 
 using namespace summit;
 namespace sc = summit::shortcuts;

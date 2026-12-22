@@ -7,22 +7,21 @@
 #include "core/BrowserImportParts.h"
 #include "core/ImportDatabase.h"
 #include "core/LinkPrivacy.h"
+#include "TestPosix.h"
 #include <nlohmann/json.hpp>
 #include <openssl/evp.h>
 #include <algorithm>
 #include <cstdlib>
-#include <dlfcn.h>
 #include <fstream>
 #include <iostream>
 #include <iterator>
-#include <unistd.h>
 
 static int checks = 0, failures = 0;
 #define CHECK(x) do { ++checks; if (!(x)) { ++failures; std::cerr << __FILE__ << ':' << __LINE__ << ": " #x "\n"; } } while (0)
 
 using namespace summit::importing;
 namespace fs = std::filesystem;
-static const char* const kLibrary = "libsqlite3.so.0";
+static const char* const kLibrary = summit::kSqliteLibrary;
 
 static std::string ReadText(const fs::path& path)
 {
@@ -42,7 +41,7 @@ static bool Execute(const fs::path& path, const std::string& sql)
     auto exec = reinterpret_cast<int (*)(void*, const char*, void*, void*, char**)>(dlsym(handle, "sqlite3_exec"));
     auto close = reinterpret_cast<int (*)(void*)>(dlsym(handle, "sqlite3_close"));
     void* database = nullptr;
-    const bool done = open(path.c_str(), &database) == 0 && exec(database, sql.c_str(), nullptr, nullptr, nullptr) == 0;
+    const bool done = open(path.string().c_str(), &database) == 0 && exec(database, sql.c_str(), nullptr, nullptr, nullptr) == 0;
     close(database);
     return done;
 }
@@ -436,8 +435,8 @@ static void DatabaseTests(const fs::path& work)
     auto exec = reinterpret_cast<int (*)(void*, const char*, void*, void*, char**)>(dlsym(handle, "sqlite3_exec"));
     auto close = reinterpret_cast<int (*)(void*)>(dlsym(handle, "sqlite3_close"));
     void* running = nullptr;
-    const auto path = work / "running ä.db";
-    CHECK(open(path.c_str(), &running) == 0);
+    const auto path = work / u8"running ä.db";
+    CHECK(open(reinterpret_cast<const char*>(path.u8string().c_str()), &running) == 0);
     CHECK(exec(running, "PRAGMA journal_mode = WAL; PRAGMA locking_mode = EXCLUSIVE; CREATE TABLE t (a, b); INSERT INTO t VALUES (X'00FF', 'late')", nullptr, nullptr, nullptr) == 0);
     std::string error, blob, text;
     {
@@ -450,7 +449,9 @@ static void DatabaseTests(const fs::path& work)
         for (const auto& entry : fs::directory_iterator(fs::temp_directory_path()))
             if (entry.path().filename().string().starts_with("summit-import-")) {
                 ++copies;
+#ifndef _WIN32 // No such permissions: the user's temporary folder is private.
                 CHECK((fs::status(entry.path()).permissions() & (fs::perms::group_all | fs::perms::others_all)) == fs::perms::none);
+#endif
             }
         CHECK(copies == 1);
     }
@@ -473,7 +474,7 @@ int main(int argc, char** argv)
     else { std::cout << "SQLite is not installed: skipped\n"; return 0; }
     const auto work = fs::temp_directory_path() / ("summit-browser-import-tests-" + std::to_string(getpid()));
     fs::create_directories(work / "tmp");
-    setenv("TMPDIR", (work / "tmp").c_str(), 1);
+    setenv("TMPDIR", (work / "tmp").string().c_str(), 1);
     ChromiumTests(fixtures, work);
     WindowsTests(work);
     FirefoxTests(fixtures, work);

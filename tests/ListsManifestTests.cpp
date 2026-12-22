@@ -1,8 +1,8 @@
 #include "core/ListsManifest.h"
 #include "core/ReleaseSignature.h"
+#include "TestPosix.h"
 #include <fstream>
 #include <iostream>
-#include <unistd.h>
 
 int main()
 {

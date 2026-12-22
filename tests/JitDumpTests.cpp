@@ -1,7 +1,7 @@
 // The JITDump reader the MCP stacks and profile tools name JIT code with.
 #include "core/JitDump.h"
+#include "TestPosix.h"
 #include <cstdio>
-#include <unistd.h>
 #include <iostream>
 #include <vector>
 

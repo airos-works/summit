@@ -1,5 +1,6 @@
 #include "core/BookmarkQueries.h"
 #include "core/Profile.h"
+#include "TestPosix.h"
 #include <cstdlib>
 #include <ctime>
 #include <iostream>

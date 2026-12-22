@@ -25,6 +25,10 @@
 #include <sys/wait.h>
 #include <unistd.h>
 #endif
+#ifdef __APPLE__
+// Apple's headers leave the declaration POSIX asks for to the program.
+extern char** environ;
+#endif
 
 namespace summit::sync {
 namespace {
@@ -33,6 +37,11 @@ constexpr auto kMissing = "The Summit Sync helper is missing. Reinstall Summit t
 constexpr auto kLaunch = "Couldn’t start the Summit Sync helper. Try restarting Summit.";
 constexpr auto kConnection = "Couldn’t reach your storage. Check your connection and try again.";
 constexpr auto kStorage = "Your cloud storage couldn’t finish the transfer. Try again later.";
+#ifdef __APPLE__
+constexpr int kNoSignal = 0; // SO_NOSIGPIPE on the socket instead.
+#elif !defined(_WIN32)
+constexpr int kNoSignal = MSG_NOSIGNAL;
+#endif
 constexpr auto kMaximum = 32 * 1024 * 1024;
 
 void Fail(const std::string& code, const std::string& provider)
@@ -145,7 +154,17 @@ struct Transport::Process {
     Process(const std::filesystem::path& executable, const std::atomic<bool>& stop) : cancelled(stop)
     {
         int fds[2];
+#ifdef __APPLE__
+        // No SOCK_CLOEXEC, and MSG_NOSIGNAL only on recent systems.
+        if (socketpair(AF_UNIX, SOCK_STREAM, 0, fds)) throw Error(kStorage);
+        const int on = 1;
+        for (const int fd : fds) {
+            fcntl(fd, F_SETFD, FD_CLOEXEC);
+            setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof(on));
+        }
+#else
         if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, fds)) throw Error(kStorage);
+#endif
 #ifdef __HAIKU__
         // As for WebKit's helpers, use load_image. File actions make
         // posix_spawn fork the whole browser, which can fail on R1/beta6.
@@ -178,7 +197,18 @@ struct Transport::Process {
 #endif
 #endif
             char* argv[] = {const_cast<char*>(executable.c_str()), nullptr};
-            if (!error) error = posix_spawn(&child, executable.c_str(), &actions, nullptr, argv, environ);
+            posix_spawnattr_t* attributes = nullptr;
+#ifdef __APPLE__
+            // As addclosefrom above: only the file actions' descriptors are passed on.
+            posix_spawnattr_t closeOthers;
+            if (!error) error = posix_spawnattr_init(&closeOthers);
+            if (!error) {
+                attributes = &closeOthers;
+                error = posix_spawnattr_setflags(attributes, POSIX_SPAWN_CLOEXEC_DEFAULT);
+            }
+#endif
+            if (!error) error = posix_spawn(&child, executable.c_str(), &actions, attributes, argv, environ);
+            if (attributes) posix_spawnattr_destroy(attributes);
             posix_spawn_file_actions_destroy(&actions);
         }
 #endif
@@ -209,7 +239,7 @@ struct Transport::Process {
             const int polled = poll(&p, 1, 100);
             if (!polled || (polled < 0 && errno == EINTR)) continue;
             if (polled < 0 || !(p.revents & p.events)) throw Error(kStorage);
-            const auto count = writing ? send(socket, data, size, MSG_NOSIGNAL | MSG_DONTWAIT)
+            const auto count = writing ? send(socket, data, size, kNoSignal | MSG_DONTWAIT)
                                        : recv(socket, data, size, MSG_DONTWAIT);
             if (count < 0 && (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK)) continue;
             if (count <= 0) throw Error(kStorage);

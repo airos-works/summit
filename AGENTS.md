@@ -18,3 +18,19 @@ shared, and how", `docs/linux.md` and `docs/windows.md`.
   setting. A `PLATFORM(HAIKU)` guard in shared code keeps the change off
   Android, Linux and Windows.
 - Browser logic belongs in `src/core`, which every platform uses.
+
+## Tests
+
+`.github/workflows/unit-tests.yml` builds `src/core` and runs its tests on
+Linux (x86_64, arm64, and with sanitizers), Windows, macOS and the iOS
+simulator, on every push to `main`.
+
+- New logic in `src/core` comes with a test in `tests/`, registered in
+  `CMakeLists.txt`. A bug fix comes with a test that fails without it.
+- Run them before landing (on the build server): `cmake -S . -B build-host -G
+  Ninja && ninja -C build-host && ctest --test-dir build-host`. Add
+  `-DSUMMIT_SANITIZE=ON` for the sanitizers.
+- Tests include `tests/TestPosix.h`, not `<unistd.h>` or `<dlfcn.h>`. Don't use
+  `assert`: release builds turn it off.
+- Tests that cannot run on Windows yet are listed as disabled at the end of the
+  tests in `CMakeLists.txt`. Shorten that list, don't extend it.

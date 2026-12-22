@@ -2,6 +2,7 @@
 #include "core/BookmarkIO.h"
 #include "core/InternalPages.h"
 #include "core/Profile.h"
+#include "TestPosix.h"
 #include <nlohmann/json.hpp>
 #include <algorithm>
 #include <cstdlib>

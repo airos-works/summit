@@ -2,6 +2,10 @@
 #include <charconv>
 #include <cmath>
 #include <system_error>
+#ifdef __APPLE__
+#include <cerrno>
+#include <xlocale.h>
+#endif
 
 namespace summit {
 namespace {
@@ -139,9 +143,18 @@ private:
         // A second decimal point ("1.2.3") is not a number.
         if (fPosition < fText.size() && fText[fPosition] == '.') return std::nullopt;
         // Not strtod: the locale's decimal separator must not matter.
+#ifdef __APPLE__
+        // from_chars reads a double from iOS and macOS 26 only; a null locale is C's.
+        char* end = nullptr;
+        errno = 0;
+        const double value = strtod_l(digits.c_str(), &end, nullptr);
+        if (end != digits.c_str() + digits.size()) return std::nullopt;
+        if (errno == ERANGE && (value == 0 || std::isinf(value))) return std::nullopt;
+#else
         double value = 0;
         const auto [end, error] = std::from_chars(digits.data(), digits.data() + digits.size(), value);
         if (error != std::errc() || end != digits.data() + digits.size()) return std::nullopt;
+#endif
         return value;
     }
 

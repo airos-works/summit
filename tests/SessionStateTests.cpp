@@ -2,11 +2,11 @@
 // session and closed tabs, within a size per tab and for the file, and
 // never for history, bookmarks or sign-in pages.
 #include "core/Profile.h"
+#include "TestPosix.h"
 #include <nlohmann/json.hpp>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
-#include <unistd.h>
 
 static int checks = 0, failures = 0;
 #define CHECK(x) do { ++checks; if (!(x)) { ++failures; std::cerr << __FILE__ << ':' << __LINE__ << ": " #x "\n"; } } while (0)

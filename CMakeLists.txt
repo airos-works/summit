@@ -3,11 +3,30 @@ project(Summit VERSION 0.1.0 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 option(SUMMIT_MODERN_WEBKIT "Build Summit with the native multiprocess WebKit API" ON)
+# The unit tests with the address and undefined behaviour sanitizers (GCC and
+# Clang): .github/workflows/unit-tests.yml.
+option(SUMMIT_SANITIZE "Build with AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
+if(SUMMIT_SANITIZE)
+    add_compile_options(-fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer)
+    add_link_options(-fsanitize=address,undefined)
+endif()
+if(MSVC)
+    add_compile_definitions(UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _WIN32_WINNT=0x0a00 _CRT_SECURE_NO_WARNINGS)
+    add_compile_options(/utf-8 /EHsc /bigobj)
+endif()
 find_package(OpenSSL REQUIRED COMPONENTS Crypto)
 find_package(Threads REQUIRED)
 file(STRINGS ${CMAKE_SOURCE_DIR}/vendor/cld2/sources.list SUMMIT_CLD2_SOURCES)
 list(TRANSFORM SUMMIT_CLD2_SOURCES PREPEND "vendor/cld2/")
 add_library(summit_cld2 STATIC ${SUMMIT_CLD2_SOURCES})
+# CLD2 is C++98-era code: GCC only warns about its narrowing initializers, Clang
+# refuses them. It also shifts negative values left, which C++20 defines.
+if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+    target_compile_options(summit_cld2 PRIVATE -Wno-c++11-narrowing)
+endif()
+if(SUMMIT_SANITIZE)
+    target_compile_options(summit_cld2 PRIVATE -fno-sanitize=shift)
+endif()
 add_library(summit_core src/core/SavedDetails.cpp src/core/LocalSignIns.cpp src/core/SyncVault.cpp src/core/SyncRecords.cpp src/core/SyncTabs.cpp src/core/SyncTransport.cpp src/core/SyncPanel.cpp src/core/CloudSync.cpp
     src/core/Address.cpp src/core/Bangs.cpp src/core/Calculator.cpp src/core/Commands.cpp src/core/SettingsIndex.cpp src/core/SiteSearch.cpp src/core/AddressField.cpp src/core/Shortcuts.cpp src/core/FirstRun.cpp src/core/PageLinks.cpp src/core/AutoFill.cpp src/core/PaymentCards.cpp src/core/Protocol.cpp src/core/HistoryVisits.cpp src/core/Profile.cpp src/core/ProfileWriter.cpp src/core/Bookmarks.cpp src/core/BookmarkIO.cpp src/core/ImportDatabase.cpp src/core/BrowserImport.cpp src/core/BrowserImportChromium.cpp src/core/BrowserImportFirefox.cpp src/core/BookmarkKeywords.cpp src/core/BookmarkQueries.cpp src/core/ExtensionBrowserData.cpp src/core/ExtensionPrivacy.cpp src/core/ExtensionArchiveInstall.cpp src/core/ExtensionCatalog.cpp src/core/ExtensionIdentity.cpp src/core/ExtensionStore.cpp src/core/ExtensionBlocklist.cpp
     src/core/ExtensionShortcut.cpp src/core/ExtensionUpdate.cpp src/core/ExtensionUpdateCheck.cpp src/core/ExtensionManagement.cpp src/core/UserAgent.cpp
@@ -22,7 +41,20 @@ target_compile_features(summit_core PUBLIC cxx_std_20)
 target_link_libraries(summit_core PUBLIC OpenSSL::Crypto Threads::Threads ${CMAKE_DL_LIBS})
 target_link_libraries(summit_core PRIVATE summit_cld2)
 target_include_directories(summit_core PUBLIC src vendor)
-target_compile_options(summit_core PRIVATE -Wall -Wextra -Wpedantic)
+if(MSVC)
+    # The unit tests on Windows, with clang-cl (the browser: windows/CMakeLists.txt).
+    # The Windows SDK has ICU in one header and one library.
+    file(WRITE ${CMAKE_BINARY_DIR}/icu/unicode/ucnv.h "#include <icu.h>\n")
+    target_include_directories(summit_core PRIVATE ${CMAKE_BINARY_DIR}/icu)
+    target_link_libraries(summit_core PUBLIC icu ws2_32)
+    # Written for POSIX: file locks, sockets and the environment.
+    get_target_property(SUMMIT_CORE_SOURCES summit_core SOURCES)
+    list(REMOVE_ITEM SUMMIT_CORE_SOURCES src/core/BrowserProfiles.cpp src/core/McpHttp.cpp src/core/ProfileLock.cpp
+        src/core/TestingSwitches.cpp)
+    set_target_properties(summit_core PROPERTIES SOURCES "${SUMMIT_CORE_SOURCES}")
+else()
+    target_compile_options(summit_core PRIVATE -Wall -Wextra -Wpedantic)
+endif()
 # Single-process allocation measurements. Only the standalone benchmark
 # replaces operator new, never the browser or the test suite.
 add_executable(summit_core_memory EXCLUDE_FROM_ALL tools/bench/core-memory.cpp)
@@ -31,7 +63,8 @@ enable_testing()
 add_executable(summit_software_frame_damage_tests tests/SoftwareFrameDamageTests.cpp)
 target_include_directories(summit_software_frame_damage_tests PRIVATE android/wpeview/src/main/cpp/Platform)
 add_test(NAME summit_software_frame_damage COMMAND summit_software_frame_damage_tests)
-if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|aarch64)$")
+# Not with SUMMIT_SANITIZE: LeakSanitizer cannot run inside the seccomp filter.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|aarch64)$" AND NOT SUMMIT_SANITIZE)
     set(SUMMIT_ANDROID_SERVICE android/wpeview/src/main/cpp/Service)
     add_executable(summit_renderer_sandbox_tests tests/RendererSandboxTests.cpp
         ${SUMMIT_ANDROID_SERVICE}/RendererSandbox.cpp)
@@ -53,7 +86,8 @@ add_executable(summit_saved_detail_tests tests/SavedDetailsTests.cpp src/ui/Page
 target_link_libraries(summit_saved_detail_tests PRIVATE summit_core)
 add_test(NAME summit_saved_details COMMAND summit_saved_detail_tests)
 find_program(SUMMIT_NODE node)
-if(SUMMIT_NODE)
+# Node.js starts the test program itself, so not for the iOS simulator.
+if(SUMMIT_NODE AND NOT CMAKE_CROSSCOMPILING)
     add_test(NAME summit_saved_details_focus COMMAND ${SUMMIT_NODE}
         ${CMAKE_SOURCE_DIR}/tests/sync/focus.js $<TARGET_FILE:summit_saved_detail_tests>)
     add_test(NAME summit_translation_order COMMAND ${SUMMIT_NODE}
@@ -344,6 +378,18 @@ if(EXISTS ${SUMMIT_ENGINE_SPEECH_DIR}/SpeechEndpointerHaiku.h)
     target_include_directories(summit_engine_speech_endpoint_tests PRIVATE ${SUMMIT_ENGINE_SPEECH_DIR})
     target_compile_options(summit_engine_speech_endpoint_tests PRIVATE -Wall -Wextra -Wpedantic)
     add_test(NAME summit_engine_speech_endpoint COMMAND summit_engine_speech_endpoint_tests)
+endif()
+if(MSVC)
+    # Tests that do not build on Windows yet: ctest lists them as disabled, so
+    # the gap stays visible. Take a test out of the list when it is ported.
+    set_tests_properties(summit_core summit_testing_switches summit_mcp summit_mcp_clients summit_privacy_test
+        summit_command_line summit_extension_catalog PROPERTIES DISABLED ON)
+    # They need time zones by name (TZ=America/New_York), which the C library lacks.
+    set_tests_properties(summit_bookmark_date_queries summit_bookmark_visit_queries summit_bookmark_time_queries
+        summit_bookmark_transition_queries PROPERTIES DISABLED ON)
+    set_target_properties(summit_tests summit_testing_switches_tests summit_mcp_tests summit_mcp_clients_tests
+        summit_privacy_test_tests summit-cli summit_command_line_tests summit_extension_catalog_tests
+        PROPERTIES EXCLUDE_FROM_ALL ON)
 endif()
 if(CMAKE_SYSTEM_NAME STREQUAL "Haiku")
     if(SUMMIT_MODERN_WEBKIT)

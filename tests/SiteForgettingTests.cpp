@@ -1,10 +1,10 @@
 #include "core/SiteForgetting.h"
 #include "core/PrivacyStats.h"
 #include "core/Profile.h"
+#include "TestPosix.h"
 #include <filesystem>
 #include <fstream>
 #include <iostream>
-#include <unistd.h>
 
 using namespace summit::forgetting;
 

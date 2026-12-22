@@ -2,17 +2,16 @@
 #include "core/BookmarkIO.h"
 #include "core/HistoryVisits.h"
 #include "core/Profile.h"
+#include "TestPosix.h"
 #include <nlohmann/json.hpp>
 #include <algorithm>
 #include <cstdlib>
 #include <ctime>
-#include <dlfcn.h>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <map>
 #include <set>
-#include <unistd.h>
 using namespace summit;
 using nlohmann::json;
 static int checks=0,failures=0;
@@ -23,7 +22,7 @@ static bool Database(const std::string& library,const std::filesystem::path& pat
     auto open=reinterpret_cast<int (*)(const char*,void**)>(dlsym(handle,"sqlite3_open"));
     auto exec=reinterpret_cast<int (*)(void*,const char*,void*,void*,char**)>(dlsym(handle,"sqlite3_exec"));
     auto close=reinterpret_cast<int (*)(void*)>(dlsym(handle,"sqlite3_close"));
-    void* db=nullptr;const bool okay=open&&exec&&close&&open(path.c_str(),&db)==0&&exec(db,sql.c_str(),nullptr,nullptr,nullptr)==0;
+    void* db=nullptr;const bool okay=open&&exec&&close&&open(path.string().c_str(),&db)==0&&exec(db,sql.c_str(),nullptr,nullptr,nullptr)==0;
     if (db) close(db);
     dlclose(handle);return okay;
 }
@@ -145,7 +144,7 @@ int main(int argc,char** argv)
     auto oldProfile=Profile::Load(dir/"old.json",error);CHECK(error.empty());
     CHECK(!oldProfile.history.front().visitCountKnown && HistoryVisitCount(oldProfile.history.front())==1);
     // Exercise actual Firefox SQLite imports, including its zero-count history.
-    std::string library="libsqlite3.so.0";
+    std::string library=summit::kSqliteLibrary;
     if (const char* selected=std::getenv("SUMMIT_TEST_SQLITE")) library=selected;
     std::string sql="CREATE TABLE moz_places(id INTEGER PRIMARY KEY,url TEXT,title TEXT,hidden INTEGER,visit_count INTEGER,last_visit_date INTEGER); CREATE TABLE moz_historyvisits(id INTEGER PRIMARY KEY,place_id INTEGER,visit_date INTEGER,visit_type INTEGER);";
     std::map<std::string,int> ids;int next=0,visitID=0;
@@ -179,7 +178,7 @@ int main(int argc,char** argv)
     {
         // Chrome History visits with transitions: each retained visit takes
         // the Firefox type its Chrome transition maps to.
-        const std::string library=std::getenv("SUMMIT_TEST_SQLITE")?std::getenv("SUMMIT_TEST_SQLITE"):"libsqlite3.so.0";
+        const std::string library=std::getenv("SUMMIT_TEST_SQLITE")?std::getenv("SUMMIT_TEST_SQLITE"):summit::kSqliteLibrary;
         const auto directory=std::filesystem::temp_directory_path()/("summit-chrome-transitions-"+std::to_string(getpid()));
         std::filesystem::create_directories(directory);
         const auto database=directory/"History";

@@ -2,12 +2,12 @@
 // compared with, forgetting, and the messages every front end answers with
 // Handle().
 #include "core/SinceLastVisit.h"
+#include "TestPosix.h"
 #include <nlohmann/json.hpp>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <string>
-#include <unistd.h>
 static int failures = 0;
 #define CHECK(x) do { if (!(x)) { std::fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #x); ++failures; } } while (0)
 

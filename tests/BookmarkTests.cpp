@@ -2,13 +2,12 @@
 #include "core/Bookmarks.h"
 #include "core/InternalPages.h"
 #include "core/Profile.h"
+#include "TestPosix.h"
 #include <nlohmann/json.hpp>
 #include <cstdlib>
-#include <dlfcn.h>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
-#include <unistd.h>
 
 static int checks = 0, failures = 0;
 #define CHECK(x) do { ++checks; if (!(x)) { ++failures; std::cerr << __FILE__ << ':' << __LINE__ << ": " #x "\n"; } } while (0)
@@ -45,7 +44,7 @@ static bool MakeDatabase(const std::string& library, const std::filesystem::path
     auto exec = reinterpret_cast<int (*)(void*, const char*, void*, void*, char**)>(dlsym(handle, "sqlite3_exec"));
     auto close = reinterpret_cast<int (*)(void*)>(dlsym(handle, "sqlite3_close"));
     void* database = nullptr;
-    bool done = open && exec && close && open(path.c_str(), &database) == 0 && exec(database, sql.c_str(), nullptr, nullptr, nullptr) == 0;
+    bool done = open && exec && close && open(path.string().c_str(), &database) == 0 && exec(database, sql.c_str(), nullptr, nullptr, nullptr) == 0;
     if (database) close(database);
     dlclose(handle);
     return done;
@@ -363,7 +362,7 @@ int main()
     }
 
     // Firefox's places.sqlite and Chrome's History, through the system's SQLite.
-    std::string sqlite = "libsqlite3.so.0";
+    std::string sqlite = summit::kSqliteLibrary;
     if (const char* library = std::getenv("SUMMIT_TEST_SQLITE")) sqlite = library;
     const auto places = directory / "places.sqlite";
     if (MakeDatabase(sqlite, places, R"(

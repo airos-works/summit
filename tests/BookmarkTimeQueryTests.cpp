@@ -2,15 +2,14 @@
 #include "core/BookmarkQueries.h"
 #include "core/InternalPages.h"
 #include "core/Profile.h"
+#include "TestPosix.h"
 #include <nlohmann/json.hpp>
 #include <algorithm>
 #include <cstdlib>
 #include <ctime>
-#include <dlfcn.h>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
-#include <unistd.h>
 
 using namespace summit;
 static int checks = 0, failures = 0;
@@ -23,7 +22,7 @@ static bool SQL(const std::string& library, const std::filesystem::path& path, c
     auto exec = reinterpret_cast<int (*)(void*, const char*, void*, void*, char**)>(dlsym(handle, "sqlite3_exec"));
     auto close = reinterpret_cast<int (*)(void*)>(dlsym(handle, "sqlite3_close"));
     void* database = nullptr;
-    const bool ok = open && exec && close && open(path.c_str(), &database) == 0 && exec(database, sql.c_str(), nullptr, nullptr, nullptr) == 0;
+    const bool ok = open && exec && close && open(path.string().c_str(), &database) == 0 && exec(database, sql.c_str(), nullptr, nullptr, nullptr) == 0;
     if (database) close(database);
     dlclose(handle);
     return ok;
@@ -126,7 +125,7 @@ int main()
 
     const auto directory = std::filesystem::temp_directory_path() / ("summit-time-queries-" + std::to_string(getpid()));
     std::filesystem::create_directories(directory);
-    std::string error, library = "libsqlite3.so.0";
+    std::string error, library = summit::kSqliteLibrary;
     if (const char* value = std::getenv("SUMMIT_TEST_SQLITE")) library = value;
     const auto firefox = directory / "places.sqlite", chrome = directory / "History";
     for (bool fx : {true, false}) {

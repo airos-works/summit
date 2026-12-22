@@ -2,9 +2,9 @@
 // ranges, the file, registrable domains and the pages.
 #include "core/PrivacyStats.h"
 #include "core/Address.h"
+#include "TestPosix.h"
 #include <filesystem>
 #include <iostream>
-#include <unistd.h>
 using namespace summit;
 static int checks = 0, failures = 0;
 #define CHECK(x) do { ++checks; if (!(x)) { ++failures; std::cerr << __LINE__ << ": " #x "\n"; } } while (0)

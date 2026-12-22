@@ -1,0 +1,51 @@
+#pragma once
+// The few POSIX calls the unit tests use, on Windows too, and the name of the
+// system's SQLite, which some of them write databases with.
+#ifdef _WIN32
+#include <core/TimeCompat.h>
+#include <cstdlib>
+#include <filesystem>
+#include <process.h>
+#include <random>
+#include <string>
+#include <windows.h>
+namespace summit {
+constexpr const char* kSqliteLibrary = "winsqlite3.dll";
+}
+using summit::gmtime_r;
+using summit::localtime_r;
+constexpr int RTLD_NOW = 0;
+inline void* dlopen(const char* name, int) { return reinterpret_cast<void*>(LoadLibraryExA(name, nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32)); }
+inline void* dlsym(void* library, const char* name) { return reinterpret_cast<void*>(GetProcAddress(static_cast<HMODULE>(library), name)); }
+inline int dlclose(void* library) { return FreeLibrary(static_cast<HMODULE>(library)) ? 0 : -1; }
+inline int getpid() { return _getpid(); }
+inline int setenv(const char* name, const char* value, int) { return _putenv_s(name, value); }
+inline int unsetenv(const char* name) { return _putenv_s(name, ""); }
+// The tests' folder may be one that only POSIX systems have, as /tmp.
+inline char* mkdtemp(char* path)
+{
+    const std::string base(path, std::string(path).size() - 6);
+    std::error_code error;
+    std::filesystem::create_directories(std::filesystem::path(base).parent_path(), error);
+    std::random_device random;
+    for (int attempt = 0; attempt < 100; ++attempt) {
+        std::string name = base;
+        for (int i = 0; i < 6; ++i) name += "abcdefghijklmnopqrstuvwxyz"[random() % 26];
+        if (std::filesystem::create_directory(name, error)) {
+            name.copy(path, name.size());
+            return path;
+        }
+    }
+    return nullptr;
+}
+#else
+#include <dlfcn.h>
+#include <unistd.h>
+namespace summit {
+#ifdef __APPLE__
+constexpr const char* kSqliteLibrary = "/usr/lib/libsqlite3.dylib";
+#else
+constexpr const char* kSqliteLibrary = "libsqlite3.so.0";
+#endif
+}
+#endif
