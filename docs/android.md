@@ -436,6 +436,14 @@ profile format matches the compiler's.
   keep their answer), autoplay, and the muted sites. **Mute site** in a tab's
   menu silences every tab of the site, after a restart too; muted from a
   private tab it lasts until the private tabs close and is never saved.
+- **Start page** (#741). A new tab shows favorites (the Bookmarks Bar
+  folder), often visited sites, the reading list, archived tabs and the
+  privacy report. **Edit start page** changes the order and hides parts
+  (Android's own setting `startPage`). The interface draws it (`StartPage.kt`):
+  no page loads for it. Often visited sites are the profile's own history of
+  30 days, recent visits counting more (`core/FrequentSites.h`); nothing is
+  asked of the network, and a tile's icon comes from an open tab of the site
+  or is its first letter. Private and Tor tabs do not have it.
 - **Pages**: permission prompts (location, notifications) remembered per
   site in the profile, Android runtime permissions asked for when a site is
   allowed, web notifications as Android notifications, downloads into the

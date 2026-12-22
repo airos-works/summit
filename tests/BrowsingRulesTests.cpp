@@ -2,6 +2,8 @@
 // (#717, #729, #730, #735), and their saved form.
 #include "core/CloseQuestions.h"
 #include "core/Commands.h"
+#include "core/FrequentSites.h"
+#include "core/HistoryVisits.h"
 #include "core/MemorySaver.h"
 #include "core/MouseGestures.h"
 #include "core/SiteDefaults.h"
@@ -149,6 +151,25 @@ int main()
     Expect(error.empty() && read.blockNotificationRequests && read.startUnloaded && read.startPages == profile.startPages && read.mouse == settings
         && read.memorySaver == "maximum" && read.linkRouting == profile.linkRouting && read.mutedSites == profile.mutedSites && read.closeWarnings == profile.closeWarnings, "profile " + error);
     Expect(profile.ForgetSite("a.test") && profile.mutedSites.empty() && profile.linkRouting.rules.empty() && profile.startPages == std::vector<std::string> { "https://b.test/" }, "forget a site");
+    // Frequent sites of a start page (#741).
+    {
+        const int64_t today = 1'800'000'000, day = 86400;
+        auto page = [&](const std::string& url, const std::string& title, std::vector<int64_t> daysAgo) {
+            PageRecord record { url, title };
+            for (auto& ago : daysAgo) ago = (today - ago * day) * 1000000 - (&ago - daysAgo.data());
+            SetHistoryVisitTimes(record, daysAgo);
+            return record;
+        };
+        const std::vector<PageRecord> history {
+            page("https://news.test/a", "Story A", { 0, 1, 2 }), page("https://www.news.test/", "The News", { 3 }),
+            page("https://old.test/", "Old", { 28, 28, 29, 29, 29 }), page("https://gone.test/", "Gone", { 40, 41, 42 }),
+            page("https://once.test/", "Once", { 0 }), page("https://mail.test/inbox", "Inbox (3)", { 0, 0, 0, 1, 1 }), page("file:///x", "File", { 0, 0 }),
+        };
+        const auto sites = FrequentSites(history, today, 8);
+        Expect(sites.size() == 3 && sites[0] == FrequentSite { "mail.test", "mail.test", "https://mail.test/inbox" }
+            && sites[1] == FrequentSite { "news.test", "The News", "https://www.news.test/" } && sites[2].host == "old.test", "frequent sites");
+        Expect(FrequentSites(history, today, 1).size() == 1 && FrequentSites({}, today, 8).empty(), "frequent sites, limit");
+    }
     if (!failures) std::cout << "Browsing rules tests passed\n";
     return failures != 0;
 }

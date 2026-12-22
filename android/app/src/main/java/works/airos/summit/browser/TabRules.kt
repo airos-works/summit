@@ -21,6 +21,9 @@ object TabRules {
   /** The tab that already shows url (#731) by the profile's setting, 0 for none. */
   @JvmStatic external fun findOpenTab(tabs: String, url: String, container: Int): Long
 
+  /** [{"title", "url"}]: the sites visited most of late, for the start page (#741). */
+  @JvmStatic external fun frequentSites(limit: Int): String
+
   /** What a typed name becomes: one line, trimmed; "" for the page's own title (#712). */
   fun cleanName(typed: String): String = JSONArray(cleanLabel(typed, "")).getString(0)
 

@@ -175,7 +175,7 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
   // the gesture (MainActivity.dispatchTouchEvent): through Compose it would see their movement as the finger's.
   val uncovered = panel == Panel.Page && !menuOpen && !editing && !browser.shieldPanel && tab != null && !tab.crashed &&
     browser.contextMenu == null && browser.permissionPrompt == null && browser.savedDetails.pending == null &&
-    browser.textSelection == null
+    browser.textSelection == null && !showsStartPage(tab)
   SideEffect { browser.pageUncovered = uncovered }
 
   // Editing the address ends as in Chrome: when its keyboard is put away (Back) or with Back once it is away (a
@@ -357,7 +357,7 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
                     PageHost(browser)
                     if (tab != null) TextSelectionLayer(browser, tab)
                     if (tab?.crashed == true) Crashed(tab)
-                    else if (preview == null) PrivacyStatsCard(browser, tab)
+                    else if (preview == null) StartPage(browser, tab)
                   }
                 }
               },
