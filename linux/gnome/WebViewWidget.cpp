@@ -1229,6 +1229,16 @@ static WPEModifiers wpeModifiers(GdkModifierType state)
     return static_cast<WPEModifiers>(modifiers);
 }
 
+// The buttons held after a button's event, as WPE wants them: GDK's state is
+// the one before it. With the button still held the engine takes its release
+// for one of several, and the page gets no pointerup.
+static WPEModifiers withButton(WPEModifiers modifiers, guint button, bool down)
+{
+    constexpr unsigned buttons[] = { WPE_MODIFIER_POINTER_BUTTON1, WPE_MODIFIER_POINTER_BUTTON2, WPE_MODIFIER_POINTER_BUTTON3 };
+    const unsigned held = button >= 1 && button <= 3 ? buttons[button - 1] : 0;
+    return static_cast<WPEModifiers>(down ? modifiers | held : modifiers & ~held);
+}
+
 static WPEInputSource wpeInputSource(GdkEvent* event)
 {
     GdkDevice* device = event ? gdk_event_get_device(event) : nullptr;
@@ -1299,7 +1309,7 @@ static void widgetSendClick(SummitWebViewWidget* widget, double x, double y, gui
     const guint count = wpe_view_compute_press_count(widget->view, x, y, 3, time);
     for (bool down : { true, false })
         sendEvent(widget, wpe_event_pointer_button_new(down ? WPE_EVENT_POINTER_DOWN : WPE_EVENT_POINTER_UP, widget->view, source, time,
-            static_cast<WPEModifiers>(0), 3, x, y, count));
+            withButton(static_cast<WPEModifiers>(0), 3, down), 3, x, y, count));
 }
 
 static void widgetCancelGesture(SummitWebViewWidget* widget)
@@ -1351,7 +1361,8 @@ static gboolean widgetLegacyEvent(GtkEventControllerLegacy* controller, GdkEvent
         }
         bool down = type == GDK_BUTTON_PRESS;
         guint count = down ? wpe_view_compute_press_count(widget->view, x, y, button, time) : wpe_view_get_press_count(widget->view, button);
-        sendEvent(widget, wpe_event_pointer_button_new(down ? WPE_EVENT_POINTER_DOWN : WPE_EVENT_POINTER_UP, widget->view, source, time, modifiers, button, x, y, count));
+        sendEvent(widget, wpe_event_pointer_button_new(down ? WPE_EVENT_POINTER_DOWN : WPE_EVENT_POINTER_UP, widget->view, source, time,
+            withButton(modifiers, button, down), button, x, y, count));
         return TRUE;
     }
     case GDK_MOTION_NOTIFY: {
