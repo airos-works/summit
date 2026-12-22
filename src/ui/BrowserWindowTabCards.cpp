@@ -49,8 +49,12 @@ void BrowserWindow::RequestTabPicture(int64 id)
 void BrowserWindow::TabLeft(int64 id)
 {
     if (!WantsTabPictures() || fClosingWindow || fRestoringSession) return;
+    fPictureLeft = id;
+    fPictureLeftAt = system_time();
+    // One timer at a time: making one asks the registrar, which every step
+    // through the tabs would wait for.
+    if (fPictureRunner) return;
     BMessage take(kTakeLeftPicture);
-    take.AddInt64("id", id);
     fPictureRunner = std::make_unique<BMessageRunner>(BMessenger(this), &take, kPictureDelay, 1);
 }
 
@@ -300,9 +304,15 @@ bool BrowserWindow::TabCardMessage(const BMessage& message)
         if (FindTabByID(id)) SelectTab(id);
         return true;
     }
-    case kTakeLeftPicture:
-        if (const int64 id = message.GetInt64("id", 0); !TabOnScreen(id)) RequestTabPicture(id);
+    case kTakeLeftPicture: {
+        fPictureRunner.reset();
+        if (const bigtime_t rest = fPictureLeftAt + kPictureDelay - system_time(); rest > 50000) {
+            // Another tab was left since: once that one has rested.
+            BMessage take(kTakeLeftPicture);
+            fPictureRunner = std::make_unique<BMessageRunner>(BMessenger(this), &take, rest, 1);
+        } else if (const int64 id = std::exchange(fPictureLeft, 0); id && !TabOnScreen(id)) RequestTabPicture(id);
         return true;
+    }
     case kPagePicture: TabPictureTaken(message); return true;
     }
     return false;

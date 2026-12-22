@@ -20,13 +20,16 @@ constexpr uint32 kPopupFlags = B_NOT_MOVABLE | B_NOT_CLOSABLE | B_NOT_ZOOMABLE |
 
 float Scale() { return std::max(1.0f, be_plain_font->Size() / 12.0f); }
 
-// A picture fills the frame's width; what is too high is cut off.
+// A picture fills the frame from its top left corner, where pages have their
+// headings: what is too high or too wide is cut off at the other ends.
 void DrawPagePicture(BView* view, const BBitmap* picture, BRect frame)
 {
     BRect source = picture->Bounds();
-    const float height = (source.Width() + 1) * (frame.Height() + 1) / (frame.Width() + 1);
-    if (height < source.Height() + 1) source.bottom = source.top + std::floor(height) - 1;
-    else frame.bottom = frame.top + std::floor((source.Height() + 1) * (frame.Width() + 1) / (source.Width() + 1)) - 1;
+    const float width = source.Width() + 1, height = source.Height() + 1;
+    const float scale = std::max((frame.Width() + 1) / width, (frame.Height() + 1) / height);
+    const float shownWidth = std::min(width, std::floor((frame.Width() + 1) / scale)), shownHeight = std::min(height, std::floor((frame.Height() + 1) / scale));
+    source.right = source.left + shownWidth - 1;
+    source.bottom = source.top + shownHeight - 1;
     view->DrawBitmap(picture, source, frame, B_FILTER_BITMAP_BILINEAR);
 }
 }

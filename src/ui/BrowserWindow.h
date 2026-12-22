@@ -1423,6 +1423,8 @@ private:
     BRect fCardAnchor;
     bigtime_t fCardDrawn = 0;
     uint64_t fPictureOrder = 0;
+    int64 fPictureLeft = 0;
+    bigtime_t fPictureLeftAt = 0;
     std::unique_ptr<BMessageRunner> fCardRunner, fSwitcherRunner, fPictureRunner;
     // Names, icons, Tidy Tabs and Undo Tab Change (#712, #723, #724;
     // BrowserWindowTabChanges.cpp, core TabOrganizer.h and ChangeStack.h).
