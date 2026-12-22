@@ -2,6 +2,7 @@
 #include "Browser.h"
 #include "Extensions.h"
 #include "Sync.h"
+#include "Menu.h"
 #include "core/UserAgent.h"
 #include <utility>
 #include "core/Zoom.h"
@@ -62,7 +63,7 @@ Window::Window(Application& owner, bool priv, bool torMode)
 
 Window::~Window()
 {
-    for (HGDIOBJ item : { HGDIOBJ(font), HGDIOBJ(smallFont), HGDIOBJ(largeFont), HGDIOBJ(icons), HGDIOBJ(field) })
+    for (HGDIOBJ item : { HGDIOBJ(font), HGDIOBJ(smallFont), HGDIOBJ(largeFont), HGDIOBJ(icons), HGDIOBJ(tinyFont), HGDIOBJ(tinyIcons), HGDIOBJ(field) })
         if (item) DeleteObject(item);
 }
 
@@ -96,19 +97,31 @@ bool Window::create(const WindowSession* session)
         GetClientRect(hwnd, &client);
         SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
         double scale = dpi / 96.;
-        int extraWidth = (frame.right - frame.left) - client.right;
-        int extraHeight = (frame.bottom - frame.top) - client.bottom + px(88);
+        const int above = px(vertical() ? 50 : 88);
+        int extraWidth = (frame.right - frame.left) - client.right + sideWidth();
+        int extraHeight = (frame.bottom - frame.top) - client.bottom + above;
         auto size = summit::tor::RoundedContentSize(
-            { int(client.right / scale), int((client.bottom - px(88)) / scale) },
+            { int((client.right - sideWidth()) / scale), int((client.bottom - above) / scale) },
             { int((work.right - work.left - extraWidth) / scale), int((work.bottom - work.top - extraHeight) / scale) });
         SetWindowPos(hwnd, nullptr, 0, 0, int(size.width * scale) + extraWidth, int(size.height * scale) + extraHeight,
             SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
     }
     if (session) {
-        for (auto& data : session->tabs)
-            tabs.push_back(std::make_unique<Tab>(*this, data));
+        std::vector<int64_t> ids;
+        for (size_t i = 0; i < session->tabs.size(); ++i) {
+            auto& added = tabs.emplace_back(std::make_unique<Tab>(*this, session->tabs[i]));
+            added->pinTarget = session->PinTarget(i);
+            added->pinTitle = session->PinTitle(i);
+            if (i < session->lastUsed.size() && session->lastUsed[i] > 0) added->lastUsed = session->lastUsed[i];
+            ids.push_back(added->id);
+        }
+        strip.Load(*session, ids);
+        follow();
     }
-    if (tabs.empty()) tabs.push_back(std::make_unique<Tab>(*this, PageRecord {}));
+    if (tabs.empty()) {
+        tabs.push_back(std::make_unique<Tab>(*this, PageRecord {}));
+        strip.Insert(tabs.front()->id, 0);
+    }
     select(session ? std::min(session->selected, tabs.size() - 1) : 0);
     ShowWindow(hwnd, SW_SHOWNORMAL);
     UpdateWindow(hwnd);
@@ -120,10 +133,17 @@ bool Window::create(const WindowSession* session)
 WindowSession Window::session() const
 {
     WindowSession result;
+    strip.Save(result);
     for (const auto& item : tabs) {
+        item->keepSession();
         auto value = item->record;
         if (value.url.empty()) value.url = "summit:home";
         result.tabs.push_back(std::move(value));
+        result.lastUsed.push_back(item->lastUsed);
+        if (result.pinTargets.size() < result.pinned) {
+            result.pinTargets.push_back(item->pinTarget);
+            result.pinTitles.push_back(item->pinTitle);
+        }
     }
     result.selected = active;
     WINDOWPLACEMENT position { sizeof(position) };
@@ -137,12 +157,36 @@ WindowSession Window::session() const
     return result;
 }
 
-void Window::open(PageRecord data, bool activate, WKPageConfigurationRef config)
+void Window::open(PageRecord data, bool activate, WKPageConfigurationRef config, Tab* opener)
 {
-    auto& added = tabs.emplace_back(std::make_unique<Tab>(*this, std::move(data)));
+    size_t index = tabs.size();
+    int64_t group = 0;
+    if (opener) {
+        // After the opener and the tabs it opened before, in its group.
+        index = strip.Index(opener->id) + 1;
+        group = strip.Find(opener->id)->group;
+        while (index < tabs.size() && tabs[index]->opener == opener->id) ++index;
+    } else if (app.profile.tabPreferences.newTabsNextToCurrent && tab()) index = active + 1;
+    auto created = std::make_unique<Tab>(*this, std::move(data));
+    auto* added = created.get();
+    if (opener) {
+        added->opener = opener->id;
+        openerReturn.Opened(added->id, opener->id);
+    }
+    index = std::max(index, strip.PinnedCount());
+    strip.Insert(added->id, index);
+    if (group) strip.Drop(added->id, index, group);
+    index = strip.Index(added->id);
+    if (index <= active && !tabs.empty()) ++active;
+    tabs.insert(tabs.begin() + std::ptrdiff_t(index), std::move(created));
     if (config) added->create(config);
-    if (activate) select(tabs.size() - 1);
-    else layout();
+    if (activate) selectTab(added->id);
+    else {
+        // A link opened behind its page loads now, as in other browsers.
+        if (opener && !config) added->load();
+        layout();
+        invalidate();
+    }
     if (!privateMode) app.schedule();
 }
 
@@ -151,23 +195,30 @@ void Window::select(size_t index)
     if (index >= tabs.size()) return;
     dismiss();
     if (tab() && index != active) {
+        tab()->lastUsed = TabUseNow();
         if (fullscreenTab) toggleFullscreen();
         if (finding) showFind(false);
         tab()->show(false);
     }
     active = index;
     editing = false;
+    tab()->lastUsed = TabUseNow();
+    openerReturn.Selected(tab()->id);
+    if (const auto* group = strip.FindGroup(strip.Find(tab()->id)->group)) strip.SetCollapsed(group->id, false);
+    focusKey = 0;
+    revealSelected = true;
     layout();
     auto* selected = tab();
     // Restored and unopened background tabs own just a PageRecord until selected.
-    if (!selected->page && !selected->record.url.empty())
-        selected->navigate(selected->record.url);
+    if (selected->unloaded()) selected->load();
     selected->show(!minimized);
     if (app.extensions) app.extensions->changed(*this);
     chrome();
     if (!selected->page) focusAddress();
     else SetFocus(selected->child);
     invalidate();
+    accessChanged(selected->id);
+    scheduleCleanUp();
     if (!privateMode) app.schedule();
 }
 
@@ -180,15 +231,9 @@ void Window::close(Tab* target)
         PostMessageW(hwnd, WM_CLOSE, 0, 0);
         return;
     }
-    auto index = static_cast<size_t>(it - tabs.begin());
-    if (!privateMode && !target->record.url.empty()) app.profile.RecordClosedSession({ target->record }, false, index);
-    if (active == index) {
-        if (finding) showFind(false);
-        target->show(false);
-    }
-    tabs.erase(it);
-    if (active > index || active == tabs.size()) --active;
-    select(active);
+    const auto id = target->id;
+    changing("Close tab", { id });
+    remove({ id });
 }
 
 void Window::navigate(std::string url)
@@ -407,13 +452,14 @@ void Window::command(unsigned id)
         }
         break;
     case NewTab: open(); break;
-    case CloseTab:
-        if (!page || WKPageTryClose(page)) close(tab());
-        break;
+    case CloseTab: closeByUser(tab()); break;
     case UndoClose:
         if (!privateMode) {
             auto closed = profile.TakeClosedSession({});
-            if (closed) for (auto& entry : closed->tabs) open(std::move(entry));
+            if (closed) for (auto& entry : closed->tabs) {
+                open(std::move(entry));
+                if (!closed->window && strip.Move(tab()->id, closed->index)) follow();
+            }
         }
         break;
     case NewWindow: app.open(false); break;
@@ -425,8 +471,36 @@ void Window::command(unsigned id)
         for (auto& window : app.windows)
             if (window->tor && !window->closing) PostMessageW(window->hwnd, WM_CLOSE, 0, 0);
         break;
-    case NextTab: select((active + 1) % tabs.size()); break;
-    case PreviousTab: select((active + tabs.size() - 1) % tabs.size()); break;
+    case NextTab: step(1); break;
+    case PreviousTab: step(-1); break;
+    case DuplicateTab: if (!tab()->record.url.empty()) duplicate(*tab()); break;
+    case PinTab: pin(*tab(), !strip.Find(tab()->id)->pinned); break;
+    case MuteTab: mute(*tab(), !tab()->muted); break;
+    case GroupTab: group(*tab()); break;
+    case MoveTabBack: moveBy(*tab(), -1); break;
+    case MoveTabForward: moveBy(*tab(), 1); break;
+    case CloseDuplicateTabs: closeDuplicates(); break;
+    case SortBySite: sort(TabSort::Site); break;
+    case SortByTitle: sort(TabSort::Title); break;
+    case UnloadOtherTabs: unloadOthers(*tab()); break;
+    case VerticalTabs: setVertical(!profile.verticalTabs); break;
+    case SidebarCollapse:
+        profile.verticalTabsCollapsed = !profile.verticalTabsCollapsed;
+        for (auto& window : app.windows) {
+            window->revealSelected = true;
+            window->layout();
+            window->invalidate();
+        }
+        app.schedule();
+        break;
+    case ToastAction: {
+        auto action = std::move(toastAction);
+        hideToast();
+        if (action) action();
+        break;
+    }
+    case DismissToast: hideToast(); break;
+    case FocusStrip: focusChrome(true, tab()->id); break;
     case AddressBar: focusAddress(); break;
     case OpenFile: {
         wchar_t path[32768] {};
@@ -484,6 +558,7 @@ void Window::command(unsigned id)
                 L"Summit", MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION) == IDYES) {
             auto clear = [](Profile& copy) { copy.ClearHistory(); };
             clear(profile);
+            forgetIcons();
             if (app.sinceLastVisit) app.sinceLastVisit->forgetAll();
             for (auto& window : app.windows) window->dismiss();
             app.save();
@@ -544,7 +619,11 @@ void Window::command(unsigned id)
         break;
     default:
         if (app.sinceLastVisit && app.sinceLastVisit->command(id, tab())) break;
-        if (id >= TorBridges && id - TorBridges < summit::tor::BridgeChoices().size())
+        if (id >= CloseUnused && id < CloseUnused + std::size(kCloseUnusedChoices)) {
+            profile.tabPreferences.closeUnusedHours = kCloseUnusedChoices[id - CloseUnused];
+            for (auto& window : app.windows) window->scheduleCleanUp();
+            app.schedule();
+        } else if (id >= TorBridges && id - TorBridges < summit::tor::BridgeChoices().size())
             app.setTorBridges(summit::tor::BridgeChoices()[id - TorBridges].id);
         else if (id >= ChoosePage && id - ChoosePage < menuURLs.size()) navigate(menuURLs[id - ChoosePage]);
         else if (id >= ChooseTab && id < ChoosePage) select(id - ChooseTab);
@@ -567,6 +646,10 @@ void Window::command(unsigned id)
 bool Window::handle(MSG& msg)
 {
     if (!tab() || closing) return false;
+    if (msg.message == WM_LBUTTONUP || msg.message == WM_MBUTTONUP)
+        lastClick = { GetTickCount64(), msg.message == WM_MBUTTONUP, GetKeyState(VK_CONTROL) < 0, GetKeyState(VK_SHIFT) < 0, GetKeyState(VK_MENU) < 0 };
+    if (msg.message == WM_MOUSEWHEEL && scrollStrip(GET_WHEEL_DELTA_WPARAM(msg.wParam), { GET_X_LPARAM(msg.lParam), GET_Y_LPARAM(msg.lParam) }))
+        return true;
     if (msg.message == WM_MOUSEWHEEL && (GET_KEYSTATE_WPARAM(msg.wParam) & MK_CONTROL)) {
         command(GET_WHEEL_DELTA_WPARAM(msg.wParam) > 0 ? ZoomIn : ZoomOut);
         return true;
@@ -575,6 +658,7 @@ bool Window::handle(MSG& msg)
     bool ctrl = GetKeyState(VK_CONTROL) < 0, alt = GetKeyState(VK_MENU) < 0, shift = GetKeyState(VK_SHIFT) < 0;
     unsigned key = unsigned(msg.wParam), id = 0;
     if (ctrl && alt) return false; // AltGr
+    if (msg.hwnd == hwnd && focusKey && !ctrl && chromeKey(key, shift)) return true;
     if (ctrl) {
         switch (key) {
         case 'L': case 'K': id = AddressBar; break;
@@ -592,8 +676,8 @@ bool Window::handle(MSG& msg)
         case 'I': if (shift) id = Inspect; break;
         case 'X': if (shift && !privateMode) id = ManageExtensions; break;
         case VK_TAB: id = shift ? PreviousTab : NextTab; break;
-        case VK_NEXT: id = NextTab; break;
-        case VK_PRIOR: id = PreviousTab; break;
+        case VK_NEXT: id = shift ? MoveTabForward : NextTab; break;
+        case VK_PRIOR: id = shift ? MoveTabBack : PreviousTab; break;
         case VK_OEM_PLUS: case VK_ADD: id = ZoomIn; break;
         case VK_OEM_MINUS: case VK_SUBTRACT: id = ZoomOut; break;
         case '0': case VK_NUMPAD0: id = ZoomReset; break;
@@ -626,7 +710,16 @@ bool Window::handle(MSG& msg)
         switch (key) {
         case VK_F3: id = shift ? FindPrev : FindNext; break;
         case VK_F5: id = shift ? RefreshFromOrigin : Reload; break;
-        case VK_F6: id = AddressBar; break;
+        case VK_F6:
+            // Around the window: address field, tabs, page.
+            if (msg.hwnd == address) id = shift && tab()->child ? 0 : FocusStrip;
+            else if (msg.hwnd == hwnd && focusInStrip && !shift && tab()->child) id = 0;
+            else id = shift && msg.hwnd != hwnd ? FocusStrip : AddressBar;
+            if (!id) {
+                SetFocus(tab()->child);
+                return true;
+            }
+            break;
         case VK_F11: id = Fullscreen; break;
         case VK_F12: id = Inspect; break;
         case VK_BROWSER_BACK: id = Back; break;
@@ -636,6 +729,10 @@ bool Window::handle(MSG& msg)
             if (msg.hwnd == find) id = shift ? FindPrev : FindNext;
             break;
         case VK_TAB:
+            if (msg.hwnd == address && shift) {
+                for (const auto& button : buttons)
+                    if (button.enabled) { focusChrome(false, button.id); return true; }
+            }
             if (msg.hwnd == address && tab()->child) { SetFocus(tab()->child); return true; }
             break;
         case VK_DOWN: case VK_UP:
@@ -723,6 +820,8 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
         break;
     case WM_TIMER:
         if (w == fullscreenHintTimer) hideFullscreenHint();
+        if (w == toastTimer) hideToast();
+        if (w == cleanUpTimer) cleanUp();
         if (w == Tab::captureTimer) {
             KillTimer(hwnd, Tab::captureTimer);
             for (auto& tab : tabs) tab->refreshCaptureState();
@@ -750,7 +849,29 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
         if (!LOWORD(w)) dismiss();
         if (app.extensions) app.extensions->changed(*this);
         break;
+    case WM_GETOBJECT:
+        if (auto result = accessible(w, l)) return result;
+        break;
+    case WM_KILLFOCUS:
+        if (std::exchange(focusKey, 0)) invalidate();
+        break;
+    case WM_CAPTURECHANGED:
+        if (reinterpret_cast<HWND>(l) != hwnd && (drag.key || drag.resizing)) endDrag(false);
+        return 0;
+    case WM_CONTEXTMENU:
+        if (focusKey && focusInStrip && reinterpret_cast<HWND>(w) == hwnd) {
+            for (const auto& item : stripItems) {
+                if (item.key != focusKey) continue;
+                POINT point { item.rect.left, item.rect.bottom };
+                ClientToScreen(hwnd, &point);
+                itemMenu(item.key, point);
+                break;
+            }
+            return 0;
+        }
+        break;
     case WM_SETFOCUS:
+        if (focusKey) return 0;
         if (tab()) SetFocus(tab()->child && !tab()->failed && !editing ? tab()->child : address);
         return 0;
     case WM_ERASEBKGND: return 1;
@@ -788,6 +909,11 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
         command(GET_XBUTTON_WPARAM(w) == XBUTTON1 ? Back : Forward);
         return TRUE;
     case WM_MOUSEMOVE: {
+        if (stripMouse(msg, { GET_X_LPARAM(l), GET_Y_LPARAM(l) })) {
+            if (hover) InvalidateRect(hwnd, &tabRow, FALSE);
+            hover = 0;
+            return 0;
+        }
         auto id = hit({ GET_X_LPARAM(l), GET_Y_LPARAM(l) });
         if (id != hover) {
             hover = id;
@@ -800,21 +926,21 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
     }
     case WM_MOUSELEAVE:
         hover = 0;
+        hoverItem = 0;
         InvalidateRect(hwnd, &tabRow, FALSE);
+        InvalidateRect(hwnd, &sideRect, FALSE);
+        return 0;
+    case WM_LBUTTONDOWN:
+    case WM_LBUTTONDBLCLK:
+        stripMouse(msg, { GET_X_LPARAM(l), GET_Y_LPARAM(l) });
         return 0;
     case WM_LBUTTONUP:
     case WM_MBUTTONUP:
     case WM_RBUTTONUP: {
         POINT point { GET_X_LPARAM(l), GET_Y_LPARAM(l) };
+        if (stripMouse(msg, point)) return 0;
         auto id = hit(point);
-        if (id >= ChooseTab && id - ChooseTab < tabs.size()) {
-            auto index = id - ChooseTab;
-            if (msg == WM_MBUTTONUP || point.x >= tabRect(index).right - px(29)) {
-                auto* item = tabs[index].get();
-                if (!item->page || WKPageTryClose(item->page)) close(item);
-            } else if (msg == WM_RBUTTONUP) menu(TabList);
-            else select(index);
-        } else if (msg == WM_LBUTTONUP && id) command(id);
+        if (msg == WM_LBUTTONUP && id) command(id);
         return 0;
     }
     case WM_COPYDATA: {
@@ -842,6 +968,7 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
         if (tab() && !closing) chrome();
         return 0;
     case closePage:
+        // The page asked to close: its tab goes, pinned or not.
         if (!closing) close(reinterpret_cast<Tab*>(l));
         return 0;
     case WM_QUERYENDSESSION:
@@ -859,6 +986,8 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
         fullscreenTab = nullptr;
         hideFullscreenHint();
         tabs.clear();
+        strip = {};
+        stripItems.clear();
         DestroyWindow(hwnd);
         return 0;
     }

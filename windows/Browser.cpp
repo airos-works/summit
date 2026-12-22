@@ -1,5 +1,6 @@
 #include "Browser.h"
 #include "Extensions.h"
+#include "Menu.h"
 #include "Sync.h"
 #include "SinceLastVisit.h"
 #include "core/ContentBlockerService.h"
@@ -259,6 +260,7 @@ Application::Application()
         WKPreferencesSetExperimentalFeatureForKey(preferences.get(), false, wkString(L"UseGPUProcessForDOMRenderingEnabled").get());
     }
     if (startup.entry) startup.context = startup.now();
+    startIcons(path.parent_path() / L"Icons");
     startBlocker();
     // Before WinSync: its content controller carries Since Last Visit's script.
     if (writable) sinceLastVisit = std::make_unique<WinSinceLastVisit>(*this);
@@ -547,8 +549,10 @@ int Application::run(std::wstring_view argument)
     type.lpfnWndProc = Window::proc;
     type.hIcon = LoadIconW(type.hInstance, MAKEINTRESOURCEW(1));
     type.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    type.style = CS_DBLCLKS;
     type.lpszClassName = windowClass;
     if (!RegisterClassExW(&type)) throw std::runtime_error("Unable to register the Summit window.");
+    allowDarkMenus();
     restoring = true;
     auto url = externalURL(argument);
     // Select an incoming link before restoring views. Otherwise launching
@@ -565,7 +569,7 @@ int Application::run(std::wstring_view argument)
     if (!url.empty()) {
         auto& tabs = last->tabs;
         if (last->selected < tabs.size() && (tabs[last->selected].url.empty() || tabs[last->selected].url == "summit:home"))
-            tabs[last->selected] = { std::move(url) };
+            tabs[last->selected].url = std::move(url);
         else {
             last->selected = tabs.size();
             tabs.push_back({ std::move(url) });

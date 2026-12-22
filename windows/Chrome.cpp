@@ -1,5 +1,6 @@
 #include "SinceLastVisit.h"
 #include "Browser.h"
+#include "Menu.h"
 #include "core/UserAgent.h"
 #include "core/Zoom.h"
 #include <commctrl.h>
@@ -25,10 +26,7 @@ void Window::controls()
 
 void Window::theme()
 {
-    DWORD light = 1, size = sizeof(light);
-    RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
-        L"AppsUseLightTheme", RRF_RT_REG_DWORD, nullptr, &light, &size);
-    dark = privateMode || !light;
+    dark = privateMode || darkMode();
     BOOL value = dark;
     DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &value, sizeof(value));
     auto make = [&](int height, int weight, const wchar_t* name) {
@@ -39,11 +37,13 @@ void Window::theme()
     font = make(15, FW_NORMAL, L"Segoe UI");
     for (auto control : { address, find, suggestions })
         SendMessageW(control, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
-    for (HGDIOBJ item : { HGDIOBJ(old), HGDIOBJ(smallFont), HGDIOBJ(largeFont), HGDIOBJ(icons), HGDIOBJ(field) })
+    for (HGDIOBJ item : { HGDIOBJ(old), HGDIOBJ(smallFont), HGDIOBJ(largeFont), HGDIOBJ(icons), HGDIOBJ(tinyFont), HGDIOBJ(tinyIcons), HGDIOBJ(field) })
         if (item) DeleteObject(item);
     smallFont = make(13, FW_NORMAL, L"Segoe UI");
     largeFont = make(36, FW_SEMIBOLD, L"Segoe UI");
     icons = make(16, FW_NORMAL, L"Segoe MDL2 Assets");
+    tinyFont = make(10, FW_SEMIBOLD, L"Segoe UI");
+    tinyIcons = make(12, FW_NORMAL, L"Segoe MDL2 Assets");
     field = CreateSolidBrush(dark ? RGB(31, 35, 42) : RGB(255, 255, 255));
 }
 
@@ -52,12 +52,18 @@ void Window::layout()
     RECT client {};
     GetClientRect(hwnd, &client);
     int width = client.right;
-    int toolbar = px(38), bottom = fullscreen ? 0 : px(finding ? 126 : 88);
+    // Vertical tabs need no row above the toolbar.
+    const bool side = vertical();
+    int toolbar = side ? 0 : px(38), bottom = fullscreen ? 0 : toolbar + px(finding ? 88 : 50);
     bool noticed = !notice().empty();
     noticeRect = noticed ? RECT { 0, bottom, width, bottom + px(36) } : RECT {};
     if (noticed) bottom = noticeRect.bottom;
+    toastRect = toast.empty() || fullscreen ? RECT {} : RECT { 0, bottom, width, bottom + px(36) };
+    if (!IsRectEmpty(&toastRect)) bottom = toastRect.bottom;
     tabRow = { 0, 0, width, bottom };
-    pageRect = { 0, bottom, width, std::max<LONG>(bottom, client.bottom) };
+    const int below = std::max<LONG>(bottom, client.bottom), column = sideWidth();
+    sideRect = side ? RECT { 0, bottom, column, below } : RECT {};
+    pageRect = { column, bottom, std::max(column, width), below };
     if (tab()) tab()->resized(pageRect);
     dismiss();
     TOOLINFOW tool { sizeof(tool) };
@@ -68,7 +74,11 @@ void Window::layout()
         SendMessageW(tip, TTM_DELTOOLW, 0, reinterpret_cast<LPARAM>(&tool));
     }
     buttons.clear();
-    if (fullscreen || !width) return;
+    if (fullscreen || !width) {
+        stripRect = {};
+        layoutStrip();
+        return;
+    }
     auto button = [&](unsigned id, int x, int y, const wchar_t* glyph, const wchar_t* help) {
         RECT area { x, y, x + px(32), y + px(32) };
         buttons.push_back({ id, area, glyph, help });
@@ -78,16 +88,27 @@ void Window::layout()
         SendMessageW(tip, TTM_ADDTOOLW, 0, reinterpret_cast<LPARAM>(&tool));
     };
     // Tor windows show tor's state beside the tabs (#609).
-    int room = std::max(px(84), width - px(94) - (tor ? px(120) : 0));
-    int count = std::max(1, int(tabs.size()));
-    tabWidth = std::clamp(room / count, px(96), px(232));
-    visibleCount = std::max(1, std::min(count, room / tabWidth));
-    first = std::min({ first, active, size_t(count - visibleCount) });
-    if (active >= first + visibleCount) first = active - visibleCount + 1;
-    button(NewTab, px(14) + visibleCount * tabWidth, px(4), L"\uE710", L"New tab (Ctrl+T)");
-    button(TabList, width - px(40), px(4), L"\uE70D", L"All tabs");
+    if (side) {
+        const bool narrow = app.profile.verticalTabsCollapsed;
+        const int foot = std::max<int>(sideRect.top, sideRect.bottom - px(narrow ? 76 : 42));
+        stripRect = { sideRect.left, sideRect.top + px(4), sideRect.right - 1, foot };
+        layoutStrip();
+        button(NewTab, narrow ? (column - px(32)) / 2 : px(8), foot + px(5), L"\uE710", L"New tab (Ctrl+T)");
+        if (narrow) button(SidebarCollapse, (column - px(32)) / 2, foot + px(39), L"\uE76C", L"Show tab titles");
+        else {
+            button(TabList, column - px(76), foot + px(5), L"\uE70D", L"All tabs");
+            button(SidebarCollapse, column - px(41), foot + px(5), L"\uE76B", L"Show tab icons only");
+        }
+    } else {
+        stripRect = { px(9), px(5), std::max(px(60), width - px(88) - (tor ? px(120) : 0)), px(38) };
+        layoutStrip();
+        button(NewTab, std::min<int>(stripRect.right, stripRect.left + stripLength - stripScroll) + px(4), px(4), L"\uE710", L"New tab (Ctrl+T)");
+        button(TabList, width - px(40), px(4), L"\uE70D", L"All tabs");
+    }
     if (tor) {
         RECT area { width - px(162), px(8), width - px(46), px(32) };
+        // Without the tab row it is left of the toolbar's last buttons.
+        if (side) area = { width - px(205), px(13), width - px(89), px(37) };
         buttons.push_back({ TorMenu, area, L"", L"Tor connection" });
         tool.uId = TorMenu;
         tool.rect = area;
@@ -103,18 +124,25 @@ void Window::layout()
     if (extensions)
         button(ExtensionMenu, width - px(117), toolbar + px(8), L"\uEA86", L"Extensions (Alt+X)");
     button(Menu, width - px(41), toolbar + px(8), L"\uE712", L"Summit menu (Alt+F)");
-    addressRect = { px(152), toolbar + px(6), width - px(extensions ? 125 : 87), toolbar + px(42) };
+    addressRect = { px(152), toolbar + px(6), width - px(extensions ? 125 : side && tor ? 213 : 87), toolbar + px(42) };
     MoveWindow(address, addressRect.left + px(34), toolbar + px(14),
         std::max<LONG>(1, addressRect.right - addressRect.left - px(46)), px(21), TRUE);
     if (finding) {
-        MoveWindow(find, width - px(371), px(95), px(237), px(22), TRUE);
-        button(FindPrev, width - px(112), px(90), L"\uE70E", L"Previous match (Shift+Enter)");
-        button(FindNext, width - px(78), px(90), L"\uE70D", L"Next match (Enter)");
-        button(EndFind, width - px(44), px(90), L"\uE711", L"Close find (Esc)");
+        MoveWindow(find, width - px(371), toolbar + px(57), px(237), px(22), TRUE);
+        button(FindPrev, width - px(112), toolbar + px(52), L"\uE70E", L"Previous match (Shift+Enter)");
+        button(FindNext, width - px(78), toolbar + px(52), L"\uE70D", L"Next match (Enter)");
+        button(EndFind, width - px(44), toolbar + px(52), L"\uE711", L"Close find (Esc)");
     }
     if (noticed && tab() && tab()->captureKinds())
         button(StopCapture, width - px(42), noticeRect.top + px(2), L"\uE71A", L"Stop");
     else if (noticed) button(DismissNotice, width - px(42), noticeRect.top + px(2), L"\uE711", L"Close this notice");
+    if (!IsRectEmpty(&toastRect)) {
+        if (!toastButton.empty()) {
+            RECT area { std::max(px(42), width - px(48) - px(28) - int(toastButton.size()) * px(9)), toastRect.top + px(4), width - px(48), toastRect.bottom - px(4) };
+            buttons.push_back({ ToastAction, area, nullptr, toastButton.c_str() });
+        }
+        button(DismissToast, width - px(42), toastRect.top + px(2), L"\uE711", L"Close this message");
+    }
 }
 
 // Protected video (#608). One notice at a time, for the selected tab.
@@ -164,19 +192,32 @@ void Window::chrome()
 {
     if (!tab()) return;
     auto& record = tab()->record;
-    auto title = label(record) + (tor ? L"  —  Summit Private Browsing with Tor" : privateMode ? L"  —  Summit Private" : L"  —  Summit");
+    auto title = label(*tab()) + (tor ? L"  —  Summit Private Browsing with Tor" : privateMode ? L"  —  Summit Private" : L"  —  Summit");
     if (windowText(hwnd) != title) SetWindowTextW(hwnd, title.c_str());
     if (!editing) {
         auto value = record.url == "summit:home" ? std::wstring() : wide(record.url);
         if (value != windowText(address)) fillAddress(value);
     }
     InvalidateRect(hwnd, &tabRow, FALSE);
+    if (!IsRectEmpty(&sideRect)) InvalidateRect(hwnd, &sideRect, FALSE);
 }
 
-RECT Window::tabRect(size_t index) const
+Colors Window::colors() const
 {
-    auto left = px(9) + int(index - first) * tabWidth;
-    return { left, px(5), left + tabWidth - px(2), px(38) };
+    Colors color;
+    color.ink = dark ? RGB(233, 242, 242) : RGB(25, 44, 46);
+    color.soft = dark ? RGB(164, 181, 188) : RGB(76, 96, 103);
+    color.faint = dark ? RGB(99, 112, 118) : RGB(164, 176, 181);
+    color.bar = dark ? RGB(40, 46, 52) : RGB(242, 246, 247);
+    color.input = dark ? RGB(31, 35, 42) : RGB(255, 255, 255);
+    color.strip = dark ? RGB(22, 33, 40) : RGB(220, 230, 234);
+    color.over = dark ? RGB(60, 74, 80) : RGB(213, 225, 231);
+    color.accent = dark ? RGB(113, 207, 193) : RGB(26, 111, 107);
+    color.page = dark ? RGB(23, 29, 34) : RGB(251, 252, 251);
+    if (privateMode) { color.strip = RGB(41, 32, 62); color.bar = RGB(57, 47, 77); color.accent = RGB(197, 171, 255); }
+    if (tor) { color.strip = RGB(36, 16, 52); color.bar = RGB(60, 28, 86); color.accent = RGB(214, 160, 255); }
+    if (!dark) color.over = RGB(204, 218, 225);
+    return color;
 }
 
 unsigned Window::hit(POINT point) const
@@ -185,50 +226,39 @@ unsigned Window::hit(POINT point) const
     for (const auto& button : buttons)
         if (PtInRect(&button.rect, point)) return button.enabled ? button.id : 0;
     if (PtInRect(&addressRect, point)) return AddressBar;
-    for (size_t i = first; i < first + visibleCount && i < tabs.size(); ++i) {
-        auto area = tabRect(i);
-        if (PtInRect(&area, point)) return ChooseTab + unsigned(i);
-    }
     return 0;
 }
 void Window::paint(HDC target, RECT dirty)
 {
     if (!tab() || IsRectEmpty(&dirty)) return;
     bool start = !tab()->page || tab()->failed;
-    if (!start) dirty.bottom = std::min(dirty.bottom, pageRect.top);
-    if (IsRectEmpty(&dirty)) return;
+    if (!start && dirty.bottom > pageRect.top) {
+        // The page paints itself: the bar above it and the sidebar are left.
+        RECT above = dirty, beside {};
+        above.bottom = pageRect.top;
+        if (IntersectRect(&beside, &dirty, &sideRect) && dirty.top < pageRect.top) {
+            paint(target, above);
+            paint(target, beside);
+            return;
+        }
+        dirty = IsRectEmpty(&beside) ? above : beside;
+    }
+    if (dirty.right <= dirty.left || dirty.bottom <= dirty.top) return;
     auto buffer = CreateCompatibleDC(target);
     auto bitmap = CreateCompatibleBitmap(target, dirty.right - dirty.left, dirty.bottom - dirty.top);
     auto previous = SelectObject(buffer, bitmap);
     SetViewportOrgEx(buffer, -dirty.left, -dirty.top, nullptr);
     SetBkMode(buffer, TRANSPARENT);
-    auto ink = dark ? RGB(233, 242, 242) : RGB(25, 44, 46);
-    auto soft = dark ? RGB(164, 181, 188) : RGB(76, 96, 103);
-    auto bar = dark ? RGB(40, 46, 52) : RGB(242, 246, 247);
-    auto input = dark ? RGB(31, 35, 42) : RGB(255, 255, 255);
-    auto strip = dark ? RGB(22, 33, 40) : RGB(220, 230, 234);
-    auto over = dark ? RGB(60, 74, 80) : RGB(213, 225, 231);
-    auto accent = dark ? RGB(113, 207, 193) : RGB(26, 111, 107);
-    if (privateMode) { strip = RGB(41, 32, 62); bar = RGB(57, 47, 77); accent = RGB(197, 171, 255); }
-    if (tor) { strip = RGB(36, 16, 52); bar = RGB(60, 28, 86); accent = RGB(214, 160, 255); }
-    auto fill = [&](RECT r, COLORREF color, int radius = 0) {
-        SetDCBrushColor(buffer, color);
-        auto brush = GetStockObject(DC_BRUSH);
-        if (!radius) FillRect(buffer, &r, static_cast<HBRUSH>(brush));
-        else {
-            SelectObject(buffer, brush);
-            SelectObject(buffer, GetStockObject(NULL_PEN));
-            RoundRect(buffer, r.left, r.top, r.right, r.bottom, px(radius * 2), px(radius * 2));
-        }
-    };
-    auto text = [&](RECT r, HFONT face, COLORREF color, const wchar_t* caption, UINT alignment = DT_CENTER) {
-        SelectObject(buffer, face);
-        SetTextColor(buffer, color);
-        DrawTextW(buffer, caption, -1, &r, alignment | DT_END_ELLIPSIS | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
+    const auto color = colors();
+    const auto [ink, soft, faint, bar, input, strip, over, accent, page] = color;
+    const Painter painter { buffer };
+    auto fill = [&](RECT r, COLORREF shade, int radius = 0) { painter.fill(r, shade, px(radius)); };
+    auto text = [&](RECT r, HFONT face, COLORREF shade, const wchar_t* caption, UINT alignment = DT_CENTER) {
+        painter.text(r, face, shade, caption, alignment);
     };
     if (!fullscreen) {
         fill(tabRow, bar);
-        fill({ 0, 0, tabRow.right, px(38) }, strip);
+        if (!vertical()) fill({ 0, 0, tabRow.right, px(38) }, strip);
         if (!IsRectEmpty(&noticeRect)) {
             auto message = notice();
             fill(noticeRect, dark ? RGB(66, 54, 24) : RGB(255, 243, 205));
@@ -239,22 +269,11 @@ void Window::paint(HDC target, RECT dirty)
             text({ px(42), noticeRect.top, noticeRect.right - px(48), noticeRect.bottom }, smallFont, words,
                 message.c_str(), DT_LEFT);
         }
-        for (size_t i = first; i < first + visibleCount && i < tabs.size(); ++i) {
-            auto area = tabRect(i);
-            auto title = label(tabs[i]->record);
-            // A dot on a tab that captures (#606).
-            if (tabs[i]->captureKinds()) title = L"\u25CF " + title;
-            bool here = i == active;
-            if (here || hover == ChooseTab + i) {
-                auto panel = area;
-                if (here) panel.bottom += px(8);
-                fill(panel, here ? bar : over, 8);
-            }
-            if (here) fill({ area.left + px(10), area.top, area.right - px(10), area.top + px(2) }, accent);
-            text({ area.left + px(12), area.top, area.right - px(29), area.bottom }, smallFont,
-                here ? ink : soft, title.c_str(), DT_LEFT);
-            text({ area.right - px(28), area.top, area.right - px(3), area.bottom }, font, soft, L"×");
+        if (!IsRectEmpty(&toastRect)) {
+            fill(toastRect, mix(bar, accent, 14));
+            text({ px(14), toastRect.top, toastRect.right - px(140), toastRect.bottom }, smallFont, ink, toast.c_str(), DT_LEFT);
         }
+        paintStrip(painter, color);
         auto inside = addressRect;
         fill(addressRect, editing ? accent : strip, 9);
         InflateRect(&inside, -px(editing ? 2 : 1), -px(editing ? 2 : 1));
@@ -262,7 +281,7 @@ void Window::paint(HDC target, RECT dirty)
         text({ inside.left + px(4), inside.top, inside.left + px(33), inside.bottom }, icons,
             tab()->failed ? RGB(216, 98, 58) : soft,
             tab()->failed ? L"\uE7BA" : tab()->page && !editing ? L"\uE774" : L"\uE721");
-        if (finding) fill({ tabRow.right - px(382), px(90), tabRow.right - px(124), px(122) }, input, 7);
+        if (finding) fill({ tabRow.right - px(382), addressRect.bottom + px(10), tabRow.right - px(124), addressRect.bottom + px(42) }, input, 7);
         for (auto& b : buttons) {
             auto* glyph = b.glyph;
             bool selected = false;
@@ -289,10 +308,16 @@ void Window::paint(HDC target, RECT dirty)
                 text(b.rect, smallFont, RGB(255, 255, 255), status.c_str());
                 continue;
             }
+            if (b.id == ToastAction) {
+                fill(b.rect, hover == b.id ? mix(accent, ink, 20) : accent, 5);
+                text(b.rect, smallFont, dark ? RGB(16, 24, 26) : RGB(255, 255, 255), toastButton.c_str());
+                continue;
+            }
             if (hover == b.id && b.enabled) fill(b.rect, over, 6);
-            text(b.rect, icons, !b.enabled ? (dark ? RGB(99, 112, 118) : RGB(164, 176, 181)) :
+            text(b.rect, icons, !b.enabled ? faint :
                 selected ? accent : ink, glyph);
         }
+        paintFocus(painter, color);
         fill({ 0, tabRow.bottom - 1, tabRow.right, tabRow.bottom }, strip);
         if (tab()->loading) {
             LONG end = LONG(tabRow.right * std::clamp(tab()->progress, .03, 1.));
@@ -300,8 +325,10 @@ void Window::paint(HDC target, RECT dirty)
         }
     }
     if (start && dirty.bottom > pageRect.top) {
-        fill(pageRect, dark ? RGB(23, 29, 34) : RGB(251, 252, 251));
-        auto width = pageRect.right;
+        // From here on x counts from the page's left edge.
+        SetViewportOrgEx(buffer, pageRect.left - dirty.left, -dirty.top, nullptr);
+        auto width = pageRect.right - pageRect.left;
+        fill({ 0, pageRect.top, width, pageRect.bottom }, page);
         auto y = pageRect.top + (pageRect.bottom - pageRect.top) * 2 / 5;
         if (tor && !tab()->failed) {
             // The Tor page: tor's state, the address that waits for it, and
@@ -346,6 +373,7 @@ void Window::paint(HDC target, RECT dirty)
                 L"Ctrl+L    Address bar          Ctrl+T    New tab          Ctrl+B    Bookmarks");
         }
     }
+    SetViewportOrgEx(buffer, -dirty.left, -dirty.top, nullptr);
     BitBlt(target, dirty.left, dirty.top, dirty.right - dirty.left, dirty.bottom - dirty.top,
         buffer, dirty.left, dirty.top, SRCCOPY);
     SelectObject(buffer, previous);
@@ -406,9 +434,13 @@ void Window::menu(unsigned kind)
     }
     else if (kind == TabList) {
         for (unsigned i = 0; i < tabs.size(); ++i)
-            add(root, ChooseTab + i, escape(label(tabs[i]->record)).c_str(), true, i == active);
+            add(root, ChooseTab + i, escape(label(*tabs[i])).c_str(), true, i == active);
         separator(root);
         add(root, CloseTab, L"Close current tab\tCtrl+W");
+        add(root, CloseDuplicateTabs, L"Close &duplicate tabs", tabs.size() > 1);
+        add(root, UnloadOtherTabs, L"&Unload other tabs", tabs.size() > 1);
+        separator(root);
+        add(root, VerticalTabs, L"&Vertical tabs", true, profile.verticalTabs);
     } else {
         add(root, NewTab, L"New &tab\tCtrl+T");
         add(root, NewWindow, L"New &window\tCtrl+N");
@@ -416,6 +448,29 @@ void Window::menu(unsigned kind)
         add(root, TorWindow, L"New private window with T&or\tAlt+Shift+N");
         add(root, OpenFile, L"&Open file…\tCtrl+O");
         separator(root);
+        auto tabMenu = submenu(L"T&abs");
+        const auto* current = strip.Find(tab()->id);
+        add(tabMenu, PinTab, current && current->pinned ? L"Un&pin tab" : L"&Pin tab");
+        add(tabMenu, GroupTab, L"New &group with this tab…", current && !current->pinned);
+        add(tabMenu, DuplicateTab, L"&Duplicate tab", !tab()->record.url.empty());
+        add(tabMenu, MuteTab, L"&Mute tab", true, tab()->muted);
+        add(tabMenu, MoveTabBack, L"Move tab &back\tCtrl+Shift+PgUp");
+        add(tabMenu, MoveTabForward, L"Move tab &forward\tCtrl+Shift+PgDn");
+        separator(tabMenu);
+        add(tabMenu, SortBySite, L"Sort by &site", tabs.size() > 1);
+        add(tabMenu, SortByTitle, L"Sort by &title", tabs.size() > 1);
+        add(tabMenu, CloseDuplicateTabs, L"&Close duplicate tabs", tabs.size() > 1);
+        add(tabMenu, UnloadOtherTabs, L"&Unload other tabs", tabs.size() > 1);
+        add(tabMenu, UndoClose, L"&Reopen closed tab\tCtrl+Shift+T", !privateMode && !profile.closedSessions.empty());
+        separator(tabMenu);
+        add(tabMenu, VerticalTabs, L"&Vertical tabs", true, profile.verticalTabs);
+        add(tabMenu, SidebarCollapse, L"Tab &icons only", profile.verticalTabs, profile.verticalTabsCollapsed);
+        const auto hours = CloseUnusedHours(profile.tabPreferences.closeUnusedHours);
+        auto unused = CreatePopupMenu();
+        AppendMenuW(tabMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(unused), L"Close tabs not used f&or");
+        unsigned choice = CloseUnused;
+        for (int one : kCloseUnusedChoices)
+            add(unused, choice++, !one ? L"Never" : (std::to_wstring(one < 24 ? one : one / 24) + (one < 24 ? L" hours" : one == 24 ? L" day" : L" days")).c_str(), true, hours == one);
         pages(submenu(L"&Bookmarks"), profile.bookmarks.Pages(), 1000);
         history(submenu(L"&History"));
         add(root, Downloads, downloading() ? L"&Downloads in progress…\tCtrl+J" : L"&Downloads folder\tCtrl+J");

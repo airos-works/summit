@@ -263,8 +263,13 @@ void Tab::configureCapture(WKPageUIClientV13& ui)
         decide(from(info), topOrigin, request);
     };
     // Called when what the page plays or captures changes.
-    ui.isPlayingAudioDidChange = [](WKPageRef, const void* info) {
+    ui.isPlayingAudioDidChange = [](WKPageRef page, const void* info) {
         auto& tab = from(info);
+        const bool audible = WKPageIsPlayingAudio(page);
+        if (std::exchange(tab.audible, audible) != audible && !tab.window.closing) {
+            tab.window.layoutStrip();
+            tab.window.invalidate();
+        }
         tab.refreshCaptureState();
         if (tab.window.hwnd) SetTimer(tab.window.hwnd, Tab::captureTimer, 3500, nullptr);
     };

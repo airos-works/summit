@@ -7,6 +7,7 @@ platform has what is in each issue.
 | Feature | Rules | Saved as | Synced |
 |---|---|---|---|
 | Tab names and icons (#712) | `TabOrganizer.h`: `CleanTabName`, `CleanTabIcon`, `TabLabel` | `name`, `icon` of each tab in the session and in closed tabs (`PageRecord::tabName`, `tabIcon`) | no |
+| Order of a strip a front end draws itself: pins, groups (#743, Windows) | `TabStrip.h` | `WindowSession` | no |
 | Tidy Tabs, suggested group names (#723) | `PlanTidy`, `SuggestGroupName` | - | - |
 | The tab that already shows a link (#731) | `FindOpenTab` | `tabPreferences.switchToOpen`: `off` (default), `window`, `all` | no |
 | Undo Tab Change (#724) | `ChangeStack.h` | never | - |

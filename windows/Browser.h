@@ -1,17 +1,23 @@
 #pragma once
 
 #include "Instance.h"
+#include "Paint.h"
 #include "TorService.h"
 #include "core/Address.h"
+#include "core/ChangeStack.h"
 #include "core/Profile.h"
 #include "core/ProfileWriter.h"
 #include "core/Suggest.h"
+#include "core/TabHygiene.h"
+#include "core/TabStrip.h"
 #include <windows.h>
 #include <WebKit/WKBase.h>
 #include <WebKit/WKType.h>
 #include <WebKit/WKPage.h>
 #include <WebKit/WKView.h>
 #include <algorithm>
+#include <functional>
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
@@ -37,6 +43,10 @@ std::string fileURL(const fs::path&);
 std::string externalURL(std::wstring_view);
 std::wstring windowText(HWND);
 std::wstring label(const PageRecord&);
+struct Tab;
+// What the strip, the lists of tabs and the window's title call a tab: the
+// name it was given, a pin's own name, or its page's title.
+std::wstring label(const Tab&);
 bool update(HWND, bool automatic);
 // The page-world scripts every window's pages get (#608: protected video).
 void installPageScripts(WKUserContentControllerRef);
@@ -54,7 +64,10 @@ enum Command : unsigned {
     CheckUpdates, Inspect, About, Exit, DefaultBrowser, RefreshFromOrigin,
     AddressField, FindField, TabList, CloudSync, SavedSignIns, OwnConnections, ExtensionMenu, ManageExtensions,
     DismissNotice, StopCapture, ForgetCapture, TorWindow, TorMenu, TorNewCircuits, TorEndSession,
-    TorBridges = 900,
+    // Tabs (Tabs.cpp, Strip.cpp; #743).
+    DuplicateTab, PinTab, MuteTab, GroupTab, MoveTabBack, MoveTabForward, CloseOtherTabs, CloseDuplicateTabs, SortBySite, SortByTitle,
+    UnloadOtherTabs, VerticalTabs, SidebarCollapse, ToastAction, DismissToast, TabMenu, FocusStrip,
+    TorBridges = 900, CloseUnused = 950,
     SearchProvider = 1000, AgentProvider = 1500,
     // Since Last Visit's menu items and settings (SinceLastVisit.cpp).
     SinceLastVisitToggle = 1700, SinceLastVisitStyle = 1710, SinceLastVisitKeep = 1730, SinceLastVisitStopAll = 1740,
@@ -69,7 +82,16 @@ struct Application;
 struct Window;
 struct Tab {
     Window& window;
+    const int64_t id; // unique in the process
     PageRecord record;
+    // Seconds since the epoch (TabUseNow), and the tab a page opened it from.
+    int64_t lastUsed = 0, opener = 0;
+    // A pinned tab's own page and name (#632).
+    std::string pinTarget, pinTitle;
+    bool audible = false, muted = false;
+    // record.sessionState is older than the page's back list.
+    bool sessionChanged = false;
+    static int64_t newID();
     Owned<WKViewRef> view;
     WKPageRef page = nullptr;
     HWND child = nullptr;
@@ -87,8 +109,17 @@ struct Tab {
     std::wstring status;
     // What the page captures (#606): WKMediaState's capture bits.
     uint32_t captureState = 0;
-    explicit Tab(Window&, PageRecord);
+    explicit Tab(Window&, PageRecord, int64_t id = newID());
     ~Tab();
+    // An address without a page: restored, unloaded or not yet shown.
+    bool unloaded() const { return !page && !failed && !record.url.empty() && record.url != "summit:home"; }
+    // Its record's page, with its back list when that is known.
+    void load();
+    // Ends the page and keeps the address and the back list.
+    void unload();
+    // Brings record.sessionState up to date.
+    void keepSession();
+    void applyMuted();
     void create(WKPageConfigurationRef popup = nullptr);
     void release();
     void navigate(std::string);
@@ -120,13 +151,32 @@ struct Button {
     const wchar_t* help;
     bool enabled = true;
 };
+// A tab or a tab group's header in the strip or the sidebar.
+struct StripItem {
+    int64_t key; // the tab's id, or the group's negated
+    RECT rect, close, audio;
+    bool group() const { return key < 0; }
+};
+// The strip before a change, for Undo (core/ChangeStack.h).
+struct StripState {
+    struct Entry {
+        PageRecord record;
+        std::string pinTarget, pinTitle;
+        int64_t lastUsed = 0;
+        bool muted = false;
+    };
+    TabStrip strip;
+    std::map<int64_t, Entry> tabs;
+    int64_t selected = 0;
+    std::vector<int64_t> gone; // closed when this state is taken back
+};
 struct Window {
     Application& app;
     // A Tor window (#609) is private too.
     const bool privateMode, tor;
     HWND hwnd = nullptr, address = nullptr, find = nullptr, suggestions = nullptr, tip = nullptr;
     UINT dpi = 96;
-    HFONT font = nullptr, smallFont = nullptr, largeFont = nullptr, icons = nullptr;
+    HFONT font = nullptr, smallFont = nullptr, largeFont = nullptr, icons = nullptr, tinyFont = nullptr, tinyIcons = nullptr;
     HBRUSH field = nullptr;
     bool dark = false, editing = false, finding = false, fullscreen = false;
     Tab* fullscreenTab = nullptr;
@@ -135,9 +185,48 @@ struct Window {
     bool minimized = false, closing = false, pendingRefresh = false, filling = false;
     WINDOWPLACEMENT placement { sizeof(WINDOWPLACEMENT) };
     RECT pageRect {}, addressRect {}, tabRow {}, noticeRect {};
+    // In the strip's order (follow()); active is the selected one's index.
     std::vector<std::unique_ptr<Tab>> tabs;
-    size_t active = 0, first = 0;
-    int tabWidth = 0, visibleCount = 0;
+    TabStrip strip;
+    size_t active = 0;
+    ChangeStack<StripState> changes;
+    OpenerReturn openerReturn;
+    // The strip on screen (Strip.cpp). sideRect: the vertical tabs.
+    std::vector<StripItem> stripItems;
+    RECT stripRect {}, sideRect {};
+    int stripScroll = 0, stripLength = 0;
+    bool revealSelected = true;
+    int64_t hoverItem = 0;
+    RECT toastRect {};
+    struct Drag {
+        int64_t key = 0;
+        POINT start {}, now {};
+        bool moving = false, resizing = false;
+        size_t index = 0;
+        int64_t group = 0;
+        RECT marker {};
+    } drag;
+    // The button or tab with the keyboard focus while the page and the
+    // address field have not (F6): a command id, or a strip item's key
+    // when focusInStrip.
+    int64_t focusKey = 0;
+    bool focusInStrip = false;
+    bool accessNamed = false; // a UI Automation client has asked
+    // A message about something done to tabs, with a button (Undo).
+    std::wstring toast, toastButton;
+    std::function<void()> toastAction;
+    static constexpr UINT_PTR toastTimer = 3, cleanUpTimer = 4;
+    int64_t cleanUpDue = 0;
+    // The last mouse button released over a page: a link opened within its
+    // click opens as the click asked (Ctrl or the middle button: behind).
+    struct Click {
+        ULONGLONG time = 0;
+        bool middle = false, ctrl = false, shift = false, alt = false;
+    } lastClick;
+    bool backgroundClick() const
+    {
+        return GetTickCount64() - lastClick.time < 1500 && (lastClick.middle || lastClick.ctrl) && !lastClick.shift;
+    }
     std::vector<Button> buttons;
     std::vector<Suggestion> matches;
     std::vector<std::string> menuURLs;
@@ -173,13 +262,76 @@ struct Window {
     void toggleFullscreen();
     bool pageFullscreen(Tab&, bool enter);
     void hideFullscreenHint();
-    void open(PageRecord = {}, bool select = true, WKPageConfigurationRef = nullptr);
+    void open(PageRecord = {}, bool select = true, WKPageConfigurationRef = nullptr, Tab* opener = nullptr);
     void select(size_t);
     void close(Tab*);
     void navigate(std::string);
     WindowSession session() const;
     unsigned hit(POINT) const;
-    RECT tabRect(size_t) const;
+    Colors colors() const;
+
+    // Tabs.cpp
+    size_t indexOf(int64_t id) const; // tabs.size() when missing
+    Tab* findTab(int64_t id) const;
+    void selectTab(int64_t id) { select(indexOf(id)); }
+    void step(int by); // the next or previous tab, past collapsed groups
+    // Puts tabs in the strip's order after it changed, and shows it.
+    void follow();
+    void changing(const char* what, const std::vector<int64_t>& closing = {});
+    StripState snapshot(const std::vector<int64_t>& closing) const;
+    void undoTabs(bool redo);
+    void apply(const StripState&, bool redo);
+    // A person's close (Ctrl+W, the close box): a pinned tab unloads (#632).
+    void closeByUser(Tab*);
+    void unloadPinned(Tab&, bool reset);
+    void remove(const std::vector<int64_t>&, bool record = true);
+    void closeTogether(const std::vector<int64_t>&, const std::wstring& message, bool cleaned = false);
+    std::vector<HygieneTab> hygieneTabs() const;
+    void closeDuplicates();
+    void sort(TabSort);
+    void unloadOthers(Tab& keep);
+    void pin(Tab&, bool);
+    void editPin(Tab&);
+    void separateFromPin(Tab&);
+    void duplicate(Tab&);
+    void group(Tab&, int64_t group = 0);
+    void nameGroup(int64_t);
+    void closeGroup(int64_t);
+    void collapse(int64_t group, bool);
+    void moveBy(Tab&, int by);
+    void mute(Tab&, bool);
+    void copyAddress(Tab&);
+    void scheduleCleanUp();
+    void cleanUp();
+    void showToast(const std::wstring& text, const std::wstring& button = {}, std::function<void()> action = {});
+    void hideToast();
+    void tabMenu(Tab&, POINT screen);
+    void groupMenu(int64_t, POINT screen);
+    void stripMenu(POINT screen);
+    void itemMenu(int64_t key, POINT screen);
+
+    // Strip.cpp
+    bool vertical() const;
+    std::wstring groupText(const TabStrip::Group&) const;
+    int sideWidth() const;
+    void layoutStrip();
+    void paintStrip(const Painter&, const Colors&);
+    void paintTab(const Painter&, const Colors&, const StripItem&, Tab&);
+    void paintGroup(const Painter&, const Colors&, const StripItem&, const TabStrip::Group&);
+    const StripItem* stripHit(POINT) const;
+    bool stripMouse(UINT, POINT);
+    void dropPlace(POINT);
+    void endDrag(bool drop);
+    bool scrollStrip(int delta, POINT screen);
+    void setVertical(bool);
+
+    // Access.cpp: UI Automation and the keyboard focus in the chrome.
+    LRESULT accessible(WPARAM, LPARAM);
+    void accessChanged(int64_t selected);
+    void announce(const std::wstring&);
+    void focusChrome(bool strip, int64_t key);
+    bool chromeKey(unsigned key, bool shift);
+    void paintFocus(const Painter&, const Colors&);
 };
 struct Application {
     fs::path path;
@@ -239,6 +391,12 @@ struct Application {
     void noteBlockerReady();
     int run(std::wstring_view);
 };
+// Icons.cpp: site icons, drawn by the page and kept per site. icon() gives a
+// premultiplied bitmap of side pixels: the site's icon or its first letter.
+void requestIcon(Tab&);
+HBITMAP icon(Tab&, int side);
+void startIcons(const fs::path& directory);
+void forgetIcons();
 void startDownload(WKDownloadRef);
 bool downloading();
 void quitAfterDownloads();

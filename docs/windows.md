@@ -122,6 +122,35 @@ guests and in Summit and Edge on a separate Linux workstation.
 See the [playback comparison](#youtube-playback-comparison) for
 measurements and a local test that works offline.
 
+## Tabs
+
+Right-click a tab, a group or the empty part of the strip for their menus. The toolbar menu's **Tabs** has the same
+commands for the current tab. The rules are the shared ones of [browser-ui.md](browser-ui.md) (#743); the order of
+the strip is `src/core/TabStrip`.
+
+* **Pinned tabs** stay in front as icons. Closing one (Ctrl+W, the middle button) unloads it and goes to the next
+  tab. **Edit pin…** changes its name and page, **Separate from pin** moves the page it has wandered to into a tab of
+  its own. The number a mail or chat page puts in its title shows as a badge.
+* **Groups** have a name and one of nine colors. Click the header to collapse or expand; drag a tab in or out, or
+  drag the header to move all of it.
+* **Close duplicate tabs**, **Sort tabs**, **Unload other tabs** and **Tabs → Close tabs not used for**. Tabs that
+  close together can come back with **Undo** in the bar below the toolbar; **Undo** and **Redo** in the strip's menu
+  take back moves, pins and groups too.
+* **Vertical tabs** puts the tabs in a sidebar. Drag its edge to change the width, or below the smallest width for
+  icons only.
+* Ctrl+click or the middle button opens a link in a tab behind the current one, in the same group. A speaker shows
+  a tab that plays sound; click it to mute.
+* **Keyboard**: F6 goes from the address field to the tabs and the page. In the tabs, the arrow keys move, Enter
+  shows a tab, Space shows it and stays, Delete closes, Shift+F10 opens the menu, Left and Right collapse and expand a
+  group in the sidebar. Ctrl+Shift+PgUp and PgDn move the current tab.
+
+Pins, groups, back lists and the last use of each tab are saved with the session. Private and Tor windows save
+nothing. Site icons are fetched by the page itself (so a site can keep an icon on another host from it) and kept in
+`%LOCALAPPDATA%\Summit\Icons` until you clear the history; Tor windows show a letter.
+
+Screen readers and other UI Automation clients see the strip as a tab list with its state (pinned, group, unread
+count, muted, not loaded) and the toolbar's buttons (`windows/Access.cpp`).
+
 ## Extensions
 
 1. In a regular window, select **Extensions → Manage extensions**.

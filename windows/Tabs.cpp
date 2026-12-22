@@ -1,0 +1,675 @@
+#include "Browser.h"
+#include "Extensions.h"
+#include "Menu.h"
+#include "core/TabOrganizer.h"
+#include <WebKit/WKData.h>
+#include <WebKit/WKPage.h>
+#include <WebKit/WKPagePrivate.h>
+#include <WebKit/WKURL.h>
+#include <set>
+
+// What a person does with tabs: pinning, groups, closing several, clean-up,
+// sorting, and taking it back. The rules are core/TabStrip.h, TabHygiene.h
+// and ChangeStack.h.
+namespace summit::win {
+
+int64_t Tab::newID()
+{
+    static int64_t next = 1;
+    return next++;
+}
+
+std::wstring label(const Tab& tab)
+{
+    if (!tab.record.tabName.empty()) return wide(tab.record.tabName);
+    const auto* entry = tab.window.strip.Find(tab.id);
+    if (entry && entry->pinned) {
+        if (!tab.pinTitle.empty()) return wide(tab.pinTitle);
+        if (tab.window.app.profile.tabPreferences.unreadBadges) {
+            auto record = tab.record;
+            record.title = ParseUnreadTitle(record.title).title;
+            return label(record);
+        }
+    }
+    return label(tab.record);
+}
+
+// ---- Pages of tabs ----
+
+void Tab::keepSession()
+{
+    if (!page || failed || !std::exchange(sessionChanged, false)) return;
+    // Without a context the engine gives the state as data.
+    auto data = adopt(static_cast<WKDataRef>(WKPageCopySessionState(page, nullptr, nullptr)));
+    record.sessionState.clear();
+    if (data && WKDataGetSize(data.get()) <= kMaxTabSessionState)
+        record.sessionState.assign(reinterpret_cast<const char*>(WKDataGetBytes(data.get())), WKDataGetSize(data.get()));
+}
+
+void Tab::load()
+{
+    if (page || record.url.empty() || record.url == "summit:home") return;
+    const auto saved = record;
+    // Tor windows wait for tor, and pages for their extensions, with the
+    // address alone.
+    if (saved.sessionState.empty() || window.tor || (window.app.extensions && !window.privateMode && window.app.extensions->starting())) {
+        navigate(saved.url);
+        record.title = saved.title;
+        return;
+    }
+    failed = false;
+    error.clear();
+    loading = true;
+    progress = 0;
+    create();
+    show(window.tab() == this);
+    auto data = adopt(WKDataCreate(reinterpret_cast<const unsigned char*>(saved.sessionState.data()), saved.sessionState.size()));
+    WKPageRestoreFromSessionState(page, data.get());
+    // A state without a page, or from another version of the engine.
+    if (urlString(adopt(WKPageCopyActiveURL(page)).get()).empty() && urlString(adopt(WKPageCopyPendingAPIRequestURL(page)).get()).empty()) {
+        auto target = adopt(WKURLCreateWithUTF8CString(saved.url.c_str()));
+        WKPageLoadURL(page, target.get());
+    }
+    changed();
+}
+
+void Tab::unload()
+{
+    if (!page) return;
+    sessionChanged = true;
+    keepSession();
+    if (window.fullscreenTab == this) window.toggleFullscreen();
+    release();
+    loading = audible = false;
+    progress = 0;
+    captureState = 0;
+    status.clear();
+}
+
+void Tab::applyMuted()
+{
+    if (page) WKPageSetMuted(page, muted ? kWKMediaAudioMuted : kWKMediaNoneMuted);
+}
+
+// ---- The list ----
+
+size_t Window::indexOf(int64_t id) const
+{
+    return size_t(std::ranges::find_if(tabs, [id](auto& item) { return item->id == id; }) - tabs.begin());
+}
+
+Tab* Window::findTab(int64_t id) const
+{
+    const auto index = indexOf(id);
+    return index < tabs.size() ? tabs[index].get() : nullptr;
+}
+
+void Window::follow()
+{
+    const auto current = tab() ? tab()->id : 0;
+    std::map<int64_t, size_t> place;
+    for (size_t i = 0; i < strip.tabs.size(); ++i) place[strip.tabs[i].id] = i;
+    std::ranges::stable_sort(tabs, {}, [&](const auto& item) { return place.contains(item->id) ? place[item->id] : place.size(); });
+    active = std::min(indexOf(current), tabs.empty() ? 0 : tabs.size() - 1);
+    revealSelected = true;
+    layout();
+    invalidate();
+    if (app.extensions) app.extensions->changed(*this);
+    if (!privateMode) app.schedule();
+    scheduleCleanUp();
+}
+
+void Window::step(int by)
+{
+    const auto count = int(tabs.size());
+    for (int i = 1; i <= count; ++i) {
+        const auto index = size_t(((int(active) + by * i) % count + count) % count);
+        const auto* group = strip.FindGroup(strip.Find(tabs[index]->id)->group);
+        if (group && group->collapsed) continue;
+        select(index);
+        return;
+    }
+}
+
+// ---- Undo ----
+
+StripState Window::snapshot(const std::vector<int64_t>& closing) const
+{
+    StripState state;
+    state.strip = strip;
+    state.selected = tab() ? tab()->id : 0;
+    for (const auto& item : tabs) {
+        const bool goes = std::ranges::find(closing, item->id) != closing.end();
+        // Only a tab about to close needs its back list.
+        if (goes) item->keepSession();
+        StripState::Entry entry { item->record, item->pinTarget, item->pinTitle, item->lastUsed, item->muted };
+        if (!goes) entry.record.sessionState.clear();
+        state.tabs.emplace(item->id, std::move(entry));
+    }
+    return state;
+}
+
+void Window::changing(const char* what, const std::vector<int64_t>& closing)
+{
+    changes.Changed(snapshot(closing), what, int64_t(GetTickCount64()));
+}
+
+void Window::undoTabs(bool redo)
+{
+    // A tab that Redo closes again comes back with its back list.
+    const auto* next = redo ? changes.NextRedo() : nullptr;
+    auto now = snapshot(next ? next->gone : std::vector<int64_t>());
+    auto state = redo ? changes.Redo(now) : changes.Undo(now);
+    if (!state) return;
+    hideToast();
+    apply(*state, redo);
+}
+
+void Window::apply(const StripState& state, bool)
+{
+    // Tabs this strip lacks were closed by the change: they come back.
+    std::vector<int64_t> back;
+    for (const auto& [id, entry] : state.tabs) {
+        if (auto* present = findTab(id)) {
+            present->record.tabName = entry.record.tabName;
+            present->record.tabIcon = entry.record.tabIcon;
+            present->pinTitle = entry.pinTitle;
+            present->pinTarget = entry.pinTarget;
+            continue;
+        }
+        if (std::ranges::find(state.gone, id) != state.gone.end()) continue;
+        auto& added = tabs.emplace_back(std::make_unique<Tab>(*this, entry.record, id));
+        added->pinTarget = entry.pinTarget;
+        added->pinTitle = entry.pinTitle;
+        added->muted = entry.muted;
+        added->lastUsed = TabUseNow();
+        back.push_back(id);
+        // Out of the closed tabs, where the close put it.
+        auto& closed = app.profile.closedSessions;
+        for (auto it = closed.rbegin(); !privateMode && it != closed.rend(); ++it)
+            if (!it->window && it->tabs.size() == 1 && it->tabs.front().url == entry.record.url) {
+                closed.erase(std::next(it).base());
+                break;
+            }
+    }
+    std::vector<int64_t> gone;
+    for (auto id : state.gone) if (findTab(id)) gone.push_back(id);
+    auto merged = strip.Merged(state.strip, gone);
+    if (!back.empty()) changes.MarkReturned(back);
+    if (!gone.empty()) remove(gone);
+    strip = std::move(merged);
+    follow();
+    if (!back.empty()) selectTab(findTab(state.selected) ? state.selected : back.front());
+}
+
+// ---- Closing ----
+
+void Window::remove(const std::vector<int64_t>& ids, bool record)
+{
+    const auto selected = tab() ? tab()->id : 0;
+    int64_t next = 0;
+    if (std::ranges::find(ids, selected) != ids.end()) {
+        next = openerReturn.AfterClose(selected, app.profile.tabPreferences.returnToOpener);
+        if (std::ranges::find(ids, next) != ids.end() || !findTab(next)) next = 0;
+        // The nearest tab that stays: to the right, then to the left; not
+        // into a collapsed group while there is another.
+        for (int pass = 0; !next && pass < 2; ++pass) {
+            auto good = [&](size_t i) {
+                const auto* group = strip.FindGroup(strip.Find(tabs[i]->id)->group);
+                return std::ranges::find(ids, tabs[i]->id) == ids.end() && (pass || !group || !group->collapsed);
+            };
+            for (size_t i = active; !next && i < tabs.size(); ++i) if (good(i)) next = tabs[i]->id;
+            for (size_t i = active; !next && i-- > 0;) if (good(i)) next = tabs[i]->id;
+        }
+        if (finding) showFind(false);
+        if (tab()) tab()->show(false);
+    }
+    for (auto id : ids) {
+        const auto index = indexOf(id);
+        if (index >= tabs.size()) continue;
+        auto* target = tabs[index].get();
+        if (fullscreenTab == target) toggleFullscreen();
+        if (record && !privateMode && !target->record.url.empty() && target->record.url != "summit:home") {
+            target->keepSession();
+            app.profile.RecordClosedSession({ target->record }, false, index);
+        }
+        openerReturn.Forget(id);
+        strip.Remove(id);
+        const auto stays = tab() ? tab()->id : 0;
+        // The page's own callbacks may ask the window for its tabs.
+        auto removed = std::move(tabs[index]);
+        tabs.erase(tabs.begin() + std::ptrdiff_t(index));
+        active = std::min(indexOf(stays), tabs.empty() ? 0 : tabs.size() - 1);
+        removed.reset();
+    }
+    if (tabs.empty()) return;
+    if (next) {
+        active = indexOf(next);
+        selectTab(next);
+    } else follow();
+}
+
+void Window::closeTogether(const std::vector<int64_t>& ids, const std::wstring& message, bool cleaned)
+{
+    std::vector<int64_t> closing;
+    for (auto id : ids) if (findTab(id)) closing.push_back(id);
+    if (closing.empty()) return;
+    if (closing.size() == tabs.size()) open();
+    changing(cleaned ? "Clean up tabs" : "Close tabs", closing);
+    remove(closing, !cleaned);
+    const auto count = closing.size() == 1 ? std::wstring(L"1 tab") : std::to_wstring(closing.size()) + L" tabs";
+    showToast(message.empty() ? L"Closed " + count + L"." : message, L"Undo", [this] { undoTabs(false); });
+}
+
+void Window::closeByUser(Tab* target)
+{
+    if (!target) return;
+    const auto* entry = strip.Find(target->id);
+    const bool pinned = entry && entry->pinned;
+    const bool atPage = target->pinTarget.empty() || target->record.url == target->pinTarget;
+    switch (DecideTabClose(pinned, ParsePinnedClose(app.profile.tabPreferences.pinnedClose), target->unloaded(), atPage)) {
+    case CloseAction::Close:
+        if (!target->page || WKPageTryClose(target->page)) close(target);
+        break;
+    case CloseAction::Unload: unloadPinned(*target, false); break;
+    case CloseAction::Reset: unloadPinned(*target, true); break;
+    }
+}
+
+void Window::unloadPinned(Tab& target, bool reset)
+{
+    if (&target == tab()) {
+        if (tabs.size() < 2) open();
+        else select(active + 1 < tabs.size() ? active + 1 : active - 1);
+    }
+    target.unload();
+    if (reset && !target.pinTarget.empty() && target.record.url != target.pinTarget) {
+        // What it loads next is its own page, without the back list.
+        target.record.url = target.pinTarget;
+        target.record.title = DisplayAddress(AddressHost(target.pinTarget));
+        target.record.sessionState.clear();
+    }
+    layout();
+    invalidate();
+    if (!privateMode) app.schedule();
+}
+
+// ---- Clean-up ----
+
+std::vector<HygieneTab> Window::hygieneTabs() const
+{
+    std::vector<HygieneTab> list;
+    for (const auto& item : tabs) {
+        const auto* entry = strip.Find(item->id);
+        HygieneTab one;
+        one.id = item->id;
+        one.url = item->record.url;
+        one.title = utf8(label(*item));
+        one.lastUsed = item->lastUsed;
+        one.pinned = entry && entry->pinned;
+        one.group = entry ? entry->group : 0;
+        one.grouped = one.group;
+        one.audible = item->audible && !item->muted;
+        one.capturing = item->captureKinds();
+        one.shown = item.get() == tab();
+        list.push_back(std::move(one));
+    }
+    return list;
+}
+
+void Window::closeDuplicates()
+{
+    const auto ids = DuplicateTabs(hygieneTabs());
+    if (ids.empty()) showToast(L"No tabs show the same page.");
+    else closeTogether(ids, ids.size() == 1 ? L"Closed 1 duplicate tab." : L"Closed " + std::to_wstring(ids.size()) + L" duplicate tabs.");
+}
+
+void Window::sort(TabSort by)
+{
+    auto next = strip;
+    if (!next.SetOrder(SortedTabs(hygieneTabs(), by))) return;
+    changing("Sort tabs");
+    strip = std::move(next);
+    follow();
+}
+
+void Window::unloadOthers(Tab& keep)
+{
+    for (auto& item : tabs)
+        if (item.get() != &keep && item.get() != tab() && !(item->audible && !item->muted) && !item->captureKinds()) item->unload();
+    invalidate();
+}
+
+void Window::scheduleCleanUp()
+{
+    const auto hours = CloseUnusedHours(app.profile.tabPreferences.closeUnusedHours);
+    const auto due = privateMode || closing || !hours ? 0 : NextCleanUpTime(hygieneTabs(), int64_t(hours) * 3600);
+    if (due == cleanUpDue) return;
+    cleanUpDue = due;
+    KillTimer(hwnd, cleanUpTimer);
+    if (const auto delay = CleanUpDelay(due, TabUseNow()); delay >= 0) SetTimer(hwnd, cleanUpTimer, UINT(delay * 1000), nullptr);
+}
+
+void Window::cleanUp()
+{
+    KillTimer(hwnd, cleanUpTimer);
+    cleanUpDue = 0;
+    const auto hours = CloseUnusedHours(app.profile.tabPreferences.closeUnusedHours);
+    if (!privateMode && !closing && hours) {
+        const auto now = TabUseNow();
+        const auto ids = TabsToCleanUp(hygieneTabs(), now, int64_t(hours) * 3600);
+        std::vector<PageRecord> pages;
+        for (auto id : ids)
+            if (auto* old = findTab(id); old && !old->record.url.empty()) pages.push_back({ old->record.url, old->record.title });
+        if (!ids.empty()) {
+            app.profile.RecordCleanedTabs(std::move(pages), now);
+            closeTogether(ids, L"Closed " + (ids.size() == 1 ? std::wstring(L"1 tab") : std::to_wstring(ids.size()) + L" tabs")
+                + L" you had not used for a while.", true);
+        }
+    }
+    scheduleCleanUp();
+}
+
+// ---- Pins ----
+
+void Window::pin(Tab& target, bool on)
+{
+    auto next = strip;
+    if (!next.SetPinned(target.id, on)) return;
+    changing(on ? "Pin tab" : "Unpin tab");
+    target.pinTarget = on && target.record.url != "summit:home" ? target.record.url : std::string();
+    target.pinTitle.clear();
+    strip = std::move(next);
+    follow();
+}
+
+void Window::editPin(Tab& target)
+{
+    auto name = target.pinTitle.empty() ? label(target) : wide(target.pinTitle);
+    auto answer = askForm(hwnd, L"Edit pin", { { L"Name", name, L"The page’s title", kMaxTabName }, { L"Address", wide(target.pinTarget) } }, L"Save");
+    if (!answer) return;
+    changing("Edit pin");
+    auto typed = CleanTabName(utf8((*answer)[0]));
+    target.pinTitle = typed == target.record.title || typed == ParseUnreadTitle(target.record.title).title ? std::string() : typed;
+    const auto address = ResolveAddress(utf8((*answer)[1]));
+    if (address.error.empty() && !address.search && !address.url.empty()) {
+        // An unloaded pin waiting at its old page waits at the new one.
+        if (target.unloaded() && target.record.url == target.pinTarget && address.url != target.pinTarget) {
+            target.record.url = address.url;
+            target.record.sessionState.clear();
+        }
+        target.pinTarget = address.url;
+    }
+    chrome();
+    invalidate();
+    if (!privateMode) app.schedule();
+}
+
+void Window::separateFromPin(Tab& target)
+{
+    if (target.pinTarget.empty() || target.record.url == target.pinTarget) return;
+    target.sessionChanged |= !!target.page;
+    target.keepSession();
+    auto page = target.record;
+    page.tabName.clear();
+    page.tabIcon.clear();
+    const auto id = target.id;
+    changing("Separate from pin");
+    open(std::move(page), true);
+    strip.Move(tab()->id, strip.PinnedCount());
+    if (auto* pinned = findTab(id)) unloadPinned(*pinned, true);
+    follow();
+}
+
+// ---- Groups ----
+
+void Window::group(Tab& target, int64_t to)
+{
+    const auto name = to ? std::string() : SuggestGroupName({ { target.id, target.record.url, target.record.title } });
+    changing("Group tab");
+    const auto made = strip.AddToGroup({ target.id }, to, name);
+    follow();
+    if (!to) nameGroup(made);
+}
+
+void Window::nameGroup(int64_t id)
+{
+    const auto* group = strip.FindGroup(id);
+    if (!group) return;
+    auto answer = askForm(hwnd, L"Name group", { { L"Name", wide(group->title), L"Group name", kMaxTabName } }, L"Save");
+    if (!answer || !strip.FindGroup(id)) return;
+    const auto name = CleanTabName(utf8(answer->front()));
+    if (name == strip.FindGroup(id)->title) return;
+    changing("Name group");
+    strip.SetTitle(id, name);
+    follow();
+}
+
+void Window::closeGroup(int64_t id)
+{
+    if (const auto* group = strip.FindGroup(id)) {
+        const auto name = group->title.empty() ? std::wstring(L"the group") : L"“" + wide(group->title) + L"”";
+        closeTogether(strip.Members(id), L"Closed " + name + L".");
+    }
+}
+
+void Window::collapse(int64_t id, bool on)
+{
+    if (!strip.SetCollapsed(id, on)) return;
+    // The selected tab goes to the nearest one that stays in sight.
+    if (on && tab() && strip.Find(tab()->id)->group == id) {
+        for (int by : { 1, -1 })
+            for (int i = int(active) + by; i >= 0 && i < int(tabs.size()); i += by) {
+                const auto* other = strip.FindGroup(strip.Find(tabs[size_t(i)]->id)->group);
+                if (other && other->collapsed) continue;
+                select(size_t(i));
+                follow();
+                return;
+            }
+    }
+    follow();
+}
+
+void Window::duplicate(Tab& target)
+{
+    target.sessionChanged |= !!target.page;
+    target.keepSession();
+    const auto id = target.id;
+    auto copy = target.record;
+    open(std::move(copy), true, nullptr, findTab(id));
+}
+
+void Window::moveBy(Tab& target, int by)
+{
+    const auto index = int(strip.Index(target.id)) + by;
+    auto next = strip;
+    if (index < 0 || !next.Move(target.id, size_t(index))) return;
+    changing("Move tab");
+    strip = std::move(next);
+    follow();
+}
+
+void Window::mute(Tab& target, bool on)
+{
+    target.muted = on;
+    target.applyMuted();
+    layout();
+    invalidate();
+}
+
+void Window::copyAddress(Tab& target)
+{
+    const auto text = wide(target.record.url);
+    if (text.empty() || !OpenClipboard(hwnd)) return;
+    EmptyClipboard();
+    const auto bytes = (text.size() + 1) * sizeof(wchar_t);
+    if (auto memory = GlobalAlloc(GMEM_MOVEABLE, bytes)) {
+        std::memcpy(GlobalLock(memory), text.c_str(), bytes);
+        GlobalUnlock(memory);
+        if (!SetClipboardData(CF_UNICODETEXT, memory)) GlobalFree(memory);
+    }
+    CloseClipboard();
+}
+
+// ---- Messages ----
+
+void Window::showToast(const std::wstring& text, const std::wstring& button, std::function<void()> action)
+{
+    toast = text;
+    toastButton = button;
+    toastAction = std::move(action);
+    SetTimer(hwnd, toastTimer, button.empty() ? 5000 : 20000, nullptr);
+    layout();
+    invalidate();
+    announce(button.empty() ? text : text + L" " + button + L" is in the bar below the toolbar.");
+}
+
+void Window::hideToast()
+{
+    KillTimer(hwnd, toastTimer);
+    if (toast.empty()) return;
+    toast.clear();
+    toastButton.clear();
+    toastAction = {};
+    layout();
+    invalidate();
+}
+
+// ---- Menus ----
+
+void Window::tabMenu(Tab& target, POINT screen)
+{
+    dismiss();
+    const auto id = target.id;
+    const auto entry = *strip.Find(id);
+    const bool address = !target.record.url.empty() && target.record.url != "summit:home";
+    const auto& profile = app.profile;
+    const auto index = indexOf(id);
+    // The menu's loop delivers messages: look the tab up again afterwards.
+    auto on = [this, id](auto action) { return [this, id, action] { if (auto* chosen = findTab(id)) action(*chosen); }; };
+    PopupMenu menu;
+    menu.add(L"&New tab to the right", on([this](Tab& t) {
+        const auto at = strip.Index(t.id) + 1;
+        const auto group = strip.Find(t.id)->group;
+        open();
+        strip.Drop(tab()->id, at, group);
+        follow();
+    }));
+    menu.separator();
+    menu.add(L"&Reload\tCtrl+R", on([](Tab& t) { if (t.page) WKPageReload(t.page); }), target.page);
+    menu.add(L"&Duplicate", on([this](Tab& t) { duplicate(t); }), address);
+    menu.add(L"Cop&y address", on([this](Tab& t) { copyAddress(t); }), address);
+    menu.add(target.muted ? L"Un&mute tab" : L"&Mute tab", on([this](Tab& t) { mute(t, !t.muted); }));
+    menu.separator();
+    menu.add(entry.pinned ? L"Un&pin tab" : L"&Pin tab", on([this, pinned = entry.pinned](Tab& t) { pin(t, !pinned); }));
+    if (entry.pinned) {
+        menu.add(L"&Edit pin…", on([this](Tab& t) { editPin(t); }));
+        menu.add(L"Separate from p&in", on([this](Tab& t) { separateFromPin(t); }), !target.pinTarget.empty() && target.pinTarget != target.record.url);
+        const auto host = AddressHost(target.pinTarget.empty() ? target.record.url : target.pinTarget);
+        menu.add(L"Show unre&ad count", [this, host] {
+            auto& off = app.profile.tabPreferences.unreadBadgesOff;
+            if (!off.erase(host)) off.insert(host);
+            invalidate();
+            app.schedule();
+        }, !host.empty() && profile.tabPreferences.unreadBadges, !profile.tabPreferences.unreadBadgesOff.contains(host));
+    } else {
+        auto groups = menu.sub(L"&Add to group");
+        groups.add(L"&New group…", on([this](Tab& t) { group(t); }));
+        groups.separator();
+        for (const auto& other : strip.groups)
+            if (other.id != entry.group)
+                groups.add(other.title.empty() ? L"Unnamed group" : PopupMenu::plain(wide(other.title)), on([this, to = other.id](Tab& t) { group(t, to); }));
+        menu.add(L"Remove &from group", on([this](Tab& t) {
+            changing("Ungroup tab");
+            strip.Ungroup({ t.id });
+            follow();
+        }), entry.group);
+    }
+    menu.separator();
+    auto order = menu.sub(L"&Sort tabs");
+    order.add(L"By &site", [this] { sort(TabSort::Site); }, tabs.size() > 1);
+    order.add(L"By &title", [this] { sort(TabSort::Title); }, tabs.size() > 1);
+    menu.add(L"&Unload tab", on([this](Tab& t) {
+        if (&t == tab()) return;
+        t.unload();
+        invalidate();
+    }), target.page && &target != tab());
+    menu.add(L"Unload o&ther tabs", on([this](Tab& t) { unloadOthers(t); }), tabs.size() > 1);
+    menu.separator();
+    menu.add(L"&Close tab\tCtrl+W", on([this](Tab& t) { closeByUser(&t); }));
+    // Pinned tabs stay.
+    std::vector<int64_t> others, left, right;
+    for (size_t i = 0; i < strip.tabs.size(); ++i) {
+        const auto& other = strip.tabs[i];
+        if (other.id == id || other.pinned) continue;
+        others.push_back(other.id);
+        (i < index ? left : right).push_back(other.id);
+    }
+    menu.add(L"Close ot&her tabs", [this, others, id] { selectTab(id); closeTogether(others, {}); }, !others.empty());
+    menu.add(vertical() ? L"Close tabs a&bove" : L"Close tabs to the &left", [this, left] { closeTogether(left, {}); }, !left.empty());
+    menu.add(vertical() ? L"Close tabs be&low" : L"Close tabs to the ri&ght", [this, right] { closeTogether(right, {}); }, !right.empty());
+    menu.add(L"Close duplicate tabs", [this] { closeDuplicates(); }, tabs.size() > 1);
+    menu.add(L"Re&open closed tab\tCtrl+Shift+T", [this] { command(UndoClose); }, !privateMode && !profile.closedSessions.empty());
+    if (changes.CanUndo()) menu.add(L"Undo: " + wide(changes.UndoName()), [this] { undoTabs(false); });
+    if (changes.CanRedo()) menu.add(L"Redo: " + wide(changes.RedoName()), [this] { undoTabs(true); });
+    menu.show(hwnd, screen);
+}
+
+void Window::groupMenu(int64_t id, POINT screen)
+{
+    dismiss();
+    const auto* group = strip.FindGroup(id);
+    if (!group) return;
+    PopupMenu menu;
+    menu.add(L"&Name group…", [this, id] { nameGroup(id); });
+    auto colors = menu.sub(L"&Color");
+    for (const auto& color : GroupColors())
+        colors.add(wide(color.label), [this, id, name = std::string(color.name)] {
+            changing("Color group");
+            strip.SetColor(id, name);
+            follow();
+        }, true, group->color == color.name, true);
+    menu.add(group->collapsed ? L"&Expand" : L"C&ollapse", [this, id, on = !group->collapsed] { collapse(id, on); });
+    menu.separator();
+    menu.add(L"New &tab in group", [this, id] {
+        const auto members = strip.Members(id);
+        if (members.empty()) return;
+        strip.SetCollapsed(id, false);
+        open();
+        strip.Drop(tab()->id, strip.Index(members.back()) + 1, id);
+        follow();
+    });
+    menu.add(L"&Ungroup", [this, id] {
+        changing("Ungroup tabs");
+        strip.Dissolve(id);
+        follow();
+    });
+    menu.add(L"&Close group", [this, id] { closeGroup(id); });
+    menu.show(hwnd, screen);
+}
+
+void Window::stripMenu(POINT screen)
+{
+    dismiss();
+    PopupMenu menu;
+    menu.add(L"New &tab\tCtrl+T", [this] { command(NewTab); });
+    menu.add(L"&Reopen closed tab\tCtrl+Shift+T", [this] { command(UndoClose); }, !privateMode && !app.profile.closedSessions.empty());
+    menu.add(changes.CanUndo() ? L"&Undo: " + wide(changes.UndoName()) : std::wstring(L"&Undo tab change"), [this] { undoTabs(false); }, changes.CanUndo());
+    menu.add(changes.CanRedo() ? L"R&edo: " + wide(changes.RedoName()) : std::wstring(L"R&edo tab change"), [this] { undoTabs(true); }, changes.CanRedo());
+    menu.separator();
+    menu.add(L"Close &duplicate tabs", [this] { closeDuplicates(); }, tabs.size() > 1);
+    auto order = menu.sub(L"&Sort tabs");
+    order.add(L"By &site", [this] { sort(TabSort::Site); }, tabs.size() > 1);
+    order.add(L"By &title", [this] { sort(TabSort::Title); }, tabs.size() > 1);
+    menu.separator();
+    menu.add(L"&Vertical tabs", [this] { command(VerticalTabs); }, true, app.profile.verticalTabs);
+    if (vertical()) menu.add(L"&Icons only", [this] { command(SidebarCollapse); }, true, app.profile.verticalTabsCollapsed);
+    menu.show(hwnd, screen);
+}
+
+void Window::itemMenu(int64_t key, POINT screen)
+{
+    if (key < 0) groupMenu(-key, screen);
+    else if (auto* target = findTab(key)) tabMenu(*target, screen);
+}
+}

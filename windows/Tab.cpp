@@ -5,11 +5,13 @@
 #include "core/ContentBlockerService.h"
 #include "core/Zoom.h"
 #include <WebKit/WKErrorRef.h>
+#include <WebKit/WKPagePrivate.h>
 #include <WebKit/WKFrameInfoRef.h>
 #include <WebKit/WKFramePolicyListener.h>
 #include <WebKit/WKNavigationActionRef.h>
 #include <WebKit/WKNavigationResponseRef.h>
 #include <WebKit/WKURL.h>
+#include <WebKit/WKURLRequest.h>
 #include <WebKit/WKURLResponse.h>
 #include <curl/curl.h>
 
@@ -19,8 +21,8 @@ static Tab& from(const void* info)
     return *static_cast<Tab*>(const_cast<void*>(info));
 }
 
-Tab::Tab(Window& owner, PageRecord data)
-    : window(owner), record(std::move(data))
+Tab::Tab(Window& owner, PageRecord data, int64_t number)
+    : window(owner), id(number), record(std::move(data)), lastUsed(TabUseNow())
 {
 }
 
@@ -62,6 +64,7 @@ void Tab::create(WKPageConfigurationRef popup)
         return tab.window.pageFullscreen(tab, enter);
     }, this);
     applyUserAgent();
+    if (muted) applyMuted();
     WKPageSetCustomBackingScaleFactor(page, window.dpi / 96.);
     WKPageNavigationClientV3 nav {};
     nav.base = { 3, this };
@@ -69,7 +72,14 @@ void Tab::create(WKPageConfigurationRef popup)
         WKFramePolicyListenerRef listener, WKTypeRef, const void* info) {
         if (WKNavigationActionShouldPerformDownload(action))
             WKFramePolicyListenerDownload(listener);
-        else if (!from(info).window.app.holdNavigation(sender, action, listener))
+        else if (WKNavigationActionGetNavigationType(action) == kWKFrameNavigationTypeLinkClicked && from(info).window.backgroundClick()) {
+            // A link clicked with Ctrl or the middle button: a tab behind this one.
+            auto& tab = from(info);
+            tab.window.lastClick = {};
+            auto request = adopt(WKNavigationActionCopyRequest(action));
+            WKFramePolicyListenerIgnore(listener);
+            tab.window.open({ urlString(adopt(WKURLRequestCopyURL(request.get())).get()) }, false, nullptr, &tab);
+        } else if (!from(info).window.app.holdNavigation(sender, action, listener))
             WKSummitUsePolicy(sender, action, listener);
     };
     nav.decidePolicyForNavigationResponse = [](WKPageRef, WKNavigationResponseRef response,
@@ -123,8 +133,11 @@ void Tab::create(WKPageConfigurationRef popup)
         WKWindowFeaturesRef, const void* info) -> WKPageRef {
         auto& window = from(info).window;
         if (window.closing) return nullptr;
-        window.open({}, true, config);
-        auto popup = window.tab()->page;
+        // A middle or Ctrl+click opens the link behind this tab.
+        const auto count = window.tabs.size();
+        window.open({}, !window.backgroundClick(), config, &from(info));
+        if (window.tabs.size() == count) return nullptr;
+        auto popup = std::ranges::max_element(window.tabs, {}, [](auto& item) { return item->id; })->get()->page;
         WKRetain(popup);
         return popup;
     };
@@ -161,6 +174,7 @@ void Tab::create(WKPageConfigurationRef popup)
         auto& tab = from(info);
         auto value = urlString(adopt(WKPageCopyActiveURL(tab.page)).get());
         if (!value.empty() && !tab.failed) tab.record.url = std::move(value);
+        tab.sessionChanged = true;
         tab.changed();
     };
     state.didChangeEstimatedProgress = [](const void* info) {
@@ -176,9 +190,14 @@ void Tab::create(WKPageConfigurationRef popup)
 
 void Tab::navigate(std::string url)
 {
-    if (url.empty() || url == "summit:home") {
+    // The name and icon a person gave the tab stay with it (#712).
+    PageRecord next { std::move(url) };
+    next.tabName = record.tabName;
+    next.tabIcon = record.tabIcon;
+    if (next.url.empty() || next.url == "summit:home") {
+        next.url.clear();
         release();
-        record = {};
+        record = std::move(next);
         loading = failed = false;
         error.clear();
         window.invalidate();
@@ -189,20 +208,20 @@ void Tab::navigate(std::string url)
         // Nothing of a Tor window loads before tor is connected (#609): the
         // address waits on the Tor page, and loads when tor is ready.
         release();
-        record = { std::move(url) };
+        record = std::move(next);
         loading = failed = false;
         error.clear();
         window.app.startTor();
         window.invalidate();
         return;
     }
-    record = { std::move(url) };
+    record = std::move(next);
     failed = false;
     error.clear();
     loading = true;
     progress = 0;
     create();
-    show(true);
+    show(window.tab() == this);
     // An enabled package may inject at document_start on a restored page.
     // Show the window immediately and wait for its verified context.
     waitingForExtensions = !window.privateMode && window.app.extensions && window.app.extensions->starting();
@@ -253,6 +272,7 @@ void Tab::committed()
 {
     auto url = urlString(adopt(WKPageCopyActiveURL(page)).get());
     if (!url.empty()) record.url = std::move(url);
+    sessionChanged = true;
     // A new page: the last one's protected video notice is gone.
     if (!std::exchange(drmKeySystem, {}).empty() | !std::exchange(status, {}).empty()) window.noticeChanged(*this);
     auto& profile = window.app.profile;
@@ -265,6 +285,7 @@ void Tab::finished()
 {
     loading = false;
     progress = 1;
+    if (!failed) requestIcon(*this);
     if (!failed && !window.privateMode) {
         if (window.app.profile.Visit(record) && (record.title.empty() || record.title == record.url))
             awaitingTitle = record.url;

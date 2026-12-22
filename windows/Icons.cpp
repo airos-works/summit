@@ -1,0 +1,211 @@
+#include "Browser.h"
+#include "core/Favicon.h"
+#include "core/TabOrganizer.h"
+#include <fstream>
+#include <set>
+#include <wincrypt.h>
+#include <WebKit/WKMutableDictionary.h>
+#include <WebKit/WKPage.h>
+#include <WebKit/WKString.h>
+
+// The strip's site icons. The page fetches and draws its own icon, so that
+// images are decoded in its sandboxed process; the browser gets pixels. They
+// are kept per host: in memory, and for ordinary windows on disk too.
+namespace summit::win {
+namespace {
+constexpr int kSide = 64;
+constexpr size_t kBytes = kSide * kSide * 4;
+
+struct SiteIcon {
+    std::vector<uint8_t> pixels; // straight RGBA, kSide square
+    std::map<int, HBITMAP> bitmaps;
+};
+std::map<std::string, SiteIcon> icons;
+// Hosts read from disk or asked for this session.
+std::set<std::string> tried, asked;
+fs::path folder;
+
+const char* kScript = R"JS(
+const side = 64;
+const candidates = [...document.querySelectorAll('link[rel~="icon" i][href]')].map(link => {
+    const size = Math.max(0, ...[...(link.sizes || [])].map(s => parseInt(s) || 0));
+    const svg = /svg/.test(link.type) || /\.svg(\?|$)/.test(link.href);
+    return { url: link.href, svg, score: svg ? 64 : size >= 32 ? 200 - Math.min(size, 180) : size || 16 };
+}).sort((a, b) => b.score - a.score).slice(0, 3);
+if (/^https?:$/.test(location.protocol)) candidates.push({ url: new URL('/favicon.ico', location.href).href });
+for (const candidate of candidates) {
+    try {
+        const reply = await fetch(candidate.url, { credentials: 'omit', cache: 'force-cache', signal: AbortSignal.timeout(8000) });
+        if (!reply.ok) continue;
+        const blob = await reply.blob();
+        if (!blob.size || blob.size > 1048576) continue;
+        let image;
+        try { image = await createImageBitmap(blob); }
+        catch {
+            image = new Image(side, side);
+            const url = URL.createObjectURL(blob);
+            image.src = url;
+            try { await image.decode(); } finally { URL.revokeObjectURL(url); }
+        }
+        const width = image.naturalWidth || image.width || side, height = image.naturalHeight || image.height || side;
+        const scale = side / Math.max(width, height);
+        const canvas = new OffscreenCanvas(side, side), context = canvas.getContext('2d');
+        context.imageSmoothingQuality = 'high';
+        context.drawImage(image, (side - width * scale) / 2, (side - height * scale) / 2, width * scale, height * scale);
+        const data = context.getImageData(0, 0, side, side).data;
+        let any = false, text = '';
+        for (let i = 3; i < data.length; i += 4) if (data[i]) { any = true; break; }
+        if (!any) continue;
+        for (let i = 0; i < data.length; i += 4096) text += String.fromCharCode(...data.subarray(i, i + 4096));
+        return btoa(text);
+    } catch { }
+}
+return '';
+)JS";
+
+void drop(SiteIcon& icon)
+{
+    for (auto& [side, bitmap] : icon.bitmaps) DeleteObject(bitmap);
+    icon.bitmaps.clear();
+}
+
+HBITMAP bitmapFrom(const Image& image)
+{
+    BITMAPINFO info {};
+    info.bmiHeader = { sizeof(BITMAPINFOHEADER), image.width, -image.height, 1, 32, BI_RGB };
+    void* bits = nullptr;
+    auto bitmap = CreateDIBSection(nullptr, &info, DIB_RGB_COLORS, &bits, nullptr, 0);
+    if (!bitmap) return nullptr;
+    auto* out = static_cast<uint8_t*>(bits);
+    for (size_t i = 0; i + 3 < image.rgba.size(); i += 4) {
+        const unsigned alpha = image.rgba[i + 3];
+        out[i] = uint8_t(image.rgba[i + 2] * alpha / 255);
+        out[i + 1] = uint8_t(image.rgba[i + 1] * alpha / 255);
+        out[i + 2] = uint8_t(image.rgba[i] * alpha / 255);
+        out[i + 3] = uint8_t(alpha);
+    }
+    return bitmap;
+}
+
+// A coloured square with a letter (or the tab's own icon) for a site
+// without an icon, drawn at four times the size for smooth corners.
+HBITMAP drawn(const std::wstring& text, COLORREF back, bool plain, int side)
+{
+    const int large = side * 4;
+    BITMAPINFO info {};
+    info.bmiHeader = { sizeof(BITMAPINFOHEADER), large, -large, 1, 32, BI_RGB };
+    void* bits = nullptr;
+    auto bitmap = CreateDIBSection(nullptr, &info, DIB_RGB_COLORS, &bits, nullptr, 0);
+    if (!bitmap) return nullptr;
+    auto dc = CreateCompatibleDC(nullptr);
+    auto old = SelectObject(dc, bitmap);
+    // GDI leaves alpha alone: the text's coverage is its brightness on black.
+    RECT whole { 0, 0, large, large };
+    auto font = CreateFontW(-large * (plain ? 80 : text.size() > 1 ? 52 : 68) / 100, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+        OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH, plain ? L"Segoe UI Emoji" : L"Segoe UI");
+    SelectObject(dc, font);
+    SetBkMode(dc, TRANSPARENT);
+    SetTextColor(dc, RGB(255, 255, 255));
+    DrawTextW(dc, text.c_str(), -1, &whole, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+    GdiFlush();
+    Image image { large, large, std::vector<uint8_t>(size_t(large) * large * 4) };
+    const auto* in = static_cast<const uint8_t*>(bits);
+    const int radius = large / 5;
+    for (int y = 0; y < large; ++y)
+        for (int x = 0; x < large; ++x) {
+            const auto at = size_t(y * large + x) * 4;
+            const int cover = in[at + 1];
+            auto* out = &image.rgba[at];
+            const int dx = std::max({ radius - x, x - (large - 1 - radius), 0 }), dy = std::max({ radius - y, y - (large - 1 - radius), 0 });
+            const COLORREF base = plain ? back : mix(back, RGB(255, 255, 255), cover * 100 / 255);
+            out[0] = GetRValue(base);
+            out[1] = GetGValue(base);
+            out[2] = GetBValue(base);
+            out[3] = plain ? uint8_t(cover) : dx * dx + dy * dy <= radius * radius ? 255 : 0;
+        }
+    SelectObject(dc, old);
+    DeleteDC(dc);
+    DeleteObject(font);
+    DeleteObject(bitmap);
+    return bitmapFrom(ScaleImage(image, side));
+}
+
+struct Request { int64_t tab; HWND window; std::string key; bool save; };
+
+}
+
+void startIcons(const fs::path& directory) { folder = directory; }
+
+void forgetIcons()
+{
+    for (auto& [key, icon] : icons) drop(icon);
+    icons.clear();
+    tried.clear();
+    asked.clear();
+    std::error_code error;
+    if (!folder.empty()) fs::remove_all(folder, error);
+}
+
+void requestIcon(Tab& tab)
+{
+    const auto key = FaviconKey(tab.record.url);
+    // Tor windows ask for nothing the page did not.
+    if (key.empty() || !tab.page || tab.window.tor || !asked.insert((tab.window.privateMode ? "p:" : "") + key).second) return;
+    auto* request = new Request { tab.id, tab.window.hwnd, key, !tab.window.privateMode };
+    auto arguments = adopt(WKMutableDictionaryCreate());
+    WKPageCallAsyncJavaScriptWithoutUserGesture(tab.page, wkString(wide(kScript)).get(), arguments.get(), nullptr, request,
+        [](WKTypeRef result, WKErrorRef error, void* data) {
+            std::unique_ptr<Request> request(static_cast<Request*>(data));
+            if (error || !result || WKGetTypeID(result) != WKStringGetTypeID()) return;
+            const auto text = string(static_cast<WKStringRef>(result));
+            std::vector<uint8_t> pixels(kBytes);
+            DWORD size = kBytes;
+            if (text.empty() || text.size() > kBytes * 2 || !CryptStringToBinaryW(text.c_str(), DWORD(text.size()), CRYPT_STRING_BASE64,
+                    pixels.data(), &size, nullptr, nullptr) || size != kBytes) return;
+            auto& icon = icons[request->key];
+            drop(icon);
+            icon.pixels = std::move(pixels);
+            if (request->save && !folder.empty()) {
+                std::error_code failed;
+                fs::create_directories(folder, failed);
+                std::ofstream file(folder / (wide(request->key) + L".rgba"), std::ios::binary | std::ios::trunc);
+                file.write(reinterpret_cast<const char*>(icon.pixels.data()), std::streamsize(icon.pixels.size()));
+            }
+            InvalidateRect(request->window, nullptr, FALSE);
+        });
+}
+
+HBITMAP icon(Tab& tab, int side)
+{
+    static std::map<std::string, HBITMAP> letters;
+    if (letters.size() > 300) {
+        for (auto& [text, bitmap] : letters) DeleteObject(bitmap);
+        letters.clear();
+    }
+    auto draw = [&](const std::string& text, COLORREF back, bool plain) {
+        auto& bitmap = letters[text + ":" + std::to_string(back) + ":" + std::to_string(side)];
+        if (!bitmap) bitmap = drawn(wide(text), back, plain, side);
+        return bitmap;
+    };
+    const auto key = FaviconKey(tab.record.url);
+    if (key.empty()) return nullptr;
+    // An icon a private window fetched is not looked up on disk or kept there.
+    if (!tab.window.privateMode && !icons.contains(key) && tried.insert(key).second && !folder.empty()) {
+        std::ifstream file(folder / (wide(key) + L".rgba"), std::ios::binary);
+        std::vector<uint8_t> pixels(kBytes);
+        if (file.read(reinterpret_cast<char*>(pixels.data()), std::streamsize(pixels.size()))) icons[key].pixels = std::move(pixels);
+    }
+    if (auto it = icons.find(key); it != icons.end()) {
+        auto& bitmap = it->second.bitmaps[side];
+        if (!bitmap) bitmap = bitmapFrom(ScaleImage({ kSide, kSide, it->second.pixels }, side));
+        return bitmap;
+    }
+    static constexpr COLORREF palette[] = { RGB(32, 110, 160), RGB(150, 70, 120), RGB(40, 125, 90), RGB(170, 90, 40),
+        RGB(95, 85, 170), RGB(160, 60, 60), RGB(70, 105, 115), RGB(115, 100, 40) };
+    const auto name = SiteName(tab.record.url);
+    unsigned hash = 0;
+    for (unsigned char c : name) hash = hash * 31 + c;
+    std::string letter = name.empty() ? "?" : name.substr(0, 1);
+    return draw(letter, palette[hash % std::size(palette)], false);
+}
+}
