@@ -128,6 +128,14 @@ void Window::layout()
         button(ExtensionMenu, width - px(117), toolbar + px(8), L"\uEA86", L"Extensions (Alt+X)");
     button(Menu, width - px(41), toolbar + px(8), L"\uE712", L"Summit menu (Alt+F)");
     addressRect = { px(152), toolbar + px(6), width - px(extensions ? 125 : side && tor ? 213 : 87), toolbar + px(42) };
+    // Buttons for the page, at the field's end.
+    addressEnd = addressRect.right - px(12);
+    auto pageButton = [&](unsigned id, const wchar_t* glyph, const wchar_t* help) {
+        addressEnd -= px(addressEnd == addressRect.right - px(12) ? 22 : 32);
+        button(id, addressEnd, toolbar + px(8), glyph, help);
+    };
+    if (tab() && !tab()->failed && (tab()->readerAvailable || tab()->readerActive))
+        pageButton(ReaderView, L"\uE736", tab()->readerActive ? L"Leave Reader view (Ctrl+Alt+R)" : L"Reader view (Ctrl+Alt+R)");
     layoutAddress();
     if (finding) {
         MoveWindow(find, width - px(371), toolbar + px(57), px(237), px(22), TRUE);
@@ -153,7 +161,7 @@ void Window::layoutAddress()
     if (IsRectEmpty(&addressRect)) return;
     auto dc = GetDC(hwnd);
     const Painter painter { dc };
-    int left = addressRect.left + px(34), right = addressRect.right - px(12);
+    int left = addressRect.left + px(34), right = addressEnd - (addressEnd < addressRect.right - px(12) ? px(4) : 0);
     siteRect = hintRect = {};
     if (palette->site.Active()) {
         const int wide = std::min<int>(painter.width(smallFont, summit::win::wide(palette->site.Label())) + px(18), (right - left) / 2);
@@ -397,6 +405,7 @@ void Window::paint(HDC target, RECT dirty)
                 if (selected) glyph = L"\uE735";
                 break;
             }
+            if (b.id == ReaderView) selected = tab()->readerActive;
             if (b.id == TorMenu) {
                 const auto& state = app.tor ? app.tor->state() : TorState();
                 auto color = state.ready() ? RGB(38, 120, 78) : state.phase == "failed" ? RGB(168, 48, 48)
@@ -540,6 +549,10 @@ void Window::menu(unsigned kind)
         add(zoom, ZoomIn, L"Zoom in\tCtrl++");
         add(zoom, ZoomOut, L"Zoom out\tCtrl+-");
         add(zoom, ZoomReset, L"Reset zoom\tCtrl+0");
+        auto page = submenu(L"Pa&ge");
+        const bool web = webPage();
+        add(page, ReaderView, tab()->readerActive ? L"Leave &Reader view\tCtrl+Alt+R" : L"&Reader view\tCtrl+Alt+R", web && (tab()->readerAvailable || tab()->readerActive));
+        add(page, ReaderAlways, L"&Always use Reader on this site", web && !privateMode, web && readerAlways());
         add(root, Find, L"&Find on page\tCtrl+F", tab()->page);
         add(root, Fullscreen, L"Full screen\tF11", true, fullscreen);
         add(root, Inspect, L"Web &Inspector\tF12", tab()->page);

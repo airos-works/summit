@@ -45,6 +45,17 @@ Back, or reloading, loads the page again from its top. A tab restored after a
 restart shows the page at the place it was scrolled to before Reader view. The article's pictures
 are asked for with the default user agent, not the site's own (#639).
 
+## On Windows (#745)
+
+`windows/Reader.cpp` works as on Android: the article is shown in the page's
+place at the page's own address. The book button stands at the end of the
+address field (Ctrl+Alt+R); its right-click menu and the Summit menu's
+**Page** have *Always use Reader on this site*. The scripts run in a script
+world of Summit's own when the engine has `WKSummitEvaluateJavaScriptInWorld`,
+and in the page's world before that: a page could then change what is shown as
+its own article, which it can do without Reader view too. The document has the
+page's origin and its content policy refuses scripts.
+
 ## Extraction and content boundaries
 
 [Mozilla Readability](https://github.com/mozilla/readability) extracts the

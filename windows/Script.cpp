@@ -46,4 +46,17 @@ void askPage(Tab& tab, std::string_view expression, PageAnswer done)
     }
     WKPageEvaluateJavaScriptInMainFrame(tab.page, wkString(wide(expression)).get(), new Call { tab.id, std::move(done) }, answered);
 }
+
+void askWorld(Tab& tab, const wchar_t* world, std::string_view expression, PageAnswer done)
+{
+    using Evaluate = void (*)(WKPageRef, WKStringRef world, WKStringRef script, void*, WKPageEvaluateJavaScriptFunction);
+    static const auto evaluate = [] {
+        HMODULE engine = nullptr;
+        GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+            reinterpret_cast<LPCWSTR>(&WKPageGetTypeID), &engine);
+        return engine ? reinterpret_cast<Evaluate>(GetProcAddress(engine, "WKSummitEvaluateJavaScriptInWorld")) : nullptr;
+    }();
+    if (!evaluate || !tab.page) return askPage(tab, expression, std::move(done));
+    evaluate(tab.page, wkString(world).get(), wkString(wide(expression)).get(), new Call { tab.id, std::move(done) }, answered);
+}
 }

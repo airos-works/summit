@@ -15,6 +15,10 @@ void callPage(Tab&, std::string_view body, const std::vector<std::pair<const wch
 // An expression as the page scripts of src/core are.
 void askPage(Tab&, std::string_view expression, PageAnswer done);
 
+// The same in a script world of Summit's own, which a page's scripts cannot
+// reach, when the engine offers that; otherwise in the page's world.
+void askWorld(Tab&, const wchar_t* world, std::string_view expression, PageAnswer done);
+
 // The tab with this id in any window.
 Tab* tabWithID(int64_t id);
 

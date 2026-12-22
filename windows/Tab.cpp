@@ -1,5 +1,6 @@
 #include "Browser.h"
 #include "Extensions.h"
+#include "Menu.h"
 #include "Sync.h"
 #include "core/UserAgent.h"
 #include "core/ContentBlockerService.h"
@@ -267,6 +268,12 @@ Tab* Tab::followerFor(WKNavigationActionRef action) const
     return window.findTab(other);
 }
 
+// prefers-color-scheme. A Tor window's pages are not told (#609).
+void Tab::applyDark()
+{
+    if (page) WKPageSetUseDarkAppearanceForTesting(page, !window.tor && darkMode());
+}
+
 void Tab::uncover()
 {
     if (std::exchange(covered, false) && child) SetWindowRgn(child, nullptr, TRUE);
@@ -318,9 +325,15 @@ void Tab::committed()
         if (auto redirect = window.app.typedWatch.Committed(id, record.url, {}, int64_t(GetTickCount64())))
             if (window.app.profile.RememberTypedRedirect(*redirect, std::time(nullptr))) window.app.schedule();
     sessionChanged = true;
+    ++visit;
+    // The engine tells only a page's running process.
+    applyDark();
+    readerActive = std::exchange(readerLoading, false);
+    readerAvailable = false;
+    if (readerShown != record.url) readerShown.clear();
     // A new page: the last one's protected video notice is gone.
     const bool drm = !std::exchange(drmKeySystem, {}).empty(), noted = !std::exchange(status, {}).empty();
-    if (drm || noted) window.noticeChanged(*this);
+    if (drm || noted || window.tab() == this) window.noticeChanged(*this);
     auto& profile = window.app.profile;
     auto it = profile.siteZoom.find(ZoomKey(record.url));
     setZoom(it == profile.siteZoom.end() ? 1. : it->second);
@@ -332,8 +345,9 @@ void Tab::finished()
     uncover();
     loading = false;
     progress = 1;
-    if (!failed) requestIcon(*this);
-    if (!failed && !window.privateMode) {
+    if (!failed && !readerActive) requestIcon(*this);
+    probeReader();
+    if (!failed && !window.privateMode && !readerActive) {
         if (window.app.profile.Visit(record) && (record.title.empty() || record.title == record.url))
             awaitingTitle = record.url;
         window.app.schedule();

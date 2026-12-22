@@ -813,7 +813,13 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
         if (w == SPI_SETWORKAREA) fitWindow(hwnd, fullscreen);
         [[fallthrough]];
     case WM_THEMECHANGED:
-        if (address) { theme(); layout(); invalidate(); }
+        if (address) {
+            theme();
+            layout();
+            invalidate();
+            for (auto& item : tabs) item->applyDark();
+            if (preview.tab) preview.tab->applyDark();
+        }
         break;
     case WM_TIMER:
         if (w == fullscreenHintTimer) hideFullscreenHint();
@@ -959,6 +965,10 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
                     }
         auto id = hit(point);
         if (msg == WM_LBUTTONUP && id) command(id);
+        else if (id == ReaderView) {
+            ClientToScreen(hwnd, &point);
+            readerMenu(point);
+        }
         return 0;
     }
     case WM_COPYDATA: {

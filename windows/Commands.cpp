@@ -26,7 +26,7 @@ constexpr Entry entries[] = {
     { "show-bookmarks", BookmarksMenu }, { "show-history", HistoryMenu }, { "clear-history", ClearHistory }, { "downloads", Downloads },
     { "extensions", ManageExtensions }, { "copy-address", CopyAddress }, { "copy-clean-link", CopyCleanLink },
     { "copy-markdown", CopyMarkdown }, { "email-page", EmailPage }, { "vertical-tabs", VerticalTabs },
-    { "preferences", Preferences }, { "split-view", SplitView }, { "next-pane", NextPane }, { "previous-pane", PreviousPane }, { "add-search-engine", AddEngine },
+    { "preferences", Preferences }, { "reader", ReaderView }, { "split-view", SplitView }, { "next-pane", NextPane }, { "previous-pane", PreviousPane }, { "add-search-engine", AddEngine },
 };
 
 // Copy Clean Link's lists, read when it is first used.
@@ -56,7 +56,7 @@ void startCommands()
     // Where Windows browsers have other keys than the registry.
     shortcuts::SetFrontEndDefaults({ { "show-history", "Mod+H" }, { "extensions", "Mod+Shift+X" }, { "clear-history", "Mod+Shift+Delete" },
         { "next-tab", "Mod+Tab" }, { "previous-tab", "Mod+Shift+Tab" },
-        { "next-pane", "Mod+Option+]" }, { "previous-pane", "Mod+Option+[" } });
+        { "reader", "Mod+Option+R" }, { "next-pane", "Mod+Option+]" }, { "previous-pane", "Mod+Option+[" } });
 }
 
 unsigned commandNumber(std::string_view id)
@@ -160,6 +160,7 @@ bool Window::available(std::string_view id) const
     if (id == "back") return tab()->page && WKPageCanGoBack(tab()->page);
     if (id == "forward") return tab()->page && WKPageCanGoForward(tab()->page);
     if (id == "reopen-closed-tab") return !privateMode && !app.profile.closedSessions.empty();
+    if (id == "reader") return tab()->readerAvailable || tab()->readerActive;
     if (id == "next-pane" || id == "previous-pane") return shownTiling();
     if (id == "extensions") return !privateMode && app.extensions;
     if (commands::IsSettings(*command)) return !preferencePageFor(commands::Section(*command)).empty();
@@ -180,6 +181,8 @@ bool Window::pageCommand(unsigned id)
     switch (id) {
     case Preferences: showPreferences(); return true;
     case SplitView: toggleSplit(); return true;
+    case ReaderView: current->toggleReader(); return true;
+    case ReaderAlways: setReaderAlways(!readerAlways()); return true;
     case NextPane: stepTile(1); return true;
     case PreviousPane: stepTile(-1); return true;
     case AddEngine: addPageEngine(*this); return true;

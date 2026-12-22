@@ -190,6 +190,14 @@ is first the next time, and Enter runs it.
 line there, and its keys follow the registry and the profile (`src/core/Shortcuts.h`). The lists for !bangs and
 **Copy Clean Link** are built into `Summit.exe` (`windows/Data.rc.in`).
 
+## Page features
+
+The Summit menu's **Page** has what can be done with the page shown (#745).
+
+* **Reader view** (Ctrl+Alt+R, or the book at the end of the address field) shows an article without the rest of its
+  page: [reader-mode.md](reader-mode.md).
+* Pages follow Windows' dark mode (`prefers-color-scheme`), except in Tor windows.
+
 ## Preferences
 
 Ctrl+comma, **Preferences…** in the toolbar menu or a settings row of the address field opens the window (#746). It

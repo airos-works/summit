@@ -69,7 +69,7 @@ enum Command : unsigned {
     DismissNotice, StopCapture, ForgetCapture, TorWindow, TorMenu, TorNewCircuits, TorEndSession,
     // Tabs (Tabs.cpp, Strip.cpp; #743).
     UndoTabs = 180, RedoTabs, ScrollTop, ScrollBottom, CopyAddress, CopyCleanLink, CopyMarkdown, EmailPage, Preferences, AddEngine,
-    SplitView = 220, NextPane, PreviousPane,
+    SplitView = 220, NextPane, PreviousPane, ReaderView, ReaderAlways,
     DuplicateTab, PinTab, MuteTab, GroupTab, MoveTabBack, MoveTabForward, CloseOtherTabs, CloseDuplicateTabs, SortBySite, SortByTitle,
     UnloadOtherTabs, VerticalTabs, SidebarCollapse, ToastAction, DismissToast, TabMenu, FocusStrip,
     TorBridges = 900, CloseUnused = 950,
@@ -106,6 +106,13 @@ struct Tab {
     bool visible = false;
     bool covered = false; // Nothing drawn yet: the window shows its own background.
     void uncover();
+    // Counts the pages it has shown: an answer for an earlier one is dropped.
+    unsigned visit = 0;
+    // Reader view (Reader.cpp). readerShown: the page it was opened for.
+    bool readerAvailable = false, readerActive = false, readerLoading = false;
+    std::string readerShown;
+    void probeReader();
+    void toggleReader();
     // What the page menu's own items do (PageMenu.cpp).
     std::vector<std::function<void(Tab&)>> menuActions;
     bool loading = false;
@@ -133,6 +140,7 @@ struct Tab {
     // Brings record.sessionState up to date.
     void keepSession();
     void applyMuted();
+    void applyDark();
     void create(WKPageConfigurationRef popup = nullptr);
     void release();
     void navigate(std::string);
@@ -202,6 +210,7 @@ struct Window {
     WINDOWPLACEMENT placement { sizeof(WINDOWPLACEMENT) };
     RECT siteRect {}, hintRect {}; // in the address field
     RECT pageRect {}, addressRect {}, tabRow {}, noticeRect {};
+    int addressEnd = 0; // Where the buttons in the address field begin.
     // In the strip's order (follow()); active is the selected one's index.
     std::vector<std::unique_ptr<Tab>> tabs;
     TabStrip strip;
@@ -373,6 +382,9 @@ struct Window {
         HWND shade = nullptr, frame = nullptr;
         HWND buttons[3] {};
     } preview;
+    bool readerAlways() const;
+    void setReaderAlways(bool);
+    void readerMenu(POINT);
     bool previewClick() const;
     bool previewLink(Tab& source, const std::string& url);
     RECT previewPage() const;
