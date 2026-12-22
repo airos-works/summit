@@ -96,21 +96,22 @@ size_t Browser::mergeWindows(Window& into)
         if (!source)
             continue;
         const auto groups = source->fGroups;
+        const auto folders = source->fPinFolders;
         struct Place {
             uint64_t tab, before;
-            int64_t group;
+            int64_t group, folder;
             std::string space;
         };
         std::vector<Place> tabs;
         for (auto tab = source->fTabs.rbegin(); tab != source->fTabs.rend(); ++tab)
-            tabs.insert(tabs.begin(), { (*tab)->id(), tabs.empty() ? 0 : tabs.front().tab, (*tab)->fGroup, (*tab)->fSpace });
+            tabs.insert(tabs.begin(), { (*tab)->id(), tabs.empty() ? 0 : tabs.front().tab, (*tab)->fGroup, (*tab)->fPinFolder, (*tab)->fSpace });
         // The one shown last, before the one that followed it: taken earlier,
         // its window would show, and load, one after the other.
         std::stable_partition(tabs.begin(), tabs.end(), [&](const Place& place) { return !source->fSelected || place.tab != source->fSelected->id(); });
         // In their order, the pinned ones after the pinned ones here; each
         // window closes with its last tab. Groups are put in order at the end.
         into.fGroupsBusy = true;
-        for (const auto& [tabId, before, group, space] : tabs) {
+        for (const auto& [tabId, before, group, folder, space] : tabs) {
             Tab* tab = source->find(tabId);
             Tab* next = before ? into.find(before) : nullptr;
             const auto index = next && next->fPinned == (tab && tab->fPinned) ? into.indexOf(*next) : std::nullopt;
@@ -119,11 +120,17 @@ size_t Browser::mergeWindows(Window& into)
             ++moved;
             // Each stays in its space (#685).
             tab->fSpace = space;
-            // Their groups come along, whole.
-            auto found = std::find_if(groups.begin(), groups.end(), [id = group](const auto& entry) { return entry.id == id; });
-            if (found == groups.end())
+            // Their folders of pins and their groups come along, whole, with
+            // the groups around these.
+            auto entryOf = [](const auto& list, int64_t id) { return std::find_if(list.begin(), list.end(), [id](const auto& entry) { return entry.id == id; }); };
+            if (auto found = entryOf(folders, folder); found != folders.end()) {
+                if (!into.pinFolder(folder))
+                    into.fPinFolders.push_back(*found);
+                tab->fPinFolder = folder;
+            }
+            if (entryOf(groups, group) == groups.end())
                 continue;
-            if (!into.group(group))
+            for (auto found = entryOf(groups, group); found != groups.end() && !into.group(found->id); found = entryOf(groups, found->parent))
                 into.fGroups.push_back(*found);
             tab->fGroup = group;
         }

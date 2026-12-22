@@ -123,7 +123,7 @@ bool Browser::askBeforeQuitting(std::function<void()> then)
 void Browser::closeGroupAsking(Window& window, int64_t group)
 {
     summit::ClosingState state;
-    state.tabs = size_t(std::count_if(window.tabs().begin(), window.tabs().end(), [&](const auto& tab) { return tab->group() == group; }));
+    state.tabs = size_t(std::count_if(window.tabs().begin(), window.tabs().end(), [&](const auto& tab) { return window.inGroup(*tab, group); }));
     if (const auto* found = window.group(group))
         state.group = found->title;
     auto close = [this, id = window.id(), group] {

@@ -101,7 +101,8 @@ std::string Window::tidyTabs()
             moved += joining.size();
             // The selected tab does not vanish into a collapsed group.
             if (fSelected && fSelected->fGroup == made)
-                updateGroup(made, std::nullopt, std::nullopt, false);
+                for (int64_t each : summit::groups::Path(coreGroups(), made))
+                    updateGroup(each, std::nullopt, std::nullopt, false);
         }
     }
     fUndo.clear();
@@ -162,9 +163,10 @@ Window::StripState Window::stripState() const
     StripState state;
     state.tabs.reserve(fTabs.size());
     for (const auto& tab : fTabs)
-        state.tabs.push_back({ tab->fStripKey, tab->fPinned, tab.get() == fSelected, tab->fGroup, tab->fPinTarget, tab->fPinTitle,
+        state.tabs.push_back({ tab->fStripKey, tab->fPinned, tab.get() == fSelected, tab->fGroup, tab->fPinFolder, tab->fPinTarget, tab->fPinTitle,
             tab->fName, tab->fChosenIcon, tab->fSpace });
     state.groups = fGroups;
+    state.pinFolders = fPinFolders;
     for (const auto& [key, place] : fGone)
         state.closed.insert(key);
     return state;
@@ -334,8 +336,10 @@ void Window::applyStrip(const StripState& state)
         else {
             found->title = group.title;
             found->color = group.color;
+            found->parent = group.parent;
         }
     }
+    fPinFolders = state.pinFolders;
     Tab* show = nullptr;
     std::vector<Tab*> order;
     for (const auto& entry : state.tabs) {
@@ -350,6 +354,7 @@ void Window::applyStrip(const StripState& state)
             tab->fPinTitle = entry.pinned ? entry.pinTitle : std::string();
         }
         tab->fGroup = entry.pinned ? 0 : entry.group;
+        tab->fPinFolder = entry.pinned ? entry.pinFolder : 0;
         // Its space then (#685), if there is still one of that id.
         if (const auto& space = summit::ResolveSpace(fBrowser->spaces(), entry.space).id;
             spacesOn() && summit::ResolveSpace(fBrowser->spaces(), tab->fSpace).id != space) {
@@ -382,8 +387,9 @@ void Window::applyStrip(const StripState& state)
         select(*show);
     // A selected tab in a collapsed group shows.
     if (fSelected)
-        if (const auto* parent = group(fSelected->fGroup); parent && parent->collapsed)
-            updateGroup(parent->id, std::nullopt, std::nullopt, false);
+        for (int64_t id : summit::groups::Path(coreGroups(), fSelected->fGroup))
+            if (group(id)->collapsed)
+                updateGroup(id, std::nullopt, std::nullopt, false);
     if (fDelegate)
         fDelegate->tabChangeUndone();
 }

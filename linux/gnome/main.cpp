@@ -405,6 +405,7 @@ bool OpenSessionWindows(GApplication* application, const std::vector<summit::Win
         model.restoreChrome(saved);
         model.restoreTilings(saved.tilings);
         model.restoreGroups(saved.groups, saved.tabGroups);
+        model.restorePinFolders(saved);
         Browser::shared().extensions().restoreSidebar(model, saved.sidebar);
         Browser::shared().selectRestored(model, saved.selected);
         window->present();

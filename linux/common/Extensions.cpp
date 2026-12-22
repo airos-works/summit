@@ -3962,7 +3962,7 @@ void Extensions::tabGroupsCommand(const json& fields, Respond respond)
         return;
     }
     if (method == "ungroup") {
-        window->ungroupTabs(tabs);
+        window->ungroupTabs(tabs, true);
         respond("B_OK", "null", { });
         return;
     }
@@ -3986,24 +3986,7 @@ void Extensions::tabGroupsCommand(const json& fields, Respond respond)
     if (method == "move") {
         const int index = arguments.value("index", -1);
         if (Window* target = windowNamed(fields, "target_window"); target && target != window) {
-            // To another window: the group's tabs, in order, into a new
-            // group there with the same title and colour.
-            const auto* group = window->group(groupId);
-            const std::string title = group->title, color = group->color;
-            std::vector<Tab*> moving;
-            for (auto& tab : window->tabs())
-                if (tab->group() == groupId)
-                    moving.push_back(tab.get());
-            size_t position = index < 0 ? target->tabs().size() : static_cast<size_t>(index);
-            std::vector<Tab*> moved;
-            for (Tab* tab : moving) {
-                if (!fBrowser.transferTab(*tab, *target, std::min(position, target->tabs().size())))
-                    continue;
-                moved.push_back(tab);
-                ++position;
-            }
-            if (!moved.empty())
-                target->groupTabs(moved, 0, title, color);
+            window->sendGroup(groupId, *target, index);
             respond("B_OK", "null", { });
             return;
         }

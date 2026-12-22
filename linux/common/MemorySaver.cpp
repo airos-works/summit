@@ -127,7 +127,7 @@ void Browser::unloadGroup(Window& window, int64_t group)
 {
     std::vector<uint64_t> ids;
     for (const auto& tab : window.tabs())
-        if (tab->group() == group && tab->view() && !window.onScreen(*tab))
+        if (window.inGroup(*tab, group) && tab->view() && !window.onScreen(*tab))
             ids.push_back(tab->id());
     size_t unloaded = 0;
     for (uint64_t id : ids) {

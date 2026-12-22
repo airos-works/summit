@@ -851,8 +851,8 @@ they carry the run's random token and come from the page itself.
   for a name, or one of the window's groups) and **Remove from Group**, and
   for a grouped tab its group's menu: Name Group…, Color (Chrome's nine),
   New Tab in Group, Tile Group, Ungroup and Close Group. A group's tabs stay together,
-  pinned tabs are in none, a tab opened between two of a group's tabs joins
-  it, and a tab taken to another window leaves it. Neither tab bar has group
+  pinned tabs are in none, a tab opened or dropped between two of a group's
+  tabs joins it, and a tab taken to another window leaves it. Neither tab bar has group
   headers: GNOME shows the group's colour as the tab's dot, KDE as a line
   along the tab's top, and the group's first tab starts with its name. The
   groups are part of the session, and extensions see and change them
@@ -1135,6 +1135,26 @@ call it cuts the parts from `webkit_web_view_get_snapshot`, and a full page is
 then at most 40 million pixels large. The file is a PNG with nothing in it but
 the picture. Another tab, a navigation or Cancel ends the capture, and the page is
 put back as it was.
+
+## Groups in groups, and folders of pinned tabs (#736)
+
+The rules are core's ([tabs-and-links.md](tabs-and-links.md#groups-in-groups-and-folders-of-pinned-tabs)),
+the window's side of both desktops is `linux/common/TabNesting.cpp`. The vertical
+tabs have a **header** for each group: a click closes or opens it (Left and Right
+with the keyboard), its menu has the group's commands, among them Sort Tabs and
+Move Group Into. A header can be dragged onto another one, and a tab onto a
+header. A closed group shows only its header and the selected tab. The tab menu's
+**Add Tab to Group › New Group Inside This One** starts an inner group. Whatever
+is done to a group (close, move, tile, unload) is done to the groups inside it.
+
+A pinned tab's menu has **Move to Folder**. In the vertical tabs a folder is one
+tile with its first four icons. Across the top the pinned tabs stay side by side.
+
+Rest the pointer on a closed group's header or a folder's tile, or click the
+folder, for a **panel** that lists its tabs, with a filter; Return opens the first
+one found. GNOME draws a header as part of its first tab's row, since the list has
+one row for each page of the tab view (`linux/gnome/BrowserWindowGroups.cpp`); KDE
+puts it above the row in the tab bar (`linux/kde/BrowserWindowGroups.cpp`).
 
 ## Keyboard shortcuts (#642)
 

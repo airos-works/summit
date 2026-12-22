@@ -182,7 +182,7 @@ void ImportJob::store()
     fPending = 1;
     if (fBookmarks) {
         if (fBookmarks->ok) {
-            const bool bookmarks = !fBookmarks->read.bookmarks.empty(), history = !fBookmarks->read.history.empty();
+            const bool bookmarks = summit::CountBookmarks(fBookmarks->read.bookmarks) > 0, history = !fBookmarks->read.history.empty();
             if (bookmarks || history)
                 if (auto text = Browser::shared().addImportedBookmarks(fBookmarks->read); !text.empty())
                     fReport.done.push_back(std::move(text));

@@ -101,6 +101,7 @@ bool openSessionWindows(const std::vector<summit::WindowSession>& session)
         model.restoreChrome(saved);
         model.restoreTilings(saved.tilings);
         model.restoreGroups(saved.groups, saved.tabGroups);
+        model.restorePinFolders(saved);
         Browser::shared().extensions().restoreSidebar(model, saved.sidebar);
         Browser::shared().selectRestored(model, saved.selected);
         window->show();

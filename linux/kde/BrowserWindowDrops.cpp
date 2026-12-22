@@ -61,7 +61,7 @@ size_t BrowserWindow::dropIndexAt(QPoint point, QRect* mark)
         if (index < 0)
             return end;
         const bool rows = m_dropStrip->shape() == QTabBar::RoundedWest || m_dropStrip->shape() == QTabBar::RoundedEast;
-        const QRect place = m_dropStrip->tabRect(index).translated(m_dropStrip->mapTo(this, QPoint(0, 0)));
+        const QRect place = tabRow(index).translated(m_dropStrip->mapTo(this, QPoint(0, 0)));
         const bool after = rows ? point.y() > place.center().y() : point.x() > place.center().x();
         *mark = rows ? QRect(place.left(), after ? place.bottom() - 1 : place.top(), place.width(), 2)
                      : QRect(after ? place.right() - 1 : place.left(), place.top(), 2, place.height());

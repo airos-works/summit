@@ -172,6 +172,7 @@ void BrowserWindow::spacesChanged()
         return;
     // The strip's tabs (and the pinned tiles) are those of the space.
     showStripTabs();
+    updateSidebarRows();
     updatePinnedTiles();
     revealSelectedTab();
     fillSpacesMenu();

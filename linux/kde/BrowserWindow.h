@@ -9,6 +9,7 @@
 #include <QMainWindow>
 #include <QPointer>
 
+class QVariantAnimation;
 class QAction;
 class QCheckBox;
 class QDialog;
@@ -40,6 +41,7 @@ class QToolButton;
 namespace summit::kde {
 
 class ThemeTabBar;
+class GroupButton;
 
 // The profile's settings (main.cpp), and their privacy, site permission,
 // network and update parts (Preferences.cpp).
@@ -198,6 +200,37 @@ public:
     void tabGroupsChanged() override;
     // Name Group… (as air/OS's): asks for the group's title.
     void nameGroup(int64_t id);
+    // Groups in groups, folders of pinned tabs and their panel (#736,
+    // BrowserWindowGroups.cpp).
+    void installGroups(QTabBar*);
+    void nameFolder(int64_t id);
+    void fillGroupMenu(QMenu*, int64_t id);
+    void addTabGroupMenus(QMenu&, const summit::desktop::Tab&);
+    int tabHeaders(int index) const; // the height of the headers above a row
+    int tabIndent(int index) const;
+    int groupHeaderHeight() const;
+    bool tabRowShown(uint64_t tab) const;
+    bool sidebarHas(const summit::desktop::Tab&) const;
+    QRect tabRow(int index) const;
+    void updateSidebarRows();
+    void updateSidebarRowsSoon();
+    void placeGroupHeaders();
+    GroupButton* groupHeader(int64_t id);
+    bool inFolderTile(const summit::desktop::Tab&) const;
+    void updateFolderTiles();
+    void updateFolderTile(int64_t id);
+    void updateFolderTileOf(const summit::desktop::Tab&);
+    void updatePinFolders();
+    QToolButton* folderTileAt(const summit::desktop::Tab&) const;
+    bool hasFolderTiles() const;
+    void groupHovered(bool over, GroupButton* anchor = nullptr);
+    void showGroupPanel(GroupButton* anchor, bool focus);
+    void closeGroupPanel();
+    struct GroupWidgets;
+    GroupWidgets* m_groups = nullptr;
+    std::map<uint64_t, summit::desktop::Window::SidebarRow> m_sidebarRows; // empty: no groups
+    std::string m_pinFolders; // the folders as the grid shows them
+    bool m_updatingRows = false;
     void aidsChanged() override
     {
         for (const auto& [action, aid] : m_aidActions)
@@ -539,7 +572,7 @@ private:
     bool m_chromePressed = false; // a button pressed in the chrome is down
     // The bars go while the page is scrolled down (#732).
     void slideBars();
-    class QVariantAnimation* m_barsSlide = nullptr;
+    QVariantAnimation* m_barsSlide = nullptr;
     QLabel* m_barsPicture = nullptr; // of the bars, while they slide
     bool m_barsAim = false; // where they go: away
     bool m_barsAway = false; // hidden, or still a picture
@@ -594,6 +627,7 @@ private:
     QAction* m_hardened = nullptr; // View › Hardened Mode for This Site (#456)
     QAction* m_passwords = nullptr; // the address field's key (#487)
     bool m_updatingTabs = false;
+    qulonglong m_pressedTab = 0; // under the pointer when a drag may have begun
     bool m_editingAddress = false;
     bool m_pageFocused = false; // the first page was given the keyboard
     bool m_settingAddress = false;

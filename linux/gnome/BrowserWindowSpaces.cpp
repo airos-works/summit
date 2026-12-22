@@ -224,6 +224,7 @@ void BrowserWindow::spacesChanged()
     if (!fModel || !fSpaceFoot)
         return;
     syncStrip();
+    updateSidebarRowsSoon();
     fillSpaceFoot();
     liveFoldersChanged();
     browser().liveFoldersShown();

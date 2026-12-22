@@ -351,7 +351,7 @@ void BrowserWindow::updateTabCard()
     const QRect whole(strip->mapTo(this, QPoint(0, 0)), strip->size());
     QRect at = whole;
     if (index >= 0 && cards->bar->isTabVisible(index)) {
-        const QRect place = cards->bar->tabRect(index);
+        const QRect place = tabRow(index);
         at = QRect(cards->bar->mapTo(this, place.topLeft()), place.size());
     } else {
         for (auto* tile : m_pinnedGrid->findChildren<QWidget*>(QString(), Qt::FindDirectChildrenOnly))

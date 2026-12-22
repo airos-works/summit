@@ -528,7 +528,7 @@ void Window::closeTabs(const std::vector<uint64_t>& ids, bool clearHighlightsOnA
         temporary |= fBrowser->isTemporaryContainer(tab.fContainer);
         Tab* tile = dropTile(tab);
         tiled |= tile != nullptr;
-        grouped |= tab.fGroup != 0;
+        grouped |= tab.fGroup || tab.fPinFolder;
         if (fDelegate) {
             fRemoving = &tab;
             fDelegate->tabRemoving(tab);
@@ -1046,16 +1046,22 @@ void Window::move(Tab& tab, size_t index)
         change.emplace(*this, "Move Tab");
         fMovedKey = tab.fStripKey;
         fMoveSerial = fChangeSerial;
-    }
+        fMovedGroup = tab.fGroup;
+        fMovedGroups = fGroups;
+    } else if (tab.fGroup != fMovedGroup && !fGroupsBusy)
+        regroupMovedTab(tab);
     auto owned = std::move(fTabs[*from]);
     fTabs.erase(fTabs.begin() + *from);
     fTabs.insert(fTabs.begin() + index, std::move(owned));
     if (fDelegate)
         fDelegate->tabMoved(tab, index);
     // A grouped tab dragged out of its group leaves it; one dragged into
-    // the middle of a group joins it.
-    if (!fGroups.empty())
+    // the middle of a group joins it. The tabs it passes stay as they are.
+    if (!fGroups.empty() && !fGroupsBusy) {
+        if (!tab.fPinned)
+            groupMovedTab(tab, index);
         normalizeGroups();
+    }
     if (fBrowser->fExtensions)
         fBrowser->fExtensions->syncTabs(this, &tab);
     fBrowser->saveSoon();
@@ -1113,35 +1119,50 @@ void Window::normalizeGroups()
     for (auto& tab : fTabs)
         if (tab->fPinned || (tab->fGroup && !group(tab->fGroup)))
             clear(*tab);
+    // Groups in groups that are gone, in circles or too deep (#736).
+    if (auto core = coreGroups(); summit::groups::Repair(core)) {
+        for (size_t i = 0; i < fGroups.size(); ++i)
+            fGroups[i].parent = core[i].parent;
+        changed = true;
+    }
     // A tab put between two tabs of a group (a link opened there) joins it.
     for (size_t i = 1; i + 1 < fTabs.size(); ++i)
-        if (!fTabs[i]->fGroup && !fTabs[i]->fPinned && fTabs[i - 1]->fGroup && fTabs[i - 1]->fGroup == fTabs[i + 1]->fGroup) {
-            fTabs[i]->fGroup = fTabs[i - 1]->fGroup;
-            changed = true;
-        }
-    // A group's tabs stay together: its longest run keeps it.
-    for (const auto& group : fGroups) {
+        if (!fTabs[i]->fGroup && !fTabs[i]->fPinned)
+            if (const int64_t around = commonGroup(fTabs[i - 1]->fGroup, fTabs[i + 1]->fGroup)) {
+                fTabs[i]->fGroup = around;
+                changed = true;
+            }
+    // A group's tabs, those of groups inside it among them, stay together:
+    // its longest run keeps it. The outer groups first.
+    std::vector<TabGroup> outerFirst = fGroups;
+    std::stable_sort(outerFirst.begin(), outerFirst.end(), [this](const auto& a, const auto& b) { return groupDepth(a.id) < groupDepth(b.id); });
+    for (const auto& group : outerFirst) {
         size_t bestStart = 0, bestLength = 0;
         for (size_t i = 0; i < fTabs.size();) {
-            if (fTabs[i]->fGroup != group.id) {
+            if (!inGroup(*fTabs[i], group.id)) {
                 ++i;
                 continue;
             }
             size_t end = i;
-            while (end < fTabs.size() && fTabs[end]->fGroup == group.id)
+            while (end < fTabs.size() && inGroup(*fTabs[end], group.id))
                 ++end;
             if (end - i > bestLength)
                 bestStart = i, bestLength = end - i;
             i = end;
         }
         for (size_t i = 0; i < fTabs.size(); ++i)
-            if (fTabs[i]->fGroup == group.id && (i < bestStart || i >= bestStart + bestLength))
-                clear(*fTabs[i]);
+            if (inGroup(*fTabs[i], group.id) && (i < bestStart || i >= bestStart + bestLength)) {
+                fTabs[i]->fGroup = group.parent;
+                changed = true;
+            }
     }
     const size_t before = fGroups.size();
-    std::erase_if(fGroups, [&](const TabGroup& group) {
-        return std::none_of(fTabs.begin(), fTabs.end(), [&](const auto& tab) { return tab->fGroup == group.id; });
-    });
+    std::vector<int64_t> empty;
+    for (const auto& group : fGroups)
+        if (std::none_of(fTabs.begin(), fTabs.end(), [&](const auto& tab) { return inGroup(*tab, group.id); }))
+            empty.push_back(group.id);
+    std::erase_if(fGroups, [&](const TabGroup& group) { return std::find(empty.begin(), empty.end(), group.id) != empty.end(); });
+    changed |= normalizePinFolders();
     if ((changed || before != fGroups.size()) && fDelegate)
         fDelegate->tabGroupsChanged();
 }
@@ -1154,7 +1175,7 @@ void Window::applyOrder(const std::vector<Tab*>& order)
             move(*order[i], i);
 }
 
-int64_t Window::groupTabs(const std::vector<Tab*>& tabs, int64_t groupId, const std::string& title, const std::string& color)
+int64_t Window::groupTabs(const std::vector<Tab*>& tabs, int64_t groupId, const std::string& title, const std::string& color, int64_t inside)
 {
     std::vector<Tab*> moving;
     for (Tab* tab : tabs)
@@ -1193,22 +1214,25 @@ int64_t Window::groupTabs(const std::vector<Tab*>& tabs, int64_t groupId, const 
                 chosen = kTabGroupColors[i].name;
         if (chosen.empty())
             chosen = kTabGroupColors[fGroups.size() % std::size(kTabGroupColors)].name;
-        fGroups.push_back({ groupId, title, chosen, false });
+        fGroups.push_back({ groupId, title, chosen, false, inside });
     } else {
-        // After the group's last tab.
+        // After the group's last tab, its own or one of a group inside it.
+        bool own = false;
         for (size_t i = 0; i < rest.size(); ++i)
-            if (rest[i]->fGroup == groupId)
+            if (rest[i]->fGroup == groupId || (!own && inGroup(*rest[i], groupId))) {
                 position = i + 1;
+                own |= rest[i]->fGroup == groupId;
+            }
     }
     position = std::clamp(position, std::min(pinned, rest.size()), rest.size());
     // Not into the middle of another group: after it.
     if (!joining)
-        while (position > pinned && position < rest.size() && rest[position - 1]->fGroup && rest[position - 1]->fGroup == rest[position]->fGroup)
+        while (position > pinned && position < rest.size() && commonGroup(rest[position - 1]->fGroup, rest[position]->fGroup) != commonGroup(commonGroup(rest[position - 1]->fGroup, rest[position]->fGroup), inside))
             ++position;
     // A group's tabs are in one space (#685): the group's, or their first's.
     const Tab* lead = moving.front();
     for (const Tab* tab : rest)
-        if (joining && tab->fGroup == groupId)
+        if (joining && inGroup(*tab, groupId))
             lead = tab;
     if (spacesOn()) {
         const std::string space = spaceOf(*lead).id;
@@ -1222,13 +1246,16 @@ int64_t Window::groupTabs(const std::vector<Tab*>& tabs, int64_t groupId, const 
     rest.insert(rest.begin() + position, moving.begin(), moving.end());
     applyOrder(rest);
     fGroupsBusy = false;
+    // The window goes with the selected tab.
+    if (fSelected)
+        followTabToSpace(*fSelected);
     if (fStripChanged)
         stripChanged();
     groupsChanged();
     return groupId;
 }
 
-void Window::ungroupTabs(const std::vector<Tab*>& tabs)
+void Window::ungroupTabs(const std::vector<Tab*>& tabs, bool ofAll)
 {
     if (std::none_of(tabs.begin(), tabs.end(), [this](Tab* tab) { return tab && &tab->window() == this && tab->fGroup; }))
         return;
@@ -1238,13 +1265,17 @@ void Window::ungroupTabs(const std::vector<Tab*>& tabs)
     for (Tab* tab : tabs) {
         if (!tab || &tab->window() != this || !tab->fGroup)
             continue;
-        // To the place after its group, so that the group stays together.
-        const int64_t id = tab->fGroup;
+        // To the place after its group, so that the group stays together; into
+        // the group around it, if there is one (#736).
+        int64_t id = tab->fGroup;
+        for (const auto* around = group(id); ofAll && around && around->parent; around = group(around->parent))
+            id = around->parent;
         size_t last = 0;
         for (size_t i = 0; i < fTabs.size(); ++i)
-            if (fTabs[i]->fGroup == id)
+            if (inGroup(*fTabs[i], id))
                 last = i;
-        tab->fGroup = 0;
+        const auto* leaving = group(id);
+        tab->fGroup = leaving ? leaving->parent : 0;
         move(*tab, last);
         changed = true;
     }
@@ -1277,9 +1308,15 @@ void Window::ungroupAll(int64_t id)
     if (!group(id))
         return;
     StripChange change(*this, "Ungroup");
+    // What is in it goes to the group around it, if any.
+    const int64_t parent = group(id)->parent;
     for (auto& tab : fTabs)
         if (tab->fGroup == id)
-            tab->fGroup = 0;
+            tab->fGroup = parent;
+    for (auto& inner : fGroups)
+        if (inner.parent == id)
+            inner.parent = parent;
+    std::erase_if(fGroups, [id](const TabGroup& group) { return group.id == id; });
     groupsChanged();
 }
 
@@ -1287,7 +1324,7 @@ void Window::closeGroup(int64_t id)
 {
     std::vector<uint64_t> closing;
     for (auto& tab : fTabs)
-        if (tab->fGroup == id)
+        if (inGroup(*tab, id))
             closing.push_back(tab->id());
     if (closing.empty())
         return;
@@ -1299,15 +1336,18 @@ Tab* Window::newTabInGroup(int64_t id)
 {
     if (!group(id))
         return nullptr;
+    // After its last own tab, else after those of the groups inside it.
     Tab* last = nullptr;
     for (auto& tab : fTabs)
-        if (tab->fGroup == id)
+        if (tab->fGroup == id || (inGroup(*tab, id) && (!last || last->fGroup != id)))
             last = tab.get();
     fGroupsBusy = true;
     Tab& tab = newTab({}, true, last);
     tab.fGroup = id;
     fGroupsBusy = false;
-    updateGroup(id, std::nullopt, std::nullopt, false);
+    // Open, and those around it too.
+    for (int64_t each : summit::groups::Path(coreGroups(), id))
+        updateGroup(each, std::nullopt, std::nullopt, false);
     return &tab;
 }
 
@@ -1315,16 +1355,26 @@ void Window::moveGroup(int64_t id, int index)
 {
     std::vector<Tab*> moving, rest;
     for (auto& tab : fTabs)
-        (tab->fGroup == id ? moving : rest).push_back(tab.get());
+        (inGroup(*tab, id) ? moving : rest).push_back(tab.get());
     if (moving.empty())
         return;
     const size_t pinned = std::count_if(rest.begin(), rest.end(), [](Tab* tab) { return tab->fPinned; });
     size_t position = index < 0 ? rest.size() : std::clamp<size_t>(static_cast<size_t>(index), pinned, rest.size());
     // Not into the middle of another group: after it.
-    while (position > pinned && position < rest.size() && rest[position - 1]->fGroup && rest[position - 1]->fGroup == rest[position]->fGroup)
+    // One it is in already keeps it; anywhere else it is out of that one.
+    auto around = [&] { return position > pinned && position < rest.size() ? commonGroup(rest[position - 1]->fGroup, rest[position]->fGroup) : 0; };
+    const int64_t parent = group(id)->parent;
+    while (around() && commonGroup(around(), parent) != around())
         ++position;
+    // At either end of the group it is in, it stays there.
+    const bool beside = parent && ((position > pinned && commonGroup(rest[position - 1]->fGroup, parent) == parent)
+        || (position < rest.size() && commonGroup(rest[position]->fGroup, parent) == parent));
+    const int64_t into = beside ? parent : around();
     rest.insert(rest.begin() + position, moving.begin(), moving.end());
     StripChange change(*this, "Move Group");
+    for (auto& moved : fGroups)
+        if (moved.id == id)
+            moved.parent = into;
     fGroupsBusy = true;
     applyOrder(rest);
     fGroupsBusy = false;
@@ -1335,7 +1385,7 @@ std::string Window::tileGroup(int64_t id)
 {
     std::vector<Tab*> tabs;
     for (auto& tab : fTabs)
-        if (tab->fGroup == id)
+        if (inGroup(*tab, id))
             tabs.push_back(tab.get());
     if (tabs.size() < 2)
         return "The group has only one tab.";
@@ -1363,6 +1413,9 @@ void Window::sessionGroups(std::vector<summit::WindowSession::TabGroup>& groups,
         groups.push_back({ group.title, group.color, group.collapsed });
         index[group.id] = static_cast<uint32_t>(groups.size());
     }
+    for (size_t i = 0; i < fGroups.size(); ++i)
+        if (auto parent = index.find(fGroups[i].parent); parent != index.end())
+            groups[i].parent = parent->second;
     for (const auto& tab : fTabs)
         tabGroups.push_back(tab->fGroup && index.contains(tab->fGroup) ? index[tab->fGroup] : 0);
     if (groups.empty())
@@ -1378,6 +1431,9 @@ void Window::restoreGroups(const std::vector<summit::WindowSession::TabGroup>& g
         ids.push_back(gNextTabGroup++);
         fGroups.push_back({ ids.back(), saved.title, IsTabGroupColor(saved.color) ? saved.color : std::string("grey"), saved.collapsed });
     }
+    for (size_t i = 0; i < groups.size(); ++i)
+        if (groups[i].parent && groups[i].parent <= ids.size())
+            fGroups[fGroups.size() - groups.size() + i].parent = ids[groups[i].parent - 1];
     for (size_t i = 0; i < fTabs.size() && i < tabGroups.size(); ++i)
         if (tabGroups[i] && tabGroups[i] <= ids.size())
             fTabs[i]->fGroup = ids[tabGroups[i] - 1];
@@ -3003,6 +3059,7 @@ void Browser::saveSession()
         session.focus = window->fFocus;
         session.sidebar = fExtensions ? fExtensions->sessionSidebar(*window) : std::string();
         window->sessionGroups(session.groups, session.tabGroups);
+        window->sessionPinFolders(session);
         windows.push_back(std::move(session));
     }
     fProfile.windows = std::move(windows);
@@ -4309,6 +4366,11 @@ void Browser::setPinned(Tab& tab, bool pinned, std::optional<std::string> restor
     if (!pinned)
         tab.fSpace = window.activeSpace().id;
     window.move(tab, pinned ? others : others - 1);
+    // Out of its folder of pins (#736).
+    const bool wasFolded = !pinned && std::exchange(tab.fPinFolder, 0);
+    // A pinned tab is in no group, whether or not it had to move.
+    if (wasFolded || (pinned && tab.fGroup))
+        window.normalizeGroups();
     if (window.fDelegate)
         window.fDelegate->tabPinnedChanged(tab);
     if (window.spacesOn() && spaces().size() > 1)
@@ -4403,8 +4465,8 @@ bool Browser::transferTab(Tab& tab, Window& target, size_t index)
     tab.fSelectionOrder = 0;
     // Out of its group (which goes when this was its last tab); dropped
     // between two of the target's grouped tabs, into theirs.
-    const bool wasGrouped = tab.fGroup;
-    tab.fGroup = 0;
+    const bool wasGrouped = tab.fGroup || tab.fPinFolder;
+    tab.fGroup = tab.fPinFolder = 0;
     if (wasGrouped)
         source.normalizeGroups();
     size_t pinned = std::count_if(target.fTabs.begin(), target.fTabs.end(), [](auto& other) { return other->fPinned; });
@@ -7298,6 +7360,8 @@ void Browser::clearBrowsingData(int64_t since, const ClearChoices& choices, std:
         removal(fProfile);
         dropTabChanges();
         fSinceLastVisit->forgetSince(since);
+        // What was learned of the sites' own dark versions went with it (#739).
+        fPageTools->sitesChanged();
         updateFamiliarHosts();
         // The Privacy Report's counts say which sites were visited.
         fProtections->forgetStatisticsSince(since);

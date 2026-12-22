@@ -193,7 +193,7 @@ void Window::moveTabToSpace(Tab& tab, const std::string& space)
     if (tilingOf(tab))
         untile(tab);
     if (tab.fGroup)
-        ungroupTabs({ &tab });
+        ungroupTabs({ &tab }, true);
     tab.fSpace = target;
     fStripChanged = true;
     if (&tab == fSelected) {

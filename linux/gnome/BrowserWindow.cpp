@@ -124,7 +124,9 @@ GdkTexture* TabIconTexture(const summit::desktop::Icon& given, bool faded, bool 
 // A container's mark (#528): a dot of its colour ("#rrggbb"), the tab's
 // indicator, as Firefox marks a container's tabs with its colour; a
 // temporary container's (#634) is a ring.
-GdkTexture* ContainerDot(const std::string& code, bool ring = false)
+} // namespace
+
+GdkTexture* ContainerDot(const std::string& code, bool ring)
 {
     constexpr int size = 32;
     unsigned value = code.size() == 7 ? static_cast<unsigned>(std::strtoul(code.c_str() + 1, nullptr, 16)) : 0x37adff;
@@ -150,6 +152,8 @@ GdkTexture* ContainerDot(const std::string& code, bool ring = false)
     g_bytes_unref(bytes);
     return texture;
 }
+
+namespace {
 
 std::string PermissionQuestion(const PermissionPrompt& prompt)
 {
@@ -356,6 +360,8 @@ constexpr int kMaximumTabWidth = 480;
 constexpr int kDefaultTabWidth = 220;
 constexpr int kCollapseTabWidth = 120;
 
+} // namespace
+
 // The secondary-button menu, middle click, drag and drop of a vertical tab
 // row or a pinned tab's tile (its "page" data), as the tab bar has them.
 void AttachTabControls(GtkWidget* widget, AdwTabView* view)
@@ -412,6 +418,8 @@ void AttachTabControls(GtkWidget* widget, AdwTabView* view)
     }), view);
     gtk_widget_add_controller(widget, GTK_EVENT_CONTROLLER(drop));
 }
+
+namespace {
 
 // The page's icon, or the view's default one.
 void BindPageIcon(AdwTabView* view, AdwTabPage* page, GtkWidget* image)
@@ -1518,12 +1526,13 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     gtk_box_append(GTK_BOX(fTabHeader), fTabHeaderSpace);
     gtk_box_append(GTK_BOX(fTabHeader), fAllTabsButton);
 
-    fPinnedFilter = GTK_FILTER(gtk_custom_filter_new(+[](gpointer page, gpointer) -> gboolean {
-        return adw_tab_page_get_pinned(ADW_TAB_PAGE(page));
-    }, nullptr, nullptr));
-    fUnpinnedFilter = GTK_FILTER(gtk_custom_filter_new(+[](gpointer page, gpointer) -> gboolean {
-        return !adw_tab_page_get_pinned(ADW_TAB_PAGE(page));
-    }, nullptr, nullptr));
+    // Not a pin inside a folder, nor a tab of a closed group (#736).
+    fPinnedFilter = GTK_FILTER(gtk_custom_filter_new(+[](gpointer page, gpointer self) -> gboolean {
+        return static_cast<BrowserWindow*>(self)->pinGridHas(ADW_TAB_PAGE(page));
+    }, this, nullptr));
+    fUnpinnedFilter = GTK_FILTER(gtk_custom_filter_new(+[](gpointer page, gpointer self) -> gboolean {
+        return static_cast<BrowserWindow*>(self)->sidebarHas(ADW_TAB_PAGE(page));
+    }, this, nullptr));
     // The window keeps them (and the list's selection, below).
     g_object_set_data_full(G_OBJECT(fWindow), "summit-pinned-filter", fPinnedFilter, g_object_unref);
     g_object_set_data_full(G_OBJECT(fWindow), "summit-unpinned-filter", fUnpinnedFilter, g_object_unref);
@@ -1545,8 +1554,10 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     g_signal_connect(factory, "bind", G_CALLBACK(+[](GtkListItemFactory*, GtkListItem* item, gpointer data) {
         auto* page = ADW_TAB_PAGE(gtk_list_item_get_item(item));
         auto* self = static_cast<BrowserWindow*>(data);
-        gtk_list_item_set_child(item, VerticalTab(ADW_TAB_VIEW(self->fTabView), page, item,
+        auto* row = self->sidebarRow(page, VerticalTab(ADW_TAB_VIEW(self->fTabView), page, item,
             G_OBJECT(g_action_map_lookup_action(G_ACTION_MAP(self->fWindow), "collapse-tabs"))));
+        gtk_list_item_set_child(item, row);
+        self->fillSidebarRow(row);
     }), this);
     g_signal_connect(factory, "unbind", G_CALLBACK(+[](GtkListItemFactory*, GtkListItem* item, gpointer) {
         gtk_list_item_set_child(item, nullptr);
@@ -1895,36 +1906,8 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
             g_menu_append(self->fOtrSection, "End Off-the-Record Visit", "win.tab-end-otr");
         else if (browser().canGoOffTheRecord(*tab))
             g_menu_append(self->fOtrSection, "Reload Off the Record", "win.tab-reload-otr");
-        // Tab groups: pinned tabs are in none.
-        g_menu_remove_all(self->fGroupMenu);
-        g_menu_remove_all(self->fGroupSection);
-        if (!tab->pinned()) {
-            g_menu_append(self->fGroupMenu, "New Group", "win.tab-group-new");
-            auto* existing = g_menu_new();
-            for (const auto& group : self->fModel->groups())
-                if (group.id != tab->group())
-                    AppendItem(existing, group.title.empty() ? "Unnamed group" : group.title.c_str(), "win.tab-group-add", std::to_string(group.id));
-            g_menu_append_section(self->fGroupMenu, nullptr, G_MENU_MODEL(existing));
-            g_object_unref(existing);
-        }
-        if (const auto* group = self->fModel->group(tab->group())) {
-            const std::string id = std::to_string(group->id);
-            auto* groupMenu = g_menu_new();
-            AppendItem(groupMenu, "Name Group…", "win.group-name", id);
-            auto* colors = g_menu_new();
-            for (const auto& color : summit::desktop::kTabGroupColors)
-                AppendItem(colors, (std::string(group->color == color.name ? "● " : "") + color.label).c_str(), "win.group-color", id + ":" + color.name);
-            g_menu_append_submenu(groupMenu, "Color", G_MENU_MODEL(colors));
-            g_object_unref(colors);
-            AppendItem(groupMenu, "New Tab in Group", "win.group-new-tab", id);
-            AppendItem(groupMenu, "Tile Group", "win.group-tile", id);
-            AppendItem(groupMenu, "Unload Tabs", "win.group-unload", id);
-            AppendItem(groupMenu, "Ungroup", "win.group-ungroup", id);
-            AppendItem(groupMenu, "Close Group", "win.group-close", id);
-            g_menu_append_submenu(self->fGroupSection, (std::string("Group “") + (group->title.empty() ? "Unnamed group" : group->title) + "”").c_str(),
-                G_MENU_MODEL(groupMenu));
-            g_object_unref(groupMenu);
-        }
+        // Tab groups, and a pinned tab's folder (#736).
+        self->fillTabGroupMenu(*tab);
         auto enable = [self](const char* name, bool on) {
             if (auto* action = g_action_map_lookup_action(G_ACTION_MAP(self->fWindow), name))
                 g_simple_action_set_enabled(G_SIMPLE_ACTION(action), on);
@@ -1997,6 +1980,7 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     installTabCards();
     installDrops();
     installDeviceActions();
+    installGroupActions();
     installLinkActions();
     installPageTools();
     installExtensionActions();
@@ -2086,6 +2070,8 @@ void BrowserWindow::closed()
     fModel = nullptr;
     g_clear_weak_pointer(&fUndoToast);
     closeTabCard(false);
+    if (fTabList)
+        endGroups();
     setExtensionTheme({ });
     // The model's tabs go now; the window's widgets with the window.
     browser().closeWindow(*model);
@@ -4039,8 +4025,11 @@ void BrowserWindow::updateTabPage(Tab& tab)
                 firstOfGroup = other.get() == &tab;
                 break;
             }
-    const std::string groupName = group ? (group->title.empty() ? std::string("Unnamed group") : group->title) : std::string();
-    adw_tab_page_set_title(page, firstOfGroup && !group->title.empty() ? (group->title + " · " + title).c_str() : title.c_str());
+    // "Outer / Inner" for one inside another; the vertical tabs have headers
+    // instead (#736).
+    const std::string groupName = group ? fModel->groupTitle(group->id) : std::string();
+    const bool named = firstOfGroup && !fTabSelection && groupName != "Unnamed group";
+    adw_tab_page_set_title(page, named ? (groupName + " · " + title).c_str() : title.c_str());
     // A pinned tab's unread count (#632): a badge, and in its tooltip.
     const auto unread = tab.unread();
     std::string tooltip = container ? title + " — " + container->name : title;
@@ -4084,7 +4073,7 @@ void BrowserWindow::updateTabPage(Tab& tab)
         adw_tab_page_set_indicator_tooltip(page, "Highlighted tab");
         adw_tab_page_set_indicator_activatable(page, FALSE);
         g_object_unref(indicator);
-    } else if (group) {
+    } else if (group && !fTabSelection) {
         char code[8];
         std::snprintf(code, sizeof(code), "#%06x", summit::desktop::TabGroupRGB(group->color));
         GdkTexture* dot = ContainerDot(code);
@@ -4483,6 +4472,7 @@ void BrowserWindow::tabInserted(Tab& tab, size_t index)
 void BrowserWindow::tabRemoving(Tab& tab)
 {
     tabCardRemoved(tab);
+    updateSidebarRowsSoon();
     // Moved to another window by its tab bar: the page is gone from here.
     if (gAdoptedContainer && tabContainer(tab) == gAdoptedContainer) {
         tab.interfaceData = nullptr;
@@ -4525,6 +4515,7 @@ void BrowserWindow::tabSelected(Tab& tab)
     if (browser().profile().useWebsiteColors)
         websiteColorChanged();
     mediaCardsChanged();
+    updateSidebarRowsSoon();
     // The page takes the keyboard, unless the address field should.
     if (tab.view() && !tab.url().empty() && tab.url() != "about:blank") {
         if (auto* widget = webWidget(tab))
@@ -4625,6 +4616,7 @@ void BrowserWindow::tabMoved(Tab& tab, size_t)
     auto* page = fModel->inStrip(tab) ? pageForTab(tab) : nullptr;
     if (page && viewOfPage(page) == view && adw_tab_view_get_page_position(view, page) != stripPosition(tab))
         adw_tab_view_reorder_page(view, page, stripPosition(tab));
+    updateSidebarRowsSoon();
 }
 
 void BrowserWindow::tabPinnedChanged(Tab& tab)
@@ -4639,6 +4631,24 @@ void BrowserWindow::tabPinnedChanged(Tab& tab)
     syncTabSelection();
 }
 
+// The view's pinned pages as the grid's tiles, a folder of them as one.
+void BrowserWindow::bindPinnedTiles()
+{
+    auto* pages = adw_tab_view_get_pages(ADW_TAB_VIEW(fTabView));
+    auto* pinned = gtk_filter_list_model_new(G_LIST_MODEL(pages), GTK_FILTER(g_object_ref(fPinnedFilter)));
+    gtk_flow_box_bind_model(GTK_FLOW_BOX(fPinnedGrid), G_LIST_MODEL(pinned), +[](gpointer page, gpointer data) -> GtkWidget* {
+        auto* self = static_cast<BrowserWindow*>(data);
+        auto* folder = self->folderTile(ADW_TAB_PAGE(page));
+        return folder ? folder : PinnedTile(ADW_TAB_VIEW(self->fTabView), ADW_TAB_PAGE(page));
+    }, this, nullptr);
+    // The grid shows only with pinned tabs.
+    g_signal_connect_object(pinned, "items-changed", G_CALLBACK(+[](GListModel* model, guint, guint, guint, GtkWidget* grid) {
+        gtk_widget_set_visible(grid, g_list_model_get_n_items(model) > 0);
+    }), fPinnedGrid, G_CONNECT_DEFAULT);
+    gtk_widget_set_visible(fPinnedGrid, g_list_model_get_n_items(G_LIST_MODEL(pinned)) > 0);
+    g_object_unref(pinned);
+}
+
 void BrowserWindow::revealSelectedTab()
 {
     // The selected tab's row, scrolled into the sidebar's view (the list
@@ -4648,6 +4658,8 @@ void BrowserWindow::revealSelectedTab()
         return;
     for (GtkWidget* item = gtk_widget_get_first_child(fTabList); item; item = gtk_widget_get_next_sibling(item)) {
         GtkWidget* row = gtk_widget_get_first_child(item);
+        if (row)
+            row = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(row), "summit-tab-part"));
         if (!row || g_object_get_data(G_OBJECT(row), "page") != page)
             continue;
         auto* viewport = gtk_scrolled_window_get_child(GTK_SCROLLED_WINDOW(fTabSections));
@@ -4800,17 +4812,8 @@ void BrowserWindow::updateTabLayout()
         if (vertical) {
             // The view's pages: the pinned ones as the grid's tiles, the
             // others as the list's rows.
+            bindPinnedTiles();
             auto* pages = adw_tab_view_get_pages(ADW_TAB_VIEW(fTabView));
-            auto* pinned = gtk_filter_list_model_new(G_LIST_MODEL(g_object_ref(pages)), GTK_FILTER(g_object_ref(fPinnedFilter)));
-            gtk_flow_box_bind_model(GTK_FLOW_BOX(fPinnedGrid), G_LIST_MODEL(pinned), +[](gpointer page, gpointer data) -> GtkWidget* {
-                return PinnedTile(ADW_TAB_VIEW(static_cast<BrowserWindow*>(data)->fTabView), ADW_TAB_PAGE(page));
-            }, this, nullptr);
-            // The grid shows only with pinned tabs.
-            g_signal_connect_object(pinned, "items-changed", G_CALLBACK(+[](GListModel* model, guint, guint, guint, GtkWidget* grid) {
-                gtk_widget_set_visible(grid, g_list_model_get_n_items(model) > 0);
-            }), fPinnedGrid, G_CONNECT_DEFAULT);
-            gtk_widget_set_visible(fPinnedGrid, g_list_model_get_n_items(G_LIST_MODEL(pinned)) > 0);
-            g_object_unref(pinned);
             auto* unpinned = gtk_filter_list_model_new(G_LIST_MODEL(pages), GTK_FILTER(g_object_ref(fUnpinnedFilter)));
             auto* selection = gtk_single_selection_new(G_LIST_MODEL(unpinned));
             gtk_single_selection_set_autoselect(selection, FALSE);
@@ -4827,11 +4830,15 @@ void BrowserWindow::updateTabLayout()
             }), this);
             g_signal_connect_after(selection, "items-changed", G_CALLBACK(+[](GListModel*, guint, guint, guint, BrowserWindow* self) {
                 self->syncTabSelection();
+                self->updateSidebarRowsSoon();
             }), this);
             g_object_set_data_full(G_OBJECT(fWindow), "summit-tab-selection", fTabSelection, g_object_unref);
             syncTabSelection();
             gtk_list_view_set_model(GTK_LIST_VIEW(fTabList), fTabSelection);
         } else {
+            closeGroupPanel();
+            fSidebarRows.clear();
+            fPinTiles.clear();
             gtk_list_view_set_model(GTK_LIST_VIEW(fTabList), nullptr);
             gtk_flow_box_bind_model(GTK_FLOW_BOX(fPinnedGrid), nullptr, nullptr, nullptr, nullptr);
             fTabSelection = nullptr;
@@ -4859,6 +4866,9 @@ void BrowserWindow::updateTabLayout()
             return G_SOURCE_REMOVE;
         }, this, nullptr);
     }
+    // The groups' headers and indents (#736), or their names in the titles.
+    if (fModel && !(fModel->groups().empty() && fModel->pinFolders().empty()))
+        tabGroupsChanged();
     // Cards in the expanded sidebar, else the toolbar's button (#646).
     mediaCardsChanged();
     // The marks of the spaces: all, or the window's when collapsed (#685).
@@ -6797,6 +6807,7 @@ void BrowserWindow::tabGroupsChanged()
 {
     for (auto& tab : fModel->tabs())
         updateTabPage(*tab);
+    updateSidebarRows();
 }
 
 void BrowserWindow::nameGroup(int64_t id)

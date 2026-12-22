@@ -127,6 +127,21 @@ public:
     // A tab's group colour, invalid for none: a line of it along the tab's
     // top, as Chrome marks a group's tabs.
     std::function<QColor(int index)> groupColor;
+    // In the sidebar: the group headers above a row, its indent, and whether
+    // the tab itself shows (#736); told when the rows were laid out.
+    struct Row {
+        int above = 0, indent = 0;
+        bool shown = true;
+    };
+    std::function<Row(int index)> rowOf;
+    std::function<void()> laidOut;
+    std::function<void(int index)> pressed; // a drag may begin
+    Row rowInfo(int index) const { return vertical() && rowOf ? rowOf(index) : Row(); }
+    QRect rowRect(int index) const
+    {
+        const Row row = rowInfo(index);
+        return tabRect(index).adjusted(row.indent, row.above, 0, 0);
+    }
     void setFrameImage(const std::string& bytes)
     {
         m_frame = QPixmap();
@@ -135,12 +150,19 @@ public:
         update();
     }
 protected:
+    void tabLayoutChange() override
+    {
+        QTabBar::tabLayoutChange();
+        if (laidOut)
+            laidOut();
+    }
     // Keep QTabBar's scrolling, keyboard navigation, drag and close buttons.
     // West stacks the tabs, but each label should read horizontally.
     void initStyleOption(QStyleOptionTab* option, int index) const override
     {
         QTabBar::initStyleOption(option, index);
         if (vertical()) {
+            option->rect = rowRect(index);
             option->shape = RoundedNorth;
             option->position = QStyleOptionTab::OnlyOneTab;
             option->selectedPosition = QStyleOptionTab::NotAdjacent;
@@ -158,7 +180,8 @@ protected:
             return size.expandedTo(QSize(0, fontMetrics().height() + 16));
         }
         // As wide as the sidebar, which sets the bar's width.
-        return QSize(std::max(width(), 40), std::max(34, fontMetrics().height() + 16));
+        const Row row = rowInfo(index);
+        return QSize(std::max(width(), 40), row.above + (row.shown ? std::max(34, fontMetrics().height() + 16) : 0));
     }
     // In the sidebar the wheel scrolls the sidebar, not the selected tab.
     void wheelEvent(QWheelEvent* event) override
@@ -185,7 +208,9 @@ protected:
             for (int i = 0; i < count(); ++i) {
                 if (!isTabVisible(i))
                     continue; // a pinned tab, in the sidebar's grid
-                const QRect row = tabRect(i);
+                if (!rowInfo(i).shown)
+                    continue; // only its group's header
+                const QRect row = rowRect(i);
                 // Qt normally positions side buttons for rotated labels. Use
                 // the same scrolled, horizontal row for paint and hit testing.
                 for (auto side : { LeftSide, RightSide }) {
@@ -198,16 +223,17 @@ protected:
                     continue;
                 QStyleOptionTab option;
                 initStyleOption(&option, i);
-                style()->drawControl(QStyle::CE_TabBarTab, &option, &painter, this);
+                style()->drawControl(QStyle::CE_TabBarTabShape, &option, &painter, this);
+                drawRow(painter, option, i);
             }
         } else
             QTabBar::paintEvent(event);
         if (containerColor || groupColor) {
             QPainter painter(this);
             for (int i = 0; i < count(); ++i) {
-                if (!isTabVisible(i))
+                if (!isTabVisible(i) || !rowInfo(i).shown)
                     continue;
-                const QRect tab = tabRect(i);
+                const QRect tab = rowRect(i);
                 if (const QColor color = containerColor ? containerColor(i) : QColor(); color.isValid()) {
                     if (containerTemporary && containerTemporary(i)) {
                         for (int x = tab.left() + 4; x < tab.right() - 4; x += 8)
@@ -215,7 +241,7 @@ protected:
                     } else
                         painter.fillRect(QRect(tab.left() + 4, tab.bottom() - 2, tab.width() - 8, 3), color);
                 }
-                if (const QColor color = groupColor ? groupColor(i) : QColor(); color.isValid())
+                if (const QColor color = groupColor && !vertical() ? groupColor(i) : QColor(); color.isValid())
                     painter.fillRect(QRect(tab.left(), tab.top(), tab.width(), 3), color);
             }
         }
@@ -224,6 +250,8 @@ protected:
     {
         m_pressed = event->button() == Qt::LeftButton ? tabAt(event->position().toPoint()) : -1;
         m_shown = currentIndex();
+        if (pressed)
+            pressed(m_pressed);
         QTabBar::mousePressEvent(event);
     }
     void mouseMoveEvent(QMouseEvent* event) override
@@ -255,6 +283,31 @@ protected:
         QTabBar::mouseReleaseEvent(event);
     }
 private:
+    // A row's icon and title, side by side at its left: the style's own label
+    // is centred, which hides the groups' indent, and in the tab's whole
+    // height, the headers above it included.
+    void drawRow(QPainter& painter, const QStyleOptionTab& option, int index) const
+    {
+        QRect place = option.rect.adjusted(8 + (option.leftButtonSize.width() > 0 ? option.leftButtonSize.width() : 0), 0,
+            -(option.rightButtonSize.width() > 0 ? option.rightButtonSize.width() + 8 : 8), 0);
+        if (!option.icon.isNull()) {
+            const QSize size = option.iconSize;
+            const int left = compact() ? option.rect.center().x() - size.width() / 2 : place.left();
+            option.icon.paint(&painter, QRect(QPoint(left, place.center().y() - size.height() / 2), size), Qt::AlignCenter,
+                option.state & QStyle::State_Enabled ? QIcon::Normal : QIcon::Disabled);
+            place.setLeft(place.left() + size.width() + 6);
+        }
+        const QColor color = tabTextColor(index);
+        painter.setPen(color.isValid() ? color : option.palette.color(foregroundRole()));
+        painter.drawText(place, Qt::AlignLeft | Qt::AlignVCenter | Qt::TextSingleLine, option.text);
+        if (option.state & QStyle::State_HasFocus) {
+            QStyleOptionFocusRect focus;
+            focus.initFrom(this);
+            focus.rect = option.rect.adjusted(3, 3, -3, -3);
+            style()->drawPrimitive(QStyle::PE_FrameFocusRect, &focus, &painter, this);
+        }
+    }
+
     QPixmap m_frame;
     bool m_compact = false;
     int m_pressed = -1, m_shown = -1;
@@ -1210,6 +1263,19 @@ BrowserWindow::BrowserWindow(bool isPrivate, bool tor)
     setAcceptDrops(true);
     installTabCards(m_tabBar);
     installDrops(m_tabBar);
+    installGroups(m_tabBar);
+    m_tabBar->rowOf = [this](int index) {
+        return ThemeTabBar::Row { tabHeaders(index), tabIndent(index), m_sidebarRows.empty() || tabRowShown(m_tabBar->tabData(index).toULongLong()) };
+    };
+    m_tabBar->pressed = [this](int index) {
+        m_pressedTab = index >= 0 ? m_tabBar->tabData(index).toULongLong() : 0;
+        if (m_model)
+            m_model->beginTabDrag();
+    };
+    m_tabBar->laidOut = [this] {
+        if (!m_sidebarRows.empty())
+            placeGroupHeaders();
+    };
     installLinkCommands();
     m_tabBar->containerColor = [this](int index) {
         Tab* tab = tabAt(index);
@@ -1244,7 +1310,7 @@ BrowserWindow::BrowserWindow(bool isPrivate, bool tor)
         data->setData(QString::fromLatin1(kTabMime), QByteArray::number(static_cast<qulonglong>(m_model->id())) + ':'
             + QByteArray::number(static_cast<qulonglong>(tab->id())));
         drag->setMimeData(data);
-        drag->setPixmap(m_tabBar->grab(m_tabBar->tabRect(index)));
+        drag->setPixmap(m_tabBar->grab(m_tabBar->rowRect(index)));
         // Whether the drag ended outside Summit's windows: the last drag
         // event any of them saw was the pointer leaving it.
         struct DragWatch final : QObject {
@@ -1328,9 +1394,13 @@ BrowserWindow::BrowserWindow(bool isPrivate, bool tor)
         if (auto* tab = tabAt(index))
             m_model->closeByUser(*tab);
     });
-    connect(m_tabBar, &QTabBar::tabMoved, this, [this](int, int to) {
+    connect(m_tabBar, &QTabBar::tabMoved, this, [this](int from, int to) {
         if (m_updatingTabs)
             return;
+        // A drag moves each tab it passes to the other side of the dragged
+        // one: that is the dragged tab's move, whose group may change.
+        if (std::abs(from - to) == 1 && draggingTab() && m_pressedTab && m_tabBar->tabData(from).toULongLong() == m_pressedTab)
+            std::swap(from, to);
         if (auto* tab = tabAt(to)) {
             m_updatingTabs = true;
             m_model->move(*tab, to);
@@ -2899,11 +2969,11 @@ void BrowserWindow::updateTab(Tab& tab)
     QString title = qt(tab.displayTitle());
     // A tab group's first tab carries its title.
     const auto* group = m_model->group(tab.group());
-    if (group && !group->title.empty())
+    if (group && !group->title.empty() && !m_tabBar->vertical()) // the sidebar has headers
         for (auto& other : m_model->tabs())
             if (other->group() == group->id) {
                 if (other.get() == &tab)
-                    title = qt(group->title) + QStringLiteral(" · ") + title;
+                    title = qt(m_model->groupTitle(group->id)) + QStringLiteral(" · ") + title;
                 break;
             }
     // Unloaded tabs are drawn faded (#632).
@@ -2930,6 +3000,7 @@ void BrowserWindow::updateTab(Tab& tab)
         mute->setIcon(style()->standardIcon(tab.muted() ? QStyle::SP_MediaVolumeMuted : QStyle::SP_MediaVolume));
         mute->setToolTip(tab.muted() ? QStringLiteral("Unmute Tab") : QStringLiteral("Mute Tab"));
         mute->setAccessibleName(mute->toolTip());
+        mute->setVisible(m_tabBar->isTabVisible(index) && tabRowShown(tab.id()));
     } else {
         if (mute) {
             m_tabBar->setTabButton(index, QTabBar::LeftSide, nullptr);
@@ -2947,7 +3018,7 @@ void BrowserWindow::updateTab(Tab& tab)
     if (unread.count > 0)
         tooltip += QStringLiteral(" (%1 unread)").arg(unread.count);
     if (group)
-        tooltip += QStringLiteral("\nGroup: ") + (group->title.empty() ? QStringLiteral("Unnamed group") : qt(group->title));
+        tooltip += QStringLiteral("\nGroup: ") + qt(m_model->groupTitle(group->id));
     if (control)
         tooltip += qt("\n" + control->client + " is in control" + (control->agentTab ? " (its own tab)" : "")
             + (control->lean ? ", without images" : ""));
@@ -2962,8 +3033,9 @@ void BrowserWindow::updateTab(Tab& tab)
         m_tabBar->setTabText(index, QString());
     // Collapsed rows are icons (middle click and the menu close them).
     if (auto* close = m_tabBar->tabButton(index, QTabBar::RightSide))
-        close->setVisible(!tab.pinned() && !m_tabBar->compact() && m_tabBar->isTabVisible(index));
+        close->setVisible(!tab.pinned() && !m_tabBar->compact() && m_tabBar->isTabVisible(index) && tabRowShown(tab.id()));
     updatePinnedTile(tab);
+    updateFolderTileOf(tab);
 }
 
 // ---------------------------------------------------------------- address field
@@ -3731,6 +3803,7 @@ void BrowserWindow::tabInserted(Tab& tab, size_t index)
     updateTab(tab);
     if (tab.pinned())
         updatePinnedTiles();
+    updateSidebarRowsSoon();
 }
 
 void BrowserWindow::tabRemoving(Tab& tab)
@@ -3744,6 +3817,7 @@ void BrowserWindow::tabRemoving(Tab& tab)
     if (index >= 0)
         m_tabBar->removeTab(index);
     m_updatingTabs = false;
+    updateSidebarRowsSoon();
     if (m_pinnedTiles.count(tab.id())) {
         m_pinnedTiles[tab.id()]->hide();
         m_pinnedTiles[tab.id()]->deleteLater();
@@ -3768,6 +3842,7 @@ void BrowserWindow::tabSelected(Tab& tab)
     m_updatingTabs = false;
     for (auto& [id, tile] : m_pinnedTiles)
         tile->setChecked(id == tab.id());
+    updateSidebarRowsSoon();
     revealSelectedTab();
     if (auto* box = container(tab))
         m_stack->setCurrentWidget(box);
@@ -3878,6 +3953,7 @@ void BrowserWindow::tabMoved(Tab& tab, size_t index)
     m_updatingTabs = false;
     if (tab.pinned())
         layoutPinnedTiles();
+    updateSidebarRowsSoon();
 }
 
 void BrowserWindow::showBookmarkMenu(int64_t id, const QPoint& global)
@@ -4180,60 +4256,9 @@ void BrowserWindow::showTabMenu(Tab* tab, const QPoint& global)
             m_model->untile(*tab);
     });
     untile->setEnabled(m_model->tilingOf(*tab) != nullptr);
-    // Tab groups, as air/OS's: a new one or one of the window's; pinned
-    // tabs are in none.
+    // Tab groups, or a pinned tab's folder (#736).
     menu.addSeparator();
-    auto* groups = menu.addMenu(QStringLiteral("Add Tab to Group"));
-    groups->addAction(QStringLiteral("New Group"), this, [this, id] {
-        if (auto* tab = m_model->find(id))
-            if (int64_t group = m_model->groupTabs({ tab }))
-                nameGroup(group);
-    });
-    bool separated = false;
-    for (const auto& group : m_model->groups()) {
-        if (group.id == tab->group())
-            continue;
-        if (!separated) {
-            groups->addSeparator();
-            separated = true;
-        }
-        QPixmap swatch(12, 12);
-        swatch.fill(QColor(QRgb(summit::desktop::TabGroupRGB(group.color))));
-        const int64_t groupId = group.id;
-        groups->addAction(QIcon(swatch), group.title.empty() ? QStringLiteral("Unnamed group") : qt(group.title), this, [this, id, groupId] {
-            if (auto* tab = m_model->find(id))
-                m_model->groupTabs({ tab }, groupId);
-        });
-    }
-    groups->setEnabled(!tab->pinned());
-    if (const auto* group = m_model->group(tab->group())) {
-        menu.addAction(QStringLiteral("Remove from Group"), this, [this, id] {
-            if (auto* tab = m_model->find(id))
-                m_model->ungroupTabs({ tab });
-        });
-        const int64_t groupId = group->id;
-        auto* groupMenu = menu.addMenu(QStringLiteral("Group “%1”").arg(group->title.empty() ? QStringLiteral("Unnamed group") : qt(group->title)));
-        groupMenu->addAction(QStringLiteral("Name Group…"), this, [this, groupId] { nameGroup(groupId); });
-        auto* colors = groupMenu->addMenu(QStringLiteral("Color"));
-        for (const auto& color : summit::desktop::kTabGroupColors) {
-            QPixmap swatch(12, 12);
-            swatch.fill(QColor(QRgb(color.rgb)));
-            auto* item = colors->addAction(QIcon(swatch), QString::fromLatin1(color.label), this, [this, groupId, name = std::string(color.name)] {
-                m_model->updateGroup(groupId, std::nullopt, name, std::nullopt);
-            });
-            item->setCheckable(true);
-            item->setChecked(group->color == color.name);
-        }
-        groupMenu->addAction(QStringLiteral("New Tab in Group"), this, [this, groupId] { m_model->newTabInGroup(groupId); });
-        groupMenu->addAction(QStringLiteral("Tile Group"), this, [this, groupId] {
-            if (auto message = m_model->tileGroup(groupId); !message.empty())
-                showNotice(qt(message));
-        });
-        groupMenu->addSeparator();
-        groupMenu->addAction(QStringLiteral("Unload Tabs"), this, [this, groupId] { browser().unloadGroup(*m_model, groupId); });
-        groupMenu->addAction(QStringLiteral("Ungroup"), this, [this, groupId] { m_model->ungroupAll(groupId); });
-        groupMenu->addAction(QStringLiteral("Close Group"), this, [this, groupId] { browser().closeGroupAsking(*m_model, groupId); });
-    }
+    addTabGroupMenus(menu, *tab);
     addTabUndoMenu(menu);
     menu.addSeparator();
     addTabSpaceMenu(menu, *tab);
@@ -4296,7 +4321,7 @@ void BrowserWindow::showStripTabs()
         if (Tab* tab = tabAt(i)) {
             // Only a change: Qt's setTabVisible forgets a pending layout
             // when it is told what already holds.
-            const bool shown = m_model->inStrip(*tab) && !(m_tabBar->vertical() && tab->pinned());
+            const bool shown = m_model->inStrip(*tab) && !(m_tabBar->vertical() && tab->pinned()) && sidebarHas(*tab);
             if (m_tabBar->isTabVisible(i) != shown) {
                 m_tabBar->setTabVisible(i, shown);
                 // Qt shows a tab's buttons with it, those it had hidden too.
@@ -4352,6 +4377,7 @@ void BrowserWindow::updateTabLayout()
     // Pinned tabs are the grid's tiles in the sidebar, not its rows. The
     // selected one stays the bar's current tab (hidden: no row selected).
     showStripTabs();
+    updateSidebarRows();
     for (const auto& tab : m_model->tabs())
         updateTab(*tab);
     m_tabBar->updateGeometry();
@@ -4428,7 +4454,7 @@ void BrowserWindow::revealSelectedTab()
         const int index = tab ? indexOf(*tab) : -1;
         if (index < 0 || !m_tabBar->vertical())
             return;
-        const QRect row = m_tabBar->tabRect(index).translated(m_tabBar->pos());
+        const QRect row = tabRow(index).translated(m_tabBar->pos());
         m_tabScroll->ensureVisible(row.center().x(), row.center().y(), 0, row.height() / 2 + 2);
     });
 }
@@ -4448,7 +4474,7 @@ void BrowserWindow::updatePinnedTiles()
     m_pinnedTiles.clear();
     if (m_tabBar->vertical()) {
         for (Tab* tab : m_model->stripTabs()) {
-            if (!tab->pinned())
+            if (!tab->pinned() || inFolderTile(*tab))
                 continue;
             auto* tile = new PinnedTile(m_pinnedGrid);
             const uint64_t id = tab->id();
@@ -4470,6 +4496,7 @@ void BrowserWindow::updatePinnedTiles()
             updatePinnedTile(*tab);
         }
     }
+    updateFolderTiles();
     layoutPinnedTiles();
 }
 
@@ -4480,8 +4507,9 @@ void BrowserWindow::layoutPinnedTiles()
         delete item;
     for (int column = 0; column < grid->columnCount(); ++column)
         grid->setColumnStretch(column, 0);
-    m_pinnedGrid->setVisible(!m_pinnedTiles.empty() && m_tabBar->vertical());
-    if (m_pinnedTiles.empty())
+    const bool any = !m_pinnedTiles.empty() || hasFolderTiles();
+    m_pinnedGrid->setVisible(any && m_tabBar->vertical());
+    if (!any)
         return;
     // As many tiles in a row as fit (one when collapsed), in the tabs' order.
     const QMargins margins = grid->contentsMargins();
@@ -4490,10 +4518,11 @@ void BrowserWindow::layoutPinnedTiles()
     int at = 0;
     for (const auto& tab : m_model->tabs()) {
         auto it = m_pinnedTiles.find(tab->id());
-        if (it == m_pinnedTiles.end())
+        auto* tile = it == m_pinnedTiles.end() ? folderTileAt(*tab) : it->second;
+        if (!tile)
             continue;
-        grid->addWidget(it->second, at / columns, at % columns, columns == 1 ? Qt::AlignHCenter : Qt::Alignment());
-        it->second->show();
+        grid->addWidget(tile, at / columns, at % columns, columns == 1 ? Qt::AlignHCenter : Qt::Alignment());
+        tile->show();
         ++at;
     }
     if (columns > 1)
@@ -5908,6 +5937,8 @@ void BrowserWindow::tabGroupsChanged()
 {
     for (auto& tab : m_model->tabs())
         updateTab(*tab);
+    updateSidebarRows();
+    updatePinFolders();
     m_tabBar->update();
 }
 

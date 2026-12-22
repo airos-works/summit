@@ -156,6 +156,36 @@ private:
     void tabGroupsChanged() override;
     // Name Group… (as air/OS's): asks for the group's title.
     void nameGroup(int64_t id);
+    // Groups in groups, folders of pinned tabs and their panel (#736,
+    // BrowserWindowGroups.cpp).
+    struct GroupPanel;
+    void installGroupActions();
+    void endGroups();
+    GMenu* groupMenu(int64_t id);
+    void fillTabGroupMenu(const summit::desktop::Tab&);
+    void toggleGroup(int64_t id);
+    void nameFolder(int64_t id);
+    GtkWidget* sidebarRow(AdwTabPage*, GtkWidget* tab);
+    GtkWidget* groupHeader(int64_t id);
+    GtkWidget* folderTile(AdwTabPage*);
+    void fillSidebarRow(GtkWidget* row);
+    void updateSidebarRows();
+    void updateSidebarRowsSoon();
+    void updatePinFolders();
+    void bindPinnedTiles();
+    bool sidebarHas(AdwTabPage*) const;
+    bool pinGridHas(AdwTabPage*) const;
+    void acceptTabDrops(GtkWidget*, bool folder);
+    void watchPanelAnchor(GtkWidget*, bool folder);
+    void showGroupPanel(GtkWidget* anchor, int64_t id, bool folder, bool focus);
+    void groupPanelLeft();
+    void closeGroupPanel(bool ending = false);
+    void openFromPanel(uint64_t tab);
+    std::shared_ptr<GroupPanel> fGroupPanel;
+    std::map<uint64_t, summit::desktop::Window::SidebarRow> fSidebarRows; // empty: no groups
+    std::string fPinTiles; // the folders as the grid shows them
+    guint fSidebarRowsSoon = 0;
+    bool fUpdatingSidebar = false;
     // Edit Pin… (#632): the pin's name and address.
     void editPin(uint64_t tab);
     // Tab names and icons, Tidy Tabs and Undo Tab Change (#712, #723, #724;
@@ -545,6 +575,11 @@ private:
 // The extensions' items of a context menu, added to menu.
 void AppendExtensionMenus(GMenu* menu, const std::vector<summit::desktop::Extensions::ExtensionMenu>&);
 
+// A dot of a colour ("#rrggbb"): a container's or a tab group's mark.
+GdkTexture* ContainerDot(const std::string& code, bool ring = false);
+// The menu, middle click and drag of a widget that stands for a tab (its
+// "page" data).
+void AttachTabControls(GtkWidget*, AdwTabView*);
 // The GTK action of a command of the registry (core/Commands.h), "" for
 // none: "win.new-tab" for "new-tab".
 std::string_view CommandAction(std::string_view id);

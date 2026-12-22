@@ -37,6 +37,7 @@
 #include "core/TabTiling.h"
 #include "core/ChangeStack.h"
 #include "core/CloseQuestions.h"
+#include "core/TabGroups.h"
 #include "core/TabHygiene.h"
 #include "common/Mcp.h"
 #include "common/Pages.h"
@@ -216,6 +217,8 @@ public:
     const std::string& pinTarget() const { return fPinTarget; }
     // Its tab group (Window::groups), 0 for none.
     int64_t group() const { return fGroup; }
+    // Its folder of pinned tabs (Window::pinFolders), 0 for none.
+    int64_t pinFolder() const { return fPinFolder; }
     // Its space's id (#685, Window::spaceOf); empty: the only one.
     const std::string& space() const { return fSpace; }
     // Reader view (Extensions::toggleReader): the page has an article it can
@@ -266,7 +269,7 @@ private:
     std::string fAwaitingHistoryTitle;
     bool fLoading = false, fCanGoBack = false, fCanGoForward = false;
     bool fPlayingAudio = false, fMuted = false, fCrashed = false, fSecure = false, fPinned = false;
-    int64_t fGroup = 0;
+    int64_t fGroup = 0, fPinFolder = 0;
     std::string fSpace;
     bool fHighlighted = false;
     double fProgress = 0, fZoom = 1;
@@ -888,15 +891,18 @@ public:
         std::string title;
         std::string color = "grey";
         bool collapsed = false;
+        int64_t parent = 0; // the group it is in (#736), 0: none
     };
     const std::vector<TabGroup>& groups() const { return fGroups; }
     const TabGroup* group(int64_t id) const;
     // Puts tabs in group (0: a new one, in the first colour no group of the
     // window has, where the first of the tabs is), after its last tab, in
     // the order given. The group's id, 0 when nothing could be grouped.
-    int64_t groupTabs(const std::vector<Tab*>&, int64_t group = 0, const std::string& title = {}, const std::string& color = {});
+    // inside: the group a new one goes into (#736).
+    int64_t groupTabs(const std::vector<Tab*>&, int64_t group = 0, const std::string& title = {}, const std::string& color = {}, int64_t inside = 0);
     // Takes tabs out of their groups, each to the place after its group.
-    void ungroupTabs(const std::vector<Tab*>&);
+    // Into the group around theirs, if any; ofAll: out of every group.
+    void ungroupTabs(const std::vector<Tab*>&, bool ofAll = false);
     // Changes a group (unchanged for nullopt). False when there is no such group.
     bool updateGroup(int64_t id, std::optional<std::string> title, std::optional<std::string> color, std::optional<bool> collapsed);
     void ungroupAll(int64_t id);
@@ -904,6 +910,51 @@ public:
     Tab* newTabInGroup(int64_t id);
     // Moves a group's tabs to index (-1: the end), not into another group.
     void moveGroup(int64_t id, int index);
+    // Groups in groups (#736, core's TabGroups.h; TabNesting.cpp). Everything
+    // done to a group is done to those inside it as well.
+    bool inGroup(const Tab&, int64_t id) const;
+    // "Outer / Inner", for the tabs across the top; "Unnamed group".
+    std::string groupTitle(int64_t id) const;
+    // A new group with the tab, inside the one it is in. 0: too deep.
+    int64_t newGroupInside(Tab&);
+    // Into another group (0: out to the top), after its last tab.
+    bool canPutGroup(int64_t id, int64_t into) const;
+    void putGroup(int64_t id, int64_t into);
+    // To another window, with the groups inside it.
+    void sendGroup(int64_t id, Window& target, int index);
+    // Sorts the group's own tabs; those of groups inside it stay.
+    void sortGroup(int64_t id, summit::TabSort);
+    // The vertical tabs' rows: for each tab that is not pinned, the headers
+    // above it, its indent and whether it shows (it does not in a closed
+    // group, unless it is selected). A closed group's headers are at its first tab.
+    struct SidebarRow {
+        std::vector<int64_t> headers;
+        int depth = 0;
+        bool shown = true;
+        bool operator==(const SidebarRow&) const = default;
+    };
+    std::map<uint64_t, SidebarRow> sidebarRows() const;
+    int groupDepth(int64_t id) const;
+    std::vector<Tab*> tabsInGroup(int64_t id) const;
+
+    // Folders of pinned tabs (#736), each a tile of the vertical tabs. One is
+    // gone with its last pin.
+    struct PinFolder {
+        int64_t id = 0;
+        std::string title;
+        bool operator==(const PinFolder&) const = default;
+    };
+    const std::vector<PinFolder>& pinFolders() const { return fPinFolders; }
+    const PinFolder* pinFolder(int64_t id) const;
+    std::vector<Tab*> tabsInFolder(int64_t id) const;
+    // Into a folder (0: a new one); its id, 0 when the tab is not pinned.
+    int64_t putInFolder(Tab&, int64_t id);
+    void takeFromFolder(Tab&);
+    void namePinFolder(int64_t id, const std::string& title);
+    // Its pins stay, on their own.
+    void removePinFolder(int64_t id);
+    void sessionPinFolders(summit::WindowSession&) const;
+    void restorePinFolders(const summit::WindowSession&);
     // Tile Group (as air/OS's): the group's first 16 tabs in one tiling.
     // Empty, or what happened instead.
     std::string tileGroup(int64_t id);
@@ -913,6 +964,13 @@ public:
     // A group is gone when its last tab is; a tab put between two of a
     // group's tabs joins it, and a pinned one leaves. After tabs change.
     void normalizeGroups();
+    // The group of a tab that was moved to index (#736).
+    void groupMovedTab(Tab&, size_t index);
+    // Back into the group it had when its drag began, which may have gone since:
+    // only where the drag stops counts, not the groups it passes through.
+    void regroupMovedTab(Tab&);
+    // The next move is a new drag's (#724).
+    void beginTabDrag() { fMovedKey = 0; }
 
     // Compact Mode and Focus Mode (#686, WindowChrome.cpp), as air/OS's: the
     // window's chrome hides until the pointer rests at the window's edge.
@@ -1058,6 +1116,12 @@ private:
     std::string fType = "normal", fState = "normal", fTitlePreface;
     std::vector<summit::TabTiling> fTilings;
     std::vector<TabGroup> fGroups;
+    std::vector<PinFolder> fPinFolders;
+    std::vector<summit::groups::Group> coreGroups() const;
+    // The innermost group both are in; 0: none.
+    int64_t commonGroup(int64_t a, int64_t b) const;
+    void pinFoldersChanged();
+    bool normalizePinFolders();
     // Inside a group operation: no normalizing between its moves.
     bool fGroupsBusy = false;
     void groupsChanged();
@@ -1079,11 +1143,12 @@ private:
         struct Entry {
             uint64_t key = 0;
             bool pinned = false, selected = false;
-            int64_t group = 0;
+            int64_t group = 0, pinFolder = 0;
             std::string pinTarget, pinTitle, name, icon, space;
         };
         std::vector<Entry> tabs;
         std::vector<TabGroup> groups;
+        std::vector<PinFolder> pinFolders;
         // Tabs that were closed then: Redo of a close closes them again.
         std::set<uint64_t> closed;
     };
@@ -1098,6 +1163,9 @@ private:
     bool fApplyingChange = false;
     // Counts changes: the drag's last move, and the change the Undo message is for.
     uint64_t fChangeSerial = 0, fMoveSerial = 0, fMovedKey = 0, fOfferedSerial = 0;
+    // The dragged tab's group, and all groups, before the drag.
+    int64_t fMovedGroup = 0;
+    std::vector<TabGroup> fMovedGroups;
     bool recordsChanges() const;
     StripState stripState() const;
     void applyStrip(const StripState&);
