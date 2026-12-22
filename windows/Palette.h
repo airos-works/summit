@@ -16,6 +16,8 @@ struct PaletteRow {
     int64_t tab = 0;
     // A one-off search with this engine, a command's id, or the sum's result.
     std::string engine, command, result;
+    // Tab's search of one site: what it is entered with.
+    std::string site;
     // Enter does this without choosing it first.
     bool first = false;
     bool page() const { return kind == Kind::Page || kind == Kind::Bookmark || kind == Kind::Site || kind == Kind::Create; }
@@ -56,12 +58,13 @@ public:
 private:
     static LRESULT CALLBACK listProc(HWND, UINT, WPARAM, LPARAM, UINT_PTR, DWORD_PTR);
     static LRESULT CALLBACK fieldProc(HWND, UINT, WPARAM, LPARAM, UINT_PTR, DWORD_PTR);
+    bool enterSite(const std::string& typed);
     void build(bool complete);
     void show();
     void select(int);
     void choose(int, Where);
     void go(const std::string& text, Where);
-    void open(const std::string& url, Where, bool typed);
+    void open(const std::string& url, Where, bool typed, const std::string& title = {});
     void run(const std::string& command);
 
     Window& window;

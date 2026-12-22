@@ -183,8 +183,9 @@ void Palette::build(bool complete)
         rows.push_back(std::move(row));
     };
 
-    // First what Enter does without choosing: the result of a sum, the open
-    // tab, or a command chosen for this text before.
+    // First what Enter does without choosing: the result of a sum, a command
+    // chosen for this text before, or the open tab. The order is the one of
+    // the GNOME and KDE lists (updateSuggestions).
     for (const auto& item : commands)
         if (item.kind == Suggestion::Kind::Calculator) {
             PaletteRow row;
@@ -206,8 +207,8 @@ void Palette::build(bool complete)
         row.first = item.preferred;
         rows.push_back(std::move(row));
     };
-    for (const auto& item : matches.pages) if (item.tabID && item.preferred) tabRow(item);
     for (const auto& item : commands) if (item.preferred) command(item);
+    for (const auto& item : matches.pages) if (item.tabID && item.preferred) tabRow(item);
     // A !bang (#624): where it goes; then the search for the text.
     if (const auto resolved = keyword ? Address {} : window.resolve(trimmed); !resolved.bang.empty()) {
         PaletteRow row;
@@ -233,6 +234,17 @@ void Palette::build(bool complete)
             rows.push_back(std::move(row));
         } else if (item.kind == Suggestion::Kind::Command && !item.preferred) command(item);
     }
+    // What Tab does with the text, completed as the field will have it.
+    const auto whole = fill.Empty() ? trimmed : fill.text;
+    if (const auto offer = site.Hint(whole, window.privateMode, [&](std::string_view word) { return profile.bookmarks.ResolveKeyword(word).has_value(); });
+        !offer.empty()) {
+        PaletteRow row;
+        row.title = wide(offer);
+        row.shortcut = L"Tab";
+        row.text = whole;
+        row.site = whole;
+        rows.push_back(std::move(row));
+    }
     if (!keyword)
         for (const auto& bang : bangs::Suggest(trimmed, 8)) {
             if (bang.fill == trimmed) continue;
@@ -243,11 +255,7 @@ void Palette::build(bool complete)
             row.text = bang.fill;
             rows.push_back(std::move(row));
         }
-    for (const auto& item : matches.pages) {
-        if (!item.tabID) page(item);
-        else if (!item.preferred) tabRow(item);
-    }
-    // Once with another engine, last: pages are looked for more often.
+    // Once with another engine.
     if (!window.tor && !keyword)
         for (const auto& engine : SearchChoices(trimmed, window.privateMode)) {
             PaletteRow row;
@@ -257,6 +265,10 @@ void Palette::build(bool complete)
             row.engine = engine.id;
             rows.push_back(std::move(row));
         }
+    for (const auto& item : matches.pages) {
+        if (!item.tabID) page(item);
+        else if (!item.preferred) tabRow(item);
+    }
     show();
 }
 
@@ -371,6 +383,10 @@ void Palette::choose(int index, Where where)
         window.showToast(L"Copied " + wide(row.result) + L".");
         return;
     }
+    if (!row.site.empty()) {
+        enterSite(row.site);
+        return;
+    }
     if (!row.command.empty()) {
         run(row.command);
         return;
@@ -395,7 +411,7 @@ void Palette::choose(int index, Where where)
         open(url, where, false);
         return;
     }
-    if (row.page()) open(row.text, where, false);
+    if (row.page()) open(row.text, where, false, row.detail.empty() ? std::string() : utf8(row.title));
     else go(row.text, where);
 }
 
@@ -439,7 +455,7 @@ void Palette::go(const std::string& value, Where where)
     else MessageBoxW(window.hwnd, wide(result.error).c_str(), L"Summit", MB_ICONWARNING);
 }
 
-void Palette::open(const std::string& url, Where where, bool typed)
+void Palette::open(const std::string& url, Where where, bool typed, const std::string& title)
 {
     if (url.empty()) return;
     hide();
@@ -451,6 +467,7 @@ void Palette::open(const std::string& url, Where where, bool typed)
     }
     PageRecord record;
     record.url = url;
+    record.title = title;
     window.editing = false;
     // A new tab of the person's own: not after its opener's tabs.
     window.open(std::move(record), where == Where::NewTab);
@@ -459,7 +476,13 @@ void Palette::open(const std::string& url, Where where, bool typed)
 
 bool Palette::enterSite()
 {
-    if (site.Active() || selected >= 0 || !site.Enter(utf8(windowText(window.address)), window.privateMode,
+    if (selected >= 0 && rows[selected].site.empty()) return false;
+    return enterSite(selected >= 0 ? rows[selected].site : utf8(windowText(window.address)));
+}
+
+bool Palette::enterSite(const std::string& typed)
+{
+    if (site.Active() || !site.Enter(typed, window.privateMode,
             [this](std::string_view word) { return window.app.profile.bookmarks.ResolveKeyword(word).has_value(); })) return false;
     hide();
     text.clear();
