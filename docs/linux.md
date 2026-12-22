@@ -1083,6 +1083,17 @@ A window a page opens with a size of its own is a tab; "Open pop-up windows as
 tabs" in Preferences › General turns that off, and it is a small window of that
 size (`Profile::popUps`).
 
+## Live folders (#737)
+
+[Live folders](live-folders.md) are below the tabs of the vertical tab list, in
+every space or in one. **New Live Folder…** (View) adds one. Its menu
+(right-click; on GNOME also the button in its row, on KDE also the menu key)
+refreshes, edits and removes it. A click opens a row's page in a new tab or goes
+to the tab that has it; a middle click opens it in the background.
+`linux/common/LiveFolders.cpp` asks, with the cookies of the folder's space, and
+keeps the schedule; `linux/gnome/LiveFolders.cpp` and `linux/kde/LiveFolders.cpp`
+draw the rows.
+
 ## Keyboard shortcuts (#642)
 
 Added 18 December 2026. Preferences › Shortcuts, as air/OS's

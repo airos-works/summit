@@ -7,6 +7,7 @@
 
 #include "common/Browser.h"
 #include "common/Fingerprint.h"
+#include "common/LiveFolders.h"
 #include "common/OwnConnections.h"
 #include "common/Passkeys.h"
 #include "common/Passwords.h"
@@ -1382,6 +1383,7 @@ void AddOwnConnectionsGroup(AdwPreferencesPage* page)
         browser.profile().services.enabled = on;
         summit::SetOwnConnectionChoices(browser.profile().services);
         browser.saveSoon();
+        browser.liveFolders().changed(); // They say when they are off.
     }), nullptr);
     adw_preferences_group_add(ADW_PREFERENCES_GROUP(group), master);
     if (const auto pending = summit::PendingOwnConnections(choices); !pending.empty()) {
@@ -1402,6 +1404,7 @@ void AddOwnConnectionsGroup(AdwPreferencesPage* page)
                 summit::AnswerPendingOwnConnections(browser.profile().services, allow);
                 summit::SetOwnConnectionChoices(browser.profile().services);
                 browser.saveSoon();
+                browser.liveFolders().changed(); // They say when they are off.
                 gtk_widget_set_visible(GTK_WIDGET(row), FALSE);
             }), row);
             adw_action_row_add_suffix(ADW_ACTION_ROW(row), button);
@@ -1430,6 +1433,7 @@ void AddOwnConnectionsGroup(AdwPreferencesPage* page)
                 summit::SetOwnConnectionOn(services, id, adw_switch_row_get_active(row));
                 summit::SetOwnConnectionChoices(services);
                 browser.saveSoon();
+                browser.liveFolders().changed(); // They say when they are off.
             }), nullptr);
         } else {
             row = adw_action_row_new();

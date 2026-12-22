@@ -1,6 +1,7 @@
 // Summit for Linux: the browser both desktop interfaces share (Browser.h).
 #include "Browser.h"
 #include "UpdateCheck.h"
+#include "LiveFolders.h"
 #include "Secrets.h"
 #include "SyncStores.h"
 #include "TabCards.h"
@@ -2134,6 +2135,7 @@ std::string Browser::open(WPEDisplay* display)
     // to it nor load it.
     fPages = std::make_unique<Pages>(*this);
     fFeeds = std::make_unique<Feeds>(*this);
+    fLiveFolders = std::make_unique<LiveFolders>(*this);
     fTranslation = std::make_unique<Translation>(*this);
     fElementPicker = std::make_unique<ElementPicker>(*this);
     fPictureInPicture = std::make_unique<PictureInPicture>(*this);
@@ -4657,6 +4659,8 @@ void Browser::setWindowCovered(Window& window, bool covered)
     if (window.fCovered == covered)
         return;
     window.fCovered = covered;
+    if (!covered && fLiveFolders)
+        fLiveFolders->shown();
     if (covered)
         window.fCoveredSince = g_get_monotonic_time();
     // Its tab was on screen until now, or is again.
@@ -7653,6 +7657,7 @@ void Browser::forgetSite(const std::string& site)
     fProtections->siteChanged(site);
     applyHardened();
     applyCrossSiteCookies();
+    fLiveFolders->changed();
     saveAndScrub(forget);
 }
 

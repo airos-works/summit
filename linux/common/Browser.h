@@ -75,6 +75,7 @@ namespace summit { struct ImportedBookmarks; }
 namespace summit::desktop {
 
 class Browser;
+class LiveFolders;
 class Window;
 
 // What changed in a tab (WindowDelegate::tabChanged), as bits.
@@ -554,6 +555,8 @@ public:
     // shows changed (Window::inStrip): shows them. Before tabSelected when
     // the selection changes the space.
     virtual void spacesChanged() { }
+    // The live folders or one's list changed (#737, Browser::liveFolders()).
+    virtual void liveFoldersChanged() { }
     // A newer Summit is out (#481): offer its release page (page), where the
     // packages are.
     virtual void updateAvailable(const std::string& version, const std::string& page) { }
@@ -693,6 +696,7 @@ public:
     // A private window with Tor (#556): private, with a session of its own
     // whose every request goes through Summit's tor.
     bool isTor() const { return fTor; }
+    bool covered() const { return fCovered; } // Browser::setWindowCovered
     // A web app's window (#75, Browser::makeWebApp): the app's identifier,
     // name and scope; empty for a browser window.
     const std::string& webApp() const { return fWebApp; }
@@ -1858,6 +1862,8 @@ public:
     void readSearchEngine(Tab&, const summit::OpenSearchLink&, std::function<void(std::optional<summit::CustomEngine>, std::string error)> done);
     // Feeds (#335): the feed button, the Feeds page, the refresher (Feeds.h).
     Feeds& feeds() { return *fFeeds; }
+    LiveFolders& liveFolders() { return *fLiveFolders; }
+    void liveFoldersShown();
     // Translating pages on this computer (#334, Translation.h).
     Translation& translation() { return *fTranslation; }
     // Since Last Visit (docs/since-last-visit.md).
@@ -1998,6 +2004,7 @@ private:
     friend class Downloads;
     friend class Pages;
     friend class Feeds;
+    friend class LiveFolders;
     friend class Translation;
     Browser() = default;
     // The profile's spaces in order, made when first asked for (Spaces.cpp).
@@ -2277,6 +2284,7 @@ private:
     std::unique_ptr<SafeBrowsing> fSafeBrowsing;
     std::unique_ptr<Pages> fPages;
     std::unique_ptr<Feeds> fFeeds;
+    std::unique_ptr<LiveFolders> fLiveFolders;
     std::unique_ptr<Translation> fTranslation;
     std::unique_ptr<SinceLastVisit> fSinceLastVisit;
     std::unique_ptr<Look> fLook;

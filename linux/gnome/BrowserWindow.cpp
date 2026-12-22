@@ -866,6 +866,8 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     auto* viewMenu = g_menu_new();
     g_menu_append(viewMenu, "Vertical Tabs", "win.vertical-tabs");
     g_menu_append(viewMenu, "Collapse Sidebar", "win.collapse-tabs");
+    if (!isPrivate)
+        g_menu_append(viewMenu, "New Live Folder…", "win.new-live-folder");
     g_menu_append(viewMenu, "Bookmarks Bar", "win.bookmarks-bar");
     g_menu_append(viewMenu, "Compact Mode", "win.compact-mode");
     g_menu_append(viewMenu, "Focus Mode", "win.focus-mode");
@@ -1543,6 +1545,7 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     gtk_box_append(GTK_BOX(sections), fSidebarBookmarks);
     gtk_box_append(GTK_BOX(sections), fSidebarDivider);
     gtk_box_append(GTK_BOX(sections), fTabList);
+    gtk_box_append(GTK_BOX(sections), buildLiveFolders());
     fTabSections = gtk_scrolled_window_new();
     gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(fTabSections), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
     gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(fTabSections), sections);
@@ -2703,6 +2706,7 @@ void BrowserWindow::installActions()
         { "update-pin", [](BrowserWindow* self, GVariant*) {
             if (auto* tab = self->menuTab()) self->fModel->updatePin(*tab);
         } },
+        { "new-live-folder", [](BrowserWindow* self, GVariant*) { self->editLiveFolder({}); } },
         { "add-search-engine", [](BrowserWindow* self, GVariant*) { self->addSearchEngine(); } },
         { "paste-and-go", [](BrowserWindow* self, GVariant*) {
             auto* tab = self->selectedTab();
@@ -4270,6 +4274,7 @@ std::string_view CommandAction(std::string_view id)
         {"mute-site", "win.mute-site"}, {"merge-windows", "win.merge-windows"}, {"undo-tabs", "win.undo-tabs"}, {"redo-tabs", "win.redo-tabs"},
         {"add-search-engine", "win.add-search-engine"},
         {"device-tabs", "win.device-tabs"}, {"import-browser", "win.import-browser"},
+        {"new-live-folder", "win.new-live-folder"},
     };
     for (const auto& [command, action] : actions)
         if (command == id) return action;
@@ -4833,6 +4838,9 @@ void BrowserWindow::updateTabLayout()
     // The marks of the spaces: all, or the window's when collapsed (#685).
     if (shown)
         fillSpaceFoot();
+    // Live folders, and what is due now that they show (#737).
+    liveFoldersChanged();
+    browser().liveFoldersShown();
 }
 
 void BrowserWindow::windowChromeChanged()

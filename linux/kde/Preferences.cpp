@@ -3,6 +3,7 @@
 // (#481) and Clear History and Website Data.
 #include "BrowserWindow.h"
 #include "common/Fingerprint.h"
+#include "common/LiveFolders.h"
 #include "common/OwnConnections.h"
 #include "common/Passkeys.h"
 #include "common/Passwords.h"
@@ -807,6 +808,7 @@ QGroupBox* ownConnectionsGroup(QWidget* parent)
         auto& browser = Browser::shared();
         summit::SetOwnConnectionChoices(browser.profile().services);
         browser.saveSoon();
+        browser.liveFolders().changed(); // They say when they are off.
     };
     const auto& choices = Browser::shared().profile().services;
     auto* master = new QCheckBox(QStringLiteral("Let Summit make its own connections"), group);

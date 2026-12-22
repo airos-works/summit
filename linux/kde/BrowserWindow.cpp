@@ -1017,6 +1017,7 @@ BrowserWindow::BrowserWindow(bool isPrivate, bool tor)
         m_tabSections->addSpacing(2);
         m_tabSections->addWidget(m_sidebarDivider);
         m_tabSections->addSpacing(2);
+        m_tabSections->addWidget(buildLiveFolders(sections));
         m_tabSections->addStretch(1);
         m_tabScroll->setWidget(sections);
         // (setWidget turns it on: the space's tint is under the tabs, #685.)
@@ -1987,6 +1988,8 @@ void BrowserWindow::buildMenus()
     connect(m_previousSpace, &QAction::triggered, this, [this] { m_model->switchSpace(-1); });
     addAction(m_nextSpace);
     addAction(m_previousSpace);
+    if (!m_model->isPrivate())
+        add(view, QStringLiteral("New Li&ve Folder…"), {}, [this] { editLiveFolder({}); });
     m_spacesMenu = view->addMenu(QStringLiteral("Sp&aces"));
     connect(m_spacesMenu, &QMenu::aboutToShow, this, [this] { spacesMenuOpens(); });
     // Accessibility aids, as air/OS's View menu (Browser::setAid).
@@ -3568,6 +3571,7 @@ QAction* BrowserWindow::commandAction(std::string_view id) const
         {"next-tab", "Next Tab"}, {"previous-tab", "Previous Tab"}, {"rename-tab", "Rename Tab"}, {"tab-icon", "Change Tab Icon"},
         {"tidy-tabs", "Tidy Tabs"}, {"add-search-engine", "Add Search Engine"},
         {"device-tabs", "Tabs from Other Devices"}, {"import-browser", "Import from Another Browser"},
+        {"new-live-folder", "New Live Folder"},
     };
     // Whose texts say what they undo.
     if (id == "undo-tabs") return m_undoTabs;
@@ -4325,8 +4329,8 @@ void BrowserWindow::updateTabLayout()
             m_tabSections->removeWidget(widget);
         }
         if (vertical) {
-            // After the divider, before the stretch.
-            m_tabSections->insertWidget(m_tabSections->count() - 1, m_tabBar);
+            // After the divider, before the live folders.
+            m_tabSections->insertWidget(m_tabSections->indexOf(m_liveFolders), m_tabBar);
             const int at = header->indexOf(m_allTabsButton);
             header->insertWidget(at, m_newTabButton);
             header->insertWidget(at + 1, m_tabActions);
@@ -4360,6 +4364,9 @@ void BrowserWindow::updateTabLayout()
     revealSelectedTab();
     // Cards in the expanded sidebar, else the toolbar's button (#646).
     mediaCardsChanged();
+    // Live folders, and what is due now that they show (#737).
+    liveFoldersChanged();
+    browser().liveFoldersShown();
 }
 
 void BrowserWindow::setTabSidebarWidth(int width)

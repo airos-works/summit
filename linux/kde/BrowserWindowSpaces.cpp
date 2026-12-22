@@ -176,6 +176,8 @@ void BrowserWindow::spacesChanged()
     revealSelectedTab();
     fillSpacesMenu();
     fillSpaceFoot();
+    liveFoldersChanged();
+    browser().liveFoldersShown();
 }
 
 void BrowserWindow::fillSpaceFoot()

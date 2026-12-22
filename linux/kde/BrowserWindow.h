@@ -283,6 +283,7 @@ public:
     void chromeChanged() override;
     ChromeInUse chromeInUse() override;
     void spacesChanged() override;
+    void liveFoldersChanged() override;
     void profilesChanged() override;
     void showTorSettings() override;
     // Tab tiling (#336): the tile area shows the selected tab's tiling.
@@ -416,6 +417,11 @@ private:
     std::string updateSuggestions(const QString& text, bool complete);
     void acceptSuggestion();
     void hideSuggestions();
+    // Live folders in the vertical tabs (#737, LiveFolders.cpp).
+    QWidget* buildLiveFolders(QWidget* parent);
+    void editLiveFolder(const std::string& id); // empty: a new one
+    QWidget* m_liveFolders = nullptr;
+    bool m_fillingLiveFolders = false;
     // Tabs of other devices and Send to Device (#725, DeviceTabs.cpp).
     void showDeviceTabs();
     void addSendToDevice(QMenu&, const std::string& url, const std::string& title);

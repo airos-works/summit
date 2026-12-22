@@ -225,6 +225,8 @@ void BrowserWindow::spacesChanged()
         return;
     syncStrip();
     fillSpaceFoot();
+    liveFoldersChanged();
+    browser().liveFoldersShown();
     const bool on = fModel->spacesOn(), several = on && browser().spaces().size() > 1;
     for (const char* name : { "next-space", "previous-space", "space-delete" })
         g_simple_action_set_enabled(G_SIMPLE_ACTION(g_action_map_lookup_action(G_ACTION_MAP(fWindow), name)), several);

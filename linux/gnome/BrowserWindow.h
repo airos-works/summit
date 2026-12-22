@@ -129,6 +129,7 @@ public:
     void chromeChanged() override;
     ChromeInUse chromeInUse() override;
     void spacesChanged() override;
+    void liveFoldersChanged() override;
     void chooseFile(const std::string& title, bool save, const std::string& suggestedName,
         std::function<void(const std::string&)> answer) override;
     // The window of a model window's id, while it is open.
@@ -253,6 +254,10 @@ private:
     bool addressHasFocus() const;
     bool escapeAddress();
     void activateAddress();
+    // Live folders in the vertical tabs (#737, LiveFolders.cpp).
+    GtkWidget* buildLiveFolders();
+    void editLiveFolder(const std::string& id); // empty: a new one
+    GtkWidget* fLiveFolders = nullptr;
     // Tabs of other devices and Send to Device (#725, DeviceTabs.cpp).
     void installDeviceActions();
     void appendSendToDevice(GMenu*, const std::string& url, const std::string& title);
