@@ -59,13 +59,27 @@ and the last 16 took 84 to 93 ms (without a client, after the first: 81 to
 after it. A default run of 10 iterations is over before that, so its score with
 such a client is still about 11.4.
 
-With a screen reader the cost stays for now. Full call stacks put 17 % of the
-main thread's time in building and sending trees and 8 % in WebCore's own
-bookkeeping. Trees are meant to take a tenth at most, but that limit covers
-only "the tree changed" messages (62 of them in a run with 258 trees): when an
-update names a node that the browser does not have yet, the browser asks for a
-new tree at once. An earlier version of this section blamed the bookkeeping
-because longer intervals had not helped; they were bypassed.
+Following a page itself cost more than intended. Full call stacks put 17 % of
+the main thread's time in building and sending trees and 8 % in WebCore's own
+bookkeeping. The time limit for trees covered only "the tree changed" messages
+(62 of them in a run with 258 trees): when an update names a node that the
+browser does not have yet, the browser asks for a new tree at once.
+
+Since 23 December every tree counts against one limit, whatever asked for it: a
+twentieth of the main thread's time, at least 150 ms and at most 2 s apart. The
+tree of a new document still comes at once, and one after a moved focus within
+300 ms. Four runs each, alternating, on the scheduler of 22 December:
+
+| Client | Before | After |
+|---|---|---|
+| none | 14.2, 14.5, 14.4, 14.5 | 14.5, 14.4, 13.0, 14.4 |
+| `once` | 12.5, 11.9, 11.9, 11.8 | 13.5, 13.4, 13.5, 13.6 |
+| `reader` | 12.1, 12.3, 12.3, 11.1 | 13.6, 13.6, 13.4, 13.5 |
+
+So a followed page costs about 6 % instead of 17 %. (The 13.0 looks like the
+slow stretches described above, which older builds have too.) A screen reader
+still gets one or two trees a second during the benchmark. When a page is let
+go, its document now drops WebCore's accessibility tree as well.
 
 ## 20 December 2026 — Memory in the shared browser core (#704–707)
 

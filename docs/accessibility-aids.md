@@ -115,6 +115,9 @@ keeps a copy:
   WebCore posts `LiveRegionCreated` only on Cocoa; Haiku posts it too.
 - Another document or web process (navigation, crash) resets the copy; the
   screen reader quitting turns the page's accessibility off again.
+- Whole trees of the same document are at least 150 ms apart, up to 2 s on a
+  heavy page (300 ms after the focus moved), so that they take at most a
+  twentieth of the page's main thread
 - A page that nobody has read for a minute stops following its changes
   (`StopWhenUnread()`), because that slows the page and the system's
   accessibility stays on for minutes after a UI-scripting tool has read a
