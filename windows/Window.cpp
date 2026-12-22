@@ -455,12 +455,16 @@ void Window::command(unsigned id)
     case CloseTab: closeByUser(tab()); break;
     case UndoClose:
         // Just closed: back to its place, group and split view.
-        if (changes.CanUndo() && changes.UndoName() == "Close tab") undoTabs(false);
+        if (changes.CanUndo() && (changes.UndoName() == "Close tab" || changes.UndoName() == "Close group")) undoTabs(false);
         else if (!privateMode) {
             auto closed = profile.TakeClosedSession({});
-            if (closed) for (auto& entry : closed->tabs) {
+            if (closed && closed->window) {
+                WindowSession session;
+                session.tabs = std::move(closed->tabs);
+                app.open(false, &session);
+            } else if (closed) for (auto& entry : closed->tabs) {
                 open(std::move(entry));
-                if (!closed->window && strip.Move(tab()->id, closed->index)) follow();
+                if (strip.Move(tab()->id, closed->index)) follow();
             }
         }
         break;
@@ -471,7 +475,7 @@ void Window::command(unsigned id)
     case TorNewCircuits: if (tor) app.newTorCircuits(); break;
     case TorEndSession:
         for (auto& window : app.windows)
-            if (window->tor && !window->closing) PostMessageW(window->hwnd, WM_CLOSE, 0, 0);
+            if (window->tor && !window->closing) PostMessageW(window->hwnd, WM_CLOSE, 1, 0);
         break;
     case NextTab: step(1); break;
     case PreviousTab: step(-1); break;
@@ -1034,8 +1038,7 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
         else {
             auto url = externalURL({ static_cast<const wchar_t*>(data->lpData), data->cbData / sizeof(wchar_t) });
             if (url.empty()) return FALSE;
-            if (target->tab()->record.url.empty()) target->navigate(url);
-            else target->open({ url });
+            app.openOutside(*target, url);
         }
         return TRUE;
     }
@@ -1052,16 +1055,27 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
         if (!closing && preview.tab.get() == reinterpret_cast<Tab*>(l)) closePreview();
         else if (!closing) close(reinterpret_cast<Tab*>(l));
         return 0;
+    case WM_ENDSESSION:
+        // Another application stopped the shutdown.
+        if (!w) app.ending = false;
+        return 0;
     case WM_QUERYENDSESSION:
+        app.ending = true;
         app.save();
         app.writer.Flush();
         return TRUE;
     case WM_CLOSE:
         if (closing) return 0;
-        if (app.windows.size() == 1 && downloading() && MessageBoxW(hwnd,
-                L"Downloads are still in progress. Exit and cancel them?", L"Summit", MB_YESNO | MB_DEFBUTTON2) != IDYES)
-            return 0;
+        // w: closed by a command that says so itself (End Tor session).
+        if (!w && !askToClose()) return 0;
         app.save();
+        // Reopen Closed Tab brings a window back while another stays.
+        if (!privateMode && std::ranges::any_of(app.windows, [this](auto& other) { return other.get() != this && !other->privateMode && !other->closing; })) {
+            auto closed = session().tabs;
+            std::erase_if(closed, [](const auto& page) { return page.url.empty() || page.url == "summit:home"; });
+            const bool several = closed.size() > 1;
+            app.profile.RecordClosedSession(std::move(closed), several, several ? 0 : 512);
+        }
         closing = true;
         if (app.extensions) app.extensions->closed(*this);
         fullscreenTab = nullptr;

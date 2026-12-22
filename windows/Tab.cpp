@@ -97,6 +97,8 @@ void Tab::create(WKPageConfigurationRef popup)
             auto request = adopt(WKNavigationActionCopyRequest(action));
             WKFramePolicyListenerIgnore(listener);
             tab.window.open({ urlString(adopt(WKURLRequestCopyURL(request.get())).get()) }, false, nullptr, &tab);
+        } else if (from(info).toOpenTab(action)) {
+            WKFramePolicyListenerIgnore(listener);
         } else if (!from(info).window.app.holdNavigation(sender, action, listener))
             WKSummitUsePolicy(sender, action, listener);
     };
@@ -177,6 +179,10 @@ void Tab::create(WKPageConfigurationRef popup)
     state.didChangeTitle = [](const void* info) {
         auto& tab = from(info);
         tab.record.title = DisplayText(utf8(string(adopt(WKPageCopyTitle(tab.page)).get())), 512);
+        if (!tab.record.title.empty() && tab.record.title != tab.record.url) {
+            tab.shownTitle = tab.record.title;
+            tab.shownTitleURL = tab.record.url;
+        }
         tab.changed();
         if (tab.window.privateMode) return;
         if (auto redirect = tab.window.app.typedWatch.Titled(tab.id, urlString(adopt(WKPageCopyActiveURL(tab.page)).get()), tab.record.title,
@@ -323,6 +329,22 @@ void Tab::changed()
     PostMessageW(window.hwnd, refreshPage, 0, 0);
 }
 
+// A plain click on a link to a page another tab shows (#731).
+bool Tab::toOpenTab(WKNavigationActionRef action)
+{
+    // Enter on a link counts too. Not in a preview, which would go with this
+    // very page.
+    if (WKNavigationActionGetNavigationType(action) != kWKFrameNavigationTypeLinkClicked || !WKNavigationActionHasUnconsumedUserGesture(action)
+        || window.preview.tab.get() == this) return false;
+    const auto held = [](int key) { return GetKeyState(key) < 0; };
+    if (held(VK_SHIFT) || held(VK_CONTROL) || held(VK_MENU) || (GetTickCount64() - window.lastClick.time < 1500 && (window.lastClick.shift || window.lastClick.alt))) return false;
+    auto request = adopt(WKNavigationActionCopyRequest(action));
+    if (const auto method = adopt(WKURLRequestCopyHTTPMethod(request.get())); method && string(method.get()) != L"GET") return false;
+    // In this page's place or in a new tab, not in a frame.
+    if (const auto frame = adopt(WKNavigationActionCopyTargetFrameInfo(action)); frame && !WKFrameInfoGetIsMainFrame(frame.get())) return false;
+    return window.app.switchToOpenTab(urlString(adopt(WKURLRequestCopyURL(request.get())).get()), this);
+}
+
 void Tab::committed()
 {
     auto url = urlString(adopt(WKPageCopyActiveURL(page)).get());
@@ -336,6 +358,7 @@ void Tab::committed()
     applyDark();
     readerActive = std::exchange(readerLoading, false);
     if (window.app.translation) window.app.translation->committed(*this);
+    applySiteMute();
     readerAvailable = false;
     if (readerShown != record.url) readerShown.clear();
     if (std::exchange(media, {}).known) window.mediaChanged();
@@ -372,6 +395,7 @@ void Tab::fail(WKErrorRef reason)
     if (reason) {
         auto code = WKErrorGetErrorCode(reason);
         if (code == kWKErrorCodeCancelled || code == kWKErrorCodeFrameLoadInterruptedByPolicyChange) {
+            if (shownTitleURL == record.url && !shownTitle.empty()) record.title = shownTitle;
             changed();
             return;
         }

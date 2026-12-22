@@ -181,5 +181,6 @@ Section "Uninstall"
     DeleteRegKey HKCU "${UNINSTALL}"
     DeleteRegKey HKCU "${CLIENT}"
     DeleteRegKey HKCU "Software\Classes\SummitHTML"
+    DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "Summit"
     DeleteRegValue HKCU "Software\RegisteredApplications" "Summit"
 SectionEnd

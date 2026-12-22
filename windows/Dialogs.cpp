@@ -239,6 +239,7 @@ void Tab::configureDialogs(WKPageUIClientV13& ui)
 }
 
 bool downloading() { return !downloads.empty() || !saves.empty(); }
+size_t runningDownloads() { return downloads.size() + saves.size(); }
 
 void quitAfterDownloads()
 {

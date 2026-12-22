@@ -243,6 +243,9 @@ INT_PTR CALLBACK formProc(HWND dialog, UINT message, WPARAM w, LPARAM l)
         SetFocus(first);
         if (!form->fields.empty()) SendMessageW(first, EM_SETSEL, 0, -1);
         SendMessageW(dialog, DM_SETDEFID, form->question ? IDCANCEL : IDOK, 0);
+        // The dialog manager marks OK as well: only the one Enter presses.
+        for (int id : { IDOK, IDCANCEL })
+            SendDlgItemMessageW(dialog, id, BM_SETSTYLE, (id == IDCANCEL) == form->question ? BS_DEFPUSHBUTTON : BS_PUSHBUTTON, TRUE);
         return FALSE;
     }
     case WM_CTLCOLORDLG: case WM_CTLCOLORSTATIC: case WM_CTLCOLOREDIT: case WM_CTLCOLORBTN:

@@ -62,6 +62,7 @@ private:
     HFONT font = nullptr, bold = nullptr, little = nullptr, title = nullptr, icons = nullptr;
     HBRUSH backBrush = nullptr, cardBrush = nullptr, fieldBrush = nullptr;
     struct { COLORREF back, side, card, field, line, ink, soft, accent, over; } color {};
+    HWND cameFrom = nullptr; // the window in front when it was opened
     HWND searchField = nullptr, list = nullptr, panel = nullptr;
     std::vector<PreferencePage> pages;
     std::vector<PreferenceRow> results;
@@ -469,6 +470,7 @@ void PreferencesWindow::reveal(HWND control)
 
 void PreferencesWindow::show(std::string_view page, std::string_view row)
 {
+    if (const auto front = GetForegroundWindow(); front != hwnd && GetWindowThreadProcessId(front, nullptr) == GetCurrentThreadId()) cameFrom = front;
     if (IsIconic(hwnd)) ShowWindow(hwnd, SW_RESTORE);
     ShowWindow(hwnd, SW_SHOW);
     SetForegroundWindow(hwnd);
@@ -847,7 +849,7 @@ bool PreferencesWindow::key(MSG& msg)
         const auto focus = GetFocus();
         wchar_t type[32] {};
         if (focus) GetClassNameW(focus, type, 32);
-        if (ctrl && msg.wParam == 'W') { DestroyWindow(hwnd); return true; }
+        if (ctrl && msg.wParam == 'W') { SendMessageW(hwnd, WM_CLOSE, 0, 0); return true; }
         if (ctrl && msg.wParam == 'F') {
             SetFocus(searchField);
             SendMessageW(searchField, EM_SETSEL, 0, -1);
@@ -861,7 +863,7 @@ bool PreferencesWindow::key(MSG& msg)
         const bool dropped = !_wcsicmp(type, L"ComboBox") && SendMessageW(focus, CB_GETDROPPEDSTATE, 0, 0);
         if (msg.wParam == VK_ESCAPE && !dropped) {
             if (searching) go(pages[current].id, {});
-            else DestroyWindow(hwnd);
+            else SendMessageW(hwnd, WM_CLOSE, 0, 0);
             return true;
         }
         if (msg.wParam == VK_RETURN && !dropped) {
@@ -1084,6 +1086,14 @@ LRESULT PreferencesWindow::message(UINT msg, WPARAM w, LPARAM l)
             if (chosen >= 0 && size_t(chosen) < pages.size()) go(pages[chosen].id, {});
         } else if (reinterpret_cast<HWND>(l) == list) InvalidateRect(list, nullptr, FALSE);
         return 0;
+    case WM_CLOSE: {
+        // Windows leaves no window active when one of the controls had the focus.
+        const bool active = GetForegroundWindow() == hwnd;
+        const auto back = cameFrom;
+        DestroyWindow(hwnd); // this
+        if (active && IsWindowVisible(back) && IsWindowEnabled(back)) SetForegroundWindow(back);
+        return 0;
+    }
     case WM_DESTROY:
         // Text being typed counts.
         for (const auto& one : std::vector(controls))

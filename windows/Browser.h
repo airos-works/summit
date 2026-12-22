@@ -6,6 +6,7 @@
 #include "core/Address.h"
 #include "core/AddressField.h"
 #include "core/ChangeStack.h"
+#include "core/CloseQuestions.h"
 #include "core/Profile.h"
 #include "core/ProfileWriter.h"
 #include "core/Suggest.h"
@@ -69,7 +70,7 @@ enum Command : unsigned {
     DismissNotice, StopCapture, ForgetCapture, TorWindow, TorMenu, TorNewCircuits, TorEndSession,
     // Tabs (Tabs.cpp, Strip.cpp; #743).
     UndoTabs = 180, RedoTabs, ScrollTop, ScrollBottom, CopyAddress, CopyCleanLink, CopyMarkdown, EmailPage, Preferences, AddEngine,
-    SplitView = 220, NextPane, PreviousPane, ReaderView, ReaderAlways, PopVideo, MediaMenu, TranslateMenu, TranslatePage, RenameTab, TabIcon, TidyTabs,
+    SplitView = 220, NextPane, PreviousPane, ReaderView, ReaderAlways, PopVideo, MediaMenu, TranslateMenu, TranslatePage, RenameTab, TabIcon, TidyTabs, MuteSite,
     DuplicateTab, PinTab, MuteTab, GroupTab, MoveTabBack, MoveTabForward, CloseOtherTabs, CloseDuplicateTabs, SortBySite, SortByTitle,
     UnloadOtherTabs, VerticalTabs, SidebarCollapse, ToastAction, DismissToast, TabMenu, FocusStrip,
     TorBridges = 900, CloseUnused = 950, NoticeButton = 970,
@@ -99,6 +100,10 @@ struct Tab {
     // A pinned tab's own page and name (#632).
     std::string pinTarget, pinTitle;
     bool audible = false, muted = false;
+    // Mute Site (#730): the site last looked at, and whether it muted the tab.
+    std::string muteSite;
+    bool mutedBySite = false;
+    void applySiteMute();
     // record.sessionState is older than the page's back list.
     bool sessionChanged = false;
     static int64_t newID();
@@ -129,6 +134,9 @@ struct Tab {
     double zoom = 1;
     std::wstring error;
     std::string awaitingTitle;
+    // The title of the page that is shown, and its address: the engine forgets
+    // it for a load that then becomes a download or is stopped.
+    std::string shownTitle, shownTitleURL;
     // A key system the page asked for (#608), "-" once the notice is closed.
     std::string drmKeySystem;
     // What a command on this page did (Since Last Visit's Track Changes), in
@@ -162,6 +170,7 @@ struct Tab {
     void show(bool);
     void resized(RECT);
     Tab* followerFor(WKNavigationActionRef) const;
+    bool toOpenTab(WKNavigationActionRef);
     void setZoom(double);
     void applyUserAgent();
     void changed();
@@ -364,7 +373,7 @@ struct Window {
     void closeByUser(Tab*);
     void unloadPinned(Tab&, bool reset);
     void remove(const std::vector<int64_t>&, bool record = true);
-    void closeTogether(const std::vector<int64_t>&, const std::wstring& message, bool cleaned = false);
+    void closeTogether(const std::vector<int64_t>&, const std::wstring& message, bool cleaned = false, const char* change = "Close tabs");
     std::vector<HygieneTab> hygieneTabs() const;
     void closeDuplicates();
     void sort(TabSort);
@@ -376,6 +385,12 @@ struct Window {
     void group(Tab&, int64_t group = 0);
     void nameGroup(int64_t);
     void closeGroup(int64_t);
+    // Startup.cpp: the questions before closing (#729).
+    bool asking = false;
+    bool ask(Closing, const ClosingState&);
+    bool askToClose();
+    bool canMuteSite(const Tab&) const;
+    void muteSite(Tab&);
     void collapse(int64_t group, bool);
     void moveBy(Tab&, int by);
     void mute(Tab&, bool);
@@ -509,6 +524,19 @@ struct Application {
     Window* open(bool privateMode, const WindowSession* = nullptr, bool torMode = false);
     bool torReady() const { return tor && tor->state().ready(); }
     void startTor();
+    // Startup.cpp (#728).
+    // pages: with those to open at every start.
+    void startWith(WindowSession&, bool pages) const;
+    std::string startPagesText() const;
+    bool setStartPages(const std::string&);
+    // Windows ends the session: nothing is asked.
+    bool ending = false;
+    // Links.cpp
+    // here: the window a link from outside would open in. The tab's window,
+    // null when none shows it.
+    Window* switchToOpenTab(const std::string& url, Tab* source, const Window* here = nullptr);
+    void openOutside(Window&, const std::string& url);
+    void setSiteMuted(const std::string& url, bool);
     void torChanged();
     void setTorProxy();
     std::string torBridges() const;
@@ -575,6 +603,10 @@ void copyText(HWND owner, const std::wstring&);
 std::string builtIn(const wchar_t* name);
 void startDownload(WKDownloadRef);
 bool downloading();
+size_t runningDownloads();
+// Startup.cpp: Summit in Windows' list of start-up apps.
+bool opensAtLogin();
+bool setOpenAtLogin(bool);
 void quitAfterDownloads();
 void cleanUpDownloads();
 }

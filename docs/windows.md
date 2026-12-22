@@ -144,6 +144,10 @@ the strip is `src/core/TabStrip`.
   has the focus and the page does not use the keys itself (#724).
 * **Vertical tabs** puts the tabs in a sidebar. Drag its edge to change the width, or below the smallest width for
   icons only.
+* **Mute site** in a tab's menu turns a site's sound off in every tab; Preferences → Sites has the list (#730). Pages
+  cannot send notifications on Windows, so there is no setting for their requests.
+* **Preferences → Tabs → Go to the tab that already shows a link** (off, this window, all windows) counts for plain
+  clicks and for links from other apps, never for private windows (#731).
 * Ctrl+click or the middle button opens a link in a tab behind the current one, in the same group. A speaker shows
   a tab that plays sound; click it to mute.
 * **Keyboard**: F6 goes from the address field to the tabs and the page. In the tabs, the arrow keys move, Enter
@@ -221,6 +225,11 @@ own engines), Tabs, Browsing (autoplay, text size, text cursor, reduced motion, 
 its exceptions, WebRTC), Network (proxy, Tor bridges), Sites (permission answers and zoom levels), Languages, Sign-ins and sync,
 Since Last Visit, Shortcuts, History and data, and Compatibility. A change counts at once.
 
+* **General** has what a start opens (the windows and tabs of last time, the same with no page loaded until its tab is
+  selected, or one new window), pages to open at every start, and Summit in Windows' list of startup apps (#728).
+* **Ask before** (#729): closing a window or a group with several tabs, and quitting while files download. Cancel is the
+  default answer; nothing is asked when Windows shuts down. Reopen closed tab brings back a window closed while
+  another stayed open, and a group that was closed whole.
 * The field at the top searches titles and the other names people use for a setting ("adblock"). Enter goes to the
   first result and marks it.
 * Ctrl+F goes to that field, Ctrl+Tab to the next section, Tab through the settings; Escape or Ctrl+W closes.

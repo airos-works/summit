@@ -1,6 +1,7 @@
 #include "Browser.h"
 #include "Extensions.h"
 #include "Menu.h"
+#include "core/SiteDefaults.h"
 #include "core/TabOrganizer.h"
 #include <WebKit/WKData.h>
 #include <WebKit/WKPage.h>
@@ -260,13 +261,13 @@ void Window::remove(const std::vector<int64_t>& ids, bool record)
     if (tiled) tilingsChanged();
 }
 
-void Window::closeTogether(const std::vector<int64_t>& ids, const std::wstring& message, bool cleaned)
+void Window::closeTogether(const std::vector<int64_t>& ids, const std::wstring& message, bool cleaned, const char* change)
 {
     std::vector<int64_t> closing;
     for (auto id : ids) if (findTab(id)) closing.push_back(id);
     if (closing.empty()) return;
     if (closing.size() == tabs.size()) open();
-    changing(cleaned ? "Clean up tabs" : "Close tabs", closing);
+    changing(cleaned ? "Clean up tabs" : change, closing);
     remove(closing, !cleaned);
     const auto count = closing.size() == 1 ? std::wstring(L"1 tab") : std::to_wstring(closing.size()) + L" tabs";
     showToast(message.empty() ? L"Closed " + count + L"." : message, L"Undo", [this] { undoTabs(false); });
@@ -529,14 +530,6 @@ void Window::nameGroup(int64_t id)
     follow();
 }
 
-void Window::closeGroup(int64_t id)
-{
-    if (const auto* group = strip.FindGroup(id)) {
-        const auto name = group->title.empty() ? std::wstring(L"the group") : L"“" + wide(group->title) + L"”";
-        closeTogether(strip.Members(id), L"Closed " + name + L".");
-    }
-}
-
 void Window::collapse(int64_t id, bool on)
 {
     if (!strip.SetCollapsed(id, on)) return;
@@ -578,9 +571,55 @@ void Window::moveBy(Tab& target, int by)
 void Window::mute(Tab& target, bool on)
 {
     target.muted = on;
+    target.mutedBySite = false; // The callers for a site say so after.
     target.applyMuted();
     layout();
     invalidate();
+}
+
+// Mute Site (#730): the sites whose sound is off in every tab. A private
+// page's site is never written down.
+bool Window::canMuteSite(const Tab& target) const { return !privateMode && !MuteSiteName(target.record.url).empty(); }
+
+void Window::muteSite(Tab& target)
+{
+    if (!canMuteSite(target)) return;
+    const auto url = target.record.url;
+    const auto site = MuteSiteName(url);
+    const bool on = !SiteMuted(app.profile.mutedSites, url);
+    app.setSiteMuted(url, on);
+    showToast((on ? L"Muted " : L"Unmuted ") + wide(site) + (on ? L" in every tab." : L"."));
+}
+
+void Application::setSiteMuted(const std::string& url, bool on)
+{
+    if (!SetSiteMuted(profile.mutedSites, url, on)) return;
+    const auto site = MuteSiteName(url);
+    for (const auto& window : windows) {
+        if (window->privateMode) continue;
+        for (const auto& tab : window->tabs) {
+            if (MuteSiteName(tab->record.url) != site) continue;
+            tab->muteSite = site;
+            window->mute(*tab, on);
+            tab->mutedBySite = on;
+        }
+    }
+    schedule();
+}
+
+// Once for each site a tab goes to: a tab the person unmuted there stays so
+// until it leaves.
+void Tab::applySiteMute()
+{
+    if (window.privateMode) return;
+    auto site = MuteSiteName(record.url);
+    if (site == muteSite) return;
+    muteSite = std::move(site);
+    const bool on = SiteMuted(window.app.profile.mutedSites, record.url);
+    if (on && !muted) {
+        window.mute(*this, true);
+        mutedBySite = true;
+    } else if (!on && std::exchange(mutedBySite, false)) window.mute(*this, false);
 }
 
 void Window::copyAddress(Tab& target) { copyText(hwnd, wide(target.record.url)); }
@@ -634,6 +673,7 @@ void Window::tabMenu(Tab& target, POINT screen)
     menu.add(L"&Duplicate", on([this](Tab& t) { duplicate(t); }), address);
     menu.add(L"Cop&y address", on([this](Tab& t) { copyAddress(t); }), address);
     menu.add(target.muted ? L"Un&mute tab" : L"&Mute tab", on([this](Tab& t) { mute(t, !t.muted); }));
+    if (canMuteSite(target)) menu.add(SiteMuted(profile.mutedSites, target.record.url) ? L"Unmute site" : L"Mute site", on([this](Tab& t) { muteSite(t); }));
     menu.separator();
     menu.add(entry.pinned ? L"Un&pin tab" : L"&Pin tab", on([this, pinned = entry.pinned](Tab& t) { pin(t, !pinned); }));
     menu.add(L"Rename tab…\tF2", on([this](Tab& t) { renameTab(t); }));

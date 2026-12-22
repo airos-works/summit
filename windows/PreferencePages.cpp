@@ -178,7 +178,25 @@ PreferencePage general(Application& app)
     PreferencePage page { "general", L"General", L"\uE713" };
     auto& rows = page.rows;
     rows.push_back(heading(L"Start"));
-    rows.push_back(toggle(app, "restore-session", L"Restore tabs on startup", profile.restoreSession, L"Summit starts with the windows and tabs of last time."));
+    rows.push_back(choice("restore-session", L"When Summit starts",
+        { L"Reopen windows and tabs from last time", L"Reopen them, but load no tab until it is selected", L"Open one new window" },
+        !profile.restoreSession ? 2 : profile.startUnloaded ? 1 : 0, [&app](int index) {
+            app.profile.restoreSession = index != 2;
+            app.profile.startUnloaded = index == 1;
+            app.schedule();
+        }));
+    rows.push_back(text("start-pages", L"Pages to open at every start", app.startPagesText(), L"example.com news.example.com", [&app](const std::wstring& typed) -> std::wstring {
+        if (!app.setStartPages(utf8(typed))) return L"Enter addresses with spaces between them, 20 at most.";
+        return {};
+    }, L"Addresses, with spaces between them. They open after the tabs of last time."));
+    {
+        auto login = toggle(app, "open-at-login", L"Open Summit at login", profile.checkForUpdates, L"Summit is then in Windows’ list of startup apps.");
+        login.on = opensAtLogin();
+        login.toggle = [](bool on) {
+            if (!setOpenAtLogin(on)) MessageBoxW(owner(), L"Windows did not let Summit change its startup apps.", L"Summit", MB_ICONWARNING);
+        };
+        rows.push_back(std::move(login));
+    }
     rows.push_back(text("home-url", L"Home page", profile.homeURL, L"Summit’s start page", [&app](const std::wstring& typed) -> std::wstring {
         const auto value = Trim(utf8(typed));
         if (value.empty()) app.profile.homeURL.clear();
@@ -192,6 +210,10 @@ PreferencePage general(Application& app)
     }, L"The Home button opens it. Leave it empty for the start page."));
     rows.push_back(action("make-default-browser", L"Default browser", L"Open links from other apps in Summit.",
         { { L"Choose default browser…", [](int) { ShellExecuteW(owner(), L"open", L"ms-settings:defaultapps", nullptr, nullptr, SW_SHOW); } } }));
+    rows.push_back(heading(L"Ask before"));
+    rows.push_back(toggle(app, "ask-close-window", L"Closing a window with several tabs", profile.closeWarnings.window, L"Not for the last window when its tabs come back at the next start."));
+    rows.push_back(toggle(app, "ask-close-group", L"Closing a tab group", profile.closeWarnings.group));
+    rows.push_back(toggle(app, "ask-quit-downloads", L"Quitting while files download", profile.closeWarnings.downloads));
     rows.push_back(heading(L"Updates"));
     rows.push_back(toggle(app, "check-for-updates", L"Automatically install updates", profile.checkForUpdates, L"Checked once a day while a window is open. Every update is signed."));
     rows.push_back(action("check-now", L"This version", L"Summit " SUMMIT_WVERSION, { { L"Check for updates…", [](int) { update(owner(), false); } } }));
@@ -285,6 +307,8 @@ PreferencePage tabs(Application& app)
     rows.push_back(heading(L"Pinned tabs"));
     rows.push_back(names(app, "pinned-close-field", L"When closing a pinned tab", tabs.pinnedClose,
         { { "reset", L"Unload it and go back to its page" }, { "unload", L"Unload it" }, { "close", L"Close it" } }));
+    rows.push_back(names(app, "switch-open-field", L"Go to the tab that already shows a link", tabs.switchToOpen,
+        { { "off", L"Off" }, { "window", L"In this window" }, { "all", L"In all windows" } }, L"For links in pages and from other apps. A middle click still opens a copy."));
     rows.push_back(toggle(app, "tabs-unread", L"Show unread counts on pinned tabs", tabs.unreadBadges, L"The number a mail or chat page puts in its title.", &Application::redrawWindows));
     return page;
 }
@@ -433,6 +457,14 @@ PreferencePage sites(Application& app)
         zoomed.push_back(site);
         items.push_back(wide(site) + L"\t" + wide(ZoomLabel(zoom)));
     }
+    // Defaults for every site (#730). Media that play by themselves are in Browsing.
+    std::vector<std::string> quiet(profile.mutedSites.begin(), profile.mutedSites.end());
+    std::vector<std::wstring> quietItems;
+    for (const auto& site : quiet) quietItems.push_back(wide(DisplayText(site, 200)));
+    rows.push_back(list("muted-sites", L"Muted sites", L"Mute site in a tab’s menu turns a site’s sound off in every tab.", quietItems, { { L"Unmute", [&app, quiet](int item) {
+        app.setSiteMuted("https://" + quiet[size_t(item)], false);
+    }, true } }));
+    rows.back().empty = L"No site is muted";
     rows.push_back(list("site-zoom", L"Zoom", L"Sites shown larger or smaller.", items, { { L"Reset", [&app, zoomed](int item) {
         app.profile.siteZoom.erase(zoomed[size_t(item)]);
         app.applyZoom();

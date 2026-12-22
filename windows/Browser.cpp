@@ -10,6 +10,7 @@
 #include "SinceLastVisit.h"
 #include "core/ContentBlockerService.h"
 #include "core/ExtensionPrivacy.h"
+#include "core/TabOrganizer.h"
 #include "core/UpdateCheck.h"
 #include "ui/PageScripts.h"
 #include "PictureInPicture.h"
@@ -586,13 +587,26 @@ int Application::run(std::wstring_view argument)
     if (profile.restoreSession) {
         for (auto& session : profile.windows) {
             if (session.tabs.empty()) continue;
-            if (last != &initial) open(false, last);
+            if (last != &initial) {
+                startWith(*last, false);
+                open(false, last);
+            }
             last = &session;
         }
     }
+    startWith(*last, true);
+    // A link a tab of another window shows already: that window comes up.
+    HWND showing = nullptr;
+    if (auto* window = url.empty() ? nullptr : switchToOpenTab(url, nullptr)) {
+        showing = window->hwnd;
+        url.clear();
+    }
     if (!url.empty()) {
         auto& tabs = last->tabs;
-        if (last->selected < tabs.size() && (tabs[last->selected].url.empty() || tabs[last->selected].url == "summit:home"))
+        std::vector<LoadedTab> open;
+        for (size_t i = 0; i < tabs.size(); ++i) open.push_back({ int64_t(i) + 1, tabs[i].url, 0, true, 0 });
+        if (const auto shown = FindOpenTab(open, url, 0, ParseSwitchToOpen(profile.tabPreferences.switchToOpen))) last->selected = size_t(shown - 1);
+        else if (last->selected < tabs.size() && (tabs[last->selected].url.empty() || tabs[last->selected].url == "summit:home"))
             tabs[last->selected].url = std::move(url);
         else {
             last->selected = tabs.size();
@@ -602,6 +616,11 @@ int Application::run(std::wstring_view argument)
     pip = std::make_unique<PictureInPicture>(*this);
     translation = std::make_unique<Translation>(*this);
     if (!open(false, last) && windows.empty()) throw std::runtime_error("Unable to open Summit.");
+    if (showing) SetForegroundWindow(showing);
+    // The pages to open at every start load behind the shown one.
+    if (!(profile.restoreSession && profile.startUnloaded))
+        for (const auto& tab : windows.back()->tabs)
+            if (tab->unloaded() && std::ranges::find(profile.startPages, tab->record.url) != profile.startPages.end()) tab->load();
     if (startup.entry) startup.record(path.parent_path());
     // The content blocker starts once the windows exist; their pages wait
     // for its lists (holdNavigation, #599).
