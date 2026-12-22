@@ -482,6 +482,10 @@ public:
     virtual void confirmUser(const std::string& what, std::function<void(bool allowed)> done) { done(true); }
     // The address field should take the keyboard (a new empty tab).
     virtual void focusAddressField() = 0;
+    // The page takes it (Capture Area's keys, #711).
+    virtual void focusPage() { }
+    // A PNG picture for the clipboard (#711).
+    virtual void copyPicture(const std::string& png) { }
     virtual bool windowIsActive() const = 0;
 
     // Extensions (Extensions.h). The installed extensions changed (added,
@@ -922,7 +926,9 @@ public:
     bool chromeHides() const { return fReveal.hides() || fScrolled.Hidden(); }
     // The toolbar went while the page was scrolled down (#732); the pointer
     // is of interest while it may.
-    bool chromeScrolledAway() const { return fScrolled.Hidden(); }
+    bool chromeScrolledAway() const { return fScrolled.Hidden() && !fReveal.hides(); }
+    // Compact Mode or Focus Mode does.
+    bool chromeModeHides() const { return fReveal.hides(); }
     bool chromeTracksPointer() const;
     void pageScrolled(const summit::scrollchrome::Position&);
     void showScrolledChrome();
@@ -1259,6 +1265,9 @@ public:
     // the selected text for the find field (not called without one).
     void emailPage(Tab&);
     void jumpToSelection(Tab&);
+    // The search engine's page for text of the tab's page, in a tab next to
+    // it with the same container and Tor circuit.
+    void searchFor(Tab&, const std::string& text);
     void selectionForFind(Tab&, std::function<void(const std::string&)> take);
     // Develop › Responsive Design Mode (#155): the tab's state; a changed
     // user agent loads the page again, as in Safari. The interface hears it

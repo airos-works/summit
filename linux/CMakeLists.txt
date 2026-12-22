@@ -64,7 +64,8 @@ add_library(summit_desktop STATIC common/Browser.cpp common/BuiltInResources.cpp
     common/ImportJob.cpp
     common/LinkRouting.cpp common/PageMouse.cpp
     common/WorldScripts.cpp common/PageCommands.cpp common/PageTools.cpp common/ReplaceSession.cpp
-    common/LiveFolders.cpp)
+    common/LiveFolders.cpp
+    common/PagePictures.cpp)
 target_include_directories(summit_desktop PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 # The resources built into Summit (common/BuiltInResources.cpp: .incbin).
 file(GLOB SUMMIT_BUILT_IN_RESOURCES CONFIGURE_DEPENDS "${SUMMIT_ROOT}/resources/content-blocker/*"
@@ -112,7 +113,8 @@ if (SUMMIT_GNOME)
     gnome/DeviceTabs.cpp gnome/ImportWindow.cpp
     gnome/BrowserWindowLinks.cpp gnome/LinkPreferences.cpp gnome/MousePreferences.cpp
     gnome/BrowserWindowReplace.cpp
-    gnome/LiveFolders.cpp)
+    gnome/LiveFolders.cpp
+    gnome/BrowserWindowPageTools.cpp gnome/PagePreferences.cpp gnome/SlidePane.cpp)
     target_compile_definitions(summit-gnome PRIVATE SUMMIT_VERSION="${SUMMIT_VERSION}")
     target_compile_options(summit-gnome PRIVATE -Wall -Wno-unused-parameter -Wno-missing-field-initializers)
     target_link_libraries(summit-gnome PRIVATE summit_desktop PkgConfig::SUMMIT_ADWAITA)
@@ -153,7 +155,8 @@ if (SUMMIT_KDE)
     kde/DeviceTabs.cpp kde/ImportWindow.cpp
     kde/BrowserWindowLinks.cpp kde/LinkPreferences.cpp kde/MousePreferences.cpp
     kde/BrowserWindowReplace.cpp
-    kde/LiveFolders.cpp)
+    kde/LiveFolders.cpp
+    kde/BrowserWindowPageTools.cpp kde/PagePreferences.cpp)
     target_compile_definitions(summit-kde PRIVATE SUMMIT_VERSION="${SUMMIT_VERSION}" QT_NO_KEYWORDS)
     target_compile_options(summit-kde PRIVATE -Wall -Wno-unused-parameter -Wno-missing-field-initializers)
     target_link_libraries(summit-kde PRIVATE summit_desktop Qt6::Widgets Qt6::OpenGL Qt6::OpenGLWidgets Qt6::PrintSupport)

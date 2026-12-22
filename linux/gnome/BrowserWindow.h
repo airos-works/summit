@@ -280,6 +280,10 @@ private:
     // Small windows, and what gestures and mouse buttons run (#716, #717,
     // BrowserWindowLinks.cpp).
     void installLinkActions();
+    // BrowserWindowPageTools.cpp (#719, #720, #739).
+    void installPageTools();
+    void updatePageTools();
+    void selectionSearch(const summit::selectionsearch::Selection*) override;
     void updateSmallWindow();
     GtkWidget* fMainWindowButton = nullptr;
     bool hasCommand(std::string_view id) const;
@@ -353,13 +357,21 @@ private:
     ChromeInUse chromeExtent() const;
     bool focusInChrome() const;
     void placeSidebar();
-    void focusPage();
+    void focusPage() override;
+    void copyPicture(const std::string& png) override;
     void withChrome(std::function<void()>);
     void openExtensionPopup(const summit::desktop::Extensions::Popup&);
     bool chromeKey(guint keyval, GdkModifierType);
     GtkWidget* fRevealStrip = nullptr; // Focus Mode's line at the top
     GtkWidget* fMenuButton = nullptr; // GtkMenuButton: the main menu
     bool fChromePressed = false; // a button pressed in the chrome is down
+    // The bars go while the page is scrolled down (#732): the page has the
+    // window's height meanwhile, and is moved with them.
+    void slideBars();
+    GtkWidget* fSlidePane = nullptr;
+    bool fBarsSliding = false; // from when they start to go until they are back
+    int fBarsHeight = 0;
+    guint fBarsBack = 0;
     int fChromeWanted = 0; // withChrome's waits
     uint64_t fPopupSerial = 0; // the extension popup asked for last
     GtkWidget* fWindow = nullptr; // AdwApplicationWindow
@@ -483,6 +495,8 @@ private:
     GtkWidget* fFindEntry = nullptr;
     std::string fFindQuietly; // set without looking for it yet
     summit::desktop::ReplaceSession fReplace;
+    GtkWidget* fSelectionSearch = nullptr; // the button at selected text
+    std::string fSelectionText;
     GtkWidget* fReplaceBar = nullptr;
     GtkWidget* fReplaceFind = nullptr;
     GtkWidget* fReplaceWith = nullptr;

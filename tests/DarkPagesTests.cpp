@@ -83,6 +83,8 @@ int main()
     // Fields get their dark look, but not in a part that keeps its colours: that rule comes later.
     const auto fields = sheet.find(":root:not([data-summit-dark=\"off\"]) input,");
     CHECK(fields != std::string::npos && sheet.find("[data-summit-dark=\"keep\"] :is(input", fields) != std::string::npos);
+    // A page of the browser's own (an address that did not load) says nothing about its site.
+    CHECK(script.find("root.hasAttribute('data-summit-page')) return;") < script.find("handler.postMessage("));
     // Everything the script starts ends with it.
     for (const char* end : { "additions.disconnect()", "changes.disconnect()", "events.abort()", "clearTimeout(partsTimer)", "unmark();\n  root.removeAttribute(name)" })
         CHECK(script.find(end, script.find("stop() {")) != std::string::npos);

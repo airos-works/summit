@@ -117,6 +117,8 @@ appearance, sites that stay light get the dark style of Page Tweaks above.
   days, the day only), so the style is there before the first paint of the next
   visit. A new site turns dark about a second after it has loaded. Clearing the
   history and Forget This Site remove it. It is never synced.
+  A page of the browser's own about an address that did not load says nothing
+  about its site: Linux marks these with `data-summit-page` on the root element.
 - A dark page of a light site is left alone (`data-summit-dark="off"` on its root
   element); three in a row make it a dark site.
 - Private windows start with nothing remembered, since a page can find out that

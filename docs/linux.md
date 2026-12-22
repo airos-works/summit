@@ -1094,6 +1094,48 @@ to the tab that has it; a middle click opens it in the background.
 keeps the schedule; `linux/gnome/LiveFolders.cpp` and `linux/kde/LiveFolders.cpp`
 draw the rows.
 
+## Tools for the page (#719, #720, #732, #739)
+
+`linux/common/PageTools.cpp` puts core's scripts into the pages while their
+setting is on, and takes them out of open pages when it is turned off. The
+switches are in Preferences › General › Browsing (`PagePreferences.cpp` of each
+interface); all are off at first.
+
+- **Automatic Picture in Picture** ([picture-in-picture.md](picture-in-picture.md#automatic-picture-in-picture-719)):
+  `Window::select` asks before it shows another tab, and puts the video back when
+  its tab is shown. View › Automatic Picture in Picture on This Site has the
+  exceptions.
+- **The Search button at selected text** ([browser-ui.md](browser-ui.md#search-button-for-selected-text-720))
+  is a button of the window over the page. It never takes the focus. A press
+  elsewhere, Escape, a menu, the find bars, zooming and another tab or window
+  take it away. It searches in a tab next to this one, in the same container; in
+  a private window with the engine for private windows, as "Search for" in the
+  page's menu does.
+- **Hide the toolbar while scrolling down** ([scrolling.md](scrolling.md#the-toolbar-goes-while-scrolling-down-732)).
+  `Window::pageScrolled` feeds core's rule, one for each window. The page has the
+  window's whole height from the start of the slide until the bars are back, and
+  is moved with them, so it is laid out once each way and its text does not jump.
+  GNOME: `SlidePane` moves the page along with `AdwToolbarView`'s own animation.
+  KDE: a picture of the bars slides, and the layout's margins move the page.
+  Without animations both change at once.
+- **Dark pages** ([page-tweaks.md](page-tweaks.md#dark-pages-every-site-without-a-dark-version-739))
+  follow the desktop's dark style. View › Dark Pages turns them on and off, View ›
+  Dark Page on This Site is the site's exception. Private tabs learn their sites
+  anew each time; Tor windows never darken a page.
+
+## Pictures of a page (#711)
+
+**Capture** (GNOME's main menu, KDE's File menu, or typed as commands) has the
+visible page, the full page and an area ([browser-ui.md](browser-ui.md#pictures-of-a-page-711)).
+The message bar shows the progress with Cancel, then the picture's size with
+**Copy** and **Save…**. `linux/common/PagePictures.cpp` runs core's scripts and
+asks the engine for each part of the page
+(`webkit_summit_web_view_take_snapshot`); with an engine that does not have the
+call it cuts the parts from `webkit_web_view_get_snapshot`, and a full page is
+then at most 40 million pixels large. The file is a PNG with nothing in it but
+the picture. Another tab, a navigation or Cancel ends the capture, and the page is
+put back as it was.
+
 ## Keyboard shortcuts (#642)
 
 Added 18 December 2026. Preferences › Shortcuts, as air/OS's

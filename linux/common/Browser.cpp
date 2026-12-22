@@ -171,7 +171,7 @@ std::string EscapeHtml(const std::string& text)
 std::string ErrorPageHtml(const std::string& title, const std::string& explanation)
 {
     // The same page as Android's (browser/ErrorPage.kt), in the system's colours.
-    return "<!DOCTYPE html><html><head><meta charset=utf-8><meta name=viewport content='width=device-width'>"
+    return "<!DOCTYPE html><html data-summit-page><head><meta charset=utf-8><meta name=viewport content='width=device-width'>"
            "<title>" + EscapeHtml(title) + "</title><style>"
            ":root{color-scheme:light dark}body{font:15px system-ui,sans-serif;margin:0;display:flex;"
            "min-height:100vh;align-items:center;justify-content:center}main{max-width:34em;padding:2em}"
@@ -196,7 +196,7 @@ std::string WarningPageHtml(const std::string& title, const std::vector<std::str
     std::string body;
     for (const auto& paragraph : paragraphs)
         body += "<p>" + EscapeHtml(paragraph) + "</p>";
-    return "<!DOCTYPE html><html><head><meta charset=utf-8><meta name=viewport content='width=device-width'>"
+    return "<!DOCTYPE html><html data-summit-page><head><meta charset=utf-8><meta name=viewport content='width=device-width'>"
            "<meta http-equiv=Content-Security-Policy content=\"default-src 'none'; style-src 'unsafe-inline'\">"
            "<title>" + EscapeHtml(title) + "</title><style>"
            ":root{color-scheme:light dark}body{font:15px system-ui,sans-serif;margin:0;display:flex;"
@@ -4811,6 +4811,8 @@ void Browser::setZoom(Tab& tab, double zoom)
     zoom = std::clamp(zoom, summit::kMinimumZoom, summit::kMaximumZoom);
     tab.fZoom = zoom;
     applyZoom(tab);
+    if (tab.window().selected() == &tab && tab.window().delegate())
+        tab.window().delegate()->selectionSearch(nullptr);
     if (!tab.unrecorded()) {
         std::string key = summit::ZoomKey(tab.fUrl);
         if (!key.empty()) {

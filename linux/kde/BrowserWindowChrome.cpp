@@ -9,13 +9,19 @@
 #include <QApplication>
 #include <QDragMoveEvent>
 #include <QLabel>
+#include <QLayout>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMenuBar>
 #include <QMouseEvent>
+#include <QPainter>
 #include <QProgressBar>
+#include <QStyle>
 #include <QTimer>
 #include <QToolBar>
+#include <QVariantAnimation>
+
+#include <cmath>
 
 using summit::desktop::Browser;
 
@@ -58,7 +64,7 @@ void BrowserWindow::installChrome()
 // window's own events, before they go to a widget.
 void BrowserWindow::chromePointerEvent(QEvent* event)
 {
-    if (!m_model || !m_model->chromeHides())
+    if (!m_model || !m_model->chromeTracksPointer())
         return;
     auto moved = [this](const QPointF& at) { m_model->chromePointerMoved(at.x(), at.y(), width(), height()); };
     switch (event->type()) {
@@ -97,7 +103,7 @@ void BrowserWindow::chromePointerEvent(QEvent* event)
 BrowserWindow::ChromeInUse BrowserWindow::chromeExtent() const
 {
     ChromeInUse use;
-    use.top = centralWidget()->y();
+    use.top = m_barsAway ? m_barsHeight : centralWidget()->y();
     use.side = m_tabEdge->isVisible() ? m_tabEdge->mapTo(this, QPoint(m_tabEdge->width(), 0)).x() : 0;
     return use;
 }
@@ -136,7 +142,8 @@ bool BrowserWindow::bookmarksBarWanted() const
 void BrowserWindow::showChromeParts()
 {
     const auto shown = m_model->chromeShown();
-    const bool top = shown.top && !m_fullscreenPage;
+    // The bars come back as a picture first (slideBars).
+    const bool top = shown.top && !m_fullscreenPage && !m_barsAway;
     const bool tabs = !m_fullscreenPage && m_model->type() != "popup" && m_model->webApp().empty();
     const bool vertical = browser().profile().verticalTabs;
     menuBar()->setVisible(top && menuBar()->property("showMenuBar").toBool());
@@ -156,6 +163,80 @@ void BrowserWindow::showChromeParts()
     m_revealStrip->raise();
 }
 
+// The bars go while the page is scrolled down, and come back (#732). The page
+// has the window's height from the start of the slide until its end, so it is
+// laid out once each way; the bars' picture and the page move together.
+void BrowserWindow::slideBars()
+{
+    const bool away = m_model->chromeScrolledAway() && !m_fullscreenPage;
+    auto* layout = centralWidget()->layout();
+    auto place = [this, layout](double gone) {
+        const int shown = m_barsHeight - static_cast<int>(std::lround(m_barsHeight * gone));
+        layout->setContentsMargins(0, shown, 0, -shown);
+        if (m_barsPicture)
+            m_barsPicture->move(0, shown - m_barsHeight);
+    };
+    auto finish = [this, layout](bool away) {
+        if (m_barsSlide)
+            m_barsSlide->stop();
+        if (m_barsPicture)
+            std::exchange(m_barsPicture, nullptr)->deleteLater();
+        layout->setContentsMargins(0, 0, 0, 0);
+        m_barsAway = away;
+    };
+    if (away == m_barsAim)
+        return;
+    m_barsAim = away;
+    if (away && !m_barsAway)
+        m_barsHeight = centralWidget()->y();
+    const int time = style()->styleHint(QStyle::SH_Widget_Animation_Duration, nullptr, this);
+    // At once without animations, and when something in the bars is wanted now.
+    if (time <= 0 || m_chromeWanted || m_barsHeight <= 0 || m_fullscreenPage || m_model->chromeModeHides() || !isVisible()) {
+        finish(away);
+        return;
+    }
+    if (!m_barsPicture) {
+        const qreal ratio = devicePixelRatioF();
+        QPixmap picture(QSize(width(), m_barsHeight) * ratio);
+        picture.setDevicePixelRatio(ratio);
+        picture.fill(palette().color(QPalette::Window));
+        QPainter painter(&picture);
+        const bool tabs = m_model->type() != "popup" && m_model->webApp().empty() && !browser().profile().verticalTabs;
+        for (const auto& [bar, shown] : { std::pair<QWidget*, bool> { menuBar(), menuBar()->property("showMenuBar").toBool() },
+                 { m_tabRow->parentWidget(), tabs }, { m_toolbar, true },
+                 { m_bookmarksBar, bookmarksBarWanted() && !browser().profile().bookmarks.Bar().children.empty() } })
+            if (bar && shown)
+                painter.drawPixmap(bar->mapTo(this, QPoint()), bar->grab());
+        painter.end();
+        m_barsPicture = new QLabel(this);
+        m_barsPicture->setAttribute(Qt::WA_TransparentForMouseEvents);
+        m_barsPicture->setPixmap(picture);
+        m_barsPicture->resize(width(), m_barsHeight);
+        m_barsPicture->show();
+        m_barsPicture->raise();
+    }
+    m_barsAway = true;
+    if (!m_barsSlide) {
+        m_barsSlide = new QVariantAnimation(this);
+        m_barsSlide->setEasingCurve(QEasingCurve::OutCubic);
+    }
+    // Turned around on the way: from where they are.
+    const bool turned = m_barsSlide->state() == QAbstractAnimation::Running;
+    const double from = turned ? m_barsSlide->currentValue().toDouble() : away ? 0 : 1, to = away ? 1 : 0;
+    m_barsSlide->stop();
+    m_barsSlide->disconnect(this);
+    connect(m_barsSlide, &QVariantAnimation::valueChanged, this, [place](const QVariant& gone) { place(gone.toDouble()); });
+    connect(m_barsSlide, &QVariantAnimation::finished, this, [this, finish] {
+        finish(m_barsAim);
+        showChromeParts();
+    });
+    m_barsSlide->setStartValue(from);
+    m_barsSlide->setEndValue(to);
+    m_barsSlide->setDuration(200);
+    place(from);
+    m_barsSlide->start();
+}
+
 void BrowserWindow::chromeChanged()
 {
     if (!m_model || !m_revealStrip)
@@ -167,6 +248,7 @@ void BrowserWindow::chromeChanged()
     // The focus does not stay in bars that go.
     if (!m_model->chromeShown().top && focusInChrome())
         focusPage();
+    slideBars();
     showChromeParts();
     revealSelectedTab();
     // Its cards are in the shown sidebar, else on the toolbar's button.

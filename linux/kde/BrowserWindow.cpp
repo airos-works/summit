@@ -1794,6 +1794,7 @@ void BrowserWindow::buildMenus()
     }, "document-print");
     add(file, QStringLiteral("Save as P&DF…"), { QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_S) }, [this] { browser().savePageAsPDF(*m_model); },
         "application-pdf");
+    addCaptures(file);
     file->addSeparator();
     add(file, QStringLiteral("&Import from Another Browser…"), {}, [this] { showImport(); }, "document-import");
     add(file, QStringLiteral("&Export Bookmarks…"), {}, [this] { browser().exportBookmarksIn(*m_model); }, "document-export");
@@ -1876,6 +1877,7 @@ void BrowserWindow::buildMenus()
     }, "view-restore");
     // This site's look (#637), as the toolbar's paintbrush.
     add(view, QStringLiteral("Page &Tweaks…"), {}, [this] { showTweaksPanel(); }, "draw-brush");
+    installPageTools(view);
     view->addSeparator();
     // View › Sidebar, as air/OS's: the extensions' sidebars (#389).
     {
@@ -3558,7 +3560,8 @@ QAction* BrowserWindow::commandAction(std::string_view id) const
         {"new-tor-window", "New Private Window with Tor"}, {"new-tor-circuit", "New Tor Connection for This Site"},
         {"reopen-closed-tab", "Reopen Closed Tab"}, {"close-tab", "Close Tab"}, {"picture-in-picture", "Picture in Picture"},
         {"translate-page", "Translate Page"}, {"find", "Find"}, {"find-replace", "Find and Replace"}, {"print", "Print"}, {"save-page", "Save Page As"},
-        {"save-pdf", "Save as PDF"}, {"view-source", "View Page Source"}, {"developer-tools", "Web Inspector"},
+        {"save-pdf", "Save as PDF"},
+        {"capture-visible", "Capture Visible Page"}, {"capture-page", "Capture Full Page"}, {"capture-area", "Capture Area"}, {"view-source", "View Page Source"}, {"developer-tools", "Web Inspector"},
         {"responsive-design", "Responsive Design Mode"}, {"zoom-in", "Zoom In"}, {"zoom-out", "Zoom Out"},
         {"actual-size", "Actual Size"}, {"show-bookmarks", "Show All Bookmarks"}, {"show-history", "Show History"},
         {"clear-history", "Clear History and Website Data"}, {"downloads", "Downloads"}, {"extensions", "Extensions"},
@@ -3631,6 +3634,7 @@ void BrowserWindow::focusAddressField()
 
 void BrowserWindow::showFindBar(bool show)
 {
+    selectionSearch(nullptr);
     if (show)
         showReplaceBar(false);
     m_findBar->setVisible(show);
@@ -3775,6 +3779,7 @@ void BrowserWindow::tabSelected(Tab& tab)
     if (m_findBar->isVisible())
         showFindBar(false);
     showReplaceBar(false);
+    selectionSearch(nullptr);
     // The new tab's website colour (#643) and the cards of the others (#646).
     if (browser().profile().useWebsiteColors)
         websiteColorChanged();
@@ -5416,7 +5421,10 @@ bool BrowserWindow::showContextMenu(ContextMenuInfo& info)
         // After Copy, as GNOME's and air/OS's: the selection in the search engine, in a new tab.
         const std::string text = info.selectedText;
         menu->addAction(QIcon::fromTheme(QStringLiteral("edit-find")), QStringLiteral("Search for “%1”").arg(QString::fromStdString(text).left(30)), this,
-            [this, text] { m_model->newTab(summit::SearchURL(text), true, selectedTab()); });
+            [this, text] {
+                if (auto* tab = selectedTab())
+                    browser().searchFor(*tab, text);
+            });
         // On this computer, in the Translate window (#334), as air/OS's.
         menu->addAction(QStringLiteral("Translate Selection"), this, [this, text] { showTranslateText(QString::fromStdString(text)); });
         menu->addAction(QStringLiteral("Speak"), this, [this] {

@@ -6,6 +6,8 @@
 #include "core/DarkPages.h"
 #include "core/SelectionSearch.h"
 
+#include "PagePictures.h"
+
 #include <wpe/webkit.h>
 
 #include <cstdint>
@@ -42,6 +44,9 @@ public:
     bool pictureInPictureAllowed(const Tab&) const;
     void allowPictureInPicture(Tab&, bool);
 
+    // Capture Visible Page, Full Page and Area (#711).
+    PagePictures& pictures() { return fPagePictures; }
+
     // Dark Pages: whether they are on for the tab now, and the site's switch.
     bool darkPagesActive(const Tab&) const;
     bool darkens(const Tab&) const;
@@ -51,6 +56,8 @@ public:
     void sitesChanged();
     // What a page shows before it paints, for a tab of this browser.
     bool darkBackground(const Tab&) const;
+    // Whether the page's own background was made dark (applyBackground).
+    static bool hasDarkBackground(WebKitWebView*);
 
 private:
     struct DarkGroup {
@@ -72,6 +79,7 @@ private:
 
     Browser& fBrowser;
     summit::autopip::Controller fPictures;
+    PagePictures fPagePictures;
     DarkGroup fDark[2]; // the ordinary tabs', and those that are not recorded
     bool fDesktopDark = false;
 };

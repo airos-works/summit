@@ -26,6 +26,7 @@ void SetBackground(WebKitWebView* view, bool dark)
 
 PageTools::PageTools(Browser& browser)
     : fBrowser(browser)
+    , fPagePictures(browser)
 {
 }
 
@@ -80,11 +81,15 @@ void PageTools::settingsChanged()
             window->delegate()->selectionSearch(nullptr);
         if (!fBrowser.profile().hideToolbarWhileScrolling)
             window->showScrolledChrome();
+        // The menus' switches.
+        if (Tab* tab = window->selected(); tab && window->delegate())
+            window->delegate()->tabChanged(*tab, SecurityChanged);
     }
 }
 
 void PageTools::pageStarting(Tab& tab)
 {
+    fPagePictures.left(tab);
     applyBackground(tab);
     if (tab.window().selected() == &tab) {
         tab.window().showScrolledChrome();
@@ -101,7 +106,10 @@ void PageTools::pageCommitted(Tab& tab)
 
 void PageTools::pageGone(Tab& tab)
 {
+    fPagePictures.left(tab);
     fPictures.PageGone(tab.id());
+    if (tab.window().selected() == &tab && tab.window().delegate())
+        tab.window().delegate()->selectionSearch(nullptr);
     // The last private tab takes what was found out about its sites with it.
     if (!tab.unrecorded() || !fDark[1].verdicts.Size())
         return;
@@ -124,6 +132,7 @@ void PageTools::pictureMessage(WebKitUserContentManager* manager, const std::str
 
 void PageTools::tabLeft(Tab& tab)
 {
+    fPagePictures.left(tab);
     const auto& settings = fBrowser.profile().autoPictureInPicture;
     if (!settings.enabled || !tab.view() || fBrowser.quitting())
         return;
@@ -235,6 +244,11 @@ bool PageTools::darkBackground(const Tab& tab) const
     // White for a site that stays as it is.
     const auto host = summit::PageTweakHost(tab.url());
     return !fBrowser.profile().darkPages.offSites.contains(host);
+}
+
+bool PageTools::hasDarkBackground(WebKitWebView* view)
+{
+    return view && g_object_get_data(G_OBJECT(view), kDarkBackground);
 }
 
 void PageTools::applyBackground(Tab& tab)

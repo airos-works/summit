@@ -5,6 +5,7 @@
 // extend-content-to-top-edge), so showing them does not lay the page out
 // again; the vertical tabs' sidebar pushes it aside. docs/browser-ui.md.
 #include "BrowserWindow.h"
+#include "SlidePane.h"
 #include "WebViewWidget.h"
 
 #include <algorithm>
@@ -55,7 +56,7 @@ void BrowserWindow::installChrome()
     // Every pointer move in the window, the page's included, and those of a
     // drag (a tab from this strip or another window's).
     auto moved = +[](GtkEventController* controller, double x, double y, BrowserWindow* self) {
-        if (!self->fModel || !self->fModel->chromeHides())
+        if (!self->fModel || !self->fModel->chromeTracksPointer())
             return;
         auto* window = gtk_event_controller_get_widget(controller);
         graphene_point_t in = GRAPHENE_POINT_INIT(static_cast<float>(x), static_cast<float>(y)), out;
@@ -85,7 +86,7 @@ void BrowserWindow::installChrome()
         const auto type = gdk_event_get_event_type(event);
         if (type == GDK_BUTTON_RELEASE || type == GDK_TOUCH_END || type == GDK_TOUCH_CANCEL)
             self->fChromePressed = false;
-        else if ((type == GDK_BUTTON_PRESS || type == GDK_TOUCH_BEGIN) && self->fModel && self->fModel->chromeHides()) {
+        else if ((type == GDK_BUTTON_PRESS || type == GDK_TOUCH_BEGIN) && self->fModel && self->fModel->chromeTracksPointer()) {
             const auto use = self->chromeExtent();
             double x = 0;
             double y = 0;
@@ -100,6 +101,7 @@ void BrowserWindow::installChrome()
     // The sidebar begins under the bars while both are revealed.
     g_signal_connect(fToolbarView, "notify::top-bar-height", G_CALLBACK(+[](AdwToolbarView*, GParamSpec*, BrowserWindow* self) {
         self->placeSidebar();
+        self->slideBars();
     }), this);
     // Going on from the address field with Tab: the sidebar shows as well,
     // to be reached by the keyboard.
@@ -128,7 +130,7 @@ void BrowserWindow::installChrome()
 BrowserWindow::ChromeInUse BrowserWindow::chromeExtent() const
 {
     ChromeInUse use;
-    use.top = adw_toolbar_view_get_top_bar_height(ADW_TOOLBAR_VIEW(fToolbarView));
+    use.top = fBarsSliding ? fBarsHeight : adw_toolbar_view_get_top_bar_height(ADW_TOOLBAR_VIEW(fToolbarView));
     use.side = gtk_widget_get_visible(fTabSidebar) ? gtk_widget_get_width(fTabSidebar) : 0;
     return use;
 }
@@ -160,9 +162,29 @@ void BrowserWindow::placeSidebar()
 {
     if (!fModel || !fTabSidebar)
         return;
-    const int height = fModel->chromeHides() ? adw_toolbar_view_get_top_bar_height(ADW_TOOLBAR_VIEW(fToolbarView)) : 0;
+    const int height = fModel->chromeModeHides() ? adw_toolbar_view_get_top_bar_height(ADW_TOOLBAR_VIEW(fToolbarView)) : 0;
     if (gtk_widget_get_margin_top(fTabSidebar) != height)
         gtk_widget_set_margin_top(fTabSidebar, height);
+}
+
+// The page begins where the bars end, in every step of their slide.
+void BrowserWindow::slideBars()
+{
+    if (!fSlidePane)
+        return;
+    const int height = adw_toolbar_view_get_top_bar_height(ADW_TOOLBAR_VIEW(fToolbarView));
+    SetSlidePaneOffset(fSlidePane, fBarsSliding ? height : 0);
+    // They are back: now the page gets its size below them.
+    if (fBarsSliding && fBarsBack && height >= fBarsHeight && fModel && !fModel->chromeScrolledAway()) {
+        g_source_remove(fBarsBack);
+        fBarsBack = g_idle_add(+[](gpointer data) -> gboolean {
+            auto* self = static_cast<BrowserWindow*>(data);
+            self->fBarsBack = 0;
+            self->fBarsSliding = false;
+            self->chromeChanged();
+            return G_SOURCE_REMOVE;
+        }, this);
+    }
 }
 
 void BrowserWindow::chromeChanged()
@@ -178,7 +200,26 @@ void BrowserWindow::chromeChanged()
     // The focus does not stay in bars that go.
     if (!shown.top && focusInChrome())
         focusPage();
-    adw_toolbar_view_set_extend_content_to_top_edge(ADW_TOOLBAR_VIEW(fToolbarView), fModel->chromeHides());
+    const bool away = fModel->chromeScrolledAway() && !fFullscreenPage;
+    if (fBarsBack)
+        g_source_remove(std::exchange(fBarsBack, 0));
+    if (away && !fBarsSliding) {
+        fBarsSliding = true;
+        fBarsHeight = adw_toolbar_view_get_top_bar_height(ADW_TOOLBAR_VIEW(fToolbarView));
+    } else if (fModel->chromeModeHides() || fFullscreenPage) {
+        fBarsSliding = false;
+    } else if (!away && fBarsSliding) {
+        // Back in their place soon (slideBars), or surely by then.
+        fBarsBack = g_timeout_add(500, +[](gpointer data) -> gboolean {
+            auto* self = static_cast<BrowserWindow*>(data);
+            self->fBarsBack = 0;
+            self->fBarsSliding = false;
+            self->chromeChanged();
+            return G_SOURCE_REMOVE;
+        }, this);
+    }
+    slideBars();
+    adw_toolbar_view_set_extend_content_to_top_edge(ADW_TOOLBAR_VIEW(fToolbarView), fModel->chromeModeHides() || fBarsSliding);
     adw_toolbar_view_set_reveal_top_bars(ADW_TOOLBAR_VIEW(fToolbarView), !fFullscreenPage && shown.top);
     gtk_widget_set_visible(fRevealStrip, shown.strip && !fFullscreenPage);
     if (!shown.status)

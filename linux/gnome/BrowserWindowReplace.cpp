@@ -137,6 +137,7 @@ void BrowserWindow::showReplaceBar(bool show)
 {
     auto* tab = selectedTab();
     if (show && tab && tab->view()) {
+        selectionSearch(nullptr);
         showFindBar(false);
         gtk_widget_set_visible(fReplaceBar, TRUE);
         fReplace.start(*tab);

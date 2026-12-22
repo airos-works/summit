@@ -144,6 +144,7 @@ void BrowserWindow::showReplaceBar(bool show)
 {
     auto* tab = selectedTab();
     if (show && tab && tab->view()) {
+        selectionSearch(nullptr);
         if (m_findBar->isVisible())
             showFindBar(false);
         m_replaceBar->show();

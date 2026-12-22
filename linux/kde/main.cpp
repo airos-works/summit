@@ -410,6 +410,7 @@ void showPreferences(QWidget* parent, const std::string& page)
         Browser::shared().saveSoon();
     });
     browsingForm->addRow(freeze);
+    summit::kde::addPageToolRows(browsing, browsingForm);
     auto* appearance = new QGroupBox(QStringLiteral("Appearance"), dialog);
     auto* appearanceForm = new QFormLayout(appearance);
     auto* vertical = new QCheckBox(QStringLiteral("Show vertical tabs on the left"), appearance);

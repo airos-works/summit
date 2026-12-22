@@ -112,7 +112,7 @@ void Browser::askOffTheRecord(Tab& tab, const std::string& url, const char* reas
     const std::string link = std::string(kSafetyScheme) + ":";
     const std::string why = !strcmp(reason, "header") ? host + " asks" : host + " is on a list of sites that ask";
     // As air/OS's prompt: a question, not a warning (the system's colours).
-    std::string html = "<!DOCTYPE html><html><head><meta charset=utf-8><meta name=viewport content='width=device-width'>"
+    std::string html = "<!DOCTYPE html><html data-summit-page><head><meta charset=utf-8><meta name=viewport content='width=device-width'>"
         "<meta http-equiv=Content-Security-Policy content=\"default-src 'none'; style-src 'unsafe-inline'\">"
         "<title>Visit Off the Record?</title><style>"
         ":root{color-scheme:light dark}body{font:15px system-ui,sans-serif;margin:0;display:flex;"

@@ -69,6 +69,8 @@ QGroupBox* linksGroup(QWidget* parent);
 QGroupBox* mouseGroup(QWidget* parent);
 QGroupBox* siteDefaultsGroup(QWidget* parent);
 void addMemorySaverRow(QFormLayout*, QWidget* parent);
+// The page's tools (#719, #720, #739; PagePreferences.cpp).
+void addPageToolRows(QWidget* parent, QFormLayout*);
 QWidget* syncPage(QWidget* parent);
 QWidget* networkPage(QWidget* parent);
 // Preferences › Containers (#634, #635, ContainerPreferences.cpp).
@@ -456,6 +458,10 @@ private:
     void useForFind(const std::string& text);
     // Find and Replace in the page's fields (#710, BrowserWindowReplace.cpp).
     QWidget* buildReplaceBar(QWidget* parent);
+    // BrowserWindowPageTools.cpp (#719, #720, #739).
+    void installPageTools(QMenu* view);
+    void addCaptures(QMenu* file);
+    void selectionSearch(const summit::selectionsearch::Selection*) override;
     void showReplaceBar(bool show);
     void openInNewWindow(const QString& url);
     // Extensions (BrowserWindowExtensions.cpp).
@@ -522,7 +528,8 @@ private:
     bool focusInChrome() const;
     bool bookmarksBarWanted() const;
     void showChromeParts();
-    void focusPage();
+    void focusPage() override;
+    void copyPicture(const std::string& png) override;
     void withChrome(std::function<void()>);
     void openExtensionPopup(const summit::desktop::Extensions::Popup&);
     QAction* m_compactMode = nullptr;
@@ -530,6 +537,13 @@ private:
     QWidget* m_revealStrip = nullptr; // Focus Mode's line at the top
     QPointer<QObject> m_chromeWindow; // whose events chromePointerEvent sees
     bool m_chromePressed = false; // a button pressed in the chrome is down
+    // The bars go while the page is scrolled down (#732).
+    void slideBars();
+    class QVariantAnimation* m_barsSlide = nullptr;
+    QLabel* m_barsPicture = nullptr; // of the bars, while they slide
+    bool m_barsAim = false; // where they go: away
+    bool m_barsAway = false; // hidden, or still a picture
+    int m_barsHeight = 0;
     int m_chromeWanted = 0; // withChrome's waits
     uint64_t m_popupSerial = 0; // the extension popup asked for last
 
@@ -563,6 +577,7 @@ private:
     QWidget* m_findBar = nullptr;
     QLineEdit* m_findEntry = nullptr;
     summit::desktop::ReplaceSession m_replace;
+    class SelectionSearchButton* m_selectionSearch = nullptr;
     QWidget* m_replaceBar = nullptr;
     QLineEdit* m_replaceFind = nullptr;
     QLineEdit* m_replaceWith = nullptr;

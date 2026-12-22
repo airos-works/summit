@@ -686,6 +686,7 @@ void ShowPreferences(GtkApplication* application, const std::string& page)
         Browser::shared().saveSoon();
     }), nullptr);
     adw_preferences_group_add(ADW_PREFERENCES_GROUP(searching), freeze);
+    summit::gnome::AddPageToolRows(ADW_PREFERENCES_GROUP(searching));
     adw_preferences_page_add(ADW_PREFERENCES_PAGE(general), ADW_PREFERENCES_GROUP(searching));
     adw_preferences_page_add(ADW_PREFERENCES_PAGE(general), ADW_PREFERENCES_GROUP(ownEngines));
 

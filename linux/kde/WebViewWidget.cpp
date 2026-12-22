@@ -6,6 +6,8 @@
 #include "common/FrameStats.h"
 #include "common/Keymap.h"
 #include "common/PageCommands.h"
+#include "common/PageTools.h"
+#include "core/DarkPages.h"
 
 #include <QCursor>
 #include <QGuiApplication>
@@ -371,10 +373,14 @@ void WebViewWidget::paintGL()
         m_pending = nullptr;
         m_renderedPending = m_current;
     }
-    // White, or the neutral background around a page in Responsive Design Mode.
+    // White, a dark page's colour (#739), or the neutral background around a
+    // page in Responsive Design Mode.
     if (m_pageSize.isValid())
         glClearColor(0.55f, 0.55f, 0.57f, 1);
-    else
+    else if (summit::desktop::PageTools::hasDarkBackground(m_webView)) {
+        constexpr float shade = (summit::darkpages::kBackground & 0xff) / 255.0f;
+        glClearColor(shade, shade, shade, 1);
+    } else
         glClearColor(1, 1, 1, 1);
     glClear(GL_COLOR_BUFFER_BIT);
     if (!m_current)

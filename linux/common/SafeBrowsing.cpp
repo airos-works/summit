@@ -284,7 +284,7 @@ std::string WarningPage(const std::string& title, const std::string& explanation
     const std::string& url, const std::string& token)
 {
     const std::string link = std::string(kSafetyScheme) + ":";
-    return "<!DOCTYPE html><html><head><meta charset=utf-8><meta name=viewport content='width=device-width'>"
+    return "<!DOCTYPE html><html data-summit-page><head><meta charset=utf-8><meta name=viewport content='width=device-width'>"
            "<meta http-equiv=Content-Security-Policy content=\"default-src 'none'; style-src 'unsafe-inline'\">"
            "<title>" + summit::EscapeHTML(title) + "</title><style>"
            "body{font:15px system-ui,sans-serif;margin:0;display:flex;min-height:100vh;align-items:center;justify-content:center;"

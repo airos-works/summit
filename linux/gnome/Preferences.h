@@ -41,6 +41,8 @@ void AddClosingGroup(AdwPreferencesPage*);
 // Links and Mouse (#715, #717; LinkPreferences.cpp, MousePreferences.cpp).
 void AddLinksGroup(AdwPreferencesPage*);
 void AddMouseGroup(AdwPreferencesPage*);
+// The page's tools (#719, #720, #739; PagePreferences.cpp).
+void AddPageToolRows(AdwPreferencesGroup*);
 void AddSiteDefaultsGroups(AdwPreferencesPage*);
 void AddMemorySaverRow(AdwPreferencesGroup*);
 void AddSitePermissionsPage(AdwPreferencesDialog*);

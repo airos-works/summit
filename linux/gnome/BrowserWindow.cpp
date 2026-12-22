@@ -1,5 +1,6 @@
 // Summit for GNOME: a browser window (BrowserWindow.h).
 #include "BrowserWindow.h"
+#include "SlidePane.h"
 #include "ui/RemoteControlIcon.h"
 #include "Preferences.h"
 #include "core/BookmarkQueries.h"
@@ -878,6 +879,9 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     g_menu_append_section(viewMenu, nullptr, G_MENU_MODEL(fSpacesMenu));
     g_object_unref(fSpacesMenu);
     g_menu_append(viewMenu, "Page Tweaks…", "win.page-tweaks");
+    g_menu_append(viewMenu, "Dark Pages", "win.dark-pages");
+    g_menu_append(viewMenu, "Dark Page on This Site", "win.dark-page-site");
+    g_menu_append(viewMenu, "Automatic Picture in Picture on This Site", "win.auto-pip-site");
     g_menu_append_submenu(section, "View", G_MENU_MODEL(viewMenu));
     g_object_unref(viewMenu);
     g_menu_append_submenu(section, "Accessibility", G_MENU_MODEL(aids));
@@ -902,6 +906,12 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     g_menu_append(section, "Print…", "win.print");
     g_menu_append(section, "Save as PDF…", "win.save-pdf");
     g_menu_append(section, "Save Page As…", "win.save-page");
+    auto* capture = g_menu_new();
+    g_menu_append(capture, "Capture Visible Page", "win.capture-visible");
+    g_menu_append(capture, "Capture Full Page", "win.capture-page");
+    g_menu_append(capture, "Capture Area", "win.capture-area");
+    g_menu_append_submenu(section, "Capture", G_MENU_MODEL(capture));
+    g_object_unref(capture);
     g_menu_append(section, "Copy Clean Link", "win.copy-clean-link");
     g_menu_append(section, "Copy Address", "win.copy-address");
     g_menu_append(section, "Copy as Markdown", "win.copy-markdown");
@@ -1598,7 +1608,8 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
         }), this);
         gtk_widget_add_controller(panes, release);
     }
-    adw_toolbar_view_set_content(ADW_TOOLBAR_VIEW(fToolbarView), panes);
+    fSlidePane = NewSlidePane(panes);
+    adw_toolbar_view_set_content(ADW_TOOLBAR_VIEW(fToolbarView), fSlidePane);
     updateTabLayout();
     adw_toolbar_view_set_top_bar_style(ADW_TOOLBAR_VIEW(fToolbarView), ADW_TOOLBAR_RAISED);
     fActionOverlay = gtk_overlay_new();
@@ -1987,6 +1998,7 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     installDrops();
     installDeviceActions();
     installLinkActions();
+    installPageTools();
     installExtensionActions();
     updateToolbar();
     updateBookmarksBar();
@@ -1996,6 +2008,8 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
         if (gtk_window_is_active(window) && self->fModel)
             browser().windowFocused(*self->fModel);
         else if (self->fModel) self->fModel->endCycle(true);
+        if (!gtk_window_is_active(window))
+            self->selectionSearch(nullptr);
     }), this);
 }
 
@@ -2083,6 +2097,8 @@ void BrowserWindow::closed()
     if (GdkSurface* surface = gtk_native_get_surface(GTK_NATIVE(fWindow)))
         g_signal_handlers_disconnect_by_data(surface, this);
     disconnectHandlers(fWindow, this);
+    if (fBarsBack)
+        g_source_remove(std::exchange(fBarsBack, 0));
     // And the window's actions (a shortcut while it goes).
     if (gchar** names = g_action_group_list_actions(G_ACTION_GROUP(fWindow))) {
         for (gchar** name = names; *name; ++name) {
@@ -2491,7 +2507,8 @@ void BrowserWindow::installActions()
                 browser().saveLinkAs(*tab, g_variant_get_string(parameter, nullptr));
         }, "s" },
         { "search", [](BrowserWindow* self, GVariant* parameter) {
-            self->fModel->newTab(summit::SearchURL(g_variant_get_string(parameter, nullptr)), true, self->selectedTab());
+            if (auto* tab = self->selectedTab())
+                browser().searchFor(*tab, g_variant_get_string(parameter, nullptr));
         }, "s" },
         { "editing", [](BrowserWindow* self, GVariant* parameter) {
             if (auto* tab = self->selectedTab(); tab && tab->view())
@@ -3890,6 +3907,7 @@ void BrowserWindow::updateToolbar()
         g_simple_action_set_enabled(G_SIMPLE_ACTION(action), web && !tab->unrecorded());
         g_simple_action_set_state(G_SIMPLE_ACTION(action), g_variant_new_boolean(web && browser().hardeningFor(*tab).enabled));
     }
+    updatePageTools();
     bool loading = tab && tab->loading();
     gtk_button_set_icon_name(GTK_BUTTON(fReload), loading ? "process-stop-symbolic" : "view-refresh-symbolic");
     gtk_widget_set_tooltip_text(fReload, loading ? "Stop" : "Reload");
@@ -4261,6 +4279,7 @@ std::string_view CommandAction(std::string_view id)
         {"reopen-closed-tab", "win.reopen-tab"}, {"close-tab", "win.close-tab"}, {"reload", "win.reload"},
         {"reader", "win.reader"}, {"picture-in-picture", "win.picture-in-picture"}, {"translate-page", "win.translate-page"},
         {"find", "win.find"}, {"find-replace", "win.find-replace"}, {"print", "win.print"}, {"save-page", "win.save-page"}, {"save-pdf", "win.save-pdf"},
+        {"capture-visible", "win.capture-visible"}, {"capture-page", "win.capture-page"}, {"capture-area", "win.capture-area"},
         {"view-source", "win.view-source"}, {"developer-tools", "win.inspector"}, {"responsive-design", "win.responsive-design"},
         {"zoom-in", "win.zoom-in"}, {"zoom-out", "win.zoom-out"}, {"actual-size", "win.zoom-reset"}, {"bookmark", "win.bookmark"},
         {"show-bookmarks", "win.show-bookmarks"}, {"show-history", "win.history"}, {"clear-history", "app.clear-data"},
@@ -4377,6 +4396,7 @@ void BrowserWindow::focusAddressField()
 
 void BrowserWindow::showFindBar(bool show)
 {
+    selectionSearch(nullptr);
     if (show)
         showReplaceBar(false);
     gtk_search_bar_set_search_mode(GTK_SEARCH_BAR(fFindBar), show);
@@ -4500,6 +4520,7 @@ void BrowserWindow::tabSelected(Tab& tab)
     if (gtk_search_bar_get_search_mode(GTK_SEARCH_BAR(fFindBar)))
         gtk_search_bar_set_search_mode(GTK_SEARCH_BAR(fFindBar), FALSE);
     showReplaceBar(false);
+    selectionSearch(nullptr);
     // The new tab's website colour (#643) and the cards of the others (#646).
     if (browser().profile().useWebsiteColors)
         websiteColorChanged();

@@ -194,7 +194,8 @@ const look = (settled) => {
     // Before the style comes to a new site, too.
     if (settled || styled()) parts();
   }
-  if (!settled || sent === dark) return;
+  // The browser's own page about an address that did not load is not the site's.
+  if (!settled || sent === dark || root.hasAttribute('data-summit-page')) return;
   sent = dark;
   try { Promise.resolve(handler.postMessage(JSON.stringify({ url: location.href.slice(0, 2048), dark, top: window === top }))).catch(() => {}); } catch (error) { }
 };
