@@ -134,6 +134,13 @@ PageTweak SanitizedTweak(PageTweak tweak)
     return tweak;
 }
 
+std::string DarkPageRules(const std::string& root)
+{
+    return root + " { -apple-color-filter: apple-invert-lightness() !important; background-color: white; color: black; }\n"
+        + root + " :any-link { color: #0000ee; }\n"
+        + root + " :visited { color: #551a8b; }\n";
+}
+
 std::string PageTweakStyleSheet(const PageTweak& tweak)
 {
     std::string sheet;
@@ -149,15 +156,10 @@ std::string PageTweakStyleSheet(const PageTweak& tweak)
         // colours) are painted without the filter, so the root's text and
         // the links get plain colours too, which the page's own rules
         // still override.
-        auto dark = [](const std::string& root) {
-            return root + " { -apple-color-filter: apple-invert-lightness() !important; background-color: white; color: black; }\n"
-                + root + " :any-link { color: #0000ee; }\n"
-                + root + " :visited { color: #551a8b; }\n}\n";
-        };
         sheet += "@media (prefers-color-scheme: dark) {\n"
-            + dark(":root:not(:has(meta[name=\"color-scheme\" i][content*=\"dark\" i]))")
+            + DarkPageRules(":root:not(:has(meta[name=\"color-scheme\" i][content*=\"dark\" i]))") + "}\n"
             + "@media not (prefers-color-scheme: dark) {\n"
-            + dark(":root:not(:has(meta[name=\"color-scheme\" i][content*=\"dark\" i]:not([content*=\"light\" i])))");
+            + DarkPageRules(":root:not(:has(meta[name=\"color-scheme\" i][content*=\"dark\" i]:not([content*=\"light\" i])))") + "}\n";
     }
     if (const auto family = TweakFontFamily(tweak.font); !family.empty()) {
         // Not code, maths or icon fonts (Font Awesome, Material Symbols...).

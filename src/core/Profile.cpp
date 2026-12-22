@@ -690,6 +690,8 @@ Profile Profile::FromJSON(const json& j, std::string& error)
         if (auto rules = j.find("linkRouting"); rules != j.end()) profile.linkRouting = routing::FromJson(*rules);
         if (auto folders = j.find("liveFolders"); folders != j.end()) profile.liveFolders = live::FromJson(*folders);
         if (auto settings = j.find("mouse"); settings != j.end()) profile.mouse = mouse::FromJson(*settings);
+        if (auto dark = j.find("darkPages"); dark != j.end()) profile.darkPages = darkpages::FromJson(*dark);
+        if (auto sites = j.find("darkPageSites"); sites != j.end()) profile.darkPageSites = darkpages::Verdicts::From(*sites);
         if (auto pip = j.find("autoPictureInPicture"); pip != j.end()) profile.autoPictureInPicture = autopip::FromJson(*pip);
         if (auto saver = j.find("memorySaver"); saver != j.end() && saver->is_string())
             profile.memorySaver = memory::ModeName(memory::ParseMode(saver->get_ref<const std::string&>()));
@@ -1799,6 +1801,7 @@ std::string Profile::Serialize() const
                 {"linkPreviewClick", tabPreferences.linkPreviewClick}, {"switchToOpen", tabPreferences.switchToOpen}}},
             {"selectionSearchButton", selectionSearchButton}, {"hideToolbarWhileScrolling", hideToolbarWhileScrolling},
             {"autoPictureInPicture", autopip::ToJson(autoPictureInPicture)},
+            {"darkPages", darkpages::ToJson(darkPages)}, {"darkPageSites", darkPageSites.Json()},
             {"startUnloaded", startUnloaded}, {"startPages", startPages},
             {"closeWarnings", {{"window", closeWarnings.window}, {"group", closeWarnings.group}, {"downloads", closeWarnings.downloads}}},
             {"blockNotificationRequests", blockNotificationRequests}, {"mutedSites", mutedSites},
@@ -2208,6 +2211,9 @@ bool Profile::ForgetVisitsBetween(int64_t start, int64_t end, std::vector<std::s
         return redirect.visited >= start / 1000000 && redirect.visited <= end / 1000000
             && (!selected || selected(redirect.url) || selected(redirect.target));
     }) != 0;
+    changed |= darkPageSites.ForgetBetween(start / 1000000, end / 1000000, [&](const std::string& host) {
+        return !selected || selected("https://" + host + "/");
+    });
     history.erase(std::remove_if(history.begin(), history.end(), [&](PageRecord& page) {
         if (selected && !selected(page.url)) return false;
         auto times = HistoryVisitTimes(page);
@@ -2260,6 +2266,7 @@ bool Profile::SetDownloadTitle(const std::string& url, int64_t startedMicros, co
 size_t Profile::ForgetSiteHistory(const std::string& site)
 {
     if (site.empty()) return 0;
+    darkPageSites.Forget([&](const std::string& host) { return RegistrableDomain(host) == site; });
     ForgetClosedPages([&](const PageRecord& page, int64_t) { return RegistrableDomain(page.url) == site; });
     std::erase_if(typedRedirects, [&](const auto& redirect) {
         return RegistrableDomain(redirect.url) == site || RegistrableDomain(redirect.target) == site;
@@ -2302,6 +2309,8 @@ bool Profile::ForgetSite(const std::string& site)
     // Muted (#730), opened at start (#728), and link rules about it (#715).
     changed |= std::erase_if(mutedSites, ofSite) > 0;
     changed |= std::erase_if(autoPictureInPicture.offSites, ofSite) > 0;
+    changed |= std::erase_if(darkPages.offSites, ofSite) > 0;
+    changed |= darkPageSites.Forget(ofSite);
     changed |= std::erase_if(startPages, ofSite) > 0;
     changed |= std::erase_if(linkRouting.rules, [&](const routing::Rule& rule) {
         auto host = rule.match == routing::Match::Any ? std::string() : rule.text.substr(0, rule.text.find('/'));
@@ -2321,6 +2330,7 @@ void Profile::ClearHistory()
     recentlyCleaned.clear();
     commandPicks.clear();
     typedRedirects.clear();
+    darkPageSites.Clear();
 }
 
 bool Profile::RememberTypedRedirect(TypedRedirect redirect, int64_t now)

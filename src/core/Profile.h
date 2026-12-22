@@ -1,5 +1,6 @@
 #pragma once
 #include "AutoPictureInPicture.h"
+#include "DarkPages.h"
 #include "OwnConnections.h"
 #include "NetworkSettings.h"
 #include "Bookmarks.h"
@@ -411,6 +412,10 @@ struct Profile {
     // Automatic Picture in Picture (#719, AutoPictureInPicture.h) and the
     // sites it is off for.
     autopip::Settings autoPictureInPicture;
+    // Dark Pages (#739, DarkPages.h). What is known of each site goes with
+    // the history and is never synced.
+    darkpages::Settings darkPages;
+    darkpages::Verdicts darkPageSites;
     // Whether Summit starts with the windows and tabs open when it last quit
     // (or the system shut down), where they were; otherwise with one window.
     bool restoreSession = true;

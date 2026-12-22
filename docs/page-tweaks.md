@@ -99,3 +99,33 @@ watches the page for changes: five times the CPU on GitHub, and 200 MiB
 more on the Guardian, whose load took 11.8 s instead of 2.8 s. (Dark
 Reader was measured on the previous engine build, whose plain runs were
 7.0 s, 7.7 s and 26.6 s.)
+
+## Dark Pages: every site without a dark version (#739)
+
+Off by default (`darkPages` in the profile, synced, with the sites it is off
+for). The shared part is `src/core/DarkPages.{h,cpp}`. While pages see the dark
+appearance, sites that stay light get the dark style of Page Tweaks above.
+
+- A script in an isolated world decides whether a page is dark by itself, from
+  the background of the page or of the element that holds nearly all of it, and
+  from what is seen at 36 places of the view for applications without one. A page
+  that only declares `color-scheme` but stays white counts as light.
+- The answer is remembered by host (`darkPageSites`, at most 1,000 hosts, 180
+  days, the day only), so the style is there before the first paint of the next
+  visit. A new site turns dark about a second after it has loaded. Clearing the
+  history and Forget This Site remove it. It is never synced.
+- A dark page of a light site is left alone (`data-summit-dark="off"` on its root
+  element); three in a row make it a dark site.
+- Private windows start with nothing remembered, since a page can find out that
+  it is painted dark and so that it was visited before. Tor windows never do it.
+- Pictures, video and canvas keep their colours. So do background pictures: light
+  text or dark text that a site puts on one can become hard to read (apple.com's
+  first banner). Page Tweaks or the site's switch turn it off there.
+
+Checked in Summit for Linux on 22 December 2026 with 23 sites, the dark
+appearance set through the inspector and the style put into the page: ten
+had a dark version and were left alone (example.com, GitHub, MDN, YouTube, Steam, DuckDuckGo,
+Discord, Lobsters, Haiku, Reddit), the others (Wikipedia, BBC, GOV.UK, Stack
+Overflow, Python, Arch Linux, Debian, W3C, kernel.org, Hacker News, Rust,
+Apple, The Guardian) were recognised as light, before and after the style. The
+second visit from the first paint needs a front end and is not checked yet.

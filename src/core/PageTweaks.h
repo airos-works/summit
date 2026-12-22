@@ -60,6 +60,9 @@ PageTweak SanitizedTweak(PageTweak tweak);
 
 // The host's style sheet ("" when it needs none).
 std::string PageTweakStyleSheet(const PageTweak&);
+// The rules that turn a page dark, for the root elements the selector names;
+// DarkPages.h uses them too.
+std::string DarkPageRules(const std::string& root);
 // The host's script, for the browser's isolated world at document start in
 // the top frame ("" when it needs none).
 std::string PageTweakScript(const PageTweak&);
