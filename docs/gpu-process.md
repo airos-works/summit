@@ -264,9 +264,9 @@ WebGL, WebGPU when on, capture, and recovery after the GPU process exits.
    (DMA-BUF targets, memfd tiles).
 7. GPU tile painting in the GPU process where it measures faster (NVK).
 
-Status, 23 December 2026: steps 1 and 2, damage, step 3 (not tested on
-zink yet, see the end), step 4 for WebGL and tiles that follow an animation
-are in, behind the switch. Steps 5, 6 and 7 are to do.
+Status, 23 December 2026: steps 1 and 2, damage, step 3 (tested on NVK, see
+the end), step 4 for WebGL and tiles that follow an animation are in, behind
+the switch. Steps 5, 6 and 7 are to do.
 
 ## Steps 1 and 2: what is in
 
@@ -497,14 +497,46 @@ Summit's side of it, not zink:
   average (the page covered a small part of the screen).
 - An idle page is presented in full after its window moves.
 
+**Measured on 23 December 2026** on a computer with a GTX 1070 (air/OS, NVK
+and zink, 1920x1080 at 60 Hz, a 1121x538 frame). Two runs of 8 s for each
+page, one of them for RGBA frames (`SUMMIT_BGRA_TARGET=0`); CPU is in percent
+of one core, web process + GPU process.
+
+| Page | Off | `=1` | `=1`, RGBA frames |
+| --- | --- | --- | --- |
+| Scrolling text | 7 + 0 | 5 + 5 to 6 | 5 + 8 |
+| Transformed layers | 8 + 0 | 6 + 5 | 6 + 14 |
+| WebGL | 10 to 11 + 14 | 5 + 21 to 22 | 5 + 26 |
+| 2D canvas | 9 + 0 | 17 to 18 + 7 to 8 | 19 + 11 |
+| H.264 video, 30 fps | 10 to 13 + 0 | 42 to 44 + 29 to 30 | not measured |
+
+- Every animated page holds 60.0 fps in all three modes, with no interval
+  over 25 ms; the video plays at 30 fps with no frame dropped.
+- The GPU process presents 94 % of the frames of the animated pages directly.
+  The rest go through app_server on purpose, to keep its copy of the page
+  current. RGBA frames are never presented (-2) and cost app_server 4 %
+  instead of 1 %.
+- Copies wait for the scan as they do with the switch off.
+- After the GPU process was killed, and after it was stopped for 25 s, a page
+  with four WebGL canvases came back complete (one try each).
+- Speedometer 3.1, one run each from a local copy: 13.9 +- 0.70 off,
+  14.2 +- 0.79 on. That is no difference.
+- Video frames that a decoder hands out as planes crashed the web process with
+  `=1`: their buffers said they were native images. They have a type of their
+  own now. The same change for camera and WebRTC pictures is not tested.
+
+A video costs six to seven times the CPU because each picture is converted and
+read back in the web process (14 ms), sent as 8 MB of pixels and uploaded
+again.
+
 **What stands between `=1` and the default:**
 
-- A run on a real GPU: direct present, scan timing and completion on zink
-  (NVK, then radv and Panfrost) are not tested.
+- radv, Panfrost and V3D are not tested.
 - 2D canvas and video frames are drawn and read back in the web process
-  (step 5, #524). Accelerated 2D canvas is 2.3 times faster than a CPU
-  canvas on the X399 (59.9 against 26.3 fps, 1500 arcs and 3000 lines), so
-  it has to move to the GPU process, not fall back to the CPU.
+  (step 5, #524), which the table above shows as their extra CPU.
+  Accelerated 2D canvas is 2.3 times faster than a CPU canvas on the X399
+  (59.9 against 26.3 fps, 1500 arcs and 3000 lines), so it has to move to
+  the GPU process, not fall back to the CPU.
 - WebGL frames are still read back into a bitmap in the GPU process and
   uploaded again to the compositor's context (no shared textures).
 - Tiles are painted on the CPU, which costs MotionMark 619 to 457 on NVK
