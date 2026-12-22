@@ -242,7 +242,10 @@ AdwTabPage* BrowserWindow::pageForTab(const Tab& tab) const
 {
     // Not while a drag holds the page (out of every window's tab view).
     auto* container = tabContainer(tab);
-    return container && gtk_widget_is_ancestor(container, fTabView) ? adw_tab_view_get_page(ADW_TAB_VIEW(fTabView), container) : nullptr;
+    for (auto* view : { fTabView, fParkedView })
+        if (container && view && gtk_widget_is_ancestor(container, view))
+            return adw_tab_view_get_page(ADW_TAB_VIEW(view), container);
+    return nullptr;
 }
 
 // ---------------------------------------------------------------- building
@@ -304,7 +307,8 @@ GtkWidget* ShortcutsWindow()
             { "New Private Window with Tor", "app.new-tor-window" }, { "New Tor Connection for This Site", "win.new-tor-connection" },
             { "New Tab", "win.new-tab" }, { "Close Tab", "win.close-tab" }, { "Close Window", "win.close-window" },
             { "Reopen Closed Tab", "win.reopen-tab" }, { "Open File", "win.open-file" },
-            { "Next Tab", "win.next-tab" }, { "Previous Tab", "win.previous-tab" }, { "Full Screen", "win.fullscreen" },
+            { "Next Tab", "win.next-tab" }, { "Previous Tab", "win.previous-tab" }, { "Next Space", "win.next-space" },
+            { "Previous Space", "win.previous-space" }, { "Full Screen", "win.fullscreen" },
             { "Compact Mode", "win.compact-mode" }, { "Focus Mode", "win.focus-mode" },
             { "Quit", "app.quit" } } },
         { "Navigation", {
@@ -375,7 +379,15 @@ void AttachTabControls(GtkWidget* widget, AdwTabView* view)
         gtk_popover_set_pointing_to(GTK_POPOVER(menu), &point);
         g_signal_connect_object(menu, "closed", G_CALLBACK(+[](GtkWidget* menu, AdwTabView* view) {
             g_signal_emit_by_name(view, "setup-menu", nullptr);
-            gtk_widget_unparent(menu);
+            // After its item (if one was chosen) has run, which may have
+            // closed or moved the tab: the row stays until then.
+            g_object_ref(gtk_widget_get_parent(menu));
+            g_idle_add_once([](gpointer data) {
+                auto* menu = GTK_WIDGET(data);
+                auto* row = gtk_widget_get_parent(menu);
+                gtk_widget_unparent(menu);
+                g_object_unref(row);
+            }, menu);
         }), view, G_CONNECT_DEFAULT);
         gtk_popover_popup(GTK_POPOVER(menu));
     })), view);
@@ -842,6 +854,9 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     g_menu_append(viewMenu, "Bookmarks Bar", "win.bookmarks-bar");
     g_menu_append(viewMenu, "Compact Mode", "win.compact-mode");
     g_menu_append(viewMenu, "Focus Mode", "win.focus-mode");
+    fSpacesMenu = g_menu_new();
+    g_menu_append_section(viewMenu, nullptr, G_MENU_MODEL(fSpacesMenu));
+    g_object_unref(fSpacesMenu);
     g_menu_append(viewMenu, "Page Tweaks…", "win.page-tweaks");
     g_menu_append_submenu(section, "View", G_MENU_MODEL(viewMenu));
     g_object_unref(viewMenu);
@@ -1518,6 +1533,7 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(fTabSidebar), GTK_POLICY_EXTERNAL, GTK_POLICY_NEVER);
     gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(fTabSidebar), fTabColumn);
     gtk_widget_set_size_request(fTabSidebar, kCollapsedTabWidth, -1);
+    installSpaces();
     const int savedWidth = browser().profile().verticalTabsWidth;
     fExpandedTabWidth = savedWidth ? std::clamp(savedWidth, kMinimumTabWidth, kMaximumTabWidth) : kDefaultTabWidth;
     auto* panes = gtk_paned_new(GTK_ORIENTATION_HORIZONTAL);
@@ -1651,7 +1667,7 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
 
     // Tabs.
     g_signal_connect(fTabView, "notify::selected-page", G_CALLBACK(+[](AdwTabView* view, GParamSpec*, BrowserWindow* self) {
-        if (self->fRemovingTabPage)
+        if (self->fRemovingTabPage || self->fSyncingStrip)
             return;
         self->syncTabSelection();
         self->revealSelectedTab();
@@ -1671,11 +1687,9 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
         return GDK_EVENT_STOP;
     }), this);
     g_signal_connect(fTabView, "page-reordered", G_CALLBACK(+[](AdwTabView*, AdwTabPage* page, int position, BrowserWindow* self) {
-        if (auto* tab = self->tabForPage(page)) {
-            auto index = self->fModel->indexOf(*tab);
-            if (index && static_cast<int>(*index) != position)
-                self->fModel->move(*tab, position);
-        }
+        // The strip's places are those of its tabs alone (#685).
+        if (auto* tab = self->fSyncingStrip ? nullptr : self->tabForPage(page); tab && self->stripPosition(*tab) != position)
+            self->fModel->move(*tab, self->fModel->indexForStrip(position, tab));
     }), this);
     g_signal_connect(fTabView, "indicator-activated", G_CALLBACK(+[](AdwTabView*, AdwTabPage* page, BrowserWindow* self) {
         if (auto* tab = self->tabForPage(page))
@@ -1734,6 +1748,9 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     g_object_unref(tabSection);
     fGroupSection = g_menu_new();
     g_menu_append_section(tabMenu, nullptr, G_MENU_MODEL(fGroupSection));
+    fTabSpaceSection = g_menu_new();
+    g_menu_append_section(tabMenu, nullptr, G_MENU_MODEL(fTabSpaceSection));
+    g_object_unref(fTabSpaceSection);
     tabSection = g_menu_new();
     g_menu_append(tabSection, "Move Tab to New Window", "win.tab-move-window");
     g_menu_append(tabSection, "Close Tab", "win.tab-close");
@@ -1801,8 +1818,8 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
         }
         state("tab-muted", tab->muted());
         g_menu_remove_all(self->fTileWithMenu);
-        for (const auto& other : self->fModel->tabs()) {
-            if (other.get() == tab)
+        for (const Tab* other : self->fModel->stripTabs()) {
+            if (other == tab)
                 continue;
             std::string label = other->displayTitle();
             if (label.size() > 60)
@@ -1812,6 +1829,7 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
         if (auto* action = g_action_map_lookup_action(G_ACTION_MAP(self->fWindow), "tab-untile"))
             g_simple_action_set_enabled(G_SIMPLE_ACTION(action), self->fModel->tilingOf(*tab) != nullptr);
         self->fillTabContainerMenus(*tab);
+        self->fillTabSpaceMenu(*tab);
         // Off the record (#345), as air/OS's tab menu.
         g_menu_remove_all(self->fOtrSection);
         if (tab->offTheRecord())
@@ -1853,16 +1871,18 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
         };
         enable("tab-move-window", self->fModel->tabs().size() > 1);
         enable("tab-group-remove", tab->group() != 0);
-        enable("tab-close-others", self->fModel->tabs().size() > 1);
-        enable("tab-close-right", !self->fModel->tabs().empty() && self->fModel->tabs().back().get() != tab);
-        enable("tab-close-left", std::any_of(self->fModel->tabs().begin(), self->fModel->tabs().end(),
-            [tab, before = true](auto& other) mutable { return (before = before && other.get() != tab) && !other->pinned(); }));
+        const auto strip = self->fModel->stripTabs();
+        enable("tab-close-others", strip.size() > 1);
+        enable("tab-close-right", !strip.empty() && strip.back() != tab);
+        enable("tab-close-left", std::any_of(strip.begin(), strip.end(),
+            [tab, before = true](auto* other) mutable { return (before = before && other != tab) && !other->pinned(); }));
         enable("tab-copy-address", !tab->url().empty());
         enable("tab-unload", tab->view() && !self->fModel->onScreen(*tab));
         enable("tab-forget-site", !Browser::shieldSite(*tab).empty());
     }), this);
     g_signal_connect(fTabView, "page-attached", G_CALLBACK(+[](AdwTabView*, AdwTabPage* page, int position, BrowserWindow* self) {
-        self->pageAttached(page, position);
+        if (!self->fSyncingStrip)
+            self->pageAttached(page, position);
     }), this);
     g_signal_connect(fTabView, "create-window", G_CALLBACK(+[](AdwTabView*, BrowserWindow* self) -> AdwTabView* {
         // Dropped on another window's page: that window takes it (at its end).
@@ -1908,6 +1928,8 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     }), this);
 
     installActions();
+    installSpaceActions();
+    spacesChanged();
     installChrome();
     installTabActions();
     installExtensionActions();
@@ -2096,23 +2118,13 @@ void BrowserWindow::installActions()
             self->updateToolbar();
         } },
         { "next-tab", [](BrowserWindow* self, GVariant*) {
-            auto& tabs = self->fModel->tabs();
-            if (auto* tab = self->selectedTab(); tab && tabs.size() > 1)
-                self->fModel->select(*tabs[(*self->fModel->indexOf(*tab) + 1) % tabs.size()]);
+            self->fModel->selectBeside(1);
         } },
         { "previous-tab", [](BrowserWindow* self, GVariant*) {
-            auto& tabs = self->fModel->tabs();
-            if (auto* tab = self->selectedTab(); tab && tabs.size() > 1)
-                self->fModel->select(*tabs[(*self->fModel->indexOf(*tab) + tabs.size() - 1) % tabs.size()]);
+            self->fModel->selectBeside(-1);
         } },
         { "select-tab", [](BrowserWindow* self, GVariant* parameter) {
-            auto& tabs = self->fModel->tabs();
-            int index = g_variant_get_int32(parameter);
-            // 9 is the last tab, as other browsers do.
-            if (index == 9 && !tabs.empty())
-                self->fModel->select(*tabs.back());
-            else if (index >= 1 && static_cast<size_t>(index) <= tabs.size())
-                self->fModel->select(*tabs[index - 1]);
+            self->fModel->selectNumber(g_variant_get_int32(parameter));
         }, "i" },
         { "open-new-tab", [](BrowserWindow* self, GVariant* parameter) {
             // In the page's container (#528).
@@ -2243,13 +2255,13 @@ void BrowserWindow::installActions()
         } },
         { "tile-previous-tab", [](BrowserWindow* self, GVariant*) {
             auto* tab = self->selectedTab();
-            auto index = tab ? self->fModel->indexOf(*tab) : std::nullopt;
-            if (!index || !*index) {
+            const auto strip = self->fModel->stripTabs();
+            const auto at = std::find(strip.begin(), strip.end(), tab);
+            if (at == strip.end() || at == strip.begin()) {
                 self->toast("There is no tab before this one.");
                 return;
             }
-            Tab& previous = *self->fModel->tabs()[*index - 1];
-            if (auto error = self->fModel->tile(*tab, previous); !error.empty())
+            if (auto error = self->fModel->tile(*tab, **(at - 1)); !error.empty())
                 self->toast(error);
         } },
         { "untile", [](BrowserWindow* self, GVariant*) {
@@ -3480,8 +3492,10 @@ void BrowserWindow::pageAttached(AdwTabPage* page, int position)
     if (Tab* own = fModel->find(id)) {
         // One of this window's own, back after a drag: at its place.
         fPageAreaDrop = false;
-        if (auto index = fModel->indexOf(*own); index && static_cast<int>(*index) != position)
-            adw_tab_view_reorder_page(ADW_TAB_VIEW(fTabView), page, static_cast<int>(*index));
+        if (!fModel->inStrip(*own))
+            syncStrip();
+        else if (const int place = stripPosition(*own); place != position)
+            adw_tab_view_reorder_page(ADW_TAB_VIEW(fTabView), page, place);
         return;
     }
     Tab* tab = nullptr;
@@ -3494,7 +3508,7 @@ void BrowserWindow::pageAttached(AdwTabPage* page, int position)
     auto* source = BrowserWindow::fromWindowId(tab->window().id());
     gAdoptedContainer = container;
     // Dropped on this window's page: at the end.
-    const size_t at = fPageDropTarget ? fModel->tabs().size() : static_cast<size_t>(std::max(position, 0));
+    const size_t at = fPageDropTarget ? fModel->tabs().size() : fModel->indexForStrip(static_cast<size_t>(std::max(position, 0)), nullptr);
     fPageDropTarget = false;
     const bool moved = browser().transferTab(*tab, *fModel, at);
     gAdoptedContainer = nullptr;
@@ -3541,7 +3555,7 @@ void BrowserWindow::applyTileDrop()
 {
     // Until the tab view has every tab's page again (the dragged one comes
     // back when the drag ends).
-    if (!fTileDropTab || adw_tab_view_get_n_pages(ADW_TAB_VIEW(fTabView)) < static_cast<int>(fModel->tabs().size()))
+    if (!fTileDropTab || adw_tab_view_get_n_pages(ADW_TAB_VIEW(fTabView)) < static_cast<int>(fModel->stripTabs().size()))
         return;
     Tab* tab = fModel->find(std::exchange(fTileDropTab, 0));
     Tab* anchor = fModel->find(fTileDropAnchor);
@@ -4295,8 +4309,8 @@ void BrowserWindow::tabInserted(Tab& tab, size_t index)
     // Its page is here already (another window's tab bar moved it).
     if (gAdoptedContainer && GPOINTER_TO_SIZE(g_object_get_data(G_OBJECT(gAdoptedContainer), kTabIdKey)) == tab.id()) {
         tab.interfaceData = gAdoptedContainer;
-        if (auto* page = pageForTab(tab); page && adw_tab_view_get_page_position(ADW_TAB_VIEW(fTabView), page) != static_cast<int>(index))
-            adw_tab_view_reorder_page(ADW_TAB_VIEW(fTabView), page, static_cast<int>(index));
+        if (auto* page = pageForTab(tab); page && adw_tab_view_get_page_position(ADW_TAB_VIEW(fTabView), page) != stripPosition(tab))
+            adw_tab_view_reorder_page(ADW_TAB_VIEW(fTabView), page, stripPosition(tab));
         updateTabPage(tab);
         return;
     }
@@ -4306,8 +4320,13 @@ void BrowserWindow::tabInserted(Tab& tab, size_t index)
     gtk_widget_set_focusable(container, FALSE);
     g_object_set_data(G_OBJECT(container), kTabIdKey, GSIZE_TO_POINTER(tab.id()));
     tab.interfaceData = container;
-    auto* page = adw_tab_view_insert(ADW_TAB_VIEW(fTabView), container, static_cast<int>(index));
-    (void)page;
+    // A tab opened in another space waits with that space's (#685).
+    if (fModel->inStrip(tab)) {
+        auto* view = ADW_TAB_VIEW(fTabView);
+        const int place = std::clamp(stripPosition(tab), adw_tab_view_get_n_pinned_pages(view), adw_tab_view_get_n_pages(view));
+        adw_tab_view_insert(view, container, place);
+    } else
+        adw_tab_view_append(ADW_TAB_VIEW(fParkedView), container);
     updateTabPage(tab);
 }
 
@@ -4328,7 +4347,7 @@ void BrowserWindow::tabRemoving(Tab& tab)
         // Adwaita selects a neighbour during removal. The model chooses the
         // successor once it has removed the tab from the selection.
         fRemovingTabPage = true;
-        adw_tab_view_close_page(ADW_TAB_VIEW(fTabView), page);
+        adw_tab_view_close_page(viewOfPage(page), page);
         fRemovingTabPage = false;
     }
     // A page the view is closing already finishes in its close-page handler;
@@ -4442,17 +4461,20 @@ void BrowserWindow::pageDestroying(Tab& tab)
     }
 }
 
-void BrowserWindow::tabMoved(Tab& tab, size_t index)
+void BrowserWindow::tabMoved(Tab& tab, size_t)
 {
-    auto* page = pageForTab(tab);
-    if (page && adw_tab_view_get_page_position(ADW_TAB_VIEW(fTabView), page) != static_cast<int>(index))
-        adw_tab_view_reorder_page(ADW_TAB_VIEW(fTabView), page, static_cast<int>(index));
+    // At its place among the strip's tabs (the others' pages wait in no
+    // order).
+    auto* view = ADW_TAB_VIEW(fTabView);
+    auto* page = fModel->inStrip(tab) ? pageForTab(tab) : nullptr;
+    if (page && viewOfPage(page) == view && adw_tab_view_get_page_position(view, page) != stripPosition(tab))
+        adw_tab_view_reorder_page(view, page, stripPosition(tab));
 }
 
 void BrowserWindow::tabPinnedChanged(Tab& tab)
 {
     if (auto* page = pageForTab(tab); page && adw_tab_page_get_pinned(page) != tab.pinned())
-        adw_tab_view_set_page_pinned(ADW_TAB_VIEW(fTabView), page, tab.pinned());
+        adw_tab_view_set_page_pinned(viewOfPage(page), page, tab.pinned());
     // Only a pinned tab has an unread badge and a title without its count.
     updateTabPage(tab);
     // The sidebar's grid and list sort the pages by it.
@@ -4683,6 +4705,9 @@ void BrowserWindow::updateTabLayout()
     }
     // Cards in the expanded sidebar, else the toolbar's button (#646).
     mediaCardsChanged();
+    // The marks of the spaces: all, or the window's when collapsed (#685).
+    if (shown)
+        fillSpaceFoot();
 }
 
 void BrowserWindow::windowChromeChanged()
@@ -5984,6 +6009,7 @@ void BrowserWindow::closeActionNotice()
 
 void BrowserWindow::fillMainMenus()
 {
+    fillSpacesMenu();
     if (fCleanedMenu) {
         // Newest first; choosing one opens it in a new tab (#633).
         g_menu_remove_all(fCleanedMenu);

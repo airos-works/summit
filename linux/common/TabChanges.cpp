@@ -74,6 +74,9 @@ std::string Window::tidyTabs()
 {
     std::vector<summit::TidyTab> tabs;
     for (const auto& tab : fTabs) {
+        // The space on show (#685): a group is in one space.
+        if (!inStrip(*tab))
+            continue;
         const bool fixed = tab->fPinned || tab->fOtr || tilingOf(*tab) || tab->fPlayingAudio || tab->capturing();
         tabs.push_back({ static_cast<int64_t>(tab->fId), tab->fUrl, tab->fTitle, tab->fGroup, fixed });
     }
@@ -159,7 +162,7 @@ Window::StripState Window::stripState() const
     state.tabs.reserve(fTabs.size());
     for (const auto& tab : fTabs)
         state.tabs.push_back({ tab->fStripKey, tab->fPinned, tab.get() == fSelected, tab->fGroup, tab->fPinTarget, tab->fPinTitle,
-            tab->fName, tab->fChosenIcon });
+            tab->fName, tab->fChosenIcon, tab->fSpace });
     state.groups = fGroups;
     for (const auto& [key, place] : fGone)
         state.closed.insert(key);
@@ -177,6 +180,7 @@ void Window::keepGone(const Tab& tab, uint64_t closedSession)
     place.cleaned = fCleaning;
     place.pinTarget = tab.fPinTarget;
     place.pinTitle = tab.fPinTitle;
+    place.space = tab.fSpace;
     place.closedSession = closedSession;
     std::erase(fGoneOrder, tab.fStripKey);
     fGoneOrder.push_back(tab.fStripKey);
@@ -206,6 +210,11 @@ Tab* Window::reopenGone(uint64_t key)
     if (place.pinned) {
         fBrowser->setPinned(tab, true, place.pinTarget);
         tab.fPinTitle = place.pinTitle;
+    }
+    // In its space again (#685).
+    if (const auto& space = summit::ResolveSpace(fBrowser->spaces(), place.space).id; spacesOn() && tab.fSpace != space) {
+        tab.fSpace = space;
+        stripChanged();
     }
     fBrowser->restoreName(tab, place.page);
     tab.fLastUsed = summit::TabUseNow();
@@ -339,6 +348,12 @@ void Window::applyStrip(const StripState& state)
             tab->fPinTitle = entry.pinned ? entry.pinTitle : std::string();
         }
         tab->fGroup = entry.pinned ? 0 : entry.group;
+        // Its space then (#685), if there is still one of that id.
+        if (const auto& space = summit::ResolveSpace(fBrowser->spaces(), entry.space).id;
+            spacesOn() && summit::ResolveSpace(fBrowser->spaces(), tab->fSpace).id != space) {
+            tab->fSpace = space;
+            fStripChanged = true;
+        }
         if (tab->fName != entry.name || tab->fChosenIcon != entry.icon) {
             tab->fName = entry.name;
             tab->setChosenIcon(entry.icon);
@@ -354,6 +369,10 @@ void Window::applyStrip(const StripState& state)
     order = summit::OrderAfterUndo(now, order);
     std::stable_partition(order.begin(), order.end(), [](Tab* tab) { return tab->fPinned; });
     applyOrder(order);
+    if (fSelected)
+        followTabToSpace(*fSelected);
+    if (fStripChanged)
+        stripChanged();
     fGroupsBusy = false;
     fApplyingChange = false;
     groupsChanged();

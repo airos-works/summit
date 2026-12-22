@@ -108,7 +108,7 @@ bool BrowserWindow::focusInChrome() const
     auto* focus = focusWidget();
     if (!focus)
         return false;
-    for (QWidget* part : { static_cast<QWidget*>(m_toolbar), static_cast<QWidget*>(m_bookmarksBar), m_tabRow->parentWidget(), m_tabSidebar })
+    for (QWidget* part : { static_cast<QWidget*>(m_toolbar), static_cast<QWidget*>(m_bookmarksBar), m_tabRow->parentWidget(), static_cast<QWidget*>(m_tabSidebar) })
         if (part && (focus == part || part->isAncestorOf(focus)))
             return true;
     return false;

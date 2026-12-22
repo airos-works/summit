@@ -355,6 +355,9 @@ Tab& Window::newTab(const std::string& url, bool select, Tab* after, uint64_t op
     // A restored background tab has no page to supply a title until selected.
     tab->fTitle = savedTitle;
     tab->fOpenerCommand = openerCommand;
+    // In the space of the tab it opens beside, else in the window's (#685).
+    if (spacesOn())
+        tab->fSpace = after && !after->fPinned ? spaceOf(*after).id : activeSpace().id;
     // A page an off-the-record tab opens on its site is part of its visit (#345).
     if (after && after->fOtr && summit::requestotr::OnSite(tab->fUrl, after->fOtr->site))
         tab->fOtr = after->fOtr;
@@ -402,9 +405,15 @@ void Window::select(Tab& tab, const std::set<Tab*>& highlighted)
         if (fDelegate)
             fDelegate->tabChanged(*candidate, HighlightChanged);
     }
+    // A tab of another space (Switch to Tab, Ctrl+Tab, an extension's
+    // tabs.update): its space first (#685).
+    followTabToSpace(tab);
     if (fSelected != &tab) {
         if (fDelegate)
             fDelegate->dismissNotice(kSeekNotice);
+        // The tab left may have been in the strip as the selected one only.
+        if (fSelected && spacesOn() && !inSpace(*fSelected, activeSpace().id))
+            fStripChanged = true;
         const summit::TabTiling* before = shownTiling();
         // A link preview (#645) belongs to the tab it was opened over.
         if (fPreview && tab.fId != fPreviewSource)
@@ -434,6 +443,8 @@ void Window::select(Tab& tab, const std::set<Tab*>& highlighted)
                 }
             }
         }
+        if (fStripChanged)
+            stripChanged();
         if (fDelegate)
             fDelegate->tabSelected(tab);
         // The unresponsive page notice is the shown tab's (#640).
@@ -448,6 +459,8 @@ void Window::select(Tab& tab, const std::set<Tab*>& highlighted)
         fBrowser->tabsChanged();
         fBrowser->scheduleBudgetCheck();
     } else {
+        if (fStripChanged)
+            stripChanged();
         fBrowser->ensurePage(tab);
         if (changed)
             fBrowser->tabsChanged();
@@ -541,7 +554,7 @@ void Window::closeTabs(const std::vector<uint64_t>& ids, bool clearHighlightsOnA
         if (!next && opener)
             next = find(opener);
         if (!next)
-            next = fTabs[std::min(*selectedIndex, fTabs.size() - 1)].get();
+            next = tabAfterClose(*selectedIndex);
         if (clearHighlightsOnActiveClose)
             select(*next);
         else
@@ -573,8 +586,9 @@ void Window::closeAll()
 void Window::closeOtherTabs(Tab& keep)
 {
     std::vector<uint64_t> others;
-    for (const auto& tab : fTabs) {
-        if (tab.get() != &keep)
+    // Those of the strip: other spaces' tabs are not on show (#685).
+    for (const Tab* tab : stripTabs()) {
+        if (tab != &keep)
             others.push_back(tab->id());
     }
     select(keep);
@@ -585,10 +599,10 @@ void Window::closeTabsToRight(Tab& tab)
 {
     std::vector<uint64_t> right;
     bool after = false;
-    for (const auto& candidate : fTabs) {
+    for (const Tab* candidate : stripTabs()) {
         if (after)
             right.push_back(candidate->id());
-        if (candidate.get() == &tab)
+        if (candidate == &tab)
             after = true;
     }
     closeTogether(right, "");
@@ -598,8 +612,8 @@ void Window::closeTabsToLeft(Tab& tab)
 {
     // Pinned tabs stay (they are on the left of every other tab).
     std::vector<uint64_t> left;
-    for (const auto& candidate : fTabs) {
-        if (candidate.get() == &tab)
+    for (const Tab* candidate : stripTabs()) {
+        if (candidate == &tab)
             break;
         if (!candidate->fPinned)
             left.push_back(candidate->id());
@@ -766,11 +780,12 @@ void Window::unloadPinned(Tab& tab, bool reset)
     if (&tab != fSelected && onScreen(tab))
         untile(tab);
     if (&tab == fSelected) {
-        auto index = indexOf(tab).value_or(0);
-        if (fTabs.size() < 2)
-            newTab();
+        const auto strip = stripTabs();
+        const size_t index = std::find(strip.begin(), strip.end(), &tab) - strip.begin();
+        if (strip.size() < 2)
+            newTab({}, true, nullptr, 0, spaceContainer());
         else
-            select(*fTabs[index + 1 < fTabs.size() ? index + 1 : index - 1]);
+            select(*strip[index + 1 < strip.size() ? index + 1 : index - 1]);
     }
     // Reset: what it loads next is its pinned page, without the back and
     // forward list of the pages it went to, named after its site until it
@@ -958,6 +973,7 @@ void Window::setType(const std::string& type)
         return;
     fType = type;
     updateChrome();
+    stripChanged();
     if (fDelegate)
         fDelegate->windowChromeChanged();
     fBrowser->tabsChanged();
@@ -1166,11 +1182,25 @@ int64_t Window::groupTabs(const std::vector<Tab*>& tabs, int64_t groupId, const 
     if (!joining)
         while (position > pinned && position < rest.size() && rest[position - 1]->fGroup && rest[position - 1]->fGroup == rest[position]->fGroup)
             ++position;
+    // A group's tabs are in one space (#685): the group's, or their first's.
+    const Tab* lead = moving.front();
+    for (const Tab* tab : rest)
+        if (joining && tab->fGroup == groupId)
+            lead = tab;
+    if (spacesOn()) {
+        const std::string space = spaceOf(*lead).id;
+        for (Tab* tab : moving) {
+            fStripChanged |= spaceOf(*tab).id != space;
+            tab->fSpace = space;
+        }
+    }
     for (Tab* tab : moving)
         tab->fGroup = groupId;
     rest.insert(rest.begin() + position, moving.begin(), moving.end());
     applyOrder(rest);
     fGroupsBusy = false;
+    if (fStripChanged)
+        stripChanged();
     groupsChanged();
     return groupId;
 }
@@ -1420,6 +1450,11 @@ std::string Window::tile(Tab& tab, Tab& anchor, summit::TileSide side)
         if (tiling->Count() < 2)
             std::erase_if(fTilings, [&](const summit::TabTiling& each) { return &each == tiling; });
         return "The tab could not be tiled there.";
+    }
+    // Tiles are in one space (#685): the anchor's.
+    if (spacesOn() && !tab.fPinned && !anchor.fPinned && spaceOf(tab).id != spaceOf(anchor).id) {
+        tab.fSpace = spaceOf(anchor).id;
+        stripChanged();
     }
     // Next to its neighbour in the strip, unless pinning keeps it apart.
     if (auto from = indexOf(tab), at = indexOf(anchor); from && at && tab.fPinned == anchor.fPinned && *from != *at + 1 && *from + 1 != *at)
@@ -2939,6 +2974,7 @@ void Browser::saveSession()
             }
         }
         session.tilings = window->sessionTilings();
+        window->sessionSpaces(session);
         session.compact = window->fCompact;
         session.focus = window->fFocus;
         session.sidebar = fExtensions ? fExtensions->sessionSidebar(*window) : std::string();
@@ -2961,6 +2997,7 @@ bool Browser::makeWebApp(Window& window, const std::string& id)
     window.fCompact = false;
     window.fFocus = app->focusMode;
     window.updateChrome(true);
+    window.stripChanged();
     window.newTab(app->startURL, true);
     return true;
 }
@@ -2993,6 +3030,7 @@ void Browser::serviceSync()
         applySettings();
         applyCrossSiteCookies();
         resolveContainerRules();
+        refreshSpaces();
     }
     if (changes & (sync::Bookmarks | sync::Preferences)) bookmarksEdited();
     else if (changes & sync::History) updateFamiliarHosts();
@@ -4227,9 +4265,14 @@ void Browser::setPinned(Tab& tab, bool pinned, std::optional<std::string> restor
     tab.fPinned = pinned;
     tab.fPinTarget = pinned && !tab.fOtr ? restoredTarget.value_or(WebActionURL(tab.url())) : "";
     tab.fPinTitle.clear();
+    // Pinned tabs are the spaces' together; unpinned, in the window's (#685).
+    if (!pinned)
+        tab.fSpace = window.activeSpace().id;
     window.move(tab, pinned ? others : others - 1);
     if (window.fDelegate)
         window.fDelegate->tabPinnedChanged(tab);
+    if (window.spacesOn() && spaces().size() > 1)
+        window.stripChanged();
     if (fExtensions)
         fExtensions->tabPinnedChanged(tab);
     tabsChanged();
@@ -4308,9 +4351,14 @@ bool Browser::transferTab(Tab& tab, Window& target, size_t index)
     if (wasSelected) {
         source.fSelected = nullptr;
         if (!source.fTabs.empty())
-            source.selectAfterRemoval(*source.fTabs[std::min(*position, source.fTabs.size() - 1)]);
+            source.selectAfterRemoval(*source.tabAfterClose(*position));
     }
+    // A new window shows the tab's space; one with tabs takes it into its own.
+    const bool fresh = target.fTabs.empty();
+    if (fresh && source.spacesOn())
+        target.fSpace = source.spaceOf(tab).id;
     tab.fWindow = &target;
+    tab.fSpace = target.activeSpace().id;
     tab.fHighlighted = false;
     tab.fSelectionOrder = 0;
     // Out of its group (which goes when this was its last tab); dropped
@@ -4323,12 +4371,20 @@ bool Browser::transferTab(Tab& tab, Window& target, size_t index)
     index = tab.fPinned ? std::min(index, pinned) : std::clamp(index, pinned, target.fTabs.size());
     target.fTabs.insert(target.fTabs.begin() + index, std::move(owned));
     if (target.fDelegate) {
+        // (The interface may select it at once, which shows the page of a
+        // tab that had none.)
+        const bool hadPage = tab.fView;
         target.fDelegate->tabInserted(tab, index);
-        if (tab.fView)
+        if (hadPage)
             target.fDelegate->pageCreated(tab);
     }
     if (!target.fGroups.empty())
         target.normalizeGroups();
+    // The only tab of a new window is the one it shows.
+    if (fresh) {
+        target.select(tab);
+        target.stripChanged();
+    }
     if (source.fTabs.empty() && source.fDelegate)
         source.fDelegate->requestClose();
     scheduleBudgetCheck();

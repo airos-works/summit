@@ -172,7 +172,7 @@ desktops and laptops) and arm64 boards (ROCK 5, Raspberry Pi 4, Cubie A7S).
   windows, turn on **Vertical tabs** in **Appearance**. Folding back to a
   narrow screen restores the phone controls without changing the
   preference.
-- [Spaces](docs/spaces.md) on air/OS: named sets of tabs in a window, each
+- [Spaces](docs/spaces.md) on air/OS, GNOME and KDE: named sets of tabs in a window, each
   with a colour, an icon and a container for its new tabs, switched from
   the sidebar's foot or Command-Option-Left/Right. **View → Compact Mode**
   and **Focus Mode** hide the toolbar and tabs until the pointer reaches

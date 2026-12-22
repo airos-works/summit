@@ -1,0 +1,363 @@
+// Summit for Linux: spaces (#629, #685), as air/OS's
+// (src/ui/BrowserWindowSpaces.cpp): the profile keeps the list
+// (core/Spaces.h), a window shows one space at a time and its strip the
+// tabs of that space. Tabs of the other spaces stay open in the background
+// as any tab that is not selected does. The interfaces show the strip
+// (Window::inStrip) and the marks when WindowDelegate::spacesChanged says.
+// docs/spaces.md.
+#include "Browser.h"
+
+#include <algorithm>
+
+namespace summit::desktop {
+
+// ---------------------------------------------------------------- the window
+
+bool Window::spacesOn() const
+{
+    return !fPrivate && fWebApp.empty() && fType == "normal";
+}
+
+const summit::SpaceEntry& Window::activeSpace() const
+{
+    return summit::ResolveSpace(fBrowser->spaces(), fSpace);
+}
+
+const summit::SpaceEntry& Window::spaceOf(const Tab& tab) const
+{
+    return summit::ResolveSpace(fBrowser->spaces(), tab.fSpace);
+}
+
+bool Window::inSpace(const Tab& tab, const std::string& space) const
+{
+    return summit::TabInSpace(fBrowser->spaces(), space, tab.fSpace, tab.fPinned, tab.fContainer);
+}
+
+bool Window::inStrip(const Tab& tab) const
+{
+    return &tab == fSelected || !spacesOn() || fBrowser->spaces().size() < 2 || inSpace(tab, activeSpace().id);
+}
+
+std::vector<Tab*> Window::stripTabs() const
+{
+    std::vector<Tab*> strip;
+    for (const auto& tab : fTabs)
+        if (inStrip(*tab))
+            strip.push_back(tab.get());
+    return strip;
+}
+
+size_t Window::indexForStrip(size_t stripIndex, const Tab* moving) const
+{
+    // fTabs without the moving tab, as move() counts.
+    size_t shown = 0, index = 0;
+    for (const auto& tab : fTabs) {
+        if (tab.get() == moving)
+            continue;
+        if (inStrip(*tab)) {
+            if (shown == stripIndex)
+                return index;
+            ++shown;
+        }
+        ++index;
+    }
+    return index;
+}
+
+void Window::selectBeside(int direction)
+{
+    const auto strip = stripTabs();
+    const auto at = std::find(strip.begin(), strip.end(), fSelected);
+    if (strip.size() < 2 || at == strip.end())
+        return;
+    const size_t index = at - strip.begin();
+    select(*strip[(index + (direction < 0 ? strip.size() - 1 : 1)) % strip.size()]);
+}
+
+void Window::selectNumber(int number)
+{
+    // 9 is the last tab, as other browsers do.
+    const auto strip = stripTabs();
+    if (number >= 9 && !strip.empty())
+        select(*strip.back());
+    else if (number >= 1 && static_cast<size_t>(number) <= strip.size())
+        select(*strip[number - 1]);
+}
+
+Tab* Window::tabAfterClose(size_t index) const
+{
+    // The next tab in the strip, else the one before; then any (its space
+    // is shown).
+    if (fTabs.empty())
+        return nullptr;
+    index = std::min(index, fTabs.size());
+    for (size_t i = index; i < fTabs.size(); ++i)
+        if (inStrip(*fTabs[i]))
+            return fTabs[i].get();
+    for (size_t i = index; i-- > 0;)
+        if (inStrip(*fTabs[i]))
+            return fTabs[i].get();
+    return fTabs[std::min(index, fTabs.size() - 1)].get();
+}
+
+uint32_t Window::spaceContainer() const
+{
+    if (!spacesOn())
+        return 0;
+    // A container that is gone: none.
+    const uint32_t container = activeSpace().container;
+    return container && fBrowser->findContainer(container) ? container : 0;
+}
+
+void Window::followTabToSpace(const Tab& tab)
+{
+    if (!spacesOn() || fBrowser->spaces().size() < 2 || inSpace(tab, activeSpace().id))
+        return;
+    std::string target = spaceOf(tab).id;
+    // A pinned tab: the first space with its container.
+    if (tab.fPinned)
+        for (const auto& entry : fBrowser->spaces())
+            if (inSpace(tab, entry.id)) {
+                target = entry.id;
+                break;
+            }
+    if (target == activeSpace().id)
+        return;
+    fSpace = target;
+    fStripChanged = true;
+}
+
+void Window::stripChanged()
+{
+    fStripChanged = false;
+    if (fDelegate)
+        fDelegate->spacesChanged();
+}
+
+void Window::selectSpace(const std::string& id)
+{
+    if (!spacesOn() || fClosing)
+        return;
+    const auto& entry = summit::ResolveSpace(fBrowser->spaces(), id);
+    if (entry.id == activeSpace().id)
+        return;
+    fSpace = entry.id;
+    fStripChanged = true;
+    // Its tab selected last, before the pinned tabs it shares.
+    Tab* best = nullptr;
+    for (const auto& tab : fTabs) {
+        if (!inSpace(*tab, fSpace))
+            continue;
+        if (!best || (best->fPinned && !tab->fPinned)
+            || (best->fPinned == tab->fPinned && tab->fSelectionOrder > best->fSelectionOrder))
+            best = tab.get();
+    }
+    if (best)
+        select(*best);
+    else {
+        // An empty space starts with a new tab in its container.
+        stripChanged();
+        newTab({}, true, nullptr, 0, spaceContainer());
+    }
+    if (fStripChanged)
+        stripChanged();
+    fBrowser->tabsChanged();
+    fBrowser->saveSoon();
+}
+
+void Window::switchSpace(int direction)
+{
+    if (spacesOn() && fBrowser->spaces().size() > 1)
+        selectSpace(summit::NeighbourSpace(fBrowser->spaces(), activeSpace().id, direction));
+}
+
+bool Window::swipeSpaces(double dx, double dy, bool fingers)
+{
+    if (!spacesOn() || fBrowser->spaces().size() < 2)
+        return false;
+    if (const int direction = fSwipe.Moved(dx, dy, fingers, g_get_monotonic_time() / 1000))
+        switchSpace(direction);
+    return fSwipe.Sideways();
+}
+
+void Window::moveTabToSpace(Tab& tab, const std::string& space)
+{
+    if (!spacesOn() || &tab.window() != this || tab.fPinned)
+        return;
+    const std::string target = summit::ResolveSpace(fBrowser->spaces(), space).id;
+    if (spaceOf(tab).id == target)
+        return;
+    StripChange change(*this, "Move Tab to Space");
+    // A tile shows with its tiling, and a group's tabs are in one space: it
+    // leaves both.
+    if (tilingOf(tab))
+        untile(tab);
+    if (tab.fGroup)
+        ungroupTabs({ &tab });
+    tab.fSpace = target;
+    fStripChanged = true;
+    if (&tab == fSelected) {
+        // The window stays in its space: the next tab there.
+        Tab* next = nullptr;
+        const size_t index = indexOf(tab).value_or(0);
+        for (size_t i = index + 1; i < fTabs.size() && !next; ++i)
+            if (inSpace(*fTabs[i], activeSpace().id))
+                next = fTabs[i].get();
+        for (size_t i = index; i-- > 0 && !next;)
+            if (inSpace(*fTabs[i], activeSpace().id))
+                next = fTabs[i].get();
+        if (next)
+            select(*next);
+        else
+            selectSpace(target);
+    }
+    if (fStripChanged)
+        stripChanged();
+    fBrowser->tabsChanged();
+    fBrowser->saveSoon();
+}
+
+bool Window::newSpace(const std::string& name, const std::string& icon, Tab* moving)
+{
+    if (!spacesOn())
+        return false;
+    // A colour no space has yet, and the container of the tab the window
+    // shows (as Zen's).
+    std::string color;
+    const auto& spaces = fBrowser->spaces();
+    for (const char* candidate : { "blue", "green", "purple", "orange", "red", "cyan", "pink", "yellow", "grey" })
+        if (std::none_of(spaces.begin(), spaces.end(), [&](const auto& entry) { return entry.space.color == candidate; })) {
+            color = candidate;
+            break;
+        }
+    const uint32_t container = fSelected && !fBrowser->isTemporaryContainer(fSelected->fContainer) ? fSelected->fContainer : 0;
+    auto& profile = fBrowser->profile();
+    const std::string created = summit::AddSpace(profile.spaces, name, color, icon);
+    if (created.empty())
+        return false;
+    if (container)
+        profile.spaceContainers[created] = container;
+    fBrowser->refreshSpaces();
+    if (moving)
+        moveTabToSpace(*moving, created);
+    else
+        selectSpace(created);
+    return true;
+}
+
+void Window::restoreSpaces(const summit::WindowSession& saved)
+{
+    if (!spacesOn())
+        return;
+    const auto& spaces = fBrowser->spaces();
+    for (size_t i = 0; i < fTabs.size(); ++i)
+        fTabs[i]->fSpace = summit::ResolveSpace(spaces, i < saved.tabSpaces.size() ? saved.tabSpaces[i] : std::string()).id;
+    fSpace = summit::ResolveSpace(spaces, saved.space).id;
+    stripChanged();
+}
+
+void Window::sessionSpaces(summit::WindowSession& session) const
+{
+    for (const auto& tab : fTabs)
+        session.tabSpaces.push_back(tab->fSpace);
+    session.space = fSpace;
+    // Nothing to keep until there are spaces.
+    if (fSpace.empty() && std::all_of(fTabs.begin(), fTabs.end(), [](const auto& tab) { return tab->fSpace.empty(); }))
+        session.tabSpaces.clear();
+}
+
+// ---------------------------------------------------------------- the profile's list
+
+const std::vector<summit::SpaceEntry>& Browser::spaces() const
+{
+    // Never empty: a profile without spaces has the default one.
+    if (fSpaces.empty())
+        fSpaces = summit::OrderedSpaces(fProfile.spaces, fProfile.spaceContainers);
+    return fSpaces;
+}
+
+void Browser::refreshSpaces()
+{
+    auto list = summit::OrderedSpaces(fProfile.spaces, fProfile.spaceContainers);
+    const auto& before = spaces();
+    if (std::equal(list.begin(), list.end(), before.begin(), before.end(), [](const auto& a, const auto& b) {
+            return a.id == b.id && a.space == b.space && a.container == b.container;
+        }))
+        return;
+    fSpaces = std::move(list);
+    // The tabs of the unsaved default space are in Home once it is a real
+    // one; those of a deleted space (here or on another device) are the
+    // first space's.
+    auto known = [&](const std::string& id) {
+        return std::any_of(fSpaces.begin(), fSpaces.end(), [&](const auto& entry) { return entry.id == id; });
+    };
+    auto now = [&](const std::string& id) {
+        if (known(id))
+            return id;
+        return id.empty() && known(summit::kDefaultSpaceID) ? std::string(summit::kDefaultSpaceID) : fSpaces.front().id;
+    };
+    for (const auto& window : fWindows) {
+        for (const auto& tab : window->fTabs)
+            tab->fSpace = now(tab->fSpace);
+        window->fSpace = now(window->fSpace);
+        window->stripChanged();
+    }
+    tabsChanged();
+    saveSoon();
+}
+
+bool Browser::editSpace(const std::string& id, const std::function<bool(const std::string& id)>& edit)
+{
+    // The default space becomes a real one when it is changed.
+    const std::string key = id.empty() ? std::string(summit::kDefaultSpaceID) : id;
+    const auto before = fProfile.spaces;
+    if (fProfile.spaces.empty() && key == summit::kDefaultSpaceID)
+        fProfile.spaces[key] = summit::Space { summit::kDefaultSpaceName, "", "", 0 };
+    if (!fProfile.spaces.contains(key) || !edit(key)) {
+        fProfile.spaces = before;
+        return false;
+    }
+    refreshSpaces();
+    return true;
+}
+
+bool Browser::renameSpace(const std::string& id, const std::string& name, const std::string& icon)
+{
+    return editSpace(id, [&](const std::string& key) {
+        const bool renamed = summit::RenameSpace(fProfile.spaces, key, name);
+        return summit::SetSpaceIcon(fProfile.spaces, key, icon) || renamed;
+    });
+}
+
+bool Browser::setSpaceColor(const std::string& id, const std::string& color)
+{
+    return editSpace(id, [&](const std::string& key) { return summit::SetSpaceColor(fProfile.spaces, key, color); });
+}
+
+bool Browser::setSpaceContainer(const std::string& id, uint32_t container)
+{
+    return editSpace(id, [&](const std::string& key) {
+        const auto current = fProfile.spaceContainers.find(key);
+        if ((current == fProfile.spaceContainers.end() ? 0 : current->second) == container)
+            return false;
+        if (container)
+            fProfile.spaceContainers[key] = container;
+        else
+            fProfile.spaceContainers.erase(key);
+        return true;
+    });
+}
+
+bool Browser::moveSpace(const std::string& id, int direction)
+{
+    return editSpace(id, [&](const std::string& key) { return summit::MoveSpace(fProfile.spaces, key, direction); });
+}
+
+bool Browser::removeSpace(const std::string& id)
+{
+    return editSpace(id, [&](const std::string& key) {
+        return summit::RemoveSpace(fProfile.spaces, fProfile.spaceContainers, key);
+    });
+}
+
+} // namespace summit::desktop

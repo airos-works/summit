@@ -918,7 +918,7 @@ BrowserWindow::BrowserWindow(bool isPrivate, bool tor)
     // The vertical tabs' sidebar (Arc's layout), left of the pages: a fixed
     // header, then the pinned tabs' tiles, the bookmarks bar's items, a
     // divider and the other tabs, which scroll together.
-    m_tabSidebar = new QWidget(central);
+    m_tabSidebar = new TabSidebar(central);
     m_tabSidebar->setObjectName(QStringLiteral("tabSidebar"));
     m_tabSidebar->hide();
     {
@@ -1013,6 +1013,8 @@ BrowserWindow::BrowserWindow(bool isPrivate, bool tor)
         m_tabSections->addSpacing(2);
         m_tabSections->addStretch(1);
         m_tabScroll->setWidget(sections);
+        // (setWidget turns it on: the space's tint is under the tabs, #685.)
+        sections->setAutoFillBackground(false);
         sidebarLayout->addWidget(m_tabScroll, 1);
         // The media and call cards (#646) at its foot.
         m_mediaCards = new QWidget(m_tabSidebar);
@@ -1021,6 +1023,7 @@ BrowserWindow::BrowserWindow(bool isPrivate, bool tor)
         cardsLayout->setSpacing(6);
         m_mediaCards->hide();
         sidebarLayout->addWidget(m_mediaCards);
+        installSpaces();
     }
     m_tabEdge = new SidebarEdge(this, m_tabSidebar, central);
     m_tabEdge->hide();
@@ -1772,12 +1775,13 @@ void BrowserWindow::buildMenus()
         auto* tiling = view->addMenu(QStringLiteral("&Tiling"));
         add(tiling, QStringLiteral("Tile with &Previous Tab"), {}, [this] {
             auto* tab = selectedTab();
-            auto index = tab ? m_model->indexOf(*tab) : std::nullopt;
-            if (!index || !*index) {
+            const auto strip = m_model->stripTabs();
+            const auto at = std::find(strip.begin(), strip.end(), tab);
+            if (at == strip.end() || at == strip.begin()) {
                 tileWithMessage("There is no tab before this one.");
                 return;
             }
-            tileWithMessage(m_model->tile(*tab, *m_model->tabs()[*index - 1]));
+            tileWithMessage(m_model->tile(*tab, **(at - 1)));
         });
         add(tiling, QStringLiteral("&Untile"), {}, [this] {
             if (auto* tab = selectedTab())
@@ -1841,6 +1845,18 @@ void BrowserWindow::buildMenus()
         m_focusMode->setChecked(m_model->focusMode());
     });
     m_focusMode->setCheckable(true);
+    // Spaces (#685): filled as it opens. Air/OS's keys are the desktops'
+    // (Ctrl+Alt and Ctrl+Super with the arrows), so Page Up and Down.
+    m_nextSpace = new QAction(QStringLiteral("Ne&xt Space"), this);
+    m_nextSpace->setShortcut(QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_PageDown));
+    connect(m_nextSpace, &QAction::triggered, this, [this] { m_model->switchSpace(1); });
+    m_previousSpace = new QAction(QStringLiteral("&Previous Space"), this);
+    m_previousSpace->setShortcut(QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_PageUp));
+    connect(m_previousSpace, &QAction::triggered, this, [this] { m_model->switchSpace(-1); });
+    addAction(m_nextSpace);
+    addAction(m_previousSpace);
+    m_spacesMenu = view->addMenu(QStringLiteral("Sp&aces"));
+    connect(m_spacesMenu, &QMenu::aboutToShow, this, [this] { spacesMenuOpens(); });
     // Accessibility aids, as air/OS's View menu (Browser::setAid).
     {
         auto* aids = view->addMenu(QStringLiteral("Accessi&bility"));
@@ -1950,25 +1966,15 @@ void BrowserWindow::buildMenus()
     }, "application-rss+xml");
     go->addSeparator();
     add(go, QStringLiteral("Next Tab"), { QKeySequence(Qt::CTRL | Qt::Key_Tab), QKeySequence(Qt::CTRL | Qt::Key_PageDown) }, [this] {
-        auto& tabs = m_model->tabs();
-        if (auto* tab = selectedTab(); tab && tabs.size() > 1)
-            m_model->select(*tabs[(*m_model->indexOf(*tab) + 1) % tabs.size()]);
+        m_model->selectBeside(1);
     });
     add(go, QStringLiteral("Previous Tab"), { QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Tab), QKeySequence(Qt::CTRL | Qt::Key_PageUp) }, [this] {
-        auto& tabs = m_model->tabs();
-        if (auto* tab = selectedTab(); tab && tabs.size() > 1)
-            m_model->select(*tabs[(*m_model->indexOf(*tab) + tabs.size() - 1) % tabs.size()]);
+        m_model->selectBeside(-1);
     });
     for (int i = 1; i <= 9; ++i) {
         auto* action = new QAction(this);
         action->setShortcuts({ QKeySequence(Qt::ALT | (Qt::Key_0 + i)), QKeySequence(Qt::CTRL | (Qt::Key_0 + i)) });
-        connect(action, &QAction::triggered, this, [this, i] {
-            auto& tabs = m_model->tabs();
-            if (i == 9 && !tabs.empty())
-                m_model->select(*tabs.back());
-            else if (static_cast<size_t>(i) <= tabs.size())
-                m_model->select(*tabs[i - 1]);
-        });
+        connect(action, &QAction::triggered, this, [this, i] { m_model->selectNumber(i); });
         addAction(action);
     }
 
@@ -3088,6 +3094,9 @@ bool BrowserWindow::tileDropEvent(QEvent* event)
 
 bool BrowserWindow::eventFilter(QObject* object, QEvent* event)
 {
+    // Closed: its widgets still get their last events (palette, hiding).
+    if (!m_model)
+        return QMainWindow::eventFilter(object, event);
     // The hidden chrome's edges (#686): seen, not taken.
     if (m_chromeWindow && object == m_chromeWindow) {
         chromePointerEvent(event);
@@ -3111,6 +3120,8 @@ bool BrowserWindow::eventFilter(QObject* object, QEvent* event)
         return true;
     }
     if (pinnedTileEvent(object, event))
+        return true;
+    if (spaceSwipeEvent(object, event))
         return true;
     // A sidebar bookmark's middle click: in a new tab (a folder: all of it).
     if (m_sidebarBookmarks && object == m_sidebarBookmarks->viewport() && event->type() == QEvent::MouseButtonRelease
@@ -3513,7 +3524,8 @@ void BrowserWindow::tabInserted(Tab& tab, size_t index)
     });
     m_tabBar->setTabButton(at, QTabBar::RightSide, close);
     // A pinned tab is a tile in the sidebar, not a row.
-    m_tabBar->setTabVisible(at, !(m_tabBar->vertical() && tab.pinned()));
+    if (!m_model->inStrip(tab) || (m_tabBar->vertical() && tab.pinned()))
+        m_tabBar->setTabVisible(at, false);
     m_updatingTabs = false;
     updateTab(tab);
     if (tab.pinned())
@@ -3942,8 +3954,8 @@ void BrowserWindow::showTabMenu(Tab* tab, const QPoint& global)
     // Tab tiling (#336).
     menu.addSeparator();
     auto* tileWith = menu.addMenu(QStringLiteral("Tile with"));
-    for (const auto& other : m_model->tabs()) {
-        if (other.get() == tab)
+    for (const Tab* other : m_model->stripTabs()) {
+        if (other == tab)
             continue;
         QString label = qt(other->displayTitle());
         if (label.size() > 60)
@@ -3956,7 +3968,7 @@ void BrowserWindow::showTabMenu(Tab* tab, const QPoint& global)
                 tileWithMessage(m_model->tile(*tile, *anchor));
         });
     }
-    tileWith->setEnabled(m_model->tabs().size() > 1);
+    tileWith->setEnabled(!tileWith->isEmpty());
     auto* untile = menu.addAction(QStringLiteral("Untile Tab"), this, [this, id] {
         if (auto* tab = m_model->find(id))
             m_model->untile(*tab);
@@ -4017,6 +4029,7 @@ void BrowserWindow::showTabMenu(Tab* tab, const QPoint& global)
     }
     addTabUndoMenu(menu);
     menu.addSeparator();
+    addTabSpaceMenu(menu, *tab);
     auto* move = menu.addAction(QStringLiteral("Move Tab to New Window"), this, [this, id] {
         auto* tab = m_model->find(id);
         if (!tab || m_model->tabs().size() < 2)
@@ -4036,18 +4049,19 @@ void BrowserWindow::showTabMenu(Tab* tab, const QPoint& global)
         if (auto* tab = m_model->find(id))
             m_model->closeOtherTabs(*tab);
     });
-    others->setEnabled(m_model->tabs().size() > 1);
+    const auto strip = m_model->stripTabs();
+    others->setEnabled(strip.size() > 1);
     auto* left = menu.addAction(QStringLiteral("Close Tabs to the Left"), this, [this, id] {
         if (auto* tab = m_model->find(id))
             m_model->closeTabsToLeft(*tab);
     });
-    left->setEnabled(std::any_of(m_model->tabs().begin(), m_model->tabs().end(),
-        [tab, before = true](auto& other) mutable { return (before = before && other.get() != tab) && !other->pinned(); }));
+    left->setEnabled(std::any_of(strip.begin(), strip.end(),
+        [tab, before = true](auto* other) mutable { return (before = before && other != tab) && !other->pinned(); }));
     auto* right = menu.addAction(QStringLiteral("Close Tabs to the Right"), this, [this, id] {
         if (auto* tab = m_model->find(id))
             m_model->closeTabsToRight(*tab);
     });
-    right->setEnabled(m_model->tabs().back().get() != tab);
+    right->setEnabled(strip.back() != tab);
     // Tab hygiene (#633).
     menu.addAction(QStringLiteral("Close Duplicate Tabs"), this, [this] {
         if (!m_model->closeDuplicateTabs())
@@ -4063,6 +4077,29 @@ void BrowserWindow::showTabMenu(Tab* tab, const QPoint& global)
     });
     menu.addAction(m_reopenTab);
     menu.exec(global);
+}
+
+// The bar has every tab: those of other spaces are hidden (#685), and in the
+// sidebar the pinned ones.
+void BrowserWindow::showStripTabs()
+{
+    m_updatingTabs = true;
+    for (int i = 0; i < m_tabBar->count(); ++i)
+        if (Tab* tab = tabAt(i)) {
+            // Only a change: Qt's setTabVisible forgets a pending layout
+            // when it is told what already holds.
+            const bool shown = m_model->inStrip(*tab) && !(m_tabBar->vertical() && tab->pinned());
+            if (m_tabBar->isTabVisible(i) != shown) {
+                m_tabBar->setTabVisible(i, shown);
+                // Qt shows a tab's buttons with it, those it had hidden too.
+                if (shown)
+                    updateTab(*tab);
+            }
+        }
+    if (const Tab* selected = m_model->selected(); selected && indexOf(*selected) >= 0)
+        m_tabBar->setCurrentIndex(indexOf(*selected));
+    m_updatingTabs = false;
+    m_tabBar->updateGeometry();
 }
 
 void BrowserWindow::updateTabLayout()
@@ -4106,14 +4143,7 @@ void BrowserWindow::updateTabLayout()
     m_tabBar->setCompact(compact);
     // Pinned tabs are the grid's tiles in the sidebar, not its rows. The
     // selected one stays the bar's current tab (hidden: no row selected).
-    m_updatingTabs = true;
-    for (int i = 0; i < m_tabBar->count(); ++i) {
-        const Tab* tab = tabAt(i);
-        m_tabBar->setTabVisible(i, !(vertical && tab && tab->pinned()));
-    }
-    if (const Tab* selected = m_model->selected(); selected && indexOf(*selected) >= 0)
-        m_tabBar->setCurrentIndex(indexOf(*selected));
-    m_updatingTabs = false;
+    showStripTabs();
     for (const auto& tab : m_model->tabs())
         updateTab(*tab);
     m_tabBar->updateGeometry();
@@ -4125,6 +4155,7 @@ void BrowserWindow::updateTabLayout()
     }
     setTabSidebarWidth(compact ? kCollapsedTabWidth : m_expandedTabWidth);
     updatePinnedTiles();
+    fillSpaceFoot();
     fillSidebarBookmarks();
     revealSelectedTab();
     // Cards in the expanded sidebar, else the toolbar's button (#646).
@@ -4137,6 +4168,7 @@ void BrowserWindow::setTabSidebarWidth(int width)
         return;
     m_tabSidebar->setFixedWidth(width);
     layoutPinnedTiles();
+    fillSpaceFoot();
     // Icon-only bookmarks keep their grid cells as wide as the column.
     if (m_sidebarBookmarks->viewMode() == QListView::IconMode)
         m_sidebarBookmarks->setGridSize(QSize(width - 12, 30));
@@ -4204,7 +4236,7 @@ void BrowserWindow::updatePinnedTiles()
     }
     m_pinnedTiles.clear();
     if (m_tabBar->vertical()) {
-        for (const auto& tab : m_model->tabs()) {
+        for (Tab* tab : m_model->stripTabs()) {
             if (!tab->pinned())
                 continue;
             auto* tile = new PinnedTile(m_pinnedGrid);

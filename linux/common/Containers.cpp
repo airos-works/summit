@@ -215,6 +215,9 @@ Tab* Browser::openInContainer(Window& window, int64_t choice, const std::string&
 
 Tab& Browser::openNewTab(Window& window)
 {
+    // The window's space opens its new tabs in its container (#685).
+    if (const uint32_t container = window.spaceContainer())
+        return window.newTab({}, true, window.newTabAfter(), 0, container);
     const int64_t choice = fProfile.newTabContainer;
     if (window.isPrivate() || !window.webApp().empty() || choice == summit::kNewTabsNoContainer)
         return window.newTab({}, true, window.newTabAfter());

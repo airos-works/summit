@@ -282,6 +282,11 @@ Json TabJson(const Window& window, const Tab& tab)
         if (unread.count)
             entry["unread"] = unread.count;
     }
+    // Its space, and whether the strip shows it (#685).
+    if (window.spacesOn()) {
+        entry["space"] = window.spaceOf(tab).id;
+        entry["in_strip"] = window.inStrip(tab);
+    }
     if (tab.view())
         entry["progress"] = webkit_web_view_get_estimated_load_progress(tab.view());
     // Tab tiling (#336): its tiling's lines of tiles (tab ids), and this
@@ -1129,6 +1134,15 @@ void McpService::registerTools()
                         const Tab* source = window->find(window->previewSource());
                         entry["preview"] = { { "id", preview->id() }, { "url", CurrentURL(*preview) }, { "title", preview->title() },
                             { "source", source ? TabId(*window, *source) : std::string() } };
+                    }
+                    // Spaces (#685): the window's list, the one it shows marked.
+                    if (window->spacesOn()) {
+                        Json spaces = Json::array();
+                        for (const auto& space : browser.spaces())
+                            spaces.push_back({ { "id", space.id }, { "name", space.space.name }, { "icon", space.space.icon },
+                                { "color", space.space.color }, { "container", space.container },
+                                { "active", space.id == window->activeSpace().id } });
+                        entry["spaces"] = std::move(spaces);
                     }
                     // A private window with Tor (#556), and how tor is doing.
                     if (window->isTor()) {

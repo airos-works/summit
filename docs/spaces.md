@@ -5,7 +5,7 @@ Spaces are named sets of tabs in a window, as in Arc and Zen: "Work",
 its own tabs, a colour that tints the tab sidebar, an icon, and optionally a
 container its new tabs open in. Pinned tabs are shared between spaces.
 
-Front ends: air/OS. GNOME and KDE are a follow-up (#685).
+Front ends: air/OS, GNOME and KDE (#685).
 
 ## What the user sees
 
@@ -18,7 +18,9 @@ Front ends: air/OS. GNOME and KDE are a follow-up (#685).
   the sidebar.
 - **View › Spaces** lists the spaces (choose one to switch), **Next Space**
   and **Previous Space** (Command-Option-Right and Command-Option-Left:
-  Control-Command-arrows switch air/OS's workspaces), **New Space…** and
+  Control-Command-arrows switch air/OS's workspaces; on GNOME and KDE
+  Ctrl+Alt+Page Down and Ctrl+Alt+Page Up, as those desktops use Super with
+  the arrows), **New Space…** and
   **Current Space ▸** (the space menu below). The menu works with the tabs
   across the top too, where there is no foot.
 - **A sideways swipe** (two fingers on a touchpad, a tilted wheel) over the
@@ -29,7 +31,7 @@ Front ends: air/OS. GNOME and KDE are a follow-up (#685).
   Delete Space. The last space cannot be deleted; a deleted space's tabs go
   to the first space.
 - **Tab menu › Move Tab to Space ▸** moves a tab to another space or a new
-  one. A moved tab leaves its tiling. Pinned tabs are not moved: they show by
+  one. A moved tab leaves its tiling (on GNOME and KDE its group too). Pinned tabs are not moved: they show by
   their container (below).
 - **New tabs** open in the window's space. New Tab (Command-T, the **+**)
   opens in the space's container when it has one, else in the container
@@ -90,6 +92,19 @@ extensions' sense (`tabs.hide()`): extensions see them as ordinary tabs.
   `SpaceRect`, `DrawSpaces`, the sideways wheel). Windows hear of changes to
   the list as settings changes. MCP `summary`/`tabs` report each tab's
   `space` and `inStrip` and the window's `spaces`.
+- GNOME and KDE share `linux/common/Spaces.cpp`: `Window::inStrip`,
+  switching, moving tabs, following a selected tab to its space, the
+  session, and the edits of the profile's list (`Browser::renameSpace` and
+  the like). Tab numbers, Next and Previous Tab, Close Other Tabs and the
+  tab after a close go through `stripTabs()`. An interface shows what
+  `WindowDelegate::spacesChanged` says: KDE
+  (`linux/kde/BrowserWindowSpaces.cpp`) hides the other spaces' tabs in its
+  `QTabBar`; GNOME (`linux/gnome/BrowserWindowSpaces.cpp`) keeps their pages
+  in a second, hidden `AdwTabView`, as an `AdwTabBar` shows every page of its
+  view. A tab moved to a new window opens there in its space.
+- The sideways swipe is counted by `src/core/SpaceSwipe.h`: 40 pixels, one
+  space until the fingers lift or pause for 300 ms; a wheel's sideways notch
+  counts by itself.
 
 ## Tests
 
@@ -121,8 +136,24 @@ extensions' sense (`tabs.hide()`): extensions see them as ordinary tabs.
     counting shared libraries in each); memory is the same as the same
     tabs in one strip, as nothing is kept per space.
 
+- GNOME and KDE, in a nested Wayland compositor (cage) at 1280 × 720 on
+  2026-12-22, by looking at screenshots and the written profile:
+  - made a space from the **+**, renamed it with an icon, recoloured,
+    reordered and deleted it from the menu, by keyboard inside the menus; the
+    deleted space's tabs went to the first space;
+  - switched by a click on a mark, by keys (wraps), from View › Spaces, by a
+    synthetic two-finger swipe (one space per swipe; a vertical one does
+    nothing) and by Switch to Tab in the address field; Move Tab to Space
+    and Move Tab to New Window; Undo Tab Change after a move and after a
+    close made in another space; the marks are reachable with Tab;
+  - tabs across the top, in the sidebar, collapsed and in Compact Mode; a
+    private window has no foot; GNOME also in the dark style;
+  - quit and restarted: spaces, each tab's space, the pinned tabs and the
+    space on show came back;
+  - a space with a container: a cookie set there was not seen by the same
+    address in the Home space, and a new tab in the space still had it.
+
 ## Not done
 
-- GNOME and KDE: #685.
 - Per-space themes beyond one colour, space lock, per-space bookmarks and
   routing sites to spaces (Zen has them) are not part of #629.

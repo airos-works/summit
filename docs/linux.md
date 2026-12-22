@@ -951,6 +951,13 @@ used a key (its `doneWithKeyEvent` is empty), so Summit's command always
 wins (air/OS's "Summit's command"); the per-command choice and "press
 again" are not offered.
 
+## Spaces (#685)
+
+View › Spaces, the marks at the foot of the vertical tabs, a sideways swipe
+over them and Ctrl+Alt+Page Down / Page Up switch between named sets of tabs.
+How they work, and what was checked, is in [spaces.md](spaces.md). The
+shared part is `linux/common/Spaces.cpp`.
+
 ## Compact Mode and Focus Mode (#686)
 
 View › Compact Mode (Ctrl+Alt+S) and View › Focus Mode (Ctrl+Shift+F) hide

@@ -2,6 +2,7 @@
 // the profile and session form.
 #include "core/Profile.h"
 #include "core/Spaces.h"
+#include "core/SpaceSwipe.h"
 #include <cstdlib>
 #include <iostream>
 #include <nlohmann/json.hpp>
@@ -98,6 +99,24 @@ int main()
     Check(read.windows.size() == 1 && read.windows[0].tabSpaces == window.tabSpaces && read.windows[0].space == office, "session spaces kept");
     Check(read.windows[0].focus && !read.windows[0].compact, "session modes kept");
     Check(read.webApps.size() == 1 && read.webApps[0].focusMode, "web app focus mode kept");
+
+    // The sideways swipe over the sidebar: one space per swipe, not from a
+    // scroll up or down.
+    {
+        SpaceSwipe swipe;
+        Check(!swipe.Moved(20, 1, true, 1000) && swipe.Sideways() && swipe.Moved(25, 1, true, 1010) == 1, "a swipe right");
+        Check(!swipe.Moved(80, 0, true, 1020) && !swipe.Moved(80, 0, true, 1200) && swipe.Sideways(), "one space per swipe");
+        swipe.Ended();
+        Check(swipe.Moved(-45, 0, true, 1210) == -1, "a swipe left after the fingers left");
+        Check(swipe.Moved(-45, 0, true, 1600) == -1, "a pause ends a swipe");
+        swipe.Ended();
+        Check(!swipe.Moved(2, 20, true, 1700) && !swipe.Moved(90, 0, true, 1710) && !swipe.Sideways() , "a scroll down stays one");
+        swipe.Ended();
+        Check(!swipe.Moved(0, 1, false, 3000) && swipe.Moved(1, 0, false, 3010) == 1, "a tilted wheel's notch");
+        Check(!swipe.Moved(1, 0, false, 3100) && swipe.Moved(1, 0, false, 3600) == 1, "a held tilt pauses");
+        Check(!swipe.Moved(0.5, 0, false, 5000) && swipe.Moved(0.5, 0, false, 5010) == 1, "smooth wheels' fractions");
+        Check(!swipe.Moved(60, 0, true, 5020), "a swipe whose first event looked like a wheel's");
+    }
 
     std::cout << checks << " spaces checks passed\n";
     return 0;

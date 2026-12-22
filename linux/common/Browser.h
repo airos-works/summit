@@ -26,6 +26,8 @@
 #include "core/BookmarkIcons.h"
 #include "core/BrowserProfiles.h"
 #include "core/ChromeReveal.h"
+#include "core/Spaces.h"
+#include "core/SpaceSwipe.h"
 #include "core/FirstRun.h"
 #include "core/McpClients.h"
 #include "core/TabTiling.h"
@@ -203,6 +205,8 @@ public:
     const std::string& pinTarget() const { return fPinTarget; }
     // Its tab group (Window::groups), 0 for none.
     int64_t group() const { return fGroup; }
+    // Its space's id (#685, Window::spaceOf); empty: the only one.
+    const std::string& space() const { return fSpace; }
     // Reader view (Extensions::toggleReader): the page has an article it can
     // show, or the tab shows one.
     bool readerAvailable() const { return fReaderAvailable; }
@@ -244,6 +248,7 @@ private:
     bool fLoading = false, fCanGoBack = false, fCanGoForward = false;
     bool fPlayingAudio = false, fMuted = false, fCrashed = false, fSecure = false, fPinned = false;
     int64_t fGroup = 0;
+    std::string fSpace;
     bool fHighlighted = false;
     double fProgress = 0, fZoom = 1;
     Icon fIcon;
@@ -521,6 +526,10 @@ public:
         bool held = false;
     };
     virtual ChromeInUse chromeInUse() { return {}; }
+    // Spaces (#685): the list, the window's space or the tabs its strip
+    // shows changed (Window::inStrip): shows them. Before tabSelected when
+    // the selection changes the space.
+    virtual void spacesChanged() { }
     // A newer Summit is out (#481): offer its release page (page), where the
     // packages are.
     virtual void updateAvailable(const std::string& version, const std::string& page) { }
@@ -857,6 +866,42 @@ public:
     // focus, or a menu of the toolbar opens.
     void revealChrome(bool top = true, bool side = false);
 
+    // Spaces (#629, #685, Spaces.cpp, docs/spaces.md), as air/OS's: named
+    // sets of tabs. The browser has the list (Browser::spaces); a window
+    // shows one space and its strip that space's tabs (and the pinned ones
+    // it shares); selecting a tab of another space shows its space. Private,
+    // Tor, web app and pop-up windows have none: their strip has every tab.
+    bool spacesOn() const;
+    const summit::SpaceEntry& activeSpace() const;
+    const summit::SpaceEntry& spaceOf(const Tab&) const;
+    // Whether the strip shows the tab: always the selected one.
+    bool inStrip(const Tab&) const;
+    std::vector<Tab*> stripTabs() const;
+    // move()'s index for a tab (moving; null for a new one) dropped at a
+    // place among the strip's other tabs.
+    size_t indexForStrip(size_t stripIndex, const Tab* moving) const;
+    // Next and Previous Tab, and Ctrl+1 to 9 (9: the last), in the strip.
+    void selectBeside(int direction);
+    void selectNumber(int number);
+    // The container the space's new tabs open in, 0 for none.
+    uint32_t spaceContainer() const;
+    // Shows a space: its tab selected last, or a new one in its container.
+    void selectSpace(const std::string& id);
+    void switchSpace(int direction);
+    // A scroll over the tab sidebar, in pixels (fingers) or wheel notches:
+    // a sideways swipe switches the space. True when it is sideways, so
+    // does not scroll the tabs.
+    bool swipeSpaces(double dx, double dy, bool fingers);
+    void swipeSpacesEnded() { fSwipe.Ended(); }
+    // To another space (not a pinned tab), out of its tiling and group.
+    void moveTabToSpace(Tab&, const std::string& space);
+    // A new space, in a colour no other has and with the container of the
+    // tab on show: shown, or tab moved into it. False for an empty name or a
+    // full list.
+    bool newSpace(const std::string& name, const std::string& icon, Tab* moving = nullptr);
+    void restoreSpaces(const summit::WindowSession&);
+    void sessionSpaces(summit::WindowSession&) const;
+
     // "normal", or "popup" for a window an extension opened as one (no tab strip).
     const std::string& type() const { return fType; }
     void setType(const std::string&);
@@ -894,6 +939,16 @@ private:
     summit::ChromeReveal fReveal;
     guint fChromeSource = 0;
     std::vector<uint64_t> fOpenedBehind;
+    // Spaces (Spaces.cpp): the one shown (empty: the first), and whether the
+    // strip changed since the delegate was told.
+    std::string fSpace;
+    bool fStripChanged = false;
+    summit::SpaceSwipe fSwipe;
+    bool inSpace(const Tab&, const std::string& space) const;
+    void followTabToSpace(const Tab&);
+    void stripChanged();
+    // What to select when the tab that was at index is gone.
+    Tab* tabAfterClose(size_t index) const;
     // The modes, the tabs' place or a full-screen page changed.
     void updateChrome(bool modeChanged = false);
     void setPageFullscreen(bool);
@@ -918,7 +973,7 @@ private:
         summit::PageRecord page;
         uint32_t container = 0;
         bool pinned = false, cleaned = false;
-        std::string pinTarget, pinTitle;
+        std::string pinTarget, pinTitle, space;
         uint64_t closedSession = 0;
     };
     // The strip before a change (#724), in memory only.
@@ -927,7 +982,7 @@ private:
             uint64_t key = 0;
             bool pinned = false, selected = false;
             int64_t group = 0;
-            std::string pinTarget, pinTitle, name, icon;
+            std::string pinTarget, pinTitle, name, icon, space;
         };
         std::vector<Entry> tabs;
         std::vector<TabGroup> groups;
@@ -1196,6 +1251,19 @@ public:
     };
     const std::vector<Container>& containers() const { return fContainers; }
     const Container* findContainer(uint32_t id) const;
+    // The profile's spaces in order (#685, Spaces.cpp), never none, and
+    // their editing: each tells every window (WindowDelegate::spacesChanged)
+    // and is false when nothing changed. An empty id is the default space,
+    // saved once it is edited. The last space is not removed; a removed
+    // one's tabs go to the first.
+    const std::vector<summit::SpaceEntry>& spaces() const;
+    bool renameSpace(const std::string& id, const std::string& name, const std::string& icon);
+    bool setSpaceColor(const std::string& id, const std::string& color);
+    bool setSpaceContainer(const std::string& id, uint32_t container);
+    bool moveSpace(const std::string& id, int direction);
+    bool removeSpace(const std::string& id);
+    // After the profile's list changed (an edit, sync).
+    void refreshSpaces();
     // Firefox's colour code for a container colour ("#37adff" for blue).
     static std::string containerColorCode(const std::string& color);
     // Containers the browser manages itself (#634, #635, core/ContainerRules.h;
@@ -1757,6 +1825,9 @@ private:
     friend class Feeds;
     friend class Translation;
     Browser() = default;
+    // The profile's spaces in order, made when first asked for (Spaces.cpp).
+    mutable std::vector<summit::SpaceEntry> fSpaces;
+    bool editSpace(const std::string& id, const std::function<bool(const std::string& id)>& edit);
     std::string open(WPEDisplay*);
     Tab& insertTab(Window&, std::unique_ptr<Tab>, size_t index, bool select);
     void createPage(Tab&, WebKitWebView* related = nullptr);

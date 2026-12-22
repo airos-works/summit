@@ -86,6 +86,16 @@ std::string SequenceShortcut(const QKeySequence&);
 // First-run setup (#647, FirstRun.cpp) over parent.
 void showFirstRun(QWidget* parent, summit::desktop::Window* window, bool first);
 
+// The vertical tabs' sidebar: tinted with the space's colour (#685).
+class TabSidebar final : public QWidget {
+public:
+    using QWidget::QWidget;
+    QColor tint;
+
+protected:
+    void paintEvent(QPaintEvent*) override;
+};
+
 class BrowserWindow final : public QMainWindow, public summit::desktop::WindowDelegate {
     Q_OBJECT
 public:
@@ -215,6 +225,7 @@ public:
     void mediaCardsChanged() override;
     void chromeChanged() override;
     ChromeInUse chromeInUse() override;
+    void spacesChanged() override;
     void profilesChanged() override;
     void showTorSettings() override;
     // Tab tiling (#336): the tile area shows the selected tab's tiling.
@@ -293,7 +304,7 @@ private:
     // tiles, the bookmarks bar's items (when the bar is on), a divider and
     // the other tabs (m_tabBar, its pinned tabs hidden). Its inner edge
     // (m_tabEdge) sizes, collapses and expands it.
-    QWidget* m_tabSidebar = nullptr;
+    class TabSidebar* m_tabSidebar = nullptr;
     QWidget* m_tabHeader = nullptr;
     QScrollArea* m_tabScroll = nullptr;
     QVBoxLayout* m_tabSections = nullptr;
@@ -394,6 +405,24 @@ private:
     QWidget* m_mediaCards = nullptr; // at the sidebar's foot
     // The extension's theme, which website colours (#643) are put into.
     desktop::ExtensionTheme m_extensionTheme;
+    // Spaces (#685, BrowserWindowSpaces.cpp): the marks at the sidebar's
+    // foot, View › Spaces, a space's menu and the name dialog.
+    void installSpaces();
+    bool spaceSwipeEvent(QObject*, QEvent*);
+    void showStripTabs();
+    void fillSpaceFoot();
+    void addSpaceChoices(QMenu*);
+    void showSpaceList(const QPoint& where);
+    void fillSpaceMenu(QMenu*, const std::string& id);
+    void fillSpacesMenu();
+    void spacesMenuOpens();
+    void addTabSpaceMenu(QMenu&, const summit::desktop::Tab&);
+    void editSpace(const std::string& id, bool fresh, uint64_t moving = 0);
+    QWidget* m_spaceFoot = nullptr;
+    QWidget* m_spaceMarks = nullptr;
+    QMenu* m_spacesMenu = nullptr;
+    QAction* m_nextSpace = nullptr;
+    QAction* m_previousSpace = nullptr;
     // Compact Mode and Focus Mode (#686, BrowserWindowChrome.cpp).
     void installChrome();
     void chromePointerEvent(QEvent*);

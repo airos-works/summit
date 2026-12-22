@@ -122,6 +122,7 @@ public:
     // Compact Mode and Focus Mode (#686, BrowserWindowChrome.cpp).
     void chromeChanged() override;
     ChromeInUse chromeInUse() override;
+    void spacesChanged() override;
     void chooseFile(const std::string& title, bool save, const std::string& suggestedName,
         std::function<void(const std::string&)> answer) override;
     // The window of a model window's id, while it is open.
@@ -265,6 +266,27 @@ private:
     GtkCssProvider* fThemeProvider = nullptr;
     // Compact Mode and Focus Mode (BrowserWindowChrome.cpp).
     void installChrome();
+    // Spaces (#685, BrowserWindowSpaces.cpp): the pages of the other spaces'
+    // tabs wait in a view that is not shown (syncStrip); the marks at the
+    // sidebar's foot, View › Spaces, a space's menu and the name dialog.
+    void installSpaces();
+    void installSpaceActions();
+    AdwTabView* viewOfPage(AdwTabPage*) const;
+    int stripPosition(const summit::desktop::Tab&) const;
+    void syncStrip();
+    void fillSpaceFoot();
+    void showSpaceMenu(GtkWidget* mark, const std::string& id, bool list);
+    void appendSpaceChoices(GMenu*);
+    void fillSpaceMenu(GMenu*, const std::string& id);
+    void fillSpacesMenu();
+    void fillTabSpaceMenu(const summit::desktop::Tab&);
+    void editSpace(const std::string& id, bool fresh, uint64_t moving = 0);
+    GtkWidget* fParkedView = nullptr; // AdwTabView
+    GtkWidget* fSpaceFoot = nullptr;
+    GtkWidget* fSpaceMarks = nullptr;
+    GMenu* fSpacesMenu = nullptr; // the View menu's section with Spaces ▸
+    GMenu* fTabSpaceSection = nullptr; // the tab menu's
+    bool fSyncingStrip = false;
     ChromeInUse chromeExtent() const;
     bool focusInChrome() const;
     void placeSidebar();
