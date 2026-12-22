@@ -65,6 +65,7 @@
         android:name=".ui.MainActivity"
         android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|keyboard|keyboardHidden|navigation|uiMode|touchscreen|layoutDirection|colorMode|fontWeightAdjustment"
         android:exported="true"
+        android:supportsPictureInPicture="true"
         android:launchMode="singleTask"
         android:resizeableActivity="true"
         android:windowSoftInputMode="adjustResize">

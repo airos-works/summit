@@ -197,6 +197,22 @@ private fun SettingsContent(browser: Browser, page: SettingsPage, onFilterLists:
           Text(label)
         }
       }
+      HorizontalDivider(Modifier.padding(vertical = 8.dp))
+      Heading("Picture in Picture")
+      Toggle("Automatic Picture in Picture", "autoPictureInPicture",
+        "A playing video with sound, or a call, goes on in a small window when you leave its tab or Summit. A site can be left out in the menu under More.") {
+        browser.pictureInPicture.changed()
+      }
+      var offSites by remember { mutableStateOf(browser.pictureInPicture.offSites()) }
+      if (offSites.isNotEmpty()) Text("Off for these sites", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.padding(start = 16.dp, top = 12.dp))
+      for (site in offSites) Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(site, Modifier.weight(1f))
+        androidx.compose.material3.TextButton(onClick = {
+          browser.pictureInPicture.allow("https://$site/", true)
+          offSites = browser.pictureInPicture.offSites()
+        }) { Text("Remove") }
+      }
     }
     SettingsPage.Developer -> {
       Toggle("Extension developer mode", "extensionDeveloperMode",

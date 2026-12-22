@@ -152,7 +152,8 @@ object PrivateTabLock {
 
   /** Summit was left with private tabs to lock: whether to lock them now. */
   fun left(context: Context): Boolean {
-    leftAt = SystemClock.elapsedRealtime()
+    // Closing Android's Picture in Picture window leaves Summit a second time.
+    if (leftAt == 0L) leftAt = SystemClock.elapsedRealtime()
     return delayMinutes(context) <= 0
   }
 

@@ -17,6 +17,9 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.flow.takeWhile
+import kotlinx.coroutines.launch
 import works.airos.summit.extensions.ScreenProjection
 import works.airos.summit.browser.Browser
 import works.airos.summit.browser.PageShare
@@ -143,6 +146,7 @@ class MainActivity : ComponentActivity() {
     val page = browser.view ?: return null
     if (!browser.pageUncovered || !page.isAttachedToWindow || !page.isShown) return null
     if (browser.pageOverlay?.contains(event.x.toInt(), event.y.toInt()) == true) return null
+    if (browser.pictureBounds?.contains(event.x.toInt(), event.y.toInt()) == true) return null
     page.getLocationInWindow(pageLocation)
     val x = event.x - pageLocation[0]
     val y = event.y - pageLocation[1]
@@ -278,9 +282,80 @@ class MainActivity : ComponentActivity() {
       // lives in Browser.
       androidx.compose.runtime.key(androidx.compose.ui.platform.LocalDensity.current) {
         SummitTheme {
-          BrowserScreen(browser, onExit = { moveTaskToBack(true) }, onFullscreen = ::setFullscreen, onPrivateShown = ::setPrivateShown)
+          PictureInPictureHost(browser) {
+            BrowserScreen(browser, onExit = { leave { moveTaskToBack(true) } }, onFullscreen = ::setFullscreen, onPrivateShown = ::setPrivateShown)
+          }
         }
       }
+    }
+  }
+
+  /** Home, or the last Back: a playing video goes on in Android's Picture in Picture window (#719). */
+  override fun onUserLeaveHint() {
+    super.onUserLeaveHint()
+    if (::browser.isInitialized && !browser.leftForResult) enterPicture()
+  }
+
+  /** Android's share sheet comes over Summit: the video stays in its page behind it. */
+  @Deprecated("Every way to start an activity ends here.")
+  override fun startActivityForResult(intent: Intent, requestCode: Int, options: Bundle?) {
+    if (intent.action == Intent.ACTION_CHOOSER) intent.addFlags(Intent.FLAG_ACTIVITY_NO_USER_ACTION)
+    @Suppress("DEPRECATION") super.startActivityForResult(intent, requestCode, options)
+  }
+
+  private fun leave(otherwise: () -> Unit) {
+    if (!enterPicture()) otherwise()
+  }
+
+  private fun pictureParams(): android.app.PictureInPictureParams {
+    val picture = browser.pictureInPicture
+    val toggle = android.app.PendingIntent.getBroadcast(this, 0, Intent(ACTION_TOGGLE).setPackage(packageName), android.app.PendingIntent.FLAG_IMMUTABLE)
+    val label = if (picture.paused) "Play" else "Pause"
+    val icon = android.graphics.drawable.Icon.createWithResource(this,
+      if (picture.paused) android.R.drawable.ic_media_play else android.R.drawable.ic_media_pause)
+    return android.app.PictureInPictureParams.Builder().setAspectRatio(picture.aspect)
+      .setActions(listOf(android.app.RemoteAction(icon, label, label, toggle))).build()
+  }
+
+  private fun enterPicture(): Boolean {
+    val picture = browser.pictureInPicture
+    if (isInPictureInPictureMode || !packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE)) return false
+    // The video that floats over the tabs goes along, or the shown tab's.
+    // A private one stays: the window would keep it in view, and its tab open, past the private tabs' lock.
+    if ((picture.tab ?: browser.selected)?.private == true && browser.locksPrivateTabs()) return false
+    if (picture.tab == null && browser.selected?.let { picture.left(it, app = true) } != true) return false
+    picture.closeWindow = { moveTaskToBack(true) }
+    val entered = runCatching { enterPictureInPictureMode(pictureParams()) }.getOrDefault(false)
+    // Not allowed for this app in Android's settings.
+    if (!entered) browser.selected?.let(picture::shown)
+    return entered
+  }
+
+  private var pictureActions: android.content.BroadcastReceiver? = null
+
+  override fun onPictureInPictureModeChanged(inWindow: Boolean, newConfig: android.content.res.Configuration) {
+    super.onPictureInPictureModeChanged(inWindow, newConfig)
+    if (!::browser.isInitialized) return
+    val picture = browser.pictureInPicture
+    picture.inSystemWindow = inWindow
+    pictureActions?.let(::unregisterReceiver)
+    pictureActions = null
+    if (inWindow) {
+      browser.privateTabsLeft()
+      pictureActions = object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: android.content.Context, intent: Intent) = picture.toggle()
+      }.also { androidx.core.content.ContextCompat.registerReceiver(this, it, android.content.IntentFilter(ACTION_TOGGLE), androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED) }
+      // The first picture brings the video's shape, and pausing changes the button.
+      lifecycleScope.launch {
+        androidx.compose.runtime.snapshotFlow { picture.aspect to picture.paused }.takeWhile { picture.inSystemWindow }
+          .collect { runCatching { setPictureInPictureParams(pictureParams()) } }
+      }
+    } else if (lifecycle.currentState == androidx.lifecycle.Lifecycle.State.CREATED) {
+      // Android's window was closed, not made large again.
+      picture.close(byPerson = true)
+    } else {
+      browser.privateTabsReturned()
+      browser.selected?.let(picture::shown)
     }
   }
 
@@ -326,6 +401,8 @@ class MainActivity : ComponentActivity() {
 
   override fun onDestroy() {
     ProcessLifecycleOwner.get().lifecycle.removeObserver(appLifecycle)
+    pictureActions?.let(::unregisterReceiver)
+    pictureActions = null
     browser.saveSession(wait = isFinishing)
     browser.systemPermissions = null
     browser.filePicker = null
@@ -375,6 +452,7 @@ class MainActivity : ComponentActivity() {
   }
 
   private companion object {
+    const val ACTION_TOGGLE = "works.airos.summit.PICTURE_TOGGLE"
     val SHARED_ADDRESS = Regex("https?://[^\\s<>\"]+", RegexOption.IGNORE_CASE)
   }
 }

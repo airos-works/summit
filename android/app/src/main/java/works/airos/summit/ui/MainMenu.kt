@@ -214,6 +214,10 @@ private fun PageItems(browser: Browser, tab: Tab, context: Context, onDismiss: (
         context.getSystemService(android.content.ClipboardManager::class.java)
           ?.setPrimaryClip(android.content.ClipData.newPlainText("Link", link))
       })
+      if (web && !tab.private && browser.pictureInPicture.enabled) {
+        val on = browser.pictureInPicture.allowedOn(tab)
+        add(Triple(SummitIcons.Play, if (on) "No Automatic Picture in Picture Here" else "Automatic Picture in Picture Here") { browser.pictureInPicture.allow(tab, !on) })
+      }
       if (browser.darkPages.offered(tab)) {
         val dark = browser.darkPages.darkens(tab)
         add(Triple(SummitIcons.DarkMode, if (dark) "Don’t Darken This Site" else "Darken This Site") { browser.darkPages.setSite(tab, !dark) })

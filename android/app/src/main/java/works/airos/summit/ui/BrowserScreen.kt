@@ -130,7 +130,7 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
   val fullscreen = browser.fullscreen
   LaunchedEffect(fullscreen) { onFullscreen(fullscreen) }
   // Private tabs on screen: no screenshots, screen recording or Recents picture (#479).
-  val privateShown = browser.showingPrivate || tab?.private == true
+  val privateShown = browser.showingPrivate || tab?.private == true || browser.pictureInPicture.tab?.private == true
   LaunchedEffect(privateShown) { onPrivateShown(privateShown) }
   var panel by remember { mutableStateOf(Panel.Page) }
   var settingsPage by remember { mutableStateOf<SettingsPage?>(null) }

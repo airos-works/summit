@@ -56,6 +56,8 @@ class Tab(val id: Long, val private: Boolean, url: String, title: String = "", v
   var picture by mutableStateOf<ImageBitmap?>(null)
   var icon by mutableStateOf<ImageBitmap?>(null)
   internal var mediaDocument by mutableIntStateOf(0)
+  /** The mediaDocument of the page that is shown: a load that has only started has its own already. */
+  internal var committedDocument = 0
   var playingAudio by mutableStateOf(false)
   /** The page's web process ended while the tab was shown. */
   var crashed by mutableStateOf(false)

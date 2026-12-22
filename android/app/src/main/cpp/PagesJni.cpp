@@ -1,6 +1,8 @@
-// What the Android app does to pages by the shared rules: Dark Pages (#739,
+// What the Android app does to pages by the shared rules: automatic Picture
+// in Picture (#719, core/AutoPictureInPicture.h) and Dark Pages (#739,
 // core/DarkPages.h). Kotlin: works.airos.summit.browser.PagesNative. Main
 // thread only.
+#include "core/AutoPictureInPicture.h"
 #include "core/DarkPages.h"
 #include "core/Profile.h"
 
@@ -36,6 +38,7 @@ jstring ToJava(JNIEnv* env, const json& value)
     return env->NewStringUTF(value.dump(-1, ' ', true, json::error_handler_t::replace).c_str());
 }
 
+summit::autopip::Controller gPicture;
 // What the private tabs' pages say, until the last of them closes.
 summit::darkpages::Verdicts gPrivateSites;
 
@@ -44,6 +47,48 @@ summit::darkpages::Verdicts& Sites(bool privateTab) { return privateTab ? gPriva
 } // namespace
 
 #define PAGES_JNI(ret, name) extern "C" JNIEXPORT ret JNICALL Java_works_airos_summit_browser_PagesNative_##name
+
+// ---- Automatic Picture in Picture ----
+
+PAGES_JNI(jstring, pictureScripts)(JNIEnv* env, jclass)
+{
+    return ToJava(env, json::array({ summit::autopip::kWorldName, summit::autopip::kHandlerName, summit::autopip::kScript, summit::autopip::kStopScript }));
+}
+
+PAGES_JNI(void, pictureMessage)(JNIEnv* env, jclass, jlong tab, jstring text) { gPicture.PageMessage(tab, ToString(env, text)); }
+PAGES_JNI(void, picturePageGone)(JNIEnv*, jclass, jlong tab) { gPicture.PageGone(tab); }
+
+// The token of the video to show, or "".
+PAGES_JNI(jstring, pictureTabLeft)(JNIEnv* env, jclass, jlong tab, jstring url, jboolean audible, jboolean muted, jboolean capturing)
+{
+    std::lock_guard lock(gLock);
+    const summit::autopip::TabState state { ToString(env, url), static_cast<bool>(audible), static_cast<bool>(muted), static_cast<bool>(capturing), false };
+    return env->NewStringUTF(gPicture.TabLeft(tab, state, gProfile.autoPictureInPicture).value_or("").c_str());
+}
+
+PAGES_JNI(jboolean, pictureTabShown)(JNIEnv*, jclass, jlong tab) { return gPicture.TabShown(tab); }
+PAGES_JNI(void, pictureClosed)(JNIEnv*, jclass, jboolean byPerson) { gPicture.Closed(byPerson); }
+
+PAGES_JNI(jboolean, pictureAllowed)(JNIEnv* env, jclass, jstring url)
+{
+    std::lock_guard lock(gLock);
+    return summit::autopip::AllowedOn(gProfile.autoPictureInPicture, ToString(env, url));
+}
+
+PAGES_JNI(jboolean, setPictureAllowed)(JNIEnv* env, jclass, jstring url, jboolean allowed)
+{
+    std::lock_guard lock(gLock);
+    return summit::autopip::SetAllowedOn(gProfile.autoPictureInPicture, ToString(env, url), allowed);
+}
+
+// The sites it is off for.
+PAGES_JNI(jstring, pictureOffSites)(JNIEnv* env, jclass)
+{
+    std::lock_guard lock(gLock);
+    return ToJava(env, gProfile.autoPictureInPicture.offSites);
+}
+
+// ---- Dark Pages ----
 
 PAGES_JNI(jstring, darkScripts)(JNIEnv* env, jclass)
 {

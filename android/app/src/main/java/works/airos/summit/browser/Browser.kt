@@ -137,6 +137,9 @@ class Browser private constructor(private val appContext: Context) {
   val linkRules = LinkRules(this, appContext)
   val engines by lazy { OwnEngines(this) }
   val deviceTabs by lazy { DeviceTabs(this) }
+  val pictureInPicture by lazy { PictureInPicture(this) }
+  /** The part of the window that the floating picture covers: touches there are its own. */
+  var pictureBounds: android.graphics.Rect? = null
   val darkPages by lazy { DarkPages(this, appContext) }
   val commands by lazy { AddressCommands(this, appContext) }
   val capture by lazy { PageCapture(this, appContext) }
@@ -448,11 +451,27 @@ class Browser private constructor(private val appContext: Context) {
     savedDetails.dismiss()
     works.airos.summit.core.SignIns.cancel(visibleTab?.page?.engineHandle ?: 0)
     saveSession(wait = true)
-    // Private tabs open with the device's unlock after Summit was left (#479).
-    if (AndroidSettings.flag(appContext, AndroidSettings.LOCK_PRIVATE_TABS) && tabs.any { it.private } && !leftForResult &&
-      deviceSecure() && PrivateTabLock.left(appContext)) privateLocked = true
+    privateTabsLeft()
     handler.removeCallbacks(backgroundDiscard)
     handler.postDelayed(backgroundDiscard, BACKGROUND_DISCARD_MS)
+  }
+
+  /** Whether private tabs open with the device's unlock after Summit was left (#479). */
+  fun locksPrivateTabs(): Boolean = AndroidSettings.flag(appContext, AndroidSettings.LOCK_PRIVATE_TABS) && deviceSecure()
+
+  /** Summit was left, also when only Android's Picture in Picture window stays (#719). */
+  fun privateTabsLeft() {
+    if (tabs.any { it.private } && !leftForResult && locksPrivateTabs() && PrivateTabLock.left(appContext)) {
+      privateLocked = true
+      if (pictureInPicture.tab?.private == true) pictureInPicture.close(byPerson = true)
+    }
+  }
+
+  /** Summit is in front again, maybe after longer than Settings › Lock private tabs says (#345). */
+  fun privateTabsReturned() {
+    // The screen came on again beside Android's Picture in Picture window.
+    if (pictureInPicture.inSystemWindow) return
+    if (PrivateTabLock.returned(appContext) && tabs.any { it.private }) privateLocked = true
   }
 
   /** Whether the device has a screen lock, which unlocks locked private tabs (#479). */
@@ -476,6 +495,7 @@ class Browser private constructor(private val appContext: Context) {
       if (state and 1 != 0) {
         syncedSettings++
         siteSound.changed()
+        pictureInPicture.changed()
         darkPages.changed()
         contentBlocker.refreshPolicies()
         fingerprinting.refreshPolicies()
@@ -507,8 +527,7 @@ class Browser private constructor(private val appContext: Context) {
     handler.removeCallbacks(syncPump)
     handler.post(syncPump)
     handler.removeCallbacks(backgroundDiscard)
-    // Or once Summit was away longer than Settings › Lock private tabs says (#345).
-    if (PrivateTabLock.returned(appContext) && tabs.any { it.private }) privateLocked = true
+    privateTabsReturned()
     updateCheck.checkIfDue()
     energySaver.foreground(true)
     visibleTab?.let { show(it) }
@@ -828,6 +847,7 @@ class Browser private constructor(private val appContext: Context) {
     if (previous !== tab) {
       val now = System.currentTimeMillis() / 1000
       previous?.let {
+        pictureInPicture.left(it)
         capturePicture(it)
         it.lastUsed = now
         // Energy Saver counts from when a tab was left, not from when it was selected.
@@ -1226,6 +1246,7 @@ class Browser private constructor(private val appContext: Context) {
     if (v.page !== page) v.setPage(page)
     giveCover(page)
     if (tab !== preview) translation.selected(tab)
+    if (tab === selected && host?.isInPictureInPictureMode != true) pictureInPicture.shown(tab)
     scheduleTabSync()
   }
 
@@ -1274,6 +1295,7 @@ class Browser private constructor(private val appContext: Context) {
     scheduleBudgetCheck()
     applySettings(tab)
     contentBlocker.attachEmbeds(tab, page)
+    pictureInPicture.attach(tab, page)
     darkPages.apply(tab, page)
     // What changed since the last visit (docs/since-last-visit.md).
     SinceLastVisit.attach(tab, page)
@@ -1425,6 +1447,10 @@ class Browser private constructor(private val appContext: Context) {
         tab.committedUrl = url
         tab.hasPage = true
         siteSound.apply(tab)
+        if (tab.committedDocument != tab.mediaDocument) {
+          tab.committedDocument = tab.mediaDocument
+          pictureInPicture.pageGone(tab)
+        }
         if (!tab.private && AddressNative.committed(tab.id, url, tab.title)) SummitCore.save()
         tab.canGoBack = page.canGoBack()
         tab.canGoForward = page.canGoForward()
@@ -1471,6 +1497,7 @@ class Browser private constructor(private val appContext: Context) {
 
       override fun onWebProcessTerminated(page: WebPage, reason: Int) {
         translation.invalidate(tab)
+        pictureInPicture.pageGone(tab)
         Log.w(TAG, "web process of tab ${tab.id} ended ($reason)")
         tab.loading = false
         // A hidden tab whose process Android ended to free memory just loads
@@ -1918,7 +1945,7 @@ class Browser private constructor(private val appContext: Context) {
   private val budgetCheck = object : Runnable {
     override fun run() {
       val next = enforcePageBudget(tabs.filter { it.live }, selected, maxLivePages, SystemClock.uptimeMillis(),
-        onChanged = {}) { if (capturing(it)) false else { memorySaver.unload(it, patience = 3_000); true } }
+        onChanged = {}) { if (inUse(it)) false else { memorySaver.unload(it, patience = 3_000); true } }
       if (next != null) handler.postAtTime(this, next)
     }
   }
@@ -1943,15 +1970,15 @@ class Browser private constructor(private val appContext: Context) {
     discardTabs(tabs.toList(), if (keepSelected) selected else null, onChanged = ::scheduleTabSync, discard = ::discard)
   }
 
-  /** The page uses the camera, the microphone or the screen. */
-  private fun capturing(tab: Tab) = tab.page?.let { EnergyNative.capturing(it.engineHandle) } == true
+  /** The page uses the camera, the microphone or the screen, or its video is in the floating picture. */
+  private fun inUse(tab: Tab) = pictureInPicture.tab === tab || tab.page?.let { EnergyNative.capturing(it.engineHandle) } == true
 
   /**
-   * Release a page that neither plays sound nor records, keeping its history, title and picture. The caller publishes
+   * Release a page that is silent and not in use, keeping its history, title and picture. The caller publishes
    * the change.
    */
   fun discard(tab: Tab): Boolean {
-    if (!tab.live || tab.playingAudio || capturing(tab) || (preview != null && tab === selected)) return false
+    if (!tab.live || tab.playingAudio || inUse(tab) || (preview != null && tab === selected)) return false
     if (view?.page === tab.page) view?.setPage(null)
     destroyPage(tab, keepState = true)
     return true
@@ -1966,6 +1993,7 @@ class Browser private constructor(private val appContext: Context) {
 
   private fun destroyPage(tab: Tab, keepState: Boolean) {
     translation.invalidate(tab)
+    pictureInPicture.pageGone(tab)
     if (savedDetails.pending?.tab === tab) savedDetails.dismiss()
     pictures.invalidate(tab, keepPicture = keepState)
     if (!keepState) tab.placeholder?.let { tab.placeholder = null; it.destroy() }

@@ -1019,6 +1019,22 @@ when Android says that memory is low while Summit is in front
 (`Browser.onTrimMemory`), and when more pages are open than the device keeps
 (`maxLivePages`, `enforcePageBudget`): then another page goes.
 
+### Automatic Picture in Picture (#719)
+
+**Settings › Autoplay and video › Automatic Picture in Picture** (off by
+default) keeps a playing video with sound, or a video call, in view when its
+tab is left. Which videos count is core's (`src/core/AutoPictureInPicture.h`,
+[Picture in Picture](picture-in-picture.md)). Over another tab it is a small
+picture that can be dragged; a tap goes back to the tab. When Summit itself is
+left, Android's Picture in Picture window takes over, with Play or Pause.
+**⋮ › More** turns it off for one site. `browser/PictureInPicture.kt` holds the
+state; the engine sends the video's pictures, also of a hidden page
+(`WebPage.enterPictureInPicture`). While Android's window shows, the browser
+keeps the size it had, so the page does not lay out again. A tab in the
+picture is not unloaded. With **Lock private tabs when you leave Summit** on, a
+private tab's video does not go to Android's window, and private tabs lock when
+another video does.
+
 ### Dark Pages (#739)
 
 **Settings › Tabs and appearance › Dark pages** (off by default) shows sites
