@@ -162,6 +162,9 @@ constexpr uint32 kCloseFind = 'cfin';
 constexpr uint32 kFindReplace = 'frop', kCloseFindReplace = 'frcl', kReplaceEdited = 'fred', kReplaceNext = 'frnx',
     kReplacePrevious = 'frpv', kReplaceOne = 'fron', kReplaceAll = 'fral', kReplaceUndo = 'frun', kReplaceContinue = 'frco',
     kReplaceAnswer = 'fran';
+// Dark Pages (#739): the setting, this site's exception, and a private
+// window learned something. Automatic Picture in Picture on this site (#719).
+constexpr uint32 kToggleDarkPages = 'tdkp', kToggleDarkSite = 'tdks', kDarkPagesLearned = 'dkpl', kToggleAutoPip = 'tapp';
 // The Search button beside selected text (#720): "text".
 constexpr uint32 kSearchSelection = 'srsl';
 // Pictures of the page (#711): the commands; Cancel; "serial" of the capture

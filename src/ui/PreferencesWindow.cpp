@@ -372,6 +372,9 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
             .Add(fTabsNextToCurrent)
             .Add(fReturnToOpener)
 #if SUMMIT_MODERN_WEBKIT
+            .Add(new ProfileCheckBox("auto-picture", "Move playing videos to Picture in Picture when leaving their tab", state.profile,
+                [](const Profile& profile) { return profile.autoPictureInPicture.enabled; },
+                [](Profile& profile, bool on) { profile.autoPictureInPicture.enabled = on; }))
             .Add(new ProfileCheckBox("pop-ups-tabs", "Open pop-up windows as tabs", state.profile,
                 [](const Profile& profile) { return profile.PopUpsAsTabs(false); },
                 [](Profile& profile, bool on) { profile.popUps = on ? "tabs" : "windows"; }))
@@ -403,6 +406,9 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
             .Add(fVerticalTabs)
             .Add(fWebsiteColors)
 #if SUMMIT_MODERN_WEBKIT
+            .Add(new ProfileCheckBox("dark-pages", "Show light pages dark in the dark appearance", state.profile,
+                [](const Profile& profile) { return profile.darkPages.enabled; },
+                [](Profile& profile, bool on) { profile.darkPages.enabled = on; }))
             .Add(new ProfileCheckBox("scroll-toolbar", "Hide the toolbar while scrolling down", state.profile,
                 [](const Profile& profile) { return profile.hideToolbarWhileScrolling; },
                 [](Profile& profile, bool on) { profile.hideToolbarWhileScrolling = on; }))

@@ -30,6 +30,8 @@ public:
     // The size the pictures should have, in device pixels.
     BSize PictureSize() const;
     void Command(const char* command);
+    // Show(), but the window in front keeps the focus.
+    void ShowWithoutFocus();
 private:
     BMessenger fBrowser;
     int64 fTab;

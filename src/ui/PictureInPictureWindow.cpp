@@ -833,6 +833,18 @@ void PictureInPictureWindow::FrameResized(float width, float height)
     Command("size");
 }
 
+void PictureInPictureWindow::ShowWithoutFocus()
+{
+    const uint32 flags = Flags();
+    SetFlags(flags | B_AVOID_FOCUS);
+    Show();
+    // Clicked, it takes the focus as any window does.
+    if (Lock()) {
+        SetFlags(flags);
+        Unlock();
+    }
+}
+
 bool PictureInPictureWindow::QuitRequested()
 {
     Command("closed");

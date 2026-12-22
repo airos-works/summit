@@ -1500,6 +1500,9 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
     if (!options.focused) SetFlags(Flags() | B_AVOID_FOCUS);
 #endif
     SetPrivateWindow(this, fPrivate);
+#if SUMMIT_MODERN_WEBKIT
+    CountPrivateWindow(true);
+#endif
     SetTorWindow(this, fTor);
     ++sOpenWindows;
     {
@@ -1733,6 +1736,9 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
     AddItem(view, "View Page Source", kViewPageSource, 'U');
     AddItem(view, "Media Controls", kMediaMenu);
     AddItem(view, "Picture in Picture", kPictureInPicture, 'P', B_SHIFT_KEY);
+    view->AddItem(fAutoPipItem = new BMenuItem("Automatic Picture in Picture on This Site", new BMessage(kToggleAutoPip)));
+    view->AddItem(fDarkPagesItem = new BMenuItem("Dark Pages", new BMessage(kToggleDarkPages)));
+    view->AddItem(fDarkSiteItem = new BMenuItem("Dark Page on This Site", new BMessage(kToggleDarkSite)));
     auto* translation = new BMessage(kTranslatePage);
     translation->AddBool("offer", true);
     view->AddItem(new BMenuItem("Translate Page…", translation));
@@ -2360,6 +2366,7 @@ BrowserWindow::~BrowserWindow()
     QuitGestureLabel();
     QuitSearchButton();
     StopCapture();
+    CountPrivateWindow(false);
     PublishOpenTabs();
     PublishMemorySaverTabs(fKey, BMessenger(), {});
 #endif
@@ -2696,7 +2703,8 @@ void BrowserWindow::ReleasePage(Tab& tab)
         tab.unloadedView->RemoveSelf();
         delete std::exchange(tab.unloadedView, nullptr);
     }
-    if (fPictureInPictureTab == tab.id && fPictureInPicture.IsValid()) fPictureInPicture.SendMessage(B_QUIT_REQUESTED);
+    if (fPictureInPictureTab == tab.id) EndPictureInPicture();
+    fAutoPipControl.PageGone(uint64_t(tab.id));
     delete tab.view;
     be_app->PostMessage(kPagesReleased);
 }
@@ -2984,6 +2992,7 @@ void BrowserWindow::AttachPageView(Tab& tab, BWebKitView* webView, bool extensio
     if (!extensionPage) AddPageScripts(webView, Unrecorded(tab));
     tab.pageToolScripts = 0;
     AddPageToolScripts(tab);
+    if (fDarkPages) ApplyDarkPages(tab);
     // Page Tweaks (#637) and website colours (#643). A new view (also one
     // that replaces an unloaded tab's) starts at the plain text size and
     // without the last page's media.
@@ -3526,6 +3535,7 @@ void BrowserWindow::SelectTab(int64 id, bool forClose, const std::set<int64>& hi
             if (auto* previous = FindTabByID(fSelected); previous && !fRestoringSession) previous->lastUsed = TabUseNow();
             CloseTabCard();
             if (!forClose) TabLeft(fSelected);
+            if (!forClose && !fRestoringSession) AutoPictureInPictureLeft(fSelected, id);
 #endif
         }
         for (auto& tab : fTabs)
@@ -3534,6 +3544,7 @@ void BrowserWindow::SelectTab(int64 id, bool forClose, const std::set<int64>& hi
 #if SUMMIT_MODERN_WEBKIT
         ReplacePageChanged();
         PageToolsLeavePage();
+        AutoPictureInPictureShown(id);
         LeaveSiteSearch();
         HideSuggestions();
         if (!forClose) fTabs[i].selectionOrder = ++fTabOrder;
@@ -5787,7 +5798,7 @@ void BrowserWindow::SetLocked(bool locked)
         // Nothing plays on while nobody can see the window (#430).
         for (auto& tab : fTabs)
             if (tab.view) tab.view->SendMediaCommand("pause");
-        if (fPictureInPicture.IsValid()) fPictureInPicture.SendMessage(B_QUIT_REQUESTED);
+        EndPictureInPicture();
     }
     RefreshChrome();
     if (locked && !IsHidden()) Hide();
@@ -5994,6 +6005,7 @@ void BrowserWindow::ProfileChanged(const BMessage& message)
 #if SUMMIT_MODERN_WEBKIT
     if (message.GetUInt32("changes", 0) & SharedProfile::kSettingsChanged)
         for (auto& tab : fTabs) ApplySiteMute(tab, true);
+    if (message.GetUInt32("changes", 0) & (SharedProfile::kDarkPagesChanged | SharedProfile::kHistoryCleared)) RefreshDarkPages();
 #endif
     const uint32 changes = message.GetUInt32("changes", 0);
     BMessenger sender;
@@ -7325,6 +7337,7 @@ void BrowserWindow::MenusBeginning()
             if (label != item->Label()) item->SetLabel(label.c_str());
             item->SetEnabled(!change.empty());
         }
+    RefreshPageToolItems();
     if (fSpellingItem) fSpellingItem->SetMarked(fShared->Read([](const Profile& profile) { return profile.spellChecking; }));
     if (fZoomTextOnlyItem) fZoomTextOnlyItem->SetMarked(fShared->Read([](const Profile& profile) { return profile.zoomTextOnly; }));
 #endif
@@ -8064,6 +8077,8 @@ void BrowserWindow::MessageReceived(BMessage* message)
             ApplyExtensionColors();
             break;
         case B_COLORS_UPDATED:
+            // Dark Pages follow the system's appearance (#739).
+            RefreshDarkPages();
             if (!fExtensionColors.IsEmpty()) ApplyExtensionColors();
             // theme.onUpdated (#392): the colours windows draw with changed.
             if (fExtensionsEnabled) {
@@ -9498,6 +9513,9 @@ void BrowserWindow::MessageReceived(BMessage* message)
             break;
         case kFindSelection: case kJumpToSelection: SelectionCommand(message->what); break;
         case kEmailPage: EmailPageAddress(); break;
+        case kToggleDarkPages: case kToggleDarkSite: DarkPagesCommand(message->what); break;
+        case kDarkPagesLearned: RefreshDarkPages(); break;
+        case kToggleAutoPip: ToggleAutoPictureInPictureSite(); break;
         case kCaptureVisible: case kCapturePage: case kCaptureArea: case kCaptureCancel: case kCaptureContinue:
         case kCaptureTaken: case kCaptureAnswer: case kCaptureSaved:
             CaptureMessage(*message);
@@ -11132,6 +11150,7 @@ void BrowserWindow::WebKitStateChanged(const BMessage& message)
             if (tab->id == fSelected) RefreshNoticeBar();
         }
         tab->loadGeneration = generation;
+        fAutoPipControl.PageGone(uint64_t(tab->id));
         if (tab->id == fSelected) {
             ReplacePageChanged();
             PageToolsLeavePage();

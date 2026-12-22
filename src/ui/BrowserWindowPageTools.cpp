@@ -8,6 +8,8 @@
 #if SUMMIT_MODERN_WEBKIT
 #include "Messages.h"
 #include "SharedProfile.h"
+#include "core/AutoPictureInPicture.h"
+#include "core/DarkPages.h"
 #include "core/Profile.h"
 #include "core/ScrollChrome.h"
 #include "core/SelectionSearch.h"
@@ -67,6 +69,16 @@ void BrowserWindow::AddPageToolScripts(Tab& tab)
         tab.view->AddUserScript(scrollchrome::kScript, true, false, true);
         tab.pageToolScripts |= 4;
     }
+    if (fAutoPip && !(tab.pageToolScripts & 8)) {
+        tab.view->AddScriptMessageHandler(autopip::kHandlerName, BMessenger(this), true);
+        tab.view->AddUserScript(autopip::kScript, true, true, true);
+        tab.pageToolScripts |= 8;
+    }
+    if (fDarkPages && !tab.offTheRecord && !(tab.pageToolScripts & 16)) {
+        tab.view->AddScriptMessageHandler(darkpages::kHandlerName, BMessenger(this), true);
+        tab.view->AddUserScript(darkpages::kScript, true, true, true);
+        tab.pageToolScripts |= 16;
+    }
 }
 
 void BrowserWindow::ReadPageToolPreferences()
@@ -74,8 +86,10 @@ void BrowserWindow::ReadPageToolPreferences()
     fShared->Read([&](const Profile& profile) {
         fSelectionSearch = profile.selectionSearchButton;
         fScrollHides = profile.hideToolbarWhileScrolling;
+        fAutoPip = profile.autoPictureInPicture.enabled;
         return 0;
     });
+    RefreshDarkPages();
     // Pages that are open have it from their next load on.
     for (auto& tab : fTabs) AddPageToolScripts(tab);
     if (!fSelectionSearch) HideSearchButton();
@@ -93,6 +107,16 @@ bool BrowserWindow::PageToolMessage(Tab* tab, const std::string& name, const BMe
         const auto selection = selectionsearch::ParseMessage(body);
         if (selection && fSelectionSearch && IsActive()) ShowSearchButton(*tab, *selection);
         else HideSearchButton();
+        return true;
+    }
+    if (name == autopip::kHandlerName) {
+        if (token) BWebKitView::ReplyToScriptMessage(token, "");
+        if (tab && fAutoPip) fAutoPipControl.PageMessage(uint64_t(tab->id), body);
+        return true;
+    }
+    if (name == darkpages::kHandlerName) {
+        if (token) BWebKitView::ReplyToScriptMessage(token, "");
+        if (tab) DarkPageMessage(*tab, body);
         return true;
     }
     if (name == scrollchrome::kHandlerName) {

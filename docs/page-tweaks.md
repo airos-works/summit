@@ -135,6 +135,21 @@ appearance, sites that stay light get the dark style of Page Tweaks above.
 - Known limits: a black icon that is a picture stays black, and a page inside a
   closed component is not looked into.
 
+On air/OS and Haiku (`src/ui/BrowserWindowDarkPages.cpp`) the setting is in
+Preferences › General and in View › Dark Pages, and View › Dark Page on This Site
+changes the site. The dark appearance is the system's (a dark panel or document
+colour), and open pages follow a change of it at once.
+
+Checked on air/OS on 23 December 2026 with 20 sites in the dark appearance, on a
+first visit and on a second. Six were dark by themselves and left alone
+(example.com, GitHub, MDN, LWN, Haiku, OpenStreetMap). The other 14 (Wikipedia,
+Hacker News, BBC, The Guardian, Stack Overflow, Python, kernel.org, arXiv, NASA,
+W3C, Internet Archive, Debian, GNU, Rust) turned dark after the first load, and
+none had a white page at the second visit, sampled about every 60 ms. The BBC's
+light placeholder pictures show for half a second: pictures are left alone.
+Scrolling Wikipedia, The Guardian and the BBC took the same time a frame with the
+setting on and off (median 16 to 18 ms).
+
 Checked in Summit for Linux on 22 December 2026 with 23 sites, the dark
 appearance set through the inspector and the style put into the page: ten
 had a dark version and were left alone (example.com, GitHub, MDN, YouTube, Steam, DuckDuckGo,

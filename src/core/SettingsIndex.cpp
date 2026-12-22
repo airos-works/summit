@@ -35,6 +35,8 @@ const std::vector<Setting> kSettings {
     {"recent-tabs", "Cycle through recently used tabs with Ctrl+Tab", "general", "tab switching, recent order, mru", D},
     {"tab-switcher", "Show cards of the tabs while Ctrl+Tab is held", "general", "tab switcher, thumbnails, previews, ctrl tab", D},
     {"selection-search", "Show a Search button at selected text", "general", "highlight, selection, quick search", A},
+    {"auto-picture", "Move playing videos to Picture in Picture when leaving their tab", "general", "pip, automatic, floating video, video call", A},
+    {"dark-pages", "Show light pages dark in the dark appearance", "general", "dark mode, night, darken websites", A},
     {"scroll-toolbar", "Hide the toolbar while scrolling down", "general", "auto hide, address bar, more room, compact", A},
     {"tab-cards", "Show a card with the page when pointing at a tab", "general", "hover card, thumbnail, preview, memory use", D},
     {"tabs-next", "Open new tabs next to the current tab", "general", "new tab position, tab order", All4},

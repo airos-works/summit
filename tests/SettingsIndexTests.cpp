@@ -123,7 +123,9 @@ int main(int argc, char** argv)
     for (const auto platform : {si::kAirOS, si::kGNOME, si::kKDE}) {
         Expect(First("adblock", platform) == "content-blocking", "adblock: " + First("adblock", platform));
         Expect(First("restore", platform) == "restore-session", "restore: " + First("restore", platform));
-        Expect(First("dark", platform) == "override-colors", "dark: " + First("dark", platform));
+        const auto* darkPages = si::Find("dark-pages");
+        Expect(First("dark", platform) == (darkPages && (darkPages->platforms & platform) ? "dark-pages" : "override-colors"),
+            "dark: " + First("dark", platform));
         Expect(First("doh", platform) == "secure-dns", "doh: " + First("doh", platform));
         Expect(First("third-party cookies", platform) == "prevent-tracking", "third-party cookies: " + First("third-party cookies", platform));
         Expect(First("home page", platform) == "home-url", "home page: " + First("home page", platform));

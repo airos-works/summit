@@ -65,6 +65,12 @@ says when a front end opens and closes the window.
 - The engine's Picture in Picture is started before the other tab is shown; it
   goes on in the hidden tab. Checked in Summit for Linux (22 December 2026) by
   starting it and opening a new tab at once.
+- Haiku's engine lists no audio or video tracks, so the page script takes a video
+  for silent only where the engine lists its picture but no sound.
+
+On air/OS and Haiku the switch is in Preferences › General › Tabs, and the site's
+exception is View › Automatic Picture in Picture on This Site. A window that opens
+by itself does not take the keyboard from the tab that was chosen.
 
 ## How it works
 

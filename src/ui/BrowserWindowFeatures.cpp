@@ -402,7 +402,7 @@ void BrowserWindow::PageScriptMessage(BMessage& message)
         if (type == "context") tab->pipToken = text("token");
         else if (type == "enter" && tab->id == fSelected) StartPictureInPicture(text("token"));
         else if (type == "exit" && fPictureInPictureTab == tab->id && fPictureInPicture.IsValid())
-            fPictureInPicture.SendMessage(B_QUIT_REQUESTED);
+            EndPictureInPicture();
     } else if (tab && name == "summitPasswords" && !Unrecorded(*tab)) {
         const auto type = text("type");
         // Saved accounts are offered in the native list (AutoFill's), and
@@ -602,7 +602,7 @@ void BrowserWindow::DetachTab(int64 id, const BMessenger& target, int32 index, u
         return;
     }
     if (fFullScreenTab == id) ExitPageFullScreen();
-    if (fPictureInPictureTab == id && fPictureInPicture.IsValid()) fPictureInPicture.SendMessage(B_QUIT_REQUESTED);
+    if (fPictureInPictureTab == id) EndPictureInPicture();
     DropTabAuthentications(id);
     CancelTranslation(*found, false);
     found->translation.probed = 0;
@@ -1203,13 +1203,31 @@ void BrowserWindow::StartPictureInPicture(const std::string& token)
 {
     auto* tab = ActiveTab();
     if (!tab || token.empty() || token.size() > 20) return;
+    fAutoPipControl.OpenedByHand(uint64_t(tab->id));
+    StartPictureInPicture(*tab, token);
+}
+
+void BrowserWindow::EndPictureInPicture()
+{
+    if (!fPictureInPicture.IsValid()) return;
+    fPictureInPictureEnding = true;
+    fPictureInPicture.SendMessage(B_QUIT_REQUESTED);
+}
+
+void BrowserWindow::StartPictureInPicture(Tab& page, const std::string& token, bool byItself)
+{
+    auto* tab = &page;
+    if (token.empty() || token.size() > 20) return;
     // One video at a time: the window of another one closes.
     if (fPictureInPicture.IsValid()) fPictureInPicture.SendMessage(B_QUIT_REQUESTED);
+    fPictureInPictureEnding = false;
     auto* window = new PictureInPictureWindow(BMessenger(this), tab->id, ++fPictureInPictureSession, tab->title, Frame());
     const BSize size = window->PictureSize();
     fPictureInPicture = BMessenger(window);
     fPictureInPictureTab = tab->id;
-    window->Show();
+    // Nobody asked for the window: the keyboard stays with the tab chosen.
+    if (byItself) window->ShowWithoutFocus();
+    else window->Show();
     tab->view->EnterPictureInPicture(token.c_str(), fPictureInPicture, size);
 }
 
@@ -1224,6 +1242,8 @@ void BrowserWindow::PictureInPictureCommand(const BMessage& message)
         if (tab && !message.GetBool("ended", false)) tab->view->ExitPictureInPicture();
         fPictureInPicture = BMessenger();
         fPictureInPictureTab = 0;
+        // Closed by the person: not opened by itself again on this page.
+        fAutoPipControl.Closed(!std::exchange(fPictureInPictureEnding, false) && !message.GetBool("ended", false));
         return;
     }
     if (!tab) return;
@@ -1237,7 +1257,7 @@ void BrowserWindow::PictureInPictureCommand(const BMessage& message)
     } else if (command == "back") {
         SelectTab(id);
         Activate();
-        if (fPictureInPicture.IsValid()) fPictureInPicture.SendMessage(B_QUIT_REQUESTED);
+        EndPictureInPicture();
     }
 }
 

@@ -1,4 +1,6 @@
 #pragma once
+#include "core/AutoPictureInPicture.h"
+#include "core/DarkPages.h"
 #include "core/FindReplace.h"
 #include "core/PageCapture.h"
 #include "core/MouseGestures.h"
@@ -1107,6 +1109,22 @@ private:
     void SmallWindowCommand();
     void OpenSmallWindow(const std::string& url);
     bool OpenInMainWindow(const std::string& url, bool background, uint32 container);
+    // Dark Pages (#739) and automatic Picture in Picture (#719).
+    darkpages::Verdicts DarkVerdicts() const;
+    void CountPrivateWindow(bool opened);
+    void RefreshDarkPages();
+    void ApplyDarkPages(Tab&);
+    void DarkPageMessage(Tab&, const char* body);
+    void DarkPagesCommand(uint32 what);
+    void RefreshPageToolItems();
+    void AutoPictureInPictureLeft(int64 id, int64 shown);
+    void AutoPictureInPictureShown(int64 id);
+    void ToggleAutoPictureInPictureSite();
+    bool fDarkPages = false, fAutoPip = false;
+    // The URL patterns that every page of the window has the dark sheet for.
+    std::string fDarkPatterns;
+    autopip::Controller fAutoPipControl;
+    BMenuItem *fDarkPagesItem = nullptr, *fDarkSiteItem = nullptr, *fAutoPipItem = nullptr;
     // The Search button beside selected text (#720) and the toolbar that goes while scrolling down (#732).
     void AddPageToolScripts(Tab&);
     void ReadPageToolPreferences();
@@ -1885,7 +1903,12 @@ private:
     void SavePageFormatChosen(uint32 format);
     void SavePageChosen(const BMessage& message);
     void PageContentsReceived(const BMessage& message);
+    // Of the selected tab, by hand.
     void StartPictureInPicture(const std::string& token);
+    void StartPictureInPicture(Tab& tab, const std::string& token, bool byItself = false);
+    // The browser closes the window, not the person.
+    void EndPictureInPicture();
+    bool fPictureInPictureEnding = false;
     void PictureInPictureCommand(const BMessage& message);
     void SpellingCommand(const BMessage& message);
     void PasswordBarAnswer(const BMessage& message);

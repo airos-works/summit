@@ -52,6 +52,8 @@ public:
         kClosedSessionsChanged = 1 << 12,
         // A command was chosen in the address field (#631); nothing to show.
         kCommandPicksChanged = 1 << 13,
+        // Which sites are dark by themselves (#739) was learned.
+        kDarkPagesChanged = 1 << 14,
     };
     // An extension in the Extensions window, for the cards on store pages.
     struct InstalledExtensionInfo {
