@@ -32,6 +32,7 @@
 #include "core/McpClients.h"
 #include "core/TabTiling.h"
 #include "core/ChangeStack.h"
+#include "core/CloseQuestions.h"
 #include "core/TabHygiene.h"
 #include "common/Mcp.h"
 #include "common/Pages.h"
@@ -247,6 +248,14 @@ private:
     uint32_t fContainer = 0;
     WebKitWebView* fView = nullptr;
     std::string fUrl, fTitle, fHoveredLink;
+    // Mute Site (#730): the site last looked up, and whether its sound is
+    // off because of it.
+    std::string fMuteSite;
+    bool fMutedBySite = false;
+    // Memory Saver (#735), ms monotonic: when it last stopped playing, was
+    // unloaded, was loaded again soon after, and was selected lately.
+    int64_t fAudibleUntil = 0, fUnloadedAt = 0, fReopened = 0;
+    std::vector<int64_t> fSelections;
     std::string fAwaitingHistoryTitle;
     bool fLoading = false, fCanGoBack = false, fCanGoForward = false;
     bool fPlayingAudio = false, fMuted = false, fCrashed = false, fSecure = false, fPinned = false;
@@ -507,6 +516,8 @@ public:
     virtual void setWindowSize(double width, double height) { }
     // The bookmarks changed (by an extension, or another window).
     virtual void bookmarksChanged() { }
+    // The first closed tab there is: Reopen Closed Tab has something to do.
+    virtual void closedTabsKept() { }
     virtual void siteIconChanged(const std::string&, const Icon&) { }
     // An accessibility aid was turned on or off (Browser::setAid).
     virtual void aidsChanged() { }
@@ -642,6 +653,12 @@ public:
         confirm(title, message, accept, [answer](bool accepted) { answer(accepted, false); });
     }
 };
+
+// When Summit starts (#728): the windows and tabs of last time, the same
+// with none loaded until it is selected, or one new window.
+enum class StartChoice { Restore, Unloaded, Fresh };
+// What unloads a tab that is not used.
+enum class UnloadReason { Energy, Memory };
 
 // Tab groups' colours (Chrome's tabGroups.Color), as air/OS's, with their
 // labels and RGB.
@@ -919,6 +936,11 @@ public:
 
     // "normal", or "popup" for a window an extension opened as one (no tab strip).
     const std::string& type() const { return fType; }
+    // Closes without a question (#729): not the person's doing.
+    // Until Browser::selectRestored: the tabs added load no page, not even
+    // the first, which is selected as long as it is the only one.
+    void beginRestoring() { fRestoring = true; }
+    void closeWithoutAsking() { fCloseAnswered = true; }
     // Whether tabs of other may move here (#733).
     bool takesTabsOf(const Window& other) const;
     void setType(const std::string&);
@@ -954,6 +976,10 @@ private:
     guint fSwitcherSource = 0;
     bool fSwitcherShown = false;
     bool fClosing = false;
+    // The question before closing (#729): one shows; the person went on, or
+    // nobody has to be asked.
+    bool fAskingToClose = false, fCloseAnswered = false;
+    bool fRestoring = false; // no page is made (beginRestoring)
     bool fAttention = false;
     // Compact Mode and Focus Mode (WindowChrome.cpp).
     bool fCompact = false, fFocus = false, fPageFullscreen = false;
@@ -1574,6 +1600,30 @@ public:
     static std::vector<std::string> droppedAddresses(const std::string& text);
     size_t openDropped(Window&, const std::vector<std::string>& urls, size_t index, bool fromSummit);
     bool canMergeWindows(const Window& into) const;
+    // Starting (#728, Startup.cpp). setStartPages: false when a word is not
+    // an address. selectRestored: once a restored window has its tabs, the
+    // one that shows, and the pages to open at the start. takeStartPages:
+    // those pages, once, for a start that restores nothing.
+    StartChoice startChoice() const;
+    void setStartChoice(StartChoice);
+    std::string startPagesText() const;
+    bool setStartPages(const std::string& text);
+    std::vector<std::string> takeStartPages();
+    void openStartPages(Window&, const std::vector<std::string>& pages, size_t from, bool select);
+    void selectRestored(Window&, size_t selected);
+    // Before closing (#729, Closing.cpp): false when there is nothing to
+    // ask; then: the person goes on (close again, which asks no more).
+    bool askBeforeClosing(Window&, std::function<void()> then);
+    bool askBeforeQuitting(std::function<void()> then);
+    void closeGroupAsking(Window&, int64_t group);
+    // Mute Site (#730, SiteSound.cpp).
+    bool canMuteSite(const Tab&) const;
+    bool siteMuted(const Tab&) const;
+    void setSiteMuted(const std::string& url, bool mute);
+    void applySiteMute(Tab&);
+    // Memory Saver (#735) after its setting changed; Unload Tabs of a group.
+    void memorySettingsChanged();
+    void unloadGroup(Window&, int64_t group);
     size_t mergeWindows(Window& into);
     // The tab that already shows url (#731, tabPreferences.switchToOpen):
     // selected in place of opening it, for a link source follows (null: a
@@ -2164,7 +2214,21 @@ private:
     void updateEnergySaver();
     void checkBusyTabs(int64_t now);
     void unloadUnusedTabs(int64_t now);
-    void editedFormAnswer(uint64_t tab, WebKitWebView*, std::optional<bool> edited);
+    // Unloads it, unless its page says a form has changes or it was used
+    // meanwhile (idle: ms unused).
+    void unloadUnlessEdited(Tab&, int64_t idle, UnloadReason);
+    void editedFormAnswer(uint64_t tab, WebKitWebView*, std::optional<bool> edited, int64_t idle, UnloadReason);
+    summit::energy::Tab energyTab(const Tab&, int64_t now);
+    // Memory Saver (#735, MemorySaver.cpp).
+    void checkMemory(int64_t now);
+    void saveMemory(const std::map<int, int64_t>& bytes);
+    bool fMemoryReading = false;
+    int64_t fMemoryCheckAt = 0;
+    int fMemoryPressure = 0; // memory::Pressure
+    // The questions before closing (#729, Closing.cpp): true when one is
+    // asked, and then runs once the person goes on.
+    bool ask(Window&, summit::Closing, const summit::ClosingState&, std::function<void()> then);
+    bool fStartPagesTaken = false;
     void unresponsiveChanged(Tab&);
     guint fEnergySource = 0;
     unsigned fEnergyTicks = 0;

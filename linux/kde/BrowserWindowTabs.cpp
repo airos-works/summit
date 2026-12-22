@@ -3,6 +3,7 @@
 // the keyboard. The tabs are Window's (common/TabChanges.cpp).
 #include "BrowserWindow.h"
 
+#include "core/SiteDefaults.h"
 #include "core/TabOrganizer.h"
 
 #include <QAction>
@@ -195,6 +196,27 @@ void BrowserWindow::addTabMoveMenu(QMenu& menu, uint64_t id)
     });
     if (Browser::shared().canMergeWindows(*m_model))
         menu.addAction(QStringLiteral("Merge All Windows"), this, [this] { mergeWindows(); });
+}
+
+void BrowserWindow::addMuteSite(QMenu& menu, uint64_t id)
+{
+    const Tab* tab = m_model->find(id);
+    if (tab && Browser::shared().canMuteSite(*tab))
+        menu.addAction(Browser::shared().siteMuted(*tab) ? QStringLiteral("Unmute Site") : QStringLiteral("Mute Site"), this,
+            [this, id] { toggleMuteSite(id); });
+}
+
+void BrowserWindow::toggleMuteSite(uint64_t id)
+{
+    const Tab* tab = m_model->find(id);
+    if (!tab || !Browser::shared().canMuteSite(*tab)) {
+        showNotice(QStringLiteral("Only a site of an ordinary window can be muted."));
+        return;
+    }
+    const bool mute = !Browser::shared().siteMuted(*tab);
+    const std::string url = tab->url();
+    Browser::shared().setSiteMuted(url, mute);
+    showNotice(QString::fromStdString((mute ? "Muted " : "Unmuted ") + summit::MuteSiteName(url) + (mute ? " in every tab." : ".")));
 }
 
 void BrowserWindow::mergeWindows()

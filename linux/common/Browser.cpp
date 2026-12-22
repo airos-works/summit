@@ -434,6 +434,9 @@ void Window::select(Tab& tab, const std::set<Tab*>& highlighted)
         fSelected = &tab;
         tab.fSelectionOrder = ++fSelectionOrder;
         tab.fLastShown = NowMs();
+        tab.fSelections.push_back(tab.fLastShown);
+        if (tab.fSelections.size() > 32)
+            tab.fSelections.erase(tab.fSelections.begin());
         fBrowser->ensurePage(tab);
         // The tiles beside it are on screen too (#336).
         if (const auto* tiling = shownTiling()) {
@@ -4074,8 +4077,13 @@ void Browser::setSiteHardened(Tab& tab, bool on)
 
 void Browser::ensurePage(Tab& tab)
 {
-    if (!tab.fView)
-        createPage(tab);
+    // A window that gets its tabs back shows none of them yet.
+    if (tab.fView || tab.window().fRestoring)
+        return;
+    // Back within half an hour of its unloading: Memory Saver spares it for a while.
+    if (const int64_t now = NowMs(); tab.fUnloadedAt && now - std::exchange(tab.fUnloadedAt, 0) < 30 * 60000)
+        tab.fReopened = now;
+    createPage(tab);
 }
 
 void Browser::createPage(Tab& tab, WebKitWebView* related)
@@ -4236,6 +4244,7 @@ void Browser::discard(Tab& tab)
     if (!tab.canDiscard())
         return;
     destroyPage(tab, true);
+    tab.fUnloadedAt = NowMs();
     // No address (#429): the journal keeps it.
     g_message("Summit: discarded tab %" G_GUINT64_FORMAT, tab.fId);
     tabsChanged();
@@ -4389,6 +4398,10 @@ void Browser::recordClosed(std::vector<summit::PageRecord> tabs, bool window, si
     // Their containers (#634), when it was recorded.
     if (fProfile.lastClosedSessionID != before)
         rememberClosedContainers(window, containers);
+    if (fProfile.closedSessions.size() == 1)
+        for (const auto& open : fWindows)
+            if (open->fDelegate)
+                open->fDelegate->closedTabsKept();
     saveSoon();
     if (fExtensions)
         fExtensions->sessionsChanged();
@@ -4967,6 +4980,7 @@ void Browser::forgetCaptureAnswers(const Tab& tab)
 void Browser::setMuted(Tab& tab, bool muted)
 {
     tab.fMuted = muted;
+    tab.fMutedBySite = false;
     if (tab.fView)
         webkit_web_view_set_is_muted(tab.fView, muted);
     changed(tab, AudioChanged);
@@ -6349,6 +6363,11 @@ void Browser::handlePermission(Tab& tab, WebKitPermissionRequest* request)
         webkit_permission_request_deny(request);
         return;
     }
+    // No site may ask to send notifications (#730); those allowed did above.
+    if (fProfile.blockNotificationRequests && permissions == std::vector<std::string> { "notifications" }) {
+        webkit_permission_request_deny(request);
+        return;
+    }
     auto* delegate = tab.window().delegate();
     if (!delegate) {
         webkit_permission_request_deny(request);
@@ -6499,6 +6518,9 @@ void Browser::applyOverrideColors(WebKitWebView* view)
 void Browser::configurePage(Tab& tab)
 {
     auto* view = tab.fView;
+    // A muted tab that was unloaded is still muted.
+    if (tab.fMuted)
+        webkit_web_view_set_is_muted(view, TRUE);
     applyOverrideColors(view);
     fProtections->pageCreated(view);
     fPasswords->pageCreated(view);
@@ -6659,6 +6681,7 @@ void Browser::configurePage(Tab& tab)
     connect("notify::uri", G_CALLBACK(+[](WebKitWebView* view, GParamSpec*, Tab* tab) {
         const char* uri = webkit_web_view_get_uri(view);
         tab->fUrl = uri ? uri : "";
+        Browser::shared().applySiteMute(*tab);
         tab->fCanGoBack = webkit_web_view_can_go_back(view);
         tab->fCanGoForward = webkit_web_view_can_go_forward(view);
         Browser::shared().changed(*tab, AddressChanged | HistoryChanged);
@@ -6669,7 +6692,9 @@ void Browser::configurePage(Tab& tab)
         Browser::shared().changed(*tab, IconChanged);
     }));
     connect("notify::is-playing-audio", G_CALLBACK(+[](WebKitWebView* view, GParamSpec*, Tab* tab) {
-        tab->fPlayingAudio = webkit_web_view_is_playing_audio(view);
+        const bool played = std::exchange(tab->fPlayingAudio, bool(webkit_web_view_is_playing_audio(view)));
+        if (played && !tab->fPlayingAudio)
+            tab->fAudibleUntil = g_get_monotonic_time() / 1000;
         Browser::shared().changed(*tab, AudioChanged);
     }));
     // The capture button (#439): the camera, microphone or screen in use.

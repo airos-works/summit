@@ -29,7 +29,9 @@
 #include <QLabel>
 #include <QPushButton>
 #include <QFrame>
+#include <QScreen>
 #include <QScrollArea>
+#include <QScrollBar>
 #include <QIcon>
 #include <QLineEdit>
 #include <QMenu>
@@ -85,6 +87,7 @@ bool openSessionWindows(const std::vector<summit::WindowSession>& session)
             continue;
         auto* window = new BrowserWindow(false);
         auto& model = window->window();
+        model.beginRestoring();
         for (size_t i = 0; i < saved.tabs.size(); ++i) {
             // In its container again (#528), unless that is gone.
             auto& tab = model.newTab(saved.tabs[i].url, false, nullptr, 0,
@@ -97,10 +100,7 @@ bool openSessionWindows(const std::vector<summit::WindowSession>& session)
         model.restoreTilings(saved.tilings);
         model.restoreGroups(saved.groups, saved.tabGroups);
         Browser::shared().extensions().restoreSidebar(model, saved.sidebar);
-        if (saved.selected < model.tabs().size())
-            model.select(*model.tabs()[saved.selected]);
-        else if (!model.tabs().empty())
-            model.select(*model.tabs().front());
+        Browser::shared().selectRestored(model, saved.selected);
         window->show();
         opened = true;
     }
@@ -121,6 +121,7 @@ void openFirstWindows()
     // Safe Mode (#628): one new window; the last session waits for Restore
     // Last Session.
     if (Browser::shared().takeSafeModeStart()) {
+        Browser::shared().takeStartPages(); // none in Safe Mode
         auto* window = newWindow(false);
         Browser::shared().showSafeModeNotice(window->window());
         return;
@@ -128,8 +129,11 @@ void openFirstWindows()
     const auto session = Browser::shared().savedSession();
     if (!session.empty())
         Browser::shared().savedSessionOpened();
-    if (!openSessionWindows(session))
-        newWindow(false);
+    if (!openSessionWindows(session)) {
+        const auto pages = Browser::shared().takeStartPages();
+        auto* window = newWindow(false, pages.empty() ? std::string() : pages.front());
+        Browser::shared().openStartPages(window->window(), pages, 1, false);
+    }
 }
 
 // A web app's window (#75): brought forward when open, else made.
@@ -233,13 +237,7 @@ void showPreferences(QWidget* parent, const std::string& page)
 
     auto* starting = new QGroupBox(QStringLiteral("Starting"), dialog);
     auto* startingForm = new QFormLayout(starting);
-    auto* restore = new QCheckBox(QStringLiteral("Reopen windows and tabs from last time"), starting);
-    restore->setChecked(profile.restoreSession);
-    QObject::connect(restore, &QCheckBox::toggled, dialog, [](bool on) {
-        Browser::shared().profile().restoreSession = on;
-        Browser::shared().saveSoon();
-    });
-    startingForm->addRow(restore);
+    summit::kde::addStartRows(startingForm, starting);
     auto* recentOrder = new QCheckBox(QStringLiteral("Cycle through recently used tabs with Ctrl+Tab"), starting);
     recentOrder->setChecked(profile.recentTabOrder);
     QObject::connect(recentOrder, &QCheckBox::toggled, dialog, [](bool on) {
@@ -351,6 +349,7 @@ void showPreferences(QWidget* parent, const std::string& page)
             });
         layout->addWidget(tabs);
     }
+    layout->addWidget(summit::kde::closingGroup(dialog));
     layout->addWidget(summit::kde::translationGroup(dialog));
     layout->addWidget(summit::kde::sinceLastVisitGroup(dialog));
     layout->addWidget(summit::kde::energyGroup(dialog));
@@ -418,15 +417,6 @@ void showPreferences(QWidget* parent, const std::string& page)
     });
     browsingForm->addRow(QString(), bangs);
     browsingForm->addRow(QString(), bangsAI);
-    auto* autoplay = new QComboBox(browsing);
-    autoplay->addItems({ QStringLiteral("Allow"), QStringLiteral("Only without sound"), QStringLiteral("Block") });
-    autoplay->setCurrentIndex(profile.autoplay == "allow" ? 0 : profile.autoplay == "block" ? 2 : 1);
-    QObject::connect(autoplay, &QComboBox::currentIndexChanged, dialog, [](int index) {
-        static const char* values[] = { "allow", "block-audio", "block" };
-        Browser::shared().profile().autoplay = values[std::clamp(index, 0, 2)];
-        Browser::shared().saveSoon();
-    });
-    browsingForm->addRow(QStringLiteral("Media that play by themselves:"), autoplay);
     auto* spelling = new QCheckBox(QStringLiteral("Check spelling while typing"), browsing);
     spelling->setChecked(profile.spellChecking);
     QObject::connect(spelling, &QCheckBox::toggled, dialog, [](bool on) {
@@ -541,6 +531,12 @@ void showPreferences(QWidget* parent, const std::string& page)
     privacyLayout->addWidget(summit::kde::ownConnectionsGroup(privacyPage));
     privacyLayout->addStretch();
     layout->addStretch();
+    summit::kde::keepFromWheel(generalPage);
+    summit::kde::keepFromWheel(privacyPage);
+    // Wide enough for what is in them: only scrolled down.
+    for (auto* scroll : { generalScroll, privacyScroll })
+        scroll->setMinimumWidth(std::min(scroll->widget()->minimumSizeHint().width() + scroll->verticalScrollBar()->sizeHint().width(),
+            dialog->screen()->availableGeometry().width() - 80));
     tabs->addTab(sitePermissionsPage(tabs), QStringLiteral("Site Permissions"));
     // Containers (#634, #635, ContainerPreferences.cpp).
     tabs->addTab(containersPage(tabs), QStringLiteral("Containers"));

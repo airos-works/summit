@@ -34,6 +34,12 @@ void AddAutoFillGroup(AdwPreferencesPage*);
 void AddTorGroup(AdwPreferencesPage*);
 // The requests Summit makes by itself (#417), as air/OS's Privacy lists them.
 void AddOwnConnectionsGroup(AdwPreferencesPage*);
+// Starting (#728), the questions before closing (#729), the defaults for
+// every site (#730) and Memory Saver (#735): StartPreferences.cpp.
+void AddStartRows(AdwPreferencesGroup*);
+void AddClosingGroup(AdwPreferencesPage*);
+void AddSiteDefaultsGroups(AdwPreferencesPage*);
+void AddMemorySaverRow(AdwPreferencesGroup*);
 void AddSitePermissionsPage(AdwPreferencesDialog*);
 // Preferences › Containers (#634, #635, ContainerPreferences.cpp).
 void AddContainersPage(AdwPreferencesDialog*);

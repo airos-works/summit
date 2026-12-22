@@ -94,6 +94,8 @@ energy::Tab EnergyTab(const Window& window, const Tab& tab)
 struct FormQuery {
     uint64_t tab;
     WebKitWebView* view;
+    int64_t idle;
+    UnloadReason reason;
 };
 
 } // namespace
@@ -255,6 +257,7 @@ void Browser::energyTick()
             if (window->onScreen(*tab))
                 tab->fLastOnScreen = now;
     checkBusyTabs(now);
+    checkMemory(now);
     if (energySaving())
         unloadUnusedTabs(now);
 }
@@ -353,17 +356,10 @@ void Browser::unloadUnusedTabs(int64_t now)
     if (fEnergyFormCheck && now - fEnergyFormCheckAt < 30000)
         return;
     fEnergyFormCheck = 0;
-    const auto downloading = DownloadingViews(*fDownloads);
     std::vector<energy::Tab> tabs;
-    for (const auto& window : fWindows) {
-        for (const auto& tab : window->tabs()) {
-            auto state = EnergyTab(*window, *tab);
-            state.postPage = tab->fPostPage;
-            state.editedForm = tab->fEditedFormUntil > now;
-            state.downloading = tab->view() && downloading.contains(tab->view());
-            tabs.push_back(std::move(state));
-        }
-    }
+    for (const auto& window : fWindows)
+        for (const auto& tab : window->tabs())
+            tabs.push_back(energyTab(*tab, now));
     const auto due = energy::TabsToUnload(tabs, now, int64_t(minutes) * 60000, fProfile.keepAwakeSites, 1);
     if (due.empty())
         return;
@@ -372,9 +368,23 @@ void Browser::unloadUnusedTabs(int64_t now)
         return;
     fEnergyFormCheck = tab->id();
     fEnergyFormCheckAt = now;
+    unloadUnlessEdited(*tab, int64_t(minutes) * 60000, UnloadReason::Energy);
+}
+
+energy::Tab Browser::energyTab(const Tab& tab, int64_t now)
+{
+    auto state = EnergyTab(tab.window(), tab);
+    state.postPage = tab.fPostPage;
+    state.editedForm = tab.fEditedFormUntil > now;
+    state.downloading = tab.view() && DownloadingViews(*fDownloads).contains(tab.view());
+    return state;
+}
+
+void Browser::unloadUnlessEdited(Tab& tab, int64_t idle, UnloadReason reason)
+{
     // In a world of its own: the page's scripts don't see the question.
-    auto* query = new FormQuery { tab->id(), WEBKIT_WEB_VIEW(g_object_ref(tab->view())) };
-    webkit_web_view_evaluate_javascript(tab->view(), energy::kEditedFormScript, -1, "summit-energy-saver", nullptr, nullptr,
+    auto* query = new FormQuery { tab.id(), WEBKIT_WEB_VIEW(g_object_ref(tab.view())), idle, reason };
+    webkit_web_view_evaluate_javascript(tab.view(), energy::kEditedFormScript, -1, "summit-energy-saver", nullptr, nullptr,
         +[](GObject* object, GAsyncResult* result, gpointer data) {
             std::unique_ptr<FormQuery> query(static_cast<FormQuery*>(data));
             GError* error = nullptr;
@@ -384,12 +394,12 @@ void Browser::unloadUnusedTabs(int64_t now)
                 edited = jsc_value_to_boolean(value);
             g_clear_object(&value);
             g_clear_error(&error);
-            Browser::shared().editedFormAnswer(query->tab, query->view, edited);
+            Browser::shared().editedFormAnswer(query->tab, query->view, edited, query->idle, query->reason);
             g_object_unref(query->view);
         }, query);
 }
 
-void Browser::editedFormAnswer(uint64_t id, WebKitWebView* view, std::optional<bool> edited)
+void Browser::editedFormAnswer(uint64_t id, WebKitWebView* view, std::optional<bool> edited, int64_t idle, UnloadReason reason)
 {
     if (fEnergyFormCheck == id)
         fEnergyFormCheck = 0;
@@ -405,22 +415,18 @@ void Browser::editedFormAnswer(uint64_t id, WebKitWebView* view, std::optional<b
     if (*edited) {
         // As Ardia, asked again after ten minutes.
         tab->fEditedFormUntil = now + 600000;
-        g_message("Summit: Energy Saver kept a tab with a changed form");
+        g_message("Summit: %s kept a tab with a changed form", reason == UnloadReason::Energy ? "Energy Saver" : "Memory Saver");
         return;
     }
     // Still due: the tab may have been selected or started playing meanwhile.
-    const int minutes = fProfile.unloadUnusedMinutes;
-    if (!energySaving() || minutes <= 0)
+    if (reason == UnloadReason::Energy && (!energySaving() || fProfile.unloadUnusedMinutes <= 0))
         return;
-    auto state = EnergyTab(tab->window(), *tab);
-    const auto downloading = DownloadingViews(*fDownloads);
-    state.postPage = tab->fPostPage;
-    state.downloading = downloading.contains(view);
-    if (energy::UnloadVeto(state, now, int64_t(minutes) * 60000, fProfile.keepAwakeSites) != energy::Veto::None)
+    if (energy::UnloadVeto(energyTab(*tab, now), now, idle, fProfile.keepAwakeSites) != energy::Veto::None)
         return;
     discard(*tab);
     if (!tab->view())
-        g_message("Summit: Energy Saver unloaded a tab unused for %d minutes", minutes);
+        g_message("Summit: %s unloaded a tab unused for %d minutes", reason == UnloadReason::Energy ? "Energy Saver" : "Memory Saver",
+            int(idle / 60000));
 }
 
 void Browser::unresponsiveChanged(Tab& tab)

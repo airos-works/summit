@@ -681,9 +681,10 @@ QGroupBox* energyGroup(QWidget* parent)
         Browser::shared().saveSoon();
     });
     form->addRow(QStringLiteral("While saving, unload tabs not used for:"), unload);
+    addMemorySaverRow(form, group);
     auto* sites = new QLineEdit(qt(summit::desktop::SiteListText(profile.keepAwakeSites)), group);
     sites->setPlaceholderText(QStringLiteral("example.com, music.example.org"));
-    sites->setToolTip(QStringLiteral("Never unloaded by Energy Saver nor warned about. A site covers its subdomains."));
+    sites->setToolTip(QStringLiteral("Never unloaded by Energy Saver or Memory Saver nor warned about. A site covers its subdomains."));
     QObject::connect(sites, &QLineEdit::editingFinished, group, [sites] {
         auto list = summit::desktop::ParseSiteList(sites->text().toStdString());
         sites->setText(qt(summit::desktop::SiteListText(list)));
@@ -1341,6 +1342,7 @@ QWidget* sitePermissionsPage(QWidget* parent)
 {
     auto* page = new QWidget(parent);
     auto* layout = new QVBoxLayout(page);
+    layout->addWidget(siteDefaultsGroup(page));
     auto* text = new QLabel(QStringLiteral("What sites may use without asking again, or may not ask for. Screen sharing and clipboard "
                                            "reading are never remembered."),
         page);

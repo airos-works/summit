@@ -951,6 +951,39 @@ open in tabs at that place (a line shows it), on the toolbar or the page next to
 and the bookmarks bar as a bookmark. A page cannot start a drag that opens files here. Pages themselves receive no drops: the
 engine's WPE platform has no drag and drop.
 
+## Starting, closing and site defaults (#728, #729, #730)
+
+`linux/common/Startup.cpp`: **When Summit starts** (Preferences › General)
+reopens the last windows, reopens them with no page loaded until a tab is
+selected (`Profile::startUnloaded`), or opens one new window. Pages to open
+at every start (`startPages`) open in the first window, and only when a new
+process starts without an address. **Open Summit at login** writes
+`~/.config/autostart/works.airos.Summit.desktop` (`DefaultBrowser.cpp`), from
+the installed desktop file's program or the AppImage, whose path is put right
+when the AppImage was moved; the desktop's own switch for it is honoured.
+
+`Closing.cpp` asks before closing a window or a group with several tabs and
+before quitting while files download (core's `CloseQuestions.h`), once: Cancel
+is the default, and "Don't ask again" turns the question off, as the switches
+in Preferences › General do. It never asks when the session ends: GNOME ends
+programs with a signal, which does not ask, and Plasma's log-out and logind's
+shutdown are looked for over D-Bus (200 ms at most, nothing is started).
+
+`SiteSound.cpp`: **Mute Site** in a tab's menu turns off the sound of every
+tab of the site (`mutedSites`), now and after a restart. **Block requests to
+send notifications** answers sites that were not asked about before with no.
+Both, and the autoplay choice, are in Preferences › Site Permissions.
+
+## Memory Saver (#735)
+
+`linux/common/MemorySaver.cpp` gives core's `MemorySaver.h` the tabs and the
+memory of Summit's processes once a minute: their proportional share
+(`Pss` of `/proc/PID/smaps_rollup`), read in a thread as the kernel walks
+every mapping for it. The mode is in Preferences › General › Energy. A tab
+with typed text in a form stays, as with Energy Saver, and so do private
+tabs. `SUMMIT_MEMORY_MIB=4096` pretends the computer has
+that much memory. A group's menu has **Unload Tabs**.
+
 ## Keyboard shortcuts (#642)
 
 Added 18 December 2026. Preferences › Shortcuts, as air/OS's

@@ -22,8 +22,14 @@ DefaultBrowserState QueryDefaultBrowser();
 // AppImage, it first writes the user's works.airos.Summit.desktop to start it.
 std::string MakeDefaultBrowser();
 
+// Open Summit at login (#728): a desktop file in the user's autostart folder,
+// which GNOME, KDE and others read at login. SetOpenAtLogin: empty, or why
+// it could not.
+bool OpensAtLogin();
+std::string SetOpenAtLogin(bool open);
+
 // At startup, from an AppImage: the desktop file MakeDefaultBrowser wrote,
-// made to start this AppImage if it was moved or updated into another file.
+// and the one for login, made to start this AppImage if it was moved or updated into another file.
 void UpdateAppImageDesktopFile();
 
 } // namespace summit::desktop

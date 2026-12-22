@@ -84,10 +84,77 @@ std::string writeAppImageDesktopFile(const char* appImage, bool create)
 }
 }
 
-void UpdateAppImageDesktopFile()
+namespace {
+
+std::string autostartPath()
+{
+    g_autofree char* path = g_build_filename(g_get_user_config_dir(), "autostart", kDesktopFile, nullptr);
+    return path;
+}
+
+// What starts Summit, for an Exec key: the AppImage, or the installed desktop
+// file's program without its %U.
+std::string startCommand()
 {
     if (const char* appImage = appImagePath())
+        return execArgument(appImage);
+    g_autoptr(GDesktopAppInfo) info = g_desktop_app_info_new(kDesktopFile);
+    const char* line = info ? g_app_info_get_commandline(G_APP_INFO(info)) : nullptr;
+    std::string command = line ? line : "";
+    if (const auto fields = command.find(" %"); fields != std::string::npos)
+        command.resize(fields);
+    return command;
+}
+
+}
+
+bool OpensAtLogin()
+{
+    g_autoptr(GKeyFile) file = g_key_file_new();
+    if (!g_key_file_load_from_file(file, autostartPath().c_str(), G_KEY_FILE_NONE, nullptr))
+        return false;
+    // Turned off by the desktop's own settings.
+    return !g_key_file_get_boolean(file, G_KEY_FILE_DESKTOP_GROUP, "Hidden", nullptr)
+        && (!g_key_file_has_key(file, G_KEY_FILE_DESKTOP_GROUP, "X-GNOME-Autostart-enabled", nullptr)
+            || g_key_file_get_boolean(file, G_KEY_FILE_DESKTOP_GROUP, "X-GNOME-Autostart-enabled", nullptr));
+}
+
+std::string SetOpenAtLogin(bool open)
+{
+    const std::string path = autostartPath();
+    if (!open) {
+        if (g_unlink(path.c_str()) && errno != ENOENT)
+            return std::string("The file for login could not be removed: ") + g_strerror(errno);
+        return { };
+    }
+    const std::string command = startCommand();
+    if (command.empty())
+        return "Summit's desktop file (works.airos.Summit.desktop) is not installed: install Summit's package first.";
+    g_autoptr(GKeyFile) file = g_key_file_new();
+    g_key_file_set_string(file, G_KEY_FILE_DESKTOP_GROUP, "Type", "Application");
+    g_key_file_set_string(file, G_KEY_FILE_DESKTOP_GROUP, "Name", "Summit");
+    g_key_file_set_string(file, G_KEY_FILE_DESKTOP_GROUP, "Exec", command.c_str());
+    g_key_file_set_string(file, G_KEY_FILE_DESKTOP_GROUP, "Icon", "works.airos.Summit");
+    if (const char* appImage = appImagePath())
+        g_key_file_set_string(file, G_KEY_FILE_DESKTOP_GROUP, kAppImageKey, appImage);
+    g_autofree char* directory = g_path_get_dirname(path.c_str());
+    g_autoptr(GError) error = nullptr;
+    if (g_mkdir_with_parents(directory, 0755) || !g_key_file_save_to_file(file, path.c_str(), &error))
+        return std::string("The file for login could not be written: ") + (error ? error->message : g_strerror(errno));
+    return { };
+}
+
+void UpdateAppImageDesktopFile()
+{
+    if (const char* appImage = appImagePath()) {
         writeAppImageDesktopFile(appImage, false);
+        g_autoptr(GKeyFile) login = g_key_file_new();
+        if (OpensAtLogin() && g_key_file_load_from_file(login, autostartPath().c_str(), G_KEY_FILE_NONE, nullptr)) {
+            g_autofree char* written = g_key_file_get_string(login, G_KEY_FILE_DESKTOP_GROUP, kAppImageKey, nullptr);
+            if (written && g_strcmp0(written, appImage))
+                SetOpenAtLogin(true);
+        }
+    }
 }
 
 DefaultBrowserState QueryDefaultBrowser()

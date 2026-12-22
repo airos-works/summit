@@ -102,6 +102,7 @@ BrowserWindow* NewWindow(GApplication* application, bool isPrivate, const char* 
 }
 
 void ShowPreferences(GtkApplication* application, const std::string& page = {});
+void Quit(GApplication* application);
 bool OpenSessionWindows(GApplication* application, const std::vector<summit::WindowSession>& session);
 
 // A web app's window (#75): brought forward when open, else made.
@@ -254,13 +255,11 @@ void Startup(GApplication* application, gpointer)
         { "new-private-window", [](GApplication* app) { NewWindow(app, true); } },
         { "new-tor-window", [](GApplication* app) { NewWindow(app, true, nullptr, true); } },
         { "quit", [](GApplication* app) {
-            Browser::shared().quit();
-            // Close every window: each closes its tabs.
-            GList* windows = g_list_copy(gtk_application_get_windows(GTK_APPLICATION(app)));
-            for (GList* item = windows; item; item = item->next)
-                gtk_window_close(GTK_WINDOW(item->data));
-            g_list_free(windows);
-            g_application_quit(app);
+            if (!Browser::shared().askBeforeQuitting([app] {
+                    // Once the question itself is gone.
+                    g_idle_add_once([](gpointer app) { Quit(G_APPLICATION(app)); }, app);
+                }))
+                Quit(app);
         } },
         { "preferences", [](GApplication* app) { ShowPreferences(GTK_APPLICATION(app)); } },
         { "clear-data", [](GApplication* app) {
@@ -370,6 +369,17 @@ void Startup(GApplication* application, gpointer)
     summit::gnome::ApplyShortcuts(GTK_APPLICATION(application));
 }
 
+void Quit(GApplication* app)
+{
+    Browser::shared().quit();
+    // Close every window: each closes its tabs.
+    GList* windows = g_list_copy(gtk_application_get_windows(GTK_APPLICATION(app)));
+    for (GList* item = windows; item; item = item->next)
+        gtk_window_close(GTK_WINDOW(item->data));
+    g_list_free(windows);
+    g_application_quit(app);
+}
+
 // The first window asked for on the command line (--new-window, --private-window):
 // 0 none, 1 a new window, 2 a private window.
 int gFirstWindowAsked;
@@ -383,6 +393,7 @@ bool OpenSessionWindows(GApplication* application, const std::vector<summit::Win
             continue;
         auto* window = BrowserWindow::create(ADW_APPLICATION(application), false);
         auto& model = window->window();
+        model.beginRestoring();
         for (size_t i = 0; i < saved.tabs.size(); ++i) {
             // In its container again (#528), unless that is gone.
             auto& tab = model.newTab(saved.tabs[i].url, false, nullptr, 0,
@@ -395,8 +406,7 @@ bool OpenSessionWindows(GApplication* application, const std::vector<summit::Win
         model.restoreTilings(saved.tilings);
         model.restoreGroups(saved.groups, saved.tabGroups);
         Browser::shared().extensions().restoreSidebar(model, saved.sidebar);
-        if (saved.selected < model.tabs().size())
-            model.select(*model.tabs()[saved.selected]);
+        Browser::shared().selectRestored(model, saved.selected);
         window->present();
         opened = true;
     }
@@ -416,6 +426,7 @@ void OpenFirstWindows(GApplication* application)
     // Safe Mode (#628): one new window; the last session waits for Restore
     // Last Session.
     if (Browser::shared().takeSafeModeStart()) {
+        Browser::shared().takeStartPages(); // none in Safe Mode
         auto* window = NewWindow(application, false);
         Browser::shared().showSafeModeNotice(window->window());
         return;
@@ -424,8 +435,11 @@ void OpenFirstWindows(GApplication* application)
     const auto session = Browser::shared().savedSession();
     if (!session.empty())
         Browser::shared().savedSessionOpened();
-    if (!OpenSessionWindows(application, session))
-        NewWindow(application, false);
+    if (!OpenSessionWindows(application, session)) {
+        const auto pages = Browser::shared().takeStartPages();
+        auto* window = NewWindow(application, false, pages.empty() ? nullptr : pages.front().c_str());
+        Browser::shared().openStartPages(window->window(), pages, 1, false);
+    }
 }
 
 void Activate(GApplication* application, gpointer)
@@ -490,14 +504,7 @@ void ShowPreferences(GtkApplication* application, const std::string& page)
     auto* startup = adw_preferences_group_new();
     adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(startup), "Starting");
 
-    auto* restore = adw_switch_row_new();
-    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(restore), "Reopen windows and tabs from last time");
-    adw_switch_row_set_active(ADW_SWITCH_ROW(restore), profile.restoreSession);
-    g_signal_connect(restore, "notify::active", G_CALLBACK(+[](AdwSwitchRow* row, GParamSpec*, gpointer) {
-        Browser::shared().profile().restoreSession = adw_switch_row_get_active(row);
-        Browser::shared().saveSoon();
-    }), nullptr);
-    adw_preferences_group_add(ADW_PREFERENCES_GROUP(startup), restore);
+    summit::gnome::AddStartRows(ADW_PREFERENCES_GROUP(startup));
 
     auto* recentOrder = adw_switch_row_new();
     adw_preferences_row_set_title(ADW_PREFERENCES_ROW(recentOrder), "Cycle through recently used tabs with Ctrl+Tab");
@@ -625,6 +632,7 @@ void ShowPreferences(GtkApplication* application, const std::string& page)
             });
         adw_preferences_page_add(ADW_PREFERENCES_PAGE(general), ADW_PREFERENCES_GROUP(tabs));
     }
+    summit::gnome::AddClosingGroup(ADW_PREFERENCES_PAGE(general));
 
     auto* searching = adw_preferences_group_new();
     adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(searching), "Browsing");
@@ -709,20 +717,6 @@ void ShowPreferences(GtkApplication* application, const std::string& page)
     }), nullptr);
     adw_preferences_group_add(ADW_PREFERENCES_GROUP(searching), bangs);
     adw_preferences_group_add(ADW_PREFERENCES_GROUP(searching), bangsAI);
-
-    auto* autoplay = adw_combo_row_new();
-    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(autoplay), "Media that play by themselves");
-    const char* autoplayNames[] = { "Allow", "Only without sound", "Block", nullptr };
-    auto* autoplayModel = gtk_string_list_new(autoplayNames);
-    adw_combo_row_set_model(ADW_COMBO_ROW(autoplay), G_LIST_MODEL(autoplayModel));
-    g_object_unref(autoplayModel);
-    adw_combo_row_set_selected(ADW_COMBO_ROW(autoplay), profile.autoplay == "allow" ? 0 : profile.autoplay == "block" ? 2 : 1);
-    g_signal_connect(autoplay, "notify::selected", G_CALLBACK((+[](AdwComboRow* row, GParamSpec*, gpointer) {
-        static const char* values[] = { "allow", "block-audio", "block" };
-        Browser::shared().profile().autoplay = values[std::min<guint>(adw_combo_row_get_selected(row), 2)];
-        Browser::shared().saveSoon();
-    })), nullptr);
-    adw_preferences_group_add(ADW_PREFERENCES_GROUP(searching), autoplay);
 
     auto* spelling = adw_switch_row_new();
     adw_preferences_row_set_title(ADW_PREFERENCES_ROW(spelling), "Check spelling while typing");
@@ -999,7 +993,7 @@ int main(int argc, char** argv)
     // saved and what Preferences say to clear when Summit quits is cleared.
     for (int signal : { SIGTERM, SIGINT, SIGHUP }) {
         g_unix_signal_add(signal, [](gpointer application) -> gboolean {
-            g_action_group_activate_action(G_ACTION_GROUP(application), "quit", nullptr);
+            Quit(G_APPLICATION(application)); // nobody may be there to answer
             return G_SOURCE_CONTINUE;
         }, application);
     }

@@ -81,6 +81,11 @@ public:
     void setWindowState(const std::string&) override;
     void setWindowSize(double width, double height) override;
     void bookmarksChanged() override { updateToolbar(); updateBookmarksBar(); }
+    void closedTabsKept() override
+    {
+        if (auto* action = g_action_map_lookup_action(G_ACTION_MAP(fWindow), "reopen-tab"))
+            g_simple_action_set_enabled(G_SIMPLE_ACTION(action), TRUE);
+    }
     void siteIconChanged(const std::string&, const summit::desktop::Icon&) override;
     void aidsChanged() override;
     void printTab(desktop::Tab&, uint64_t frame) override;
@@ -156,6 +161,7 @@ private:
     void askTabName(uint64_t tab);
     void askTabIcon(uint64_t tab);
     void undoTabs(bool redo);
+    GMenu* fMuteMenu = nullptr; // Mute Site or Unmute Site (#730)
     GMenu* fTabMoveMenu = nullptr; // Move Tab to Window ▸, to Profile ▸ (#733)
     void tabChangeUndone() override;
     AdwToast* fUndoToast = nullptr;

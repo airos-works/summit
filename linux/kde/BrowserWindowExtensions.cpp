@@ -753,7 +753,9 @@ void BrowserWindow::confirm(const std::string& title, const std::string& message
 void BrowserWindow::confirmWithOption(const std::string& title, const std::string& message, const std::string& accept,
     const std::string& option, std::function<void(bool, bool)> answer)
 {
-    auto* box = new QMessageBox(QMessageBox::Question, qt(title), qt(message), QMessageBox::NoButton, this);
+    auto* box = new QMessageBox(QMessageBox::Question, qt(title), qt(title), QMessageBox::NoButton, this);
+    box->setTextFormat(Qt::PlainText);
+    box->setInformativeText(qt(message));
     box->setAttribute(Qt::WA_DeleteOnClose);
     auto* yes = box->addButton(qt(accept), QMessageBox::AcceptRole);
     box->addButton(QMessageBox::Cancel);

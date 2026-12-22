@@ -1706,6 +1706,9 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     g_menu_append_section(tabSection, nullptr, G_MENU_MODEL(fPinMenu));
     g_object_unref(fPinMenu);
     g_menu_append(tabSection, "Mute Tab", "win.tab-muted");
+    fMuteMenu = g_menu_new();
+    g_menu_append_section(tabSection, nullptr, G_MENU_MODEL(fMuteMenu));
+    g_object_unref(fMuteMenu);
     // As air/OS's tab menu: frees what the page holds (it loads again when
     // selected), and Forget This Site… for the tab's site (#328).
     g_menu_append(tabSection, "Unload Tab", "win.tab-unload");
@@ -1862,6 +1865,7 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
             g_object_unref(colors);
             AppendItem(groupMenu, "New Tab in Group", "win.group-new-tab", id);
             AppendItem(groupMenu, "Tile Group", "win.group-tile", id);
+            AppendItem(groupMenu, "Unload Tabs", "win.group-unload", id);
             AppendItem(groupMenu, "Ungroup", "win.group-ungroup", id);
             AppendItem(groupMenu, "Close Group", "win.group-close", id);
             g_menu_append_submenu(self->fGroupSection, (std::string("Group “") + (group->title.empty() ? "Unnamed group" : group->title) + "”").c_str(),
@@ -1926,6 +1930,8 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
             g_signal_connect(surface, "notify::state", G_CALLBACK(+[](GObject*, GParamSpec*, BrowserWindow* self) { self->reportWindowState(); }), self);
     }), this);
     g_signal_connect(fWindow, "close-request", G_CALLBACK(+[](GtkWindow*, BrowserWindow* self) -> gboolean {
+        if (self->fModel && browser().askBeforeClosing(*self->fModel, [self] { self->requestClose(); }))
+            return TRUE;
         self->closed();
         return FALSE;
     }), this);
@@ -2252,8 +2258,11 @@ void BrowserWindow::installActions()
         { "group-ungroup", [](BrowserWindow* self, GVariant* parameter) {
             self->fModel->ungroupAll(std::strtoll(g_variant_get_string(parameter, nullptr), nullptr, 10));
         }, "s" },
+        { "group-unload", [](BrowserWindow* self, GVariant* parameter) {
+            browser().unloadGroup(*self->fModel, std::strtoll(g_variant_get_string(parameter, nullptr), nullptr, 10));
+        }, "s" },
         { "group-close", [](BrowserWindow* self, GVariant* parameter) {
-            self->fModel->closeGroup(std::strtoll(g_variant_get_string(parameter, nullptr), nullptr, 10));
+            browser().closeGroupAsking(*self->fModel, std::strtoll(g_variant_get_string(parameter, nullptr), nullptr, 10));
         }, "s" },
         { "tab-untile", [](BrowserWindow* self, GVariant*) {
             if (auto* tab = self->menuTab())
@@ -4169,7 +4178,7 @@ std::string_view CommandAction(std::string_view id)
         {"lock-private-windows", "win.lock-private-windows"}, {"preferences", "app.preferences"},
         {"next-tab", "win.next-tab"}, {"previous-tab", "win.previous-tab"}, {"back", "win.back"}, {"forward", "win.forward"},
         {"rename-tab", "win.rename-tab"}, {"tab-icon", "win.tab-icon"}, {"tidy-tabs", "win.tidy-tabs"},
-        {"merge-windows", "win.merge-windows"}, {"undo-tabs", "win.undo-tabs"}, {"redo-tabs", "win.redo-tabs"},
+        {"mute-site", "win.mute-site"}, {"merge-windows", "win.merge-windows"}, {"undo-tabs", "win.undo-tabs"}, {"redo-tabs", "win.redo-tabs"},
     };
     for (const auto& [command, action] : actions)
         if (command == id) return action;
@@ -4752,6 +4761,9 @@ void BrowserWindow::setPagesOccluded(bool occluded)
 
 void BrowserWindow::requestClose()
 {
+    // Not the person's doing, or already asked (#729).
+    if (fModel)
+        fModel->closeWithoutAsking();
     // A tab removal can request this from inside a GTK signal.
     g_idle_add_full(G_PRIORITY_DEFAULT_IDLE, [](gpointer data) -> gboolean {
         gtk_window_close(GTK_WINDOW(data));

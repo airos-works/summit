@@ -1616,6 +1616,7 @@ void AddSitePermissionsPage(AdwPreferencesDialog* dialog)
     adw_preferences_page_set_title(ADW_PREFERENCES_PAGE(page), "Site Permissions");
     adw_preferences_page_set_name(ADW_PREFERENCES_PAGE(page), "sites");
     adw_preferences_page_set_icon_name(ADW_PREFERENCES_PAGE(page), "dialog-password-symbolic");
+    AddSiteDefaultsGroups(ADW_PREFERENCES_PAGE(page));
     auto* group = adw_preferences_group_new();
     adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(group), "Saved answers");
     adw_preferences_group_set_description(ADW_PREFERENCES_GROUP(group),
@@ -2145,11 +2146,13 @@ void AddEnergyGroup(AdwPreferencesPage* page)
         }
     }), nullptr);
 
+    AddMemorySaverRow(ADW_PREFERENCES_GROUP(group));
+
     auto* sites = adw_entry_row_new();
     adw_preferences_row_set_title(ADW_PREFERENCES_ROW(sites), "Keep these sites awake (between commas)");
     gtk_editable_set_text(GTK_EDITABLE(sites), summit::desktop::SiteListText(profile.keepAwakeSites).c_str());
     adw_entry_row_set_show_apply_button(ADW_ENTRY_ROW(sites), TRUE);
-    gtk_widget_set_tooltip_text(sites, "Never unloaded by Energy Saver nor warned about. A site covers its subdomains.");
+    gtk_widget_set_tooltip_text(sites, "Never unloaded by Energy Saver or Memory Saver nor warned about. A site covers its subdomains.");
     g_signal_connect(sites, "apply", G_CALLBACK(+[](AdwEntryRow* row, gpointer) {
         auto list = summit::desktop::ParseSiteList(gtk_editable_get_text(GTK_EDITABLE(row)));
         gtk_editable_set_text(GTK_EDITABLE(row), summit::desktop::SiteListText(list).c_str());

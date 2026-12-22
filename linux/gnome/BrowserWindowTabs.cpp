@@ -3,6 +3,7 @@
 // keyboard. The tabs are Window's (common/TabChanges.cpp).
 #include "BrowserWindow.h"
 
+#include "core/SiteDefaults.h"
 #include "core/TabOrganizer.h"
 
 #include <cctype>
@@ -122,6 +123,17 @@ void BrowserWindow::installTabActions()
             if (auto message = self->fModel->tidyTabs(); !message.empty())
                 self->notice(message);
         } },
+        { "mute-site", [](BrowserWindow* self) {
+            auto* tab = self->menuTab();
+            if (!tab || !browser().canMuteSite(*tab)) {
+                self->toast("Only a site of an ordinary window can be muted");
+                return;
+            }
+            const bool mute = !browser().siteMuted(*tab);
+            const std::string url = tab->url();
+            browser().setSiteMuted(url, mute);
+            self->toast((mute ? "Muted " : "Unmuted ") + summit::MuteSiteName(url) + (mute ? " in every tab" : ""));
+        } },
         { "merge-windows", [](BrowserWindow* self) {
             const size_t moved = browser().mergeWindows(*self->fModel);
             self->toast(!moved ? std::string("There is no other window to merge")
@@ -200,6 +212,9 @@ void BrowserWindow::fillTabNameMenu()
         AppendOwned(fTabUndoMenu, KeyItem("Undo " + what, "win.undo-tabs", "<Control>z"));
     if (const auto what = fModel->redoTabsName(); !what.empty())
         AppendOwned(fTabUndoMenu, KeyItem("Redo " + what, "win.redo-tabs", "<Control><Shift>z"));
+    g_menu_remove_all(fMuteMenu);
+    if (const Tab* tab = menuTab(); tab && browser().canMuteSite(*tab))
+        g_menu_append(fMuteMenu, browser().siteMuted(*tab) ? "Unmute Site" : "Mute Site", "win.mute-site");
     // Where the tab can go (#733).
     g_menu_remove_all(fTabMoveMenu);
     g_menu_append(fTabMoveMenu, "Move Tab to New Window", "win.tab-move-window");

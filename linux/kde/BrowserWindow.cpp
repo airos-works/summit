@@ -1501,6 +1501,10 @@ void BrowserWindow::roundTorSize()
 
 void BrowserWindow::closeEvent(QCloseEvent* event)
 {
+    if (m_model && browser().askBeforeClosing(*m_model, [this] { requestClose(); })) {
+        event->ignore();
+        return;
+    }
     hideSuggestions();
     if (m_model) {
         auto* model = m_model;
@@ -1627,6 +1631,11 @@ void BrowserWindow::buildMenus()
     add(file, QStringLiteral("Open &Location"), { QKeySequence(Qt::CTRL | Qt::Key_L), QKeySequence(Qt::ALT | Qt::Key_D), QKeySequence(Qt::Key_F6) },
         [this] { focusAddressField(); });
     m_mergeWindows = add(file, QStringLiteral("Mer&ge All Windows"), {}, [this] { mergeWindows(); }, "window-duplicate");
+    m_muteSite = new QAction(QStringLiteral("Mute Site"), this);
+    connect(m_muteSite, &QAction::triggered, this, [this] {
+        if (auto* tab = selectedTab())
+            toggleMuteSite(tab->id());
+    });
     // Profiles (#157): each opens a window of its own Summit.
     auto* profiles = file->addMenu(QIcon::fromTheme(QStringLiteral("system-users")), QStringLiteral("Pro&files"));
     connect(profiles, &QMenu::aboutToShow, this, [this, profiles] {
@@ -1694,9 +1703,14 @@ void BrowserWindow::buildMenus()
             m_model->closeByUser(*tab);
     }, "tab-close");
     add(file, QStringLiteral("&Quit"), { QKeySequence(Qt::CTRL | Qt::Key_Q) }, [] {
-        browser().quit();
-        QApplication::closeAllWindows();
-        QApplication::quit();
+        auto quit = [] {
+            browser().quit();
+            QApplication::closeAllWindows();
+            QApplication::quit();
+        };
+        // Once the question's own window is gone.
+        if (!browser().askBeforeQuitting([quit] { QTimer::singleShot(0, qApp, quit); }))
+            quit();
     }, "application-exit");
 
     auto* edit = menuBar()->addMenu(QStringLiteral("&Edit"));
@@ -3404,6 +3418,7 @@ QAction* BrowserWindow::commandAction(std::string_view id) const
     if (id == "undo-tabs") return m_undoTabs;
     if (id == "redo-tabs") return m_redoTabs;
     if (id == "merge-windows") return m_mergeWindows;
+    if (id == "mute-site") return m_muteSite;
     if (id == "back") return m_back;
     if (id == "forward") return m_forward;
     // The toolbar's, whose texts change with the page.
@@ -3881,6 +3896,7 @@ void BrowserWindow::showTabMenu(Tab* tab, const QPoint& global)
         if (auto* tab = m_model->find(id))
             browser().setMuted(*tab, !tab->muted());
     });
+    addMuteSite(menu, id);
     menu.addAction(QStringLiteral("Duplicate Tab"), this, [this, id] {
         if (auto* tab = m_model->find(id); tab && !tab->url().empty())
             m_model->newTab(tab->url(), true, tab, 0, tab->container());
@@ -4037,8 +4053,9 @@ void BrowserWindow::showTabMenu(Tab* tab, const QPoint& global)
                 showNotice(qt(message));
         });
         groupMenu->addSeparator();
+        groupMenu->addAction(QStringLiteral("Unload Tabs"), this, [this, groupId] { browser().unloadGroup(*m_model, groupId); });
         groupMenu->addAction(QStringLiteral("Ungroup"), this, [this, groupId] { m_model->ungroupAll(groupId); });
-        groupMenu->addAction(QStringLiteral("Close Group"), this, [this, groupId] { m_model->closeGroup(groupId); });
+        groupMenu->addAction(QStringLiteral("Close Group"), this, [this, groupId] { browser().closeGroupAsking(*m_model, groupId); });
     }
     addTabUndoMenu(menu);
     menu.addSeparator();
@@ -4521,6 +4538,9 @@ void BrowserWindow::windowChromeChanged()
 
 void BrowserWindow::requestClose()
 {
+    // Not the person's doing, or already asked (#729).
+    if (m_model)
+        m_model->closeWithoutAsking();
     QTimer::singleShot(0, this, &QWidget::close);
 }
 

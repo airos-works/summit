@@ -12,6 +12,7 @@ class QAction;
 class QCheckBox;
 class QDialog;
 class QFrame;
+class QFormLayout;
 class QGroupBox;
 class QHBoxLayout;
 class QLabel;
@@ -46,6 +47,15 @@ void showPreferences(QWidget* parent, const std::string& page = {});
 void RunWhenAllowed(QWidget* anchor, const std::string& what, std::function<void(bool allowed)> done);
 QWidget* protectionPreferences(QWidget* parent);
 QWidget* sitePermissionsPage(QWidget* parent);
+// Starting (#728), the questions before closing (#729), the defaults for
+// every site (#730) and Memory Saver (#735): StartPreferences.cpp.
+void addStartRows(QFormLayout*, QWidget* parent);
+// The wheel scrolls a page of controls, and changes none it goes over that
+// was not clicked or tabbed to.
+void keepFromWheel(QWidget* page);
+QGroupBox* closingGroup(QWidget* parent);
+QGroupBox* siteDefaultsGroup(QWidget* parent);
+void addMemorySaverRow(QFormLayout*, QWidget* parent);
 QWidget* syncPage(QWidget* parent);
 QWidget* networkPage(QWidget* parent);
 // Preferences › Containers (#634, #635, ContainerPreferences.cpp).
@@ -153,6 +163,11 @@ public:
     using QMainWindow::setWindowState;
     void setWindowSize(double width, double height) override;
     void bookmarksChanged() override { updateToolbar(); updateBookmarksBar(); }
+    void closedTabsKept() override
+    {
+        if (m_reopenTab)
+            m_reopenTab->setEnabled(true);
+    }
     void siteIconChanged(const std::string&, const summit::desktop::Icon&) override;
     void printTab(summit::desktop::Tab&, uint64_t frame) override;
     // The shield panel's View Certificate (BrowserWindowShield.cpp).
@@ -220,6 +235,9 @@ public:
     void addTabMoveMenu(QMenu&, uint64_t id);
     void mergeWindows();
     QAction* m_mergeWindows = nullptr;
+    void addMuteSite(QMenu&, uint64_t id); // Mute Site or Unmute Site (#730)
+    void toggleMuteSite(uint64_t id);
+    QAction* m_muteSite = nullptr;
     QAction* m_undoTabs = nullptr;
     QAction* m_redoTabs = nullptr;
     // The link preview (#645): its card over the pages, and its bar.

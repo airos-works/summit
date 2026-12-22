@@ -516,6 +516,9 @@ void BrowserWindow::confirmWithOption(const std::string& title, const std::strin
             pending->answer(false, false);
         delete pending;
     }, GConnectFlags(0));
+    // An open popover would keep the keyboard (the list of downloads).
+    if (fDownloadsButton)
+        gtk_menu_button_popdown(GTK_MENU_BUTTON(fDownloadsButton));
     present();
     adw_dialog_present(ADW_DIALOG(dialog), fWindow);
 }
