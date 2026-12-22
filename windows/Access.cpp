@@ -387,6 +387,7 @@ private:
         if (tab->captureKinds()) text += L", capturing";
         else if (tab->muted) text += L", muted";
         else if (tab->audible) text += L", playing sound";
+        if (window.tilingOf(tab->id)) text += L", in a split view";
         if (tab->unloaded()) text += L", not loaded";
         return text;
     }

@@ -277,6 +277,8 @@ PreferencePage tabs(Application& app)
         for (auto& window : app.windows) window->scheduleCleanUp();
         app.schedule();
     }, L"Pinned tabs, tabs with sound and tabs with typed text stay. A message offers to bring the closed ones back."));
+    rows.push_back(names(app, "preview-click-field", L"Preview links with", tabs.linkPreviewClick,
+        { { "shift", L"Shift+click" }, { "alt", L"Alt+click" }, { "off", L"Off" } }, L"The page opens over this one. Keep it as a tab, or close it with Esc."));
     rows.push_back(heading(L"Pinned tabs"));
     rows.push_back(names(app, "pinned-close-field", L"When closing a pinned tab", tabs.pinnedClose,
         { { "reset", L"Unload it and go back to its page" }, { "unload", L"Unload it" }, { "close", L"Close it" } }));

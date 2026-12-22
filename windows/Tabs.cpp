@@ -62,7 +62,7 @@ void Tab::load()
     loading = true;
     progress = 0;
     create();
-    show(window.tab() == this);
+    show(window.onScreen(*this) && !window.minimized);
     auto data = adopt(WKDataCreate(reinterpret_cast<const unsigned char*>(saved.sessionState.data()), saved.sessionState.size()));
     WKPageRestoreFromSessionState(page, data.get());
     // A state without a page, or from another version of the engine.
@@ -137,6 +137,7 @@ StripState Window::snapshot(const std::vector<int64_t>& closing) const
 {
     StripState state;
     state.strip = strip;
+    state.tilings = tilings;
     state.selected = tab() ? tab()->id : 0;
     for (const auto& item : tabs) {
         const bool goes = std::ranges::find(closing, item->id) != closing.end();
@@ -198,7 +199,8 @@ void Window::apply(const StripState& state, bool)
     if (!back.empty()) changes.MarkReturned(back);
     if (!gone.empty()) remove(gone);
     strip = std::move(merged);
-    follow();
+    tilings = state.tilings;
+    tilingsChanged();
     if (!back.empty()) selectTab(findTab(state.selected) ? state.selected : back.front());
 }
 
@@ -222,8 +224,12 @@ void Window::remove(const std::vector<int64_t>& ids, bool record)
             for (size_t i = active; !next && i-- > 0;) if (good(i)) next = tabs[i]->id;
         }
         if (finding) showFind(false);
-        if (tab()) tab()->show(false);
     }
+    const bool tiled = std::ranges::any_of(ids, [this](auto id) { return tilingOf(id); });
+    // Beside a closed pane is another.
+    if (const auto* tiling = next ? tilingOf(selected) : nullptr)
+        if (const auto beside = NextTile(*tiling, selected); std::ranges::find(ids, beside) == ids.end()) next = beside;
+    for (auto id : ids) dropTile(id);
     for (auto id : ids) {
         const auto index = indexOf(id);
         if (index >= tabs.size()) continue;
@@ -247,6 +253,7 @@ void Window::remove(const std::vector<int64_t>& ids, bool record)
         active = indexOf(next);
         selectTab(next);
     } else follow();
+    if (tiled) tilingsChanged();
 }
 
 void Window::closeTogether(const std::vector<int64_t>& ids, const std::wstring& message, bool cleaned)
@@ -311,7 +318,11 @@ std::vector<HygieneTab> Window::hygieneTabs() const
         one.grouped = one.group;
         one.audible = item->audible && !item->muted;
         one.capturing = item->captureKinds();
-        one.shown = item.get() == tab();
+        one.shown = onScreen(*item);
+        if (const auto* tiling = tilingOf(item->id)) {
+            one.tiled = true;
+            one.tiling = tiling->id;
+        }
         list.push_back(std::move(one));
     }
     return list;
@@ -336,7 +347,7 @@ void Window::sort(TabSort by)
 void Window::unloadOthers(Tab& keep)
 {
     for (auto& item : tabs)
-        if (item.get() != &keep && item.get() != tab() && !(item->audible && !item->muted) && !item->captureKinds()) item->unload();
+        if (item.get() != &keep && !onScreen(*item) && !(item->audible && !item->muted) && !item->captureKinds()) item->unload();
     invalidate();
 }
 
@@ -573,15 +584,19 @@ void Window::tabMenu(Tab& target, POINT screen)
             follow();
         }), entry.group);
     }
+    if (tilingOf(id)) {
+        auto split = menu.sub(L"Split &view");
+        splitMenu(split, target);
+    } else splitMenu(menu, target);
     menu.separator();
     auto order = menu.sub(L"&Sort tabs");
     order.add(L"By &site", [this] { sort(TabSort::Site); }, tabs.size() > 1);
     order.add(L"By &title", [this] { sort(TabSort::Title); }, tabs.size() > 1);
     menu.add(L"&Unload tab", on([this](Tab& t) {
-        if (&t == tab()) return;
+        if (onScreen(t)) return;
         t.unload();
         invalidate();
-    }), target.page && &target != tab());
+    }), target.page && !onScreen(target));
     menu.add(L"Unload o&ther tabs", on([this](Tab& t) { unloadOthers(t); }), tabs.size() > 1);
     menu.separator();
     menu.add(L"&Close tab\tCtrl+W", on([this](Tab& t) { closeByUser(&t); }));

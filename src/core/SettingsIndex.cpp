@@ -42,7 +42,7 @@ const std::vector<Setting> kSettings {
     {"tabs-unread", "Show unread counts on pinned tabs", "general", "badge, notifications, unread", All4, "Show unread counts from pinned tabs' titles"},
     {"close-unused-field", "Close tabs not used for", "general", "archive tabs, old tabs, auto close, tab clean up", All4},
     {"pinned-close-field", "When closing a pinned tab", "general", "pinned tabs, pin", All4, "Closing a pinned tab"},
-    {"preview-click-field", "Preview links with", "general", "link preview, peek, glance", D, "Preview a link with"},
+    {"preview-click-field", "Preview links with", "general", "link preview, peek, glance", All4, "Preview a link with"},
     {"check-for-updates", "Check for updates", "general", "update, upgrade, new version, automatic updates", All4,
         "Check for a new build of Summit once a day", "", "", "Automatically install updates"},
     {"vertical-tabs", "Show vertical tabs on the left", "general", "sidebar, side tabs, tab list, appearance", All4},

@@ -604,7 +604,7 @@ int Application::run(std::wstring_view argument)
         if (preferencesMessage(*message)) return true;
         auto root = GetAncestor(message->hwnd, GA_ROOT);
         for (const auto& window : application->windows)
-            if (window->hwnd == root || window->palette->list == root) return window->handle(*message);
+            if (window->hwnd == root || window->palette->list == root || (window->preview.frame && window->preview.frame == root)) return window->handle(*message);
         return false;
     });
     return 0;

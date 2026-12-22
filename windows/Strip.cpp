@@ -204,7 +204,22 @@ void Window::paintTab(const Painter& paint, const Colors& color, const StripItem
     const bool faded = shown.unloaded();
     const auto* group = strip.FindGroup(entry->group);
     const RECT area = item.rect;
-    if (here || hoverItem == item.key) {
+    // A split view's tabs are one entry, the shown pane brighter than the others.
+    const auto* tiling = tilingOf(shown.id);
+    const bool together = tiling && !here && shownTiling() == tiling;
+    if (drag.join == item.key) {
+        paint.fill(area, mix(color.strip, color.accent, 35), px(8));
+        auto outline = area;
+        if (!side) outline.bottom -= px(1);
+        paint.frame(outline, color.accent, px(2));
+    } else if (together) {
+        auto panel = area;
+        if (!side) panel.bottom += px(8);
+        paint.fill(panel, mix(color.strip, color.bar, 60), px(8));
+        if (side) paint.fill({ area.left, area.top + px(6), area.left + px(3), area.bottom - px(6) }, mix(color.strip, color.accent, 45), px(1));
+        else paint.fill({ area.left + px(10), area.top, area.right - px(10), area.top + px(2) }, mix(color.strip, color.accent, 45));
+    }
+    if (drag.join != item.key && (here || hoverItem == item.key)) {
         auto panel = area;
         if (!side && here) panel.bottom += px(8);
         paint.fill(panel, here ? color.bar : color.over, px(8));
@@ -244,6 +259,15 @@ void Window::paintTab(const Painter& paint, const Colors& color, const StripItem
     auto title = label(shown);
     // A dot on a tab that captures (#606).
     if (shown.captureKinds()) title = L"\u25CF " + title;
+    if (tiling && !entry->pinned) {
+        // A line joins the tabs of a split view.
+        const auto ids = tiling->Tabs();
+        const auto at = std::ranges::find(ids, shown.id);
+        const auto index = strip.Index(shown.id);
+        if (at + 1 != ids.end() && strip.Index(*(at + 1)) == index + 1)
+            paint.fill(side ? RECT { area.left + px(17), area.bottom - px(6), area.left + px(19), area.bottom + px(6) }
+                : RECT { area.right - px(1), area.top + px(8), area.right + px(1), area.bottom - px(8) }, mix(color.strip, color.accent, 70));
+    }
     const int right = IsRectEmpty(&item.audio) ? area.right - px(29) : item.audio.left;
     const auto ink = here ? color.ink : color.soft;
     paint.text({ x, area.top, right, area.bottom }, smallFont, faded ? mix(ink, here ? color.bar : color.strip, 40) : ink, title.c_str(), DT_LEFT);
@@ -280,8 +304,23 @@ void Window::paintStrip(const Painter& paint, const Colors& color)
 
 // Where the dragged tab or group would go: drag.index is the tab it would
 // be put before, drag.group the group it would be in.
-void Window::dropPlace(POINT point)
+void Window::dropPlace(POINT point, bool rested)
 {
+    // Over the middle of another tab for a moment: the two go side by side.
+    const auto joined = std::exchange(drag.join, 0);
+    if (const auto* over = drag.key > 0 ? stripHit(point) : nullptr; over && !over->group() && over->key != drag.key && !strip.Find(over->key)->pinned) {
+        const bool side = vertical();
+        const int from = side ? over->rect.top : over->rect.left, length = side ? over->rect.bottom - over->rect.top : over->rect.right - over->rect.left;
+        const int at = side ? point.y : point.x;
+        if (at >= from + length / 4 && at < from + length - length / 4) {
+            if (rested || joined == over->key) {
+                drag.join = over->key;
+                drag.marker = {};
+                return;
+            }
+            SetTimer(hwnd, joinTimer, 350, nullptr);
+        } else KillTimer(hwnd, joinTimer);
+    } else KillTimer(hwnd, joinTimer);
     const bool side = vertical();
     const auto* moving = drag.key > 0 ? strip.Find(drag.key) : nullptr;
     const auto pinned = strip.PinnedCount();
@@ -337,15 +376,32 @@ void Window::dropPlace(POINT point)
 void Window::endDrag(bool drop)
 {
     auto done = std::exchange(drag, {});
+    KillTimer(hwnd, joinTimer);
+    hideDropPanel();
     if (!done.key && !done.resizing) return;
     if (GetCapture() == hwnd) ReleaseCapture();
-    if (done.moving && drop && !done.resizing) {
+    if (done.moving && drop && !done.resizing && (done.join || done.tile)) {
+        auto* moved = findTab(done.key);
+        auto* anchor = findTab(done.join ? done.join : done.tile);
+        if (moved && anchor) {
+            if (done.join) join(*moved, *anchor);
+            else tile(*moved, *anchor, done.side);
+        }
+    } else if (done.moving && drop && !done.resizing && PtInRect(&pageRect, done.now)) {
+        // Over the page, where it cannot be a pane.
+    } else if (done.moving && drop && !done.resizing) {
         auto next = strip;
         const bool changed = done.key > 0 ? next.Drop(done.key, done.index, done.group) : next.MoveGroup(-done.key, done.index);
         if (changed) {
             changing("Move tab");
             strip = std::move(next);
-            follow();
+            // Away from the tabs of its split view it leaves it.
+            if (const auto* tiling = done.key > 0 ? tilingOf(done.key) : nullptr) {
+                const auto at = std::ptrdiff_t(strip.Index(done.key));
+                const bool beside = std::ranges::any_of(tiling->Tabs(), [&](int64_t id) { return id != done.key && std::abs(std::ptrdiff_t(strip.Index(id)) - at) == 1; });
+                if (!beside) dropTile(done.key);
+            }
+            tilingsChanged();
         }
     }
     invalidate();
@@ -377,7 +433,9 @@ bool Window::stripMouse(UINT msg, POINT point)
             if (!drag.moving && (std::abs(point.x - drag.start.x) >= GetSystemMetricsForDpi(SM_CXDRAG, dpi) + px(2)
                     || std::abs(point.y - drag.start.y) >= GetSystemMetricsForDpi(SM_CYDRAG, dpi) + px(2))) drag.moving = true;
             if (drag.moving) {
-                dropPlace(point);
+                dragOverPage(point);
+                if (drag.tile) drag.marker = {}, drag.join = 0;
+                else dropPlace(point);
                 invalidate();
             }
             return true;
@@ -408,7 +466,8 @@ bool Window::stripMouse(UINT msg, POINT point)
         if (PtInRect(&item->close, point) || PtInRect(&item->audio, point)) return true;
         drag = {};
         drag.key = item->key;
-        drag.start = point;
+        drag.start = drag.now = point;
+        drag.before = tab() ? tab()->id : 0;
         SetCapture(hwnd);
         // As in other browsers a tab comes forward when it is pressed.
         if (!item->group()) selectTab(item->key);

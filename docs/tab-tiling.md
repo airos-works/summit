@@ -251,6 +251,11 @@ on KDE:
 Not checked: pointer presses and splitter drags, because cage's virtual
 pointer delivered no events in the container.
 
+## Windows
+
+`windows/Split.cpp` has the same model and gestures; [windows.md](windows.md) ("Split view and link preview") says
+what a user sees. Tiles are child windows of the browser window, placed by `TileFrames`.
+
 ## Tests
 
 `tests/TabTilingTests.cpp` (host, 90 checks): arrangements, frames that

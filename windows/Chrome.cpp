@@ -66,7 +66,8 @@ void Window::layout()
     const int below = std::max<LONG>(bottom, client.bottom), column = sideWidth();
     sideRect = side ? RECT { 0, bottom, column, below } : RECT {};
     pageRect = { column, bottom, std::max(column, width), below };
-    if (tab()) tab()->resized(pageRect);
+    showPages();
+    layoutPreview();
     dismiss();
     TOOLINFOW tool { sizeof(tool) };
     tool.hwnd = hwnd;
@@ -252,10 +253,72 @@ unsigned Window::hit(POINT point) const
     if (PtInRect(&addressRect, point)) return AddressBar;
     return 0;
 }
+// What a tab without a page shows: the start page, Tor's state or an error.
+void Window::paintStart(HDC buffer, const Colors& color, Tab& shown, RECT area, POINT origin)
+{
+    const auto [ink, soft, faint, bar, input, strip, over, accent, page] = color;
+    const Painter painter { buffer };
+    if (shown.page && !shown.failed) {
+        if (shown.covered) painter.fill(area, RGB(255, 255, 255));
+        return;
+    }
+    auto fill = [&](RECT r, COLORREF shade) { painter.fill(r, shade); };
+    auto text = [&](RECT r, HFONT face, COLORREF shade, const wchar_t* caption) { painter.text(r, face, shade, caption); };
+    // From here on x counts from the page's left edge.
+    SetViewportOrgEx(buffer, area.left - origin.x, -origin.y, nullptr);
+    auto width = area.right - area.left;
+    fill({ 0, area.top, width, area.bottom }, page);
+    auto y = area.top + (area.bottom - area.top) * 2 / 5;
+    if (tor && !shown.failed) {
+        // The Tor page: tor's state, the address that waits for it, and
+        // what Summit's Tor windows are not.
+        const auto& state = app.tor ? app.tor->state() : TorState();
+        text({ px(22), y - px(68), width - px(22), y }, largeFont, ink, L"Private Browsing with Tor");
+        std::wstring status;
+        if (state.ready()) status = L"Connected to the Tor network through " + wide(state.connection) + L".";
+        else if (state.phase == "failed") status = L"Tor could not connect.";
+        else if (state.phase == "connecting")
+            status = L"Connecting to the Tor network… " + std::to_wstring(state.progress) + L" %"
+                + (state.summary.empty() ? L"" : L"  ·  " + wide(DisplayText(state.summary, 80)));
+        else status = L"Starting Tor…";
+        text({ px(22), y, width - px(22), y + px(30) }, font, ink, status.c_str());
+        std::wstring detail = state.phase == "failed" ? wide(state.error)
+            : !state.warning.empty() ? L"tor reports: " + wide(DisplayText(state.warning, 160))
+            : !shown.record.url.empty() ? L"Opens " + wide(DisplayAddress(shown.record.url)) + L" once connected."
+            : L"Search with DuckDuckGo’s onion service or enter an address above. "
+              L"Pages, cookies and site data of Tor windows stay in memory and end with the last Tor window.";
+        RECT lines { px(40), y + px(36), width - px(40), y + px(112) };
+        SelectObject(buffer, smallFont);
+        SetTextColor(buffer, soft);
+        DrawTextW(buffer, detail.c_str(), -1, &lines, DT_CENTER | DT_WORDBREAK | DT_NOPREFIX | DT_END_ELLIPSIS);
+        if (state.phase == "failed")
+            text({ 0, y + px(116), width, y + px(146) }, smallFont, accent, L"Press Ctrl+R to try again, or choose other bridges from the Tor button");
+        text({ px(22), y + px(156), width - px(22), y + px(186) }, smallFont, soft,
+            L"Summit isn’t Tor Browser: sites can tell it apart from Tor Browser users. Use Tor Browser when your safety depends on it.");
+    } else if (shown.failed) {
+        text({ px(22), y - px(68), width - px(22), y }, largeFont, ink, L"Page unavailable");
+        text({ px(22), y, width - px(22), y + px(40) }, font, soft, shown.error.c_str());
+        text({ 0, y + px(48), width, y + px(78) }, smallFont, accent, L"Press Ctrl+R to try again");
+    } else {
+        int side = px(80);
+        auto icon = static_cast<HICON>(LoadImageW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(1),
+            IMAGE_ICON, side, side, LR_SHARED));
+        DrawIconEx(buffer, (width - side) / 2, y - side - px(12), icon, side, side, 0, nullptr, DI_NORMAL);
+        text({ 0, y, width, y + px(53) }, largeFont, ink, privateMode ? L"Summit Private" : L"Summit");
+        auto hint = privateMode ? L"History and site data stay out of your regular profile."
+            : L"Search with " + wide(CurrentSearchEngine().name) + L" or enter an address above.";
+        text({ px(16), y + px(57), width - px(16), y + px(87) }, font, soft, hint.c_str());
+        text({ 0, y + px(122), width, y + px(153) }, smallFont, accent,
+            L"Ctrl+L    Address bar          Ctrl+T    New tab          Ctrl+B    Bookmarks");
+    }
+    SetViewportOrgEx(buffer, -origin.x, -origin.y, nullptr);
+}
+
 void Window::paint(HDC target, RECT dirty)
 {
     if (!tab() || IsRectEmpty(&dirty)) return;
-    bool start = !tab()->page || tab()->failed;
+    const auto* split = shownTiling();
+    const bool start = split || !tab()->page || tab()->failed || tab()->covered;
     if (!start && dirty.bottom > pageRect.top) {
         // The page paints itself: the bar above it and the sidebar are left.
         RECT above = dirty, beside {};
@@ -360,53 +423,15 @@ void Window::paint(HDC target, RECT dirty)
         }
     }
     if (start && dirty.bottom > pageRect.top) {
-        // From here on x counts from the page's left edge.
-        SetViewportOrgEx(buffer, pageRect.left - dirty.left, -dirty.top, nullptr);
-        auto width = pageRect.right - pageRect.left;
-        fill({ 0, pageRect.top, width, pageRect.bottom }, page);
-        auto y = pageRect.top + (pageRect.bottom - pageRect.top) * 2 / 5;
-        if (tor && !tab()->failed) {
-            // The Tor page: tor's state, the address that waits for it, and
-            // what Summit's Tor windows are not.
-            const auto& state = app.tor ? app.tor->state() : TorState();
-            text({ px(22), y - px(68), width - px(22), y }, largeFont, ink, L"Private Browsing with Tor");
-            std::wstring status;
-            if (state.ready()) status = L"Connected to the Tor network through " + wide(state.connection) + L".";
-            else if (state.phase == "failed") status = L"Tor could not connect.";
-            else if (state.phase == "connecting")
-                status = L"Connecting to the Tor network… " + std::to_wstring(state.progress) + L" %"
-                    + (state.summary.empty() ? L"" : L"  ·  " + wide(DisplayText(state.summary, 80)));
-            else status = L"Starting Tor…";
-            text({ px(22), y, width - px(22), y + px(30) }, font, ink, status.c_str());
-            std::wstring detail = state.phase == "failed" ? wide(state.error)
-                : !state.warning.empty() ? L"tor reports: " + wide(DisplayText(state.warning, 160))
-                : !tab()->record.url.empty() ? L"Opens " + wide(DisplayAddress(tab()->record.url)) + L" once connected."
-                : L"Search with DuckDuckGo’s onion service or enter an address above. "
-                  L"Pages, cookies and site data of Tor windows stay in memory and end with the last Tor window.";
-            RECT lines { px(40), y + px(36), width - px(40), y + px(112) };
-            SelectObject(buffer, smallFont);
-            SetTextColor(buffer, soft);
-            DrawTextW(buffer, detail.c_str(), -1, &lines, DT_CENTER | DT_WORDBREAK | DT_NOPREFIX | DT_END_ELLIPSIS);
-            if (state.phase == "failed")
-                text({ 0, y + px(116), width, y + px(146) }, smallFont, accent, L"Press Ctrl+R to try again, or choose other bridges from the Tor button");
-            text({ px(22), y + px(156), width - px(22), y + px(186) }, smallFont, soft,
-                L"Summit isn’t Tor Browser: sites can tell it apart from Tor Browser users. Use Tor Browser when your safety depends on it.");
-        } else if (tab()->failed) {
-            text({ px(22), y - px(68), width - px(22), y }, largeFont, ink, L"Page unavailable");
-            text({ px(22), y, width - px(22), y + px(40) }, font, soft, tab()->error.c_str());
-            text({ 0, y + px(48), width, y + px(78) }, smallFont, accent, L"Press Ctrl+R to try again");
-        } else {
-            int side = px(80);
-            auto icon = static_cast<HICON>(LoadImageW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(1),
-                IMAGE_ICON, side, side, LR_SHARED));
-            DrawIconEx(buffer, (width - side) / 2, y - side - px(12), icon, side, side, 0, nullptr, DI_NORMAL);
-            text({ 0, y, width, y + px(53) }, largeFont, ink, privateMode ? L"Summit Private" : L"Summit");
-            auto hint = privateMode ? L"History and site data stay out of your regular profile."
-                : L"Search with " + wide(CurrentSearchEngine().name) + L" or enter an address above.";
-            text({ px(16), y + px(57), width - px(16), y + px(87) }, font, soft, hint.c_str());
-            text({ 0, y + px(122), width, y + px(153) }, smallFont, accent,
-                L"Ctrl+L    Address bar          Ctrl+T    New tab          Ctrl+B    Bookmarks");
-        }
+        if (split) {
+            fill(pageRect, strip);
+            // The pane the toolbar goes by.
+            auto ring = frameOf(*tab());
+            InflateRect(&ring, px(2), px(2));
+            fill(ring, accent, 3);
+            for (auto id : split->Tabs())
+                if (auto* pane = findTab(id)) paintStart(buffer, color, *pane, frameOf(*pane), { dirty.left, dirty.top });
+        } else paintStart(buffer, color, *tab(), pageRect, { dirty.left, dirty.top });
     }
     SetViewportOrgEx(buffer, -dirty.left, -dirty.top, nullptr);
     BitBlt(target, dirty.left, dirty.top, dirty.right - dirty.left, dirty.bottom - dirty.top,
@@ -489,6 +514,7 @@ void Window::menu(unsigned kind)
         add(tabMenu, GroupTab, L"New &group with this tab…", current && !current->pinned);
         add(tabMenu, DuplicateTab, L"&Duplicate tab", !tab()->record.url.empty());
         add(tabMenu, MuteTab, L"&Mute tab", true, tab()->muted);
+        add(tabMenu, SplitView, tilingOf(tab()->id) ? L"End sp&lit view" : L"Sp&lit view", true);
         add(tabMenu, MoveTabBack, L"Move tab &back\tCtrl+Shift+PgUp");
         add(tabMenu, MoveTabForward, L"Move tab &forward\tCtrl+Shift+PgDn");
         separator(tabMenu);

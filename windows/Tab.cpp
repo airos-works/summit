@@ -48,6 +48,7 @@ void Tab::release()
     page = nullptr;
     if (window.app.extensions && !window.closing) window.app.extensions->changed(window);
     child = nullptr;
+    visible = covered = false;
     view.reset();
 }
 
@@ -55,9 +56,13 @@ void Tab::create(WKPageConfigurationRef popup)
 {
     if (view) return;
     auto config = popup ? Owned<WKPageConfigurationRef>() : window.app.configuration(window.privateMode, window.tor);
-    view = adopt(WKViewCreate(window.pageRect, popup ? popup : config.get(), window.hwnd));
+    view = adopt(WKViewCreate(window.frameOf(*this), popup ? popup : config.get(),
+        window.preview.tab.get() == this ? window.preview.frame : window.hwnd));
     child = WKViewGetWindow(view.get());
     page = WKViewGetPage(view.get());
+    // The page's window is black until its first frame.
+    covered = SetWindowRgn(child, CreateRectRgn(0, 0, 0, 0), FALSE);
+    WKPageListenForLayoutMilestones(page, kWKDidFirstVisuallyNonEmptyLayout);
     if (window.app.sync && !window.privateMode) window.app.sync->attach(*this);
     WKViewSetFullScreenCallback(view.get(), [](bool enter, const void* info) {
         auto& tab = from(info);
@@ -72,7 +77,15 @@ void Tab::create(WKPageConfigurationRef popup)
         WKFramePolicyListenerRef listener, WKTypeRef, const void* info) {
         if (WKNavigationActionShouldPerformDownload(action))
             WKFramePolicyListenerDownload(listener);
-        else if (WKNavigationActionGetNavigationType(action) == kWKFrameNavigationTypeLinkClicked && from(info).window.backgroundClick()) {
+        else if (WKNavigationActionGetNavigationType(action) == kWKFrameNavigationTypeLinkClicked && from(info).window.previewClick()
+            && from(info).window.previewLink(from(info), urlString(adopt(WKURLRequestCopyURL(adopt(WKNavigationActionCopyRequest(action)).get())).get()))) {
+            from(info).window.lastClick = {};
+            WKFramePolicyListenerIgnore(listener);
+        } else if (auto* follower = from(info).followerFor(action)) {
+            const auto url = urlString(adopt(WKURLRequestCopyURL(adopt(WKNavigationActionCopyRequest(action)).get())).get());
+            WKFramePolicyListenerIgnore(listener);
+            follower->navigate(url);
+        } else if (WKNavigationActionGetNavigationType(action) == kWKFrameNavigationTypeLinkClicked && from(info).window.backgroundClick()) {
             // A link clicked with Ctrl or the middle button: a tab behind this one.
             auto& tab = from(info);
             tab.window.lastClick = {};
@@ -107,6 +120,9 @@ void Tab::create(WKPageConfigurationRef popup)
     };
     nav.didFinishNavigation = [](WKPageRef, WKNavigationRef, WKTypeRef, const void* info) {
         from(info).finished();
+    };
+    nav.renderingProgressDidChange = [](WKPageRef, WKPageRenderingProgressEvents, WKTypeRef, const void* info) {
+        from(info).uncover();
     };
     nav.didFailNavigation = nav.didFailProvisionalNavigation =
         [](WKPageRef, WKNavigationRef, WKErrorRef error, WKTypeRef, const void* info) {
@@ -149,6 +165,7 @@ void Tab::create(WKPageConfigurationRef popup)
     configureDialogs(ui);
     configureCapture(ui);
     WKPageSetPageUIClient(page, &ui.base);
+    configureMenu();
 
     WKPageStateClientV0 state {};
     state.base = { 0, this };
@@ -188,7 +205,7 @@ void Tab::create(WKPageConfigurationRef popup)
     state.didChangeCanGoBack = state.didChangeCanGoForward = [](const void* info) { from(info).changed(); };
     WKPageSetPageStateClient(page, &state.base);
     if (window.app.extensions) window.app.extensions->changed(window);
-    show(window.tab() == this && !window.minimized);
+    show(window.onScreen(*this) && !window.minimized);
 }
 
 void Tab::navigate(std::string url)
@@ -224,7 +241,7 @@ void Tab::navigate(std::string url)
     loading = true;
     progress = 0;
     create();
-    show(window.tab() == this);
+    show(window.onScreen(*this) && !window.minimized);
     // An enabled package may inject at document_start on a restored page.
     // Show the window immediately and wait for its verified context.
     waitingForExtensions = !window.privateMode && window.app.extensions && window.app.extensions->starting();
@@ -234,12 +251,33 @@ void Tab::navigate(std::string url)
     changed();
 }
 
-void Tab::show(bool visible)
+// The pane a plain click on a link loads in, while this one leads.
+Tab* Tab::followerFor(WKNavigationActionRef action) const
+{
+    const auto* tiling = window.tilingOf(id);
+    const auto other = tiling ? FollowerOf(*tiling, id) : 0;
+    if (!other || WKNavigationActionGetNavigationType(action) != kWKFrameNavigationTypeLinkClicked
+        || GetTickCount64() - window.lastClick.time > 1500 || window.lastClick.middle || window.lastClick.ctrl || window.lastClick.shift || window.lastClick.alt) return nullptr;
+    auto frame = adopt(WKNavigationActionCopyTargetFrameInfo(action));
+    if (!frame || !WKFrameInfoGetIsMainFrame(frame.get())) return nullptr;
+    const auto url = urlString(adopt(WKURLRequestCopyURL(adopt(WKNavigationActionCopyRequest(action)).get())).get());
+    if (!url.starts_with("http:") && !url.starts_with("https:")) return nullptr;
+    // A place in the same page stays here.
+    if (const auto at = url.find('#'); at != url.npos && record.url.substr(0, record.url.find('#')) == url.substr(0, at)) return nullptr;
+    return window.findTab(other);
+}
+
+void Tab::uncover()
+{
+    if (std::exchange(covered, false) && child) SetWindowRgn(child, nullptr, TRUE);
+}
+
+void Tab::show(bool on)
 {
     if (!view) return;
-    visible = visible && !failed;
+    visible = on && !failed;
     WKViewSetIsInWindow(view.get(), visible);
-    if (visible) resized(window.pageRect);
+    if (visible) resized(window.frameOf(*this));
     ShowWindow(child, visible ? SW_SHOWNA : SW_HIDE);
 }
 
@@ -281,7 +319,8 @@ void Tab::committed()
             if (window.app.profile.RememberTypedRedirect(*redirect, std::time(nullptr))) window.app.schedule();
     sessionChanged = true;
     // A new page: the last one's protected video notice is gone.
-    if (!std::exchange(drmKeySystem, {}).empty() | !std::exchange(status, {}).empty()) window.noticeChanged(*this);
+    const bool drm = !std::exchange(drmKeySystem, {}).empty(), noted = !std::exchange(status, {}).empty();
+    if (drm || noted) window.noticeChanged(*this);
     auto& profile = window.app.profile;
     auto it = profile.siteZoom.find(ZoomKey(record.url));
     setZoom(it == profile.siteZoom.end() ? 1. : it->second);
@@ -290,6 +329,7 @@ void Tab::committed()
 
 void Tab::finished()
 {
+    uncover();
     loading = false;
     progress = 1;
     if (!failed) requestIcon(*this);
@@ -303,6 +343,7 @@ void Tab::finished()
 
 void Tab::fail(WKErrorRef reason)
 {
+    uncover();
     if (window.fullscreenTab == this) window.pageFullscreen(*this, false);
     loading = false;
     if (reason) {
@@ -323,7 +364,7 @@ void Tab::fail(WKErrorRef reason)
     failed = true;
     record.title = "Page unavailable";
     show(false);
-    if (window.tab() == this) window.invalidate();
+    if (window.onScreen(*this)) window.invalidate();
     changed();
 }
 }

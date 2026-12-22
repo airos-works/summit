@@ -1,0 +1,78 @@
+#include "Browser.h"
+#include <WebKit/WKArray.h>
+#include <WebKit/WKContextMenuItem.h>
+#include <WebKit/WKHitTestResultRef.h>
+#include <WebKit/WKPageContextMenuClient.h>
+#include <WebKit/WKMutableArray.h>
+
+// What Summit adds to a page's menu. An item is a name and what it does;
+// the engine shows them in its own menu and reports the chosen one's tag.
+namespace summit::win {
+namespace {
+Tab& from(const void* info) { return *static_cast<Tab*>(const_cast<void*>(info)); }
+
+struct Items {
+    Tab& tab;
+    std::vector<WKTypeRef> list;
+    void add(const wchar_t* name, std::function<void(Tab&)> action, bool enabled = true)
+    {
+        const auto tag = kWKContextMenuItemBaseApplicationTag + uint32_t(tab.menuActions.size());
+        tab.menuActions.push_back(std::move(action));
+        list.push_back(WKContextMenuItemCreateAsAction(WKContextMenuItemTag(tag), wkString(name).get(), enabled));
+    }
+    void separator() { list.push_back(WKRetain(WKContextMenuItemSeparatorItem())); }
+};
+
+void linkItems(Items& items, const std::string& link)
+{
+    auto& window = items.tab.window;
+    if (!link.starts_with("http:") && !link.starts_with("https:")) return;
+    const bool inPreview = window.preview.tab.get() == &items.tab;
+    if (inPreview) return;
+    items.add(L"Open Link in Split View", [link](Tab& tab) { tab.window.openBeside(tab, link); });
+    items.add(L"Preview Link", [link](Tab& tab) { tab.window.previewLink(tab, link); }, !window.preview.tab);
+}
+}
+
+void Tab::configureMenu()
+{
+    WKPageContextMenuClientV3 client {};
+    client.base = { 3, this };
+    client.getContextMenuFromProposedMenu = [](WKPageRef, WKArrayRef proposed, WKArrayRef* result, WKHitTestResultRef hit, WKTypeRef, const void* info) {
+        auto& tab = from(info);
+        tab.menuActions.clear();
+        Items link { tab, {} };
+        const auto address = urlString(adopt(WKHitTestResultCopyAbsoluteLinkURL(hit)).get());
+        if (!address.empty()) linkItems(link, address);
+        auto menu = adopt(WKMutableArrayCreate());
+        auto append = [&](std::vector<WKTypeRef>& list) {
+            for (auto item : list) {
+                WKArrayAppendItem(menu.get(), item);
+                WKRelease(item);
+            }
+            list.clear();
+        };
+        const auto count = WKArrayGetSize(proposed);
+        // Under the engine's own ways to open a link.
+        size_t after = count;
+        for (size_t i = 0; i < count; ++i) {
+            const auto tag = WKContextMenuItemGetTag(static_cast<WKContextMenuItemRef>(WKArrayGetItemAtIndex(proposed, i)));
+            if (tag == kWKContextMenuItemTagOpenLinkInNewWindow || (tag == kWKContextMenuItemTagOpenLink && after == count)) after = i;
+        }
+        if (after == count) append(link.list);
+        for (size_t i = 0; i < count; ++i) {
+            WKArrayAppendItem(menu.get(), WKArrayGetItemAtIndex(proposed, i));
+            if (i == after) append(link.list);
+        }
+        *result = menu.release();
+    };
+    client.customContextMenuItemSelected = [](WKPageRef, WKContextMenuItemRef item, const void* info) {
+        auto& tab = from(info);
+        const auto index = size_t(WKContextMenuItemGetTag(item)) - kWKContextMenuItemBaseApplicationTag;
+        if (index >= tab.menuActions.size()) return;
+        const auto action = tab.menuActions[index];
+        action(tab);
+    };
+    WKPageSetPageContextMenuClient(page, &client.base);
+}
+}

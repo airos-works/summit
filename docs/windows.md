@@ -151,6 +151,23 @@ nothing. Site icons are fetched by the page itself (so a site can keep an icon o
 Screen readers and other UI Automation clients see the strip as a tab list with its state (pinned, group, unread
 count, muted, not loaded) and the toolbar's buttons (`windows/Access.cpp`).
 
+### Split view and link preview
+
+A window can show several of its tabs at once, as on the other desktops ([tab-tiling.md](tab-tiling.md), #744): drag a
+tab onto the middle of another one, or onto a side of the page ("Drop to split" shows where it goes), choose
+**Split with** in a tab's menu, **Split View** in the address field, or **Open Link in Split View** on a link. The
+tabs stand together in the strip with a line between them. The pane with the accent border is the one the toolbar
+goes by; click a pane or press Ctrl+Alt+] and Ctrl+Alt+[ to change it. Drag the gap between panes to resize them, and
+double-click it for equal sizes. The menu's **Split view** has the arrangements, **Open links in the other pane**,
+**Separate this tab** and **End split view**. Split views are saved with the session, and Undo takes them back.
+
+Shift+click on a link shows its page over the current one. **Open as Tab** (Ctrl+Enter) and **Split**
+(Ctrl+Shift+Enter) keep the page without loading it again; **Close**, Escape or a click beside it end the preview.
+Preferences › Tabs › **Preview links with** changes the click or turns it off.
+
+The code is in `windows/Split.cpp` (over `src/core/TabTiling`), `windows/Preview.cpp` and `windows/PageMenu.cpp` (the
+page's menu).
+
 ## Address field
 
 The list under the field has the rows of the other desktops, from the same rules

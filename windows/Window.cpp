@@ -118,7 +118,9 @@ bool Window::create(const WindowSession* session)
             ids.push_back(added->id);
         }
         strip.Load(*session, ids);
-        follow();
+        restoreTilings(session->tilings);
+        if (tilings.empty()) follow();
+        else tilingsChanged();
     }
     if (tabs.empty()) {
         tabs.push_back(std::make_unique<Tab>(*this, PageRecord {}));
@@ -136,6 +138,7 @@ WindowSession Window::session() const
 {
     WindowSession result;
     strip.Save(result);
+    result.tilings = sessionTilings();
     for (const auto& item : tabs) {
         item->keepSession();
         auto value = item->record;
@@ -159,8 +162,10 @@ WindowSession Window::session() const
     return result;
 }
 
-void Window::open(PageRecord data, bool activate, WKPageConfigurationRef config, Tab* opener)
+void Window::insertTab(std::unique_ptr<Tab> created, Tab* opener)
 {
+    // A link in the preview opens beside the page the preview is over.
+    if (opener && !strip.Find(opener->id)) opener = findTab(preview.source);
     size_t index = tabs.size();
     int64_t group = 0;
     if (opener) {
@@ -169,7 +174,8 @@ void Window::open(PageRecord data, bool activate, WKPageConfigurationRef config,
         group = strip.Find(opener->id)->group;
         while (index < tabs.size() && tabs[index]->opener == opener->id) ++index;
     } else if (app.profile.tabPreferences.newTabsNextToCurrent && tab()) index = active + 1;
-    auto created = std::make_unique<Tab>(*this, std::move(data));
+    // Not between the tabs of a split view.
+    while (index > 0 && index < tabs.size() && tilingOf(tabs[index]->id) && tilingOf(tabs[index]->id) == tilingOf(tabs[index - 1]->id)) ++index;
     auto* added = created.get();
     if (opener) {
         added->opener = opener->id;
@@ -181,6 +187,13 @@ void Window::open(PageRecord data, bool activate, WKPageConfigurationRef config,
     index = strip.Index(added->id);
     if (index <= active && !tabs.empty()) ++active;
     tabs.insert(tabs.begin() + std::ptrdiff_t(index), std::move(created));
+}
+
+void Window::open(PageRecord data, bool activate, WKPageConfigurationRef config, Tab* opener)
+{
+    auto created = std::make_unique<Tab>(*this, std::move(data));
+    auto* added = created.get();
+    insertTab(std::move(created), opener);
     if (config) added->create(config);
     if (activate) selectTab(added->id);
     else {
@@ -200,8 +213,8 @@ void Window::select(size_t index)
         tab()->lastUsed = TabUseNow();
         if (fullscreenTab) toggleFullscreen();
         if (finding) showFind(false);
-        tab()->show(false);
     }
+    if (preview.frame && tabs[index]->id != preview.source) closePreview();
     active = index;
     editing = false;
     palette->leaveSite();
@@ -214,7 +227,13 @@ void Window::select(size_t index)
     auto* selected = tab();
     // Restored and unopened background tabs own just a PageRecord until selected.
     if (selected->unloaded()) selected->load();
-    selected->show(!minimized);
+    if (const auto* shown = shownTiling())
+        for (auto id : shown->Tabs())
+            if (auto* tile = findTab(id)) {
+                tile->lastUsed = TabUseNow();
+                if (tile->unloaded()) tile->load();
+            }
+    showPages();
     if (app.extensions) app.extensions->changed(*this);
     chrome();
     if (!selected->page) focusAddress();
@@ -427,7 +446,9 @@ void Window::command(unsigned id)
     case NewTab: open(); break;
     case CloseTab: closeByUser(tab()); break;
     case UndoClose:
-        if (!privateMode) {
+        // Just closed: back to its place, group and split view.
+        if (changes.CanUndo() && changes.UndoName() == "Close tab") undoTabs(false);
+        else if (!privateMode) {
             auto closed = profile.TakeClosedSession({});
             if (closed) for (auto& entry : closed->tabs) {
                 open(std::move(entry));
@@ -620,6 +641,16 @@ bool Window::handle(MSG& msg)
     if (!tab() || closing) return false;
     if (msg.message == WM_LBUTTONUP || msg.message == WM_MBUTTONUP)
         lastClick = { GetTickCount64(), msg.message == WM_MBUTTONUP, GetKeyState(VK_CONTROL) < 0, GetKeyState(VK_SHIFT) < 0, GetKeyState(VK_MENU) < 0 };
+    // A click in another pane goes to it, and then to its page.
+    if (msg.message == WM_LBUTTONDOWN || msg.message == WM_RBUTTONDOWN || msg.message == WM_MBUTTONDOWN)
+        if (const auto* shown = shownTiling(); shown && msg.hwnd != hwnd)
+            for (auto id : shown->Tabs())
+                if (auto* pane = findTab(id); pane && pane != tab() && pane->child && (msg.hwnd == pane->child || IsChild(pane->child, msg.hwnd))) {
+                    selectTab(id);
+                    break;
+                }
+    if (previewKey(msg)) return true;
+    if (preview.frame && GetAncestor(msg.hwnd, GA_ROOT) == preview.frame && msg.message != WM_KEYDOWN && msg.message != WM_SYSKEYDOWN) return false;
     if (msg.message == WM_MOUSEWHEEL && scrollStrip(GET_WHEEL_DELTA_WPARAM(msg.wParam), { GET_X_LPARAM(msg.lParam), GET_Y_LPARAM(msg.lParam) }))
         return true;
     if (msg.message == WM_MOUSEWHEEL && (GET_KEYSTATE_WPARAM(msg.wParam) & MK_CONTROL)) {
@@ -762,6 +793,7 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
         if (fullscreen || !IsZoomed(hwnd)) frame = fitFrame(frame, fullscreen);
         SetWindowPos(hwnd, nullptr, frame.left, frame.top, frame.right - frame.left, frame.bottom - frame.top,
             SWP_NOZORDER | SWP_NOACTIVATE);
+        closePreview();
         for (auto& item : tabs) {
             if (!item->page) continue;
             WKPageSetCustomBackingScaleFactor(item->page, dpi / 96.);
@@ -786,6 +818,11 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
     case WM_TIMER:
         if (w == fullscreenHintTimer) hideFullscreenHint();
         if (w == toastTimer) hideToast();
+        if (w == joinTimer) {
+            KillTimer(hwnd, joinTimer);
+            if (drag.moving) dropPlace(drag.now, true);
+            invalidate();
+        }
         if (w == cleanUpTimer) cleanUp();
         if (w == Tab::captureTimer) {
             KillTimer(hwnd, Tab::captureTimer);
@@ -796,12 +833,13 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
         if (!address || closing) break;
         if (minimized != (w == SIZE_MINIMIZED)) {
             minimized = w == SIZE_MINIMIZED;
-            if (tab()) tab()->show(!minimized);
+            showPages();
         }
         if (!minimized) { layout(); invalidate(); }
         return 0;
     case WM_MOVE:
         dismiss();
+        layoutPreview();
         break;
     case WM_EXITSIZEMOVE:
         if (!privateMode) app.schedule();
@@ -822,6 +860,7 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
         break;
     case WM_CAPTURECHANGED:
         if (reinterpret_cast<HWND>(l) != hwnd && (drag.key || drag.resizing)) endDrag(false);
+        if (reinterpret_cast<HWND>(l) != hwnd) endSplitter();
         return 0;
     case WM_CONTEXTMENU:
         if (focusKey && focusInStrip && reinterpret_cast<HWND>(w) == hwnd) {
@@ -877,6 +916,7 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
         command(GET_XBUTTON_WPARAM(w) == XBUTTON1 ? Back : Forward);
         return TRUE;
     case WM_MOUSEMOVE: {
+        if (splitMouse(msg, { GET_X_LPARAM(l), GET_Y_LPARAM(l) })) return 0;
         if (stripMouse(msg, { GET_X_LPARAM(l), GET_Y_LPARAM(l) })) {
             if (hover) InvalidateRect(hwnd, &tabRow, FALSE);
             hover = 0;
@@ -900,13 +940,23 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
         return 0;
     case WM_LBUTTONDOWN:
     case WM_LBUTTONDBLCLK:
+        if (splitMouse(msg, { GET_X_LPARAM(l), GET_Y_LPARAM(l) })) return 0;
         stripMouse(msg, { GET_X_LPARAM(l), GET_Y_LPARAM(l) });
         return 0;
     case WM_LBUTTONUP:
     case WM_MBUTTONUP:
     case WM_RBUTTONUP: {
         POINT point { GET_X_LPARAM(l), GET_Y_LPARAM(l) };
+        if (msg == WM_LBUTTONUP && splitMouse(msg, point)) return 0;
         if (stripMouse(msg, point)) return 0;
+        // A pane without a page has no window of its own.
+        if (const auto* shown = shownTiling(); shown && PtInRect(&pageRect, point))
+            for (auto id : shown->Tabs())
+                if (auto* pane = findTab(id))
+                    if (const auto area = frameOf(*pane); pane != tab() && PtInRect(&area, point)) {
+                        selectTab(id);
+                        return 0;
+                    }
         auto id = hit(point);
         if (msg == WM_LBUTTONUP && id) command(id);
         return 0;
@@ -933,11 +983,16 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
     }
     case refreshPage:
         pendingRefresh = false;
-        if (tab() && !closing) chrome();
+        if (tab() && !closing) {
+            chrome();
+            if (preview.frame) InvalidateRect(preview.frame, nullptr, FALSE);
+            if (tilings.size()) InvalidateRect(hwnd, &pageRect, FALSE);
+        }
         return 0;
     case closePage:
         // The page asked to close: its tab goes, pinned or not.
-        if (!closing) close(reinterpret_cast<Tab*>(l));
+        if (!closing && preview.tab.get() == reinterpret_cast<Tab*>(l)) closePreview();
+        else if (!closing) close(reinterpret_cast<Tab*>(l));
         return 0;
     case WM_QUERYENDSESSION:
         app.save();
@@ -953,6 +1008,9 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
         if (app.extensions) app.extensions->closed(*this);
         fullscreenTab = nullptr;
         hideFullscreenHint();
+        hideDropPanel();
+        closePreview();
+        tilings.clear();
         tabs.clear();
         strip = {};
         stripItems.clear();

@@ -11,6 +11,7 @@
 #include "core/Suggest.h"
 #include "core/TabHygiene.h"
 #include "core/TabStrip.h"
+#include "core/TabTiling.h"
 #include <windows.h>
 #include <WebKit/WKBase.h>
 #include <WebKit/WKType.h>
@@ -20,6 +21,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -67,6 +69,7 @@ enum Command : unsigned {
     DismissNotice, StopCapture, ForgetCapture, TorWindow, TorMenu, TorNewCircuits, TorEndSession,
     // Tabs (Tabs.cpp, Strip.cpp; #743).
     UndoTabs = 180, RedoTabs, ScrollTop, ScrollBottom, CopyAddress, CopyCleanLink, CopyMarkdown, EmailPage, Preferences, AddEngine,
+    SplitView = 220, NextPane, PreviousPane,
     DuplicateTab, PinTab, MuteTab, GroupTab, MoveTabBack, MoveTabForward, CloseOtherTabs, CloseDuplicateTabs, SortBySite, SortByTitle,
     UnloadOtherTabs, VerticalTabs, SidebarCollapse, ToastAction, DismissToast, TabMenu, FocusStrip,
     TorBridges = 900, CloseUnused = 950,
@@ -81,6 +84,7 @@ class WinSync;
 class WinSinceLastVisit;
 class WinExtensions;
 class Palette;
+class PopupMenu;
 struct Application;
 struct Window;
 struct Tab {
@@ -98,6 +102,12 @@ struct Tab {
     Owned<WKViewRef> view;
     WKPageRef page = nullptr;
     HWND child = nullptr;
+    // On screen: the selected tab, a tile beside it, or the link preview.
+    bool visible = false;
+    bool covered = false; // Nothing drawn yet: the window shows its own background.
+    void uncover();
+    // What the page menu's own items do (PageMenu.cpp).
+    std::vector<std::function<void(Tab&)>> menuActions;
     bool loading = false;
     bool waitingForExtensions = false;
     bool failed = false;
@@ -128,6 +138,7 @@ struct Tab {
     void navigate(std::string);
     void show(bool);
     void resized(RECT);
+    Tab* followerFor(WKNavigationActionRef) const;
     void setZoom(double);
     void applyUserAgent();
     void changed();
@@ -135,6 +146,7 @@ struct Tab {
     void finished();
     void fail(WKErrorRef);
     void configureDialogs(WKPageUIClientV13&);
+    void configureMenu();
     // Capture.cpp (#606).
     void configureCapture(WKPageUIClientV13&);
     uint32_t captureKinds() const;
@@ -169,6 +181,7 @@ struct StripState {
         bool muted = false;
     };
     TabStrip strip;
+    std::vector<TabTiling> tilings;
     std::map<int64_t, Entry> tabs;
     int64_t selected = 0;
     std::vector<int64_t> gone; // closed when this state is taken back
@@ -209,7 +222,11 @@ struct Window {
         size_t index = 0;
         int64_t group = 0;
         RECT marker {};
+        // Resting on another tab, or over a pane of the page: a split view.
+        int64_t join = 0, tile = 0, before = 0;
+        TileSide side = TileSide::Right;
     } drag;
+    static constexpr UINT_PTR joinTimer = 5;
     // The button or tab with the keyboard focus while the page and the
     // address field have not (F6): a command id, or a strip item's key
     // when focusInStrip.
@@ -248,6 +265,7 @@ struct Window {
     void layout();
     void layoutAddress();
     void paint(HDC, RECT);
+    void paintStart(HDC, const Colors&, Tab&, RECT area, POINT origin);
     void chrome();
     std::wstring notice() const;
     std::wstring torStatus() const;
@@ -268,6 +286,7 @@ struct Window {
     bool pageFullscreen(Tab&, bool enter);
     void hideFullscreenHint();
     void open(PageRecord = {}, bool select = true, WKPageConfigurationRef = nullptr, Tab* opener = nullptr);
+    void insertTab(std::unique_ptr<Tab>, Tab* opener);
     void select(size_t);
     void close(Tab*);
     void navigate(std::string);
@@ -315,6 +334,54 @@ struct Window {
     void stripMenu(POINT screen);
     void itemMenu(int64_t key, POINT screen);
 
+    // Split.cpp: tabs side by side (core/TabTiling.h).
+    std::vector<TabTiling> tilings;
+    int64_t nextTiling = 1;
+    std::optional<TileSplitter> splitter; // being dragged
+    float splitterGrip = 0;
+    HWND dropPanel = nullptr;
+    TabTiling* tilingOf(int64_t tab);
+    const TabTiling* tilingOf(int64_t tab) const;
+    const TabTiling* shownTiling() const;
+    bool onScreen(const Tab&) const;
+    TileRect tileArea() const;
+    RECT frameOf(const Tab&) const;
+    void showPages(); // the pages on screen, at their places
+    void tilingsChanged();
+    bool dropTile(int64_t);
+    void tile(Tab&, Tab& anchor, TileSide);
+    void join(Tab&, Tab& anchor); // dropped onto a tab in the strip
+    void untile(Tab&);
+    void endTiling(Tab&);
+    void arrange(Tab&, TileArrangement);
+    void setFollower(Tab& leader, bool);
+    void stepTile(int by);
+    void toggleSplit();
+    void openBeside(Tab& source, const std::string& url);
+    void splitMenu(PopupMenu&, Tab&);
+    std::vector<WindowSession::Tiling> sessionTilings() const;
+    void restoreTilings(const std::vector<WindowSession::Tiling>&);
+    bool splitMouse(UINT, POINT);
+    void endSplitter();
+    void dragOverPage(POINT);
+    void hideDropPanel();
+
+    // Preview.cpp: the link preview (core/LinkPreview.h).
+    struct Preview {
+        int64_t source = 0;
+        std::unique_ptr<Tab> tab;
+        HWND shade = nullptr, frame = nullptr;
+        HWND buttons[3] {};
+    } preview;
+    bool previewClick() const;
+    bool previewLink(Tab& source, const std::string& url);
+    RECT previewPage() const;
+    void layoutPreview();
+    void paintPreview();
+    void closePreview();
+    void keepPreview(bool split);
+    bool previewKey(const MSG&);
+
     // Commands.cpp: the registry's commands (core/Commands.h).
     bool webPage() const;
     bool available(std::string_view command) const;
@@ -332,7 +399,7 @@ struct Window {
     void paintGroup(const Painter&, const Colors&, const StripItem&, const TabStrip::Group&);
     const StripItem* stripHit(POINT) const;
     bool stripMouse(UINT, POINT);
-    void dropPlace(POINT);
+    void dropPlace(POINT, bool rested = false);
     void endDrag(bool drop);
     bool scrollStrip(int delta, POINT screen);
     void setVertical(bool);
