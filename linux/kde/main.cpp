@@ -218,7 +218,7 @@ void showPreferences(QWidget* parent, const std::string& page)
     dialog->setWindowTitle(QStringLiteral("Summit Settings"));
     auto* dialogLayout = new QVBoxLayout(dialog);
     auto* tabs = new QTabWidget(dialog);
-    dialogLayout->addWidget(tabs);
+    addPreferencesSearch(dialog, dialogLayout, tabs);
     // Scrolls: it has grown past a small screen's height.
     auto* generalScroll = new QScrollArea(tabs);
     generalScroll->setWidgetResizable(true);
@@ -545,10 +545,8 @@ void showPreferences(QWidget* parent, const std::string& page)
     // Keyboard shortcuts (#642, Shortcuts.cpp).
     tabs->addTab(shortcutsPage(tabs), QStringLiteral("Shortcuts"));
     // A section the address field's settings rows name (#631).
-    if (!page.empty()) {
-        const auto name = summit::desktop::preferencesPage(page);
-        tabs->setCurrentIndex(name == "privacy" ? 1 : name == "sites" ? 2 : name == "containers" ? 3 : name == "network" ? 4 : name == "sync" ? 5 : name == "shortcuts" ? 6 : 0);
-    }
+    if (!page.empty())
+        tabs->setCurrentIndex(preferencesTab(page));
 
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close, dialog);
     QObject::connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::close);

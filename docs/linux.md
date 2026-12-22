@@ -984,6 +984,14 @@ with typed text in a form stays, as with Energy Saver, and so do private
 tabs. `SUMMIT_MEMORY_MIB=4096` pretends the computer has
 that much memory. A group's menu has **Unload Tabs**.
 
+## Search in Preferences
+
+Preferences searches its settings ([browser-ui.md](browser-ui.md#search-in-preferences-727)). GNOME: the header's search
+button, Ctrl+F, or simply typing. KDE: the field above the pages, Ctrl+F. Choosing a result opens its page, scrolls to
+the setting, gives it the keyboard and marks it for two seconds. `linux/gnome/PreferencesSearch.cpp` and
+`linux/kde/PreferencesSearch.cpp` find the row by its text, so a row whose text changes needs its line in
+`src/core/SettingsIndex.cpp` changed too.
+
 ## Keyboard shortcuts (#642)
 
 Added 18 December 2026. Preferences › Shortcuts, as air/OS's

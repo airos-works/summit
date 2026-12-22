@@ -2109,7 +2109,9 @@ void BrowserWindow::installActions()
                 browser().stop(*tab);
         } },
         { "focus-address", [](BrowserWindow* self, GVariant*) { self->focusAddressField(); } },
-        { "find", [](BrowserWindow* self, GVariant*) { self->showFindBar(true); } },
+        { "find", [](BrowserWindow* self, GVariant*) {
+            if (!SearchInPreferences(GTK_WINDOW(self->fWindow))) self->showFindBar(true);
+        } },
         { "find-next", [](BrowserWindow* self, GVariant*) { self->find(true, true); } },
         { "find-previous", [](BrowserWindow* self, GVariant*) { self->find(false, true); } },
         { "zoom-in", [](BrowserWindow* self, GVariant*) {

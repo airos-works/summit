@@ -100,7 +100,8 @@ if (SUMMIT_GNOME)
     add_executable(summit-gnome gnome/main.cpp gnome/BrowserWindow.cpp gnome/BrowserWindowDownloads.cpp gnome/ContainerPreferences.cpp gnome/BrowserWindowExtensions.cpp gnome/BrowserWindowShield.cpp gnome/BrowserWindowTranslate.cpp
     gnome/BrowserWindowAgent.cpp gnome/FirstRun.cpp gnome/Shortcuts.cpp
     gnome/PictureInPictureWindow.cpp gnome/Preferences.cpp gnome/SyncPreferences.cpp gnome/BrowserWindowLook.cpp gnome/BrowserWindowChrome.cpp gnome/TaskManagerWindow.cpp gnome/TileArea.cpp gnome/WebViewWidget.cpp
-    gnome/BrowserWindowTabs.cpp gnome/BrowserWindowSpaces.cpp gnome/BrowserWindowTabCards.cpp gnome/BrowserWindowDrops.cpp gnome/StartPreferences.cpp)
+    gnome/BrowserWindowTabs.cpp gnome/BrowserWindowSpaces.cpp gnome/BrowserWindowTabCards.cpp gnome/BrowserWindowDrops.cpp gnome/StartPreferences.cpp
+    gnome/PreferencesSearch.cpp)
     target_compile_definitions(summit-gnome PRIVATE SUMMIT_VERSION="${SUMMIT_VERSION}")
     target_compile_options(summit-gnome PRIVATE -Wall -Wno-unused-parameter -Wno-missing-field-initializers)
     target_link_libraries(summit-gnome PRIVATE summit_desktop PkgConfig::SUMMIT_ADWAITA)
@@ -135,7 +136,8 @@ if (SUMMIT_KDE)
     add_executable(summit-kde kde/main.cpp kde/BrowserWindow.cpp kde/BrowserWindowDownloads.cpp kde/ContainerPreferences.cpp kde/BrowserWindowExtensions.cpp kde/BrowserWindowShield.cpp kde/BrowserWindowTranslate.cpp
     kde/BrowserWindowAgent.cpp kde/FirstRun.cpp kde/Shortcuts.cpp
     kde/PictureInPictureWindow.cpp kde/Preferences.cpp kde/SyncPreferences.cpp kde/BrowserWindowLook.cpp kde/BrowserWindowChrome.cpp kde/TaskManagerWindow.cpp kde/TileArea.cpp kde/WebViewWidget.cpp kde/WPEDisplayQt.cpp
-    kde/BrowserWindowTabs.cpp kde/BrowserWindowSpaces.cpp kde/BrowserWindowTabCards.cpp kde/BrowserWindowDrops.cpp kde/StartPreferences.cpp)
+    kde/BrowserWindowTabs.cpp kde/BrowserWindowSpaces.cpp kde/BrowserWindowTabCards.cpp kde/BrowserWindowDrops.cpp kde/StartPreferences.cpp
+    kde/PreferencesSearch.cpp)
     target_compile_definitions(summit-kde PRIVATE SUMMIT_VERSION="${SUMMIT_VERSION}" QT_NO_KEYWORDS)
     target_compile_options(summit-kde PRIVATE -Wall -Wno-unused-parameter -Wno-missing-field-initializers)
     target_link_libraries(summit-kde PRIVATE summit_desktop Qt6::Widgets Qt6::OpenGL Qt6::OpenGLWidgets Qt6::PrintSupport)

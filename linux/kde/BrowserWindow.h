@@ -29,6 +29,7 @@ class QProgressBar;
 class QPushButton;
 class QStackedWidget;
 class QSplitter;
+class QTabWidget;
 
 class QToolBar;
 class QTimer;
@@ -42,6 +43,10 @@ class ThemeTabBar;
 // network and update parts (Preferences.cpp).
 // page: a Preferences page by an air/OS section id (desktop::preferencesPage, #631).
 void showPreferences(QWidget* parent, const std::string& page = {});
+// Search in Preferences (#727, PreferencesSearch.cpp): the field above the
+// pages, which it puts into the layout; and the tab a section is on.
+void addPreferencesSearch(QDialog*, QVBoxLayout*, QTabWidget*);
+int preferencesTab(const std::string& section);
 // air/OS's vault::RunWhenAllowed (#421): a finger first where fprintd knows
 // one ("Touch the fingerprint reader to WHAT."), then done(allowed).
 void RunWhenAllowed(QWidget* anchor, const std::string& what, std::function<void(bool allowed)> done);

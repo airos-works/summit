@@ -56,6 +56,10 @@ const Setting* Find(std::string_view id);
 // The section the platform shows it in, and the title of its row there.
 std::string_view SectionOn(const Setting&, Platform);
 std::string_view RowOn(const Setting&, Platform);
+// How well a row's text in the platform's Preferences ("_Port:", "&Import…")
+// is the wanted one (RowOn): 2 the same, without mnemonics and the ":" or "…"
+// after it; 1 starts with it; 0 is another row.
+int RowMatch(std::string_view text, std::string_view wanted);
 // "privacy" -> "Privacy", "data" -> "History and Data".
 std::string_view SectionName(std::string_view section);
 

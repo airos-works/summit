@@ -277,6 +277,28 @@ std::string_view RowOn(const Setting& setting, Platform platform)
     return own.empty() ? setting.label : own;
 }
 
+int RowMatch(std::string_view text, std::string_view wanted)
+{
+    // "_" and "&" are mnemonics, in what a row shows as in the lines above.
+    auto plain = [](std::string_view from) {
+        std::string to;
+        for (const char c : from)
+            if (c != '_' && c != '&') to += c;
+        for (bool more = true; more;) {
+            more = false;
+            for (const std::string_view end : {":", " ", "\u2026"})
+                if (to.ends_with(end)) {
+                    to.resize(to.size() - end.size());
+                    more = true;
+                }
+        }
+        return to;
+    };
+    const auto row = plain(text), want = plain(wanted);
+    if (want.empty()) return 0;
+    return row == want ? 2 : row.starts_with(want) ? 1 : 0;
+}
+
 std::string_view SectionName(std::string_view section)
 {
     if (section == "autofill") return "AutoFill";

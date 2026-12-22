@@ -143,6 +143,9 @@ int main(int argc, char** argv)
         "the page a platform has it on");
     Expect(si::SectionName("data") == "History and Data" && si::SectionName("sites") == "Site Permissions"
         && si::SectionName("privacy") == "Privacy" && si::SectionName("nothing").empty(), "section names");
+    Expect(si::RowMatch("&Import\u2026", "Import") == 2 && si::RowMatch("Search engine:", "Search engine") == 2, "row text");
+    Expect(si::RowMatch("Search engines", "Search engine") == 1 && si::RowMatch("Port", "Import") == 0
+        && si::RowMatch("Port", "") == 0, "another row's text");
     if (!failures) std::cout << "settings index: " << si::All().size() << " settings checked\n";
     return failures ? 1 : 0;
 }

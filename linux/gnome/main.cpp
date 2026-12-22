@@ -895,6 +895,7 @@ void ShowPreferences(GtkApplication* application, const std::string& page)
     summit::gnome::AddSyncPage(ADW_PREFERENCES_DIALOG(dialog));
     // Keyboard shortcuts (#642).
     summit::gnome::AddShortcutsPage(ADW_PREFERENCES_DIALOG(dialog));
+    summit::gnome::AddPreferencesSearch(ADW_PREFERENCES_DIALOG(dialog));
     // A section the address field's settings rows name (#631).
     if (!page.empty())
         adw_preferences_dialog_set_visible_page_name(ADW_PREFERENCES_DIALOG(dialog),

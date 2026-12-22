@@ -45,6 +45,12 @@ void AddSitePermissionsPage(AdwPreferencesDialog*);
 void AddContainersPage(AdwPreferencesDialog*);
 void AddSyncPage(AdwPreferencesDialog*);
 void AddNetworkPage(AdwPreferencesDialog*);
+// Search in Preferences (#727, PreferencesSearch.cpp): the header's button,
+// Ctrl+F or typing. After the pages are in.
+void AddPreferencesSearch(AdwPreferencesDialog*);
+// Ctrl+F, which is the window's: true when Preferences is open over it and
+// took it.
+bool SearchInPreferences(GtkWindow*);
 void AddUpdateCheckRow(AdwPreferencesGroup*);
 void ShowClearDataDialog(GtkWidget* parent);
 // air/OS's vault::RunWhenAllowed (#421): a finger first where fprintd knows
