@@ -1794,6 +1794,15 @@ public:
 
     // The built-in pages: History, Bookmarks, Reading List (Pages.h).
     Pages& pages() { return *fPages; }
+    // Open tabs of other devices and Send to Device (#725, DeviceTabs.cpp,
+    // core/SyncTabs.h): only while Open tabs is on in What to sync and the
+    // vault is unlocked (syncsTabs). sendTab returns what to say.
+    bool syncsTabs() const;
+    std::vector<sync::DeviceTabs> deviceTabs() const;
+    static std::string deviceDetail(const sync::DeviceTabs&); // "Linux · 5 minutes ago"
+    std::string sendTab(const std::string& device, const std::string& url, const std::string& title);
+    // A notification of the desktop's; clicked: it was clicked.
+    void desktopNotification(const std::string& title, const std::string& body, const char* label, std::function<void()> clicked);
     // Add Search Engine… (#721, AddressField.cpp): the page's own ones
     // (OpenSearch), and one of them read, for the Add dialog; or why not.
     // Not from private or Tor windows' pages.
@@ -2198,6 +2207,12 @@ private:
     std::unique_ptr<sync::Service> fSync;
     guint fSyncSource = 0;
     void serviceSync();
+    // Tabs other devices sent (#725): into an ordinary window, or kept until
+    // there is one.
+    std::vector<sync::SyncedTab> tabsForSync() const;
+    void takeSentTabs();
+    bool openSentTabs(Window*);
+    std::vector<sync::SentTab> fArrivedTabs;
     // Where typed addresses lead (#722, AddressField.cpp).
     summit::TypedRedirectWatch fTypedRedirects;
     void typedCommitted(Tab&);

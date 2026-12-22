@@ -409,6 +409,9 @@ private:
     std::string updateSuggestions(const QString& text, bool complete);
     void acceptSuggestion();
     void hideSuggestions();
+    // Tabs of other devices and Send to Device (#725, DeviceTabs.cpp).
+    void showDeviceTabs();
+    void addSendToDevice(QMenu&, const std::string& url, const std::string& title);
     // Searching one site and a page's own engine (#721, SearchEngines.cpp).
     void showSiteSearch();
     bool enterSiteSearch(const std::string& text);

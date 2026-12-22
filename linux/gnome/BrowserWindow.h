@@ -250,6 +250,12 @@ private:
     bool addressHasFocus() const;
     bool escapeAddress();
     void activateAddress();
+    // Tabs of other devices and Send to Device (#725, DeviceTabs.cpp).
+    void installDeviceActions();
+    void appendSendToDevice(GMenu*, const std::string& url, const std::string& title);
+    void showDeviceTabs();
+    GMenu* fSendTabMenu = nullptr;
+    GMenu* fSendPageMenu = nullptr;
     // Searching one site and a page's own engine (#721, SearchEngines.cpp).
     GtkWidget* buildSiteChip();
     void showSiteSearch();

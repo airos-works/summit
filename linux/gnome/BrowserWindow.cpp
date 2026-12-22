@@ -889,6 +889,13 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     section = g_menu_new();
     g_menu_append(section, "Home", "win.home");
     g_menu_append(section, "History", "win.history");
+    if (!isPrivate) {
+        g_menu_append(section, "Tabs from Other Devices", "win.device-tabs");
+        // Send to Device for this page, filled as the menu opens (#725).
+        fSendPageMenu = g_menu_new();
+        g_menu_append_section(section, nullptr, G_MENU_MODEL(fSendPageMenu));
+        g_object_unref(fSendPageMenu);
+    }
     // Tabs the clean-up closed (#633), filled as the menu opens.
     if (!isPrivate) {
         fCleanedMenu = g_menu_new();
@@ -1722,6 +1729,9 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     fCopyAddressMenu = g_menu_new();
     g_menu_append_section(tabSection, nullptr, G_MENU_MODEL(fCopyAddressMenu));
     g_object_unref(fCopyAddressMenu);
+    fSendTabMenu = g_menu_new();
+    g_menu_append_section(tabSection, nullptr, G_MENU_MODEL(fSendTabMenu));
+    g_object_unref(fSendTabMenu);
     if (!fModel->isPrivate())
         g_menu_append(tabSection, "Forget This Site…", "win.tab-forget-site");
     g_menu_append_section(tabMenu, nullptr, G_MENU_MODEL(tabSection));
@@ -1826,6 +1836,9 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
                 && std::any_of(self->fModel->tabs().begin(), self->fModel->tabs().end(), [](auto& other) { return other->highlighted(); }));
             g_menu_append(self->fCopyAddressMenu, several ? "Copy Addresses" : "Copy Address", "win.tab-copy-address");
         }
+        g_menu_remove_all(self->fSendTabMenu);
+        if (!tab->unrecorded())
+            self->appendSendToDevice(self->fSendTabMenu, tab->url(), tab->title());
         state("tab-muted", tab->muted());
         g_menu_remove_all(self->fTileWithMenu);
         for (const Tab* other : self->fModel->stripTabs()) {
@@ -1947,6 +1960,7 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     installTabActions();
     installTabCards();
     installDrops();
+    installDeviceActions();
     installExtensionActions();
     updateToolbar();
     updateBookmarksBar();
@@ -4217,6 +4231,7 @@ std::string_view CommandAction(std::string_view id)
         {"rename-tab", "win.rename-tab"}, {"tab-icon", "win.tab-icon"}, {"tidy-tabs", "win.tidy-tabs"},
         {"mute-site", "win.mute-site"}, {"merge-windows", "win.merge-windows"}, {"undo-tabs", "win.undo-tabs"}, {"redo-tabs", "win.redo-tabs"},
         {"add-search-engine", "win.add-search-engine"},
+        {"device-tabs", "win.device-tabs"},
     };
     for (const auto& [command, action] : actions)
         if (command == id) return action;
@@ -5531,6 +5546,8 @@ bool BrowserWindow::showContextMenu(ContextMenuInfo& info)
             linkItem("Bookmark Link", "win.bookmark-link");
         if (!fModel->isPrivate() && summit::IsReadingListURL(info.linkUrl))
             linkItem("Add Link to Reading List", "win.add-link-reading-list");
+        if (!info.tab->unrecorded())
+            appendSendToDevice(part, info.linkUrl, info.linkText);
     }
     if (!info.imageUrl.empty()) {
         auto* part = section();
@@ -6067,6 +6084,11 @@ void BrowserWindow::closeActionNotice()
 void BrowserWindow::fillMainMenus()
 {
     fillSpacesMenu();
+    if (fSendPageMenu) {
+        g_menu_remove_all(fSendPageMenu);
+        if (auto* tab = selectedTab(); tab && !tab->unrecorded())
+            appendSendToDevice(fSendPageMenu, tab->url(), tab->title());
+    }
     if (fCleanedMenu) {
         // Newest first; choosing one opens it in a new tab (#633).
         g_menu_remove_all(fCleanedMenu);

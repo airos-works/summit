@@ -21,6 +21,7 @@ const std::vector<Command> kCommands {
     {"rename-tab", "Rename Tab", "name tab, tab title", "", 0},
     {"tab-icon", "Change Tab Icon", "tab emoji", "", 0},
     {"tidy-tabs", "Tidy Tabs", "organize tabs, group tabs by site, sort into groups", "", 0},
+    {"device-tabs", "Tabs from Other Devices", "synced tabs, open tabs on my phone, other computers, send to device", "", kOrdinary},
     {"new-live-folder", "New Live Folder", "github, gitlab, pull requests, merge requests, issues", "", kOrdinary},
     {"split-view", "Split View", "side by side, tile tabs, tile with previous tab, untile", "", 0},
     {"next-pane", "Next Pane", "next tile, split view", "", 0},

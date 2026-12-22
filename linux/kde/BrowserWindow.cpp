@@ -1962,6 +1962,18 @@ void BrowserWindow::buildMenus()
     add(go, QStringLiteral("Show &History"), { QKeySequence(Qt::CTRL | Qt::Key_H) }, [this] {
         browser().pages().show(*m_model, summit::kHistoryPage);
     }, "view-history");
+    // Other devices' tabs, and this page to one of them (#725).
+    if (!m_model->isPrivate()) {
+        add(go, QStringLiteral("Tabs from Other &Devices"), {}, [this] { showDeviceTabs(); }, "computer");
+        auto* send = go->addMenu(QStringLiteral("&Send to Device"));
+        send->menuAction()->setVisible(false);
+        connect(go, &QMenu::aboutToShow, this, [this, send] {
+            send->clear();
+            if (auto* tab = selectedTab(); tab && !tab->unrecorded())
+                addSendToDevice(*send, tab->url(), tab->title());
+            send->menuAction()->setVisible(!send->isEmpty());
+        });
+    }
     // Tabs the clean-up closed (#633), newest first; filled as it opens.
     if (!m_model->isPrivate()) {
         auto* cleaned = go->addMenu(QStringLiteral("Recently &Cleaned"));
@@ -3441,6 +3453,7 @@ QAction* BrowserWindow::commandAction(std::string_view id) const
         {"task-manager", "Task Manager"}, {"lock-private-windows", "Lock Private Windows"}, {"preferences", "Configure Summit"},
         {"next-tab", "Next Tab"}, {"previous-tab", "Previous Tab"}, {"rename-tab", "Rename Tab"}, {"tab-icon", "Change Tab Icon"},
         {"tidy-tabs", "Tidy Tabs"}, {"add-search-engine", "Add Search Engine"},
+        {"device-tabs", "Tabs from Other Devices"},
     };
     // Whose texts say what they undo.
     if (id == "undo-tabs") return m_undoTabs;
@@ -3984,6 +3997,8 @@ void BrowserWindow::showTabMenu(Tab* tab, const QPoint& global)
                 QGuiApplication::clipboard()->setText(qt(text));
     });
     copy->setEnabled(!tab->url().empty());
+    if (!tab->unrecorded())
+        addSendToDevice(*menu.addMenu(QStringLiteral("Send to Device")), tab->url(), tab->title());
     if (!m_model->isPrivate()) {
         const std::string site = Browser::shieldSite(*tab);
         auto* forget = menu.addAction(QStringLiteral("Forget This Site…"), this, [this, site] {
@@ -5208,6 +5223,8 @@ bool BrowserWindow::showContextMenu(ContextMenuInfo& info)
                         if (auto message = browser().pages().addLinkToReadingList(*tab, link, text); !message.empty())
                             showNotice(qt(message));
                 });
+            if (!info.tab->unrecorded())
+                addSendToDevice(*menu->addMenu(QStringLiteral("Send to Device")), link, text);
         }
         menu->addSeparator();
     };

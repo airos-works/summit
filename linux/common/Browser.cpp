@@ -2093,6 +2093,9 @@ std::string Browser::open(WPEDisplay* display)
             stores.protect = [profile = fConfigDir.string()](bool seal, std::string_view in, std::string& out) {
                 return ProtectSyncKeys(profile, seal, in, out);
             };
+        stores.openTabs = [this] { return tabsForSync(); };
+        stores.deviceName = "Linux computer";
+        stores.platform = "linux";
         fSync = std::make_unique<sync::Service>(fConfigDir, helper, std::move(stores));
         fSync->Resume();
         wakeSync();
@@ -3028,6 +3031,7 @@ void Browser::serviceSync()
     else if (changes & sync::History) updateFamiliarHosts();
     if (changes & sync::History) fPages->refresh(summit::kHistoryPage);
     if (changes & sync::ReadingList) fPages->refresh(summit::kReadingListPage);
+    takeSentTabs();
 }
 
 // Serviced at once, then again when the service says (#621): every 500 ms
@@ -3122,6 +3126,9 @@ void Browser::quit()
 Window& Browser::newWindow(bool isPrivate, WindowDelegate* delegate, bool tor)
 {
     fWindows.push_back(std::unique_ptr<Window>(new Window(*this, fNextWindowId++, isPrivate, tor, delegate)));
+    // Tabs other devices sent while no window was open (#725).
+    if (!fArrivedTabs.empty())
+        g_idle_add_once([](gpointer) { Browser::shared().openSentTabs(nullptr); }, nullptr);
     // Compact Mode as last chosen (#686); the interface is made after this.
     fWindows.back()->fCompact = fProfile.compactMode;
     fWindows.back()->fReveal.setModes({ fProfile.compactMode, false, fProfile.verticalTabs, false });
