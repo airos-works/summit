@@ -50,6 +50,7 @@ fun LibraryScreen(browser: Browser, initialSection: Int = 0, onOpen: (String) ->
   var query by remember(section) { mutableStateOf("") }
   val searching = query.isNotBlank()
   val archived = remember(section, browser.archive.version) { if (section == 2) browser.archive.pages().size else 0 }
+  val syncsTabs = remember(section) { section == 2 && browser.deviceTabs.devices() != null }
   // History lists the latest 400 visits; a search looks through all of them.
   val all = remember(section, revision, searching) {
     when (section) {
@@ -88,6 +89,9 @@ fun LibraryScreen(browser: Browser, initialSection: Int = 0, onOpen: (String) ->
         SettingsLink("Archived tabs", if (archived == 1) "1 tab closed because it was not used" else "$archived tabs closed because they were not used") {
           browser.showArchivedTabs?.invoke()
         }
+      }
+      if (section == 2 && !searching && syncsTabs) item(key = "devices") {
+        SettingsLink("Tabs from other devices", "Open in Summit elsewhere") { browser.showDeviceTabs?.invoke() }
       }
       // History in days, newest first, each visit with its time, as Chrome's and Firefox's.
       var day = ""

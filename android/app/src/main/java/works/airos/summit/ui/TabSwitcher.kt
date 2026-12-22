@@ -225,6 +225,10 @@ private fun SwitcherMenu(browser: Browser, private: Boolean) {
         menu = false
         browser.showArchivedTabs?.invoke()
       })
+      if (!private) DropdownMenuItem(text = { Text("Tabs from other devices") }, onClick = {
+        menu = false
+        browser.showDeviceTabs?.invoke()
+      })
     }
   }
 }

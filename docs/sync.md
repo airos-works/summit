@@ -140,6 +140,11 @@ background and the window's notice names the device; without a window there
 is a notification, and the tab opens with the next window, also after a
 restart.
 
+On Android, **Tabs from other devices** is in the tab switcher's menu, in
+History and in the address field's commands, and **Send to Device** in
+**⋮ › More** and in a link's long press menu. A tab that arrives opens behind
+the shown one while Summit is in front, with a message that shows it.
+
 In the vault these are records under the settings' prefix,
 `s/openTabs/<device>` and `s/sentTabs/<sender>-<slot>`. A version of Summit
 without the category carries unknown settings along without applying or

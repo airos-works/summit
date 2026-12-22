@@ -36,7 +36,7 @@ class AddressCommands(private val browser: Browser, private val context: Context
   /** Set by BrowserScreen: opens a panel for a command, or false. */
   internal var screen: ((id: String) -> Unit)? = null
 
-  private val onScreen = listOf("show-bookmarks", "show-history", "clear-history", "show-reading-list", "downloads", "extensions", "privacy-report", "share",
+  private val onScreen = listOf("show-bookmarks", "show-history", "clear-history", "device-tabs", "show-reading-list", "downloads", "extensions", "privacy-report", "share",
     "settings:general", "settings:sync", "settings:browsing", "settings:languages", "settings:since-last-visit", "settings:privacy",
     "settings:security", "settings:network", "settings:data", "settings:sites", "settings:developer")
   private val actions: Map<String, (Tab) -> Unit> = mapOf(

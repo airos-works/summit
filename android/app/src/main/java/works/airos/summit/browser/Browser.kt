@@ -136,6 +136,7 @@ class Browser private constructor(private val appContext: Context) {
   val siteSound = SiteSound(this)
   val linkRules = LinkRules(this, appContext)
   val engines by lazy { OwnEngines(this) }
+  val deviceTabs by lazy { DeviceTabs(this) }
   val darkPages by lazy { DarkPages(this, appContext) }
   val commands by lazy { AddressCommands(this, appContext) }
   val capture by lazy { PageCapture(this, appContext) }
@@ -143,6 +144,7 @@ class Browser private constructor(private val appContext: Context) {
   val archive by lazy { TabArchive(this, handler) }
   /** Shows their list (BrowserScreen). */
   internal var showArchivedTabs: (() -> Unit)? = null
+  internal var showDeviceTabs: (() -> Unit)? = null
   /** Tab groups (#741) and Tidy Tabs (#723). */
   val groups = TabGroups(this)
   /** Which list the tab switcher shows. */
@@ -221,7 +223,7 @@ class Browser private constructor(private val appContext: Context) {
   private var nextId = 1L
   private var selectionOrder = 0L
   private val handler = Handler(Looper.getMainLooper())
-  private val offTheRecord by lazy { OffTheRecord.get(this, appContext) }
+  internal val offTheRecord by lazy { OffTheRecord.get(this, appContext) }
   internal fun askingOffTheRecord(tab: Tab) = offTheRecord.asking(tab)
   private val backgroundDiscard = Runnable {
     pictures.clear()
@@ -470,6 +472,7 @@ class Browser private constructor(private val appContext: Context) {
         hardened.refreshPolicies()
         tabs.toList().forEach(::applySettings)
       }
+      if (syncForeground) deviceTabs.takeSent()
       if (syncForeground) SummitCore.syncAuthorization()?.let { url ->
         showSyncAuthorization?.invoke()
         newTab(url, private = false)
@@ -479,10 +482,17 @@ class Browser private constructor(private val appContext: Context) {
     }
   }
 
+  /** Something waits for sync: go on now. */
+  internal fun pumpSync() {
+    handler.removeCallbacks(syncPump)
+    handler.post(syncPump)
+  }
+
   fun onForeground() {
     translation.background(false)
     syncForeground = true
     // After Android ended the process, pick up where the last unlock left off.
+    deviceTabs
     SummitCore.syncResume()
     handler.removeCallbacks(syncPump)
     handler.post(syncPump)

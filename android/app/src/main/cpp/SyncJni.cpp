@@ -10,7 +10,10 @@
 #include "ui/PageScripts.h"
 #include "core/ProfileWriter.h"
 #include "core/SyncPanel.h"
+#include "core/SyncTabs.h"
 #include "core/SyncVault.h"
+
+#include <sys/system_properties.h>
 
 #include <mutex>
 #include <nlohmann/json.hpp>
@@ -23,6 +26,8 @@ namespace summit::android {
 namespace {
 namespace ss = summit::sync;
 std::filesystem::path gPath;
+// Whether the profile can be saved.
+bool gSaves = false;
 std::unique_ptr<FormHistory> gForms;
 std::unique_ptr<ss::Service> gService;
 std::unique_ptr<ss::Panel> gPanel;
@@ -30,6 +35,52 @@ jlong gRevision = 0;
 jlong gSerial = 0;
 std::map<jlong, ss::DetailOffer> gOffers;
 std::map<jlong, ss::SignInSummary> gSummaries;
+
+// The thread's, while syncTick runs: Service asks for the open tabs within it.
+JNIEnv* gTickEnv = nullptr;
+
+// DeviceTabs.kt's list: [[address, title, last used]].
+std::vector<ss::SyncedTab> OpenTabs()
+{
+    std::vector<ss::SyncedTab> tabs;
+    auto* env = gTickEnv;
+    if (!env) return tabs;
+    auto type = env->FindClass("works/airos/summit/browser/DeviceTabsNative");
+    auto method = type ? env->GetStaticMethodID(type, "tabs", "()Ljava/lang/String;") : nullptr;
+    auto text = method ? static_cast<jstring>(env->CallStaticObjectMethod(type, method)) : nullptr;
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        text = nullptr;
+    }
+    if (text) {
+        // UTF-16: a title may have characters that modified UTF-8 writes in its own way.
+        const auto* units = env->GetStringChars(text, nullptr);
+        const auto list = units ? nlohmann::json::parse(std::u16string(reinterpret_cast<const char16_t*>(units), env->GetStringLength(text)), nullptr, false)
+            : nlohmann::json();
+        if (units) env->ReleaseStringChars(text, units);
+        if (list.is_array())
+            for (const auto& tab : list)
+                if (tab.is_array() && tab.size() == 3 && tab[0].is_string() && tab[1].is_string() && tab[2].is_number_integer())
+                    tabs.push_back({ tab[0].get<std::string>(), tab[1].get<std::string>(), tab[2].get<int64_t>() });
+        env->DeleteLocalRef(text);
+    }
+    if (type) env->DeleteLocalRef(type);
+    return tabs;
+}
+
+std::string DeviceModel()
+{
+    char model[PROP_VALUE_MAX] = {};
+    __system_property_get("ro.product.model", model);
+    return model[0] ? model : "Android device";
+}
+
+bool SyncsTabs()
+{
+    if (!gService) return false;
+    const auto status = gService->GetStatus();
+    return status.connected && !status.locked && (status.categories & ss::Tabs);
+}
 
 uint32_t Enabled()
 {
@@ -74,22 +125,28 @@ void OpenSync(JNIEnv* env, const std::filesystem::path& profile, const std::file
     gService.reset();
     gForms.reset();
     gPath = profile;
+    gSaves = available;
     if (!available || helper.empty()) return;
     const auto dir = profile.parent_path();
     gForms = std::make_unique<FormHistory>(dir / "form-history.json", true);
     ss::Stores stores;
     stores.forms = gForms.get();
+    stores.openTabs = OpenTabs;
+    stores.deviceName = DeviceModel();
+    stores.platform = "android";
     InstallSignIns(env, dir, stores);
     gService = std::make_unique<ss::Service>(dir, helper, std::move(stores));
 }
 
 #define SYNC_JNI(ret, name) extern "C" JNIEXPORT ret JNICALL Java_works_airos_summit_core_SummitCore_##name
 
-SYNC_JNI(jint, syncTick)(JNIEnv*, jclass)
+SYNC_JNI(jint, syncTick)(JNIEnv* env, jclass)
 {
     std::lock_guard lock(gLock);
     if (!gService) return 0;
+    gTickEnv = env;
     const auto changed = gService->Process(gProfile, gProfileWriter, gPath);
+    gTickEnv = nullptr;
     if (changed & ss::Preferences) gProfile.ApplySearchSettings();
     // Keep pumping an in-flight transfer through the final save, even if
     // the activity stopped while the user was waiting.
@@ -267,5 +324,80 @@ SYNC_JNI(jstring, answerDetails)(JNIEnv* env, jclass, jlong id, jint choice, jby
     } catch (...) {
         return nullptr;
     }
+}
+
+// Open tabs of other devices and Send to Device (#725).
+#define DEVICE_TABS_JNI(ret, name) extern "C" JNIEXPORT ret JNICALL Java_works_airos_summit_browser_DeviceTabsNative_##name
+
+DEVICE_TABS_JNI(jstring, devices)(JNIEnv* env, jclass)
+{
+    std::lock_guard lock(gLock);
+    if (!SyncsTabs()) return nullptr;
+    auto devices = nlohmann::json::array();
+    for (const auto& device : gService->Devices()) {
+        auto tabs = nlohmann::json::array();
+        for (const auto& tab : device.tabs) tabs.push_back({tab.url, tab.title});
+        devices.push_back({{"id", device.id}, {"name", device.name}, {"platform", device.platform},
+            {"updated", device.updated}, {"tabs", std::move(tabs)}});
+    }
+    return env->NewStringUTF(devices.dump(-1, ' ', true, nlohmann::json::error_handler_t::replace).c_str());
+}
+
+DEVICE_TABS_JNI(jstring, send)(JNIEnv* env, jclass, jstring device, jstring url, jstring title)
+{
+    const auto text = [env](jstring value) {
+        const auto* units = env->GetStringChars(value, nullptr);
+        std::string result;
+        if (units) {
+            // Through JSON, which writes UTF-16 as UTF-8.
+            std::u16string quoted = u"\"";
+            for (jsize n = 0; n < env->GetStringLength(value); ++n) {
+                const char16_t unit = units[n];
+                if (unit < 0x20) continue;
+                if (unit == u'"' || unit == u'\\') quoted += u'\\';
+                quoted += unit;
+            }
+            quoted += u'"';
+            env->ReleaseStringChars(value, units);
+            const auto parsed = nlohmann::json::parse(quoted, nullptr, false);
+            if (parsed.is_string()) result = parsed.get<std::string>();
+        }
+        return result;
+    };
+    std::lock_guard lock(gLock);
+    if (!SyncsTabs()) return env->NewStringUTF("Turn on Open tabs in Sync first.");
+    return env->NewStringUTF(gService->SendTab(text(device), text(url), text(title)).c_str());
+}
+
+// The tabs sent to this device that no window has opened yet, or null: each is given out once. DeviceTabs.kt opens
+// them and saves the session, so that one save has the open tabs and that they no longer wait. Not from a profile that
+// cannot be saved: they would open at every start.
+DEVICE_TABS_JNI(jstring, taken)(JNIEnv* env, jclass)
+{
+    std::lock_guard lock(gLock);
+    if (!gSaves || gProfile.sentTabs.empty()) return nullptr;
+    auto tabs = nlohmann::json::array();
+    const auto waiting = gProfile.sentTabs;
+    for (const auto& tab : waiting)
+        // What another device wrote is not trusted.
+        if (gProfile.SentTabOpened(tab.id) && ss::CanSendTab(tab.url)) tabs.push_back({{"url", tab.url}, {"title", tab.title}, {"from", tab.fromName}});
+    return tabs.empty() ? nullptr : env->NewStringUTF(tabs.dump(-1, ' ', true, nlohmann::json::error_handler_t::replace).c_str());
+}
+
+DEVICE_TABS_JNI(void, forget)(JNIEnv* env, jclass, jstring device)
+{
+    const char* id = env->GetStringUTFChars(device, nullptr);
+    std::lock_guard lock(gLock);
+    if (gService && id) gService->ForgetDevice(id);
+    if (id) env->ReleaseStringUTFChars(device, id);
+}
+
+DEVICE_TABS_JNI(jboolean, canSend)(JNIEnv* env, jclass, jstring url)
+{
+    const char* address = env->GetStringUTFChars(url, nullptr);
+    std::lock_guard lock(gLock);
+    const bool can = address && SyncsTabs() && ss::CanSendTab(address);
+    if (address) env->ReleaseStringUTFChars(url, address);
+    return can;
 }
 } // namespace summit::android

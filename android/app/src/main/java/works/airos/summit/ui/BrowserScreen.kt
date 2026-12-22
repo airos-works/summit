@@ -113,7 +113,7 @@ import kotlinx.coroutines.flow.first
 import works.airos.summit.browser.Tab
 import works.airos.summit.core.SummitCore
 
-private enum class Panel { Page, Tabs, Library, Downloads, Settings, Extensions, SignIns, Archived }
+private enum class Panel { Page, Tabs, Library, Downloads, Settings, Extensions, SignIns, Archived, Devices }
 
 /**
  * Summit's window. Phones get the address field at the top and the toolbar
@@ -159,7 +159,15 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
       if (panel == Panel.Library) librarySection = 2
       panel = Panel.Archived
     }
-    onDispose { browser.showArchivedTabs = null }
+    browser.showDeviceTabs = {
+      archivedFrom = panel
+      if (panel == Panel.Library) librarySection = 2
+      panel = Panel.Devices
+    }
+    onDispose {
+      browser.showArchivedTabs = null
+      browser.showDeviceTabs = null
+    }
   }
   val shareContext = LocalContext.current
   androidx.compose.runtime.DisposableEffect(browser) {
@@ -173,6 +181,7 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
         "show-bookmarks" -> library(0)
         "show-reading-list" -> library(1)
         "show-history" -> library(2)
+        "device-tabs" -> browser.showDeviceTabs?.invoke()
         "downloads" -> panel = Panel.Downloads
         "extensions" -> panel = Panel.Extensions
         "privacy-report" -> works.airos.summit.browser.PrivacyReport.get(shareContext).reportShown = true
@@ -318,6 +327,8 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
             }, onDone = { panel = Panel.Page })
             Panel.Downloads -> DownloadsScreen(browser, tab?.private == true) { panel = Panel.Page }
             Panel.Archived -> ArchivedTabsScreen(browser, onOpen = { panel = Panel.Page }) { panel = archivedFrom }
+            Panel.Devices -> DeviceTabsScreen(browser, onSync = { settings(SettingsPage.Sync) },
+              onOpen = { panel = Panel.Page }) { panel = archivedFrom }
             Panel.SignIns -> SavedSignInsScreen(browser) { panel = Panel.Page }
             Panel.Settings -> SettingsScreen(browser, settingsPage, onDone = { panel = Panel.Page })
             Panel.Extensions -> {
@@ -1285,6 +1296,11 @@ private fun PageContextMenu(browser: Browser, request: Browser.ContextMenu) {
     }
     return
   }
+  var sending by remember(request) { mutableStateOf(false) }
+  if (sending) {
+    SendToDevice(browser, menu.linkUrl, menu.linkText.trim(), done)
+    return
+  }
   fun copy(label: String, text: String) {
     val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
     clipboard?.setPrimaryClip(android.content.ClipData.newPlainText(label, text))
@@ -1335,6 +1351,9 @@ private fun PageContextMenu(browser: Browser, request: Browser.ContextMenu) {
             style = MaterialTheme.typography.bodyLarge)
           if (index == 0 && canChooseContainer)
             Text("Open in container…", Modifier.fillMaxWidth().clickable { choosingContainer = true }.padding(vertical = 14.dp),
+              style = MaterialTheme.typography.bodyLarge)
+          if (label == "Share link" && browser.deviceTabs.offered(tab, menu.linkUrl))
+            Text("Send link to device…", Modifier.fillMaxWidth().clickable { sending = true }.padding(vertical = 14.dp),
               style = MaterialTheme.typography.bodyLarge)
         }
         // Extensions' items, under each extension's name, as in air/OS's context menu.

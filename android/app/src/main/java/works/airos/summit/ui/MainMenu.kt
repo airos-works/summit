@@ -93,6 +93,11 @@ internal fun MainMenu(
   val context = LocalContext.current
   var page by remember { mutableStateOf(MenuPage.Main) }
   var choosingContainer by remember { mutableStateOf(false) }
+  var sending by remember { mutableStateOf(false) }
+  if (sending && tab != null) {
+    SendToDevice(browser, tab.url, tab.title, onDismiss)
+    return
+  }
   if (choosingContainer) {
     ContainerPicker(link = false, outside = false, dismiss = onDismiss) { container ->
       browser.newTab(container = container)
@@ -134,7 +139,7 @@ internal fun MainMenu(
       MenuTile(SummitIcons.Key, Accent.Teal, "Sign-ins", Modifier.weight(1f), onClick = onSignIns)
     }
     MenuCard { MenuRow(SummitIcons.Audio, "Media controls") { page = MenuPage.Media } }
-    if (tab != null && !(tab.private && browser.privateLocked)) PageItems(browser, tab, context, onDismiss)
+    if (tab != null && !(tab.private && browser.privateLocked)) PageItems(browser, tab, context, onDismiss) { sending = true }
     MenuCard {
       MenuRow(SummitIcons.Add, "New Tab", onClick = run { browser.newTab() })
       MenuRow(SummitIcons.Private, "New Private Tab", onClick = run { browser.newTab(private = true) })
@@ -165,7 +170,7 @@ internal fun MainMenu(
 
 /** This page's card: the everyday items, then More for the rest. */
 @Composable
-private fun PageItems(browser: Browser, tab: Tab, context: Context, onDismiss: () -> Unit) {
+private fun PageItems(browser: Browser, tab: Tab, context: Context, onDismiss: () -> Unit, onSend: () -> Unit) {
   var more by remember(tab) { mutableStateOf(false) }
   val web = tab.url.startsWith("https://") || tab.url.startsWith("http://")
   val translations = translationMenuItems(browser, tab)
@@ -233,6 +238,7 @@ private fun PageItems(browser: Browser, tab: Tab, context: Context, onDismiss: (
         Icon(SummitIcons.ChevronDown, null, Modifier.rotate(if (more) 180f else 0f), tint = MaterialTheme.colorScheme.onSurfaceVariant)
       }) { more = !more }
       if (more) for ((icon, label, action) in extra) MenuRow(icon, label, onClick = run(action))
+      if (more && web && browser.deviceTabs.offered(tab, tab.url)) MenuRow(SummitIcons.Send, "Send to Device…", onClick = onSend)
     }
   }
 }
