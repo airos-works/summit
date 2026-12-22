@@ -364,38 +364,7 @@ void showPreferences(QWidget* parent, const std::string& page)
 
     auto* browsing = new QGroupBox(QStringLiteral("Browsing"), dialog);
     auto* browsingForm = new QFormLayout(browsing);
-    auto* search = new QComboBox(browsing);
-    for (auto& engine : summit::SearchEngines()) {
-        search->addItem(QString::fromStdString(engine.name), QString::fromStdString(engine.id));
-        if (engine.id == summit::CurrentSearchEngine().id)
-            search->setCurrentIndex(search->count() - 1);
-    }
-    QObject::connect(search, &QComboBox::currentIndexChanged, dialog, [search](int index) {
-        if (index < 0)
-            return;
-        Browser::shared().profile().ChooseSearchEngine(search->itemData(index).toString().toStdString());
-        Browser::shared().saveSoon();
-    });
-    browsingForm->addRow(QStringLiteral("Search engine:"), search);
-    // #624: private windows' own engine (built-in ones), and !bangs.
-    auto* privateSearch = new QComboBox(browsing);
-    privateSearch->addItem(QStringLiteral("Same as above"), QString());
-    for (auto& engine : summit::SearchEngines()) {
-        if (engine.id.starts_with("extension:"))
-            continue;
-        privateSearch->addItem(QString::fromStdString(engine.name), QString::fromStdString(engine.id));
-        if (engine.id == profile.privateSearchEngine)
-            privateSearch->setCurrentIndex(privateSearch->count() - 1);
-    }
-    QObject::connect(privateSearch, &QComboBox::currentIndexChanged, dialog, [privateSearch](int index) {
-        if (index < 0)
-            return;
-        auto& profile = Browser::shared().profile();
-        profile.privateSearchEngine = privateSearch->itemData(index).toString().toStdString();
-        profile.ApplySearchSettings();
-        Browser::shared().saveSoon();
-    });
-    browsingForm->addRow(QStringLiteral("Private windows:"), privateSearch);
+    auto* ownEngines = summit::kde::addSearchEngineRows(dialog, browsingForm);
     auto* bangs = new QCheckBox(QStringLiteral("Go straight to sites with !bangs, such as !w or !gh"), browsing);
     bangs->setChecked(profile.bangs);
     bangs->setToolTip(QStringLiteral("Kagi's list of bangs comes with Summit: no search engine sees them."));
@@ -482,6 +451,7 @@ void showPreferences(QWidget* parent, const std::string& page)
     });
     browsingForm->addRow(QStringLiteral("Smallest text size:"), fontSize);
     layout->addWidget(browsing);
+    layout->addWidget(ownEngines);
 
     auto* privacy = new QGroupBox(QStringLiteral("Privacy"), dialog);
     auto* privacyForm = new QFormLayout(privacy);

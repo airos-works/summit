@@ -524,6 +524,7 @@ void Window::closeTabs(const std::vector<uint64_t>& ids, bool clearHighlightsOnA
             fBrowser->fElementPicker->tabRemoved(tab);
         if (fBrowser->fPictureInPicture)
             fBrowser->fPictureInPicture->tabRemoved(tab);
+        fBrowser->fTypedRedirects.Closed(static_cast<int64_t>(tab.id()));
         fBrowser->destroyPage(tab, false);
         if (fSelected == &tab) {
             fSelected = nullptr;
@@ -2581,6 +2582,7 @@ void Browser::saveAndScrub(const std::function<void(summit::Profile&)>& removal)
     // it replaces profile.json.1 (#93), with what was just removed still in
     // it. Then the backup copies (that one and the daily ones) forget the
     // same, and the damaged copies go (Profile::ScrubBackups, #425).
+    fTypedRedirects.Clear();
     saveProfile();
     fWriter.Flush();
     if (fProfileWritable)
@@ -3548,6 +3550,7 @@ void Browser::navigate(Tab& tab, const std::string& url)
 {
     if (url.empty())
         return;
+    fTypedRedirects.Closed(static_cast<int64_t>(tab.fId));
     // The privacy self-test (#473): its server's first page in place of the
     // address, as on air/OS (a redirect would give the test a referrer).
     if (url == summit::privacytest::kPage) {
@@ -6608,6 +6611,7 @@ void Browser::configurePage(Tab& tab)
             }
             // With the new page's Page Tweaks text size (#637).
             browser.applyZoom(*tab);
+            browser.typedCommitted(*tab);
             break;
         }
         case WEBKIT_LOAD_FINISHED: {
@@ -6677,6 +6681,7 @@ void Browser::configurePage(Tab& tab)
                 break;
             }
         }
+        Browser::shared().typedTitled(*tab);
         Browser::shared().changed(*tab, TitleChanged);
         Browser::shared().saveSoon();
         // The store card names the extension after the page's title.
@@ -7027,6 +7032,9 @@ void Browser::configurePage(Tab& tab)
             auto* frame = webkit_navigation_action_get_target_frame_info(action);
             auto type = webkit_navigation_action_get_navigation_type(action);
             const char* method = webkit_uri_request_get_http_method(request);
+            // A link, a form, Back or Reload: no longer what was typed (#722).
+            if ((!frame || webkit_frame_info_is_main_frame(frame)) && !webkit_navigation_action_is_redirect(action) && type != WEBKIT_NAVIGATION_TYPE_OTHER)
+                Browser::shared().fTypedRedirects.Closed(static_cast<int64_t>(tab->fId));
             // Bounce tracking (#326): what the user acted on, and the sites
             // a navigation went through on its way elsewhere. A redirect
             // comes from the address the last navigation went to.

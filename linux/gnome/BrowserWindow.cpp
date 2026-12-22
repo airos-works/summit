@@ -753,6 +753,7 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     gtk_widget_add_css_class(fAddress, "summit-address");
     auto* pasteMenu = g_menu_new();
     g_menu_append(pasteMenu, "Paste and Go", "win.paste-and-go");
+    g_menu_append(pasteMenu, "Add Search Engine…", "win.add-search-engine");
     gtk_entry_set_extra_menu(GTK_ENTRY(fAddress), G_MENU_MODEL(pasteMenu));
     g_object_unref(pasteMenu);
     gtk_widget_set_hexpand(fAddress, TRUE);
@@ -788,6 +789,7 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     }
     auto* addressBox = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
     gtk_box_append(GTK_BOX(addressBox), fContainerChip);
+    gtk_box_append(GTK_BOX(addressBox), buildSiteChip());
     // Keep both entry icon slots available for site security and AutoFill.
     auto* field = gtk_overlay_new();
     auto* fieldContent = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
@@ -1624,9 +1626,11 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     }), this);
     auto* addressKeys = gtk_event_controller_key_new();
     gtk_event_controller_set_propagation_phase(addressKeys, GTK_PHASE_CAPTURE);
-    g_signal_connect(addressKeys, "key-pressed", G_CALLBACK(+[](GtkEventControllerKey*, guint keyval, guint, GdkModifierType, BrowserWindow* self) -> gboolean {
+    g_signal_connect(addressKeys, "key-pressed", G_CALLBACK(+[](GtkEventControllerKey*, guint keyval, guint, GdkModifierType state, BrowserWindow* self) -> gboolean {
         if (keyval == GDK_KEY_Escape)
             return self->escapeAddress();
+        if (self->siteSearchKey(keyval, state))
+            return TRUE;
         if ((keyval == GDK_KEY_Down || keyval == GDK_KEY_Up) && gtk_widget_get_visible(self->fSuggestions)) {
             auto* list = GTK_LIST_BOX(self->fSuggestionList);
             auto* row = gtk_list_box_get_selected_row(list);
@@ -2650,6 +2654,7 @@ void BrowserWindow::installActions()
         { "update-pin", [](BrowserWindow* self, GVariant*) {
             if (auto* tab = self->menuTab()) self->fModel->updatePin(*tab);
         } },
+        { "add-search-engine", [](BrowserWindow* self, GVariant*) { self->addSearchEngine(); } },
         { "paste-and-go", [](BrowserWindow* self, GVariant*) {
             auto* tab = self->selectedTab();
             if (!tab) return;
@@ -3884,6 +3889,7 @@ void BrowserWindow::updateAddress(bool force)
     std::string url = tab ? tab->url() : std::string();
     if (url == "about:blank")
         url.clear();
+    leaveSiteSearch();
     fSettingAddress = true;
     gtk_editable_set_text(GTK_EDITABLE(fAddress), url.c_str());
     fSettingAddress = false;
@@ -4035,7 +4041,8 @@ void BrowserWindow::activateAddress()
     // command chosen for this text before (#631).
     if (!row && gtk_widget_get_visible(fSuggestions))
         if (auto* first = gtk_list_box_get_row_at_index(GTK_LIST_BOX(fSuggestionList), 0);
-            first && (g_object_get_data(G_OBJECT(first), "summit-result") || g_object_get_data(G_OBJECT(first), "summit-command")))
+            first && (g_object_get_data(G_OBJECT(first), "summit-result") || g_object_get_data(G_OBJECT(first), "summit-command")
+                || g_object_get_data(G_OBJECT(first), "summit-preferred")))
             row = first;
     if (row && gtk_widget_get_visible(fSuggestions)) {
         if (auto* result = static_cast<const char*>(g_object_get_data(G_OBJECT(row), "summit-result"))) {
@@ -4048,6 +4055,21 @@ void BrowserWindow::activateAddress()
             runCommand(command, fTypedAddress);
             return;
         }
+    }
+    if (row && gtk_widget_get_visible(fSuggestions) && g_object_get_data(G_OBJECT(row), "summit-site")
+        && enterSiteSearch(static_cast<const char*>(g_object_get_data(G_OBJECT(row), "summit-site"))))
+        return;
+    if (!row || !gtk_widget_get_visible(fSuggestions)) {
+        // What was typed itself.
+        hideSuggestions();
+        fEditingAddress = false;
+        if (fModel->siteSearch().Active()) {
+            fModel->goSiteSearch(text);
+            showSiteSearch();
+        } else
+            fModel->goTyped(text);
+        focusPage();
+        return;
     }
     uint64_t tabID = 0;
     std::string engine;
@@ -4074,7 +4096,7 @@ std::string BrowserWindow::updateSuggestions(bool complete)
             return {};
     }
     auto& profile = browser().profile();
-    auto matches = summit::MatchAddress(profile.history, profile.bookmarks.Pages(), text, std::time(nullptr), 8, complete);
+    auto matches = fModel->addressMatches(text, complete);
     // The search for the text first, as other browsers do.
     auto addRow = [list](const std::string& title, const std::string& detail, const std::string& url, const char* icon, int position = -1) {
         auto* box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
@@ -4098,36 +4120,49 @@ std::string BrowserWindow::updateSuggestions(bool complete)
         return row;
     };
     std::string trimmed = summit::Trim(text);
+    // One site is searched (#721): that search and the site's pages.
+    const bool site = fModel->siteSearch().Active();
     const auto provider = summit::SuggestionSearchEngine(fModel->isTor(), fModel->isPrivate());
-    const bool keyword = profile.bookmarks.ResolveKeyword(trimmed).has_value();
+    const bool keyword = !site && profile.bookmarks.ResolveKeyword(trimmed).has_value();
     // A !bang (#624): where it goes, first; and bangs being typed.
-    if (const auto resolved = keyword ? summit::Address{} : fModel->resolve(trimmed); !resolved.bang.empty())
+    if (const auto resolved = keyword || site ? summit::Address{} : fModel->resolve(trimmed); !resolved.bang.empty())
         addRow(resolved.bang, resolved.search ? "Search " + provider.name + " · " + resolved.terms
             : "Bang · " + summit::ShortAddress(resolved.url), trimmed, "system-search-symbolic");
-    addRow(trimmed, std::string("Search ") + provider.name, provider.URL(trimmed), "system-search-symbolic");
-    if (!keyword)
+    addRow(trimmed, site ? fModel->siteSearch().Label() : std::string("Search ") + provider.name,
+        site ? fModel->siteSearch().URL(trimmed) : provider.URL(trimmed), "system-search-symbolic");
+    // What Tab does with the text, completed as the field will have it.
+    const std::string whole = matches.fill.Empty() ? trimmed : matches.fill.text;
+    if (const auto hint = fModel->siteSearchHint(whole); !hint.empty())
+        g_object_set_data_full(G_OBJECT(addRow(hint, "Tab", whole, "system-search-symbolic")), "summit-site", g_strdup(whole.c_str()), g_free);
+    if (!keyword && !site)
         for (const auto& bang : summit::bangs::Suggest(trimmed, 8))
             if (bang.fill != trimmed)
                 addRow("!" + bang.trigger, bang.name + " · " + bang.host, bang.fill, "system-search-symbolic");
-    if (!keyword)
-        summit::AddOpenTabs(matches, fModel->suggestibleTabs(), trimmed, 8);
-    for (const auto& engine : fModel->searchChoices(trimmed)) {
+    for (const auto& engine : site ? std::vector<summit::SearchEngine>() : fModel->searchChoices(trimmed)) {
         auto* row = addRow("Search with " + engine.name, trimmed, trimmed, "system-search-symbolic");
         g_object_set_data_full(G_OBJECT(row), "summit-engine", g_strdup(engine.id.c_str()), g_free);
     }
+    // The open tab Return goes to is the first row (#722).
+    int preferred = 0;
     for (auto& page : matches.pages) {
         if (page.tabID) {
-            auto* row = addRow("Switch to " + page.label + " · " + page.title, summit::ShortAddress(page.url), page.url, "tab-new-symbolic");
+            auto* row = addRow("Switch to " + page.label + " · " + page.title, summit::ShortAddress(page.url), page.url, "tab-new-symbolic",
+                page.preferred ? 0 : -1);
             g_object_set_data(G_OBJECT(row), "summit-tab", GSIZE_TO_POINTER(page.tabID));
+            if (page.preferred) {
+                g_object_set_data(G_OBJECT(row), "summit-preferred", GINT_TO_POINTER(1));
+                preferred = 1;
+            }
             continue;
         }
         addRow(page.title.empty() ? summit::ShortAddress(page.url) : page.title, summit::ShortAddress(page.url), page.url,
-            page.kind == summit::Suggestion::Kind::Bookmark ? "starred-symbolic" : "document-open-recent-symbolic");
+            page.kind == summit::Suggestion::Kind::Bookmark ? "starred-symbolic"
+                : page.kind == summit::Suggestion::Kind::Site ? "web-browser-symbolic" : "document-open-recent-symbolic");
     }
     // The command palette (#631): the calculator's result first, a command
     // chosen for this text before first too, the others after the search.
-    if (!keyword && !trimmed.starts_with("!")) {
-        int at = 1, calculated = 0;
+    if (!keyword && !site && !trimmed.starts_with("!")) {
+        int at = 1 + preferred, calculated = 0;
         for (const auto& found : fModel->commandRows(trimmed, [this](std::string_view id) { return hasCommand(id); },
                  [this](std::string_view id) { return commandShortcut(id); })) {
             if (found.kind == summit::Suggestion::Kind::Calculator) {
@@ -4181,6 +4216,7 @@ std::string_view CommandAction(std::string_view id)
         {"next-tab", "win.next-tab"}, {"previous-tab", "win.previous-tab"}, {"back", "win.back"}, {"forward", "win.forward"},
         {"rename-tab", "win.rename-tab"}, {"tab-icon", "win.tab-icon"}, {"tidy-tabs", "win.tidy-tabs"},
         {"mute-site", "win.mute-site"}, {"merge-windows", "win.merge-windows"}, {"undo-tabs", "win.undo-tabs"}, {"redo-tabs", "win.redo-tabs"},
+        {"add-search-engine", "win.add-search-engine"},
     };
     for (const auto& [command, action] : actions)
         if (command == id) return action;

@@ -51,6 +51,10 @@ void AddPreferencesSearch(AdwPreferencesDialog*);
 // Ctrl+F, which is the window's: true when Preferences is open over it and
 // took it.
 bool SearchInPreferences(GtkWindow*);
+// Preferences › General (#721, #722, SearchEngines.cpp): the engine menus and
+// "Return goes to an open tab first"; returns the group of the user's own
+// engines, for the page.
+GtkWidget* AddSearchEngineRows(AdwPreferencesGroup* browsing);
 void AddUpdateCheckRow(AdwPreferencesGroup*);
 void ShowClearDataDialog(GtkWidget* parent);
 // air/OS's vault::RunWhenAllowed (#421): a finger first where fprintd knows

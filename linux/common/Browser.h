@@ -15,6 +15,8 @@
 #include "core/TabSelection.h"
 #include "core/TabFreezing.h"
 #include "core/CloudSync.h"
+#include "core/AddressField.h"
+#include "core/SiteSearch.h"
 #include "core/Suggest.h"
 #include "core/Address.h"
 #include "common/Downloads.h"
@@ -719,6 +721,18 @@ public:
     std::vector<OpenTab> suggestibleTabs() const;
     std::vector<SearchEngine> searchChoices(const std::string& text) const;
     void acceptSuggestion(std::string text, uint64_t tabID, std::string engine);
+    // The address field's pages, tabs and sites for typed text (#722), or
+    // while one site is searched that site's pages (AddressField.cpp).
+    summit::AddressMatches addressMatches(const std::string& typed, bool complete) const;
+    // go() for what was typed itself, not chosen from the list: where the
+    // address leads is remembered.
+    void goTyped(const std::string& text);
+    // Searching one site (#721, core/SiteSearch.h): what Tab would do for the
+    // field's text ("" nothing), doing it, and Enter's search.
+    std::string siteSearchHint(const std::string& text) const;
+    bool enterSiteSearch(const std::string& text);
+    void goSiteSearch(const std::string& text);
+    summit::SiteSearchMode& siteSearch() { return fSiteSearch; }
     // The command palette (#631, core/Commands.h): the calculator's row,
     // quick create and the commands the front end has (`supported`), with
     // its keys for them (`shortcut`); and a command chosen for typed text,
@@ -1039,6 +1053,7 @@ private:
     };
     friend class StripChange;
     summit::ChangeStack<StripState> fChanges;
+    summit::SiteSearchMode fSiteSearch;
     // Tabs closed in the window, by strip key, and their order (the oldest go).
     std::map<uint64_t, ClosedPlace> fGone;
     std::deque<uint64_t> fGoneOrder;
@@ -1779,6 +1794,12 @@ public:
 
     // The built-in pages: History, Bookmarks, Reading List (Pages.h).
     Pages& pages() { return *fPages; }
+    // Add Search Engine… (#721, AddressField.cpp): the page's own ones
+    // (OpenSearch), and one of them read, for the Add dialog; or why not.
+    // Not from private or Tor windows' pages.
+    bool canAddSearchEngine(const Tab*) const;
+    void findSearchEngines(Tab&, std::function<void(std::vector<summit::OpenSearchLink>)> done);
+    void readSearchEngine(Tab&, const summit::OpenSearchLink&, std::function<void(std::optional<summit::CustomEngine>, std::string error)> done);
     // Feeds (#335): the feed button, the Feeds page, the refresher (Feeds.h).
     Feeds& feeds() { return *fFeeds; }
     // Translating pages on this computer (#334, Translation.h).
@@ -2177,6 +2198,10 @@ private:
     std::unique_ptr<sync::Service> fSync;
     guint fSyncSource = 0;
     void serviceSync();
+    // Where typed addresses lead (#722, AddressField.cpp).
+    summit::TypedRedirectWatch fTypedRedirects;
+    void typedCommitted(Tab&);
+    void typedTitled(Tab&);
     void wakeSync();
     // Closed and discarded tabs leave free memory with the browser's and the
     // network process's allocators: given back 5 s after the last page of a

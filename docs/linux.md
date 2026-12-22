@@ -992,6 +992,18 @@ the setting, gives it the keyboard and marks it for two seconds. `linux/gnome/Pr
 `linux/kde/PreferencesSearch.cpp` find the row by its text, so a row whose text changes needs its line in
 `src/core/SettingsIndex.cpp` changed too.
 
+## The address field's memory and site search
+
+- An address that is open in the window is offered as its tab first; **Return goes to an open tab first** is in
+  Preferences › General. What the field learns from is described in
+  [browser-ui.md](browser-ui.md#address-field-type-ahead); private windows add nothing to it.
+- A site's address or an engine's keyword, then **Tab**, searches that site only (#721). The field shows a chip with the
+  site's name; Backspace in the empty field, Escape or a click on the chip leaves it.
+- **Your search engines** in Preferences › General adds, edits and removes engines. **Add Search Engine…** (the address
+  field's menu, KDE's Tools menu, or typed as a command) reads the page's own (OpenSearch) and shows the form filled in.
+
+`linux/common/AddressField.cpp` is shared by both desktops; `SearchEngines.cpp` of each has the dialogs and the chip.
+
 ## Keyboard shortcuts (#642)
 
 Added 18 December 2026. Preferences › Shortcuts, as air/OS's

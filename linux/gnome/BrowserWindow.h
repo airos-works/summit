@@ -250,6 +250,16 @@ private:
     bool addressHasFocus() const;
     bool escapeAddress();
     void activateAddress();
+    // Searching one site and a page's own engine (#721, SearchEngines.cpp).
+    GtkWidget* buildSiteChip();
+    void showSiteSearch();
+    bool enterSiteSearch(const std::string& text);
+    void leaveSiteSearch();
+    // Tab and Backspace in the address field: true when that was theirs.
+    bool siteSearchKey(guint key, GdkModifierType);
+    void setAddressText(const std::string&);
+    void addSearchEngine();
+    GtkWidget* fSiteChip = nullptr;
     // The command palette (#631): a registry id's action ("win.reader"),
     // whether this window has it, its keys, and running it.
     std::string commandAction(std::string_view id) const;

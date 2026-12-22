@@ -97,7 +97,7 @@ int main(int argc, char** argv)
     // The sync categories' names are in CloudSync.h (sync::kCategories).
     auto panel = Sources(root / "src/core", {"SyncPanel"});
     for (const auto& category : sync::kCategories) panel += std::string("\"") + category.label + '"';
-    const std::vector<std::string> kLinux{"main", "Preferences", "Shortcuts"};
+    const std::vector<std::string> kLinux{"main", "Preferences", "Shortcuts", "SearchEngines"};
     const std::string sources[] = {Sources(root / "src/ui", {"Preferences", "Profiles", "SafeBrowsing"}),
         Sources(root / "linux/gnome", kLinux), Sources(root / "linux/kde", kLinux), Sources(root / "windows", {""})};
     constexpr const char* kNames[] = {"air/OS", "GNOME", "KDE", "Windows"};

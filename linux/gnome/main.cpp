@@ -636,63 +636,7 @@ void ShowPreferences(GtkApplication* application, const std::string& page)
 
     auto* searching = adw_preferences_group_new();
     adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(searching), "Browsing");
-    auto* engines = gtk_string_list_new(nullptr);
-    guint selectedEngine = 0, index = 0;
-    auto* engineIDs = gtk_string_list_new(nullptr);
-    for (const auto& engine : summit::SearchEngines()) {
-        gtk_string_list_append(engines, engine.name.c_str());
-        gtk_string_list_append(engineIDs, engine.id.c_str());
-        if (std::string_view(engine.id) == summit::CurrentSearchEngine().id)
-            selectedEngine = index;
-        ++index;
-    }
-    auto* search = adw_combo_row_new();
-    g_object_set_data_full(G_OBJECT(search), "search-engine-ids", engineIDs, g_object_unref);
-    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(search), "Search engine");
-    adw_combo_row_set_model(ADW_COMBO_ROW(search), G_LIST_MODEL(engines));
-    adw_combo_row_set_selected(ADW_COMBO_ROW(search), selectedEngine);
-    g_object_unref(engines);
-    g_signal_connect(search, "notify::selected", G_CALLBACK(+[](AdwComboRow* row, GParamSpec*, gpointer) {
-        auto* ids = GTK_STRING_LIST(g_object_get_data(G_OBJECT(row), "search-engine-ids"));
-        const char* id = gtk_string_list_get_string(ids, adw_combo_row_get_selected(row));
-        if (!id)
-            return;
-        Browser::shared().profile().ChooseSearchEngine(id);
-        Browser::shared().saveSoon();
-    }), nullptr);
-    adw_preferences_group_add(ADW_PREFERENCES_GROUP(searching), search);
-
-    // #624: private windows' own engine (built-in ones), and !bangs.
-    auto* privateEngines = gtk_string_list_new(nullptr);
-    auto* privateIDs = gtk_string_list_new(nullptr);
-    gtk_string_list_append(privateEngines, "Same as above");
-    gtk_string_list_append(privateIDs, "");
-    guint selectedPrivate = 0;
-    for (const auto& engine : summit::SearchEngines()) {
-        if (engine.id.starts_with("extension:"))
-            continue;
-        if (engine.id == profile.privateSearchEngine)
-            selectedPrivate = g_list_model_get_n_items(G_LIST_MODEL(privateIDs));
-        gtk_string_list_append(privateEngines, engine.name.c_str());
-        gtk_string_list_append(privateIDs, engine.id.c_str());
-    }
-    auto* privateSearch = adw_combo_row_new();
-    g_object_set_data_full(G_OBJECT(privateSearch), "search-engine-ids", privateIDs, g_object_unref);
-    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(privateSearch), "Search engine in private windows");
-    adw_combo_row_set_model(ADW_COMBO_ROW(privateSearch), G_LIST_MODEL(privateEngines));
-    adw_combo_row_set_selected(ADW_COMBO_ROW(privateSearch), selectedPrivate);
-    g_object_unref(privateEngines);
-    g_signal_connect(privateSearch, "notify::selected", G_CALLBACK(+[](AdwComboRow* row, GParamSpec*, gpointer) {
-        auto* ids = GTK_STRING_LIST(g_object_get_data(G_OBJECT(row), "search-engine-ids"));
-        const char* id = gtk_string_list_get_string(ids, adw_combo_row_get_selected(row));
-        if (!id)
-            return;
-        auto& profile = Browser::shared().profile();
-        profile.privateSearchEngine = id;
-        profile.ApplySearchSettings();
-        Browser::shared().saveSoon();
-    }), nullptr);
-    adw_preferences_group_add(ADW_PREFERENCES_GROUP(searching), privateSearch);
+    auto* ownEngines = summit::gnome::AddSearchEngineRows(ADW_PREFERENCES_GROUP(searching));
 
     auto* bangs = adw_switch_row_new();
     adw_preferences_row_set_title(ADW_PREFERENCES_ROW(bangs), "Go straight to sites with !bangs");
@@ -739,6 +683,7 @@ void ShowPreferences(GtkApplication* application, const std::string& page)
     }), nullptr);
     adw_preferences_group_add(ADW_PREFERENCES_GROUP(searching), freeze);
     adw_preferences_page_add(ADW_PREFERENCES_PAGE(general), ADW_PREFERENCES_GROUP(searching));
+    adw_preferences_page_add(ADW_PREFERENCES_PAGE(general), ADW_PREFERENCES_GROUP(ownEngines));
 
     auto* appearance = adw_preferences_group_new();
     adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(appearance), "Appearance");
@@ -863,7 +808,7 @@ void ShowPreferences(GtkApplication* application, const std::string& page)
     adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(compatibility), "Compatibility");
     auto* agents = gtk_string_list_new(nullptr);
     guint selectedAgent = 0;
-    index = 0;
+    guint index = 0;
     for (auto& preset : summit::UserAgentPresets()) {
         gtk_string_list_append(agents, preset.name);
         if (profile.userAgent == preset.id)
