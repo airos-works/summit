@@ -68,14 +68,14 @@ int main()
         for (int i = 0; i < 27; ++i) {
             glClearColor((i + 1) / 255.f, 0, .5, 1);
             glClear(GL_COLOR_BUFFER_BIT);
-            if (i == 26) {
+            if (i == 26 && loop % 2) {
                 // Exercise ordinary reads into the same shared area.
                 glDeleteBuffers(1, &frame.buffer);
                 frame.buffer = 0;
             }
             bool part = i % 2;
             CHECK(PinnedFrameHaiku::copy(target.handle, 0, part ? partial : full, part ? 3 : 1) == 0);
-            if (i < 26)
+            if (i < 26 || !(loop % 2))
                 CHECK(frame.verified && frame.buffer);
             for (int y = 0; y < h; ++y) {
                 for (int x = 0; x < w; ++x) {
@@ -85,8 +85,13 @@ int main()
                 }
             }
         }
+        size_t charged = (loop + 1) * frame.bytes;
         PinnedFrameHaiku::destroy(target.handle);
-        CHECK(!PinnedFrameHaiku::pinnedBytes && pixels[0] == 0xff1b0080u);
+        CHECK(PinnedFrameHaiku::pinnedBytes == charged && pixels[0] == 0xff1b0080u);
+        area_info info;
+        CHECK(get_area_info(target.area, &info) == B_OK && info.size == charged / (loop + 1));
+        CHECK(PinnedFrameHaiku::create(8192, 4096, &target) < 0);
+        CHECK(PinnedFrameHaiku::pinnedBytes == charged);
         CHECK(delete_area(clone) == B_OK);
     }
     eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);

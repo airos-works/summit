@@ -2318,9 +2318,24 @@ It imports the same pages into GL once, reads damaged rectangles at their
 actual stride and waits for completion before publishing the frame. On
 first use it checks a pixel against a conventional read. If the check
 fails, the producer reads directly into that same area. Failed imports
-use the ordinary bitmap path. A process may reserve up to 128 MiB. If
-the context cannot safely release a buffer, its area stays charged to
-that limit until exit.
+use the ordinary bitmap path. With `SUMMIT_PRESENT_STATS=1`, check
+for `Summit pinned frame: … verified` on each new buffer. Allocation
+alone does not establish that GL wrote through to the UI's pages.
+
+On the Framework, four of four pinned runs left a WebProcess in shutdown
+with its two shared areas. All four ordinary runs exited. Mesa can defer
+the release of a GL buffer, and Haiku's `delete_area` waits for wired
+pages. A wait there can prevent the team from reaching the DRM exit
+hook that unwires those pages. The producer now deletes the GL name
+when safe but keeps successfully imported areas mapped until process
+exit. It never recycles old frames the UI might still display. Failed
+imports release their allocations immediately.
+
+The 128 MiB per-process budget covers all successful imports over the
+lifetime of a web process. After enough size changes, new targets use
+ordinary bitmaps. This bounds retained memory and leaves a cost for
+long-lived tabs. Keep this experiment opt-in pending a way to confirm
+driver release without blocking teardown.
 
 For the offscreen test, generate C++ with
 `python3 tools/test-engine-pinned-frames.py > pinned.cpp`. Compile for
@@ -2330,11 +2345,46 @@ Framework each passed 108 frames at 1916×1080, including disjoint
 updates, rejected geometry, a forced fallback, the reservation limit
 and the lifetime of a UI clone after the producer exits its target.
 
-This verifies the GL producer separately from the desktop. The compositor
-prototype can sample the ordinary window buffer directly. The view still
-calls DrawBitmap to transfer the page into that window. Validate scrolling,
-resizing, tab changes, capture and context teardown in a rebuilt Summit
-before enabling this path by default.
+On 23 December 2026 the revised offscreen test passed on both devices.
+It alternates retiring a live buffer and forcing a fallback, checks that
+the area survives retirement, and rejects an allocation that would exceed
+the cumulative cap. Use the system Iris EGL vendor on the X12. A binary
+with an embedded path to bundled Mesa can select Zink on Intel, which
+the producer intentionally rejects.
+
+#### Private WebKit on the Framework Desktop
+
+On build 4608 with the shared-window app_server (`3b02f51568`), the same
+private Summit UI and rebuilt WebKit ran with pinned frames off and on.
+The three 4K displays used 175% scale. Each workload started with a new
+profile, warmed up for three seconds and ran for eight. The web-process
+CPU times sum the private WebProcesses. Readback times average the
+two-second reports after the first report. Scrolling ran twice per mode
+in opposite orders. Video and small updates ran once per mode.
+
+| Page | Web CPU off → on (ms) | Readback off → on (ms/frame) | Visible marker changes per run |
+| --- | ---: | ---: | ---: |
+| Scripted scroll | 818 → 596 | 0.55 → 0.41 | 120 |
+| 720p VP8 video | 895 → 783 | 0.53 → 0.42 | 240 |
+| Small update every 50 ms | 135 → 124 | 0.30 → 0.30 | 154 |
+
+Both 1962 × 942 targets verified in each pinned trial. All 13,218
+display samples matched the marker and background checks. The eight
+runs exited without leaving a new web process. Direct presentation
+was sampled at startup and varied between runs. The view still calls
+DrawBitmap to copy page pixels into the compositor's window buffer.
+These short measurements cannot establish an end-to-end latency or
+power improvement.
+
+In a separate test, moving the scrolling window to the center panel
+and resizing it 11 times verified 19 targets (about 122 MiB). The next
+target exceeded the budget. The page kept presenting through the final
+1924 × 1147 frame. In the first run the display samples turned black
+before the driver logged a display wake. The cause remains uncertain.
+Three pinned repeats and one ordinary run showed the moving band and
+correct background at sizes 1, 6 and 11, including after fallback.
+All five runs exited cleanly. Check tab changes, display sleep and
+long sessions before considering a default.
 
 ### Shared targets: the frame's memory is a V3D buffer
 

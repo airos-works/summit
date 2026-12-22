@@ -312107,7 +312107,7 @@ index ed7d052722789575e24cdf72389295ea54db8f6b..444846c7b2a422f25e485f97728b79dc
      if (frame.editor().insertText(platformEvent.text(), &event))
          event.setDefaultHandled();
 diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/AcceleratedSurface.cpp b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/AcceleratedSurface.cpp
-index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..81c3fee67687ace9370ef98d68cf07ba7ff801b3 100644
+index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..b7683d5af3cc6e6b7c5cf2af6d01658644ffd03a 100644
 --- a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/AcceleratedSurface.cpp
 +++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/AcceleratedSurface.cpp
 @@ -26,6 +26,36 @@
@@ -313472,7 +313472,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..81c3fee67687ace9370ef98d68cf07ba
      if (result) {
          LOG_ERROR("Failed to create AHardwareBuffer of size %dx%d, format %s, error code: %d",
              size.width(), size.height(), FourCC(bufferFormat.fourcc).string().data(), result);
-@@ -393,15 +1621,219 @@ AcceleratedSurface::RenderTargetEGLImage::~RenderTargetEGLImage()
+@@ -393,15 +1621,235 @@ AcceleratedSurface::RenderTargetEGLImage::~RenderTargetEGLImage()
  }
  #endif // USE(GBM) || OS(ANDROID)
  
@@ -313512,6 +313512,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..81c3fee67687ace9370ef98d68cf07ba
 +    unsigned width { 0 };
 +    unsigned height { 0 };
 +    bool verified { false };
++    bool imported { false };
 +    static inline std::atomic<size_t> pinnedBytes { 0 };
 +
 +    static int create(unsigned width, unsigned height, HaikuMesaSharedTarget* target)
@@ -313546,6 +313547,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..81c3fee67687ace9370ef98d68cf07ba
 +            glBufferData(external, bytes, frame->bits, GL_STREAM_READ);
 +            glBindBuffer(external, 0);
 +            if (glGetError() == GL_NO_ERROR) {
++                frame->imported = true;
 +                *target = { 1, frame->area, 0, width * 4, frame->bits, frame.get() };
 +                frame.release();
 +                return 0;
@@ -313560,8 +313562,15 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..81c3fee67687ace9370ef98d68cf07ba
 +        std::unique_ptr<PinnedFrameHaiku> frame(static_cast<PinnedFrameHaiku*>(handle));
 +        if (frame->buffer)
 +            glDeleteBuffers(1, &frame->buffer);
-+        delete_area(frame->area);
-+        pinnedBytes -= frame->bytes;
++        // glDeleteBuffers may defer the driver's release. Haiku waits
++        // uninterruptibly in delete_area while those pages are wired,
++        // which can stall WebProcess shutdown before DRM gets its exit
++        // notification. Keep successful imports mapped and charged to
++        // the process budget. Never recycle a page the UI may still show.
++        if (!frame->imported) {
++            delete_area(frame->area);
++            pinnedBytes -= frame->bytes;
++        }
 +    }
 +
 +    // The caller binds the page FBO. All rectangles are in device pixels.
@@ -313595,6 +313604,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..81c3fee67687ace9370ef98d68cf07ba
 +            }
 +        };
 +        if (frame.buffer) {
++            bool firstRead = !frame.verified;
 +            glBindBuffer(GL_PIXEL_PACK_BUFFER, frame.buffer);
 +            if (glGetError() == GL_NO_ERROR) {
 +                read(nullptr);
@@ -313605,6 +313615,12 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..81c3fee67687ace9370ef98d68cf07ba
 +            } else
 +                frame.verified = false;
 +            glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
++            // Allocation alone doesn't tell us whether Mesa writes through to the shared pages.
++            if (firstRead || !frame.verified) {
++                if (const char* stats = getenv("SUMMIT_PRESENT_STATS"); stats && !strcmp(stats, "1"))
++                    std::fprintf(stderr, "Summit pinned frame: %ux%u %s\n", frame.width, frame.height,
++                        frame.verified ? "verified" : "falling back to CPU readback");
++            }
 +            if (!frame.verified) {
 +                glDeleteBuffers(1, &frame.buffer);
 +                frame.buffer = 0;
@@ -313692,7 +313708,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..81c3fee67687ace9370ef98d68cf07ba
      if (!bufferHandle) {
          WTFLogAlways("Failed to create handle for shared memory buffer");
          return nullptr;
-@@ -422,13 +1854,559 @@ AcceleratedSurface::RenderTargetSHMImage::RenderTargetSHMImage(AcceleratedSurfac
+@@ -422,13 +1870,559 @@ AcceleratedSurface::RenderTargetSHMImage::RenderTargetSHMImage(AcceleratedSurfac
      WebProcess::singleton().parentProcessConnection()->send(Messages::AcceleratedBackingStore::DidCreateSHMBuffer(m_id, WTF::move(bitmapHandle)), m_surface->surfaceID());
  }
  
@@ -314252,7 +314268,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..81c3fee67687ace9370ef98d68cf07ba
      SkImageInfo info = SkImageInfo::Make(m_bitmap->size().width(), m_bitmap->size().height(), SkColorType::kBGRA_8888_SkColorType, SkAlphaType::kPremul_SkAlphaType);
  
      if (m_surface->usesGL()) {
-@@ -438,6 +2416,7 @@ void AcceleratedSurface::RenderTargetSHMImage::didRenderFrame()
+@@ -438,6 +2432,7 @@ void AcceleratedSurface::RenderTargetSHMImage::didRenderFrame()
          m_skiaSurface->readPixels(info, m_bitmap->mutableSpan().data(), m_bitmap->bytesPerRow(), 0, 0);
  }
  
@@ -314260,7 +314276,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..81c3fee67687ace9370ef98d68cf07ba
  std::unique_ptr<AcceleratedSurface::RenderTarget> AcceleratedSurface::RenderTargetTexture::create(AcceleratedSurface& surface, const IntSize& size)
  {
      auto texture = BitmapTexture::create(size);
-@@ -492,8 +2471,9 @@ AcceleratedSurface::RenderTargetTexture::RenderTargetTexture(AcceleratedSurface&
+@@ -492,8 +2487,9 @@ AcceleratedSurface::RenderTargetTexture::RenderTargetTexture(AcceleratedSurface&
  }
  
  AcceleratedSurface::RenderTargetTexture::~RenderTargetTexture() = default;
@@ -314271,7 +314287,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..81c3fee67687ace9370ef98d68cf07ba
  
  #if USE(WPE_RENDERER)
  std::unique_ptr<AcceleratedSurface::RenderTarget> AcceleratedSurface::RenderTargetWPEBackend::create(AcceleratedSurface& surface, const IntSize& initialSize, UnixFileDescriptor&& hostFD)
-@@ -571,7 +2551,7 @@ void AcceleratedSurface::RenderTargetWPEBackend::didRenderFrame()
+@@ -571,7 +2567,7 @@ void AcceleratedSurface::RenderTargetWPEBackend::didRenderFrame()
  AcceleratedSurface::SwapChain::SwapChain(AcceleratedSurface& surface)
      : m_surface(surface)
  {
@@ -314280,7 +314296,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..81c3fee67687ace9370ef98d68cf07ba
      if (!m_surface->hardwareAccelerationEnabled()) {
          m_type = Type::SharedMemory;
          return;
-@@ -609,7 +2589,7 @@ AcceleratedSurface::SwapChain::SwapChain(AcceleratedSurface& surface)
+@@ -609,7 +2605,7 @@ AcceleratedSurface::SwapChain::SwapChain(AcceleratedSurface& surface)
      case PlatformDisplay::Type::GBM:
  #endif
          break;
@@ -314289,7 +314305,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..81c3fee67687ace9370ef98d68cf07ba
  #if USE(WPE_RENDERER)
      case PlatformDisplay::Type::WPE:
          m_type = Type::WPEBackend;
-@@ -623,11 +2603,19 @@ AcceleratedSurface::SwapChain::SwapChain(AcceleratedSurface& surface)
+@@ -623,11 +2619,19 @@ AcceleratedSurface::SwapChain::SwapChain(AcceleratedSurface& surface)
      case PlatformDisplay::Type::Default:
          break;
  #endif // PLATFORM(GTK)
@@ -314310,7 +314326,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..81c3fee67687ace9370ef98d68cf07ba
  void AcceleratedSurface::SwapChain::setupBufferFormat()
  {
      if (m_type != Type::EGLImage)
-@@ -726,7 +2714,7 @@ bool AcceleratedSurface::SwapChain::resize(const IntSize& size)
+@@ -726,7 +2730,7 @@ bool AcceleratedSurface::SwapChain::resize(const IntSize& size)
  
  bool AcceleratedSurface::SwapChain::handleBufferFormatChangeIfNeeded()
  {
@@ -314319,7 +314335,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..81c3fee67687ace9370ef98d68cf07ba
      if (m_type == Type::EGLImage) {
          Locker locker { m_bufferFormatLock };
          if (m_bufferFormatChanged) {
-@@ -739,10 +2727,111 @@ bool AcceleratedSurface::SwapChain::handleBufferFormatChangeIfNeeded()
+@@ -739,10 +2743,111 @@ bool AcceleratedSurface::SwapChain::handleBufferFormatChangeIfNeeded()
      return false;
  }
  
@@ -314432,7 +314448,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..81c3fee67687ace9370ef98d68cf07ba
  #if USE(GBM) || OS(ANDROID)
      case Type::EGLImage: {
          Locker locker { m_bufferFormatLock };
-@@ -750,7 +2839,11 @@ std::unique_ptr<AcceleratedSurface::RenderTarget> AcceleratedSurface::SwapChain:
+@@ -750,7 +2855,11 @@ std::unique_ptr<AcceleratedSurface::RenderTarget> AcceleratedSurface::SwapChain:
      }
  #endif
      case Type::Texture:
@@ -314444,7 +314460,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..81c3fee67687ace9370ef98d68cf07ba
      case Type::SharedMemory:
          return RenderTargetSHMImage::create(m_surface.get(), m_size);
  #endif
-@@ -789,6 +2882,11 @@ AcceleratedSurface::RenderTarget* AcceleratedSurface::SwapChain::nextTarget()
+@@ -789,6 +2898,11 @@ AcceleratedSurface::RenderTarget* AcceleratedSurface::SwapChain::nextTarget()
              if (auto target = createTarget())
                  m_freeTargets.append(WTF::move(target));
          }
@@ -314456,7 +314472,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..81c3fee67687ace9370ef98d68cf07ba
  
  #if ENABLE(WPE_PLATFORM)
          if (m_freeTargets.size() != targetsToCreate)
-@@ -818,7 +2916,27 @@ void AcceleratedSurface::SwapChain::releaseTarget(RendererBufferIdentifier targe
+@@ -818,7 +2932,27 @@ void AcceleratedSurface::SwapChain::releaseTarget(RendererBufferIdentifier targe
          m_freeTargets.insert(0, WTF::move(m_lockedTargets[index]));
          m_lockedTargets.removeAt(index);
      }
@@ -314484,7 +314500,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..81c3fee67687ace9370ef98d68cf07ba
  
  void AcceleratedSurface::SwapChain::reset()
  {
-@@ -836,6 +2954,11 @@ void AcceleratedSurface::SwapChain::releaseUnusedBuffers()
+@@ -836,6 +2970,11 @@ void AcceleratedSurface::SwapChain::releaseUnusedBuffers()
  #if USE(WPE_RENDERER)
      ASSERT(m_type != Type::WPEBackend);
  #endif
@@ -314496,7 +314512,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..81c3fee67687ace9370ef98d68cf07ba
  
  #if ENABLE(WPE_PLATFORM)
      WebProcess::singleton().parentProcessConnection()->send(Messages::AcceleratedBackingStore::DidChangeBufferConfiguration(m_lockedTargets.size()), m_surface->surfaceID());
-@@ -877,6 +3000,17 @@ Vector<IntRect, 1> AcceleratedSurface::SwapChainDamageTracker::takeFrameDamageRe
+@@ -877,6 +3016,17 @@ Vector<IntRect, 1> AcceleratedSurface::SwapChainDamageTracker::takeFrameDamageRe
      if (frameDamage.mode() != Damage::Mode::Rectangles || m_swapChain.size().isEmpty())
          return frameDamage.rects();
  
@@ -314514,7 +314530,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..81c3fee67687ace9370ef98d68cf07ba
      // The frame damage is fine-grained, because the compositing restriction needs it that way, but the
      // platform only wants a bounded number of rects. Merge it down to the threshold here, which is the
      // only thing the threshold bounds.
-@@ -904,7 +3038,7 @@ bool AcceleratedSurface::shouldPaintMirrored() const
+@@ -904,7 +3054,7 @@ bool AcceleratedSurface::shouldPaintMirrored() const
      switch (m_swapChain.type()) {
      case SwapChain::Type::Invalid:
          return false;
@@ -314523,7 +314539,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..81c3fee67687ace9370ef98d68cf07ba
      case SwapChain::Type::Texture:
  #if USE(GBM) || OS(ANDROID)
      case SwapChain::Type::EGLImage:
-@@ -935,6 +3069,10 @@ void AcceleratedSurface::preferredBufferFormatsDidChange()
+@@ -935,6 +3085,10 @@ void AcceleratedSurface::preferredBufferFormatsDidChange()
  
  void AcceleratedSurface::visibilityDidChange(bool isVisible)
  {
@@ -314534,7 +314550,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..81c3fee67687ace9370ef98d68cf07ba
      if (m_isVisible == isVisible)
          return;
  
-@@ -985,7 +3123,7 @@ void AcceleratedSurface::backgroundColorDidChange()
+@@ -985,7 +3139,7 @@ void AcceleratedSurface::backgroundColorDidChange()
      if (isOpaque == wasOpaque)
          return;
  
@@ -314543,7 +314559,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..81c3fee67687ace9370ef98d68cf07ba
      m_swapChain.setupBufferFormat();
  #endif
  }
-@@ -1003,7 +3141,7 @@ void AcceleratedSurface::didCreateCompositingRunLoop(RunLoop& runLoop)
+@@ -1003,7 +3157,7 @@ void AcceleratedSurface::didCreateCompositingRunLoop(RunLoop& runLoop)
  #endif
  
      m_compositingRunLoop = &runLoop;
@@ -314552,7 +314568,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..81c3fee67687ace9370ef98d68cf07ba
      WebProcess::singleton().parentProcessConnection()->addMessageReceiver(runLoop, *this, Messages::AcceleratedSurface::messageReceiverName(), m_id);
  #endif
  }
-@@ -1011,6 +3149,10 @@ void AcceleratedSurface::didCreateCompositingRunLoop(RunLoop& runLoop)
+@@ -1011,6 +3165,10 @@ void AcceleratedSurface::didCreateCompositingRunLoop(RunLoop& runLoop)
  void AcceleratedSurface::willDestroyCompositingRunLoop()
  {
      m_frameCompleteHandler = nullptr;
@@ -314563,7 +314579,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..81c3fee67687ace9370ef98d68cf07ba
  
  #if USE(WPE_RENDERER)
      if (m_swapChain.type() == SwapChain::Type::WPEBackend)
-@@ -1018,7 +3160,7 @@ void AcceleratedSurface::willDestroyCompositingRunLoop()
+@@ -1018,7 +3176,7 @@ void AcceleratedSurface::willDestroyCompositingRunLoop()
  #endif
  
      m_compositingRunLoop = nullptr;
@@ -314572,7 +314588,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..81c3fee67687ace9370ef98d68cf07ba
      WebProcess::singleton().parentProcessConnection()->removeMessageReceiver(Messages::AcceleratedSurface::messageReceiverName(), m_id);
  #endif
  }
-@@ -1029,6 +3171,14 @@ void AcceleratedSurface::willDestroyGLContext()
+@@ -1029,6 +3187,14 @@ void AcceleratedSurface::willDestroyGLContext()
      m_pendingFrameNotifyTargets.clear();
      m_target = nullptr;
      m_swapChain.reset();
@@ -314587,7 +314603,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..81c3fee67687ace9370ef98d68cf07ba
  }
  
  uint64_t AcceleratedSurface::window()
-@@ -1049,6 +3199,11 @@ bool AcceleratedSurface::isOpaque() const
+@@ -1049,6 +3215,11 @@ bool AcceleratedSurface::isOpaque() const
  
  SkCanvas* AcceleratedSurface::canvas()
  {
@@ -314599,7 +314615,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..81c3fee67687ace9370ef98d68cf07ba
      if (auto* surface = m_target ? m_target->skiaSurface() : nullptr)
          return surface->getCanvas();
  
-@@ -1067,6 +3222,11 @@ void AcceleratedSurface::willRenderFrame(const IntSize& size)
+@@ -1067,6 +3238,11 @@ void AcceleratedSurface::willRenderFrame(const IntSize& size)
      m_target = m_swapChain.nextTarget();
      if (m_target)
          m_target->willRenderFrame();
@@ -314611,7 +314627,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..81c3fee67687ace9370ef98d68cf07ba
  }
  
  std::optional<Color> AcceleratedSurface::backgroundColor()
-@@ -1084,9 +3244,45 @@ std::optional<SkColor> AcceleratedSurface::skiaClearColor(const OptionSet<WebCor
+@@ -1084,9 +3260,45 @@ std::optional<SkColor> AcceleratedSurface::skiaClearColor(const OptionSet<WebCor
      if (reasons.contains(CompositionReason::AsyncScrolling))
          return backgroundColor ? SkColor(*backgroundColor) : SK_ColorWHITE;
  
@@ -314657,7 +314673,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..81c3fee67687ace9370ef98d68cf07ba
  void AcceleratedSurface::didRenderFrame(TargetContents targetContents)
  {
  #if PLATFORM(GTK) || PLATFORM(WPE)
-@@ -1096,18 +3292,177 @@ void AcceleratedSurface::didRenderFrame(TargetContents targetContents)
+@@ -1096,18 +3308,177 @@ void AcceleratedSurface::didRenderFrame(TargetContents targetContents)
      if (!m_target)
          return;
  
@@ -314835,7 +314851,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..81c3fee67687ace9370ef98d68cf07ba
  void AcceleratedSurface::sendFrame()
  {
      if (m_pendingFrameNotifyTargets.isEmpty())
-@@ -1117,19 +3472,87 @@ void AcceleratedSurface::sendFrame()
+@@ -1117,19 +3488,87 @@ void AcceleratedSurface::sendFrame()
      target->sendFrame(WTF::move(damageRects));
  }
  
