@@ -1362,6 +1362,58 @@ Isolation stays opt-in, in debug builds only.
 [Issue #708](https://github.com/airos-works/summit/issues/708) tracks enabling
 it by default in release builds and the performance targets above.
 
+### WebGL frames shown without the renderer (#708)
+
+An isolated UID cannot receive an `AHardwareBuffer`: the graphics
+allocator's own descriptor is closed to it (see "WebGL buffer transport"
+below). So the renderer never holds a WebGL frame. It holds the frame's
+name, and says where the frame goes.
+
+**Who does what.**
+
+- *GPU process.* For a canvas whose renderer asked for it, it copies each
+  finished frame into a hardware buffer of a small pool, sends the buffer
+  (once) and the frame (context, version, draw fence) to the UI process,
+  and then answers the renderer with the version alone. A buffer is drawn
+  into again only after the UI process gave it back, behind the display's
+  release fence. With no free buffer, a context the copy cannot serve
+  (straight alpha) or `SUMMIT_DIRECT_CANVAS=0`, it answers with the
+  shared bitmap as before.
+- *Renderer.* When it paints the page it copies what lies under the canvas
+  (the backdrop), makes the canvas's place transparent and paints on. The
+  hole is cut through the page's own clip, so rounded corners, scrollers
+  and content above the canvas need no geometry of their own. With each
+  frame it sends the list of canvases in stacking order: context, version,
+  rectangle and backdrop. The backdrop is one color where it can be, a
+  bitmap otherwise, and is not needed for opaque canvases. A new WebGL
+  frame of a canvas already on screen repaints nothing: only the list is
+  sent. A scroll moves the holes with the page's pixels.
+- *UI process.* It shows, from back to front and all as children of the
+  view's layer: backdrop and frame of each canvas, then the page with its
+  holes. Page, geometry and frames change in one transaction.
+
+**What the UI process checks.** The renderer is not trusted. Frames are
+looked up under the process the message came from, as the UI process knows
+it, never under anything the message says, so a renderer can only name
+frames of its own contexts. The size, opacity and buffer of a frame come
+from the GPU process. Rectangles, the number of canvases and the
+backdrop's size are bounded, and the view's layer is cropped to the page,
+so that no canvas can cover the browser's own interface.
+
+**When a canvas is painted from the bitmap instead:** anything but
+source-over at full opacity into the page itself (opacity, filters, masks,
+blend modes, also of content above the canvas), rotated or mirrored
+canvases, `image-rendering: pixelated`, a canvas painted twice in a frame,
+OffscreenCanvas in a worker, printing and snapshots of the page. The
+renderer decides at each paint. The first frame of a canvas always comes
+as a bitmap.
+
+**Order and loss.** The two connections are not ordered against each
+other. If the renderer's frame names a version the UI process has not got
+yet, the page waits up to 50 ms for it. If the GPU process exits, the last
+frame stays on screen (the UI process holds the buffer) until the page
+paints again, and WebGL reports a lost context as before.
+
 ### Android 16 emulator checks, 21 December 2026
 
 **Display copies.** Serve
