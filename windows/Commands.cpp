@@ -27,7 +27,7 @@ constexpr Entry entries[] = {
     { "show-bookmarks", BookmarksMenu }, { "show-history", HistoryMenu }, { "clear-history", ClearHistory }, { "downloads", Downloads },
     { "extensions", ManageExtensions }, { "copy-address", CopyAddress }, { "copy-clean-link", CopyCleanLink },
     { "copy-markdown", CopyMarkdown }, { "email-page", EmailPage }, { "vertical-tabs", VerticalTabs },
-    { "preferences", Preferences }, { "reader", ReaderView }, { "picture-in-picture", PopVideo }, { "split-view", SplitView }, { "next-pane", NextPane }, { "previous-pane", PreviousPane }, { "add-search-engine", AddEngine },
+    { "preferences", Preferences }, { "reader", ReaderView }, { "picture-in-picture", PopVideo }, { "media-controls", MediaMenu }, { "split-view", SplitView }, { "next-pane", NextPane }, { "previous-pane", PreviousPane }, { "add-search-engine", AddEngine },
 };
 
 // Copy Clean Link's lists, read when it is first used.

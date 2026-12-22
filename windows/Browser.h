@@ -69,7 +69,7 @@ enum Command : unsigned {
     DismissNotice, StopCapture, ForgetCapture, TorWindow, TorMenu, TorNewCircuits, TorEndSession,
     // Tabs (Tabs.cpp, Strip.cpp; #743).
     UndoTabs = 180, RedoTabs, ScrollTop, ScrollBottom, CopyAddress, CopyCleanLink, CopyMarkdown, EmailPage, Preferences, AddEngine,
-    SplitView = 220, NextPane, PreviousPane, ReaderView, ReaderAlways, PopVideo,
+    SplitView = 220, NextPane, PreviousPane, ReaderView, ReaderAlways, PopVideo, MediaMenu,
     DuplicateTab, PinTab, MuteTab, GroupTab, MoveTabBack, MoveTabForward, CloseOtherTabs, CloseDuplicateTabs, SortBySite, SortByTitle,
     UnloadOtherTabs, VerticalTabs, SidebarCollapse, ToastAction, DismissToast, TabMenu, FocusStrip,
     TorBridges = 900, CloseUnused = 950,
@@ -86,6 +86,7 @@ class WinExtensions;
 class Palette;
 class PopupMenu;
 class PictureInPicture;
+class MediaPanel;
 struct Application;
 struct Window;
 struct Tab {
@@ -132,6 +133,14 @@ struct Tab {
     // What a command on this page did (Since Last Visit's Track Changes), in
     // the notice bar until it is closed or the tab moves on.
     std::wstring status;
+    // The page's player as the shared script last told it (MediaPanel.cpp).
+    struct Media {
+        bool known = false, paused = false, seekable = false, video = false;
+        std::wstring title, artist;
+        int volume = -1;
+        double time = -1, duration = -1;
+        ULONGLONG heard = 0; // When it last began to sound.
+    } media;
     // What the page captures (#606): WKMediaState's capture bits.
     uint32_t captureState = 0;
     explicit Tab(Window&, PageRecord, int64_t id = newID());
@@ -266,6 +275,14 @@ struct Window {
     }
     std::vector<Button> buttons;
     std::unique_ptr<Palette> palette;
+    // Media Controls (MediaPanel.cpp): open while it is there.
+    std::unique_ptr<MediaPanel> media;
+    void toggleMedia();
+    // A tab has a player the panel can show.
+    bool hasMedia() const;
+    void mediaChanged();
+    // An APPCOMMAND_MEDIA_ command; false without a player.
+    bool playPause(int command);
     std::vector<std::string> menuURLs;
     unsigned hover = 0;
     Window(Application&, bool privateMode, bool tor = false);

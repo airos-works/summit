@@ -11,6 +11,7 @@
 #include "core/UpdateCheck.h"
 #include "ui/PageScripts.h"
 #include "PictureInPicture.h"
+#include "MediaPanel.h"
 #include <commctrl.h>
 #include <ctime>
 #include <dxgi1_2.h>
@@ -607,6 +608,7 @@ int Application::run(std::wstring_view argument)
         if (!message->hwnd) return false;
         if (preferencesMessage(*message)) return true;
         if (application->pip && application->pip->key(*message)) return true;
+        if (MediaPanel::key(*message)) return true;
         auto root = GetAncestor(message->hwnd, GA_ROOT);
         for (const auto& window : application->windows)
             if (window->hwnd == root || window->palette->list == root || (window->preview.frame && window->preview.frame == root)) return window->handle(*message);

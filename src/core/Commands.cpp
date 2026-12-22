@@ -41,6 +41,7 @@ const std::vector<Command> kCommands {
     {"focus-address", "Focus Address", "address bar, location bar, url field, open location", "Mod+L", 0},
     {"reader", "Reader View", "reader mode, reading view, article view", "", kPage},
     {"picture-in-picture", "Picture in Picture", "pip, floating video, pop out video", "Mod+Shift+P", kPage},
+    {"media-controls", "Media Controls", "now playing, music, pause audio, volume of a tab", "", 0},
     {"translate-page", "Translate Page", "translation, translate, language", "", kPage},
     {"find", "Find in Page", "search page, find text", "Mod+F", kPage},
     {"find-replace", "Find and Replace", "replace text, substitute", "", kPage},

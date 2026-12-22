@@ -199,6 +199,10 @@ The Summit menu's **Page** has what can be done with the page shown (#745).
 * **Picture in Picture** (Ctrl+Shift+P, the button on a video, its context menu, or the page's own button) shows a
   video in a small window above all others. The page moves there with it, so its tab shows a note until the video is
   back: [picture-in-picture.md](picture-in-picture.md#on-windows-745).
+* **Media controls** (the note in the toolbar while something plays, or the Summit menu): play and pause, ten seconds
+  back and forward, a timeline, the player's volume, Mute tab, Picture in Picture and Show tab for each tab of the
+  window that plays or was paused. It finds a page's player as air/OS does (`src/core/MediaControls.h`), so players in
+  frames and Web Audio have only Mute tab. A keyboard's Play/Pause key works while a Summit window is active.
 * Pages follow Windows' dark mode (`prefers-color-scheme`), except in Tor windows.
 
 ## Preferences

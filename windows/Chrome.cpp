@@ -127,7 +127,13 @@ void Window::layout()
     if (extensions)
         button(ExtensionMenu, width - px(117), toolbar + px(8), L"\uEA86", L"Extensions (Alt+X)");
     button(Menu, width - px(41), toolbar + px(8), L"\uE712", L"Summit menu (Alt+F)");
-    addressRect = { px(152), toolbar + px(6), width - px(extensions ? 125 : side && tor ? 213 : 87), toolbar + px(42) };
+    int right = px(extensions ? 125 : side && tor ? 213 : 87);
+    // While a tab of this window has a player (Media Controls).
+    if (hasMedia()) {
+        button(MediaMenu, width - right - px(30), toolbar + px(8), L"\uE8D6", L"Media controls");
+        right += px(38);
+    }
+    addressRect = { px(152), toolbar + px(6), width - right, toolbar + px(42) };
     // Buttons for the page, at the field's end.
     addressEnd = addressRect.right - px(12);
     auto pageButton = [&](unsigned id, const wchar_t* glyph, const wchar_t* help) {
@@ -563,6 +569,7 @@ void Window::menu(unsigned kind)
         add(page, ReaderAlways, L"&Always use Reader on this site", web && !privateMode, web && readerAlways());
         separator(page);
         add(page, PopVideo, L"&Picture in Picture\tCtrl+Shift+P", web, tab()->popped);
+        add(root, MediaMenu, L"&Media controls…");
         add(root, Find, L"&Find on page\tCtrl+F", tab()->page);
         add(root, Fullscreen, L"Full screen\tF11", true, fullscreen);
         add(root, Inspect, L"Web &Inspector\tF12", tab()->page);

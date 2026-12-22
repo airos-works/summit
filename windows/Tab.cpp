@@ -335,6 +335,7 @@ void Tab::committed()
     readerActive = std::exchange(readerLoading, false);
     readerAvailable = false;
     if (readerShown != record.url) readerShown.clear();
+    if (std::exchange(media, {}).known) window.mediaChanged();
     // A new page: the last one's protected video notice is gone.
     const bool drm = !std::exchange(drmKeySystem, {}).empty(), noted = !std::exchange(status, {}).empty();
     if (drm || noted || window.tab() == this) window.noticeChanged(*this);

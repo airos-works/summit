@@ -1,6 +1,7 @@
 #include "SinceLastVisit.h"
 #include "Browser.h"
 #include "PictureInPicture.h"
+#include "MediaPanel.h"
 #include "Palette.h"
 #include "core/Shortcuts.h"
 #include "Extensions.h"
@@ -481,6 +482,7 @@ void Window::command(unsigned id)
     case SortBySite: sort(TabSort::Site); break;
     case SortByTitle: sort(TabSort::Title); break;
     case UnloadOtherTabs: unloadOthers(*tab()); break;
+    case MediaMenu: toggleMedia(); break;
     case VerticalTabs: setVertical(!profile.verticalTabs); break;
     case SidebarCollapse:
         profile.verticalTabsCollapsed = !profile.verticalTabsCollapsed;
@@ -858,6 +860,12 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
         extensionRefresh = false;
         if (app.extensions) app.extensions->sync(*this);
         return 0;
+    case WM_APPCOMMAND: {
+        // The keyboard's media keys, to the player that was heard last.
+        const auto key = GET_APPCOMMAND_LPARAM(l);
+        if ((key == APPCOMMAND_MEDIA_PLAY_PAUSE || key == APPCOMMAND_MEDIA_PLAY || key == APPCOMMAND_MEDIA_PAUSE) && playPause(key)) return TRUE;
+        break;
+    }
     case WM_ACTIVATE:
         if (!LOWORD(w)) dismiss();
         if (app.extensions) app.extensions->changed(*this);
@@ -1034,6 +1042,7 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
         fullscreenTab = nullptr;
         hideFullscreenHint();
         hideDropPanel();
+        media.reset();
         closePreview();
         tilings.clear();
         tabs.clear();

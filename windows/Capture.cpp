@@ -268,7 +268,8 @@ void Tab::configureCapture(WKPageUIClientV13& ui)
         const bool audible = WKPageIsPlayingAudio(page);
         if (std::exchange(tab.audible, audible) != audible && !tab.window.closing) {
             tab.window.layoutStrip();
-            tab.window.invalidate();
+            if (audible) tab.media.heard = GetTickCount64();
+            tab.window.mediaChanged();
         }
         tab.refreshCaptureState();
         if (tab.window.hwnd) SetTimer(tab.window.hwnd, Tab::captureTimer, 3500, nullptr);
