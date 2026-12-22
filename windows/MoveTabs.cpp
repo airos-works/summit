@@ -33,6 +33,7 @@ std::unique_ptr<Tab> Tab::moved(Window& to)
     next->reopened = reopened;
     next->unloadedAt = unloadedAt;
     next->selections = selections;
+    next->turn = turn;
     next->postPage = postPage;
     next->muted = muted;
     next->muteSite = muteSite;

@@ -714,6 +714,7 @@ void Window::tabMenu(Tab& target, POINT screen)
     order.add(L"By &site", [this] { sort(TabSort::Site); }, tabs.size() > 1);
     order.add(L"By &title", [this] { sort(TabSort::Title); }, tabs.size() > 1);
     moveMenu(menu, target);
+    menu.add(L"Show tab details", on([this](Tab& t) { showDetails(t); }), !fullscreen);
     menu.add(L"&Unload tab", on([this](Tab& t) {
         if (onScreen(t)) return;
         t.unload();

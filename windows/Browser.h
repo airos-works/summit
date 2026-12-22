@@ -7,6 +7,7 @@
 #include "core/AddressField.h"
 #include "core/ChangeStack.h"
 #include "core/CloseQuestions.h"
+#include "core/TabSelection.h"
 #include "core/Profile.h"
 #include "core/ProfileWriter.h"
 #include "core/Suggest.h"
@@ -92,6 +93,9 @@ class Palette;
 class PopupMenu;
 class PictureInPicture;
 class MediaPanel;
+class PagePictures;
+class TabCard;
+class TabSwitcher;
 class Translation;
 struct Application;
 struct Window;
@@ -113,6 +117,8 @@ struct Tab {
     // answered a form.
     int64_t audibleUntil = 0, unloadedAt = 0, reopened = 0;
     std::vector<int64_t> selections;
+    // Counts up over all tabs with each selection: the order of last use.
+    uint64_t turn = 0;
     bool postPage = false, posting = false;
     // record.sessionState is older than the page's back list.
     bool sessionChanged = false;
@@ -308,6 +314,21 @@ struct Window {
     std::unique_ptr<Palette> palette;
     // Media Controls (MediaPanel.cpp): open while it is there.
     std::unique_ptr<MediaPanel> media;
+    // TabCards.cpp: the card of the tab under the pointer (#713) and the
+    // tabs while Ctrl+Tab is held (#714).
+    static constexpr UINT_PTR cardTimer = 7, cycleTimer = 8;
+    std::unique_ptr<TabCard> card;
+    std::unique_ptr<TabSwitcher> switcher;
+    RecentTabCycle<int64_t> cycle;
+    void cardHover(int64_t key);
+    void cardDue();
+    void cardChanged(int64_t tab);
+    void closeCard();
+    void showDetails(Tab&);
+    std::vector<int64_t> cycleIDs() const;
+    bool cycleKey(const MSG&);
+    void cycleDue();
+    void endCycle(bool cancel);
     void toggleMedia();
     // A tab has a player the panel can show.
     bool hasMedia() const;
@@ -560,6 +581,7 @@ struct Application {
     Window* switchToOpenTab(const std::string& url, Tab* source, const Window* here = nullptr);
     void openOutside(Window&, const std::string& url);
     void setSiteMuted(const std::string& url, bool);
+    std::unique_ptr<PagePictures> pictures; // TabCards.cpp
     // MemorySaver.cpp (#735)
     UINT_PTR memoryTimer = 0;
     int memoryPressure = 0;

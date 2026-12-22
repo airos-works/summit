@@ -155,6 +155,10 @@ the strip is `src/core/TabStrip`.
 * **Preferences → Browsing → Memory Saver** unloads the heaviest unused tabs by this computer's memory (#735, rules in
   [tabs-and-links.md](tabs-and-links.md)). It counts all that each process has allocated, in RAM or not; a tab's card shows what is in RAM, as Task Manager does.
   `SUMMIT_MEMORY_MIB` pretends to have that much, for tests. A group's menu has **Unload tabs**.
+* Resting on a tab shows its card (#713) and holding Ctrl+Tab the tabs as cards (#714), as on air/OS and Linux
+  ([browser-ui.md](browser-ui.md)): `TabCards.cpp`. **Show tab details** in a tab's menu opens the card with the focus.
+  Pictures of pages come from the engine's `WKSummitTakeSnapshot` when a card needs one, 480 x 300 pixels, 8 MB in all,
+  in memory only; with an engine that lacks it the cards show the site's icon.
 * Files and links dropped on the window open in new tabs, in the strip where they are dropped. A `.crx` or `.xpi`
   package starts the extension manager's install question (#734). Pages do not get files dropped on them yet: the
   engine's Windows port has no drag and drop.

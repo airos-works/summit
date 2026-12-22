@@ -453,12 +453,14 @@ bool Window::stripMouse(UINT msg, POINT point)
             hoverItem = key;
             InvalidateRect(hwnd, &stripRect, FALSE);
             if (entered) {
+                cardHover(key);
                 TRACKMOUSEEVENT tracking { sizeof(tracking), TME_LEAVE, hwnd };
                 TrackMouseEvent(&tracking);
             }
         }
         return onEdge || item;
     }
+    closeCard();
     if (msg == WM_LBUTTONDOWN) {
         if (onEdge) {
             drag = {};

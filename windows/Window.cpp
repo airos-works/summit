@@ -2,6 +2,7 @@
 #include "Browser.h"
 #include "PictureInPicture.h"
 #include "MediaPanel.h"
+#include "TabCards.h"
 #include "Palette.h"
 #include "core/Shortcuts.h"
 #include "Extensions.h"
@@ -222,6 +223,9 @@ void Window::select(size_t index)
     editing = false;
     palette->leaveSite();
     tab()->lastUsed = TabUseNow();
+    static uint64_t turns = 0;
+    tab()->turn = ++turns;
+    closeCard();
     if (tab()->selections.size() < 100) tab()->selections.push_back(TabUseNow());
     openerReturn.Selected(tab()->id);
     if (const auto* group = strip.FindGroup(strip.Find(tab()->id)->group)) strip.SetCollapsed(group->id, false);
@@ -564,6 +568,7 @@ void Window::command(unsigned id)
     case ClearHistory:
         if (MessageBoxW(hwnd, L"Clear history and recently closed tabs? Bookmarks and site data will remain.",
                 L"Summit", MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION) == IDYES) {
+            if (app.pictures) app.pictures->forget();
             auto clear = [](Profile& copy) { copy.ClearHistory(); };
             clear(profile);
             app.typedWatch.Clear();
@@ -670,6 +675,7 @@ bool Window::handle(MSG& msg)
                     selectTab(id);
                     break;
                 }
+    if (cycleKey(msg)) return true;
     if (previewKey(msg)) return true;
     if (preview.frame && GetAncestor(msg.hwnd, GA_ROOT) == preview.frame && msg.message != WM_KEYDOWN && msg.message != WM_SYSKEYDOWN) return false;
     if (msg.message == WM_MOUSEWHEEL && scrollStrip(GET_WHEEL_DELTA_WPARAM(msg.wParam), { GET_X_LPARAM(msg.lParam), GET_Y_LPARAM(msg.lParam) }))
@@ -866,6 +872,8 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
             invalidate();
         }
         if (w == cleanUpTimer) cleanUp();
+        if (w == cardTimer) cardDue();
+        if (w == cycleTimer) cycleDue();
         if (w == Tab::captureTimer) {
             KillTimer(hwnd, Tab::captureTimer);
             for (auto& tab : tabs) tab->refreshCaptureState();
@@ -897,7 +905,12 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
         break;
     }
     case WM_ACTIVATE:
-        if (!LOWORD(w)) dismiss();
+        if (!LOWORD(w)) {
+            dismiss();
+            endCycle(true);
+            // Its own buttons take the focus for a moment.
+            if (card && !card->focused() && reinterpret_cast<HWND>(l) != card->hwnd()) closeCard();
+        }
         else app.checkProxy();
         if (app.extensions) app.extensions->changed(*this);
         break;
@@ -991,6 +1004,7 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
     case WM_MOUSELEAVE:
         hover = 0;
         hoverItem = 0;
+        cardHover(0);
         InvalidateRect(hwnd, &tabRow, FALSE);
         InvalidateRect(hwnd, &sideRect, FALSE);
         return 0;
@@ -1085,6 +1099,9 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
         hideFullscreenHint();
         hideDropPanel();
         media.reset();
+        card.reset();
+        switcher.reset();
+        cycle.Cancel();
         closePreview();
         tilings.clear();
         tabs.clear();
