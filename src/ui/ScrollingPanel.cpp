@@ -39,16 +39,24 @@ public:
 
     void Highlight(BView* view)
     {
-        fHighlight = view ? ConvertFromScreen(view->ConvertToScreen(view->Bounds())).InsetByCopy(-5, -4) : BRect();
-        if (view) {
-            // With some room around it; a list taller than the panel from its top.
-            const BRect bounds = Bounds();
-            float y = bounds.top;
-            if (fHighlight.bottom + 24 > y + bounds.Height()) y = fHighlight.bottom + 24 - bounds.Height();
-            if (fHighlight.top - 24 < y) y = fHighlight.top - 24;
-            if (auto* bar = ScrollBar(B_VERTICAL)) bar->SetValue(y);
-        }
+        fHighlight = view ? FrameOf(view) : BRect();
+        if (view) Reveal(view);
         Invalidate();
+    }
+
+    void Reveal(BView* view)
+    {
+        // With some room around it; a list taller than the panel from its top.
+        const BRect frame = FrameOf(view), bounds = Bounds();
+        const auto scroll = [this](orientation direction, float at, float length, float low, float high) {
+            if (high + 24 > at + length) at = high + 24 - length;
+            if (low - 24 < at) at = low - 24;
+            if (auto* bar = ScrollBar(direction)) bar->SetValue(at);
+        };
+        scroll(B_VERTICAL, bounds.top, bounds.Height(), frame.top, frame.bottom);
+        // Sideways only for what is cut off: the page stays put otherwise.
+        if (frame.left < bounds.left || frame.right > bounds.right)
+            scroll(B_HORIZONTAL, bounds.left, bounds.Width(), frame.left, frame.right);
     }
 
     void DrawAfterChildren(BRect) override
@@ -63,6 +71,8 @@ public:
     }
 
 private:
+    BRect FrameOf(BView* view) const { return ConvertFromScreen(view->ConvertToScreen(view->Bounds())).InsetByCopy(-5, -4); }
+
     void Arrange()
     {
         const BRect bounds = Bounds();
@@ -101,6 +111,12 @@ BScrollView* MakeScrollingPanel(BView* content)
 void HighlightInPanel(BView* content, BView* view)
 {
     if (auto* panel = dynamic_cast<ScrollingTarget*>(content->Parent())) panel->Highlight(view);
+}
+
+void ShowInPanel(BView* view)
+{
+    for (auto* parent = view ? view->Parent() : nullptr; parent; parent = parent->Parent())
+        if (auto* panel = dynamic_cast<ScrollingTarget*>(parent)) return panel->Reveal(view);
 }
 
 } // namespace summit

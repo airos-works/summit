@@ -1772,8 +1772,13 @@ void PreferencesWindow::DispatchMessage(BMessage* message, BHandler* handler)
         return;
     }
 #endif
-    if (message && message->what == B_KEY_DOWN && fSearch && fSearch->KeyDown(*message)) return;
+    const bool key = message && message->what == B_KEY_DOWN;
+    if (key && fSearch && fSearch->KeyDown(*message)) return;
+    const BView* focus = CurrentFocus();
     BWindow::DispatchMessage(message, handler);
+    // Tab (or an arrow key in a group) may lead to a control outside the
+    // visible part of its page.
+    if (key && CurrentFocus() != focus) ShowInPanel(CurrentFocus());
 }
 
 // The menus of engines, after the person's own changed (#721).

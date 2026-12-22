@@ -11,4 +11,8 @@ BScrollView* MakeScrollingPanel(BView* content);
 // (#727); nullptr takes the frame away.
 void HighlightInPanel(BView* content, BView* view);
 
+// Scrolls the panel that a view is in, if it is in one, so that the view is
+// visible: for the control that the keyboard moved to.
+void ShowInPanel(BView* view);
+
 } // namespace summit
