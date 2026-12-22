@@ -335,6 +335,8 @@ std::string BrowserWindow::TileTab(int64 tab, int64 anchor, TileSide side, bool 
 
 void BrowserWindow::CommitTiling(int64 tab, int64 anchor, TabTiling shaped, bool together)
 {
+    // A drag that ends on a tab is one change, moves included (#724).
+    if (!fNotedDrag || std::exchange(fNotedDrag, 0) != fJoiningDrag) NoteTabChange("Tile Tabs");
     // Out of the tiling it was in, unless that is the anchor's.
     if (!together) UntileTab(tab, false);
     auto* target = TilingOf(anchor);
@@ -456,6 +458,7 @@ std::string BrowserWindow::TileGroup(int64 group)
     std::vector<int64> tabs;
     for (const auto& tab : fTabs) if (tab.group == group) tabs.push_back(tab.id);
     if (tabs.size() < 2) return "The group has only one tab.";
+    NoteTabChange("Tile Tabs");
     const bool cut = tabs.size() > kMaxTiles;
     if (cut) tabs.resize(kMaxTiles);
     for (const int64 id : tabs) UntileTab(id, false);
@@ -477,6 +480,7 @@ void BrowserWindow::SetTilingArrangement(int64 tab, TileArrangement arrangement)
 {
     auto* tiling = TilingOf(tab);
     if (!tiling) return;
+    NoteTabChange("Arrange Tiles");
     SetTileArrangement(*tiling, arrangement);
     ApplyTiling();
     RefreshChrome();
@@ -744,13 +748,19 @@ void BrowserWindow::TilingCommand(BMessage* message)
         if (fTabs.size() < 2) error = "There is no other tab to tile with.";
         else if (index > 0) error = TileTab(fTabs[index - 1].id, fSelected, TileSide::Left, false);
         else error = TileTab(fTabs[1].id, fSelected, TileSide::Right, false);
-    } else if (action == "join") error = JoinTab(id, message->GetInt64("anchor", 0));
+    } else if (action == "join") {
+        fJoiningDrag = message->GetInt32("drag", -1);
+        error = JoinTab(id, message->GetInt64("anchor", 0));
+        fJoiningDrag = -1;
+    }
     else if (action == "group") error = TileGroup(message->GetInt64("group", 0));
     else if (action == "untile") {
+        if (TilingOf(id)) NoteTabChange("Untile Tab");
         if (const int64 next = UntileTab(id); next && id == fSelected && message->GetBool("focus_next", false)) SelectTab(next);
     } else if (action == "untile-all") {
         if (const auto* tiling = TilingOf(id)) {
             const auto tabs = tiling->Tabs();
+            NoteTabChange("Untile Tabs");
             for (const int64 tile : tabs) UntileTab(tile, false);
             ApplyTiling();
             RefreshChrome();

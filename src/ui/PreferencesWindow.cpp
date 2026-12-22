@@ -181,6 +181,10 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
     fPinnedClose = choices("pinned-close", {{"Unloads it and goes back to its page", "reset"}, {"Unloads it", "unload"},
         {"Closes it", "close"}}, state.pinnedClose);
     fPreviewClick = choices("preview-click", {{"Shift-click", "shift"}, {"Option-click", "alt"}, {"Off", "off"}}, state.linkPreviewClick);
+    // Switch to the open tab (#731).
+    fSwitchToOpen = choices("switch-open", {{"Open it in a new tab", "off"}, {"Switch to its tab in this window", "window"},
+        {"Switch to its tab in any window", "all"}}, state.switchToOpen);
+    auto* switchToOpenField = new BMenuField("switch-open-field", "A link to a page that is open:", fSwitchToOpen);
     auto* closeUnusedField = new BMenuField("close-unused-field", "Close tabs not used for:", fCloseUnused);
     auto* pinnedCloseField = new BMenuField("pinned-close-field", "Closing a pinned tab:", fPinnedClose);
     auto* previewClickField = new BMenuField("preview-click-field", "Preview a link with:", fPreviewClick);
@@ -349,6 +353,10 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
         .AddGroup(B_VERTICAL, 4).SetInsets(12, 0, 0, 0)
             .Add(fTabsNextToCurrent)
             .Add(fReturnToOpener)
+            .AddGroup(B_HORIZONTAL, 0)
+                .Add(switchToOpenField)
+                .AddGlue()
+            .End()
             .AddGroup(B_HORIZONTAL, 0)
                 .Add(closeUnusedField)
                 .AddGlue()
@@ -1760,6 +1768,7 @@ void PreferencesWindow::SendTabPreferences()
     changed.AddInt32("tabs_close_unused_hours", atoi(marked(fCloseUnused)));
     changed.AddString("tabs_pinned_close", marked(fPinnedClose));
     changed.AddString("tabs_preview_click", marked(fPreviewClick));
+    changed.AddString("tabs_switch_to_open", marked(fSwitchToOpen));
     fOwner.SendMessage(&changed);
 }
 
@@ -1776,5 +1785,6 @@ void PreferencesWindow::ShowTabPreferences(const BMessage& message)
     if (int32 hours = 0; message.FindInt32("tabs_close_unused_hours", &hours) == B_OK) mark(fCloseUnused, std::to_string(hours));
     if (const char* text = nullptr; message.FindString("tabs_pinned_close", &text) == B_OK && text) mark(fPinnedClose, text);
     if (const char* text = nullptr; message.FindString("tabs_preview_click", &text) == B_OK && text) mark(fPreviewClick, text);
+    if (const char* text = nullptr; message.FindString("tabs_switch_to_open", &text) == B_OK && text) mark(fSwitchToOpen, text);
 }
 }

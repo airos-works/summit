@@ -68,7 +68,7 @@ struct PreferencesState {
     // Tabs (#632, #633, #645): Profile::TabPreferences.
     bool newTabsNextToCurrent = false, returnToOpener = false, unreadBadges = true;
     int closeUnusedHours = 0;
-    std::string pinnedClose = "reset", linkPreviewClick = "shift";
+    std::string pinnedClose = "reset", linkPreviewClick = "shift", switchToOpen = "off";
     // Preferences › Developer (#488): the MCP server in private and Tor
     // windows; WebDriver may drive this profile.
     bool mcpPrivateWindows = false;
@@ -196,6 +196,7 @@ private:
     BPopUpMenu* fCloseUnused = nullptr;
     BPopUpMenu* fPinnedClose = nullptr;
     BPopUpMenu* fPreviewClick = nullptr;
+    BPopUpMenu* fSwitchToOpen = nullptr;
     void SendTabPreferences();
     void ShowTabPreferences(const BMessage&);
     BCheckBox* fBackgroundNotifications;

@@ -84,7 +84,7 @@ void TestIcons(const std::filesystem::path& directory, BookmarkButton& button)
     const auto data = "data:image/png;base64," + Base64(blue);
     Check(second.DataURL(www) == data && second.DataURL(page) == data, "forget invalidates both names for built-in pages");
     button.icon = second.Icon(www);
-    TabLabel tab{1, "Example", false, second.Icon(page)};
+    StripTab tab{1, "Example", false, second.Icon(page)};
     Check(button.icon && tab.icon == button.icon, "tab and button share the decoded icon");
     Check(privateWindow.DataURL(page) == data && store(privateWindow, page, white)
         && store(first, page, white, false) && FaviconCache(directory).DataURL(page) == data,

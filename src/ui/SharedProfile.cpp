@@ -22,7 +22,8 @@ static bool SameSessionButTitles(const WindowSession& a, const WindowSession& b)
         || !std::equal(std::begin(a.frame), std::end(a.frame), std::begin(b.frame))) return false;
     // A tab's back/forward list (#627) is a change like its address.
     for (size_t i = 0; i < a.tabs.size(); ++i)
-        if (a.tabs[i].url != b.tabs[i].url || a.tabs[i].sessionState != b.tabs[i].sessionState) return false;
+        if (a.tabs[i].url != b.tabs[i].url || a.tabs[i].sessionState != b.tabs[i].sessionState
+            || a.tabs[i].tabName != b.tabs[i].tabName || a.tabs[i].tabIcon != b.tabs[i].tabIcon) return false;
     return true;
 }
 
@@ -34,7 +35,8 @@ static bool SameSession(const WindowSession& a, const WindowSession& b)
         || a.tabSpaces != b.tabSpaces || a.space != b.space || a.compact != b.compact || a.focus != b.focus
         || !std::equal(std::begin(a.frame), std::end(a.frame), std::begin(b.frame))) return false;
     for (size_t i = 0; i < a.tabs.size(); ++i)
-        if (a.tabs[i].url != b.tabs[i].url || a.tabs[i].title != b.tabs[i].title || a.tabs[i].sessionState != b.tabs[i].sessionState)
+        if (a.tabs[i].url != b.tabs[i].url || a.tabs[i].title != b.tabs[i].title || a.tabs[i].sessionState != b.tabs[i].sessionState
+            || a.tabs[i].tabName != b.tabs[i].tabName || a.tabs[i].tabIcon != b.tabs[i].tabIcon)
             return false;
     return a.lastUsed == b.lastUsed;
 }

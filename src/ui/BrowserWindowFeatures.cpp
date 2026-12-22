@@ -473,6 +473,7 @@ void BrowserWindow::MoveTabTo(int64 id, size_t index, std::optional<int64> group
 {
     auto moving = std::find_if(fTabs.begin(), fTabs.end(), [&](const Tab& candidate) { return candidate.id == id; });
     if (moving == fTabs.end()) return;
+    NoteTabChange("Move Tab");
     Tab moved = std::move(*moving);
     fTabs.erase(moving);
     // Pinned tabs stay before the others.
@@ -491,6 +492,7 @@ void BrowserWindow::SetTabPinned(int64 id, bool pinned)
 {
     auto* tab = FindTabByID(id);
     if (!tab || tab->pinned == pinned) return;
+    TabChange change(*this, pinned ? "Pin Tab" : "Unpin Tab");
     tab->pinned = pinned;
     tab->pinTarget = pinned && !tab->offTheRecord ? WebActionURL(tab->url) : "";
     // Its own name goes with the pin (#632).
@@ -795,7 +797,7 @@ void BrowserWindow::RefreshNoticeBar()
     auto* tab = ActiveTab();
 #if SUMMIT_MODERN_WEBKIT
     // After closing several tabs at once (#633): Undo, for 20 seconds.
-    if (!fUndoTabs.empty() && !fUndoText.empty()) {
+    if ((!fUndoTabs.empty() || fUndoIsChange) && !fUndoText.empty()) {
         auto* undo = new BMessage(kTabHygiene);
         undo->AddString("action", "undo");
         auto* dismiss = new BMessage(kTabHygiene);
@@ -1995,6 +1997,7 @@ int64 BrowserWindow::GroupTabs(const std::vector<int64>& tabs, int64 group, cons
     std::vector<int64> ids;
     for (const int64 id : tabs) if (FindTabByID(id) && std::find(ids.begin(), ids.end(), id) == ids.end()) ids.push_back(id);
     if (ids.empty() || (group && !FindTabGroup(group))) return 0;
+    TabChange change(*this, "Group Tabs");
     // Pinned tabs are unpinned first, as in Chrome.
     for (const int64 id : ids) {
         if (auto* tab = FindTabByID(id); tab && tab->pinned) {
@@ -2049,6 +2052,9 @@ int64 BrowserWindow::GroupTabs(const std::vector<int64>& tabs, int64 group, cons
 
 void BrowserWindow::UngroupTabs(const std::vector<int64>& tabs)
 {
+    if (std::none_of(fTabs.begin(), fTabs.end(), [&](const Tab& tab) { return tab.group && std::find(tabs.begin(), tabs.end(), tab.id) != tabs.end(); }))
+        return;
+    TabChange change(*this, "Remove from Group");
     bool changed = false;
     for (const int64 id : tabs) {
         auto* tab = FindTabByID(id);
@@ -2070,6 +2076,7 @@ void BrowserWindow::UngroupTabs(const std::vector<int64>& tabs)
 
 void BrowserWindow::UngroupTabGroup(int64 group)
 {
+    NoteTabChange("Ungroup");
     for (auto& tab : fTabs) if (tab.group == group) tab.group = 0;
     TabGroupsChanged();
 }
@@ -2078,7 +2085,7 @@ void BrowserWindow::CloseTabGroup(int64 group)
 {
     std::vector<int64> closing;
     for (const auto& tab : fTabs) if (tab.group == group) closing.push_back(tab.id);
-    for (const int64 id : closing) CloseTab(id);
+    CloseTabsWithUndo(closing, "", false);
 }
 
 void BrowserWindow::NewTabInGroup(int64 group)
@@ -2097,6 +2104,7 @@ void BrowserWindow::NewTabInGroup(int64 group)
 
 void BrowserWindow::MoveTabGroup(int64 group, int32 index)
 {
+    NoteTabChange("Move Group");
     std::vector<Tab> moving;
     for (size_t i = 0; i < fTabs.size();) {
         if (fTabs[i].group == group) { moving.push_back(std::move(fTabs[i])); fTabs.erase(fTabs.begin() + i); }
@@ -2158,7 +2166,10 @@ void BrowserWindow::TabGroupMessage(const BMessage& message)
 {
     if (IsClosing()) return;
     if (message.what == kAddTabToGroup) {
-        GroupTabs({message.GetInt64("id", 0)}, message.GetInt64("group", 0));
+        // A new group is named after what its tabs share (#723).
+        const std::vector<int64> tabs { message.GetInt64("id", 0) };
+        const int64 group = message.GetInt64("group", 0);
+        GroupTabs(tabs, group, group ? std::string() : SuggestedGroupName(tabs));
         return;
     }
     if (message.what == kRemoveTabFromGroup) {
@@ -2174,11 +2185,16 @@ void BrowserWindow::TabGroupMessage(const BMessage& message)
         return;
     }
     const std::string action = message.GetString("action", "");
-    if (action == "rename") (new TabGroupNameWindow(this, id, group->title))->Show();
-    else if (action == "title") { group->title = message.GetString("title", ""); TabGroupsChanged(); }
+    if (action == "rename") {
+        // One without a name: what its tabs share (#723).
+        std::vector<int64> tabs;
+        for (const auto& tab : fTabs) if (tab.group == id) tabs.push_back(tab.id);
+        (new TabGroupNameWindow(this, id, group->title.empty() ? SuggestedGroupName(tabs) : group->title))->Show();
+    }
+    else if (action == "title") { NoteTabChange("Name Group"); group->title = message.GetString("title", ""); TabGroupsChanged(); }
     else if (action == "color") {
         const std::string color = message.GetString("color", "");
-        if (IsGroupColor(color)) { group->color = color; TabGroupsChanged(); }
+        if (IsGroupColor(color)) { NoteTabChange("Color Group"); group->color = color; TabGroupsChanged(); }
     } else if (action == "collapse") { group->collapsed = !group->collapsed; TabGroupsChanged(); }
     else if (action == "newtab") NewTabInGroup(id);
     else if (action == "ungroup") UngroupTabGroup(id);

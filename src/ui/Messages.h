@@ -411,6 +411,19 @@ constexpr uint32 kUnlockWindow = 'ulwn';
 // "undo-expired" ("generation"), "restore-cleaned" ("index", -1: all),
 // "split-preview" ("page").
 constexpr uint32 kTabHygiene = 'thyg';
+// Tab names and icons (#712), Tidy Tabs (#723) and Undo Tab Change (#724),
+// BrowserWindowTabChanges.cpp. Rename and Change Icon take the tab's "id"
+// (none: the selected one); kTabNamed is their window's answer ("id" and
+// "name" or "icon").
+constexpr uint32 kRenameTab = 'rntb';
+constexpr uint32 kChangeTabIcon = 'ictb';
+constexpr uint32 kTabNamed = 'tbnm';
+constexpr uint32 kTidyTabs = 'tdtb';
+constexpr uint32 kUndoTabChange = 'untb';
+constexpr uint32 kRedoTabChange = 'retb';
+// Switch to the open tab (#731): to the window that has it, "id" and "url"
+// (opened there if the tab is gone).
+constexpr uint32 kGoToOpenTab = 'gotb';
 // First-run setup (#647, FirstRunWindow.h): a window shows the sheet
 // (kShowFirstRun, "first": a new profile's), whose choices go to the
 // application (kFirstRunDone: "recommended", or the choices; "window").

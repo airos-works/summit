@@ -5,6 +5,7 @@
 #include "ui/AppNetwork.h"
 #include "ui/LinkPrivacyService.h"
 #include "core/TabHygiene.h"
+#include "core/TabOrganizer.h"
 #include "core/SiteForgetting.h"
 #include "ui/CrashReporter.h"
 #include "ui/PrivateWindowLock.h"
@@ -1540,6 +1541,7 @@ public:
                     tabs.unreadBadges = message->GetBool("tabs_unread_badges", true);
                     tabs.closeUnusedHours = summit::CloseUnusedHours(message->GetInt32("tabs_close_unused_hours", 0));
                     tabs.pinnedClose = summit::PinnedCloseName(summit::ParsePinnedClose(message->GetString("tabs_pinned_close", "")));
+                    tabs.switchToOpen = summit::SwitchToOpenName(summit::ParseSwitchToOpen(message->GetString("tabs_switch_to_open", tabs.switchToOpen.c_str())));
                     tabs.linkPreviewClick = summit::PreviewClickName(summit::ParsePreviewClick(message->GetString("tabs_preview_click", "")));
                     changed = changed || tabs != before;
                 }
@@ -2701,6 +2703,8 @@ private:
             BMessage message(summit::kNewTab);
             message.AddString("url", url.c_str());
             if (syncAuthorization) message.AddBool("sync_authorization", true);
+            // Its open tab will do (#731).
+            else message.AddBool("external", true);
             window.SendMessage(&message);
             return;
         }
@@ -4998,6 +5002,7 @@ private:
             state.closeUnusedHours = tabs.closeUnusedHours;
             state.pinnedClose = tabs.pinnedClose;
             state.linkPreviewClick = tabs.linkPreviewClick;
+            state.switchToOpen = tabs.switchToOpen;
         }
         state.backgroundNotifications = fShared->Read([](const summit::Profile& profile) { return profile.backgroundNotifications; });
         std::tie(state.mcpPrivateWindows, state.automationAllowed) = fShared->Read([](const summit::Profile& profile) {
@@ -5093,6 +5098,7 @@ private:
             state.AddInt32("tabs_close_unused_hours", profile.tabPreferences.closeUnusedHours);
             state.AddString("tabs_pinned_close", profile.tabPreferences.pinnedClose.c_str());
             state.AddString("tabs_preview_click", profile.tabPreferences.linkPreviewClick.c_str());
+            state.AddString("tabs_switch_to_open", profile.tabPreferences.switchToOpen.c_str());
             state.AddBool("background_notifications", profile.backgroundNotifications);
             state.AddString("interface_style", profile.interfaceStyle.c_str());
             state.AddString("search_engine", profile.searchEngine.c_str());

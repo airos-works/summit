@@ -246,6 +246,24 @@ On air/OS and on Linux (GNOME and KDE). The rules are shared in
   closing the source closes the preview. The Linux preview applies the
   click rule in the front end's decide-policy handler.
 
+## Tab names, Tidy Tabs, Undo Tab Change (#712, #723, #724, #731)
+
+air/OS and Haiku, `src/ui/BrowserWindowTabChanges.cpp`; the rules are in [tabs-and-links.md](tabs-and-links.md).
+
+- A tab's menu and the Window menu have **Rename Tab…** and **Change Tab Icon…** (an emoji, or one or two letters). The
+  tab strips, the tab list, the address field's tab search, Ctrl+Tab and the window's title show them; the page's title
+  still finds the tab. An empty name gives the page's title back. They are saved with the session, stay with a closed tab
+  that is reopened and with a tab that moves to another window.
+- **Tidy Tabs** (tab menu, tab strip menu, Window menu, `tidy tabs` in the address field) sorts loose tabs into groups;
+  the notice below the toolbar has Undo. A new group is named after what its tabs share.
+- **Undo** and **Redo** of a tab change (Window menu, with the change's name; also Edit › Undo's key while neither the
+  address field nor a field of the page has the focus): closed tabs come back unloaded where they were, moved, pinned,
+  grouped, tiled and renamed ones go back. A page's own Undo is never taken: the window asks the page whether one of its
+  fields has the focus (a focused frame counts as one).
+- Preferences › General › **A link to a page that is open**: opens it again (as before), or switches to its tab in this
+  window or in any window, for links from other applications and links that open a new tab. Middle clicks, Open Link in New
+  Tab and `window.open()` always open one. Private and Tor windows and web apps are left out.
+
 ## Commands in the address field (#631)
 
 The address field doubles as a command palette (as Zen's and Arc's

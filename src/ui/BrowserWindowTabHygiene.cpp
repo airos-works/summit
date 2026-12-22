@@ -122,6 +122,7 @@ std::string ShortTitle(const std::string& title, const std::string& url)
 void BrowserWindow::ReadTabPreferences()
 {
     fTabPrefs = fShared->Read([](const Profile& profile) { return profile.tabPreferences; });
+    PublishOpenTabs();
 }
 
 uint32 BrowserWindow::PreviewModifiers() const
@@ -137,9 +138,16 @@ uint32 BrowserWindow::PreviewModifiers() const
 
 std::shared_ptr<const BBitmap> BrowserWindow::TabListIcon(const Tab& tab)
 {
+    // Its own icon (#712).
+    if (!tab.icon.empty())
+        if (auto mark = MarkIcon(tab.icon)) return tab.deferredURL.empty() ? mark : FadedIcon(mark);
     if (tab.errorView) return nullptr;
     auto icon = fFavicons->Icon(tab.url);
-    if (!icon || tab.deferredURL.empty()) return icon;
+    return !icon || tab.deferredURL.empty() ? icon : FadedIcon(icon);
+}
+
+std::shared_ptr<const BBitmap> BrowserWindow::FadedIcon(const std::shared_ptr<const BBitmap>& icon)
+{
     auto& entry = fFadedIcons[icon.get()];
     if (entry.first.lock() != icon || !entry.second) entry = { icon, MakeFadedIcon(*icon) };
     auto faded = entry.second ? entry.second : icon;
@@ -150,6 +158,7 @@ std::shared_ptr<const BBitmap> BrowserWindow::TabListIcon(const Tab& tab)
 
 std::string BrowserWindow::TabListTitle(const Tab& tab) const
 {
+    if (!tab.name.empty()) return tab.name;
     const std::string& shown = tab.ShownTitle();
     if (!tab.pinned || &shown != &tab.title) return shown;
     if (!tab.pinTitle.empty()) return tab.pinTitle;
@@ -157,7 +166,7 @@ std::string BrowserWindow::TabListTitle(const Tab& tab) const
     return ParseUnreadTitle(tab.title).title;
 }
 
-void BrowserWindow::DecorateTabLabel(TabLabel& label, const Tab& tab)
+void BrowserWindow::DecorateTabLabel(StripTab& label, const Tab& tab)
 {
     label.unloaded = !tab.deferredURL.empty();
     label.icon = TabListIcon(tab);
@@ -301,6 +310,7 @@ void BrowserWindow::ShowStripMenu(BPoint where)
     sort->SetTargetForItems(this);
     menu->AddItem(new BMenuItem(sort));
     menu->AddItem(new BMenuItem("Unload Other Tabs", Hygiene("unload-others", SelectedTabID())));
+    AddTabChangeItems(menu, true);
     menu->AddSeparatorItem();
     auto* reopen = new BMenuItem("Reopen Closed Tab", new BMessage(kReopenTab));
     reopen->SetEnabled(!fClosedTabs.empty());
@@ -313,14 +323,14 @@ void BrowserWindow::ShowStripMenu(BPoint where)
 void BrowserWindow::CloseTabsWithUndo(const std::vector<int64>& ids, const std::string& what, bool cleaned)
 {
     if (ids.empty()) return;
-    fBulkClose = { std::set<int64>(ids.begin(), ids.end()), {}, what, cleaned };
+    fBulkClose = { std::set<int64>(ids.begin(), ids.end()), {}, what, cleaned, false };
     for (const auto id : ids) CloseTab(id);
 }
 
 void BrowserWindow::NoteTabClosing(const Tab& tab, size_t index)
 {
     if (!fBulkClose.pending.contains(tab.id) || tab.offTheRecord) return;
-    fBulkClose.closed.push_back({ index, tab.url, tab.title, tab.sessionState, tab.group, tab.container });
+    fBulkClose.closed.push_back({ index, tab.url, tab.title, tab.sessionState, tab.group, tab.container, tab.id, tab.name, tab.icon });
 }
 
 void BrowserWindow::BulkCloseSettled(int64 id)
@@ -339,6 +349,7 @@ void BrowserWindow::BulkCloseSettled(int64 id)
     }
     const size_t count = done.closed.size();
     fUndoTabs = std::move(done.closed);
+    fUndoIsChange = false;
     fUndoText = (count == 1 ? std::string("Closed 1 tab") : "Closed " + std::to_string(count) + " tabs") + done.what + ".";
     BMessage expire(kTabHygiene);
     expire.AddString("action", "undo-expired");
@@ -349,25 +360,17 @@ void BrowserWindow::BulkCloseSettled(int64 id)
 
 void BrowserWindow::UndoTabClose()
 {
+    // After Tidy Tabs: back to the strip before it (#723, #724).
+    if (std::exchange(fUndoIsChange, false)) {
+        StepTabChange(false);
+        return;
+    }
     auto tabs = std::exchange(fUndoTabs, {});
     fUndoText.clear();
     fUndoRunner.reset();
     // Last closed first: each goes back to the place it had then. They wait
     // unloaded, as a restored session's tabs do.
-    for (auto closed = tabs.rbegin(); closed != tabs.rend(); ++closed) {
-        fRestoringState = closed->sessionState;
-        fOpenDiscarded = true;
-        fDiscardedTitle = closed->title;
-        const int64 before = fNextID;
-        CreateTab(closed->url, false, nullptr, int32(std::min(closed->index, fTabs.size())), 0, 0, 0, closed->container);
-        fOpenDiscarded = false;
-        fDiscardedTitle.clear();
-        if (fNextID == before) continue;
-        if (auto* tab = FindTabByID(fNextID - 1)) {
-            tab->group = closed->group && FindTabGroup(closed->group) ? closed->group : 0;
-            tab->lastUsed = TabUseNow();
-        }
-    }
+    for (auto closed = tabs.rbegin(); closed != tabs.rend(); ++closed) ReopenForUndo(*closed);
     RefreshNoticeBar();
     RefreshChrome();
     SaveSession();
@@ -468,6 +471,7 @@ void BrowserWindow::TabHygieneCommand(const BMessage& message)
     if (action == "undo") { UndoTabClose(); return; }
     if (action == "undo-expired") {
         if (message.GetUInt64("generation", 0) != fUndoGeneration) return;
+        fUndoIsChange = false;
         fUndoTabs.clear();
         fUndoText.clear();
         fUndoRunner.reset();
@@ -536,6 +540,7 @@ void BrowserWindow::TabHygieneCommand(const BMessage& message)
             if (size_t(found - fTabs.begin()) != i) moved.push_back(order[i]);
         }
         if (moved.empty()) return;
+        NoteTabChange("Sort Tabs");
         for (const auto tabID : order)
             sorted.push_back(std::move(*std::find_if(fTabs.begin(), fTabs.end(), [&](const Tab& tab) { return tab.id == tabID; })));
         fTabs = std::move(sorted);

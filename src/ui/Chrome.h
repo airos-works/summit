@@ -194,7 +194,7 @@ private:
 // audio: the page plays sound (a speaker, which mutes it) or is muted.
 // url: the page's address, for dropping the tab on the bookmarks bar.
 enum class TabAudio { None, Playing, Muted };
-struct TabLabel {
+struct StripTab {
     int64 id; std::string title; bool loading; std::shared_ptr<const BBitmap> icon; bool capturing = false;
     bool pinned = false; TabAudio audio = TabAudio::None; std::string url; bool dialog = false;
     // A tab of a container (Containers.h): a line of its colour under it,
@@ -221,7 +221,7 @@ struct TabLabel {
     // An MCP client drives the tab or opened it as its own (#648): an
     // orange dot on the icon's upper left.
     bool agent = false;
-    bool operator==(const TabLabel& other) const
+    bool operator==(const StripTab& other) const
     {
         return id == other.id && title == other.title && loading == other.loading && icon == other.icon && agent == other.agent
             && unloaded == other.unloaded && unread == other.unread
@@ -253,6 +253,9 @@ struct BookmarkButton;
 void DrawSiteIcon(BView* view, const BBitmap* icon, BPoint leftTop, bool faded = false);
 // A copy of an icon desaturated at half opacity, for unloaded tabs (#632).
 std::shared_ptr<const BBitmap> MakeFadedIcon(const BBitmap& icon);
+// A tab's own icon (#712): an emoji, or one or two letters on a tile. Kept
+// for the next use; any thread. Null when it could not be drawn.
+std::shared_ptr<const BBitmap> MarkIcon(const std::string& mark);
 // A pinned tab's unread count (#632) on the top right of its 16-point icon:
 // a rounded badge with the number ("99+"), or a dot (summit::kUnreadDot).
 void DrawUnreadBadge(BView* view, BPoint iconLeftTop, int count);
@@ -268,7 +271,7 @@ void DrawUnreadBadge(BView* view, BPoint iconLeftTop, int count);
 // tabs of a group puts it in the group (kMoveTab "group"), dragging it past
 // the group's end takes it out.
 // Split View: a tiling's tabs, next to each other, are one entry: joined
-// tabs in a row, or in a column a small map of the tiling (TabLabel's
+// tabs in a row, or in a column a small map of the tiling (StripTab's
 // cell). A tab dragged over the middle of another and dropped there goes
 // into a tiling with it (kTileCommand "join"); past the far part of a tab
 // it takes that tab's place as before, a tiling's entry moving as a whole;
@@ -335,7 +338,7 @@ public:
     BHandler* ResolveSpecifier(BMessage*, int32, BMessage*, int32, const char*) override;
     status_t GetSupportedSuites(BMessage*) override;
     void SetThemeFrame(const char* package, const char* resource);
-    void SetTabs(std::vector<TabLabel> tabs, int64 selected, std::vector<TabGroupLabel> groups = {});
+    void SetTabs(std::vector<StripTab> tabs, int64 selected, std::vector<TabGroupLabel> groups = {});
     // A tab's place in the strip (its cell in a tiling's entry), invalid
     // when it is not in sight. For testing drags (MCP strip_drag).
     BRect TabFrame(int64 id) const;
@@ -479,7 +482,7 @@ private:
     void UpdateAttention();
     void DrawThemeFrame();
     std::unique_ptr<BBitmap> fThemeFrame;
-    std::vector<TabLabel> fTabs;
+    std::vector<StripTab> fTabs;
     int64 fSelected = 0;
     int64 fHoverClose = 0;
     bool fHoverNewTab = false, fHoverList = false;
@@ -488,6 +491,8 @@ private:
     int64 fDragTab = 0;
     BPoint fDragStart, fDragPoint;
     bool fDragging = false, fDragOutside = false;
+    // Numbers the drags: one drag's moves are one change (#724).
+    int32 fDragSerial = 0;
     // The window was told of the drag over its page area (kTabDragHover).
     bool fHoverSent = false;
     // The tab the dragged one is over the middle of (Split View), or 0.

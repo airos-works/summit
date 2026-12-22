@@ -35,6 +35,7 @@
 #include <algorithm>
 #include <utility>
 #include <atomic>
+#include <map>
 #include <cmath>
 #include <cstdio>
 #include <mutex>
@@ -828,6 +829,51 @@ std::shared_ptr<const BBitmap> MakeFadedIcon(const BBitmap& icon)
     return faded;
 }
 
+std::shared_ptr<const BBitmap> MarkIcon(const std::string& mark)
+{
+    static std::mutex lock;
+    static std::map<std::string, std::shared_ptr<const BBitmap>> drawn;
+    std::lock_guard guard(lock);
+    if (auto found = drawn.find(mark); found != drawn.end()) return found->second;
+    if (drawn.size() >= 256) drawn.clear();
+    auto& result = drawn[mark];
+    // As site icons are kept: 32 pixels, for 16 points.
+    const BRect bounds(0, 0, 31, 31);
+    auto bitmap = std::make_shared<BBitmap>(bounds, B_BITMAP_ACCEPTS_VIEWS, B_RGBA32);
+    if (mark.empty() || bitmap->InitCheck() != B_OK || !bitmap->Lock()) return nullptr;
+    std::memset(bitmap->Bits(), 0, bitmap->BitsLength());
+    auto* view = new BView(bounds, "mark", B_FOLLOW_NONE, B_WILL_DRAW);
+    bitmap->AddChild(view);
+    // Letters (up to the end of the alphabets that have them) are white on a
+    // tile, as sites without an icon are elsewhere; emoji stand alone.
+    const auto first = static_cast<unsigned char>(mark[0]);
+    const bool letters = first < 0xE2 && mark.find("\xE2\x83\xA3") == std::string::npos && mark.find("\xEF\xB8\x8F") == std::string::npos
+        && mark != "\xC2\xA9" && mark != "\xC2\xAE";
+    view->SetDrawingMode(B_OP_ALPHA);
+    view->SetBlendingMode(B_PIXEL_ALPHA, B_ALPHA_COMPOSITE);
+    BFont font(letters ? be_bold_font : be_plain_font);
+    font.SetFlags(font.Flags() | B_FORCE_ANTIALIASING);
+    font.SetSize(letters ? 20 : 26);
+    if (letters) {
+        view->SetHighColor(64, 104, 168, 255);
+        view->FillRoundRect(BRect(1, 1, 30, 30), 7, 7);
+    }
+    const float width = font.StringWidth(mark.c_str());
+    if (width > 27) font.SetSize(std::max(8.0f, font.Size() * 27 / width));
+    view->SetFont(&font);
+    view->SetHighColor(letters ? rgb_color { 255, 255, 255, 255 } : rgb_color { 128, 128, 128, 255 });
+    font_height metrics;
+    font.GetHeight(&metrics);
+    view->DrawString(mark.c_str(), BPoint(std::floor((32 - font.StringWidth(mark.c_str())) / 2),
+        std::floor((32 + metrics.ascent - metrics.descent) / 2)));
+    view->Sync();
+    view->RemoveSelf();
+    delete view;
+    bitmap->Unlock();
+    result = bitmap;
+    return result;
+}
+
 void DrawUnreadBadge(BView* view, BPoint leftTop, int count)
 {
     if (!count) return;
@@ -959,7 +1005,7 @@ BRect TabStrip::EdgeRect() const
     const BRect bounds = Bounds();
     return BRect(bounds.right - 3, bounds.top, bounds.right, bounds.bottom);
 }
-void TabStrip::SetTabs(std::vector<TabLabel> tabs, int64 selected, std::vector<TabGroupLabel> groups)
+void TabStrip::SetTabs(std::vector<StripTab> tabs, int64 selected, std::vector<TabGroupLabel> groups)
 {
     // The window sends the whole list for every state change of any tab
     // (progress, audio, a title): when nothing shown changed, nothing is
@@ -1284,7 +1330,7 @@ void TabStrip::ScrollTo(float offset)
 namespace {
 // Where a tab is along the scrolled part and how wide: a tab of a collapsed
 // group is where its group's label is.
-std::pair<float, float> TabSpan(const std::vector<TabLabel>& tabs, size_t index, const std::vector<float>& left,
+std::pair<float, float> TabSpan(const std::vector<StripTab>& tabs, size_t index, const std::vector<float>& left,
     const std::vector<float>& width, const std::vector<std::tuple<int64, float, float>>& chips)
 {
     if (width[index] > 0) return {left[index], width[index]};
@@ -2578,6 +2624,7 @@ void TabStrip::MouseUp(BPoint where)
             join.AddString("action", "join");
             join.AddInt64("id", fDragTab);
             join.AddInt64("anchor", anchor);
+            join.AddInt32("drag", fDragSerial);
             Window()->PostMessage(&join);
         }
         Invalidate();
@@ -2628,6 +2675,7 @@ void TabStrip::MouseMoved(BPoint where, uint32 transit, const BMessage* drag)
         if (!(buttons & B_PRIMARY_MOUSE_BUTTON)) { MouseUp(where); return; }
         if (!fDragging && (std::fabs(where.x - fDragStart.x) > 6 || std::fabs(where.y - fDragStart.y) > 6)) {
             fDragging = true;
+            ++fDragSerial;
             BCursor grab(B_CURSOR_ID_GRABBING);
             SetViewCursor(&grab);
         }
@@ -2822,6 +2870,7 @@ void TabStrip::DragTo(BPoint where)
     move.AddInt64("id", fDragTab);
     move.AddInt32("index", to);
     move.AddInt64("group", group);
+    move.AddInt32("drag", fDragSerial);
     Window()->PostMessage(&move);
 }
 std::string TabStrip::TabName(size_t index) const

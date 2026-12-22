@@ -1709,6 +1709,17 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
     AddItem(fWindowMenu, "Next Tab", kNextTab);
     AddItem(fWindowMenu, "Previous Tab", kPreviousTab);
     AddItem(fWindowMenu, "Move Tab to New Window", kMoveTabToNewWindow);
+#if SUMMIT_MODERN_WEBKIT
+    // Names, icons, sorting into groups and undoing changes (#712, #723, #724).
+    if (fWebApp.empty()) {
+        AddItem(fWindowMenu, "Rename Tab…", kRenameTab);
+        AddItem(fWindowMenu, "Change Tab Icon…", kChangeTabIcon);
+        AddItem(fWindowMenu, "Tidy Tabs", kTidyTabs);
+        AddItem(fWindowMenu, "Undo Tab Change", kUndoTabChange);
+        AddItem(fWindowMenu, "Redo Tab Change", kRedoTabChange);
+        fWindowMenu->AddSeparatorItem();
+    }
+#endif
     AddItem(fWindowMenu, "Lock Private Windows", kLockPrivateWindows);
 #if SUMMIT_MODERN_WEBKIT
     // Tab tiling (#336): for the selected tab (RefreshTilingMenu).
@@ -2111,6 +2122,10 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
                 fRestoringState = page.sessionState;
                 CreateTab(page.url, false, nullptr, -1, 0, 0, 0, container);
                 restoredIDs.push_back(fTabs.size() > before ? fTabs.back().id : 0);
+                if (fTabs.size() > before) {
+                    fTabs.back().name = page.tabName;
+                    fTabs.back().icon = page.tabIcon;
+                }
                 if (fTabs.size() > before) fTabs.back().space = i < options.session.tabSpaces.size() ? options.session.tabSpaces[i] : "";
                 if (group && group <= groupIDs.size()) {
                     if (fTabs.size() > before) fTabs.back().group = groupIDs[group - 1];
@@ -2201,6 +2216,10 @@ BrowserWindow::~BrowserWindow()
 #endif
     SetPrivateWindow(this, false);
     fShared->RemoveListener(BMessenger(this));
+#if SUMMIT_MODERN_WEBKIT
+    fClosingWindow = true;
+    PublishOpenTabs();
+#endif
     {
         std::lock_guard lock(sWindowListLock);
         std::erase_if(sWindowList, [this](const WindowEntry& entry) { return entry.key == fKey; });
@@ -2691,7 +2710,14 @@ void BrowserWindow::CreateTab(const std::string& input, bool select, BWebView* a
     // A view that takes another tab's place (an extension page and a web
     // page need different kinds): the same tab to extensions (tabs.onReplaced).
     if (replaces)
-        if (const auto* old = FindTabByID(replaces)) fWebKitContext->SetBrowserTabReplaced(old->view, webView);
+        if (const auto* old = FindTabByID(replaces)) {
+            fWebKitContext->SetBrowserTabReplaced(old->view, webView);
+            created.name = old->name;
+            created.icon = old->icon;
+            // The old tab's close is no change of the user's.
+            fRedoneCloses.insert(replaces);
+            fReopenedTabs[replaces] = createdID;
+        }
     fTabs.insert(fTabs.begin() + position, std::move(created));
     // The tabs hidden by Compact or Focus Mode: a word that it opened (#630).
     if (!select && fSelected && !fRestoringSession && !extensionPage) NoticeBackgroundTab(AddressHost(address.url));
@@ -3769,6 +3795,11 @@ void BrowserWindow::FinishCloseTab(int64 id)
         if (fTabs[i].id != id) continue;
         const bool selected = id == fSelected;
 #if SUMMIT_MODERN_WEBKIT
+        // Undo Tab Change (#724): the tabs closed together are one change.
+        if (const bool bulk = fBulkClose.pending.contains(id); !fRedoneCloses.erase(id) && (!bulk || !fBulkClose.noted)) {
+            NoteTabChange(!bulk ? "Close Tab" : fBulkClose.pending.size() == 1 ? "Close Tab" : "Close Tabs");
+            fBulkClose.noted = bulk;
+        }
         // A tile's neighbour takes its focus (#336).
         const int64 nextTile = UntileTab(id, false);
         // An extension's successor, else the tab that opened it (#633).
@@ -3779,8 +3810,13 @@ void BrowserWindow::FinishCloseTab(int64 id)
         if (!fTabs[i].offTheRecord) {
 #if SUMMIT_MODERN_WEBKIT
             UpdateSessionState(fTabs[i]);
-            fClosedTabs.push_back({{fTabs[i].url, fTabs[i].title}, fTabs[i].container, system_time()});
+            fClosedTabs.push_back({{fTabs[i].url, fTabs[i].title}, fTabs[i].container, system_time(), id});
             fClosedTabs.back().page.sessionState = fTabs[i].sessionState;
+            fClosedTabs.back().page.tabName = fTabs[i].name;
+            fClosedTabs.back().page.tabIcon = fTabs[i].icon;
+            fClosedDetails.push_back({i, fTabs[i].url, fTabs[i].title, fTabs[i].sessionState, fTabs[i].group, fTabs[i].container, id,
+                fTabs[i].name, fTabs[i].icon});
+            if (fClosedDetails.size() > 200) fClosedDetails.erase(fClosedDetails.begin());
 #else
             fClosedTabs.push_back({{fTabs[i].url, fTabs[i].title}});
 #endif
@@ -4033,7 +4069,9 @@ std::vector<OpenTab> BrowserWindow::SuggestibleTabs()
         if (tab.container)
             if (auto container = Containers::Shared().Find(tab.container)) label += " · " + container->name;
         if (auto* group = FindTabGroup(tab.group); group && !group->title.empty()) label += " · " + group->title;
-        tabs.push_back({tab.id, tab.ShownURL(), tab.ShownTitle(), std::move(label)});
+        // Its own name (#712), findable by the page's title too.
+        if (!tab.name.empty() && !tab.ShownTitle().empty() && tab.name != tab.ShownTitle()) label += " · " + tab.ShownTitle();
+        tabs.push_back({tab.id, tab.ShownURL(), TabListTitle(tab), std::move(label)});
 #else
         tabs.push_back({tab.id, tab.url, tab.title, std::move(label)});
 #endif
@@ -4944,7 +4982,8 @@ bool BrowserWindow::CycleTabKey(const BMessage& message)
         || !fShared->Read([](const Profile& profile) { return profile.recentTabOrder; })) return false;
     const auto id = fTabCycle.Step(RecentTabIDs(), mods & B_SHIFT_KEY);
     if (const auto* tab = FindTabByID(id)) {
-        const auto name = tab->ShownTitle().empty() ? DisplayURL(tab->ShownURL()) : tab->ShownTitle();
+        const auto shown = TabListTitle(*tab);
+        const auto name = shown.empty() ? DisplayURL(tab->ShownURL()) : shown;
         fStatus->SetText(("Switch to " + name + "  (Esc to cancel)").c_str());
     }
     return true;
@@ -5505,6 +5544,7 @@ void BrowserWindow::SetLocked(bool locked)
 void BrowserWindow::RefreshChrome()
 {
 #if SUMMIT_MODERN_WEBKIT
+    PublishOpenTabs();
     if (fPreviewPage) {
         const auto& url = fPreviewPage->ShownURL();
         const auto host = AddressHost(url);
@@ -5556,7 +5596,7 @@ void BrowserWindow::RefreshChrome()
         fCertificateWindow = {};
     }
 #endif
-    std::vector<TabLabel> labels;
+    std::vector<StripTab> labels;
     std::vector<TabGroupLabel> groupLabels;
 #if SUMMIT_MODERN_WEBKIT
     if (NormalizeTabGroups()) {
@@ -5641,7 +5681,11 @@ void BrowserWindow::RefreshChrome()
         fBookmarkButton->SetEnabled(Bookmarkable(tab->url));
         const bool bookmarked = fShared->Read([&](const Profile& profile) { return profile.bookmarks.Contains(tab->url); });
         fBookmarkButton->SetIcon(bookmarked ? Icon::BookmarkFilled : Icon::Bookmark);
+#if SUMMIT_MODERN_WEBKIT
+        const std::string shown = tab->name.empty() ? tab->ShownTitle() : tab->name;
+#else
         const std::string& shown = tab->ShownTitle();
+#endif
         const std::string title = fLocked ? std::string(fTor ? "Summit Private Browsing with Tor (locked)" : "Summit Private Browsing (locked)") :
 #if SUMMIT_MODERN_WEBKIT
             (fWindowAttention ? "● " : "") + fTitlePreface + // Firefox's windows.update({titlePreface}).
@@ -5656,7 +5700,7 @@ void BrowserWindow::RefreshChrome()
             SetTitle(title.c_str());
             std::lock_guard lock(sWindowListLock);
             for (auto& entry : sWindowList) if (entry.key == fKey) entry.title = fLocked ? std::string("(locked)")
-                : fTor ? tab->title + " (Tor)" : fPrivate ? tab->title + " (Private)" : tab->title;
+                : fTor ? shown + " (Tor)" : fPrivate ? shown + " (Private)" : shown;
         }
         fBack->SetEnabled(tab->back || (tab->errorView && tab->errorBack) || tab->safetyView); fForward->SetEnabled(tab->forward);
         fReload->SetIcon(tab->loading ? Icon::Stop : Icon::Reload);
@@ -5711,6 +5755,7 @@ void BrowserWindow::ProfileChanged(const BMessage& message)
         // Recently closed tabs are history too.
         fClosedTabs.clear();
 #if SUMMIT_MODERN_WEBKIT
+        ClearTabChanges();
         ReportHeldContainers();
 #endif
         // So are the privacy statistics of the time cleared (#342).
@@ -5882,6 +5927,8 @@ void BrowserWindow::ShowTabMenu(const BMessage& message, const BMessage* items)
     auto* pin = item(clicked && clicked->pinned ? "Unpin Tab" : "Pin Tab", kPinTab);
     pin->Message()->AddBool("pinned", !(clicked && clicked->pinned));
     menu->AddItem(pin);
+    menu->AddItem(item("Rename Tab…", kRenameTab));
+    menu->AddItem(item("Change Tab Icon…", kChangeTabIcon));
     if (clicked && clicked->pinned && !clicked->offTheRecord) {
         if (!clicked->pinTarget.empty() && clicked->pinTarget != clicked->url) {
             const auto label = "Back to Pinned Page · " + AddressHost(clicked->pinTarget);
@@ -6066,6 +6113,7 @@ void BrowserWindow::ShowTabMenu(const BMessage& message, const BMessage* items)
     sort->AddItem(hygiene("By Title", "sort-title"));
     sort->SetTargetForItems(this);
     menu->AddItem(new BMenuItem(sort));
+    AddTabChangeItems(menu, false);
     menu->AddSeparatorItem();
     auto* reopen = new BMenuItem("Reopen Closed Tab", new BMessage(kReopenTab));
     reopen->SetEnabled(!fClosedTabs.empty());
@@ -6958,6 +7006,13 @@ void BrowserWindow::MenusBeginning()
         fDynamicMenusKey = std::move(key);
     }
 #if SUMMIT_MODERN_WEBKIT
+    for (const uint32 what : { kUndoTabChange, kRedoTabChange })
+        if (auto* item = fWindowMenu->FindItem(what)) {
+            const std::string change = what == kUndoTabChange ? fTabChanges.UndoName() : fTabChanges.RedoName();
+            const std::string label = (what == kUndoTabChange ? "Undo " : "Redo ") + (change.empty() ? "Tab Change" : change);
+            if (label != item->Label()) item->SetLabel(label.c_str());
+            item->SetEnabled(!change.empty());
+        }
     if (fSpellingItem) fSpellingItem->SetMarked(fShared->Read([](const Profile& profile) { return profile.spellChecking; }));
     if (fZoomTextOnlyItem) fZoomTextOnlyItem->SetMarked(fShared->Read([](const Profile& profile) { return profile.zoomTextOnly; }));
 #endif
@@ -7478,6 +7533,8 @@ void BrowserWindow::SaveSession()
             session.tabs.push_back({fTabs[i].url, fTabs[i].title});
 #if SUMMIT_MODERN_WEBKIT
             session.tabs.back().sessionState = fTabs[i].sessionState;
+            session.tabs.back().tabName = fTabs[i].name;
+            session.tabs.back().tabIcon = fTabs[i].icon;
 #endif
         }
         if (fTabs[i].id == selected) session.selected = i;
@@ -7871,6 +7928,8 @@ void BrowserWindow::MessageReceived(BMessage* message)
             // In the container Preferences › Containers name (#634); the
             // message comes back with it.
             if (OpenNewTabInDefaultContainer(*message)) break;
+            // A link from another application whose page is open (#731).
+            if (message->GetBool("external", false) && GoToOpenTab(message->GetString("url", ""), message->GetUInt32("container", 0))) break;
 #endif
             // A new tab shows the home page; its address is selected, ready to type over.
             // Next to the current tab when the preference says so (#633).
@@ -8188,6 +8247,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
             if (FeedProbeResult(*message)) break;
 #if SUMMIT_MODERN_WEBKIT
             if (HighlightLinkResult(*message)) break;
+            if (UndoFocusResult(*message)) break;
             if (TrackChangesResult(*message)) break;
             if (EnergyFormResult(*message)) break;
 #endif
@@ -8360,7 +8420,16 @@ void BrowserWindow::MessageReceived(BMessage* message)
             break;
         }
         case kPinTab: SetTabPinned(message->GetInt64("id", fSelected), message->GetBool("pinned", true)); break;
-        case kMoveTab:
+        case kMoveTab: {
+#if SUMMIT_MODERN_WEBKIT
+            // A drag along the strip is one change (#724), however many
+            // places it passes.
+            const int32 drag = message->GetInt32("drag", 0);
+            const bool same = drag && drag == fNotedDrag;
+            fNotedDrag = drag;
+            if (!same) NoteTabChange("Move Tab");
+            ++fTabChangeDepth;
+#endif
             // The strip's index: hidden tabs are not in it.
             MoveTabTo(message->GetInt64("id", 0), TabIndexForStrip(static_cast<size_t>(std::max<int32>(0, message->GetInt32("index", 0))), message->GetInt64("id", 0)),
                 message->HasInt64("group") ? std::optional<int64>(message->GetInt64("group", 0)) : std::nullopt);
@@ -8371,8 +8440,10 @@ void BrowserWindow::MessageReceived(BMessage* message)
                 RefreshChrome();
                 SaveSession();
             }
+            --fTabChangeDepth;
 #endif
             break;
+        }
         case kTabGroupMenu: ShowTabGroupMenu(*message); break;
         case kSelectSpace: case kSwitchSpace: case kSpaceMenu: case kNewSpace: case kSpaceAction: case kMoveTabToSpace:
             SpaceMessage(message);
@@ -8412,6 +8483,18 @@ void BrowserWindow::MessageReceived(BMessage* message)
             break;
         }
         case kTabHygiene: TabHygieneCommand(*message); break;
+        case kRenameTab: case kChangeTabIcon: ShowRenameTab(message->GetInt64("id", 0), message->what == kChangeTabIcon); break;
+        case kTabNamed: TabNamed(*message); break;
+        case kTidyTabs: TidyTabs(); break;
+        case kGoToOpenTab: {
+            const std::string url = message->GetString("url", "");
+            if (FindTabByID(message->GetInt64("id", 0))) ShowOpenTab(message->GetInt64("id", 0), url);
+            else if (!url.empty()) CreateTab(url, true, nullptr, -1, 0, 0, 0, message->GetUInt32("container", 0));
+            if (IsMinimized()) Minimize(false);
+            Activate();
+            break;
+        }
+        case kUndoTabChange: case kRedoTabChange: StepTabChange(message->what == kRedoTabChange); break;
         case kDismissDrmNotice: {
             if (auto* target = FindTabByID(message->GetInt64("tab", 0))) {
                 target->drmKeySystem = "-";
@@ -9022,7 +9105,11 @@ void BrowserWindow::MessageReceived(BMessage* message)
                 fRestoringState = page.sessionState;
                 // In its container, if that is still there (#634).
                 const uint32 container = closed.container && ContainerContext(closed.container) ? closed.container : 0;
+                const int64 before = fNextID;
                 CreateTab(page.url, true, nullptr, -1, 0, 0, 0, container);
+                NameCreatedTab(before, page);
+                // Undo Tab Change knows it as the tab it was.
+                if (closed.id && fNextID != before) fReopenedTabs[closed.id] = fNextID - 1;
 #else
                 CreateTab(page.url);
 #endif
@@ -9044,7 +9131,12 @@ void BrowserWindow::MessageReceived(BMessage* message)
         case B_REFS_RECEIVED: {
             entry_ref ref;
             for (int32 i = 0; message->FindRef("refs", i, &ref) == B_OK; ++i)
-                if (const auto url = RefURL(ref); !url.empty()) CreateTab(url);
+                if (const auto url = RefURL(ref); !url.empty()) {
+#if SUMMIT_MODERN_WEBKIT
+                    if (GoToOpenTab(url, 0)) continue;
+#endif
+                    CreateTab(url);
+                }
             break;
         }
 #if SUMMIT_MODERN_WEBKIT
@@ -9496,6 +9588,8 @@ void BrowserWindow::MessageReceived(BMessage* message)
 #endif
         case B_CUT: case B_COPY: case B_PASTE: case B_SELECT_ALL: case B_UNDO: case B_REDO:
 #if SUMMIT_MODERN_WEBKIT
+            // With no text field in use, the strip's last change (#724).
+            if ((message->what == B_UNDO || message->what == B_REDO) && !message->GetBool("page", false) && UndoKeyForTabs(message->what)) break;
             if (tab && (CurrentFocus() == tab->view || message->GetBool("page", false))) {
                 tab->view->ExecuteEditCommand(message->what);
                 break;
@@ -10390,6 +10484,13 @@ void BrowserWindow::NewPageRequested(const BMessage& message)
     // target=_blank and window.open(): a tab after the opener, in front unless
     // opened with the middle button or Command.
     const bool background = button == B_TERTIARY_MOUSE_BUTTON || (modifiers & B_COMMAND_KEY);
+    // A clicked link whose page is open: its tab (#731). A page's
+    // window.open() names no button; it may wait for the window it opened.
+    if (!background && button == B_PRIMARY_MOUSE_BUTTON && message.GetBool("user_gesture", false)
+        && GoToOpenTab(url, message.GetUInt32("container", opener->container), opener->id)) {
+        BWebKitView::DeclineNewPage(identifier);
+        return;
+    }
     int32 index = -1;
     for (size_t i = 0; i < fTabs.size(); ++i) if (fTabs[i].id == opener->id) index = int32(i) + 1;
     if (background && opener->id == fSelected) index = BackgroundTabIndex();

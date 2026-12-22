@@ -175,6 +175,7 @@ void BrowserWindow::MoveTabToSpace(int64 id, const std::string& space)
     if (!tab || !SpacesOn() || tab->pinned) return;
     const auto& target = ResolveSpace(fSpaceList, space);
     if (ResolveSpace(fSpaceList, tab->space).id == target.id) return;
+    NoteTabChange("Move Tab to Space");
     tab->space = target.id;
     // A tile shows with its tiling: it leaves it (#336).
     if (TilingOf(id)) UntileTab(id);

@@ -153,6 +153,11 @@ std::string BrowserWindow::McpRequest(const std::string& text)
                 {"loading", item.loading}, {"progress", item.progress}, {"canGoBack", item.back}, {"canGoForward", item.forward},
                 {"pageZoom", item.pageZoom}, {"loadOutcome", item.loadOutcome}, {"webProcess", item.processID},
                 {"pageIdentifier", item.pageIdentifier}, {"softwareRendering", item.softwareRendering}};
+            // Its own name and icon (#712).
+            if (!item.name.empty()) entry["name"] = item.name;
+            if (!item.icon.empty()) entry["icon"] = item.icon;
+            if (item.pinned) entry["pinned"] = true;
+            if (const auto* group = FindTabGroup(item.group)) entry["group"] = {{"id", group->id}, {"title", group->title}, {"color", group->color}};
             if (!item.deferredURL.empty()) entry["notLoadedYet"] = item.deferredURL;
             if (!item.loadError.empty())
                 entry["loadError"] = {{"text", item.loadError}, {"description", item.loadErrorDescription},

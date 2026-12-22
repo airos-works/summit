@@ -9,6 +9,8 @@
 #include "core/TabSelection.h"
 #include "core/LinkPreview.h"
 #include "core/TabHygiene.h"
+#include "core/ChangeStack.h"
+#include "core/TabOrganizer.h"
 #include "core/EnergySaver.h"
 #if SUMMIT_MODERN_WEBKIT
 #include <WebKit/WebKitView.h>
@@ -68,7 +70,7 @@ class FeedService;
 class ToolButton;
 class ExtensionActionButton;
 class TabStrip;
-struct TabLabel;
+struct StripTab;
 class ProgressLine;
 class DownloadsButton;
 class ShieldButton;
@@ -395,6 +397,9 @@ private:
         std::string pinTarget;
         // Its own name from Edit Pin… (#632), empty for the page's title.
         std::string pinTitle;
+        // The name and icon the user gave it (#712), shown in place of the
+        // page's title and the site's icon; saved with the session.
+        std::string name, icon;
         // When it was last used (#633, summit::TabUseNow()): created,
         // selected, left, restored; saved with the session.
         int64 lastUsed = 0;
@@ -1288,10 +1293,12 @@ private:
     void CleanUpUnusedTabs();
     void ReadTabPreferences();
     uint32 PreviewModifiers() const;
-    void DecorateTabLabel(TabLabel&, const Tab&);
-    // The title lists of tabs show: a pin's own name, without an unread count.
+    void DecorateTabLabel(StripTab&, const Tab&);
+    // The title lists of tabs show: its own name (#712), else a pin's, else
+    // the page's, a pin's without an unread count.
     std::string TabListTitle(const Tab&) const;
     std::shared_ptr<const BBitmap> TabListIcon(const Tab&);
+    std::shared_ptr<const BBitmap> FadedIcon(const std::shared_ptr<const BBitmap>& icon);
     void AddTabHygieneItems(BMenu*, int64 id);
     // The menu of the strip's (or sidebar's) empty part.
     void ShowStripMenu(BPoint where);
@@ -1305,15 +1312,21 @@ private:
         std::string url, title, sessionState;
         int64 group = 0;
         uint32 container = 0;
+        int64 id = 0;
+        std::string name, icon;
     };
     struct BulkClose {
         std::set<int64> pending;
         std::vector<ClosedForUndo> closed;
         std::string what;
         bool cleaned = false;
+        // Its first tab closed: the strip before it is on the undo stack.
+        bool noted = false;
     } fBulkClose;
     std::vector<ClosedForUndo> fUndoTabs;
     std::string fUndoText;
+    // The notice is about a change (Tidy Tabs), not closed tabs.
+    bool fUndoIsChange = false;
     uint64 fUndoGeneration = 0;
     std::unique_ptr<BMessageRunner> fCleanUpRunner, fUndoRunner;
     int64 fCleanUpDue = 0;
@@ -1358,6 +1371,72 @@ private:
     std::string fSpace;
     BMenu* fSpacesMenu = nullptr;
     bool SpacesOn() const;
+    // Names, icons, Tidy Tabs and Undo Tab Change (#712, #723, #724;
+    // BrowserWindowTabChanges.cpp, core TabOrganizer.h and ChangeStack.h).
+    // The strip as an undo goes back to it: its tabs in order, with what a
+    // change changes, its groups and tilings.
+    struct StripState {
+        struct Entry {
+            int64 id = 0;
+            bool pinned = false;
+            int64 group = 0;
+            std::string space, pinTarget, pinTitle, name, icon;
+        };
+        std::vector<Entry> tabs;
+        std::vector<TabGroup> groups;
+        std::vector<TabTiling> tilings;
+        int64 selected = 0;
+        // The tabs that leaving this state reopened: going back to it (Redo
+        // of a close) closes them again.
+        std::shared_ptr<std::vector<int64>> reopened;
+    };
+    summit::ChangeStack<StripState> fTabChanges;
+    // A change is being applied, or a larger one notes itself: no others.
+    int fTabChangeDepth = 0;
+    int32 fNotedDrag = 0, fJoiningDrag = -1;
+    // What closed tabs that an undo may reopen showed, oldest first, and the
+    // tabs they became when reopened.
+    std::vector<ClosedForUndo> fClosedDetails;
+    std::map<int64, int64> fReopenedTabs;
+    // Closed by Redo: no change of its own.
+    std::set<int64> fRedoneCloses;
+    StripState CaptureStrip() const;
+    // Before a change of the user's: what names it in the menu ("Move Tab").
+    void NoteTabChange(const char* what);
+    struct TabChange {
+        TabChange(BrowserWindow& window, const char* what) : fWindow(window) { window.NoteTabChange(what); ++window.fTabChangeDepth; }
+        ~TabChange() { --fWindow.fTabChangeDepth; }
+        BrowserWindow& fWindow;
+    };
+    // The tab a saved identifier means now.
+    int64 CurrentTabID(int64 id) const;
+    int64 ReopenForUndo(const ClosedForUndo& closed);
+    void StepTabChange(bool redo);
+    void ClearTabChanges();
+    // Edit > Undo and Redo (Command+Z) where no text field has the focus:
+    // true when they were for the tabs, or the page is asked whether one has.
+    bool UndoKeyForTabs(uint32 what);
+    bool UndoFocusResult(const BMessage& message);
+    uint32 fUndoKeyAsked = 0;
+    void ShowRenameTab(int64 id, bool icon);
+    void TabNamed(const BMessage& message);
+    void TidyTabs();
+    // Tidy Tabs, Undo and Redo of the last change, for a menu; without all
+    // (a tab's long menu) no Redo, and Undo only when there is something.
+    void AddTabChangeItems(BMenu* menu, bool all);
+    std::vector<summit::TidyTab> TidyableTabs() const;
+    // Switch to the open tab (#731, core FindOpenTab): what each ordinary
+    // window has open is known to the others while the setting asks for it.
+    void PublishOpenTabs();
+    // True when a tab that shows url was selected, here or in its window,
+    // instead of opening it. except: the tab the link is on.
+    bool GoToOpenTab(const std::string& url, uint32 container, int64 except = 0);
+    void ShowOpenTab(int64 id, const std::string& url);
+    bool fPublishedTabs = false;
+    // A name for a new group of these tabs.
+    std::string SuggestedGroupName(const std::vector<int64>& tabs) const;
+    // The tab CreateTab just made takes the name and icon it had.
+    void NameCreatedTab(int64 nextIDBefore, const PageRecord& page);
     // Reads the list again; true when it changed (the strip is redrawn).
     bool RefreshSpaces();
     // The tab is in the strip: not hidden by an extension, and in the
@@ -2077,6 +2156,8 @@ private:
         PageRecord page;
         uint32 container = 0;
         bigtime_t closed = 0;
+        // The tab it was (Undo Tab Change, #724).
+        int64 id = 0;
     };
     std::vector<ClosedTab> fClosedTabs;
     // Temporary containers (#634): a closed tab of one stays in Reopen
