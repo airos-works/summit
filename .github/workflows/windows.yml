@@ -117,7 +117,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           repository: airos-works/airos-ci
-          ref: 280025060ae4c4f5f50992c34c15af658bbf3d6f
+          ref: f647bd9d5d0164f61a52b803b643a3fdab223d10
           path: .airos-ci
           persist-credentials: false
       - name: Update the website's Windows download

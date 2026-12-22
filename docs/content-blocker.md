@@ -694,6 +694,13 @@ requests got through in 30 s and none was blocked; with them none got through in
 7 runs and 12 in one. The copies took 29 to 113 ms. The time to the first page
 did not change beyond the noise: Linux never held it.
 
+The same day in virtual machines, 5 new profiles each: on air/OS (x86_64) the
+blocker was ready a median of 0.8 s after the start instead of 40 s, and an ad
+script on the first page was blocked in 5 of 5 runs instead of none; the time
+to the first page did not change (1.9 and 2.0 s). On Windows 11, which holds
+the first page until the lists are ready, the page appeared after 2.1 to 3.9 s
+instead of 29 to 37 s.
+
 ### Updates
 
 Each list is checked when its `! Expires:` says (EasyList: 4 days; at least
