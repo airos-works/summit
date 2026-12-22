@@ -744,7 +744,8 @@ Json Answer(const std::string& text)
 
 // Acts on the element arguments name: in the tab on screen with real
 // pointer and key events at it (the page sees trusted input); in a
-// background tab with the element's own click() and value with input events.
+// background tab, or when something covers the element, with the element's
+// own click() and value with input events.
 Json AgentAct(Browser& browser, const Json& arguments, const std::string& action)
 {
     const auto id = mcp::StringArgument(arguments, "tab");
@@ -757,8 +758,9 @@ Json AgentAct(Browser& browser, const Json& arguments, const std::string& action
         return Json(tab.window().onScreen(tab) && tab.view());
     }).get<bool>();
     Json result;
-    if (onScreen && action == "click") {
+    if (onScreen && action == "click")
         result = Answer(RunIsolated(browser, id, summit::mcp::ActScript(target, "locate")));
+    if (onScreen && action == "click" && !result.value("covered", false)) {
         // After scrolling into view.
         std::this_thread::sleep_for(std::chrono::milliseconds(150));
         const double x = result.value("x", 0.0), y = result.value("y", 0.0);
