@@ -107,7 +107,8 @@ working like Firefox's address bar:
   open in a tab, or a tab is on the site whose front page was typed, Return
   switches to it.
 - **Rows hold still (#722).** Suggestions that arrive late are put around the
-  row under the pointer and the selected one.
+  row under the pointer and the selected one. On air/OS only an extension's
+  rows arrive late.
 - `src/core/AddressField.{h,cpp}` has these four, with
   `tests/AddressFieldTests.cpp`; its header says how a front end uses them.
 - The logic is in `src/core/Suggest.{h,cpp}` (host-tested in
@@ -362,6 +363,10 @@ above, settings search, quick create and learning.
 - A page that offers a search description (OpenSearch) can fill the same
   form. It is fetched only when asked for, at most 64 KB; one that declares a
   document type or entities, or that needs a POST, is refused.
+- On air/OS the engines are in Preferences › General, and **Edit › Add Search
+  Engine…** (also in the address field's menu) reads the page's description
+  or opens an empty form. The description is asked for with the page's own
+  session (`src/ui/SessionRequest.h`), redirects are not followed.
 
 `src/core/SiteSearch.{h,cpp}` has the checks, the description's reader and the
 address field's state (`SiteSearchMode`); `bangs::ForHost` finds a site's

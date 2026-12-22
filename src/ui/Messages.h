@@ -443,4 +443,6 @@ constexpr uint32 kGoToOpenTab = 'gotb';
 // application (kFirstRunDone: "recommended", or the choices; "window").
 constexpr uint32 kShowFirstRun = 'frsh';
 constexpr uint32 kFirstRunDone = 'frdn';
+// Edit › Add Search Engine… (#721): the page's own (OpenSearch), or a form.
+constexpr uint32 kAddSearchEngine = 'adse';
 }

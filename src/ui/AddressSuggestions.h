@@ -13,7 +13,7 @@ namespace summit {
 // One line of the list under the address field.
 struct SuggestionRow {
     // Command and Calculator: the command palette (#631, core/Commands.h).
-    enum class Kind { Visit, Search, History, Bookmark, Extension, Command, Calculator };
+    enum class Kind { Visit, Search, History, Bookmark, Extension, Command, Calculator, Site };
     Kind kind = Kind::History;
     std::string title;
     // Dimmer text after the title: the short address, or "Search with …".
@@ -40,6 +40,8 @@ struct SuggestionRow {
     // Kind::Command: the command's id, and its keys, drawn at the row's end.
     std::string command;
     std::string shortcut;
+    // The open tab Return goes to (#722).
+    bool preferred = false;
 };
 
 // Chrome's suggestion markup (<match>, <dim>, <url>, nested, with XML
@@ -60,6 +62,9 @@ public:
     // Shows rows under the address field (its frame in screen coordinates).
     // No rows hides the list.
     void Show(BRect fieldScreenFrame, std::vector<SuggestionRow> rows);
+    // Rows that came late for the same text: the row under the pointer and
+    // the selected one stay where they are (#722, core/AddressField.h).
+    void Update(BRect fieldScreenFrame, std::vector<SuggestionRow> rows);
     void Hide();
     bool IsShowing() const { return fShowing; }
     // The selected row, -1 for none.

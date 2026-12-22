@@ -21,6 +21,7 @@
 #include "Containers.h"
 #include "FaviconCache.h"
 #include "AddressSuggestions.h"
+#include "SiteSearchChip.h"
 #include "TabCards.h"
 #if SUMMIT_MODERN_WEBKIT
 #include "ExtensionController.h"
@@ -414,7 +415,8 @@ public:
         if (bytes[0] != B_ENTER) {
             const int32 modifiers = message->GetInt32("modifiers", 0);
             const bool listKey = bytes[0] == B_UP_ARROW || bytes[0] == B_DOWN_ARROW || bytes[0] == B_ESCAPE
-                || bytes[0] == B_TAB || (bytes[0] == B_DELETE && (modifiers & B_SHIFT_KEY));
+                || (bytes[0] == B_TAB && !(modifiers & B_SHIFT_KEY)) || (bytes[0] == B_BACKSPACE && fControl.TextLength() == 0)
+                || (bytes[0] == B_DELETE && (modifiers & B_SHIFT_KEY));
             if (listKey && fKeyHandler && fControl.TextView()->IsFocus() && (modifiers & (B_COMMAND_KEY | B_CONTROL_KEY)) == 0
                 && fKeyHandler(bytes[0]))
                 return B_SKIP_MESSAGE;
@@ -483,6 +485,7 @@ public:
         add("Select All", B_SELECT_ALL, text, text->TextLength() > 0);
         menu->AddSeparatorItem();
         add("Copy Clean Link", kCopyCleanLink, fControl.Window(), true);
+        add("Add Search Engine…", kAddSearchEngine, fControl.Window(), true);
         menu->SetAsyncAutoDestruct(true);
         menu->Go(text->ConvertToScreen(where), true, true, true);
         return B_SKIP_MESSAGE;
@@ -567,6 +570,9 @@ public:
 #endif
         SetModificationMessage(new BMessage(kAddressModified));
 #if SUMMIT_MODERN_WEBKIT
+        // The site being searched (#721).
+        AddChild(fSiteSearch = new SiteSearchChip);
+        fSiteSearch->Hide();
         fRemoteControl = new RemoteControlIcon;
         AddChild(fRemoteControl);
         fRemoteControl->Hide();
@@ -671,6 +677,14 @@ public:
     }
 
 #if SUMMIT_MODERN_WEBKIT
+    void SetSiteSearch(const std::string& label)
+    {
+        fSiteSearch->SetLabel(label);
+        SetButtonVisible(fSiteSearch, !label.empty());
+        InvalidateLayout();
+        Layout(true);
+        Invalidate();
+    }
     ToolButton* CertificateButton() const { return fCertificate; }
     ToolButton* OffTheRecordButton() const { return fOffTheRecord; }
     void SetOffTheRecord(bool visible, const std::string& tip)
@@ -946,7 +960,7 @@ public:
             }
             return;
         }
-        if (!HasButton(fRemoteControl) && !HasButton(fOffTheRecord) && !HasButton(fShield) && !HasButton(fCertificate)
+        if (!HasButton(fSiteSearch) && !HasButton(fRemoteControl) && !HasButton(fOffTheRecord) && !HasButton(fShield) && !HasButton(fCertificate)
             && !HasButton(fReader) && !HasButton(fTranslate) && !HasButton(fFeed) && !HasButton(fOnionLocation)
             && !HasButton(fCamera) && !HasButton(fMicrophone) && !HasButton(fScreen)) {
             BTextControl::Draw(update);
@@ -995,6 +1009,7 @@ public:
                 fRemoteControl->ResizeTo(line, text.Height());
                 text.left += line + 4;
             }
+            PlaceSiteSearch(text);
             TextView()->MoveTo(text.LeftTop());
             TextView()->ResizeTo(std::max(1.0f, text.Width()), text.Height());
             TextView()->SetTextRect(TextView()->Bounds());
@@ -1049,9 +1064,19 @@ public:
             fOnionLocation->ResizeTo(width, fFullTextFrame.Height());
             text.right -= width + 2;
         }
+        PlaceSiteSearch(text);
         TextView()->MoveTo(text.LeftTop());
         TextView()->ResizeTo(std::max(1.0f, text.Width()), text.Height());
         TextView()->SetTextRect(TextView()->Bounds());
+    }
+    // At most half of what is left for the text.
+    void PlaceSiteSearch(BRect& text)
+    {
+        if (!HasButton(fSiteSearch)) return;
+        const float width = std::min(fSiteSearch->WantedWidth(), std::floor(text.Width() / 2));
+        fSiteSearch->MoveTo(text.LeftTop());
+        fSiteSearch->ResizeTo(width, text.Height());
+        text.left += width + 4;
     }
 #endif
 
@@ -1068,6 +1093,7 @@ private:
     AddressPasteFilter* fPasteFilter;
 #if SUMMIT_MODERN_WEBKIT
     static bool HasButton(BView* button) { return button && !button->IsHidden(button); }
+    SiteSearchChip* fSiteSearch = nullptr;
     RemoteControlIcon* fRemoteControl = nullptr;
     ToolButton* fOffTheRecord = nullptr;
     bool fOffTheRecordShown = false;
@@ -1598,6 +1624,9 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
     edit->AddItem(speech);
 #endif
     edit->AddSeparatorItem();
+#if SUMMIT_MODERN_WEBKIT
+    AddItem(edit, "Add Search Engine…", kAddSearchEngine);
+#endif
     AddItem(edit, "Preferences…", kShowPreferences, ',');
     menu->AddItem(edit);
     auto* view = new BMenu("View");
@@ -3425,6 +3454,8 @@ void BrowserWindow::SelectTab(int64 id, bool forClose, const std::set<int64>& hi
             tab.highlighted = tab.id != id && highlighted.contains(tab.id);
         fSelected = id;
 #if SUMMIT_MODERN_WEBKIT
+        LeaveSiteSearch();
+        HideSuggestions();
         if (!forClose) fTabs[i].selectionOrder = ++fTabOrder;
         // A frozen tab wakes before it is shown; the one left starts its wait (#617).
         UpdateTabFreezing();
@@ -3993,6 +4024,8 @@ void BrowserWindow::Navigate(const std::string& text, bool resolved)
 #endif
     if (auto* tab = ActiveTab()) {
 #if SUMMIT_MODERN_WEBKIT
+        WatchTypedAddress(*tab, address.url, fNavigatingTyped && !keyword && !address.search && address.bang.empty());
+        LeaveSiteSearch();
         // Browser-initiated navigation (including Home and protocol handlers)
         // uses a view configured for the destination extension.
         if ((!keyword || !keyword->post) && tab->RequiresNewView(address.url)) {
@@ -4074,6 +4107,9 @@ void BrowserWindow::AddressModified()
     if (!textView->IsFocus()) {
         // The page or a tab set the field.
         HideSuggestions();
+#if SUMMIT_MODERN_WEBKIT
+        LeaveSiteSearch();
+#endif
         fAddressTyped.clear();
         fAddressShown.clear();
         fAutofill = { };
@@ -4187,6 +4223,10 @@ void BrowserWindow::ShowSuggestions(const std::string& typed, bool complete)
 {
 #if SUMMIT_MODERN_WEBKIT
     // An extension's keyword (omnibox, #391): its suggestions instead.
+    if (fAddress->TextView()->IsFocus() && fSiteSearch.Active()) {
+        ShowSiteSuggestions(typed);
+        return;
+    }
     if (fAddress->TextView()->IsFocus() && ShowOmniboxSuggestions(typed)) return;
 #endif
     if (Trim(typed).empty() || !fAddress->TextView()->IsFocus()) {
@@ -4194,13 +4234,24 @@ void BrowserWindow::ShowSuggestions(const std::string& typed, bool complete)
         return;
     }
     std::optional<BookmarkNavigation> keyword;
+    bool openTabFirst = false;
+    const bool recorded = !fPrivate && !fTor && ActiveTab() && !Unrecorded(*ActiveTab());
     auto matches = fShared->Read([&](const Profile& profile) {
         keyword = profile.bookmarks.ResolveKeyword(typed);
         if (keyword && !keyword->error.empty()) return AddressMatches{};
-        return MatchAddress(profile.history, profile.bookmarks.Pages(), typed, std::time(nullptr), 8, complete && !keyword);
+        openTabFirst = profile.openTabFirst;
+        auto found = MatchAddress(profile.history, profile.bookmarks.Pages(), typed, std::time(nullptr), 8, complete && !keyword);
+        // Where typed addresses led (#722).
+        if (!keyword && recorded) AddTypedRedirects(found, profile.typedRedirects, typed, 8, complete);
+        return found;
     });
     if (keyword && !keyword->error.empty()) { HideSuggestions(); return; }
-    if (!keyword) AddOpenTabs(matches, SuggestibleTabs(), typed, 8);
+    if (!keyword) {
+        AddEmailSite(matches, typed, 8);
+        const auto tabs = SuggestibleTabs();
+        AddOpenTabs(matches, tabs, typed, 8);
+        if (openTabFirst) PreferOpenTab(matches, tabs, typed, 8);
+    }
     if (!matches.fill.Empty()) {
         fAutofill = matches.fill;
         fAddressShown = fAutofill.text;
@@ -4257,6 +4308,11 @@ void BrowserWindow::ShowSuggestions(const std::string& typed, bool complete)
         rows.push_back(search);
     }
     const std::string first = rows.empty() ? std::string() : rows.front().url;
+#if SUMMIT_MODERN_WEBKIT
+    // What Tab does (#721).
+    const auto hint = keyword ? std::string() : SiteSearchHint(fAddressShown);
+    if (!hint.empty() && !rows.empty()) rows.front().shortcut = hint;
+#endif
     // A bang being typed ("!g"): the shortest that match, with their sites.
     if (!keyword)
         for (const auto& match : bangs::Suggest(typed, 8)) {
@@ -4281,12 +4337,21 @@ void BrowserWindow::ShowSuggestions(const std::string& typed, bool complete)
             row.title = "Switch to " + page.label + " · " + row.title;
             row.url.clear(); // Selection uses the tab ID. Never preconnect.
         }
+        if (page.kind == Suggestion::Kind::Site) {
+            row.kind = SuggestionRow::Kind::Site;
+            row.detail = "Visit";
+        }
         row.icon = fFavicons->Icon(page.url);
 #if SUMMIT_MODERN_WEBKIT
         // An unloaded tab faded (#632).
         if (const auto* tab = page.tabID ? FindTabByID(page.tabID) : nullptr) row.icon = TabListIcon(*tab);
 #endif
-        rows.push_back(std::move(row));
+        // Return goes to this tab (#722): it comes before the address itself.
+        if (page.preferred && page.tabID) {
+            row.fill = fAddressShown;
+            row.preferred = true;
+            rows.insert(rows.begin(), std::move(row));
+        } else rows.push_back(std::move(row));
     }
     if (!keyword && !fTor && address.search) {
         for (const auto& engine : SearchChoices(typed, Unrecorded(ActiveTab()))) {
@@ -4308,7 +4373,7 @@ void BrowserWindow::ShowSuggestions(const std::string& typed, bool complete)
     // alone until the user has chosen one.
     if (!rows.empty() && !fAutofill.Empty()) PreconnectTo(rows.front().url);
     // Only a guess at what Enter does, and nothing else: not worth a list.
-    if (rows.size() == 1 && rows.front().kind == SuggestionRow::Kind::Visit && fAutofill.Empty()) {
+    if (rows.size() == 1 && rows.front().kind == SuggestionRow::Kind::Visit && fAutofill.Empty() && rows.front().shortcut.empty()) {
         HideSuggestions();
         return;
     }
@@ -4352,6 +4417,13 @@ std::string BrowserWindow::AddressTarget() const
     return text;
 }
 
+#if SUMMIT_MODERN_WEBKIT
+void BrowserWindow::ShowSiteSearchChip()
+{
+    static_cast<AddressControl*>(fAddress)->SetSiteSearch(fSiteSearch.Label());
+}
+#endif
+
 bool BrowserWindow::AddressKey(char key)
 {
     auto* textView = fAddress->TextView();
@@ -4386,6 +4458,10 @@ bool BrowserWindow::AddressKey(char key)
 #if SUMMIT_MODERN_WEBKIT
         // Escape leaves an extension's keyword mode (onInputCancelled).
         EndOmnibox(true);
+        if (fSiteSearch.Active()) {
+            LeaveSiteSearch(true);
+            return true;
+        }
 #endif
         if (fSuggestions->IsShowing()) {
             const bool rowSelected = fSuggestions->Selected() >= 0;
@@ -4407,9 +4483,17 @@ bool BrowserWindow::AddressKey(char key)
         }
         return false;
     case B_TAB:
+#if SUMMIT_MODERN_WEBKIT
+        if (EnterSiteSearch()) return true;
+#endif
         HideSuggestions();
         return false;
 #if SUMMIT_MODERN_WEBKIT
+    case B_BACKSPACE:
+        // Only in the empty field.
+        if (!fSiteSearch.Active()) return false;
+        LeaveSiteSearch(true);
+        return true;
     case B_DELETE: {
         // Shift+Delete on an extension's deletable suggestion (onDeleteSuggestion).
         const int32 selected = fSuggestions->Selected();
@@ -7900,11 +7984,21 @@ void BrowserWindow::MessageReceived(BMessage* message)
                 // The first row is what Enter does: the calculator's result,
                 // or a command chosen for this text before (#631).
                 if (const auto& rows = fSuggestions->Rows(); index < 0 && !rows.empty() && rows.front().fill == fAddress->Text()
-                    && (rows.front().kind == SuggestionRow::Kind::Calculator || rows.front().kind == SuggestionRow::Kind::Command)
+                    && (rows.front().kind == SuggestionRow::Kind::Calculator || rows.front().kind == SuggestionRow::Kind::Command
+                        || rows.front().preferred)
                     && ChooseAddressAction(0))
                     break;
             }
-            const std::string target = typed ? AddressTarget() : std::string(url);
+            std::string target = typed ? AddressTarget() : std::string(url);
+#if SUMMIT_MODERN_WEBKIT
+            // A site is searched (#721), unless one of its pages is chosen.
+            const bool siteSearch = typed && fSiteSearch.Active();
+            if (siteSearch && target == fAddress->Text()) target = fSiteSearch.URL(target);
+            // An address typed or completed, not a row of the list (#722).
+            const int32 chosenRow = typed && fSuggestions->IsShowing() ? fSuggestions->Selected() : -1;
+            fNavigatingTyped = typed && !siteSearch
+                && (chosenRow < 0 || fSuggestions->Rows()[chosenRow].kind == SuggestionRow::Kind::Visit);
+#endif
             NavigationTrace("window handles the address: %s", target.c_str());
 #if SUMMIT_MODERN_WEBKIT
             // Enter in an extension's keyword mode: onInputEntered (#391).
@@ -7912,7 +8006,12 @@ void BrowserWindow::MessageReceived(BMessage* message)
 #endif
             HideSuggestions();
             if (auto* active = ActiveTab()) active->nextTransition = 2;
+#if SUMMIT_MODERN_WEBKIT
+            Navigate(target, siteSearch);
+            fNavigatingTyped = false;
+#else
             Navigate(target);
+#endif
             // As in other browsers, the page takes the focus once an address
             // is entered, so the field follows the page again.
             if (typed && fAddress->TextView()->IsFocus())
@@ -7945,6 +8044,14 @@ void BrowserWindow::MessageReceived(BMessage* message)
             break;
         }
         case kAddressModified: AddressModified(); break;
+#if SUMMIT_MODERN_WEBKIT
+        case kLeaveSiteSearch: LeaveSiteSearch(true); break;
+        case kAddSearchEngine:
+            // Sent back once the page's description was read.
+            if (message->GetBool("read", false)) fStatus->SetText("Ready");
+            else AddSearchEngine();
+            break;
+#endif
         case kTypeInAddress: {
             BMessage reply(B_REPLY);
             const char* enabled = std::getenv("SUMMIT_ENABLE_INPUT_SYNTHESIS");
@@ -7989,6 +8096,10 @@ void BrowserWindow::MessageReceived(BMessage* message)
                 HideSuggestions();
 #if SUMMIT_MODERN_WEBKIT
                 EndOmnibox(true);
+                if (fSiteSearch.Active()) {
+                    LeaveSiteSearch();
+                    if (auto* tab = ActiveTab()) fAddress->SetText(DisplayURL(tab->ShownURL()).c_str());
+                }
 #endif
             }
             if (fMobile) RefreshMobileEditing();
@@ -8006,9 +8117,18 @@ void BrowserWindow::MessageReceived(BMessage* message)
             if (EnterOmnibox(message->GetInt32("index", -1), static_cast<uint32>(modifiers()))) break;
 #endif
             const std::string target = url;
+#if SUMMIT_MODERN_WEBKIT
+            const bool siteSearch = fSiteSearch.Active();
+            fNavigatingTyped = !siteSearch && row.kind == SuggestionRow::Kind::Visit;
+#else
+            const bool siteSearch = false;
+#endif
             HideSuggestions();
             if (auto* active = ActiveTab()) active->nextTransition = 2;
-            Navigate(target);
+            Navigate(target, siteSearch);
+#if SUMMIT_MODERN_WEBKIT
+            fNavigatingTyped = false;
+#endif
             if (auto* tab = ActiveTab()) tab->view->MakeFocus();
             break;
         }
@@ -8351,6 +8471,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
             if (FeedProbeResult(*message)) break;
 #if SUMMIT_MODERN_WEBKIT
             if (HighlightLinkResult(*message)) break;
+            if (SearchLinksResult(*message)) break;
             if (UndoFocusResult(*message)) break;
             if (TrackChangesResult(*message)) break;
             if (EnergyFormResult(*message)) break;
@@ -10733,6 +10854,7 @@ void BrowserWindow::WebKitStateChanged(const BMessage& message)
     // cannot restore a previous navigation's load error.
     if (message.FindUInt64("loadGeneration", &generation) == B_OK && generation >= tab->loadGeneration) {
         if (generation != tab->loadGeneration) {
+            TypedLoadStarted(*tab, message.GetString("url", ""));
             CancelTranslation(*tab);
             tab->translation = {};
             tab->readerRequest = 0;
@@ -10832,6 +10954,9 @@ void BrowserWindow::WebKitStateChanged(const BMessage& message)
     if (message.FindString("title", &value) == B_OK && value && (*value || tab->deferredURL.empty())) {
         const auto before = tab->title;
         tab->title = *value ? value : tab->url == "summit:home" ? "Start Page" : tab->url;
+#if SUMMIT_MODERN_WEBKIT
+        if (tab->title != before && *value) TypedAddressLanded(*tab, tab->url, tab->title, true);
+#endif
         if (tab->title != before && tab->devTools.IsValid()) {
             BMessage page(kDeveloperToolsPage);
             page.AddString("title", tab->title.c_str());
@@ -10928,6 +11053,7 @@ void BrowserWindow::WebKitStateChanged(const BMessage& message)
             && message.FindString("loadSuccessTitle", &successTitle) == B_OK && successTitle) {
             const auto stored = StoredURL(successURL);
             const PageRecord visit { stored, successTitle };
+            TypedAddressLanded(*tab, stored, successTitle, false);
             // Private windows leave no history. A navigation the window did
             // not start (a link, the page's own) is a link visit.
             const uint32 transition = std::exchange(tab->nextTransition, 0);

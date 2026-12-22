@@ -29,6 +29,7 @@
 #include "LinkPrivacyPreferences.h"
 #include "NetworkPreferences.h"
 #include "ScrollingPanel.h"
+#include "SearchEnginePreferences.h"
 #include "SettingsSearch.h"
 #include "core/SettingsIndex.h"
 #include "core/Address.h"
@@ -340,6 +341,9 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
                 .Add(fBangsAI)
             .End()
             .Add(bangsHint)
+#if SUMMIT_MODERN_WEBKIT
+            .Add(new SearchEnginePreferences(state.profile))
+#endif
             .AddStrut(4)
             .Add(fBackgroundNotifications)
             .Add(backgroundHint)
@@ -1676,6 +1680,9 @@ void PreferencesWindow::MessageReceived(BMessage* message)
         case kSettingsSearchFocus:
             SearchMessage(message);
             break;
+#if SUMMIT_MODERN_WEBKIT
+        case kSearchEnginesChanged: ShowSearchEngines(); break;
+#endif
         case kShowPreferences:
             Activate();
             if (message->HasString("tab")) fSearch->Clear();
@@ -1759,6 +1766,29 @@ void PreferencesWindow::DispatchMessage(BMessage* message, BHandler* handler)
 #endif
     if (message && message->what == B_KEY_DOWN && fSearch && fSearch->KeyDown(*message)) return;
     BWindow::DispatchMessage(message, handler);
+}
+
+// The menus of engines, after the person's own changed (#721).
+void PreferencesWindow::ShowSearchEngines()
+{
+    auto fill = [](BMenu* menu, uint32 what, const char* field, bool usual) {
+        const auto* marked = menu->FindMarked();
+        std::string chosen = usual ? CurrentSearchEngine().id : marked ? marked->Message()->GetString(field, "") : "";
+        while (auto* item = menu->RemoveItem(static_cast<int32>(0))) delete item;
+        auto add = [&](const std::string& name, const std::string& id) {
+            auto* message = new BMessage(what);
+            message->AddString(field, id.c_str());
+            auto* item = new BMenuItem(name.c_str(), message);
+            menu->AddItem(item);
+            if (id == chosen) item->SetMarked(true);
+        };
+        if (!usual) add("Same as above", "");
+        for (const auto& engine : SearchEngines())
+            if (usual || !engine.id.starts_with("extension:")) add(engine.name, engine.id);
+        if (!menu->FindMarked() && menu->ItemAt(0)) menu->ItemAt(0)->SetMarked(true);
+    };
+    fill(fSearchEngine->Menu(), searchChosen, "search_engine", true);
+    fill(fPrivateSearchEngine->Menu(), privateSearchChosen, "private_search_engine", false);
 }
 
 // Search in Preferences (#727).

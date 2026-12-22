@@ -161,6 +161,7 @@ private:
     std::string fRevealing;
     std::unique_ptr<BMessageRunner> fRevealRunner;
     void SearchMessage(BMessage*);
+    void ShowSearchEngines();
     BPopUpMenu* fSections;
     BCardLayout* fPages;
     // Each section's settings, by index, and the window around them.

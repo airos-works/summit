@@ -1,4 +1,5 @@
 #include "AddressSuggestions.h"
+#include "core/AddressField.h"
 #include "Messages.h"
 #include <Bitmap.h>
 #include <Screen.h>
@@ -32,6 +33,12 @@ public:
         fRows = std::move(rows);
         fSelected = selected;
         fHovered = -1;
+        Invalidate();
+    }
+    int32 Hovered() const { return fHovered; }
+    void SetHovered(int32 hovered)
+    {
+        fHovered = hovered;
         Invalidate();
     }
     void SetSelected(int32 selected)
@@ -197,6 +204,12 @@ private:
             StrokeLine(BPoint(center.x - radius * 0.6f, center.y - radius * 0.3f), BPoint(center.x + radius * 0.6f, center.y - radius * 0.3f));
             StrokeLine(BPoint(center.x - radius * 0.6f, center.y + radius * 0.3f), BPoint(center.x + radius * 0.6f, center.y + radius * 0.3f));
             break;
+        case SuggestionRow::Kind::Site:
+            // A globe: a site that was not visited yet.
+            StrokeEllipse(center, radius * 0.85f, radius * 0.85f);
+            StrokeEllipse(center, radius * 0.38f, radius * 0.85f);
+            StrokeLine(BPoint(center.x - radius * 0.85f, center.y), BPoint(center.x + radius * 0.85f, center.y));
+            break;
         case SuggestionRow::Kind::Visit:
         case SuggestionRow::Kind::History:
             StrokeEllipse(center, radius * 0.85f, radius * 0.85f);
@@ -244,6 +257,41 @@ AddressSuggestions::AddressSuggestions(BWindow* owner)
 AddressSuggestions::~AddressSuggestions()
 {
     if (fWindow && fWindow->Lock()) fWindow->Quit();
+}
+
+void AddressSuggestions::Update(BRect field, std::vector<SuggestionRow> rows)
+{
+    int32 hovered = -1;
+    const int32 selected = fSelected;
+    if (fShowing && fWindow && fWindow->Lock()) {
+        hovered = fWindow->View()->Hovered();
+        fWindow->Unlock();
+    }
+    std::vector<size_t> held;
+    for (const int32 row : { hovered, selected }) if (row >= 0 && size_t(row) < fRows.size()) held.push_back(row);
+    if (held.empty()) {
+        Show(field, std::move(rows));
+        return;
+    }
+    // By what each puts in the field.
+    auto keys = [](const std::vector<SuggestionRow>& from) {
+        std::vector<Suggestion> list;
+        for (const auto& row : from) list.push_back({ row.fill, row.title });
+        return list;
+    };
+    std::vector<SuggestionRow> placed;
+    for (const auto& entry : HoldRows(keys(fRows), keys(rows), held, std::max(rows.size(), *std::max_element(held.begin(), held.end()) + 1))) {
+        auto same = [&](const SuggestionRow& row) { return row.fill == entry.url; };
+        auto found = std::find_if(rows.begin(), rows.end(), same);
+        if (found != rows.end()) placed.push_back(*found);
+        else if (found = std::find_if(fRows.begin(), fRows.end(), same); found != fRows.end()) placed.push_back(*found);
+    }
+    Show(field, std::move(placed));
+    if (selected >= 0) Select(selected);
+    if (hovered >= 0 && fWindow && fWindow->Lock()) {
+        fWindow->View()->SetHovered(hovered);
+        fWindow->Unlock();
+    }
 }
 
 void AddressSuggestions::Show(BRect field, std::vector<SuggestionRow> rows)

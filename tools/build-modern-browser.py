@@ -481,6 +481,8 @@ def main():
                    'src/core/PageProtections.cpp', 'src/core/PrivacyTest.cpp', 'src/ui/ShieldPanel.cpp', 'src/ui/BrowserWindowShields.cpp', 'src/ui/ContainerPreferences.cpp', 'src/ui/BrowserWindowContainers.cpp', 'src/ui/Vpn.cpp', 'src/ui/BrowserWindowVpn.cpp', 'src/ui/TranslateWindow.cpp', 'src/ui/LanguagePreferences.cpp',
                    # Fingerprinting protection (#322, #323).
                    'src/core/Fingerprinting.cpp', 'src/ui/FingerprintingPreferences.cpp', 'src/ui/ScrollingPanel.cpp', 'src/ui/SettingsSearch.cpp',
+                   # The address field's memory, site search and own engines (#721, #722).
+                   'src/ui/BrowserWindowAddressField.cpp', 'src/ui/SearchEnginePreferences.cpp', 'src/ui/SessionRequest.cpp',
                    # Link privacy, network settings and forgetting sites (#324-#329, #338).
                    'src/core/LinkPrivacy.cpp', 'src/core/NetworkSettings.cpp', 'src/core/SiteForgetting.cpp',
                    'src/core/Tor.cpp', 'src/ui/TorService.cpp', 'src/ui/BrowserWindowTor.cpp', 'src/ui/TorPreferences.cpp',

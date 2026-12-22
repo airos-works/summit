@@ -4,6 +4,8 @@
 #include "core/FeedPages.h"
 #include "core/TabTiling.h"
 #include "core/TabFreezing.h"
+#include "core/AddressField.h"
+#include "core/SiteSearch.h"
 #include "core/Suggest.h"
 #include "core/Shortcuts.h"
 #include "core/TabSelection.h"
@@ -1141,6 +1143,23 @@ private:
     // typed text and its completion).
     std::string fAddressTyped, fAddressShown;
     Autofill fAutofill;
+    // What the field remembers (#722) and site searches (#721),
+    // BrowserWindowAddressField.cpp.
+    void WatchTypedAddress(Tab& tab, const std::string& url, bool typed);
+    void TypedLoadStarted(const Tab& tab, const std::string& url);
+    void TypedAddressLanded(const Tab& tab, const std::string& url, const std::string& title, bool retitled);
+    TypedRedirectWatch fTypedWatch;
+    struct { int64 tab = 0; int loads = 0; std::string address; } fTypedLoad;
+    bool fNavigatingTyped = false;
+    std::string SiteSearchHint(const std::string& text) const;
+    bool EnterSiteSearch();
+    void LeaveSiteSearch(bool back = false);
+    void ShowSiteSuggestions(const std::string& typed);
+    void ShowSiteSearchChip();
+    SiteSearchMode fSiteSearch;
+    void AddSearchEngine();
+    bool SearchLinksResult(const BMessage& message);
+    std::string fSearchLinksURL;
     // Servers connected to ahead of time, by origin, and when.
     std::map<std::string, bigtime_t> fPreconnected;
     // When typing in the field last asked the engine for a spare web process.

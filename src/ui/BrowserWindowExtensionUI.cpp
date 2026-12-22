@@ -203,7 +203,8 @@ bool BrowserWindow::ShowOmniboxSuggestions(const std::string& typed)
         fOmniboxSuggestions.clear();
         fWebKitContext->NotifyExtensionUIEvent(extension.c_str(), "omnibox.inputStarted", "{}");
     }
-    if (text != fOmniboxText) {
+    const bool sameText = text == fOmniboxText;
+    if (!sameText) {
         fOmniboxText = text;
         fOmniboxRequest = ++sOmniboxRequests;
         const std::string changed = nlohmann::json{{"text", text}, {"request", fOmniboxRequest}}.dump();
@@ -244,7 +245,10 @@ bool BrowserWindow::ShowOmniboxSuggestions(const std::string& typed)
         row.url = row.fill;
         rows.push_back(std::move(row));
     }
-    fSuggestions->Show(fAddress->ConvertToScreen(fAddress->Bounds()), std::move(rows));
+    // The extension's own rows come after the text was shown.
+    const auto frame = fAddress->ConvertToScreen(fAddress->Bounds());
+    if (sameText) fSuggestions->Update(frame, std::move(rows));
+    else fSuggestions->Show(frame, std::move(rows));
     return true;
 }
 
