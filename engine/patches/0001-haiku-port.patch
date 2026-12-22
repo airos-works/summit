@@ -41136,7 +41136,7 @@ index 02b7e08be26021d346c42ff30292e1c29f587dc3..2dcee2f3143d237de0aeca8d20dcbc90
  }
  
 diff --git a/Source/WebCore/html/canvas/WebGLRenderingContextBase.cpp b/Source/WebCore/html/canvas/WebGLRenderingContextBase.cpp
-index 16ea026892e462abaca9a7f4e333d18930069c3d..c2546fdab62ae424c60a170251834935cf72ccd2 100644
+index 16ea026892e462abaca9a7f4e333d18930069c3d..67fb6fb5fd3c6b8b6eb24f747a0493f9a232c0be 100644
 --- a/Source/WebCore/html/canvas/WebGLRenderingContextBase.cpp
 +++ b/Source/WebCore/html/canvas/WebGLRenderingContextBase.cpp
 @@ -26,9 +26,15 @@
@@ -41312,7 +41312,7 @@ index 16ea026892e462abaca9a7f4e333d18930069c3d..c2546fdab62ae424c60a170251834935
  void WebGLRenderingContextBase::readPixels(GCGLint x, GCGLint y, GCGLsizei width, GCGLsizei height, GCGLenum format, GCGLenum type, RefPtr<ArrayBufferView>&& maybePixels)
  {
      if (isContextLost())
-@@ -3209,11 +3321,79 @@ void WebGLRenderingContextBase::readPixels(GCGLint x, GCGLint y, GCGLsizei width
+@@ -3209,12 +3321,80 @@ void WebGLRenderingContextBase::readPixels(GCGLint x, GCGLint y, GCGLsizei width
              return;
          clearIfComposited(CallerTypeOther);
      }
@@ -41365,8 +41365,8 @@ index 16ea026892e462abaca9a7f4e333d18930069c3d..c2546fdab62ae424c60a170251834935
 +        return salt;
 +    m_exemptReadbackPixels += pixels;
 +    return std::nullopt;
-+}
-+
+ }
+ 
 +ReadbackElement WebGLRenderingContextBase::readbackElementForType(GCGLenum type)
 +{
 +    switch (type) {
@@ -41387,11 +41387,12 @@ index 16ea026892e462abaca9a7f4e333d18930069c3d..c2546fdab62ae424c60a170251834935
 +    default:
 +        return ReadbackElement::Int;
 +    }
- }
++}
 +#endif
- 
++
  void WebGLRenderingContextBase::renderbufferStorage(GCGLenum target, GCGLenum internalformat, GCGLsizei width, GCGLsizei height)
  {
+     auto functionName = "renderbufferStorage"_s;
 @@ -4652,6 +4832,16 @@ RefPtr<NativeImage> WebGLRenderingContextBase::drawImageIntoBuffer(const Drawabl
  
  RefPtr<NativeImage> WebGLRenderingContextBase::videoFrameToNativeImage(HTMLVideoElement& video, ASCIILiteral functionName)
@@ -41409,7 +41410,42 @@ index 16ea026892e462abaca9a7f4e333d18930069c3d..c2546fdab62ae424c60a170251834935
      RefPtr<ImageBuffer> imageBuffer;
      // FIXME: When texImage2D is passed an HTMLVideoElement, implementations
      // interoperably use the native RGB color values of the video frame (e.g.
-@@ -6203,6 +6393,16 @@ Lock& WebGLRenderingContextBase::objectGraphLock()
+@@ -5180,10 +5370,33 @@ bool WebGLRenderingContextBase::isContextUnrecoverablyLost() const
+     return isContextLost() && !m_contextLostState->restoreRequested;
+ }
+ 
++#if PLATFORM(HAIKU)
++// With the page composited in the GPU process (SUMMIT_GPU_PROCESS_COMPOSITING=1,
++// docs/gpu-process.md), a GPU process that exits takes the WebGL contexts and
++// the compositor with it. The page is then repainted in full, which configures
++// every canvas's layer again: without a delegate here, that took the last
++// frame, which the web process still has, from a canvas whose page does not
++// restore its context. The lost context's delegate has no new frame, so the
++// layer keeps what it shows until the context is restored.
++static bool keepsLastFrameWhenLostHaiku()
++{
++    static const bool keeps = [] {
++        const char* value = getenv("SUMMIT_GPU_PROCESS_COMPOSITING");
++        return value && !strcmp(value, "1");
++    }();
++    return keeps;
++}
++#endif
++
+ RefPtr<GraphicsLayerContentsDisplayDelegate> WebGLRenderingContextBase::layerContentsDisplayDelegate()
+ {
+-    if (isContextLost())
++    if (isContextLost()) {
++#if PLATFORM(HAIKU)
++        if (keepsLastFrameWhenLostHaiku() && htmlCanvas() && m_context)
++            return protect(graphicsContextGL())->layerContentsDisplayDelegate();
++#endif
+         return nullptr;
++    }
+     return protect(graphicsContextGL())->layerContentsDisplayDelegate();
+ }
+ 
+@@ -6203,6 +6416,16 @@ Lock& WebGLRenderingContextBase::objectGraphLock()
      return m_objectGraphLock;
  }
  
@@ -41426,7 +41462,7 @@ index 16ea026892e462abaca9a7f4e333d18930069c3d..c2546fdab62ae424c60a170251834935
  void WebGLRenderingContextBase::prepareForDisplay()
  {
      if (!m_context || !m_compositingResultsNeedUpdating)
-@@ -6216,6 +6416,7 @@ void WebGLRenderingContextBase::prepareForDisplay()
+@@ -6216,6 +6439,7 @@ void WebGLRenderingContextBase::prepareForDisplay()
      m_defaultFramebuffer->markAllUnpreservedBuffersDirty();
  
      m_compositingResultsNeedUpdating = false;
@@ -61006,7 +61042,7 @@ index 8d340a5a66d20c4e39137d6104c249b5197ef598..b39ee0e8d7aad1fe49213b148ccb9989
  
      struct {
 diff --git a/Source/WebCore/platform/graphics/coordinated/CoordinatedPlatformLayerBuffer.h b/Source/WebCore/platform/graphics/coordinated/CoordinatedPlatformLayerBuffer.h
-index 59bc88e664dc286b8a2c2fbb6b4cfd5d6acc9f2d..27150ec462cf4de1a4ced540a1dab120561b4f96 100644
+index 59bc88e664dc286b8a2c2fbb6b4cfd5d6acc9f2d..18af66c720f26d37863312fee32c2447f7a91f1a 100644
 --- a/Source/WebCore/platform/graphics/coordinated/CoordinatedPlatformLayerBuffer.h
 +++ b/Source/WebCore/platform/graphics/coordinated/CoordinatedPlatformLayerBuffer.h
 @@ -27,7 +27,11 @@
@@ -61042,14 +61078,16 @@ index 59bc88e664dc286b8a2c2fbb6b4cfd5d6acc9f2d..27150ec462cf4de1a4ced540a1dab120
  
      Type type() const { return m_type; }
      const IntSize& size() const LIFETIME_BOUND { return m_size; }
-@@ -103,6 +120,17 @@ public:
+@@ -103,6 +120,19 @@ public:
      virtual sk_sp<SkImage> skiaImage() { return nullptr; }
  #endif
  
 +#if USE(SUMMIT)
 +    // A WebGL frame that the GPU process made (#475 step 4): a compositor
-+    // there takes it by these, not by its pixels.
++    // there takes it by these, not by its pixels. The name ends with the
++    // GPU process that keeps the frame, so it says which connection it is of.
 +    struct RemoteDisplaySummit {
++        uint64_t connection { 0 };
 +        uint64_t context { 0 };
 +        uint64_t version { 0 };
 +    };
@@ -61060,7 +61098,7 @@ index 59bc88e664dc286b8a2c2fbb6b4cfd5d6acc9f2d..27150ec462cf4de1a4ced540a1dab120
  protected:
  #if USE(TEXTURE_MAPPER)
      CoordinatedPlatformLayerBuffer(Type type, const IntSize& size, OptionSet<TextureMapperFlags> flags, std::unique_ptr<GLFence>&& fence)
-@@ -148,6 +176,9 @@ protected:
+@@ -148,6 +178,9 @@ protected:
  
      Type m_type;
      IntSize m_size;
@@ -61070,7 +61108,7 @@ index 59bc88e664dc286b8a2c2fbb6b4cfd5d6acc9f2d..27150ec462cf4de1a4ced540a1dab120
  #if USE(TEXTURE_MAPPER)
      OptionSet<TextureMapperFlags> m_flags;
      std::unique_ptr<GLFence> m_fence;
-@@ -155,6 +186,9 @@ protected:
+@@ -155,6 +188,9 @@ protected:
      AlphaMode m_alphaMode { AlphaMode::Opaque };
      Rotation m_rotation { Rotation::None };
  #endif
@@ -102180,7 +102218,7 @@ index 0000000000000000000000000000000000000000..684281a320d85cb0e0388f43e5a660d0
 +
 +#endif // USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER)
 diff --git a/Source/WebCore/platform/graphics/texmap/coordinated/CoordinatedPlatformLayerTextureMapper.cpp b/Source/WebCore/platform/graphics/texmap/coordinated/CoordinatedPlatformLayerTextureMapper.cpp
-index a67a5246ddf230259fcbd154dcf00a86b20717a4..ec661db28308cc744b6eae4c3ba8a3bd9ef145fb 100644
+index a67a5246ddf230259fcbd154dcf00a86b20717a4..2578b858a36f96519cde422a23e6bbafd9dea42d 100644
 --- a/Source/WebCore/platform/graphics/texmap/coordinated/CoordinatedPlatformLayerTextureMapper.cpp
 +++ b/Source/WebCore/platform/graphics/texmap/coordinated/CoordinatedPlatformLayerTextureMapper.cpp
 @@ -42,6 +42,12 @@
@@ -102212,7 +102250,7 @@ index a67a5246ddf230259fcbd154dcf00a86b20717a4..ec661db28308cc744b6eae4c3ba8a3bd
      return *m_target;
  }
  
-@@ -131,6 +143,52 @@ void CoordinatedPlatformLayer::invalidateTarget()
+@@ -131,6 +143,53 @@ void CoordinatedPlatformLayer::invalidateTarget()
      m_target = nullptr;
  }
  
@@ -102225,8 +102263,9 @@ index a67a5246ddf230259fcbd154dcf00a86b20717a4..ec661db28308cc744b6eae4c3ba8a3bd
 +        m_backingStore = nullptr;
 +        m_imageBackingStore.committed = nullptr;
 +        // The buffer shown (a video frame) is composited again with the rest
-+        // of the layer when the page is shown (resetBackingStoreAfterContextLossHaiku()).
-+        if (m_contentsBuffer.committed && !m_contentsBuffer.pending)
++        // of the layer when the page is shown (resetBackingStoreAfterContextLossHaiku()),
++        // unless the page has cleared it since.
++        if (m_contentsBuffer.committed && !m_contentsBuffer.pending && !m_pendingChanges.contains(Change::ContentsBuffer))
 +            m_contentsBuffer.pending = WTF::move(m_contentsBuffer.committed);
 +        m_contentsBuffer.committed = nullptr;
 +        m_contentsBuffer.hasCommitted = false;
@@ -102265,7 +102304,7 @@ index a67a5246ddf230259fcbd154dcf00a86b20717a4..ec661db28308cc744b6eae4c3ba8a3bd
  void CoordinatedPlatformLayer::invalidateClient()
  {
      ASSERT(isMainThread());
-@@ -321,6 +379,19 @@ void CoordinatedPlatformLayer::setTransformedVisibleRect(IntRect&& transformedVi
+@@ -321,6 +380,19 @@ void CoordinatedPlatformLayer::setTransformedVisibleRect(IntRect&& transformedVi
      m_needsTilesUpdate = true;
  }
  
@@ -102285,7 +102324,7 @@ index a67a5246ddf230259fcbd154dcf00a86b20717a4..ec661db28308cc744b6eae4c3ba8a3bd
  #if ENABLE(SCROLLING_THREAD)
  void CoordinatedPlatformLayer::setScrollingNodeID(std::optional<ScrollingNodeID> nodeID)
  {
-@@ -349,6 +420,7 @@ void CoordinatedPlatformLayer::setMasksToBounds(bool masksToBounds)
+@@ -349,6 +421,7 @@ void CoordinatedPlatformLayer::setMasksToBounds(bool masksToBounds)
  
      m_masksToBounds = masksToBounds;
      m_pendingChanges.add(Change::MasksToBounds);
@@ -102293,7 +102332,7 @@ index a67a5246ddf230259fcbd154dcf00a86b20717a4..ec661db28308cc744b6eae4c3ba8a3bd
      notifyCompositionRequired();
  }
  
-@@ -410,6 +482,7 @@ void CoordinatedPlatformLayer::setBlendMode(BlendMode blendMode)
+@@ -410,6 +483,7 @@ void CoordinatedPlatformLayer::setBlendMode(BlendMode blendMode)
  
      m_blendMode = blendMode;
      m_pendingChanges.add(Change::BlendMode);
@@ -102301,7 +102340,7 @@ index a67a5246ddf230259fcbd154dcf00a86b20717a4..ec661db28308cc744b6eae4c3ba8a3bd
      notifyCompositionRequired();
  }
  
-@@ -421,6 +494,7 @@ void CoordinatedPlatformLayer::setContentsVisible(bool contentsVisible)
+@@ -421,6 +495,7 @@ void CoordinatedPlatformLayer::setContentsVisible(bool contentsVisible)
  
      m_contentsVisible = contentsVisible;
      m_pendingChanges.add(Change::ContentsVisible);
@@ -102309,7 +102348,7 @@ index a67a5246ddf230259fcbd154dcf00a86b20717a4..ec661db28308cc744b6eae4c3ba8a3bd
      notifyCompositionRequired();
  }
  
-@@ -439,6 +513,7 @@ void CoordinatedPlatformLayer::setContentsOpaque(bool contentsOpaque)
+@@ -439,6 +514,7 @@ void CoordinatedPlatformLayer::setContentsOpaque(bool contentsOpaque)
      m_contentsOpaque = contentsOpaque;
      m_pendingChanges.add(Change::ContentsOpaque);
      // FIXME: request a full repaint?
@@ -102317,7 +102356,7 @@ index a67a5246ddf230259fcbd154dcf00a86b20717a4..ec661db28308cc744b6eae4c3ba8a3bd
      notifyCompositionRequired();
  }
  
-@@ -450,6 +525,7 @@ void CoordinatedPlatformLayer::setContentsRect(const FloatRect& contentsRect)
+@@ -450,6 +526,7 @@ void CoordinatedPlatformLayer::setContentsRect(const FloatRect& contentsRect)
  
      m_contentsRect = contentsRect;
      m_pendingChanges.add(Change::ContentsRect);
@@ -102325,7 +102364,7 @@ index a67a5246ddf230259fcbd154dcf00a86b20717a4..ec661db28308cc744b6eae4c3ba8a3bd
      notifyCompositionRequired();
  }
  
-@@ -461,6 +537,7 @@ void CoordinatedPlatformLayer::setContentsRectClipsDescendants(bool contentsRect
+@@ -461,6 +538,7 @@ void CoordinatedPlatformLayer::setContentsRectClipsDescendants(bool contentsRect
  
      m_contentsRectClipsDescendants = contentsRectClipsDescendants;
      m_pendingChanges.add(Change::ContentsRectClipsDescendants);
@@ -102333,7 +102372,7 @@ index a67a5246ddf230259fcbd154dcf00a86b20717a4..ec661db28308cc744b6eae4c3ba8a3bd
      notifyCompositionRequired();
  }
  
-@@ -472,6 +549,7 @@ void CoordinatedPlatformLayer::setContentsClippingRect(const FloatRoundedRect& c
+@@ -472,6 +550,7 @@ void CoordinatedPlatformLayer::setContentsClippingRect(const FloatRoundedRect& c
  
      m_contentsClippingRect = contentsClippingRect;
      m_pendingChanges.add(Change::ContentsClippingRect);
@@ -102341,7 +102380,7 @@ index a67a5246ddf230259fcbd154dcf00a86b20717a4..ec661db28308cc744b6eae4c3ba8a3bd
      notifyCompositionRequired();
  }
  
-@@ -483,6 +561,7 @@ void CoordinatedPlatformLayer::setContentsClipShapePath(const Path& path)
+@@ -483,6 +562,7 @@ void CoordinatedPlatformLayer::setContentsClipShapePath(const Path& path)
  
      m_contentsClipShapePath = path;
      m_pendingChanges.add(Change::ContentsClipShapePath);
@@ -102349,7 +102388,7 @@ index a67a5246ddf230259fcbd154dcf00a86b20717a4..ec661db28308cc744b6eae4c3ba8a3bd
      notifyCompositionRequired();
  }
  
-@@ -513,32 +592,35 @@ void CoordinatedPlatformLayer::setContentsBuffer(std::unique_ptr<CoordinatedPlat
+@@ -513,32 +593,35 @@ void CoordinatedPlatformLayer::setContentsBuffer(std::unique_ptr<CoordinatedPlat
      m_contentsBuffer.pending = WTF::move(buffer);
      m_pendingChanges.add(Change::ContentsBuffer);
  
@@ -102399,7 +102438,7 @@ index a67a5246ddf230259fcbd154dcf00a86b20717a4..ec661db28308cc744b6eae4c3ba8a3bd
  }
  
  void CoordinatedPlatformLayer::setVideoContentsBuffer(std::unique_ptr<CoordinatedPlatformLayerBuffer>&& buffer, RequireComposition requireComposition)
-@@ -571,6 +653,24 @@ void CoordinatedPlatformLayer::discardVideoContentsBuffer()
+@@ -571,6 +654,24 @@ void CoordinatedPlatformLayer::discardVideoContentsBuffer()
      m_videoContents.buffer = std::nullopt;
  }
  
@@ -102424,7 +102463,7 @@ index a67a5246ddf230259fcbd154dcf00a86b20717a4..ec661db28308cc744b6eae4c3ba8a3bd
  void CoordinatedPlatformLayer::setContentsImage(NativeImage* image)
  {
      assertIsHeld(m_lock);
-@@ -586,6 +686,7 @@ void CoordinatedPlatformLayer::setContentsImage(NativeImage* image)
+@@ -586,6 +687,7 @@ void CoordinatedPlatformLayer::setContentsImage(NativeImage* image)
          m_imageBackingStore.current = nullptr;
      }
      m_pendingChanges.add(Change::ContentsImage);
@@ -102432,7 +102471,7 @@ index a67a5246ddf230259fcbd154dcf00a86b20717a4..ec661db28308cc744b6eae4c3ba8a3bd
      notifyCompositionRequired();
  }
  
-@@ -608,6 +709,7 @@ void CoordinatedPlatformLayer::setContentsTileSize(const FloatSize& contentsTile
+@@ -608,6 +710,7 @@ void CoordinatedPlatformLayer::setContentsTileSize(const FloatSize& contentsTile
  
      m_contentsTileSize = contentsTileSize;
      m_pendingChanges.add(Change::ContentsTiling);
@@ -102440,7 +102479,7 @@ index a67a5246ddf230259fcbd154dcf00a86b20717a4..ec661db28308cc744b6eae4c3ba8a3bd
      notifyCompositionRequired();
  }
  
-@@ -619,6 +721,7 @@ void CoordinatedPlatformLayer::setContentsTilePhase(const FloatSize& contentsTil
+@@ -619,6 +722,7 @@ void CoordinatedPlatformLayer::setContentsTilePhase(const FloatSize& contentsTil
  
      m_contentsTilePhase = contentsTilePhase;
      m_pendingChanges.add(Change::ContentsTiling);
@@ -102448,7 +102487,7 @@ index a67a5246ddf230259fcbd154dcf00a86b20717a4..ec661db28308cc744b6eae4c3ba8a3bd
      notifyCompositionRequired();
  }
  
-@@ -631,8 +734,64 @@ void CoordinatedPlatformLayer::setDirtyRegion(Damage&& damage)
+@@ -631,8 +735,64 @@ void CoordinatedPlatformLayer::setDirtyRegion(Damage&& damage)
          m_dirtyRegion = WTF::move(dirtyRegion);
          notifyCompositionRequired();
      }
@@ -102513,7 +102552,7 @@ index a67a5246ddf230259fcbd154dcf00a86b20717a4..ec661db28308cc744b6eae4c3ba8a3bd
  void CoordinatedPlatformLayer::setFilters(const FilterOperations& filters)
  {
      assertIsHeld(m_lock);
-@@ -641,6 +800,7 @@ void CoordinatedPlatformLayer::setFilters(const FilterOperations& filters)
+@@ -641,6 +801,7 @@ void CoordinatedPlatformLayer::setFilters(const FilterOperations& filters)
  
      m_filters = filters;
      m_pendingChanges.add(Change::Filters);
@@ -102521,7 +102560,7 @@ index a67a5246ddf230259fcbd154dcf00a86b20717a4..ec661db28308cc744b6eae4c3ba8a3bd
      notifyCompositionRequired();
  }
  
-@@ -652,6 +812,7 @@ void CoordinatedPlatformLayer::setMask(CoordinatedPlatformLayer* mask)
+@@ -652,6 +813,7 @@ void CoordinatedPlatformLayer::setMask(CoordinatedPlatformLayer* mask)
  
      m_mask = mask;
      m_pendingChanges.add(Change::Mask);
@@ -102529,7 +102568,7 @@ index a67a5246ddf230259fcbd154dcf00a86b20717a4..ec661db28308cc744b6eae4c3ba8a3bd
      notifyCompositionRequired();
  }
  
-@@ -669,6 +830,7 @@ void CoordinatedPlatformLayer::setReplica(CoordinatedPlatformLayer* replica)
+@@ -669,6 +831,7 @@ void CoordinatedPlatformLayer::setReplica(CoordinatedPlatformLayer* replica)
  
      m_replica = replica;
      m_pendingChanges.add(Change::Replica);
@@ -102537,7 +102576,7 @@ index a67a5246ddf230259fcbd154dcf00a86b20717a4..ec661db28308cc744b6eae4c3ba8a3bd
      notifyCompositionRequired();
  }
  
-@@ -686,6 +848,7 @@ void CoordinatedPlatformLayer::notifyBackdropFiltersChanged()
+@@ -686,6 +849,7 @@ void CoordinatedPlatformLayer::notifyBackdropFiltersChanged()
  {
      assertIsHeld(m_lock);
      m_pendingChanges.add(Change::Backdrop);
@@ -102545,7 +102584,7 @@ index a67a5246ddf230259fcbd154dcf00a86b20717a4..ec661db28308cc744b6eae4c3ba8a3bd
      notifyCompositionRequired();
  }
  
-@@ -697,6 +860,7 @@ void CoordinatedPlatformLayer::setBackdropRect(const FloatRoundedRect& backdropR
+@@ -697,6 +861,7 @@ void CoordinatedPlatformLayer::setBackdropRect(const FloatRoundedRect& backdropR
  
      m_backdropRect = backdropRect;
      m_pendingChanges.add(Change::BackdropRect);
@@ -102553,7 +102592,7 @@ index a67a5246ddf230259fcbd154dcf00a86b20717a4..ec661db28308cc744b6eae4c3ba8a3bd
      notifyCompositionRequired();
  }
  
-@@ -708,6 +872,7 @@ void CoordinatedPlatformLayer::setBackdropShapePath(const Path& path)
+@@ -708,6 +873,7 @@ void CoordinatedPlatformLayer::setBackdropShapePath(const Path& path)
  
      m_backdropShapePath = path;
      m_pendingChanges.add(Change::BackdropShapePath);
@@ -102561,7 +102600,7 @@ index a67a5246ddf230259fcbd154dcf00a86b20717a4..ec661db28308cc744b6eae4c3ba8a3bd
      notifyCompositionRequired();
  }
  
-@@ -798,6 +963,7 @@ void CoordinatedPlatformLayer::setClipPath(const Path& path, WindRule windRule)
+@@ -798,6 +964,7 @@ void CoordinatedPlatformLayer::setClipPath(const Path& path, WindRule windRule)
      m_clipPath.path = path;
      m_clipPath.windRule = windRule;
      m_pendingChanges.add(Change::ClipPath);
@@ -102569,7 +102608,7 @@ index a67a5246ddf230259fcbd154dcf00a86b20717a4..ec661db28308cc744b6eae4c3ba8a3bd
  }
  
  void CoordinatedPlatformLayer::setDebugBorder(Color&& borderColor, float borderWidth)
-@@ -868,8 +1034,31 @@ void CoordinatedPlatformLayer::updateBackingStore()
+@@ -868,8 +1035,31 @@ void CoordinatedPlatformLayer::updateBackingStore()
          backingStoreProxy = m_backingStoreProxy;
      }
  
@@ -102601,7 +102640,7 @@ index a67a5246ddf230259fcbd154dcf00a86b20717a4..ec661db28308cc744b6eae4c3ba8a3bd
      m_dirtyRegion.clear();
      m_needsTilesUpdate = false;
      m_pendingTilesCreation = updateResult.contains(CoordinatedBackingStoreProxy::UpdateResult::TilesPending);
-@@ -877,6 +1066,11 @@ void CoordinatedPlatformLayer::updateBackingStore()
+@@ -877,6 +1067,11 @@ void CoordinatedPlatformLayer::updateBackingStore()
      bool tilesChanged = updateResult.contains(CoordinatedBackingStoreProxy::UpdateResult::TilesChanged);
      {
          Locker locker { m_lock };
@@ -102613,7 +102652,7 @@ index a67a5246ddf230259fcbd154dcf00a86b20717a4..ec661db28308cc744b6eae4c3ba8a3bd
          if (tilesChanged) {
              if (m_repaintCount != -1 && updateResult.contains(CoordinatedBackingStoreProxy::UpdateResult::BuffersChanged)) {
                  m_repaintCount = m_owner->incrementRepaintCount();
-@@ -1056,8 +1250,12 @@ void CoordinatedPlatformLayer::flushCompositingState(const OptionSet<Composition
+@@ -1056,8 +1251,12 @@ void CoordinatedPlatformLayer::flushCompositingState(const OptionSet<Composition
  {
      ASSERT(!isMainThread());
      Locker locker { m_lock };
@@ -102628,7 +102667,7 @@ index a67a5246ddf230259fcbd154dcf00a86b20717a4..ec661db28308cc744b6eae4c3ba8a3bd
  
      flushCompositingStateOnTarget(reasons, ensureTarget());
  }
-@@ -1139,12 +1337,21 @@ void CoordinatedPlatformLayer::flushCompositingStateOnTarget(const OptionSet<Com
+@@ -1139,12 +1338,21 @@ void CoordinatedPlatformLayer::flushCompositingStateOnTarget(const OptionSet<Com
              m_pendingChanges.remove(Change::Opacity);
          }
  
@@ -102650,7 +102689,7 @@ index a67a5246ddf230259fcbd154dcf00a86b20717a4..ec661db28308cc744b6eae4c3ba8a3bd
  
                  if (auto* animatedBackingStoreClient = m_backingStoreProxy->animatedBackingStoreClient())
                      layer.setAnimatedBackingStoreClient(animatedBackingStoreClient);
-@@ -1152,6 +1359,10 @@ void CoordinatedPlatformLayer::flushCompositingStateOnTarget(const OptionSet<Com
+@@ -1152,6 +1360,10 @@ void CoordinatedPlatformLayer::flushCompositingStateOnTarget(const OptionSet<Com
                  layer.setBackingStore(nullptr);
                  layer.setAnimatedBackingStoreClient(nullptr);
                  m_backingStore = nullptr;
@@ -102661,7 +102700,7 @@ index a67a5246ddf230259fcbd154dcf00a86b20717a4..ec661db28308cc744b6eae4c3ba8a3bd
              }
              m_pendingChanges.remove(Change::BackingStore);
          }
-@@ -1187,6 +1398,14 @@ void CoordinatedPlatformLayer::flushCompositingStateOnTarget(const OptionSet<Com
+@@ -1187,6 +1399,14 @@ void CoordinatedPlatformLayer::flushCompositingStateOnTarget(const OptionSet<Com
              m_pendingChanges.remove(Change::ContentsColor);
          }
  
@@ -102676,7 +102715,7 @@ index a67a5246ddf230259fcbd154dcf00a86b20717a4..ec661db28308cc744b6eae4c3ba8a3bd
          if (m_pendingChanges.contains(Change::Filters)) {
              layer.setFilters(m_filters);
              m_pendingChanges.remove(Change::Filters);
-@@ -1202,6 +1421,11 @@ void CoordinatedPlatformLayer::flushCompositingStateOnTarget(const OptionSet<Com
+@@ -1202,6 +1422,11 @@ void CoordinatedPlatformLayer::flushCompositingStateOnTarget(const OptionSet<Com
              m_pendingChanges.remove(Change::Replica);
          }
  
@@ -102688,7 +102727,7 @@ index a67a5246ddf230259fcbd154dcf00a86b20717a4..ec661db28308cc744b6eae4c3ba8a3bd
          if (m_pendingChanges.contains(Change::Backdrop)) {
              layer.setBackdropLayer(m_backdrop ? &m_backdrop->ensureTarget() : nullptr);
              m_pendingChanges.remove(Change::Backdrop);
-@@ -1255,11 +1479,41 @@ void CoordinatedPlatformLayer::flushCompositingStateOnTarget(const OptionSet<Com
+@@ -1255,11 +1480,41 @@ void CoordinatedPlatformLayer::flushCompositingStateOnTarget(const OptionSet<Com
      }
  
      if (reasons.containsAny({ CompositionReason::RenderingUpdate, CompositionReason::VideoFrame, CompositionReason::AsyncScrolling })) {
@@ -102730,7 +102769,7 @@ index a67a5246ddf230259fcbd154dcf00a86b20717a4..ec661db28308cc744b6eae4c3ba8a3bd
  
          if (m_contentsBuffer.committed)
              layer.setContentsLayer(m_contentsBuffer.committed.get());
-@@ -1271,6 +1525,315 @@ void CoordinatedPlatformLayer::flushCompositingStateOnTarget(const OptionSet<Com
+@@ -1271,6 +1526,315 @@ void CoordinatedPlatformLayer::flushCompositingStateOnTarget(const OptionSet<Com
      }
  }
  
@@ -147700,7 +147739,7 @@ index 0425f694f09302ba4faa069c2a8b423e4f5c30c2..c0876d3515165b14f5d531cc981d77cc
      WebExtensionAPIStorage \
      WebExtensionAPIStorageArea \
 diff --git a/Source/WebKit/GPUProcess/GPUConnectionToWebProcess.cpp b/Source/WebKit/GPUProcess/GPUConnectionToWebProcess.cpp
-index fff17851626ac739ecbb22df236e53aec9220971..a12181f0a35c6a92b263f8223f580395b6a5481f 100644
+index fff17851626ac739ecbb22df236e53aec9220971..5023da7a362ccf9eff69c519c350c7a1d3ced2d0 100644
 --- a/Source/WebKit/GPUProcess/GPUConnectionToWebProcess.cpp
 +++ b/Source/WebKit/GPUProcess/GPUConnectionToWebProcess.cpp
 @@ -58,6 +58,9 @@
@@ -147723,7 +147762,17 @@ index fff17851626ac739ecbb22df236e53aec9220971..a12181f0a35c6a92b263f8223f580395
          case CaptureDevice::DeviceType::SystemAudio:
          case CaptureDevice::DeviceType::Unknown:
          case CaptureDevice::DeviceType::Speaker:
-@@ -444,6 +450,9 @@ void GPUConnectionToWebProcess::didClose(IPC::Connection& connection)
+@@ -318,6 +324,9 @@ GPUConnectionToWebProcess::GPUConnectionToWebProcess(GPUProcess& gpuProcess, Web
+     , m_gpuProcess(gpuProcess)
+     , m_webProcessIdentifier(webProcessIdentifier)
+     , m_webProcessIdentity(adjustProcessIdentityIfNeeded(WTF::move(parameters.webProcessIdentity)))
++#if USE(SUMMIT) && PLATFORM(HAIKU)
++    , m_webProcessTeamHaiku(parameters.webProcessTeamHaiku)
++#endif
+ #if ENABLE(VIDEO)
+     , m_remoteMediaPlayerManagerProxy(RemoteMediaPlayerManagerProxy::create(*this))
+ #endif
+@@ -444,6 +453,9 @@ void GPUConnectionToWebProcess::didClose(IPC::Connection& connection)
  #if ENABLE(WEBGPU)
      // RemoteGPU objects maintains ref to RemoteRenderingBackend objects so drop them first.
      m_remoteGPUMap.clear();
@@ -147733,7 +147782,7 @@ index fff17851626ac739ecbb22df236e53aec9220971..a12181f0a35c6a92b263f8223f580395
  #endif
      // RemoteRenderingBackend objects ref their GPUConnectionToWebProcess so we need to make sure
      // to break the reference cycle by destroying them.
-@@ -539,6 +548,10 @@ bool GPUConnectionToWebProcess::allowsExitUnderMemoryPressure() const
+@@ -539,6 +551,10 @@ bool GPUConnectionToWebProcess::allowsExitUnderMemoryPressure() const
  {
      if (hasOutstandingRenderingResourceUsage())
          return false;
@@ -147744,7 +147793,7 @@ index fff17851626ac739ecbb22df236e53aec9220971..a12181f0a35c6a92b263f8223f580395
  
  #if PLATFORM(COCOA)
      return false;
-@@ -592,6 +605,10 @@ Logger& GPUConnectionToWebProcess::logger()
+@@ -592,6 +608,10 @@ Logger& GPUConnectionToWebProcess::logger()
  void GPUConnectionToWebProcess::didReceiveInvalidMessage(IPC::Connection&, IPC::MessageName messageName, const Vector<uint32_t>&)
  {
      RELEASE_LOG_FAULT_WITH_PAYLOAD(IPC, "Received an invalid message %s (%u) from WebContent process %" PRIu64 ", requesting for it to be terminated.", description(messageName), static_cast<unsigned>(messageName), m_webProcessIdentifier.toUInt64());
@@ -147755,7 +147804,7 @@ index fff17851626ac739ecbb22df236e53aec9220971..a12181f0a35c6a92b263f8223f580395
      terminateWebProcess(messageName);
  }
  
-@@ -770,6 +787,23 @@ void GPUConnectionToWebProcess::releaseGraphicsContextGLForTesting(RemoteGraphic
+@@ -770,6 +790,23 @@ void GPUConnectionToWebProcess::releaseGraphicsContextGLForTesting(RemoteGraphic
  }
  #endif
  
@@ -147780,7 +147829,7 @@ index fff17851626ac739ecbb22df236e53aec9220971..a12181f0a35c6a92b263f8223f580395
  {
      auto it = m_remoteRenderingBackendMap.find(renderingBackendIdentifier);
 diff --git a/Source/WebKit/GPUProcess/GPUConnectionToWebProcess.h b/Source/WebKit/GPUProcess/GPUConnectionToWebProcess.h
-index b7b15838659e792cbcbded9679e7570b06e8f522..90a746596a26cd7c6de3dcea2fe9a9a9f7a3c2f5 100644
+index b7b15838659e792cbcbded9679e7570b06e8f522..01590c093f97fa1466ef5fe5736bd38a19352df4 100644
 --- a/Source/WebKit/GPUProcess/GPUConnectionToWebProcess.h
 +++ b/Source/WebKit/GPUProcess/GPUConnectionToWebProcess.h
 @@ -145,6 +145,9 @@ class RemoteVideoFrameObjectHeap;
@@ -147793,7 +147842,17 @@ index b7b15838659e792cbcbded9679e7570b06e8f522..90a746596a26cd7c6de3dcea2fe9a9a9
  #endif
  
  class GPUConnectionToWebProcess
-@@ -326,6 +329,10 @@ private:
+@@ -185,6 +188,9 @@ public:
+     IPC::MessageReceiverMap& messageReceiverMap() LIFETIME_BOUND { return m_messageReceiverMap; }
+     GPUProcess& gpuProcess() LIFETIME_BOUND { return m_gpuProcess.get(); }
+     WebCore::ProcessIdentifier webProcessIdentifier() const { return m_webProcessIdentifier; }
++#if USE(SUMMIT) && PLATFORM(HAIKU)
++    int32_t webProcessTeamHaiku() const { return m_webProcessTeamHaiku; }
++#endif
+ 
+     struct NowPlayingCandidate {
+         WTF_MAKE_STRUCT_TZONE_ALLOCATED(NowPlayingCandidate);
+@@ -326,6 +332,10 @@ private:
  
      void createRenderingBackend(RemoteRenderingBackendIdentifier, IPC::StreamServerConnection::Handle&&);
      void releaseRenderingBackend(RemoteRenderingBackendIdentifier);
@@ -147804,7 +147863,17 @@ index b7b15838659e792cbcbded9679e7570b06e8f522..90a746596a26cd7c6de3dcea2fe9a9a9
  
  #if ENABLE(WEBGL)
      void createGraphicsContextGL(RemoteGraphicsContextGLIdentifier, WebCore::GraphicsContextGLAttributes, RemoteRenderingBackendIdentifier, IPC::StreamServerConnection::Handle&&);
-@@ -454,6 +461,9 @@ private:
+@@ -406,6 +416,9 @@ private:
+     const Ref<GPUProcess> m_gpuProcess;
+     const WebCore::ProcessIdentifier m_webProcessIdentifier;
+     const WebCore::ProcessIdentity m_webProcessIdentity;
++#if USE(SUMMIT) && PLATFORM(HAIKU)
++    const int32_t m_webProcessTeamHaiku { -1 };
++#endif
+ #if ENABLE(WEB_AUDIO)
+     const std::unique_ptr<RemoteAudioDestinationManager> m_remoteAudioDestinationManager;
+ #endif
+@@ -454,6 +467,9 @@ private:
      using RemoteGPUMap = HashMap<RemoteGPUIdentifier, IPC::ScopedActiveMessageReceiveQueue<RemoteGPU>>;
      RemoteGPUMap m_remoteGPUMap;
  #endif
@@ -147874,10 +147943,10 @@ index 62f5f4a92f6f4bda7121828b57d4423beedf32d9..0adcddbeb2ae342576e0f5fbbcc3eb90
  void GPUProcess::stopRunLoop()
 diff --git a/Source/WebKit/GPUProcess/graphics/RemoteCompositorHaiku.cpp b/Source/WebKit/GPUProcess/graphics/RemoteCompositorHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..0b7aa8d565c407c5df3e979ea405a66eda728df7
+index 0000000000000000000000000000000000000000..1344dbfdcb89bd9f0e8ce74a0caae7fd7ccef55a
 --- /dev/null
 +++ b/Source/WebKit/GPUProcess/graphics/RemoteCompositorHaiku.cpp
-@@ -0,0 +1,733 @@
+@@ -0,0 +1,831 @@
 +/* Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#include "config.h"
 +#include "RemoteCompositorHaiku.h"
@@ -147905,6 +147974,8 @@ index 0000000000000000000000000000000000000000..0b7aa8d565c407c5df3e979ea405a66e
 +#include <WebCore/ShareableBitmap.h>
 +#include <WebCore/TextureMapper.h>
 +#include <WebCore/TextureMapperLayer.h>
++#include <cstring>
++#include <mutex>
 +#include <skia/core/SkData.h>
 +#include <skia/core/SkImage.h>
 +#include <wtf/Lock.h>
@@ -147928,6 +147999,7 @@ index 0000000000000000000000000000000000000000..0b7aa8d565c407c5df3e979ea405a66e
 +
 +// Frames read back as B_RGBA32 (BGRA in memory), as the UI process shows them.
 +static constexpr GLenum bgraHaiku = 0x80E1; // GL_BGRA_EXT
++static constexpr GLenum bgra8Haiku = 0x93A1; // GL_BGRA8_EXT
 +static constexpr int maximumTargetSideHaiku = 16384;
 +
 +struct RemoteCompositorHaiku::Target {
@@ -147967,25 +148039,19 @@ index 0000000000000000000000000000000000000000..0b7aa8d565c407c5df3e979ea405a66e
 +    return displays;
 +}
 +
-+bool RemoteCompositorHaiku::takesWebGLDisplays(uint64_t webProcessID)
-+{
-+    auto& displays = webGLDisplaysHaiku();
-+    Locker locker { displays.lock };
-+    return displays.compositors.contains(webProcessID);
-+}
-+
-+void RemoteCompositorHaiku::addWebGLDisplay(uint64_t webProcessID, uint64_t context, uint64_t version, Ref<ShareableBitmap>&& bitmap)
++bool RemoteCompositorHaiku::addWebGLDisplay(uint64_t webProcessID, uint64_t context, uint64_t version, Ref<ShareableBitmap>&& bitmap)
 +{
 +    auto& displays = webGLDisplaysHaiku();
 +    Locker locker { displays.lock };
 +    if (!displays.compositors.contains(webProcessID))
-+        return;
++        return false;
 +    auto& frames = displays.displays.ensure({ webProcessID, context }, [] {
 +        return Vector<WebGLDisplayHaiku, 2> { };
 +    }).iterator->value;
 +    if (frames.size() >= 2)
 +        frames.removeAt(0);
 +    frames.append({ version, WTF::move(bitmap) });
++    return true;
 +}
 +
 +void RemoteCompositorHaiku::removeWebGLDisplays(uint64_t webProcessID, uint64_t context)
@@ -148022,12 +148088,10 @@ index 0000000000000000000000000000000000000000..0b7aa8d565c407c5df3e979ea405a66e
 +    auto& displays = webGLDisplaysHaiku();
 +    Locker locker { displays.lock };
 +    auto it = displays.compositors.find(webProcessID);
-+    if (it == displays.compositors.end() || --it->value)
-+        return;
-+    displays.compositors.remove(it);
-+    displays.displays.removeIf([&](auto& entry) {
-+        return entry.key.first == webProcessID;
-+    });
++    // The frames stay (removeWebGLDisplays()): the compositor that replaces
++    // this one is sent their names again.
++    if (it != displays.compositors.end() && !--it->value)
++        displays.compositors.remove(it);
 +}
 +
 +// What changed in a frame, added to what a target has to catch up on.
@@ -148055,6 +148119,7 @@ index 0000000000000000000000000000000000000000..0b7aa8d565c407c5df3e979ea405a66e
 +    , m_workQueue(IPC::StreamConnectionWorkQueue::create("Summit remote compositor"_s))
 +    , m_connection(WTF::move(connection))
 +    , m_webProcessID(gpuConnectionToWebProcess.webProcessIdentifier().toUInt64())
++    , m_webProcessTeam(gpuConnectionToWebProcess.webProcessTeamHaiku())
 +{
 +    assertIsMainRunLoop();
 +    compositorStartedHaiku(m_webProcessID);
@@ -148107,6 +148172,7 @@ index 0000000000000000000000000000000000000000..0b7aa8d565c407c5df3e979ea405a66e
 +        m_context->makeContextCurrent();
 +    // Its copies are done once it is gone.
 +    m_directPresenter = nullptr;
++    answerDirectCopies();
 +    // The layers first: they point at the backing stores and contents.
 +    m_layers.clear();
 +    m_animatedClients.clear();
@@ -148129,29 +148195,81 @@ index 0000000000000000000000000000000000000000..0b7aa8d565c407c5df3e979ea405a66e
 +    });
 +}
 +
-+void RemoteCompositorHaiku::createTarget(uint64_t targetID, IntSize size, CompletionHandler<void(int32_t, uint32_t)>&& completionHandler)
++// The colour buffer of a target, bound: BGRA where the driver has it, as
++// AcceleratedSurface::RenderTargetShareableBuffer::initializeColorBuffer()
++// stores it. The frame is read back in that order without a conversion, and
++// zink presents only BGRA images into the screen (zink_haiku_present()).
++// SUMMIT_BGRA_TARGET=0 keeps RGBA. False when the context is lost.
++static bool storeColorBufferHaiku(const IntSize& size)
 +{
-+    MESSAGE_CHECK_COMPLETION(!size.isEmpty() && size.width() <= maximumTargetSideHaiku && size.height() <= maximumTargetSideHaiku && !m_targets.contains(targetID), completionHandler(-1, 0));
++    static const bool bgraTarget = [] {
++        const char* value = getenv("SUMMIT_BGRA_TARGET");
++        if (value && !strcmp(value, "0"))
++            return false;
++        auto* extensions = reinterpret_cast<const char*>(glGetString(GL_EXTENSIONS));
++        return extensions && strstr(extensions, "GL_EXT_texture_format_BGRA8888") && strstr(extensions, "GL_EXT_read_format_bgra");
++    }();
++    bool stored = false;
++    if (bgraTarget) {
++        // Errors of earlier calls are not this one's.
++        for (unsigned i = 0; i < 16; ++i) {
++            auto error = glGetError();
++            if (error == GL_NO_ERROR)
++                break;
++            if (error == GL_CONTEXT_LOST)
++                return false;
++        }
++        glRenderbufferStorage(GL_RENDERBUFFER, bgra8Haiku, size.width(), size.height());
++        stored = glGetError() == GL_NO_ERROR;
++    }
++    if (!stored)
++        glRenderbufferStorage(GL_RENDERBUFFER, GL_RGBA8_OES, size.width(), size.height());
++    static std::once_flag once;
++    std::call_once(once, [stored] {
++        WTFLogAlways("Summit GPU compositor: frames are stored as %s", stored ? "BGRA" : "RGBA");
++    });
++    return true;
++}
++
++void RemoteCompositorHaiku::createTarget(uint64_t targetID, IntSize size, int32_t area, uint32_t bytesPerRow, CompletionHandler<void(bool)>&& completionHandler)
++{
++    MESSAGE_CHECK_COMPLETION(!size.isEmpty() && size.width() <= maximumTargetSideHaiku && size.height() <= maximumTargetSideHaiku && !m_targets.contains(targetID)
++        && bytesPerRow >= static_cast<uint32_t>(size.width()) * 4 && bytesPerRow <= static_cast<uint32_t>(maximumTargetSideHaiku) * 4, completionHandler(false));
 +    if (!m_context || !m_context->makeContextCurrent())
-+        return completionHandler(-1, 0);
++        return completionHandler(false);
 +
 +    auto target = makeUnique<Target>();
 +    target->size = size;
-+    target->bytesPerRow = size.width() * 4;
-+    size_t length = (static_cast<size_t>(target->bytesPerRow) * size.height() + B_PAGE_SIZE - 1) & ~static_cast<size_t>(B_PAGE_SIZE - 1);
-+    // The web process clones it (a team of its own needs B_CLONEABLE_AREA)
-+    // and names its clone to the UI process, which takes only the web
-+    // process's own areas (summit#476).
-+    target->area = create_area("Summit compositor frame", &target->address, B_ANY_ADDRESS, length, B_NO_LOCK, B_READ_AREA | B_WRITE_AREA | B_CLONEABLE_AREA);
-+    if (target->area < 0)
-+        return completionHandler(-1, 0);
++    target->bytesPerRow = bytesPerRow;
++    // The memory is the web process's: the UI process takes only areas of the
++    // web process's own (summit#476), and a restricted web process
++    // (restrict_team(), #523) may not clone one of this team's. Frames are
++    // written into it, so it has to be that web process's, and no one else's.
++    area_info info;
++    if (get_area_info(area, &info) != B_OK || m_webProcessTeam <= 0 || info.team != m_webProcessTeam) {
++        WTFLogAlways("Summit GPU compositor: refused area %d for a frame: not one of web process %d", static_cast<int>(area), static_cast<int>(m_webProcessTeam));
++        return completionHandler(false);
++    }
++    target->area = clone_area("Summit compositor frame", &target->address, B_ANY_ADDRESS, B_READ_AREA | B_WRITE_AREA, area);
++    if (target->area < 0 || get_area_info(target->area, &info) != B_OK || static_cast<uint64_t>(bytesPerRow) * size.height() > info.size) {
++        WTFLogAlways("Summit GPU compositor: could not map area %d for a frame of %dx%d (%s)", static_cast<int>(area), size.width(), size.height(), target->area < 0 ? strerror(target->area) : "too small");
++        destroyTargetObjects(*target);
++        return completionHandler(false);
++    }
 +
 +    glGenFramebuffers(1, &target->framebuffer);
 +    glBindFramebuffer(GL_FRAMEBUFFER, target->framebuffer);
 +    glGenRenderbuffers(1, &target->colorBuffer);
 +    glBindRenderbuffer(GL_RENDERBUFFER, target->colorBuffer);
-+    glRenderbufferStorage(GL_RENDERBUFFER, GL_RGBA8_OES, size.width(), size.height());
++    if (!storeColorBufferHaiku(size)) {
++        destroyTargetObjects(*target);
++        return completionHandler(false);
++    }
 +    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, target->colorBuffer);
++    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
++        glRenderbufferStorage(GL_RENDERBUFFER, GL_RGBA8_OES, size.width(), size.height());
++        glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, target->colorBuffer);
++    }
 +    glGenRenderbuffers(1, &target->depthStencilBuffer);
 +    glBindRenderbuffer(GL_RENDERBUFFER, target->depthStencilBuffer);
 +    glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8_OES, size.width(), size.height());
@@ -148159,12 +148277,10 @@ index 0000000000000000000000000000000000000000..0b7aa8d565c407c5df3e979ea405a66e
 +    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_STENCIL_ATTACHMENT, GL_RENDERBUFFER, target->depthStencilBuffer);
 +    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
 +        destroyTargetObjects(*target);
-+        return completionHandler(-1, 0);
++        return completionHandler(false);
 +    }
-+    area_id area = target->area;
-+    uint32_t bytesPerRow = target->bytesPerRow;
 +    m_targets.add(targetID, WTF::move(target));
-+    completionHandler(area, bytesPerRow);
++    completionHandler(true);
 +}
 +
 +void RemoteCompositorHaiku::destroyTargetObjects(Target& target)
@@ -148340,11 +148456,16 @@ index 0000000000000000000000000000000000000000..0b7aa8d565c407c5df3e979ea405a66e
 +                if (RefPtr image = bitmap->createNativeImage())
 +                    buffer = CoordinatedPlatformLayerBufferNativeImage::create(image.releaseNonNull(), nullptr);
 +            }
++            if (!buffer) {
++                // Its context was lost before the frame was asked for: the
++                // layer keeps the one before (RemoteCompositorProxyHaiku
++                // sends the first as pixels).
++                auto it = m_contents.find(*owner);
++                handles.contentsLayers.append(it != m_contents.end() ? it->value.get() : nullptr);
++                continue;
++            }
 +            handles.contentsLayers.append(buffer.get());
-+            if (buffer)
-+                m_contents.set(*owner, WTF::move(buffer));
-+            else
-+                m_contents.remove(*owner);
++            m_contents.set(*owner, WTF::move(buffer));
 +            continue;
 +        }
 +        auto size = decoder.decode<IntSize>();
@@ -148408,13 +148529,53 @@ index 0000000000000000000000000000000000000000..0b7aa8d565c407c5df3e979ea405a66e
 +{
 +    if (m_context)
 +        m_context->makeContextCurrent();
++    // The old one's copies are done once it is gone.
 +    m_directPresenter = { nullptr, nullptr };
++    answerDirectCopies();
 +    if (area < 0)
 +        return;
-+    if (auto* presenter = createDirectPresenterHaiku(area))
++    if (auto* presenter = createDirectPresenterHaiku(area)) {
 +        m_directPresenter = { presenter, destroyDirectPresenterHaiku };
-+    else
++        // On Mesa's thread, while the presenter is there (it waits for its
++        // copies before it goes), so this is too.
++        setDirectCopyCompletedHandlerHaiku(*presenter, [this] {
++            m_workQueue->dispatch([protectedThis = Ref { *this }] {
++                protectedThis->answerDirectCopies();
++            });
++        });
++    } else
 +        WTFLogAlways("Summit GPU compositor: no direct present into area %d; frames are read back", static_cast<int>(area));
++}
++
++void RemoteCompositorHaiku::answerDirectCopies()
++{
++    m_directCopyWaiters.removeAllMatching([this](auto& waiter) {
++        if (m_directPresenter && !directCopyCompletedHaiku(*m_directPresenter, waiter.first))
++            return false;
++        waiter.second();
++        return true;
++    });
++}
++
++void RemoteCompositorHaiku::waitForDirectCopy(uint64_t presentSequence, CompletionHandler<void()>&& completionHandler)
++{
++    m_directCopyWaiters.append({ presentSequence, WTF::move(completionHandler) });
++    answerDirectCopies();
++}
++
++void RemoteCompositorHaiku::setScanTiming(int64_t scanStart, int64_t period, IntRect output, uint32_t flags, double totalLinesRatio)
++{
++    // At least 10 scans a second: a present waits for up to one of them.
++    // The output's limits keep its edges far from overflowing.
++    static constexpr int limit = 1 << 20;
++    MESSAGE_CHECK(period > 0 && period <= 100000 && !output.isEmpty() && std::abs(static_cast<int64_t>(output.x())) <= limit && std::abs(static_cast<int64_t>(output.y())) <= limit
++        && output.width() <= limit && output.height() <= limit && totalLinesRatio >= 1 && totalLinesRatio <= 2);
++    // One that waited here for long, or is no time of this machine.
++    const int64_t now = system_time();
++    if (scanStart < now - 10000000 || scanStart > now + 10000000)
++        return;
++    if (m_directPresenter)
++        setDirectScanTimingHaiku(*m_directPresenter, { scanStart, period, output.x(), output.y(), output.maxX() - 1, output.maxY() - 1, flags, totalLinesRatio });
 +}
 +
 +// The parts of the target's framebuffer named (all of it without damage)
@@ -148468,22 +148629,22 @@ index 0000000000000000000000000000000000000000..0b7aa8d565c407c5df3e979ea405a66e
 +    return transforms;
 +}
 +
-+void RemoteCompositorHaiku::composite(uint64_t targetID, IntSize viewportSize, float deviceScaleFactor, Color clearColor, uint8_t options, Vector<uint8_t>&& scene, uint64_t commitCount, Vector<uint8_t>&& commits, std::optional<SharedMemory::Handle>&& pixelsHandle, CompletionHandler<void(bool, uint64_t, bool, Vector<IntRect>&&, AnimatedTransforms&&)>&& completionHandler)
++void RemoteCompositorHaiku::composite(uint64_t targetID, IntSize viewportSize, float deviceScaleFactor, Color clearColor, uint8_t options, Vector<uint8_t>&& scene, uint64_t commitCount, Vector<uint8_t>&& commits, std::optional<SharedMemory::Handle>&& pixelsHandle, CompletionHandler<void(bool, uint64_t, bool, uint64_t, Vector<IntRect>&&, AnimatedTransforms&&)>&& completionHandler)
 +{
 +    auto startedAt = MonotonicTime::now();
 +    auto* target = m_targets.get(targetID);
 +    if (!target || !(deviceScaleFactor > 0 && deviceScaleFactor <= 16))
 +        WTFLogAlways("Summit GPU compositor: refused a frame for target %llu (%s), scale %.2f", static_cast<unsigned long long>(targetID), target ? "known" : "unknown", deviceScaleFactor);
-+    MESSAGE_CHECK_COMPLETION(target && deviceScaleFactor > 0 && deviceScaleFactor <= 16, completionHandler(false, 0, false, { }, { }));
++    MESSAGE_CHECK_COMPLETION(target && deviceScaleFactor > 0 && deviceScaleFactor <= 16, completionHandler(false, 0, false, 0, { }, { }));
 +    if (!m_context || !m_context->makeContextCurrent())
-+        return completionHandler(false, 0, false, { }, { });
++        return completionHandler(false, 0, false, 0, { }, { });
 +
 +    RefPtr<SharedMemory> pixels;
 +    if (pixelsHandle) {
 +        pixels = SharedMemory::map(WTF::move(*pixelsHandle), SharedMemory::Protection::ReadOnly);
 +        if (!pixels)
 +            WTFLogAlways("Summit GPU compositor: refused a frame whose pixels did not map");
-+        MESSAGE_CHECK_COMPLETION(pixels, completionHandler(false, 0, false, { }, { }));
++        MESSAGE_CHECK_COMPLETION(pixels, completionHandler(false, 0, false, 0, { }, { }));
 +    }
 +
 +    // Damage as the web process's compositor collects it (ThreadedCompositor::paintToTextureMapper()).
@@ -148501,7 +148662,7 @@ index 0000000000000000000000000000000000000000..0b7aa8d565c407c5df3e979ea405a66e
 +    // Every tile in the frame is uploaded: the web process paced the frame.
 +    CoordinatedBackingStore::setUploadDeadlineHaiku(0);
 +    CoordinatedBackingStore::setViewportHaiku(IntRect({ }, viewportSize));
-+    MESSAGE_CHECK_COMPLETION(applyFrame(scene.span(), commitCount, commits.span(), pixels ? pixels->span() : std::span<const uint8_t> { }), completionHandler(false, 0, false, { }, { }));
++    MESSAGE_CHECK_COMPLETION(applyFrame(scene.span(), commitCount, commits.span(), pixels ? pixels->span() : std::span<const uint8_t> { }), completionHandler(false, 0, false, 0, { }, { }));
 +
 +    auto size = target->size;
 +    glBindFramebuffer(GL_FRAMEBUFFER, target->framebuffer);
@@ -148571,6 +148732,7 @@ index 0000000000000000000000000000000000000000..0b7aa8d565c407c5df3e979ea405a66e
 +    auto presentDamage = std::exchange(target->drawDamage, m_propagatesDamage ? std::optional<Damage> { Damage(size) } : std::nullopt);
 +
 +    bool presentedDirectly = false;
++    uint64_t presentSequence = 0;
 +    if ((options & RemoteCompositePresentsDirectly) && m_directPresenter && directPresenterWantedHaiku(*m_directPresenter)) {
 +        Vector<int32_t, 16> rects;
 +        auto addRect = [&](const IntRect& rect) {
@@ -148585,9 +148747,14 @@ index 0000000000000000000000000000000000000000..0b7aa8d565c407c5df3e979ea405a66e
 +        } else
 +            addRect({ { }, size });
 +        glBindFramebuffer(GL_FRAMEBUFFER, target->framebuffer);
-+        presentedDirectly = rects.isEmpty() || presentDirectlyAndWaitHaiku(*m_directPresenter, target->framebuffer, size.width(), size.height(), rects.span().data(), rects.size() / 4);
++        // Also when nothing changed: the page may have a new place on the
++        // screen, which gets all of it.
++        presentedDirectly = presentDirectlyHaiku(*m_directPresenter, target->framebuffer, size.width(), size.height(), rects.span().data(), rects.size() / 4, presentSequence);
 +    }
 +    if (!presentedDirectly) {
++        // Copies of earlier frames still to land would cover this one.
++        if (m_directPresenter)
++            waitForDirectCopiesHaiku(*m_directPresenter);
 +        readBack(*target, target->areaDamage);
 +        target->areaDamage = m_propagatesDamage ? std::optional<Damage> { Damage(size) } : std::nullopt;
 +    }
@@ -148601,7 +148768,7 @@ index 0000000000000000000000000000000000000000..0b7aa8d565c407c5df3e979ea405a66e
 +                damageRects.append(rect);
 +        }
 +    }
-+    completionHandler(hasRunningAnimations, (MonotonicTime::now() - startedAt).microsecondsAs<uint64_t>(), presentedDirectly, WTF::move(damageRects), takeAnimatedTransforms());
++    completionHandler(hasRunningAnimations, (MonotonicTime::now() - startedAt).microsecondsAs<uint64_t>(), presentedDirectly, presentSequence, WTF::move(damageRects), takeAnimatedTransforms());
 +}
 +
 +} // namespace WebKit
@@ -148613,10 +148780,10 @@ index 0000000000000000000000000000000000000000..0b7aa8d565c407c5df3e979ea405a66e
 +#endif // ENABLE(GPU_PROCESS) && USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER) && USE(SUMMIT)
 diff --git a/Source/WebKit/GPUProcess/graphics/RemoteCompositorHaiku.h b/Source/WebKit/GPUProcess/graphics/RemoteCompositorHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..86671aeb7dec0e85816884bef0ad3c8ee2193468
+index 0000000000000000000000000000000000000000..8f15c3e29aed028e6271cacd8180a997e101082d
 --- /dev/null
 +++ b/Source/WebKit/GPUProcess/graphics/RemoteCompositorHaiku.h
-@@ -0,0 +1,121 @@
+@@ -0,0 +1,136 @@
 +/* Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#pragma once
 +
@@ -148661,8 +148828,13 @@ index 0000000000000000000000000000000000000000..86671aeb7dec0e85816884bef0ad3c8e
 +// with the pixels of new tiles and contents in shared memory; this keeps the
 +// TextureMapperLayer tree, its backing stores and animations, draws the frame
 +// on its own thread and GL context, and reads it into a target the web
-+// process hands to the UI process (DidCreateSharedTargetHaiku).
++// process made and hands to the UI process (DidCreateSharedTargetHaiku).
 +class RemoteCompositorHaiku final : public IPC::StreamServerConnection::Client {
++    // Without its own operator delete only the Client's destructor runs: every
++    // compositor stayed, with its connection, and counted as one of its web
++    // process's for good.
++    WTF_DEPRECATED_MAKE_FAST_ALLOCATED(RemoteCompositorHaiku);
++    WTF_OVERRIDE_DELETE_FOR_CHECKED_PTR(RemoteCompositorHaiku);
 +public:
 +    static Ref<RemoteCompositorHaiku> create(GPUConnectionToWebProcess&, RemoteCompositorHaikuIdentifier, Ref<IPC::StreamServerConnection>&&);
 +    ~RemoteCompositorHaiku();
@@ -148672,8 +148844,10 @@ index 0000000000000000000000000000000000000000..86671aeb7dec0e85816884bef0ad3c8e
 +    // WebGL frames by identifier (step 4): RemoteGraphicsContextGL keeps the
 +    // latest frames of its context here, for the web process's compositor
 +    // to take without their pixels being sent there and back. Any thread.
-+    static bool takesWebGLDisplays(uint64_t webProcessID);
-+    static void addWebGLDisplay(uint64_t webProcessID, uint64_t context, uint64_t version, Ref<WebCore::ShareableBitmap>&&);
++    // False when the web process has no compositor here: the frame is not
++    // kept, and has no name. A frame kept stays until its context goes, so
++    // that a compositor that replaces another finds it too.
++    static bool addWebGLDisplay(uint64_t webProcessID, uint64_t context, uint64_t version, Ref<WebCore::ShareableBitmap>&&);
 +    static void removeWebGLDisplays(uint64_t webProcessID, uint64_t context);
 +
 +private:
@@ -148688,12 +148862,17 @@ index 0000000000000000000000000000000000000000..86671aeb7dec0e85816884bef0ad3c8e
 +    void didReceiveInvalidMessage(IPC::StreamServerConnection&, IPC::MessageName, const Vector<uint32_t>&) final;
 +
 +    // Messages.
-+    void createTarget(uint64_t targetID, WebCore::IntSize, CompletionHandler<void(int32_t, uint32_t)>&&);
++    void createTarget(uint64_t targetID, WebCore::IntSize, int32_t area, uint32_t bytesPerRow, CompletionHandler<void(bool)>&&);
 +    void destroyTarget(uint64_t targetID);
 +    using AnimatedTransforms = Vector<std::pair<WebCore::PlatformLayerIdentifier, WebCore::TransformationMatrix>>;
-+    void composite(uint64_t targetID, WebCore::IntSize viewportSize, float deviceScaleFactor, WebCore::Color clearColor, uint8_t options, Vector<uint8_t>&& scene, uint64_t commitCount, Vector<uint8_t>&& commits, std::optional<WebCore::SharedMemory::Handle>&& pixels, CompletionHandler<void(bool, uint64_t, bool, Vector<WebCore::IntRect>&&, AnimatedTransforms&&)>&&);
++    void composite(uint64_t targetID, WebCore::IntSize viewportSize, float deviceScaleFactor, WebCore::Color clearColor, uint8_t options, Vector<uint8_t>&& scene, uint64_t commitCount, Vector<uint8_t>&& commits, std::optional<WebCore::SharedMemory::Handle>&& pixels, CompletionHandler<void(bool, uint64_t, bool, uint64_t, Vector<WebCore::IntRect>&&, AnimatedTransforms&&)>&&);
 +    void setDirectPresentTarget(int32_t area);
++    // Answers once the copy of a frame presented directly is in the screen.
++    void waitForDirectCopy(uint64_t presentSequence, CompletionHandler<void()>&&);
++    // The web process asks app_server where the screen's scan is.
++    void setScanTiming(int64_t scanStart, int64_t period, WebCore::IntRect output, uint32_t flags, double totalLinesRatio);
 +
++    void answerDirectCopies();
 +    struct Target;
 +    void destroyTargetObjects(Target&);
 +    WebCore::TextureMapperLayer& ensureLayer(WebCore::PlatformLayerIdentifier);
@@ -148718,6 +148897,7 @@ index 0000000000000000000000000000000000000000..86671aeb7dec0e85816884bef0ad3c8e
 +    HashMap<WebCore::PlatformLayerIdentifier, std::unique_ptr<WebCore::CoordinatedPlatformLayerBuffer>> m_contents;
 +    HashMap<uint64_t, std::unique_ptr<Target>> m_targets;
 +    const uint64_t m_webProcessID;
++    const int32_t m_webProcessTeam;
 +
 +    // Damage (the layers' own, as in the web process's compositor).
 +    bool m_propagatesDamage { false };
@@ -148731,6 +148911,8 @@ index 0000000000000000000000000000000000000000..86671aeb7dec0e85816884bef0ad3c8e
 +    HashMap<WebCore::PlatformLayerIdentifier, Ref<WebCore::CoordinatedAnimatedBackingStoreClient>> m_animatedClients;
 +
 +    std::unique_ptr<DirectPresenterHaiku, void(*)(DirectPresenterHaiku*)> m_directPresenter { nullptr, nullptr };
++    // The web process's questions whether a copy is done, by its number.
++    Vector<std::pair<uint64_t, CompletionHandler<void()>>> m_directCopyWaiters;
 +    // Parts of a frame read back, before they go into the target's rows.
 +    Vector<uint8_t> m_readbackBuffer;
 +};
@@ -148740,10 +148922,10 @@ index 0000000000000000000000000000000000000000..86671aeb7dec0e85816884bef0ad3c8e
 +#endif // ENABLE(GPU_PROCESS) && USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER) && USE(SUMMIT)
 diff --git a/Source/WebKit/GPUProcess/graphics/RemoteCompositorHaiku.messages.in b/Source/WebKit/GPUProcess/graphics/RemoteCompositorHaiku.messages.in
 new file mode 100644
-index 0000000000000000000000000000000000000000..416b47aae5dbacdd9d1b22c44941e715813abe41
+index 0000000000000000000000000000000000000000..2b9001da8a3b82fb349a4ecc417de95990bd8ad9
 --- /dev/null
 +++ b/Source/WebKit/GPUProcess/graphics/RemoteCompositorHaiku.messages.in
-@@ -0,0 +1,17 @@
+@@ -0,0 +1,19 @@
 +# Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause
 +
 +#if ENABLE(GPU_PROCESS) && USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER) && USE(SUMMIT)
@@ -148754,15 +148936,17 @@ index 0000000000000000000000000000000000000000..416b47aae5dbacdd9d1b22c44941e715
 +    ExceptionForEnabledBy
 +]
 +messages -> RemoteCompositorHaiku Stream {
-+    void CreateTarget(uint64_t targetID, WebCore::IntSize size) -> (int32_t area, uint32_t bytesPerRow) Synchronous
++    void CreateTarget(uint64_t targetID, WebCore::IntSize size, int32_t area, uint32_t bytesPerRow) -> (bool created) Synchronous
 +    void DestroyTarget(uint64_t targetID)
-+    void Composite(uint64_t targetID, WebCore::IntSize viewportSize, float deviceScaleFactor, WebCore::Color clearColor, uint8_t options, Vector<uint8_t> scene, uint64_t commitCount, Vector<uint8_t> commits, std::optional<WebCore::SharedMemory::Handle> pixels) -> (bool hasRunningAnimations, uint64_t compositeMicroseconds, bool presentedDirectly, Vector<WebCore::IntRect> damage, Vector<std::pair<WebCore::PlatformLayerIdentifier, WebCore::TransformationMatrix>> animatedTransforms) Synchronous NotStreamEncodable
++    void Composite(uint64_t targetID, WebCore::IntSize viewportSize, float deviceScaleFactor, WebCore::Color clearColor, uint8_t options, Vector<uint8_t> scene, uint64_t commitCount, Vector<uint8_t> commits, std::optional<WebCore::SharedMemory::Handle> pixels) -> (bool hasRunningAnimations, uint64_t compositeMicroseconds, bool presentedDirectly, uint64_t presentSequence, Vector<WebCore::IntRect> damage, Vector<std::pair<WebCore::PlatformLayerIdentifier, WebCore::TransformationMatrix>> animatedTransforms) Synchronous NotStreamEncodable
 +    void SetDirectPresentTarget(int32_t area)
++    void WaitForDirectCopy(uint64_t presentSequence) -> ()
++    void SetScanTiming(int64_t scanStart, int64_t period, WebCore::IntRect output, uint32_t flags, double totalLinesRatio)
 +}
 +
 +#endif
 diff --git a/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContextGL.cpp b/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContextGL.cpp
-index 100570798d1116a04c0111d7de8f2c9a5dfde9fe..6e0395c5c67c402a5c5b49b8db1ccb13ef5620d5 100644
+index 100570798d1116a04c0111d7de8f2c9a5dfde9fe..a4b3519548dbe1fce5a7a95a8fd96fcb4106658c 100644
 --- a/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContextGL.cpp
 +++ b/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContextGL.cpp
 @@ -41,6 +41,13 @@
@@ -148793,7 +148977,17 @@ index 100570798d1116a04c0111d7de8f2c9a5dfde9fe..6e0395c5c67c402a5c5b49b8db1ccb13
      auto instance = adoptRef(*new RemoteGraphicsContextGL(gpuConnectionToWebProcess, graphicsContextGLIdentifier, renderingBackend, WTF::move(streamConnection)));
      instance->initialize(WTF::move(attributes));
      return instance;
-@@ -133,7 +144,12 @@ void RemoteGraphicsContextGL::stopListeningForIPC(Ref<RemoteGraphicsContextGL>&&
+@@ -104,6 +115,9 @@ RemoteGraphicsContextGL::RemoteGraphicsContextGL(GPUConnectionToWebProcess& gpuC
+     , m_sharedPreferencesForWebProcess(gpuConnectionToWebProcess.sharedPreferencesForWebProcessValue())
+ {
+     assertIsMainRunLoop();
++#if USE(SUMMIT) && USE(COORDINATED_GRAPHICS) && !USE(GBM) && !OS(ANDROID)
++    m_webProcessIDSummit = gpuConnectionToWebProcess.webProcessIdentifier().toUInt64();
++#endif
+ }
+ 
+ // <https://gcc.gnu.org/bugzilla/show_bug.cgi?id=121717>
+@@ -133,7 +147,12 @@ void RemoteGraphicsContextGL::stopListeningForIPC(Ref<RemoteGraphicsContextGL>&&
  void RemoteGraphicsContextGL::workQueueInitialize(WebCore::GraphicsContextGLAttributes&& attributes)
  {
      assertIsCurrent(workQueue());
@@ -148806,18 +149000,17 @@ index 100570798d1116a04c0111d7de8f2c9a5dfde9fe..6e0395c5c67c402a5c5b49b8db1ccb13
      m_connection->open(*this, m_workQueue);
      if (RefPtr context = m_context) {
          context->setClient(this);
-@@ -174,6 +190,10 @@ void RemoteGraphicsContextGL::workQueueInitialize(WebCore::GraphicsContextGLAttr
+@@ -174,6 +193,9 @@ void RemoteGraphicsContextGL::workQueueInitialize(WebCore::GraphicsContextGLAttr
  void RemoteGraphicsContextGL::workQueueUninitialize()
  {
      assertIsCurrent(workQueue());
 +#if USE(SUMMIT) && USE(COORDINATED_GRAPHICS) && !USE(GBM) && PLATFORM(HAIKU) && USE(TEXTURE_MAPPER)
-+    if (RefPtr connection = m_gpuConnectionToWebProcess.get())
-+        RemoteCompositorHaiku::removeWebGLDisplays(connection->webProcessIdentifier().toUInt64(), m_identifier.toUInt64());
++    RemoteCompositorHaiku::removeWebGLDisplays(m_webProcessIDSummit, m_identifier.toUInt64());
 +#endif
      if (m_context) {
          m_context->setClient(nullptr);
          m_context = nullptr;
-@@ -246,7 +266,71 @@ void RemoteGraphicsContextGL::reshape(int32_t width, int32_t height)
+@@ -246,7 +268,70 @@ void RemoteGraphicsContextGL::reshape(int32_t width, int32_t height)
          forceContextLost();
  }
  
@@ -148875,13 +149068,12 @@ index 100570798d1116a04c0111d7de8f2c9a5dfde9fe..6e0395c5c67c402a5c5b49b8db1ccb13
 +    RefPtr bitmap = image ? ShareableBitmap::createFromImageDraw(*image, image->colorSpace()) : nullptr;
 +    if (!bitmap)
 +        return completionHandler(std::nullopt, 0);
-+    uint64_t version = ++m_displayVersionSummit;
++    // Named only when it is kept here: the web process sends the pixels of a
++    // frame without a name.
++    uint64_t version = 0;
 +#if PLATFORM(HAIKU) && USE(TEXTURE_MAPPER)
-+    if (RefPtr connection = m_gpuConnectionToWebProcess.get()) {
-+        auto webProcessID = connection->webProcessIdentifier().toUInt64();
-+        if (RemoteCompositorHaiku::takesWebGLDisplays(webProcessID))
-+            RemoteCompositorHaiku::addWebGLDisplay(webProcessID, m_identifier.toUInt64(), version, Ref { *bitmap });
-+    }
++    if (RemoteCompositorHaiku::addWebGLDisplay(m_webProcessIDSummit, m_identifier.toUInt64(), m_displayVersionSummit + 1, Ref { *bitmap }))
++        version = ++m_displayVersionSummit;
 +#endif
 +    completionHandler(bitmap->createReadOnlyHandle(), version);
 +}
@@ -148891,7 +149083,7 @@ index 100570798d1116a04c0111d7de8f2c9a5dfde9fe..6e0395c5c67c402a5c5b49b8db1ccb13
  {
      assertIsCurrent(workQueue());
 diff --git a/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContextGL.h b/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContextGL.h
-index 4b705294cee8fcd605b66cf9f59c94103febca86..9c3f68189f3660ed3463acc6b162fa31919523d8 100644
+index 4b705294cee8fcd605b66cf9f59c94103febca86..d98e538bd7ed1fa135675a9d6804694a8f6bcf30 100644
 --- a/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContextGL.h
 +++ b/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContextGL.h
 @@ -54,6 +54,12 @@
@@ -148951,12 +149143,15 @@ index 4b705294cee8fcd605b66cf9f59c94103febca86..9c3f68189f3660ed3463acc6b162fa31
  #else
      using GCGLContext = WebCore::GraphicsContextGLEGL;
  #endif
-@@ -195,6 +224,9 @@ protected:
+@@ -195,6 +224,12 @@ protected:
      HashMap<uint32_t, PlatformGLObject> m_objectNames;
      std::optional<uint64_t> m_estimatedMemoryCost WTF_GUARDED_BY_CAPABILITY(workQueue());
      bool m_memoryCostUpdateScheduled WTF_GUARDED_BY_CAPABILITY(workQueue()) { false };
 +#if USE(SUMMIT) && USE(COORDINATED_GRAPHICS) && !USE(GBM) && !OS(ANDROID)
 +    uint64_t m_displayVersionSummit WTF_GUARDED_BY_CAPABILITY(workQueue()) { 0 };
++    // Its frames are kept under this until the context goes, whether or not
++    // the connection is still there then.
++    uint64_t m_webProcessIDSummit { 0 };
 +#endif
  };
  
@@ -178118,6 +178313,35 @@ index 52bd1e32724b57d1a1a85527089192a3c68c5579..7f2449fe480897cf021bf96f20077c86
  
 -#endif // ENABLE(WK_WEB_EXTENSIONS)
 +#endif // ENABLE(WK_WEB_EXTENSIONS) && !USE(SUMMIT_EXTENSIONS)
+diff --git a/Source/WebKit/Shared/GPUProcessConnectionParameters.h b/Source/WebKit/Shared/GPUProcessConnectionParameters.h
+index c69153cc6ae0c4728e3e625f2c8ff76b694f8c97..54032bb149dbe07f3b9a852c7a750aff32637b65 100644
+--- a/Source/WebKit/Shared/GPUProcessConnectionParameters.h
++++ b/Source/WebKit/Shared/GPUProcessConnectionParameters.h
+@@ -53,6 +53,10 @@ struct GPUProcessConnectionParameters {
+     String applicationBundleIdentifier;
+ #endif
+     std::optional<GPUProcessMediaCodecCapabilities> mediaCodecCapabilities;
++#if USE(SUMMIT) && PLATFORM(HAIKU)
++    // The web process's team: the GPU process draws only into its areas (RemoteCompositorHaiku).
++    int32_t webProcessTeamHaiku { -1 };
++#endif
+ };
+ 
+ }; // namespace WebKit
+diff --git a/Source/WebKit/Shared/GPUProcessConnectionParameters.serialization.in b/Source/WebKit/Shared/GPUProcessConnectionParameters.serialization.in
+index df5af7540c92fda42ab553f14230fee7b5faecaf..ecadec0d96ed6b2344d36f3f74bcbd9224112693 100644
+--- a/Source/WebKit/Shared/GPUProcessConnectionParameters.serialization.in
++++ b/Source/WebKit/Shared/GPUProcessConnectionParameters.serialization.in
+@@ -36,6 +36,9 @@
+     String applicationBundleIdentifier;
+ #endif
+     std::optional<WebKit::GPUProcessMediaCodecCapabilities> mediaCodecCapabilities;
++#if USE(SUMMIT) && PLATFORM(HAIKU)
++    int32_t webProcessTeamHaiku;
++#endif
+ };
+ 
+ #endif
 diff --git a/Source/WebKit/Shared/NativeWebKeyboardEvent.h b/Source/WebKit/Shared/NativeWebKeyboardEvent.h
 index f5d41f9410efabb8d866d24437488dac215547c2..891ec9e84aa7874834c6f2ca776f0f7854528bdf 100644
 --- a/Source/WebKit/Shared/NativeWebKeyboardEvent.h
@@ -179233,16 +179457,17 @@ index 0000000000000000000000000000000000000000..ee93bdaf3f08d885309473d7532b715e
 +} // namespace WebKit
 diff --git a/Source/WebKit/Shared/haiku/DirectPresentHaiku.h b/Source/WebKit/Shared/haiku/DirectPresentHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..78d83225e01827b673213fa51d9e59ecb87f8f41
+index 0000000000000000000000000000000000000000..96261cc79d36b535be8ee27a57abd7b08cfc004f
 --- /dev/null
 +++ b/Source/WebKit/Shared/haiku/DirectPresentHaiku.h
-@@ -0,0 +1,64 @@
+@@ -0,0 +1,87 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#pragma once
 +
 +#include <OS.h>
 +#include <atomic>
 +#include <cstdint>
++#include <functional>
 +
 +namespace WebKit {
 +
@@ -179291,6 +179516,22 @@ index 0000000000000000000000000000000000000000..78d83225e01827b673213fa51d9e59ec
 +static_assert(sizeof(DirectPresentStateHaiku) <= B_PAGE_SIZE);
 +static_assert(std::atomic<int32_t>::is_always_lock_free && std::atomic<uint32_t>::is_always_lock_free);
 +
++// Where an output's scan is, as app_server tells the web process
++// (ScanTimingHaiku in AcceleratedSurface.cpp, BScreen::GetScanTiming()): the
++// GPU process has no BApplication, so it cannot ask. The scans go on at
++// scanStart + n * period. Edges included, in frame buffer pixels; flags are
++// GetScanTiming()'s; totalLinesRatio: lines with the blank for each visible one.
++struct DirectScanTimingHaiku {
++    int64_t scanStart { 0 };
++    int64_t period { 0 };
++    int32_t left { 0 };
++    int32_t top { 0 };
++    int32_t right { 0 };
++    int32_t bottom { 0 };
++    uint32_t flags { 0 };
++    double totalLinesRatio { 1 };
++};
++
 +// The web process's direct presenter (AcceleratedSurface.cpp), for a
 +// compositor in the GPU process (RemoteCompositorHaiku, #475 step 3).
 +// rects: x, y, width and height of each, in the frame's pixels.
@@ -179298,7 +179539,13 @@ index 0000000000000000000000000000000000000000..78d83225e01827b673213fa51d9e59ec
 +DirectPresenterHaiku* createDirectPresenterHaiku(area_id state);
 +void destroyDirectPresenterHaiku(DirectPresenterHaiku*);
 +bool directPresenterWantedHaiku(DirectPresenterHaiku&);
-+bool presentDirectlyAndWaitHaiku(DirectPresenterHaiku&, unsigned framebuffer, int width, int height, const int32_t* rects, size_t rectCount);
++// sequence: the number of the copy when it is still to come (0: it is made),
++// for directCopyCompletedHaiku(); the handler runs on Mesa's thread.
++bool presentDirectlyHaiku(DirectPresenterHaiku&, unsigned framebuffer, int width, int height, const int32_t* rects, size_t rectCount, uint64_t& sequence);
++bool directCopyCompletedHaiku(const DirectPresenterHaiku&, uint64_t sequence);
++void setDirectCopyCompletedHandlerHaiku(DirectPresenterHaiku&, std::function<void()>&&);
++void waitForDirectCopiesHaiku(DirectPresenterHaiku&);
++void setDirectScanTimingHaiku(DirectPresenterHaiku&, const DirectScanTimingHaiku&);
 +
 +} // namespace WebKit
 diff --git a/Source/WebKit/Shared/haiku/DownloadFilenameHaiku.h b/Source/WebKit/Shared/haiku/DownloadFilenameHaiku.h
@@ -255379,7 +255626,7 @@ index 16dea50af344758cc3831e2df403e7a01414685d..883e10c8ad3d058adcf27cc741975c4e
  #endif
      void textCheckerStateChanged();
 diff --git a/Source/WebKit/UIProcess/WebProcessProxy.cpp b/Source/WebKit/UIProcess/WebProcessProxy.cpp
-index bb69a050b35b61a8f1feadb8b37d7d120441a894..56370fc83ad616ec4446ffa5c8c6bb8ee944bfe8 100644
+index bb69a050b35b61a8f1feadb8b37d7d120441a894..d6c2236572f18b5b98e4dce1f7dd40e47f744f07 100644
 --- a/Source/WebKit/UIProcess/WebProcessProxy.cpp
 +++ b/Source/WebKit/UIProcess/WebProcessProxy.cpp
 @@ -30,7 +30,10 @@
@@ -255498,7 +255745,17 @@ index bb69a050b35b61a8f1feadb8b37d7d120441a894..56370fc83ad616ec4446ffa5c8c6bb8e
      shutDownProcess();
  
  #if ENABLE(LOGD_BLOCKING_IN_WEBCONTENT)
-@@ -2084,6 +2150,10 @@ bool WebProcessProxy::detectAndHandleTermination()
+@@ -1618,6 +1684,9 @@ void WebProcessProxy::createGPUProcessConnection(GPUProcessConnectionIdentifier
+     parameters.isLockdownModeEnabled = lockdownMode() == WebProcessProxy::LockdownMode::Enabled;
+ #if HAVE(AUDIT_TOKEN)
+     parameters.presentingApplicationAuditTokens = presentingApplicationAuditTokens();
++#endif
++#if USE(SUMMIT) && PLATFORM(HAIKU)
++    parameters.webProcessTeamHaiku = processID();
+ #endif
+     ASSERT(!m_gpuProcessConnectionIdentifier);
+     m_gpuProcessConnectionIdentifier = identifier;
+@@ -2084,6 +2153,10 @@ bool WebProcessProxy::detectAndHandleTermination()
  void WebProcessProxy::didReceiveInvalidMessage(IPC::Connection& connection, IPC::MessageName messageName, const Vector<uint32_t>& indexOfObjectFailingDecoding)
  {
      logInvalidMessage(connection, messageName);
@@ -255509,7 +255766,7 @@ index bb69a050b35b61a8f1feadb8b37d7d120441a894..56370fc83ad616ec4446ffa5c8c6bb8e
  
      WebProcessPool::didReceiveInvalidMessage(messageName);
  
-@@ -2097,6 +2167,9 @@ void WebProcessProxy::didBecomeUnresponsive()
+@@ -2097,6 +2170,9 @@ void WebProcessProxy::didBecomeUnresponsive()
      Ref protectedThis { *this };
  
      m_isResponsive = NoOrMaybe::No;
@@ -255519,7 +255776,7 @@ index bb69a050b35b61a8f1feadb8b37d7d120441a894..56370fc83ad616ec4446ffa5c8c6bb8e
  
      auto isResponsiveCallbacks = WTF::move(m_isResponsiveCallbacks);
  
-@@ -2119,6 +2192,9 @@ void WebProcessProxy::didBecomeResponsive()
+@@ -2119,6 +2195,9 @@ void WebProcessProxy::didBecomeResponsive()
  {
      WEBPROCESSPROXY_RELEASE_LOG(Process, "didBecomeResponsive:");
      m_isResponsive = NoOrMaybe::Maybe;
@@ -255529,7 +255786,7 @@ index bb69a050b35b61a8f1feadb8b37d7d120441a894..56370fc83ad616ec4446ffa5c8c6bb8e
  
      for (Ref page : pages())
          page->processDidBecomeResponsive(*this);
-@@ -2181,6 +2257,17 @@ void WebProcessProxy::didFinishLaunching(ProcessLauncher* launcher, IPC::Connect
+@@ -2181,6 +2260,17 @@ void WebProcessProxy::didFinishLaunching(ProcessLauncher* launcher, IPC::Connect
  
      protect(processPool())->processDidFinishLaunching(*this);
      m_backgroundResponsivenessTimer->updateState();
@@ -255547,7 +255804,7 @@ index bb69a050b35b61a8f1feadb8b37d7d120441a894..56370fc83ad616ec4446ffa5c8c6bb8e
  
  #if ENABLE(IPC_TESTING_API)
      if (m_ignoreInvalidMessageForTesting)
-@@ -2350,6 +2437,12 @@ bool WebProcessProxy::canBeAddedToWebProcessCache() const
+@@ -2350,6 +2440,12 @@ bool WebProcessProxy::canBeAddedToWebProcessCache() const
      if (WebKit::isInspectorProcessPool(processPool()))
          return false;
  
@@ -255560,7 +255817,7 @@ index bb69a050b35b61a8f1feadb8b37d7d120441a894..56370fc83ad616ec4446ffa5c8c6bb8e
      return true;
  }
  
-@@ -2372,6 +2465,20 @@ void WebProcessProxy::maybeShutDown()
+@@ -2372,6 +2468,20 @@ void WebProcessProxy::maybeShutDown()
          return;
      }
  
@@ -311531,7 +311788,7 @@ index 0f6d109600de050765f95e4d3398448d0d29ef0e..c8eb339f622b9639cb1fb2611e1514fb
      RefPtr<WebCore::Element> m_element;
      WeakPtr<WebCore::Element, WebCore::WeakPtrImplWithEventTargetData> m_elementToRestore;
 diff --git a/Source/WebKit/WebProcess/GPU/graphics/RemoteGraphicsContextGLProxy.cpp b/Source/WebKit/WebProcess/GPU/graphics/RemoteGraphicsContextGLProxy.cpp
-index 2541ced76c686d1b10ee6b2f9976385526d88186..e28c09b95b8926531f040c9f7dd1a0613c060dd6 100644
+index 2541ced76c686d1b10ee6b2f9976385526d88186..1ff9e6721bb8600b645a4588f0ce167688a470b7 100644
 --- a/Source/WebKit/WebProcess/GPU/graphics/RemoteGraphicsContextGLProxy.cpp
 +++ b/Source/WebKit/WebProcess/GPU/graphics/RemoteGraphicsContextGLProxy.cpp
 @@ -40,8 +40,27 @@
@@ -311700,7 +311957,7 @@ index 2541ced76c686d1b10ee6b2f9976385526d88186..e28c09b95b8926531f040c9f7dd1a061
 +        auto buffer = CoordinatedPlatformLayerBufferNativeImage::create(Ref { *m_displayImage }, nullptr);
 +#if USE(SUMMIT)
 +        if (displayVersion)
-+            buffer->setRemoteDisplaySummit({ m_identifier.toUInt64(), displayVersion });
++            buffer->setRemoteDisplaySummit({ m_gpuProcessConnectionIDSummit, m_identifier.toUInt64(), displayVersion });
 +#endif
 +        m_delegate->setDisplayBuffer(WTF::move(buffer));
 +#else
@@ -311722,7 +311979,17 @@ index 2541ced76c686d1b10ee6b2f9976385526d88186..e28c09b95b8926531f040c9f7dd1a061
  RefPtr<RemoteGraphicsContextGLProxy> RemoteGraphicsContextGLProxy::create(const WebCore::GraphicsContextGLAttributes& attributes, WebPage& page)
  {
      return RemoteGraphicsContextGLProxy::create(attributes, protect(page.ensureRemoteRenderingBackendProxy()), RunLoop::mainSingleton());
-@@ -186,6 +358,12 @@ void RemoteGraphicsContextGLProxy::reshape(int width, int height)
+@@ -128,6 +300,9 @@ void RemoteGraphicsContextGLProxy::initializeIPC(Ref<IPC::StreamClientConnection
+         Ref gpuProcessConnection = WebProcess::singleton().ensureGPUProcessConnection();
+         gpuProcessConnection->createGraphicsContextGL(m_identifier, contextAttributes(), renderingBackend, WTF::move(serverHandle));
+         m_gpuProcessConnection = gpuProcessConnection.get();
++#if USE(SUMMIT) && USE(COORDINATED_GRAPHICS) && !USE(GBM)
++        m_gpuProcessConnectionIDSummit = gpuProcessConnection->connection().uniqueID().toUInt64();
++#endif
+         lazyInitialize(m_sharedResourceCache, gpuProcessConnection->sharedResourceCache());
+ #if ENABLE(VIDEO)
+         lazyInitialize(m_videoFrameObjectHeapProxy, Ref { gpuProcessConnection->videoFrameObjectHeapProxy() });
+@@ -186,6 +361,12 @@ void RemoteGraphicsContextGLProxy::reshape(int width, int height)
          return;
      if (m_currentWidth == width && m_currentHeight == height)
          return;
@@ -311735,7 +312002,7 @@ index 2541ced76c686d1b10ee6b2f9976385526d88186..e28c09b95b8926531f040c9f7dd1a061
      m_hasPreparedForDisplay = false;
      m_currentWidth = width;
      m_currentHeight = height;
-@@ -196,6 +374,10 @@ void RemoteGraphicsContextGLProxy::reshape(int width, int height)
+@@ -196,6 +377,10 @@ void RemoteGraphicsContextGLProxy::reshape(int width, int height)
  
  RefPtr<NativeImage> RemoteGraphicsContextGLProxy::copyNativeImage(SurfaceBuffer buffer)
  {
@@ -311746,7 +312013,7 @@ index 2541ced76c686d1b10ee6b2f9976385526d88186..e28c09b95b8926531f040c9f7dd1a061
      if (isContextLost()) [[unlikely]]
          return nullptr;
      RefPtr renderingBackend = m_renderingBackend.get();
-@@ -209,6 +391,25 @@ RefPtr<NativeImage> RemoteGraphicsContextGLProxy::copyNativeImage(SurfaceBuffer
+@@ -209,6 +394,25 @@ RefPtr<NativeImage> RemoteGraphicsContextGLProxy::copyNativeImage(SurfaceBuffer
          return nullptr;
      if (buffer == SurfaceBuffer::DisplayBuffer && !m_hasPreparedForDisplay) [[unlikely]]
          return nullptr;
@@ -311772,7 +312039,7 @@ index 2541ced76c686d1b10ee6b2f9976385526d88186..e28c09b95b8926531f040c9f7dd1a061
      auto attributes = contextAttributes();
      // The image contents will be published in the shared resource cache by the GPU process. Adopt it
      // into this backend's cache right away, so that drawing it needs no further set up.
-@@ -242,6 +443,11 @@ RefPtr<WebCore::VideoFrame> RemoteGraphicsContextGLProxy::surfaceBufferToVideoFr
+@@ -242,6 +446,11 @@ RefPtr<WebCore::VideoFrame> RemoteGraphicsContextGLProxy::surfaceBufferToVideoFr
      if (!pixelBuffer)
          return nullptr;
      return VideoFrame::createFromPixelBuffer(pixelBuffer.releaseNonNull(), { });
@@ -311785,12 +312052,17 @@ index 2541ced76c686d1b10ee6b2f9976385526d88186..e28c09b95b8926531f040c9f7dd1a061
      auto reference = RemoteVideoFrameReference::generateForAdd();
      auto sendResult = sendSync(Messages::RemoteGraphicsContextGL::SurfaceBufferToVideoFrame(buffer, reference));
 diff --git a/Source/WebKit/WebProcess/GPU/graphics/RemoteGraphicsContextGLProxy.h b/Source/WebKit/WebProcess/GPU/graphics/RemoteGraphicsContextGLProxy.h
-index 7f0a51e1734229df218e6f9e5be7ad0d0149d34f..ea1782e7dbc973551c0230ea11d60ccc996f0475 100644
+index 7f0a51e1734229df218e6f9e5be7ad0d0149d34f..dd346c237001e7ab06918b5a36b7ffb3dc61279a 100644
 --- a/Source/WebKit/WebProcess/GPU/graphics/RemoteGraphicsContextGLProxy.h
 +++ b/Source/WebKit/WebProcess/GPU/graphics/RemoteGraphicsContextGLProxy.h
-@@ -412,6 +412,12 @@ protected:
+@@ -411,7 +411,17 @@ protected:
+     }
  
      RemoteGraphicsContextGLIdentifier m_identifier { RemoteGraphicsContextGLIdentifier::generate() };
++#if USE(SUMMIT) && USE(COORDINATED_GRAPHICS) && !USE(GBM)
++    // The connection to the GPU process that has this context.
++    uint64_t m_gpuProcessConnectionIDSummit { 0 };
++#endif
      bool m_hasPreparedForDisplay { false };
 +#if USE(SUMMIT) && USE(COORDINATED_GRAPHICS) && !USE(GBM)
 +    RefPtr<WebCore::NativeImage> m_displayImage;
@@ -314183,10 +314455,10 @@ index ed7d052722789575e24cdf72389295ea54db8f6b..444846c7b2a422f25e485f97728b79dc
      if (frame.editor().insertText(platformEvent.text(), &event))
          event.setDefaultHandled();
 diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/AcceleratedSurface.cpp b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/AcceleratedSurface.cpp
-index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..13013e8a5f831aba42c5ba837a75bd34a3705f85 100644
+index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..83ef0e7af82af4ba4eb78abc92d78175f9184816 100644
 --- a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/AcceleratedSurface.cpp
 +++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/AcceleratedSurface.cpp
-@@ -26,6 +26,36 @@
+@@ -26,6 +26,37 @@
  #include "config.h"
  #include "AcceleratedSurface.h"
  
@@ -314218,12 +314490,13 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..13013e8a5f831aba42c5ba837a75bd34
 +#include <wtf/HashMap.h>
 +#include <wtf/NeverDestroyed.h>
 +#include <wtf/Scope.h>
++#include <wtf/WorkQueue.h>
 +#endif
 +
  #if USE(COORDINATED_GRAPHICS)
  #include "WebPage.h"
  #include "WebProcess.h"
-@@ -51,12 +81,18 @@ WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_BEGIN
+@@ -51,12 +82,18 @@ WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_BEGIN
  #include <skia/gpu/ganesh/GrBackendSurface.h>
  #include <skia/gpu/ganesh/SkSurfaceGanesh.h>
  #include <skia/gpu/ganesh/gl/GrGLBackendSurface.h>
@@ -314243,7 +314516,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..13013e8a5f831aba42c5ba837a75bd34
  #include <epoxy/egl.h>
  #endif
  
-@@ -94,6 +130,19 @@ using namespace WebCore;
+@@ -94,6 +131,19 @@ using namespace WebCore;
  
  WTF_MAKE_TZONE_ALLOCATED_IMPL(AcceleratedSurface);
  
@@ -314263,7 +314536,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..13013e8a5f831aba42c5ba837a75bd34
  Ref<AcceleratedSurface> AcceleratedSurface::create(WebPage& webPage, Function<void()>&& frameCompleteHandler, RenderingPurpose renderingPurpose)
  {
      return adoptRef(*new AcceleratedSurface(webPage, WTF::move(frameCompleteHandler), renderingPurpose));
-@@ -115,18 +164,1111 @@ static bool useExplicitSync()
+@@ -115,19 +165,1193 @@ static bool useExplicitSync()
  AcceleratedSurface::AcceleratedSurface(WebPage& webPage, Function<void()>&& frameCompleteHandler, RenderingPurpose renderingPurpose)
      : m_webPage(webPage)
      , m_frameCompleteHandler(WTF::move(frameCompleteHandler))
@@ -314387,6 +314660,8 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..13013e8a5f831aba42c5ba837a75bd34
 +// SUMMIT_DIRECT_PRESENT_SCAN_TIMING=0 turns it off, =kms takes the KMS node;
 +// SUMMIT_SCAN_MARGIN_US is the time a copy may take to start (300 by
 +// default), on top of how long the last copies took.
++// In the GPU process, which has no BApplication, the web process says it
++// (supply()).
 +class ScanTimingHaiku {
 +    WTF_MAKE_NONCOPYABLE(ScanTimingHaiku);
 +public:
@@ -314403,10 +314678,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..13013e8a5f831aba42c5ba837a75bd34
 +            if (getScanTiming && !be_app)
 +                getScanTiming = nullptr;
 +            if (getScanTiming && !(value && !strcmp(value, "kms"))) {
-+                auto* timing = new ScanTimingHaiku(-1, getScanTiming);
-+                if (const char* margin = getenv("SUMMIT_SCAN_MARGIN_US"))
-+                    timing->m_startMicros = std::clamp(atoi(margin), 0, 8000);
-+                return timing;
++                return new ScanTimingHaiku(-1, getScanTiming);
 +            }
 +            if (!value && !usesRadvHaiku())
 +                return nullptr;
@@ -314418,12 +314690,46 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..13013e8a5f831aba42c5ba837a75bd34
 +            // Opened while no one held the display (app_server starting), the
 +            // node would make this process its master.
 +            ioctl(device, linuxIoctl(0, 0x1f, 0));
-+            auto* timing = new ScanTimingHaiku(device, nullptr);
-+            if (const char* margin = getenv("SUMMIT_SCAN_MARGIN_US"))
-+                timing->m_startMicros = std::clamp(atoi(margin), 0, 8000);
-+            return timing;
++            return new ScanTimingHaiku(device, nullptr);
 +        }();
 +        return timing;
++    }
++
++    // Timed by what supply() is told alone.
++    static std::unique_ptr<ScanTimingHaiku> createSupplied()
++    {
++        std::unique_ptr<ScanTimingHaiku> timing(new ScanTimingHaiku(-1, nullptr));
++        timing->m_supplied = true;
++        return timing;
++    }
++    void supply(const DirectScanTimingHaiku& supplied)
++    {
++        std::lock_guard guard(m_lock);
++        m_timing = { };
++        m_timing.flags = supplied.flags;
++        m_timing.deviceFrame.left = supplied.left;
++        m_timing.deviceFrame.top = supplied.top;
++        m_timing.deviceFrame.right = supplied.right;
++        m_timing.deviceFrame.bottom = supplied.bottom;
++        m_timing.scanStart = supplied.scanStart;
++        m_timing.period = supplied.period;
++        m_vtotalRatio = supplied.totalLinesRatio;
++        m_timingAt = system_time();
++        m_hasTiming = true;
++    }
++    // What to supply for a page in the rectangle; none where presents are
++    // not timed by app_server's answer. Can wait for a blank.
++    std::optional<DirectScanTimingHaiku> timingToSupply(int32_t left, int32_t top, int32_t right, int32_t bottom)
++    {
++        if (!m_getScanTiming)
++            return std::nullopt;
++        ScanTiming timing { };
++        double vtotalRatio;
++        if (!appServerTiming(left, top, right, bottom, timing, vtotalRatio)
++            || !(timing.flags & (scanTimingFromHardware | scanTimingFromBlank)) || timing.period <= 0)
++            return std::nullopt;
++        return DirectScanTimingHaiku { timing.scanStart, timing.period, timing.deviceFrame.left, timing.deviceFrame.top,
++            timing.deviceFrame.right, timing.deviceFrame.bottom, timing.flags, vtotalRatio };
 +    }
 +
 +    // Until a copy into the rectangle (frame buffer pixels, edges included)
@@ -314431,7 +314737,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..13013e8a5f831aba42c5ba837a75bd34
 +    // monitor showing most of it. Returns how long it waited (microseconds).
 +    bigtime_t waitUntilClear(int32_t left, int32_t top, int32_t right, int32_t bottom, bigtime_t copyMicros)
 +    {
-+        if (m_getScanTiming)
++        if (m_getScanTiming || m_supplied)
 +            return waitUntilClearByAppServer(left, top, right, bottom, copyMicros);
 +        std::optional<Crtc> best;
 +        {
@@ -314495,6 +314801,8 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..13013e8a5f831aba42c5ba837a75bd34
 +        : m_device(device)
 +        , m_getScanTiming(getScanTiming)
 +    {
++        if (const char* margin = getenv("SUMMIT_SCAN_MARGIN_US"))
++            m_startMicros = std::clamp(atoi(margin), 0, 8000);
 +    }
 +
 +    // The scan the copy has to keep clear of, from app_server. The answer for
@@ -314534,7 +314842,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..13013e8a5f831aba42c5ba837a75bd34
 +    // one waitUntilClear() uses next. The KMS node always times.
 +    bool timesScan(int32_t left, int32_t top, int32_t right, int32_t bottom)
 +    {
-+        if (!m_getScanTiming) {
++        if (!m_getScanTiming && !m_supplied) {
 +            std::lock_guard guard(m_lock);
 +            return !m_failed;
 +        }
@@ -314559,7 +314867,12 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..13013e8a5f831aba42c5ba837a75bd34
 +                return (left + right) / 2 >= cached.deviceFrame.left && (left + right) / 2 <= cached.deviceFrame.right
 +                    && (top + bottom) / 2 >= cached.deviceFrame.top && (top + bottom) / 2 <= cached.deviceFrame.bottom;
 +            };
-+            if (!m_hasTiming || now - m_timingAt > 500000 || !inOutput(m_timing)) {
++            if (m_supplied) {
++                // Told anew every second while the page presents; the period
++                // is in whole microseconds, so an old answer drifts away.
++                if (!m_hasTiming || now - m_timingAt > 5000000 || !inOutput(m_timing))
++                    return false;
++            } else if (!m_hasTiming || now - m_timingAt > 500000 || !inOutput(m_timing)) {
 +                BScreen screen;
 +                if (!m_factor) {
 +                    // Frame buffer pixels per screen coordinate, from any output.
@@ -314687,6 +315000,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..13013e8a5f831aba42c5ba837a75bd34
 +
 +    int m_device;
 +    GetScanTimingFunction m_getScanTiming { nullptr };
++    bool m_supplied { false };
 +    ScanTiming m_timing { };
 +    bool m_hasTiming { false };
 +    bigtime_t m_timingAt { 0 };
@@ -314757,6 +315071,18 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..13013e8a5f831aba42c5ba837a75bd34
 +    // Called on Mesa's thread when a deferred copy is done; set before the
 +    // first present.
 +    void setCopyCompletedHandler(std::function<void()>&& handler) { m_copyCompleted.handler = WTF::move(handler); }
++    // The page's visible parts as one rectangle, both edges included.
++    std::optional<std::array<int32_t, 4>> visibleBounds() const { return boundsForTiming({ }, true); }
++    // What times this presenter's copies: what the web process told it (in
++    // the GPU process), else this process's own.
++    ScanTimingHaiku* scanTiming() const { return m_suppliedTiming ? m_suppliedTiming.get() : ScanTimingHaiku::singleton(); }
++    void supplyScanTiming(const DirectScanTimingHaiku& timing)
++    {
++        // Kept as long as the presenter: copies in flight look at it.
++        if (!m_suppliedTiming)
++            m_suppliedTiming = ScanTimingHaiku::createSupplied();
++        m_suppliedTiming->supply(timing);
++    }
 +    bool hasCopyCompletedHandler() const { return !!m_copyCompleted.handler; }
 +    // The last successful present's deferred copy (0 when it was copied
 +    // before present() returned), and whether that copy is done.
@@ -314798,7 +315124,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..13013e8a5f831aba42c5ba837a75bd34
 +        // a driver that cannot hand it out, Zink on the Dragon's Turnip): the
 +        // frame would be read back anyway, and this wait and glFinish() were
 +        // most of each frame there (summit#139).
-+        if (auto* timing = ScanTimingHaiku::singleton(); timing && !deferred && m_lastFailure != -3) {
++        if (auto* timing = scanTiming(); timing && !deferred && m_lastFailure != -3) {
 +            if (auto bounds = boundsForTiming(damage)) {
 +                if (finishesUntimed || timing->timesScan((*bounds)[0], (*bounds)[1], (*bounds)[2], (*bounds)[3])) {
 +                    glFinish();
@@ -314876,6 +315202,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..13013e8a5f831aba42c5ba837a75bd34
 +        auto& ticket = m_tickets[m_nextTicket++ % m_tickets.size()];
 +        ticket.completion = &m_completion;
 +        ticket.state = m_state;
++        ticket.timing = scanTiming();
 +        ticket.generation = m_state->generation;
 +        ticket.bounds = deferred ? boundsForTiming(damage) : std::nullopt;
 +        ticket.scanWait = scanWait;
@@ -314983,9 +315310,9 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..13013e8a5f831aba42c5ba837a75bd34
 +
 +    // What a present is going to write, as one rectangle: the visible parts
 +    // of the page that changed (all of them for a present in full).
-+    std::optional<std::array<int32_t, 4>> boundsForTiming(const Vector<IntRect, 1>& damage) const
++    std::optional<std::array<int32_t, 4>> boundsForTiming(const Vector<IntRect, 1>& damage, bool whole = false) const
 +    {
-+        const bool full = !m_presentedAny || m_state->generation != m_state->presentedGeneration.load();
++        const bool full = whole || !m_presentedAny || m_state->generation != m_state->presentedGeneration.load();
 +        const uint32_t visibleCount = std::min(m_state->rectCount, DirectPresentStateHaiku::maximumRects);
 +        std::optional<std::array<int32_t, 4>> bounds;
 +        auto add = [&](int32_t left, int32_t top, int32_t right, int32_t bottom) {
@@ -315017,7 +315344,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..13013e8a5f831aba42c5ba837a75bd34
 +    // here (only while tracing) to time it.
 +    void traceScanTiming(bigtime_t scanWait, bigtime_t presented)
 +    {
-+        if (!directPresentTraceHaiku() || !ScanTimingHaiku::singleton())
++        if (!directPresentTraceHaiku() || !scanTiming())
 +            return;
 +        if (functions().waitIdle)
 +            functions().waitIdle();
@@ -315162,6 +315489,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..13013e8a5f831aba42c5ba837a75bd34
 +        uint64_t sequence { 0 };
 +        Completion* completion { nullptr };
 +        DirectPresentStateHaiku* state { nullptr };
++        ScanTimingHaiku* timing { nullptr };
 +        uint32_t generation { 0 };
 +        std::optional<std::array<int32_t, 4>> bounds;
 +        bigtime_t scanWait { 0 };
@@ -315196,7 +315524,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..13013e8a5f831aba42c5ba837a75bd34
 +            // other work that held the GPU meanwhile makes it look again.
 +            if (attempt && system_time() - copyStart < 500)
 +                return 0;
-+            if (auto* timing = ScanTimingHaiku::singleton(); timing && bounds) {
++            if (timing && bounds) {
 +                const bigtime_t waited = timing->waitUntilClear((*bounds)[0], (*bounds)[1], (*bounds)[2], (*bounds)[3], completion->copyMicros());
 +                scanWait += waited;
 +                waitedAgain = attempt && waited > 0;
@@ -315207,7 +315535,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..13013e8a5f831aba42c5ba837a75bd34
 +        void completed()
 +        {
 +            const bigtime_t took = dropped ? -1 : system_time() - copyStart;
-+            if (deferred && directPresentTraceHaiku() && ScanTimingHaiku::singleton())
++            if (deferred && directPresentTraceHaiku() && timing)
 +                recordScanTiming(scanWait, took, true, waitedAgain);
 +            deferred = false;
 +            completion->completed(took);
@@ -315221,6 +315549,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..13013e8a5f831aba42c5ba837a75bd34
 +
 +    area_id m_clone { -1 };
 +    DirectPresentStateHaiku* m_state { nullptr };
++    std::unique_ptr<ScanTimingHaiku> m_suppliedTiming;
 +    Completion m_completion;
 +    std::array<PresentTicket, 4> m_tickets;
 +    unsigned m_nextTicket { 0 };
@@ -315259,19 +315588,41 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..13013e8a5f831aba42c5ba837a75bd34
 +    return presenter.wanted();
 +}
 +
-+bool presentDirectlyAndWaitHaiku(DirectPresenterHaiku& presenter, unsigned framebuffer, int width, int height, const int32_t* rects, size_t rectCount)
- {
++bool presentDirectlyHaiku(DirectPresenterHaiku& presenter, unsigned framebuffer, int width, int height, const int32_t* rects, size_t rectCount, uint64_t& sequence)
++{
 +    Vector<IntRect, 1> damage;
 +    for (size_t i = 0; i < rectCount; ++i)
 +        damage.append({ rects[4 * i], rects[4 * i + 1], rects[4 * i + 2], rects[4 * i + 3] });
 +    if (!presenter.present(framebuffer, { width, height }, damage))
 +        return false;
-+    // The frame is done when it is in the screen: the web process's reply
-+    // waits for the copy (frame pacing), as frames presented in the web
-+    // process have their DirectFrame wait for it.
-+    presenter.waitForCopies();
++    // The web process reports the frame (DirectFrame, which paces the next
++    // one) once this copy is in the screen, as for frames it presents itself.
++    // A present that was not deferred is answered as there, at once: Mesa
++    // keeps the GPU from falling more than two of them behind.
++    sequence = presenter.lastPresentSequence();
 +    return true;
++}
++
++bool directCopyCompletedHaiku(const DirectPresenterHaiku& presenter, uint64_t sequence)
+ {
++    return presenter.copyCompleted(sequence);
  }
+ 
++void setDirectCopyCompletedHandlerHaiku(DirectPresenterHaiku& presenter, std::function<void()>&& handler)
++{
++    presenter.setCopyCompletedHandler(WTF::move(handler));
++}
++
++void waitForDirectCopiesHaiku(DirectPresenterHaiku& presenter)
++{
++    presenter.waitForCopies();
++}
++
++void setDirectScanTimingHaiku(DirectPresenterHaiku& presenter, const DirectScanTimingHaiku& timing)
++{
++    // SUMMIT_DIRECT_PRESENT_SCAN_TIMING=0 or kms: the web process sends none.
++    presenter.supplyScanTiming(timing);
++}
 +#endif
 +
 +static bool directPresentTraceHaiku()
@@ -315334,6 +315685,9 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..13013e8a5f831aba42c5ba837a75bd34
 +        return;
 +    WebProcess::singleton().parentProcessConnection()->send(Messages::AcceleratedBackingStore::DirectFrame(*std::exchange(m_deferredDirectFrameHaiku, std::nullopt)), surfaceID());
 +    m_deferredDirectSequenceHaiku = 0;
++#if ENABLE(GPU_PROCESS) && USE(TEXTURE_MAPPER) && USE(SUMMIT)
++    m_deferredRemoteSequenceHaiku = 0;
++#endif
 +}
 +
 +void AcceleratedSurface::redisplayDirect()
@@ -315373,10 +315727,11 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..13013e8a5f831aba42c5ba837a75bd34
 +    });
 +}
 +#endif
- 
++
  AcceleratedSurface::~AcceleratedSurface() = default;
  
-@@ -137,6 +1279,10 @@ AcceleratedSurface::RenderTarget::RenderTarget(AcceleratedSurface& surface, cons
+ WTF_MAKE_TZONE_ALLOCATED_IMPL(AcceleratedSurface::RenderTarget);
+@@ -137,6 +1361,10 @@ AcceleratedSurface::RenderTarget::RenderTarget(AcceleratedSurface& surface, cons
      , m_surface(surface)
      , m_size(size)
  {
@@ -315387,7 +315742,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..13013e8a5f831aba42c5ba837a75bd34
  }
  
  AcceleratedSurface::RenderTarget::~RenderTarget() = default;
-@@ -167,7 +1313,7 @@ void AcceleratedSurface::RenderTarget::createSkiaSurfaceForFramebuffer(unsigned
+@@ -167,7 +1395,7 @@ void AcceleratedSurface::RenderTarget::createSkiaSurfaceForFramebuffer(unsigned
      m_skiaSurface = SkSurfaces::WrapBackendRenderTarget(display.skiaGrContext(), backendRenderTarget, origin, kRGBA_8888_SkColorType, SkColorSpace::MakeSRGB(), &properties);
  }
  
@@ -315396,7 +315751,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..13013e8a5f831aba42c5ba837a75bd34
  WTF_MAKE_TZONE_ALLOCATED_IMPL(AcceleratedSurface::RenderTargetShareableBuffer);
  
  AcceleratedSurface::RenderTargetShareableBuffer::RenderTargetShareableBuffer(AcceleratedSurface& surface, const IntSize& size)
-@@ -191,14 +1337,23 @@ AcceleratedSurface::RenderTargetShareableBuffer::~RenderTargetShareableBuffer()
+@@ -191,14 +1419,23 @@ AcceleratedSurface::RenderTargetShareableBuffer::~RenderTargetShareableBuffer()
  {
      m_skiaSurface = nullptr;
  
@@ -315428,7 +315783,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..13013e8a5f831aba42c5ba837a75bd34
  
      WebProcess::singleton().parentProcessConnection()->send(Messages::AcceleratedBackingStore::DidDestroyBuffer(m_id), m_surface->surfaceID());
  }
-@@ -209,15 +1364,59 @@ void AcceleratedSurface::RenderTargetShareableBuffer::initializeColorBuffer(EGLI
+@@ -209,15 +1446,59 @@ void AcceleratedSurface::RenderTargetShareableBuffer::initializeColorBuffer(EGLI
      glBindRenderbuffer(GL_RENDERBUFFER, m_colorBuffer);
      if (image)
          glEGLImageTargetRenderbufferStorageOES(GL_RENDERBUFFER, image);
@@ -315489,7 +315844,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..13013e8a5f831aba42c5ba837a75bd34
      WebProcess::singleton().parentProcessConnection()->send(Messages::AcceleratedBackingStore::Frame(m_id, WTF::move(damageRects), WTF::move(m_renderingFenceFD)), m_surface->surfaceID());
  }
  
-@@ -227,6 +1426,15 @@ void AcceleratedSurface::RenderTargetShareableBuffer::willRenderFrame()
+@@ -227,6 +1508,15 @@ void AcceleratedSurface::RenderTargetShareableBuffer::willRenderFrame()
          if (auto fence = GLFence::importFD(PlatformDisplay::sharedDisplay().glDisplay(), WTF::move(m_releaseFenceFD)))
              fence->serverWait();
      }
@@ -315505,7 +315860,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..13013e8a5f831aba42c5ba837a75bd34
  }
  
  std::unique_ptr<GLFence> AcceleratedSurface::RenderTargetShareableBuffer::createRenderingFence(bool useExplicitSync) const
-@@ -246,6 +1454,10 @@ void AcceleratedSurface::RenderTargetShareableBuffer::sync(bool useExplicitSync)
+@@ -246,6 +1536,10 @@ void AcceleratedSurface::RenderTargetShareableBuffer::sync(bool useExplicitSync)
          if (!m_renderingFenceFD)
              fence->clientWait();
      }
@@ -315516,7 +315871,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..13013e8a5f831aba42c5ba837a75bd34
  }
  
  void AcceleratedSurface::RenderTargetShareableBuffer::setReleaseFenceFD(UnixFileDescriptor&& releaseFence)
-@@ -321,7 +1533,16 @@ static uint64_t usageToAHardwareBufferUsage(RendererBufferFormat::Usage usage)
+@@ -321,7 +1615,16 @@ static uint64_t usageToAHardwareBufferUsage(RendererBufferFormat::Usage usage)
  {
      switch (usage) {
      case RendererBufferFormat::Usage::Rendering:
@@ -315533,7 +315888,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..13013e8a5f831aba42c5ba837a75bd34
      case RendererBufferFormat::Usage::Mapping:
          return AHARDWAREBUFFER_USAGE_GPU_FRAMEBUFFER | AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE | AHARDWAREBUFFER_USAGE_CPU_READ_RARELY;
      case RendererBufferFormat::Usage::Scanout:
-@@ -348,6 +1569,13 @@ std::unique_ptr<AcceleratedSurface::RenderTarget> AcceleratedSurface::RenderTarg
+@@ -348,6 +1651,13 @@ std::unique_ptr<AcceleratedSurface::RenderTarget> AcceleratedSurface::RenderTarg
  
      AHardwareBuffer* hardwareBufferPtr { nullptr };
      int result = AHardwareBuffer_allocate(&description, &hardwareBufferPtr);
@@ -315547,10 +315902,46 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..13013e8a5f831aba42c5ba837a75bd34
      if (result) {
          LOG_ERROR("Failed to create AHardwareBuffer of size %dx%d, format %s, error code: %d",
              size.width(), size.height(), FourCC(bufferFormat.fourcc).string().data(), result);
-@@ -393,15 +1621,94 @@ AcceleratedSurface::RenderTargetEGLImage::~RenderTargetEGLImage()
- }
- #endif // USE(GBM) || OS(ANDROID)
- 
+@@ -364,71 +1674,689 @@ std::unique_ptr<AcceleratedSurface::RenderTarget> AcceleratedSurface::RenderTarg
+             size.width(), size.height(), FourCC(bufferFormat.fourcc).string().data(), eglGetError());
+         return nullptr;
+     }
+-
+-    auto image = display.createEGLImage(EGL_NO_CONTEXT, EGL_NATIVE_BUFFER_ANDROID, clientBuffer, attributes);
+-    if (image == EGL_NO_IMAGE) {
+-        LOG_ERROR("Failed to bind AHardwareBuffer to an EGLImage. This is typically caused by "
+-            "a version mismatch between the gralloc implementation and the OpenGL/EGL driver. "
+-            "Please contact your GPU vendor to resolve this problem. EGL error: %#04x", eglGetError());
+-        return nullptr;
++
++    auto image = display.createEGLImage(EGL_NO_CONTEXT, EGL_NATIVE_BUFFER_ANDROID, clientBuffer, attributes);
++    if (image == EGL_NO_IMAGE) {
++        LOG_ERROR("Failed to bind AHardwareBuffer to an EGLImage. This is typically caused by "
++            "a version mismatch between the gralloc implementation and the OpenGL/EGL driver. "
++            "Please contact your GPU vendor to resolve this problem. EGL error: %#04x", eglGetError());
++        return nullptr;
++    }
++
++    return makeUnique<RenderTargetEGLImage>(surface, size, image, WTF::move(hardwareBuffer));
++}
++
++AcceleratedSurface::RenderTargetEGLImage::RenderTargetEGLImage(AcceleratedSurface& surface, const WebCore::IntSize& size, EGLImage image, RefPtr<AHardwareBuffer>&& hardwareBuffer)
++    : RenderTargetShareableBuffer(surface, size)
++    , m_image(image)
++{
++    initializeColorBuffer(m_image);
++    WebProcess::singleton().parentProcessConnection()->send(Messages::AcceleratedBackingStore::DidCreateAndroidBuffer(m_id, WTF::move(hardwareBuffer)), m_surface->surfaceID());
++}
++#endif // OS(ANDROID)
++
++#if USE(GBM) || OS(ANDROID)
++AcceleratedSurface::RenderTargetEGLImage::~RenderTargetEGLImage()
++{
++    if (m_image)
++        PlatformDisplay::sharedDisplay().destroyEGLImage(m_image);
++}
++#endif // USE(GBM) || OS(ANDROID)
++
 +#if PLATFORM(HAIKU)
 +// air/OS's V3D Mesa (Raspberry Pi 4) makes a frame's memory a linear, cached
 +// GPU buffer whose area the UI process maps: the V3D blits each frame's
@@ -315609,8 +316000,8 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..13013e8a5f831aba42c5ba837a75bd34
 +}
 +#endif
 +
- std::unique_ptr<AcceleratedSurface::RenderTarget> AcceleratedSurface::RenderTargetSHMImage::create(AcceleratedSurface& surface, const IntSize& size)
- {
++std::unique_ptr<AcceleratedSurface::RenderTarget> AcceleratedSurface::RenderTargetSHMImage::create(AcceleratedSurface& surface, const IntSize& size)
++{
 +#if PLATFORM(HAIKU)
 +    // TextureMapper compositing into this process's framebuffer object, which
 +    // the context made current for the target's construction can blit from.
@@ -315625,27 +316016,40 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..13013e8a5f831aba42c5ba837a75bd34
 +            return makeUnique<RenderTargetSHMImage>(surface, size, SharedTargetHaiku { target.handle, target.area, target.offset, target.bytesPerRow });
 +    }
 +#endif
-     RefPtr buffer = ShareableBitmap::create({ size });
-     if (!buffer) {
-         WTFLogAlways("Failed to allocate shared memory buffer of size %dx%d", size.width(), size.height());
-         return nullptr;
-     }
- 
++    RefPtr buffer = ShareableBitmap::create({ size });
++    if (!buffer) {
++        WTFLogAlways("Failed to allocate shared memory buffer of size %dx%d", size.width(), size.height());
++        return nullptr;
++    }
++
 +#if PLATFORM(HAIKU)
 +    // app_server can only draw an area it may clone for writing, so the UI
 +    // process needs a writable mapping to show this buffer without copying it.
 +    // It could always overwrite frames it is shown anyway.
 +    auto bufferHandle = buffer->createHandle(SharedMemory::Protection::ReadWrite);
 +#else
-     auto bufferHandle = buffer->createReadOnlyHandle();
++    auto bufferHandle = buffer->createReadOnlyHandle();
 +#endif
-     if (!bufferHandle) {
-         WTFLogAlways("Failed to create handle for shared memory buffer");
-         return nullptr;
-@@ -422,13 +1729,552 @@ AcceleratedSurface::RenderTargetSHMImage::RenderTargetSHMImage(AcceleratedSurfac
-     WebProcess::singleton().parentProcessConnection()->send(Messages::AcceleratedBackingStore::DidCreateSHMBuffer(m_id, WTF::move(bitmapHandle)), m_surface->surfaceID());
- }
- 
++    if (!bufferHandle) {
++        WTFLogAlways("Failed to create handle for shared memory buffer");
++        return nullptr;
++    }
++
++    return makeUnique<RenderTargetSHMImage>(surface, size, Ref { *buffer }, WTF::move(*bufferHandle));
++}
++
++AcceleratedSurface::RenderTargetSHMImage::RenderTargetSHMImage(AcceleratedSurface& surface, const IntSize& size, Ref<ShareableBitmap>&& bitmap, ShareableBitmap::Handle&& bitmapHandle)
++    : RenderTargetShareableBuffer(surface, size)
++    , m_bitmap(WTF::move(bitmap))
++{
++    if (m_surface->usesGL())
++        initializeColorBuffer();
++    else
++        m_skiaSurface = m_bitmap->createSurface();
++
++    WebProcess::singleton().parentProcessConnection()->send(Messages::AcceleratedBackingStore::DidCreateSHMBuffer(m_id, WTF::move(bitmapHandle)), m_surface->surfaceID());
++}
++
 +#if PLATFORM(HAIKU)
 +AcceleratedSurface::RenderTargetSHMImage::RenderTargetSHMImage(AcceleratedSurface& surface, const IntSize& size, SharedTargetHaiku&& target)
 +    : RenderTargetShareableBuffer(surface, size)
@@ -315922,7 +316326,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..13013e8a5f831aba42c5ba837a75bd34
 +                std::fprintf(stderr, "\n");
 +            }
 +        }
-+    }
+     }
 +    // What the bitmap missed covers what changed in this target since it was
 +    // last current, and frames presented directly since the bitmap was read
 +    // too: then the target's own record is too little, and that used to mean
@@ -315948,7 +316352,16 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..13013e8a5f831aba42c5ba837a75bd34
 +            rects = widenedReadbackRectsHaiku(WTF::move(rects), m_bitmap->size());
 +    } else
 +        rects.append(whole);
-+
+ 
+-    return makeUnique<RenderTargetEGLImage>(surface, size, image, WTF::move(hardwareBuffer));
+-}
+-
+-AcceleratedSurface::RenderTargetEGLImage::RenderTargetEGLImage(AcceleratedSurface& surface, const WebCore::IntSize& size, EGLImage image, RefPtr<AHardwareBuffer>&& hardwareBuffer)
+-    : RenderTargetShareableBuffer(surface, size)
+-    , m_image(image)
+-{
+-    initializeColorBuffer(m_image);
+-    WebProcess::singleton().parentProcessConnection()->send(Messages::AcceleratedBackingStore::DidCreateAndroidBuffer(m_id, WTF::move(hardwareBuffer)), m_surface->surfaceID());
 +    bigtime_t readStart = PresentStageStatsHaiku::enabled() ? system_time() : 0;
 +    auto recordStats = [&] {
 +        if (!readStart)
@@ -316053,24 +316466,35 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..13013e8a5f831aba42c5ba837a75bd34
 +    if (grContext)
 +        grContext->resetContext(kRenderTarget_GrGLBackendState | kPixelStore_GrGLBackendState | kMisc_GrGLBackendState);
 +    return copied;
-+}
+ }
+-#endif // OS(ANDROID)
 +#else
- AcceleratedSurface::RenderTargetSHMImage::~RenderTargetSHMImage() = default;
++AcceleratedSurface::RenderTargetSHMImage::~RenderTargetSHMImage() = default;
 +#endif
-+
+ 
+-#if USE(GBM) || OS(ANDROID)
+-AcceleratedSurface::RenderTargetEGLImage::~RenderTargetEGLImage()
 +#if PLATFORM(HAIKU)
 +void AcceleratedSurface::RenderTargetSHMImage::noteFrameDamageHaiku(const std::optional<Damage>& frameDamage, bool collected)
-+{
+ {
+-    if (m_image)
+-        PlatformDisplay::sharedDisplay().destroyEGLImage(m_image);
 +    if (!collected) {
 +        m_bitmapDamageHaiku = std::nullopt;
 +        return;
 +    }
 +    if (m_bitmapDamageHaiku && frameDamage)
 +        m_bitmapDamageHaiku->add(*frameDamage);
-+}
-+
+ }
+-#endif // USE(GBM) || OS(ANDROID)
+ 
+-std::unique_ptr<AcceleratedSurface::RenderTarget> AcceleratedSurface::RenderTargetSHMImage::create(AcceleratedSurface& surface, const IntSize& size)
 +bool AcceleratedSurface::RenderTargetSHMImage::copyIntoSharedTargetHaiku()
-+{
+ {
+-    RefPtr buffer = ShareableBitmap::create({ size });
+-    if (!buffer) {
+-        WTFLogAlways("Failed to allocate shared memory buffer of size %dx%d", size.width(), size.height());
+-        return nullptr;
 +    // What changed since this target was last shown, as for a read back
 +    // (readBackThroughPixelBuffer()).
 +    IntRect whole { { }, m_size };
@@ -316093,23 +316517,39 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..13013e8a5f831aba42c5ba837a75bd34
 +    for (auto& rect : rects) {
 +        values.appendList({ rect.x(), rect.y(), rect.width(), rect.height() });
 +        pixels += rect.width() * double(rect.height());
-+    }
+     }
+-
+-    auto bufferHandle = buffer->createReadOnlyHandle();
+-    if (!bufferHandle) {
+-        WTFLogAlways("Failed to create handle for shared memory buffer");
+-        return nullptr;
 +    bigtime_t start = PresentStageStatsHaiku::enabled() ? system_time() : 0;
 +    glBindFramebuffer(GL_FRAMEBUFFER, m_fbo);
 +    int status = sharedTargetFunctionsHaiku().copy(m_sharedTargetHaiku->handle, m_fbo, values.span().data(), rects.size());
 +    if (start) {
 +        static NeverDestroyed<PresentStageStatsHaiku> copied("pixels copied into shared targets (web)");
 +        copied.get().add(system_time() - start, pixels / 1e6);
-+    }
+     }
+-
+-    return makeUnique<RenderTargetSHMImage>(surface, size, Ref { *buffer }, WTF::move(*bufferHandle));
 +    if (status) {
 +        static std::once_flag once;
 +        std::call_once(once, [status] { std::fprintf(stderr, "Summit readback: a copy into a shared GPU target failed (%d)\n", status); });
 +    }
 +    return !status;
-+}
-+
+ }
+ 
+-AcceleratedSurface::RenderTargetSHMImage::RenderTargetSHMImage(AcceleratedSurface& surface, const IntSize& size, Ref<ShareableBitmap>&& bitmap, ShareableBitmap::Handle&& bitmapHandle)
+-    : RenderTargetShareableBuffer(surface, size)
+-    , m_bitmap(WTF::move(bitmap))
 +bool AcceleratedSurface::RenderTargetSHMImage::presentDirectlyHaiku(DirectPresenterHaiku* presenter, const std::optional<Damage>& damage)
-+{
+ {
+-    if (m_surface->usesGL())
+-        initializeColorBuffer();
+-    else
+-        m_skiaSurface = m_bitmap->createSurface();
+-
+-    WebProcess::singleton().parentProcessConnection()->send(Messages::AcceleratedBackingStore::DidCreateSHMBuffer(m_id, WTF::move(bitmapHandle)), m_surface->surfaceID());
 +    m_presentedDirectly = false;
 +    if (!presenter || !presenter->wanted() || m_surface->useSkia() || !m_surface->usesGL() || !m_fbo
 +        || m_surface->shouldPaintMirrored())
@@ -316131,8 +316571,9 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..13013e8a5f831aba42c5ba837a75bd34
 +    m_directSequenceHaiku = presenter->lastPresentSequence();
 +    m_bitmapStale = true;
 +    return true;
-+}
-+
+ }
+ 
+-AcceleratedSurface::RenderTargetSHMImage::~RenderTargetSHMImage() = default;
 +void AcceleratedSurface::RenderTargetSHMImage::sendFrame(Vector<IntRect, 1>&& damageRects)
 +{
 +    if (!m_presentedDirectly) {
@@ -316195,7 +316636,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..13013e8a5f831aba42c5ba837a75bd34
      SkImageInfo info = SkImageInfo::Make(m_bitmap->size().width(), m_bitmap->size().height(), SkColorType::kBGRA_8888_SkColorType, SkAlphaType::kPremul_SkAlphaType);
  
      if (m_surface->usesGL()) {
-@@ -438,6 +2284,7 @@ void AcceleratedSurface::RenderTargetSHMImage::didRenderFrame()
+@@ -438,6 +2366,7 @@ void AcceleratedSurface::RenderTargetSHMImage::didRenderFrame()
          m_skiaSurface->readPixels(info, m_bitmap->mutableSpan().data(), m_bitmap->bytesPerRow(), 0, 0);
  }
  
@@ -316203,7 +316644,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..13013e8a5f831aba42c5ba837a75bd34
  std::unique_ptr<AcceleratedSurface::RenderTarget> AcceleratedSurface::RenderTargetTexture::create(AcceleratedSurface& surface, const IntSize& size)
  {
      auto texture = BitmapTexture::create(size);
-@@ -492,8 +2339,9 @@ AcceleratedSurface::RenderTargetTexture::RenderTargetTexture(AcceleratedSurface&
+@@ -492,8 +2421,9 @@ AcceleratedSurface::RenderTargetTexture::RenderTargetTexture(AcceleratedSurface&
  }
  
  AcceleratedSurface::RenderTargetTexture::~RenderTargetTexture() = default;
@@ -316214,7 +316655,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..13013e8a5f831aba42c5ba837a75bd34
  
  #if USE(WPE_RENDERER)
  std::unique_ptr<AcceleratedSurface::RenderTarget> AcceleratedSurface::RenderTargetWPEBackend::create(AcceleratedSurface& surface, const IntSize& initialSize, UnixFileDescriptor&& hostFD)
-@@ -571,7 +2419,7 @@ void AcceleratedSurface::RenderTargetWPEBackend::didRenderFrame()
+@@ -571,7 +2501,7 @@ void AcceleratedSurface::RenderTargetWPEBackend::didRenderFrame()
  AcceleratedSurface::SwapChain::SwapChain(AcceleratedSurface& surface)
      : m_surface(surface)
  {
@@ -316223,7 +316664,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..13013e8a5f831aba42c5ba837a75bd34
      if (!m_surface->hardwareAccelerationEnabled()) {
          m_type = Type::SharedMemory;
          return;
-@@ -609,7 +2457,7 @@ AcceleratedSurface::SwapChain::SwapChain(AcceleratedSurface& surface)
+@@ -609,7 +2539,7 @@ AcceleratedSurface::SwapChain::SwapChain(AcceleratedSurface& surface)
      case PlatformDisplay::Type::GBM:
  #endif
          break;
@@ -316232,7 +316673,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..13013e8a5f831aba42c5ba837a75bd34
  #if USE(WPE_RENDERER)
      case PlatformDisplay::Type::WPE:
          m_type = Type::WPEBackend;
-@@ -623,11 +2471,19 @@ AcceleratedSurface::SwapChain::SwapChain(AcceleratedSurface& surface)
+@@ -623,11 +2553,19 @@ AcceleratedSurface::SwapChain::SwapChain(AcceleratedSurface& surface)
      case PlatformDisplay::Type::Default:
          break;
  #endif // PLATFORM(GTK)
@@ -316253,7 +316694,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..13013e8a5f831aba42c5ba837a75bd34
  void AcceleratedSurface::SwapChain::setupBufferFormat()
  {
      if (m_type != Type::EGLImage)
-@@ -726,7 +2582,7 @@ bool AcceleratedSurface::SwapChain::resize(const IntSize& size)
+@@ -726,7 +2664,7 @@ bool AcceleratedSurface::SwapChain::resize(const IntSize& size)
  
  bool AcceleratedSurface::SwapChain::handleBufferFormatChangeIfNeeded()
  {
@@ -316262,7 +316703,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..13013e8a5f831aba42c5ba837a75bd34
      if (m_type == Type::EGLImage) {
          Locker locker { m_bufferFormatLock };
          if (m_bufferFormatChanged) {
-@@ -739,10 +2595,111 @@ bool AcceleratedSurface::SwapChain::handleBufferFormatChangeIfNeeded()
+@@ -739,10 +2677,180 @@ bool AcceleratedSurface::SwapChain::handleBufferFormatChangeIfNeeded()
      return false;
  }
  
@@ -316283,40 +316724,46 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..13013e8a5f831aba42c5ba837a75bd34
 +
 +bool AcceleratedSurface::RenderTargetRemoteHaiku::initialize()
 +{
-+    auto handle = m_compositor->createTarget(m_id.toUInt64(), m_size);
-+    if (!handle)
++    // The frame's memory is this process's: the UI process takes only the web
++    // process's own areas (summit#476), and once restricted (#523) this
++    // process may not clone one of the GPU process's.
++    const uint32_t bytesPerRow = m_size.width() * 4;
++    const size_t length = (static_cast<size_t>(bytesPerRow) * m_size.height() + B_PAGE_SIZE - 1) & ~static_cast<size_t>(B_PAGE_SIZE - 1);
++    void* address = nullptr;
++    m_area = create_area("Summit compositor frame", &address, B_ANY_ADDRESS, length, B_NO_LOCK, B_READ_AREA | B_WRITE_AREA | B_CLONEABLE_AREA);
++    if (m_area < 0 || !m_compositor->createTarget(m_id.toUInt64(), m_size, m_area, bytesPerRow))
 +        return false;
 +    m_created = true;
-+    // The UI process takes only the web process's own areas (summit#476).
-+    void* address = nullptr;
-+    m_clone = clone_area("Summit compositor frame", &address, B_ANY_ADDRESS, B_READ_AREA | B_WRITE_AREA | B_CLONEABLE_AREA, handle->area);
-+    if (m_clone < 0)
-+        return false;
-+    WebProcess::singleton().parentProcessConnection()->send(Messages::AcceleratedBackingStore::DidCreateSharedTargetHaiku(m_id, m_clone, 0, m_size, handle->bytesPerRow), m_surface->surfaceID());
++    WebProcess::singleton().parentProcessConnection()->send(Messages::AcceleratedBackingStore::DidCreateSharedTargetHaiku(m_id, m_area, 0, m_size, bytesPerRow), m_surface->surfaceID());
 +    return true;
 +}
 +
 +AcceleratedSurface::RenderTargetRemoteHaiku::~RenderTargetRemoteHaiku()
 +{
-+    if (m_clone >= 0) {
++    if (m_created) {
 +        WebProcess::singleton().parentProcessConnection()->send(Messages::AcceleratedBackingStore::DidDestroyBuffer(m_id), m_surface->surfaceID());
-+        delete_area(m_clone);
-+    }
-+    if (m_created)
 +        m_compositor->destroyTarget(m_id.toUInt64());
++    }
++    if (m_area >= 0)
++        delete_area(m_area);
 +}
 +
 +// The GPU process presented the frame already, if it was asked to and could
-+// (ThreadedCompositor::paintInGPUProcessHaiku()); its reply waited for the copy.
++// (ThreadedCompositor::paintInGPUProcessHaiku()).
 +bool AcceleratedSurface::RenderTargetRemoteHaiku::presentDirectlyHaiku(DirectPresenterHaiku* presenter, const std::optional<Damage>&)
 +{
 +    m_presentedDirectly = presenter && m_surface->m_remotePresentedDirectlyHaiku;
++    m_directSequenceHaiku = m_presentedDirectly ? m_surface->m_remotePresentSequenceHaiku : 0;
 +    return m_presentedDirectly;
 +}
 +
 +void AcceleratedSurface::RenderTargetRemoteHaiku::sendFrame(Vector<IntRect, 1>&& damageRects)
 +{
 +    if (m_presentedDirectly) {
++        if (m_directSequenceHaiku) {
++            m_surface->deferRemoteDirectFrameHaiku(m_id, m_directSequenceHaiku);
++            return;
++        }
 +        m_surface->sendDeferredDirectFrameHaiku();
 +        WebProcess::singleton().parentProcessConnection()->send(Messages::AcceleratedBackingStore::DirectFrame(m_id), m_surface->surfaceID());
 +        return;
@@ -316326,7 +316773,10 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..13013e8a5f831aba42c5ba837a75bd34
 +
 +void AcceleratedSurface::setRemoteCompositorHaiku(RefPtr<RemoteCompositorProxyHaiku>&& compositor)
 +{
++    // A frame that waited for a copy of the old one.
++    sendDeferredDirectFrameHaiku();
 +    m_remoteCompositorHaiku = WTF::move(compositor);
++    m_scanTimingAskedAtHaiku = { };
 +    m_swapChain.reset();
 +    if (m_remoteCompositorHaiku && m_directPresentAreaHaiku >= 0)
 +        m_remoteCompositorHaiku->setDirectPresentTarget(m_directPresentAreaHaiku);
@@ -316344,7 +316794,67 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..13013e8a5f831aba42c5ba837a75bd34
 +        return false;
 +    bool throughAppServer = frameGoesThroughAppServerHaiku(MonotonicTime::now());
 +    m_plannedThroughAppServerHaiku = throughAppServer;
-+    return m_directPresenter && !throughAppServer && m_directPresenter->wanted();
++    if (!m_directPresenter || throughAppServer || !m_directPresenter->wanted())
++        return false;
++    supplyRemoteScanTimingHaiku();
++    return true;
++}
++
++// The frame is reported once the GPU process says its copy is in the screen
++// (or is gone), as deferDirectFrameHaiku() does for copies made here.
++void AcceleratedSurface::deferRemoteDirectFrameHaiku(RendererBufferIdentifier targetID, uint64_t sequence)
++{
++    // Frames go to the UI process in order.
++    sendDeferredDirectFrameHaiku();
++    m_deferredDirectFrameHaiku = targetID;
++    m_deferredRemoteSequenceHaiku = sequence;
++    m_remoteCompositorHaiku->waitForDirectCopy(sequence, [weakThis = ThreadSafeWeakPtr { *this }, runLoop = Ref { *m_compositingRunLoop }, sequence]() mutable {
++        auto completed = [weakThis = WTF::move(weakThis), sequence] {
++            RefPtr protectedThis = weakThis.get();
++            if (protectedThis && protectedThis->m_deferredRemoteSequenceHaiku == sequence)
++                protectedThis->sendDeferredDirectFrameHaiku();
++        };
++        if (runLoop->isCurrent())
++            completed();
++        else
++            runLoop->dispatch(WTF::move(completed));
++    });
++}
++
++// The GPU process times its copies to the screen's scan with what app_server
++// tells this process (ScanTimingHaiku), asked on a thread of its own: the
++// answer can wait for a blank. Every second while the page presents, every
++// ten where there is no answer.
++void AcceleratedSurface::supplyRemoteScanTimingHaiku()
++{
++    auto now = MonotonicTime::now();
++    if (m_scanTimingAskedAtHaiku && now - m_scanTimingAskedAtHaiku < (m_hasScanTimingHaiku ? 1_s : 10_s))
++        return;
++    auto bounds = m_directPresenter->visibleBounds();
++    if (!bounds)
++        return;
++    m_scanTimingAskedAtHaiku = now;
++    static NeverDestroyed<Ref<WorkQueue>> queue = WorkQueue::create("Summit scan timing"_s);
++    queue.get()->dispatch([weakThis = ThreadSafeWeakPtr { *this }, runLoop = Ref { *m_compositingRunLoop }, bounds = *bounds] {
++        auto* scanTiming = ScanTimingHaiku::singleton();
++        auto timing = scanTiming ? scanTiming->timingToSupply(bounds[0], bounds[1], bounds[2], bounds[3]) : std::nullopt;
++        // SUMMIT_TEST_SCAN_PERIOD_US: an output with such a scan, where the
++        // display driver has no blanks (virtual machines).
++        static const int testPeriod = [] {
++            const char* value = getenv("SUMMIT_TEST_SCAN_PERIOD_US");
++            return value ? std::clamp(atoi(value), 0, 100000) : 0;
++        }();
++        if (testPeriod)
++            timing = DirectScanTimingHaiku { system_time() / testPeriod * testPeriod, testPeriod, 0, 0, bounds[2], bounds[3], 0x01, 1.04 };
++        runLoop->dispatch([weakThis, timing] {
++            RefPtr protectedThis = weakThis.get();
++            if (!protectedThis)
++                return;
++            protectedThis->m_hasScanTimingHaiku = !!timing;
++            if (timing && protectedThis->m_remoteCompositorHaiku)
++                protectedThis->m_remoteCompositorHaiku->setScanTiming(*timing);
++        });
++    });
 +}
 +
 +std::optional<uint64_t> AcceleratedSurface::remoteTargetIDHaiku() const
@@ -316375,7 +316885,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..13013e8a5f831aba42c5ba837a75bd34
  #if USE(GBM) || OS(ANDROID)
      case Type::EGLImage: {
          Locker locker { m_bufferFormatLock };
-@@ -750,7 +2707,11 @@ std::unique_ptr<AcceleratedSurface::RenderTarget> AcceleratedSurface::SwapChain:
+@@ -750,7 +2858,11 @@ std::unique_ptr<AcceleratedSurface::RenderTarget> AcceleratedSurface::SwapChain:
      }
  #endif
      case Type::Texture:
@@ -316387,7 +316897,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..13013e8a5f831aba42c5ba837a75bd34
      case Type::SharedMemory:
          return RenderTargetSHMImage::create(m_surface.get(), m_size);
  #endif
-@@ -789,6 +2750,11 @@ AcceleratedSurface::RenderTarget* AcceleratedSurface::SwapChain::nextTarget()
+@@ -789,6 +2901,11 @@ AcceleratedSurface::RenderTarget* AcceleratedSurface::SwapChain::nextTarget()
              if (auto target = createTarget())
                  m_freeTargets.append(WTF::move(target));
          }
@@ -316399,7 +316909,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..13013e8a5f831aba42c5ba837a75bd34
  
  #if ENABLE(WPE_PLATFORM)
          if (m_freeTargets.size() != targetsToCreate)
-@@ -818,7 +2784,27 @@ void AcceleratedSurface::SwapChain::releaseTarget(RendererBufferIdentifier targe
+@@ -818,7 +2935,27 @@ void AcceleratedSurface::SwapChain::releaseTarget(RendererBufferIdentifier targe
          m_freeTargets.insert(0, WTF::move(m_lockedTargets[index]));
          m_lockedTargets.removeAt(index);
      }
@@ -316427,7 +316937,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..13013e8a5f831aba42c5ba837a75bd34
  
  void AcceleratedSurface::SwapChain::reset()
  {
-@@ -836,6 +2822,11 @@ void AcceleratedSurface::SwapChain::releaseUnusedBuffers()
+@@ -836,6 +2973,11 @@ void AcceleratedSurface::SwapChain::releaseUnusedBuffers()
  #if USE(WPE_RENDERER)
      ASSERT(m_type != Type::WPEBackend);
  #endif
@@ -316439,7 +316949,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..13013e8a5f831aba42c5ba837a75bd34
  
  #if ENABLE(WPE_PLATFORM)
      WebProcess::singleton().parentProcessConnection()->send(Messages::AcceleratedBackingStore::DidChangeBufferConfiguration(m_lockedTargets.size()), m_surface->surfaceID());
-@@ -877,6 +2868,17 @@ Vector<IntRect, 1> AcceleratedSurface::SwapChainDamageTracker::takeFrameDamageRe
+@@ -877,6 +3019,17 @@ Vector<IntRect, 1> AcceleratedSurface::SwapChainDamageTracker::takeFrameDamageRe
      if (frameDamage.mode() != Damage::Mode::Rectangles || m_swapChain.size().isEmpty())
          return frameDamage.rects();
  
@@ -316457,7 +316967,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..13013e8a5f831aba42c5ba837a75bd34
      // The frame damage is fine-grained, because the compositing restriction needs it that way, but the
      // platform only wants a bounded number of rects. Merge it down to the threshold here, which is the
      // only thing the threshold bounds.
-@@ -904,7 +2906,7 @@ bool AcceleratedSurface::shouldPaintMirrored() const
+@@ -904,7 +3057,7 @@ bool AcceleratedSurface::shouldPaintMirrored() const
      switch (m_swapChain.type()) {
      case SwapChain::Type::Invalid:
          return false;
@@ -316466,7 +316976,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..13013e8a5f831aba42c5ba837a75bd34
      case SwapChain::Type::Texture:
  #if USE(GBM) || OS(ANDROID)
      case SwapChain::Type::EGLImage:
-@@ -935,6 +2937,10 @@ void AcceleratedSurface::preferredBufferFormatsDidChange()
+@@ -935,6 +3088,10 @@ void AcceleratedSurface::preferredBufferFormatsDidChange()
  
  void AcceleratedSurface::visibilityDidChange(bool isVisible)
  {
@@ -316477,7 +316987,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..13013e8a5f831aba42c5ba837a75bd34
      if (m_isVisible == isVisible)
          return;
  
-@@ -985,7 +2991,7 @@ void AcceleratedSurface::backgroundColorDidChange()
+@@ -985,7 +3142,7 @@ void AcceleratedSurface::backgroundColorDidChange()
      if (isOpaque == wasOpaque)
          return;
  
@@ -316486,7 +316996,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..13013e8a5f831aba42c5ba837a75bd34
      m_swapChain.setupBufferFormat();
  #endif
  }
-@@ -1003,7 +3009,7 @@ void AcceleratedSurface::didCreateCompositingRunLoop(RunLoop& runLoop)
+@@ -1003,7 +3160,7 @@ void AcceleratedSurface::didCreateCompositingRunLoop(RunLoop& runLoop)
  #endif
  
      m_compositingRunLoop = &runLoop;
@@ -316495,7 +317005,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..13013e8a5f831aba42c5ba837a75bd34
      WebProcess::singleton().parentProcessConnection()->addMessageReceiver(runLoop, *this, Messages::AcceleratedSurface::messageReceiverName(), m_id);
  #endif
  }
-@@ -1011,6 +3017,10 @@ void AcceleratedSurface::didCreateCompositingRunLoop(RunLoop& runLoop)
+@@ -1011,6 +3168,10 @@ void AcceleratedSurface::didCreateCompositingRunLoop(RunLoop& runLoop)
  void AcceleratedSurface::willDestroyCompositingRunLoop()
  {
      m_frameCompleteHandler = nullptr;
@@ -316506,7 +317016,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..13013e8a5f831aba42c5ba837a75bd34
  
  #if USE(WPE_RENDERER)
      if (m_swapChain.type() == SwapChain::Type::WPEBackend)
-@@ -1018,7 +3028,7 @@ void AcceleratedSurface::willDestroyCompositingRunLoop()
+@@ -1018,7 +3179,7 @@ void AcceleratedSurface::willDestroyCompositingRunLoop()
  #endif
  
      m_compositingRunLoop = nullptr;
@@ -316515,7 +317025,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..13013e8a5f831aba42c5ba837a75bd34
      WebProcess::singleton().parentProcessConnection()->removeMessageReceiver(Messages::AcceleratedSurface::messageReceiverName(), m_id);
  #endif
  }
-@@ -1029,6 +3039,14 @@ void AcceleratedSurface::willDestroyGLContext()
+@@ -1029,6 +3190,14 @@ void AcceleratedSurface::willDestroyGLContext()
      m_pendingFrameNotifyTargets.clear();
      m_target = nullptr;
      m_swapChain.reset();
@@ -316530,7 +317040,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..13013e8a5f831aba42c5ba837a75bd34
  }
  
  uint64_t AcceleratedSurface::window()
-@@ -1049,6 +3067,11 @@ bool AcceleratedSurface::isOpaque() const
+@@ -1049,6 +3218,11 @@ bool AcceleratedSurface::isOpaque() const
  
  SkCanvas* AcceleratedSurface::canvas()
  {
@@ -316542,7 +317052,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..13013e8a5f831aba42c5ba837a75bd34
      if (auto* surface = m_target ? m_target->skiaSurface() : nullptr)
          return surface->getCanvas();
  
-@@ -1067,6 +3090,11 @@ void AcceleratedSurface::willRenderFrame(const IntSize& size)
+@@ -1067,6 +3241,11 @@ void AcceleratedSurface::willRenderFrame(const IntSize& size)
      m_target = m_swapChain.nextTarget();
      if (m_target)
          m_target->willRenderFrame();
@@ -316554,7 +317064,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..13013e8a5f831aba42c5ba837a75bd34
  }
  
  std::optional<Color> AcceleratedSurface::backgroundColor()
-@@ -1084,9 +3112,45 @@ std::optional<SkColor> AcceleratedSurface::skiaClearColor(const OptionSet<WebCor
+@@ -1084,9 +3263,45 @@ std::optional<SkColor> AcceleratedSurface::skiaClearColor(const OptionSet<WebCor
      if (reasons.contains(CompositionReason::AsyncScrolling))
          return backgroundColor ? SkColor(*backgroundColor) : SK_ColorWHITE;
  
@@ -316600,7 +317110,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..13013e8a5f831aba42c5ba837a75bd34
  void AcceleratedSurface::didRenderFrame(TargetContents targetContents)
  {
  #if PLATFORM(GTK) || PLATFORM(WPE)
-@@ -1096,18 +3160,177 @@ void AcceleratedSurface::didRenderFrame(TargetContents targetContents)
+@@ -1096,18 +3311,177 @@ void AcceleratedSurface::didRenderFrame(TargetContents targetContents)
      if (!m_target)
          return;
  
@@ -316778,7 +317288,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..13013e8a5f831aba42c5ba837a75bd34
  void AcceleratedSurface::sendFrame()
  {
      if (m_pendingFrameNotifyTargets.isEmpty())
-@@ -1117,19 +3340,87 @@ void AcceleratedSurface::sendFrame()
+@@ -1117,19 +3491,87 @@ void AcceleratedSurface::sendFrame()
      target->sendFrame(WTF::move(damageRects));
  }
  
@@ -316868,7 +317378,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..13013e8a5f831aba42c5ba837a75bd34
  
  void AcceleratedSurface::discardBuffer(RendererBufferIdentifier targetID)
 diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/AcceleratedSurface.h b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/AcceleratedSurface.h
-index 6ba572ec632bf3d18660cbbbb81d9d2ca88cffa1..5b881b64ae52fea75ef742898a756e20b638248f 100644
+index 6ba572ec632bf3d18660cbbbb81d9d2ca88cffa1..e6480a4efe8e5b522c907a7660f2b5ec3a23da7a 100644
 --- a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/AcceleratedSurface.h
 +++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/AcceleratedSurface.h
 @@ -27,11 +27,16 @@
@@ -316980,7 +317490,7 @@ index 6ba572ec632bf3d18660cbbbb81d9d2ca88cffa1..5b881b64ae52fea75ef742898a756e20
  
      void didCreateCompositingRunLoop(WTF::RunLoop&);
      void willDestroyCompositingRunLoop();
-@@ -153,22 +193,65 @@ public:
+@@ -153,22 +193,74 @@ public:
      void visibilityDidChange(bool);
      void backgroundColorDidChange();
  
@@ -317006,7 +317516,12 @@ index 6ba572ec632bf3d18660cbbbb81d9d2ca88cffa1..5b881b64ae52fea75ef742898a756e20
 +    // the screen (step 3), decided as didRenderFrame() decides for frames
 +    // drawn here; then whether it did.
 +    bool plansRemoteDirectPresentHaiku();
-+    void setRemotePresentedDirectlyHaiku(bool presented) { m_remotePresentedDirectlyHaiku = presented; }
++    // sequence: the number of its copy, when that is still to come.
++    void setRemotePresentedDirectlyHaiku(bool presented, uint64_t sequence = 0)
++    {
++        m_remotePresentedDirectlyHaiku = presented;
++        m_remotePresentSequenceHaiku = sequence;
++    }
 +#endif
 +
  private:
@@ -317045,10 +317560,14 @@ index 6ba572ec632bf3d18660cbbbb81d9d2ca88cffa1..5b881b64ae52fea75ef742898a756e20
 +    bool deferDirectFrameHaiku(RendererBufferIdentifier targetID, uint64_t sequence);
 +    void directCopyCompletedHaiku();
 +    void sendDeferredDirectFrameHaiku();
++#endif
++#if ENABLE(GPU_PROCESS) && USE(TEXTURE_MAPPER) && USE(SUMMIT)
++    void deferRemoteDirectFrameHaiku(RendererBufferIdentifier targetID, uint64_t sequence);
++    void supplyRemoteScanTimingHaiku();
  #endif
      void frameDone();
      void releaseUnusedBuffersTimerFired();
-@@ -192,6 +275,23 @@ private:
+@@ -192,6 +284,23 @@ private:
  
          virtual void sync(bool) { }
          virtual void setReleaseFenceFD(UnixFileDescriptor&&) { }
@@ -317072,7 +317591,7 @@ index 6ba572ec632bf3d18660cbbbb81d9d2ca88cffa1..5b881b64ae52fea75ef742898a756e20
  
          SkSurface* skiaSurface() const { return m_skiaSurface.get(); }
  
-@@ -219,9 +319,21 @@ private:
+@@ -219,9 +328,21 @@ private:
          const CheckedRef<AcceleratedSurface> m_surface;
          WebCore::IntSize m_size;
          sk_sp<SkSurface> m_skiaSurface;
@@ -317095,7 +317614,7 @@ index 6ba572ec632bf3d18660cbbbb81d9d2ca88cffa1..5b881b64ae52fea75ef742898a756e20
      class RenderTargetShareableBuffer : public RenderTarget {
          WTF_MAKE_TZONE_ALLOCATED(RenderTargetShareableBuffer);
      public:
-@@ -312,15 +424,52 @@ private:
+@@ -312,15 +433,52 @@ private:
      public:
          static std::unique_ptr<RenderTarget> create(AcceleratedSurface&, const WebCore::IntSize&);
          RenderTargetSHMImage(AcceleratedSurface&, const WebCore::IntSize&, Ref<WebCore::ShareableBitmap>&&, WebCore::ShareableBitmapHandle&&);
@@ -317149,7 +317668,7 @@ index 6ba572ec632bf3d18660cbbbb81d9d2ca88cffa1..5b881b64ae52fea75ef742898a756e20
      class RenderTargetTexture final : public RenderTargetShareableBuffer {
      public:
          static std::unique_ptr<RenderTarget> create(AcceleratedSurface&, const WebCore::IntSize&);
-@@ -332,7 +481,8 @@ private:
+@@ -332,7 +490,8 @@ private:
  
          const Ref<WebCore::BitmapTexture> m_texture;
      };
@@ -317159,13 +317678,13 @@ index 6ba572ec632bf3d18660cbbbb81d9d2ca88cffa1..5b881b64ae52fea75ef742898a756e20
  
  #if USE(WPE_RENDERER)
      class RenderTargetWPEBackend final : public RenderTarget {
-@@ -352,6 +502,27 @@ private:
+@@ -352,6 +511,28 @@ private:
      };
  #endif
  
 +#if ENABLE(GPU_PROCESS) && USE(TEXTURE_MAPPER) && USE(SUMMIT)
-+    // A frame the GPU process draws and reads into its memory, which the
-+    // web process clones and names to the UI process as a shared target.
++    // A frame the GPU process draws, and reads into memory of the web
++    // process, which names it to the UI process as a shared target.
 +    class RenderTargetRemoteHaiku final : public RenderTarget {
 +    public:
 +        static std::unique_ptr<RenderTarget> create(AcceleratedSurface&, const WebCore::IntSize&, RemoteCompositorProxyHaiku&);
@@ -317179,15 +317698,16 @@ index 6ba572ec632bf3d18660cbbbb81d9d2ca88cffa1..5b881b64ae52fea75ef742898a756e20
 +
 +        const Ref<RemoteCompositorProxyHaiku> m_compositor;
 +        bool m_created { false };
-+        int32_t m_clone { -1 };
++        int32_t m_area { -1 };
 +        bool m_presentedDirectly { false };
++        uint64_t m_directSequenceHaiku { 0 };
 +    };
 +#endif
 +
      class SwapChain {
          WTF_MAKE_NONCOPYABLE(SwapChain);
      public:
-@@ -359,7 +530,7 @@ private:
+@@ -359,7 +540,7 @@ private:
  
          enum class Type {
              Invalid,
@@ -317196,7 +317716,7 @@ index 6ba572ec632bf3d18660cbbbb81d9d2ca88cffa1..5b881b64ae52fea75ef742898a756e20
  #if USE(GBM) || OS(ANDROID)
              EGLImage,
  #endif
-@@ -378,6 +549,14 @@ private:
+@@ -378,6 +559,14 @@ private:
          bool isEmpty() const { return m_freeTargets.isEmpty() && m_lockedTargets.isEmpty(); }
          RenderTarget* nextTarget();
          void releaseTarget(RendererBufferIdentifier, UnixFileDescriptor&& releaseFence);
@@ -317211,7 +317731,7 @@ index 6ba572ec632bf3d18660cbbbb81d9d2ca88cffa1..5b881b64ae52fea75ef742898a756e20
          void reset();
          void releaseUnusedBuffers();
  
-@@ -389,7 +568,7 @@ private:
+@@ -389,7 +578,7 @@ private:
                  functor(*target);
          }
  
@@ -317220,7 +317740,7 @@ index 6ba572ec632bf3d18660cbbbb81d9d2ca88cffa1..5b881b64ae52fea75ef742898a756e20
          void setupBufferFormat();
  #endif
  
-@@ -410,7 +589,7 @@ private:
+@@ -410,7 +599,7 @@ private:
          Vector<std::unique_ptr<RenderTarget>, s_maximumBuffers> m_freeTargets;
          Vector<std::unique_ptr<RenderTarget>, s_maximumBuffers> m_lockedTargets;
          bool m_initialTargetsCreated { false };
@@ -317229,7 +317749,7 @@ index 6ba572ec632bf3d18660cbbbb81d9d2ca88cffa1..5b881b64ae52fea75ef742898a756e20
          mutable Lock m_bufferFormatLock;
          BufferFormat m_bufferFormat WTF_GUARDED_BY_LOCK(m_bufferFormatLock);
          bool m_bufferFormatChanged WTF_GUARDED_BY_LOCK(m_bufferFormatLock) { false };
-@@ -443,6 +622,10 @@ private:
+@@ -443,6 +632,10 @@ private:
  
          void didPresent(RenderTarget&, TargetContents);
          const std::optional<WebCore::Damage>& damageSinceTargetWasLastCurrent(RenderTarget& target LIFETIME_BOUND) { return target.damage(); }
@@ -317240,7 +317760,7 @@ index 6ba572ec632bf3d18660cbbbb81d9d2ca88cffa1..5b881b64ae52fea75ef742898a756e20
  
          // Discards the pending frame damage and every target's record, e.g. when the swap chain is
          // resized, which leaves the targets holding contents no record can describe.
-@@ -470,21 +653,59 @@ private:
+@@ -470,21 +663,64 @@ private:
  
      const WeakRef<WebPage> m_webPage;
      Function<void()> m_frameCompleteHandler;
@@ -317296,6 +317816,11 @@ index 6ba572ec632bf3d18660cbbbb81d9d2ca88cffa1..5b881b64ae52fea75ef742898a756e20
 +    RefPtr<RemoteCompositorProxyHaiku> m_remoteCompositorHaiku;
 +    std::optional<bool> m_plannedThroughAppServerHaiku;
 +    bool m_remotePresentedDirectlyHaiku { false };
++    uint64_t m_remotePresentSequenceHaiku { 0 };
++    // The copy m_deferredDirectFrameHaiku waits for in the GPU process.
++    uint64_t m_deferredRemoteSequenceHaiku { 0 };
++    MonotonicTime m_scanTimingAskedAtHaiku;
++    bool m_hasScanTimingHaiku { true };
 +    int32_t m_directPresentAreaHaiku { -1 };
 +#endif
  };
@@ -320673,10 +321198,10 @@ index 9365e5c7aa6eeafa436a244cd8006e53fe7d1a6c..13bde4e10d84a8a735237d074a878769
  #endif
 diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/RemoteCompositorProxyHaiku.cpp b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/RemoteCompositorProxyHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..8fce577fc2b69d147251833e6f8592aa61a7a88d
+index 0000000000000000000000000000000000000000..c597de0f4d79afd937a4e911fa7ef5fdf2161800
 --- /dev/null
 +++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/RemoteCompositorProxyHaiku.cpp
-@@ -0,0 +1,295 @@
+@@ -0,0 +1,319 @@
 +/* Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#include "config.h"
 +#include "RemoteCompositorProxyHaiku.h"
@@ -320774,19 +321299,36 @@ index 0000000000000000000000000000000000000000..8fce577fc2b69d147251833e6f8592aa
 +    m_lost = true;
 +}
 +
-+auto RemoteCompositorProxyHaiku::createTarget(uint64_t targetID, const IntSize& size) -> std::optional<TargetHandle>
++bool RemoteCompositorProxyHaiku::createTarget(uint64_t targetID, const IntSize& size, int32_t area, uint32_t bytesPerRow)
 +{
 +    if (!isUsable())
-+        return std::nullopt;
-+    auto result = m_streamConnection->sendSync(Messages::RemoteCompositorHaiku::CreateTarget(targetID, size), m_identifier);
++        return false;
++    auto result = m_streamConnection->sendSync(Messages::RemoteCompositorHaiku::CreateTarget(targetID, size, area, bytesPerRow), m_identifier);
 +    if (!result.succeeded()) {
 +        m_lost = true;
-+        return std::nullopt;
++        return false;
 +    }
-+    auto [area, bytesPerRow] = result.takeReply();
-+    if (area < 0)
-+        return std::nullopt;
-+    return TargetHandle { area, bytesPerRow };
++    auto [created] = result.takeReply();
++    return created;
++}
++
++void RemoteCompositorProxyHaiku::waitForDirectCopy(uint64_t presentSequence, CompletionHandler<void()>&& completionHandler)
++{
++    if (!isUsable())
++        return completionHandler();
++    // Cancelled, and so run, when the connection closes.
++    m_streamConnection->sendWithAsyncReply(Messages::RemoteCompositorHaiku::WaitForDirectCopy(presentSequence), WTF::move(completionHandler), m_identifier);
++}
++
++void RemoteCompositorProxyHaiku::setScanTiming(const DirectScanTimingHaiku& timing)
++{
++    if (!isUsable())
++        return;
++    IntRect output { timing.left, timing.top, timing.right - timing.left + 1, timing.bottom - timing.top + 1 };
++    // What the GPU process refuses (RemoteCompositorHaiku::setScanTiming()).
++    if (timing.period <= 0 || timing.period > 100000 || output.isEmpty() || !(timing.totalLinesRatio >= 1 && timing.totalLinesRatio <= 2))
++        return;
++    m_streamConnection->send(Messages::RemoteCompositorHaiku::SetScanTiming(timing.scanStart, timing.period, output, timing.flags, timing.totalLinesRatio), m_identifier);
 +}
 +
 +void RemoteCompositorProxyHaiku::setDirectPresentTarget(int32_t area)
@@ -320909,10 +321451,17 @@ index 0000000000000000000000000000000000000000..8fce577fc2b69d147251833e6f8592aa
 +            scene << owner << static_cast<uint8_t>(1);
 +            continue;
 +        }
-+        // A WebGL frame the GPU process made is taken there by identifier (step 4).
++        // A WebGL frame the GPU process made is taken there by identifier
++        // (step 4). One made by a GPU process that has gone since is not
++        // there, nor is one whose context was lost: the pixels, which this
++        // process has too, are sent. The first frame of each layer is always
++        // sent that way, so that a compositor which replaces another one in
++        // the same GPU process has a picture of every canvas.
 +        std::optional<CoordinatedPlatformLayerBuffer::RemoteDisplaySummit> display;
-+        if (layer)
++        if (layer && m_sentContents.contains(owner))
 +            display = static_cast<CoordinatedPlatformLayerBuffer&>(*layer).remoteDisplaySummit();
++        if (display && display->connection != m_gpuProcessConnection->uniqueID().toUInt64())
++            display = std::nullopt;
 +        if (display) {
 +            m_sentContents.set(owner, layer);
 +            scene << owner << static_cast<uint8_t>(3) << display->context << display->version;
@@ -320958,7 +321507,7 @@ index 0000000000000000000000000000000000000000..8fce577fc2b69d147251833e6f8592aa
 +        m_lost = true;
 +        return std::nullopt;
 +    }
-+    auto [hasRunningAnimations, gpuMicroseconds, presentedDirectly, damage, animatedTransforms] = result.takeReply();
++    auto [hasRunningAnimations, gpuMicroseconds, presentedDirectly, presentSequence, damage, animatedTransforms] = result.takeReply();
 +    auto doneAt = MonotonicTime::now();
 +    // What the layers' transforms will be: the tiles they need, asked for
 +    // as the web process's own compositor asks (TextureMapperLayer).
@@ -320966,7 +321515,7 @@ index 0000000000000000000000000000000000000000..8fce577fc2b69d147251833e6f8592aa
 +        if (auto client = m_animatedClients.get(layer))
 +            client->requestBackingStoreUpdateIfNeeded(transform);
 +    }
-+    return CompositeResult { hasRunningAnimations, presentedDirectly, WTF::move(damage), encodedAt - startedAt, doneAt - encodedAt, Seconds::fromMicroseconds(gpuMicroseconds), static_cast<size_t>(total) };
++    return CompositeResult { hasRunningAnimations, presentedDirectly, presentSequence, WTF::move(damage), encodedAt - startedAt, doneAt - encodedAt, Seconds::fromMicroseconds(gpuMicroseconds), static_cast<size_t>(total) };
 +}
 +
 +} // namespace WebKit
@@ -320974,10 +321523,10 @@ index 0000000000000000000000000000000000000000..8fce577fc2b69d147251833e6f8592aa
 +#endif // ENABLE(GPU_PROCESS) && USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER) && USE(SUMMIT)
 diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/RemoteCompositorProxyHaiku.h b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/RemoteCompositorProxyHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..27d8198ab83180c04655c2df1fcd4e1dcb8f10dc
+index 0000000000000000000000000000000000000000..065d13b94871984db17a7731a689ef32ac580b6d
 --- /dev/null
 +++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/RemoteCompositorProxyHaiku.h
-@@ -0,0 +1,104 @@
+@@ -0,0 +1,109 @@
 +/* Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#pragma once
 +
@@ -320985,11 +321534,13 @@ index 0000000000000000000000000000000000000000..27d8198ab83180c04655c2df1fcd4e1d
 +
 +#include "Connection.h"
 +#include "CoordinatedLayerCommitCoderHaiku.h"
++#include "DirectPresentHaiku.h"
 +#include "RemoteCompositorHaikuIdentifier.h"
 +#include <WebCore/Color.h>
 +#include <WebCore/IntRect.h>
 +#include <WebCore/IntSize.h>
 +#include <atomic>
++#include <wtf/CompletionHandler.h>
 +#include <wtf/HashMap.h>
 +#include <wtf/ThreadSafeRefCounted.h>
 +
@@ -321030,21 +321581,24 @@ index 0000000000000000000000000000000000000000..27d8198ab83180c04655c2df1fcd4e1d
 +    // recovers as after a lost GL context, with a new compositor there.
 +    bool isLost() const { return m_lost; }
 +
-+    struct TargetHandle {
-+        int32_t area { -1 };
-+        uint32_t bytesPerRow { 0 };
-+    };
-+    std::optional<TargetHandle> createTarget(uint64_t targetID, const WebCore::IntSize&);
++    // Frames are read into the area, one of this process's own.
++    bool createTarget(uint64_t targetID, const WebCore::IntSize&, int32_t area, uint32_t bytesPerRow);
 +    void destroyTarget(uint64_t targetID);
 +
 +    // Where the UI process has the page presented into the screen (step 3):
 +    // the GPU process presents the frames there itself.
 +    void setDirectPresentTarget(int32_t area);
++    // The handler runs once that copy is in the screen, or the GPU process
++    // is gone; on the compositing thread or, when it is, on another.
++    void waitForDirectCopy(uint64_t presentSequence, CompletionHandler<void()>&&);
++    void setScanTiming(const DirectScanTimingHaiku&);
 +
 +    struct CompositeResult {
 +        bool hasRunningAnimations { false };
 +        // Into the screen, not into the target's area (step 3).
 +        bool presentedDirectly { false };
++        // Its copy's number, when that is still to come (waitForDirectCopy()).
++        uint64_t presentSequence { 0 };
 +        // What the frame changed, when the options asked for damage.
 +        Vector<WebCore::IntRect> damage;
 +        // Building the message: the pixels of tiles and contents, contents read back.
@@ -321083,7 +321637,7 @@ index 0000000000000000000000000000000000000000..27d8198ab83180c04655c2df1fcd4e1d
 +
 +#endif // ENABLE(GPU_PROCESS) && USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER) && USE(SUMMIT)
 diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/ThreadedCompositor.cpp b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/ThreadedCompositor.cpp
-index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..86841a049dd877894bdc1b06b6a05740a2278a09 100644
+index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..c16d5c060d3e93173f2870d213955a659887fd3b 100644
 --- a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/ThreadedCompositor.cpp
 +++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/ThreadedCompositor.cpp
 @@ -26,6 +26,15 @@
@@ -321332,7 +321886,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..86841a049dd877894bdc1b06b6a05740
  
          // GLNativeWindowType depends on the EGL implementation: reinterpret_cast works
          // for pointers (only if they are 64-bit wide and not for other cases), and static_cast for
-@@ -110,19 +284,553 @@ ThreadedCompositor::ThreadedCompositor(WebPage& webPage, LayerTreeHost& layerTre
+@@ -110,19 +284,562 @@ ThreadedCompositor::ThreadedCompositor(WebPage& webPage, LayerTreeHost& layerTre
          auto nativeSurfaceHandle = (GLNativeWindowType)m_surface->window();
          auto context = GLContext::create(PlatformDisplay::sharedDisplay(), nativeSurfaceHandle);
          if (!context || !context->makeContextCurrent()) {
@@ -321458,9 +322012,9 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..86841a049dd877894bdc1b06b6a05740
 +    RunLoop::mainSingleton().dispatch([this, protectedThis = Ref { *this }] {
 +        if (m_layerTreeHost)
 +            m_layerTreeHost->recoverFromContextLossSkia();
-+    });
-+}
-+
+     });
+ }
+ 
 +bool ThreadedCompositor::recreateContextSkia()
 +{
 +    ASSERT(RunLoop::isMain());
@@ -321622,7 +322176,16 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..86841a049dd877894bdc1b06b6a05740
 +                return;
 +            stopRenderTimer();
 +        }
-+        m_sceneState->invalidateCommittedLayers();
++#if ENABLE(GPU_PROCESS) && USE(TEXTURE_MAPPER) && USE(SUMMIT)
++        // Only the GPU process went away: what this process has of the
++        // layers' contents is as good as before, and is sent to the new one.
++        // Nothing would make it again for a WebGL canvas whose context was
++        // lost with the GPU process, or for a paused video.
++        if (newRemoteCompositor && m_context && m_context->makeContextCurrent())
++            m_sceneState->releaseCommittedLayersWhileHiddenHaiku();
++        else
++#endif
++            m_sceneState->invalidateCommittedLayers();
 +        m_textureMapper = nullptr;
 +        m_surface->willDestroyGLContext();
 +        m_context = nullptr;
@@ -321724,9 +322287,9 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..86841a049dd877894bdc1b06b6a05740
 +            return;
 +        GLContext::ScopedGLContextCurrent scopedCurrent(*context);
 +        trimZinkCachesHaiku();
-     });
- }
- 
++    });
++}
++
 +static bool traceHiddenGraphicsInCompositorHaiku()
 +{
 +    static const bool enabled = [] {
@@ -321887,7 +322450,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..86841a049dd877894bdc1b06b6a05740
  
  uint64_t ThreadedCompositor::surfaceID() const
  {
-@@ -142,13 +850,39 @@ void ThreadedCompositor::invalidate()
+@@ -142,13 +859,39 @@ void ThreadedCompositor::invalidate()
  
      m_didCompositeRunLoopObserver->invalidate();
      m_workQueue->dispatchSync([this] {
@@ -321927,7 +322490,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..86841a049dd877894bdc1b06b6a05740
      });
      m_sceneState = nullptr;
      m_layerTreeHost = nullptr;
-@@ -156,6 +890,68 @@ void ThreadedCompositor::invalidate()
+@@ -156,6 +899,68 @@ void ThreadedCompositor::invalidate()
      m_surface = nullptr;
  }
  
@@ -321996,7 +322559,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..86841a049dd877894bdc1b06b6a05740
  void ThreadedCompositor::startRenderTimer()
  {
      assertIsHeld(m_state.lock);
-@@ -188,8 +984,37 @@ void ThreadedCompositor::updateRenderTimer()
+@@ -188,8 +993,37 @@ void ThreadedCompositor::updateRenderTimer()
      }
  
      if (m_state.isRenderTimerActive) {
@@ -322036,7 +322599,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..86841a049dd877894bdc1b06b6a05740
      } else
          m_renderTimer.stop();
  }
-@@ -256,11 +1081,19 @@ void ThreadedCompositor::pendingTilesDidChange()
+@@ -256,11 +1090,19 @@ void ThreadedCompositor::pendingTilesDidChange()
          return;
  
      m_state.isWaitingForTiles = false;
@@ -322056,7 +322619,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..86841a049dd877894bdc1b06b6a05740
      m_workQueue->dispatch([this, protectedThis = Ref { *this }] {
          {
              Locker locker { m_state.lock };
-@@ -283,6 +1116,7 @@ void ThreadedCompositor::preRenderedTilesDidChange()
+@@ -283,6 +1125,7 @@ void ThreadedCompositor::preRenderedTilesDidChange()
          if (changedPreRenderedTiles == CoordinatedSceneState::ChangedPreRenderedTiles::Yes)
              preRenderedTilesDidChange();
      });
@@ -322064,7 +322627,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..86841a049dd877894bdc1b06b6a05740
  }
  
  void ThreadedCompositor::setDamagePropagationSettings(std::optional<OptionSet<DamagePropagationFlags>> flags, unsigned rectangleThreshold)
-@@ -298,7 +1132,13 @@ void ThreadedCompositor::setDamagePropagationSettings(std::optional<OptionSet<Da
+@@ -298,7 +1141,13 @@ void ThreadedCompositor::setDamagePropagationSettings(std::optional<OptionSet<Da
  
  bool ThreadedCompositor::damageUsedForCompositing() const
  {
@@ -322078,7 +322641,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..86841a049dd877894bdc1b06b6a05740
  }
  
  bool ThreadedCompositor::drawsOverlay() const
-@@ -307,6 +1147,7 @@ bool ThreadedCompositor::drawsOverlay() const
+@@ -307,6 +1156,7 @@ bool ThreadedCompositor::drawsOverlay() const
      // Damaging what it drew would feed its own rects back into what they show next, growing
      // until they cover the surface. So the frame repaints in full instead.
      // The FPS counter has no such loop and damages its own box.
@@ -322086,7 +322649,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..86841a049dd877894bdc1b06b6a05740
      return m_damage.showAccumulatedDamageOverlay;
  }
  
-@@ -326,12 +1167,22 @@ void ThreadedCompositor::recordFrameDamage(Damage&& damage)
+@@ -326,12 +1176,22 @@ void ThreadedCompositor::recordFrameDamage(Damage&& damage)
  
      // Nothing changed this frame: an empty damage contributes nothing to the targets, since Damage::add()
      // ignores empty damage. Skip it rather than replace the recorded frame damage with an empty one.
@@ -322110,7 +322673,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..86841a049dd877894bdc1b06b6a05740
  static void drawDamageOverlay(SkCanvas& canvas, const Damage& damage, const IntSize& size, SkColor color)
  {
      SkPaint paint;
-@@ -345,9 +1196,276 @@ static void drawDamageOverlay(SkCanvas& canvas, const Damage& damage, const IntS
+@@ -345,9 +1205,276 @@ static void drawDamageOverlay(SkCanvas& canvas, const Damage& damage, const IntS
      else
          canvas.drawPaint(paint);
  }
@@ -322338,7 +322901,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..86841a049dd877894bdc1b06b6a05740
 +            contextLostHaiku();
 +        return TargetContents::Invalid;
 +    }
-+    m_surface->setRemotePresentedDirectlyHaiku(result->presentedDirectly);
++    m_surface->setRemotePresentedDirectlyHaiku(result->presentedDirectly, result->presentSequence);
 +    if (m_damage.flags && remoteDamage) {
 +        Damage frameDamage(m_viewportSize, m_damage.flags->contains(DamagePropagationFlags::Unified) ? Damage::Mode::BoundingBox : Damage::Mode::Rectangles);
 +        for (const auto& rect : result->damage)
@@ -322387,7 +322950,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..86841a049dd877894bdc1b06b6a05740
      auto* canvas = m_surface->canvas();
      if (!canvas)
          return TargetContents::Invalid;
-@@ -377,9 +1495,19 @@ TargetContents ThreadedCompositor::paintToCurrentGLContext(const OptionSet<Compo
+@@ -377,9 +1504,19 @@ TargetContents ThreadedCompositor::paintToCurrentGLContext(const OptionSet<Compo
      if (damageUsedForCompositing() && !drawsOverlay())
          priorTargetDamage = m_surface->renderTargetDamage();
  
@@ -322407,7 +322970,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..86841a049dd877894bdc1b06b6a05740
  
      // Record into every target, so each one repaints this frame's damage the next time it is used.
      if (frameDamage)
-@@ -405,11 +1533,19 @@ TargetContents ThreadedCompositor::paintToCurrentGLContext(const OptionSet<Compo
+@@ -405,11 +1542,19 @@ TargetContents ThreadedCompositor::paintToCurrentGLContext(const OptionSet<Compo
  
      if (auto* surface = canvas->getSurface())
          PlatformDisplay::sharedDisplay().skiaGrContext()->flushAndSubmit(surface, GrSyncCpu::kNo);
@@ -322427,7 +322990,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..86841a049dd877894bdc1b06b6a05740
  }
  
  #if HAVE(OS_SIGNPOST) || USE(SYSPROF_CAPTURE) || USE(ATRACE_CAPTURE)
-@@ -435,6 +1571,57 @@ void ThreadedCompositor::renderLayerTree()
+@@ -435,6 +1580,57 @@ void ThreadedCompositor::renderLayerTree()
  
      if (m_suspendedCount > 0)
          return;
@@ -322485,7 +323048,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..86841a049dd877894bdc1b06b6a05740
  
      OptionSet<CompositionReason> reasons;
      std::optional<uint64_t> renderingUpdateID;
-@@ -458,6 +1645,12 @@ void ThreadedCompositor::renderLayerTree()
+@@ -458,6 +1654,12 @@ void ThreadedCompositor::renderLayerTree()
                  auto index = m_state.renderingUpdates.reverseFindIf([&](const auto& item) {
                      return !m_sceneState->hasPendingTiles(item);
                  });
@@ -322498,7 +323061,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..86841a049dd877894bdc1b06b6a05740
                  ASSERT(index != notFound);
                  renderingUpdateID = m_state.renderingUpdates[index];
                  m_state.renderingUpdates.removeAt(0, index + 1);
-@@ -470,7 +1663,44 @@ void ThreadedCompositor::renderLayerTree()
+@@ -470,7 +1672,44 @@ void ThreadedCompositor::renderLayerTree()
  
          ASSERT(m_state.state == State::Scheduled);
          m_state.state = State::InProgress;
@@ -322543,7 +323106,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..86841a049dd877894bdc1b06b6a05740
  
      Vector<CoordinatedSceneState::RenderingUpdate, 2> renderingUpdates;
      if (renderingUpdateID) {
-@@ -512,28 +1742,247 @@ void ThreadedCompositor::renderLayerTree()
+@@ -512,28 +1751,247 @@ void ThreadedCompositor::renderLayerTree()
      }
  
      m_surface->willRenderFrame(m_viewportSize);
@@ -322793,7 +323356,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..86841a049dd877894bdc1b06b6a05740
  
      RunLoop::mainSingleton().dispatch([this, protectedThis = Ref { *this }] {
          if (m_layerTreeHost)
-@@ -549,13 +1998,32 @@ void ThreadedCompositor::requestCompositionForRenderingUpdate(uint64_t rendering
+@@ -549,13 +2007,32 @@ void ThreadedCompositor::requestCompositionForRenderingUpdate(uint64_t rendering
      ASSERT(m_state.renderingUpdates.size() < 2);
      m_state.renderingUpdates.append(renderingUpdateID);
      m_state.isWaitingForTiles = m_sceneState->hasPendingTiles(m_state.renderingUpdates.first());
@@ -322826,7 +323389,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..86841a049dd877894bdc1b06b6a05740
      scheduleUpdateLocked();
  }
  
-@@ -579,6 +2047,14 @@ ASCIILiteral ThreadedCompositor::stateToString(ThreadedCompositor::State state)
+@@ -579,6 +2056,14 @@ ASCIILiteral ThreadedCompositor::stateToString(ThreadedCompositor::State state)
  void ThreadedCompositor::scheduleUpdateLocked()
  {
      assertIsHeld(m_state.lock);
@@ -322841,7 +323404,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..86841a049dd877894bdc1b06b6a05740
      WTFEmitSignpost(this, ScheduleComposition, "reasons: %s, state: %s, waiting for tiles: %s, render timer active: %s", makeUTF8CString(reasonsToString(m_state.reasons)), stateToString(m_state.state).characters(), m_state.isWaitingForTiles ? "yes" : "no", m_state.isRenderTimerActive ? "yes" : "no");
  
      switch (m_state.state) {
-@@ -603,7 +2079,17 @@ void ThreadedCompositor::scheduleUpdateLocked()
+@@ -603,7 +2088,17 @@ void ThreadedCompositor::scheduleUpdateLocked()
  void ThreadedCompositor::frameComplete()
  {
      ASSERT(m_workQueue->runLoop().isCurrent());
@@ -322859,7 +323422,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..86841a049dd877894bdc1b06b6a05740
      Locker locker { m_state.lock };
      WTFEmitSignpost(this, FrameComplete, "reasons: %s, state: %s, waiting for tiles: %s", makeUTF8CString(reasonsToString(m_state.reasons)), stateToString(m_state.state).characters(), m_state.isWaitingForTiles ? "yes" : "no");
  
-@@ -626,6 +2112,112 @@ void ThreadedCompositor::frameComplete()
+@@ -626,6 +2121,112 @@ void ThreadedCompositor::frameComplete()
      }
  }
  
