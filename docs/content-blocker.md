@@ -699,7 +699,9 @@ blocker was ready a median of 0.8 s after the start instead of 40 s, and an ad
 script on the first page was blocked in 5 of 5 runs instead of none; the time
 to the first page did not change (1.9 and 2.0 s). On Windows 11, which holds
 the first page until the lists are ready, the page appeared after 2.1 to 3.9 s
-instead of 29 to 37 s.
+instead of 29 to 37 s. In an Android emulator
+the first page came after a median of 2.8 s instead of 5.4 s (5 new profiles
+each), and blocking was ready after about 2 s instead of 21 to 34 s.
 
 ### Updates
 
