@@ -143,8 +143,8 @@ std::pair<bool, bool> askCapture(HWND parent, const std::wstring& site, bool cam
     config.pszWindowTitle = L"Summit";
     config.pszMainIcon = TD_INFORMATION_ICON;
     config.pszMainInstruction = instruction.c_str();
-    config.pszContent = rememberable ? L"Summit shows a notice while the site uses them."
-                                     : L"Summit shows a notice while the site uses them. This private window doesn’t keep your answer.";
+    config.pszContent = rememberable ? L"Summit shows a notice while it does."
+                                     : L"Summit shows a notice while it does. This private window doesn’t keep your answer.";
     config.pszVerificationText = rememberable ? L"Remember for this site" : nullptr;
     config.cButtons = 2;
     config.pButtons = buttons;
