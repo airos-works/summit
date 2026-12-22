@@ -4707,7 +4707,7 @@ index f7d6f527b6d08bcd333adb0ef64c415d258aa79f..21ad8a1c293e4328b1d216cd6cce0aaa
          while (h --> 0) {
              Sk4px::MapDstAlpha(w, dst, mask, fn);
 diff --git a/Source/WTF/Scripts/Preferences/UnifiedWebPreferences.yaml b/Source/WTF/Scripts/Preferences/UnifiedWebPreferences.yaml
-index a08b9be4888510919f2f25f9a35bf1e9d76dd724..0315b96f732a259b730aa27ed7148d151afec097 100644
+index a08b9be4888510919f2f25f9a35bf1e9d76dd724..fa996fa782a7e42e0410642f2bc6f8358c408d0e 100644
 --- a/Source/WTF/Scripts/Preferences/UnifiedWebPreferences.yaml
 +++ b/Source/WTF/Scripts/Preferences/UnifiedWebPreferences.yaml
 @@ -591,6 +591,9 @@ AsyncClipboardAPIEnabled:
@@ -4904,7 +4904,28 @@ index a08b9be4888510919f2f25f9a35bf1e9d76dd724..0315b96f732a259b730aa27ed7148d15
      default: false
      WebKitLegacy: false
  
-@@ -4909,6 +4968,9 @@ NavigatorWebDriverActivePolicy:
+@@ -4672,6 +4731,20 @@ MetaViewportInteractiveWidgetEnabled:
+       "PLATFORM(COCOA)": true
+       default: false
+ 
++# Summit (#718): a middle click on the page (not on a link or an editable
++# field) starts autoscrolling, until any click, key or wheel. On Windows
++# WebKit always did this.
++MiddleClickAutoscrollSummit:
++  type: bool
++  status: embedder
++  humanReadableName: "Middle-click autoscroll"
++  humanReadableDescription: "A middle click on the page starts autoscrolling"
++  condition: ENABLE(PAN_SCROLLING)
++  excludeFrom: [ WebKitLegacy ]
++  defaultValue:
++    "PLATFORM(WIN)": true
++    default: false
++
+ MinimumFontSize:
+   type: double
+   status: embedder
+@@ -4909,6 +4982,9 @@ NavigatorWebDriverActivePolicy:
    status: embedder
    defaultValue:
      default: static_cast<uint32_t>(WebCore::NavigatorWebDriverActivePolicy::Auto)
@@ -4914,7 +4935,7 @@ index a08b9be4888510919f2f25f9a35bf1e9d76dd724..0315b96f732a259b730aa27ed7148d15
      WebCore: NavigatorWebDriverActivePolicy::Auto
  
  NeedsAdobeFrameReloadingQuirk:
-@@ -5362,6 +5424,10 @@ PitchCorrectionAlgorithm:
+@@ -5362,6 +5438,10 @@ PitchCorrectionAlgorithm:
    defaultValue:
      "PLATFORM(COCOA)": static_cast<uint32_t>(WebCore::MediaPlayerEnums::PitchCorrectionAlgorithm::BestForSpeech)
      default: static_cast<uint32_t>(WebCore::MediaPlayerEnums::PitchCorrectionAlgorithm::BestAllAround)
@@ -4925,7 +4946,7 @@ index a08b9be4888510919f2f25f9a35bf1e9d76dd724..0315b96f732a259b730aa27ed7148d15
      WebCore: MediaPlayerEnums::PitchCorrectionAlgorithm::BestAllAround
  
  PointerLockEnabled:
-@@ -5512,7 +5578,7 @@ PropagateDamagingInformation:
+@@ -5512,7 +5592,7 @@ PropagateDamagingInformation:
    category: dom
    humanReadableName: "Propagate Damaging Information"
    humanReadableDescription: "Propagate Damaging Information"
@@ -4934,7 +4955,7 @@ index a08b9be4888510919f2f25f9a35bf1e9d76dd724..0315b96f732a259b730aa27ed7148d15
    defaultValue:
      default: false
      WebKit:
-@@ -5842,6 +5908,7 @@ SansSerifFontFamily:
+@@ -5842,6 +5922,7 @@ SansSerifFontFamily:
    webKitLegacyPreferenceKey: WebKitSansSerifFont
    webcoreImplementation: custom
    defaultValue:
@@ -4942,7 +4963,7 @@ index a08b9be4888510919f2f25f9a35bf1e9d76dd724..0315b96f732a259b730aa27ed7148d15
      default: '"Helvetica"_str'
      WebCore: '""_str'
  
-@@ -5958,6 +6025,7 @@ ScrollAnimatorEnabled:
+@@ -5958,6 +6039,7 @@ ScrollAnimatorEnabled:
    defaultValue:
      "PLATFORM(MAC)": WebKit::defaultScrollAnimatorEnabled()
      "PLATFORM(GTK) || PLATFORM(WPE)": true
@@ -4950,7 +4971,7 @@ index a08b9be4888510919f2f25f9a35bf1e9d76dd724..0315b96f732a259b730aa27ed7148d15
      default: false
      WebCore: false
  
-@@ -6118,6 +6186,7 @@ SerifFontFamily:
+@@ -6118,6 +6200,7 @@ SerifFontFamily:
    webKitLegacyPreferenceKey: WebKitSerifFont
    webcoreImplementation: custom
    defaultValue:
@@ -4958,7 +4979,7 @@ index a08b9be4888510919f2f25f9a35bf1e9d76dd724..0315b96f732a259b730aa27ed7148d15
      default: '"Times"_str'
      WebCore: '""_str'
  
-@@ -6240,6 +6309,17 @@ SharedWorkerEnabled:
+@@ -6240,6 +6323,17 @@ SharedWorkerEnabled:
    richJavaScript: true
    securityOverridableValues: [ false ]
  
@@ -4976,7 +4997,7 @@ index a08b9be4888510919f2f25f9a35bf1e9d76dd724..0315b96f732a259b730aa27ed7148d15
  ShouldAllowUserInstalledFonts:
    type: bool
    status: embedder
-@@ -6251,7 +6331,9 @@ ShouldConvertInvalidURLsToBlank:
+@@ -6251,7 +6345,9 @@ ShouldConvertInvalidURLsToBlank:
    status: embedder
    defaultValue:
      default: true
@@ -4987,7 +5008,7 @@ index a08b9be4888510919f2f25f9a35bf1e9d76dd724..0315b96f732a259b730aa27ed7148d15
  
  ShouldConvertPositionStyleOnCopy:
    type: bool
-@@ -6356,7 +6438,9 @@ ShouldRestrictBaseURLSchemes:
+@@ -6356,7 +6452,9 @@ ShouldRestrictBaseURLSchemes:
    status: embedder
    defaultValue:
      default: true
@@ -4998,7 +5019,7 @@ index a08b9be4888510919f2f25f9a35bf1e9d76dd724..0315b96f732a259b730aa27ed7148d15
  
  ShouldSuppressTextInputFromEditingDuringProvisionalNavigation:
    type: bool
-@@ -6435,7 +6519,9 @@ ShrinksStandaloneImagesToFit:
+@@ -6435,7 +6533,9 @@ ShrinksStandaloneImagesToFit:
    status: embedder
    defaultValue:
      default: true
@@ -5009,7 +5030,7 @@ index a08b9be4888510919f2f25f9a35bf1e9d76dd724..0315b96f732a259b730aa27ed7148d15
  
  SiteIsolationEnabled:
    type: bool
-@@ -6625,6 +6711,7 @@ StandardFontFamily:
+@@ -6625,6 +6725,7 @@ StandardFontFamily:
    webcoreImplementation: custom
    defaultValue:
      "PLATFORM(WATCHOS)": '"system-ui"_str'
@@ -5017,7 +5038,7 @@ index a08b9be4888510919f2f25f9a35bf1e9d76dd724..0315b96f732a259b730aa27ed7148d15
      default: '"Times"_str'
      WebKitLegacy: '"Times"_str'
      WebCore: '""_str'
-@@ -6687,7 +6774,9 @@ StorageBlockingPolicy:
+@@ -6687,7 +6788,9 @@ StorageBlockingPolicy:
    webcoreOnChange: storageBlockingPolicyChanged
    defaultValue:
      default: WebCore::StorageBlockingPolicy::BlockThirdParty
@@ -5028,7 +5049,7 @@ index a08b9be4888510919f2f25f9a35bf1e9d76dd724..0315b96f732a259b730aa27ed7148d15
      WebCore: StorageBlockingPolicy::AllowAll
    sharedPreferenceForWebProcess: true
  
-@@ -7088,7 +7177,7 @@ UnifyDamagedRegions:
+@@ -7088,7 +7191,7 @@ UnifyDamagedRegions:
    category: dom
    humanReadableName: "Unify Damaged Regions"
    humanReadableDescription: "Unify Damaged Regions"
@@ -5037,7 +5058,7 @@ index a08b9be4888510919f2f25f9a35bf1e9d76dd724..0315b96f732a259b730aa27ed7148d15
    defaultValue:
      default: false
      WebKit:
-@@ -7171,7 +7260,7 @@ UseDamagingInformationForCompositing:
+@@ -7171,7 +7274,7 @@ UseDamagingInformationForCompositing:
    category: dom
    humanReadableName: "Use the Damaging Information to optimize compositing"
    humanReadableDescription: "Use the Damaging Information to optimize compositing"
@@ -5046,7 +5067,7 @@ index a08b9be4888510919f2f25f9a35bf1e9d76dd724..0315b96f732a259b730aa27ed7148d15
    defaultValue:
      default: false
      WebKit:
-@@ -7716,13 +7805,24 @@ WebAuthenticationEnabled:
+@@ -7716,13 +7819,24 @@ WebAuthenticationEnabled:
    humanReadableDescription: "Enable Web Authentication support"
    condition: ENABLE(WEB_AUTHN)
    defaultValue:
@@ -5072,7 +5093,7 @@ index a08b9be4888510919f2f25f9a35bf1e9d76dd724..0315b96f732a259b730aa27ed7148d15
  WebCodecsAV1Enabled:
    type: bool
    status: preview
-@@ -7731,7 +7831,7 @@ WebCodecsAV1Enabled:
+@@ -7731,7 +7845,7 @@ WebCodecsAV1Enabled:
    humanReadableDescription: "Enable WebCodecs AV1 codec"
    condition: ENABLE(WEB_CODECS)
    defaultValue:
@@ -5081,7 +5102,7 @@ index a08b9be4888510919f2f25f9a35bf1e9d76dd724..0315b96f732a259b730aa27ed7148d15
      default: false
      WebKitLegacy: false
    disableInLockdownMode: true
-@@ -7758,7 +7858,7 @@ WebCodecsHEVCEnabled:
+@@ -7758,7 +7872,7 @@ WebCodecsHEVCEnabled:
    condition: ENABLE(WEB_CODECS)
    defaultValue:
      "USE(GSTREAMER)": true
@@ -5090,7 +5111,7 @@ index a08b9be4888510919f2f25f9a35bf1e9d76dd724..0315b96f732a259b730aa27ed7148d15
      default: false
      WebKitLegacy: false
    securityOverridableValues: [ false ]
-@@ -7795,11 +7895,13 @@ WebCodecsVideoEnabled:
+@@ -7795,11 +7909,13 @@ WebCodecsVideoEnabled:
    defaultValue:
      "USE(LIBWEBRTC) && PLATFORM(COCOA)": WebKit::defaultPeerConnectionEnabledAvailable()
      "USE(GSTREAMER)": true
@@ -5104,7 +5125,7 @@ index a08b9be4888510919f2f25f9a35bf1e9d76dd724..0315b96f732a259b730aa27ed7148d15
        default: false
    disableInLockdownMode: true
    sharedPreferenceForWebProcess: true
-@@ -7956,6 +8058,15 @@ WebGPUImportLinearHDRHeadroomEnabled:
+@@ -7956,6 +8072,15 @@ WebGPUImportLinearHDRHeadroomEnabled:
    disableInLockdownMode: true
    securityOverridableValues: [ false ]
  
@@ -5120,7 +5141,7 @@ index a08b9be4888510919f2f25f9a35bf1e9d76dd724..0315b96f732a259b730aa27ed7148d15
  WebInspectorEngineeringSettingsAllowed:
    type: bool
    status: internal
-@@ -8079,6 +8190,20 @@ WebRTCH265CodecEnabled:
+@@ -8079,6 +8204,20 @@ WebRTCH265CodecEnabled:
      WebKitLegacy: false
    securityOverridableValues: [ false ]
  
@@ -5141,7 +5162,7 @@ index a08b9be4888510919f2f25f9a35bf1e9d76dd724..0315b96f732a259b730aa27ed7148d15
  WebRTCInterfaceMonitoringViaNWEnabled:
    type: bool
    status: internal
-@@ -8290,6 +8415,15 @@ WebTransportEnabled:
+@@ -8290,6 +8429,15 @@ WebTransportEnabled:
    disableInLockdownMode: true
    securityOverridableValues: [ false ]
  
@@ -5403,7 +5424,7 @@ index 2937c45683dde863d5608345f399b32a83f6f960..90a7927b7fbe428501086d1ba3ed36ed
      || OS(QNX)                 \
      || OS(WINDOWS)
 diff --git a/Source/WTF/wtf/PlatformEnable.h b/Source/WTF/wtf/PlatformEnable.h
-index 069544cd242b48b78aad68561d4ba56b40942dac..2d0381723fd7d5805812c99be900a00bc20b72c3 100644
+index 069544cd242b48b78aad68561d4ba56b40942dac..f9d8c44a6ca204eba651c3c4ab5ed22822846a92 100644
 --- a/Source/WTF/wtf/PlatformEnable.h
 +++ b/Source/WTF/wtf/PlatformEnable.h
 @@ -248,6 +248,12 @@
@@ -5433,6 +5454,15 @@ index 069544cd242b48b78aad68561d4ba56b40942dac..2d0381723fd7d5805812c99be900a00b
 +
  #if !defined(ENABLE_KINETIC_SCROLLING)
  #define ENABLE_KINETIC_SCROLLING 0
+ #endif
+@@ -492,7 +506,7 @@
+ #define ENABLE_ORIENTATION_EVENTS 0
+ #endif
+ 
+-#if OS(WINDOWS)
++#if OS(WINDOWS) || USE(SUMMIT)
+ #if !defined(ENABLE_PAN_SCROLLING)
+ #define ENABLE_PAN_SCROLLING 1
  #endif
 @@ -566,6 +580,30 @@
  #define ENABLE_RESOURCE_USAGE 0
@@ -37026,7 +37056,7 @@ index d8fb37c1208940c94c1f2fbdd46173883a9cc212..b04a030c10104e3b842f97682790416c
  }
  
 diff --git a/Source/WebCore/dom/Node.cpp b/Source/WebCore/dom/Node.cpp
-index 44081bb340400845c2763b1ad602da267a63665f..e7a2dcea460de364d5e18e21d755ddc7e68d1deb 100644
+index 44081bb340400845c2763b1ad602da267a63665f..bb29bf2fa07572f544dfa1c4069aeab16226b1e7 100644
 --- a/Source/WebCore/dom/Node.cpp
 +++ b/Source/WebCore/dom/Node.cpp
 @@ -56,6 +56,7 @@
@@ -37048,6 +37078,25 @@ index 44081bb340400845c2763b1ad602da267a63665f..e7a2dcea460de364d5e18e21d755ddc7
          oldDocument->incrementReferencingNodeCount();
          RefPtr oldScopeScopedRegistry = scopedCustomElementRegistry(oldScope);
          bool isFastCase = isDocumentEligibleForFastAdoption(oldDocument) && !newScopeIsUAShadowTree;
+@@ -2924,6 +2929,10 @@ void Node::defaultEventHandler(Event& event)
+             if (enclosingLinkEventParentOrSelf())
+                 return;
+ 
++#if USE(SUMMIT)
++            if (RefPtr frame = document().frame())
++                frame->eventHandler().startPanScrollingFrom(*this);
++#else
+             for (auto* renderer = this->renderer(); renderer; renderer = renderer->parent()) {
+                 CheckedPtr renderBox = dynamicDowncast<RenderBox>(*renderer);
+                 if (renderBox && renderBox->canBeScrolledAndHasScrollableArea()) {
+@@ -2932,6 +2941,7 @@ void Node::defaultEventHandler(Event& event)
+                     break;
+                 }
+             }
++#endif
+         }
+         break;
+ #endif
 diff --git a/Source/WebCore/dom/PointerEvent.cpp b/Source/WebCore/dom/PointerEvent.cpp
 index 836ba27b234b2274b687189138d90f14440ebf1c..ffcaf1b9f7fa51e0e2e63f23ead6265cf6ce1149 100644
 --- a/Source/WebCore/dom/PointerEvent.cpp
@@ -45307,6 +45356,322 @@ index ed60f3ce1355644330043329e05ac16511ca2cdd..d5edcf4b288f5a789e2b9974be3d02de
          while (auto request = protectedRequestQueue->dequeue()) {
              TraceScope tracingScope(AsyncImageDecodeStart, AsyncImageDecodeEnd);
  
+diff --git a/Source/WebCore/page/AutoscrollController.cpp b/Source/WebCore/page/AutoscrollController.cpp
+index 20f40794f6e224ef93b974be7f77f2347220b72e..e32b7b2609dd216d2984b7d0f58d81d3f9d0098b 100644
+--- a/Source/WebCore/page/AutoscrollController.cpp
++++ b/Source/WebCore/page/AutoscrollController.cpp
+@@ -29,6 +29,7 @@
+ #include "config.h"
+ #include "AutoscrollController.h"
+ 
++#include "DocumentView.h"
+ #include "EventHandler.h"
+ #include "HTMLSelectElement.h"
+ #include "HitTestResult.h"
+@@ -43,6 +44,15 @@
+ #include "ScrollView.h"
+ #include "Settings.h"
+ #include <wtf/TZoneMallocInlines.h>
++#if ENABLE(PAN_SCROLLING) && USE(SUMMIT)
++#include "GraphicsContext.h"
++#include "PageOverlay.h"
++#include "PageOverlayController.h"
++#include "Path.h"
++#include "RenderLayer.h"
++#include "RenderLayerScrollableArea.h"
++#include <cmath>
++#endif
+ 
+ namespace WebCore {
+ 
+@@ -59,6 +69,69 @@ static LocalFrame* getMainFrame(LocalFrame* frame)
+ }
+ #endif
+ 
++#if ENABLE(PAN_SCROLLING) && USE(SUMMIT)
++// The mark where the middle button went down (#718). A page overlay: it stays
++// in place over the page while it scrolls, composited or not (ScrollView's
++// own icon is painted under composited layers and moves with the page), and
++// the page cannot see it.
++class PanScrollIndicator final : public PageOverlayClient {
++    WTF_DEPRECATED_MAKE_FAST_ALLOCATED(PanScrollIndicator);
++public:
++    static constexpr int radius = 13;
++
++    PanScrollIndicator(Page& page, const IntPoint& center)
++        : m_page(page)
++        , m_overlay(PageOverlay::create(*this))
++    {
++        page.pageOverlayController().installPageOverlay(m_overlay, PageOverlay::FadeMode::DoNotFade);
++        m_overlay->setFrame({ center.x() - radius - 1, center.y() - radius - 1, 2 * radius + 2, 2 * radius + 2 });
++        m_overlay->setNeedsDisplay();
++    }
++
++    ~PanScrollIndicator()
++    {
++        if (RefPtr page = m_page.get())
++            page->pageOverlayController().uninstallPageOverlay(m_overlay, PageOverlay::FadeMode::DoNotFade);
++    }
++
++private:
++    void willMoveToPage(PageOverlay&, Page*) final { }
++    void didMoveToPage(PageOverlay&, Page*) final { }
++    bool mouseEvent(PageOverlay&, const PlatformMouseEvent&) final { return false; }
++
++    void drawRect(PageOverlay&, GraphicsContext& context, const IntRect&) final
++    {
++        const FloatPoint center(radius + 1, radius + 1);
++        const FloatRect circle(center.x() - radius, center.y() - radius, 2 * radius, 2 * radius);
++        const Color ink { SRGBA<uint8_t> { 60, 60, 64, 230 } };
++        Path disc;
++        disc.addEllipseInRect(circle);
++        context.setFillColor(Color { SRGBA<uint8_t> { 255, 255, 255, 235 } });
++        context.fillPath(disc);
++        context.setStrokeStyle(StrokeStyle::SolidStroke);
++        context.setStrokeThickness(1);
++        context.setStrokeColor(ink);
++        context.strokePath(disc);
++        context.setFillColor(ink);
++        Path marks;
++        marks.addEllipseInRect({ center.x() - 1.5f, center.y() - 1.5f, 3, 3 });
++        for (auto [x, y] : { std::pair { 0, -1 }, std::pair { 0, 1 }, std::pair { -1, 0 }, std::pair { 1, 0 } }) {
++            // A triangle pointing away from the middle.
++            marks.moveTo({ center.x() + x * 9.5f, center.y() + y * 9.5f });
++            marks.addLineTo({ center.x() + x * 5.5f + y * 3.5f, center.y() + y * 5.5f + x * 3.5f });
++            marks.addLineTo({ center.x() + x * 5.5f - y * 3.5f, center.y() + y * 5.5f - x * 3.5f });
++            marks.closeSubpath();
++        }
++        context.fillPath(marks);
++    }
++
++    WeakPtr<Page> m_page;
++    const Ref<PageOverlay> m_overlay;
++};
++
++AutoscrollController::~AutoscrollController() = default;
++#endif
++
+ AutoscrollController::AutoscrollController()
+     : m_autoscrollTimer(*this, &AutoscrollController::autoscrollTimerFired)
+ {
+@@ -139,6 +212,13 @@ void AutoscrollController::stopAutoscrollTimer(bool rendererIsBeingDestroyed)
+     m_autoscrollTimer.stop();
+     m_autoscrollRenderer = nullptr;
+ 
++#if ENABLE(PAN_SCROLLING) && USE(SUMMIT)
++    if (panScrollInProgress()) {
++        endPanScroll();
++        return;
++    }
++#endif
++
+     if (!scrollable)
+         return;
+ 
+@@ -176,7 +256,11 @@ void AutoscrollController::updateAutoscrollRenderer()
+ 
+     CheckedPtr<RenderObject> renderer = m_autoscrollRenderer.get();
+ 
+-#if ENABLE(PAN_SCROLLING)
++#if ENABLE(PAN_SCROLLING) && USE(SUMMIT)
++    // What the middle click was on goes on scrolling.
++    if (panScrollInProgress())
++        return;
++#elif ENABLE(PAN_SCROLLING)
+     constexpr OptionSet<HitTestRequest::Type> hitType { HitTestRequest::Type::ReadOnly, HitTestRequest::Type::Active, HitTestRequest::Type::AllowChildFrameContent };
+     HitTestResult hitTest = protect(m_autoscrollRenderer->frame())->eventHandler().hitTestResultAtPoint(m_panScrollStartPos, hitType);
+ 
+@@ -277,6 +361,20 @@ void AutoscrollController::startPanScrolling(RenderBox& scrollable, const IntPoi
+     m_autoscrollRenderer = WeakPtr { scrollable };
+     m_panScrollStartPos = lastKnownMousePosition;
+ 
++#if USE(SUMMIT)
++    // This is the root frame's controller, which sees every mouse event
++    // first, whichever frame the scrollable box is in.
++    m_pressStartedPanScroll = true;
++    m_panScrollRootFrame = scrollable.frame().rootFrame();
++    m_lastPanScrollTime = MonotonicTime::now();
++    m_panScrollRemainder = { };
++    m_panScrollDirection = -1;
++    if (RefPtr page = scrollable.frame().page())
++        m_panScrollIndicator = makeUnique<PanScrollIndicator>(*page, lastKnownMousePosition);
++    m_autoscrollTimer.startRepeating(16_ms);
++    return;
++#endif
++
+     if (RefPtr view = scrollable.frame().view())
+         view->addPanScrollIcon(lastKnownMousePosition);
+ 
+@@ -298,6 +396,12 @@ void AutoscrollController::autoscrollTimerFired()
+     }
+ 
+     Ref frame = m_autoscrollRenderer->frame();
++#if ENABLE(PAN_SCROLLING) && USE(SUMMIT)
++    if (panScrollInProgress()) {
++        panScrollTimerFired(frame, CheckedRef { *m_autoscrollRenderer });
++        return;
++    }
++#endif
+     switch (m_autoscrollType) {
+     case AutoscrollType::DragAndDrop:
+         if (MonotonicTime::now() - m_dragAndDropAutoscrollStartTime > autoscrollDelay)
+@@ -339,6 +443,64 @@ void AutoscrollController::startAutoscrollTimer()
+     m_autoscrollTimer.startRepeating(autoscrollInterval);
+ }
+ 
++#if ENABLE(PAN_SCROLLING) && USE(SUMMIT)
++void AutoscrollController::endPanScroll()
++{
++    m_autoscrollType = AutoscrollType::None;
++    m_panScrollIndicator = nullptr;
++    if (RefPtr rootFrame = m_panScrollRootFrame.get()) {
++        if (RefPtr view = rootFrame->view())
++            view->setCursor(pointerCursor());
++        rootFrame->eventHandler().dispatchFakeMouseMoveEventSoon();
++    }
++    m_panScrollRootFrame = nullptr;
++}
++
++// Pixels a second for a pointer this far from where the button went down:
++// slow enough to read by near it, 600 at 100 pixels, 2800 at 300.
++static float panScrollSpeed(int distance)
++{
++    const float beyond = std::abs(distance) - ScrollView::noPanScrollRadius;
++    if (beyond <= 0)
++        return 0;
++    const float speed = 4 * beyond + 0.2f * std::pow(beyond, 1.6f);
++    return distance < 0 ? -speed : speed;
++}
++
++void AutoscrollController::panScrollTimerFired(LocalFrame&, RenderBox& scrollable)
++{
++    RefPtr rootFrame = m_panScrollRootFrame.get();
++    RefPtr rootView = rootFrame ? rootFrame->view() : nullptr;
++    if (!rootView) {
++        stopAutoscrollTimer();
++        return;
++    }
++    const auto pointer = flooredIntPoint(rootFrame->eventHandler().lastKnownMousePosition());
++    updatePanScrollState(rootView.get(), pointer);
++
++    // By the time since the last step, so that a late timer does not slow the
++    // scrolling down; a long stall does not make it jump.
++    const auto now = MonotonicTime::now();
++    const float seconds = std::min((now - m_lastPanScrollTime).seconds(), 0.1);
++    if (CheckedPtr listBox = dynamicDowncast<RenderListBox>(scrollable)) {
++        if (seconds < autoscrollInterval.seconds())
++            return;
++        m_lastPanScrollTime = now;
++        panScroll(scrollable, m_panScrollStartPos);
++        return;
++    }
++    m_lastPanScrollTime = now;
++    const auto distance = pointer - m_panScrollStartPos;
++    m_panScrollRemainder += FloatSize { panScrollSpeed(distance.width()) * seconds, panScrollSpeed(distance.height()) * seconds };
++    const IntSize delta { static_cast<int>(m_panScrollRemainder.width()), static_cast<int>(m_panScrollRemainder.height()) };
++    if (delta.isZero())
++        return;
++    m_panScrollRemainder -= FloatSize { delta };
++    if (CheckedPtr scrollableArea = scrollable.layer() ? scrollable.layer()->scrollableArea() : nullptr)
++        scrollableArea->scrollByRecursively(delta);
++}
++#endif
++
+ #if ENABLE(PAN_SCROLLING)
+ void AutoscrollController::updatePanScrollState(LocalFrameView* view, const IntPoint& lastKnownMousePosition)
+ {
+@@ -352,6 +514,14 @@ void AutoscrollController::updatePanScrollState(LocalFrameView* view, const IntP
+     if (m_autoscrollType == AutoscrollType::Pan && (east || west || north || south))
+         m_autoscrollType = AutoscrollType::PanCanStop;
+ 
++#if USE(SUMMIT)
++    // Each cursor is a message to the browser: only when it changes.
++    const int direction = east | west << 1 | north << 2 | south << 3;
++    if (direction == m_panScrollDirection)
++        return;
++    m_panScrollDirection = direction;
++#endif
++
+     if (north) {
+         if (east)
+             view->setCursor(northEastPanningCursor());
+diff --git a/Source/WebCore/page/AutoscrollController.h b/Source/WebCore/page/AutoscrollController.h
+index 596989bbe1a8a15b8444641c576388ba719b4869..9c52168956b233a7c7b59624b7c64ad829135747 100644
+--- a/Source/WebCore/page/AutoscrollController.h
++++ b/Source/WebCore/page/AutoscrollController.h
+@@ -25,11 +25,13 @@
+ 
+ #pragma once
+ 
++#include <WebCore/FloatSize.h>
+ #include <WebCore/IntPoint.h>
+ #include <WebCore/Timer.h>
+ #include <wtf/CheckedPtr.h>
+ #include <wtf/MonotonicTime.h>
+ #include <wtf/TZoneMalloc.h>
++#include <wtf/WeakPtr.h>
+ 
+ namespace WebCore {
+ 
+@@ -40,6 +42,9 @@ class Node;
+ class PlatformMouseEvent;
+ class RenderBox;
+ class RenderObject;
++#if ENABLE(PAN_SCROLLING) && USE(SUMMIT)
++class PanScrollIndicator;
++#endif
+ 
+ enum class AutoscrollType : uint8_t {
+     None,
+@@ -74,6 +79,9 @@ public:
+     }
+ 
+     AutoscrollController();
++#if ENABLE(PAN_SCROLLING) && USE(SUMMIT)
++    ~AutoscrollController();
++#endif
+     NODELETE RenderBox* autoscrollRenderer() const;
+     NODELETE bool autoscrollInProgress() const;
+     NODELETE bool panScrollInProgress() const;
+@@ -87,6 +95,12 @@ public:
+     void handleMouseReleaseEvent(const PlatformMouseEvent&);
+     void setPanScrollInProgress(bool);
+     void startPanScrolling(RenderBox&, const IntPoint&);
++#if USE(SUMMIT)
++    // Whether the mouse button that went down last started it: its release
++    // is not a click on the page, nor a paste.
++    bool pressStartedPanScroll() const { return m_pressStartedPanScroll; }
++    void mousePressBegan() { m_pressStartedPanScroll = false; }
++#endif
+ #endif
+ 
+ private:
+@@ -94,6 +108,10 @@ private:
+     void startAutoscrollTimer();
+ #if ENABLE(PAN_SCROLLING)
+     void updatePanScrollState(LocalFrameView*, const IntPoint&);
++#if USE(SUMMIT)
++    void panScrollTimerFired(LocalFrame&, RenderBox&);
++    void endPanScroll();
++#endif
+ #endif
+ 
+     Timer m_autoscrollTimer;
+@@ -103,6 +121,14 @@ private:
+     MonotonicTime m_dragAndDropAutoscrollStartTime;
+ #if ENABLE(PAN_SCROLLING)
+     IntPoint m_panScrollStartPos;
++#if USE(SUMMIT)
++    std::unique_ptr<PanScrollIndicator> m_panScrollIndicator;
++    WeakPtr<LocalFrame> m_panScrollRootFrame;
++    MonotonicTime m_lastPanScrollTime;
++    FloatSize m_panScrollRemainder;
++    int m_panScrollDirection { -1 };
++    bool m_pressStartedPanScroll { false };
++#endif
+ #endif
+ };
+ 
 diff --git a/Source/WebCore/page/ChromeClient.cpp b/Source/WebCore/page/ChromeClient.cpp
 index 8bf8d808ad5b3ed5d21919f0cbf624e3b9a501e0..8801c0f5ace1ea3a31dae9ae56dfd9fbae5ce87d 100644
 --- a/Source/WebCore/page/ChromeClient.cpp
@@ -45418,7 +45783,7 @@ index fa46b3e1915b8f5a95c0e8285a1e646ec5b73168..ebc8918146ba7b669bac2e1c538b4f4b
  #endif
  
 diff --git a/Source/WebCore/page/EventHandler.cpp b/Source/WebCore/page/EventHandler.cpp
-index 1a305af38e2b830dc577d8b5a0fb083230643a12..75c036ae511630979fb845f79e79fda7348078ac 100644
+index 1a305af38e2b830dc577d8b5a0fb083230643a12..e6718a77faa04069c609ef87ba32f0aebd932ef2 100644
 --- a/Source/WebCore/page/EventHandler.cpp
 +++ b/Source/WebCore/page/EventHandler.cpp
 @@ -92,6 +92,9 @@
@@ -45431,7 +45796,87 @@ index 1a305af38e2b830dc577d8b5a0fb083230643a12..75c036ae511630979fb845f79e79fda7
  #include "MouseEventWithHitTestResults.h"
  #include "NotImplemented.h"
  #include "PageInlines.h"
-@@ -2632,10 +2635,9 @@ bool EventHandler::swallowAnyClickEvent(const PlatformMouseEvent& platformMouseE
+@@ -1423,6 +1426,10 @@ bool EventHandler::handleMouseReleaseEvent(const MouseEventWithHitTestResults& e
+     // down then the text is pasted just before the onclick handler runs and
+     // clears the text box. So it's important this happens after the event
+     // handlers have been fired.
++#if ENABLE(PAN_SCROLLING) && USE(SUMMIT)
++    if (protect(m_frame->rootFrame())->eventHandler().m_autoscrollController->pressStartedPanScroll())
++        return handled;
++#endif
+     if (event.event().button() == MouseButton::Middle) {
+         // Ignore handled, since we want to paste to where the caret was placed anyway.
+         handled = handlePasteGlobalSelection() || handled;
+@@ -1448,10 +1455,36 @@ void EventHandler::startPanScrolling(RenderElement& renderer)
+     CheckedPtr renderBox = dynamicDowncast<RenderBox>(renderer);
+     if (!renderBox)
+         return;
++#if USE(SUMMIT)
++    // The root frame sees every mouse event first: it holds the state.
++    Ref rootFrame = m_frame->rootFrame();
++    rootFrame->eventHandler().m_autoscrollController->startPanScrolling(*renderBox, flooredIntPoint(rootFrame->eventHandler().lastKnownMousePosition()));
++    rootFrame->eventHandler().invalidateClick();
++#else
+     m_autoscrollController->startPanScrolling(*renderBox, flooredIntPoint(lastKnownMousePosition()));
++#endif
+     invalidateClick();
+ }
+ 
++#if USE(SUMMIT)
++void EventHandler::startPanScrollingFrom(Node& node)
++{
++    Ref frame = m_frame.get();
++    if (!frame->settings().middleClickAutoscrollSummit() || m_lastScrollbarUnderMouse)
++        return;
++#if !OS(WINDOWS)
++    // Where the middle button pastes, it goes on pasting.
++    if (node.hasEditableStyle() || (node.shadowHost() && is<HTMLTextFormControlElement>(*node.shadowHost())))
++        return;
++#endif
++    // The nearest box that the person could scroll, in this frame or, when
++    // it has none, in those around it.
++    CheckedPtr<RenderObject> start = node.renderer();
++    if (CheckedPtr scrollable = RenderBox::findAutoscrollable(start.get()))
++        startPanScrolling(*scrollable);
++}
++#endif
++
+ #endif // ENABLE(PAN_SCROLLING)
+ 
+ RenderBox* EventHandler::autoscrollRenderer() const
+@@ -1758,11 +1791,7 @@ std::optional<Cursor> EventHandler::selectCursor(const HitTestResult& result, bo
+         return std::nullopt;
+ 
+ #if ENABLE(PAN_SCROLLING)
+-    auto* localFrame = dynamicDowncast<LocalFrame>(m_frame->mainFrame());
+-    if (!localFrame)
+-        return std::nullopt;
+-
+-    if (localFrame->eventHandler().panScrollInProgress())
++    if (protect(m_frame->rootFrame())->eventHandler().panScrollInProgress())
+         return std::nullopt;
+ #endif
+ 
+@@ -2184,11 +2213,13 @@ HandleUserInputEventResult EventHandler::handleMousePressEvent(const PlatformMou
+ #if ENABLE(PAN_SCROLLING)
+     // We store whether pan scrolling is in progress before calling stopAutoscrollTimer()
+     // because it will set m_autoscrollType to NoAutoscroll on return.
+-    auto* localFrame = dynamicDowncast<LocalFrame>(frame->mainFrame());
+-    if (!localFrame)
+-        return false;
+-
+-    bool isPanScrollInProgress = Ref(*localFrame)->eventHandler().panScrollInProgress();
++    Ref rootFrame = frame->rootFrame();
++    bool isPanScrollInProgress = rootFrame->eventHandler().panScrollInProgress();
++#if USE(SUMMIT)
++    rootFrame->eventHandler().m_autoscrollController->mousePressBegan();
++    if (isPanScrollInProgress)
++        rootFrame->eventHandler().stopAutoscrollTimer();
++#endif
+     stopAutoscrollTimer();
+     if (isPanScrollInProgress) {
+         // We invalidate the click when exiting pan scrolling so that we don't inadvertently navigate
+@@ -2632,10 +2663,9 @@ bool EventHandler::swallowAnyClickEvent(const PlatformMouseEvent& platformMouseE
  
      bool swallowed = false;
      RefPtr clickCaptureElement = std::exchange(m_clickCaptureElement, nullptr);
@@ -45444,7 +45889,7 @@ index 1a305af38e2b830dc577d8b5a0fb083230643a12..75c036ae511630979fb845f79e79fda7
          swallowed = !dispatchMouseEvent(eventName, nodeToClick.get(), m_clickCount, platformMouseEvent, FireMouseOverOut::No);
  
      // Prefer nodeToClick for didDispatchClickEvent since it represents the actual click location.
-@@ -3168,10 +3170,8 @@ void EventHandler::pointerCaptureElementDidChange(Element* element)
+@@ -3168,10 +3198,8 @@ void EventHandler::pointerCaptureElementDidChange(Element* element)
      if (element && m_clickNode)
          m_clickCaptureElement = element;
  
@@ -45457,7 +45902,7 @@ index 1a305af38e2b830dc577d8b5a0fb083230643a12..75c036ae511630979fb845f79e79fda7
      if (element)
          updateMouseEventTargetNode(eventNames().gotpointercaptureEvent, element, m_lastPlatformMouseEvent, FireMouseOverOut::Yes);
  }
-@@ -3242,7 +3242,7 @@ static RefPtr<Element> getElementOrAncestorElementForNode(Node* targetNode)
+@@ -3242,7 +3270,7 @@ static RefPtr<Element> getElementOrAncestorElementForNode(Node* targetNode)
      return targetElement;
  }
  
@@ -45466,7 +45911,7 @@ index 1a305af38e2b830dc577d8b5a0fb083230643a12..75c036ae511630979fb845f79e79fda7
  {
      Ref frame = m_frame.get();
      RefPtr<Element> targetElement;
-@@ -3313,16 +3313,17 @@ void EventHandler::updateMouseEventTargetNode(const AtomString& eventType, Node*
+@@ -3313,16 +3341,17 @@ void EventHandler::updateMouseEventTargetNode(const AtomString& eventType, Node*
                  enteredElementsChain.shrink(enteredElementsChain.size() - i);
              }
  
@@ -45487,7 +45932,7 @@ index 1a305af38e2b830dc577d8b5a0fb083230643a12..75c036ae511630979fb845f79e79fda7
  
              for (auto& weakChain : borrow(enteredElementsChain).get() | std::views::reverse) {
                  RefPtr chain = weakChain;
-@@ -3331,7 +3332,7 @@ void EventHandler::updateMouseEventTargetNode(const AtomString& eventType, Node*
+@@ -3331,7 +3360,7 @@ void EventHandler::updateMouseEventTargetNode(const AtomString& eventType, Node*
  
                  if ((hasCapturingMouseEnterListener || chain->hasEventListeners(eventNames.pointerenterEvent) || chain->hasEventListeners(eventNames.mouseenterEvent))
                      && !isElementAnAncestorOfLastElementUnderMouse(chain.get())) {
@@ -45496,7 +45941,7 @@ index 1a305af38e2b830dc577d8b5a0fb083230643a12..75c036ae511630979fb845f79e79fda7
                  }
              }
  
-@@ -3523,7 +3524,31 @@ bool EventHandler::dispatchMouseEvent(const AtomString& eventType, Node* targetN
+@@ -3523,7 +3552,31 @@ bool EventHandler::dispatchMouseEvent(const AtomString& eventType, Node* targetN
          if (RefPtr window = frame->window())
              window->updateLastUserClickEvent(platformMouseEvent.modifiers());
      }
@@ -45529,7 +45974,7 @@ index 1a305af38e2b830dc577d8b5a0fb083230643a12..75c036ae511630979fb845f79e79fda7
  
      bool isMouseDownEvent = eventType == eventNames().mousedownEvent;
  
-@@ -3541,6 +3566,7 @@ bool EventHandler::dispatchMouseEvent(const AtomString& eventType, Node* targetN
+@@ -3541,6 +3594,7 @@ bool EventHandler::dispatchMouseEvent(const AtomString& eventType, Node* targetN
  
      if (elementUnderMouse) {
          auto shouldDispatchPointerEvent = didRetargetToMouseMoveTargetOverride ? Element::ShouldDispatchPointerEvent::No : Element::ShouldDispatchPointerEvent::Yes;
@@ -45537,7 +45982,7 @@ index 1a305af38e2b830dc577d8b5a0fb083230643a12..75c036ae511630979fb845f79e79fda7
          auto [eventIsDispatched, eventIsDefaultPrevented] = elementUnderMouse->dispatchMouseEvent(platformMouseEvent, eventType, clickCount, nullptr, IsSyntheticClick::No, shouldDispatchPointerEvent);
          m_mouseMoveTargetOverride = nullptr;
          m_capturesDragging = CapturesDragging::InabilityReason::Unknown;
-@@ -3550,6 +3576,12 @@ bool EventHandler::dispatchMouseEvent(const AtomString& eventType, Node* targetN
+@@ -3550,6 +3604,12 @@ bool EventHandler::dispatchMouseEvent(const AtomString& eventType, Node* targetN
              else if (eventType == eventNames().mousemoveEvent)
                  m_capturesDragging = CapturesDragging::InabilityReason::MouseMoveIsCancelled;
          }
@@ -45550,7 +45995,7 @@ index 1a305af38e2b830dc577d8b5a0fb083230643a12..75c036ae511630979fb845f79e79fda7
          if (eventIsDispatched == Element::EventIsDispatched::No)
              return false;
      }
-@@ -4150,6 +4182,22 @@ bool EventHandler::sendContextMenuEvent(const PlatformMouseEvent& event)
+@@ -4150,6 +4210,22 @@ bool EventHandler::sendContextMenuEvent(const PlatformMouseEvent& event)
          selectClosestContextualWordOrLinkFromHitTestResult(mouseEvent.hitTestResult(), shouldAppendTrailingWhitespace(mouseEvent, frame));
      }
  
@@ -45573,7 +46018,7 @@ index 1a305af38e2b830dc577d8b5a0fb083230643a12..75c036ae511630979fb845f79e79fda7
      auto swallowEvent = !dispatchMouseEvent(eventNames().contextmenuEvent, protect(mouseEvent.targetNode()).get(), 0, event, FireMouseOverOut::No);
  
      return swallowEvent;
-@@ -4323,6 +4371,9 @@ void EventHandler::fakeMouseMoveEventTimerFired()
+@@ -4323,6 +4399,9 @@ void EventHandler::fakeMouseMoveEventTimerFired()
  
      auto modifiers = PlatformKeyboardEvent::currentStateOfModifierKeys();
      PlatformMouseEvent fakeMouseMoveEvent(*m_lastKnownMousePosition, m_lastKnownMouseGlobalPosition, std::unexpected { MouseButtonState::None }, PlatformEvent::Type::MouseMoved, 0, modifiers, MonotonicTime::now(), 0, SyntheticClickType::NoTap, MouseEventInputSource::Default);
@@ -45583,7 +46028,25 @@ index 1a305af38e2b830dc577d8b5a0fb083230643a12..75c036ae511630979fb845f79e79fda7
      auto result = mouseMoved(fakeMouseMoveEvent);
      if (auto remoteUserInputEventData = result.remoteUserInputEventData()) {
          if (RefPtr page = frame->page())
-@@ -5297,7 +5348,9 @@ bool EventHandler::defaultKeyboardScrollEventHandler(KeyboardEvent& event, Scrol
+@@ -4503,14 +4582,11 @@ bool EventHandler::internalKeyEvent(const PlatformKeyboardEvent& initialKeyEvent
+         capsLockStateMayHaveChanged();
+ 
+ #if ENABLE(PAN_SCROLLING)
+-    auto* localFrame = dynamicDowncast<LocalFrame>(frame->mainFrame());
+-    if (!localFrame)
+-        return false;
+-
+-    if (Ref(*localFrame)->eventHandler().panScrollInProgress()) {
++    Ref rootFrame = frame->rootFrame();
++    if (rootFrame->eventHandler().panScrollInProgress()) {
+         // If a key is pressed while the panScroll is in progress then we want to stop
+         if (initialKeyEvent.type() == PlatformEvent::Type::KeyDown || initialKeyEvent.type() == PlatformEvent::Type::RawKeyDown)
+-            stopAutoscrollTimer();
++            rootFrame->eventHandler().stopAutoscrollTimer();
+ 
+         // If we were in panscroll mode, we swallow the key event
+         return true;
+@@ -5297,7 +5373,9 @@ bool EventHandler::defaultKeyboardScrollEventHandler(KeyboardEvent& event, Scrol
  
  void EventHandler::defaultPageUpDownEventHandler(KeyboardEvent& event)
  {
@@ -45594,7 +46057,7 @@ index 1a305af38e2b830dc577d8b5a0fb083230643a12..75c036ae511630979fb845f79e79fda7
      ASSERT(event.type() == eventNames().keydownEvent);
  
      if (event.ctrlKey() || event.metaKey() || event.altKey() || event.shiftKey())
-@@ -5313,7 +5366,9 @@ void EventHandler::defaultPageUpDownEventHandler(KeyboardEvent& event)
+@@ -5313,7 +5391,9 @@ void EventHandler::defaultPageUpDownEventHandler(KeyboardEvent& event)
  
  void EventHandler::defaultHomeEndEventHandler(KeyboardEvent& event)
  {
@@ -45605,7 +46068,7 @@ index 1a305af38e2b830dc577d8b5a0fb083230643a12..75c036ae511630979fb845f79e79fda7
      ASSERT(event.type() == eventNames().keydownEvent);
  
      if (event.ctrlKey() || event.metaKey() || event.altKey() || event.shiftKey())
-@@ -5819,8 +5874,13 @@ std::expected<bool, RemoteFrameGeometryTransformer> EventHandler::handleTouchEve
+@@ -5819,8 +5899,13 @@ std::expected<bool, RemoteFrameGeometryTransformer> EventHandler::handleTouchEve
                      targetEventHandler->m_touchPressElementWasRemoved = false;
                  }
              }
@@ -45619,7 +46082,7 @@ index 1a305af38e2b830dc577d8b5a0fb083230643a12..75c036ae511630979fb845f79e79fda7
              m_originatingTouchPointTargets.set(touchPointTargetKey, element);
              touchTarget = element;
          } else if (pointState == PlatformTouchPoint::TouchReleased || pointState == PlatformTouchPoint::TouchCancelled) {
-@@ -5842,8 +5902,19 @@ std::expected<bool, RemoteFrameGeometryTransformer> EventHandler::handleTouchEve
+@@ -5842,8 +5927,19 @@ std::expected<bool, RemoteFrameGeometryTransformer> EventHandler::handleTouchEve
          if (!touchTargetNode)
              continue;
          Ref document = touchTargetNode->document();
@@ -45639,7 +46102,7 @@ index 1a305af38e2b830dc577d8b5a0fb083230643a12..75c036ae511630979fb845f79e79fda7
          RefPtr targetFrame = document->frame();
          if (!targetFrame)
              continue;
-@@ -5869,6 +5940,10 @@ std::expected<bool, RemoteFrameGeometryTransformer> EventHandler::handleTouchEve
+@@ -5869,6 +5965,10 @@ std::expected<bool, RemoteFrameGeometryTransformer> EventHandler::handleTouchEve
          page->pointerCaptureController().dispatchEventForTouchAtIndex(
              *pointerTarget, event, index, !index, *document->windowProxy(), { 0, 0 });
  #endif
@@ -45651,10 +46114,30 @@ index 1a305af38e2b830dc577d8b5a0fb083230643a12..75c036ae511630979fb845f79e79fda7
          // pagePoint should always be relative to the target elements containing frame.
          pagePoint = LayoutPoint(targetFrame->view()->windowToContents(flooredIntPoint(point.pos())));
 diff --git a/Source/WebCore/page/EventHandler.h b/Source/WebCore/page/EventHandler.h
-index 031a751429cb1e8ecf2ab50d545f98834f81bc02..1b9dc6172d2595098fdc3d591e2dc1723fa28cb4 100644
+index 031a751429cb1e8ecf2ab50d545f98834f81bc02..3f876c70b5a9a1ef186f53acdeb7afb1169c1a72 100644
 --- a/Source/WebCore/page/EventHandler.h
 +++ b/Source/WebCore/page/EventHandler.h
-@@ -523,7 +523,8 @@ private:
+@@ -175,6 +175,10 @@ public:
+     void didPanScrollStart();
+     void didPanScrollStop();
+     void startPanScrolling(RenderElement&);
++#if USE(SUMMIT)
++    // The default action of a middle button press (#718).
++    void startPanScrollingFrom(Node&);
++#endif
+ #endif
+ 
+     WEBCORE_EXPORT void stopAutoscrollTimer(bool rendererIsBeingDestroyed = false);
+@@ -182,7 +186,7 @@ public:
+     void updateAutoscrollRenderer();
+     NODELETE bool autoscrollInProgress() const;
+     bool mouseDownWasInSubframe() const { return m_mouseDownWasInSubframe; }
+-    NODELETE bool panScrollInProgress() const;
++    NODELETE WEBCORE_EXPORT bool panScrollInProgress() const;
+ 
+     WEBCORE_EXPORT void dispatchFakeMouseMoveEventSoon();
+     void dispatchFakeMouseMoveEventSoonInQuad(const FloatQuad&);
+@@ -523,7 +527,8 @@ private:
  #endif
      
      enum class FireMouseOverOut : bool { No, Yes };
@@ -45664,7 +46147,7 @@ index 031a751429cb1e8ecf2ab50d545f98834f81bc02..1b9dc6172d2595098fdc3d591e2dc172
  
      void notifyScrollableAreasOfMouseEvents(const AtomString& eventType, Element* lastElementUnderMouse, Element* elementUnderMouse);
  
-@@ -759,6 +760,9 @@ private:
+@@ -759,6 +764,9 @@ private:
      PlatformMouseEvent m_lastPlatformMouseEvent;
  
  #if !ENABLE(IOS_TOUCH_EVENTS)
@@ -102736,7 +103219,7 @@ index 2fb800c363782dba63b421d1488478d931781a3b..12da5bf9374f885320df16c52abdf8fc
  
 diff --git a/Source/WebCore/platform/haiku/CursorHaiku.cpp b/Source/WebCore/platform/haiku/CursorHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..9a4f164ae35746049273719ea57e35a57808f8ba
+index 0000000000000000000000000000000000000000..aac9e294f066941e71538b03d28d6b548e07f85b
 --- /dev/null
 +++ b/Source/WebCore/platform/haiku/CursorHaiku.cpp
 @@ -0,0 +1,156 @@
@@ -102800,27 +103283,35 @@ index 0000000000000000000000000000000000000000..9a4f164ae35746049273719ea57e35a5
 +            which = B_CURSOR_ID_HELP;
 +            break;
 +        case Cursor::Type::EastResize:
++        case Cursor::Type::EastPanning:
 +            which = B_CURSOR_ID_RESIZE_EAST;
 +            break;
 +        case Cursor::Type::NorthResize:
++        case Cursor::Type::NorthPanning:
 +            which = B_CURSOR_ID_RESIZE_NORTH;
 +            break;
 +        case Cursor::Type::NorthEastResize:
++        case Cursor::Type::NorthEastPanning:
 +            which = B_CURSOR_ID_RESIZE_NORTH_EAST;
 +            break;
 +        case Cursor::Type::NorthWestResize:
++        case Cursor::Type::NorthWestPanning:
 +            which = B_CURSOR_ID_RESIZE_NORTH_WEST;
 +            break;
 +        case Cursor::Type::SouthResize:
++        case Cursor::Type::SouthPanning:
 +            which = B_CURSOR_ID_RESIZE_SOUTH;
 +            break;
 +        case Cursor::Type::SouthEastResize:
++        case Cursor::Type::SouthEastPanning:
 +            which = B_CURSOR_ID_RESIZE_SOUTH_EAST;
 +            break;
 +        case Cursor::Type::SouthWestResize:
++        case Cursor::Type::SouthWestPanning:
 +            which = B_CURSOR_ID_RESIZE_SOUTH_WEST;
 +            break;
 +        case Cursor::Type::WestResize:
++        case Cursor::Type::WestPanning:
 +            which = B_CURSOR_ID_RESIZE_WEST;
 +            break;
 +        case Cursor::Type::NorthSouthResize:
@@ -102837,19 +103328,11 @@ index 0000000000000000000000000000000000000000..9a4f164ae35746049273719ea57e35a5
 +        case Cursor::Type::NorthWestSouthEastResize:
 +            which = B_CURSOR_ID_RESIZE_NORTH_WEST_SOUTH_EAST;
 +            break;
-+        case Cursor::Type::MiddlePanning:
-+        case Cursor::Type::EastPanning:
-+        case Cursor::Type::NorthPanning:
-+        case Cursor::Type::NorthEastPanning:
-+        case Cursor::Type::NorthWestPanning:
-+        case Cursor::Type::SouthPanning:
-+        case Cursor::Type::SouthEastPanning:
-+        case Cursor::Type::SouthWestPanning:
-+        case Cursor::Type::WestPanning:
 +        case Cursor::Type::Grabbing:
 +            which = B_CURSOR_ID_GRABBING;
 +            break;
 +        case Cursor::Type::Move:
++        case Cursor::Type::MiddlePanning:
 +            which = B_CURSOR_ID_MOVE;
 +            break;
 +        case Cursor::Type::VerticalText:
@@ -182470,7 +182953,7 @@ index 43cdbd6bdfafcd1d3dc2ceece3387c071da0bd13..0dcb9ef9f8216719b87bc3b5514212d0
  #include "WKAPICastWPE.h"
  #endif
 diff --git a/Source/WebKit/UIProcess/API/C/WKPage.cpp b/Source/WebKit/UIProcess/API/C/WKPage.cpp
-index 118d4677cab69a32a19cd8c314359a09feb1d8ac..b902e385bed5f7eea5ea2a7058fd5d0b765c4d4c 100644
+index 118d4677cab69a32a19cd8c314359a09feb1d8ac..acff5b24458700c5d2cf55885aa2ae3d020e9b4f 100644
 --- a/Source/WebKit/UIProcess/API/C/WKPage.cpp
 +++ b/Source/WebKit/UIProcess/API/C/WKPage.cpp
 @@ -51,7 +51,9 @@
@@ -182483,7 +182966,15 @@ index 118d4677cab69a32a19cd8c314359a09feb1d8ac..b902e385bed5f7eea5ea2a7058fd5d0b
  #include "APIWebsitePolicies.h"
  #include "APIWindowFeatures.h"
  #include "AuthenticationChallengeDisposition.h"
-@@ -2258,7 +2260,7 @@ void WKPageSetPageUIClient(WKPageRef pageRef, const WKPageUIClientBase* wkClient
+@@ -112,6 +114,7 @@
+ #include <WebCore/SecurityOrigin.h>
+ #include <WebCore/SecurityOriginData.h>
+ #include <WebCore/SerializedCryptoKeyWrap.h>
++#include <WebCore/ShareableBitmap.h>
+ #include <WebCore/SharedBuffer.h>
+ #include <WebCore/WindowFeatures.h>
+ #include <wtf/Borrow.h>
+@@ -2258,7 +2261,7 @@ void WKPageSetPageUIClient(WKPageRef pageRef, const WKPageUIClientBase* wkClient
              m_client.handleAutoplayEvent(toAPI(&page), toWKAutoplayEvent(event), toWKAutoplayEventFlags(flags), m_client.base.clientInfo);
          }
  
@@ -182492,6 +182983,71 @@ index 118d4677cab69a32a19cd8c314359a09feb1d8ac..b902e385bed5f7eea5ea2a7058fd5d0b
          // The current method is specialized for WebKitTestRunner.
          void runWebAuthenticationPanel(WebPageProxy&, API::WebAuthenticationPanel& panel, WebFrameProxy&, FrameInfoData&&, CompletionHandler<void(WebKit::WebAuthenticationPanelResult)>&& completionHandler) final
          {
+@@ -2818,6 +2821,64 @@ void WKPageEvaluateJavaScriptInFrame(WKPageRef pageRef, WKFrameInfoRef frame, WK
+     });
+ }
+ 
++#if USE(SUMMIT)
++// WKPageEvaluateJavaScriptInMainFrame in an isolated world of the browser's
++// (the name of one, the same for later calls): the page cannot see the script
++// or its globals. Without a user gesture. Worlds live only while something
++// holds them: these are held for good, so use a few constant names.
++extern "C" WK_EXPORT void WKSummitEvaluateJavaScriptInWorld(WKPageRef pageRef, WKStringRef worldName, WKStringRef scriptRef, void* context, WKPageEvaluateJavaScriptFunction callback)
++{
++    CRASH_IF_SUSPENDED;
++    static NeverDestroyed<HashMap<String, Ref<API::ContentWorld>>> worlds;
++    auto name = toWTFString(worldName);
++    auto scriptString = IPC::TransferString::create(toImpl(scriptRef)->stringView());
++    if (!scriptString || name.isEmpty()) {
++        if (callback)
++            callback(nullptr, nullptr, context);
++        return;
++    }
++    Ref world = worlds.get().ensure(name, [&] {
++        return API::ContentWorld::sharedWorldWithName(name);
++    }).iterator->value;
++    protect(toImpl(pageRef))->runJavaScriptInFrameInScriptWorld(WebKit::RunJavaScriptParameters {
++        WTF::move(*scriptString),
++        JSC::SourceTaintedOrigin::Untainted,
++        URL { },
++        WebCore::RunAsAsyncFunction::No,
++        std::nullopt,
++        WebCore::ForceUserGesture::No,
++        RemoveTransientActivation::No
++    }, std::nullopt, world, !!callback, [context, callback] (auto&& result) {
++        if (callback)
++            callback(result ? toAPI(result->toAPI().get()) : nullptr, nullptr, context);
++    });
++}
++
++// A picture of part of the page (#711), as WebCore paints it, without
++// scrolling and without the browser's own interface. The rectangle is in the
++// document's points from its top left (CSS pixels times the page zoom); the
++// pixels are BGRA, premultiplied, at the device scale factor, and gone after
++// the callback, which runs once. Null: no picture.
++typedef void (*WKSummitSnapshotFunction)(const uint8_t* pixels, int width, int height, int stride, void* context);
++extern "C" WK_EXPORT void WKSummitTakeSnapshot(WKPageRef pageRef, int x, int y, int width, int height, void* context, WKSummitSnapshotFunction callback)
++{
++    CRASH_IF_SUSPENDED;
++    RefPtr page = toImpl(pageRef);
++    if (!page->hasRunningProcess() || width <= 0 || height <= 0) {
++        callback(nullptr, 0, 0, 0, context);
++        return;
++    }
++    page->takeSnapshotLegacy(WebCore::IntRect(x, y, width, height), { }, WebKit::SnapshotOption::ExcludeSelectionHighlighting,
++        [context, callback](std::optional<WebCore::ShareableBitmap::Handle>&& handle) {
++            RefPtr bitmap = handle ? WebCore::ShareableBitmap::create(WTF::move(*handle), WebCore::SharedMemory::Protection::ReadOnly) : nullptr;
++            if (!bitmap)
++                callback(nullptr, 0, 0, 0, context);
++            else
++                callback(bitmap->span().data(), bitmap->size().width(), bitmap->size().height(), bitmap->bytesPerRow(), context);
++        });
++}
++#endif
++
+ static void callAsyncJavaScript(bool withUserGesture, WKPageRef page, WKStringRef script, WKDictionaryRef arguments, WKFrameInfoRef frame, void* context, WKPageEvaluateJavaScriptFunction callback)
+ {
+     auto extractArguments = [] (API::Dictionary* dictionary) -> std::optional<Vector<std::pair<String, JavaScriptEvaluationResult>>> {
 diff --git a/Source/WebKit/UIProcess/API/C/WKPreferences.cpp b/Source/WebKit/UIProcess/API/C/WKPreferences.cpp
 index 0b59d5da58120c83c2dc5e3957c709d5090d8388..87a1a06c871c8ab46027d58d2f317b4cbdaa52d9 100644
 --- a/Source/WebKit/UIProcess/API/C/WKPreferences.cpp
@@ -183635,7 +184191,7 @@ index c31803950d4d66cc02796e2cd192d50bb31994e5..640849f11ec62305d51527982cce3b9f
  RefPtr<WebKit::WebExtension> webkitWebExtensionToImpl(WebKitWebExtension*);
  
 diff --git a/Source/WebKit/UIProcess/API/glib/WebKitWebView.cpp b/Source/WebKit/UIProcess/API/glib/WebKitWebView.cpp
-index 50cd6b7c4d09a91e325928b320296d9bc1f4fb1d..1133d4297023934129f687fef97d6ce907ea0ad5 100644
+index 50cd6b7c4d09a91e325928b320296d9bc1f4fb1d..d8b4102727f6a77d03435116e46b1d58cf558448 100644
 --- a/Source/WebKit/UIProcess/API/glib/WebKitWebView.cpp
 +++ b/Source/WebKit/UIProcess/API/glib/WebKitWebView.cpp
 @@ -71,9 +71,26 @@
@@ -184112,7 +184668,7 @@ index 50cd6b7c4d09a91e325928b320296d9bc1f4fb1d..1133d4297023934129f687fef97d6ce9
  /**
   * webkit_web_view_get_page_id:
   * @web_view: a #WebKitWebView
-@@ -6327,3 +6630,143 @@ void webkitWebViewLoadServiceWorker(WebKitWebView* webView, const URL& url, bool
+@@ -6327,3 +6630,171 @@ void webkitWebViewLoadServiceWorker(WebKitWebView* webView, const URL& url, bool
          completionHandler(success);
      });
  }
@@ -184182,6 +184738,34 @@ index 50cd6b7c4d09a91e325928b320296d9bc1f4fb1d..1133d4297023934129f687fef97d6ce9
 +{
 +    if (auto completion = summitPendingShares().take(request))
 +        completion(shared);
++}
++
++// A picture of part of the page (Summit #711), as WebCore paints it: without
++// scrolling, whatever part is on screen, and without the browser's own
++// interface. The rectangle is in the document's points from its top left
++// (CSS pixels times the page zoom); the pixels are BGRA, premultiplied, at
++// the device scale factor. The callback runs once, on the main thread, and
++// the pixels are gone after it; null: no picture (no page, or too large).
++typedef void (*WebKitSummitSnapshotFunc)(WebKitWebView*, const guint8* pixels, int width, int height, int stride, gpointer userData);
++extern "C" WEBKIT_API void webkit_summit_web_view_take_snapshot(WebKitWebView*, int x, int y, int width, int height, WebKitSummitSnapshotFunc, gpointer userData);
++
++void webkit_summit_web_view_take_snapshot(WebKitWebView* webView, int x, int y, int width, int height, WebKitSummitSnapshotFunc callback, gpointer userData)
++{
++    g_return_if_fail(WEBKIT_IS_WEB_VIEW(webView));
++    g_return_if_fail(callback);
++    auto& page = getPage(webView);
++    if (!page.hasRunningProcess() || width <= 0 || height <= 0) {
++        callback(webView, nullptr, 0, 0, 0, userData);
++        return;
++    }
++    page.takeSnapshotLegacy(WebCore::IntRect(x, y, width, height), { }, SnapshotOption::ExcludeSelectionHighlighting,
++        [webView = GRefPtr<WebKitWebView>(webView), callback, userData](std::optional<ShareableBitmap::Handle>&& handle) {
++            RefPtr bitmap = handle ? ShareableBitmap::create(WTF::move(*handle), SharedMemory::Protection::ReadOnly) : nullptr;
++            if (!bitmap)
++                callback(webView.get(), nullptr, 0, 0, 0, userData);
++            else
++                callback(webView.get(), bitmap->span().data(), bitmap->size().width(), bitmap->size().height(), bitmap->bytesPerRow(), userData);
++        });
 +}
 +
 +// Picture in Picture (as air/OS's): the page's <video data-summit-pip=token>
@@ -190858,10 +191442,10 @@ index 0000000000000000000000000000000000000000..c091d77a241c8f080c298e124ceb729a
 +}
 diff --git a/Source/WebKit/UIProcess/API/haiku/WebKitView.h b/Source/WebKit/UIProcess/API/haiku/WebKitView.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..586d63516974b384114b967956035ad7537111d6
+index 0000000000000000000000000000000000000000..0f5f0fb2bf9c0e3cdde12dd8e228b3072341b233
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/API/haiku/WebKitView.h
-@@ -0,0 +1,827 @@
+@@ -0,0 +1,838 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
@@ -191535,6 +192119,14 @@ index 0000000000000000000000000000000000000000..586d63516974b384114b967956035ad7
 +    // is never shared with another view or the website, and closes with the
 +    // view. Generation and user-activation rules are the same as above.
 +    void EvaluateJavaScriptIsolated(const char* source, BMessenger reply, uint64 identifier, uint64 expectedGeneration, bool keepWorld);
++    // A picture of part of the page (Summit #711), as WebCore paints it:
++    // without scrolling and without the browser's own interface. The
++    // rectangle is in the document's points from its top left (CSS pixels
++    // times the page zoom); the bitmap is B_RGBA32 at the device scale
++    // factor. done is called once, on a thread of the engine's, and owns the
++    // bitmap; null: no picture (no page, or too large). Any thread.
++#define B_WEBKIT_HAS_TAKE_SNAPSHOT 1
++    void TakeSnapshot(int32 x, int32 y, int32 width, int32 height, void (*done)(BBitmap* bitmap, void* cookie), void* cookie);
 +    // An empty string restores the engine's own user agent.
 +    void SetCustomUserAgent(const char*);
 +    // Apply only the supplied settings to this view, preserving other pages'
@@ -191550,7 +192142,10 @@ index 0000000000000000000000000000000000000000..586d63516974b384114b967956035ad7
 +    // fall back to http, on by default), shiftContextMenu (bool:
 +    // Shift+right-click opens the host's menu even where the page cancels
 +    // contextmenu, on by default), leanLoading (bool: pages load no images and
-+    // preload no media, off by default). Unknown fields, wrong types and invalid values reject
++    // preload no media, off by default), middleClickAutoscroll (bool: a middle
++    // click on the page, not on a link or a text field, starts scrolling it
++    // by the pointer's distance until any click, key or wheel; off by
++    // default). Unknown fields, wrong types and invalid values reject
 +    // the whole update. B_OK means queued; a closed view ignores it. Any thread.
 +    // Disabling JavaScript affects page scripts; host inspection remains available.
 +    status_t SetPageSettings(const BMessage&);
@@ -191691,10 +192286,10 @@ index 0000000000000000000000000000000000000000..586d63516974b384114b967956035ad7
 +};
 diff --git a/Source/WebKit/UIProcess/API/haiku/WebKitViewEmbedding.cpp b/Source/WebKit/UIProcess/API/haiku/WebKitViewEmbedding.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..a5e55a90b1807b9cfe3d5c9cdf30eaa0893fc360
+index 0000000000000000000000000000000000000000..6626ab6a322692a24ba8da9a89375c442e9f0f99
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/API/haiku/WebKitViewEmbedding.cpp
-@@ -0,0 +1,1683 @@
+@@ -0,0 +1,1729 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +// BWebKitView's embedding interfaces (WebKitEmbedding.h): user scripts,
@@ -191740,6 +192335,7 @@ index 0000000000000000000000000000000000000000..a5e55a90b1807b9cfe3d5c9cdf30eaa0
 +#include "WebViewStateHaiku.h"
 +#include "WebsiteDataStore.h"
 +#include "WebsiteDataType.h"
++#include <Bitmap.h>
 +#include <Message.h>
 +#include <WebCore/Cookie.h>
 +#include <WebCore/ExceptionDetails.h>
@@ -191752,9 +192348,12 @@ index 0000000000000000000000000000000000000000..a5e55a90b1807b9cfe3d5c9cdf30eaa0
 +#include <WebCore/RunJavaScriptParameters.h>
 +#include <WebCore/SecurityOrigin.h>
 +#include <WebCore/ShareData.h>
++#include <WebCore/ShareableBitmap.h>
 +#include <WebCore/SharedBuffer.h>
 +#include <WebCore/UserScript.h>
++#include <algorithm>
 +#include <cmath>
++#include <memory>
 +#include <optional>
 +#include <string>
 +#include <utility>
@@ -192728,6 +193327,42 @@ index 0000000000000000000000000000000000000000..a5e55a90b1807b9cfe3d5c9cdf30eaa0
 +    });
 +}
 +
++void BWebKitView::TakeSnapshot(int32 x, int32 y, int32 width, int32 height, void (*done)(BBitmap*, void*), void* cookie)
++{
++    if (!done)
++        return;
++    if (m_status != B_OK || width <= 0 || height <= 0) {
++        done(nullptr, cookie);
++        return;
++    }
++    RunLoop::mainSingleton().dispatch([state = m_state, rect = IntRect(x, y, width, height), done, cookie] {
++        RefPtr page = pageHaiku(state);
++        if (!page || !page->hasRunningProcess()) {
++            done(nullptr, cookie);
++            return;
++        }
++        page->takeSnapshotLegacy(rect, { }, SnapshotOption::ExcludeSelectionHighlighting, [done, cookie](std::optional<ShareableBitmap::Handle>&& handle) {
++            RefPtr shared = handle ? ShareableBitmap::create(WTF::move(*handle), SharedMemory::Protection::ReadOnly) : nullptr;
++            if (!shared) {
++                done(nullptr, cookie);
++                return;
++            }
++            const auto size = shared->size();
++            auto bitmap = std::make_unique<BBitmap>(BRect(0, 0, size.width() - 1, size.height() - 1), B_BITMAP_NO_SERVER_LINK, B_RGBA32);
++            if (bitmap->InitCheck() != B_OK) {
++                done(nullptr, cookie);
++                return;
++            }
++            const auto* from = shared->span().data();
++            auto* to = static_cast<uint8*>(bitmap->Bits());
++            const size_t row = std::min<size_t>(shared->bytesPerRow(), bitmap->BytesPerRow());
++            for (int line = 0; line < size.height(); ++line)
++                memcpy(to + size_t(line) * bitmap->BytesPerRow(), from + size_t(line) * shared->bytesPerRow(), row);
++            done(bitmap.release(), cookie);
++        });
++    });
++}
++
 +void BWebKitView::EvaluateJavaScriptIsolated(const char* source, BMessenger reply, uint64 identifier, uint64 expectedGeneration)
 +{
 +    EvaluateJavaScriptIsolated(source, reply, identifier, expectedGeneration, false);
@@ -192802,7 +193437,8 @@ index 0000000000000000000000000000000000000000..a5e55a90b1807b9cfe3d5c9cdf30eaa0
 +        { "reducedMotion", B_BOOL_TYPE }, { "increasedContrast", B_BOOL_TYPE },
 +        { "httpsFirst", B_BOOL_TYPE }, { "networkPrediction", B_BOOL_TYPE },
 +        { "deviceAPIs", B_BOOL_TYPE }, { "webrtcIPPolicy", B_INT32_TYPE },
-+        { "shiftContextMenu", B_BOOL_TYPE }, { "leanLoading", B_BOOL_TYPE }
++        { "shiftContextMenu", B_BOOL_TYPE }, { "leanLoading", B_BOOL_TYPE },
++        { "middleClickAutoscroll", B_BOOL_TYPE }
 +    };
 +    int32 supplied = 0;
 +    for (const auto& field : fields) {
@@ -192914,6 +193550,11 @@ index 0000000000000000000000000000000000000000..a5e55a90b1807b9cfe3d5c9cdf30eaa0
 +        preferences->setLoadsImagesAutomatically(!enabled);
 +        preferences->setMediaPreloadingEnabled(!enabled);
 +    }
++#if ENABLE(PAN_SCROLLING)
++    // A middle click on the page starts autoscrolling (#718).
++    if (settings.FindBool("middleClickAutoscroll", &enabled) == B_OK)
++        preferences->setMiddleClickAutoscrollSummit(enabled);
++#endif
 +    page.setPreferences(preferences);
 +    if (settings.FindString("userAgent", &value) == B_OK)
 +        page.setCustomUserAgent(String::fromUTF8(value));
@@ -322652,15 +323293,16 @@ index ce3676ca33d1246ce7c8dde9c75d9b4e500a259b..f2816489a293a30305975b45d6a1c223
      UpdateGeometry(WebCore::IntSize size) -> ()
  #endif
 diff --git a/Source/WebKit/WebProcess/WebPage/EventDispatcher.cpp b/Source/WebKit/WebProcess/WebPage/EventDispatcher.cpp
-index 5c9748ce3e39a5686262445a796af8ea08935cf4..d62fc20acb485922f340fec6c0d9d95acec8f7ae 100644
+index 5c9748ce3e39a5686262445a796af8ea08935cf4..af42c0dd631ff364074b320d005eafc1670a5130 100644
 --- a/Source/WebKit/WebProcess/WebPage/EventDispatcher.cpp
 +++ b/Source/WebKit/WebProcess/WebPage/EventDispatcher.cpp
-@@ -36,15 +36,28 @@
+@@ -36,15 +36,29 @@
  #include "WebTouchEvent.h"
  #include "WebWheelEvent.h"
  #include <WebCore/DisplayUpdate.h>
 +#include <WebCore/Document.h>
 +#include <WebCore/Element.h>
++#include <WebCore/EventHandler.h>
  #include <WebCore/Frame.h>
  #include <WebCore/HandleUserInputEventResult.h>
  #include <WebCore/KeyboardScrollingAnimator.h>
@@ -322684,7 +323326,7 @@ index 5c9748ce3e39a5686262445a796af8ea08935cf4..d62fc20acb485922f340fec6c0d9d95a
  
  #if ENABLE(ASYNC_SCROLLING)
  #include <WebCore/AsyncScrollingCoordinator.h>
-@@ -65,6 +78,61 @@
+@@ -65,6 +79,61 @@
  namespace WebKit {
  using namespace WebCore;
  
@@ -322746,7 +323388,7 @@ index 5c9748ce3e39a5686262445a796af8ea08935cf4..d62fc20acb485922f340fec6c0d9d95a
  EventDispatcher::EventDispatcher(WebProcess& process)
      : m_process(process)
      , m_queue(WorkQueue::create("com.apple.WebKit.EventDispatcher"_s, WorkQueue::QOS::UserInteractive))
-@@ -74,6 +142,16 @@ EventDispatcher::EventDispatcher(WebProcess& process)
+@@ -74,6 +143,16 @@ EventDispatcher::EventDispatcher(WebProcess& process)
      , m_observerID(DisplayLinkObserverID::generate())
  #endif
  {
@@ -322763,7 +323405,7 @@ index 5c9748ce3e39a5686262445a796af8ea08935cf4..d62fc20acb485922f340fec6c0d9d95a
  }
  
  EventDispatcher::~EventDispatcher()
-@@ -110,6 +188,10 @@ void EventDispatcher::removeScrollingTreeForPage(WebPage& webPage)
+@@ -110,6 +189,10 @@ void EventDispatcher::removeScrollingTreeForPage(WebPage& webPage)
      ASSERT(m_scrollingTrees.contains(webPage.identifier()));
  
      m_scrollingTrees.remove(webPage.identifier());
@@ -322774,7 +323416,20 @@ index 5c9748ce3e39a5686262445a796af8ea08935cf4..d62fc20acb485922f340fec6c0d9d95a
  }
  #endif
  
-@@ -145,6 +227,10 @@ void EventDispatcher::internalWheelEvent(PageIdentifier pageID, const WebWheelEv
+@@ -127,6 +210,12 @@ void EventDispatcher::internalWheelEvent(PageIdentifier pageID, const WebWheelEv
+             if (RefPtr corePage = webPage->corePage()) {
+                 if (CheckedPtr keyboardScrollingAnimator = corePage->currentKeyboardScrollingAnimator())
+                     keyboardScrollingAnimator->stopScrollingImmediately();
++#if ENABLE(PAN_SCROLLING) && USE(SUMMIT)
++                // The wheel ends autoscrolling (#718), also where the
++                // scrolling thread takes it.
++                if (RefPtr rootFrame = corePage->localMainOrRootFrame(); rootFrame && rootFrame->eventHandler().panScrollInProgress())
++                    rootFrame->eventHandler().stopAutoscrollTimer();
++#endif
+             }
+         }
+     });
+@@ -145,6 +234,10 @@ void EventDispatcher::internalWheelEvent(PageIdentifier pageID, const WebWheelEv
          Locker locker { m_scrollingTreesLock };
          RefPtr scrollingTree = m_scrollingTrees.get(pageID);
          if (!scrollingTree) {
@@ -322785,7 +323440,7 @@ index 5c9748ce3e39a5686262445a796af8ea08935cf4..d62fc20acb485922f340fec6c0d9d95a
              dispatchWheelEventViaMainThread(pageID, wheelEvent, processingSteps, WTF::move(completionHandler));
              break;
          }
-@@ -164,9 +250,91 @@ void EventDispatcher::internalWheelEvent(PageIdentifier pageID, const WebWheelEv
+@@ -164,9 +257,91 @@ void EventDispatcher::internalWheelEvent(PageIdentifier pageID, const WebWheelEv
              useMainThreadForScrolling = false;
  #endif
  
@@ -322878,7 +323533,7 @@ index 5c9748ce3e39a5686262445a796af8ea08935cf4..d62fc20acb485922f340fec6c0d9d95a
              if (useMainThreadForScrolling) {
                  scrollingTree->willSendEventToMainThread(platformWheelEvent);
                  dispatchWheelEventViaMainThread(pageID, wheelEvent, processingSteps, WTF::move(completionHandler));
-@@ -176,6 +344,26 @@ void EventDispatcher::internalWheelEvent(PageIdentifier pageID, const WebWheelEv
+@@ -176,6 +351,26 @@ void EventDispatcher::internalWheelEvent(PageIdentifier pageID, const WebWheelEv
  
              auto result = scrollingTree->handleWheelEvent(platformWheelEvent, processingSteps);
  
@@ -322905,7 +323560,7 @@ index 5c9748ce3e39a5686262445a796af8ea08935cf4..d62fc20acb485922f340fec6c0d9d95a
              if (result.needsMainThreadProcessing()) {
                  if (result.steps.contains(WheelEventProcessingSteps::SynchronousScrolling)) {
                      dispatchWheelEventViaMainThread(pageID, wheelEvent, result.steps, WTF::move(completionHandler));
-@@ -208,6 +396,143 @@ void EventDispatcher::wheelEvent(PageIdentifier pageID, Ref<WebWheelEvent>&& whe
+@@ -208,6 +403,143 @@ void EventDispatcher::wheelEvent(PageIdentifier pageID, Ref<WebWheelEvent>&& whe
      internalWheelEvent(pageID, wheelEvent, rubberBandableEdges, WTF::move(completionHandler));
  }
  
@@ -323049,7 +323704,7 @@ index 5c9748ce3e39a5686262445a796af8ea08935cf4..d62fc20acb485922f340fec6c0d9d95a
  #if ENABLE(MAC_GESTURE_EVENTS)
  void EventDispatcher::gestureEvent(FrameIdentifier frameID, PageIdentifier pageID, Ref<WebGestureEvent>&& gestureEvent, CompletionHandler<void(std::optional<WebEventType>, bool, std::optional<RemoteUserInputEventData>)>&& completionHandler)
  {
-@@ -330,6 +655,15 @@ void EventDispatcher::touchEvent(PageIdentifier pageID, FrameIdentifier frameID,
+@@ -330,6 +662,15 @@ void EventDispatcher::touchEvent(PageIdentifier pageID, FrameIdentifier frameID,
  
      if (trackingType == TrackingType::NotTracking) {
          completionHandler(touchEvent->type(), false, touchActions);
@@ -323065,7 +323720,7 @@ index 5c9748ce3e39a5686262445a796af8ea08935cf4..d62fc20acb485922f340fec6c0d9d95a
          return;
      }
      if (trackingType == TrackingType::Asynchronous) {
-@@ -357,8 +691,26 @@ void EventDispatcher::dispatchWheelEvent(PageIdentifier pageID, const WebWheelEv
+@@ -357,8 +698,26 @@ void EventDispatcher::dispatchWheelEvent(PageIdentifier pageID, const WebWheelEv
  
      bool handled = false;
      if (webPage && webPage->mainFrame()) {
