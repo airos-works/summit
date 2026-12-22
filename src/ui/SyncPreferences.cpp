@@ -17,10 +17,12 @@
 #include <TextView.h>
 #include <Window.h>
 #include <map>
+#include <utility>
+#include <vector>
 
 namespace summit {
 namespace {
-constexpr uint32 kPress = 'cybt', kVerified = 'cyok';
+constexpr uint32 kPress = 'cybt', kDiscard = 'sydc', kVerified = 'cyok';
 
 class Note final : public BTextView {
 public:
@@ -62,6 +64,8 @@ public:
         if (!fMobile) Refresh();
     }
 
+    ~SyncPreferences() override { DeleteOld(); }
+
     void AttachedToWindow() override
     {
         BGroupView::AttachedToWindow();
@@ -89,6 +93,7 @@ public:
             fActive = nullptr;
             return;
         }
+        if (message->what == kDiscard) return DeleteOld();
         if (message->what != kPress && message->what != kVerified) {
             BGroupView::MessageReceived(message);
             return;
@@ -131,6 +136,7 @@ private:
     sync::Panel fPanel;
     const bool fMobile;
     BView* fBody = nullptr;
+    std::vector<BView*> fOld;
     BMobileKit::FormView* fForm = nullptr;
     BMobileKit::TextInput* fActive = nullptr;
     BRect fKeyboard, fViewport;
@@ -249,6 +255,11 @@ private:
         GroupLayout()->AddView(fForm);
     }
 
+    void DeleteOld()
+    {
+        for (auto* view : std::exchange(fOld, {})) delete view;
+    }
+
     void Refresh()
     {
         if (!fPanel.Refresh()) return;
@@ -256,7 +267,12 @@ private:
         if (fBody) {
             ClearFields();
             fBody->RemoveSelf();
-            delete fBody;
+            // Deleted by a later message: a choice in one of its menus may
+            // have led here, and BMenuField's destructor waits for the
+            // thread that follows the menu, which waits for this window's
+            // lock until it finds the field gone from the window.
+            fOld.push_back(fBody);
+            if (BMessenger(this).SendMessage(kDiscard) != B_OK) DeleteOld();
             fForm = nullptr;
             fActive = nullptr;
             fFields.clear();
