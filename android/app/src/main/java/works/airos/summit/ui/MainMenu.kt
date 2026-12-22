@@ -209,6 +209,10 @@ private fun PageItems(browser: Browser, tab: Tab, context: Context, onDismiss: (
         context.getSystemService(android.content.ClipboardManager::class.java)
           ?.setPrimaryClip(android.content.ClipData.newPlainText("Link", link))
       })
+      if (browser.capture.possible(tab)) {
+        add(Triple(SummitIcons.Camera, "Capture Visible Page") { browser.capture.visible(tab) })
+        add(Triple(SummitIcons.Camera, "Capture Full Page") { browser.capture.full(tab) })
+      }
       if (tab.visit != null) add(Triple(SummitIcons.Private, "End Off-the-Record Visit") { browser.leaveVisit(tab) })
       if (!tab.private && !tab.tor && !tab.extensionPage && tab.live && !tab.loading && web) {
         add(Triple(SummitIcons.Private, "Reload Off the Record") { browser.visitOffTheRecord(tab, tab.url) })

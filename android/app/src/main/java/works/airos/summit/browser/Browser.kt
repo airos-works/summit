@@ -135,6 +135,7 @@ class Browser private constructor(private val appContext: Context) {
   /** Muted sites (#730). */
   val siteSound = SiteSound(this)
   val linkRules = LinkRules(this, appContext)
+  val capture by lazy { PageCapture(this, appContext) }
   /** Unused tabs, closed and kept in a list (#741). */
   val archive by lazy { TabArchive(this, handler) }
   /** Shows their list (BrowserScreen). */

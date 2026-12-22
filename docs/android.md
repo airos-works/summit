@@ -452,6 +452,12 @@ profile format matches the compiler's.
   another profile made on a computer is kept and does nothing here. Rewrites
   open a site under another host. **Test a link** says what an address
   would do. The rules are the shared ones, `LinkRules.kt` only asks them.
+- **Capture page** (#711), in the menu under More: what is seen, or the whole
+  page, to share, copy or save in Pictures. The engine paints the whole
+  document as one picture, so it ends at 40 million pixels or 32,000 rows;
+  Summit then asks whether to take the first part. The picture goes to
+  other apps from memory (`CaptureProvider`), so a private tab's is not
+  written to storage unless saved.
 - **Pages**: permission prompts (location, notifications) remembered per
   site in the profile, Android runtime permissions asked for when a site is
   allowed, web notifications as Android notifications, downloads into the
