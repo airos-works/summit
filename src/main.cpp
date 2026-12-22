@@ -562,6 +562,13 @@ public:
             auto helper = std::filesystem::path(executable.Path()).parent_path() / "summit-rclone";
             if (!std::filesystem::exists(helper, error)) helper = resources / "summit-rclone";
             fShared->StartSync(helper, std::move(stores));
+            // Tabs sent here that wait since the last run (#725) open with
+            // the first window, without a notification before it is there.
+            fAnnouncedSentTabs = fShared->Read([](const summit::Profile& profile) {
+                std::set<std::string> ids;
+                for (const auto& sent : profile.sentTabs) ids.insert(sent.id);
+                return ids;
+            });
             // An earlier unlock is kept (Stores::protect): sync goes on
             // without asking for the sync password again, and once the
             // primary password is given when the vault had to wait for it.
@@ -2063,7 +2070,7 @@ public:
             if (!fQuitting && fShared && fShared->Sync()) {
                 if (auto url = fShared->Sync()->TakeAuthorizationURL(); !url.empty()) OpenInNormalWindow(url, true);
                 if (fShared->PulseSync() & summit::sync::Preferences) ApplySyncedPreferences();
-                TakeSentTabs();
+                OfferSentTabs(true);
                 ScheduleSync();
             }
             return;
@@ -2909,21 +2916,33 @@ private:
         OpenWindow(options);
     }
 #endif
-    // Tabs another device sent (#725): each is given out once. A window
-    // opens it in the background and says so. Without one there is a
-    // notification whose click opens it, and the tab waits for the next
-    // ordinary window, so a missed notification loses nothing.
-    void TakeSentTabs()
+    // Tabs another device sent (#725) wait in the profile until a window has
+    // opened them, also across a restart. The window opens each in the
+    // background and says so (SyncTabsCommand). Without one there is a
+    // notification (notify) whose click opens it, and the next ordinary
+    // window does, so a missed notification loses nothing.
+    void OfferSentTabs(bool notify)
     {
-        for (const auto& sent : fShared->Sync()->TakeSentTabs()) {
-            BMessage arrived(summit::kSyncTabsCommand);
-            arrived.AddString("action", "arrived");
-            arrived.AddString("url", sent.url.c_str());
-            arrived.AddString("title", sent.title.c_str());
-            arrived.AddString("from", sent.fromName.c_str());
-            if (auto window = FrontNormalWindow(); window.IsValid() && window.SendMessage(&arrived) == B_OK) continue;
-            arrived.AddBool("waited", true);
-            fWaitingSentTabs.push_back(arrived);
+        // Without a profile that can be saved they would open every time.
+        if (!fShared || !fShared->Writable()) return;
+        const auto waiting = fShared->Read([](const summit::Profile& profile) { return profile.sentTabs; });
+        if (waiting.empty()) return;
+        auto window = FrontNormalWindow();
+        for (const auto& sent : waiting) {
+            const bool announced = fAnnouncedSentTabs.contains(sent.id);
+            if (window.IsValid()) {
+                BMessage arrived(summit::kSyncTabsCommand);
+                arrived.AddString("action", "arrived");
+                arrived.AddString("id", sent.id.c_str());
+                arrived.AddString("url", sent.url.c_str());
+                arrived.AddString("title", sent.title.c_str());
+                arrived.AddString("from", sent.fromName.c_str());
+                if (announced || !notify) arrived.AddBool("waited", true);
+                window.SendMessage(&arrived);
+                continue;
+            }
+            if (!notify || announced) continue;
+            fAnnouncedSentTabs.insert(sent.id);
             BNotification notification(B_INFORMATION_NOTIFICATION);
             notification.SetGroup("Summit");
             notification.SetTitle(("Tab from " + (sent.fromName.empty() ? std::string("another device") : sent.fromName)).c_str());
@@ -2940,14 +2959,7 @@ private:
             notification.Send();
         }
     }
-    void OpenWaitingSentTabs()
-    {
-        if (fWaitingSentTabs.empty()) return;
-        auto window = FrontNormalWindow();
-        if (!window.IsValid()) return;
-        for (auto& arrived : std::exchange(fWaitingSentTabs, {})) window.SendMessage(&arrived);
-    }
-    std::vector<BMessage> fWaitingSentTabs;
+    std::set<std::string> fAnnouncedSentTabs; // ids with a notification
     void OpenInNormalWindow(const std::string& url, bool syncAuthorization = false)
     {
         if (auto window = FrontNormalWindow(); window.IsValid()) {
@@ -5290,7 +5302,7 @@ private:
 #endif
         SUMMIT_EXTENSION_TIMING("browser window shown");
 #if SUMMIT_MODERN_WEBKIT
-        OpenWaitingSentTabs();
+        OfferSentTabs(false);
 #endif
         return window;
     }

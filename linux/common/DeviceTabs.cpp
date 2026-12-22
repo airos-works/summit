@@ -79,16 +79,17 @@ std::string Browser::sendTab(const std::string& device, const std::string& url, 
 
 void Browser::takeSentTabs()
 {
-    auto arrived = fSync->TakeSentTabs();
-    if (arrived.empty())
-        return;
-    fArrivedTabs.insert(fArrivedTabs.end(), std::make_move_iterator(arrived.begin()), std::make_move_iterator(arrived.end()));
-    if (openSentTabs(nullptr))
+    if (fProfile.sentTabs.empty() || openSentTabs(nullptr))
         return;
     // No window: Summit runs on for notifications. A click opens them, as
-    // does the next window.
-    desktopNotification(ArrivalText(fArrivedTabs), {}, "Open", [this] {
-        if (fArrivedTabs.empty())
+    // does the next window, also after a restart.
+    bool fresh = false;
+    for (const auto& sent : fProfile.sentTabs)
+        fresh |= fAnnouncedSentTabs.insert(sent.id).second;
+    if (!fresh)
+        return;
+    desktopNotification(ArrivalText(fProfile.sentTabs), {}, "Open", [this] {
+        if (fProfile.sentTabs.empty())
             return;
         Window* window = windowFactory ? windowFactory(false) : nullptr;
         if (openSentTabs(window) && window->delegate())
@@ -103,11 +104,13 @@ bool Browser::openSentTabs(Window* target)
     for (auto it = fWindows.rbegin(); !target && it != fWindows.rend(); ++it)
         if (Ordinary(it->get()))
             target = it->get();
-    if (!target || fArrivedTabs.empty())
+    // Without a profile that can be saved they would open every time.
+    if (!target || fProfile.sentTabs.empty() || !fProfileWritable)
         return false;
-    const auto tabs = std::exchange(fArrivedTabs, {});
+    const auto tabs = fProfile.sentTabs;
     uint64_t first = 0;
     for (const auto& sent : tabs) {
+        fProfile.SentTabOpened(sent.id);
         // Asked again here: what another device wrote is not trusted.
         if (!sync::CanSendTab(sent.url))
             continue;
@@ -115,6 +118,8 @@ bool Browser::openSentTabs(Window* target)
         if (!first)
             first = tab.id();
     }
+    // The open tabs and that they no longer wait, in one save.
+    saveSession();
     // Not when it shows already, as the only tab of a new window.
     if (first && target->delegate() && (tabs.size() > 1 || !target->selected() || target->selected()->id() != first))
         target->delegate()->actionNotice(ArrivalText(tabs), { { tabs.size() > 1 ? "Show First Tab" : "Show Tab", [id = target->id(), first] {

@@ -2256,12 +2256,12 @@ private:
     std::unique_ptr<sync::Service> fSync;
     guint fSyncSource = 0;
     void serviceSync();
-    // Tabs other devices sent (#725): into an ordinary window, or kept until
-    // there is one.
+    // Tabs other devices sent (#725): into an ordinary window, or kept in the
+    // profile until there is one.
     std::vector<sync::SyncedTab> tabsForSync() const;
     void takeSentTabs();
     bool openSentTabs(Window*);
-    std::vector<sync::SentTab> fArrivedTabs;
+    std::set<std::string> fAnnouncedSentTabs; // ids with a notification
     // Where typed addresses lead (#722, AddressField.cpp).
     summit::TypedRedirectWatch fTypedRedirects;
     void typedCommitted(Tab&);

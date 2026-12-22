@@ -21,10 +21,14 @@
 //    Not in private and Tor windows. SendTab(device, url, title) returns what
 //    is wrong as plain text, "" when it is on its way; it wakes the owner so
 //    that it goes with a sync now, whatever the timer.
-//  - After each Process()/Pulse(): TakeSentTabs(). Each tab is given out once:
-//    open it in the background in an ordinary window and say so at once
-//    ("Tab from Laptop" with its title); with no window open, a notification
-//    that opens it.
+//  - After each Process()/Pulse(), and whenever an ordinary window opens
+//    (also the first one after a start, sync locked or not): the tabs sent
+//    here are in Profile::sentTabs. For each, open it in the background in an
+//    ordinary window, call Profile::SentTabOpened(id), which is true once,
+//    and save the profile with that window's session; then say so ("Tab from
+//    Laptop" with its title). With no window open they stay there, and a
+//    notification, one for each tab, opens them. Keep no copy of your own:
+//    Forget This Site and clearing history take them out of the profile.
 //
 // Tabs are written with other changes, and by themselves at most every ten
 // minutes, so browsing does not make the device upload all the time.
@@ -71,7 +75,7 @@ struct TabInput {
     DeviceTabs mine; // no name: nothing to publish
     std::vector<SentTab> outbox;
     std::set<std::string> forget; // devices to take off the list
-    std::set<std::string> seen;   // ids of sent tabs that were given out
+    std::set<std::string> seen;   // ids of sent tabs that the profile has had
     int64_t now = 0;
 };
 // …and what it learns.

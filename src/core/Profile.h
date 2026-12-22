@@ -14,6 +14,7 @@
 #include "ReadingList.h"
 #include "SiteSearch.h"
 #include "Spaces.h"
+#include "SyncTabs.h"
 #include <cstdint>
 #include <tuple>
 #include <ctime>
@@ -447,6 +448,19 @@ struct Profile {
     // Live folders (#737): what they list; their rows are never saved.
     // Not synced: they rely on this device's sign-ins.
     std::vector<live::Folder> liveFolders;
+    // Tabs other devices sent here (#725; SyncTabs.h), oldest first, until a
+    // window has opened them: they outlast a quit before that. Not synced.
+    std::vector<sync::SentTab> sentTabs;
+    // The ids of the latest that were opened or forgotten: sync may deliver
+    // a tab again after an interruption.
+    std::vector<std::string> doneSentTabs;
+    static constexpr size_t kMaxDoneSentTabs = 256;
+    // From sync::Service: false for one that is known or unusable.
+    bool ReceiveSentTab(sync::SentTab);
+    // From the front end, for each tab it opens: true the first time only.
+    // Save the session with it, so that a tab is never in neither.
+    bool SentTabOpened(const std::string& id);
+    size_t ForgetSentTabs(const std::function<bool(const sync::SentTab&)>&);
     mouse::Settings mouse;
     // Memory Saver (#735; MemorySaver.h): "off", "moderate", "balanced" or
     // "maximum". Not synced.
@@ -827,7 +841,8 @@ struct Profile {
     // The destination name may arrive later. Never recreate cleared history.
     bool SetDownloadTitle(const std::string& url, int64_t startedMicros, const std::string& filename);
     // Forgets every page visited and what goes with it: recently closed and
-    // cleaned up tabs, commands chosen, where typed addresses led. What
+    // cleaned up tabs, commands chosen, where typed addresses led, tabs sent
+    // here that no window has opened yet. What
     // "Clear History" calls, and Profile::ScrubBackups with it.
     void ClearHistory();
     // Forgets the visits from since (seconds since the epoch) on, and the

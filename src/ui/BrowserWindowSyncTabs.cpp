@@ -165,8 +165,16 @@ void BrowserWindow::SyncTabsCommand(const BMessage& message)
         // An ordinary tab, in no container whatever the page in front is in.
         if (sync::CanSendTab(url)) CreateTab(url, true, nullptr, NewTabIndex());
     } else if (action == "arrived") {
-        // From the application, once for each tab (SharedProfile's owner).
-        if (!sync::CanSendTab(url)) return;
+        // From the application, maybe more than once until this has run. The
+        // tab is this window's if it still waits in the profile: another may
+        // have opened it, or its site was forgotten. The save that drops it
+        // there may wait for SaveSession(), which holds the open tab.
+        bool mine = false;
+        fShared->Change([&](Profile& profile) -> uint32 {
+            mine = profile.SentTabOpened(message.GetString("id", ""));
+            return mine ? SharedProfile::kSettingsChanged : 0;
+        }, BMessenger(), false);
+        if (!mine || !sync::CanSendTab(url)) return;
         int64 before = fNextID;
         // One that waited for a window may be open: its notification's click.
         const auto open = std::find_if(fTabs.begin(), fTabs.end(), [&](const auto& tab) { return tab.url == url; });
@@ -177,6 +185,7 @@ void BrowserWindow::SyncTabsCommand(const BMessage& message)
         fSentTabNotice = "Tab from " + (from.empty() ? std::string("another device") : Short(from, 40)) + ": "
             + Short(title.empty() ? url : title, 80);
         fSentTab = fNextID != before && FindTabByID(before) ? before : 0;
+        SaveSession();
         RefreshNoticeBar();
     } else if (action == "show" || action == "dismiss") {
         const int64 id = fSentTab;

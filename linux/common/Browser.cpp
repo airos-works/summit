@@ -2119,6 +2119,10 @@ std::string Browser::open(WPEDisplay* display)
         stores.deviceName = "Linux computer";
         stores.platform = "linux";
         fSync = std::make_unique<sync::Service>(fConfigDir, helper, std::move(stores));
+        // Tabs sent here that wait since the last run (#725) open with the
+        // first window, without a notification before it is there.
+        for (const auto& sent : fProfile.sentTabs)
+            fAnnouncedSentTabs.insert(sent.id);
         fSync->Resume();
         wakeSync();
     }
@@ -3149,8 +3153,9 @@ void Browser::quit()
 Window& Browser::newWindow(bool isPrivate, WindowDelegate* delegate, bool tor)
 {
     fWindows.push_back(std::unique_ptr<Window>(new Window(*this, fNextWindowId++, isPrivate, tor, delegate)));
-    // Tabs other devices sent while no window was open (#725).
-    if (!fArrivedTabs.empty())
+    // Tabs other devices sent while no window was open, or before the last
+    // quit (#725).
+    if (!fProfile.sentTabs.empty())
         g_idle_add_once([](gpointer) { Browser::shared().openSentTabs(nullptr); }, nullptr);
     // Compact Mode as last chosen (#686); the interface is made after this.
     fWindows.back()->fCompact = fProfile.compactMode;

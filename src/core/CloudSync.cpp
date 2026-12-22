@@ -74,8 +74,8 @@ struct Account {
     std::string receipt;
     std::optional<Checkpoint> applying;
     // Open tabs and Send to Device (SyncTabs.h). Tabs on their way out, tabs
-    // whose deletion from the vault may not have been confirmed, the ids of
-    // those given out, and what is known of the other devices.
+    // that the profile may not have saved yet, the ids of those it has, and
+    // what is known of the other devices.
     std::string deviceName;
     std::vector<SentTab> outbox, inbox;
     std::vector<std::string> shown;
@@ -215,7 +215,7 @@ struct Service::Impl {
     MergeResult* output = nullptr;
     bool saved = false, raced = false;
     // Between the profile thread and the worker, with the mutex held.
-    std::vector<SentTab> sending, received;
+    std::vector<SentTab> sending;
     std::set<std::string> forgetting;
     std::vector<DeviceTabs> devices;
 
@@ -314,15 +314,19 @@ struct Service::Impl {
         return account && !account->deviceName.empty() ? account->deviceName : CleanDeviceName(stores.deviceName);
     }
 
-    // Worker: hands sent tabs to the browser, once.
-    void Deliver(std::vector<SentTab> tabs)
+    // Worker: puts sent tabs into the profile, which keeps them until a
+    // window has opened them (Profile::sentTabs). Returns once that is on
+    // disk; until then the caller keeps them in the inbox. The profile knows
+    // one it was given before.
+    void Deliver(Snapshot& snapshot, const std::vector<SentTab>& tabs)
     {
         if (tabs.empty()) return;
+        MergeResult result;
+        result.changed = kSaveOnly;
+        result.tabs.arrived = tabs;
+        Exchange(snapshot, &result);
         for (const auto& tab : tabs) account->shown.push_back(tab.id);
         if (account->shown.size() > 128) account->shown.erase(account->shown.begin(), account->shown.end() - 128);
-        std::lock_guard lock(mutex);
-        std::move(tabs.begin(), tabs.end(), std::back_inserter(received));
-        if (stores.wake) stores.wake();
     }
 
     void Check() const
@@ -662,20 +666,16 @@ std::string Service::Impl::Sync(Transport& remote)
     Check();
     const bool publishing = previous != archive.clock;
     // Tabs sent here are deleted from the vault first and given out after
-    // that. If the reply to an earlier deletion was lost, they are only in
-    // the inbox now.
+    // that. If the reply to an earlier deletion was lost, or the profile was
+    // not saved, they are only in the inbox now.
+    auto arrived = std::exchange(result.tabs.arrived, {});
     std::vector<SentTab> confirmed;
-    std::erase_if(account->inbox, [&](const auto& tab) {
-        const auto& arrived = result.tabs.arrived;
-        if (std::any_of(arrived.begin(), arrived.end(), [&](const auto& other) { return other.id == tab.id; })) return true;
-        if (!before.tabs.seen.contains(tab.id)) confirmed.push_back(tab);
-        return true;
-    });
-    Deliver(std::move(confirmed));
-    if (!result.tabs.arrived.empty()) {
-        account->inbox = result.tabs.arrived;
-        account->Save(path);
-    }
+    for (const auto& tab : account->inbox)
+        if (std::none_of(arrived.begin(), arrived.end(), [&](const auto& other) { return other.id == tab.id; })
+            && !before.tabs.seen.contains(tab.id)) confirmed.push_back(tab);
+    Deliver(before, confirmed);
+    account->inbox = std::move(arrived);
+    if (!account->inbox.empty()) account->Save(path);
     if (publishing) {
         Report("Saving encrypted changes…");
         if ((groups & Bookmarks) && result.outgoingIDs != account->checkpoint.bookmarkIDs) {
@@ -690,12 +690,16 @@ std::string Service::Impl::Sync(Transport& remote)
         remote.Write(name, sealed);
     }
     if (groups & Tabs) {
-        Deliver(std::exchange(account->inbox, {}));
         std::erase_if(account->outbox, [&](const auto& tab) { return result.tabs.placed.contains(tab.id); });
         account->forget.clear();
         account->devices = std::move(result.tabs.devices);
-        // A later step that fails must not send or show them again.
+        // A later step that fails must not send them again.
         account->Save(path);
+        if (!account->inbox.empty()) {
+            Deliver(before, account->inbox);
+            account->inbox.clear();
+            account->Save(path);
+        }
     } else account->devices.clear();
     Check();
     if (secrets) {
@@ -832,6 +836,7 @@ uint32_t Service::Pulse(Profile& live)
     } else if (fImpl->step == Impl::Step::Apply) {
         auto& result = *fImpl->output;
         if (Apply(live, fImpl->input->profile, result.snapshot.profile, result.changed)) {
+            for (auto& tab : result.tabs.arrived) live.ReceiveSentTab(std::move(tab));
             fImpl->step = Impl::Step::Saving;
             return result.changed;
         }
@@ -897,12 +902,6 @@ std::string Service::SendTab(const std::string& device, const std::string& url, 
     if (!status.busy) fImpl->due = Clock::now();
     if (fImpl->stores.wake) fImpl->stores.wake();
     return {};
-}
-
-std::vector<SentTab> Service::TakeSentTabs()
-{
-    std::lock_guard lock(fImpl->mutex);
-    return std::exchange(fImpl->received, {});
 }
 
 void Service::ForgetDevice(const std::string& device)

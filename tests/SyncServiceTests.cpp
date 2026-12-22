@@ -189,14 +189,15 @@ static void OpenTabs(const fs::path& helper, const fs::path& root, const std::st
     CHECK(a.service->GetStatus().busy);
     a.Wait();
     CHECK(!a.service->NextPulseDelay());
-    CHECK(b.service->TakeSentTabs().empty());
+    CHECK(b.profile.sentTabs.empty());
     b.service->SyncNow();
     b.Wait();
-    auto sent = b.service->TakeSentTabs();
+    const auto sent = b.profile.sentTabs;
     CHECK(sent.size() == 1 && sent[0].url == "https://example.org/sent" && sent[0].title == "Sent" && sent[0].fromName == "personal desk");
+    CHECK(b.profile.SentTabOpened(sent[0].id) && !b.profile.SentTabOpened(sent[0].id));
     b.service->SyncNow();
     b.Wait();
-    CHECK(b.service->TakeSentTabs().empty());
+    CHECK(b.profile.sentTabs.empty());
     Confidential(b.root / "sync-account.bin");
 
     // The list is there after a restart, and the choice of the category.
@@ -224,6 +225,86 @@ static void OpenTabs(const fs::path& helper, const fs::path& root, const std::st
     a.service->SyncNow();
     a.Wait();
     CHECK(a.service->Devices().empty());
+}
+
+// A tab sent here counts as delivered only once a window has opened it (#725):
+// not when Summit quits, or a save fails, before that. It never opens twice.
+static void SentTabs(const fs::path& helper, const fs::path& root, const std::string& url)
+{
+    auto setup = Options(url, "sent-tabs", true);
+    setup.categories = Bookmarks | Tabs;
+    setup.interval = 0min;
+    Browser a(root / "desk", helper, false, "Computer");
+    auto b = std::make_unique<Browser>(root / "laptop", helper, false, "Laptop");
+    const auto save = [&] {
+        std::string error;
+        b->writer.Flush();
+        CHECK(b->profile.Save(b->root / "profile.json", error));
+    };
+    const auto restart = [&] {
+        b.reset();
+        b = std::make_unique<Browser>(root / "laptop", helper, false, "Laptop");
+        CHECK(b->service->GetStatus().locked);
+    };
+    const auto unlock = [&] {
+        b->service->Unlock("sent-tabs", setup.passphrase);
+        CHECK(!b->Wait().locked);
+    };
+    a.service->Connect(setup);
+    a.Wait();
+    setup.create = false;
+    b->service->Connect(setup);
+    b->Wait();
+    a.service->SyncNow();
+    a.Wait();
+    const auto send = [&](const std::string& address) {
+        CHECK(a.service->SendTab(a.service->Devices().at(0).id, address, "Sent").empty());
+        a.service->SyncNow();
+        a.Wait();
+    };
+
+    // Quit before a window opened it: it waits, sync locked or not.
+    send("https://example.org/first");
+    b->service->SyncNow();
+    b->Wait();
+    CHECK(b->profile.sentTabs.size() == 1);
+    restart();
+    CHECK(b->profile.sentTabs.size() == 1 && b->profile.sentTabs[0].url == "https://example.org/first" && b->profile.sentTabs[0].fromName == "Computer");
+    unlock();
+    CHECK(b->profile.sentTabs.size() == 1);
+    // Opened: once, also after another restart and sync.
+    CHECK(b->profile.SentTabOpened(b->profile.sentTabs[0].id) && b->profile.sentTabs.empty());
+    save();
+    restart();
+    CHECK(b->profile.sentTabs.empty());
+    unlock();
+    CHECK(b->profile.sentTabs.empty());
+
+    // The profile could not be saved, and Summit quit: the vault no longer
+    // has the tab, but the next sync brings it.
+    send("https://example.org/second");
+    b->service->SyncNow();
+    b->Wait(false, Browser::Failed);
+    restart();
+    CHECK(b->profile.sentTabs.empty());
+    unlock();
+    CHECK(b->profile.sentTabs.size() == 1 && b->profile.sentTabs[0].url == "https://example.org/second");
+    CHECK(b->profile.SentTabOpened(b->profile.sentTabs[0].id));
+    save();
+
+    // It was saved and opened, but sync did not hear of the save: the second
+    // delivery changes nothing.
+    send("https://example.org/third");
+    b->service->SyncNow();
+    b->Wait(false, Browser::LostAcknowledgement);
+    CHECK(b->profile.sentTabs.size() == 1 && b->profile.SentTabOpened(b->profile.sentTabs[0].id));
+    save();
+    restart();
+    unlock();
+    CHECK(b->profile.sentTabs.empty());
+    b->service->SyncNow();
+    b->Wait();
+    CHECK(b->profile.sentTabs.empty());
 }
 
 // Android keeps an unlock across process restarts until Lock or Disconnect.
@@ -680,6 +761,7 @@ int main(int argc, char** argv)
     Intervals(helper, root / "intervals", url);
     Remembered(helper, root / "remembered", url);
     OpenTabs(helper, root / "tabs", url);
+    SentTabs(helper, root / "sent-tabs", url);
     Interrupted(helper, root / "failed", url, Browser::Failed);
     Interrupted(helper, root / "lost", url, Browser::LostAcknowledgement);
     std::cout << "Cloud Sync integration passed\n";

@@ -64,7 +64,7 @@ int main()
     const std::set<std::string> perSite = { "history", "typedRedirects", "siteZoom", "trustedCertificates", "sitePermissions", "crossSiteCookieSites",
         "contentBlockingOff", "siteShields", "fingerprintingOff", "protocolHandlers", "declinedProtocolHandlers", "passwordNever",
         "translation", "sinceLastVisit", "externalApplications", "closedSessions", "containerRules", "recentlyCleaned", "tabPreferences", "energySaver", "pageTweaks",
-        "mutedSites", "autoPictureInPicture", "darkPages", "darkPageSites", "startPages", "linkRouting", "liveFolders" };
+        "mutedSites", "autoPictureInPicture", "darkPages", "darkPageSites", "startPages", "linkRouting", "liveFolders", "sentTabs" };
     const std::set<std::string> notPerSite = { "version", "windows", "tabs", "selected", "bookmarks", "bookmarkTree", "readingList", "homeURL",
         "showBookmarksBar", "verticalTabs", "verticalTabsCollapsed", "verticalTabsWidth", "spaces", "spaceContainers", "compactMode", "showVpnButton", "spellingLanguage", "zoomTextOnly", "caretBrowsing", "reduceMotion", "increaseContrast",
         "minimumFontSize", "overrideColors", "useWebsiteColors", "unloadWhenMemoryIsLow", "freezeHiddenTabs", "restoreSession", "recentTabOrder", "backgroundNotifications", "interfaceStyle",
@@ -123,6 +123,25 @@ int main()
         Expect(profile.externalApplications["zoommtg"] == std::set<std::string>({ "https://other.org" }), "external application forgotten");
         Expect(profile.containerRules.size() == 1 && profile.containerRules[0].host == "other.org", "the site's container rule forgotten (#635)");
         Expect(!profile.ForgetSite("example.com"), "nothing left to forget");
+    }
+    // Tabs other devices sent here that no window has opened yet (#725) go
+    // with the history, wherever it is cleared, and do not come back.
+    {
+        summit::Profile sent;
+        const auto tab = [](const char* id, const char* url, int64_t time) {
+            return summit::sync::SentTab { id, "here", "there", "Desk", url, "Sent", time };
+        };
+        Expect(sent.ReceiveSentTab(tab("a", "https://www.example.com/a", 100)) && sent.ReceiveSentTab(tab("b", "https://other.org/b", 200))
+                && sent.ReceiveSentTab(tab("c", "https://third.net/c", 300)) && sent.ReceiveSentTab(tab("d", "https://third.net/d", 400)), "sent tabs wait");
+        sent.ForgetSiteHistory("example.com");
+        Expect(sent.sentTabs.size() == 3 && sent.sentTabs[0].id == "b", "a sent tab of the site forgotten");
+        Expect(!sent.ReceiveSentTab(tab("a", "https://www.example.com/a", 100)), "a forgotten sent tab stays away");
+        std::vector<std::string> removed;
+        Expect(sent.ForgetVisitsBetween(150 * 1000000LL, 250 * 1000000LL, removed) && sent.sentTabs.size() == 2, "sent tabs of a time range forgotten");
+        sent.ForgetVisitsSince(400);
+        Expect(sent.sentTabs.size() == 1 && sent.sentTabs[0].id == "c", "sent tabs since a time forgotten");
+        sent.ClearHistory();
+        Expect(sent.sentTabs.empty() && !sent.SentTabOpened("c"), "clearing history forgets the sent tabs");
     }
     // Backup copies (#425): a clearing reaches them too.
     {

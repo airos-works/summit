@@ -121,8 +121,10 @@ Sites requiring user verification need a supported local verification method.
 
 With **Open tabs** on, each device lists its open web pages for the others
 under **This device's name**, at most 100, the most recent first. **Send to
-Device** sends one page to one device, which opens it once and deletes it
-from the vault. A page that nobody picks up is deleted after 7 days, a
+Device** sends one page to one device, which deletes it from the vault and
+opens it once. Between the two it is in that device's profile, so it is not
+lost when Summit quits before a window opened it, and Forget This Site and
+clearing the history remove it. A page that nobody picks up is deleted after 7 days, a
 device that has not synced for 60 days leaves the list, and turning the
 category off removes this device's list at the next sync.
 
@@ -135,7 +137,8 @@ Devices**; **Send Page to Device** is in the File menu, **Send Tab to
 Device** in a tab's menu and **Send Link to Device** in a link's (the mobile
 layout has them in its page sheet). A tab that arrives opens in the
 background and the window's notice names the device; without a window there
-is a notification.
+is a notification, and the tab opens with the next window, also after a
+restart.
 
 In the vault these are records under the settings' prefix,
 `s/openTabs/<device>` and `s/sentTabs/<sender>-<slot>`. A version of Summit

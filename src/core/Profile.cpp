@@ -13,6 +13,7 @@
 #include "Zoom.h"
 #include "PrivacyStats.h"
 #include "LinkPrivacy.h"
+#include "SyncRecords.h"
 #include "Favicon.h"
 #include "Shortcuts.h"
 #include <nlohmann/json.hpp>
@@ -691,6 +692,13 @@ Profile Profile::FromJSON(const json& j, std::string& error)
                 if (host.is_string() && !host.get_ref<const std::string&>().empty() && host.get_ref<const std::string&>().size() < 256) profile.mutedSites.insert(host.get<std::string>());
         if (auto rules = j.find("linkRouting"); rules != j.end()) profile.linkRouting = routing::FromJson(*rules);
         if (auto folders = j.find("liveFolders"); folders != j.end()) profile.liveFolders = live::FromJson(*folders);
+        if (auto sent = j.find("sentTabs"); sent != j.end() && sent->is_object()) {
+            if (auto done = sent->find("done"); done != sent->end() && done->is_array())
+                for (const auto& id : *done)
+                    if (id.is_string() && profile.doneSentTabs.size() < kMaxDoneSentTabs) profile.doneSentTabs.push_back(id.get<std::string>());
+            if (auto waiting = sent->find("waiting"); waiting != sent->end() && waiting->is_array())
+                for (const auto& tab : *waiting) profile.ReceiveSentTab(tab.get<sync::SentTab>());
+        }
         if (auto settings = j.find("mouse"); settings != j.end()) profile.mouse = mouse::FromJson(*settings);
         if (auto dark = j.find("darkPages"); dark != j.end()) profile.darkPages = darkpages::FromJson(*dark);
         if (auto sites = j.find("darkPageSites"); sites != j.end()) profile.darkPageSites = darkpages::Verdicts::From(*sites);
@@ -1811,7 +1819,8 @@ std::string Profile::Serialize() const
             {"startUnloaded", startUnloaded}, {"startPages", startPages},
             {"closeWarnings", {{"window", closeWarnings.window}, {"group", closeWarnings.group}, {"downloads", closeWarnings.downloads}}},
             {"blockNotificationRequests", blockNotificationRequests}, {"mutedSites", mutedSites},
-            {"linkRouting", routing::ToJson(linkRouting)}, {"liveFolders", live::ToJson(liveFolders)}, {"mouse", mouse::ToJson(mouse)}, {"memorySaver", memorySaver},
+            {"linkRouting", routing::ToJson(linkRouting)}, {"liveFolders", live::ToJson(liveFolders)},
+            {"sentTabs", {{"waiting", sentTabs}, {"done", doneSentTabs}}}, {"mouse", mouse::ToJson(mouse)}, {"memorySaver", memorySaver},
             {"recentlyCleaned", Encode(recentlyCleaned)},
             {"backgroundNotifications", backgroundNotifications},
             {"savePasswords", savePasswords}, {"passwordNever", passwordNever}, {"spellChecking", spellChecking},
@@ -2204,6 +2213,34 @@ size_t Profile::ForgetClosedPages(const std::function<bool(const PageRecord&, in
     });
     // Recently Cleaned (#633) holds closed pages too.
     removed += std::erase_if(recentlyCleaned, [&](const PageRecord& page) { return matches(page, page.visited); });
+    // So do the tabs sent here that wait for a window (#725).
+    removed += ForgetSentTabs([&](const sync::SentTab& tab) { return matches({tab.url, tab.title}, tab.sent); });
+    return removed;
+}
+
+bool Profile::ReceiveSentTab(sync::SentTab tab)
+{
+    const auto same = [&](const sync::SentTab& other) { return other.id == tab.id; };
+    if (tab.id.empty() || tab.id.size() > 64 || !sync::CanSendTab(tab.url)
+        || std::find(doneSentTabs.begin(), doneSentTabs.end(), tab.id) != doneSentTabs.end()
+        || std::any_of(sentTabs.begin(), sentTabs.end(), same)) return false;
+    sentTabs.push_back(std::move(tab));
+    return true;
+}
+
+bool Profile::SentTabOpened(const std::string& id)
+{
+    return ForgetSentTabs([&](const sync::SentTab& tab) { return tab.id == id; }) > 0;
+}
+
+size_t Profile::ForgetSentTabs(const std::function<bool(const sync::SentTab&)>& matches)
+{
+    const size_t removed = std::erase_if(sentTabs, [&](const sync::SentTab& tab) {
+        if (!matches(tab)) return false;
+        doneSentTabs.push_back(tab.id);
+        return true;
+    });
+    if (doneSentTabs.size() > kMaxDoneSentTabs) doneSentTabs.erase(doneSentTabs.begin(), doneSentTabs.end() - kMaxDoneSentTabs);
     return removed;
 }
 
@@ -2337,6 +2374,7 @@ void Profile::ClearHistory()
     commandPicks.clear();
     typedRedirects.clear();
     darkPageSites.Clear();
+    ForgetSentTabs([](const auto&) { return true; });
 }
 
 bool Profile::RememberTypedRedirect(TypedRedirect redirect, int64_t now)
@@ -2377,6 +2415,8 @@ size_t Profile::ForgetVisitsSince(int64_t since)
     std::erase_if(closedSessions, [&](const ClosedSession& session) { return session.time >= since; });
     // Tabs closed as unused then (#633).
     std::erase_if(recentlyCleaned, [&](const PageRecord& page) { return page.visited >= since; });
+    // Tabs other devices sent here since then that wait for a window (#725).
+    ForgetSentTabs([&](const sync::SentTab& tab) { return tab.sent >= since; });
     // What was typed to choose commands then goes too (#631).
     for (auto command = commandPicks.begin(); command != commandPicks.end();) {
         std::erase_if(command->second, [&](const auto& pick) { return pick.second.last >= since; });

@@ -187,7 +187,6 @@ public:
     // Open tabs and Send to Device. SyncTabs.h says how to use these.
     std::vector<DeviceTabs> Devices() const;
     std::string SendTab(const std::string& device, const std::string& url, const std::string& title);
-    std::vector<SentTab> TakeSentTabs();
     void ForgetDevice(const std::string& device);
 
     // Only an initiating regular browser window may take the one-use link.

@@ -1006,8 +1006,8 @@ the setting, gives it the keyboard and marks it for two seconds. `linux/gnome/Pr
 
 With **Open tabs** on in [Summit Sync](sync.md#open-tabs-725) and the vault unlocked, **Tabs from Other Devices** (GNOME's
 main menu, KDE's Go menu, or typed as a command) lists them, and **Send to Device** is in the same menus for the page
-and in the menus of a tab and a link. A tab that arrives opens in the background with a message that shows it. With no window open it waits, and
-the desktop's notification opens it. Private and Tor windows take no part. The code is `linux/common/DeviceTabs.cpp` and
+and in the menus of a tab and a link. A tab that arrives opens in the background with a message that shows it. With no window open it waits in
+the profile, also over a restart, and the next window or the desktop's notification opens it. Private and Tor windows take no part. The code is `linux/common/DeviceTabs.cpp` and
 `DeviceTabs.cpp` of each desktop.
 
 ## Import from another browser (#726)
