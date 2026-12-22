@@ -1,0 +1,106 @@
+// Live folders (#737): requests, answers as GitHub and GitLab give them (22
+// December 2026), signing out and the schedule.
+#include "core/LiveFolders.h"
+#include "core/Profile.h"
+#include <iostream>
+
+using namespace summit;
+using namespace summit::live;
+
+namespace {
+int failures = 0;
+void Expect(bool condition, const std::string& what)
+{
+    if (condition) return;
+    std::cerr << "FAIL: " << what << "\n";
+    ++failures;
+}
+Folder Make(Service service, Kind kind, List list, std::string query = {}, std::string host = {})
+{
+    Folder folder;
+    folder.id = "f1";
+    folder.service = service;
+    folder.kind = kind;
+    folder.list = list;
+    folder.query = std::move(query);
+    folder.host = std::move(host);
+    return Cleaned(folder);
+}
+std::string GitHubAnswer(bool signedIn, const std::string& rows, int count)
+{
+    return R"({"meta":{"title":"x"},"payload":{"blackbirdSearchRoute":{"results":[)" + rows + R"(],"type":"pullrequests","result_count":)" + std::to_string(count)
+        + R"(,"logged_in":)" + (signedIn ? "true" : "false") + "}}}";
+}
+const std::string kRow = R"({"author_name":"someone","id":"1","repo":{"repository":{"name":"browser","owner_login":"example"}},"num_comments":3,"number":12,"state":"draft","hl_title":"Fix <em>tabs</em> &amp; a <b> tag"})";
+}
+
+int main()
+{
+    const auto mine = Make(Service::GitHub, Kind::Pulls, List::Mine);
+    Expect(RequestURL(mine) == "https://github.com/search?type=pullrequests&s=updated&o=desc&q=is%3Apr%20is%3Aopen%20archived%3Afalse%20author%3A%40me", RequestURL(mine));
+    Expect(RequestURL(Make(Service::GitHub, Kind::Issues, List::Query, "repo:a/b is:closed & x")) == "https://github.com/search?type=issues&s=updated&o=desc&q=is%3Aissue%20repo%3Aa%2Fb%20is%3Aclosed%20%26%20x", "a query cannot add parameters");
+    const auto lab = Make(Service::GitLab, Kind::Pulls, List::Query, "https://Git.example.com/group/sub/name/", "https://git.example.com/");
+    Expect(lab.host == "git.example.com", "server name");
+    const auto project = Make(Service::GitLab, Kind::Issues, List::Query, "https://git.example.com/group/sub/name/", "git.example.com");
+    Expect(RequestURL(project) == "https://git.example.com/api/v4/projects/group%2Fsub%2Fname/issues?state=opened&order_by=updated_at&per_page=50", RequestURL(project));
+    Expect(PageURL(project) == "https://git.example.com/group/sub/name/-/issues", "page");
+    Expect(DefaultName(mine) == "My Pull Requests" && DefaultName(Make(Service::GitLab, Kind::Pulls, List::Assigned)) == "Assigned Merge Requests", "names");
+    for (const auto& bad : { Make(Service::GitLab, Kind::Pulls, List::Query, "name"), Make(Service::GitLab, Kind::Pulls, List::Query, "a/../b"), Make(Service::GitLab, Kind::Pulls, List::Query, "a//b"),
+             Make(Service::GitLab, Kind::Pulls, List::Mine, "", "evil.test/x@y"), Make(Service::GitLab, Kind::Pulls, List::Mine, "", "a b"), Make(Service::GitLab, Kind::Pulls, List::Mine, "", "a.test:x"), Make(Service::GitHub, Kind::Pulls, List::Query, " ") })
+        Expect(!Problem(bad).empty() || bad.host == "evil.test", "problem: " + bad.query + bad.host);
+    Expect(Problem(mine).empty() && Problem(project).empty() && Problem(Make(Service::GitLab, Kind::Pulls, List::Mine, "", "git.test:8443")).empty(), "usable");
+
+    // GitHub.
+    State state;
+    Read(mine, state, 200, GitHubAnswer(true, kRow, 60), 1000);
+    Expect(state.status == State::Status::Listed && state.rows.size() == 1 && state.more == 59, "listed");
+    if (state.rows.size() == 1)
+        Expect(state.rows[0] == Row { "https://github.com/example/browser/pull/12", "Fix tabs & a <b> tag", "example/browser #12", Row::State::Draft, "someone", 3 }, state.rows[0].title + " " + state.rows[0].url);
+    Read(mine, state, 500, "", 1300);
+    Expect(state.status == State::Status::Failed && state.rows.size() == 1 && !Message(mine, state).empty(), "a failure keeps the list");
+    Read(mine, state, 200, "<html>", 1300);
+    Expect(state.status == State::Status::Failed && state.failures == 2, "a page instead of data");
+    Read(mine, state, 200, GitHubAnswer(true, R"({"number":1,"repo":{"repository":{"name":"../x","owner_login":"a"}}})", 1), 1300);
+    Expect(state.status == State::Status::Failed, "a name that would leave the site's addresses");
+    Read(mine, state, 200, GitHubAnswer(false, "", 0), 1400);
+    Expect(state.status == State::Status::SignedOut && state.rows.empty() && Message(mine, state) == "Sign in to github.com to see this list.", "signed out");
+    State open;
+    Read(Make(Service::GitHub, Kind::Pulls, List::Query, "repo:example/browser"), open, 200, GitHubAnswer(false, kRow, 1), 1);
+    Expect(open.status == State::Status::Listed && open.rows.size() == 1, "a public query needs no sign-in");
+    Read(mine, open, 200, GitHubAnswer(true, "", 0), 2);
+    Expect(open.status == State::Status::Listed && Message(mine, open) == "Nothing here.", "empty");
+    Read(mine, open, 429, "", 3);
+    Expect(open.status == State::Status::Refused, "asked to wait");
+
+    // GitLab.
+    State gitlab;
+    Read(project, gitlab, 200, R"([{"web_url":"https://git.example.com/group/sub/name/-/issues/4","title":"Crash","references":{"full":"group/sub/name#4"},"author":{"username":"u"},"state":"opened","user_notes_count":2}])", 5);
+    Expect(gitlab.status == State::Status::Listed && gitlab.rows.size() == 1 && gitlab.rows[0].place == "group/sub/name#4" && gitlab.rows[0].comments == 2, "GitLab");
+    Read(project, gitlab, 200, R"([{"web_url":"https://evil.test/","title":"x"}])", 6);
+    Expect(gitlab.status == State::Status::Failed, "an address of another site");
+    Read(project, gitlab, 401, "", 7);
+    Expect(gitlab.status == State::Status::SignedOut && gitlab.rows.empty(), "GitLab signed out");
+
+    // The schedule.
+    State wait;
+    Expect(Due(wait, true, 1000) && !Due(wait, false, 1000), "first");
+    Read(mine, wait, 200, GitHubAnswer(true, "", 0), 1000);
+    Expect(!Due(wait, true, 1299) && Due(wait, true, 1300) && !Due(wait, false, 9000), "every five minutes, visible only");
+    Expect(!Due(wait, true, 1005, true) && Due(wait, false, 1010, true), "refresh by hand");
+    Failed(wait, 2000);
+    Expect(!Due(wait, true, 2599) && Due(wait, true, 2600), "later after a failure");
+    for (int i = 0; i < 20; ++i) Failed(wait, 3000);
+    Expect(!Due(wait, true, 6599) && Due(wait, true, 6600), "an hour at most");
+
+    Profile profile;
+    profile.liveFolders = { mine, project };
+    profile.liveFolders[1].id = "f2";
+    profile.liveFolders[1].collapsed = true;
+    std::string error;
+    auto read = Profile::FromJSON(nlohmann::json::parse(profile.Serialize()), error);
+    Expect(error.empty() && read.liveFolders == profile.liveFolders, "round trip " + error);
+    Expect(read.ForgetSite("github.com") && read.liveFolders.size() == 1, "forget the site");
+    Expect(FromJson(nlohmann::json::parse(R"([{"id":"a"},{"id":"a"},{"id":"../x"},5,{"id":"b","service":"gitlab","list":"query","query":"x"}])")).size() == 1, "unusable folders go");
+    if (!failures) std::cout << "Live folders tests passed\n";
+    return failures != 0;
+}

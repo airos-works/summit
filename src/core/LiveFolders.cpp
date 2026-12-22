@@ -1,0 +1,359 @@
+#include "LiveFolders.h"
+
+#include "Address.h"
+#include "TabOrganizer.h"
+
+#include <algorithm>
+#include <cctype>
+
+namespace summit::live {
+
+namespace {
+
+using json = nlohmann::json;
+
+std::string Encode(std::string_view text)
+{
+    static const char kHex[] = "0123456789ABCDEF";
+    std::string out;
+    for (unsigned char c : text) {
+        if (std::isalnum(c) && c < 0x80) out += static_cast<char>(c);
+        else if (c == '-' || c == '_' || c == '.' || c == '~') out += static_cast<char>(c);
+        else { out += '%'; out += kHex[c >> 4]; out += kHex[c & 15]; }
+    }
+    return out;
+}
+
+std::string Trim(std::string text)
+{
+    text.erase(0, std::min(text.find_first_not_of(" \t\r\n"), text.size()));
+    text.erase(text.find_last_not_of(" \t\r\n") + 1);
+    return text;
+}
+
+bool HostName(std::string_view host)
+{
+    const size_t colon = host.find(':');
+    const auto name = host.substr(0, colon);
+    if (colon != std::string_view::npos && (host.size() - colon < 2 || host.size() - colon > 6 || host.find_first_not_of("0123456789", colon + 1) != std::string_view::npos)) return false;
+    return !name.empty() && name.size() <= 253 && name.front() != '.' && name.front() != '-' && name.back() != '.' && name.find("..") == std::string_view::npos
+        && name.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789.-") == std::string_view::npos;
+}
+
+std::string Host(const Folder& folder) { return folder.service == Service::GitHub ? "github.com" : folder.host.empty() ? "gitlab.com" : folder.host; }
+
+std::string Search(const Folder& folder)
+{
+    const std::string kind = folder.kind == Kind::Pulls ? "is:pr " : "is:issue ";
+    switch (folder.list) {
+    case List::Mine: return kind + "is:open archived:false author:@me";
+    case List::Reviews: return kind + "is:open archived:false review-requested:@me";
+    case List::Assigned: return kind + "is:open archived:false assignee:@me";
+    case List::Query: break;
+    }
+    // "is:closed" or "is:merged" in the query is the person's choice.
+    return kind + (folder.query.find("is:") == std::string::npos && folder.query.find("state:") == std::string::npos ? "is:open " : "") + folder.query;
+}
+
+// GitHub's titles come with the matches marked up: tags go, entities are read.
+std::string PlainTitle(std::string_view html)
+{
+    std::string text;
+    for (size_t i = 0; i < html.size();) {
+        if (html[i] == '<') {
+            const size_t end = html.find('>', i);
+            const auto tag = html.substr(i, end == std::string_view::npos ? end : end - i + 1);
+            if (tag == "<em>" || tag == "</em>" || tag == "<mark>" || tag == "</mark>") { i += tag.size(); continue; }
+        }
+        if (html[i] == '&') {
+            static const std::pair<std::string_view, char> kEntities[] = { { "&amp;", '&' }, { "&lt;", '<' }, { "&gt;", '>' }, { "&quot;", '"' }, { "&#39;", '\'' }, { "&#x27;", '\'' } };
+            bool found = false;
+            for (const auto& [entity, character] : kEntities)
+                if (html.substr(i).starts_with(entity)) { text += character; i += entity.size(); found = true; break; }
+            if (found) continue;
+        }
+        text += html[i++];
+    }
+    return CleanTabName(text);
+}
+
+const json* At(const json& object, std::initializer_list<const char*> path)
+{
+    const json* at = &object;
+    for (const char* key : path) {
+        if (!at->is_object()) return nullptr;
+        const auto next = at->find(key);
+        if (next == at->end()) return nullptr;
+        at = &*next;
+    }
+    return at;
+}
+
+std::string Text(const json& object, std::initializer_list<const char*> path)
+{
+    const auto* found = At(object, path);
+    return found && found->is_string() ? found->get<std::string>() : std::string();
+}
+
+int64_t Number(const json& object, std::initializer_list<const char*> path)
+{
+    const auto* found = At(object, path);
+    return found && found->is_number_integer() ? found->get<int64_t>() : 0;
+}
+
+bool RepositoryPart(const std::string& text)
+{
+    return !text.empty() && text.size() <= 100 && text != "." && text != ".."
+        && text.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.") == std::string::npos;
+}
+
+bool ReadGitHub(const Folder& folder, State& state, const json& answer)
+{
+    // The search page's data sits under its route's name.
+    const auto* payload = At(answer, { "payload" });
+    const json* found = nullptr;
+    if (payload && payload->is_object()) {
+        if (At(*payload, { "results" })) found = payload;
+        for (const auto& item : payload->items())
+            if (!found && item.value().is_object() && item.value().contains("results")) found = &item.value();
+    }
+    if (!found || !(*found)["results"].is_array()) return false;
+    const auto* signedIn = At(*found, { "logged_in" });
+    if (folder.list != List::Query || folder.query.find("@me") != std::string::npos)
+        if (signedIn && signedIn->is_boolean() && !signedIn->get<bool>()) { state.status = State::Status::SignedOut; return true; }
+    std::vector<Row> rows;
+    for (const auto& item : (*found)["results"]) {
+        const auto owner = Text(item, { "repo", "repository", "owner_login" }), name = Text(item, { "repo", "repository", "name" });
+        const auto number = Number(item, { "number" });
+        if (!RepositoryPart(owner) || !RepositoryPart(name) || number <= 0) return false;
+        Row row;
+        row.title = PlainTitle(Text(item, { "hl_title" }));
+        row.place = owner + "/" + name + " #" + std::to_string(number);
+        row.url = "https://github.com/" + owner + "/" + name + (folder.kind == Kind::Pulls ? "/pull/" : "/issues/") + std::to_string(number);
+        const auto condition = Text(item, { "state" });
+        row.state = condition == "draft" ? Row::State::Draft : condition == "merged" ? Row::State::Merged : condition == "closed" ? Row::State::Closed : Row::State::Open;
+        row.author = CleanTabName(Text(item, { "author_name" }));
+        row.comments = int(std::clamp<int64_t>(Number(item, { "num_comments" }), 0, 1000000));
+        if (row.title.empty()) row.title = row.place;
+        if (rows.size() < kMaxRows) rows.push_back(std::move(row));
+    }
+    const auto total = std::max<int64_t>(Number(*found, { "result_count" }), 0);
+    state.more = size_t(total) > rows.size() ? size_t(total) - rows.size() : 0;
+    state.rows = std::move(rows);
+    state.status = State::Status::Listed;
+    return true;
+}
+
+bool ReadGitLab(const Folder& folder, State& state, const json& answer)
+{
+    if (!answer.is_array()) return false;
+    std::vector<Row> rows;
+    const auto base = "https://" + Host(folder) + "/";
+    for (const auto& item : answer) {
+        Row row;
+        row.url = Text(item, { "web_url" });
+        // Only pages of the server that was asked.
+        if (!row.url.starts_with(base) || WebActionURL(row.url).empty()) return false;
+        row.title = CleanTabName(Text(item, { "title" }));
+        row.place = CleanTabName(Text(item, { "references", "full" }));
+        row.author = CleanTabName(Text(item, { "author", "username" }));
+        row.comments = int(std::clamp<int64_t>(Number(item, { "user_notes_count" }), 0, 1000000));
+        const auto condition = Text(item, { "state" });
+        const auto* draft = At(item, { "draft" });
+        row.state = condition == "merged" ? Row::State::Merged : condition == "closed" ? Row::State::Closed
+            : draft && draft->is_boolean() && draft->get<bool>() ? Row::State::Draft : Row::State::Open;
+        if (row.title.empty()) row.title = row.place;
+        if (rows.size() < kMaxRows) rows.push_back(std::move(row));
+    }
+    state.more = 0;
+    state.rows = std::move(rows);
+    state.status = State::Status::Listed;
+    return true;
+}
+
+const char* ListName(List list)
+{
+    switch (list) {
+    case List::Reviews: return "reviews";
+    case List::Assigned: return "assigned";
+    case List::Query: return "query";
+    case List::Mine: break;
+    }
+    return "mine";
+}
+
+} // namespace
+
+const char* StateName(Row::State state)
+{
+    switch (state) {
+    case Row::State::Draft: return "Draft";
+    case Row::State::Merged: return "Merged";
+    case Row::State::Closed: return "Closed";
+    case Row::State::Open: break;
+    }
+    return "Open";
+}
+
+std::string DefaultName(const Folder& folder)
+{
+    const bool pulls = folder.kind == Kind::Pulls;
+    const std::string things = !pulls ? "Issues" : folder.service == Service::GitHub ? "Pull Requests" : "Merge Requests";
+    switch (folder.list) {
+    case List::Mine: return "My " + things;
+    case List::Reviews: return "Reviews for Me";
+    case List::Assigned: return "Assigned " + things;
+    case List::Query: break;
+    }
+    return folder.query.empty() ? things : folder.query.substr(0, 60);
+}
+
+Folder Cleaned(Folder folder)
+{
+    folder.name = CleanTabName(folder.name);
+    folder.query = Trim(folder.query);
+    folder.host = Trim(folder.host);
+    for (auto& c : folder.host) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    if (folder.host.starts_with("https://")) folder.host.erase(0, 8);
+    folder.host = folder.host.substr(0, folder.host.find('/'));
+    if (folder.service == Service::GitHub || folder.host == "gitlab.com") folder.host.clear();
+    if (folder.list != List::Query) folder.query.clear();
+    if (folder.kind == Kind::Issues && folder.list == List::Reviews) folder.list = List::Assigned;
+    if (folder.service == Service::GitLab && folder.list == List::Query) {
+        const auto base = "https://" + Host(folder) + "/";
+        if (folder.query.starts_with(base)) folder.query.erase(0, base.size());
+        while (!folder.query.empty() && folder.query.back() == '/') folder.query.pop_back();
+    }
+    return folder;
+}
+
+std::string Problem(const Folder& typed)
+{
+    const auto folder = Cleaned(typed);
+    if (folder.id.empty() || folder.id.size() > 32 || !std::all_of(folder.id.begin(), folder.id.end(), [](unsigned char c) { return c < 0x80 && std::isalnum(c); })) return "The folder has no name of its own.";
+    if (!folder.host.empty() && !HostName(folder.host)) return "Type the server's name, such as gitlab.example.com.";
+    if (folder.list != List::Query) return {};
+    if (folder.query.empty() || folder.query.size() > 256) return "Type what to list, at most 256 characters.";
+    if (folder.service == Service::GitLab) {
+        size_t start = 0, parts = 0;
+        for (size_t slash; start <= folder.query.size(); start = slash + 1, ++parts) {
+            slash = std::min(folder.query.find('/', start), folder.query.size());
+            if (!RepositoryPart(folder.query.substr(start, slash - start))) return "Type a project, such as group/name.";
+        }
+        if (parts < 2) return "Type a project, such as group/name.";
+    }
+    return {};
+}
+
+std::string RequestURL(const Folder& folder)
+{
+    if (folder.service == Service::GitHub)
+        return "https://github.com/search?type=" + std::string(folder.kind == Kind::Pulls ? "pullrequests" : "issues") + "&s=updated&o=desc&q=" + Encode(Search(folder));
+    const std::string things = folder.kind == Kind::Pulls ? "merge_requests" : "issues";
+    const std::string base = "https://" + Host(folder) + "/api/v4/";
+    const std::string rest = "state=opened&order_by=updated_at&per_page=" + std::to_string(kMaxRows);
+    switch (folder.list) {
+    case List::Mine: return base + things + "?scope=created_by_me&" + rest;
+    case List::Reviews: return base + things + "?scope=reviews_for_me&" + rest;
+    case List::Assigned: return base + things + "?scope=assigned_to_me&" + rest;
+    case List::Query: break;
+    }
+    return base + "projects/" + Encode(folder.query) + "/" + things + "?" + rest;
+}
+
+std::string PageURL(const Folder& folder)
+{
+    if (folder.service == Service::GitHub) return RequestURL(folder);
+    const std::string things = folder.kind == Kind::Pulls ? "merge_requests" : "issues";
+    const std::string base = "https://" + Host(folder) + "/";
+    return folder.list == List::Query ? base + folder.query + "/-/" + things : base + "dashboard/" + things;
+}
+
+std::string Message(const Folder& folder, const State& state)
+{
+    switch (state.status) {
+    case State::Status::Never: return "Loading\xE2\x80\xA6";
+    case State::Status::SignedOut: return "Sign in to " + Host(folder) + " to see this list.";
+    case State::Status::Refused: return Host(folder) + " asks to wait before listing again.";
+    case State::Status::Failed: return "The list could not be read from " + Host(folder) + ".";
+    case State::Status::Listed: break;
+    }
+    return state.rows.empty() ? "Nothing here." : "";
+}
+
+bool Due(const State& state, bool visible, int64_t now, bool manual)
+{
+    if (manual) return !state.asked || now - state.asked >= kManualRefresh || now < state.asked;
+    if (!visible) return false;
+    if (!state.asked || now < state.asked) return true;
+    return now - state.asked >= std::min(kRefresh << std::clamp(state.failures, 0, 6), kLongestWait);
+}
+
+void Failed(State& state, int64_t now)
+{
+    state.asked = now;
+    ++state.failures;
+    state.status = State::Status::Failed;
+}
+
+void Read(const Folder& folder, State& state, int status, std::string_view body, int64_t now)
+{
+    // A list from before a sign-out is not shown to whoever comes next.
+    const auto signedOut = [&] {
+        state.status = State::Status::SignedOut;
+        state.rows.clear();
+        state.more = 0;
+        state.asked = now;
+        ++state.failures;
+    };
+    if (status == 401 || (status >= 300 && status < 400)) return signedOut();
+    if (status == 403 || status == 429) {
+        Failed(state, now);
+        state.status = State::Status::Refused;
+        return;
+    }
+    const auto answer = status == 200 && body.size() <= 2 * 1024 * 1024 ? json::parse(body, nullptr, false) : json(json::value_t::discarded);
+    if (answer.is_discarded() || !(folder.service == Service::GitHub ? ReadGitHub(folder, state, answer) : ReadGitLab(folder, state, answer))) return Failed(state, now);
+    if (state.status == State::Status::SignedOut) return signedOut();
+    state.asked = now;
+    state.failures = 0;
+}
+
+json ToJson(const std::vector<Folder>& folders)
+{
+    json list = json::array();
+    for (const auto& folder : folders) {
+        json item = { { "id", folder.id }, { "service", folder.service == Service::GitHub ? "github" : "gitlab" }, { "kind", folder.kind == Kind::Pulls ? "pulls" : "issues" }, { "list", ListName(folder.list) } };
+        for (const auto& [key, value] : { std::pair<const char*, const std::string&>("name", folder.name), { "host", folder.host }, { "query", folder.query }, { "space", folder.space } })
+            if (!value.empty()) item[key] = value;
+        if (folder.collapsed) item["collapsed"] = true;
+        list.push_back(std::move(item));
+    }
+    return list;
+}
+
+std::vector<Folder> FromJson(const json& list)
+{
+    std::vector<Folder> folders;
+    if (!list.is_array()) return folders;
+    for (const auto& item : list) {
+        if (!item.is_object() || folders.size() >= kMaxFolders) continue;
+        Folder folder;
+        folder.id = Text(item, { "id" });
+        folder.name = Text(item, { "name" });
+        folder.service = Text(item, { "service" }) == "gitlab" ? Service::GitLab : Service::GitHub;
+        folder.host = Text(item, { "host" });
+        folder.kind = Text(item, { "kind" }) == "issues" ? Kind::Issues : Kind::Pulls;
+        const auto name = Text(item, { "list" });
+        for (auto choice : { List::Reviews, List::Assigned, List::Query }) if (name == ListName(choice)) folder.list = choice;
+        folder.query = Text(item, { "query" });
+        folder.space = Text(item, { "space" }).substr(0, 32);
+        const auto* collapsed = At(item, { "collapsed" });
+        folder.collapsed = collapsed && collapsed->is_boolean() && collapsed->get<bool>();
+        folder = Cleaned(std::move(folder));
+        if (Problem(folder).empty() && std::none_of(folders.begin(), folders.end(), [&](const Folder& other) { return other.id == folder.id; })) folders.push_back(std::move(folder));
+    }
+    return folders;
+}
+
+} // namespace summit::live

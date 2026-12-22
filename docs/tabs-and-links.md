@@ -63,3 +63,22 @@ Summit's own processes the heaviest tabs unused for five minutes go, above 35 % 
 Moderate allows twice that. At most four tabs go at a time. The exceptions are those of
 [tab discarding](tab-discarding.md): playing or capturing tabs, downloads, edited forms, private tabs, POST pages and
 sites kept awake never unload.
+
+## Groups in groups, and folders of pinned tabs
+
+`TabGroups.h` (#736). A group can be inside another, three levels deep. The
+tabs of a group stay together, those of the groups inside it among them
+(`Arranged`). The vertical tabs indent the inner groups (`Rows`); the tabs
+across the top show each as a group of its own, called "Outer / Inner"
+(`FullTitle`). Collapsing a group hides everything in it except the selected
+tab. Ungroup moves what is directly in a group to the group around it.
+
+Sorting inside a group uses `SortedTabs` (`TabHygiene.h`) for the order and
+`SortedInside` for the places: other tabs and inner groups do not move.
+
+Pinned tabs can be put in a folder, which takes one tile at the place of its
+first pin (`Tiles`). A folder goes with its last pin.
+
+Both are kept with the window (`WindowSession::TabGroup::parent`,
+`pinFolders`, `pinFolderOf`). Older versions of Summit ignore them and show
+the groups side by side.

@@ -1,5 +1,6 @@
 #include "Profile.h"
 #include "MemorySaver.h"
+#include "TabGroups.h"
 #include "TabOrganizer.h"
 #include "EnergySaver.h"
 #include "Bangs.h"
@@ -442,8 +443,34 @@ Profile Profile::FromJSON(const json& j, std::string& error)
                             if (auto title = group.find("title"); title != group.end() && title->is_string()) entry.title = title->get<std::string>().substr(0, 1024);
                             if (auto color = group.find("color"); color != group.end() && color->is_string()) entry.color = color->get<std::string>().substr(0, 16);
                             if (auto collapsed = group.find("collapsed"); collapsed != group.end() && collapsed->is_boolean()) entry.collapsed = collapsed->get<bool>();
+                            if (auto parent = group.find("parent"); parent != group.end() && parent->is_number_unsigned() && *parent <= groups->size()) entry.parent = parent->get<uint32_t>();
                         }
                         window.groups.push_back(std::move(entry));
+                    }
+                {
+                    // Parents that go round in circles or too deep are dropped.
+                    std::vector<groups::Group> nested;
+                    for (size_t i = 0; i < window.groups.size(); ++i) nested.push_back({ int64_t(i + 1), window.groups[i].parent, {}, false });
+                    if (groups::Repair(nested))
+                        for (size_t i = 0; i < nested.size(); ++i) window.groups[i].parent = uint32_t(nested[i].parent);
+                }
+                if (auto folders = item.find("pinFolders"); folders != item.end() && folders->is_array() && folders->size() <= 512)
+                    for (const auto& folder : *folders) {
+                        WindowSession::PinFolder entry;
+                        const auto text = [&](const char* name) {
+                            const auto found = folder.is_object() ? folder.find(name) : folder.end();
+                            return folder.is_object() && found != folder.end() && found->is_string() ? found->get<std::string>() : std::string();
+                        };
+                        entry.title = CleanTabName(text("title"));
+                        entry.icon = CleanTabIcon(text("icon"));
+                        entry.color = text("color").substr(0, 16);
+                        window.pinFolders.push_back(std::move(entry));
+                    }
+                if (auto folders = item.find("pinFolderOf"); folders != item.end() && folders->is_array())
+                    for (const auto& folder : *folders) {
+                        if (window.pinFolderOf.size() >= window.pinned) break;
+                        const uint32_t index = folder.is_number_unsigned() ? folder.get<uint32_t>() : 0;
+                        window.pinFolderOf.push_back(index <= window.pinFolders.size() ? index : 0);
                     }
                 if (auto tabGroups = item.find("tabGroups"); tabGroups != item.end() && tabGroups->is_array())
                     for (const auto& group : *tabGroups) {
@@ -661,6 +688,7 @@ Profile Profile::FromJSON(const json& j, std::string& error)
             for (const auto& host : *muted)
                 if (host.is_string() && !host.get_ref<const std::string&>().empty() && host.get_ref<const std::string&>().size() < 256) profile.mutedSites.insert(host.get<std::string>());
         if (auto rules = j.find("linkRouting"); rules != j.end()) profile.linkRouting = routing::FromJson(*rules);
+        if (auto folders = j.find("liveFolders"); folders != j.end()) profile.liveFolders = live::FromJson(*folders);
         if (auto settings = j.find("mouse"); settings != j.end()) profile.mouse = mouse::FromJson(*settings);
         if (auto pip = j.find("autoPictureInPicture"); pip != j.end()) profile.autoPictureInPicture = autopip::FromJson(*pip);
         if (auto saver = j.find("memorySaver"); saver != j.end() && saver->is_string())
@@ -1670,10 +1698,17 @@ std::string Profile::Serialize() const
                 item["containers"] = window.containers;
             if (!window.groups.empty()) {
                 json groups = json::array();
-                for (const auto& group : window.groups)
+                for (const auto& group : window.groups) {
                     groups.push_back({{"title", group.title}, {"color", group.color}, {"collapsed", group.collapsed}});
+                    if (group.parent) groups.back()["parent"] = group.parent;
+                }
                 item["groups"] = std::move(groups);
                 item["tabGroups"] = window.tabGroups;
+            }
+            if (!window.pinFolders.empty()) {
+                for (const auto& folder : window.pinFolders)
+                    item["pinFolders"].push_back({{"title", folder.title}, {"icon", folder.icon}, {"color", folder.color}});
+                item["pinFolderOf"] = window.pinFolderOf;
             }
             if (!window.sidebar.empty()) item["sidebar"] = window.sidebar;
             if (std::any_of(window.tabSpaces.begin(), window.tabSpaces.end(), [](const std::string& space) { return !space.empty(); }))
@@ -1767,7 +1802,7 @@ std::string Profile::Serialize() const
             {"startUnloaded", startUnloaded}, {"startPages", startPages},
             {"closeWarnings", {{"window", closeWarnings.window}, {"group", closeWarnings.group}, {"downloads", closeWarnings.downloads}}},
             {"blockNotificationRequests", blockNotificationRequests}, {"mutedSites", mutedSites},
-            {"linkRouting", routing::ToJson(linkRouting)}, {"mouse", mouse::ToJson(mouse)}, {"memorySaver", memorySaver},
+            {"linkRouting", routing::ToJson(linkRouting)}, {"liveFolders", live::ToJson(liveFolders)}, {"mouse", mouse::ToJson(mouse)}, {"memorySaver", memorySaver},
             {"recentlyCleaned", Encode(recentlyCleaned)},
             {"backgroundNotifications", backgroundNotifications},
             {"savePasswords", savePasswords}, {"passwordNever", passwordNever}, {"spellChecking", spellChecking},
@@ -2274,6 +2309,8 @@ bool Profile::ForgetSite(const std::string& site)
         return !host.empty() && ofSite(host);
     }) > 0;
     changed |= std::erase_if(linkRouting.rewrites, [&](const routing::HostRewrite& rewrite) { return ofSite(rewrite.from) || ofSite(rewrite.to); }) > 0;
+    // The live folders that list from it (#737).
+    changed |= std::erase_if(liveFolders, [&](const live::Folder& folder) { return ofSite(live::PageURL(folder)); }) > 0;
     return changed;
 }
 

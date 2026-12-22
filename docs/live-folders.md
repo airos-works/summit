@@ -1,0 +1,45 @@
+# Live folders (#737)
+
+A live folder is a folder in the vertical tabs that lists pull requests
+(merge requests on GitLab) or issues that match a query, with their state.
+There are none until you add one.
+
+`src/core/LiveFolders.{h,cpp}` holds the folder, the request, the reading of
+the answer and the schedule. The front end makes the request and draws the
+rows. `tests/LiveFoldersTests.cpp` covers the core.
+
+## What a folder lists
+
+- **GitHub**: yours, the ones you are asked to review, the ones assigned to
+  you, or a search in GitHub's own search language
+  (`repo:owner/name label:bug`). Open ones, unless the search says otherwise.
+- **GitLab** (gitlab.com or your own server): yours, reviews, assigned, or the
+  open ones of one project (`group/name`).
+
+At most 20 folders, 50 rows each; "more" counts the rest where the site says
+how many there are. Newest change first.
+
+## Requests
+
+- To the site itself, with the cookies the browser already has for it. Summit
+  asks for no token and stores no answer: after a restart the folder is empty
+  until the first refresh.
+- GitHub's list is the data behind its own search page, which GitHub does not
+  document. If it changes, the folder says that the list could not be read
+  and shows the last good list until Summit is updated. GitLab's is its
+  documented REST API.
+- At most every five minutes, and only while a window that shows the folder is
+  visible. After a failure the wait doubles, up to an hour. Refresh in the
+  folder's menu asks at once, at most every ten seconds.
+- Never in private or Tor windows. No redirects are followed; answers over
+  2 MiB are refused.
+- Listed as "Live folders" in Summit's own connections, where it can be
+  switched off.
+
+A row's address is built from checked parts (GitHub) or must be on the server
+that was asked (GitLab), so an answer cannot put another site's address in the
+folder. When the site says you are signed out, the rows are removed and the
+folder offers to open the sign-in page.
+
+Live folders are not synced, because they depend on this device's sign-ins.
+Forget This Site removes the folders that list from the site.

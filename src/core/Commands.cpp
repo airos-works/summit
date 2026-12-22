@@ -21,6 +21,7 @@ const std::vector<Command> kCommands {
     {"rename-tab", "Rename Tab", "name tab, tab title", "", 0},
     {"tab-icon", "Change Tab Icon", "tab emoji", "", 0},
     {"tidy-tabs", "Tidy Tabs", "organize tabs, group tabs by site, sort into groups", "", 0},
+    {"new-live-folder", "New Live Folder", "github, gitlab, pull requests, merge requests, issues", "", kOrdinary},
     {"undo-tabs", "Undo Tab Change", "undo close, undo move, undo group", "", 0},
     {"redo-tabs", "Redo Tab Change", "", "", 0},
     {"mute-site", "Mute Site", "unmute site, silence, sound off", "", kPage},

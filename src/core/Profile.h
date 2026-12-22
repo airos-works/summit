@@ -5,6 +5,7 @@
 #include "Bookmarks.h"
 #include "ContainerRules.h"
 #include "LinkRouting.h"
+#include "LiveFolders.h"
 #include "MouseGestures.h"
 #include "PageRecord.h"
 #include "PageTweaks.h"
@@ -61,11 +62,22 @@ struct WindowSession {
         std::string title;
         std::string color; // grey, blue, red, yellow, green, pink, purple, cyan, orange
         bool collapsed = false;
-        bool operator==(const TabGroup& other) const { return title == other.title && color == other.color && collapsed == other.collapsed; }
+        // The group it is in (#736, TabGroups.h): an index into groups plus
+        // one, 0 at the top.
+        uint32_t parent = 0;
+        bool operator==(const TabGroup& other) const { return title == other.title && color == other.color && collapsed == other.collapsed && parent == other.parent; }
         bool operator!=(const TabGroup& other) const { return !(*this == other); }
     };
     std::vector<TabGroup> groups;
     std::vector<uint32_t> tabGroups;
+    // Folders of pinned tabs (#736): each pin's folder is an index into
+    // pinFolders plus one, 0 for none; parallel to the pins, possibly shorter.
+    struct PinFolder {
+        std::string title, icon, color;
+        bool operator==(const PinFolder&) const = default;
+    };
+    std::vector<PinFolder> pinFolders;
+    std::vector<uint32_t> pinFolderOf;
     // Tab tilings (#336): their lines of tiles as indices into tabs (rows,
     // or columns), the arrangement (TileArrangementName), the shares, and
     // follower mode's leader and follower (indices, -1 for none).
@@ -422,6 +434,9 @@ struct Profile {
     std::set<std::string> mutedSites;
     // Link routing (#715), gestures and mouse buttons (#717, #718, #740).
     routing::Rules linkRouting;
+    // Live folders (#737): what they list; their rows are never saved.
+    // Not synced: they rely on this device's sign-ins.
+    std::vector<live::Folder> liveFolders;
     mouse::Settings mouse;
     // Memory Saver (#735; MemorySaver.h): "off", "moderate", "balanced" or
     // "maximum". Not synced.
