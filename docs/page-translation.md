@@ -302,6 +302,23 @@ the slowest arm64 board air/OS supports.
 
 Not done: the selection window does not replace text in editable fields.
 
+## On Windows (#745)
+
+`windows/Translation.cpp` follows the Linux front end: the same page script, detector, offer rules, model registry and
+translator page. The button at the end of the address field, **Page → Translate page** and the command Translate Page
+start it; the bar over the page has the offer, the progress and Show original; **Preferences → Languages** has the
+target, the offer switch and the rules, to take them back.
+
+The engine's Windows port has no URL schemes of an application's own, so the translator's page and the models come
+from a small HTTP server on 127.0.0.1 (`windows/LoopbackServer.cpp`): a port Windows chooses, only while the
+translator is there, only for the `Host` it is reached by, and only below a path with 256 random bits. The page has
+the content policy above, a session in memory and no proxy. Translation rules cannot be changed in private windows,
+and Tor windows have no translation. The page script runs in a world of Summit's own when the engine offers
+`WKSummitEvaluateJavaScriptInWorld`, and in the page's world until then: a page can then see that it is translated.
+
+Not on Windows: translating a selection or typed text, and automatic translation with Blend in (the engine there has no
+fingerprinting protection).
+
 ## What is on screen first (#618)
 
 Pages used to be read in document order, 24,000 bytes per call, and nothing
@@ -317,7 +334,7 @@ changed until the whole call was translated. Now:
 - **Results as they arrive.** Each batch is applied as soon as it comes back.
   While the translator works on one batch, the front end collects the next one
   (air/OS `BrowserWindowTranslation.cpp`, Linux `Translation.cpp`, Android
-  `PageTranslation.kt`; Windows has no page translation). Cancel, Show
+  `PageTranslation.kt`, Windows `Translation.cpp`). Cancel, Show
   Original and navigation fail every id still pending, the batch read ahead
   included, so the page collects them again next time.
 - **Fallback.** When the translator drops or reorders the markers of a group

@@ -16,12 +16,19 @@ set(sources CloudSync SyncPanel SyncRecords SyncTabs SyncTransport SyncVault Sav
     Favicon HistoryVisits ImportDatabase InternalPages LinkPrivacy ListsManifest NetworkSettings PrivacyStats Profile ProfileWriter Protocol
     PageTweaks ReadingList ReleaseSignature SinceLastVisit SinceLastVisitScript Suggest Tor UpdateCheck UserAgent Zoom
     Calculator Commands PageLinks ContainerRules SettingsIndex Shortcuts SiteSearch Spaces
-    TabHygiene TabOrganizer TabStrip TabTiling LinkRouting MouseGestures MemorySaver CloseQuestions SiteDefaults TabGroups LiveFolders)
+    TabHygiene TabOrganizer TabStrip TabTiling LinkRouting MouseGestures MemorySaver CloseQuestions SiteDefaults TabGroups LiveFolders
+    PageLanguage TranslationModels)
 list(TRANSFORM sources PREPEND "${core}/")
 list(TRANSFORM sources APPEND ".cpp")
 add_library(summit_core STATIC ${sources})
 target_include_directories(summit_core PUBLIC "${root}/src" "${root}/vendor" "${DEPS}/include")
 target_link_libraries(summit_core PUBLIC "${DEPS}/lib/libcrypto.lib" "${DEPS}/lib/icuuc.lib")
+# The language detector of translation, as in the root CMakeLists.txt.
+file(STRINGS "${root}/vendor/cld2/sources.list" SUMMIT_CLD2_SOURCES)
+list(TRANSFORM SUMMIT_CLD2_SOURCES PREPEND "${root}/vendor/cld2/")
+add_library(summit_cld2 STATIC ${SUMMIT_CLD2_SOURCES})
+target_compile_options(summit_cld2 PRIVATE -w -Wno-c++11-narrowing)
+target_link_libraries(summit_core PRIVATE summit_cld2)
 
 set(SUMMIT_VERSION "0.1.0.0" CACHE STRING "Windows release version")
 set(SUMMIT_COMMIT "local" CACHE STRING "Source revision")
@@ -57,7 +64,7 @@ add_executable(SummitUpdate WIN32 Update.cpp ${resources})
 target_compile_definitions(SummitUpdate PRIVATE SUMMIT_WVERSION=L"${SUMMIT_VERSION}")
 target_link_libraries(SummitUpdate PRIVATE summit_core winhttp comctl32)
 set(HEADERS "${ENGINE}/WebKit/Headers" CACHE PATH "Directory containing WebKit C API headers")
-add_executable(Summit WIN32 Blocker.cpp Browser.cpp Capture.cpp Window.cpp Chrome.cpp Tab.cpp Tabs.cpp Strip.cpp Access.cpp Icons.cpp Menu.cpp Commands.cpp Palette.cpp Preferences.cpp PreferencePages.cpp Script.cpp Split.cpp Preview.cpp PageMenu.cpp Reader.cpp PictureInPicture.cpp MediaPanel.cpp SearchEngines.cpp Dialogs.cpp History.cpp Extensions.cpp Sync.cpp SyncDialogs.cpp SinceLastVisit.cpp TorService.cpp WindowsHello.cpp "${root}/src/ui/PageScripts.cpp" Prompt.rc "${CMAKE_CURRENT_BINARY_DIR}/Data.rc" ${resources})
+add_executable(Summit WIN32 Blocker.cpp Browser.cpp Capture.cpp Window.cpp Chrome.cpp Tab.cpp Tabs.cpp Strip.cpp Access.cpp Icons.cpp Menu.cpp Commands.cpp Palette.cpp Preferences.cpp PreferencePages.cpp Script.cpp Split.cpp Preview.cpp PageMenu.cpp Reader.cpp PictureInPicture.cpp MediaPanel.cpp Translation.cpp LoopbackServer.cpp MainThread.cpp SearchEngines.cpp Dialogs.cpp History.cpp Extensions.cpp Sync.cpp SyncDialogs.cpp SinceLastVisit.cpp TorService.cpp WindowsHello.cpp "${root}/src/ui/PageScripts.cpp" Prompt.rc "${CMAKE_CURRENT_BINARY_DIR}/Data.rc" ${resources})
 target_compile_definitions(Summit PRIVATE USE_SUMMIT=1 SUMMIT_WVERSION=L"${SUMMIT_VERSION}" SUMMIT_COMMIT="${SUMMIT_COMMIT}")
 target_include_directories(Summit PRIVATE "${HEADERS}")
 target_link_libraries(Summit PRIVATE summit_core "${ENGINE}/lib/WebKit2.lib" comctl32 comdlg32 shlwapi dwmapi dxgi crypt32 runtimeobject uxtheme ws2_32)

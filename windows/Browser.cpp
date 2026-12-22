@@ -5,6 +5,8 @@
 #include "Extensions.h"
 #include "Menu.h"
 #include "Sync.h"
+#include "Translation.h"
+#include "MainThread.h"
 #include "SinceLastVisit.h"
 #include "core/ContentBlockerService.h"
 #include "core/ExtensionPrivacy.h"
@@ -247,6 +249,7 @@ Application::Application()
     profile.ApplySearchSettings();
     startCommands();
     application = shared = this;
+    startMainThread();
     if (startup.entry) startup.profile = startup.now();
     context = adopt(WKContextCreateWithConfiguration(adopt(WKContextConfigurationCreate()).get()));
     preferences = adopt(WKPreferencesCreate());
@@ -298,11 +301,13 @@ Application::~Application()
     if (heldTimer) KillTimer(nullptr, heldTimer);
     windows.clear();
     pip.reset();
+    translation.reset();
     extensions.reset();
     sync.reset();
     sinceLastVisit.reset();
     if (auto error = writer.Flush(); !error.empty())
         MessageBoxW(nullptr, wide(error).c_str(), L"Summit profile", MB_ICONWARNING);
+    endMainThread();
     application = shared = nullptr;
 }
 
@@ -594,6 +599,7 @@ int Application::run(std::wstring_view argument)
         }
     }
     pip = std::make_unique<PictureInPicture>(*this);
+    translation = std::make_unique<Translation>(*this);
     if (!open(false, last) && windows.empty()) throw std::runtime_error("Unable to open Summit.");
     if (startup.entry) startup.record(path.parent_path());
     // The content blocker starts once the windows exist; their pages wait

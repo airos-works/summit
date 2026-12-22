@@ -3,6 +3,7 @@
 #include "Menu.h"
 #include "PictureInPicture.h"
 #include "Sync.h"
+#include "Translation.h"
 #include "core/UserAgent.h"
 #include "core/ContentBlockerService.h"
 #include "core/Zoom.h"
@@ -38,6 +39,7 @@ void Tab::release()
     waitingForExtensions = false;
     if (!page) return;
     if (window.app.pip) window.app.pip->gone(*this);
+    if (window.app.translation) window.app.translation->gone(*this);
     if (window.app.sync && !window.privateMode) window.app.sync->detach(*this);
     WKPageSetPageStateClient(page, nullptr);
     WKPageSetPageNavigationClient(page, nullptr);
@@ -333,6 +335,7 @@ void Tab::committed()
     // The engine tells only a page's running process.
     applyDark();
     readerActive = std::exchange(readerLoading, false);
+    if (window.app.translation) window.app.translation->committed(*this);
     readerAvailable = false;
     if (readerShown != record.url) readerShown.clear();
     if (std::exchange(media, {}).known) window.mediaChanged();
@@ -352,6 +355,7 @@ void Tab::finished()
     progress = 1;
     if (!failed && !readerActive) requestIcon(*this);
     probeReader();
+    if (window.app.translation) window.app.translation->loaded(*this);
     if (!failed && !window.privateMode && !readerActive) {
         if (window.app.profile.Visit(record) && (record.title.empty() || record.title == record.url))
             awaitingTitle = record.url;

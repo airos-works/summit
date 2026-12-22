@@ -4,6 +4,7 @@
 // and Linux (Profile::sitePermissions "camera" and "microphone"); screens
 // are asked for every time.
 #include "Browser.h"
+#include "MediaPanel.h"
 #include <commctrl.h>
 #include <shellapi.h>
 #include <WebKit/WKArray.h>
@@ -269,6 +270,8 @@ void Tab::configureCapture(WKPageUIClientV13& ui)
         if (std::exchange(tab.audible, audible) != audible && !tab.window.closing) {
             tab.window.layoutStrip();
             if (audible) tab.media.heard = GetTickCount64();
+            // Paused, or at its end: a paused player keeps its controls.
+            MediaPanel::ask(tab);
             tab.window.mediaChanged();
         }
         tab.refreshCaptureState();

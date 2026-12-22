@@ -14,6 +14,8 @@ public:
     ~MediaPanel();
     // Keys for the panel's controls. True when the message was one.
     static bool key(MSG&);
+    // Asks the page of a tab for its player, with a command for it.
+    static void ask(Tab&, const char* command = "", int value = 0);
     HWND hwnd() const { return fHwnd; }
     // A tab's sound, title or player changed.
     void refresh();
@@ -28,7 +30,6 @@ private:
     static LRESULT CALLBACK procedure(HWND, UINT, WPARAM, LPARAM);
     LRESULT handle(UINT, WPARAM, LPARAM);
     void ask();
-    void read(Tab&, const char* command = "", int value = 0);
     void build();
     void layout();
     void update(Card&, Tab&);

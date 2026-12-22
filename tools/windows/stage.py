@@ -93,6 +93,11 @@ def stage(root, dest, commit):
     shutil.copy2(repo / "LICENSE", licenses / "Summit.txt")
     shutil.copy2(repo / "vendor/nanosvg/LICENSE.txt", licenses / "NanoSVG.txt")
     shutil.copy2(repo / "vendor/nlohmann/LICENSE.MIT", licenses / "JSON.txt")
+    # Scripts built into Summit.exe (windows/Data.rc.in).
+    shutil.copy2(repo / "resources/reader/LICENSE-Readability", licenses / "Readability.txt")
+    shutil.copy2(repo / "resources/reader/LICENSE-DOMPurify", licenses / "DOMPurify.txt")
+    shutil.copy2(repo / "resources/translation/bergamot/LICENSE", licenses / "Bergamot.txt")
+    shutil.copy2(repo / "docs/translation-runtime-notices.txt", licenses / "TranslationRuntime.txt")
     for project in ("JavaScriptCore", "WebCore", "WebKit", "WTF", "bmalloc/mimalloc/mimalloc", "ThirdParty/skia", "ThirdParty/ANGLE", "ThirdParty/pdfjs",
                     "ThirdParty/libwebrtc/Source/third_party/libwebm",
                     "ThirdParty/libwebrtc/Source/third_party/pffft"):

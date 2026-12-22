@@ -3,6 +3,7 @@
 #include "Menu.h"
 #include "SinceLastVisit.h"
 #include "Sync.h"
+#include "Translation.h"
 #include "core/Commands.h"
 #include "core/ContentBlockerService.h"
 #include "core/ExtensionPrivacy.h"
@@ -449,6 +450,41 @@ PreferencePage sites(Application& app)
     return page;
 }
 
+PreferencePage languagesPage(Application& app)
+{
+    auto& translation = app.profile.translation;
+    PreferencePage page { "languages", L"Languages", L"\uE8C1" };
+    auto& rows = page.rows;
+    const auto codes = Translation::languages();
+    std::vector<std::wstring> labels { L"The language of Windows" };
+    int chosen = 0;
+    for (const auto& code : codes) {
+        labels.push_back(wide(TranslationLanguageName(code)));
+        if (code == translation.target) chosen = int(labels.size()) - 1;
+    }
+    rows.push_back(choice("translation-target", L"Translate pages to", labels, chosen, [&app, codes](int index) {
+        app.profile.translation.target = index > 0 ? codes[size_t(index) - 1] : std::string();
+        app.schedule();
+    }, L"Pages are translated on this computer. The language files come from Mozilla once, when they are first needed."));
+    rows.push_back(toggle(app, "translation-offer", L"Offer to translate pages", translation.offer, L"When a page is in another language. The button in the address field is there either way."));
+    // The rules set in the button's menu, to take back.
+    auto rules = [&](const char* id, const wchar_t* title, const wchar_t* detail, std::set<std::string> TranslationPreferences::*set, bool sites) {
+        std::vector<std::string> names((translation.*set).begin(), (translation.*set).end());
+        if (names.empty()) return;
+        std::vector<std::wstring> items;
+        for (const auto& name : names) items.push_back(wide(sites ? DisplayText(name, 200) : TranslationLanguageName(name)));
+        rows.push_back(list(id, title, detail, items, { { L"Remove", [&app, names, set](int item) {
+            (app.profile.translation.*set).erase(names[size_t(item)]);
+            app.schedule();
+        }, true } }));
+        rows.back().words = L"translation rules, always translate, never translate";
+    };
+    rules("translation-always", L"Always translated", L"Pages in these languages are translated without asking.", &TranslationPreferences::always, false);
+    rules("translation-never", L"Never offered", L"Pages in these languages stay as they are.", &TranslationPreferences::never, false);
+    rules("translation-never-sites", L"Sites never offered", L"Pages of these sites stay as they are.", &TranslationPreferences::neverSites, true);
+    return page;
+}
+
 PreferencePage passwords(Application& app)
 {
     PreferencePage page { "autofill", L"Sign-ins and sync", L"\uE8D7" };
@@ -557,7 +593,7 @@ PreferencePage compatibility(Application& app)
 
 std::vector<PreferencePage> preferencePages(Application& app)
 {
-    std::vector<PreferencePage> pages { general(app), searchPage(app), tabs(app), browsing(app), privacy(app), network(app), sites(app), passwords(app) };
+    std::vector<PreferencePage> pages { general(app), searchPage(app), tabs(app), browsing(app), privacy(app), network(app), sites(app), languagesPage(app), passwords(app) };
     if (app.sinceLastVisit) pages.push_back(lastVisit(app));
     pages.push_back(shortcutsPage(app));
     pages.push_back(data(app));
@@ -570,7 +606,7 @@ std::string_view preferencePageFor(std::string_view section)
     if (section == "sync") return "autofill";
     if (section == "links") return "sites";
     if (section == "security") return "privacy";
-    for (std::string_view page : { "general", "browsing", "autofill", "since-last-visit", "shortcuts", "compatibility", "privacy", "network", "data", "sites" })
+    for (std::string_view page : { "general", "browsing", "autofill", "since-last-visit", "shortcuts", "compatibility", "privacy", "network", "data", "sites", "languages" })
         if (page == section) return page;
     return {};
 }

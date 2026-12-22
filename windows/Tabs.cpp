@@ -84,6 +84,8 @@ void Tab::unload()
     progress = 0;
     captureState = 0;
     status.clear();
+    media = {};
+    window.mediaChanged();
 }
 
 void Tab::applyMuted()

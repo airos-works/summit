@@ -69,10 +69,10 @@ enum Command : unsigned {
     DismissNotice, StopCapture, ForgetCapture, TorWindow, TorMenu, TorNewCircuits, TorEndSession,
     // Tabs (Tabs.cpp, Strip.cpp; #743).
     UndoTabs = 180, RedoTabs, ScrollTop, ScrollBottom, CopyAddress, CopyCleanLink, CopyMarkdown, EmailPage, Preferences, AddEngine,
-    SplitView = 220, NextPane, PreviousPane, ReaderView, ReaderAlways, PopVideo, MediaMenu,
+    SplitView = 220, NextPane, PreviousPane, ReaderView, ReaderAlways, PopVideo, MediaMenu, TranslateMenu, TranslatePage,
     DuplicateTab, PinTab, MuteTab, GroupTab, MoveTabBack, MoveTabForward, CloseOtherTabs, CloseDuplicateTabs, SortBySite, SortByTitle,
     UnloadOtherTabs, VerticalTabs, SidebarCollapse, ToastAction, DismissToast, TabMenu, FocusStrip,
-    TorBridges = 900, CloseUnused = 950,
+    TorBridges = 900, CloseUnused = 950, NoticeButton = 970,
     SearchProvider = 1000, AgentProvider = 1500,
     // Since Last Visit's menu items and settings (SinceLastVisit.cpp).
     SinceLastVisitToggle = 1700, SinceLastVisitStyle = 1710, SinceLastVisitKeep = 1730, SinceLastVisitStopAll = 1740,
@@ -87,6 +87,7 @@ class Palette;
 class PopupMenu;
 class PictureInPicture;
 class MediaPanel;
+class Translation;
 struct Application;
 struct Window;
 struct Tab {
@@ -180,6 +181,12 @@ struct Tab {
     // timer fires; Window rechecks the tabs a little later (captureTimer).
     void refreshCaptureState();
     static constexpr UINT_PTR captureTimer = 2;
+};
+// The line over a page about its translation: a text, and buttons with the
+// command each gives (Translation.h).
+struct TranslationNotice {
+    std::string text;
+    std::vector<std::pair<std::string, std::string>> buttons;
 };
 struct Button {
     unsigned id;
@@ -301,6 +308,14 @@ struct Window {
     void paintStart(HDC, const Colors&, Tab&, RECT area, POINT origin);
     void chrome();
     std::wstring notice() const;
+    // The notice's own buttons (label, command), while it is a translation's.
+    std::vector<std::pair<std::wstring, std::string>> noticeButtons;
+    std::optional<TranslationNotice> translationNotice() const;
+    // The button and the notice's buttons, to tell whether they changed.
+    std::wstring translationLook() const;
+    void translationChanged(Tab&);
+    std::wstring translationShown; // what layout() last made room for
+    static constexpr UINT_PTR noticeTimer = 6;
     std::wstring torStatus() const;
     void noticeChanged(Tab&);
     void invalidate();
@@ -473,6 +488,7 @@ struct Application {
     UINT syncInterval = 0;
     std::unique_ptr<TorService> tor;
     std::unique_ptr<PictureInPicture> pip;
+    std::unique_ptr<Translation> translation;
     // Where typed addresses lead (core/AddressField.h).
     TypedRedirectWatch typedWatch;
     Application();

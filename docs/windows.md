@@ -203,6 +203,8 @@ The Summit menu's **Page** has what can be done with the page shown (#745).
   back and forward, a timeline, the player's volume, Mute tab, Picture in Picture and Show tab for each tab of the
   window that plays or was paused. It finds a page's player as air/OS does (`src/core/MediaControls.h`), so players in
   frames and Web Audio have only Mute tab. A keyboard's Play/Pause key works while a Summit window is active.
+* **Translate page** (or the button in the address field when a page is in another language) translates it on this
+  computer: [page-translation.md](page-translation.md#on-windows-745).
 * Pages follow Windows' dark mode (`prefers-color-scheme`), except in Tor windows.
 
 ## Preferences
@@ -210,7 +212,7 @@ The Summit menu's **Page** has what can be done with the page shown (#745).
 Ctrl+comma, **Preferences…** in the toolbar menu or a settings row of the address field opens the window (#746). It
 has the sections of the other desktops for what Windows has: General, Search (default and private engine, !bangs, your
 own engines), Tabs, Browsing (autoplay, text size, text cursor, reduced motion, more contrast), Privacy (blocker and
-its exceptions, WebRTC), Network (proxy, Tor bridges), Sites (permission answers and zoom levels), Sign-ins and sync,
+its exceptions, WebRTC), Network (proxy, Tor bridges), Sites (permission answers and zoom levels), Languages, Sign-ins and sync,
 Since Last Visit, Shortcuts, History and data, and Compatibility. A change counts at once.
 
 * The field at the top searches titles and the other names people use for a setting ("adblock"). Enter goes to the

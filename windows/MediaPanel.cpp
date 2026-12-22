@@ -1,5 +1,6 @@
 #include "MediaPanel.h"
 #include "Menu.h"
+#include "Palette.h"
 #include "PictureInPicture.h"
 #include "Script.h"
 #include "core/MediaControls.h"
@@ -52,7 +53,11 @@ bool Window::hasMedia() const
 void Window::mediaChanged()
 {
     const bool shown = std::any_of(buttons.begin(), buttons.end(), [](const auto& button) { return button.id == MediaMenu; });
-    if (shown != hasMedia()) layout();
+    if (shown != hasMedia()) {
+        // Moving the field would close the list under it: later.
+        if (palette && palette->visible()) SetTimer(hwnd, noticeTimer, 500, nullptr);
+        else layout();
+    }
     invalidate();
     if (media) media->refresh();
 }
@@ -111,6 +116,11 @@ bool MediaPanel::key(MSG& msg)
     auto root = GetAncestor(msg.hwnd, GA_ROOT);
     wchar_t name[32];
     if (!root || !GetClassNameW(root, name, 32) || std::wstring_view(name) != kClass) return false;
+    // Enter presses the button that has the focus, as Space does.
+    if (msg.message == WM_KEYDOWN && msg.wParam == VK_RETURN && (SendMessageW(msg.hwnd, WM_GETDLGCODE, 0, 0) & DLGC_BUTTON)) {
+        SendMessageW(msg.hwnd, BM_CLICK, 0, 0);
+        return true;
+    }
     return IsDialogMessageW(root, &msg);
 }
 
@@ -118,10 +128,10 @@ bool MediaPanel::key(MSG& msg)
 // since before the panel was first opened.
 void MediaPanel::ask()
 {
-    for (auto& tab : fWindow.tabs) if (tab->page && !tab->failed) read(*tab);
+    for (auto& tab : fWindow.tabs) if (tab->page && !tab->failed) ask(*tab);
 }
 
-void MediaPanel::read(Tab& tab, const char* command, int value)
+void MediaPanel::ask(Tab& tab, const char* command, int value)
 {
     if (!tab.page) return;
     // Only fixed command names and whole numbers enter the script.
@@ -281,9 +291,9 @@ void MediaPanel::act(size_t index, Part part)
     auto* tab = window.findTab(fCards[index].tab);
     if (!tab) return;
     switch (part) {
-    case Rewind: read(*tab, "backward"); break;
-    case Play: read(*tab, tab->media.paused ? "play" : "pause"); break;
-    case Skip: read(*tab, "forward"); break;
+    case Rewind: ask(*tab, "backward"); break;
+    case Play: ask(*tab, tab->media.paused ? "play" : "pause"); break;
+    case Skip: ask(*tab, "forward"); break;
     case Mute: window.mute(*tab, !tab->muted); refresh(); break;
     case Pop:
         // The page must be on screen to go; the panel is in its way.
@@ -392,7 +402,7 @@ LRESULT MediaPanel::handle(UINT msg, WPARAM w, LPARAM l)
             if (GetActiveWindow() != fHwnd) PostMessageW(fHwnd, WM_CLOSE, 0, 0);
             return 0;
         }
-        for (auto& tab : fWindow.tabs) if (tab->audible || tab->media.known) read(*tab);
+        for (auto& tab : fWindow.tabs) if (tab->audible || tab->media.known) ask(*tab);
         return 0;
     case WM_NOTIFY:
         if (auto* note = reinterpret_cast<NMHDR*>(l); note->code == TTN_GETDISPINFOW) {
@@ -409,8 +419,8 @@ LRESULT MediaPanel::handle(UINT msg, WPARAM w, LPARAM l)
                 const int value = int(SendMessageW(HWND(l), TBM_GETPOS, 0, 0));
                 // While it moves the player follows the volume; a seek waits
                 // for the end of the drag.
-                if (tab && part == Volume && LOWORD(w) != TB_ENDTRACK) read(*tab, "volume", value);
-                if (tab && part == Time && LOWORD(w) != TB_THUMBTRACK && LOWORD(w) != TB_ENDTRACK) read(*tab, "seek", value * 10);
+                if (tab && part == Volume && LOWORD(w) != TB_ENDTRACK) ask(*tab, "volume", value);
+                if (tab && part == Time && LOWORD(w) != TB_THUMBTRACK && LOWORD(w) != TB_ENDTRACK) ask(*tab, "seek", value * 10);
                 return 0;
             }
         return 0;

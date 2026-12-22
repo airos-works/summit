@@ -118,8 +118,8 @@ const std::vector<Setting> kSettings {
     {"clear-form-history", "Clear form history", "autofill", "delete form history, forget forms", D, "Clear Form History", "Form history", "Clear Form History"},
 
     // Languages.
-    {"translation-target", "Translate pages to", "languages", "translation, translate, language", D, "Translate pages and text into"},
-    {"translation-offer", "Offer to translate pages", "languages", "translation, translate, foreign language", D},
+    {"translation-target", "Translate pages to", "languages", "translation, translate, language", All4, "Translate pages and text into"},
+    {"translation-offer", "Offer to translate pages", "languages", "translation, translate, foreign language", All4},
     {"translation-blend", "Translate automatically when Blend in is on", "languages", "translation, automatic translation", D,
         "Translate automatically with downloaded languages when Blend in is on"},
     {"add-rule", "Translation rules", "languages", "always translate, never translate, site rules", A, "Add Rule"},

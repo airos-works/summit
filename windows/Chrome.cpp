@@ -1,5 +1,6 @@
 #include "SinceLastVisit.h"
 #include "Browser.h"
+#include "Translation.h"
 #include "Menu.h"
 #include "Palette.h"
 #include "core/UserAgent.h"
@@ -58,6 +59,10 @@ void Window::layout()
     const bool side = vertical();
     int toolbar = side ? 0 : px(38), bottom = fullscreen ? 0 : toolbar + px(finding ? 88 : 50);
     bool noticed = !notice().empty();
+    noticeButtons.clear();
+    translationShown = translationLook();
+    if (const auto translation = translationNotice())
+        for (const auto& [name, command] : translation->buttons) noticeButtons.emplace_back(wide(name), command);
     noticeRect = noticed ? RECT { 0, bottom, width, bottom + px(36) } : RECT {};
     if (noticed) bottom = noticeRect.bottom;
     toastRect = toast.empty() || fullscreen ? RECT {} : RECT { 0, bottom, width, bottom + px(36) };
@@ -142,6 +147,8 @@ void Window::layout()
     };
     if (tab() && !tab()->failed && (tab()->readerAvailable || tab()->readerActive))
         pageButton(ReaderView, L"\uE736", tab()->readerActive ? L"Leave Reader view (Ctrl+Alt+R)" : L"Reader view (Ctrl+Alt+R)");
+    if (tab() && app.translation && app.translation->offered(*tab()))
+        pageButton(TranslateMenu, L"\uE8C1", app.translation->active(*tab()) ? L"Translated page: original or other languages" : L"Translate this page");
     layoutAddress();
     if (finding) {
         MoveWindow(find, width - px(371), toolbar + px(57), px(237), px(22), TRUE);
@@ -151,7 +158,19 @@ void Window::layout()
     }
     if (noticed && tab() && tab()->captureKinds())
         button(StopCapture, width - px(42), noticeRect.top + px(2), L"\uE71A", L"Stop");
-    else if (noticed) button(DismissNotice, width - px(42), noticeRect.top + px(2), L"\uE711", L"Close this notice");
+    else if (noticed && !noticeButtons.empty()) {
+        // From the right, the first of them leftmost.
+        auto dc = GetDC(hwnd);
+        const Painter painter { dc };
+        int end = width - px(10);
+        for (size_t i = noticeButtons.size(); i--;) {
+            const auto& label = noticeButtons[i].first;
+            RECT area { end - painter.width(smallFont, label) - px(24), noticeRect.top + px(4), end, noticeRect.bottom - px(4) };
+            buttons.push_back({ NoticeButton + unsigned(i), area, nullptr, label.c_str() });
+            end = area.left - px(6);
+        }
+        ReleaseDC(hwnd, dc);
+    } else if (noticed) button(DismissNotice, width - px(42), noticeRect.top + px(2), L"\uE711", L"Close this notice");
     if (!IsRectEmpty(&toastRect)) {
         if (!toastButton.empty()) {
             RECT area { std::max(px(42), width - px(48) - px(28) - int(toastButton.size()) * px(9)), toastRect.top + px(4), width - px(48), toastRect.bottom - px(4) };
@@ -192,6 +211,7 @@ std::wstring Window::notice() const
     // A page using the camera, microphone or screen (#606) comes first.
     if (auto capture = current->captureNotice(); !capture.empty()) return capture;
     if (!current->status.empty()) return current->status;
+    if (const auto translation = translationNotice()) return wide(translation->text);
     const auto& key = current->drmKeySystem;
     if (key.empty() || key == "-") return {};
     auto system = key.starts_with("com.widevine") ? std::string("Widevine")
@@ -201,6 +221,39 @@ std::wstring Window::notice() const
     auto host = AddressHost(current->record.url);
     return wide((host.empty() ? std::string("This site") : DisplayText(host, 80)) + " wants to play protected video ("
         + system + " DRM). Summit for Windows can’t play DRM-protected video, so it won’t play here.");
+}
+
+std::optional<TranslationNotice> Window::translationNotice() const
+{
+    auto* current = tab();
+    if (!current || !app.translation || fullscreen || current->captureKinds() || !current->status.empty()) return std::nullopt;
+    return app.translation->notice(*current);
+}
+
+std::wstring Window::translationLook() const
+{
+    std::wstring look;
+    if (tab() && app.translation && app.translation->offered(*tab())) look = app.translation->active(*tab()) ? L"active" : L"offered";
+    if (const auto notice = translationNotice())
+        for (const auto& [name, command] : notice->buttons) look += L"|" + wide(name);
+    return look;
+}
+
+void Window::translationChanged(Tab& changed)
+{
+    if (&changed != tab() || closing) return;
+    if (translationLook() == translationShown) {
+        // Only the text: how much has come.
+        InvalidateRect(hwnd, &noticeRect, FALSE);
+        return;
+    }
+    // Moving the page would close the list under the address field: later.
+    if (palette && palette->visible()) {
+        SetTimer(hwnd, noticeTimer, 500, nullptr);
+        return;
+    }
+    noticeChanged(changed);
+    if (const auto notice = translationNotice()) announce(wide(notice->text));
 }
 
 // The Tor connection, as the pill beside the tabs says it.
@@ -370,12 +423,15 @@ void Window::paint(HDC target, RECT dirty)
         if (!vertical()) fill({ 0, 0, tabRow.right, px(38) }, strip);
         if (!IsRectEmpty(&noticeRect)) {
             auto message = notice();
-            fill(noticeRect, dark ? RGB(66, 54, 24) : RGB(255, 243, 205));
-            auto words = dark ? RGB(250, 236, 200) : RGB(74, 55, 0);
+            const bool translation = !noticeButtons.empty();
+            fill(noticeRect, translation ? mix(bar, accent, 14) : dark ? RGB(66, 54, 24) : RGB(255, 243, 205));
+            auto words = translation ? ink : dark ? RGB(250, 236, 200) : RGB(74, 55, 0);
             auto kinds = tab() ? tab()->captureKinds() : 0;
             text({ px(10), noticeRect.top, px(38), noticeRect.bottom }, icons, words,
-                kinds & 4 ? L"\uE7F4" : kinds & 2 ? L"\uE714" : kinds ? L"\uE720" : L"\uE7BA");
-            text({ px(42), noticeRect.top, noticeRect.right - px(48), noticeRect.bottom }, smallFont, words,
+                translation ? L"\uE8C1" : kinds & 4 ? L"\uE7F4" : kinds & 2 ? L"\uE714" : kinds ? L"\uE720" : L"\uE7BA");
+            LONG end = noticeRect.right - px(48);
+            for (const auto& b : buttons) if (b.id == NoticeButton) end = b.rect.left - px(10);
+            text({ px(42), noticeRect.top, end, noticeRect.bottom }, smallFont, words,
                 message.c_str(), DT_LEFT);
         }
         if (!IsRectEmpty(&toastRect)) {
@@ -420,6 +476,14 @@ void Window::paint(HDC target, RECT dirty)
                 break;
             }
             if (b.id == ReaderView) selected = tab()->readerActive;
+            if (b.id == TranslateMenu) selected = app.translation->active(*tab());
+            if (b.id >= NoticeButton && b.id < NoticeButton + noticeButtons.size()) {
+                // The first is what the notice is about.
+                const bool main = b.id == NoticeButton && noticeButtons.size() > 1;
+                fill(b.rect, main ? hover == b.id ? mix(accent, ink, 20) : accent : mix(strip, ink, hover == b.id ? 22 : 12), 5);
+                text(b.rect, smallFont, main ? dark ? RGB(16, 24, 26) : RGB(255, 255, 255) : ink, b.help);
+                continue;
+            }
             if (b.id == TorMenu) {
                 const auto& state = app.tor ? app.tor->state() : TorState();
                 auto color = state.ready() ? RGB(38, 120, 78) : state.phase == "failed" ? RGB(168, 48, 48)
@@ -567,6 +631,7 @@ void Window::menu(unsigned kind)
         const bool web = webPage();
         add(page, ReaderView, tab()->readerActive ? L"Leave &Reader view\tCtrl+Alt+R" : L"&Reader view\tCtrl+Alt+R", web && (tab()->readerAvailable || tab()->readerActive));
         add(page, ReaderAlways, L"&Always use Reader on this site", web && !privateMode, web && readerAlways());
+        if (!tor) add(page, TranslatePage, L"&Translate page", web && !tab()->readerActive);
         separator(page);
         add(page, PopVideo, L"&Picture in Picture\tCtrl+Shift+P", web, tab()->popped);
         add(root, MediaMenu, L"&Media controls…");

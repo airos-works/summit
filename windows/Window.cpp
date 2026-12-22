@@ -6,6 +6,7 @@
 #include "core/Shortcuts.h"
 #include "Extensions.h"
 #include "Sync.h"
+#include "Translation.h"
 #include "Menu.h"
 #include "core/UserAgent.h"
 #include <utility>
@@ -243,6 +244,8 @@ void Window::select(size_t index)
     if (!selected->page) focusAddress();
     else SetFocus(selected->keys());
     invalidate();
+    // A page that loaded behind is looked at for its language now.
+    if (app.translation && !selected->loading) app.translation->loaded(*selected);
     accessChanged(selected->id);
     scheduleCleanUp();
     if (!privateMode) app.schedule();
@@ -590,6 +593,8 @@ void Window::command(unsigned id)
             L"Filter lists refresh on each list’s schedule. Summit gets signed lists from github.com. "
             L"Publishers supply lists without a hosted copy and fallback downloads. "
             L"Set Block ads and trackers to Off in Preferences to stop these in regular windows. Private windows still use protection.\n\n"
+            L"When you translate a page in a language for the first time, its language files come from Mozilla. "
+            L"The page’s text stays on this computer.\n\n"
             L"If you connect a Sync vault, Summit checks the storage provider you chose for encrypted changes. "
             L"Disconnect the vault in Summit Sync to stop.",
             L"Summit’s own connections", MB_ICONINFORMATION);
@@ -620,6 +625,11 @@ void Window::command(unsigned id)
         break;
     default:
         if (pageCommand(id)) break;
+        if (id >= NoticeButton && id - NoticeButton < noticeButtons.size()) {
+            const auto chosen = noticeButtons[id - NoticeButton].second;
+            app.translation->command(*tab(), chosen);
+            break;
+        }
         if (app.sinceLastVisit && app.sinceLastVisit->command(id, tab())) break;
         if (id >= CloseUnused && id < CloseUnused + std::size(kCloseUnusedChoices)) {
             profile.tabPreferences.closeUnusedHours = kCloseUnusedChoices[id - CloseUnused];
@@ -830,6 +840,11 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
     case WM_TIMER:
         if (w == fullscreenHintTimer) hideFullscreenHint();
         if (w == toastTimer) hideToast();
+        if (w == noticeTimer) {
+            KillTimer(hwnd, noticeTimer);
+            if (tab()) translationChanged(*tab());
+            mediaChanged();
+        }
         if (w == joinTimer) {
             KillTimer(hwnd, joinTimer);
             if (drag.moving) dropPlace(drag.now, true);
@@ -991,7 +1006,7 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
         else if (id == ReaderView) {
             ClientToScreen(hwnd, &point);
             readerMenu(point);
-        }
+        } else if (id == TranslateMenu) command(id);
         return 0;
     }
     case WM_COPYDATA: {

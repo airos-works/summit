@@ -2,6 +2,7 @@
 #include "PictureInPicture.h"
 #include "Preferences.h"
 #include "Script.h"
+#include "Translation.h"
 #include "core/Commands.h"
 #include "core/PageLinks.h"
 #include "core/LinkPrivacy.h"
@@ -27,7 +28,7 @@ constexpr Entry entries[] = {
     { "show-bookmarks", BookmarksMenu }, { "show-history", HistoryMenu }, { "clear-history", ClearHistory }, { "downloads", Downloads },
     { "extensions", ManageExtensions }, { "copy-address", CopyAddress }, { "copy-clean-link", CopyCleanLink },
     { "copy-markdown", CopyMarkdown }, { "email-page", EmailPage }, { "vertical-tabs", VerticalTabs },
-    { "preferences", Preferences }, { "reader", ReaderView }, { "picture-in-picture", PopVideo }, { "media-controls", MediaMenu }, { "split-view", SplitView }, { "next-pane", NextPane }, { "previous-pane", PreviousPane }, { "add-search-engine", AddEngine },
+    { "preferences", Preferences }, { "reader", ReaderView }, { "picture-in-picture", PopVideo }, { "media-controls", MediaMenu }, { "translate-page", TranslatePage }, { "split-view", SplitView }, { "next-pane", NextPane }, { "previous-pane", PreviousPane }, { "add-search-engine", AddEngine },
 };
 
 // Copy Clean Link's lists, read when it is first used.
@@ -162,6 +163,7 @@ bool Window::available(std::string_view id) const
     if (id == "forward") return tab()->page && WKPageCanGoForward(tab()->page);
     if (id == "reopen-closed-tab") return !privateMode && !app.profile.closedSessions.empty();
     if (id == "reader") return tab()->readerAvailable || tab()->readerActive;
+    if (id == "translate-page") return !tor && !tab()->readerActive;
     if (id == "next-pane" || id == "previous-pane") return shownTiling();
     if (id == "extensions") return !privateMode && app.extensions;
     if (commands::IsSettings(*command)) return !preferencePageFor(commands::Section(*command)).empty();
@@ -184,6 +186,19 @@ bool Window::pageCommand(unsigned id)
     case SplitView: toggleSplit(); return true;
     case ReaderView: current->toggleReader(); return true;
     case PopVideo: app.pip->toggle(*current); return true;
+    case TranslatePage: app.translation->translatePage(*current); return true;
+    case TranslateMenu: {
+        // Under its button, or the pointer when that is gone.
+        POINT point {};
+        GetCursorPos(&point);
+        for (const auto& button : buttons)
+            if (button.id == TranslateMenu) {
+                point = { button.rect.left, button.rect.bottom };
+                ClientToScreen(hwnd, &point);
+            }
+        app.translation->menu(*current, point);
+        return true;
+    }
     case ReaderAlways: setReaderAlways(!readerAlways()); return true;
     case NextPane: stepTile(1); return true;
     case PreviousPane: stepTile(-1); return true;
