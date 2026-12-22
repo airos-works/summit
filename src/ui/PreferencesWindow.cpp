@@ -369,7 +369,7 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
             .Add(fTabsNextToCurrent)
             .Add(fReturnToOpener)
 #if SUMMIT_MODERN_WEBKIT
-            .Add(new ProfileCheckBox("popups-as-tabs", "Open pop-up windows as tabs", state.profile,
+            .Add(new ProfileCheckBox("pop-ups-tabs", "Open pop-up windows as tabs", state.profile,
                 [](const Profile& profile) { return profile.PopUpsAsTabs(false); },
                 [](Profile& profile, bool on) { profile.popUps = on ? "tabs" : "windows"; }))
 #endif
