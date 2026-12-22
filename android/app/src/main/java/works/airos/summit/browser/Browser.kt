@@ -130,6 +130,8 @@ class Browser private constructor(private val appContext: Context) {
   var preview by mutableStateOf<Tab?>(null)
     private set
   val visibleTab get() = preview ?: selected
+  /** Unloads unused pages (#735). */
+  val memorySaver by lazy { MemorySaver(this, handler, appContext) }
   /** Muted sites (#730). */
   val siteSound = SiteSound(this)
   /** Unused tabs, closed and kept in a list (#741). */
@@ -219,10 +221,12 @@ class Browser private constructor(private val appContext: Context) {
     discardPages(keepSelected = false)
   }
 
+  private val memoryInfo = ActivityManager.MemoryInfo().also { appContext.getSystemService(ActivityManager::class.java).getMemoryInfo(it) }
+  /** The device's RAM in bytes, as Android counts it. */
+  val deviceMemory: Long = memoryInfo.totalMem
   val maxLivePages: Int = run {
     val am = appContext.getSystemService(ActivityManager::class.java)
-    val info = ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }
-    val gb = info.totalMem / (1024.0 * 1024 * 1024)
+    val gb = deviceMemory / (1024.0 * 1024 * 1024)
     when {
       am.isLowRamDevice || gb < 3 -> 2
       gb < 5 -> 3
@@ -419,6 +423,7 @@ class Browser private constructor(private val appContext: Context) {
     updateCheck.pause()
     archive.pause()
     energySaver.foreground(false)
+    memorySaver.stop()
     translation.background(true)
     syncForeground = false
     savedDetails.dismiss()
@@ -480,6 +485,7 @@ class Browser private constructor(private val appContext: Context) {
     energySaver.foreground(true)
     visibleTab?.let { show(it) }
     if (tabs.isNotEmpty()) archive.run()
+    memorySaver.start()
   }
 
   fun onTrimMemory(level: Int) {
@@ -1137,7 +1143,8 @@ class Browser private constructor(private val appContext: Context) {
     tab.lastShown = SystemClock.uptimeMillis()
     scheduleBudgetCheck()
     val v = view ?: return
-    val page = tab.page ?: createPage(tab)
+    memorySaver.shown(tab, loading = !tab.live)
+    val page = tab.page ?: createPage(tab).also { memorySaver.schedule() }
     if (v.page !== page) v.setPage(page)
     giveCover(page)
     if (tab !== preview) translation.selected(tab)
@@ -1776,8 +1783,12 @@ class Browser private constructor(private val appContext: Context) {
     if (!handler.hasCallbacks(syncTabState)) handler.post(syncTabState)
   }
 
+  internal fun pagesUnloaded() = scheduleTabSync()
+
   private fun discardPages(keepSelected: Boolean) {
     if (!keepSelected) preview?.let { finishPreview(it, restore = false) }
+    // In front there is time to ask a page whether something was typed in it.
+    else if (host != null) return tabs.filter { it.live && it !== selected && it !== preview }.forEach(memorySaver::unload)
     discardTabs(tabs.toList(), if (keepSelected) selected else null, onChanged = ::scheduleTabSync, discard = ::discard)
   }
 

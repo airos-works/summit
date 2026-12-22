@@ -84,6 +84,11 @@ object SummitCore {
   @JvmStatic external fun webRTCPolicy(privateTab: Boolean): Int
   @JvmStatic external fun extensionPrivacy(regular: String, incognito: String): String
   @JvmStatic external fun setting(key: String): String
+  /** Memory Saver (#735): the ids of the tabs to unload now, and the setting's choices on this device. */
+  @JvmStatic external fun memorySaverTabs(tabs: String, now: Long, used: Long, ram: Long, most: Int, shortage: Long, severe: Boolean): String
+  @JvmStatic external fun memorySaverModes(ram: Long, most: Int): String
+  /** Answers true when the person changed a field of the page. */
+  @JvmStatic external fun editedFormScript(): String
   @JvmStatic external fun forgetExtensionSearchEngine(identifier: String): Boolean
   @JvmStatic external fun setSetting(key: String, value: String): Boolean
   @JvmStatic external fun translationTarget(locale: String, privateTab: Boolean, manual: Boolean): String

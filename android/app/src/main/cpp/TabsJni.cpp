@@ -1,6 +1,8 @@
 // The Android app's bridge to the shared rules for tabs (docs/tabs-and-links.md):
 // names and icons (#712), archived tabs (#741), the tab that already shows a link (#731). Kotlin: works.airos.summit.browser.TabRules.
+#include "core/EnergySaver.h"
 #include "core/FrequentSites.h"
+#include "core/MemorySaver.h"
 #include "core/Profile.h"
 #include "core/TabHygiene.h"
 #include "core/TabOrganizer.h"
@@ -126,4 +128,54 @@ TABS_JNI(jstring, frequentSites)(JNIEnv* env, jclass, jint limit)
     for (const auto& site : summit::FrequentSites(gProfile.history, summit::TabUseNow(), limit))
         sites.push_back({ { "title", site.title }, { "url", site.url } });
     return ToJava(env, sites);
+}
+
+// ---- Memory Saver (#735): MemorySaver.h. Kotlin: core.SummitCore. ----
+
+#define CORE_JNI(ret, name) extern "C" JNIEXPORT ret JNICALL Java_works_airos_summit_core_SummitCore_##name
+
+CORE_JNI(jstring, memorySaverTabs)(JNIEnv* env, jclass, jstring list, jlong now, jlong used, jlong ram, jint most, jlong shortage, jboolean severe)
+{
+    static summit::memory::Pressure pressure = summit::memory::Pressure::None;
+    std::vector<summit::memory::Tab> tabs;
+    for (const auto& entry : List(ToString(env, list))) {
+        summit::memory::Tab tab;
+        tab.tab.id = entry.value("id", uint64_t {});
+        tab.tab.url = entry.value("url", "");
+        tab.tab.lastUsed = entry.value("lastUsed", int64_t {});
+        tab.tab.shown = entry.value("shown", false);
+        tab.tab.audible = entry.value("audible", false);
+        tab.tab.discardable = entry.value("discardable", true);
+        tab.tab.offTheRecord = entry.value("offTheRecord", false);
+        tab.tab.busy = entry.value("busy", false);
+        tab.tab.editedForm = entry.value("editedForm", false);
+        tab.memory = entry.value("memory", uint64_t {});
+        tab.pinned = entry.value("pinned", false);
+        tab.audibleUntil = entry.value("audibleUntil", int64_t {});
+        tab.reopened = entry.value("reopened", int64_t {});
+        tab.switches = entry.value("switches", 0u);
+        tabs.push_back(std::move(tab));
+    }
+    std::lock_guard lock(gLock);
+    auto budget = summit::memory::PhoneBudgetFor(summit::memory::ParseMode(gProfile.memorySaver), ram, most);
+    pressure = summit::memory::PressureOf(used, budget, pressure);
+    const auto needed = summit::memory::WithSystemPressure(budget, used, shortage, severe, pressure);
+    return ToJava(env, summit::memory::TabsToUnload(tabs, now, used, budget, needed, gProfile.keepAwakeSites));
+}
+
+CORE_JNI(jstring, memorySaverModes)(JNIEnv* env, jclass, jlong ram, jint most)
+{
+    using summit::memory::Mode;
+    json modes = json::array();
+    for (const auto mode : { Mode::Off, Mode::Moderate, Mode::Balanced, Mode::Maximum }) {
+        const auto budget = summit::memory::PhoneBudgetFor(mode, ram, most);
+        modes.push_back({ { "mode", summit::memory::ModeName(mode) }, { "label", summit::memory::ModeLabel(mode) },
+            { "awake", budget.awake }, { "minutes", budget.idle / 60000 } });
+    }
+    return ToJava(env, modes);
+}
+
+CORE_JNI(jstring, editedFormScript)(JNIEnv* env, jclass)
+{
+    return env->NewStringUTF(summit::energy::kEditedFormScript);
 }

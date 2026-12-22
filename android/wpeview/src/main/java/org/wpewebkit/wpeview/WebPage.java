@@ -576,6 +576,12 @@ public final class WebPage {
         webKitWebView.setMuted(muted);
     }
 
+    /** The process that shows the page, or 0 when there is none yet or the engine does not tell. */
+    public int getWebProcessId() {
+        checkThread();
+        return destroyed ? 0 : webKitWebView.getWebProcessId();
+    }
+
     /** Whether the page is muted. Once it is destroyed, whether it was then. */
     public boolean isAudioMuted() {
         if (destroyed)

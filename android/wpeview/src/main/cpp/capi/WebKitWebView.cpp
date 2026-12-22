@@ -479,6 +479,7 @@ public:
             JNI::NativeMethod<void(jlong, jlong)>("nativeAuthenticationCancel", nativeAuthenticationCancel),
             JNI::NativeMethod<void(jlong, jboolean)>("nativeSetIsMuted", nativeSetIsMuted),
             JNI::NativeMethod<jboolean(jlong)>("nativeIsMuted", nativeIsMuted),
+            JNI::NativeMethod<jint(jlong)>("nativeGetWebProcessId", nativeGetWebProcessId),
             JNI::NativeMethod<void(jlong, jstring, jint, jint)>("nativeFindSearch", nativeFindSearch),
             JNI::NativeMethod<void(jlong)>("nativeFindFinish", nativeFindFinish),
             JNI::NativeMethod<void(jlong, jlong, jboolean)>(
@@ -659,6 +660,7 @@ private:
     static void nativeAuthenticationCancel(JNIEnv*, jobject, jlong nativePtr, jlong requestId);
     static void nativeSetIsMuted(JNIEnv*, jobject, jlong nativePtr, jboolean muted);
     static jboolean nativeIsMuted(JNIEnv*, jobject, jlong nativePtr);
+    static jint nativeGetWebProcessId(JNIEnv*, jobject, jlong nativePtr);
     static void nativeFindSearch(JNIEnv*, jobject, jlong nativePtr, jstring text, jint options, jint maxMatchCount);
     static void nativeFindFinish(JNIEnv*, jobject, jlong nativePtr);
     static void nativePermissionRequestAnswer(JNIEnv*, jobject, jlong nativePtr, jlong requestId, jboolean allow);
@@ -2842,6 +2844,16 @@ jboolean JNIWebKitWebViewCache::nativeCanGoForward(JNIEnv*, jobject, jlong nativ
 void JNIWebKitWebViewCache::nativeSetIsMuted(JNIEnv*, jobject, jlong nativePtr, jboolean muted)
 {
     webkit_web_view_set_is_muted(JNI::from_jlong<WebKitWebViewBridge>(nativePtr)->m_webView, muted);
+}
+
+// Weak: an engine built without Summit's diagnostics does not have it.
+extern "C" __attribute__((weak)) int webkit_summit_web_view_get_web_process_id(WebKitWebView*);
+
+jint JNIWebKitWebViewCache::nativeGetWebProcessId(JNIEnv*, jobject, jlong nativePtr)
+{
+    if (!webkit_summit_web_view_get_web_process_id)
+        return 0;
+    return webkit_summit_web_view_get_web_process_id(JNI::from_jlong<WebKitWebViewBridge>(nativePtr)->m_webView);
 }
 
 jboolean JNIWebKitWebViewCache::nativeIsMuted(JNIEnv*, jobject, jlong nativePtr)

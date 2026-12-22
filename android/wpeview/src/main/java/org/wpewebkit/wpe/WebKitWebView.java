@@ -245,6 +245,9 @@ public final class WebKitWebView {
             nativeSetIsMuted(mNativePtr, muted);
     }
 
+    /** The process that shows the page, or 0 when there is none or the engine does not tell. */
+    public int getWebProcessId() { return mNativePtr != 0 ? nativeGetWebProcessId(mNativePtr) : 0; }
+
     public boolean isMuted() { return mNativePtr != 0 && nativeIsMuted(mNativePtr); }
 
     /**
@@ -1072,6 +1075,7 @@ public final class WebKitWebView {
     private native void nativeAuthenticationCancel(long nativePtr, long requestId);
     private native void nativeSetIsMuted(long nativePtr, boolean muted);
     private native boolean nativeIsMuted(long nativePtr);
+    private native int nativeGetWebProcessId(long nativePtr);
     private native void nativeFindSearch(long nativePtr, @NonNull String text, int options, int maxMatchCount);
     private native void nativeFindFinish(long nativePtr);
     private native void nativePermissionRequestAnswer(long nativePtr, long requestId, boolean allow);

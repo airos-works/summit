@@ -926,6 +926,16 @@ timers and animation frames are throttled. Android's memory pressure
 in the background, Summit discards that one too, so an idle Summit holds no
 page processes.
 
+**Memory Saver** (#735, Settings › Tabs and appearance) unloads tabs sooner,
+by the shared rules ([tab discarding](tab-discarding.md)) with a phone's
+numbers (`PhoneBudgetFor`): the pages kept and the minutes unused depend on
+the mode and on the device's RAM. Once a minute, while Summit is in front and
+has more than one page, `MemorySaver.kt` adds up its processes' memory off
+the main thread. Summit's own use and Android's shortage (`availMem` against
+twice the threshold) both count, and the heaviest pages go first. A page with
+a form the person typed in, or that plays sound, stays; so it does when Android
+says that memory is low while Summit is in front (`Browser.onTrimMemory`).
+
 With Android's Battery Saver on, web processes start with lazier JavaScript
 optimization (JavaScriptCore's DFG and FTL thresholds 3 and 2 times the
 defaults; `WebProcessService`). On the Find N2 (30 Nov 2026, two rounds each)

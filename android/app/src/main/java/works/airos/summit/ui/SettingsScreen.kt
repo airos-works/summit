@@ -110,13 +110,7 @@ private fun SettingsContent(browser: Browser, page: SettingsPage, onFilterLists:
       ArchiveSettings(browser)
       Toggle("Reduce motion", "reduceMotion")
       Toggle("Unload tabs when memory is low", "unloadWhenMemoryIsLow")
-      Text(
-        "Summit keeps up to ${browser.maxLivePages} pages loaded on this device; other tabs keep their place " +
-          "and load again when you go back to them.",
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(16.dp),
-      )
+      MemorySaverSettings(browser)
       HorizontalDivider(Modifier.padding(vertical = 8.dp))
       EnergySettings(browser)
     }

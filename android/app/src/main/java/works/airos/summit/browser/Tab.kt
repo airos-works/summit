@@ -160,6 +160,8 @@ class Tab(val id: Long, val private: Boolean, url: String, title: String = "", v
   var lastShown: Long = 0
     internal set
 
+  internal val use = MemorySaver.Use()
+
   val live: Boolean get() = page != null
 
   /** As kept with closed tabs. */
