@@ -881,7 +881,12 @@ int main(int argc, char** argv)
         std::fprintf(stderr, "document blocks: %zu hosts, %zu patterns, built in %.0f ms, %.2f us a lookup\n", large.Hosts(), large.Patterns(),
             buildMs, micros);
         Expect(hits == 2, "large index hits");
-        Expect(micros < 50, "lookup in microseconds");
+#if defined(__SANITIZE_ADDRESS__)
+        constexpr double kSlow = 1000; // the sanitizers, on a shared machine
+#else
+        constexpr double kSlow = 50;
+#endif
+        Expect(micros < kSlow, "lookup in microseconds");
     }
     // Differential updates.
     {

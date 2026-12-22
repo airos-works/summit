@@ -37,8 +37,13 @@ std::optional<std::string> attribute(const std::string& tag, const std::string& 
 std::string ExtensionUpdateSource(const nlohmann::json& manifest, const std::string& identifier, const std::string& verifiedCRXIdentity)
 {
     if (!manifest.is_object()) return {};
+    // Anything may be in a manifest.
+    const auto text = [](const nlohmann::json& object, const char* key) {
+        const auto found = object.find(key);
+        return found != object.end() && found->is_string() ? found->get<std::string>() : std::string();
+    };
     if (chromeIdentity(identifier) && verifiedCRXIdentity == identifier) {
-        const auto url = manifest.value("update_url", std::string());
+        const auto url = text(manifest, "update_url");
         if (url == "https://clients2.google.com/service/update2/crx" || url == "http://clients2.google.com/service/update2/crx")
             return "chrome";
         return {};
@@ -46,7 +51,7 @@ std::string ExtensionUpdateSource(const nlohmann::json& manifest, const std::str
     for (const char* key : { "browser_specific_settings", "applications" }) {
         if (!manifest.contains(key) || !manifest[key].is_object()) continue;
         const auto& settings = manifest[key];
-        if (settings.contains("gecko") && settings["gecko"].is_object() && settings["gecko"].value("id", std::string()) == identifier
+        if (settings.contains("gecko") && settings["gecko"].is_object() && text(settings["gecko"], "id") == identifier
             && !identifier.empty())
             return "firefox";
     }

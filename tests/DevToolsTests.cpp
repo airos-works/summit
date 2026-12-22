@@ -48,6 +48,7 @@ static void TestJSON()
     CHECK(FormatJSON("[12345678901234567890123, 1.0, 1e3, -0, \"\\u00e9\\n\\\"{[,:]}\"]", out));
     CHECK_TEXT(out, "[\n  12345678901234567890123,\n  1.0,\n  1e3,\n  -0,\n  \"\\u00e9\\n\\\"{[,:]}\"\n]");
     CHECK(FormatJSON("  \"text\" ", out) && out == "\"text\"");
+    CHECK(FormatJSON("\n\xEF\xBB\xBF\n1", out) && out == "1" && !FormatJSON("\xEF\xBB\xBF\xEF\xBB\xBF" "1", out));
     CHECK(!FormatJSON(std::string_view("1\0]]", 4), out) && DetectBodyKind("", std::string_view("{}\0]]", 5)) != BodyKind::JSON);
     CHECK(FormatJSON("\xEF\xBB\xBF[\r\n1\r\n]", out) && out == "[\n  1\n]");
     CHECK(FormatJSON(")]}'\n{\"a\":1}", out));

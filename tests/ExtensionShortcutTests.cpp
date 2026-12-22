@@ -53,6 +53,8 @@ int main()
     CHECK(ExtensionUpdateSource(manifest, chrome, chrome) == "chrome");
     CHECK(ExtensionUpdateSource(manifest, chrome, "").empty());
     CHECK(ExtensionUpdateSource(nlohmann::json::object(), chrome, chrome).empty());
+    CHECK(ExtensionUpdateSource({ { "update_url", 1 } }, chrome, chrome).empty());
+    CHECK(ExtensionUpdateSource({ { "browser_specific_settings", { { "gecko", { { "id", nullptr } } } } } }, "a@b", "").empty());
     manifest = {{"browser_specific_settings", {{"gecko", {{"id", "addon@darkreader.org"}}}}}};
     CHECK(ExtensionUpdateSource(manifest, "addon@darkreader.org", "") == "firefox");
     CHECK(ExtensionUpdateSource(manifest, "summit-pkg-abcdef", "").empty());

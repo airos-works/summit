@@ -6,18 +6,22 @@
 #include "core/DevToolsFormat.h"
 #include "core/ExtensionBlocklist.h"
 #include "core/ExtensionPackage.h"
+#include "core/ExtensionUpdate.h"
 #include "core/Favicon.h"
 #include "core/FeedPages.h"
 #include "core/Feeds.h"
+#include "core/LiveFolders.h"
 #include "core/Mcp.h"
 #include "core/ReleaseSignature.h"
 #include "core/SafeBrowsing.h"
 #include "core/SyncVault.h"
 #include "core/TranslationModels.h"
+#include "core/UpdateCheck.h"
 #include "core/WebAppManifest.h"
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <nlohmann/json.hpp>
 
 namespace summit::fuzz {
 void Broken(const char* promise)
@@ -93,7 +97,39 @@ void Zip(std::string_view input)
 void ExtensionManifest(std::string_view input)
 {
     ParseExtensionOverrides(std::string(input), "webkit-extension://id/", "id");
+    const auto manifest = nlohmann::json::parse(input, nullptr, false);
+    const std::string chrome(32, 'a');
+    ExtensionUpdateSource(manifest, chrome, chrome);
+    ExtensionUpdateSource(manifest, "a@example.com", "");
     ParseExtensionBlocklist(input);
+}
+
+// The answers of GitHub and the extension stores.
+void Updates(std::string_view input)
+{
+    const std::string text(input);
+    std::string error;
+    ParseRelease(text, error);
+    ParseComparison(text, error);
+    ParseChecksums(input);
+    ParseWindowsInstaller(input, "1.0");
+    ParseAndroidInstaller(input, "arm64-v8a");
+    ParsePackageInfo(input);
+    ParseVersionedPackage(input);
+    const std::string chrome(32, 'a');
+    ChromeUpdateCheckVersion(text, chrome);
+    ChromeUpdateCheckVerdict(text, chrome);
+    CompareExtensionVersions(text, "1.2.3b4");
+}
+
+void LiveFolder(std::string_view input)
+{
+    for (auto service : { live::Service::GitHub, live::Service::GitLab }) {
+        live::Folder folder;
+        folder.service = service;
+        live::State state;
+        live::Read(folder, state, 200, input, 1000);
+    }
 }
 
 void Icon(std::string_view input)
@@ -196,6 +232,7 @@ const std::vector<Target>& Targets()
         { "feed-html", FeedHTML }, { "zip", Zip }, { "extension-manifest", ExtensionManifest }, { "icon", Icon },
         { "svg", Svg }, { "web-app", WebApp }, { "urls", URLs }, { "mcp", McpRequest }, { "signed", Signed },
         { "sync-record", SyncRecord }, { "translation-models", Models }, { "format", Format }, { "source-map", SourceMaps },
+        { "updates", Updates }, { "live-folder", LiveFolder },
     };
     return targets;
 }

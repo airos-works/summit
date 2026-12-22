@@ -347,12 +347,12 @@ std::optional<ParsedFeed> ParseAtom(const XmlNode& root, const std::string& base
 std::optional<ParsedFeed> ParseJSONFeed(std::string_view body, const std::string& base)
 {
     const auto data = json::parse(body, nullptr, false);
-    if (!data.is_object() || !data.value("version", "").starts_with("https://jsonfeed.org/version/")) return {};
-    if (!data.contains("items") || !data["items"].is_array()) return {};
     auto text = [](const json& object, const char* key) {
         auto it = object.find(key);
         return it != object.end() && it->is_string() ? it->get<std::string>() : std::string();
     };
+    if (!data.is_object() || !text(data, "version").starts_with("https://jsonfeed.org/version/")) return {};
+    if (!data.contains("items") || !data["items"].is_array()) return {};
     ParsedFeed feed;
     feed.format = "json";
     feed.title = Plain(text(data, "title"));

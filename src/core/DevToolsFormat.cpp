@@ -540,12 +540,13 @@ FormatResult FormatBody(BodyKind kind, std::string_view body)
 
 bool FormatJSON(std::string_view input, std::string& out)
 {
-    auto text = Trim(SkipBOM(input));
+    auto text = Trim(SkipBOM(Trim(input)));
     const auto guard = GuardPrefix(text);
     const auto prefix = Trim(text.substr(0, guard));
     text.remove_prefix(guard);
-    // The JSON parser takes a NUL for the end of the text.
-    if (text.empty() || text.find('\0') != std::string_view::npos || !nlohmann::json::accept(text)) return false;
+    // The JSON parser takes a NUL for the end of the text, and skips a byte
+    // order mark that is not at the start of the body.
+    if (text.empty() || SkipBOM(text).size() != text.size() || text.find('\0') != std::string_view::npos || !nlohmann::json::accept(text)) return false;
     std::string result;
     result.reserve(text.size() + text.size() / 2);
     if (!prefix.empty()) {

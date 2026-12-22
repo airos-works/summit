@@ -113,6 +113,7 @@ Next</media:description></media:group></entry>
     Check(ParseFeedDate("2026-12-03T10:00:00+01:00") == 1796288400, "RFC 3339 offset");
     Check(ParseFeedDate("03 Dec 2026 99999999:00:00 GMT") == 0 && ParseFeedDate("03 Dec 2000000000 09:00:00 GMT") == 0
         && ParseFeedDate("03 Dec 2026 09:00:00 +99999999999") > 0, "numbers out of range");
+    Check(!ParseFeed(R"({"version":1,"items":[]})", "https://example.com/feed"), "JSON that is no feed");
     Check(ParseFeedDate("yesterday") == 0 && ParseFeedDate("") == 0, "unreadable dates");
 
     // Sanitising.
