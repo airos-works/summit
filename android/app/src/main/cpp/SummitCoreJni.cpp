@@ -664,6 +664,7 @@ SUMMIT_JNI(jstring, setting)(JNIEnv* env, jclass, jstring keyString)
     else if (key == "reduceMotion") value = flag(gProfile.reduceMotion);
     else if (key == "blockNotificationRequests") value = flag(gProfile.blockNotificationRequests);
     else if (key == "memorySaver") value = gProfile.memorySaver;
+    else if (key == "darkPages") value = gProfile.darkPages.enabled ? "true" : "false";
     else if (key == "openTabFirst") value = gProfile.openTabFirst ? "true" : "false";
     else if (key == "switchToOpen") value = flag(gProfile.tabPreferences.switchToOpen != "off");
     else if (key == "closeUnusedHours") value = std::to_string(summit::CloseUnusedHours(gProfile.tabPreferences.closeUnusedHours));
@@ -771,6 +772,7 @@ SUMMIT_JNI(jboolean, setSetting)(JNIEnv* env, jclass, jstring keyString, jstring
     else if (key == "savePasswords") gProfile.savePasswords = on;
     else if (key == "reduceMotion") gProfile.reduceMotion = on;
     else if (key == "blockNotificationRequests") gProfile.blockNotificationRequests = on;
+    else if (key == "darkPages") gProfile.darkPages.enabled = value == "true";
     else if (key == "openTabFirst") gProfile.openTabFirst = value == "true";
     else if (key == "memorySaver") gProfile.memorySaver = summit::memory::ModeName(summit::memory::ParseMode(value));
     // One window here: "all" means the same to a profile used elsewhere.

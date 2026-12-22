@@ -102,6 +102,9 @@ private fun SettingsContent(browser: Browser, page: SettingsPage, onFilterLists:
     SettingsPage.Tabs -> {
       Toggle("Vertical tabs", "verticalTabs", "Show tabs on the left on tablets and unfolded screens.")
       Toggle("Bookmarks bar", "showBookmarksBar", "Show the Bookmarks Bar folder above the vertical tabs.")
+      Toggle("Dark pages", "darkPages", "With Android’s dark theme, show sites without a dark version dark. A site can be left alone in the menu under More.") {
+        browser.darkPages.changed()
+      }
       HorizontalDivider(Modifier.padding(vertical = 8.dp))
       Heading("Tab behavior")
       Toggle("Reopen tabs at start", "restoreSession")

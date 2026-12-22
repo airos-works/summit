@@ -970,6 +970,16 @@ twice the threshold) both count, and the heaviest pages go first. A page with
 a form the person typed in, or that plays sound, stays; so it does when Android
 says that memory is low while Summit is in front (`Browser.onTrimMemory`).
 
+### Dark Pages (#739)
+
+**Settings › Tabs and appearance › Dark pages** (off by default) shows sites
+without a dark version dark while Android's dark theme is on, by the shared
+rules ([Page Tweaks](page-tweaks.md)). `browser/DarkPages.kt` gives each page a
+user style for the patterns of the sites known to be light, so a site seen
+before is dark from its first paint, and a script that learns new ones.
+**⋮ › More** has the site's switch. What private tabs learn is forgotten with
+the last of them; Tor tabs are left alone.
+
 With Android's Battery Saver on, web processes start with lazier JavaScript
 optimization (JavaScriptCore's DFG and FTL thresholds 3 and 2 times the
 defaults; `WebProcessService`). On the Find N2 (30 Nov 2026, two rounds each)

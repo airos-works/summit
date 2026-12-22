@@ -136,6 +136,7 @@ class Browser private constructor(private val appContext: Context) {
   val siteSound = SiteSound(this)
   val linkRules = LinkRules(this, appContext)
   val engines by lazy { OwnEngines(this) }
+  val darkPages by lazy { DarkPages(this, appContext) }
   val commands by lazy { AddressCommands(this, appContext) }
   val capture by lazy { PageCapture(this, appContext) }
   /** Unused tabs, closed and kept in a list (#741). */
@@ -463,6 +464,7 @@ class Browser private constructor(private val appContext: Context) {
       if (state and 1 != 0) {
         syncedSettings++
         siteSound.changed()
+        darkPages.changed()
         contentBlocker.refreshPolicies()
         fingerprinting.refreshPolicies()
         hardened.refreshPolicies()
@@ -1231,6 +1233,7 @@ class Browser private constructor(private val appContext: Context) {
     scheduleBudgetCheck()
     applySettings(tab)
     contentBlocker.attachEmbeds(tab, page)
+    darkPages.apply(tab, page)
     // What changed since the last visit (docs/since-last-visit.md).
     SinceLastVisit.attach(tab, page)
     // Login forms go to the device's autofill service (#487); private and Tor tabs are filled but never saved.
@@ -1618,6 +1621,7 @@ class Browser private constructor(private val appContext: Context) {
     privateContext?.destroy()
     privateContext = null
     fingerprinting.privateContextEnded()
+    darkPages.privateEnded()
     if (showingPrivate && selected?.private != true) showingPrivate = false
   }
 
