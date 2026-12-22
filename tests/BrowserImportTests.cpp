@@ -238,13 +238,19 @@ static void WindowsTests(const fs::path& work)
     {
         const auto got = Read(*home, Passwords, helpers);
         CHECK(Logins(got) == "https://a.example ann new way\nhttps://b.example bob old way\n");
-        CHECK(got.notes.size() == 2 && Tells(got, "2 passwords from Google Chrome were not imported: Google Chrome locks them so that only it can open them. To bring them, export"));
+        CHECK(got.notes.size() == 2 && Tells(got, "2 passwords from Google Chrome were not imported: Google Chrome locks them so that only Google Chrome can open them. To bring them, export"));
         CHECK(Tells(got, "1 password from Google Chrome was not imported: the saved data is damaged"));
     }
     helpers.unprotect = [](std::string_view, std::string&) { return false; };
     {
         const auto got = Read(*home, Passwords, helpers);
         CHECK(got.logins.empty() && Tells(got, "4 passwords from Google Chrome were not imported: Windows could not unlock their key."));
+    }
+    // One password is "it".
+    CHECK(Execute(root / "Default/Login Data", "DELETE FROM logins WHERE username_value <> 'cat';"));
+    {
+        const auto got = Read(*home, Passwords, helpers);
+        CHECK(got.notes.size() == 1 && Tells(got, "1 password from Google Chrome was not imported: Google Chrome locks it so that only Google Chrome can open it. To bring it, export"));
     }
 }
 
@@ -269,7 +275,7 @@ static void FirefoxTests(const fs::path& fixtures, const fs::path& work)
         CHECK(Logins(unlocked) == kLogins && asked == 2 && first && unlocked.notes.empty());
         helpers.primaryPassword = [](bool) { return std::nullopt; };
         const auto refused = Read(At(Family::Firefox, closed, work), Passwords, helpers);
-        CHECK(refused.logins.empty() && refused.notes.size() == 1 && refused.notes[0] == "3 passwords from Firefox were not imported: they need its primary password.");
+        CHECK(refused.logins.empty() && refused.notes.size() == 1 && refused.notes[0] == "3 passwords from Firefox were not imported: they need Firefox’s primary password.");
     }
     auto helpers = Quiet();
     const auto got = Read(At(Family::Firefox, work / "firefox", work), Cookies | OpenTabs, helpers);
@@ -323,7 +329,7 @@ static void FalkonTests(const fs::path& fixtures, const fs::path& work)
     CHECK(Logins(got) == "http://shop.example:8099 ann pw1\nhttps://bank.example bob pw2\n");
     CHECK(got.cookies.size() == 3 && FindCookie(got, ".shop.example", "wide") && FindCookie(got, ".shop.example", "wide")->value == "all");
     CHECK(got.windows.size() == 1 && got.windows[0].tabs.size() == 2 && got.windows[0].selected == 1 && got.windows[0].tabs[1].title == "news.example /second?q=1 ä");
-    CHECK(got.notes.size() == 1 && Tells(got, "1 password from Falkon was not imported"));
+    CHECK(got.notes.size() == 1 && got.notes[0] == "1 password from Falkon was not imported: Falkon’s master password protects it. Export it in Falkon’s password manager.");
 }
 
 static void DiscoveryTests(const fs::path& work)

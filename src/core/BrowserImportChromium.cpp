@@ -113,14 +113,16 @@ struct Refused {
     {
         const auto& name = job.source.browser;
         const auto open = [&](size_t n) { return Count(n, one, many) + " from " + name + (n == 1 ? " was not imported: " : " were not imported: "); };
-        const char* instead = passwords
-            ? " To bring them, export the passwords to a CSV file in its settings, then import that file in Summit."
-            : " You will need to sign in to those sites again.";
-        if (const auto n = count[AppBound]) job.Note(open(n) + name + " locks them so that only it can open them." + instead);
+        const auto them = [](size_t n) { return std::string(n == 1 ? "it" : "them"); };
+        const auto their = [](size_t n) { return std::string(n == 1 ? "its" : "their"); };
+        if (const auto n = count[AppBound])
+            job.Note(open(n) + name + " locks " + them(n) + " so that only " + name + " can open " + them(n) + "."
+                + (passwords ? " To bring " + them(n) + ", export the passwords to a CSV file in " + name + "’s settings, then import that file in Summit."
+                             : std::string(" You will need to sign in to ") + (n == 1 ? "that site" : "those sites") + " again."));
         if (const auto n = count[NoKeyring])
-            job.Note(open(n) + "the desktop’s keyring did not give their key. Unlock the keyring and import again.");
+            job.Note(open(n) + "the desktop’s keyring did not give " + their(n) + " key. Unlock the keyring and import again.");
         if (const auto n = count[NoWindowsKey])
-            job.Note(open(n) + "Windows could not unlock their key. Only the user who saved them, on the same PC, can.");
+            job.Note(open(n) + "Windows could not unlock " + their(n) + " key. Only the user who saved " + them(n) + ", on the same PC, can.");
         if (const auto n = count[Damaged]) job.Note(open(n) + "the saved data is damaged or in a newer format.");
     }
 };

@@ -248,7 +248,7 @@ void ReadLogins(Job& job)
     const auto unlocked = OpenKeys(job, keys, error);
     if (unlocked == Unlocked::Cancelled)
         return job.Note(Count(rows.size(), "password", "passwords") + " from " + name + (rows.size() == 1 ? " was" : " were")
-            + " not imported: they need its primary password.");
+            + " not imported: " + (rows.size() == 1 ? "it needs " : "they need ") + name + "’s primary password.");
     if (unlocked == Unlocked::No) return job.CouldNotRead("passwords", error);
     std::stable_sort(rows.begin(), rows.end(), [](const auto& a, const auto& b) { return a.changed > b.changed; });
     LoginList list(job.out);
@@ -533,7 +533,8 @@ void ReadFalkon(Job& job, uint32_t kinds)
             }
             if (sealed)
                 job.Note(Count(sealed, "password", "passwords") + " from Falkon" + (sealed == 1 ? " was" : " were")
-                    + " not imported: Falkon’s master password protects them. Export them in Falkon’s password manager.");
+                    + " not imported: Falkon’s master password protects " + (sealed == 1 ? "it. Export it" : "them. Export them")
+                    + " in Falkon’s password manager.");
         }
     }
     if ((kinds & Cookies) && !job.Cancelled()) ReadChromiumCookies(job);
