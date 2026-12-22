@@ -46,11 +46,46 @@ void Window::restoreChrome(const summit::WindowSession& saved)
     updateChrome(true);
 }
 
+// ---------------------------------------------------------------- scrolled away (#732)
+
+summit::ChromeReveal::Shown Window::chromeShown() const
+{
+    auto shown = fReveal.shown();
+    shown.top &= !fScrolled.Hidden();
+    return shown;
+}
+
+bool Window::chromeTracksPointer() const
+{
+    return chromeHides() || fBrowser->profile().hideToolbarWhileScrolling;
+}
+
+void Window::pageScrolled(const summit::scrollchrome::Position& position)
+{
+    // Compact and Focus Mode have their own rules.
+    if (!fDelegate || fReveal.hides() || fPageFullscreen || !fBrowser->profile().hideToolbarWhileScrolling)
+        return;
+    const auto use = fDelegate->chromeInUse();
+    if (!fScrolled.Hidden())
+        fScrolled.SetHeight(use.top);
+    const bool over = fPointerY >= 0 && fPointerY <= (fScrolled.Hidden() ? 2 : use.top);
+    bool changed = fScrolled.SetNeeded(use.held || over);
+    changed |= fScrolled.Scrolled(position, Now());
+    if (changed)
+        fDelegate->chromeChanged();
+}
+
+void Window::showScrolledChrome()
+{
+    if (fScrolled.Show() && fDelegate)
+        fDelegate->chromeChanged();
+}
+
 void Window::updateChrome(bool modeChanged)
 {
     const summit::ChromeReveal::Modes modes { fCompact, fFocus, fBrowser->profile().verticalTabs && fWebApp.empty(),
         fPageFullscreen || fType == "popup" };
-    const bool changed = fReveal.setModes(modes);
+    const bool changed = fReveal.setModes(modes) | fScrolled.Show();
     timeChrome();
     if ((changed || modeChanged) && fDelegate)
         fDelegate->chromeChanged();
@@ -64,7 +99,7 @@ void Window::setPageFullscreen(bool fullscreen)
 
 void Window::revealChrome(bool top, bool side)
 {
-    const bool changed = fReveal.reveal(top, side);
+    const bool changed = fReveal.reveal(top, side) | (top && fScrolled.Show());
     timeChrome();
     if (changed && fDelegate)
         fDelegate->chromeChanged();
@@ -72,6 +107,9 @@ void Window::revealChrome(bool top, bool side)
 
 void Window::chromePointerMoved(double x, double y, double width, double height)
 {
+    fPointerY = y;
+    if (y < 2 && fScrolled.Hidden())
+        showScrolledChrome();
     if (!fReveal.hides())
         return;
     fReveal.pointerMoved(x, y, width, height, Now());
@@ -80,6 +118,7 @@ void Window::chromePointerMoved(double x, double y, double width, double height)
 
 void Window::chromePointerLeft()
 {
+    fPointerY = -1;
     if (!fReveal.hides())
         return;
     fReveal.pointerLeft(Now());

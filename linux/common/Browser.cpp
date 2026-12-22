@@ -432,6 +432,11 @@ void Window::select(Tab& tab, const std::set<Tab*>& highlighted)
         // from the one shown (or selected from it later) returns there
         // when it closes, while Preferences say so.
         const int64_t now = summit::TabUseNow();
+        // Its video goes to the Picture in Picture window (#719), unless it
+        // stays in sight in a tile, or is closing.
+        if (fSelected && fSelected != fRemoving && (!before || tilingOf(tab) != before) && fBrowser->fPageTools)
+            fBrowser->fPageTools->tabLeft(*fSelected);
+        showScrolledChrome();
         if (fSelected) {
             fSelected->fLastUsed = now;
             if (tab.fOpenerId == fSelected->fId)
@@ -468,6 +473,8 @@ void Window::select(Tab& tab, const std::set<Tab*>& highlighted)
         if (fBrowser->fTranslation)
             fBrowser->fTranslation->tabLoaded(tab);
         fBrowser->passkeys().tabSelected(*this);
+        if (fBrowser->fPageTools)
+            fBrowser->fPageTools->tabShown(tab);
         if (fDelegate && (before || shownTiling()))
             fDelegate->tilingChanged();
         fBrowser->tabsChanged();
@@ -2126,6 +2133,7 @@ std::string Browser::open(WPEDisplay* display)
     fTranslation = std::make_unique<Translation>(*this);
     fElementPicker = std::make_unique<ElementPicker>(*this);
     fPictureInPicture = std::make_unique<PictureInPicture>(*this);
+    fPageTools = std::make_unique<PageTools>(*this);
     if (fAutomation)
         startAutomation();
     // Off unless Preferences › General › Debugging Tools (or SUMMIT_MCP)
@@ -3885,6 +3893,8 @@ void Browser::applySettings()
     // Website colours and Page Tweaks (#643, #637).
     if (fLook)
         fLook->settingsChanged();
+    if (fPageTools)
+        fPageTools->settingsChanged();
     // Pages share fSettings (or fScriptsOffSettings), so they have the rest
     // already; the autoplay, GPC and HTTPS policies (a navigation's website
     // policies) and hardened mode apply from each page's next load.
@@ -4195,6 +4205,8 @@ void Browser::destroyPage(Tab& tab, bool keepState)
 {
     if (fPictureInPicture)
         fPictureInPicture->pageDestroyed(tab);
+    if (fPageTools)
+        fPageTools->pageGone(tab);
     if (!keepState && tab.fPlaceholder) {
         webkit_web_view_try_close(tab.fPlaceholder);
         g_clear_object(&tab.fPlaceholder);
@@ -6552,6 +6564,8 @@ void Browser::setDesktopDark(bool dark)
 {
     if (WPESettings* settings = fDisplay ? wpe_display_get_settings(fDisplay) : nullptr)
         wpe_settings_set_boolean(settings, WPE_SETTING_DARK_MODE, dark, WPE_SETTINGS_SOURCE_PLATFORM, nullptr);
+    if (fPageTools)
+        fPageTools->setDesktopDark(dark);
 }
 
 void Browser::applyOverrideColors(WebKitWebView* view)
@@ -6588,6 +6602,8 @@ void Browser::configurePage(Tab& tab)
     fTranslation->pageCreated(view);
     fElementPicker->pageCreated(view);
     fPictureInPicture->pageCreated(view);
+    fPageTools->pageCreated(view, tab);
+    fPageTools->pageStarting(tab);
     fPages->installHistoryScript(view);
     addFollowerScript(view);
     addSelectionScript(view);
@@ -6609,6 +6625,7 @@ void Browser::configurePage(Tab& tab)
             // CNAME uncloaking's hosts are looked for once a load started (#484).
             summit::ContentBlockerService::Shared().PageLoadStarted();
             tab->fLoading = true;
+            browser.fPageTools->pageStarting(*tab);
             tab->fAwaitingHistoryTitle.clear();
             tab->fCrashed = false;
             browser.fExtensions->readerPageChanged(*tab, false);
@@ -6635,6 +6652,7 @@ void Browser::configurePage(Tab& tab)
             // The last document's login form went with it.
             browser.fPasswords->pageChanged(*tab);
             browser.fAutoFill->pageChanged(*tab);
+            browser.fPageTools->pageCommitted(*tab);
             // Another page than Safe Browsing's warning (or the off-the-record
             // prompt, under about:blank#off-the-record): its links are dead.
             if (const char* uri = webkit_web_view_get_uri(view); !tab->fSafetyToken.empty()
@@ -6793,6 +6811,8 @@ void Browser::configurePage(Tab& tab)
         g_warning("Summit: the web process of tab %" G_GUINT64_FORMAT " ended (%d)", tab->fId, reason);
         tab->fLoading = false;
         tab->fCrashed = true;
+        Browser::shared().fPageTools->pageGone(*tab);
+        tab->window().showScrolledChrome();
         if (std::exchange(tab->fUnresponsive, false))
             Browser::shared().unresponsiveChanged(*tab);
         // Ended before the tab's first page had loaded, the engine forgets
@@ -6840,7 +6860,21 @@ void Browser::configurePage(Tab& tab)
         browser.createPage(created, view);
         return created.fView;
     }));
-    connect("ready-to-show", G_CALLBACK(+[](WebKitWebView*, Tab* tab) {
+    connect("ready-to-show", G_CALLBACK(+[](WebKitWebView* view, Tab* tab) {
+        // A window with a size of its own, where Preferences keep it one (#740).
+        if (auto* properties = webkit_web_view_get_window_properties(view); properties && !Browser::shared().profile().PopUpsAsTabs(true)) {
+            WebKitRectangle size {};
+            webkit_window_properties_get_geometry(properties, &size);
+            if (size.width > 0 || size.height > 0) {
+                Browser::shared().moveToSmallWindow(*tab);
+                if (tab->window().fSmall) {
+                    if (tab->window().delegate())
+                        tab->window().delegate()->setWindowSize(std::clamp(size.width > 0 ? size.width : 520, 320, 2000),
+                            std::clamp(size.height > 0 ? size.height : 720, 240, 1600) + 48);
+                    return;
+                }
+            }
+        }
         tab->window().select(*tab);
         // A small window's (#716), in another window.
         if (Window* focused = Browser::shared().fFocused; focused && focused->fSmall && focused != &tab->window() && focused->find(tab->fOpenerId)
@@ -7594,6 +7628,7 @@ void Browser::forgetSite(const std::string& site)
         std::erase_if(profile.trustedCertificates, [&](const auto& certificate) { return summit::RegistrableDomain(certificate.host) == site; });
     };
     forget(fProfile);
+    fPageTools->sitesChanged();
     dropTabChanges();
     fSinceLastVisit->forgetSite(site);
     // "Always for this site" of its embeds, and a visit despite the blocked page warning (#636).

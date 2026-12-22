@@ -846,6 +846,7 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     g_menu_append(section, "Reopen Closed Tab", "win.reopen-tab");
     g_menu_append(section, "Open File…", "win.open-file");
     g_menu_append(section, "Share…", "win.share");
+    g_menu_append(section, "E-mail Page Address", "win.email-page");
     g_menu_append_section(menu, nullptr, G_MENU_MODEL(section));
     g_object_unref(section);
     section = g_menu_new();
@@ -877,6 +878,12 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     g_menu_append_submenu(section, "Accessibility", G_MENU_MODEL(aids));
     g_object_unref(aids);
     g_menu_append(section, "Find…", "win.find");
+    g_menu_append(section, "Find and Replace…", "win.find-replace");
+    auto* selection = g_menu_new();
+    g_menu_append(selection, "Use Selection for Find", "win.find-selection");
+    g_menu_append(selection, "Jump to Selection", "win.jump-to-selection");
+    g_menu_append_submenu(section, "Selection", G_MENU_MODEL(selection));
+    g_object_unref(selection);
     // The page's largest video (as air/OS's View menu).
     AppendItem(section, "Picture in Picture", "win.picture-in-picture", "largest");
     auto* speech = g_menu_new();
@@ -1291,6 +1298,7 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     gtk_box_append(GTK_BOX(content), fNotice);
     gtk_box_append(GTK_BOX(content), toasts);
     gtk_box_append(GTK_BOX(content), fFindBar);
+    gtk_box_append(GTK_BOX(content), buildReplaceBar());
 
     fToolbarView = adw_toolbar_view_new();
     gtk_widget_add_css_class(fToolbarView, "summit-window-bars");
@@ -2139,6 +2147,7 @@ void BrowserWindow::installActions()
         { "find", [](BrowserWindow* self, GVariant*) {
             if (!SearchInPreferences(GTK_WINDOW(self->fWindow))) self->showFindBar(true);
         } },
+        { "find-replace", [](BrowserWindow* self, GVariant*) { self->showReplaceBar(true); } },
         { "find-next", [](BrowserWindow* self, GVariant*) { self->find(true, true); } },
         { "find-previous", [](BrowserWindow* self, GVariant*) { self->find(false, true); } },
         { "zoom-in", [](BrowserWindow* self, GVariant*) {
@@ -2603,6 +2612,22 @@ void BrowserWindow::installActions()
         { "add-to-folder", [](BrowserWindow* self, GVariant*) { self->addToFolder(); } },
         { "check-updates", [](BrowserWindow* self, GVariant*) { browser().checkForUpdates(true, self->fModel); } },
         { "run-setup", [](BrowserWindow* self, GVariant*) { self->showFirstRun(false); } },
+        { "email-page", [](BrowserWindow* self, GVariant*) {
+            if (auto* tab = self->selectedTab())
+                browser().emailPage(*tab);
+        } },
+        { "find-selection", [](BrowserWindow* self, GVariant*) {
+            if (auto* tab = self->selectedTab())
+                browser().selectionForFind(*tab, [window = self->fModel->id()](const std::string& text) {
+                    for (auto& each : browser().windows())
+                        if (each->id() == window && each->delegate())
+                            static_cast<BrowserWindow*>(each->delegate())->useForFind(text);
+                });
+        } },
+        { "jump-to-selection", [](BrowserWindow* self, GVariant*) {
+            if (auto* tab = self->selectedTab())
+                browser().jumpToSelection(*tab);
+        } },
         { "share", [](BrowserWindow* self, GVariant*) {
             if (auto* tab = self->selectedTab())
                 browser().sharePage(*tab);
@@ -4226,14 +4251,15 @@ std::string_view CommandAction(std::string_view id)
         {"new-tor-window", "app.new-tor-window"}, {"new-tor-circuit", "win.new-tor-connection"},
         {"reopen-closed-tab", "win.reopen-tab"}, {"close-tab", "win.close-tab"}, {"reload", "win.reload"},
         {"reader", "win.reader"}, {"picture-in-picture", "win.picture-in-picture"}, {"translate-page", "win.translate-page"},
-        {"find", "win.find"}, {"print", "win.print"}, {"save-page", "win.save-page"}, {"save-pdf", "win.save-pdf"},
+        {"find", "win.find"}, {"find-replace", "win.find-replace"}, {"print", "win.print"}, {"save-page", "win.save-page"}, {"save-pdf", "win.save-pdf"},
         {"view-source", "win.view-source"}, {"developer-tools", "win.inspector"}, {"responsive-design", "win.responsive-design"},
         {"zoom-in", "win.zoom-in"}, {"zoom-out", "win.zoom-out"}, {"actual-size", "win.zoom-reset"}, {"bookmark", "win.bookmark"},
         {"show-bookmarks", "win.show-bookmarks"}, {"show-history", "win.history"}, {"clear-history", "app.clear-data"},
         {"downloads", "win.downloads"}, {"extensions", "win.extensions"}, {"add-reading-list", "win.add-reading-list"},
         {"show-reading-list", "win.reading-list"}, {"feeds", "win.feeds"}, {"privacy-report", "win.privacy-report"},
         {"copy-clean-link", "win.copy-clean-link"}, {"copy-address", "win.copy-address"}, {"copy-markdown", "win.copy-markdown"},
-        {"copy-highlight-link", "win.copy-highlight-link"}, {"start-speaking", "win.start-speaking"}, {"share", "win.share"},
+        {"copy-highlight-link", "win.copy-highlight-link"}, {"start-speaking", "win.start-speaking"}, {"share", "win.share"}, {"email-page", "win.email-page"},
+        {"find-selection", "win.find-selection"}, {"jump-to-selection", "win.jump-to-selection"},
         {"install-app", "win.install-app"}, {"vertical-tabs", "win.vertical-tabs"}, {"bookmarks-bar", "win.bookmarks-bar"},
         {"compact-mode", "win.compact-mode"}, {"focus-mode", "win.focus-mode"}, {"task-manager", "win.task-manager"},
         {"lock-private-windows", "win.lock-private-windows"}, {"preferences", "app.preferences"},
@@ -4341,9 +4367,19 @@ void BrowserWindow::focusAddressField()
 
 void BrowserWindow::showFindBar(bool show)
 {
+    if (show)
+        showReplaceBar(false);
     gtk_search_bar_set_search_mode(GTK_SEARCH_BAR(fFindBar), show);
     if (show)
         gtk_widget_grab_focus(fFindEntry);
+}
+
+// Use Selection for Find (#740): Find Next looks for it, and an open bar
+// shows it; nothing moves in the page yet.
+void BrowserWindow::useForFind(const std::string& text)
+{
+    fFindQuietly = text;
+    gtk_editable_set_text(GTK_EDITABLE(fFindEntry), text.c_str());
 }
 
 void BrowserWindow::find(bool forward, bool again)
@@ -4351,6 +4387,10 @@ void BrowserWindow::find(bool forward, bool again)
     Tab* tab = selectedTab();
     if (!tab || !tab->view())
         return;
+    if (!again && !fFindQuietly.empty() && fFindQuietly == gtk_editable_get_text(GTK_EDITABLE(fFindEntry))
+        && !gtk_search_bar_get_search_mode(GTK_SEARCH_BAR(fFindBar)))
+        return;
+    fFindQuietly.clear();
     auto* controller = webkit_web_view_get_find_controller(tab->view());
     std::string text = gtk_editable_get_text(GTK_EDITABLE(fFindEntry));
     if (text.empty()) {
@@ -4449,6 +4489,7 @@ void BrowserWindow::tabSelected(Tab& tab)
     gtk_widget_set_visible(fStatus, FALSE);
     if (gtk_search_bar_get_search_mode(GTK_SEARCH_BAR(fFindBar)))
         gtk_search_bar_set_search_mode(GTK_SEARCH_BAR(fFindBar), FALSE);
+    showReplaceBar(false);
     // The new tab's website colour (#643) and the cards of the others (#646).
     if (browser().profile().useWebsiteColors)
         websiteColorChanged();
@@ -4474,6 +4515,9 @@ void BrowserWindow::tabChanged(Tab& tab, unsigned changes)
         return;
     if (changes & AddressChanged)
         updateAddress();
+    // Another page: its fields.
+    if ((changes & LoadingChanged) && !tab.loading() && fReplace.active())
+        fReplace.start(tab);
     if (changes & (TitleChanged | LoadingChanged | ProgressChanged | HistoryChanged | AddressChanged | SecurityChanged | ReaderChanged))
         updateToolbar();
     else if (changes & CaptureChanged)

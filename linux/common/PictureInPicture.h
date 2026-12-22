@@ -51,7 +51,13 @@ public:
 
     void pageCreated(WebKitWebView*);
     // The tab's video (the page script's token) in the window.
-    void start(Tab&, const std::string& token);
+    // automatic: because the tab was left (#719), not asked for.
+    void start(Tab&, const std::string& token, bool automatic = false);
+    // The tab is shown again: the video goes on in it, and the window closes.
+    void putBack() { end(true); }
+    // The tab a page's message is from: of a page and those it opened, which
+    // share their user content, the one shown.
+    Tab* tabFor(WebKitUserContentManager*) const;
     // The tab's largest video (the menus' Picture in Picture).
     void startLargest(Tab&);
     // The video under the tab's last right click, if just now.
@@ -78,7 +84,6 @@ private:
     static void message(WebKitUserContentManager*, JSCValue*, PictureInPicture*);
     static void frameArrived(WebKitWebView*, int width, int height, const guint8* pixels, gboolean paused, double time, double duration,
         double volume, gboolean muted, gpointer self);
-    Tab* tabFor(WebKitUserContentManager*) const;
     Tab* current() const;
     // The window goes; the page is told unless it ended it.
     void end(bool tellPage);

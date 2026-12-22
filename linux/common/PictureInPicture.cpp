@@ -116,7 +116,7 @@ void PictureInPicture::message(WebKitUserContentManager* manager, JSCValue* valu
         self->stop();
 }
 
-void PictureInPicture::start(Tab& tab, const std::string& token)
+void PictureInPicture::start(Tab& tab, const std::string& token, bool automatic)
 {
     if (!ValidToken(token) || !tab.view() || !viewFactory)
         return;
@@ -128,6 +128,8 @@ void PictureInPicture::start(Tab& tab, const std::string& token)
         return;
     fTab = tab.id();
     fWebView = tab.view();
+    if (!automatic)
+        Browser::shared().pageTools().openedByHand(tab);
     // Its media card goes while the window shows the video (#646).
     Browser::shared().look().pictureInPictureChanged();
     webkit_summit_web_view_set_picture_in_picture_handler(fWebView, &PictureInPicture::frameArrived, this);
@@ -185,6 +187,7 @@ void PictureInPicture::frameArrived(WebKitWebView* view, int width, int height, 
     // The engine ended it: the video went away or the page left it.
     if (!width || !pixels) {
         self->end(false);
+        Browser::shared().pageTools().windowClosed(false);
         return;
     }
     PictureInPictureState state;
@@ -217,16 +220,19 @@ void PictureInPicture::back()
             delegate->presentWindow();
     }
     end(true);
+    Browser::shared().pageTools().windowClosed(false);
 }
 
 void PictureInPicture::closed()
 {
     end(true);
+    Browser::shared().pageTools().windowClosed(true);
 }
 
 void PictureInPicture::stop()
 {
     end(true);
+    Browser::shared().pageTools().windowClosed(false);
 }
 
 void PictureInPicture::end(bool tellPage)

@@ -112,6 +112,14 @@ void Browser::sharePage(Tab& tab)
     delegate->showShareMenu(share);
 }
 
+void Browser::emailPage(Tab& tab)
+{
+    const std::string url = tab.url();
+    if (url.rfind("https://", 0) && url.rfind("http://", 0))
+        return;
+    openExternal(tab, "mailto:?subject=" + MailtoEncode(tab.title()) + "&body=" + MailtoEncode(protections().cleanForSharing(url)), true, true);
+}
+
 void Browser::answerShare(ShareRequest& share, bool shared)
 {
     if (share.answered)

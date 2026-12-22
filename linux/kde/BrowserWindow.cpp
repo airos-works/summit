@@ -1165,14 +1165,14 @@ BrowserWindow::BrowserWindow(bool isPrivate, bool tor)
     m_findEntry->setMaximumWidth(320);
     m_findEntry->installEventFilter(this);
     auto* previous = new QToolButton(m_findBar);
-    previous->setIcon(QIcon::fromTheme(QStringLiteral("go-up")));
+    previous->setIcon(QIcon::fromTheme(QStringLiteral("go-up"), style()->standardIcon(QStyle::SP_ArrowUp)));
     previous->setAutoRaise(true);
     auto* next = new QToolButton(m_findBar);
-    next->setIcon(QIcon::fromTheme(QStringLiteral("go-down")));
+    next->setIcon(QIcon::fromTheme(QStringLiteral("go-down"), style()->standardIcon(QStyle::SP_ArrowDown)));
     next->setAutoRaise(true);
     m_findCount = new QLabel(m_findBar);
     auto* closeFind = new QToolButton(m_findBar);
-    closeFind->setIcon(QIcon::fromTheme(QStringLiteral("dialog-close")));
+    closeFind->setIcon(QIcon::fromTheme(QStringLiteral("dialog-close"), style()->standardIcon(QStyle::SP_TitleBarCloseButton)));
     closeFind->setAutoRaise(true);
     findLayout->addWidget(m_findEntry);
     findLayout->addWidget(previous);
@@ -1182,6 +1182,7 @@ BrowserWindow::BrowserWindow(bool isPrivate, bool tor)
     findLayout->addWidget(closeFind);
     m_findBar->setVisible(false);
     layout->addWidget(m_findBar);
+    layout->addWidget(buildReplaceBar(central));
     connect(m_findEntry, &QLineEdit::textChanged, this, [this] { find(true, false); });
     connect(m_findEntry, &QLineEdit::returnPressed, this, [this] { find(!(QApplication::keyboardModifiers() & Qt::ShiftModifier), true); });
     connect(previous, &QToolButton::clicked, this, [this] { find(false, true); });
@@ -1771,6 +1772,10 @@ void BrowserWindow::buildMenus()
         if (auto* tab = selectedTab())
             browser().sharePage(*tab);
     }, "document-share");
+    add(file, QStringLiteral("E-&mail Page Address"), {}, [this] {
+        if (auto* tab = selectedTab())
+            browser().emailPage(*tab);
+    }, "mail-message-new");
     file->addSeparator();
     m_installApp = add(file, QStringLiteral("Install as &App…"), {}, [this] {
         if (auto* tab = selectedTab())
@@ -1813,6 +1818,18 @@ void BrowserWindow::buildMenus()
     auto* edit = menuBar()->addMenu(QStringLiteral("&Edit"));
     addTabEditMenu(edit);
     add(edit, QStringLiteral("&Find…"), { QKeySequence::Find, QKeySequence(Qt::Key_Slash) }, [this] { showFindBar(true); }, "edit-find");
+    add(edit, QStringLiteral("Find and &Replace…"), {}, [this] { showReplaceBar(true); }, "edit-find-replace");
+    add(edit, QStringLiteral("&Use Selection for Find"), {}, [this] {
+        if (auto* tab = selectedTab())
+            browser().selectionForFind(*tab, [window = QPointer<BrowserWindow>(this)](const std::string& text) {
+                if (window)
+                    window->useForFind(text);
+            });
+    });
+    add(edit, QStringLiteral("&Jump to Selection"), {}, [this] {
+        if (auto* tab = selectedTab())
+            browser().jumpToSelection(*tab);
+    });
     add(edit, QStringLiteral("Find &Next"), { QKeySequence::FindNext }, [this] { find(true, true); });
     add(edit, QStringLiteral("Find Pre&vious"), { QKeySequence::FindPrevious }, [this] { find(false, true); });
     edit->addSeparator();
@@ -3537,7 +3554,7 @@ QAction* BrowserWindow::commandAction(std::string_view id) const
         {"new-small-window", "New Small Window"},
         {"new-tor-window", "New Private Window with Tor"}, {"new-tor-circuit", "New Tor Connection for This Site"},
         {"reopen-closed-tab", "Reopen Closed Tab"}, {"close-tab", "Close Tab"}, {"picture-in-picture", "Picture in Picture"},
-        {"translate-page", "Translate Page"}, {"find", "Find"}, {"print", "Print"}, {"save-page", "Save Page As"},
+        {"translate-page", "Translate Page"}, {"find", "Find"}, {"find-replace", "Find and Replace"}, {"print", "Print"}, {"save-page", "Save Page As"},
         {"save-pdf", "Save as PDF"}, {"view-source", "View Page Source"}, {"developer-tools", "Web Inspector"},
         {"responsive-design", "Responsive Design Mode"}, {"zoom-in", "Zoom In"}, {"zoom-out", "Zoom Out"},
         {"actual-size", "Actual Size"}, {"show-bookmarks", "Show All Bookmarks"}, {"show-history", "Show History"},
@@ -3545,7 +3562,7 @@ QAction* BrowserWindow::commandAction(std::string_view id) const
         {"add-reading-list", "Add to Reading List"}, {"show-reading-list", "Show Reading List"}, {"feeds", "Show Feeds"},
         {"privacy-report", "Privacy Report"}, {"copy-clean-link", "Copy Clean Link"},
         {"copy-address", "Copy Address"}, {"copy-markdown", "Copy as Markdown"}, {"copy-highlight-link", "Copy Link with Highlight"}, {"start-speaking", "Start Speaking"},
-        {"share", "Share"}, {"install-app", "Install as App"}, {"vertical-tabs", "Vertical Tabs"},
+        {"share", "Share"}, {"email-page", "E-mail Page Address"}, {"find-selection", "Use Selection for Find"}, {"jump-to-selection", "Jump to Selection"}, {"install-app", "Install as App"}, {"vertical-tabs", "Vertical Tabs"},
         {"bookmarks-bar", "Bookmarks Bar"}, {"compact-mode", "Compact Mode"}, {"focus-mode", "Focus Mode"},
         {"task-manager", "Task Manager"}, {"lock-private-windows", "Lock Private Windows"}, {"preferences", "Configure Summit"},
         {"next-tab", "Next Tab"}, {"previous-tab", "Previous Tab"}, {"rename-tab", "Rename Tab"}, {"tab-icon", "Change Tab Icon"},
@@ -3610,6 +3627,8 @@ void BrowserWindow::focusAddressField()
 
 void BrowserWindow::showFindBar(bool show)
 {
+    if (show)
+        showReplaceBar(false);
     m_findBar->setVisible(show);
     if (show) {
         m_findEntry->setFocus();
@@ -3625,6 +3644,14 @@ void BrowserWindow::forcePaste()
 {
     if (auto* tab = selectedTab())
         browser().forcePaste(*tab, QGuiApplication::clipboard()->text().toStdString());
+}
+
+// Use Selection for Find (#740): Find Next looks for it, and an open bar
+// shows it.
+void BrowserWindow::useForFind(const std::string& text)
+{
+    const QSignalBlocker quiet(m_findBar->isVisible() ? nullptr : m_findEntry);
+    m_findEntry->setText(QString::fromStdString(text));
 }
 
 void BrowserWindow::find(bool forward, bool again)
@@ -3743,6 +3770,7 @@ void BrowserWindow::tabSelected(Tab& tab)
     m_status->setVisible(false);
     if (m_findBar->isVisible())
         showFindBar(false);
+    showReplaceBar(false);
     // The new tab's website colour (#643) and the cards of the others (#646).
     if (browser().profile().useWebsiteColors)
         websiteColorChanged();
@@ -3767,6 +3795,9 @@ void BrowserWindow::tabChanged(Tab& tab, unsigned changes)
         return;
     if (changes & AddressChanged)
         updateAddress();
+    // Another page: its fields.
+    if ((changes & LoadingChanged) && !tab.loading() && m_replace.active())
+        m_replace.start(tab);
     if ((changes & LoadingChanged) && !tab.loading() && !m_pageFocused) {
         // The window's first page, once it has loaded: the keyboard's, as
         // in other browsers (Qt gives a new window's focus to the address
@@ -3774,7 +3805,7 @@ void BrowserWindow::tabChanged(Tab& tab, unsigned changes)
         // or searching the page.
         m_pageFocused = true;
         QWidget* focused = focusWidget();
-        if (!(focused == m_address && m_editingAddress) && focused != m_findEntry && !tab.url().empty() && tab.url() != "about:blank")
+        if (!(focused == m_address && m_editingAddress) && focused != m_findEntry && focused != m_replaceFind && !tab.url().empty() && tab.url() != "about:blank")
             if (auto* page = pageWidget(tab))
                 page->setFocus(Qt::OtherFocusReason);
     }

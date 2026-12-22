@@ -91,6 +91,13 @@ QGroupBox* mouseGroup(QWidget* parent)
         Browser::shared().saveSoon();
     });
     form->addRow(gestures);
+    auto* zoom = new QCheckBox(QStringLiteral("Zoom with Ctrl and the wheel"), group);
+    zoom->setChecked(Browser::shared().profile().mouse.wheelZoom);
+    QObject::connect(zoom, &QCheckBox::toggled, zoom, [](bool on) {
+        Browser::shared().profile().mouse.wheelZoom = on;
+        Browser::shared().saveSoon();
+    });
+    form->addRow(zoom);
     auto* more = new QPushButton(QStringLiteral("Gestures and buttons…"), group);
     QObject::connect(more, &QPushButton::clicked, group, [group] { ShowGestures(group->window()); });
     form->addRow(more);

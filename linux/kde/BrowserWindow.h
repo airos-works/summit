@@ -3,6 +3,7 @@
 #pragma once
 
 #include "common/Browser.h"
+#include "common/ReplaceSession.h"
 
 #include <QComboBox>
 #include <QMainWindow>
@@ -446,6 +447,10 @@ private:
     // Force Paste (#638): the clipboard's text into the page's field as typing.
     void forcePaste();
     void showFindBar(bool show);
+    void useForFind(const std::string& text);
+    // Find and Replace in the page's fields (#710, BrowserWindowReplace.cpp).
+    QWidget* buildReplaceBar(QWidget* parent);
+    void showReplaceBar(bool show);
     void openInNewWindow(const QString& url);
     // Extensions (BrowserWindowExtensions.cpp).
     void fillExtensionsList();
@@ -551,6 +556,10 @@ private:
     QAction* m_containerChipAction = nullptr;
     QWidget* m_findBar = nullptr;
     QLineEdit* m_findEntry = nullptr;
+    summit::desktop::ReplaceSession m_replace;
+    QWidget* m_replaceBar = nullptr;
+    QLineEdit* m_replaceFind = nullptr;
+    QLineEdit* m_replaceWith = nullptr;
     QLabel* m_findCount = nullptr;
     QAction* m_back = nullptr;
     std::vector<std::pair<QAction*, int>> m_aidActions;

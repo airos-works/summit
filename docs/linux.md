@@ -1065,6 +1065,24 @@ and the Web Inspector keep the right button. Buttons 4 and up run a command
 too (4 and 5: Back and Forward). Preferences › General › Mouse turns gestures
 on and lists what each does.
 
+Ctrl and the wheel zoom (`PageCommands.cpp`, #740; a switch in the same
+group), unless the page uses the wheel itself: its listeners see a copy of the
+event first, and one that calls `preventDefault()` keeps it. Over another
+site's frame, which cannot be asked, the event goes to the frame as before.
+
+## Find and Replace, and the selection (#710, #740)
+
+Find and Replace… (the menu, or Edit) works on the text field that had the
+focus, with core's `FindReplace.h`: `linux/common/ReplaceSession.cpp` runs its
+steps in an isolated world (`WorldScripts.cpp`), and each front end's
+`BrowserWindowReplace.cpp` is the bar. Use Selection for Find fills the find
+field without moving the page; Jump to Selection scrolls to it; E-mail Page
+Address opens a message with the page's title and cleaned address.
+
+A window a page opens with a size of its own is a tab; "Open pop-up windows as
+tabs" in Preferences › General turns that off, and it is a small window of that
+size (`Profile::popUps`).
+
 ## Keyboard shortcuts (#642)
 
 Added 18 December 2026. Preferences › Shortcuts, as air/OS's

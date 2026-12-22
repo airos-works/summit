@@ -5,6 +5,7 @@
 #include "common/Browser.h"
 #include "common/FrameStats.h"
 #include "common/Keymap.h"
+#include "common/PageCommands.h"
 
 #include <QCursor>
 #include <QGuiApplication>
@@ -615,8 +616,13 @@ void WebViewWidget::wheelEvent(QWheelEvent* event)
         precise = FALSE;
     }
     bool stop = event->phase() == Qt::ScrollEnd;
-    sendEvent(m_view, wpe_event_scroll_new(m_view, wpeSource(event), static_cast<guint32>(event->timestamp()),
-        wpeModifiers(event->modifiers(), event->buttons()), dx, dy, precise, stop && !dx && !dy, position.x(), position.y()));
+    auto* wheel = wpe_event_scroll_new(m_view, wpeSource(event), static_cast<guint32>(event->timestamp()),
+        wpeModifiers(event->modifiers(), event->buttons()), dx, dy, precise, stop && !dx && !dy, position.x(), position.y());
+    // With Ctrl, it zooms (#740).
+    if (summit::desktop::WheelZoom(m_webView, m_view, wheel))
+        wpe_event_unref(wheel);
+    else
+        sendEvent(m_view, wheel);
     event->accept();
 }
 

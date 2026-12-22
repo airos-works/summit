@@ -99,6 +99,14 @@ void AddMouseGroup(AdwPreferencesPage* page)
         Browser::shared().saveSoon();
     }), nullptr);
     adw_preferences_group_add(ADW_PREFERENCES_GROUP(group), gestures);
+    auto* zoom = adw_switch_row_new();
+    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(zoom), "Zoom with Ctrl and the wheel");
+    adw_switch_row_set_active(ADW_SWITCH_ROW(zoom), Browser::shared().profile().mouse.wheelZoom);
+    g_signal_connect(zoom, "notify::active", G_CALLBACK(+[](AdwSwitchRow* row, GParamSpec*, gpointer) {
+        Browser::shared().profile().mouse.wheelZoom = adw_switch_row_get_active(row);
+        Browser::shared().saveSoon();
+    }), nullptr);
+    adw_preferences_group_add(ADW_PREFERENCES_GROUP(group), zoom);
     auto* more = adw_action_row_new();
     adw_preferences_row_set_title(ADW_PREFERENCES_ROW(more), "Gestures and buttons");
     adw_action_row_set_subtitle(ADW_ACTION_ROW(more), "What each gesture and extra mouse button does");

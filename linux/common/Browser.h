@@ -21,6 +21,7 @@
 #include "core/Address.h"
 #include "common/Downloads.h"
 #include "common/ElementPicker.h"
+#include "common/PageTools.h"
 #include "common/PictureInPicture.h"
 #include "common/Extensions.h"
 #include "common/Feeds.h"
@@ -28,6 +29,7 @@
 #include "core/BookmarkIcons.h"
 #include "core/BrowserProfiles.h"
 #include "core/ChromeReveal.h"
+#include "core/ScrollChrome.h"
 #include "core/Spaces.h"
 #include "core/SpaceSwipe.h"
 #include "core/FirstRun.h"
@@ -545,6 +547,9 @@ public:
         bool held = false;
     };
     virtual ChromeInUse chromeInUse() { return {}; }
+    // The Search button for selected text (#720): for this selection of the
+    // selected tab's page, or gone.
+    virtual void selectionSearch(const summit::selectionsearch::Selection*) { }
     // Spaces (#685): the list, the window's space or the tabs its strip
     // shows changed (Window::inStrip): shows them. Before tabSelected when
     // the selection changes the space.
@@ -910,9 +915,15 @@ public:
     void setCompactMode(bool);
     void setFocusMode(bool);
     void restoreChrome(const summit::WindowSession&);
-    bool chromeHides() const { return fReveal.hides(); }
+    bool chromeHides() const { return fReveal.hides() || fScrolled.Hidden(); }
+    // The toolbar went while the page was scrolled down (#732); the pointer
+    // is of interest while it may.
+    bool chromeScrolledAway() const { return fScrolled.Hidden(); }
+    bool chromeTracksPointer() const;
+    void pageScrolled(const summit::scrollchrome::Position&);
+    void showScrolledChrome();
     bool pageFullscreen() const { return fPageFullscreen; }
-    summit::ChromeReveal::Shown chromeShown() const { return fReveal.shown(); }
+    summit::ChromeReveal::Shown chromeShown() const;
     // The pointer in the window (its size), and gone from it.
     void chromePointerMoved(double x, double y, double width, double height);
     void chromePointerLeft();
@@ -1012,6 +1023,8 @@ private:
     // Compact Mode and Focus Mode (WindowChrome.cpp).
     bool fCompact = false, fFocus = false, fPageFullscreen = false;
     summit::ChromeReveal fReveal;
+    summit::scrollchrome::Toolbar fScrolled { 80 };
+    double fPointerY = -1; // in the window, while the toolbar may go
     guint fChromeSource = 0;
     std::vector<uint64_t> fOpenedBehind;
     // Spaces (Spaces.cpp): the one shown (empty: the first), and whether the
@@ -1238,6 +1251,11 @@ public:
     // share menu ("email", "files"; "link" and "text" are the interface's
     // copies) and the page's answer (once; File › Share… has none).
     void sharePage(Tab&);
+    // PageCommands.cpp (#740): E-mail Page Address, Jump to Selection, and
+    // the selected text for the find field (not called without one).
+    void emailPage(Tab&);
+    void jumpToSelection(Tab&);
+    void selectionForFind(Tab&, std::function<void(const std::string&)> take);
     // Develop › Responsive Design Mode (#155): the tab's state; a changed
     // user agent loads the page again, as in Safari. The interface hears it
     // (WindowDelegate::responsiveChanged).
@@ -1850,6 +1868,7 @@ public:
     ElementPicker& elementPicker() { return *fElementPicker; }
     // Picture in Picture (PictureInPicture.h).
     PictureInPicture& pictureInPicture() { return *fPictureInPicture; }
+    PageTools& pageTools() { return *fPageTools; }
     // Web Push and service workers' notifications (#148), as air/OS's: the
     // engine's notification permissions follow the profile's saved answers
     // (and this run's unsaved ones). A site that may no longer notify loses
@@ -1967,6 +1986,7 @@ public:
     void endPage(Tab&);
     // A tab of any window by its id.
     Tab* findTab(uint64_t id) const;
+    Tab* tabForView(WebKitWebView*) const;
 
     // The desktop's icon for a file's type, as a PNG data: URL ("" for none),
     // size pixels square; set by the interface (downloads.getFileIcon).
@@ -2262,6 +2282,7 @@ private:
     std::unique_ptr<Look> fLook;
     std::unique_ptr<ElementPicker> fElementPicker;
     std::unique_ptr<PictureInPicture> fPictureInPicture;
+    std::unique_ptr<PageTools> fPageTools;
     // Notification permissions: what the engine's processes know, and this
     // run's answers that were not saved (origin, allowed).
     std::map<std::string, bool> fAppliedNotificationPermissions;

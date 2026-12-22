@@ -6,6 +6,7 @@
 #include "common/FrameStats.h"
 #include "common/Keymap.h"
 #include "common/PageMouse.h"
+#include "common/PageCommands.h"
 
 #include <epoxy/egl.h>
 #include <gio/gio.h>
@@ -1405,7 +1406,12 @@ static gboolean widgetLegacyEvent(GtkEventControllerLegacy* controller, GdkEvent
         }
         gboolean stop = gdk_scroll_event_is_stop(event);
         // WPE's deltas point the other way (as WPE's Wayland platform gives them).
-        sendEvent(widget, wpe_event_scroll_new(widget->view, source, time, modifiers, -dx, -dy, precise, stop && !dx && !dy, x, y));
+        auto* wheel = wpe_event_scroll_new(widget->view, source, time, modifiers, -dx, -dy, precise, stop && !dx && !dy, x, y);
+        // With Ctrl, it zooms (#740).
+        if (summit::desktop::WheelZoom(widget->webView, widget->view, wheel))
+            wpe_event_unref(wheel);
+        else
+            sendEvent(widget, wheel);
         return TRUE;
     }
     case GDK_TOUCH_BEGIN:

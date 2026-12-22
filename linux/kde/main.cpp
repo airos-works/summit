@@ -313,6 +313,8 @@ void showPreferences(QWidget* parent, const std::string& page)
             [](bool on) { Browser::shared().profile().tabPreferences.newTabsNextToCurrent = on; });
         toggle(QStringLiteral("Return to the opener when closing a tab"), preferences.returnToOpener,
             [](bool on) { Browser::shared().profile().tabPreferences.returnToOpener = on; });
+        toggle(QStringLiteral("Open pop-up windows as tabs"), Browser::shared().profile().PopUpsAsTabs(true),
+            [](bool on) { Browser::shared().profile().popUps = on ? "tabs" : "windows"; });
         int hours = 0;
         for (size_t i = 0; i < std::size(summit::kCloseUnusedChoices); ++i)
             if (summit::kCloseUnusedChoices[i] == summit::CloseUnusedHours(preferences.closeUnusedHours))

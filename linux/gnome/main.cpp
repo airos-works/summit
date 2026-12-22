@@ -598,6 +598,8 @@ void ShowPreferences(GtkApplication* application, const std::string& page)
             [](bool on) { Browser::shared().profile().tabPreferences.newTabsNextToCurrent = on; });
         toggle("Return to the opener when closing a tab", preferences.returnToOpener,
             [](bool on) { Browser::shared().profile().tabPreferences.returnToOpener = on; });
+        toggle("Open pop-up windows as tabs", Browser::shared().profile().PopUpsAsTabs(true),
+            [](bool on) { Browser::shared().profile().popUps = on ? "tabs" : "windows"; });
         guint hours = 0;
         for (guint i = 0; i < std::size(summit::kCloseUnusedChoices); ++i)
             if (summit::kCloseUnusedChoices[i] == summit::CloseUnusedHours(preferences.closeUnusedHours))

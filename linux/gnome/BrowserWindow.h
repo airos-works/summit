@@ -3,6 +3,7 @@
 #pragma once
 
 #include "common/Browser.h"
+#include "common/ReplaceSession.h"
 
 #include <adwaita.h>
 
@@ -280,6 +281,10 @@ private:
     std::string commandShortcut(std::string_view id) const;
     void runCommand(const std::string& id, const std::string& typed);
     void showFindBar(bool show);
+    void useForFind(const std::string& text);
+    // Find and Replace in the page's fields (#710, BrowserWindowReplace.cpp).
+    GtkWidget* buildReplaceBar();
+    void showReplaceBar(bool show);
     void find(bool forward, bool again);
     GtkWidget* showMenu(GtkWidget* parent, GMenuModel*, double x, double y);
     void closed();
@@ -471,6 +476,14 @@ private:
     GtkWidget* fStatus = nullptr; // link under the pointer
     GtkWidget* fFindBar = nullptr; // GtkSearchBar
     GtkWidget* fFindEntry = nullptr;
+    std::string fFindQuietly; // set without looking for it yet
+    summit::desktop::ReplaceSession fReplace;
+    GtkWidget* fReplaceBar = nullptr;
+    GtkWidget* fReplaceFind = nullptr;
+    GtkWidget* fReplaceWith = nullptr;
+    GtkWidget* fReplaceCase = nullptr;
+    GtkWidget* fReplaceWords = nullptr;
+    GtkWidget* fReplaceStatus = nullptr;
     GtkWidget* fFindCount = nullptr;
     GtkWidget* fBanner = nullptr; // permission prompts (AdwBanner)
     summit::desktop::PermissionPrompt* fPrompt = nullptr;
