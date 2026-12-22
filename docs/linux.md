@@ -2329,6 +2329,20 @@ outside it):
   in about 12 seconds. The helper also exits when the web process goes away.
   Run `python3 linux/tests/audio.py BUILD` in a disposable container with
   PulseAudio and Python GI to test with a virtual microphone and speaker.
+- **Files in `/tmp`** (#757): the network process, which reads local files,
+  has a `/tmp` of its own, because the real one holds other programs'
+  sockets, and a read-only mount does not keep a process from connecting to
+  them. For a file in `/tmp` or `/var/tmp` it asks the browser, which opens
+  that one file and hands over the descriptor
+  (`NetworkProcessProxy::openTemporaryFileSummit()`). It does so for the page
+  in the tab's main frame and for files in that page's folder and below. A
+  page right in `/tmp`, everybody's folder, gets only itself and its
+  `name_files` folder, where browsers save a page's pictures and styles.
+  Links are followed before the check, so one that leads out of the folder is
+  refused, as are pipes, devices and files that a frame names outside it. A
+  refused file looks like one that isn't there, and a listing of `/tmp` does
+  not show the real one. Checked on GNOME and KDE on 23 December 2026,
+  including reload, back and forward.
 - **GPU access remains**. Web processes still paint and composite with the
   GPU, and decode video in GStreamer. Their GPU nodes can only go when
   compositing and decoding move to the GPU process (#475). `/dev/nvidia-uvm`

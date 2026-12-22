@@ -349,6 +349,19 @@ when it is back in view: both compositor threads fell below 0.5 % in the
 same test (GNOME and KDE, 22 December 2026; the hung main thread itself still
 uses its core, which the busy-tab notice is for).
 
+The engine's display link went on for such a page too: only the page's main
+thread takes its observers back, so the `VBlankMonitor` thread woke 62 times
+a second and sent the page a message each time. The browser now pauses the
+display link of a web process that does not respond and shows no page
+(`WebProcessProxy::updateDisplayLinksArePaused()`), and no refresh is waited
+for when nobody else needs one. It starts again when a page of that process is
+shown, hung or not, or when the process responds. The pause waits for WebKit
+to find the hidden process unresponsive, which takes about 110 seconds (it
+asks after 20 and gives up after 90 more). In a page that hung for 195
+seconds and was hidden for two minutes of that, the wake-ups went from 62 a
+second to none, on GNOME and KDE; shown again it drew at once, before and
+after it recovered (23 December 2026).
+
 **Limits on Linux.** Neither toolkit reports a covered window: GTK 4 has
 no visibility events, Qt's expose state follows mapping, and X11's
 `VisibilityNotify` (which would need the toplevel's X window and an event
