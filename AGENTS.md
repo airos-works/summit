@@ -39,5 +39,10 @@ the iOS simulator, and `airos-tests.yml` on air/OS, in QEMU
   browser) also gets a target in `tests/fuzz/FuzzTargets.cpp` and a few inputs
   in `tests/fuzz/corpus`. `fuzz.yml` searches for input that breaks it every
   night; what it finds goes into the corpus with the fix.
-- Tests that cannot run on Windows yet are listed as disabled at the end of the
-  tests in `CMakeLists.txt`. Shorten that list, don't extend it.
+- All of them run on Windows too. Leave out single checks there with `#ifdef
+  _WIN32`, as for file modes, not whole tests.
+- `engine-tests.yml` runs the engine tests that need neither WebKit nor Haiku
+  (`tests/engine`: media parsers and players, encrypted media, Bluetooth,
+  extension signatures), with fuzz targets of their own. Keep new engine code of
+  that kind free of WebKit types and add it there. The other `tests/Engine*`
+  need the engine and are run by hand.

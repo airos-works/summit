@@ -1,0 +1,51 @@
+# The engine code that needs neither WebKit nor Haiku (tests/engine): the
+# media parsers and players, encrypted media, Bluetooth and extension
+# signatures, with the sanitizers. The rest of the engine's tests need the
+# engine itself.
+name: Engine tests
+
+on:
+  push:
+    branches: [main]
+    paths: &paths
+      - 'engine/patches/0001-haiku-port.patch'
+      - 'engine/sources.lock.json'
+      - 'tests/Engine*'
+      - 'tests/engine/**'
+      - 'tests/fuzz/*'
+      - 'tools/bench/*-fixture.py'
+      - 'tools/bench/test-*-parser.py'
+      - 'tools/ci/engine-*'
+      - '.github/workflows/engine-tests.yml'
+  pull_request:
+    paths: *paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: engine-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    name: Without WebKit
+    # Ubuntu 24.04 has the FFmpeg 6 libraries Haiku has.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Packages
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -qy --no-install-recommends ninja-build ffmpeg libavformat-dev libavcodec-dev libavutil-dev \
+            libopus-dev libssl-dev libxml2-dev python3-cryptography > /dev/null
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Engine files and test media
+        run: tools/ci/engine-sources.sh .cache/engine-tests
+      - name: Build
+        run: |
+          cmake -S tests/engine -B build-engine -G Ninja -DPython3_EXECUTABLE=/usr/bin/python3
+          cmake --build build-engine -- -k 0
+      - name: Test
+        run: ctest --test-dir build-engine --output-on-failure --no-tests=error --timeout 900 -j 4

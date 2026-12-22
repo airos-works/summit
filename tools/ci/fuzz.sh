@@ -2,10 +2,11 @@
 # Every fuzz target in turn, as many at once as there are processors:
 #   tools/ci/fuzz.sh PROGRAM FOUND CRASHES SECONDS [TARGET...]
 # FOUND keeps the inputs that reached new code. Fails if any target broke.
+# CORPUS is where the saved inputs are, if not in tests/fuzz/corpus.
 set -u
 program=$(realpath "$1") found=$2 crashes=$3 seconds=$4
 shift 4
-corpus=$(cd "$(dirname "$0")/../../tests/fuzz/corpus" && pwd)
+corpus=$(cd "${CORPUS:-$(dirname "$0")/../../tests/fuzz/corpus}" && pwd)
 [ $# -gt 0 ] || set -- $(ls "$corpus")
 mkdir -p "$found" "$crashes"
 

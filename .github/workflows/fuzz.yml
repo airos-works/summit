@@ -1,7 +1,8 @@
 # Searches for input that breaks the parsers of outside data in src/core
-# (tests/fuzz/FuzzTargets.cpp), with libFuzzer and the sanitizers. An input it
-# finds is in the run's artifacts: fix the parser and save the input in
-# tests/fuzz/corpus/TARGET, which summit_fuzz_corpus replays on every platform.
+# (tests/fuzz/FuzzTargets.cpp) and in the engine (tests/engine), with libFuzzer
+# and the sanitizers. An input it finds is in the run's artifacts: fix the
+# parser and save the input in tests/fuzz/corpus/TARGET, which
+# summit_fuzz_corpus replays on every platform, or tests/engine/corpus/TARGET.
 name: Fuzzing
 
 on:
@@ -39,8 +40,8 @@ jobs:
       - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: found
-          key: fuzz-${{ github.run_id }}
-          restore-keys: fuzz-
+          key: fuzz-core-${{ github.run_id }}
+          restore-keys: fuzz-core-
       - name: Fuzz
         shell: bash
         env:
@@ -50,4 +51,40 @@ jobs:
         if: failure()
         with:
           name: crashes
+          path: crashes
+
+  engine:
+    name: Engine parsers
+    # As engine-tests.yml: FFmpeg 6. Clang 18 is too old for std::expected.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - name: Packages
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -qy --no-install-recommends clang-19 libclang-rt-19-dev llvm-19 ninja-build libavformat-dev libavcodec-dev \
+            libavutil-dev libopus-dev libssl-dev libxml2-dev > /dev/null
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Engine files
+        run: tools/ci/engine-sources.sh .cache/engine-tests
+      - name: Build
+        run: |
+          cmake -S tests/engine -B build-fuzz -G Ninja -DCMAKE_CXX_COMPILER=clang++-19 -DSUMMIT_FUZZ=ON
+          cmake --build build-fuzz --target engine_fuzz
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: found
+          key: fuzz-engine-${{ github.run_id }}
+          restore-keys: fuzz-engine-
+      - name: Fuzz
+        shell: bash
+        env:
+          SECONDS_EACH: ${{ inputs.seconds || '600' }}
+          CORPUS: tests/engine/corpus
+          ASAN_SYMBOLIZER_PATH: /usr/bin/llvm-symbolizer-19
+        run: tools/ci/fuzz.sh build-fuzz/engine_fuzz found crashes "$SECONDS_EACH"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: failure()
+        with:
+          name: engine-crashes
           path: crashes

@@ -167,7 +167,7 @@ def structural(executable, directory, env):
         'scrambled': change(media, 3, packets[media][3] | 0x80),
         'reserved-adaptation': change(media, 3, packets[media][3] & 0xcf),
         'oversized-adaptation': change(media, 4, 184),
-        'bad-pcr-reserved': change(media, 10, packets[media][10] & 0xfd),
+        'bad-pcr-extension': change(media, 10, packets[media][10] | 1)[:media * 188 + 11] + b'\xff' + source[media * 188 + 12:],
         'truncated-opcr': change(media, 5, packets[media][5] | 8),
         'truncated-private-data': change(media, 5, packets[media][5] | 2),
         'bad-pat-crc': change(pat, pat_start + 3, packets[pat][pat_start + 3] ^ 1),
@@ -213,6 +213,10 @@ def structural(executable, directory, env):
     original = json.loads(subprocess.check_output([str(executable), str(directory / 'h264-aac.ts'), '188'], env=env))
     repeated = json.loads(subprocess.check_output([str(executable), str(duplicate), '188'], env=env))
     assert original == repeated, 'Duplicate TS packets must not duplicate decoded samples'
+    # Some HLS packagers write the reserved bits of a clock as zeros.
+    reserved = directory / 'pcr-reserved.ts'
+    reserved.write_bytes(change(media, 10, packets[media][10] & 0x81))
+    assert original == json.loads(subprocess.check_output([str(executable), str(reserved), '188'], env=env)), 'Reserved clock bits must be ignored'
     # Preserve committed program/codec metadata across abort. Remove every
     # PAT/PMT and replace in-band SPS/PPS with same-size filler NALs so a reset
     # cannot recover by accidentally finding another full initialization.

@@ -11,3 +11,4 @@ docs/translation-runtime-notices.txt whitespace=-blank-at-eol,cr-at-eol
 
 engine/windows/*.patch whitespace=-blank-at-eol,-space-before-tab
 tests/fuzz/corpus/** -text -whitespace
+tests/engine/corpus/** -text -whitespace

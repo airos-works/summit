@@ -1,0 +1,119 @@
+# The engine code that needs neither WebKit nor Haiku: the media parsers and
+# players, encrypted media, Bluetooth and extension signatures. Always with
+# the sanitizers, and with assert, which these tests use.
+#   tools/ci/engine-sources.sh .cache/engine-tests
+#   cmake -S tests/engine -B build-engine -G Ninja && ninja -C build-engine
+#   ctest --test-dir build-engine
+# Needs FFmpeg 6 (as Haiku has; Ubuntu 24.04), libxml2, OpenSSL, libopus and
+# Python's cryptography. -DSUMMIT_FUZZ=ON (Clang) also builds engine_fuzz.
+cmake_minimum_required(VERSION 3.25)
+project(SummitEngineTests CXX)
+set(CMAKE_CXX_STANDARD 23)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+option(SUMMIT_FUZZ "Build engine_fuzz with libFuzzer (Clang)" OFF)
+get_filename_component(SUMMIT ${CMAKE_SOURCE_DIR}/../.. ABSOLUTE)
+set(ENGINE_SOURCES ${SUMMIT}/.cache/engine-tests CACHE PATH "What tools/ci/engine-sources.sh wrote")
+set(WEBKIT ${ENGINE_SOURCES}/WebKit)
+set(MEDIA ${WEBKIT}/Source/WebCore/platform/graphics/haiku)
+set(BLUETOOTH ${WEBKIT}/Source/WebCore/platform/bluetooth/haiku)
+set(CRX ${WEBKIT}/Source/WebKit/UIProcess/Extensions/haiku)
+set(THIRD_PARTY ${WEBKIT}/Source/ThirdParty/libwebrtc/Source/third_party)
+
+find_package(OpenSSL REQUIRED)
+find_package(LibXml2 REQUIRED)
+find_package(Python3 REQUIRED)
+
+add_compile_options(-O1 -g -UNDEBUG -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer)
+add_link_options(-fsanitize=address,undefined)
+if(SUMMIT_FUZZ)
+    add_compile_options(-fsanitize=fuzzer-no-link)
+endif()
+
+file(GLOB LIBWEBM ${THIRD_PARTY}/libwebm/webm_parser/src/*.cc)
+list(FILTER LIBWEBM EXCLUDE REGEX "_test\\.cc$")
+add_library(engine_media STATIC
+    ${MEDIA}/CencCryptoHaiku.cpp
+    ${MEDIA}/DashManifestHaiku.cpp
+    ${MEDIA}/DashPlaybackHaiku.cpp
+    ${MEDIA}/FragmentedMP4ParserHaiku.cpp
+    ${MEDIA}/HLSPlaylistHaiku.cpp
+    ${MEDIA}/MPEGAudioParserHaiku.cpp
+    ${MEDIA}/MPEGTSParserHaiku.cpp
+    ${MEDIA}/WebMParserHaiku.cpp
+    ${LIBWEBM})
+target_compile_definitions(engine_media PUBLIC WEBRTC_WEBKIT_BUILD=1)
+# As the engine ships libwebm. Its assertions do not hold for all input; it
+# refuses such files right after.
+set_source_files_properties(${LIBWEBM} PROPERTIES COMPILE_OPTIONS -DNDEBUG)
+target_include_directories(engine_media PUBLIC ${MEDIA} ${SUMMIT}/vendor
+    PRIVATE ${THIRD_PARTY}/libwebm/webm_parser ${THIRD_PARTY}/libwebm/webm_parser/include ${THIRD_PARTY}/opus/src/include)
+target_link_libraries(engine_media PUBLIC OpenSSL::Crypto LibXml2::LibXml2 opus ${CMAKE_DL_LIBS})
+
+add_library(engine_bluetooth STATIC
+    ${BLUETOOTH}/BluetoothATTClientHaiku.cpp
+    ${BLUETOOTH}/BluetoothGATTHaiku.cpp
+    ${BLUETOOTH}/BluetoothTypesHaiku.cpp)
+target_include_directories(engine_bluetooth PUBLIC ${BLUETOOTH})
+
+add_library(engine_crx STATIC ${CRX}/WebExtensionCRXHaiku.cpp)
+target_include_directories(engine_crx PUBLIC ${CRX} ${SUMMIT}/vendor PRIVATE ${CMAKE_SOURCE_DIR})
+target_link_libraries(engine_crx PUBLIC OpenSSL::Crypto)
+
+enable_testing()
+set(FIXTURES ${CMAKE_BINARY_DIR}/fixtures)
+
+# engine_test(NAME SOURCE LIBRARY [arguments...])
+function(engine_test name source library)
+    add_executable(engine_${name}_tests ${SUMMIT}/tests/${source}.cpp)
+    target_link_libraries(engine_${name}_tests PRIVATE ${library})
+    add_test(NAME engine_${name} COMMAND engine_${name}_tests ${ARGN})
+endfunction()
+# Media the tests read, made once by a script of this repository.
+function(engine_fixture name script)
+    add_test(NAME engine_fixture_${name} COMMAND ${Python3_EXECUTABLE} ${SUMMIT}/tools/${script} ${ARGN})
+    set_tests_properties(engine_fixture_${name} PROPERTIES FIXTURES_SETUP ${name})
+endfunction()
+
+engine_fixture(dash bench/dash-fixture.py --generate-only --directory ${FIXTURES}/dash)
+engine_fixture(eme bench/eme-fixture.py --schemes --packager ${ENGINE_SOURCES}/packager
+    --source ${FIXTURES}/dash --directory ${FIXTURES}/eme)
+set_tests_properties(engine_fixture_eme PROPERTIES FIXTURES_REQUIRED dash)
+engine_fixture(hls bench/native-streaming-fixture.py --generate-only --directory ${FIXTURES}/hls)
+engine_fixture(crx test-engine-extension-crx-fixtures.py ${FIXTURES}/crx)
+
+engine_test(bluetooth EngineBluetoothTests engine_bluetooth)
+add_executable(engine_speech_endpoint_tests ${SUMMIT}/tests/EngineSpeechEndpointTests.cpp)
+target_include_directories(engine_speech_endpoint_tests PRIVATE ${WEBKIT}/Source/WebCore/Modules/speech/haiku)
+add_test(NAME engine_speech_endpoint COMMAND engine_speech_endpoint_tests)
+engine_test(mp4_timeline EngineMP4TimelineTests engine_media
+    ${WEBKIT}/LayoutTests/imported/w3c/web-platform-tests/media-source/mp4/test.mp4)
+engine_test(dash_manifest EngineDASHManifestTests engine_media ${FIXTURES}/dash/manifest.mpd)
+engine_test(dash_playback EngineDASHPlaybackTests engine_media ${FIXTURES}/dash)
+engine_test(hls_playback EngineHLSPlaybackTests engine_media ${FIXTURES}/hls)
+engine_test(cenc EngineCENCTests engine_media ${FIXTURES}/eme)
+engine_test(cenc_schemes EngineCENCSchemeTests engine_media ${ENGINE_SOURCES}/vectors ${FIXTURES}/eme)
+engine_test(extension_crx EngineExtensionCRXTests engine_crx ${FIXTURES}/crx)
+set_tests_properties(engine_dash_manifest engine_dash_playback PROPERTIES FIXTURES_REQUIRED dash)
+set_tests_properties(engine_hls_playback PROPERTIES FIXTURES_REQUIRED hls)
+set_tests_properties(engine_cenc engine_cenc_schemes PROPERTIES FIXTURES_REQUIRED eme)
+set_tests_properties(engine_extension_crx PROPERTIES FIXTURES_REQUIRED crx)
+
+# These build their own probe, and compare it with ffprobe.
+add_test(NAME engine_webm_parser COMMAND ${Python3_EXECUTABLE} ${SUMMIT}/tools/bench/test-webm-parser.py
+    --engine ${WEBKIT} --output ${FIXTURES}/webm)
+add_test(NAME engine_mpeg_audio_parser COMMAND ${Python3_EXECUTABLE} ${SUMMIT}/tools/bench/test-mpeg-audio-parser.py
+    --engine ${WEBKIT} --output ${FIXTURES}/mpeg-audio)
+add_test(NAME engine_mpegts_parser COMMAND ${Python3_EXECUTABLE} ${SUMMIT}/tools/bench/test-mpegts-parser.py
+    --engine ${WEBKIT} --output ${FIXTURES}/mpegts --headers /usr)
+
+add_executable(engine_fuzz_corpus_tests ${SUMMIT}/tests/fuzz/FuzzCorpusTests.cpp EngineFuzzTargets.cpp)
+target_include_directories(engine_fuzz_corpus_tests PRIVATE ${SUMMIT}/tests/fuzz)
+target_link_libraries(engine_fuzz_corpus_tests PRIVATE engine_media engine_bluetooth engine_crx)
+add_test(NAME engine_fuzz_corpus COMMAND engine_fuzz_corpus_tests ${CMAKE_SOURCE_DIR}/corpus)
+if(SUMMIT_FUZZ)
+    add_executable(engine_fuzz ${SUMMIT}/tests/fuzz/LibFuzzer.cpp EngineFuzzTargets.cpp)
+    target_include_directories(engine_fuzz PRIVATE ${SUMMIT}/tests/fuzz)
+    target_link_libraries(engine_fuzz PRIVATE engine_media engine_bluetooth engine_crx)
+    target_link_options(engine_fuzz PRIVATE -fsanitize=fuzzer)
+endif()

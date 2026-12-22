@@ -1,0 +1,1 @@
+<MPD xmlns='urn:mpeg:dash:schema:mpd:2011' mediaPresentationDuration='PT1S'><Period><AdaptationSet mimeType='video/mp4' codecs='avc1.42c01e'><SegmentTemplate initialization='$RepresentationID$/init.mp4' media='$Number%05d$.m4s' timescale='10' duration='3' startNumber='7'/><Representation id='low' bandwidth='200000' width='64' height='36'/></AdaptationSet></Period></MPD>

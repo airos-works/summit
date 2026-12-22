@@ -86,10 +86,18 @@ static unsigned compare(const Parsed& encrypted, const Parsed& clear, const Key&
             // Encrypted WebM audio keeps the container's millisecond times:
             // its packets can't be parsed for their exact durations.
             int64_t tolerance = 0;
+            // Chromium's packager dropped the clear file's edit list.
+            auto time = [track](const Parsed& parsed, size_t i) {
+                int64_t mediaStart = 0;
+                for (auto& info : parsed.init.tracks) {
+                    if (info.id == track) mediaStart = info.mediaStart;
+                }
+                return parsed.samples.at(track)[i].presentationTime + mediaStart;
+            };
             for (auto& info : encrypted.init.tracks) {
                 if (info.id == track && info.packetTimedAudio && samples[i].encryption) tolerance = info.timescale / 1000 + 1;
             }
-            if (std::abs(samples[i].presentationTime - reference[i].presentationTime) > tolerance) { std::cerr << name << ": sample " << i << " time " << samples[i].presentationTime << " vs " << reference[i].presentationTime << std::endl; assert(false); }
+            if (std::abs(time(encrypted, i) - time(clear, i)) > tolerance) { std::cerr << name << ": sample " << i << " time " << time(encrypted, i) << " vs " << time(clear, i) << std::endl; assert(false); }
         }
     }
     return decrypted;
