@@ -115,6 +115,11 @@ keeps a copy:
   WebCore posts `LiveRegionCreated` only on Cocoa; Haiku posts it too.
 - Another document or web process (navigation, crash) resets the copy; the
   screen reader quitting turns the page's accessibility off again.
+- A page that nobody has read for a minute stops following its changes
+  (`StopWhenUnread()`), because that slows the page and the system's
+  accessibility stays on for minutes after a UI-scripting tool has read a
+  window. The next look at the page asks for its tree again. It never stops
+  while the screen reader runs. Figures: performance.md, 22 December 2026.
 - The tree starts at the document (the frame's scroll area is left out, so
   the page is one "document"); a slider or progress bar's value is its
   `aria-valuetext` or number; a text field that takes the focus also says

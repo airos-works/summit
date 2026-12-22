@@ -1,5 +1,36 @@
 # Summit performance: Speedometer 3.1 baseline, where the time goes, stress test
 
+## 22 December 2026 — Pages nobody reads leave the accessibility mirror (#698)
+
+While air/OS's `accessibility_server` runs, a page that an assistive program
+has read keeps WebCore's accessibility tree and sends its changes to the
+browser. The server also runs for minutes after a UI-scripting tool or an
+agent has looked at a window. Speedometer 3.1 on the X399 (CI engine
+configuration, WebKit 0a0eae46), with a client that subscribes and reads
+Summit's windows (`once`: three times at the start; `reader`: every five
+seconds, under the screen reader's signature):
+
+| Client | Scores |
+|---|---|
+| none | 13.5, 13.5 |
+| `once` | 11.2, 11.5 |
+| `reader` | 11.3, 11.4 |
+
+A page that nobody has read for a minute now stops following its changes, unless
+the screen reader runs, which waits for the focus, the caret and live regions
+without reading. The next look at the page asks for its tree again. In two runs
+of 30 iterations with the `once` client, iterations 2 to 14 took 88 to 112 ms
+and the last 16 took 84 to 93 ms (without a client, after the first: 81 to
+90 ms). The trace shows 258 trees sent before the page was let go and none
+after it. A default run of 10 iterations is over before that, so its score with
+such a client is still about 11.4.
+
+With a screen reader the cost stays. Sending trees and changed nodes less
+often (at most a twenty-fifth of the main thread's time) did not change the
+score (11.2 with `reader`, 11.4 with `once`, 3 runs each), so it was not kept: the time is in WebCore's own
+bookkeeping (`AXObjectCache` following each node, inclusion and parent checks,
+geometry), spread over many functions.
+
 ## 20 December 2026 — Memory in the shared browser core (#704–707)
 
 Run the standalone probe on Linux from the repository root with the host
