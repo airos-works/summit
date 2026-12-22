@@ -15,6 +15,10 @@ idle longest is given now, and it moves 26 times.
 | CI, air/OS | 13.57 (3) | 14.27 (3) |
 | CI, R1/beta6, run on air/OS | 13.83 (3) | 14.63 (3) |
 
+Three of 26 runs with the new kernel were slower (13.0, 13.7, 13.9): iterations
+of about 88 ms instead of 79 for several in a row, in all suites alike, all
+three within a quarter of an hour. The cause is not known.
+
 Keeping every thread of the web process on one L3 cache (4 cores) is worse than
 leaving them free (13.00 against 13.57): the helper threads need the cores.
 
