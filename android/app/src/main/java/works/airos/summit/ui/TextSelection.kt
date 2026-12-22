@@ -2,18 +2,19 @@ package works.airos.summit.ui
 
 import android.content.ClipData
 import android.content.Intent
+import android.widget.Toast
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -38,10 +39,10 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
 import works.airos.summit.browser.Browser
 import works.airos.summit.browser.Tab
 import works.airos.summit.browser.TextSelection
-import kotlin.math.roundToInt
 
 private val HandleSize = 22.dp
 private val HandleTouch = 44.dp
@@ -147,7 +148,8 @@ internal fun TextSelectionLayer(browser: Browser, tab: Tab) {
         barHeight = it.height
       },
     ) {
-      Row {
+      // A second line where the buttons need it: a narrow window or a large font.
+      FlowRow {
         TextButton(onClick = {
           context.getSystemService(android.content.ClipboardManager::class.java)
             ?.setPrimaryClip(ClipData.newPlainText("Text", geometry.text))
@@ -165,6 +167,19 @@ internal fun TextSelectionLayer(browser: Browser, tab: Tab) {
             selection.end()
             browser.searchInNewTab(tab, text)
           }) { Text("Web search") }
+        }
+        if (tab.url.startsWith("https://") || tab.url.startsWith("http://")) {
+          TextButton(onClick = {
+            selection.highlightLink(browser.privacy.cleanLink(tab.url)) { link, message ->
+              if (link != null) {
+                context.getSystemService(android.content.ClipboardManager::class.java)
+                  ?.setPrimaryClip(ClipData.newPlainText("Link", link))
+                selection.end()
+              }
+              // Android 13 and later show what was copied; only a failure needs words.
+              else Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+            }
+          }) { Text("Copy link with highlight") }
         }
       }
     }

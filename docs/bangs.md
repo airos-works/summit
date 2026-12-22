@@ -34,9 +34,12 @@ after Helium's native bangs.
 - Tab after a site's address searches that site with its bang: see "Site
   search and engines of your own" in `docs/browser-ui.md` (#721).
 
-Front ends: the logic is in `src/core`, so air/OS, Linux (GNOME, KDE) and
-Android resolve bangs; Preferences rows and the suggestions are on air/OS and
-Linux. Android's address field resolves bangs with the default settings.
+- Android has the same in **Settings › Search engine and home page** (#694);
+  choosing a suggested bang puts it in the field with a space after it, ready
+  for the query.
+
+Front ends: the logic is in `src/core`; air/OS, Linux (GNOME, KDE) and Android
+have the settings and the suggestions.
 
 ## How it works
 
@@ -55,7 +58,8 @@ Linux. Android's address field resolves bangs with the default settings.
   opens. A bang without `url_encode_placeholder` gets the query as typed,
   only with spaces and characters an address cannot hold escaped.
 - The front ends pass `ResolveAddress` a check for bookmark keywords
-  (`BrowserWindow::BookmarkKeywordOwns`, `Window::resolve` on Linux).
+  (`BrowserWindow::BookmarkKeywordOwns`, `Window::resolve` on Linux,
+  `ResolveTyped` in Android's `SummitCoreJni.cpp`).
 - `bangs::Suggest` gives the suggestions; `Address::bang` names the site for
   the first row.
 - `Profile::bangs`, `bangsAI` and `privateSearchEngine` are saved in

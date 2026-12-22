@@ -88,6 +88,9 @@ on GNOME, the View menu on KDE) and in the address field's commands (#631):
   replaced, the page's own fragment kept). Safari, Chrome, Edge and Firefox
   131 and later follow such links; other browsers open the page at its top.
 
+On Android (#694) *Copy link with highlight* is in the bar over a selection
+and *Copy as Markdown* in the page menu under *More*.
+
 Both copies take the clean address (Copy Clean Link's) while Preferences ›
 Privacy › Remove tracking parameters from links is on (the default, and
 always in private windows); the highlight link always does.

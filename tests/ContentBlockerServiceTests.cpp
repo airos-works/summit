@@ -503,6 +503,12 @@ int main(int argc, char** argv)
             "visit anyway saved with the profile");
         service.SetPageAllowed("https://vlc.de/", false, false);
         Expect(!service.PageBlockedBy("https://vlc.de/", false).empty(), "forgotten");
+        service.SetPageAllowed("https://vlc.de/", false);
+        service.SetPageAllowed("https://audacity.de/", false);
+        service.ForgetSite("vlc.de");
+        Expect(!service.PageBlockedBy("https://vlc.de/", false).empty() && service.PageBlockedBy("https://audacity.de/", false).empty(),
+            "Forget This Site forgets its visit anyway only");
+        service.ForgetSite("audacity.de");
         service.PassPageBriefly("http://vlc.de/");
         Expect(service.PageBlockedBy("https://vlc.de/").empty() && service.PageBlockedBy("http://www.vlc.de/a").empty()
                 && !service.PageBlockedBy("https://audacity.de/").empty(), "a site passed for a while");

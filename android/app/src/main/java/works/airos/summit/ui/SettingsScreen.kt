@@ -13,7 +13,9 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -33,9 +35,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import org.json.JSONArray
 import works.airos.summit.browser.AndroidSettings
 import works.airos.summit.browser.Browser
+import works.airos.summit.browser.EnergyNative
 import works.airos.summit.browser.UpdateCheck
 import works.airos.summit.browser.UserCertificates
 import works.airos.summit.core.SummitCore
@@ -112,19 +117,24 @@ private fun SettingsContent(browser: Browser, page: SettingsPage, onFilterLists:
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(16.dp),
       )
+      HorizontalDivider(Modifier.padding(vertical = 8.dp))
+      EnergySettings(browser)
     }
     SettingsPage.Search -> {
       Heading("Search Engine")
-      var engine by remember { mutableStateOf(SummitCore.setting("searchEngine")) }
-      for (choice in SummitCore.engines()) {
-        Row(Modifier.fillMaxWidth().clickable {
-          SummitCore.setSetting("searchEngine", choice.id)
-          engine = choice.id
-        }.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-          RadioButton(selected = engine == choice.id, onClick = null, modifier = Modifier.padding(8.dp))
-          Text(choice.name)
-        }
-      }
+      val engines = SummitCore.engines()
+      EngineChoices("searchEngine", engines)
+      HorizontalDivider(Modifier.padding(vertical = 8.dp))
+      // Extensions' engines are not used in private tabs, nor any of these in Tor tabs (#624).
+      Heading("Search Engine in Private Tabs")
+      EngineChoices("privateSearchEngine",
+        listOf(SummitCore.Choice("", "Same as above")) + engines.filter { !it.id.startsWith("extension:") })
+      HorizontalDivider(Modifier.padding(vertical = 8.dp))
+      Heading("Bangs")
+      var bangs by remember { mutableStateOf(SummitCore.flag("bangs")) }
+      Toggle("Go straight to sites with !bangs", "bangs",
+        "Such as !w or !gh. Kagi's list comes with Summit: no search engine sees them.") { bangs = it }
+      Toggle("Include AI answer services, such as !\u2060chatgpt", "bangsAI", enabled = bangs)
       HorizontalDivider(Modifier.padding(vertical = 8.dp))
       Heading("Home Page")
       var home by remember { mutableStateOf(SummitCore.setting("homeURL")) }
@@ -322,21 +332,73 @@ private fun Heading(text: String) {
 }
 
 @Composable
-internal fun Toggle(label: String, key: String, detail: String? = null) {
+internal fun Toggle(label: String, key: String, detail: String? = null, enabled: Boolean = true, changed: (Boolean) -> Unit = {}) {
   var on by remember { mutableStateOf(SummitCore.flag(key)) }
-  Row(Modifier.fillMaxWidth().clickable {
-    on = !on
-    SummitCore.setSetting(key, on.toString())
-  }.padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+  fun set(value: Boolean) {
+    on = value
+    SummitCore.setSetting(key, value.toString())
+    changed(value)
+  }
+  Row(Modifier.fillMaxWidth().clickable(enabled = enabled) { set(!on) }.padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
     Column(Modifier.weight(1f).padding(end = 12.dp)) {
       Text(label)
       if (detail != null) Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
-    Switch(checked = on, onCheckedChange = {
-      on = it
-      SummitCore.setSetting(key, it.toString())
-    })
+    Switch(checked = on, enabled = enabled, onCheckedChange = { set(it) })
   }
+}
+
+/** The search engine in normal tabs (searchEngine) or private ones (privateSearchEngine). */
+@Composable
+private fun EngineChoices(key: String, choices: List<SummitCore.Choice>) {
+  var engine by remember { mutableStateOf(SummitCore.setting(key)) }
+  Column(Modifier.selectableGroup()) {
+    for (choice in choices) {
+      Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(selected = engine == choice.id, role = Role.RadioButton) {
+        if (SummitCore.setSetting(key, choice.id)) engine = choice.id
+      }.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        RadioButton(selected = engine == choice.id, onClick = null, modifier = Modifier.padding(8.dp))
+        Text(choice.name)
+      }
+    }
+  }
+}
+
+/** Energy Saver (#626): when it saves, the tabs it unloads and the sites it leaves alone. */
+@Composable
+private fun EnergySettings(browser: Browser) {
+  Heading("Energy Saver")
+  var mode by remember { mutableStateOf(SummitCore.setting("energySaver")) }
+  Text("Animations run at 30 frames a second, unused tabs are unloaded, and Summit checks for updates less often.",
+    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+  val modes = listOf("battery" to "With Android's Battery Saver", "always" to "Always", "off" to "Off")
+  ChoiceRow("Save energy", modes.map { it.second }, modes.indexOfFirst { it.first == mode }, Modifier.padding(horizontal = 16.dp)) {
+    mode = modes[it].first
+    SummitCore.setSetting("energySaver", mode)
+    browser.energySaver.update()
+  }
+  if (mode == "off") return
+  var minutes by remember { mutableStateOf(SummitCore.setting("unloadUnusedMinutes")) }
+  val choices = remember {
+    val list = JSONArray(EnergyNative.unloadChoices())
+    List(list.length()) { i -> list.getJSONObject(i).let { it.getString("minutes") to it.getString("label") } }
+  }
+  ChoiceRow("Unload tabs not used for", choices.map { it.second }, choices.indexOfFirst { it.first == minutes }, Modifier.padding(horizontal = 16.dp)) {
+    minutes = choices[it].first
+    SummitCore.setSetting("unloadUnusedMinutes", minutes)
+    browser.energySaver.update()
+  }
+  Text("While Energy Saver is on. A tab that plays sound, is in a call or has a form you changed stays loaded.",
+    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+  var sites by remember { mutableStateOf(SummitCore.setting("keepAwakeSites")) }
+  OutlinedTextField(sites, onValueChange = {
+    sites = it
+    SummitCore.setSetting("keepAwakeSites", it)
+  }, label = { Text("Keep these sites awake") }, placeholder = { Text("mail.example.com, example.org") },
+    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp))
 }
 
 /** Preferences › Privacy › Trackers and ads on air/OS (#318, #320, #337): the same choices, the same lists. */
@@ -379,6 +441,16 @@ private fun TrackersAndAds(browser: Browser, onFilterLists: () -> Unit) {
         blocker.setSwitch(name, it)
       })
     }
+  }
+  // Web fonts (#639); each site can have its own choice in the shield's panel.
+  val fonts = remember { org.json.JSONObject(SummitCore.siteChoices()) }
+  val fontIds = fonts.getJSONArray("webFontIds")
+  var font by remember { mutableStateOf(SummitCore.setting("webFonts")) }
+  val fontLabels = fonts.getJSONArray("webFonts")
+  ChoiceRow("Web fonts", (0 until fontLabels.length()).map { fontLabels.getString(it) },
+    (0 until fontIds.length()).firstOrNull { fontIds.getString(it) == font } ?: 0, Modifier.padding(horizontal = 16.dp)) {
+    font = fontIds.getString(it)
+    blocker.setWebFonts(font)
   }
   // What the blocker is doing: rules in use, the last check, a download or compile under way.
   var status by remember { mutableStateOf(blocker.status()) }
@@ -690,43 +762,85 @@ private fun SecureDnsSettings(browser: Browser) {
     modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
 }
 
-/** The services this Android build contacts independently of an open site (#417). */
+/** Preferences › Privacy › Summit's own connections on the desktops (#417, #625): the same list and the same switches. */
 @Composable
 private fun OwnConnectionsScreen(onDone: () -> Unit) {
   BackHandler(onBack = onDone)
+  val context = LocalContext.current
+  fun read() = org.json.JSONObject(SummitCore.ownConnections(UpdateCheck.supported(context)))
+  var state by remember { mutableStateOf(read()) }
+  fun change(action: () -> Unit) {
+    action()
+    SummitCore.save()
+    state = read()
+  }
+  val enabled = state.getBoolean("enabled")
+  val note = @Composable { text: String ->
+    Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+  }
   Column(Modifier.fillMaxSize()) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
       Text("Summit’s own connections", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f).padding(12.dp))
       TextButton(onClick = onDone) { Text("Done") }
     }
-    Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
-      if (UpdateCheck.supported(LocalContext.current))
-        Connection("Summit updates", "Summit checks github.com for a signed release once a day while the app is open. " +
-          "Turn this off in Security › Check for updates. Downloading a build takes a separate tap.")
-      Connection("Extension updates", "Once a day Summit sends each enabled store extension’s ID to clients2.google.com " +
-        "or addons.mozilla.org and compares versions on this device. In Extensions, tap the extension and turn off Update automatically.")
-      Connection("Filter lists", "Summit gets signed lists from github.com on each list’s schedule. Publishers supply custom " +
-        "lists, lists without a hosted copy and fallback downloads. Choose Off under Trackers and Ads or change Filter Lists.")
-      Connection("Link privacy lists", "Summit refreshes these rules weekly from github.com, with raw.githubusercontent.com " +
-        "as a fallback. There’s no separate download switch.")
-      Connection("Translation models", "When you approve a language download, Summit gets the files from " +
-        "firefox-settings-attachments.cdn.mozilla.net. Translation runs on this device.")
-      Connection("Sync", "If you connect a vault, Summit checks the storage provider you chose for encrypted changes. " +
-        "Disconnect the vault in Sync to stop.")
-      Connection("VPN time zone", "When Match VPN time zone is on, Summit asks vpn-api.proton.me for the VPN exit location " +
-        "through the VPN. Turn it off under fingerprinting protection.")
-      Connection("Secure DNS", "The provider you select looks up site names. Choose Off in Secure DNS to use system DNS.")
-      Connection("Tor", "Summit connects to the Tor network when you open a Tor tab. Close all Tor tabs to stop.")
-      Connection("Preloading", "Pages can ask Summit to contact sites ahead of time. Turn off Preload pages and connect to sites ahead of time.")
+    Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
+      ConnectionSwitch("Let Summit make its own connections", enabled, onChange = { change { SummitCore.setOwnConnection("", it) } }) {
+        note("Requests Summit makes by itself, not for a page you opened. None carries an install ID or usage data. " +
+          "Off: Summit contacts only the sites you open and what you set up (secure DNS, Sync, Tor).")
+      }
+      state.getString("notice").takeIf { it.isNotEmpty() }?.let { notice ->
+        Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.secondaryContainer,
+          modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+          Column(Modifier.padding(16.dp)) {
+            Text(notice)
+            Row(Modifier.align(Alignment.End)) {
+              TextButton(onClick = { change { SummitCore.answerOwnConnections(false) } }) { Text("Keep Off") }
+              TextButton(onClick = { change { SummitCore.answerOwnConnections(true) } }) { Text("Allow") }
+            }
+          }
+        }
+      }
+      HorizontalDivider(Modifier.padding(vertical = 8.dp))
+      val list = state.getJSONArray("list")
+      for (i in 0 until list.length()) {
+        val connection = list.getJSONObject(i)
+        val id = connection.getString("id")
+        val control = connection.getString("control")
+        val details = @Composable {
+          note("To: " + connection.getString("destination"))
+          note("When: " + connection.getString("when"))
+        }
+        if (connection.getBoolean("switchable")) {
+          // One that waits for the answer above has no switch of its own yet.
+          ConnectionSwitch(connection.getString("name"), enabled && connection.getBoolean("on"),
+            available = enabled && state.getString("notice").isEmpty(), onChange = { change { SummitCore.setOwnConnection(id, it) } }) {
+            details()
+            note("Off: " + connection.getString("whenOff"))
+            if (control.isNotEmpty()) note("Also turned off by: $control")
+          }
+        } else {
+          Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
+            Text(connection.getString("name"))
+            details()
+            if (control.isNotEmpty()) note("Turned off by: $control")
+          }
+        }
+      }
     }
   }
 }
 
 @Composable
-private fun Connection(name: String, description: String) {
-  Text(name, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 12.dp))
-  Text(description, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 4.dp, bottom = 12.dp))
-  HorizontalDivider()
+private fun ConnectionSwitch(name: String, on: Boolean, available: Boolean = true, onChange: (Boolean) -> Unit,
+  details: @Composable () -> Unit) {
+  Column(Modifier.fillMaxWidth().toggleable(on, enabled = available, role = Role.Switch, onValueChange = onChange)
+    .padding(horizontal = 16.dp, vertical = 10.dp)) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+      Text(name, modifier = Modifier.weight(1f).padding(end = 12.dp))
+      Switch(checked = on, enabled = available, onCheckedChange = null)
+    }
+    details()
+  }
 }
 
 /** Private tabs' lock and screenshots (#479), and the certificate authorities pages trust (#480). */
@@ -740,6 +854,7 @@ private fun SecuritySettings(browser: Browser) {
   if (safe.enabled) {
     val status = when {
       safe.updating -> "Updating lists…"
+      safe.off.isNotEmpty() -> safe.off
       safe.failed -> "Could not update all lists. Summit will try again."
       safe.updated > 0 -> "Lists updated " + java.text.DateFormat.getDateTimeInstance(
         java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT).format(java.util.Date(safe.updated))

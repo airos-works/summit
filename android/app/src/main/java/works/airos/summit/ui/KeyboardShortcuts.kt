@@ -41,7 +41,7 @@ object KeyboardShortcuts {
     add(Shortcut("Reload", KeyEvent.KEYCODE_R, CTRL) { b -> b.selected?.page?.reload() })
     add(Shortcut("Reload", KeyEvent.KEYCODE_F5, 0) { b -> b.selected?.page?.reload() })
     add(Shortcut("Reload without the cache", KeyEvent.KEYCODE_R, CTRL or SHIFT) { b -> b.selected?.page?.reloadBypassingCache() })
-    add(Shortcut("Back", KeyEvent.KEYCODE_DPAD_LEFT, ALT) { b -> b.selected?.page?.takeIf { b.selected?.canGoBack == true }?.goBack() })
+    add(Shortcut("Back", KeyEvent.KEYCODE_DPAD_LEFT, ALT) { b -> b.selected?.let(b::goBack) })
     add(Shortcut("Forward", KeyEvent.KEYCODE_DPAD_RIGHT, ALT) { b -> b.selected?.page?.takeIf { b.selected?.canGoForward == true }?.goForward() })
     for (n in 1..8)
       add(Shortcut("Tab $n", KeyEvent.KEYCODE_1 + n - 1, CTRL) { b -> selectTab(b, n - 1) })

@@ -269,6 +269,11 @@ public final class WebKitWebView {
     }
 
     // Global Privacy Control for the pages this view loads from now on: -1 the engine's default, 0 off, 1 on.
+    public void setNavigationUserAgent(@Nullable String agent) {
+        if (mNativePtr != 0)
+            nativeSetNavigationUserAgent(mNativePtr, agent);
+    }
+
     public void setGlobalPrivacyControl(int policy) {
         if (mNativePtr != 0)
             nativeSetGlobalPrivacyControl(mNativePtr, policy);
@@ -1032,6 +1037,7 @@ public final class WebKitWebView {
     private native void nativeSetZoomLevel(long nativePtr, double zoomLevel);
     private native void nativeSetAutoplayPolicy(long nativePtr, int policy);
     private native void nativeSetGlobalPrivacyControl(long nativePtr, int policy);
+    private native void nativeSetNavigationUserAgent(long nativePtr, @Nullable String agent);
     private native double nativeGetPageScale(long nativePtr);
     private native double nativeGetMinimumPageScale(long nativePtr);
     private native void nativeScalePage(long nativePtr, double scale, int centerX, int centerY);

@@ -5,7 +5,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import org.json.JSONObject
+import org.json.JSONTokener
 import org.wpewebkit.wpeview.WebPage
+import works.airos.summit.core.SummitCore
 
 /**
  * Text selected by touch on a page. WPE has no selection interface of its own on Android, so a long press on text
@@ -91,6 +93,24 @@ class TextSelection internal constructor(
   fun refresh() = evaluate("summitSelection.state()") { json ->
     moving = false
     show(json)
+  }
+
+  /**
+   * Copy Link with Highlight (#644): a link to the page that scrolls to the selection and highlights it, from
+   * resources/text-fragment/selection-link.js in a world of its own, on the page's address without tracking
+   * parameters. `done` gets the link, or why there is none.
+   */
+  fun highlightLink(cleanAddress: String, done: (link: String?, message: String) -> Unit) {
+    if (!active || page.isDestroyed) return
+    val url = page.url
+    val script = assets.open("text-fragment/selection-link.js").bufferedReader().use { it.readText() }
+    page.evaluateJavascriptInWorld("summit-text-fragment", script) { json ->
+      if (page.isDestroyed || page.url != url) return@evaluateJavascriptInWorld
+      val answer = runCatching { JSONObject(JSONTokener(json).nextValue() as String) }.getOrNull()
+      val link = answer?.optString("directive")?.ifEmpty { null }?.let { SummitCore.linkWithTextDirective(cleanAddress, it) }
+      if (link != null) return@evaluateJavascriptInWorld done(link, "")
+      done(null, answer?.optString("error").orEmpty().ifEmpty { "Summit could not make a link to this selection." })
+    }
   }
 
   /** Ends the selection; the page's too unless it already ended there. */

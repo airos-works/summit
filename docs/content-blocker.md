@@ -159,8 +159,9 @@ from other sites: data saved on font-heavy pages, and fewer requests to font
 hosts that see every page using them. Text then shows in the system's fonts,
 and icons drawn with a font (Font Awesome, Material Icons) may show as boxes
 or letters, which is why it is off by default. GNOME and KDE have the same
-menu and row. The shield counts the stopped fonts ("Blocked by Summit – Web
-fonts").
+menu and row; Android has them in Settings › Trackers and ads and in the
+shield's *Advanced* section (#694). The shield counts the stopped fonts
+("Blocked by Summit – Web fonts").
 
 - Rules: `contentblocker::FontRules()`, the generated list `summit-fonts`
   (no file, no download, not in the Filter Lists window) in the annoyance
@@ -247,8 +248,10 @@ the site's blocker off or its shields down.
   4.3 µs a navigation (`tests/ContentBlockerServiceTests.cpp`). The site's
   site (for the user's choices) is computed only for a page
   that matches.
-- Not on Android yet: the service answers there too, but its navigation
-  policy (`SafeBrowsing.kt`) does not ask.
+- On Android (#694) `SafeBrowsing.stopNavigation` asks after Safe Browsing's
+  lists (`ContentBlocker.pageBlock`) and shows the warning as a dialog over
+  the page that was open. A private tab's *Visit This Site Anyway* lasts until
+  the last private or Tor tab closes.
 
 ## How it works
 

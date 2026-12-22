@@ -8,6 +8,7 @@
 // removed by the app through wpeview's WebContext. Kotlin:
 // works.airos.summit.browser.PrivacyNative.
 #include "SinceLastVisitJni.h"
+#include "core/OwnConnections.h"
 #include "core/ContentBlockerService.h"
 #include "core/LinkPrivacy.h"
 #include "core/SafeBrowsingUpdate.h"
@@ -236,6 +237,8 @@ SUMMIT_PRIVACY_JNI(jstring, forgetSite)(JNIEnv* env, jclass, jstring url)
         gProfile.ForgetSite(site);
     }
     summit::android::ForgetSinceLastVisitSite(site);
+    // "Always for this site" of its embeds, and a visit despite the blocked page warning (#636).
+    summit::ContentBlockerService::Shared().ForgetSite(site);
     std::lock_guard lock(gPrivacyLock);
     gBounces.Forgotten(site);
     gBouncesDirty = true;
@@ -555,6 +558,9 @@ SUMMIT_PRIVACY_JNI(jlong, linkListsUpdated)(JNIEnv* env, jclass, jstring directo
 // rules.
 SUMMIT_PRIVACY_JNI(jstring, updateLinkLists)(JNIEnv* env, jclass, jstring directoryString)
 {
+    // Summit's own connections (#625): the rules Summit has stay in use.
+    if (!summit::OwnConnectionAllowed("link-privacy"))
+        return ToJava(env, summit::OwnConnectionOffText("link-privacy"));
     const std::filesystem::path directory = ToString(env, directoryString);
     std::string error;
     std::vector<std::pair<std::string, std::string>> lists;

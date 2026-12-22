@@ -7471,6 +7471,8 @@ void Browser::forgetSite(const std::string& site)
     forget(fProfile);
     dropTabChanges();
     fSinceLastVisit->forgetSite(site);
+    // "Always for this site" of its embeds, and a visit despite the blocked page warning (#636).
+    summit::ContentBlockerService::Shared().ForgetSite(site);
     fHttpAllowedSites.erase(site);
     fProtections->forgetBouncesSite(site);
     fProtections->forgetStatisticsSite(site);

@@ -29,7 +29,7 @@ object SummitCore {
   @JvmStatic external fun syncPress(revision: Long, index: Int, values: Array<ByteArray>, confirmed: Boolean): Boolean
   /** Queues a snapshot. Wait for disk and report write errors at durability boundaries. */
   @JvmStatic external fun save(wait: Boolean = false): String
-  /** tabs: [{"url", "title", "name", "icon"}]. */
+  /** tabs: [{"url", "title", "name", "icon", "state"}]. */
   @JvmStatic external fun recordClosedTab(tabs: String, index: Int)
   @JvmStatic external fun recordClosedWindow(tabs: String)
   @JvmStatic external fun recentlyClosed(limit: Int): String
@@ -39,7 +39,7 @@ object SummitCore {
     activateHighlight: Boolean, keepLast: Boolean): LongArray
   /** Where the bundled !bang list is (assets/bangs, #624): read when a bang is first typed. */
   @JvmStatic external fun useAssets(assets: android.content.res.AssetManager)
-  @JvmStatic external fun resolveAddress(input: String): String
+  @JvmStatic external fun resolveAddress(input: String, privateMode: Boolean): String
   @JvmStatic external fun isExtensionPageURL(url: String): Boolean
   @JvmStatic external fun resolveExternalAddress(input: String): String
   @JvmStatic external fun webActionURL(text: String): String
@@ -57,6 +57,18 @@ object SummitCore {
   @JvmStatic external fun clearHistory(since: Long): Int
   @JvmStatic external fun isBookmarked(url: String): Boolean
   @JvmStatic external fun toggleBookmark(url: String, title: String): Boolean
+
+  /** The labels of a site's own user agents and web font choices (#639). */
+  @JvmStatic external fun siteChoices(): String
+  /** The user agent chosen for url's site, or null. */
+  @JvmStatic external fun siteUserAgent(url: String): String?
+  /** Reader view's scripts (#639, browser/Reader.kt). */
+  @JvmStatic external fun readerProbe(library: String): String
+  @JvmStatic external fun readerExtraction(readability: String, purify: String, extract: String): String
+  /** Copy as Markdown (#644): "[title](url)", escaped. */
+  @JvmStatic external fun markdownLink(title: String, url: String): String
+  /** url with a text directive (Copy Link with Highlight), or null for one that is not a directive. */
+  @JvmStatic external fun linkWithTextDirective(url: String, directive: String): String?
 
   // Extensions' chrome.history and chrome.bookmarks (core/ExtensionBrowserData, as on air/OS).
   @JvmStatic external fun browserData(kind: String, method: String, arguments: String): String
@@ -78,6 +90,12 @@ object SummitCore {
   @JvmStatic external fun pageTranslation(text: ByteArray, address: String, language: String, registry: String): String
   @JvmStatic external fun neverTranslate(url: String, never: Boolean)
   @JvmStatic external fun searchEngines(): String
+  /** Summit's own connections (#625): {"enabled", "notice", "list"}; their switches ("" the master one) and the answer to the notice. */
+  @JvmStatic external fun ownConnections(updates: Boolean): String
+  @JvmStatic external fun setOwnConnection(id: String, on: Boolean)
+  @JvmStatic external fun answerOwnConnections(allow: Boolean)
+  /** "" when Summit may make the connection, or why not. */
+  @JvmStatic external fun ownConnectionOff(id: String): String
   @JvmStatic external fun userAgentPresets(): String
   @JvmStatic external fun backgroundUserAgent(): String
   @JvmStatic external fun updateCheckDelaySeconds(first: Boolean): Int
@@ -118,19 +136,24 @@ object SummitCore {
   @JvmStatic external fun familiarHosts(): String
   @JvmStatic external fun shieldSites(): String
 
-  data class Resolved(val url: String, val search: Boolean, val error: String)
+  data class Resolved(val url: String, val search: Boolean, val error: String, val terms: String = "")
   data class Page(val url: String, val title: String, val visited: Long = 0, val bookmark: Boolean = false,
     val tabID: Long = 0, val label: String = "")
-  data class Matches(val fillText: String, val fillUrl: String, val pages: List<Page>, val engines: List<Choice>)
+  /** A !bang being typed ("!g" offers "!gh"): [fill] is the text with it in place. */
+  data class Bang(val trigger: String, val name: String, val host: String, val fill: String)
+  /** [go] is what Enter does with a !bang in the text: the site's name, and what it searches or opens. */
+  data class Matches(val fillText: String, val fillUrl: String, val pages: List<Page>, val engines: List<Choice>,
+    val engine: String, val go: Pair<String, String>?, val bangs: List<Bang>)
   data class Choice(val id: String, val name: String)
   /** A bookmark (url) or a folder (children, url empty). */
   data class BookmarkItem(val id: Long, val title: String, val url: String, val children: List<BookmarkItem> = emptyList()) {
     val folder get() = url.isEmpty()
   }
 
-  fun resolve(input: String): Resolved {
-    val o = JSONObject(resolveAddress(input))
-    return Resolved(o.optString("url"), o.optBoolean("search"), o.optString("error"))
+  /** Typed text's address; [privateMode] searches with private tabs' engine. */
+  fun resolve(input: String, privateMode: Boolean = false): Resolved {
+    val o = JSONObject(resolveAddress(input, privateMode))
+    return Resolved(o.optString("url"), o.optBoolean("search"), o.optString("error"), o.optString("terms"))
   }
 
   /** An address another app gave (#478): an http(s) address or a search, never a file, extension or summit: page. */
@@ -143,7 +166,15 @@ object SummitCore {
     privateMode: Boolean = false, tor: Boolean = false): Matches {
     val o = JSONObject(matchAddress(typed, limit, complete, tabs, privateMode, tor))
     val fill = o.getJSONObject("fill")
-    return Matches(fill.optString("text"), fill.optString("url"), pages(o.getJSONArray("pages")), choices(o.getJSONArray("engines")))
+    val engine = o.optString("engine")
+    val go = o.optJSONObject("bang")?.let {
+      it.getString("name") to (it.getString("terms").takeIf(String::isNotEmpty)?.let { terms -> "Search $engine · $terms" }
+        ?: ("Bang · " + it.getString("address")))
+    }
+    val bangs = o.getJSONArray("bangs")
+    return Matches(fill.optString("text"), fill.optString("url"), pages(o.getJSONArray("pages")), choices(o.getJSONArray("engines")),
+      engine, go, (0 until bangs.length()).map { bangs.getJSONObject(it) }.map {
+        Bang(it.getString("trigger"), it.getString("name"), it.getString("host"), it.getString("fill")) })
   }
 
   fun historyPages(limit: Int = 400): List<Page> = pages(JSONArray(history(limit)))

@@ -120,12 +120,30 @@ after they were last shown, one per 10 s, and kept the other five (the log
 says "kept a tab with a changed form" for the form). Selecting an unloaded
 tab loaded it again.
 
+## Android (#694)
+
+Settings › Tabs and appearance › Energy Saver has the same choices, except
+that the first is **With Android's Battery Saver**: a phone is on battery most
+of the day, so being on battery alone does not turn it on.
+`browser/EnergySaver.kt` listens for Battery Saver and gives the mode to the
+engine (`webkit_summit_set_low_power_mode`, exported on Linux and Android) and
+to the shared core (`EnergyJni.cpp`), which slows Summit's own periodic work
+and picks the tab to unload. A tab stays loaded while it plays sound, uses the
+camera or microphone, has a changed form, shows a form's answer (POST), shows
+an article in Reader view, or is on the keep-awake list. Tabs are looked at
+while Summit is on screen; in the background, and when memory is short,
+Android's own limits on loaded pages apply as before, without these
+exceptions.
+
+Checked on the phone emulator (22 December 2026): `requestAnimationFrame` ran
+at 60 a second, at 30 with Battery Saver on, and at 60 again after it. With a
+one-minute limit two plain tabs were unloaded and a tab with typed text was
+kept.
+
 ## Not done
 
 - Freezing hidden tabs (#617) is not on main yet; when it lands, Energy
   Saver should freeze a tab before unloading it.
-- Android keeps reacting to the system's Battery Saver only; the core policy
-  is ready for its tab model.
 - Pinned tabs are unloaded like others (Ardia does too); a pinned web app
   that must stay awake goes on the keep-awake list.
 - `beforeunload` handlers are not asked; changed forms are.

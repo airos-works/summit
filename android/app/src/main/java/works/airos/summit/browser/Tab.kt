@@ -1,5 +1,6 @@
 package works.airos.summit.browser
 
+import android.util.Base64
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -129,9 +130,33 @@ class Tab(val id: Long, val private: Boolean, url: String, title: String = "", v
 
   var page: WebPage? = null
     internal set
-  /** The back/forward list of a discarded page. */
+  /** The back/forward list and scroll positions of a discarded page, or of a tab restored and not shown yet. */
   internal var state: ByteArray? = null
-  /** Uptime when the tab was last shown, for choosing which pages to discard. */
+
+  /** The back/forward list now (#627), the live page's first; null for a tab whose visits are not kept. */
+  internal fun sessionState(): ByteArray? =
+    if (private || tor || visit != null) null else pageState() ?: state
+
+  /** The live page's back/forward list; in Reader view as it was before, with the page's own scroll place and zoom. */
+  internal fun pageState(): ByteArray? =
+    if (readerActive) readerState else page?.let { page -> runCatching { page.saveState() }.getOrNull() }
+  /** Reader view (#639, Reader.kt): the page is an article; the article is shown; it is about to load; the page it was
+   * last shown for. The generation tells answers of a page that has gone. */
+  var readerAvailable by mutableStateOf(false)
+    internal set
+  var readerActive by mutableStateOf(false)
+    internal set
+  internal var readerComing = false
+  internal var readerShown = ""
+  internal var readerGeneration = 0
+  /** The back/forward list with the page's scroll place, from before the article took its place. */
+  internal var readerState: ByteArray? = null
+  /** The page is, and the page being loaded will be, the answer to a form sent (POST): Energy Saver keeps it loaded. */
+  internal var postPage = false
+  internal var postPending = false
+  /** Energy Saver leaves the page loaded until then (uptime): a form has changes, or the page did not answer. */
+  internal var formKeptUntil = 0L
+  /** Uptime when the tab was last on screen, for choosing which pages to discard. */
   var lastShown: Long = 0
     internal set
 
@@ -139,11 +164,20 @@ class Tab(val id: Long, val private: Boolean, url: String, title: String = "", v
 
   /** As kept with closed tabs. */
   internal fun closedRecord() = org.json.JSONObject().put("url", url).put("title", title).put("name", name).put("icon", emblem)
+    .put("state", textOf(state))
 
   /** The name and icon a session or a closed tab kept. */
   internal fun takeLabel(saved: org.json.JSONObject?) {
     name = saved?.optString("name").orEmpty()
     emblem = saved?.optString("icon").orEmpty()
+  }
+
+  companion object {
+    /** A back/forward list as the profile's JSON has it; null for none. */
+    internal fun textOf(state: ByteArray?): String? = state?.let { Base64.encodeToString(it, Base64.NO_WRAP) }
+    /** The "state" of a saved tab (SummitCore.session, takeClosedSession). */
+    internal fun stateOf(text: Any?): ByteArray? =
+      (text as? String)?.let { runCatching { Base64.decode(it, Base64.DEFAULT) }.getOrNull() }?.takeIf { it.isNotEmpty() }
   }
 
   /** The tab's own name, else the page's title: a blank tab (about:blank, the new tab page) is a New Tab, as in Chrome. */

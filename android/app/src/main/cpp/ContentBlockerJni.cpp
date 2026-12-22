@@ -5,7 +5,9 @@
 // SummitContentBlockerWPE.cpp), the lists built into the APK's assets
 // (resources/content-blocker) and libcurl for updates. Kotlin:
 // works.airos.summit.browser.ContentBlockerNative.
+#include "core/LoadError.h"
 #include "core/ContentBlockerService.h"
+#include "core/Profile.h"
 #include "core/NetworkSettings.h"
 #include "core/PageProtections.h"
 #include "ui/PageScripts.h"
@@ -398,6 +400,10 @@ summit::ContentBlockerPlatform::Download SummitFetchList(const std::string& url,
     return platform.Fetch(url, { }, { }, false, never, error);
 }
 
+// Of SummitCoreJni.cpp.
+extern std::mutex gLock;
+extern summit::Profile gProfile;
+
 #define SUMMIT_BLOCKER_JNI(ret, name) extern "C" JNIEXPORT ret JNICALL Java_works_airos_summit_browser_ContentBlockerNative_##name
 
 // Once the engine is loaded: reads what was compiled before, applies it and
@@ -435,6 +441,19 @@ SUMMIT_BLOCKER_JNI(jboolean, start)(JNIEnv* env, jclass type, jobject assets, js
     service.Start(ToString(env, directory),
         summit::contentblocker::ParseLevel(ToString(env, level)).value_or(summit::contentblocker::Level::Standard));
     return true;
+}
+
+// Web fonts (#639): the profile's choice for every site and the sites' own.
+SUMMIT_BLOCKER_JNI(void, applyWebFonts)(JNIEnv*, jclass)
+{
+    std::string everywhere;
+    std::map<std::string, std::string> sites;
+    {
+        std::lock_guard lock(gLock);
+        everywhere = gProfile.webFonts;
+        sites = gProfile.WebFontSites();
+    }
+    summit::ContentBlockerService::Shared().SetWebFonts(everywhere, sites);
 }
 
 SUMMIT_BLOCKER_JNI(void, setLevel)(JNIEnv* env, jclass, jstring level)
@@ -554,6 +573,33 @@ SUMMIT_BLOCKER_JNI(void, forgetEmbeds)(JNIEnv* env, jclass, jstring site)
     summit::ContentBlockerService::Shared().SetEmbedsAllowed(ToString(env, site), false);
 }
 
+// The list that blocks a page whole (#636: mostly Badware risks), or null: {"list", "text": why the page was stopped,
+// "dangerous"}. unrecorded: a private or Tor tab's page.
+SUMMIT_BLOCKER_JNI(jstring, pageBlocked)(JNIEnv* env, jclass, jstring urlString, jboolean unrecorded)
+{
+    const std::string url = ToString(env, urlString);
+    const auto block = summit::ContentBlockerService::Shared().PageBlockedBy(url, unrecorded);
+    if (block.empty())
+        return nullptr;
+    return ToJava(env, json({ { "list", block.list }, { "dangerous", block.dangerous },
+        { "text", summit::ContentBlockerService::PageBlockExplanation(block, summit::LoadFailureHost(url)) } }).dump());
+}
+
+// Visit This Site Anyway, kept for the site (until the last private tab closes for a private one); or forget it.
+SUMMIT_BLOCKER_JNI(void, setPageAllowed)(JNIEnv* env, jclass, jstring url, jboolean unrecorded, jboolean allowed)
+{
+    summit::ContentBlockerService::Shared().SetPageAllowed(ToString(env, url), unrecorded, allowed);
+}
+
+// A frame a list blocks whole was stopped: the shield counts it. The page's count now, or -1 when it had it already.
+SUMMIT_BLOCKER_JNI(jint, frameStopped)(JNIEnv* env, jclass, jlong page, jstring url, jstring list)
+{
+    auto found = gPages.find(static_cast<uint64_t>(page));
+    if (found == gPages.end() || !found->second.protections.Add("page", ToString(env, url), ToString(env, list), ""))
+        return -1;
+    return static_cast<jint>(found->second.protections.Stopped());
+}
+
 SUMMIT_BLOCKER_JNI(jstring, myFilters)(JNIEnv* env, jclass)
 {
     return ToJava(env, summit::ContentBlockerService::Shared().MyFilters());
@@ -641,6 +687,8 @@ SUMMIT_BLOCKER_JNI(jstring, pageProtections)(JNIEnv* env, jclass, jlong page)
             std::string title;
             if (reason.kind == "blocked" || reason.kind == "redirected")
                 title = service.WhyBlocked(reason.sampleURL, reason.list).title;
+            else if (reason.kind == "page")
+                title = service.PageBlockOf(reason.list).title;
             reasons.push_back({ { "kind", reason.kind }, { "count", reason.count }, { "title", title }, { "cname", reason.cname } });
         }
         sites.push_back({ { "site", site.site }, { "count", site.count }, { "reasons", reasons } });

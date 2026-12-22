@@ -208,7 +208,7 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
     browser.revealFocusedField()
   }
 
-  BackHandler(enabled = panel != Panel.Page || menuOpen || editing || browser.shieldPanel || tab?.canGoBack == true || tab != null) {
+  BackHandler(enabled = panel != Panel.Page || menuOpen || editing || browser.shieldPanel || tab != null) {
     when {
       fullscreen -> browser.exitFullscreen()
       menuOpen -> menuOpen = false
@@ -220,7 +220,7 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
       panel == Panel.Archived -> panel = archivedFrom
       panel != Panel.Page -> panel = Panel.Page
       preview != null -> browser.finishPreview(preview)
-      tab?.canGoBack == true -> tab.page?.goBack()
+      tab != null && browser.canGoBack(tab) -> browser.goBack(tab)
       tab != null && browser.closeToOpener(tab) -> Unit
       else -> onExit()
     }
@@ -367,18 +367,22 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
         if (panel == Panel.Page && tab != null) tab.safetyWarning?.let { warning ->
           val host = android.net.Uri.parse(warning.url).host.orEmpty().take(160)
           val dismiss = { browser.answerSafetyWarning(tab, warning, false) }
+          val block = warning.block
           androidx.compose.material3.AlertDialog(
             onDismissRequest = dismiss,
-            title = { Text(if (warning.malware) "Dangerous Website Warning" else "Deceptive Website Warning",
+            title = { Text(if (block?.dangerous ?: warning.malware) "Dangerous Website Warning"
+                else if (block != null) "Blocked Page Warning" else "Deceptive Website Warning",
               color = MaterialTheme.colorScheme.error) },
             text = {
-              Text(if (warning.malware) "This address on $host may install software that steals your information."
+              Text(if (block != null) block.text + "\n\nSummit recommends that you go back. If you visit it anyway, Summit will not " +
+                "stop this site's pages again" + (if (tab.private || tab.tor) " until your private tabs close." else ".")
+                else if (warning.malware) "This address on $host may install software that steals your information."
                 else "This page on $host may impersonate a trusted site to steal your passwords or payment details.")
             },
             confirmButton = { TextButton(onClick = dismiss) { Text("Go Back") } },
             dismissButton = {
               if (warning.canVisit) TextButton(onClick = { browser.answerSafetyWarning(tab, warning, true) }) {
-                Text("Visit Anyway")
+                Text(if (block != null) "Visit This Site Anyway" else "Visit Anyway")
               }
             },
           )
@@ -611,7 +615,7 @@ private fun Toolbar(
       verticalAlignment = Alignment.CenterVertically,
     ) {
       if (wide && !focused) {
-        ToolIcon(SummitIcons.Back, "Back", enabled = tab?.canGoBack == true) { tab?.page?.goBack() }
+        ToolIcon(SummitIcons.Back, "Back", enabled = tab != null && browser.canGoBack(tab)) { tab?.let(browser::goBack) }
         ToolIcon(SummitIcons.Forward, "Forward", enabled = tab?.canGoForward == true) { tab?.page?.goForward() }
         ReloadStop(tab)
       }
@@ -656,6 +660,8 @@ private class AddressInput {
   var text by mutableStateOf("")
   var selected by mutableStateOf<SummitCore.Page?>(null)
   var rows by mutableStateOf<List<SummitCore.Page>>(emptyList())
+  /** Text a suggestion puts in the field to go on typing after (a !bang). */
+  var completion by mutableStateOf<String?>(null)
 }
 
 @Composable
@@ -663,6 +669,13 @@ private class AddressInput {
 private fun AddressField(browser: Browser, tab: Tab?, input: AddressInput, modifier: Modifier, onFocus: (Boolean) -> Unit) {
   var focused by remember { mutableStateOf(false) }
   var value by remember(tab?.id) { mutableStateOf(TextFieldValue("")) }
+  LaunchedEffect(input.completion) {
+    val text = input.completion ?: return@LaunchedEffect
+    input.completion = null
+    value = TextFieldValue(text, TextRange(text.length))
+    input.text = text
+    input.selected = null
+  }
   val focusManager = LocalFocusManager.current
   val requester = remember { FocusRequester() }
   val context = LocalContext.current
@@ -848,6 +861,13 @@ private fun AddressField(browser: Browser, tab: Tab?, input: AddressInput, modif
           .padding(horizontal = 6.dp, vertical = 2.dp))
       Spacer(Modifier.width(4.dp))
     }
+    if (!focused && tab != null && tab.readerAvailable) {
+      // Reader view (#639), as the desktops' book button.
+      IconButton(onClick = { browser.reader.toggle(tab) }, modifier = Modifier.size(32.dp)) {
+        Icon(SummitIcons.Article, if (tab.readerActive) "Leave Reader view" else "Reader view", modifier = Modifier.size(18.dp),
+          tint = if (tab.readerActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+      }
+    }
     if (!focused && tab != null && url.startsWith("http")) ShieldButton(browser, tab)
     if (focused && value.text.isNotEmpty()) {
       IconButton(onClick = {
@@ -894,10 +914,14 @@ private fun Suggestions(browser: Browser, tab: Tab?, input: AddressInput) {
     LazyColumn(Modifier.fillMaxWidth().heightIn(max = 360.dp)) {
       if (typed.isNotBlank()) {
         item {
-          SuggestionRow(SummitIcons.Search, typed, "Search or go") {
+          // A !bang (#624) says where it goes.
+          SuggestionRow(SummitIcons.Search, matches?.go?.first ?: typed, matches?.go?.second ?: "Search or go") {
             browser.go(typed, tab)
             focusManager.clearFocus()
           }
+        }
+        items(matches?.bangs.orEmpty(), key = { "!" + it.trigger }) { bang ->
+          SuggestionRow(SummitIcons.Search, "!" + bang.trigger, bang.name + " · " + bang.host) { input.completion = bang.fill + " " }
         }
       }
       if (tab != null && !matches?.engines.isNullOrEmpty()) {
@@ -953,7 +977,7 @@ private fun BottomBar(browser: Browser, tab: Tab?, onTabs: () -> Unit, onLibrary
     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
     Row(Modifier.fillMaxWidth().height(52.dp), horizontalArrangement = Arrangement.SpaceEvenly,
       verticalAlignment = Alignment.CenterVertically) {
-      ToolIcon(SummitIcons.Back, "Back", enabled = tab?.canGoBack == true) { tab?.page?.goBack() }
+      ToolIcon(SummitIcons.Back, "Back", enabled = tab != null && browser.canGoBack(tab)) { tab?.let(browser::goBack) }
       ToolIcon(SummitIcons.Forward, "Forward", enabled = tab?.canGoForward == true) { tab?.page?.goForward() }
       ShareButton(browser, tab)
       ToolIcon(SummitIcons.Bookmarks, "Bookmarks and history", onClick = onLibrary)

@@ -58,6 +58,9 @@ global choice. GNOME and KDE have the same row. On air/OS Preferences ›
 Privacy lists the site with "Firefox user agent" and the like. Forget This
 Site removes the choice.
 
+On Android (#694) the row is in the shield's *Advanced* section. The page
+menu's *Desktop Site* is the tab's choice and comes before the site's.
+
 - Stored as `siteShields.<site>.userAgent` in `profile.json`: `safari`,
   `chrome`, `firefox` or `mobile`, mapped to the `safari-macos`,
   `chrome-windows` and `firefox-windows` presets and `MobileUserAgent()` by
@@ -69,7 +72,9 @@ Site removes the choice.
   (`BWebKitContext::SetSiteUserAgent`, kept per host and matched by domain
   suffix) for main-frame http(s) navigations and sets the policies' custom
   agent. On Linux `Browser::websitePolicies(tor, url, unrecorded)` adds
-  WebKitWebsitePolicies' `custom-user-agent` in the decide-policy handler.
+  WebKitWebsitePolicies' `custom-user-agent` in the decide-policy handler. On
+  Android `shouldCancelNavigation` gives it to wpeview
+  (`WebSettings.setNavigationUserAgent`), which adds the same policy.
   In WebCore, `FrameLoader::userAgent` lets that agent win over the view's own
   custom agent (`#if USE(SUMMIT)`): without it the global preset, set on the
   view, would replace it.

@@ -32,6 +32,7 @@ import androidx.compose.ui.unit.sp
 import org.json.JSONObject
 import works.airos.summit.browser.Browser
 import works.airos.summit.browser.Tab
+import works.airos.summit.core.SummitCore
 
 /**
  * Whether the content blocker is at work on the page's site: the level is on and the site's shields are up. Always in
@@ -121,6 +122,7 @@ fun ShieldSheet(browser: Browser, tab: Tab, onDismiss: () -> Unit, onSettings: (
                   "redirected" -> "Stand-in served"
                   "cloaked" -> "Cloaked tracker (alias of ${reason.optString("cname")})"
                   "https" -> "Upgraded to HTTPS"
+                  "page" -> "Page stopped (${reason.optString("title")})"
                   else -> null
                 }
               }.distinct().joinToString(", ")
@@ -182,6 +184,19 @@ fun ShieldSheet(browser: Browser, tab: Tab, onDismiss: () -> Unit, onSettings: (
             RadioButton(selected = blocking == value, onClick = null, modifier = Modifier.padding(6.dp))
             Text(label)
           }
+        }
+        // The site's own web fonts, user agent and Reader view (#639).
+        val labels = remember { JSONObject(SummitCore.siteChoices()) }
+        val fonts = labels.getJSONArray("webFonts").strings()
+        val everywhere = labels.getJSONArray("webFontIds").strings().indexOf(SummitCore.setting("webFonts")).coerceAtLeast(0)
+        ChoiceRow("Web fonts", listOf("Default (${fonts[everywhere]})") + fonts, choices.optInt("webFonts", -1) + 1) {
+          change("web-fonts", it - 1)
+        }
+        ChoiceRow("User agent", labels.getJSONArray("userAgents").strings(), choices.optInt("userAgent")) { change("user-agent", it) }
+        SiteSwitch("Always use Reader on this site", "Its articles open in Reader view.", choices.optBoolean("reader")) {
+          // Also for the page shown now, had it been left before.
+          tab.readerShown = ""
+          change("reader", if (it) 1 else -1)
         }
         TextButton(onClick = { change("forget", 0) }) { Text("Forget This Site's Choices") }
       }
@@ -247,6 +262,8 @@ private fun SiteSwitch(label: String, detail: String?, checked: Boolean, onChang
     Switch(checked = checked, onCheckedChange = onChange)
   }
 }
+
+private fun org.json.JSONArray.strings(): List<String> = (0 until length()).map { getString(it) }
 
 @Composable
 private fun Note(text: String) {

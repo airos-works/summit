@@ -204,6 +204,11 @@ private fun PageItems(browser: Browser, tab: Tab, context: Context, onDismiss: (
         context.getSystemService(android.content.ClipboardManager::class.java)
           ?.setPrimaryClip(android.content.ClipData.newPlainText("Link", browser.privacy.cleanLink(tab.url)))
       })
+      if (web) add(Triple(SummitIcons.Copy, "Copy as Markdown") {
+        val link = SummitCore.markdownLink(tab.title, browser.privacy.sharingAddress(tab))
+        context.getSystemService(android.content.ClipboardManager::class.java)
+          ?.setPrimaryClip(android.content.ClipData.newPlainText("Link", link))
+      })
       if (tab.visit != null) add(Triple(SummitIcons.Private, "End Off-the-Record Visit") { browser.leaveVisit(tab) })
       if (!tab.private && !tab.tor && !tab.extensionPage && tab.live && !tab.loading && web) {
         add(Triple(SummitIcons.Private, "Reload Off the Record") { browser.visitOffTheRecord(tab, tab.url) })

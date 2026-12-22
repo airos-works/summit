@@ -6,6 +6,8 @@
 // JSON strings.
 #include "SinceLastVisitJni.h"
 #include "SyncJni.h"
+#include "core/OwnConnections.h"
+#include "core/PageLinks.h"
 #include "core/Address.h"
 #include "core/Bangs.h"
 #include "core/BrowserProfiles.h"
@@ -15,7 +17,9 @@
 #include "core/LinkPreview.h"
 #include "core/ContentBlocker.h"
 #include "core/DownloadText.h"
+#include "core/EnergySaver.h"
 #include "core/ExtensionBrowserData.h"
+#include "core/Favicon.h"
 #include "core/ExtensionStoreDownload.h"
 #include "core/Fingerprinting.h"
 #include "core/HistoryVisits.h"
@@ -25,6 +29,8 @@
 #include "core/PageLanguage.h"
 #include "core/TranslationModels.h"
 #include "core/Profile.h"
+#include "core/ReaderScripts.h"
+#include "core/LinkPrivacy.h"
 #include "core/ExtensionPrivacy.h"
 #include "core/ProfileWriter.h"
 #include "core/Protocol.h"
@@ -40,10 +46,13 @@
 #include <jni.h>
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <chrono>
+#include <cstdlib>
 #include <ctime>
 #include <filesystem>
 #include <mutex>
+#include <sstream>
 #include <string>
 
 using nlohmann::json;
@@ -155,6 +164,8 @@ SUMMIT_JNI(jstring, open)(JNIEnv* env, jclass, jstring directory, jstring helper
     summit::android::OpenSync(env, gProfilePath, ToString(env, helper), gWritable && load.error.empty());
     gOpen = true;
     gProfile.ApplySearchSettings();
+    // Summit's own connections (#625): the user's switches, before any of them can be made.
+    summit::SetOwnConnectionChoices(gProfile.services);
     summit::android::OpenSinceLastVisit(dir, gProfile.sinceLastVisit.enabled, gProfile.sinceLastVisit.keepDays);
     json result = {{"error", load.error}, {"restoredFrom", load.restoredFrom.string()}, {"writable", load.writable}};
     return ToJava(env, result.dump());
@@ -172,7 +183,15 @@ SUMMIT_JNI(jstring, save)(JNIEnv* env, jclass, jboolean wait)
     return ToJava(env, wait ? gProfileWriter.Flush() : std::string());
 }
 
-// Closed tabs: [{"url", "title", "name", "icon"}].
+// A tab's back/forward list (#627, PageRecord::sessionState): its "state", WPE's serialized session state as base64.
+// Empty for none and for one larger than a tab may keep.
+static std::string SessionState(const json& tab)
+{
+    auto state = summit::linkprivacy::Base64Decode(tab.value("state", ""));
+    return state && state->size() <= summit::kMaxTabSessionState ? std::move(*state) : std::string();
+}
+
+// Closed tabs: [{"url", "title", "name", "icon", "state": the back/forward list as base64 (#627)}].
 static std::vector<summit::PageRecord> ClosedTabs(const std::string& text)
 {
     std::vector<summit::PageRecord> pages;
@@ -187,6 +206,7 @@ static std::vector<summit::PageRecord> ClosedTabs(const std::string& text)
         page.title = tab.value("title", "");
         page.tabName = summit::CleanTabName(tab.value("name", ""));
         page.tabIcon = summit::CleanTabIcon(tab.value("icon", ""));
+        page.sessionState = SessionState(tab);
         pages.push_back(std::move(page));
     }
     return pages;
@@ -216,6 +236,7 @@ SUMMIT_JNI(jstring, recentlyClosed)(JNIEnv* env, jclass, jint limit)
     return ToJava(env, result.dump());
 }
 
+// The session, its tabs with their back/forward lists as "state" (base64): for Summit itself, never for an extension.
 SUMMIT_JNI(jstring, takeClosedSession)(JNIEnv* env, jclass, jstring id)
 {
     std::lock_guard lock(gLock);
@@ -227,6 +248,9 @@ SUMMIT_JNI(jstring, takeClosedSession)(JNIEnv* env, jclass, jstring id)
     auto& names = result["names"] = json::array();
     for (const auto& tab : session->tabs)
         names.push_back({{"name", tab.tabName}, {"icon", tab.tabIcon}});
+    for (size_t i = 0; i < session->tabs.size(); ++i)
+        if (const auto& state = session->tabs[i].sessionState; !state.empty())
+            (session->window ? result["window"]["tabs"][i] : result["tab"])["state"] = summit::Base64(state);
     return ToJava(env, result.dump());
 }
 
@@ -241,6 +265,29 @@ SUMMIT_JNI(jlongArray, updateTabHighlight)(JNIEnv* env, jclass, jlongArray highl
     if (result && !members.empty())
         env->SetLongArrayRegion(result, 0, members.size(), members.data());
     return result;
+}
+
+// Copy as Markdown and Copy Link with Highlight (#644, core PageLinks.h).
+SUMMIT_JNI(jstring, markdownLink)(JNIEnv* env, jclass, jstring title, jstring url)
+{
+    return ToJava(env, summit::MarkdownLink(ToString(env, title), ToString(env, url)));
+}
+
+SUMMIT_JNI(jstring, linkWithTextDirective)(JNIEnv* env, jclass, jstring url, jstring directive)
+{
+    const auto link = summit::WithTextDirective(ToString(env, url), ToString(env, directive));
+    return link ? ToJava(env, *link) : nullptr;
+}
+
+// Reader view (#639, core ReaderScripts.h): whether a page is an article, and the article's own document.
+SUMMIT_JNI(jstring, readerProbe)(JNIEnv* env, jclass, jstring library)
+{
+    return ToJava(env, summit::MakeReaderProbeScript(ToString(env, library)));
+}
+
+SUMMIT_JNI(jstring, readerExtraction)(JNIEnv* env, jclass, jstring readability, jstring purify, jstring extract)
+{
+    return ToJava(env, summit::MakeReaderExtractScript(ToString(env, readability), ToString(env, purify), ToString(env, extract)));
 }
 
 // !bangs (#624): Kagi's list from the APK's assets (bangs/bangs.tsv), read
@@ -261,17 +308,31 @@ SUMMIT_JNI(void, useAssets)(JNIEnv* env, jclass, jobject assets)
     });
 }
 
-// {"url": ..., "search": bool, "error": ...} for what was typed in the address field.
-SUMMIT_JNI(jstring, resolveAddress)(JNIEnv* env, jclass, jstring input)
+namespace {
+// What was typed in the address field (not a bookmark keyword). A "!word" that is a bookmark's keyword is no bang
+// (#624), and private tabs search with their own engine. Under gLock.
+summit::Address ResolveTyped(const std::string& text, bool privateMode)
+{
+    auto address = summit::ResolveAddress(text, [](std::string_view word) {
+        return gProfile.bookmarks.ResolveKeyword(word).has_value();
+    });
+    if (address.search && privateMode)
+        address.url = summit::SearchURL(address.terms.empty() ? summit::Trim(text) : address.terms, true);
+    return address;
+}
+}
+
+// {"url": ..., "search": bool, "terms": ..., "error": ...} for what was typed in the address field.
+SUMMIT_JNI(jstring, resolveAddress)(JNIEnv* env, jclass, jstring input, jboolean privateMode)
 {
     std::lock_guard lock(gLock);
     std::string text = ToString(env, input);
     if (auto keyword = gProfile.bookmarks.ResolveKeyword(text)) {
-        json result = {{"url", keyword->url}, {"search", false}, {"error", ""}};
+        json result = {{"url", keyword->url}, {"search", false}, {"terms", ""}, {"error", ""}};
         return ToJava(env, result.dump());
     }
-    summit::Address address = summit::ResolveAddress(text);
-    json result = {{"url", address.url}, {"search", address.search}, {"error", address.error}};
+    summit::Address address = ResolveTyped(text, privateMode);
+    json result = {{"url", address.url}, {"search", address.search}, {"terms", address.terms}, {"error", address.error}};
     return ToJava(env, result.dump());
 }
 
@@ -328,7 +389,8 @@ SUMMIT_JNI(jlong, stepRecentTab)(JNIEnv* env, jclass, jlongArray order, jlongArr
     return summit::StepRecentTab(ids(order), ids(eligible), current, reverse);
 }
 
-// Type-ahead: {"fill": {"text", "url"}, "pages": [{"url", "title", "bookmark"}]}.
+// Type-ahead: {"fill": {"text", "url"}, "pages": [{"url", "title", "bookmark"}], "engines", "engine": the name of the one
+// Enter searches with, "bang": {"name", "terms", "address"} or null, "bangs": [{"trigger", "name", "host", "fill"}]}.
 SUMMIT_JNI(jstring, matchAddress)(JNIEnv* env, jclass, jstring typed, jint limit, jboolean complete,
     jstring tabList, jboolean privateMode, jboolean tor)
 {
@@ -336,8 +398,15 @@ SUMMIT_JNI(jstring, matchAddress)(JNIEnv* env, jclass, jstring typed, jint limit
     std::string text = ToString(env, typed);
     auto matches = summit::MatchAddress(gProfile.history, gProfile.bookmarks.Pages(), text, Now(),
         static_cast<size_t>(limit), complete);
-    json engines = json::array();
+    json engines = json::array(), bang = nullptr, bangs = json::array();
     if (!gProfile.bookmarks.ResolveKeyword(text)) {
+        // A !bang (#624): where Enter goes, and the bangs being typed.
+        if (const auto address = ResolveTyped(text, privateMode && !tor); !address.bang.empty())
+            bang = {{"name", address.bang}, {"terms", address.search ? address.terms : ""},
+                {"address", address.search ? "" : summit::ShortAddress(address.url)}};
+        for (const auto& match : summit::bangs::Suggest(text, 8))
+            if (match.fill != text)
+                bangs.push_back({{"trigger", match.trigger}, {"name", match.name}, {"host", match.host}, {"fill", match.fill}});
         std::vector<summit::OpenTab> tabs;
         const auto list = json::parse(ToString(env, tabList), nullptr, false);
         if (list.is_array()) for (const auto& tab : list) {
@@ -353,7 +422,8 @@ SUMMIT_JNI(jstring, matchAddress)(JNIEnv* env, jclass, jstring typed, jint limit
         pages.push_back({{"url", page.url}, {"title", page.title},
             {"bookmark", page.kind == summit::Suggestion::Kind::Bookmark},
             {"tabID", page.tabID}, {"label", page.label}, {"short", summit::ShortAddress(page.url)}});
-    json result = {{"fill", {{"text", matches.fill.text}, {"url", matches.fill.url}}}, {"pages", pages}, {"engines", engines}};
+    json result = {{"fill", {{"text", matches.fill.text}, {"url", matches.fill.url}}}, {"pages", pages}, {"engines", engines},
+        {"engine", summit::SuggestionSearchEngine(tor, privateMode).name}, {"bang", bang}, {"bangs", bangs}};
     return ToJava(env, result.dump());
 }
 
@@ -479,7 +549,8 @@ SUMMIT_JNI(void, addToReadingList)(JNIEnv* env, jclass, jstring url, jstring tit
     if (gOpen && gWritable) gProfileWriter.Schedule(gProfile, gProfilePath);
 }
 
-// The first window's tabs: {"tabs": [{"url", "title", "name", "icon", ...}], "selected": n}.
+// The first window's tabs: {"tabs": [{"url", "title", "name", "icon", "state": the back/forward list as base64, ...}],
+// "selected": n}.
 SUMMIT_JNI(jstring, session)(JNIEnv* env, jclass)
 {
     std::lock_guard lock(gLock);
@@ -496,6 +567,7 @@ SUMMIT_JNI(jstring, session)(JNIEnv* env, jclass)
             page["name"] = window.tabs[i].tabName;
             page["icon"] = window.tabs[i].tabIcon;
             if (i < window.lastUsed.size()) page["lastUsed"] = window.lastUsed[i];
+            if (!window.tabs[i].sessionState.empty()) page["state"] = summit::Base64(window.tabs[i].sessionState);
             tabs.push_back(std::move(page));
         }
         selected = gProfile.windows.front().selected;
@@ -513,6 +585,7 @@ SUMMIT_JNI(void, setSession)(JNIEnv* env, jclass, jstring sessionJson)
     summit::WindowSession window;
     for (const auto& tab : session.value("tabs", json::array())) {
         summit::PageRecord page;
+        page.sessionState = SessionState(tab);
         page.url = tab.value("url", "");
         page.title = tab.value("title", "");
         if (page.url.empty()) continue;
@@ -522,7 +595,7 @@ SUMMIT_JNI(void, setSession)(JNIEnv* env, jclass, jstring sessionJson)
             ++window.pinned;
             window.pinTargets.push_back(summit::WebActionURL(tab.value("pinTarget", "")));
         }
-        window.tabs.push_back(page);
+        window.tabs.push_back(std::move(page));
         window.containers.push_back(tab.value("container", 0u));
         window.lastUsed.push_back(tab.value("lastUsed", int64_t{}));
     }
@@ -543,8 +616,18 @@ SUMMIT_JNI(jstring, setting)(JNIEnv* env, jclass, jstring keyString)
     auto flag = [](bool value) { return std::string(value ? "true" : "false"); };
     std::string value;
     if (key == "searchEngine") value = summit::CurrentSearchEngine().id;
+    else if (key == "privateSearchEngine") value = gProfile.privateSearchEngine;
+    else if (key == "bangs") value = flag(gProfile.bangs);
+    else if (key == "bangsAI") value = flag(gProfile.bangsAI);
     else if (key == "homeURL") value = gProfile.homeURL;
     else if (key == "userAgent") value = gProfile.userAgent;
+    else if (key == "webFonts") value = gProfile.webFonts;
+    // Energy Saver (#626; EnergyJni.cpp): "off", "battery" (with Android's Battery Saver) or "always".
+    else if (key == "energySaver") value = gProfile.energySaver;
+    else if (key == "unloadUnusedMinutes") value = std::to_string(gProfile.unloadUnusedMinutes);
+    else if (key == "keepAwakeSites") {
+        for (const auto& site : gProfile.keepAwakeSites) value += (value.empty() ? "" : ", ") + site;
+    }
     else if (key == "webrtcIPPolicy") value = gProfile.webrtcIPPolicy;
     else if (key == "autoplay") value = gProfile.autoplay;
     else if (key == "restoreSession") value = flag(gProfile.restoreSession);
@@ -614,8 +697,35 @@ SUMMIT_JNI(jboolean, setSetting)(JNIEnv* env, jclass, jstring keyString, jstring
     bool on = value == "true";
     if (key == "searchEngine") {
         gProfile.ChooseSearchEngine(value);
+    } else if (key == "privateSearchEngine" || key == "bangs" || key == "bangsAI") {
+        // Private tabs' own engine ("" for the normal one) and !bangs (#624).
+        if (key == "bangs") gProfile.bangs = on;
+        else if (key == "bangsAI") gProfile.bangsAI = on;
+        else {
+            const auto engines = summit::SearchEngines();
+            if (!value.empty() && (value.starts_with("extension:")
+                || std::none_of(engines.begin(), engines.end(), [&](const auto& engine) { return engine.id == value; }))) return false;
+            gProfile.privateSearchEngine = value;
+        }
+        gProfile.ApplySearchSettings();
     } else if (key == "homeURL") gProfile.homeURL = value;
     else if (key == "userAgent") gProfile.userAgent = summit::FindUserAgentPreset(value).id;
+    else if (key == "webFonts") {
+        const auto& choices = summit::WebFontChoices();
+        if (std::none_of(choices.begin(), choices.end(), [&](const auto& choice) { return choice.id == value; })) return false;
+        gProfile.webFonts = value;
+    }
+    else if (key == "energySaver") gProfile.energySaver = summit::energy::ModeName(summit::energy::ParseMode(value));
+    else if (key == "unloadUnusedMinutes") gProfile.unloadUnusedMinutes = std::clamp(std::atoi(value.c_str()), 0, 7 * 24 * 60);
+    else if (key == "keepAwakeSites") {
+        gProfile.keepAwakeSites.clear();
+        std::replace_if(value.begin(), value.end(), [](char c) { return c == ',' || c == ';' || c == '\n' || c == '\t'; }, ' ');
+        std::istringstream words(value);
+        for (std::string word; words >> word && gProfile.keepAwakeSites.size() < 500;)
+            if (auto site = summit::energy::NormalizeSite(word); !site.empty()
+                && std::find(gProfile.keepAwakeSites.begin(), gProfile.keepAwakeSites.end(), site) == gProfile.keepAwakeSites.end())
+                gProfile.keepAwakeSites.push_back(std::move(site));
+    }
     else if (key == "webrtcIPPolicy") return gProfile.SetWebRTCIPPolicy(value);
     else if (key == "autoplay") gProfile.autoplay = value;
     else if (key == "restoreSession") gProfile.restoreSession = on;
@@ -687,6 +797,87 @@ SUMMIT_JNI(jstring, userAgentPresets)(JNIEnv* env, jclass)
     return ToJava(env, result.dump());
 }
 
+// Summit's own connections (#625) as they are on Android: which there are, and where their other switches are.
+namespace {
+std::vector<summit::OwnConnection> OwnConnections(bool updates)
+{
+    std::vector<summit::OwnConnection> connections;
+    for (auto connection : summit::kOwnConnections) {
+        const std::string_view id = connection.id;
+        // Not on Android: Google Play updates its builds, the system finds sign-in pages, and there are no
+        // feeds or breach check.
+        if ((id == "updates" && !updates) || id == "captive-portal" || id == "feeds" || id == "password-check") continue;
+        if (id == "updates") {
+            connection.destination = "github.com: the signed list of the latest release. A build is downloaded only when you choose Update";
+            connection.when = "2 to 60 minutes after starting if due, then once a day while Summit is open";
+            connection.control = "Security › \"Check for updates\"";
+            connection.whenOff = "Summit does not look for new builds, not even with Check now";
+        } else if (id == "filter-lists") {
+            connection.control = "Trackers and ads (the blocker and its filter lists)";
+        } else if (id == "translation-models") {
+            connection.when = "once per language pair, when you approve the download (pages are translated on this device)";
+            connection.whenOff = "Only languages whose files are already on this device can be translated";
+        } else if (id == "location") {
+            connection.destination = "nowhere from Summit itself: Android's location service answers";
+            connection.control = "Android's location settings, and Site permissions";
+            connection.switchable = false;
+        } else if (id == "proxy-time-zone") {
+            connection.name = "VPN time zone";
+            connection.destination = "vpn-api.proton.me through the VPN, for its exit's time zone";
+            connection.when = "while Match VPN time zone is on";
+            connection.control = "Fingerprinting › \"Match VPN time zone\"";
+        } else if (id == "sync") connection.control = "Disconnect the vault in Sync";
+        else if (id == "tor") {
+            connection.when = "while a Tor tab is open";
+            connection.control = "closing the Tor tabs";
+        }
+        connections.push_back(connection);
+    }
+    return connections;
+}
+}
+
+// {"enabled", "notice": the consent text or "", "list": [{"id", "name", "destination", "when", "control", "whenOff",
+// "switchable", "on"}]}; updates: whether this build looks for updates itself.
+SUMMIT_JNI(jstring, ownConnections)(JNIEnv* env, jclass, jboolean updates)
+{
+    std::lock_guard lock(gLock);
+    const auto pending = summit::PendingOwnConnections(gProfile.services);
+    json list = json::array();
+    for (const auto& connection : OwnConnections(updates))
+        list.push_back({{"id", connection.id}, {"name", connection.name}, {"destination", connection.destination},
+            {"when", connection.when}, {"control", connection.control}, {"whenOff", connection.whenOff},
+            {"switchable", connection.switchable}, {"on", !gProfile.services.off.contains(connection.id)
+                && !(connection.switchable && summit::OwnConnectionPending(gProfile.services, connection))}});
+    return ToJava(env, json({{"enabled", gProfile.services.enabled},
+        {"notice", pending.empty() ? std::string() : summit::OwnConnectionsNotice(pending)}, {"list", list}}).dump());
+}
+
+// One connection's switch, or the master switch (id "").
+SUMMIT_JNI(void, setOwnConnection)(JNIEnv* env, jclass, jstring idString, jboolean on)
+{
+    std::lock_guard lock(gLock);
+    const auto id = ToString(env, idString);
+    if (id.empty()) gProfile.services.enabled = on;
+    else summit::SetOwnConnectionOn(gProfile.services, id, on);
+    summit::SetOwnConnectionChoices(gProfile.services);
+}
+
+// The answer for the connections a new version added: Allow or Keep Off.
+SUMMIT_JNI(void, answerOwnConnections)(JNIEnv*, jclass, jboolean allow)
+{
+    std::lock_guard lock(gLock);
+    summit::AnswerPendingOwnConnections(gProfile.services, allow);
+    summit::SetOwnConnectionChoices(gProfile.services);
+}
+
+// "" when Summit may make the connection, or why not.
+SUMMIT_JNI(jstring, ownConnectionOff)(JNIEnv* env, jclass, jstring idString)
+{
+    const auto id = ToString(env, idString);
+    return ToJava(env, summit::OwnConnectionAllowed(id) ? std::string() : summit::OwnConnectionOffText(id));
+}
+
 namespace {
 const std::string androidReleaseBase = "https://github.com/airos-works/summit/releases/download/latest-android/";
 std::atomic<bool> cancelAndroidDownload { false };
@@ -708,7 +899,7 @@ SUMMIT_JNI(jstring, androidUpdate)(JNIEnv* env, jclass)
 {
     const std::atomic<bool> cancelled { false };
     std::string sums, signature, comment, error;
-    if (!summit::FetchStoreText(androidReleaseBase + "SHA256SUMS", 16384, cancelled, sums, error)
+    if (!summit::OwnConnectionAllowed("updates") || !summit::FetchStoreText(androidReleaseBase + "SHA256SUMS", 16384, cancelled, sums, error)
         || !summit::FetchStoreText(androidReleaseBase + "SHA256SUMS.minisig", 4096, cancelled, signature, error)
         || !summit::VerifyMinisign(sums, signature, summit::ReleaseSigningKeys(), error, &comment)
         || comment.rfind("summit release latest-android ", 0) != 0)
@@ -991,11 +1182,42 @@ SUMMIT_JNI(jstring, shieldChoices)(JNIEnv* env, jclass, jstring originString)
         return ToJava(env, "{}");
     const auto choices = gProfile.ShieldChoices(site);
     const auto policy = gProfile.HardeningFor(url);
+    // As "user-agent" and "web-fonts" changes take them: an index into siteChoices(), 0 or -1 the default (#639).
+    const auto index = [](const std::vector<summit::SiteChoice>& list, const std::string& id, int none) {
+        for (size_t i = 0; i < list.size(); ++i)
+            if (list[i].id == id) return int(i);
+        return none;
+    };
+    const int agent = index(summit::SiteUserAgentChoices(), choices.shields.userAgent, 0);
+    const int fonts = index(summit::WebFontChoices(), choices.shields.webFonts, -1);
     return ToJava(env, json({ { "site", site }, { "off", choices.shields.off }, { "blocking", choices.shields.blocking },
         { "blockerOff", choices.blockerOff }, { "cookieNoticesShown", choices.shields.cookieNoticesShown },
         { "scriptsOff", choices.shields.scriptsOff }, { "httpsOnly", choices.shields.httpsOnly },
         { "hardened", choices.shields.hardened }, { "hardenedOff", choices.shields.hardenedOff },
+        { "userAgent", agent }, { "webFonts", fonts }, { "reader", choices.shields.readerAlways },
         { "hardenedOn", policy.enabled }, { "hardenedDefault", policy.defaultOn }, { "unfamiliar", policy.unfamiliar } }).dump());
+}
+
+// The labels of a site's own user agents and web font choices (#639), and the web font choices' ids:
+// {"userAgents": [], "webFonts": [], "webFontIds": []}.
+SUMMIT_JNI(jstring, siteChoices)(JNIEnv* env, jclass)
+{
+    json agents = json::array(), fonts = json::array(), ids = json::array();
+    for (const auto& choice : summit::SiteUserAgentChoices()) agents.push_back(choice.label);
+    for (const auto& choice : summit::WebFontChoices()) {
+        fonts.push_back(choice.label);
+        ids.push_back(choice.id);
+    }
+    return ToJava(env, json({ { "userAgents", agents }, { "webFonts", fonts }, { "webFontIds", ids } }).dump());
+}
+
+// The user agent chosen for url's site (#639), or null for the window's.
+SUMMIT_JNI(jstring, siteUserAgent)(JNIEnv* env, jclass, jstring url)
+{
+    std::lock_guard lock(gLock);
+    const auto found = gProfile.siteShields.find(summit::CrossSiteCookieSite(ToString(env, url)));
+    const char* agent = found == gProfile.siteShields.end() ? nullptr : summit::SiteUserAgent(found->second.UserAgentChoice());
+    return agent ? ToJava(env, agent) : nullptr;
 }
 
 // A change from the shield panel (core ApplyShieldChange's permission and

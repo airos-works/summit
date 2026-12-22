@@ -273,6 +273,13 @@ inline bool OwnConnectionAllowed(std::string_view id)
     return OwnConnectionAllowed(detail::CurrentOwnConnectionChoices(), id);
 }
 
+// Where the switches are.
+#if defined(__ANDROID__)
+#define SUMMIT_OWN_CONNECTIONS_PLACE "Settings › Summit's own connections"
+#else
+#define SUMMIT_OWN_CONNECTIONS_PLACE "Preferences › Privacy › Summit's own connections"
+#endif
+
 // What a refused sender says where the user notices it.
 inline std::string OwnConnectionOffText(std::string_view id)
 {
@@ -281,10 +288,10 @@ inline std::string OwnConnectionOffText(std::string_view id)
     const auto choices = CurrentOwnConnectionChoices();
     if (OwnConnectionsHeld()) return name + " waits until Summit's first-run setup is finished.";
     if (!choices.enabled)
-        return "Summit's own connections are off (Preferences › Privacy › Summit's own connections).";
+        return "Summit's own connections are off (" SUMMIT_OWN_CONNECTIONS_PLACE ").";
     if (connection && OwnConnectionPending(choices, *connection))
-        return name + " waits for your answer (Preferences › Privacy › Summit's own connections).";
-    return name + " is off in Preferences › Privacy › Summit's own connections.";
+        return name + " waits for your answer (" SUMMIT_OWN_CONNECTIONS_PLACE ").";
+    return name + " is off in " SUMMIT_OWN_CONNECTIONS_PLACE ".";
 }
 
 } // namespace summit

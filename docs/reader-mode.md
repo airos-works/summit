@@ -31,6 +31,20 @@ shown, so a background tab switches when it is selected; on Linux every
 tab's probe can. Private windows start without the choice (#463): on air/OS a
 private window's own choice lasts for its session.
 
+## On Android (#694)
+
+`browser/Reader.kt` runs the same probe and extraction scripts, in a script
+world of Summit's own. The button is in the address field, *Always use Reader
+on this site* in the shield's *Advanced* section (normal tabs only). The
+article is loaded in place of the page at the page's own address
+(`loadAlternateHtml`), not under an internal one: the back/forward list and
+the saved session hold only the page, and the article's document has the
+site's origin, with scripts, forms and frames refused by the same Content
+Security Policy. No article is kept in memory: leaving with the button or
+Back, or reloading, loads the page again from its top. A tab restored after a
+restart shows the page at the place it was scrolled to before Reader view. The article's pictures
+are asked for with the default user agent, not the site's own (#639).
+
 ## Extraction and content boundaries
 
 [Mozilla Readability](https://github.com/mozilla/readability) extracts the

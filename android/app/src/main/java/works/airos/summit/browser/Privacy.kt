@@ -490,6 +490,10 @@ class Privacy private constructor(private val appContext: Context, private val b
   /** Copy Clean Link and Share: the address without the tracking parameters the lists know. */
   fun cleanLink(url: String): String = if (url.startsWith("http")) PrivacyNative.cleanForSharing(url) else url
 
+  /** The tab's address as Copy as Markdown gives it: clean where Remove tracking parameters is on, as on Linux. */
+  fun sharingAddress(tab: Tab): String = if (tab.private || tab.tor ||
+    settings().optBoolean("removeTrackingParameters", true)) cleanLink(tab.url) else tab.url
+
   // ---------------------------------------------------------------- HTTPS-Only and Block scripts
 
   /**

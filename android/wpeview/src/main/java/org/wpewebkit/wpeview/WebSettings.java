@@ -167,6 +167,16 @@ public class WebSettings {
             webView.setGlobalPrivacyControl(policy);
     }
 
+    /**
+     * The user agent of the main-frame navigations decided from now on, over {@link #setUserAgentString}'s (their
+     * requests, their pages' subresources and navigator.userAgent); null for none. Set it from
+     * {@link WebPageClient#shouldCancelNavigation}, which every main-frame navigation asks first.
+     */
+    public void setNavigationUserAgent(@Nullable String agent) {
+        if (webView != null)
+            webView.setNavigationUserAgent(agent);
+    }
+
     // Kept here: the view applies it to each page it loads from now on.
     public int getAutoplayPolicy() { return autoplayPolicy; }
     public void setAutoplayPolicy(int policy) {

@@ -148,6 +148,9 @@ page comes back at its place; Back and Forward go where they went before.
   file is 0.56 MB; with 100 tabs at the per-tab limit it stays at 5.6 MB.
 - Forget This Site and clearing history drop every closed tab's list, which
   could hold the forgotten pages under another address.
+- On Android (#694) the same lists come back after a restart (also when the
+  system ended the app), with *Undo* after closing a tab and for an unloaded
+  page. Private, Tor and off-the-record tabs save none.
 - The lists are stored in `profile.json` as written (base64), like the rest
   of the session: main has no profile encryption yet (the private key store
   is on another branch); once it does, they should be encrypted with it.

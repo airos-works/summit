@@ -78,6 +78,11 @@ class UpdateCheck(private val context: Context, private val activeWindow: () -> 
   private fun runCheck(manual: Boolean) {
     if (!enabled(context) || running || downloading || sessionId != null) return
     pause()
+    val off = SummitCore.ownConnectionOff("updates")
+    if (off.isNotEmpty()) {
+      if (manual) notice(off)
+      return
+    }
     val now = System.currentTimeMillis()
     if (!manual) {
       val last = AndroidSettings.long(context, LAST_CHECK)

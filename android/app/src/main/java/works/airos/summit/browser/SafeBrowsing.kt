@@ -9,11 +9,13 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import org.wpewebkit.wpeview.WebPage
+import works.airos.summit.core.SummitCore
 import java.util.concurrent.Executors
 
 /** The same local page, frame and download checks as the desktops (#435). */
-class SafeBrowsing(private val context: Context) {
-  class Warning(val url: String, val malware: Boolean, val canVisit: Boolean)
+class SafeBrowsing(private val context: Context, private val blocker: ContentBlocker) {
+  /** [block]: a filter list blocks the page whole (#636), rather than a Safe Browsing list. */
+  class Warning(val url: String, val malware: Boolean, val canVisit: Boolean, val block: ContentBlocker.PageBlock? = null)
 
   private val handler = Handler(Looper.getMainLooper())
   private val worker = Executors.newSingleThreadExecutor { Thread(it, "Site warning lists") }
@@ -33,6 +35,9 @@ class SafeBrowsing(private val context: Context) {
     private set
   var failed by mutableStateOf(false)
     private set
+  /** Why the lists were not asked for: their switch in Summit's own connections is off. */
+  var off by mutableStateOf("")
+    private set
   var updated by mutableLongStateOf(0L)
     private set
 
@@ -51,7 +56,7 @@ class SafeBrowsing(private val context: Context) {
     handler.removeCallbacks(refresh)
     val age = System.currentTimeMillis() - updated
     val delay = when {
-      failed -> 30 * 60_000L
+      failed || off.isNotEmpty() -> 30 * 60_000L
       age in 0 until HOUR -> HOUR - age
       else -> 10_000L
     }
@@ -73,7 +78,8 @@ class SafeBrowsing(private val context: Context) {
       val complete = PrivacyNative.updateSafeBrowsing(directory)
       handler.post {
         updating = false
-        failed = !complete && enabled
+        off = SummitCore.ownConnectionOff("site-warnings")
+        failed = !complete && enabled && off.isEmpty()
         if (complete) updated = System.currentTimeMillis()
         if (enabled) schedule()
       }
@@ -94,14 +100,19 @@ class SafeBrowsing(private val context: Context) {
       tab.allowedNavigation = null
       if (allowed == url && method == "GET") return false
     }
-    val threat = check(tab, url) ?: return false
+    val threat = check(tab, url)
+    val block = if (threat == null) blocker.pageBlock(tab, url) ?: return false else null
+    if (block != null) {
+      if (block.dangerous && !tab.private && !tab.tor) PrivacyReport.get(context).dangerousBlocked()
+      if (!mainFrame) blocker.frameStopped(tab, url, block)
+    }
     if (mainFrame) {
       tab.loading = false
       tab.awaitingResponse = false
       // The previous document is still visible. Never label it with the blocked URL.
       tab.url = tab.lastCommittedUrl.takeUnless { it == url || it.isEmpty() }
         ?: page.url.takeUnless { it == url || it.isEmpty() } ?: "about:blank"
-      tab.safetyWarning = Warning(url, threat == "malware", method == "GET")
+      tab.safetyWarning = Warning(url, threat == "malware", method == "GET", block)
     }
     return true
   }

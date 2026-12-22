@@ -173,12 +173,13 @@ class Browser private constructor(private val appContext: Context) {
   /** Fingerprinting protection (#350, as air/OS's #322 and #323). */
   val fingerprinting = Fingerprinting()
   internal val translation = PageTranslation(appContext, this)
+  internal val reader = Reader(this, appContext)
   val hardened = Hardened()
   /** The built-in ad and tracker blocker (#346, the same lists and rules as air/OS's). */
   val contentBlocker = ContentBlocker(appContext, this)
   /** Clearing and forgetting, link tracking protection, HTTPS-Only and Block scripts (#529). */
   val privacy: Privacy by lazy { Privacy.get(this, appContext) }
-  val safeBrowsing = SafeBrowsing(appContext)
+  val safeBrowsing = SafeBrowsing(appContext, contentBlocker)
   private val notifications = PageNotifications(appContext)
 
   /** The view of the activity's window, which shows the selected tab's page. */
@@ -255,10 +256,21 @@ class Browser private constructor(private val appContext: Context) {
       appContext.applicationInfo.nativeLibraryDir + "/libsummit_rclone.so"))
     if (result.optString("error").isNotEmpty()) Log.w(TAG, "profile: ${result.optString("error")}")
     SummitCore.useAssets(appContext.assets)
+    // Once this object is made: the questions' own state comes later in it.
+    handler.post { askAboutOwnConnections() }
     // Before the network process starts: it reads the file once (#480).
     UserCertificates.update(appContext)
     Uploads.clear(appContext)
     Log.i(TAG, "keeping at most $maxLivePages pages")
+  }
+
+  /** A connection this version of Summit added stays off until it is allowed (#625): asked once, here or in Settings. */
+  private fun askAboutOwnConnections() {
+    val notice = JSONObject(SummitCore.ownConnections(false)).optString("notice").ifEmpty { return }
+    ask(Question("New Connection", notice, "Allow", "Keep Off") {
+      SummitCore.answerOwnConnections(it)
+      SummitCore.save()
+    })
   }
 
   // ---------------------------------------------------------------- hosting
@@ -406,6 +418,7 @@ class Browser private constructor(private val appContext: Context) {
   fun onBackground() {
     updateCheck.pause()
     archive.pause()
+    energySaver.foreground(false)
     translation.background(true)
     syncForeground = false
     savedDetails.dismiss()
@@ -464,6 +477,7 @@ class Browser private constructor(private val appContext: Context) {
     // Or once Summit was away longer than Settings › Lock private tabs says (#345).
     if (PrivateTabLock.returned(appContext) && tabs.any { it.private }) privateLocked = true
     updateCheck.checkIfDue()
+    energySaver.foreground(true)
     visibleTab?.let { show(it) }
     if (tabs.isNotEmpty()) archive.run()
   }
@@ -522,6 +536,7 @@ class Browser private constructor(private val appContext: Context) {
           it.pinTarget = t.optString("pinTarget")
           it.takeLabel(t)
           t.optLong("lastUsed").let { used -> if (used > 0) it.lastUsed = used }
+          it.state = Tab.stateOf(t.opt("state"))
         }
       }
       tabs.getOrNull(selectedIndex)?.let { select(it) }
@@ -540,6 +555,7 @@ class Browser private constructor(private val appContext: Context) {
         val url = if (tab.awaitingResponse) tab.lastCommittedUrl else tab.url
         put(JSONObject().put("url", url).put("title", if (tab.awaitingResponse) "" else tab.title)
           .put("name", tab.name).put("icon", tab.emblem).put("lastUsed", tab.lastUsed)
+          .put("state", Tab.textOf(tab.sessionState()))
           .put("container", tab.container?.id ?: 0)
           .put("pinned", tab.pinned).put("pinTarget", if (tab.awaitingResponse && tab.pinTarget == tab.url) url else tab.pinTarget))
       }
@@ -565,7 +581,7 @@ class Browser private constructor(private val appContext: Context) {
 
   fun newTab(url: String = "", private: Boolean = false, select: Boolean = true, after: Tab? = null, tor: Boolean = false,
     openerCommand: String = "", extensionWindow: Long = 0L, focusWindow: Boolean = true, visit: Tab.Visit? = null,
-    container: Container? = after?.container): Tab {
+    container: Container? = after?.container, state: ByteArray? = null): Tab {
     // A Tor tab is private: no history, no session, nothing kept after the last one closes.
     val source = after?.visit?.takeIf { private && !tor }
     val session = visit ?: source?.takeIf { OffTheRecordNative.visitSite(url) == it.site }
@@ -573,6 +589,7 @@ class Browser private constructor(private val appContext: Context) {
     val tab = Tab(nextId++, unrecorded, url, tor = tor, visit = session, container = container)
     tab.openerCommand = openerCommand
     tab.extensionWindow = extensionWindow
+    if (!unrecorded) tab.state = state
     // A new Tor tab shows the Tor page, which has a search field of its own once tor is connected.
     tab.focusAddress = select && !tor && (url.isEmpty() || url == "about:blank")
     val index = after?.let { tabs.indexOf(it) + 1 } ?: tabs.size
@@ -762,9 +779,13 @@ class Browser private constructor(private val appContext: Context) {
     showToolbars()
     val previous = selected
     if (previous !== tab) {
-      previous?.let { capturePicture(it) }
       val now = System.currentTimeMillis() / 1000
-      previous?.lastUsed = now
+      previous?.let {
+        capturePicture(it)
+        it.lastUsed = now
+        // Energy Saver counts from when a tab was left, not from when it was selected.
+        if (it.lastShown != 0L) it.lastShown = SystemClock.uptimeMillis()
+      }
       tab.lastUsed = now
       tab.selectionOrder = ++selectionOrder
       savedDetails.dismiss()
@@ -840,7 +861,7 @@ class Browser private constructor(private val appContext: Context) {
     // every page at once.
     fun open(entry: JSONObject, show: Boolean, index: Int = 0): Tab? {
       val url = entry.optString("url").ifEmpty { return null }
-      return newTab(url, select = show).also {
+      return newTab(url, select = show, state = Tab.stateOf(entry.opt("state"))).also {
         it.lastCommittedUrl = url
         if (it.title.isEmpty()) it.title = entry.optString("title")
         it.takeLabel(names?.optJSONObject(index))
@@ -876,8 +897,11 @@ class Browser private constructor(private val appContext: Context) {
       val index = tabs.indexOf(tab)
       if (index < 0) continue
       if (!tab.private) {
-        if (!tab.isolated && !tab.awaitingResponse && !offTheRecord.asking(tab) && extensions.reopenable(tab))
+        if (!tab.isolated && !tab.awaitingResponse && !offTheRecord.asking(tab) && extensions.reopenable(tab)) {
           recorded += tab to tabs.subList(0, index).count { !it.private && !it.isolated }
+          // Its page goes next: Undo and Reopen bring its back/forward list back (#627).
+          tab.state = tab.sessionState()
+        }
         save = true
       }
       if (view?.page === tab.page && tab.live) view?.setPage(null)
@@ -945,6 +969,13 @@ class Browser private constructor(private val appContext: Context) {
 
   // ---------------------------------------------------------------- navigation
 
+  /** Whether Back has somewhere to go in the tab: the page an article in Reader view came from, or the one before. */
+  fun canGoBack(tab: Tab) = tab.canGoBack || tab.readerActive
+
+  fun goBack(tab: Tab) {
+    if (tab.readerActive) reader.leave(tab) else if (tab.canGoBack) tab.page?.goBack()
+  }
+
   /** The visit owns its network session independently of the private tab group. */
   fun visitOffTheRecord(tab: Tab, url: String) {
     if ((tab !in tabs && tab !== preview) || tab.private || tab.extensionPage) return
@@ -972,7 +1003,7 @@ class Browser private constructor(private val appContext: Context) {
   /** Goes where the address field text says: an address, a bookmark keyword or a search. */
   fun go(text: String, tab: Tab? = selected) {
     val target = tab ?: newTab()
-    val resolved = (if (target.tor) torAddress(text.trim()) else null) ?: SummitCore.resolve(text.trim()).url.ifEmpty { return }
+    val resolved = (if (target.tor) torAddress(text.trim()) else null) ?: SummitCore.resolve(text.trim(), target.private).url.ifEmpty { return }
     navigateResolved(target, resolved)
   }
 
@@ -981,6 +1012,8 @@ class Browser private constructor(private val appContext: Context) {
     if (tab.safetyWarning !== warning || tab !== visibleTab) return
     tab.safetyWarning = null
     if (visit && warning.canVisit) {
+      // A filter list's page (#636): its site is not stopped again.
+      if (warning.block != null) contentBlocker.allowPage(tab, warning.url)
       tab.allowedNavigation = warning.url
       navigateResolved(tab, warning.url)
     }
@@ -1088,8 +1121,10 @@ class Browser private constructor(private val appContext: Context) {
   }
 
   /** A new tab showing url (an extension's tabs.create); its page is made even when it is not selected. */
-  fun openTab(url: String, select: Boolean, openerCommand: String = "", extensionWindow: Long = 0L, focusWindow: Boolean = true, private: Boolean = false): Tab {
-    val tab = newTab(url, private = private, select = select, openerCommand = openerCommand, extensionWindow = extensionWindow, focusWindow = focusWindow)
+  fun openTab(url: String, select: Boolean, openerCommand: String = "", extensionWindow: Long = 0L, focusWindow: Boolean = true, private: Boolean = false,
+    state: ByteArray? = null): Tab {
+    val tab = newTab(url, private = private, select = select, openerCommand = openerCommand, extensionWindow = extensionWindow,
+      focusWindow = focusWindow, state = state)
     if (selected !== tab && tab.page == null && url.isNotEmpty()) createPage(tab)
     return tab
   }
@@ -1124,6 +1159,7 @@ class Browser private constructor(private val appContext: Context) {
       WebPage(context)
     }
     configure(tab, page)
+    energySaver.start()
     val state = tab.state
     tab.state = null
     if (offTheRecord.restoreQuestion(tab, page)) return page
@@ -1185,6 +1221,7 @@ class Browser private constructor(private val appContext: Context) {
         tab.loading = true
         tab.crashed = false
         tab.url = url
+        reader.pageStarted(tab, url)
         contentBlocker.pageStarted(tab, url)
         // Block scripts (#529) also for loads not asked about: back, forward, reload.
         privacy.applyScripts(tab, page, url)
@@ -1197,7 +1234,8 @@ class Browser private constructor(private val appContext: Context) {
         tab.progress = 100
         // A failed load and its error page are no visit: they would fill History and the address suggestions with
         // "Can't connect" and "Secure connection failed" under the address.
-        if (!tab.private && !tab.awaitingResponse && !offTheRecord.asking(tab) && url.startsWith("http") && url != tab.failedLoad) {
+        if (!tab.private && !tab.awaitingResponse && !offTheRecord.asking(tab) && url.startsWith("http") && url != tab.failedLoad
+          && !tab.readerActive) {
           val time = SummitCore.visit(url, tab.title)
           if (!page.hasDocumentTitle() && page.url == url) visitAwaitingTitle = time
           hardened.refreshFamiliarHosts()
@@ -1207,12 +1245,18 @@ class Browser private constructor(private val appContext: Context) {
         extensions.updateStoreOffer(tab)
         onionLocationReceived(tab, page, url)
         if (tab === selected) translation.selected(tab)
+        reader.pageFinished(tab, page, url)
       }
 
       override fun onRequestOffTheRecord(page: WebPage, uri: String) =
         offTheRecord.interceptResponse(tab, page, uri)
 
       override fun shouldCancelNavigation(page: WebPage, uri: String, method: String, mainFrame: Boolean): Boolean {
+        if (mainFrame) {
+          tab.postPending = method == "POST"
+          // The site's own user agent (#639), from this navigation on; private and Tor tabs keep the window's.
+          page.settings.setNavigationUserAgent(if (tab.private || tab.tor || tab.desktopSite) null else SummitCore.siteUserAgent(uri))
+        }
         if (mainFrame && shouldCancelMainFrameNavigation(page, uri, method)) return true
         return safeBrowsing.stopNavigation(tab, page, uri, method, mainFrame)
       }
@@ -1247,6 +1291,8 @@ class Browser private constructor(private val appContext: Context) {
 
       override fun doUpdateVisitedHistory(page: WebPage, url: String, isReload: Boolean) {
         tab.awaitingResponse = false
+        tab.postPage = tab.postPending
+        tab.postPending = false
         if (!tab.private && !offTheRecord.asking(tab)) tab.lastCommittedUrl = url
         if (tab.url != url) pictures.invalidate(tab)
         tab.url = url
@@ -1312,7 +1358,8 @@ class Browser private constructor(private val appContext: Context) {
 
       override fun onProgressChanged(page: WebPage, newProgress: Int) {
         tab.progress = newProgress
-        tab.loading = newProgress in 0..99
+        // A stopped page (its warning shows) reports the start of its load, but never the end.
+        tab.loading = newProgress in 0..99 && tab.safetyWarning == null
       }
 
       override fun onReceivedTitle(page: WebPage, title: String) {
@@ -1635,7 +1682,8 @@ class Browser private constructor(private val appContext: Context) {
   private fun torAddress(text: String): String? {
     TorNative.onionAddress(text).takeIf { it.isNotEmpty() }?.let { return it }
     val resolved = SummitCore.resolve(text)
-    if (resolved.search) return TOR_SEARCH + java.net.URLEncoder.encode(text, "UTF-8")
+    // A !bang's site search looks for its own terms.
+    if (resolved.search) return TOR_SEARCH + java.net.URLEncoder.encode(resolved.terms.ifEmpty { text }, "UTF-8")
     return null
   }
 
@@ -1707,6 +1755,7 @@ class Browser private constructor(private val appContext: Context) {
   /** The common user agent (Chrome's reduced one), whatever Settings › User Agent says. */
   private fun torUserAgent(tab: Tab): String = if (tab.desktopSite) desktopUserAgent() else SummitCore.mobileUserAgent()
 
+  val energySaver = EnergySaver(appContext, this)
   // Never destroy a page from inside its own engine callback.
   private val budgetCheck = object : Runnable {
     override fun run() {
@@ -1757,7 +1806,7 @@ class Browser private constructor(private val appContext: Context) {
     permissionPrompts.removeAll { it.tab === tab }
     contentBlocker.pageClosed(extensions.pageIdOf(tab))
     tab.stoppedRequests = 0
-    if (keepState) tab.state = runCatching { page.saveState() }.getOrNull()
+    if (keepState) tab.state = tab.pageState()
     tab.page = null
     tab.playingAudio = false
     tab.loading = false

@@ -194,6 +194,10 @@ internal class PageTranslation(private val context: Context, private val browser
   private suspend fun translate(page: WebPage, state: State, download: Boolean = false, resume: Boolean = false) {
     val plan = checkNotNull(state.plan)
     val models = files.files(plan)
+    if (download) SummitCore.ownConnectionOff("translation-models").takeIf { it.isNotEmpty() }?.let { off ->
+      state.show(Phase.Error, off)
+      return
+    }
     if (!resume) {
       state.show(Phase.Working, if (download) "Downloading language files…" else "Preparing translation…")
       if (download) files.prepare(models, state.bytes)

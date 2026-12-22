@@ -2,6 +2,7 @@
 #include "core/ContentBlockerService.h"
 #include "OwnConnections.h"
 #include "core/ListsManifest.h"
+#include "core/PrivacyStats.h"
 #include "core/Profile.h"
 #include <nlohmann/json.hpp>
 #include <algorithm>
@@ -12,6 +13,7 @@
 #include <cstring>
 #include <ctime>
 #include <fstream>
+#include <iterator>
 #include <sstream>
 
 using nlohmann::json;
@@ -646,6 +648,25 @@ void ContentBlockerService::SetPageAllowed(const std::string& url, bool privateS
             changed = fPagesAllowed.size() < 10000 && fPagesAllowed.insert(site).second;
     }
     if (changed && !fDirectory.empty()) SaveSettings();
+}
+
+void ContentBlockerService::ForgetSite(const std::string& site)
+{
+    if (site.empty()) return;
+    const auto ofSite = [&](const std::string& host) { return host == site || RegistrableDomain(host) == site; };
+    std::vector<std::string> embeds;
+    {
+        std::lock_guard lock(fMutex);
+        std::copy_if(fEmbedSites.begin(), fEmbedSites.end(), std::back_inserter(embeds), ofSite);
+        size_t pages = 0;
+        {
+            std::lock_guard pageLock(fPageMutex);
+            std::erase_if(fPagesAllowedPrivate, ofSite);
+            pages = std::erase_if(fPagesAllowed, ofSite);
+        }
+        if (pages && !fDirectory.empty()) SaveSettings();
+    }
+    for (const auto& host : embeds) SetEmbedsAllowed(host, false);
 }
 
 void ContentBlockerService::PassPageBriefly(const std::string& url)

@@ -3,6 +3,7 @@
 #include "PrivacyStatsService.h"
 #include "StallTrace.h"
 #include "Messages.h"
+#include "core/ContentBlockerService.h"
 #include "core/Favicon.h"
 #include "core/Zoom.h"
 #include <limits>
@@ -424,6 +425,9 @@ void SharedProfile::ForgetSite(const std::string& site, const BMessenger& sender
     if (site.empty()) return;
     PrivacyStatsService::Shared().ForgetSite(site);
     fSinceLastVisit->ForgetSite(site);
+    // "Always for this site" of its embeds, and a visit despite the blocked
+    // page warning (#636).
+    ContentBlockerService::Shared().ForgetSite(site);
     {
         std::lock_guard lock(fMutex);
         std::erase_if(fPrivateZoom, [&](const auto& entry) { return RegistrableDomain(entry.first) == site; });

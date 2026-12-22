@@ -521,6 +521,10 @@ version adds stays off until the user has answered for it (Helium's
   it is answered. Linux shows the sentence in a notice in the first window
   and the buttons in Preferences. Keep Off turns the connection's switch off
   and accepts the schema, so the question is not asked again.
+- **Android** (#694): **Settings › Summit's own connections** has the master
+  switch and the switches, for the connections there are on Android
+  (`OwnConnections` in `SummitCoreJni.cpp`); a new connection is asked about
+  in a dialog when Summit starts, and in Settings until it is answered.
 
 ### How it works
 

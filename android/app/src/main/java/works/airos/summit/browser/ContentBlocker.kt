@@ -12,6 +12,7 @@ import java.util.Locale
 object ContentBlockerNative {
   @JvmStatic external fun start(assets: android.content.res.AssetManager, directory: String, level: String, languages: String): Boolean
   @JvmStatic external fun setLevel(level: String)
+  @JvmStatic external fun applyWebFonts()
   @JvmStatic external fun setSessionSitePolicy(session: Long, policy: String, site: String, value: Int)
   @JvmStatic external fun setPrivateSessions(open: Boolean)
   @JvmStatic external fun status(): String
@@ -36,6 +37,9 @@ object ContentBlockerNative {
   @JvmStatic external fun embedsStopped(site: String, privateTab: Boolean): Boolean
   @JvmStatic external fun allowEmbeds(site: String, always: Boolean, frames: Array<String>): Boolean
   @JvmStatic external fun forgetEmbeds(site: String)
+  @JvmStatic external fun pageBlocked(url: String, unrecorded: Boolean): String?
+  @JvmStatic external fun setPageAllowed(url: String, unrecorded: Boolean, allowed: Boolean)
+  @JvmStatic external fun frameStopped(page: Long, url: String, list: String): Int
 
   /** The lists stopped another request of a page (stopped: its count now), on the main thread. */
   @JvmStatic fun onEvent(page: Long, stopped: Int) {
@@ -103,12 +107,20 @@ class ContentBlocker(private val context: Context, private val browser: Browser)
       return
     }
     running = true
+    ContentBlockerNative.applyWebFonts()
     privateSessionsChanged()
   }
 
   fun canPick() = running && level() != "off"
 
   fun level(): String = SummitCore.setting("contentBlocking").ifEmpty { "standard" }
+
+  /** Settings › Trackers and ads › Web fonts (#639): "allow" or "third-party", from each page's next load. */
+  fun setWebFonts(choice: String) {
+    if (!SummitCore.setSetting("webFonts", choice)) return
+    SummitCore.save()
+    if (running) ContentBlockerNative.applyWebFonts()
+  }
 
   /** Settings › Privacy › Block trackers and ads. */
   fun setLevel(level: String) {
@@ -130,6 +142,7 @@ class ContentBlocker(private val context: Context, private val browser: Browser)
   fun refreshPolicies() {
     if (!running) return
     ContentBlockerNative.setLevel(level())
+    ContentBlockerNative.applyWebFonts()
     for (session in sessions.keys) for ((policy, site) in given)
       ContentBlockerNative.setSessionSitePolicy(session, policy, site, -1)
     given.clear()
@@ -162,7 +175,12 @@ class ContentBlocker(private val context: Context, private val browser: Browser)
     if (site.isEmpty()) return false
     SummitCore.save()
     // Forget This Site forgets "Always for this site" of the embeds too (#469).
-    if (permission == "forget") ContentBlockerNative.forgetEmbeds(site)
+    // ... and "Visit This Site Anyway" (#636).
+    if (permission == "forget") {
+      ContentBlockerNative.forgetEmbeds(site)
+      ContentBlockerNative.setPageAllowed(site, unrecorded = false, allowed = false)
+    }
+    if (running && (permission == "web-fonts" || permission == "forget")) ContentBlockerNative.applyWebFonts()
     val policies = answer.optJSONArray("policies") ?: JSONArray()
     for (i in 0 until policies.length()) {
       val entry = policies.getJSONArray(i)
@@ -182,6 +200,30 @@ class ContentBlocker(private val context: Context, private val browser: Browser)
   fun shieldChoices(url: String): JSONObject = JSONObject(SummitCore.shieldChoices(url))
 
   // ----------------------------------------------------------------- per page
+
+  /** A list that blocks a whole page (#636). */
+  class PageBlock(val list: String, val text: String, val dangerous: Boolean)
+
+  /**
+   * The list that stops the page or frame at url before it is requested, as Linux's stopBlockedPage asks; null where
+   * the blocker is off: the level, the site's blocker or its shields.
+   */
+  fun pageBlock(tab: Tab, url: String): PageBlock? {
+    if (!running) return null
+    val found = JSONObject(ContentBlockerNative.pageBlocked(url, tab.private || tab.tor) ?: return null)
+    val choices = shieldChoices(url)
+    if (!tab.private && !tab.tor && (choices.optBoolean("off") || choices.optBoolean("blockerOff"))) return null
+    return PageBlock(found.getString("list"), found.getString("text"), found.optBoolean("dangerous"))
+  }
+
+  fun allowPage(tab: Tab, url: String) = ContentBlockerNative.setPageAllowed(url, tab.private || tab.tor, allowed = true)
+
+  /** A frame that pageBlock stopped. */
+  fun frameStopped(tab: Tab, url: String, block: PageBlock) {
+    val id = browser.extensions.pageIdOf(tab)
+    val stopped = if (id == 0L) -1 else ContentBlockerNative.frameStopped(id, url, block.list)
+    if (stopped >= 0) onEvent(id, stopped)
+  }
 
   private val embedsScript by lazy { ContentBlockerNative.embedsScript() }
 

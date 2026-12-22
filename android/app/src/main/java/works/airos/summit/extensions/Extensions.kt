@@ -1251,6 +1251,12 @@ class Extensions(private val context: Context, private val browser: Browser) {
       if (manual && only == null) updateStatus = "Already looking for updates…"
       return
     }
+    val off = SummitCore.ownConnectionOff("extension-updates")
+    if (off.isNotEmpty()) {
+      if (manual && only == null) updateStatus = off
+      only?.let { respondUpdate(it, "no_update") }
+      return
+    }
     val now = System.currentTimeMillis() / 1000
     val candidates = installed.filter { extension ->
       val entry = catalogEntry(extension.identifier) ?: return@filter false
@@ -1682,8 +1688,10 @@ class Extensions(private val context: Context, private val browser: Browser) {
     call(JSONObject().put("op", "sessionsChanged"))
     if (method == "forget") return respond("B_OK", emptyList(), "", "null")
     val tabs = taken.optJSONObject("window")?.optJSONArray("tabs")
-    val opened = if (tabs == null) listOf(browser.openTab(taken.getJSONObject("tab").getString("url"), true))
-      else List(tabs.length()) { i -> browser.openTab(tabs.getJSONObject(i).getString("url"), i == 0) }
+    // The back/forward list is the browser's: the extension's answer has none of it.
+    fun open(entry: JSONObject, select: Boolean) = browser.openTab(entry.getString("url"), select, state = Tab.stateOf(entry.remove("state")))
+    val opened = if (tabs == null) listOf(open(taken.getJSONObject("tab"), true))
+      else List(tabs.length()) { i -> open(tabs.getJSONObject(i), i == 0) }
     opened.forEachIndexed { i, tab -> tab.takeLabel(names?.optJSONObject(i)) }
     syncTabs()
     taken.put("lastModified", System.currentTimeMillis() / 1000)
@@ -2014,8 +2022,20 @@ class Extensions(private val context: Context, private val browser: Browser) {
         }
       }
       BrowserCodes.BROWSER_DISCARD_TAB -> discardTab(fields, pageTabs, ::respond)
-      // Summit for Android has no Reader view (#399).
-      BrowserCodes.BROWSER_SET_READER -> respond("B_NOT_ALLOWED", error = "Reader view is not available in Summit for Android.")
+      BrowserCodes.BROWSER_SET_READER -> {
+        // tabs.toggleReaderMode (#639): for the shown tab, as on air/OS.
+        val tab = pageTabs.firstOrNull()
+        val active = fields.first("active") as? Boolean ?: true
+        when {
+          tab == null || tab !== browser.selected ->
+            respond("B_NOT_ALLOWED", error = "Reader view can only be switched for the shown tab.")
+          active && !tab.readerAvailable -> respond("B_NOT_ALLOWED", error = "The page has no article for Reader view.")
+          else -> {
+            if (active != tab.readerActive) browser.reader.toggle(tab)
+            respond("B_OK")
+          }
+        }
+      }
       BrowserCodes.BROWSER_BROWSING_DATA -> browsingDataCommand(fields, ::respond)
       BrowserCodes.BROWSER_SESSIONS -> sessionsCommand(fields, ::respond)
       BrowserCodes.BROWSER_DOWNLOADS_UI -> downloadsUICommand(fields, ::respond)

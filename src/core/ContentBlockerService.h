@@ -236,6 +236,9 @@ public:
     // sessions end (SetPrivateSessions(false)) for a private one. allowed
     // false forgets it (the shield panel's Forget).
     void SetPageAllowed(const std::string& url, bool privateSession, bool allowed = true);
+    // Forget This Site: the choices settings.json keeps for a registrable
+    // domain and its hosts (pagesAllowed, embedSites).
+    void ForgetSite(const std::string& site);
     // Lets the pages of url's site load without the page check for a short
     // while: the window's answer for a tab whose blocker is off for the
     // page. A while, not one address: the load goes on through redirects

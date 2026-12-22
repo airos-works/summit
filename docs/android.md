@@ -454,6 +454,31 @@ profile format matches the compiler's.
 - **Settings**. Search by category or by a control such as “secure DNS”.
   Back returns to the filtered list. Done applies the settings and returns
   to browsing.
+- **Bangs** (#624, #694). `!w einstein` in the address field opens the site's
+  own search from the list Summit carries (`resources/bangs/bangs.tsv` in the
+  assets); typing `!g` suggests bangs, and choosing one leaves it in the field
+  for the query. Settings › Search engine and home page turns bangs, or only
+  those of AI services, off, and sets another engine for private tabs. A
+  bookmark keyword comes first. See [Bangs](bangs.md).
+- **Links to share** (#644, #694). A selection's bar has *Copy link with
+  highlight*, a link that opens the page at the passage. The page menu's
+  *More* has *Copy as Markdown* beside *Copy Clean Link*. See
+  [Copy Address, Copy as Markdown, Copy Link with Highlight](link-and-network-privacy.md).
+- **Reader view** (#639, #694). The article button in the address field shows
+  an article alone; the button or Back returns to the page. *Always use
+  Reader on this site* is in the shield. See [Reader mode](reader-mode.md).
+- **A site's own settings** (#639, #694). The shield's *Advanced* section has
+  web fonts, the user agent and Reader view beside the blocking level, in
+  normal tabs. Settings › Trackers and ads has web fonts for every site.
+  The page menu's *Desktop Site* comes before the site's user agent.
+- **History kept with the tabs** (#627, #694). Each normal tab's back and
+  forward lists and scroll places come back after a restart, with *Undo* and
+  after a page was unloaded. See
+  [Back/forward lists across restarts](browser-windows.md).
+- **Energy Saver** (#626, #694). With Android's Battery Saver, always or
+  never (Settings › Tabs and appearance): animations at 30 frames a second,
+  unused tabs unloaded, updates checked less often. See
+  [Energy Saver](energy-saver.md).
 - **Resource use**: see *Tabs and memory* below.
 
 ### Privacy and security (December 2026 audit)
@@ -810,6 +835,10 @@ profile format matches the compiler's.
   *Go Back* and, for a GET only, *Visit Anyway* for one request in that tab.
   A listed download is still cancelled. No visited address is sent to a
   service for checking.
+  A page that a filter list blocks whole (uBlock's Badware risks, the malware
+  list; #636, #694) is stopped the same way, naming the list; *Visit This
+  Site Anyway* is kept for the site, and the shield counts such a frame. See
+  [Content blocker](content-blocker.md).
 - **Privacy statistics** (#342, core `PrivacyStats`, as air/OS's and
   Linux's): the blocker's events on normal tabs' pages (blocked, stand-ins,
   uncloaked trackers; not cookie notices or annoyances), refused cross-site
@@ -843,11 +872,17 @@ profile format matches the compiler's.
   for HTTP requests to devices on the local network and to servers on this
   device. Site Permissions lists both. Android's app-wide network permission
   still applies. See [Local network access](link-and-network-privacy.md).
+- **Summit's own connections** (#625, #694). The Settings page lists what
+  Summit contacts by itself, with a master switch and a switch for each. A
+  connection a new version adds stays off until it is allowed: Summit asks
+  when it starts, and the page has the same question. Senders in `src/core`
+  check the switches; the update check, extension updates, link privacy
+  lists and translation files check them in the JNI or Kotlin code that
+  makes the request. See [Browser privacy](browser-privacy.md).
 - **Updates** (#481). Side-loaded release builds check `latest-android`
   once a day while Summit is in use. The first check waits a random 2 to
   60 minutes. The deadline survives short visits and restarts. Settings ›
-  Security has *Check for updates* and *Check now*. Settings › *Summit’s
-  own connections* lists the background services and their controls (#417).
+  Security has *Check for updates* and *Check now*.
   Play installs and local builds (version code 1) skip the check.
   Summit verifies the release signature on `SHA256SUMS`, selects the APK
   for the running ABI and compares its UTC commit minute to the installed
@@ -975,7 +1010,8 @@ How it fits together on WPE:
     which `tabs.getZoom` reads), not the view's zoom level, which stays the
     text zoom wpeview sets from Android's font size. A discarded tab's
     placeholder keeps it for the page it becomes. Summit for Android has no
-    zoom of its own, nor Reader view: `tabs.toggleReaderMode` is refused.
+    zoom of its own.
+  - `tabs.toggleReaderMode` switches Reader view (#639) for the shown tab.
   - `tabs.update({pinned})` keeps pinned tabs first (`setTabPinned`; not kept
     across restarts). `tabs.discard` unloads a tab into its placeholder; the
     shown tab and one playing sound are refused.

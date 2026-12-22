@@ -144,6 +144,16 @@ val bangsAssets = tasks.register<ContentBlockerAssets>("bangsAssets") {
   source.set(rootProject.layout.projectDirectory.dir("../resources/bangs"))
   folder.set("bangs")
 }
+// Copy Link with Highlight's script (TextSelection.copyLink, #644).
+val textFragmentAssets = tasks.register<ContentBlockerAssets>("textFragmentAssets") {
+  source.set(rootProject.layout.projectDirectory.dir("../resources/text-fragment"))
+  folder.set("text-fragment")
+}
+// Reader view's scripts (Reader.kt, #639).
+val readerAssets = tasks.register<ContentBlockerAssets>("readerAssets") {
+  source.set(rootProject.layout.projectDirectory.dir("../resources/reader"))
+  folder.set("reader")
+}
 // Certificate Transparency log list and Mozilla TLS trust anchors (resources/ct, #408)
 // (CertificateTransparency.kt copies it where the network process reads it).
 val ctAssets = tasks.register<ContentBlockerAssets>("ctAssets") {
@@ -162,6 +172,8 @@ androidComponents {
     variant.sources.assets?.addGeneratedSourceDirectory(requestOtrAssets, ContentBlockerAssets::output)
     variant.sources.assets?.addGeneratedSourceDirectory(ctAssets, ContentBlockerAssets::output)
     variant.sources.assets?.addGeneratedSourceDirectory(bangsAssets, ContentBlockerAssets::output)
+    variant.sources.assets?.addGeneratedSourceDirectory(textFragmentAssets, ContentBlockerAssets::output)
+    variant.sources.assets?.addGeneratedSourceDirectory(readerAssets, ContentBlockerAssets::output)
   }
 }
 
