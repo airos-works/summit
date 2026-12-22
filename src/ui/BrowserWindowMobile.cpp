@@ -23,6 +23,7 @@
 #include "core/ReadingList.h"
 #include "core/Address.h"
 #include "core/UserAgent.h"
+#include "core/CloudSync.h"
 
 #include <Alert.h>
 #include <Application.h>
@@ -991,6 +992,27 @@ void BrowserWindow::ShowMobileActions()
         }
     }
 #endif
+#if SUMMIT_MODERN_WEBKIT
+    // Send to Device and the other devices' tabs (#725).
+    if (SyncsTabs()) {
+        if (!Unrecorded(*tab) && sync::CanSendTab(tab->url)) {
+            auto devices = fShared->Sync()->Devices();
+            if (devices.size() > 4) devices.resize(4);
+            for (const auto& device : devices) {
+                BMessage send(kSyncTabsCommand);
+                send.AddString("action", "send");
+                send.AddString("device", device.id.c_str());
+                send.AddString("name", device.name.c_str());
+                send.AddString("url", tab->url.c_str());
+                send.AddString("title", tab->title.c_str());
+                sheet->AddAction(("Send to " + device.name).c_str(), send);
+            }
+        }
+        BMessage devices(kSyncTabsCommand);
+        devices.AddString("action", "devices");
+        sheet->AddAction("Tabs from Other Devices", devices);
+    }
+#endif
     sheet->AddAction("New Tab", BMessage(kNewTab));
     sheet->AddAction("New Private Tab", BMessage(kMobileNewPrivateTab));
     sheet->AddAction("Settings", BMessage(kMobileSettings));
@@ -998,6 +1020,41 @@ void BrowserWindow::ShowMobileActions()
     fMobileSheet = BMessenger(sheet);
     sheet->Open(true);
 }
+
+#if SUMMIT_MODERN_WEBKIT
+void BrowserWindow::ShowMobileDevices(const std::string& chosen)
+{
+    constexpr size_t kTabs = 25;
+    const auto devices = fShared->Sync()->Devices();
+    if (devices.empty()) {
+        MobileToast("No other device has synced its tabs yet");
+        return;
+    }
+    auto command = [](const char* action, const char* name, const std::string& value) {
+        BMessage message(kSyncTabsCommand);
+        message.AddString("action", action);
+        message.AddString(name, value.c_str());
+        return message;
+    };
+    const auto found = std::find_if(devices.begin(), devices.end(), [&](const auto& device) { return device.id == chosen; });
+    if (found == devices.end() && devices.size() > 1) {
+        auto* sheet = new ActionSheet(this, "Tabs from Other Devices");
+        for (const auto& device : devices) sheet->AddAction(device.name.c_str(), command("devices", "device", device.id));
+        sheet->Open();
+        return;
+    }
+    const auto& device = found == devices.end() ? devices.front() : *found;
+    auto* sheet = new ActionSheet(this, ("Tabs from " + device.name).c_str());
+    for (size_t i = 0; i < std::min(kTabs, device.tabs.size()); ++i) {
+        const auto& tab = device.tabs[i];
+        BString label((tab.title.empty() ? tab.url : tab.title).c_str());
+        if (label.CountChars() > 48) label.TruncateChars(47) << B_UTF8_ELLIPSIS;
+        sheet->AddAction(label.String(), command("open", "url", tab.url));
+    }
+    sheet->AddAction("Remove from List", command("forget", "device", device.id), B_ACTION_DESTRUCTIVE);
+    sheet->Open();
+}
+#endif
 
 void BrowserWindow::OpenMobileEditor(int32 mode, int64 id, int32 returnTo)
 {

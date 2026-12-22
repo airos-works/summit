@@ -1587,6 +1587,9 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
     AddItem(file, "Save Page As…", kSavePage, 'S');
     AddItem(file, "Share…", kSharePage);
     AddItem(file, "E-mail Page Address", kEmailPage);
+    fSendPageMenu = new BMenu("Send Page to Device");
+    fSendPageMenu->SetEnabled(false);
+    file->AddItem(fSendPageMenu);
     AddItem(file, "Save as PDF…", kSaveAsPDF, 'S', B_SHIFT_KEY);
     AddItem(file, "Page Setup…", kPageSetup);
     AddItem(file, "Print…", kPrint, 'P');
@@ -1760,6 +1763,8 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
     fHistoryMenu->AddItem(fReopenWindowItem);
     fRecentlyCleanedMenu = new BMenu("Recently Cleaned");
     fHistoryMenu->AddItem(fRecentlyCleanedMenu);
+    fDeviceTabsMenu = new BMenu("Tabs from Other Devices");
+    fHistoryMenu->AddItem(fDeviceTabsMenu);
 #endif
     fHistoryMenuFixed = fHistoryMenu->CountItems();
     menu->AddItem(fHistoryMenu);
@@ -6151,6 +6156,8 @@ void BrowserWindow::ShowTabMenu(const BMessage& message, const BMessage* items)
         const bool several = clicked && (clicked->highlighted || id == fSelected) && selected > 1;
         menu->AddItem(hygiene(several ? "Copy Addresses" : "Copy Address", "copy-addresses"));
     }
+    if (clicked && !Unrecorded(*clicked))
+        if (auto* send = SendToDeviceMenu("Send Tab to Device", clicked->url, clicked->title)) menu->AddItem(send);
     auto* pin = item(clicked && clicked->pinned ? "Unpin Tab" : "Pin Tab", kPinTab);
     pin->Message()->AddBool("pinned", !(clicked && clicked->pinned));
     menu->AddItem(pin);
@@ -7245,6 +7252,7 @@ std::string BrowserWindow::DynamicMenusKey()
 #if SUMMIT_MODERN_WEBKIT
     for (const auto& container : summit::Containers::Shared().List())
         key += std::to_string(container.id) + container.name + ';';
+    key += SyncTabsKey();
 #endif
     std::lock_guard lock(sWindowListLock);
     for (const auto& window : sWindowList) key += '|' + std::to_string(window.key) + window.title;
@@ -7284,6 +7292,8 @@ void BrowserWindow::MenusBeginning()
 void BrowserWindow::RebuildDynamicMenus()
 {
 #if SUMMIT_MODERN_WEBKIT
+    FillDeviceTabsMenu();
+    FillSendPageMenu();
     if (fContainerMenu) {
         while (fContainerMenu->CountItems() > 0) delete fContainerMenu->RemoveItem(int32(0));
         std::unique_ptr<BMenu> fresh(ContainerMenu("New Container Tab", kNewTab));
@@ -8147,6 +8157,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
         case kAddressModified: AddressModified(); break;
 #if SUMMIT_MODERN_WEBKIT
         case kLeaveSiteSearch: LeaveSiteSearch(true); break;
+        case kSyncTabsCommand: SyncTabsCommand(*message); break;
         case kAddSearchEngine:
             // Sent back once the page's description was read.
             if (message->GetBool("read", false)) fStatus->SetText("Ready");
@@ -10292,6 +10303,10 @@ void BrowserWindow::ShowPageContextMenu(const BMessage& message)
         // Without its tracking parameters (#324).
         if (link.starts_with("https://") || link.starts_with("http://"))
             menu->AddItem(new BMenuItem("Copy Clean Link", copy(LinkPrivacyService::Shared().CleanForSharing(link))));
+#if SUMMIT_MODERN_WEBKIT
+        if (!Unrecorded(tab))
+            if (auto* send = SendToDeviceMenu("Send Link to Device", link, ShortLabel(message.GetString("link_label", ""), 200))) menu->AddItem(send);
+#endif
         if (Bookmarkable(link)) {
             auto* bookmark = withURL(kBookmarkLink, link);
             bookmark->AddString("title", ShortLabel(message.GetString("link_label", ""), 200).c_str());

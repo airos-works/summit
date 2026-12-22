@@ -91,6 +91,17 @@ SharedProfile::~SharedProfile()
 
 void SharedProfile::StartSync(const std::filesystem::path& helper, sync::Stores stores)
 {
+    // Asked within Pulse(), where PulseSync() holds fMutex. The sessions hold
+    // ordinary windows only, without the pages that leave no record.
+    stores.openTabs = [this] {
+        std::vector<sync::SyncedTab> tabs;
+        for (const auto& [key, session] : fSessions)
+            for (size_t i = 0; i < session.tabs.size(); ++i)
+                tabs.push_back({session.tabs[i].url,
+                    // A page still on its way has no title of its own yet.
+                    session.tabs[i].title == "Loading…" ? "" : session.tabs[i].title, i < session.lastUsed.size() ? session.lastUsed[i] : 0});
+        return tabs;
+    };
     if (fWritable && fLoadError.empty())
         fSync = std::make_unique<sync::Service>(fPath.parent_path(), helper, std::move(stores));
 }

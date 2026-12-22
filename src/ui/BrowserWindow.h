@@ -808,6 +808,23 @@ private:
     BMessage ShieldState(const Tab& tab) const;
     std::string ProtectionsJSON(const Tab& tab) const;
     ShieldButton* fShieldButton = nullptr;
+    // Tabs of the other devices and Send to Device (#725,
+    // BrowserWindowSyncTabs.cpp); only with Open tabs on in Sync, never in
+    // private and Tor windows.
+    bool SyncsTabs() const;
+    std::string SyncTabsKey() const;
+    void FillDeviceTabsMenu();
+    void FillSendPageMenu();
+    // Null while there is nothing to offer.
+    BMenu* SendToDeviceMenu(const char* label, const std::string& url, const std::string& title);
+    void SyncTabsCommand(const BMessage&);
+    // The devices, or one's tabs, as a sheet (BrowserWindowMobile.cpp).
+    void ShowMobileDevices(const std::string& device);
+    bool SentTabNotice();
+    BMenu* fDeviceTabsMenu = nullptr;
+    BMenu* fSendPageMenu = nullptr;
+    std::string fSentTabNotice;
+    int64 fSentTab = 0;
     // The VPN button (#333, BrowserWindowVpn.cpp, Vpn.h): none in pop-ups
     // and web apps; shown while the profile's showVpnButton is set, and then
     // listening to VpnService. fVpnNotice: the VPN came up or went down.

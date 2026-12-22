@@ -91,6 +91,7 @@
 #include <Resources.h>
 #include <Invoker.h>
 #include <MessageRunner.h>
+#include <Notification.h>
 #include <FindDirectory.h>
 #if SUMMIT_MODERN_WEBKIT && defined(SUMMIT_WEB_USER)
 #include <KeyStore.h>
@@ -2062,6 +2063,7 @@ public:
             if (!fQuitting && fShared && fShared->Sync()) {
                 if (auto url = fShared->Sync()->TakeAuthorizationURL(); !url.empty()) OpenInNormalWindow(url, true);
                 if (fShared->PulseSync() & summit::sync::Preferences) ApplySyncedPreferences();
+                TakeSentTabs();
                 ScheduleSync();
             }
             return;
@@ -2907,6 +2909,45 @@ private:
         OpenWindow(options);
     }
 #endif
+    // Tabs another device sent (#725): each is given out once. A window
+    // opens it in the background and says so. Without one there is a
+    // notification whose click opens it, and the tab waits for the next
+    // ordinary window, so a missed notification loses nothing.
+    void TakeSentTabs()
+    {
+        for (const auto& sent : fShared->Sync()->TakeSentTabs()) {
+            BMessage arrived(summit::kSyncTabsCommand);
+            arrived.AddString("action", "arrived");
+            arrived.AddString("url", sent.url.c_str());
+            arrived.AddString("title", sent.title.c_str());
+            arrived.AddString("from", sent.fromName.c_str());
+            if (auto window = FrontNormalWindow(); window.IsValid() && window.SendMessage(&arrived) == B_OK) continue;
+            arrived.AddBool("waited", true);
+            fWaitingSentTabs.push_back(arrived);
+            BNotification notification(B_INFORMATION_NOTIFICATION);
+            notification.SetGroup("Summit");
+            notification.SetTitle(("Tab from " + (sent.fromName.empty() ? std::string("another device") : sent.fromName)).c_str());
+            notification.SetContent((sent.title.empty() ? sent.url : sent.title).c_str());
+            notification.SetMessageID(("summit:tab:" + sent.id).c_str());
+            app_info info;
+            if (GetAppInfo(&info) == B_OK) {
+                notification.SetOnClickFile(&info.ref);
+                // The Summit of this profile, not the default one's.
+                notification.AddOnClickArg("--profile");
+                notification.AddOnClickArg(fProfile.c_str());
+                notification.AddOnClickArg(sent.url.c_str());
+            }
+            notification.Send();
+        }
+    }
+    void OpenWaitingSentTabs()
+    {
+        if (fWaitingSentTabs.empty()) return;
+        auto window = FrontNormalWindow();
+        if (!window.IsValid()) return;
+        for (auto& arrived : std::exchange(fWaitingSentTabs, {})) window.SendMessage(&arrived);
+    }
+    std::vector<BMessage> fWaitingSentTabs;
     void OpenInNormalWindow(const std::string& url, bool syncAuthorization = false)
     {
         if (auto window = FrontNormalWindow(); window.IsValid()) {
@@ -5248,6 +5289,9 @@ private:
         window->WaitForDirectConnection(300000);
 #endif
         SUMMIT_EXTENSION_TIMING("browser window shown");
+#if SUMMIT_MODERN_WEBKIT
+        OpenWaitingSentTabs();
+#endif
         return window;
     }
     void CloseNextWindow()

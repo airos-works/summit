@@ -130,6 +130,13 @@ Browsing alone does not start uploads: the list goes along with other
 changes, or by itself at most every ten minutes. A sent tab goes at once,
 also when automatic sync is off.
 
+On air/OS the other devices' tabs are in **History › Tabs from Other
+Devices**; **Send Page to Device** is in the File menu, **Send Tab to
+Device** in a tab's menu and **Send Link to Device** in a link's (the mobile
+layout has them in its page sheet). A tab that arrives opens in the
+background and the window's notice names the device; without a window there
+is a notification.
+
 In the vault these are records under the settings' prefix,
 `s/openTabs/<device>` and `s/sentTabs/<sender>-<slot>`. A version of Summit
 without the category carries unknown settings along without applying or

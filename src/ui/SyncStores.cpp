@@ -1,5 +1,6 @@
 #include "SyncStores.h"
 #include "PasswordStore.h"
+#include "core/BuildTarget.h"
 #include "SecretVault.h"
 #include "core/SyncKeyring.h"
 #include "core/SyncRecords.h"
@@ -149,6 +150,13 @@ sync::Stores SyncStores(FormHistory& forms, bool defaultProfile)
 {
     sync::Stores stores;
     stores.forms = &forms;
+#if SUMMIT_AIROS
+    stores.platform = "airos";
+    stores.deviceName = "air/OS computer";
+#else
+    stores.platform = "haiku";
+    stores.deviceName = "Haiku computer";
+#endif
     // An unlock lasts across restarts (until Lock or Disconnect): the vault
     // keys are kept sealed by the password vault, so a primary password
     // still guards them; while it is locked, sync waits for it.

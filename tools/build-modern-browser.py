@@ -483,6 +483,8 @@ def main():
                    'src/core/Fingerprinting.cpp', 'src/ui/FingerprintingPreferences.cpp', 'src/ui/ScrollingPanel.cpp', 'src/ui/SettingsSearch.cpp',
                    # The address field's memory, site search and own engines (#721, #722).
                    'src/ui/BrowserWindowAddressField.cpp', 'src/ui/SearchEnginePreferences.cpp', 'src/ui/SessionRequest.cpp',
+                   # Tabs of the other devices (#725).
+                   'src/ui/BrowserWindowSyncTabs.cpp',
                    # Link privacy, network settings and forgetting sites (#324-#329, #338).
                    'src/core/LinkPrivacy.cpp', 'src/core/NetworkSettings.cpp', 'src/core/SiteForgetting.cpp',
                    'src/core/Tor.cpp', 'src/ui/TorService.cpp', 'src/ui/BrowserWindowTor.cpp', 'src/ui/TorPreferences.cpp',
