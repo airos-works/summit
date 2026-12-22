@@ -47,6 +47,7 @@ private:
     void Fetch(const FeedSubscription&);
     void Fetched(BMessage*);
     void Notify(const FeedSubscription&, const std::vector<FeedPost>& added);
+    const std::filesystem::path fProfile; // its folder
     std::shared_ptr<FeedStore> fStore;
     std::set<BMessenger> fListeners;
     std::set<std::string> fFetching;

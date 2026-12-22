@@ -141,7 +141,7 @@ FeedService& FeedService::For(const std::filesystem::path& profileDirectory)
 }
 
 FeedService::FeedService(const std::filesystem::path& profileDirectory)
-    : BLooper("feeds", B_LOW_PRIORITY), fStore(FeedStore::Open(profileDirectory / "Feeds"))
+    : BLooper("feeds", B_LOW_PRIORITY), fProfile(profileDirectory), fStore(FeedStore::Open(profileDirectory / "Feeds"))
 {
     // Due feeds are looked for every minute (and soon after Summit starts);
     // nothing is fetched while Summit is not running.
@@ -274,6 +274,10 @@ void FeedService::Notify(const FeedSubscription& feed, const std::vector<FeedPos
     app_info info;
     if (be_app && be_app->GetAppInfo(&info) == B_OK) {
         notification.SetOnClickFile(&info.ref);
+        // In the Summit of this service's profile, not the default one's.
+        // Private windows have no feeds of their own.
+        notification.AddOnClickArg("--profile");
+        notification.AddOnClickArg(fProfile.c_str());
         notification.AddOnClickArg("summit:feeds");
     }
     notification.Send();
