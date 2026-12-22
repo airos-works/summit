@@ -134,6 +134,7 @@ class Browser private constructor(private val appContext: Context) {
   val memorySaver by lazy { MemorySaver(this, handler, appContext) }
   /** Muted sites (#730). */
   val siteSound = SiteSound(this)
+  val linkRules = LinkRules(this, appContext)
   /** Unused tabs, closed and kept in a list (#741). */
   val archive by lazy { TabArchive(this, handler) }
   /** Shows their list (BrowserScreen). */
@@ -1053,18 +1054,24 @@ class Browser private constructor(private val appContext: Context) {
   }
 
   /** An address or text another app sent (#478): a new tab with the http(s) address or a search, nothing else. */
-  fun openFromOtherApp(text: String) {
+  fun openFromOtherApp(text: String, app: String = "") {
     val url = SummitCore.resolveExternal(text).url
-    if ((url.startsWith("http://") || url.startsWith("https://")) && !switchToOpenTab(url, null)) go(url, newTab())
+    if (!url.startsWith("http://") && !url.startsWith("https://")) return
+    if (!linkRules.openFromApp(url, app) && !switchToOpenTab(url, null)) go(url, newTab())
+  }
+
+  /** On the next turn of the main thread. */
+  internal fun later(action: () -> Unit) {
+    handler.post(action)
   }
 
   /**
    * Shows the tab that already has url (#731), when Settings say so: for a link followed in [source] or from another
    * app (null). Private tabs neither look nor are found, and containers keep to themselves.
    */
-  private fun switchToOpenTab(url: String, source: Tab?): Boolean {
+  internal fun switchToOpenTab(url: String, source: Tab?, inContainer: Container? = source?.container): Boolean {
     if (source != null && (source.private || source.tor || source.visit != null || source === preview)) return false
-    val container = source?.container?.id ?: 0
+    val container = inContainer?.id ?: 0
     fun find(tabs: List<Tab>) = TabRules.findOpenTab(JSONArray(tabs.map {
       JSONObject().put("id", it.id).put("url", it.url).put("container", it.container?.id ?: 0).put("lastUsed", it.lastUsed)
     }).toString(), url, container).let { id -> tabs.firstOrNull { it.id == id } }
@@ -1289,7 +1296,8 @@ class Browser private constructor(private val appContext: Context) {
           torPageAction(tab, url)
           return true
         }
-        if (request.isForMainFrame && request.isLinkClick && switchToOpenTab(url, tab)) return true
+        if (request.isForMainFrame && request.isLinkClick && !request.isRedirect
+          && (linkRules.openFromPage(tab, url) || switchToOpenTab(url, tab))) return true
         // #529: the HTTPS-Only page's link, bounce tracking, link tracking protection, HTTPS-Only, Block scripts.
         if (privacy.pageNavigation(tab, page, url, request.method, request.isForMainFrame, request.hasGesture(),
             request.isRedirect)) return true

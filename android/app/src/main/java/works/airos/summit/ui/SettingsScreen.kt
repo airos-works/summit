@@ -163,6 +163,7 @@ private fun SettingsContent(browser: Browser, page: SettingsPage, onFilterLists:
         "Apps that list your Downloads can show the address of each file (never for private tabs).")
     }
     SettingsPage.Changes -> SinceLastVisitSettings()
+    SettingsPage.Links -> LinkRulesSettings(browser)
     SettingsPage.History -> HistoryAndDataSettings(browser)
     SettingsPage.Network -> {
       ProxySettings(browser)

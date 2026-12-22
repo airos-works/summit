@@ -444,6 +444,14 @@ profile format matches the compiler's.
   30 days, recent visits counting more (`core/FrequentSites.h`); nothing is
   asked of the network, and a tile's icon comes from an open tab of the site
   or is its first letter. Private and Tor tabs do not have it.
+- **Link rules** (#715), in Settings › Links: where links from other apps
+  open, by site, pattern, text or the app's package name (the one Android
+  names, not the sender's own claim), and what happens with all others.
+  A rule can also cover links in pages to another site. A phone has a new
+  tab, a private tab and the containers; a rule for a window, a space or
+  another profile made on a computer is kept and does nothing here. Rewrites
+  open a site under another host. **Test a link** says what an address
+  would do. The rules are the shared ones, `LinkRules.kt` only asks them.
 - **Pages**: permission prompts (location, notifications) remembered per
   site in the profile, Android runtime permissions asked for when a site is
   allowed, web notifications as Android notifications, downloads into the

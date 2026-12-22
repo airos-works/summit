@@ -406,7 +406,11 @@ class Privacy private constructor(private val appContext: Context, private val b
     val source = if (redirect) tab.lastNavigationTarget.ifEmpty { current } else current
     navigationDecided(tab, source, url, redirect, gesture, browserInitiated = false)
     var target = url
-    if (method == "GET") filterNavigation(tab, url, current)?.let { target = it }
+    if (method == "GET") {
+      filterNavigation(tab, url, current)?.let { target = it }
+      // Not where a server sends the page: two sites that each send to the other would never end.
+      if (!redirect) browser.linkRules.rewrite(target)?.let { target = it }
+    }
     httpsOnlyAddress(tab, target)?.let { target = it }
     tab.lastNavigationTarget = target
     if (target == url) {
@@ -428,6 +432,7 @@ class Privacy private constructor(private val appContext: Context, private val b
     OffTheRecord.get(browser, appContext).interceptApp(tab, url)?.let { return it }
     var target = url
     filterNavigation(tab, url, "")?.let { target = it }
+    browser.linkRules.rewrite(target)?.let { target = it }
     httpsOnlyAddress(tab, target)?.let { target = it }
     navigationDecided(tab, tab.url, target, redirect = false, userGesture = false, browserInitiated = true)
     tab.lastNavigationTarget = target

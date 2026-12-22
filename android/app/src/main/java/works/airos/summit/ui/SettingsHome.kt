@@ -33,6 +33,7 @@ internal enum class SettingsPage(val title: String, val icon: ImageVector, val a
   Sync("Sync", SummitIcons.Sync, Accent.Blue, "pair devices"),
   SignIns("Saved sign-ins", SummitIcons.Key, Accent.Teal, "passwords passkeys autofill"),
   Tabs("Tabs and appearance", SummitIcons.Layers, Accent.Violet, "vertical bookmarks bar reopen restore start recent memory saver unload reduce motion archive archived close unused old already open switch duplicate energy saver battery power"),
+  Links("Links", SummitIcons.Link, Accent.Teal, "rules routing open in container private tab other apps rewrite redirect host site test"),
   Search("Search engine and home page", SummitIcons.Search, Accent.Blue, "url default private bangs kagi ai chatgpt"),
   Downloads("Downloads", SummitIcons.Download, Accent.Teal, "record where downloads came from origin files"),
   Media("Autoplay", SummitIcons.Audio, Accent.Amber, "media sound video block audio"),
@@ -61,7 +62,7 @@ internal fun SettingsHome(browser: Browser, query: String, onQuery: (String) -> 
   val private = browser.selected?.private == true || browser.showingPrivate
   val groups = listOf(
     "Account" to if (private) emptyList() else listOf(SettingsPage.Sync, SettingsPage.SignIns),
-    "Browsing" to listOf(SettingsPage.Tabs, SettingsPage.Search, SettingsPage.Downloads, SettingsPage.Media, SettingsPage.Changes),
+    "Browsing" to listOf(SettingsPage.Tabs, SettingsPage.Links, SettingsPage.Search, SettingsPage.Downloads, SettingsPage.Media, SettingsPage.Changes),
     "Privacy and security" to listOf(SettingsPage.Blocking, SettingsPage.Privacy, SettingsPage.History,
       SettingsPage.Permissions, SettingsPage.Security, SettingsPage.Fingerprinting),
     "Advanced" to listOfNotNull(SettingsPage.Network, SettingsPage.Tor.takeIf { browser.torAvailable },
@@ -97,6 +98,7 @@ internal fun SettingsHome(browser: Browser, query: String, onQuery: (String) -> 
               Text(page.title, style = MaterialTheme.typography.bodyLarge)
               val detail = when (page) {
                 SettingsPage.Network -> "Proxy, Secure DNS, WebRTC"
+                SettingsPage.Links -> "Where links open, site rewrites"
                 SettingsPage.Security -> "HTTPS, private tab lock, certificates"
                 SettingsPage.Privacy -> "Links, redirects, privacy report"
                 SettingsPage.Fingerprinting -> "Translation, VPN time zone, hardened mode"

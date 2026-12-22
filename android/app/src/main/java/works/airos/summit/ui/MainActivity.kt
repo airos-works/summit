@@ -337,7 +337,11 @@ class MainActivity : ComponentActivity() {
       Intent.ACTION_SEND -> intent.getStringExtra(Intent.EXTRA_TEXT)?.let(::sharedAddress)
       else -> null
     } ?: return
-    browser.openFromOtherApp(text)
+    // The app the system names, not the one the sender claims to be.
+    intent.removeExtra(Intent.EXTRA_REFERRER)
+    intent.removeExtra(Intent.EXTRA_REFERRER_NAME)
+    setIntent(intent)
+    browser.openFromOtherApp(text, referrer?.takeIf { it.scheme == "android-app" }?.host.orEmpty())
   }
 
   /**
