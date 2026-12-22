@@ -899,6 +899,7 @@ private:
     void ChangeZoom(int direction);
     void ShowZoom();
     void ShowSearchEngine();
+    std::string SearchEngineName() const;
     // items: the extensions' "tab" menu items (B_WEBKIT_EXTENSION_MENU), or null.
     void ShowTabMenu(const BMessage&, const BMessage* items = nullptr);
     // List All Tabs (the tab strip's chevron): every tab of the window.

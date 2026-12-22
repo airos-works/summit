@@ -7001,9 +7001,14 @@ std::string BrowserWindow::NewTabAddress() const
     auto page = fShared->NewTabOverride();
     return page.empty() ? HomeAddress() : page;
 }
+// What a search in this window goes to.
+std::string BrowserWindow::SearchEngineName() const
+{
+    return fTor ? "DuckDuckGo" : CurrentSearchEngine(fPrivate).name;
+}
 void BrowserWindow::ShowSearchEngine()
 {
-    fAddress->SetToolTip((std::string("Search with ") + CurrentSearchEngine().name + " or enter a website address").c_str());
+    fAddress->SetToolTip(("Search with " + SearchEngineName() + " or enter a website address").c_str());
 }
 void BrowserWindow::ApplySiteZoom(Tab& tab)
 {
@@ -7199,7 +7204,7 @@ std::string BrowserWindow::LoadableURL(const std::string& url)
     if (url == "summit:home" && fPrivate) {
         // Written each time, for the search engine chosen now.
         const auto path = fShared->PagesDirectory() / "private.html";
-        const auto& engine = CurrentSearchEngine();
+        const auto engine = CurrentSearchEngine(true);
         std::error_code error;
         std::filesystem::create_directories(path.parent_path(), error);
         const auto temporary = path.string() + ".tmp";
@@ -9965,7 +9970,11 @@ void BrowserWindow::MessageReceived(BMessage* message)
             else if (message->what == kOpenLinkInNewPrivateWindow) RequestNewWindow({ url }, true);
             else if (message->what == kOpenLinkInNewTorWindow) RequestNewWindow({ url }, true, true);
             // Selected text is searched for even when it looks like an address.
+#if SUMMIT_MODERN_WEBKIT
+            else if (message->what == kSearchFor) SearchSelection(url);
+#else
             else if (message->what == kSearchFor) CreateTab(SearchURL(url), true, nullptr, BackgroundTabIndex());
+#endif
             else if (message->what == kDownloadLink) {
                 if (tab) tab->view->DownloadURL(url);
                 fStatus->SetText("Downloading to your Downloads folder…");
@@ -10453,7 +10462,7 @@ void BrowserWindow::ShowPageContextMenu(const BMessage& message)
     if (!selection.empty()) menu->AddItem(new BMenuItem("Speak", new BMessage(kStartSpeaking)));
 #endif
     if (!selection.empty()) {
-        const std::string label = std::string("Search ") + CurrentSearchEngine().name + " for “" + ShortLabel(selection) + "”";
+        const std::string label = "Search " + SearchEngineName() + " for “" + ShortLabel(selection) + "”";
         menu->AddItem(new BMenuItem(label.c_str(), withURL(kSearchFor, ShortLabel(selection, 400))));
 #if SUMMIT_MODERN_WEBKIT
         // On this computer, in a small window at the selection (#334).

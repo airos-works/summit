@@ -144,7 +144,7 @@ void BrowserWindow::ShowSearchButton(Tab& tab, const selectionsearch::Selection&
     const BSize size = button->Needed();
     const auto place = selectionsearch::Place(selection, view.Width() + 1, view.Height() + 1, size.width + 1, size.height + 1);
     if (place) {
-        const std::string hint = std::string("Search ") + (fTor ? "DuckDuckGo" : CurrentSearchEngine(fPrivate).name) + " for “" + selectionsearch::Shortened(selection.text) + "”";
+        const std::string hint = "Search " + SearchEngineName() + " for “" + selectionsearch::Shortened(selection.text) + "”";
         const BPoint where = tab.view->ConvertToScreen(BPoint(view.left + std::floor(place->x), view.top + std::floor(place->y)));
         button->ShowAt(where, selection.text, hint);
         fSearchButtonShown = true;
