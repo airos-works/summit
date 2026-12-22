@@ -1814,7 +1814,7 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
     fCertificateButton = static_cast<AddressControl*>(fAddress)->CertificateButton();
     fShieldButton = static_cast<AddressControl*>(fAddress)->Shield();
 #endif
-    fTabStrip = new TabStrip();
+    fTabStrip = new TabStripView();
 #if SUMMIT_MODERN_WEBKIT
     fTabStrip->SetHoverCards(fTabPrefs.hoverCards);
 #endif
@@ -6702,7 +6702,7 @@ void BrowserWindow::UpdateBookmarksRow()
 void BrowserWindow::UpdateSplitters()
 {
     if (!fContentSplit || !fSideSplit || !fPageSplit) return;
-    // The tab sidebar has an edge of its own to drag (TabStrip).
+    // The tab sidebar has an edge of its own to drag (TabStripView).
     fTabSplit->SetSplitterSize(0);
     fContentSplit->SetSplitterSize(fSidebar->IsHidden(fSidebar) ? 0 : fSplitterSize);
     fSideSplit->SetSplitterSize(fSideDock->IsHidden(fSideDock) ? 0 : fSplitterSize);

@@ -333,10 +333,10 @@ DroppedItems ReadDroppedItems(const BMessage&);
 // Tells the source of a drag that its data was taken.
 void AcceptPageDrop(BMessage&);
 
-class TabStrip : public BView {
+class TabStripView : public BView {
 public:
-    TabStrip();
-    ~TabStrip() override;
+    TabStripView();
+    ~TabStripView() override;
     void SetVertical(bool, bool collapsed = false);
     // The expanded sidebar's width in points at 100 % (0: the default).
     void SetSidebarWidth(int points);

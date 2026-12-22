@@ -936,24 +936,24 @@ void DrawSiteIcon(BView* view, const BBitmap* icon, BPoint leftTop, bool faded)
 
 // The strip's own repeating tick: an arrow held down, or a tab dragged past an end.
 static constexpr uint32 kTabStripRepeat = 'tsrp';
-TabStrip::TabStrip() : BView("tabs", B_WILL_DRAW | B_FRAME_EVENTS)
+TabStripView::TabStripView() : BView("tabs", B_WILL_DRAW | B_FRAME_EVENTS)
 {
     SetViewColor(B_TRANSPARENT_COLOR);
 }
-TabStrip::~TabStrip() = default;
-float TabStrip::Height() const
+TabStripView::~TabStripView() = default;
+float TabStripView::Height() const
 {
     if (!HaikuInterfaceStyle()) return 36;
     font_height metrics;
     be_plain_font->GetHeight(&metrics);
     return std::max(26.0f, std::ceil(metrics.ascent + metrics.descent) + 14);
 }
-float TabStrip::Scale() const
+float TabStripView::Scale() const
 {
     if (!HaikuInterfaceStyle()) return 1;
     return std::max(1.0f, be_plain_font->Size() / 12);
 }
-void TabStrip::SetVertical(bool vertical, bool collapsed)
+void TabStripView::SetVertical(bool vertical, bool collapsed)
 {
     if (fVertical == vertical && fCollapsed == collapsed) return;
     fVertical = vertical;
@@ -971,22 +971,22 @@ void TabStrip::SetVertical(bool vertical, bool collapsed)
 }
 // The sidebar is as wide as it was made (its edge dragged); the window's
 // split keeps it so as the window is resized.
-BSize TabStrip::MinSize() { return fVertical ? BSize((fCollapsed ? CompactWidth() : SidebarWidth()) - 1, 4 * Height()) : BSize(200, Height()); }
-BSize TabStrip::MaxSize() { return fVertical ? BSize((fCollapsed ? CompactWidth() : SidebarWidth()) - 1, B_SIZE_UNLIMITED) : BSize(B_SIZE_UNLIMITED, Height()); }
-BSize TabStrip::PreferredSize() { return fVertical ? BSize((fCollapsed ? CompactWidth() : SidebarWidth()) - 1, 400) : BSize(400, Height()); }
-float TabStrip::SidebarWidth() const
+BSize TabStripView::MinSize() { return fVertical ? BSize((fCollapsed ? CompactWidth() : SidebarWidth()) - 1, 4 * Height()) : BSize(200, Height()); }
+BSize TabStripView::MaxSize() { return fVertical ? BSize((fCollapsed ? CompactWidth() : SidebarWidth()) - 1, B_SIZE_UNLIMITED) : BSize(B_SIZE_UNLIMITED, Height()); }
+BSize TabStripView::PreferredSize() { return fVertical ? BSize((fCollapsed ? CompactWidth() : SidebarWidth()) - 1, 400) : BSize(400, Height()); }
+float TabStripView::SidebarWidth() const
 {
     const float width = fSidebarPoints > 0 ? std::ceil(fSidebarPoints * Scale()) : std::ceil(220 * Scale());
     return std::clamp(width, MinimumSidebarWidth(), MaximumSidebarWidth());
 }
-void TabStrip::SetSidebarWidth(int points)
+void TabStripView::SetSidebarWidth(int points)
 {
     // Not while its edge is dragged: the drag's own width is the newer one.
     if (points == fSidebarPoints || fResizing) return;
     fSidebarPoints = points;
     if (fVertical && !fCollapsed) InvalidateLayout();
 }
-void TabStrip::SetSidebarBookmarks(std::shared_ptr<const BookmarkButton> bar)
+void TabStripView::SetSidebarBookmarks(std::shared_ptr<const BookmarkButton> bar)
 {
     if (bar == fBookmarks) return;
     fBookmarks = std::move(bar);
@@ -996,18 +996,18 @@ void TabStrip::SetSidebarBookmarks(std::shared_ptr<const BookmarkButton> bar)
         Invalidate();
     }
 }
-const std::vector<BookmarkButton>& TabStrip::SidebarBookmarks() const
+const std::vector<BookmarkButton>& TabStripView::SidebarBookmarks() const
 {
     static const std::vector<BookmarkButton> none;
     return fVertical && fBookmarks ? fBookmarks->children : none;
 }
-BRect TabStrip::EdgeRect() const
+BRect TabStripView::EdgeRect() const
 {
     if (!fVertical) return BRect();
     const BRect bounds = Bounds();
     return BRect(bounds.right - 3, bounds.top, bounds.right, bounds.bottom);
 }
-void TabStrip::SetTabs(std::vector<StripTab> tabs, int64 selected, std::vector<TabGroupLabel> groups)
+void TabStripView::SetTabs(std::vector<StripTab> tabs, int64 selected, std::vector<TabGroupLabel> groups)
 {
     // The window sends the whole list for every state change of any tab
     // (progress, audio, a title): when nothing shown changed, nothing is
@@ -1041,7 +1041,7 @@ void TabStrip::SetTabs(std::vector<StripTab> tabs, int64 selected, std::vector<T
     UpdateAttention();
     Invalidate();
 }
-BRect TabStrip::TabFrame(int64 id) const
+BRect TabStripView::TabFrame(int64 id) const
 {
     const int32 index = IndexOf(id);
     if (index < 0) return BRect();
@@ -1049,32 +1049,32 @@ BRect TabStrip::TabFrame(int64 id) const
     for (auto i : VisibleTabs()) if (int32(i) == index) return TabRect(layout, i);
     return BRect();
 }
-int32 TabStrip::IndexOf(int64 id) const
+int32 TabStripView::IndexOf(int64 id) const
 {
     for (size_t i = 0; i < fTabs.size(); ++i) if (fTabs[i].id == id) return int32(i);
     return -1;
 }
-size_t TabStrip::PinnedCount() const
+size_t TabStripView::PinnedCount() const
 {
     size_t count = 0;
     while (count < fTabs.size() && fTabs[count].pinned) ++count;
     return count;
 }
 // Pinned tabs show only their icon (and the speaker of a tab with sound).
-float TabStrip::PinnedWidth() const { return HaikuInterfaceStyle() ? 44 : 46; }
-const TabGroupLabel* TabStrip::Group(int64 id) const
+float TabStripView::PinnedWidth() const { return HaikuInterfaceStyle() ? 44 : 46; }
+const TabGroupLabel* TabStripView::Group(int64 id) const
 {
     for (const auto& group : fGroups) if (group.id == id) return &group;
     return nullptr;
 }
 // A label is its title (or a dot) on the group's colour.
-float TabStrip::ChipWidth(const TabGroupLabel& group) const
+float TabStripView::ChipWidth(const TabGroupLabel& group) const
 {
     const float scale = Scale();
     if (group.title.empty()) return std::ceil(24 * scale);
     return std::ceil(std::min(160 * scale, StringWidth(group.title.c_str()) + 22 * scale));
 }
-TabStrip::Layout TabStrip::ComputeLayout() const
+TabStripView::Layout TabStripView::ComputeLayout() const
 {
     Layout layout;
     const BRect bounds = Bounds();
@@ -1224,7 +1224,7 @@ TabStrip::Layout TabStrip::ComputeLayout() const
     layout.contentWidth = place();
     return layout;
 }
-bool TabStrip::CloseShown(size_t index) const
+bool TabStripView::CloseShown(size_t index) const
 {
     if (index >= fTabs.size() || fTabs[index].pinned) return false;
     // A collapsed sidebar shows only icons (a middle click or the menu closes).
@@ -1238,7 +1238,7 @@ bool TabStrip::CloseShown(size_t index) const
     }
     return layout.width >= 100 * Scale();
 }
-std::vector<size_t> TabStrip::VisibleTabs() const
+std::vector<size_t> TabStripView::VisibleTabs() const
 {
     std::vector<size_t> tabs;
     const size_t pinned = FixedTabs();
@@ -1253,7 +1253,7 @@ std::vector<size_t> TabStrip::VisibleTabs() const
     }
     return tabs;
 }
-int32 TabStrip::TabAt(BPoint where) const
+int32 TabStripView::TabAt(BPoint where) const
 {
     const Layout layout = ComputeLayout();
     for (auto i : VisibleTabs()) {
@@ -1264,7 +1264,7 @@ int32 TabStrip::TabAt(BPoint where) const
     }
     return -1;
 }
-BRect TabStrip::ChipRect(const Layout& layout, const Layout::Chip& chip) const
+BRect TabStripView::ChipRect(const Layout& layout, const Layout::Chip& chip) const
 {
     if (fVertical) {
         const float top = std::floor(layout.area.top + chip.left - fScroll);
@@ -1275,15 +1275,15 @@ BRect TabStrip::ChipRect(const Layout& layout, const Layout::Chip& chip) const
     if (HaikuInterfaceStyle()) return BRect(left, 0, next - 1, Bounds().bottom);
     return BRect(left, 3, next - 1, Bounds().bottom - 3);
 }
-int64 TabStrip::ChipAt(BPoint where) const
+int64 TabStripView::ChipAt(BPoint where) const
 {
     const Layout layout = ComputeLayout();
     if (!layout.area.Contains(where)) return 0;
     for (const auto& chip : layout.chips) if (ChipRect(layout, chip).Contains(where)) return chip.group;
     return 0;
 }
-BRect TabStrip::TabRect(size_t index) const { return TabRect(ComputeLayout(), index); }
-BRect TabStrip::TabRect(const Layout& layout, size_t index) const
+BRect TabStripView::TabRect(size_t index) const { return TabRect(ComputeLayout(), index); }
+BRect TabStripView::TabRect(const Layout& layout, size_t index) const
 {
     const size_t pinned = FixedTabs();
     const float pinnedWidth = PinnedWidth();
@@ -1315,13 +1315,13 @@ BRect TabStrip::TabRect(const Layout& layout, size_t index) const
     if (haiku) return BRect(left, 0, next - 1, Bounds().bottom);
     return BRect(left, 3, next - 3, Bounds().bottom - 3);
 }
-float TabStrip::MaxScroll() const
+float TabStripView::MaxScroll() const
 {
     const Layout layout = ComputeLayout();
     if (!layout.overflow) return 0;
     return std::max(0.0f, layout.contentWidth - Span(layout.area));
 }
-void TabStrip::ScrollTo(float offset)
+void TabStripView::ScrollTo(float offset)
 {
     offset = std::clamp(offset, 0.0f, MaxScroll());
     if (offset == fScroll) return;
@@ -1342,7 +1342,7 @@ std::pair<float, float> TabSpan(const std::vector<StripTab>& tabs, size_t index,
     return span;
 }
 }
-bool TabStrip::FullyVisible(size_t index, float offset) const
+bool TabStripView::FullyVisible(size_t index, float offset) const
 {
     const size_t pinned = FixedTabs();
     if (index < pinned || index >= fTabs.size()) return true;
@@ -1352,7 +1352,7 @@ bool TabStrip::FullyVisible(size_t index, float offset) const
     const auto [left, width] = TabSpan(fTabs, index, layout.tabLeft, layout.tabWidth, chips);
     return left - offset >= -0.5f && left + width - offset <= Span(layout.area) + 0.5f;
 }
-float TabStrip::OffsetShowing(size_t index, float from) const
+float TabStripView::OffsetShowing(size_t index, float from) const
 {
     const size_t pinned = FixedTabs();
     if (index < pinned || index >= fTabs.size()) return from;
@@ -1369,7 +1369,7 @@ float TabStrip::OffsetShowing(size_t index, float from) const
     else if (left + width > offset + visible) offset = left + width - visible;
     return std::clamp(offset, 0.0f, MaxScroll());
 }
-void TabStrip::StepScroll(int direction)
+void TabStripView::StepScroll(int direction)
 {
     // To the start of the next tab or label that way.
     const Layout layout = ComputeLayout();
@@ -1383,26 +1383,26 @@ void TabStrip::StepScroll(int direction)
     }
     ScrollTo(target);
 }
-void TabStrip::StartRepeat(int direction, bigtime_t interval)
+void TabStripView::StartRepeat(int direction, bigtime_t interval)
 {
     fRepeatDirection = direction;
     fRepeatStarted = system_time();
     BMessage tick(kTabStripRepeat);
     fRepeat = std::make_unique<BMessageRunner>(BMessenger(this), &tick, interval);
 }
-void TabStrip::StopRepeat()
+void TabStripView::StopRepeat()
 {
     fRepeat.reset();
     fRepeatDirection = 0;
 }
-void TabStrip::UpdateAttention()
+void TabStripView::UpdateAttention()
 {
     std::erase_if(fAttention, [this](int64 id) {
         const int32 index = IndexOf(id);
         return index < 0 || FullyVisible(index, fScroll);
     });
 }
-BRect TabStrip::CloseRect(size_t index) const
+BRect TabStripView::CloseRect(size_t index) const
 {
     if (!CloseShown(index)) return BRect();
     const BRect tab = TabRect(index);
@@ -1411,7 +1411,7 @@ BRect TabStrip::CloseRect(size_t index) const
     return BRect(tab.right - 21, middle - 7, tab.right - 7, middle + 7);
 }
 // The speaker sits after the site icon, before the title.
-BRect TabStrip::AudioRect(size_t index) const
+BRect TabStripView::AudioRect(size_t index) const
 {
     if (index >= fTabs.size() || fTabs[index].audio == TabAudio::None) return BRect();
     const BRect tab = TabRect(index);
@@ -1430,8 +1430,8 @@ BRect TabStrip::AudioRect(size_t index) const
     }
     return BRect(left, middle - 7, left + 14, middle + 7);
 }
-BRect TabStrip::NewTabRect() const { return ComputeLayout().newTab; }
-bool TabStrip::Raised(size_t index) const
+BRect TabStripView::NewTabRect() const { return ComputeLayout().newTab; }
+bool TabStripView::Raised(size_t index) const
 {
     if (index >= fTabs.size()) return false;
     if (fTabs[index].id == fSelected) return true;
@@ -1463,7 +1463,7 @@ void StrokeChevron(BView* view, BPoint centre, int direction, float size)
     view->SetLineMode(B_BUTT_CAP, B_MITER_JOIN);
 }
 }
-void TabStrip::DrawButtons(const Layout& layout, rgb_color ink, rgb_color base, rgb_color attention)
+void TabStripView::DrawButtons(const Layout& layout, rgb_color ink, rgb_color base, rgb_color attention)
 {
     auto centre = [](BRect rect) { return BPoint(std::floor((rect.left + rect.right) / 2) + 0.5f,
         std::floor((rect.top + rect.bottom) / 2) + 0.5f); };
@@ -1506,14 +1506,14 @@ void TabStrip::DrawButtons(const Layout& layout, rgb_color ink, rgb_color base, 
     }
     SetPenSize(1);
 }
-void TabStrip::Draw(BRect update)
+void TabStripView::Draw(BRect update)
 {
     if (fVertical || HaikuInterfaceStyle()) DrawHaiku(update);
     else DrawSafari(update);
     if (fDropOn) DrawDropTarget(ComputeLayout());
     if (fPageDrop >= 0) DrawPageDrop(ComputeLayout());
 }
-std::pair<size_t, size_t> TabStrip::EntryOf(size_t index) const
+std::pair<size_t, size_t> TabStripView::EntryOf(size_t index) const
 {
     // Pinned tabs are tabs (in a row) or tiles (in the sidebar) of their own.
     if (index >= fTabs.size() || !fTabs[index].tiling || fTabs[index].pinned) return {index, index};
@@ -1525,7 +1525,7 @@ std::pair<size_t, size_t> TabStrip::EntryOf(size_t index) const
     while (last + 1 < fTabs.size() && joins(last + 1)) ++last;
     return {first, last};
 }
-BRect TabStrip::EntryRect(const Layout& layout, size_t first, size_t last) const
+BRect TabStripView::EntryRect(const Layout& layout, size_t first, size_t last) const
 {
     BRect entry;
     for (size_t k = first; k <= last && k < fTabs.size(); ++k) {
@@ -1535,7 +1535,7 @@ BRect TabStrip::EntryRect(const Layout& layout, size_t first, size_t last) const
     }
     return entry;
 }
-void TabStrip::DrawDropTarget(const Layout& layout)
+void TabStripView::DrawDropTarget(const Layout& layout)
 {
     const int32 index = IndexOf(fDropOn);
     if (index < 0 || (size_t(index) >= FixedTabs() && layout.tabWidth[index] <= 0)) return;
@@ -1558,7 +1558,7 @@ void TabStrip::DrawDropTarget(const Layout& layout)
     StrokeRoundRect(rect.InsetByCopy(1, 1), 5, 5);
     PopState();
 }
-void TabStrip::DrawAudio(BRect rect, TabAudio audio, rgb_color color)
+void TabStripView::DrawAudio(BRect rect, TabAudio audio, rgb_color color)
 {
     if (audio == TabAudio::None || !rect.IsValid()) return;
     SetHighColor(color);
@@ -1590,7 +1590,7 @@ void TabStrip::DrawAudio(BRect rect, TabAudio audio, rgb_color color)
     }
     SetPenSize(1);
 }
-void TabStrip::DrawGroups(const Layout& layout, rgb_color base, bool haiku)
+void TabStripView::DrawGroups(const Layout& layout, rgb_color base, bool haiku)
 {
     if (layout.chips.empty()) return;
     font_height metrics;
@@ -1644,7 +1644,7 @@ void TabStrip::DrawGroups(const Layout& layout, rgb_color base, bool haiku)
     }
     SetLowColor(base);
 }
-void TabStrip::DrawTilings(const Layout& layout, rgb_color base)
+void TabStripView::DrawTilings(const Layout& layout, rgb_color base)
 {
     // The tiling on screen in the accent colour, others dimmer; a tile next
     // to another of its tiling joins it, so that the tiling reads as one.
@@ -1674,13 +1674,13 @@ void TabStrip::DrawTilings(const Layout& layout, rgb_color base)
     }
 }
 static void DrawFolderIcon(BView* view, BPoint leftTop, rgb_color ink, bool haiku);
-BRect TabStrip::BookmarkRect(const Layout& layout, size_t index) const
+BRect TabStripView::BookmarkRect(const Layout& layout, size_t index) const
 {
     if (index >= SidebarBookmarks().size()) return BRect();
     const float top = std::floor(layout.area.top + layout.bookmarksAt + index * layout.bookmarkHeight - fScroll);
     return BRect(3, top, Bounds().right - 4, top + layout.bookmarkHeight - 2);
 }
-int32 TabStrip::BookmarkAt(BPoint where) const
+int32 TabStripView::BookmarkAt(BPoint where) const
 {
     const auto& bookmarks = SidebarBookmarks();
     if (bookmarks.empty()) return -1;
@@ -1690,7 +1690,7 @@ int32 TabStrip::BookmarkAt(BPoint where) const
         if (BookmarkRect(layout, i).Contains(where)) return int32(i);
     return -1;
 }
-void TabStrip::ShowBookmarkFolder(size_t index)
+void TabStripView::ShowBookmarkFolder(size_t index)
 {
     const auto& bookmarks = SidebarBookmarks();
     if (index >= bookmarks.size() || !Window()) return;
@@ -1706,7 +1706,7 @@ void TabStrip::ShowBookmarkFolder(size_t index)
 }
 // The bookmarks and the divider (clipped to the scrolled part), then the
 // header's toggle and the edge, over everything.
-void TabStrip::DrawSidebar(const Layout& layout, rgb_color base, rgb_color text)
+void TabStripView::DrawSidebar(const Layout& layout, rgb_color base, rgb_color text)
 {
     font_height metrics;
     GetFontHeight(&metrics);
@@ -1778,7 +1778,7 @@ void TabStrip::DrawSidebar(const Layout& layout, rgb_color base, rgb_color text)
         StrokeLine(BPoint(edge.right, edge.top), BPoint(edge.right, edge.bottom));
     }
 }
-void TabStrip::SetSpaces(std::vector<SpaceLabel> spaces)
+void TabStripView::SetSpaces(std::vector<SpaceLabel> spaces)
 {
     if (spaces == fSpaces) return;
     const bool footChanged = spaces.empty() != fSpaces.empty();
@@ -1787,7 +1787,7 @@ void TabStrip::SetSpaces(std::vector<SpaceLabel> spaces)
     if (footChanged) ScrollTo(fScroll);
     Invalidate();
 }
-BRect TabStrip::FootRect() const
+BRect TabStripView::FootRect() const
 {
     if (!fVertical || fSpaces.empty()) return BRect();
     const BRect bounds = Bounds();
@@ -1796,7 +1796,7 @@ BRect TabStrip::FootRect() const
     if (bounds.Height() < 3 * height) return BRect();
     return BRect(0, bounds.bottom - height + 1, bounds.right - 4, bounds.bottom);
 }
-BRect TabStrip::SpaceRect(size_t index) const
+BRect TabStripView::SpaceRect(size_t index) const
 {
     const BRect foot = FootRect();
     if (!foot.IsValid()) return BRect();
@@ -1812,7 +1812,7 @@ BRect TabStrip::SpaceRect(size_t index) const
     if (left + cell - 1 > foot.right - 2) return BRect();
     return BRect(left, foot.top, left + cell - 1, foot.bottom);
 }
-int32 TabStrip::SpaceAt(BPoint where) const
+int32 TabStripView::SpaceAt(BPoint where) const
 {
     if (!FootRect().Contains(where)) return -1;
     if (fCollapsed) {
@@ -1824,7 +1824,7 @@ int32 TabStrip::SpaceAt(BPoint where) const
         if (SpaceRect(i).Contains(where)) return int32(i);
     return -1;
 }
-void TabStrip::SetMediaCards(std::vector<MediaCardLabel> cards)
+void TabStripView::SetMediaCards(std::vector<MediaCardLabel> cards)
 {
     if (cards == fCards) return;
     const bool layoutChanged = cards.size() != fCards.size() || cards.empty() != fCards.empty()
@@ -1840,13 +1840,13 @@ void TabStrip::SetMediaCards(std::vector<MediaCardLabel> cards)
         Invalidate();
     } else if (before.IsValid()) Invalidate(before);
 }
-float TabStrip::CardHeight(const MediaCardLabel& card) const
+float TabStripView::CardHeight(const MediaCardLabel& card) const
 {
     // A call: one row. Media: the picture and text, then the buttons.
     const float row = Height();
     return card.call ? row + 8 : 2 * row + 10;
 }
-BRect TabStrip::CardsRect() const
+BRect TabStripView::CardsRect() const
 {
     if (!fVertical || fCollapsed || fCards.empty()) return BRect();
     const BRect bounds = Bounds();
@@ -1858,7 +1858,7 @@ BRect TabStrip::CardsRect() const
     if (height + 4 > (bottom - bounds.top) / 3) return BRect();
     return BRect(0, bottom - height - 3, bounds.right - 4, bottom);
 }
-BRect TabStrip::CardRect(size_t index) const
+BRect TabStripView::CardRect(size_t index) const
 {
     const BRect cards = CardsRect();
     if (!cards.IsValid() || index >= fCards.size()) return BRect();
@@ -1866,7 +1866,7 @@ BRect TabStrip::CardRect(size_t index) const
     for (size_t i = 0; i < index; ++i) top += CardHeight(fCards[i]) + 4;
     return BRect(cards.left + 6, top, cards.right - 4, top + CardHeight(fCards[index]) - 1);
 }
-std::vector<std::pair<std::string, BRect>> TabStrip::CardButtons(size_t index) const
+std::vector<std::pair<std::string, BRect>> TabStripView::CardButtons(size_t index) const
 {
     std::vector<std::pair<std::string, BRect>> buttons;
     const BRect card = CardRect(index);
@@ -1900,7 +1900,7 @@ std::vector<std::pair<std::string, BRect>> TabStrip::CardButtons(size_t index) c
     }
     return buttons;
 }
-std::pair<int32, std::string> TabStrip::CardAt(BPoint where) const
+std::pair<int32, std::string> TabStripView::CardAt(BPoint where) const
 {
     if (!CardsRect().Contains(where)) return {-1, ""};
     for (size_t i = 0; i < fCards.size(); ++i) {
@@ -1911,7 +1911,7 @@ std::pair<int32, std::string> TabStrip::CardAt(BPoint where) const
     }
     return {-1, ""};
 }
-void TabStrip::DrawMediaCards(rgb_color base, rgb_color text)
+void TabStripView::DrawMediaCards(rgb_color base, rgb_color text)
 {
     const BRect cards = CardsRect();
     if (!cards.IsValid()) return;
@@ -2020,14 +2020,14 @@ void TabStrip::DrawMediaCards(rgb_color base, rgb_color text)
         }
     }
 }
-rgb_color TabStrip::SidebarTint(rgb_color base) const
+rgb_color TabStripView::SidebarTint(rgb_color base) const
 {
     if (!fVertical) return base;
     for (const auto& space : fSpaces)
         if (space.active && space.color.alpha) return Mix(base, space.color, 0.13f);
     return base;
 }
-void TabStrip::DrawSpaces(rgb_color base, rgb_color text)
+void TabStripView::DrawSpaces(rgb_color base, rgb_color text)
 {
     const BRect foot = FootRect();
     if (!foot.IsValid()) return;
@@ -2078,7 +2078,7 @@ void TabStrip::DrawSpaces(rgb_color base, rgb_color text)
         SetPenSize(1);
     }
 }
-void TabStrip::ResizeTo(BPoint where, bool done)
+void TabStripView::ResizeTo(BPoint where, bool done)
 {
     // Wider or narrower by as far as the pointer went; under the minimum
     // the sidebar collapses, and a collapsed one dragged out expands.
@@ -2110,7 +2110,7 @@ void TabStrip::ResizeTo(BPoint where, bool done)
     }
     Invalidate();
 }
-void TabStrip::SetThemeFrame(const char* package, const char* resource)
+void TabStripView::SetThemeFrame(const char* package, const char* resource)
 {
     fThemeFrame.reset();
     if (package && resource) {
@@ -2122,7 +2122,7 @@ void TabStrip::SetThemeFrame(const char* package, const char* resource)
     Invalidate();
 }
 
-void TabStrip::DrawThemeFrame()
+void TabStripView::DrawThemeFrame()
 {
     if (!fThemeFrame) return;
     PushState();
@@ -2132,7 +2132,7 @@ void TabStrip::DrawThemeFrame()
     PopState();
 }
 
-void TabStrip::DrawHaiku(BRect update)
+void TabStripView::DrawHaiku(BRect update)
 {
     const auto colors = ChromeColorsFor(this);
     const rgb_color frameColor = ThemeColorFor(this, "frame", colors.panel);
@@ -2341,7 +2341,7 @@ void TabStrip::DrawHaiku(BRect update)
     SetPenSize(1);
     DrawButtons(layout, text, base, ui_color(B_CONTROL_HIGHLIGHT_COLOR));
 }
-void TabStrip::DrawSafari(BRect)
+void TabStripView::DrawSafari(BRect)
 {
     const auto colors = ChromeColorsFor(this);
     const bool dark = colors.privateBrowsing;
@@ -2443,7 +2443,7 @@ void TabStrip::DrawSafari(BRect)
     StrokeLine(BPoint(x, 13), BPoint(x, 23));
     DrawButtons(layout, ink, strip, dark ? ui_color(B_CONTROL_HIGHLIGHT_COLOR) : rgb_color{44, 125, 104, 255});
 }
-void TabStrip::MouseDown(BPoint point)
+void TabStripView::MouseDown(BPoint point)
 {
     HideToolTip();
     uint32 buttons = 0;
@@ -2587,7 +2587,7 @@ void TabStrip::MouseDown(BPoint point)
     // A double click on the empty part of the strip opens a tab.
     if (clicks == 2 && (buttons & B_PRIMARY_MOUSE_BUTTON)) Window()->PostMessage(kNewTab);
 }
-void TabStrip::MouseUp(BPoint where)
+void TabStripView::MouseUp(BPoint where)
 {
     if (fResizing) { ResizeTo(where, true); return; }
     if (const int32 pressed = std::exchange(fPressedBookmark, -1); pressed >= 0) {
@@ -2697,7 +2697,7 @@ DroppedItems ReadDroppedItems(const BMessage& message)
 }
 
 // ---- Pages dropped on the strip (#734) ----
-int32 TabStrip::PageDropPlace(BPoint where) const
+int32 TabStripView::PageDropPlace(BPoint where) const
 {
     const Layout layout = ComputeLayout();
     const float along = fVertical ? where.y : where.x;
@@ -2711,13 +2711,13 @@ int32 TabStrip::PageDropPlace(BPoint where) const
     }
     return std::min<int32>(place, int32(fTabs.size()));
 }
-void TabStrip::SetPageDrop(int32 place)
+void TabStripView::SetPageDrop(int32 place)
 {
     if (place == fPageDrop) return;
     fPageDrop = place;
     Invalidate();
 }
-void TabStrip::DrawPageDrop(const Layout& layout)
+void TabStripView::DrawPageDrop(const Layout& layout)
 {
     if (fTabs.empty()) return;
     const bool end = size_t(fPageDrop) >= fTabs.size();
@@ -2732,7 +2732,7 @@ void TabStrip::DrawPageDrop(const Layout& layout)
     PopState();
 }
 
-void TabStrip::MouseMoved(BPoint where, uint32 transit, const BMessage* drag)
+void TabStripView::MouseMoved(BPoint where, uint32 transit, const BMessage* drag)
 {
     if (drag) {
         const bool over = transit != B_EXITED_VIEW && transit != B_OUTSIDE_VIEW;
@@ -2869,7 +2869,7 @@ void TabStrip::MouseMoved(BPoint where, uint32 transit, const BMessage* drag)
     fHoverArrow = hoverArrow;
     Invalidate();
 }
-void TabStrip::DragTo(BPoint where)
+void TabStripView::DragTo(BPoint where)
 {
     fDragPoint = where;
     // Far enough above or below the strip, the tab leaves the window.
@@ -2979,7 +2979,7 @@ void TabStrip::DragTo(BPoint where)
     move.AddInt32("drag", fDragSerial);
     Window()->PostMessage(&move);
 }
-std::string TabStrip::TabName(size_t index) const
+std::string TabStripView::TabName(size_t index) const
 {
     const auto& tab = fTabs[index];
     return !tab.title.empty() ? tab.title : !tab.url.empty() ? tab.url : "New Tab";
@@ -2987,7 +2987,7 @@ std::string TabStrip::TabName(size_t index) const
 
 // A custom-drawn tab has no child label. Expose its full name through the
 // native scripting interface even when only the site icon is visible.
-BHandler* TabStrip::ResolveSpecifier(BMessage* message, int32 index, BMessage* specifier, int32 what, const char* property)
+BHandler* TabStripView::ResolveSpecifier(BMessage* message, int32 index, BMessage* specifier, int32 what, const char* property)
 {
     if (property && !std::strcmp(property, "TabName")
         && (what == B_INDEX_SPECIFIER || what == B_DIRECT_SPECIFIER))
@@ -2995,7 +2995,7 @@ BHandler* TabStrip::ResolveSpecifier(BMessage* message, int32 index, BMessage* s
     return BView::ResolveSpecifier(message, index, specifier, what, property);
 }
 
-status_t TabStrip::GetSupportedSuites(BMessage* data)
+status_t TabStripView::GetSupportedSuites(BMessage* data)
 {
     static property_info properties[] = {
         { const_cast<char*>("TabName"), { B_GET_PROPERTY, B_COUNT_PROPERTIES, 0 }, { B_INDEX_SPECIFIER, B_DIRECT_SPECIFIER, 0 },
@@ -3008,7 +3008,7 @@ status_t TabStrip::GetSupportedSuites(BMessage* data)
     return BView::GetSupportedSuites(data);
 }
 
-void TabStrip::MessageReceived(BMessage* message)
+void TabStripView::MessageReceived(BMessage* message)
 {
     if (message->what == B_GET_PROPERTY || message->what == B_COUNT_PROPERTIES) {
         BMessage specifier;
@@ -3085,7 +3085,7 @@ void TabStrip::MessageReceived(BMessage* message)
     }
     BView::MessageReceived(message);
 }
-void TabStrip::FrameResized(float, float)
+void TabStripView::FrameResized(float, float)
 {
     // Narrower or wider, the selected tab stays in sight.
     float offset = std::clamp(fScroll, 0.0f, MaxScroll());

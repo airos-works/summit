@@ -69,7 +69,7 @@ class FrameHistory;
 class FeedService;
 class ToolButton;
 class ExtensionActionButton;
-class TabStrip;
+class TabStripView;
 struct StripTab;
 class ProgressLine;
 class DownloadsButton;
@@ -2262,7 +2262,7 @@ private:
     }
     BView* fTabRow;
     BView* fBookmarksRow;
-    TabStrip* fTabStrip = nullptr;
+    TabStripView* fTabStrip = nullptr;
     BookmarksBar* fBookmarksBar;
     BCardLayout* fCards;
     BView* fPages;
