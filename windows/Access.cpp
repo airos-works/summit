@@ -15,6 +15,7 @@ struct Automation {
     HRESULT(WINAPI* hostProvider)(HWND, IRawElementProviderSimple**) = nullptr;
     HRESULT(WINAPI* raiseEvent)(IRawElementProviderSimple*, EVENTID) = nullptr;
     HRESULT(WINAPI* raiseStructure)(IRawElementProviderSimple*, StructureChangeType, int*, int) = nullptr;
+    HRESULT(WINAPI* raiseProperty)(IRawElementProviderSimple*, PROPERTYID, VARIANT, VARIANT) = nullptr;
     HRESULT(WINAPI* raiseNotification)(IRawElementProviderSimple*, NotificationKind, NotificationProcessing, BSTR, BSTR) = nullptr;
     HRESULT(WINAPI* disconnect)(IRawElementProviderSimple*) = nullptr;
     bool load()
@@ -26,6 +27,7 @@ struct Automation {
         get(returnProvider, "UiaReturnRawElementProvider");
         get(raiseEvent, "UiaRaiseAutomationEvent");
         get(raiseStructure, "UiaRaiseStructureChangedEvent");
+        get(raiseProperty, "UiaRaiseAutomationPropertyChangedEvent");
         get(raiseNotification, "UiaRaiseNotificationEvent"); // Windows 10 1709
         get(hostProvider, "UiaHostProviderFromHwnd");
         return hostProvider && returnProvider;
@@ -441,6 +443,19 @@ void Window::accessChanged(int64_t selected)
     if (automation.raiseStructure) automation.raiseStructure(root, StructureChangeType_ChildrenInvalidated, nullptr, 0);
     root->Release();
     raise(new Node(hwnd, Node::Item, selected), UIA_SelectionItem_ElementSelectedEventId);
+}
+
+// A group was collapsed or expanded.
+void Window::accessCollapsed(int64_t group, bool on)
+{
+    if (!automation.raiseProperty || !accessNamed || closing) return;
+    VARIANT before, now;
+    before.vt = now.vt = VT_I4;
+    before.lVal = on ? ExpandCollapseState_Expanded : ExpandCollapseState_Collapsed;
+    now.lVal = on ? ExpandCollapseState_Collapsed : ExpandCollapseState_Expanded;
+    auto* node = new Node(hwnd, Node::Item, -group);
+    automation.raiseProperty(node, UIA_ExpandCollapseExpandCollapseStatePropertyId, before, now);
+    node->Release();
 }
 
 void Window::announce(const std::wstring& text)

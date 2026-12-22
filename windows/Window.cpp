@@ -222,7 +222,7 @@ void Window::select(size_t index)
     tab()->lastUsed = TabUseNow();
     openerReturn.Selected(tab()->id);
     if (const auto* group = strip.FindGroup(strip.Find(tab()->id)->group)) strip.SetCollapsed(group->id, false);
-    focusKey = 0;
+    focusKey = leftKey = 0;
     revealSelected = true;
     layout();
     auto* selected = tab();
@@ -866,6 +866,7 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
         if (auto result = accessible(w, l)) return result;
         break;
     case WM_KILLFOCUS:
+        leftKey = IsChild(hwnd, reinterpret_cast<HWND>(w)) ? 0 : focusKey;
         if (std::exchange(focusKey, 0)) invalidate();
         break;
     case WM_CAPTURECHANGED:
@@ -885,6 +886,12 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
         }
         break;
     case WM_SETFOCUS:
+        if (const auto key = std::exchange(leftKey, 0); key && !fullscreen
+            && (focusInStrip ? std::ranges::any_of(stripItems, [key](const auto& item) { return item.key == key; })
+                             : std::ranges::any_of(buttons, [key](const auto& button) { return button.enabled && int64_t(button.id) == key; }))) {
+            focusChrome(focusInStrip, key);
+            return 0;
+        }
         if (focusKey || (tab() && tab()->popped)) return 0;
         if (tab()) SetFocus(tab()->child && !tab()->failed && !editing ? tab()->child : address);
         return 0;

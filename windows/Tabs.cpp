@@ -475,10 +475,12 @@ void Window::collapse(int64_t id, bool on)
                 if (other && other->collapsed) continue;
                 select(size_t(i));
                 follow();
+                accessCollapsed(id, on);
                 return;
             }
     }
     follow();
+    accessCollapsed(id, on);
 }
 
 void Window::duplicate(Tab& target)

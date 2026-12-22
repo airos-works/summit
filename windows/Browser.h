@@ -245,6 +245,8 @@ struct Window {
     // address field have not (F6): a command id, or a strip item's key
     // when focusInStrip.
     int64_t focusKey = 0;
+    // The one that had it when a dialog or another program took the focus.
+    int64_t leftKey = 0;
     bool focusInStrip = false;
     bool accessNamed = false; // a UI Automation client has asked
     // A message about something done to tabs, with a button (Undo).
@@ -424,6 +426,7 @@ struct Window {
     // Access.cpp: UI Automation and the keyboard focus in the chrome.
     LRESULT accessible(WPARAM, LPARAM);
     void accessChanged(int64_t selected);
+    void accessCollapsed(int64_t group, bool on);
     void announce(const std::wstring&);
     void focusChrome(bool strip, int64_t key);
     bool chromeKey(unsigned key, bool shift);
