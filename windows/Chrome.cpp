@@ -608,6 +608,8 @@ void Window::menu(unsigned kind)
         add(tabMenu, SplitView, tilingOf(tab()->id) ? L"End sp&lit view" : L"Sp&lit view", true);
         add(tabMenu, MoveTabBack, L"Move tab &back\tCtrl+Shift+PgUp");
         add(tabMenu, MoveTabForward, L"Move tab &forward\tCtrl+Shift+PgDn");
+        add(tabMenu, TabToNewWindow, L"Move tab to ne&w window", tabs.size() > 1);
+        add(tabMenu, MergeWindows, L"Merge &all windows", available("merge-windows"));
         separator(tabMenu);
         add(tabMenu, TidyTabs, L"Tid&y tabs", tabs.size() > 1);
         add(tabMenu, SortBySite, L"Sort by &site", tabs.size() > 1);

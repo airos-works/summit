@@ -296,7 +296,8 @@ void Window::paintStrip(const Painter& paint, const Colors& color)
             if (const auto* group = strip.FindGroup(-item.key)) paintGroup(paint, color, item, *group);
         } else if (auto* shown = findTab(item.key)) paintTab(paint, color, item, *shown);
     }
-    if (drag.moving) paint.fill(drag.marker, color.accent, px(1));
+    // Also while something from another application is over it.
+    if (drag.moving || !IsRectEmpty(&drag.marker)) paint.fill(drag.marker, color.accent, px(1));
     RestoreDC(paint.dc, saved);
 }
 
@@ -387,6 +388,10 @@ void Window::endDrag(bool drop)
             if (done.join) join(*moved, *anchor);
             else tile(*moved, *anchor, done.side);
         }
+    } else if (RECT client; done.moving && drop && !done.resizing && done.key > 0 && GetClientRect(hwnd, &client) && !PtInRect(&client, done.now)) {
+        POINT screen = done.now;
+        ClientToScreen(hwnd, &screen);
+        dropOutside(done.key, screen);
     } else if (done.moving && drop && !done.resizing && PtInRect(&pageRect, done.now)) {
         // Over the page, where it cannot be a pane.
     } else if (done.moving && drop && !done.resizing) {

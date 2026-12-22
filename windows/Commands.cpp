@@ -34,7 +34,7 @@ constexpr Entry entries[] = {
     { "show-bookmarks", BookmarksMenu }, { "show-history", HistoryMenu }, { "clear-history", ClearHistory }, { "downloads", Downloads },
     { "extensions", ManageExtensions }, { "copy-address", CopyAddress }, { "copy-clean-link", CopyCleanLink },
     { "copy-markdown", CopyMarkdown }, { "email-page", EmailPage }, { "vertical-tabs", VerticalTabs },
-    { "preferences", Preferences }, { "reader", ReaderView }, { "picture-in-picture", PopVideo }, { "media-controls", MediaMenu }, { "rename-tab", RenameTab }, { "tab-icon", TabIcon }, { "tidy-tabs", TidyTabs }, { "mute-site", MuteSite }, { "translate-page", TranslatePage }, { "split-view", SplitView }, { "next-pane", NextPane }, { "previous-pane", PreviousPane }, { "add-search-engine", AddEngine },
+    { "preferences", Preferences }, { "reader", ReaderView }, { "picture-in-picture", PopVideo }, { "media-controls", MediaMenu }, { "rename-tab", RenameTab }, { "tab-icon", TabIcon }, { "tidy-tabs", TidyTabs }, { "mute-site", MuteSite }, { "merge-windows", MergeWindows }, { "translate-page", TranslatePage }, { "split-view", SplitView }, { "next-pane", NextPane }, { "previous-pane", PreviousPane }, { "add-search-engine", AddEngine },
 };
 
 // Copy Clean Link's lists, read when it is first used.
@@ -163,6 +163,7 @@ bool Window::available(std::string_view id) const
 {
     const auto* command = commands::Find(id);
     if (!command || !commands::Available(*command, { webPage(), privateMode, tor })) return false;
+    if (id == "merge-windows") return std::ranges::any_of(app.windows, [this](auto& window) { return takesTabsOf(*window); });
     if (id == "mute-site") return canMuteSite(*tab());
     if (id == "undo-tabs") return changes.CanUndo();
     if (id == "redo-tabs") return changes.CanRedo();
@@ -266,6 +267,14 @@ bool Window::pageCommand(unsigned id)
     case RenameTab: renameTab(*current); return true;
     case TabIcon: chooseTabIcon(*current); return true;
     case TidyTabs: tidyTabs(); return true;
+    case MergeWindows: {
+        const auto count = app.mergeWindows(*this);
+        showToast(!count ? std::wstring(L"There is no other window to merge.") : L"Moved " + std::to_wstring(count) + (count == 1 ? L" tab here." : L" tabs here."));
+        return true;
+    }
+    case TabToNewWindow:
+        app.moveToNewWindow(*current);
+        return true;
     case MuteSite:
         if (canMuteSite(*current)) muteSite(*current);
         else showToast(L"Only a site of an ordinary window can be muted.");

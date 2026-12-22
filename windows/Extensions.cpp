@@ -467,11 +467,16 @@ struct WinExtensions::Impl {
         file.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_DONTADDTORECENT;
         if (!GetOpenFileNameW(&file)) return;
         if (update) updating = *selected();
+        stage(path.c_str());
+    }
+
+    void stage(const fs::path& package)
+    {
         busy = true;
         status = L"Checking the extension package…";
         details();
         if (!SetTimer(manager, stageTimer, 50, nullptr)) return fail("Could not start the package check.");
-        future = std::async(std::launch::async, [catalog = catalog, source = fs::path(path.c_str())] {
+        future = std::async(std::launch::async, [catalog = catalog, source = package] {
             Import result;
             result.staged = catalog.Stage(source, result.error);
             return result;
@@ -558,6 +563,10 @@ struct WinExtensions::Impl {
             SetWindowLongPtrW(hwnd, DWLP_USER, l);
             self->manager = hwnd;
             self->redraw();
+            if (auto package = std::exchange(self->given, {}); !package.empty()) {
+                if (self->ready && !self->busy && !self->starting) self->stage(package);
+                else self->fail("Extensions are still starting. Try again in a moment.");
+            }
             return TRUE;
         }
         if (!self) return FALSE;
@@ -664,6 +673,9 @@ struct WinExtensions::Impl {
             { "active", active }, { "focused", GetForegroundWindow() == window.hwnd } });
         refresh(window);
     }
+
+    // A package dropped on a window: for the manager when it opens.
+    fs::path given;
 
     void manage(Window& window)
     {
@@ -822,4 +834,11 @@ void WinExtensions::closed(Window& window)
 
 void WinExtensions::menu(Window& window) { m_impl->menu(window); }
 void WinExtensions::manage(Window& window) { m_impl->manage(window); }
+void WinExtensions::install(Window& window, const fs::path& package)
+{
+    if (m_impl->manager) return;
+    m_impl->given = package;
+    m_impl->manage(window);
+    m_impl->given.clear();
+}
 } // namespace summit::win

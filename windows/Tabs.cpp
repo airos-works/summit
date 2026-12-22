@@ -68,10 +68,9 @@ void Tab::load()
     auto data = adopt(WKDataCreate(reinterpret_cast<const unsigned char*>(saved.sessionState.data()), saved.sessionState.size()));
     WKPageRestoreFromSessionState(page, data.get());
     // A state without a page, or from another version of the engine.
-    if (urlString(adopt(WKPageCopyActiveURL(page)).get()).empty() && urlString(adopt(WKPageCopyPendingAPIRequestURL(page)).get()).empty()) {
-        auto target = adopt(WKURLCreateWithUTF8CString(saved.url.c_str()));
-        WKPageLoadURL(page, target.get());
-    }
+    // The engine would refuse a local file that it restores (loadURL).
+    if (saved.url.starts_with("file:") || (urlString(adopt(WKPageCopyActiveURL(page)).get()).empty() && urlString(adopt(WKPageCopyPendingAPIRequestURL(page)).get()).empty()))
+        loadURL(page, saved.url);
     changed();
 }
 
@@ -712,6 +711,7 @@ void Window::tabMenu(Tab& target, POINT screen)
     auto order = menu.sub(L"&Sort tabs");
     order.add(L"By &site", [this] { sort(TabSort::Site); }, tabs.size() > 1);
     order.add(L"By &title", [this] { sort(TabSort::Title); }, tabs.size() > 1);
+    moveMenu(menu, target);
     menu.add(L"&Unload tab", on([this](Tab& t) {
         if (onScreen(t)) return;
         t.unload();

@@ -42,6 +42,8 @@ std::wstring wide(std::string_view);
 std::string utf8(std::wstring_view);
 std::wstring string(WKStringRef);
 std::string urlString(WKURLRef);
+// Loads an address. A local file needs its drive named as what it may read.
+void loadURL(WKPageRef, const std::string& url);
 Owned<WKStringRef> wkString(std::wstring_view);
 std::string fileURL(const fs::path&);
 std::string externalURL(std::wstring_view);
@@ -70,7 +72,7 @@ enum Command : unsigned {
     DismissNotice, StopCapture, ForgetCapture, TorWindow, TorMenu, TorNewCircuits, TorEndSession,
     // Tabs (Tabs.cpp, Strip.cpp; #743).
     UndoTabs = 180, RedoTabs, ScrollTop, ScrollBottom, CopyAddress, CopyCleanLink, CopyMarkdown, EmailPage, Preferences, AddEngine,
-    SplitView = 220, NextPane, PreviousPane, ReaderView, ReaderAlways, PopVideo, MediaMenu, TranslateMenu, TranslatePage, RenameTab, TabIcon, TidyTabs, MuteSite,
+    SplitView = 220, NextPane, PreviousPane, ReaderView, ReaderAlways, PopVideo, MediaMenu, TranslateMenu, TranslatePage, RenameTab, TabIcon, TidyTabs, MuteSite, MergeWindows, TabToNewWindow,
     DuplicateTab, PinTab, MuteTab, GroupTab, MoveTabBack, MoveTabForward, CloseOtherTabs, CloseDuplicateTabs, SortBySite, SortByTitle,
     UnloadOtherTabs, VerticalTabs, SidebarCollapse, ToastAction, DismissToast, TabMenu, FocusStrip,
     TorBridges = 900, CloseUnused = 950, NoticeButton = 970,
@@ -167,6 +169,10 @@ struct Tab {
     void applyMuted();
     void applyDark();
     void create(WKPageConfigurationRef popup = nullptr);
+    // The page's callbacks, for this tab.
+    void connect();
+    // MoveTabs.cpp
+    std::unique_ptr<Tab> moved(Window& to);
     void release();
     void navigate(std::string);
     void show(bool);
@@ -387,6 +393,13 @@ struct Window {
     void group(Tab&, int64_t group = 0);
     void nameGroup(int64_t);
     void closeGroup(int64_t);
+    // MoveTabs.cpp (#733, #734)
+    bool takesTabsOf(const Window&) const;
+    void moveMenu(PopupMenu&, Tab&);
+    void dropOutside(int64_t tab, POINT screen);
+    void acceptDrops();
+    void dropMark(std::optional<POINT>);
+    void dropped(POINT, const std::vector<fs::path>& files, const std::vector<std::string>& links);
     // Startup.cpp: the questions before closing (#729).
     bool asking = false;
     bool ask(Closing, const ClosingState&);
@@ -539,6 +552,11 @@ struct Application {
     Window* switchToOpenTab(const std::string& url, Tab* source, const Window* here = nullptr);
     void openOutside(Window&, const std::string& url);
     void setSiteMuted(const std::string& url, bool);
+    // MoveTabs.cpp
+    Tab* transfer(Tab&, Window& to, size_t index, bool merging = false);
+    void moveToWindow(Tab&, Window&);
+    Window* moveToNewWindow(Tab&, const POINT* at = nullptr);
+    size_t mergeWindows(Window& into);
     void torChanged();
     void setTorProxy();
     std::string torBridges() const;
@@ -582,6 +600,8 @@ struct Application {
     void noteBlockerReady();
     int run(std::wstring_view);
 };
+// The tab with this id in any window (Script.cpp).
+Tab* tabWithID(int64_t id);
 // Icons.cpp: site icons, drawn by the page and kept per site. icon() gives a
 // premultiplied bitmap of side pixels: the site's icon or its first letter.
 void requestIcon(Tab&);

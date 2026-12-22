@@ -68,6 +68,13 @@ void Tab::create(WKPageConfigurationRef popup)
     // The page's window is black until its first frame.
     covered = SetWindowRgn(child, CreateRectRgn(0, 0, 0, 0), FALSE);
     WKPageListenForLayoutMilestones(page, kWKDidFirstVisuallyNonEmptyLayout);
+    connect();
+    if (window.app.extensions) window.app.extensions->changed(window);
+    show(window.onScreen(*this) && !window.minimized);
+}
+
+void Tab::connect()
+{
     if (window.app.sync && !window.privateMode) window.app.sync->attach(*this);
     WKViewSetFullScreenCallback(view.get(), [](bool enter, const void* info) {
         auto& tab = from(info);
@@ -215,8 +222,6 @@ void Tab::create(WKPageConfigurationRef popup)
     };
     state.didChangeCanGoBack = state.didChangeCanGoForward = [](const void* info) { from(info).changed(); };
     WKPageSetPageStateClient(page, &state.base);
-    if (window.app.extensions) window.app.extensions->changed(window);
-    show(window.onScreen(*this) && !window.minimized);
 }
 
 void Tab::navigate(std::string url)
@@ -257,8 +262,7 @@ void Tab::navigate(std::string url)
     // Show the window immediately and wait for its verified context.
     waitingForExtensions = !window.privateMode && window.app.extensions && window.app.extensions->starting();
     if (waitingForExtensions) return;
-    auto target = adopt(WKURLCreateWithUTF8CString(record.url.c_str()));
-    WKPageLoadURL(page, target.get());
+    loadURL(page, record.url);
     changed();
 }
 

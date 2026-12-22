@@ -109,6 +109,16 @@ std::string urlString(WKURLRef url)
     return url ? utf8(string(adopt(WKURLCopyString(url)).get())) : std::string();
 }
 
+void loadURL(WKPageRef page, const std::string& url)
+{
+    auto target = adopt(WKURLCreateWithUTF8CString(url.c_str()));
+    // The engine lets a page read "/", which no path on a drive is below.
+    if (url.size() > 10 && url.starts_with("file:///") && std::isalpha(static_cast<unsigned char>(url[8])) && url[9] == ':' && url[10] == '/') {
+        auto drive = adopt(WKURLCreateWithUTF8CString(url.substr(0, 11).c_str()));
+        WKPageLoadFile(page, target.get(), drive.get());
+    } else WKPageLoadURL(page, target.get());
+}
+
 Owned<WKStringRef> wkString(std::wstring_view value)
 {
     return adopt(WKStringCreateWithUTF8CString(utf8(value).c_str()));

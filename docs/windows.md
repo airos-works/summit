@@ -148,6 +148,13 @@ the strip is `src/core/TabStrip`.
   cannot send notifications on Windows, so there is no setting for their requests.
 * **Preferences → Tabs → Go to the tab that already shows a link** (off, this window, all windows) counts for plain
   clicks and for links from other apps, never for private windows (#731).
+* **Move tab to new window**, **Move tab to window** (by the page each shows) and **Merge all windows** take tabs along
+  with their page, back list, groups and split views; so does dragging a tab out of the window or onto another. Tabs
+  never go between ordinary, private and Tor windows (#733). Tabs that are not loaded stay so, and extensions keep
+  knowing a tab by the same id: the window that gets it tells them first.
+* Files and links dropped on the window open in new tabs, in the strip where they are dropped. A `.crx` or `.xpi`
+  package starts the extension manager's install question (#734). Pages do not get files dropped on them yet: the
+  engine's Windows port has no drag and drop.
 * Ctrl+click or the middle button opens a link in a tab behind the current one, in the same group. A speaker shows
   a tab that plays sound; click it to mute.
 * **Keyboard**: F6 goes from the address field to the tabs and the page. In the tabs, the arrow keys move, Enter

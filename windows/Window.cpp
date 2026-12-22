@@ -811,6 +811,7 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
         dpi = GetDpiForWindow(hwnd);
         controls();
         theme();
+        acceptDrops();
         return 0;
     case WM_GETMINMAXINFO:
         reinterpret_cast<MINMAXINFO*>(l)->ptMinTrackSize = { px(500), px(280) };
@@ -1077,6 +1078,7 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
             app.profile.RecordClosedSession(std::move(closed), several, several ? 0 : 512);
         }
         closing = true;
+        RevokeDragDrop(hwnd);
         if (app.extensions) app.extensions->closed(*this);
         fullscreenTab = nullptr;
         hideFullscreenHint();
