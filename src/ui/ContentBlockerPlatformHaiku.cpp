@@ -105,7 +105,7 @@ public:
     {
         BPath path;
         const std::string application = ApplicationPath();
-        if (application.empty() || BPathFinder(application.c_str()).FindPath(B_FIND_PATH_DATA_DIRECTORY, "summit/content-blocker", B_FIND_PATH_EXISTING_ONLY, path) != B_OK) return { };
+        if (application.empty() || BPathFinder(application.c_str()).FindPath(B_FIND_PATH_DATA_DIRECTORY, "Summit/content-blocker", B_FIND_PATH_EXISTING_ONLY, path) != B_OK) return { };
         return path.Path();
     }
     std::string BuiltInText(const std::string& name) override

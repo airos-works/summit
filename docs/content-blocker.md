@@ -661,7 +661,7 @@ lists are left alone.
 
 ### Lists compiled ahead (#599, #747)
 
-Compiling the default lists takes 7 to 30 s of processor time, and a new
+Compiling the default lists took 24 to 30 s on the server below, and a new
 profile's pages loaded unprotected meanwhile (on Windows they waited). So the
 packages carry the default lists compiled:
 
