@@ -6472,6 +6472,12 @@ void Browser::applyMediaAids(bool initial)
             ? WPE_SETTINGS_INTERFACE_CONTRAST_MORE : WPE_SETTINGS_INTERFACE_CONTRAST_NO_PREFERENCE, WPE_SETTINGS_SOURCE_APPLICATION, nullptr);
 }
 
+void Browser::setDesktopDark(bool dark)
+{
+    if (WPESettings* settings = fDisplay ? wpe_display_get_settings(fDisplay) : nullptr)
+        wpe_settings_set_boolean(settings, WPE_SETTING_DARK_MODE, dark, WPE_SETTINGS_SOURCE_PLATFORM, nullptr);
+}
+
 void Browser::applyOverrideColors(WebKitWebView* view)
 {
     auto* manager = webkit_web_view_get_user_content_manager(view);

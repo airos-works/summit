@@ -719,6 +719,21 @@ int main(int argc, char** argv)
         QMessageBox::critical(nullptr, QStringLiteral("Summit"), QStringLiteral("Summit could not start: %1").arg(QString::fromStdString(startError)));
         return 1;
     }
+    // Pages follow the desktop's light or dark colours, as the windows do.
+    auto followColors = [] { Browser::shared().setDesktopDark(QGuiApplication::palette().color(QPalette::Window).lightness() < 128); };
+    followColors();
+    struct ColorWatch : QObject {
+        std::function<void()> changed;
+        bool eventFilter(QObject* object, QEvent* event) override
+        {
+            if (event->type() == QEvent::ApplicationPaletteChange && object == qApp)
+                changed();
+            return false;
+        }
+    };
+    auto* colors = new ColorWatch;
+    colors->changed = followColors;
+    app.installEventFilter(colors);
     // Picture in Picture's window.
     Browser::shared().pictureInPicture().viewFactory = summit::kde::CreatePictureInPictureWindow;
     Browser::shared().preferencesOpener = [](const std::string& page) { summit::kde::showPreferences(activeWindow(), page); };

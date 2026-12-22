@@ -131,6 +131,13 @@ void Startup(GApplication* application, gpointer)
     std::string error = Browser::start(summit_wpe_display_gtk_get());
     if (!error.empty())
         g_warning("Summit: %s", error.c_str());
+    // Pages follow the desktop's light or dark style, as the windows do.
+    {
+        auto* style = adw_style_manager_get_default();
+        auto follow = +[](AdwStyleManager* style, GParamSpec*, gpointer) { Browser::shared().setDesktopDark(adw_style_manager_get_dark(style)); };
+        follow(style, nullptr, nullptr);
+        g_signal_connect(style, "notify::dark", G_CALLBACK(follow), nullptr);
+    }
     Browser::shared().preferencesOpener = [application](const std::string& page) { ShowPreferences(GTK_APPLICATION(application), page); };
     // Safe Mode's Restore Last Session (#628).
     Browser::shared().sessionWindowsOpener = [application](const std::vector<summit::WindowSession>& session) {

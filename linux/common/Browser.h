@@ -2082,6 +2082,11 @@ private:
     WPEDisplay* fDisplay = nullptr;
     WebKitUserStyleSheet* fOverrideColorsSheet = nullptr;
     void applyMediaAids(bool initial);
+public:
+    // Whether the desktop has a dark appearance (the interface says, at start
+    // and when it changes): pages' prefers-color-scheme (#739).
+    void setDesktopDark(bool);
+private:
     void applyOverrideColors(WebKitWebView*);
     WebKitWebContext* fContext = nullptr;
     WebKitNetworkSession* fSession = nullptr;
