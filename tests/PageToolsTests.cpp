@@ -115,6 +115,10 @@ static void TestSettings()
     profile.selectionSearchButton = profile.hideToolbarWhileScrolling = true;
     profile = summit::Profile::FromJSON(nlohmann::json::parse(profile.Serialize()), error);
     CHECK(profile.selectionSearchButton && profile.hideToolbarWhileScrolling);
+    CHECK(profile.popUps == "default" && profile.PopUpsAsTabs(true) && !profile.PopUpsAsTabs(false));
+    profile.popUps = "tabs";
+    profile = summit::Profile::FromJSON(nlohmann::json::parse(profile.Serialize()), error);
+    CHECK(profile.PopUpsAsTabs(false));
     for (const char* id : { "find-replace", "find-selection", "jump-to-selection", "capture-visible", "capture-page", "capture-area", "email-page" })
         CHECK(summit::commands::Find(id));
 }

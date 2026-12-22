@@ -654,6 +654,8 @@ Profile Profile::FromJSON(const json& j, std::string& error)
                 std::pair { "hideToolbarWhileScrolling", &profile.hideToolbarWhileScrolling },
                 std::pair { "backgroundNotifications", &profile.backgroundNotifications } })
             if (auto value = j.find(name); value != j.end() && value->is_boolean()) *field = value->get<bool>();
+        if (auto popUps = j.find("popUps"); popUps != j.end() && popUps->is_string() && (*popUps == "tabs" || *popUps == "windows"))
+            profile.popUps = *popUps;
         // Page Tweaks (#637): unusable hosts and values are left out.
         if (auto tweaks = j.find("pageTweaks"); tweaks != j.end() && tweaks->is_object())
             for (const auto& [name, item] : tweaks->items()) {
@@ -1803,6 +1805,7 @@ std::string Profile::Serialize() const
                 {"linkPreviewClick", tabPreferences.linkPreviewClick}, {"switchToOpen", tabPreferences.switchToOpen},
                 {"hoverCards", tabPreferences.hoverCards}, {"switcherCards", tabPreferences.switcherCards}}},
             {"selectionSearchButton", selectionSearchButton}, {"hideToolbarWhileScrolling", hideToolbarWhileScrolling},
+            {"popUps", popUps},
             {"autoPictureInPicture", autopip::ToJson(autoPictureInPicture)},
             {"darkPages", darkpages::ToJson(darkPages)}, {"darkPageSites", darkPageSites.Json()},
             {"startUnloaded", startUnloaded}, {"startPages", startPages},
