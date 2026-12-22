@@ -2,6 +2,7 @@
 #include "HistoryVisits.h"
 #include "Address.h"
 #include "BookmarkQueries.h"
+#include "ImportDatabase.h"
 #include <nlohmann/json.hpp>
 #include <algorithm>
 #include <cctype>
@@ -9,13 +10,9 @@
 #include <cstdio>
 #include <cstring>
 #include <ctime>
-#include <dlfcn.h>
 #include <fstream>
 #include <map>
-#include <random>
 #include <openssl/sha.h>
-#include <sys/stat.h>
-#include <type_traits>
 
 namespace summit {
 namespace {
@@ -46,12 +43,12 @@ bool ReadFile(const std::filesystem::path& path, std::string& data, std::string&
 {
     std::error_code code;
     const auto size = std::filesystem::file_size(path, code);
-    if (code) { error = "Could not read " + path.filename().string() + ": " + code.message(); return false; }
-    if (size > kMaxImportFile) { error = path.filename().string() + " is too large to import."; return false; }
+    if (code) { error = "Could not read " + PathText(path.filename()) + ": " + code.message(); return false; }
+    if (size > kMaxImportFile) { error = PathText(path.filename()) + " is too large to import."; return false; }
     std::ifstream stream(path, std::ios::binary);
     data.assign(static_cast<size_t>(size), '\0');
     if (!stream.read(data.data(), static_cast<std::streamsize>(size))) {
-        error = "Could not read " + path.filename().string() + ".";
+        error = "Could not read " + PathText(path.filename()) + ".";
         return false;
     }
     return true;
@@ -499,11 +496,11 @@ void ReadDirectory(const std::filesystem::path& directory, const BookmarkFileRea
     }
     // Sorted by name, as Tracker and WebPositive's menus show them.
     std::sort(entries.begin(), entries.end(), [](const auto& a, const auto& b) {
-        return Lower(a.path().filename().string()) < Lower(b.path().filename().string());
+        return Lower(PathText(a.path().filename())) < Lower(PathText(b.path().filename()));
     });
     for (const auto& entry : entries) {
         if (++nodes > kMaxImportNodes) return;
-        const auto name = entry.path().filename().string();
+        const auto name = PathText(entry.path().filename());
         if (name.empty() || name[0] == '.') continue;
         std::error_code ignored;
         // Linked folders are not followed: they can loop.
@@ -519,9 +516,7 @@ void ReadDirectory(const std::filesystem::path& directory, const BookmarkFileRea
         if (!entry.is_regular_file(ignored)) continue;
         std::string url, title;
         if (!read || !read(entry.path(), url, title) || url.empty()) continue;
-        int64_t added = 0;
-        struct stat info;
-        if (stat(entry.path().c_str(), &info) == 0) added = info.st_mtime;
+        const int64_t added = FileTime(entry.path());
         folder.children.push_back({0, title.empty() ? name : title, url, false, added, {}});
     }
 }
@@ -534,7 +529,7 @@ bool ReadBookmarkDirectory(const std::filesystem::path& directory, const Bookmar
     folder.children.clear();
     std::error_code code;
     if (!std::filesystem::is_directory(directory, code)) {
-        error = directory.string() + " is not a folder.";
+        error = PathText(directory) + " is not a folder.";
         return false;
     }
     size_t nodes = 0;
@@ -543,108 +538,6 @@ bool ReadBookmarkDirectory(const std::filesystem::path& directory, const Bookmar
 }
 
 namespace {
-// The few SQLite functions the importers need, from the system's library.
-class SQLite {
-public:
-    explicit SQLite(const std::string& library)
-    {
-        fLibrary = dlopen(library.c_str(), RTLD_NOW | RTLD_LOCAL);
-        if (!fLibrary) return;
-        auto load = [this](auto& function, const char* name) {
-            function = reinterpret_cast<std::remove_reference_t<decltype(function)>>(dlsym(fLibrary, name));
-            return function != nullptr;
-        };
-        fLoaded = load(fOpen, "sqlite3_open_v2") && load(fClose, "sqlite3_close") && load(fPrepare, "sqlite3_prepare_v2")
-            && load(fStep, "sqlite3_step") && load(fFinalize, "sqlite3_finalize") && load(fInt64, "sqlite3_column_int64")
-            && load(fText, "sqlite3_column_text") && load(fMessage, "sqlite3_errmsg");
-    }
-    ~SQLite()
-    {
-        if (fDatabase) fClose(fDatabase);
-        if (fLibrary) dlclose(fLibrary);
-    }
-    SQLite(const SQLite&) = delete;
-    SQLite& operator=(const SQLite&) = delete;
-
-    bool Open(const std::filesystem::path& path, std::string& error)
-    {
-        if (!fLoaded) { error = "SQLite (libsqlite3) is not installed, so this database cannot be read."; return false; }
-        constexpr int kReadWrite = 0x2;
-        if (fOpen(path.c_str(), &fDatabase, kReadWrite, nullptr) != 0) {
-            error = fDatabase ? fMessage(fDatabase) : "could not open the database";
-            return false;
-        }
-        return true;
-    }
-    // Calls row(statement) for each row; columns are read with Int and Text.
-    bool Query(const char* sql, const std::function<void(void*)>& row, std::string& error)
-    {
-        void* statement = nullptr;
-        if (fPrepare(fDatabase, sql, -1, &statement, nullptr) != 0) { error = fMessage(fDatabase); return false; }
-        constexpr int kRow = 100, kDone = 101;
-        int status;
-        while ((status = fStep(statement)) == kRow) row(statement);
-        fFinalize(statement);
-        if (status != kDone) { error = fMessage(fDatabase); return false; }
-        return true;
-    }
-    int64_t Int(void* statement, int column) { return fInt64(statement, column); }
-    std::string Text(void* statement, int column)
-    {
-        const auto* text = fText(statement, column);
-        return text ? reinterpret_cast<const char*>(text) : "";
-    }
-
-private:
-    void* fLibrary = nullptr;
-    void* fDatabase = nullptr;
-    bool fLoaded = false;
-    int (*fOpen)(const char*, void**, int, const char*) = nullptr;
-    int (*fClose)(void*) = nullptr;
-    int (*fPrepare)(void*, const char*, int, void**, const char**) = nullptr;
-    int (*fStep)(void*) = nullptr;
-    int (*fFinalize)(void*) = nullptr;
-    long long (*fInt64)(void*, int) = nullptr;
-    const unsigned char* (*fText)(void*, int) = nullptr;
-    const char* (*fMessage)(void*) = nullptr;
-};
-
-// The browser that owns a database may be running and holding it, with its
-// latest changes in the write-ahead log beside it: a copy of both is read.
-class DatabaseCopy {
-public:
-    bool Make(const std::filesystem::path& source, std::string& error)
-    {
-        std::random_device random;
-        char name[40];
-        std::snprintf(name, sizeof name, "summit-import-%08x%08x", random(), random());
-        std::error_code code;
-        fDirectory = std::filesystem::temp_directory_path(code) / name;
-        if (!code) std::filesystem::create_directories(fDirectory, code);
-        // Another browser's databases: only this user reads the
-        // copies (air/OS web processes run as another account, #522).
-        if (!code) std::filesystem::permissions(fDirectory, std::filesystem::perms::owner_all, code);
-        if (!code) std::filesystem::copy_file(source, Path(), code);
-        if (code) { error = "Could not copy " + source.filename().string() + ": " + code.message(); return false; }
-        for (const char* suffix : {"-wal", "-journal"}) {
-            const auto side = source.string() + suffix;
-            std::error_code ignored;
-            if (std::filesystem::exists(side, ignored))
-                std::filesystem::copy_file(side, Path().string() + suffix, ignored);
-        }
-        return true;
-    }
-    ~DatabaseCopy()
-    {
-        std::error_code ignored;
-        if (!fDirectory.empty()) std::filesystem::remove_all(fDirectory, ignored);
-    }
-    std::filesystem::path Path() const { return fDirectory / "copy.sqlite"; }
-
-private:
-    std::filesystem::path fDirectory;
-};
-
 struct PlacesRow {
     int64_t id, parent, type, added;
     std::string title, url, guid;
@@ -709,7 +602,7 @@ uint32_t FirefoxTransitionForChrome(int64_t transition)
     }
 }
 
-bool ReadVisitTimes(SQLite& database, bool firefox, const std::map<int64_t, size_t>& pages,
+bool ReadVisitTimes(ImportDatabase& database, bool firefox, const std::map<int64_t, size_t>& pages,
     std::vector<PageRecord>& history, std::string& error)
 {
     const std::string table = firefox ? "moz_historyvisits" : "visits";
@@ -774,15 +667,14 @@ bool ReadVisitTimes(SQLite& database, bool firefox, const std::map<int64_t, size
 bool ReadFirefoxPlaces(const std::filesystem::path& places, const std::string& sqliteLibrary, BookmarkNode* folder,
     std::vector<PageRecord>* history, std::string& error)
 {
-    DatabaseCopy copy;
-    SQLite database(sqliteLibrary);
-    if (!copy.Make(places, error) || !database.Open(copy.Path(), error)) return false;
+    ImportDatabase database(sqliteLibrary);
+    if (!database.Open(places, error)) return false;
     if (folder) {
         folder->folder = true;
         folder->children.clear();
         // Stable across reimports of this database; exported metadata carries
         // the namespace so moving a Summit export does not change its links.
-        const auto scope = "firefox-" + Digest(std::filesystem::weakly_canonical(places).string());
+        const auto scope = "firefox-" + Digest(PathText(std::filesystem::weakly_canonical(places)));
         std::vector<PlacesRow> rows;
         if (!database.Query("SELECT b.id, b.parent, b.type, IFNULL(b.title, ''), IFNULL(p.url, ''), IFNULL(b.dateAdded, 0), "
                 "IFNULL(b.guid, '') FROM moz_bookmarks b LEFT JOIN moz_places p ON p.id = b.fk ORDER BY b.parent, b.position",
@@ -902,9 +794,8 @@ bool ReadFirefoxPlaces(const std::filesystem::path& places, const std::string& s
 bool ReadChromeHistory(const std::filesystem::path& historyFile, const std::string& sqliteLibrary,
     std::vector<PageRecord>& history, std::string& error)
 {
-    DatabaseCopy copy;
-    SQLite database(sqliteLibrary);
-    if (!copy.Make(historyFile, error) || !database.Open(copy.Path(), error)) return false;
+    ImportDatabase database(sqliteLibrary);
+    if (!database.Open(historyFile, error)) return false;
     history.clear();
     std::map<int64_t, size_t> pages;
     if (!database.Query("SELECT url, IFNULL(title, ''), visit_count, last_visit_time, id FROM urls "
@@ -932,9 +823,8 @@ bool ReadChromeHistory(const std::filesystem::path& historyFile, const std::stri
 namespace {
 bool HasTable(const std::filesystem::path& path, const std::string& library, const char* table, std::string& error)
 {
-    DatabaseCopy copy;
-    SQLite database(library);
-    if (!copy.Make(path, error) || !database.Open(copy.Path(), error)) return false;
+    ImportDatabase database(library);
+    if (!database.Open(path, error)) return false;
     bool found = false;
     const std::string sql = std::string("SELECT name FROM sqlite_master WHERE type = 'table' AND name = '") + table + "'";
     if (!database.Query(sql.c_str(), [&](void*) { found = true; }, error)) return false;
@@ -951,14 +841,14 @@ bool ReadImport(const std::filesystem::path& path, const BookmarkImportOptions& 
     if (std::filesystem::is_directory(path, code)) {
         // WebPositive keeps each bookmark as a file in
         // ~/config/settings/WebPositive/Bookmarks, in folders.
-        const auto name = path.filename().string();
-        const auto parent = path.parent_path().filename().string();
+        const auto name = PathText(path.filename());
+        const auto parent = PathText(path.parent_path().filename());
         imported.source = parent == "WebPositive" ? "WebPositive" : name.empty() ? "a folder" : name;
         return ReadBookmarkDirectory(path, options.readBookmarkFile, imported.bookmarks, error);
     }
     std::string data;
     if (!ReadFile(path, data, error)) return false;
-    const auto name = path.filename().string();
+    const auto name = PathText(path.filename());
     if (data.compare(0, 16, std::string("SQLite format 3\0", 16)) == 0) {
         data.clear();
         std::string tableError;

@@ -1,0 +1,128 @@
+#pragma once
+#include "CloudSync.h"
+#include <cstdint>
+#include <filesystem>
+#include <functional>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+// Bringing passwords, cookies and open tabs from another browser on this
+// device (#726), next to BookmarkIO's bookmarks and history.
+//
+// How a front end uses it:
+//  1. The import window lists FindSources(): one row per profile, Label() as
+//     its text, and a check box for each kind in `kinds` (KindName). Finding
+//     them reads names only. Nothing else is read before the user chose a
+//     profile, chose what to bring and pressed Import.
+//  2. For Bookmarks, call ReadImport(source.bookmarks, …) of BookmarkIO as
+//     for a chosen file, with imported.source = source.browser.
+//  3. For the rest, call Read(source, kinds, helpers) in a thread of its
+//     own: it copies databases and derives keys, and a helper may wait for
+//     the user. The helpers are called in that thread.
+//  4. Put what comes back away: logins into the platform's password store
+//     as its "Import passwords" does (an account that is there already keeps
+//     its password unless the user said to replace), cookies into the
+//     ordinary window's cookie store (never a private or Tor one; a cookie
+//     that is there already stays), windows as new windows or tabs, loaded
+//     when they are first shown.
+//  5. Show counts, then every line of `notes` as it is: what could not be
+//     read and what the user can do. They never hold a secret or an address.
+//  6. Let go of Imported at once; it wipes passwords and cookies.
+//
+// Never write any of it to a log or a file of your own.
+namespace summit::importing {
+enum Kind : uint32_t { Passwords = 1, Cookies = 2, OpenTabs = 4, BookmarksAndHistory = 8 };
+// "Passwords", "Cookies (stay signed in)", "Open tabs", "Bookmarks and history".
+const char* KindName(Kind kind);
+
+enum class Family { Chromium, Firefox, Falkon };
+
+struct Source {
+    std::string browser;  // "Google Chrome"
+    std::string profile;  // "Work"; empty when the browser has only one
+    Family family = Family::Chromium;
+    uint32_t kinds = 0;   // what this profile has
+    bool lastUsed = false; // the one to choose first
+    std::filesystem::path folder;    // the profile's
+    std::filesystem::path root;      // Chromium: where Local State is
+    std::filesystem::path bookmarks; // for ReadImport
+    // Linux, Chromium: whose key to ask the keyring for.
+    std::string application, product;
+    // "Google Chrome — Work"
+    std::string Label() const;
+};
+
+// Where this user's browsers keep their profiles. A folder that is empty is
+// not looked in.
+struct Folders {
+    std::filesystem::path home;    // Linux: also Flatpak's and Snap's folders in it
+    std::filesystem::path config;  // Linux: $XDG_CONFIG_HOME or ~/.config
+    std::filesystem::path settings; // air/OS and Haiku: ~/config/settings
+    std::filesystem::path local, roaming; // Windows: %LOCALAPPDATA%, %APPDATA%
+    static Folders Here();
+};
+// The profiles of Chromium family browsers, Firefox family browsers and
+// Falkon that belong to this user, in a fixed order of browsers.
+std::vector<Source> FindSources(const Folders& folders = Folders::Here());
+
+struct Helpers {
+    // SQLite's library, "" for the system's own.
+    std::string sqliteLibrary;
+    // Linux: the secret(s) a Chromium browser saved in the desktop's
+    // keyring. Secret Service: items with the attribute application =
+    // `application` (schemas chrome_libsecret_os_crypt_password_v2 and
+    // …_password), unlocked with the desktop's own prompt. KWallet: folder
+    // "<product> Keys", entry "<product> Safe Storage". Empty when there is
+    // none or the user refused. Asked once at most, only when needed.
+    std::function<std::vector<std::string>(const std::string& application, const std::string& product)> keyring;
+    // Windows: CryptUnprotectData without a prompt, for this user.
+    std::function<bool(std::string_view sealed, std::string& clear)> unprotect;
+    // Firefox with a primary password: ask for it, `again` after a wrong
+    // one. nullopt when the user cancels: passwords are then left out.
+    std::function<std::optional<std::string>(bool again)> primaryPassword;
+    // Checked now and then; true stops the import.
+    std::function<bool()> cancelled;
+};
+
+struct Cookie {
+    std::string name, value;
+    std::string domain; // ".example.com" for its subdomains too, else that host only
+    std::string path;
+    std::string sameSite; // "None", "Lax", "Strict", or "" when the site did not say
+    int64_t expires = 0;  // seconds since 1970; 0 ends with the session
+    bool secure = false, httpOnly = false;
+};
+struct Tab {
+    std::string url, title; // the title can be empty: show the address
+    bool pinned = false;
+};
+struct Window {
+    std::vector<Tab> tabs;
+    size_t selected = 0;
+};
+
+struct Imported {
+    // One per origin and user, as the password store and Sync want them.
+    std::vector<sync::Login> logins;
+    // Left out: expired ones, and those kept apart for one site inside
+    // another (partitioned) or for a Firefox container.
+    std::vector<Cookie> cookies;
+    // Only http and https pages.
+    std::vector<Window> windows;
+    std::vector<std::string> notes; // whole sentences for the user
+
+    Imported() = default;
+    Imported(Imported&&) = default;
+    Imported& operator=(Imported&&) = delete;
+    ~Imported();
+};
+Imported Read(const Source& source, uint32_t kinds, const Helpers& helpers);
+
+// The parts, for the tests. False or nullopt for damaged data.
+bool ParseChromiumSession(std::string_view data, std::vector<Window>& windows);
+bool ParseFirefoxSession(std::string_view data, std::vector<Window>& windows); // .jsonlz4
+bool ParseFalkonSession(std::string_view data, std::vector<Window>& windows);  // session.dat
+std::optional<std::string> DecodeLz4(std::string_view block, size_t size);
+}

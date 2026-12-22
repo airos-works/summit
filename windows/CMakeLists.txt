@@ -12,8 +12,8 @@ set(sources CloudSync SyncPanel SyncRecords SyncTabs SyncTransport SyncVault Sav
     ExtensionArchiveInstall ExtensionBlocklist ExtensionCatalog ExtensionIdentity ExtensionManagement ExtensionPackage
     ExtensionUpdate ExtensionUpdateCheck WebAppManifest
     FindReplace AutoPictureInPicture DarkPages PageCapture PageSelection ScrollChrome SelectionSearch
-    Address AddressField Bangs BookmarkKeywords BookmarkQueries Bookmarks ContentBlocker ContentBlockerService DownloadHistory DownloadText EnergySaver
-    Favicon HistoryVisits InternalPages LinkPrivacy ListsManifest NetworkSettings PrivacyStats Profile ProfileWriter Protocol
+    Address AddressField Bangs BookmarkIO BookmarkKeywords BookmarkQueries Bookmarks BrowserImport BrowserImportChromium BrowserImportFirefox ContentBlocker ContentBlockerService DownloadHistory DownloadText EnergySaver
+    Favicon HistoryVisits ImportDatabase InternalPages LinkPrivacy ListsManifest NetworkSettings PrivacyStats Profile ProfileWriter Protocol
     PageTweaks ReadingList ReleaseSignature SinceLastVisit SinceLastVisitScript Suggest Tor UpdateCheck UserAgent Zoom
     Calculator Commands ContainerRules SettingsIndex Shortcuts SiteSearch Spaces
     TabHygiene TabOrganizer TabStrip LinkRouting MouseGestures MemorySaver CloseQuestions SiteDefaults TabGroups LiveFolders)

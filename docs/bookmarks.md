@@ -1214,3 +1214,39 @@ engine, profile `p-bm`):
 - Tracker's Open With delivery was checked on the X399 on 20 October: a Haiku
   bookmark file delivered through `B_REFS_RECEIVED` opens its address in a new
   tab. This updates the original 19 October test limitation above.
+
+## Passwords, cookies and open tabs from another browser (#726)
+
+`src/core/BrowserImport.{h,cpp}` finds the profiles of the browsers on this
+device and reads what the user chose to bring. Its header says how a window
+uses it; bookmarks and history stay with `BookmarkIO`.
+
+- **Where it looks**: Chrome, Chromium, Brave, Edge, Vivaldi, Opera and
+  Helium, Firefox, LibreWolf, Zen, Floorp and Waterfox, and Falkon. On Linux in
+  the usual folders and in Flatpak's and Snap's, on Windows under `%LOCALAPPDATA%` and
+  `%APPDATA%`, on air/OS and Haiku in `~/config/settings` (`Mozilla/*`,
+  `falkon`). Only profiles that belong to the current user, and only names and
+  which files exist until the user chose.
+- **Chromium's passwords and cookies** are encrypted. On Linux the key is fixed
+  or in the desktop's keyring (Secret Service or KWallet, which may ask); on
+  Windows it is in `Local State`, sealed for the user. What newer versions on
+  Windows lock to the browser itself (app-bound encryption, `v20`) is not
+  read: the import says how many there are and to export the passwords as a
+  CSV file.
+- **Firefox's passwords** are opened with the key in `key4.db`, from
+  `logins.json` or the newer `logins.db`. With a primary password the import
+  asks for it.
+- **Falkon's** are read from its own database; those behind its master password
+  are not.
+- **Cookies** that ran out, are partitioned or belong to a Firefox container
+  are left out. Firefox's cookies that end with the session are not read.
+- **Open tabs** come from the session files: normal windows, with their order,
+  the pinned tabs and the one that was shown. Only web pages.
+- A browser may be running: its databases are copied, with their logs, to a
+  folder only the user can open, and the copy is removed after reading. Chrome
+  on Windows keeps its cookies to itself while it runs; the import then says to
+  close it.
+- Passwords and keys are never logged, and are wiped from memory after use.
+- `tests/BrowserImportTests.cpp` reads fixtures written by Chromium 159,
+  Firefox 162 and 72, and Falkon. The Windows key formats are tested with data
+  made for the test.

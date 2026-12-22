@@ -1,0 +1,7 @@
+CREATE TABLE moz_cookies (id INTEGER PRIMARY KEY, originAttributes TEXT NOT NULL DEFAULT '', name TEXT, value TEXT, host TEXT, path TEXT, expiry INTEGER, lastAccessed INTEGER, creationTime INTEGER, isSecure INTEGER, isHttpOnly INTEGER, inBrowserElement INTEGER DEFAULT 0, sameSite INTEGER DEFAULT 0, schemeMap INTEGER DEFAULT 0, isPartitionedAttributeSet INTEGER DEFAULT 0, updateTime INTEGER, CONSTRAINT moz_uniqueid UNIQUE (name, host, path, originAttributes));
+INSERT INTO "moz_cookies" VALUES(1,'','wide','all','.shop.example','/',1827898221700,1797898221700499,1797898221700504,0,0,0,1,1,0,1797898221700504);
+INSERT INTO "moz_cookies" VALUES(2,'','plain','shop.example-value','shop.example','/',1827898221700,1797898221700499,1797898221700500,0,0,0,256,1,0,1797898221700500);
+INSERT INTO "moz_cookies" VALUES(3,'','plain','news.example-value','news.example','/',1827898222108,1797898222108003,1797898222108004,0,0,0,256,1,0,1797898222108004);
+INSERT INTO "moz_cookies" VALUES(4,'','wide','all','.news.example','/',1827898222108,1797898222108003,1797898222108008,0,0,0,1,1,0,1797898222108008);
+INSERT INTO "moz_cookies" VALUES(5,'','secure','s3cure','.shop.example','/',1827898223194,1797898223194461,1797898223194461,1,1,0,0,2,0,1797898223194461);
+INSERT INTO "moz_cookies" VALUES(6,'^partitionKey=%28https%2Cshop.example%29','part','chip','embed.example','/',1827898223194,1797898223194579,1797898223194579,1,0,0,0,2,1,1797898223194579);

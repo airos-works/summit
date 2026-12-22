@@ -1,0 +1,3 @@
+CREATE TABLE moz_cookies (id INTEGER PRIMARY KEY, baseDomain TEXT, originAttributes TEXT NOT NULL DEFAULT '', name TEXT, value TEXT, host TEXT, path TEXT, expiry INTEGER, lastAccessed INTEGER, creationTime INTEGER, isSecure INTEGER, isHttpOnly INTEGER, inBrowserElement INTEGER DEFAULT 0, sameSite INTEGER DEFAULT 0, rawSameSite INTEGER DEFAULT 0, CONSTRAINT moz_uniqueid UNIQUE (name, host, path, originAttributes));
+INSERT INTO "moz_cookies" VALUES(1,'shop.example','','secure','s3cure','.shop.example','/',1827900132,1797900132927092,1797900132927092,1,1,0,0,0);
+INSERT INTO "moz_cookies" VALUES(2,'embed.example','','part','chip','embed.example','/',1827900132,1797900132927609,1797900132927609,1,0,0,0,0);

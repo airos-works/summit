@@ -26,8 +26,8 @@ struct ImportedBookmarks {
 using BookmarkFileReader = std::function<bool(const std::filesystem::path& file, std::string& url, std::string& title)>;
 struct BookmarkImportOptions {
     // SQLite is not linked: places.sqlite and Chrome's History are read
-    // with this library, loaded when needed.
-    std::string sqliteLibrary = "/boot/system/lib/libsqlite3.so.0";
+    // with this library, loaded when needed ("" for the system's own).
+    std::string sqliteLibrary;
     bool history = true;
     BookmarkFileReader readBookmarkFile;
 };

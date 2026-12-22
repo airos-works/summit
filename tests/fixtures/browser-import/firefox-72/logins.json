@@ -1,0 +1,27 @@
+{
+ "nextId": 4,
+ "logins": [
+  {
+   "hostname": "https://shop.example",
+   "encryptedUsername": "MDIEEPgAAAAAAAAAAAAAAAAAAAEwFAYIKoZIhvcNAwcECJjCUHTz2VXbBAhHrrf3/j2upw==",
+   "encryptedPassword": "MDoEEPgAAAAAAAAAAAAAAAAAAAEwFAYIKoZIhvcNAwcECL+L9TEAlFeQBBDvT50zGJqsvB0uW8eUvMP1",
+   "encType": 1,
+   "timePasswordChanged": 1797900132918
+  },
+  {
+   "hostname": "https://news.example",
+   "encryptedUsername": "MEIEEPgAAAAAAAAAAAAAAAAAAAEwFAYIKoZIhvcNAwcECLNDwucIjVt3BBj/no4mfGmk2usAW7mg+tFp0TDhg9qgeGQ=",
+   "encryptedPassword": "MDoEEPgAAAAAAAAAAAAAAAAAAAEwFAYIKoZIhvcNAwcECOI3dpISUpzkBBD3qiIyowSQ5R5F+5sK/n+Z",
+   "encType": 1,
+   "timePasswordChanged": 1797900132922
+  },
+  {
+   "hostname": "http://router.example:8080",
+   "encryptedUsername": "MDIEEPgAAAAAAAAAAAAAAAAAAAEwFAYIKoZIhvcNAwcECCtMiAg+hJ0ABAjE/O57eo0B1A==",
+   "encryptedPassword": "MHIEEPgAAAAAAAAAAAAAAAAAAAEwFAYIKoZIhvcNAwcECKhF66Cqk+aQBEgAI2mbyzMfJWsE5ZIecQgqrLaKDllqAisHDqfqmvuduQEpOb0Wpj0Y0Xzr/kDLzhoJBCIPN6jpGNp7/65lI+tw2QHjsl1yuCM=",
+   "encType": 1,
+   "timePasswordChanged": 1797900132926
+  }
+ ],
+ "version": 3
+}
