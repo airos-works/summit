@@ -25,6 +25,21 @@ X399, five runs each, alternating:
 (Memory: one run of four iterations each; the last column's was read the day
 before.)
 
+## 23 December 2026 — JavaScript engine settings that do not help
+
+Tried on the X399 (16 cores, 64 GB) with Speedometer 3.1, four runs each,
+alternating, set through `JSC_*` environment variables:
+
+| Setting | Score |
+|---|---|
+| defaults | 14.63 |
+| `jitPolicyScale=0.6` (compile everything sooner) | 14.55 |
+| `thresholdForFTLOptimizeAfterWarmUp=32000` (half) | 14.33 |
+| `largeHeapSize` 128 MiB instead of 32 | 14.50 |
+| `largeHeapGrowthFactor=1.6` instead of 1.24 | 14.60 |
+
+None is better than the defaults, which stay.
+
 ## 22 December 2026 — What air/OS's kernel gives Speedometer: +5 % from the scheduler, 1 % from large pages
 
 Speedometer 3.1 on the X399 (Threadripper 1950X), fresh Summit for each run.
