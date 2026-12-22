@@ -71,6 +71,7 @@ const std::vector<Command> kCommands {
     {"start-speaking", "Read Aloud", "speak, speech, text to speech", "", kPage},
     {"email-page", "E-mail Page Address", "email link, mail this page, send link", "", kPage},
     {"share", "Share", "send link", "", kPage},
+    {"add-search-engine", "Add Search Engine", "opensearch, custom search engine, site search, search this site", "", kPage | kOrdinary},
     {"install-app", "Install as App", "web app, pwa", "", kPage | kNotTor},
     {"vertical-tabs", "Vertical Tabs", "tab sidebar, sidebar", "Mod+Option+V", 0},
     {"bookmarks-bar", "Bookmarks Bar", "show bookmarks bar, hide bookmarks bar, favorites bar", "Mod+Shift+B", 0},

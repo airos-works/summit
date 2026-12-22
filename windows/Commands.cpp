@@ -1,5 +1,6 @@
 #include "Browser.h"
 #include "Preferences.h"
+#include "Script.h"
 #include "core/Commands.h"
 #include "core/PageLinks.h"
 #include "core/LinkPrivacy.h"
@@ -25,7 +26,7 @@ constexpr Entry entries[] = {
     { "show-bookmarks", BookmarksMenu }, { "show-history", HistoryMenu }, { "clear-history", ClearHistory }, { "downloads", Downloads },
     { "extensions", ManageExtensions }, { "copy-address", CopyAddress }, { "copy-clean-link", CopyCleanLink },
     { "copy-markdown", CopyMarkdown }, { "email-page", EmailPage }, { "vertical-tabs", VerticalTabs },
-    { "preferences", Preferences },
+    { "preferences", Preferences }, { "add-search-engine", AddEngine },
 };
 
 // Copy Clean Link's lists, read when it is first used.
@@ -176,6 +177,7 @@ bool Window::pageCommand(unsigned id)
     const auto& record = current->record;
     switch (id) {
     case Preferences: showPreferences(); return true;
+    case AddEngine: addPageEngine(*this); return true;
     case UndoTabs: undoTabs(false); return true;
     case RedoTabs: undoTabs(true); return true;
     case ScrollTop: runScript("window.scrollTo({top: 0})"); return true;

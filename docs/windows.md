@@ -184,6 +184,8 @@ Since Last Visit, Shortcuts, History and data, and Compatibility. A change count
 * The field at the top searches titles and the other names people use for a setting ("adblock"). Enter goes to the
   first result and marks it.
 * Ctrl+F goes to that field, Ctrl+Tab to the next section, Tab through the settings; Escape or Ctrl+W closes.
+* **Add Search Engine** (a command of the address field) adds the engine a page describes itself (OpenSearch, #721):
+  the page fetches its own description, and the dialog shows it before anything is kept.
 * **Shortcuts → Change…** records the keys you press and says which command loses them.
 * **Network → Proxy** counts for pages, in private windows too. Tor windows always use Tor; updates, filter lists and
   sync use Windows' proxy.

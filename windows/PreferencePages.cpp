@@ -145,12 +145,14 @@ void layoutWindows(Application& app)
 }
 
 // Adds or changes an engine; asks again while something is wrong.
-void editEngine(Application& app, CustomEngine engine)
+} // namespace
+
+void editEngine(Application& app, CustomEngine engine, HWND over)
 {
     const bool added = engine.id.empty();
     std::wstring wrong;
     for (;;) {
-        auto values = askForm(owner(), added ? L"Add search engine" : L"Edit search engine", {
+        auto values = askForm(over ? over : owner(), added ? L"Add search engine" : L"Edit search engine", {
             { L"Name", wide(engine.name), L"Wikipedia" },
             { L"Keyword (typed before the text to search for)", wide(engine.keyword), L"w" },
             { L"Address, with %s where the text goes", wide(engine.address), L"https://en.wikipedia.org/w/index.php?search=%s" } }, added ? L"Add" : L"Save", wrong);
@@ -163,8 +165,10 @@ void editEngine(Application& app, CustomEngine engine)
         wrong = wide(reason);
     }
     app.schedule();
+    refreshPreferences();
 }
 
+namespace {
 PreferencePage general(Application& app)
 {
     auto& profile = app.profile;

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/SiteSearch.h"
 #include <windows.h>
 #include <functional>
 #include <string>
@@ -48,6 +49,9 @@ struct PreferencePage {
     const wchar_t* glyph;
     std::vector<PreferenceRow> rows;
 };
+
+// The dialog for a search engine of the user's own; without an id it is new.
+void editEngine(Application&, CustomEngine, HWND over = nullptr);
 
 // PreferencePages.cpp. Called again after every change.
 std::vector<PreferencePage> preferencePages(Application&);

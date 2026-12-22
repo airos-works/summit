@@ -1,0 +1,23 @@
+#pragma once
+
+#include "Browser.h"
+#include <optional>
+
+namespace summit::win {
+// Runs a script in a tab's page and hands back the text it answers. The page
+// shares the world the script runs in, so the answer is the page's word:
+// parse it as such.
+using PageAnswer = std::function<void(Tab&, std::optional<std::string>)>;
+// `body` is the body of an async function with `arguments` as its
+// parameters; it returns a string. `done` is not called when the tab is gone,
+// and gets nullopt when the page refused or failed.
+void callPage(Tab&, std::string_view body, const std::vector<std::pair<const wchar_t*, std::string>>& arguments, PageAnswer done);
+// An expression as the page scripts of src/core are.
+void askPage(Tab&, std::string_view expression, PageAnswer done);
+
+// The tab with this id in any window.
+Tab* tabWithID(int64_t id);
+
+// SearchEngines.cpp: Add Search Engine for a page that describes its own (#721).
+void addPageEngine(Window&);
+}
