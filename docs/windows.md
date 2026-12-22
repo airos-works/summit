@@ -392,7 +392,11 @@ and attempt. Each build performs these steps.
    [the bindings for saved details and passkeys](../engine/windows/sync.patch),
    [the WebExtensions bindings](../engine/windows/extensions.patch)
    [the Tor session's network process and proxy](../engine/windows/tor.patch)
-   and [WebRTC with camera, microphone and screen capture](../engine/windows/webrtc.patch).
+   [WebRTC with camera, microphone and screen capture](../engine/windows/webrtc.patch)
+   and [pages that survive the end of the GPU process](../engine/windows/gpu-recovery.patch):
+   a page sends the GPU process only what changed, so after a crash or a lost
+   update the page is asked for all its layers. A frame does not wait for a GPU
+   process that ended (#752).
 2. Bootstrap the pinned Windows SDK, x64 C++ runtime, LLVM support
    library, WebKit's vcpkg dependencies and the media libraries. The
    SDK download cache has a list of package hashes. The overlay OpenSSL

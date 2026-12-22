@@ -1,0 +1,565 @@
+diff --git a/Source/WebKit/GPUProcess/graphics/wc/RemoteWCLayerTreeHost.cpp b/Source/WebKit/GPUProcess/graphics/wc/RemoteWCLayerTreeHost.cpp
+index 71541ce..8b2ba41 100644
+--- a/Source/WebKit/GPUProcess/graphics/wc/RemoteWCLayerTreeHost.cpp
++++ b/Source/WebKit/GPUProcess/graphics/wc/RemoteWCLayerTreeHost.cpp
+@@ -97,6 +97,18 @@ uint64_t RemoteWCLayerTreeHost::messageSenderDestinationID() const
+     return m_identifier.toUInt64();
+ }
+ 
++#if USE(SUMMIT)
++void RemoteWCLayerTreeHost::update(WCUpdateInfo&& update, CompletionHandler<void(std::optional<WebKit::UpdateInfo>, bool needsFullUpdate)>&& completionHandler)
++{
++    remoteGraphicsStreamWorkQueue().dispatch([scene = m_scene.get(), update = WTF::move(update), completionHandler = WTF::move(completionHandler)]() mutable {
++        bool needsFullUpdate = false;
++        auto updateInfo = scene->update(WTF::move(update), needsFullUpdate);
++        RunLoop::mainSingleton().dispatch([updateInfo = WTF::move(updateInfo), needsFullUpdate, completionHandler = WTF::move(completionHandler)]() mutable {
++            completionHandler(WTF::move(updateInfo), needsFullUpdate);
++        });
++    });
++}
++#else
+ void RemoteWCLayerTreeHost::update(WCUpdateInfo&& update, CompletionHandler<void(std::optional<WebKit::UpdateInfo>)>&& completionHandler)
+ {
+     remoteGraphicsStreamWorkQueue().dispatch([scene = m_scene.get(), update = WTF::move(update), completionHandler = WTF::move(completionHandler)]() mutable {
+@@ -106,6 +118,7 @@ void RemoteWCLayerTreeHost::update(WCUpdateInfo&& update, CompletionHandler<void
+         });
+     });
+ }
++#endif
+ 
+ } // namespace WebKit
+ 
+diff --git a/Source/WebKit/GPUProcess/graphics/wc/RemoteWCLayerTreeHost.h b/Source/WebKit/GPUProcess/graphics/wc/RemoteWCLayerTreeHost.h
+index 0e87bfb..e232891 100644
+--- a/Source/WebKit/GPUProcess/graphics/wc/RemoteWCLayerTreeHost.h
++++ b/Source/WebKit/GPUProcess/graphics/wc/RemoteWCLayerTreeHost.h
+@@ -52,7 +52,11 @@ public:
+     static Ref<RemoteWCLayerTreeHost> create(GPUConnectionToWebProcess&, WebKit::WCLayerTreeHostIdentifier, uint64_t nativeWindow, bool usesOffscreenRendering);
+     ~RemoteWCLayerTreeHost();
+     // message handlers
++#if USE(SUMMIT)
++    void update(WCUpdateInfo&&, CompletionHandler<void(std::optional<WebKit::UpdateInfo>, bool needsFullUpdate)>&&);
++#else
+     void update(WCUpdateInfo&&, CompletionHandler<void(std::optional<WebKit::UpdateInfo>)>&&);
++#endif
+ 
+     void ref() const final { RefCounted::ref(); }
+     void deref() const final { RefCounted::deref(); }
+diff --git a/Source/WebKit/GPUProcess/graphics/wc/RemoteWCLayerTreeHost.messages.in b/Source/WebKit/GPUProcess/graphics/wc/RemoteWCLayerTreeHost.messages.in
+index a804151..4f2110c 100644
+--- a/Source/WebKit/GPUProcess/graphics/wc/RemoteWCLayerTreeHost.messages.in
++++ b/Source/WebKit/GPUProcess/graphics/wc/RemoteWCLayerTreeHost.messages.in
+@@ -28,7 +28,7 @@
+     ExceptionForEnabledBy
+ ]
+ messages -> RemoteWCLayerTreeHost {
+-    Update(struct WebKit::WCUpdateInfo updateInfo) -> (std::optional<WebKit::UpdateInfo> updateInfo)
++    Update(struct WebKit::WCUpdateInfo updateInfo) -> (std::optional<WebKit::UpdateInfo> updateInfo, bool needsFullUpdate)
+ }
+ 
+ #endif // USE(GRAPHICS_LAYER_WC)
+diff --git a/Source/WebKit/GPUProcess/graphics/wc/WCContentBufferManager.cpp b/Source/WebKit/GPUProcess/graphics/wc/WCContentBufferManager.cpp
+index 67a738b..55c21b2 100644
+--- a/Source/WebKit/GPUProcess/graphics/wc/WCContentBufferManager.cpp
++++ b/Source/WebKit/GPUProcess/graphics/wc/WCContentBufferManager.cpp
+@@ -91,8 +91,14 @@ std::optional<WCContentBufferIdentifier> WCContentBufferManager::acquireContentB
+ 
+ WCContentBuffer* WCContentBufferManager::releaseContentBufferIdentifier(WebCore::ProcessIdentifier processIdentifier, WCContentBufferIdentifier contentBufferIdentifier)
+ {
++#if USE(SUMMIT)
++    // An identifier can come from the GPU process before this one (Summit #752).
++    auto* processInfo = m_processMap.get(processIdentifier);
++    return processInfo ? processInfo->releaseContentBufferIdentifier(contentBufferIdentifier) : nullptr;
++#else
+     ASSERT(m_processMap.contains(processIdentifier));
+     return m_processMap.get(processIdentifier)->releaseContentBufferIdentifier(contentBufferIdentifier);
++#endif
+ }
+ 
+ void WCContentBufferManager::removeContentBuffer(WebCore::ProcessIdentifier processIdentifier, WCContentBuffer& contentBuffer)
+diff --git a/Source/WebKit/GPUProcess/graphics/wc/WCScene.cpp b/Source/WebKit/GPUProcess/graphics/wc/WCScene.cpp
+index d82bbeb..fa0cc01 100644
+--- a/Source/WebKit/GPUProcess/graphics/wc/WCScene.cpp
++++ b/Source/WebKit/GPUProcess/graphics/wc/WCScene.cpp
+@@ -28,6 +28,7 @@
+ 
+ #if USE(GRAPHICS_LAYER_WC)
+ 
++#include "Logging.h"
+ #include "RemoteGraphicsContextGL.h"
+ #include "WCContentBuffer.h"
+ #include "WCContentBufferManager.h"
+@@ -42,6 +43,7 @@
+ #include <WebCore/TextureMapperLayer.h>
+ #include <WebCore/TextureMapperPlatformLayer.h>
+ #include <WebCore/TextureMapperSparseBackingStore.h>
++#include <wtf/HashSet.h>
+ #include <wtf/TZoneMallocInlines.h>
+ #include <wtf/UniqueRef.h>
+ 
+@@ -71,6 +73,17 @@ public:
+     const UniqueRef<WebCore::TextureMapperLayer> texmapLayer { makeUniqueRef<WebCore::TextureMapperLayer>() };
+     std::unique_ptr<WebCore::TextureMapperSparseBackingStore> backingStore;
+     std::unique_ptr<WebCore::TextureMapperLayer> backdropLayer;
++#if USE(SUMMIT)
++    void setContentBuffer(WCContentBuffer& buffer)
++    {
++        if (contentBuffer)
++            contentBuffer->setClient(nullptr);
++        buffer.setClient(this);
++        contentBuffer = &buffer;
++        texmapLayer->setContentsLayer(buffer.platformLayer());
++    }
++#endif
++
+     WCContentBuffer* contentBuffer { nullptr };
+     Markable<WebCore::LayerHostingContextIdentifier> hostIdentifier;
+ };
+@@ -97,6 +110,98 @@ WCScene::~WCScene()
+     m_textureMapper = nullptr;
+ }
+ 
++#if USE(SUMMIT)
++// The page sends only what changed. An update that could not be applied, or
++// one for the GPU process before this one, leaves later updates talking about
++// layers that are not here; using those ended the GPU process, and after three
++// times every tab (Summit #752). Such an update is now left out and the page is
++// asked for all its layers.
++bool WCScene::hasLayersFor(const WCUpdateInfo& update) const
++{
++    HashSet<WebCore::PlatformLayerIdentifier> added;
++    for (auto id : update.addedLayers)
++        added.add(id);
++    auto has = [&](WebCore::PlatformLayerIdentifier id) {
++        return added.contains(id) || (!update.isFullUpdate && m_layers.contains(id));
++    };
++
++    if (!update.rootLayer || !has(*update.rootLayer) || update.removedLayers.contains(*update.rootLayer))
++        return false;
++    for (auto& layerUpdate : update.changedLayers) {
++        if (!has(layerUpdate.id))
++            return false;
++        if (layerUpdate.changes & WCLayerChange::Children) {
++            for (auto id : layerUpdate.children) {
++                if (!has(id))
++                    return false;
++            }
++        }
++        if (layerUpdate.changes & WCLayerChange::MaskLayer && layerUpdate.maskLayer && !has(*layerUpdate.maskLayer))
++            return false;
++        if (layerUpdate.changes & WCLayerChange::ReplicaLayer && layerUpdate.replicaLayer && !has(*layerUpdate.replicaLayer))
++            return false;
++    }
++    return true;
++}
++
++// The page names a WebGL frame only once: take the names of an update that is
++// left out, or the canvas would stay blank.
++void WCScene::keepContentBuffers(const WCUpdateInfo& update)
++{
++    for (auto& layerUpdate : update.changedLayers) {
++        if (!(layerUpdate.changes & WCLayerChange::PlatformLayer))
++            continue;
++        WCContentBuffer* contentBuffer = nullptr;
++        for (auto identifier : layerUpdate.platformLayer.identifiers)
++            contentBuffer = WCContentBufferManager::singleton().releaseContentBufferIdentifier(m_webProcessIdentifier, identifier);
++        if (!contentBuffer)
++            continue;
++        if (auto* layer = m_layers.get(layerUpdate.id))
++            layer->setContentBuffer(*contentBuffer);
++    }
++}
++
++void WCScene::replaceLayers(const WCUpdateInfo& update)
++{
++    auto previousLayers = std::exchange(m_layers, { });
++    for (auto id : update.addedLayers)
++        m_layers.add(id, makeUnique<Layer>());
++    for (auto& [id, previousLayer] : previousLayers) {
++        auto* layer = m_layers.get(id);
++        if (!layer)
++            continue;
++        // WebGL frames and the pictures of remote frames are not sent again.
++        if (auto* contentBuffer = std::exchange(previousLayer->contentBuffer, nullptr)) {
++            previousLayer->texmapLayer->setContentsLayer(nullptr);
++            layer->setContentBuffer(*contentBuffer);
++        }
++        previousLayer->hostIdentifier = std::nullopt;
++    }
++}
++
++std::optional<UpdateInfo> WCScene::update(WCUpdateInfo&& update, bool& needsFullUpdate)
++{
++    bool isCurrent = m_context->makeContextCurrent();
++    if (isCurrent && !m_textureMapper)
++        m_textureMapper = m_context->createTextureMapper();
++    if (!isCurrent || !m_textureMapper || (m_needsFullUpdate && !update.isFullUpdate) || !hasLayersFor(update)) {
++        if (!m_needsFullUpdate)
++            RELEASE_LOG_ERROR(Layers, "WCScene::update: %" PUBLIC_LOG_STRING ", asking the page for all its layers", isCurrent ? "unknown layers" : "no GL context");
++        m_needsFullUpdate = true;
++        needsFullUpdate = true;
++        keepContentBuffers(update);
++        return std::nullopt;
++    }
++    m_textureMapper->releaseUnusedTexturesNow();
++
++    if (update.isFullUpdate) {
++        replaceLayers(update);
++        m_needsFullUpdate = false;
++    } else {
++        for (auto id : update.addedLayers)
++            m_layers.add(id, makeUnique<Layer>());
++    }
++#else
+ std::optional<UpdateInfo> WCScene::update(WCUpdateInfo&& update)
+ {
+     if (!m_context->makeContextCurrent())
+@@ -107,6 +212,7 @@ std::optional<UpdateInfo> WCScene::update(WCUpdateInfo&& update)
+         auto layer = makeUnique<Layer>();
+         m_layers.add(id, WTF::move(layer));
+     }
++#endif
+ 
+     for (auto& layerUpdate : update.changedLayers) {
+         auto layer = m_layers.get(layerUpdate.id);
+@@ -278,6 +384,9 @@ std::optional<UpdateInfo> WCScene::update(WCUpdateInfo&& update)
+         m_fpsCounter.updateFPSAndDisplay(*m_textureMapper);
+     if (readPixel) {
+         bitmap = WebCore::ShareableBitmap::create({ update.viewport });
++#if USE(SUMMIT)
++        if (bitmap)
++#endif
+         glReadPixels(0, 0, update.viewport.width(), update.viewport.height(), GL_BGRA, GL_UNSIGNED_BYTE, bitmap->mutableSpan().data());
+     }
+     m_textureMapper->endPainting();
+@@ -286,7 +395,12 @@ std::optional<UpdateInfo> WCScene::update(WCUpdateInfo&& update)
+     if (update.remoteContextHostedIdentifier)
+         WCRemoteFrameHostLayerManager::singleton().updateTexture(*update.remoteContextHostedIdentifier, m_webProcessIdentifier, WTF::move(texture));
+     else if (m_usesOffscreenRendering) {
++#if USE(SUMMIT)
++        // No memory for the bitmap costs a frame, not the GPU process.
++        if (auto handle = bitmap ? bitmap->createHandle() : std::nullopt) {
++#else
+         if (auto handle = bitmap->createHandle()) {
++#endif
+             result.emplace();
+             result->viewSize = update.viewport;
+             result->deviceScaleFactor = 1;
+diff --git a/Source/WebKit/GPUProcess/graphics/wc/WCScene.h b/Source/WebKit/GPUProcess/graphics/wc/WCScene.h
+index a54c0da..e330784 100644
+--- a/Source/WebKit/GPUProcess/graphics/wc/WCScene.h
++++ b/Source/WebKit/GPUProcess/graphics/wc/WCScene.h
+@@ -53,17 +53,30 @@ public:
+     WCScene(WebCore::ProcessIdentifier, bool usesOffscreenRendering);
+     ~WCScene();
+     void initialize(WCSceneContext&);
++#if USE(SUMMIT)
++    std::optional<UpdateInfo> update(WCUpdateInfo&&, bool& needsFullUpdate);
++#else
+     std::optional<UpdateInfo> update(WCUpdateInfo&&);
++#endif
+ 
+ private:
+     struct Layer;
+     using LayerMap = HashMap<WebCore::PlatformLayerIdentifier, std::unique_ptr<Layer>>;
+ 
++#if USE(SUMMIT)
++    bool hasLayersFor(const WCUpdateInfo&) const;
++    void keepContentBuffers(const WCUpdateInfo&);
++    void replaceLayers(const WCUpdateInfo&);
++#endif
++
+     WebCore::ProcessIdentifier m_webProcessIdentifier;
+     WCSceneContext* m_context { nullptr };
+     std::unique_ptr<WebCore::TextureMapper> m_textureMapper;
+     WebCore::TextureMapperFPSCounter m_fpsCounter;
+     LayerMap m_layers;
++#if USE(SUMMIT)
++    bool m_needsFullUpdate { false };
++#endif
+     bool m_usesOffscreenRendering;
+ };
+ 
+diff --git a/Source/WebKit/WebProcess/GPU/graphics/RemoteRenderingBackendProxy.cpp b/Source/WebKit/WebProcess/GPU/graphics/RemoteRenderingBackendProxy.cpp
+index f204997..4e5ad47 100644
+--- a/Source/WebKit/WebProcess/GPU/graphics/RemoteRenderingBackendProxy.cpp
++++ b/Source/WebKit/WebProcess/GPU/graphics/RemoteRenderingBackendProxy.cpp
+@@ -849,9 +849,22 @@ Function<bool()> RemoteRenderingBackendProxy::flushImageBuffers()
+             return false;
+         };
+     }
++#if USE(SUMMIT) && PLATFORM(WIN)
++    // Every frame waits here on the drawing area's queue. A GPU process that
++    // ended never signals, and the page stood still until the timeout, 15 s
++    // (Summit #752).
++    return [flushSemaphore = WTF::move(flushSemaphore), timeout = IPC::Timeout { m_connection->defaultTimeoutDuration() }, connection = m_gpuProcessIPCConnection]() mutable {
++        while (!flushSemaphore.waitFor(std::min(timeout.secondsUntilDeadline(), 50_ms))) {
++            if (timeout.didTimeOut() || !connection || !connection->isValid())
++                return false;
++        }
++        return true;
++    };
++#else
+     return [flushSemaphore = WTF::move(flushSemaphore), timeoutDuration = m_connection->defaultTimeoutDuration()]() mutable {
+         return flushSemaphore.waitFor(timeoutDuration);
+     };
++#endif
+ }
+ 
+ #endif // USE(GRAPHICS_LAYER_WC)
+diff --git a/Source/WebKit/WebProcess/GPU/graphics/wc/RemoteWCLayerTreeHostProxy.cpp b/Source/WebKit/WebProcess/GPU/graphics/wc/RemoteWCLayerTreeHostProxy.cpp
+index 2230e34..9d908cc 100644
+--- a/Source/WebKit/WebProcess/GPU/graphics/wc/RemoteWCLayerTreeHostProxy.cpp
++++ b/Source/WebKit/WebProcess/GPU/graphics/wc/RemoteWCLayerTreeHostProxy.cpp
+@@ -70,9 +70,17 @@ void RemoteWCLayerTreeHostProxy::gpuProcessConnectionDidClose(GPUProcessConnecti
+ {
+     ASSERT_UNUSED(previousConnection, m_connection.get() == &previousConnection.connection());
+     m_connection = nullptr;
++#if USE(SUMMIT)
++    if (m_layersLostHandler)
++        m_layersLostHandler();
++#endif
+ }
+ 
++#if USE(SUMMIT)
++void RemoteWCLayerTreeHostProxy::update(WCUpdateInfo&& updateInfo, CompletionHandler<void(std::optional<WebKit::UpdateInfo>, bool needsFullUpdate)>&& completionHandler)
++#else
+ void RemoteWCLayerTreeHostProxy::update(WCUpdateInfo&& updateInfo, CompletionHandler<void(std::optional<WebKit::UpdateInfo>)>&& completionHandler)
++#endif
+ {
+     ensureConnection()->sendWithAsyncReply(Messages::RemoteWCLayerTreeHost::Update(updateInfo), WTF::move(completionHandler), wcLayerTreeHostIdentifier());
+ }
+diff --git a/Source/WebKit/WebProcess/GPU/graphics/wc/RemoteWCLayerTreeHostProxy.h b/Source/WebKit/WebProcess/GPU/graphics/wc/RemoteWCLayerTreeHostProxy.h
+index e3804fa..4d144e6 100644
+--- a/Source/WebKit/WebProcess/GPU/graphics/wc/RemoteWCLayerTreeHostProxy.h
++++ b/Source/WebKit/WebProcess/GPU/graphics/wc/RemoteWCLayerTreeHostProxy.h
+@@ -31,6 +31,7 @@
+ #include "MessageReceiver.h"
+ #include "UpdateInfo.h"
+ #include "WCLayerTreeHostIdentifier.h"
++#include <wtf/Function.h>
+ #include <wtf/TZoneMalloc.h>
+ #include <wtf/WeakRef.h>
+ 
+@@ -46,7 +47,13 @@ public:
+     RemoteWCLayerTreeHostProxy(WebPage&, bool usesOffscreenRendering);
+     ~RemoteWCLayerTreeHostProxy();
+ 
++#if USE(SUMMIT)
++    void update(WCUpdateInfo&&, CompletionHandler<void(std::optional<WebKit::UpdateInfo>, bool needsFullUpdate)>&&);
++    // Called when the GPU process that had this page's layers is gone.
++    void setLayersLostHandler(Function<void()>&& handler) { m_layersLostHandler = WTF::move(handler); }
++#else
+     void update(WCUpdateInfo&&, CompletionHandler<void(std::optional<WebKit::UpdateInfo>)>&&);
++#endif
+ 
+     WTF_ABSTRACT_THREAD_SAFE_REF_COUNTED_AND_CAN_MAKE_WEAK_PTR_IMPL;
+ 
+@@ -62,6 +69,9 @@ private:
+     WCLayerTreeHostIdentifier m_wcLayerTreeHostIdentifier { WCLayerTreeHostIdentifier::generate() };
+     WeakRef<WebPage> m_page;
+     bool m_usesOffscreenRendering { false };
++#if USE(SUMMIT)
++    Function<void()> m_layersLostHandler;
++#endif
+ };
+ 
+ } // namespace WebKit
+diff --git a/Source/WebKit/WebProcess/WebPage/wc/DrawingAreaWC.cpp b/Source/WebKit/WebProcess/WebPage/wc/DrawingAreaWC.cpp
+index 1a68d9c..cd0779f 100644
+--- a/Source/WebKit/WebProcess/WebPage/wc/DrawingAreaWC.cpp
++++ b/Source/WebKit/WebProcess/WebPage/wc/DrawingAreaWC.cpp
+@@ -60,11 +60,20 @@ DrawingAreaWC::DrawingAreaWC(WebPage& webPage, const WebPageCreationParameters&
+     , m_remoteWCLayerTreeHostProxy(makeUniqueWithoutRefCountedCheck<RemoteWCLayerTreeHostProxy>(webPage, parameters.usesOffscreenRendering))
+     , m_layerFactory(*this)
+     , m_updateRenderingTimer(*this, &DrawingAreaWC::updateRendering)
++#if USE(SUMMIT)
++    , m_sendAllLayersTimer(*this, &DrawingAreaWC::sendAllLayers)
++#endif
+ #if USE(SUMMIT) && PLATFORM(WIN)
+     , m_releaseLocalBufferTimer(*this, &DrawingAreaWC::releaseLocalBuffer)
+ #endif
+     , m_commitQueue(WorkQueue::create("DrawingAreaWC CommitQueue"_s))
+ {
++#if USE(SUMMIT)
++    m_remoteWCLayerTreeHostProxy->setLayersLostHandler([weakThis = WeakPtr(*this)] {
++        if (weakThis)
++            weakThis->sendAllLayers();
++    });
++#endif
+ }
+ 
+ DrawingAreaWC::~DrawingAreaWC()
+@@ -302,9 +311,23 @@ void DrawingAreaWC::sendUpdateAC()
+             RunLoop::mainSingleton().dispatch([this, weakThis = WTF::move(weakThis), stateID, updateInfo = WTF::move(updateInfo), willCallDisplayDidRefresh]() mutable {
+                 if (!weakThis)
+                     return;
+-                m_remoteWCLayerTreeHostProxy->update(WTF::move(updateInfo), [this, weakThis = WTF::move(weakThis), stateID, willCallDisplayDidRefresh](std::optional<UpdateInfo> updateInfo) {
++                m_remoteWCLayerTreeHostProxy->update(WTF::move(updateInfo), [this, weakThis = WTF::move(weakThis), stateID, willCallDisplayDidRefresh](std::optional<UpdateInfo> updateInfo
++#if USE(SUMMIT)
++                    , bool needsFullUpdate
++#endif
++                ) {
+                     if (!weakThis)
+                         return;
++#if USE(SUMMIT)
++                    if (!needsFullUpdate)
++                        m_sendAllLayersDelay = 0_s;
++                    else if (!m_sendAllLayersTimer.isActive()) {
++                        // Painting everything again costs a lot: try less and
++                        // less often while the GPU process can't draw.
++                        m_sendAllLayersTimer.startOneShot(m_sendAllLayersDelay);
++                        m_sendAllLayersDelay = std::min(std::max(m_sendAllLayersDelay * 2, 50_ms), 2_s);
++                    }
++#endif
+                     if (updateInfo && stateID == m_backingStoreStateID) {
+                         ASSERT(willCallDisplayDidRefresh);
+                         send(Messages::DrawingAreaProxy::Update(m_backingStoreStateID, WTF::move(*updateInfo)));
+@@ -318,6 +341,22 @@ void DrawingAreaWC::sendUpdateAC()
+     }
+ }
+ 
++#if USE(SUMMIT)
++// The GPU process ended, or left out an update: the next one starts from
++// nothing (Summit #752).
++void DrawingAreaWC::sendAllLayers()
++{
++    m_sendAllLayersTimer.stop();
++    m_updateInfo = { };
++    m_updateInfo.isFullUpdate = true;
++    for (auto* layer = m_liveGraphicsLayers.head(); layer; layer = layer->next()) {
++        m_updateInfo.addedLayers.append(*layer->primaryLayerID());
++        layer->setNeedsFullUpdate();
++    }
++    triggerRenderingUpdate();
++}
++#endif
++
+ void DrawingAreaWC::updateRootLayerDeviceScaleFactor(WebCore::GraphicsLayer& layer)
+ {
+     TransformationMatrix m;
+diff --git a/Source/WebKit/WebProcess/WebPage/wc/DrawingAreaWC.h b/Source/WebKit/WebProcess/WebPage/wc/DrawingAreaWC.h
+index 9824f17..085f194 100644
+--- a/Source/WebKit/WebProcess/WebPage/wc/DrawingAreaWC.h
++++ b/Source/WebKit/WebProcess/WebPage/wc/DrawingAreaWC.h
+@@ -82,6 +82,9 @@ private:
+     void sendUpdateNonAC();
+     void updateRootLayers();
+     void updateRootLayerDeviceScaleFactor(WebCore::GraphicsLayer&);
++#if USE(SUMMIT)
++    void sendAllLayers();
++#endif
+ 
+     struct RootLayerInfo {
+         Ref<WebCore::GraphicsLayer> layer;
+@@ -96,6 +99,10 @@ private:
+     WCLayerFactory m_layerFactory;
+     DoublyLinkedList<GraphicsLayerWC> m_liveGraphicsLayers;
+     WebCore::Timer m_updateRenderingTimer;
++#if USE(SUMMIT)
++    WebCore::Timer m_sendAllLayersTimer;
++    Seconds m_sendAllLayersDelay;
++#endif
+ #if USE(SUMMIT) && PLATFORM(WIN)
+     RefPtr<WebCore::ImageBuffer> m_localUpdateBuffer;
+     WebCore::Timer m_releaseLocalBufferTimer;
+diff --git a/Source/WebKit/WebProcess/WebPage/wc/GraphicsLayerWC.cpp b/Source/WebKit/WebProcess/WebPage/wc/GraphicsLayerWC.cpp
+index e14c7b4..cabe894 100644
+--- a/Source/WebKit/WebProcess/WebPage/wc/GraphicsLayerWC.cpp
++++ b/Source/WebKit/WebProcess/WebPage/wc/GraphicsLayerWC.cpp
+@@ -536,6 +536,51 @@ void GraphicsLayerWC::noteLayerPropertyChanged(OptionSet<WCLayerChange> flags, S
+         client().notifyFlushRequired(this);
+ }
+ 
++#if USE(SUMMIT)
++// The GPU process has none of this layer: send every property and paint every
++// tile again with the next flush (Summit #752).
++void GraphicsLayerWC::setNeedsFullUpdate()
++{
++    // Without tiles, the coverage of the next flush makes them anew, all dirty.
++    m_tiledBacking->setSize(m_size);
++    OptionSet<WCLayerChange> changes {
++        WCLayerChange::Children,
++        WCLayerChange::MaskLayer,
++        WCLayerChange::ReplicaLayer,
++        WCLayerChange::Position,
++        WCLayerChange::AnchorPoint,
++        WCLayerChange::Size,
++        WCLayerChange::BoundsOrigin,
++        WCLayerChange::MasksToBounds,
++        WCLayerChange::ContentsRectClipsDescendants,
++        WCLayerChange::ShowDebugBorder,
++        WCLayerChange::ShowRepaintCounter,
++        WCLayerChange::ContentsVisible,
++        WCLayerChange::BackfaceVisibility,
++        WCLayerChange::Preserves3D,
++        WCLayerChange::SolidColor,
++        WCLayerChange::DebugBorderColor,
++        WCLayerChange::Opacity,
++        WCLayerChange::DebugBorderWidth,
++        WCLayerChange::RepaintCount,
++        WCLayerChange::ContentsRect,
++        WCLayerChange::Background,
++        WCLayerChange::Transform,
++        WCLayerChange::ChildrenTransform,
++        WCLayerChange::Filters,
++        WCLayerChange::ContentsClippingRect,
++    };
++    // A new layer has none of these.
++    if (!m_backdropFilters.isEmpty())
++        changes.add({ WCLayerChange::BackdropFilters, WCLayerChange::BackdropFiltersRect });
++    if (m_platformLayer)
++        changes.add(WCLayerChange::PlatformLayer);
++    if (m_hostIdentifier)
++        changes.add(WCLayerChange::RemoteFrame);
++    noteLayerPropertyChanged(changes);
++}
++#endif
++
+ void GraphicsLayerWC::flushCompositingState(const FloatRect& passedVisibleRect)
+ {
+     // passedVisibleRect doesn't contain the scrollbar area. Inflate it.
+diff --git a/Source/WebKit/WebProcess/WebPage/wc/GraphicsLayerWC.h b/Source/WebKit/WebProcess/WebPage/wc/GraphicsLayerWC.h
+index bf335be..2b5fd26 100644
+--- a/Source/WebKit/WebProcess/WebPage/wc/GraphicsLayerWC.h
++++ b/Source/WebKit/WebProcess/WebPage/wc/GraphicsLayerWC.h
+@@ -51,6 +51,9 @@ public:
+     ~GraphicsLayerWC() override;
+ 
+     void clearObserver() { m_observer = nullptr; }
++#if USE(SUMMIT)
++    void setNeedsFullUpdate();
++#endif
+ 
+     // GraphicsLayer
+     NODELETE std::optional<WebCore::PlatformLayerIdentifier> primaryLayerID() const override;
+diff --git a/Source/WebKit/WebProcess/WebPage/wc/WCUpdateInfo.h b/Source/WebKit/WebProcess/WebPage/wc/WCUpdateInfo.h
+index cf0ba75..4e23989 100644
+--- a/Source/WebKit/WebProcess/WebPage/wc/WCUpdateInfo.h
++++ b/Source/WebKit/WebProcess/WebPage/wc/WCUpdateInfo.h
+@@ -128,6 +128,11 @@ struct WCUpdateInfo {
+     Vector<WebCore::PlatformLayerIdentifier> addedLayers;
+     Vector<WebCore::PlatformLayerIdentifier> removedLayers;
+     Vector<WCLayerUpdateInfo> changedLayers;
++#if USE(SUMMIT)
++    // Every layer the page has, with all its properties: for a GPU process
++    // that has none of them, or lost some (Summit #752).
++    bool isFullUpdate { false };
++#endif
+ };
+ 
+ } // namespace WebKit
+diff --git a/Source/WebKit/WebProcess/WebPage/wc/WCUpdateInfo.serialization.in b/Source/WebKit/WebProcess/WebPage/wc/WCUpdateInfo.serialization.in
+index 9337647..c121069 100644
+--- a/Source/WebKit/WebProcess/WebPage/wc/WCUpdateInfo.serialization.in
++++ b/Source/WebKit/WebProcess/WebPage/wc/WCUpdateInfo.serialization.in
+@@ -116,6 +116,9 @@ struct WebKit::WCUpdateInfo {
+     Vector<WebCore::PlatformLayerIdentifier> addedLayers;
+     Vector<WebCore::PlatformLayerIdentifier> removedLayers;
+     Vector<WebKit::WCLayerUpdateInfo> changedLayers;
++#if USE(SUMMIT)
++    bool isFullUpdate;
++#endif
+ }
+ 
+ #endif
