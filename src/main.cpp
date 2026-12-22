@@ -971,6 +971,19 @@ public:
                 "OK"))->Go(nullptr);
             return;
         }
+        // An extension package dropped on a window (#734): the question of
+        // the Extensions window, as for one chosen there.
+        if (message->what == summit::kDropExtension) {
+            entry_ref ref;
+            if (fQuitting || !fInstaller || !fExtensions || message->FindRef("refs", &ref) != B_OK) return;
+            const BPath path(&ref);
+            if (path.InitCheck() != B_OK) return;
+            ShowExtensions();
+            if (fExtensions->IsReady() && !fInstaller->IsBusy()) fInstaller->Import(path.Path());
+            else (new BAlert("Extensions", "Please finish the current extension operation before starting another installation.",
+                "OK"))->Go(nullptr);
+            return;
+        }
         if (message->what == summit::kOpenExtensionOptions) {
             const std::string extension = message->GetString("extension_identifier", "");
             if (fExtensions) {
@@ -1538,6 +1551,8 @@ public:
                     const auto before = tabs;
                     tabs.newTabsNextToCurrent = message->GetBool("tabs_next_to_current", false);
                     tabs.returnToOpener = message->GetBool("tabs_return_to_opener", false);
+                    tabs.hoverCards = message->GetBool("tabs_hover_cards", tabs.hoverCards);
+                    tabs.switcherCards = message->GetBool("tabs_switcher_cards", tabs.switcherCards);
                     tabs.unreadBadges = message->GetBool("tabs_unread_badges", true);
                     tabs.closeUnusedHours = summit::CloseUnusedHours(message->GetInt32("tabs_close_unused_hours", 0));
                     tabs.pinnedClose = summit::PinnedCloseName(summit::ParsePinnedClose(message->GetString("tabs_pinned_close", "")));
@@ -5003,6 +5018,8 @@ private:
             state.pinnedClose = tabs.pinnedClose;
             state.linkPreviewClick = tabs.linkPreviewClick;
             state.switchToOpen = tabs.switchToOpen;
+            state.hoverCards = tabs.hoverCards;
+            state.switcherCards = tabs.switcherCards;
         }
         state.backgroundNotifications = fShared->Read([](const summit::Profile& profile) { return profile.backgroundNotifications; });
         std::tie(state.mcpPrivateWindows, state.automationAllowed) = fShared->Read([](const summit::Profile& profile) {
@@ -5098,6 +5115,8 @@ private:
             state.AddInt32("tabs_close_unused_hours", profile.tabPreferences.closeUnusedHours);
             state.AddString("tabs_pinned_close", profile.tabPreferences.pinnedClose.c_str());
             state.AddString("tabs_preview_click", profile.tabPreferences.linkPreviewClick.c_str());
+            state.AddBool("tabs_hover_cards", profile.tabPreferences.hoverCards);
+            state.AddBool("tabs_switcher_cards", profile.tabPreferences.switcherCards);
             state.AddString("tabs_switch_to_open", profile.tabPreferences.switchToOpen.c_str());
             state.AddBool("background_notifications", profile.backgroundNotifications);
             state.AddString("interface_style", profile.interfaceStyle.c_str());

@@ -123,6 +123,9 @@ void BrowserWindow::ReadTabPreferences()
 {
     fTabPrefs = fShared->Read([](const Profile& profile) { return profile.tabPreferences; });
     PublishOpenTabs();
+    if (fTabStrip) fTabStrip->SetHoverCards(fTabPrefs.hoverCards);
+    if (!fTabPrefs.hoverCards) CloseTabCard();
+    if (!WantsTabPictures()) ForgetTabPictures();
 }
 
 uint32 BrowserWindow::PreviewModifiers() const

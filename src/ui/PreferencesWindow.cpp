@@ -181,6 +181,11 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
     fPinnedClose = choices("pinned-close", {{"Unloads it and goes back to its page", "reset"}, {"Unloads it", "unload"},
         {"Closes it", "close"}}, state.pinnedClose);
     fPreviewClick = choices("preview-click", {{"Shift-click", "shift"}, {"Option-click", "alt"}, {"Off", "off"}}, state.linkPreviewClick);
+    // Cards of tabs (#713, #714).
+    fSwitcherCards = new BCheckBox("tab-switcher", "Show cards of the tabs while Ctrl+Tab is held", new BMessage(tabPreferenceChanged));
+    fSwitcherCards->SetValue(state.switcherCards ? B_CONTROL_ON : B_CONTROL_OFF);
+    fHoverCards = new BCheckBox("tab-cards", "Show a card with the page when pointing at a tab", new BMessage(tabPreferenceChanged));
+    fHoverCards->SetValue(state.hoverCards ? B_CONTROL_ON : B_CONTROL_OFF);
     // Switch to the open tab (#731).
     fSwitchToOpen = choices("switch-open", {{"Open it in a new tab", "off"}, {"Switch to its tab in this window", "window"},
         {"Switch to its tab in any window", "all"}}, state.switchToOpen);
@@ -351,6 +356,8 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
         .AddStrut(6)
         .Add(SectionTitle("tabs-title", "Tabs"))
         .AddGroup(B_VERTICAL, 4).SetInsets(12, 0, 0, 0)
+            .Add(fHoverCards)
+            .Add(fSwitcherCards)
             .Add(fTabsNextToCurrent)
             .Add(fReturnToOpener)
             .AddGroup(B_HORIZONTAL, 0)
@@ -1768,6 +1775,8 @@ void PreferencesWindow::SendTabPreferences()
     changed.AddInt32("tabs_close_unused_hours", atoi(marked(fCloseUnused)));
     changed.AddString("tabs_pinned_close", marked(fPinnedClose));
     changed.AddString("tabs_preview_click", marked(fPreviewClick));
+    changed.AddBool("tabs_hover_cards", fHoverCards->Value() == B_CONTROL_ON);
+    changed.AddBool("tabs_switcher_cards", fSwitcherCards->Value() == B_CONTROL_ON);
     changed.AddString("tabs_switch_to_open", marked(fSwitchToOpen));
     fOwner.SendMessage(&changed);
 }
@@ -1782,6 +1791,8 @@ void PreferencesWindow::ShowTabPreferences(const BMessage& message)
     if (message.FindBool("tabs_next_to_current", &flag) == B_OK) fTabsNextToCurrent->SetValue(flag ? B_CONTROL_ON : B_CONTROL_OFF);
     if (message.FindBool("tabs_return_to_opener", &flag) == B_OK) fReturnToOpener->SetValue(flag ? B_CONTROL_ON : B_CONTROL_OFF);
     if (message.FindBool("tabs_unread_badges", &flag) == B_OK) fUnreadBadges->SetValue(flag ? B_CONTROL_ON : B_CONTROL_OFF);
+    if (message.FindBool("tabs_hover_cards", &flag) == B_OK) fHoverCards->SetValue(flag ? B_CONTROL_ON : B_CONTROL_OFF);
+    if (message.FindBool("tabs_switcher_cards", &flag) == B_OK) fSwitcherCards->SetValue(flag ? B_CONTROL_ON : B_CONTROL_OFF);
     if (int32 hours = 0; message.FindInt32("tabs_close_unused_hours", &hours) == B_OK) mark(fCloseUnused, std::to_string(hours));
     if (const char* text = nullptr; message.FindString("tabs_pinned_close", &text) == B_OK && text) mark(fPinnedClose, text);
     if (const char* text = nullptr; message.FindString("tabs_preview_click", &text) == B_OK && text) mark(fPreviewClick, text);

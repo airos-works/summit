@@ -147,7 +147,7 @@ team_id RunningProfileTeam(const std::string& id)
     return LockHolder(ProfileDirectory(id));
 }
 
-status_t StartProfile(const std::string& id, bool newWindow, std::string& error)
+status_t StartProfile(const std::string& id, bool newWindow, std::string& error, const std::string& url)
 {
     const auto profiles = KnownProfiles();
     const auto found = std::find_if(profiles.entries.begin(), profiles.entries.end(), [&](const auto& entry) { return entry.id == id; });
@@ -156,11 +156,12 @@ status_t StartProfile(const std::string& id, bool newWindow, std::string& error)
         return B_BAD_VALUE;
     }
     if (const team_id team = RunningProfileTeam(id); team >= 0) {
-        BMessage start(newWindow ? uint32(B_ARGV_RECEIVED) : uint32(B_SILENT_RELAUNCH));
-        if (newWindow) {
+        const bool arguments = newWindow || !url.empty();
+        BMessage start(arguments ? uint32(B_ARGV_RECEIVED) : uint32(B_SILENT_RELAUNCH));
+        if (arguments) {
             start.AddInt32("argc", 2);
             start.AddString("argv", "Summit");
-            start.AddString("argv", kNewWindowArgument);
+            start.AddString("argv", url.empty() ? kNewWindowArgument : url.c_str());
         }
         SendToTeam(team, start);
         be_roster->ActivateApp(team);
@@ -175,6 +176,7 @@ status_t StartProfile(const std::string& id, bool newWindow, std::string& error)
         return B_ENTRY_NOT_FOUND;
     }
     std::vector<std::string> arguments { executable, "--profile", directory.string() };
+    if (!url.empty()) arguments.push_back(url);
     // The environment of this Summit, except that a debugging server set up
     // in it (SUMMIT_MCP_PORT, as test runs do) moves to a port of the
     // profile's own: the base port plus the profile's place in the list.

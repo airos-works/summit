@@ -30,6 +30,8 @@ struct TaskSnapshot {
     std::map<std::string, std::pair<BMessenger, int64>> tabTargets;
 };
 TaskSnapshot TakeTaskSnapshot();
+// The RAM of a team's areas. Any thread.
+int64 ResidentBytes(team_id team);
 std::vector<energy::TaskRow> TaskRowsBetween(const TaskSnapshot& before, const TaskSnapshot& now);
 
 class TaskManagerWindow final : public BWindow {

@@ -324,6 +324,15 @@ struct MediaCardLabel {
             && cameraMuted == other.cameraMuted && microphone == other.microphone && microphoneMuted == other.microphoneMuted;
     }
 };
+// What a drop on the window holds (#734): pages to open, and extension packages.
+struct DroppedItems {
+    std::vector<std::string> urls;
+    std::vector<entry_ref> packages;
+};
+DroppedItems ReadDroppedItems(const BMessage&);
+// Tells the source of a drag that its data was taken.
+void AcceptPageDrop(BMessage&);
+
 class TabStrip : public BView {
 public:
     TabStrip();
@@ -343,6 +352,8 @@ public:
     // when it is not in sight. For testing drags (MCP strip_drag).
     BRect TabFrame(int64 id) const;
     bool Vertical() const { return fVertical; }
+    // The window shows a card for the tab under the pointer (#713).
+    void SetHoverCards(bool on) { fHoverCards = on; }
     // Its edge is being dragged: it keeps the state the drag gave it.
     bool Resizing() const { return fResizing; }
     // A tab is being dragged (Compact Mode keeps the chrome shown, #630).
@@ -485,6 +496,17 @@ private:
     std::vector<StripTab> fTabs;
     int64 fSelected = 0;
     int64 fHoverClose = 0;
+    int64 fHoverTab = 0;
+    // Pages dragged over the strip (#734): the tab they would go before (as
+    // an index; the number of tabs: at the end), or -1.
+    int32 fPageDrop = -1;
+    int32 PageDropPlace(BPoint where) const;
+    void SetPageDrop(int32 place);
+    void DrawPageDrop(const Layout&);
+    // The tab a drag rests on is shown after a moment.
+    int64 fRestTab = 0;
+    std::unique_ptr<BMessageRunner> fRestRunner;
+    bool fHoverCards = false;
     bool fHoverNewTab = false, fHoverList = false;
     int fHoverArrow = 0;
     // A press on a tab that may become a drag.

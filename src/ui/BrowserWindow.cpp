@@ -19,6 +19,7 @@
 #include "Containers.h"
 #include "FaviconCache.h"
 #include "AddressSuggestions.h"
+#include "TabCards.h"
 #if SUMMIT_MODERN_WEBKIT
 #include "ExtensionController.h"
 #endif
@@ -1227,11 +1228,24 @@ private:
     }
 };
 #endif
-struct WindowEntry { BMessenger window; uint64 key; std::string title; bool privateBrowsing = false; };
+// takesTabs: an ordinary browser window, not a web app's or a pop-up.
+struct WindowEntry { BMessenger window; uint64 key; std::string title; bool privateBrowsing = false, tor = false, takesTabs = false; };
 std::mutex sWindowListLock;
 std::vector<WindowEntry> sWindowList;
 std::atomic<int32> sOpenWindows { 0 };
 }
+#if SUMMIT_MODERN_WEBKIT
+std::vector<BrowserWindow::PeerWindow> BrowserWindow::PeerWindows() const
+{
+    std::vector<PeerWindow> others;
+    std::lock_guard lock(sWindowListLock);
+    for (const auto& entry : sWindowList)
+        if (entry.key != fKey && entry.takesTabs && entry.privateBrowsing == fPrivate && entry.tor == fTor)
+            others.push_back({ entry.window, entry.key, entry.title });
+    std::sort(others.begin(), others.end(), [](const auto& a, const auto& b) { return a.key < b.key; });
+    return others;
+}
+#endif
 int32 BrowserWindow::CountOpenWindows() { return sOpenWindows.load(); }
 bool BrowserWindow::FocusAnotherWindow()
 {
@@ -1436,7 +1450,12 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
     ++sOpenWindows;
     {
         std::lock_guard lock(sWindowListLock);
-        sWindowList.push_back({BMessenger(this), fKey, "Summit", fPrivate});
+        WindowEntry entry { BMessenger(this), fKey, "Summit", fPrivate };
+#if SUMMIT_MODERN_WEBKIT
+        entry.tor = fTor;
+        entry.takesTabs = !fPopup && fWebApp.empty();
+#endif
+        sWindowList.push_back(std::move(entry));
     }
 #if SUMMIT_MODERN_WEBKIT
     McpRegisterWindow({BMessenger(this), fKey, fPrivate});
@@ -1710,10 +1729,16 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
     AddItem(fWindowMenu, "Previous Tab", kPreviousTab);
     AddItem(fWindowMenu, "Move Tab to New Window", kMoveTabToNewWindow);
 #if SUMMIT_MODERN_WEBKIT
+    if (fWebApp.empty()) {
+        fMoveTabMenu = new BMenu("Move Tab to Window");
+        fWindowMenu->AddItem(new BMenuItem(fMoveTabMenu));
+        AddItem(fWindowMenu, "Merge All Windows", kMergeWindows);
+    }
     // Names, icons, sorting into groups and undoing changes (#712, #723, #724).
     if (fWebApp.empty()) {
         AddItem(fWindowMenu, "Rename Tab…", kRenameTab);
         AddItem(fWindowMenu, "Change Tab Icon…", kChangeTabIcon);
+        AddItem(fWindowMenu, "Show Tab Details", kShowTabCard);
         AddItem(fWindowMenu, "Tidy Tabs", kTidyTabs);
         AddItem(fWindowMenu, "Undo Tab Change", kUndoTabChange);
         AddItem(fWindowMenu, "Redo Tab Change", kRedoTabChange);
@@ -1790,6 +1815,9 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
     fShieldButton = static_cast<AddressControl*>(fAddress)->Shield();
 #endif
     fTabStrip = new TabStrip();
+#if SUMMIT_MODERN_WEBKIT
+    fTabStrip->SetHoverCards(fTabPrefs.hoverCards);
+#endif
     fProgress = new ProgressLine();
     fBookmarksBar = new BookmarksBar();
     fBookmarksBar->SetMenusCancelled(&fMenusCancelled);
@@ -2218,6 +2246,7 @@ BrowserWindow::~BrowserWindow()
     fShared->RemoveListener(BMessenger(this));
 #if SUMMIT_MODERN_WEBKIT
     fClosingWindow = true;
+    QuitTabCards();
     PublishOpenTabs();
 #endif
     {
@@ -3356,6 +3385,8 @@ void BrowserWindow::SelectTab(int64 id, bool forClose, const std::set<int64>& hi
             if (auto* previous = FindTabByID(fSelected); previous && !forClose) UpdateSessionState(*previous);
             // Left now: its last use (#633).
             if (auto* previous = FindTabByID(fSelected); previous && !fRestoringSession) previous->lastUsed = TabUseNow();
+            CloseTabCard();
+            if (!forClose) TabLeft(fSelected);
 #endif
         }
         for (auto& tab : fTabs)
@@ -4968,19 +4999,23 @@ bool BrowserWindow::CycleTabKey(const BMessage& message)
     if (fTabCycle.Active()) {
         if (key == B_ESCAPE || message.what == B_MOUSE_DOWN || fLocked) {
             fTabCycle.Cancel();
+            HideTabSwitcher();
             fStatus->SetText("");
             return key == B_ESCAPE;
         }
         if ((message.what == B_MODIFIERS_CHANGED || message.what == B_UNMAPPED_KEY_UP || message.what == B_KEY_UP)
             && !(mods & B_CONTROL_KEY)) {
             fStatus->SetText("");
-            if (auto id = fTabCycle.Finish(RecentTabIDs()); id && id != fSelected) SelectTab(id);
+            HideTabSwitcher();
+            if (auto id = fTabCycle.Finish(CycleTabIDs()); id && id != fSelected) SelectTab(id);
             return false;
         }
     }
     if (key != B_TAB || !(mods & B_CONTROL_KEY) || (mods & (B_COMMAND_KEY | B_OPTION_KEY)) || fLocked
-        || !fShared->Read([](const Profile& profile) { return profile.recentTabOrder; })) return false;
-    const auto id = fTabCycle.Step(RecentTabIDs(), mods & B_SHIFT_KEY);
+        || (!fTabPrefs.switcherCards && !fShared->Read([](const Profile& profile) { return profile.recentTabOrder; }))) return false;
+    const auto id = fTabCycle.Step(CycleTabIDs(), mods & B_SHIFT_KEY);
+    if (id) TabCycleStepped();
+    else HideTabSwitcher();
     if (const auto* tab = FindTabByID(id)) {
         const auto shown = TabListTitle(*tab);
         const auto name = shown.empty() ? DisplayURL(tab->ShownURL()) : shown;
@@ -5479,7 +5514,8 @@ void BrowserWindow::WindowActivated(bool active)
     BrowserWindowBase::WindowActivated(active);
     UpdatePulse();
 #if SUMMIT_MODERN_WEBKIT
-    if (!active && fTabCycle.Active()) { fTabCycle.Cancel(); fStatus->SetText(""); }
+    if (!active && fTabCycle.Active()) { fTabCycle.Cancel(); HideTabSwitcher(); fStatus->SetText(""); }
+    if (!active && fCardTab && !fCardFocused) CloseTabCard();
     if (fTabStrip && fExtensionColors.HasUInt32("frame_inactive")) fTabStrip->Invalidate();
 #endif
     SyncBrowserWindow();
@@ -5756,6 +5792,7 @@ void BrowserWindow::ProfileChanged(const BMessage& message)
         fClosedTabs.clear();
 #if SUMMIT_MODERN_WEBKIT
         ClearTabChanges();
+        ForgetTabPictures();
         ReportHeldContainers();
 #endif
         // So are the privacy statistics of the time cleared (#342).
@@ -5929,6 +5966,7 @@ void BrowserWindow::ShowTabMenu(const BMessage& message, const BMessage* items)
     menu->AddItem(pin);
     menu->AddItem(item("Rename Tab…", kRenameTab));
     menu->AddItem(item("Change Tab Icon…", kChangeTabIcon));
+    menu->AddItem(item("Show Tab Details", kShowTabCard));
     if (clicked && clicked->pinned && !clicked->offTheRecord) {
         if (!clicked->pinTarget.empty() && clicked->pinTarget != clicked->url) {
             const auto label = "Back to Pinned Page · " + AddressHost(clicked->pinTarget);
@@ -6089,6 +6127,9 @@ void BrowserWindow::ShowTabMenu(const BMessage& message, const BMessage* items)
     auto* move = item("Move Tab to New Window", kMoveTabToNewWindow);
     move->SetEnabled(fTabs.size() > 1);
     menu->AddItem(move);
+#if SUMMIT_MODERN_WEBKIT
+    if (clicked) AddMoveTabItems(menu, *clicked);
+#endif
     menu->AddSeparatorItem();
     menu->AddItem(item("Close Tab", kCloseTab));
     auto* others = item("Close Other Tabs", kCloseOtherTabs);
@@ -7112,6 +7153,16 @@ void BrowserWindow::RebuildDynamicMenus()
         else add(fBookmarksMenu, {child.url, child.title});
     }
     if (auto* item = fWindowMenu->FindItem(kMoveTabToNewWindow)) item->SetEnabled(fTabs.size() > 1);
+#if SUMMIT_MODERN_WEBKIT
+    if (fMoveTabMenu) {
+        const auto others = PeerWindows();
+        clear(fMoveTabMenu, 0);
+        FillMoveTabMenu(fMoveTabMenu, 0, others);
+        const auto* selected = ActiveTab();
+        fMoveTabMenu->Superitem()->SetEnabled(!others.empty() && selected && !selected->offTheRecord);
+        if (auto* item = fWindowMenu->FindItem(kMergeWindows)) item->SetEnabled(!others.empty());
+    }
+#endif
     // Every browser window, the current one marked, as in other Haiku applications.
     clear(fWindowMenu, fWindowMenuFixed);
     std::vector<WindowEntry> windows;
@@ -8485,6 +8536,9 @@ void BrowserWindow::MessageReceived(BMessage* message)
         case kTabHygiene: TabHygieneCommand(*message); break;
         case kRenameTab: case kChangeTabIcon: ShowRenameTab(message->GetInt64("id", 0), message->what == kChangeTabIcon); break;
         case kTabNamed: TabNamed(*message); break;
+        case kTabHover: case kTabCardTimer: case kTabCardClosed: case kShowTabCard: case kTabSwitcherTimer: case kTabSwitcherPick:
+        case kTabCardRefresh: case kTakeLeftPicture: case kPagePicture: TabCardMessage(*message); break;
+        case kMoveTabToWindow: case kMoveTabToProfile: case kMergeWindows: case kMoveAllTabs: case kDropPages: TabMoveMessage(*message); break;
         case kTidyTabs: TidyTabs(); break;
         case kGoToOpenTab: {
             const std::string url = message->GetString("url", "");
@@ -9121,13 +9175,19 @@ void BrowserWindow::MessageReceived(BMessage* message)
             }
             fOpenPanel->Show(); break;
         case B_SIMPLE_DATA:
-            // Files dropped on the tab strip or the toolbar (a page takes its
-            // own drops) open in new tabs, as in other browsers.
-            if (!message->WasDropped() || !message->HasRef("refs")) {
-                BrowserWindowBase::MessageReceived(message);
+            // Files and links dropped on the toolbar (a page and the tab strip
+            // take their own drops) open in new tabs, as in other browsers.
+#if SUMMIT_MODERN_WEBKIT
+            if (message->WasDropped() && DropItems(*message, 0)) break;
+#else
+            if (message->WasDropped() && message->HasRef("refs")) {
+                message->what = B_REFS_RECEIVED;
+                PostMessage(message);
                 break;
             }
-            [[fallthrough]];
+#endif
+            BrowserWindowBase::MessageReceived(message);
+            break;
         case B_REFS_RECEIVED: {
             entry_ref ref;
             for (int32 i = 0; message->FindRef("refs", i, &ref) == B_OK; ++i)

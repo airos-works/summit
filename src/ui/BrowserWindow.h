@@ -78,6 +78,8 @@ class VpnButton;
 class ZoomButton;
 class BookmarksBar;
 class AddressSuggestions;
+class TabCardWindow;
+class TabSwitcherWindow;
 struct SuggestionRow;
 class FaviconCache;
 class SharedProfile;
@@ -456,6 +458,8 @@ private:
         // desktop site (the desktop user agent) rather than the mobile one.
         std::shared_ptr<BBitmap> picture;
         std::string pictureURL;
+        // The address a picture was last asked for (desktop, TabCards.h).
+        std::string pictureAsked;
         uint64_t pictureOrder = 0;
         bool desktopSite = false;
         // The page area says why the last page could not be loaded (#89):
@@ -1371,6 +1375,54 @@ private:
     std::string fSpace;
     BMenu* fSpacesMenu = nullptr;
     bool SpacesOn() const;
+    // Move Tab to Window or Profile, Merge All Windows (#733) and pages and
+    // extension packages dropped on the window (#734): BrowserWindowTabMoves.cpp.
+    struct PeerWindow { BMessenger window; uint64 key; std::string title; };
+    // The windows this one can give tabs to: private ones only among
+    // themselves, and those with Tor.
+    std::vector<PeerWindow> PeerWindows() const;
+    void FillMoveTabMenu(BMenu* menu, int64 id, const std::vector<PeerWindow>& others);
+    void AddMoveTabItems(BMenu* menu, const Tab& tab);
+    void MoveAllTabs(const BMessenger& target);
+    void MoveTabToProfile(int64 id, const std::string& profile);
+    // False when the message holds nothing to open.
+    bool DropItems(const BMessage& message, int64 before);
+    void OpenDroppedPages(const std::vector<std::string>& urls, int64 before);
+    bool TabMoveMessage(const BMessage& message);
+    BMenu* fMoveTabMenu = nullptr;
+    // DetachTab as part of Merge All Windows: groups go along, and the other
+    // window keeps the tab it shows.
+    bool fMergingAway = false;
+    // The card of the tab under the pointer (#713), the cards while Ctrl+Tab
+    // is held (#714) and their pictures of pages: small, in memory only, at
+    // most 8 MB a window, never of private or Tor windows
+    // (BrowserWindowTabCards.cpp, TabCards.h).
+    bool WantsTabPictures() const;
+    void RequestTabPicture(int64 id);
+    void TabLeft(int64 id);
+    void TabPictureTaken(const BMessage& message);
+    std::shared_ptr<const BBitmap> TabPicture(const Tab& tab) const;
+    void ForgetTabPictures();
+    void ShowTabCard(int64 id, bool focus);
+    void CloseTabCard();
+    void TabHovered(int64 id);
+    void TabCardTimer(const BMessage& message);
+    std::vector<int64> CycleTabIDs();
+    void TabCycleStepped();
+    void ShowTabSwitcher();
+    void HideTabSwitcher();
+    void QuitTabCards();
+    // Their messages: true when message was one.
+    bool TabCardMessage(const BMessage& message);
+    TabCardWindow* fTabCard = nullptr;
+    TabSwitcherWindow* fTabSwitcher = nullptr;
+    int64 fHoverTab = 0, fCardTab = 0;
+    bool fCardFocused = false, fSwitcherShown = false;
+    int32 fCardSerial = 0;
+    BRect fCardAnchor;
+    bigtime_t fCardDrawn = 0;
+    uint64_t fPictureOrder = 0;
+    std::unique_ptr<BMessageRunner> fCardRunner, fSwitcherRunner, fPictureRunner;
     // Names, icons, Tidy Tabs and Undo Tab Change (#712, #723, #724;
     // BrowserWindowTabChanges.cpp, core TabOrganizer.h and ChangeStack.h).
     // The strip as an undo goes back to it: its tabs in order, with what a
@@ -2210,7 +2262,7 @@ private:
     }
     BView* fTabRow;
     BView* fBookmarksRow;
-    TabStrip* fTabStrip;
+    TabStrip* fTabStrip = nullptr;
     BookmarksBar* fBookmarksBar;
     BCardLayout* fCards;
     BView* fPages;

@@ -55,7 +55,8 @@ team_id RunningProfileTeam(const std::string& id);
 // Opens a window of profile id in its Summit, which is started if it is not
 // running (another profile's), or activated only (newWindow false). Not for
 // this process's own profile.
-status_t StartProfile(const std::string& id, bool newWindow, std::string& error);
+// With url, that page opens in a tab there instead.
+status_t StartProfile(const std::string& id, bool newWindow, std::string& error, const std::string& url = {});
 // Sends kProfilesChanged to every running profile's Summit, this one's too.
 void BroadcastProfilesChanged();
 // File › Quit quits every profile's Summit: asks the others.

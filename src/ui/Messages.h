@@ -285,6 +285,18 @@ constexpr uint32 kWindowCloseCancelled = 'wccn';
 constexpr uint32 kWindowActivated = 'wact';
 constexpr uint32 kActivateWindow = 'awin';
 constexpr uint32 kMoveTabToNewWindow = 'mtnw';
+// Move Tab to Window: tab "id" (none: the selected one) into "target"; Move
+// Tab to Profile: its address into the profile "profile" (#733).
+constexpr uint32 kMoveTabToWindow = 'mtwn';
+constexpr uint32 kMoveTabToProfile = 'mtpf';
+// Merge All Windows, and to each of the others: all tabs into "target".
+constexpr uint32 kMergeWindows = 'mgwn';
+constexpr uint32 kMoveAllTabs = 'mgtb';
+// Pages dropped on the window's strip or toolbar (#734): "url"s, before the
+// tab "before" (0: at the end).
+constexpr uint32 kDropPages = 'drpg';
+// To the application: extension packages dropped on "window" ("refs").
+constexpr uint32 kDropExtension = 'drex';
 constexpr uint32 kDuplicateTab = 'dtab';
 constexpr uint32 kCloseOtherTabs = 'cotb';
 constexpr uint32 kReloadTab = 'rtbx';

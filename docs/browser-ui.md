@@ -264,6 +264,39 @@ air/OS and Haiku, `src/ui/BrowserWindowTabChanges.cpp`; the rules are in [tabs-a
   window or in any window, for links from other applications and links that open a new tab. Middle clicks, Open Link in New
   Tab and `window.open()` always open one. Private and Tor windows and web apps are left out.
 
+## Tab cards and the tab switcher (#713, #714)
+
+air/OS and Haiku, `src/ui/BrowserWindowTabCards.cpp` and `TabCards.h`.
+
+- Resting on a tab for 0.45 s shows a card below it (beside it with vertical tabs, never over the strip): title, address, a
+  picture of the page unless the page is on the screen, whether the tab is unloaded, plays or captures, the memory of its
+  web process (and how many other tabs of the window share that process), Pin Tab and Mute Tab. It goes to the next tab at
+  once and closes when the pointer is over neither the tab nor the card. **Show Tab Details** in the tab and Window menus
+  opens it with the focus, for the keyboard; Escape closes it.
+- Ctrl+Tab held for 0.18 s shows the window's tabs as cards; releasing Ctrl selects, Escape cancels, a click picks. A quick
+  press shows no cards. The order is the strip's, or the most recently used first with Preferences › General › **Cycle
+  through recently used tabs with Ctrl+Tab**.
+- Both have a switch in Preferences › General › Tabs (`tabPreferences.hoverCards`, `tabPreferences.switcherCards`).
+- Pictures: the web process paints the visible part of the page 288 pixels wide (`BWebKitView::TakePicture()`), 0.7 s after
+  its tab was left, so that the next tab does not wait for it, or when a card needs one. They are in memory only, at most
+  8 MB a window (the oldest go first), go with the history, and are never taken of private or Tor windows (the engine
+  refuses as well) or off-the-record visits.
+
+## Tabs between windows, and drops (#733, #734)
+
+air/OS and Haiku, `src/ui/BrowserWindowTabMoves.cpp`.
+
+- **Move Tab to Window** (tab and Window menus, while there is another window) lists the other windows by the tab each shows;
+  **Merge All Windows** (Window menu, address field) brings every other window's tabs into this one. The pages move with
+  their history, groups, names and pins. Private windows only take tabs of private ones, and windows with Tor of those with
+  Tor; web app windows and pop-ups are left alone, and so are off-the-record tabs.
+- **Move Tab to Profile** (tab menu, with more than one profile) opens the address in the other profile and closes the tab: a
+  profile has its own cookies, so the page itself cannot move. Not in private windows.
+- Files, links and addresses dropped on the tab strip or sidebar open in new tabs at the line shown there (in the group, when
+  dropped between two of its tabs; after the pinned tabs otherwise); on the toolbar, at the end. A drag that rests half a
+  second on a tab shows it, for a drop on its page. A dropped extension package (`.crx`, `.xpi`, a `.zip` or folder with a
+  manifest) starts the install question of the Extensions window, with its usual rules.
+
 ## Commands in the address field (#631)
 
 The address field doubles as a command palette (as Zen's and Arc's

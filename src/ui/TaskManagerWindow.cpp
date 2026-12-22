@@ -23,6 +23,13 @@ namespace {
 constexpr uint32 kRefresh = 'tmrf', kSelected = 'tmsl', kEnd = 'tmen', kUnload = 'tmun', kReload = 'tmrl', kShow = 'tmsh';
 constexpr bigtime_t kPeriod = 2000000;
 
+class TaskRow final : public BRow {
+public:
+    explicit TaskRow(size_t index) : fIndex(index) { }
+    size_t fIndex;
+};
+}
+
 // Resident memory, as ProcessController counts it: the RAM of the team's
 // areas, without the screen buffer every web process maps from app_server.
 int64 ResidentBytes(team_id team)
@@ -33,13 +40,6 @@ int64 ResidentBytes(team_id team)
     while (get_next_area_info(team, &cookie, &area) == B_OK)
         if (std::strcmp(area.name, "direct present back buffer")) bytes += area.ram_size;
     return bytes;
-}
-
-class TaskRow final : public BRow {
-public:
-    explicit TaskRow(size_t index) : fIndex(index) { }
-    size_t fIndex;
-};
 }
 
 TaskSnapshot TakeTaskSnapshot()

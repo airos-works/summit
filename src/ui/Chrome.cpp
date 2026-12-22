@@ -27,6 +27,8 @@
 #if SUMMIT_MODERN_WEBKIT
 #include "BrowserWindow.h"
 #include "ExtensionInstaller.h"
+#include "TabCards.h"
+#include "core/ExtensionPackage.h"
 #include "Vpn.h"
 #include <WebKit/WebKitView.h>
 #include <cstring>
@@ -1509,6 +1511,7 @@ void TabStrip::Draw(BRect update)
     if (fVertical || HaikuInterfaceStyle()) DrawHaiku(update);
     else DrawSafari(update);
     if (fDropOn) DrawDropTarget(ComputeLayout());
+    if (fPageDrop >= 0) DrawPageDrop(ComputeLayout());
 }
 std::pair<size_t, size_t> TabStrip::EntryOf(size_t index) const
 {
@@ -2638,6 +2641,19 @@ void TabStrip::MouseUp(BPoint where)
 }
 namespace {
 bool DraggedPage(const BMessage*, std::string& url, std::string& title, int64& id);
+constexpr uint32 kTabDragRest = 'tdrs';
+bool IsExtensionPackage(const BPath& path)
+{
+    const std::string name = path.Leaf();
+    auto ends = [&](const char* suffix) { const size_t n = std::strlen(suffix); return name.size() > n && !strcasecmp(name.c_str() + name.size() - n, suffix); };
+    if (ends(".crx") || ends(".xpi")) return true;
+#if SUMMIT_MODERN_WEBKIT
+    if (ends(".zip")) return bool(ReadExtensionPackageFile(path.Path(), "manifest.json"));
+#endif
+    BPath manifest(path.Path(), "manifest.json");
+    return BEntry(path.Path(), true).IsDirectory() && BEntry(manifest.Path()).Exists();
+}
+}
 void AcceptPageDrop(BMessage& message)
 {
     BMessage reply(B_REPLY), origin;
@@ -2646,18 +2662,93 @@ void AcceptPageDrop(BMessage& message)
         reply.AddMessage("be:originator-data", &origin);
     message.SendReply(&reply);
 }
+DroppedItems ReadDroppedItems(const BMessage& message)
+{
+    DroppedItems items;
+    entry_ref ref;
+    for (int32 i = 0; message.FindRef("refs", i, &ref) == B_OK; ++i) {
+        const BPath path(&ref);
+        if (path.InitCheck() != B_OK) continue;
+        if (IsExtensionPackage(path)) items.packages.push_back(ref);
+        else if (auto url = BookmarkFileURL(path.Path()); !url.empty()) items.urls.push_back(std::move(url));
+        else items.urls.push_back(FileURL(path.Path()));
+    }
+    if (!items.urls.empty() || !items.packages.empty()) return items;
+    if (const char* url = message.GetString("summit:url", nullptr); url && *url) {
+        items.urls.push_back(url);
+        return items;
+    }
+    // Addresses as text: a line each.
+    for (const char* type : { "text/uri-list", "text/plain" }) {
+        const void* data = nullptr;
+        ssize_t size = 0;
+        if (message.FindData(type, B_MIME_TYPE, &data, &size) != B_OK || size <= 0 || size >= 65536) continue;
+        std::istringstream lines(std::string(static_cast<const char*>(data), size_t(size)));
+        for (std::string line; std::getline(lines, line) && items.urls.size() < 50; ) {
+            line = Trim(line);
+            if (line.empty() || line[0] == '#') continue;
+            // Text that is not addresses alone is no page.
+            if (!IsBookmarkableURL(line) || line.find_first_of(" \t") != std::string::npos) { items.urls.clear(); break; }
+            items.urls.push_back(line);
+        }
+        if (!items.urls.empty()) break;
+    }
+    return items;
+}
+
+// ---- Pages dropped on the strip (#734) ----
+int32 TabStrip::PageDropPlace(BPoint where) const
+{
+    const Layout layout = ComputeLayout();
+    const float along = fVertical ? where.y : where.x;
+    int32 place = int32(FixedTabs());
+    for (const auto i : VisibleTabs()) {
+        // Dropped pages are not pinned: they go after the pinned tabs.
+        if (i < PinnedCount()) continue;
+        const BRect rect = TabRect(layout, i);
+        if (along < (Start(rect) + End(rect)) / 2) return int32(i);
+        place = int32(i) + 1;
+    }
+    return std::min<int32>(place, int32(fTabs.size()));
+}
+void TabStrip::SetPageDrop(int32 place)
+{
+    if (place == fPageDrop) return;
+    fPageDrop = place;
+    Invalidate();
+}
+void TabStrip::DrawPageDrop(const Layout& layout)
+{
+    if (fTabs.empty()) return;
+    const bool end = size_t(fPageDrop) >= fTabs.size();
+    const BRect rect = TabRect(layout, end ? fTabs.size() - 1 : size_t(fPageDrop));
+    if (!rect.IsValid()) return;
+    const float at = std::max(end ? End(rect) : Start(rect) - 1, fVertical ? 1.0f : 1.0f);
+    PushState();
+    SetHighColor(ui_color(B_CONTROL_HIGHLIGHT_COLOR));
+    SetPenSize(3);
+    if (fVertical) StrokeLine(BPoint(rect.left, at), BPoint(rect.right, at));
+    else StrokeLine(BPoint(at, rect.top + 2), BPoint(at, rect.bottom - 2));
+    PopState();
 }
 
 void TabStrip::MouseMoved(BPoint where, uint32 transit, const BMessage* drag)
 {
     if (drag) {
-        // Keep a page drag alive while switching to its destination tab.
-        if (transit != B_EXITED_VIEW && transit != B_OUTSIDE_VIEW) {
-            const int32 i = TabAt(where);
-            if (i >= 0 && fTabs[i].id != fSelected) {
-                BMessage select(kSelectTab);
-                select.AddInt64("id", fTabs[i].id);
-                Window()->PostMessage(&select);
+        const bool over = transit != B_EXITED_VIEW && transit != B_OUTSIDE_VIEW;
+        const bool pages = drag->HasRef("refs") || drag->HasString("summit:url") || drag->HasData("text/uri-list", B_MIME_TYPE)
+            || drag->HasData("text/plain", B_MIME_TYPE) || drag->HasString("be:types");
+        SetPageDrop(over && pages ? PageDropPlace(where) : -1);
+        // A drag that rests on a tab shows it, to be dropped on its page.
+        const int32 i = over ? TabAt(where) : -1;
+        const int64 rest = i >= 0 && fTabs[i].id != fSelected ? fTabs[i].id : 0;
+        if (rest != fRestTab) {
+            fRestTab = rest;
+            fRestRunner.reset();
+            if (rest) {
+                BMessage rested(kTabDragRest);
+                rested.AddInt64("id", rest);
+                fRestRunner = std::make_unique<BMessageRunner>(BMessenger(this), &rested, 500000, 1);
             }
         }
         return;
@@ -2738,6 +2829,21 @@ void TabStrip::MouseMoved(BPoint where, uint32 transit, const BMessage* drag)
             }
         }
     }
+#if SUMMIT_MODERN_WEBKIT
+    // The window shows the tab's card (#713), which takes the tips' place.
+    const int64 hoverTab = [&]() -> int64 {
+        if (transit == B_EXITED_VIEW || transit == B_OUTSIDE_VIEW) return 0;
+        const int32 i = TabAt(where);
+        return i >= 0 ? fTabs[i].id : 0;
+    }();
+    if (hoverTab != fHoverTab) {
+        fHoverTab = hoverTab;
+        BMessage hover(kTabHover);
+        hover.AddInt64("id", hoverTab);
+        Window()->PostMessage(&hover);
+    }
+    if (hoverTab && fHoverCards && !hoverClose) tip.clear();
+#endif
     if (tip != fTitleTip) {
         fTitleTip = std::move(tip);
         SetToolTip(fTitleTip.empty() ? nullptr : fTitleTip.c_str());
@@ -2952,23 +3058,30 @@ void TabStrip::MessageReceived(BMessage* message)
         } else if (system_time() - fRepeatStarted > 350000) StepScroll(fRepeatDirection);
         return;
     }
-    std::string url, title;
-    int64 bookmark = 0;
-    if (message->WasDropped() && DraggedPage(message, url, title, bookmark) && !url.empty()) {
-        bool newTab = true;
-        const BPoint where = ConvertFromScreen(message->DropPoint());
-        if (const int32 i = TabAt(where); i >= 0) {
+    if (message->what == kTabDragRest) {
+        fRestRunner.reset();
+        if (const int64 id = message->GetInt64("id", 0); id && id == fRestTab) {
             BMessage select(kSelectTab);
-            select.AddInt64("id", fTabs[i].id);
+            select.AddInt64("id", id);
             Window()->PostMessage(&select);
-            newTab = false;
         }
-        BMessage open(kOpenBookmark);
-        open.AddString("url", url.c_str());
-        open.AddBool("new_tab", newTab);
-        Window()->PostMessage(&open);
-        AcceptPageDrop(*message);
         return;
+    }
+    if (message->WasDropped()) {
+        const int32 place = PageDropPlace(ConvertFromScreen(message->DropPoint()));
+        SetPageDrop(-1);
+        fRestTab = 0;
+        fRestRunner.reset();
+        const auto items = ReadDroppedItems(*message);
+        if (!items.urls.empty() || !items.packages.empty()) {
+            BMessage open(kDropPages);
+            for (const auto& url : items.urls) open.AddString("url", url.c_str());
+            for (const auto& package : items.packages) open.AddRef("refs", &package);
+            open.AddInt64("before", size_t(place) < fTabs.size() ? fTabs[place].id : 0);
+            Window()->PostMessage(&open);
+            AcceptPageDrop(*message);
+            return;
+        }
     }
     BView::MessageReceived(message);
 }

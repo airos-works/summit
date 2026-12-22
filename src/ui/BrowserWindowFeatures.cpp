@@ -600,6 +600,13 @@ void BrowserWindow::DetachTab(int64 id, const BMessenger& target, int32 index, u
         adopt.AddString("group_color", group.color.c_str());
         adopt.AddBool("group_collapsed", group.collapsed);
     }
+    else if (const auto* group = fMergingAway && moved->group ? FindTabGroup(moved->group) : nullptr) {
+        adopt.AddInt64("group", group->id);
+        adopt.AddString("group_title", group->title.c_str());
+        adopt.AddString("group_color", group->color.c_str());
+        adopt.AddBool("group_collapsed", group->collapsed);
+    }
+    if (fMergingAway) adopt.AddBool("quiet", true);
     if (command) adopt.AddUInt64("command", command);
     if (target.SendMessage(&adopt) != B_OK) {
         // The other window went away: keep the tab here.
@@ -619,6 +626,8 @@ void BrowserWindow::DetachTab(int64 id, const BMessenger& target, int32 index, u
         BeginWindowClose();
         return;
     }
+    // The others follow at once (MoveAllTabs).
+    if (fMergingAway) return;
     if (wasSelected && next) SelectAfterRemoval(next);
     SyncBrowserWindow();
     RefreshChrome();
@@ -670,6 +679,13 @@ void BrowserWindow::AdoptTab(BMessage& message)
         RefreshChrome();
         SaveSession();
         RespondToCommand(command, B_OK);
+        return;
+    }
+    // Merge All Windows (#733): the tab shown here stays.
+    if (message.GetBool("quiet", false)) {
+        SyncBrowserWindow();
+        RefreshChrome();
+        SaveSession();
         return;
     }
     SelectTab(id);

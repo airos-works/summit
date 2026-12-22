@@ -66,7 +66,7 @@ struct PreferencesState {
     bool backgroundNotifications = true;
     bool recentTabOrder = false;
     // Tabs (#632, #633, #645): Profile::TabPreferences.
-    bool newTabsNextToCurrent = false, returnToOpener = false, unreadBadges = true;
+    bool newTabsNextToCurrent = false, returnToOpener = false, unreadBadges = true, hoverCards = true, switcherCards = true;
     int closeUnusedHours = 0;
     std::string pinnedClose = "reset", linkPreviewClick = "shift", switchToOpen = "off";
     // Preferences › Developer (#488): the MCP server in private and Tor
@@ -197,6 +197,8 @@ private:
     BPopUpMenu* fPinnedClose = nullptr;
     BPopUpMenu* fPreviewClick = nullptr;
     BPopUpMenu* fSwitchToOpen = nullptr;
+    BCheckBox* fHoverCards = nullptr;
+    BCheckBox* fSwitcherCards = nullptr;
     void SendTabPreferences();
     void ShowTabPreferences(const BMessage&);
     BCheckBox* fBackgroundNotifications;
