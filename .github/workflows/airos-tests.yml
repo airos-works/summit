@@ -1,0 +1,42 @@
+# The shared core's unit tests on air/OS itself: cross-built with the air/OS
+# SDK and run in the newest published image, in QEMU (tools/haiku-vm/test-core.py).
+# The SDK is only on the Summit build server, so this waits for its runner, and
+# never runs for pull requests: the runner is self-hosted and the repository
+# is public. The other platforms: unit-tests.yml.
+name: Unit tests on air/OS
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'src/core/**'
+      - 'tests/*'
+      - 'vendor/**'
+      - 'CMakeLists.txt'
+      - 'tools/haiku-vm/test-core.py'
+      - '.github/workflows/airos-tests.yml'
+  # With the newest image, before the package nightly (airos.yml).
+  schedule:
+    - cron: '37 12 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: airos-tests-${{ github.ref }}
+
+jobs:
+  airos:
+    name: air/OS x86_64
+    runs-on: [self-hosted, airos-summit]
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Build and test
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/haiku-vm/test-core.py --sdk /data1/airos/sdk/x86_64 --work /data1/airos/summit-core-tests --jobs 8
+      - name: Serial log
+        if: failure()
+        run: tail -c 20000 /data1/airos/summit-core-tests/serial.log

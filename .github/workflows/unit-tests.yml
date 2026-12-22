@@ -1,11 +1,12 @@
 # The shared core's unit tests (src/core, tests/), on every platform Summit has
 # or is getting: Linux on x86_64 and arm64, Linux with the address and undefined
-# behaviour sanitizers, Windows, macOS and the iOS simulator. No engine is
-# built, so a run takes minutes.
+# behaviour sanitizers, Windows, macOS, the iOS simulator, Haiku R1/beta6 and
+# the Android emulator. No engine is built, so a run takes minutes.
 #
-# Not here: the Android app's Kotlin tests (tools/android/ci-build-apk.sh runs
-# them, with the libraries they need), and air/OS and Haiku, which GitHub has no
-# runners for.
+# Elsewhere: air/OS (airos-tests.yml, on our own server, which has its SDK),
+# the search for input that breaks the parsers (fuzz.yml), and the Android
+# app's Kotlin tests (tools/android/ci-build-apk.sh, with the libraries they
+# need).
 name: Unit tests
 
 on:
@@ -133,3 +134,86 @@ jobs:
         run: |
           set "PATH=C:\Program Files\OpenSSL\bin;%PATH%"
           ctest --test-dir build-host --output-on-failure --no-tests=error --timeout 600 -j 4
+
+  haiku:
+    name: Haiku x86_64
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: cross-platform-actions/action@30cde56b87a128507bebea9531205087890ee360 # v1.8.0
+        with:
+          operating_system: haiku
+          version: r1beta6
+          architecture: x86-64
+          cpu_count: 4
+          memory: 12G
+          sync_files: runner-to-vm
+          run: |
+            uname -a
+            pkgman install -y cmake ninja openssl3_devel sqlite || pkgman search -a openssl
+            cmake -S . -B build-host -G Ninja -DCMAKE_BUILD_TYPE=Release -DSUMMIT_TESTS_ONLY=ON
+            cmake --build build-host -- -k 0 -j 4
+            ctest --test-dir build-host --output-on-failure --no-tests=error --timeout 600 -j 4
+
+  android:
+    name: Android x86_64
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      # As tools/linux/build-deps.sh.
+      OPENSSL_VERSION: 3.5.10
+      OPENSSL_SHA256: 809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03
+      # The oldest Android that Summit runs on (android/app/build.gradle.kts).
+      API: 33
+      # The same path here and on the device, so the tests find their fixtures.
+      TREE: /data/local/tmp/summit
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        id: openssl
+        with:
+          path: ~/openssl-android
+          key: openssl-android-x86_64-33-${{ env.OPENSSL_VERSION }}
+      - name: OpenSSL for Android
+        if: steps.openssl.outputs.cache-hit != 'true'
+        run: |
+          curl -fsSLo openssl.tar.gz "https://github.com/openssl/openssl/releases/download/openssl-$OPENSSL_VERSION/openssl-$OPENSSL_VERSION.tar.gz"
+          echo "$OPENSSL_SHA256  openssl.tar.gz" | sha256sum -c
+          tar xzf openssl.tar.gz -C "$RUNNER_TEMP"
+          cd "$RUNNER_TEMP/openssl-$OPENSSL_VERSION"
+          export ANDROID_NDK_ROOT=$ANDROID_NDK_LATEST_HOME
+          export PATH="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH"
+          ./Configure android-x86_64 -D__ANDROID_API__=$API no-shared no-tests no-docs no-apps --prefix="$HOME/openssl-android" --libdir=lib
+          make -j4 build_libs > /dev/null
+          make install_dev > /dev/null
+      - name: Build
+        run: |
+          sudo apt-get install -qy ninja-build
+          sudo mkdir -p "$(dirname "$TREE")" && sudo chmod -R a+rwX /data
+          git worktree add --detach "$TREE"
+          cd "$TREE"
+          cmake -S . -B build-android -G Ninja -DCMAKE_BUILD_TYPE=Release \
+              -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_LATEST_HOME/build/cmake/android.toolchain.cmake" \
+              -DANDROID_ABI=x86_64 -DANDROID_PLATFORM=android-$API -DANDROID_STL=c++_static \
+              -DCMAKE_CROSSCOMPILING_EMULATOR="$TREE/tools/android/run-on-device.sh" \
+              -DOPENSSL_INCLUDE_DIR="$HOME/openssl-android/include" -DOPENSSL_CRYPTO_LIBRARY="$HOME/openssl-android/lib/libcrypto.a"
+          cmake --build build-android -- -k 0
+      - name: Start an emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules > /dev/null
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          tools=$ANDROID_HOME/cmdline-tools/latest/bin
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          export ANDROID_AVD_HOME="$HOME/.android/avd" && mkdir -p "$ANDROID_AVD_HOME"
+          image="system-images;android-$API;default;x86_64"
+          (yes || true) | "$tools/sdkmanager" --install emulator "$image" > /dev/null
+          echo no | "$tools/avdmanager" create avd -n tests -k "$image"
+          nohup "$ANDROID_HOME/emulator/emulator" -avd tests -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -partition-size 8192 > emulator.log 2>&1 &
+          timeout 300 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 1; done' || { tail -40 emulator.log; exit 1; }
+      - name: Test
+        run: |
+          tar -C "$TREE" --exclude=.git --exclude='*.o' --exclude='*.a' -cf - CMakeLists.txt android build-android linux resources src tests tools windows \
+              | adb shell "mkdir -p $TREE && tar -C $TREE -xf -"
+          ctest --test-dir "$TREE/build-android" --output-on-failure --no-tests=error --timeout 600 -j 4

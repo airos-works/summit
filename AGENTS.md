@@ -22,15 +22,21 @@ shared, and how", `docs/linux.md` and `docs/windows.md`.
 ## Tests
 
 `.github/workflows/unit-tests.yml` builds `src/core` and runs its tests on
-Linux (x86_64, arm64, and with sanitizers), Windows, macOS and the iOS
-simulator, on every push to `main`.
+Linux (x86_64, arm64, and with sanitizers), Windows, macOS, the iOS simulator,
+Haiku and the Android emulator, on every push to `main`. `airos-tests.yml` does
+so on air/OS, in QEMU (`tools/haiku-vm/test-core.py`, which also runs by hand).
 
 - New logic in `src/core` comes with a test in `tests/`, registered in
   `CMakeLists.txt`. A bug fix comes with a test that fails without it.
 - Run them before landing (on the build server): `cmake -S . -B build-host -G
   Ninja && ninja -C build-host && ctest --test-dir build-host`. Add
   `-DSUMMIT_SANITIZE=ON` for the sanitizers.
-- Tests include `tests/TestPosix.h`, not `<unistd.h>` or `<dlfcn.h>`. Don't use
+- Tests include `tests/TestPosix.h`, not `<unistd.h>` or `<dlfcn.h>`, and get a
+  folder from its `MakeTestFolder()`: Android has no `/tmp`. Don't use
   `assert`: release builds turn it off.
+- A parser of data from outside (a website, a download, a server, another
+  browser) also gets a target in `tests/fuzz/FuzzTargets.cpp` and a few inputs
+  in `tests/fuzz/corpus`. `fuzz.yml` searches for input that breaks it every
+  night; what it finds goes into the corpus with the fix.
 - Tests that cannot run on Windows yet are listed as disabled at the end of the
   tests in `CMakeLists.txt`. Shorten that list, don't extend it.
