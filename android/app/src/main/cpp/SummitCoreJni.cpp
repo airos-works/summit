@@ -495,6 +495,7 @@ SUMMIT_JNI(jstring, session)(JNIEnv* env, jclass)
             // The name and icon the person gave it (#712).
             page["name"] = window.tabs[i].tabName;
             page["icon"] = window.tabs[i].tabIcon;
+            if (i < window.lastUsed.size()) page["lastUsed"] = window.lastUsed[i];
             tabs.push_back(std::move(page));
         }
         selected = gProfile.windows.front().selected;
@@ -523,6 +524,7 @@ SUMMIT_JNI(void, setSession)(JNIEnv* env, jclass, jstring sessionJson)
         }
         window.tabs.push_back(page);
         window.containers.push_back(tab.value("container", 0u));
+        window.lastUsed.push_back(tab.value("lastUsed", int64_t{}));
     }
     window.selected = session.value("selected", 0u);
     if (window.selected >= window.tabs.size())
@@ -559,6 +561,8 @@ SUMMIT_JNI(jstring, setting)(JNIEnv* env, jclass, jstring keyString)
     else if (key == "preventCrossSiteTracking") value = flag(gProfile.preventCrossSiteTracking);
     else if (key == "savePasswords") value = flag(gProfile.savePasswords);
     else if (key == "reduceMotion") value = flag(gProfile.reduceMotion);
+    else if (key == "switchToOpen") value = flag(gProfile.tabPreferences.switchToOpen != "off");
+    else if (key == "closeUnusedHours") value = std::to_string(summit::CloseUnusedHours(gProfile.tabPreferences.closeUnusedHours));
     else if (key == "unloadWhenMemoryIsLow") value = flag(gProfile.unloadWhenMemoryIsLow);
     else if (key == "spellChecking") value = flag(gProfile.spellChecking);
     else if (key == "minimumFontSize") value = std::to_string(gProfile.minimumFontSize);
@@ -635,6 +639,9 @@ SUMMIT_JNI(jboolean, setSetting)(JNIEnv* env, jclass, jstring keyString, jstring
     else if (key == "preventCrossSiteTracking") gProfile.preventCrossSiteTracking = on;
     else if (key == "savePasswords") gProfile.savePasswords = on;
     else if (key == "reduceMotion") gProfile.reduceMotion = on;
+    // One window here: "all" means the same to a profile used elsewhere.
+    else if (key == "switchToOpen") gProfile.tabPreferences.switchToOpen = on ? "all" : "off";
+    else if (key == "closeUnusedHours") gProfile.tabPreferences.closeUnusedHours = summit::CloseUnusedHours(std::atoi(value.c_str()));
     else if (key == "unloadWhenMemoryIsLow") gProfile.unloadWhenMemoryIsLow = on;
     else if (key == "spellChecking") gProfile.spellChecking = on;
     else if (key == "minimumFontSize") gProfile.minimumFontSize = std::atoi(value.c_str());

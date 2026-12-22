@@ -1284,9 +1284,10 @@ public final class WebPage {
 
         @Override
         public boolean shouldOverrideUrlLoading(@NonNull String uri, @NonNull String method, boolean isMainFrame,
-                                                boolean hasGesture, boolean isRedirect) {
+                                                boolean hasGesture, boolean isRedirect, boolean isLinkClick) {
             return client.shouldOverrideUrlLoading(
-                WebPage.this, new HttpResourceRequest(Uri.parse(uri), method, isMainFrame, hasGesture, isRedirect));
+                WebPage.this,
+                new HttpResourceRequest(Uri.parse(uri), method, isMainFrame, hasGesture, isRedirect, isLinkClick));
         }
 
         @Override
@@ -2010,12 +2011,18 @@ public final class WebPage {
         private final boolean isForMainFrame;
         private final boolean hasGesture;
         private final boolean isRedirect;
+        private final boolean isLinkClick;
         HttpResourceRequest(Uri uri, String method, boolean isForMainFrame, boolean hasGesture, boolean isRedirect) {
+            this(uri, method, isForMainFrame, hasGesture, isRedirect, false);
+        }
+        HttpResourceRequest(Uri uri, String method, boolean isForMainFrame, boolean hasGesture, boolean isRedirect,
+                            boolean isLinkClick) {
             this.uri = uri;
             this.method = method;
             this.isForMainFrame = isForMainFrame;
             this.hasGesture = hasGesture;
             this.isRedirect = isRedirect;
+            this.isLinkClick = isLinkClick;
         }
         @Override
         public @NonNull Uri getUrl() {
@@ -2040,6 +2047,10 @@ public final class WebPage {
         @Override
         public boolean isRedirect() {
             return isRedirect;
+        }
+        @Override
+        public boolean isLinkClick() {
+            return isLinkClick;
         }
     }
 }

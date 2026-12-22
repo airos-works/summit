@@ -38,6 +38,8 @@ class Tab(val id: Long, val private: Boolean, url: String, title: String = "", v
     internal set
   var emblem by mutableStateOf("")
     internal set
+  /** When it was last in front or opened, in seconds since the epoch; kept with the session (TabArchive). */
+  internal var lastUsed = System.currentTimeMillis() / 1000
   var progress by mutableIntStateOf(0)
   internal var translation by mutableStateOf<PageTranslation.State?>(null)
   var loading by mutableStateOf(false)

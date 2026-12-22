@@ -415,6 +415,16 @@ profile format matches the compiler's.
   The rules are the shared ones ([tabs and links](tabs-and-links.md)).
   Typing the name in the address field finds the tab. Undo and Ctrl+Shift+T
   bring the name back; private tabs' names are never saved.
+- **Archived tabs** (#741). *Archive tabs not used for* in Settings › Tabs
+  and appearance (off, 12 hours to 30 days) closes tabs by the shared rules
+  ([tab discarding](tab-discarding.md)); pinned, playing and private tabs and
+  tabs in containers stay. The message offers Undo, and the last 100 are in
+  **Archived tabs**, there and at the top of History. Summit looks when it
+  starts, when it comes back and at the time the next one is due.
+- **Go to a page that is already open** (#731, off), in the same place. It
+  acts on links followed in pages (`WPEResourceRequest.isLinkClick`), those
+  that would open a tab of their own too, and on addresses from other apps.
+  *Open in new tab* still opens a copy.
 - **Pages**: permission prompts (location, notifications) remembered per
   site in the profile, Android runtime permissions asked for when a site is
   allowed, web notifications as Android notifications, downloads into the

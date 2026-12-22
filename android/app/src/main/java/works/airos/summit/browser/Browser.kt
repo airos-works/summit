@@ -128,6 +128,10 @@ class Browser private constructor(private val appContext: Context) {
   var preview by mutableStateOf<Tab?>(null)
     private set
   val visibleTab get() = preview ?: selected
+  /** Unused tabs, closed and kept in a list (#741). */
+  val archive by lazy { TabArchive(this, handler) }
+  /** Shows their list (BrowserScreen). */
+  internal var showArchivedTabs: (() -> Unit)? = null
   /** Which list the tab switcher shows. */
   var showingPrivate by mutableStateOf(false)
   /** The shield's panel (the content blocker on the shown page, #346) is open. */
@@ -394,6 +398,7 @@ class Browser private constructor(private val appContext: Context) {
   /** The app went to the background: save, and let go of pages after a while. */
   fun onBackground() {
     updateCheck.pause()
+    archive.pause()
     translation.background(true)
     syncForeground = false
     savedDetails.dismiss()
@@ -452,6 +457,7 @@ class Browser private constructor(private val appContext: Context) {
     if (PrivateTabLock.returned(appContext) && tabs.any { it.private }) privateLocked = true
     updateCheck.checkIfDue()
     visibleTab?.let { show(it) }
+    if (tabs.isNotEmpty()) archive.run()
   }
 
   fun onTrimMemory(level: Int) {
@@ -507,9 +513,12 @@ class Browser private constructor(private val appContext: Context) {
           it.pinned = t.optBoolean("pinned")
           it.pinTarget = t.optString("pinTarget")
           it.takeLabel(t)
+          t.optLong("lastUsed").let { used -> if (used > 0) it.lastUsed = used }
         }
       }
       tabs.getOrNull(selectedIndex)?.let { select(it) }
+      // Once the first page is on its way.
+      handler.postDelayed({ archive.run() }, 5000)
     }
     if (tabs.isEmpty() && openHome) newTab(homeUrl())
   }
@@ -522,7 +531,7 @@ class Browser private constructor(private val appContext: Context) {
       for (tab in normal) {
         val url = if (tab.awaitingResponse) tab.lastCommittedUrl else tab.url
         put(JSONObject().put("url", url).put("title", if (tab.awaitingResponse) "" else tab.title)
-          .put("name", tab.name).put("icon", tab.emblem)
+          .put("name", tab.name).put("icon", tab.emblem).put("lastUsed", tab.lastUsed)
           .put("container", tab.container?.id ?: 0)
           .put("pinned", tab.pinned).put("pinTarget", if (tab.awaitingResponse && tab.pinTarget == tab.url) url else tab.pinTarget))
       }
@@ -746,6 +755,9 @@ class Browser private constructor(private val appContext: Context) {
     val previous = selected
     if (previous !== tab) {
       previous?.let { capturePicture(it) }
+      val now = System.currentTimeMillis() / 1000
+      previous?.lastUsed = now
+      tab.lastUsed = now
       tab.selectionOrder = ++selectionOrder
       savedDetails.dismiss()
       selected = tab
@@ -842,7 +854,8 @@ class Browser private constructor(private val appContext: Context) {
     return listOf(tab)
   }
 
-  fun closeTabs(requested: List<Tab>, clearHighlightsOnActiveClose: Boolean = false, undoable: Boolean = false) {
+  fun closeTabs(requested: List<Tab>, clearHighlightsOnActiveClose: Boolean = false, undoable: Boolean = false,
+    done: String? = null, undone: () -> Unit = {}) {
     val before = tabs.toList()
     val visible = selected
     val closing = requested.toSet()
@@ -886,7 +899,10 @@ class Browser private constructor(private val appContext: Context) {
     }
     if (undoable && recorded.isNotEmpty()) {
       val closed = ClosedTabs(recorded.size, recorded.indexOfFirst { it.first === visible }, replacement)
-      val message = BarMessage(if (closed.count == 1) "Tab closed" else "${closed.count} tabs closed", "Undo") { undoCloseTabs(closed) }
+      val message = BarMessage(done ?: if (closed.count == 1) "Tab closed" else "${closed.count} tabs closed", "Undo") {
+        undoCloseTabs(closed)
+        undone()
+      }
       showBarMessage(message)
       undoMessage = message
     } else if (undoable || recorded.isNotEmpty()) forgetClosedTabs()
@@ -991,7 +1007,30 @@ class Browser private constructor(private val appContext: Context) {
   /** An address or text another app sent (#478): a new tab with the http(s) address or a search, nothing else. */
   fun openFromOtherApp(text: String) {
     val url = SummitCore.resolveExternal(text).url
-    if (url.startsWith("http://") || url.startsWith("https://")) go(url, newTab())
+    if ((url.startsWith("http://") || url.startsWith("https://")) && !switchToOpenTab(url, null)) go(url, newTab())
+  }
+
+  /**
+   * Shows the tab that already has url (#731), when Settings say so: for a link followed in [source] or from another
+   * app (null). Private tabs neither look nor are found, and containers keep to themselves.
+   */
+  private fun switchToOpenTab(url: String, source: Tab?): Boolean {
+    if (source != null && (source.private || source.tor || source.visit != null || source === preview)) return false
+    val container = source?.container?.id ?: 0
+    fun find(tabs: List<Tab>) = TabRules.findOpenTab(JSONArray(tabs.map {
+      JSONObject().put("id", it.id).put("url", it.url).put("container", it.container?.id ?: 0).put("lastUsed", it.lastUsed)
+    }).toString(), url, container).let { id -> tabs.firstOrNull { it.id == id } }
+    // A link to a place on the page itself stays on it.
+    if (source != null && find(listOf(source)) != null) return false
+    val found = find(tabs.filter { it !== source && !it.private && !it.tor && it.visit == null && it.extensionWindow == 0L })
+      ?: return false
+    // Not from inside the engine's question about the link.
+    handler.post {
+      if (found !in tabs) return@post
+      select(found)
+      if (found.url != url && url.contains('#')) navigateResolved(found, url)
+    }
+    return true
   }
 
   /** Gives the page view the keyboard focus (from the address field); false when it could not take it. */
@@ -1190,6 +1229,7 @@ class Browser private constructor(private val appContext: Context) {
           torPageAction(tab, url)
           return true
         }
+        if (request.isForMainFrame && request.isLinkClick && switchToOpenTab(url, tab)) return true
         // #529: the HTTPS-Only page's link, bounce tracking, link tracking protection, HTTPS-Only, Block scripts.
         if (privacy.pageNavigation(tab, page, url, request.method, request.isForMainFrame, request.hasGesture(),
             request.isRedirect)) return true

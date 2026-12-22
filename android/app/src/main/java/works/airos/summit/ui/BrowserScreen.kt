@@ -117,7 +117,7 @@ import kotlinx.coroutines.flow.first
 import works.airos.summit.browser.Tab
 import works.airos.summit.core.SummitCore
 
-private enum class Panel { Page, Tabs, Library, Downloads, Settings, Extensions, SignIns }
+private enum class Panel { Page, Tabs, Library, Downloads, Settings, Extensions, SignIns, Archived }
 
 /**
  * Summit's window. Phones get the address field at the top and the toolbar
@@ -154,6 +154,17 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
   var menuOpen by remember { mutableStateOf(false) }
   // The Library's section to open with: the menu's Bookmarks and History tiles (0 and 2).
   var librarySection by remember { mutableIntStateOf(0) }
+  var archivedFrom by remember { mutableStateOf(Panel.Page) }
+  androidx.compose.runtime.DisposableEffect(browser) {
+    browser.showArchivedTabs = {
+      archivedFrom = panel
+      // Back to where it was opened from: History, or this page of Settings.
+      if (panel == Panel.Settings) settingsPage = SettingsPage.Tabs
+      if (panel == Panel.Library) librarySection = 2
+      panel = Panel.Archived
+    }
+    onDispose { browser.showArchivedTabs = null }
+  }
   var editing by remember { mutableStateOf(false) }
   LaunchedEffect(browser.showPageRequests) {
     if (browser.showPageRequests == 0) return@LaunchedEffect
@@ -211,6 +222,7 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
       browser.shieldPanel -> browser.shieldPanel = false
       browser.pickingElement != null -> browser.pickingElement = null
       browser.findMatches != null -> browser.endFind()
+      panel == Panel.Archived -> panel = archivedFrom
       panel != Panel.Page -> panel = Panel.Page
       preview != null -> browser.finishPreview(preview)
       tab?.canGoBack == true -> tab.page?.goBack()
@@ -269,6 +281,7 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
               panel = Panel.Page
             }, onDone = { panel = Panel.Page })
             Panel.Downloads -> DownloadsScreen(browser, tab?.private == true) { panel = Panel.Page }
+            Panel.Archived -> ArchivedTabsScreen(browser, onOpen = { panel = Panel.Page }) { panel = archivedFrom }
             Panel.SignIns -> SavedSignInsScreen(browser) { panel = Panel.Page }
             Panel.Settings -> SettingsScreen(browser, settingsPage, onDone = { panel = Panel.Page })
             Panel.Extensions -> {

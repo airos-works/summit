@@ -101,6 +101,8 @@ private fun SettingsContent(browser: Browser, page: SettingsPage, onFilterLists:
       Heading("Tab behavior")
       Toggle("Reopen tabs at start", "restoreSession")
       Toggle("Cycle through recently used tabs with Ctrl+Tab", "recentTabOrder")
+      Toggle("Go to a page that is already open", "switchToOpen", "Links from pages and other apps show the tab that has the page. Open in new tab still opens a copy.")
+      ArchiveSettings(browser)
       Toggle("Reduce motion", "reduceMotion")
       Toggle("Unload tabs when memory is low", "unloadWhenMemoryIsLow")
       Text(

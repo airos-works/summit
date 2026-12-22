@@ -465,7 +465,7 @@ public final class WebKitWebView {
         default boolean shouldCancelMainFrameNavigation(@NonNull String uri, @NonNull String method) { return false; }
 
         boolean shouldOverrideUrlLoading(@NonNull String uri, @NonNull String method, boolean isMainFrame,
-                                         boolean hasGesture, boolean isRedirect);
+                                         boolean hasGesture, boolean isRedirect, boolean isLinkClick);
         void onDownloadStarted(@NonNull WebKitDownload download);
 
         /**
@@ -650,10 +650,10 @@ public final class WebKitWebView {
     // WebKit waits for the answer, so it is given right away, on the main thread, where WebKit runs.
     @Keep
     private boolean shouldOverrideUrlLoading(String uri, String method, boolean isMainFrame, boolean hasGesture,
-                                             boolean isRedirect) {
+                                             boolean isRedirect, boolean isLinkClick) {
         Listener currentListener = listener;
         return currentListener != null &&
-            currentListener.shouldOverrideUrlLoading(uri, method, isMainFrame, hasGesture, isRedirect);
+            currentListener.shouldOverrideUrlLoading(uri, method, isMainFrame, hasGesture, isRedirect, isLinkClick);
     }
 
     // The download waits until the listener sets its destination or cancels it, maybe later, or until the view is

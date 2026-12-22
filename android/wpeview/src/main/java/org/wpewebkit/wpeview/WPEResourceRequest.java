@@ -56,4 +56,12 @@ public interface WPEResourceRequest {
      * @return whether the request is the result of a server redirect.
      */
     boolean isRedirect();
+
+    /**
+     * Gets whether the request is for a link the user followed in the page, rather than a form or a script's
+     * navigation. Not known, and false, outside {@link WebViewClient#shouldOverrideUrlLoading}.
+     *
+     * @return whether the request comes from following a link.
+     */
+    default boolean isLinkClick() { return false; }
 }
