@@ -147,3 +147,38 @@ while the setting is on.
   up when the toolbar goes, and the toolbar would come straight back.
 - An element that is scrolled in the page's place (at least 60 % of the view)
   counts as the page; smaller lists do not.
+
+## Middle-click autoscroll (#718)
+
+A middle click on the page starts scrolling by the pointer's distance from the
+mark where it was clicked, until a click, a key or the wheel. It is in the engine
+(WebCore's own pan scrolling, which was built for Windows only), behind the page
+setting `MiddleClickAutoscrollSummit`, off by default except on Windows. A front
+end sets it from `mouse::Autoscrolls()` (`src/core/MouseGestures.h`):
+
+| Front end | How |
+| --- | --- |
+| air/OS and Haiku | `BWebKitView::SetPageSettings`, bool `middleClickAutoscroll` |
+| GNOME and KDE | the WebKit feature `MiddleClickAutoscrollSummit`, `webkit_settings_set_feature_enabled` |
+| Windows | `WKPreferencesSetBoolValueForKeyForTesting`, key `MiddleClickAutoscrollSummit` |
+
+- Not on links, which open in a new tab, not on scroll bars, and except on Windows
+  not in text fields, where the button pastes. A page that cancels `mousedown`
+  keeps the click.
+- It scrolls the nearest box that can scroll, in the frame that was clicked or
+  those around it. Within 15 points of the mark it stands still; the speed grows
+  to about 600 points a second at 100 points and 2,800 at 300, by the time that
+  has passed and not by the number of frames.
+- The mark is a page overlay: the page cannot see it and it does not move with
+  the page. Held and dragged, the scrolling ends when the button is released.
+- The page gets the middle `mousedown` and `mouseup` but no `auxclick`, and only
+  the `mouseup` of the click that ends the scrolling.
+
+Checked in an air/OS VM on 22 December 2026 with a real mouse's input, at 100 %
+and 200 % display scale and 150 % zoom: the page, a scrolling box, a frame with
+nothing to scroll, a cross-origin frame, a link, a text field, a page that cancels
+`mousedown`, and ending by each of the three buttons, a letter, Escape and the
+wheel; also reloading the page, hiding the box, going to another tab and closing the
+tab while it scrolls. Speed 583 to 588 points a second at 100 points. It does not
+start in a `<select>` list box. The Linux and Windows code compiles, but has not
+been run yet.

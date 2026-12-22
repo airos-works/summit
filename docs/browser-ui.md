@@ -894,3 +894,8 @@ canvas and WebGL are (checked in Summit for Linux with software rendering).
   listens for keys and pointers on its own window can hear of these.
 - A page that scrolls inside one of its elements (mail, chat) is captured as it is
   seen.
+- The engine's calls (`BWebKitView::TakeSnapshot`,
+  `webkit_summit_web_view_take_snapshot`, `WKSummitTakeSnapshot`) paint any part of
+  the page without scrolling. In an air/OS VM: the view, parts off screen, 1121 x
+  4096 points in 0.12 s, canvas and WebGL, 150 % zoom and 200 %
+  display scale. The Linux and Windows calls have not been run yet.
