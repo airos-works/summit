@@ -1,5 +1,34 @@
 # Summit performance: Speedometer 3.1 baseline, where the time goes, stress test
 
+## 22 December 2026 — What air/OS's kernel gives Speedometer: +5 % from the scheduler, 1 % from large pages
+
+Speedometer 3.1 on the X399 (Threadripper 1950X), fresh Summit for each run.
+
+**Scheduler (airos-works/haiku#356).** A waking thread was given the core that went
+idle last, often the one a busy page's main thread had left for a moment. That
+thread then moved to a cold core, 616 times in a run. The core that has been
+idle longest is given now, and it moves 26 times.
+
+| Engine build | before | after |
+|---|---|---|
+| kit build of CI's configuration | 13.55 (4 runs) | 14.20 (3) |
+| CI, air/OS | 13.57 (3) | 14.27 (3) |
+| CI, R1/beta6, run on air/OS | 13.83 (3) | 14.63 (3) |
+
+Keeping every thread of the web process on one L3 cache (4 cores) is worse than
+leaving them free (13.00 against 13.57): the helper threads need the cores.
+
+**Large pages (#750).** The allocator's heap on 2 MiB pages gave 1.0 % (geomean
+time, 4 runs) for about 45 MiB more memory per web process, hot code on them
+nothing. Summit does not ask for them. The kernel side is fixed:
+`madvise(MADV_HUGEPAGE)` works, and touching fresh memory is faster with
+large pages than with small ones.
+
+**A score near 11.4 instead of 13.5 or 14.2** means that air/OS's
+`accessibility_server` is running (#698, below). A slow run that came up once in
+76 had the same pattern: the Complex-DOM suites take 45 to 128 % longer, nearly
+all of it in their asynchronous part.
+
 ## 22 December 2026 — Pages nobody reads leave the accessibility mirror (#698)
 
 While air/OS's `accessibility_server` runs, a page that an assistive program
@@ -25,11 +54,13 @@ and the last 16 took 84 to 93 ms (without a client, after the first: 81 to
 after it. A default run of 10 iterations is over before that, so its score with
 such a client is still about 11.4.
 
-With a screen reader the cost stays. Sending trees and changed nodes less
-often (at most a twenty-fifth of the main thread's time) did not change the
-score (11.2 with `reader`, 11.4 with `once`, 3 runs each), so it was not kept: the time is in WebCore's own
-bookkeeping (`AXObjectCache` following each node, inclusion and parent checks,
-geometry), spread over many functions.
+With a screen reader the cost stays for now. Full call stacks put 17 % of the
+main thread's time in building and sending trees and 8 % in WebCore's own
+bookkeeping. Trees are meant to take a tenth at most, but that limit covers
+only "the tree changed" messages (62 of them in a run with 258 trees): when an
+update names a node that the browser does not have yet, the browser asks for a
+new tree at once. An earlier version of this section blamed the bookkeeping
+because longer intervals had not helped; they were bypassed.
 
 ## 20 December 2026 — Memory in the shared browser core (#704–707)
 
