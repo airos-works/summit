@@ -53,7 +53,7 @@ constexpr Binding kBindings[] = {
     {"copy-highlight-link", kCopyLinkWithHighlight}, {"start-speaking", kStartSpeaking}, {"share", kSharePage},
     {"install-app", kInstallWebApp}, {"vertical-tabs", kToggleVerticalTabs}, {"bookmarks-bar", kToggleBookmarksBar},
     {"compact-mode", kToggleCompactMode}, {"focus-mode", kToggleFocusMode}, {"task-manager", kShowTaskManager},
-    {"next-tab", kNextTab}, {"previous-tab", kPreviousTab},
+    {"mute-site", kToggleSiteMute}, {"next-tab", kNextTab}, {"previous-tab", kPreviousTab},
     {"merge-windows", kMergeWindows}, {"rename-tab", kRenameTab}, {"tab-icon", kChangeTabIcon}, {"tidy-tabs", kTidyTabs}, {"undo-tabs", kUndoTabChange},
     {"redo-tabs", kRedoTabChange},
     {"lock-private-windows", kLockPrivateWindows}, {"preferences", kShowPreferences},

@@ -39,7 +39,7 @@ class BrowsingPreferences : public BGroupView {
 public:
     // spellingLanguage: the dictionary chosen, empty for the system's
     // language; dictionaries: those installed.
-    BrowsingPreferences(BMessenger owner, const std::string& autoplay, bool spellChecking, const std::string& spellingLanguage,
+    BrowsingPreferences(BMessenger owner, bool spellChecking, const std::string& spellingLanguage,
         const std::vector<std::string>& dictionaries, bool savePasswords,
         const std::vector<std::tuple<std::string, std::string, std::string>>& webApps, const BrowsingAids& aids);
     ~BrowsingPreferences() override;
@@ -51,7 +51,6 @@ public:
 private:
     void Send(const char* name, bool value);
     BMessenger fOwner;
-    BMenuField* fAutoplay;
     BCheckBox* fSpelling;
     BMenuField* fSpellingLanguage;
     BStringView* fSpellingInfo;

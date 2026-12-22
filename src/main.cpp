@@ -7,6 +7,7 @@
 #include "core/TabHygiene.h"
 #include "core/TabOrganizer.h"
 #include "core/SiteForgetting.h"
+#include "core/SiteDefaults.h"
 #include "ui/CrashReporter.h"
 #include "ui/PrivateWindowLock.h"
 #include "ui/BrowserWindow.h"
@@ -642,6 +643,9 @@ public:
                 SaveSitePermission(permission, origin, allowed, until);
             });
         // A "this visit" answer that ends (#344) gives back the saved one.
+        fSitePermissions->SetBlockNotifications([this] {
+            return fShared->Read([](const summit::Profile& profile) { return profile.blockNotificationRequests; });
+        });
         fSitePermissions->SetSavedValue([this](const std::string& permission, const std::string& origin) {
             return fShared->Read([&](const summit::Profile& profile) {
                 const auto origins = profile.sitePermissions.find(permission);
@@ -1797,6 +1801,14 @@ public:
             const bool privateWindow = message->GetBool("private", false);
             // "Always allow" to open a scheme's links in its application
             // (#437): only removed here (Allow keeps it, Block removes it).
+            // A muted site (#730): Allow and Remove let it be heard again.
+            if (permission == "sound") {
+                fShared->Change([&](summit::Profile& profile) -> uint32 {
+                    return summit::SetSiteMuted(profile.mutedSites, origin, state == 0) ? summit::SharedProfile::kSettingsChanged : 0;
+                });
+                SendPreferencesState();
+                return;
+            }
             if (permission.starts_with("open-links:")) {
                 if (state != 1)
                     fShared->Change([&](summit::Profile& profile) -> uint32 {
@@ -2885,6 +2897,9 @@ private:
         auto permissions = std::make_unique<summit::SitePermissionService>(context, true, fProfile / "Favicons",
             [](const std::string&, const std::string&, std::optional<bool>, int64) { });
         // Private windows keep the profile's refusals (GiveSitePermissions).
+        permissions->SetBlockNotifications([this] {
+            return fShared->Read([](const summit::Profile& profile) { return profile.blockNotificationRequests; });
+        });
         permissions->SetSavedValue([this](const std::string& permission, const std::string& origin) {
             return fShared->Read([&](const summit::Profile& profile) {
                 const auto origins = profile.sitePermissions.find(permission);
@@ -5192,6 +5207,11 @@ private:
                 // When it lapses (#344), 0 for never.
                 state.AddInt64("site_until", profile.SitePermissionUntil(permission, origin));
             }
+        for (const auto& site : profile.mutedSites) {
+            state.AddString("site_permission", "sound");
+            state.AddString("site_origin", ("https://" + site).c_str());
+            state.AddBool("site_allowed", false);
+        }
         // Sites allowed to open a scheme's links in its application (#437).
         for (const auto& [scheme, origins] : profile.externalApplications)
             for (const auto& origin : origins) {

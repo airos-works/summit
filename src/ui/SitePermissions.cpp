@@ -462,6 +462,10 @@ void SitePermissionService::Ask(const BMessage& request)
     if (Tracing())
         std::fprintf(stderr, "Summit permissions: %s asks for %s (request %llu)\n", LogAddress(origin, fPrivate).c_str(), permission.c_str(),
             static_cast<unsigned long long>(identifier));
+    if (permission == "notifications" && fBlockNotifications && fBlockNotifications()) {
+        context->RespondToPermissionRequest(identifier, false);
+        return;
+    }
     // Device requests may contain different filter/device sets. Never merge their
     // answers into an existing prompt for the same origin.
     const auto key = KeyForPrompt(permission, origin, identifier);

@@ -39,7 +39,7 @@
 
 namespace summit {
 namespace {
-constexpr uint32 autoplayChosen = 'bpau', spellingToggled = 'bpsp', passwordsToggled = 'bppw',
+constexpr uint32 spellingToggled = 'bpsp', passwordsToggled = 'bppw',
     accountSelected = 'bpas', showPassword = 'bpsh', removeAccount = 'bprm', importPasswords = 'bpim',
     exportPasswords = 'bpex', importChosen = 'bpic', exportChosen = 'bpec', accountsRead = 'bpar',
     appSelected = 'bpap', showAllowed = 'bpsa', checkPasswords = 'bpck', checkAllowed = 'bpca', checkDone = 'bpcd', exportAllowed = 'bpea', primaryPassword = 'bppp', removeApp = 'bpra', spellingLanguageChosen = 'bpsl', aidToggled = 'bpai', minimumFontChosen = 'bpmf',
@@ -59,7 +59,7 @@ BStringView* Hint(const char* name, const char* text)
 }
 }
 
-BrowsingPreferences::BrowsingPreferences(BMessenger owner, const std::string& autoplay, bool spellChecking,
+BrowsingPreferences::BrowsingPreferences(BMessenger owner, bool spellChecking,
     const std::string& spellingLanguage, const std::vector<std::string>& dictionaries, bool savePasswords,
     const std::vector<std::tuple<std::string, std::string, std::string>>& webApps, const BrowsingAids& aids)
     : BGroupView("Browsing", B_VERTICAL, 8), fOwner(owner)
@@ -130,17 +130,6 @@ BrowsingPreferences::BrowsingPreferences(BMessenger owner, const std::string& au
         "record_download_origin", aids.recordDownloadOrigin);
     fShiftContextMenu = aid("shift-context-menu", "Shift+right-click shows Summit's menu, even where a page replaces it",
         "shift_context_menu", aids.shiftContextMenu);
-    auto* choices = new BPopUpMenu("autoplay");
-    for (const auto& [value, label] : std::initializer_list<std::pair<const char*, const char*>> {
-            {"allow", "Allow audio and video"}, {"block-audio", "Block audio (video without sound plays)"},
-            {"block", "Block audio and video"}}) {
-        auto* message = new BMessage(autoplayChosen);
-        message->AddString("autoplay", value);
-        auto* item = new BMenuItem(label, message);
-        item->SetMarked(autoplay == value);
-        choices->AddItem(item);
-    }
-    fAutoplay = new BMenuField("autoplay", "Media that start by themselves:", choices);
     fSpelling = new BCheckBox("spell-checking", "Check spelling while typing", new BMessage(spellingToggled));
     fSpelling->SetValue(spellChecking ? B_CONTROL_ON : B_CONTROL_OFF);
     auto* languages = new BPopUpMenu("spelling-language");
@@ -187,12 +176,6 @@ BrowsingPreferences::BrowsingPreferences(BMessenger owner, const std::string& au
     fRemove = new BButton("remove-password", "Remove", new BMessage(removeAccount));
     BLayoutBuilder::Group<>(this)
         .SetInsets(18)
-        .Add(Title("autoplay-title", "Autoplay"))
-        .AddGroup(B_VERTICAL, 6).SetInsets(12, 0, 0, 0)
-            .AddGroup(B_HORIZONTAL, 0).Add(fAutoplay).AddGlue().End()
-            .Add(Hint("autoplay-hint", "Sites can be given their own choice in Site Permissions."))
-        .End()
-        .AddStrut(6)
         .Add(Title("spelling-title", "Spelling"))
         .AddGroup(B_VERTICAL, 6).SetInsets(12, 0, 0, 0)
             .Add(fSpelling)
@@ -301,7 +284,6 @@ void BrowsingPreferences::AttachedToWindow()
         if (auto* control = dynamic_cast<BControl*>(view)) control->SetTarget(this);
     for (const char* name : { "import-passwords", "export-passwords", "primary-password", "check-passwords" })
         if (auto* button = dynamic_cast<BButton*>(FindView(name))) button->SetTarget(this);
-    fAutoplay->Menu()->SetTargetForItems(this);
     fSpellingLanguage->Menu()->SetTargetForItems(this);
     fMinimumFontSize->Menu()->SetTargetForItems(this);
     fEnergySaver->Menu()->SetTargetForItems(this);
@@ -361,12 +343,6 @@ void BrowsingPreferences::MessageReceived(BMessage* message)
         return std::nullopt;
     };
     switch (message->what) {
-    case autoplayChosen: {
-        BMessage changed(kPreferencesChanged);
-        changed.AddString("autoplay", message->GetString("autoplay", "block-audio"));
-        fOwner.SendMessage(&changed);
-        return;
-    }
     case accountsRead: {
         fAccounts->Clear();
         const char* origin = nullptr;

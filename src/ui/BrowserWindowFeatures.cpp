@@ -5,6 +5,7 @@
 // spelling (#66), saved passwords (#67) and printing (#65).
 #include "BrowserWindow.h"
 #include "CloseQuestionWindow.h"
+#include "core/SiteDefaults.h"
 #include "core/ContentBlockerService.h"
 #include "core/ExtensionPrivacy.h"
 #include "core/LinkPrivacy.h"
@@ -519,6 +520,38 @@ void BrowserWindow::ToggleTabMute(int64 id)
     tab->audioMuted = !tab->audioMuted;
     tab->view->SetAudioMuted(tab->audioMuted);
     RefreshChrome();
+}
+
+void BrowserWindow::ToggleSiteMute(int64 id)
+{
+    auto* tab = FindTabByID(id);
+    if (!tab) return;
+    const std::string site = MuteSiteName(tab->url);
+    if (site.empty() || Unrecorded(*tab)) {
+        fStatus->SetText(site.empty() ? "Only a website can be muted." : "Private tabs remember no muted sites; mute the tab instead.");
+        return;
+    }
+    const std::string url = tab->url;
+    bool muted = false;
+    fShared->Change([&](Profile& profile) -> uint32 {
+        muted = !SiteMuted(profile.mutedSites, url);
+        return SetSiteMuted(profile.mutedSites, url, muted) ? SharedProfile::kSettingsChanged : 0;
+    });
+    fStatus->SetText((muted ? "Muted " + site + " in all tabs, now and later." : "Unmuted " + site + ".").c_str());
+}
+
+// A muted site's tabs are silent from the page's address on; unmuting the
+// tab itself holds until it goes to another site.
+void BrowserWindow::ApplySiteMute(Tab& tab, bool changed)
+{
+    if (!changed && tab.siteMuteView == tab.view && tab.siteMuteURL == tab.url) return;
+    const bool before = tab.siteMuted && tab.siteMuteView == tab.view;
+    tab.siteMuteView = tab.view;
+    tab.siteMuteURL = tab.url;
+    tab.siteMuted = fShared->Read([&](const Profile& profile) { return SiteMuted(profile.mutedSites, tab.url); });
+    if (tab.siteMuted == before || !tab.view) return;
+    tab.audioMuted = tab.siteMuted;
+    tab.view->SetAudioMuted(tab.audioMuted);
 }
 
 void BrowserWindow::TabDraggedOut(int64 id, BPoint where)

@@ -150,6 +150,21 @@ Preferences › General › Starting and Closing (`StartupPreferences`):
   for a close an extension or an assistant asked for, or for the last window
   when its tabs come back at the next start.
 
+### Defaults for every site (#730)
+
+Preferences › Site Permissions starts with what a site without an answer of
+its own gets: media that start by themselves (`autoplay`, moved here from
+Browsing) and **Don't let sites ask to send notifications**
+(`blockNotificationRequests`): a request is refused unasked and nothing is
+saved, so the site may ask again once the box is cleared. Sites already
+allowed or blocked keep their answer; private windows follow the default too.
+
+**Mute Site** in a tab's menu (`mute-site` in the command list) silences
+every tab of the site, now and after a restart (`mutedSites`, by host name).
+Unmute Tab lets one of its tabs be heard until it leaves the site. Muted
+sites are in the Site Permissions list as Sound: Muted, where Allow or Remove
+unmutes them. A private window follows the list but can't add to it.
+
 ### Back/forward lists across restarts (#627)
 
 Each tab keeps its back and forward lists, and where each page in them was

@@ -487,6 +487,11 @@ private:
         BView* safetyView = nullptr;
         // The tab was restored without its page (BrowserWindowUnloadedPage.cpp).
         BView* unloadedView = nullptr;
+        // Whether its site is muted (#730), and for which page and view that
+        // was last looked up.
+        bool siteMuted = false;
+        std::string siteMuteURL;
+        BView* siteMuteView = nullptr;
         std::string safetyURL, safetyReason, safetyTitle;
         uint64 safetyGeneration = 0;
         bool safetyBack = false;
@@ -1624,6 +1629,8 @@ public:
     static void ReportBookmarkChangesFor(const SharedProfile& shared, BWebKitContext& context);
 private:
     void ToggleTabMute(int64 id);
+    void ToggleSiteMute(int64 id);
+    void ApplySiteMute(Tab&, bool changed = false);
     // Hands tab id to target (another window), which adopts its live view.
     // command: an extension's tabs.move, answered by the window that takes
     // the tab once it is there (at index; -1 after the last).

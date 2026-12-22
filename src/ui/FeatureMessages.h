@@ -11,6 +11,8 @@ namespace summit {
 // along the strip). kTabDragOut: tab "id" was dropped at "where" (a screen
 // point) outside the strip.
 constexpr uint32 kToggleTabMute = 'tmut';
+// Every tab of the tab's site, now and later (#730).
+constexpr uint32 kToggleSiteMute = 'smut';
 // The tab menu's media controls (#144): "id", "command" (as
 // BWebKitView::SendMediaCommand takes it).
 constexpr uint32 kTabMediaCommand = 'tmed';

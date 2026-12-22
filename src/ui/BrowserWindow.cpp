@@ -1,5 +1,6 @@
 #include "BrowserWindow.h"
 #include "CloseQuestionWindow.h"
+#include "core/SiteDefaults.h"
 #include "core/RequestOtr.h"
 #include "AppNetwork.h"
 // Summit carries its own Mobile Kit (version 3), ahead of the system's.
@@ -5795,6 +5796,10 @@ BrowserWindow::Tab* BrowserWindow::FindTabByID(int64 id)
 
 void BrowserWindow::ProfileChanged(const BMessage& message)
 {
+#if SUMMIT_MODERN_WEBKIT
+    if (message.GetUInt32("changes", 0) & SharedProfile::kSettingsChanged)
+        for (auto& tab : fTabs) ApplySiteMute(tab, true);
+#endif
     const uint32 changes = message.GetUInt32("changes", 0);
     BMessenger sender;
     message.FindMessenger("sender", &sender);
@@ -6124,6 +6129,13 @@ void BrowserWindow::ShowTabMenu(const BMessage& message, const BMessage* items)
         menu->AddItem(moveToSpace);
     }
     menu->AddItem(item(clicked && clicked->audioMuted ? "Unmute Tab" : "Mute Tab", kToggleTabMute));
+    {
+        const bool muted = clicked && fShared->Read([&](const Profile& profile) { return SiteMuted(profile.mutedSites, clicked->url); });
+        auto* site = item(muted ? "Unmute Site" : "Mute Site", kToggleSiteMute);
+        // It is remembered, so not for what must leave no trace.
+        site->SetEnabled(clicked && !Unrecorded(*clicked) && !MuteSiteName(clicked->url).empty());
+        menu->AddItem(site);
+    }
     // Media controls for a tab playing sound (#144), through the page's Media
     // Session action handlers, as the media keys do.
     if (clicked && (clicked->playingAudio || !clicked->nowPlaying.empty())) {
@@ -8435,6 +8447,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
         }
         case kPictureInPictureCommand: PictureInPictureCommand(*message); break;
         case kToggleTabMute: ToggleTabMute(message->GetInt64("id", fSelected)); break;
+        case kToggleSiteMute: ToggleSiteMute(message->GetInt64("id", fSelected)); break;
         case kTabMediaCommand: {
             Tab* target = FindTabByID(message->GetInt64("id", fSelected));
             if (target && target->view) target->view->SendMediaCommand(message->GetString("command", "toggle"));
@@ -10876,6 +10889,7 @@ void BrowserWindow::WebKitStateChanged(const BMessage& message)
             " if (!m || !m.title) return ''; return m.artist ? m.title + ' — ' + m.artist : m.title; })()",
             BMessenger(this), kNowPlayingQuery, tab->loadGeneration);
     message.FindBool("audioMuted", &tab->audioMuted);
+    ApplySiteMute(*tab);
     // The engine's text zoom first: a site's text size (#637), set below,
     // is newer than this report.
     double zoom;

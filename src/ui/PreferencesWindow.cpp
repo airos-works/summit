@@ -22,6 +22,7 @@
 #include "SinceLastVisitPreferencesView.h"
 #include "ShortcutsPreferences.h"
 #include "StartupPreferences.h"
+#include "SiteDefaultsPreferences.h"
 #include "NetworkPreferences.h"
 #include "ContainerPreferences.h"
 #include "ForgettingPreferences.h"
@@ -437,6 +438,11 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
     auto* sites = new BGroupView("Site Permissions", B_VERTICAL, 8);
     BLayoutBuilder::Group<>(sites)
         .SetInsets(18)
+        .Add(SectionTitle("site-defaults-title", "For All Sites"))
+        .AddGroup(B_VERTICAL, 6).SetInsets(12, 0, 0, 0)
+            .Add(new SiteDefaultsPreferences(fOwner, state.profile))
+        .End()
+        .AddStrut(6)
         .Add(SectionTitle("sites-title", "Site Permissions"))
         .Add(sitesIntro)
         .Add(fSites)
@@ -554,7 +560,7 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
     // Preferences › Profiles (#157).
     AddSection("profiles", new ProfilesPreferences());
     AddSection("sync", MakeSyncPreferences(state.profile));
-    AddSection("browsing", fBrowsing = new BrowsingPreferences(fOwner, state.autoplay, state.spellChecking, state.spellingLanguage, state.dictionaries,
+    AddSection("browsing", fBrowsing = new BrowsingPreferences(fOwner, state.spellChecking, state.spellingLanguage, state.dictionaries,
         state.savePasswords, state.webApps, state.aids));
     // Preferences › AutoFill (#149).
     AddSection("autofill", fAutoFill = new AutoFillPreferences(state.profile));
@@ -1000,12 +1006,13 @@ void PreferencesWindow::ShowSitePermissions(const std::vector<SiteEntry>& entrie
             : entry.permission == "microphone" ? "Microphone"
             : entry.permission == "popups" ? "Pop-ups"
             : entry.permission == "autoplay" ? "Autoplay"
+            : entry.permission == "sound" ? "Sound"
             : entry.permission == "storage-access" ? "Cross-site cookies"
             : entry.permission == "local-network" ? "Local network devices"
             : entry.permission == "loopback-network" ? "Programs on this computer"
             : entry.permission.starts_with("open-links:") ? ("Opens " + entry.permission.substr(11) + ": links in their application").c_str()
             : entry.permission.c_str()), kPermissionColumn);
-        std::string setting = entry.allowed ? "Allowed" : "Blocked";
+        std::string setting = entry.allowed ? "Allowed" : entry.permission == "sound" ? "Muted" : "Blocked";
         if (entry.until > 0) {
             // A timed answer (#344): when it lapses.
             static const char* months[] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};

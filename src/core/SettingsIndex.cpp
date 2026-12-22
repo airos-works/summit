@@ -64,7 +64,7 @@ const std::vector<Setting> kSettings {
     {"sync:data-32", "Sync passkeys", "sync", "what to sync, webauthn", All4, "Eligible Summit passkeys", "Eligible Summit passkeys", "Eligible Summit passkeys", "Eligible Summit passkeys"},
 
     // Browsing.
-    {"autoplay", "Media that play by themselves", "browsing", "autoplay, video, sound, audio", All4, "Media that start by themselves"},
+    {"autoplay", "Media that play by themselves", "browsing", "autoplay, video, sound, audio", L | W},
     {"spell-checking", "Check spelling while typing", "browsing", "spell check, spelling, dictionary, typos", D},
     {"spelling-language", "Spelling language", "browsing", "dictionary, spell check language", A, "Language"},
     {"caret-browsing", "Move through pages with a text cursor", "browsing", "caret browsing, f7, keyboard, accessibility", All4},
@@ -195,6 +195,8 @@ const std::vector<Setting> kSettings {
     {"forget-certificates", "Trusted certificates", "data", "accepted certificates, tls exceptions, certificate errors", D,
         "Forget Trusted Certificates", "Accepted certificates", "Accepted certificates", "", "sites"},
 
+    {"site-autoplay", "Media that start by themselves", "sites", "autoplay, video, sound, audio, play", A},
+    {"block-notifications", "Don't let sites ask to send notifications", "sites", "notification requests, push, block, prompts", A},
     {"site-permissions", "Site permissions", "sites", "camera, microphone, location, notifications, pop-ups, sound, allow, block, remove", All4, "Site Permissions", "Saved answers", "Site Permissions"},
     {"link-handlers", "Link handlers", "links", "mailto, protocols, e-mail links, schemes", A, "Link Handlers"},
 

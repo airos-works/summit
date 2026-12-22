@@ -35,6 +35,9 @@ public:
     ~SitePermissionService() override;
     void SetTor(bool tor) { fTor = tor; }
     void SetSavedValue(SavedValue saved) { fSaved = std::move(saved); }
+    // Whether requests to send notifications are refused unasked (#730);
+    // the engine answers for sites with a saved answer itself.
+    void SetBlockNotifications(std::function<bool()> block) { fBlockNotifications = std::move(block); }
     // Ends the temporary answers (#344) that are over: "this visit" ones
     // whose site (CrossSiteCookieSite) no tab of this context shows any
     // more, and timed ones (private and Tor windows keep those here) whose
@@ -70,6 +73,7 @@ private:
     std::unique_ptr<FaviconCache> fFavicons;
     DecisionSaver fSave;
     SavedValue fSaved;
+    std::function<bool()> fBlockNotifications;
     // Answers given to the context for a while only (#344): "this visit"
     // (until 0) for the site's tabs, and in private and Tor windows timed
     // ones too. given: when, so that a tab that has not reported its site
