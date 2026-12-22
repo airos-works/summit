@@ -815,10 +815,8 @@ they carry the run's random token and come from the page itself.
   page is core's, as on air/OS. Tests: `kit/ui/steps/smart.txt` (GNOME) and
   `smart-kde.txt`, profile `smartprofile.json`.
 - **The File menu's** extras, as air/OS's (GNOME: the main menu; KDE:
-  File): **Open File…** (Ctrl+O, in a new tab), **Import Bookmarks and
-  History…** (`core/BookmarkIO`: Netscape bookmarks HTML from any browser,
-  Chrome's Bookmarks JSON or History, Firefox's places.sqlite, into
-  "Imported from …" in Other Bookmarks, and History), **Export Bookmarks…**
+  File): **Open File…** (Ctrl+O, in a new tab), **Import from Another
+  Browser…** (below), **Export Bookmarks…**
   (Netscape bookmarks HTML) and **Close Window** (Ctrl+Shift+W). Test:
   `kit/ui/steps/filemenu.txt` (GNOME: 2 bookmarks and a folder imported and
   exported, a local file opened, the window closed).
@@ -1011,6 +1009,27 @@ main menu, KDE's Go menu, or typed as a command) lists them, and **Send to Devic
 and in the menus of a tab and a link. A tab that arrives opens in the background with a message that shows it. With no window open it waits, and
 the desktop's notification opens it. Private and Tor windows take no part. The code is `linux/common/DeviceTabs.cpp` and
 `DeviceTabs.cpp` of each desktop.
+
+## Import from another browser (#726)
+
+**Import from Another Browser…** (GNOME's main menu, KDE's File menu, and the
+first run) lists the profiles found on this computer
+([bookmarks.md](bookmarks.md)); the person picks one, and what to bring:
+bookmarks and history (on), open tabs, passwords and cookies (off). Nothing is
+read before Import is pressed. The windows are `linux/gnome/ImportWindow.cpp`
+and `linux/kde/ImportWindow.cpp`; `linux/common/ImportJob.cpp` reads in a
+thread and stores what was read:
+
+- Passwords go into the desktop's keyring; an account Summit has already keeps
+  its password. A Chromium browser's key comes from the Secret Service or
+  KWallet, which may ask; Firefox's primary password is asked for in a dialog.
+- Cookies go into the ordinary windows' store; one it has already stays.
+- Open tabs open in new windows, unloaded but for the one in front.
+
+The last page says how much came along and what was left out and why. No
+password or cookie reaches a log or a file of Summit's own. **Import from a
+File…** reads a bookmarks file (`core/BookmarkIO`: Netscape bookmarks HTML,
+Chrome's Bookmarks or History, Firefox's places.sqlite).
 
 ## Keyboard shortcuts (#642)
 

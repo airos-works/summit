@@ -5416,6 +5416,11 @@ std::string Browser::importBookmarks(const std::string& path)
     std::string error;
     if (!summit::ReadImport(path, options, imported, error))
         return error;
+    return addImportedBookmarks(imported);
+}
+
+std::string Browser::addImportedBookmarks(const summit::ImportedBookmarks& imported)
+{
     const std::string folderTitle = "Imported from " + imported.source;
     const size_t found = summit::CountBookmarks(imported.bookmarks);
     const auto result = fProfile.bookmarks.Import(imported.bookmarks, folderTitle, std::time(nullptr));

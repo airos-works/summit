@@ -471,6 +471,76 @@ void SaveFormLogins(std::vector<SavedFormLogin> imported, std::function<void(siz
     }, std::move(done));
 }
 
+void AddFormLogins(std::vector<SavedFormLogin> imported, std::function<void(size_t, size_t, bool)> done)
+{
+    if (!SecretsAvailable()) {
+        done(0, 0, false);
+        return;
+    }
+    struct Result { size_t added = 0, kept = 0; bool available = true; };
+    auto wipe = [](auto& logins) {
+        for (auto& login : logins)
+            OPENSSL_cleanse(login.password.data(), login.password.size());
+    };
+    // Shared: a std::function copies what it holds.
+    auto logins = std::make_shared<std::vector<SavedFormLogin>>(std::move(imported));
+    RunInBackground<Result>([logins, wipe] {
+        std::lock_guard lock(gFormMutex);
+        std::map<std::string, std::vector<FormLogin>> byOrigin;
+        for (auto& login : *logins)
+            if (!login.origin.empty() && !login.password.empty())
+                byOrigin[login.origin].push_back({ login.user, login.password });
+        wipe(*logins);
+        Result result;
+        for (auto& [origin, wanted] : byOrigin) {
+            std::vector<FormLogin> existing;
+            if (result.available)
+                existing = ReadFormLogins(origin, result.available);
+            size_t added = 0;
+            if (result.available)
+                for (const auto& login : wanted) {
+                    if (std::any_of(existing.begin(), existing.end(), [&](const auto& saved) { return saved.user == login.user; })) {
+                        ++result.kept;
+                        continue;
+                    }
+                    existing.push_back(login);
+                    ++added;
+                }
+            if (added) {
+                if (WriteFormLogins(origin, existing))
+                    result.added += added;
+                else
+                    result.available = false;
+            }
+            wipe(wanted);
+            wipe(existing);
+        }
+        return result;
+    }, [done = std::move(done)](Result result) { done(result.added, result.kept, result.available); });
+}
+
+std::vector<std::string> ChromiumKeyringSecrets(const std::string& application)
+{
+    std::vector<std::string> secrets;
+    if (!SecretsAvailable())
+        return secrets;
+    for (const char* name : { "chrome_libsecret_os_crypt_password_v2", "chrome_libsecret_os_crypt_password" }) {
+        const SecretSchema schema = { name, 0, { { "application", 0 }, { nullptr, 0 } }, 0, { } };
+        GHashTable* attributes = g_hash_table_new_full(g_str_hash, g_str_equal, nullptr, g_free);
+        g_hash_table_insert(attributes, const_cast<char*>("application"), g_strdup(application.c_str()));
+        GError* error = nullptr;
+        if (char* secret = library().lookup(&schema, attributes, nullptr, &error)) {
+            if (*secret)
+                secrets.emplace_back(secret);
+            OPENSSL_cleanse(secret, strlen(secret));
+            library().free(secret);
+        }
+        g_clear_error(&error);
+        g_hash_table_unref(attributes);
+    }
+    return secrets;
+}
+
 namespace {
 
 GHashTable* PasskeyAttributes(const std::string& keyring, const std::string* site, const std::string* credential)

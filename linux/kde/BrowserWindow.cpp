@@ -1784,7 +1784,7 @@ void BrowserWindow::buildMenus()
     add(file, QStringLiteral("Save as P&DF…"), { QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_S) }, [this] { browser().savePageAsPDF(*m_model); },
         "application-pdf");
     file->addSeparator();
-    add(file, QStringLiteral("&Import Bookmarks and History…"), {}, [this] { browser().importBookmarksIn(*m_model); }, "document-import");
+    add(file, QStringLiteral("&Import from Another Browser…"), {}, [this] { showImport(); }, "document-import");
     add(file, QStringLiteral("&Export Bookmarks…"), {}, [this] { browser().exportBookmarksIn(*m_model); }, "document-export");
     // First-run setup again (#647), as air/OS's File menu.
     add(file, QStringLiteral("Run Set&up Again…"), {}, [this] { showFirstRun(false); }, "preferences-system");
@@ -3544,7 +3544,7 @@ QAction* BrowserWindow::commandAction(std::string_view id) const
         {"task-manager", "Task Manager"}, {"lock-private-windows", "Lock Private Windows"}, {"preferences", "Configure Summit"},
         {"next-tab", "Next Tab"}, {"previous-tab", "Previous Tab"}, {"rename-tab", "Rename Tab"}, {"tab-icon", "Change Tab Icon"},
         {"tidy-tabs", "Tidy Tabs"}, {"add-search-engine", "Add Search Engine"},
-        {"device-tabs", "Tabs from Other Devices"},
+        {"device-tabs", "Tabs from Other Devices"}, {"import-browser", "Import from Another Browser"},
     };
     // Whose texts say what they undo.
     if (id == "undo-tabs") return m_undoTabs;

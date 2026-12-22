@@ -925,7 +925,7 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     g_menu_append(section, "Privacy Report", "win.privacy-report");
     g_menu_append(section, "Task Manager", "win.task-manager");
     g_menu_append(section, "Clear History and Website Data…", "app.clear-data");
-    g_menu_append(section, "Import Bookmarks and History…", "win.import-bookmarks");
+    g_menu_append(section, "Import from Another Browser…", "win.import-browser");
     g_menu_append(section, "Export Bookmarks…", "win.export-bookmarks");
     g_menu_append(section, "View Page Source", "win.view-source");
     g_menu_append(section, "Web Inspector", "win.inspector");
@@ -2615,6 +2615,7 @@ void BrowserWindow::installActions()
                 self->notice(browser().addToBookmarksBar(*tab));
         } },
         { "close-window", [](BrowserWindow* self, GVariant*) { gtk_window_close(GTK_WINDOW(self->fWindow)); } },
+        { "import-browser", [](BrowserWindow* self, GVariant*) { self->showImport(); } },
         { "import-bookmarks", [](BrowserWindow* self, GVariant*) { browser().importBookmarksIn(*self->fModel); } },
         { "export-bookmarks", [](BrowserWindow* self, GVariant*) { browser().exportBookmarksIn(*self->fModel); } },
         { "history", [](BrowserWindow* self, GVariant*) { browser().pages().show(*self->fModel, summit::kHistoryPage); } },
@@ -4231,7 +4232,7 @@ std::string_view CommandAction(std::string_view id)
         {"rename-tab", "win.rename-tab"}, {"tab-icon", "win.tab-icon"}, {"tidy-tabs", "win.tidy-tabs"},
         {"mute-site", "win.mute-site"}, {"merge-windows", "win.merge-windows"}, {"undo-tabs", "win.undo-tabs"}, {"redo-tabs", "win.redo-tabs"},
         {"add-search-engine", "win.add-search-engine"},
-        {"device-tabs", "win.device-tabs"},
+        {"device-tabs", "win.device-tabs"}, {"import-browser", "win.import-browser"},
     };
     for (const auto& [command, action] : actions)
         if (command == id) return action;

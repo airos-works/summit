@@ -290,7 +290,7 @@ void RegisterBrowserTools(mcp::Server& server, Browser& browser)
 
     server.Add({ "bookmarks",
         "The bookmarks as a tree: the bookmarks bar and Other Bookmarks with their folders, each node with its id. "
-        "action=import reads path as File › Import Bookmarks and History does (an exported bookmarks HTML file, "
+        "action=import reads path as Import from Another Browser › Import from a File does (an exported bookmarks HTML file, "
         "Chrome's Bookmarks file, Firefox's places.sqlite) into \"Imported from …\"; action=export writes every "
         "bookmark to path as bookmarks HTML.",
         Schema().Enum("action", "list (default), import or export", { "list", "import", "export" })

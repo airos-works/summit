@@ -132,6 +132,8 @@ public:
         std::function<void(const std::string&)> answer) override;
     // The window of a model window's id, while it is open.
     static BrowserWindow* fromWindowId(uint64_t);
+    // Import from Another Browser (#726, ImportWindow.cpp).
+    void showImport();
 
 private:
     BrowserWindow() = default;

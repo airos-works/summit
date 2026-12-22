@@ -253,14 +253,14 @@ void ShowFirstRun(GtkWindow* parent, summit::desktop::Window* window, bool first
 
     // Importing, passwords and the default browser.
     auto* rest = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
-    auto* import = gtk_button_new_with_label("Import Bookmarks and History…");
+    auto* import = gtk_button_new_with_label("Import from Another Browser…");
     gtk_widget_set_halign(import, GTK_ALIGN_START);
     g_signal_connect(import, "clicked", G_CALLBACK(+[](GtkButton*, gpointer data) {
-        if (auto* window = WindowOf(*static_cast<Setup*>(data)))
-            Browser::shared().importBookmarksIn(*window);
+        if (auto* window = BrowserWindow::fromWindowId(static_cast<Setup*>(data)->windowId))
+            window->showImport();
     }), setup);
     gtk_box_append(GTK_BOX(rest), import);
-    gtk_box_append(GTK_BOX(rest), Text("From Firefox or Chrome on this computer, or from a bookmarks file another browser exported.", true));
+    gtk_box_append(GTK_BOX(rest), Text("Bookmarks, history, open tabs, passwords and cookies, from a browser on this computer; or a bookmarks file.", true));
     auto* passwords = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
     gtk_widget_set_margin_top(passwords, 12);
     Radio(setup->passwords, passwords, "summit", "Summit saves passwords (encrypted, on this computer)", {},

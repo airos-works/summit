@@ -68,6 +68,8 @@
 #include <string>
 #include <vector>
 
+namespace summit { struct ImportedBookmarks; }
+
 namespace summit::desktop {
 
 class Browser;
@@ -1767,6 +1769,7 @@ public:
     // from <browser>" in Other Bookmarks and History; Export Bookmarks… writes
     // Netscape bookmarks HTML. What happened, for the user.
     std::string importBookmarks(const std::string& path);
+    std::string addImportedBookmarks(const summit::ImportedBookmarks&);
     std::string exportBookmarks(const std::string& path);
     // The File menu's flows for a window: asks for the file (its delegate's
     // chooseFile), then opens it in a new tab (Open File…) or imports or

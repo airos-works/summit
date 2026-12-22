@@ -211,16 +211,17 @@ private:
         auto* rest = new QWizardPage(this);
         rest->setTitle(QStringLiteral("Bookmarks, Passwords and Links"));
         auto* restLayout = ScrolledLayout(rest);
-        auto* import = new QPushButton(QStringLiteral("Import Bookmarks and History…"), rest);
+        auto* import = new QPushButton(QStringLiteral("Import from Another Browser…"), rest);
         connect(import, &QPushButton::clicked, this, [this] {
             if (auto* window = modelWindow())
-                Browser::shared().importBookmarksIn(*window);
+                if (auto* shown = dynamic_cast<BrowserWindow*>(window->delegate()))
+                    shown->showImport();
         });
         auto* importRow = new QHBoxLayout;
         importRow->addWidget(import);
         importRow->addStretch();
         restLayout->addLayout(importRow);
-        restLayout->addWidget(Text(rest, "From Firefox or Chrome on this computer, or from a bookmarks file another browser exported.", true));
+        restLayout->addWidget(Text(rest, "Bookmarks, history, open tabs, passwords and cookies, from a browser on this computer; or a bookmarks file.", true));
         restLayout->addSpacing(12);
         auto* passwords = new QButtonGroup(rest);
         m_passwords.emplace_back("summit", radio(passwords, restLayout, rest, "Summit saves passwords (encrypted, on this computer)", {},

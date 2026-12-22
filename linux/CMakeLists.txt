@@ -60,7 +60,8 @@ add_library(summit_desktop STATIC common/Browser.cpp common/BuiltInResources.cpp
     common/FrameFence.cpp common/FrameStats.cpp common/Profiler.cpp common/Setup.cpp common/WebApps.cpp common/WindowChrome.cpp common/Energy.cpp common/TaskManager.cpp common/Look.cpp
     common/TabChanges.cpp common/Spaces.cpp common/TabCards.cpp common/MoveTabs.cpp common/Drops.cpp common/Startup.cpp common/Closing.cpp common/SiteSound.cpp common/MemorySaver.cpp
     common/AddressField.cpp common/SiteRequest.cpp
-    common/DeviceTabs.cpp)
+    common/DeviceTabs.cpp
+    common/ImportJob.cpp)
 target_include_directories(summit_desktop PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 # The resources built into Summit (common/BuiltInResources.cpp: .incbin).
 file(GLOB SUMMIT_BUILT_IN_RESOURCES CONFIGURE_DEPENDS "${SUMMIT_ROOT}/resources/content-blocker/*"
@@ -105,7 +106,7 @@ if (SUMMIT_GNOME)
     gnome/BrowserWindowTabs.cpp gnome/BrowserWindowSpaces.cpp gnome/BrowserWindowTabCards.cpp gnome/BrowserWindowDrops.cpp gnome/StartPreferences.cpp
     gnome/PreferencesSearch.cpp
     gnome/SearchEngines.cpp
-    gnome/DeviceTabs.cpp)
+    gnome/DeviceTabs.cpp gnome/ImportWindow.cpp)
     target_compile_definitions(summit-gnome PRIVATE SUMMIT_VERSION="${SUMMIT_VERSION}")
     target_compile_options(summit-gnome PRIVATE -Wall -Wno-unused-parameter -Wno-missing-field-initializers)
     target_link_libraries(summit-gnome PRIVATE summit_desktop PkgConfig::SUMMIT_ADWAITA)
@@ -143,7 +144,7 @@ if (SUMMIT_KDE)
     kde/BrowserWindowTabs.cpp kde/BrowserWindowSpaces.cpp kde/BrowserWindowTabCards.cpp kde/BrowserWindowDrops.cpp kde/StartPreferences.cpp
     kde/PreferencesSearch.cpp
     kde/SearchEngines.cpp
-    kde/DeviceTabs.cpp)
+    kde/DeviceTabs.cpp kde/ImportWindow.cpp)
     target_compile_definitions(summit-kde PRIVATE SUMMIT_VERSION="${SUMMIT_VERSION}" QT_NO_KEYWORDS)
     target_compile_options(summit-kde PRIVATE -Wall -Wno-unused-parameter -Wno-missing-field-initializers)
     target_link_libraries(summit-kde PRIVATE summit_desktop Qt6::Widgets Qt6::OpenGL Qt6::OpenGLWidgets Qt6::PrintSupport)

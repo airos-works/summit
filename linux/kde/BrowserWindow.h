@@ -118,6 +118,8 @@ protected:
 class BrowserWindow final : public QMainWindow, public summit::desktop::WindowDelegate {
     Q_OBJECT
 public:
+    // Import from Another Browser (#726, ImportWindow.cpp).
+    void showImport();
     // tor: a private window with Tor (#556).
     explicit BrowserWindow(bool isPrivate, bool tor = false);
     // The window shows a web app (#75, after Browser::makeWebApp): no tabs,

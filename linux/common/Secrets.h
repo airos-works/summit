@@ -58,6 +58,15 @@ void RemoveFormLogin(const std::string& origin, const std::string& user, std::fu
 // changed.
 void SaveFormLogins(std::vector<SavedFormLogin>, std::function<void(size_t saved)> done);
 
+// The same for another browser's (#726): an account that is saved already
+// keeps its password. done gets how many were added, how many were there, and
+// whether the keyring took them all.
+void AddFormLogins(std::vector<SavedFormLogin>, std::function<void(size_t added, size_t kept, bool available)> done);
+// The secrets a Chromium browser keeps in the Secret Service for its own
+// passwords and cookies (application: "chrome", ...). The desktop asks the
+// person to unlock the keyring. Worker thread only.
+std::vector<std::string> ChromiumKeyringSecrets(const std::string& application);
+
 // Worker-only access for the explicitly enabled sync categories. Reject
 // partial lists, including keyrings that did not finish unlocking.
 bool ReadSyncLogins(std::vector<sync::Login>&);
