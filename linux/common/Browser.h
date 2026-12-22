@@ -1618,6 +1618,10 @@ public:
 
     // Settings shown in Preferences (profile fields) applied to every page.
     void applySettings();
+    // Middle-click autoscroll (#718): the setting, off until chosen since the
+    // button pastes here, and whether the engine has it.
+    bool autoscrolls() const;
+    static bool canAutoscroll();
     // Accessibility aids (as air/OS's View menu and Preferences › Browsing),
     // the profile's: caret browsing (F7), zooming text only, pages' reduced
     // motion and more contrast (their prefers-reduced-motion and
@@ -1750,6 +1754,8 @@ public:
     bool canMuteSite(const Tab&) const;
     bool siteMuted(const Tab&) const;
     void setSiteMuted(const std::string& url, bool mute);
+    // A new tab's sound and its mark, before its page is made.
+    void startSiteMute(Tab&);
     void applySiteMute(Tab&);
     // Memory Saver (#735) after its setting changed; Unload Tabs of a group.
     void memorySettingsChanged();

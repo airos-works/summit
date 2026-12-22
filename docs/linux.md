@@ -1070,6 +1070,11 @@ group), unless the page uses the wheel itself: its listeners see a copy of the
 event first, and one that calls `preventDefault()` keeps it. Over another
 site's frame, which cannot be asked, the event goes to the frame as before.
 
+**Scroll by pressing the middle button on a page** (#718, the same group) is the
+engine's autoscroll ([scrolling.md](scrolling.md)). It is off until it is turned
+on, because the middle button pastes on Linux; text fields still paste. The switch
+is grey with an engine that does not have the feature `MiddleClickAutoscrollSummit`.
+
 ## Find and Replace, and the selection (#710, #740)
 
 Find and Replace… (the menu, or Edit) works on the text field that had the

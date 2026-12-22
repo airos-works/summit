@@ -3,7 +3,9 @@
 #include "Browser.h"
 #include "WorldScripts.h"
 
+#include <algorithm>
 #include <cerrno>
+#include <cmath>
 #include <cstring>
 #include <ctime>
 #include <dlfcn.h>

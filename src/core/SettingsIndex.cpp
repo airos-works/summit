@@ -52,6 +52,7 @@ const std::vector<Setting> kSettings {
     {"mouse-gestures", "Mouse gestures", "shortcuts", "gestures, right button, draw, strokes, rocker, mouse buttons, back button, side buttons", D,
         "Draw gestures with the right button held", "", "", "", "general"},
     {"wheel-zoom", "Zoom with Ctrl and the wheel", "general", "ctrl scroll, mouse wheel, page zoom", L},
+    {"middle-scroll", "Scroll by pressing the middle button on a page", "general", "autoscroll, middle click, pan scrolling, wheel button", L},
     {"mouse-buttons", "What gestures and mouse buttons do", "general", "extra mouse buttons, side buttons, back button", L, "", "Gestures and buttons", "Gestures and buttons…"},
     {"check-for-updates", "Check for updates", "general", "update, upgrade, new version, automatic updates", All4,
         "Check for a new build of Summit once a day", "", "", "Automatically install updates"},

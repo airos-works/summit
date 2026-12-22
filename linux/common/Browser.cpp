@@ -377,6 +377,7 @@ Tab& Window::newTab(const std::string& url, bool select, Tab* after, uint64_t op
         if (auto position = indexOf(*after))
             index = *position + 1;
     }
+    fBrowser->startSiteMute(*tab);
     Tab& inserted = fBrowser->insertTab(*this, std::move(tab), index, select);
     // Opened between two tabs of a group: in it.
     if (!fGroups.empty())
@@ -3462,6 +3463,25 @@ static void LeanSettings(WebKitSettings* settings, bool lean)
     webkit_settings_set_media_playback_requires_user_gesture(settings, lean);
 }
 
+// One of the engine's features, by its name; false: this engine has none.
+static bool setPageFeature(WebKitSettings* settings, const char* name, bool on)
+{
+    bool found = false;
+    WebKitFeatureList* features = webkit_settings_get_all_features();
+    for (guint i = 0; i < webkit_feature_list_get_length(features) && !found; ++i) {
+        WebKitFeature* feature = webkit_feature_list_get(features, i);
+        if (g_strcmp0(webkit_feature_get_identifier(feature), name))
+            continue;
+        found = true;
+        if (settings)
+            webkit_settings_set_feature_enabled(settings, feature, on);
+    }
+    webkit_feature_list_unref(features);
+    return found;
+}
+
+constexpr const char* kAutoscrollFeature = "MiddleClickAutoscrollSummit";
+
 static WebKitSettings* newPageSettings()
 {
     WebKitSettings* settings = webkit_settings_new();
@@ -3504,6 +3524,7 @@ WebKitSettings* Browser::torPageSettings()
     G_GNUC_END_IGNORE_DEPRECATIONS
     const auto& preset = summit::FindUserAgentPreset("safari-macos");
     webkit_settings_set_user_agent(fTorPageSettings, *preset.agent ? preset.agent : nullptr);
+    setPageFeature(fTorPageSettings, kAutoscrollFeature, autoscrolls());
     enforceTorPageSettings();
     return fTorPageSettings;
 }
@@ -3791,6 +3812,14 @@ bool Browser::isPageSettings(WebKitSettings* settings) const
     return settings && (settings == fSettings || settings == fScriptsOffSettings || settings == fPrivateSettings || settings == fPrivateScriptsOffSettings);
 }
 
+bool Browser::autoscrolls() const { return summit::mouse::Autoscrolls(fProfile.mouse, true); }
+
+bool Browser::canAutoscroll()
+{
+    static const bool can = setPageFeature(nullptr, kAutoscrollFeature, false);
+    return can;
+}
+
 void Browser::configureSettings(WebKitSettings* settings, bool created, bool isPrivate, bool scriptsOff)
 {
     if (created) {
@@ -3817,15 +3846,8 @@ void Browser::configureSettings(WebKitSettings* settings, bool created, bool isP
     webkit_settings_set_enable_caret_browsing(settings, fProfile.caretBrowsing);
     // Shift+right-click opens Summit's menu even where the page cancels
     // its contextmenu event (#638): the engine's ShiftClickContextMenuSummit.
-    {
-        WebKitFeatureList* features = webkit_settings_get_all_features();
-        for (guint i = 0; i < webkit_feature_list_get_length(features); ++i) {
-            WebKitFeature* feature = webkit_feature_list_get(features, i);
-            if (!g_strcmp0(webkit_feature_get_identifier(feature), "ShiftClickContextMenuSummit"))
-                webkit_settings_set_feature_enabled(settings, feature, fProfile.shiftContextMenu);
-        }
-        webkit_feature_list_unref(features);
-    }
+    setPageFeature(settings, "ShiftClickContextMenuSummit", fProfile.shiftContextMenu);
+    setPageFeature(settings, kAutoscrollFeature, autoscrolls());
     // In pixels, as air/OS's preference says it.
     webkit_settings_set_minimum_font_size(settings, std::max(fProfile.minimumFontSize, 0));
     webkit_settings_set_zoom_text_only(settings, fProfile.zoomTextOnly);
@@ -3935,6 +3957,8 @@ void Browser::applySettings()
     if (fExtensions)
         fExtensions->updateWebRTCPolicy();
     settings();
+    if (fTorPageSettings)
+        setPageFeature(fTorPageSettings, kAutoscrollFeature, autoscrolls());
     vpnSettingsChanged();
     auto sessions = profileSessions();
     if (fPrivateSession)

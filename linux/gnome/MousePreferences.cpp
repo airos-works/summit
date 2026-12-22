@@ -107,6 +107,18 @@ void AddMouseGroup(AdwPreferencesPage* page)
         Browser::shared().saveSoon();
     }), nullptr);
     adw_preferences_group_add(ADW_PREFERENCES_GROUP(group), zoom);
+    // The engine's own (#718); without it the switch could do nothing.
+    auto* scroll = adw_switch_row_new();
+    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(scroll), "Scroll by pressing the middle button on a page");
+    adw_action_row_set_subtitle(ADW_ACTION_ROW(scroll), "Follows the pointer until the next click. Links still open in a new tab, and text fields paste");
+    adw_switch_row_set_active(ADW_SWITCH_ROW(scroll), Browser::shared().autoscrolls());
+    gtk_widget_set_sensitive(scroll, Browser::canAutoscroll());
+    g_signal_connect(scroll, "notify::active", G_CALLBACK(+[](AdwSwitchRow* row, GParamSpec*, gpointer) {
+        Browser::shared().profile().mouse.autoscroll = adw_switch_row_get_active(row) ? "on" : "off";
+        Browser::shared().applySettings();
+        Browser::shared().saveSoon();
+    }), nullptr);
+    adw_preferences_group_add(ADW_PREFERENCES_GROUP(group), scroll);
     auto* more = adw_action_row_new();
     adw_preferences_row_set_title(ADW_PREFERENCES_ROW(more), "Gestures and buttons");
     adw_action_row_set_subtitle(ADW_ACTION_ROW(more), "What each gesture and extra mouse button does");

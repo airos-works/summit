@@ -33,6 +33,12 @@ void Browser::setSiteMuted(const std::string& url, bool mute)
     saveSoon();
 }
 
+void Browser::startSiteMute(Tab& tab)
+{
+    tab.fMuteSite = summit::MuteSiteName(tab.url());
+    tab.fMuted = tab.fMutedBySite = siteMuted(tab);
+}
+
 void Browser::applySiteMute(Tab& tab)
 {
     // Once for each site a tab goes to: a tab the person unmuted there stays
