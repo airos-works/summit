@@ -49910,10 +49910,18 @@ index 0e02243a74a870071beacd21882dfa3f2f7c8a96..f34e9e217e5131da9f790418be7a5ff6
  
      HashSet<Ref<ScrollingTreeOverflowScrollProxyNode>> m_activeOverflowScrollProxyNodes;
 diff --git a/Source/WebCore/page/scrolling/ThreadedScrollingCoordinator.cpp b/Source/WebCore/page/scrolling/ThreadedScrollingCoordinator.cpp
-index 0b18ccd872a8239ab84d900d2934ad769fc769b5..3ba6a714149bcdc811aefedd1cb12cf4a0b3bbd0 100644
+index 0b18ccd872a8239ab84d900d2934ad769fc769b5..8f2c244943853ddca34d27144c0578d7d4224ffd 100644
 --- a/Source/WebCore/page/scrolling/ThreadedScrollingCoordinator.cpp
 +++ b/Source/WebCore/page/scrolling/ThreadedScrollingCoordinator.cpp
-@@ -58,7 +58,15 @@ void ThreadedScrollingCoordinator::pageDestroyed()
+@@ -27,6 +27,7 @@
+ #include "ThreadedScrollingCoordinator.h"
+ 
+ #if ENABLE(ASYNC_SCROLLING) && ENABLE(SCROLLING_THREAD)
++#include "LocalFrame.h"
+ #include "Logging.h"
+ #include "Page.h"
+ #include "ScrollingThread.h"
+@@ -58,7 +59,15 @@ void ThreadedScrollingCoordinator::pageDestroyed()
  
  void ThreadedScrollingCoordinator::commitTreeStateIfNeeded()
  {
