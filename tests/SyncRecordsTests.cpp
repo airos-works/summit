@@ -112,6 +112,130 @@ static void CustomSearchEngines()
     summit::Profile().ApplySearchSettings();
 }
 
+// Open tabs and Send to Device (#725).
+static void OpenTabs()
+{
+    constexpr int64_t kNow = 1780000000;
+    Archive archive;
+    Client desk, laptop;
+    desk.groups = laptop.groups = Preferences | Tabs;
+    desk.data.tabs.mine = {desk.id, "Desk", "linux", 0, {{"https://a.example/", "A", 5}, {"https://b.example/", "B\n", 9},
+        {"file:///secret", "File", 9}, {"summit:home", "Home", 9}, {"https://a.example/", "Twice", 1}}};
+    laptop.data.tabs.mine = {laptop.id, "Laptop", "windows", 0, {{"https://c.example/", "C", 1}}};
+    desk.data.tabs.now = laptop.data.tabs.now = kNow;
+    desk.run(archive);
+    auto seen = laptop.run(archive);
+    CHECK(seen.tabs.devices.size() == 1 && seen.changed == 0);
+    const auto& other = seen.tabs.devices[0];
+    CHECK(other.id == desk.id && other.name == "Desk" && other.platform == "linux" && other.updated == kNow);
+    CHECK(other.tabs.size() == 2 && other.tabs[0].url == "https://b.example/" && other.tabs[0].title == "B" && other.tabs[1].title == "A");
+    CHECK(desk.run(archive).tabs.devices.size() == 1);
+
+    // Browsing alone is written every ten minutes at most, another change
+    // takes it along, and looking at a tab again is no change.
+    auto clock = archive.clock;
+    desk.data.tabs.now += 60;
+    desk.data.tabs.mine.tabs[1].active = 60;
+    desk.run(archive);
+    CHECK(archive.clock == clock);
+    desk.data.tabs.mine.tabs.push_back({"https://d.example/", "D", 70});
+    desk.run(archive);
+    CHECK(archive.clock == clock);
+    desk.data.profile.showBookmarksBar = !desk.data.profile.showBookmarksBar;
+    desk.run(archive);
+    CHECK(archive.clock == clock + 1 && laptop.run(archive).tabs.devices[0].tabs.size() == 3);
+    clock = archive.clock;
+    desk.data.tabs.mine.tabs.pop_back();
+    desk.data.tabs.now += kTabsWriteInterval;
+    desk.run(archive);
+    CHECK(archive.clock == clock + 1);
+    clock = archive.clock;
+    desk.data.tabs.now += 24 * 3600;
+    desk.run(archive);
+    CHECK(archive.clock == clock + 1 && laptop.run(archive).tabs.devices[0].updated == desk.data.tabs.now);
+
+    // A tab for the laptop: placed once, given out once, then deleted.
+    const auto now = laptop.data.tabs.now = desk.data.tabs.now;
+    desk.data.tabs.outbox = {{"one", laptop.id, {}, {}, "https://sent.example/?q=1", "Sent", now}};
+    CHECK(desk.run(archive).tabs.placed == std::set<std::string>{"one"});
+    clock = archive.clock;
+    CHECK(desk.run(archive).tabs.placed.contains("one") && archive.clock == clock); // a lost reply
+    desk.data.tabs.outbox.clear();
+    auto got = laptop.run(archive);
+    CHECK(got.tabs.arrived.size() == 1 && got.tabs.arrived[0].url == "https://sent.example/?q=1" && got.tabs.arrived[0].fromName == "Desk"
+        && got.tabs.arrived[0].id == "one" && got.tabs.arrived[0].from == desk.id);
+    CHECK(laptop.run(archive).tabs.arrived.empty() && desk.run(archive).tabs.arrived.empty());
+    // Its record is used again, and one that was seen is not shown twice.
+    const auto rows = archive.rows.size();
+    desk.data.tabs.outbox = {{"one", laptop.id, {}, {}, "https://sent.example/", "Again", now}, {"two", laptop.id, {}, {}, "https://two.example/", "Two", now + 1}};
+    desk.run(archive);
+    laptop.data.tabs.seen = {"one"};
+    got = laptop.run(archive);
+    CHECK(got.tabs.arrived.size() == 1 && got.tabs.arrived[0].id == "two" && archive.rows.size() == rows + 1);
+    // Never opened: anything but a web page, an old one.
+    desk.data.tabs.outbox = {{"three", laptop.id, {}, {}, "file:///etc/passwd", "File", now}, {"four", laptop.id, {}, {}, "https://old.example/", "Old", now - kSentTabLifetime - 1}};
+    CHECK(desk.run(archive).tabs.placed.size() == 2 && laptop.run(archive).tabs.arrived.empty());
+    desk.data.tabs.outbox = {{"five", laptop.id, {}, {}, "https://late.example/", "Late", now}};
+    desk.run(archive);
+    desk.data.tabs.outbox.clear();
+    laptop.data.tabs.now = now + kSentTabLifetime + 1;
+    CHECK(laptop.run(archive).tabs.arrived.empty());
+    laptop.data.tabs.now = now;
+    CHECK(laptop.run(archive).tabs.arrived.empty()); // gone from the vault
+    // For a device that never comes back: its sender takes it out again.
+    desk.data.tabs.outbox = {{"six", std::string(32, 'a'), {}, {}, "https://lost.example/", "Lost", now}};
+    desk.run(archive);
+    desk.data.tabs.outbox.clear();
+    const auto waiting = "s/sentTabs/" + desk.id + "-0";
+    CHECK(archive.rows.at(waiting).value.is_object());
+    desk.data.tabs.now = now + kSentTabLifetime + 1;
+    desk.run(archive);
+    CHECK(archive.rows.at(waiting).value.is_null());
+    // At most 32 wait; the rest stay with the sender.
+    desk.data.tabs.now = now;
+    for (int i = 0; i < 40; ++i) desk.data.tabs.outbox.push_back({"n" + std::to_string(i), laptop.id, {}, {}, "https://n.example/", "N", now});
+    CHECK(desk.run(archive).tabs.placed.size() == kMaxWaitingTabs);
+    CHECK(laptop.run(archive).tabs.arrived.size() == kMaxWaitingTabs);
+    CHECK(desk.run(archive).tabs.placed.size() == kMaxWaitingTabs);
+    laptop.run(archive);
+    desk.data.tabs.outbox.clear();
+
+    // Odd records of other versions are passed over.
+    archive.rows["s/openTabs/" + std::string(32, 'b')] = {archive.clock, desk.id, Json{{"name", 5}, {"tabs", "x"}, {"later", true}}};
+    archive.rows["s/openTabs/x"] = {archive.clock, desk.id, 7};
+    archive.rows["s/sentTabs/y"] = {archive.clock, desk.id, Json{{"to", laptop.id}, {"url", "javascript:1"}}};
+    auto odd = laptop.run(archive);
+    CHECK(odd.tabs.devices.size() == 1 && odd.tabs.arrived.empty());
+
+    // Devices that were not seen for long, or that the user removed, go.
+    laptop.data.tabs.forget = {desk.id};
+    CHECK(laptop.run(archive).tabs.devices.empty() && archive.rows.at("s/openTabs/" + desk.id).value.is_null());
+    laptop.data.tabs.forget.clear();
+    desk.data.tabs.now = now + 100;
+    desk.run(archive);
+    CHECK(laptop.run(archive).tabs.devices.size() == 1);
+    laptop.data.tabs.now = now + kDeviceLifetime + 200;
+    CHECK(laptop.run(archive).tabs.devices.empty());
+    // A clock that was never set deletes nothing.
+    desk.data.tabs.now = now;
+    desk.run(archive);
+    laptop.data.tabs.now = 100;
+    CHECK(laptop.run(archive).tabs.devices.size() == 1);
+    laptop.data.tabs.now = now;
+
+    // A device without the category carries the records and applies nothing;
+    // turned off, a device takes its own list out.
+    Client phone;
+    phone.groups = Preferences | Bookmarks;
+    phone.data.tabs.mine.name = "Phone";
+    phone.data.profile.bookmarks.Add({"https://example.org/", "Phone's"}, 1);
+    CHECK(phone.run(archive).tabs.devices.empty() && !archive.rows.contains("s/openTabs/" + phone.id));
+    CHECK(laptop.run(archive).tabs.devices.size() == 1);
+    desk.groups = Preferences;
+    desk.run(archive);
+    CHECK(archive.rows.at("s/openTabs/" + desk.id).value.is_null() && laptop.run(archive).tabs.devices.empty());
+}
+
 static void PhoneAndWindowsStore()
 {
     const auto path = std::filesystem::temp_directory_path() / ("sign-ins-" + Hex(RandomBytes(16)));
@@ -439,6 +563,7 @@ int main()
     MultipleHeads();
     CompetingPasswords();
     CustomSearchEngines();
+    OpenTabs();
     LateHistoryTitle();
     PhoneAndWindowsStore();
     IndependentSites();

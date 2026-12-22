@@ -76,11 +76,12 @@ that the original vault is present before accepting the new session.
 | Bookmarks | On by default. Includes folders, ordering, separators and bookmark metadata in both roots. |
 | Reading List | On by default. The entries travel. Local copies saved for offline reading stay on that device. |
 | Browsing history | Optional. Merges web visits with their timestamps, within the profile's limits. Excludes private browsing and Summit Sync authorization links. |
+| Open tabs | Optional. This device's name, its system and the addresses and titles of the tabs in its ordinary windows, and tabs sent from one device to another. Excludes private and Tor windows. See [Open tabs](#open-tabs-725). |
 | Addresses and form history | Optional. Includes saved address records and remembered field values. |
 | Saved website passwords | Optional. Includes Summit's saved website logins. A conflict between different passwords for the same account asks which to keep. Only the account label is displayed. |
 | Eligible Summit passkeys | Optional. Enable before registering a new Summit software passkey. A successful, verified upload marks it backed up. |
 
-Local paths, cookies, active sessions, open tabs, permission grants,
+Local paths, cookies, active sessions, permission grants,
 certificate exceptions, proxies and their passwords, VPN credentials,
 payment cards, extension data and developer access stay local. A setting
 such as **Offer to save passwords** can sync as a preference without the
@@ -115,6 +116,28 @@ were created. The passkey switch requires a compatible Summit engine.
 Locking or pausing Sync disables backup eligibility for *new* registrations.
 Signing in on another device still requires that device's passkey prompt.
 Sites requiring user verification need a supported local verification method.
+
+## Open tabs (#725)
+
+With **Open tabs** on, each device lists its open web pages for the others
+under **This device's name**, at most 100, the most recent first. **Send to
+Device** sends one page to one device, which opens it once and deletes it
+from the vault. A page that nobody picks up is deleted after 7 days, a
+device that has not synced for 60 days leaves the list, and turning the
+category off removes this device's list at the next sync.
+
+Browsing alone does not start uploads: the list goes along with other
+changes, or by itself at most every ten minutes. A sent tab goes at once,
+also when automatic sync is off.
+
+In the vault these are records under the settings' prefix,
+`s/openTabs/<device>` and `s/sentTabs/<sender>-<slot>`. A version of Summit
+without the category carries unknown settings along without applying or
+deleting them, so mixed versions can share a vault; a new prefix would have
+made older versions refuse it. The choice is stored apart from the other
+categories in the local account for the same reason. The rules are in
+[SyncTabs.cpp](../src/core/SyncTabs.cpp), and
+[SyncTabs.h](../src/core/SyncTabs.h) says how a front end shows them.
 
 ## Manage the vault
 

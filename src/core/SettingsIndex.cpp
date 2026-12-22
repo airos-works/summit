@@ -50,6 +50,8 @@ const std::vector<Setting> kSettings {
     {"sync:data-2", "Sync bookmarks", "sync", "what to sync", All4, "Bookmarks", "Bookmarks", "Bookmarks", "Bookmarks"},
     {"sync:data-64", "Sync the reading list", "sync", "what to sync", All4, "Reading List", "Reading List", "Reading List", "Reading List"},
     {"sync:data-4", "Sync browsing history", "sync", "what to sync", All4, "Browsing history", "Browsing history", "Browsing history", "Browsing history"},
+    {"sync:data-256", "Sync open tabs", "sync", "what to sync, tabs from other devices, send to device, send tab", All4, "Open tabs", "Open tabs", "Open tabs", "Open tabs"},
+    {"sync:device", "This device’s name", "sync", "rename device, computer name, send to device", All4},
     {"sync:data-8", "Sync addresses and form history", "sync", "what to sync, autofill", All4, "Addresses and form history", "Addresses and form history", "Addresses and form history", "Addresses and form history"},
     {"sync:data-16", "Sync saved passwords", "sync", "what to sync, logins, sign-ins", All4, "Saved website passwords", "Saved website passwords", "Saved website passwords", "Saved website passwords"},
     {"sync:data-32", "Sync passkeys", "sync", "what to sync, webauthn", All4, "Eligible Summit passkeys", "Eligible Summit passkeys", "Eligible Summit passkeys", "Eligible Summit passkeys"},

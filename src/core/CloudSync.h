@@ -1,4 +1,5 @@
 #pragma once
+#include "SyncTabs.h"
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
@@ -18,12 +19,13 @@ struct Profile;
 namespace summit::sync {
 // Stable bits stored in the local encrypted account, also used by Android.
 enum Category : uint32_t {
-    Preferences = 1, Bookmarks = 2, History = 4, Forms = 8, Logins = 16, Passkeys = 32, ReadingList = 64
+    Preferences = 1, Bookmarks = 2, History = 4, Forms = 8, Logins = 16, Passkeys = 32, ReadingList = 64,
+    Tabs = 256 // open tabs and Send to Device, see SyncTabs.h
 };
 // A profile write with no data changes, used when recovering an interrupted save.
 constexpr uint32_t kSaveOnly = 128;
 constexpr uint32_t kProfileData = Preferences | Bookmarks | History | ReadingList | Forms;
-constexpr uint32_t kAllData = kProfileData | Logins | Passkeys;
+constexpr uint32_t kAllData = kProfileData | Logins | Passkeys | Tabs;
 constexpr uint32_t kDefaultData = Preferences | Bookmarks | ReadingList;
 
 // Per device. Zero disables the timer without pausing manual transfers.
@@ -60,7 +62,7 @@ struct CategoryChoice {
 };
 inline constexpr CategoryChoice kCategories[] = {
     {Preferences, "Preferences and site settings"}, {Bookmarks, "Bookmarks"}, {ReadingList, "Reading List"},
-    {History, "Browsing history"}, {Forms, "Addresses and form history"},
+    {History, "Browsing history"}, {Tabs, "Open tabs"}, {Forms, "Addresses and form history"},
     {Logins, "Saved website passwords"}, {Passkeys, "Eligible Summit passkeys"}
 };
 inline constexpr const char* kVaultHelp = "Use a separate sync password on all your devices. Anyone with both sync details and access to the drive can read this vault. Lost passwords can’t be recovered.";
@@ -75,6 +77,8 @@ struct Setup {
     bool create = false;
     uint32_t categories = kDefaultData;
     std::chrono::minutes interval = kDefaultInterval;
+    // This device's name on the others (SyncTabs.h). Empty keeps it.
+    std::string deviceName;
     void Clear();
 };
 
@@ -117,6 +121,13 @@ struct Stores {
     // Disconnect forget them. Without it, every launch needs the sync
     // password.
     std::function<bool(bool seal, std::string_view in, std::string& out)> protect;
+    // Open tabs and Send to Device (SyncTabs.h): the tabs of ordinary
+    // windows, asked for on the profile thread within Pulse. It must not
+    // call the service. The category is offered only with this set.
+    std::function<std::vector<SyncedTab>()> openTabs;
+    // What other devices call this one until the user renames it, and
+    // "airos", "haiku", "linux", "windows" or "android".
+    std::string deviceName, platform;
 };
 
 struct Status {
@@ -128,6 +139,7 @@ struct Status {
     std::string provider, username, message;
     std::string passwordConflict;
     bool hasSingleAlternative = false;
+    std::string deviceName;
     bool BacksUpPasskeys() const { return connected && !locked && !paused && (categories & Passkeys); }
 };
 
@@ -152,7 +164,7 @@ public:
     // Whether an unlock on this device lasts until Lock or Disconnect.
     bool KeepsUnlock() const;
     void Reauthorize(Connection);
-    void Configure(uint32_t categories, std::chrono::minutes interval);
+    void Configure(uint32_t categories, std::chrono::minutes interval, std::string deviceName = {});
     void SyncNow();
     void ResolvePassword(bool keepLocal);
     void Pause(bool pause);
@@ -172,6 +184,12 @@ public:
     // For front ends using the shared asynchronous writer. Call on the
     // profile thread at each tick. It queues saves and polls completion.
     uint32_t Process(Profile&, ProfileWriter&, const std::filesystem::path& profilePath);
+    // Open tabs and Send to Device. SyncTabs.h says how to use these.
+    std::vector<DeviceTabs> Devices() const;
+    std::string SendTab(const std::string& device, const std::string& url, const std::string& title);
+    std::vector<SentTab> TakeSentTabs();
+    void ForgetDevice(const std::string& device);
+
     // Only an initiating regular browser window may take the one-use link.
     std::string TakeAuthorizationURL();
 

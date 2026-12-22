@@ -60,11 +60,12 @@ struct Browser {
     // A stand-in for Android Keystore: unavailable while the phone is locked.
     bool phoneLocked = false;
     unsigned reads = 0;
+    std::vector<SyncedTab> tabs;
     summit::ProfileWriter writer;
     std::unique_ptr<Service> service;
     enum Write { Normal, Failed, LostAcknowledgement };
 
-    Browser(fs::path directory, fs::path executable, bool keyStore = false)
+    Browser(fs::path directory, fs::path executable, bool keyStore = false, std::string name = {})
         : root(std::move(directory)), helper(std::move(executable)), forms(root / "form-history.json", true)
     {
         fs::create_directories(root);
@@ -87,6 +88,11 @@ struct Browser {
             secrets = after;
             return true;
         };
+        if (!name.empty()) {
+            stores.openTabs = [this] { return tabs; };
+            stores.deviceName = std::move(name);
+            stores.platform = "linux";
+        }
         if (keyStore) {
             // No integrity check, so a damaged record yields wrong keys.
             stores.protect = [this](bool, std::string_view in, std::string& out) {
@@ -148,6 +154,76 @@ static void Nextcloud(const fs::path& helper, const fs::path& root, const fs::pa
     b.Wait();
     a.service->SyncNow();
     CHECK(a.Wait().connected && a.profile.bookmarks.Count() == 2);
+}
+
+// Open tabs and Send to Device (#725): two devices and one that restarts.
+static void OpenTabs(const fs::path& helper, const fs::path& root, const std::string& url)
+{
+    auto setup = Options(url, "tabs", true);
+    setup.categories = Bookmarks | Tabs;
+    setup.interval = 0min;
+    setup.deviceName = "personal desk";
+    Browser a(root / "desk", helper, false, "Computer"), b(root / "laptop", helper, false, "Laptop");
+    CHECK((a.service->Available() & Tabs) && a.service->GetStatus().deviceName == "Computer");
+    Browser old(root / "none", helper);
+    CHECK(!(old.service->Available() & Tabs));
+    a.tabs = {{"https://example.org/one", "One", 5}};
+    b.tabs = {{"https://example.org/two", "Two", 6}};
+    a.service->Connect(setup);
+    CHECK(a.Wait().deviceName == "personal desk" && a.service->Devices().empty());
+    setup.create = false;
+    setup.deviceName.clear();
+    b.service->Connect(setup);
+    CHECK(b.Wait().deviceName == "Laptop");
+    auto devices = b.service->Devices();
+    CHECK(devices.size() == 1 && devices[0].name == "personal desk" && devices[0].tabs.at(0).url == "https://example.org/one");
+    a.service->SyncNow();
+    a.Wait();
+    devices = a.service->Devices();
+    CHECK(devices.size() == 1 && devices[0].name == "Laptop" && devices[0].platform == "linux");
+    CHECK(!a.service->NextPulseDelay()); // The timer is off…
+    CHECK(!a.service->SendTab(devices[0].id, "file:///etc/hosts", "x").empty() && !a.service->SendTab("nobody", "https://example.org/", "x").empty());
+    CHECK(a.service->SendTab(devices[0].id, "https://example.org/sent", "Sent").empty());
+    CHECK(a.service->NextPulseDelay() == 0ms); // …but a sent tab goes at once.
+    a.service->Process(a.profile, a.writer, a.root / "profile.json");
+    CHECK(a.service->GetStatus().busy);
+    a.Wait();
+    CHECK(!a.service->NextPulseDelay());
+    CHECK(b.service->TakeSentTabs().empty());
+    b.service->SyncNow();
+    b.Wait();
+    auto sent = b.service->TakeSentTabs();
+    CHECK(sent.size() == 1 && sent[0].url == "https://example.org/sent" && sent[0].title == "Sent" && sent[0].fromName == "personal desk");
+    b.service->SyncNow();
+    b.Wait();
+    CHECK(b.service->TakeSentTabs().empty());
+    Confidential(b.root / "sync-account.bin");
+
+    // The list is there after a restart, and the choice of the category.
+    b.service->Lock();
+    b.Wait();
+    CHECK(b.service->Devices().empty() && !b.service->SendTab(sent[0].from, "https://example.org/", "x").empty());
+    b.service->Pause(false);
+    b.service->Unlock("tabs", setup.passphrase);
+    const auto status = b.Wait();
+    CHECK(status.categories == (Bookmarks | Tabs) && b.service->Devices().size() == 1);
+    // Another name needs no transfer of its own.
+    b.service->Configure(Bookmarks | Tabs, 0min, "Kitchen");
+    CHECK(b.Wait().deviceName == "Kitchen");
+    b.service->ForgetDevice(sent[0].from);
+    CHECK(b.service->Devices().empty() && b.service->NextPulseDelay() == 0ms);
+    b.service->Process(b.profile, b.writer, b.root / "profile.json");
+    b.Wait();
+    CHECK(b.service->Devices().empty());
+    a.service->SyncNow();
+    a.Wait();
+    CHECK(a.service->Devices().at(0).name == "Kitchen");
+    // Turned off, this device's list leaves the vault.
+    b.service->Configure(Bookmarks, 0min);
+    b.Wait();
+    a.service->SyncNow();
+    a.Wait();
+    CHECK(a.service->Devices().empty());
 }
 
 // Android keeps an unlock across process restarts until Lock or Disconnect.
@@ -603,6 +679,7 @@ int main(int argc, char** argv)
     Nextcloud(helper, root / "nextcloud", drive, url);
     Intervals(helper, root / "intervals", url);
     Remembered(helper, root / "remembered", url);
+    OpenTabs(helper, root / "tabs", url);
     Interrupted(helper, root / "failed", url, Browser::Failed);
     Interrupted(helper, root / "lost", url, Browser::LostAcknowledgement);
     std::cout << "Cloud Sync integration passed\n";

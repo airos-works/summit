@@ -8,7 +8,7 @@ add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:/utf-8;/W3;/Gy;/Gw;/guard:cf;/Z7;
 add_link_options(/guard:cf /debug:full /dynamicbase /highentropyva /nxcompat /opt:ref /opt:icf /incremental:no)
 set(root "${CMAKE_CURRENT_SOURCE_DIR}/..")
 set(core "${root}/src/core")
-set(sources CloudSync SyncPanel SyncRecords SyncTransport SyncVault SavedDetails LocalSignIns AutoFill FormHistory ExtensionPrivacy
+set(sources CloudSync SyncPanel SyncRecords SyncTabs SyncTransport SyncVault SavedDetails LocalSignIns AutoFill FormHistory ExtensionPrivacy
     ExtensionArchiveInstall ExtensionBlocklist ExtensionCatalog ExtensionIdentity ExtensionManagement ExtensionPackage
     ExtensionUpdate ExtensionUpdateCheck WebAppManifest
     FindReplace AutoPictureInPicture DarkPages PageCapture PageSelection ScrollChrome SelectionSearch

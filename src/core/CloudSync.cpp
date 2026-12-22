@@ -7,6 +7,7 @@
 #include "ProfileWriter.h"
 #include "SyncTransport.h"
 #include "SyncVault.h"
+#include "Address.h"
 
 #include <algorithm>
 #include <chrono>
@@ -16,6 +17,7 @@
 #include <iterator>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <thread>
 
 namespace summit::sync {
@@ -71,6 +73,14 @@ struct Account {
     // promote the proposed baseline and imported bookmark IDs.
     std::string receipt;
     std::optional<Checkpoint> applying;
+    // Open tabs and Send to Device (SyncTabs.h). Tabs on their way out, tabs
+    // whose deletion from the vault may not have been confirmed, the ids of
+    // those given out, and what is known of the other devices.
+    std::string deviceName;
+    std::vector<SentTab> outbox, inbox;
+    std::vector<std::string> shown;
+    std::set<std::string> forget;
+    std::vector<DeviceTabs> devices;
 
     ~Account()
     {
@@ -80,7 +90,10 @@ struct Account {
     void Save(const std::filesystem::path& path) const
     {
         Json document{{"version", 1}, {"device", device}, {"provider", provider}, {"session", session},
-            {"categories", categories}, {"automatic", interval != 0min}, {"intervalMinutes", interval.count()},
+            // Apart, as a version without Tabs refuses a category it does not
+            // know and could not be unlocked.
+            {"categories", categories & ~uint32_t(Tabs)}, {"tabs", {{"on", (categories & Tabs) != 0}, {"name", deviceName},
+                {"outbox", outbox}, {"inbox", inbox}, {"shown", shown}, {"forget", forget}, {"devices", devices}}}, {"automatic", interval != 0min}, {"intervalMinutes", interval.count()},
             {"paused", paused}, {"lastSync", lastSync}, {"header", Base64(header)}, {"checkpoint", checkpoint}};
         if (applying) {
             document["receipt"] = receipt;
@@ -112,6 +125,15 @@ struct Account {
         doc.at("device").get_to(device);
         doc.at("provider").get_to(provider);
         doc.at("categories").get_to(categories);
+        if (const auto tabs = doc.find("tabs"); tabs != doc.end() && tabs->is_object()) {
+            if (tabs->value("on", false)) categories |= Tabs;
+            deviceName = CleanDeviceName(tabs->value("name", std::string()));
+            tabs->at("outbox").get_to(outbox);
+            tabs->at("inbox").get_to(inbox);
+            tabs->at("shown").get_to(shown);
+            tabs->at("forget").get_to(forget);
+            tabs->at("devices").get_to(devices);
+        }
         // Older accounts stored just the switch. Keep writing it so older
         // clients also respect a disabled timer.
         if (!doc.at("automatic").get<bool>()) interval = 0min;
@@ -192,13 +214,18 @@ struct Service::Impl {
     Snapshot* input = nullptr;
     MergeResult* output = nullptr;
     bool saved = false, raced = false;
+    // Between the profile thread and the worker, with the mutex held.
+    std::vector<SentTab> sending, received;
+    std::set<std::string> forgetting;
+    std::vector<DeviceTabs> devices;
 
     Impl(std::filesystem::path dir, std::filesystem::path executable, Stores storage)
         : path(dir / "sync-account.bin"), unlockPath(dir / "sync-unlock.bin"), helper(std::move(executable))
         , stores(std::move(storage))
         , available((kProfileData & (stores.forms ? kAllData : ~uint32_t(Forms)))
-            | (stores.read && stores.save ? stores.available & (Logins | Passkeys) : 0))
+            | (stores.read && stores.save ? stores.available & (Logins | Passkeys) : 0) | (stores.openTabs ? uint32_t(Tabs) : 0))
     {
+        status.deviceName = CleanDeviceName(stores.deviceName);
         std::error_code error;
         status.connected = status.locked = std::filesystem::exists(path, error) || error;
         if (status.locked) status.message = "Unlock to resume sync.";
@@ -282,6 +309,22 @@ struct Service::Impl {
         status.message = message;
     }
 
+    std::string DeviceName() const
+    {
+        return account && !account->deviceName.empty() ? account->deviceName : CleanDeviceName(stores.deviceName);
+    }
+
+    // Worker: hands sent tabs to the browser, once.
+    void Deliver(std::vector<SentTab> tabs)
+    {
+        if (tabs.empty()) return;
+        for (const auto& tab : tabs) account->shown.push_back(tab.id);
+        if (account->shown.size() > 128) account->shown.erase(account->shown.begin(), account->shown.end() - 128);
+        std::lock_guard lock(mutex);
+        std::move(tabs.begin(), tabs.end(), std::back_inserter(received));
+        if (stores.wake) stores.wake();
+    }
+
     void Check() const
     {
         if (cancelled) throw Error("Sync cancelled.");
@@ -317,6 +360,7 @@ struct Service::Impl {
         if (thread.joinable()) thread.join();
         // A timer edit is local. It must not send pending data, prompt for
         // sign-ins or dismiss a conflict that still needs a decision.
+        // So is another name for this device: it goes along with the tabs.
         if (action == Action::Configure && setup.categories == status.categories)
             action = Action::Schedule;
         if (action != Action::Schedule) {
@@ -360,6 +404,7 @@ struct Service::Impl {
                     status.busy = false;
                     status.interval = account->interval;
                     status.paused = account->paused;
+                    status.deviceName = DeviceName();
                     // Keep the reason for an outstanding retry or sign-in
                     // visible even after saving the new interval.
                     if (failed || !status.failed || account->paused) {
@@ -394,8 +439,16 @@ struct Service::Impl {
                     status.interval = account->interval;
                     status.paused = account->paused;
                     status.lastSync = account->lastSync;
+                    devices = account->devices;
+                } else {
+                    devices.clear();
+                    sending.clear();
+                    forgetting.clear();
                 }
+                status.deviceName = DeviceName();
                 ScheduleNext(failed);
+                // Sent while this one was running.
+                if (!failed && !cancelled && account && !account->paused && (!sending.empty() || !forgetting.empty())) due = Clock::now();
                 // Finished: owners that sleep until the next sync (#621)
                 // pulse once more to learn when that is.
                 if (stores.wake) stores.wake();
@@ -447,10 +500,12 @@ std::string Service::Impl::Run(Action action, Setup& setup)
     if (action == Action::Pause || action == Action::Resume || action == Action::Configure || action == Action::Schedule) {
         const auto categories = account->categories;
         const auto interval = account->interval;
+        const auto name = account->deviceName;
         if (action == Action::Configure || action == Action::Schedule) {
             Validate(setup.categories, setup.interval);
             account->categories = setup.categories;
             account->interval = setup.interval;
+            if (auto given = CleanDeviceName(setup.deviceName); !given.empty()) account->deviceName = std::move(given);
         } else account->paused = action == Action::Pause;
         try {
             account->Save(path);
@@ -459,6 +514,7 @@ std::string Service::Impl::Run(Action action, Setup& setup)
             // could not be saved. The previous settings remain on disk.
             account->categories = categories;
             account->interval = interval;
+            account->deviceName = name;
             account->paused = true;
             throw Error("Couldn’t save the changes. Sync is paused for this session. Check available space and try again.");
         }
@@ -491,6 +547,7 @@ std::string Service::Impl::Run(Action action, Setup& setup)
                 throw Error("Choose a sync password different from your storage password.");
             joining->categories = setup.categories;
             joining->interval = setup.interval;
+            joining->deviceName = CleanDeviceName(setup.deviceName);
             joining->provider = setup.storage.provider;
             joining->device = Hex(RandomBytes(16));
             joining->localSalt = RandomBytes(VaultKey::kSaltSize);
@@ -568,6 +625,23 @@ std::string Service::Impl::Sync(Transport& remote)
         Check();
     }
     Report("Merging browser data…");
+    if (groups & Tabs) {
+        {
+            std::lock_guard lock(mutex);
+            std::move(sending.begin(), sending.end(), std::back_inserter(account->outbox));
+            sending.clear();
+            account->forget.merge(forgetting);
+            forgetting.clear();
+        }
+        // They must survive a transfer that fails.
+        if (!account->outbox.empty()) account->Save(path);
+        auto& tabs = before.tabs;
+        tabs.mine = {account->device, DeviceName(), stores.platform, 0, {}};
+        tabs.outbox = account->outbox;
+        tabs.forget = account->forget;
+        tabs.seen = {account->shown.begin(), account->shown.end()};
+        tabs.now = std::time(nullptr);
+    }
     Exchange(before, nullptr);
     if (account->applying) {
         if (before.profile.syncReceipt == account->receipt) {
@@ -587,6 +661,21 @@ std::string Service::Impl::Sync(Transport& remote)
     auto result = Merge(archive, account->checkpoint, before, groups, account->device, choices);
     Check();
     const bool publishing = previous != archive.clock;
+    // Tabs sent here are deleted from the vault first and given out after
+    // that. If the reply to an earlier deletion was lost, they are only in
+    // the inbox now.
+    std::vector<SentTab> confirmed;
+    std::erase_if(account->inbox, [&](const auto& tab) {
+        const auto& arrived = result.tabs.arrived;
+        if (std::any_of(arrived.begin(), arrived.end(), [&](const auto& other) { return other.id == tab.id; })) return true;
+        if (!before.tabs.seen.contains(tab.id)) confirmed.push_back(tab);
+        return true;
+    });
+    Deliver(std::move(confirmed));
+    if (!result.tabs.arrived.empty()) {
+        account->inbox = result.tabs.arrived;
+        account->Save(path);
+    }
     if (publishing) {
         Report("Saving encrypted changes…");
         if ((groups & Bookmarks) && result.outgoingIDs != account->checkpoint.bookmarkIDs) {
@@ -600,6 +689,14 @@ std::string Service::Impl::Sync(Transport& remote)
         Erase(clear);
         remote.Write(name, sealed);
     }
+    if (groups & Tabs) {
+        Deliver(std::exchange(account->inbox, {}));
+        std::erase_if(account->outbox, [&](const auto& tab) { return result.tabs.placed.contains(tab.id); });
+        account->forget.clear();
+        account->devices = std::move(result.tabs.devices);
+        // A later step that fails must not send or show them again.
+        account->Save(path);
+    } else account->devices.clear();
     Check();
     if (secrets) {
         Report("Updating saved sign-ins… Check for a system password store prompt.");
@@ -667,9 +764,10 @@ void Service::Reauthorize(Connection storage)
     fImpl->Start(Impl::Action::Reauthorize, std::move(options));
 }
 
-void Service::Configure(uint32_t categories, std::chrono::minutes interval)
+void Service::Configure(uint32_t categories, std::chrono::minutes interval, std::string deviceName)
 {
     Setup options;
+    options.deviceName = std::move(deviceName);
     options.categories = categories;
     options.interval = interval;
     fImpl->Start(Impl::Action::Configure, std::move(options));
@@ -727,6 +825,10 @@ uint32_t Service::Pulse(Profile& live)
     if (fImpl->cancelled) return 0;
     if (fImpl->step == Impl::Step::Snapshot) {
         fImpl->input->profile = live;
+        // The worker names this device when this sync covers open tabs; the
+        // status still shows the earlier choice in the sync that turns them on.
+        if (!fImpl->input->tabs.mine.name.empty() && fImpl->stores.openTabs)
+            fImpl->input->tabs.mine.tabs = TabsToSync(fImpl->stores.openTabs());
     } else if (fImpl->step == Impl::Step::Apply) {
         auto& result = *fImpl->output;
         if (Apply(live, fImpl->input->profile, result.snapshot.profile, result.changed)) {
@@ -769,6 +871,47 @@ void Service::Saved(bool success)
     fImpl->saved = success;
     fImpl->step = Impl::Step::Idle;
     fImpl->changed.notify_one();
+}
+
+std::vector<DeviceTabs> Service::Devices() const
+{
+    std::lock_guard lock(fImpl->mutex);
+    return fImpl->devices;
+}
+
+std::string Service::SendTab(const std::string& device, const std::string& url, const std::string& title)
+{
+    if (!CanSendTab(url)) return "Only web pages can be sent.";
+    std::lock_guard lock(fImpl->mutex);
+    auto& status = fImpl->status;
+    if (!status.connected) return "Set up Summit Sync first.";
+    if (status.locked) return "Unlock Summit Sync first.";
+    if (!(status.categories & Tabs)) return "Turn on “Open tabs” in Summit Sync first.";
+    if (status.paused) return "Sync is paused on this device.";
+    if (status.signIn) return "Sign in to your sync storage again first.";
+    if (std::none_of(fImpl->devices.begin(), fImpl->devices.end(), [&](const auto& other) { return other.id == device; }))
+        return "This device is no longer in the list.";
+    if (fImpl->sending.size() >= kMaxWaitingTabs) return "Too many tabs are waiting to be sent.";
+    // The sender's id and name are filled in from the account.
+    fImpl->sending.push_back({Hex(RandomBytes(16)), device, {}, {}, url, DisplayText(title, 120), std::time(nullptr)});
+    if (!status.busy) fImpl->due = Clock::now();
+    if (fImpl->stores.wake) fImpl->stores.wake();
+    return {};
+}
+
+std::vector<SentTab> Service::TakeSentTabs()
+{
+    std::lock_guard lock(fImpl->mutex);
+    return std::exchange(fImpl->received, {});
+}
+
+void Service::ForgetDevice(const std::string& device)
+{
+    std::lock_guard lock(fImpl->mutex);
+    if (!std::erase_if(fImpl->devices, [&](const auto& other) { return other.id == device; })) return;
+    fImpl->forgetting.insert(device);
+    if (!fImpl->status.busy && !fImpl->status.locked && !fImpl->status.paused && !fImpl->status.signIn) fImpl->due = Clock::now();
+    if (fImpl->stores.wake) fImpl->stores.wake();
 }
 
 std::string Service::TakeAuthorizationURL()

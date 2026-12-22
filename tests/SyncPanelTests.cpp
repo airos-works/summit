@@ -51,7 +51,7 @@ int main()
         CHECK(panel.MenuValue("interval", std::size(kIntervals)).empty());
         CHECK(row("data-1")->value == "1" && row("data-2")->value == "1" && row("data-64")->value == "1");
         CHECK(row("data-4")->value == "0" && row("data-16")->value == "0");
-        CHECK(!row("data-8") && !row("data-32")); // Unavailable stores.
+        CHECK(!row("data-8") && !row("data-32") && !row("data-256") && !row("device")); // Unavailable stores.
         CHECK(!!row("client") == (id == "drive"));
         CHECK(!!row("client-secret") == (id == "drive"));
         CHECK(!!row("code") == (id == "protondrive"));
@@ -99,6 +99,20 @@ int main()
     press("join");
     CHECK(row("username")->value.empty() && row("data-16")->value == "0");
     CHECK(row("interval")->value == "15");
+    {
+        // Open tabs (#725) are off until chosen, and the device has a name.
+        Stores stores;
+        stores.openTabs = [] { return std::vector<SyncedTab>(); };
+        stores.deviceName = "Test computer";
+        Service tabs(dir, dir / "missing", std::move(stores));
+        Panel other(&tabs);
+        other.Refresh();
+        other.Press("join", [](const std::string&) { return std::string(); });
+        other.Refresh();
+        std::map<std::string, std::string> values;
+        for (const auto& r : other.Rows()) values[r.id] = r.value;
+        CHECK(values.at("data-256") == "0" && values.at("device") == "Test computer");
+    }
     Panel disabled(nullptr);
     CHECK(disabled.Refresh() && disabled.Rows().front().kind == RowKind::Heading);
     for (auto& r : disabled.Rows()) CHECK(r.id.empty());

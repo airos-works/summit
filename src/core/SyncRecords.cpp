@@ -28,7 +28,7 @@ uint32_t Group(const std::string& id)
 {
     Require(id.size() >= 3 && id.size() <= 128 && id[1] == '/');
     switch (id[0]) {
-        case 's': return Preferences;
+        case 's': return TabRecord(id) ? Tabs : Preferences;
         case 'b': return Bookmarks;
         case 'r': return ReadingList;
         case 'h': return History;
@@ -746,7 +746,8 @@ MergeResult Merge(Archive& archive, const Checkpoint& checkpoint, const Snapshot
     VisitPreferences(input.profile, input.profile, [&](const char* name, auto&, auto&) { names.insert(name); });
     const auto selected = [&](const std::string& id) {
         const auto group = Group(id);
-        if (!(group & categories)) return false;
+        // MergeTabs has its own rules.
+        if (!(group & categories) || group == Tabs) return false;
         if (group != Preferences) return true;
         const auto key = std::string_view(id).substr(2);
         return names.contains(key.substr(0, key.find('/')));
@@ -804,6 +805,12 @@ MergeResult Merge(Archive& archive, const Checkpoint& checkpoint, const Snapshot
         if (!local.contains(id) || local.at(id) != row.value) ++result.received;
     }
     Materialize(result, input, desired, categories);
+    size_t tabRecords = 0;
+    MergeTabs(archive, input.tabs, categories & Tabs, device, result.sent || archive.seen.empty() || archive.heads > 1,
+        [&](const std::string& id, const Json& value) {
+            archive.rows[id] = {stamp, device, value};
+            ++tabRecords;
+        }, result.tabs);
 
     // Hash exactly what the platform will retain, including normalization
     // of imported history dates. A device limit is not a user deletion.
@@ -811,7 +818,7 @@ MergeResult Merge(Archive& archive, const Checkpoint& checkpoint, const Snapshot
     const auto retained = Collect(result.snapshot, categories, result.next);
     for (const auto& [id, value] : retained)
         result.next.baseline[id] = Hash(value.dump());
-    if (result.sent || archive.seen.empty() || archive.heads > 1) {
+    if (result.sent || tabRecords || archive.seen.empty() || archive.heads > 1) {
         archive.clock = stamp;
         archive.seen[device] = stamp;
     }

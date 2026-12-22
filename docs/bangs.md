@@ -1,7 +1,7 @@
 # !bangs in the address field (#624)
 
 Added 17 December 2026 for [issue #624](https://github.com/airos-works/summit/issues/624),
-after Helium's native bangs and Ardia's command bar.
+after Helium's native bangs.
 
 ## What the user sees
 

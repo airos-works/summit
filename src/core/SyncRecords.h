@@ -12,6 +12,7 @@ struct Snapshot {
     Profile profile;
     std::vector<FormHistoryEntry> forms;
     Secrets secrets;
+    TabInput tabs;
 };
 
 // A profile's numeric bookmark identifiers are local to its extensions.
@@ -63,11 +64,29 @@ struct MergeResult {
     std::map<int64_t, std::string> outgoingIDs;
     uint32_t changed = 0;
     size_t sent = 0, received = 0, conflicts = 0;
+    TabOutput tabs;
 };
 MergeResult Merge(Archive&, const Checkpoint&, const Snapshot&, uint32_t categories, const std::string& device, const PasswordChoices& choices = {});
 // Verify only the data being changed. Session state and unselected local
 // changes (including new visits while syncing bookmarks) are untouched.
 bool Apply(Profile& live, const Profile& expected, Profile& replacement, uint32_t changed);
 bool WebsiteOrigin(const std::string& origin);
+
+// Open tabs and sent tabs (SyncTabs.cpp). Their records are
+//   s/openTabs/<device>          the device's list, written only by it
+//   s/sentTabs/<sender>-<slot>   one waiting tab, deleted by who gets it
+// under the settings' prefix: versions of Summit without them carry an
+// unknown setting along without applying or deleting it, while a new prefix
+// would make them refuse the vault.
+bool TabRecord(std::string_view id);
+// chosen: Tabs is among the synced categories. writing: this sync uploads
+// for another reason anyway.
+void MergeTabs(Archive&, const TabInput&, bool chosen, const std::string& device, bool writing,
+    const std::function<void(const std::string& id, const Json& value)>& publish, TabOutput&);
+void to_json(Json&, const SyncedTab&);
+void to_json(Json&, const SentTab&);
+void from_json(const Json&, SentTab&);
+void to_json(Json&, const DeviceTabs&);
+void from_json(const Json&, DeviceTabs&);
 bool ValidPasskey(const Passkey&);
 }

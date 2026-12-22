@@ -64,6 +64,10 @@ void Panel::Choices(std::vector<Row>& rows, const Status& status) const
         if (category.bit & available)
             rows.push_back({K::Choice, CategoryID(category.bit), category.label, status.categories & category.bit ? "1" : "0"});
     }
+    if (available & Tabs) {
+        rows.push_back({K::Text, "device", "This device’s name", status.deviceName});
+        rows.push_back({K::Note, {}, "Open tabs shares the tabs of ordinary windows under this name and lets your devices send tabs to each other. Private and Tor windows are never included.", {}});
+    }
     if (available & (Logins | Passkeys))
         rows.push_back({K::Note, {}, "Saved sign-ins belong to this OS user. Anyone who can open this vault can use the sign-ins you include.", {}});
     if (available & Passkeys)
@@ -256,7 +260,7 @@ void Panel::Press(const std::string& action, const ReadField& read)
     else if (action == "forget") fService->Disconnect();
     else if (action == "cancel") fService->Cancel();
     else if (action == "unlock") fService->Unlock(read("username"), read("phrase"));
-    else if (action == "save") fService->Configure(Categories(read), Interval(read("interval"), status.interval));
+    else if (action == "save") fService->Configure(Categories(read), Interval(read("interval"), status.interval), read("device"));
     else if (action == "sync") fService->SyncNow();
     else if (action == "keep-local" || action == "keep-other") fService->ResolvePassword(action == "keep-local");
     else if (action == "lock") fService->Lock();
@@ -282,6 +286,7 @@ void Panel::Press(const std::string& action, const ReadField& read)
         setup.create = fPage == Page::Create;
         setup.categories = Categories(read);
         setup.interval = Interval(read("interval"), status.interval);
+        setup.deviceName = read("device");
         fService->Connect(std::move(setup));
     }
 }
