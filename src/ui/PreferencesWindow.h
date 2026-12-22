@@ -40,7 +40,6 @@ struct PreferencesState {
     std::filesystem::path webKitDirectory;
     // Certificates the user chose to trust although they failed verification.
     size_t trustedCertificates = 0;
-    bool restoreSession = true;
     // Preferences › Developer: the built-in debugging server (McpService.h).
     bool mcpEnabled = false;
     int mcpPort = 7790;
@@ -187,7 +186,6 @@ private:
     BCheckBox* fBangs;
     BCheckBox* fBangsAI;
     BMenuField* fPrivateSearchEngine;
-    BCheckBox* fRestoreSession;
     BCheckBox* fRecentTabOrder;
     // Tabs (#632, #633, #645).
     BCheckBox* fTabsNextToCurrent = nullptr;

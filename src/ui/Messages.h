@@ -168,6 +168,8 @@ constexpr uint32 kSaveSession = 'sess';
 constexpr uint32 kNextTab = 'next';
 constexpr uint32 kPreviousTab = 'prev';
 constexpr uint32 kReopenTab = 'rtab';
+// To the application: the window closed last opens again with its tabs (#729).
+constexpr uint32 kReopenClosedWindow = 'rclw';
 constexpr uint32 kOpenFile = 'file';
 // Opens the Downloads folder in Tracker.
 constexpr uint32 kShowDownloads = 'down';

@@ -4,6 +4,7 @@
 // pop-ups (#73), app links from redirects (#64), Picture in Picture (#74),
 // spelling (#66), saved passwords (#67) and printing (#65).
 #include "BrowserWindow.h"
+#include "CloseQuestionWindow.h"
 #include "core/ContentBlockerService.h"
 #include "core/ExtensionPrivacy.h"
 #include "core/LinkPrivacy.h"
@@ -572,6 +573,7 @@ void BrowserWindow::DetachTab(int64 id, const BMessenger& target, int32 index, u
     found->translation.probed = 0;
     CloseDeveloperTools(*found, true);
     RemoveCrashView(*found);
+    RemoveUnloadedPage(*found);
     RemoveLoadErrorView(*found, false);
     const bool wasSelected = found->id == fSelected;
     int64 next = 0;
@@ -2097,10 +2099,24 @@ void BrowserWindow::UngroupTabGroup(int64 group)
     TabGroupsChanged();
 }
 
-void BrowserWindow::CloseTabGroup(int64 group)
+void BrowserWindow::CloseTabGroup(int64 group, bool ask)
 {
     std::vector<int64> closing;
     for (const auto& tab : fTabs) if (tab.group == group) closing.push_back(tab.id);
+    if (ask) {
+        if (fCloseQuestion.IsValid()) return;
+        ClosingState state;
+        state.tabs = closing.size();
+        state.privateWindow = fPrivate;
+        if (const auto* found = FindTabGroup(group)) state.group = found->title;
+        const auto question = fShared->Read([&](const Profile& profile) { return AskBeforeClosing(Closing::Group, state, profile); });
+        if (question) {
+            BMessage answer(kCloseGroupAnswer);
+            answer.AddInt64("group", group);
+            fCloseQuestion = AskCloseQuestion(*question, BMessenger(this), answer, this);
+            return;
+        }
+    }
     CloseTabsWithUndo(closing, "", false);
 }
 
@@ -2214,7 +2230,7 @@ void BrowserWindow::TabGroupMessage(const BMessage& message)
     } else if (action == "collapse") { group->collapsed = !group->collapsed; TabGroupsChanged(); }
     else if (action == "newtab") NewTabInGroup(id);
     else if (action == "ungroup") UngroupTabGroup(id);
-    else if (action == "close") CloseTabGroup(id);
+    else if (action == "close") CloseTabGroup(id, true);
 }
 
 void BrowserWindow::TabGroupsCommand(const BMessage& message, uint64 identifier)

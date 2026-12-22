@@ -1,4 +1,5 @@
 #include "BrowserWindow.h"
+#include "CloseQuestionWindow.h"
 #include "core/RequestOtr.h"
 #include "AppNetwork.h"
 // Summit carries its own Mobile Kit (version 3), ahead of the system's.
@@ -1702,6 +1703,9 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
     AddItem(fHistoryMenu, "Clear History…", kClearHistory);
 #if SUMMIT_MODERN_WEBKIT
     // Tabs "Close tabs not used for" closed (#633), filled when the menus are.
+    fReopenWindowItem = new BMenuItem("Reopen Closed Window", new BMessage(kReopenClosedWindow));
+    fReopenWindowItem->SetEnabled(false);
+    fHistoryMenu->AddItem(fReopenWindowItem);
     fRecentlyCleanedMenu = new BMenu("Recently Cleaned");
     fHistoryMenu->AddItem(fRecentlyCleanedMenu);
 #endif
@@ -2210,7 +2214,9 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
 #else
             for (const auto& page : options.session.tabs) CreateTab(page.url, false);
 #endif
+            fHoldPages = options.loadNone;
             if (!fTabs.empty()) SelectTab(fTabs[std::min(options.session.selected, fTabs.size() - 1)].id);
+            fHoldPages = false;
         } else CreateTab(fPrivate ? NewTabAddress() : HomeAddress());
         // Invalid command-line or saved URLs (or home page) may all have been rejected.
         if (fTabs.empty()) CreateTab("summit:home");
@@ -2269,6 +2275,7 @@ BrowserWindow::~BrowserWindow()
     DownloadList::Default().RemoveListener(BMessenger(this));
     if (fVpnButtonShown) VpnService::Default().RemoveListener(BMessenger(this));
     if (fMediaPanel.IsValid()) fMediaPanel.SendMessage(B_QUIT_REQUESTED);
+    if (fCloseQuestion.IsValid()) fCloseQuestion.SendMessage(B_QUIT_REQUESTED);
     CloseDownloadsPanel(true);
     CloseShieldPanel(true);
     if (fTweaksPanel.LockTarget()) {
@@ -2584,6 +2591,10 @@ void BrowserWindow::ReleasePage(Tab& tab)
     RemoveCrashView(tab);
     RemoveLoadErrorView(tab, false);
     RemoveSafetyWarning(tab, false);
+    if (tab.unloadedView) {
+        tab.unloadedView->RemoveSelf();
+        delete std::exchange(tab.unloadedView, nullptr);
+    }
     if (fPictureInPictureTab == tab.id && fPictureInPicture.IsValid()) fPictureInPicture.SendMessage(B_QUIT_REQUESTED);
     delete tab.view;
     be_app->PostMessage(kPagesReleased);
@@ -2823,7 +2834,8 @@ void BrowserWindow::ShowCard(BView* view)
         || fPreviewPage->errorView == view || fPreviewPage->safetyView == view))
         fPreviewPage->card = view;
     for (auto& tab : fTabs)
-        if (tab.view == view || tab.crashView == view || tab.errorView == view || tab.safetyView == view) {
+        if (tab.view == view || tab.crashView == view || tab.errorView == view || tab.safetyView == view
+            || tab.unloadedView == view) {
             tab.card = view;
             break;
         }
@@ -2927,6 +2939,7 @@ void BrowserWindow::UpdateSessionState(Tab& tab)
 
 void BrowserWindow::LoadDeferredTab(Tab& tab)
 {
+    RemoveUnloadedPage(tab);
     const std::string url = std::exchange(tab.deferredURL, {});
 #ifdef B_WEBKIT_HAS_SESSION_STATE
     // Back and Forward work as before, and the page returns to where it was.
@@ -3435,7 +3448,7 @@ void BrowserWindow::SelectTab(int64 id, bool forClose, const std::set<int64>& hi
         fTabs[i].view->WebPage()->ResendNotifications();
 #else
         ShowTabStatus(fTabs[i]);
-        if (!fRestoringSession && !fTabs[i].deferredURL.empty()) {
+        if (!fRestoringSession && !fTabs[i].deferredURL.empty() && !HoldPage(fTabs[i])) {
             LoadDeferredTab(fTabs[i]);
             fWebKitContext->SetBrowserTabDiscarded(fTabs[i].view, false);
         }
@@ -3455,6 +3468,7 @@ void BrowserWindow::SelectTab(int64 id, bool forClose, const std::set<int64>& hi
         fAddress->SetText(DisplayURL(fTabs[i].ShownURL()).c_str());
 #if SUMMIT_MODERN_WEBKIT
         if (fTabs[i].errorView) ShowLoadErrorView(fTabs[i]);
+        ShowUnloadedPage(fTabs[i]);
         ShowSafetyWarningCard(fTabs[i]);
 #endif
         RefreshInternalPage(fTabs[i]);
@@ -7664,6 +7678,8 @@ bool BrowserWindow::QuitRequested()
     // closes this window and drains queued WebKit destruction.
     BMessage request(kCloseWindowRequest);
     request.AddMessenger("window", BMessenger(this));
+    // What to ask about first (#729); an extension's close asks nothing.
+    if (!fCloseWindowCommand && !fExtensionPopup) request.AddInt32("tabs", int32(fTabs.size()));
     be_app->PostMessage(&request);
     return false;
 #else
@@ -8206,6 +8222,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
             break;
         case kReload: if (tab) {
 #if SUMMIT_MODERN_WEBKIT
+            if (tab->unloadedView) { LoadHeldPage(tab->id); break; }
             if (tab->processExited || tab->crashView) { ReloadCrashedTab(*tab); break; }
             if (tab->errorView && !tab->loading) { RetryFailedLoad(*tab); break; }
             if (!tab->loading && !PrepareNavigation()) break;
@@ -8562,6 +8579,16 @@ void BrowserWindow::MessageReceived(BMessage* message)
         case kTabNamed: TabNamed(*message); break;
         case kTabHover: case kTabCardTimer: case kTabCardClosed: case kShowTabCard: case kTabSwitcherTimer: case kTabSwitcherPick:
         case kTabCardRefresh: case kTakeLeftPicture: case kPagePicture: TabCardMessage(*message); break;
+        case kReopenClosedWindow: be_app->PostMessage(message); break;
+        case kLoadHeldPage: LoadHeldPage(message->GetInt64("tab", 0)); break;
+        case kCloseGroupAnswer:
+            fCloseQuestion = BMessenger();
+            if (message->GetBool("stop", false)) fShared->Change([](Profile& profile) -> uint32 {
+                StopAsking(Closing::Group, profile);
+                return SharedProfile::kSettingsChanged;
+            });
+            if (message->GetInt32("which", 0) == 1 && !IsClosing()) CloseTabGroup(message->GetInt64("group", 0));
+            break;
         case kMoveTabToWindow: case kMoveTabToProfile: case kMergeWindows: case kMoveAllTabs: case kDropPages: TabMoveMessage(*message); break;
         case kTidyTabs: TidyTabs(); break;
         case kGoToOpenTab: {
@@ -10939,6 +10966,7 @@ void BrowserWindow::WebKitStateChanged(const BMessage& message)
         tab->view->GetBackForwardList(BMessenger(this), static_cast<uint64>(tab->id));
     }
     UpdateLoadErrorView(*tab);
+    NoteHeldPageLoad(*tab);
     ReadingListTabUpdated(*tab);
     UpdateSafetyWarning(*tab);
     if (tab->id == fSelected) {

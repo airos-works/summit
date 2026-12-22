@@ -242,4 +242,9 @@ constexpr uint32 kMarkReadingListItem = 'rlmk';
 constexpr uint32 kRemoveReadingListItem = 'rlrm';
 constexpr uint32 kShowReadingList = 'rlsh';
 constexpr uint32 kLoadLivePage = 'rllv';
+// A tab restored without its page (#728): its Load Page button ("tab").
+constexpr uint32 kLoadHeldPage = 'ldhp';
+// The questions before closing (#729; CloseQuestionWindow.h).
+constexpr uint32 kCloseGroupAnswer = 'cqga';
+constexpr uint32 kCloseWindowAnswer = 'cqwa';
 }

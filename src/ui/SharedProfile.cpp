@@ -588,6 +588,14 @@ bool SharedProfile::SetWindowSession(uint64 key, const WindowSession& session)
     return true;
 }
 
+std::vector<WindowSession> SharedProfile::OpenWindows() const
+{
+    std::lock_guard lock(fMutex);
+    std::vector<WindowSession> windows;
+    for (const auto& [key, session] : fSessions) windows.push_back(session);
+    return windows;
+}
+
 void SharedProfile::RemoveWindowSession(uint64 key)
 {
     std::lock_guard lock(fMutex);

@@ -21,6 +21,7 @@
 #include "LinkPrivacyPreferences.h"
 #include "SinceLastVisitPreferencesView.h"
 #include "ShortcutsPreferences.h"
+#include "StartupPreferences.h"
 #include "NetworkPreferences.h"
 #include "ContainerPreferences.h"
 #include "ForgettingPreferences.h"
@@ -78,7 +79,7 @@ constexpr uint32 homeEdited = 'phed', useStartPage = 'phsp', bookmarksBarToggled
     clearSiteData = 'pcsd', clearSiteDataConfirmed = 'pcsc', cacheMeasured = 'pcms',
     forgetCertificates = 'pfce', forgetCertificatesConfirmed = 'pfcc', siteSelected = 'psse', siteAllow = 'pssa',
     bangsToggled = 'pbng', bangsAIToggled = 'pbai', privateSearchChosen = 'ppsx',
-    tabPreferenceChanged = 'ptab', recentTabOrderToggled = 'prto', restoreSessionToggled = 'prss', backgroundNotificationsToggled = 'prbn', mcpToggled = 'pmcp', mcpLocalToggled = 'pmcl', mcpPrivateToggled = 'pmcv', mcpAskToggled = 'pmca', mcpForgetClients = 'pmcf', automationToggled = 'paut', extensionDeveloperToggled = 'pexd', mcpPortEdited = 'pmpe',
+    tabPreferenceChanged = 'ptab', recentTabOrderToggled = 'prto', backgroundNotificationsToggled = 'prbn', mcpToggled = 'pmcp', mcpLocalToggled = 'pmcl', mcpPrivateToggled = 'pmcv', mcpAskToggled = 'pmca', mcpForgetClients = 'pmcf', automationToggled = 'paut', extensionDeveloperToggled = 'pexd', mcpPortEdited = 'pmpe',
     mcpCopy = 'pmcc', mcpNewToken = 'pmnt', mcpNewTokenConfirmed = 'pmnc', checkForUpdatesToggled = 'pupd',
     siteBlock = 'pssb', siteRemove = 'pssr', siteDurationChosen = 'pssd', protocolSelected = 'ppse', protocolRemove = 'pprm',
     preventTrackingToggled = 'pptr', httpsFirstToggled = 'phtf', cookieSiteSelected = 'pcss', cookieSiteAdd = 'pcsa', cookieSiteRemove = 'pcsr',
@@ -150,9 +151,6 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
     fBangsAI->SetValue(B_CONTROL_ON);
     auto* bangsHint = new BStringView("bangs-hint", "Kagi's list of bangs comes with Summit: no search engine sees them.");
     bangsHint->SetHighUIColor(B_PANEL_TEXT_COLOR, B_DARKEN_2_TINT);
-    fRestoreSession = new BCheckBox("restore-session", "Reopen the windows and tabs from last time when Summit starts",
-        new BMessage(restoreSessionToggled));
-    fRestoreSession->SetValue(state.restoreSession ? B_CONTROL_ON : B_CONTROL_OFF);
     fRecentTabOrder = new BCheckBox("recent-tabs", "Cycle through recently used tabs with Ctrl+Tab",
         new BMessage(recentTabOrderToggled));
     fRecentTabOrder->SetValue(state.recentTabOrder ? B_CONTROL_ON : B_CONTROL_OFF);
@@ -196,8 +194,6 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
     auto* tabsHint = new BStringView("tabs-hint", "Pinned, grouped, tiled and playing tabs stay. History › Recently Cleaned "
         "has the tabs closed.");
     tabsHint->SetHighUIColor(B_PANEL_TEXT_COLOR, B_DARKEN_2_TINT);
-    auto* restoreHint = new BStringView("restore-hint", "Also after the computer was shut down or restarted.");
-    restoreHint->SetHighUIColor(B_PANEL_TEXT_COLOR, B_DARKEN_2_TINT);
     // Push messages (#148) arrive only while Summit runs.
     fBackgroundNotifications = new BCheckBox("background-notifications",
         "Keep running after the last window closes, for notifications from sites", new BMessage(backgroundNotificationsToggled));
@@ -342,11 +338,13 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
             .End()
             .Add(bangsHint)
             .AddStrut(4)
-            .Add(fRestoreSession)
-            .Add(fRecentTabOrder)
-            .Add(restoreHint)
             .Add(fBackgroundNotifications)
             .Add(backgroundHint)
+        .End()
+        .AddStrut(6)
+        .Add(SectionTitle("startup-title", "Starting and Closing"))
+        .AddGroup(B_VERTICAL, 6).SetInsets(12, 0, 0, 0)
+            .Add(new StartupPreferences(state.profile))
         .End()
         .AddStrut(6)
         .Add(SectionTitle("bookmarks-title", "Bookmarks"))
@@ -356,6 +354,7 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
         .AddStrut(6)
         .Add(SectionTitle("tabs-title", "Tabs"))
         .AddGroup(B_VERTICAL, 4).SetInsets(12, 0, 0, 0)
+            .Add(fRecentTabOrder)
             .Add(fHoverCards)
             .Add(fSwitcherCards)
             .Add(fTabsNextToCurrent)
@@ -1241,12 +1240,6 @@ void PreferencesWindow::MessageReceived(BMessage* message)
             fOwner.SendMessage(&changed);
             break;
         }
-        case restoreSessionToggled: {
-            BMessage changed(kPreferencesChanged);
-            changed.AddBool("restore_session", fRestoreSession->Value() == B_CONTROL_ON);
-            fOwner.SendMessage(&changed);
-            break;
-        }
         case backgroundNotificationsToggled: {
             BMessage changed(kPreferencesChanged);
             changed.AddBool("background_notifications", fBackgroundNotifications->Value() == B_CONTROL_ON);
@@ -1560,9 +1553,6 @@ void PreferencesWindow::MessageReceived(BMessage* message)
             bool vpn = true;
             if (fVpnButton && message->FindBool("show_vpn_button", &vpn) == B_OK)
                 fVpnButton->SetValue(vpn ? B_CONTROL_ON : B_CONTROL_OFF);
-            bool restore = true;
-            if (message->FindBool("restore_session", &restore) == B_OK)
-                fRestoreSession->SetValue(restore ? B_CONTROL_ON : B_CONTROL_OFF);
             if (message->HasBool("recent_tab_order"))
                 fRecentTabOrder->SetValue(message->GetBool("recent_tab_order", false) ? B_CONTROL_ON : B_CONTROL_OFF);
             ShowTabPreferences(*message);

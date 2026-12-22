@@ -169,6 +169,8 @@ public:
     // key order. A window closed while Summit keeps running is removed.
     // Whether it differs from the window's last one.
     bool SetWindowSession(uint64 key, const WindowSession& session);
+    // The open windows (not private ones), as last published.
+    std::vector<WindowSession> OpenWindows() const;
     void RemoveWindowSession(uint64 key);
     // The sessions of the windows closed as the last window closed, while
     // Summit kept running (#148), for its windows to open again; they are

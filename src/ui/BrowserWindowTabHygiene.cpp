@@ -424,6 +424,9 @@ void BrowserWindow::CleanUpUnusedTabs()
 void BrowserWindow::RefreshRecentlyCleanedMenu()
 {
     if (!fRecentlyCleanedMenu) return;
+    fReopenWindowItem->SetEnabled(fShared->Read([](const Profile& profile) {
+        return std::any_of(profile.closedSessions.begin(), profile.closedSessions.end(), [](const auto& closed) { return closed.window; });
+    }));
     while (fRecentlyCleanedMenu->CountItems() > 0) delete fRecentlyCleanedMenu->RemoveItem(int32(0));
     const auto cleaned = fShared->Read([](const Profile& profile) { return profile.recentlyCleaned; });
     // Newest first.

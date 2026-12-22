@@ -10,6 +10,7 @@
 #include "ui/CrashReporter.h"
 #include "ui/PrivateWindowLock.h"
 #include "ui/BrowserWindow.h"
+#include "ui/CloseQuestionWindow.h"
 #if SUMMIT_MODERN_WEBKIT
 #include "ui/DevToolsWindow.h"
 #include "ui/HaikuExit.h"
@@ -1132,8 +1133,19 @@ public:
                 be_roster->Launch(&ref);
             return;
         }
+        if (message->what == summit::kCloseWindowAnswer) {
+            fWindowQuestion = BMessenger();
+            StopAskingBefore(summit::Closing::Window, *message);
+            BMessenger window;
+            if (message->GetInt32("which", 0) != 1 || message->FindMessenger("window", &window) != B_OK) return;
+            BMessage request(summit::kCloseWindowRequest);
+            request.AddMessenger("window", window);
+            PostMessage(&request);
+            return;
+        }
         if (message->what == summit::kDownloadQuitReply) {
             fDownloadPromptPending = false;
+            StopAskingBefore(summit::Closing::Quit, *message);
             if (message->GetInt32("which", 0) == 1) {
                 fDownloadQuitApproved = true;
                 BMessage quit(B_QUIT_REQUESTED);
@@ -1214,6 +1226,7 @@ public:
         if (message->what == summit::kCloseWindowRequest) {
             BMessenger sender;
             if (fQuitting || message->FindMessenger("window", &sender) != B_OK) return;
+            if (AskBeforeWindowCloses(sender, message->GetInt32("tabs", 0))) return;
             // Closing the last window quits, which keeps its tabs for next
             // time; not other profiles' Summits (#157).
             if (fWindows.size() <= 1) {
@@ -1279,6 +1292,25 @@ public:
             OpenWindow(options);
             return;
         }
+#if SUMMIT_MODERN_WEBKIT
+        if (message->what == summit::kReopenClosedWindow) {
+            if (fQuitting) return;
+            summit::BrowserWindowOptions options;
+            fShared->Change([&](summit::Profile& profile) -> uint32 {
+                auto& closed = profile.closedSessions;
+                auto last = std::find_if(closed.rbegin(), closed.rend(), [](const auto& session) { return session.window; });
+                if (last == closed.rend()) return 0;
+                options.session.tabs = std::move(last->tabs);
+                closed.erase(std::next(last).base());
+                return summit::SharedProfile::kClosedSessionsChanged;
+            });
+            if (options.session.tabs.empty()) return;
+            options.frame = CascadedFrame();
+            OpenWindow(options);
+            if (fWebKitContext) fWebKitContext->NotifySessionsChanged();
+            return;
+        }
+#endif
         if (message->what == summit::kShowPreferences) {
             // An alert's other buttons ("which" above 0) only close it (OwnConnectionsUI.h).
             if (message->GetInt32("which", 0) == 0) ShowPreferences(message->GetString("tab", nullptr));
@@ -2289,15 +2321,7 @@ public:
         if (!fWindows.empty()) {
             if (fQuitting || fDownloadPromptPending) return false;
             // Running on without windows, downloads go on too.
-            std::string lost = fDownloadQuitApproved || fQuitScope == QuitScope::Background ? std::string() : DownloadsLostOnQuit();
-            if (!lost.empty()) {
-                // Downloads belong to the application, not to one window.
-                fDownloadPromptPending = true;
-                auto* prompt = new BAlert("Downloads", lost.c_str(), "Keep Browsing", "Quit");
-                prompt->SetShortcut(0, B_ESCAPE);
-                prompt->Go(new BInvoker(new BMessage(summit::kDownloadQuitReply), this));
-                return false;
-            }
+            if (!fDownloadQuitApproved && fQuitScope != QuitScope::Background && AskBeforeQuitStopsDownloads()) return false;
             ProfilesQuit();
             // Windows close one at a time, so pages can ask about unsaved work.
             fQuitting = true;
@@ -2427,8 +2451,12 @@ public:
         // seconds: the windows and tabs are written first.
         std::string error;
         if (fShared && !fShared->Save(error)) std::fprintf(stderr, "Summit: could not save the profile: %s\n", error.c_str());
-        // Nobody is there to answer the downloads question.
+        // Nobody is there to answer the questions; one still open would
+        // keep Summit from quitting.
         fDownloadQuitApproved = true;
+        fDownloadPromptPending = false;
+        for (auto* question : { &fWindowQuestion, &fDownloadQuestion })
+            if (question->IsValid()) question->SendMessage(B_QUIT_REQUESTED);
         PostMessage(B_QUIT_REQUESTED);
     }
 #endif
@@ -2503,6 +2531,18 @@ private:
 #endif
         ShowSafeModeNotice();
     }
+    // The pages opened at every start (#728) but those a restored window has.
+    std::vector<std::string> StartPages(const std::vector<summit::WindowSession>& saved)
+    {
+        if (fRestoreAfterUpdate) return {};
+        auto pages = fShared->Read([](const summit::Profile& profile) { return profile.startPages; });
+        std::erase_if(pages, [&](const std::string& page) {
+            return std::any_of(saved.begin(), saved.end(), [&](const auto& session) {
+                return std::any_of(session.tabs.begin(), session.tabs.end(), [&](const auto& tab) { return tab.url == page; });
+            });
+        });
+        return pages;
+    }
     void OpenStartupWindows(const std::string& startupURL)
     {
         // Reopen every window of the last session unless Preferences say to
@@ -2541,14 +2581,21 @@ private:
             OpenWindow(options);
         } else if (saved.empty() || !restore) {
             summit::BrowserWindowOptions options;
-            options.urls = fURLs;
+            options.urls = StartPages({});
+            options.urls.insert(options.urls.end(), fURLs.begin(), fURLs.end());
             OpenWindow(options);
         } else {
+            // Tabs come back without loading (#728), but not after an
+            // update: that start goes on where it was.
+            const bool loadNone = !fRestoreAfterUpdate
+                && fShared->Read([](const summit::Profile& profile) { return profile.startUnloaded; });
             for (const auto& session : saved) {
                 summit::BrowserWindowOptions options;
                 options.session = session;
+                options.loadNone = loadNone;
                 OpenWindow(options);
             }
+            for (const auto& url : StartPages(saved)) OpenInNormalWindow(url);
             // A link opened while Summit was not running (or asked for while
             // the old build quit) goes in a new tab of the window in front,
             // the last one restored; the session keeps its tabs.
@@ -2701,6 +2748,7 @@ private:
     std::map<uint64, DownloadRetry> fDownloadRetries;
     bool fDownloadQuitApproved = false;
     bool fDownloadPromptPending = false;
+    BMessenger fWindowQuestion, fDownloadQuestion;
     // The registrar's quit request of a system shutdown, until Summit quits
     // or a page keeps its window open.
     std::unique_ptr<BMessage> fShutdownRequest;
@@ -4702,6 +4750,61 @@ private:
         ReleaseRetiredPrivateContexts();
 #endif
     }
+    // The questions before closing (#729). None in automation, when the
+    // system shuts down, or for a close nobody asked for (tabs is 0).
+    bool AskBeforeWindowCloses(const BMessenger& sender, int32 tabs)
+    {
+        if (tabs < 2 || !fAutomation.empty() || fShutdownRequest) return false;
+        if (fWindowQuestion.IsValid()) return true;
+        auto record = std::find_if(fWindows.begin(), fWindows.end(), [&](const WindowRecord& window) { return window.messenger == sender; });
+        if (record == fWindows.end()) return false;
+        summit::ClosingState state;
+        state.tabs = size_t(tabs);
+        state.windows = fWindows.size();
+        state.lastWindow = fWindows.size() == 1;
+        state.privateWindow = record->privateBrowsing;
+        const auto question = fShared->Read([&](const summit::Profile& profile) {
+            return summit::AskBeforeClosing(summit::Closing::Window, state, profile);
+        });
+        if (!question) return false;
+        BMessage answer(summit::kCloseWindowAnswer);
+        answer.AddMessenger("window", sender);
+        fWindowQuestion = summit::AskCloseQuestion(*question, BMessenger(this), answer, QuestionParent(sender));
+        return true;
+    }
+    bool AskBeforeQuitStopsDownloads()
+    {
+        if (!fAutomation.empty() || fShutdownRequest) return false;
+        summit::ClosingState state;
+        for (bool privateBrowsing : {false, true})
+            for (const auto& entry : summit::DownloadList::Default().Entries(privateBrowsing))
+                if (entry.state == summit::DownloadStatus::State::Active) ++state.downloads;
+        auto question = fShared->Read([&](const summit::Profile& profile) {
+            return summit::AskBeforeClosing(summit::Closing::Quit, state, profile);
+        });
+        if (!question) return false;
+        // Those that can't go on where they stopped.
+        if (const auto lost = DownloadsLostOnQuit(); !lost.empty()) question->text = lost;
+        // Downloads belong to the application, not to one window.
+        fDownloadPromptPending = true;
+        fDownloadQuestion = summit::AskCloseQuestion(*question, BMessenger(this), BMessage(summit::kDownloadQuitReply),
+            fWindows.empty() ? nullptr : QuestionParent(fWindows.front().messenger));
+        return true;
+    }
+    static BWindow* QuestionParent(const BMessenger& messenger)
+    {
+        BLooper* looper = nullptr;
+        messenger.Target(&looper);
+        return dynamic_cast<BWindow*>(looper);
+    }
+    void StopAskingBefore(summit::Closing closing, const BMessage& answer)
+    {
+        if (!answer.GetBool("stop", false)) return;
+        fShared->Change([&](summit::Profile& profile) -> uint32 {
+            summit::StopAsking(closing, profile);
+            return summit::SharedProfile::kSettingsChanged;
+        });
+    }
     // What quitting would cost the downloads in progress, to ask about it
     // first; empty when nothing (they are paused and resume next time).
     std::string DownloadsLostOnQuit() const
@@ -4725,7 +4828,7 @@ private:
                 : std::to_string(restarting) + " downloads are still in progress whose servers cannot resume them: quitting "
                     "pauses them, but they will have to start over.";
         }
-        return text + "\n\nQuit anyway?";
+        return text;
     }
     // Downloads go on whatever happens to the page or tab they came from;
     // one whose connection went dead or broke (the engine fails a download
@@ -5004,7 +5107,7 @@ private:
         summit::PreferencesState state = fShared->Read([](const summit::Profile& profile) {
             return summit::PreferencesState { profile.homeURL, profile.showBookmarksBar, profile.verticalTabs, profile.interfaceStyle,
                 profile.searchEngine, profile.history.size(), { }, profile.trustedCertificates.size(),
-                profile.restoreSession, profile.mcpEnabled, profile.mcpPort, profile.mcpLocalOnly, profile.checkForUpdates,
+                profile.mcpEnabled, profile.mcpPort, profile.mcpLocalOnly, profile.checkForUpdates,
                 profile.lastUpdateCheck, profile.autoplay, profile.spellChecking, profile.savePasswords };
         });
         state.webKitDirectory = fProfile / "WebKit";

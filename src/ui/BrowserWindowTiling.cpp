@@ -195,6 +195,7 @@ BView* BrowserWindow::TabCard(const Tab& tab)
     if (tab.safetyView) return tab.safetyView;
     if (tab.errorView) return tab.errorView;
     if (tab.crashView) return tab.crashView;
+    if (tab.unloadedView) return tab.unloadedView;
     return tab.view;
 }
 
@@ -287,7 +288,7 @@ void BrowserWindow::ApplyTiling()
             auto* tab = FindTabByID(id);
             if (!tab) continue;
             tab->lastSelected = now;
-            if (!fRestoringSession && !tab->deferredURL.empty()) {
+            if (!fRestoringSession && !tab->deferredURL.empty() && !tab->unloadedView && !HoldPage(*tab)) {
                 LoadDeferredTab(*tab);
                 fWebKitContext->SetBrowserTabDiscarded(tab->view, false);
             }

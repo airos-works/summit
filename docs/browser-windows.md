@@ -109,24 +109,46 @@ open windows by themselves. Web app windows can be as small as 320×240.
 - Every window is its own `BWindow`, so the Deskbar lists them under Summit;
   the Window menu lists them too, with the current one checked.
 - New windows cascade from the front window. Closing the last tab of a window
-  closes the window when another is open. Closing a window forgets its tabs;
+  closes the window when another is open. History › Reopen Closed Window
+  brings back a closed window with its tabs, not its groups and pins;
   closing the last one, or File › Quit, quits Summit and keeps every window's
-  tabs and frame for the next start. Preferences › General › "Reopen the
-  windows and tabs from last time" (`restoreSession`, on by default) turns
-  that off: Summit then starts with one window. A start with addresses (a
-  link opened from another application while Summit was not running, or
-  `Summit https://…`) brings back the saved windows too and opens the
-  addresses as new tabs of the window in front, the last one restored; with
-  the preference off it opens just the addresses (#94).
+  tabs and frame for the next start (see Starting and closing below). A
+  start with addresses (a link opened from another application while Summit
+  was not running, or `Summit https://…`) brings back the saved windows too
+  and opens the addresses as new tabs of the window in front, the last one
+  restored; with Start fresh it opens just the addresses (#94).
 - A shutdown or restart of the system quits Summit the same way, without the
   downloads question, and the next start reopens its windows (#58).
 - Bookmarks, history, the bookmarks bar and the look are shared: a change in
   one window shows in all of them.
 - Downloads are reported in the window whose page started them. Quitting with
-  downloads running asks once, for the whole application.
+  downloads running asks once, for the whole application (#729).
 - Extensions: `windows.create()` opens a real window; commands naming a tab or
   window go to that window, others to the front window; `windows.remove()`
   closes the window unless it is the last one.
+
+### Starting and closing (#728, #729)
+
+Preferences › General › Starting and Closing (`StartupPreferences`):
+
+- **When Summit starts**: *Keep windows and tabs* (`restoreSession`), *Keep
+  tabs but load none* (`startUnloaded` too) or *Start fresh*. It holds after
+  a normal quit, a shutdown and a crash alike. With *load none* the selected
+  tab shows its title, its address and a Load Page button instead of the page
+  (`BrowserWindowUnloadedPage.cpp`); selecting a tab, Reload or an address
+  loads as usual. Summit's own pages always show.
+- **Pages to open at every start** (`startPages`, at most 20), one address a
+  line; Use Open Pages takes the tabs of all windows. They open after the
+  restored tabs, leaving out those a restored window already has, and not
+  after an update's restart or when a web app was started.
+- **Open Summit when I log in** is a link in
+  `~/config/settings/boot/launch`, not a setting of the profile.
+- **Ask before** closing a window with several tabs, closing a tab group, and
+  quitting while files download, each with its own switch (`closeWarnings`).
+  Cancel is the default button, and Don't ask again counts only when the
+  person goes on. Nothing is asked when the system shuts down, in automation,
+  for a close an extension or an assistant asked for, or for the last window
+  when its tabs come back at the next start.
 
 ### Back/forward lists across restarts (#627)
 

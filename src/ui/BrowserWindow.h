@@ -101,6 +101,8 @@ struct BrowserWindowOptions {
     BRect frame;
     // Start without tabs; an extension's windows.create() fills the window.
     bool empty = false;
+    // The session's tabs come back unloaded, the selected one too (#728).
+    bool loadNone = false;
     // A private window: its context is the application's private one, and it
     // records no history, session or icons.
     bool privateBrowsing = false;
@@ -483,6 +485,8 @@ private:
         // list ("phishing", "malware"), its title, the load it is for and
         // whether a page is behind it.
         BView* safetyView = nullptr;
+        // The tab was restored without its page (BrowserWindowUnloadedPage.cpp).
+        BView* unloadedView = nullptr;
         std::string safetyURL, safetyReason, safetyTitle;
         uint64 safetyGeneration = 0;
         bool safetyBack = false;
@@ -655,6 +659,10 @@ private:
     bool fClosingWindow = false;
     // Set while a saved session's tabs are created; see CreateTab().
     bool fRestoringSession = false;
+    // While a window restored without loading its tabs selects one (#728).
+    bool fHoldPages = false;
+    // The question before closing a tab group (#729).
+    BMessenger fCloseQuestion;
     std::string fRestoringTitle;
     bool fWindowCloseInvalidated = false;
     bool fWindowCloseQueued = false;
@@ -950,6 +958,11 @@ private:
     // loads a deferred tab, from its saved list when it has one.
     void UpdateSessionState(Tab&);
     void LoadDeferredTab(Tab&);
+    bool HoldPage(Tab&);
+    void ShowUnloadedPage(Tab&);
+    void RemoveUnloadedPage(Tab&);
+    void LoadHeldPage(int64 id);
+    void NoteHeldPageLoad(Tab&);
     // The engine context for a tab of container (0: the window's own); null
     // when that container is gone.
     std::shared_ptr<BWebKitContext> ContainerContext(uint32 container) const;
@@ -1336,6 +1349,7 @@ private:
     std::unique_ptr<BMessageRunner> fCleanUpRunner, fUndoRunner;
     int64 fCleanUpDue = 0;
     BMenu* fRecentlyCleanedMenu = nullptr;
+    BMenuItem* fReopenWindowItem = nullptr;
     // Faded icons of unloaded tabs, by the icon they are made from.
     std::map<const BBitmap*, std::pair<std::weak_ptr<const BBitmap>, std::shared_ptr<const BBitmap>>> fFadedIcons;
     // Tab groups, as in Chrome and Firefox (BrowserWindowFeatures.cpp): a
@@ -1356,7 +1370,7 @@ private:
     // Out of their groups, each to the place after its group.
     void UngroupTabs(const std::vector<int64>& tabs);
     void UngroupTabGroup(int64 group);
-    void CloseTabGroup(int64 group);
+    void CloseTabGroup(int64 group, bool ask = false);
     void NewTabInGroup(int64 group);
     // Moves the group's tabs together to index (-1: the end), not into another group.
     void MoveTabGroup(int64 group, int32 index);
