@@ -2176,6 +2176,10 @@ during long waits because a shared futex can survive a process exit.
 WebKit allows two relaunches in 30 seconds. On the third failure in that
 window, it terminates the web processes to stop a crash loop.
 
+When a tab's web process ends before its first page has loaded, the engine
+forgets the address. The tab keeps it, and Reload loads it (#748). To check,
+open a link from another program and end the new `WPEWebProcess` at once.
+
 ### Web process access
 
 What a web process gets (#486, `BubblewrapLauncher.cpp`). This applies to

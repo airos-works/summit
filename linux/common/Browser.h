@@ -342,6 +342,7 @@ private:
     // to (typed, a bookmark, a warning's link), the address link tracking
     // protection put in place of a page's navigation, and the last
     // main-frame navigation's target (a redirect's source).
+    std::string fUrlBefore; // fUrl before the engine emptied it
     std::string fBrowserNavigation, fFilteredNavigation, fLastNavigationTarget;
     // The https address HTTPS-Only sent the page to in place of an http one:
     // when it fails, the HTTPS-Only page offers the http one.

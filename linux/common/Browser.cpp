@@ -4679,6 +4679,11 @@ void Browser::reload(Tab& tab, bool bypassCache)
         ensurePage(tab);
         return;
     }
+    // Its page ended before it had loaded: there is nothing to load again yet.
+    if (tab.fCrashed && !tab.fUrl.empty() && !webkit_back_forward_list_get_current_item(webkit_web_view_get_back_forward_list(tab.fView))) {
+        navigate(tab, std::string(tab.fUrl));
+        return;
+    }
     if (bypassCache)
         webkit_web_view_reload_bypass_cache(tab.fView);
     else
@@ -6680,6 +6685,13 @@ void Browser::configurePage(Tab& tab)
     }));
     connect("notify::uri", G_CALLBACK(+[](WebKitWebView* view, GParamSpec*, Tab* tab) {
         const char* uri = webkit_web_view_get_uri(view);
+        if (!uri || !*uri) {
+            // A page that ended before it had loaded: web-process-terminated.
+            if (tab->fCrashed && !webkit_back_forward_list_get_current_item(webkit_web_view_get_back_forward_list(view)))
+                return;
+            if (!tab->fUrl.empty())
+                tab->fUrlBefore = tab->fUrl;
+        }
         tab->fUrl = uri ? uri : "";
         Browser::shared().applySiteMute(*tab);
         tab->fCanGoBack = webkit_web_view_can_go_back(view);
@@ -6723,13 +6735,21 @@ void Browser::configurePage(Tab& tab)
         g_message("Summit: the page of tab %" G_GUINT64_FORMAT " %s", tab->fId, unresponsive ? "is not responding" : "responds again");
         Browser::shared().unresponsiveChanged(*tab);
     }));
-    connect("web-process-terminated", G_CALLBACK(+[](WebKitWebView*, WebKitWebProcessTerminationReason reason, Tab* tab) {
+    connect("web-process-terminated", G_CALLBACK(+[](WebKitWebView* view, WebKitWebProcessTerminationReason reason, Tab* tab) {
         g_warning("Summit: the web process of tab %" G_GUINT64_FORMAT " ended (%d)", tab->fId, reason);
         tab->fLoading = false;
         tab->fCrashed = true;
         if (std::exchange(tab->fUnresponsive, false))
             Browser::shared().unresponsiveChanged(*tab);
-        Browser::shared().changed(*tab, CrashedChanged | LoadingChanged);
+        // Ended before the tab's first page had loaded, the engine forgets
+        // the address: the tab keeps it, so that Reload can load it (#748).
+        unsigned changes = CrashedChanged | LoadingChanged;
+        if (tab->fUrl.empty() && !tab->fUrlBefore.empty()
+            && !webkit_back_forward_list_get_current_item(webkit_web_view_get_back_forward_list(view))) {
+            tab->fUrl = tab->fUrlBefore;
+            changes |= AddressChanged;
+        }
+        Browser::shared().changed(*tab, changes);
     }));
     connect("close", G_CALLBACK(+[](WebKitWebView*, Tab* tab) {
         // Later: the engine is inside the page's window.close().
