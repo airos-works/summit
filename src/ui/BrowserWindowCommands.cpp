@@ -39,7 +39,8 @@ struct Binding {
     bool menu = true;
 };
 constexpr Binding kBindings[] = {
-    {"new-tab", kNewTab}, {"small-window", kSmallWindow}, {"new-window", kNewWindow}, {"new-private-window", kNewPrivateWindow},
+    {"new-tab", kNewTab}, {"small-window", kSmallWindow}, {"back", kBack, false}, {"forward", kForward, false},
+    {"scroll-top", kScrollToTop, false}, {"scroll-bottom", kScrollToBottom, false}, {"new-window", kNewWindow}, {"new-private-window", kNewPrivateWindow},
     {"new-tor-window", kNewTorWindow}, {"new-tor-circuit", kNewTorCircuit}, {"reopen-closed-tab", kReopenTab},
     {"close-tab", kCloseTab}, {"duplicate-tab", kDuplicateTab, false}, {"reload", kReload}, {"focus-address", kFocusAddress},
     {"reader", kToggleReader, false}, {"picture-in-picture", kPictureInPicture}, {"translate-page", kTranslatePage},
@@ -362,6 +363,11 @@ void BrowserWindow::AddCommandRows(const std::string& typed, std::vector<Suggest
     }
 }
 
+bool HasCommand(std::string_view id)
+{
+    return FindBinding(id) != nullptr;
+}
+
 bool BrowserWindow::RunCommand(const std::string& id, const std::string& typed)
 {
     const auto* command = commands::Find(id);
@@ -383,6 +389,13 @@ bool BrowserWindow::RunCommand(const std::string& id, const std::string& typed)
         fAddress->SetText(fAddressShown.c_str());
         if (tab->view) tab->view->MakeFocus(true);
     }
+    return PerformCommand(id);
+}
+
+bool BrowserWindow::PerformCommand(const std::string& id)
+{
+    const auto* command = commands::Find(id);
+    if (!command) return false;
     if (commands::IsSettings(*command)) {
         BMessage show(kShowPreferences);
         show.AddString("tab", std::string(commands::Section(*command)).c_str());

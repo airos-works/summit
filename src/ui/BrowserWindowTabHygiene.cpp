@@ -122,6 +122,7 @@ std::string ShortTitle(const std::string& title, const std::string& url)
 void BrowserWindow::ReadTabPreferences()
 {
     fTabPrefs = fShared->Read([](const Profile& profile) { return profile.tabPreferences; });
+    ReadMousePreferences();
     PublishOpenTabs();
     if (fTabStrip) fTabStrip->SetHoverCards(fTabPrefs.hoverCards);
     if (!fTabPrefs.hoverCards) CloseTabCard();

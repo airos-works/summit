@@ -4,6 +4,7 @@
 #include "ExtensionInstaller.h"
 #include "ExtensionShortcuts.h"
 #include "Messages.h"
+#include "MousePreferences.h"
 #include "SharedProfile.h"
 #include "ShortcutKeys.h"
 #include "core/Commands.h"
@@ -108,6 +109,7 @@ ShortcutsPreferences::ShortcutsPreferences(BMessenger owner, std::shared_ptr<Sha
             .AddGroup(B_HORIZONTAL, 8).Add(fPolicy).AddGlue().Add(fExtensions).End()
             .Add(fStatus)
         .End()
+        .Add(new MousePreferences(fProfile))
         .AddGlue();
 }
 

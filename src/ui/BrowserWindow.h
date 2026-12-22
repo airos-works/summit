@@ -1,4 +1,5 @@
 #pragma once
+#include "core/MouseGestures.h"
 #include "core/PageProtections.h"
 #include "core/Profile.h"
 #include "core/FeedPages.h"
@@ -141,6 +142,9 @@ using BrowserWebView = BWebKitView;
 using BrowserWindowBase = BWebWindow;
 using BrowserWebView = BWebView;
 #endif
+// Whether Summit has the command (core/Commands.h) on this system.
+bool HasCommand(std::string_view id);
+
 class BrowserWindow : public BrowserWindowBase {
 public:
 #if SUMMIT_MODERN_WEBKIT
@@ -1065,6 +1069,23 @@ private:
     void SmallWindowCommand();
     void OpenSmallWindow(const std::string& url);
     bool OpenInMainWindow(const std::string& url, bool background, uint32 container);
+    // Mouse gestures and extra buttons (#717). GestureMouse: true when the
+    // message was a gesture's and goes no further.
+    bool GestureMouse(BMessage&, BHandler*);
+    void DrawGesture(bool more);
+    void CancelGesture();
+    void QuitGestureLabel();
+    void ReadMousePreferences();
+    mouse::Settings fMouse;
+    mouse::Recognizer fGesture;
+    int64 fGestureTab = 0;
+    BMessage fGesturePress;
+    std::string fGestureShown;
+    bigtime_t fGestureDrawn = 0;
+    // What is left of a press that was no click of the page's.
+    bool fGestureOver = false;
+    bool fPointerLocked = false;
+    BWindow* fGestureLabel = nullptr;
     void BusyNoticeAnswer(const BMessage&);
     bool BusyNotice();
     energy::BusyMonitor fBusy;
@@ -1112,6 +1133,8 @@ private:
     // menu item, so it does what the menu does.
     void AddCommandRows(const std::string& typed, std::vector<SuggestionRow>& rows);
     bool RunCommand(const std::string& id, const std::string& typed);
+    // The command itself, as from its menu item.
+    bool PerformCommand(const std::string& id);
     BMenuItem* CommandMenuItem(std::string_view id) const;
     std::string CommandShortcut(std::string_view id) const;
     // Preferences › Shortcuts (#642, core/Shortcuts.h): the profile's keys

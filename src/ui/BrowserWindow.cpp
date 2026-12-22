@@ -1456,6 +1456,17 @@ static void SetWindowFlags(BWindow* window, uint32 flags)
         window->SetFlags(flags & ~B_DIRECT_DEVICE_PIXELS);
 }
 
+#if SUMMIT_MODERN_WEBKIT
+// The page, or the largest part of it that scrolls when it does not itself.
+#define SUMMIT_SCROLLER "(() => { const page = document.scrollingElement || document.documentElement;" \
+    "let best = page; if (page.scrollHeight <= innerHeight + 1) { let area = 0;" \
+    "for (let e = document.elementFromPoint(innerWidth / 2, innerHeight / 2); e; e = e.parentElement)" \
+    "if (e.scrollHeight > e.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(e).overflowY) && e.clientWidth * e.clientHeight > area)" \
+    "{ best = e; area = e.clientWidth * e.clientHeight; } } best.scrollTo(best.scrollLeft, "
+static const char* const kScrollTopScript = SUMMIT_SCROLLER "0); })()";
+static const char* const kScrollBottomScript = SUMMIT_SCROLLER "best.scrollHeight); })()";
+#endif
+
 BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string startURL,
     const BrowserWindowOptions& options
 #if SUMMIT_MODERN_WEBKIT
@@ -2305,6 +2316,7 @@ BrowserWindow::~BrowserWindow()
 #if SUMMIT_MODERN_WEBKIT
     fClosingWindow = true;
     QuitTabCards();
+    QuitGestureLabel();
     PublishOpenTabs();
     PublishMemorySaverTabs(fKey, BMessenger(), {});
 #endif
@@ -5187,6 +5199,7 @@ void BrowserWindow::DispatchMessage(BMessage* message, BHandler* handler)
         be_app->PostMessage(kShowTaskManager);
         return;
     }
+    if (message && GestureMouse(*message, handler)) return;
     // The user clicked or typed: the page's next download is theirs (#436).
     if (message && (message->what == B_MOUSE_DOWN || message->what == B_KEY_DOWN) && dynamic_cast<BWebKitView*>(handler))
         if (auto* tab = ActiveTab(); tab && handler == tab->view) tab->downloadsSinceInput = 0;
@@ -5656,6 +5669,7 @@ void BrowserWindow::WindowActivated(bool active)
 #if SUMMIT_MODERN_WEBKIT
     if (!active && fTabCycle.Active()) { fTabCycle.Cancel(); HideTabSwitcher(); fStatus->SetText(""); }
     if (!active && fCardTab && !fCardFocused) CloseTabCard();
+    if (!active) CancelGesture();
     if (fTabStrip && fExtensionColors.HasUInt32("frame_inactive")) fTabStrip->Invalidate();
 #endif
     SyncBrowserWindow();
@@ -8558,6 +8572,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
             BMessenger view;
             if (message->FindMessenger("view", &view) == B_OK && FindTab(view) == ActiveTab()) {
                 const bool locked = message->GetBool("locked", false);
+                fPointerLocked = locked;
                 fStatus->SetText(locked ? "Press Esc to show your mouse pointer." : "");
                 // Full screen hides the status bar: the notice says it (#439).
                 if (locked && fFullScreenTab) ShowFullScreenNotice(" has hidden your mouse pointer. Press Esc to show it.");
@@ -9018,6 +9033,11 @@ void BrowserWindow::MessageReceived(BMessage* message)
             else ShowError("Only web pages can be installed as apps.");
             break;
         case kWebAppInstalled: WebAppInstalled(*message); break;
+        case kScrollToTop: case kScrollToBottom:
+            // The page, or what scrolls in its place.
+            if (tab && tab->view) tab->view->EvaluateJavaScriptIsolated(message->what == kScrollToTop ? kScrollTopScript : kScrollBottomScript,
+                BMessenger(), 0, tab->loadGeneration);
+            break;
         case kSmallWindow:
             if (const char* link = message->GetString("url", nullptr); link && *link) OpenSmallWindow(link);
             else SmallWindowCommand();

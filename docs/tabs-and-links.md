@@ -56,6 +56,14 @@ strokes. A press that never got that far is a right click and reaches the page. 
 | ↓ | Bottom of Page | ↑← | Previous Tab |
 | ↑↓ | Reload | ↑→ | Next Tab |
 
+On air/OS and Haiku (`src/ui/BrowserWindowGestures.cpp`) the window sees the
+mouse before the page does and holds the right press back until it is one or the
+other, so a page never gets a gesture's events. The line is drawn in the page by a
+script in an isolated world; the command's name is in a small window over the
+page's lower edge. Escape, the wheel, another button or leaving the window
+cancels. Buttons four and five go back and forward; Preferences › Shortcuts ›
+Mouse changes what each gesture and button does.
+
 ## Memory Saver
 
 Balanced by default. On a machine with 16 GiB it keeps 8 tabs loaded and unloads the ones unused for 20 minutes
