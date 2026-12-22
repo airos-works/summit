@@ -79,6 +79,11 @@ int main()
     Expect(BudgetFor(Mode::Off, 16 * kGiB).awake == 0 && BudgetFor(Mode::Balanced, 0).awake == 0, "off");
     Expect(PressureOf(3500 * kMiB, balanced, Pressure::None) == Pressure::None && PressureOf(3500 * kMiB, balanced, Pressure::Soft) == Pressure::Soft
         && PressureOf(4400 * kMiB, balanced, Pressure::Hard) == Pressure::Hard && PressureOf(3000 * kMiB, balanced, Pressure::Hard) == Pressure::None, "hysteresis");
+    const auto phone = PhoneBudgetFor(Mode::Balanced, 8 * kGiB, 6);
+    Expect(phone.awake == 4 && phone.idle == 20 * 60000 && phone.soft == 8 * kGiB / 5 && phone.hard == 8 * kGiB / 10 * 3, "phone");
+    Expect(PhoneBudgetFor(Mode::Moderate, 8 * kGiB, 6).awake == 6 && PhoneBudgetFor(Mode::Maximum, 8 * kGiB, 6).awake == 2
+        && PhoneBudgetFor(Mode::Maximum, 2 * kGiB, 2).awake == 2 && PhoneBudgetFor(Mode::Balanced, 2 * kGiB, 2).soft == 512 * kMiB
+        && PhoneBudgetFor(Mode::Off, 8 * kGiB, 6).awake == 0, "phone modes");
     const int64_t now = 100 * 60000, minute = 60000;
     std::vector<memory::Tab> tabs;
     for (uint64_t i = 1; i <= 11; ++i) tabs.push_back(Idle(i, now - int64_t(40 - i) * minute, i == 6 ? 900 : 100));
@@ -88,6 +93,17 @@ int main()
     tabs[2].reopened = now - minute;
     Expect(TabsToUnload(tabs, now, 0, balanced, Pressure::None, {}) == std::vector<uint64_t> { 4, 5, 6 }, "pins last, valued tabs stay");
     Expect(TabsToUnload(tabs, now, 3900 * kMiB, balanced, Pressure::Soft, {}).front() == 6, "heaviest first");
+    {
+        // The system is short: a budget Summit itself is under still unloads as much as is missing.
+        const std::vector<memory::Tab> three { Idle(1, now - 9 * minute, 200), Idle(2, now - 8 * minute, 300), Idle(3, now - 2 * minute, 400) };
+        auto budget = phone;
+        Expect(WithSystemPressure(budget, 900 * kMiB, 0, false, Pressure::None) == Pressure::None && budget.soft == phone.soft, "no shortage");
+        const auto soft = WithSystemPressure(budget, 900 * kMiB, 250 * kMiB, false, Pressure::None);
+        Expect(soft == Pressure::Soft && TabsToUnload(three, now, 900 * kMiB, budget, soft, {}) == std::vector<uint64_t> { 2 }, "covers the shortage");
+        budget = phone;
+        const auto severe = WithSystemPressure(budget, 900 * kMiB, 600 * kMiB, true, Pressure::None);
+        Expect(severe == Pressure::Hard && TabsToUnload(three, now, 900 * kMiB, budget, severe, {}) == std::vector<uint64_t> { 3, 2 }, "severe shortage");
+    }
     auto few = std::vector<memory::Tab> { Idle(1, now - 2 * minute, 500), Idle(2, now - 9 * minute, 200), Idle(3, now - 9 * minute, 300) };
     Expect(TabsToUnload(few, now, 3600 * kMiB, balanced, Pressure::Soft, {}) == std::vector<uint64_t> { 3 }, "only as many as needed, none used lately");
     Expect(TabsToUnload(few, now, 5000 * kMiB, balanced, Pressure::Hard, {}) == std::vector<uint64_t> { 1, 3 }, "hard pressure");

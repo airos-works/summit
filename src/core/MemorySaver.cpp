@@ -56,6 +56,32 @@ Budget BudgetFor(Mode mode, uint64_t ram)
     return budget;
 }
 
+Budget PhoneBudgetFor(Mode mode, uint64_t ram, size_t most)
+{
+    if (mode == Mode::Off || !ram || !most) return {};
+    const size_t awake = mode == Mode::Moderate ? most : mode == Mode::Maximum ? (most + 2) / 3 : (most * 2 + 2) / 3;
+    Budget budget;
+    budget.awake = std::min(most, std::max<size_t>(awake, 2));
+    budget.idle = (mode == Mode::Moderate ? 60 : mode == Mode::Maximum ? 5 : 20) * kMinute;
+    budget.soft = std::clamp<uint64_t>(ram / 5, 512 * kMiB, 2048 * kMiB);
+    budget.hard = std::clamp<uint64_t>(ram / 10 * 3, 768 * kMiB, 3072 * kMiB);
+    if (mode == Mode::Moderate) {
+        budget.soft += budget.soft / 2;
+        budget.hard += budget.hard / 2;
+    }
+    return budget;
+}
+
+Pressure WithSystemPressure(Budget& budget, uint64_t used, uint64_t shortage, bool severe, Pressure own)
+{
+    if (!budget.soft || !used || !shortage) return own;
+    const Pressure pressure = severe || own == Pressure::Hard ? Pressure::Hard : Pressure::Soft;
+    // TabsToUnload aims a hysteresis below the limit.
+    uint64_t& limit = pressure == Pressure::Hard ? budget.hard : budget.soft;
+    limit = std::min(limit, (used > shortage ? used - shortage : 0) + kHysteresis);
+    return pressure;
+}
+
 Pressure PressureOf(uint64_t used, const Budget& budget, Pressure before)
 {
     if (!budget.soft || !used) return Pressure::None;

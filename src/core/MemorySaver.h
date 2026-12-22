@@ -36,10 +36,21 @@ struct Budget {
 // 1.5-3.5 GiB and 2.5-4.5 GiB (Moderate: twice that).
 Budget BudgetFor(Mode, uint64_t ram);
 
+// A phone or tablet, where the front end already keeps at most `most` pages
+// (its limit for the device's RAM) and the system ends apps that take too
+// much: Moderate keeps that many, Balanced two thirds, Maximum a third, at
+// least two; the rest go after 60, 20 and 5 minutes. Summit's own memory:
+// a fifth and 30 % of the RAM, within 0.5-2 GiB and 0.75-3 GiB (Moderate:
+// half as much again).
+Budget PhoneBudgetFor(Mode, uint64_t ram, size_t most);
 // Which pressure Summit's own memory means; the way back needs 256 MiB less
 // than the limit, so it doesn't flicker.
 enum class Pressure { None, Soft, Hard };
 Pressure PressureOf(uint64_t used, const Budget&, Pressure before);
+// The system itself is short of memory: shortage more bytes should be free.
+// Gives the pressure, and lowers the budget's limit of it so that
+// TabsToUnload covers the shortage (never raises it). No shortage: before.
+Pressure WithSystemPressure(Budget&, uint64_t used, uint64_t shortage, bool severe, Pressure own);
 
 struct Tab {
     energy::Tab tab;
