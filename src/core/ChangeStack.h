@@ -54,6 +54,15 @@ public:
     std::string UndoName() const { return fUndo.empty() ? std::string() : fUndo.back().what; }
     std::string RedoName() const { return fRedo.empty() ? std::string() : fRedo.back().what; }
     size_t Size() const { return fUndo.size(); }
+    // Undo brought these tabs back: Redo of the same change, which the next
+    // Redo() is, closes them again (State::gone).
+    template<typename IDs>
+    void MarkReturned(const IDs& ids)
+    {
+        if (!fRedo.empty()) fRedo.back().state.gone.assign(ids.begin(), ids.end());
+    }
+    // The state the next Redo() gives, or null.
+    const State* NextRedo() const { return fRedo.empty() ? nullptr : &fRedo.back().state; }
     // Forget This Site, Clear History, turning the feature off.
     void Clear() { fUndo.clear(); fRedo.clear(); fOpen = false; }
 

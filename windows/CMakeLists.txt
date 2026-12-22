@@ -16,7 +16,7 @@ set(sources CloudSync SyncPanel SyncRecords SyncTabs SyncTransport SyncVault Sav
     Favicon HistoryVisits InternalPages LinkPrivacy ListsManifest NetworkSettings PrivacyStats Profile ProfileWriter Protocol
     PageTweaks ReadingList ReleaseSignature SinceLastVisit SinceLastVisitScript Suggest Tor UpdateCheck UserAgent Zoom
     Calculator Commands ContainerRules SettingsIndex Shortcuts SiteSearch Spaces
-    TabHygiene TabOrganizer LinkRouting MouseGestures MemorySaver CloseQuestions SiteDefaults TabGroups LiveFolders)
+    TabHygiene TabOrganizer TabStrip LinkRouting MouseGestures MemorySaver CloseQuestions SiteDefaults TabGroups LiveFolders)
 list(TRANSFORM sources PREPEND "${core}/")
 list(TRANSFORM sources APPEND ".cpp")
 add_library(summit_core STATIC ${sources})
@@ -56,7 +56,7 @@ add_executable(SummitUpdate WIN32 Update.cpp ${resources})
 target_compile_definitions(SummitUpdate PRIVATE SUMMIT_WVERSION=L"${SUMMIT_VERSION}")
 target_link_libraries(SummitUpdate PRIVATE summit_core winhttp comctl32)
 set(HEADERS "${ENGINE}/WebKit/Headers" CACHE PATH "Directory containing WebKit C API headers")
-add_executable(Summit WIN32 Blocker.cpp Browser.cpp Capture.cpp Window.cpp Chrome.cpp Tab.cpp Dialogs.cpp History.cpp Extensions.cpp Sync.cpp SyncDialogs.cpp SinceLastVisit.cpp TorService.cpp WindowsHello.cpp "${root}/src/ui/PageScripts.cpp" Prompt.rc ${resources})
+add_executable(Summit WIN32 Blocker.cpp Browser.cpp Capture.cpp Window.cpp Chrome.cpp Tab.cpp Tabs.cpp Strip.cpp Access.cpp Icons.cpp Menu.cpp Dialogs.cpp History.cpp Extensions.cpp Sync.cpp SyncDialogs.cpp SinceLastVisit.cpp TorService.cpp WindowsHello.cpp "${root}/src/ui/PageScripts.cpp" Prompt.rc ${resources})
 target_compile_definitions(Summit PRIVATE USE_SUMMIT=1 SUMMIT_WVERSION=L"${SUMMIT_VERSION}" SUMMIT_COMMIT="${SUMMIT_COMMIT}")
 target_include_directories(Summit PRIVATE "${HEADERS}")
 target_link_libraries(Summit PRIVATE summit_core "${ENGINE}/lib/WebKit2.lib" comctl32 comdlg32 shlwapi dwmapi dxgi crypt32 runtimeobject ws2_32)
