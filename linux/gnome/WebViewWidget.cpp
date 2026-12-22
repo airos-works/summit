@@ -1134,7 +1134,7 @@ static void widgetAfterPaint(GdkFrameClock*, SummitWebViewWidget* widget)
     if (auto* buffer = widget->renderedPending) {
         widget->renderedPending = nullptr;
         summit::desktop::frames::Shown(widget->view);
-        wpe_view_buffer_rendered(widget->view, buffer);
+        summit::desktop::frames::Acknowledge(widget->view, buffer);
         g_object_unref(buffer);
     }
 }
@@ -1149,7 +1149,7 @@ static void widgetFlushRendered(SummitWebViewWidget* widget)
     if (auto* buffer = widget->renderedPending) {
         widget->renderedPending = nullptr;
         summit::desktop::frames::Shown(widget->view);
-        wpe_view_buffer_rendered(widget->view, buffer);
+        summit::desktop::frames::Acknowledge(widget->view, buffer);
         g_object_unref(buffer);
     }
 }

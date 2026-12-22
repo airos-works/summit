@@ -229,7 +229,7 @@ void WebViewWidget::flushPending()
     // Replaced, hidden or closed before paint. It was already delivered.
     if (auto* pending = std::exchange(m_pending, nullptr)) {
         summit::desktop::frames::Shown(m_view);
-        wpe_view_buffer_rendered(m_view, pending);
+        summit::desktop::frames::Acknowledge(m_view, pending);
         releaseBuffer(m_view, pending);
     }
 }
@@ -385,7 +385,7 @@ void WebViewWidget::flushRendered()
 {
     if (m_renderedPending && m_view) {
         summit::desktop::frames::Shown(m_view);
-        wpe_view_buffer_rendered(m_view, std::exchange(m_renderedPending, nullptr));
+        summit::desktop::frames::Acknowledge(m_view, std::exchange(m_renderedPending, nullptr));
     }
 }
 

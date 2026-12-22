@@ -276,6 +276,18 @@ minimise, KWin not at all), so on Wayland the change was checked only for
 not getting in the way; on X11 the minimise and restore were (pages
 hidden, drawn again at once on restore).
 
+**A hidden page whose main thread hangs (#697).** A page learns that it is
+hidden on its main thread. When that hangs first (an endless loop), its
+compositor thread goes on with the animations it had. The front ends told the
+engine at once that a hidden page's frame had been shown, so nothing paced
+it, and it drew faster than on screen: 56 % of a core in the page's
+compositor and about 55 % in Summit and the threads between them, for as long as
+the page hung. `Acknowledge()` (`linux/common/FrameFence.cpp`) now answers a
+page out of view 30 times at once and then once a second, and at once again
+when it is back in view: both compositor threads fell below 0.5 % in the
+same test (GNOME and KDE, 22 December 2026; the hung main thread itself still
+uses its core, which the busy-tab notice is for).
+
 **Limits on Linux.** Neither toolkit reports a covered window: GTK 4 has
 no visibility events, Qt's expose state follows mapping, and X11's
 `VisibilityNotify` (which would need the toplevel's X window and an event

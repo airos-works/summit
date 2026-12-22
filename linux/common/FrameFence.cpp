@@ -2,12 +2,105 @@
 
 #include "common/FrameStats.h"
 
+#include <algorithm>
 #include <cerrno>
 #include <glib-unix.h>
 #include <poll.h>
 #include <utility>
 
 namespace summit::desktop::frames {
+
+namespace {
+
+// Frames of a view out of view: how many it may still draw at once, and the
+// acknowledgement that waits.
+struct HiddenPace {
+    static constexpr int kBurst = 30;
+    int left = kBurst;
+    gint64 since = 0;
+    WPEView* view = nullptr;
+    WPEBuffer* held = nullptr;
+    guint timer = 0;
+    gulong mapped = 0;
+
+    explicit HiddenPace(WPEView* view)
+        : view(view)
+    {
+        mapped = g_signal_connect(view, "notify::mapped", G_CALLBACK(+[](WPEView* view, GParamSpec*, gpointer data) {
+            if (!wpe_view_get_mapped(view))
+                return;
+            auto& pace = *static_cast<HiddenPace*>(data);
+            pace.left = kBurst;
+            pace.since = 0;
+            pace.release();
+        }), this);
+    }
+
+    ~HiddenPace()
+    {
+        if (timer)
+            g_source_remove(timer);
+        g_clear_object(&held);
+    }
+
+    void release()
+    {
+        if (timer)
+            g_source_remove(std::exchange(timer, 0));
+        if (auto* buffer = std::exchange(held, nullptr)) {
+            wpe_view_buffer_rendered(view, buffer);
+            g_object_unref(buffer);
+        }
+    }
+
+    // Whether this frame may be told at once: one more each second.
+    bool take()
+    {
+        const gint64 now = g_get_monotonic_time();
+        if (!since)
+            since = now;
+        const gint64 more = (now - since) / G_TIME_SPAN_SECOND;
+        since += more * G_TIME_SPAN_SECOND;
+        left = static_cast<int>(std::min<gint64>(kBurst, left + more));
+        return left > 0 && left--;
+    }
+};
+
+} // namespace
+
+void Acknowledge(WPEView* view, WPEBuffer* buffer)
+{
+    static constexpr char kKey[] = "summit-hidden-pace";
+    auto* pace = static_cast<HiddenPace*>(g_object_get_data(G_OBJECT(view), kKey));
+    if (wpe_view_get_mapped(view)) {
+        if (pace)
+            pace->release();
+        wpe_view_buffer_rendered(view, buffer);
+        return;
+    }
+    if (!pace) {
+        pace = new HiddenPace(view);
+        g_object_set_data_full(G_OBJECT(view), kKey, pace, [](gpointer data) { delete static_cast<HiddenPace*>(data); });
+    }
+    // One wait at a time: a frame that comes while another's is held is a new
+    // page's first.
+    if (pace->timer)
+        g_source_remove(std::exchange(pace->timer, 0));
+    g_clear_object(&pace->held);
+    if (pace->take()) {
+        wpe_view_buffer_rendered(view, buffer);
+        return;
+    }
+    pace->held = WPE_BUFFER(g_object_ref(buffer));
+    pace->timer = g_timeout_add(1000, [](gpointer data) -> gboolean {
+        auto& pace = *static_cast<HiddenPace*>(data);
+        pace.timer = 0;
+        pace.left = 0;
+        pace.since = g_get_monotonic_time();
+        pace.release();
+        return G_SOURCE_REMOVE;
+    }, pace);
+}
 
 void SkipFrame(WPEView* view, WPEBuffer* buffer)
 {
@@ -17,7 +110,7 @@ void SkipFrame(WPEView* view, WPEBuffer* buffer)
         wpe_buffer_set_release_fence(buffer, fd);
     Delivered(view);
     Shown(view);
-    wpe_view_buffer_rendered(view, buffer);
+    Acknowledge(view, buffer);
     wpe_view_buffer_released(view, buffer);
 }
 

@@ -92,9 +92,10 @@ int main()
         g_assert_false(frame.rendered);
         frame.rendered = true;
     }), nullptr);
-    g_signal_connect(view, "buffer-released", G_CALLBACK(+[](WPEView*, WPEBuffer* buffer, gpointer) {
+    g_signal_connect(view, "buffer-released", G_CALLBACK(+[](WPEView* view, WPEBuffer* buffer, gpointer) {
         auto& frame = Frame::get(buffer);
-        g_assert_true(frame.rendered);
+        // A hidden view's frame may be told as shown later.
+        g_assert_true(frame.rendered || !wpe_view_get_mapped(view));
         g_assert_false(frame.released);
         frame.released = true;
         if (int fd = wpe_buffer_take_release_fence(buffer); fd >= 0) {
@@ -104,6 +105,9 @@ int main()
         }
     }), nullptr);
 
+    // In view, as the frames of the first tests are.
+    wpe_view_map(view);
+    g_assert_true(wpe_view_get_mapped(view));
     FrameFence wait {};
     {
         Frame delayed(display);
@@ -153,6 +157,35 @@ int main()
         stuck.dispatch();
         g_assert_false(stuck.sampled);
         g_assert_true(stuck.forwarded);
+    }
+    {
+        // Out of view: the first frames are told at once, then one waits for
+        // its second; shown again, at once (#697).
+        wpe_view_unmap(view);
+        auto skip = [&](Frame& frame) { SkipFrame(view, frame.buffer); g_assert_true(frame.released); return frame.rendered; };
+        int told = 0;
+        for (; told < 100; ++told) {
+            Frame frame(display);
+            if (!skip(frame)) {
+                const auto start = g_get_monotonic_time();
+                while (!frame.rendered && g_get_monotonic_time() - start < 3 * G_TIME_SPAN_SECOND) {
+                    g_main_context_iteration(nullptr, FALSE);
+                    g_usleep(1000);
+                }
+                g_assert_true(frame.rendered);
+                g_assert_cmpint(g_get_monotonic_time() - start, >, 900000);
+                break;
+            }
+        }
+        g_assert_cmpint(told, ==, 30);
+        Frame held(display);
+        g_assert_false(skip(held));
+        wpe_view_map(view);
+        g_assert_true(held.rendered);
+        for (int i = 0; i < 100; ++i) {
+            Frame frame(display);
+            g_assert_true(skip(frame));
+        }
     }
     g_object_unref(view);
     g_object_unref(display);
