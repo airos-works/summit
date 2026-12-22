@@ -787,6 +787,9 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
                 const auto code = Browser::containerColorCode(color);
                 css += std::string(" .summit-container-") + color + " { color: " + code + "; box-shadow: inset 0 -2px " + code + "; }";
             }
+            // GTK 4.22 repaints a pixel row less than some fonts draw (DejaVu Sans at 100 %): bits of the last address stayed
+            // above the new one. A shadow above the text, too faint to see, makes it repaint that row (#769).
+            css += " .summit-address > text { text-shadow: 0 -1px alpha(currentColor, 0.006); }";
             // A temporary container's (#634): dashed.
             css += " .summit-container.summit-container-temporary { box-shadow: none; border-bottom: 2px dashed; border-radius: 0; }";
             auto* provider = gtk_css_provider_new();
@@ -2811,8 +2814,7 @@ void BrowserWindow::installActions()
             if (site.empty() || self->fModel->isPrivate())
                 return;
             self->confirm("Forget " + site + "?",
-                "Its cookies, stored data and cache, its pages in History, its downloads in the list and its permissions and protection "
-                "choices are removed. Saved passwords stay.", "Forget", [site](bool forget) {
+                browser().forgetSiteText(site), "Forget", [site](bool forget) {
                     if (forget)
                         browser().forgetSite(site);
                 });
@@ -4238,6 +4240,9 @@ std::string BrowserWindow::updateSuggestions(bool complete)
     gtk_widget_set_size_request(fSuggestions, gtk_widget_get_width(fAddress), -1);
     if (addressHasFocus())
         gtk_popover_popup(GTK_POPOVER(fSuggestions));
+    // Shown already, it keeps the height of a longer list until it is placed again.
+    if (gtk_widget_get_mapped(fSuggestions))
+        gtk_popover_present(GTK_POPOVER(fSuggestions));
     return std::move(matches.fill.text);
 }
 

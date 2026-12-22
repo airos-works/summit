@@ -1468,6 +1468,8 @@ public:
     // downloads list entries and every choice the profile keeps for it
     // (saved passwords stay); its open pages load again.
     void forgetSite(const std::string& site);
+    // What the question before it says is removed.
+    std::string forgetSiteText(const std::string& site) const;
 
     // Per-site scripts and HTTPS-Only (the shield, #319, #343, #483), as the
     // profile's choices say for url's site: whether its pages run no

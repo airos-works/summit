@@ -4133,8 +4133,7 @@ void BrowserWindow::showTabMenu(Tab* tab, const QPoint& global)
         const std::string site = Browser::shieldSite(*tab);
         auto* forget = menu.addAction(QStringLiteral("Forget This Site…"), this, [this, site] {
             confirm("Forget " + site + "?",
-                "Its cookies, stored data and cache, its pages in History, its downloads in the list and its permissions and protection "
-                "choices are removed. Saved passwords stay.", "Forget", [site](bool forget) {
+                browser().forgetSiteText(site), "Forget", [site](bool forget) {
                     if (forget)
                         browser().forgetSite(site);
                 });

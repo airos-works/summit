@@ -1,6 +1,6 @@
 // Summit for KDE: first-run setup (#647, core/FirstRun.h,
 // docs/first-run.md), as air/OS's FirstRunWindow: a QWizard over the first
-// window of a new profile (and Help › Run Setup Again): welcome (Use
+// window of a new profile (and File › Run Setup Again): welcome (Use
 // Recommended Settings, or Customise), Summit's own connections, the search
 // engine, the protection level, and importing, passwords and the default
 // browser. Browser::finishFirstRun applies it.

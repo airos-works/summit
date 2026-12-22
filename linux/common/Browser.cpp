@@ -7614,6 +7614,16 @@ void Browser::clearWebsiteDataOf(WebKitNetworkSession* session, unsigned types, 
         }, request);
 }
 
+std::string Browser::forgetSiteText(const std::string& site) const
+{
+    const auto& folders = fProfile.liveFolders;
+    const bool live = std::any_of(folders.begin(), folders.end(), [&](const auto& folder) {
+        return summit::RegistrableDomain(summit::live::PageURL(folder)) == site;
+    });
+    return std::string("Its cookies, stored data and cache, its pages in History, its downloads in the list")
+        + (live ? ", its live folders" : "") + " and its permissions and protection choices are removed. Saved passwords stay.";
+}
+
 void Browser::forgetSite(const std::string& site)
 {
     if (site.empty())

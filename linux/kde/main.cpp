@@ -509,10 +509,6 @@ void showPreferences(QWidget* parent, const std::string& page)
     layout->addStretch();
     summit::kde::keepFromWheel(generalPage);
     summit::kde::keepFromWheel(privacyPage);
-    // Wide enough for what is in them: only scrolled down.
-    for (auto* scroll : { generalScroll, privacyScroll })
-        scroll->setMinimumWidth(std::min(scroll->widget()->minimumSizeHint().width() + scroll->verticalScrollBar()->sizeHint().width(),
-            dialog->screen()->availableGeometry().width() - 80));
     tabs->addTab(sitePermissionsPage(tabs), QStringLiteral("Site Permissions"));
     // Containers (#634, #635, ContainerPreferences.cpp).
     tabs->addTab(containersPage(tabs), QStringLiteral("Containers"));
@@ -549,9 +545,10 @@ void showPreferences(QWidget* parent, const std::string& page)
     };
     guardAll(dialog->findChildren<QComboBox*>());
     guardAll(dialog->findChildren<QAbstractSpinBox*>());
-    // Wide enough for the pages that scroll only up and down.
+    // Wide enough for the pages that scroll only up and down, where the screen is.
     for (auto* scroll : { generalScroll, privacyScroll })
-        scroll->setMinimumWidth(scroll->widget()->minimumSizeHint().width() + scroll->verticalScrollBar()->sizeHint().width());
+        scroll->setMinimumWidth(std::min(scroll->widget()->minimumSizeHint().width() + scroll->verticalScrollBar()->sizeHint().width(),
+            dialog->screen()->availableGeometry().width() - 80));
     dialog->show();
 }
 

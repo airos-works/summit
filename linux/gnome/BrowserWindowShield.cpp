@@ -441,8 +441,7 @@ GtkWidget* BrowserWindow::buildShieldPanel()
         std::string site = static_cast<const char*>(g_object_get_data(G_OBJECT(button), "summit-site"));
         gtk_popover_popdown(GTK_POPOVER(g_object_get_data(G_OBJECT(button), "summit-popover")));
         self->confirm("Forget " + site + "?",
-            "Its cookies, stored data and cache, its pages in History, its downloads in the list and its permissions and protection "
-            "choices are removed. Saved passwords stay.", "Forget", [site](bool forget) {
+            browser().forgetSiteText(site), "Forget", [site](bool forget) {
                 if (forget)
                     browser().forgetSite(site);
             });

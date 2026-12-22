@@ -3,7 +3,7 @@
 // Summit's own connections (OwnConnections.h) is made: Use Recommended
 // Settings (today's defaults, unchanged) or Customise: those connections,
 // the search engine, the protection level, importing, passwords and the
-// default browser. The choices land in the profile; Help › Run Setup Again
+// default browser. The choices land in the profile; File › Run Setup Again
 // asks again. Skipped (and nothing held) for automation, WebDriver and MCP
 // test profiles and with --no-first-run. docs/first-run.md.
 #include "Profile.h"
