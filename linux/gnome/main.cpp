@@ -604,6 +604,10 @@ void ShowPreferences(GtkApplication* application, const std::string& page)
                 if (index < std::size(choices))
                     Browser::shared().profile().tabPreferences.switchToOpen = summit::SwitchToOpenName(choices[index]);
             });
+        toggle("Show a card with the page when pointing at a tab", preferences.hoverCards,
+            [](bool on) { Browser::shared().profile().tabPreferences.hoverCards = on; });
+        toggle("Show cards of the tabs while Ctrl+Tab is held", preferences.switcherCards,
+            [](bool on) { Browser::shared().profile().tabPreferences.switcherCards = on; });
         toggle("Show unread counts on pinned tabs", preferences.unreadBadges,
             [](bool on) { Browser::shared().profile().tabPreferences.unreadBadges = on; });
         choice("Preview links with", { "Shift+click", "Alt+click", "Off" },

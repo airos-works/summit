@@ -103,9 +103,29 @@ void BrowserWindow::installTabActions()
             if (auto* tab = self->menuTab())
                 self->askTabIcon(tab->id());
         } },
+        { "tab-details", [](BrowserWindow* self) {
+            auto* tab = self->menuTab();
+            if (!tab)
+                return;
+            // Once the menu is gone, which gives the focus back.
+            struct Show {
+                uint64_t window;
+                uint64_t tab;
+            };
+            g_idle_add_once([](gpointer data) {
+                std::unique_ptr<Show> show(static_cast<Show*>(data));
+                if (auto* self = BrowserWindow::fromWindowId(show->window))
+                    self->withChrome([self, tab = show->tab] { self->showTabCard(tab, true); });
+            }, new Show { self->fModel->id(), tab->id() });
+        } },
         { "tidy-tabs", [](BrowserWindow* self) {
             if (auto message = self->fModel->tidyTabs(); !message.empty())
                 self->notice(message);
+        } },
+        { "merge-windows", [](BrowserWindow* self) {
+            const size_t moved = browser().mergeWindows(*self->fModel);
+            self->toast(!moved ? std::string("There is no other window to merge")
+                    : moved == 1 ? std::string("Moved 1 tab here") : "Moved " + std::to_string(moved) + " tabs here");
         } },
         { "undo-tabs", [](BrowserWindow* self) { self->undoTabs(false); } },
         { "redo-tabs", [](BrowserWindow* self) { self->undoTabs(true); } },
@@ -116,6 +136,21 @@ void BrowserWindow::installTabActions()
         g_signal_connect(simple, "activate", G_CALLBACK(+[](GSimpleAction* simple, GVariant*, BrowserWindow* self) {
             if (self->fModel)
                 reinterpret_cast<void (*)(BrowserWindow*)>(g_object_get_data(G_OBJECT(simple), "summit-run"))(self);
+        }), this);
+        g_action_map_add_action(G_ACTION_MAP(fWindow), G_ACTION(simple));
+        g_object_unref(simple);
+    }
+    for (const char* name : { "tab-to-window", "tab-to-profile" }) {
+        auto* simple = g_simple_action_new(name, G_VARIANT_TYPE_STRING);
+        g_signal_connect(simple, "activate", G_CALLBACK(+[](GSimpleAction* simple, GVariant* parameter, BrowserWindow* self) {
+            auto* tab = self->fModel ? self->menuTab() : nullptr;
+            if (!tab)
+                return;
+            const std::string id = g_variant_get_string(parameter, nullptr);
+            if (!strcmp(g_action_get_name(G_ACTION(simple)), "tab-to-window"))
+                browser().moveToWindow(*tab, g_ascii_strtoull(id.c_str(), nullptr, 10));
+            else if (auto error = browser().moveToProfile(*tab, id); !error.empty())
+                self->toast(error);
         }), this);
         g_action_map_add_action(G_ACTION_MAP(fWindow), G_ACTION(simple));
         g_object_unref(simple);
@@ -158,12 +193,39 @@ void BrowserWindow::fillTabNameMenu()
     g_menu_remove_all(fTabNameMenu);
     g_menu_append(fTabNameMenu, "Rename Tab…", "win.rename-tab");
     g_menu_append(fTabNameMenu, "Change Icon…", "win.tab-icon");
+    g_menu_append(fTabNameMenu, "Show Tab Details", "win.tab-details");
     g_menu_remove_all(fTabUndoMenu);
     g_menu_append(fTabUndoMenu, "Tidy Tabs", "win.tidy-tabs");
     if (const auto what = fModel->undoTabsName(); !what.empty())
         AppendOwned(fTabUndoMenu, KeyItem("Undo " + what, "win.undo-tabs", "<Control>z"));
     if (const auto what = fModel->redoTabsName(); !what.empty())
         AppendOwned(fTabUndoMenu, KeyItem("Redo " + what, "win.redo-tabs", "<Control><Shift>z"));
+    // Where the tab can go (#733).
+    g_menu_remove_all(fTabMoveMenu);
+    g_menu_append(fTabMoveMenu, "Move Tab to New Window", "win.tab-move-window");
+    const Tab* tab = menuTab();
+    if (!tab)
+        return;
+    auto targets = [this](const char* label, const std::vector<Browser::TabTarget>& list, const char* action) {
+        if (list.empty())
+            return;
+        auto* menu = g_menu_new();
+        for (const auto& target : list) {
+            // "_" is a letter of the title, not a mnemonic.
+            std::string text;
+            for (char c : target.label)
+                text += c == '_' ? std::string("__") : std::string(1, c);
+            auto* item = g_menu_item_new(text.c_str(), nullptr);
+            g_menu_item_set_action_and_target(item, action, "s", target.id.c_str());
+            AppendOwned(menu, item);
+        }
+        g_menu_append_submenu(fTabMoveMenu, label, G_MENU_MODEL(menu));
+        g_object_unref(menu);
+    };
+    targets("Move Tab to Window", browser().windowsForTab(*tab), "win.tab-to-window");
+    targets("Move Tab to Profile", browser().profilesForTab(*tab), "win.tab-to-profile");
+    if (browser().canMergeWindows(*fModel))
+        g_menu_append(fTabMoveMenu, "Merge All Windows", "win.merge-windows");
 }
 
 void BrowserWindow::askTabName(uint64_t id)

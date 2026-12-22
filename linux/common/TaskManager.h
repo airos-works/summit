@@ -23,6 +23,10 @@ namespace taskmanager {
 // it is gone; its resident memory (bytes, /proc/PID/statm).
 int64_t CpuMicros(int pid);
 int64_t ResidentBytes(int pid);
+// Its share of the memory it maps (bytes, "Pss" of /proc/PID/smaps_rollup:
+// pages shared with other processes count in part), or its resident memory
+// where the kernel does not tell. Slow: not in the main loop.
+int64_t ProportionalBytes(int pid);
 // The tab's web process, 0 while it has no page.
 int WebProcessOf(const Tab&);
 

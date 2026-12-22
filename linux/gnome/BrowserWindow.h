@@ -156,8 +156,32 @@ private:
     void askTabName(uint64_t tab);
     void askTabIcon(uint64_t tab);
     void undoTabs(bool redo);
+    GMenu* fTabMoveMenu = nullptr; // Move Tab to Window ▸, to Profile ▸ (#733)
     void tabChangeUndone() override;
     AdwToast* fUndoToast = nullptr;
+    // Tab cards and the tab switcher (#713, #714): BrowserWindowTabCards.cpp.
+    void installTabCards();
+    // The widget of a tab at a place of the strip or the sidebar, its tab.
+    static GtkWidget* tabWidgetAt(GtkWidget* container, double x, double y);
+    summit::desktop::Tab* tabOfWidget(GtkWidget*) const;
+    // Files and links dropped on the window (#734, BrowserWindowDrops.cpp).
+    void installDrops();
+    size_t dropIndexAt(GtkWidget* from, double x, double y, GtkWidget** widget, const char** mark);
+    void markDrop(GtkWidget*, const char* mark);
+    GtkWidget* fDropMarked = nullptr;
+    void showTabCard(uint64_t tab, bool focus);
+    void closeTabCard(bool keepHovered);
+    void updateTabCard();
+    void tabHovered(GtkWidget* container, double x, double y, GdkModifierType);
+    void tabCardLeft();
+    void tabCardRemoved(const summit::desktop::Tab&);
+    void tabCardChanged(summit::desktop::Tab&) override;
+    void tabSwitcherChanged() override;
+    bool switcherKey(guint keyval);
+    struct CardWidgets;
+    std::shared_ptr<CardWidgets> fCards;
+    int fSwitcherColumns = 1;
+    uint64_t fSwitcherSaid = 0;
     GMenu* fTabNameMenu = nullptr;
     GMenu* fTabUndoMenu = nullptr;
     // The link preview's bar (#645): its page's site.

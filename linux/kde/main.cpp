@@ -337,6 +337,10 @@ void showPreferences(QWidget* parent, const std::string& page)
                 if (index >= 0 && static_cast<size_t>(index) < std::size(choices))
                     Browser::shared().profile().tabPreferences.switchToOpen = summit::SwitchToOpenName(choices[index]);
             });
+        toggle(QStringLiteral("Show a card with the page when pointing at a tab"), preferences.hoverCards,
+            [](bool on) { Browser::shared().profile().tabPreferences.hoverCards = on; });
+        toggle(QStringLiteral("Show cards of the tabs while Ctrl+Tab is held"), preferences.switcherCards,
+            [](bool on) { Browser::shared().profile().tabPreferences.switcherCards = on; });
         toggle(QStringLiteral("Show unread counts on pinned tabs"), preferences.unreadBadges,
             [](bool on) { Browser::shared().profile().tabPreferences.unreadBadges = on; });
         choice(QStringLiteral("Preview links with:"), { QStringLiteral("Shift+click"), QStringLiteral("Alt+click"), QStringLiteral("Off") },

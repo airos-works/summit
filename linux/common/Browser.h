@@ -115,6 +115,9 @@ enum class Capture { Camera, Microphone, Display };
 
 using Icon = summit::BGRAIcon;
 
+class TabCards;
+struct TabCard;
+
 // An off-the-record visit (#345, Request-OTR; docs/off-the-record.md), as
 // air/OS's: one site, in a tab of a normal window, in an ephemeral session of
 // its own that nothing in Summit records. Its tabs hold it; when the last one
@@ -553,6 +556,10 @@ public:
     // A change to the tabs was undone or redone (#724): the message with an
     // Undo (offerUndoClose) goes.
     virtual void tabChangeUndone() { }
+    // What a tab's card says changed (#713), and the cards of Ctrl+Tab
+    // (#714, Window::switcherCards) show, moved on or went.
+    virtual void tabCardChanged(Tab&) { }
+    virtual void tabSwitcherChanged() { }
     // Link preview (#645, Window::previewLink): show the preview's page
     // (preview.view()) over the selected tab's, with its site, Open as Tab,
     // Split and Close; and take it away (its widget only: Open as Tab moves
@@ -767,8 +774,16 @@ public:
     bool previewLink(Tab& source, const std::string& link);
     Tab* keepPreview(uint64_t preview, bool split);
     void closePreview(uint64_t preview = 0);
+    // Whether the steps are this cycle's: with cards (#714) or in the
+    // recently used order, unless the keys are another command's (#642).
+    bool cyclesTabs(bool reverse) const;
     bool cycleTab(bool reverse);
     bool endCycle(bool cancel);
+    // The cards shown while its keys are held (#714, TabCards.cpp): the page
+    // of at most limit cards that has the current one (its index in the
+    // result), of total from first on. None while they do not show.
+    std::vector<TabCard> switcherCards(size_t limit, size_t& current, size_t& first, size_t& total) const;
+    void pickInSwitcher(uint64_t tab);
     void closeAll();
     // The tab menu's Close Other Tabs and Close Tabs to the Right (as
     // air/OS's): keep stays selected; pinned tabs close too, as there.
@@ -904,6 +919,8 @@ public:
 
     // "normal", or "popup" for a window an extension opened as one (no tab strip).
     const std::string& type() const { return fType; }
+    // Whether tabs of other may move here (#733).
+    bool takesTabsOf(const Window& other) const;
     void setType(const std::string&);
     // "normal", "minimized", "maximized" or "fullscreen", as the interface reports it.
     const std::string& state() const { return fState; }
@@ -931,7 +948,11 @@ private:
     Tab* fSelected = nullptr;
     uint64_t fSelectionOrder = 0;
     std::vector<uint64_t> recentIDs() const;
+    std::vector<uint64_t> cycleIDs() const;
+    void switcherChanged();
     RecentTabCycle<uint64_t> fTabCycle;
+    guint fSwitcherSource = 0;
+    bool fSwitcherShown = false;
     bool fClosing = false;
     bool fAttention = false;
     // Compact Mode and Focus Mode (WindowChrome.cpp).
@@ -1533,6 +1554,27 @@ public:
     // Moves the tab, with its page, into another window of the same kind (at
     // index, clamped); false when it cannot go there.
     bool transferTab(Tab&, Window& target, size_t index);
+    // Merge All Windows, Move Tab to Window and to Profile (#733,
+    // MoveTabs.cpp): the windows (id, "Selected tab and 3 more tabs") and
+    // profiles (id, name) a tab can go to; moving it there; every tab of the
+    // other windows of into's kind, at its end (how many).
+    struct TabTarget {
+        std::string id, label;
+    };
+    std::vector<TabTarget> windowsForTab(const Tab&) const;
+    std::vector<TabTarget> profilesForTab(const Tab&) const;
+    bool moveToWindow(Tab&, uint64_t window);
+    // Loads its address there and closes it here; "" or why not.
+    std::string moveToProfile(Tab&, const std::string& profile);
+    // Files and links dropped on a window (#734, Drops.cpp): the addresses
+    // in text dropped (none when it is not one); opening them in new tabs
+    // from index on, the first one shown, and an extension's package as
+    // Install from File does (how many). fromSummit: dragged out of Summit,
+    // where a page may have chosen them: no files.
+    static std::vector<std::string> droppedAddresses(const std::string& text);
+    size_t openDropped(Window&, const std::vector<std::string>& urls, size_t index, bool fromSummit);
+    bool canMergeWindows(const Window& into) const;
+    size_t mergeWindows(Window& into);
     // The tab that already shows url (#731, tabPreferences.switchToOpen):
     // selected in place of opening it, for a link source follows (null: a
     // link from another application). False when there is none.
@@ -1551,6 +1593,8 @@ public:
     // tabs' Undo (#724).
     void addTabKeysScript(WebKitWebView*);
     void dropTabChanges();
+    // Tab cards and the tab switcher (#713, #714, TabCards.h).
+    TabCards& tabCards() { return *fTabCards; }
 
     // Tabs and windows closed recently (at most 25), newest last.
     const std::vector<ClosedSession>& closedSessions() const { return fProfile.closedSessions; }
@@ -1770,7 +1814,8 @@ public:
     std::filesystem::path profilesBase() const;
     summit::BrowserProfiles profiles() const;
     ProfileLabel profileLabel() const;
-    std::string openProfile(const std::string& id);
+    // url: a page to open there, instead of a new window.
+    std::string openProfile(const std::string& id, const std::string& url = {});
     std::string createProfile(const std::string& name, std::string& id);
     std::string deleteProfile(const std::string& id);
     bool profileRunning(const std::string& id) const;
@@ -2106,6 +2151,7 @@ private:
     std::string fFirstRunSkip;
     GFileMonitor* fProfilesMonitor = nullptr;
     std::unique_ptr<WebApps> fWebApps;
+    std::unique_ptr<TabCards> fTabCards;
     // Energy Saver and busy tabs (Energy.cpp).
     void startEnergyChecks();
     void stopEnergyChecks();

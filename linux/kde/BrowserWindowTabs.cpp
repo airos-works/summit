@@ -123,6 +123,10 @@ void BrowserWindow::addTabNameMenu(QMenu& menu, uint64_t id)
     menu.addSeparator();
     menu.addAction(QStringLiteral("Rename Tab…"), this, [this, id] { askTabName(id); });
     menu.addAction(QStringLiteral("Change Icon…"), this, [this, id] { askTabIcon(id); });
+    // Once the menu is gone, which gives the focus back.
+    menu.addAction(QStringLiteral("Show Tab Details"), this, [this, id] {
+        withChrome([this, id] { QMetaObject::invokeMethod(this, [this, id] { showTabCard(id, true); }, Qt::QueuedConnection); });
+    });
     menu.addSeparator();
 }
 
@@ -164,6 +168,40 @@ void BrowserWindow::keyPressEvent(QKeyEvent* event)
         return;
     }
     QMainWindow::keyPressEvent(event);
+}
+
+// Where the tab can go (#733).
+void BrowserWindow::addTabMoveMenu(QMenu& menu, uint64_t id)
+{
+    const Tab* tab = m_model->find(id);
+    if (!tab)
+        return;
+    auto targets = [&](const QString& label, const std::vector<Browser::TabTarget>& list, auto move) {
+        if (list.empty())
+            return;
+        auto* submenu = menu.addMenu(label);
+        for (const auto& target : list)
+            submenu->addAction(QString::fromStdString(target.label).replace(QLatin1Char('&'), QStringLiteral("&&")), this, [this, id, to = target.id, move] {
+                if (Tab* tab = m_model ? m_model->find(id) : nullptr)
+                    move(*tab, to);
+            });
+    };
+    targets(QStringLiteral("Move Tab to Window"), Browser::shared().windowsForTab(*tab), [](Tab& tab, const std::string& to) {
+        Browser::shared().moveToWindow(tab, std::stoull(to));
+    });
+    targets(QStringLiteral("Move Tab to Profile"), Browser::shared().profilesForTab(*tab), [this](Tab& tab, const std::string& to) {
+        if (auto error = Browser::shared().moveToProfile(tab, to); !error.empty())
+            showNotice(QString::fromStdString(error));
+    });
+    if (Browser::shared().canMergeWindows(*m_model))
+        menu.addAction(QStringLiteral("Merge All Windows"), this, [this] { mergeWindows(); });
+}
+
+void BrowserWindow::mergeWindows()
+{
+    const size_t moved = Browser::shared().mergeWindows(*m_model);
+    showNotice(!moved ? QStringLiteral("There is no other window to merge.")
+            : moved == 1 ? QStringLiteral("Moved 1 tab here.") : QStringLiteral("Moved %1 tabs here.").arg(moved));
 }
 
 void BrowserWindow::tabChangeUndone()

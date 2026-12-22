@@ -82,6 +82,17 @@ int64_t ResidentBytes(int pid)
     return resident * page;
 }
 
+int64_t ProportionalBytes(int pid)
+{
+    std::ifstream file("/proc/" + std::to_string(pid) + "/smaps_rollup");
+    std::string line;
+    while (std::getline(file, line)) {
+        if (line.starts_with("Pss:"))
+            return std::strtoll(line.c_str() + 4, nullptr, 10) * 1024;
+    }
+    return ResidentBytes(pid);
+}
+
 int WebProcessOf(const Tab& tab)
 {
     return tab.view() ? std::max(0, webkit_summit_web_view_get_web_process_id(tab.view())) : 0;

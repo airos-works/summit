@@ -3,6 +3,7 @@
 // GNOME and KDE share. The rules are core/TabOrganizer.h's and
 // core/ChangeStack.h's (docs/tabs-and-links.md).
 #include "common/Browser.h"
+#include "common/TabCards.h"
 
 #include "core/TabOrganizer.h"
 
@@ -262,6 +263,7 @@ void Browser::dropTabChanges()
 {
     for (auto& window : fWindows)
         window->dropTabChanges();
+    fTabCards->forget();
 }
 
 void Browser::addTabKeysScript(WebKitWebView* view)

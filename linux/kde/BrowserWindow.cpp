@@ -610,13 +610,14 @@ public:
         auto* key = static_cast<QKeyEvent*>(event);
         if (event->type() == QEvent::KeyRelease && key->key() == Qt::Key_Control && !key->isAutoRepeat())
             return window->window().endCycle(false);
-        if (browser().profile().recentTabOrder && (key->key() == Qt::Key_Tab || key->key() == Qt::Key_Backtab)
+        if ((key->key() == Qt::Key_Tab || key->key() == Qt::Key_Backtab) && window->window().cyclesTabs(key->modifiers() & Qt::ShiftModifier)
             && (key->modifiers() & ~Qt::ShiftModifier) == Qt::ControlModifier) {
             if (event->type() == QEvent::ShortcutOverride) { event->accept(); return true; }
             if (event->type() == QEvent::KeyPress) return window->window().cycleTab(key->modifiers() & Qt::ShiftModifier);
         }
         if (event->type() != QEvent::KeyPress) return false;
         if (key->key() == Qt::Key_Escape && window->window().endCycle(true)) return true;
+        if (window->switcherKey(key->key())) return true;
         auto keys = ExtensionKeys(*key);
         return keys && browser().extensions().handleShortcut(*keys, window->window());
     }
@@ -1200,6 +1201,8 @@ BrowserWindow::BrowserWindow(bool isPrivate, bool tor)
     m_stack->installEventFilter(this);
     // Another window's tab dropped anywhere on this one (dropEvent).
     setAcceptDrops(true);
+    installTabCards(m_tabBar);
+    installDrops(m_tabBar);
     m_tabBar->containerColor = [this](int index) {
         Tab* tab = tabAt(index);
         const auto* container = tab ? browser().findContainer(tab->container()) : nullptr;
@@ -1623,6 +1626,7 @@ void BrowserWindow::buildMenus()
     }, "edit-undo");
     add(file, QStringLiteral("Open &Location"), { QKeySequence(Qt::CTRL | Qt::Key_L), QKeySequence(Qt::ALT | Qt::Key_D), QKeySequence(Qt::Key_F6) },
         [this] { focusAddressField(); });
+    m_mergeWindows = add(file, QStringLiteral("Mer&ge All Windows"), {}, [this] { mergeWindows(); }, "window-duplicate");
     // Profiles (#157): each opens a window of its own Summit.
     auto* profiles = file->addMenu(QIcon::fromTheme(QStringLiteral("system-users")), QStringLiteral("Pro&files"));
     connect(profiles, &QMenu::aboutToShow, this, [this, profiles] {
@@ -2801,7 +2805,8 @@ void BrowserWindow::updateTab(Tab& tab)
             + (control->lean ? ", without images" : ""));
     m_tabBar->setTabToolTip(index, tooltip);
     QIcon icon = tab.loading() ? QIcon::fromTheme(QStringLiteral("view-refresh")) : TabIcon(tab.icon(), faded, unread.count != 0);
-    if (m_tabBar->vertical() && icon.isNull())
+    // A pinned tab in the row is its icon alone.
+    if ((m_tabBar->vertical() || tab.pinned()) && icon.isNull())
         icon = style()->standardIcon(QStyle::SP_FileIcon);
     m_tabBar->setTabIcon(index, icon);
     // A pinned tab has no close button. In the top row it shows just its icon.
@@ -2847,6 +2852,8 @@ void BrowserWindow::dragEnterEvent(QDragEnterEvent* event)
 {
     // This window's own tabs are taken only to tile (tileDropEvent).
     Tab* tab = anyDraggedTab(event->mimeData());
+    if (!tab && openableDrag(event, event->position().toPoint()))
+        return;
     if (!tab || &tab->window() == m_model)
         return QMainWindow::dragEnterEvent(event);
     event->setDropAction(Qt::MoveAction);
@@ -2856,6 +2863,8 @@ void BrowserWindow::dragEnterEvent(QDragEnterEvent* event)
 void BrowserWindow::dragMoveEvent(QDragMoveEvent* event)
 {
     Tab* tab = anyDraggedTab(event->mimeData());
+    if (!tab && openableDrag(event, event->position().toPoint()))
+        return;
     if (!tab || &tab->window() == m_model)
         return QMainWindow::dragMoveEvent(event);
     event->setDropAction(Qt::MoveAction);
@@ -2865,6 +2874,8 @@ void BrowserWindow::dragMoveEvent(QDragMoveEvent* event)
 void BrowserWindow::dropEvent(QDropEvent* event)
 {
     Tab* tab = anyDraggedTab(event->mimeData());
+    if (!tab && openDrop(event, event->position().toPoint()))
+        return;
     if (!tab || &tab->window() == m_model)
         return QMainWindow::dropEvent(event);
     event->setDropAction(Qt::MoveAction);
@@ -3392,6 +3403,7 @@ QAction* BrowserWindow::commandAction(std::string_view id) const
     // Whose texts say what they undo.
     if (id == "undo-tabs") return m_undoTabs;
     if (id == "redo-tabs") return m_redoTabs;
+    if (id == "merge-windows") return m_mergeWindows;
     if (id == "back") return m_back;
     if (id == "forward") return m_forward;
     // The toolbar's, whose texts change with the page.
@@ -3534,6 +3546,7 @@ void BrowserWindow::tabInserted(Tab& tab, size_t index)
 
 void BrowserWindow::tabRemoving(Tab& tab)
 {
+    tabCardRemoved(tab);
     // A tile's page goes with its tab.
     if (auto* page = pageWidget(tab); page && page->parentWidget() == m_tiles)
         delete page;
@@ -4041,6 +4054,7 @@ void BrowserWindow::showTabMenu(Tab* tab, const QPoint& global)
             window->close();
     });
     move->setEnabled(m_model->tabs().size() > 1);
+    addTabMoveMenu(menu, id);
     menu.addAction(QStringLiteral("Close Tab"), this, [this, id] {
         if (auto* tab = m_model->find(id))
             m_model->closeByUser(*tab);
@@ -4255,6 +4269,7 @@ void BrowserWindow::updatePinnedTiles()
                     browser().setMuted(*tab, !tab->muted());
             };
             m_pinnedTiles.emplace(id, tile);
+            watchTabTile(tile, id);
             updatePinnedTile(*tab);
         }
     }

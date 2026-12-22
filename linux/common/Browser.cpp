@@ -3,6 +3,7 @@
 #include "UpdateCheck.h"
 #include "Secrets.h"
 #include "SyncStores.h"
+#include "TabCards.h"
 #include "VideoDrivers.h"
 
 #include "core/BookmarkIO.h"
@@ -1759,21 +1760,6 @@ std::vector<uint64_t> Window::recentIDs() const
     return ids;
 }
 
-bool Window::cycleTab(bool reverse)
-{
-    if (!fBrowser->fProfile.recentTabOrder) return false;
-    fTabCycle.Step(recentIDs(), reverse);
-    return true;
-}
-
-bool Window::endCycle(bool cancel)
-{
-    if (!fTabCycle.Active()) return false;
-    if (cancel) fTabCycle.Cancel();
-    else if (auto* tab = find(fTabCycle.Finish(recentIDs()))) select(*tab);
-    return true;
-}
-
 summit::Address Window::resolve(const std::string& text) const
 {
     auto address = summit::ResolveAddress(text, [this](std::string_view word) {
@@ -2206,6 +2192,7 @@ std::string Browser::open(WPEDisplay* display)
 
     loadContainers();
     resolveContainerRules();
+    fTabCards = std::make_unique<TabCards>(*this);
     fDownloads = std::make_unique<Downloads>(*this);
     fDownloads->load(fDataDir / "downloads.json");
     // Extensions start with the normal session, before its first page.
@@ -2834,7 +2821,7 @@ bool Browser::profileRunning(const std::string& id) const
     return owned;
 }
 
-std::string Browser::openProfile(const std::string& id)
+std::string Browser::openProfile(const std::string& id, const std::string& url)
 {
     if (id == sProfileID) {
         if (windowFactory) {
@@ -2853,7 +2840,7 @@ std::string Browser::openProfile(const std::string& id)
     std::vector<std::string> arguments { binary };
     if (id != summit::BrowserProfiles::kDefaultID)
         arguments.push_back("--profile=" + id);
-    arguments.push_back("--new-window");
+    arguments.push_back(url.empty() ? "--new-window" : url);
     std::vector<char*> argv;
     for (auto& argument : arguments)
         argv.push_back(argument.data());

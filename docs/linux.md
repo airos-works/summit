@@ -908,6 +908,40 @@ to a window's tabs, `BrowserWindowTabs.cpp` of each desktop shows them.
   links from other applications. The found tab goes to the link's place on the page (`#…`). Links from other
   applications never open in a private window.
 
+## Tab cards and the tab switcher (#713, #714)
+
+What the cards say, the pictures and the cycle are `linux/common/TabCards.{h,cpp}`; the widgets are `BrowserWindowTabCards.cpp`
+in `linux/gnome` and `linux/kde`. The behaviour is air/OS's ([browser-ui.md](browser-ui.md)).
+
+- Resting on a tab for 0.45 s shows a card under the strip (beside the sidebar with vertical tabs): title, address, a picture
+  of the page unless it is on the screen, whether the tab is unloaded, plays or captures, its web process's memory, Pin Tab
+  and Mute Tab. It replaces the tab's tooltip. **Show Tab Details** in the tab menu opens it with the focus; Escape closes it.
+- Ctrl+Tab held for 0.18 s shows the window's tabs as cards. Releasing Ctrl selects, Escape cancels, the arrow keys and a
+  click work too, and a quick press shows none. The order is the strip's, or the recently used one with **Cycle through
+  recently used tabs with Ctrl+Tab**. Ctrl+Page Up and Ctrl+Page Down go to the next tab at once, as before.
+- Each has a switch in Preferences › General › Tabs. With the cards of Ctrl+Tab off, Ctrl+Tab selects each tab as it passes.
+- A picture is taken when a card needs one, never when a tab is left, so switching tabs costs nothing more. An unloaded tab
+  has the one taken before, if any. They are at most 320 × 200 pixels and 8 MB in all, in memory only, and never of private
+  or Tor windows or off-the-record visits; Clear History and Forget This Site drop them.
+- The memory is the process's proportional share (`Pss` in `/proc/PID/smaps_rollup`), read in a thread.
+
+## Moving tabs between windows and profiles (#733)
+
+`linux/common/MoveTabs.cpp`. The tab menu's **Move Tab to Window ▸** lists the other windows by the tab they show, **Move Tab
+to Profile ▸** the other profiles, and **Merge All Windows** (also a command; KDE has it in the File menu) brings every other
+window's tabs to the end of this one, the groups whole and the pinned tabs after the pinned ones. Within a profile a tab keeps
+its page and its history. Another profile is another process: it opens the address and the tab here closes, which Undo Tab
+Change takes back. Ordinary, private and Tor windows only ever trade tabs with their own kind; web apps' windows with none, and
+a private page is never offered to a profile.
+
+## Files and links dropped on a window (#734)
+
+`linux/common/Drops.cpp`, and `BrowserWindowDrops.cpp` in each shell. Dropped on the strip, the sidebar or a pinned tile they
+open in tabs at that place (a line shows it), on the toolbar or the page next to the tab shown; the first one is selected. A
+`.crx` or `.xpi` starts the install question instead, except in private windows. The address field still takes a link as text
+and the bookmarks bar as a bookmark. A page cannot start a drag that opens files here. Pages themselves receive no drops: the
+engine's WPE platform has no drag and drop.
+
 ## Keyboard shortcuts (#642)
 
 Added 18 December 2026. Preferences › Shortcuts, as air/OS's

@@ -662,6 +662,7 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
         }
         if (self->fModel && (keyval == GDK_KEY_Tab || keyval == GDK_KEY_ISO_Left_Tab) && (state & GDK_CONTROL_MASK)
             && !(state & (GDK_ALT_MASK | GDK_SUPER_MASK)) && self->fModel->cycleTab(state & GDK_SHIFT_MASK)) return TRUE;
+        if (self->fModel && self->switcherKey(keyval)) return TRUE;
         // AutoFill's list, while it shows, has Up, Down, Enter and Escape.
         if (self->autoFillKey(keyval))
             return TRUE;
@@ -1751,8 +1752,10 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     fTabSpaceSection = g_menu_new();
     g_menu_append_section(tabMenu, nullptr, G_MENU_MODEL(fTabSpaceSection));
     g_object_unref(fTabSpaceSection);
+    fTabMoveMenu = g_menu_new();
+    g_menu_append_section(tabMenu, nullptr, G_MENU_MODEL(fTabMoveMenu));
+    g_object_unref(fTabMoveMenu);
     tabSection = g_menu_new();
-    g_menu_append(tabSection, "Move Tab to New Window", "win.tab-move-window");
     g_menu_append(tabSection, "Close Tab", "win.tab-close");
     g_menu_append(tabSection, "Close Other Tabs", "win.tab-close-others");
     g_menu_append(tabSection, "Close Tabs to the Left", "win.tab-close-left");
@@ -1932,6 +1935,8 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     spacesChanged();
     installChrome();
     installTabActions();
+    installTabCards();
+    installDrops();
     installExtensionActions();
     updateToolbar();
     updateBookmarksBar();
@@ -2016,6 +2021,7 @@ void BrowserWindow::closed()
     auto* model = fModel;
     fModel = nullptr;
     g_clear_weak_pointer(&fUndoToast);
+    closeTabCard(false);
     setExtensionTheme({ });
     // The model's tabs go now; the window's widgets with the window.
     browser().closeWindow(*model);
@@ -4163,7 +4169,7 @@ std::string_view CommandAction(std::string_view id)
         {"lock-private-windows", "win.lock-private-windows"}, {"preferences", "app.preferences"},
         {"next-tab", "win.next-tab"}, {"previous-tab", "win.previous-tab"}, {"back", "win.back"}, {"forward", "win.forward"},
         {"rename-tab", "win.rename-tab"}, {"tab-icon", "win.tab-icon"}, {"tidy-tabs", "win.tidy-tabs"},
-        {"undo-tabs", "win.undo-tabs"}, {"redo-tabs", "win.redo-tabs"},
+        {"merge-windows", "win.merge-windows"}, {"undo-tabs", "win.undo-tabs"}, {"redo-tabs", "win.redo-tabs"},
     };
     for (const auto& [command, action] : actions)
         if (command == id) return action;
@@ -4332,6 +4338,7 @@ void BrowserWindow::tabInserted(Tab& tab, size_t index)
 
 void BrowserWindow::tabRemoving(Tab& tab)
 {
+    tabCardRemoved(tab);
     // Moved to another window by its tab bar: the page is gone from here.
     if (gAdoptedContainer && tabContainer(tab) == gAdoptedContainer) {
         tab.interfaceData = nullptr;

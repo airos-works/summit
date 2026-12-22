@@ -196,6 +196,30 @@ public:
     void undoTabs(bool redo);
     bool draggingTab() const override;
     void tabChangeUndone() override;
+    // Tab cards and the tab switcher (#713, #714): BrowserWindowTabCards.cpp.
+    void installTabCards(QTabBar*);
+    // Files and links dropped on the window (#734, BrowserWindowDrops.cpp).
+    void installDrops(QTabBar*);
+    size_t dropIndexAt(QPoint point, QRect* mark);
+    void markDrop(const QRect& place);
+    bool openableDrag(QDropEvent*, QPoint point);
+    bool openDrop(QDropEvent*, QPoint point);
+    void dragLeaveEvent(QDragLeaveEvent*) override;
+    QWidget* m_dropMark = nullptr;
+    QTabBar* m_dropStrip = nullptr; // m_tabBar
+    void watchTabTile(QWidget* tile, uint64_t tab);
+    void showTabCard(uint64_t tab, bool focus);
+    void closeTabCard(bool keepHovered);
+    void updateTabCard();
+    void tabCardRemoved(const summit::desktop::Tab&);
+    void tabCardChanged(summit::desktop::Tab&) override;
+    void tabSwitcherChanged() override;
+    bool switcherKey(int key);
+    struct CardWidgets;
+    CardWidgets* m_cards = nullptr;
+    void addTabMoveMenu(QMenu&, uint64_t id);
+    void mergeWindows();
+    QAction* m_mergeWindows = nullptr;
     QAction* m_undoTabs = nullptr;
     QAction* m_redoTabs = nullptr;
     // The link preview (#645): its card over the pages, and its bar.
