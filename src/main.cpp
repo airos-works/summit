@@ -1491,9 +1491,10 @@ public:
                 if (bool allow = false; message->FindBool("own_connections_answer", &allow) == B_OK
                     || message->FindBool("allow", &allow) == B_OK)
                     summit::AnswerPendingOwnConnections(profile.services, allow);
+                // In force before the windows hear of it: live folders ask at once.
+                summit::SetOwnConnectionChoices(profile.services);
                 return profile.services == before ? 0 : summit::SharedProfile::kSettingsChanged;
             });
-            const auto services = fShared->Read([](const summit::Profile& profile) { return profile.services; });
             // The notice goes once answered in Preferences.
             if (message->HasBool("own_connections_answer"))
                 for (const auto& window : fWindows) {
@@ -1501,7 +1502,6 @@ public:
                     dismiss.AddString("if_text", fOwnConnectionsNotice.c_str());
                     window.messenger.SendMessage(&dismiss);
                 }
-            summit::SetOwnConnectionChoices(services);
             SendPreferencesState();
             return;
         }

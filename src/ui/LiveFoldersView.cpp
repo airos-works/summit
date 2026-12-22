@@ -62,6 +62,13 @@ States& All()
     return *states;
 }
 
+// What a folder says below its rows.
+std::string Note(const live::Folder& folder, const live::State& state)
+{
+    if (!OwnConnectionAllowed("live-folders")) return "Live folders are off in Preferences › Privacy.";
+    return live::Message(folder, state);
+}
+
 class Item final : public BListItem {
 public:
     enum class Kind { Folder, Row, Note };
@@ -287,7 +294,7 @@ void LiveFoldersView::Refresh()
     std::string key;
     for (const auto& folder : fFolders) {
         const auto state = All().Of(folder.id);
-        key += folder.id + folder.name + live::DefaultName(folder) + char('0' + folder.collapsed) + live::Message(folder, state) + std::to_string(state.more);
+        key += folder.id + folder.name + live::DefaultName(folder) + char('0' + folder.collapsed) + Note(folder, state) + std::to_string(state.more);
         for (const auto& row : state.rows)
             key += row.url + row.title + row.place + std::to_string(row.comments) + char('0' + int(row.state));
         key += '\n';
@@ -310,11 +317,12 @@ void LiveFoldersView::Refresh()
         // AddUnder puts items right below their superitem: from the last up.
         if (state.more) add(Item::Kind::Note, std::to_string(state.more) + " more on the site", "", "", live::Row::State::Open);
         for (auto row = state.rows.rbegin(); row != state.rows.rend(); ++row) {
-            std::string detail = row->place + " · " + live::StateName(row->state);
+            // The state first: a narrow column cuts off the end.
+            std::string detail = live::StateName(row->state) + std::string(" · ") + row->place;
             if (row->comments) detail += " · " + std::to_string(row->comments) + (row->comments == 1 ? " comment" : " comments");
             add(Item::Kind::Row, row->title, detail, row->url, row->state);
         }
-        if (const auto note = live::Message(folder, state); !note.empty()) add(Item::Kind::Note, note, "", "", live::Row::State::Open);
+        if (const auto note = Note(folder, state); !note.empty()) add(Item::Kind::Note, note, "", "", live::Row::State::Open);
         if (folder.collapsed) fList->Collapse(parent);
     }
     for (int32 i = 0; auto* item = dynamic_cast<Item*>(fList->ItemAt(i)); ++i)

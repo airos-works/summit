@@ -39,7 +39,8 @@ how many there are. Newest change first.
 - Never in private or Tor windows. No redirects are followed; answers over
   2 MiB are refused.
 - Listed as "Live folders" in Summit's own connections, where it can be
-  switched off.
+  switched off. Each folder then says so and keeps the rows it has; switched
+  on again, one that is due asks at once.
 
 A row's address is built from checked parts (GitHub) or must be on the server
 that was asked (GitLab), so an answer cannot put another site's address in the
