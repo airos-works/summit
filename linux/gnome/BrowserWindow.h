@@ -148,6 +148,17 @@ private:
     void nameGroup(int64_t id);
     // Edit Pin… (#632): the pin's name and address.
     void editPin(uint64_t tab);
+    // Tab names and icons, Tidy Tabs and Undo Tab Change (#712, #723, #724;
+    // BrowserWindowTabs.cpp).
+    void installTabActions();
+    void fillTabNameMenu();
+    void askTabName(uint64_t tab);
+    void askTabIcon(uint64_t tab);
+    void undoTabs(bool redo);
+    void tabChangeUndone() override;
+    AdwToast* fUndoToast = nullptr;
+    GMenu* fTabNameMenu = nullptr;
+    GMenu* fTabUndoMenu = nullptr;
     // The link preview's bar (#645): its page's site.
     void updatePreviewBar();
     GtkWidget* fPageOverlay = nullptr;

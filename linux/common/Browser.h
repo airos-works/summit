@@ -29,6 +29,7 @@
 #include "core/FirstRun.h"
 #include "core/McpClients.h"
 #include "core/TabTiling.h"
+#include "core/ChangeStack.h"
 #include "core/TabHygiene.h"
 #include "common/Mcp.h"
 #include "common/Pages.h"
@@ -52,6 +53,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <deque>
 #include <filesystem>
 #include <functional>
 #include <map>
@@ -152,6 +154,10 @@ public:
     summit::UnreadTitle unread() const;
     // The site Show Unread Count is for: the pinned page's host.
     std::string unreadSite() const;
+    // The name and icon the person gave the tab (#712), empty for the page's
+    // own; Window::renameTab and setTabIcon change them.
+    const std::string& name() const { return fName; }
+    const std::string& chosenIcon() const { return fChosenIcon; }
     // A pinned tab's own name from Edit Pin… (#632), empty for the page's title.
     const std::string& pinTitle() const { return fPinTitle; }
     // When the tab was last used (#633, TabUseNow): seconds since the epoch.
@@ -171,7 +177,9 @@ public:
     // https with a certificate the engine trusts.
     bool secure() const { return fSecure; }
     double zoom() const { return fZoom; }
-    const Icon& icon() const { return fIcon; }
+    // What the tab shows (#712): its chosen icon, drawn, else the site's.
+    const Icon& icon() const { return fDrawnIcon.empty() ? fIcon : fDrawnIcon; }
+    const Icon& siteIcon() const { return fIcon; }
     const std::string& hoveredLink() const { return fHoveredLink; }
     // What Summit's protections did on the page since it started loading
     // (#319, #483): the shield button's count and its panel's summary.
@@ -274,6 +282,13 @@ private:
     summit::TabFreezer fFreezer;
     std::string fPinTarget;
     std::string fPinTitle;
+    // Its own name and icon (#712), and the icon drawn.
+    std::string fName, fChosenIcon;
+    Icon fDrawnIcon;
+    void setChosenIcon(const std::string& cleaned);
+    // Which tab of the strip it is for Undo Tab Change (#724): kept when a
+    // closed tab comes back as a new one.
+    uint64_t fStripKey = 0;
     int64_t fLastUsed = 0;
     std::vector<gulong> fSignals;
     // Extensions (Extensions.h): a page that names the tab while it has none
@@ -523,6 +538,12 @@ public:
     // Tabs closed together (Close Other Tabs, Close Duplicate Tabs, the
     // clean-up, ...): the message with an Undo (Window::undoClose).
     virtual void offerUndoClose(const std::string& message) { notice(message); }
+    // Whether a tab is being dragged in the strip: its moves are one change
+    // (#724) however long the drag takes.
+    virtual bool draggingTab() const { return false; }
+    // A change to the tabs was undone or redone (#724): the message with an
+    // Undo (offerUndoClose) goes.
+    virtual void tabChangeUndone() { }
     // Link preview (#645, Window::previewLink): show the preview's page
     // (preview.view()) over the selected tab's, with its site, Open as Tab,
     // Split and Close; and take it away (its widget only: Open as Tab moves
@@ -701,6 +722,24 @@ public:
     // Undo for tabs closed together: back in their places.
     bool canUndoClose() const { return !fUndo.empty(); }
     void undoClose();
+
+    // Tab names, Tidy Tabs and Undo Tab Change (#712, #723, #724;
+    // TabChanges.cpp, docs/tabs-and-links.md).
+    // A typed name ("": the page's title again), a typed or picked icon.
+    void renameTab(Tab&, const std::string& typed);
+    void setTabIcon(Tab&, const std::string& typed);
+    // Loose tabs into groups by site, with an Undo; empty, or why not.
+    std::string tidyTabs();
+    // A name for a group (a new one, still unnamed): what its tabs share.
+    std::string suggestedGroupName(int64_t group) const;
+    // The strip's last changes: "Close Tab" for "Undo Close Tab", empty when
+    // there is none.
+    std::string undoTabsName() const { return fChanges.UndoName(); }
+    std::string redoTabsName() const { return fChanges.RedoName(); }
+    void undoTabs();
+    void redoTabs();
+    // Clear History and Forget This Site: nothing closed comes back.
+    void dropTabChanges();
     // The window's tabs as TabHygiene's rules see them.
     std::vector<summit::HygieneTab> hygieneTabs() const;
     // "Close tabs not used for" (#633): one timer, aimed at when the next
@@ -873,17 +912,46 @@ private:
     // closeByUser's Unload and Reset (#632): the selected tab gives way to
     // its neighbour first (a new tab when it is the only one).
     void unloadPinned(Tab&, bool reset);
-    // Tabs closed together, with an Undo (cleaned: by the clean-up, kept in
-    // Recently Cleaned rather than closed tabs).
+    // A closed tab as Undo needs it (cleaned: by the clean-up, kept in
+    // Recently Cleaned rather than closed tabs; closedSession: its place there).
     struct ClosedPlace {
         summit::PageRecord page;
-        size_t index = 0;
         uint32_t container = 0;
-        bool pinned = false;
+        bool pinned = false, cleaned = false;
         std::string pinTarget, pinTitle;
+        uint64_t closedSession = 0;
     };
-    std::vector<ClosedPlace> fUndo;
-    bool fUndoCleaned = false;
+    // The strip before a change (#724), in memory only.
+    struct StripState {
+        struct Entry {
+            uint64_t key = 0;
+            bool pinned = false, selected = false;
+            int64_t group = 0;
+            std::string pinTarget, pinTitle, name, icon;
+        };
+        std::vector<Entry> tabs;
+        std::vector<TabGroup> groups;
+        // Tabs that were closed then: Redo of a close closes them again.
+        std::set<uint64_t> closed;
+    };
+    friend class StripChange;
+    summit::ChangeStack<StripState> fChanges;
+    // Tabs closed in the window, by strip key, and their order (the oldest go).
+    std::map<uint64_t, ClosedPlace> fGone;
+    std::deque<uint64_t> fGoneOrder;
+    // Inside a change; inside one that is not recorded; inside Undo or Redo.
+    int fChangeDepth = 0, fQuietChanges = 0;
+    bool fApplyingChange = false;
+    // Counts changes: the drag's last move, and the change the Undo message is for.
+    uint64_t fChangeSerial = 0, fMoveSerial = 0, fMovedKey = 0, fOfferedSerial = 0;
+    bool recordsChanges() const;
+    StripState stripState() const;
+    void applyStrip(const StripState&);
+    void keepGone(const Tab&, uint64_t closedSession);
+    Tab* reopenGone(uint64_t key);
+    Tab* findKey(uint64_t key) const;
+    // Tabs closed together, with their places (undoClose).
+    std::vector<std::pair<uint64_t, size_t>> fUndo;
     void closeTogether(const std::vector<uint64_t>& ids, const std::string& message, bool cleaned = false);
     // Inside the clean-up's close: not recorded as closed tabs.
     bool fCleaning = false;
@@ -907,7 +975,30 @@ private:
     void tilingsChanged();
 };
 
+// A change to a window's tabs, from here to the end of the scope: what Undo
+// Tab Change (#724) takes back in one step. Changes inside it are part of
+// it. With an empty name, a change that is not the person's (a session
+// restored, a page closing itself): not recorded.
+class StripChange {
+public:
+    StripChange(Window&, const std::string& what);
+    ~StripChange();
+    StripChange(const StripChange&) = delete;
+    StripChange& operator=(const StripChange&) = delete;
+
+private:
+    Window& fWindow;
+    bool fQuiet;
+};
+
 inline bool Tab::isTor() const { return fWindow->isTor(); }
+
+// What Change Icon… offers at a click (#712); any emoji or letter can be typed.
+inline constexpr std::pair<const char*, const char*> kTabIconChoices[] = {
+    { "📌", "Pin" }, { "⭐", "Star" }, { "❤️", "Heart" }, { "✅", "Done" }, { "🔥", "Fire" }, { "💡", "Idea" },
+    { "💼", "Work" }, { "🏠", "Home" }, { "📚", "Books" }, { "📝", "Notes" }, { "📅", "Calendar" }, { "💬", "Chat" },
+    { "🛒", "Shopping" }, { "✈️", "Travel" }, { "🎵", "Music" }, { "🎬", "Film" }, { "🎮", "Games" }, { "🐛", "Bug" },
+};
 
 // Called first in main() (#486, #411's rule): Summit as the packages install
 // it (in /opt/summit, also inside the AppImage) ignores the variables that
@@ -1374,6 +1465,24 @@ public:
     // Moves the tab, with its page, into another window of the same kind (at
     // index, clamped); false when it cannot go there.
     bool transferTab(Tab&, Window& target, size_t index);
+    // The tab that already shows url (#731, tabPreferences.switchToOpen):
+    // selected in place of opening it, for a link source follows (null: a
+    // link from another application). False when there is none.
+    bool switchToOpenTab(const std::string& url, uint32_t container, Tab* source);
+    // Links from other applications (and a web app's to other sites): each
+    // in the tab that shows it, else in a normal browser window, shown. That
+    // window, or null.
+    Window* openFromOutside(const std::vector<std::string>& urls);
+    // Draws a tab's chosen icon (#712), an emoji or letters: the front end's.
+    std::function<Icon(const std::string& text)> drawTabIcon;
+    // What a closed tab leaves: its page, back/forward list, name and icon;
+    // and the name and icon back.
+    summit::PageRecord closedPage(const Tab&) const;
+    void restoreName(Tab&, const summit::PageRecord&);
+    // Ctrl+Z in a page that has no field in use and leaves the key: the
+    // tabs' Undo (#724).
+    void addTabKeysScript(WebKitWebView*);
+    void dropTabChanges();
 
     // Tabs and windows closed recently (at most 25), newest last.
     const std::vector<ClosedSession>& closedSessions() const { return fProfile.closedSessions; }

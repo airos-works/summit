@@ -246,6 +246,7 @@ void Browser::reopenInContainer(Tab& tab, int64_t choice)
     opened->fRouted = true;
     if (pinned)
         setPinned(*opened, true, pinTarget);
+    StripChange quiet(window, {});
     window.closeTabs({ id });
 }
 

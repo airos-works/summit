@@ -10,6 +10,7 @@
 #include "WebViewWidget.h"
 
 #include "core/Address.h"
+#include "core/TabOrganizer.h"
 #include "core/UserAgent.h"
 
 #include <cstring>
@@ -456,16 +457,13 @@ void Activate(GApplication* application, gpointer)
 
 void Open(GApplication* application, GFile** files, int count, const char*, gpointer)
 {
-    BrowserWindow* window = ActiveWindow(GTK_APPLICATION(application));
-    if (!window)
-        window = BrowserWindow::create(ADW_APPLICATION(application), false);
+    std::vector<std::string> urls;
     for (int i = 0; i < count; ++i) {
-        char* uri = g_file_get_uri(files[i]);
-        window->window().newTab(uri, i == 0);
-        g_free(uri);
+        g_autofree char* uri = g_file_get_uri(files[i]);
+        urls.push_back(uri);
     }
-    window->present();
-    SafeModeNotice(window);
+    if (auto* window = Browser::shared().openFromOutside(urls))
+        SafeModeNotice(BrowserWindow::fromWindowId(window->id()));
 }
 
 // Preferences (the profile's settings, as air/OS's Preferences window has them).
@@ -595,6 +593,12 @@ void ShowPreferences(GtkApplication* application, const std::string& page)
                 static constexpr summit::PinnedClose choices[] = { summit::PinnedClose::Reset, summit::PinnedClose::Unload, summit::PinnedClose::Close };
                 if (index < std::size(choices))
                     Browser::shared().profile().tabPreferences.pinnedClose = summit::PinnedCloseName(choices[index]);
+            });
+        choice("Go to the tab that already shows a link", { "Off", "In this window", "In all windows" },
+            static_cast<guint>(summit::ParseSwitchToOpen(preferences.switchToOpen)), [](guint index) {
+                static constexpr summit::SwitchToOpen choices[] = { summit::SwitchToOpen::Off, summit::SwitchToOpen::Window, summit::SwitchToOpen::Everywhere };
+                if (index < std::size(choices))
+                    Browser::shared().profile().tabPreferences.switchToOpen = summit::SwitchToOpenName(choices[index]);
             });
         toggle("Show unread counts on pinned tabs", preferences.unreadBadges,
             [](bool on) { Browser::shared().profile().tabPreferences.unreadBadges = on; });

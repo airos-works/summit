@@ -1704,6 +1704,12 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
         g_menu_append(tabSection, "Forget This Site…", "win.tab-forget-site");
     g_menu_append_section(tabMenu, nullptr, G_MENU_MODEL(tabSection));
     g_object_unref(tabSection);
+    // The tab's name and icon (#712), Tidy Tabs and Undo (#723, #724):
+    // filled as the menu opens (fillTabNameMenu).
+    fTabNameMenu = g_menu_new();
+    g_menu_append_section(tabMenu, nullptr, G_MENU_MODEL(fTabNameMenu));
+    g_object_unref(fTabNameMenu);
+    fTabUndoMenu = g_menu_new();
     // Off the record (#345): filled as the menu opens.
     fOtrSection = g_menu_new();
     g_menu_append_section(tabMenu, nullptr, G_MENU_MODEL(fOtrSection));
@@ -1745,6 +1751,8 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     }
     g_menu_append(tabSection, "Bookmark All Tabs", "win.bookmark-all-tabs");
     g_menu_append(tabSection, "Reopen Closed Tab", "win.reopen-tab");
+    g_menu_append_section(tabMenu, nullptr, G_MENU_MODEL(fTabUndoMenu));
+    g_object_unref(fTabUndoMenu);
     g_menu_append_section(tabMenu, nullptr, G_MENU_MODEL(tabSection));
     g_object_unref(tabSection);
     adw_tab_view_set_menu_model(ADW_TAB_VIEW(fTabView), G_MENU_MODEL(tabMenu));
@@ -1767,6 +1775,7 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
                 g_simple_action_set_state(G_SIMPLE_ACTION(action), g_variant_new_boolean(on));
         };
         state("tab-pinned", tab->pinned());
+        self->fillTabNameMenu();
         g_menu_remove_all(self->fPinMenu);
         if (tab->pinned() && !tab->offTheRecord() && tab->url() != tab->pinTarget()) {
             if (!tab->pinTarget().empty())
@@ -1795,7 +1804,7 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
         for (const auto& other : self->fModel->tabs()) {
             if (other.get() == tab)
                 continue;
-            std::string label = other->title().empty() ? (other->url().empty() ? std::string("New Tab") : other->url()) : other->title();
+            std::string label = other->displayTitle();
             if (label.size() > 60)
                 label = label.substr(0, 57) + "…";
             AppendItem(self->fTileWithMenu, label.c_str(), "win.tab-tile-with", std::to_string(other->id()));
@@ -1900,6 +1909,7 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
 
     installActions();
     installChrome();
+    installTabActions();
     installExtensionActions();
     updateToolbar();
     updateBookmarksBar();
@@ -1983,6 +1993,7 @@ void BrowserWindow::closed()
         return;
     auto* model = fModel;
     fModel = nullptr;
+    g_clear_weak_pointer(&fUndoToast);
     setExtensionTheme({ });
     // The model's tabs go now; the window's widgets with the window.
     browser().closeWindow(*model);
@@ -2903,6 +2914,7 @@ void BrowserWindow::offerUndoClose(const std::string& text)
     adw_toast_set_button_label(toast, "Undo");
     adw_toast_set_action_name(toast, "win.undo-close");
     adw_toast_set_timeout(toast, 8);
+    g_set_weak_pointer(&fUndoToast, toast);
     adw_toast_overlay_add_toast(ADW_TOAST_OVERLAY(g_object_get_data(G_OBJECT(fWindow), "summit-toasts")), toast);
 }
 
@@ -4135,6 +4147,9 @@ std::string_view CommandAction(std::string_view id)
         {"install-app", "win.install-app"}, {"vertical-tabs", "win.vertical-tabs"}, {"bookmarks-bar", "win.bookmarks-bar"},
         {"compact-mode", "win.compact-mode"}, {"focus-mode", "win.focus-mode"}, {"task-manager", "win.task-manager"},
         {"lock-private-windows", "win.lock-private-windows"}, {"preferences", "app.preferences"},
+        {"next-tab", "win.next-tab"}, {"previous-tab", "win.previous-tab"}, {"back", "win.back"}, {"forward", "win.forward"},
+        {"rename-tab", "win.rename-tab"}, {"tab-icon", "win.tab-icon"}, {"tidy-tabs", "win.tidy-tabs"},
+        {"undo-tabs", "win.undo-tabs"}, {"redo-tabs", "win.redo-tabs"},
     };
     for (const auto& [command, action] : actions)
         if (command == id) return action;
@@ -6593,7 +6608,8 @@ void BrowserWindow::nameGroup(int64_t id)
         return;
     auto* dialog = adw_alert_dialog_new("Name Group", nullptr);
     auto* entry = gtk_entry_new();
-    gtk_editable_set_text(GTK_EDITABLE(entry), group->title.c_str());
+    // A new group's name, from what its tabs share (#723).
+    gtk_editable_set_text(GTK_EDITABLE(entry), (group->title.empty() ? fModel->suggestedGroupName(id) : group->title).c_str());
     gtk_entry_set_activates_default(GTK_ENTRY(entry), TRUE);
     gtk_entry_set_placeholder_text(GTK_ENTRY(entry), "Group name");
     adw_alert_dialog_set_extra_child(ADW_ALERT_DIALOG(dialog), entry);

@@ -292,6 +292,8 @@ Browser* Browser::sShared;
 
 std::string Tab::displayTitle() const
 {
+    if (!fName.empty())
+        return fName;
     if (fPinned && !fPinTitle.empty())
         return fPinTitle;
     if (fPinned && !fTitle.empty()) {
@@ -459,6 +461,12 @@ void Window::close(Tab& tab, bool clearHighlightsOnActiveClose)
 
 void Window::closeTabs(const std::vector<uint64_t>& ids, bool clearHighlightsOnActiveClose)
 {
+    // Undo Tab Change (#724): not for tabs that showed nothing.
+    std::optional<StripChange> change;
+    if (std::any_of(fTabs.begin(), fTabs.end(), [&](const auto& tab) {
+            return tab.get() != fRemoving && !tab->fUrl.empty() && !tab->fOtr && std::find(ids.begin(), ids.end(), tab->fId) != ids.end();
+        }))
+        change.emplace(*this, ids.size() == 1 ? "Close Tab" : "Close Tabs");
     // Keep IDs, not page pointers: the neighbour, successor or opener can
     // itself be in this batch. Choose once all the removals are finished.
     bool removed = false, grouped = false, tiled = false, temporary = false;
@@ -472,12 +480,15 @@ void Window::closeTabs(const std::vector<uint64_t>& ids, bool clearHighlightsOnA
         Tab& tab = **position;
         // A whole closing window already has a single sessions record; the
         // clean-up's tabs go to Recently Cleaned (#633).
+        uint64_t closedSession = 0;
         if (!tab.unrecorded() && !fClosing && !fCleaning && !fBrowser->fQuitting && !tab.fUrl.empty()) {
-            summit::PageRecord closed { tab.restorableURL(), tab.fTitle };
-            closed.sessionState = tab.sessionState();
             // Reopened in its container (#634).
-            fBrowser->recordClosed({ closed }, false, index, { tab.fContainer });
+            const auto before = fBrowser->fProfile.lastClosedSessionID;
+            fBrowser->recordClosed({ fBrowser->closedPage(tab) }, false, index, { tab.fContainer });
+            if (fBrowser->fProfile.lastClosedSessionID != before)
+                closedSession = fBrowser->fProfile.lastClosedSessionID;
         }
+        keepGone(tab, closedSession);
         // A temporary container may have lost its last tab (#634).
         temporary |= fBrowser->isTemporaryContainer(tab.fContainer);
         Tab* tile = dropTile(tab);
@@ -608,20 +619,11 @@ std::string TabCount(size_t count)
 void Window::closeTogether(const std::vector<uint64_t>& ids, const std::string& message, bool cleaned)
 {
     // Where each was, for Undo (an off-the-record visit's tabs are not kept).
-    std::vector<ClosedPlace> places;
+    std::vector<std::pair<uint64_t, size_t>> places;
     for (size_t i = 0; i < fTabs.size(); ++i) {
         const Tab& tab = *fTabs[i];
-        if (std::find(ids.begin(), ids.end(), tab.fId) == ids.end() || tab.fOtr || tab.fUrl.empty())
-            continue;
-        ClosedPlace place;
-        place.page = { tab.restorableURL(), tab.fTitle };
-        place.page.sessionState = tab.sessionState();
-        place.index = i;
-        place.container = tab.fContainer;
-        place.pinned = tab.fPinned;
-        place.pinTarget = tab.fPinTarget;
-        place.pinTitle = tab.fPinTitle;
-        places.push_back(std::move(place));
+        if (std::find(ids.begin(), ids.end(), tab.fId) != ids.end() && !tab.fOtr && !tab.fUrl.empty())
+            places.push_back({ tab.fStripKey, i });
     }
     const bool selectedClosing = fSelected && std::find(ids.begin(), ids.end(), fSelected->fId) != ids.end();
     fCleaning = cleaned;
@@ -630,7 +632,7 @@ void Window::closeTogether(const std::vector<uint64_t>& ids, const std::string& 
     if (places.empty())
         return;
     fUndo = std::move(places);
-    fUndoCleaned = cleaned;
+    fOfferedSerial = fChangeSerial;
     if (fDelegate)
         fDelegate->offerUndoClose(message.empty() ? "Closed " + TabCount(ids.size()) : message);
 }
@@ -638,37 +640,16 @@ void Window::closeTogether(const std::vector<uint64_t>& ids, const std::string& 
 void Window::undoClose()
 {
     auto places = std::exchange(fUndo, {});
-    if (places.empty())
+    // The message's change is still the last one: the whole strip as it was.
+    if (const auto offered = std::exchange(fOfferedSerial, 0); offered && offered == fChangeSerial) {
+        undoTabs();
         return;
-    auto& profile = fBrowser->fProfile;
-    // In their order: those before each one are back already.
-    for (auto& place : places) {
-        Tab& tab = newTab(place.page.url, false, nullptr, 0, place.container, place.page.title, place.page.sessionState);
-        if (place.pinned) {
-            fBrowser->setPinned(tab, true, place.pinTarget);
-            tab.fPinTitle = place.pinTitle;
-        }
-        move(tab, place.index);
-        tab.fLastUsed = summit::TabUseNow();
-        // Out of Recently Cleaned, or of the closed tabs, where the close put it.
-        if (fUndoCleaned) {
-            auto& cleaned = profile.recentlyCleaned;
-            for (auto it = cleaned.rbegin(); it != cleaned.rend(); ++it)
-                if (it->url == place.page.url) {
-                    cleaned.erase(std::next(it).base());
-                    break;
-                }
-        } else {
-            const auto& closed = profile.closedSessions;
-            for (auto it = closed.rbegin(); it != closed.rend(); ++it)
-                if (!it->window && it->tabs.size() == 1 && it->tabs.front().url == place.page.url) {
-                    fBrowser->takeClosed(it->id);
-                    break;
-                }
-        }
     }
-    if (fUndoCleaned)
-        fBrowser->saveSoon();
+    // Else only its tabs. In their order: those before each one are back already.
+    StripChange quiet(*this, {});
+    for (const auto& [key, index] : places)
+        if (Tab* tab = findKey(key) ? nullptr : reopenGone(key))
+            move(*tab, index);
 }
 
 std::vector<summit::HygieneTab> Window::hygieneTabs() const
@@ -713,6 +694,7 @@ void Window::sortTabs(summit::TabSort by)
             order.push_back(tab);
     if (order.size() != fTabs.size())
         return;
+    StripChange change(*this, "Sort Tabs");
     // Groups stay whole (SortedTabs keeps each within its places).
     fGroupsBusy = true;
     applyOrder(order);
@@ -1019,6 +1001,13 @@ void Window::move(Tab& tab, size_t index)
     index = tab.fPinned ? std::min(index, pinned - 1) : std::max(index, pinned);
     if (*from == index)
         return;
+    // One drag is one change (#724), however many places it passes.
+    std::optional<StripChange> change;
+    if (!fDelegate || !fDelegate->draggingTab() || fMovedKey != tab.fStripKey || fMoveSerial != fChangeSerial) {
+        change.emplace(*this, "Move Tab");
+        fMovedKey = tab.fStripKey;
+        fMoveSerial = fChangeSerial;
+    }
     auto owned = std::move(fTabs[*from]);
     fTabs.erase(fTabs.begin() + *from);
     fTabs.insert(fTabs.begin() + index, std::move(owned));
@@ -1134,6 +1123,7 @@ int64_t Window::groupTabs(const std::vector<Tab*>& tabs, int64_t groupId, const 
             moving.push_back(tab);
     if (moving.empty() || (groupId && !group(groupId)))
         return 0;
+    StripChange change(*this, moving.size() == 1 ? "Group Tab" : "Group Tabs");
     fGroupsBusy = true;
     // Pinned tabs are unpinned first, as in Chrome.
     for (Tab* tab : moving)
@@ -1187,6 +1177,9 @@ int64_t Window::groupTabs(const std::vector<Tab*>& tabs, int64_t groupId, const 
 
 void Window::ungroupTabs(const std::vector<Tab*>& tabs)
 {
+    if (std::none_of(tabs.begin(), tabs.end(), [this](Tab* tab) { return tab && &tab->window() == this && tab->fGroup; }))
+        return;
+    StripChange change(*this, "Remove from Group");
     bool changed = false;
     fGroupsBusy = true;
     for (Tab* tab : tabs) {
@@ -1212,6 +1205,10 @@ bool Window::updateGroup(int64_t id, std::optional<std::string> title, std::opti
     auto found = std::find_if(fGroups.begin(), fGroups.end(), [&](const TabGroup& group) { return group.id == id; });
     if (found == fGroups.end())
         return false;
+    // Collapsing is not a change to undo.
+    std::optional<StripChange> change;
+    if ((title && *title != found->title) || (color && IsTabGroupColor(*color) && *color != found->color))
+        change.emplace(*this, title && *title != found->title ? "Name Group" : "Change Group Colour");
     if (title)
         found->title = *title;
     if (color && IsTabGroupColor(*color))
@@ -1224,6 +1221,9 @@ bool Window::updateGroup(int64_t id, std::optional<std::string> title, std::opti
 
 void Window::ungroupAll(int64_t id)
 {
+    if (!group(id))
+        return;
+    StripChange change(*this, "Ungroup");
     for (auto& tab : fTabs)
         if (tab->fGroup == id)
             tab->fGroup = 0;
@@ -1236,7 +1236,10 @@ void Window::closeGroup(int64_t id)
     for (auto& tab : fTabs)
         if (tab->fGroup == id)
             closing.push_back(tab->id());
-    closeTabs(closing);
+    if (closing.empty())
+        return;
+    StripChange change(*this, "Close Group");
+    closeTogether(closing, "Closed the group's " + TabCount(closing.size()));
 }
 
 Tab* Window::newTabInGroup(int64_t id)
@@ -1268,6 +1271,7 @@ void Window::moveGroup(int64_t id, int index)
     while (position > pinned && position < rest.size() && rest[position - 1]->fGroup && rest[position - 1]->fGroup == rest[position]->fGroup)
         ++position;
     rest.insert(rest.begin() + position, moving.begin(), moving.end());
+    StripChange change(*this, "Move Group");
     fGroupsBusy = true;
     applyOrder(rest);
     fGroupsBusy = false;
@@ -1631,7 +1635,9 @@ std::vector<OpenTab> Window::suggestibleTabs() const
         std::string label = "Tab " + std::to_string(position);
         if (auto* container = fBrowser->findContainer(tab->container())) label += " · " + container->name;
         if (auto* parent = group(tab->group()); parent && !parent->title.empty()) label += " · " + parent->title;
-        result.push_back({static_cast<int64_t>(tab->id()), tab->url(), tab->title(), std::move(label)});
+        // Found by its own name (#712) and by the page's title.
+        result.push_back({static_cast<int64_t>(tab->id()), tab->url(), tab->name().empty() ? tab->title()
+                : tab->title().empty() ? tab->name() : tab->name() + " — " + tab->title(), std::move(label)});
     }
     return result;
 }
@@ -2916,6 +2922,11 @@ void Browser::saveSession()
             page.title = tab->fOtr ? std::string() : tab->title();
             // Back, Forward and the place on the page (#627).
             page.sessionState = tab->sessionState();
+            // The tab's own name and icon (#712).
+            if (!tab->fOtr) {
+                page.tabName = tab->fName;
+                page.tabIcon = tab->fChosenIcon;
+            }
             session.tabs.push_back(page);
             session.containers.push_back(tab->fContainer);
             session.lastUsed.push_back(tab->fLastUsed);
@@ -2964,18 +2975,7 @@ Window* Browser::webAppWindow(const std::string& id) const
 
 void Browser::openInBrowser(const std::string& url)
 {
-    auto browserWindow = [](Window* window) { return window && !window->isPrivate() && window->webApp().empty(); };
-    Window* target = browserWindow(fFocused) ? fFocused : nullptr;
-    for (auto it = fWindows.rbegin(); !target && it != fWindows.rend(); ++it)
-        if (browserWindow(it->get()))
-            target = it->get();
-    if (!target && windowFactory)
-        target = windowFactory(false);
-    if (!target)
-        return;
-    target->newTab(url, true);
-    if (target->delegate())
-        target->delegate()->presentWindow();
+    openFromOutside({ url });
 }
 
 void Browser::serviceSync()
@@ -3176,8 +3176,7 @@ void Browser::closeWindow(Window& window)
         std::vector<uint32_t> containers;
         for (auto& tab : window.tabs()) {
             if (!tab->unrecorded()) {
-                pages.push_back({ tab->restorableURL(), tab->title() });
-                pages.back().sessionState = tab->sessionState();
+                pages.push_back(closedPage(*tab));
                 containers.push_back(tab->fContainer);
             }
         }
@@ -3496,6 +3495,8 @@ Tab& Browser::insertTab(Window& window, std::unique_ptr<Tab> owned, size_t index
     // Its last use starts now (#633); a restored tab's is put back after.
     if (!tab.fLastUsed)
         tab.fLastUsed = summit::TabUseNow();
+    if (!tab.fStripKey)
+        tab.fStripKey = tab.fId;
     window.fTabs.insert(window.fTabs.begin() + index, std::move(owned));
     if (window.fDelegate)
         window.fDelegate->tabInserted(tab, index);
@@ -4220,6 +4221,7 @@ void Browser::setPinned(Tab& tab, bool pinned, std::optional<std::string> restor
     if (tab.fPinned == pinned)
         return;
     Window& window = tab.window();
+    StripChange change(window, pinned ? "Pin Tab" : "Unpin Tab");
     // To the end of the pinned tabs, or to the start of the others.
     size_t others = std::count_if(window.fTabs.begin(), window.fTabs.end(), [](auto& other) { return other->fPinned; });
     tab.fPinned = pinned;
@@ -4236,10 +4238,13 @@ void Browser::setPinned(Tab& tab, bool pinned, std::optional<std::string> restor
 
 void Browser::restoreTab(Tab& tab, const summit::WindowSession& saved, size_t index)
 {
+    StripChange quiet(tab.window(), {});
     if (index < saved.pinned) {
         setPinned(tab, true, saved.PinTarget(index));
         tab.fPinTitle = saved.PinTitle(index);
     }
+    if (index < saved.tabs.size())
+        restoreName(tab, saved.tabs[index]);
     if (index < saved.lastUsed.size() && saved.lastUsed[index] > 0)
         tab.fLastUsed = saved.lastUsed[index];
 }
@@ -4366,6 +4371,7 @@ std::vector<Tab*> Browser::reopen(const ClosedSession& session, Window* window)
         for (auto& page : session.tabs) {
             // In its container again (#634), unless that is gone.
             tabs.push_back(&openTab(*made, page.url, tabs.empty(), 0, closedContainer(page.closedWindowTabID), page.sessionState));
+            restoreName(*tabs.back(), page);
         }
         return tabs;
     }
@@ -4381,7 +4387,16 @@ std::vector<Tab*> Browser::reopen(const ClosedSession& session, Window* window)
     if (!window || session.tabs.empty())
         return { };
     Tab& tab = openTab(*window, session.tabs.front().url, true, 0, closedContainer(session.id), session.tabs.front().sessionState);
+    restoreName(tab, session.tabs.front());
+    StripChange quiet(*window, {});
     window->move(tab, session.index);
+    // The closed tab itself for Undo Tab Change (#724): not opened twice.
+    for (auto it = window->fGone.begin(); it != window->fGone.end(); ++it)
+        if (it->second.closedSession == session.id) {
+            tab.fStripKey = it->first;
+            window->fGone.erase(it);
+            break;
+        }
     return { &tab };
 }
 
@@ -6448,6 +6463,7 @@ void Browser::configurePage(Tab& tab)
     fPages->installHistoryScript(view);
     addFollowerScript(view);
     addSelectionScript(view);
+    addTabKeysScript(view);
     AddSeekRecovery(view);
     updateFollowers();
     // navigator.share() (summit#145): Tor pages have none (their settings).
@@ -6648,6 +6664,8 @@ void Browser::configurePage(Tab& tab)
             uint64_t id = GPOINTER_TO_SIZE(data);
             for (auto& window : Browser::shared().windows()) {
                 if (Tab* tab = window->find(id)) {
+                    // Closed by its page (a sign-in window): not undone (#724).
+                    StripChange quiet(*window, {});
                     window->close(*tab);
                     return;
                 }
@@ -6786,6 +6804,13 @@ void Browser::configurePage(Tab& tab)
             // Link preview (#645): a click with Preferences' modifier.
             if (webkit_navigation_action_is_user_gesture(action) && uri && button == 1 && Browser::previewClick(modifiers)
                 && tab->window().previewLink(*tab, uri)) {
+                webkit_policy_decision_ignore(decision);
+                return TRUE;
+            }
+            // The tab that already shows it (#731); a middle click opens a copy.
+            if (webkit_navigation_action_is_user_gesture(action) && uri && !background && button == 1
+                && webkit_navigation_action_get_navigation_type(action) == WEBKIT_NAVIGATION_TYPE_LINK_CLICKED
+                && Browser::shared().switchToOpenTab(uri, tab->fContainer, tab)) {
                 webkit_policy_decision_ignore(decision);
                 return TRUE;
             }
@@ -6984,6 +7009,12 @@ void Browser::configurePage(Tab& tab)
                     webkit_policy_decision_ignore(decision);
                     return TRUE;
                 }
+                // The tab that already shows it (#731).
+                if (!Browser::keyboardModifiers(modifiers) && (!method || !strcmp(method, "GET"))
+                    && Browser::shared().switchToOpenTab(target, tab->fContainer, tab)) {
+                    webkit_policy_decision_ignore(decision);
+                    return TRUE;
+                }
                 // A pinned tab's plain click to another site (#632): the
                 // pinned page stays; the link in a preview, else in a tab
                 // after the pinned ones.
@@ -7046,6 +7077,7 @@ void Browser::clearBrowsingData(int64_t since, const ClearChoices& choices, std:
     if (choices.history) {
         auto removal = historyRemoval(since);
         removal(fProfile);
+        dropTabChanges();
         fSinceLastVisit->forgetSince(since);
         updateFamiliarHosts();
         // The Privacy Report's counts say which sites were visited.
@@ -7388,6 +7420,7 @@ void Browser::forgetSite(const std::string& site)
         std::erase_if(profile.trustedCertificates, [&](const auto& certificate) { return summit::RegistrableDomain(certificate.host) == site; });
     };
     forget(fProfile);
+    dropTabChanges();
     fSinceLastVisit->forgetSite(site);
     fHttpAllowedSites.erase(site);
     fProtections->forgetBouncesSite(site);

@@ -305,6 +305,7 @@ public:
         // As the browser's own clearing: also from the profile's backup copies.
         auto removal = Browser::historyRemoval(0);
         removal(fBrowser.profile());
+        fBrowser.dropTabChanges();
         fBrowser.sinceLastVisit().forgetAll();
         fBrowser.updateFamiliarHosts();
         fBrowser.saveAndScrub(removal);
@@ -2838,8 +2839,10 @@ void Extensions::browserCommand(const json& fields)
         bool active = Bool(fields, "active", true);
         // tabs.create's cookieStoreId: the container (the engine checked it).
         Tab& created = fBrowser.openTab(*window, resolve(Text(fields, "url")), active, 0, static_cast<uint32_t>(std::max<int64_t>(0, Integer(fields, "container", 0))));
-        if (auto index = Integer(fields, "index", -1); index >= 0)
+        if (auto index = Integer(fields, "index", -1); index >= 0) {
+            StripChange quiet(*window, {});
             window->move(created, static_cast<size_t>(index));
+        }
         if (Tab* opener = tabForPage(Unsigned(fields, "opener_page_identifier")))
             fBrowser.setOpener(created, *opener);
         syncTabs();
@@ -3215,7 +3218,7 @@ void Extensions::browserCommand(const json& fields)
         for (auto& window : fBrowser.windows()) {
             for (auto& candidate : window->tabs()) {
                 if (dataUrl.empty() && candidate->url() == pageUrl)
-                    dataUrl = PngDataUrl(candidate->icon());
+                    dataUrl = PngDataUrl(candidate->siteIcon());
             }
         }
         respond("B_OK", { }, { }, json { { "dataURL", dataUrl } }.dump());

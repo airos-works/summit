@@ -890,6 +890,24 @@ they carry the run's random token and come from the page itself.
   Forward lists up to 15 pages behind or ahead, nearest first; choosing one
   goes there (`Browser::historyEntries`, `goToHistoryOffset`).
 
+## Tabs: names, Tidy Tabs and undo
+
+The rules are the shared ones of [tabs-and-links.md](tabs-and-links.md); `linux/common/TabChanges.cpp` applies them
+to a window's tabs, `BrowserWindowTabs.cpp` of each desktop shows them.
+
+- **Rename Tab…** and **Change Icon…** (#712) are in the tab menu, KDE's Edit menu and the address field's commands.
+  The dialog for the icon offers common emoji; any other, or one or two letters, can be typed (GNOME's field has the
+  desktop's emoji chooser).
+- **Tidy Tabs** (#723) is in the same places. The message that says what it did has an Undo. Name Group… suggests a
+  name for a group that has none.
+- **Undo Tab Change** (#724): the tab menu and KDE's Edit menu name the change ("Undo Close Tabs"). Ctrl+Z,
+  Ctrl+Shift+Z and Ctrl+Y do it when no text field has the keyboard. A page has the key first: one that uses it (a
+  drawing program) keeps it. A tab its own page closed (a sign-in window) is not a change. Closed tabs come back with
+  their back and forward lists, container, pin, group and name.
+- **Go to the tab that already shows a link** (#731; Preferences › General › Tabs): for plain clicks on links and for
+  links from other applications. The found tab goes to the link's place on the page (`#…`). Links from other
+  applications never open in a private window.
+
 ## Keyboard shortcuts (#642)
 
 Added 18 December 2026. Preferences › Shortcuts, as air/OS's

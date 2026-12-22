@@ -1693,6 +1693,7 @@ void BrowserWindow::buildMenus()
     }, "application-exit");
 
     auto* edit = menuBar()->addMenu(QStringLiteral("&Edit"));
+    addTabEditMenu(edit);
     add(edit, QStringLiteral("&Find…"), { QKeySequence::Find, QKeySequence(Qt::Key_Slash) }, [this] { showFindBar(true); }, "edit-find");
     add(edit, QStringLiteral("Find &Next"), { QKeySequence::FindNext }, [this] { find(true, true); });
     add(edit, QStringLiteral("Find Pre&vious"), { QKeySequence::FindPrevious }, [this] { find(false, true); });
@@ -2781,7 +2782,8 @@ void BrowserWindow::updateTab(Tab& tab)
         else if (tab.muted())
             title = QStringLiteral("🔇 ") + title;
     }
-    m_tabBar->setTabText(index, title);
+    // "&" is a letter of the title, not a mnemonic.
+    m_tabBar->setTabText(index, title.replace(QLatin1Char('&'), QStringLiteral("&&")));
     const auto* container = browser().findContainer(tab.container());
     QString tooltip = container ? qt(tab.displayTitle() + " — " + container->name) : qt(tab.displayTitle());
     if (unread.count > 0)
@@ -3373,7 +3375,14 @@ QAction* BrowserWindow::commandAction(std::string_view id) const
         {"share", "Share"}, {"install-app", "Install as App"}, {"vertical-tabs", "Vertical Tabs"},
         {"bookmarks-bar", "Bookmarks Bar"}, {"compact-mode", "Compact Mode"}, {"focus-mode", "Focus Mode"},
         {"task-manager", "Task Manager"}, {"lock-private-windows", "Lock Private Windows"}, {"preferences", "Configure Summit"},
+        {"next-tab", "Next Tab"}, {"previous-tab", "Previous Tab"}, {"rename-tab", "Rename Tab"}, {"tab-icon", "Change Tab Icon"},
+        {"tidy-tabs", "Tidy Tabs"},
     };
+    // Whose texts say what they undo.
+    if (id == "undo-tabs") return m_undoTabs;
+    if (id == "redo-tabs") return m_redoTabs;
+    if (id == "back") return m_back;
+    if (id == "forward") return m_forward;
     // The toolbar's, whose texts change with the page.
     if (id == "reader") return m_reader;
     if (id == "reload") return m_reload && m_reload->text() == QStringLiteral("Reload") ? m_reload : nullptr;
@@ -3855,6 +3864,7 @@ void BrowserWindow::showTabMenu(Tab* tab, const QPoint& global)
         if (auto* tab = m_model->find(id))
             browser().setPinned(*tab, !tab->pinned());
     });
+    addTabNameMenu(menu, id);
     if (tab->pinned() && !tab->offTheRecord() && tab->pinTarget() != tab->url()) {
         if (!tab->pinTarget().empty())
             menu.addAction(QStringLiteral("Back to Pinned Page · ") + qt(summit::AddressHost(tab->pinTarget())), this, [this, id] {
@@ -3935,7 +3945,7 @@ void BrowserWindow::showTabMenu(Tab* tab, const QPoint& global)
     for (const auto& other : m_model->tabs()) {
         if (other.get() == tab)
             continue;
-        QString label = qt(other->title().empty() ? (other->url().empty() ? std::string("New Tab") : other->url()) : other->title());
+        QString label = qt(other->displayTitle());
         if (label.size() > 60)
             label = label.left(57) + QStringLiteral("…");
         const uint64_t otherId = other->id();
@@ -4005,12 +4015,13 @@ void BrowserWindow::showTabMenu(Tab* tab, const QPoint& global)
         groupMenu->addAction(QStringLiteral("Ungroup"), this, [this, groupId] { m_model->ungroupAll(groupId); });
         groupMenu->addAction(QStringLiteral("Close Group"), this, [this, groupId] { m_model->closeGroup(groupId); });
     }
+    addTabUndoMenu(menu);
     menu.addSeparator();
     auto* move = menu.addAction(QStringLiteral("Move Tab to New Window"), this, [this, id] {
         auto* tab = m_model->find(id);
         if (!tab || m_model->tabs().size() < 2)
             return;
-        auto* window = new BrowserWindow(m_model->isPrivate());
+        auto* window = new BrowserWindow(m_model->isPrivate(), m_model->isTor());
         if (browser().transferTab(*tab, window->window(), 0))
             window->show();
         else
@@ -5646,7 +5657,9 @@ void BrowserWindow::nameGroup(int64_t id)
     if (!group)
         return;
     bool ok = false;
-    const QString title = QInputDialog::getText(this, QStringLiteral("Name Group"), QStringLiteral("Group name:"), QLineEdit::Normal, qt(group->title), &ok);
+    const QString title = QInputDialog::getText(this, QStringLiteral("Name Group"), QStringLiteral("Group name:"), QLineEdit::Normal,
+        // A new group's, from what its tabs share (#723).
+        qt(group->title.empty() ? m_model->suggestedGroupName(id) : group->title), &ok);
     if (ok)
         m_model->updateGroup(id, title.toStdString(), std::nullopt, std::nullopt);
 }

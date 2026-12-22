@@ -175,6 +175,19 @@ public:
     void closeLinkPreview(summit::desktop::Tab&) override;
     // Edit Pin… (#632): the pin's name and address.
     void editPin(uint64_t tab);
+    // Tab names and icons, Tidy Tabs and Undo Tab Change (#712, #723, #724;
+    // BrowserWindowTabs.cpp).
+    void addTabEditMenu(QMenu*);
+    void addTabNameMenu(QMenu&, uint64_t tab);
+    void addTabUndoMenu(QMenu&);
+    void askTabName(uint64_t tab);
+    void askTabIcon(uint64_t tab);
+    void tidyTabs();
+    void undoTabs(bool redo);
+    bool draggingTab() const override;
+    void tabChangeUndone() override;
+    QAction* m_undoTabs = nullptr;
+    QAction* m_redoTabs = nullptr;
     // The link preview (#645): its card over the pages, and its bar.
     void layoutPreview();
     void updatePreviewBar();
@@ -223,6 +236,7 @@ public:
 
 protected:
     void closeEvent(QCloseEvent*) override;
+    void keyPressEvent(QKeyEvent*) override;
     void showEvent(QShowEvent*) override;
     void resizeEvent(QResizeEvent*) override;
     void roundTorSize();

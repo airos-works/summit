@@ -10,6 +10,7 @@
 #include "WebViewWidget.h"
 
 #include "core/Address.h"
+#include "core/TabOrganizer.h"
 #include "core/UserAgent.h"
 
 #include <sys/stat.h>
@@ -194,16 +195,8 @@ void enterBackground()
 
 void openUrls(const std::vector<std::string>& urls)
 {
-    BrowserWindow* window = activeWindow();
-    if (!window) {
-        window = new BrowserWindow(false);
-        window->show();
-    }
-    for (size_t i = 0; i < urls.size(); ++i)
-        window->window().newTab(urls[i], i == 0);
-    window->raise();
-    window->activateWindow();
-    safeModeNotice(window);
+    if (auto* window = Browser::shared().openFromOutside(urls))
+        safeModeNotice(dynamic_cast<BrowserWindow*>(window->delegate()));
 }
 
 } // namespace
@@ -335,6 +328,13 @@ void showPreferences(QWidget* parent, const std::string& page)
                 static constexpr summit::PinnedClose choices[] = { summit::PinnedClose::Reset, summit::PinnedClose::Unload, summit::PinnedClose::Close };
                 if (index >= 0 && static_cast<size_t>(index) < std::size(choices))
                     Browser::shared().profile().tabPreferences.pinnedClose = summit::PinnedCloseName(choices[index]);
+            });
+        choice(QStringLiteral("Go to the tab that already shows a link:"),
+            { QStringLiteral("Off"), QStringLiteral("In this window"), QStringLiteral("In all windows") },
+            static_cast<int>(summit::ParseSwitchToOpen(preferences.switchToOpen)), [](int index) {
+                static constexpr summit::SwitchToOpen choices[] = { summit::SwitchToOpen::Off, summit::SwitchToOpen::Window, summit::SwitchToOpen::Everywhere };
+                if (index >= 0 && static_cast<size_t>(index) < std::size(choices))
+                    Browser::shared().profile().tabPreferences.switchToOpen = summit::SwitchToOpenName(choices[index]);
             });
         toggle(QStringLiteral("Show unread counts on pinned tabs"), preferences.unreadBadges,
             [](bool on) { Browser::shared().profile().tabPreferences.unreadBadges = on; });
