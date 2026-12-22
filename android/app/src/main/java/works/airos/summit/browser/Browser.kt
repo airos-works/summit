@@ -74,6 +74,8 @@ class Browser private constructor(private val appContext: Context) {
      * bottom of a page, by the toolbars' height): scrolling that soon after is not the person's.
      */
     private const val TOOLBARS_SETTLE_MS = 700L
+    /** How long after fullscreen the page may still be laid out and scrolled back to its place. */
+    private const val FULLSCREEN_SETTLE_MS = 1500L
     /** How long scrolling must have stopped before the page lays out again for the toolbars' new place. */
     private const val COVER_SETTLE_MS = 250L
     /** How soon after a change of the tabs the session is saved (Firefox saves it every 15 s). */
@@ -274,6 +276,9 @@ class Browser private constructor(private val appContext: Context) {
 
       override fun onExitFullscreen(view: WebView) {
         fullscreen = false
+        // The page scrolls back to its place (#668): not the person's scrolling, which hides the toolbars.
+        showToolbars()
+        scrollSettledAt = SystemClock.uptimeMillis() + FULLSCREEN_SETTLE_MS
         handler.removeCallbacksAndMessages(FULLSCREEN_ORIENTATION)
         host?.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
       }

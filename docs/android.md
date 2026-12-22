@@ -439,7 +439,8 @@ profile format matches the compiler's.
 - **Pages**: permission prompts (location, notifications) remembered per
   site in the profile, Android runtime permissions asked for when a site is
   allowed, web notifications as Android notifications, downloads into the
-  shared Downloads collection, fullscreen with the system bars hidden, error
+  shared Downloads collection, fullscreen with the system bars hidden (the
+  page is back at its scroll place, with the toolbars, afterwards; #668), error
   pages, and a page for a web process that ended.
 - **Downloads**. Tap **View** when a page starts downloading a file, or
   **⋮ › Downloads**. The badge counts transfers in the current browsing
@@ -741,6 +742,11 @@ profile format matches the compiler's.
   signature (`ExtensionPackageFacts::storeSignatureRequired`).
 - **Click to load** (#469): YouTube, Vimeo, X, Facebook, Instagram and TikTok
   embeds get air/OS's placeholders (see `docs/content-blocker.md`).
+- **Interrupted downloads** (#679). A response that ends before its
+  `Content-Length` fails the download, also when the connection was not kept
+  alive, which libsoup takes for the normal end
+  (`NetworkDataTaskSoup::didFinishDownload`; Linux too). Spaces in a
+  `Content-Disposition` name stay spaces (`ResourceResponse::platformSuggestedFilename`).
 - **Downloads** (#436): a page's second download without a tap in between
   waits behind "SITE wants to download multiple files" (Allow lets the site
   until Summit quits); file names lose bidi controls, leading dots and

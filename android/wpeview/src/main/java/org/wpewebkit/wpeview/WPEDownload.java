@@ -91,8 +91,9 @@ public final class WPEDownload {
 
     /**
      * The name the server gave the file in its {@code Content-Disposition} header, or else the last part of the
-     * address. WebKit makes it a plain name, without slashes or a dot at the start, and replaces some characters, such
-     * as spaces, with underscores. It still comes from the server: check it before using it as the name of a file.
+     * address. WebKit makes it a plain name, without slashes or a dot at the start, and replaces characters file names
+     * should not have, such as quotes, with underscores. It still comes from the server: check it before using it as
+     * the name of a file.
      */
     public @NonNull String getSuggestedFileName() { return download.getSuggestedFilename(); }
 

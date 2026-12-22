@@ -114,24 +114,11 @@ class Downloads(private val context: Context) {
 
       override fun onFinished(download: WPEDownload) {
         item.download = null
-        // The engine ends a download whose connection broke early as finished, and the piece was saved as the file
-        // (200 KB of a 5 MB one). A file well short of the length the server gave failed: a compressed response can
-        // come out a little shorter than that length, hence the margin.
-        val length = partial.length()
-        if (item.total > 0 && length + item.total / 100 < item.total) {
-          item.state = "failed"
-          item.error = "NETWORK_FAILED"
-          partial.delete()
-          Log.w("Summit", "a download ended early: $length of ${item.total} bytes")
-          tell(item, "Could not download $name: the connection ended early")
-          report("finished", item)
-          return
-        }
         // Where it came from (#436), for apps that show it (the Downloads collection's DOWNLOAD_URI and REFERER_URI);
         // never for private tabs, and not when Settings › Downloads turns it off.
         val record = !private && works.airos.summit.core.SummitCore.flag("recordDownloadOrigin")
         val mime = download.mimeType
-        item.received = length
+        item.received = partial.length()
         item.saving = true
         scope.launch {
           val (uri, path) = withContext(Dispatchers.IO) {
