@@ -519,6 +519,10 @@ struct Application {
     void applyBlocker();
     void setBlockerOff(const std::string& site, bool off);
     void applyProxy();
+    // Windows’ proxy may have changed while Summit follows it.
+    void checkProxy();
+    network::ProxySettings proxyInForce() const;
+    network::ProxySettings proxyApplied;
     void redrawWindows();
     void clearSiteData(bool everything);
     // Navigations wait until the content blocker's lists are in use (#599).

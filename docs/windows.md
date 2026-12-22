@@ -221,8 +221,9 @@ Since Last Visit, Shortcuts, History and data, and Compatibility. A change count
 * **Add Search Engine** (a command of the address field) adds the engine a page describes itself (OpenSearch, #721):
   the page fetches its own description, and the dialog shows it before anything is kept.
 * **Shortcuts → Change…** records the keys you press and says which command loses them.
-* **Network → Proxy** counts for pages, in private windows too. Tor windows always use Tor; updates, filter lists and
-  sync use Windows' proxy.
+* **Network → Proxy** counts for pages, in private windows too, and for filter lists and language files. Windows' proxy
+  is the server and the exceptions of Settings → Network & internet → Proxy, read again when a Summit window comes to
+  the front; a set-up script there is not followed. Tor windows always use Tor; updates and sync use Windows' proxy.
 
 `windows/Preferences.cpp` is the window: rows of ordinary Win32 controls, so that screen readers and high contrast
 work. `windows/PreferencePages.cpp` has the settings, one row each with the id of `src/core/SettingsIndex`. A setting

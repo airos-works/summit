@@ -151,6 +151,7 @@ public:
             return CURLE_OK;
         });
         curl_easy_setopt(easy, CURLOPT_URL, url.c_str());
+        summit::network::ApplyToCurl(easy, url);
         curl_easy_setopt(easy, CURLOPT_USERAGENT, summit::network::kBackgroundUserAgent);
         curl_easy_setopt(easy, CURLOPT_SSLVERSION, static_cast<long>(CURL_SSLVERSION_TLSv1_2));
         curl_easy_setopt(easy, CURLOPT_HTTPHEADER, headers);

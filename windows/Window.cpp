@@ -883,6 +883,7 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
     }
     case WM_ACTIVATE:
         if (!LOWORD(w)) dismiss();
+        else app.checkProxy();
         if (app.extensions) app.extensions->changed(*this);
         break;
     case WM_GETOBJECT:

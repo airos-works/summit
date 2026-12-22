@@ -139,6 +139,15 @@ int main()
     Expect(firefox && firefox->mode == "pac" && firefox->pacURL == "http://x/p.pac", "Firefox PAC URL");
     Expect(!ProxyFromExtension(nlohmann::json::parse(R"({"proxyType":"manual"})")), "manual without servers");
 
+    auto windows = ProxyFromWindows("proxy.example:8080", "*.corp.example;intranet;10.*;192.168.*;<local>");
+    Expect(windows.Manual() && windows.http == "proxy.example:8080" && windows.https == "proxy.example:8080" && windows.socks.empty(), "Windows' one proxy");
+    Expect(windows.bypass == "localhost, 127.0.0.1, ::1, .corp.example, intranet, 10.0.0.0/8, 192.168.0.0/16", "Windows' exceptions");
+    windows = ProxyFromWindows("http=a.example:3128;https=b.example:3129;ftp=c.example:21;socks=d.example", "");
+    Expect(windows.http == "a.example:3128" && windows.https == "b.example:3129" && windows.socks == "d.example:1080", "Windows' proxies by scheme");
+    Expect(ProxyFromWindows("http://proxy.example/", "").https == "proxy.example:80", "Windows' proxy with a scheme and no port");
+    Expect(ProxyFromWindows("socks5://127.0.0.1:9050", "").socks == "127.0.0.1:9050", "Windows' SOCKS proxy");
+    Expect(ProxyFromWindows("", "*.x").mode == "none" && ProxyFromWindows("bad/host:1", "").mode == "none", "Windows without a usable proxy");
+
     if (failures) {
         std::cerr << failures << " failure(s)\n";
         return 1;

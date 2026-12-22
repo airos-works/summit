@@ -13,6 +13,8 @@
 #include "core/SiteSearch.h"
 #include "core/UserAgent.h"
 #include "core/Zoom.h"
+#include <curl/curl.h>
+#include <mutex>
 #include <shellapi.h>
 #include <WebKit/WKHTTPCookieStoreRef.h>
 #include <WebKit/WKPreferencesRef.h>
@@ -352,7 +354,7 @@ PreferencePage network(Application& app)
     PreferencePage page { "network", L"Network", L"\uE839" };
     auto& rows = page.rows;
     rows.push_back(names(app, "proxy-manual", L"Proxy", proxy.mode, { { "system", L"Windows’ proxy" }, { "none", L"No proxy" }, { "manual", L"This server" } },
-        L"For pages. Tor windows always use Tor; updates, filter lists and sync use Windows’ proxy.", &Application::applyProxy));
+        L"For pages, filter lists and language files. Tor windows always use Tor; updates and sync use Windows’ proxy.", &Application::applyProxy));
     const auto server = !proxy.socks.empty() ? "socks5://" + proxy.socks : !proxy.https.empty() ? proxy.https : proxy.http;
     rows.push_back(text("proxy-server", L"Proxy server", server, L"proxy.example:8080", [&app](const std::wstring& typed) -> std::wstring {
         auto value = Trim(utf8(typed));
@@ -661,14 +663,64 @@ void Application::setBlockerOff(const std::string& site, bool off)
     schedule();
 }
 
+namespace {
+// What Summit's own downloads go through: read on their threads.
+std::mutex ownProxyLock;
+std::string ownProxy, ownBypass;
+bool ownDirect = false; // "No proxy": not the environment's either
+
+std::string internetSetting(const wchar_t* name)
+{
+    constexpr auto key = L"Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings";
+    DWORD size = 0;
+    if (RegGetValueW(HKEY_CURRENT_USER, key, name, RRF_RT_REG_SZ, nullptr, nullptr, &size) || size < sizeof(wchar_t) || size > 65536) return {};
+    std::wstring value(size / sizeof(wchar_t), L'\0');
+    if (RegGetValueW(HKEY_CURRENT_USER, key, name, RRF_RT_REG_SZ, nullptr, value.data(), &size)) return {};
+    return utf8(value.c_str());
+}
+}
+
+// The person's proxy, or Windows' when they follow that. The engine by itself
+// knows only the environment's; a set-up script (PAC) is not followed.
+network::ProxySettings Application::proxyInForce() const
+{
+    const auto& chosen = profile.network.proxy;
+    if (chosen.mode != "system") return chosen;
+    DWORD on = 0, size = sizeof(on);
+    if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings", L"ProxyEnable", RRF_RT_REG_DWORD, nullptr, &on, &size) || !on)
+        return chosen;
+    auto proxy = network::ProxyFromWindows(internetSetting(L"ProxyServer"), internetSetting(L"ProxyOverride"));
+    return proxy.Manual() ? proxy : chosen;
+}
+
+void Application::checkProxy()
+{
+    if (proxyInForce() != proxyApplied) applyProxy();
+}
+
 void Application::applyProxy()
 {
     applyPreferences(); // a proxy keeps WebRTC to relays
-    const auto& proxy = profile.network.proxy;
+    proxyApplied = proxyInForce();
+    const auto& proxy = proxyApplied;
+    const auto server = !proxy.Manual() ? std::string() : !proxy.socks.empty() && proxy.https.empty() && proxy.http.empty() ? "socks5h://" + proxy.socks
+        : "http://" + (proxy.https.empty() ? proxy.http : proxy.https);
+    {
+        std::lock_guard lock(ownProxyLock);
+        ownProxy = server;
+        ownBypass = proxy.bypass;
+        ownDirect = proxy.mode == "none";
+    }
+    network::SetCurlHook([](void* curl, const char*) {
+        std::lock_guard lock(ownProxyLock);
+        if (ownDirect) curl_easy_setopt(static_cast<CURL*>(curl), CURLOPT_PROXY, "");
+        if (ownProxy.empty()) return;
+        curl_easy_setopt(static_cast<CURL*>(curl), CURLOPT_PROXY, ownProxy.c_str());
+        curl_easy_setopt(static_cast<CURL*>(curl), CURLOPT_NOPROXY, ownBypass.c_str());
+    });
     for (auto* data : { store.get(), privateStore.get() }) {
         if (!data) continue;
         if (proxy.Manual()) {
-            const auto server = !proxy.socks.empty() ? "socks5h://" + proxy.socks : "http://" + (proxy.https.empty() ? proxy.http : proxy.https);
             auto url = adopt(WKURLCreateWithUTF8CString(server.c_str()));
             WKWebsiteDataStoreEnableCustomNetworkProxySettings(data, url.get(), wkString(wide(proxy.bypass)).get());
         } else if (proxy.mode == "none") WKWebsiteDataStoreDisableNetworkProxySettings(data);

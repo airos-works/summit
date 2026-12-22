@@ -120,6 +120,11 @@ std::string CheckProxyTimeZone(const ProxySettings&);
 // "host:port", ...}); PAC scripts and WPAD become mode "pac". nullopt for
 // what cannot be followed (nothing usable).
 std::optional<ProxySettings> ProxyFromExtension(const nlohmann::json&);
+// Windows' own proxy setting (Internet Settings' ProxyServer and
+// ProxyOverride): "host:port" for everything, or "http=…;https=…;socks=…";
+// the exceptions are names with "*" and "<local>", separated by ";". Mode
+// "manual", or "none" when nothing in it can be used.
+ProxySettings ProxyFromWindows(const std::string& server, const std::string& exceptions);
 
 // Summit's own requests (update checks, list downloads, the extension store,
 // translation models, location) take the user's proxy and secure DNS through

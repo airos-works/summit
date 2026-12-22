@@ -232,6 +232,56 @@ std::atomic<CurlHook> gCurlHook { nullptr };
 std::atomic<UpdateCurlHook> gUpdateCurlHook { nullptr };
 }
 
+ProxySettings ProxyFromWindows(const std::string& server, const std::string& exceptions)
+{
+    ProxySettings proxy;
+    proxy.mode = "none";
+    auto parts = [](const std::string& text, const char* separators, auto&& each) {
+        for (size_t at = 0; at < text.size();) {
+            const auto end = std::min(text.find_first_of(separators, at), text.size());
+            if (auto part = Trim(std::string_view(text).substr(at, end - at)); !part.empty()) each(std::move(part));
+            at = end + 1;
+        }
+    };
+    parts(server, "; ", [&](std::string entry) {
+        std::string scheme;
+        if (const auto equals = entry.find('='); equals != entry.npos) {
+            scheme = Lower(Trim(std::string_view(entry).substr(0, equals)));
+            entry = Trim(std::string_view(entry).substr(equals + 1));
+        }
+        if (const auto slashes = entry.find("://"); slashes != entry.npos) {
+            if (Lower(entry.substr(0, slashes)).starts_with("socks") && scheme.empty()) scheme = "socks";
+            entry.erase(0, slashes + 3);
+        }
+        while (entry.ends_with('/')) entry.pop_back();
+        // Without a port it is 80, as in Windows.
+        const auto address = entry.rfind(']');
+        if (entry.find(':', address == entry.npos ? 0 : address) == entry.npos) entry += scheme == "socks" ? ":1080" : ":80";
+        if (!ValidHostPort(entry)) return;
+        if (scheme.empty()) proxy.http = proxy.https = entry;
+        else if (scheme == "http") proxy.http = entry;
+        else if (scheme == "https") proxy.https = entry;
+        else if (scheme == "socks") proxy.socks = entry;
+    });
+    if (!proxy.http.empty() || !proxy.https.empty() || !proxy.socks.empty()) proxy.mode = "manual";
+    parts(exceptions, "; ", [&](std::string entry) {
+        if (const auto slashes = entry.find("://"); slashes != entry.npos) entry.erase(0, slashes + 3);
+        // Names without a dot, which no rule of ours can say.
+        if (entry.empty() || entry.starts_with('<')) return;
+        if (entry.ends_with(".*") && entry.find_first_not_of("0123456789.") == entry.size() - 1) {
+            // "192.168.*" is a network.
+            entry.resize(entry.size() - 2);
+            int given = 1 + int(std::count(entry.begin(), entry.end(), '.'));
+            if (given > 3) return;
+            for (int i = given; i < 4; ++i) entry += ".0";
+            entry += "/" + std::to_string(given * 8);
+        } else if (entry.starts_with("*.")) entry.erase(0, 1);
+        if (entry.find('*') != entry.npos) return;
+        proxy.bypass += ", " + entry;
+    });
+    return proxy;
+}
+
 void SetCurlHook(CurlHook hook)
 {
     gCurlHook.store(hook);
