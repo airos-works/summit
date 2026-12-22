@@ -47,6 +47,14 @@ std::optional<std::vector<std::wstring>> askForm(HWND owner, const std::wstring&
 bool askQuestion(HWND owner, const std::wstring& title, const std::wstring& text, const std::wstring& accept,
     const wchar_t* optionText = nullptr, bool* option = nullptr);
 
+// Asks for a keyboard shortcut for a command: the keys as core/Shortcuts.h
+// writes them, or nullopt when cancelled. `conflict` says what saving does.
+std::optional<std::string> askShortcut(HWND owner, const std::wstring& command, std::function<std::wstring(const std::string&)> conflict);
+
+// What an empty text field says, in a colour that can be read in the dark
+// too (EM_SETCUEBANNER's cannot).
+void setCue(HWND edit, const std::wstring& text);
+
 // Dark mode for pop-up menus, dialogs and common controls.
 bool darkMode();
 void allowDarkMenus();

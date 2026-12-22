@@ -559,12 +559,12 @@ void Window::command(unsigned id)
     case OwnConnections:
         MessageBoxW(hwnd,
             L"Summit checks github.com for signed updates once a day while a regular window is open. "
-            L"Turn off Automatically install updates in Settings to stop these checks.\n\n"
+            L"Turn off Automatically install updates in Preferences to stop these checks.\n\n"
             L"Filter lists refresh on each list’s schedule. Summit gets signed lists from github.com. "
             L"Publishers supply lists without a hosted copy and fallback downloads. "
-            L"Choose Block ads and trackers → Off in regular windows. Private windows still use protection.\n\n"
+            L"Set Block ads and trackers to Off in Preferences to stop these in regular windows. Private windows still use protection.\n\n"
             L"If you connect a Sync vault, Summit checks the storage provider you chose for encrypted changes. "
-            L"Disconnect the vault in Settings → Summit Sync to stop.",
+            L"Disconnect the vault in Summit Sync to stop.",
             L"Summit’s own connections", MB_ICONINFORMATION);
         break;
     case CheckUpdates: update(hwnd, false); break;
@@ -645,7 +645,6 @@ bool Window::handle(MSG& msg)
         case 'R': if (shift) id = RefreshFromOrigin; break;
         case 'G': id = shift ? FindPrev : FindNext; break;
         case 'O': id = OpenFile; break;
-        case VK_TAB: id = shift ? PreviousTab : NextTab; break;
         case VK_NEXT: id = shift ? MoveTabForward : NextTab; break;
         case VK_PRIOR: id = shift ? MoveTabBack : PreviousTab; break;
         case VK_F4: id = CloseTab; break;

@@ -1,5 +1,6 @@
 #include "Browser.h"
 #include "Palette.h"
+#include "Preferences.h"
 #include "core/Bangs.h"
 #include "Extensions.h"
 #include "Menu.h"
@@ -253,8 +254,6 @@ Application::Application()
     // profile's WebRTC IP handling policy (#339).
     WKPreferencesSetMediaDevicesEnabled(preferences.get(), true);
     WKPreferencesSetBoolValueForKeyForTesting(preferences.get(), true, wkString(L"ScreenCaptureEnabled").get());
-    WKPreferencesSetUInt32ValueForKeyForTesting(preferences.get(), summit::WebRTCIPPolicyInForce(profile, false),
-        wkString(L"WebRTCIPHandlingPolicySummit").get());
     // Tests: the engine's own camera and microphone (a test pattern and a tone).
     if (GetEnvironmentVariableW(L"SUMMIT_TEST_MOCK_CAPTURE", nullptr, 0))
         WKPreferencesSetMockCaptureDevicesEnabled(preferences.get(), true);
@@ -264,6 +263,7 @@ Application::Application()
         WKPreferencesSetAcceleratedDrawingEnabled(preferences.get(), false);
         WKPreferencesSetExperimentalFeatureForKey(preferences.get(), false, wkString(L"UseGPUProcessForDOMRenderingEnabled").get());
     }
+    applyPreferences();
     if (startup.entry) startup.context = startup.now();
     startIcons(path.parent_path() / L"Icons");
     startBlocker();
@@ -315,8 +315,10 @@ WKWebsiteDataStoreRef Application::dataStore(bool privateMode, bool torMode)
         }
         return torStore.get();
     }
-    if (privateMode && !privateStore)
+    if (privateMode && !privateStore) {
         privateStore = adopt(WKWebsiteDataStoreCreateNonPersistentDataStore());
+        applyProxy();
+    }
     if (!privateMode && !store) {
         auto options = adopt(WKWebsiteDataStoreConfigurationCreate());
         auto location = [this](const wchar_t* name) {
@@ -331,6 +333,7 @@ WKWebsiteDataStoreRef Application::dataStore(bool privateMode, bool torMode)
         WKWebsiteDataStoreConfigurationSetServiceWorkerRegistrationDirectory(options.get(), location(L"ServiceWorkers").get());
         WKWebsiteDataStoreConfigurationSetResourceLoadStatisticsDirectory(options.get(), location(L"ResourceLoadStatistics").get());
         store = adopt(WKWebsiteDataStoreCreateWithConfiguration(options.get()));
+        applyProxy();
     }
     return privateMode ? privateStore.get() : store.get();
 }
@@ -345,6 +348,12 @@ Owned<WKPageConfigurationRef> Application::configuration(bool privateMode, bool 
         // resolver, around tor. Summit's switch for connecting ahead (#416)
         // covers rel=dns-prefetch; the engine has no DNS prefetching setting.
         torPreferences = adopt(WKPreferencesCreateCopy(preferences.get()));
+        // Tor windows are all alike: nothing the person set for pages.
+        WKPreferencesSetMinimumFontSize(torPreferences.get(), 0);
+        for (auto key : { L"ForcedPrefersReducedMotionAccessibilityValue", L"ForcedPrefersContrastAccessibilityValue" })
+            WKPreferencesSetUInt32ValueForKeyForTesting(torPreferences.get(), 0, wkString(key).get());
+        for (auto key : { L"CaretBrowsingEnabled", L"LinkPrefetchEnabled", L"SpeculationRulesPrefetchEnabled", L"LinkPreconnectEarlyHintsEnabled" })
+            WKPreferencesSetBoolValueForKeyForTesting(torPreferences.get(), false, wkString(key).get());
         WKPreferencesSetBoolValueForKeyForTesting(torPreferences.get(), false, wkString(L"LinkPreconnect").get());
         // Nothing that connects outside tor or shows the person (#606): no
         // WebRTC, cameras, microphones or screen sharing.
@@ -352,7 +361,7 @@ Owned<WKPageConfigurationRef> Application::configuration(bool privateMode, bool 
         WKPreferencesSetMediaDevicesEnabled(torPreferences.get(), false);
         WKPreferencesSetBoolValueForKeyForTesting(torPreferences.get(), false, wkString(L"ScreenCaptureEnabled").get());
     }
-    WKPageConfigurationSetPreferences(config.get(), torMode ? torPreferences.get() : preferences.get());
+    WKPageConfigurationSetPreferences(config.get(), torMode ? torPreferences.get() : privateMode ? privatePreferences.get() : preferences.get());
     if (sync && !privateMode) sync->configure(config.get());
     else {
         if (!pageScripts) {
@@ -592,6 +601,7 @@ int Application::run(std::wstring_view argument)
     });
     WKViewRunMessageLoop([](MSG* message) {
         if (!message->hwnd) return false;
+        if (preferencesMessage(*message)) return true;
         auto root = GetAncestor(message->hwnd, GA_ROOT);
         for (const auto& window : application->windows)
             if (window->hwnd == root || window->palette->list == root) return window->handle(*message);

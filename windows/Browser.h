@@ -66,7 +66,7 @@ enum Command : unsigned {
     AddressField, FindField, TabList, CloudSync, SavedSignIns, OwnConnections, ExtensionMenu, ManageExtensions,
     DismissNotice, StopCapture, ForgetCapture, TorWindow, TorMenu, TorNewCircuits, TorEndSession,
     // Tabs (Tabs.cpp, Strip.cpp; #743).
-    UndoTabs = 180, RedoTabs, ScrollTop, ScrollBottom, CopyAddress, CopyCleanLink, CopyMarkdown, EmailPage,
+    UndoTabs = 180, RedoTabs, ScrollTop, ScrollBottom, CopyAddress, CopyCleanLink, CopyMarkdown, EmailPage, Preferences,
     DuplicateTab, PinTab, MuteTab, GroupTab, MoveTabBack, MoveTabForward, CloseOtherTabs, CloseDuplicateTabs, SortBySite, SortByTitle,
     UnloadOtherTabs, VerticalTabs, SidebarCollapse, ToastAction, DismissToast, TabMenu, FocusStrip,
     TorBridges = 900, CloseUnused = 950,
@@ -353,7 +353,7 @@ struct Application {
     bool writable = true, restoring = false;
     std::vector<std::unique_ptr<Window>> windows;
     Owned<WKContextRef> context;
-    Owned<WKPreferencesRef> preferences;
+    Owned<WKPreferencesRef> preferences, privatePreferences;
     Owned<WKWebsiteDataStoreRef> store, privateStore;
     // For pages without Sync's controller (private windows, a read-only profile).
     Owned<WKUserContentControllerRef> pageScripts;
@@ -390,6 +390,16 @@ struct Application {
     void startBlocker();
     void startBlockerService();
     void setBlocker();
+    void setBlockerSite(const std::string& site, bool off);
+    // PreferencePages.cpp: a setting takes effect in the open windows.
+    void applySearch();
+    void applyPreferences();
+    void applyZoom();
+    void applyBlocker();
+    void setBlockerOff(const std::string& site, bool off);
+    void applyProxy();
+    void redrawWindows();
+    void clearSiteData(bool everything);
     // Navigations wait until the content blocker's lists are in use (#599).
     struct HeldNavigation {
         WKPageRef page;

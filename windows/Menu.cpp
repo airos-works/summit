@@ -1,4 +1,5 @@
 #include "Menu.h"
+#include "Browser.h"
 #include <algorithm>
 #include <commctrl.h>
 #include <dwmapi.h>
@@ -117,6 +118,37 @@ LRESULT dialogColor(UINT message, WPARAM w, LPARAM, bool dark)
     return reinterpret_cast<LRESULT>(input ? field : back);
 }
 
+static LRESULT CALLBACK cueProc(HWND edit, UINT message, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR data)
+{
+    auto* text = reinterpret_cast<std::wstring*>(data);
+    if (message == WM_NCDESTROY) {
+        RemoveWindowSubclass(edit, cueProc, 7);
+        delete text;
+        return DefSubclassProc(edit, message, w, l);
+    }
+    const auto result = DefSubclassProc(edit, message, w, l);
+    if (message != WM_PAINT || GetWindowTextLengthW(edit)) return result;
+    HideCaret(edit);
+    auto dc = GetDC(edit);
+    RECT client;
+    SendMessageW(edit, EM_GETRECT, 0, reinterpret_cast<LPARAM>(&client));
+    SendMessageW(GetParent(edit), IsWindowEnabled(edit) ? WM_CTLCOLOREDIT : WM_CTLCOLORSTATIC, reinterpret_cast<WPARAM>(dc), reinterpret_cast<LPARAM>(edit));
+    SetTextColor(dc, mix(GetBkColor(dc), GetTextColor(dc), 62));
+    SetBkMode(dc, TRANSPARENT);
+    auto old = SelectObject(dc, reinterpret_cast<HFONT>(SendMessageW(edit, WM_GETFONT, 0, 0)));
+    client.left += LOWORD(SendMessageW(edit, EM_GETMARGINS, 0, 0));
+    DrawTextW(dc, text->c_str(), -1, &client, DT_LEFT | DT_TOP | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
+    SelectObject(dc, old);
+    ReleaseDC(edit, dc);
+    ShowCaret(edit);
+    return result;
+}
+
+void setCue(HWND edit, const std::wstring& text)
+{
+    if (!text.empty()) SetWindowSubclass(edit, cueProc, 7, reinterpret_cast<DWORD_PTR>(new std::wstring(text)));
+}
+
 // ---- Forms ----
 
 namespace {
@@ -128,6 +160,8 @@ struct Form {
     bool option = false, question = false, dark = false;
     HFONT font = nullptr;
     UINT dpi = 96;
+    HWND textControl = nullptr;
+    void (*ready)(HWND dialog, HWND text) = nullptr;
 };
 constexpr int firstField = 100, optionID = 90;
 
@@ -153,7 +187,7 @@ void layoutForm(HWND dialog, Form& form)
     };
     if (!form.text.empty()) {
         const int h = height(form.text);
-        add(0, L"STATIC", form.text, SS_NOPREFIX, margin, y, width - 2 * margin, h, -1);
+        form.textControl = add(0, L"STATIC", form.text, SS_NOPREFIX, margin, y, width - 2 * margin, h, -1);
         y += h + px(14);
     }
     for (size_t i = 0; i < form.fields.size(); ++i) {
@@ -161,7 +195,7 @@ void layoutForm(HWND dialog, Form& form)
         y += px(21);
         auto edit = add(WS_EX_CLIENTEDGE, L"EDIT", form.fields[i].value, WS_TABSTOP | ES_AUTOHSCROLL, margin, y, width - 2 * margin, px(26), firstField + int(i));
         SendMessageW(edit, EM_SETLIMITTEXT, form.fields[i].limit, 0);
-        SendMessageW(edit, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(form.fields[i].hint.c_str()));
+        setCue(edit, form.fields[i].hint);
         y += px(36);
     }
     if (form.optionText) {
@@ -198,6 +232,7 @@ INT_PTR CALLBACK formProc(HWND dialog, UINT message, WPARAM w, LPARAM l)
         SetWindowTextW(dialog, form->title.c_str());
         layoutForm(dialog, *form);
         themeDialog(dialog, form->dark);
+        if (form->ready) form->ready(dialog, form->textControl);
         auto first = GetDlgItem(dialog, form->fields.empty() ? (form->question ? IDCANCEL : IDOK) : firstField);
         SetFocus(first);
         if (!form->fields.empty()) SendMessageW(first, EM_SETSEL, 0, -1);
@@ -279,6 +314,64 @@ bool askQuestion(HWND owner, const std::wstring& title, const std::wstring& text
     const bool accepted = runForm(owner, form);
     if (option) *option = form.option;
     return accepted;
+}
+
+// ---- Shortcut recorder ----
+
+namespace {
+struct Recorder {
+    HWND dialog = nullptr, said = nullptr;
+    std::string keys;
+    std::function<std::wstring(const std::string&)> conflict;
+};
+// The field takes every key but Tab, Enter and Escape without Ctrl.
+LRESULT CALLBACK recorderProc(HWND edit, UINT message, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR data)
+{
+    auto& recorder = *reinterpret_cast<Recorder*>(data);
+    switch (message) {
+    case WM_GETDLGCODE:
+        if (GetKeyState(VK_CONTROL) < 0) return DLGC_WANTALLKEYS;
+        return DefSubclassProc(edit, message, w, l) & ~DLGC_HASSETSEL;
+    case WM_KEYDOWN: case WM_SYSKEYDOWN: {
+        MSG msg { edit, message, w, l };
+        const auto keys = pressedKeys(msg);
+        if (keys.empty()) {
+            if (w != VK_CONTROL && w != VK_SHIFT && w != VK_MENU) SetWindowTextW(recorder.said, L"A shortcut has Ctrl and another key.");
+            return 0;
+        }
+        recorder.keys = keys;
+        SetWindowTextW(edit, shortcutLabel(keys).c_str());
+        SetWindowTextW(recorder.said, recorder.conflict(keys).c_str());
+        return 0;
+    }
+    case WM_CHAR: case WM_SYSCHAR: case WM_CONTEXTMENU: case WM_PASTE: return 0;
+    case WM_NCDESTROY: RemoveWindowSubclass(edit, recorderProc, 1); break;
+    }
+    return DefSubclassProc(edit, message, w, l);
+}
+Recorder* recording;
+}
+
+std::optional<std::string> askShortcut(HWND owner, const std::wstring& command, std::function<std::wstring(const std::string&)> conflict)
+{
+    Recorder recorder;
+    recorder.conflict = std::move(conflict);
+    recording = &recorder;
+    Form form;
+    form.title = L"Shortcut for " + command;
+    form.accept = L"Save";
+    form.fields = { { L"Press the new keys, such as Ctrl+Shift+Y", L"", L"Ctrl+…" } };
+    form.text = L" \n ";
+    form.ready = [](HWND dialog, HWND text) {
+        recording->dialog = dialog;
+        recording->said = text;
+        SetWindowTextW(text, L"");
+        SetWindowSubclass(GetDlgItem(dialog, firstField), recorderProc, 1, reinterpret_cast<DWORD_PTR>(recording));
+    };
+    const bool saved = runForm(owner, form);
+    recording = nullptr;
+    if (!saved || recorder.keys.empty()) return std::nullopt;
+    return recorder.keys;
 }
 
 } // namespace summit::win

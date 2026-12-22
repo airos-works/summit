@@ -176,6 +176,13 @@ void WinSinceLastVisit::menu(HMENU settings, bool enabled)
     add(root, SinceLastVisitStopAll, L"Stop tracking all pages…", enabled && !pages.empty());
 }
 
+std::vector<std::string> WinSinceLastVisit::tracked() const
+{
+    std::vector<std::string> keys;
+    for (const auto& page : store->Pages()) keys.push_back(page.key);
+    return keys;
+}
+
 bool WinSinceLastVisit::command(unsigned id, Tab* current)
 {
     auto& preferences = app.profile.sinceLastVisit;

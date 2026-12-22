@@ -261,7 +261,8 @@ void Tab::setZoom(double value)
 {
     if (!page) return;
     zoom = std::clamp(value, kMinimumZoom, kMaximumZoom);
-    WKPageSetPageZoomFactor(page, zoom);
+    if (window.app.profile.zoomTextOnly) WKPageSetPageAndTextZoomFactors(page, 1, zoom);
+    else WKPageSetPageAndTextZoomFactors(page, zoom, 1);
 }
 
 void Tab::changed()

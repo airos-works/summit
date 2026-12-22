@@ -207,8 +207,12 @@ void Application::startBlocker()
     auto& service = ContentBlockerService::Shared();
     service.SetPlatform(std::make_unique<WindowsBlocker>());
     setBlocker();
-    for (auto& site : profile.contentBlockingOff)
-        webkit_summit_content_blocker_set_site_policy("content-blocker", site.c_str(), 0);
+    for (auto& site : profile.contentBlockingOff) setBlockerSite(site, true);
+}
+
+void Application::setBlockerSite(const std::string& site, bool off)
+{
+    webkit_summit_content_blocker_set_site_policy("content-blocker", site.c_str(), off ? 0 : -1);
 }
 
 void Application::startBlockerService()

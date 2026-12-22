@@ -1,4 +1,5 @@
 #include "Browser.h"
+#include "Preferences.h"
 #include "core/Commands.h"
 #include "core/PageLinks.h"
 #include "core/LinkPrivacy.h"
@@ -24,6 +25,7 @@ constexpr Entry entries[] = {
     { "show-bookmarks", BookmarksMenu }, { "show-history", HistoryMenu }, { "clear-history", ClearHistory }, { "downloads", Downloads },
     { "extensions", ManageExtensions }, { "copy-address", CopyAddress }, { "copy-clean-link", CopyCleanLink },
     { "copy-markdown", CopyMarkdown }, { "email-page", EmailPage }, { "vertical-tabs", VerticalTabs },
+    { "preferences", Preferences },
 };
 
 // Copy Clean Link's lists, read when it is first used.
@@ -51,7 +53,8 @@ std::string builtIn(const wchar_t* name)
 void startCommands()
 {
     // Where Windows browsers have other keys than the registry.
-    shortcuts::SetFrontEndDefaults({ { "show-history", "Mod+H" }, { "extensions", "Mod+Shift+X" }, { "clear-history", "Mod+Shift+Delete" } });
+    shortcuts::SetFrontEndDefaults({ { "show-history", "Mod+H" }, { "extensions", "Mod+Shift+X" }, { "clear-history", "Mod+Shift+Delete" },
+        { "next-tab", "Mod+Tab" }, { "previous-tab", "Mod+Shift+Tab" } });
 }
 
 unsigned commandNumber(std::string_view id)
@@ -156,12 +159,14 @@ bool Window::available(std::string_view id) const
     if (id == "forward") return tab()->page && WKPageCanGoForward(tab()->page);
     if (id == "reopen-closed-tab") return !privateMode && !app.profile.closedSessions.empty();
     if (id == "extensions") return !privateMode && app.extensions;
+    if (commands::IsSettings(*command)) return !preferencePageFor(commands::Section(*command)).empty();
     return commandNumber(id) != 0;
 }
 
 void Window::runCommand(std::string_view id)
 {
-    if (auto number = commandNumber(id)) command(number);
+    if (id.starts_with("settings:")) showPreferences(preferencePageFor(id.substr(9)));
+    else if (auto number = commandNumber(id)) command(number);
 }
 
 // Commands that are the same few lines everywhere; false for others.
@@ -170,6 +175,7 @@ bool Window::pageCommand(unsigned id)
     auto* current = tab();
     const auto& record = current->record;
     switch (id) {
+    case Preferences: showPreferences(); return true;
     case UndoTabs: undoTabs(false); return true;
     case RedoTabs: undoTabs(true); return true;
     case ScrollTop: runScript("window.scrollTo({top: 0})"); return true;

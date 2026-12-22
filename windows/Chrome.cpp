@@ -16,9 +16,9 @@ void Window::controls()
     };
     address = create(L"EDIT", ES_AUTOHSCROLL | WS_VISIBLE, AddressField);
     find = create(L"EDIT", ES_AUTOHSCROLL, FindField);
-    SendMessageW(address, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(L"Search the web or enter an address"));
+    setCue(address, L"Search the web or enter an address");
     SendMessageW(address, EM_SETLIMITTEXT, 65536, 0);
-    SendMessageW(find, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(L"Find on page"));
+    setCue(find, L"Find on page");
     palette = std::make_unique<Palette>(*this);
     palette->create();
     tip = CreateWindowExW(WS_EX_TOPMOST, TOOLTIPS_CLASSW, nullptr, WS_POPUP | TTS_ALWAYSTIP | TTS_NOPREFIX,
@@ -521,30 +521,12 @@ void Window::menu(unsigned kind)
         if (!privateMode && app.sinceLastVisit) app.sinceLastVisit->pageItem(root, *tab());
         if (tab()->captureChoiceSaved()) add(root, ForgetCapture, L"Forget camera and microphone choice for this site");
         separator(root);
-        auto engines = submenu(L"&Search engine");
-        unsigned engine = SearchProvider;
-        for (const auto& item : SearchEngines())
-            add(engines, engine++, wide(item.name).c_str(), true, profile.searchEngine == item.id);
-        auto blocker = submenu(L"Bloc&k ads and trackers");
-        add(blocker, BlockOff, L"Off in regular windows", true, profile.contentBlocking == "off");
-        add(blocker, BlockStandard, L"Standard", true, profile.contentBlocking == "standard");
-        add(blocker, BlockAggressive, L"Aggressive", true, profile.contentBlocking == "aggressive");
-        auto compatibility = submenu(L"&Compatibility (user agent)");
-        unsigned agent = AgentProvider;
-        for (const auto& item : UserAgentPresets())
-            add(compatibility, agent++, wide(item.name).c_str(), true, profile.userAgent == item.id);
-        auto settings = submenu(L"S&ettings");
         if (!privateMode) {
-            add(settings, ManageExtensions, L"Manage e&xtensions…\tCtrl+Shift+X", !!app.extensions);
-            add(settings, CloudSync, L"Summit &Sync…", !!app.sync);
-            add(settings, SavedSignIns, L"Saved sign-ins…", !!app.sync);
-            separator(settings);
+            add(root, ManageExtensions, L"E&xtensions…\tCtrl+Shift+X", !!app.extensions);
+            add(root, SavedSignIns, L"Saved sign-&ins…", !!app.sync);
+            add(root, CloudSync, L"Summit S&ync…", !!app.sync);
         }
-        if (!privateMode && app.sinceLastVisit) app.sinceLastVisit->menu(settings, true);
-        add(settings, RestoreSession, L"Restore tabs on startup", true, profile.restoreSession);
-        add(settings, AutoUpdate, L"Automatically install updates", true, profile.checkForUpdates);
-        add(settings, OwnConnections, L"Summit’s own &connections…");
-        add(settings, DefaultBrowser, L"Choose default browser…");
+        add(root, Preferences, L"P&references…\tCtrl+,");
         add(root, CheckUpdates, L"Check for &updates…");
         add(root, About, L"&About Summit");
         add(root, Exit, L"Close window\tAlt+F4");

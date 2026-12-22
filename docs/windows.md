@@ -64,13 +64,13 @@ that directory. Quit Summit before uninstalling.
 ## Using the preview
 
 * Ctrl+L selects the address bar. Type a URL or a search, or choose a
-  suggestion from your bookmarks and history. The toolbar menu lets you
-  change search engines.
+  suggestion from your bookmarks and history. [Preferences](#preferences) has
+  the search engines.
 * Opening a link from another Windows application sends it to the running
   browser. The launcher can do this without loading WebKit again. If the
   front window is private, the link opens in a regular window.
 * Ctrl+T opens a tab, Ctrl+W closes it and Ctrl+Shift+T reopens it. Turn
-  on **Settings → Restore tabs on startup** to remember windows between runs.
+  on **Preferences → General → Restore tabs on startup** to remember windows between runs.
   Restored background tabs wait until you select them to create a WebKit view.
 * Ctrl+H opens the history search. Filter by title, address or local time.
   Each page shows up to 100 visits. Enter opens the selected result.
@@ -95,7 +95,7 @@ that directory. Quit Summit before uninstalling.
   answer. Tor windows can't use cameras, microphones, screens or WebRTC.
 * Ctrl+Shift+X opens [Manage extensions](#extensions) in a regular window.
   Alt+X opens the toolbar menu with actions for the current tab.
-* **Settings → Summit Sync** connects your normal profile to an
+* **Summit Sync…** in the toolbar menu connects your normal profile to an
   [encrypted vault on your drive](sync.md). You can opt in to addresses,
   form history, website passwords and eligible Summit passkeys. Unlock
   sync and reload the page to use saved details. Use **Saved sign-ins**
@@ -103,8 +103,8 @@ that directory. Quit Summit before uninstalling.
   for your user with DPAPI. Passkey requests requiring local user
   verification need Windows Hello. Hardware keys and credentials from
   other managers stay outside Summit Sync.
-* **Block ads and trackers** switches between standard and aggressive rules.
-  **Compatibility (user agent)** offers the shared presets for sites that
+* **Preferences → Privacy → Block ads and trackers** switches between standard
+  and aggressive rules. **Compatibility** offers the shared presets for sites that
   gate access on the browser name. This changes how the browser identifies
   itself. It cannot supply a missing web API.
 
@@ -172,6 +172,30 @@ is first the next time, and Enter runs it.
 `windows/Commands.cpp` maps the ids of `src/core/Commands.cpp` to this window's commands: a command Windows gets is one
 line there, and its keys follow the registry and the profile (`src/core/Shortcuts.h`). The lists for !bangs and
 **Copy Clean Link** are built into `Summit.exe` (`windows/Data.rc.in`).
+
+## Preferences
+
+Ctrl+comma, **Preferences…** in the toolbar menu or a settings row of the address field opens the window (#746). It
+has the sections of the other desktops for what Windows has: General, Search (default and private engine, !bangs, your
+own engines), Tabs, Browsing (autoplay, text size, text cursor, reduced motion, more contrast), Privacy (blocker and
+its exceptions, WebRTC), Network (proxy, Tor bridges), Sites (permission answers and zoom levels), Sign-ins and sync,
+Since Last Visit, Shortcuts, History and data, and Compatibility. A change counts at once.
+
+* The field at the top searches titles and the other names people use for a setting ("adblock"). Enter goes to the
+  first result and marks it.
+* Ctrl+F goes to that field, Ctrl+Tab to the next section, Tab through the settings; Escape or Ctrl+W closes.
+* **Shortcuts → Change…** records the keys you press and says which command loses them.
+* **Network → Proxy** counts for pages, in private windows too. Tor windows always use Tor; updates, filter lists and
+  sync use Windows' proxy.
+
+`windows/Preferences.cpp` is the window: rows of ordinary Win32 controls, so that screen readers and high contrast
+work. `windows/PreferencePages.cpp` has the settings, one row each with the id of `src/core/SettingsIndex`. A setting
+belongs in the index with `W` too, or the test `summit_settings_index` and the address field do not know that Windows
+has it.
+
+Not on Windows, because the engine's Windows port does not enforce it yet: cross-site tracking prevention (pages still
+read cross-site cookies through `document.cookie`), secure DNS, HTTPS-only, fingerprinting protection, Global Privacy
+Control, containers and more than one profile.
 
 ## Extensions
 
