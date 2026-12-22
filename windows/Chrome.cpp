@@ -382,7 +382,7 @@ void Window::paintStart(HDC buffer, const Colors& color, Tab& shown, RECT area, 
         DrawIconEx(buffer, (width - side) / 2, y - side - px(12), icon, side, side, 0, nullptr, DI_NORMAL);
         text({ 0, y, width, y + px(53) }, largeFont, ink, privateMode ? L"Summit Private" : L"Summit");
         auto hint = privateMode ? L"History and site data stay out of your regular profile."
-            : L"Search with " + wide(CurrentSearchEngine().name) + L" or enter an address above.";
+            : L"Search with " + searchEngineName() + L" or enter an address above.";
         text({ px(16), y + px(57), width - px(16), y + px(87) }, font, soft, hint.c_str());
         text({ 0, y + px(122), width, y + px(153) }, smallFont, accent,
             L"Ctrl+L    Address bar          Ctrl+T    New tab          Ctrl+B    Bookmarks");
@@ -642,6 +642,10 @@ void Window::menu(unsigned kind)
         separator(page);
         if (!privateMode && syncsTabs(app)) appendSendMenu(page, *this);
         add(page, PopVideo, L"&Picture in Picture\tCtrl+Shift+P", web, tab()->popped);
+        separator(page);
+        add(page, JumpToSelection, L"&Jump to selection", tab()->page);
+        add(page, FindSelection, L"&Use selection for find", tab()->page);
+        add(page, EmailPage, L"&E-mail page address", web);
         add(root, MediaMenu, L"&Media controls…");
         add(root, Find, L"&Find on page\tCtrl+F", tab()->page);
         add(root, Fullscreen, L"Full screen\tF11", true, fullscreen);

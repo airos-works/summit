@@ -89,7 +89,13 @@ void Tab::configureMenu()
         }
         if (after == count) append(link.list);
         for (size_t i = 0; i < count; ++i) {
-            WKArrayAppendItem(menu.get(), WKArrayGetItemAtIndex(proposed, i));
+            const auto item = static_cast<WKContextMenuItemRef>(WKArrayGetItemAtIndex(proposed, i));
+            if (WKContextMenuItemGetTag(item) == kWKContextMenuItemTagSearchWeb) {
+                // The engine's own goes to Google, whatever was chosen.
+                Items search { tab, {} };
+                search.add((L"Search with " + tab.window.searchEngineName()).c_str(), [](Tab& tab) { tab.window.searchSelection(); });
+                append(search.list);
+            } else WKArrayAppendItem(menu.get(), item);
             if (i == after) append(link.list);
         }
         *result = menu.release();

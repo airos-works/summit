@@ -1087,8 +1087,9 @@ LRESULT PreferencesWindow::message(UINT msg, WPARAM w, LPARAM l)
         } else if (reinterpret_cast<HWND>(l) == list) InvalidateRect(list, nullptr, FALSE);
         return 0;
     case WM_CLOSE: {
-        // Windows leaves no window active when one of the controls had the focus.
-        const bool active = GetForegroundWindow() == hwnd;
+        // Windows leaves no window active when a screen reader used one of the
+        // controls, which is then in front itself.
+        const bool active = GetAncestor(GetForegroundWindow(), GA_ROOT) == hwnd;
         const auto back = cameFrom;
         DestroyWindow(hwnd); // this
         if (active && IsWindowVisible(back) && IsWindowEnabled(back)) SetForegroundWindow(back);

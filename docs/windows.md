@@ -159,6 +159,12 @@ the strip is `src/core/TabStrip`.
   ([browser-ui.md](browser-ui.md)): `TabCards.cpp`. **Show tab details** in a tab's menu opens the card with the focus.
   Pictures of pages come from the engine's `WKSummitTakeSnapshot` when a card needs one, 480 x 300 pixels, 8 MB in all,
   in memory only; with an engine that lacks it the cards show the site's icon.
+* **Preferences → Shortcuts → Mouse** has mouse gestures (off by default), what each gesture and the two side buttons
+  do, and zooming with Ctrl and the wheel (#717, #740). While the right button is held the page gets nothing; a plain
+  click is passed on when it is released.
+* **Jump to selection**, **Use selection for find** and **E-mail page address** are in the Page menu and among the
+  commands of the address field, and can have keys. **Search with** the window's own search engine is in
+  the menu of selected text. Pop-up windows always open as tabs on Windows (#740).
 * Files and links dropped on the window open in new tabs, in the strip where they are dropped. A `.crx` or `.xpi`
   package starts the extension manager's install question (#734). Pages do not get files dropped on them yet: the
   engine's Windows port has no drag and drop.

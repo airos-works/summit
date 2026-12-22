@@ -541,8 +541,9 @@ void Window::command(unsigned id)
     case Find: showFind(true); break;
     case FindNext:
     case FindPrev:
-        if (finding) findText(id == FindPrev);
-        else showFind(true);
+        if (!finding) showFind(true);
+        // The last text, or the one Use selection for find took.
+        findText(id == FindPrev);
         break;
     case EndFind: showFind(false); break;
     case Fullscreen: toggleFullscreen(); break;
@@ -675,12 +676,13 @@ bool Window::handle(MSG& msg)
                     selectTab(id);
                     break;
                 }
-    if (cycleKey(msg)) return true;
+    if (cycleKey(msg) || mouseKey(msg)) return true;
     if (previewKey(msg)) return true;
     if (preview.frame && GetAncestor(msg.hwnd, GA_ROOT) == preview.frame && msg.message != WM_KEYDOWN && msg.message != WM_SYSKEYDOWN) return false;
     if (msg.message == WM_MOUSEWHEEL && scrollStrip(GET_WHEEL_DELTA_WPARAM(msg.wParam), { GET_X_LPARAM(msg.lParam), GET_Y_LPARAM(msg.lParam) }))
         return true;
     if (msg.message == WM_MOUSEWHEEL && (GET_KEYSTATE_WPARAM(msg.wParam) & MK_CONTROL)) {
+        if (!app.profile.mouse.wheelZoom) return false;
         command(GET_WHEEL_DELTA_WPARAM(msg.wParam) > 0 ? ZoomIn : ZoomOut);
         return true;
     }
@@ -924,6 +926,7 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
     case WM_CAPTURECHANGED:
         if (reinterpret_cast<HWND>(l) != hwnd && (drag.key || drag.resizing)) endDrag(false);
         if (reinterpret_cast<HWND>(l) != hwnd) endSplitter();
+        if (reinterpret_cast<HWND>(l) != hwnd && gesture.strokes.Active()) endGesture();
         return 0;
     case WM_CONTEXTMENU:
         if (focusKey && focusInStrip && reinterpret_cast<HWND>(w) == hwnd) {
@@ -978,7 +981,9 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
                 break;
             case EN_CHANGE: palette->typed(); break;
             }
-        } else if (reinterpret_cast<HWND>(l) == find && HIWORD(w) == EN_CHANGE) findText(false);
+        } else if (reinterpret_cast<HWND>(l) == find && HIWORD(w) == EN_CHANGE) {
+            if (!fillingFind) findText(false);
+        }
         else if (!l) command(LOWORD(w));
         return 0;
     case WM_XBUTTONUP:
@@ -1102,6 +1107,7 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
         card.reset();
         switcher.reset();
         cycle.Cancel();
+        endGesture();
         closePreview();
         tilings.clear();
         tabs.clear();

@@ -7,6 +7,7 @@
 #include "core/AddressField.h"
 #include "core/ChangeStack.h"
 #include "core/CloseQuestions.h"
+#include "core/MouseGestures.h"
 #include "core/TabSelection.h"
 #include "core/Profile.h"
 #include "core/ProfileWriter.h"
@@ -73,7 +74,7 @@ enum Command : unsigned {
     DismissNotice, StopCapture, ForgetCapture, TorWindow, TorMenu, TorNewCircuits, TorEndSession,
     // Tabs (Tabs.cpp, Strip.cpp; #743).
     UndoTabs = 180, RedoTabs, ScrollTop, ScrollBottom, CopyAddress, CopyCleanLink, CopyMarkdown, EmailPage, Preferences, AddEngine,
-    SplitView = 220, NextPane, PreviousPane, ReaderView, ReaderAlways, PopVideo, MediaMenu, TranslateMenu, TranslatePage, RenameTab, TabIcon, TidyTabs, MuteSite, MergeWindows, TabToNewWindow,
+    SplitView = 220, NextPane, PreviousPane, ReaderView, ReaderAlways, PopVideo, MediaMenu, TranslateMenu, TranslatePage, RenameTab, TabIcon, TidyTabs, MuteSite, MergeWindows, TabToNewWindow, JumpToSelection, FindSelection,
     DuplicateTab, PinTab, MuteTab, GroupTab, MoveTabBack, MoveTabForward, CloseOtherTabs, CloseDuplicateTabs, SortBySite, SortByTitle,
     UnloadOtherTabs, VerticalTabs, SidebarCollapse, ToastAction, DismissToast, TabMenu, FocusStrip,
     TorBridges = 900, CloseUnused = 950, NoticeButton = 970,
@@ -254,6 +255,7 @@ struct Window {
     HFONT font = nullptr, smallFont = nullptr, largeFont = nullptr, icons = nullptr, tinyFont = nullptr, tinyIcons = nullptr;
     HBRUSH field = nullptr;
     bool dark = false, editing = false, finding = false, fullscreen = false;
+    bool fillingFind = false; // its text comes from the page: no search yet
     Tab* fullscreenTab = nullptr;
     HWND fullscreenHint = nullptr;
     bool extensionRefresh = false;
@@ -320,6 +322,21 @@ struct Window {
     std::unique_ptr<TabCard> card;
     std::unique_ptr<TabSwitcher> switcher;
     RecentTabCycle<int64_t> cycle;
+    // Mouse.cpp (#717, #740)
+    struct Gesture {
+        mouse::Recognizer strokes; // in screen pixels at 100 %
+        HWND page = nullptr, trail = nullptr;
+        MSG press {};
+        bool swallow = false;
+    } gesture;
+    bool mouseKey(const MSG&);
+    void endGesture();
+    void paintTrail(HDC, const RECT& client);
+    void jumpToSelection();
+    void findSelection();
+    void searchSelection();
+    // What a search in this window goes to.
+    std::wstring searchEngineName() const;
     void cardHover(int64_t key);
     void cardDue();
     void cardChanged(int64_t tab);

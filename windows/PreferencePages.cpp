@@ -618,6 +618,44 @@ PreferencePage shortcutsPage(Application& app)
         { L"Remove keys", [&app, ids](int item) { shortcuts::Assign(app.profile.shortcuts, ids[size_t(item)], ""); app.schedule(); }, true },
         { L"Reset", [&app, ids](int item) { shortcuts::Reset(app.profile.shortcuts, ids[size_t(item)]); app.schedule(); }, true },
         { L"Reset All", [&app](int) { shortcuts::ResetAll(app.profile.shortcuts); app.schedule(); } } }));
+    rows.push_back(heading(L"Mouse"));
+    auto& settings = app.profile.mouse;
+    rows.push_back(toggle(app, "mouse-gestures", L"Mouse gestures", settings.gestures, L"Drawn with the right button held: left goes back, right forward, up and down scroll."));
+    rows.push_back(toggle(app, "wheel-zoom", L"Zoom with Ctrl and the wheel", settings.wheelZoom));
+    // Strokes, and the numbers of the two buttons Windows tells apart.
+    std::vector<std::string> triggers = mouse::AllStrokes();
+    triggers.insert(triggers.end(), { "4", "5" });
+    std::vector<std::wstring> actions;
+    for (const auto& trigger : triggers) {
+        const bool button = trigger == "4" || trigger == "5";
+        const auto id = button ? CommandForButton(settings, trigger[0] - '0') : CommandForStrokes(settings, trigger);
+        const auto* command = commandNumber(id) ? commands::Find(id) : nullptr;
+        actions.push_back((button ? trigger == "4" ? std::wstring(L"Button 4 (back)") : std::wstring(L"Button 5 (forward)")
+            : wide(mouse::StrokeArrows(trigger) + "  " + mouse::StrokeWords(trigger))) + L"\t" + (command ? wide(std::string(command->label)) : L"Nothing"));
+    }
+    rows.push_back(list("mouse-buttons", L"What gestures and mouse buttons do", L"Gestures work over a page. A plain right click still opens its menu.", actions, {
+        { L"Change…", [&app, triggers](int item) {
+            const auto trigger = triggers[size_t(item)];
+            auto set = [&app, trigger](const std::string& id) {
+                if (trigger == "4" || trigger == "5") mouse::SetButton(app.profile.mouse, trigger[0] - '0', id);
+                else mouse::SetStrokes(app.profile.mouse, trigger, id);
+                app.schedule();
+            };
+            PopupMenu menu;
+            menu.add(L"Nothing", [set] { set(""); });
+            menu.separator();
+            for (const auto* command : shortcuts::Editable())
+                if (commandNumber(command->id)) menu.add(PopupMenu::plain(wide(std::string(command->label))), [set, id = std::string(command->id)] { set(id); });
+            // Below its button, which has the focus.
+            RECT button {};
+            GetWindowRect(GetFocus() ? GetFocus() : owner(), &button);
+            menu.show(owner(), { button.left, button.bottom });
+        }, true },
+        { L"Reset All", [&app](int) {
+            app.profile.mouse.strokes.clear();
+            app.profile.mouse.buttons.clear();
+            app.schedule();
+        } } }));
     return page;
 }
 
