@@ -28,6 +28,7 @@
 #include "core/NetworkSettings.h"
 #include "core/PageLanguage.h"
 #include "core/TranslationModels.h"
+#include "core/AddressField.h"
 #include "core/MemorySaver.h"
 #include "core/Profile.h"
 #include "core/ReaderScripts.h"
@@ -414,7 +415,11 @@ SUMMIT_JNI(jstring, matchAddress)(JNIEnv* env, jclass, jstring typed, jint limit
             if (tab.is_object()) tabs.push_back({tab.value("id", int64_t{}), tab.value("url", ""),
                 tab.value("title", ""), tab.value("label", "")});
         }
+        // Where a typed site leads, and an e-mail address's site (#722).
+        if (!privateMode && !tor) summit::AddTypedRedirects(matches, gProfile.typedRedirects, text, limit, complete);
+        summit::AddEmailSite(matches, text, limit);
         summit::AddOpenTabs(matches, tabs, text, limit);
+        if (gProfile.openTabFirst) summit::PreferOpenTab(matches, tabs, text, limit);
         if (!tor) for (const auto& engine : summit::SearchChoices(text, privateMode))
             engines.push_back({{"id", engine.id}, {"name", engine.name}});
     }
@@ -422,6 +427,7 @@ SUMMIT_JNI(jstring, matchAddress)(JNIEnv* env, jclass, jstring typed, jint limit
     for (const auto& page : matches.pages)
         pages.push_back({{"url", page.url}, {"title", page.title},
             {"bookmark", page.kind == summit::Suggestion::Kind::Bookmark},
+            {"site", page.kind == summit::Suggestion::Kind::Site}, {"preferred", page.preferred},
             {"tabID", page.tabID}, {"label", page.label}, {"short", summit::ShortAddress(page.url)}});
     json result = {{"fill", {{"text", matches.fill.text}, {"url", matches.fill.url}}}, {"pages", pages}, {"engines", engines},
         {"engine", summit::SuggestionSearchEngine(tor, privateMode).name}, {"bang", bang}, {"bangs", bangs}};
@@ -658,6 +664,7 @@ SUMMIT_JNI(jstring, setting)(JNIEnv* env, jclass, jstring keyString)
     else if (key == "reduceMotion") value = flag(gProfile.reduceMotion);
     else if (key == "blockNotificationRequests") value = flag(gProfile.blockNotificationRequests);
     else if (key == "memorySaver") value = gProfile.memorySaver;
+    else if (key == "openTabFirst") value = gProfile.openTabFirst ? "true" : "false";
     else if (key == "switchToOpen") value = flag(gProfile.tabPreferences.switchToOpen != "off");
     else if (key == "closeUnusedHours") value = std::to_string(summit::CloseUnusedHours(gProfile.tabPreferences.closeUnusedHours));
     else if (key == "unloadWhenMemoryIsLow") value = flag(gProfile.unloadWhenMemoryIsLow);
@@ -764,6 +771,7 @@ SUMMIT_JNI(jboolean, setSetting)(JNIEnv* env, jclass, jstring keyString, jstring
     else if (key == "savePasswords") gProfile.savePasswords = on;
     else if (key == "reduceMotion") gProfile.reduceMotion = on;
     else if (key == "blockNotificationRequests") gProfile.blockNotificationRequests = on;
+    else if (key == "openTabFirst") gProfile.openTabFirst = value == "true";
     else if (key == "memorySaver") gProfile.memorySaver = summit::memory::ModeName(summit::memory::ParseMode(value));
     // One window here: "all" means the same to a profile used elsewhere.
     else if (key == "switchToOpen") gProfile.tabPreferences.switchToOpen = on ? "all" : "off";

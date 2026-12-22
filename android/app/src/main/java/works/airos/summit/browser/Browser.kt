@@ -135,6 +135,7 @@ class Browser private constructor(private val appContext: Context) {
   /** Muted sites (#730). */
   val siteSound = SiteSound(this)
   val linkRules = LinkRules(this, appContext)
+  val engines by lazy { OwnEngines(this) }
   val commands by lazy { AddressCommands(this, appContext) }
   val capture by lazy { PageCapture(this, appContext) }
   /** Unused tabs, closed and kept in a list (#741). */
@@ -1031,10 +1032,14 @@ class Browser private constructor(private val appContext: Context) {
   }
 
   /** Goes where the address field text says: an address, a bookmark keyword or a search. */
-  fun go(text: String, tab: Tab? = selected) {
+  fun go(text: String, tab: Tab? = selected, typed: Boolean = false) {
     val target = tab ?: newTab()
-    val resolved = (if (target.tor) torAddress(text.trim()) else null) ?: SummitCore.resolve(text.trim(), target.private).url.ifEmpty { return }
+    val address = (if (target.tor) torAddress(text.trim()) else null)
+    val result = if (address == null) SummitCore.resolve(text.trim(), target.private) else null
+    val resolved = address ?: result!!.url.ifEmpty { return }
     navigateResolved(target, resolved)
+    // Where a typed site leads is remembered (#722), as history is: nothing of private tabs.
+    if (typed && result?.search == false && !target.private && !target.tor && target.visit == null) AddressNative.typed(target.id, resolved)
   }
 
   /** Only a tap in this tab's current warning may retry its GET. Never replay a form. */
@@ -1055,6 +1060,7 @@ class Browser private constructor(private val appContext: Context) {
       return leaveVisit(target, resolved)
     // #529: link tracking protection and HTTPS-Only for the addresses Summit loads itself.
     val url = privacy.appNavigation(target, resolved)
+    AddressNative.forgetTyped(target.id)
     target.focusAddress = false
     // A Tor tab waits on the Tor page until tor is connected.
     if (target.tor && !torState.ready) return waitForTor(target, url)
@@ -1338,6 +1344,7 @@ class Browser private constructor(private val appContext: Context) {
         tab.url = url
         tab.committedUrl = url
         siteSound.apply(tab)
+        if (!tab.private && AddressNative.committed(tab.id, url, tab.title)) SummitCore.save()
         tab.canGoBack = page.canGoBack()
         tab.canGoForward = page.canGoForward()
         sessionChanged(tab)
@@ -1409,6 +1416,7 @@ class Browser private constructor(private val appContext: Context) {
           visitAwaitingTitle = 0L
         }
         tab.title = title
+        if (!tab.private && AddressNative.titled(tab.id, page.url, title)) SummitCore.save()
         // The document is committed: the lock can show before the page has finished loading.
         if (tab.connection == null) tab.connection = Connection.parse(page.getTLSInfo())
         // The card names the extension from the store page's title.

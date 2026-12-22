@@ -10,6 +10,22 @@ import works.airos.summit.core.SummitCore
 internal object AddressNative {
   @JvmStatic external fun commands(typed: String, supported: String, page: Boolean, privateTab: Boolean, tor: Boolean): String
   @JvmStatic external fun commandPicked(typed: String, id: String)
+  // Where typed sites lead (#722).
+  @JvmStatic external fun typed(tab: Long, url: String)
+  @JvmStatic external fun forgetTyped(tab: Long)
+  @JvmStatic external fun committed(tab: Long, url: String, title: String): Boolean
+  @JvmStatic external fun titled(tab: Long, url: String, title: String): Boolean
+  // Searching one site, and engines of the person's own (#721).
+  @JvmStatic external fun siteSearchHint(text: String, privateTab: Boolean): String
+  @JvmStatic external fun siteSearchEnter(text: String, privateTab: Boolean): String
+  @JvmStatic external fun siteSearchURL(text: String): String
+  @JvmStatic external fun siteSearchLeave()
+  @JvmStatic external fun engines(): String
+  @JvmStatic external fun saveEngine(json: String): String
+  @JvmStatic external fun removeEngine(id: String)
+  @JvmStatic external fun openSearchScript(): String
+  @JvmStatic external fun openSearchLinks(answer: String, page: String): String
+  @JvmStatic external fun openSearchEngine(document: String): String
 }
 
 /**
@@ -36,6 +52,7 @@ class AddressCommands(private val browser: Browser, private val context: Context
     "reload" to { tab -> tab.page?.reload() },
     "reader" to { tab -> browser.reader.toggle(tab) },
     "find" to { _ -> browser.startFind() },
+    "add-search-engine" to { tab -> browser.engines.offer(tab) },
     "capture-visible" to { tab -> browser.capture.visible(tab) },
     "capture-page" to { tab -> browser.capture.full(tab) },
     "bookmark" to { tab -> if (!SummitCore.isBookmarked(tab.url)) SummitCore.toggleBookmark(tab.url, tab.title) },

@@ -1,13 +1,18 @@
 // The Android app's address field besides pages: browser commands, the
-// calculator and quick create (#631, #723; core/Commands.h). Kotlin:
+// calculator and quick create (#631, #723; core/Commands.h), where typed sites
+// lead (#722, core/AddressField.h), and searching a site and search engines of
+// the person's own (#721, core/SiteSearch.h). Kotlin:
 // works.airos.summit.browser.AddressNative.
+#include "core/AddressField.h"
 #include "core/Commands.h"
 #include "core/Profile.h"
+#include "core/SiteSearch.h"
 
 #include <jni.h>
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <ctime>
 #include <mutex>
 #include <string>
@@ -38,6 +43,22 @@ jstring ToJava(JNIEnv* env, const json& value)
     return env->NewStringUTF(value.dump(-1, ' ', true, json::error_handler_t::replace).c_str());
 }
 
+int64_t Milliseconds()
+{
+    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+// Main thread only, as the calls below. Never a private tab's.
+summit::TypedRedirectWatch gTyped;
+// The one address field there is.
+summit::SiteSearchMode gSiteSearch;
+
+// With gLock held: a bookmark's keyword keeps its word.
+bool BookmarkKeyword(std::string_view word)
+{
+    return gProfile.bookmarks.ResolveKeyword(std::string(word) + " x").has_value();
+}
+
 } // namespace
 
 #define ADDRESS_JNI(ret, name) extern "C" JNIEXPORT ret JNICALL Java_works_airos_summit_browser_AddressNative_##name
@@ -65,4 +86,100 @@ ADDRESS_JNI(void, commandPicked)(JNIEnv* env, jclass, jstring typed, jstring id)
 {
     std::lock_guard lock(gLock);
     summit::commands::RecordPick(gProfile.commandPicks, ToString(env, typed), ToString(env, id), std::time(nullptr));
+}
+
+// ---- Where typed sites lead (#722). Each answers whether the profile changed. ----
+
+ADDRESS_JNI(void, typed)(JNIEnv* env, jclass, jlong tab, jstring url) { gTyped.Typed(tab, ToString(env, url), Milliseconds()); }
+ADDRESS_JNI(void, forgetTyped)(JNIEnv*, jclass, jlong tab) { gTyped.Closed(tab); }
+
+ADDRESS_JNI(jboolean, committed)(JNIEnv* env, jclass, jlong tab, jstring url, jstring title)
+{
+    const auto led = gTyped.Committed(tab, ToString(env, url), ToString(env, title), Milliseconds());
+    std::lock_guard lock(gLock);
+    return led && gProfile.RememberTypedRedirect(*led, std::time(nullptr));
+}
+
+ADDRESS_JNI(jboolean, titled)(JNIEnv* env, jclass, jlong tab, jstring url, jstring title)
+{
+    const auto led = gTyped.Titled(tab, ToString(env, url), ToString(env, title), Milliseconds());
+    std::lock_guard lock(gLock);
+    return led && gProfile.RememberTypedRedirect(*led, std::time(nullptr));
+}
+
+// ---- Searching one site (#721) ----
+
+// ["Search YouTube"], or [""].
+ADDRESS_JNI(jstring, siteSearchHint)(JNIEnv* env, jclass, jstring text, jboolean privateTab)
+{
+    std::lock_guard lock(gLock);
+    return ToJava(env, json::array({ summit::SiteSearchMode().Hint(ToString(env, text), privateTab, BookmarkKeyword) }));
+}
+
+// ["Search YouTube", "youtube.com"], or [].
+ADDRESS_JNI(jstring, siteSearchEnter)(JNIEnv* env, jclass, jstring text, jboolean privateTab)
+{
+    std::lock_guard lock(gLock);
+    if (!gSiteSearch.Enter(ToString(env, text), privateTab, BookmarkKeyword))
+        return ToJava(env, json::array());
+    return ToJava(env, json::array({ gSiteSearch.Label(), gSiteSearch.Host() }));
+}
+
+ADDRESS_JNI(jstring, siteSearchURL)(JNIEnv* env, jclass, jstring text) { return ToJava(env, json::array({ gSiteSearch.URL(ToString(env, text)) })); }
+ADDRESS_JNI(void, siteSearchLeave)(JNIEnv*, jclass) { gSiteSearch.Leave(); }
+
+// ---- Search engines of the person's own (#721) ----
+
+namespace {
+
+json EngineJson(const summit::CustomEngine& engine)
+{
+    return { { "id", engine.id }, { "name", engine.name }, { "keyword", engine.keyword }, { "address", engine.address }, { "suggestions", engine.suggestions } };
+}
+
+} // namespace
+
+ADDRESS_JNI(jstring, engines)(JNIEnv* env, jclass)
+{
+    json list = json::array();
+    std::lock_guard lock(gLock);
+    for (const auto& [id, engine] : gProfile.customEngines)
+        list.push_back(EngineJson(engine));
+    return ToJava(env, list);
+}
+
+// What is wrong with it, [""] when it was saved.
+ADDRESS_JNI(jstring, saveEngine)(JNIEnv* env, jclass, jstring text)
+{
+    const auto item = json::parse(ToString(env, text), nullptr, false);
+    if (!item.is_object())
+        return ToJava(env, json::array({ "" }));
+    std::lock_guard lock(gLock);
+    return ToJava(env, json::array({ gProfile.SaveCustomEngine({ item.value("id", ""), item.value("name", ""), item.value("keyword", ""),
+        item.value("address", ""), item.value("suggestions", "") }) }));
+}
+
+ADDRESS_JNI(void, removeEngine)(JNIEnv* env, jclass, jstring id)
+{
+    std::lock_guard lock(gLock);
+    gProfile.RemoveCustomEngine(ToString(env, id));
+}
+
+ADDRESS_JNI(jstring, openSearchScript)(JNIEnv* env, jclass) { return ToJava(env, json::array({ summit::kOpenSearchLinksScript })); }
+
+// The addresses of a page's own engines.
+ADDRESS_JNI(jstring, openSearchLinks)(JNIEnv* env, jclass, jstring answer, jstring page)
+{
+    json list = json::array();
+    for (const auto& link : summit::ParseOpenSearchLinks(ToString(env, answer), ToString(env, page)))
+        list.push_back(link.url);
+    return ToJava(env, list);
+}
+
+// The engine a description document describes, or {}.
+ADDRESS_JNI(jstring, openSearchEngine)(JNIEnv* env, jclass, jstring document)
+{
+    std::string error;
+    const auto engine = summit::ParseOpenSearch(ToString(env, document), error);
+    return ToJava(env, engine ? EngineJson(*engine) : json::object());
 }

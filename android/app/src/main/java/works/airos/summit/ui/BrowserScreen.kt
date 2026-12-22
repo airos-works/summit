@@ -107,6 +107,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import works.airos.summit.browser.AddressNative
 import works.airos.summit.browser.Browser
 import kotlinx.coroutines.flow.first
 import works.airos.summit.browser.Tab
@@ -196,6 +197,8 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
     if (browser.showPageRequests == 0) return@LaunchedEffect
     panel = Panel.Page
     menuOpen = false
+    // A link from another app came while an address was typed: the keyboard goes.
+    if (editing && browser.selected?.focusAddress == false) browser.focusPage()
   }
   // The toolbars slide away as the page scrolls down (Browser.toolbarsHidden), unless something needs them.
   val barsHidden = preview == null && browser.toolbarsHidden && panel == Panel.Page && !editing && !menuOpen && browser.findMatches == null && browser.pickingElement == null &&
@@ -443,6 +446,7 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
         browser.contextMenu?.let { PageContextMenu(browser, it) }
         CaptureDialogs(browser)
         TabGroupDialogs(browser)
+        EngineDialog(browser)
         browser.formPicker?.let { FormPickerDialog(browser, it) }
         ExtensionApprovalDialog(browser.extensions)
         ExtensionRemovalDialog(browser.extensions)
@@ -695,8 +699,40 @@ private class AddressInput {
   var rows by mutableStateOf<List<SummitCore.Page>>(emptyList())
   /** The text [rows] are for. */
   var rowsFor = ""
+  /** The site searched instead of the web (#721): what the chip says, and its host. */
+  var site by mutableStateOf<Pair<String, String>?>(null)
   /** Text a suggestion puts in the field to go on typing after (a !bang). */
   var completion by mutableStateOf<String?>(null)
+  private var beforeSite = ""
+  /** What names the site of the "Search …" row: the text, or the visited site it is the start of. */
+  var hintFor = ""
+
+  /** Tab's work on a keyboard, and the row's: searches the site whose name is in the field. */
+  fun enterSite(privateTab: Boolean): Boolean {
+    if (site != null) return false
+    val found = JSONArray(AddressNative.siteSearchEnter(hintFor.ifEmpty { text }, privateTab))
+    if (found.length() == 0) return false
+    beforeSite = text
+    site = found.getString(0) to found.getString(1)
+    completion = ""
+    return true
+  }
+
+  /** [back] puts what named the site in the field again. */
+  fun leaveSite(back: Boolean = false) {
+    if (site == null) return
+    AddressNative.siteSearchLeave()
+    site = null
+    if (back) completion = beforeSite
+  }
+}
+
+/** Return, and the list's first row: the site's search, or where the text goes. */
+private fun submitAddress(browser: Browser, tab: Tab?, input: AddressInput, text: String) {
+  if (input.site == null) return browser.go(text, tab, typed = true)
+  val url = JSONArray(AddressNative.siteSearchURL(text)).getString(0)
+  input.leaveSite()
+  if (tab != null) browser.navigateResolved(tab, url)
 }
 
 @Composable
@@ -800,6 +836,13 @@ private fun AddressField(browser: Browser, tab: Tab?, input: AddressInput, modif
       },
     )
     Spacer(Modifier.width(8.dp))
+    if (focused) input.site?.let { (label, _) ->
+      Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium,
+        color = MaterialTheme.colorScheme.onSecondaryContainer,
+        modifier = Modifier.widthIn(max = 160.dp).clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.secondaryContainer)
+          .clickable(onClickLabel = "Leave the site’s search") { input.leaveSite(back = true) }.padding(horizontal = 8.dp, vertical = 4.dp))
+      Spacer(Modifier.width(8.dp))
+    }
     Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
       BasicTextField(
         value = value,
@@ -818,9 +861,11 @@ private fun AddressField(browser: Browser, tab: Tab?, input: AddressInput, modif
           // page's view is inside this Compose hierarchy, so clearing Compose's
           // focus clears the page's too).
           val text = value.text
-          val preferred = input.rows.firstOrNull { it.preferred }?.takeIf { input.rowsFor == text }
+          val preferred = input.rows.firstOrNull { it.preferred }?.takeIf { input.rowsFor == text && input.site == null }
+          // Before the focus goes: the field leaves the site's search with it.
+          if (preferred == null) submitAddress(browser, tab, input, text)
           if (!browser.focusPage()) focusManager.clearFocus()
-          if (preferred != null) choosePage(browser, tab, preferred, text) else browser.go(text, tab)
+          if (preferred != null) choosePage(browser, tab, preferred, text)
         }),
         modifier = Modifier.fillMaxWidth().focusRequester(requester)
           .appendTextContextMenuComponents {
@@ -834,6 +879,12 @@ private fun AddressField(browser: Browser, tab: Tab?, input: AddressInput, modif
               android.view.KeyEvent.KEYCODE_ESCAPE -> {
                 if (input.selected != null) input.selected = null
                 else if (!browser.focusPage()) focusManager.clearFocus()
+                true
+              }
+              android.view.KeyEvent.KEYCODE_TAB -> !key.isShiftPressed && tab?.tor != true && input.enterSite(tab?.private == true)
+              android.view.KeyEvent.KEYCODE_DEL -> {
+                if (input.site == null || value.text.isNotEmpty()) return@onPreviewKeyEvent false
+                input.leaveSite(back = true)
                 true
               }
               android.view.KeyEvent.KEYCODE_DPAD_DOWN, android.view.KeyEvent.KEYCODE_DPAD_UP -> {
@@ -855,6 +906,7 @@ private fun AddressField(browser: Browser, tab: Tab?, input: AddressInput, modif
           }.onFocusChanged { state ->
             if (state.isFocused == focused) return@onFocusChanged
             focused = state.isFocused
+            input.leaveSite()
             onFocus(focused)
             value = if (focused) {
               // The tab's address now (this handler can run before a recomposition).
@@ -941,10 +993,23 @@ private fun Suggestions(browser: Browser, tab: Tab?, input: AddressInput) {
       }.toString()
     }
   }
-  val matches = remember(typed, tabs, tab?.id) {
-    if (typed.isBlank()) null else SummitCore.match(typed, 8, false, tabs, tab?.private == true, tab?.tor == true)
+  val matches = remember(typed, tabs, tab?.id, input.site) {
+    if (typed.isBlank()) null
+    else SummitCore.match(input.site?.let { it.second + " " + typed } ?: typed, 8, false, tabs, tab?.private == true, tab?.tor == true)
   }
   val commands = remember(typed, tab?.id) { if (tab == null || typed.isBlank()) emptyList() else browser.commands.rows(typed, tab) }
+    .takeIf { input.site == null }.orEmpty()
+  // Tab's work on a keyboard: search the site whose name is typed (#721).
+  val hint = remember(typed, matches, input.site) {
+    input.hintFor = ""
+    if (matches == null || input.site != null || tab?.tor == true) return@remember ""
+    // The desktops complete a visited site's address in the field; here it is only in the list.
+    val visited = matches.pages.firstOrNull { it.tabID == 0L }?.let { android.net.Uri.parse(it.url).host }?.removePrefix("www.")?.removePrefix("m.")
+      ?.takeIf { typed.length > 2 && it.startsWith(typed, ignoreCase = true) }
+    listOfNotNull(typed, visited).firstNotNullOfOrNull { name ->
+      JSONArray(AddressNative.siteSearchHint(name, tab?.private == true)).getString(0).ifEmpty { null }?.also { input.hintFor = name }
+    }.orEmpty()
+  }
   // The row Enter runs is first; commands that only match come after the pages.
   val pages = (matches?.pages.orEmpty() + commands).sortedBy { !it.preferred }
   // Keep the selected identity until the next edit, even if a matching tab closes.
@@ -958,16 +1023,20 @@ private fun Suggestions(browser: Browser, tab: Tab?, input: AddressInput) {
       if (typed.isNotBlank()) {
         item {
           // A !bang (#624) says where it goes.
-          SuggestionRow(SummitIcons.Search, matches?.go?.first ?: typed, matches?.go?.second ?: "Search or go") {
-            browser.go(typed, tab)
+          SuggestionRow(SummitIcons.Search, matches?.go?.first?.takeIf { input.site == null } ?: typed,
+            input.site?.first ?: matches?.go?.second ?: "Search or go") {
+            submitAddress(browser, tab, input, typed)
             focusManager.clearFocus()
           }
         }
-        items(matches?.bangs.orEmpty(), key = { "!" + it.trigger }) { bang ->
+        if (hint.isNotEmpty()) item {
+          SuggestionRow(SummitIcons.Search, hint, "Type what to look for there") { input.enterSite(tab?.private == true) }
+        }
+        items(matches?.bangs.orEmpty().takeIf { input.site == null }.orEmpty(), key = { "!" + it.trigger }) { bang ->
           SuggestionRow(SummitIcons.Search, "!" + bang.trigger, bang.name + " · " + bang.host) { input.completion = bang.fill + " " }
         }
       }
-      if (tab != null && !matches?.engines.isNullOrEmpty()) {
+      if (tab != null && input.site == null && !matches?.engines.isNullOrEmpty()) {
         item {
           Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
             Text("Search with", Modifier.padding(start = 16.dp), style = MaterialTheme.typography.labelMedium)
@@ -1000,6 +1069,7 @@ private fun PageSuggestion(browser: Browser, tab: Tab?, input: AddressInput, pag
     page.command == "=" -> "Copy the result"
     page.command.startsWith("settings:") -> "Settings"
     page.command.isNotEmpty() -> "Command"
+    page.site -> "Site of the e-mail address"
     page.tabID != 0L -> "Switch to " + page.label + " · " + SummitCore.shortAddress(page.url)
     else -> SummitCore.shortAddress(page.url)
   }
@@ -1008,6 +1078,7 @@ private fun PageSuggestion(browser: Browser, tab: Tab?, input: AddressInput, pag
       page.command.startsWith("settings:") -> SummitIcons.Settings
       page.command.isNotEmpty() -> SummitIcons.ChevronRight
       page.bookmark -> SummitIcons.Star
+      page.site -> SummitIcons.Search
       else -> SummitIcons.Reload
     }, page.title.ifBlank { page.url }, detail) {
       if (!browser.focusPage()) focusManager.clearFocus()

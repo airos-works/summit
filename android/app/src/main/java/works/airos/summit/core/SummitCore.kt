@@ -145,7 +145,9 @@ object SummitCore {
   data class Page(val url: String, val title: String, val visited: Long = 0, val bookmark: Boolean = false,
     val tabID: Long = 0, val label: String = "",
     /** A browser command's id, or "=" for a calculation (AddressCommands); Enter runs the [preferred] row. */
-    val command: String = "", val preferred: Boolean = false)
+    val command: String = "", val preferred: Boolean = false,
+    /** The site of a typed e-mail address (#722). */
+    val site: Boolean = false)
   /** A !bang being typed ("!g" offers "!gh"): [fill] is the text with it in place. */
   data class Bang(val trigger: String, val name: String, val host: String, val fill: String)
   /** [go] is what Enter does with a !bang in the text: the site's name, and what it searches or opens. */
@@ -229,6 +231,6 @@ object SummitCore {
   private fun pages(array: JSONArray): List<Page> = (0 until array.length()).map {
     val p = array.getJSONObject(it)
     Page(p.optString("url"), p.optString("title"), p.optLong("visited"), p.optBoolean("bookmark"),
-      p.optLong("tabID"), p.optString("label"))
+      p.optLong("tabID"), p.optString("label"), preferred = p.optBoolean("preferred"), site = p.optBoolean("site"))
   }
 }

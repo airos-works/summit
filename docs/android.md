@@ -456,6 +456,14 @@ profile format matches the compiler's.
 - **Commands in the address field** (#631): a word such as "history", "capture"
   or "privacy settings" lists the command (`AddressCommands.kt` has those this
   app knows).
+- **Site search and engines of your own** (#721): type a site's address or an
+  engine's keyword and choose **Search …** under the field (Tab on a keyboard);
+  the engines are in Settings › Search engine and home page, and **Add Search
+  Engine** as a command takes the page's own.
+  ([more](browser-ui.md#site-search-and-engines-of-your-own-721))
+- **The address field remembers** where a typed site leads and offers an e-mail
+  address's site (#722). *Go to an open tab first* in Settings makes Enter show
+  the tab that has the page. Private and Tor tabs leave nothing behind.
 - **Link rules** (#715), in Settings › Links: where links from other apps
   open, by site, pattern, text or the app's package name (the one Android
   names, not the sender's own claim), and what happens with all others.

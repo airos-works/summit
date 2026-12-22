@@ -116,13 +116,18 @@ private fun SettingsContent(browser: Browser, page: SettingsPage, onFilterLists:
     }
     SettingsPage.Search -> {
       Heading("Search Engine")
-      val engines = SummitCore.engines()
-      EngineChoices("searchEngine", engines)
+      val engines = remember(browser.engines.version) { SummitCore.engines() }
+      androidx.compose.runtime.key(browser.engines.version) { EngineChoices("searchEngine", engines) }
       HorizontalDivider(Modifier.padding(vertical = 8.dp))
       // Extensions' engines are not used in private tabs, nor any of these in Tor tabs (#624).
       Heading("Search Engine in Private Tabs")
       EngineChoices("privateSearchEngine",
         listOf(SummitCore.Choice("", "Same as above")) + engines.filter { !it.id.startsWith("extension:") })
+      HorizontalDivider(Modifier.padding(vertical = 8.dp))
+      Heading("Your Search Engines")
+      OwnEngineSettings(browser)
+      Toggle("Go to an open tab first", "openTabFirst",
+        "Enter in the address field shows the tab that has the page, instead of loading it again.")
       HorizontalDivider(Modifier.padding(vertical = 8.dp))
       Heading("Bangs")
       var bangs by remember { mutableStateOf(SummitCore.flag("bangs")) }
