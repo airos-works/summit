@@ -35,6 +35,15 @@ There are three packages:
   Quit Summit before switching interfaces with `SUMMIT_SHELL=gnome` or
   `SUMMIT_SHELL=kde`. An existing instance handles new windows.
 
+The `summit` launcher first runs `/opt/summit/libexec/summit-open`
+(`linux/launcher/OpenInRunning.cpp`, #748). When Summit already runs, this
+small program hands it the addresses, `--new-window`, `--private-window` or
+`--app=ID` over D-Bus (`org.freedesktop.Application`), with the desktop's
+activation token. Loading the engine and the toolkit just to send that
+message took about 90 ms. With anything else on the command line, or when
+Summit does not run, it exits with status 3 and the interface starts as
+usual, 10-15 ms later than without it.
+
 Choose one command for your distribution and desktop. These examples
 assume one x86-64 release in the current directory.
 
@@ -2489,5 +2498,6 @@ ARM boards (the V4L2 stateless path is tested with `visl`, above).
 | `linux/common` | the browser both interfaces share (`Browser.h`), downloads (`Downloads.h`), extensions (`Extensions.h`), keyboard state, video settings per GPU driver (`VideoDrivers.h`) |
 | `linux/gnome` | GTK 4 interface and its WPE platform (`WebViewWidget`) |
 | `linux/kde` | Qt 6 interface and its WPE platform (`WPEDisplayQt`, `WebViewWidget`) |
+| `linux/launcher` | `summit-open`, which hands links to the Summit that runs |
 | `linux/data` | desktop entry, AppStream data, launcher, AppArmor profile |
 | `tools/linux` | container, build and packaging scripts |

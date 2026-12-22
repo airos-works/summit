@@ -109,6 +109,7 @@ install -Dm644 "$SUMMIT_APP_BUILD/summit-rclone.notices.txt" "$OPT/share/doc/sum
 DATA="$SUMMIT_REPO/linux/data"
 install -Dm755 "$DATA/summit" "$OPT/bin/summit"
 install -Dm755 "$WORK/app$SUMMIT_PREFIX/bin/summit-cli" "$OPT/bin/summit-cli"
+install -Dm755 "$WORK/app$SUMMIT_PREFIX/libexec/summit-open" "$OPT/libexec/summit-open"
 install -Dm644 "$SUMMIT_REPO/tools/cli/summit-cli.1" "$STAGE/common/usr/share/man/man1/summit-cli.1"
 # The content blocker's compiled lists (prepare-lists.sh, #747). Without them
 # a new profile compiles them itself while its first pages load.

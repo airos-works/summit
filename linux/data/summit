@@ -8,6 +8,8 @@
 export WEBKIT_GST_ENABLE_HLS_SUPPORT=1 WEBKIT_GST_ENABLE_DASH_SUPPORT=1
 export WEBKIT_GST_USE_PLAYBIN2=1
 dir=$(dirname "$(readlink -f "$0")")
+# A Summit that runs gets the links without starting the interface for it.
+[ -x "$dir/../libexec/summit-open" ] && "$dir/../libexec/summit-open" "$@" && exit 0
 shell=${SUMMIT_SHELL:-}
 if [ -z "$shell" ]; then
     case ":${XDG_CURRENT_DESKTOP:-}:" in

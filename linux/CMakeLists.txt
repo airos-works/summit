@@ -26,6 +26,7 @@ if(NOT "${CMAKE_SYSROOT}/opt/summit-deps/lib/libsoup-3.0.so" IN_LIST SUMMIT_WPE_
     message(FATAL_ERROR "Summit needs the patched libsoup from tools/linux/build-deps.sh")
 endif()
 pkg_check_modules(SUMMIT_GLIB REQUIRED IMPORTED_TARGET glib-2.0 gio-2.0 gio-unix-2.0 epoxy xkbcommon)
+pkg_check_modules(SUMMIT_GIO REQUIRED IMPORTED_TARGET gio-2.0)
 # The libraries built from source (tools/linux/build-deps.sh): OpenSSL's
 # libssl, libcrypto and libcurl, all static (libcurl needs both).
 set(OPENSSL_USE_STATIC_LIBS TRUE)
@@ -116,6 +117,13 @@ install(TARGETS summit-cli RUNTIME DESTINATION bin)
 # platform (#747, tools/linux/prepare-lists.sh). Not installed.
 add_executable(summit-prepare-lists tools/PrepareLists.cpp)
 target_link_libraries(summit-prepare-lists PRIVATE summit_core PkgConfig::SUMMIT_WPE PkgConfig::SUMMIT_GLIB)
+
+# summit-open (#748): hands links to the Summit that runs, without loading
+# the engine and a toolkit for it. The launcher (data/summit) runs it first.
+add_executable(summit-open launcher/OpenInRunning.cpp)
+target_compile_options(summit-open PRIVATE -Wall -Wextra)
+target_link_libraries(summit-open PRIVATE PkgConfig::SUMMIT_GIO)
+install(TARGETS summit-open RUNTIME DESTINATION libexec)
 
 # ---------------------------------------------------------------- KDE
 
