@@ -138,7 +138,10 @@ std::string DarkPageRules(const std::string& root)
 {
     return root + " { -apple-color-filter: apple-invert-lightness() !important; background-color: white; color: black; }\n"
         + root + " :any-link { color: #0000ee; }\n"
-        + root + " :visited { color: #551a8b; }\n";
+        + root + " :visited { color: #551a8b; }\n"
+        // Fields and buttons without colours of the page are painted by
+        // keyword too: they get their dark look.
+        + root + " input, " + root + " textarea, " + root + " select, " + root + " button { color-scheme: dark; }\n";
 }
 
 std::string PageTweakStyleSheet(const PageTweak& tweak)

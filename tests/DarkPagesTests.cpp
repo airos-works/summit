@@ -73,6 +73,19 @@ int main()
     CHECK(StyleSheet().starts_with("@media (prefers-color-scheme: dark) {") && StyleSheet().find("apple-invert-lightness") != std::string::npos);
     const auto sheet = StyleSheet();
     CHECK(std::count(sheet.begin(), sheet.end(), '{') == std::count(sheet.begin(), sheet.end(), '}'));
+    // The marks of the script and the rules for them belong together, and hold in components (no selector from the root).
+    const std::string script = kScript;
+    CHECK(sheet.find("\n[data-summit-dark=\"keep\"] { -apple-color-filter: none !important; }") != std::string::npos
+        && sheet.find("\n[data-summit-dark=\"turn\"] { -apple-color-filter: apple-invert-lightness() !important; }") != std::string::npos);
+    CHECK(script.find("state ? 'keep' : 'turn'") != std::string::npos && script.find("name = 'data-summit-dark'") != std::string::npos);
+    // The script asks the style whether it is there.
+    CHECK(sheet.find("--summit-dark-page: 1;") != std::string::npos && script.find("getPropertyValue('--summit-dark-page')") != std::string::npos);
+    // Fields get their dark look, but not in a part that keeps its colours: that rule comes later.
+    const auto fields = sheet.find(":root:not([data-summit-dark=\"off\"]) input,");
+    CHECK(fields != std::string::npos && sheet.find("[data-summit-dark=\"keep\"] :is(input", fields) != std::string::npos);
+    // Everything the script starts ends with it.
+    for (const char* end : { "additions.disconnect()", "changes.disconnect()", "events.abort()", "clearTimeout(partsTimer)", "unmark();\n  root.removeAttribute(name)" })
+        CHECK(script.find(end, script.find("stop() {")) != std::string::npos);
 
     // The profile: kept, forgotten with the history and the site.
     std::string error;

@@ -47,6 +47,9 @@ int main()
     // Keyword colours escape the filter: links get plain ones, in both media blocks.
     CHECK(darkSheet.find(":any-link { color: #0000ee; }") != std::string::npos);
     CHECK(darkSheet.rfind(":visited { color: #551a8b; }") != darkSheet.find(":visited { color: #551a8b; }"));
+    // So do the colours of fields without their own: they get the dark look, in both blocks.
+    CHECK(darkSheet.find(" button { color-scheme: dark; }") != std::string::npos
+        && darkSheet.rfind(" button { color-scheme: dark; }") != darkSheet.find(" button { color-scheme: dark; }"));
     // A huge paste is cut first, not scanned whole (quadratic before).
     std::string huge;
     for (int i = 0; i < 200000; ++i) huge += "a.image{src:x} ";

@@ -111,7 +111,8 @@ appearance, sites that stay light get the dark style of Page Tweaks above.
 - A script in an isolated world decides whether a page is dark by itself, from
   the background of the page or of the element that holds nearly all of it, and
   from what is seen at 36 places of the view for applications without one. A page
-  that only declares `color-scheme` but stays white counts as light.
+  that only declares `color-scheme` but stays white counts as light. A short
+  page that grows is judged again, and a dialog's shade is looked through.
 - The answer is remembered by host (`darkPageSites`, at most 1,000 hosts, 180
   days, the day only), so the style is there before the first paint of the next
   visit. A new site turns dark about a second after it has loaded. Clearing the
@@ -120,14 +121,32 @@ appearance, sites that stay light get the dark style of Page Tweaks above.
   element); three in a row make it a dark site.
 - Private windows start with nothing remembered, since a page can find out that
   it is painted dark and so that it was visited before. Tor windows never do it.
-- Pictures, video and canvas keep their colours. So do background pictures: light
-  text or dark text that a site puts on one can become hard to read (apple.com's
-  first banner). Page Tweaks or the site's switch turn it off there.
+- Pictures, video and canvas keep their colours. So do background pictures.
+- The style turns the lightness of every colour, so a part that is dark by
+  itself (a dark head or menu, the shade behind a dialog) would become light, and
+  text over a picture hard to read. The script marks such parts
+  (`data-summit-dark="keep"`) and the light parts in them (`"turn"`), and the
+  style follows the marks. It looks only at what is near the view, before the
+  first paint on known sites, then after loading, scrolling, a click, a new size
+  or an addition by the page, less often while nothing changes. A pass took 2 to 26 ms
+  in an Android emulator (pages of 270 to 5,900 elements).
+- Fields and buttons without colours of the page get their dark look
+  (`color-scheme: dark`); Page Tweaks' Dark does this too, but has no marks.
+- Known limits: a black icon that is a picture stays black, and a page inside a
+  closed component is not looked into.
 
 Checked in Summit for Linux on 22 December 2026 with 23 sites, the dark
 appearance set through the inspector and the style put into the page: ten
 had a dark version and were left alone (example.com, GitHub, MDN, YouTube, Steam, DuckDuckGo,
 Discord, Lobsters, Haiku, Reddit), the others (Wikipedia, BBC, GOV.UK, Stack
 Overflow, Python, Arch Linux, Debian, W3C, kernel.org, Hacker News, Rust,
-Apple, The Guardian) were recognised as light, before and after the style. The
-second visit from the first paint needs a front end and is not checked yet.
+Apple, The Guardian) were recognised as light, before and after the style.
+
+Checked in Summit for Android on 23 December 2026 with 20 sites: 13 light ones
+(those above without GOV.UK, W3C and Rust, with CNN, Amazon and GNU) were
+darkened with their dark parts as they are, seven dark ones left alone. In
+recordings of the second visit none of the 13 was painted light first, except
+for a site's security check page once. Scrolling Wikipedia and python.org took
+as long per frame as with the setting off (median 16 ms, and 95 % under 25 ms
+with it on, in the emulator, three rounds).
+
