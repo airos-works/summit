@@ -307,7 +307,8 @@ private fun TabMenu(browser: Browser, tab: Tab, expanded: Boolean, dismiss: () -
 @Composable
 private fun TabGlyph(tab: Tab, fallback: String) {
   val icon = tab.icon
-  if (icon != null) Image(icon, contentDescription = null, modifier = Modifier.size(20.dp))
+  if (tab.emblem.isNotEmpty()) TabEmblem(tab.emblem, 20.dp)
+  else if (icon != null) Image(icon, contentDescription = null, modifier = Modifier.size(20.dp))
   else Text(fallback, style = MaterialTheme.typography.labelMedium)
 }
 

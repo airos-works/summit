@@ -506,6 +506,7 @@ class Browser private constructor(private val appContext: Context) {
           it.lastCommittedUrl = it.url
           it.pinned = t.optBoolean("pinned")
           it.pinTarget = t.optString("pinTarget")
+          it.takeLabel(t)
         }
       }
       tabs.getOrNull(selectedIndex)?.let { select(it) }
@@ -521,6 +522,7 @@ class Browser private constructor(private val appContext: Context) {
       for (tab in normal) {
         val url = if (tab.awaitingResponse) tab.lastCommittedUrl else tab.url
         put(JSONObject().put("url", url).put("title", if (tab.awaitingResponse) "" else tab.title)
+          .put("name", tab.name).put("icon", tab.emblem)
           .put("container", tab.container?.id ?: 0)
           .put("pinned", tab.pinned).put("pinTarget", if (tab.awaitingResponse && tab.pinTarget == tab.url) url else tab.pinTarget))
       }
@@ -670,7 +672,10 @@ class Browser private constructor(private val appContext: Context) {
   /** A new tab after tab with its address, in the same kind of tab and container (the tab menus' Duplicate tab). */
   fun duplicate(tab: Tab): Tab? {
     if (tab.url.isBlank() || (tab.private && privateLocked)) return null
-    return newTab(tab.url, private = tab.private, after = tab, tor = tab.tor, container = tab.container)
+    return newTab(tab.url, private = tab.private, after = tab, tor = tab.tor, container = tab.container).also {
+      it.name = tab.name
+      it.emblem = tab.emblem
+    }
   }
 
   /** Closes the tabs beside tab in its window, but not the pinned ones, as Firefox's Close Other Tabs. */
@@ -810,19 +815,21 @@ class Browser private constructor(private val appContext: Context) {
     SummitCore.save()
     extensions.closedSessionsChanged()
     val session = runCatching { JSONObject(stored) }.getOrNull() ?: return null
+    val names = session.optJSONArray("names")
     // As a restored session's: a tab in the background loads when it is shown, so Undo of Close All does not load
     // every page at once.
-    fun open(entry: JSONObject, show: Boolean): Tab? {
+    fun open(entry: JSONObject, show: Boolean, index: Int = 0): Tab? {
       val url = entry.optString("url").ifEmpty { return null }
       return newTab(url, select = show).also {
         it.lastCommittedUrl = url
         if (it.title.isEmpty()) it.title = entry.optString("title")
+        it.takeLabel(names?.optJSONObject(index))
       }
     }
     val window = session.optJSONObject("window")?.optJSONArray("tabs")
     if (window != null) {
       // Tabs closed together come back after the others, in their order.
-      val opened = (0 until window.length()).mapNotNull { open(window.getJSONObject(it), false) }
+      val opened = (0 until window.length()).mapNotNull { open(window.getJSONObject(it), false, it) }
       if (select) opened.firstOrNull()?.let { select(it) }
       return opened
     }
@@ -998,6 +1005,17 @@ class Browser private constructor(private val appContext: Context) {
     tabs.add(if (tab.pinned) target.coerceAtMost(pinnedCount) else target.coerceAtLeast(pinnedCount), tab)
     sessionChanged(tab)
     extensions.syncTabs(tab)
+  }
+
+  /** The tab whose name or icon the person changes (TabLabelDialog), and which of the two. */
+  class LabelEdit(val tab: Tab, val icon: Boolean)
+  var labelEdit by mutableStateOf<LabelEdit?>(null)
+
+  /** Names a tab, or gives it an icon (#712); "" takes the page's own again. Kept through navigation and restarts. */
+  fun setLabel(tab: Tab, name: String = tab.name, icon: String = tab.emblem) {
+    tab.name = TabRules.cleanName(name)
+    tab.emblem = TabRules.cleanIcon(icon)
+    sessionChanged(tab)
   }
 
   /** Pins or unpins a tab (tabs.update({pinned})): pinned tabs come first, in the order they were pinned, as in Chrome. */

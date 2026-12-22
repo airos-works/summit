@@ -10,6 +10,7 @@
 #include "core/Bangs.h"
 #include "core/BrowserProfiles.h"
 #include "core/CertificateRevocations.h"
+#include "core/TabOrganizer.h"
 #include "core/TabSelection.h"
 #include "core/LinkPreview.h"
 #include "core/ContentBlocker.h"
@@ -171,30 +172,38 @@ SUMMIT_JNI(jstring, save)(JNIEnv* env, jclass, jboolean wait)
     return ToJava(env, wait ? gProfileWriter.Flush() : std::string());
 }
 
-SUMMIT_JNI(void, recordClosedTab)(JNIEnv* env, jclass, jstring url, jstring title, jint index)
+// Closed tabs: [{"url", "title", "name", "icon"}].
+static std::vector<summit::PageRecord> ClosedTabs(const std::string& text)
+{
+    std::vector<summit::PageRecord> pages;
+    const auto tabs = json::parse(text, nullptr, false);
+    if (!tabs.is_array())
+        return pages;
+    for (const auto& tab : tabs) {
+        if (!tab.is_object())
+            continue;
+        summit::PageRecord page;
+        page.url = tab.value("url", "");
+        page.title = tab.value("title", "");
+        page.tabName = summit::CleanTabName(tab.value("name", ""));
+        page.tabIcon = summit::CleanTabIcon(tab.value("icon", ""));
+        pages.push_back(std::move(page));
+    }
+    return pages;
+}
+
+SUMMIT_JNI(void, recordClosedTab)(JNIEnv* env, jclass, jstring tab, jint index)
 {
     std::lock_guard lock(gLock);
-    gProfile.RecordClosedSession({ { ToString(env, url), ToString(env, title) } }, false, static_cast<size_t>(std::max(0, index)));
+    gProfile.RecordClosedSession(ClosedTabs(ToString(env, tab)), false, static_cast<size_t>(std::max(0, index)));
 }
 
 // Tabs closed together (Close All, Close Others) are one closed session, as a closed window on the desktop, so they
 // come back together and do not push the other 24 out.
-SUMMIT_JNI(void, recordClosedWindow)(JNIEnv* env, jclass, jobjectArray urls, jobjectArray titles)
+SUMMIT_JNI(void, recordClosedWindow)(JNIEnv* env, jclass, jstring tabs)
 {
-    const auto count = env->GetArrayLength(urls);
-    if (env->GetArrayLength(titles) != count)
-        return;
-    std::vector<summit::PageRecord> pages;
-    pages.reserve(count);
-    for (jsize i = 0; i < count; ++i) {
-        auto url = static_cast<jstring>(env->GetObjectArrayElement(urls, i));
-        auto title = static_cast<jstring>(env->GetObjectArrayElement(titles, i));
-        pages.push_back({ ToString(env, url), ToString(env, title) });
-        env->DeleteLocalRef(url);
-        env->DeleteLocalRef(title);
-    }
     std::lock_guard lock(gLock);
-    gProfile.RecordClosedSession(std::move(pages), true, 0);
+    gProfile.RecordClosedSession(ClosedTabs(ToString(env, tabs)), true, 0);
 }
 
 SUMMIT_JNI(jstring, recentlyClosed)(JNIEnv* env, jclass, jint limit)
@@ -211,7 +220,14 @@ SUMMIT_JNI(jstring, takeClosedSession)(JNIEnv* env, jclass, jstring id)
 {
     std::lock_guard lock(gLock);
     auto session = gProfile.TakeClosedSession(ToString(env, id));
-    return ToJava(env, session ? summit::ClosedSessionJSON(*session).dump() : std::string());
+    if (!session)
+        return ToJava(env, "");
+    auto result = summit::ClosedSessionJSON(*session);
+    // Each tab's own name and icon (#712), beside what extensions may see.
+    auto& names = result["names"] = json::array();
+    for (const auto& tab : session->tabs)
+        names.push_back({{"name", tab.tabName}, {"icon", tab.tabIcon}});
+    return ToJava(env, result.dump());
 }
 
 SUMMIT_JNI(jlongArray, updateTabHighlight)(JNIEnv* env, jclass, jlongArray highlighted, jlong active, jlong target,
@@ -463,7 +479,7 @@ SUMMIT_JNI(void, addToReadingList)(JNIEnv* env, jclass, jstring url, jstring tit
     if (gOpen && gWritable) gProfileWriter.Schedule(gProfile, gProfilePath);
 }
 
-// The first window's tabs: {"tabs": [{"url", "title"}], "selected": n}.
+// The first window's tabs: {"tabs": [{"url", "title", "name", "icon", ...}], "selected": n}.
 SUMMIT_JNI(jstring, session)(JNIEnv* env, jclass)
 {
     std::lock_guard lock(gLock);
@@ -476,6 +492,9 @@ SUMMIT_JNI(jstring, session)(JNIEnv* env, jclass)
             page["pinned"] = i < window.pinned;
             page["pinTarget"] = window.PinTarget(i);
             if (i < window.containers.size()) page["container"] = window.containers[i];
+            // The name and icon the person gave it (#712).
+            page["name"] = window.tabs[i].tabName;
+            page["icon"] = window.tabs[i].tabIcon;
             tabs.push_back(std::move(page));
         }
         selected = gProfile.windows.front().selected;
@@ -496,6 +515,8 @@ SUMMIT_JNI(void, setSession)(JNIEnv* env, jclass, jstring sessionJson)
         page.url = tab.value("url", "");
         page.title = tab.value("title", "");
         if (page.url.empty()) continue;
+        page.tabName = summit::CleanTabName(tab.value("name", ""));
+        page.tabIcon = summit::CleanTabIcon(tab.value("icon", ""));
         if (tab.value("pinned", false) && window.pinned == window.tabs.size()) {
             ++window.pinned;
             window.pinTargets.push_back(summit::WebActionURL(tab.value("pinTarget", "")));

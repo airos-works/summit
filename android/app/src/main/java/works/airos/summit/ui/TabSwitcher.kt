@@ -188,6 +188,7 @@ private fun TabCard(browser: Browser, tab: Tab, current: Boolean, aspect: Float,
       when {
         tab.tor -> Icon(SummitIcons.Onion, "Tor", glyph, tint = colors.primary)
         tab.container != null -> ContainerBadge(tab.container)
+        tab.emblem.isNotEmpty() -> TabEmblem(tab.emblem, 18.dp, Modifier.padding(end = 6.dp))
         tab.pinned -> Icon(SummitIcons.Pin, "Pinned", glyph, tint = colors.primary)
         icon != null -> Image(icon, null, glyph)
         tab.private -> Icon(SummitIcons.Private, null, glyph)
@@ -220,6 +221,7 @@ private fun TabCard(browser: Browser, tab: Tab, current: Boolean, aspect: Float,
           horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
           Box(Modifier.size(48.dp).background(colors.surface, RoundedCornerShape(16.dp)), contentAlignment = Alignment.Center) {
             when {
+              tab.emblem.isNotEmpty() -> TabEmblem(tab.emblem, 28.dp)
               icon != null -> Image(icon, null, Modifier.size(28.dp))
               tab.private -> Icon(SummitIcons.Private, null, tint = colors.primary)
               !host.isNullOrEmpty() -> Text(host.take(1).uppercase(), style = MaterialTheme.typography.headlineSmall,
@@ -251,6 +253,7 @@ private fun TabCard(browser: Browser, tab: Tab, current: Boolean, aspect: Float,
 @Composable
 internal fun TabMenuItems(browser: Browser, tab: Tab, dismiss: () -> Unit, onOpen: () -> Unit) {
   PinMenuItems(browser, tab, dismiss, onOpen)
+  TabLabelMenuItems(browser, tab, dismiss)
   if (tab.url.isNotBlank()) {
     DropdownMenuItem(text = { Text("Duplicate tab") }, onClick = {
       dismiss()

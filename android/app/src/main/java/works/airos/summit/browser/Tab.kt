@@ -33,6 +33,11 @@ class Tab(val id: Long, val private: Boolean, url: String, title: String = "", v
   /** The address of the page the tab shows (its last committed load), private tabs' too; a new tab's to begin with. */
   internal var committedUrl = url
   var title by mutableStateOf(title)
+  /** The name and the icon (an emoji, or one or two letters) the person gave it (#712); "" for the page's own. */
+  var name by mutableStateOf("")
+    internal set
+  var emblem by mutableStateOf("")
+    internal set
   var progress by mutableIntStateOf(0)
   internal var translation by mutableStateOf<PageTranslation.State?>(null)
   var loading by mutableStateOf(false)
@@ -130,7 +135,18 @@ class Tab(val id: Long, val private: Boolean, url: String, title: String = "", v
 
   val live: Boolean get() = page != null
 
-  /** A blank tab (about:blank, the new tab page) is a New Tab, as in Chrome, not its address. */
+  /** As kept with closed tabs. */
+  internal fun closedRecord() = org.json.JSONObject().put("url", url).put("title", title).put("name", name).put("icon", emblem)
+
+  /** The name and icon a session or a closed tab kept. */
+  internal fun takeLabel(saved: org.json.JSONObject?) {
+    name = saved?.optString("name").orEmpty()
+    emblem = saved?.optString("icon").orEmpty()
+  }
+
+  /** The tab's own name, else the page's title: a blank tab (about:blank, the new tab page) is a New Tab, as in Chrome. */
   val displayTitle: String
+    get() = name.ifEmpty { pageTitle }
+  val pageTitle: String
     get() = title.ifBlank { url.takeUnless { it.isBlank() || it == "about:blank" } ?: if (tor) "Tor Tab" else "New Tab" }
 }

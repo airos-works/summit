@@ -410,6 +410,11 @@ profile format matches the compiler's.
   Back on its first page closes it and returns to the opener. Private tabs
   use an ephemeral engine context that is destroyed with the last private
   tab.
+- **Tab names and icons** (#712). **Rename tab…** and **Change tab icon…**
+  are in each tab's menu (⋮ on a card, a long press on the tablet's tabs).
+  The rules are the shared ones ([tabs and links](tabs-and-links.md)).
+  Typing the name in the address field finds the tab. Undo and Ctrl+Shift+T
+  bring the name back; private tabs' names are never saved.
 - **Pages**: permission prompts (location, notifications) remembered per
   site in the profile, Android runtime permissions asked for when a site is
   allowed, web notifications as Android notifications, downloads into the

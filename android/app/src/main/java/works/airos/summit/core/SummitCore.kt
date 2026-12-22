@@ -29,9 +29,11 @@ object SummitCore {
   @JvmStatic external fun syncPress(revision: Long, index: Int, values: Array<ByteArray>, confirmed: Boolean): Boolean
   /** Queues a snapshot. Wait for disk and report write errors at durability boundaries. */
   @JvmStatic external fun save(wait: Boolean = false): String
-  @JvmStatic external fun recordClosedTab(url: String, title: String, index: Int)
-  @JvmStatic external fun recordClosedWindow(urls: Array<String>, titles: Array<String>)
+  /** tabs: [{"url", "title", "name", "icon"}]. */
+  @JvmStatic external fun recordClosedTab(tabs: String, index: Int)
+  @JvmStatic external fun recordClosedWindow(tabs: String)
   @JvmStatic external fun recentlyClosed(limit: Int): String
+  /** The session as chrome.sessions has it, and "names" for each of its tabs ({"name", "icon"}), not for extensions. */
   @JvmStatic external fun takeClosedSession(id: String): String
   @JvmStatic external fun updateTabHighlight(members: LongArray, active: Long, target: Long, highlight: Boolean,
     activateHighlight: Boolean, keepLast: Boolean): LongArray

@@ -1645,13 +1645,13 @@ class Extensions(private val context: Context, private val browser: Browser) {
 
   fun tabClosed(tab: Tab, index: Int) {
     if (!reopenable(tab)) return
-    SummitCore.recordClosedTab(tab.url, tab.title, index)
+    SummitCore.recordClosedTab(JSONArray().put(tab.closedRecord()).toString(), index)
     closedSessionsChanged()
   }
 
   /** Tabs closed together, recorded as one closed window. */
   fun tabsClosed(closed: List<Tab>) {
-    SummitCore.recordClosedWindow(closed.map { it.url }.toTypedArray(), closed.map { it.title }.toTypedArray())
+    SummitCore.recordClosedWindow(JSONArray(closed.map { it.closedRecord() }).toString())
     closedSessionsChanged()
   }
 
@@ -1678,11 +1678,13 @@ class Extensions(private val context: Context, private val browser: Browser) {
       if (wanted.isEmpty()) "There are no recently closed sessions." else "Could not find a session with that id.", "null")
     SummitCore.save()
     val taken = JSONObject(stored)
+    val names = taken.remove("names") as? JSONArray
     call(JSONObject().put("op", "sessionsChanged"))
     if (method == "forget") return respond("B_OK", emptyList(), "", "null")
     val tabs = taken.optJSONObject("window")?.optJSONArray("tabs")
     val opened = if (tabs == null) listOf(browser.openTab(taken.getJSONObject("tab").getString("url"), true))
       else List(tabs.length()) { i -> browser.openTab(tabs.getJSONObject(i).getString("url"), i == 0) }
+    opened.forEachIndexed { i, tab -> tab.takeLabel(names?.optJSONObject(i)) }
     syncTabs()
     taken.put("lastModified", System.currentTimeMillis() / 1000)
     respond("B_OK", opened.map(::pageIdOf), "", taken.toString())

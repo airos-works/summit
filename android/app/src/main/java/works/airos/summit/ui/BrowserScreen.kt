@@ -395,6 +395,7 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
             dismissButton = { TextButton(onClick = { browser.answerQuestion(false) }) { Text(question.no) } },
           )
         }
+        browser.labelEdit?.let { TabLabelDialog(browser, it) }
         browser.connectionInfo?.let { ConnectionSheet(browser, it) }
         browser.contextMenu?.let { PageContextMenu(browser, it) }
         browser.formPicker?.let { FormPickerDialog(browser, it) }
@@ -867,7 +868,9 @@ private fun Suggestions(browser: Browser, tab: Tab?, input: AddressInput) {
     derivedStateOf {
       if (tab == null || typed.isBlank()) "[]" else JSONArray().apply {
         browser.peers(tab).forEachIndexed { index, other ->
-          if (other !== tab && other.container == tab.container) put(JSONObject().put("id", other.id).put("url", other.url).put("title", other.title)
+          if (other !== tab && other.container == tab.container) put(JSONObject().put("id", other.id).put("url", other.url)
+            // A tab's own name is found too (#712), and so is the page's title.
+            .put("title", if (other.name.isEmpty()) other.title else listOf(other.name, other.title).filter { it.isNotBlank() }.joinToString(" · "))
             .put("label", "Tab ${index + 1}"))
         }
       }.toString()
@@ -1084,6 +1087,7 @@ private fun TabStrip(browser: Browser) {
             verticalAlignment = Alignment.CenterVertically,
           ) {
             if (tab.pinned) Icon(SummitIcons.Pin, "Pinned", Modifier.padding(end = 4.dp).size(14.dp))
+            if (tab.emblem.isNotEmpty()) TabEmblem(tab.emblem, 16.dp, Modifier.padding(end = 4.dp))
             Text(tab.displayTitle, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge,
               modifier = Modifier.weight(1f))
             if (tab.playingAudio) Icon(SummitIcons.Audio, "Playing audio", Modifier.size(14.dp))
