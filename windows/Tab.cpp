@@ -180,6 +180,7 @@ void Tab::connect()
     };
     configureDialogs(ui);
     configureCapture(ui);
+    configureStorageAccess(ui);
     WKPageSetPageUIClient(page, &ui.base);
     configureMenu();
 

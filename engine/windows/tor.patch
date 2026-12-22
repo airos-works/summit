@@ -44,10 +44,27 @@ index 1618d2f48d..4cbb88c334 100644
      if (m_networkSettingsHaiku)
          m_usedSecureDNSHaiku = m_networkSettingsHaiku->apply(*m_curlHandle, m_request.url(), m_partitionHaiku, CurlNetworkSettingsHaiku::Use::Request, m_secureDNSFallbackHaiku,
 diff --git a/Source/WebKit/UIProcess/API/C/curl/WKWebsiteDataStoreRefCurl.cpp b/Source/WebKit/UIProcess/API/C/curl/WKWebsiteDataStoreRefCurl.cpp
-index 5fb4e2d24d..2c05ef4bf2 100644
+index 5fb4e2d24d..e82762a167 100644
 --- a/Source/WebKit/UIProcess/API/C/curl/WKWebsiteDataStoreRefCurl.cpp
 +++ b/Source/WebKit/UIProcess/API/C/curl/WKWebsiteDataStoreRefCurl.cpp
-@@ -48,3 +48,14 @@ void WKWebsiteDataStoreDisableNetworkProxySettings(WKWebsiteDataStoreRef dataSto
+@@ -26,11 +26,16 @@
+ #include "config.h"
+ #include "WKWebsiteDataStoreRefCurl.h"
+ 
++#include "APIArray.h"
++#include "APIString.h"
+ #include "WKAPICast.h"
+ #include "WebsiteDataStore.h"
+ #include <WebCore/CurlProxySettings.h>
+ #include <WebKit/WKWebsiteDataStoreRef.h>
++#include <wtf/HashSet.h>
+ #include <wtf/URL.h>
++#include <wtf/URLHash.h>
++#include <wtf/text/MakeString.h>
+ 
+ using namespace WebKit;
+ 
+@@ -48,3 +53,27 @@ void WKWebsiteDataStoreDisableNetworkProxySettings(WKWebsiteDataStoreRef dataSto
  {
      toImpl(dataStoreRef)->setNetworkProxySettings(WebCore::CurlProxySettings(WebCore::CurlProxySettings::Mode::NoProxy));
  }
@@ -60,6 +77,19 @@ index 5fb4e2d24d..2c05ef4bf2 100644
 +extern "C" WK_EXPORT bool WKSummitWebsiteDataStoreUseOwnNetworkProcess(WKWebsiteDataStoreRef dataStoreRef)
 +{
 +    return toImpl(dataStoreRef)->useOwnNetworkProcessSummit();
++}
++
++// Host names of the sites whose pages' third parties keep their cookies while
++// tracking prevention is on (#758), as air/OS's "cross-site-cookies" sites.
++extern "C" WK_EXPORT void WKSummitWebsiteDataStoreSetCrossSiteCookieSites(WKWebsiteDataStoreRef dataStoreRef, WKArrayRef hosts)
++{
++    HashSet<URL> sites;
++    for (RefPtr host : toImpl(hosts)->elementsOfType<API::String>()) {
++        URL url { makeString("https://"_s, host->string()).impl() };
++        if (url.isValid() && !url.host().isEmpty())
++            sites.add(WTF::move(url));
++    }
++    toImpl(dataStoreRef)->setPersistedSiteURLs(WTF::move(sites));
 +}
 +#endif
 diff --git a/Source/WebKit/UIProcess/Network/NetworkProcessProxy.cpp b/Source/WebKit/UIProcess/Network/NetworkProcessProxy.cpp

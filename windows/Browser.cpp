@@ -337,12 +337,14 @@ WKWebsiteDataStoreRef Application::dataStore(bool privateMode, bool torMode)
             WKSummitWebsiteDataStoreUseOwnNetworkProcess(torStore.get());
             torSecret = summit::tor::NewSecret();
             setTorProxy();
+            applyTracking();
         }
         return torStore.get();
     }
     if (privateMode && !privateStore) {
         privateStore = adopt(WKWebsiteDataStoreCreateNonPersistentDataStore());
         applyProxy();
+        applyTracking();
     }
     if (!privateMode && !store) {
         auto options = adopt(WKWebsiteDataStoreConfigurationCreate());
@@ -359,6 +361,7 @@ WKWebsiteDataStoreRef Application::dataStore(bool privateMode, bool torMode)
         WKWebsiteDataStoreConfigurationSetResourceLoadStatisticsDirectory(options.get(), location(L"ResourceLoadStatistics").get());
         store = adopt(WKWebsiteDataStoreCreateWithConfiguration(options.get()));
         applyProxy();
+        applyTracking();
     }
     return privateMode ? privateStore.get() : store.get();
 }

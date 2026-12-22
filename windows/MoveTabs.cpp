@@ -56,6 +56,7 @@ std::unique_ptr<Tab> Tab::moved(Window& to)
     next->status = status;
     next->media = media;
     next->captureState = captureState;
+    next->cookieAnswers = cookieAnswers;
     if (!page) return next;
     show(false);
     // A frozen page has to be known as one, or nothing would thaw it (#692).

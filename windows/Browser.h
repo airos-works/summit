@@ -66,7 +66,7 @@ bool prepareBlocker();
 constexpr UINT closePage = WM_APP + 1;
 constexpr UINT refreshPage = WM_APP + 2;
 // A window timer: a covered window stops drawing once it has been covered this long (Freezing.cpp).
-constexpr UINT_PTR coverageSettleTimer = 7;
+constexpr UINT_PTR coverageSettleTimer = 100;
 enum Command : unsigned {
     Back = 100, Forward, Reload, Home, Star, Menu, NewTab, CloseTab, UndoClose,
     NewWindow, PrivateWindow, NextTab, PreviousTab, AddressBar, OpenFile,
@@ -174,6 +174,9 @@ struct Tab {
     } media;
     // What the page captures (#606): WKMediaState's capture bits.
     uint32_t captureState = 0;
+    // Answers to frames that asked for their cookies here (#758), by site
+    // pair, that were not to be remembered: they last while the tab is open.
+    std::map<std::string, bool> cookieAnswers;
     // Freezing the page while the tab is hidden (#617, #692; Freezing.cpp).
     summit::TabFreezer freezer;
     explicit Tab(Window&, PageRecord, int64_t id = newID());
@@ -210,6 +213,7 @@ struct Tab {
     void configureMenu();
     // Capture.cpp (#606).
     void configureCapture(WKPageUIClientV13&);
+    void configureStorageAccess(WKPageUIClientV13&);
     uint32_t captureKinds() const;
     std::wstring captureNotice() const;
     void stopCapture();
@@ -650,6 +654,7 @@ struct Application {
     void checkProxy();
     network::ProxySettings proxyInForce() const;
     network::ProxySettings proxyApplied;
+    void applyTracking();
     void redrawWindows();
     void clearSiteData(bool everything);
     // Navigations wait until the content blocker's lists are in use (#599).

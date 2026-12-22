@@ -18,12 +18,16 @@
 #include <mutex>
 #include <shellapi.h>
 #include <sstream>
+#include <WebKit/WKArray.h>
 #include <WebKit/WKHTTPCookieStoreRef.h>
 #include <WebKit/WKPreferencesRef.h>
 #include <WebKit/WKPreferencesRefPrivate.h>
 #include <WebKit/WKURL.h>
 #include <WebKit/WKWebsiteDataStoreRefCurl.h>
 #include <WebKit/WKWebsiteDataStoreRef.h>
+
+// engine/windows/tor.patch.
+extern "C" __declspec(dllimport) void WKSummitWebsiteDataStoreSetCrossSiteCookieSites(WKWebsiteDataStoreRef, WKArrayRef hosts);
 
 // The rows of the Preferences window (Preferences.h). Ids and names are
 // those of core/SettingsIndex, whose lines say which rows Windows has.
@@ -391,6 +395,28 @@ PreferencePage privacy(Application& app)
         } },
         { L"Remove", [&app, sites](int item) { app.setBlockerOff(sites[size_t(item)], false); }, true } }));
     rows.back().words = L"allow ads, blocking exceptions, whitelist, ad blocker off";
+    rows.push_back(toggle(app, "prevent-tracking", L"Prevent cross-site tracking", profile.preventCrossSiteTracking,
+        L"Other sites inside a page get no cookies unless you allow it when they ask. Always on in private windows.", &Application::applyTracking));
+    std::vector<std::string> cookieSites(profile.crossSiteCookieSites.begin(), profile.crossSiteCookieSites.end());
+    items.clear();
+    for (const auto& site : cookieSites) items.push_back(wide(site));
+    rows.push_back(list("cross-site-cookie-site", L"Sites allowed cross-site cookies", L"For sites that do not work otherwise: what their pages embed keeps its cookies.", items, {
+        { L"Add…", [&app](int) {
+            auto values = askForm(owner(), L"Allow cross-site cookies on a site", { { L"Site", L"", L"example.com" } }, L"Add");
+            if (!values) return;
+            const auto site = CrossSiteCookieSite(utf8(values->front()));
+            if (site.empty()) MessageBoxW(owner(), L"Enter a site’s name, such as example.com.", L"Preferences", MB_ICONWARNING);
+            else if (app.profile.crossSiteCookieSites.insert(site).second) {
+                app.applyTracking();
+                app.schedule();
+            }
+        } },
+        { L"Remove", [&app, cookieSites](int item) {
+            if (!app.profile.crossSiteCookieSites.erase(cookieSites[size_t(item)])) return;
+            app.applyTracking();
+            app.schedule();
+        }, true } }));
+    rows.back().words = L"third-party cookies, cookie exceptions";
     rows.push_back(heading(L"Connections"));
     rows.push_back(names(app, "webrtc-ip-policy-field", L"WebRTC may use", profile.webrtcIPPolicy, {
         { "default", L"Every network" }, { "default_public_and_private_interfaces", L"The default network" },
@@ -461,15 +487,22 @@ PreferencePage sites(Application& app)
         if (permission == "microphone") return L"Microphone";
         if (permission == "geolocation") return L"Location";
         if (permission == "notifications") return L"Notifications";
+        if (permission == "storage-access") return L"Cross-site cookies";
         auto text = wide(permission);
         for (auto& c : text) if (c == L'-') c = L' ';
         if (!text.empty()) text[0] = wchar_t(towupper(text[0]));
         return text;
     };
+    // Storage access is for a site inside another: "top embedded".
+    auto siteName = [](const Answer& one) {
+        const auto space = one.origin.find(' ');
+        if (one.permission != "storage-access" || space == std::string::npos) return one.origin;
+        return one.origin.substr(space + 1) + " on " + one.origin.substr(0, space);
+    };
     for (const auto& [permission, origins] : profile.sitePermissions)
         for (const auto& [origin, allowed] : origins) answers.push_back({ permission, origin, allowed });
     std::stable_sort(answers.begin(), answers.end(), [](const auto& a, const auto& b) { return a.origin < b.origin; });
-    for (const auto& one : answers) items.push_back(wide(DisplayText(one.origin, 200)) + L"\t" + label(one.permission) + (one.allowed ? L": allowed" : L": blocked"));
+    for (const auto& one : answers) items.push_back(wide(DisplayText(siteName(one), 200)) + L"\t" + label(one.permission) + (one.allowed ? L": allowed" : L": blocked"));
     rows.push_back(list("site-permissions", L"Site permissions", L"What you answered when a site asked. Sites that are not here ask again.", items, {
         { L"Allow or block", [&app, answers](int item) {
             const auto& one = answers[size_t(item)];
@@ -794,6 +827,25 @@ network::ProxySettings Application::proxyInForce() const
 void Application::checkProxy()
 {
     if (proxyInForce() != proxyApplied) applyProxy();
+}
+
+// Third-party cookies (#758), as air/OS: blocked unless the person allowed the
+// site, or answered yes when a frame asked (StorageAccess.cpp).
+void Application::applyTracking()
+{
+    std::vector<Owned<WKStringRef>> hosts;
+    std::vector<WKTypeRef> values;
+    for (const auto& site : profile.crossSiteCookieSites) {
+        hosts.push_back(wkString(wide(site)));
+        values.push_back(hosts.back().get());
+    }
+    if (store) {
+        WKWebsiteDataStoreSetResourceLoadStatisticsEnabled(store.get(), PreventCrossSiteTrackingInForce(profile, false));
+        WKSummitWebsiteDataStoreSetCrossSiteCookieSites(store.get(), adopt(WKArrayCreate(values.data(), values.size())).get());
+    }
+    // Private and Tor windows: always on, without the normal windows' exceptions.
+    for (auto* data : { privateStore.get(), torStore.get() })
+        if (data) WKWebsiteDataStoreSetResourceLoadStatisticsEnabled(data, true);
 }
 
 void Application::applyProxy()

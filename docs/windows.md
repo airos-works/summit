@@ -302,9 +302,18 @@ work. `windows/PreferencePages.cpp` has the settings, one row each with the id o
 belongs in the index with `W` too, or the test `summit_settings_index` and the address field do not know that Windows
 has it.
 
-Not on Windows, because the engine's Windows port does not enforce it yet: cross-site tracking prevention (pages still
-read cross-site cookies through `document.cookie`), secure DNS, HTTPS-only, fingerprinting protection, Global Privacy
-Control, containers and more than one profile.
+Not on Windows, because the engine's Windows port does not enforce it yet: secure DNS, HTTPS-only, fingerprinting
+protection, Global Privacy Control, containers and more than one profile.
+
+### Cross-site cookies (#758)
+
+**Privacy → Prevent cross-site tracking** is on unless it is switched off, and always on in private and Tor windows.
+It is WebKit's tracking prevention, with the same rules as on air/OS: what a page embeds from another site gets no
+cookies in its requests and none in `document.cookie`, except partitioned ones (`Partitioned`). Pages of a site under
+**Sites allowed cross-site cookies** are left alone, in normal windows.
+
+A frame that calls `document.requestStorageAccess()` makes Summit ask (`windows/StorageAccess.cpp`). A remembered answer
+is under **Sites → Site permissions**; any other lasts until the tab is closed. Private windows remember nothing.
 
 ## Extensions
 
