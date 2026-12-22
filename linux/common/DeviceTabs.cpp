@@ -11,7 +11,7 @@
 namespace summit::desktop {
 namespace {
 
-bool Ordinary(const Window* window) { return window && !window->isPrivate() && !window->isTor() && window->webApp().empty(); }
+bool Ordinary(const Window* window) { return window && !window->isPrivate() && !window->isTor() && !window->small() && window->webApp().empty(); }
 
 std::string ArrivalText(const std::vector<sync::SentTab>& tabs)
 {
@@ -45,6 +45,14 @@ bool Browser::syncsTabs() const
         return false;
     const auto status = fSync->GetStatus();
     return status.connected && !status.locked && (status.categories & sync::Tabs);
+}
+
+bool Browser::syncLocked() const
+{
+    if (!fSync)
+        return false;
+    const auto status = fSync->GetStatus();
+    return status.connected && status.locked;
 }
 
 std::vector<sync::DeviceTabs> Browser::deviceTabs() const

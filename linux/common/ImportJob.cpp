@@ -181,9 +181,16 @@ void ImportJob::store()
     }
     fPending = 1;
     if (fBookmarks) {
-        if (fBookmarks->ok)
-            fReport.done.push_back(Browser::shared().addImportedBookmarks(fBookmarks->read));
-        else
+        if (fBookmarks->ok) {
+            const bool bookmarks = !fBookmarks->read.bookmarks.empty(), history = !fBookmarks->read.history.empty();
+            if (bookmarks || history)
+                if (auto text = Browser::shared().addImportedBookmarks(fBookmarks->read); !text.empty())
+                    fReport.done.push_back(std::move(text));
+            if (!bookmarks)
+                fReport.notes.push_back(fSource.browser + " has no bookmarks to import.");
+            if (!history)
+                fReport.notes.push_back(fSource.browser + " has no history to import.");
+        } else
             fReport.notes.push_back(fBookmarks->error);
         fBookmarks.reset();
     }

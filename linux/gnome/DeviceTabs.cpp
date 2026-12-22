@@ -17,7 +17,7 @@ Browser& browser() { return Browser::shared(); }
 struct TabsDialog {
     uint64_t window = 0;
     AdwDialog* dialog = nullptr;
-    GtkWidget *page = nullptr, *stack = nullptr, *search = nullptr, *status = nullptr;
+    GtkWidget *page = nullptr, *stack = nullptr, *search = nullptr, *status = nullptr, *off = nullptr, *settings = nullptr;
     std::vector<GtkWidget*> groups;
 
     void fill()
@@ -79,7 +79,11 @@ struct TabsDialog {
             adw_preferences_page_add(ADW_PREFERENCES_PAGE(page), ADW_PREFERENCES_GROUP(group));
             groups.push_back(group);
         }
-        const bool on = browser().syncsTabs();
+        const bool on = browser().syncsTabs(), locked = browser().syncLocked();
+        adw_status_page_set_title(ADW_STATUS_PAGE(off), locked ? "Sync Is Locked" : "Open Tabs Are Not Synced");
+        adw_status_page_set_description(ADW_STATUS_PAGE(off), locked ? "Unlock Summit Sync to see the tabs of your other devices and send tabs to them."
+            : "Set up Summit Sync and turn on “Open tabs” to see the tabs of your other devices and send tabs to them.");
+        gtk_button_set_label(GTK_BUTTON(settings), locked ? "_Unlock Sync…" : "Sync _Settings");
         gtk_widget_set_sensitive(search, !devices.empty());
         gtk_stack_set_visible_child_name(GTK_STACK(stack), !on ? "off" : groups.empty() ? "empty" : "tabs");
         adw_status_page_set_title(ADW_STATUS_PAGE(status), devices.empty() ? "No Other Devices Yet" : "No Tabs Found");
@@ -127,12 +131,9 @@ void BrowserWindow::showDeviceTabs()
     state->page = adw_preferences_page_new();
     state->status = adw_status_page_new();
     adw_status_page_set_icon_name(ADW_STATUS_PAGE(state->status), "computer-symbolic");
-    auto* off = adw_status_page_new();
+    auto* off = state->off = adw_status_page_new();
     adw_status_page_set_icon_name(ADW_STATUS_PAGE(off), "computer-symbolic");
-    adw_status_page_set_title(ADW_STATUS_PAGE(off), "Open Tabs Are Not Synced");
-    adw_status_page_set_description(ADW_STATUS_PAGE(off),
-        "Set up or unlock Summit Sync and turn on “Open tabs” to see the tabs of your other devices and send tabs to them.");
-    auto* settings = gtk_button_new_with_mnemonic("Sync _Settings");
+    auto* settings = state->settings = gtk_button_new_with_mnemonic("Sync _Settings");
     gtk_widget_add_css_class(settings, "pill");
     gtk_widget_add_css_class(settings, "suggested-action");
     gtk_widget_set_halign(settings, GTK_ALIGN_CENTER);

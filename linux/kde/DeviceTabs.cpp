@@ -105,10 +105,13 @@ void BrowserWindow::showDeviceTabs()
         }
         const bool on = browser().syncsTabs();
         search->setEnabled(!devices.empty());
+        const bool locked = browser().syncLocked();
         settings->setVisible(!on);
+        settings->setText(locked ? QStringLiteral("&Unlock Sync…") : QStringLiteral("Sync &Settings…"));
         open->setVisible(on);
         remove->setVisible(on);
-        note->setText(!on ? QStringLiteral("Set up or unlock Summit Sync and turn on “Open tabs” to see the tabs of your other devices and send tabs to them.")
+        note->setText(locked ? QStringLiteral("Summit Sync is locked. Unlock it to see the tabs of your other devices and send tabs to them.")
+            : !on ? QStringLiteral("Set up Summit Sync and turn on “Open tabs” to see the tabs of your other devices and send tabs to them.")
             : devices.empty() ? QStringLiteral("No other devices yet. Turn on “Open tabs” in Summit Sync on your other devices. Their tabs show here after both have synced.")
                               : QStringLiteral("No tabs found."));
         stack->setCurrentWidget(tree->topLevelItemCount() ? static_cast<QWidget*>(tree) : note);

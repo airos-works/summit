@@ -210,8 +210,14 @@ private:
         m_buttons->setStandardButtons(QDialogButtonBox::Close);
         if (auto* close = m_buttons->button(QDialogButtonBox::Close))
             close->setFocus();
-        // A new window for the tabs is in front of this one now.
-        if (report.window) {
+        // A new window for the tabs is in front of this one now: the report
+        // becomes that one's dialog, which Wayland keeps in front of it.
+        for (const auto& window : Browser::shared().windows()) {
+            auto* front = window->id() == report.window ? dynamic_cast<QWidget*>(window->delegate()) : nullptr;
+            if (!front)
+                continue;
+            setParent(front, windowFlags());
+            show();
             raise();
             activateWindow();
         }

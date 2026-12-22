@@ -1860,6 +1860,8 @@ public:
     // core/SyncTabs.h): only while Open tabs is on in What to sync and the
     // vault is unlocked (syncsTabs). sendTab returns what to say.
     bool syncsTabs() const;
+    // Sync is set up and its vault locked: say "Unlock", not "Set up".
+    bool syncLocked() const;
     std::vector<sync::DeviceTabs> deviceTabs() const;
     static std::string deviceDetail(const sync::DeviceTabs&); // "Linux · 5 minutes ago"
     std::string sendTab(const std::string& device, const std::string& url, const std::string& title);
