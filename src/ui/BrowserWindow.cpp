@@ -23,6 +23,7 @@
 #include "Containers.h"
 #include "FaviconCache.h"
 #include "AddressSuggestions.h"
+#include "LiveFoldersView.h"
 #include "SiteSearchChip.h"
 #include "TabCards.h"
 #if SUMMIT_MODERN_WEBKIT
@@ -1662,6 +1663,10 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
     fCollapseTabsItem = new BMenuItem("Collapse Sidebar", new BMessage(kCollapseVerticalTabs), 'B', B_OPTION_KEY);
     view->AddItem(fVerticalTabsItem);
     view->AddItem(fCollapseTabsItem);
+    // Only main windows show live folders (#737).
+    auto* liveFolder = new BMenuItem("New Live Folder…", new BMessage(kNewLiveFolder));
+    liveFolder->SetEnabled(!fPrivate && !fPopup && fWebApp.empty());
+    view->AddItem(liveFolder);
     // Spaces (#629): filled by RefreshSpacesMenu.
     fSpacesMenu = new BMenu("Spaces");
     view->AddItem(fSpacesMenu);
@@ -1903,6 +1908,8 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
     fMediaButton = new ToolButton("media", "Media controls", Icon::Media, kMediaMenu);
     static_cast<BGroupLayout*>(fTabRow->GetLayout())->AddView(1, fMediaButton, 0);
     fMediaButton->Hide();
+    fLiveFolders = new LiveFoldersView(fShared, [this] { return OrdinaryPage(); });
+    static_cast<BGroupLayout*>(fTabRow->GetLayout())->AddView(1, fLiveFolders, 0);
     fBookmarksRow = actionRow("bookmarks-row", fBookmarksBar, fBookmarkActions);
 #else
     fTabRow = fTabStrip;
@@ -4148,6 +4155,7 @@ void BrowserWindow::FrameResized(float width, float height)
     if (fMobile) LayoutMobileChrome();
 #if SUMMIT_MODERN_WEBKIT
     PlaceDockedDeveloperTools();
+    if (fLiveFolders) fLiveFolders->FitHeight();
     CloseAutoFill();
     fWebKitContext->SetBrowserWindowFrame(BMessenger(this), Frame());
     ReportExtensionAnchors();
@@ -5765,6 +5773,7 @@ void BrowserWindow::RefreshChrome()
 {
 #if SUMMIT_MODERN_WEBKIT
     PublishOpenTabs();
+    PlaceLiveFolders();
     if (fPreviewPage) {
         const auto& url = fPreviewPage->ShownURL();
         const auto host = AddressHost(url);
@@ -6908,6 +6917,7 @@ void BrowserWindow::UpdateTabSidebar()
     fTabSidebar = vertical;
     fTabStrip->SetSidebarBookmarks(vertical && fBookmarksBarVisible ? fBookmarksBar->Bookmarks() : nullptr);
     UpdateBookmarksRow();
+    PlaceLiveFolders();
     // The bookmarks toolbar's extension buttons move to the sidebar and back.
     if (changed && fExtensionActionRevision) RefreshExtensionActions();
 }
@@ -8158,6 +8168,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
 #if SUMMIT_MODERN_WEBKIT
         case kLeaveSiteSearch: LeaveSiteSearch(true); break;
         case kSyncTabsCommand: SyncTabsCommand(*message); break;
+        case kNewLiveFolder: case kLiveFolderCommand: LiveFolderCommand(*message); break;
         case kAddSearchEngine:
             // Sent back once the page's description was read.
             if (message->GetBool("read", false)) fStatus->SetText("Ready");

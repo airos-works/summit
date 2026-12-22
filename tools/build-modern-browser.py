@@ -485,6 +485,8 @@ def main():
                    'src/ui/BrowserWindowAddressField.cpp', 'src/ui/SearchEnginePreferences.cpp', 'src/ui/SessionRequest.cpp',
                    # Tabs of the other devices (#725).
                    'src/ui/BrowserWindowSyncTabs.cpp',
+                   # Live folders (#737).
+                   'src/ui/BrowserWindowLiveFolders.cpp', 'src/ui/LiveFoldersView.cpp',
                    # Link privacy, network settings and forgetting sites (#324-#329, #338).
                    'src/core/LinkPrivacy.cpp', 'src/core/NetworkSettings.cpp', 'src/core/SiteForgetting.cpp',
                    'src/core/Tor.cpp', 'src/ui/TorService.cpp', 'src/ui/BrowserWindowTor.cpp', 'src/ui/TorPreferences.cpp',

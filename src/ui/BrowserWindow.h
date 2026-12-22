@@ -808,6 +808,13 @@ private:
     BMessage ShieldState(const Tab& tab) const;
     std::string ProtectionsJSON(const Tab& tab) const;
     ShieldButton* fShieldButton = nullptr;
+    // Live folders (#737, LiveFoldersView.h) below the vertical tabs.
+    class LiveFoldersView* fLiveFolders = nullptr;
+    void PlaceLiveFolders();
+    void LiveFolderCommand(const BMessage&);
+    // A tab whose page uses the ordinary cookie store: no container, no
+    // off-the-record visit; null in private and Tor windows.
+    BWebKitView* OrdinaryPage();
     // Tabs of the other devices and Send to Device (#725,
     // BrowserWindowSyncTabs.cpp); only with Open tabs on in Sync, never in
     // private and Tor windows.

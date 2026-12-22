@@ -455,4 +455,6 @@ constexpr uint32 kAddSearchEngine = 'adse';
 // Tabs of the other devices (#725, BrowserWindowSyncTabs.cpp). "action":
 // "open", "send", "forget", "arrived", "show", "dismiss", "devices".
 constexpr uint32 kSyncTabsCommand = 'sytb';
+// View › New Live Folder… (#737).
+constexpr uint32 kNewLiveFolder = 'nlvf';
 }
