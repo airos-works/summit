@@ -15,7 +15,7 @@ set(sources CloudSync SyncPanel SyncRecords SyncTabs SyncTransport SyncVault Sav
     Address AddressField Bangs BookmarkIO BookmarkKeywords BookmarkQueries Bookmarks BrowserImport BrowserImportChromium BrowserImportFirefox ContentBlocker ContentBlockerService DownloadHistory DownloadText EnergySaver
     Favicon HistoryVisits ImportDatabase InternalPages LinkPrivacy ListsManifest NetworkSettings PrivacyStats Profile ProfileWriter Protocol
     PageTweaks ReadingList ReleaseSignature SinceLastVisit SinceLastVisitScript Suggest Tor UpdateCheck UserAgent Zoom
-    Calculator Commands ContainerRules SettingsIndex Shortcuts SiteSearch Spaces
+    Calculator Commands PageLinks ContainerRules SettingsIndex Shortcuts SiteSearch Spaces
     TabHygiene TabOrganizer TabStrip LinkRouting MouseGestures MemorySaver CloseQuestions SiteDefaults TabGroups LiveFolders)
 list(TRANSFORM sources PREPEND "${core}/")
 list(TRANSFORM sources APPEND ".cpp")
@@ -27,6 +27,7 @@ set(SUMMIT_VERSION "0.1.0.0" CACHE STRING "Windows release version")
 set(SUMMIT_COMMIT "local" CACHE STRING "Source revision")
 string(REPLACE "." "," PE_VERSION "${SUMMIT_VERSION}")
 configure_file(Summit.rc.in Summit.rc @ONLY)
+configure_file(Data.rc.in Data.rc @ONLY)
 set(resources "${CMAKE_CURRENT_BINARY_DIR}/Summit.rc" Summit.manifest)
 add_executable(Launcher WIN32 Launcher.cpp ${resources})
 set_target_properties(Launcher PROPERTIES MSVC_RUNTIME_LIBRARY MultiThreaded)
@@ -56,10 +57,10 @@ add_executable(SummitUpdate WIN32 Update.cpp ${resources})
 target_compile_definitions(SummitUpdate PRIVATE SUMMIT_WVERSION=L"${SUMMIT_VERSION}")
 target_link_libraries(SummitUpdate PRIVATE summit_core winhttp comctl32)
 set(HEADERS "${ENGINE}/WebKit/Headers" CACHE PATH "Directory containing WebKit C API headers")
-add_executable(Summit WIN32 Blocker.cpp Browser.cpp Capture.cpp Window.cpp Chrome.cpp Tab.cpp Tabs.cpp Strip.cpp Access.cpp Icons.cpp Menu.cpp Dialogs.cpp History.cpp Extensions.cpp Sync.cpp SyncDialogs.cpp SinceLastVisit.cpp TorService.cpp WindowsHello.cpp "${root}/src/ui/PageScripts.cpp" Prompt.rc ${resources})
+add_executable(Summit WIN32 Blocker.cpp Browser.cpp Capture.cpp Window.cpp Chrome.cpp Tab.cpp Tabs.cpp Strip.cpp Access.cpp Icons.cpp Menu.cpp Commands.cpp Palette.cpp Dialogs.cpp History.cpp Extensions.cpp Sync.cpp SyncDialogs.cpp SinceLastVisit.cpp TorService.cpp WindowsHello.cpp "${root}/src/ui/PageScripts.cpp" Prompt.rc "${CMAKE_CURRENT_BINARY_DIR}/Data.rc" ${resources})
 target_compile_definitions(Summit PRIVATE USE_SUMMIT=1 SUMMIT_WVERSION=L"${SUMMIT_VERSION}" SUMMIT_COMMIT="${SUMMIT_COMMIT}")
 target_include_directories(Summit PRIVATE "${HEADERS}")
-target_link_libraries(Summit PRIVATE summit_core "${ENGINE}/lib/WebKit2.lib" comctl32 comdlg32 shlwapi dwmapi dxgi crypt32 runtimeobject ws2_32)
+target_link_libraries(Summit PRIVATE summit_core "${ENGINE}/lib/WebKit2.lib" comctl32 comdlg32 shlwapi dwmapi dxgi crypt32 runtimeobject uxtheme ws2_32)
 # Console diagnostics for the test VM, never packaged in the installer.
 add_executable(ContextBench "${root}/tools/windows/ContextBench.cpp")
 target_include_directories(ContextBench PRIVATE "${HEADERS}" "${ENGINE}/JavaScriptCore/Headers")

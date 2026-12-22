@@ -383,7 +383,7 @@ void WinSync::tick()
     app.setSyncTimer(impl->settingsOpen ? 250 : !delay ? 0
         : static_cast<UINT>(std::clamp<int64_t>(delay->count(), 250, USER_TIMER_MAXIMUM)));
     if (changed & sync::Preferences) {
-        SetSearchEngine(app.profile.searchEngine, app.profile.searchEngineFallback);
+        app.profile.ApplySearchSettings();
         app.setBlocker();
     }
     if (changed & sync::kProfileData) {

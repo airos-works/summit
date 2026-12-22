@@ -1,0 +1,6 @@
+// Read-only data built into Summit.exe (the launcher and the updater do
+// without it).
+BANGS RCDATA "@CMAKE_CURRENT_SOURCE_DIR@/../resources/bangs/bangs.tsv"
+QUERYFILTER RCDATA "@CMAKE_CURRENT_SOURCE_DIR@/../resources/link-privacy/query-filter.json"
+SUMMITQUERYFILTER RCDATA "@CMAKE_CURRENT_SOURCE_DIR@/../resources/link-privacy/summit-query-filter.json"
+CLEANURLS RCDATA "@CMAKE_CURRENT_SOURCE_DIR@/../resources/link-privacy/clean-urls.json"

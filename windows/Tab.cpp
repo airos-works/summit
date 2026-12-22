@@ -157,6 +157,9 @@ void Tab::create(WKPageConfigurationRef popup)
         tab.record.title = DisplayText(utf8(string(adopt(WKPageCopyTitle(tab.page)).get())), 512);
         tab.changed();
         if (tab.window.privateMode) return;
+        if (auto redirect = tab.window.app.typedWatch.Titled(tab.id, urlString(adopt(WKPageCopyActiveURL(tab.page)).get()), tab.record.title,
+                int64_t(GetTickCount64())))
+            tab.window.app.profile.RememberTypedRedirect(*redirect, std::time(nullptr));
         // WebKit can report a title after a short load has finished.
         if (!tab.awaitingTitle.empty() && tab.record.url == tab.awaitingTitle
             && !tab.record.title.empty() && tab.record.title != tab.record.url) {
@@ -272,6 +275,9 @@ void Tab::committed()
 {
     auto url = urlString(adopt(WKPageCopyActiveURL(page)).get());
     if (!url.empty()) record.url = std::move(url);
+    if (!window.privateMode)
+        if (auto redirect = window.app.typedWatch.Committed(id, record.url, {}, int64_t(GetTickCount64())))
+            if (window.app.profile.RememberTypedRedirect(*redirect, std::time(nullptr))) window.app.schedule();
     sessionChanged = true;
     // A new page: the last one's protected video notice is gone.
     if (!std::exchange(drmKeySystem, {}).empty() | !std::exchange(status, {}).empty()) window.noticeChanged(*this);

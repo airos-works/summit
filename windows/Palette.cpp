@@ -1,0 +1,605 @@
+#include "Palette.h"
+#include "core/AddressField.h"
+#include "core/Bangs.h"
+#include "core/Commands.h"
+#include "core/InternalPages.h"
+#include "core/Tor.h"
+#include <commctrl.h>
+#include <ctime>
+#include <dwmapi.h>
+#include <uxtheme.h>
+#include <windowsx.h>
+
+namespace summit::win {
+namespace {
+constexpr size_t kPages = 8;
+constexpr int kVisibleRows = 12;
+
+const wchar_t* glyph(PaletteRow::Kind kind)
+{
+    switch (kind) {
+    case PaletteRow::Kind::Search: case PaletteRow::Kind::Bang: return L"\uE721";
+    case PaletteRow::Kind::Page: return L"\uE81C";
+    case PaletteRow::Kind::Bookmark: return L"\uE734";
+    case PaletteRow::Kind::Tab: return L"\uE7C4";
+    case PaletteRow::Kind::Command: return L"\uE756";
+    case PaletteRow::Kind::Settings: return L"\uE713";
+    case PaletteRow::Kind::Calculator: return L"\uE8EF";
+    case PaletteRow::Kind::Create: return L"\uE710";
+    case PaletteRow::Kind::Site: return L"\uE774";
+    }
+    return L"\uE721";
+}
+
+std::vector<OpenTab> openTabs(const Window& window)
+{
+    std::vector<OpenTab> result;
+    size_t position = 0;
+    for (const auto& tab : window.tabs) {
+        ++position;
+        if (tab.get() == window.tab()) continue;
+        auto where = "Tab " + std::to_string(position);
+        if (auto* item = window.strip.Find(tab->id))
+            if (auto* group = window.strip.FindGroup(item->group); group && !group->title.empty()) where += " · " + group->title;
+        auto title = tab->record.title;
+        if (auto name = utf8(label(*tab)); name != title) title = title.empty() ? name : name + " — " + title;
+        result.push_back({ tab->id, tab->record.url, title, where });
+    }
+    std::stable_sort(result.begin(), result.end(), [&](const auto& a, const auto& b) {
+        return window.findTab(a.id)->lastUsed > window.findTab(b.id)->lastUsed;
+    });
+    return result;
+}
+}
+
+Palette::~Palette()
+{
+    if (list) RemoveWindowSubclass(list, listProc, 1);
+}
+
+void Palette::create()
+{
+    list = CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, L"LISTBOX", L"Suggestions",
+        WS_POPUP | WS_BORDER | WS_VSCROLL | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT | LBS_OWNERDRAWFIXED | LBS_HASSTRINGS,
+        0, 0, 0, 0, window.hwnd, nullptr, GetModuleHandleW(nullptr), nullptr);
+    const DWORD round = 2; // DWMWCP_ROUND, for DWMWA_WINDOW_CORNER_PREFERENCE (Windows 11)
+    DwmSetWindowAttribute(list, 33, &round, sizeof(round));
+    SetWindowSubclass(list, listProc, 1, reinterpret_cast<DWORD_PTR>(this));
+    SetWindowSubclass(window.address, fieldProc, 1, reinterpret_cast<DWORD_PTR>(this));
+}
+
+int Palette::rowHeight() const { return window.px(34); }
+
+void Palette::theme()
+{
+    if (!list) return;
+    SetWindowTheme(list, window.dark ? L"DarkMode_Explorer" : L"Explorer", nullptr);
+    SendMessageW(list, LB_SETITEMHEIGHT, 0, rowHeight());
+}
+
+void Palette::hide()
+{
+    if (visible()) ShowWindow(list, SW_HIDE);
+    selected = hovered = -1;
+    rows.clear();
+    fill = {};
+}
+
+void Palette::typed()
+{
+    if (window.filling || GetFocus() != window.address) return;
+    const auto value = windowText(window.address);
+    auto now = utf8(value);
+    DWORD start = 0, end = 0;
+    SendMessageW(window.address, EM_GETSEL, reinterpret_cast<WPARAM>(&start), reinterpret_cast<LPARAM>(&end));
+    // Completed only while typing forward at the end, a character at a time:
+    // not when deleting, pasting or composing (#664).
+    const auto before = wide(text);
+    const bool forward = !composing && value.size() > before.size() && value.size() - before.size() <= (before.empty() ? 1 : 2)
+        && value.starts_with(before) && start == value.size() && end == start
+        && (value.size() - before.size() == 1 || IS_HIGH_SURROGATE(value[before.size()]));
+    text = std::move(now);
+    build(forward);
+    if (forward && !fill.Empty() && fill.text.size() > text.size() && fill.text.starts_with(text)) {
+        const auto rest = wide(fill.text).substr(value.size());
+        window.filling = true;
+        SendMessageW(window.address, EM_REPLACESEL, TRUE, reinterpret_cast<LPARAM>(rest.c_str()));
+        // The caret stays where the typing is.
+        SendMessageW(window.address, EM_SETSEL, value.size() + rest.size(), value.size());
+        window.filling = false;
+    } else fill = {};
+    auto typedHint = wide(site.Active() ? std::string() : site.Hint(utf8(windowText(window.address)), window.privateMode,
+        [this](std::string_view word) { return window.app.profile.bookmarks.ResolveKeyword(word).has_value(); }));
+    if (typedHint != hint) {
+        hint = std::move(typedHint);
+        window.layoutAddress();
+        window.invalidate();
+    }
+}
+
+void Palette::build(bool complete)
+{
+    rows.clear();
+    selected = hovered = -1;
+    fill = {};
+    const auto trimmed = Trim(text);
+    if (trimmed.empty() || text.size() > 512) {
+        hide();
+        return;
+    }
+    auto& profile = window.app.profile;
+    const auto now = std::time(nullptr);
+    static const std::vector<PageRecord> none;
+    // Private and Tor windows do not show where ordinary ones have been.
+    const auto& history = window.privateMode ? none : profile.history;
+    auto page = [&](const Suggestion& item) {
+        PaletteRow row;
+        row.kind = item.kind == Suggestion::Kind::Bookmark ? PaletteRow::Kind::Bookmark
+            : item.kind == Suggestion::Kind::Site ? PaletteRow::Kind::Site : PaletteRow::Kind::Page;
+        const auto address = wide(DisplayText(ShortAddress(item.url), 300));
+        row.title = item.title.empty() ? address : wide(DisplayText(item.title, 200));
+        if (address != row.title) row.detail = address;
+        row.text = item.url;
+        rows.push_back(std::move(row));
+    };
+    if (site.Active()) {
+        PaletteRow row;
+        row.title = wide(DisplayText(trimmed, 200));
+        row.detail = wide(site.Label());
+        row.text = text;
+        rows.push_back(std::move(row));
+        for (const auto& item : SuggestPages(history, profile.bookmarks.Pages(), site.Host() + " " + trimmed, now, kPages)) page(item);
+        show();
+        return;
+    }
+    auto matches = MatchAddress(history, profile.bookmarks.Pages(), text, now, kPages, complete);
+    if (!window.privateMode) AddTypedRedirects(matches, profile.typedRedirects, text, kPages, complete);
+    const auto provider = SuggestionSearchEngine(window.tor, window.privateMode);
+    const bool keyword = profile.bookmarks.ResolveKeyword(trimmed).has_value();
+    if (!keyword) {
+        AddEmailSite(matches, trimmed, kPages);
+        const auto tabs = openTabs(window);
+        AddOpenTabs(matches, tabs, trimmed, kPages);
+        if (profile.openTabFirst) PreferOpenTab(matches, tabs, trimmed, kPages);
+    }
+    fill = matches.fill;
+
+    std::vector<Suggestion> commands;
+    if (!keyword && !trimmed.starts_with("!"))
+        commands = commands::Suggest(trimmed, { window.webPage(), window.privateMode, window.tor }, profile.commandPicks, now, 5,
+            [this](std::string_view id) { return window.available(id); },
+            [](std::string_view id) { return utf8(shortcutFor(id)); });
+    auto command = [&](const Suggestion& item) {
+        PaletteRow row;
+        const auto* known = commands::Find(item.command);
+        const bool settings = known && commands::IsSettings(*known);
+        row.kind = settings ? PaletteRow::Kind::Settings : PaletteRow::Kind::Command;
+        row.title = wide(item.title);
+        row.detail = settings ? L"Preferences" : L"";
+        row.shortcut = wide(item.label);
+        row.text = text;
+        row.command = item.command;
+        row.first = item.preferred;
+        rows.push_back(std::move(row));
+    };
+
+    // First what Enter does without choosing: the result of a sum, the open
+    // tab, or a command chosen for this text before.
+    for (const auto& item : commands)
+        if (item.kind == Suggestion::Kind::Calculator) {
+            PaletteRow row;
+            row.kind = PaletteRow::Kind::Calculator;
+            row.title = wide(item.title);
+            row.detail = wide("Enter copies " + item.url);
+            row.text = text;
+            row.result = item.url;
+            row.first = true;
+            rows.push_back(std::move(row));
+        }
+    auto tabRow = [&](const Suggestion& item) {
+        PaletteRow row;
+        row.kind = PaletteRow::Kind::Tab;
+        row.title = wide(DisplayText(item.title.empty() ? ShortAddress(item.url) : item.title, 200));
+        row.detail = wide("Switch to " + item.label);
+        row.text = item.url;
+        row.tab = item.tabID;
+        row.first = item.preferred;
+        rows.push_back(std::move(row));
+    };
+    for (const auto& item : matches.pages) if (item.tabID && item.preferred) tabRow(item);
+    for (const auto& item : commands) if (item.preferred) command(item);
+    // A !bang (#624): where it goes; then the search for the text.
+    if (const auto resolved = keyword ? Address {} : window.resolve(trimmed); !resolved.bang.empty()) {
+        PaletteRow row;
+        row.kind = PaletteRow::Kind::Bang;
+        row.title = wide(resolved.bang);
+        row.detail = wide(resolved.search ? "Search " + provider.name + " · " + resolved.terms : "Bang · " + ShortAddress(resolved.url));
+        row.text = trimmed;
+        rows.push_back(std::move(row));
+    }
+    PaletteRow search;
+    search.title = wide(DisplayText(trimmed, 200));
+    search.detail = wide("Search " + provider.name);
+    search.text = text;
+    search.engine = provider.id;
+    rows.push_back(std::move(search));
+    for (const auto& item : commands) {
+        if (item.kind == Suggestion::Kind::QuickCreate) {
+            PaletteRow row;
+            row.kind = PaletteRow::Kind::Create;
+            row.title = wide(item.title);
+            row.detail = wide(ShortAddress(item.url));
+            row.text = item.url;
+            rows.push_back(std::move(row));
+        } else if (item.kind == Suggestion::Kind::Command && !item.preferred) command(item);
+    }
+    if (!keyword)
+        for (const auto& bang : bangs::Suggest(trimmed, 8)) {
+            if (bang.fill == trimmed) continue;
+            PaletteRow row;
+            row.kind = PaletteRow::Kind::Bang;
+            row.title = wide("!" + bang.trigger);
+            row.detail = wide(bang.name + " · " + bang.host);
+            row.text = bang.fill;
+            rows.push_back(std::move(row));
+        }
+    for (const auto& item : matches.pages) {
+        if (!item.tabID) page(item);
+        else if (!item.preferred) tabRow(item);
+    }
+    // Once with another engine, last: pages are looked for more often.
+    if (!window.tor && !keyword)
+        for (const auto& engine : SearchChoices(trimmed, window.privateMode)) {
+            PaletteRow row;
+            row.title = wide("Search with " + engine.name);
+            row.detail = wide(DisplayText(trimmed, 200));
+            row.text = text;
+            row.engine = engine.id;
+            rows.push_back(std::move(row));
+        }
+    show();
+}
+
+void Palette::show()
+{
+    if (rows.empty()) {
+        hide();
+        return;
+    }
+    SendMessageW(list, WM_SETREDRAW, FALSE, 0);
+    SendMessageW(list, LB_RESETCONTENT, 0, 0);
+    // The strings are what a screen reader says.
+    for (const auto& row : rows) {
+        auto name = row.title;
+        if (!row.detail.empty()) name += L", " + row.detail;
+        if (!row.shortcut.empty()) name += L", " + row.shortcut;
+        SendMessageW(list, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(name.c_str()));
+    }
+    SendMessageW(list, WM_SETREDRAW, TRUE, 0);
+    const auto& field = window.addressRect;
+    POINT at { field.left, field.bottom + window.px(3) };
+    ClientToScreen(window.hwnd, &at);
+    MONITORINFO monitor { sizeof(monitor) };
+    GetMonitorInfoW(MonitorFromWindow(window.hwnd, MONITOR_DEFAULTTONEAREST), &monitor);
+    const int border = GetSystemMetricsForDpi(SM_CYBORDER, window.dpi) * 2;
+    const int room = std::max<int>(1, (int(monitor.rcWork.bottom) - int(at.y) - border) / rowHeight());
+    const int count = std::min<int>({ int(rows.size()), kVisibleRows, room });
+    GetCursorPos(&pointer);
+    SetWindowPos(list, HWND_TOP, at.x, at.y, std::max<int>(window.px(320), field.right - field.left), count * rowHeight() + border,
+        SWP_SHOWWINDOW | SWP_NOACTIVATE);
+    InvalidateRect(list, nullptr, FALSE);
+}
+
+void Palette::select(int index)
+{
+    const auto old = selected;
+    selected = index;
+    SendMessageW(list, LB_SETCURSEL, WPARAM(index), 0);
+    InvalidateRect(list, nullptr, FALSE);
+    // The field shows the row, or again what was typed.
+    window.fillAddress(wide(index >= 0 ? rows[index].text : text));
+    SendMessageW(window.address, EM_SETSEL, WPARAM(-2), -1);
+    const auto end = GetWindowTextLengthW(window.address);
+    SendMessageW(window.address, EM_SETSEL, end, end);
+    if (index >= 0 && index != old) {
+        const auto& row = rows[index];
+        window.announce(row.title + (row.detail.empty() ? L"" : L", " + row.detail) + (row.shortcut.empty() ? L"" : L", " + row.shortcut));
+    }
+}
+
+bool Palette::move(unsigned key)
+{
+    if (!visible() || rows.empty()) return false;
+    const int count = int(rows.size());
+    int next = selected;
+    switch (key) {
+    case VK_DOWN: next = selected + 1 >= count ? -1 : selected + 1; break;
+    case VK_UP: next = selected < 0 ? count - 1 : selected - 1; break;
+    case VK_NEXT: next = std::min(count - 1, selected + 5); break;
+    case VK_PRIOR: next = std::max(0, selected - 5); break;
+    default: return false;
+    }
+    select(next);
+    return true;
+}
+
+bool Palette::escape()
+{
+    if (!visible()) return false;
+    const auto typed = text;
+    hide();
+    window.fillAddress(wide(typed));
+    const auto end = GetWindowTextLengthW(window.address);
+    SendMessageW(window.address, EM_SETSEL, end, end);
+    return true;
+}
+
+void Palette::accept(Where where)
+{
+    if (visible() && selected >= 0) {
+        choose(selected, where);
+        return;
+    }
+    const auto now = utf8(windowText(window.address));
+    if (site.Active()) {
+        const auto url = site.URL(now);
+        open(url, where, false);
+        return;
+    }
+    if (visible() && !rows.empty() && rows.front().first && now == text) {
+        choose(0, where);
+        return;
+    }
+    // The completion's own address: with the scheme it was visited with.
+    if (!fill.Empty() && now == fill.text) {
+        const auto url = fill.url;
+        open(url, where, true);
+        return;
+    }
+    go(now, where);
+}
+
+void Palette::choose(int index, Where where)
+{
+    if (index < 0 || size_t(index) >= rows.size()) return;
+    const auto row = rows[index];
+    if (!row.result.empty()) {
+        copyText(window.hwnd, wide(row.result));
+        hide();
+        window.editing = false;
+        window.leaveAddress();
+        window.showToast(L"Copied " + wide(row.result) + L".");
+        return;
+    }
+    if (!row.command.empty()) {
+        run(row.command);
+        return;
+    }
+    if (row.tab) {
+        hide();
+        window.editing = false;
+        if (window.findTab(row.tab)) window.selectTab(row.tab);
+        window.leaveAddress();
+        return;
+    }
+    if (site.Active() && row.kind == PaletteRow::Kind::Search) {
+        const auto url = site.URL(row.text);
+        open(url, where, false);
+        return;
+    }
+    if (!row.engine.empty()) {
+        // The first search row is the provider in use here.
+        const auto terms = Trim(row.text);
+        auto url = window.tor ? summit::tor::kTorSearchPrefix + PercentEncode(terms) : SearchOnce(row.engine, terms, window.privateMode);
+        if (url.empty()) url = SearchURL(terms, window.privateMode);
+        open(url, where, false);
+        return;
+    }
+    if (row.page()) open(row.text, where, false);
+    else go(row.text, where);
+}
+
+void Palette::run(const std::string& id)
+{
+    auto& profile = window.app.profile;
+    if (!window.privateMode) {
+        commands::RecordPick(profile.commandPicks, Trim(text), id, std::time(nullptr));
+        window.app.schedule();
+    }
+    hide();
+    window.editing = false;
+    window.leaveAddress();
+    window.runCommand(id);
+}
+
+void Palette::go(const std::string& value, Where where)
+{
+    const auto trimmed = Trim(value);
+    if (trimmed.empty()) return;
+    if (const auto path = wide(trimmed); fs::path(path).is_absolute())
+        if (auto file = fileURL(path); !file.empty()) {
+            open(file, where, false);
+            return;
+        }
+    if (auto keyword = window.app.profile.bookmarks.ResolveKeyword(trimmed)) {
+        open(keyword->url, where, false);
+        return;
+    }
+    if (auto onion = summit::tor::OnionAddress(trimmed)) {
+        // Onion sites open only through Tor (#609).
+        if (window.tor) open(*onion, where, false);
+        else if (MessageBoxW(window.hwnd, L"This is an onion site, which opens only through Tor. Open it in a Tor window?",
+                     L"Summit", MB_YESNO | MB_ICONQUESTION) == IDYES) {
+            if (auto* other = window.app.open(true, nullptr, true)) other->navigate(*onion);
+        }
+        return;
+    }
+    const auto result = window.resolve(trimmed);
+    if (result.error.empty()) open(result.url, where, !result.search && result.bang.empty());
+    else MessageBoxW(window.hwnd, wide(result.error).c_str(), L"Summit", MB_ICONWARNING);
+}
+
+void Palette::open(const std::string& url, Where where, bool typed)
+{
+    if (url.empty()) return;
+    hide();
+    if (where == Where::Here || url.starts_with("summit:")) {
+        const auto id = window.tab()->id;
+        window.navigate(url);
+        if (typed && !window.privateMode) window.app.typedWatch.Typed(id, url, int64_t(GetTickCount64()));
+        return;
+    }
+    PageRecord record;
+    record.url = url;
+    window.editing = false;
+    // A new tab of the person's own: not after its opener's tabs.
+    window.open(std::move(record), where == Where::NewTab);
+    window.leaveAddress();
+}
+
+bool Palette::enterSite()
+{
+    if (site.Active() || selected >= 0 || !site.Enter(utf8(windowText(window.address)), window.privateMode,
+            [this](std::string_view word) { return window.app.profile.bookmarks.ResolveKeyword(word).has_value(); })) return false;
+    hide();
+    text.clear();
+    hint.clear();
+    window.fillAddress(L"");
+    window.layoutAddress();
+    window.invalidate();
+    window.announce(wide(site.Label()));
+    return true;
+}
+
+bool Palette::backspace()
+{
+    if (!site.Active()) return false;
+    const auto typed = site.Typed();
+    if (!site.Backspace(GetWindowTextLengthW(window.address) == 0)) return false;
+    text = typed;
+    window.fillAddress(wide(typed));
+    const auto end = GetWindowTextLengthW(window.address);
+    SendMessageW(window.address, EM_SETSEL, end, end);
+    window.layoutAddress();
+    window.invalidate();
+    return true;
+}
+
+void Palette::leaveSite()
+{
+    text.clear();
+    if (!site.Active() && hint.empty()) return;
+    site.Leave();
+    hint.clear();
+    window.layoutAddress();
+    window.invalidate();
+}
+
+void Palette::draw(const DRAWITEMSTRUCT& item)
+{
+    if (item.itemID == UINT(-1) || item.itemID >= rows.size()) return;
+    const auto& row = rows[item.itemID];
+    const auto color = window.colors();
+    const int width = item.rcItem.right - item.rcItem.left, height = item.rcItem.bottom - item.rcItem.top;
+    auto memory = CreateCompatibleDC(item.hDC);
+    auto bitmap = CreateCompatibleBitmap(item.hDC, width, height);
+    auto old = SelectObject(memory, bitmap);
+    SetBkMode(memory, TRANSPARENT);
+    Painter painter { memory };
+    const RECT whole { 0, 0, width, height };
+    painter.fill(whole, color.input);
+    const int index = int(item.itemID);
+    // What Enter does without choosing looks chosen.
+    const bool chosen = index == selected || (selected < 0 && !index && row.first);
+    if (chosen || index == hovered) {
+        RECT inside = whole;
+        InflateRect(&inside, -window.px(4), -window.px(1));
+        painter.fill(inside, chosen ? mix(color.input, color.accent, window.dark ? 32 : 18) : mix(color.input, color.ink, 7), window.px(5));
+        if (chosen) painter.fill({ inside.left, inside.top + window.px(8), inside.left + window.px(3), inside.bottom - window.px(8) }, color.accent, window.px(1));
+    }
+    const int side = window.px(16);
+    HBITMAP picture = row.page() || row.tab ? siteIcon(row.text, side, window.privateMode) : nullptr;
+    if (picture) painter.icon(picture, side, window.px(14), (height - side) / 2);
+    else painter.text({ window.px(8), 0, window.px(36), height }, window.icons, chosen ? color.accent : color.soft, glyph(row.kind));
+    int right = width - window.px(14);
+    if (!row.shortcut.empty()) {
+        const int wide = painter.width(window.smallFont, row.shortcut);
+        painter.text({ right - wide, 0, right, height }, window.smallFont, color.soft, row.shortcut.c_str(), DT_RIGHT);
+        right -= wide + window.px(12);
+    }
+    const int left = window.px(42), room = right - left;
+    int titled = painter.width(window.font, row.title);
+    const int detailed = row.detail.empty() ? 0 : painter.width(window.smallFont, row.detail) + window.px(18);
+    // A long title leaves the detail at least a third.
+    if (detailed) titled = std::min(titled, std::max(room - detailed, room * 2 / 3));
+    titled = std::min(titled, room);
+    painter.text({ left, 0, left + titled + 1, height }, window.font, color.ink, row.title.c_str(), DT_LEFT);
+    if (detailed && room - titled > window.px(40))
+        painter.text({ left + titled + window.px(14), 0, right, height }, window.smallFont,
+            row.page() ? color.accent : color.soft, row.detail.c_str(), DT_LEFT);
+    BitBlt(item.hDC, item.rcItem.left, item.rcItem.top, width, height, memory, 0, 0, SRCCOPY);
+    SelectObject(memory, old);
+    DeleteObject(bitmap);
+    DeleteDC(memory);
+}
+
+LRESULT CALLBACK Palette::listProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR data)
+{
+    auto& self = *reinterpret_cast<Palette*>(data);
+    auto rowAt = [&] {
+        const auto hit = SendMessageW(hwnd, LB_ITEMFROMPOINT, 0, l);
+        return HIWORD(hit) || LOWORD(hit) >= self.rows.size() ? -1 : int(LOWORD(hit));
+    };
+    switch (msg) {
+    case WM_MOUSEACTIVATE: return MA_NOACTIVATE;
+    case WM_ERASEBKGND: return 1;
+    case WM_MOUSEMOVE: {
+        // A list that opens under a resting pointer chooses nothing.
+        POINT now {};
+        GetCursorPos(&now);
+        if (now.x == self.pointer.x && now.y == self.pointer.y) return 0;
+        self.pointer = { -1, -1 };
+        if (const int row = rowAt(); row != self.hovered) {
+            self.hovered = row;
+            InvalidateRect(hwnd, nullptr, FALSE);
+            TRACKMOUSEEVENT tracking { sizeof(tracking), TME_LEAVE, hwnd };
+            TrackMouseEvent(&tracking);
+        }
+        return 0;
+    }
+    case WM_MOUSELEAVE:
+        self.hovered = -1;
+        InvalidateRect(hwnd, nullptr, FALSE);
+        return 0;
+    // The list box would take the focus from the field.
+    case WM_LBUTTONDOWN: case WM_LBUTTONDBLCLK: case WM_MBUTTONDOWN: return 0;
+    case WM_LBUTTONUP: case WM_MBUTTONUP: {
+        const bool behind = msg == WM_MBUTTONUP || GetKeyState(VK_CONTROL) < 0;
+        self.choose(rowAt(), behind ? GetKeyState(VK_SHIFT) < 0 ? Where::NewTab : Where::Behind : Where::Here);
+        return 0;
+    }
+    case WM_NCPAINT: {
+        const auto result = DefSubclassProc(hwnd, msg, w, l);
+        if (auto dc = GetWindowDC(hwnd)) {
+            RECT frame {};
+            GetWindowRect(hwnd, &frame);
+            OffsetRect(&frame, -frame.left, -frame.top);
+            const auto color = self.window.colors();
+            Painter { dc }.frame(frame, mix(color.input, color.ink, 25), 1);
+            ReleaseDC(hwnd, dc);
+        }
+        return result;
+    }
+    }
+    return DefSubclassProc(hwnd, msg, w, l);
+}
+
+LRESULT CALLBACK Palette::fieldProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR data)
+{
+    auto& self = *reinterpret_cast<Palette*>(data);
+    if (msg == WM_IME_STARTCOMPOSITION) self.composing = true;
+    else if (msg == WM_IME_ENDCOMPOSITION) self.composing = false;
+    else if (msg == WM_NCDESTROY) RemoveWindowSubclass(hwnd, fieldProc, 1);
+    return DefSubclassProc(hwnd, msg, w, l);
+}
+}

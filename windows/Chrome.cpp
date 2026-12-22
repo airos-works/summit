@@ -1,6 +1,7 @@
 #include "SinceLastVisit.h"
 #include "Browser.h"
 #include "Menu.h"
+#include "Palette.h"
 #include "core/UserAgent.h"
 #include "core/Zoom.h"
 #include <commctrl.h>
@@ -18,8 +19,8 @@ void Window::controls()
     SendMessageW(address, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(L"Search the web or enter an address"));
     SendMessageW(address, EM_SETLIMITTEXT, 65536, 0);
     SendMessageW(find, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(L"Find on page"));
-    suggestions = CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, L"LISTBOX", L"",
-        WS_POPUP | WS_BORDER | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT, 0, 0, 0, 0, hwnd, nullptr, GetModuleHandleW(nullptr), nullptr);
+    palette = std::make_unique<Palette>(*this);
+    palette->create();
     tip = CreateWindowExW(WS_EX_TOPMOST, TOOLTIPS_CLASSW, nullptr, WS_POPUP | TTS_ALWAYSTIP | TTS_NOPREFIX,
         CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, hwnd, nullptr, GetModuleHandleW(nullptr), nullptr);
 }
@@ -35,7 +36,7 @@ void Window::theme()
     };
     auto old = font;
     font = make(15, FW_NORMAL, L"Segoe UI");
-    for (auto control : { address, find, suggestions })
+    for (auto control : { address, find, palette->list })
         SendMessageW(control, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
     for (HGDIOBJ item : { HGDIOBJ(old), HGDIOBJ(smallFont), HGDIOBJ(largeFont), HGDIOBJ(icons), HGDIOBJ(tinyFont), HGDIOBJ(tinyIcons), HGDIOBJ(field) })
         if (item) DeleteObject(item);
@@ -45,6 +46,7 @@ void Window::theme()
     tinyFont = make(10, FW_SEMIBOLD, L"Segoe UI");
     tinyIcons = make(12, FW_NORMAL, L"Segoe MDL2 Assets");
     field = CreateSolidBrush(dark ? RGB(31, 35, 42) : RGB(255, 255, 255));
+    palette->theme();
 }
 
 void Window::layout()
@@ -125,8 +127,7 @@ void Window::layout()
         button(ExtensionMenu, width - px(117), toolbar + px(8), L"\uEA86", L"Extensions (Alt+X)");
     button(Menu, width - px(41), toolbar + px(8), L"\uE712", L"Summit menu (Alt+F)");
     addressRect = { px(152), toolbar + px(6), width - px(extensions ? 125 : side && tor ? 213 : 87), toolbar + px(42) };
-    MoveWindow(address, addressRect.left + px(34), toolbar + px(14),
-        std::max<LONG>(1, addressRect.right - addressRect.left - px(46)), px(21), TRUE);
+    layoutAddress();
     if (finding) {
         MoveWindow(find, width - px(371), toolbar + px(57), px(237), px(22), TRUE);
         button(FindPrev, width - px(112), toolbar + px(52), L"\uE70E", L"Previous match (Shift+Enter)");
@@ -143,6 +144,29 @@ void Window::layout()
         }
         button(DismissToast, width - px(42), toastRect.top + px(2), L"\uE711", L"Close this message");
     }
+}
+
+// The field's text between the chip of a site search and what Tab would do.
+void Window::layoutAddress()
+{
+    if (IsRectEmpty(&addressRect)) return;
+    auto dc = GetDC(hwnd);
+    const Painter painter { dc };
+    int left = addressRect.left + px(34), right = addressRect.right - px(12);
+    siteRect = hintRect = {};
+    if (palette->site.Active()) {
+        const int wide = std::min<int>(painter.width(smallFont, summit::win::wide(palette->site.Label())) + px(18), (right - left) / 2);
+        siteRect = { left, addressRect.top + px(6), left + wide, addressRect.bottom - px(6) };
+        left += wide + px(8);
+    } else if (editing && !palette->hint.empty()) {
+        const int wide = painter.width(smallFont, palette->hint) + painter.width(smallFont, L"Tab") + px(26);
+        if (wide < (right - left) / 2) {
+            hintRect = { right - wide, addressRect.top, right, addressRect.bottom };
+            right -= wide + px(8);
+        }
+    }
+    ReleaseDC(hwnd, dc);
+    MoveWindow(address, left, addressRect.top + px(8), std::max(1, right - left), px(21), TRUE);
 }
 
 // Protected video (#608). One notice at a time, for the selected tab.
@@ -281,6 +305,17 @@ void Window::paint(HDC target, RECT dirty)
         text({ inside.left + px(4), inside.top, inside.left + px(33), inside.bottom }, icons,
             tab()->failed ? RGB(216, 98, 58) : soft,
             tab()->failed ? L"\uE7BA" : tab()->page && !editing ? L"\uE774" : L"\uE721");
+        if (!IsRectEmpty(&siteRect)) {
+            fill(siteRect, mix(input, accent, dark ? 35 : 16), 6);
+            text(siteRect, smallFont, ink, wide(palette->site.Label()).c_str());
+        }
+        if (!IsRectEmpty(&hintRect)) {
+            const int key = painter.width(smallFont, L"Tab") + px(12);
+            const RECT cap { hintRect.left, hintRect.top + px(8), hintRect.left + key, hintRect.bottom - px(8) };
+            fill(cap, mix(input, ink, 12), 4);
+            text(cap, smallFont, soft, L"Tab");
+            text({ cap.right + px(8), hintRect.top, hintRect.right, hintRect.bottom }, smallFont, soft, palette->hint.c_str(), DT_LEFT);
+        }
         if (finding) fill({ tabRow.right - px(382), addressRect.bottom + px(10), tabRow.right - px(124), addressRect.bottom + px(42) }, input, 7);
         for (auto& b : buttons) {
             auto* glyph = b.glyph;

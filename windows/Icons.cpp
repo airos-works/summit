@@ -175,6 +175,23 @@ void requestIcon(Tab& tab)
         });
 }
 
+HBITMAP siteIcon(const std::string& url, int side, bool privateMode)
+{
+    const auto key = FaviconKey(url);
+    if (key.empty()) return nullptr;
+    // An icon a private window fetched is not looked up on disk or kept there.
+    if (!privateMode && !icons.contains(key) && tried.insert(key).second && !folder.empty()) {
+        std::ifstream file(folder / (wide(key) + L".rgba"), std::ios::binary);
+        std::vector<uint8_t> pixels(kBytes);
+        if (file.read(reinterpret_cast<char*>(pixels.data()), std::streamsize(pixels.size()))) icons[key].pixels = std::move(pixels);
+    }
+    const auto it = icons.find(key);
+    if (it == icons.end()) return nullptr;
+    auto& bitmap = it->second.bitmaps[side];
+    if (!bitmap) bitmap = bitmapFrom(ScaleImage({ kSide, kSide, it->second.pixels }, side));
+    return bitmap;
+}
+
 HBITMAP icon(Tab& tab, int side)
 {
     static std::map<std::string, HBITMAP> letters;
@@ -189,17 +206,7 @@ HBITMAP icon(Tab& tab, int side)
     };
     const auto key = FaviconKey(tab.record.url);
     if (key.empty()) return nullptr;
-    // An icon a private window fetched is not looked up on disk or kept there.
-    if (!tab.window.privateMode && !icons.contains(key) && tried.insert(key).second && !folder.empty()) {
-        std::ifstream file(folder / (wide(key) + L".rgba"), std::ios::binary);
-        std::vector<uint8_t> pixels(kBytes);
-        if (file.read(reinterpret_cast<char*>(pixels.data()), std::streamsize(pixels.size()))) icons[key].pixels = std::move(pixels);
-    }
-    if (auto it = icons.find(key); it != icons.end()) {
-        auto& bitmap = it->second.bitmaps[side];
-        if (!bitmap) bitmap = bitmapFrom(ScaleImage({ kSide, kSide, it->second.pixels }, side));
-        return bitmap;
-    }
+    if (auto kept = siteIcon(tab.record.url, side, tab.window.privateMode)) return kept;
     static constexpr COLORREF palette[] = { RGB(32, 110, 160), RGB(150, 70, 120), RGB(40, 125, 90), RGB(170, 90, 40),
         RGB(95, 85, 170), RGB(160, 60, 60), RGB(70, 105, 115), RGB(115, 100, 40) };
     const auto name = SiteName(tab.record.url);

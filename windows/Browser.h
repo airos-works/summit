@@ -4,6 +4,7 @@
 #include "Paint.h"
 #include "TorService.h"
 #include "core/Address.h"
+#include "core/AddressField.h"
 #include "core/ChangeStack.h"
 #include "core/Profile.h"
 #include "core/ProfileWriter.h"
@@ -65,6 +66,7 @@ enum Command : unsigned {
     AddressField, FindField, TabList, CloudSync, SavedSignIns, OwnConnections, ExtensionMenu, ManageExtensions,
     DismissNotice, StopCapture, ForgetCapture, TorWindow, TorMenu, TorNewCircuits, TorEndSession,
     // Tabs (Tabs.cpp, Strip.cpp; #743).
+    UndoTabs = 180, RedoTabs, ScrollTop, ScrollBottom, CopyAddress, CopyCleanLink, CopyMarkdown, EmailPage,
     DuplicateTab, PinTab, MuteTab, GroupTab, MoveTabBack, MoveTabForward, CloseOtherTabs, CloseDuplicateTabs, SortBySite, SortByTitle,
     UnloadOtherTabs, VerticalTabs, SidebarCollapse, ToastAction, DismissToast, TabMenu, FocusStrip,
     TorBridges = 900, CloseUnused = 950,
@@ -78,6 +80,7 @@ enum Command : unsigned {
 class WinSync;
 class WinSinceLastVisit;
 class WinExtensions;
+class Palette;
 struct Application;
 struct Window;
 struct Tab {
@@ -174,7 +177,7 @@ struct Window {
     Application& app;
     // A Tor window (#609) is private too.
     const bool privateMode, tor;
-    HWND hwnd = nullptr, address = nullptr, find = nullptr, suggestions = nullptr, tip = nullptr;
+    HWND hwnd = nullptr, address = nullptr, find = nullptr, tip = nullptr;
     UINT dpi = 96;
     HFONT font = nullptr, smallFont = nullptr, largeFont = nullptr, icons = nullptr, tinyFont = nullptr, tinyIcons = nullptr;
     HBRUSH field = nullptr;
@@ -184,6 +187,7 @@ struct Window {
     bool extensionRefresh = false;
     bool minimized = false, closing = false, pendingRefresh = false, filling = false;
     WINDOWPLACEMENT placement { sizeof(WINDOWPLACEMENT) };
+    RECT siteRect {}, hintRect {}; // in the address field
     RECT pageRect {}, addressRect {}, tabRow {}, noticeRect {};
     // In the strip's order (follow()); active is the selected one's index.
     std::vector<std::unique_ptr<Tab>> tabs;
@@ -228,9 +232,8 @@ struct Window {
         return GetTickCount64() - lastClick.time < 1500 && (lastClick.middle || lastClick.ctrl) && !lastClick.shift;
     }
     std::vector<Button> buttons;
-    std::vector<Suggestion> matches;
+    std::unique_ptr<Palette> palette;
     std::vector<std::string> menuURLs;
-    int suggestionIndex = -1;
     unsigned hover = 0;
     Window(Application&, bool privateMode, bool tor = false);
     ~Window();
@@ -243,6 +246,7 @@ struct Window {
     void controls();
     void theme();
     void layout();
+    void layoutAddress();
     void paint(HDC, RECT);
     void chrome();
     std::wstring notice() const;
@@ -251,12 +255,13 @@ struct Window {
     void invalidate();
     void fillAddress(const std::wstring&);
     void focusAddress();
-    void suggest();
+    // The focus goes back to the page and the field shows its address.
+    void leaveAddress();
+    summit::Address resolve(const std::string&) const;
     void dismiss();
     void showHistory();
     void showFind(bool);
     void findText(bool);
-    void enter();
     void command(unsigned);
     void menu(unsigned);
     void toggleFullscreen();
@@ -310,6 +315,13 @@ struct Window {
     void stripMenu(POINT screen);
     void itemMenu(int64_t key, POINT screen);
 
+    // Commands.cpp: the registry's commands (core/Commands.h).
+    bool webPage() const;
+    bool available(std::string_view command) const;
+    void runCommand(std::string_view id);
+    bool pageCommand(unsigned);
+    void runScript(const char*);
+
     // Strip.cpp
     bool vertical() const;
     std::wstring groupText(const TabStrip::Group&) const;
@@ -334,6 +346,7 @@ struct Window {
     void paintFocus(const Painter&, const Colors&);
 };
 struct Application {
+    static Application* shared;
     fs::path path;
     Profile profile;
     ProfileWriter writer;
@@ -355,6 +368,8 @@ struct Application {
     UINT_PTR saveTimer = 0, updateTimer = 0, syncTimer = 0;
     UINT syncInterval = 0;
     std::unique_ptr<TorService> tor;
+    // Where typed addresses lead (core/AddressField.h).
+    TypedRedirectWatch typedWatch;
     Application();
     ~Application();
     WKWebsiteDataStoreRef dataStore(bool privateMode, bool torMode = false);
@@ -395,8 +410,21 @@ struct Application {
 // premultiplied bitmap of side pixels: the site's icon or its first letter.
 void requestIcon(Tab&);
 HBITMAP icon(Tab&, int side);
+// The icon kept for an address's site, or none.
+HBITMAP siteIcon(const std::string& url, int side, bool privateMode);
 void startIcons(const fs::path& directory);
 void forgetIcons();
+// Commands.cpp
+void startCommands();
+unsigned commandNumber(std::string_view id);
+std::string_view commandName(unsigned command);
+std::wstring shortcutLabel(std::string_view keys);
+std::wstring shortcutFor(std::string_view id);
+// The keys of a WM_KEYDOWN as core/Shortcuts.h writes them, or "".
+std::string pressedKeys(const MSG&);
+void copyText(HWND owner, const std::wstring&);
+// Data.rc: a file built into Summit.exe.
+std::string builtIn(const wchar_t* name);
 void startDownload(WKDownloadRef);
 bool downloading();
 void quitAfterDownloads();

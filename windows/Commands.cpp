@@ -1,0 +1,199 @@
+#include "Browser.h"
+#include "core/Commands.h"
+#include "core/PageLinks.h"
+#include "core/LinkPrivacy.h"
+#include "core/Shortcuts.h"
+#include <shellapi.h>
+#include <WebKit/WKPage.h>
+#include <WebKit/WKPagePrivate.h>
+#include <WebKit/WKString.h>
+
+// The shared command registry (core/Commands.h) and this front end's
+// commands: the address field's palette, the menus' shortcut texts and the
+// keys all go by the registry's ids.
+namespace summit::win {
+namespace {
+struct Entry { std::string_view id; unsigned command; };
+constexpr Entry entries[] = {
+    { "new-tab", NewTab }, { "new-window", NewWindow }, { "new-private-window", PrivateWindow }, { "new-tor-window", TorWindow },
+    { "reopen-closed-tab", UndoClose }, { "close-tab", CloseTab }, { "duplicate-tab", DuplicateTab },
+    { "next-tab", NextTab }, { "previous-tab", PreviousTab }, { "undo-tabs", UndoTabs }, { "redo-tabs", RedoTabs },
+    { "back", Back }, { "forward", Forward }, { "reload", Reload }, { "scroll-top", ScrollTop }, { "scroll-bottom", ScrollBottom },
+    { "focus-address", AddressBar }, { "find", Find }, { "developer-tools", Inspect },
+    { "zoom-in", ZoomIn }, { "zoom-out", ZoomOut }, { "actual-size", ZoomReset }, { "bookmark", Star },
+    { "show-bookmarks", BookmarksMenu }, { "show-history", HistoryMenu }, { "clear-history", ClearHistory }, { "downloads", Downloads },
+    { "extensions", ManageExtensions }, { "copy-address", CopyAddress }, { "copy-clean-link", CopyCleanLink },
+    { "copy-markdown", CopyMarkdown }, { "email-page", EmailPage }, { "vertical-tabs", VerticalTabs },
+};
+
+// Copy Clean Link's lists, read when it is first used.
+const linkprivacy::Rules& linkRules()
+{
+    static const auto rules = [] {
+        linkprivacy::Rules lists;
+        lists.AddQueryFilter(builtIn(L"QUERYFILTER"));
+        lists.AddQueryFilter(builtIn(L"SUMMITQUERYFILTER"));
+        lists.AddCleanURLs(builtIn(L"CLEANURLS"));
+        return lists;
+    }();
+    return rules;
+}
+}
+
+std::string builtIn(const wchar_t* name)
+{
+    auto found = FindResourceW(nullptr, name, RT_RCDATA);
+    auto loaded = found ? LoadResource(nullptr, found) : nullptr;
+    auto* data = loaded ? static_cast<const char*>(LockResource(loaded)) : nullptr;
+    return data ? std::string(data, SizeofResource(nullptr, found)) : std::string();
+}
+
+void startCommands()
+{
+    // Where Windows browsers have other keys than the registry.
+    shortcuts::SetFrontEndDefaults({ { "show-history", "Mod+H" }, { "extensions", "Mod+Shift+X" }, { "clear-history", "Mod+Shift+Delete" } });
+}
+
+unsigned commandNumber(std::string_view id)
+{
+    for (const auto& entry : entries) if (entry.id == id) return entry.command;
+    return 0;
+}
+
+std::string_view commandName(unsigned command)
+{
+    for (const auto& entry : entries) if (entry.command == command) return entry.id;
+    return {};
+}
+
+std::wstring shortcutLabel(std::string_view keys)
+{
+    if (keys.empty()) return {};
+    // "Mod++" ends with the plus key.
+    auto text = wide(std::string(keys));
+    auto replace = [&](std::wstring_view from, std::wstring_view to) {
+        if (auto at = text.find(from); at != text.npos) text.replace(at, from.size(), to);
+    };
+    replace(L"Mod+", L"Ctrl+");
+    replace(L"Option+", L"Alt+");
+    replace(L"PageUp", L"PgUp");
+    replace(L"PageDown", L"PgDn");
+    replace(L"Delete", L"Del");
+    // Ctrl, Alt, Shift: Windows' order.
+    if (text.starts_with(L"Ctrl+Shift+Alt+")) text.replace(5, 10, L"Alt+Shift+");
+    return text;
+}
+
+std::wstring shortcutFor(std::string_view id) { return shortcutLabel(shortcuts::ShortcutFor(Application::shared->profile.shortcuts, id)); }
+
+std::string pressedKeys(const MSG& msg)
+{
+    const bool ctrl = GetKeyState(VK_CONTROL) < 0, alt = GetKeyState(VK_MENU) < 0, shift = GetKeyState(VK_SHIFT) < 0;
+    if (!ctrl) return {};
+    const auto key = unsigned(msg.wParam);
+    std::string name;
+    if ((key >= 'A' && key <= 'Z') || (key >= '0' && key <= '9')) name = char(key);
+    else if (key >= VK_F1 && key <= VK_F12) name = "F" + std::to_string(key - VK_F1 + 1);
+    else if (key >= VK_NUMPAD0 && key <= VK_NUMPAD9) name = char('0' + key - VK_NUMPAD0);
+    else switch (key) {
+    case VK_TAB: name = "Tab"; break;
+    case VK_SPACE: name = "Space"; break;
+    case VK_UP: name = "Up"; break;
+    case VK_DOWN: name = "Down"; break;
+    case VK_LEFT: name = "Left"; break;
+    case VK_RIGHT: name = "Right"; break;
+    case VK_HOME: name = "Home"; break;
+    case VK_END: name = "End"; break;
+    case VK_PRIOR: name = "PageUp"; break;
+    case VK_NEXT: name = "PageDown"; break;
+    case VK_DELETE: name = "Delete"; break;
+    case VK_ADD: name = "+"; break;
+    case VK_SUBTRACT: name = "-"; break;
+    default:
+        // The character the key has on this layout, without Shift.
+        if (const auto c = MapVirtualKeyW(key, MAPVK_VK_TO_CHAR) & 0x7fffffff; c > 32 && c < 127) name = char(c >= 'a' && c <= 'z' ? c - 32 : c);
+    }
+    if (name.empty()) return {};
+    // "+" is Shift and "=" on many layouts: Ctrl+= zooms in as well.
+    if (name == "=") return std::string("Mod+") + (alt ? "Option+" : "") + "+";
+    return std::string("Mod+") + (shift && name != "+" ? "Shift+" : "") + (alt ? "Option+" : "") + name;
+}
+
+void copyText(HWND owner, const std::wstring& text)
+{
+    if (text.empty() || !OpenClipboard(owner)) return;
+    EmptyClipboard();
+    const auto bytes = (text.size() + 1) * sizeof(wchar_t);
+    if (auto memory = GlobalAlloc(GMEM_MOVEABLE, bytes)) {
+        std::memcpy(GlobalLock(memory), text.c_str(), bytes);
+        GlobalUnlock(memory);
+        if (!SetClipboardData(CF_UNICODETEXT, memory)) GlobalFree(memory);
+    }
+    CloseClipboard();
+}
+
+void Window::runScript(const char* script)
+{
+    if (tab() && tab()->page) WKPageEvaluateJavaScriptInMainFrame(tab()->page, wkString(wide(script)).get(), nullptr, nullptr);
+}
+
+bool Window::webPage() const
+{
+    const auto* current = tab();
+    if (!current || !current->page || current->failed) return false;
+    const auto& url = current->record.url;
+    return url.starts_with("http://") || url.starts_with("https://") || url.starts_with("file:");
+}
+
+// Whether the palette and the menus can offer a command now.
+bool Window::available(std::string_view id) const
+{
+    const auto* command = commands::Find(id);
+    if (!command || !commands::Available(*command, { webPage(), privateMode, tor })) return false;
+    if (id == "undo-tabs") return changes.CanUndo();
+    if (id == "redo-tabs") return changes.CanRedo();
+    if (id == "back") return tab()->page && WKPageCanGoBack(tab()->page);
+    if (id == "forward") return tab()->page && WKPageCanGoForward(tab()->page);
+    if (id == "reopen-closed-tab") return !privateMode && !app.profile.closedSessions.empty();
+    if (id == "extensions") return !privateMode && app.extensions;
+    return commandNumber(id) != 0;
+}
+
+void Window::runCommand(std::string_view id)
+{
+    if (auto number = commandNumber(id)) command(number);
+}
+
+// Commands that are the same few lines everywhere; false for others.
+bool Window::pageCommand(unsigned id)
+{
+    auto* current = tab();
+    const auto& record = current->record;
+    switch (id) {
+    case UndoTabs: undoTabs(false); return true;
+    case RedoTabs: undoTabs(true); return true;
+    case ScrollTop: runScript("window.scrollTo({top: 0})"); return true;
+    case ScrollBottom: runScript("window.scrollTo({top: (document.scrollingElement || document.documentElement).scrollHeight})"); return true;
+    case CopyAddress:
+        if (!webPage()) return true;
+        copyText(hwnd, wide(record.url));
+        showToast(L"Copied the address.");
+        return true;
+    case CopyCleanLink:
+        if (!webPage()) return true;
+        copyText(hwnd, wide(linkRules().CleanForSharing(record.url)));
+        showToast(L"Copied the link without tracking.");
+        return true;
+    case CopyMarkdown:
+        if (!webPage()) return true;
+        copyText(hwnd, wide(MarkdownLink(record.title, record.url)));
+        showToast(L"Copied the page as a Markdown link.");
+        return true;
+    case EmailPage:
+        if (webPage()) ShellExecuteW(hwnd, L"open", wide("mailto:?subject=" + PercentEncode(record.title) + "&body=" + PercentEncode(record.url)).c_str(),
+            nullptr, nullptr, SW_SHOWNORMAL);
+        return true;
+    }
+    return false;
+}
+}

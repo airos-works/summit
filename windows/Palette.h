@@ -1,0 +1,73 @@
+#pragma once
+
+#include "Browser.h"
+#include "core/SiteSearch.h"
+
+// The list under the address field: pages, open tabs, searches, !bangs,
+// commands, the calculator and quick create (docs/windows.md).
+namespace summit::win {
+struct Window;
+struct PaletteRow {
+    enum class Kind { Search, Bang, Page, Bookmark, Tab, Command, Settings, Calculator, Create, Site };
+    Kind kind = Kind::Search;
+    std::wstring title, detail, shortcut;
+    // What the field shows for it, and what Enter opens.
+    std::string text;
+    int64_t tab = 0;
+    // A one-off search with this engine, a command's id, or the sum's result.
+    std::string engine, command, result;
+    // Enter does this without choosing it first.
+    bool first = false;
+    bool page() const { return kind == Kind::Page || kind == Kind::Bookmark || kind == Kind::Site || kind == Kind::Create; }
+};
+
+class Palette {
+public:
+    enum class Where { Here, NewTab, Behind };
+    explicit Palette(Window& window) : window(window) { }
+    ~Palette();
+    void create();
+    void theme();
+    bool visible() const { return list && IsWindowVisible(list); }
+    // The address field changed; `forward` when a character was added at its
+    // end, which may complete the address in the field.
+    void typed();
+    void hide();
+    // Up, Down, Page Up and Page Down.
+    bool move(unsigned key);
+    // Escape: whether the list was there to be closed.
+    bool escape();
+    // Enter in the field.
+    void accept(Where);
+    void draw(const DRAWITEMSTRUCT&);
+    int rowHeight() const;
+
+    // Tab to search a site (core/SiteSearch.h): its chip is in the field.
+    SiteSearchMode site;
+    std::wstring hint;
+    bool enterSite();
+    bool backspace();
+    void leaveSite();
+
+    HWND list = nullptr;
+    std::vector<PaletteRow> rows;
+    bool composing = false;
+
+private:
+    static LRESULT CALLBACK listProc(HWND, UINT, WPARAM, LPARAM, UINT_PTR, DWORD_PTR);
+    static LRESULT CALLBACK fieldProc(HWND, UINT, WPARAM, LPARAM, UINT_PTR, DWORD_PTR);
+    void build(bool complete);
+    void show();
+    void select(int);
+    void choose(int, Where);
+    void go(const std::string& text, Where);
+    void open(const std::string& url, Where, bool typed);
+    void run(const std::string& command);
+
+    Window& window;
+    std::string text; // as typed, without the completion
+    Autofill fill;
+    int selected = -1, hovered = -1;
+    POINT pointer { -1, -1 };
+};
+}

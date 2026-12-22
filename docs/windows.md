@@ -151,6 +151,28 @@ nothing. Site icons are fetched by the page itself (so a site can keep an icon o
 Screen readers and other UI Automation clients see the strip as a tab list with its state (pinned, group, unread
 count, muted, not loaded) and the toolbar's buttons (`windows/Access.cpp`).
 
+## Address field
+
+The list under the field has the rows of the other desktops, from the same rules
+([browser-ui.md](browser-ui.md), #742): visited pages and bookmarks with their site icons, open tabs (**Switch to
+Tab 3**), a sum's result (Enter copies it), commands with their shortcuts, **New Google Doc** and the other quick
+create rows, [!bangs](bangs.md), and last a search with another engine for once. A command chosen for some text before
+is first the next time, and Enter runs it.
+
+* The up and down arrow keys choose a row, Enter opens it, Alt+Enter opens it in a new tab. Click opens a page here;
+  Ctrl+click or the middle button behind this tab. Escape closes the list, and a second time restores the address.
+* A site being typed is completed in the field while typing forward, not after deleting, pasting or during an input
+  method's composition.
+* When the text is a site that can be searched ("youtube.com") or an engine's keyword, the field says
+  **Tab: Search YouTube**. Tab starts that search; Backspace in the empty field leaves it.
+* Where a typed address really led is remembered (`src/core/AddressField.h`), and forgotten with the history.
+  Private and Tor windows show nothing from history and remember nothing.
+
+`windows/Palette.cpp` is the list, an owner-drawn list box whose rows have text for screen readers.
+`windows/Commands.cpp` maps the ids of `src/core/Commands.cpp` to this window's commands: a command Windows gets is one
+line there, and its keys follow the registry and the profile (`src/core/Shortcuts.h`). The lists for !bangs and
+**Copy Clean Link** are built into `Summit.exe` (`windows/Data.rc.in`).
+
 ## Extensions
 
 1. In a regular window, select **Extensions → Manage extensions**.

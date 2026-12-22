@@ -1,5 +1,7 @@
 #include "SinceLastVisit.h"
 #include "Browser.h"
+#include "Palette.h"
+#include "core/Shortcuts.h"
 #include "Extensions.h"
 #include "Sync.h"
 #include "Menu.h"
@@ -202,6 +204,7 @@ void Window::select(size_t index)
     }
     active = index;
     editing = false;
+    palette->leaveSite();
     tab()->lastUsed = TabUseNow();
     openerReturn.Selected(tab()->id);
     if (const auto* group = strip.FindGroup(strip.Find(tab()->id)->group)) strip.SetCollapsed(group->id, false);
@@ -247,41 +250,25 @@ void Window::navigate(std::string url)
         return;
     }
     editing = false;
+    palette->leaveSite();
+    app.typedWatch.Closed(tab()->id);
     tab()->navigate(std::move(url));
     if (tab()->child) SetFocus(tab()->child);
     chrome();
     if (!privateMode) app.schedule();
 }
 
-void Window::enter()
+summit::Address Window::resolve(const std::string& text) const
 {
-    if (suggestionIndex >= 0 && size_t(suggestionIndex) < matches.size()) {
-        navigate(matches[suggestionIndex].url);
-        return;
-    }
-    auto input = windowText(address);
-    if (fs::path(input).is_absolute()) {
-        if (auto file = fileURL(input); !file.empty()) {
-            navigate(file);
-            return;
-        }
-    }
-    auto typed = utf8(input);
-    if (auto onion = summit::tor::OnionAddress(typed)) {
-        // Onion sites open only through Tor (#609).
-        if (tor) navigate(*onion);
-        else if (MessageBoxW(hwnd, L"This is an onion site, which opens only through Tor. Open it in a Tor window?",
-                     L"Summit", MB_YESNO | MB_ICONQUESTION) == IDYES) {
-            if (auto* window = app.open(true, nullptr, true)) window->navigate(*onion);
-        }
-        return;
-    }
-    auto result = ResolveAddress(typed);
+    auto address = ResolveAddress(text, [this](std::string_view word) {
+        return app.profile.bookmarks.ResolveKeyword(word).has_value();
+    });
+    if (!address.search) return address;
+    const auto terms = address.terms.empty() ? Trim(text) : address.terms;
     // Tor windows search with DuckDuckGo's onion service.
-    if (tor && result.error.empty() && result.search)
-        result.url = summit::tor::kTorSearchPrefix + PercentEncode(Trim(typed));
-    if (result.error.empty()) navigate(result.url);
-    else MessageBoxW(hwnd, wide(result.error).c_str(), L"Summit", MB_ICONWARNING);
+    if (tor) address.url = summit::tor::kTorSearchPrefix + PercentEncode(terms);
+    else if (privateMode) address.url = SearchURL(terms, true);
+    return address;
 }
 
 void Window::focusAddress()
@@ -299,32 +286,18 @@ void Window::fillAddress(const std::wstring& value)
     filling = false;
 }
 
-void Window::suggest()
-{
-    if (filling || GetFocus() != address) return;
-    auto input = utf8(windowText(address));
-    dismiss();
-    if (input.empty() || input.size() > 512 || privateMode) return;
-    matches = SuggestPages(app.profile.history, app.profile.bookmarks.Pages(), input, std::time(nullptr), 7);
-    if (matches.empty()) return;
-    SendMessageW(suggestions, LB_RESETCONTENT, 0, 0);
-    for (auto& item : matches) {
-        auto text = L"  " + wide(DisplayText(item.title.empty() ? item.url : item.title, 68));
-        if (!item.title.empty()) text += L"   —   " + wide(DisplayAddress(item.url));
-        SendMessageW(suggestions, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(text.c_str()));
-    }
-    POINT pos { addressRect.left, addressRect.bottom + px(3) };
-    ClientToScreen(hwnd, &pos);
-    int height = int(SendMessageW(suggestions, LB_GETITEMHEIGHT, 0, 0) * matches.size()) + px(4);
-    SetWindowPos(suggestions, HWND_TOP, pos.x, pos.y, addressRect.right - addressRect.left, height,
-        SWP_SHOWWINDOW | SWP_NOACTIVATE);
-}
-
 void Window::dismiss()
 {
-    if (suggestions && IsWindowVisible(suggestions)) ShowWindow(suggestions, SW_HIDE);
-    suggestionIndex = -1;
-    matches.clear();
+    if (palette) palette->hide();
+}
+
+void Window::leaveAddress()
+{
+    palette->hide();
+    palette->leaveSite();
+    editing = false;
+    chrome();
+    SetFocus(tab() && tab()->child ? tab()->child : hwnd);
 }
 
 void Window::showFind(bool on)
@@ -558,6 +531,7 @@ void Window::command(unsigned id)
                 L"Summit", MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION) == IDYES) {
             auto clear = [](Profile& copy) { copy.ClearHistory(); };
             clear(profile);
+            app.typedWatch.Clear();
             forgetIcons();
             if (app.sinceLastVisit) app.sinceLastVisit->forgetAll();
             for (auto& window : app.windows) window->dismiss();
@@ -618,6 +592,7 @@ void Window::command(unsigned id)
         invalidate();
         break;
     default:
+        if (pageCommand(id)) break;
         if (app.sinceLastVisit && app.sinceLastVisit->command(id, tab())) break;
         if (id >= CloseUnused && id < CloseUnused + std::size(kCloseUnusedChoices)) {
             profile.tabPreferences.closeUnusedHours = kCloseUnusedChoices[id - CloseUnused];
@@ -635,10 +610,7 @@ void Window::command(unsigned id)
             if (page) WKPageReload(page);
         } else if (id >= SearchProvider && id < AgentProvider) {
             auto engines = SearchEngines();
-            if (id - SearchProvider < engines.size() && profile.ChooseSearchEngine(engines[id - SearchProvider].id)) {
-                SetSearchEngine(profile.searchEngine, profile.searchEngineFallback);
-                app.schedule();
-            }
+            if (id - SearchProvider < engines.size() && profile.ChooseSearchEngine(engines[id - SearchProvider].id)) app.schedule();
         }
     }
 }
@@ -657,33 +629,27 @@ bool Window::handle(MSG& msg)
     if (msg.message != WM_KEYDOWN && msg.message != WM_SYSKEYDOWN) return false;
     bool ctrl = GetKeyState(VK_CONTROL) < 0, alt = GetKeyState(VK_MENU) < 0, shift = GetKeyState(VK_SHIFT) < 0;
     unsigned key = unsigned(msg.wParam), id = 0;
-    if (ctrl && alt) return false; // AltGr
+    if (ctrl && GetKeyState(VK_RMENU) < 0) return false; // AltGr
     if (msg.hwnd == hwnd && focusKey && !ctrl && chromeKey(key, shift)) return true;
+    // The registry's commands, with the keys the profile gives them.
+    if (ctrl)
+        if (auto number = commandNumber(shortcuts::CommandWith(app.profile.shortcuts, pressedKeys(msg)))) {
+            command(number);
+            return true;
+        }
+    if (ctrl && alt) return false;
     if (ctrl) {
         switch (key) {
-        case 'L': case 'K': id = AddressBar; break;
-        case 'T': id = shift ? UndoClose : NewTab; break;
-        case 'N': id = shift ? PrivateWindow : NewWindow; break;
-        case 'W': id = shift ? Exit : CloseTab; break;
-        case 'R': id = shift ? RefreshFromOrigin : Reload; break;
-        case 'D': id = Star; break;
-        case 'F': id = Find; break;
+        case 'K': if (!shift) id = AddressBar; break;
+        case 'W': if (shift) id = Exit; break;
+        case 'R': if (shift) id = RefreshFromOrigin; break;
         case 'G': id = shift ? FindPrev : FindNext; break;
-        case 'H': id = HistoryMenu; break;
-        case 'B': id = BookmarksMenu; break;
-        case 'J': id = Downloads; break;
         case 'O': id = OpenFile; break;
-        case 'I': if (shift) id = Inspect; break;
-        case 'X': if (shift && !privateMode) id = ManageExtensions; break;
         case VK_TAB: id = shift ? PreviousTab : NextTab; break;
         case VK_NEXT: id = shift ? MoveTabForward : NextTab; break;
         case VK_PRIOR: id = shift ? MoveTabBack : PreviousTab; break;
-        case VK_OEM_PLUS: case VK_ADD: id = ZoomIn; break;
-        case VK_OEM_MINUS: case VK_SUBTRACT: id = ZoomOut; break;
-        case '0': case VK_NUMPAD0: id = ZoomReset; break;
         case VK_F4: id = CloseTab; break;
         case VK_F5: id = RefreshFromOrigin; break;
-        case VK_DELETE: if (shift) id = ClearHistory; break;
         case 'A':
             if (msg.hwnd == address || msg.hwnd == find) {
                 SendMessageW(msg.hwnd, EM_SETSEL, 0, -1);
@@ -705,6 +671,10 @@ bool Window::handle(MSG& msg)
         case 'N': if (shift) id = TorWindow; break;
         case 'X': if (!privateMode) id = ExtensionMenu; break;
         case VK_HOME: id = Home; break;
+        case VK_RETURN:
+            if (msg.hwnd != address) break;
+            palette->accept(Palette::Where::NewTab);
+            return true;
         }
     } else {
         switch (key) {
@@ -725,7 +695,7 @@ bool Window::handle(MSG& msg)
         case VK_BROWSER_BACK: id = Back; break;
         case VK_BROWSER_FORWARD: id = Forward; break;
         case VK_RETURN:
-            if (msg.hwnd == address) { enter(); return true; }
+            if (msg.hwnd == address) { palette->accept(Palette::Where::Here); return true; }
             if (msg.hwnd == find) id = shift ? FindPrev : FindNext;
             break;
         case VK_TAB:
@@ -733,25 +703,21 @@ bool Window::handle(MSG& msg)
                 for (const auto& button : buttons)
                     if (button.enabled) { focusChrome(false, button.id); return true; }
             }
+            if (msg.hwnd == address && palette->enterSite()) return true;
             if (msg.hwnd == address && tab()->child) { SetFocus(tab()->child); return true; }
             break;
-        case VK_DOWN: case VK_UP:
-            if (msg.hwnd == address && !matches.empty()) {
-                int count = int(matches.size());
-                if (key == VK_DOWN) suggestionIndex = (suggestionIndex + 1) % count;
-                else suggestionIndex = suggestionIndex <= 0 ? count - 1 : suggestionIndex - 1;
-                SendMessageW(suggestions, LB_SETCURSEL, suggestionIndex, 0);
-                return true;
-            }
+        case VK_DOWN: case VK_UP: case VK_NEXT: case VK_PRIOR:
+            if (msg.hwnd == address && palette->move(key)) return true;
+            break;
+        case VK_BACK:
+            if (msg.hwnd == address && palette->backspace()) return true;
             break;
         case VK_ESCAPE:
             if (fullscreen) id = Fullscreen;
             else if (finding) id = EndFind;
             else if (msg.hwnd == address) {
-                dismiss();
-                editing = false;
-                chrome();
-                SetFocus(tab()->child ? tab()->child : hwnd);
+                // First the list goes, then what was typed.
+                if (!palette->escape()) leaveAddress();
                 return true;
             } else if (tab()->loading) id = Reload;
             break;
@@ -882,6 +848,12 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
         EndPaint(hwnd, &ps);
         return 0;
     }
+    case WM_MEASUREITEM:
+        reinterpret_cast<MEASUREITEMSTRUCT*>(l)->itemHeight = palette ? palette->rowHeight() : px(34);
+        return TRUE;
+    case WM_DRAWITEM:
+        if (palette) palette->draw(*reinterpret_cast<DRAWITEMSTRUCT*>(l));
+        return TRUE;
     case WM_CTLCOLOREDIT:
     case WM_CTLCOLORLISTBOX:
         SetTextColor(reinterpret_cast<HDC>(w), dark ? RGB(239, 244, 250) : RGB(26, 38, 52));
@@ -892,18 +864,15 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
             switch (HIWORD(w)) {
             case EN_SETFOCUS: editing = true; invalidate(); break;
             case EN_KILLFOCUS:
-                if (GetFocus() == suggestions) break;
                 editing = false;
                 dismiss();
+                if (!closing) palette->leaveSite();
                 if (tab() && !closing) chrome();
                 break;
-            case EN_CHANGE: suggest(); break;
+            case EN_CHANGE: palette->typed(); break;
             }
         } else if (reinterpret_cast<HWND>(l) == find && HIWORD(w) == EN_CHANGE) findText(false);
-        else if (reinterpret_cast<HWND>(l) == suggestions && HIWORD(w) == LBN_SELCHANGE) {
-            suggestionIndex = int(SendMessageW(suggestions, LB_GETCURSEL, 0, 0));
-            enter();
-        } else if (!l) command(LOWORD(w));
+        else if (!l) command(LOWORD(w));
         return 0;
     case WM_XBUTTONUP:
         command(GET_XBUTTON_WPARAM(w) == XBUTTON1 ? Back : Forward);

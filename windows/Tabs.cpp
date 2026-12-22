@@ -497,19 +497,7 @@ void Window::mute(Tab& target, bool on)
     invalidate();
 }
 
-void Window::copyAddress(Tab& target)
-{
-    const auto text = wide(target.record.url);
-    if (text.empty() || !OpenClipboard(hwnd)) return;
-    EmptyClipboard();
-    const auto bytes = (text.size() + 1) * sizeof(wchar_t);
-    if (auto memory = GlobalAlloc(GMEM_MOVEABLE, bytes)) {
-        std::memcpy(GlobalLock(memory), text.c_str(), bytes);
-        GlobalUnlock(memory);
-        if (!SetClipboardData(CF_UNICODETEXT, memory)) GlobalFree(memory);
-    }
-    CloseClipboard();
-}
+void Window::copyAddress(Tab& target) { copyText(hwnd, wide(target.record.url)); }
 
 // ---- Messages ----
 

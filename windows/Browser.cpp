@@ -1,4 +1,6 @@
 #include "Browser.h"
+#include "Palette.h"
+#include "core/Bangs.h"
 #include "Extensions.h"
 #include "Menu.h"
 #include "Sync.h"
@@ -38,6 +40,7 @@ extern "C" __declspec(dllimport) bool WKSummitWebsiteDataStoreUseOwnNetworkProce
 
 namespace summit::win {
 static Application* application;
+Application* Application::shared;
 
 // Startup.ps1 compares these FILETIMEs with the process creation times.
 // DLL loading and CRT initialization precede even the first mark. Only
@@ -236,8 +239,10 @@ Application::Application()
     writable = loaded.writable;
     if (!loaded.error.empty())
         MessageBoxW(nullptr, wide(loaded.error).c_str(), L"Summit profile", MB_ICONWARNING);
-    SetSearchEngine(profile.searchEngine, profile.searchEngineFallback);
-    application = this;
+    bangs::SetListLoader([] { return builtIn(L"BANGS"); });
+    profile.ApplySearchSettings();
+    startCommands();
+    application = shared = this;
     if (startup.entry) startup.profile = startup.now();
     context = adopt(WKContextCreateWithConfiguration(adopt(WKContextConfigurationCreate()).get()));
     preferences = adopt(WKPreferencesCreate());
@@ -294,7 +299,7 @@ Application::~Application()
     sinceLastVisit.reset();
     if (auto error = writer.Flush(); !error.empty())
         MessageBoxW(nullptr, wide(error).c_str(), L"Summit profile", MB_ICONWARNING);
-    application = nullptr;
+    application = shared = nullptr;
 }
 
 WKWebsiteDataStoreRef Application::dataStore(bool privateMode, bool torMode)
@@ -589,7 +594,7 @@ int Application::run(std::wstring_view argument)
         if (!message->hwnd) return false;
         auto root = GetAncestor(message->hwnd, GA_ROOT);
         for (const auto& window : application->windows)
-            if (window->hwnd == root || window->suggestions == root) return window->handle(*message);
+            if (window->hwnd == root || window->palette->list == root) return window->handle(*message);
         return false;
     });
     return 0;
