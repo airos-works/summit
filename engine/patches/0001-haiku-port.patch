@@ -69683,7 +69683,7 @@ index 0000000000000000000000000000000000000000..77289f74b34c5d6b8502f739b918054d
 +#endif
 diff --git a/Source/WebCore/platform/graphics/haiku/CoordinatedPlatformLayerBufferPlanesHaiku.h b/Source/WebCore/platform/graphics/haiku/CoordinatedPlatformLayerBufferPlanesHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..3ed21b392fc3f797c17ba3b4e6775b47e1e2ad2a
+index 0000000000000000000000000000000000000000..8554e8af96db1724051feb847b744d2c53ca0630
 --- /dev/null
 +++ b/Source/WebCore/platform/graphics/haiku/CoordinatedPlatformLayerBufferPlanesHaiku.h
 @@ -0,0 +1,130 @@
@@ -69740,9 +69740,9 @@ index 0000000000000000000000000000000000000000..3ed21b392fc3f797c17ba3b4e6775b47
 +class CoordinatedPlatformLayerBufferPlanesHaiku final : public CoordinatedPlatformLayerBuffer {
 +public:
 +    CoordinatedPlatformLayerBufferPlanesHaiku(sk_sp<SkData>&& planes, const AddOnVideoDecoderHaiku::I420Layout& layout)
-+        // Not a native image, but nothing looks at this type but the type
-+        // traits of the classes that have it.
-+        : CoordinatedPlatformLayerBuffer(Type::NativeImage, IntSize(layout.width, layout.height), { }, nullptr)
++        // Not a native image: a compositor in the GPU process looks for those
++        // (RemoteCompositorProxyHaiku::readContents()).
++        : CoordinatedPlatformLayerBuffer(Type::Video, IntSize(layout.width, layout.height), { }, nullptr)
 +        , m_planes(WTF::move(planes))
 +        , m_layout(layout)
 +    {
@@ -69819,7 +69819,7 @@ index 0000000000000000000000000000000000000000..3ed21b392fc3f797c17ba3b4e6775b47
 +#endif // USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER) && USE(SKIA)
 diff --git a/Source/WebCore/platform/graphics/haiku/CoordinatedPlatformLayerBufferVideoFrameHaiku.h b/Source/WebCore/platform/graphics/haiku/CoordinatedPlatformLayerBufferVideoFrameHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..e335b26230d121b17d850055d748f2701410777e
+index 0000000000000000000000000000000000000000..bd6a871548934c3a3fa5e017fe6c5d41c0b845fa
 --- /dev/null
 +++ b/Source/WebCore/platform/graphics/haiku/CoordinatedPlatformLayerBufferVideoFrameHaiku.h
 @@ -0,0 +1,81 @@
@@ -69858,7 +69858,7 @@ index 0000000000000000000000000000000000000000..e335b26230d121b17d850055d748f270
 +class CoordinatedPlatformLayerBufferVideoFrameHaiku final : public CoordinatedPlatformLayerBuffer {
 +public:
 +    explicit CoordinatedPlatformLayerBufferVideoFrameHaiku(Ref<VideoFrameHaiku>&& frame)
-+        : CoordinatedPlatformLayerBuffer(Type::NativeImage, frame->size(), { }, nullptr)
++        : CoordinatedPlatformLayerBuffer(Type::Video, frame->size(), { }, nullptr)
 +        , m_frame(WTF::move(frame))
 +    {
 +        ASSERT(m_frame->format() == VideoFrameHaiku::Format::I420);
