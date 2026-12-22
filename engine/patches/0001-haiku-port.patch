@@ -323533,7 +323533,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..4f8523ca88b57eb5352aa0cd2b429c97
  
  void WebPage::postMessage(const String& messageName, API::Object* messageBody)
 diff --git a/Source/WebKit/WebProcess/WebPage/WebPage.h b/Source/WebKit/WebProcess/WebPage/WebPage.h
-index d303785b6c6536e462531495bfb9783b6d69877f..f12b5df127553506ade74ccdfa530995df65b5fe 100644
+index d303785b6c6536e462531495bfb9783b6d69877f..9e4b575bfa3007cc8b3d3d726b297e93f9cdf702 100644
 --- a/Source/WebKit/WebProcess/WebPage/WebPage.h
 +++ b/Source/WebKit/WebProcess/WebPage/WebPage.h
 @@ -25,6 +25,10 @@
@@ -323569,7 +323569,7 @@ index d303785b6c6536e462531495bfb9783b6d69877f..f12b5df127553506ade74ccdfa530995
  class CachedPage;
  class CaptureDevice;
  class DocumentLoader;
-@@ -990,6 +1001,84 @@ public:
+@@ -990,6 +1001,85 @@ public:
      bool suspendForProcessSwap();
  
      void sendSetWindowFrame(const WebCore::FloatRect&);
@@ -323642,6 +323642,7 @@ index d303785b6c6536e462531495bfb9783b6d69877f..f12b5df127553506ade74ccdfa530995
 +    // the page's accessibility tree as JSON (enabled false turns it off),
 +    // an action on one of its nodes, and a change WebCore reported.
 +    void accessibilityTreeHaiku(bool enabled, CompletionHandler<void(String&&)>&&);
++    void sendAccessibilityTreeHaiku(CompletionHandler<void(String&&)>&&);
 +    void accessibilityActionHaiku(uint64_t node, uint32_t action);
 +    // What changed: the tree's shape (or anything else), one node, a node and
 +    // its children, the focus, the focused field's caret, or only what a
@@ -323654,7 +323655,7 @@ index d303785b6c6536e462531495bfb9783b6d69877f..f12b5df127553506ade74ccdfa530995
  
      double textZoomFactor() const;
      void didSetTextZoomFactor(double);
-@@ -1931,7 +2020,7 @@ public:
+@@ -1931,7 +2021,7 @@ public:
  #endif
  
      void themeColorChanged() { m_pendingThemeColorChange = true; }
@@ -323663,7 +323664,7 @@ index d303785b6c6536e462531495bfb9783b6d69877f..f12b5df127553506ade74ccdfa530995
      void flushPendingThemeColorChange();
  #endif
  
-@@ -2014,7 +2103,7 @@ public:
+@@ -2014,7 +2104,7 @@ public:
  #if ENABLE(WK_WEB_EXTENSIONS)
      WebExtensionControllerProxy* webExtensionControllerProxy() const
      {
@@ -323672,7 +323673,7 @@ index d303785b6c6536e462531495bfb9783b6d69877f..f12b5df127553506ade74ccdfa530995
          return m_webExtensionController.get();
  #else
          return nullptr;
-@@ -2683,6 +2772,13 @@ private:
+@@ -2683,6 +2773,13 @@ private:
      void runJavaScript(WebFrame*, RunJavaScriptParameters&&, ContentWorldIdentifier, bool, CompletionHandler<void(RunJavaScriptResult&&)>&&);
      void runJavaScriptInFrameInScriptWorld(RunJavaScriptParameters&&, std::optional<WebCore::FrameIdentifier>, const ContentWorldData&, bool, CompletionHandler<void(RunJavaScriptResult&&)>&&);
      void clearContentWorld(ContentWorldIdentifier, CompletionHandler<void()>&&);
@@ -323686,7 +323687,7 @@ index d303785b6c6536e462531495bfb9783b6d69877f..f12b5df127553506ade74ccdfa530995
      void getAccessibilityTreeData(CompletionHandler<void(const std::optional<IPC::SharedBufferReference>&)>&&);
      void updateRenderingWithForcedRepaint(CompletionHandler<void()>&&);
      void takeSnapshot(std::optional<WebCore::FrameIdentifier> rootFrameID, WebCore::IntRect snapshotRect, WebCore::IntSize bitmapSize, SnapshotOptions, CompletionHandler<void(std::optional<ImageBufferBackendHandle>&&, WebCore::Headroom)>&&);
-@@ -2806,6 +2902,15 @@ private:
+@@ -2806,6 +2903,15 @@ private:
      void didReceiveGeolocationPermissionDecision(GeolocationIdentifier, const String& authorizationToken, WebCore::AccuracyMode);
  
  #if ENABLE(MEDIA_STREAM)
@@ -323702,7 +323703,7 @@ index d303785b6c6536e462531495bfb9783b6d69877f..f12b5df127553506ade74ccdfa530995
      void userMediaAccessWasGranted(WebCore::UserMediaRequestIdentifier, WebCore::CaptureDevice&& audioDeviceUID, WebCore::CaptureDevice&& videoDeviceUID, WebCore::MediaDeviceHashSalts&& mediaDeviceIdentifierHashSalt, Vector<SandboxExtensionHandle>&&, CompletionHandler<void()>&&);
      void userMediaAccessWasDenied(WebCore::UserMediaRequestIdentifier, uint64_t reason, String&& message, WebCore::MediaConstraintType);
  #endif
-@@ -3188,6 +3293,10 @@ private:
+@@ -3188,6 +3294,10 @@ private:
  
  #if USE(ATSPI)
      const RefPtr<WebCore::AccessibilityRootAtspi> m_accessibilityRootObject;
@@ -323713,7 +323714,7 @@ index d303785b6c6536e462531495bfb9783b6d69877f..f12b5df127553506ade74ccdfa530995
  #endif
  
  #if USE(GRAPHICS_LAYER_TEXTURE_MAPPER) || USE(GRAPHICS_LAYER_WC)
-@@ -3264,8 +3373,28 @@ private:
+@@ -3264,8 +3374,31 @@ private:
  
      const Ref<WebUserContentController> m_userContentController;
  
@@ -323733,6 +323734,9 @@ index d303785b6c6536e462531495bfb9783b6d69877f..f12b5df127553506ade74ccdfa530995
 +    bool m_accessibilityNodesQueuedHaiku { false };
 +    bool m_accessibilityTreeQueuedHaiku { false };
 +    Seconds m_accessibilityTreeCostHaiku;
++    MonotonicTime m_accessibilityTreeSentHaiku;
++    std::optional<WebCore::ScriptExecutionContextIdentifier> m_accessibilityTreeDocumentHaiku;
++    bool m_accessibilityFocusMovedHaiku { false };
 +    uint64_t m_accessibilityFocusSentHaiku { 0 };
 +    String m_accessibilityAnnouncementHaiku;
 +    bool m_accessibilityAnnouncementAssertiveHaiku { false };
@@ -326283,10 +326287,10 @@ index 0000000000000000000000000000000000000000..7459ce25f180160a1c12431c73926a1f
 +
 diff --git a/Source/WebKit/WebProcess/WebPage/haiku/WebPageAccessibilityHaiku.cpp b/Source/WebKit/WebProcess/WebPage/haiku/WebPageAccessibilityHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..6c074b46a49b4a65d52937630dc5d46544b3ac7d
+index 0000000000000000000000000000000000000000..cbe8a07cfccacaac1c69b5dda685ab3ebf66f819
 --- /dev/null
 +++ b/Source/WebKit/WebProcess/WebPage/haiku/WebPageAccessibilityHaiku.cpp
-@@ -0,0 +1,632 @@
+@@ -0,0 +1,669 @@
 +/*
 + * Copyright (C) 2026 air/OS contributors.
 + *
@@ -326627,8 +326631,14 @@ index 0000000000000000000000000000000000000000..6c074b46a49b4a65d52937630dc5d465
 +        m_accessibilityCaretMovedHaiku = false;
 +        m_accessibilityTreeChangedHaiku = false;
 +        // Only what this turned on: the developer tools may want it too.
-+        if (std::exchange(m_accessibilityEnabledByBridgeHaiku, false) && AXObjectCache::accessibilityEnabled())
++        if (std::exchange(m_accessibilityEnabledByBridgeHaiku, false) && AXObjectCache::accessibilityEnabled()) {
 +            AXObjectCache::disableAccessibilityForTesting();
++            // That only keeps new documents from getting a cache. WebCore
++            // would follow every change of this one until it goes away.
++            RefPtr frame = mainWebFrame().coreLocalFrame();
++            if (RefPtr document = frame ? frame->document() : nullptr)
++                document->clearAXObjectCache();
++        }
 +        return completionHandler({ });
 +    }
 +    m_accessibilityBridgeHaiku = true;
@@ -326637,6 +326647,32 @@ index 0000000000000000000000000000000000000000..6c074b46a49b4a65d52937630dc5d465
 +        m_accessibilityEnabledByBridgeHaiku = true;
 +    }
 +
++    // The UI process asks again whenever something names a node it does not
++    // have, which a page that keeps adding elements does all the time.
++    // Whatever the reason, trees may take a twentieth of the main thread's
++    // time; only another document's comes at once, and the one with a new
++    // focus soon (summit#698).
++    RefPtr frame = mainWebFrame().coreLocalFrame();
++    RefPtr document = frame ? frame->document() : nullptr;
++    if (document && m_accessibilityTreeDocumentHaiku == document->identifier()) {
++        auto spacing = std::clamp(m_accessibilityTreeCostHaiku * 20, Seconds { 150_ms }, Seconds { 2_s });
++        if (m_accessibilityFocusMovedHaiku)
++            spacing = std::min(spacing, Seconds { 300_ms });
++        if (auto wait = m_accessibilityTreeSentHaiku + spacing - MonotonicTime::now(); wait > 0_s) {
++            RunLoop::mainSingleton().dispatchAfter(wait, [weakThis = WeakPtr { *this }, completionHandler = WTF::move(completionHandler)]() mutable {
++                RefPtr page = weakThis.get();
++                if (!page || !page->m_accessibilityBridgeHaiku)
++                    return completionHandler({ });
++                page->sendAccessibilityTreeHaiku(WTF::move(completionHandler));
++            });
++            return;
++        }
++    }
++    sendAccessibilityTreeHaiku(WTF::move(completionHandler));
++}
++
++void WebPage::sendAccessibilityTreeHaiku(CompletionHandler<void(String&&)>&& completionHandler)
++{
 +    auto start = MonotonicTime::now();
 +    RefPtr frame = mainWebFrame().coreLocalFrame();
 +    auto* cache = accessibilityCacheHaiku(*this);
@@ -326708,14 +326744,18 @@ index 0000000000000000000000000000000000000000..6c074b46a49b4a65d52937630dc5d465
 +    tree->setArray("nodes"_s, WTF::move(nodes));
 +    if (truncated)
 +        tree->setBoolean("truncated"_s, true);
-+    if (RefPtr document = frame->document())
++    if (RefPtr document = frame->document()) {
 +        tree->setString("title"_s, document->title().impl());
++        m_accessibilityTreeDocumentHaiku = document->identifier();
++    }
 +    if (focused) {
 +        m_accessibilityFocusSentHaiku = focused->objectID().toUInt64();
 +        tree->setDouble("focus"_s, m_accessibilityFocusSentHaiku);
 +    }
 +    auto json = tree->toJSONString();
-+    m_accessibilityTreeCostHaiku = MonotonicTime::now() - start;
++    m_accessibilityTreeSentHaiku = MonotonicTime::now();
++    m_accessibilityTreeCostHaiku = m_accessibilityTreeSentHaiku - start;
++    m_accessibilityFocusMovedHaiku = false;
 +    if (accessibilityTraceHaiku())
 +        fprintf(stderr, "Summit accessibility: tree of %u nodes, %u characters in %.1f ms\n", count, json.length(), m_accessibilityTreeCostHaiku.milliseconds());
 +    completionHandler(WTF::move(json));
@@ -326840,8 +326880,8 @@ index 0000000000000000000000000000000000000000..6c074b46a49b4a65d52937630dc5d465
 +    if (change == AccessibilityChangeHaiku::Tree) {
 +        if (std::exchange(m_accessibilityTreeQueuedHaiku, true))
 +            return;
-+        auto delay = std::clamp(m_accessibilityTreeCostHaiku * 10, Seconds { 150_ms }, Seconds { 2_s });
-+        RunLoop::mainSingleton().dispatchAfter(delay, [weakThis = WeakPtr { *this }] {
++        // accessibilityTreeHaiku() keeps the trees apart.
++        RunLoop::mainSingleton().dispatchAfter(150_ms, [weakThis = WeakPtr { *this }] {
 +            RefPtr page = weakThis.get();
 +            if (!page)
 +                return;
@@ -326880,6 +326920,7 @@ index 0000000000000000000000000000000000000000..6c074b46a49b4a65d52937630dc5d465
 +            if (m_accessibilityFocusSentHaiku)
 +                dirty.add(m_accessibilityFocusSentHaiku);
 +            m_accessibilityFocusSentHaiku = focus;
++            m_accessibilityFocusMovedHaiku = true;
 +            dirty.add(focus);
 +        }
 +        if (std::exchange(m_accessibilityCaretMovedHaiku, false) && focused)
