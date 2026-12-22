@@ -1,5 +1,6 @@
 #include "BrowserWindow.h"
 #include "CloseQuestionWindow.h"
+#include "MemorySaverService.h"
 #include "core/SiteDefaults.h"
 #include "core/RequestOtr.h"
 #include "AppNetwork.h"
@@ -2291,6 +2292,7 @@ BrowserWindow::~BrowserWindow()
     fClosingWindow = true;
     QuitTabCards();
     PublishOpenTabs();
+    PublishMemorySaverTabs(fKey, BMessenger(), {});
 #endif
     {
         std::lock_guard lock(sWindowListLock);
@@ -2970,6 +2972,8 @@ void BrowserWindow::UpdateSessionState(Tab& tab)
 void BrowserWindow::LoadDeferredTab(Tab& tab)
 {
     RemoveUnloadedPage(tab);
+    // Wanted soon after Memory Saver unloaded it: it stays longer (#735).
+    if (const bigtime_t saved = std::exchange(tab.savedAt, 0); saved && system_time() - saved < 1800000000LL) tab.reopenedAt = system_time();
     const std::string url = std::exchange(tab.deferredURL, {});
 #ifdef B_WEBKIT_HAS_SESSION_STATE
     // Back and Forward work as before, and the page returns to where it was.
@@ -3485,6 +3489,11 @@ void BrowserWindow::SelectTab(int64 id, bool forClose, const std::set<int64>& hi
             fWebKitContext->SetBrowserTabDiscarded(fTabs[i].view, false);
         }
         if (!forClose) fTabs[i].lastSelected = system_time();
+        if (!forClose && !fRestoringSession) {
+            auto& selections = fTabs[i].selections;
+            selections.push_back(system_time());
+            if (selections.size() > 20) selections.erase(selections.begin());
+        }
         if (!fRestoringSession) fTabs[i].lastUsed = TabUseNow();
         fOpenerReturn.Selected(id);
         if (!forClose && !fRestoringSession && fTabs[i].certificate && !fTabs[i].certificate->asked)
@@ -8474,7 +8483,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
             if (SearchLinksResult(*message)) break;
             if (UndoFocusResult(*message)) break;
             if (TrackChangesResult(*message)) break;
-            if (EnergyFormResult(*message)) break;
+            if (EnergyFormResult(*message) || MemorySaverFormResult(*message)) break;
 #endif
             if (ElementPickerResult(*message)) break;
             if (message->GetUInt64("identifier", 0) == kWebAppQuery) {
@@ -8607,6 +8616,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
             break;
         // Energy Saver and busy tabs (#626, #640; BrowserWindowEnergy.cpp).
         case kEnergyTick: EnergyTick(); break;
+        case kMemorySaverUnload: MemorySaverUnload(message->GetInt64("id", 0)); break;
         case kBusyNoticeAnswer: BusyNoticeAnswer(*message); break;
         case kShowTaskManager: be_app->PostMessage(kShowTaskManager); break;
         case kTaskManagerTabs: {

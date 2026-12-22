@@ -23,6 +23,8 @@ constexpr uint32 kCheckMemory = 'tmem';
 // Every 10 s from the application (#626, #640): Energy Saver's unloading of
 // long-unused tabs and the busy-tab check (BrowserWindowEnergy.cpp).
 constexpr uint32 kEnergyTick = 'tenr';
+// To a window: Memory Saver unloads its tab "id" (#735).
+constexpr uint32 kMemorySaverUnload = 'tmsu';
 // The busy-tab notice's buttons (#640): "action" "keep", "always" or "unload".
 constexpr uint32 kBusyNoticeAnswer = 'tbsy';
 // Window › Task Manager (#640), to the application; kTaskManagerTabs asks a

@@ -86,7 +86,7 @@ const std::vector<Setting> kSettings {
     {"freeze-tabs", "Freeze tabs left in the background for 5 minutes", "browsing", "sleep tabs, pause tabs, memory, cpu", D},
     {"energy-saver", "Energy Saver", "browsing", "battery, power, laptop, low power", D},
     {"unload-unused", "While saving, unload tabs not used for", "browsing", "energy saver, unload tabs, sleep tabs, discard", D},
-    {"memory-saver", "Memory Saver", "browsing", "ram, memory use, unload tabs, sleep tabs, discard, heavy tabs", L},
+    {"memory-saver", "Memory Saver", "browsing", "ram, memory use, unload tabs, sleep tabs, discard, heavy tabs", L | A},
     {"keep-awake", "Keep these sites awake", "browsing", "never unload, never sleep, energy saver exceptions", D, "", "Keep these sites awake (between commas)"},
     {"busy-tabs", "Warn about background tabs that use a lot of power", "browsing", "busy tabs, cpu, battery", D,
         "Tell me when a background tab keeps using a lot of power"},

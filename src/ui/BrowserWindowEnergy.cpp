@@ -4,6 +4,7 @@
 #if SUMMIT_MODERN_WEBKIT
 #include "BrowserWindow.h"
 #include "FeatureMessages.h"
+#include "MemorySaverService.h"
 #include "NoticeBar.h"
 #include "SharedProfile.h"
 #include "core/LinkPrivacy.h"
@@ -17,6 +18,9 @@
 namespace summit {
 namespace {
 constexpr uint64 kEnergyFormQuery = 0x656e7267'00000001ULL;
+constexpr uint64 kMemoryFormQuery = 0x656e7267'00000002ULL;
+// How long Memory Saver remembers a tab's selections.
+constexpr bigtime_t kSelectionsKept = 7200000000LL;
 int64 Milliseconds(bigtime_t time) { return time / 1000; }
 }
 
@@ -40,6 +44,7 @@ void BrowserWindow::EnergyTick()
     for (auto& tab : fTabs)
         if (OnScreenNow(tab)) tab.lastOnScreen = now;
     CheckBusyTabs(now);
+    PublishTabsToMemorySaver(now);
     if (energy::SavingNow()) UnloadUnusedTabs(now);
 }
 
@@ -139,18 +144,9 @@ void BrowserWindow::BusyNoticeAnswer(const BMessage& message)
     RefreshNoticeBar();
 }
 
-// Energy Saver (#626): while it saves, a background tab not used for the
-// chosen time is unloaded, one a check, unless a veto keeps it. Its page is
-// asked first whether a form has changes not sent.
-void BrowserWindow::UnloadUnusedTabs(bigtime_t now)
+// The tabs as the unloading rules see them.
+std::vector<energy::Tab> BrowserWindow::EnergyTabs(bigtime_t now) const
 {
-    const auto [minutes, keepAwake] = fShared->Read([](const Profile& profile) {
-        return std::pair { profile.unloadUnusedMinutes, profile.keepAwakeSites };
-    });
-    if (minutes <= 0) return;
-    // One question at a time; an answer that never came is given up on.
-    if (fEnergyFormCheck && now - fEnergyFormCheckAt < 30000000) return;
-    fEnergyFormCheck = 0;
     std::set<int64> downloading;
     for (const auto& [identifier, tab] : fDownloadTabs) downloading.insert(tab);
     std::vector<energy::Tab> tabs;
@@ -173,6 +169,22 @@ void BrowserWindow::UnloadUnusedTabs(bigtime_t now)
         state.downloading = downloading.contains(tab.id);
         tabs.push_back(std::move(state));
     }
+    return tabs;
+}
+
+// Energy Saver (#626): while it saves, a background tab not used for the
+// chosen time is unloaded, one a check, unless a veto keeps it. Its page is
+// asked first whether a form has changes not sent.
+void BrowserWindow::UnloadUnusedTabs(bigtime_t now)
+{
+    const auto [minutes, keepAwake] = fShared->Read([](const Profile& profile) {
+        return std::pair { profile.unloadUnusedMinutes, profile.keepAwakeSites };
+    });
+    if (minutes <= 0) return;
+    // One question at a time; an answer that never came is given up on.
+    if (fEnergyFormCheck && now - fEnergyFormCheckAt < 30000000) return;
+    fEnergyFormCheck = 0;
+    const auto tabs = EnergyTabs(now);
     const auto due = energy::TabsToUnload(tabs, Milliseconds(now), int64_t(minutes) * 60000, keepAwake, 1);
     if (due.empty()) return;
     Tab* tab = FindTabByID(int64(due.front()));
@@ -197,7 +209,7 @@ bool BrowserWindow::EnergyFormResult(const BMessage& message)
         return true;
     }
     if (result == "true") {
-        // As Ardia, asked again after ten minutes.
+        // Asked again after ten minutes.
         tab->editedFormUntil = now + 600000000;
         std::fprintf(stderr, "Summit: Energy Saver kept a tab with a changed form\n");
         return true;
@@ -213,6 +225,79 @@ bool BrowserWindow::EnergyFormResult(const BMessage& message)
             + energy::UnloadLabel(minutes) + "; it loads again when you select it.").c_str());
     }
     return true;
+}
+
+// ---- Memory Saver (#735) ----------------------------------------------------
+
+void BrowserWindow::PublishTabsToMemorySaver(bigtime_t now)
+{
+    std::vector<MemorySaverTab> published;
+    if (!fClosingWindow && !fRestoringSession) {
+        const auto tabs = EnergyTabs(now);
+        for (size_t i = 0; i < tabs.size(); ++i) {
+            auto& tab = fTabs[i];
+            if (tab.playingAudio && !tab.audioMuted) tab.audibleAt = now;
+            std::erase_if(tab.selections, [&](bigtime_t at) { return now - at > kSelectionsKept; });
+            MemorySaverTab entry;
+            entry.tab.tab = tabs[i];
+            // A private tab's back and forward lists are kept nowhere, so
+            // unloading would lose them: it counts, but stays.
+            if (Unrecorded(tab)) entry.tab.tab.offTheRecord = true;
+            entry.tab.pinned = tab.pinned;
+            entry.tab.audibleUntil = Milliseconds(tab.audibleAt);
+            entry.tab.reopened = Milliseconds(tab.reopenedAt);
+            entry.tab.switches = uint32(tab.selections.size());
+            entry.process = tab.processID;
+            published.push_back(std::move(entry));
+        }
+    }
+    PublishMemorySaverTabs(fKey, BMessenger(this), std::move(published));
+}
+
+void BrowserWindow::MemorySaverUnload(int64 id)
+{
+    Tab* tab = FindTabByID(id);
+    const bigtime_t now = system_time();
+    // Asked already; an answer that never came is given up on.
+    if (!tab || !tab->view || !tab->deferredURL.empty() || (tab->saveAsked && now - tab->saveAsked < 30000000)) return;
+    tab->saveAsked = now;
+    tab->view->EvaluateJavaScriptIsolated(energy::kEditedFormScript, BMessenger(this), kMemoryFormQuery, tab->loadGeneration);
+}
+
+bool BrowserWindow::MemorySaverFormResult(const BMessage& message)
+{
+    if (message.GetUInt64("identifier", 0) != kMemoryFormQuery) return false;
+    BMessenger view;
+    if (message.FindMessenger("view", &view) != B_OK) return true;
+    auto tab = std::find_if(fTabs.begin(), fTabs.end(), [&](const Tab& candidate) { return candidate.view && view == BMessenger(candidate.view); });
+    if (tab == fTabs.end() || !std::exchange(tab->saveAsked, 0)) return true;
+    const bigtime_t now = system_time();
+    const std::string result = message.GetString("result", "");
+    if (message.HasString("error") || result != "false") {
+        // Changes not sent stay for ten minutes; no answer: a minute.
+        tab->editedFormUntil = now + (result == "true" ? 600000000 : 60000000);
+        return true;
+    }
+    // Selected or playing again meanwhile.
+    if (message.GetUInt64("generation", 0) != tab->loadGeneration || OnScreenNow(*tab) || now - LastUsed(*tab) < 60000000) return true;
+    const std::string title = DisplayText(tab->ShownTitle(), 60);
+    const int64 id = tab->id;
+    if (!DiscardTab(id).empty()) return true;
+    if (Tab* unloaded = FindTabByID(id)) unloaded->savedAt = now;
+    fStatus->SetText(("Memory Saver unloaded “" + title + "”; it loads again when you select it.").c_str());
+    return true;
+}
+
+void BrowserWindow::UnloadTabGroup(int64 group)
+{
+    std::vector<int64> ids;
+    for (const auto& tab : fTabs) if (tab.group == group && tab.deferredURL.empty()) ids.push_back(tab.id);
+    size_t unloaded = 0;
+    for (const int64 id : ids) unloaded += DiscardTab(id).empty();
+    const size_t kept = ids.size() - unloaded;
+    fStatus->SetText((ids.empty() ? std::string("The group's tabs are unloaded already.")
+        : "Unloaded " + std::to_string(unloaded) + (unloaded == 1 ? " tab" : " tabs")
+            + (kept ? "; " + std::to_string(kept) + (kept == 1 ? " is" : " are") + " shown or busy." : ".")).c_str());
 }
 
 nlohmann::json BrowserWindow::TaskManagerTabs() const

@@ -2219,6 +2219,7 @@ void BrowserWindow::ShowTabGroupMenu(const BMessage& message)
     menu->AddItem(action(group->collapsed ? "Expand Group" : "Collapse Group", "collapse"));
     menu->AddSeparatorItem();
     menu->AddItem(action("New Tab in Group", "newtab"));
+    menu->AddItem(action("Unload Tabs", "unload"));
     menu->AddSeparatorItem();
     menu->AddItem(action("Ungroup", "ungroup"));
     menu->AddItem(action("Close Group", "close"));
@@ -2262,6 +2263,7 @@ void BrowserWindow::TabGroupMessage(const BMessage& message)
         if (IsGroupColor(color)) { NoteTabChange("Color Group"); group->color = color; TabGroupsChanged(); }
     } else if (action == "collapse") { group->collapsed = !group->collapsed; TabGroupsChanged(); }
     else if (action == "newtab") NewTabInGroup(id);
+    else if (action == "unload") UnloadTabGroup(id);
     else if (action == "ungroup") UngroupTabGroup(id);
     else if (action == "close") CloseTabGroup(id, true);
 }

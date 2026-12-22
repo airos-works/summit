@@ -30,6 +30,8 @@ struct BrowsingAids {
     std::vector<std::string> keepAwakeSites;
     bool busyTabWarnings = true;
     bool freezeHiddenTabs = true;
+    // Memory Saver (#735).
+    std::string memorySaver = "balanced";
 };
 
 // Preferences › Browsing (#66, #67, #70): media that play by themselves,
@@ -68,6 +70,8 @@ private:
     BMenuField* fMinimumFontSize;
     BCheckBox* fUnload;
     BMenuField* fEnergySaver;
+    BMenuField* fMemorySaver;
+    BStringView* fMemorySaverHint;
     BMenuField* fUnloadUnused;
     BTextControl* fKeepAwake;
     BCheckBox* fBusyTabs;

@@ -1,4 +1,5 @@
 #include "BrowsingPreferences.h"
+#include "MemorySaverService.h"
 #include "Messages.h"
 #include "FeatureMessages.h"
 #include "PasswordStore.h"
@@ -43,7 +44,7 @@ constexpr uint32 spellingToggled = 'bpsp', passwordsToggled = 'bppw',
     accountSelected = 'bpas', showPassword = 'bpsh', removeAccount = 'bprm', importPasswords = 'bpim',
     exportPasswords = 'bpex', importChosen = 'bpic', exportChosen = 'bpec', accountsRead = 'bpar',
     appSelected = 'bpap', showAllowed = 'bpsa', checkPasswords = 'bpck', checkAllowed = 'bpca', checkDone = 'bpcd', exportAllowed = 'bpea', primaryPassword = 'bppp', removeApp = 'bpra', spellingLanguageChosen = 'bpsl', aidToggled = 'bpai', minimumFontChosen = 'bpmf',
-    energyChosen = 'bpen', unloadUnusedChosen = 'bpuu', keepAwakeEdited = 'bpka';
+    energyChosen = 'bpen', memorySaverChosen = 'bpms', unloadUnusedChosen = 'bpuu', keepAwakeEdited = 'bpka';
 constexpr std::array<int, 10> kMinimumFontSizes { 0, 9, 10, 11, 12, 14, 16, 18, 20, 24 };
 BStringView* Title(const char* name, const char* text)
 {
@@ -94,6 +95,17 @@ BrowsingPreferences::BrowsingPreferences(BMessenger owner, bool spellChecking,
     fMinimumFontSize = new BMenuField("minimum-font-size", "Smallest text size:", sizes);
     fUnload = aid("unload-tabs", "Unload tabs left in the background for 5 minutes when memory runs low", "unload_when_memory_is_low",
         aids.unloadWhenMemoryIsLow);
+    // Memory Saver (#735).
+    auto* savers = new BPopUpMenu("memory-saver");
+    for (const auto mode : { memory::Mode::Off, memory::Mode::Moderate, memory::Mode::Balanced, memory::Mode::Maximum }) {
+        auto* message = new BMessage(memorySaverChosen);
+        message->AddString("mode", memory::ModeName(mode));
+        auto* item = new BMenuItem(memory::ModeLabel(mode), message);
+        item->SetMarked(memory::ParseMode(aids.memorySaver) == mode);
+        savers->AddItem(item);
+    }
+    fMemorySaver = new BMenuField("memory-saver", "Memory Saver:", savers);
+    fMemorySaverHint = Hint("memory-saver-hint", MemorySaverText(memory::ParseMode(aids.memorySaver)).c_str());
     // Energy Saver (#626).
     auto* modes = new BPopUpMenu("energy-saver");
     for (const auto& [value, label] : std::initializer_list<std::pair<const char*, const char*>> {
@@ -194,6 +206,8 @@ BrowsingPreferences::BrowsingPreferences(BMessenger owner, bool spellChecking,
         .AddStrut(6)
         .Add(Title("memory-title", "Memory"))
         .AddGroup(B_VERTICAL, 6).SetInsets(12, 0, 0, 0)
+            .AddGroup(B_HORIZONTAL, 0).Add(fMemorySaver).AddGlue().End()
+            .Add(fMemorySaverHint)
             .Add(fUnload)
             .Add(Hint("memory-hint", "An unloaded tab keeps its place and loads again when you select it."))
             .Add(fFreeze)
@@ -258,6 +272,11 @@ void BrowsingPreferences::ShowState(const BMessage& state)
             std::pair { "shift_context_menu", fShiftContextMenu }, std::pair { "busy_tab_warnings", fBusyTabs },
             std::pair { "freeze_hidden_tabs", fFreeze } })
         if (state.FindBool(name, &value) == B_OK) box->SetValue(value ? B_CONTROL_ON : B_CONTROL_OFF);
+    if (const char* mode = nullptr; state.FindString("memory_saver", &mode) == B_OK) {
+        for (int32 i = 0; auto* item = fMemorySaver->Menu()->ItemAt(i); ++i)
+            if (item->Message() && !std::strcmp(item->Message()->GetString("mode", ""), mode)) item->SetMarked(true);
+        fMemorySaverHint->SetText(MemorySaverText(memory::ParseMode(mode)).c_str());
+    }
     if (const char* mode = nullptr; state.FindString("energy_saver", &mode) == B_OK)
         for (int32 i = 0; auto* item = fEnergySaver->Menu()->ItemAt(i); ++i)
             if (item->Message() && !std::strcmp(item->Message()->GetString("mode", ""), mode)) item->SetMarked(true);
@@ -287,6 +306,7 @@ void BrowsingPreferences::AttachedToWindow()
     fSpellingLanguage->Menu()->SetTargetForItems(this);
     fMinimumFontSize->Menu()->SetTargetForItems(this);
     fEnergySaver->Menu()->SetTargetForItems(this);
+    fMemorySaver->Menu()->SetTargetForItems(this);
     fUnloadUnused->Menu()->SetTargetForItems(this);
     fAccounts->SetTarget(this);
     fApps->SetTarget(this);
@@ -387,6 +407,14 @@ void BrowsingPreferences::MessageReceived(BMessage* message)
         BControl* source = nullptr;
         if (message->FindPointer("source", reinterpret_cast<void**>(&source)) == B_OK && source)
             Send(message->GetString("field", ""), source->Value() == B_CONTROL_ON);
+        return;
+    }
+    case memorySaverChosen: {
+        const char* mode = message->GetString("mode", "balanced");
+        fMemorySaverHint->SetText(MemorySaverText(memory::ParseMode(mode)).c_str());
+        BMessage changed(kPreferencesChanged);
+        changed.AddString("memory_saver", mode);
+        fOwner.SendMessage(&changed);
         return;
     }
     case energyChosen: {

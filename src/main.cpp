@@ -12,6 +12,7 @@
 #include "ui/PrivateWindowLock.h"
 #include "ui/BrowserWindow.h"
 #include "ui/CloseQuestionWindow.h"
+#include "ui/MemorySaverService.h"
 #if SUMMIT_MODERN_WEBKIT
 #include "ui/DevToolsWindow.h"
 #include "ui/HaikuExit.h"
@@ -1664,6 +1665,11 @@ public:
                     changed = true;
                 }
                 if (changed) profile.ApplySearchSettings();
+                // Memory Saver (#735).
+                if (const char* mode = nullptr; message->FindString("memory_saver", &mode) == B_OK && mode) {
+                    const std::string name = summit::memory::ModeName(summit::memory::ParseMode(mode));
+                    if (profile.memorySaver != name) { profile.memorySaver = name; changed = true; }
+                }
                 // Energy Saver (#626).
                 if (const char* mode = nullptr; message->FindString("energy_saver", &mode) == B_OK && mode) {
                     const std::string name = summit::energy::ModeName(summit::energy::ParseMode(mode));
@@ -2044,6 +2050,13 @@ public:
             if (!fQuitting && fEnergyTicks % 6 == 0) UpdateEnergySaver();
             if (!fQuitting && fEnergyTicks % 2 == 0)
                 for (const auto& record : fWindows) record.messenger.SendMessage(summit::kEnergyTick);
+            // Memory Saver (#735), with the tabs the windows published at the tick before.
+            if (!fQuitting && fEnergyTicks % 2 == 0) {
+                const auto [mode, keepAwake] = fShared->Read([](const summit::Profile& profile) {
+                    return std::pair { summit::memory::ParseMode(profile.memorySaver), profile.keepAwakeSites };
+                });
+                fMemorySaver.Tick(mode, keepAwake);
+            }
             return;
         }
         if (message->what == summit::kShowTaskManager) {
@@ -2760,6 +2773,7 @@ private:
     std::map<uint64, DownloadRetry> fDownloadRetries;
     bool fDownloadQuitApproved = false;
     bool fDownloadPromptPending = false;
+    summit::MemorySaverService fMemorySaver;
     BMessenger fWindowQuestion, fDownloadQuestion;
     // The registrar's quit request of a system shutdown, until Summit quits
     // or a page keeps its window open.
@@ -5153,7 +5167,7 @@ private:
         state.aids = fShared->Read([](const summit::Profile& profile) {
             return summit::BrowsingAids { profile.caretBrowsing, profile.reduceMotion, profile.increaseContrast,
                 profile.minimumFontSize, profile.unloadWhenMemoryIsLow, profile.overrideColors, profile.recordDownloadOrigin,
-                profile.shiftContextMenu, profile.energySaver, profile.unloadUnusedMinutes, profile.keepAwakeSites, profile.busyTabWarnings, profile.freezeHiddenTabs };
+                profile.shiftContextMenu, profile.energySaver, profile.unloadUnusedMinutes, profile.keepAwakeSites, profile.busyTabWarnings, profile.freezeHiddenTabs, profile.memorySaver };
         });
         state.dictionaries = summit::SpellingDictionaries(SpellingDirectories());
         fShared->Read([&](const summit::Profile& profile) {
@@ -5269,6 +5283,7 @@ private:
             state.AddBool("record_download_origin", profile.recordDownloadOrigin);
             state.AddBool("shift_context_menu", profile.shiftContextMenu);
             state.AddString("energy_saver", profile.energySaver.c_str());
+            state.AddString("memory_saver", profile.memorySaver.c_str());
             state.AddInt32("unload_unused_minutes", profile.unloadUnusedMinutes);
             std::string sites;
             for (const auto& site : profile.keepAwakeSites) sites += (sites.empty() ? "" : ", ") + site;

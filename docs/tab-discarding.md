@@ -279,6 +279,20 @@ the third tab's first switch is slow either way):
 | Eighth tab | 52, 42, 32, 46 / 46, 45, 49, 48 | 33, 46, 53, 36 / 43, 45, 46, 50 |
 | Eleventh tab | 340, 66, 59, 55 / 307, 52, 32, 51 | 343, 48, 39, 53 / 229, 41, 51, 41 |
 
+## Memory Saver on air/OS (#735)
+
+Preferences › Browsing › Memory chooses Off, Moderate, Balanced or Maximum; the line below it says how many tabs that
+keeps on this computer. The rules are the shared ones (`core/MemorySaver.h`, [tabs-and-links.md](tabs-and-links.md)).
+
+Every window publishes its tabs with the application's five-second tick (`BrowserWindow::PublishTabsToMemorySaver`):
+when each was used, whether it plays, captures, downloads or has an edited form, and its process. About once a minute
+`MemorySaverService` adds up the resident memory of Summit's processes, shares each process's among its tabs, and names
+the tabs to unload. Their window asks the page whether a form has changes before it unloads the tab. A tab selected
+again within 30 minutes of that stays longer the next time. A group's menu has **Unload Tabs**.
+
+`SUMMIT_MEMORY_SAVER_TRACE=1` writes a line for each check; `SUMMIT_MEMORY_MIB=4096` pretends the computer has that much
+memory.
+
 ## Fixture
 
 `tests/fixtures/extensions/tab-discard/`: install it, read memory during the

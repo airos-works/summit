@@ -444,6 +444,11 @@ private:
         // changes not sent.
         bool postPage = false;
         bigtime_t lastOnScreen = 0, editedFormUntil = 0;
+        // Memory Saver (#735): when it last played, when it was unloaded and
+        // asked about its form, when it was needed again soon after that,
+        // and when it was selected lately.
+        bigtime_t audibleAt = 0, savedAt = 0, saveAsked = 0, reopenedAt = 0;
+        std::vector<bigtime_t> selections;
         // Why the page's process ended ("crash", "memory"...), the view that
         // says so in place of the page, and whether that happened while the
         // tab was in the background (it then reloads when selected) (#71).
@@ -1045,6 +1050,11 @@ private:
     void CheckBusyTabs(bigtime_t now);
     void UnloadUnusedTabs(bigtime_t now);
     bool EnergyFormResult(const BMessage&);
+    std::vector<energy::Tab> EnergyTabs(bigtime_t now) const;
+    void PublishTabsToMemorySaver(bigtime_t now);
+    void MemorySaverUnload(int64 id);
+    bool MemorySaverFormResult(const BMessage&);
+    void UnloadTabGroup(int64 group);
     void BusyNoticeAnswer(const BMessage&);
     bool BusyNotice();
     energy::BusyMonitor fBusy;
