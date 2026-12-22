@@ -48,6 +48,7 @@ static void TestJSON()
     CHECK(FormatJSON("[12345678901234567890123, 1.0, 1e3, -0, \"\\u00e9\\n\\\"{[,:]}\"]", out));
     CHECK_TEXT(out, "[\n  12345678901234567890123,\n  1.0,\n  1e3,\n  -0,\n  \"\\u00e9\\n\\\"{[,:]}\"\n]");
     CHECK(FormatJSON("  \"text\" ", out) && out == "\"text\"");
+    CHECK(!FormatJSON(std::string_view("1\0]]", 4), out) && DetectBodyKind("", std::string_view("{}\0]]", 5)) != BodyKind::JSON);
     CHECK(FormatJSON("\xEF\xBB\xBF[\r\n1\r\n]", out) && out == "[\n  1\n]");
     CHECK(FormatJSON(")]}'\n{\"a\":1}", out));
     CHECK_TEXT(out, ")]}'\n{\n  \"a\": 1\n}");
@@ -132,6 +133,12 @@ static void TestSourceMaps()
         "https://a.example/m.map", index, error) && index.mappings.size() == 1 && index.mappings[0].generatedLine == 10
         && index.sources[0] == "https://a.example/c.js");
     CHECK(!ParseSourceMap("not json", "x", index, error) && !error.empty());
+    // Members of the wrong type, and null, as some tools write.
+    CHECK(ParseSourceMap(R"({"version":3,"sourceRoot":null,"sourcesContent":null,"sources":["c.js"],"mappings":"AAAA"})", "x", index, error));
+    CHECK(index.mappings.size() == 1);
+    CHECK(!ParseSourceMap(R"({"version":"3","mappings":""})", "x", index, error));
+    CHECK(ParseSourceMap(R"({"version":3,"sources":{},"sourcesContent":{},"mappings":"AAAA"})", "x", index, error) && index.mappings.empty());
+    CHECK(ParseSourceMap(R"({"sections":[1,{"offset":3,"map":{"version":3,"sources":[],"mappings":""}}]})", "x", index, error));
     CHECK(ParseSourceMap(")]}'\n{\"version\":3,\"sources\":[],\"mappings\":\"\"}", "x", index, error));
 }
 

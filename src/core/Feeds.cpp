@@ -541,12 +541,13 @@ int64_t ParseFeedDate(std::string_view input)
     static const char* months[] = {"jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"};
     const auto name = Lower(std::string(monthName).substr(0, 3));
     for (int i = 0; i < 12; ++i) if (name == months[i]) month = i + 1;
-    if (!month || day < 1 || day > 31) return 0;
+    if (!month || day < 1 || day > 31 || year < 0 || year > 9999 || hour < 0 || hour > 23 || minute < 0 || minute > 59
+        || second < 0 || second > 60) return 0;
     if (year < 100) year += year < 70 ? 2000 : 1900;
     int offset = 0;
     const std::string z = zone;
     if ((z[0] == '+' || z[0] == '-') && z.size() >= 5) {
-        const int value = std::atoi(z.c_str() + 1);
+        const int value = std::atoi(z.substr(1, 4).c_str());
         offset = (z[0] == '+' ? 1 : -1) * ((value / 100) * 3600 + (value % 100) * 60);
     } else {
         static const std::map<std::string, int> zones {{"EST", -5}, {"EDT", -4}, {"CST", -6}, {"CDT", -5}, {"MST", -7},

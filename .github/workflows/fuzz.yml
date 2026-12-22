@@ -1,0 +1,53 @@
+# Searches for input that breaks the parsers of outside data in src/core
+# (tests/fuzz/FuzzTargets.cpp), with libFuzzer and the sanitizers. An input it
+# finds is in the run's artifacts: fix the parser and save the input in
+# tests/fuzz/corpus/TARGET, which summit_fuzz_corpus replays on every platform.
+name: Fuzzing
+
+on:
+  schedule:
+    - cron: '23 16 * * *'
+  workflow_dispatch:
+    inputs:
+      seconds:
+        description: seconds for each target
+        default: '600'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fuzz-${{ github.ref }}
+
+jobs:
+  fuzz:
+    name: Parsers
+    runs-on: ubuntu-24.04
+    container: ubuntu:26.04
+    timeout-minutes: 120
+    steps:
+      - name: Packages
+        run: |
+          apt-get update -q
+          apt-get install -qy --no-install-recommends ca-certificates git cmake ninja-build clang libclang-rt-dev llvm g++ libssl-dev libsqlite3-0 > /dev/null
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Build
+        run: |
+          cmake -S . -B build-fuzz -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_CXX_COMPILER=clang++ -DSUMMIT_FUZZ=ON
+          cmake --build build-fuzz --target summit_fuzz summit_fuzz_corpus_tests
+      # What earlier runs found interesting, so each starts where the last ended.
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: found
+          key: fuzz-${{ github.run_id }}
+          restore-keys: fuzz-
+      - name: Fuzz
+        shell: bash
+        env:
+          SECONDS_EACH: ${{ inputs.seconds || '600' }}
+        run: tools/ci/fuzz.sh build-fuzz/summit_fuzz found crashes "$SECONDS_EACH"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: failure()
+        with:
+          name: crashes
+          path: crashes

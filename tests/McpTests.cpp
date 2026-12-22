@@ -60,6 +60,9 @@ static void TestProtocol()
     CHECK(reply["error"]["code"] == -32602);
     reply = Json::parse(server->Handle(R"({"jsonrpc":"2.0","id":8,"method":"sampling/createMessage"})"));
     CHECK(reply["error"]["code"] == -32601);
+    // Answered, whatever the bytes and types are.
+    CHECK(Json::parse(server->Handle("{\"j\x8d\":1}"))["error"]["code"] == -32700);
+    CHECK(Json::parse(server->Handle(R"({"jsonrpc":2,"id":1,"method":"ping"})"))["error"]["code"] == -32600);
     reply = Json::parse(server->Handle("{not json"));
     CHECK(reply["error"]["code"] == -32700);
     reply = Json::parse(server->Handle(R"([{"jsonrpc":"2.0","id":9,"method":"ping"},{"jsonrpc":"2.0","method":"notifications/x"}])"));

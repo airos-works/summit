@@ -1,0 +1,1 @@
+(()=>{for(let i=0;i<3;i++){a[i]=/[/]x/g.test(`t${b+`${c}`}`)?1:2;}switch(x){case 1:break;default:y??=z?.q}/*c*/})()//e

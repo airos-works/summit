@@ -1,0 +1,1 @@
+{"baseUrl": "https://example.com", "models": {"de-en": [{"architecture": "tiny", "files": {"model": {"path": "m.gz", "uncompressedSize": 5, "uncompressedHash": "ab"}}}]}, "data": [{"fromLang": "de", "toLang": "en", "version": "1.0", "fileType": "model"}]}

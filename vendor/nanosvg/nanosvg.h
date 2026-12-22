@@ -2301,6 +2301,14 @@ static void nsvg__pathArcTo(NSVGparser* p, float* cpx, float* cpy, float* args, 
 	else if (fs == 1 && da < 0)
 		da += 2 * NSVG_PI;
 
+	// Summit: numbers too large for a float leave no arc to draw.
+	if (!isfinite(da) || !isfinite(a1) || !isfinite(cx) || !isfinite(cy)) {
+		nsvg__lineTo(p, x2, y2);
+		*cpx = x2;
+		*cpy = y2;
+		return;
+	}
+
 	// Approximate the arc using cubic spline segments.
 	t[0] = cosrx; t[1] = sinrx;
 	t[2] = -sinrx; t[3] = cosrx;

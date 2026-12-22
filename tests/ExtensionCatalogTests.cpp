@@ -5,7 +5,7 @@
 #include <iostream>
 #include <limits>
 #include <sys/stat.h>
-#include <unistd.h>
+#include "TestPosix.h"
 
 namespace fs = std::filesystem;
 static unsigned checks, failures;
@@ -23,8 +23,8 @@ static std::string read(const fs::path& path)
 int main()
 {
     using namespace summit;
-    char temporary[] = "/tmp/summit-extension-catalog-XXXXXX";
-    if (!mkdtemp(temporary)) return 2;
+    const auto temporary = MakeTestFolder("summit-extension-catalog");
+    if (temporary.empty()) return 2;
     const fs::path root(temporary), storage = root / "Extensions", source = root / "source.xpi";
     ExtensionCatalog catalog(storage);
     std::string error;
@@ -266,8 +266,12 @@ int main()
     CHECK(!catalog.Stage(root / "linked.xpi", error));
     CHECK(!catalog.Stage(root / "missing", error));
     CHECK(!catalog.Stage(root, error));
-    CHECK(::mkfifo((directory / "pipe").c_str(), 0600) == 0);
-    CHECK(!catalog.Stage(directory, error));
+    // Android does not let its shell user make one.
+    const bool pipe = ::mkfifo((directory / "pipe").c_str(), 0600) == 0;
+#ifndef __ANDROID__
+    CHECK(pipe);
+#endif
+    if (pipe) CHECK(!catalog.Stage(directory, error));
     size_t packages = 0;
     for (const auto& ignored : fs::directory_iterator(storage / "packages")) { (void)ignored; ++packages; }
     CHECK(packages == 1); // Failed and abandoned imports all cleaned up.

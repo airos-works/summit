@@ -184,7 +184,7 @@ ToolResult Server::Call(const std::string& name, const Json& arguments)
 
 Json Server::HandleMessage(const Json& message)
 {
-    if (!message.is_object() || message.value("jsonrpc", "") != "2.0" || !message.contains("method")
+    if (!message.is_object() || !message.contains("jsonrpc") || message["jsonrpc"] != "2.0" || !message.contains("method")
         || !message["method"].is_string())
         return Error(message.is_object() && message.contains("id") ? message["id"] : Json(), -32600, "Invalid request");
     const std::string method = message["method"];
@@ -225,7 +225,8 @@ std::string Server::Handle(const std::string& body)
     try {
         message = Json::parse(body);
     } catch (const std::exception& error) {
-        return Error(Json(), -32700, std::string("Parse error: ") + error.what()).dump();
+        return Error(Json(), -32700, std::string("Parse error: ") + error.what())
+            .dump(-1, ' ', false, Json::error_handler_t::replace); // it quotes the message
     }
     if (message.is_array()) {
         Json responses = Json::array();

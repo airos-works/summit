@@ -1,0 +1,4 @@
+# c
+http://bad.example/x
+0.0.0.0 worse.example
+||evil.example^

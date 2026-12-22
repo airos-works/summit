@@ -1,0 +1,3 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE rss>
+<rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/" xmlns:media="http://search.yahoo.com/mrss/"><channel><title>T &amp; U</title><link>https://example.com/</link>
+<item><title><![CDATA[One <b>]]></title><link>/1</link><guid isPermaLink="false">1</guid><pubDate>Tue, 22 Dec 2026 10:00:00 +0100</pubDate><content:encoded><![CDATA[<p>x</p>]]></content:encoded><enclosure url="a.mp3" type="audio/mpeg" length="5"/><media:thumbnail url="t.jpg"/></item></channel></rss>

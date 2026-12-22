@@ -9,7 +9,7 @@
 #include <fstream>
 #include <iostream>
 #include <sys/wait.h>
-#include <unistd.h>
+#include "TestPosix.h"
 
 using namespace summit::cli;
 
@@ -123,8 +123,7 @@ int main(int argc, char** argv)
         };
         mcp::HttpServer http(server, options);
         Expect(http.Start().empty(), "the test server starts");
-        char folder[] = "/tmp/summit-cli-test-XXXXXX";
-        const std::string profile = mkdtemp(folder);
+        const std::string profile = summit::MakeTestFolder("summit-cli-test");
         const auto save = [&](bool enabled, const std::string& token) {
             std::ofstream(profile + "/profile.json") << Json({ { "mcp", { { "enabled", enabled }, { "port", http.BoundPort() }, { "token", token } } } });
         };

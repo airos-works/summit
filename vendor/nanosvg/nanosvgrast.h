@@ -857,6 +857,15 @@ static int nsvg__cmpEdge(const void *p, const void *q)
 }
 
 
+// Summit: a steep edge's slope can be larger than an int. The sum of two fits.
+static int nsvg__toFix(float x)
+{
+	const float limit = 1000000000.0f;
+	x = nsvg__roundf(NSVG__FIX * x);
+	if (isnan(x)) return 0;
+	return x < -limit ? -(int)limit : (x > limit ? (int)limit : (int)x);
+}
+
 static NSVGactiveEdge* nsvg__addActive(NSVGrasterizer* r, NSVGedge* e, float startPoint)
 {
 	 NSVGactiveEdge* z;
@@ -875,10 +884,10 @@ static NSVGactiveEdge* nsvg__addActive(NSVGrasterizer* r, NSVGedge* e, float sta
 //	STBTT_assert(e->y0 <= start_point);
 	// round dx down to avoid going too far
 	if (dxdy < 0)
-		z->dx = (int)(-nsvg__roundf(NSVG__FIX * -dxdy));
+		z->dx = -nsvg__toFix(-dxdy);
 	else
-		z->dx = (int)nsvg__roundf(NSVG__FIX * dxdy);
-	z->x = (int)nsvg__roundf(NSVG__FIX * (e->x0 + dxdy * (startPoint - e->y0)));
+		z->dx = nsvg__toFix(dxdy);
+	z->x = nsvg__toFix(e->x0 + dxdy * (startPoint - e->y0));
 //	z->x -= off_x * FIX;
 	z->ey = e->y1;
 	z->next = 0;

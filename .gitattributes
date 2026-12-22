@@ -10,3 +10,4 @@ resources/translation/bergamot/* whitespace=-blank-at-eol,-blank-at-eof,cr-at-eo
 docs/translation-runtime-notices.txt whitespace=-blank-at-eol,cr-at-eol
 
 engine/windows/*.patch whitespace=-blank-at-eol,-space-before-tab
+tests/fuzz/corpus/** -text -whitespace

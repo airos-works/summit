@@ -1,0 +1,1 @@
+http://user:pw@www.EXAMPLE.com:80/a/../b//c%25%32%35;p?q=1#f

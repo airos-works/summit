@@ -87,10 +87,18 @@ bool RasterizeSvg(std::string_view data, int size, Image& out)
     if (!rasterizer) return false;
     const float scale = size / std::max(image->width, image->height);
     if (!std::isfinite(scale) || scale <= 0) return false;
+    const float x = (size - image->width * scale) / 2, y = (size - image->height * scale) / 2;
+    // nanosvg draws with fixed point numbers: nothing far outside an icon.
+    const auto drawable = [](float value) { return std::fabs(value) < 100000; }; // not for NaN
+    for (const auto* shape = image->shapes; shape; shape = shape->next) {
+        if (!drawable(shape->strokeWidth * scale * std::max(1.f, shape->miterLimit))) return false;
+        for (const auto* path = shape->paths; path; path = path->next)
+            for (int i = 0; i < path->npts; ++i)
+                if (!drawable(path->pts[i * 2] * scale + x) || !drawable(path->pts[i * 2 + 1] * scale + y)) return false;
+    }
     out.width = size;
     out.height = size;
     out.rgba.assign(size_t(size) * size * 4, 0);
-    const float x = (size - image->width * scale) / 2, y = (size - image->height * scale) / 2;
     nsvgRasterize(rasterizer.get(), image.get(), x, y, scale, out.rgba.data(), size, size, size * 4);
     for (size_t i = 3; i < out.rgba.size(); i += 4)
         if (out.rgba[i]) return true;

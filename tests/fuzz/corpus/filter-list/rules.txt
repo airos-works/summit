@@ -1,0 +1,18 @@
+[Adblock Plus 2.0]
+! Title: Test list
+! Expires: 4 days
+! Version: 1
+||ads.example^$third-party,script,domain=a.example|~b.a.example
+@@||cdn.example/lib.js$document
+/banner[0-9]+/$image,match-case
+example.com##.ad:has(> .x):not(.y)
+example.com,~sub.example.com#@#.ad
+example.com##+js(set-constant, a.b, true)
+example.com#?#div:has-text(/ad/i):upward(2)
+||x.example^$removeparam=utm_source,redirect=noop.js:10
+||y.example^$csp=script-src 'none',badfilter
+example.com##^script:has-text(x)
+!#if env_firefox
+||z.example^
+!#endif
+127.0.0.1 hosts.example

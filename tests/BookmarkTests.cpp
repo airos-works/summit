@@ -644,6 +644,8 @@ int main()
         CHECK(!marks.ResolveKeyword("key ignored"));
         set("https://fixed.example/?q=%s&mozcharset=ISO-8859-1");
         CHECK(marks.ResolveKeyword("key café")->url == "https://fixed.example/?q=caf%E9");
+        set("https://fixed.example/?q=%s&mozcharset=windows-1252");
+        CHECK(marks.ResolveKeyword("key café €5")->url == "https://fixed.example/?q=caf%E9%20%805");
         set("https://fixed.example/?q=%s", "", "unknown-charset");
         CHECK(marks.ResolveKeyword("key café")->url == "https://fixed.example/?q=caf%C3%A9");
         set("https://fixed.example/", "query=%s&accent=%E9&face=%uD83D%uDE00&bad=%QZ");

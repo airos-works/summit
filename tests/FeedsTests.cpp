@@ -111,6 +111,8 @@ Next</media:description></media:group></entry>
     Check(ParseFeedDate("03 Dec 2026 04:00:00 EST") == 1796288400, "RFC 822 named zone, no weekday");
     Check(ParseFeedDate("Thu, 03 Dec 2026 09:00 GMT") == 1796288400, "RFC 822 without seconds");
     Check(ParseFeedDate("2026-12-03T10:00:00+01:00") == 1796288400, "RFC 3339 offset");
+    Check(ParseFeedDate("03 Dec 2026 99999999:00:00 GMT") == 0 && ParseFeedDate("03 Dec 2000000000 09:00:00 GMT") == 0
+        && ParseFeedDate("03 Dec 2026 09:00:00 +99999999999") > 0, "numbers out of range");
     Check(ParseFeedDate("yesterday") == 0 && ParseFeedDate("") == 0, "unreadable dates");
 
     // Sanitising.
@@ -164,8 +166,8 @@ Next</media:description></media:group></entry>
     Check(NextFeedCheck(timing, true, 1000) == 0, "never");
 
     // The store.
-    char directory[] = "/tmp/summit-feeds-XXXXXX";
-    Check(mkdtemp(directory) != nullptr, "temporary directory");
+    const auto directory = summit::MakeTestFolder("summit-feeds");
+    Check(!directory.empty(), "temporary directory");
     {
         FeedStore store{std::filesystem::path(directory)};
         const auto id = store.Follow("https://example.com/feed.xml", "", "", "News", 30);

@@ -69,7 +69,8 @@ BodyKind Sniff(std::string_view body)
 {
     const auto text = Trim(SkipBOM(body));
     if (text.empty()) return BodyKind::Text;
-    if ((text.front() == '{' || text.front() == '[') && text.size() <= kSniffLimit && nlohmann::json::accept(text))
+    if ((text.front() == '{' || text.front() == '[') && text.size() <= kSniffLimit && text.find('\0') == std::string_view::npos
+        && nlohmann::json::accept(text))
         return BodyKind::JSON;
     if (StartsWithNoCase(text, "<!doctype html") || StartsWithNoCase(text, "<html")) return BodyKind::HTML;
     if (StartsWith(text, "<?xml") || StartsWithNoCase(text, "<svg") || StartsWithNoCase(text, "<rss")
@@ -543,7 +544,8 @@ bool FormatJSON(std::string_view input, std::string& out)
     const auto guard = GuardPrefix(text);
     const auto prefix = Trim(text.substr(0, guard));
     text.remove_prefix(guard);
-    if (text.empty() || !nlohmann::json::accept(text)) return false;
+    // The JSON parser takes a NUL for the end of the text.
+    if (text.empty() || text.find('\0') != std::string_view::npos || !nlohmann::json::accept(text)) return false;
     std::string result;
     result.reserve(text.size() + text.size() / 2);
     if (!prefix.empty()) {
@@ -1141,29 +1143,54 @@ std::string ResolveAddress(const std::string& base, const std::string& relative)
 }
 
 namespace {
-bool ParseMapObject(const nlohmann::json& map, const std::string& mapURL, SourceMap& out, int lineOffset, int columnOffset, std::string& error)
+// Any member may be missing, null (sourceRoot often is) or of another type.
+int MapNumber(const nlohmann::json& object, const char* name)
+{
+    if (!object.is_object()) return 0;
+    const auto found = object.find(name);
+    if (found == object.end() || !found->is_number_integer()) return 0;
+    // Out of the way of the sums below.
+    return static_cast<int>(std::clamp<int64_t>(found->get<int64_t>(), 0, 1 << 28));
+}
+
+nlohmann::json MapArray(const nlohmann::json& object, const char* name)
+{
+    const auto found = object.find(name);
+    return found != object.end() && found->is_array() ? *found : nlohmann::json::array();
+}
+
+bool ParseMapObject(const nlohmann::json& map, const std::string& mapURL, SourceMap& out, int lineOffset, int columnOffset, std::string& error,
+    int depth = 0)
 {
     using nlohmann::json;
+    constexpr int kLargest = 1 << 29;
+    if (depth > 8 || lineOffset > kLargest || columnOffset > kLargest) {
+        error = "The source map's sections are not valid.";
+        return false;
+    }
     if (const auto sections = map.find("sections"); sections != map.end() && sections->is_array()) {
         for (const auto& section : *sections) {
-            const auto offset = section.value("offset", json::object());
+            if (!section.is_object()) continue;
+            const auto offset = section.value("offset", json());
             const auto inner = section.find("map");
             if (inner == section.end() || !inner->is_object()) continue;
-            if (!ParseMapObject(*inner, mapURL, out, lineOffset + offset.value("line", 0), offset.value("line", 0) ? 0 : columnOffset + offset.value("column", 0), error))
+            const int line = MapNumber(offset, "line");
+            if (!ParseMapObject(*inner, mapURL, out, lineOffset + line, line ? 0 : columnOffset + MapNumber(offset, "column"), error, depth + 1))
                 return false;
         }
         return true;
     }
     const auto mappings = map.find("mappings");
-    if (map.value("version", 0) != 3 || mappings == map.end() || !mappings->is_string()) {
+    if (MapNumber(map, "version") != 3 || mappings == map.end() || !mappings->is_string()) {
         error = "Not a version 3 source map.";
         return false;
     }
     const int first = static_cast<int>(out.sources.size());
-    std::string root = map.value("sourceRoot", std::string());
+    const auto rootMember = map.find("sourceRoot");
+    std::string root = rootMember != map.end() && rootMember->is_string() ? rootMember->get<std::string>() : std::string();
     if (!root.empty() && root.back() != '/') root += '/';
-    const auto sources = map.value("sources", json::array());
-    const auto contents = map.value("sourcesContent", json::array());
+    const auto sources = MapArray(map, "sources");
+    const auto contents = MapArray(map, "sourcesContent");
     for (size_t i = 0; i < sources.size(); ++i) {
         out.sources.push_back(ResolveAddress(mapURL, root + (sources[i].is_string() ? sources[i].get<std::string>() : std::string())));
         const bool has = i < contents.size() && contents[i].is_string();
@@ -1181,8 +1208,9 @@ bool ParseMapObject(const nlohmann::json& map, const std::string& mapURL, Source
         ready = true;
     }
     const auto& text = mappings->get_ref<const std::string&>();
-    int line = lineOffset, source = 0, originalLine = 0, originalColumn = 0;
-    int column = 0;
+    int line = lineOffset;
+    int64_t source = 0, originalLine = 0, originalColumn = 0, column = 0;
+    const auto usable = [](int64_t value) { return value >= 0 && value <= kLargest; };
     size_t i = 0;
     while (i <= text.size()) {
         if (i == text.size()) break;
@@ -1225,8 +1253,10 @@ bool ParseMapObject(const nlohmann::json& map, const std::string& mapURL, Source
             source += fields[1];
             originalLine += fields[2];
             originalColumn += fields[3];
-            if (source >= 0 && first + source < static_cast<int>(out.sources.size()))
-                out.mappings.push_back({line, column + (line == lineOffset ? columnOffset : 0), first + source, originalLine, originalColumn});
+            if (usable(source) && first + source < static_cast<int64_t>(out.sources.size()) && usable(column) && usable(originalLine)
+                && usable(originalColumn))
+                out.mappings.push_back({line, static_cast<int>(column) + (line == lineOffset ? columnOffset : 0), first + static_cast<int>(source),
+                    static_cast<int>(originalLine), static_cast<int>(originalColumn)});
         }
     }
     return true;

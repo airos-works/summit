@@ -2308,10 +2308,13 @@ ListInfo ParseListInfo(std::string_view text)
             value = Trim(value);
             int64_t number = 0;
             size_t i = 0;
-            while (i < value.size() && std::isdigit(static_cast<unsigned char>(value[i])))
+            while (i < value.size() && std::isdigit(static_cast<unsigned char>(value[i]))) {
                 number = number * 10 + (value[i++] - '0');
+                if (number >= 100000)
+                    return 0;
+            }
             const std::string_view unit = Trim(value.substr(i));
-            if (number <= 0 || number >= 100000)
+            if (number <= 0)
                 return 0;
             if (StartsWith(unit, "m"))
                 return number * 60;

@@ -39,13 +39,29 @@ inline char* mkdtemp(char* path)
     return nullptr;
 }
 #else
+#include <cstdlib>
 #include <dlfcn.h>
+#include <filesystem>
+#include <string>
 #include <unistd.h>
 namespace summit {
 #ifdef __APPLE__
 constexpr const char* kSqliteLibrary = "/usr/lib/libsqlite3.dylib";
+#elif defined(__ANDROID__)
+constexpr const char* kSqliteLibrary = "libsqlite.so";
 #else
 constexpr const char* kSqliteLibrary = "libsqlite3.so.0";
 #endif
 }
 #endif
+
+namespace summit {
+// A new folder of the test's own; empty if there cannot be one. Not in /tmp by
+// name: Android has none.
+inline std::string MakeTestFolder(const std::string& name)
+{
+    std::error_code error;
+    auto path = (std::filesystem::temp_directory_path(error) / (name + "-XXXXXX")).string();
+    return !error && mkdtemp(path.data()) ? path : std::string();
+}
+}

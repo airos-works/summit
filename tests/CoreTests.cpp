@@ -30,7 +30,7 @@
 #include <fstream>
 #include <iostream>
 #include <sys/stat.h>
-#include <unistd.h>
+#include "TestPosix.h"
 
 static int checks = 0, failures = 0;
 #define CHECK(x) do { ++checks; if (!(x)) { ++failures; std::cerr << __FILE__ << ':' << __LINE__ << ": " #x "\n"; } } while (0)
@@ -581,6 +581,7 @@ int main()
         CHECK(at(24, 16)[3] == 0);                                  // right half empty
         CHECK(!RasterizeSvg("<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>", 32, vector) && vector.Empty());
         CHECK(!RasterizeSvg("<svg", 32, vector) && !RasterizeSvg(svg, 0, vector));
+        CHECK(!RasterizeSvg("<svg viewBox=\"0 0 16 16\"><path d=\"M1 1h1e30v1e30z\"/></svg>", 32, vector) && vector.Empty());
         // Damaged input must not crash.
         for (size_t cut = 0; cut < svg.size(); cut += 7) RasterizeSvg(svg.substr(0, cut), 16, vector);
     }
@@ -831,9 +832,8 @@ int main()
         CHECK(!lost.Frozen() && !lost.NextCheck());
     }
 
-    char directory[] = "/tmp/summit-core-XXXXXX";
-    auto* created = mkdtemp(directory);
-    if (!created) return 2;
+    const auto created = summit::MakeTestFolder("summit-core");
+    if (created.empty()) return 2;
     const auto path = std::filesystem::path(created) / "profile/profile.json";
     std::string error;
     CHECK(Profile::Load(path, error).windows.empty() && error.empty());

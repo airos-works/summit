@@ -1,0 +1,202 @@
+#include "FuzzTargets.h"
+#include "core/BookmarkIO.h"
+#include "core/BrowserImport.h"
+#include "core/CertificateRevocations.h"
+#include "core/ContentBlocker.h"
+#include "core/DevToolsFormat.h"
+#include "core/ExtensionBlocklist.h"
+#include "core/ExtensionPackage.h"
+#include "core/Favicon.h"
+#include "core/FeedPages.h"
+#include "core/Feeds.h"
+#include "core/Mcp.h"
+#include "core/ReleaseSignature.h"
+#include "core/SafeBrowsing.h"
+#include "core/SyncVault.h"
+#include "core/TranslationModels.h"
+#include "core/WebAppManifest.h"
+#include <algorithm>
+#include <cstdio>
+#include <cstdlib>
+
+namespace summit::fuzz {
+void Broken(const char* promise)
+{
+    std::fprintf(stderr, "broken promise: %s\n", promise);
+    std::fflush(stderr);
+    std::abort();
+}
+
+namespace {
+const std::string kBase = "https://example.com/dir/page";
+
+void NeedImage(const Image& image)
+{
+    if (!image.Empty() && image.rgba.size() != static_cast<size_t>(image.width) * static_cast<size_t>(image.height) * 4)
+        Broken("a decoded image has as many pixels as its size says");
+}
+
+void Bookmarks(std::string_view input)
+{
+    std::string error;
+    BookmarkNode html, json;
+    ParseNetscapeBookmarks(input, html, error);
+    NetscapeBookmarksSource(input);
+    ParseChromeBookmarks(input, json, error);
+}
+
+void Sessions(std::string_view input)
+{
+    std::vector<importing::Window> windows;
+    importing::ParseChromiumSession(input, windows);
+    importing::ParseFirefoxSession(input, windows);
+    importing::ParseFalkonSession(input, windows);
+    constexpr size_t kSize = 4096;
+    if (auto block = importing::DecodeLz4(input, kSize); block && block->size() > kSize)
+        Broken("an LZ4 block is no larger than announced");
+}
+
+void FilterList(std::string_view input)
+{
+    contentblocker::ParseListInfo(input);
+    contentblocker::PageExceptions(input);
+    contentblocker::Convert({ input }, { });
+}
+
+void FeedDocument(std::string_view input)
+{
+    ParseFeed(input, kBase);
+    ParseOPML(input);
+    ParseFeedsPageLink(input);
+}
+
+void FeedHTML(std::string_view input)
+{
+    auto html = SanitizeFeedHTML(input, kBase);
+    std::transform(html.begin(), html.end(), html.begin(), [](unsigned char c) { return c < 128 ? static_cast<char>(std::tolower(c)) : c; });
+    for (auto tag : { "<script", "<iframe", "<object", "<embed", "<style", "<form", "<base", "<meta", "<link" }) {
+        if (html.find(tag) != std::string::npos)
+            Broken("sanitized feed HTML has no active elements");
+    }
+    FeedPlainText(input);
+}
+
+void Zip(std::string_view input)
+{
+    constexpr size_t kLimit = 1 << 20;
+    for (auto name : { "manifest.json", "a" }) {
+        if (auto member = ReadZipMember(input, name, kLimit); member && member->size() > kLimit)
+            Broken("a ZIP member is no larger than the limit");
+    }
+}
+
+void ExtensionManifest(std::string_view input)
+{
+    ParseExtensionOverrides(std::string(input), "webkit-extension://id/", "id");
+    ParseExtensionBlocklist(input);
+}
+
+void Icon(std::string_view input)
+{
+    Image image;
+    if (IsIco(input)) {
+        auto entry = SelectIcoEntry(input);
+        if (entry.kind == IcoEntryKind::DIB && DecodeDIB(entry.bytes, image))
+            NeedImage(image);
+    }
+    Image bare;
+    if (DecodeDIB(input, bare))
+        NeedImage(bare);
+}
+
+void Svg(std::string_view input)
+{
+    Image image;
+    if (IsSvg(input) && RasterizeSvg(input, 32, image))
+        NeedImage(image);
+}
+
+void WebApp(std::string_view input)
+{
+    PlanWebApp(std::string(input));
+}
+
+void URLs(std::string_view input)
+{
+    std::string text(input);
+    ResolveURL(kBase, text);
+    ResolveURL(text, "../x?y#z");
+    InWebAppScope(kBase, text);
+    LauncherName(text);
+    if (auto canonical = safebrowsing::Canonicalize(input))
+        (void)canonical;
+    safebrowsing::LineExpression(input);
+    safebrowsing::ParseList(input);
+}
+
+void McpRequest(std::string_view input)
+{
+    static mcp::Server server("fuzz", "1", "");
+    server.Handle(std::string(input));
+}
+
+void Signed(std::string_view input)
+{
+    revocations::Parse(input, 123);
+    if (revocations::Verify(input, 123))
+        Broken("only a signed revocation list is accepted");
+}
+
+void SyncRecord(std::string_view input)
+{
+    static const std::string vault(64, 'a');
+    static sync::VaultKey key;
+    static const bool ready = [] { key.Import(std::string(sync::VaultKey::kKeySize, 'k'), vault, false); return true; }();
+    (void)ready;
+    try {
+        key.Open("record", input);
+    } catch (const sync::Error&) {
+        return;
+    }
+    Broken("only records sealed with the key open");
+}
+
+void Models(std::string_view input)
+{
+    ReadTranslationModels(std::string(input));
+}
+
+void Format(std::string_view input)
+{
+    using namespace devtools;
+    std::string once, twice;
+    if (FormatJSON(input, once) && (!FormatJSON(once, twice) || once != twice))
+        Broken("formatted JSON formats to itself");
+    FormatXML(input);
+    FormatHTML(input);
+    FormatJavaScript(input);
+    DetectBodyKind("", input);
+    auto valid = ValidUTF8(input);
+    if (ValidUTF8(valid) != valid)
+        Broken("valid UTF-8 stays as it is");
+}
+
+void SourceMaps(std::string_view input)
+{
+    devtools::SourceMap map;
+    std::string error;
+    devtools::ParseSourceMap(input, kBase, map, error);
+}
+}
+
+const std::vector<Target>& Targets()
+{
+    static const std::vector<Target> targets {
+        { "bookmarks", Bookmarks }, { "sessions", Sessions }, { "filter-list", FilterList }, { "feed", FeedDocument },
+        { "feed-html", FeedHTML }, { "zip", Zip }, { "extension-manifest", ExtensionManifest }, { "icon", Icon },
+        { "svg", Svg }, { "web-app", WebApp }, { "urls", URLs }, { "mcp", McpRequest }, { "signed", Signed },
+        { "sync-record", SyncRecord }, { "translation-models", Models }, { "format", Format }, { "source-map", SourceMaps },
+    };
+    return targets;
+}
+}
