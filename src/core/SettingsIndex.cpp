@@ -29,6 +29,7 @@ const std::vector<Setting> kSettings {
     {"ask-close-group", "Ask before closing a tab group", "general", "confirm, warn, question, don't ask again", A},
     {"ask-quit-downloads", "Ask before quitting while files download", "general", "confirm, warn, question, downloads, don't ask again", A},
     {"background-run", "Keep running after the last window closes", "general", "background, notifications, quit", L},
+    {"background-notifications", "Keep running after the last window closes", "general", "background, notifications, quit, deskbar", A},
     {"recent-tabs", "Cycle through recently used tabs with Ctrl+Tab", "general", "tab switching, recent order, mru", D},
     {"tab-switcher", "Show cards of the tabs while Ctrl+Tab is held", "general", "tab switcher, thumbnails, previews, ctrl tab", D},
     {"tab-cards", "Show a card with the page when pointing at a tab", "general", "hover card, thumbnail, preview, memory use", D},
