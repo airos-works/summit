@@ -75,6 +75,25 @@ averages a scaled desktop down to its logical size, so neither shows whether
 text is sharp. `tools/bench/fbgrab.py` dumps the real frame buffer with
 `nvscanout --dump` and crops it.
 
+## Composited air/OS desktops
+
+When `is_composited_desktop()` reports an active compositor, Summit uses
+WebKit's shared frames. The direct Mesa target described below refers to
+the display. Only app_server knows where to composite the window, including
+when it moves, becomes translucent or appears in a preview.
+
+WebKit sends the changed rectangles in each frame. The view rounds them
+outward to logical coordinates and redraws those parts. The first frame
+and frames without damage information redraw the whole view. Set
+`SUMMIT_SWAPCHAIN_TRACE=1` to compare the rectangles in the
+`Summit present` and view draw messages.
+
+Summit asks the Game Kit for `B_NO_DIRECT_CONNECTION` at construction so
+app_server can rely on view updates and skip scanning a direct buffer.
+An older Game Kit may still create a connection. Summit keeps drawing
+through views in that case. Without the desktop query or with compositing
+off, the existing presentation rules apply.
+
 ## Frames straight into the screen (issue #16, 2 October 2026)
 
 Even with every copy above trimmed, a frame at 200% still went from the GPU

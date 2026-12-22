@@ -97,6 +97,9 @@
 #include <TextControl.h>
 #include <TextView.h>
 #include <WindowScreen.h>
+#if SUMMIT_AIROS
+#include <dlfcn.h>
+#endif
 #if SUMMIT_MODERN_WEBKIT
 #include "ExtensionInstaller.h"
 #include "AuthenticationPrompt.h"
@@ -1397,11 +1400,27 @@ static BRect DefaultWindowFrame(const BrowserWindowOptions& options)
 #define B_DIRECT_DEVICE_PIXELS 0x00000400
 #endif
 #if SUMMIT_MODERN_WEBKIT && SUMMIT_AIROS
-// Pages go straight into the screen where app_server lets a direct window
-// draw in frame buffer pixels (air/OS). SUMMIT_DIRECT_PRESENT=0 keeps every
-// frame going through app_server.
+// Older SDKs predate the constructor hint. Older libgame versions leave
+// it in Flags(), so clear it before subsequent SetFlags() calls.
+static constexpr uint32 kNoDirectConnection = 0x00000800;
+
+// A direct WebKit target names the physical display. A composited window
+// instead needs WebKit's shared frames, whose view updates carry the page's
+// damage rectangles. The desktop backend is fixed until app_server restarts.
+// Resolve before creating the window, never from its direct daemon.
+static bool CompositedDesktop()
+{
+    static const bool composited = [] {
+        auto query = reinterpret_cast<bool (*)()>(dlsym(RTLD_DEFAULT, "is_composited_desktop"));
+        return query && query();
+    }();
+    return composited;
+}
+
 static uint32 DirectPresentFlags()
 {
+    if (CompositedDesktop())
+        return kNoDirectConnection;
     const char* value = std::getenv("SUMMIT_DIRECT_PRESENT");
     return value && !std::strcmp(value, "0") ? 0 : B_DIRECT_DEVICE_PIXELS;
 }
@@ -1433,6 +1452,10 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
       fShared(std::move(profile)), fKey(options.key), fPrivate(options.privateBrowsing || options.tor), fTor(options.tor), fStartURL(std::move(startURL))
 {
 #if SUMMIT_MODERN_WEBKIT
+#if SUMMIT_AIROS
+    if (Flags() & kNoDirectConnection)
+        SetFlags(Flags() & ~kNoDirectConnection);
+#endif
     if (options.tor && !options.torState.empty()) fTorState = nlohmann::json::parse(options.torState, nullptr, false);
 #endif
 #if SUMMIT_MODERN_WEBKIT
@@ -5431,7 +5454,12 @@ void BrowserWindow::DirectConnected(direct_buffer_info* info)
         return !value || std::strcmp(value, "flag");
     }();
     fDirectDaemon = find_thread(nullptr);
+    // A legacy libgame can still connect at 100% scale.
+#if SUMMIT_AIROS
+    if (forward && !CompositedDesktop())
+#else
     if (forward)
+#endif
         BWebKitView::WindowDirectConnected(this, info);
     // An empty clip list: other windows cover this one entirely (#619).
     // B_DIRECT_STOP (hidden, minimized, another workspace, a scaled screen)
@@ -5447,6 +5475,10 @@ void BrowserWindow::DirectConnected(direct_buffer_info* info)
 
 bool BrowserWindow::WaitForDirectConnection(bigtime_t timeout) const
 {
+#if SUMMIT_AIROS
+    if (CompositedDesktop())
+        return false;
+#endif
     const bigtime_t end = system_time() + timeout;
     while (!fDirectConnections.load() && system_time() < end)
         snooze(2000);
