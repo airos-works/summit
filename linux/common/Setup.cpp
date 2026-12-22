@@ -73,6 +73,7 @@ void Browser::finishFirstRun(const summit::firstrun::Choices& chosen, bool recom
         if (fUpdateSource)
             g_source_remove(fUpdateSource);
         scheduleUpdateCheck(true);
+        offerH264();
     }
     if (recommended)
         return;

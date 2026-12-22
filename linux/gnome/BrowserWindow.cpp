@@ -4999,7 +4999,7 @@ void BrowserWindow::offerToSavePassword(const summit::desktop::PasswordSaveOffer
 
 // The VPN button (#333), as air/OS's: its icon says whether pages' traffic
 // goes through a VPN; its menu connects, disconnects, opens Proton's app or
-// offers it.
+// offers it. Hidden while this computer has no Proton VPN.
 GtkWidget* BrowserWindow::buildVpnButton()
 {
     fVpn = gtk_menu_button_new();
@@ -5016,7 +5016,7 @@ void BrowserWindow::vpnChanged(const summit::desktop::VpnState& state)
 {
     if (!fVpn)
         return;
-    gtk_widget_set_visible(fVpn, browser().profile().showVpnButton);
+    gtk_widget_set_visible(fVpn, browser().profile().showVpnButton && state.hasProton());
     gtk_menu_button_set_icon_name(GTK_MENU_BUTTON(fVpn), state.up() ? "network-vpn-symbolic"
             : state.busy() ? "network-vpn-acquiring-symbolic" : "network-vpn-disconnected-symbolic");
     gtk_widget_set_tooltip_text(fVpn, summit::desktop::VpnSummary(state).c_str());

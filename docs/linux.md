@@ -248,10 +248,18 @@ hardware where the machine can:
   comes with Fedora (`libva-intel-media-driver`, built without Intel's
   non-free kernels; RPM Fusion's `intel-media-driver` is the full build).
   On the CPU, Fedora decodes H.264 with `gstreamer1-plugin-openh264`,
-  which comes with a stub library (`noopenh264`) that decodes nothing:
-  pages then report a missing plug-in. `sudo dnf install openh264`
-  replaces it with Cisco's library, from the `fedora-cisco-openh264`
-  repository that Fedora enables.
+  which comes with a stub library (`noopenh264`) that decodes nothing.
+  GStreamer lists its decoder all the same, so sites were told that Summit
+  plays H.264: on a Framework laptop (Fedora 45, Radeon 840M) Reddit's
+  videos ran over a black picture. Summit asks the library for a decoder
+  when it starts (`OpenH264IsStandIn`, `linux/common/VideoDrivers.cpp`)
+  and leaves a stub out, so sites that also have VP9 or AV1 send those. If
+  no other decoder for H.264 is there (the graphics card's, libav's), a
+  window says so once per start, with **Install OpenH264** (the system asks
+  for the password, then runs `dnf install openh264`) and **Don't Show
+  Again** (`linux/common/VideoCodecs.cpp`). `sudo dnf install openh264`
+  does the same: Cisco's library, from the `fedora-cisco-openh264`
+  repository that Fedora enables. Start Summit again afterwards.
 - **Video on nouveau** (NVIDIA cards without NVIDIA's driver): frames reach
   the engine in GL memory, not as DMA-BUFs, because software-decoded frames in
   system-memory DMA-BUFs (GStreamer's udmabuf) show as garbage, seconds late.
@@ -600,7 +608,8 @@ certificate exceptions and bounce tracking protection.
   air/OS's; `linux/common/Vpn.cpp`). air/OS drives its own Proton VPN app;
   on Linux Proton's app, like every VPN, is a NetworkManager connection, so
   Summit follows NetworkManager over D-Bus: the toolbar's button (left of
-  the shield) shows whether a VPN or WireGuard connection is up, Proton's
+  the shield; only on a computer that has Proton VPN, its app or a saved
+  connection) shows whether a VPN or WireGuard connection is up, Proton's
   first ("Connected to NL#42", its address), and its menu disconnects it,
   connects a saved Proton connection, opens Proton's app
   (`proton.vpn.app.gtk`) or, without it, offers Proton's Linux download page

@@ -1024,6 +1024,7 @@ Profile Profile::FromJSON(const json& j, std::string& error)
         profile.services.acceptedSchema = 1;
         if (auto done = j.find("setupDone"); done != j.end() && done->is_boolean()) profile.setupDone = *done;
         else profile.setupDone = true;
+        if (auto off = j.find("h264NoticeOff"); off != j.end() && off->is_boolean()) profile.h264NoticeOff = *off;
         if (auto services = j.find("services"); services != j.end() && services->is_object()) {
             if (auto enabled = services->find("enabled"); enabled != services->end() && enabled->is_boolean())
                 profile.services.enabled = *enabled;
@@ -1938,7 +1939,7 @@ std::string Profile::Serialize() const
             {"extensions", {{"developerMode", extensionDeveloperMode}}},
             // Without indentation: a third smaller (history is most of it),
             // written in full on every save (#218).
-            {"setupDone", setupDone},
+            {"setupDone", setupDone}, {"h264NoticeOff", h264NoticeOff},
             {"services", {{"enabled", services.enabled}, {"acceptedSchema", services.acceptedSchema}, {"off", services.off}}},
             {"updates", {{"check", checkForUpdates}, {"lastCheck", lastUpdateCheck}}}}.dump();
     }

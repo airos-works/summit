@@ -3226,6 +3226,8 @@ Window& Browser::newWindow(bool isPrivate, WindowDelegate* delegate, bool tor)
         startEnergyChecks();
     if (windowCreated)
         windowCreated();
+    if (!isPrivate && !tor)
+        offerH264();
     // First-run setup (#647): over the first window, once it is built.
     if (fFirstRunPending && !fFirstRunShown && delegate) {
         fFirstRunShown = true;

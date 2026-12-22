@@ -35,6 +35,9 @@ struct VpnState {
     // Proton connection Connect activates.
     std::string active, saved;
     bool up() const { return connection == Connected; }
+    // This computer has Proton VPN: its app, or a connection of Proton's in
+    // NetworkManager. Without it the toolbar shows no VPN button.
+    bool hasProton() const { return installed || proton || !saved.empty(); }
     bool busy() const { return connection == Connecting || connection == Disconnecting; }
     bool operator==(const VpnState&) const = default;
 };

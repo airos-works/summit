@@ -1,7 +1,9 @@
 // Summit for Linux: video settings for the GPU the interface draws with (VideoDrivers.h).
 #include "VideoDrivers.h"
 
+#include <dlfcn.h>
 #include <glib.h>
+#include <gst/gst.h>
 #include <sys/stat.h>
 #include <sys/sysmacros.h>
 
@@ -76,11 +78,76 @@ void UseOwnGStreamerRegistry()
     g_free(dir);
 }
 
+// Adds to GST_PLUGIN_FEATURE_RANK. Ranks already set there come after these
+// and win.
+void SetRanks(std::string ranks)
+{
+    if (const char* set = g_getenv("GST_PLUGIN_FEATURE_RANK"); set && *set)
+        ranks += std::string(",") + set;
+    g_setenv("GST_PLUGIN_FEATURE_RANK", ranks.c_str(), TRUE);
+}
+
+// This program runs from an AppImage (linux/data/AppRun sets APPDIR, which
+// programs started from it inherit: only one inside it counts).
+bool InAppImage()
+{
+    const char* dir = g_getenv("APPDIR");
+    if (!dir || !*dir)
+        return false;
+    g_autofree char* program = g_file_read_link("/proc/self/exe", nullptr);
+    const std::string prefix = std::string(dir) + "/";
+    return program && g_str_has_prefix(program, prefix.c_str());
+}
+
 } // namespace
+
+bool OpenH264IsStandIn()
+{
+    if (InAppImage())
+        return false;
+    void* library = nullptr;
+    for (const char* name : { "libopenh264.so.8", "libopenh264.so.7", "libopenh264.so.6" }) {
+        if ((library = dlopen(name, RTLD_LAZY | RTLD_LOCAL)))
+            break;
+    }
+    if (!library)
+        return false; // no library: GStreamer lists no openh264dec
+    // codec_api.h's: long WelsCreateDecoder(ISVCDecoder**), 0 when it made one.
+    auto create = reinterpret_cast<long (*)(void**)>(dlsym(library, "WelsCreateDecoder"));
+    auto destroy = reinterpret_cast<void (*)(void*)>(dlsym(library, "WelsDestroyDecoder"));
+    bool standIn = false;
+    if (create && destroy) {
+        void* decoder = nullptr;
+        standIn = create(&decoder) || !decoder;
+        if (decoder)
+            destroy(decoder);
+    }
+    dlclose(library);
+    return standIn;
+}
+
+bool HasH264Decoder()
+{
+    if (!gst_init_check(nullptr, nullptr, nullptr))
+        return false;
+    GList* decoders = gst_element_factory_list_get_elements(
+        GST_ELEMENT_FACTORY_TYPE_DECODER | GST_ELEMENT_FACTORY_TYPE_MEDIA_VIDEO, GST_RANK_MARGINAL);
+    GstCaps* caps = gst_caps_new_empty_simple("video/x-h264");
+    GList* h264 = gst_element_factory_list_filter(decoders, caps, GST_PAD_SINK, FALSE);
+    const bool found = h264;
+    gst_plugin_feature_list_free(h264);
+    gst_plugin_feature_list_free(decoders);
+    gst_caps_unref(caps);
+    return found;
+}
 
 void ConfigureVideoForDisplay(WPEDisplay* display)
 {
     UseOwnGStreamerRegistry();
+    if (OpenH264IsStandIn()) {
+        SetRanks("openh264dec:NONE,openh264enc:NONE");
+        g_message("Summit: the OpenH264 library is a stand-in that plays nothing (noopenh264): not used for H.264");
+    }
 
     WPEDRMDevice* device = display ? wpe_display_get_drm_device(display) : nullptr;
     if (!device)
@@ -112,8 +179,7 @@ void ConfigureVideoForDisplay(WPEDisplay* display)
     }
 
     // No VA-API decoder of this device: software decoders (libav, libvpx,
-    // dav1d) take their place. Ranks set in GST_PLUGIN_FEATURE_RANK already
-    // come after these and win.
+    // dav1d) take their place.
     static const char* const codecs[] = { "h264", "h265", "h266", "mpeg2", "vp8", "vp9", "av1", "jpeg" };
     char* base = g_path_get_basename(node);
     std::string prefix = std::string("va") + base;
@@ -129,9 +195,7 @@ void ConfigureVideoForDisplay(WPEDisplay* display)
             ranks += name + codec + "dec:NONE";
         }
     }
-    if (const char* set = g_getenv("GST_PLUGIN_FEATURE_RANK"); set && *set)
-        ranks += std::string(",") + set;
-    g_setenv("GST_PLUGIN_FEATURE_RANK", ranks.c_str(), TRUE);
+    SetRanks(std::move(ranks));
     g_message("Summit: %s is driven by nouveau: video is decoded on the CPU (SUMMIT_NOUVEAU_VIDEO=1 uses its VA-API decoders, with fixed drivers)", node);
 }
 

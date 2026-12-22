@@ -1842,7 +1842,7 @@ void AddNetworkPage(AdwPreferencesDialog* dialog)
     adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(vpn), "VPN");
     adw_preferences_group_set_description(ADW_PREFERENCES_GROUP(vpn),
         "Summit follows the VPN connections of NetworkManager, Proton VPN's among them.");
-    AddSwitch(ADW_PREFERENCES_GROUP(vpn), "Show the VPN button in the toolbar (Proton VPN)", nullptr, &Profile::showVpnButton);
+    AddSwitch(ADW_PREFERENCES_GROUP(vpn), "Show the VPN button in the toolbar (Proton VPN)", "When Proton VPN is installed.", &Profile::showVpnButton);
     AddSwitch(ADW_PREFERENCES_GROUP(vpn), "Stop loading pages when Proton VPN disconnects",
         "Until it is connected again, or you load pages without it. Tor windows go on.", &Profile::vpnNetworkLock);
     adw_preferences_page_add(ADW_PREFERENCES_PAGE(page), ADW_PREFERENCES_GROUP(vpn));

@@ -1573,7 +1573,7 @@ QWidget* networkPage(QWidget* parent)
         });
         vpnLayout->addWidget(check);
     };
-    vpnCheck("Show the VPN button in the toolbar (Proton VPN)", &summit::Profile::showVpnButton);
+    vpnCheck("Show the VPN button in the toolbar (when Proton VPN is installed)", &summit::Profile::showVpnButton);
     vpnCheck("Stop loading pages when Proton VPN disconnects (Tor windows go on)", &summit::Profile::vpnNetworkLock);
     layout->addWidget(vpn);
     layout->addStretch();

@@ -790,6 +790,9 @@ struct Profile {
     // a profile made by this version or later until it is; profiles saved
     // before it are done.
     bool setupDone = false;
+    // Linux: the offer to install OpenH264 (linux/common/VideoCodecs.cpp) is
+    // not shown again.
+    bool h264NoticeOff = false;
     bool SetProtocolHandler(const std::string& scheme, const ProtocolHandler&);
     bool RemoveProtocolHandler(const std::string& scheme);
     // In-memory variants use the same validation and size limits as disk

@@ -130,8 +130,11 @@ std::string gFirstWebApp;
 void Startup(GApplication* application, gpointer)
 {
     std::string error = Browser::start(summit_wpe_display_gtk_get());
-    if (!error.empty())
-        g_warning("Summit: %s", error.c_str());
+    if (!error.empty()) {
+        // As KDE's: nothing is open, so nothing after this can work.
+        g_printerr("Summit could not start: %s\n", error.c_str());
+        exit(1);
+    }
     // Pages follow the desktop's light or dark style, as the windows do.
     {
         auto* style = adw_style_manager_get_default();

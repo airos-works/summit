@@ -4829,7 +4829,7 @@ void BrowserWindow::vpnChanged(const summit::desktop::VpnState& state)
 {
     if (!m_vpnButton)
         return;
-    m_vpnAction->setVisible(browser().profile().showVpnButton);
+    m_vpnAction->setVisible(browser().profile().showVpnButton && state.hasProton());
     m_vpnButton->setIcon(navigationIcon(NavigationIcon::Vpn, state.up() ? QColor(46, 155, 82) : palette().color(QPalette::WindowText)));
     m_vpnButton->setText(state.busy() ? QStringLiteral("…") : QStringLiteral("VPN"));
     m_vpnButton->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);

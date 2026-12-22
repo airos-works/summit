@@ -50,6 +50,16 @@ int main()
         Expect(Profile::Load(path, error).setupDone, "older profile: done");
     }
 
+    // Linux's offer to install OpenH264: on until Don't Show Again.
+    {
+        Profile profile;
+        Expect(!profile.h264NoticeOff && Saved(profile, path)["h264NoticeOff"] == false, "OpenH264 offered");
+        profile.h264NoticeOff = true;
+        Saved(profile, path);
+        std::string error;
+        Expect(Profile::Load(path, error).h264NoticeOff, "OpenH264 not offered again");
+    }
+
     // Use Recommended Settings: only setupDone changes.
     {
         Profile profile;

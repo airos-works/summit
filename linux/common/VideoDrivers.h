@@ -36,4 +36,19 @@ namespace summit::desktop {
 // registry (~/.cache/summit/gstreamer-1.0; a set GST_REGISTRY wins).
 void ConfigureVideoForDisplay(WPEDisplay*);
 
+// Fedora's (and openSUSE's) libopenh264 is by default noopenh264, a stand-in
+// that decodes nothing: every decoder it is asked for fails. GStreamer still
+// lists openh264dec, so the engine told sites that it plays H.264, and their
+// videos ran with sound over a black picture (reddit.com).
+// ConfigureVideoForDisplay takes the elements out, so that sites which also
+// have VP9 or AV1 send those; Browser::offerH264 offers the real library.
+//
+// Whether the system's library is the stand-in. It is asked for a decoder:
+// both export the same functions and the same version. The AppImage carries
+// a library of its own.
+bool OpenH264IsStandIn();
+// Whether GStreamer has a decoder for H.264 that Summit uses: hardware's, or
+// libav's. Loads GStreamer: for a thread other than the interface's.
+bool HasH264Decoder();
+
 } // namespace summit::desktop

@@ -55,8 +55,10 @@ target_link_libraries(summit_core PUBLIC "${SUMMIT_CURL_LIBRARY}" OpenSSL::SSL O
 
 # ---------------------------------------------------------------- the shared browser
 
+# Which video decoders GStreamer has (common/VideoDrivers.cpp); the engine links it too.
+pkg_check_modules(SUMMIT_GST REQUIRED IMPORTED_TARGET gstreamer-1.0)
 add_library(summit_desktop STATIC common/Browser.cpp common/BuiltInResources.cpp common/Containers.cpp common/Downloads.cpp common/ElementPicker.cpp common/Extensions.cpp
-    common/AutoFill.cpp common/Feeds.cpp common/Keymap.cpp common/Mcp.cpp common/McpBrowserTools.cpp common/McpPageTools.cpp common/Pages.cpp common/Passkeys.cpp common/Fingerprint.cpp common/Passwords.cpp common/PictureInPicture.cpp common/Protections.cpp common/SafeBrowsing.cpp common/SinceLastVisit.cpp common/Secrets.cpp common/SyncStores.cpp common/DefaultBrowser.cpp common/OffTheRecord.cpp common/PrivateLock.cpp common/Automation.cpp common/Share.cpp common/Responsive.cpp common/TorService.cpp common/Translation.cpp common/UpdateCheck.cpp common/VideoDrivers.cpp common/Vpn.cpp
+    common/AutoFill.cpp common/Feeds.cpp common/Keymap.cpp common/Mcp.cpp common/McpBrowserTools.cpp common/McpPageTools.cpp common/Pages.cpp common/Passkeys.cpp common/Fingerprint.cpp common/Passwords.cpp common/PictureInPicture.cpp common/Protections.cpp common/SafeBrowsing.cpp common/SinceLastVisit.cpp common/Secrets.cpp common/SyncStores.cpp common/DefaultBrowser.cpp common/OffTheRecord.cpp common/PrivateLock.cpp common/Automation.cpp common/Share.cpp common/Responsive.cpp common/TorService.cpp common/Translation.cpp common/UpdateCheck.cpp common/VideoCodecs.cpp common/VideoDrivers.cpp common/Vpn.cpp
     common/FrameFence.cpp common/FrameStats.cpp common/Profiler.cpp common/Setup.cpp common/WebApps.cpp common/WindowChrome.cpp common/Energy.cpp common/TaskManager.cpp common/Look.cpp
     common/TabChanges.cpp common/Spaces.cpp common/TabCards.cpp common/MoveTabs.cpp common/Drops.cpp common/Startup.cpp common/Closing.cpp common/SiteSound.cpp common/MemorySaver.cpp
     common/AddressField.cpp common/SiteRequest.cpp
@@ -80,7 +82,7 @@ set_source_files_properties(common/BuiltInResources.cpp PROPERTIES OBJECT_DEPEND
     COMPILE_DEFINITIONS "SUMMIT_RESOURCES=\"${SUMMIT_ROOT}/resources\"")
 target_compile_definitions(summit_desktop PRIVATE SUMMIT_VERSION="${SUMMIT_VERSION}")
 target_compile_options(summit_desktop PRIVATE -Wall -Wno-unused-parameter)
-target_link_libraries(summit_desktop PUBLIC summit_core PkgConfig::SUMMIT_WPE PkgConfig::SUMMIT_GLIB)
+target_link_libraries(summit_desktop PUBLIC summit_core PkgConfig::SUMMIT_WPE PkgConfig::SUMMIT_GLIB PRIVATE PkgConfig::SUMMIT_GST)
 
 # The engine's libraries are in /opt/summit/lib, and so are those Summit
 # ships with it (tools/linux/package.sh).
