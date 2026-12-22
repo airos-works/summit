@@ -34782,6 +34782,20 @@ index 5195ea7bca6475b5181e3bd105073d369c8a23de..275637f43aeb211155bbfb44a635781a
              "specification": {
                  "category": "css-align",
                  "url": "https://www.w3.org/TR/css-align-3/#typedef-content-position"
+diff --git a/Source/WebCore/css/CSSPseudoSelectors.json b/Source/WebCore/css/CSSPseudoSelectors.json
+index 1c4bc5ca95bd386fca79d6c2c8250c53a07da828..d86782dc58cfc61e2d0cc5b31bfcbb395128b370 100644
+--- a/Source/WebCore/css/CSSPseudoSelectors.json
++++ b/Source/WebCore/css/CSSPseudoSelectors.json
+@@ -273,6 +273,9 @@
+             "settings-flag": "imageControlsEnabled",
+             "user-agent-part": true
+         },
++        "-internal-datetime-edit-week-field": {
++            "user-agent-part": true
++        },
+         "-internal-loading-auto-fill-button": {
+             "user-agent-part": true
+         },
 diff --git a/Source/WebCore/css/CSSStyleSheet.cpp b/Source/WebCore/css/CSSStyleSheet.cpp
 index f0d71c98a13d05f797bf11c5ff83b9fbcfd6a8dd..d1c8d06ed8f98db68826993be79f7e96874069ed 100644
 --- a/Source/WebCore/css/CSSStyleSheet.cpp
@@ -34921,6 +34935,34 @@ index 9b01549c50484fac3d6b924b7cd67921bb32e650..fedb8baaf23645468a420b3cc8efaaa9
          if (!longhandValue) {
              m_result = emptyString();
              return true;
+diff --git a/Source/WebCore/css/html.css b/Source/WebCore/css/html.css
+index eaffb7a48dcbc6d20c8709b4e477d8cb7534d35b..d009f1f3e0e6d9d91c3f1f19e21f8ec13bfb7dc8 100644
+--- a/Source/WebCore/css/html.css
++++ b/Source/WebCore/css/html.css
+@@ -534,6 +534,7 @@ input::-webkit-datetime-edit-fields-wrapper {
+ 
+ input::-webkit-datetime-edit-year-field,
+ input::-webkit-datetime-edit-month-field,
++input::-internal-datetime-edit-week-field,
+ input::-webkit-datetime-edit-day-field,
+ input::-webkit-datetime-edit-hour-field,
+ input::-webkit-datetime-edit-minute-field,
+@@ -548,6 +549,7 @@ input::-webkit-datetime-edit-meridiem-field {
+ 
+ input::-webkit-datetime-edit-year-field:focus,
+ input::-webkit-datetime-edit-month-field:focus,
++input::-internal-datetime-edit-week-field:focus,
+ input::-webkit-datetime-edit-day-field:focus,
+ input::-webkit-datetime-edit-hour-field:focus,
+ input::-webkit-datetime-edit-minute-field:focus,
+@@ -567,6 +569,7 @@ input::-webkit-datetime-edit-meridiem-field:focus {
+ 
+ input[disabled]::-webkit-datetime-edit-year-field,
+ input[disabled]::-webkit-datetime-edit-month-field,
++input[disabled]::-internal-datetime-edit-week-field,
+ input[disabled]::-webkit-datetime-edit-day-field,
+ input[disabled]::-webkit-datetime-edit-hour-field,
+ input[disabled]::-webkit-datetime-edit-minute-field,
 diff --git a/Source/WebCore/css/parser/CSSPropertyParserConsumer+Align.cpp b/Source/WebCore/css/parser/CSSPropertyParserConsumer+Align.cpp
 index b5eff6db8b9d84c2062fd54cd14706a57a50dfda..86d6d5bf2dc83370c46b021f91bf03a62c935f68 100644
 --- a/Source/WebCore/css/parser/CSSPropertyParserConsumer+Align.cpp
@@ -36130,6 +36172,59 @@ index 77f8cd271a1b3d2edaceb3f2732f0a8900f79cb1..2936b24113ffae598e7e9a731156f3a3
      bool m_isUpdatingCaptureAccordingToMutedState { false };
      bool m_shouldListenToVoiceActivity { false };
  #endif
+diff --git a/Source/WebCore/dom/DocumentFontLoader.cpp b/Source/WebCore/dom/DocumentFontLoader.cpp
+index 37c179d40fb5ae1b843cc12e9763916c0c9e1d86..14b03b2747cb80ab90c3cbb3736e0431111052c8 100644
+--- a/Source/WebCore/dom/DocumentFontLoader.cpp
++++ b/Source/WebCore/dom/DocumentFontLoader.cpp
+@@ -69,11 +69,22 @@ RefPtr<CachedFont> DocumentFontLoader::cachedFont(const CSS::URL& location, bool
+ {
+     Ref document = m_document;
+     auto url = document->encodingParseURL(location.resolved.string());
++#if USE(SUMMIT)
++    // A font that was blocked stays blocked for the document's life. Every
++    // style rebuild makes the font faces again and asked for each blocked
++    // source again (Summit #696).
++    if (m_blockedURLs.contains(url.string()))
++        return nullptr;
++#endif
+     auto options = CSS::styleResourceLoaderOptions(isInitiatingElementInUserAgentShadowTree);
+ 
+     // FIXME: CSS Fonts says to fetch fonts in "cors" mode. https://drafts.csswg.org/css-fonts-4/#font-fetching-requirements
+     auto request = CSS::createStyleResourceRequest(document, url, location.modifiers, location.provenance, FetchOptions::Mode::NoCors, options);
+     auto result = protect(document->cachedResourceLoader())->requestFont(WTF::move(request), isSVG);
++#if USE(SUMMIT)
++    if (!result && result.error().isAccessControl() && !url.isEmpty())
++        m_blockedURLs.add(url.string());
++#endif
+     return result ? RefPtr { WTF::move(result.value()) } : nullptr;
+ }
+ 
+diff --git a/Source/WebCore/dom/DocumentFontLoader.h b/Source/WebCore/dom/DocumentFontLoader.h
+index 514d2d1fc8694ffefe2a8dda2c4981fb3397ed64..0dee89c66fe2d4a5654319e986510d512a3562cd 100644
+--- a/Source/WebCore/dom/DocumentFontLoader.h
++++ b/Source/WebCore/dom/DocumentFontLoader.h
+@@ -30,9 +30,11 @@
+ #include "Document.h"
+ #include "Timer.h"
+ #include <wtf/CanMakeWeakPtr.h>
++#include <wtf/HashSet.h>
+ #include <wtf/TZoneMalloc.h>
+ #include <wtf/Vector.h>
+ #include <wtf/WeakRef.h>
++#include <wtf/text/StringHash.h>
+ 
+ namespace WebCore {
+ 
+@@ -64,6 +66,9 @@ private:
+     Vector<CachedResourceHandle<CachedFont>> m_fontsToBeginLoading;
+     bool m_isFontLoadingSuspended { false };
+     bool m_isStopped { false };
++#if USE(SUMMIT)
++    HashSet<String> m_blockedURLs;
++#endif
+ };
+ 
+ } // namespace WebCore
 diff --git a/Source/WebCore/dom/DocumentFullscreen.cpp b/Source/WebCore/dom/DocumentFullscreen.cpp
 index fbdcf22bb187bf378cbd279b18fb784bdabceb0f..e48f2993a18cd888e392218f5f8065e7f9b34581 100644
 --- a/Source/WebCore/dom/DocumentFullscreen.cpp
@@ -39650,10 +39745,21 @@ index 566462507c9e9455db025056ccf141a994798cf9..9ff5dc3485fab84f60cdc3934395e6da
      bool isValidFormat(OptionSet<DateTimeFormatValidationResults>) const final;
      String formatDateTimeFieldsState(const DateTimeFieldsState&) const final;
 diff --git a/Source/WebCore/html/WeekInputType.cpp b/Source/WebCore/html/WeekInputType.cpp
-index 21e4323496fc7a9cdd4a5f8d99a16b44f8d80d40..bbea488601f7f673bcebdab2f656cc47f9bd1882 100644
+index 21e4323496fc7a9cdd4a5f8d99a16b44f8d80d40..f7fe8b7d29ee82b1742c613cc0d5c6e137a32c91 100644
 --- a/Source/WebCore/html/WeekInputType.cpp
 +++ b/Source/WebCore/html/WeekInputType.cpp
-@@ -84,6 +84,7 @@ std::optional<DateComponents> WeekInputType::setMillisecondToDateComponents(doub
+@@ -32,6 +32,10 @@
+ #include "WeekInputType.h"
+ 
+ #include "DateComponents.h"
++#if USE(SUMMIT)
++#include "DateTimeFieldsState.h"
++#include <wtf/text/MakeString.h>
++#endif
+ #include "Decimal.h"
+ #include "ElementInlines.h"
+ #include "HTMLInputElement.h"
+@@ -84,6 +88,7 @@ std::optional<DateComponents> WeekInputType::setMillisecondToDateComponents(doub
      return DateComponents::fromMillisecondsSinceEpochForWeek(value);
  }
  
@@ -39661,7 +39767,7 @@ index 21e4323496fc7a9cdd4a5f8d99a16b44f8d80d40..bbea488601f7f673bcebdab2f656cc47
  void WeekInputType::handleDOMActivateEvent(Event&)
  {
  }
-@@ -91,6 +92,7 @@ void WeekInputType::handleDOMActivateEvent(Event&)
+@@ -91,12 +96,29 @@ void WeekInputType::handleDOMActivateEvent(Event&)
  void WeekInputType::showPicker()
  {
  }
@@ -39669,6 +39775,35 @@ index 21e4323496fc7a9cdd4a5f8d99a16b44f8d80d40..bbea488601f7f673bcebdab2f656cc47
  
  bool WeekInputType::isValidFormat(OptionSet<DateTimeFormatValidationResults> results) const
  {
+     return results.containsAll({ DateTimeFormatValidationResults::HasYear, DateTimeFormatValidationResults::HasWeek });
+ }
+ 
++#if USE(SUMMIT)
++String WeekInputType::formatDateTimeFieldsState(const DateTimeFieldsState& state) const
++{
++    if (!state.year || !state.week)
++        return emptyString();
++
++    return makeString(pad('0', 4, *state.year), "-W"_s, pad('0', 2, *state.week));
++}
++
++void WeekInputType::setupLayoutParameters(DateTimeEditElement::LayoutParameters& layoutParameters, const DateComponents&) const
++{
++    // As inputWeekLabel() says it: locales have no format for ISO weeks.
++    layoutParameters.dateTimeFormat = "'Week 'ww', 'yyyy"_s;
++    layoutParameters.fallbackDateTimeFormat = "'Week 'ww', 'yyyy"_s;
++}
++#else
+ String WeekInputType::formatDateTimeFieldsState(const DateTimeFieldsState&) const
+ {
+     return emptyString();
+@@ -105,5 +127,6 @@ String WeekInputType::formatDateTimeFieldsState(const DateTimeFieldsState&) cons
+ void WeekInputType::setupLayoutParameters(DateTimeEditElement::LayoutParameters&, const DateComponents&) const
+ {
+ }
++#endif
+ 
+ } // namespace WebCore
 diff --git a/Source/WebCore/html/WeekInputType.h b/Source/WebCore/html/WeekInputType.h
 index 31c0a9e4c020a2f52d648fda2b765b3c29e49659..c3cfea73dfd1dbdcad58d95380bb389b52f6295f 100644
 --- a/Source/WebCore/html/WeekInputType.h
@@ -41746,6 +41881,113 @@ index 3697954b9dfabba54f1ec39b6ceacc0632924954..4b5d80c4cf643c2a07367bd4c11ff017
  
      CheckedPtr<HTMLDocumentParser> m_parser;
  
+diff --git a/Source/WebCore/html/shadow/DateTimeEditElement.cpp b/Source/WebCore/html/shadow/DateTimeEditElement.cpp
+index 4cb79caf353727f4429b2db65fed6fe2b6a3d567..a87961a8e0e8deb844da0894069c7bccd03c1f2f 100644
+--- a/Source/WebCore/html/shadow/DateTimeEditElement.cpp
++++ b/Source/WebCore/html/shadow/DateTimeEditElement.cpp
+@@ -169,6 +169,13 @@ void DateTimeEditBuilder::visitField(DateTimeFormat::FieldType fieldType, int co
+         return;
+     }
+ 
++#if USE(SUMMIT)
++    case DateTimeFormat::FieldTypeWeekOfYear: {
++        m_editElement->addField(DateTimeWeekFieldElement::create(document.get(), m_editElement));
++        return;
++    }
++#endif
++
+     case DateTimeFormat::FieldTypeYear: {
+         m_editElement->addField(DateTimeYearFieldElement::create(document.get(), m_editElement));
+         return;
+diff --git a/Source/WebCore/html/shadow/DateTimeFieldElements.cpp b/Source/WebCore/html/shadow/DateTimeFieldElements.cpp
+index 2f182f83df7c33f3ee217250544e4ce57f5ba2fb..176cb7731e60779a801fcb684659b0d0f174c8bb 100644
+--- a/Source/WebCore/html/shadow/DateTimeFieldElements.cpp
++++ b/Source/WebCore/html/shadow/DateTimeFieldElements.cpp
+@@ -33,6 +33,9 @@
+ #include "LocalizedStrings.h"
+ #include "ScriptDisallowedScope.h"
+ #include "UserAgentParts.h"
++#if USE(SUMMIT)
++#include <wtf/DateMath.h>
++#endif
+ #include <wtf/TZoneMallocInlines.h>
+ 
+ namespace WebCore {
+@@ -280,6 +283,46 @@ void DateTimeMonthFieldElement::setValueAsDate(const DateComponents& date)
+     setValueAsInteger(date.month() + 1);
+ }
+ 
++#if USE(SUMMIT)
++// The week of <input type=week> (#681); upstream has no week field, so the
++// control was empty.
++WTF_MAKE_TZONE_ALLOCATED_IMPL(DateTimeWeekFieldElement);
++
++static int placeholderWeek(const PlainGregorianDateTime& now)
++{
++    auto date = DateComponents::fromMillisecondsSinceEpochForWeek(dateToDaysFrom1970(now.year(), now.month(), now.monthDay()) * msPerDay);
++    return date ? date->week() : 1;
++}
++
++DateTimeWeekFieldElement::DateTimeWeekFieldElement(Document& document, DateTimeFieldElementFieldOwner& fieldOwner)
++    : DateTimeNumericFieldElement(document, fieldOwner, Range(1, 53), placeholderWeek(fieldOwner.placeholderDate()))
++{
++}
++
++Ref<DateTimeWeekFieldElement> DateTimeWeekFieldElement::create(Document& document, DateTimeFieldElementFieldOwner& fieldOwner)
++{
++    auto element = adoptRef(*new DateTimeWeekFieldElement(document, fieldOwner));
++    ScriptDisallowedScope::EventAllowedScope eventAllowedScope { element };
++    element->setUserAgentPart(UserAgentParts::internalDatetimeEditWeekField());
++    element->setAttributeWithoutSynchronization(HTMLNames::aria_labelAttr, "week"_s);
++    element->setAttributeWithoutSynchronization(HTMLNames::roleAttr, spinbuttonRole());
++    return element;
++}
++
++void DateTimeWeekFieldElement::populateDateTimeFieldsState(DateTimeFieldsState& state, DateTimePlaceholderIfNoValue placeholderIfNoValue)
++{
++    if (hasValue())
++        state.week = valueAsInteger();
++    else if (placeholderIfNoValue == DateTimePlaceholderIfNoValue::Yes)
++        state.week = placeholderValueAsInteger();
++}
++
++void DateTimeWeekFieldElement::setValueAsDate(const DateComponents& date)
++{
++    setValueAsInteger(date.week());
++}
++#endif
++
+ WTF_MAKE_TZONE_ALLOCATED_IMPL(DateTimeSecondFieldElement);
+ 
+ DateTimeSecondFieldElement::DateTimeSecondFieldElement(Document& document, DateTimeFieldElementFieldOwner& fieldOwner)
+diff --git a/Source/WebCore/html/shadow/DateTimeFieldElements.h b/Source/WebCore/html/shadow/DateTimeFieldElements.h
+index 15f4512c79cbb43a3f2fd53ae8384814567f6daf..a1858f0fcfab34d84f9ef3d0a36c629a05c95dbd 100644
+--- a/Source/WebCore/html/shadow/DateTimeFieldElements.h
++++ b/Source/WebCore/html/shadow/DateTimeFieldElements.h
+@@ -125,6 +125,23 @@ private:
+     void populateDateTimeFieldsState(DateTimeFieldsState&, DateTimePlaceholderIfNoValue) final;
+ };
+ 
++#if USE(SUMMIT)
++class DateTimeWeekFieldElement final : public DateTimeNumericFieldElement {
++    WTF_MAKE_TZONE_ALLOCATED(DateTimeWeekFieldElement);
++    WTF_OVERRIDE_DELETE_FOR_CHECKED_PTR(DateTimeWeekFieldElement);
++
++public:
++    static Ref<DateTimeWeekFieldElement> create(Document&, DateTimeFieldElementFieldOwner&);
++
++private:
++    DateTimeWeekFieldElement(Document&, DateTimeFieldElementFieldOwner&);
++
++    // DateTimeFieldElement functions:
++    void setValueAsDate(const DateComponents&) final;
++    void populateDateTimeFieldsState(DateTimeFieldsState&, DateTimePlaceholderIfNoValue) final;
++};
++#endif
++
+ class DateTimeSecondFieldElement final : public DateTimeNumericFieldElement {
+     WTF_MAKE_TZONE_ALLOCATED(DateTimeSecondFieldElement);
+     WTF_OVERRIDE_DELETE_FOR_CHECKED_PTR(DateTimeSecondFieldElement);
 diff --git a/Source/WebCore/inspector/CommandLineAPIModule.cpp b/Source/WebCore/inspector/CommandLineAPIModule.cpp
 index dd239696fdd09e20d7a0bc1e20508125552043d4..251be4a8357322f833baeb750bbf69344eb34ef6 100644
 --- a/Source/WebCore/inspector/CommandLineAPIModule.cpp
@@ -140900,7 +141142,7 @@ index 6f6047c75bdd584e863f097f62c327bc75ee5787..7b252b067842522275e99fceb16a6ff6
          contentsRect = renderReplaced->replacedContentPaintRect();
      else
 diff --git a/Source/WebCore/rendering/RenderLayerCompositor.cpp b/Source/WebCore/rendering/RenderLayerCompositor.cpp
-index 5aeaf851d8076e0e985836c56691d5ed7b083875..0d947e775869ea6886652d038136e4972949133c 100644
+index 5aeaf851d8076e0e985836c56691d5ed7b083875..fafd12b1d3098ae45b250c5763bd1cd75f3a672e 100644
 --- a/Source/WebCore/rendering/RenderLayerCompositor.cpp
 +++ b/Source/WebCore/rendering/RenderLayerCompositor.cpp
 @@ -84,11 +84,19 @@
@@ -141102,6 +141344,25 @@ index 5aeaf851d8076e0e985836c56691d5ed7b083875..0d947e775869ea6886652d038136e497
  
      if (m_ignoresWillChangeOverBudget)
          return false;
+@@ -5682,9 +5827,16 @@ void RenderLayerCompositor::ensureRootLayer()
+             updateScrollLayerClipping();
+             updateOverflowControlsLayers();
+ 
+-            if (hasCoordinatedScrolling())
++            if (hasCoordinatedScrolling()) {
++#if USE(SUMMIT)
++                // The page may have scrolled before it had this layer (a new tab opened at
++                // an #anchor, #661). The scrolling thread places the layer from the scroll
++                // position, but the tiles to paint come from the position known here: the
++                // page stayed white until the next scroll.
++                scrolledContentsLayer->setPosition(-FloatPoint(m_renderView->frameView().scrollPosition()));
++#endif
+                 scheduleRenderingUpdate();
+-            else
++            } else
+                 updateScrollLayerPosition();
+         }
+     } else {
 diff --git a/Source/WebCore/rendering/RenderLayerScrollableArea.cpp b/Source/WebCore/rendering/RenderLayerScrollableArea.cpp
 index a2a4fe5806c50cb8e0380482048e2d3675f0ee6e..734dadb01bfc7617e0aa58247a0ba169199a4da2 100644
 --- a/Source/WebCore/rendering/RenderLayerScrollableArea.cpp
@@ -190314,10 +190575,10 @@ index 0000000000000000000000000000000000000000..c091d77a241c8f080c298e124ceb729a
 +}
 diff --git a/Source/WebKit/UIProcess/API/haiku/WebKitView.h b/Source/WebKit/UIProcess/API/haiku/WebKitView.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..7c73f270a63d44e93a74dd1182aadf93182cf78a
+index 0000000000000000000000000000000000000000..586d63516974b384114b967956035ad7537111d6
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/API/haiku/WebKitView.h
-@@ -0,0 +1,821 @@
+@@ -0,0 +1,827 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
@@ -190699,6 +190960,9 @@ index 0000000000000000000000000000000000000000..7c73f270a63d44e93a74dd1182aadf93
 +    // a host that gives them to the page first (Summit #465: sites' own
 +    // shortcuts) runs its own shortcut for the key on this message.
 +    B_WEBKIT_KEY_NOT_HANDLED = 'wknh',
++    // The other answer (Summit #688): the page used such a key press (it
++    // cancelled the event, or its editing took the key). Same fields.
++    B_WEBKIT_KEY_HANDLED = 'wkhd',
 +    // Request-OTR (Summit #345; the "request-otr" policy of
 +    // BWebKitContext::SetSitePermission): a main-frame navigation was
 +    // stopped for the host to decide. "view", "url" (without credentials)
@@ -190718,6 +190982,8 @@ index 0000000000000000000000000000000000000000..7c73f270a63d44e93a74dd1182aadf93
 +#define B_WEBKIT_HAS_DIALOG_WAITING 1
 +#define B_WEBKIT_HAS_FREEZING 1
 +#define B_WEBKIT_HAS_KEY_NOT_HANDLED 1
++#define B_WEBKIT_HAS_KEY_HANDLED 1
++#define B_WEBKIT_HAS_LEAN_LOADING 1
 +#define B_WEBKIT_HAS_REQUEST_OFF_THE_RECORD 1
 +#define B_WEBKIT_HAS_SESSION_STATE 1
 +#define B_WEBKIT_HAS_FORCE_PASTE 1
@@ -191000,7 +191266,8 @@ index 0000000000000000000000000000000000000000..7c73f270a63d44e93a74dd1182aadf93
 +    // Haiku), httpsFirst (bool: http:// pages are tried over https first and
 +    // fall back to http, on by default), shiftContextMenu (bool:
 +    // Shift+right-click opens the host's menu even where the page cancels
-+    // contextmenu, on by default). Unknown fields, wrong types and invalid values reject
++    // contextmenu, on by default), leanLoading (bool: pages load no images and
++    // preload no media, off by default). Unknown fields, wrong types and invalid values reject
 +    // the whole update. B_OK means queued; a closed view ignores it. Any thread.
 +    // Disabling JavaScript affects page scripts; host inspection remains available.
 +    status_t SetPageSettings(const BMessage&);
@@ -191141,10 +191408,10 @@ index 0000000000000000000000000000000000000000..7c73f270a63d44e93a74dd1182aadf93
 +};
 diff --git a/Source/WebKit/UIProcess/API/haiku/WebKitViewEmbedding.cpp b/Source/WebKit/UIProcess/API/haiku/WebKitViewEmbedding.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..2a5633819b7ab6b85c8809afb5a96a23fd320846
+index 0000000000000000000000000000000000000000..a5e55a90b1807b9cfe3d5c9cdf30eaa0893fc360
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/API/haiku/WebKitViewEmbedding.cpp
-@@ -0,0 +1,1678 @@
+@@ -0,0 +1,1683 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +// BWebKitView's embedding interfaces (WebKitEmbedding.h): user scripts,
@@ -192252,7 +192519,7 @@ index 0000000000000000000000000000000000000000..2a5633819b7ab6b85c8809afb5a96a23
 +        { "reducedMotion", B_BOOL_TYPE }, { "increasedContrast", B_BOOL_TYPE },
 +        { "httpsFirst", B_BOOL_TYPE }, { "networkPrediction", B_BOOL_TYPE },
 +        { "deviceAPIs", B_BOOL_TYPE }, { "webrtcIPPolicy", B_INT32_TYPE },
-+        { "shiftContextMenu", B_BOOL_TYPE }
++        { "shiftContextMenu", B_BOOL_TYPE }, { "leanLoading", B_BOOL_TYPE }
 +    };
 +    int32 supplied = 0;
 +    for (const auto& field : fields) {
@@ -192359,6 +192626,11 @@ index 0000000000000000000000000000000000000000..2a5633819b7ab6b85c8809afb5a96a23
 +    if (settings.FindBool("shiftContextMenu", &enabled) == B_OK)
 +        preferences->setShiftClickContextMenuSummit(enabled);
 +#endif
++    // An MCP client's lean tab (#648, #688).
++    if (settings.FindBool("leanLoading", &enabled) == B_OK) {
++        preferences->setLoadsImagesAutomatically(!enabled);
++        preferences->setMediaPreloadingEnabled(!enabled);
++    }
 +    page.setPreferences(preferences);
 +    if (settings.FindString("userAgent", &value) == B_OK)
 +        page.setCustomUserAgent(String::fromUTF8(value));
@@ -251948,7 +252220,7 @@ index 5291f3b0c2e1940acdb9e310dd208dda22adbf41..ce8442c6867ef965e6fbd80b5d4f64da
      String m_MIMEType;
      String m_title;
 diff --git a/Source/WebKit/UIProcess/WebPageProxy.cpp b/Source/WebKit/UIProcess/WebPageProxy.cpp
-index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..9eb663eb3b2403d47baafce6e0e1b6ba1d126fce 100644
+index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..505a302ab5808ec861295d7d4a889240a59f6d6d 100644
 --- a/Source/WebKit/UIProcess/WebPageProxy.cpp
 +++ b/Source/WebKit/UIProcess/WebPageProxy.cpp
 @@ -26,6 +26,12 @@
@@ -252461,7 +252733,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..9eb663eb3b2403d47baafce6e0e1b6ba
  
  #if ENABLE(WEBDRIVER_BIDI)
      // https://html.spec.whatwg.org/multipage/dynamic-markup-insertion.html#document-open-steps runs the URL and history
-@@ -11430,6 +11659,13 @@ void WebPageProxy::didCommitLoadForFrame(IPC::Connection& connection, FrameIdent
+@@ -11430,6 +11659,20 @@ void WebPageProxy::didCommitLoadForFrame(IPC::Connection& connection, FrameIdent
      if (protect(preferences())->siteIsolationEnabled() && !frame->provisionalLoadProcess().hasConnection(connection))
          return;
  
@@ -252472,10 +252744,17 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..9eb663eb3b2403d47baafce6e0e1b6ba
 +    withdrawPasskeyRequestsHaiku(*this, frameID, frame->isMainFrame());
 +#endif
 +
++#if ENABLE(MEDIA_STREAM) && PLATFORM(HAIKU)
++    // didChangeMainDocument() tells of the main frame only: what a subframe's
++    // earlier document was granted to capture ends here (Summit #691).
++    if (!frame->isMainFrame())
++        UserMediaCaptureProxyHaiku::documentChanged(WebProcessProxy::fromConnection(connection), frameID, false);
++#endif
++
      // BackForwardGoToItem is sent on the same connection ahead of this commit, so the current index has already advanced
      // and the traversal queue can stop waiting for the main-frame load; no-op unless it is waiting.
      if (frame->isMainFrame()) {
-@@ -11446,6 +11682,11 @@ void WebPageProxy::didCommitLoadForFrame(IPC::Connection& connection, FrameIdent
+@@ -11446,6 +11689,11 @@ void WebPageProxy::didCommitLoadForFrame(IPC::Connection& connection, FrameIdent
          resetGeolocationUsageState();
          recordFirstPartyVisit(request.url());
          m_usingOverrideHardwareConcurrency = shouldUseOverrideHardwareConcurrency(request.url());
@@ -252487,7 +252766,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..9eb663eb3b2403d47baafce6e0e1b6ba
  
  #if ENABLE(GPU_PROCESS) && (ENABLE(VIDEO) || ENABLE(WEB_AUDIO))
          // The new document has no media sessions, and the GPU process hears that over a connection that is
-@@ -11682,6 +11923,9 @@ void WebPageProxy::didCommitLoadForFrame(IPC::Connection& connection, FrameIdent
+@@ -11682,6 +11930,9 @@ void WebPageProxy::didCommitLoadForFrame(IPC::Connection& connection, FrameIdent
          responseSandboxFlags.add(SandboxFlag::Origin);
          provisionalURLIsRejected = ProvisionalURLIsRejected::Yes;
      }
@@ -252497,7 +252776,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..9eb663eb3b2403d47baafce6e0e1b6ba
      frame->didCommitLoad(mimeType, containsPluginDocument, WTF::move(documentSecurityPolicy), WTF::move(cspOriginsThatUpgradeInsecureNavigations), WTF::move(webArchiveMainFrameOrigin), WTF::move(reportedOpaqueOriginIdentifier), responseSandboxFlags);
  
      if (frame->isMainFrame()) {
-@@ -12594,6 +12838,50 @@ void WebPageProxy::didFailLoadForFrame(IPC::Connection& connection, FrameIdentif
+@@ -12594,6 +12845,50 @@ void WebPageProxy::didFailLoadForFrame(IPC::Connection& connection, FrameIdentif
      }
  }
  
@@ -252548,7 +252827,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..9eb663eb3b2403d47baafce6e0e1b6ba
  void WebPageProxy::didSameDocumentNavigationForFrame(IPC::Connection& connection, FrameIdentifier frameID, std::optional<WebCore::NavigationIdentifier> navigationID, SameDocumentNavigationType navigationType, IPC::Untrusted<URL>&& untrustedURL, const UserData& userData)
  {
      RefPtr protectedPageClient { pageClient() };
-@@ -12632,6 +12920,9 @@ void WebPageProxy::didSameDocumentNavigationForFrame(IPC::Connection& connection
+@@ -12632,6 +12927,9 @@ void WebPageProxy::didSameDocumentNavigationForFrame(IPC::Connection& connection
          protectedPageLoadState->didSameDocumentNavigation(transaction, url);
  
      protectedPageLoadState->clearPendingAPIRequest(transaction);
@@ -252558,7 +252837,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..9eb663eb3b2403d47baafce6e0e1b6ba
  #if ENABLE(WEBDRIVER_BIDI)
      RefPtr automationSession = activeAutomationSession();
      URL previousURL = automationSession ? frame->url() : URL { };
-@@ -12706,6 +12997,9 @@ void WebPageProxy::didSameDocumentNavigationForFrameViaJS(IPC::Connection& conne
+@@ -12706,6 +13004,9 @@ void WebPageProxy::didSameDocumentNavigationForFrameViaJS(IPC::Connection& conne
          protectedPageLoadState->didSameDocumentNavigation(transaction, url);
  
      protectedPageLoadState->clearPendingAPIRequest(transaction);
@@ -252568,7 +252847,20 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..9eb663eb3b2403d47baafce6e0e1b6ba
  #if ENABLE(WEBDRIVER_BIDI)
      RefPtr automationSession = activeAutomationSession();
      URL previousURL = automationSession ? frame->url() : URL { };
-@@ -12868,6 +13162,10 @@ void WebPageProxy::didReceiveTitleForFrame(IPC::Connection&, FrameIdentifier fra
+@@ -12739,6 +13040,12 @@ void WebPageProxy::didChangeMainDocument(IPC::Connection& connection, FrameIdent
+ {
+     RefPtr frame = WebFrameProxy::webFrame(frameID);
+ 
++#if ENABLE(MEDIA_STREAM) && PLATFORM(HAIKU)
++    // What the page's earlier main document and its frames were granted to
++    // capture ends with it (Summit #691).
++    UserMediaCaptureProxyHaiku::documentChanged(WebProcessProxy::fromConnection(connection), frameID, true);
++#endif
++
+ #if ENABLE(MEDIA_STREAM)
+     if (m_userMediaPermissionRequestManager) {
+         auto shouldClearAllGrantedRequests = [&] {
+@@ -12868,6 +13175,10 @@ void WebPageProxy::didReceiveTitleForFrame(IPC::Connection&, FrameIdentifier fra
  
      if (frame->isMainFrame()) {
          protectedPageLoadState->setTitle(transaction, String { title });
@@ -252579,7 +252871,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..9eb663eb3b2403d47baafce6e0e1b6ba
          // FIXME: Ideally we'd enable this on iPhone as well but this currently regresses PLT.
          bool deviceClassIsSmallScreen = false;
  #if PLATFORM(IOS_FAMILY)
-@@ -13521,6 +13819,15 @@ void WebPageProxy::decidePolicyForNavigationAction(Ref<WebProcessProxy>&& proces
+@@ -13521,6 +13832,15 @@ void WebPageProxy::decidePolicyForNavigationAction(Ref<WebProcessProxy>&& proces
  
  void WebPageProxy::adjustAdvancedPrivacyProtectionsIfNeeded(API::WebsitePolicies& policies, const URL& destinationURL)
  {
@@ -252595,7 +252887,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..9eb663eb3b2403d47baafce6e0e1b6ba
      if (!protect(websiteDataStore())->trackingPreventionEnabled())
          return;
  
-@@ -14161,11 +14468,43 @@ void WebPageProxy::contentRuleListNotification(IPC::Untrusted<URL>&& untrustedUR
+@@ -14161,11 +14481,43 @@ void WebPageProxy::contentRuleListNotification(IPC::Untrusted<URL>&& untrustedUR
  {
      auto url = WTF::move(untrustedURL).unsafeExtractWithoutValidation(IPC::UnvalidatedReason::NeedsReview);
  
@@ -252639,7 +252931,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..9eb663eb3b2403d47baafce6e0e1b6ba
      m_navigationClient->contentRuleListMatchedRule(*this, WTF::move(matchedRule));
  }
  #endif
-@@ -14173,7 +14512,7 @@ void WebPageProxy::contentRuleListMatchedRule(WebCore::ContentRuleListMatchedRul
+@@ -14173,7 +14525,7 @@ void WebPageProxy::contentRuleListMatchedRule(WebCore::ContentRuleListMatchedRul
  #if ENABLE(WK_WEB_EXTENSIONS) && ENABLE(CONTENT_EXTENSIONS)
  void WebPageProxy::contentRuleListDidBlockLoad(WebExtensionContentRuleListBlockedLoadInfo&& info)
  {
@@ -252648,7 +252940,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..9eb663eb3b2403d47baafce6e0e1b6ba
      if (RefPtr webExtensionController = this->webExtensionController())
          webExtensionController->resourceLoadWasBlockedByContentRuleList(identifier(), WTF::move(info));
  #endif
-@@ -14403,6 +14742,9 @@ void WebPageProxy::createNewPage(IPC::Connection& connection, WindowFeatures&& w
+@@ -14403,6 +14755,9 @@ void WebPageProxy::createNewPage(IPC::Connection& connection, WindowFeatures&& w
          shouldOpenExternalURLsPolicy = navigationActionData.shouldOpenExternalURLsPolicy,
          openedBlobURL,
          wantsNoOpener = windowFeatures.wantsNoOpener()
@@ -252658,7 +252950,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..9eb663eb3b2403d47baafce6e0e1b6ba
      ] (RefPtr<WebPageProxy> newPage) mutable {
  
  #if PLATFORM(MAC)
-@@ -14421,6 +14763,17 @@ void WebPageProxy::createNewPage(IPC::Connection& connection, WindowFeatures&& w
+@@ -14421,6 +14776,17 @@ void WebPageProxy::createNewPage(IPC::Connection& connection, WindowFeatures&& w
              pageClient->dismissAnyOpenPicker();
  
          newPage->setOpenedByDOM();
@@ -252676,7 +252968,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..9eb663eb3b2403d47baafce6e0e1b6ba
  
          if (!wantsNoOpener && mainFrameURL.protocolIs("https"_s)) {
              if (Site openerSite { mainFrameURL }; !openerSite.isEmpty())
-@@ -14466,6 +14819,18 @@ void WebPageProxy::createNewPage(IPC::Connection& connection, WindowFeatures&& w
+@@ -14466,6 +14832,18 @@ void WebPageProxy::createNewPage(IPC::Connection& connection, WindowFeatures&& w
              return;
          }
  
@@ -252695,7 +252987,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..9eb663eb3b2403d47baafce6e0e1b6ba
          ASSERT(newPage->m_mainFrame);
  
          auto sendReply = [
-@@ -14750,8 +15115,12 @@ void WebPageProxy::askClientToClose()
+@@ -14750,8 +15128,12 @@ void WebPageProxy::askClientToClose()
          return;
  
      WEBPAGEPROXY_RELEASE_LOG(Process, "askClientToClose:");
@@ -252708,7 +253000,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..9eb663eb3b2403d47baafce6e0e1b6ba
  
  #if ENABLE(DOCUMENT_PIP)
      if (isDocumentPictureInPicture()) {
-@@ -15706,6 +16075,9 @@ void WebPageProxy::applyMutedState(WebCore::MediaProducerMutedStateFlags state,
+@@ -15706,6 +16088,9 @@ void WebPageProxy::applyMutedState(WebCore::MediaProducerMutedStateFlags state,
      WEBPAGEPROXY_RELEASE_LOG(Media, "setMuted, app state = %d, final state = %d", state.toRaw(), newState.toRaw());
  
      internals().mutedState = newState;
@@ -252718,7 +253010,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..9eb663eb3b2403d47baafce6e0e1b6ba
  
      if (!hasRunningProcess())
          return completionHandler();
-@@ -15732,6 +16104,10 @@ void WebPageProxy::applyMutedState(WebCore::MediaProducerMutedStateFlags state,
+@@ -15732,6 +16117,10 @@ void WebPageProxy::applyMutedState(WebCore::MediaProducerMutedStateFlags state,
  
  void WebPageProxy::setMediaCaptureEnabled(bool enabled)
  {
@@ -252729,7 +253021,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..9eb663eb3b2403d47baafce6e0e1b6ba
      m_mediaCaptureEnabled = enabled;
  
      if (!hasRunningProcess())
-@@ -15744,6 +16120,10 @@ void WebPageProxy::setMediaCaptureEnabled(bool enabled)
+@@ -15744,6 +16133,10 @@ void WebPageProxy::setMediaCaptureEnabled(bool enabled)
  
  void WebPageProxy::stopMediaCapture(MediaProducerMediaCaptureKind kind, CompletionHandler<void()>&& completionHandler)
  {
@@ -252740,7 +253032,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..9eb663eb3b2403d47baafce6e0e1b6ba
      if (!hasRunningProcess())
          return completionHandler();
  
-@@ -15935,6 +16315,9 @@ void WebPageProxy::didChangeIntrinsicContentSize(const IntSize& intrinsicContent
+@@ -15935,6 +16328,9 @@ void WebPageProxy::didChangeIntrinsicContentSize(const IntSize& intrinsicContent
  #if USE(APPKIT)
      if (RefPtr pageClient = this->pageClient())
          pageClient->intrinsicContentSizeDidChange(intrinsicContentSize);
@@ -252750,7 +253042,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..9eb663eb3b2403d47baafce6e0e1b6ba
  #endif
  }
  
-@@ -16109,16 +16492,59 @@ WebInspectorUIProxy* WebPageProxy::inspector() const
+@@ -16109,16 +16505,59 @@ WebInspectorUIProxy* WebPageProxy::inspector() const
      return m_inspector.get();
  }
  
@@ -252812,7 +253104,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..9eb663eb3b2403d47baafce6e0e1b6ba
      if (RefPtr webExtensionController = this->webExtensionController()) {
          loadInfo.parentFrameIsMainFrame = isParentFrameMainFrame(loadInfo, mainFrame());
          webExtensionController->resourceLoadDidSendRequest(identifier(), loadInfo, request);
-@@ -16131,20 +16557,24 @@ void WebPageProxy::resourceLoadDidSendRequest(ResourceLoadInfo&& loadInfo, WebCo
+@@ -16131,20 +16570,24 @@ void WebPageProxy::resourceLoadDidSendRequest(ResourceLoadInfo&& loadInfo, WebCo
  
  void WebPageProxy::resourceLoadDidPerformHTTPRedirection(ResourceLoadInfo&& loadInfo, WebCore::ResourceResponse&& response, WebCore::ResourceRequest&& request)
  {
@@ -252839,7 +253131,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..9eb663eb3b2403d47baafce6e0e1b6ba
      if (RefPtr webExtensionController = this->webExtensionController()) {
          loadInfo.parentFrameIsMainFrame = isParentFrameMainFrame(loadInfo, mainFrame());
          webExtensionController->resourceLoadDidReceiveChallenge(identifier(), loadInfo, challenge);
-@@ -16157,20 +16587,24 @@ void WebPageProxy::resourceLoadDidReceiveChallenge(ResourceLoadInfo&& loadInfo,
+@@ -16157,20 +16600,24 @@ void WebPageProxy::resourceLoadDidReceiveChallenge(ResourceLoadInfo&& loadInfo,
  
  void WebPageProxy::resourceLoadDidReceiveResponse(ResourceLoadInfo&& loadInfo, WebCore::ResourceResponse&& response)
  {
@@ -252866,7 +253158,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..9eb663eb3b2403d47baafce6e0e1b6ba
      if (RefPtr webExtensionController = this->webExtensionController()) {
          loadInfo.parentFrameIsMainFrame = isParentFrameMainFrame(loadInfo, mainFrame());
          webExtensionController->resourceLoadDidCompleteWithError(identifier(), loadInfo, response, error);
-@@ -17214,6 +17648,26 @@ void WebPageProxy::checkSpellingOfString(const String& text, CompletionHandler<v
+@@ -17214,6 +17661,26 @@ void WebPageProxy::checkSpellingOfString(const String& text, CompletionHandler<v
      completionHandler(misspellingLocation, misspellingLength);
  }
  
@@ -252893,7 +253185,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..9eb663eb3b2403d47baafce6e0e1b6ba
  void WebPageProxy::checkGrammarOfString(const String& text, CompletionHandler<void(Vector<WebCore::GrammarDetail>&&, int32_t badGrammarLocation, int32_t badGrammarLength)>&& completionHandler)
  {
      Vector<GrammarDetail> grammarDetails;
-@@ -18470,6 +18924,10 @@ void WebPageProxy::resetState(ResetStateReason resetStateReason)
+@@ -18470,6 +18937,10 @@ void WebPageProxy::resetState(ResetStateReason resetStateReason)
      m_webDeviceOrientationUpdateProviderProxy = nullptr;
  #endif
  
@@ -252904,7 +253196,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..9eb663eb3b2403d47baafce6e0e1b6ba
      for (Ref editCommand : std::exchange(m_editCommandSet, { }))
          editCommand->invalidate();
  
-@@ -18496,7 +18954,7 @@ void WebPageProxy::resetState(ResetStateReason resetStateReason)
+@@ -18496,7 +18967,7 @@ void WebPageProxy::resetState(ResetStateReason resetStateReason)
      resetSpeechSynthesizer();
  #endif
  
@@ -252913,7 +253205,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..9eb663eb3b2403d47baafce6e0e1b6ba
      protect(protect(websiteDataStore())->authenticatorManager())->cancelRequest(m_webPageID, std::nullopt);
  #endif
  
-@@ -18551,6 +19009,13 @@ void WebPageProxy::resetStateAfterProcessExited(ProcessTerminationReason termina
+@@ -18551,6 +19022,13 @@ void WebPageProxy::resetStateAfterProcessExited(ProcessTerminationReason termina
  {
      RefPtr protectedPageClient { pageClient() };
  
@@ -252927,7 +253219,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..9eb663eb3b2403d47baafce6e0e1b6ba
  #if ASSERT_ENABLED
      // FIXME: It's weird that resetStateAfterProcessExited() is called even though the process is launching.
      if (terminationReason != ProcessTerminationReason::NavigationSwap)
-@@ -18965,9 +19430,9 @@ WebPageCreationParameters WebPageProxy::creationParameters(WebProcessProxy& proc
+@@ -18965,9 +19443,9 @@ WebPageCreationParameters WebPageProxy::creationParameters(WebProcessProxy& proc
      parameters.hasResourceLoadClient = !!m_resourceLoadClient;
      parameters.portsForUpgradingInsecureSchemeForTesting = m_configuration->portsForUpgradingInsecureSchemeForTesting();
  
@@ -252940,7 +253232,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..9eb663eb3b2403d47baafce6e0e1b6ba
  
      if (RefPtr weakWebExtensionController = m_weakWebExtensionController.get())
          parameters.webExtensionControllerParameters = weakWebExtensionController->parameters(m_configuration, process);
-@@ -19509,6 +19974,16 @@ void WebPageProxy::queryPermission(const ClientOrigin& clientOrigin, const Permi
+@@ -19509,6 +19987,16 @@ void WebPageProxy::queryPermission(const ClientOrigin& clientOrigin, const Permi
          name = "screen-wake-lock"_s;
          shouldChangeDeniedToPrompt = false;
      }
@@ -252957,21 +253249,22 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..9eb663eb3b2403d47baafce6e0e1b6ba
  
      if (name.isNull()) {
          completionHandler({ });
-@@ -19613,6 +20088,13 @@ void WebPageProxy::willStartCapture(UserMediaPermissionRequestProxy& request, Co
+@@ -19613,6 +20101,14 @@ void WebPageProxy::willStartCapture(UserMediaPermissionRequestProxy& request, Co
  
      activateMediaStreamCaptureInPage();
  
 +#if ENABLE(MEDIA_STREAM) && PLATFORM(HAIKU)
 +    // The browser records for the frame's web process what it was granted
-+    // (Summit #525), as the GPU process does on Cocoa.
++    // (Summit #525), for the frame's page while it shows the origin that
++    // was granted (#691).
 +    if (RefPtr frame = WebFrameProxy::webFrame(request.frameID()))
-+        UserMediaCaptureProxyHaiku::allowCapture(frame->process(), request.requiresAudioCapture(), request.requiresVideoCapture(), request.requiresDisplayCapture());
++        UserMediaCaptureProxyHaiku::allowCapture(frame->process(), *frame, request);
 +#endif
 +
  #if ENABLE(GPU_PROCESS)
      Ref preferences = m_preferences;
      if (!preferences->captureVideoInGPUProcessEnabled() && !preferences->captureAudioInGPUProcessEnabled())
-@@ -19651,6 +20133,58 @@ void WebPageProxy::microphoneMuteStatusChanged(bool isMuting)
+@@ -19651,6 +20147,58 @@ void WebPageProxy::microphoneMuteStatusChanged(bool isMuting)
      setMuted(mutedState, FromApplication::No);
  }
  
@@ -253030,7 +253323,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..9eb663eb3b2403d47baafce6e0e1b6ba
  void WebPageProxy::requestUserMediaPermissionForFrame(IPC::Connection& connection, UserMediaRequestIdentifier userMediaID, FrameInfoData&& frameInfo, IPC::Untrusted<WebCore::SecurityOriginData>&& untrustedUserMediaDocumentOriginIdentifier, IPC::Untrusted<WebCore::SecurityOriginData>&& untrustedTopLevelDocumentOriginIdentifier, MediaStreamRequest&& request)
  {
      Ref validationProcess = WebProcessProxy::fromConnection(connection);
-@@ -19662,6 +20196,11 @@ void WebPageProxy::requestUserMediaPermissionForFrame(IPC::Connection& connectio
+@@ -19662,6 +20210,11 @@ void WebPageProxy::requestUserMediaPermissionForFrame(IPC::Connection& connectio
      MESSAGE_CHECK(process, frame);
      MESSAGE_CHECK(process, frame->page() == this);
  
@@ -253042,7 +253335,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..9eb663eb3b2403d47baafce6e0e1b6ba
  #if PLATFORM(MAC)
      CoreAudioCaptureDeviceManager::singleton().setFilterTapEnabledDevices(!protect(preferences())->captureAudioInGPUProcessEnabled());
  #endif
-@@ -23095,7 +23634,13 @@ void WebPageProxy::decidePolicyForSOAuthorizationLoad(const String& extension, C
+@@ -23095,7 +23648,13 @@ void WebPageProxy::decidePolicyForSOAuthorizationLoad(const String& extension, C
  #if ENABLE(WEB_AUTHN)
  void WebPageProxy::setMockWebAuthenticationConfiguration(MockWebAuthenticationConfiguration&& configuration)
  {
@@ -253056,7 +253349,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..9eb663eb3b2403d47baafce6e0e1b6ba
  }
  #endif
  
-@@ -24297,6 +24842,14 @@ INSTANTIATE_SEND_TO_PROCESS_CONTAINING_FRAME(WebPage::TogglePDFAccessibilityDisp
+@@ -24297,6 +24856,14 @@ INSTANTIATE_SEND_TO_PROCESS_CONTAINING_FRAME(WebPage::TogglePDFAccessibilityDisp
  #endif
  #if ENABLE(MEDIA_STREAM)
  INSTANTIATE_SEND_TO_PROCESS_CONTAINING_FRAME(WebPage::UserMediaAccessWasDenied);
@@ -265088,10 +265381,10 @@ index 0000000000000000000000000000000000000000..b17f322d99481d5e995f8cf96b4901d4
 +}
 diff --git a/Source/WebKit/UIProcess/haiku/UserMediaCaptureProxyHaiku.cpp b/Source/WebKit/UIProcess/haiku/UserMediaCaptureProxyHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..6f41dca5a9d07796d339de19e3c541309b48d04f
+index 0000000000000000000000000000000000000000..4d1e463edbc444608cb71d769196c95638a2e298
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/UserMediaCaptureProxyHaiku.cpp
-@@ -0,0 +1,424 @@
+@@ -0,0 +1,544 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -265103,6 +265396,9 @@ index 0000000000000000000000000000000000000000..6f41dca5a9d07796d339de19e3c54130
 +#include "MediaCaptureHaiku.h"
 +#include "RemoteCaptureHaikuMessages.h"
 +#include "UserMediaCaptureProxyHaikuMessages.h"
++#include "UserMediaPermissionRequestProxy.h"
++#include "WebFrameProxy.h"
++#include "WebPageProxy.h"
 +#include "WebProcessProxy.h"
 +#include <WebCore/HaikuAudioData.h>
 +#include <WebCore/HaikuCaptureNode.h>
@@ -265140,9 +265436,9 @@ index 0000000000000000000000000000000000000000..6f41dca5a9d07796d339de19e3c54130
 +    WTF_MAKE_TZONE_ALLOCATED_INLINE(UserMediaCaptureSourceProxyHaiku);
 +    WTF_OVERRIDE_DELETE_FOR_CHECKED_PTR(UserMediaCaptureSourceProxyHaiku);
 +public:
-+    static Ref<UserMediaCaptureSourceProxyHaiku> create(RealtimeMediaSourceIdentifier identifier, Ref<IPC::Connection>&& connection, Ref<RealtimeMediaSource>&& source)
++    static Ref<UserMediaCaptureSourceProxyHaiku> create(RealtimeMediaSourceIdentifier identifier, Ref<IPC::Connection>&& connection, Ref<RealtimeMediaSource>&& source, PageIdentifier page, CaptureDevice::DeviceType type)
 +    {
-+        return adoptRef(*new UserMediaCaptureSourceProxyHaiku(identifier, WTF::move(connection), WTF::move(source)));
++        return adoptRef(*new UserMediaCaptureSourceProxyHaiku(identifier, WTF::move(connection), WTF::move(source), page, type));
 +    }
 +
 +    ~UserMediaCaptureSourceProxyHaiku()
@@ -265152,6 +265448,8 @@ index 0000000000000000000000000000000000000000..6f41dca5a9d07796d339de19e3c54130
 +    }
 +
 +    RealtimeMediaSource& source() { return m_source; }
++    PageIdentifier page() const { return m_page; }
++    CaptureDevice::DeviceType deviceType() const { return m_deviceType; }
 +
 +    void start()
 +    {
@@ -265178,6 +265476,16 @@ index 0000000000000000000000000000000000000000..6f41dca5a9d07796d339de19e3c54130
 +        m_source->requestToEnd(*this);
 +    }
 +
++    // What the source was granted for has ended (Summit #691): the web
++    // process learns that it stopped, and the device is let go of.
++    void revoke()
++    {
++        if (m_isEnded)
++            return;
++        m_connection->send(Messages::RemoteCaptureHaiku::SourceStopped(m_identifier, false), 0);
++        end();
++    }
++
 +    void releaseVideoBuffer(uint32_t slot)
 +    {
 +        Locker locker { m_videoLock };
@@ -265193,10 +265501,12 @@ index 0000000000000000000000000000000000000000..6f41dca5a9d07796d339de19e3c54130
 +    void setDidBeginCheckedPtrDeletion() final { CanMakeCheckedPtr::setDidBeginCheckedPtrDeletion(); }
 +
 +private:
-+    UserMediaCaptureSourceProxyHaiku(RealtimeMediaSourceIdentifier identifier, Ref<IPC::Connection>&& connection, Ref<RealtimeMediaSource>&& source)
++    UserMediaCaptureSourceProxyHaiku(RealtimeMediaSourceIdentifier identifier, Ref<IPC::Connection>&& connection, Ref<RealtimeMediaSource>&& source, PageIdentifier page, CaptureDevice::DeviceType type)
 +        : m_identifier(identifier)
 +        , m_connection(WTF::move(connection))
 +        , m_source(WTF::move(source))
++        , m_page(page)
++        , m_deviceType(type)
 +    {
 +        m_source->addObserver(*this);
 +    }
@@ -265318,6 +265628,8 @@ index 0000000000000000000000000000000000000000..6f41dca5a9d07796d339de19e3c54130
 +    const RealtimeMediaSourceIdentifier m_identifier;
 +    const Ref<IPC::Connection> m_connection;
 +    const Ref<RealtimeMediaSource> m_source;
++    const PageIdentifier m_page;
++    const CaptureDevice::DeviceType m_deviceType;
 +    bool m_isObservingMedia { false };
 +    bool m_isEnded { false };
 +
@@ -265337,10 +265649,33 @@ index 0000000000000000000000000000000000000000..6f41dca5a9d07796d339de19e3c54130
 +    return proxies;
 +}
 +
-+void UserMediaCaptureProxyHaiku::allowCapture(WebProcessProxy& process, bool audio, bool video, bool display)
++// The origin of the document a frame shows, as far as the browser knows: a
++// frame showing about:blank or about:srcdoc has its parent's.
++static SecurityOriginData frameOrigin(const WebFrameProxy& frame)
 +{
++    const WebFrameProxy* current = &frame;
++    while (current->url().protocolIsAbout() && current->parentFrame())
++        current = current->parentFrame();
++    return SecurityOriginData::fromURLWithoutStrictOpaqueness(current->url());
++}
++
++void UserMediaCaptureProxyHaiku::allowCapture(WebProcessProxy& process, WebFrameProxy& frame, const UserMediaPermissionRequestProxy& request)
++{
++    bool audio = request.requiresAudioCapture();
++    bool video = request.requiresVideoCapture();
++    bool display = request.requiresDisplayCapture();
 +    if (!captureInUIProcessHaiku() || (!audio && !video && !display))
 +        return;
++    RefPtr page = frame.page();
++    if (!page || &frame.process() != &process)
++        return;
++    // A request of a web page the frame no longer shows grants nothing.
++    auto origin = frameOrigin(frame);
++    auto requestOrigin = request.userMediaDocumentSecurityOrigin().data();
++    if (requestOrigin.protocol() == "https"_s || requestOrigin.protocol() == "http"_s) {
++        if (requestOrigin != origin)
++            return;
++    }
 +    // The media services keep a device connected to the nodes of a program
 +    // that ended: the browser lets go of its devices as it exits, as web
 +    // processes did (WebProcess.cpp).
@@ -265355,11 +265690,43 @@ index 0000000000000000000000000000000000000000..6f41dca5a9d07796d339de19e3c54130
 +        process.addMessageReceiver(Messages::UserMediaCaptureProxyHaiku::messageReceiverName(), *proxy);
 +        return proxy;
 +    }).iterator->value;
-+    // Granted for the life of the process, as with the GPU process on
-+    // Cocoa (GPUConnectionToWebProcess::updateCaptureAccess).
-+    proxy->m_allowsAudio |= audio;
-+    proxy->m_allowsVideo |= video;
-+    proxy->m_allowsDisplay |= display;
++    // Cocoa's GPU process grants capture to the whole web process for its
++    // life (GPUConnectionToWebProcess::updateCaptureAccess). Here it holds
++    // for the page and frame that asked while the frame shows the origin
++    // that was granted (Summit #691).
++    auto pageID = page->webPageIDInProcess(process);
++    for (auto& grant : proxy->m_grants) {
++        if (grant.page == pageID && grant.frame == frame.frameID() && grant.origin == origin) {
++            grant.audio |= audio;
++            grant.video |= video;
++            grant.display |= display;
++            return;
++        }
++    }
++    proxy->m_grants.append({ pageID, frame.frameID(), WTF::move(origin), audio, video, display });
++}
++
++void UserMediaCaptureProxyHaiku::documentChanged(WebProcessProxy& process, FrameIdentifier frameID, bool isMainFrame)
++{
++    auto iterator = captureProxies().find(process.coreProcessIdentifier());
++    if (iterator == captureProxies().end())
++        return;
++    auto& proxy = *iterator->value;
++
++    // A new document in the main frame ends what any frame of the page was
++    // granted.
++    std::optional<PageIdentifier> page;
++    if (isMainFrame) {
++        if (RefPtr frame = WebFrameProxy::webFrame(frameID); frame && frame->page())
++            page = frame->page()->webPageIDInProcess(process);
++        for (auto& grant : proxy.m_grants) {
++            if (grant.frame == frameID)
++                page = grant.page;
++        }
++    }
++    proxy.revoke([&](const Grant& grant) {
++        return grant.frame == frameID || (page && grant.page == *page);
++    });
 +}
 +
 +void UserMediaCaptureProxyHaiku::processEnded(WebProcessProxy& process)
@@ -265401,20 +265768,59 @@ index 0000000000000000000000000000000000000000..6f41dca5a9d07796d339de19e3c54130
 +#endif
 +}
 +
-+bool UserMediaCaptureProxyHaiku::allows(CaptureDevice::DeviceType type) const
++bool UserMediaCaptureProxyHaiku::isCurrent(const Grant& grant) const
 +{
-+    switch (type) {
-+    case CaptureDevice::DeviceType::Microphone:
-+        return m_allowsAudio;
-+    case CaptureDevice::DeviceType::Camera:
-+        return m_allowsVideo;
-+    case CaptureDevice::DeviceType::Screen:
-+    case CaptureDevice::DeviceType::Window:
-+    case CaptureDevice::DeviceType::SystemAudio:
-+        return m_allowsDisplay;
-+    default:
++    RefPtr frame = WebFrameProxy::webFrame(grant.frame);
++    if (!frame || &frame->process() != m_process.ptr())
 +        return false;
++    RefPtr page = frame->page();
++    if (!page || page->webPageIDInProcess(m_process.get()) != grant.page)
++        return false;
++    return frameOrigin(*frame) == grant.origin;
++}
++
++bool UserMediaCaptureProxyHaiku::allows(PageIdentifier page, CaptureDevice::DeviceType type) const
++{
++    for (auto& grant : m_grants) {
++        if (grant.page != page || !isCurrent(grant))
++            continue;
++        switch (type) {
++        case CaptureDevice::DeviceType::Microphone:
++            if (grant.audio)
++                return true;
++            break;
++        case CaptureDevice::DeviceType::Camera:
++            if (grant.video)
++                return true;
++            break;
++        case CaptureDevice::DeviceType::Screen:
++        case CaptureDevice::DeviceType::Window:
++        case CaptureDevice::DeviceType::SystemAudio:
++            if (grant.display)
++                return true;
++            break;
++        default:
++            break;
++        }
 +    }
++    return false;
++}
++
++void UserMediaCaptureProxyHaiku::revoke(const Function<bool(const Grant&)>& shouldRevoke)
++{
++    m_grants.removeAllMatching([&](auto& grant) {
++        return shouldRevoke(grant) || !isCurrent(grant);
++    });
++    // The sources no grant covers any more stop.
++    Vector<Ref<UserMediaCaptureSourceProxyHaiku>> revoked;
++    m_sources.removeIf([&](auto& entry) {
++        if (allows(entry.value->page(), entry.value->deviceType()))
++            return false;
++        revoked.append(entry.value.copyRef());
++        return true;
++    });
++    for (auto& source : revoked)
++        source->revoke();
 +}
 +
 +#define MESSAGE_CHECK(assertion) MESSAGE_CHECK_BASE(assertion, connection.get())
@@ -265424,7 +265830,7 @@ index 0000000000000000000000000000000000000000..6f41dca5a9d07796d339de19e3c54130
 +{
 +    Ref connection = m_process->connection();
 +    MESSAGE_CHECK_COMPLETION(!m_sources.contains(identifier), callback(false, CaptureSourceError { "The source exists"_s, MediaAccessDenialReason::InvalidAccess }, { }, { }));
-+    if (!allows(device.type()) || (windowContentOnly && device.type() != CaptureDevice::DeviceType::Window)) {
++    if (!allows(pageIdentifier, device.type()) || (windowContentOnly && device.type() != CaptureDevice::DeviceType::Window)) {
 +        callback(false, CaptureSourceError { "Request is not allowed"_s, MediaAccessDenialReason::PermissionDenied }, { }, { });
 +        return;
 +    }
@@ -265440,7 +265846,7 @@ index 0000000000000000000000000000000000000000..6f41dca5a9d07796d339de19e3c54130
 +        return;
 +    }
 +
-+    auto proxy = UserMediaCaptureSourceProxyHaiku::create(identifier, WTF::move(connection), sourceOrError.source());
++    auto proxy = UserMediaCaptureSourceProxyHaiku::create(identifier, WTF::move(connection), sourceOrError.source(), pageIdentifier, device.type());
 +    m_sources.add(identifier, proxy);
 +    Ref source = proxy->source();
 +    source->whenReady([proxy = WTF::move(proxy), callback = WTF::move(callback)](CaptureSourceError&& error) mutable {
@@ -265452,8 +265858,15 @@ index 0000000000000000000000000000000000000000..6f41dca5a9d07796d339de19e3c54130
 +
 +void UserMediaCaptureProxyHaiku::startProducingData(RealtimeMediaSourceIdentifier identifier)
 +{
-+    if (RefPtr proxy = m_sources.get(identifier))
-+        proxy->start();
++    RefPtr proxy = m_sources.get(identifier);
++    if (!proxy)
++        return;
++    // The frame may show another site by now.
++    if (!allows(proxy->page(), proxy->deviceType())) {
++        revoke([](auto&) { return false; });
++        return;
++    }
++    proxy->start();
 +}
 +
 +void UserMediaCaptureProxyHaiku::stopProducingData(RealtimeMediaSourceIdentifier identifier)
@@ -265518,10 +265931,10 @@ index 0000000000000000000000000000000000000000..6f41dca5a9d07796d339de19e3c54130
 +#endif // ENABLE(MEDIA_STREAM) && PLATFORM(HAIKU)
 diff --git a/Source/WebKit/UIProcess/haiku/UserMediaCaptureProxyHaiku.h b/Source/WebKit/UIProcess/haiku/UserMediaCaptureProxyHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..4c1ec6a14a32af321b45354287c9ceaee2839bcb
+index 0000000000000000000000000000000000000000..708726899e48a25f7c2932e73eab474f071e4844
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/UserMediaCaptureProxyHaiku.h
-@@ -0,0 +1,78 @@
+@@ -0,0 +1,98 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#pragma once
 +
@@ -265529,13 +265942,17 @@ index 0000000000000000000000000000000000000000..4c1ec6a14a32af321b45354287c9ceae
 +
 +#include "MessageReceiver.h"
 +#include <WebCore/CaptureDevice.h>
++#include <WebCore/FrameIdentifier.h>
 +#include <WebCore/MediaConstraintType.h>
 +#include <WebCore/PageIdentifier.h>
 +#include <WebCore/RealtimeMediaSourceIdentifier.h>
++#include <WebCore/SecurityOriginData.h>
 +#include <span>
 +#include <wtf/CompletionHandler.h>
++#include <wtf/Function.h>
 +#include <wtf/HashMap.h>
 +#include <wtf/TZoneMalloc.h>
++#include <wtf/Vector.h>
 +#include <wtf/WeakRef.h>
 +
 +namespace WebCore {
@@ -265549,6 +265966,8 @@ index 0000000000000000000000000000000000000000..4c1ec6a14a32af321b45354287c9ceae
 +namespace WebKit {
 +
 +class UserMediaCaptureSourceProxyHaiku;
++class UserMediaPermissionRequestProxy;
++class WebFrameProxy;
 +class WebProcessProxy;
 +
 +// The captures of one web process, recorded in the browser (Summit #525):
@@ -265561,8 +265980,13 @@ index 0000000000000000000000000000000000000000..4c1ec6a14a32af321b45354287c9ceae
 +class UserMediaCaptureProxyHaiku final : public IPC::MessageReceiver {
 +    WTF_MAKE_TZONE_ALLOCATED(UserMediaCaptureProxyHaiku);
 +public:
-+    // A page of `process` was granted these kinds of capture.
-+    static void allowCapture(WebProcessProxy&, bool audio, bool video, bool display);
++    // A document of `process` was granted capture (`request`, in `frame`).
++    // The grant holds for that page only while the frame shows that
++    // document's origin (Summit #691).
++    static void allowCapture(WebProcessProxy&, WebFrameProxy&, const UserMediaPermissionRequestProxy&);
++    // The frame shows another document now: what its earlier document was
++    // granted ends, and with a main frame what the whole page was granted.
++    static void documentChanged(WebProcessProxy&, WebCore::FrameIdentifier, bool isMainFrame);
 +    // The process exited or is going away: its captures stop.
 +    static void processEnded(WebProcessProxy&);
 +
@@ -265587,13 +266011,22 @@ index 0000000000000000000000000000000000000000..4c1ec6a14a32af321b45354287c9ceae
 +    void releaseVideoBuffer(WebCore::RealtimeMediaSourceIdentifier, uint32_t slot);
 +    void echoReference(std::span<const float>);
 +
-+    bool allows(WebCore::CaptureDevice::DeviceType) const;
++    struct Grant {
++        WebCore::PageIdentifier page;
++        WebCore::FrameIdentifier frame;
++        WebCore::SecurityOriginData origin;
++        bool audio { false };
++        bool video { false };
++        bool display { false };
++    };
++
++    bool isCurrent(const Grant&) const;
++    bool allows(WebCore::PageIdentifier, WebCore::CaptureDevice::DeviceType) const;
++    void revoke(const Function<bool(const Grant&)>&);
 +    void stopAll();
 +
 +    WeakRef<WebProcessProxy> m_process;
-+    bool m_allowsAudio { false };
-+    bool m_allowsVideo { false };
-+    bool m_allowsDisplay { false };
++    Vector<Grant> m_grants;
 +    HashMap<WebCore::RealtimeMediaSourceIdentifier, Ref<UserMediaCaptureSourceProxyHaiku>> m_sources;
 +};
 +
@@ -267254,10 +267687,10 @@ index 0000000000000000000000000000000000000000..638c14c0e12f050e1731766bb41fb0f6
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/haiku/WebView.cpp b/Source/WebKit/UIProcess/haiku/WebView.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..128dc316b8d9ad65548d157d187cd7e93dd28b58
+index 0000000000000000000000000000000000000000..77aece770bcc3922da0f16811a7761d52007c15d
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/WebView.cpp
-@@ -0,0 +1,4553 @@
+@@ -0,0 +1,4554 @@
 +/*
 + * Copyright (C) 2013 Intel Corporation. All rights reserved.
 + *
@@ -270358,15 +270791,16 @@ index 0000000000000000000000000000000000000000..128dc316b8d9ad65548d157d187cd7e9
 +#endif
 +
 +// A Command key press the page left alone goes back to the host, which
-+// gave it to the page before its own shortcuts (B_WEBKIT_KEY_NOT_HANDLED).
++// gave it to the page before its own shortcuts (B_WEBKIT_KEY_NOT_HANDLED), or
++// the page used it (B_WEBKIT_KEY_HANDLED).
 +void WebView::doneWithKeyEvent(const NativeWebKeyboardEvent& event, bool handled)
 +{
-+    if (handled || event.type() != WebEventType::KeyDown || m_state->closed)
++    if (event.type() != WebEventType::KeyDown || m_state->closed)
 +        return;
 +    const BMessage* native = event.nativeEvent();
 +    if (!native || native->what != B_KEY_DOWN || !(native->GetInt32("modifiers", 0) & B_COMMAND_KEY))
 +        return;
-+    BMessage message(B_WEBKIT_KEY_NOT_HANDLED);
++    BMessage message(handled ? B_WEBKIT_KEY_HANDLED : B_WEBKIT_KEY_NOT_HANDLED);
 +    message.AddMessage("message", native);
 +    sendToHostHaiku(m_state, message);
 +}
