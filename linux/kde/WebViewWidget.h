@@ -95,6 +95,7 @@ protected:
 private:
     void queueFrame(WPEBuffer*);
     void flushPending();
+    void keepPending();
     void frameSwapped();
     void flushRendered();
     void sendButton(QMouseEvent*, bool down);

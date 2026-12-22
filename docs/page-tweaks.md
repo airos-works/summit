@@ -75,8 +75,10 @@ page's next load.
 - air/OS: `src/ui/BrowserWindowPageTweaks.cpp` and `src/ui/PageTweaksPanel.cpp`.
 - GNOME and KDE (`linux/common/Look.cpp`, `linux/*/BrowserWindowLook.cpp`):
   `WebKitUserStyleSheet` and `WebKitUserScript` with an allow list, in the
-  page's world. WPE has no text-only zoom of its own, so there the text
-  size zooms the whole page unless View › Zoom Text Only is on. A change
+  page's world. The text size is the page's text zoom beside its page zoom
+  (`webkit_summit_web_view_set_text_zoom()`, found with `dlsym`: with an
+  engine older than #695 it zooms the whole page); with View › Zoom Text
+  Only both multiply into the text's zoom. A change
   also runs the script once in the host's open pages; turning a scripted
   tweak off takes effect at the next load.
 

@@ -242,7 +242,24 @@ void WebViewWidget::queueFrame(WPEBuffer* buffer)
     }
     m_pending = WPE_BUFFER(g_object_ref(buffer));
     summit::desktop::frames::Delivered(m_view);
+    if (window()->property("summitPagesOccluded").toBool())
+        keepPending();
     update();
+}
+
+// The window is out of view and does not paint: the frame counts as shown, and
+// is what it shows first when it is back. Dropped, the engine would think it
+// is on screen and the window show the one before, stretched if it was resized.
+void WebViewWidget::keepPending()
+{
+    flushRendered();
+    if (!m_pending)
+        return;
+    releaseBuffer(m_view, m_previous);
+    releaseBuffer(m_view, m_current);
+    m_current = std::exchange(m_pending, nullptr);
+    summit::desktop::frames::Shown(m_view);
+    summit::desktop::frames::Acknowledge(m_view, m_current);
 }
 
 void WebViewWidget::initializeGL()
@@ -641,12 +658,12 @@ void WebViewWidget::setWindowOccluded(QWidget* window, bool occluded)
         if (!widget->m_view || !widget->isVisible() || widget->window() != window)
             continue;
         if (occluded) {
-            // As a hide: the frame on the way is let go; the widget keeps
-            // the last one.
             wpe_view_unmap(widget->m_view);
-            widget->flushPending();
-        } else
+            widget->keepPending();
+        } else {
             wpe_view_map(widget->m_view);
+            widget->update();
+        }
     }
 }
 

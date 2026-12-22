@@ -1447,6 +1447,12 @@ static void widgetSizeAllocate(GtkWidget* gtkWidget, int width, int height, int 
     gtk_widget_allocate(widget->offload, pageWidth, pageHeight, -1, transform);
     if (widget->view && pageWidth > 0 && pageHeight > 0 && (wpe_view_get_width(widget->view) != pageWidth || wpe_view_get_height(widget->view) != pageHeight))
         wpe_view_resized(widget->view, pageWidth, pageHeight);
+    // The page's menus are this widget's popovers: GTK leaves it to their
+    // parent to size them again, without which a menu's last item was cut.
+    for (auto* child = gtk_widget_get_first_child(gtkWidget); child; child = gtk_widget_get_next_sibling(child)) {
+        if (GTK_IS_POPOVER(child))
+            gtk_popover_present(GTK_POPOVER(child));
+    }
 }
 
 static void widgetSnapshot(GtkWidget* gtkWidget, GtkSnapshot* snapshot)

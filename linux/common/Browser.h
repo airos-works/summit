@@ -832,6 +832,10 @@ public:
     const summit::TabTiling* shownTiling() const;
     // Shown: the selected tab or a tile beside it.
     bool onScreen(const Tab&) const;
+    // And its window in view too (not minimised or suspended), or in the
+    // Picture in Picture window: what its time unused and the busy-tab
+    // notice go by (#626, #640).
+    bool onScreenNow(const Tab&) const;
     // tab beside anchor (into anchor's tiling, out of any other); empty or
     // why not.
     std::string tile(Tab& tab, Tab& anchor, summit::TileSide side = summit::TileSide::Right);
@@ -2278,6 +2282,15 @@ private:
     GCancellable* fUPowerCancellable = nullptr;
     GObject* fPowerProfileMonitor = nullptr;
     summit::energy::BusyMonitor fBusyTabs;
+    // The busy-tab notices up: taken down when their tabs are shown,
+    // unloaded or closed (busyNoticesChanged).
+    struct BusyNotice {
+        std::string text;
+        uint64_t window = 0;
+        std::vector<uint64_t> tabs;
+    };
+    std::vector<BusyNotice> fBusyNotices;
+    void busyNoticesChanged();
     uint64_t fEnergyFormCheck = 0;
     int64_t fEnergyFormCheckAt = 0;
     // url: the page a navigation goes to, whose site may have its own user

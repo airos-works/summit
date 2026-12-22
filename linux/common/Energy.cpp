@@ -100,10 +100,14 @@ struct FormQuery {
 
 } // namespace
 
+static std::string BusyText(const std::string& site, double cores)
+{
+    return site + " is using a lot of power in a background tab (" + energy::CpuText(cores) + " of a processor core for two minutes).";
+}
+
 void WindowDelegate::busyTabWarning(const std::string& site, const std::vector<uint64_t>& tabs, double cores)
 {
-    const std::string text = site + " is using a lot of power in a background tab (" + energy::CpuText(cores)
-        + " of a processor core for two minutes).";
+    const std::string text = BusyText(site, cores);
     auto answer = [site, tabs](const char* action) {
         return [site, tabs, action] { Browser::shared().answerBusyTabs(site, tabs, action); };
     };
@@ -254,10 +258,11 @@ void Browser::energyTick()
         updateEnergySaver();
     for (const auto& window : fWindows)
         for (const auto& tab : window->tabs())
-            if (window->onScreen(*tab))
+            if (window->onScreenNow(*tab))
                 tab->fLastOnScreen = now;
     checkBusyTabs(now);
     checkMemory(now);
+    busyNoticesChanged();
     if (energySaving())
         unloadUnusedTabs(now);
 }
@@ -277,7 +282,7 @@ void Browser::checkBusyTabs(int64_t now)
             if (info.pid <= 0)
                 continue;
             info.url = tab->url();
-            info.hidden = !window->onScreen(*tab);
+            info.hidden = !window->onScreenNow(*tab);
             info.hiddenSince = tab->energyLastUsed();
             // Never private or off-the-record pages (nothing is said about
             // them), nor those playing sound, capturing, or kept awake.
@@ -306,8 +311,29 @@ void Browser::checkBusyTabs(int64_t now)
         if (!first || !first->window().delegate())
             continue;
         g_message("Summit: a background tab uses %.0f%% of a core (busy-tab notice)", warning.cores * 100);
-        first->window().delegate()->busyTabWarning(warning.site, warning.tabs, warning.cores);
+        // In a window that can be seen, when the tab's own is minimised.
+        Window* window = &first->window();
+        for (const auto& other : fWindows)
+            if (window->fCovered && !other->fCovered && !other->isPrivate() && other->webApp().empty() && other->delegate())
+                window = other.get();
+        fBusyNotices.push_back({ BusyText(warning.site, warning.cores), window->id(), warning.tabs });
+        window->delegate()->busyTabWarning(warning.site, warning.tabs, warning.cores);
     }
+}
+
+void Browser::busyNoticesChanged()
+{
+    std::erase_if(fBusyNotices, [this](const BusyNotice& notice) {
+        if (std::any_of(notice.tabs.begin(), notice.tabs.end(), [this](uint64_t id) {
+                const Tab* tab = findTab(id);
+                return tab && tab->view() && !tab->window().onScreenNow(*tab);
+            }))
+            return false;
+        for (const auto& window : fWindows)
+            if (window->id() == notice.window && window->delegate())
+                window->delegate()->dismissNotice(notice.text);
+        return true;
+    });
 }
 
 void Browser::answerBusyTabs(const std::string& site, const std::vector<uint64_t>& tabs, const std::string& action)

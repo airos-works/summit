@@ -304,6 +304,7 @@ protected:
     void roundTorSize();
     bool m_torSized = false;
     void reportCoverage();
+    bool m_wasExposed = false;
     void changeEvent(QEvent*) override;
     bool eventFilter(QObject*, QEvent*) override;
     // A tab dragged from the strip onto the page (as air/OS): this window's
@@ -468,6 +469,10 @@ private:
     QWidget* m_mediaCards = nullptr; // at the sidebar's foot
     // The extension's theme, which website colours (#643) are put into.
     desktop::ExtensionTheme m_extensionTheme;
+    // The toolbar's and the selected tab's one-colour icons in the text colour
+    // of a coloured toolbar (#695); invalid: the desktop's own.
+    void tintIcons();
+    QColor m_toolbarInk, m_tabInk;
     // Spaces (#685, BrowserWindowSpaces.cpp): the marks at the sidebar's
     // foot, View › Spaces, a space's menu and the name dialog.
     void installSpaces();

@@ -38,7 +38,10 @@ processor core for two minutes)", with:
 
 Tabs playing sound, capturing, in Picture in Picture, in private windows or
 off the record, and kept-awake sites are never named. The notice goes when
-its tabs are shown, closed or unloaded. Preferences › Browsing › Energy
+its tabs are shown, closed or unloaded. On Linux the selected tab of a
+window out of view (minimised, or suspended by the Wayland compositor, as on
+another workspace) is out of sight too, and its notice shows in a window that
+is in view (#695). Preferences › Browsing › Energy
 turns it off ("Tell me when a background tab keeps using a lot of power").
 
 **What it costs.** Each window samples its tabs' web processes every 10 s

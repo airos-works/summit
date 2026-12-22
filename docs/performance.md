@@ -268,9 +268,13 @@ suspends (`GDK_TOPLEVEL_STATE_SUSPENDED`, xdg-shell's suspended state, GTK
 by the same rules as air/OS (`Browser::setWindowCovered`, a second's wait,
 the same exceptions): its page views are unmapped, so the pages are hidden
 (`document.visibilityState`, throttled timers) as well as not drawn, and
-the widgets keep their last frame. On KDE only the minimised state counts:
-`QWindow::isExposed()` stayed false after a restore on X11 until something
-painted, which left pages unmapped. Neither headless compositor above sent
+the widgets keep their last frame. On KDE under X11 only the minimised state
+counts: `QWindow::isExposed()` stayed false after a restore there until
+something painted, which left pages unmapped. Under Wayland Qt forgets the
+minimised state at once, so there a window that is no longer exposed counts
+(#695): Qt says so when the compositor suspends the window or stops asking
+it for frames (checked with a window on another sway workspace: pages hidden,
+and drawn at the window's new size on return). Neither headless compositor above sent
 the suspended state in these runs (mutter 48 not within 25 s of a
 minimise, KWin not at all), so on Wayland the change was checked only for
 not getting in the way; on X11 the minimise and restore were (pages
@@ -298,8 +302,9 @@ compositors tried acts on covered windows, by withholding frames. Under
 KWin and an X11 window manager a fully covered window therefore keeps
 drawing; minimised windows do not, anywhere. Under KWin on Wayland the KDE
 front end is not told of a minimise (xdg-shell has no such state), but
-KWin stops asking for frames, so the page stops drawing (0 wake-ups above)
-while it stays visible to scripts.
+KWin stops asking for frames, so the page stops drawing (0 wake-ups above);
+since #695 the front end takes that as out of view too, so scripts see the
+page hidden (checked under sway, not again under KWin).
 
 ## 18 December 2026 — DNS prefetch into the cache the page's requests read (#622)
 

@@ -36,7 +36,8 @@ While Energy Saver saves:
    the last time it was on screen, whichever is later (the tab keeps its place, title,
    back/forward list and scroll position, and loads again when selected).
    A tab stays loaded when it:
-   - is on screen (selected, tiled or previewed);
+   - is on screen (selected, tiled or previewed; the selected tab of a
+     minimised window too);
    - plays sound, uses the camera, microphone or screen, or keeps the screen on;
    - shows the answer to a form that was sent (POST: loading it again
      would send the form again);

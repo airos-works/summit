@@ -453,6 +453,7 @@ void Window::select(Tab& tab, const std::set<Tab*>& highlighted)
             fDelegate->tabSelected(tab);
         // The unresponsive page notice is the shown tab's (#640).
         fBrowser->unresponsiveChanged(tab);
+        fBrowser->busyNoticesChanged();
         // A restored or background page waits for selection before its
         // language probe can load a local translation worker.
         if (fBrowser->fTranslation)
@@ -1395,6 +1396,11 @@ bool Window::onScreen(const Tab& tab) const
         return true;
     const auto* tiling = shownTiling();
     return tiling && tiling->Contains(static_cast<int64_t>(tab.id()));
+}
+
+bool Window::onScreenNow(const Tab& tab) const
+{
+    return (!fCovered && onScreen(tab)) || (fBrowser->fPictureInPicture && fBrowser->fPictureInPicture->showing(tab));
 }
 
 Tab* Window::dropTile(Tab& tab)
@@ -4625,6 +4631,13 @@ void Browser::setWindowCovered(Window& window, bool covered)
     window.fCovered = covered;
     if (covered)
         window.fCoveredSince = g_get_monotonic_time();
+    // Its tab was on screen until now, or is again.
+    const int64_t now = NowMs();
+    for (const auto& tab : window.tabs())
+        if (window.onScreen(*tab))
+            tab->fLastOnScreen = now;
+    if (!covered)
+        busyNoticesChanged();
     updateCoverage(window);
 }
 
@@ -4749,7 +4762,14 @@ void Browser::applyZoom(Tab& tab)
     if (!tab.fView)
         return;
     const char* uri = webkit_web_view_get_uri(tab.fView);
-    const double level = std::clamp(tab.fZoom * (fLook ? fLook->textFactor(uri ? uri : tab.fUrl) : 1.0), summit::kMinimumZoom, summit::kMaximumZoom);
+    const double text = fLook ? fLook->textFactor(uri ? uri : tab.fUrl) : 1.0;
+    // Page Tweaks' text size beside the page's zoom (#695), where the engine
+    // has it; both are the text's with Zoom Text Only.
+    static auto setTextZoom = reinterpret_cast<void (*)(WebKitWebView*, double)>(dlsym(RTLD_DEFAULT, "webkit_summit_web_view_set_text_zoom"));
+    const bool beside = setTextZoom && !fProfile.zoomTextOnly;
+    const double level = std::clamp(beside ? tab.fZoom : tab.fZoom * text, summit::kMinimumZoom, summit::kMaximumZoom);
+    if (beside)
+        setTextZoom(tab.fView, text);
     if (std::fabs(webkit_web_view_get_zoom_level(tab.fView) - level) > 0.0001)
         webkit_web_view_set_zoom_level(tab.fView, level);
 }
@@ -6466,9 +6486,15 @@ void Browser::setAid(Aid which, bool on)
     case Aid::IncreaseContrast: fProfile.increaseContrast = on; break;
     case Aid::OverrideColors: fProfile.overrideColors = on; break;
     }
-    if (which == Aid::CaretBrowsing || which == Aid::ZoomTextOnly)
+    if (which == Aid::CaretBrowsing || which == Aid::ZoomTextOnly) {
         settings();
-    else if (which == Aid::OverrideColors) {
+        // The engine moved one zoom to the other: each page's own again,
+        // with its Page Tweaks text size (#695).
+        if (which == Aid::ZoomTextOnly)
+            for (auto& window : fWindows)
+                for (auto& tab : window->fTabs)
+                    applyZoom(*tab);
+    } else if (which == Aid::OverrideColors) {
         for (auto& window : fWindows) {
             for (const auto& tab : window->tabs()) {
                 if (tab->fView)

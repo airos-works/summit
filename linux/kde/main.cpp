@@ -17,12 +17,14 @@
 #include <QApplication>
 #include <QCloseEvent>
 #include <QBuffer>
+#include <QAbstractSpinBox>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QCoreApplication>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDir>
+#include <QEvent>
 #include <QFormLayout>
 #include <QGroupBox>
 #include <QHBoxLayout>
@@ -521,6 +523,31 @@ void showPreferences(QWidget* parent, const std::string& page)
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close, dialog);
     QObject::connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::close);
     dialogLayout->addWidget(buttons);
+    // The wheel scrolls the page: over a list or a number it changed that
+    // setting instead, unseen (#695). In a focused one it still does.
+    struct WheelGuard : QObject {
+        using QObject::QObject;
+        bool eventFilter(QObject* object, QEvent* event) override
+        {
+            auto* widget = event->type() == QEvent::Wheel ? qobject_cast<QWidget*>(object) : nullptr;
+            if (!widget || widget->hasFocus())
+                return false;
+            event->ignore();
+            return true;
+        }
+    };
+    auto* guard = new WheelGuard(dialog);
+    const auto guardAll = [guard](const auto& widgets) {
+        for (auto* widget : widgets) {
+            widget->setFocusPolicy(Qt::StrongFocus);
+            widget->installEventFilter(guard);
+        }
+    };
+    guardAll(dialog->findChildren<QComboBox*>());
+    guardAll(dialog->findChildren<QAbstractSpinBox*>());
+    // Wide enough for the pages that scroll only up and down.
+    for (auto* scroll : { generalScroll, privacyScroll })
+        scroll->setMinimumWidth(scroll->widget()->minimumSizeHint().width() + scroll->verticalScrollBar()->sizeHint().width());
     dialog->show();
 }
 

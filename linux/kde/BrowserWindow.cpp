@@ -1340,6 +1340,9 @@ BrowserWindow::BrowserWindow(bool isPrivate, bool tor)
     });
 
     buildMenus();
+    // A changed action gives its button the action's icon again.
+    for (auto* action : { m_back, m_forward, m_reload, m_bookmark, m_reader })
+        connect(action, &QAction::changed, this, [this] { tintIcons(); });
     // Share the existing menus, including extensions and custom shortcuts.
     auto* menuButton = new QToolButton(m_toolbar);
     menuButton->setIcon(navigationIcon(NavigationIcon::Menu));
@@ -1401,6 +1404,17 @@ void BrowserWindow::setExtensionTheme(const desktop::ExtensionTheme& given)
     auto rule = [&](const char* selector, const char* background, const char* foreground) {
         return qt(theme.rule(desktop::ExtensionTheme::Syntax::Qt, selector, background, foreground));
     };
+    // On a coloured bar a pointed at or pressed button is that colour with some
+    // of its text's (an icon keeps 3:1 at least): the desktop's own shades may
+    // be as dark, or as light, as the icon (#695).
+    auto states = [&](const char* selector, uint32_t alpha) {
+        const auto text = theme.colors.find("toolbar_text");
+        if (!theme.colors.count("toolbar") || text == theme.colors.end())
+            return QString();
+        desktop::ExtensionTheme shade;
+        shade.colors["shade"] = (text->second & 0xffffff00) | alpha;
+        return qt(shade.rule(desktop::ExtensionTheme::Syntax::Qt, selector, "shade", nullptr));
+    };
     // A colour set on the bar is not its buttons' (style sheets do not pass
     // it down).
     m_toolbar->setStyleSheet(QStringLiteral(
@@ -1410,10 +1424,15 @@ void BrowserWindow::setExtensionTheme(const desktop::ExtensionTheme& given)
         "QToolBar#navigation > QToolButton:hover, QToolBar#navigation > QToolButton:focus { background: palette(midlight); }"
         "QToolBar#navigation > QToolButton:pressed { background: palette(mid); }"
         "QToolBar#navigation > QToolButton::menu-indicator { image: none; }")
-        + rule("QToolBar", "toolbar", "toolbar_text") + rule("QToolBar QToolButton", nullptr, "toolbar_text"));
+        + rule("QToolBar", "toolbar", "toolbar_text") + rule("QToolBar QToolButton", nullptr, "toolbar_text")
+        + states("QToolBar#navigation > QToolButton:hover, QToolBar#navigation > QToolButton:focus", 0x1f)
+        + states("QToolBar#navigation > QToolButton:pressed", 0x33));
     m_address->setStyleSheet(QStringLiteral(
         "QLineEdit { background: rgba(99, 130, 150, 23); border: 2px solid transparent; padding: 5px 11px; border-radius: 15px; }"
         "QLineEdit:focus { background: palette(base); border-color: palette(highlight); }")
+        // On a coloured bar the field keeps the desktop's own colours, for its
+        // text and its icons (#695).
+        + (theme.colors.count("toolbar") && !theme.colors.count("toolbar_field") ? QStringLiteral("QLineEdit { background: palette(base); color: palette(text); }") : QString())
         + rule("QLineEdit", "toolbar_field", "toolbar_field_text")
         + rule("QLineEdit:focus", "toolbar_field_focus", "toolbar_field_text_focus"));
     m_tabBar->setFrameImage(theme.frameImage);
@@ -1428,6 +1447,68 @@ void BrowserWindow::setExtensionTheme(const desktop::ExtensionTheme& given)
         + rule("QTabBar", "frame", "tab_background_text")
         + rule("QTabBar::tab", "frame", "tab_background_text")
         + rule("QTabBar::tab:selected", "tab_selected", "tab_text"));
+    auto ink = [&](std::initializer_list<const char*> names) {
+        for (const char* name : names)
+            if (auto it = theme.colors.find(name); it != theme.colors.end())
+                return QColor((it->second >> 24) & 0xff, (it->second >> 16) & 0xff, (it->second >> 8) & 0xff);
+        return QColor();
+    };
+    m_toolbarInk = ink({ "icons", "toolbar_text" });
+    m_tabInk = ink({ "tab_text" });
+    tintIcons();
+}
+
+void BrowserWindow::tintIcons()
+{
+    // The button's icon as it was set, drawn over in the ink when all of it is
+    // the desktop's text or highlight colour (Summit's own glyphs, not an
+    // extension's picture nor the VPN's green). An action's icon stays as it
+    // is: menus show it too.
+    const QRgb text = palette().color(QPalette::WindowText).rgb(), highlight = palette().color(QPalette::Highlight).rgb();
+    auto tint = [&](QToolButton* button, const QColor& ink) {
+        const auto tinted = button->property("summitTintedIcon");
+        const bool ours = tinted.isValid() && button->icon().cacheKey() == tinted.toLongLong();
+        if (!ink.isValid() && !ours)
+            return;
+        const QIcon plain = ours ? button->property("summitPlainIcon").value<QIcon>() : button->icon();
+        if (!ink.isValid()) {
+            button->setProperty("summitTintedIcon", QVariant());
+            button->setIcon(plain);
+            return;
+        }
+        if (ours && button->property("summitIconInk").value<QColor>() == ink)
+            return;
+        QImage image = plain.pixmap(QSize(60, 60), 1.0).toImage().convertToFormat(QImage::Format_ARGB32);
+        auto near = [](QRgb a, QRgb b) {
+            return std::abs(qRed(a) - qRed(b)) + std::abs(qGreen(a) - qGreen(b)) + std::abs(qBlue(a) - qBlue(b)) < 48;
+        };
+        for (int y = 0; y < image.height(); ++y) {
+            auto* line = reinterpret_cast<QRgb*>(image.scanLine(y));
+            for (int x = 0; x < image.width(); ++x) {
+                if (qAlpha(line[x]) > 128 && !near(line[x], text) && !near(line[x], highlight))
+                    return;
+                line[x] = qRgba(ink.red(), ink.green(), ink.blue(), qAlpha(line[x]));
+            }
+        }
+        QIcon icon(QPixmap::fromImage(image));
+        // Off: fainter (the style's grey is made for the desktop's own bar).
+        QImage faint(image.size(), QImage::Format_ARGB32_Premultiplied);
+        faint.fill(Qt::transparent);
+        QPainter painter(&faint);
+        painter.setOpacity(0.45);
+        painter.drawImage(0, 0, image);
+        painter.end();
+        icon.addPixmap(QPixmap::fromImage(faint), QIcon::Disabled);
+        button->setProperty("summitPlainIcon", QVariant::fromValue(plain));
+        button->setProperty("summitIconInk", ink);
+        button->setIcon(icon);
+        button->setProperty("summitTintedIcon", static_cast<qlonglong>(button->icon().cacheKey()));
+    };
+    for (auto* button : m_toolbar->findChildren<QToolButton*>(Qt::FindDirectChildrenOnly))
+        tint(button, m_toolbarInk);
+    for (int i = 0; i < m_tabBar->count(); ++i)
+        if (auto* close = qobject_cast<QToolButton*>(m_tabBar->tabButton(i, QTabBar::RightSide)))
+            tint(close, i == m_tabBar->currentIndex() ? m_tabInk : QColor());
 }
 
 BrowserWindow::~BrowserWindow()
@@ -1454,14 +1535,20 @@ void BrowserWindow::changeEvent(QEvent* event)
     QMainWindow::changeEvent(event);
 }
 
-// Out of view (#619): minimised. Qt tells no more: QWindow::isExposed()
-// stays false after a restore on X11 until something paints, and KWin tells
-// clients nothing of windows covering theirs.
+// Out of view (#619): minimised. On X11 Qt tells no more: isExposed() stays
+// false after a restore until something paints, and KWin tells clients nothing
+// of windows covering theirs. On Wayland Qt drops the minimised state as soon
+// as it has asked for it, and a window the compositor calls suspended
+// (minimised, on another desktop) is one that is no longer exposed (#695).
 void BrowserWindow::reportCoverage()
 {
     if (!m_model)
         return;
-    browser().setWindowCovered(*m_model, isVisible() && (windowState() & Qt::WindowMinimized));
+    static const bool wayland = QGuiApplication::platformName().startsWith(QStringLiteral("wayland"));
+    const auto* window = windowHandle();
+    m_wasExposed = m_wasExposed || (window && window->isExposed());
+    const bool suspended = wayland && m_wasExposed && window && !window->isExposed();
+    browser().setWindowCovered(*m_model, isVisible() && (suspended || (windowState() & Qt::WindowMinimized)));
 }
 
 void BrowserWindow::setPagesOccluded(bool occluded)
@@ -2722,6 +2809,7 @@ void BrowserWindow::updateToolbar()
     }
     setWindowTitle(title);
     updateShield();
+    tintIcons();
 }
 
 bool BrowserWindow::windowIsActive() const
@@ -3143,6 +3231,9 @@ bool BrowserWindow::eventFilter(QObject* object, QEvent* event)
         return QMainWindow::eventFilter(object, event);
     // The hidden chrome's edges (#686): seen, not taken.
     if (m_chromeWindow && object == m_chromeWindow) {
+        // Once the window has seen to it.
+        if (event->type() == QEvent::Expose)
+            QTimer::singleShot(0, this, [this] { reportCoverage(); });
         chromePointerEvent(event);
         return false;
     }
@@ -4668,6 +4759,8 @@ void BrowserWindow::vpnChanged(const summit::desktop::VpnState& state)
     m_vpnButton->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
     m_vpnButton->setToolTip(qt(summit::desktop::VpnSummary(state)));
     m_vpnButton->setStyleSheet(state.up() ? QStringLiteral("QToolButton { font-weight: bold; }") : QString());
+    if (m_tabBar)
+        tintIcons();
 }
 
 void BrowserWindow::fillVpnMenu()
