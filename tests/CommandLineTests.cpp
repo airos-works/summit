@@ -36,7 +36,12 @@ bool Wrong(std::vector<std::string> words)
     return !Parse(words, error) && !error.empty();
 }
 Json Tool(const char* name, Json properties) { return { { "name", name }, { "inputSchema", { { "type", "object" }, { "properties", std::move(properties) } } } }; }
-Json Answer(Json tabs, bool active = true) { return { { "windows", { { { "id", 1 }, { "active", active }, { "tabs", std::move(tabs) } } } } }; }
+// A list of one is spelled out: older Clang reads Json { x } as a copy of x.
+Json Answer(const std::vector<Json>& tabs, bool active = true)
+{
+    const Json window = { { "id", 1 }, { "active", active }, { "tabs", tabs } };
+    return { { "windows", Json::array({ window }) } };
+}
 Json Tab(const char* id, const char* url, const char* title, bool loading = false, bool selected = false)
 {
     return { { "id", id }, { "url", url }, { "title", title }, { "loading", loading }, { "selected", selected } };

@@ -25,7 +25,8 @@ concurrency:
 jobs:
   macos:
     name: macOS and iOS simulator, arm64
-    runs-on: macos-26
+    # GitHub has more of these free than of macos-26.
+    runs-on: macos-15
     timeout-minutes: 60
     env:
       # As tools/linux/build-deps.sh.
