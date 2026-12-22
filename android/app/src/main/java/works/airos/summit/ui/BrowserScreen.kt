@@ -197,8 +197,6 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
     if (browser.showPageRequests == 0) return@LaunchedEffect
     panel = Panel.Page
     menuOpen = false
-    // A link from another app came while an address was typed: the keyboard goes.
-    if (editing && browser.selected?.focusAddress == false) browser.focusPage()
   }
   // The toolbars slide away as the page scrolls down (Browser.toolbarsHidden), unless something needs them.
   val barsHidden = preview == null && browser.toolbarsHidden && panel == Panel.Page && !editing && !menuOpen && browser.findMatches == null && browser.pickingElement == null &&
@@ -218,6 +216,15 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
   val focusManager = LocalFocusManager.current
   fun endEditing() {
     if (!browser.focusPage()) focusManager.clearFocus()
+  }
+  // Another tab is shown while an address was typed, by a link from another app or in the row of tabs: what was typed
+  // was the other tab's. A new blank tab asks for the field itself. Read before the field's effect takes the wish.
+  val wantsAddress = remember(tab?.id, browser.showPageRequests) { tab?.focusAddress == true }
+  LaunchedEffect(tab?.id, browser.showPageRequests) {
+    if (!editing || wantsAddress) return@LaunchedEffect
+    // The page's view is there a frame after the start page went.
+    repeat(2) { withFrameNanos { } }
+    endEditing()
   }
   val imeVisible = WindowInsets.isImeVisible
   var imeWasVisible by remember { mutableStateOf(false) }
