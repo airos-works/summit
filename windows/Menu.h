@@ -39,6 +39,8 @@ private:
 struct FormField {
     std::wstring label, value, hint;
     size_t limit = 4096;
+    // Emoji to pick for it, with what a screen reader calls each.
+    std::vector<std::pair<std::wstring, std::wstring>> choices {};
 };
 std::optional<std::vector<std::wstring>> askForm(HWND owner, const std::wstring& title, const std::vector<FormField>&,
     const std::wstring& accept = L"OK", const std::wstring& text = {});

@@ -9,8 +9,12 @@
 #include "core/Shortcuts.h"
 #include <shellapi.h>
 #include <WebKit/WKPage.h>
+#include <WebKit/WKPageFullScreenClient.h>
 #include <WebKit/WKPagePrivate.h>
+#include <WebKit/WKScriptMessageRef.h>
 #include <WebKit/WKString.h>
+#include <WebKit/WKUserContentControllerRef.h>
+#include <WebKit/WKUserScriptRef.h>
 
 // The shared command registry (core/Commands.h) and this front end's
 // commands: the address field's palette, the menus' shortcut texts and the
@@ -28,7 +32,7 @@ constexpr Entry entries[] = {
     { "show-bookmarks", BookmarksMenu }, { "show-history", HistoryMenu }, { "clear-history", ClearHistory }, { "downloads", Downloads },
     { "extensions", ManageExtensions }, { "copy-address", CopyAddress }, { "copy-clean-link", CopyCleanLink },
     { "copy-markdown", CopyMarkdown }, { "email-page", EmailPage }, { "vertical-tabs", VerticalTabs },
-    { "preferences", Preferences }, { "reader", ReaderView }, { "picture-in-picture", PopVideo }, { "media-controls", MediaMenu }, { "translate-page", TranslatePage }, { "split-view", SplitView }, { "next-pane", NextPane }, { "previous-pane", PreviousPane }, { "add-search-engine", AddEngine },
+    { "preferences", Preferences }, { "reader", ReaderView }, { "picture-in-picture", PopVideo }, { "media-controls", MediaMenu }, { "rename-tab", RenameTab }, { "tab-icon", TabIcon }, { "tidy-tabs", TidyTabs }, { "translate-page", TranslatePage }, { "split-view", SplitView }, { "next-pane", NextPane }, { "previous-pane", PreviousPane }, { "add-search-engine", AddEngine },
 };
 
 // Copy Clean Link's lists, read when it is first used.
@@ -176,6 +180,50 @@ void Window::runCommand(std::string_view id)
     else if (auto number = commandNumber(id)) command(number);
 }
 
+// Ctrl+Z, Ctrl+Shift+Z and Ctrl+Y are the page's first (#724): last of the
+// window's listeners, so that a page that uses the key itself (a drawing
+// program, a spreadsheet) keeps it, and text fields always do.
+void Window::installUndoKeys(WKUserContentControllerRef controller)
+{
+    static constexpr char script[] = R"JS((() => {
+const other = ['button', 'checkbox', 'color', 'file', 'image', 'radio', 'range', 'reset', 'submit'];
+const handler = window.webkit?.messageHandlers?.summitTabKeys;
+if (!handler) return;
+const last = event => {
+    if (!event.isTrusted || event.defaultPrevented || !event.ctrlKey || event.altKey || event.metaKey) return;
+    const key = event.key.toLowerCase();
+    if (key !== 'z' && !(key === 'y' && !event.shiftKey)) return;
+    const target = event.composedPath()[0];
+    if (target instanceof Element && (target.isContentEditable || target.localName === 'textarea' || target.localName === 'iframe'
+        || (target.localName === 'input' && !other.includes(target.type)))) return;
+    if (document.designMode === 'on') return;
+    event.preventDefault();
+    handler.postMessage('');
+};
+addEventListener('keydown', event => {
+    if (!event.ctrlKey) return;
+    removeEventListener('keydown', last);
+    addEventListener('keydown', last);
+}, true);
+})())JS";
+    WKUserContentControllerAddUserScript(controller, adopt(WKUserScriptCreateWithSource(adopt(WKStringCreateWithUTF8CString(script)).get(), kWKInjectAtDocumentStart, false)).get());
+    WKUserContentControllerAddScriptMessageHandler(controller, adopt(WKStringCreateWithUTF8CString("summitTabKeys")).get(),
+        [](WKScriptMessageRef message, WKCompletionListenerRef listener, const void*) {
+            if (listener) WKCompletionListenerComplete(listener, adopt(WKStringCreateWithUTF8CString("")).get());
+            auto frame = WKScriptMessageGetFrameInfo(message);
+            auto page = frame ? WKFrameInfoGetPage(frame) : nullptr;
+            if (!page || !Application::shared) return;
+            for (auto& window : Application::shared->windows) {
+                if (window->closing || !window->tab() || window->tab()->page != page) continue;
+                // The page's scripts can send this too: only for a key the
+                // person has just pressed.
+                const auto key = std::exchange(window->undoKey, {});
+                if (key.time && GetTickCount64() - key.time < 2000) window->undoTabs(key.redo);
+                return;
+            }
+        }, nullptr);
+}
+
 // Commands that are the same few lines everywhere; false for others.
 bool Window::pageCommand(unsigned id)
 {
@@ -203,8 +251,14 @@ bool Window::pageCommand(unsigned id)
     case NextPane: stepTile(1); return true;
     case PreviousPane: stepTile(-1); return true;
     case AddEngine: addPageEngine(*this); return true;
-    case UndoTabs: undoTabs(false); return true;
-    case RedoTabs: undoTabs(true); return true;
+    case UndoTabs:
+    case RedoTabs:
+        if (id == UndoTabs ? changes.CanUndo() : changes.CanRedo()) undoTabs(id == RedoTabs);
+        else showToast(id == UndoTabs ? L"No tab change to undo." : L"No tab change to redo.");
+        return true;
+    case RenameTab: renameTab(*current); return true;
+    case TabIcon: chooseTabIcon(*current); return true;
+    case TidyTabs: tidyTabs(); return true;
     case ScrollTop: runScript("window.scrollTo({top: 0})"); return true;
     case ScrollBottom: runScript("window.scrollTo({top: (document.scrollingElement || document.documentElement).scrollHeight})"); return true;
     case CopyAddress:

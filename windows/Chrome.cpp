@@ -599,12 +599,15 @@ void Window::menu(unsigned kind)
         const auto* current = strip.Find(tab()->id);
         add(tabMenu, PinTab, current && current->pinned ? L"Un&pin tab" : L"&Pin tab");
         add(tabMenu, GroupTab, L"New &group with this tab…", current && !current->pinned);
+        add(tabMenu, RenameTab, L"Re&name tab…");
+        add(tabMenu, TabIcon, L"C&hange icon…");
         add(tabMenu, DuplicateTab, L"&Duplicate tab", !tab()->record.url.empty());
         add(tabMenu, MuteTab, L"&Mute tab", true, tab()->muted);
         add(tabMenu, SplitView, tilingOf(tab()->id) ? L"End sp&lit view" : L"Sp&lit view", true);
         add(tabMenu, MoveTabBack, L"Move tab &back\tCtrl+Shift+PgUp");
         add(tabMenu, MoveTabForward, L"Move tab &forward\tCtrl+Shift+PgDn");
         separator(tabMenu);
+        add(tabMenu, TidyTabs, L"Tid&y tabs", tabs.size() > 1);
         add(tabMenu, SortBySite, L"Sort by &site", tabs.size() > 1);
         add(tabMenu, SortByTitle, L"Sort by &title", tabs.size() > 1);
         add(tabMenu, CloseDuplicateTabs, L"&Close duplicate tabs", tabs.size() > 1);

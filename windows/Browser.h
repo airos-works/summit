@@ -69,7 +69,7 @@ enum Command : unsigned {
     DismissNotice, StopCapture, ForgetCapture, TorWindow, TorMenu, TorNewCircuits, TorEndSession,
     // Tabs (Tabs.cpp, Strip.cpp; #743).
     UndoTabs = 180, RedoTabs, ScrollTop, ScrollBottom, CopyAddress, CopyCleanLink, CopyMarkdown, EmailPage, Preferences, AddEngine,
-    SplitView = 220, NextPane, PreviousPane, ReaderView, ReaderAlways, PopVideo, MediaMenu, TranslateMenu, TranslatePage,
+    SplitView = 220, NextPane, PreviousPane, ReaderView, ReaderAlways, PopVideo, MediaMenu, TranslateMenu, TranslatePage, RenameTab, TabIcon, TidyTabs,
     DuplicateTab, PinTab, MuteTab, GroupTab, MoveTabBack, MoveTabForward, CloseOtherTabs, CloseDuplicateTabs, SortBySite, SortByTitle,
     UnloadOtherTabs, VerticalTabs, SidebarCollapse, ToastAction, DismissToast, TabMenu, FocusStrip,
     TorBridges = 900, CloseUnused = 950, NoticeButton = 970,
@@ -352,6 +352,13 @@ struct Window {
     void changing(const char* what, const std::vector<int64_t>& closing = {});
     StripState snapshot(const std::vector<int64_t>& closing) const;
     void undoTabs(bool redo);
+    // Ctrl+Z, Ctrl+Shift+Z or Ctrl+Y went to the page: its script says when
+    // nothing there used it (Commands.cpp).
+    struct UndoKey {
+        ULONGLONG time = 0;
+        bool redo = false;
+    } undoKey;
+    static void installUndoKeys(WKUserContentControllerRef);
     void apply(const StripState&, bool redo);
     // A person's close (Ctrl+W, the close box): a pinned tab unloads (#632).
     void closeByUser(Tab*);
@@ -373,6 +380,10 @@ struct Window {
     void moveBy(Tab&, int by);
     void mute(Tab&, bool);
     void copyAddress(Tab&);
+    // Names and icons of tabs (#712), and Tidy Tabs (#723): core/TabOrganizer.h.
+    void renameTab(Tab&);
+    void chooseTabIcon(Tab&);
+    void tidyTabs();
     void scheduleCleanUp();
     void cleanUp();
     void showToast(const std::wstring& text, const std::wstring& button = {}, std::function<void()> action = {});
@@ -545,6 +556,8 @@ struct Application {
 // premultiplied bitmap of side pixels: the site's icon or its first letter.
 void requestIcon(Tab&);
 HBITMAP icon(Tab&, int side);
+// A tab icon a person chose: an emoji in its colours, or letters on a square.
+HBITMAP chosenIcon(const std::string&, int side);
 // The icon kept for an address's site, or none.
 HBITMAP siteIcon(const std::string& url, int side, bool privateMode);
 void startIcons(const fs::path& directory);

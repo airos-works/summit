@@ -685,6 +685,15 @@ bool Window::handle(MSG& msg)
             return true;
         }
     if (ctrl && alt) return false;
+    if (ctrl && (key == 'Z' || (key == 'Y' && !shift)) && msg.hwnd != address && msg.hwnd != find) {
+        const bool redo = shift || key == 'Y';
+        if (msg.hwnd == hwnd) {
+            undoTabs(redo);
+            return true;
+        }
+        undoKey = { GetTickCount64(), redo };
+        return false;
+    }
     if (ctrl) {
         switch (key) {
         case 'K': if (!shift) id = AddressBar; break;

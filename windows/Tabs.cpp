@@ -204,6 +204,8 @@ void Window::apply(const StripState& state, bool)
     tilings = state.tilings;
     tilingsChanged();
     if (!back.empty()) selectTab(findTab(state.selected) ? state.selected : back.front());
+    // Its name may be another now.
+    if (tab()) tab()->changed();
 }
 
 // ---- Closing ----
@@ -418,6 +420,75 @@ void Window::editPin(Tab& target)
     if (!privateMode) app.schedule();
 }
 
+void Window::renameTab(Tab& target)
+{
+    const auto id = target.id;
+    auto record = target.record;
+    record.tabName.clear();
+    auto answer = askForm(hwnd, L"Rename tab", { { L"Name", wide(target.record.tabName), label(record), kMaxTabName } }, L"Rename", L"Leave it empty for the page’s title.");
+    auto* tab = findTab(id);
+    if (!answer || !tab) return;
+    const auto name = CleanTabName(utf8(answer->front()));
+    if (name == tab->record.tabName) return;
+    changing("Rename tab");
+    tab->record.tabName = name;
+    tab->changed();
+    layout();
+    invalidate();
+    if (!privateMode) app.schedule();
+}
+
+void Window::chooseTabIcon(Tab& target)
+{
+    // The other desktops' choice.
+    static const std::vector<std::pair<std::wstring, std::wstring>> choices {
+        { L"\U0001F4CC", L"Pin" }, { L"\u2B50", L"Star" }, { L"\u2764\uFE0F", L"Heart" }, { L"\u2705", L"Done" }, { L"\U0001F525", L"Fire" }, { L"\U0001F4A1", L"Idea" },
+        { L"\U0001F4BC", L"Work" }, { L"\U0001F3E0", L"Home" }, { L"\U0001F4DA", L"Books" }, { L"\U0001F4DD", L"Notes" }, { L"\U0001F4C5", L"Calendar" }, { L"\U0001F4AC", L"Chat" },
+        { L"\U0001F6D2", L"Shopping" }, { L"\u2708\uFE0F", L"Travel" }, { L"\U0001F3B5", L"Music" }, { L"\U0001F3AC", L"Film" }, { L"\U0001F3AE", L"Games" }, { L"\U0001F41B", L"Bug" },
+    };
+    const auto id = target.id;
+    FormField field { L"Icon", wide(target.record.tabIcon), L"The site’s icon", kMaxTabIcon };
+    field.choices = choices;
+    auto answer = askForm(hwnd, L"Change tab icon", { field }, L"Change",
+        L"An emoji, or one or two letters. Win+period has all emoji. Leave it empty for the site’s icon.");
+    auto* tab = findTab(id);
+    if (!answer || !tab) return;
+    const auto icon = CleanTabIcon(utf8(answer->front()));
+    if (icon == tab->record.tabIcon) return;
+    changing("Change tab icon");
+    tab->record.tabIcon = icon;
+    invalidate();
+    if (!privateMode) app.schedule();
+}
+
+void Window::tidyTabs()
+{
+    std::vector<TidyTab> loose;
+    for (const auto& item : tabs) {
+        const auto* entry = strip.Find(item->id);
+        loose.push_back({ item->id, item->record.url, item->record.title, entry->group,
+            entry->pinned || tilingOf(item->id) || item->audible || item->captureKinds() });
+    }
+    std::vector<std::string> colors;
+    for (const auto& group : strip.groups) colors.push_back(group.color);
+    const auto plan = PlanTidy(loose, colors);
+    if (plan.empty()) {
+        showToast(L"No loose tabs of the same site to group.");
+        return;
+    }
+    changing("Tidy tabs");
+    size_t moved = 0;
+    for (const auto& group : plan) {
+        const auto made = strip.AddToGroup(group.tabs, group.id, group.name, group.color);
+        moved += group.tabs.size();
+        // The current tab does not vanish into a collapsed group.
+        if (tab() && strip.Find(tab()->id)->group == made) strip.SetCollapsed(made, false);
+    }
+    follow();
+    auto count = [](size_t n, const wchar_t* one, const wchar_t* many) { return std::to_wstring(n) + L" " + (n == 1 ? one : many); };
+    showToast(L"Put " + count(moved, L"tab", L"tabs") + L" into " + count(plan.size(), L"group", L"groups") + L".", L"Undo", [this] { undoTabs(false); });
+}
+
 void Window::separateFromPin(Tab& target)
 {
     if (target.pinTarget.empty() || target.record.url == target.pinTarget) return;
@@ -565,6 +636,8 @@ void Window::tabMenu(Tab& target, POINT screen)
     menu.add(target.muted ? L"Un&mute tab" : L"&Mute tab", on([this](Tab& t) { mute(t, !t.muted); }));
     menu.separator();
     menu.add(entry.pinned ? L"Un&pin tab" : L"&Pin tab", on([this, pinned = entry.pinned](Tab& t) { pin(t, !pinned); }));
+    menu.add(L"Rename tab…\tF2", on([this](Tab& t) { renameTab(t); }));
+    menu.add(L"Change icon…", on([this](Tab& t) { chooseTabIcon(t); }));
     if (entry.pinned) {
         menu.add(L"&Edit pin…", on([this](Tab& t) { editPin(t); }));
         menu.add(L"Separate from p&in", on([this](Tab& t) { separateFromPin(t); }), !target.pinTarget.empty() && target.pinTarget != target.record.url);
@@ -593,6 +666,7 @@ void Window::tabMenu(Tab& target, POINT screen)
         splitMenu(split, target);
     } else splitMenu(menu, target);
     menu.separator();
+    menu.add(L"Tidy tabs", [this] { tidyTabs(); }, tabs.size() > 1);
     auto order = menu.sub(L"&Sort tabs");
     order.add(L"By &site", [this] { sort(TabSort::Site); }, tabs.size() > 1);
     order.add(L"By &title", [this] { sort(TabSort::Title); }, tabs.size() > 1);
@@ -617,8 +691,8 @@ void Window::tabMenu(Tab& target, POINT screen)
     menu.add(vertical() ? L"Close tabs be&low" : L"Close tabs to the ri&ght", [this, right] { closeTogether(right, {}); }, !right.empty());
     menu.add(L"Close duplicate tabs", [this] { closeDuplicates(); }, tabs.size() > 1);
     menu.add(L"Re&open closed tab\tCtrl+Shift+T", [this] { command(UndoClose); }, !privateMode && !profile.closedSessions.empty());
-    if (changes.CanUndo()) menu.add(L"Undo: " + wide(changes.UndoName()), [this] { undoTabs(false); });
-    if (changes.CanRedo()) menu.add(L"Redo: " + wide(changes.RedoName()), [this] { undoTabs(true); });
+    if (changes.CanUndo()) menu.add(L"Undo: " + wide(changes.UndoName()) + L"\tCtrl+Z", [this] { undoTabs(false); });
+    if (changes.CanRedo()) menu.add(L"Redo: " + wide(changes.RedoName()) + L"\tCtrl+Shift+Z", [this] { undoTabs(true); });
     menu.show(hwnd, screen);
 }
 
@@ -661,10 +735,11 @@ void Window::stripMenu(POINT screen)
     PopupMenu menu;
     menu.add(L"New &tab\tCtrl+T", [this] { command(NewTab); });
     menu.add(L"&Reopen closed tab\tCtrl+Shift+T", [this] { command(UndoClose); }, !privateMode && !app.profile.closedSessions.empty());
-    menu.add(changes.CanUndo() ? L"&Undo: " + wide(changes.UndoName()) : std::wstring(L"&Undo tab change"), [this] { undoTabs(false); }, changes.CanUndo());
-    menu.add(changes.CanRedo() ? L"R&edo: " + wide(changes.RedoName()) : std::wstring(L"R&edo tab change"), [this] { undoTabs(true); }, changes.CanRedo());
+    menu.add(changes.CanUndo() ? L"&Undo: " + wide(changes.UndoName()) + L"\tCtrl+Z" : std::wstring(L"&Undo tab change"), [this] { undoTabs(false); }, changes.CanUndo());
+    menu.add(changes.CanRedo() ? L"R&edo: " + wide(changes.RedoName()) + L"\tCtrl+Shift+Z" : std::wstring(L"R&edo tab change"), [this] { undoTabs(true); }, changes.CanRedo());
     menu.separator();
     menu.add(L"Close &duplicate tabs", [this] { closeDuplicates(); }, tabs.size() > 1);
+    menu.add(L"Tid&y tabs", [this] { tidyTabs(); }, tabs.size() > 1);
     auto order = menu.sub(L"&Sort tabs");
     order.add(L"By &site", [this] { sort(TabSort::Site); }, tabs.size() > 1);
     order.add(L"By &title", [this] { sort(TabSort::Title); }, tabs.size() > 1);

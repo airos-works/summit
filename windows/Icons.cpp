@@ -4,6 +4,9 @@
 #include <fstream>
 #include <set>
 #include <wincrypt.h>
+#include <d2d1.h>
+#include <d2d1helper.h>
+#include <dwrite.h>
 #include <WebKit/WKMutableDictionary.h>
 #include <WebKit/WKPage.h>
 #include <WebKit/WKString.h>
@@ -130,6 +133,55 @@ HBITMAP drawn(const std::wstring& text, COLORREF back, bool plain, int side)
     return bitmapFrom(ScaleImage(image, side));
 }
 
+// An emoji in its own colours, which GDI cannot draw.
+HBITMAP colored(const std::wstring& text, int side)
+{
+    static ID2D1Factory* factory = [] {
+        ID2D1Factory* made = nullptr;
+        D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, &made);
+        return made;
+    }();
+    static IDWriteFactory* writer = [] {
+        IDWriteFactory* made = nullptr;
+        DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory), reinterpret_cast<IUnknown**>(&made));
+        return made;
+    }();
+    if (!factory || !writer) return nullptr;
+    BITMAPINFO info {};
+    info.bmiHeader = { sizeof(BITMAPINFOHEADER), side, -side, 1, 32, BI_RGB };
+    void* bits = nullptr;
+    auto bitmap = CreateDIBSection(nullptr, &info, DIB_RGB_COLORS, &bits, nullptr, 0);
+    if (!bitmap) return nullptr;
+    auto dc = CreateCompatibleDC(nullptr);
+    auto old = SelectObject(dc, bitmap);
+    ID2D1DCRenderTarget* target = nullptr;
+    IDWriteTextFormat* format = nullptr;
+    ID2D1SolidColorBrush* brush = nullptr;
+    const auto look = D2D1::RenderTargetProperties(D2D1_RENDER_TARGET_TYPE_SOFTWARE,
+        D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED), 96, 96);
+    const RECT whole { 0, 0, side, side };
+    bool drawn = SUCCEEDED(factory->CreateDCRenderTarget(&look, &target)) && SUCCEEDED(target->BindDC(dc, &whole))
+        && SUCCEEDED(writer->CreateTextFormat(L"Segoe UI Emoji", nullptr, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL,
+            DWRITE_FONT_STRETCH_NORMAL, float(side) * .78f, L"", &format))
+        && SUCCEEDED(target->CreateSolidColorBrush(D2D1::ColorF(.5f, .5f, .5f), &brush));
+    if (drawn) {
+        format->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+        format->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+        format->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+        target->BeginDraw();
+        target->Clear(D2D1::ColorF(0, 0, 0, 0));
+        target->DrawText(text.c_str(), UINT32(text.size()), format, D2D1::RectF(0, 0, float(side), float(side)), brush,
+            D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
+        drawn = SUCCEEDED(target->EndDraw());
+    }
+    for (IUnknown* one : { static_cast<IUnknown*>(brush), static_cast<IUnknown*>(format), static_cast<IUnknown*>(target) }) if (one) one->Release();
+    SelectObject(dc, old);
+    DeleteDC(dc);
+    if (drawn) return bitmap;
+    DeleteObject(bitmap);
+    return nullptr;
+}
+
 struct Request { int64_t tab; HWND window; std::string key; bool save; };
 
 }
@@ -192,8 +244,25 @@ HBITMAP siteIcon(const std::string& url, int side, bool privateMode)
     return bitmap;
 }
 
+HBITMAP chosenIcon(const std::string& icon, int side)
+{
+    static std::map<std::pair<std::string, int>, HBITMAP> kept;
+    if (kept.size() > 300) {
+        for (auto& [key, bitmap] : kept) DeleteObject(bitmap);
+        kept.clear();
+    }
+    auto& bitmap = kept[{ icon, side }];
+    if (bitmap) return bitmap;
+    const auto text = wide(icon);
+    // Symbols and surrogates, not the letters of East Asian scripts.
+    if (std::ranges::any_of(text, [](wchar_t c) { return (c >= 0x2000 && c < 0x3040) || (c >= 0xD800 && c < 0xF900); })) bitmap = colored(text, side);
+    if (!bitmap) bitmap = drawn(text, RGB(70, 105, 115), false, side);
+    return bitmap;
+}
+
 HBITMAP icon(Tab& tab, int side)
 {
+    if (!tab.record.tabIcon.empty()) return chosenIcon(tab.record.tabIcon, side);
     static std::map<std::string, HBITMAP> letters;
     if (letters.size() > 300) {
         for (auto& [text, bitmap] : letters) DeleteObject(bitmap);

@@ -200,6 +200,7 @@ void installPageScripts(WKUserContentControllerRef controller)
     WKUserContentControllerAddScriptMessageHandler(controller, adopt(WKStringCreateWithUTF8CString("summitDrm")).get(),
         protectedMedia, nullptr);
     PictureInPicture::install(controller);
+    Window::installUndoKeys(controller);
 }
 
 // With only a software rasterizer, uploading a full-size video frame

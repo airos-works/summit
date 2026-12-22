@@ -544,6 +544,11 @@ bool Window::chromeKey(unsigned key, bool shift)
         }
         return true;
     }
+    case VK_F2:
+        if (!focusInStrip) return true;
+        if (group) nameGroup(-focusKey);
+        else if (auto* named = findTab(focusKey)) renameTab(*named);
+        return true;
     case VK_DELETE:
         if (!focusInStrip) return true;
         if (group) closeGroup(-focusKey);

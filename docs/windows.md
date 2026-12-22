@@ -133,9 +133,15 @@ the strip is `src/core/TabStrip`.
   its own. The number a mail or chat page puts in its title shows as a badge.
 * **Groups** have a name and one of nine colors. Click the header to collapse or expand; drag a tab in or out, or
   drag the header to move all of it.
+* **Rename tab…** (F2 in the tab strip) and **Change icon…** in a tab's menu give it a name and an emoji or one or two
+  letters (#712). They stay with the tab when it goes to other pages and over a restart, the address field finds the tab
+  by its name, and an empty field goes back to the page's title or the site's icon.
+* **Tidy tabs** puts loose tabs of the same site into groups with a name from what they share (#723). Pinned and
+  playing tabs and split views stay.
 * **Close duplicate tabs**, **Sort tabs**, **Unload other tabs** and **Tabs → Close tabs not used for**. Tabs that
   close together can come back with **Undo** in the bar below the toolbar; **Undo** and **Redo** in the strip's menu
-  take back moves, pins and groups too.
+  take back moves, pins, groups, names and icons too. Ctrl+Z and Ctrl+Shift+Z (or Ctrl+Y) do it where no text field
+  has the focus and the page does not use the keys itself (#724).
 * **Vertical tabs** puts the tabs in a sidebar. Drag its edge to change the width, or below the smallest width for
   icons only.
 * Ctrl+click or the middle button opens a link in a tab behind the current one, in the same group. A speaker shows

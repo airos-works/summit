@@ -163,7 +163,7 @@ struct Form {
     HWND textControl = nullptr;
     void (*ready)(HWND dialog, HWND text) = nullptr;
 };
-constexpr int firstField = 100, optionID = 90;
+constexpr int firstField = 100, optionID = 90, firstChoice = 1000;
 
 void layoutForm(HWND dialog, Form& form)
 {
@@ -197,6 +197,12 @@ void layoutForm(HWND dialog, Form& form)
         SendMessageW(edit, EM_SETLIMITTEXT, form.fields[i].limit, 0);
         setCue(edit, form.fields[i].hint);
         y += px(36);
+        // Nine in a row.
+        const auto& choices = form.fields[i].choices;
+        for (size_t c = 0; c < choices.size(); ++c)
+            add(0, L"BUTTON", choices[c].second, (c ? 0 : WS_GROUP) | WS_TABSTOP | BS_OWNERDRAW, margin + int(c % 9) * px(41), y + int(c / 9) * px(38),
+                px(36), px(34), firstChoice + int(i) * 100 + int(c));
+        if (!choices.empty()) y += int((choices.size() + 8) / 9) * px(38) + px(6);
     }
     if (form.optionText) {
         add(0, L"BUTTON", form.optionText, WS_TABSTOP | BS_AUTOCHECKBOX, margin, y, width - 2 * margin, px(22), optionID);
@@ -259,7 +265,29 @@ INT_PTR CALLBACK formProc(HWND dialog, UINT message, WPARAM w, LPARAM l)
         }
         return FALSE;
     }
+    case WM_DRAWITEM: {
+        const auto& draw = *reinterpret_cast<DRAWITEMSTRUCT*>(l);
+        const int index = int(draw.CtlID) - firstChoice;
+        if (!form || index < 0 || size_t(index / 100) >= form->fields.size()) return FALSE;
+        const Painter painter { draw.hDC };
+        const COLORREF back = form->dark ? darkBack : GetSysColor(COLOR_3DFACE), ink = form->dark ? darkInk : GetSysColor(COLOR_BTNTEXT);
+        painter.fill(draw.rcItem, back);
+        POINT pointer;
+        GetCursorPos(&pointer);
+        const bool over = WindowFromPoint(pointer) == draw.hwndItem;
+        if (over || (draw.itemState & ODS_SELECTED)) painter.fill(draw.rcItem, mix(back, ink, draw.itemState & ODS_SELECTED ? 24 : 12));
+        const int side = MulDiv(22, form->dpi, 96);
+        if (auto bitmap = chosenIcon(utf8(form->fields[size_t(index / 100)].choices[size_t(index % 100)].first), side))
+            painter.icon(bitmap, side, (draw.rcItem.left + draw.rcItem.right - side) / 2, (draw.rcItem.top + draw.rcItem.bottom - side) / 2);
+        if (draw.itemState & ODS_FOCUS) painter.frame(draw.rcItem, ink, MulDiv(2, form->dpi, 96));
+        return TRUE;
+    }
     case WM_COMMAND:
+        if (const int index = int(LOWORD(w)) - firstChoice; HIWORD(w) == BN_CLICKED && index >= 0 && size_t(index / 100) < form->fields.size()) {
+            const auto& choices = form->fields[size_t(index / 100)].choices;
+            if (size_t(index % 100) < choices.size()) SetDlgItemTextW(dialog, firstField + index / 100, choices[size_t(index % 100)].first.c_str());
+            return TRUE;
+        }
         if (LOWORD(w) == IDOK || LOWORD(w) == IDCANCEL) {
             if (LOWORD(w) == IDOK) {
                 for (size_t i = 0; i < form->fields.size(); ++i) {
