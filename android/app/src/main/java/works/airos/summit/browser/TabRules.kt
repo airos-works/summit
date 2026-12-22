@@ -24,6 +24,17 @@ object TabRules {
   /** [{"title", "url"}]: the sites visited most of late, for the start page (#741). */
   @JvmStatic external fun frequentSites(limit: Int): String
 
+  /** Tidy Tabs' plan (#723): [{"id", "name", "color", "tabs": [ids]}]; id 0 for a new group. */
+  @JvmStatic external fun planTidy(tabs: String, usedColors: String): String
+  @JvmStatic private external fun suggestedName(tabs: String): String
+  /** The order that keeps every group's tabs together; groups is each tab's group, 0 for none. */
+  @JvmStatic external fun arranged(tabs: LongArray, groups: LongArray): LongArray
+  /** The order that goes back to saved, tabs opened since staying after their neighbours. */
+  @JvmStatic external fun orderAfterUndo(now: LongArray, saved: LongArray): LongArray
+
+  /** A name for a group of these tabs, from what they share, or "" (#723). */
+  fun suggestName(tabs: String): String = JSONArray(suggestedName(tabs)).getString(0)
+
   /** What a typed name becomes: one line, trimmed; "" for the page's own title (#712). */
   fun cleanName(typed: String): String = JSONArray(cleanLabel(typed, "")).getString(0)
 

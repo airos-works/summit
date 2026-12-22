@@ -143,7 +143,9 @@ object SummitCore {
 
   data class Resolved(val url: String, val search: Boolean, val error: String, val terms: String = "")
   data class Page(val url: String, val title: String, val visited: Long = 0, val bookmark: Boolean = false,
-    val tabID: Long = 0, val label: String = "")
+    val tabID: Long = 0, val label: String = "",
+    /** A browser command's id, or "=" for a calculation (AddressCommands); Enter runs the [preferred] row. */
+    val command: String = "", val preferred: Boolean = false)
   /** A !bang being typed ("!g" offers "!gh"): [fill] is the text with it in place. */
   data class Bang(val trigger: String, val name: String, val host: String, val fill: String)
   /** [go] is what Enter does with a !bang in the text: the site's name, and what it searches or opens. */

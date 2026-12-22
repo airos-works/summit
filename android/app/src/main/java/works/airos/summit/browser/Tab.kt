@@ -86,6 +86,9 @@ class Tab(val id: Long, val private: Boolean, url: String, title: String = "", v
   /** Pinned (tabs.update({pinned})): kept before the other tabs, as Chrome does. */
   var pinned by mutableStateOf(false)
   var pinTarget by mutableStateOf("")
+  /** The group the tab is in (#741); its tabs are next to each other. Pinned tabs are in none. */
+  var group by mutableStateOf<TabGroup?>(null)
+    internal set
   var selectionOrder = 0L
   /** The active tab of this logical browser window and its additional highlighted tabs. */
   var activeInWindow = false

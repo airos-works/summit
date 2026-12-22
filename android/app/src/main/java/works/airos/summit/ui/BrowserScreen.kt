@@ -160,6 +160,37 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
     }
     onDispose { browser.showArchivedTabs = null }
   }
+  val shareContext = LocalContext.current
+  androidx.compose.runtime.DisposableEffect(browser) {
+    // Commands of the address field that open one of these screens (#631).
+    browser.commands.screen = { id ->
+      fun library(section: Int) {
+        librarySection = section
+        panel = Panel.Library
+      }
+      when (id) {
+        "show-bookmarks" -> library(0)
+        "show-reading-list" -> library(1)
+        "show-history" -> library(2)
+        "downloads" -> panel = Panel.Downloads
+        "extensions" -> panel = Panel.Extensions
+        "privacy-report" -> works.airos.summit.browser.PrivacyReport.get(shareContext).reportShown = true
+        "share" -> browser.selected?.takeIf { canShare(browser, it) }?.let { sharePage(shareContext, browser, it) }
+        "clear-history", "settings:data" -> settings(SettingsPage.History)
+        "settings:sync" -> settings(SettingsPage.Sync)
+        "settings:browsing" -> settings(SettingsPage.Tabs)
+        "settings:languages" -> settings(SettingsPage.Fingerprinting)
+        "settings:since-last-visit" -> settings(SettingsPage.Changes)
+        "settings:privacy" -> settings(SettingsPage.Privacy)
+        "settings:security" -> settings(SettingsPage.Security)
+        "settings:network" -> settings(SettingsPage.Network)
+        "settings:sites" -> settings(SettingsPage.Permissions)
+        "settings:developer" -> settings(SettingsPage.Developer)
+        else -> settings()
+      }
+    }
+    onDispose { browser.commands.screen = null }
+  }
   var editing by remember { mutableStateOf(false) }
   LaunchedEffect(browser.showPageRequests) {
     if (browser.showPageRequests == 0) return@LaunchedEffect
@@ -411,6 +442,7 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
         browser.connectionInfo?.let { ConnectionSheet(browser, it) }
         browser.contextMenu?.let { PageContextMenu(browser, it) }
         CaptureDialogs(browser)
+        TabGroupDialogs(browser)
         browser.formPicker?.let { FormPickerDialog(browser, it) }
         ExtensionApprovalDialog(browser.extensions)
         ExtensionRemovalDialog(browser.extensions)
@@ -661,6 +693,8 @@ private class AddressInput {
   var text by mutableStateOf("")
   var selected by mutableStateOf<SummitCore.Page?>(null)
   var rows by mutableStateOf<List<SummitCore.Page>>(emptyList())
+  /** The text [rows] are for. */
+  var rowsFor = ""
   /** Text a suggestion puts in the field to go on typing after (a !bang). */
   var completion by mutableStateOf<String?>(null)
 }
@@ -784,8 +818,9 @@ private fun AddressField(browser: Browser, tab: Tab?, input: AddressInput, modif
           // page's view is inside this Compose hierarchy, so clearing Compose's
           // focus clears the page's too).
           val text = value.text
+          val preferred = input.rows.firstOrNull { it.preferred }?.takeIf { input.rowsFor == text }
           if (!browser.focusPage()) focusManager.clearFocus()
-          browser.go(text, tab)
+          if (preferred != null) choosePage(browser, tab, preferred, text) else browser.go(text, tab)
         }),
         modifier = Modifier.fillMaxWidth().focusRequester(requester)
           .appendTextContextMenuComponents {
@@ -812,7 +847,7 @@ private fun AddressField(browser: Browser, tab: Tab?, input: AddressInput, modif
               android.view.KeyEvent.KEYCODE_ENTER -> {
                 val row = input.selected ?: return@onPreviewKeyEvent false
                 if (!browser.focusPage()) focusManager.clearFocus()
-                choosePage(browser, tab, row)
+                choosePage(browser, tab, row, value.text)
                 true
               }
               else -> false
@@ -882,9 +917,10 @@ private fun AddressField(browser: Browser, tab: Tab?, input: AddressInput, modif
   }
 }
 
-private fun choosePage(browser: Browser, tab: Tab?, page: SummitCore.Page) {
+private fun choosePage(browser: Browser, tab: Tab?, page: SummitCore.Page, typed: String) {
   if (tab == null || browser.selected !== tab || (tab.private && browser.privateLocked)) return
-  if (page.tabID == 0L) browser.go(page.url, tab)
+  if (page.command.isNotEmpty()) browser.commands.run(tab, page, typed)
+  else if (page.tabID == 0L) browser.go(page.url, tab)
   else browser.peers(tab).firstOrNull { it.id == page.tabID }?.let { browser.select(it) }
 }
 
@@ -908,11 +944,17 @@ private fun Suggestions(browser: Browser, tab: Tab?, input: AddressInput) {
   val matches = remember(typed, tabs, tab?.id) {
     if (typed.isBlank()) null else SummitCore.match(typed, 8, false, tabs, tab?.private == true, tab?.tor == true)
   }
-  val pages = matches?.pages.orEmpty()
+  val commands = remember(typed, tab?.id) { if (tab == null || typed.isBlank()) emptyList() else browser.commands.rows(typed, tab) }
+  // The row Enter runs is first; commands that only match come after the pages.
+  val pages = (matches?.pages.orEmpty() + commands).sortedBy { !it.preferred }
   // Keep the selected identity until the next edit, even if a matching tab closes.
-  SideEffect { input.rows = pages }
+  SideEffect {
+    input.rows = pages
+    input.rowsFor = typed
+  }
   Surface(tonalElevation = 2.dp, modifier = Modifier.fillMaxWidth()) {
     LazyColumn(Modifier.fillMaxWidth().heightIn(max = 360.dp)) {
+      pages.firstOrNull { it.preferred }?.let { page -> item { PageSuggestion(browser, tab, input, page, typed) } }
       if (typed.isNotBlank()) {
         item {
           // A !bang (#624) says where it goes.
@@ -943,17 +985,33 @@ private fun Suggestions(browser: Browser, tab: Tab?, input: AddressInput) {
           }
         }
       }
-      items(pages, key = { if (it.tabID != 0L) it.tabID else it.url }) { page ->
-        val action = if (page.tabID != 0L) "Switch to " + page.label + " · " else ""
-        val selected = input.selected == page
-        Box(if (selected) Modifier.background(MaterialTheme.colorScheme.secondaryContainer) else Modifier) {
-          SuggestionRow(if (page.bookmark) SummitIcons.Star else SummitIcons.Reload, page.title.ifBlank { page.url },
-            action + SummitCore.shortAddress(page.url)) {
-            if (!browser.focusPage()) focusManager.clearFocus()
-            choosePage(browser, tab, page)
-          }
-        }
+      items(pages.filter { !it.preferred }, key = { if (it.tabID != 0L) it.tabID else it.command + " " + it.url }) { page ->
+        PageSuggestion(browser, tab, input, page, typed)
       }
+    }
+  }
+}
+
+/** A page, an open tab, or a browser command that matches what is typed. */
+@Composable
+private fun PageSuggestion(browser: Browser, tab: Tab?, input: AddressInput, page: SummitCore.Page, typed: String) {
+  val focusManager = LocalFocusManager.current
+  val detail = when {
+    page.command == "=" -> "Copy the result"
+    page.command.startsWith("settings:") -> "Settings"
+    page.command.isNotEmpty() -> "Command"
+    page.tabID != 0L -> "Switch to " + page.label + " · " + SummitCore.shortAddress(page.url)
+    else -> SummitCore.shortAddress(page.url)
+  }
+  Box(if (input.selected == page || input.selected == null && page.preferred) Modifier.background(MaterialTheme.colorScheme.secondaryContainer) else Modifier) {
+    SuggestionRow(when {
+      page.command.startsWith("settings:") -> SummitIcons.Settings
+      page.command.isNotEmpty() -> SummitIcons.ChevronRight
+      page.bookmark -> SummitIcons.Star
+      else -> SummitIcons.Reload
+    }, page.title.ifBlank { page.url }, detail) {
+      if (!browser.focusPage()) focusManager.clearFocus()
+      choosePage(browser, tab, page, typed)
     }
   }
 }
@@ -1079,12 +1137,14 @@ private fun TabStrip(browser: Browser) {
               .clip(RoundedCornerShape(8.dp))
               .background(tabColor(tab, current))
               .containerMark(tab.container)
+              .groupLine(tab)
               .clickable(role = androidx.compose.ui.semantics.Role.Tab) { browser.select(tab) }
               .tabReorder(reorder, tab, back = "Move tab left", forward = "Move tab right") { menu = true }
               .padding(start = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
           ) {
             if (tab.pinned) Icon(SummitIcons.Pin, "Pinned", Modifier.padding(end = 4.dp).size(14.dp))
+            GroupChip(browser, tab, Modifier.padding(end = 6.dp))
             if (tab.emblem.isNotEmpty()) TabEmblem(tab.emblem, 16.dp, Modifier.padding(end = 4.dp))
             Text(tab.displayTitle, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge,
               modifier = Modifier.weight(1f))

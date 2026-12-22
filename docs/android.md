@@ -444,6 +444,18 @@ profile format matches the compiler's.
   30 days, recent visits counting more (`core/FrequentSites.h`); nothing is
   asked of the network, and a tile's icon comes from an open tab of the site
   or is its first letter. Private and Tor tabs do not have it.
+- **Tab groups** (#741). **Add to group…** in a tab's menu makes a group with
+  a name, suggested from its tabs, and a color. The tab switcher shows a group
+  as one card with its tabs in small; a tap opens it, and its menu edits it,
+  adds a tab, unloads its tabs, ungroups or closes it. Tablets mark a group's
+  tabs with its color and name in the row of tabs. Groups are saved with the
+  session (`TabGroups.kt`).
+- **Tidy tabs** (#723), in the tab switcher's menu, a tab's menu and the
+  address field's commands: loose tabs of one site become a group
+  ([rules](tabs-and-links.md#tidy-tabs)), with Undo.
+- **Commands in the address field** (#631): a word such as "history", "capture"
+  or "privacy settings" lists the command (`AddressCommands.kt` has those this
+  app knows).
 - **Link rules** (#715), in Settings › Links: where links from other apps
   open, by site, pattern, text or the app's package name (the one Android
   names, not the sender's own claim), and what happens with all others.

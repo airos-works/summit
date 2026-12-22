@@ -313,6 +313,7 @@ private fun TabRow(browser: Browser, tab: Tab, number: String, current: Boolean,
       Modifier.fillMaxWidth().height(TabRowHeight).bringIntoViewRequester(requester).clip(RoundedCornerShape(10.dp))
         .background(tabColor(tab, current))
         .containerMark(tab.container)
+        .groupLine(tab)
         .clickable(role = Role.Tab) { browser.select(tab) }
         .tabReorder(reorder, tab, back = "Move tab up", forward = "Move tab down") { menu = true }
         .semantics {
@@ -328,6 +329,7 @@ private fun TabRow(browser: Browser, tab: Tab, number: String, current: Boolean,
         }
       }
       if (!narrow) {
+        GroupChip(browser, tab, Modifier.padding(end = 6.dp))
         Text(tab.displayTitle, maxLines = 1, overflow = TextOverflow.Ellipsis,
           style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
         if (tab.playingAudio) Icon(SummitIcons.Audio, "Playing audio", Modifier.size(16.dp))

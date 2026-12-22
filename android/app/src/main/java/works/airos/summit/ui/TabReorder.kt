@@ -47,6 +47,9 @@ internal class TabReorder(private val browser: Browser, private val scope: Corou
   /** Called with the cells a tab moved between (the grid keeps its scroll position). */
   var onMoved: (from: Int, to: Int) -> Unit = { _, _ -> }
 
+  /** Puts a tab where another is. The switcher moves whole groups. */
+  var move: (Tab, Tab) -> Unit = { tab, other -> browser.moveTab(tab, browser.tabs.indexOf(other)) }
+
   /** The lifted tab, and how far it is from its cell. */
   var tab by mutableStateOf<Tab?>(null)
     private set
@@ -91,7 +94,7 @@ internal class TabReorder(private val browser: Browser, private val scope: Corou
     val row = (from / columns + (offset.y / step.y).roundToInt()).coerceIn(0, (list.size - 1) / columns)
     val to = (row * columns + column).coerceIn(peers.first(), peers.last())
     if (to == from) return
-    browser.moveTab(tab, browser.tabs.indexOf(list[to]))
+    move(tab, list[to])
     offset -= Offset((to % columns - from % columns) * step.x, (to / columns - from / columns) * step.y)
     onMoved(from, to)
   }
@@ -119,7 +122,7 @@ internal class TabReorder(private val browser: Browser, private val scope: Corou
     val list = tabs()
     val from = list.indexOf(tab)
     val neighbour = list.getOrNull(from + by)?.takeIf { from >= 0 && it.pinned == tab.pinned } ?: return false
-    browser.moveTab(tab, browser.tabs.indexOf(neighbour))
+    move(tab, neighbour)
     onMoved(from, from + by)
     return true
   }

@@ -1,9 +1,11 @@
 // The Android app's bridge to the shared rules for tabs (docs/tabs-and-links.md):
-// names and icons (#712), archived tabs (#741), the tab that already shows a link (#731). Kotlin: works.airos.summit.browser.TabRules.
+// names and icons (#712), groups, Tidy Tabs and archived tabs (#741, #723), the tab that already shows a link (#731). Kotlin: works.airos.summit.browser.TabRules.
+#include "core/ChangeStack.h"
 #include "core/EnergySaver.h"
 #include "core/FrequentSites.h"
 #include "core/MemorySaver.h"
 #include "core/Profile.h"
+#include "core/TabGroups.h"
 #include "core/TabHygiene.h"
 #include "core/TabOrganizer.h"
 
@@ -44,6 +46,36 @@ json List(const std::string& text)
 {
     auto list = json::parse(text, nullptr, false);
     return list.is_array() ? list : json::array();
+}
+
+std::vector<int64_t> Ids(JNIEnv* env, jlongArray values)
+{
+    std::vector<int64_t> result(env->GetArrayLength(values));
+    if (!result.empty())
+        env->GetLongArrayRegion(values, 0, static_cast<jsize>(result.size()), reinterpret_cast<jlong*>(result.data()));
+    return result;
+}
+
+jlongArray ToJava(JNIEnv* env, const std::vector<int64_t>& ids)
+{
+    auto result = env->NewLongArray(static_cast<jsize>(ids.size()));
+    if (!ids.empty())
+        env->SetLongArrayRegion(result, 0, static_cast<jsize>(ids.size()), reinterpret_cast<const jlong*>(ids.data()));
+    return result;
+}
+
+std::vector<summit::TidyTab> TidyTabs(const std::string& text)
+{
+    std::vector<summit::TidyTab> tabs;
+    const auto list = json::parse(text, nullptr, false);
+    if (!list.is_array())
+        return tabs;
+    for (const auto& tab : list) {
+        if (tab.is_object())
+            tabs.push_back({tab.value("id", int64_t{}), tab.value("url", ""), tab.value("title", ""),
+                tab.value("group", int64_t{}), tab.value("fixed", false)});
+    }
+    return tabs;
 }
 
 } // namespace
@@ -178,4 +210,43 @@ CORE_JNI(jstring, memorySaverModes)(JNIEnv* env, jclass, jlong ram, jint most)
 CORE_JNI(jstring, editedFormScript)(JNIEnv* env, jclass)
 {
     return env->NewStringUTF(summit::energy::kEditedFormScript);
+}
+
+TABS_JNI(jstring, planTidy)(JNIEnv* env, jclass, jstring tabs, jstring usedColors)
+{
+    std::vector<std::string> colors;
+    const auto used = json::parse(ToString(env, usedColors), nullptr, false);
+    if (used.is_array())
+        for (const auto& color : used)
+            if (color.is_string())
+                colors.push_back(color);
+    json result = json::array();
+    for (const auto& group : summit::PlanTidy(TidyTabs(ToString(env, tabs)), colors))
+        result.push_back({{"id", group.id}, {"name", group.name}, {"color", group.color}, {"tabs", group.tabs}});
+    return ToJava(env, result);
+}
+
+// ["name"]
+TABS_JNI(jstring, suggestedName)(JNIEnv* env, jclass, jstring tabs)
+{
+    return ToJava(env, json::array({summit::SuggestGroupName(TidyTabs(ToString(env, tabs)))}));
+}
+
+TABS_JNI(jlongArray, arranged)(JNIEnv* env, jclass, jlongArray tabIds, jlongArray groupIds)
+{
+    const auto ids = Ids(env, tabIds), groups = Ids(env, groupIds);
+    std::vector<summit::groups::Tab> tabs;
+    std::vector<summit::groups::Group> known;
+    for (size_t i = 0; i < ids.size(); ++i) {
+        const auto group = i < groups.size() ? groups[i] : 0;
+        tabs.push_back({ids[i], group});
+        if (group && !summit::groups::Find(known, group))
+            known.push_back({group, 0, {}, false});
+    }
+    return ToJava(env, summit::groups::Arranged(known, tabs));
+}
+
+TABS_JNI(jlongArray, orderAfterUndo)(JNIEnv* env, jclass, jlongArray now, jlongArray saved)
+{
+    return ToJava(env, summit::OrderAfterUndo(Ids(env, now), Ids(env, saved)));
 }

@@ -1,5 +1,6 @@
 package works.airos.summit.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Image
@@ -53,6 +54,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
@@ -65,6 +67,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import works.airos.summit.browser.Browser
 import works.airos.summit.browser.Tab
+import works.airos.summit.browser.TabGroup
 import works.airos.summit.core.SummitCore
 
 /**
@@ -78,8 +81,15 @@ fun TabSwitcher(browser: Browser, columns: Int, cardAspect: Float = 0.8f, onDone
   val reduceMotion = remember { SummitCore.flag("reduceMotion") }
   val tabs = browser.tabs.filter { it.private == private }
   var confirmCloseAll by remember { mutableStateOf(false) }
+  // The group whose tabs are shown (#741); a group stands as one card among the others else.
+  var opened by remember(private) { mutableStateOf<TabGroup?>(null) }
+  val group = opened?.takeIf { group -> tabs.any { it.group === group } && !(private && browser.privateLocked) }
+  BackHandler(enabled = group != null) { opened = null }
+  fun shown(all: List<Tab>) = if (group != null) all.filter { it.group === group }
+    else all.filterIndexed { index, tab -> tab.group == null || all.getOrNull(index - 1)?.group !== tab.group }
   Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
-    Row(Modifier.widthIn(max = 440.dp).fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+    if (group != null) GroupHeader(browser, group) { opened = null }
+    else Row(Modifier.widthIn(max = 440.dp).fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
       SingleChoiceSegmentedButtonRow(Modifier.weight(1f)) {
         SegmentedButton(selected = !private, onClick = { browser.showingPrivate = false },
           shape = SegmentedButtonDefaults.itemShape(0, 2)) { Text("Tabs (${browser.tabs.count { !it.private }})") }
@@ -87,6 +97,7 @@ fun TabSwitcher(browser: Browser, columns: Int, cardAspect: Float = 0.8f, onDone
           shape = SegmentedButtonDefaults.itemShape(1, 2),
           icon = { Icon(SummitIcons.Private, null, Modifier.size(18.dp)) }) { Text("Private") }
       }
+      SwitcherMenu(browser, private)
     }
     if (private && browser.privateLocked && tabs.isNotEmpty()) {
       Box(Modifier.weight(1f).fillMaxWidth()) { PrivateLock(browser) }
@@ -100,12 +111,15 @@ fun TabSwitcher(browser: Browser, columns: Int, cardAspect: Float = 0.8f, onDone
       }
     } else {
       // Dispose the previous grid immediately, even when individual cards animate on removal.
-      key(private) {
-        val first = tabs.indexOf(browser.selected).coerceAtLeast(0) / columns * columns
+      key(private, group) {
+        val cards = shown(tabs)
+        val first = cards.indexOfFirst { it === browser.selected || group == null && it.group != null && it.group === browser.selected?.group }
+          .coerceAtLeast(0) / columns * columns
         val grid = rememberLazyGridState(initialFirstVisibleItemIndex = first)
         val reorder = rememberTabReorder(browser)
         fun cell(tab: Tab) = grid.layoutInfo.visibleItemsInfo.firstOrNull { it.key == tab.id }
-        reorder.tabs = { browser.tabs.filter { it.private == private } }
+        reorder.tabs = { shown(browser.tabs.filter { it.private == private }) }
+        if (group == null) reorder.move = { tab, other -> browser.groups.moveEntry(tab, other) }
         reorder.columns = columns
         reorder.onMoved = { from, to ->
           // The grid follows its first visible card when that one moves, which would scroll it from under the finger.
@@ -127,8 +141,11 @@ fun TabSwitcher(browser: Browser, columns: Int, cardAspect: Float = 0.8f, onDone
           horizontalArrangement = Arrangement.spacedBy(12.dp),
           verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-          items(tabs, key = { it.id }) { tab ->
-            TabCard(browser, tab, current = tab === browser.selected, aspect = cardAspect,
+          items(cards, key = { it.id }) { tab ->
+            val its = tab.group
+            if (group == null && its != null) GroupCard(browser, its, tab, cardAspect,
+              if (reduceMotion || reorder.tab === tab) Modifier else Modifier.animateItem(), reorder) { opened = its }
+            else TabCard(browser, tab, current = tab === browser.selected, aspect = cardAspect,
               // The dragged card is where the finger is, not on its way to its new cell.
               modifier = if (reduceMotion || reorder.tab === tab) Modifier else Modifier.animateItem(),
               reduceMotion = reduceMotion, reorder = reorder,
@@ -142,11 +159,14 @@ fun TabSwitcher(browser: Browser, columns: Int, cardAspect: Float = 0.8f, onDone
     }
     Row(Modifier.widthIn(max = 480.dp).fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
       Box(Modifier.weight(1f)) {
-        TextButton(onClick = { confirmCloseAll = true }, enabled = tabs.isNotEmpty()) { Text("Close All") }
+        // In a group, only its tabs, which Undo brings back.
+        TextButton(onClick = { group?.let(browser.groups::close) ?: run { confirmCloseAll = true } }, enabled = tabs.isNotEmpty()) {
+          Text(if (group != null) "Close group" else "Close All")
+        }
       }
       FilledIconButton(onClick = {
         // In the private list, a Tor tab's switcher opens a Tor tab.
-        browser.newTab(private = private, tor = private && browser.selected?.tor == true)
+        browser.newTab(private = private, tor = private && browser.selected?.tor == true, after = group?.let { browser.groups.tabs(it).lastOrNull() })
         onDone()
       }) { Icon(SummitIcons.Add, "New tab") }
       Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
@@ -171,6 +191,41 @@ fun TabSwitcher(browser: Browser, columns: Int, cardAspect: Float = 0.8f, onDone
       },
       dismissButton = { TextButton(onClick = { confirmCloseAll = false }) { Text("Cancel") } },
     )
+  }
+}
+
+/** Over a group's tabs: back to the others, its name, its menu. */
+@Composable
+private fun GroupHeader(browser: Browser, group: TabGroup, back: () -> Unit) {
+  var menu by remember { mutableStateOf(false) }
+  Row(Modifier.widthIn(max = 440.dp).fillMaxWidth().height(64.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+    IconButton(onClick = back) { Icon(SummitIcons.Back, "Back to all tabs") }
+    Box(Modifier.padding(horizontal = 8.dp).size(16.dp).background(groupColor(group.color), CircleShape))
+    Text(groupName(group), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleLarge,
+      modifier = Modifier.weight(1f).semantics { heading() })
+    Box {
+      IconButton(onClick = { menu = true }) { Icon(SummitIcons.More, "Group options") }
+      DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) { GroupMenuItems(browser, group) { menu = false } }
+    }
+  }
+}
+
+/** What concerns all the tabs of a list: Tidy Tabs (#723) and the archived ones (#741). */
+@Composable
+private fun SwitcherMenu(browser: Browser, private: Boolean) {
+  var menu by remember { mutableStateOf(false) }
+  Box {
+    IconButton(onClick = { menu = true }) { Icon(SummitIcons.More, "Tabs options") }
+    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+      DropdownMenuItem(text = { Text("Tidy tabs") }, enabled = !(private && browser.privateLocked), onClick = {
+        menu = false
+        browser.groups.tidy(private)
+      })
+      if (!private) DropdownMenuItem(text = { Text("Archived tabs") }, onClick = {
+        menu = false
+        browser.showArchivedTabs?.invoke()
+      })
+    }
   }
 }
 
@@ -285,6 +340,7 @@ private fun TabCard(browser: Browser, tab: Tab, current: Boolean, aspect: Float,
 internal fun TabMenuItems(browser: Browser, tab: Tab, dismiss: () -> Unit, onOpen: () -> Unit) {
   PinMenuItems(browser, tab, dismiss, onOpen)
   TabLabelMenuItems(browser, tab, dismiss)
+  GroupTabMenuItems(browser, tab, dismiss)
   MuteSiteMenuItem(browser, tab, dismiss)
   if (tab.url.isNotBlank()) {
     DropdownMenuItem(text = { Text("Duplicate tab") }, onClick = {
@@ -298,6 +354,10 @@ internal fun TabMenuItems(browser: Browser, tab: Tab, dismiss: () -> Unit, onOpe
       browser.closeOthers(tab)
     })
   }
+  if (browser.peers(tab).size > 2) DropdownMenuItem(text = { Text("Tidy tabs") }, onClick = {
+    dismiss()
+    browser.groups.tidy(tab.private)
+  })
   DropdownMenuItem(text = { Text("Close tab") }, onClick = {
     dismiss()
     browser.close(tab)

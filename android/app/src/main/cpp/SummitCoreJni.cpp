@@ -555,10 +555,12 @@ SUMMIT_JNI(void, addToReadingList)(JNIEnv* env, jclass, jstring url, jstring tit
 SUMMIT_JNI(jstring, session)(JNIEnv* env, jclass)
 {
     std::lock_guard lock(gLock);
-    json tabs = json::array();
+    json tabs = json::array(), groups = json::array();
     size_t selected = 0;
     if (!gProfile.windows.empty()) {
         const auto& window = gProfile.windows.front();
+        for (const auto& group : window.groups)
+            groups.push_back({{"title", group.title}, {"color", group.color}, {"collapsed", group.collapsed}});
         for (size_t i = 0; i < window.tabs.size(); ++i) {
             auto page = PageJson(window.tabs[i]);
             page["pinned"] = i < window.pinned;
@@ -569,11 +571,12 @@ SUMMIT_JNI(jstring, session)(JNIEnv* env, jclass)
             page["icon"] = window.tabs[i].tabIcon;
             if (i < window.lastUsed.size()) page["lastUsed"] = window.lastUsed[i];
             if (!window.tabs[i].sessionState.empty()) page["state"] = summit::Base64(window.tabs[i].sessionState);
+            if (i < window.tabGroups.size()) page["group"] = window.tabGroups[i];
             tabs.push_back(std::move(page));
         }
         selected = gProfile.windows.front().selected;
     }
-    json result = {{"tabs", tabs}, {"selected", selected}, {"restore", gProfile.restoreSession}};
+    json result = {{"tabs", tabs}, {"groups", groups}, {"selected", selected}, {"restore", gProfile.restoreSession}};
     return ToJava(env, result.dump());
 }
 
@@ -584,6 +587,13 @@ SUMMIT_JNI(void, setSession)(JNIEnv* env, jclass, jstring sessionJson)
     if (session.is_discarded() || !session.is_object())
         return;
     summit::WindowSession window;
+    // Tab groups (#741): each tab's is an index into them plus one.
+    for (const auto& group : session.value("groups", json::array())) {
+        window.groups.push_back({});
+        window.groups.back().title = group.value("title", "");
+        window.groups.back().color = group.value("color", "grey");
+        window.groups.back().collapsed = group.value("collapsed", false);
+    }
     for (const auto& tab : session.value("tabs", json::array())) {
         summit::PageRecord page;
         page.sessionState = SessionState(tab);
@@ -599,6 +609,7 @@ SUMMIT_JNI(void, setSession)(JNIEnv* env, jclass, jstring sessionJson)
         window.tabs.push_back(std::move(page));
         window.containers.push_back(tab.value("container", 0u));
         window.lastUsed.push_back(tab.value("lastUsed", int64_t{}));
+        window.tabGroups.push_back(std::min<size_t>(tab.value("group", 0u), window.groups.size()));
     }
     window.selected = session.value("selected", 0u);
     if (window.selected >= window.tabs.size())

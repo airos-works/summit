@@ -135,11 +135,14 @@ class Browser private constructor(private val appContext: Context) {
   /** Muted sites (#730). */
   val siteSound = SiteSound(this)
   val linkRules = LinkRules(this, appContext)
+  val commands by lazy { AddressCommands(this, appContext) }
   val capture by lazy { PageCapture(this, appContext) }
   /** Unused tabs, closed and kept in a list (#741). */
   val archive by lazy { TabArchive(this, handler) }
   /** Shows their list (BrowserScreen). */
   internal var showArchivedTabs: (() -> Unit)? = null
+  /** Tab groups (#741) and Tidy Tabs (#723). */
+  val groups = TabGroups(this)
   /** Which list the tab switcher shows. */
   var showingPrivate by mutableStateOf(false)
   /** The shield's panel (the content blocker on the shown page, #346) is open. */
@@ -530,6 +533,9 @@ class Browser private constructor(private val appContext: Context) {
     val session = JSONObject(SummitCore.session())
     if (session.optBoolean("restore", true)) {
       val list = session.optJSONArray("tabs") ?: JSONArray()
+      val saved = session.optJSONArray("groups") ?: JSONArray()
+      val restored = (0 until saved.length()).map { saved.getJSONObject(it) }
+        .map { groups.make(it.optString("title"), it.optString("color"), it.optBoolean("collapsed")) }
       var selectedIndex = 0
       for (i in 0 until list.length()) {
         val t = list.getJSONObject(i)
@@ -545,8 +551,10 @@ class Browser private constructor(private val appContext: Context) {
           it.takeLabel(t)
           t.optLong("lastUsed").let { used -> if (used > 0) it.lastUsed = used }
           it.state = Tab.stateOf(t.opt("state"))
+          if (!it.pinned) it.group = restored.getOrNull(t.optInt("group") - 1)
         }
       }
+      groups.arrange()
       tabs.getOrNull(selectedIndex)?.let { select(it) }
       // Once the first page is on its way.
       handler.postDelayed({ archive.run() }, 5000)
@@ -558,11 +566,16 @@ class Browser private constructor(private val appContext: Context) {
     handler.removeCallbacks(saveChangedSession)
     val normal = tabs.filter { !it.private && !offTheRecord.asking(it) && (!it.awaitingResponse || it.lastCommittedUrl.isNotEmpty()) }
     val session = JSONObject()
+    val grouped = normal.mapNotNull { it.group }.distinct()
+    session.put("groups", JSONArray(grouped.map {
+      JSONObject().put("title", it.title).put("color", it.color).put("collapsed", it.collapsed)
+    }))
     session.put("tabs", JSONArray().apply {
       for (tab in normal) {
         val url = if (tab.awaitingResponse) tab.lastCommittedUrl else tab.url
         put(JSONObject().put("url", url).put("title", if (tab.awaitingResponse) "" else tab.title)
-          .put("name", tab.name).put("icon", tab.emblem).put("lastUsed", tab.lastUsed)
+          .put("name", tab.name).put("icon", tab.emblem).put("group", grouped.indexOf(tab.group) + 1)
+          .put("lastUsed", tab.lastUsed)
           .put("state", Tab.textOf(tab.sessionState()))
           .put("container", tab.container?.id ?: 0)
           .put("pinned", tab.pinned).put("pinTarget", if (tab.awaitingResponse && tab.pinTarget == tab.url) url else tab.pinTarget))
@@ -579,7 +592,7 @@ class Browser private constructor(private val appContext: Context) {
   // little later, once for a burst of changes; the profile is written on its writer's thread.
   private val saveChangedSession = Runnable { saveSession() }
 
-  private fun sessionChanged(tab: Tab) {
+  internal fun sessionChanged(tab: Tab) {
     if (tab.private) return
     handler.removeCallbacks(saveChangedSession)
     handler.postDelayed(saveChangedSession, SESSION_SAVE_DELAY_MS)
@@ -600,6 +613,8 @@ class Browser private constructor(private val appContext: Context) {
     if (!unrecorded) tab.state = state
     // A new Tor tab shows the Tor page, which has a search field of its own once tor is connected.
     tab.focusAddress = select && !tor && (url.isEmpty() || url == "about:blank")
+    // Opened from a tab in a group: in it too, as in Chrome.
+    if (after != null && after.private == tab.private) tab.group = after.group
     val index = after?.let { tabs.indexOf(it) + 1 } ?: tabs.size
     // After the pinned tabs, as Chrome opens them.
     tabs.add(index.coerceIn(tabs.count { it.pinned }, tabs.size), tab)
@@ -766,6 +781,7 @@ class Browser private constructor(private val appContext: Context) {
       extensions.contextMenuClosed()
     }
     if (next == tab.id) {
+      tab.group = source.group
       tabs.add((tabs.indexOf(source) + 1).coerceAtLeast(tabs.count { it.pinned }), tab)
       select(tab)
       saveSession()
@@ -814,7 +830,7 @@ class Browser private constructor(private val appContext: Context) {
    * of them was shown, and the tab opened in place of the last one. Private, container and Tor tabs are never
    * recorded, so they never come back in the default store.
    */
-  private class ClosedTabs(val count: Int, val shown: Int, val replacement: Tab?)
+  private class ClosedTabs(val count: Int, val shown: Int, val replacement: Tab?, val groups: List<TabGroup?>)
 
   /**
    * A short message at the foot of the page or the tabs (MessageBar), with an action, as Chrome's: "Tab closed ·
@@ -852,7 +868,12 @@ class Browser private constructor(private val appContext: Context) {
   /** The Undo of the "Tab closed" bar: the tabs closed, back in their places, and the one shown shown again. */
   private fun undoCloseTabs(closed: ClosedTabs) {
     forgetClosedTabs()
-    reopenClosed(select = false)?.getOrNull(closed.shown)?.let { select(it) }
+    val opened = reopenClosed(select = false)
+    if (closed.groups.any { it != null }) {
+      opened?.forEachIndexed { i, tab -> closed.groups.getOrNull(i)?.let { tab.group = it } }
+      groups.arrange()
+    }
+    opened?.getOrNull(closed.shown)?.let { select(it) }
     // The empty tab put in place of the last one closed goes, as nothing was done in it.
     closed.replacement?.takeIf { it in tabs && it !== selected && !it.private && (it.url.isEmpty() || it.url == "about:blank") }
       ?.let { closeTabs(listOf(it)) }
@@ -938,7 +959,8 @@ class Browser private constructor(private val appContext: Context) {
       if (next != null) select(next, highlighted) else replacement = newTab(homeUrl())
     }
     if (undoable && recorded.isNotEmpty()) {
-      val closed = ClosedTabs(recorded.size, recorded.indexOfFirst { it.first === visible }, replacement)
+      val closed = ClosedTabs(recorded.size, recorded.indexOfFirst { it.first === visible }, replacement,
+        recorded.map { it.first.group })
       val message = BarMessage(done ?: if (closed.count == 1) "Tab closed" else "${closed.count} tabs closed", "Undo") {
         undoCloseTabs(closed)
         undone()
@@ -1098,6 +1120,7 @@ class Browser private constructor(private val appContext: Context) {
     val pinnedCount = tabs.count { it.pinned }
     val target = if (index < 0) tabs.size else index.coerceAtMost(tabs.size)
     tabs.add(if (tab.pinned) target.coerceAtMost(pinnedCount) else target.coerceAtLeast(pinnedCount), tab)
+    groups.settle(tab)
     sessionChanged(tab)
     extensions.syncTabs(tab)
   }
@@ -1118,6 +1141,7 @@ class Browser private constructor(private val appContext: Context) {
     if (tab.pinned == pinned || !tabs.remove(tab)) return
     tab.pinned = pinned
     tab.pinTarget = if (pinned) SummitCore.webActionURL(tab.url) else ""
+    tab.group = null
     val pinnedCount = tabs.count { it.pinned }
     tabs.add(pinnedCount.coerceAtMost(tabs.size), tab)
     sessionChanged(tab)
@@ -1412,6 +1436,7 @@ class Browser private constructor(private val appContext: Context) {
         if (tab === preview) return
         val created = Tab(nextId++, tab.private, "", tor = tab.tor, visit = tab.visit, container = tab.container)
         created.openerId = tab.id
+        created.group = tab.group
         tabs.add((tabs.indexOf(tab) + 1).coerceAtLeast(tabs.count { it.pinned }), created)
         configure(created, request.createPage())
         select(created)
