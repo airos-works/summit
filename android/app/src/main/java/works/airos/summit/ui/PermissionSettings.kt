@@ -131,6 +131,7 @@ fun SitePermissionsScreen(browser: Browser, onDone: () -> Unit) {
       TextButton(onClick = onDone) { Text("Done") }
     }
     Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+      SiteDefaults(browser)
       if (entries.isEmpty()) {
         Text("No site has a saved answer. Sites ask when they need your camera, microphone, location or notifications; " +
           "the question's Remember menu says for how long the answer is kept.",

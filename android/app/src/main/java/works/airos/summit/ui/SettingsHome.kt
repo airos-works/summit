@@ -40,7 +40,7 @@ internal enum class SettingsPage(val title: String, val icon: ImageVector, val a
   Blocking("Trackers and ads", SummitIcons.Shield, Accent.Teal, "privacy blocking filter lists cookies notices social chat embeds pop-ups"),
   Privacy("Tracking protection", SummitIcons.ShieldOutline, Accent.Blue, "privacy cross-site global sell share tracking links redirects bounce preload report"),
   History("History and data", SummitIcons.History, Accent.Rose, "privacy clear delete quit cookies cache downloads browsing data"),
-  Permissions("Site permissions", SummitIcons.Settings, Accent.Amber, "privacy camera microphone location notifications"),
+  Permissions("Site permissions", SummitIcons.Settings, Accent.Amber, "privacy camera microphone location notifications block requests defaults mute muted sites sound autoplay"),
   Security("Security", SummitIcons.Lock, Accent.Violet, "safe browsing malicious updates certificates private lock screenshots https secure connections"),
   Fingerprinting("Fingerprinting and language", SummitIcons.Translate, Accent.Blue, "privacy translation translate VPN time zone blend in hardened mode"),
   Network("Network", SummitIcons.Desktop, Accent.Blue, "secure DNS proxy WebRTC IP address"),

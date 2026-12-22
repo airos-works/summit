@@ -5,6 +5,7 @@
 // Also the switch for preloading and connecting ahead (#416, the profile's
 // preloadPages). Kotlin: works.airos.summit.browser.PermissionsNative.
 #include "core/Profile.h"
+#include "core/SiteDefaults.h"
 
 #include <jni.h>
 #include <nlohmann/json.hpp>
@@ -88,4 +89,33 @@ SUMMIT_PERMISSIONS_JNI(void, setPreloadPages)(JNIEnv*, jclass, jboolean on)
 {
     std::lock_guard lock(gLock);
     gProfile.preloadPages = on;
+}
+
+// ---- Defaults for every site (#730): SiteDefaults.h ----
+
+// The site Mute Site means for a page, "" for none.
+SUMMIT_PERMISSIONS_JNI(jstring, muteSite)(JNIEnv* env, jclass, jstring url)
+{
+    return ToJava(env, summit::MuteSiteName(ToString(env, url)));
+}
+
+SUMMIT_PERMISSIONS_JNI(jstring, mutedSites)(JNIEnv* env, jclass)
+{
+    std::lock_guard lock(gLock);
+    return ToJava(env, json(gProfile.mutedSites).dump(-1, ' ', true));
+}
+
+SUMMIT_PERMISSIONS_JNI(jboolean, setSiteMuted)(JNIEnv* env, jclass, jstring url, jboolean mute)
+{
+    std::lock_guard lock(gLock);
+    return summit::SetSiteMuted(gProfile.mutedSites, ToString(env, url), mute);
+}
+
+// Whether the profile answers a request to send notifications with no: its
+// saved answer, else the default for every site.
+SUMMIT_PERMISSIONS_JNI(jboolean, notificationsDenied)(JNIEnv* env, jclass, jstring origin)
+{
+    std::lock_guard lock(gLock);
+    return summit::AnswerNotificationRequest(gProfile.sitePermissions, ToString(env, origin), gProfile.blockNotificationRequests)
+        == summit::NotificationAnswer::Deny;
 }

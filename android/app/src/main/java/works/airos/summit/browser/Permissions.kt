@@ -14,6 +14,10 @@ object PermissionsNative {
   @JvmStatic external fun rememberable(permission: String): Boolean
   @JvmStatic external fun preloadPages(): Boolean
   @JvmStatic external fun setPreloadPages(on: Boolean)
+  @JvmStatic external fun muteSite(url: String): String
+  @JvmStatic external fun mutedSites(): String
+  @JvmStatic external fun setSiteMuted(url: String, mute: Boolean): Boolean
+  @JvmStatic external fun notificationsDenied(origin: String): Boolean
 }
 
 /**
@@ -96,6 +100,7 @@ class Permissions private constructor(private val browser: Browser) {
     val answers = permissions.map { permission ->
       grants[Key(permission, origin, kind)]?.let { if (it.allowed) "allow" else "deny" } ?: SummitCore.sitePermission(permission, origin)
         .takeIf { kind == "normal" || it == "deny" }.orEmpty()
+        .ifEmpty { if (permission == "notifications" && PermissionsNative.notificationsDenied(origin)) "deny" else "" }
     }
     return when {
       answers.any { it == "deny" } -> "deny"

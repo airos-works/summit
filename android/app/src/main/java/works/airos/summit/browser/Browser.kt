@@ -128,6 +128,8 @@ class Browser private constructor(private val appContext: Context) {
   var preview by mutableStateOf<Tab?>(null)
     private set
   val visibleTab get() = preview ?: selected
+  /** Muted sites (#730). */
+  val siteSound = SiteSound(this)
   /** Unused tabs, closed and kept in a list (#741). */
   val archive by lazy { TabArchive(this, handler) }
   /** Shows their list (BrowserScreen). */
@@ -431,6 +433,7 @@ class Browser private constructor(private val appContext: Context) {
       if (state and 2 != 0) bookmarksVersion++
       if (state and 1 != 0) {
         syncedSettings++
+        siteSound.changed()
         contentBlocker.refreshPolicies()
         fingerprinting.refreshPolicies()
         hardened.refreshPolicies()
@@ -908,6 +911,7 @@ class Browser private constructor(private val appContext: Context) {
     } else if (undoable || recorded.isNotEmpty()) forgetClosedTabs()
     if (tabs.none { it.private }) {
       privateLocked = false
+      siteSound.endPrivate()
       if (closing.any { it.private }) downloads.forgetPrivate()
       barMessage?.takeIf { it.download?.private == true }?.let { dismissBarMessage(it) }
     }
@@ -1242,6 +1246,7 @@ class Browser private constructor(private val appContext: Context) {
         if (tab.url != url) pictures.invalidate(tab)
         tab.url = url
         tab.committedUrl = url
+        siteSound.apply(tab)
         tab.canGoBack = page.canGoBack()
         tab.canGoForward = page.canGoForward()
         sessionChanged(tab)

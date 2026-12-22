@@ -254,6 +254,7 @@ private fun TabCard(browser: Browser, tab: Tab, current: Boolean, aspect: Float,
 internal fun TabMenuItems(browser: Browser, tab: Tab, dismiss: () -> Unit, onOpen: () -> Unit) {
   PinMenuItems(browser, tab, dismiss, onOpen)
   TabLabelMenuItems(browser, tab, dismiss)
+  MuteSiteMenuItem(browser, tab, dismiss)
   if (tab.url.isNotBlank()) {
     DropdownMenuItem(text = { Text("Duplicate tab") }, onClick = {
       dismiss()

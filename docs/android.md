@@ -425,6 +425,11 @@ profile format matches the compiler's.
   acts on links followed in pages (`WPEResourceRequest.isLinkClick`), those
   that would open a tab of their own too, and on addresses from other apps.
   *Open in new tab* still opens a copy.
+- **Defaults for every site** (#730), at the top of Settings › Site
+  permissions: *Block requests to send notifications* (sites already allowed
+  keep their answer), autoplay, and the muted sites. **Mute site** in a tab's
+  menu silences every tab of the site, after a restart too; muted from a
+  private tab it lasts until the private tabs close and is never saved.
 - **Pages**: permission prompts (location, notifications) remembered per
   site in the profile, Android runtime permissions asked for when a site is
   allowed, web notifications as Android notifications, downloads into the

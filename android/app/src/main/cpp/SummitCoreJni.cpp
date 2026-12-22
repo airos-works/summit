@@ -561,6 +561,7 @@ SUMMIT_JNI(jstring, setting)(JNIEnv* env, jclass, jstring keyString)
     else if (key == "preventCrossSiteTracking") value = flag(gProfile.preventCrossSiteTracking);
     else if (key == "savePasswords") value = flag(gProfile.savePasswords);
     else if (key == "reduceMotion") value = flag(gProfile.reduceMotion);
+    else if (key == "blockNotificationRequests") value = flag(gProfile.blockNotificationRequests);
     else if (key == "switchToOpen") value = flag(gProfile.tabPreferences.switchToOpen != "off");
     else if (key == "closeUnusedHours") value = std::to_string(summit::CloseUnusedHours(gProfile.tabPreferences.closeUnusedHours));
     else if (key == "unloadWhenMemoryIsLow") value = flag(gProfile.unloadWhenMemoryIsLow);
@@ -639,6 +640,7 @@ SUMMIT_JNI(jboolean, setSetting)(JNIEnv* env, jclass, jstring keyString, jstring
     else if (key == "preventCrossSiteTracking") gProfile.preventCrossSiteTracking = on;
     else if (key == "savePasswords") gProfile.savePasswords = on;
     else if (key == "reduceMotion") gProfile.reduceMotion = on;
+    else if (key == "blockNotificationRequests") gProfile.blockNotificationRequests = on;
     // One window here: "all" means the same to a profile used elsewhere.
     else if (key == "switchToOpen") gProfile.tabPreferences.switchToOpen = on ? "all" : "off";
     else if (key == "closeUnusedHours") gProfile.tabPreferences.closeUnusedHours = summit::CloseUnusedHours(std::atoi(value.c_str()));

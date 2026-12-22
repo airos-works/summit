@@ -322,7 +322,7 @@ private fun Heading(text: String) {
 }
 
 @Composable
-private fun Toggle(label: String, key: String, detail: String? = null) {
+internal fun Toggle(label: String, key: String, detail: String? = null) {
   var on by remember { mutableStateOf(SummitCore.flag(key)) }
   Row(Modifier.fillMaxWidth().clickable {
     on = !on
