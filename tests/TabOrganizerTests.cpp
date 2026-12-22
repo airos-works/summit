@@ -112,10 +112,12 @@ int main()
     window.tabs[0].tabIcon = "\xF0\x9F\x94\xA5";
     profile.windows.push_back(window);
     profile.tabPreferences.switchToOpen = "all";
+    profile.tabPreferences.hoverCards = profile.tabPreferences.switcherCards = false;
     std::string error;
     const auto read = Profile::FromJSON(nlohmann::json::parse(profile.Serialize()), error);
     Expect(error.empty() && read.windows.size() == 1 && read.windows[0].tabs[0] == window.tabs[0], "session round trip " + error);
     Expect(read.tabPreferences.switchToOpen == "all", "switchToOpen round trip");
+    Expect(!read.tabPreferences.hoverCards && !read.tabPreferences.switcherCards, "tab cards round trip");
     if (!failures) std::cout << "Tab organizer tests passed\n";
     return failures != 0;
 }

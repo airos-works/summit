@@ -710,6 +710,8 @@ Profile Profile::FromJSON(const json& j, std::string& error)
             flag("unreadBadges", prefs.unreadBadges);
             flag("newTabsNextToCurrent", prefs.newTabsNextToCurrent);
             flag("returnToOpener", prefs.returnToOpener);
+            flag("hoverCards", prefs.hoverCards);
+            flag("switcherCards", prefs.switcherCards);
             if (auto hours = tabs->find("closeUnusedHours"); hours != tabs->end() && hours->is_number_integer())
                 prefs.closeUnusedHours = std::clamp(hours->get<int>(), 0, 365 * 24);
             if (auto off = tabs->find("unreadBadgesOff"); off != tabs->end() && off->is_array() && off->size() <= 10000)
@@ -1798,7 +1800,8 @@ std::string Profile::Serialize() const
             {"tabPreferences", {{"pinnedClose", tabPreferences.pinnedClose}, {"unreadBadges", tabPreferences.unreadBadges},
                 {"unreadBadgesOff", tabPreferences.unreadBadgesOff}, {"closeUnusedHours", tabPreferences.closeUnusedHours},
                 {"newTabsNextToCurrent", tabPreferences.newTabsNextToCurrent}, {"returnToOpener", tabPreferences.returnToOpener},
-                {"linkPreviewClick", tabPreferences.linkPreviewClick}, {"switchToOpen", tabPreferences.switchToOpen}}},
+                {"linkPreviewClick", tabPreferences.linkPreviewClick}, {"switchToOpen", tabPreferences.switchToOpen},
+                {"hoverCards", tabPreferences.hoverCards}, {"switcherCards", tabPreferences.switcherCards}}},
             {"selectionSearchButton", selectionSearchButton}, {"hideToolbarWhileScrolling", hideToolbarWhileScrolling},
             {"autoPictureInPicture", autopip::ToJson(autoPictureInPicture)},
             {"darkPages", darkpages::ToJson(darkPages)}, {"darkPageSites", darkPageSites.Json()},

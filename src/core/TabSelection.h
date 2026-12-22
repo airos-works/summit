@@ -24,6 +24,9 @@ template<typename ID>
 class RecentTabCycle {
 public:
     bool Active() const { return !fOrder.empty(); }
+    // For a list of the tabs while the keys are held: where it stands.
+    const std::vector<ID>& Order() const { return fOrder; }
+    ID Current() const { return fCurrent; }
     void Cancel() { fOrder.clear(); fCurrent = {}; }
 
     ID Step(const std::vector<ID>& eligible, bool reverse)

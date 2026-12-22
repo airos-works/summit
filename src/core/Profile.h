@@ -463,6 +463,10 @@ struct Profile {
         // A link or address already open goes to its tab (#731,
         // TabOrganizer.h): "off", "window" or "all".
         std::string switchToOpen = "off";
+        // A card with a picture of the page while the pointer rests on a tab
+        // (#713), and cards of the tabs while Ctrl+Tab is held (#714).
+        bool hoverCards = true;
+        bool switcherCards = true;
         bool operator==(const TabPreferences&) const = default;
     } tabPreferences;
     // Recently Cleaned (#633): tabs "Close tabs not used for" closed, oldest
