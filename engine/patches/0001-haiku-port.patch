@@ -255408,10 +255408,10 @@ index 0000000000000000000000000000000000000000..9dafa400ec629c809f13242cf1e2cdd0
 +#endif // USE(COORDINATED_GRAPHICS)
 diff --git a/Source/WebKit/UIProcess/haiku/AccessibilityMirrorHaiku.cpp b/Source/WebKit/UIProcess/haiku/AccessibilityMirrorHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..183b6ea813fd4a0434211fb88c23c89eca8f1de9
+index 0000000000000000000000000000000000000000..5d562f2aaa1e8640f627820b578f633a8f412e8a
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/AccessibilityMirrorHaiku.cpp
-@@ -0,0 +1,822 @@
+@@ -0,0 +1,875 @@
 +/*
 + * Copyright (C) 2026 air/OS contributors.
 + *
@@ -255434,6 +255434,7 @@ index 0000000000000000000000000000000000000000..183b6ea813fd4a0434211fb88c23c89e
 +
 +#include "WebViewStateHaiku.h"
 +#include <Message.h>
++#include <Roster.h>
 +#include <View.h>
 +#include <cstdio>
 +#include <cstdlib>
@@ -255658,9 +255659,14 @@ index 0000000000000000000000000000000000000000..183b6ea813fd4a0434211fb88c23c89e
 +    BAccessible* Root() const { return const_cast<MirrorNode*>(&fRoot); }
 +    BView& View() const { return fView; }
 +
-+    // The screen reader looked at the page before its tree came: ask for it.
++    // Somebody looked at the page: ask for its tree if it is not kept yet
++    // (or no longer, StopWhenUnread()).
 +    void Wanted() const
 +    {
++        // Our own events describe their node, which is not a look at it.
++        if (fNotifying)
++            return;
++        fLastRead = system_time();
 +        if (!fRequested)
 +            const_cast<Mirror*>(this)->Request();
 +    }
@@ -255704,6 +255710,27 @@ index 0000000000000000000000000000000000000000..183b6ea813fd4a0434211fb88c23c89e
 +    void Focused(MirrorNode&);
 +    void CompareText(MirrorNode&, const NodeSnapshot&, std::vector<PendingEvent>&);
 +
++    void Notify(MirrorNode& node, accessible_event event, const BMessage* details = nullptr)
++    {
++        fNotifying = true;
++        node.NotifyEvent(event, details);
++        fNotifying = false;
++    }
++
++    bool StopWhenUnread();
++
++    void Stop()
++    {
++        fRequested = false;
++        fInFlight = false;
++        fStale = false;
++        fPendingFocus = 0;
++        // An answer still on its way is of the tree given up here.
++        fFirstCurrentGeneration = fGeneration + 1;
++        Send(true);
++        Clear();
++    }
++
 +    void Clear()
 +    {
 +        fNodes.clear();
@@ -255729,7 +255756,37 @@ index 0000000000000000000000000000000000000000..183b6ea813fd4a0434211fb88c23c89e
 +    bool fTruncated { false };
 +    uint64 fFocus { 0 };
 +    uint64 fPendingFocus { 0 };
++    // When a client last read a node, and when the screen reader was last
++    // looked for (StopWhenUnread()).
++    mutable bigtime_t fLastRead { 0 };
++    bigtime_t fLastReaderCheck { 0 };
++    bool fNotifying { false };
 +};
++
++// How long the page's tree is kept up to date after the last look at it.
++constexpr bigtime_t kUnreadTimeout = 60 * 1000000LL;
++
++// Following a page's changes takes over a third more of its main thread's time
++// (summit#698), and the system's accessibility stays on for minutes after a
++// UI-scripting tool or an agent read one window. A page nobody has read for a
++// minute stops sending; the next look at it asks for its tree again. Not while
++// the screen reader runs: it waits for the page's focus, caret and live
++// regions without reading.
++bool Mirror::StopWhenUnread()
++{
++    if (!fRequested)
++        return false;
++    bigtime_t now = system_time();
++    if (now - fLastRead < kUnreadTimeout || now - fLastReaderCheck < kUnreadTimeout)
++        return false;
++    fLastReaderCheck = now;
++    if (be_roster->IsRunning(B_SCREEN_READER_SIGNATURE))
++        return false;
++    if (getenv("SUMMIT_AX_TRACE"))
++        fprintf(stderr, "Summit accessibility: nobody read the page for a minute, no longer following it\n");
++    Stop();
++    return true;
++}
 +
 +void MirrorNode::UpdateFields(const JSON::Object& node)
 +{
@@ -255816,8 +255873,7 @@ index 0000000000000000000000000000000000000000..183b6ea813fd4a0434211fb88c23c89e
 +
 +int32 MirrorNode::CountChildren() const
 +{
-+    if (fMirror.IsRoot(*this))
-+        fMirror.Wanted();
++    fMirror.Wanted();
 +    return static_cast<int32>(fChildren.size());
 +}
 +
@@ -255946,10 +256002,10 @@ index 0000000000000000000000000000000000000000..183b6ea813fd4a0434211fb88c23c89e
 +    if (getenv("SUMMIT_AX_TRACE"))
 +        fprintf(stderr, "Summit accessibility: mirror has %zu nodes, %zu events, focus %llu, %.1f ms\n", fNodes.size() + 1, events.size(), (unsigned long long)(fPendingFocus ? fPendingFocus : identifierOf(*tree, "focus")), (system_time() - start) / 1000.0);
 +    if (structureChanged)
-+        fRoot.NotifyEvent(first ? B_ACCESSIBLE_EVENT_DOCUMENT_LOADED : B_ACCESSIBLE_EVENT_CHILDREN_CHANGED);
++        Notify(fRoot, first ? B_ACCESSIBLE_EVENT_DOCUMENT_LOADED : B_ACCESSIBLE_EVENT_CHILDREN_CHANGED);
 +    for (auto& event : events) {
 +        if (MirrorNode* node = Node(event.node))
-+            node->NotifyEvent(event.event, event.details.IsEmpty() ? nullptr : &event.details);
++            Notify(*node, event.event, event.details.IsEmpty() ? nullptr : &event.details);
 +    }
 +    uint64 focus = fPendingFocus ? fPendingFocus : identifierOf(*tree, "focus");
 +    fPendingFocus = 0;
@@ -256126,10 +256182,10 @@ index 0000000000000000000000000000000000000000..183b6ea813fd4a0434211fb88c23c89e
 +void Mirror::Focused(MirrorNode& node)
 +{
 +    fFocus = node.fIdentifier;
-+    node.NotifyEvent(B_ACCESSIBLE_EVENT_FOCUS_CHANGED);
++    Notify(node, B_ACCESSIBLE_EVENT_FOCUS_CHANGED);
 +    if ((node.fStates & B_ACCESSIBLE_STATE_EDITABLE) && node.fSelection[0] >= 0) {
 +        BMessage details = CaretDetails(node);
-+        node.NotifyEvent(B_ACCESSIBLE_EVENT_CARET_MOVED, &details);
++        Notify(node, B_ACCESSIBLE_EVENT_CARET_MOVED, &details);
 +    }
 +}
 +
@@ -256137,15 +256193,12 @@ index 0000000000000000000000000000000000000000..183b6ea813fd4a0434211fb88c23c89e
 +{
 +    if (!BAccessible::IsEnabled()) {
 +        // The screen reader quit: the page stops sending.
-+        if (fRequested) {
-+            fRequested = false;
-+            fInFlight = false;
-+            fStale = false;
-+            Send(true);
-+            Clear();
-+        }
++        if (fRequested)
++            Stop();
 +        return;
 +    }
++    if (StopWhenUnread())
++        return;
 +    if (message.GetBool("reset", false)) {
 +        if (!fRequested)
 +            return;
@@ -256212,7 +256265,7 @@ index 0000000000000000000000000000000000000000..183b6ea813fd4a0434211fb88c23c89e
 +    }
 +    for (auto& event : events) {
 +        if (MirrorNode* node = Node(event.node))
-+            node->NotifyEvent(event.event, event.details.IsEmpty() ? nullptr : &event.details);
++            Notify(*node, event.event, event.details.IsEmpty() ? nullptr : &event.details);
 +    }
 +    return complete;
 +}
