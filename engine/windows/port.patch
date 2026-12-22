@@ -2754,10 +2754,10 @@ index 87a1a06c87..da8b420a17 100644
  }
  
 diff --git a/Source/WebKit/UIProcess/API/C/win/WKView.cpp b/Source/WebKit/UIProcess/API/C/win/WKView.cpp
-index 13788d7e2b..b262efc4cb 100644
+index 13788d7e2b..1e1ed3375a 100644
 --- a/Source/WebKit/UIProcess/API/C/win/WKView.cpp
 +++ b/Source/WebKit/UIProcess/API/C/win/WKView.cpp
-@@ -30,5 +30,10 @@
+@@ -30,5 +30,17 @@
  #include "APIPageConfiguration.h"
  #include "WKAPICast.h"
 +#if USE(SUMMIT) && ENABLE(CONTENT_EXTENSIONS)
@@ -2766,9 +2766,16 @@ index 13788d7e2b..b262efc4cb 100644
 +#endif
  #include "WebView.h"
 +#include <wtf/RunLoop.h>
++#if USE(SUMMIT)
++#include "APIString.h"
++#include "MessageSenderInlines.h"
++#include "WebPageMessages.h"
++#include "WebPageProxy.h"
++#include "WebProcessProxy.h"
++#endif
  
  using namespace WebKit;
-@@ -36,5 +41,9 @@ using namespace WebKit;
+@@ -36,5 +48,9 @@ using namespace WebKit;
  WKViewRef WKViewCreate(RECT rect, WKPageConfigurationRef configurationRef, HWND parentWindow)
  {
 -    return toAPI(&WebView::create(rect, *toImpl(configurationRef), parentWindow).leakRef());
@@ -2779,7 +2786,7 @@ index 13788d7e2b..b262efc4cb 100644
 +    return toAPI(&view.leakRef());
  }
  
-@@ -64,4 +73,11 @@ void WKViewSetIsInWindow(WKViewRef viewRef, bool isInWindow)
+@@ -64,4 +80,11 @@ void WKViewSetIsInWindow(WKViewRef viewRef, bool isInWindow)
  }
  
 +#if USE(SUMMIT)
@@ -2791,7 +2798,7 @@ index 13788d7e2b..b262efc4cb 100644
 +
  void WKViewSetUsesOffscreenRendering(WKViewRef viewRef, bool enabled)
  {
-@@ -73,2 +89,15 @@ void WKViewSetScrollOffsetOnNextResize(WKViewRef viewRef, WKSize scrollOffset)
+@@ -73,2 +96,37 @@ void WKViewSetScrollOffsetOnNextResize(WKViewRef viewRef, WKSize scrollOffset)
      toImpl(viewRef)->setScrollOffsetOnNextResize(toIntSize(scrollOffset));
  }
 +
@@ -2807,17 +2814,50 @@ index 13788d7e2b..b262efc4cb 100644
 +    WTF::RunLoop::setWindowsMessageHandler({ });
 +}
 +#endif
++
++#if USE(SUMMIT)
++void WKViewSetIsVisible(WKViewRef viewRef, bool isVisible)
++{
++    toImpl(viewRef)->setIsVisible(isVisible);
++}
++
++void WKPageSetSummitFrozen(WKPageRef pageRef, bool frozen, void* context, void (*answer)(bool frozen, WKStringRef blocker, void* context))
++{
++    Ref page = *toImpl(pageRef);
++    if (!page->hasRunningProcess())
++        return;
++    protect(page->legacyMainFrameProcess())->sendWithAsyncReply(Messages::WebPage::SetSummitFrozen(frozen), [answer, context](bool isFrozen, String&& blocker) {
++        if (!answer)
++            return;
++        if (blocker.isEmpty())
++            return answer(isFrozen, nullptr, context);
++        Ref text = API::String::create(WTF::move(blocker));
++        answer(isFrozen, toAPI(text.ptr()), context);
++    }, page->webPageIDInMainFrameProcess());
++}
++#endif
 diff --git a/Source/WebKit/UIProcess/API/C/win/WKView.h b/Source/WebKit/UIProcess/API/C/win/WKView.h
-index a59a8a2f29..aaa32f3251 100644
+index a59a8a2f29..da766e3def 100644
 --- a/Source/WebKit/UIProcess/API/C/win/WKView.h
 +++ b/Source/WebKit/UIProcess/API/C/win/WKView.h
-@@ -35,4 +35,10 @@ extern "C" {
+@@ -35,4 +35,21 @@ extern "C" {
  #endif
  
 +#if defined(USE_SUMMIT) && USE_SUMMIT
 +WK_EXPORT void WKViewRunMessageLoop(bool (*handleMessage)(MSG*));
 +typedef bool (*WKViewFullScreenCallback)(bool enter, const void* clientInfo);
 +WK_EXPORT void WKViewSetFullScreenCallback(WKViewRef, WKViewFullScreenCallback, const void* clientInfo);
++// Whether the page is drawn (#619), as hiding the view's window does, while
++// the window stays shown with its last frame: a browser window that other
++// windows cover. Showing or hiding the window sets it again.
++WK_EXPORT void WKViewSetIsVisible(WKViewRef, bool isVisible);
++// Freezes (frozen true) or resumes the page (#617, #692), as
++// webkit_summit_web_view_set_frozen on Linux (WebCore/page/SummitPageFreezing.h
++// says what freezing does). answer (may be null) is called on the main thread
++// with whether the page is frozen now and, when it was asked to freeze and
++// could not, what keeps it awake ("audio", "loading", "websocket"...; null
++// otherwise), unless the page has no process or it goes away first.
++WK_EXPORT void WKPageSetSummitFrozen(WKPageRef, bool frozen, void* context, void (*answer)(bool frozen, WKStringRef blocker, void* context));
 +#endif
 +
  WK_EXPORT WKViewRef WKViewCreate(RECT rect, WKPageConfigurationRef pageConfiguration, HWND parentWindow);

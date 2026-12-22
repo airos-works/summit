@@ -69,6 +69,9 @@ target_compile_definitions(Summit PRIVATE USE_SUMMIT=1 SUMMIT_WVERSION=L"${SUMMI
 target_include_directories(Summit PRIVATE "${HEADERS}")
 target_link_libraries(Summit PRIVATE summit_core "${ENGINE}/lib/WebKit2.lib" comctl32 comdlg32 shlwapi dwmapi d2d1 dwrite dxgi crypt32 runtimeobject uxtheme ws2_32)
 target_sources(Summit PRIVATE PanelDialog.cpp DeviceTabs.cpp Import.cpp)
+# Hidden tabs and covered windows (#692); wtsapi32 tells of a locked session.
+target_sources(Summit PRIVATE Freezing.cpp)
+target_link_libraries(Summit PRIVATE wtsapi32)
 # Console diagnostics for the test VM, never packaged in the installer.
 add_executable(ContextBench "${root}/tools/windows/ContextBench.cpp")
 target_include_directories(ContextBench PRIVATE "${HEADERS}" "${ENGINE}/JavaScriptCore/Headers")

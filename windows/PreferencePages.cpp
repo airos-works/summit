@@ -309,6 +309,9 @@ PreferencePage tabs(Application& app)
     }, L"Pinned tabs, tabs with sound and tabs with typed text stay. A message offers to bring the closed ones back."));
     rows.push_back(names(app, "preview-click-field", L"Preview links with", tabs.linkPreviewClick,
         { { "shift", L"Shift+click" }, { "alt", L"Alt+click" }, { "off", L"Off" } }, L"The page opens over this one. Keep it as a tab, or close it with Esc."));
+    rows.push_back(heading(L"Background tabs"));
+    rows.push_back(toggle(app, "freeze-tabs", L"Freeze tabs left in the background for 5 minutes", profile.freezeHiddenTabs,
+        L"Their pages stop working until you select them. Tabs that play sound, capture or may send notifications stay awake.", &Application::updateFreezing));
     rows.push_back(heading(L"Pinned tabs"));
     rows.push_back(names(app, "pinned-close-field", L"When closing a pinned tab", tabs.pinnedClose,
         { { "reset", L"Unload it and go back to its page" }, { "unload", L"Unload it" }, { "close", L"Close it" } }));

@@ -12,6 +12,7 @@
 #include "core/Profile.h"
 #include "core/ProfileWriter.h"
 #include "core/Suggest.h"
+#include "core/TabFreezing.h"
 #include "core/TabHygiene.h"
 #include "core/TabStrip.h"
 #include "core/TabTiling.h"
@@ -64,6 +65,8 @@ bool prepareBlocker();
 
 constexpr UINT closePage = WM_APP + 1;
 constexpr UINT refreshPage = WM_APP + 2;
+// A window timer: a covered window stops drawing once it has been covered this long (Freezing.cpp).
+constexpr UINT_PTR coverageSettleTimer = 7;
 enum Command : unsigned {
     Back = 100, Forward, Reload, Home, Star, Menu, NewTab, CloseTab, UndoClose,
     NewWindow, PrivateWindow, NextTab, PreviousTab, AddressBar, OpenFile,
@@ -103,7 +106,8 @@ struct Application;
 struct Window;
 struct Tab {
     Window& window;
-    const int64_t id; // unique in the process
+    // Unique in the process and the same while the tab is open (answers that come later find it by this).
+    const int64_t id;
     PageRecord record;
     // Seconds since the epoch (TabUseNow), and the tab a page opened it from.
     int64_t lastUsed = 0, opener = 0;
@@ -170,6 +174,8 @@ struct Tab {
     } media;
     // What the page captures (#606): WKMediaState's capture bits.
     uint32_t captureState = 0;
+    // Freezing the page while the tab is hidden (#617, #692; Freezing.cpp).
+    summit::TabFreezer freezer;
     explicit Tab(Window&, PageRecord, int64_t id = newID());
     ~Tab();
     // An address without a page: restored, unloaded or not yet shown.
@@ -213,6 +219,9 @@ struct Tab {
     // timer fires; Window rechecks the tabs a little later (captureTimer).
     void refreshCaptureState();
     static constexpr UINT_PTR captureTimer = 2;
+    // Keep a hidden tab awake and a covered window drawn (Freezing.cpp).
+    bool playingAudio() const;
+    bool capturing() const { return captureKinds(); }
 };
 // The line over a page about its translation: a text, and buttons with the
 // command each gives (Translation.h).
@@ -263,6 +272,11 @@ struct Window {
     bool minimized = false, closing = false, pendingRefresh = false, filling = false;
     WINDOWPLACEMENT placement { sizeof(WINDOWPLACEMENT) };
     RECT siteRect {}, hintRect {}; // in the address field
+    // Other windows cover all of this one (since coveredSince, GetTickCount64),
+    // and whether its shown page is therefore not drawn (#619, #692;
+    // Application::updateCoverage).
+    bool covered = false, occluded = false;
+    ULONGLONG coveredSince = 0;
     RECT pageRect {}, addressRect {}, tabRow {}, noticeRect {};
     int addressEnd = 0; // Where the buttons in the address field begin.
     // In the strip's order (follow()); active is the selected one's index.
@@ -649,6 +663,21 @@ struct Application {
     bool blockerStarted = false;
     bool holdNavigation(WKPageRef, WKNavigationActionRef, WKFramePolicyListenerRef);
     void releaseNavigations();
+    // Hidden tabs' pages are frozen after a while (#617, #692), and a covered
+    // window's page is not drawn (#619, #692): Freezing.cpp.
+    summit::FreezeTimings freezeTimings = summit::FreezeTimings::FromEnvironment();
+    UINT_PTR freezeTimer = 0, coverageTimer = 0;
+    int64_t freezeDue = 0;
+    std::vector<HWINEVENTHOOK> coverageHooks;
+    bool sessionLocked = false;
+    void updateFreezing();
+    bool freezeExempt(const Tab&) const;
+    Tab* findTab(int64_t id) const;
+    void watchCoverage();
+    void stopTracking();
+    void scheduleCoverage();
+    void checkCoverage();
+    void updateCoverage(Window&);
     // SUMMIT_STARTUP_TRACE: the first navigation's policy, and when it went ahead.
     void noteNavigation();
     void noteBlockerReady();

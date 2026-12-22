@@ -180,9 +180,15 @@ Air/OS's web processes count their main thread's wakeups (`RunLoopHaiku`:
 each run loop and timer message), reported with the process's CPU time as
 `mainThreadWakeups` and `cpuMs` by the MCP `engine_report` (process part).
 
-Android and Windows: not wired. Android keeps only 2-8 pages loaded and
-discards the rest (android.md › Tabs and memory); the Windows front end does
-not call the engine's freezing yet.
+Windows (#692): `Application::updateFreezing` in `windows/Freezing.cpp`
+drives the same `TabFreezer` through `WKPageSetSummitFrozen`, with Linux's
+rules as far as the front end has the features (sound, capture, full screen,
+Summit's own and extension pages, the notification permission). The switch is
+**Preferences → Tabs → Freeze tabs left in the background for 5 minutes**;
+`SUMMIT_FREEZE_TRACE` names a file the answers are added to.
+
+Android: not wired. It keeps only 2-8 pages loaded and discards the rest
+(android.md › Tabs and memory).
 
 ### Measured (air/OS VM)
 

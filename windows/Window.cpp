@@ -17,6 +17,7 @@
 #include <shellapi.h>
 #include <shlobj.h>
 #include <windowsx.h>
+#include <wtsapi32.h>
 #include <WebKit/WKFindOptions.h>
 #include <WebKit/WKInspector.h>
 
@@ -821,6 +822,15 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
         controls();
         theme();
         acceptDrops();
+        // A locked session shows none of the windows (#619, #692).
+        WTSRegisterSessionNotification(hwnd, NOTIFY_FOR_THIS_SESSION);
+        app.watchCoverage();
+        return 0;
+    case WM_WTSSESSION_CHANGE:
+        if (w == WTS_SESSION_LOCK || w == WTS_SESSION_UNLOCK) {
+            app.sessionLocked = w == WTS_SESSION_LOCK;
+            app.checkCoverage();
+        }
         return 0;
     case WM_GETMINMAXINFO:
         reinterpret_cast<MINMAXINFO*>(l)->ptMinTrackSize = { px(500), px(280) };
@@ -879,6 +889,10 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
         if (w == Tab::captureTimer) {
             KillTimer(hwnd, Tab::captureTimer);
             for (auto& tab : tabs) tab->refreshCaptureState();
+        }
+        if (w == coverageSettleTimer) {
+            KillTimer(hwnd, coverageSettleTimer);
+            app.updateCoverage(*this);
         }
         break;
     case WM_SIZE:
@@ -1113,6 +1127,7 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
         tabs.clear();
         strip = {};
         stripItems.clear();
+        WTSUnRegisterSessionNotification(hwnd);
         DestroyWindow(hwnd);
         return 0;
     }

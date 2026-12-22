@@ -215,6 +215,8 @@ void PictureInPicture::open(Tab& tab)
     const bool focused = GetFocus() == tab.child || IsChild(tab.child, GetFocus());
     tab.popped = true;
     WKViewSetIsInWindow(tab.view.get(), true);
+    // It draws also while other windows cover the browser's (updateCoverage).
+    WKViewSetIsVisible(tab.view.get(), true);
     WKViewSetParentWindow(tab.view.get(), fHwnd);
     if (GetParent(tab.child) != fHwnd) SetParent(tab.child, fHwnd);
     layout();

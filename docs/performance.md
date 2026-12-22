@@ -338,8 +338,8 @@ the last minute; a page WebDriver drives is never treated as covered.
 Sound goes on. A window that app_server leaves disconnected (a screen scaled
 in software, a front buffer split over GPUs) gets no clip lists and draws as
 before; `SUMMIT_COVERED_DRAWING=1` turns it off, `SUMMIT_COVERAGE_TRACE=1`
-prints a `[coverage]` line each time. Linux: below; Windows: not changed
-here (see #619).
+prints a `[coverage]` line each time. Linux: below; Windows:
+[windows.md](windows.md#hidden-tabs-and-covered-windows-692).
 
 **After** (the same VM and page, this change): a covered window now costs
 what a minimised one does, a thirtieth of what it did. With the Terminal

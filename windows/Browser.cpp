@@ -310,6 +310,7 @@ Application::~Application()
     cleanUpDownloads();
     removeNotification();
     ContentBlockerService::Shared().Stop();
+    stopTracking();
     if (saveTimer) KillTimer(nullptr, saveTimer);
     if (updateTimer) KillTimer(nullptr, updateTimer);
     if (syncTimer) KillTimer(nullptr, syncTimer);

@@ -37,6 +37,7 @@ Tab::~Tab()
 void Tab::release()
 {
     waitingForExtensions = false;
+    freezer.Reset();
     if (!page) return;
     if (window.app.pip) window.app.pip->gone(*this);
     if (window.app.translation) window.app.translation->gone(*this);
@@ -68,6 +69,7 @@ void Tab::create(WKPageConfigurationRef popup)
     // The page's window is black until its first frame.
     covered = SetWindowRgn(child, CreateRectRgn(0, 0, 0, 0), FALSE);
     WKPageListenForLayoutMilestones(page, kWKDidFirstVisuallyNonEmptyLayout);
+    freezer.Reset();
     connect();
     if (window.app.extensions) window.app.extensions->changed(window);
     show(window.onScreen(*this) && !window.minimized);
@@ -302,6 +304,10 @@ void Tab::show(bool on)
     WKViewSetIsInWindow(view.get(), visible);
     if (visible) resized(window.frameOf(*this));
     ShowWindow(child, visible ? SW_SHOWNA : SW_HIDE);
+    // Shown in a window that others cover: its window holds the last frame,
+    // and the page is not drawn until the window can be seen (#619, #692).
+    if (visible) WKViewSetIsVisible(view.get(), !window.occluded);
+    if (!window.closing) window.app.updateFreezing();
 }
 
 void Tab::resized(RECT r)
@@ -390,6 +396,8 @@ void Tab::finished()
     uncover();
     loading = false;
     progress = 1;
+    // A load kept the page awake; it may freeze now (#692).
+    window.app.updateFreezing();
     if (!failed && !readerActive) requestIcon(*this);
     probeReader();
     if (window.app.translation) window.app.translation->loaded(*this);
@@ -406,6 +414,7 @@ void Tab::fail(WKErrorRef reason)
     uncover();
     if (window.fullscreenTab == this) window.pageFullscreen(*this, false);
     loading = false;
+    window.app.updateFreezing(); // as in finished()
     if (reason) {
         auto code = WKErrorGetErrorCode(reason);
         if (code == kWKErrorCodeCancelled || code == kWKErrorCodeFrameLoadInterruptedByPolicyChange) {

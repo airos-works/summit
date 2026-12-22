@@ -277,6 +277,8 @@ void Tab::configureCapture(WKPageUIClientV13& ui)
         }
         tab.refreshCaptureState();
         if (tab.window.hwnd) SetTimer(tab.window.hwnd, Tab::captureTimer, 3500, nullptr);
+        // Sound keeps a hidden tab awake (#692).
+        if (!tab.window.closing) tab.window.app.updateFreezing();
     };
 }
 
@@ -287,6 +289,10 @@ void Tab::refreshCaptureState()
     captureState = state;
     window.noticeChanged(*this);
     window.invalidate();
+    // Capture keeps a hidden tab awake and a covered window drawn (#692).
+    if (window.closing) return;
+    window.app.updateFreezing();
+    if (window.covered) window.app.updateCoverage(window);
 }
 
 uint32_t Tab::captureKinds() const

@@ -72,6 +72,13 @@ that directory. Quit Summit before uninstalling.
 * Ctrl+T opens a tab, Ctrl+W closes it and Ctrl+Shift+T reopens it. Turn
   on **Preferences → General → Restore tabs on startup** to remember windows between runs.
   Restored background tabs wait until you select them to create a WebKit view.
+* A tab you have not used for five minutes is [frozen](tab-discarding.md)
+  until you select it: its page stops working in the background, unless it
+  plays sound, captures, holds a connection, loads or may send
+  notifications. **Preferences → Tabs → Freeze tabs left in the background for 5
+  minutes** turns this off. A window that other windows hide completely
+  stops drawing its page after a second and starts again when any part of
+  it shows ([how](#hidden-tabs-and-covered-windows-692)).
 * Ctrl+H opens the history search. Filter by title, address or local time.
   Each page shows up to 100 visits. Enter opens the selected result.
 * Ctrl+D toggles a bookmark, Ctrl+B opens bookmarks, Ctrl+F finds text and
@@ -442,6 +449,68 @@ and attempt. Each build performs these steps.
    source builds. If workflows changed on main during the build, GitHub
    can refuse to move the rolling source tag. CI reports a warning and
    continues the website update with the published build's commit.
+
+### Hidden tabs and covered windows (#692)
+
+`windows/Freezing.cpp` freezes hidden tabs and stops drawing covered
+windows, by the rules of the other front ends
+([tab-discarding.md](tab-discarding.md),
+[performance.md](performance.md#18-december-2026--covered-windows-stop-drawing-on-airos-619)).
+
+- **Freezing** goes through `WKPageSetSummitFrozen` (port.patch).
+  `SUMMIT_FREEZE_AFTER_S`, `SUMMIT_FREEZE_WAKE_EVERY_S` and
+  `SUMMIT_FREEZE_WAKE_FOR_S` change the times, and `SUMMIT_FREEZE_TRACE`
+  names a file each answer is added to.
+- **Covered windows.** Windows tells an application nothing about windows
+  over its own, so Summit works it out from the z-order, as Chromium does:
+  the window's visible frame less those of the opaque windows above it.
+  Windows' accessibility events (`SetWinEventHook`: windows moved, shown,
+  hidden, minimised, cloaked) say when to look again, at most five times a
+  second, or every 20 ms while a page waits to be drawn again. A window on
+  another virtual desktop and every window of a locked session count as
+  covered. Pop-up, layered and see-through windows do not cover anything,
+  apart from the taskbar.
+- After a second the shown page is told that it is not visible
+  (`WKViewSetIsVisible`), as in a minimised window, and its own window
+  keeps the last frame. `WKViewSetIsInWindow(false)` alone keeps
+  animation frames running on the Windows port. A window with a page
+  that captures keeps drawing. `SUMMIT_COVERED_DRAWING=1` turns this
+  off, and `SUMMIT_COVERAGE_TRACE` names a file for its changes.
+
+Measured on 22 December in a Windows 11 virtual machine with software
+graphics, on a build server busy with other builds: compare the columns, not
+with hardware. One window with a page that draws every frame, all of
+Summit's processes, 30 s each, in per cent of a core:
+
+| | Shown | Covered | Minimised |
+| --- | --- | --- | --- |
+| Before (0.1.183.1) | 101, 117 | 135, 109 | 0.3, 0.7 |
+| Now | 96, 118, 107, 101 | 1.6, 0.5, 0.7, 0.6 | 0.4, 0.3, 0.2, 0.2 |
+
+A split view of two such pages used 0.5 % covered, and a locked session 0.6 %;
+both drew again afterwards.
+
+In five uncoverings each, screen grabs about 50 ms apart went from the
+covering window straight to the page, never to an empty one, and as soon as
+before.
+
+18 background tabs (15 live sites and three test pages), an empty tab in
+front, freezing after 60 s for the test, 300 s, once with freezing off and
+twice with it on: the web processes used 108 % of a core with freezing off,
+57 % and 50 % with it on. A news page with a video was most of it: 96 % off
+and 22 % on in the run that recorded each process. Watched alone, it went
+from about 70 % of a core to 10-15 % once frozen. A sports page holding a
+WebSocket stayed awake, by the rules. The web processes' context switches did
+not fall: 5,100 a second off, 10,300 and 7,700 on. Switching to a tab took
+121-1458 ms with freezing off, 42-2392 ms with it on (six switches a run,
+medians 192 ms, and 111 and 112 ms).
+
+The same on 23 December in four more runs, off and on in turn: the web
+processes used 73 % and 75 % of a core with freezing off, 30 % and 25 % with
+it on. Context switches again did not fall: 1,303 and 785 a second off, 1,438
+and 738 on. Most came from shops and news pages, which catch up while they are
+awake. The first frame after a switch came after 123 and 84 ms (medians) with
+freezing off, 65 and 128 ms with it on.
 
 ### Media sources
 

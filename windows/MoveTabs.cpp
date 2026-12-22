@@ -58,6 +58,8 @@ std::unique_ptr<Tab> Tab::moved(Window& to)
     next->captureState = captureState;
     if (!page) return next;
     show(false);
+    // A frozen page has to be known as one, or nothing would thaw it (#692).
+    next->freezer = freezer;
     if (window.app.sync && !window.privateMode) window.app.sync->detach(*this);
     next->view = std::move(view);
     next->page = std::exchange(page, nullptr);
