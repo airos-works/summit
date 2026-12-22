@@ -1461,36 +1461,85 @@ bool ContentBlockerService::UseCompiled(std::unique_lock<std::mutex>& lock)
     return complete && fActive;
 }
 
-bool ContentBlockerService::UsePrepared(std::unique_lock<std::mutex>& lock)
+bool ContentBlockerPlatform::InstallPrepared(const std::filesystem::path& store, std::string& settings)
 {
-    const auto prepared = fPlatform->PreparedLists();
-    if (prepared.empty()) return false;
-    lock.unlock();
-    const auto start = std::chrono::steady_clock::now();
-    std::string text;
-    json saved = ReadFile(prepared / "settings.json", text) ? json::parse(text, nullptr, false) : json();
-    const auto groups = saved.is_object() ? saved.find("groups") : saved.end();
-    bool copied = groups != saved.end() && groups->is_object() && !groups->empty();
+    const auto prepared = PreparedLists();
+    if (prepared.empty() || !ReadFile(prepared / "settings.json", settings)) return false;
     size_t files = 0;
     std::error_code code;
-    for (auto entry = std::filesystem::directory_iterator(prepared / "Store", code); copied && !code && entry != std::filesystem::directory_iterator();
+    for (auto entry = std::filesystem::directory_iterator(prepared / "Store", code); !code && entry != std::filesystem::directory_iterator();
          entry.increment(code)) {
         if (entry->path().filename().string().rfind("ContentRuleList-", 0) != 0) continue;
         std::error_code copy;
-        copied = std::filesystem::copy_file(entry->path(), fDirectory / "Store" / entry->path().filename(),
-            std::filesystem::copy_options::overwrite_existing, copy);
-        files += copied;
+        if (!std::filesystem::copy_file(entry->path(), store / entry->path().filename(), std::filesystem::copy_options::overwrite_existing, copy)) return false;
+        ++files;
     }
+    return !code && files;
+}
+
+bool ContentBlockerService::UsePrepared(std::unique_lock<std::mutex>& lock)
+{
+    lock.unlock();
+    const auto start = std::chrono::steady_clock::now();
+    std::string text;
+    const bool installed = fPlatform->InstallPrepared(fDirectory / "Store", text);
+    const json saved = installed ? json::parse(text, nullptr, false) : json();
+    const auto groups = saved.is_object() ? saved.find("groups") : saved.end();
     lock.lock();
-    if (!copied || !files || fStopping || !fCompiled.empty()) return false;
+    if (!saved.is_object() || groups == saved.end() || !groups->is_object() || groups->empty() || fStopping || !fCompiled.empty()) return false;
     // Only the compiled groups (keys and identifiers): the rest of a new
     // profile's settings are its own. The lists are checked against this
     // profile's as usual after the start (kStartRebuildDelay).
     ReadGroups(*groups, fCompiled);
     SaveSettings();
-    std::fprintf(stderr, "Summit: content blocker: %zu prepared lists copied for a new profile in %.0f ms\n", files,
+    std::fprintf(stderr, "Summit: content blocker: prepared lists copied for a new profile in %.0f ms\n",
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
     return !fCompiled.empty();
+}
+
+// A compiled list's file (APIContentRuleListStore.cpp) starts with 64 bytes:
+// the version (32 bits), the sizes of its parts (64 bits each: the source
+// JSON, the actions, three tables) and unused fields, all little-endian and
+// packed; then the parts. Without the source the file is a third smaller and
+// the engine uses it as it is.
+static bool DropSource(const std::filesystem::path& path)
+{
+    constexpr size_t kHeader = 64, kParts = 5;
+    std::string data;
+    if (!ReadFile(path, data) || data.size() < kHeader) return false;
+    uint64_t sizes[kParts], total = kHeader;
+    for (size_t part = 0; part < kParts; ++part) {
+        uint64_t size = 0;
+        for (size_t byte = 0; byte < 8; ++byte) size |= uint64_t(static_cast<unsigned char>(data[4 + part * 8 + byte])) << (8 * byte);
+        if (size > data.size()) return false;
+        sizes[part] = size;
+        total += size;
+    }
+    if (total != data.size()) return false;
+    if (!sizes[0]) return true;
+    data.erase(kHeader, sizes[0]);
+    data.replace(4, 8, 8, '\0');
+    return WriteFile(path, data);
+}
+
+bool ContentBlockerService::FinishPrepared(const std::filesystem::path& directory)
+{
+    std::string text;
+    const json saved = ReadFile(directory / "settings.json", text) ? json::parse(text, nullptr, false) : json();
+    const auto groups = saved.is_object() ? saved.find("groups") : saved.end();
+    if (!saved.is_object() || groups == saved.end() || !groups->is_object() || groups->empty()) return false;
+    if (!WriteFile(directory / "settings.json", json { { "groups", *groups } }.dump(1))) return false;
+    std::error_code code;
+    std::vector<std::filesystem::path> lists, others;
+    for (auto entry = std::filesystem::directory_iterator(directory, code); !code && entry != std::filesystem::directory_iterator(); entry.increment(code))
+        if (entry->path().filename() != "settings.json" && entry->path().filename() != "Store") others.push_back(entry->path());
+    for (auto entry = std::filesystem::directory_iterator(directory / "Store", code); !code && entry != std::filesystem::directory_iterator(); entry.increment(code))
+        (entry->path().filename().string().rfind("ContentRuleList-", 0) == 0 ? lists : others).push_back(entry->path());
+    if (code) return false;
+    for (const auto& path : others) std::filesystem::remove_all(path, code);
+    // A list of an unknown make is left as it is: the engine decides.
+    for (const auto& path : lists) DropSource(path);
+    return !lists.empty();
 }
 
 static void RemoveCutShortCompiles(const std::filesystem::path& store)

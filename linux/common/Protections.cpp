@@ -161,6 +161,14 @@ public:
             names.push_back(host.c_str());
         webkit_summit_content_blocker_set_cloaked_tracker_hosts(names.data(), names.size());
     }
+    // The package's (#747, tools/linux/prepare-lists.sh).
+    std::filesystem::path PreparedLists() const override
+    {
+        std::error_code code;
+        const auto program = std::filesystem::read_symlink("/proc/self/exe", code);
+        const auto folder = program.parent_path().parent_path() / "share/summit/content-blocker";
+        return !code && std::filesystem::exists(folder / "settings.json", code) ? folder : std::filesystem::path();
+    }
     std::string BuiltInText(const std::string& name) override { return std::string(BuiltInResource(ResourcePath(name))); }
     std::vector<std::string> Languages() override
     {

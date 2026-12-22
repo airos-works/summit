@@ -292,6 +292,43 @@ void CheckRace(Record& record, const fs::path& state)
     Expect(service.MyFilters() == "||mine.example^\n@@||except.example^$document\n", "both edits preserved");
     service.Stop();
 }
+// What a compile ahead leaves (#747): the groups' keys, and the lists without
+// their source, in the engine's file format.
+void CheckFinishPrepared(const fs::path& folder)
+{
+    std::error_code code;
+    fs::remove_all(folder, code);
+    fs::create_directories(folder / "Store");
+    fs::create_directories(folder / "Lists");
+    const auto write = [](const fs::path& path, const std::string& text) { std::ofstream(path, std::ios::binary) << text; };
+    const auto read = [](const fs::path& path) {
+        std::ifstream in(path, std::ios::binary);
+        return std::string { std::istreambuf_iterator<char>(in), { } };
+    };
+    const auto list = [](uint64_t source, uint64_t actions, uint64_t rest) {
+        std::string file(4, '\0');
+        file[0] = 22;
+        for (uint64_t size : { source, actions, rest, uint64_t(0), uint64_t(0), uint64_t(0), uint64_t(0) })
+            for (int byte = 0; byte < 8; ++byte) file += static_cast<char>(size >> (8 * byte));
+        file += std::string(4, '\0') + std::string(source, 's') + std::string(actions, 'a') + std::string(rest, 'r');
+        return file;
+    };
+    write(folder / "settings.json", R"({"groups":{"summit":{"key":"k","identifiers":["one"]}},"choices":{"x":true}})");
+    write(folder / "my-filters.txt", "x");
+    write(folder / "Store" / "ContentRuleList-one", list(1000, 20, 300));
+    write(folder / "Store" / "ContentRuleList-odd", "not a list");
+    write(folder / "Store" / "ContentRuleListab.tmp", "x");
+    Expect(ContentBlockerService::FinishPrepared(folder), "finish: usable");
+    Expect(read(folder / "Store" / "ContentRuleList-one") == list(0, 20, 300), "finish: the source dropped, the rest as it was");
+    Expect(read(folder / "Store" / "ContentRuleList-odd") == "not a list", "finish: an unknown file left alone");
+    Expect(!fs::exists(folder / "Store" / "ContentRuleListab.tmp") && !fs::exists(folder / "Lists") && !fs::exists(folder / "my-filters.txt"), "finish: nothing else kept");
+    const auto settings = read(folder / "settings.json");
+    Expect(settings.find("groups") != std::string::npos && settings.find("choices") == std::string::npos, "finish: only the groups");
+    Expect(ContentBlockerService::FinishPrepared(folder) && read(folder / "Store" / "ContentRuleList-one") == list(0, 20, 300), "finish: twice changes nothing");
+    write(folder / "settings.json", "{}");
+    Expect(!ContentBlockerService::FinishPrepared(folder), "finish: nothing compiled");
+    fs::remove_all(folder, code);
+}
 // A new profile with the lists compiled ahead (Windows Setup, #599).
 void CheckPrepared(Record& record, FakePlatform& platform, const fs::path& state)
 {
@@ -372,6 +409,7 @@ int main(int argc, char** argv)
     auto& fake = *platform;
     service.SetPlatform(std::move(platform));
     if (phase == "prepared") {
+        CheckFinishPrepared(state.string() + "-finish");
         CheckPrepared(record, fake, state);
         return failures ? 1 : 0;
     }

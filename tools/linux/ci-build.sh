@@ -83,6 +83,13 @@ for arch in "${ARCHES[@]}"; do
     echo "== $arch: interfaces"
     tools/linux/run.sh tools/linux/build-app.sh "$arch"
     tools/linux/build-sync.sh "$arch"
+    # The content blocker's lists, compiled (#747): for both architectures'
+    # packages, and the archive for the other platforms' (needs a build that
+    # runs here).
+    if [ "$arch" = x86_64 ]; then
+        echo "== the content blocker's compiled lists"
+        tools/linux/run.sh tools/linux/prepare-lists.sh "$PACKAGES/summit-content-blocker-lists.tar.xz"
+    fi
     echo "== $arch: packages"
     tools/linux/run.sh tools/linux/package.sh "$arch" "$PACKAGES"
     echo "== $arch: AppImage"

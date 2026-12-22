@@ -9,6 +9,7 @@
 #include <Message.h>
 #include <Messenger.h>
 #include <Path.h>
+#include <PathFinder.h>
 #include <Resources.h>
 #include <Roster.h>
 #include <mutex>
@@ -98,6 +99,14 @@ public:
 #ifdef B_WEBKIT_HAS_SHIELDS
         BWebKitSetCloakedTrackerHosts(hosts);
 #endif
+    }
+    // The package's (#747).
+    std::filesystem::path PreparedLists() const override
+    {
+        BPath path;
+        const std::string application = ApplicationPath();
+        if (application.empty() || BPathFinder(application.c_str()).FindPath(B_FIND_PATH_DATA_DIRECTORY, "summit/content-blocker", B_FIND_PATH_EXISTING_ONLY, path) != B_OK) return { };
+        return path.Path();
     }
     std::string BuiltInText(const std::string& name) override
     {

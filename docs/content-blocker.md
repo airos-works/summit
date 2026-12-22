@@ -659,6 +659,38 @@ the blocker is off for the site, the `-aggressive` ones at Standard, the
 cookie notice and annoyance groups where the user shows them. Extensions'
 lists are left alone.
 
+### Lists compiled ahead (#599, #747)
+
+Compiling the default lists takes 7 to 30 s of processor time, and a new
+profile's pages loaded unprotected meanwhile (on Windows they waited). So the
+packages carry the default lists compiled:
+
+- `linux/tools/PrepareLists.cpp` runs the shared service with the Linux engine
+  on `resources/content-blocker` and writes the groups' keys and the compiled
+  lists. `ContentBlockerService::FinishPrepared` drops the copy of the source
+  JSON that the engine keeps in each file and does not read (a third). The
+  same input gives the same bytes. The engine's file format is the same on
+  every platform Summit has (64-bit, little-endian).
+- Linux: `tools/linux/prepare-lists.sh` in CI; the packages for both
+  architectures have them in `/opt/summit/share/summit/content-blocker`, and the
+  release carries them as `summit-content-blocker-lists.tar.xz`.
+- Android, air/OS and Haiku take that archive when they are packaged
+  (`tools/fetch-prepared-lists.sh`: checked against the release's signed
+  SHA256SUMS). Without it the package is made all the same.
+- Windows: Setup compiles them for the installed version (`--prepare-blocker`).
+
+A new profile gets copies (`ContentBlockerPlatform::InstallPrepared`). Lists of
+an older commit are used at once and compiled again in the background ten
+seconds later, as after any change of the lists; a file the engine refuses is
+compiled as before.
+
+Cost: 44 MB installed, 14 MB of download. Measured on Linux (GNOME, software
+rendering, a busy build server, 22 December 2026, 8 new profiles each, a page
+that asks an ad host every 100 ms from its start): without them a median of 302
+requests got through in 30 s and none was blocked; with them none got through in
+7 runs and 12 in one. The copies took 29 to 113 ms. The time to the first page
+did not change beyond the noise: Linux never held it.
+
 ### Updates
 
 Each list is checked when its `! Expires:` says (EasyList: 4 days; at least

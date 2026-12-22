@@ -50,10 +50,15 @@ public:
     virtual std::string BuiltInText(const std::string& name) = 0;
     // The system's preferred languages ("de", "pt_BR"), first the first.
     virtual std::vector<std::string> Languages() = 0;
-    // Lists compiled ahead of the first start (Windows: Setup, #599), as a
-    // ContentBlocker folder (settings.json and Store/); a new profile starts
-    // with copies of them. Empty when there are none.
+    // Lists compiled ahead of the first start (Windows: Setup, #599; the
+    // others: the packages, #747), as a ContentBlocker folder (settings.json
+    // and Store/); a new profile starts with copies of them. Empty when there
+    // are none. Asked once, on the service's thread, for a new profile only.
     virtual std::filesystem::path PreparedLists() const { return { }; }
+    // Puts them in a new profile's store and says what is in them
+    // (settings.json's text). Android, whose lists are in the APK, writes
+    // them there itself.
+    virtual bool InstallPrepared(const std::filesystem::path& store, std::string& settings);
     // Removes what an earlier compile cut short left outside the store (the
     // service's thread, once, some time after the start).
     virtual void RemoveLeftovers() { }
@@ -105,6 +110,11 @@ public:
     void Start(const std::filesystem::path& directory, contentblocker::Level);
     // Before the engine goes.
     void Stop();
+    // Compiling lists ahead (#599, #747): once Stop() returned, leaves in
+    // directory only what PreparedLists() needs: the groups' keys and the
+    // compiled lists, without the copy of their JSON the engine keeps in
+    // each file and does not read. False: nothing usable there.
+    static bool FinishPrepared(const std::filesystem::path& directory);
     // Whether the start's lists are in use (looked up, copied from
     // PreparedLists() or compiled) or none are wanted; true when the service
     // is not started. An application may hold its pages' first requests until

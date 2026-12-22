@@ -90,6 +90,9 @@ for abi in "${ABIS[@]}"; do
     "$ROOT/tools/android/build-sync.sh" "$abi"
 done
 
+echo "== the content blocker's compiled lists"
+"$ROOT/tools/fetch-prepared-lists.sh" "$ROOT/build/prepared-lists"
+
 echo "== APKs"
 # The version, from the commit as the Haiku packages' (0.1.0.git20261204.1608):
 # versionCode counts the commit's minutes, so every later build installs over

@@ -141,7 +141,7 @@ std::optional<Command> Parse(const std::vector<std::string>& arguments, std::str
     };
     command.profile = take("--profile");
     command.json = !take("--json").empty();
-    const bool help = !take("--help").empty() | !take("-h").empty();
+    const bool longHelp = !take("--help").empty(), shortHelp = !take("-h").empty(), help = longHelp || shortHelp;
     if (!take("--version").empty()) { command.kind = Command::Kind::Version; return command; }
     if (help || words.empty() || words[0] == "help") return command;
     command.verb = words[0];

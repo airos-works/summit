@@ -24,6 +24,8 @@
 #include <chrono>
 #include <cctype>
 #include <cstdlib>
+#include <filesystem>
+#include <fstream>
 #include <memory>
 #include <cstring>
 #include <map>
@@ -120,7 +122,7 @@ jstring ToJava(JNIEnv* env, const std::string& value)
 // The texts air/OS keeps as "blocker-NAME" resources (Summit.rdef), as assets.
 std::string AssetName(const std::string& name)
 {
-    if (name == "scriptlets" || name == "redirects")
+    if (name == "scriptlets" || name == "redirects" || name == "Prepared/settings")
         return "content-blocker/" + name + ".json";
     if (name == "procedural" || name == "picker" || name == "generic")
         return "content-blocker/" + name + ".js";
@@ -214,6 +216,34 @@ public:
             names.push_back(host.c_str());
         if (engine().setCloakedTrackerHosts)
             engine().setCloakedTrackerHosts(names.data(), names.size());
+    }
+    // The APK's (#747), written where they are used: assets are no files.
+    bool InstallPrepared(const std::filesystem::path& store, std::string& settings) override
+    {
+        settings = BuiltInText("Prepared/settings");
+        AAssetDir* folder = !settings.empty() && gAssetManager ? AAssetManager_openDir(gAssetManager, "content-blocker/Prepared/Store") : nullptr;
+        if (!folder)
+            return false;
+        bool good = true;
+        size_t files = 0;
+        while (const char* name = good ? AAssetDir_getNextFileName(folder) : nullptr) {
+            AAsset* asset = AAssetManager_open(gAssetManager, (std::string("content-blocker/Prepared/Store/") + name).c_str(), AASSET_MODE_STREAMING);
+            std::ofstream file(store / name, std::ios::binary | std::ios::trunc);
+            std::vector<char> part(256 * 1024);
+            int read = asset ? 1 : -1;
+            while (read > 0 && file.good()) {
+                read = AAsset_read(asset, part.data(), part.size());
+                if (read > 0)
+                    file.write(part.data(), read);
+            }
+            if (asset)
+                AAsset_close(asset);
+            file.close();
+            good = !read && file.good();
+            ++files;
+        }
+        AAssetDir_close(folder);
+        return good && files;
     }
     std::string BuiltInText(const std::string& name) override
     {

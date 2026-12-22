@@ -110,6 +110,15 @@ DATA="$SUMMIT_REPO/linux/data"
 install -Dm755 "$DATA/summit" "$OPT/bin/summit"
 install -Dm755 "$WORK/app$SUMMIT_PREFIX/bin/summit-cli" "$OPT/bin/summit-cli"
 install -Dm644 "$SUMMIT_REPO/tools/cli/summit-cli.1" "$STAGE/common/usr/share/man/man1/summit-cli.1"
+# The content blocker's compiled lists (prepare-lists.sh, #747). Without them
+# a new profile compiles them itself while its first pages load.
+PREPARED="$SUMMIT_LINUX_ROOT/build/prepared-lists"
+if [ -f "$PREPARED/settings.json" ]; then
+    mkdir -p "$OPT/share/summit"
+    cp -r "$PREPARED" "$OPT/share/summit/content-blocker"
+else
+    echo "warning: no compiled lists (tools/linux/prepare-lists.sh)" >&2
+fi
 mkdir -p "$STAGE/common/usr/bin"
 ln -sf "$SUMMIT_PREFIX/bin/summit" "$STAGE/common/usr/bin/summit"
 ln -sf "$SUMMIT_PREFIX/bin/summit-cli" "$STAGE/common/usr/bin/summit-cli"

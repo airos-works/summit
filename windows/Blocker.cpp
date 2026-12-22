@@ -298,8 +298,11 @@ bool prepareBlocker()
     const bool ready = service.ListsReady() && status.active && status.error.empty();
     service.Stop();
     context.reset();
-    if (!ready) fs::remove_all(directory, code);
-    return ready;
+    if (!ready || !ContentBlockerService::FinishPrepared(directory)) {
+        fs::remove_all(directory, code);
+        return false;
+    }
+    return true;
 }
 
 } // namespace summit::win

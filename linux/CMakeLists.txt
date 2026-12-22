@@ -112,6 +112,11 @@ target_include_directories(summit-cli PRIVATE "${SUMMIT_ROOT}/src" "${SUMMIT_ROO
 target_compile_definitions(summit-cli PRIVATE SUMMIT_VERSION="${SUMMIT_VERSION}")
 install(TARGETS summit-cli RUNTIME DESTINATION bin)
 
+# Compiles the content blocker's default lists for the packages of every
+# platform (#747, tools/linux/prepare-lists.sh). Not installed.
+add_executable(summit-prepare-lists tools/PrepareLists.cpp)
+target_link_libraries(summit-prepare-lists PRIVATE summit_core PkgConfig::SUMMIT_WPE PkgConfig::SUMMIT_GLIB)
+
 # ---------------------------------------------------------------- KDE
 
 if (SUMMIT_KDE)

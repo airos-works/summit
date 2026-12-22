@@ -100,6 +100,8 @@ kotlin {
 abstract class ContentBlockerAssets : DefaultTask() {
   @get:InputDirectory abstract val source: DirectoryProperty
   @get:Input abstract val folder: Property<String>
+  // Copied whole beside them, when there is one (the blocker's compiled lists, #747).
+  @get:Optional @get:InputDirectory @get:PathSensitive(PathSensitivity.RELATIVE) abstract val prepared: DirectoryProperty
   @get:OutputDirectory abstract val output: DirectoryProperty
 
   @TaskAction
@@ -110,12 +112,15 @@ abstract class ContentBlockerAssets : DefaultTask() {
     source.get().asFile.listFiles { file -> file.extension in setOf("txt", "json", "js", "cnf", "wasm", "pem", "tsv") || file.name == "LICENSE" }?.forEach {
       it.copyTo(target.resolve(it.name), overwrite = true)
     }
+    if (prepared.isPresent) prepared.get().asFile.copyRecursively(target.resolve("Prepared"), overwrite = true)
   }
 }
 
 val contentBlockerAssets = tasks.register<ContentBlockerAssets>("contentBlockerAssets") {
   source.set(rootProject.layout.projectDirectory.dir("../resources/content-blocker"))
   folder.set("content-blocker")
+  // tools/fetch-prepared-lists.sh; without them the first start compiles the lists.
+  rootProject.layout.projectDirectory.dir("../build/prepared-lists").let { if (it.asFile.resolve("settings.json").exists()) prepared.set(it) }
 }
 val linkPrivacyAssets = tasks.register<ContentBlockerAssets>("linkPrivacyAssets") {
   source.set(rootProject.layout.projectDirectory.dir("../resources/link-privacy"))
