@@ -353,19 +353,6 @@ void BrowserWindow::StepTabChange(bool redo)
     std::vector<int64> closing;
     {
         ++fTabChangeDepth;
-        // The groups, so that reopened tabs find theirs.
-        for (const auto& saved : state->groups) {
-            if (auto* group = FindTabGroup(saved.id)) {
-                const bool collapsed = group->collapsed;
-                *group = saved;
-                group->collapsed = collapsed;
-            }
-            else fTabGroups.push_back(saved);
-        }
-        for (const auto& saved : state->pinFolders) {
-            if (auto* folder = FindPinFolder(saved.id)) *folder = saved;
-            else fPinFolders.push_back(saved);
-        }
         // Undo of a close: the tabs again. A tab moved to another window, or
         // closed too long ago, is passed over.
         for (const auto& entry : state->tabs) {
@@ -378,6 +365,20 @@ void BrowserWindow::StepTabChange(bool redo)
                 reopened->push_back(fresh);
                 if (entry.id == state->selected) select = fresh;
             }
+        }
+        // The groups and folders, now that their tabs are open again: one
+        // without a tab is dropped whenever a tab opens.
+        for (const auto& saved : state->groups) {
+            if (auto* group = FindTabGroup(saved.id)) {
+                const bool collapsed = group->collapsed;
+                *group = saved;
+                group->collapsed = collapsed;
+            }
+            else fTabGroups.push_back(saved);
+        }
+        for (const auto& saved : state->pinFolders) {
+            if (auto* folder = FindPinFolder(saved.id)) *folder = saved;
+            else fPinFolders.push_back(saved);
         }
         std::vector<int64> saved, open;
         for (const auto& entry : state->tabs) {

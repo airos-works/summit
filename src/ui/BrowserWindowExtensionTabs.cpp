@@ -269,6 +269,11 @@ int64 BrowserWindow::TabAfterClose(size_t index, int64 successor) const
     if (fTabs.empty()) return 0;
     if (successor)
         for (const auto& tab : fTabs) if (tab.id == successor) return successor;
+    // One that is about to close with it would start loading for nothing, and
+    // lose its title.
+    const auto stays = [&](const Tab& tab) { return InStrip(tab) && !fBulkClose.pending.contains(tab.id); };
+    for (size_t i = index; i < fTabs.size(); ++i) if (stays(fTabs[i])) return fTabs[i].id;
+    for (size_t i = std::min(index, fTabs.size()); i-- > 0;) if (stays(fTabs[i])) return fTabs[i].id;
     // The next tab in the strip, else the one before (hidden tabs and
     // other spaces' are not in it, #629); then any tab that is not hidden
     // (its space is shown).

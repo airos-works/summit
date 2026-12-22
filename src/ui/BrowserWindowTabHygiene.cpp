@@ -328,6 +328,7 @@ void BrowserWindow::CloseTabsWithUndo(const std::vector<int64>& ids, const std::
 {
     if (ids.empty()) return;
     fBulkClose = { std::set<int64>(ids.begin(), ids.end()), {}, what, cleaned, false };
+    fUndoGroups = fTabGroups;
     for (const auto id : ids) CloseTab(id);
 }
 
@@ -374,10 +375,14 @@ void BrowserWindow::UndoTabClose()
     fUndoRunner.reset();
     // Last closed first: each goes back to the place it had then. They wait
     // unloaded, as a restored session's tabs do.
-    for (auto closed = tabs.rbegin(); closed != tabs.rend(); ++closed) ReopenForUndo(*closed);
+    std::vector<std::pair<int64, int64>> grouped;
+    for (auto closed = tabs.rbegin(); closed != tabs.rend(); ++closed)
+        if (const int64 id = ReopenForUndo(*closed); id && closed->group) grouped.push_back({ id, closed->group });
+    // Their groups too, which went with the last tab in them.
+    for (const auto& group : std::exchange(fUndoGroups, {})) if (!FindTabGroup(group.id)) fTabGroups.push_back(group);
+    for (const auto& [id, group] : grouped) if (auto* tab = FindTabByID(id)) tab->group = group;
     RefreshNoticeBar();
-    RefreshChrome();
-    SaveSession();
+    TabGroupsChanged();
 }
 
 void BrowserWindow::ScheduleTabCleanUp()

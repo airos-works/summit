@@ -2414,6 +2414,8 @@ private:
     BButton* fSplitPreview = nullptr;
     BButton* fDismissPreview = nullptr;
     std::vector<TabGroup> fTabGroups;
+    // The groups before the last bulk close, for its notice's Undo.
+    std::vector<TabGroup> fUndoGroups;
     // The group whose tabs DetachTab is moving to another window with them,
     // the groups inside it, and the group each of the tabs was in.
     struct MovingTabGroup {
