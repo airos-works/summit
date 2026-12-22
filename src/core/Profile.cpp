@@ -662,6 +662,7 @@ Profile Profile::FromJSON(const json& j, std::string& error)
                 if (host.is_string() && !host.get_ref<const std::string&>().empty() && host.get_ref<const std::string&>().size() < 256) profile.mutedSites.insert(host.get<std::string>());
         if (auto rules = j.find("linkRouting"); rules != j.end()) profile.linkRouting = routing::FromJson(*rules);
         if (auto settings = j.find("mouse"); settings != j.end()) profile.mouse = mouse::FromJson(*settings);
+        if (auto pip = j.find("autoPictureInPicture"); pip != j.end()) profile.autoPictureInPicture = autopip::FromJson(*pip);
         if (auto saver = j.find("memorySaver"); saver != j.end() && saver->is_string())
             profile.memorySaver = memory::ModeName(memory::ParseMode(saver->get_ref<const std::string&>()));
         if (auto tabs = j.find("tabPreferences"); tabs != j.end() && tabs->is_object()) {
@@ -1756,6 +1757,7 @@ std::string Profile::Serialize() const
                 {"newTabsNextToCurrent", tabPreferences.newTabsNextToCurrent}, {"returnToOpener", tabPreferences.returnToOpener},
                 {"linkPreviewClick", tabPreferences.linkPreviewClick}, {"switchToOpen", tabPreferences.switchToOpen}}},
             {"selectionSearchButton", selectionSearchButton}, {"hideToolbarWhileScrolling", hideToolbarWhileScrolling},
+            {"autoPictureInPicture", autopip::ToJson(autoPictureInPicture)},
             {"startUnloaded", startUnloaded}, {"startPages", startPages},
             {"closeWarnings", {{"window", closeWarnings.window}, {"group", closeWarnings.group}, {"downloads", closeWarnings.downloads}}},
             {"blockNotificationRequests", blockNotificationRequests}, {"mutedSites", mutedSites},
@@ -2255,6 +2257,7 @@ bool Profile::ForgetSite(const std::string& site)
     changed |= std::erase_if(tabPreferences.unreadBadgesOff, ofSite) > 0;
     // Muted (#730), opened at start (#728), and link rules about it (#715).
     changed |= std::erase_if(mutedSites, ofSite) > 0;
+    changed |= std::erase_if(autoPictureInPicture.offSites, ofSite) > 0;
     changed |= std::erase_if(startPages, ofSite) > 0;
     changed |= std::erase_if(linkRouting.rules, [&](const routing::Rule& rule) {
         auto host = rule.match == routing::Match::Any ? std::string() : rule.text.substr(0, rule.text.find('/'));

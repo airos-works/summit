@@ -47,6 +47,25 @@ proper back-to-tab button.
   Keys: Space plays or pauses, Left and Right skip 10 seconds, Up and Down
   change the volume, M mutes.
 
+## Automatic Picture in Picture (#719)
+
+Off by default (`autoPictureInPicture` in the profile, synced, with the sites it
+is off for). The shared part is `src/core/AutoPictureInPicture.{h,cpp}`: a page
+script that reports the frame's best playing video, and a state machine that
+says when a front end opens and closes the window.
+
+- Leaving a tab moves its video to the window when it plays with sound, is at
+  least 15 seconds long or live, and at least 200x110 points large; and a call's
+  picture (a media stream) while the tab plays sound or uses the microphone or
+  camera. One's own camera alone, muted, short and paused videos stay.
+- Showing the tab again puts it back. A window opened by hand stays, and an
+  automatic one never replaces it. Leaving another playing tab moves the window
+  to that one.
+- An automatic window the person closed does not come back for that page.
+- The engine's Picture in Picture is started before the other tab is shown; it
+  goes on in the hidden tab. Checked in Summit for Linux (22 December 2026) by
+  starting it and opening a new tab at once.
+
 ## How it works
 
 **The button** is part of the page script `kPictureInPictureScript`

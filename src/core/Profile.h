@@ -1,4 +1,5 @@
 #pragma once
+#include "AutoPictureInPicture.h"
 #include "OwnConnections.h"
 #include "NetworkSettings.h"
 #include "Bookmarks.h"
@@ -395,6 +396,9 @@ struct Profile {
     // away while the page is scrolled down (#732, ScrollChrome.h).
     bool selectionSearchButton = false;
     bool hideToolbarWhileScrolling = false;
+    // Automatic Picture in Picture (#719, AutoPictureInPicture.h) and the
+    // sites it is off for.
+    autopip::Settings autoPictureInPicture;
     // Whether Summit starts with the windows and tabs open when it last quit
     // (or the system shut down), where they were; otherwise with one window.
     bool restoreSession = true;

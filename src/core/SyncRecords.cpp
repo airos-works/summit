@@ -61,6 +61,7 @@ void VisitPreferences(A& from, B& to, Visitor visit)
     FIELD(pageTweaks);
     FIELD(selectionSearchButton);
     FIELD(hideToolbarWhileScrolling);
+    FIELD(autoPictureInPicture);
     FIELD(spellingLanguage);
     FIELD(restoreSession);
     FIELD(recentTabOrder);
