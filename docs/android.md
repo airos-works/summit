@@ -1392,6 +1392,9 @@ Engine changes for isolated renderers, all Android only:
   a display it now decodes in software, into memory: VP8, VP9 and H.264
   in the bundled decoders. AV1 and HEVC have only MediaCodec's, which
   isolated processes cannot use, and are reported as not supported.
+- IPC, for ordinary renderers too. A malformed message header closes the
+  connection and ends the web process it came from (`ConnectionGLib.cpp`).
+  The log says "refused a message with a bad header".
 
 What still keeps isolation opt-in:
 
