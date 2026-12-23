@@ -31375,7 +31375,7 @@ index f0b17b027bd8ac497a00f3fabc59d55fff098290..6267b60cc6ecd9d929a7b6bf985ebd5c
      virtual std::span<const uint8_t> urlFiltersBytecode() const = 0;
      virtual std::span<const uint8_t> topURLFiltersBytecode() const = 0;
 diff --git a/Source/WebCore/contentextensions/ContentExtension.cpp b/Source/WebCore/contentextensions/ContentExtension.cpp
-index 369fb6f3979e2f42a0a84bb659f3c30789084568..c5dd3922b3018da5afa2cb90850e87a7f34367d4 100644
+index 369fb6f3979e2f42a0a84bb659f3c30789084568..a3612258a2a7d5592fc5b56f194cbf7ef60f15b4 100644
 --- a/Source/WebCore/contentextensions/ContentExtension.cpp
 +++ b/Source/WebCore/contentextensions/ContentExtension.cpp
 @@ -32,12 +32,19 @@
@@ -31398,11 +31398,19 @@ index 369fb6f3979e2f42a0a84bb659f3c30789084568..c5dd3922b3018da5afa2cb90850e87a7
  Ref<ContentExtension> ContentExtension::create(const String& identifier, Ref<CompiledContentExtension>&& compiledExtension, URL&& extensionBaseURL, ShouldCompileCSS shouldCompileCSS)
  {
      return adoptRef(*new ContentExtension(identifier, WTF::move(compiledExtension), WTF::move(extensionBaseURL), shouldCompileCSS));
-@@ -62,6 +69,83 @@ DFABytecodeInterpreter::Actions ContentExtension::interpretURLFilters(const Stri
+@@ -62,6 +69,91 @@ DFABytecodeInterpreter::Actions ContentExtension::interpretURLFilters(const Stri
      return m_urlFiltersInterpreter.interpret(url, flags);
  }
  
 +#if USE(SUMMIT)
++DFABytecodeInterpreter::Actions ContentExtension::interpretURLFilters(const String& url, ResourceFlags flags, const URL& topURL, const URL& frameURL) const
++{
++    // Both clear the resume cache when their address is another one.
++    populateTopURLActionCacheIfNeeded(topURL);
++    populateFrameURLActionCacheIfNeeded(frameURL);
++    return m_urlFiltersInterpreter.interpret(url, flags, &m_cachedTopURLActions, &m_cachedFrameURLActions);
++}
++
 +// Where the DFAs ContentExtensionCompiler wrote for the "^summit-" patterns start, and those for
 +// the "^~" ones after them: the trailing run of DFAs whose root only tests for '~', then
 +// terminates, and the run before it whose root only tests for 's'. The first is 0 (the whole
@@ -31482,7 +31490,7 @@ index 369fb6f3979e2f42a0a84bb659f3c30789084568..c5dd3922b3018da5afa2cb90850e87a7
  uint32_t ContentExtension::findFirstIgnoreRule() const
  {
      auto serializedActions = m_compiledExtension->serializedActions();
-@@ -76,6 +160,14 @@ uint32_t ContentExtension::findFirstIgnoreRule() const
+@@ -76,6 +168,14 @@ uint32_t ContentExtension::findFirstIgnoreRule() const
  
  StyleSheetContents* ContentExtension::globalDisplayNoneStyleSheet()
  {
@@ -31497,7 +31505,7 @@ index 369fb6f3979e2f42a0a84bb659f3c30789084568..c5dd3922b3018da5afa2cb90850e87a7
      return m_globalDisplayNoneStyleSheet.get();
  }
  
-@@ -110,6 +202,16 @@ void ContentExtension::compileGlobalDisplayNoneStyleSheet()
+@@ -110,6 +210,16 @@ void ContentExtension::compileGlobalDisplayNoneStyleSheet()
      css.append(ContentExtensionsBackend::displayNoneCSSRule());
      css.append('}');
  
@@ -31514,7 +31522,7 @@ index 369fb6f3979e2f42a0a84bb659f3c30789084568..c5dd3922b3018da5afa2cb90850e87a7
      Ref styleSheet = StyleSheetContents::create(contentExtensionCSSParserContext());
      styleSheet->setIsUserStyleSheet(true);
      if (styleSheet->parseString(css.toString()))
-@@ -121,7 +223,7 @@ void ContentExtension::compileGlobalDisplayNoneStyleSheet()
+@@ -121,7 +231,7 @@ void ContentExtension::compileGlobalDisplayNoneStyleSheet()
  
  void ContentExtension::populateTopURLActionCacheIfNeeded(const URL& topURL) const
  {
@@ -31523,7 +31531,14 @@ index 369fb6f3979e2f42a0a84bb659f3c30789084568..c5dd3922b3018da5afa2cb90850e87a7
          return;
  
      DFABytecodeInterpreter interpreter(m_compiledExtension->topURLFiltersBytecode());
-@@ -138,7 +240,7 @@ void ContentExtension::populateTopURLActionCacheIfNeeded(const URL& topURL) cons
+@@ -134,11 +244,14 @@ void ContentExtension::populateTopURLActionCacheIfNeeded(const URL& topURL) cons
+         m_cachedTopURLActions.add(action);
+ 
+     m_cachedTopURL = topURL;
++#if USE(SUMMIT)
++    m_urlFiltersInterpreter.clearResumeCache();
++#endif
+ }
  
  void ContentExtension::populateFrameURLActionCacheIfNeeded(const URL& frameURL) const
  {
@@ -31532,11 +31547,21 @@ index 369fb6f3979e2f42a0a84bb659f3c30789084568..c5dd3922b3018da5afa2cb90850e87a7
          return;
  
      DFABytecodeInterpreter interpreter(m_compiledExtension->frameURLFiltersBytecode());
+@@ -151,6 +264,9 @@ void ContentExtension::populateFrameURLActionCacheIfNeeded(const URL& frameURL)
+         m_cachedFrameURLActions.add(action);
+ 
+     m_cachedFrameURL = frameURL;
++#if USE(SUMMIT)
++    m_urlFiltersInterpreter.clearResumeCache();
++#endif
+ }
+ 
+ const DFABytecodeInterpreter::Actions& ContentExtension::topURLActions(const URL& topURL) const
 diff --git a/Source/WebCore/contentextensions/ContentExtension.h b/Source/WebCore/contentextensions/ContentExtension.h
-index 0a6e5a6bc00635bd9447585ce19ad80920cf51f6..81cbfa383f367719ee8dc758dadf817e0991f78d 100644
+index 0a6e5a6bc00635bd9447585ce19ad80920cf51f6..f94a681532ab93be8322d54f97524a838988873d 100644
 --- a/Source/WebCore/contentextensions/ContentExtension.h
 +++ b/Source/WebCore/contentextensions/ContentExtension.h
-@@ -32,24 +32,46 @@
+@@ -32,24 +32,48 @@
  #include <wtf/Ref.h>
  #include <wtf/RefCounted.h>
  #include <wtf/RefPtr.h>
@@ -31573,6 +31598,8 @@ index 0a6e5a6bc00635bd9447585ce19ad80920cf51f6..81cbfa383f367719ee8dc758dadf817e
      const Vector<uint64_t>& universalActions() const LIFETIME_BOUND { return m_universalActions; }
      DFABytecodeInterpreter::Actions interpretURLFilters(const String& url, ResourceFlags) const;
 +#if USE(SUMMIT)
++    // The same, without actions that filterActionsByURLConditions() would remove for these addresses.
++    DFABytecodeInterpreter::Actions interpretURLFilters(const String& url, ResourceFlags, const URL& topURL, const URL& frameURL) const;
 +    // Only the DFAs of the "^summit-" patterns, which ContentExtensionCompiler writes last: for
 +    // Summit's host lookups ("summit-h:", "summit-hosts:"), which no other pattern is for.
 +    DFABytecodeInterpreter::Actions interpretSummitURLFilters(const String& url, ResourceFlags) const;
@@ -31583,7 +31610,7 @@ index 0a6e5a6bc00635bd9447585ce19ad80920cf51f6..81cbfa383f367719ee8dc758dadf817e
  
  private:
      ContentExtension(const String& identifier, Ref<CompiledContentExtension>&&, URL&&, ShouldCompileCSS);
-@@ -60,18 +82,31 @@ private:
+@@ -60,18 +84,31 @@ private:
      URL m_extensionBaseURL;
  
      const RefPtr<StyleSheetContents> m_globalDisplayNoneStyleSheet;
@@ -32440,7 +32467,7 @@ index 0000000000000000000000000000000000000000..3056f91b58ac84de315485744d2cce2b
 +
 +#endif
 diff --git a/Source/WebCore/contentextensions/ContentExtensionsBackend.cpp b/Source/WebCore/contentextensions/ContentExtensionsBackend.cpp
-index bb3f0aab2f68379ed9284b53e39d9c1039a6389a..f53173133f7777e7730ece24f048cc00ad12d198 100644
+index bb3f0aab2f68379ed9284b53e39d9c1039a6389a..4ec03cc68d3965f28c268b638d004a4677d4d682 100644
 --- a/Source/WebCore/contentextensions/ContentExtensionsBackend.cpp
 +++ b/Source/WebCore/contentextensions/ContentExtensionsBackend.cpp
 @@ -49,8 +49,22 @@
@@ -32466,10 +32493,15 @@ index bb3f0aab2f68379ed9284b53e39d9c1039a6389a..f53173133f7777e7730ece24f048cc00
  #include <wtf/TZoneMallocInlines.h>
  #include <wtf/URL.h>
  #include <wtf/text/MakeString.h>
-@@ -111,27 +125,30 @@ auto ContentExtensionsBackend::actionsFromContentRuleList(const ContentExtension
+@@ -110,28 +124,35 @@ auto ContentExtensionsBackend::actionsFromContentRuleList(const ContentExtension
+ 
      const auto& compiledExtension = contentExtension.compiledExtension();
  
++#if USE(SUMMIT)
++    auto actionLocations = contentExtension.interpretURLFilters(urlString, flags, resourceLoadInfo.mainDocumentURL, resourceLoadInfo.frameURL);
++#else
      auto actionLocations = contentExtension.interpretURLFilters(urlString, flags);
++#endif
 +#if USE(SUMMIT)
 +    // The list's host table (SummitContentBlocker.h): a host in it is run through the list again as the
 +    // address only the table's rules for it match, which test the request's type, party and the rest of
@@ -32516,7 +32548,7 @@ index bb3f0aab2f68379ed9284b53e39d9c1039a6389a..f53173133f7777e7730ece24f048cc00
  
      auto serializedActions = compiledExtension.serializedActions();
  
-@@ -145,6 +162,10 @@ auto ContentExtensionsBackend::actionsFromContentRuleList(const ContentExtension
+@@ -145,6 +166,10 @@ auto ContentExtensionsBackend::actionsFromContentRuleList(const ContentExtension
              return static_cast<uint32_t>(actionLocation);
          });
          std::ranges::sort(vector);
@@ -32527,7 +32559,7 @@ index bb3f0aab2f68379ed9284b53e39d9c1039a6389a..f53173133f7777e7730ece24f048cc00
  
          // We need to handle IgnoreFollowingRules...
          for (size_t i = 0; i < vector.size(); i++) {
-@@ -167,6 +188,12 @@ auto ContentExtensionsBackend::actionsFromContentRuleList(const ContentExtension
+@@ -167,6 +192,12 @@ auto ContentExtensionsBackend::actionsFromContentRuleList(const ContentExtension
      return actionsStruct;
  }
  
@@ -32540,7 +32572,7 @@ index bb3f0aab2f68379ed9284b53e39d9c1039a6389a..f53173133f7777e7730ece24f048cc00
  auto ContentExtensionsBackend::actionsForResourceLoad(const ResourceLoadInfo& resourceLoadInfo, NOESCAPE const RuleListFilter& ruleListFilter) const -> Vector<ActionsFromContentRuleList>
  {
  #if CONTENT_EXTENSIONS_PERFORMANCE_REPORTING
-@@ -182,13 +209,59 @@ auto ContentExtensionsBackend::actionsForResourceLoad(const ResourceLoadInfo& re
+@@ -182,13 +213,59 @@ auto ContentExtensionsBackend::actionsForResourceLoad(const ResourceLoadInfo& re
  
      ASSERT(!(resourceLoadInfo.getResourceFlags() & ActionConditionMask));
      const ResourceFlags flags = resourceLoadInfo.getResourceFlags() | ActionConditionMask;
@@ -32600,7 +32632,7 @@ index bb3f0aab2f68379ed9284b53e39d9c1039a6389a..f53173133f7777e7730ece24f048cc00
  
  #if CONTENT_EXTENSIONS_PERFORMANCE_REPORTING
      MonotonicTime addedTimeEnd = MonotonicTime::now();
-@@ -238,13 +311,75 @@ std::optional<String> customTrackerBlockingMessageForConsole(const ContentRuleLi
+@@ -238,13 +315,75 @@ std::optional<String> customTrackerBlockingMessageForConsole(const ContentRuleLi
  #endif
  }
  
@@ -32678,7 +32710,7 @@ index bb3f0aab2f68379ed9284b53e39d9c1039a6389a..f53173133f7777e7730ece24f048cc00
      String requestId = WTF::UUID::createVersion4Weak().toString();
      double frameId;
      double parentFrameId;
-@@ -269,16 +404,158 @@ ContentRuleListResults ContentExtensionsBackend::processContentRuleListsForLoad(
+@@ -269,16 +408,158 @@ ContentRuleListResults ContentExtensionsBackend::processContentRuleListsForLoad(
          frameURL = url;
  
      ResourceLoadInfo resourceLoadInfo { url, mainDocumentURL, frameURL, resourceType, mainFrameContext, requestMethod };
@@ -32837,7 +32869,7 @@ index bb3f0aab2f68379ed9284b53e39d9c1039a6389a..f53173133f7777e7730ece24f048cc00
              WTF::switchOn(action.data(), [&](const BlockLoadAction&) {
                  if (results.summary.redirected)
                      return;
-@@ -309,7 +586,12 @@ ContentRuleListResults ContentExtensionsBackend::processContentRuleListsForLoad(
+@@ -309,7 +590,12 @@ ContentRuleListResults ContentExtensionsBackend::processContentRuleListsForLoad(
              }, [&] (const ModifyHeadersAction& action) {
                  if (initiatingDocumentLoader.allowsActiveContentRuleListActionsForURL(contentRuleListIdentifier, url)) {
                      result.modifiedHeaders = true;
@@ -32850,7 +32882,7 @@ index bb3f0aab2f68379ed9284b53e39d9c1039a6389a..f53173133f7777e7730ece24f048cc00
                  }
              }, [&] (const RedirectAction& redirectAction) {
                  auto extensionBaseURL = m_contentExtensions.get(contentRuleListIdentifier)->extensionBaseURL();
-@@ -358,6 +640,18 @@ ContentRuleListResults ContentExtensionsBackend::processContentRuleListsForLoad(
+@@ -358,6 +644,18 @@ ContentRuleListResults ContentExtensionsBackend::processContentRuleListsForLoad(
          }
  
          if (!actionsFromContentRuleList.sawIgnorePreviousRules) {
@@ -32869,7 +32901,7 @@ index bb3f0aab2f68379ed9284b53e39d9c1039a6389a..f53173133f7777e7730ece24f048cc00
              if (RefPtr styleSheetContents = globalDisplayNoneStyleSheet(contentRuleListIdentifier)) {
                  if (resourceType.containsAny({ ResourceType::TopDocument, ResourceType::ChildDocument }))
                      initiatingDocumentLoader.addPendingContentExtensionSheet(contentRuleListIdentifier, *styleSheetContents);
-@@ -366,9 +660,33 @@ ContentRuleListResults ContentExtensionsBackend::processContentRuleListsForLoad(
+@@ -366,9 +664,33 @@ ContentRuleListResults ContentExtensionsBackend::processContentRuleListsForLoad(
              }
          }
  
@@ -32903,7 +32935,7 @@ index bb3f0aab2f68379ed9284b53e39d9c1039a6389a..f53173133f7777e7730ece24f048cc00
      if (currentDocument) {
          if (results.summary.madeHTTPS) {
              ASSERT(url.protocolIs("http"_s) || url.protocolIs("ws"_s));
-@@ -480,6 +798,11 @@ void applyResultsToRequestIfCrossOriginRedirect(ContentRuleListResults&& results
+@@ -480,6 +802,11 @@ void applyResultsToRequestIfCrossOriginRedirect(ContentRuleListResults&& results
  
  void applyResultsToRequest(ContentRuleListResults&& results, Page* page, ResourceRequest& request, const URL& redirectURL)
  {
@@ -32915,7 +32947,7 @@ index bb3f0aab2f68379ed9284b53e39d9c1039a6389a..f53173133f7777e7730ece24f048cc00
      if (results.summary.blockedCookies)
          request.setAllowCookies(false);
  
-@@ -488,11 +811,24 @@ void applyResultsToRequest(ContentRuleListResults&& results, Page* page, Resourc
+@@ -488,11 +815,24 @@ void applyResultsToRequest(ContentRuleListResults&& results, Page* page, Resourc
          request.upgradeInsecureRequest();
      }
  
@@ -32942,7 +32974,7 @@ index bb3f0aab2f68379ed9284b53e39d9c1039a6389a..f53173133f7777e7730ece24f048cc00
  
      if (redirectURL.isEmpty()) {
          for (auto& pair : results.summary.redirectActions)
-@@ -504,7 +840,11 @@ void applyResultsToRequest(ContentRuleListResults&& results, Page* page, Resourc
+@@ -504,7 +844,11 @@ void applyResultsToRequest(ContentRuleListResults&& results, Page* page, Resourc
          results.results.removeAllMatching([](const auto& pair) {
              return !pair.second.shouldNotifyApplication();
          });
@@ -32989,10 +33021,53 @@ index dcc939bd5573613c47e142db2978577d8c612680..6f885c137b70b24bcb1e7beca1164ed5
      };
  
 diff --git a/Source/WebCore/contentextensions/DFABytecodeInterpreter.cpp b/Source/WebCore/contentextensions/DFABytecodeInterpreter.cpp
-index ad84f248da46dc2470cc6e6e9d5b9a232e06c460..2b58ed9aced0f46e5f0c2850db8c7066d2ff8df1 100644
+index ad84f248da46dc2470cc6e6e9d5b9a232e06c460..faa21e55e1260585ec136e78490a514989a6805c 100644
 --- a/Source/WebCore/contentextensions/DFABytecodeInterpreter.cpp
 +++ b/Source/WebCore/contentextensions/DFABytecodeInterpreter.cpp
-@@ -321,6 +321,11 @@ auto DFABytecodeInterpreter::interpret(const String& urlString, ResourceFlags fl
+@@ -256,7 +256,42 @@ DFABytecodeInterpreter::DFABytecodeInterpreter(std::span<const uint8_t> bytecode
+ {
+ }
+ 
++#if USE(SUMMIT)
++void DFABytecodeInterpreter::clearResumeCache()
++{
++    if (m_resumeCache)
++        m_resumeCache->clear();
++}
++
++// Whether filterActionsByURLConditions() would remove an action for its top or frame URL alone. Conditions in groups
++// (ActionCondition::Conjunction and the auxiliary tags) are left to it.
++static bool isRuledOutByURLCondition(uint64_t actionAndFlags, const DFABytecodeInterpreter::Actions& topURLActions, const DFABytecodeInterpreter::Actions& frameURLActions)
++{
++    switch (static_cast<ActionCondition>((actionAndFlags >> 32) & ActionConditionMask)) {
++    case ActionCondition::IfTopURL:
++        return !topURLActions.contains(actionAndFlags);
++    case ActionCondition::UnlessTopURL:
++        return topURLActions.contains(actionAndFlags);
++    case ActionCondition::IfFrameURL:
++        return !frameURLActions.contains(actionAndFlags);
++    case ActionCondition::UnlessFrameURL:
++        return frameURLActions.contains(actionAndFlags);
++    case ActionCondition::None:
++    case ActionCondition::Conjunction:
++        break;
++    }
++    return false;
++}
++
+ auto DFABytecodeInterpreter::interpret(const String& urlString, ResourceFlags flags) -> Actions
++{
++    return interpret(urlString, flags, nullptr, nullptr);
++}
++
++auto DFABytecodeInterpreter::interpret(const String& urlString, ResourceFlags flags, const Actions* topURLActions, const Actions* frameURLActions) -> Actions
++#else
++auto DFABytecodeInterpreter::interpret(const String& urlString, ResourceFlags flags) -> Actions
++#endif
+ {
+     UTF8CString urlCString;
+     std::span<const Latin1Character> url;
+@@ -321,6 +356,11 @@ auto DFABytecodeInterpreter::interpret(const String& urlString, ResourceFlags fl
  
          if (canResume && dfaIndex < (*m_resumeCache)[0].perDFA.size()) {
              const auto& checkpoint = (*m_resumeCache)[0].perDFA[dfaIndex];
@@ -33004,7 +33079,7 @@ index ad84f248da46dc2470cc6e6e9d5b9a232e06c460..2b58ed9aced0f46e5f0c2850db8c7066
              actions.addAll(checkpoint.actions);
              if (checkpoint.programCounter == DFACheckpoint::terminatedBeforeCheckpoint)
                  goto nextDFA;
-@@ -329,6 +334,10 @@ auto DFABytecodeInterpreter::interpret(const String& urlString, ResourceFlags fl
+@@ -329,16 +369,36 @@ auto DFABytecodeInterpreter::interpret(const String& urlString, ResourceFlags fl
              snapshottedThisDFA = true;
          } else if (!dfaStart) {
              // Skip the actions without flags on the DFA root. These are accessed via actionsMatchingEverything.
@@ -33015,8 +33090,25 @@ index ad84f248da46dc2470cc6e6e9d5b9a232e06c460..2b58ed9aced0f46e5f0c2850db8c7066
              while (programCounter < dfaBytecodeLength) {
                  DFABytecodeInstruction instruction = getInstruction(m_bytecode, programCounter);
                  if (instruction == DFABytecodeInstruction::AppendAction) {
-@@ -339,6 +348,10 @@ auto DFABytecodeInterpreter::interpret(const String& urlString, ResourceFlags fl
-                 else
+                     auto instructionLocation = programCounter++;
+                     consumeAction(m_bytecode, programCounter, instructionLocation);
+-                } else if (instruction == DFABytecodeInstruction::TestFlagsAndAppendAction)
++                } else if (instruction == DFABytecodeInstruction::TestFlagsAndAppendAction) {
++#if USE(SUMMIT)
++                    // Summit's hiding lists have tens of thousands here, nearly all of them for other sites.
++                    if (topURLActions && frameURLActions) {
++                        auto next = programCounter;
++                        auto actionFlags = consumeResourceFlagsAndInstruction(m_bytecode, next);
++                        auto action = consumeAction(m_bytecode, next, programCounter);
++                        if (isRuledOutByURLCondition((static_cast<uint64_t>(actionFlags) << 32) | static_cast<uint64_t>(action), *topURLActions, *frameURLActions)) {
++                            programCounter = next;
++                            continue;
++                        }
++                    }
++#endif
+                     interpretTestFlagsAndAppendAction(programCounter, flags, dfaDelta);
+-                else
++                } else
                      break;
              }
 +#if USE(SUMMIT)
@@ -33026,7 +33118,7 @@ index ad84f248da46dc2470cc6e6e9d5b9a232e06c460..2b58ed9aced0f46e5f0c2850db8c7066
              if (programCounter >= m_bytecode.size()) {
                  recordCheckpoint(DFACheckpoint::terminatedBeforeCheckpoint);
                  actions.addAll(dfaDelta);
-@@ -470,6 +483,12 @@ auto DFABytecodeInterpreter::interpret(const String& urlString, ResourceFlags fl
+@@ -470,6 +530,12 @@ auto DFABytecodeInterpreter::interpret(const String& urlString, ResourceFlags fl
          nextDFA:
          if (!snapshottedThisDFA)
              recordCheckpoint(DFACheckpoint::terminatedBeforeCheckpoint);
@@ -33040,10 +33132,24 @@ index ad84f248da46dc2470cc6e6e9d5b9a232e06c460..2b58ed9aced0f46e5f0c2850db8c7066
          ++dfaIndex;
          ASSERT(dfaBytecodeLength);
 diff --git a/Source/WebCore/contentextensions/DFABytecodeInterpreter.h b/Source/WebCore/contentextensions/DFABytecodeInterpreter.h
-index 4bdd6c1cf426634949dd641ae2d66bfd2f9c6836..0a2fca2ca5b65eaea2791fa0bf13cce0c8271cd9 100644
+index 4bdd6c1cf426634949dd641ae2d66bfd2f9c6836..fb7683968514941082c440a9af0eecbc85f0471e 100644
 --- a/Source/WebCore/contentextensions/DFABytecodeInterpreter.h
 +++ b/Source/WebCore/contentextensions/DFABytecodeInterpreter.h
-@@ -67,6 +67,13 @@ private:
+@@ -57,6 +57,13 @@ public:
+ 
+     WEBCORE_EXPORT Actions interpret(const String&, ResourceFlags);
+     WEBCORE_EXPORT Actions actionsMatchingEverything();
++#if USE(SUMMIT)
++    // As interpret(), without the actions on the first DFA's root whose top or frame URL condition these sets
++    // (what the bytecode for those addresses matched) rule out. filterActionsByURLConditions() would remove them.
++    // The resume cache then holds results for these sets: clearResumeCache() before others are passed.
++    Actions interpret(const String&, ResourceFlags, const Actions* topURLActions, const Actions* frameURLActions);
++    void clearResumeCache();
++#endif
+ 
+ private:
+     void interpretAppendAction(unsigned& programCounter, Actions&);
+@@ -67,6 +74,13 @@ private:
  
      const std::span<const uint8_t> m_bytecode;
      const std::unique_ptr<ResumeSlots> m_resumeCache;
