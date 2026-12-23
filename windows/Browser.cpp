@@ -1,4 +1,5 @@
 #include "Browser.h"
+#include "DeviceTabs.h"
 #include "Palette.h"
 #include "Preferences.h"
 #include "core/Bangs.h"
@@ -296,6 +297,7 @@ void Application::setSyncTimer(UINT interval)
 Application::~Application()
 {
     cleanUpDownloads();
+    removeNotification();
     ContentBlockerService::Shared().Stop();
     if (saveTimer) KillTimer(nullptr, saveTimer);
     if (updateTimer) KillTimer(nullptr, updateTimer);
@@ -413,6 +415,7 @@ Window* Application::open(bool privateMode, const WindowSession* session, bool t
         if (torMode && tor && std::ranges::none_of(windows, [](auto& w) { return w->tor; })) tor->stop();
         return nullptr;
     }
+    if (!result->privateMode) openSentTabs(*this, result);
     return result;
 }
 
@@ -628,6 +631,7 @@ int Application::run(std::wstring_view argument)
     restoring = false;
     // Sync stays unlocked across restarts: its first tick asks when to sync.
     if (sync) setSyncTimer(USER_TIMER_MINIMUM);
+    openSentTabs(*this);
     schedule();
     updateTimer = SetTimer(nullptr, 0, UpdateCheckDelaySeconds(true) * 1000, [](HWND, UINT, UINT_PTR, DWORD) {
         if (application) application->check();

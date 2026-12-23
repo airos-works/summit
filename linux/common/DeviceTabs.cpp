@@ -13,17 +13,6 @@ namespace {
 
 bool Ordinary(const Window* window) { return window && !window->isPrivate() && !window->isTor() && !window->small() && window->webApp().empty(); }
 
-std::string ArrivalText(const std::vector<sync::SentTab>& tabs)
-{
-    const auto& first = tabs.front();
-    const std::string from = first.fromName.empty() ? "another device" : first.fromName;
-    if (tabs.size() > 1) {
-        const bool one = std::all_of(tabs.begin(), tabs.end(), [&](const auto& tab) { return tab.from == first.from; });
-        return std::to_string(tabs.size()) + " tabs from " + (one ? from : "other devices");
-    }
-    return "Tab from " + from + ": " + (first.title.empty() ? summit::ShortAddress(first.url) : first.title);
-}
-
 } // namespace
 
 std::vector<sync::SyncedTab> Browser::tabsForSync() const
@@ -60,18 +49,7 @@ std::vector<sync::DeviceTabs> Browser::deviceTabs() const
     return syncsTabs() ? fSync->Devices() : std::vector<sync::DeviceTabs>();
 }
 
-std::string Browser::deviceDetail(const sync::DeviceTabs& device)
-{
-    std::string text = device.platform == "airos" ? "air/OS" : device.platform == "haiku" ? "Haiku" : device.platform == "linux" ? "Linux"
-        : device.platform == "windows" ? "Windows" : device.platform == "android" ? "Android" : "";
-    if (device.updated <= 0)
-        return text;
-    const int64_t minutes = std::max<int64_t>(0, std::time(nullptr) - device.updated) / 60;
-    const auto count = [](int64_t number, const char* unit) { return std::to_string(number) + " " + unit + (number == 1 ? " ago" : "s ago"); };
-    const auto ago = minutes < 2 ? std::string("just now") : minutes < 60 ? count(minutes, "minute")
-        : minutes < 48 * 60 ? count(minutes / 60, "hour") : count(minutes / 1440, "day");
-    return text.empty() ? ago : text + " · " + ago;
-}
+std::string Browser::deviceDetail(const sync::DeviceTabs& device) { return sync::DeviceDetail(device, std::time(nullptr)); }
 
 std::string Browser::sendTab(const std::string& device, const std::string& url, const std::string& title)
 {
@@ -96,7 +74,7 @@ void Browser::takeSentTabs()
         fresh |= fAnnouncedSentTabs.insert(sent.id).second;
     if (!fresh)
         return;
-    desktopNotification(ArrivalText(fProfile.sentTabs), {}, "Open", [this] {
+    desktopNotification(sync::ArrivalText(fProfile.sentTabs), {}, "Open", [this] {
         if (fProfile.sentTabs.empty())
             return;
         Window* window = windowFactory ? windowFactory(false) : nullptr;
@@ -130,7 +108,7 @@ bool Browser::openSentTabs(Window* target)
     saveSession();
     // Not when it shows already, as the only tab of a new window.
     if (first && target->delegate() && (tabs.size() > 1 || !target->selected() || target->selected()->id() != first))
-        target->delegate()->actionNotice(ArrivalText(tabs), { { tabs.size() > 1 ? "Show First Tab" : "Show Tab", [id = target->id(), first] {
+        target->delegate()->actionNotice(sync::ArrivalText(tabs), { { tabs.size() > 1 ? "Show First Tab" : "Show Tab", [id = target->id(), first] {
             for (const auto& window : Browser::shared().windows())
                 if (window->id() == id)
                     if (auto* tab = window->find(first))

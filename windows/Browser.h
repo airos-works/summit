@@ -78,6 +78,8 @@ enum Command : unsigned {
     // Since Last Visit's menu items and settings (SinceLastVisit.cpp).
     SinceLastVisitToggle = 1700, SinceLastVisitStyle = 1710, SinceLastVisitKeep = 1730, SinceLastVisitStopAll = 1740,
     SinceLastVisitTrack = 1750, SinceLastVisitUntrack = 1751, SinceLastVisitPage = 1800, SinceLastVisitPageLimit = 150,
+    // Tabs of other devices (DeviceTabs.cpp).
+    OtherDevicesTabs = 300, SendToDevice = 1900, SendToDeviceLimit = 50,
     ChooseTab = 2000,
     ChoosePage = 10000
 };

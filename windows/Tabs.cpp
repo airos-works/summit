@@ -1,4 +1,5 @@
 #include "Browser.h"
+#include "DeviceTabs.h"
 #include "Extensions.h"
 #include "Menu.h"
 #include "core/SiteDefaults.h"
@@ -672,6 +673,7 @@ void Window::tabMenu(Tab& target, POINT screen)
     menu.add(L"&Reload\tCtrl+R", on([](Tab& t) { if (t.page) WKPageReload(t.page); }), target.page);
     menu.add(L"&Duplicate", on([this](Tab& t) { duplicate(t); }), address);
     menu.add(L"Cop&y address", on([this](Tab& t) { copyAddress(t); }), address);
+    sendMenu(menu, *this, "Send to device", target.record.url, target.record.title);
     menu.add(target.muted ? L"Un&mute tab" : L"&Mute tab", on([this](Tab& t) { mute(t, !t.muted); }));
     if (canMuteSite(target)) menu.add(SiteMuted(profile.mutedSites, target.record.url) ? L"Unmute site" : L"Mute site", on([this](Tab& t) { muteSite(t); }));
     menu.separator();

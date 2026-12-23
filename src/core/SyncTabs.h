@@ -69,6 +69,10 @@ std::vector<SyncedTab> TabsToSync(std::vector<SyncedTab>);
 // A tab that may be sent and opened: a web address of usual length.
 bool CanSendTab(const std::string& url);
 std::string CleanDeviceName(const std::string& name);
+// "Linux · 5 minutes ago"
+std::string DeviceDetail(const DeviceTabs&, int64_t now);
+// "Tab from Laptop: Title", or how many came; not for none.
+std::string ArrivalText(const std::vector<SentTab>&);
 
 // For CloudSync and SyncRecords. What this device brings to a merge…
 struct TabInput {

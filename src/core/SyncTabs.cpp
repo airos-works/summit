@@ -1,6 +1,7 @@
 #include "SyncTabs.h"
 #include "Address.h"
 #include "Favicon.h"
+#include "Suggest.h"
 #include "SyncRecords.h"
 #include <algorithm>
 
@@ -149,6 +150,28 @@ void MergeTabs(Archive& archive, const TabInput& input, bool chosen, const std::
     for (const auto& [id, value] : changes) publish(id, value);
     std::sort(out.devices.begin(), out.devices.end(), [](const auto& a, const auto& b) { return a.updated > b.updated; });
     std::sort(out.arrived.begin(), out.arrived.end(), [](const auto& a, const auto& b) { return a.sent < b.sent; });
+}
+
+std::string DeviceDetail(const DeviceTabs& device, int64_t now)
+{
+    const auto& id = device.platform;
+    const std::string platform = id == "airos" ? "air/OS" : id == "haiku" ? "Haiku" : id == "linux" ? "Linux" : id == "windows" ? "Windows" : id == "android" ? "Android" : "";
+    if (device.updated <= 0) return platform;
+    const int64_t minutes = std::max<int64_t>(0, now - device.updated) / 60;
+    auto count = [](int64_t n, const char* unit) { return std::to_string(n) + " " + unit + (n == 1 ? " ago" : "s ago"); };
+    const auto ago = minutes < 2 ? std::string("just now") : minutes < 60 ? count(minutes, "minute")
+        : minutes < 48 * 60 ? count(minutes / 60, "hour") : count(minutes / 1440, "day");
+    return platform.empty() ? ago : platform + " · " + ago;
+}
+
+std::string ArrivalText(const std::vector<SentTab>& tabs)
+{
+    if (tabs.empty()) return {};
+    const auto& first = tabs.front();
+    const std::string from = first.fromName.empty() ? "another device" : first.fromName;
+    if (tabs.size() == 1) return "Tab from " + from + ": " + (first.title.empty() ? ShortAddress(first.url) : first.title);
+    const bool one = std::all_of(tabs.begin(), tabs.end(), [&](const auto& tab) { return tab.from == first.from; });
+    return std::to_string(tabs.size()) + " tabs from " + (one ? from : "other devices");
 }
 
 void to_json(Json& json, const SyncedTab& tab) { json = {{"url", tab.url}, {"title", tab.title}, {"active", tab.active}}; }

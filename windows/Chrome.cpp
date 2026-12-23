@@ -1,5 +1,6 @@
 #include "SinceLastVisit.h"
 #include "Browser.h"
+#include "DeviceTabs.h"
 #include "Translation.h"
 #include "Menu.h"
 #include "Palette.h"
@@ -559,6 +560,7 @@ void Window::menu(unsigned kind)
     auto history = [&](HMENU menu) {
         add(menu, HistoryMenu, L"Search &history…\tCtrl+H");
         add(menu, UndoClose, L"Reopen closed tab\tCtrl+Shift+T", !privateMode && !profile.closedSessions.empty());
+        if (!privateMode) add(menu, OtherDevicesTabs, L"Tabs from other de&vices…");
         add(menu, ClearHistory, L"Clear history…\tCtrl+Shift+Del", !profile.history.empty() || !profile.closedSessions.empty());
         separator(menu);
         pages(menu, profile.history, 30);
@@ -636,6 +638,7 @@ void Window::menu(unsigned kind)
         add(page, ReaderAlways, L"&Always use Reader on this site", web && !privateMode, web && readerAlways());
         if (!tor) add(page, TranslatePage, L"&Translate page", web && !tab()->readerActive);
         separator(page);
+        if (!privateMode && syncsTabs(app)) appendSendMenu(page, *this);
         add(page, PopVideo, L"&Picture in Picture\tCtrl+Shift+P", web, tab()->popped);
         add(root, MediaMenu, L"&Media controls…");
         add(root, Find, L"&Find on page\tCtrl+F", tab()->page);

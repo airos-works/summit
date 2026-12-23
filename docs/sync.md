@@ -138,7 +138,8 @@ Device** in a tab's menu and **Send Link to Device** in a link's (the mobile
 layout has them in its page sheet). A tab that arrives opens in the
 background and the window's notice names the device; without a window there
 is a notification, and the tab opens with the next window, also after a
-restart.
+restart. [Linux](linux.md#tabs-from-other-devices) and
+[Windows](windows.md#tabs-from-other-devices) do the same.
 
 On Android, **Tabs from other devices** is in the tab switcher's menu, in
 History and in the address field's commands, and **Send to Device** in

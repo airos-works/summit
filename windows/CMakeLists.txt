@@ -68,6 +68,7 @@ add_executable(Summit WIN32 Blocker.cpp Browser.cpp Capture.cpp Window.cpp Chrom
 target_compile_definitions(Summit PRIVATE USE_SUMMIT=1 SUMMIT_WVERSION=L"${SUMMIT_VERSION}" SUMMIT_COMMIT="${SUMMIT_COMMIT}")
 target_include_directories(Summit PRIVATE "${HEADERS}")
 target_link_libraries(Summit PRIVATE summit_core "${ENGINE}/lib/WebKit2.lib" comctl32 comdlg32 shlwapi dwmapi d2d1 dwrite dxgi crypt32 runtimeobject uxtheme ws2_32)
+target_sources(Summit PRIVATE PanelDialog.cpp DeviceTabs.cpp)
 # Console diagnostics for the test VM, never packaged in the installer.
 add_executable(ContextBench "${root}/tools/windows/ContextBench.cpp")
 target_include_directories(ContextBench PRIVATE "${HEADERS}" "${ENGINE}/JavaScriptCore/Headers")

@@ -1,4 +1,5 @@
 #include "Browser.h"
+#include "DeviceTabs.h"
 #include "PictureInPicture.h"
 #include "Preferences.h"
 #include "Script.h"
@@ -29,6 +30,7 @@ constexpr Entry entries[] = {
     { "back", Back }, { "forward", Forward }, { "reload", Reload }, { "scroll-top", ScrollTop }, { "scroll-bottom", ScrollBottom },
     { "focus-address", AddressBar }, { "find", Find }, { "developer-tools", Inspect },
     { "zoom-in", ZoomIn }, { "zoom-out", ZoomOut }, { "actual-size", ZoomReset }, { "bookmark", Star },
+    { "device-tabs", OtherDevicesTabs },
     { "show-bookmarks", BookmarksMenu }, { "show-history", HistoryMenu }, { "clear-history", ClearHistory }, { "downloads", Downloads },
     { "extensions", ManageExtensions }, { "copy-address", CopyAddress }, { "copy-clean-link", CopyCleanLink },
     { "copy-markdown", CopyMarkdown }, { "email-page", EmailPage }, { "vertical-tabs", VerticalTabs },
@@ -228,6 +230,10 @@ addEventListener('keydown', event => {
 // Commands that are the same few lines everywhere; false for others.
 bool Window::pageCommand(unsigned id)
 {
+    if (id >= SendToDevice && id < SendToDevice + SendToDeviceLimit) {
+        sendChosen(*this, id - SendToDevice);
+        return true;
+    }
     auto* current = tab();
     const auto& record = current->record;
     switch (id) {
@@ -281,6 +287,7 @@ bool Window::pageCommand(unsigned id)
         copyText(hwnd, wide(MarkdownLink(record.title, record.url)));
         showToast(L"Copied the page as a Markdown link.");
         return true;
+    case OtherDevicesTabs: showDeviceTabs(*this); return true;
     case EmailPage:
         if (webPage()) ShellExecuteW(hwnd, L"open", wide("mailto:?subject=" + PercentEncode(record.title) + "&body=" + PercentEncode(record.url)).c_str(),
             nullptr, nullptr, SW_SHOWNORMAL);

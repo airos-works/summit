@@ -711,6 +711,17 @@ int main()
     CHECK(!Apply(live, pa, next, Preferences));
     CHECK(live.homeURL == "https://changed.org/");
     CHECK(Apply(live, pa, next, History) && live.homeURL == "https://changed.org/");
+    // What front ends say about devices and tabs.
+    CHECK(DeviceDetail({"x", "Desk", "linux", 1000, {}}, 1000) == "Linux · just now");
+    CHECK(DeviceDetail({"x", "Desk", "airos", 1000, {}}, 1000 + 5 * 60) == "air/OS · 5 minutes ago");
+    CHECK(DeviceDetail({"x", "Desk", "new", 1000, {}}, 1000 + 3600) == "1 hour ago");
+    CHECK(DeviceDetail({"x", "Desk", "android", 1000, {}}, 1000 + 3 * 86400) == "Android · 3 days ago");
+    CHECK(DeviceDetail({"x", "Desk", "windows", 0, {}}, 1000) == "Windows");
+    CHECK(ArrivalText({}).empty());
+    CHECK(ArrivalText({{"1", "a", "b", "Phone", "https://a.test/x", "Page", 1}}) == "Tab from Phone: Page");
+    CHECK(ArrivalText({{"1", "a", "b", "", "https://a.test/x", "Page", 1}}) == "Tab from another device: Page");
+    CHECK(ArrivalText({{"1", "a", "b", "Phone", "https://a.test/", "", 1}, {"2", "a", "b", "Phone", "https://b.test/", "", 2}}) == "2 tabs from Phone");
+    CHECK(ArrivalText({{"1", "a", "b", "Phone", "https://a.test/", "", 1}, {"2", "a", "c", "Desk", "https://b.test/", "", 2}}) == "2 tabs from other devices");
     auto malformed = archive.Encode();
     malformed["version"] = 3;
     Refused([&] { Archive bad; bad.Include(malformed, archive.Name(a.id)); });

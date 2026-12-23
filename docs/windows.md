@@ -200,6 +200,20 @@ is first the next time, and Enter runs it.
 line there, and its keys follow the registry and the profile (`src/core/Shortcuts.h`). The lists for !bangs and
 **Copy Clean Link** are built into `Summit.exe` (`windows/Data.rc.in`).
 
+## Tabs from other devices
+
+With **Open tabs** on in [Summit Sync](sync.md#open-tabs-725) and the vault unlocked (#725):
+
+* **History › Tabs from other devices…** in the Summit menu, or the command in the address field, lists each device's
+  tabs. Type to search, choose with the arrow keys, and open with Enter. **Remove from list** takes a device you no
+  longer use out of the vault's list.
+* **Send to device** is under **Page** in the Summit menu, in a tab's menu and in a link's.
+* A tab that arrives opens in the background, with a message that shows it. While only private or Tor windows are open
+  it waits, also over a restart, and a notification says so: click that, or open an ordinary window.
+
+Private and Tor windows take no part. The code is `windows/DeviceTabs.cpp`; its dialog is made in code on
+`windows/PanelDialog.h`, which new dialogs can use too.
+
 ## Page features
 
 The Summit menu's **Page** has what can be done with the page shown (#745).

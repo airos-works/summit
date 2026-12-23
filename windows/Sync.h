@@ -18,6 +18,7 @@ public:
     void navigation(Tab&);
     void settings(HWND);
     void signIns(HWND);
+    sync::Service& service();
 
 private:
     struct Impl;

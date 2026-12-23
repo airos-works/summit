@@ -1,5 +1,8 @@
 #include "Browser.h"
+#include "DeviceTabs.h"
 #include "PictureInPicture.h"
+#include "Sync.h"
+#include "core/CloudSync.h"
 #include <WebKit/WKArray.h>
 #include <WebKit/WKContextMenuItem.h>
 #include <WebKit/WKHitTestResultRef.h>
@@ -21,16 +24,31 @@ struct Items {
         tab.menuActions.push_back(std::move(action));
         list.push_back(WKContextMenuItemCreateAsAction(WKContextMenuItemTag(tag), wkString(name).get(), enabled));
     }
+    // Send to Device (#725): a submenu with the other devices.
+    void send(const std::string& url, const std::string& title)
+    {
+        auto& window = tab.window;
+        if (!canSendToDevice(window, url)) return;
+        auto sub = adopt(WKMutableArrayCreate());
+        for (const auto& device : window.app.sync->service().Devices()) {
+            Items one { tab, {} };
+            one.add(wide(DisplayText(device.name, 60)).c_str(), [id = device.id, url, title](Tab& tab) { sendTab(tab.window, id, url, title); });
+            WKArrayAppendItem(sub.get(), one.list[0]);
+            WKRelease(one.list[0]);
+        }
+        list.push_back(WKContextMenuItemCreateAsSubmenu(wkString(L"Send to Device").get(), true, sub.get()));
+    }
     void separator() { list.push_back(WKRetain(WKContextMenuItemSeparatorItem())); }
 };
 
-void linkItems(Items& items, const std::string& link)
+void linkItems(Items& items, const std::string& link, const std::string& text)
 {
     auto& window = items.tab.window;
     if (!link.starts_with("http:") && !link.starts_with("https:")) return;
     const bool inPreview = window.preview.tab.get() == &items.tab;
     if (inPreview) return;
     items.add(L"Open Link in Split View", [link](Tab& tab) { tab.window.openBeside(tab, link); });
+    items.send(link, text);
     items.add(L"Preview Link", [link](Tab& tab) { tab.window.previewLink(tab, link); }, !window.preview.tab);
 }
 }
@@ -44,7 +62,10 @@ void Tab::configureMenu()
         tab.menuActions.clear();
         Items link { tab, {} };
         const auto address = urlString(adopt(WKHitTestResultCopyAbsoluteLinkURL(hit)).get());
-        if (!address.empty()) linkItems(link, address);
+        if (!address.empty()) {
+            const auto label = adopt(WKHitTestResultCopyLinkLabel(hit));
+            linkItems(link, address, label ? utf8(string(label.get())) : "");
+        }
         Items page { tab, {} };
         if (tab.window.app.pip && tab.window.app.pip->contextVideo(tab)) {
             page.add(L"Picture in Picture", [](Tab& tab) { tab.window.app.pip->enterContext(tab); });

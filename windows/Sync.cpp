@@ -1,5 +1,6 @@
 #include "Sync.h"
 
+#include "DeviceTabs.h"
 #include "PasskeysWin.h"
 #include "SinceLastVisit.h"
 #include "core/Protocol.h"
@@ -159,6 +160,9 @@ struct WinSync::Impl {
         // An unlock lasts until Lock or Disconnect: DPAPI keeps the vault
         // keys for this Windows user.
         stores.protect = protect;
+        stores.openTabs = [this] { return tabsForSync(app); };
+        stores.deviceName = "Windows computer";
+        stores.platform = "windows";
         service = std::make_unique<sync::Service>(app.path.parent_path(), helper, std::move(stores));
         service->Resume();
         if (app.sinceLastVisit) app.sinceLastVisit->install(scripts.get(), engine.install);
@@ -372,6 +376,8 @@ void WinSync::signIns(HWND owner)
     signInsDialog(owner, impl->store, impl->hello);
 }
 
+sync::Service& WinSync::service() { return *impl->service; }
+
 void WinSync::tick()
 {
     auto& app = impl->app;
@@ -395,6 +401,7 @@ void WinSync::tick()
         }
     }
     impl->refreshScripts();
+    takeSentTabs(app);
     for (auto id : std::exchange(impl->rejected, {})) impl->engine.answer(id, -1, false);
     if (impl->prompting || !impl->pending) return;
     impl->prompting = true;
