@@ -861,6 +861,8 @@ int main()
         CHECK(ShortAddress("https://www.pulsetasmania.com/") == "pulsetasmania.com");
         CHECK(ShortAddress("https://GitHub.com/jmgasper/Summit") == "github.com/jmgasper/Summit");
         CHECK(ShortAddress("summit:history") == "summit:history");
+        CHECK(ShortAddress("https://User:secret@www.Example.com/Page") == "example.com/Page" && ShortAddress("https://user@example.com/") == "example.com");
+        CHECK(ShortAddress("ftp://user:secret@example.com/a") == "ftp://example.com/a" && ShortAddress("https://example.com/@name") == "example.com/@name");
         CHECK(Frecency({"https://a/", "", now, false, 3}, now) > Frecency({"https://a/", "", now - 100 * 86400, false, 10}, now));
     }
 

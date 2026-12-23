@@ -6904,6 +6904,10 @@ void Browser::configurePage(Tab& tab)
             // What the tab shows (website rules, #635: a tab that showed
             // nothing closes when a rule moves its page away).
             tab->fCommittedPage = tab->fUrl;
+            // The link under the pointer was the last page's; the pointer
+            // may stay where it is.
+            if (!std::exchange(tab->fHoveredLink, { }).empty())
+                changes |= HoverChanged;
             // The last document's login form went with it.
             browser.fPasswords->pageChanged(*tab);
             browser.fAutoFill->pageChanged(*tab);
@@ -7078,6 +7082,8 @@ void Browser::configurePage(Tab& tab)
     }
     connect("mouse-target-changed", G_CALLBACK(+[](WebKitWebView*, WebKitHitTestResult* hit, guint, Tab* tab) {
         std::string link = webkit_hit_test_result_context_is_link(hit) ? webkit_hit_test_result_get_link_uri(hit) : "";
+        // The buttons of Summit's own warnings lead nowhere a person knows.
+        link = g_str_has_prefix(link.c_str(), "summit-safety:") ? std::string() : summit::DisplayAddress(link);
         if (link == tab->fHoveredLink)
             return;
         tab->fHoveredLink = link;
