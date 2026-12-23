@@ -118,6 +118,7 @@ class DownloadList;
 class DownloadPanel;
 class PagePictures;
 class PageTools;
+class BusyTabs;
 struct Sharing;
 class TabCard;
 class GroupPanel;
@@ -775,6 +776,8 @@ struct Application {
     void setSiteMuted(const std::string& url, bool);
     std::unique_ptr<PagePictures> pictures; // TabCards.cpp
     std::unique_ptr<PageCaptures> captures; // after the first one
+    std::unique_ptr<BusyTabs> busyTabs;
+    void applyBusyTabs();
     std::unique_ptr<SignIns> signIns; // the same
     // MemorySaver.cpp (#735)
     UINT_PTR memoryTimer = 0;

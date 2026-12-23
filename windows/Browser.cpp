@@ -19,6 +19,7 @@
 #include "ui/PageScripts.h"
 #include "PictureInPicture.h"
 #include "ReplaceBar.h"
+#include "BusyTabs.h"
 #include "PageCaptures.h"
 #include "Share.h"
 #include "SignIn.h"
@@ -663,6 +664,7 @@ int Application::run(std::wstring_view argument)
         for (const auto& tab : windows.back()->tabs)
             if (tab->unloaded() && std::ranges::find(profile.startPages, tab->record.url) != profile.startPages.end()) tab->load();
     startMemorySaver();
+    applyBusyTabs();
     pictures = std::make_unique<PagePictures>();
     if (startup.entry) startup.record(path.parent_path());
     // The content blocker starts once the windows exist; their pages wait

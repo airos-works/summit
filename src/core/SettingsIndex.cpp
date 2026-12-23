@@ -107,7 +107,7 @@ const std::vector<Setting> kSettings {
     {"unload-unused", "While saving, unload tabs not used for", "browsing", "energy saver, unload tabs, sleep tabs, discard", D},
     {"memory-saver", "Memory Saver", "browsing", "ram, memory use, unload tabs, sleep tabs, discard, heavy tabs", All4},
     {"keep-awake", "Keep these sites awake", "browsing", "never unload, never sleep, energy saver exceptions", All4, "", "Keep these sites awake (between commas)"},
-    {"busy-tabs", "Warn about background tabs that use a lot of power", "browsing", "busy tabs, cpu, battery", D,
+    {"busy-tabs", "Warn about background tabs that use a lot of power", "browsing", "busy tabs, cpu, battery", All4,
         "Tell me when a background tab keeps using a lot of power"},
     {"shift-context-menu", "Shift+right-click shows Summit's menu", "browsing", "context menu, right click blocked", D,
         "Shift+right-click shows Summit's menu, even where a page replaces it", "", "", "", "autofill"},

@@ -1,6 +1,7 @@
 #include "SinceLastVisit.h"
 #include "Browser.h"
 #include "Share.h"
+#include "BusyTabs.h"
 #include "Mcp.h"
 #include "Preferences.h"
 #include "PageTools.h"
@@ -738,7 +739,8 @@ void Window::command(unsigned id)
         if (id >= NoticeButton && id - NoticeButton < noticeButtons.size()) {
             const auto chosen = noticeButtons[id - NoticeButton].second;
             if (app.captures && app.captures->notice(*tab())) app.captures->command(*tab(), chosen);
-            else app.translation->command(*tab(), chosen);
+            else if (app.translation && app.translation->notice(*tab())) app.translation->command(*tab(), chosen);
+            else if (app.busyTabs) app.busyTabs->command(chosen);
             break;
         }
         if (app.sinceLastVisit && app.sinceLastVisit->command(id, tab())) break;

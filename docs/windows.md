@@ -259,6 +259,11 @@ whose programs take instructions (`search-ms:`, `ms-msdt:` and the like) are nev
 `ShellExecuteEx` as one argument with everything escaped that could end it, up to 2048 characters. Without a program a
 notice says so. No page is loaded in any of these cases, and a restored tab never starts a program.
 
+## Busy tabs
+
+A tab in the background that keeps a processor core busy for two minutes brings up a notice with **Unload tab**, **Keep
+running** (quiet for two hours) and **Always for this site** (#820). The setting is under **Browsing**.
+
 ## Share
 
 **Share…** in the Summit menu under Page and in the command list, **Share Link…** and **Share Selection…** in a page's

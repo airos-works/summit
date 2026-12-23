@@ -437,6 +437,7 @@ PreferencePage browsing(Application& app)
         app.schedule();
         return {};
     }, L"Memory Saver never unloads them. A site covers its subdomains."));
+    rows.push_back(toggle(app, "busy-tabs", L"Warn about background tabs that use a lot of power", profile.busyTabWarnings, L"When a tab you don’t see keeps the processor busy for two minutes. Never about private windows and the sites above.", &Application::applyBusyTabs));
     rows.push_back(heading(L"Text and accessibility"));
     constexpr int sizes[] = { 0, 9, 10, 11, 12, 14, 16, 18, 20, 24 };
     std::vector<std::wstring> labels;
