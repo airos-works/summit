@@ -2816,6 +2816,10 @@ or all of it with `tools/linux/ci-build.sh OUT_DIR [x86_64] [arm64]`, which CI
 runs (`.github/workflows/linux.yml`, on every push to main, on the build server
 at airos-summit.local; it publishes the `latest-linux` release).
 
+CI runs the start test after it has built the interfaces (`ci-build.sh`), so a
+package whose GNOME or KDE interface does not start is not published. It needs
+the build image with Xvfb (tag 4 or later).
+
 - Libraries whose versions or sonames differ between the distributions are
   built from source (`tools/linux/build-deps.sh`): ICU 78 and libzip ship in
   `/opt/summit/lib`; OpenSSL, ngtcp2, nghttp3, curl, libjpeg-turbo, libxml2

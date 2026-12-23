@@ -82,6 +82,11 @@ for arch in "${ARCHES[@]}"; do
     SUMMIT_LINUX_PGO="${profile:+use:$profile}" tools/linux/run.sh tools/linux/build-engine.sh "$arch"
     echo "== $arch: interfaces"
     tools/linux/run.sh tools/linux/build-app.sh "$arch"
+    # Both interfaces start and bring a tab back (needs a build that runs here).
+    if [ "$arch" = x86_64 ]; then
+        echo "== starting both interfaces"
+        SUMMIT_LINUX_NETWORK=none tools/linux/run.sh tools/linux/start-test.sh
+    fi
     tools/linux/build-sync.sh "$arch"
     # The content blocker's lists, compiled (#747): for both architectures'
     # packages, and the archive for the other platforms' (needs a build that

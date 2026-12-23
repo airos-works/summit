@@ -6,6 +6,7 @@
 #
 # Each must bring its window and the tab back (the test's server is asked for
 # the tab's page), still run some seconds later, and end by itself when asked.
+# The limits are long: a busy build server took 17 seconds. A crash ends the wait.
 # GNOME draws with GTK's broadway. KDE needs an X server: Qt 6.4's offscreen
 # platform cannot show the pages' OpenGL widget. The image needs xvfb for it
 # (SUMMIT_LINUX_IMAGE names another image than env.sh's).
@@ -62,20 +63,23 @@ J
     status=0
     dbus-run-session -- bash -c '
         "$0" --testing --no-first-run & pid=$!
-        for ((i = 0; i < 40; i++)); do
+        for ((i = 0; i < 240; i++)); do
             kill -0 $pid 2>/dev/null || { wait $pid; echo "ended by itself: status $?"; exit 1; }
             grep -qs "/$2$" "$1/asked" && break
             sleep 0.5
         done
-        [ $i -lt 40 ] || { echo "the tab did not come back in 20 seconds"; kill -9 $pid; exit 1; }
+        [ $i -lt 240 ] || { echo "the tab did not come back in 120 seconds"; kill -9 $pid; exit 1; }
+        echo "the tab came back after $((i / 2)) s"
         sleep 3
         kill -TERM $pid 2>/dev/null || { wait $pid; echo "ended after the tab came back: status $?"; exit 1; }
-        for ((i = 0; i < 20; i++)); do kill -0 $pid 2>/dev/null || break; sleep 0.5; done
+        for ((i = 0; i < 120; i++)); do kill -0 $pid 2>/dev/null || break; sleep 0.5; done
         kill -0 $pid 2>/dev/null && { echo "does not end"; kill -9 $pid; exit 1; }
         wait $pid || { echo "ended with status $?"; exit 1; }
     ' "$SUMMIT_APP_BUILD/summit-$shell" "$WORK" $shell >"$WORK/$shell.log" 2>&1 || status=$?
+    # With NVIDIA's driver Summit starts once more after a crash (StartGuard.cpp).
+    if grep -q "crashed while starting" "$WORK/$shell.log"; then status=1; fi
     if [ $status = 0 ]; then
-        echo "summit-$shell: starts, brings its tab back and ends"
+        echo "summit-$shell: starts, brings its tab back and ends ($(grep "came back after" "$WORK/$shell.log"))"
     else
         echo "summit-$shell: FAILED"
         tail -40 "$WORK/$shell.log"

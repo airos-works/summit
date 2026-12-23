@@ -70,3 +70,8 @@ RUN for t in clang clang++ ld.lld llvm-ar llvm-ranlib llvm-nm llvm-strip llvm-ob
 # own uid; a writable HOME for ccache and git.
 ENV HOME=/tmp/home
 RUN mkdir -m 1777 /tmp/home
+
+# An X server without a screen: tools/linux/start-test.sh starts KDE's
+# interface on it. Last, so that the layers above stay as they are.
+RUN apt-get update && apt-get install -y --no-install-recommends xvfb \
+ && rm -rf /var/lib/apt/lists/*
