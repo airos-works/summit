@@ -300,11 +300,17 @@ void RegisterBrowserTools(mcp::Server& server, Browser& browser)
             const std::string path = mcp::StringArgument(arguments, "path", "");
             if (action != "list" && path.empty())
                 throw ToolError(action + " needs a path");
-            return ToolResult::Data(Sync([b, action, path] {
-                if (action == "import")
-                    return Json { { "message", b->importBookmarks(path) } };
-                if (action == "export")
-                    return Json { { "message", b->exportBookmarks(path) }, { "path", path } };
+            if (action == "import" || action == "export")
+                return ToolResult::Data(OnMain([b, action, path](auto reply, auto) {
+                    auto told = [reply, action, path](std::string message) {
+                        Json answer { { "message", message } };
+                        if (action == "export")
+                            answer["path"] = path;
+                        reply(answer);
+                    };
+                    action == "import" ? b->importBookmarks(path, told) : b->exportBookmarks(path, told);
+                }, 60000));
+            return ToolResult::Data(Sync([b] {
                 const auto& bookmarks = b->profile().bookmarks;
                 return Json { { "bookmarks", bookmarks.Count() }, { "folders", bookmarks.FolderCount() },
                     { "separators", bookmarks.SeparatorCount() }, { "bar", BookmarkJson(bookmarks.Bar()) },

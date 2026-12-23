@@ -1,5 +1,6 @@
 // Summit for Linux: feeds (#335). See Feeds.h.
 #include "Feeds.h"
+#include "FileWork.h"
 
 #include "Browser.h"
 #include "Pages.h"
@@ -771,19 +772,27 @@ void Feeds::importOPML(Tab& tab)
     if (!delegate)
         return;
     std::weak_ptr<bool> alive = fAlive;
-    const uint64_t windowId = tab.window().id(), tabId = tab.id();
-    delegate->chooseFile("Import Feeds (OPML)", false, {}, [this, alive, windowId, tabId](const std::string& path) {
+    const uint64_t windowId = tab.window().id();
+    delegate->chooseFile("Import Feeds (OPML)", false, {}, [this, alive, windowId](const std::string& path) {
         auto still = alive.lock();
         if (path.empty() || !still || !*still)
             return;
-        std::ifstream file(path, std::ios::binary);
-        std::ostringstream text;
-        text << file.rdbuf();
-        const auto feeds = summit::ParseOPML(text.str());
-        std::string message;
-        if (feeds.empty())
-            message = "The file lists no feeds Summit can follow.";
-        else {
+        auto read = std::make_shared<decltype(summit::ParseOPML({}))>();
+        WorkOnFile(path, [path, read] {
+            std::ifstream file(path, std::ios::binary);
+            std::ostringstream text;
+            text << file.rdbuf();
+            *read = summit::ParseOPML(text.str());
+            return std::string(read->empty() ? "The file lists no feeds Summit can follow." : "");
+        }, [this, alive, windowId, read](std::string message) {
+            auto still = alive.lock();
+            if (!still || !*still)
+                return;
+            const auto& feeds = *read;
+            if (feeds.empty()) {
+                fBrowser.tell(windowId, message);
+                return;
+            }
             size_t added = 0;
             for (const auto& feed : feeds) {
                 if (fStore->FindURL(feed.url))
@@ -795,10 +804,8 @@ void Feeds::importOPML(Tab& tab)
                 + (added < feeds.size() ? " (" + std::to_string(feeds.size() - added) + " followed already)" : std::string());
             tick(true);
             changed(false);
-        }
-        for (auto& window : fBrowser.windows())
-            if (window->id() == windowId && window->find(tabId))
-                tellWindow(*window->find(tabId), message);
+            fBrowser.tell(windowId, message);
+        });
     });
 }
 
@@ -808,23 +815,20 @@ void Feeds::exportOPML(Tab& tab)
     if (!delegate)
         return;
     std::weak_ptr<bool> alive = fAlive;
-    const uint64_t windowId = tab.window().id(), tabId = tab.id();
-    delegate->chooseFile("Export Feeds (OPML)", true, "feeds.opml", [this, alive, windowId, tabId](const std::string& path) {
+    const uint64_t windowId = tab.window().id();
+    delegate->chooseFile("Export Feeds (OPML)", true, "feeds.opml", [this, alive, windowId](const std::string& path) {
         auto still = alive.lock();
         if (path.empty() || !still || !*still)
             return;
         const auto feeds = fStore->Feeds();
-        const auto text = summit::ExportOPML(feeds);
-        g_autoptr(GError) error = nullptr;
-        std::string message;
-        if (!g_file_set_contents(path.c_str(), text.data(), text.size(), &error))
-            message = "Could not write " + path + ".";
-        else
-            message = "Exported " + std::to_string(feeds.size()) + (feeds.size() == 1 ? " feed to " : " feeds to ")
-                + std::filesystem::path(path).filename().string();
-        for (auto& window : fBrowser.windows())
-            if (window->id() == windowId && window->find(tabId))
-                tellWindow(*window->find(tabId), message);
+        WorkOnFile(path, [path, text = summit::ExportOPML(feeds), count = feeds.size()] {
+            if (const auto error = WriteWholeFile(path, text); !error.empty())
+                return "Could not export the feeds: " + error;
+            return "Exported " + std::to_string(count) + (count == 1 ? " feed to " : " feeds to ") + std::filesystem::path(path).filename().string() + ".";
+        }, [this, alive, windowId](std::string message) {
+            if (auto still = alive.lock(); still && *still)
+                fBrowser.tell(windowId, message);
+        });
     });
 }
 

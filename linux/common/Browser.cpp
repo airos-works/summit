@@ -1,6 +1,7 @@
 // Summit for Linux: the browser both desktop interfaces share (Browser.h).
 #include "Browser.h"
 #include "OtherPrograms.h"
+#include "FileWork.h"
 #include "UpdateCheck.h"
 #include "LiveFolders.h"
 #include "PageDrops.h"
@@ -2096,6 +2097,12 @@ std::string Browser::open(WPEDisplay* display)
     }
     fFamiliarHosts = fProfile.FamiliarHosts();
     fProfileWritable = load.writable;
+    fWriter.OnTrouble([](const std::string& reason) {
+        g_idle_add_once([](gpointer data) {
+            std::unique_ptr<std::string> reason(static_cast<std::string*>(data));
+            Browser::shared().savingTrouble(*reason);
+        }, new std::string(reason));
+    });
     fProfile.ApplySearchSettings();
     // !bangs (#624): Kagi's list, built in, indexed when first typed.
     summit::bangs::SetListLoader([] { return std::string(summit::desktop::BuiltInResource("bangs/bangs.tsv")); });
@@ -2725,9 +2732,27 @@ void Browser::saveAndScrub(const std::function<void(summit::Profile&)>& removal)
     // same, and the damaged copies go (Profile::ScrubBackups, #425).
     fTypedRedirects.Clear();
     saveProfile();
-    fWriter.Flush();
+    if (!fWriter.Flush().empty())
+        fScrubWhenSaved.push_back(removal);
     if (fProfileWritable)
         summit::Profile::ScrubBackups(fProfilePath, removal);
+}
+
+void Browser::savingTrouble(const std::string& reason)
+{
+    if (fQuitting)
+        return;
+    if (!reason.empty()) {
+        tell(0, "Summit cannot save your changes: " + reason + ". It keeps trying.");
+        return;
+    }
+    // The save that worked at last kept the file it replaced as a copy.
+    if (!fScrubWhenSaved.empty()) {
+        fWriter.Flush();
+        for (const auto& removal : std::exchange(fScrubWhenSaved, {}))
+            summit::Profile::ScrubBackups(fProfilePath, removal);
+    }
+    tell(0, "Your changes are saved again.");
 }
 
 std::function<void(summit::Profile&)> Browser::historyRemoval(int64_t since)
@@ -3064,13 +3089,7 @@ void Browser::showInFolder(const std::string& path)
     ShowInFolder(path, [path](bool shown) {
         if (shown)
             return;
-        auto& browser = Browser::shared();
-        auto* window = browser.fFocused;
-        for (auto& each : browser.fWindows)
-            if (!window || !window->delegate())
-                window = each.get();
-        if (window && window->delegate())
-            window->delegate()->notice("No file manager could open the folder of “" + std::filesystem::path(path).filename().string() + "”");
+        Browser::shared().tell(0, "No file manager could open the folder of “" + std::filesystem::path(path).filename().string() + "”");
     });
 }
 
@@ -3293,7 +3312,15 @@ void Browser::quit()
         g_source_remove(std::exchange(fBudgetSource, 0));
     stopEnergyChecks();
     clearOnQuit();
-    fWriter.Flush();
+    // No window is left to say it in. (Ending runs this twice: said once.)
+    static bool said = false;
+    if (const auto reason = fWriter.Flush(); !reason.empty() && !std::exchange(said, true)) {
+        desktopNotification("Summit could not save your last changes", reason, "OK", [] { });
+        if (g_autoptr(GDBusConnection) bus = g_bus_get_sync(G_BUS_TYPE_SESSION, nullptr, nullptr))
+            g_dbus_connection_flush_sync(bus, nullptr, nullptr);
+    }
+    // A file on a slow drive: an export is not cut short.
+    FinishFileWork(10000);
     fProtections->saveStatistics();
     fProtections->saveBounces();
     // Browser is never deleted: its threads end here, before exit().
@@ -5780,15 +5807,25 @@ std::pair<size_t, std::string> Browser::bookmarkTabs(const Window& window)
     return { added, name };
 }
 
-std::string Browser::importBookmarks(const std::string& path)
+void Browser::importBookmarks(const std::string& path, std::function<void(std::string)> told)
 {
-    summit::BookmarkImportOptions options;
-    options.sqliteLibrary = "libsqlite3.so.0";
-    summit::ImportedBookmarks imported;
-    std::string error;
-    if (!summit::ReadImport(path, options, imported, error))
-        return error;
-    return addImportedBookmarks(imported);
+    auto imported = std::make_shared<summit::ImportedBookmarks>();
+    auto read = std::make_shared<bool>(false);
+    WorkOnFile(path, [path, imported, read] {
+        summit::BookmarkImportOptions options;
+        options.sqliteLibrary = "libsqlite3.so.0";
+        // Folders of bookmark files are WebPositive's (air/OS).
+        options.readBookmarkFile = [](const std::filesystem::path&, std::string&, std::string&) { return false; };
+        std::string error;
+        *read = summit::ReadImport(path, options, *imported, error);
+        return *read || !error.empty() ? error : "Could not read bookmarks from that file.";
+    }, [this, imported, read, told = std::move(told)](std::string error) {
+        if (fQuitting)
+            return;
+        if (*read)
+            error = addImportedBookmarks(*imported);
+        told(error.empty() ? "Nothing to import." : error);
+    });
 }
 
 std::string Browser::addImportedBookmarks(const summit::ImportedBookmarks& imported)
@@ -5997,9 +6034,7 @@ void Browser::importBookmarksIn(Window& window)
         auto* window = LiveWindow(*this, id);
         if (!window || path.empty())
             return;
-        const auto message = importBookmarks(path);
-        if (window->fDelegate)
-            window->fDelegate->notice(message);
+        importBookmarks(path, [this, id](std::string message) { tell(id, message); });
     });
 }
 
@@ -6012,20 +6047,37 @@ void Browser::exportBookmarksIn(Window& window)
         auto* window = LiveWindow(*this, id);
         if (!window || path.empty())
             return;
-        const auto message = exportBookmarks(path);
-        if (window->fDelegate)
-            window->fDelegate->notice(message);
+        exportBookmarks(path, [this, id](std::string message) { tell(id, message); });
     });
 }
 
-std::string Browser::exportBookmarks(const std::string& path)
+void Browser::exportBookmarks(const std::string& path, std::function<void(std::string)> told)
 {
-    std::ofstream file(path, std::ios::binary | std::ios::trunc);
-    file << summit::WriteNetscapeBookmarks(fProfile.bookmarks);
-    if (!file.flush())
-        return "Could not write " + path + ": " + std::strerror(errno);
+    // As they are now, whatever is changed while the file is written.
+    auto html = std::make_shared<std::string>(summit::WriteNetscapeBookmarks(fProfile.bookmarks));
     const size_t count = fProfile.bookmarks.Count();
-    return "Exported " + std::to_string(count) + (count == 1 ? " bookmark" : " bookmarks") + " to " + path + ".";
+    WorkOnFile(path, [path, html, count] {
+        if (const auto error = WriteWholeFile(path, *html); !error.empty())
+            return "Could not export the bookmarks: " + error;
+        return "Exported " + std::to_string(count) + (count == 1 ? " bookmark to " : " bookmarks to ") + std::filesystem::path(path).filename().string() + ".";
+    }, std::move(told));
+}
+
+void Browser::tell(uint64_t id, const std::string& message)
+{
+    Window* window = LiveWindow(*this, id);
+    if (!window || !window->fDelegate)
+        window = fFocused;
+    if (!window || !window->fDelegate) {
+        window = nullptr;
+        for (auto& other : fWindows)
+            if (other->fDelegate)
+                window = other.get();
+    }
+    if (window)
+        window->fDelegate->notice(message);
+    else
+        desktopNotification("Summit", message, "OK", [] { });
 }
 
 void Browser::bookmarksEdited(bool byExtension)

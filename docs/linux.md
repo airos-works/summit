@@ -893,6 +893,16 @@ they carry the run's random token and come from the page itself.
   only the key, as the window has a button for it). Test:
   `kit/ui/steps/filemenu.txt` (GNOME: 2 bookmarks and a folder imported and
   exported, a local file opened, the window closed).
+  A file the person picked (bookmarks, feeds, passwords) is read and written
+  in a thread (`WorkOnFile()`, `linux/common/FileWork.h`), so a slow network
+  drive does not stop the windows; what is asked for on one file is done in
+  turn, a file that cannot be written whole stays as it was, and quitting
+  waits up to 10 seconds for it (#837).
+- **A profile that cannot be saved** (a full disk) is told once, in the
+  window, and once more when saving works again; at the last quit it is a
+  notification of the desktop's. `ProfileWriter` (`src/core`) tries the save
+  again by itself after 1, 2, 4 … at most 30 seconds; the next change and
+  quitting try at once (#837).
 - **Save Page As…** (Ctrl+S), as air/OS's formats: a web page is saved as
   the name's extension says: `.mhtml` a Web Archive (the page and what it
   shows in one file, the default), `.html` its source as it came, `.txt` its

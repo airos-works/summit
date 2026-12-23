@@ -389,24 +389,20 @@ void Pages::bookmarkLink(Tab& tab, const summit::BookmarkPageLink& link)
     if (action == "import") {
         if (!delegate)
             return;
-        delegate->chooseFile("Import Bookmarks", false, {}, [this, findTab](const std::string& path) {
+        delegate->chooseFile("Import Bookmarks", false, {}, [this, id = tab.window().id()](const std::string& path) {
             if (path.empty())
                 return;
-            std::string message = importBookmarks(path);
-            if (auto* tab = findTab(); tab && tab->window().delegate())
-                tab->window().delegate()->notice(message);
+            fBrowser.importBookmarks(path, [this, id](std::string message) { fBrowser.tell(id, message); });
         });
         return;
     }
     if (action == "export") {
         if (!delegate)
             return;
-        delegate->chooseFile("Export Bookmarks", true, "bookmarks.html", [this, findTab](const std::string& path) {
+        delegate->chooseFile("Export Bookmarks", true, "bookmarks.html", [this, id = tab.window().id()](const std::string& path) {
             if (path.empty())
                 return;
-            std::string message = exportBookmarks(path);
-            if (auto* tab = findTab(); tab && tab->window().delegate())
-                tab->window().delegate()->notice(message);
+            fBrowser.exportBookmarks(path, [this, id](std::string message) { fBrowser.tell(id, message); });
         });
         return;
     }
@@ -487,78 +483,6 @@ void Pages::refresh(const char* page)
                 webkit_web_view_reload(tab->view());
         }
     }
-}
-
-std::string Pages::importBookmarks(const std::filesystem::path& path)
-{
-    summit::BookmarkImportOptions options;
-    options.sqliteLibrary = "libsqlite3.so.0";
-    // Folders of bookmark files are WebPositive's (air/OS).
-    options.readBookmarkFile = [](const std::filesystem::path&, std::string&, std::string&) { return false; };
-    summit::ImportedBookmarks imported;
-    std::string error;
-    if (!summit::ReadImport(path, options, imported, error))
-        return error.empty() ? "Could not read bookmarks from that file." : error;
-    auto& profile = fBrowser.profile();
-    const std::string folderTitle = "Imported from " + imported.source;
-    const size_t found = summit::CountBookmarks(imported.bookmarks);
-    auto result = profile.bookmarks.Import(imported.bookmarks, folderTitle, std::time(nullptr));
-    bool historyChanged = false;
-    const size_t pages = profile.ImportHistory(imported.history, &historyChanged);
-    if (result.Changed() || historyChanged) {
-        fBrowser.saveProfile();
-        fBrowser.bookmarksEdited();
-        refresh(summit::kHistoryPage);
-    }
-    // As air/OS words it (src/ui/BookmarkImport.cpp).
-    std::string text;
-    if (result.added || result.foldersAdded || result.separatorsAdded) {
-        std::string items;
-        auto describe = [&](size_t count, const char* singular, const char* plural) {
-            if (count)
-                items += (items.empty() ? "" : ", ") + Count(count, singular, plural);
-        };
-        describe(result.added, "bookmark", "bookmarks");
-        describe(result.foldersAdded, "folder", "folders");
-        describe(result.separatorsAdded, "separator", "separators");
-        text = "Imported " + items + " from " + imported.source + " into the folder “" + folderTitle + "” in Other Bookmarks.";
-    } else if (!result.updated && found && result.duplicates == found)
-        text = "Nothing new to import: every bookmark from " + imported.source + " is bookmarked already.";
-    else if (!result.updated && (found || imported.history.empty()))
-        text = "There were no new bookmarks to import from " + imported.source + ".";
-    if (result.updated)
-        text += (text.empty() ? "" : " ") + std::string("Updated bookmark metadata on ") + Count(result.updated, "existing item", "existing items") + ".";
-    if (result.Changed() && result.duplicates)
-        text += " " + std::to_string(result.duplicates) + (result.duplicates == 1 ? " was already bookmarked." : " were already bookmarked.");
-    if (result.unsupported)
-        text += " " + Count(result.unsupported, "bookmark", "bookmarks")
-            + " could not be kept: Summit bookmarks web addresses, files, javascript: bookmarklets and place: smart folders.";
-    if (result.overLimit)
-        text += " Some items did not fit: Summit keeps at most " + std::to_string(summit::kMaxBookmarks) + " bookmarks.";
-    if (pages)
-        text += (text.empty() ? "" : " ") + std::string("Added ") + Count(pages, "page", "pages") + " to History.";
-    return text.empty() ? "Nothing to import." : text;
-}
-
-std::string Pages::exportBookmarks(const std::filesystem::path& path)
-{
-    const auto& bookmarks = fBrowser.profile().bookmarks;
-    const std::string html = summit::WriteNetscapeBookmarks(bookmarks);
-    const auto temporary = path.string() + ".tmp";
-    {
-        std::ofstream file(temporary, std::ios::binary | std::ios::trunc);
-        file << html;
-        if (!file.flush()) {
-            std::remove(temporary.c_str());
-            return "Could not export the bookmarks: " + std::string(strerror(errno));
-        }
-    }
-    if (std::rename(temporary.c_str(), path.c_str()) != 0) {
-        std::remove(temporary.c_str());
-        return "Could not export the bookmarks: " + std::string(strerror(errno));
-    }
-    const size_t count = bookmarks.Count();
-    return "Exported " + std::to_string(count) + (count == 1 ? " bookmark to " : " bookmarks to ") + path.filename().string();
 }
 
 // ---------------------------------------------------------------- Reading List

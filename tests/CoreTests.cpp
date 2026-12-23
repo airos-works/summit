@@ -1476,6 +1476,62 @@ int main()
             CHECK(Profile::Load(copy, error).history.empty() && error.empty());
     }
 
+    // #837: a failed save is tried again by itself, told once, and at once by
+    // the next change and by Flush().
+    {
+        const auto folder = std::filesystem::path(created) / "unwritable";
+        const auto file = folder / "profile.json";
+        const auto block = [&] { std::filesystem::remove_all(folder); std::ofstream(folder) << "not a folder"; };
+        std::mutex mutex;
+        std::vector<std::string> told;
+        const auto heard = [&] { std::lock_guard lock(mutex); return told; };
+        const auto until = [](const std::function<bool()>& done) {
+            for (int i = 0; i < 1000 && !done(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            return done();
+        };
+        block();
+        ProfileWriter writer;
+        writer.OnTrouble([&](const std::string& reason) { std::lock_guard lock(mutex); told.push_back(reason); });
+        Profile profile;
+        profile.homeURL = "https://waits.example/";
+        const auto revision = writer.Schedule(profile, file);
+        CHECK(!writer.Flush().empty());
+        bool success = true;
+        CHECK(writer.Completed(revision, success) && !success);
+        CHECK(!writer.Flush().empty());
+        CHECK(until([&] { return heard().size() == 1; }) && !heard()[0].empty());
+        // The folder can be written again: no change, no Flush().
+        std::filesystem::remove(folder);
+        std::filesystem::create_directory(folder);
+        CHECK(until([&] { return heard().size() == 2; }) && heard()[1].empty());
+        CHECK(Profile::Load(file, error).homeURL == "https://waits.example/" && error.empty());
+        CHECK(writer.Flush().empty());
+        // The later snapshot takes the failed one's place.
+        block();
+        writer.Schedule(profile, file);
+        CHECK(!writer.Flush().empty());
+        std::filesystem::remove(folder);
+        std::filesystem::create_directory(folder);
+        profile.homeURL = "https://later.example/";
+        writer.Schedule(profile, file);
+        CHECK(writer.Flush().empty());
+        CHECK(Profile::Load(file, error).homeURL == "https://later.example/" && error.empty());
+        CHECK(until([&] { return heard().size() == 4; }) && heard()[3].empty());
+        // The profile was deleted meanwhile: it does not come back.
+        block();
+        writer.Schedule(profile, file);
+        CHECK(!writer.Flush().empty());
+        std::filesystem::remove(folder);
+        CHECK(writer.Flush().empty() && !std::filesystem::exists(folder));
+        // A folder that could not be made yet is no deleted one.
+        const auto later = folder / "deeper" / "profile.json";
+        std::ofstream(folder) << "not a folder";
+        writer.Schedule(profile, later);
+        CHECK(!writer.Flush().empty());
+        std::filesystem::remove(folder);
+        CHECK(writer.Flush().empty() && Profile::Load(later, error).homeURL == "https://later.example/");
+    }
+
     // #93: every save keeps the file it replaces, and the day's first save a
     // dated copy; a damaged profile loads from the newest readable copy.
     {

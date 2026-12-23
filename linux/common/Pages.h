@@ -91,11 +91,6 @@ public:
     static constexpr const char* kSourcePage = "summit:source";
     std::string viewSource(Tab&);
 
-    // Bookmarks › Import (any browser's export, Firefox's places.sqlite,
-    // Chrome's Bookmarks) and Export (Netscape HTML): what to tell the person.
-    std::string importBookmarks(const std::filesystem::path&);
-    std::string exportBookmarks(const std::filesystem::path&);
-
 private:
     void archive(Tab&, const std::string& id);
     void readingListChanged();

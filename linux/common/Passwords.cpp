@@ -1,4 +1,5 @@
 #include "Passwords.h"
+#include "FileWork.h"
 
 #include "Browser.h"
 #include "Protections.h"
@@ -503,7 +504,7 @@ void ExportPasswords(const std::string& path, std::function<void(std::string)> d
             done("Summit could not read the keyring.");
             return;
         }
-        ReportInBackground([path, logins = std::move(logins)]() mutable {
+        WorkOnFile(path, [path, logins = std::move(logins)]() mutable {
             std::string csv = "url,username,password\n";
             for (const auto& login : logins)
                 csv += CSVField(login.origin) + ',' + CSVField(login.user) + ',' + CSVField(login.password) + '\n';
@@ -529,18 +530,21 @@ void ExportPasswords(const std::string& path, std::function<void(std::string)> d
     });
 }
 
-void ImportPasswords(const std::string& path, std::function<void(std::string)> done)
+namespace {
+
+// Why there is nothing to import; empty: logins has them.
+std::string ReadPasswordsCSV(const std::string& path, std::vector<SavedFormLogin>& logins)
 {
     std::ifstream file(path, std::ios::binary);
+    if (!file)
+        return "The file could not be read.";
     std::stringstream text;
     text << file.rdbuf();
     std::string contents = text.str();
     const auto rows = ParsePasswordsCSV(contents);
     OPENSSL_cleanse(contents.data(), contents.size());
-    if (rows.empty()) {
-        done("The file is empty.");
-        return;
-    }
+    if (rows.empty())
+        return "The file is empty.";
     // Firefox: "url","username","password",...; Chrome: name,url,username,password.
     size_t urlColumn = 0, userColumn = 1, passwordColumn = 2;
     const auto& header = rows.front();
@@ -552,7 +556,6 @@ void ImportPasswords(const std::string& path, std::function<void(std::string)> d
         else if (header[i] == "password")
             passwordColumn = i;
     }
-    std::vector<SavedFormLogin> logins;
     for (size_t row = 1; row < rows.size(); ++row) {
         const auto& fields = rows[row];
         if (fields.size() <= std::max({ urlColumn, userColumn, passwordColumn }))
@@ -561,13 +564,23 @@ void ImportPasswords(const std::string& path, std::function<void(std::string)> d
         if (!origin.empty() && !fields[passwordColumn].empty())
             logins.push_back({ origin, fields[userColumn], fields[passwordColumn] });
     }
-    if (logins.empty()) {
-        done("No accounts were found in the file.");
-        return;
-    }
-    SaveFormLogins(std::move(logins), [done = std::move(done)](size_t saved) {
-        done(saved ? "Imported " + std::to_string(saved) + (saved == 1 ? " account." : " accounts.")
-                   : std::string("Nothing new was found in the file, or the keyring could not be written."));
+    return logins.empty() ? "No accounts were found in the file." : "";
+}
+
+} // namespace
+
+void ImportPasswords(const std::string& path, std::function<void(std::string)> done)
+{
+    auto logins = std::make_shared<std::vector<SavedFormLogin>>();
+    WorkOnFile(path, [path, logins] { return ReadPasswordsCSV(path, *logins); }, [logins, done = std::move(done)](std::string problem) {
+        if (!problem.empty()) {
+            done(problem);
+            return;
+        }
+        SaveFormLogins(std::move(*logins), [done](size_t saved) {
+            done(saved ? "Imported " + std::to_string(saved) + (saved == 1 ? " account." : " accounts.")
+                       : std::string("Nothing new was found in the file, or the keyring could not be written."));
+        });
     });
 }
 

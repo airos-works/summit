@@ -1,5 +1,5 @@
 #include "ProfileWriter.h"
-#include <chrono>
+#include <algorithm>
 #include <cstdio>
 
 namespace summit {
@@ -11,14 +11,20 @@ ProfileWriter::~ProfileWriter()
         std::lock_guard lock(fMutex);
         fStop = true;
     }
-    fChanged.notify_one();
+    fChanged.notify_all();
     fThread.join();
+}
+
+void ProfileWriter::OnTrouble(std::function<void(const std::string&)> trouble)
+{
+    std::lock_guard lock(fMutex);
+    fTrouble = std::move(trouble);
 }
 
 uint64_t ProfileWriter::Schedule(const Profile& profile, const std::filesystem::path& path)
 {
     uint64_t revision;
-    auto next = std::make_unique<Snapshot>(profile, path);
+    auto next = std::make_unique<Snapshot>(Snapshot{profile, path});
     {
         std::lock_guard lock(fMutex);
         if (!fThread.joinable()) fThread = std::thread(&ProfileWriter::Run, this);
@@ -27,7 +33,7 @@ uint64_t ProfileWriter::Schedule(const Profile& profile, const std::filesystem::
         fPending.swap(next);
         revision = ++fIssued;
     }
-    fChanged.notify_one();
+    fChanged.notify_all();
     return revision;
 }
 
@@ -42,11 +48,10 @@ bool ProfileWriter::Completed(uint64_t revision, bool& success)
 std::string ProfileWriter::Flush()
 {
     std::unique_lock lock(fMutex);
-    if (fPending || fWriting) {
+    if (fPending || fFailed || fWriting) {
         fFlush = true;
-        fChanged.notify_one();
-        fChanged.wait(lock, [&] { return !fPending && !fWriting; });
-        fFlush = false;
+        fChanged.notify_all();
+        fChanged.wait(lock, [&] { return !fFlush; });
     }
     return fError;
 }
@@ -55,23 +60,52 @@ void ProfileWriter::Run()
 {
     std::unique_lock lock(fMutex);
     for (;;) {
-        fChanged.wait(lock, [&] { return fPending || fStop; });
+        const auto woken = [&] { return fPending || fFlush || fStop; };
+        if (fFailed) fChanged.wait_until(lock, fRetry, woken);
+        else fChanged.wait(lock, woken);
         if (fStop) return;
-        // Coalesce a burst without extending the deadline on each edit.
-        fChanged.wait_for(lock, std::chrono::milliseconds(200), [&] { return fFlush; });
-        auto snapshot = std::move(fPending);
+        const bool again = !fPending;
+        std::unique_ptr<Snapshot> snapshot;
+        if (again) {
+            snapshot = std::move(fFailed);
+        } else {
+            // Coalesce a burst without extending the deadline on each edit.
+            fChanged.wait_for(lock, std::chrono::milliseconds(200), [&] { return fFlush; });
+            snapshot = std::move(fPending);
+            fFailed.reset(); // the later snapshot has its changes too
+        }
         const auto revision = fIssued;
         fWriting = true;
         lock.unlock();
         std::string error;
-        if (!snapshot->profile.Save(snapshot->path, error))
-            std::fprintf(stderr, "Summit: saving the profile: %s\n", error.c_str());
-        snapshot.reset();
+        bool gone = false;
+        if (snapshot) {
+            // A profile deleted since then does not come back.
+            std::error_code ignored;
+            const auto folder = [&] { return std::filesystem::exists(snapshot->path.parent_path(), ignored); };
+            gone = again && snapshot->folder && !folder();
+            if (!gone && !snapshot->profile.Save(snapshot->path, error)) {
+                if (error.empty()) error = "unknown error";
+                snapshot->folder = folder();
+                if (!again) std::fprintf(stderr, "Summit: saving the profile: %s\n", error.c_str());
+            } else
+                snapshot.reset();
+        }
         lock.lock();
-        fError = std::move(error);
+        const bool failed = !error.empty(), told = fWait.count() > 0;
+        fWait = failed ? std::min(std::chrono::seconds(30), std::max(std::chrono::seconds(1), fWait * 2)) : std::chrono::seconds(0);
+        fRetry = std::chrono::steady_clock::now() + fWait;
+        fFailed = std::move(snapshot);
+        fError = error;
         fCompleted = revision;
         fWriting = false;
+        if (!fPending) fFlush = false;
         fChanged.notify_all();
+        if (fTrouble && failed != told && !gone) {
+            lock.unlock();
+            fTrouble(error);
+            lock.lock();
+        }
     }
 }
 }

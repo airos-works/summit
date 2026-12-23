@@ -1964,10 +1964,14 @@ public:
     // browser's export or profile file (Netscape bookmarks HTML, Chrome's
     // Bookmarks JSON or History, Firefox's places.sqlite) into "Imported
     // from <browser>" in Other Bookmarks and History; Export Bookmarks… writes
-    // Netscape bookmarks HTML. What happened, for the user.
-    std::string importBookmarks(const std::string& path);
+    // Netscape bookmarks HTML. The file is read or written beside the main
+    // loop (FileWork.h); told: what happened, for the user.
+    void importBookmarks(const std::string& path, std::function<void(std::string)> told);
     std::string addImportedBookmarks(const summit::ImportedBookmarks&);
-    std::string exportBookmarks(const std::string& path);
+    void exportBookmarks(const std::string& path, std::function<void(std::string)> told);
+    // In this window or, when it is closed by now, in another; as a
+    // notification of the desktop's when there is none.
+    void tell(uint64_t window, const std::string& message);
     // The File menu's flows for a window: asks for the file (its delegate's
     // chooseFile), then opens it in a new tab (Open File…) or imports or
     // exports, telling the user what happened (notice).
@@ -2376,6 +2380,10 @@ private:
     static Browser* sShared;
     summit::Profile fProfile;
     summit::ProfileWriter fWriter;
+    // Saving failed (the reason), or works again (empty): told to the person (#837).
+    void savingTrouble(const std::string& reason);
+    // What was removed while saving failed: still to be taken out of the copies.
+    std::vector<std::function<void(summit::Profile&)>> fScrubWhenSaved;
     UpdateStatus fUpdateStatus;
     void scheduleUpdateCheck(bool first);
     void updateScheduledConnections();
