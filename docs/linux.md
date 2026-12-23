@@ -2741,6 +2741,7 @@ at airos-summit.local; it publishes the `latest-linux` release).
 - Hardening (#458, `tools/linux/env.sh`), as Debian's, Ubuntu's and Fedora's
   own packages are built: the libraries built from source, the engine and the
   interfaces are compiled with `-fstack-protector-strong
+SUMMIT_LINUX_NETWORK=none tools/linux/run.sh tools/linux/start-test.sh   # both start and bring a tab back, without a screen
   -fstack-clash-protection -D_FORTIFY_SOURCE=3` and linked with `-z relro
   -z now -z noexecstack`; the libraries and the interfaces also start
   automatic variables zeroed (`-ftrivial-auto-var-init=zero`). On arm64 the engine signs

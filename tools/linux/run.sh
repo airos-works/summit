@@ -46,6 +46,8 @@ TTY=()
 [ -t 0 ] && [ -t 1 ] && TTY=(-it)
 LIMITS=()
 [ -n "${SUMMIT_LINUX_MEMORY:-}" ] && LIMITS=(--memory "$SUMMIT_LINUX_MEMORY" --memory-swap "$SUMMIT_LINUX_MEMORY")
+# SUMMIT_LINUX_NETWORK=none: a container without a network (start-test.sh).
+[ -n "${SUMMIT_LINUX_NETWORK:-}" ] && LIMITS+=(--network "$SUMMIT_LINUX_NETWORK")
 GROUPS_=()
 for g in $(id -G); do GROUPS_+=(--group-add "$g"); done
 # The label names who started the container, so a person's own builds can be
