@@ -433,7 +433,8 @@ profile format matches the compiler's.
   *Open in new tab* still opens a copy.
 - **Defaults for every site** (#730), at the top of Settings › Site
   permissions: *Block requests to send notifications* (sites already allowed
-  keep their answer), autoplay, and the muted sites. **Mute site** in a tab's
+  keep their answer), autoplay (a site's own answer, which sync can bring,
+  goes before it), and the muted sites. **Mute site** in a tab's
   menu silences every tab of the site, after a restart too; muted from a
   private tab it lasts until the private tabs close and is never saved.
 - **Start page** (#741). A new tab shows favorites (the Bookmarks Bar

@@ -1316,6 +1316,7 @@ class Browser private constructor(private val appContext: Context) {
           tab.postPending = method == "POST"
           // The site's own user agent (#639), from this navigation on; private and Tor tabs keep the window's.
           page.settings.setNavigationUserAgent(if (tab.private || tab.tor || tab.desktopSite) null else SummitCore.siteUserAgent(uri))
+          page.settings.autoplayPolicy = autoplayPolicy(tab, uri)
         }
         if (mainFrame && shouldCancelMainFrameNavigation(page, uri, method)) return true
         return safeBrowsing.stopNavigation(tab, page, uri, method, mainFrame)
@@ -1556,7 +1557,14 @@ class Browser private constructor(private val appContext: Context) {
     // As air/OS (main.cpp AutoplayValue): the autoplay setting is the engine's autoplay policy, for every
     // site; WebKit's gesture preference stays off, as there.
     page.settings.mediaPlaybackRequiresUserGesture = false
-    page.settings.autoplayPolicy = when (SummitCore.setting("autoplay")) {
+    page.settings.autoplayPolicy = autoplayPolicy(tab, tab.url)
+  }
+
+  /** The site's own answer (#730), else Settings'. Private tabs keep only refusals, and Tor tabs no answers (#463). */
+  private fun autoplayPolicy(tab: Tab, url: String): Int {
+    val address = if (tab.tor) null else android.net.Uri.parse(url).takeIf { it.scheme == "https" || it.scheme == "http" }
+    val answer = address?.let { SummitCore.sitePermission("autoplay", "${it.scheme}://${it.encodedAuthority?.substringAfterLast('@')}") }.orEmpty()
+    return when (answer.takeUnless { it == "allow" && (tab.private || tab.visit != null) }.orEmpty().ifEmpty { SummitCore.setting("autoplay") }) {
       "allow" -> WebSettings.AUTOPLAY_ALLOW
       "block" -> WebSettings.AUTOPLAY_DENY
       else -> WebSettings.AUTOPLAY_ALLOW_WITHOUT_SOUND
