@@ -8149,7 +8149,7 @@ index 830e0931960ce2273b1b0046d8ac693b56f5d927..8a3a57986bf01d6b2fc9ea882e64b9eb
      $(WebCore)/Modules/mediastream/RTCRtpParameters.idl \
      $(WebCore)/Modules/mediastream/RTCRtpReceiver.idl \
 diff --git a/Source/WebCore/Headers.cmake b/Source/WebCore/Headers.cmake
-index 7f27d20283ebac42626df9b403fb467f44f601dd..1033665f133be699bf31fa96788dc63613ab2830 100644
+index 7f27d20283ebac42626df9b403fb467f44f601dd..0efcbc86e7a505cce462aa21f29805a6bdc6d8f9 100644
 --- a/Source/WebCore/Headers.cmake
 +++ b/Source/WebCore/Headers.cmake
 @@ -465,6 +465,7 @@ set(WebCore_PRIVATE_FRAMEWORK_HEADERS
@@ -8210,7 +8210,15 @@ index 7f27d20283ebac42626df9b403fb467f44f601dd..1033665f133be699bf31fa96788dc636
      platform/CountedUserActivity.h
      platform/Cursor.h
      platform/DataListSuggestionPicker.h
-@@ -2826,6 +2835,7 @@ set(WebCore_PRIVATE_FRAMEWORK_HEADERS
+@@ -2428,6 +2437,7 @@ set(WebCore_PRIVATE_FRAMEWORK_HEADERS
+     platform/graphics/DashArray.h
+     platform/graphics/DebugText.h
+     platform/graphics/DecodingOptions.h
++    platform/graphics/DirectCanvasFrameSummit.h
+     platform/graphics/DisplayRefreshMonitor.h
+     platform/graphics/DisplayRefreshMonitorClient.h
+     platform/graphics/DisplayRefreshMonitorFactory.h
+@@ -2826,6 +2836,7 @@ set(WebCore_PRIVATE_FRAMEWORK_HEADERS
      platform/mediastream/RTCIceConnectionState.h
      platform/mediastream/RTCPriorityType.h
      platform/mediastream/RTCRtpCapabilities.h
@@ -8218,7 +8226,7 @@ index 7f27d20283ebac42626df9b403fb467f44f601dd..1033665f133be699bf31fa96788dc636
      platform/mediastream/RealtimeIncomingVideoSource.h
      platform/mediastream/RealtimeMediaSource.h
      platform/mediastream/RealtimeMediaSourceCapabilities.h
-@@ -2835,6 +2845,10 @@ set(WebCore_PRIVATE_FRAMEWORK_HEADERS
+@@ -2835,6 +2846,10 @@ set(WebCore_PRIVATE_FRAMEWORK_HEADERS
      platform/mediastream/RealtimeMediaSourceSettings.h
      platform/mediastream/RealtimeMediaSourceSupportedConstraints.h
      platform/mediastream/RealtimeVideoCaptureSource.h
@@ -8229,7 +8237,7 @@ index 7f27d20283ebac42626df9b403fb467f44f601dd..1033665f133be699bf31fa96788dc636
      platform/mediastream/RedEyeReduction.h
      platform/mediastream/VideoPreset.h
      platform/mediastream/VideoTrackPrivateMediaStream.h
-@@ -2850,6 +2864,8 @@ set(WebCore_PRIVATE_FRAMEWORK_HEADERS
+@@ -2850,6 +2865,8 @@ set(WebCore_PRIVATE_FRAMEWORK_HEADERS
      platform/mediastream/libwebrtc/LibWebRTCVideoFrameUtilities.h
      platform/mediastream/libwebrtc/VideoFrameLibWebRTC.h
  
@@ -28907,6 +28915,18 @@ index 4b6879d20fb7d2ac4a9706d8a4a7d6c131c39029..c3397c519446058268fb0107a1473d84
  JSServiceWorker.cpp
  JSServiceWorkerClient.cpp
  JSServiceWorkerClientType.cpp
+diff --git a/Source/WebCore/SourcesWPE.txt b/Source/WebCore/SourcesWPE.txt
+index 66491ade1c159bc210433376157cc19abbffc37f..560b5c143d64eaeb7cd09321245aa3ddbb51575a 100644
+--- a/Source/WebCore/SourcesWPE.txt
++++ b/Source/WebCore/SourcesWPE.txt
+@@ -80,6 +80,7 @@ platform/graphics/glib/IconGLib.cpp
+ platform/graphics/glib/SystemFontDatabaseGLib.cpp
+ 
+ platform/graphics/android/GraphicsContextGLAndroid.cpp @no-unify
++platform/graphics/android/GraphicsContextGLDirectSummit.cpp @no-unify
+ platform/graphics/android/PlatformDisplayAndroid.cpp @no-unify
+ 
+ platform/graphics/egl/BitmapTexture.cpp @no-unify
 diff --git a/Source/WebCore/WebCore.xcodeproj/project.pbxproj b/Source/WebCore/WebCore.xcodeproj/project.pbxproj
 index c9e9c9a512bdbbb3a74c066721ae1f0576401387..6942a0b8b3fcdd0b91daa90bc15eeacf1acb8170 100644
 --- a/Source/WebCore/WebCore.xcodeproj/project.pbxproj
@@ -38609,10 +38629,25 @@ index 71d51bdf81d230fc87890f7c67d0af10d52cda1d..08569b57bf319e6f5c9abea2bd1137e7
  onpopstate
  onprogress
 diff --git a/Source/WebCore/html/HTMLCanvasElement.cpp b/Source/WebCore/html/HTMLCanvasElement.cpp
-index 515af5d20086c5eebf8460aeaf2965a300887fc4..4fae5eb7cfc47a94e7183b43285bb22193294943 100644
+index 515af5d20086c5eebf8460aeaf2965a300887fc4..f32b2f81ae9a1e7bdfdc96bf981fd333f86dfa8a 100644
 --- a/Source/WebCore/html/HTMLCanvasElement.cpp
 +++ b/Source/WebCore/html/HTMLCanvasElement.cpp
-@@ -105,6 +105,10 @@
+@@ -93,6 +93,14 @@
+ #include "WebGLContextAttributes.h"
+ #include "WebGLRenderingContext.h"
+ #include "WebGL2RenderingContext.h"
++#if USE(SUMMIT) && OS(ANDROID)
++#include "Chrome.h"
++#include "ChromeClient.h"
++#include "DirectCanvasFrameSummit.h"
++#include "DocumentPage.h"
++#include "RenderLayer.h"
++#include "RenderObjectInlines.h"
++#endif
+ #endif
+ 
+ #if ENABLE(WEBXR)
+@@ -105,6 +113,10 @@
  #include "VideoFrameGStreamer.h"
  #endif
  
@@ -38623,7 +38658,7 @@ index 515af5d20086c5eebf8460aeaf2965a300887fc4..4fae5eb7cfc47a94e7183b43285bb221
  #if PLATFORM(COCOA)
  #include "VideoFrameCV.h"
  #include <pal/cf/CoreMediaSoftLink.h>
-@@ -617,6 +621,22 @@ RefPtr<CanvasRenderingContext2D> HTMLCanvasElement::createContext2d(const String
+@@ -617,6 +629,22 @@ RefPtr<CanvasRenderingContext2D> HTMLCanvasElement::createContext2d(const String
      return context;
  }
  
@@ -38646,7 +38681,77 @@ index 515af5d20086c5eebf8460aeaf2965a300887fc4..4fae5eb7cfc47a94e7183b43285bb221
  RefPtr<CanvasRenderingContext2D> HTMLCanvasElement::getContext2d(const String& type, CanvasRenderingContext2DSettings&& settings)
  {
      ASSERT_UNUSED(HTMLCanvasElement::is2dType(type), type);
-@@ -878,6 +898,20 @@ void HTMLCanvasElement::paint(GraphicsContext& context, const LayoutRect& r)
+@@ -807,6 +835,12 @@ void HTMLCanvasElement::willUpdateContents(const std::optional<FloatRect>& rect,
+         }
+         if (usesLayerContents)
+             renderer->contentChanged(ContentChangeType::CanvasPixels, dirtyRect);
++#if USE(SUMMIT) && OS(ANDROID) && ENABLE(WEBGL)
++        else if (dirtyRect && isShownDirectlySummit()) {
++            // The page has a hole there. The frame is shown when it is
++            // ready (WebGLRenderingContextBase::displayBufferReadySummit()).
++        }
++#endif
+         else if (dirtyRect)
+             renderer->repaintRectangle(enclosingIntRect(*dirtyRect));
+     }
+@@ -819,6 +853,56 @@ void HTMLCanvasElement::willUpdateContents(const std::optional<FloatRect>& rect,
+         clearPendingEntireContentsUpdate();
+ }
+ 
++#if USE(SUMMIT) && OS(ANDROID) && ENABLE(WEBGL)
++bool HTMLCanvasElement::isShownDirectlySummit() const
++{
++    RefPtr context = dynamicDowncast<WebGLRenderingContextBase>(m_context.get());
++    RefPtr gl = context ? context->graphicsContextGL() : nullptr;
++    RefPtr page = document().page();
++    auto name = gl ? gl->directContextSummit() : 0;
++    return name && page && page->chrome().client().showsCanvasDirectlySummit(name);
++}
++
++// Content above the canvas that blends with what is under it needs the pixels in the page.
++static bool mayBeBlendedWithSummit(const RenderBox& box)
++{
++    for (CheckedPtr<const RenderObject> renderer = &box; renderer;) {
++        for (CheckedPtr layer = renderer->enclosingLayer(); layer; layer = layer->parent()) {
++            if (layer->hasNotIsolatedBlendingDescendants() || layer->hasNotIsolatedBlendingDescendantsStatusDirty())
++                return true;
++        }
++        RefPtr owner = renderer->document().ownerElement();
++        renderer = owner ? owner->renderer() : nullptr;
++    }
++    return false;
++}
++
++bool HTMLCanvasElement::paintDirectlySummit(GraphicsContext& context, const IntRect& rect)
++{
++    RefPtr renderingContext = dynamicDowncast<WebGLRenderingContextBase>(m_context.get());
++    RefPtr gl = renderingContext ? renderingContext->graphicsContextGL() : nullptr;
++    RefPtr page = document().page();
++    CheckedPtr box = renderBox();
++    if (!gl || !page || !box)
++        return false;
++    auto& client = page->chrome().client();
++    if (m_isSnapshotting || document().printing())
++        return false;
++    auto paintable = client.canPaintCanvasDirectlySummit(context, rect);
++    if (!paintable)
++        return false;
++    bool possible = *paintable
++        && context.compositeMode() == CompositeMode { CompositeOperator::SourceOver, BlendMode::Normal }
++        && context.imageInterpolationQuality() != InterpolationQuality::DoNotInterpolate
++        && !mayBeBlendedWithSummit(*box);
++    gl->setWantsDirectFramesSummit(possible);
++    if (!possible)
++        return false;
++    auto frame = gl->directFrameSummit();
++    return frame && client.paintCanvasDirectlySummit(context, rect, *frame);
++}
++#endif
++
+ void HTMLCanvasElement::didUpdateSizeProperties()
+ {
+     if (m_ignoreDidUpdateSizeProperties)
+@@ -878,6 +962,24 @@ void HTMLCanvasElement::paint(GraphicsContext& context, const LayoutRect& r)
                  if (!skipTransparentBlackDraw)
                      context.fillRect(snappedIntRect(r), Color::transparentBlack);
              } else {
@@ -38656,7 +38761,11 @@ index 515af5d20086c5eebf8460aeaf2965a300887fc4..4fae5eb7cfc47a94e7183b43285bb221
 +                // process shared. Copying it into a canvas-sized buffer first
 +                // cost a full copy and allocation each frame.
 +                bool paintedSummit = false;
-+                if (renderingContext->isWebGL() && !protect(document())->printing() && !m_isSnapshotting) {
++#if ENABLE(WEBGL)
++                if (renderingContext->isWebGL())
++                    paintedSummit = paintDirectlySummit(context, snappedIntRect(r));
++#endif
++                if (!paintedSummit && renderingContext->isWebGL() && !protect(document())->printing() && !m_isSnapshotting) {
 +                    if (RefPtr image = renderingContext->surfaceBufferToNativeImage(CanvasRenderingContext::SurfaceBuffer::DisplayBuffer)) {
 +                        context.drawNativeImage(*image, snappedIntRect(r), FloatRect { { }, image->size() }, { context.compositeOperation() });
 +                        paintedSummit = true;
@@ -38667,7 +38776,7 @@ index 515af5d20086c5eebf8460aeaf2965a300887fc4..4fae5eb7cfc47a94e7183b43285bb221
                  RefPtr buffer = renderingContext->surfaceBufferToImageBuffer(CanvasRenderingContext::SurfaceBuffer::DisplayBuffer);
                  if (buffer) {
  #if ENABLE(PIXEL_FORMAT_RGBA16F)
-@@ -887,6 +921,9 @@ void HTMLCanvasElement::paint(GraphicsContext& context, const LayoutRect& r)
+@@ -887,6 +989,9 @@ void HTMLCanvasElement::paint(GraphicsContext& context, const LayoutRect& r)
  #endif
                      context.drawImageBuffer(*buffer, snappedIntRect(r), options);
                  }
@@ -38677,7 +38786,7 @@ index 515af5d20086c5eebf8460aeaf2965a300887fc4..4fae5eb7cfc47a94e7183b43285bb221
              }
          }
      }
-@@ -1019,7 +1056,7 @@ RefPtr<ImageData> HTMLCanvasElement::getImageData()
+@@ -1019,7 +1124,7 @@ RefPtr<ImageData> HTMLCanvasElement::getImageData()
  
  RefPtr<VideoFrame> HTMLCanvasElement::toVideoFrame()
  {
@@ -38687,7 +38796,7 @@ index 515af5d20086c5eebf8460aeaf2965a300887fc4..4fae5eb7cfc47a94e7183b43285bb221
  
      if (document->settings().webAPIStatisticsEnabled())
 diff --git a/Source/WebCore/html/HTMLCanvasElement.h b/Source/WebCore/html/HTMLCanvasElement.h
-index 8b0fec171c3e083767d5d01ac981b70ac5ee7269..b496e0c0319e3ca47fa5ea2988d8c25df70ae98f 100644
+index 8b0fec171c3e083767d5d01ac981b70ac5ee7269..d807bcecd550b13715ae5abdf695e54e52c9af8f 100644
 --- a/Source/WebCore/html/HTMLCanvasElement.h
 +++ b/Source/WebCore/html/HTMLCanvasElement.h
 @@ -102,6 +102,9 @@ public:
@@ -38700,6 +38809,18 @@ index 8b0fec171c3e083767d5d01ac981b70ac5ee7269..b496e0c0319e3ca47fa5ea2988d8c25d
      ExceptionOr<std::optional<RenderingContext>> getContext(JSC::JSGlobalObject&, const String& contextId, JSC::JSValue options);
  
      RefPtr<CanvasRenderingContext> getContext(const String&);
+@@ -158,6 +161,11 @@ public:
+     bool needsPreparationForDisplay();
+     void prepareForDisplay();
+     bool usesContentsAsLayerContents() const;
++#if USE(SUMMIT) && OS(ANDROID) && ENABLE(WEBGL)
++    // WebGL frames shown by the UI process under a hole in the page (#708).
++    bool isShownDirectlySummit() const;
++    bool paintDirectlySummit(GraphicsContext&, const IntRect&);
++#endif
+     void dynamicRangeLimitDidChange(PlatformDynamicRangeLimit);
+     WEBCORE_EXPORT std::optional<double> getContextEffectiveDynamicRangeLimitValue() const;
+ 
 diff --git a/Source/WebCore/html/HTMLElement.cpp b/Source/WebCore/html/HTMLElement.cpp
 index a036357a98ad571982b5c17742ee12c93e8bf257..cc3b2eea7c54a4b9521ee7e6ce8daef6566280f2 100644
 --- a/Source/WebCore/html/HTMLElement.cpp
@@ -41137,10 +41258,10 @@ index 02b7e08be26021d346c42ff30292e1c29f587dc3..2dcee2f3143d237de0aeca8d20dcbc90
  }
  
 diff --git a/Source/WebCore/html/canvas/WebGLRenderingContextBase.cpp b/Source/WebCore/html/canvas/WebGLRenderingContextBase.cpp
-index 16ea026892e462abaca9a7f4e333d18930069c3d..67fb6fb5fd3c6b8b6eb24f747a0493f9a232c0be 100644
+index 16ea026892e462abaca9a7f4e333d18930069c3d..c2b6636e7b64210a3e545777d47ed4c96a4d40a6 100644
 --- a/Source/WebCore/html/canvas/WebGLRenderingContextBase.cpp
 +++ b/Source/WebCore/html/canvas/WebGLRenderingContextBase.cpp
-@@ -26,9 +26,15 @@
+@@ -26,12 +26,23 @@
  #include "config.h"
  #include "WebGLRenderingContextBase.h"
  
@@ -41156,7 +41277,15 @@ index 16ea026892e462abaca9a7f4e333d18930069c3d..67fb6fb5fd3c6b8b6eb24f747a0493f9
  #include "BufferSource.h"
  #include "CachedImage.h"
  #include "Chrome.h"
-@@ -538,6 +544,7 @@ void WebGLRenderingContextBase::initializeContextState()
++#if USE(SUMMIT) && OS(ANDROID)
++#include "ChromeClient.h"
++#include "DirectCanvasFrameSummit.h"
++#include "DocumentPage.h"
++#endif
+ #include "ContextDestructionObserverInlines.h"
+ #include "ContainerNodeInlines.h"
+ #include "DiagnosticLoggingClient.h"
+@@ -538,6 +549,7 @@ void WebGLRenderingContextBase::initializeContextState()
      m_readDisplayBuffer.clear();
      m_readDrawingBuffer.clear();
      m_compositingResultsNeedUpdating = false;
@@ -41164,7 +41293,7 @@ index 16ea026892e462abaca9a7f4e333d18930069c3d..67fb6fb5fd3c6b8b6eb24f747a0493f9
      m_activeTextureUnit = 0;
      m_packParameters = { };
      m_unpackParameters = { };
-@@ -720,11 +727,14 @@ void WebGLRenderingContextBase::willUpdateDrawingBufferContents(WebGLRenderingCo
+@@ -720,11 +732,14 @@ void WebGLRenderingContextBase::willUpdateDrawingBufferContents(WebGLRenderingCo
      if (m_framebufferBinding)
          return;
  
@@ -41180,7 +41309,7 @@ index 16ea026892e462abaca9a7f4e333d18930069c3d..67fb6fb5fd3c6b8b6eb24f747a0493f9
      willUpdateCanvasContents();
  }
  
-@@ -2073,6 +2083,50 @@ WebGLAny WebGLRenderingContextBase::getParameter(GCGLenum pname)
+@@ -2073,6 +2088,50 @@ WebGLAny WebGLRenderingContextBase::getParameter(GCGLenum pname)
      if (isContextLost())
          return nullptr;
  
@@ -41231,7 +41360,7 @@ index 16ea026892e462abaca9a7f4e333d18930069c3d..67fb6fb5fd3c6b8b6eb24f747a0493f9
      switch (pname) {
      case GraphicsContextGL::ACTIVE_TEXTURE:
          return getUnsignedIntParameter(pname);
-@@ -2295,8 +2349,13 @@ WebGLAny WebGLRenderingContextBase::getParameter(GCGLenum pname)
+@@ -2295,8 +2354,13 @@ WebGLAny WebGLRenderingContextBase::getParameter(GCGLenum pname)
          synthesizeGLError(GraphicsContextGL::INVALID_ENUM, "getParameter"_s, "invalid parameter name, OES_standard_derivatives not enabled"_s);
          return nullptr;
      case WebGLDebugRendererInfo::UNMASKED_RENDERER_WEBGL:
@@ -41246,7 +41375,7 @@ index 16ea026892e462abaca9a7f4e333d18930069c3d..67fb6fb5fd3c6b8b6eb24f747a0493f9
          synthesizeGLError(GraphicsContextGL::INVALID_ENUM, "getParameter"_s, "invalid parameter name, WEBGL_debug_renderer_info not enabled"_s);
          return nullptr;
      case WebGLDebugRendererInfo::UNMASKED_VENDOR_WEBGL:
-@@ -2570,6 +2629,14 @@ RefPtr<WebGLShaderPrecisionFormat> WebGLRenderingContextBase::getShaderPrecision
+@@ -2570,6 +2634,14 @@ RefPtr<WebGLShaderPrecisionFormat> WebGLRenderingContextBase::getShaderPrecision
          return nullptr;
      }
  
@@ -41261,7 +41390,7 @@ index 16ea026892e462abaca9a7f4e333d18930069c3d..67fb6fb5fd3c6b8b6eb24f747a0493f9
      std::array<GCGLint, 2> range = { };
      GCGLint precision = 0;
      protect(graphicsContextGL())->getShaderPrecisionFormat(shaderType, precisionType, range, &precision);
-@@ -3167,6 +3234,51 @@ void WebGLRenderingContextBase::polygonOffset(GCGLfloat factor, GCGLfloat units)
+@@ -3167,6 +3239,51 @@ void WebGLRenderingContextBase::polygonOffset(GCGLfloat factor, GCGLfloat units)
      protect(graphicsContextGL())->polygonOffset(factor, units);
  }
  
@@ -41313,7 +41442,7 @@ index 16ea026892e462abaca9a7f4e333d18930069c3d..67fb6fb5fd3c6b8b6eb24f747a0493f9
  void WebGLRenderingContextBase::readPixels(GCGLint x, GCGLint y, GCGLsizei width, GCGLsizei height, GCGLenum format, GCGLenum type, RefPtr<ArrayBufferView>&& maybePixels)
  {
      if (isContextLost())
-@@ -3209,12 +3321,80 @@ void WebGLRenderingContextBase::readPixels(GCGLint x, GCGLint y, GCGLsizei width
+@@ -3209,11 +3326,79 @@ void WebGLRenderingContextBase::readPixels(GCGLint x, GCGLint y, GCGLsizei width
              return;
          clearIfComposited(CallerTypeOther);
      }
@@ -41366,8 +41495,8 @@ index 16ea026892e462abaca9a7f4e333d18930069c3d..67fb6fb5fd3c6b8b6eb24f747a0493f9
 +        return salt;
 +    m_exemptReadbackPixels += pixels;
 +    return std::nullopt;
- }
- 
++}
++
 +ReadbackElement WebGLRenderingContextBase::readbackElementForType(GCGLenum type)
 +{
 +    switch (type) {
@@ -41388,13 +41517,12 @@ index 16ea026892e462abaca9a7f4e333d18930069c3d..67fb6fb5fd3c6b8b6eb24f747a0493f9
 +    default:
 +        return ReadbackElement::Int;
 +    }
-+}
+ }
 +#endif
-+
+ 
  void WebGLRenderingContextBase::renderbufferStorage(GCGLenum target, GCGLenum internalformat, GCGLsizei width, GCGLsizei height)
  {
-     auto functionName = "renderbufferStorage"_s;
-@@ -4652,6 +4832,16 @@ RefPtr<NativeImage> WebGLRenderingContextBase::drawImageIntoBuffer(const Drawabl
+@@ -4652,6 +4837,16 @@ RefPtr<NativeImage> WebGLRenderingContextBase::drawImageIntoBuffer(const Drawabl
  
  RefPtr<NativeImage> WebGLRenderingContextBase::videoFrameToNativeImage(HTMLVideoElement& video, ASCIILiteral functionName)
  {
@@ -41411,7 +41539,7 @@ index 16ea026892e462abaca9a7f4e333d18930069c3d..67fb6fb5fd3c6b8b6eb24f747a0493f9
      RefPtr<ImageBuffer> imageBuffer;
      // FIXME: When texImage2D is passed an HTMLVideoElement, implementations
      // interoperably use the native RGB color values of the video frame (e.g.
-@@ -5180,10 +5370,33 @@ bool WebGLRenderingContextBase::isContextUnrecoverablyLost() const
+@@ -5180,10 +5375,33 @@ bool WebGLRenderingContextBase::isContextUnrecoverablyLost() const
      return isContextLost() && !m_contextLostState->restoreRequested;
  }
  
@@ -41446,7 +41574,7 @@ index 16ea026892e462abaca9a7f4e333d18930069c3d..67fb6fb5fd3c6b8b6eb24f747a0493f9
      return protect(graphicsContextGL())->layerContentsDisplayDelegate();
  }
  
-@@ -6203,6 +6416,16 @@ Lock& WebGLRenderingContextBase::objectGraphLock()
+@@ -6203,6 +6421,30 @@ Lock& WebGLRenderingContextBase::objectGraphLock()
      return m_objectGraphLock;
  }
  
@@ -41456,6 +41584,20 @@ index 16ea026892e462abaca9a7f4e333d18930069c3d..67fb6fb5fd3c6b8b6eb24f747a0493f9
 +    if (RefPtr canvas = htmlCanvas()) {
 +        if (CheckedPtr renderBox = canvas->renderBox(); renderBox && renderBox->hasAcceleratedCompositing())
 +            renderBox->contentChanged(ContentChangeType::CanvasPixels);
++#if OS(ANDROID)
++        // A page painted without layers: the frame goes into the hole the
++        // page has for it, or the canvas is painted again (#708).
++        else if (RefPtr gl = graphicsContextGL(); renderBox && gl && gl->directContextSummit()) {
++            // Without a frame its pixels came instead: only a canvas that has a hole needs painting.
++            if (RefPtr page = canvas->document().page()) {
++                auto& client = page->chrome().client();
++                auto frame = gl->directFrameSummit();
++                bool shown = frame ? client.showDirectCanvasFrameSummit(*frame) : !client.showsCanvasDirectlySummit(gl->directContextSummit());
++                if (!shown)
++                    renderBox->repaint();
++            }
++        }
++#endif
 +    }
 +}
 +#endif
@@ -41463,7 +41605,7 @@ index 16ea026892e462abaca9a7f4e333d18930069c3d..67fb6fb5fd3c6b8b6eb24f747a0493f9
  void WebGLRenderingContextBase::prepareForDisplay()
  {
      if (!m_context || !m_compositingResultsNeedUpdating)
-@@ -6216,6 +6439,7 @@ void WebGLRenderingContextBase::prepareForDisplay()
+@@ -6216,6 +6458,7 @@ void WebGLRenderingContextBase::prepareForDisplay()
      m_defaultFramebuffer->markAllUnpreservedBuffersDirty();
  
      m_compositingResultsNeedUpdating = false;
@@ -45738,10 +45880,20 @@ index 8bf8d808ad5b3ed5d21919f0cbf624e3b9a501e0..8801c0f5ace1ea3a31dae9ae56dfd9fb
  {
  #if PLATFORM(MAC)
 diff --git a/Source/WebCore/page/ChromeClient.h b/Source/WebCore/page/ChromeClient.h
-index da16607874d08d4b1b4b53bdd53f68ff8ba851e7..ce96d36eeb87a8600a3370e212b1b3a783be6d50 100644
+index da16607874d08d4b1b4b53bdd53f68ff8ba851e7..cc49140807e82be599ad648c097a39907b419c0e 100644
 --- a/Source/WebCore/page/ChromeClient.h
 +++ b/Source/WebCore/page/ChromeClient.h
-@@ -452,6 +452,17 @@ public:
+@@ -155,6 +155,9 @@ struct MobileDocumentRequest;
+ 
+ #if ENABLE(WEBGL)
+ class GraphicsContextGL;
++#if USE(SUMMIT) && OS(ANDROID)
++struct DirectCanvasFrameSummit;
++#endif
+ struct GraphicsContextGLAttributes;
+ #endif
+ 
+@@ -452,6 +455,17 @@ public:
  
      virtual void runOpenPanel(LocalFrame&, FileChooser&) = 0;
      WEBCORE_EXPORT virtual void transcodeChosenFiles(Vector<String>&& transcodingPaths, String&& destinationUTI, String&& destinationExtension, CompletionHandler<void(Vector<String>&&)>&&);
@@ -45759,7 +45911,7 @@ index da16607874d08d4b1b4b53bdd53f68ff8ba851e7..ce96d36eeb87a8600a3370e212b1b3a7
      virtual void showShareSheet(ShareDataWithParsedURL&&, CompletionHandler<void(bool)>&& callback) { callback(false); }
      virtual void showContactPicker(ContactsRequestData&&, CompletionHandler<void(std::optional<Vector<ContactInfo>>&&)>&& callback) { callback(std::nullopt); }
  
-@@ -510,6 +521,8 @@ public:
+@@ -510,6 +524,8 @@ public:
  #endif
  #if HAVE(WEBGPU_IMPLEMENTATION)
      virtual RefPtr<WebGPUIntegration> createGPUForWebGPU() const { return nullptr; }
@@ -45768,7 +45920,7 @@ index da16607874d08d4b1b4b53bdd53f68ff8ba851e7..ce96d36eeb87a8600a3370e212b1b3a7
  #endif
      virtual RefPtr<ShapeDetection::BarcodeDetector> createBarcodeDetector(const ShapeDetection::BarcodeDetectorOptions&) const;
      virtual void getBarcodeDetectorSupportedFormats(CompletionHandler<void(Vector<ShapeDetection::BarcodeFormat>&&)>&&) const;
-@@ -532,6 +545,12 @@ public:
+@@ -532,6 +548,12 @@ public:
      virtual bool scheduleRenderingUpdate() { return false; }
      virtual void renderingUpdateFramesPerSecondChanged() { }
      virtual void syncLocalFrameInfoToRemote() { }
@@ -45781,7 +45933,7 @@ index da16607874d08d4b1b4b53bdd53f68ff8ba851e7..ce96d36eeb87a8600a3370e212b1b3a7
  
      virtual unsigned remoteImagesCountForTesting() const { return 0; }
  
-@@ -642,6 +661,12 @@ public:
+@@ -642,6 +664,24 @@ public:
      virtual void postAccessibilityNotification(AccessibilityObject&, AXNotification) = 0;
      virtual void postAccessibilityNodeTextChangeNotification(AccessibilityObject*, AXTextChange, unsigned, const String&) = 0;
      virtual void postAccessibilityFrameLoadingEventNotification(AccessibilityObject*, AXLoadingEvent) = 0;
@@ -45791,6 +45943,18 @@ index da16607874d08d4b1b4b53bdd53f68ff8ba851e7..ce96d36eeb87a8600a3370e212b1b3a7
 +    virtual void postAccessibilityNotification(AccessibilityObject&, AXNotification) { }
 +    virtual void postAccessibilityNodeTextChangeNotification(AccessibilityObject*, AXTextChange, unsigned, const String&) { }
 +    virtual void postAccessibilityFrameLoadingEventNotification(AccessibilityObject*, AXLoadingEvent) { }
++#endif
++
++#if USE(SUMMIT) && OS(ANDROID)
++    // WebGL frames the UI process shows under a hole in the page (#708).
++    // Whether a canvas painted into this rect of this context could be one.
++    // Nothing: the context is not the one the page is shown from.
++    virtual std::optional<bool> canPaintCanvasDirectlySummit(GraphicsContext&, const FloatRect&) { return std::nullopt; }
++    // Cuts the hole and names the frame. False: paint the pixels instead.
++    virtual bool paintCanvasDirectlySummit(GraphicsContext&, const FloatRect&, const DirectCanvasFrameSummit&) { return false; }
++    // Shows a newer frame of a canvas whose hole is in the page already.
++    virtual bool showDirectCanvasFrameSummit(const DirectCanvasFrameSummit&) { return false; }
++    virtual bool showsCanvasDirectlySummit(uint64_t) { return false; }
  #endif
  
      // Checks if there is an opened popup, called by RenderMenuList::showPopup().
@@ -57876,6 +58040,57 @@ index 9ab5f970eaa61405101fa7c605fa61a4725b72d0..963cf68ac032f857a0cf60393cbeb14e
      ALWAYS_INLINE Mode mode() const { return m_mode; }
  
      ALWAYS_INLINE const IntRect& at(size_t index) const LIFETIME_BOUND
+diff --git a/Source/WebCore/platform/graphics/DirectCanvasFrameSummit.h b/Source/WebCore/platform/graphics/DirectCanvasFrameSummit.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..7c6e50b99be86ae0a987c5d9c32149b40bdfcf62
+--- /dev/null
++++ b/Source/WebCore/platform/graphics/DirectCanvasFrameSummit.h
+@@ -0,0 +1,45 @@
++/*
++ * Copyright (C) 2026 Summit contributors
++ *
++ * Redistribution and use in source and binary forms, with or without
++ * modification, are permitted provided that the following conditions
++ * are met:
++ * 1. Redistributions of source code must retain the above copyright
++ *    notice, this list of conditions and the following disclaimer.
++ * 2. Redistributions in binary form must reproduce the above copyright
++ *    notice, this list of conditions and the following disclaimer in the
++ *    documentation and/or other materials provided with the distribution.
++ *
++ * THIS SOFTWARE IS PROVIDED BY APPLE INC. AND ITS CONTRIBUTORS ``AS IS'' AND
++ * ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
++ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
++ * ARE DISCLAIMED. IN NO EVENT SHALL APPLE INC. OR ITS CONTRIBUTORS BE LIABLE
++ * FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
++ * DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
++ * SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
++ * CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
++ * OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
++ * OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
++ */
++
++#pragma once
++
++#if USE(SUMMIT) && OS(ANDROID)
++
++#include <WebCore/IntSize.h>
++
++namespace WebCore {
++
++// The name of a WebGL frame that the UI process shows without this process
++// having its pixels (docs/android.md, "WebGL frames shown without the
++// renderer", #708).
++struct DirectCanvasFrameSummit {
++    uint64_t context { 0 };
++    uint64_t version { 0 };
++    IntSize size;
++    bool isOpaque { false };
++};
++
++} // namespace WebCore
++
++#endif // USE(SUMMIT) && OS(ANDROID)
 diff --git a/Source/WebCore/platform/graphics/DoublePoint.cpp b/Source/WebCore/platform/graphics/DoublePoint.cpp
 index 713bbc38cc4b1c52c3352273f05cecec28cd0b5f..79729cca97331d565766912d48bf8b4f3b7c2ebe 100644
 --- a/Source/WebCore/platform/graphics/DoublePoint.cpp
@@ -58483,10 +58698,20 @@ index f7c8bba6931d3bc2d8f1982d5278c314df1861b5..1274b19ff788c26a17371b0ce98c4834
      bool m_isTransient { true };
  };
 diff --git a/Source/WebCore/platform/graphics/GraphicsContextGL.h b/Source/WebCore/platform/graphics/GraphicsContextGL.h
-index af4d0bffea198edb5ace95c7655f712557aa0ad5..40094dbca5a17878916dc6ae1055daf1ed2d5729 100644
+index af4d0bffea198edb5ace95c7655f712557aa0ad5..7cf3b8b63aea6f0378f27f1fb05e6cb14a839aef 100644
 --- a/Source/WebCore/platform/graphics/GraphicsContextGL.h
 +++ b/Source/WebCore/platform/graphics/GraphicsContextGL.h
-@@ -1226,6 +1226,11 @@ public:
+@@ -29,6 +29,9 @@
+ #if ENABLE(WEBGL)
+ 
+ #include <WebCore/ColorSpace.h>
++#if USE(SUMMIT) && OS(ANDROID)
++#include <WebCore/DirectCanvasFrameSummit.h>
++#endif
+ #include <WebCore/GCGLExtension.h>
+ #include <WebCore/GraphicsContextGLActiveInfo.h>
+ #include <WebCore/GraphicsContextGLAttributes.h>
+@@ -1226,6 +1229,11 @@ public:
          virtual void forceContextLost() = 0;
          virtual void addDebugMessage(GCGLenum, GCGLenum, GCGLenum, std::span<const char8_t> message) = 0;
          virtual void didChangeMemoryCost() = 0;
@@ -58498,6 +58723,22 @@ index af4d0bffea198edb5ace95c7655f712557aa0ad5..40094dbca5a17878916dc6ae1055daf1
      };
  
      WEBCORE_EXPORT GraphicsContextGL(GraphicsContextGLAttributes);
+@@ -1668,6 +1676,15 @@ public:
+     WEBCORE_EXPORT virtual void setDrawingBufferColorSpace(const ColorSpace&);
+ 
+     virtual void prepareForDisplay() = 0;
++#if USE(SUMMIT) && OS(ANDROID)
++    // The last presented frame, if the UI process has it (#708). Waits for
++    // the first one if it is under way.
++    virtual std::optional<DirectCanvasFrameSummit> directFrameSummit() { return std::nullopt; }
++    // What such frames are named by; 0 if this context never has any.
++    virtual uint64_t directContextSummit() const { return 0; }
++    // Whether the canvas is painted where its next frames could be shown so.
++    virtual void setWantsDirectFramesSummit(bool) { }
++#endif
+ 
+     using SurfaceBuffer = GraphicsContextGLSurfaceBuffer;
+     virtual RefPtr<NativeImage> copyNativeImage(SurfaceBuffer) = 0;
 diff --git a/Source/WebCore/platform/graphics/GraphicsLayerContentsDisplayDelegate.cpp b/Source/WebCore/platform/graphics/GraphicsLayerContentsDisplayDelegate.cpp
 index 26a2b79951988e0280ae25f4fd8d5d2c9dda5ca3..bd257ef2add1a856babf0476fa5affe8ade8cb94 100644
 --- a/Source/WebCore/platform/graphics/GraphicsLayerContentsDisplayDelegate.cpp
@@ -60274,6 +60515,192 @@ index 5481e91ada645efde7dc6b2c4b5664964232d114..323171c5e5d8f80ce1e852b406b1c41c
  };
  
  } // namespace WebCore
+diff --git a/Source/WebCore/platform/graphics/android/GraphicsContextGLDirectSummit.cpp b/Source/WebCore/platform/graphics/android/GraphicsContextGLDirectSummit.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..9596f89f7c108a6316b76184ec5a79ee2ae15213
+--- /dev/null
++++ b/Source/WebCore/platform/graphics/android/GraphicsContextGLDirectSummit.cpp
+@@ -0,0 +1,180 @@
++/*
++ * Copyright (C) 2026 Summit contributors
++ *
++ * Redistribution and use in source and binary forms, with or without
++ * modification, are permitted provided that the following conditions
++ * are met:
++ * 1. Redistributions of source code must retain the above copyright
++ *    notice, this list of conditions and the following disclaimer.
++ * 2. Redistributions in binary form must reproduce the above copyright
++ *    notice, this list of conditions and the following disclaimer in the
++ *    documentation and/or other materials provided with the distribution.
++ *
++ * THIS SOFTWARE IS PROVIDED BY APPLE INC. AND ITS CONTRIBUTORS ``AS IS'' AND
++ * ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
++ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
++ * ARE DISCLAIMED. IN NO EVENT SHALL APPLE INC. OR ITS CONTRIBUTORS BE LIABLE
++ * FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
++ * DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
++ * SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
++ * CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
++ * OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
++ * OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
++ */
++
++#include "config.h"
++#include "GraphicsContextGLCoordinated.h"
++
++#if ENABLE(WEBGL) && USE(COORDINATED_GRAPHICS) && USE(SUMMIT) && OS(ANDROID) && ENABLE(GPU_PROCESS)
++
++#include "ANGLEHeaders.h"
++#include "ANGLEUtilities.h"
++#include "PlatformDisplay.h"
++#include <android/hardware_buffer.h>
++#include <poll.h>
++
++namespace WebCore {
++
++// The buffer on the screen, the one that replaces it, the one the page named
++// last, the one drawn into, and one for a late release.
++static constexpr size_t maxDirectBuffers = 5;
++
++void GraphicsContextGLCoordinated::freeDirectBuffersSummit()
++{
++    // The UI process keeps what it shows by its own references.
++    for (auto& entry : m_directBuffersSummit)
++        GL_DeleteTextures(1, &entry.texture);
++    m_directBuffersSummit.clear();
++}
++
++bool GraphicsContextGLCoordinated::createDirectBufferSummit(DirectBufferSummit& entry, const IntSize& size, bool isOpaque)
++{
++    auto& extensions = PlatformDisplay::sharedDisplay().eglExtensions();
++    if (!extensions.ANDROID_get_native_client_buffer || !extensions.ANDROID_image_native_buffer
++        || !extensions.KHR_image_base || !enableExtensionsImpl({ "GL_OES_EGL_image"_s }))
++        return false;
++
++    AHardwareBuffer_Desc desc { };
++    desc.width = size.width();
++    desc.height = size.height();
++    desc.layers = 1;
++    // An opaque canvas draws into RGB: its copy has no alpha either.
++    desc.format = isOpaque ? AHARDWAREBUFFER_FORMAT_R8G8B8X8_UNORM : AHARDWAREBUFFER_FORMAT_R8G8B8A8_UNORM;
++    desc.usage = AHARDWAREBUFFER_USAGE_GPU_FRAMEBUFFER | AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE | AHARDWAREBUFFER_USAGE_COMPOSER_OVERLAY;
++    AHardwareBuffer* raw = nullptr;
++    if (AHardwareBuffer_allocate(&desc, &raw)) {
++        desc.usage &= ~AHARDWAREBUFFER_USAGE_COMPOSER_OVERLAY;
++        if (AHardwareBuffer_allocate(&desc, &raw))
++            return false;
++    }
++    RefPtr hardwareBuffer = adoptRef(raw);
++    auto clientBuffer = EGL_GetNativeClientBufferANDROID(raw);
++    if (!clientBuffer)
++        return false;
++    constexpr EGLint attributes[] = { EGL_IMAGE_PRESERVED, EGL_TRUE, EGL_NONE };
++    auto image = EGL_CreateImageKHR(m_displayObj, EGL_NO_CONTEXT, EGL_NATIVE_BUFFER_ANDROID, clientBuffer, attributes);
++    if (image == EGL_NO_IMAGE_KHR)
++        return false;
++    GL_GenTextures(1, &entry.texture);
++    GL_BindTexture(GL_TEXTURE_2D, entry.texture);
++    GL_EGLImageTargetTexture2DOES(GL_TEXTURE_2D, image);
++    EGL_DestroyImageKHR(m_displayObj, image);
++    static uint64_t lastID;
++    entry.id = ++lastID; // The WebGL work queue alone comes here.
++    entry.buffer = WTF::move(hardwareBuffer);
++    return true;
++}
++
++// The GPU waits for the display to be done with the buffer, or, where EGL
++// cannot import the display's fence, this thread does for a moment.
++bool GraphicsContextGLCoordinated::waitForDirectBufferSummit(DirectBufferSummit& entry)
++{
++    auto fence = std::exchange(entry.releaseFence, { });
++    if (!fence)
++        return true;
++    pollfd descriptor { fence.value(), POLLIN, 0 };
++    if (poll(&descriptor, 1, 0) == 1)
++        return true;
++    auto& extensions = PlatformDisplay::sharedDisplay().eglExtensions();
++    if (extensions.KHR_wait_sync && extensions.ANDROID_native_fence_sync) {
++        const EGLint attributes[] = { EGL_SYNC_NATIVE_FENCE_FD_ANDROID, fence.value(), EGL_NONE };
++        if (auto sync = EGL_CreateSyncKHR(m_displayObj, EGL_SYNC_NATIVE_FENCE_ANDROID, attributes); sync != EGL_NO_SYNC) {
++            // The sync owns the descriptor now.
++            [[maybe_unused]] int adopted = fence.release();
++            bool waits = EGL_WaitSyncKHR(m_displayObj, sync, 0) == EGL_TRUE;
++            EGL_DestroySyncKHR(m_displayObj, sync);
++            return waits;
++        }
++    }
++    return poll(&descriptor, 1, 100) == 1;
++}
++
++std::optional<GraphicsContextGLCoordinated::DirectBufferFrameSummit> GraphicsContextGLCoordinated::copyDisplayBufferDirectSummit()
++{
++    auto size = getInternalFramebufferSize();
++    auto attributes = contextAttributes();
++    if (size.isEmpty() || !displayBuffer() || !makeContextCurrent())
++        return std::nullopt;
++    // SurfaceFlinger blends premultiplied colors. The bitmap converts straight alpha.
++    if (attributes.alpha && !attributes.premultipliedAlpha)
++        return std::nullopt;
++
++    updateErrors();
++    ScopedScratchReadFramebufferBinding read(m_isForWebGL2, m_state.boundReadFBO, displayBuffer().texture());
++    ScopedRestoreTextureBinding restoreBinding(TEXTURE_BINDING_2D, TEXTURE_2D);
++
++    // The buffer released longest ago comes first (releaseDirectBufferSummit()).
++    auto index = m_directBuffersSummit.findIf([](auto& entry) { return !entry.isLent; });
++    bool isNew = index == notFound;
++    if (isNew) {
++        DirectBufferSummit created;
++        if (m_directBuffersSummit.size() >= maxDirectBuffers || !createDirectBufferSummit(created, size, !attributes.alpha))
++            return std::nullopt;
++        index = m_directBuffersSummit.size();
++        m_directBuffersSummit.append(WTF::move(created));
++    }
++    auto discard = [&] {
++        GL_DeleteTextures(1, &m_directBuffersSummit[index].texture);
++        m_directBuffersSummit.removeAt(index);
++        return std::nullopt;
++    };
++    auto& entry = m_directBuffersSummit[index];
++    if (!waitForDirectBufferSummit(entry))
++        return discard();
++    GL_BindTexture(GL_TEXTURE_2D, entry.texture);
++    GL_CopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 0, 0, size.width(), size.height());
++    if (GL_GetError() != GL_NO_ERROR)
++        return discard();
++
++    DirectBufferFrameSummit frame { entry.id, isNew ? entry.buffer : nullptr, { }, size, !attributes.alpha };
++    auto& extensions = PlatformDisplay::sharedDisplay().eglExtensions();
++    if (extensions.KHR_fence_sync && extensions.ANDROID_native_fence_sync) {
++        auto sync = EGL_CreateSyncKHR(m_displayObj, EGL_SYNC_NATIVE_FENCE_ANDROID, nullptr);
++        if (sync != EGL_NO_SYNC) {
++            GL_Flush();
++            frame.fence = UnixFileDescriptor { EGL_DupNativeFenceFDANDROID(m_displayObj, sync), UnixFileDescriptor::Adopt };
++            EGL_DestroySyncKHR(m_displayObj, sync);
++        }
++    }
++    if (!frame.fence)
++        GL_Finish();
++    entry.isLent = true;
++    return frame;
++}
++
++void GraphicsContextGLCoordinated::releaseDirectBufferSummit(uint64_t bufferID, UnixFileDescriptor&& releaseFence)
++{
++    // A buffer from before a resize is gone already.
++    auto index = m_directBuffersSummit.findIf([&](auto& entry) { return entry.id == bufferID; });
++    if (index == notFound || !m_directBuffersSummit[index].isLent)
++        return;
++    auto entry = WTF::move(m_directBuffersSummit[index]);
++    m_directBuffersSummit.removeAt(index);
++    entry.isLent = false;
++    entry.releaseFence = WTF::move(releaseFence);
++    m_directBuffersSummit.append(WTF::move(entry));
++}
++
++} // namespace WebCore
++
++#endif
 diff --git a/Source/WebCore/platform/graphics/angle/GraphicsContextGLANGLE.h b/Source/WebCore/platform/graphics/angle/GraphicsContextGLANGLE.h
 index d1b30c341986ff4c10148a37ffce55a84219aa9e..faa4a86ba53321060d2b6a22ed055ff2d1c5f204 100644
 --- a/Source/WebCore/platform/graphics/angle/GraphicsContextGLANGLE.h
@@ -62161,7 +62588,7 @@ index 694cea06728318f308c8df8f697cba557e8f8ff9..78d7682da3fc94da6f95b5391667444d
      // Keep the worker pool as last member to ensure it's destroyed first.
      const Ref<WorkerPool> m_paintingWorkerPool;
 diff --git a/Source/WebCore/platform/graphics/coordinated/GraphicsContextGLCoordinated.cpp b/Source/WebCore/platform/graphics/coordinated/GraphicsContextGLCoordinated.cpp
-index 15e8fa0cbc2323fc1b889e81f64f7e58277c4d77..dbe87ae569484bffd19118ed96d287f63d61bf71 100644
+index 15e8fa0cbc2323fc1b889e81f64f7e58277c4d77..ebc10595f3201b616682f949941f706a7d41bf49 100644
 --- a/Source/WebCore/platform/graphics/coordinated/GraphicsContextGLCoordinated.cpp
 +++ b/Source/WebCore/platform/graphics/coordinated/GraphicsContextGLCoordinated.cpp
 @@ -32,6 +32,15 @@
@@ -62180,27 +62607,29 @@ index 15e8fa0cbc2323fc1b889e81f64f7e58277c4d77..dbe87ae569484bffd19118ed96d287f6
  
  #if USE(TEXTURE_MAPPER)
  #include "CoordinatedPlatformLayerBufferRGB.h"
-@@ -61,6 +70,9 @@ GraphicsContextGLCoordinated::~GraphicsContextGLCoordinated()
+@@ -61,6 +70,10 @@ GraphicsContextGLCoordinated::~GraphicsContextGLCoordinated()
      if (!makeContextCurrent())
          return;
  
 +#if USE(SUMMIT) && OS(ANDROID) && ENABLE(GPU_PROCESS)
 +    freeAndroidBuffers();
++    freeDirectBuffersSummit();
 +#endif
      while (!m_obsoleteDrawingBuffers.isEmpty()) {
          auto buffer = m_obsoleteDrawingBuffers.takeLast();
          destroyDrawingBuffer(buffer);
-@@ -151,6 +163,9 @@ void GraphicsContextGLCoordinated::destroyDrawingBuffer(DrawingBuffer& buffer) c
+@@ -151,6 +164,10 @@ void GraphicsContextGLCoordinated::destroyDrawingBuffer(DrawingBuffer& buffer) c
  void GraphicsContextGLCoordinated::freeDrawingBuffers()
  {
      freeObsoleteDrawingBuffers();
 +#if USE(SUMMIT) && OS(ANDROID) && ENABLE(GPU_PROCESS)
 +    freeAndroidBuffers();
++    freeDirectBuffersSummit();
 +#endif
  
      for (auto& buffer : m_drawingBuffers) {
          if (buffer.isInUse())
-@@ -217,6 +232,14 @@ void GraphicsContextGLCoordinated::prepareForDisplay()
+@@ -217,6 +234,14 @@ void GraphicsContextGLCoordinated::prepareForDisplay()
  
      attachDrawingBufferTexture();
  
@@ -62215,7 +62644,7 @@ index 15e8fa0cbc2323fc1b889e81f64f7e58277c4d77..dbe87ae569484bffd19118ed96d287f6
      auto& displayBuffer = this->displayBuffer();
      if (!displayBuffer)
          return;
-@@ -231,11 +254,149 @@ void GraphicsContextGLCoordinated::prepareForDisplay()
+@@ -231,11 +256,149 @@ void GraphicsContextGLCoordinated::prepareForDisplay()
      buffer = CoordinatedPlatformLayerBufferRGB::create(displayBuffer.textureWrapper()->id(), fboSize, flags, WTF::move(fence));
  #else
      auto alphaMode = contextAttributes().alpha ? CoordinatedPlatformLayerBuffer::AlphaMode::Premultiplied : CoordinatedPlatformLayerBuffer::AlphaMode::Opaque;
@@ -62366,7 +62795,7 @@ index 15e8fa0cbc2323fc1b889e81f64f7e58277c4d77..dbe87ae569484bffd19118ed96d287f6
  {
      auto& displayBuffer = this->displayBuffer();
 diff --git a/Source/WebCore/platform/graphics/coordinated/GraphicsContextGLCoordinated.h b/Source/WebCore/platform/graphics/coordinated/GraphicsContextGLCoordinated.h
-index 3e5df642e31d76e2440cdda84a7b04dafabf1674..918ae7fa494c16301bf0b161368dd0c3dc6ad3e8 100644
+index 3e5df642e31d76e2440cdda84a7b04dafabf1674..322faa54cafaa680b30a1d02fff972dea7dfe005 100644
 --- a/Source/WebCore/platform/graphics/coordinated/GraphicsContextGLCoordinated.h
 +++ b/Source/WebCore/platform/graphics/coordinated/GraphicsContextGLCoordinated.h
 @@ -28,10 +28,18 @@
@@ -62388,7 +62817,7 @@ index 3e5df642e31d76e2440cdda84a7b04dafabf1674..918ae7fa494c16301bf0b161368dd0c3
  
  class GraphicsContextGLCoordinated : public GraphicsContextGLEGL {
  public:
-@@ -39,6 +47,11 @@ public:
+@@ -39,6 +47,24 @@ public:
      virtual ~GraphicsContextGLCoordinated();
  
      void prepareForDisplay() override;
@@ -62396,11 +62825,24 @@ index 3e5df642e31d76e2440cdda84a7b04dafabf1674..918ae7fa494c16301bf0b161368dd0c3
 +    static constexpr uint8_t androidBufferCount = 3;
 +    WEBCORE_EXPORT bool copyDisplayBufferAndroid(uint8_t, std::optional<RefPtr<AHardwareBuffer>>&, UnixFileDescriptor&);
 +    WEBCORE_EXPORT RefPtr<ShareableBitmap> displayBufferToBitmapAndroid();
++
++    // A copy of the last presented frame for the UI process to show (#708,
++    // GraphicsContextGLDirectSummit.cpp). Each buffer comes back through
++    // releaseDirectBufferSummit() before it is drawn into again.
++    struct DirectBufferFrameSummit {
++        uint64_t bufferID { 0 };
++        RefPtr<AHardwareBuffer> newBuffer; // Only with a buffer's first frame.
++        UnixFileDescriptor fence;
++        IntSize size;
++        bool isOpaque { false };
++    };
++    WEBCORE_EXPORT std::optional<DirectBufferFrameSummit> copyDisplayBufferDirectSummit();
++    WEBCORE_EXPORT void releaseDirectBufferSummit(uint64_t bufferID, UnixFileDescriptor&& releaseFence);
 +#endif
  
  protected:
      explicit GraphicsContextGLCoordinated(GraphicsContextGLAttributes&&);
-@@ -84,6 +97,14 @@ private:
+@@ -84,6 +110,26 @@ private:
      std::array<DrawingBuffer, maxReusedDrawingBuffers> m_drawingBuffers;
      size_t m_currentDrawingBufferIndex { 0 };
      Vector<DrawingBuffer> m_obsoleteDrawingBuffers;
@@ -62411,11 +62853,23 @@ index 3e5df642e31d76e2440cdda84a7b04dafabf1674..918ae7fa494c16301bf0b161368dd0c3
 +        GCGLuint texture { 0 };
 +    };
 +    std::array<AndroidBuffer, androidBufferCount> m_androidBuffers;
++
++    struct DirectBufferSummit {
++        uint64_t id { 0 };
++        RefPtr<AHardwareBuffer> buffer;
++        GCGLuint texture { 0 };
++        bool isLent { false };
++        UnixFileDescriptor releaseFence;
++    };
++    void freeDirectBuffersSummit();
++    bool createDirectBufferSummit(DirectBufferSummit&, const IntSize&, bool isOpaque);
++    bool waitForDirectBufferSummit(DirectBufferSummit&);
++    Vector<DirectBufferSummit> m_directBuffersSummit;
 +#endif
  };
  
  class CoordinatedWebGLTextureWrapper final : public ThreadSafeRefCounted<CoordinatedWebGLTextureWrapper> {
-@@ -96,6 +117,17 @@ public:
+@@ -96,6 +142,17 @@ public:
      ~CoordinatedWebGLTextureWrapper() = default;
  
      GCGLuint id() const { return m_textureID; }
@@ -62433,7 +62887,7 @@ index 3e5df642e31d76e2440cdda84a7b04dafabf1674..918ae7fa494c16301bf0b161368dd0c3
  
  private:
      explicit CoordinatedWebGLTextureWrapper(GCGLuint textureID)
-@@ -104,6 +136,11 @@ private:
+@@ -104,6 +161,11 @@ private:
      }
  
      GCGLuint m_textureID { 0 };
@@ -147863,7 +148317,7 @@ index 0425f694f09302ba4faa069c2a8b423e4f5c30c2..c0876d3515165b14f5d531cc981d77cc
      WebExtensionAPIStorage \
      WebExtensionAPIStorageArea \
 diff --git a/Source/WebKit/GPUProcess/GPUConnectionToWebProcess.cpp b/Source/WebKit/GPUProcess/GPUConnectionToWebProcess.cpp
-index fff17851626ac739ecbb22df236e53aec9220971..5023da7a362ccf9eff69c519c350c7a1d3ced2d0 100644
+index fff17851626ac739ecbb22df236e53aec9220971..271c7aff265189d9be343d256d15c92cdd972615 100644
 --- a/Source/WebKit/GPUProcess/GPUConnectionToWebProcess.cpp
 +++ b/Source/WebKit/GPUProcess/GPUConnectionToWebProcess.cpp
 @@ -58,6 +58,9 @@
@@ -147928,7 +148382,22 @@ index fff17851626ac739ecbb22df236e53aec9220971..5023da7a362ccf9eff69c519c350c7a1
      terminateWebProcess(messageName);
  }
  
-@@ -770,6 +790,23 @@ void GPUConnectionToWebProcess::releaseGraphicsContextGLForTesting(RemoteGraphic
+@@ -764,12 +784,38 @@ void GPUConnectionToWebProcess::releaseGraphicsContextGL(RemoteGraphicsContextGL
+         m_gpuProcess->tryExitIfUnusedAndUnderMemoryPressure();
+ }
+ 
++#if USE(SUMMIT) && OS(ANDROID)
++RefPtr<RemoteGraphicsContextGL> GPUConnectionToWebProcess::graphicsContextGLSummit(RemoteGraphicsContextGLIdentifier identifier) const
++{
++    assertIsMainThread();
++    auto iterator = m_remoteGraphicsContextGLMap.find(identifier);
++    return iterator == m_remoteGraphicsContextGLMap.end() ? nullptr : iterator->value.get();
++}
++#endif
++
+ void GPUConnectionToWebProcess::releaseGraphicsContextGLForTesting(RemoteGraphicsContextGLIdentifier identifier)
+ {
+     releaseGraphicsContextGL(identifier);
  }
  #endif
  
@@ -147953,10 +148422,18 @@ index fff17851626ac739ecbb22df236e53aec9220971..5023da7a362ccf9eff69c519c350c7a1
  {
      auto it = m_remoteRenderingBackendMap.find(renderingBackendIdentifier);
 diff --git a/Source/WebKit/GPUProcess/GPUConnectionToWebProcess.h b/Source/WebKit/GPUProcess/GPUConnectionToWebProcess.h
-index b7b15838659e792cbcbded9679e7570b06e8f522..01590c093f97fa1466ef5fe5736bd38a19352df4 100644
+index b7b15838659e792cbcbded9679e7570b06e8f522..05b00180fdfe0be09f5fc0a84069af298e8c8291 100644
 --- a/Source/WebKit/GPUProcess/GPUConnectionToWebProcess.h
 +++ b/Source/WebKit/GPUProcess/GPUConnectionToWebProcess.h
-@@ -145,6 +145,9 @@ class RemoteVideoFrameObjectHeap;
+@@ -46,6 +46,7 @@
+ #include <WebCore/ProcessIdentity.h>
+ #include <WebCore/RenderingResourceIdentifier.h>
+ #include <pal/SessionID.h>
++#include <atomic>
+ #include <wtf/Logger.h>
+ #include <wtf/MachSendRight.h>
+ #include <wtf/TZoneMalloc.h>
+@@ -145,6 +146,9 @@ class RemoteVideoFrameObjectHeap;
  
  #if ENABLE(WEBGL)
  class RemoteGraphicsContextGL;
@@ -147966,7 +148443,7 @@ index b7b15838659e792cbcbded9679e7570b06e8f522..01590c093f97fa1466ef5fe5736bd38a
  #endif
  
  class GPUConnectionToWebProcess
-@@ -185,6 +188,9 @@ public:
+@@ -185,6 +189,9 @@ public:
      IPC::MessageReceiverMap& messageReceiverMap() LIFETIME_BOUND { return m_messageReceiverMap; }
      GPUProcess& gpuProcess() LIFETIME_BOUND { return m_gpuProcess.get(); }
      WebCore::ProcessIdentifier webProcessIdentifier() const { return m_webProcessIdentifier; }
@@ -147976,7 +148453,27 @@ index b7b15838659e792cbcbded9679e7570b06e8f522..01590c093f97fa1466ef5fe5736bd38a
  
      struct NowPlayingCandidate {
          WTF_MAKE_STRUCT_TZONE_ALLOCATED(NowPlayingCandidate);
-@@ -326,6 +332,10 @@ private:
+@@ -269,6 +276,19 @@ public:
+ 
+ #if ENABLE(WEBGL)
+     void releaseGraphicsContextGLForTesting(RemoteGraphicsContextGLIdentifier);
++#if USE(SUMMIT) && OS(ANDROID)
++    RefPtr<RemoteGraphicsContextGL> graphicsContextGLSummit(RemoteGraphicsContextGLIdentifier) const;
++    // WebGL contexts whose frames the UI process holds buffers of. The
++    // renderer's own limit is 16 (and 4 in workers), and not trusted.
++    bool addDirectCanvasSummit()
++    {
++        if (m_directCanvasCountSummit.fetch_add(1) < 32)
++            return true;
++        removeDirectCanvasSummit();
++        return false;
++    }
++    void removeDirectCanvasSummit() { m_directCanvasCountSummit.fetch_sub(1); }
++#endif
+ #endif
+ 
+     static uint64_t objectCountForTesting() { return gObjectCountForTesting; }
+@@ -326,6 +346,10 @@ private:
  
      void createRenderingBackend(RemoteRenderingBackendIdentifier, IPC::StreamServerConnection::Handle&&);
      void releaseRenderingBackend(RemoteRenderingBackendIdentifier);
@@ -147987,17 +148484,20 @@ index b7b15838659e792cbcbded9679e7570b06e8f522..01590c093f97fa1466ef5fe5736bd38a
  
  #if ENABLE(WEBGL)
      void createGraphicsContextGL(RemoteGraphicsContextGLIdentifier, WebCore::GraphicsContextGLAttributes, RemoteRenderingBackendIdentifier, IPC::StreamServerConnection::Handle&&);
-@@ -406,6 +416,9 @@ private:
+@@ -406,6 +430,12 @@ private:
      const Ref<GPUProcess> m_gpuProcess;
      const WebCore::ProcessIdentifier m_webProcessIdentifier;
      const WebCore::ProcessIdentity m_webProcessIdentity;
 +#if USE(SUMMIT) && PLATFORM(HAIKU)
 +    const int32_t m_webProcessTeamHaiku { -1 };
 +#endif
++#if USE(SUMMIT) && OS(ANDROID)
++    std::atomic<unsigned> m_directCanvasCountSummit { 0 };
++#endif
  #if ENABLE(WEB_AUDIO)
      const std::unique_ptr<RemoteAudioDestinationManager> m_remoteAudioDestinationManager;
  #endif
-@@ -454,6 +467,9 @@ private:
+@@ -454,6 +484,9 @@ private:
      using RemoteGPUMap = HashMap<RemoteGPUIdentifier, IPC::ScopedActiveMessageReceiveQueue<RemoteGPU>>;
      RemoteGPUMap m_remoteGPUMap;
  #endif
@@ -148022,6 +148522,46 @@ index 5baa01627f94d84cade1d935878bd48442694b3d..2e9d0c916095a2ea8d28714487058c6a
  #endif
      void ClearNowPlayingInfoForPage(std::optional<WebCore::PageIdentifier> pageIdentifier)
      void AbandonSnapshotFrame(WebKit::RemoteSnapshotIdentifier snapshotIdentifier, WebCore::FrameIdentifier frameIdentifier)
+diff --git a/Source/WebKit/GPUProcess/GPUProcess.h b/Source/WebKit/GPUProcess/GPUProcess.h
+index 88fdd8ad8ca533d103dc4816059e832e63000aeb..13a1798c4d6847847ce744e45103d6841ff1cfde 100644
+--- a/Source/WebKit/GPUProcess/GPUProcess.h
++++ b/Source/WebKit/GPUProcess/GPUProcess.h
+@@ -31,6 +31,10 @@
+ #include "GPUProcessPreferences.h"
+ #include "ImageBufferBackendHandle.h"
+ #include "RemoteSerializedImageBufferIdentifier.h"
++#if USE(SUMMIT) && OS(ANDROID)
++#include "RemoteGraphicsContextGLIdentifier.h"
++#include <wtf/unix/UnixFileDescriptor.h>
++#endif
+ #include <WebCore/ColorSpace.h>
+ #include <WebCore/ImageBufferTransferIdentifier.h>
+ #include "RemoteSnapshotIdentifier.h"
+@@ -171,6 +175,9 @@ public:
+     const String& applicationVisibleName() const LIFETIME_BOUND { return m_applicationVisibleName; }
+ 
+     void webProcessConnectionCountForTesting(CompletionHandler<void(uint64_t)>&&);
++#if USE(SUMMIT) && OS(ANDROID) && ENABLE(GPU_PROCESS) && ENABLE(WEBGL)
++    void releaseDirectCanvasBufferSummit(WebCore::ProcessIdentifier, RemoteGraphicsContextGLIdentifier, uint64_t bufferID, UnixFileDescriptor&&);
++#endif
+     void runDisplayListDataTestsForTesting(Vector<Ref<WebCore::SharedBuffer>>&& webFonts, CompletionHandler<void(std::optional<Vector<String>>&&)>&&);
+ #if PLATFORM(COCOA)
+     void printProcessDrawingCountsForTesting(CompletionHandler<void(uint64_t drawnInPrintProcess, uint64_t drawnAfterPrintProcessFailed)>&&);
+diff --git a/Source/WebKit/GPUProcess/GPUProcess.messages.in b/Source/WebKit/GPUProcess/GPUProcess.messages.in
+index 17dbfe03c6313cda719ddf624269e20a8794421c..cb20e77836b256fc7f7983e1f8c67b6946b6dbed 100644
+--- a/Source/WebKit/GPUProcess/GPUProcess.messages.in
++++ b/Source/WebKit/GPUProcess/GPUProcess.messages.in
+@@ -103,6 +103,10 @@ messages -> GPUProcess : AuxiliaryProcess {
+ 
+     UserPreferredLanguagesChanged(Vector<String> languages)
+ 
++#if USE(SUMMIT) && OS(ANDROID) && ENABLE(WEBGL)
++    ReleaseDirectCanvasBufferSummit(WebCore::ProcessIdentifier process, WebKit::RemoteGraphicsContextGLIdentifier context, uint64_t bufferID, UnixFileDescriptor releaseFence)
++#endif
++
+     WebProcessConnectionCountForTesting() -> (uint64_t count)
+     RunDisplayListDataTestsForTesting(Vector<Ref<WebCore::SharedBuffer>> webFonts) -> (std::optional<Vector<String>> failures)
+ #if PLATFORM(COCOA)
 diff --git a/Source/WebKit/GPUProcess/glib/GPUProcessGLib.cpp b/Source/WebKit/GPUProcess/glib/GPUProcessGLib.cpp
 index 62f5f4a92f6f4bda7121828b57d4423beedf32d9..0adcddbeb2ae342576e0f5fbbcc3eb90602d6a30 100644
 --- a/Source/WebKit/GPUProcess/glib/GPUProcessGLib.cpp
@@ -149220,7 +149760,7 @@ index 0000000000000000000000000000000000000000..9775aafe84106e20165e5a852bb43f4f
 +
 +#endif
 diff --git a/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContextGL.cpp b/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContextGL.cpp
-index 100570798d1116a04c0111d7de8f2c9a5dfde9fe..a4b3519548dbe1fce5a7a95a8fd96fcb4106658c 100644
+index 100570798d1116a04c0111d7de8f2c9a5dfde9fe..8128bd5e12da994a5142d5e68b26cccc21081b37 100644
 --- a/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContextGL.cpp
 +++ b/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContextGL.cpp
 @@ -41,6 +41,13 @@
@@ -149274,17 +149814,20 @@ index 100570798d1116a04c0111d7de8f2c9a5dfde9fe..a4b3519548dbe1fce5a7a95a8fd96fcb
      m_connection->open(*this, m_workQueue);
      if (RefPtr context = m_context) {
          context->setClient(this);
-@@ -174,6 +193,9 @@ void RemoteGraphicsContextGL::workQueueInitialize(WebCore::GraphicsContextGLAttr
+@@ -174,6 +193,12 @@ void RemoteGraphicsContextGL::workQueueInitialize(WebCore::GraphicsContextGLAttr
  void RemoteGraphicsContextGL::workQueueUninitialize()
  {
      assertIsCurrent(workQueue());
 +#if USE(SUMMIT) && USE(COORDINATED_GRAPHICS) && !USE(GBM) && PLATFORM(HAIKU) && USE(TEXTURE_MAPPER)
 +    RemoteCompositorHaiku::removeWebGLDisplays(m_webProcessIDSummit, m_identifier.toUInt64());
 +#endif
++#if USE(SUMMIT) && OS(ANDROID)
++    directFramesGoneSummit();
++#endif
      if (m_context) {
          m_context->setClient(nullptr);
          m_context = nullptr;
-@@ -246,7 +268,70 @@ void RemoteGraphicsContextGL::reshape(int32_t width, int32_t height)
+@@ -246,7 +271,70 @@ void RemoteGraphicsContextGL::reshape(int32_t width, int32_t height)
          forceContextLost();
  }
  
@@ -149357,7 +149900,7 @@ index 100570798d1116a04c0111d7de8f2c9a5dfde9fe..a4b3519548dbe1fce5a7a95a8fd96fcb
  {
      assertIsCurrent(workQueue());
 diff --git a/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContextGL.h b/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContextGL.h
-index 4b705294cee8fcd605b66cf9f59c94103febca86..d98e538bd7ed1fa135675a9d6804694a8f6bcf30 100644
+index 4b705294cee8fcd605b66cf9f59c94103febca86..0c816fbddfbdc5ed140a681a5a7bc03da4887a25 100644
 --- a/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContextGL.h
 +++ b/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContextGL.h
 @@ -54,6 +54,12 @@
@@ -149373,7 +149916,7 @@ index 4b705294cee8fcd605b66cf9f59c94103febca86..d98e538bd7ed1fa135675a9d6804694a
  #endif
  
  #if PLATFORM(MAC)
-@@ -87,6 +93,18 @@ IPC::StreamConnectionWorkQueue& remoteGraphicsContextGLStreamWorkQueueSingleton(
+@@ -87,10 +93,25 @@ IPC::StreamConnectionWorkQueue& remoteGraphicsContextGLStreamWorkQueueSingleton(
  // and issues real GraphicsContextGL calls based on the received messages.
  // The implementation is largely generated by running Tools/Scripts/generate-gpup-webgl.
  class RemoteGraphicsContextGL : private WebCore::GraphicsContextGL::Client, public IPC::StreamServerConnection::Client {
@@ -149392,7 +149935,14 @@ index 4b705294cee8fcd605b66cf9f59c94103febca86..d98e538bd7ed1fa135675a9d6804694a
  public:
      static Ref<RemoteGraphicsContextGL> create(GPUConnectionToWebProcess&, WebCore::GraphicsContextGLAttributes&&, RemoteGraphicsContextGLIdentifier, RemoteRenderingBackend&, Ref<IPC::StreamServerConnection>&&);
      ~RemoteGraphicsContextGL() override;
-@@ -126,6 +144,15 @@ protected:
+     void stopListeningForIPC(Ref<RemoteGraphicsContextGL>&& refFromConnection);
++#if USE(SUMMIT) && OS(ANDROID)
++    void releaseDirectBufferSummit(uint64_t bufferID, UnixFileDescriptor&& releaseFence);
++#endif
+ 
+     std::optional<SharedPreferencesForWebProcess> sharedPreferencesForWebProcess() const { return m_sharedPreferencesForWebProcess; }
+ 
+@@ -126,6 +147,18 @@ protected:
      virtual void prepareForDisplay(CompletionHandler<void(std::optional<WCContentBufferIdentifier>)>&&) = 0;
  #elif USE(GBM)
      virtual void prepareForDisplay(Vector<uint64_t>&&, CompletionHandler<void(uint64_t, std::optional<WebCore::DMABufBuffer::Attributes>&&, UnixFileDescriptor&&, Vector<uint64_t>&&)>&&) = 0;
@@ -149400,6 +149950,9 @@ index 4b705294cee8fcd605b66cf9f59c94103febca86..d98e538bd7ed1fa135675a9d6804694a
 +#if OS(ANDROID)
 +    void prepareForDisplay(bool, CompletionHandler<void(std::optional<WebCore::ShareableBitmap::Handle>&&)>&&);
 +    void prepareForDisplayAsync(uint8_t, CompletionHandler<void(std::optional<WebCore::ShareableBitmap::Handle>&&, bool, std::optional<RefPtr<AHardwareBuffer>>&&, UnixFileDescriptor&&)>&&);
++    // The frame goes to the UI process, only its version to the renderer (#708).
++    void prepareForDisplayDirectSummit(CompletionHandler<void(std::optional<WebCore::ShareableBitmap::Handle>&&, uint64_t, bool)>&&);
++    void directFramesGoneSummit();
 +#else
 +    void prepareForDisplay(CompletionHandler<void(std::optional<WebCore::ShareableBitmap::Handle>&&)>&&);
 +    // The version names the frame to a compositor in the GPU process (#475 step 4).
@@ -149408,7 +149961,7 @@ index 4b705294cee8fcd605b66cf9f59c94103febca86..d98e538bd7ed1fa135675a9d6804694a
  #else
      void prepareForDisplay(CompletionHandler<void()>&&);
  #endif
-@@ -165,6 +192,8 @@ protected:
+@@ -165,6 +198,8 @@ protected:
      using GCGLContext = WebCore::GraphicsContextGLCocoa;
  #elif USE(GBM)
      using GCGLContext = WebCore::GraphicsContextGLGBM;
@@ -149417,10 +149970,14 @@ index 4b705294cee8fcd605b66cf9f59c94103febca86..d98e538bd7ed1fa135675a9d6804694a
  #else
      using GCGLContext = WebCore::GraphicsContextGLEGL;
  #endif
-@@ -195,6 +224,12 @@ protected:
+@@ -195,6 +230,16 @@ protected:
      HashMap<uint32_t, PlatformGLObject> m_objectNames;
      std::optional<uint64_t> m_estimatedMemoryCost WTF_GUARDED_BY_CAPABILITY(workQueue());
      bool m_memoryCostUpdateScheduled WTF_GUARDED_BY_CAPABILITY(workQueue()) { false };
++#if USE(SUMMIT) && OS(ANDROID)
++    uint64_t m_directVersionSummit WTF_GUARDED_BY_CAPABILITY(workQueue()) { 0 };
++    std::optional<WebCore::ProcessIdentifier> m_directProcessSummit WTF_GUARDED_BY_CAPABILITY(workQueue());
++#endif
 +#if USE(SUMMIT) && USE(COORDINATED_GRAPHICS) && !USE(GBM) && !OS(ANDROID)
 +    uint64_t m_displayVersionSummit WTF_GUARDED_BY_CAPABILITY(workQueue()) { 0 };
 +    // Its frames are kept under this until the context goes, whether or not
@@ -149431,10 +149988,10 @@ index 4b705294cee8fcd605b66cf9f59c94103febca86..d98e538bd7ed1fa135675a9d6804694a
  
  
 diff --git a/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContextGL.messages.in b/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContextGL.messages.in
-index 87600333b868794ebeff986cd01a515f21ed3f15..52ec149d1ca44e8e344f445a31af36c074185eb5 100644
+index 87600333b868794ebeff986cd01a515f21ed3f15..4f39285aba5fac308f8984d299abb9b8e06e9ae8 100644
 --- a/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContextGL.messages.in
 +++ b/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContextGL.messages.in
-@@ -40,7 +40,17 @@ messages -> RemoteGraphicsContextGL Stream {
+@@ -40,7 +40,18 @@ messages -> RemoteGraphicsContextGL Stream {
  #if USE(GBM)
      void PrepareForDisplay(Vector<uint64_t> inUseBuffers) -> (uint64_t bufferID, std::optional<WebCore::DMABufBufferAttributes> dmabufAttributes, UnixFileDescriptor fenceFD, Vector<uint64_t> drawingBufferIDs) Synchronous NotStreamEncodableReply
  #endif
@@ -149442,6 +149999,7 @@ index 87600333b868794ebeff986cd01a515f21ed3f15..52ec149d1ca44e8e344f445a31af36c0
 +#if USE(SUMMIT) && USE(COORDINATED_GRAPHICS) && !USE(GBM)
 +#if OS(ANDROID)
 +    void PrepareForDisplay(bool present) -> (std::optional<WebCore::ShareableBitmapHandle> image) Synchronous NotStreamEncodableReply
++    void PrepareForDisplayDirectSummit() -> (std::optional<WebCore::ShareableBitmapHandle> image, uint64_t version, bool isOpaque) ReplyCanDispatchOutOfOrder NotStreamEncodableReply
 +    void PrepareForDisplayAsync(uint8_t slot) -> (std::optional<WebCore::ShareableBitmapHandle> image, bool accelerated, std::optional<RefPtr<AHardwareBuffer>> buffer, UnixFileDescriptor fenceFD) ReplyCanDispatchOutOfOrder NotStreamEncodableReply
 +#endif
 +#if !OS(ANDROID)
@@ -149596,6 +150154,119 @@ index 330d739dc64b6b3af5341fd842bdcfd5d2ff16cc..b9a55ad926094a8aa333c506df3ea9e2
      void CreatePresentationContext(WebKit::WebGPU::PresentationContextDescriptor descriptor, WebKit::WebGPUPresentationContextIdentifier identifier)
      void CreateCompositorIntegration(WebKit::WebGPUCompositorIntegrationIdentifier identifier)
  
+diff --git a/Source/WebKit/GPUProcess/graphics/android/RemoteGraphicsContextGLDirectSummit.cpp b/Source/WebKit/GPUProcess/graphics/android/RemoteGraphicsContextGLDirectSummit.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..5e041c36c360fdcfa2ae0fa68b8b11ef1fc8eca0
+--- /dev/null
++++ b/Source/WebKit/GPUProcess/graphics/android/RemoteGraphicsContextGLDirectSummit.cpp
+@@ -0,0 +1,107 @@
++/*
++ * Copyright (C) 2026 Summit contributors
++ *
++ * Redistribution and use in source and binary forms, with or without
++ * modification, are permitted provided that the following conditions
++ * are met:
++ * 1. Redistributions of source code must retain the above copyright
++ *    notice, this list of conditions and the following disclaimer.
++ * 2. Redistributions in binary form must reproduce the above copyright
++ *    notice, this list of conditions and the following disclaimer in the
++ *    documentation and/or other materials provided with the distribution.
++ *
++ * THIS SOFTWARE IS PROVIDED BY APPLE INC. AND ITS CONTRIBUTORS ``AS IS'' AND
++ * ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
++ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
++ * ARE DISCLAIMED. IN NO EVENT SHALL APPLE INC. OR ITS CONTRIBUTORS BE LIABLE
++ * FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
++ * DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
++ * SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
++ * CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
++ * OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
++ * OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
++ */
++
++#include "config.h"
++
++#if USE(SUMMIT) && OS(ANDROID) && ENABLE(GPU_PROCESS) && ENABLE(WEBGL) && USE(COORDINATED_GRAPHICS)
++
++#include "GPUConnectionToWebProcess.h"
++#include "GPUProcess.h"
++#include "GPUProcessProxyMessages.h"
++#include "RemoteGraphicsContextGL.h"
++#include "StreamConnectionWorkQueue.h"
++#include <WebCore/GraphicsContextGLCoordinated.h>
++#include <cstdlib>
++#include <cstring>
++
++// WebGL frames that go from here to the UI process, past a renderer that may
++// not receive hardware buffers (docs/android.md, #708).
++
++namespace WebKit {
++using namespace WebCore;
++
++static bool directFramesEnabledSummit()
++{
++    static const bool enabled = [] {
++        const char* value = std::getenv("SUMMIT_DIRECT_CANVAS");
++        return !value || std::strcmp(value, "0");
++    }();
++    return enabled;
++}
++
++void RemoteGraphicsContextGL::prepareForDisplayDirectSummit(CompletionHandler<void(std::optional<ShareableBitmap::Handle>&&, uint64_t, bool)>&& completionHandler)
++{
++    assertIsCurrent(workQueue());
++    Ref context = *m_context;
++    context->prepareForDisplay();
++    RefPtr gpuConnection = m_gpuConnectionToWebProcess.get();
++    // The process is the one this connection was made for, whatever the renderer says.
++    if (directFramesEnabledSummit() && gpuConnection && !m_directProcessSummit && gpuConnection->addDirectCanvasSummit())
++        m_directProcessSummit = gpuConnection->webProcessIdentifier();
++    if (m_directProcessSummit) {
++        if (auto frame = context->copyDisplayBufferDirectSummit()) {
++            auto version = ++m_directVersionSummit;
++            std::optional<RefPtr<AHardwareBuffer>> newBuffer;
++            if (frame->newBuffer)
++                newBuffer = WTF::move(frame->newBuffer);
++            protect(GPUProcess::singleton().parentProcessConnection())->send(Messages::GPUProcessProxy::DirectCanvasFrameSummit(*m_directProcessSummit, m_identifier, version, frame->bufferID, WTF::move(newBuffer), frame->size, frame->isOpaque, WTF::move(frame->fence)), 0);
++            return completionHandler(std::nullopt, version, frame->isOpaque);
++        }
++    }
++    prepareForDisplay(false, [completionHandler = WTF::move(completionHandler)](std::optional<ShareableBitmap::Handle>&& image) mutable {
++        completionHandler(WTF::move(image), 0, false);
++    });
++}
++
++void RemoteGraphicsContextGL::releaseDirectBufferSummit(uint64_t bufferID, UnixFileDescriptor&& releaseFence)
++{
++    assertIsMainRunLoop();
++    m_workQueue->dispatch([protectedThis = protect(*this), bufferID, releaseFence = WTF::move(releaseFence)]() mutable {
++        assertIsCurrent(protectedThis->workQueue());
++        if (RefPtr context = protectedThis->m_context)
++            context->releaseDirectBufferSummit(bufferID, WTF::move(releaseFence));
++    });
++}
++
++void RemoteGraphicsContextGL::directFramesGoneSummit()
++{
++    assertIsCurrent(workQueue());
++    if (!m_directProcessSummit)
++        return;
++    if (RefPtr gpuConnection = m_gpuConnectionToWebProcess.get())
++        gpuConnection->removeDirectCanvasSummit();
++    if (RefPtr parentConnection = GPUProcess::singleton().parentProcessConnection())
++        parentConnection->send(Messages::GPUProcessProxy::DirectCanvasGoneSummit(*m_directProcessSummit, m_identifier), 0);
++}
++
++void GPUProcess::releaseDirectCanvasBufferSummit(ProcessIdentifier process, RemoteGraphicsContextGLIdentifier identifier, uint64_t bufferID, UnixFileDescriptor&& releaseFence)
++{
++    RefPtr connection = webProcessConnection(process);
++    if (RefPtr context = connection ? connection->graphicsContextGLSummit(identifier) : nullptr)
++        context->releaseDirectBufferSummit(bufferID, WTF::move(releaseFence));
++}
++
++} // namespace WebKit
++
++#endif
 diff --git a/Source/WebKit/GPUProcess/haiku/GPUProcessHaiku.cpp b/Source/WebKit/GPUProcess/haiku/GPUProcessHaiku.cpp
 new file mode 100644
 index 0000000000000000000000000000000000000000..ccd0bdb47be4c7cfa81dd08b9b7289322dcbaa69
@@ -172382,7 +173053,7 @@ index 0000000000000000000000000000000000000000..9d4fda70772937bacfb1e482e5c694af
 +    set_source_files_properties(NetworkProcess/webtransport/haiku/WebTransportQuicConnectionHaiku.cpp PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
 +endif ()
 diff --git a/Source/WebKit/PlatformWPE.cmake b/Source/WebKit/PlatformWPE.cmake
-index 6ea2ea1999ac27cadef881b9a3be8605fd55e272..51e6eb8792d76f5309d6f5d9739c64b90268edf2 100644
+index 6ea2ea1999ac27cadef881b9a3be8605fd55e272..d91b0facced04f7ceda10f1ed8ca3990f6b06503 100644
 --- a/Source/WebKit/PlatformWPE.cmake
 +++ b/Source/WebKit/PlatformWPE.cmake
 @@ -8,6 +8,11 @@ include(InspectorGResources.cmake)
@@ -172397,7 +173068,7 @@ index 6ea2ea1999ac27cadef881b9a3be8605fd55e272..51e6eb8792d76f5309d6f5d9739c64b9
  if (ENABLE_PDFJS)
      include(PdfJSGResources.cmake)
  endif ()
-@@ -447,6 +452,128 @@ endif ()
+@@ -447,6 +452,141 @@ endif ()
  
  if (ANDROID)
      list(APPEND WebKit_PRIVATE_LIBRARIES Intl::Intl)
@@ -172408,6 +173079,19 @@ index 6ea2ea1999ac27cadef881b9a3be8605fd55e272..51e6eb8792d76f5309d6f5d9739c64b9
 +        list(APPEND WebKit_PRIVATE_LIBRARIES android)
 +    endif ()
 +    if (USE_SUMMIT)
++        # WebGL frames of isolated renderers, shown by the UI process (#708).
++        list(APPEND WebKit_SOURCES
++            GPUProcess/graphics/android/RemoteGraphicsContextGLDirectSummit.cpp
++            UIProcess/android/DirectCanvasSceneSummit.cpp
++            UIProcess/android/DirectCanvasStoreSummit.cpp
++            WebProcess/WebPage/CoordinatedGraphics/android/DirectCanvasLayersSummit.cpp
++        )
++        list(APPEND WebKit_PRIVATE_INCLUDE_DIRECTORIES
++            "${WEBKIT_DIR}/Shared/android"
++            "${WEBKIT_DIR}/UIProcess/android"
++            "${WEBKIT_DIR}/WebProcess/WebPage/CoordinatedGraphics/android"
++        )
++        list(APPEND WebKit_SERIALIZATION_IN_FILES Shared/android/DirectCanvasPlacementSummit.serialization.in)
 +        # ADPF performance hints for the web process's main thread.
 +        list(APPEND WebKit_SOURCES WebProcess/glib/WebProcessPerformanceHintAndroid.cpp)
 +        list(APPEND WebKit_PRIVATE_LIBRARIES android)
@@ -172620,10 +173304,18 @@ index 890464d4fcf984d6441d9e8817ee52cde1795e22..6c8a1ccf58d51c0384e2c32b6937382e
  
      receivers = []
 diff --git a/Source/WebKit/Scripts/webkit/messages.py b/Source/WebKit/Scripts/webkit/messages.py
-index 630b588134260676488e859083e5645a6971265a..176dc9f768b09be25e05ad319c337638c354365f 100644
+index 630b588134260676488e859083e5645a6971265a..b5b12c0ef6e1ab44a28b47ae0a60fc9e809bdb1a 100644
 --- a/Source/WebKit/Scripts/webkit/messages.py
 +++ b/Source/WebKit/Scripts/webkit/messages.py
-@@ -783,6 +783,7 @@ def types_that_cannot_be_forward_declared():
+@@ -171,6 +171,7 @@ def if_swift_enabled(receiver, result, swift_steps, cpp_steps):
+ 
+ def types_that_must_be_moved():
+     return [
++        'Vector<WebKit::DirectCanvasPlacementSummit>',
+         'IPC::ConnectionHandle',
+         'IPC::Signal',
+         'IPC::StreamServerConnectionHandle',
+@@ -783,6 +784,7 @@ def types_that_cannot_be_forward_declared():
          'WebCore::DragApplicationFlags',
          'WebCore::DragEventTargetData',
          'WebCore::FetchOptionsDestination',
@@ -172631,7 +173323,15 @@ index 630b588134260676488e859083e5645a6971265a..176dc9f768b09be25e05ad319c337638
          'WebCore::FileSystemHandleGlobalIdentifier',
          'WebCore::FloatBoxExtent',
          'WebCore::GCGLExtension',
-@@ -894,6 +895,8 @@ def types_that_cannot_be_forward_declared():
+@@ -844,6 +846,7 @@ def types_that_cannot_be_forward_declared():
+         'WebCore::WebLockIdentifier',
+         'WebKit::ActivityStateChangeID',
+         'WebKit::ContentWorldIdentifier',
++        'WebKit::DirectCanvasPlacementSummit',
+         'WebKit::DisplayLinkObserverID',
+         'WebKit::DisplayListRecorderFlushIdentifier',
+         'WebKit::DragOperationResult',
+@@ -894,6 +897,8 @@ def types_that_cannot_be_forward_declared():
          'WebKit::WebExtensionStorageAccessLevel',
          'WebKit::WebExtensionTabParameters',
          'WebKit::WebExtensionTabQueryParameters',
@@ -172640,8 +173340,11 @@ index 630b588134260676488e859083e5645a6971265a..176dc9f768b09be25e05ad319c337638
          'WebKit::WebExtensionWindowParameters',
          'WebKit::WebTransportSessionIdentifier',
          'WebKit::WebUndoStepID',
-@@ -909,7 +912,7 @@ def conditions_for_header(header):
+@@ -907,9 +912,10 @@ def conditions_for_header(header):
+         '"AvailableInputDevices.h"': ["PLATFORM(GTK)", "PLATFORM(WPE)"],
+         '"CoreIPCAuditToken.h"': ["HAVE(AUDIT_TOKEN)"],
          '"DataDetectionResult.h"': ["PLATFORM(COCOA)"],
++        '"DirectCanvasPlacementSummit.h"': ["USE(SUMMIT) && OS(ANDROID) && ENABLE(GPU_PROCESS) && ENABLE(WEBGL)"],
          '"DynamicViewportSizeUpdate.h"': ["PLATFORM(IOS_FAMILY)"],
          '"RendererBufferFormat.h"': ["PLATFORM(GTK)", "PLATFORM(WPE)"],
 -        '"RendererBufferIdentifier.h"': ["PLATFORM(GTK)", "PLATFORM(WPE)"],
@@ -172649,7 +173352,7 @@ index 630b588134260676488e859083e5645a6971265a..176dc9f768b09be25e05ad319c337638
          '"GestureTypes.h"': ["PLATFORM(COCOA)"],
          '"InputMethodState.h"': ["PLATFORM(GTK)", "PLATFORM(WPE)"],
          '"MediaPlaybackTargetContextSerialized.h"': ["ENABLE(WIRELESS_PLAYBACK_TARGET)"],
-@@ -1557,6 +1560,8 @@ def headers_for_type(type, for_implementation_file=False):
+@@ -1557,6 +1563,8 @@ def headers_for_type(type, for_implementation_file=False):
      header_infos_and_types = class_template_headers(type)
  
      special_cases = {
@@ -172658,7 +173361,7 @@ index 630b588134260676488e859083e5645a6971265a..176dc9f768b09be25e05ad319c337638
          'CVPixelBufferRef': ['<WebCore/CVUtilities.h>'],
          'GCGLint': ['<WebCore/GraphicsTypesGL.h>'],
          'GenericPromise::Result': ['<wtf/NativePromise.h>'],
-@@ -2923,18 +2928,33 @@ def message_is_in_process_table(enumerator, process):
+@@ -2923,18 +2931,33 @@ def message_is_in_process_table(enumerator, process):
  
  
  def message_description_initializer(enumerator):
@@ -179614,6 +180317,107 @@ index 1c3148f2f17c68e68f5c4bb688713e888e7a7f7a..4d9f841d164ffbb25cfe4bcfd261b5a9
      WebKit::WebsiteAutoplayPolicy autoplayPolicy;
      WebKit::WebsitePopUpPolicy popUpPolicy;
      WebKit::WebsiteMetaViewportPolicy metaViewportPolicy;
+diff --git a/Source/WebKit/Shared/android/DirectCanvasPlacementSummit.h b/Source/WebKit/Shared/android/DirectCanvasPlacementSummit.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..69e2a6469e00996bca13fc6e2d1c744ae614f7cd
+--- /dev/null
++++ b/Source/WebKit/Shared/android/DirectCanvasPlacementSummit.h
+@@ -0,0 +1,54 @@
++/*
++ * Copyright (C) 2026 Summit contributors
++ *
++ * Redistribution and use in source and binary forms, with or without
++ * modification, are permitted provided that the following conditions
++ * are met:
++ * 1. Redistributions of source code must retain the above copyright
++ *    notice, this list of conditions and the following disclaimer.
++ * 2. Redistributions in binary form must reproduce the above copyright
++ *    notice, this list of conditions and the following disclaimer in the
++ *    documentation and/or other materials provided with the distribution.
++ *
++ * THIS SOFTWARE IS PROVIDED BY APPLE INC. AND ITS CONTRIBUTORS ``AS IS'' AND
++ * ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
++ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
++ * ARE DISCLAIMED. IN NO EVENT SHALL APPLE INC. OR ITS CONTRIBUTORS BE LIABLE
++ * FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
++ * DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
++ * SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
++ * CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
++ * OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
++ * OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
++ */
++
++#pragma once
++
++#if USE(SUMMIT) && OS(ANDROID) && ENABLE(GPU_PROCESS) && ENABLE(WEBGL)
++
++#include "RemoteGraphicsContextGLIdentifier.h"
++#include <WebCore/IntRect.h>
++#include <WebCore/ShareableBitmap.h>
++#include <optional>
++
++namespace WebKit {
++
++// Where the page of a renderer that holds no hardware buffers has a hole, and
++// the name of the WebGL frame to show there (docs/android.md, "WebGL frames
++// shown without the renderer", #708). Pixels of the page's frame. The UI
++// process does not trust any of it: see DirectCanvasesSummit.
++struct DirectCanvasPlacementSummit {
++    RemoteGraphicsContextGLIdentifier context;
++    uint64_t version { 0 };
++    WebCore::IntRect rect;
++    // What the page painted under a canvas that is not opaque: one color (a
++    // premultiplied BGRA pixel) or a bitmap of the size of rect. 0: nothing. The contents come
++    // with a new serial only.
++    uint64_t backdropSerial { 0 };
++    std::optional<uint32_t> backdropColor;
++    std::optional<WebCore::ShareableBitmap::Handle> backdrop;
++};
++
++} // namespace WebKit
++
++#endif
+diff --git a/Source/WebKit/Shared/android/DirectCanvasPlacementSummit.serialization.in b/Source/WebKit/Shared/android/DirectCanvasPlacementSummit.serialization.in
+new file mode 100644
+index 0000000000000000000000000000000000000000..7c0571d02b0186fc9c78c4c75e1de1335e8aebca
+--- /dev/null
++++ b/Source/WebKit/Shared/android/DirectCanvasPlacementSummit.serialization.in
+@@ -0,0 +1,35 @@
++# Copyright (C) 2023 Igalia S.L.
++#
++# Redistribution and use in source and binary forms, with or without
++# modification, are permitted provided that the following conditions
++# are met:
++# 1. Redistributions of source code must retain the above copyright
++#    notice, this list of conditions and the following disclaimer.
++# 2. Redistributions in binary form must reproduce the above copyright
++#    notice, this list of conditions and the following disclaimer in the
++#    documentation and/or other materials provided with the distribution.
++#
++# THIS SOFTWARE IS PROVIDED BY APPLE INC. AND ITS CONTRIBUTORS ``AS IS''
++# AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO,
++# THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR
++# PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL APPLE INC. OR ITS CONTRIBUTORS
++# BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
++# CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
++# SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
++# INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
++# CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
++# ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF
++# THE POSSIBILITY OF SUCH DAMAGE.
++#
++
++
++#if USE(SUMMIT) && OS(ANDROID) && ENABLE(GPU_PROCESS) && ENABLE(WEBGL)
++[RValue] struct WebKit::DirectCanvasPlacementSummit {
++    WebKit::RemoteGraphicsContextGLIdentifier context;
++    uint64_t version;
++    WebCore::IntRect rect;
++    uint64_t backdropSerial;
++    std::optional<uint32_t> backdropColor;
++    std::optional<WebCore::ShareableBitmapHandle> backdrop;
++};
++#endif
 diff --git a/Source/WebKit/Shared/glib/ProcessExecutablePathGLib.cpp b/Source/WebKit/Shared/glib/ProcessExecutablePathGLib.cpp
 index 1447df98b2f523b905a5e9afe65f54fc8b0c04f4..c78101088de56db0e9b50c5bde66e7f33e75faf7 100644
 --- a/Source/WebKit/Shared/glib/ProcessExecutablePathGLib.cpp
@@ -243898,10 +244702,21 @@ index 0000000000000000000000000000000000000000..718b44ab4704b55a54e421da66f9ac63
 +// extension's background page, popups and other extension pages.
 +#include "ExtensionWebViewWPE.h"
 diff --git a/Source/WebKit/UIProcess/GPU/GPUProcessProxy.cpp b/Source/WebKit/UIProcess/GPU/GPUProcessProxy.cpp
-index 433323448347c15dfdd83064f1fec8989aa1a699..fb23da553952e3120938a8084f7462fafb648d46 100644
+index 433323448347c15dfdd83064f1fec8989aa1a699..ce0a71d8e8830065822073a33b967204e7e318fb 100644
 --- a/Source/WebKit/UIProcess/GPU/GPUProcessProxy.cpp
 +++ b/Source/WebKit/UIProcess/GPU/GPUProcessProxy.cpp
-@@ -569,6 +569,15 @@ void GPUProcessProxy::getLaunchOptions(ProcessLauncher::LaunchOptions& launchOpt
+@@ -25,6 +25,10 @@
+ 
+ #include "config.h"
+ #include "GPUProcessProxy.h"
++
++#if USE(SUMMIT) && OS(ANDROID)
++#include "DirectCanvasStoreSummit.h"
++#endif
+ #include <wtf/Borrow.h>
+ 
+ #if ENABLE(GPU_PROCESS)
+@@ -569,6 +573,15 @@ void GPUProcessProxy::getLaunchOptions(ProcessLauncher::LaunchOptions& launchOpt
  {
      launchOptions.processType = ProcessLauncher::ProcessType::GPU;
      AuxiliaryProcessProxy::getLaunchOptions(launchOptions);
@@ -243917,6 +244732,60 @@ index 433323448347c15dfdd83064f1fec8989aa1a699..fb23da553952e3120938a8084f7462fa
  }
  
  void GPUProcessProxy::connectionWillOpen(IPC::Connection&)
+@@ -659,6 +672,10 @@ void GPUProcessProxy::gpuProcessExited(ProcessTerminationReason reason)
+         DisplayCaptureSessionManager::singleton().tabCaptureDidEnd(identifier, consumerIdentifier);
+ #endif
+ 
++#if USE(SUMMIT) && OS(ANDROID) && ENABLE(WEBGL)
++    DirectCanvasStoreSummit::singleton().gpuProcessExited();
++#endif
++
+     if (keptAliveGPUProcessProxy() == this)
+         keptAliveGPUProcessProxy() = nullptr;
+     if (singleton() == this)
+diff --git a/Source/WebKit/UIProcess/GPU/GPUProcessProxy.h b/Source/WebKit/UIProcess/GPU/GPUProcessProxy.h
+index e1f00edcd6eea961d1deaa9880ec78af1199e2c9..6d9c7d00e625a7421d532876067225034fd7745c 100644
+--- a/Source/WebKit/UIProcess/GPU/GPUProcessProxy.h
++++ b/Source/WebKit/UIProcess/GPU/GPUProcessProxy.h
+@@ -32,6 +32,11 @@
+ #include "ImageBufferBackendHandle.h"
+ #include "ProcessLauncher.h"
+ #include "ProcessThrottler.h"
++#if USE(SUMMIT) && OS(ANDROID)
++#include "RemoteGraphicsContextGLIdentifier.h"
++#include <wtf/android/RefPtrAndroid.h>
++#include <wtf/unix/UnixFileDescriptor.h>
++#endif
+ #include <WebCore/ColorSpace.h>
+ #include "RemoteSnapshotIdentifier.h"
+ #include "TabCaptureWindowConsumerIdentifier.h"
+@@ -266,6 +271,10 @@ private:
+ 
+     void terminateWebProcess(WebCore::ProcessIdentifier, IPC::MessageName);
+     void processIsReadyToExit();
++#if USE(SUMMIT) && OS(ANDROID) && ENABLE(WEBGL)
++    void directCanvasFrameSummit(WebCore::ProcessIdentifier, RemoteGraphicsContextGLIdentifier, uint64_t version, uint64_t bufferID, std::optional<RefPtr<AHardwareBuffer>>&&, WebCore::IntSize, bool isOpaque, UnixFileDescriptor&&);
++    void directCanvasGoneSummit(WebCore::ProcessIdentifier, RemoteGraphicsContextGLIdentifier);
++#endif
+     void shutdownPreventingScopeCountDidChange(RefCounterEvent);
+     void terminateIdleProcess();
+ 
+diff --git a/Source/WebKit/UIProcess/GPU/GPUProcessProxy.messages.in b/Source/WebKit/UIProcess/GPU/GPUProcessProxy.messages.in
+index bd8a4954d69043f08225bccb2bad0b7505bcdac6..0f0aa38bbd9db6d12b9dad495e5388832dc5cac6 100644
+--- a/Source/WebKit/UIProcess/GPU/GPUProcessProxy.messages.in
++++ b/Source/WebKit/UIProcess/GPU/GPUProcessProxy.messages.in
+@@ -56,6 +56,11 @@ messages -> GPUProcessProxy {
+     TabCaptureDidEnd(WebKit::TabCaptureWindowIdentifier identifier, WebKit::TabCaptureWindowConsumerIdentifier consumerIdentifier)
+ #endif
+ 
++#if USE(SUMMIT) && OS(ANDROID) && ENABLE(WEBGL)
++    DirectCanvasFrameSummit(WebCore::ProcessIdentifier process, WebKit::RemoteGraphicsContextGLIdentifier context, uint64_t version, uint64_t bufferID, std::optional<RefPtr<AHardwareBuffer>> newBuffer, WebCore::IntSize size, bool isOpaque, UnixFileDescriptor fence)
++    DirectCanvasGoneSummit(WebCore::ProcessIdentifier process, WebKit::RemoteGraphicsContextGLIdentifier context)
++#endif
++
+     ProcessIsReadyToExit()
+     TerminateWebProcess(WebCore::ProcessIdentifier webProcessIdentifier, enum:uint16_t IPC::MessageName invalidMessageName)
+ }
 diff --git a/Source/WebKit/UIProcess/Gamepad/UIGamepadProvider.cpp b/Source/WebKit/UIProcess/Gamepad/UIGamepadProvider.cpp
 index 3747e103b22b0f5f655009ba4ad1d246c42164b5..e5dc0014f0ab581d45ba87a473e2f252f863459c 100644
 --- a/Source/WebKit/UIProcess/Gamepad/UIGamepadProvider.cpp
@@ -256479,11 +257348,657 @@ index f25e8e7424fc50a94bd5200a6b64b95a06c0b26e..7226d2b36dcbaa4d784168853dee9993
  }
  
  void WebsiteDataStore::setNetworkProxySettings(WebCore::SoupNetworkProxySettings&& settings)
+diff --git a/Source/WebKit/UIProcess/android/DirectCanvasSceneSummit.cpp b/Source/WebKit/UIProcess/android/DirectCanvasSceneSummit.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..1be190fc277e27dea944e95c32fc684a8b250410
+--- /dev/null
++++ b/Source/WebKit/UIProcess/android/DirectCanvasSceneSummit.cpp
+@@ -0,0 +1,225 @@
++/*
++ * Copyright (C) 2026 Summit contributors
++ *
++ * Redistribution and use in source and binary forms, with or without
++ * modification, are permitted provided that the following conditions
++ * are met:
++ * 1. Redistributions of source code must retain the above copyright
++ *    notice, this list of conditions and the following disclaimer.
++ * 2. Redistributions in binary form must reproduce the above copyright
++ *    notice, this list of conditions and the following disclaimer in the
++ *    documentation and/or other materials provided with the distribution.
++ *
++ * THIS SOFTWARE IS PROVIDED BY APPLE INC. AND ITS CONTRIBUTORS ``AS IS'' AND
++ * ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
++ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
++ * ARE DISCLAIMED. IN NO EVENT SHALL APPLE INC. OR ITS CONTRIBUTORS BE LIABLE
++ * FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
++ * DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
++ * SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
++ * CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
++ * OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
++ * OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
++ */
++
++#include "config.h"
++#include "DirectCanvasSceneSummit.h"
++
++#if USE(SUMMIT) && OS(ANDROID) && ENABLE(GPU_PROCESS) && ENABLE(WEBGL)
++
++#include <WebCore/ShareableBitmap.h>
++#include <android/hardware_buffer.h>
++#include <poll.h>
++#include <unistd.h>
++#include <wpe/wpe-platform.h>
++#include <wtf/MonotonicTime.h>
++#include <wtf/glib/GRefPtr.h>
++#include <wtf/glib/GUniquePtr.h>
++
++WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_BEGIN
++#include <skia/core/SkCanvas.h>
++#include <skia/core/SkImage.h>
++#include <skia/core/SkPixmap.h>
++WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_END
++
++namespace WebKit {
++using namespace WebCore;
++
++static constexpr size_t maxCanvases = 8;
++static constexpr int maxSide = 16384;
++static constexpr int maxOffset = 32768;
++static constexpr int64_t maxBackdropArea = 16 * 1024 * 1024; // Of all canvases of a page together.
++
++static bool isValidRect(const IntRect& rect)
++{
++    return rect.width() > 0 && rect.height() > 0 && rect.width() <= maxSide && rect.height() <= maxSide
++        && rect.x() >= -maxOffset && rect.x() <= maxOffset && rect.y() >= -maxOffset && rect.y() <= maxOffset;
++}
++
++const DirectCanvasSceneSummit::Entry* DirectCanvasSceneSummit::find(const Vector<Entry>& entries, RemoteGraphicsContextGLIdentifier context)
++{
++    auto index = entries.findIf([&](auto& entry) { return entry.context == context; });
++    return index == notFound ? nullptr : &entries[index];
++}
++
++// Each content is written once, before it is shown, so it needs no fences.
++RefPtr<AHardwareBuffer> DirectCanvasSceneSummit::createBackdrop(DirectCanvasPlacementSummit& placement)
++{
++    IntSize size { 1, 1 };
++    RefPtr<ShareableBitmap> bitmap;
++    if (!placement.backdropColor) {
++        size = placement.rect.size();
++        bitmap = ShareableBitmap::create(WTF::move(*placement.backdrop), SharedMemory::Protection::ReadOnly);
++        const size_t rowBytes = static_cast<size_t>(size.width()) * 4;
++        if (!bitmap || bitmap->size() != size || bitmap->bytesPerRow() < rowBytes
++            || bitmap->span().size() < bitmap->bytesPerRow() * (size.height() - 1) + rowBytes)
++            return nullptr;
++    }
++
++    AHardwareBuffer_Desc desc { };
++    desc.width = size.width();
++    desc.height = size.height();
++    desc.layers = 1;
++    desc.format = AHARDWAREBUFFER_FORMAT_R8G8B8A8_UNORM;
++    desc.usage = AHARDWAREBUFFER_USAGE_CPU_WRITE_OFTEN | AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE | AHARDWAREBUFFER_USAGE_COMPOSER_OVERLAY;
++    AHardwareBuffer* raw = nullptr;
++    if (AHardwareBuffer_allocate(&desc, &raw)) {
++        desc.usage &= ~AHARDWAREBUFFER_USAGE_COMPOSER_OVERLAY;
++        if (AHardwareBuffer_allocate(&desc, &raw))
++            return nullptr;
++    }
++    RefPtr buffer = adoptRef(raw);
++    AHardwareBuffer_describe(raw, &desc);
++    void* address = nullptr;
++    if (AHardwareBuffer_lock(raw, AHARDWAREBUFFER_USAGE_CPU_WRITE_OFTEN, -1, nullptr, &address))
++        return nullptr;
++    auto toRGBA = [](uint32_t pixel) {
++        return (pixel & 0xff00ff00) | ((pixel >> 16) & 0xff) | ((pixel & 0xff) << 16);
++    };
++    for (int y = 0; y < size.height(); ++y) {
++        auto to = unsafeMakeSpan(static_cast<uint32_t*>(address) + static_cast<size_t>(y) * desc.stride, size.width());
++        if (!bitmap) {
++            to[0] = toRGBA(*placement.backdropColor);
++            continue;
++        }
++        auto from = spanReinterpretCast<const uint32_t>(bitmap->span().subspan(y * bitmap->bytesPerRow(), to.size_bytes()));
++        for (size_t x = 0; x < to.size(); ++x)
++            to[x] = toRGBA(from[x]);
++    }
++    if (AHardwareBuffer_unlock(raw, nullptr))
++        return nullptr;
++    return buffer;
++}
++
++void DirectCanvasSceneSummit::update(Vector<DirectCanvasPlacementSummit>&& placements)
++{
++    Vector<Entry> entries;
++    const auto& known = m_next ? *m_next : m_entries;
++    int64_t backdropArea = 0;
++    for (auto& placement : placements) {
++        if (entries.size() == maxCanvases)
++            break;
++        if (!placement.version || !isValidRect(placement.rect) || find(entries, placement.context))
++            continue;
++        Entry entry { placement.context, placement.version, placement.rect, placement.backdropSerial, nullptr, nullptr };
++        // Checked before anything is allocated, and for the ones kept too.
++        if (placement.backdropSerial && !placement.backdropColor)
++            backdropArea += static_cast<int64_t>(placement.rect.width()) * placement.rect.height();
++        if (placement.backdropSerial && backdropArea <= maxBackdropArea) {
++            if (placement.backdropColor || placement.backdrop)
++                entry.backdrop = createBackdrop(placement);
++            else if (auto* previous = find(known, placement.context); previous && previous->backdropSerial == placement.backdropSerial)
++                entry.backdrop = previous->backdrop;
++        }
++        entries.append(WTF::move(entry));
++    }
++    m_next = WTF::move(entries);
++}
++
++bool DirectCanvasSceneSummit::resolve(ProcessIdentifier process, bool canWait)
++{
++    if (!m_next)
++        return true;
++    for (auto& entry : *m_next) {
++        entry.frame = DirectCanvasStoreSummit::singleton().frame(process, entry.context, entry.version);
++        if (entry.frame)
++            continue;
++        // The GPU process may be gone, or the context: the last frame stays.
++        auto* shown = find(m_entries, entry.context);
++        if (shown && shown->frame && (shown->frame->version() >= entry.version || !canWait))
++            entry.frame = shown->frame;
++        else if (canWait)
++            return false;
++    }
++    m_next->removeAllMatching([](auto& entry) { return !entry.frame; });
++    return true;
++}
++
++void DirectCanvasSceneSummit::show(WPEBuffer* buffer, const SummitFrameDone* canvasesOnly, NOESCAPE const Function<void()>& render)
++{
++    if (m_next)
++        m_entries = *std::exchange(m_next, std::nullopt);
++    if (m_entries.isEmpty() && !canvasesOnly) {
++        render();
++        return;
++    }
++    auto canvases = m_entries.map([](auto& entry) {
++        auto& frame = *entry.frame;
++        return SummitDirectCanvas { entry.context.toUInt64(), &frame, frame.buffer(), frame.size().width(), frame.size().height(), frame.isOpaque(),
++            entry.rect.x(), entry.rect.y(), entry.rect.width(), entry.rect.height(), frame.isOpaque() ? nullptr : entry.backdrop.get(), entry.backdropSerial };
++    });
++    SummitDirectCanvases data { sizeof(SummitDirectCanvases), static_cast<uint32_t>(canvases.size()), canvases.span().data(),
++        [](void* frame) { static_cast<DirectCanvasFrame*>(frame)->ref(); },
++        [](void* frame) { static_cast<DirectCanvasFrame*>(frame)->deref(); },
++        [](void* frame) { return static_cast<DirectCanvasFrame*>(frame)->duplicateDrawFence(); },
++        [](void* frame, int fence) { static_cast<DirectCanvasFrame*>(frame)->setReleaseFence(UnixFileDescriptor { fence, UnixFileDescriptor::Adopt }); },
++        canvasesOnly };
++    g_object_set_data(G_OBJECT(buffer), "summit-direct-canvases", &data);
++    render();
++    g_object_set_data(G_OBJECT(buffer), "summit-direct-canvases", nullptr);
++}
++
++sk_sp<SkSurface> DirectCanvasSceneSummit::compose(WPEDisplay* display, const SkPixmap& page) const
++{
++    if (m_entries.isEmpty())
++        return nullptr;
++    auto surface = SkSurfaces::Raster(page.info());
++    if (!surface)
++        return nullptr;
++    auto* canvas = surface->getCanvas();
++    canvas->clear(SK_ColorTRANSPARENT);
++    auto draw = [&](AHardwareBuffer* hardwareBuffer, const IntRect& rect, bool isOpaque, bool isBottomUp) {
++        GRefPtr<WPEBuffer> buffer = adoptGRef(WPE_BUFFER(wpe_buffer_android_new(display, hardwareBuffer)));
++        GUniqueOutPtr<GError> error;
++        auto* pixels = wpe_buffer_import_to_pixels(buffer.get(), &error.outPtr()); // The buffer's own.
++        if (!pixels)
++            return;
++        auto info = SkImageInfo::Make(wpe_buffer_get_width(buffer.get()), wpe_buffer_get_height(buffer.get()), kRGBA_8888_SkColorType, isOpaque ? kOpaque_SkAlphaType : kPremul_SkAlphaType, page.info().refColorSpace());
++        if (g_bytes_get_size(pixels) < info.computeMinByteSize())
++            return;
++        auto image = SkImages::RasterFromPixmap(SkPixmap(info, g_bytes_get_data(pixels, nullptr), info.minRowBytes()), nullptr, nullptr);
++        canvas->save();
++        canvas->translate(rect.x(), isBottomUp ? rect.maxY() : rect.y());
++        canvas->scale(1, isBottomUp ? -1 : 1);
++        canvas->drawImageRect(image, SkRect::MakeWH(rect.width(), rect.height()), SkSamplingOptions(SkFilterMode::kLinear));
++        canvas->restore();
++    };
++    // For all of them: a renderer can keep the GPU busy for as long as it likes.
++    const auto deadline = MonotonicTime::now() + 100_ms;
++    for (auto& entry : m_entries) {
++        if (entry.backdrop && !entry.frame->isOpaque())
++            draw(entry.backdrop.get(), entry.rect, false, false);
++        if (int fence = entry.frame->duplicateDrawFence(); fence != -1) {
++            pollfd descriptor { fence, POLLIN, 0 };
++            poll(&descriptor, 1, std::max(0, (deadline - MonotonicTime::now()).millisecondsAs<int>()));
++            close(fence);
++        }
++        draw(entry.frame->buffer(), entry.rect, entry.frame->isOpaque(), true);
++    }
++    canvas->drawImage(SkImages::RasterFromPixmap(page, nullptr, nullptr), 0, 0);
++    return surface;
++}
++
++} // namespace WebKit
++
++#endif
+diff --git a/Source/WebKit/UIProcess/android/DirectCanvasSceneSummit.h b/Source/WebKit/UIProcess/android/DirectCanvasSceneSummit.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..188515f57a5ef62bd9a2e7255c8e416a8d33df97
+--- /dev/null
++++ b/Source/WebKit/UIProcess/android/DirectCanvasSceneSummit.h
+@@ -0,0 +1,112 @@
++/*
++ * Copyright (C) 2026 Summit contributors
++ *
++ * Redistribution and use in source and binary forms, with or without
++ * modification, are permitted provided that the following conditions
++ * are met:
++ * 1. Redistributions of source code must retain the above copyright
++ *    notice, this list of conditions and the following disclaimer.
++ * 2. Redistributions in binary form must reproduce the above copyright
++ *    notice, this list of conditions and the following disclaimer in the
++ *    documentation and/or other materials provided with the distribution.
++ *
++ * THIS SOFTWARE IS PROVIDED BY APPLE INC. AND ITS CONTRIBUTORS ``AS IS'' AND
++ * ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
++ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
++ * ARE DISCLAIMED. IN NO EVENT SHALL APPLE INC. OR ITS CONTRIBUTORS BE LIABLE
++ * FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
++ * DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
++ * SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
++ * CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
++ * OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
++ * OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
++ */
++
++#pragma once
++
++#if USE(SUMMIT) && OS(ANDROID) && ENABLE(GPU_PROCESS) && ENABLE(WEBGL)
++
++#include "DirectCanvasPlacementSummit.h"
++#include "DirectCanvasStoreSummit.h"
++#include <WebCore/ProcessIdentifier.h>
++
++WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_BEGIN
++#include <skia/core/SkSurface.h>
++WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_END
++
++typedef struct _WPEBuffer WPEBuffer;
++typedef struct _WPEDisplay WPEDisplay;
++class SkPixmap;
++
++namespace WebKit {
++
++struct SummitFrameDone;
++
++// What a page's WPEBuffer carries as "summit-direct-canvases" while the view
++// renders it; wpeview's CanvasLayers.h declares the same layout. Frames are
++// referenced and released through the functions, on any thread. The release
++// fence belongs to the function that takes it, the draw fence to its caller.
++struct SummitDirectCanvas {
++    uint64_t id;
++    void* frame;
++    AHardwareBuffer* buffer; // Its first row is the canvas's last.
++    int width;
++    int height;
++    bool isOpaque;
++    int x;
++    int y;
++    int displayWidth;
++    int displayHeight;
++    AHardwareBuffer* backdrop; // Null: nothing under the canvas.
++    uint64_t backdropSerial;
++};
++struct SummitDirectCanvases {
++    uint32_t structSize;
++    uint32_t count;
++    const SummitDirectCanvas* canvases; // From back to front.
++    void (*refFrame)(void*);
++    void (*unrefFrame)(void*);
++    int (*duplicateDrawFence)(void*);
++    void (*setReleaseFence)(void*, int);
++    // Not null: the page's buffer is the one shown, only canvases changed.
++    // The view reports the frame here, not through its signals.
++    const SummitFrameDone* canvasesOnly;
++};
++
++// The canvases under the holes of one page (#708). The page's web process says
++// where they are, and is not trusted: update() checks what it says, and
++// resolve() takes frames of that process's own contexts alone.
++class DirectCanvasSceneSummit {
++    WTF_DEPRECATED_MAKE_FAST_ALLOCATED(DirectCanvasSceneSummit);
++public:
++    // For the next frame of the page.
++    void update(Vector<DirectCanvasPlacementSummit>&&);
++    bool hasUpdate() const { return !!m_next; }
++    // Finds the frames of the update. False: one has not arrived yet.
++    bool resolve(WebCore::ProcessIdentifier, bool canWait);
++
++    // Makes the resolved update current, and calls the function while the buffer carries the canvases.
++    void show(WPEBuffer*, const SummitFrameDone* canvasesOnly, NOESCAPE const Function<void()>&);
++
++    // The page as it is on the screen. Null if there are no canvases.
++    sk_sp<SkSurface> compose(WPEDisplay*, const SkPixmap& page) const;
++
++private:
++    struct Entry {
++        RemoteGraphicsContextGLIdentifier context;
++        uint64_t version { 0 };
++        WebCore::IntRect rect;
++        uint64_t backdropSerial { 0 };
++        RefPtr<AHardwareBuffer> backdrop;
++        RefPtr<DirectCanvasFrame> frame;
++    };
++    static const Entry* find(const Vector<Entry>&, RemoteGraphicsContextGLIdentifier);
++    static RefPtr<AHardwareBuffer> createBackdrop(DirectCanvasPlacementSummit&);
++
++    Vector<Entry> m_entries;
++    std::optional<Vector<Entry>> m_next;
++};
++
++} // namespace WebKit
++
++#endif
+diff --git a/Source/WebKit/UIProcess/android/DirectCanvasStoreSummit.cpp b/Source/WebKit/UIProcess/android/DirectCanvasStoreSummit.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..e704afe8c8b8b414eafe6da54ebfdedb540c20bc
+--- /dev/null
++++ b/Source/WebKit/UIProcess/android/DirectCanvasStoreSummit.cpp
+@@ -0,0 +1,173 @@
++/*
++ * Copyright (C) 2026 Summit contributors
++ *
++ * Redistribution and use in source and binary forms, with or without
++ * modification, are permitted provided that the following conditions
++ * are met:
++ * 1. Redistributions of source code must retain the above copyright
++ *    notice, this list of conditions and the following disclaimer.
++ * 2. Redistributions in binary form must reproduce the above copyright
++ *    notice, this list of conditions and the following disclaimer in the
++ *    documentation and/or other materials provided with the distribution.
++ *
++ * THIS SOFTWARE IS PROVIDED BY APPLE INC. AND ITS CONTRIBUTORS ``AS IS'' AND
++ * ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
++ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
++ * ARE DISCLAIMED. IN NO EVENT SHALL APPLE INC. OR ITS CONTRIBUTORS BE LIABLE
++ * FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
++ * DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
++ * SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
++ * CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
++ * OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
++ * OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
++ */
++
++#include "config.h"
++#include "DirectCanvasStoreSummit.h"
++
++#if USE(SUMMIT) && OS(ANDROID) && ENABLE(GPU_PROCESS) && ENABLE(WEBGL)
++
++#include "Connection.h"
++#include "GPUProcessMessages.h"
++#include "GPUProcessProxy.h"
++#include <android/hardware_buffer.h>
++#include <wtf/MainThread.h>
++
++namespace WebKit {
++using namespace WebCore;
++
++Ref<DirectCanvasFrame> DirectCanvasFrame::create(Ref<IPC::Connection>&& connection, ProcessIdentifier process, RemoteGraphicsContextGLIdentifier context, uint64_t version, uint64_t bufferID, RefPtr<AHardwareBuffer>&& buffer, const IntSize& size, bool isOpaque, UnixFileDescriptor&& fence)
++{
++    return adoptRef(*new DirectCanvasFrame(WTF::move(connection), process, context, version, bufferID, WTF::move(buffer), size, isOpaque, WTF::move(fence)));
++}
++
++DirectCanvasFrame::DirectCanvasFrame(Ref<IPC::Connection>&& connection, ProcessIdentifier process, RemoteGraphicsContextGLIdentifier context, uint64_t version, uint64_t bufferID, RefPtr<AHardwareBuffer>&& buffer, const IntSize& size, bool isOpaque, UnixFileDescriptor&& fence)
++    : m_gpuProcessConnection(WTF::move(connection))
++    , m_process(process)
++    , m_context(context)
++    , m_version(version)
++    , m_bufferID(bufferID)
++    , m_buffer(WTF::move(buffer))
++    , m_size(size)
++    , m_isOpaque(isOpaque)
++    , m_drawFence(WTF::move(fence))
++{
++}
++
++DirectCanvasFrame::~DirectCanvasFrame()
++{
++    // To the process that made it. If that one is gone, so is its buffer pool.
++    UnixFileDescriptor releaseFence;
++    {
++        Locker locker { m_lock };
++        releaseFence = std::exchange(m_releaseFence, { });
++    }
++    m_gpuProcessConnection->send(Messages::GPUProcess::ReleaseDirectCanvasBufferSummit(m_process, m_context, m_bufferID, WTF::move(releaseFence)), 0);
++}
++
++int DirectCanvasFrame::duplicateDrawFence() const
++{
++    return m_drawFence ? m_drawFence.duplicate().release() : -1;
++}
++
++void DirectCanvasFrame::setReleaseFence(UnixFileDescriptor&& fence)
++{
++    Locker locker { m_lock };
++    m_releaseFence = WTF::move(fence);
++}
++
++DirectCanvasStoreSummit& DirectCanvasStoreSummit::singleton()
++{
++    ASSERT(isMainRunLoop());
++    static NeverDestroyed<DirectCanvasStoreSummit> store;
++    return store;
++}
++
++void DirectCanvasStoreSummit::addFrame(Ref<IPC::Connection>&& connection, ProcessIdentifier process, RemoteGraphicsContextGLIdentifier identifier, uint64_t version, uint64_t bufferID, RefPtr<AHardwareBuffer>&& newBuffer, const IntSize& size, bool isOpaque, UnixFileDescriptor&& fence)
++{
++    if (!bufferID || size.isEmpty())
++        return;
++    auto& context = m_processes.ensure(process, [] { return HashMap<RemoteGraphicsContextGLIdentifier, Context> { }; }).iterator->value.ensure(identifier, [] { return Context { }; }).iterator->value;
++    if (context.size != size) {
++        // The buffers of another size are not drawn into again. What shows one holds it.
++        context.buffers.clear();
++        context.size = size;
++    }
++    if (newBuffer)
++        context.buffers.set(bufferID, WTF::move(newBuffer));
++    RefPtr buffer = context.buffers.get(bufferID);
++    if (!buffer)
++        return;
++    AHardwareBuffer_Desc description { };
++    AHardwareBuffer_describe(buffer.get(), &description);
++    if (description.width != static_cast<uint32_t>(size.width()) || description.height != static_cast<uint32_t>(size.height()))
++        return;
++    // One the page may name still, one it is about to name.
++    while (context.frames.size() > 1)
++        context.frames.removeAt(0);
++    context.frames.append(DirectCanvasFrame::create(WTF::move(connection), process, identifier, version, bufferID, WTF::move(buffer), size, isOpaque, WTF::move(fence)));
++
++    // Each once. One may wait again, or end the wait of another.
++    for (auto owner : m_waiting.map([](auto& waiting) { return waiting.first; })) {
++        auto index = m_waiting.findIf([&](auto& waiting) { return waiting.first == owner; });
++        if (index == notFound)
++            continue;
++        auto function = WTF::move(m_waiting[index].second);
++        m_waiting.removeAt(index);
++        function();
++    }
++}
++
++void DirectCanvasStoreSummit::removeContext(ProcessIdentifier process, RemoteGraphicsContextGLIdentifier identifier)
++{
++    auto iterator = m_processes.find(process);
++    if (iterator == m_processes.end())
++        return;
++    iterator->value.remove(identifier);
++    if (iterator->value.isEmpty())
++        m_processes.remove(iterator);
++}
++
++void DirectCanvasStoreSummit::gpuProcessExited()
++{
++    m_processes.clear();
++}
++
++RefPtr<DirectCanvasFrame> DirectCanvasStoreSummit::frame(ProcessIdentifier process, RemoteGraphicsContextGLIdentifier identifier, uint64_t version)
++{
++    auto contexts = m_processes.find(process);
++    if (contexts == m_processes.end())
++        return nullptr;
++    auto context = contexts->value.find(identifier);
++    if (context == contexts->value.end())
++        return nullptr;
++    auto& frames = context->value.frames;
++    while (!frames.isEmpty() && frames.first()->version() < version)
++        frames.removeAt(0);
++    return frames.isEmpty() ? nullptr : RefPtr { frames.first().ptr() };
++}
++
++void DirectCanvasStoreSummit::whenNextFrameArrives(uintptr_t owner, Function<void()>&& function)
++{
++    stopWaiting(owner);
++    m_waiting.append({ owner, WTF::move(function) });
++}
++
++void DirectCanvasStoreSummit::stopWaiting(uintptr_t owner)
++{
++    m_waiting.removeAllMatching([&](auto& waiting) { return waiting.first == owner; });
++}
++
++void GPUProcessProxy::directCanvasFrameSummit(ProcessIdentifier process, RemoteGraphicsContextGLIdentifier context, uint64_t version, uint64_t bufferID, std::optional<RefPtr<AHardwareBuffer>>&& newBuffer, IntSize size, bool isOpaque, UnixFileDescriptor&& fence)
++{
++    DirectCanvasStoreSummit::singleton().addFrame(protect(connection()), process, context, version, bufferID, newBuffer ? WTF::move(*newBuffer) : nullptr, size, isOpaque, WTF::move(fence));
++}
++
++void GPUProcessProxy::directCanvasGoneSummit(ProcessIdentifier process, RemoteGraphicsContextGLIdentifier context)
++{
++    DirectCanvasStoreSummit::singleton().removeContext(process, context);
++}
++
++} // namespace WebKit
++
++#endif
+diff --git a/Source/WebKit/UIProcess/android/DirectCanvasStoreSummit.h b/Source/WebKit/UIProcess/android/DirectCanvasStoreSummit.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..3372650b145272f8cf2ad6cb1b04de56e72571ab
+--- /dev/null
++++ b/Source/WebKit/UIProcess/android/DirectCanvasStoreSummit.h
+@@ -0,0 +1,112 @@
++/*
++ * Copyright (C) 2026 Summit contributors
++ *
++ * Redistribution and use in source and binary forms, with or without
++ * modification, are permitted provided that the following conditions
++ * are met:
++ * 1. Redistributions of source code must retain the above copyright
++ *    notice, this list of conditions and the following disclaimer.
++ * 2. Redistributions in binary form must reproduce the above copyright
++ *    notice, this list of conditions and the following disclaimer in the
++ *    documentation and/or other materials provided with the distribution.
++ *
++ * THIS SOFTWARE IS PROVIDED BY APPLE INC. AND ITS CONTRIBUTORS ``AS IS'' AND
++ * ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
++ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
++ * ARE DISCLAIMED. IN NO EVENT SHALL APPLE INC. OR ITS CONTRIBUTORS BE LIABLE
++ * FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
++ * DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
++ * SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
++ * CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
++ * OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
++ * OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
++ */
++
++#pragma once
++
++#if USE(SUMMIT) && OS(ANDROID) && ENABLE(GPU_PROCESS) && ENABLE(WEBGL)
++
++#include "RemoteGraphicsContextGLIdentifier.h"
++#include <WebCore/IntSize.h>
++#include <WebCore/ProcessIdentifier.h>
++#include <wtf/Function.h>
++#include <wtf/HashMap.h>
++#include <wtf/Lock.h>
++#include <wtf/NeverDestroyed.h>
++#include <wtf/ThreadSafeRefCounted.h>
++#include <wtf/Vector.h>
++#include <wtf/android/RefPtrAndroid.h>
++#include <wtf/unix/UnixFileDescriptor.h>
++
++namespace IPC {
++class Connection;
++}
++
++namespace WebKit {
++
++// A WebGL frame the GPU process sent here (#708). Whoever shows it holds a
++// reference; with the last one the buffer goes back to the GPU process, with
++// the fence of the display that read it.
++class DirectCanvasFrame final : public ThreadSafeRefCounted<DirectCanvasFrame> {
++public:
++    static Ref<DirectCanvasFrame> create(Ref<IPC::Connection>&&, WebCore::ProcessIdentifier, RemoteGraphicsContextGLIdentifier, uint64_t version, uint64_t bufferID, RefPtr<AHardwareBuffer>&&, const WebCore::IntSize&, bool isOpaque, UnixFileDescriptor&&);
++    ~DirectCanvasFrame();
++
++    uint64_t version() const { return m_version; }
++    AHardwareBuffer* buffer() const { return m_buffer.get(); }
++    const WebCore::IntSize& size() const LIFETIME_BOUND { return m_size; }
++    bool isOpaque() const { return m_isOpaque; }
++    int duplicateDrawFence() const;
++    void setReleaseFence(UnixFileDescriptor&&); // Any thread.
++
++private:
++    DirectCanvasFrame(Ref<IPC::Connection>&&, WebCore::ProcessIdentifier, RemoteGraphicsContextGLIdentifier, uint64_t, uint64_t, RefPtr<AHardwareBuffer>&&, const WebCore::IntSize&, bool, UnixFileDescriptor&&);
++
++    const Ref<IPC::Connection> m_gpuProcessConnection;
++    const WebCore::ProcessIdentifier m_process;
++    const RemoteGraphicsContextGLIdentifier m_context;
++    const uint64_t m_version;
++    const uint64_t m_bufferID;
++    const RefPtr<AHardwareBuffer> m_buffer;
++    const WebCore::IntSize m_size;
++    const bool m_isOpaque;
++    const UnixFileDescriptor m_drawFence;
++    Lock m_lock;
++    UnixFileDescriptor m_releaseFence WTF_GUARDED_BY_LOCK(m_lock);
++};
++
++// The frames not replaced yet, by the web process whose WebGL drew them and
++// its context. A page is given frames of its own web process alone, as the UI
++// process knows that process: nothing a renderer sends selects the process.
++class DirectCanvasStoreSummit {
++    WTF_MAKE_NONCOPYABLE(DirectCanvasStoreSummit);
++public:
++    static DirectCanvasStoreSummit& singleton();
++
++    void addFrame(Ref<IPC::Connection>&&, WebCore::ProcessIdentifier, RemoteGraphicsContextGLIdentifier, uint64_t version, uint64_t bufferID, RefPtr<AHardwareBuffer>&& newBuffer, const WebCore::IntSize&, bool isOpaque, UnixFileDescriptor&&);
++    void removeContext(WebCore::ProcessIdentifier, RemoteGraphicsContextGLIdentifier);
++    void gpuProcessExited();
++
++    // The frame of this version, or the oldest newer one. Gives older ones back. Null if there is none yet.
++    RefPtr<DirectCanvasFrame> frame(WebCore::ProcessIdentifier, RemoteGraphicsContextGLIdentifier, uint64_t version);
++
++    // Called once, with the next frame that comes.
++    void whenNextFrameArrives(uintptr_t owner, Function<void()>&&);
++    void stopWaiting(uintptr_t owner);
++
++private:
++    friend class NeverDestroyed<DirectCanvasStoreSummit>;
++    DirectCanvasStoreSummit() = default;
++
++    struct Context {
++        Vector<Ref<DirectCanvasFrame>> frames; // Oldest first.
++        HashMap<uint64_t, RefPtr<AHardwareBuffer>> buffers;
++        WebCore::IntSize size;
++    };
++    HashMap<WebCore::ProcessIdentifier, HashMap<RemoteGraphicsContextGLIdentifier, Context>> m_processes;
++    Vector<std::pair<uintptr_t, Function<void()>>> m_waiting;
++};
++
++} // namespace WebKit
++
++#endif
 diff --git a/Source/WebKit/UIProcess/glib/AcceleratedBackingStore.messages.in b/Source/WebKit/UIProcess/glib/AcceleratedBackingStore.messages.in
-index 1f6dc1d35743def84909f82f2e707f3b63910513..380144d922b6f5b6de7c3ea45cd68aa3b1070907 100644
+index 1f6dc1d35743def84909f82f2e707f3b63910513..72918b0a3a817fb0c55920445b40cd5ce526a0b6 100644
 --- a/Source/WebKit/UIProcess/glib/AcceleratedBackingStore.messages.in
 +++ b/Source/WebKit/UIProcess/glib/AcceleratedBackingStore.messages.in
-@@ -26,7 +26,10 @@
+@@ -26,15 +26,26 @@
      ExceptionForEnabledBy
  ]
  messages -> AcceleratedBackingStore {
@@ -256494,8 +258009,13 @@ index 1f6dc1d35743def84909f82f2e707f3b63910513..380144d922b6f5b6de7c3ea45cd68aa3
      DidCreateSHMBuffer(WebKit::RendererBufferIdentifier id, WebCore::ShareableBitmapHandle handle)
  
  #if OS(ANDROID)
-@@ -35,6 +38,10 @@ messages -> AcceleratedBackingStore {
+     DidCreateAndroidBuffer(WebKit::RendererBufferIdentifier id, RefPtr<AHardwareBuffer> androidBuffer)
+ #endif
  
++#if USE(SUMMIT) && OS(ANDROID) && ENABLE(GPU_PROCESS) && ENABLE(WEBGL)
++    SetDirectCanvasesSummit(Vector<WebKit::DirectCanvasPlacementSummit> canvases, bool present)
++#endif
++
      DidDestroyBuffer(WebKit::RendererBufferIdentifier id)
      Frame(WebKit::RendererBufferIdentifier id, Vector<WebCore::IntRect, 1> damage, UnixFileDescriptor syncFD)
 +#if PLATFORM(HAIKU)
@@ -279793,10 +281313,18 @@ index 0000000000000000000000000000000000000000..1c0727fa23ca440ace4a93b1f1841aff
 +}
 +#endif
 diff --git a/Source/WebKit/UIProcess/wpe/AcceleratedBackingStore.cpp b/Source/WebKit/UIProcess/wpe/AcceleratedBackingStore.cpp
-index 907d28cfa4929ab75e38a4e968d713f7e6ddbe45..228bba921791e89408618694ab4c4c8a502fc4b3 100644
+index 907d28cfa4929ab75e38a4e968d713f7e6ddbe45..e28b05d7369fac622a0cfb449756e1717ee24119 100644
 --- a/Source/WebKit/UIProcess/wpe/AcceleratedBackingStore.cpp
 +++ b/Source/WebKit/UIProcess/wpe/AcceleratedBackingStore.cpp
-@@ -34,6 +34,8 @@
+@@ -29,11 +29,16 @@
+ #if ENABLE(WPE_PLATFORM)
+ #include "AcceleratedBackingStoreMessages.h"
+ #include "AcceleratedSurfaceMessages.h"
++#if USE(SUMMIT) && OS(ANDROID)
++#include "DirectCanvasSceneSummit.h"
++#endif
+ #include "ViewSnapshotStore.h"
+ #include "WebPageProxy.h"
  #include "WebProcessProxy.h"
  #include <WebCore/ShareableBitmap.h>
  #include <wpe/wpe-platform.h>
@@ -279805,7 +281333,7 @@ index 907d28cfa4929ab75e38a4e968d713f7e6ddbe45..228bba921791e89408618694ab4c4c8a
  #include <wtf/TZoneMallocInlines.h>
  #include <wtf/glib/GLibExtras.h>
  #include <wtf/glib/GSpanExtras.h>
-@@ -54,6 +56,29 @@ WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_END
+@@ -54,6 +59,29 @@ WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_END
  
  namespace WebKit {
  
@@ -279835,9 +281363,16 @@ index 907d28cfa4929ab75e38a4e968d713f7e6ddbe45..228bba921791e89408618694ab4c4c8a
  WTF_MAKE_TZONE_ALLOCATED_IMPL(AcceleratedBackingStore);
  
  Ref<AcceleratedBackingStore> AcceleratedBackingStore::create(WebPageProxy& webPage, WPEView* view)
-@@ -70,8 +95,17 @@ AcceleratedBackingStore::AcceleratedBackingStore(WebPageProxy& webPage, WPEView*
+@@ -69,9 +97,24 @@ AcceleratedBackingStore::AcceleratedBackingStore(WebPageProxy& webPage, WPEView*
+             renderPendingBuffer();
      })
      , m_legacyMainFrameProcess(webPage.legacyMainFrameProcess())
++#if USE(SUMMIT) && OS(ANDROID) && ENABLE(GPU_PROCESS) && ENABLE(WEBGL)
++    , m_directCanvasTimerSummit(RunLoop::mainSingleton(), "AcceleratedBackingStore::directCanvasTimer"_s, [this] {
++        m_directCanvasDeadlineSummit = MonotonicTime { }; // Over, also for a timer that is a little early.
++        renderPendingBuffer();
++    })
++#endif
  {
 -    g_signal_connect(m_wpeView.get(), "buffer-rendered", G_CALLBACK(+[](WPEView*, WPEBuffer*, gpointer userData) {
 +    g_signal_connect(m_wpeView.get(), "buffer-rendered", G_CALLBACK(+[](WPEView*, WPEBuffer* buffer, gpointer userData) {
@@ -279854,7 +281389,28 @@ index 907d28cfa4929ab75e38a4e968d713f7e6ddbe45..228bba921791e89408618694ab4c4c8a
          backingStore.bufferRendered();
      }), this);
      g_signal_connect(m_wpeView.get(), "buffer-released", G_CALLBACK(+[](WPEView*, WPEBuffer* buffer, gpointer userData) {
-@@ -229,6 +263,11 @@ static std::expected<SkImageInfo, String> getImageInfoFromBuffer(const  GRefPtr<
+@@ -90,6 +133,9 @@ AcceleratedBackingStore::AcceleratedBackingStore(WebPageProxy& webPage, WPEView*
+ 
+ AcceleratedBackingStore::~AcceleratedBackingStore()
+ {
++#if USE(SUMMIT) && OS(ANDROID) && ENABLE(GPU_PROCESS) && ENABLE(WEBGL)
++    stopDirectCanvasesSummit();
++#endif
+     if (m_surfaceID) {
+         if (RefPtr legacyMainFrameProcess = m_legacyMainFrameProcess.get())
+             legacyMainFrameProcess->removeMessageReceiver(Messages::AcceleratedBackingStore::messageReceiverName(), m_surfaceID);
+@@ -102,6 +148,10 @@ void AcceleratedBackingStore::updateSurfaceID(uint64_t surfaceID)
+     if (m_surfaceID == surfaceID)
+         return;
+ 
++#if USE(SUMMIT) && OS(ANDROID) && ENABLE(GPU_PROCESS) && ENABLE(WEBGL)
++    stopDirectCanvasesSummit();
++    m_directCanvasesSummit = nullptr;
++#endif
+     if (m_surfaceID) {
+         if (auto buffer = std::exchange(m_pendingBuffer, nullptr)) {
+             bufferDiscarded(buffer.get());
+@@ -229,10 +279,19 @@ static std::expected<SkImageInfo, String> getImageInfoFromBuffer(const  GRefPtr<
          SkAlphaType alphaType = kPremul_SkAlphaType;
          return SkImageInfo::Make(width, height, kBGRA_8888_SkColorType, alphaType, SkColorSpace::MakeSRGB());
      }
@@ -279866,10 +281422,54 @@ index 907d28cfa4929ab75e38a4e968d713f7e6ddbe45..228bba921791e89408618694ab4c4c8a
      return makeUnexpected("Failed to extract snapshot pixel information"_s);
  }
  
-@@ -277,6 +316,22 @@ std::expected<Ref<ViewSnapshot>, String> AcceleratedBackingStore::takeSnapshot(s
-     return saveBufferSnapshot(m_committedBuffer ? m_committedBuffer : m_pendingBuffer, WTF::move(clipRect));
- }
++#if USE(SUMMIT) && OS(ANDROID) && ENABLE(GPU_PROCESS) && ENABLE(WEBGL)
++static std::expected<Ref<ViewSnapshot>, String> saveBufferSnapshot(const GRefPtr<WPEBuffer>& buffer, std::optional<WebCore::IntRect>&& clipRect, const DirectCanvasSceneSummit* directCanvases)
++#else
+ static std::expected<Ref<ViewSnapshot>, String> saveBufferSnapshot(const GRefPtr<WPEBuffer>& buffer, std::optional<WebCore::IntRect>&& clipRect)
++#endif
+ {
+     GUniqueOutPtr<GError> error;
+     GBytes* pixels = wpe_buffer_import_to_pixels(buffer.get(), &error.outPtr());
+@@ -250,6 +309,13 @@ static std::expected<Ref<ViewSnapshot>, String> saveBufferSnapshot(const GRefPtr
  
+     SkPixmap pixmap(info.value(), g_bytes_get_data(bytes.get(), nullptr), info->minRowBytes());
+ 
++#if USE(SUMMIT) && OS(ANDROID) && ENABLE(GPU_PROCESS) && ENABLE(WEBGL)
++    // The page has holes where the WebGL frames show.
++    auto composed = directCanvases ? directCanvases->compose(wpe_buffer_get_display(buffer.get()), pixmap) : nullptr;
++    if (composed && !composed->peekPixels(&pixmap))
++        return makeUnexpected("Failed to compose the snapshot"_s);
++#endif
++
+     if (clipRect) {
+         SkIRect clippedRect = SkIRect::MakeXYWH(clipRect->x(), clipRect->y(), clipRect->width(), clipRect->height());
+         SkImageInfo clippedInfo = info->makeWH(clipRect->width(), clipRect->height());
+@@ -259,6 +325,14 @@ static std::expected<Ref<ViewSnapshot>, String> saveBufferSnapshot(const GRefPtr
+         pixmap = clippedPixmap;
+     }
+ 
++#if USE(SUMMIT) && OS(ANDROID) && ENABLE(GPU_PROCESS) && ENABLE(WEBGL)
++    if (composed) {
++        if (auto image = SkImages::RasterFromPixmapCopy(pixmap))
++            return { ViewSnapshot::create(WTF::move(image)) };
++        return makeUnexpected("Failed to create snapshot image"_s);
++    }
++#endif
++
+     auto image = SkImages::RasterFromPixmap(pixmap, [](const void*, void* context) {
+         g_bytes_unref(static_cast<GBytes*>(context));
+     }, bytes.leakRef());
+@@ -274,14 +348,112 @@ std::expected<Ref<ViewSnapshot>, String> AcceleratedBackingStore::takeSnapshot(s
+     if (!m_committedBuffer && !m_pendingBuffer) [[unlikely]]
+         return makeUnexpected("No buffer to create snapshot from"_s);
+ 
++#if USE(SUMMIT) && OS(ANDROID) && ENABLE(GPU_PROCESS) && ENABLE(WEBGL)
++    return saveBufferSnapshot(m_committedBuffer ? m_committedBuffer : m_pendingBuffer, WTF::move(clipRect), m_directCanvasesSummit.get());
++#else
+     return saveBufferSnapshot(m_committedBuffer ? m_committedBuffer : m_pendingBuffer, WTF::move(clipRect));
++#endif
++}
++
 +#if OS(ANDROID) && USE(SUMMIT)
 +// The web process waits for a frame to be shown before it draws the next. On Android the view hears it from
 +// SurfaceFlinger's callback thread and the backing store from the main loop after that: 2-4 ms on the Find N2, which
@@ -279883,13 +281483,96 @@ index 907d28cfa4929ab75e38a4e968d713f7e6ddbe45..228bba921791e89408618694ab4c4c8a
 +    auto& sender = *static_cast<SummitFrameDoneSender*>(data);
 +    if (!sender.sent.exchange(true))
 +        sender.connection->send(Messages::AcceleratedSurface::FrameDone(), sender.surfaceID);
-+}
+ }
 +#endif
 +
++#if USE(SUMMIT) && OS(ANDROID) && ENABLE(GPU_PROCESS) && ENABLE(WEBGL)
++void AcceleratedBackingStore::setDirectCanvasesSummit(Vector<DirectCanvasPlacementSummit>&& canvases, bool present)
++{
++    if (!m_directCanvasesSummit)
++        m_directCanvasesSummit = makeUnique<DirectCanvasSceneSummit>();
++    m_directCanvasesSummit->update(WTF::move(canvases));
++    if (!present)
++        return;
++    // Only over a page this surface has shown, never over the page before it.
++    if (m_pendingBuffer || !m_committedBuffer || !m_bufferIDs.contains(m_committedBuffer.get())) {
++        frameDone();
++        return;
++    }
++    m_presentsDirectCanvasesSummit = true;
++    renderPendingBuffer();
++}
++
++void AcceleratedBackingStore::stopDirectCanvasesSummit()
++{
++    DirectCanvasStoreSummit::singleton().stopWaiting(reinterpret_cast<uintptr_t>(this));
++    m_directCanvasTimerSummit.stop();
++    m_directCanvasDeadlineSummit = std::nullopt;
++    m_presentsDirectCanvasesSummit = false;
++}
++
++// The GPU process sends its frames before the web process hears of them, on
++// another connection. A frame that is late holds the page for a moment.
++bool AcceleratedBackingStore::prepareDirectCanvasesSummit()
++{
++    static constexpr auto maxWait = 50_ms;
++    if (!m_directCanvasesSummit || !m_directCanvasesSummit->hasUpdate())
++        return true;
++    RefPtr process = m_legacyMainFrameProcess.get();
++    bool canWait = process && (!m_directCanvasDeadlineSummit || MonotonicTime::now() < *m_directCanvasDeadlineSummit);
++    if (!process) {
++        m_directCanvasesSummit->update({ });
++        return true;
++    }
++    if (m_directCanvasesSummit->resolve(process->coreProcessIdentifier(), canWait)) {
++        DirectCanvasStoreSummit::singleton().stopWaiting(reinterpret_cast<uintptr_t>(this));
++        m_directCanvasTimerSummit.stop();
++        m_directCanvasDeadlineSummit = std::nullopt;
++        return true;
++    }
++    if (!m_directCanvasDeadlineSummit) {
++        m_directCanvasDeadlineSummit = MonotonicTime::now() + maxWait;
++        m_directCanvasTimerSummit.startOneShot(maxWait);
++    }
++    DirectCanvasStoreSummit::singleton().whenNextFrameArrives(reinterpret_cast<uintptr_t>(this), [this] {
++        renderPendingBuffer();
++    });
++    return false;
++}
++#endif
+ 
  void AcceleratedBackingStore::renderPendingBuffer()
  {
      if (!wpe_view_get_toplevel(m_wpeView.get()))
-@@ -289,6 +344,17 @@ void AcceleratedBackingStore::renderPendingBuffer()
+         return;
+ 
++#if USE(SUMMIT) && OS(ANDROID) && ENABLE(GPU_PROCESS) && ENABLE(WEBGL)
++    Ref protectedThis { *this };
++    if (!m_pendingBuffer && !m_presentsDirectCanvasesSummit)
++        return;
++    if (!prepareDirectCanvasesSummit())
++        return;
++    if (!m_pendingBuffer) {
++        m_presentsDirectCanvasesSummit = false;
++        RefPtr process = m_legacyMainFrameProcess.get();
++        if (!process || !process->hasConnection())
++            return;
++        Ref sender = adoptRef(*new SummitFrameDoneSender { process->connection(), m_surfaceID });
++        SummitFrameDone frameDone { summitFrameDoneRef, summitFrameDoneUnref, summitFrameDoneSend, sender.ptr() };
++        m_directCanvasesSummit->show(m_committedBuffer.get(), &frameDone, [&] {
++            GUniqueOutPtr<GError> error;
++            if (!wpe_view_render_buffer(m_wpeView.get(), m_committedBuffer.get(), nullptr, 0, &error.outPtr()))
++                summitFrameDoneSend(sender.ptr());
++        });
++        return;
++    }
++    m_presentsDirectCanvasesSummit = false;
++#endif
++
+     // Rely on the layout of IntRect matching that of WPERectangle
+     // to pass directly a pointer below instead of using copies.
+     static_assert(sizeof(WebCore::IntRect) == sizeof(WPERectangle));
+@@ -289,8 +461,31 @@ void AcceleratedBackingStore::renderPendingBuffer()
      ASSERT(m_pendingDamageRects.size() <= std::numeric_limits<guint>::max());
      const auto* rects = !m_pendingDamageRects.isEmpty() ? reinterpret_cast<const WPERectangle*>(m_pendingDamageRects.span().data()) : nullptr;
  
@@ -279905,8 +281588,89 @@ index 907d28cfa4929ab75e38a4e968d713f7e6ddbe45..228bba921791e89408618694ab4c4c8a
 +    }
 +#endif
      GUniqueOutPtr<GError> error;
++#if USE(SUMMIT) && OS(ANDROID) && ENABLE(GPU_PROCESS) && ENABLE(WEBGL)
++    gboolean isRendered = FALSE;
++    Function<void()> render = [&] {
++        isRendered = wpe_view_render_buffer(m_wpeView.get(), m_pendingBuffer.get(), rects, m_pendingDamageRects.size(), &error.outPtr());
++    };
++    if (m_directCanvasesSummit)
++        m_directCanvasesSummit->show(m_pendingBuffer.get(), nullptr, render);
++    else
++        render();
++    if (!isRendered) {
++#else
      if (!wpe_view_render_buffer(m_wpeView.get(), m_pendingBuffer.get(), rects, m_pendingDamageRects.size(), &error.outPtr())) {
++#endif
          g_warning("Failed to render frame: %s", error->message);
+         bufferDiscarded(std::exchange(m_pendingBuffer, nullptr).get());
+     } else
+@@ -333,6 +528,12 @@ void AcceleratedBackingStore::toplevelChanged()
+     if (!wpe_view_get_toplevel(m_wpeView.get()))
+         return;
+ 
++#if USE(SUMMIT) && OS(ANDROID) && ENABLE(GPU_PROCESS) && ENABLE(WEBGL)
++    if (m_presentsDirectCanvasesSummit) {
++        renderPendingBuffer();
++        return;
++    }
++#endif
+     if (!m_pendingBuffer || m_fenceMonitor.hasFileDescriptor())
+         return;
+ 
+diff --git a/Source/WebKit/UIProcess/wpe/AcceleratedBackingStore.h b/Source/WebKit/UIProcess/wpe/AcceleratedBackingStore.h
+index a28be7fe345bd70e2dbf59a8b4c05ed9dcc81ecf..6d3fc202fd047d81d617ef1da501ed79b50b01c7 100644
+--- a/Source/WebKit/UIProcess/wpe/AcceleratedBackingStore.h
++++ b/Source/WebKit/UIProcess/wpe/AcceleratedBackingStore.h
+@@ -34,6 +34,9 @@
+ #include <WebCore/IntRect.h>
+ #include <WebCore/IntSize.h>
+ #include <wtf/HashMap.h>
++#if USE(SUMMIT) && OS(ANDROID)
++#include <wtf/RunLoop.h>
++#endif
+ #include <wtf/RefCounted.h>
+ #include <wtf/TZoneMalloc.h>
+ #include <wtf/glib/GRefPtr.h>
+@@ -56,9 +59,11 @@ class UnixFileDescriptor;
+ 
+ namespace WebKit {
+ 
++class DirectCanvasSceneSummit;
+ class ViewSnapshot;
+ class WebPageProxy;
+ class WebProcessProxy;
++struct DirectCanvasPlacementSummit;
+ 
+ class AcceleratedBackingStore final : public IPC::MessageReceiver, public RefCounted<AcceleratedBackingStore> {
+     WTF_MAKE_TZONE_ALLOCATED(AcceleratedBackingStore);
+@@ -92,6 +97,11 @@ private:
+     void didChangeBufferConfiguration(uint32_t bufferCount);
+     void didDestroyBuffer(RendererBufferIdentifier);
+     void frame(RendererBufferIdentifier, Rects&&, WTF::UnixFileDescriptor&&);
++#if USE(SUMMIT) && OS(ANDROID) && ENABLE(GPU_PROCESS) && ENABLE(WEBGL)
++    void setDirectCanvasesSummit(Vector<DirectCanvasPlacementSummit>&&, bool present);
++    bool prepareDirectCanvasesSummit();
++    void stopDirectCanvasesSummit();
++#endif
+     void frameDone();
+     void renderPendingBuffer();
+     void bufferRendered();
+@@ -112,6 +122,15 @@ private:
+     HashMap<RendererBufferIdentifier, GRefPtr<WPEBuffer>> m_buffers;
+     HashMap<WPEBuffer*, RendererBufferIdentifier> m_bufferIDs;
+     std::optional<unsigned> m_targetBufferCount;
++#if USE(SUMMIT) && OS(ANDROID) && ENABLE(GPU_PROCESS) && ENABLE(WEBGL)
++    // WebGL frames under holes in the page (#708).
++    std::unique_ptr<DirectCanvasSceneSummit> m_directCanvasesSummit;
++    // New canvases to show with the committed buffer.
++    bool m_presentsDirectCanvasesSummit { false };
++    // While the page waits for a frame it names.
++    std::optional<MonotonicTime> m_directCanvasDeadlineSummit;
++    RunLoop::Timer m_directCanvasTimerSummit;
++#endif
+ };
+ 
+ } // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/wpe/RemoteFrameSurfaceRelayHaiku.cpp b/Source/WebKit/UIProcess/wpe/RemoteFrameSurfaceRelayHaiku.cpp
 new file mode 100644
 index 0000000000000000000000000000000000000000..bde535c269cb2271e31c496069ef104f32d865ab
@@ -312063,10 +313827,10 @@ index 0f6d109600de050765f95e4d3398448d0d29ef0e..c8eb339f622b9639cb1fb2611e1514fb
      RefPtr<WebCore::Element> m_element;
      WeakPtr<WebCore::Element, WebCore::WeakPtrImplWithEventTargetData> m_elementToRestore;
 diff --git a/Source/WebKit/WebProcess/GPU/graphics/RemoteGraphicsContextGLProxy.cpp b/Source/WebKit/WebProcess/GPU/graphics/RemoteGraphicsContextGLProxy.cpp
-index 2541ced76c686d1b10ee6b2f9976385526d88186..1ff9e6721bb8600b645a4588f0ce167688a470b7 100644
+index 2541ced76c686d1b10ee6b2f9976385526d88186..b3d5e49567fc8e3a18d76f6cdea62fee3b573ba7 100644
 --- a/Source/WebKit/WebProcess/GPU/graphics/RemoteGraphicsContextGLProxy.cpp
 +++ b/Source/WebKit/WebProcess/GPU/graphics/RemoteGraphicsContextGLProxy.cpp
-@@ -40,8 +40,27 @@
+@@ -40,10 +40,30 @@
  #include "WebPage.h"
  #include "WebProcess.h"
  #include <WebCore/BitmapImage.h>
@@ -312093,8 +313857,11 @@ index 2541ced76c686d1b10ee6b2f9976385526d88186..1ff9e6721bb8600b645a4588f0ce1676
 +#endif
  #include <WebCore/PixelBufferConversion.h>
  #include <limits>
++#include <wtf/SetForScope.h>
  #include <wtf/StdLibExtras.h>
-@@ -83,6 +102,159 @@ std::optional<size_t> estimatedMemoryCostFromIPC(std::optional<uint64_t> memoryC
+ #include <wtf/text/ParsingUtilities.h>
+ 
+@@ -83,6 +103,217 @@ std::optional<size_t> estimatedMemoryCostFromIPC(std::optional<uint64_t> memoryC
  
  }
  
@@ -312106,6 +313873,14 @@ index 2541ced76c686d1b10ee6b2f9976385526d88186..1ff9e6721bb8600b645a4588f0ce1676
 +    // Only one frame can be in flight. A resize, capture or the next
 +    // presentation needs its reply without dispatching unrelated IPC.
 +    auto reply = *m_pendingDisplayReply;
++#if OS(ANDROID)
++    SetForScope waiting(m_isWaitingForDisplayBufferSummit, true);
++    if (m_pendingDisplayReplyIsDirectSummit) {
++        if (protect(m_streamConnection)->waitForAsyncReplyAndDispatchImmediately<Messages::RemoteGraphicsContextGL::PrepareForDisplayDirectSummit>(reply) != IPC::Error::NoError)
++            markContextLost();
++        return;
++    }
++#endif
 +    if (protect(m_streamConnection)->waitForAsyncReplyAndDispatchImmediately<Messages::RemoteGraphicsContextGL::PrepareForDisplayAsync>(reply) != IPC::Error::NoError)
 +        markContextLost();
 +}
@@ -312142,6 +313917,11 @@ index 2541ced76c686d1b10ee6b2f9976385526d88186..1ff9e6721bb8600b645a4588f0ce1676
 +                        break;
 +                    }
 +                }
++            }
++            m_pendingDisplayReplyIsDirectSummit = m_wantsDirectFrames && slot == m_androidBuffers.size();
++            if (m_pendingDisplayReplyIsDirectSummit) {
++                prepareForDisplayDirect();
++                return;
 +            }
 +            m_pendingDisplayReply = displayConnection()->sendWithAsyncReply(Messages::RemoteGraphicsContextGL::PrepareForDisplayAsync(slot), [weakThis = WeakPtr { *this }, slot](std::optional<ShareableBitmap::Handle>&& handle, bool accelerated, std::optional<RefPtr<AHardwareBuffer>>&& buffer, UnixFileDescriptor&& fence) {
 +#else
@@ -312180,6 +313960,48 @@ index 2541ced76c686d1b10ee6b2f9976385526d88186..1ff9e6721bb8600b645a4588f0ce1676
 +    }
 +
 +#if OS(ANDROID)
++    // An isolated renderer cannot receive a hardware buffer. The GPU process
++    // sends the frame to the UI process, and its version here (#708).
++    void prepareForDisplayDirect()
++    {
++        m_pendingDisplayReply = displayConnection()->sendWithAsyncReply(Messages::RemoteGraphicsContextGL::PrepareForDisplayDirectSummit(), [weakThis = WeakPtr { *this }](std::optional<ShareableBitmap::Handle>&& handle, uint64_t version, bool isOpaque) {
++            RefPtr context = weakThis.get();
++            if (!context || context->isContextLost())
++                return;
++            context->m_pendingDisplayReply.reset();
++            if (version) {
++                context->m_directFrameSummit = DirectCanvasFrameSummit { context->m_identifier.toUInt64(), version, context->getInternalFramebufferSize(), isOpaque };
++                // Whoever wants the pixels asks for them (copyNativeImage()).
++                context->m_displayImage = nullptr;
++                context->m_hasPreparedForDisplay = true;
++            } else
++                context->setDisplayBuffer(WTF::move(handle));
++            auto notify = [weakThis] {
++                if (RefPtr context = weakThis.get(); context && !context->isContextLost() && context->m_client)
++                    context->m_client->displayBufferReadySummit();
++            };
++            // The wait can be inside of a paint of the canvas.
++            if (context->m_isWaitingForDisplayBufferSummit)
++                RunLoop::mainSingleton().dispatch(WTF::move(notify));
++            else
++                notify();
++        }, m_identifier);
++        if (!m_pendingDisplayReply)
++            markContextLost();
++    }
++
++    std::optional<DirectCanvasFrameSummit> directFrameSummit() final
++    {
++        // The frame shown stays until the next one is ready.
++        if (!m_directFrameSummit && m_wantsDirectFrames)
++            waitForDisplayBuffer();
++        return isContextLost() ? std::nullopt : m_directFrameSummit;
++    }
++
++    uint64_t directContextSummit() const final { return m_wantsDirectFrames || m_directFrameSummit ? m_identifier.toUInt64() : 0; }
++    void setWantsDirectFramesSummit(bool wants) final { m_wantsDirectFrames = wants; }
++    bool m_wantsDirectFrames { false };
++
 +    std::array<RefPtr<CoordinatedWebGLTextureWrapper>, GraphicsContextGLCoordinated::androidBufferCount> m_androidBuffers;
 +
 +    void setAndroidBuffer(uint8_t slot, std::optional<RefPtr<AHardwareBuffer>>&& handle, UnixFileDescriptor&& fence)
@@ -312228,6 +314050,9 @@ index 2541ced76c686d1b10ee6b2f9976385526d88186..1ff9e6721bb8600b645a4588f0ce1676
 +            return;
 +        }
 +        m_hasPreparedForDisplay = true;
++#if OS(ANDROID)
++        m_directFrameSummit = std::nullopt;
++#endif
 +#if USE(TEXTURE_MAPPER)
 +        auto buffer = CoordinatedPlatformLayerBufferNativeImage::create(Ref { *m_displayImage }, nullptr);
 +#if USE(SUMMIT)
@@ -312254,7 +314079,7 @@ index 2541ced76c686d1b10ee6b2f9976385526d88186..1ff9e6721bb8600b645a4588f0ce1676
  RefPtr<RemoteGraphicsContextGLProxy> RemoteGraphicsContextGLProxy::create(const WebCore::GraphicsContextGLAttributes& attributes, WebPage& page)
  {
      return RemoteGraphicsContextGLProxy::create(attributes, protect(page.ensureRemoteRenderingBackendProxy()), RunLoop::mainSingleton());
-@@ -128,6 +300,9 @@ void RemoteGraphicsContextGLProxy::initializeIPC(Ref<IPC::StreamClientConnection
+@@ -128,6 +359,9 @@ void RemoteGraphicsContextGLProxy::initializeIPC(Ref<IPC::StreamClientConnection
          Ref gpuProcessConnection = WebProcess::singleton().ensureGPUProcessConnection();
          gpuProcessConnection->createGraphicsContextGL(m_identifier, contextAttributes(), renderingBackend, WTF::move(serverHandle));
          m_gpuProcessConnection = gpuProcessConnection.get();
@@ -312264,7 +314089,7 @@ index 2541ced76c686d1b10ee6b2f9976385526d88186..1ff9e6721bb8600b645a4588f0ce1676
          lazyInitialize(m_sharedResourceCache, gpuProcessConnection->sharedResourceCache());
  #if ENABLE(VIDEO)
          lazyInitialize(m_videoFrameObjectHeapProxy, Ref { gpuProcessConnection->videoFrameObjectHeapProxy() });
-@@ -186,6 +361,12 @@ void RemoteGraphicsContextGLProxy::reshape(int width, int height)
+@@ -186,6 +420,15 @@ void RemoteGraphicsContextGLProxy::reshape(int width, int height)
          return;
      if (m_currentWidth == width && m_currentHeight == height)
          return;
@@ -312273,11 +314098,14 @@ index 2541ced76c686d1b10ee6b2f9976385526d88186..1ff9e6721bb8600b645a4588f0ce1676
 +    if (isContextLost())
 +        return;
 +    m_displayImage = nullptr;
++#if OS(ANDROID)
++    m_directFrameSummit = std::nullopt;
++#endif
 +#endif
      m_hasPreparedForDisplay = false;
      m_currentWidth = width;
      m_currentHeight = height;
-@@ -196,6 +377,10 @@ void RemoteGraphicsContextGLProxy::reshape(int width, int height)
+@@ -196,6 +439,10 @@ void RemoteGraphicsContextGLProxy::reshape(int width, int height)
  
  RefPtr<NativeImage> RemoteGraphicsContextGLProxy::copyNativeImage(SurfaceBuffer buffer)
  {
@@ -312288,7 +314116,7 @@ index 2541ced76c686d1b10ee6b2f9976385526d88186..1ff9e6721bb8600b645a4588f0ce1676
      if (isContextLost()) [[unlikely]]
          return nullptr;
      RefPtr renderingBackend = m_renderingBackend.get();
-@@ -209,6 +394,25 @@ RefPtr<NativeImage> RemoteGraphicsContextGLProxy::copyNativeImage(SurfaceBuffer
+@@ -209,6 +456,25 @@ RefPtr<NativeImage> RemoteGraphicsContextGLProxy::copyNativeImage(SurfaceBuffer
          return nullptr;
      if (buffer == SurfaceBuffer::DisplayBuffer && !m_hasPreparedForDisplay) [[unlikely]]
          return nullptr;
@@ -312314,7 +314142,7 @@ index 2541ced76c686d1b10ee6b2f9976385526d88186..1ff9e6721bb8600b645a4588f0ce1676
      auto attributes = contextAttributes();
      // The image contents will be published in the shared resource cache by the GPU process. Adopt it
      // into this backend's cache right away, so that drawing it needs no further set up.
-@@ -242,6 +446,11 @@ RefPtr<WebCore::VideoFrame> RemoteGraphicsContextGLProxy::surfaceBufferToVideoFr
+@@ -242,6 +508,11 @@ RefPtr<WebCore::VideoFrame> RemoteGraphicsContextGLProxy::surfaceBufferToVideoFr
      if (!pixelBuffer)
          return nullptr;
      return VideoFrame::createFromPixelBuffer(pixelBuffer.releaseNonNull(), { });
@@ -312327,10 +314155,10 @@ index 2541ced76c686d1b10ee6b2f9976385526d88186..1ff9e6721bb8600b645a4588f0ce1676
      auto reference = RemoteVideoFrameReference::generateForAdd();
      auto sendResult = sendSync(Messages::RemoteGraphicsContextGL::SurfaceBufferToVideoFrame(buffer, reference));
 diff --git a/Source/WebKit/WebProcess/GPU/graphics/RemoteGraphicsContextGLProxy.h b/Source/WebKit/WebProcess/GPU/graphics/RemoteGraphicsContextGLProxy.h
-index 7f0a51e1734229df218e6f9e5be7ad0d0149d34f..dd346c237001e7ab06918b5a36b7ffb3dc61279a 100644
+index 7f0a51e1734229df218e6f9e5be7ad0d0149d34f..536b4e019206786e66fc49d904ca3b0b4c8b9b00 100644
 --- a/Source/WebKit/WebProcess/GPU/graphics/RemoteGraphicsContextGLProxy.h
 +++ b/Source/WebKit/WebProcess/GPU/graphics/RemoteGraphicsContextGLProxy.h
-@@ -411,7 +411,17 @@ protected:
+@@ -411,7 +411,23 @@ protected:
      }
  
      RemoteGraphicsContextGLIdentifier m_identifier { RemoteGraphicsContextGLIdentifier::generate() };
@@ -312344,6 +314172,12 @@ index 7f0a51e1734229df218e6f9e5be7ad0d0149d34f..dd346c237001e7ab06918b5a36b7ffb3
 +    std::optional<IPC::StreamClientConnection::AsyncReplyID> m_pendingDisplayReply;
 +    RefPtr<IPC::StreamClientConnection> displayConnection() const { return m_streamConnection; }
 +    void waitForDisplayBuffer();
++#if OS(ANDROID)
++    // Frames whose pixels the UI process has, not this one (#708).
++    std::optional<WebCore::DirectCanvasFrameSummit> m_directFrameSummit;
++    bool m_pendingDisplayReplyIsDirectSummit { false };
++    bool m_isWaitingForDisplayBufferSummit { false };
++#endif
 +#endif
  
  private:
@@ -313503,10 +315337,20 @@ index 5e729ab816ec1bcba2d53288e4dfde6efc0e70a0..6dc8c97bb12807db98d69f50db3c93e7
  }
  
 diff --git a/Source/WebKit/WebProcess/WebCoreSupport/WebChromeClient.cpp b/Source/WebKit/WebProcess/WebCoreSupport/WebChromeClient.cpp
-index a0cc52fd7b73c9342a0e79f3c1cd223e0528fa6a..83068c92d893f188f8eed5a8a48b182593cb0fcb 100644
+index a0cc52fd7b73c9342a0e79f3c1cd223e0528fa6a..3964b2471da9c75386ef1e4fc9ec30c3d232d19d 100644
 --- a/Source/WebKit/WebProcess/WebCoreSupport/WebChromeClient.cpp
 +++ b/Source/WebKit/WebProcess/WebCoreSupport/WebChromeClient.cpp
-@@ -78,6 +78,10 @@
+@@ -37,6 +37,9 @@
+ #include "APIString.h"
+ #include "DisplayOnlyImageProxy.h"
+ #include "DrawingArea.h"
++#if USE(SUMMIT) && OS(ANDROID)
++#include "DirectCanvasLayersSummit.h"
++#endif
+ #include "FindController.h"
+ #include "FrameInfoData.h"
+ #include "HangDetectionDisabler.h"
+@@ -78,6 +81,10 @@
  #include "WebSearchPopupMenu.h"
  #include "WebWorkerClient.h"
  #include <WebCore/AXObjectCache.h>
@@ -313517,7 +315361,7 @@ index a0cc52fd7b73c9342a0e79f3c1cd223e0528fa6a..83068c92d893f188f8eed5a8a48b1825
  #include <WebCore/AXSearchManager.h>
  #include <WebCore/AppHighlight.h>
  #include <WebCore/BarcodeDetectorInterface.h>
-@@ -120,6 +124,9 @@
+@@ -120,6 +127,9 @@
  #include <WebCore/LocalFrameView.h>
  #include <WebCore/NotImplemented.h>
  #include <WebCore/PointerLockController.h>
@@ -313527,7 +315371,7 @@ index a0cc52fd7b73c9342a0e79f3c1cd223e0528fa6a..83068c92d893f188f8eed5a8a48b1825
  #include <WebCore/PopupMenuClient.h>
  #include <WebCore/RegistrableDomain.h>
  #include <WebCore/RemoteFrame.h>
-@@ -222,6 +229,11 @@
+@@ -222,6 +232,11 @@
  #endif
  
  namespace WebKit {
@@ -313539,7 +315383,7 @@ index a0cc52fd7b73c9342a0e79f3c1cd223e0528fa6a..83068c92d893f188f8eed5a8a48b1825
  using namespace WebCore;
  using namespace HTMLNames;
  
-@@ -273,6 +285,14 @@ FloatRect WebChromeClient::windowRect() const
+@@ -273,6 +288,14 @@ FloatRect WebChromeClient::windowRect() const
  #if PLATFORM(MAC)
      if (page->hasCachedWindowFrame())
          return page->windowFrameInUnflippedScreenCoordinates();
@@ -313554,7 +315398,7 @@ index a0cc52fd7b73c9342a0e79f3c1cd223e0528fa6a..83068c92d893f188f8eed5a8a48b1825
  #endif
  
      auto sendResult = protect(WebProcess::singleton().parentProcessConnection())->sendSync(Messages::WebPageProxy::GetWindowFrame(), page->identifier());
-@@ -1098,7 +1118,7 @@ RefPtr<DataListSuggestionPicker> WebChromeClient::createDataListSuggestionPicker
+@@ -1098,7 +1121,7 @@ RefPtr<DataListSuggestionPicker> WebChromeClient::createDataListSuggestionPicker
  
  bool WebChromeClient::canShowDataListSuggestionLabels() const
  {
@@ -313563,7 +315407,7 @@ index a0cc52fd7b73c9342a0e79f3c1cd223e0528fa6a..83068c92d893f188f8eed5a8a48b1825
      return true;
  #else
      return false;
-@@ -1138,6 +1158,43 @@ void WebChromeClient::transcodeChosenFiles(Vector<String>&& transcodingPaths, St
+@@ -1138,6 +1161,43 @@ void WebChromeClient::transcodeChosenFiles(Vector<String>&& transcodingPaths, St
      page->sendWithAsyncReply(Messages::WebPageProxy::TranscodeChosenFiles(transcodingPaths, destinationUTI, destinationExtension), WTF::move(completion));
  }
      
@@ -313607,7 +315451,7 @@ index a0cc52fd7b73c9342a0e79f3c1cd223e0528fa6a..83068c92d893f188f8eed5a8a48b1825
  void WebChromeClient::showShareSheet(ShareDataWithParsedURL&& shareData, CompletionHandler<void(bool)>&& callback)
  {
      if (RefPtr page = m_page.get())
-@@ -1354,8 +1411,23 @@ RefPtr<GraphicsContextGL> WebChromeClient::createGraphicsContextGL(const Graphic
+@@ -1354,8 +1414,23 @@ RefPtr<GraphicsContextGL> WebChromeClient::createGraphicsContextGL(const Graphic
      }
  #endif
  #if PLATFORM(GTK) || ENABLE(WPE_PLATFORM)
@@ -313633,7 +315477,7 @@ index a0cc52fd7b73c9342a0e79f3c1cd223e0528fa6a..83068c92d893f188f8eed5a8a48b1825
  #endif
  #if ENABLE(GPU_PROCESS) && !PLATFORM(COCOA)
      if (!WebProcess::singleton().shouldUseRemoteRenderingForWebGL())
-@@ -1372,7 +1444,7 @@ RefPtr<GraphicsContextGL> WebChromeClient::createGraphicsContextGL(const Graphic
+@@ -1372,7 +1447,7 @@ RefPtr<GraphicsContextGL> WebChromeClient::createGraphicsContextGL(const Graphic
  }
  #endif
  
@@ -313642,7 +315486,46 @@ index a0cc52fd7b73c9342a0e79f3c1cd223e0528fa6a..83068c92d893f188f8eed5a8a48b1825
  RefPtr<WebCore::WebGPUIntegration> WebChromeClient::createGPUForWebGPU() const
  {
  #if ENABLE(GPU_PROCESS)
-@@ -1518,6 +1590,17 @@ void WebChromeClient::renderingUpdateFramesPerSecondChanged()
+@@ -1508,6 +1583,38 @@ bool WebChromeClient::scheduleRenderingUpdate()
+     return false;
+ }
+ 
++#if USE(SUMMIT) && OS(ANDROID)
++static DirectCanvasLayersSummit* directCanvasLayersSummit(WebPage* page)
++{
++    RefPtr drawingArea = page ? page->drawingArea() : nullptr;
++    return drawingArea ? drawingArea->directCanvasLayersSummit() : nullptr;
++}
++
++std::optional<bool> WebChromeClient::canPaintCanvasDirectlySummit(GraphicsContext& context, const FloatRect& rect)
++{
++    auto* layers = directCanvasLayersSummit(protect(m_page.get()));
++    return layers ? layers->canPaint(context, rect) : std::nullopt;
++}
++
++bool WebChromeClient::paintCanvasDirectlySummit(GraphicsContext& context, const FloatRect& rect, const DirectCanvasFrameSummit& frame)
++{
++    auto* layers = directCanvasLayersSummit(protect(m_page.get()));
++    return layers && layers->paint(context, rect, frame);
++}
++
++bool WebChromeClient::showDirectCanvasFrameSummit(const DirectCanvasFrameSummit& frame)
++{
++    auto* layers = directCanvasLayersSummit(protect(m_page.get()));
++    return layers && layers->showFrame(frame);
++}
++
++bool WebChromeClient::showsCanvasDirectlySummit(uint64_t context)
++{
++    auto* layers = directCanvasLayersSummit(protect(m_page.get()));
++    return layers && layers->shows(context);
++}
++#endif
++
+ void WebChromeClient::renderingUpdateFramesPerSecondChanged()
+ {
+     RefPtr page = m_page.get();
+@@ -1518,6 +1625,17 @@ void WebChromeClient::renderingUpdateFramesPerSecondChanged()
          drawingArea->renderingUpdateFramesPerSecondChanged();
  }
  
@@ -313660,7 +315543,7 @@ index a0cc52fd7b73c9342a0e79f3c1cd223e0528fa6a..83068c92d893f188f8eed5a8a48b1825
  void WebChromeClient::syncLocalFrameInfoToRemote()
  {
      if (RefPtr page = m_page.get())
-@@ -2459,20 +2542,78 @@ void WebChromeClient::setMockWebAuthenticationConfiguration(const MockWebAuthent
+@@ -2459,20 +2577,78 @@ void WebChromeClient::setMockWebAuthenticationConfiguration(const MockWebAuthent
  }
  #endif
  
@@ -313743,7 +315626,7 @@ index a0cc52fd7b73c9342a0e79f3c1cd223e0528fa6a..83068c92d893f188f8eed5a8a48b1825
  #endif
  
 diff --git a/Source/WebKit/WebProcess/WebCoreSupport/WebChromeClient.h b/Source/WebKit/WebProcess/WebCoreSupport/WebChromeClient.h
-index 55d6a4fb88b8d3cbca433fcab068a7a306529962..ef07f23daa8ec4ae051c000727864668451617c8 100644
+index 55d6a4fb88b8d3cbca433fcab068a7a306529962..99971ab82015aefdd7757cf003a3576d5e4d232c 100644
 --- a/Source/WebKit/WebProcess/WebCoreSupport/WebChromeClient.h
 +++ b/Source/WebKit/WebProcess/WebCoreSupport/WebChromeClient.h
 @@ -233,6 +233,15 @@ private:
@@ -313762,8 +315645,16 @@ index 55d6a4fb88b8d3cbca433fcab068a7a306529962..ef07f23daa8ec4ae051c000727864668
      void showShareSheet(WebCore::ShareDataWithParsedURL&&, WTF::CompletionHandler<void(bool)>&&) final;
      void showContactPicker(WebCore::ContactsRequestData&&, WTF::CompletionHandler<void(std::optional<Vector<WebCore::ContactInfo>>&&)>&&) final;
  
-@@ -264,6 +273,9 @@ private:
+@@ -262,8 +271,17 @@ private:
+     bool shouldTriggerRenderingUpdate(unsigned rescheduledRenderingUpdateCount) const final;
+     void triggerRenderingUpdate() final;
      bool scheduleRenderingUpdate() final;
++#if USE(SUMMIT) && OS(ANDROID)
++    std::optional<bool> canPaintCanvasDirectlySummit(WebCore::GraphicsContext&, const WebCore::FloatRect&) final;
++    bool paintCanvasDirectlySummit(WebCore::GraphicsContext&, const WebCore::FloatRect&, const WebCore::DirectCanvasFrameSummit&) final;
++    bool showDirectCanvasFrameSummit(const WebCore::DirectCanvasFrameSummit&) final;
++    bool showsCanvasDirectlySummit(uint64_t) final;
++#endif
      void renderingUpdateFramesPerSecondChanged() final;
      void syncLocalFrameInfoToRemote() final;
 +#if PLATFORM(HAIKU)
@@ -313772,7 +315663,7 @@ index 55d6a4fb88b8d3cbca433fcab068a7a306529962..ef07f23daa8ec4ae051c000727864668
      unsigned remoteImagesCountForTesting() const final;
      void registerBlobPathForTesting(const String& path, CompletionHandler<void()>&&) final;
  
-@@ -278,7 +290,7 @@ private:
+@@ -278,7 +296,7 @@ private:
      void AXFinishFrameLoad() final { }
  #endif
  
@@ -313781,7 +315672,7 @@ index 55d6a4fb88b8d3cbca433fcab068a7a306529962..ef07f23daa8ec4ae051c000727864668
      void postAccessibilityNotification(WebCore::AccessibilityObject&, WebCore::AXNotification) final;
      void postAccessibilityNodeTextChangeNotification(WebCore::AccessibilityObject*, WebCore::AXTextChange, unsigned, const String&) final;
      void postAccessibilityFrameLoadingEventNotification(WebCore::AccessibilityObject*, WebCore::AXLoadingEvent) final;
-@@ -304,7 +316,7 @@ private:
+@@ -304,7 +322,7 @@ private:
  #if ENABLE(WEBGL)
      RefPtr<WebCore::GraphicsContextGL> createGraphicsContextGL(const WebCore::GraphicsContextGLAttributes&) const final;
  #endif
@@ -319406,7 +321297,7 @@ index fff337cb2657c87acbfa68cbe921ad339d221124..bb8d2ad81ac3934c6da17c1d8ab19fd5
  #include "UpdateInfo.h"
  #include "WebDisplayRefreshMonitor.h"
 diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/DrawingAreaCoordinatedGraphicsGLib.cpp b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/DrawingAreaCoordinatedGraphicsGLib.cpp
-index b75d89c5cf3d27f1e34ae716c98e513317d8757d..be9e55114827ec1af26f8b01f46443d80ea36e29 100644
+index b75d89c5cf3d27f1e34ae716c98e513317d8757d..34761249794e0629c8bb0f7579f1a60211e2b6b9 100644
 --- a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/DrawingAreaCoordinatedGraphicsGLib.cpp
 +++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/DrawingAreaCoordinatedGraphicsGLib.cpp
 @@ -42,6 +42,9 @@
@@ -319642,7 +321533,21 @@ index b75d89c5cf3d27f1e34ae716c98e513317d8757d..be9e55114827ec1af26f8b01f46443d8
      m_renderer->setRootCompositingLayer(graphicsLayer);
  }
  
-@@ -270,10 +429,30 @@ void DrawingAreaCoordinatedGraphics::triggerRenderingUpdate()
+@@ -262,6 +421,13 @@ void DrawingAreaCoordinatedGraphics::attachViewOverlayGraphicsLayer(WebCore::Fra
+     m_renderer->setViewOverlayRootLayer(viewOverlayRootLayer);
+ }
+ 
++#if USE(SUMMIT) && OS(ANDROID)
++DirectCanvasLayersSummit* DrawingAreaCoordinatedGraphics::directCanvasLayersSummit()
++{
++    return m_renderer ? m_renderer->directCanvasLayersSummit() : nullptr;
++}
++#endif
++
+ void DrawingAreaCoordinatedGraphics::triggerRenderingUpdate()
+ {
+     if (!m_renderer)
+@@ -270,10 +436,30 @@ void DrawingAreaCoordinatedGraphics::triggerRenderingUpdate()
      m_renderer->scheduleRenderingUpdate();
  }
  
@@ -319673,7 +321578,7 @@ index b75d89c5cf3d27f1e34ae716c98e513317d8757d..be9e55114827ec1af26f8b01f46443d8
  
  void DrawingAreaCoordinatedGraphics::activityStateDidChange(OptionSet<ActivityState> changed, ActivityStateChangeID, CompletionHandler<void()>&& completionHandler)
  {
-@@ -386,8 +565,108 @@ void DrawingAreaCoordinatedGraphics::resumePainting()
+@@ -386,8 +572,108 @@ void DrawingAreaCoordinatedGraphics::resumePainting()
          m_renderer->resume();
  }
  
@@ -319783,13 +321688,16 @@ index b75d89c5cf3d27f1e34ae716c98e513317d8757d..be9e55114827ec1af26f8b01f46443d8
          return;
  
 diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/DrawingAreaCoordinatedGraphicsGLib.h b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/DrawingAreaCoordinatedGraphicsGLib.h
-index cbde15f67a2042b059008abc160656a5e65488d8..f48e01fc28d72ec3ef1fe65e2eb47148b14b2f3d 100644
+index cbde15f67a2042b059008abc160656a5e65488d8..63da3aea8dfe306d7fba9c0057562ab09c0923cb 100644
 --- a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/DrawingAreaCoordinatedGraphicsGLib.h
 +++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/DrawingAreaCoordinatedGraphicsGLib.h
-@@ -90,8 +90,16 @@ private:
+@@ -90,8 +90,19 @@ private:
      WebCore::GraphicsLayerFactory* graphicsLayerFactory() override;
      void setRootCompositingLayer(WebCore::Frame&, WebCore::GraphicsLayer*) override;
      void triggerRenderingUpdate() override;
++#if USE(SUMMIT) && OS(ANDROID)
++    DirectCanvasLayersSummit* directCanvasLayersSummit() override;
++#endif
 +#if USE(SUMMIT)
 +    std::optional<std::pair<MonotonicTime, Seconds>> compositorFrameGridHaiku() const override;
 +#endif
@@ -319803,7 +321711,7 @@ index cbde15f67a2042b059008abc160656a5e65488d8..f48e01fc28d72ec3ef1fe65e2eb47148
  
      void activityStateDidChange(OptionSet<WebCore::ActivityState>, ActivityStateChangeID, CompletionHandler<void()>&&) override;
      void attachViewOverlayGraphicsLayer(WebCore::FrameIdentifier, WebCore::GraphicsLayer*) override;
-@@ -134,6 +142,27 @@ private:
+@@ -134,6 +145,27 @@ private:
      std::unique_ptr<FrameRenderer> m_renderer;
  
      bool m_supportsAsyncScrolling { true };
@@ -319905,7 +321813,7 @@ index 832cf9654eda96a582713c2bc24b76914546f982..73a7dc2957947d274efffba7eb065811
      if (canUpdateRendering())
          updateRendering();
 diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/FrameRenderer.h b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/FrameRenderer.h
-index fd86c725ddaea2a7f6f4a16618e31efc70d8554d..75b27d5d36d958a2e9523e8530e1959284d93bfe 100644
+index fd86c725ddaea2a7f6f4a16618e31efc70d8554d..89a9a4ce9e63599d39c022b7e18652935716b05b 100644
 --- a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/FrameRenderer.h
 +++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/FrameRenderer.h
 @@ -27,12 +27,16 @@
@@ -319925,7 +321833,17 @@ index fd86c725ddaea2a7f6f4a16618e31efc70d8554d..75b27d5d36d958a2e9523e8530e19592
  class Region;
  class RunLoopObserver;
  }
-@@ -51,6 +55,11 @@ public:
+@@ -43,6 +47,9 @@ enum class Critical : bool;
+ 
+ namespace WebKit {
+ struct RenderProcessInfo;
++#if USE(SUMMIT) && OS(ANDROID)
++class DirectCanvasLayersSummit;
++#endif
+ 
+ class FrameRenderer {
+ public:
+@@ -51,6 +58,12 @@ public:
      virtual uint64_t surfaceID() const = 0;
      virtual void setNeedsDisplay() { }
      virtual void setNeedsDisplayInRect(const WebCore::IntRect&) { }
@@ -319933,11 +321851,12 @@ index fd86c725ddaea2a7f6f4a16618e31efc70d8554d..75b27d5d36d958a2e9523e8530e19592
 +    // The contents of the rect (root view pixels) moved by the delta. A
 +    // renderer that keeps its last frame moves those pixels (#477).
 +    virtual void scrollSummit(const WebCore::IntRect&, const WebCore::IntSize&) { setNeedsDisplay(); }
++    virtual DirectCanvasLayersSummit* directCanvasLayersSummit() { return nullptr; }
 +#endif
      virtual void updateRenderingWithForcedRepaint() = 0;
      virtual void scheduleRenderingUpdate() = 0;
      virtual void suspend();
-@@ -81,6 +90,14 @@ public:
+@@ -81,6 +94,14 @@ public:
  
      virtual void releaseMemory(WTF::Critical) = 0;
  
@@ -319952,7 +321871,7 @@ index fd86c725ddaea2a7f6f4a16618e31efc70d8554d..75b27d5d36d958a2e9523e8530e19592
      void setLayerTreeStateIsFrozen(bool);
      void updateRenderingWithForcedRepaintAsync(CompletionHandler<void()>&&);
  
-@@ -89,6 +106,11 @@ protected:
+@@ -89,6 +110,11 @@ protected:
  
      virtual bool canUpdateRendering() const = 0;
      virtual void updateRendering() = 0;
@@ -319964,7 +321883,7 @@ index fd86c725ddaea2a7f6f4a16618e31efc70d8554d..75b27d5d36d958a2e9523e8530e19592
  
      virtual void scheduleRenderingUpdateRunLoopObserver();
      void invalidateRenderingUpdateRunLoopObserver();
-@@ -98,6 +120,11 @@ protected:
+@@ -98,6 +124,11 @@ protected:
      bool m_layerTreeStateIsFrozen { false };
      bool m_isSuspended { false };
      bool m_isUpdatingRendering { false };
@@ -321054,7 +322973,7 @@ index 4d2dba40997d1d333f7347a3d12c09318739f402..144e6f9a10f281b515d310fbb2c9c1b0
      bool m_compositionRequired { false };
  #if ENABLE(SCROLLING_THREAD)
 diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/NonCompositedFrameRenderer.cpp b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/NonCompositedFrameRenderer.cpp
-index 6a5e1c93d430bcb26356ab5d33b91f7903c6f4f4..7ace587bee43b0568061efbe8d06cd701c2ff2b6 100644
+index 6a5e1c93d430bcb26356ab5d33b91f7903c6f4f4..7ae64e117eae84421120c15c4b8a94fe114dc336 100644
 --- a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/NonCompositedFrameRenderer.cpp
 +++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/NonCompositedFrameRenderer.cpp
 @@ -33,6 +33,7 @@
@@ -321065,13 +322984,17 @@ index 6a5e1c93d430bcb26356ab5d33b91f7903c6f4f4..7ace587bee43b0568061efbe8d06cd70
  #include <WebCore/Page.h>
  #include <WebCore/PlatformDisplay.h>
  #include <WebCore/Settings.h>
-@@ -41,6 +42,14 @@
+@@ -41,6 +42,18 @@
  #include <wtf/SetForScope.h>
  #include <wtf/SystemTracing.h>
  
 +#if USE(SUMMIT) && OS(ANDROID)
++#include "AcceleratedBackingStoreMessages.h"
++#include "DirectCanvasLayersSummit.h"
++#include "WebProcess.h"
 +#include <WebCore/PageInspectorController.h>
 +#include <WebCore/Region.h>
++#include <WebCore/RunLoopObserver.h>
 +#include <cmath>
 +#include <cstdlib>
 +#include <cstring>
@@ -321080,9 +323003,15 @@ index 6a5e1c93d430bcb26356ab5d33b91f7903c6f4f4..7ace587bee43b0568061efbe8d06cd70
  namespace WebKit {
  using namespace WebCore;
  
-@@ -71,6 +80,9 @@ bool NonCompositedFrameRenderer::initialize()
+@@ -70,7 +83,15 @@ bool NonCompositedFrameRenderer::initialize()
+             return false;
      }
  
++#if USE(SUMMIT) && OS(ANDROID)
++    if (!m_context && std::getenv("SUMMIT_ISOLATED_RENDERER"))
++        m_directCanvasesSummit = makeUnique<DirectCanvasLayersSummit>([this] { return showDirectCanvasFrameSummit(); });
++#endif
++
      m_surface->didCreateCompositingRunLoop(RunLoop::mainSingleton());
 +#if USE(SUMMIT) && PLATFORM(WPE)
 +    updateRemoteRootFrameSlotsHaiku();
@@ -321090,7 +323019,7 @@ index 6a5e1c93d430bcb26356ab5d33b91f7903c6f4f4..7ace587bee43b0568061efbe8d06cd70
      return true;
  }
  
-@@ -85,6 +97,75 @@ NonCompositedFrameRenderer::~NonCompositedFrameRenderer()
+@@ -85,11 +106,92 @@ NonCompositedFrameRenderer::~NonCompositedFrameRenderer()
      m_surface->willDestroyCompositingRunLoop();
  }
  
@@ -321166,7 +323095,24 @@ index 6a5e1c93d430bcb26356ab5d33b91f7903c6f4f4..7ace587bee43b0568061efbe8d06cd70
  void NonCompositedFrameRenderer::addDirtyRect(const IntRect& rect)
  {
      if (!m_frameDamage)
-@@ -97,7 +178,10 @@ void NonCompositedFrameRenderer::addDirtyRect(const IntRect& rect)
+         return;
+ 
++#if USE(SUMMIT) && OS(ANDROID)
++    if (m_directCanvasesSummit) {
++        // Every pixel the rect touches: IntRect::scale() rounds down, and at a
++        // scale like 2.625 the last row of what changed kept its old pixels.
++        FloatRect deviceRect = rect;
++        deviceRect.scale(m_webPage->deviceScaleFactor());
++        IntSize frameSize = paintBounds().size();
++        frameSize.scale(m_webPage->deviceScaleFactor());
++        m_frameDamage->add(intersection(enclosingIntRect(deviceRect), IntRect({ }, frameSize)));
++        return;
++    }
++#endif
+     auto scaledRect = rect;
+     scaledRect.scale(m_webPage->deviceScaleFactor());
+     m_frameDamage->add(scaledRect);
+@@ -97,7 +199,10 @@ void NonCompositedFrameRenderer::addDirtyRect(const IntRect& rect)
  
  void NonCompositedFrameRenderer::setNeedsDisplay()
  {
@@ -321178,7 +323124,7 @@ index 6a5e1c93d430bcb26356ab5d33b91f7903c6f4f4..7ace587bee43b0568061efbe8d06cd70
      if (dirtyRect.isEmpty())
          return;
  
-@@ -107,8 +191,27 @@ void NonCompositedFrameRenderer::setNeedsDisplay()
+@@ -107,8 +212,27 @@ void NonCompositedFrameRenderer::setNeedsDisplay()
  
  void NonCompositedFrameRenderer::setNeedsDisplayInRect(const IntRect& rect)
  {
@@ -321207,7 +323153,7 @@ index 6a5e1c93d430bcb26356ab5d33b91f7903c6f4f4..7ace587bee43b0568061efbe8d06cd70
      if (dirtyRect.isEmpty())
          return;
  
-@@ -116,9 +219,76 @@ void NonCompositedFrameRenderer::setNeedsDisplayInRect(const IntRect& rect)
+@@ -116,9 +240,77 @@ void NonCompositedFrameRenderer::setNeedsDisplayInRect(const IntRect& rect)
      scheduleRenderingUpdate();
  }
  
@@ -321245,7 +323191,8 @@ index 6a5e1c93d430bcb26356ab5d33b91f7903c6f4f4..7ace587bee43b0568061efbe8d06cd70
 +        && whole(deviceRect.x()) && whole(deviceRect.y()) && whole(deviceRect.maxX()) && whole(deviceRect.maxY())
 +        && whole(deviceDelta.width()) && whole(deviceDelta.height())
 +        && !(page->inspectorController().enabled() && page->inspectorController().shouldShowOverlay())
-+        && (!m_pendingScrollSummit || m_pendingScrollSummit->rect == rect);
++        && (!m_pendingScrollSummit || m_pendingScrollSummit->rect == rect)
++        && (!m_directCanvasesSummit || m_directCanvasesSummit->canMovePixels(rect));
 +    if (!canMove) {
 +        m_pendingScrollSummit = std::nullopt;
 +        setNeedsDisplay();
@@ -321285,7 +323232,7 @@ index 6a5e1c93d430bcb26356ab5d33b91f7903c6f4f4..7ace587bee43b0568061efbe8d06cd70
      scaledRect.scale(m_webPage->deviceScaleFactor());
  
      const auto& settings = m_webPage->corePage()->settings();
-@@ -140,8 +310,11 @@ void NonCompositedFrameRenderer::resetFrameDamage()
+@@ -140,8 +332,11 @@ void NonCompositedFrameRenderer::resetFrameDamage()
  
  void NonCompositedFrameRenderer::sizeDidChange()
  {
@@ -321298,7 +323245,7 @@ index 6a5e1c93d430bcb26356ab5d33b91f7903c6f4f4..7ace587bee43b0568061efbe8d06cd70
  
      if (canUpdateRendering())
          updateRendering();
-@@ -153,7 +326,11 @@ void NonCompositedFrameRenderer::scheduleRenderingUpdate()
+@@ -153,7 +348,11 @@ void NonCompositedFrameRenderer::scheduleRenderingUpdate()
  {
      WTFEmitSignpost(this, NonCompositedScheduleRenderingUpdate, "canRenderNextFrame %s", canUpdateRendering() ? "yes" : "no");
  
@@ -321311,7 +323258,18 @@ index 6a5e1c93d430bcb26356ab5d33b91f7903c6f4f4..7ace587bee43b0568061efbe8d06cd70
          return;
  
      if (!canUpdateRendering()) {
-@@ -184,6 +361,9 @@ void NonCompositedFrameRenderer::updateRendering()
+@@ -166,6 +365,10 @@ void NonCompositedFrameRenderer::scheduleRenderingUpdate()
+ 
+ bool NonCompositedFrameRenderer::canUpdateRendering() const
+ {
++#if USE(SUMMIT) && OS(ANDROID)
++    if (m_pendingDirectCanvasFrameSummit)
++        return false;
++#endif
+     return !m_pendingNotifyFrame;
+ }
+ 
+@@ -184,14 +387,21 @@ void NonCompositedFrameRenderer::updateRendering()
      webPage->updateRendering();
      webPage->finalizeRenderingUpdate({ });
      webPage->flushPendingEditorStateUpdate();
@@ -321321,7 +323279,11 @@ index 6a5e1c93d430bcb26356ab5d33b91f7903c6f4f4..7ace587bee43b0568061efbe8d06cd70
  
      if (m_frameDamage && m_frameDamage->isEmpty() && !m_forcedRepaintAsyncCallback) {
          webPage->didUpdateRendering({ });
-@@ -191,7 +371,7 @@ void NonCompositedFrameRenderer::updateRendering()
++#if USE(SUMMIT) && OS(ANDROID)
++        if (m_pendingDirectCanvasFrameSummit && !m_isWaitingForFrameComplete)
++            sendDirectCanvasFrameSummit();
++#endif
+         WTFEndSignpost(this, NonCompositedRenderingUpdate);
          return;
      }
  
@@ -321330,7 +323292,7 @@ index 6a5e1c93d430bcb26356ab5d33b91f7903c6f4f4..7ace587bee43b0568061efbe8d06cd70
      scaledSize.scale(webPage->deviceScaleFactor());
  
      RefPtr drawingArea = webPage->drawingArea();
-@@ -215,14 +395,28 @@ void NonCompositedFrameRenderer::updateRendering()
+@@ -215,14 +425,30 @@ void NonCompositedFrameRenderer::updateRendering()
          // GrSurfaceOrigin to leave skia handle that.
          if (m_surface->shouldPaintMirrored() && !canvas->recordingContext()) {
              SkMatrix matrix;
@@ -321342,9 +323304,11 @@ index 6a5e1c93d430bcb26356ab5d33b91f7903c6f4f4..7ace587bee43b0568061efbe8d06cd70
 +#if USE(SUMMIT) && OS(ANDROID)
 +        std::optional<IntRect> movedRect;
 +        if (auto scroll = std::exchange(m_pendingScrollSummit, std::nullopt); scroll && m_frameDamage) {
-+            if (m_surface->moveLastFramePixelsSummit(scroll->rect, scroll->delta))
++            if (m_surface->moveLastFramePixelsSummit(scroll->rect, scroll->delta)) {
 +                movedRect = scroll->rect;
-+            else
++                if (m_directCanvasesSummit)
++                    m_directCanvasesSummit->didMovePixels(scroll->rect, scroll->delta);
++            } else
 +                m_frameDamage->add(scroll->rect);
 +        }
 +#endif
@@ -321360,7 +323324,50 @@ index 6a5e1c93d430bcb26356ab5d33b91f7903c6f4f4..7ace587bee43b0568061efbe8d06cd70
  #endif
              m_surface->setFrameDamage(WTF::move(*m_frameDamage));
              resetFrameDamage();
-@@ -244,7 +438,11 @@ void NonCompositedFrameRenderer::updateRendering()
+@@ -234,6 +460,42 @@ void NonCompositedFrameRenderer::updateRendering()
+             WTFEndSignpost(canvas, DrawRect);
+         };
+ 
++#if USE(SUMMIT) && OS(ANDROID)
++        // A pass ends at whole pixels and leaves nothing of the pixels it
++        // replaces: at a scale like 2.625 the edges of the page's own
++        // rectangles are soft, and one through a canvas's hole would show.
++        auto drawPass = [&](const IntRect& deviceRect) {
++            FloatRect pageRect = deviceRect;
++            pageRect.scale(1 / webPage->deviceScaleFactor());
++            canvas->save();
++            const auto matrix = canvas->getTotalMatrix();
++            canvas->resetMatrix();
++            canvas->clipIRect(SkIRect::MakeXYWH(deviceRect.x(), deviceRect.y(), deviceRect.width(), deviceRect.height()));
++            canvas->clear(m_surface->skiaClearColor({ }).value_or(SK_ColorTRANSPARENT));
++            canvas->setMatrix(matrix);
++            m_directCanvasesSummit->beginPass(deviceRect);
++            drawRect(enclosingIntRect(pageRect));
++            m_directCanvasesSummit->endPass();
++            canvas->restore();
++        };
++        if (m_directCanvasesSummit) {
++            // The picture of a page's iframes alone is not the view's (#455).
++            m_directCanvasesSummit->beginFrame(*canvas, !m_hasRemoteMainFrameHaiku);
++            IntRect frameRect { { }, scaledSize };
++            if (auto& renderTargetDamage = m_surface->renderTargetDamage()) {
++                for (const auto& rect : summitRectsToPaint(*renderTargetDamage)) {
++                    if (auto pass = intersection(rect, frameRect); !pass.isEmpty())
++                        drawPass(pass);
++                }
++            } else
++                drawPass(frameRect);
++            if (m_directCanvasesSummit->endFrame())
++                RunLoop::mainSingleton().dispatch([webPage] {
++                    if (RefPtr drawingArea = webPage->drawingArea())
++                        drawingArea->setNeedsDisplay();
++                });
++        } else
++#endif
+         if (auto& renderTargetDamage = m_surface->renderTargetDamage()) {
+             // Only the damaged rects are repainted, so the clear has to be limited to them,
+             // otherwise a non-opaque clear color wipes the rest of the target.
+@@ -244,7 +506,11 @@ void NonCompositedFrameRenderer::updateRendering()
                  clearPaint.setBlendMode(SkBlendMode::kSrc);
              }
  
@@ -321372,7 +323379,7 @@ index 6a5e1c93d430bcb26356ab5d33b91f7903c6f4f4..7ace587bee43b0568061efbe8d06cd70
                  auto scaledRect = rect;
                  scaledRect.scale(1 / webPage->deviceScaleFactor());
                  if (clearColor)
-@@ -254,7 +452,7 @@ void NonCompositedFrameRenderer::updateRendering()
+@@ -254,7 +520,7 @@ void NonCompositedFrameRenderer::updateRendering()
          } else {
              if (auto clearColor = m_surface->skiaClearColor({ }))
                  canvas->clear(*clearColor);
@@ -321381,7 +323388,68 @@ index 6a5e1c93d430bcb26356ab5d33b91f7903c6f4f4..7ace587bee43b0568061efbe8d06cd70
          }
  
          canvas->restore();
-@@ -313,13 +511,17 @@ void NonCompositedFrameRenderer::updateRenderingWithForcedRepaint()
+@@ -283,9 +549,49 @@ void NonCompositedFrameRenderer::updateRendering()
+         finishRenderingUpdate();
+ }
+ 
++#if USE(SUMMIT) && OS(ANDROID)
++bool NonCompositedFrameRenderer::showDirectCanvasFrameSummit()
++{
++    if (m_layerTreeStateIsFrozen || m_isSuspended)
++        return false;
++    // It goes with the page's frame if one is painted and waits.
++    if (m_pendingNotifyFrame)
++        return true;
++    if (m_isWaitingForFrameComplete || m_isUpdatingRendering) {
++        m_pendingDirectCanvasFrameSummit = true;
++        // An update that is scheduled may not run now (canUpdateRendering()),
++        // and would be dropped: it runs when this frame is shown.
++        if (m_renderingUpdateRunLoopObserver->isScheduled()) {
++            invalidateRenderingUpdateRunLoopObserver();
++            m_shouldRenderFollowupFrame = true;
++        }
++    } else
++        sendDirectCanvasFrameSummit();
++    return true;
++}
++
++void NonCompositedFrameRenderer::sendDirectCanvasFrameSummit()
++{
++    m_pendingDirectCanvasFrameSummit = false;
++    auto placements = m_directCanvasesSummit->takeChanges();
++    if (!placements)
++        return;
++    m_isWaitingForFrameComplete = true;
++    WebProcess::singleton().parentProcessConnection()->send(Messages::AcceleratedBackingStore::SetDirectCanvasesSummit(WTF::move(*placements), true), m_surface->surfaceID());
++}
++#endif
++
+ void NonCompositedFrameRenderer::finishRenderingUpdate()
+ {
+     m_isWaitingForFrameComplete = true;
++#if USE(SUMMIT) && OS(ANDROID)
++    // For the frame that follows, on the same connection.
++    m_pendingDirectCanvasFrameSummit = false;
++    if (m_directCanvasesSummit) {
++        if (auto placements = m_directCanvasesSummit->takeChanges())
++            WebProcess::singleton().parentProcessConnection()->send(Messages::AcceleratedBackingStore::SetDirectCanvasesSummit(WTF::move(*placements), false), m_surface->surfaceID());
++    }
++#endif
+     m_surface->sendFrame();
+ 
+     if (m_forcedRepaintAsyncCallback)
+@@ -301,6 +607,10 @@ void NonCompositedFrameRenderer::frameComplete()
+     bool pendingNotifyFrame = std::exchange(m_pendingNotifyFrame, false);
+     if (pendingNotifyFrame)
+         finishRenderingUpdate();
++#if USE(SUMMIT) && OS(ANDROID)
++    else if (m_pendingDirectCanvasFrameSummit)
++        sendDirectCanvasFrameSummit();
++#endif
+ 
+     bool shouldRenderFollowupFrame = std::exchange(m_shouldRenderFollowupFrame, false);
+     if (!m_isSuspended && !m_layerTreeStateIsFrozen && shouldRenderFollowupFrame)
+@@ -313,13 +623,17 @@ void NonCompositedFrameRenderer::updateRenderingWithForcedRepaint()
          return;
  
      protect(m_webPage)->corePage()->forceRepaintAllFrames();
@@ -321402,7 +323470,7 @@ index 6a5e1c93d430bcb26356ab5d33b91f7903c6f4f4..7ace587bee43b0568061efbe8d06cd70
  
      setNeedsDisplay();
 diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/NonCompositedFrameRenderer.h b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/NonCompositedFrameRenderer.h
-index 9365e5c7aa6eeafa436a244cd8006e53fe7d1a6c..13bde4e10d84a8a735237d074a8787696f989b1c 100644
+index 9365e5c7aa6eeafa436a244cd8006e53fe7d1a6c..5ce53ba739cab0b1889bad816efbcb112754fd96 100644
 --- a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/NonCompositedFrameRenderer.h
 +++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/NonCompositedFrameRenderer.h
 @@ -28,6 +28,9 @@
@@ -321427,17 +323495,20 @@ index 9365e5c7aa6eeafa436a244cd8006e53fe7d1a6c..13bde4e10d84a8a735237d074a878769
      void finishRenderingUpdate();
      void frameComplete();
  
-@@ -56,6 +64,9 @@ private:
+@@ -56,6 +64,12 @@ private:
      uint64_t surfaceID() const override { return m_surface->surfaceID(); }
      void setNeedsDisplay() override;
      void setNeedsDisplayInRect(const WebCore::IntRect&) override;
 +#if USE(SUMMIT) && OS(ANDROID)
 +    void scrollSummit(const WebCore::IntRect&, const WebCore::IntSize&) override;
++    DirectCanvasLayersSummit* directCanvasLayersSummit() override { return m_directCanvasesSummit.get(); }
++    bool showDirectCanvasFrameSummit();
++    void sendDirectCanvasFrameSummit();
 +#endif
      void updateRenderingWithForcedRepaint() override;
      void scheduleRenderingUpdate() override;
      bool canUpdateRendering() const override;
-@@ -77,6 +88,15 @@ private:
+@@ -77,6 +91,15 @@ private:
  
      void releaseMemory(WTF::Critical) override;
  
@@ -321453,7 +323524,7 @@ index 9365e5c7aa6eeafa436a244cd8006e53fe7d1a6c..13bde4e10d84a8a735237d074a878769
      const WeakRef<WebPage> m_webPage;
      const Ref<AcceleratedSurface> m_surface;
      std::unique_ptr<WebCore::GLContext> m_context;
-@@ -84,6 +104,19 @@ private:
+@@ -84,6 +107,23 @@ private:
      bool m_isWaitingForFrameComplete { false };
      bool m_shouldRenderFollowupFrame { false };
      std::optional<WebCore::Damage> m_frameDamage;
@@ -321465,6 +323536,10 @@ index 9365e5c7aa6eeafa436a244cd8006e53fe7d1a6c..13bde4e10d84a8a735237d074a878769
 +        WebCore::IntSize delta;
 +    };
 +    std::optional<PendingScrollSummit> m_pendingScrollSummit;
++    // WebGL frames under holes in the page (#708). Only an isolated renderer has it.
++    std::unique_ptr<DirectCanvasLayersSummit> m_directCanvasesSummit;
++    // New frames of canvases that wait for the UI process to have shown the last.
++    bool m_pendingDirectCanvasFrameSummit { false };
 +#endif
 +#if USE(SUMMIT) && PLATFORM(WPE)
 +    bool m_hasRemoteMainFrameHaiku { false };
@@ -324158,6 +326233,460 @@ index b7218fd1ffc66381d51828396d73b58eacdb6233..b62fb0b7d4e8b7b47c1d3b301c2b6808
  
      struct {
          bool exposesFPS { false };
+diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/android/DirectCanvasLayersSummit.cpp b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/android/DirectCanvasLayersSummit.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..7ff4bd24a6c0934b6402e74c91adb1ad8c0f31c4
+--- /dev/null
++++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/android/DirectCanvasLayersSummit.cpp
+@@ -0,0 +1,322 @@
++/*
++ * Copyright (C) 2026 Summit contributors
++ *
++ * Redistribution and use in source and binary forms, with or without
++ * modification, are permitted provided that the following conditions
++ * are met:
++ * 1. Redistributions of source code must retain the above copyright
++ *    notice, this list of conditions and the following disclaimer.
++ * 2. Redistributions in binary form must reproduce the above copyright
++ *    notice, this list of conditions and the following disclaimer in the
++ *    documentation and/or other materials provided with the distribution.
++ *
++ * THIS SOFTWARE IS PROVIDED BY APPLE INC. AND ITS CONTRIBUTORS ``AS IS'' AND
++ * ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
++ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
++ * ARE DISCLAIMED. IN NO EVENT SHALL APPLE INC. OR ITS CONTRIBUTORS BE LIABLE
++ * FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
++ * DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
++ * SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
++ * CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
++ * OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
++ * OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
++ */
++
++#include "config.h"
++#include "DirectCanvasLayersSummit.h"
++
++#if USE(SUMMIT) && OS(ANDROID) && ENABLE(GPU_PROCESS) && ENABLE(WEBGL)
++
++#include <WebCore/FloatRect.h>
++#include <WebCore/GraphicsContextSkia.h>
++#include <algorithm>
++#include <cstring>
++
++WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_BEGIN
++#include <skia/core/SkCanvas.h>
++#include <skia/core/SkPixmap.h>
++#include <skia/core/SkSurface.h>
++WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_END
++
++namespace WebKit {
++using namespace WebCore;
++
++// The UI process refuses more than these (DirectCanvasSceneSummit).
++static constexpr int maxCanvasSide = 16384;
++static constexpr int maxCanvasOffset = 32768;
++static constexpr int64_t maxBackdropArea = 16 * 1024 * 1024; // Of all canvases together.
++
++DirectCanvasLayersSummit::DirectCanvasLayersSummit(Function<bool()>&& showFrame)
++    : m_showFrame(WTF::move(showFrame))
++{
++}
++
++DirectCanvasLayersSummit::~DirectCanvasLayersSummit() = default;
++
++void DirectCanvasLayersSummit::beginFrame(SkCanvas& canvas, bool isShownInView)
++{
++    m_canvas = &canvas;
++    m_isShownInView = isShownInView;
++    m_needsRepaint = false;
++    for (auto& entry : m_canvases)
++        entry.isPaintedInFrame = false;
++}
++
++void DirectCanvasLayersSummit::beginPass(const IntRect& rect)
++{
++    m_pass = rect;
++    m_paintOrder.clear();
++}
++
++void DirectCanvasLayersSummit::endPass()
++{
++    // The whole pass was painted anew: it has a canvas's hole only where the
++    // canvas was painted in it.
++    for (auto& entry : m_canvases) {
++        entry.visible.subtract(m_pass);
++        if (auto painted = std::exchange(entry.paintedInPass, std::nullopt))
++            entry.visible.unite(*painted);
++    }
++    // The canvases of the pass are in its order, in the places they had.
++    if (m_paintOrder.size() > 1) {
++        Vector<size_t> places;
++        for (size_t i = 0; i < m_canvases.size(); ++i) {
++            if (m_paintOrder.contains(m_canvases[i].context))
++                places.append(i);
++        }
++        Vector<Canvas> ordered;
++        for (auto context : m_paintOrder) {
++            auto index = m_canvases.findIf([&](auto& entry) { return entry.context == context; });
++            ordered.append(WTF::move(m_canvases[index]));
++            m_canvases[index].context = 0;
++        }
++        for (size_t i = 0; i < places.size(); ++i)
++            m_canvases[places[i]] = WTF::move(ordered[i]);
++        m_isChanged = true;
++    }
++    m_isChanged |= !!m_canvases.removeAllMatching([](auto& entry) { return entry.visible.isEmpty(); });
++}
++
++bool DirectCanvasLayersSummit::endFrame()
++{
++    m_canvas = nullptr;
++    return std::exchange(m_needsRepaint, false);
++}
++
++bool DirectCanvasLayersSummit::canMovePixels(const IntRect& rect) const
++{
++    // A canvas half in the scroller would need two places.
++    return std::ranges::all_of(m_canvases, [&](auto& entry) {
++        return !entry.visible.intersects(rect) || rect.contains(entry.visible.bounds());
++    });
++}
++
++void DirectCanvasLayersSummit::didMovePixels(const IntRect& rect, const IntSize& delta)
++{
++    for (auto& entry : m_canvases) {
++        if (!entry.visible.intersects(rect))
++            continue;
++        entry.rect.move(delta);
++        entry.visible.translate(delta);
++        entry.visible.intersect(rect);
++        m_isChanged = true;
++    }
++    m_canvases.removeAllMatching([](auto& entry) { return entry.visible.isEmpty(); });
++}
++
++std::optional<IntRect> DirectCanvasLayersSummit::deviceRect(const FloatRect& rect) const
++{
++    const auto matrix = m_canvas->getTotalMatrix();
++    if (!matrix.isScaleTranslate() || matrix.getScaleX() <= 0 || matrix.getScaleY() <= 0)
++        return std::nullopt;
++    FloatRect mapped = matrix.mapRect(SkRect::MakeXYWH(rect.x(), rect.y(), rect.width(), rect.height()));
++    if (!(std::abs(mapped.x()) < maxCanvasOffset && std::abs(mapped.y()) < maxCanvasOffset && mapped.width() < maxCanvasSide && mapped.height() < maxCanvasSide))
++        return std::nullopt;
++    auto result = roundedIntRect(mapped);
++    if (result.isEmpty())
++        return std::nullopt;
++    return result;
++}
++
++std::optional<bool> DirectCanvasLayersSummit::canPaint(GraphicsContext& context, const FloatRect& rect) const
++{
++    if (!m_canvas || !context.hasPlatformContext() || static_cast<GraphicsContextSkia&>(context).platformContext() != m_canvas)
++        return std::nullopt;
++    if (!m_isShownInView || context.isInTransparencyLayer() || context.alpha() != 1 || context.dropShadow())
++        return false;
++    // Not in a layer of Skia's own either (masks, clips).
++    SkPixmap page;
++    SkImageInfo layerInfo;
++    size_t layerRowBytes;
++    auto* surface = m_canvas->getSurface();
++    if (!surface || !surface->peekPixels(&page) || page.info().bytesPerPixel() != 4
++        || m_canvas->accessTopLayerPixels(&layerInfo, &layerRowBytes) != page.addr())
++        return false;
++    auto device = deviceRect(rect);
++    return device && device->size().area<RecordOverflow>().value() <= maxBackdropArea;
++}
++
++bool DirectCanvasLayersSummit::copyBackdrop(Canvas& entry, const IntRect& painted)
++{
++    SkPixmap page;
++    if (!m_canvas->getSurface()->peekPixels(&page))
++        return false;
++    if (entry.backdrop.isNull()) {
++        if (!entry.backdrop.tryAllocPixels(page.info().makeWH(entry.rect.width(), entry.rect.height())))
++            return false;
++        entry.backdrop.eraseColor(SK_ColorTRANSPARENT);
++        entry.isBackdropChanged = true;
++    }
++    const size_t bytes = static_cast<size_t>(painted.width()) * 4;
++    for (int y = painted.y(); y < painted.maxY(); ++y) {
++        auto* from = page.addr(painted.x(), y);
++        auto* to = entry.backdrop.getAddr(painted.x() - entry.rect.x(), y - entry.rect.y());
++        if (!entry.isBackdropChanged && std::memcmp(to, from, bytes))
++            entry.isBackdropChanged = true;
++        if (entry.isBackdropChanged)
++            std::memcpy(to, from, bytes);
++    }
++    m_isChanged |= entry.isBackdropChanged;
++    return true;
++}
++
++bool DirectCanvasLayersSummit::paint(GraphicsContext& context, const FloatRect& rect, const DirectCanvasFrameSummit& frame)
++{
++    if (!canPaint(context, rect).value_or(false) || m_refused.contains(frame.context))
++        return false;
++    auto device = *deviceRect(rect);
++    const auto clip = m_canvas->getDeviceClipBounds();
++    auto painted = intersection(intersection(device, m_pass), IntRect(clip.x(), clip.y(), clip.width(), clip.height()));
++    if (painted.isEmpty())
++        return true;
++
++    if (!frame.isOpaque) {
++        int64_t backdropArea = static_cast<int64_t>(device.width()) * device.height();
++        for (auto& other : m_canvases) {
++            if (!other.isOpaque && other.context != frame.context)
++                backdropArea += static_cast<int64_t>(other.rect.width()) * other.rect.height();
++        }
++        if (backdropArea > maxBackdropArea)
++            return false;
++    }
++
++    auto index = m_canvases.findIf([&](auto& entry) { return entry.context == frame.context; });
++    if (index == notFound) {
++        if (m_canvases.size() >= maxCanvases)
++            return false;
++        index = m_canvases.size();
++        m_canvases.append({ });
++        m_canvases[index].context = frame.context;
++        m_canvases[index].rect = device;
++        m_canvases[index].isOpaque = frame.isOpaque;
++        m_isChanged = true;
++    }
++    auto& entry = m_canvases[index];
++    if (entry.rect != device) {
++        if (entry.isPaintedInFrame) {
++            // One layer cannot be in two places (columns, reflections).
++            m_refused.add(frame.context);
++            m_needsRepaint = true;
++            return false;
++        }
++        if (entry.rect.size() != device.size())
++            entry.backdrop.reset();
++        entry.rect = device;
++        entry.visible = { };
++        m_isChanged = true;
++    }
++    if (!frame.isOpaque && !copyBackdrop(entry, painted))
++        return false;
++    if (entry.version != frame.version || entry.isOpaque != frame.isOpaque) {
++        entry.version = frame.version;
++        entry.isOpaque = frame.isOpaque;
++        m_isChanged = true;
++    }
++    entry.isPaintedInFrame = true;
++    if (entry.paintedInPass)
++        entry.paintedInPass->unite(painted);
++    else {
++        entry.paintedInPass = painted;
++        m_paintOrder.append(frame.context);
++    }
++
++    // Through the page's own clip. Its soft edges stay partly page.
++    SkPaint hole;
++    hole.setBlendMode(SkBlendMode::kClear);
++    hole.setAntiAlias(false);
++    m_canvas->save();
++    m_canvas->resetMatrix();
++    m_canvas->drawRect(SkRect::MakeXYWH(device.x(), device.y(), device.width(), device.height()), hole);
++    m_canvas->restore();
++    return true;
++}
++
++bool DirectCanvasLayersSummit::shows(uint64_t context) const
++{
++    return m_canvases.containsIf([&](auto& entry) { return entry.context == context; });
++}
++
++bool DirectCanvasLayersSummit::showFrame(const DirectCanvasFrameSummit& frame)
++{
++    auto index = m_canvases.findIf([&](auto& entry) { return entry.context == frame.context; });
++    if (index == notFound || m_canvases[index].isOpaque != frame.isOpaque)
++        return false;
++    auto& entry = m_canvases[index];
++    if (entry.version == frame.version)
++        return true;
++    entry.version = frame.version;
++    m_isChanged = true;
++    return m_showFrame();
++}
++
++std::optional<uint32_t> DirectCanvasLayersSummit::backdropColor(const Canvas& entry)
++{
++    std::optional<uint32_t> color;
++    IntRect whole { { }, entry.rect.size() };
++    for (auto rect : entry.visible.rects()) {
++        rect.moveBy(-entry.rect.location());
++        rect.intersect(whole);
++        for (int y = rect.y(); y < rect.maxY(); ++y) {
++            auto row = unsafeMakeSpan(static_cast<const uint32_t*>(entry.backdrop.getAddr(rect.x(), y)), rect.width());
++            if (!color)
++                color = row[0];
++            for (auto pixel : row) {
++                if (pixel != *color)
++                    return std::nullopt;
++            }
++        }
++    }
++    return color;
++}
++
++std::optional<Vector<DirectCanvasPlacementSummit>> DirectCanvasLayersSummit::takeChanges()
++{
++    if (!std::exchange(m_isChanged, false))
++        return std::nullopt;
++    Vector<DirectCanvasPlacementSummit> placements;
++    for (auto& entry : m_canvases) {
++        DirectCanvasPlacementSummit placement { RemoteGraphicsContextGLIdentifier { entry.context }, entry.version, entry.rect, 0, std::nullopt, std::nullopt };
++        if (!entry.isOpaque && !entry.backdrop.isNull()) {
++            if (std::exchange(entry.isBackdropChanged, false)) {
++                entry.backdropSerial = ++m_lastBackdropSerial;
++                placement.backdropColor = backdropColor(entry);
++                if (!placement.backdropColor) {
++                    if (RefPtr bitmap = ShareableBitmap::create({ entry.rect.size() })) {
++                        auto to = bitmap->mutableSpan();
++                        const size_t bytes = static_cast<size_t>(entry.rect.width()) * 4;
++                        for (int y = 0; y < entry.rect.height(); ++y)
++                            memcpySpan(to.subspan(y * bitmap->bytesPerRow(), bytes), unsafeMakeSpan(static_cast<const uint8_t*>(entry.backdrop.getAddr(0, y)), bytes));
++                        placement.backdrop = bitmap->createReadOnlyHandle();
++                    }
++                }
++            }
++            placement.backdropSerial = entry.backdropSerial;
++        }
++        placements.append(WTF::move(placement));
++    }
++    return placements;
++}
++
++} // namespace WebKit
++
++#endif
+diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/android/DirectCanvasLayersSummit.h b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/android/DirectCanvasLayersSummit.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..3deaa0f24873cedc2adb9e3ca9d2414cd9a2a498
+--- /dev/null
++++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/android/DirectCanvasLayersSummit.h
+@@ -0,0 +1,120 @@
++/*
++ * Copyright (C) 2026 Summit contributors
++ *
++ * Redistribution and use in source and binary forms, with or without
++ * modification, are permitted provided that the following conditions
++ * are met:
++ * 1. Redistributions of source code must retain the above copyright
++ *    notice, this list of conditions and the following disclaimer.
++ * 2. Redistributions in binary form must reproduce the above copyright
++ *    notice, this list of conditions and the following disclaimer in the
++ *    documentation and/or other materials provided with the distribution.
++ *
++ * THIS SOFTWARE IS PROVIDED BY APPLE INC. AND ITS CONTRIBUTORS ``AS IS'' AND
++ * ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
++ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
++ * ARE DISCLAIMED. IN NO EVENT SHALL APPLE INC. OR ITS CONTRIBUTORS BE LIABLE
++ * FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
++ * DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
++ * SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
++ * CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
++ * OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
++ * OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
++ */
++
++#pragma once
++
++#if USE(SUMMIT) && OS(ANDROID) && ENABLE(GPU_PROCESS) && ENABLE(WEBGL)
++
++#include "DirectCanvasPlacementSummit.h"
++#include <WebCore/DirectCanvasFrameSummit.h>
++#include <WebCore/IntRect.h>
++#include <WebCore/Region.h>
++#include <wtf/Function.h>
++#include <wtf/HashSet.h>
++#include <wtf/Vector.h>
++
++WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_BEGIN
++#include <skia/core/SkBitmap.h>
++WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_END
++
++class SkCanvas;
++
++namespace WebCore {
++class FloatRect;
++class GraphicsContext;
++}
++
++namespace WebKit {
++
++// The WebGL canvases of a page painted without layers whose frames the UI
++// process shows under holes in the page (docs/android.md, "WebGL frames shown
++// without the renderer", #708). NonCompositedFrameRenderer says what it paints
++// and moves; the canvases say where they are when they are painted. All
++// rectangles are pixels of the page's frame.
++class DirectCanvasLayersSummit {
++    WTF_DEPRECATED_MAKE_FAST_ALLOCATED(DirectCanvasLayersSummit);
++    WTF_MAKE_NONCOPYABLE(DirectCanvasLayersSummit);
++public:
++    // The function shows a newer frame of a canvas while the page stays as it
++    // is. It returns false if the page cannot show anything now.
++    explicit DirectCanvasLayersSummit(Function<bool()>&&);
++    ~DirectCanvasLayersSummit();
++
++    // While a frame of the page is painted, one damaged rectangle at a time.
++    // Not shown in the view: every canvas is painted into the page.
++    void beginFrame(SkCanvas&, bool isShownInView);
++    void beginPass(const WebCore::IntRect&);
++    void endPass();
++    // True: a canvas was painted where it cannot be shown, so paint the page again.
++    bool endFrame();
++
++    // Pixels of the page that move with a scroll.
++    bool canMovePixels(const WebCore::IntRect&) const;
++    void didMovePixels(const WebCore::IntRect&, const WebCore::IntSize&);
++
++    // What the UI process has to know, if it changed since the last call.
++    std::optional<Vector<DirectCanvasPlacementSummit>> takeChanges();
++
++    // For the canvases (ChromeClient).
++    std::optional<bool> canPaint(WebCore::GraphicsContext&, const WebCore::FloatRect&) const;
++    bool paint(WebCore::GraphicsContext&, const WebCore::FloatRect&, const WebCore::DirectCanvasFrameSummit&);
++    bool showFrame(const WebCore::DirectCanvasFrameSummit&);
++    bool shows(uint64_t context) const;
++
++private:
++    struct Canvas {
++        uint64_t context { 0 };
++        uint64_t version { 0 };
++        WebCore::IntRect rect;
++        bool isOpaque { false };
++        // Where the page can have the canvas's hole.
++        WebCore::Region visible;
++        // What the page painted under a canvas that is not opaque.
++        SkBitmap backdrop;
++        uint64_t backdropSerial { 0 };
++        bool isBackdropChanged { false };
++        bool isPaintedInFrame { false };
++        std::optional<WebCore::IntRect> paintedInPass;
++    };
++    static constexpr size_t maxCanvases = 8;
++
++    std::optional<WebCore::IntRect> deviceRect(const WebCore::FloatRect&) const;
++    bool copyBackdrop(Canvas&, const WebCore::IntRect&);
++    static std::optional<uint32_t> backdropColor(const Canvas&);
++
++    const Function<bool()> m_showFrame;
++    SkCanvas* m_canvas { nullptr };
++    WebCore::IntRect m_pass;
++    Vector<Canvas> m_canvases; // From back to front.
++    Vector<uint64_t> m_paintOrder; // In this pass.
++    HashSet<uint64_t> m_refused; // Painted in two places.
++    uint64_t m_lastBackdropSerial { 0 };
++    bool m_isChanged { false };
++    bool m_isShownInView { true };
++    bool m_needsRepaint { false };
++};
++
++} // namespace WebKit
++
++#endif
 diff --git a/Source/WebKit/WebProcess/WebPage/DrawingArea.cpp b/Source/WebKit/WebProcess/WebPage/DrawingArea.cpp
 index bb1f59f13e27f0273b1e3d860b3eb27bba4ca45a..351cf5e6e6a20d0f4584b8da29bff418df3099b1 100644
 --- a/Source/WebKit/WebProcess/WebPage/DrawingArea.cpp
@@ -324204,10 +326733,31 @@ index bb1f59f13e27f0273b1e3d860b3eb27bba4ca45a..351cf5e6e6a20d0f4584b8da29bff418
  #endif
  }
 diff --git a/Source/WebKit/WebProcess/WebPage/DrawingArea.h b/Source/WebKit/WebProcess/WebPage/DrawingArea.h
-index 692472e914fa2a6d4e9187d8354f5de9426d2d55..4768181ce0606c2798bd745c42314236f5930576 100644
+index 692472e914fa2a6d4e9187d8354f5de9426d2d55..e5074717d39cde0988de2fa1dae0f228d654ecc7 100644
 --- a/Source/WebKit/WebProcess/WebPage/DrawingArea.h
 +++ b/Source/WebKit/WebProcess/WebPage/DrawingArea.h
-@@ -168,6 +168,19 @@ public:
+@@ -66,6 +66,9 @@ enum class DelegatedScrollingMode : uint8_t;
+ OBJC_CLASS CABasicAnimation;
+ 
+ namespace WebKit {
++#if USE(SUMMIT) && OS(ANDROID)
++class DirectCanvasLayersSummit;
++#endif
+ 
+ class LayerTreeHost;
+ struct WebPageCreationParameters;
+@@ -135,6 +138,10 @@ public:
+     // Cause a rendering update to happen as soon as possible.
+     virtual void triggerRenderingUpdate() = 0;
+     virtual bool scheduleRenderingUpdate() { return false; }
++#if USE(SUMMIT) && OS(ANDROID)
++    // The WebGL frames the UI process shows under holes in the page (#708).
++    virtual DirectCanvasLayersSummit* directCanvasLayersSummit() { return nullptr; }
++#endif
+     virtual void renderingUpdateFramesPerSecondChanged() { }
+     // Whether rendering updates may be deferred until the GPU process has caught up with earlier ones
+     // (see WebPage::shouldTriggerRenderingUpdate()), which requires acknowledging each rendering update.
+@@ -168,6 +175,19 @@ public:
      virtual void updateGeometryWC(uint64_t, WebCore::IntSize, float deviceScaleFactor, float intrinsicDeviceScaleFactor) { };
  #endif
  
@@ -324227,7 +326777,7 @@ index 692472e914fa2a6d4e9187d8354f5de9426d2d55..4768181ce0606c2798bd745c42314236
  #if USE(COORDINATED_GRAPHICS) || USE(TEXTURE_MAPPER)
      virtual void updateGeometry(const WebCore::IntSize&, CompletionHandler<void()>&&) = 0;
      virtual bool enterAcceleratedCompositingModeIfNeeded() = 0;
-@@ -184,6 +197,11 @@ public:
+@@ -184,6 +204,11 @@ public:
  
  #if USE(ACCELERATED_SURFACE)
      virtual void dispatchPendingCallbacksAfterEnsuringDrawing() = 0;
@@ -324239,7 +326789,7 @@ index 692472e914fa2a6d4e9187d8354f5de9426d2d55..4768181ce0606c2798bd745c42314236
  #endif
  
  #if ENABLE(DAMAGE_TESTING)
-@@ -245,6 +263,8 @@ private:
+@@ -245,6 +270,8 @@ private:
  
  #if PLATFORM(COCOA) || USE(ACCELERATED_SURFACE)
      virtual void dispatchAfterEnsuringDrawing(IPC::AsyncReplyID) = 0;
