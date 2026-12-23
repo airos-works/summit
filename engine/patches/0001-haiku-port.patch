@@ -47461,7 +47461,7 @@ index d59a8b1df3459943df435e97b64f55f409faf91b..a396dd85c87ba19e7537e9521f4fe448
      // We may attempt to add the same script more than once, so ensure it's only added once per document in a world.
      if (!document->recordInjectedUserScript(world, script))
 diff --git a/Source/WebCore/page/LocalFrameView.cpp b/Source/WebCore/page/LocalFrameView.cpp
-index b2efbd5f90cb4d2c3c9b82c6f9dfe3cb34292c09..b816d2cadc6260714cd73ad4d09a9a9c81639bd0 100644
+index b2efbd5f90cb4d2c3c9b82c6f9dfe3cb34292c09..4fd1ef841922e27da267f986e2ccf275790b398a 100644
 --- a/Source/WebCore/page/LocalFrameView.cpp
 +++ b/Source/WebCore/page/LocalFrameView.cpp
 @@ -171,8 +171,21 @@
@@ -47518,7 +47518,29 @@ index b2efbd5f90cb4d2c3c9b82c6f9dfe3cb34292c09..b816d2cadc6260714cd73ad4d09a9a9c
      if (layoutTriggering == TriggerLayoutOrNot::Yes)
          setViewportConstrainedObjectsNeedLayout();
      
-@@ -3072,6 +3110,10 @@ void LocalFrameView::viewportContentsChanged()
+@@ -2025,6 +2063,21 @@ void LocalFrameView::setSoftwareKeyboardHeightForTesting(std::optional<LayoutUni
+     m_softwareKeyboardHeightForTesting = height;
+ }
+ 
++#if USE(SUMMIT)
++// The fixed layout size without the part the browser's toolbars cover. The
++// view has its full height behind them, and a page wider than the screen has a
++// layout size in other pixels than the view, so the covered part is a share of
++// it (summit#785).
++static FloatSize uncoveredFixedLayoutSize(const LocalFrameView& view)
++{
++    FloatSize size { view.fixedLayoutSize() };
++    float covered = view.obscuredContentInsets().bottom();
++    if (covered > 0 && covered < view.height())
++        size.setHeight(size.height() * (1 - covered / view.height()));
++    return size;
++}
++#endif
++
+ LayoutSize LocalFrameView::baseLayoutViewportSize() const
+ {
+     return renderView() ? renderView()->borderBoxSize() : size();
+@@ -3072,6 +3125,10 @@ void LocalFrameView::viewportContentsChanged()
  
          if (CheckedPtr renderView = frameView.m_frame->contentRenderer())
              renderView->updateVisibleViewportRect(visibleRect);
@@ -47529,7 +47551,7 @@ index b2efbd5f90cb4d2c3c9b82c6f9dfe3cb34292c09..b816d2cadc6260714cd73ad4d09a9a9c
      });
  }
  
-@@ -3446,8 +3488,13 @@ void LocalFrameView::maintainScrollPositionAtAnchor(ContainerNode* anchorNode)
+@@ -3446,8 +3503,13 @@ void LocalFrameView::maintainScrollPositionAtAnchor(ContainerNode* anchorNode)
      LOG(Scrolling, "LocalFrameView::maintainScrollPositionAtAnchor at %p", anchorNode);
  
      m_maintainScrollPositionAnchor = anchorNode;
@@ -47544,7 +47566,7 @@ index b2efbd5f90cb4d2c3c9b82c6f9dfe3cb34292c09..b816d2cadc6260714cd73ad4d09a9a9c
  
      cancelScheduledScrolls();
  
-@@ -5105,10 +5152,30 @@ void LocalFrameView::flushAnyPendingPostLayoutTasks()
+@@ -5105,10 +5167,30 @@ void LocalFrameView::flushAnyPendingPostLayoutTasks()
  void LocalFrameView::performPostLayoutTasks()
  {
      ScriptDisallowedScope::InMainThread scriptDisallowedScope;
@@ -47575,7 +47597,7 @@ index b2efbd5f90cb4d2c3c9b82c6f9dfe3cb34292c09..b816d2cadc6260714cd73ad4d09a9a9c
  
      if (!layoutContext().isLayoutNested() && m_frame->document()->documentElement())
          fireLayoutRelatedMilestonesIfNeeded();
-@@ -5118,6 +5185,10 @@ void LocalFrameView::performPostLayoutTasks()
+@@ -5118,6 +5200,10 @@ void LocalFrameView::performPostLayoutTasks()
          renderView->adjustAXCustomColorModeAfterLayout();
  #endif
  
@@ -47586,7 +47608,7 @@ index b2efbd5f90cb4d2c3c9b82c6f9dfe3cb34292c09..b816d2cadc6260714cd73ad4d09a9a9c
  #if PLATFORM(IOS_FAMILY)
      // Only send layout-related delegate callbacks synchronously for the main frame to
      // avoid re-entering layout for the main frame while delivering a layout-related delegate
-@@ -5131,32 +5202,56 @@ void LocalFrameView::performPostLayoutTasks()
+@@ -5131,32 +5217,56 @@ void LocalFrameView::performPostLayoutTasks()
      // FIXME: We should consider adding DidLayout as a LayoutMilestone. That would let us merge this
      // with didLayout(LayoutMilestones).
      m_frame->loader().client().dispatchDidLayout();
@@ -47643,7 +47665,7 @@ index b2efbd5f90cb4d2c3c9b82c6f9dfe3cb34292c09..b816d2cadc6260714cd73ad4d09a9a9c
  
      protect(m_frame->document())->scheduleDeferredAXObjectCacheUpdate();
  
-@@ -5600,6 +5695,18 @@ void LocalFrameView::setPagination(const Pagination& pagination)
+@@ -5600,6 +5710,18 @@ void LocalFrameView::setPagination(const Pagination& pagination)
      protect(m_frame->document()->styleScope())->didChangeStyleSheetEnvironment();
  }
  
@@ -47662,7 +47684,7 @@ index b2efbd5f90cb4d2c3c9b82c6f9dfe3cb34292c09..b816d2cadc6260714cd73ad4d09a9a9c
  IntRect LocalFrameView::windowClipRect() const
  {
      ASSERT(m_frame->view() == this);
-@@ -5611,7 +5718,11 @@ IntRect LocalFrameView::windowClipRect() const
+@@ -5611,7 +5733,11 @@ IntRect LocalFrameView::windowClipRect() const
          return contentsToWindow(IntRect(IntPoint(), totalContentsSize()));
  
      // Set our clip rect to be our contents.
@@ -47674,7 +47696,7 @@ index b2efbd5f90cb4d2c3c9b82c6f9dfe3cb34292c09..b816d2cadc6260714cd73ad4d09a9a9c
  
      if (!m_frame->ownerElement()) {
          // When SI is enabled, this frame has no local owner element. Apply the visible rect that
-@@ -6327,8 +6438,31 @@ void LocalFrameView::paintOverhangAreas(GraphicsContext& context, const IntRect&
+@@ -6327,8 +6453,31 @@ void LocalFrameView::paintOverhangAreas(GraphicsContext& context, const IntRect&
      ScrollView::paintOverhangAreas(context, horizontalOverhangArea, verticalOverhangArea, dirtyRect);
  }
  
@@ -47706,7 +47728,7 @@ index b2efbd5f90cb4d2c3c9b82c6f9dfe3cb34292c09..b816d2cadc6260714cd73ad4d09a9a9c
      // Style updating, render tree creation, and layout needs to be done multiple times
      // for more than one reason. But one reason is that when an <object> element determines
      // what it needs to load a subframe, a second pass is needed. That requires update
-@@ -6375,6 +6509,23 @@ void LocalFrameView::updateLayoutAndStyleIfNeededRecursive(OptionSet<LayoutOptio
+@@ -6375,6 +6524,23 @@ void LocalFrameView::updateLayoutAndStyleIfNeededRecursive(OptionSet<LayoutOptio
              break;
      }
  
@@ -47730,7 +47752,7 @@ index b2efbd5f90cb4d2c3c9b82c6f9dfe3cb34292c09..b816d2cadc6260714cd73ad4d09a9a9c
  #if ASSERT_ENABLED
      auto needsStyleRecalc = [&] {
          DescendantsDeque deque;
-@@ -6450,6 +6601,11 @@ bool LocalFrameView::qualifiesAsSignificantRenderedText() const
+@@ -6450,6 +6616,11 @@ bool LocalFrameView::qualifiesAsSignificantRenderedText() const
      return m_hasReachedSignificantRenderedTextThreshold;
  }
  
@@ -47742,7 +47764,7 @@ index b2efbd5f90cb4d2c3c9b82c6f9dfe3cb34292c09..b816d2cadc6260714cd73ad4d09a9a9c
  void LocalFrameView::checkAndDispatchDidReachVisuallyNonEmptyState()
  {
      auto qualifiesAsVisuallyNonEmpty = [&] {
-@@ -6532,6 +6688,34 @@ void LocalFrameView::checkAndDispatchDidReachVisuallyNonEmptyState()
+@@ -6532,6 +6703,34 @@ void LocalFrameView::checkAndDispatchDidReachVisuallyNonEmptyState()
          return;
  
      m_contentQualifiesAsVisuallyNonEmpty = true;
@@ -47777,6 +47799,19 @@ index b2efbd5f90cb4d2c3c9b82c6f9dfe3cb34292c09..b816d2cadc6260714cd73ad4d09a9a9c
      if (m_frame->isRootFrame()) {
  #if ENABLE(ADAPTIVE_DARK_MODE)
          if (RefPtr page = m_frame->page())
+@@ -7483,6 +7682,12 @@ FloatSize LocalFrameView::sizeForCSSDynamicViewportUnits() const
+ 
+     bool useFixedLayout = this->useFixedLayout();
+ 
++#if USE(SUMMIT)
++    // Also when svh and lvh differ.
++    if (useFixedLayout)
++        return uncoveredFixedLayoutSize(*this);
++#endif
++
+     if (useFixedLayout && sizeForCSSSmallViewportUnits() == sizeForCSSLargeViewportUnits())
+         return fixedLayoutSize();
+ 
 diff --git a/Source/WebCore/page/LocalFrameViewLayoutContext.cpp b/Source/WebCore/page/LocalFrameViewLayoutContext.cpp
 index 3a3a2dce928bf6a0c747afdc132c1001e0592fc6..ba1b991e9050462001932763ce7f344e7776c2d7 100644
 --- a/Source/WebCore/page/LocalFrameViewLayoutContext.cpp
