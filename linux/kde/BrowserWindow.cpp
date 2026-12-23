@@ -3410,6 +3410,11 @@ bool BrowserWindow::eventFilter(QObject* object, QEvent* event)
             auto* key = static_cast<QKeyEvent*>(event);
             if (key->key() == Qt::Key_U && (key->modifiers() & ~Qt::KeypadModifier) == Qt::ControlModifier)
                 return true;
+            // Escape is the field's (below) before it is Stop.
+            if (key->key() == Qt::Key_Escape && !key->modifiers()) {
+                event->accept();
+                return true;
+            }
         }
         if (event->type() == QEvent::KeyPress) {
             auto* key = static_cast<QKeyEvent*>(event);
@@ -3891,6 +3896,9 @@ void BrowserWindow::tabChanged(Tab& tab, unsigned changes)
     }
     if (changes & (TitleChanged | LoadingChanged | IconChanged | AudioChanged | AddressChanged | HighlightChanged | UnloadedChanged))
         updateTab(tab);
+    if (changes & TitleChanged)
+        if (auto* page = pageWidget(tab))
+            page->setAccessibleName(qt(tab.title()));
     if (&tab != selectedTab())
         return;
     if (changes & AddressChanged)
@@ -3939,6 +3947,7 @@ void BrowserWindow::pageCreated(Tab& tab)
         return;
     auto* page = new WebViewWidget(tab.view(), box);
     page->setProperty(kTabId, QVariant::fromValue<qulonglong>(tab.id()));
+    page->setAccessibleName(qt(tab.title()));
     box->layout()->addWidget(page);
     if (tab.responsive().active)
         responsiveChanged(tab);
@@ -4149,15 +4158,6 @@ void BrowserWindow::showStatus(const QString& text, int milliseconds)
     announce(this, text);
 }
 
-void BrowserWindow::dismissNotice(const std::string& text)
-{
-    if (m_actionNotice->isVisible() && m_actionNoticeText->text() == qt(text))
-        m_actionNotice->hide();
-}
-
-void BrowserWindow::showTabMenu(Tab* tab, const QPoint& global)
-{
-    if (!tab)
 // Over the page's lower corner, so that the page keeps its size: the link under
 // the pointer, or the last message for as long as it lasts.
 void BrowserWindow::updateStatus()
@@ -4172,6 +4172,15 @@ void BrowserWindow::updateStatus()
     m_status->raise();
 }
 
+void BrowserWindow::dismissNotice(const std::string& text)
+{
+    if (m_actionNotice->isVisible() && m_actionNoticeText->text() == qt(text))
+        m_actionNotice->hide();
+}
+
+void BrowserWindow::showTabMenu(Tab* tab, const QPoint& global)
+{
+    if (!tab)
         return;
     uint64_t id = tab->id();
     QMenu menu(this);
@@ -5502,15 +5511,6 @@ bool BrowserWindow::showContextMenu(ContextMenuInfo& info)
     if (info.linkUrl.empty() && info.imageUrl.empty() && info.mediaUrl.empty() && !info.editable) {
         menu->addAction(m_back);
         menu->addAction(m_forward);
-        // Off the record (#345), as air/OS's page menu.
-        if (info.tab->offTheRecord())
-            menu->addAction(QStringLiteral("End Off-the-Record Visit"), this, [this] {
-                if (auto* tab = selectedTab())
-                    browser().endOffTheRecord(*tab);
-            });
-        else if (browser().canGoOffTheRecord(*info.tab))
-            menu->addAction(QStringLiteral("Reload Off the Record"), this, [this] {
-                if (auto* tab = selectedTab())
         if (info.tab->loading())
             menu->addAction(QIcon::fromTheme(QStringLiteral("process-stop")), QStringLiteral("Stop"), this, [this] {
                 if (auto* tab = selectedTab())
@@ -5521,6 +5521,15 @@ bool BrowserWindow::showContextMenu(ContextMenuInfo& info)
                 if (auto* tab = selectedTab())
                     browser().reload(*tab);
             });
+        // Off the record (#345), as air/OS's page menu.
+        if (info.tab->offTheRecord())
+            menu->addAction(QStringLiteral("End Off-the-Record Visit"), this, [this] {
+                if (auto* tab = selectedTab())
+                    browser().endOffTheRecord(*tab);
+            });
+        else if (browser().canGoOffTheRecord(*info.tab))
+            menu->addAction(QStringLiteral("Reload Off the Record"), this, [this] {
+                if (auto* tab = selectedTab())
                     browser().reloadOffTheRecord(*tab);
             });
         menu->addSeparator();

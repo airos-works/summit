@@ -157,7 +157,7 @@ if (SUMMIT_KDE)
     find_package(Qt6 6.4 REQUIRED COMPONENTS DBus Widgets OpenGL OpenGLWidgets PrintSupport)
     set(CMAKE_AUTOMOC ON)
     add_executable(summit-kde kde/main.cpp kde/BrowserWindow.cpp kde/BrowserWindowDownloads.cpp kde/ContainerPreferences.cpp kde/BrowserWindowExtensions.cpp kde/BrowserWindowShield.cpp kde/BrowserWindowTranslate.cpp
-    kde/Announce.cpp
+    kde/Announce.cpp kde/PageAccessible.cpp
     kde/BrowserWindowAgent.cpp kde/FirstRun.cpp kde/Shortcuts.cpp
     kde/PictureInPictureWindow.cpp kde/Preferences.cpp kde/SyncPreferences.cpp kde/BrowserWindowLook.cpp kde/BrowserWindowChrome.cpp kde/TaskManagerWindow.cpp kde/TileArea.cpp kde/WebViewWidget.cpp kde/WPEDisplayQt.cpp
     kde/BrowserWindowTabs.cpp kde/BrowserWindowSpaces.cpp kde/BrowserWindowTabCards.cpp kde/BrowserWindowDrops.cpp kde/StartPreferences.cpp

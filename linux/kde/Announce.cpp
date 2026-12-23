@@ -6,13 +6,62 @@
 #include "Announce.h"
 
 #include <QAccessible>
+#include <QApplication>
 #include <QDBusConnection>
 #include <QDBusMessage>
 #include <QDBusVariant>
+#include <QEvent>
+#include <QLabel>
 #include <QVariantMap>
 #include <QWidget>
 
 namespace summit::kde {
+
+namespace {
+
+class FieldNames final : public QObject, public QAccessible::ActivationObserver {
+public:
+    FieldNames()
+        : QObject(qApp)
+    {
+        QAccessible::installActivationObserver(this);
+        accessibilityActiveChanged(QAccessible::isActive());
+    }
+
+    ~FieldNames() override { QAccessible::removeActivationObserver(this); }
+
+    void accessibilityActiveChanged(bool active) override
+    {
+        qApp->removeEventFilter(this);
+        if (active)
+            qApp->installEventFilter(this);
+    }
+
+    bool eventFilter(QObject* object, QEvent* event) override
+    {
+        if (event->type() != QEvent::Show)
+            return false;
+        auto* label = qobject_cast<QLabel*>(object);
+        if (auto* field = label ? label->buddy() : nullptr; field && label->accessibleName().isEmpty() && label->text().contains(QLatin1Char('&'))) {
+            // As Qt draws it: "&&" is an &.
+            QString name;
+            const auto text = label->text();
+            for (qsizetype i = 0; i < text.size(); ++i) {
+                if (text.at(i) == QLatin1Char('&') && ++i == text.size())
+                    break;
+                name += text.at(i);
+            }
+            label->setAccessibleName(name); // Orca reads this one first
+            if (field->accessibleName().isEmpty())
+                field->setAccessibleName(name);
+        }
+        return false;
+    }
+};
+
+} // namespace
+
+void nameFieldsByLabels() { new FieldNames; }
 
 void announce(QWidget* from, const QString& text, bool now)
 {

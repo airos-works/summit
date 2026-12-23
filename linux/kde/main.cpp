@@ -5,7 +5,9 @@
 #include "../common/Profiler.h"
 #include "../common/DefaultBrowser.h"
 #include "../common/Extensions.h"
+#include "Announce.h"
 #include "BrowserWindow.h"
+#include "PageAccessible.h"
 #include "PictureInPictureWindow.h"
 #include "WebViewWidget.h"
 
@@ -710,6 +712,8 @@ int main(int argc, char** argv)
     QApplication::setApplicationVersion(QStringLiteral(SUMMIT_VERSION));
     QGuiApplication::setDesktopFileName(QStringLiteral("works.airos.Summit"));
     QApplication::setWindowIcon(QIcon::fromTheme(QStringLiteral("works.airos.Summit")));
+    summit::kde::nameFieldsByLabels();
+    summit::kde::preparePageAccessibility();
 
     std::string startError = Browser::start(summit::kde::wpeDisplayQt());
     if (!startError.empty()) {

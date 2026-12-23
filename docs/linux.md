@@ -1322,9 +1322,9 @@ Speaking ends it. The voices are eSpeak NG's, loaded at run time
 ([web-apis.md](web-apis.md#speech-synthesis-145)). Test:
 `kit/ui/steps/speech.txt` (image `summit-uitest:speech`, with eSpeak NG).
 
-**Screen readers** (GNOME). The page's accessibility tree is in its web
-process, on the AT-SPI bus. WebKit gives the view that tree's root
-("bus name:path", `wpe_view_accessible_bind()`), and the web view widget
+**Screen readers.** A page's accessibility tree is in its web process, on the
+AT-SPI bus. WebKit gives the view that tree's root ("bus name:path",
+`wpe_view_accessible_bind()`). On GNOME the web view widget
 (`WebViewWidget.cpp`) embeds it with GTK 4.14's `GtkAtSpiSocket` as its
 first accessible child, as WebKitGTK's web view does. A screen reader walking
 the window's tree then reaches the page, and the page root's `Parent` is the
@@ -1334,8 +1334,17 @@ socket is parented again at each query of the widget's children. The first
 walk of a new page finds the widget without the page; the next one finds it.
 Checked on 19 December: from the application's root, the second walk reached
 the page's buttons with site isolation off, and both the page's and a
-cross-site iframe's with it on. On KDE the page's tree is not in the
-window's: Qt's AT-SPI bridge has no way to embed another process's objects.
+cross-site iframe's with it on.
+
+On KDE, `linux/kde/PageAccessible.cpp` does it (#773). Qt's AT-SPI bridge
+answers for all of its objects with one `QDBusVirtualObject` and cannot name
+another process's object as a child. Once a screen reader runs, Summit takes
+that object's place on Qt's connection: it answers what is asked about the
+children of a page's widget, with the page's root first, and hands every other
+call to Qt's object. It tells the page's root its parent
+(`org.a11y.atspi.Socket.Embedded`), and the screen reader when a page's root
+comes or goes (a new page, a new web process). A field's name comes from its
+label without the `&` of the label's shortcut (`Announce.cpp`).
 
 What appears without taking the focus is announced: the tab switcher's tab,
 the row chosen under the address field, messages, and what Find and Replace
