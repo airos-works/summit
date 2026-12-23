@@ -275,7 +275,7 @@ public:
         if (!window || !available()) return UIA_E_ELEMENTNOTAVAILABLE;
         const auto* button = this->button(*window);
         if (!button || !button->enabled) return UIA_E_ELEMENTNOTENABLED;
-        PostMessageW(fWindow, WM_COMMAND, WPARAM(fKey), 0);
+        PostMessageW(fWindow, WM_COMMAND, window->commandOf(unsigned(fKey)), 0);
         return S_OK;
     }
     IFACEMETHODIMP GetSelection(SAFEARRAY** out) override
@@ -564,7 +564,7 @@ bool Window::chromeKey(unsigned key, bool shift)
     case VK_RETURN: case VK_SPACE: {
         const auto chosen = focusKey;
         if (!focusInStrip) {
-            command(unsigned(chosen));
+            command(commandOf(unsigned(chosen)));
         } else if (folder) {
             openPanel(chosen, true);
         } else if (group) {

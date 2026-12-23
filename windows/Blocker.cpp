@@ -6,6 +6,7 @@
 #include "core/NetworkSettings.h"
 #include <WebKit/WKContext.h>
 #include <WebKit/WKContextConfigurationRef.h>
+#include <WebKit/WKFramePolicyListener.h>
 #include <chrono>
 #include <cstdio>
 #include <curl/curl.h>
@@ -256,6 +257,24 @@ bool Application::holdNavigation(WKPageRef page, WKNavigationActionRef action, W
         });
     }
     return true;
+}
+
+// A page's waiting navigations are given up; false when it has none.
+bool Application::dropNavigations(WKPageRef page)
+{
+    std::vector<HeldNavigation> gone;
+    std::erase_if(held, [&](const auto& navigation) {
+        if (navigation.page != page) return false;
+        gone.push_back(navigation);
+        return true;
+    });
+    for (const auto& navigation : gone) {
+        WKFramePolicyListenerIgnore(navigation.listener);
+        WKRelease(navigation.listener);
+        WKRelease(navigation.action);
+        WKRelease(navigation.page);
+    }
+    return !gone.empty();
 }
 
 void Application::releaseNavigations()

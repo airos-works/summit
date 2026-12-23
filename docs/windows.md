@@ -254,6 +254,9 @@ is first the next time, and Enter runs it.
 
 * The up and down arrow keys choose a row, Enter opens it, Alt+Enter opens it in a new tab. Click opens a page here;
   Ctrl+click or the middle button behind this tab. Escape closes the list, and a second time restores the address.
+* F5 and Ctrl+R reload also while the tab loads: the address in the field. The button is Stop then, as is Escape, also
+  while a page waits for the blocking lists. A new tab stopped before its first page came keeps the address, and
+  Reload loads it. One that a page opened and can write into stays `about:blank` until its page is there.
 * A site being typed is completed in the field while typing forward, not after deleting, pasting or during an input
   method's composition.
 * When the text is a site that can be searched ("youtube.com") or an engine's keyword, the field says

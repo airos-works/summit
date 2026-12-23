@@ -700,7 +700,7 @@ void Window::tabMenu(Tab& target, POINT screen)
         follow();
     }));
     menu.separator();
-    menu.add(L"&Reload\tCtrl+R", on([](Tab& t) { if (t.page) WKPageReload(t.page); }), target.page);
+    menu.add(L"&Reload\tCtrl+R", on([](Tab& t) { t.reload(); }), target.page);
     menu.add(L"&Duplicate", on([this](Tab& t) { duplicate(t); }), address);
     menu.add(L"Cop&y address", on([this](Tab& t) { copyAddress(t); }), address);
     sendMenu(menu, *this, "Send to device", target.record.url, target.record.title);
