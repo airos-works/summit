@@ -134,7 +134,12 @@ std::string UTF8(JNIEnv* env, jbyteArray value)
 
 std::optional<net::ProxySettings> SessionProxy(const std::string& value)
 {
-    if (!value.empty()) return net::ProxyFromExtension(nlohmann::json::parse(value, nullptr, false));
+    if (!value.empty()) {
+        auto proxy = net::ProxyFromExtension(nlohmann::json::parse(value, nullptr, false));
+        // The engine runs no proxy script here: such a session would have no proxy at all.
+        if (proxy && proxy->mode == "pac") proxy.reset();
+        return proxy;
+    }
     std::lock_guard lock(gLock);
     return gProfile.network.proxy;
 }
@@ -179,9 +184,9 @@ extern "C" JNIEXPORT void JNICALL Java_works_airos_summit_core_SummitCore_setReq
     std::lock_guard lock(gWayLock);
     for (auto [way, value] : { std::pair { &gOrdinary, ordinary }, std::pair { &gPrivate, privateTabs } }) {
         if (!value) continue;
-        // An extension's that cannot be followed changes nothing, as for the session.
-        if (auto proxy = SessionProxy(ToString(env, value))) way->proxy = std::move(proxy);
-        else if (!way->proxy) way->proxy = usual;
+        // One of an extension that cannot be followed: the usual one, as for the session.
+        way->proxy = SessionProxy(ToString(env, value));
+        if (!way->proxy) way->proxy = usual;
     }
     gOrdinary.dns = gPrivate.dns = std::move(dns);
     gWayKnown.notify_all();

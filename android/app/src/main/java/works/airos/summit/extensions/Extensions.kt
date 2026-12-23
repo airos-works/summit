@@ -1129,6 +1129,8 @@ class Extensions(private val context: Context, private val browser: Browser) {
   private fun applyProxy(session: Long, value: String, extension: String) {
     if (session == 0L) return
     val error = ExtensionsNative.applyProxy(session, value.ifEmpty { systemProxy() })
+    // One of an extension that cannot be followed (a proxy script): the session has the usual one.
+    if (error.isNotEmpty() && value.isNotEmpty()) ExtensionsNative.applyProxy(session, systemProxy())
     if (error.isNotEmpty()) Log.w(TAG, "proxy.settings of ${extension.ifEmpty { "an extension" }} not applied: $error")
   }
 

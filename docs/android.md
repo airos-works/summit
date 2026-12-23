@@ -873,7 +873,8 @@ profile format matches the compiler's.
   proxy, `ConnectivityManager.getDefaultProxy`, followed when it changes; a
   PAC address is not), none, or manual HTTP/HTTPS/SOCKS 5 with exceptions
   (the profile's `network.proxy`, as Linux's Preferences). An extension's
-  `proxy.settings` takes precedence; Tor tabs keep Tor.
+  `proxy.settings` takes precedence, except a proxy script, which is not followed: the
+  tabs then keep the proxy of Settings. Tor tabs keep Tor.
   Every session uses the network settings.
 - **Secure DNS** (#484): Settings › Network › Secure DNS: Off, Automatic (DNS over
   HTTPS when the network's name server is a provider Summit knows, its
