@@ -62212,7 +62212,7 @@ index 8d340a5a66d20c4e39137d6104c249b5197ef598..fa33aad848fd0d030df4ad57585ec5f4
  
      struct {
 diff --git a/Source/WebCore/platform/graphics/coordinated/CoordinatedPlatformLayerBuffer.h b/Source/WebCore/platform/graphics/coordinated/CoordinatedPlatformLayerBuffer.h
-index 59bc88e664dc286b8a2c2fbb6b4cfd5d6acc9f2d..18af66c720f26d37863312fee32c2447f7a91f1a 100644
+index 59bc88e664dc286b8a2c2fbb6b4cfd5d6acc9f2d..feda2cb52ee17685d017af20331dadb841f2a23d 100644
 --- a/Source/WebCore/platform/graphics/coordinated/CoordinatedPlatformLayerBuffer.h
 +++ b/Source/WebCore/platform/graphics/coordinated/CoordinatedPlatformLayerBuffer.h
 @@ -27,7 +27,11 @@
@@ -62248,10 +62248,20 @@ index 59bc88e664dc286b8a2c2fbb6b4cfd5d6acc9f2d..18af66c720f26d37863312fee32c2447
  
      Type type() const { return m_type; }
      const IntSize& size() const LIFETIME_BOUND { return m_size; }
-@@ -103,6 +120,19 @@ public:
-     virtual sk_sp<SkImage> skiaImage() { return nullptr; }
- #endif
+@@ -101,6 +118,27 @@ public:
+     Rotation rotation() const { return m_rotation; }
  
+     virtual sk_sp<SkImage> skiaImage() { return nullptr; }
++
++#if USE(SUMMIT)
++    // The canvas raster thread is not done with this frame yet (#866). Drawing
++    // it now would make Skia drop everything drawn along with it.
++    virtual bool isPendingSummit() const { return false; }
++    // Waits that long for it at most. False: still pending.
++    virtual bool waitUntilDrawnSummit(Seconds) { return true; }
++#endif
++#endif
++
 +#if USE(SUMMIT)
 +    // A WebGL frame that the GPU process made (#475 step 4): a compositor
 +    // there takes it by these, not by its pixels. The name ends with the
@@ -62263,12 +62273,10 @@ index 59bc88e664dc286b8a2c2fbb6b4cfd5d6acc9f2d..18af66c720f26d37863312fee32c2447
 +    };
 +    void setRemoteDisplaySummit(const RemoteDisplaySummit& display) { m_remoteDisplaySummit = display; }
 +    const std::optional<RemoteDisplaySummit>& remoteDisplaySummit() const LIFETIME_BOUND { return m_remoteDisplaySummit; }
-+#endif
-+
+ #endif
+ 
  protected:
- #if USE(TEXTURE_MAPPER)
-     CoordinatedPlatformLayerBuffer(Type type, const IntSize& size, OptionSet<TextureMapperFlags> flags, std::unique_ptr<GLFence>&& fence)
-@@ -148,6 +178,9 @@ protected:
+@@ -148,6 +186,9 @@ protected:
  
      Type m_type;
      IntSize m_size;
@@ -62278,7 +62286,7 @@ index 59bc88e664dc286b8a2c2fbb6b4cfd5d6acc9f2d..18af66c720f26d37863312fee32c2447
  #if USE(TEXTURE_MAPPER)
      OptionSet<TextureMapperFlags> m_flags;
      std::unique_ptr<GLFence> m_fence;
-@@ -155,6 +188,9 @@ protected:
+@@ -155,6 +196,9 @@ protected:
      AlphaMode m_alphaMode { AlphaMode::Opaque };
      Rotation m_rotation { Rotation::None };
  #endif
@@ -62645,16 +62653,20 @@ index 8f0327103cbead448aeda3b49b465a64d72fc2f9..050d2877dd21c6c85baaa1e45216e89f
 -#endif // USE(COORDINATED_GRAPHICS) && USE(SKIA)
 +#endif // USE(COORDINATED_GRAPHICS) && USE(SKIA) && !USE(TEXTURE_MAPPER)
 diff --git a/Source/WebCore/platform/graphics/coordinated/CoordinatedPlatformLayerBufferSkiaImage.cpp b/Source/WebCore/platform/graphics/coordinated/CoordinatedPlatformLayerBufferSkiaImage.cpp
-index 9f8af97f0525ee9ee4d99ec687bf8e4c527b0a9d..0fffc45e29cf5c251f294454f2bc71b7ac71face 100644
+index 9f8af97f0525ee9ee4d99ec687bf8e4c527b0a9d..0ef204ee515db79862c6bf3e2b0cac3033ef8bbb 100644
 --- a/Source/WebCore/platform/graphics/coordinated/CoordinatedPlatformLayerBufferSkiaImage.cpp
 +++ b/Source/WebCore/platform/graphics/coordinated/CoordinatedPlatformLayerBufferSkiaImage.cpp
-@@ -26,13 +26,17 @@
+@@ -26,13 +26,21 @@
  #include "config.h"
  #include "CoordinatedPlatformLayerBufferSkiaImage.h"
  
 -#if USE(COORDINATED_GRAPHICS) && USE(SKIA)
 +#if USE(COORDINATED_GRAPHICS) && USE(SKIA) && !USE(TEXTURE_MAPPER)
  #include "SkiaUtilities.h"
++#if USE(SUMMIT)
++#include "GLFence.h"
++#include "SkiaCanvasRasterQueue.h"
++#endif
  
  #if ENABLE(WEBGL)
  #include "GLContext.h"
@@ -62667,7 +62679,7 @@ index 9f8af97f0525ee9ee4d99ec687bf8e4c527b0a9d..0fffc45e29cf5c251f294454f2bc71b7
  #include "PlatformDisplay.h"
  #include <epoxy/egl.h>
  WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_BEGIN
-@@ -59,6 +63,32 @@ std::unique_ptr<CoordinatedPlatformLayerBufferSkiaImage> CoordinatedPlatformLaye
+@@ -59,6 +67,32 @@ std::unique_ptr<CoordinatedPlatformLayerBufferSkiaImage> CoordinatedPlatformLaye
  }
  
  #if ENABLE(WEBGL)
@@ -62700,7 +62712,7 @@ index 9f8af97f0525ee9ee4d99ec687bf8e4c527b0a9d..0fffc45e29cf5c251f294454f2bc71b7
  struct PromiseWebGLImageContext {
      WTF_MAKE_STRUCT_TZONE_ALLOCATED(PromiseWebGLImageContext);
  
-@@ -83,6 +113,13 @@ struct PromiseWebGLImageContext {
+@@ -83,6 +117,13 @@ struct PromiseWebGLImageContext {
          GrGLTextureInfo externalTexture;
          externalTexture.fTarget = GL_TEXTURE_2D;
          externalTexture.fID = textureWrapper->id();
@@ -62714,14 +62726,45 @@ index 9f8af97f0525ee9ee4d99ec687bf8e4c527b0a9d..0fffc45e29cf5c251f294454f2bc71b7
          externalTexture.fFormat = GL_RGBA8;
          return GrPromiseImageTexture::Make(GrBackendTextures::MakeGL(size.width(), size.height(), skgpu::Mipmapped::kNo, externalTexture));
      }
-@@ -127,4 +164,4 @@ CoordinatedPlatformLayerBufferSkiaImage::CoordinatedPlatformLayerBufferSkiaImage
+@@ -125,6 +166,35 @@ CoordinatedPlatformLayerBufferSkiaImage::CoordinatedPlatformLayerBufferSkiaImage
+ {
+ }
  
++#if USE(SUMMIT)
++CoordinatedPlatformLayerBufferSkiaImage::CoordinatedPlatformLayerBufferSkiaImage(sk_sp<SkImage>&& image, AlphaMode alphaMode, Ref<SkiaCanvasRasterFrame>&& frame)
++    : CoordinatedPlatformLayerBuffer(Type::SkiaImage, { image->width(), image->height() }, alphaMode, Rotation::None)
++    , m_rasterFrame(WTF::move(frame))
++    , m_image(WTF::move(image))
++{
++}
++
++CoordinatedPlatformLayerBufferSkiaImage::~CoordinatedPlatformLayerBufferSkiaImage() = default;
++
++sk_sp<SkImage> CoordinatedPlatformLayerBufferSkiaImage::skiaImage()
++{
++    // A frame that could not be drawn has no texture to give Skia either.
++    if (m_rasterFrame && !m_rasterFrame->hasTexture())
++        return nullptr;
++    return m_image;
++}
++
++bool CoordinatedPlatformLayerBufferSkiaImage::isPendingSummit() const
++{
++    return m_rasterFrame && !m_rasterFrame->isCompleted();
++}
++
++bool CoordinatedPlatformLayerBufferSkiaImage::waitUntilDrawnSummit(Seconds longest)
++{
++    return !m_rasterFrame || waitForSkiaCanvasRasterFrame(*m_rasterFrame, longest);
++}
++#endif
++
  } // namespace WebCore
  
 -#endif // USE(COORDINATED_GRAPHICS) && USE(SKIA)
 +#endif // USE(COORDINATED_GRAPHICS) && USE(SKIA) && !USE(TEXTURE_MAPPER)
 diff --git a/Source/WebCore/platform/graphics/coordinated/CoordinatedPlatformLayerBufferSkiaImage.h b/Source/WebCore/platform/graphics/coordinated/CoordinatedPlatformLayerBufferSkiaImage.h
-index 2f8e00eed9a5e2da8ac305978de9c7a2cdac09ad..45f86d11dcb31f54de98be0b4b837659742cb81c 100644
+index 2f8e00eed9a5e2da8ac305978de9c7a2cdac09ad..f52c91a01d120789abae3d34025edacf9ddc9aed 100644
 --- a/Source/WebCore/platform/graphics/coordinated/CoordinatedPlatformLayerBufferSkiaImage.h
 +++ b/Source/WebCore/platform/graphics/coordinated/CoordinatedPlatformLayerBufferSkiaImage.h
 @@ -25,7 +25,7 @@
@@ -62733,7 +62776,42 @@ index 2f8e00eed9a5e2da8ac305978de9c7a2cdac09ad..45f86d11dcb31f54de98be0b4b837659
  #include "CoordinatedPlatformLayerBuffer.h"
  
  WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_BEGIN
-@@ -56,4 +56,4 @@ private:
+@@ -35,6 +35,9 @@ WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_END
+ namespace WebCore {
+ 
+ class GLFence;
++#if USE(SUMMIT)
++class SkiaCanvasRasterFrame;
++#endif
+ class CoordinatedWebGLTextureWrapper;
+ 
+ class CoordinatedPlatformLayerBufferSkiaImage final : public CoordinatedPlatformLayerBuffer {
+@@ -44,10 +47,24 @@ public:
+     static std::unique_ptr<CoordinatedPlatformLayerBufferSkiaImage> create(Ref<CoordinatedWebGLTextureWrapper>&&, const IntSize&, AlphaMode, std::unique_ptr<GLFence>&&, const sk_sp<GrContextThreadSafeProxy>&);
+ #endif
+     CoordinatedPlatformLayerBufferSkiaImage(sk_sp<SkImage>&&, AlphaMode, Rotation);
++#if USE(SUMMIT)
++    // The promise image of a frame that the canvas raster thread draws.
++    CoordinatedPlatformLayerBufferSkiaImage(sk_sp<SkImage>&&, AlphaMode, Ref<SkiaCanvasRasterFrame>&&);
++    virtual ~CoordinatedPlatformLayerBufferSkiaImage();
++#else
+     virtual ~CoordinatedPlatformLayerBufferSkiaImage() = default;
++#endif
+ 
+ private:
++#if USE(SUMMIT)
++    sk_sp<SkImage> skiaImage() override;
++    bool isPendingSummit() const override;
++    bool waitUntilDrawnSummit(Seconds) override;
++
++    RefPtr<SkiaCanvasRasterFrame> m_rasterFrame;
++#else
+     sk_sp<SkImage> skiaImage() override { return m_image; }
++#endif
+ 
+     sk_sp<SkImage> m_image;
+ };
+@@ -56,4 +73,4 @@ private:
  
  SPECIALIZE_TYPE_TRAITS_COORDINATED_PLATFORM_LAYER_BUFFER_TYPE(CoordinatedPlatformLayerBufferSkiaImage, Type::SkiaImage)
  
@@ -95370,10 +95448,10 @@ index 60eeda8d6c095b39c87be6f15e4c35276f25dad6..69d4f07f95743b350784a81eddd9871d
      std::unique_ptr<SkiaImageAtlasLayoutBuilder> m_atlasLayoutBuilder;
      const ColorSpace m_colorSpace;
 diff --git a/Source/WebCore/platform/graphics/skia/ImageBufferSkiaAcceleratedBackend.cpp b/Source/WebCore/platform/graphics/skia/ImageBufferSkiaAcceleratedBackend.cpp
-index 16d0f2f9f3388544460d2ac4552e473cfd5b7d6c..31aab270feb0d1827cf2cfdff7ab382a111d1f8d 100644
+index 16d0f2f9f3388544460d2ac4552e473cfd5b7d6c..a9049d25d13ba76ad1f7469b52f4895425f532dc 100644
 --- a/Source/WebCore/platform/graphics/skia/ImageBufferSkiaAcceleratedBackend.cpp
 +++ b/Source/WebCore/platform/graphics/skia/ImageBufferSkiaAcceleratedBackend.cpp
-@@ -38,18 +38,33 @@
+@@ -38,18 +38,34 @@
  #include "PlatformDisplay.h"
  #include "ProcessCapabilities.h"
  #include "SkiaRecordingResult.h"
@@ -95389,6 +95467,7 @@ index 16d0f2f9f3388544460d2ac4552e473cfd5b7d6c..31aab270feb0d1827cf2cfdff7ab382a
 +#include <skia/gpu/ganesh/SkImageGanesh.h>
  #include <skia/utils/SkNWayCanvas.h>
  WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_END
++#include <wtf/Scope.h>
  #include <wtf/TZoneMallocInlines.h>
  
 +#if USE(SUMMIT)
@@ -95407,7 +95486,7 @@ index 16d0f2f9f3388544460d2ac4552e473cfd5b7d6c..31aab270feb0d1827cf2cfdff7ab382a
  #include "GraphicsLayerContentsDisplayDelegateCoordinated.h"
  #endif
  
-@@ -112,6 +127,45 @@ std::unique_ptr<ImageBufferSkiaAcceleratedBackend> ImageBufferSkiaAcceleratedBac
+@@ -112,6 +128,45 @@ std::unique_ptr<ImageBufferSkiaAcceleratedBackend> ImageBufferSkiaAcceleratedBac
          return nullptr;
  #endif
  
@@ -95453,7 +95532,7 @@ index 16d0f2f9f3388544460d2ac4552e473cfd5b7d6c..31aab270feb0d1827cf2cfdff7ab382a
      auto* glContext = PlatformDisplay::sharedDisplay().skiaGLContext();
      if (!glContext || !glContext->makeContextCurrent())
          return nullptr;
-@@ -134,6 +188,12 @@ std::unique_ptr<ImageBufferSkiaAcceleratedBackend> ImageBufferSkiaAcceleratedBac
+@@ -134,6 +189,12 @@ std::unique_ptr<ImageBufferSkiaAcceleratedBackend> ImageBufferSkiaAcceleratedBac
      auto surface = SkSurfaces::RenderTarget(grContext, skgpu::Budgeted::kYes, imageInfo, msaaSampleCount, kTopLeft_GrSurfaceOrigin, &properties);
      if (!surface || !surface->getCanvas())
          return nullptr;
@@ -95466,7 +95545,7 @@ index 16d0f2f9f3388544460d2ac4552e473cfd5b7d6c..31aab270feb0d1827cf2cfdff7ab382a
  
      auto backend = create(parameters, creationContext, WTF::move(surface));
      backend->m_usesMSAA = msaaSampleCount > 0;
-@@ -149,6 +209,10 @@ std::unique_ptr<ImageBufferSkiaAcceleratedBackend> ImageBufferSkiaAcceleratedBac
+@@ -149,6 +210,10 @@ std::unique_ptr<ImageBufferSkiaAcceleratedBackend> ImageBufferSkiaAcceleratedBac
  
  ImageBufferSkiaAcceleratedBackend::ImageBufferSkiaAcceleratedBackend(const ImageBufferParameters& parameters, sk_sp<SkSurface>&& surface)
      : ImageBufferSkiaSurfaceBackend(parameters, WTF::move(surface), RenderingMode::Accelerated)
@@ -95477,7 +95556,7 @@ index 16d0f2f9f3388544460d2ac4552e473cfd5b7d6c..31aab270feb0d1827cf2cfdff7ab382a
  {
  #if USE(COORDINATED_GRAPHICS)
      // Use a content layer for canvas.
-@@ -164,10 +228,103 @@ ImageBufferSkiaAcceleratedBackend::~ImageBufferSkiaAcceleratedBackend()
+@@ -164,10 +229,103 @@ ImageBufferSkiaAcceleratedBackend::~ImageBufferSkiaAcceleratedBackend()
      // Unwind the surface context's save/restore stack before destruction
      if (m_canvasRecordingContext)
          m_canvasRecordingContext->unwindStateStack();
@@ -95486,8 +95565,8 @@ index 16d0f2f9f3388544460d2ac4552e473cfd5b7d6c..31aab270feb0d1827cf2cfdff7ab382a
 +    if (m_rasterThreadHaiku)
 +        SkiaCanvasRasterQueue::release(WTF::move(m_surface));
 +#endif
- }
- 
++}
++
 +#if USE(SUMMIT)
 +// The raster thread replaced its lost context (summit#307): the surface was
 +// of the context before and nothing can be drawn into it any more. A new
@@ -95570,9 +95649,9 @@ index 16d0f2f9f3388544460d2ac4552e473cfd5b7d6c..31aab270feb0d1827cf2cfdff7ab382a
 +    m_context = makeUnique<GraphicsContextSkia>(*m_surface->getCanvas(), RenderingMode::Accelerated, purpose());
 +    m_context->applyDeviceScaleFactor(resolutionScale());
 +    return true;
-+}
+ }
 +#endif
-+
+ 
  GraphicsContext& ImageBufferSkiaAcceleratedBackend::context()
  {
 +#if USE(SUMMIT)
@@ -95581,7 +95660,7 @@ index 16d0f2f9f3388544460d2ac4552e473cfd5b7d6c..31aab270feb0d1827cf2cfdff7ab382a
      if (purpose() != RenderingPurpose::Canvas)
          return ImageBufferSkiaSurfaceBackend::context();
  
-@@ -207,17 +364,61 @@ SkCanvas* ImageBufferSkiaAcceleratedBackend::beginPictureRecording()
+@@ -207,17 +365,61 @@ SkCanvas* ImageBufferSkiaAcceleratedBackend::beginPictureRecording()
      return m_pictureRecorder.beginRecording(size().width(), size().height(), m_needsSurfaceSwitch || !m_spareSurfaces.isEmpty() ? &rtreeFactory : nullptr);
  }
  
@@ -95623,11 +95702,11 @@ index 16d0f2f9f3388544460d2ac4552e473cfd5b7d6c..31aab270feb0d1827cf2cfdff7ab382a
 -    if (!m_canvasRecordingContext || !m_hasActiveRecording)
 +#if USE(SUMMIT)
 +    if (!ensureSurfaceAfterContextLossHaiku())
-         return;
++        return;
 +#endif
 +    if (!m_canvasRecordingContext || !m_hasActiveRecording) {
 +        COUNT_CANVAS_EVENT_HAIKU(NoRecording);
-+        return;
+         return;
 +    }
  
      auto* grContext = this->grContext();
@@ -95646,7 +95725,7 @@ index 16d0f2f9f3388544460d2ac4552e473cfd5b7d6c..31aab270feb0d1827cf2cfdff7ab382a
  
      ASSERT(grContext == PlatformDisplay::sharedDisplay().skiaGrContext());
  
-@@ -235,7 +436,22 @@ void ImageBufferSkiaAcceleratedBackend::replayCanvasRecordingContextIfNeeded()
+@@ -235,7 +437,22 @@ void ImageBufferSkiaAcceleratedBackend::replayCanvasRecordingContextIfNeeded()
      auto* surfaceCanvas = m_surface->getCanvas();
      auto surfaceSaveCount = surfaceCanvas->getSaveCount();
  
@@ -95669,7 +95748,7 @@ index 16d0f2f9f3388544460d2ac4552e473cfd5b7d6c..31aab270feb0d1827cf2cfdff7ab382a
  
      // Undo unbalanced saves from the picture playback on the surface canvas.
      surfaceCanvas->restoreToCount(surfaceSaveCount);
-@@ -250,7 +466,22 @@ void ImageBufferSkiaAcceleratedBackend::replayCanvasRecordingContextIfNeeded()
+@@ -250,7 +467,22 @@ void ImageBufferSkiaAcceleratedBackend::replayCanvasRecordingContextIfNeeded()
  
  void ImageBufferSkiaAcceleratedBackend::flushContext()
  {
@@ -95692,7 +95771,7 @@ index 16d0f2f9f3388544460d2ac4552e473cfd5b7d6c..31aab270feb0d1827cf2cfdff7ab382a
  
      auto* grContext = this->grContext();
      if (!grContext)
-@@ -261,20 +492,40 @@ void ImageBufferSkiaAcceleratedBackend::flushContext()
+@@ -261,20 +493,40 @@ void ImageBufferSkiaAcceleratedBackend::flushContext()
  
      ASSERT(grContext == PlatformDisplay::sharedDisplay().skiaGrContext());
      grContext->flushAndSubmit(m_surface.get(), GrSyncCpu::kNo);
@@ -95735,7 +95814,7 @@ index 16d0f2f9f3388544460d2ac4552e473cfd5b7d6c..31aab270feb0d1827cf2cfdff7ab382a
  
      auto* grContext = this->grContext();
      if (!grContext)
-@@ -285,10 +536,16 @@ void ImageBufferSkiaAcceleratedBackend::prepareForDisplay()
+@@ -285,10 +537,16 @@ void ImageBufferSkiaAcceleratedBackend::prepareForDisplay()
  
      ASSERT(grContext == PlatformDisplay::sharedDisplay().skiaGrContext());
  
@@ -95752,7 +95831,7 @@ index 16d0f2f9f3388544460d2ac4552e473cfd5b7d6c..31aab270feb0d1827cf2cfdff7ab382a
  
      // Re-enable recording mode for subsequent drawing operations.
      // This allows batching to occur again after each prepareForDisplay() cycle.
-@@ -376,6 +633,14 @@ RefPtr<NativeImage> ImageBufferSkiaAcceleratedBackend::copyNativeImage()
+@@ -376,6 +634,14 @@ RefPtr<NativeImage> ImageBufferSkiaAcceleratedBackend::copyNativeImage()
  
  RefPtr<NativeImage> ImageBufferSkiaAcceleratedBackend::createNativeImageReference()
  {
@@ -95767,7 +95846,7 @@ index 16d0f2f9f3388544460d2ac4552e473cfd5b7d6c..31aab270feb0d1827cf2cfdff7ab382a
      replayCanvasRecordingContextIfNeeded();
  
      auto* grContext = this->grContext();
-@@ -393,6 +658,22 @@ RefPtr<NativeImage> ImageBufferSkiaAcceleratedBackend::createNativeImageReferenc
+@@ -393,6 +659,22 @@ RefPtr<NativeImage> ImageBufferSkiaAcceleratedBackend::createNativeImageReferenc
  
  void ImageBufferSkiaAcceleratedBackend::getPixelBuffer(const IntRect& srcRect, PixelBuffer& destination)
  {
@@ -95790,7 +95869,7 @@ index 16d0f2f9f3388544460d2ac4552e473cfd5b7d6c..31aab270feb0d1827cf2cfdff7ab382a
      if (!PlatformDisplay::sharedDisplay().skiaGLContext()->makeContextCurrent())
          return;
  
-@@ -404,6 +685,22 @@ void ImageBufferSkiaAcceleratedBackend::getPixelBuffer(const IntRect& srcRect, P
+@@ -404,6 +686,22 @@ void ImageBufferSkiaAcceleratedBackend::getPixelBuffer(const IntRect& srcRect, P
  
  void ImageBufferSkiaAcceleratedBackend::putPixelBuffer(const PixelBufferSourceView& pixelBuffer, const IntRect& srcRect, const IntPoint& destPoint, AlphaPremultiplication destFormat)
  {
@@ -95813,7 +95892,7 @@ index 16d0f2f9f3388544460d2ac4552e473cfd5b7d6c..31aab270feb0d1827cf2cfdff7ab382a
      if (!PlatformDisplay::sharedDisplay().skiaGLContext()->makeContextCurrent())
          return;
  
-@@ -413,6 +710,147 @@ void ImageBufferSkiaAcceleratedBackend::putPixelBuffer(const PixelBufferSourceVi
+@@ -413,6 +711,159 @@ void ImageBufferSkiaAcceleratedBackend::putPixelBuffer(const PixelBufferSourceVi
      ImageBufferSkiaSurfaceBackend::putPixelBuffer(pixelBuffer, srcRect, destPoint, destFormat);
  }
  
@@ -95899,9 +95978,21 @@ index 16d0f2f9f3388544460d2ac4552e473cfd5b7d6c..31aab270feb0d1827cf2cfdff7ab382a
 +    auto threadSafeGrContext = m_layerContentsDisplayDelegate->threadSafeGrContext();
 +    if (!threadSafeGrContext)
 +        return;
++    if (!m_unfinishedFramesSummit)
++        m_unfinishedFramesSummit = SkiaCanvasUnfinishedFrames::create();
++    m_unfinishedFramesSummit->waitAndAdd();
 +    auto image = createSkiaCanvasRasterPromiseImage(frame.copyRef(), m_surface->imageInfo(), threadSafeGrContext);
 +#endif
-+    SkiaCanvasRasterQueue::dispatch([surface = m_surface, recording = takeRasterRecordingHaiku(), frame = WTF::move(frame)](GrDirectContext* grContext) mutable {
++    SkiaCanvasRasterQueue::dispatch([surface = m_surface, recording = takeRasterRecordingHaiku(), frame = frame.copyRef()
++#if !USE(TEXTURE_MAPPER)
++        , unfinishedFrames = m_unfinishedFramesSummit
++#endif
++    ](GrDirectContext* grContext) mutable {
++#if !USE(TEXTURE_MAPPER)
++        auto finished = makeScopeExit([&] {
++            unfinishedFrames->removeOne();
++        });
++#endif
 +        grContext = SkiaCanvasRasterQueue::contextForSurface(*surface, grContext);
 +        replayOnRasterThreadHaiku(*surface, grContext, WTF::move(recording));
 +        if (!grContext) {
@@ -95921,7 +96012,7 @@ index 16d0f2f9f3388544460d2ac4552e473cfd5b7d6c..31aab270feb0d1827cf2cfdff7ab382a
 +#else
 +    if (image) {
 +        auto alphaMode = m_surface->imageInfo().isOpaque() ? CoordinatedPlatformLayerBuffer::AlphaMode::Opaque : CoordinatedPlatformLayerBuffer::AlphaMode::Premultiplied;
-+        m_layerContentsDisplayDelegate->setDisplayBuffer(makeUnique<CoordinatedPlatformLayerBufferSkiaImage>(WTF::move(image), alphaMode, CoordinatedPlatformLayerBuffer::Rotation::None));
++        m_layerContentsDisplayDelegate->setDisplayBuffer(makeUnique<CoordinatedPlatformLayerBufferSkiaImage>(WTF::move(image), alphaMode, WTF::move(frame)));
 +    }
 +#endif
 +}
@@ -95962,21 +96053,24 @@ index 16d0f2f9f3388544460d2ac4552e473cfd5b7d6c..31aab270feb0d1827cf2cfdff7ab382a
  RefPtr<GraphicsLayerContentsDisplayDelegate> ImageBufferSkiaAcceleratedBackend::layerContentsDisplayDelegate()
  {
 diff --git a/Source/WebCore/platform/graphics/skia/ImageBufferSkiaAcceleratedBackend.h b/Source/WebCore/platform/graphics/skia/ImageBufferSkiaAcceleratedBackend.h
-index 2dbd8821e275cf69128a5d9332ebfb5960537792..2b8037996db471127080fbd72977a04af23fdbc6 100644
+index 2dbd8821e275cf69128a5d9332ebfb5960537792..c016efc9feb372bc8b2e89964df69ee67c43a32c 100644
 --- a/Source/WebCore/platform/graphics/skia/ImageBufferSkiaAcceleratedBackend.h
 +++ b/Source/WebCore/platform/graphics/skia/ImageBufferSkiaAcceleratedBackend.h
-@@ -41,6 +41,10 @@ WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_END
+@@ -41,6 +41,13 @@ WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_END
  class GrDirectContext;
  
  namespace WebCore {
 +#if USE(SUMMIT)
 +class GLContextState;
 +class GLFence;
++#if !USE(TEXTURE_MAPPER)
++class SkiaCanvasUnfinishedFrames;
++#endif
 +#endif
  
  class GraphicsContextSkia;
  class SkiaSwitchableCanvas;
-@@ -72,12 +76,36 @@ private:
+@@ -72,12 +79,39 @@ private:
      void putPixelBuffer(const PixelBufferSourceView&, const IntRect& srcRect, const IntPoint& destPoint, AlphaPremultiplication destFormat) final;
  
      GrDirectContext* grContext() const;
@@ -96008,6 +96102,9 @@ index 2dbd8821e275cf69128a5d9332ebfb5960537792..2b8037996db471127080fbd72977a04a
 +    bool m_rasterThreadHaiku { false };
 +    // The raster thread's context generation the surface is of.
 +    unsigned m_rasterGenerationHaiku { 0 };
++#if USE(COORDINATED_GRAPHICS) && !USE(TEXTURE_MAPPER)
++    RefPtr<SkiaCanvasUnfinishedFrames> m_unfinishedFramesSummit;
++#endif
 +#endif
 +
  #if USE(COORDINATED_GRAPHICS)
@@ -96504,10 +96601,10 @@ index 68e3d190b6221c8097d2a5f8f9a1f5e97560106e..64a4ae2af0ab012be7ff335b86a12293
 +#endif // USE(COORDINATED_GRAPHICS) && USE(SKIA) && !USE(TEXTURE_MAPPER)
 diff --git a/Source/WebCore/platform/graphics/skia/SkiaCanvasRasterQueue.cpp b/Source/WebCore/platform/graphics/skia/SkiaCanvasRasterQueue.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..2fa43ca155938991ac574e04c5c387a998111760
+index 0000000000000000000000000000000000000000..e31c0cafae9886db2b1aeecbb21c4850a1ee7b05
 --- /dev/null
 +++ b/Source/WebCore/platform/graphics/skia/SkiaCanvasRasterQueue.cpp
-@@ -0,0 +1,431 @@
+@@ -0,0 +1,513 @@
 +/*
 + * Copyright (C) 2026 air/OS contributors.
 + *
@@ -96695,6 +96792,26 @@ index 0000000000000000000000000000000000000000..2fa43ca155938991ac574e04c5c387a9
 +    return m_texture;
 +}
 +
++bool SkiaCanvasRasterFrame::waitUntilCompleted(Seconds longest)
++{
++    Locker locker { m_lock };
++    return m_condition.waitFor(m_lock, longest, [this]() WTF_REQUIRES_LOCK(m_lock) {
++        return m_completed;
++    });
++}
++
++bool SkiaCanvasRasterFrame::isCompleted()
++{
++    Locker locker { m_lock };
++    return m_completed;
++}
++
++bool SkiaCanvasRasterFrame::hasTexture()
++{
++    Locker locker { m_lock };
++    return m_completed && m_texture.isValid();
++}
++
 +namespace {
 +
 +class RasterReplayCanvas final : public SkNWayCanvas {
@@ -96831,6 +96948,68 @@ index 0000000000000000000000000000000000000000..2fa43ca155938991ac574e04c5c387a9
 +        }, promise);
 +}
 +
++#if USE(COORDINATED_GRAPHICS) && !USE(TEXTURE_MAPPER)
++struct LateCanvasFrame {
++    Ref<SkiaCanvasRasterFrame> frame;
++    MonotonicTime since;
++};
++
++static Vector<LateCanvasFrame>& lateCanvasFrames()
++{
++    static thread_local Vector<LateCanvasFrame> frames;
++    return frames;
++}
++
++bool waitForSkiaCanvasRasterFrame(SkiaCanvasRasterFrame& frame, Seconds longest)
++{
++    // The raster thread draws one after the other: behind a late frame there is nothing to wait for.
++    auto& late = lateCanvasFrames();
++    if (frame.waitUntilCompleted(late.isEmpty() ? longest : 0_s))
++        return true;
++    if (!late.containsIf([&](auto& other) { return other.frame.ptr() == &frame; })) {
++        if (late.isEmpty())
++            WTFLogAlways("Summit canvas: a frame is not drawn yet and is shown later");
++        late.append({ frame, MonotonicTime::now() });
++    }
++    return false;
++}
++
++void SkiaCanvasUnfinishedFrames::waitAndAdd()
++{
++    static constexpr unsigned few = 2;
++    static constexpr unsigned many = 8;
++    Locker locker { m_lock };
++    // Another canvas can be what takes long, so the page goes on after a while, but not for ever.
++    m_condition.waitFor(m_lock, 2_s, [this]() WTF_REQUIRES_LOCK(m_lock) {
++        return m_count < few;
++    });
++    m_condition.wait(m_lock, [this]() WTF_REQUIRES_LOCK(m_lock) {
++        return m_count < many;
++    });
++    ++m_count;
++}
++
++void SkiaCanvasUnfinishedFrames::removeOne()
++{
++    Locker locker { m_lock };
++    --m_count;
++    m_condition.notifyAll();
++}
++
++SkiaCanvasRasterLateFrames takeSkiaCanvasRasterLateFrames()
++{
++    SkiaCanvasRasterLateFrames result;
++    auto& late = lateCanvasFrames();
++    if (late.isEmpty())
++        return result;
++    result.arrived = late.removeAllMatching([](auto& other) { return other.frame->isCompleted(); });
++    // One that takes this long is not asked for again and again. It is shown when something else is.
++    auto now = MonotonicTime::now();
++    result.waiting = late.containsIf([&](auto& other) { return now - other.since < 60_s; });
++    return result;
++}
++#endif
++
 +#if USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER)
 +static thread_local SkiaCanvasRasterLateFrames s_lateFrames;
 +
@@ -96941,10 +97120,10 @@ index 0000000000000000000000000000000000000000..2fa43ca155938991ac574e04c5c387a9
 +#endif // USE(SKIA) && USE(SUMMIT)
 diff --git a/Source/WebCore/platform/graphics/skia/SkiaCanvasRasterQueue.h b/Source/WebCore/platform/graphics/skia/SkiaCanvasRasterQueue.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..523946e0292bfc2cf696ec982e60f158a560e261
+index 0000000000000000000000000000000000000000..8ffe14b4db93f971659cd92e4eb9050425325cd9
 --- /dev/null
 +++ b/Source/WebCore/platform/graphics/skia/SkiaCanvasRasterQueue.h
-@@ -0,0 +1,145 @@
+@@ -0,0 +1,180 @@
 +/*
 + * Copyright (C) 2026 air/OS contributors.
 + *
@@ -96966,11 +97145,13 @@ index 0000000000000000000000000000000000000000..523946e0292bfc2cf696ec982e60f158
 +
 +#if USE(SKIA) && USE(SUMMIT)
 +
++#include "GLFence.h"
 +#include <memory>
 +#include <optional>
 +#include <wtf/Condition.h>
 +#include <wtf/Function.h>
 +#include <wtf/Lock.h>
++#include <wtf/Ref.h>
 +#include <wtf/Seconds.h>
 +#include <wtf/ThreadSafeRefCounted.h>
 +
@@ -97045,6 +97226,10 @@ index 0000000000000000000000000000000000000000..523946e0292bfc2cf696ec982e60f158
 +    // the frame failed) and, the first time, the fence to wait for. Nothing
 +    // when the raster thread takes longer than that.
 +    std::optional<GrBackendTexture> waitForTexture(std::unique_ptr<GLFence>&, Seconds longest = 2_s);
++    bool waitUntilCompleted(Seconds longest);
++    bool isCompleted();
++    // Completed, and not a failed one.
++    bool hasTexture();
 +
 +private:
 +    SkiaCanvasRasterFrame() = default;
@@ -97066,10 +97251,39 @@ index 0000000000000000000000000000000000000000..523946e0292bfc2cf696ec982e60f158
 +// drawing: Skia asks for its texture only when the compositor draws it.
 +sk_sp<SkImage> createSkiaCanvasRasterPromiseImage(Ref<SkiaCanvasRasterFrame>&&, const SkImageInfo&, const sk_sp<GrContextThreadSafeProxy>&);
 +
-+#if USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER)
++#if USE(COORDINATED_GRAPHICS)
++#if USE(TEXTURE_MAPPER)
 +// The same for TextureMapper (air/OS): a layer buffer that waits for the
 +// frame when the compositor first paints it, then paints its texture.
 +std::unique_ptr<CoordinatedPlatformLayerBuffer> createSkiaCanvasRasterLayerBuffer(Ref<SkiaCanvasRasterFrame>&&, const IntSize&, bool hasAlpha);
++#else
++// Compositor thread, before it draws a frame: false when the raster thread
++// takes longer than a while. The frame is then left out, for Skia drops all of
++// a composition that has an image without a texture, and what the compositor
++// took for drawn was never drawn again (#866).
++bool waitForSkiaCanvasRasterFrame(SkiaCanvasRasterFrame&, Seconds longest);
++
++// How many frames of a canvas are posted for display and not drawn yet. The
++// compositor does not wait for late ones, so a page that draws faster than the
++// raster thread is held back when it posts: its recordings would pile up, and
++// what is shown would fall further and further behind.
++class SkiaCanvasUnfinishedFrames final : public ThreadSafeRefCounted<SkiaCanvasUnfinishedFrames> {
++public:
++    static Ref<SkiaCanvasUnfinishedFrames> create() { return adoptRef(*new SkiaCanvasUnfinishedFrames); }
++
++    // The page's thread, before it posts a frame.
++    void waitAndAdd();
++    // The raster thread, done with one.
++    void removeOne();
++
++private:
++    SkiaCanvasUnfinishedFrames() = default;
++
++    Lock m_lock;
++    Condition m_condition;
++    unsigned m_count WTF_GUARDED_BY_LOCK(m_lock) { 0 };
++};
++#endif
 +
 +// What became of such buffers in the composition on this thread, once.
 +struct SkiaCanvasRasterLateFrames {
@@ -97091,7 +97305,7 @@ index 0000000000000000000000000000000000000000..523946e0292bfc2cf696ec982e60f158
 +
 +#endif // USE(SKIA) && USE(SUMMIT)
 diff --git a/Source/WebCore/platform/graphics/skia/SkiaCompositingLayer.cpp b/Source/WebCore/platform/graphics/skia/SkiaCompositingLayer.cpp
-index 15834eb92708b4c9a7dc598da58ef83509a12fd5..6b87fb969fa57f33f38ce99048fda527a18922b8 100644
+index 15834eb92708b4c9a7dc598da58ef83509a12fd5..0e146c7db7534b2355e57ac4574000a09fa933ab 100644
 --- a/Source/WebCore/platform/graphics/skia/SkiaCompositingLayer.cpp
 +++ b/Source/WebCore/platform/graphics/skia/SkiaCompositingLayer.cpp
 @@ -26,7 +26,7 @@
@@ -97103,7 +97317,18 @@ index 15834eb92708b4c9a7dc598da58ef83509a12fd5..6b87fb969fa57f33f38ce99048fda527
  #include "BitmapTexture.h"
  #include "CoordinatedAnimatedBackingStoreClient.h"
  #include "CoordinatedImageBackingStore.h"
-@@ -182,6 +182,10 @@ void SkiaCompositingLayer::processPendingTileUpdates()
+@@ -80,6 +80,10 @@ void SkiaCompositingLayer::invalidate()
+     m_maskImage = nullptr;
+     m_imageBackingStore = nullptr;
+     m_contentsBuffer = nullptr;
++#if USE(SUMMIT)
++    m_shownContentsBufferSummit = nullptr;
++    m_nextContentsBufferSummit = nullptr;
++#endif
+ 
+     m_mask = nullptr;
+     m_replica = nullptr;
+@@ -182,6 +186,10 @@ void SkiaCompositingLayer::processPendingTileUpdates()
  {
      if (!m_backingStore)
          return;
@@ -97114,7 +97339,7 @@ index 15834eb92708b4c9a7dc598da58ef83509a12fd5..6b87fb969fa57f33f38ce99048fda527
  
      if (damagePropagationEnabled() && !m_layerDamage && !m_rect.isEmpty())
          m_layerDamage.emplace(m_rect.size(), Damage::Mode::Rectangles, Damage::MaxRectanglesForHighResolution);
-@@ -193,6 +197,10 @@ bool SkiaCompositingLayer::processPendingTileUpdatesIncludingPreRendered(const F
+@@ -193,6 +201,10 @@ bool SkiaCompositingLayer::processPendingTileUpdatesIncludingPreRendered(const F
  {
      if (!m_backingStore)
          return false;
@@ -97125,7 +97350,56 @@ index 15834eb92708b4c9a7dc598da58ef83509a12fd5..6b87fb969fa57f33f38ce99048fda527
  
      if (damagePropagationEnabled() && !m_layerDamage && !m_rect.isEmpty())
          m_layerDamage.emplace(m_rect.size(), Damage::Mode::Rectangles, Damage::MaxRectanglesForHighResolution);
-@@ -616,8 +624,16 @@ bool SkiaCompositingLayer::computeTransformsAndAnimations(const TransformationMa
+@@ -207,14 +219,48 @@ void SkiaCompositingLayer::setImageBackingStore(CoordinatedImageBackingStore* im
+ 
+ void SkiaCompositingLayer::setContentsBuffer(std::unique_ptr<CoordinatedPlatformLayerBuffer>&& contentsBuffer)
+ {
++#if USE(SUMMIT)
++    if (!contentsBuffer || !contentsBuffer->isPendingSummit()) {
++        m_shownContentsBufferSummit = nullptr;
++        m_nextContentsBufferSummit = nullptr;
++    } else if (m_contentsBuffer && !m_contentsBuffer->isPendingSummit()) {
++        m_shownContentsBufferSummit = WTF::move(m_contentsBuffer);
++        m_nextContentsBufferSummit = nullptr;
++    } else if (m_contentsBuffer && !m_nextContentsBufferSummit)
++        m_nextContentsBufferSummit = WTF::move(m_contentsBuffer);
++#endif
+     m_contentsBuffer = WTF::move(contentsBuffer);
+ }
+ 
+ std::unique_ptr<CoordinatedPlatformLayerBuffer> SkiaCompositingLayer::takeContentsBuffer()
+ {
++#if USE(SUMMIT)
++    m_shownContentsBufferSummit = nullptr;
++    m_nextContentsBufferSummit = nullptr;
++#endif
+     return WTF::move(m_contentsBuffer);
+ }
+ 
++#if USE(SUMMIT)
++// The newest contents that are drawn, after a wait of 2 s at most.
++CoordinatedPlatformLayerBuffer* SkiaCompositingLayer::drawnContentsBufferSummit()
++{
++    auto longest = 2_s;
++    if (m_nextContentsBufferSummit) {
++        auto start = MonotonicTime::now();
++        if (m_nextContentsBufferSummit->waitUntilDrawnSummit(longest))
++            m_shownContentsBufferSummit = WTF::move(m_nextContentsBufferSummit);
++        longest = std::max(0_s, longest - (MonotonicTime::now() - start));
++    }
++    if (m_contentsBuffer->waitUntilDrawnSummit(longest)) {
++        m_shownContentsBufferSummit = nullptr;
++        m_nextContentsBufferSummit = nullptr;
++        return m_contentsBuffer.get();
++    }
++    return m_shownContentsBufferSummit.get();
++}
++#endif
++
+ void SkiaCompositingLayer::setContentsSolidColor(Color&& color)
+ {
+     if (m_contentsSolidColor == color)
+@@ -616,8 +662,16 @@ bool SkiaCompositingLayer::computeTransformsAndAnimations(const TransformationMa
      return hasRunningAnimations;
  }
  
@@ -97142,7 +97416,34 @@ index 15834eb92708b4c9a7dc598da58ef83509a12fd5..6b87fb969fa57f33f38ce99048fda527
      // Both walks below assume the animations have been applied and the transforms computed.
      bool hasRunningAnimations = computeTransformsAndAnimations({ }, { }, MonotonicTime::now());
  
-@@ -1432,7 +1448,12 @@ void SkiaCompositingLayer::paintBackdrop(SkCanvas& canvas, PaintContext& context
+@@ -912,7 +966,26 @@ void SkiaCompositingLayer::paintContents(SkCanvas& canvas, PaintContext& context
+                 drawRectRestricted(canvas, context.damageRegionOrNull(), SkRect(m_contentsRect), paint);
+             } else
+ #endif // ENABLE(VIDEO)
++#if USE(SUMMIT)
++            if (m_contentsBuffer->isPendingSummit()) {
++                // Nobody waits for a canvas that is out of sight.
++                canvas.save();
++                if (!shouldPaintNow)
++                    canvas.concat(transform);
++                bool isInSight = !canvas.quickReject(SkRect(m_contentsRect));
++                canvas.restore();
++                if (isInSight) {
++                    if (auto* drawn = drawnContentsBufferSummit())
++                        image = drawn->skiaImage();
++                }
++            } else {
++                image = m_contentsBuffer->skiaImage();
++                m_shownContentsBufferSummit = nullptr;
++                m_nextContentsBufferSummit = nullptr;
++            }
++#else
+                 image = m_contentsBuffer->skiaImage();
++#endif
+ 
+             auto rotation = m_contentsBuffer->rotation();
+             rotationMatrix = rotateContentsIfNeeded(rotation, m_contentsRect);
+@@ -1432,7 +1505,12 @@ void SkiaCompositingLayer::paintBackdrop(SkCanvas& canvas, PaintContext& context
      const auto clipTransform = combinedTransform(context);
      if (m_backdrop.clipPath)
          canvas.clipPath(m_backdrop.clipPath->makeTransform(SkM44(clipTransform).asM33()), true);
@@ -97155,7 +97456,7 @@ index 15834eb92708b4c9a7dc598da58ef83509a12fd5..6b87fb969fa57f33f38ce99048fda527
          clipRect(canvas, m_backdrop.clipRect, clipTransform);
  
      // Paint the backdrop root's subtree into a fresh surface (spec step 1),
-@@ -1574,6 +1595,35 @@ void SkiaCompositingLayer::paintWithFilter(SkCanvas& canvas, PaintContext& conte
+@@ -1574,6 +1652,35 @@ void SkiaCompositingLayer::paintWithFilter(SkCanvas& canvas, PaintContext& conte
      if (outputRect.isEmpty())
          return;
  
@@ -97191,7 +97492,7 @@ index 15834eb92708b4c9a7dc598da58ef83509a12fd5..6b87fb969fa57f33f38ce99048fda527
      auto drawFiltered = [&](const FilteredImage& filtered) {
          SkAutoCanvasRestore autoRestore(&canvas, true);
  
-@@ -1593,9 +1643,36 @@ void SkiaCompositingLayer::paintWithFilter(SkCanvas& canvas, PaintContext& conte
+@@ -1593,9 +1700,36 @@ void SkiaCompositingLayer::paintWithFilter(SkCanvas& canvas, PaintContext& conte
          paint.setAntiAlias(true);
          const auto destinationRect = SkRect::MakeXYWH(filtered.offset.x(), filtered.offset.y(), filtered.subset.width(), filtered.subset.height());
          const auto sampling = SkSamplingOptions(deviceAlignedTransform ? SkFilterMode::kNearest : SkFilterMode::kLinear);
@@ -97228,7 +97529,7 @@ index 15834eb92708b4c9a7dc598da58ef83509a12fd5..6b87fb969fa57f33f38ce99048fda527
      // A backdrop filtered earlier in this frame from the same inputs gives the same result, so draw that again.
      std::optional<PaintContext::FilteredBackdrop::Key> filteredBackdropKey;
      if (shouldReuseFilteredBackdrop == ShouldReuseFilteredBackdrop::Yes) {
-@@ -1641,6 +1718,13 @@ void SkiaCompositingLayer::paintWithFilter(SkCanvas& canvas, PaintContext& conte
+@@ -1641,6 +1775,13 @@ void SkiaCompositingLayer::paintWithFilter(SkCanvas& canvas, PaintContext& conte
  
      drawFiltered(filtered);
  
@@ -97242,7 +97543,7 @@ index 15834eb92708b4c9a7dc598da58ef83509a12fd5..6b87fb969fa57f33f38ce99048fda527
      if (filteredBackdropKey)
          context.filteredBackdrops.append({ WTF::move(*filteredBackdropKey), WTF::move(filtered) });
  
-@@ -2043,6 +2127,11 @@ void SkiaCompositingLayer::paintWith3DRenderingContext(SkCanvas& canvas, PaintCo
+@@ -2043,6 +2184,11 @@ void SkiaCompositingLayer::paintWith3DRenderingContext(SkCanvas& canvas, PaintCo
  
  void SkiaCompositingLayer::recursiveCleanUpAfterPaint()
  {
@@ -97254,14 +97555,14 @@ index 15834eb92708b4c9a7dc598da58ef83509a12fd5..6b87fb969fa57f33f38ce99048fda527
      m_layerDamage = std::nullopt;
      m_groupPropertyChanged = false;
      m_clipGeometryChanged = false;
-@@ -2061,4 +2150,4 @@ void SkiaCompositingLayer::recursiveCleanUpAfterPaint()
+@@ -2061,4 +2207,4 @@ void SkiaCompositingLayer::recursiveCleanUpAfterPaint()
  
  } // namespace WebCore
  
 -#endif // USE(COORDINATED_GRAPHICS) && USE(SKIA)
 +#endif // USE(COORDINATED_GRAPHICS) && USE(SKIA) && !USE(TEXTURE_MAPPER)
 diff --git a/Source/WebCore/platform/graphics/skia/SkiaCompositingLayer.h b/Source/WebCore/platform/graphics/skia/SkiaCompositingLayer.h
-index fe7e303d912c34de2e96b634e42fc3a2a36c6ee2..229bff1530416004cac32745b129abc19d08f086 100644
+index fe7e303d912c34de2e96b634e42fc3a2a36c6ee2..4a0cb34a9e53e55db1790729fec28de01fb10570 100644
 --- a/Source/WebCore/platform/graphics/skia/SkiaCompositingLayer.h
 +++ b/Source/WebCore/platform/graphics/skia/SkiaCompositingLayer.h
 @@ -25,7 +25,7 @@
@@ -97287,7 +97588,22 @@ index fe7e303d912c34de2e96b634e42fc3a2a36c6ee2..229bff1530416004cac32745b129abc1
      bool damagePropagationEnabled() const { return m_damagePropagationEnabled; }
      bool hasLayerDamage() const { return m_layerDamage && !m_layerDamage->isEmpty(); }
      bool hasGroupPropertyDamage() const;
-@@ -415,10 +422,29 @@ private:
+@@ -376,6 +383,14 @@ private:
+     RefPtr<CoordinatedAnimatedBackingStoreClient> m_animatedBackingStoreClient;
+     RefPtr<CoordinatedImageBackingStore> m_imageBackingStore;
+     std::unique_ptr<CoordinatedPlatformLayerBuffer> m_contentsBuffer;
++#if USE(SUMMIT)
++    CoordinatedPlatformLayerBuffer* drawnContentsBufferSummit();
++    // What the layer shows while m_contentsBuffer is still being drawn, and
++    // the frame between the two that is done first: a canvas that posts frames
++    // faster than they are drawn would otherwise never show a new one.
++    std::unique_ptr<CoordinatedPlatformLayerBuffer> m_shownContentsBufferSummit;
++    std::unique_ptr<CoordinatedPlatformLayerBuffer> m_nextContentsBufferSummit;
++#endif
+     Color m_backgroundColor;
+     Color m_contentsSolidColor;
+     std::optional<DebugBorder> m_debugBorder;
+@@ -415,10 +430,29 @@ private:
      std::optional<TransformationMatrix> m_transformAtLastDamage;
      std::optional<IntRect> m_descendantClipRectInFrame;
      bool m_groupPropertyChanged { false };
@@ -327599,7 +327915,7 @@ index 0000000000000000000000000000000000000000..9d631661d1c582ec9f6f75ea46ab9756
 +
 +#endif // ENABLE(GPU_PROCESS) && USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER) && USE(SUMMIT)
 diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/ThreadedCompositor.cpp b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/ThreadedCompositor.cpp
-index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..19952fdd227861b9552468b14d0f7878b29d86c0 100644
+index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..3b951a2338b0d2cdfd3baa7d1f5c9d079a1fdd8f 100644
 --- a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/ThreadedCompositor.cpp
 +++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/ThreadedCompositor.cpp
 @@ -26,6 +26,15 @@
@@ -327618,7 +327934,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..19952fdd227861b9552468b14d0f7878
  #if USE(COORDINATED_GRAPHICS)
  #include "AcceleratedSurface.h"
  #include "CoordinatedSceneState.h"
-@@ -33,12 +42,22 @@
+@@ -33,12 +42,25 @@
  #include "RenderProcessInfo.h"
  #include "WebPage.h"
  #include "WebProcess.h"
@@ -327637,11 +327953,14 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..19952fdd227861b9552468b14d0f7878
 +#if PLATFORM(HAIKU)
 +#include <WebCore/GLFence.h>
 +#include <WebCore/SkiaCanvasRasterQueue.h>
++#elif USE(SUMMIT) && !USE(TEXTURE_MAPPER)
++#include <WebCore/GLFence.h>
++#include <WebCore/SkiaCanvasRasterQueue.h>
 +#endif
  #include <WebCore/SkiaCompositingLayer.h>
  #include <WebCore/SkiaDamageRegion.h>
  #include <WebCore/TransformationMatrix.h>
-@@ -51,12 +70,34 @@ WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_END
+@@ -51,12 +73,34 @@ WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_END
  #include <wtf/SetForScope.h>
  #include <wtf/SystemTracing.h>
  #include <wtf/TZoneMallocInlines.h>
@@ -327676,7 +327995,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..19952fdd227861b9552468b14d0f7878
  #if USE(LIBEPOXY)
  #include <epoxy/egl.h>
  #include <epoxy/gl.h>
-@@ -64,43 +105,180 @@ WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_END
+@@ -64,43 +108,180 @@ WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_END
  #include <GLES2/gl2.h>
  #endif
  
@@ -327858,7 +328177,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..19952fdd227861b9552468b14d0f7878
  
          // GLNativeWindowType depends on the EGL implementation: reinterpret_cast works
          // for pointers (only if they are 64-bit wide and not for other cases), and static_cast for
-@@ -110,19 +288,576 @@ ThreadedCompositor::ThreadedCompositor(WebPage& webPage, LayerTreeHost& layerTre
+@@ -110,19 +291,576 @@ ThreadedCompositor::ThreadedCompositor(WebPage& webPage, LayerTreeHost& layerTre
          auto nativeSurfaceHandle = (GLNativeWindowType)m_surface->window();
          auto context = GLContext::create(PlatformDisplay::sharedDisplay(), nativeSurfaceHandle);
          if (!context || !context->makeContextCurrent()) {
@@ -328210,7 +328529,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..19952fdd227861b9552468b14d0f7878
 +            m_releasedWhileHiddenHaiku = false;
 +        }
 +        ready = true;
-     });
++    });
 +    if (ready)
 +        WTFLogAlways("Summit compositor: replacement ready at=%.6f", MonotonicTime::now().secondsSinceEpoch().seconds());
 +    return ready;
@@ -328221,8 +328540,8 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..19952fdd227861b9552468b14d0f7878
 +    ASSERT(RunLoop::isMain());
 +    Locker locker { m_state.lock };
 +    m_recoveringContextHaiku = false;
- }
- 
++}
++
 +// Mesa's zink keeps the GPU memory a process frees in caches of its screen:
 +// buffers go into one that destroys those unused for half a second only when
 +// another buffer goes in, and small allocations (tiles up to 1 MiB) live in
@@ -328387,10 +328706,10 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..19952fdd227861b9552468b14d0f7878
 +        restored = true;
 +        if (traceHiddenGraphicsInCompositorHaiku())
 +            std::fprintf(stderr, "Summit hidden graphics: pid=%d compositor ready in %.1f ms\n", static_cast<int>(getpid()), (MonotonicTime::now() - started).milliseconds());
-+    });
+     });
 +    return restored;
-+}
-+
+ }
+ 
 +void ThreadedCompositor::warmShaderProgramsHaiku(unsigned remaining, bool waitsForQuiet)
 +{
 +    ASSERT(m_workQueue->runLoop().isCurrent());
@@ -328436,7 +328755,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..19952fdd227861b9552468b14d0f7878
  
  uint64_t ThreadedCompositor::surfaceID() const
  {
-@@ -142,13 +877,39 @@ void ThreadedCompositor::invalidate()
+@@ -142,13 +880,39 @@ void ThreadedCompositor::invalidate()
  
      m_didCompositeRunLoopObserver->invalidate();
      m_workQueue->dispatchSync([this] {
@@ -328476,7 +328795,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..19952fdd227861b9552468b14d0f7878
      });
      m_sceneState = nullptr;
      m_layerTreeHost = nullptr;
-@@ -156,6 +917,68 @@ void ThreadedCompositor::invalidate()
+@@ -156,6 +920,68 @@ void ThreadedCompositor::invalidate()
      m_surface = nullptr;
  }
  
@@ -328545,7 +328864,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..19952fdd227861b9552468b14d0f7878
  void ThreadedCompositor::startRenderTimer()
  {
      assertIsHeld(m_state.lock);
-@@ -188,8 +1011,37 @@ void ThreadedCompositor::updateRenderTimer()
+@@ -188,8 +1014,37 @@ void ThreadedCompositor::updateRenderTimer()
      }
  
      if (m_state.isRenderTimerActive) {
@@ -328585,7 +328904,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..19952fdd227861b9552468b14d0f7878
      } else
          m_renderTimer.stop();
  }
-@@ -256,11 +1108,19 @@ void ThreadedCompositor::pendingTilesDidChange()
+@@ -256,11 +1111,19 @@ void ThreadedCompositor::pendingTilesDidChange()
          return;
  
      m_state.isWaitingForTiles = false;
@@ -328605,7 +328924,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..19952fdd227861b9552468b14d0f7878
      m_workQueue->dispatch([this, protectedThis = Ref { *this }] {
          {
              Locker locker { m_state.lock };
-@@ -283,6 +1143,7 @@ void ThreadedCompositor::preRenderedTilesDidChange()
+@@ -283,6 +1146,7 @@ void ThreadedCompositor::preRenderedTilesDidChange()
          if (changedPreRenderedTiles == CoordinatedSceneState::ChangedPreRenderedTiles::Yes)
              preRenderedTilesDidChange();
      });
@@ -328613,7 +328932,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..19952fdd227861b9552468b14d0f7878
  }
  
  void ThreadedCompositor::setDamagePropagationSettings(std::optional<OptionSet<DamagePropagationFlags>> flags, unsigned rectangleThreshold)
-@@ -298,7 +1159,13 @@ void ThreadedCompositor::setDamagePropagationSettings(std::optional<OptionSet<Da
+@@ -298,7 +1162,13 @@ void ThreadedCompositor::setDamagePropagationSettings(std::optional<OptionSet<Da
  
  bool ThreadedCompositor::damageUsedForCompositing() const
  {
@@ -328627,7 +328946,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..19952fdd227861b9552468b14d0f7878
  }
  
  bool ThreadedCompositor::drawsOverlay() const
-@@ -307,6 +1174,7 @@ bool ThreadedCompositor::drawsOverlay() const
+@@ -307,6 +1177,7 @@ bool ThreadedCompositor::drawsOverlay() const
      // Damaging what it drew would feed its own rects back into what they show next, growing
      // until they cover the surface. So the frame repaints in full instead.
      // The FPS counter has no such loop and damages its own box.
@@ -328635,7 +328954,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..19952fdd227861b9552468b14d0f7878
      return m_damage.showAccumulatedDamageOverlay;
  }
  
-@@ -326,12 +1194,22 @@ void ThreadedCompositor::recordFrameDamage(Damage&& damage)
+@@ -326,12 +1197,22 @@ void ThreadedCompositor::recordFrameDamage(Damage&& damage)
  
      // Nothing changed this frame: an empty damage contributes nothing to the targets, since Damage::add()
      // ignores empty damage. Skip it rather than replace the recorded frame damage with an empty one.
@@ -328659,7 +328978,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..19952fdd227861b9552468b14d0f7878
  static void drawDamageOverlay(SkCanvas& canvas, const Damage& damage, const IntSize& size, SkColor color)
  {
      SkPaint paint;
-@@ -345,9 +1223,274 @@ static void drawDamageOverlay(SkCanvas& canvas, const Damage& damage, const IntS
+@@ -345,9 +1226,274 @@ static void drawDamageOverlay(SkCanvas& canvas, const Damage& damage, const IntS
      else
          canvas.drawPaint(paint);
  }
@@ -328934,15 +329253,31 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..19952fdd227861b9552468b14d0f7878
      auto* canvas = m_surface->canvas();
      if (!canvas)
          return TargetContents::Invalid;
-@@ -377,9 +1520,19 @@ TargetContents ThreadedCompositor::paintToCurrentGLContext(const OptionSet<Compo
+@@ -377,9 +1523,35 @@ TargetContents ThreadedCompositor::paintToCurrentGLContext(const OptionSet<Compo
      if (damageUsedForCompositing() && !drawsOverlay())
          priorTargetDamage = m_surface->renderTargetDamage();
  
++#if USE(SUMMIT)
++    // A canvas that was left out before is there: no layer has damage for it.
++    const bool lateCanvasArrived = takeSkiaCanvasRasterLateFrames().arrived;
++    if (lateCanvasArrived)
++        priorTargetDamage = std::nullopt;
++#endif
++
 +#if USE(SUMMIT) && OS(ANDROID)
 +    const auto layersStartAndroid = traceCompositionsAndroid() ? MonotonicTime::now() : MonotonicTime { };
 +#endif
      canvas->save();
++#if USE(SUMMIT)
++    bool hasRunningAnimations = rootLayer.paint(*canvas, frameDamage, priorTargetDamage, clearColor);
++    if (lateCanvasArrived && frameDamage)
++        frameDamage = Damage(m_viewportSize, Damage::Mode::Full);
++    // One left out now needs another composition: the page may never draw into it again.
++    if (takeSkiaCanvasRasterLateFrames().waiting)
++        hasRunningAnimations = true;
++#else
      const bool hasRunningAnimations = rootLayer.paint(*canvas, frameDamage, priorTargetDamage, clearColor);
++#endif
      canvas->restore();
 +#if USE(SUMMIT) && OS(ANDROID)
 +    const auto layersEndAndroid = traceCompositionsAndroid() ? MonotonicTime::now() : MonotonicTime { };
@@ -328954,7 +329289,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..19952fdd227861b9552468b14d0f7878
  
      // Record into every target, so each one repaints this frame's damage the next time it is used.
      if (frameDamage)
-@@ -405,11 +1558,19 @@ TargetContents ThreadedCompositor::paintToCurrentGLContext(const OptionSet<Compo
+@@ -405,11 +1577,19 @@ TargetContents ThreadedCompositor::paintToCurrentGLContext(const OptionSet<Compo
  
      if (auto* surface = canvas->getSurface())
          PlatformDisplay::sharedDisplay().skiaGrContext()->flushAndSubmit(surface, GrSyncCpu::kNo);
@@ -328974,7 +329309,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..19952fdd227861b9552468b14d0f7878
  }
  
  #if HAVE(OS_SIGNPOST) || USE(SYSPROF_CAPTURE) || USE(ATRACE_CAPTURE)
-@@ -435,6 +1596,57 @@ void ThreadedCompositor::renderLayerTree()
+@@ -435,6 +1615,57 @@ void ThreadedCompositor::renderLayerTree()
  
      if (m_suspendedCount > 0)
          return;
@@ -329032,7 +329367,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..19952fdd227861b9552468b14d0f7878
  
      OptionSet<CompositionReason> reasons;
      std::optional<uint64_t> renderingUpdateID;
-@@ -458,6 +1670,12 @@ void ThreadedCompositor::renderLayerTree()
+@@ -458,6 +1689,12 @@ void ThreadedCompositor::renderLayerTree()
                  auto index = m_state.renderingUpdates.reverseFindIf([&](const auto& item) {
                      return !m_sceneState->hasPendingTiles(item);
                  });
@@ -329045,7 +329380,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..19952fdd227861b9552468b14d0f7878
                  ASSERT(index != notFound);
                  renderingUpdateID = m_state.renderingUpdates[index];
                  m_state.renderingUpdates.removeAt(0, index + 1);
-@@ -470,7 +1688,44 @@ void ThreadedCompositor::renderLayerTree()
+@@ -470,7 +1707,44 @@ void ThreadedCompositor::renderLayerTree()
  
          ASSERT(m_state.state == State::Scheduled);
          m_state.state = State::InProgress;
@@ -329090,7 +329425,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..19952fdd227861b9552468b14d0f7878
  
      Vector<CoordinatedSceneState::RenderingUpdate, 2> renderingUpdates;
      if (renderingUpdateID) {
-@@ -512,28 +1767,254 @@ void ThreadedCompositor::renderLayerTree()
+@@ -512,28 +1786,254 @@ void ThreadedCompositor::renderLayerTree()
      }
  
      m_surface->willRenderFrame(m_viewportSize);
@@ -329347,7 +329682,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..19952fdd227861b9552468b14d0f7878
  
      RunLoop::mainSingleton().dispatch([this, protectedThis = Ref { *this }] {
          if (m_layerTreeHost)
-@@ -549,13 +2030,32 @@ void ThreadedCompositor::requestCompositionForRenderingUpdate(uint64_t rendering
+@@ -549,13 +2049,32 @@ void ThreadedCompositor::requestCompositionForRenderingUpdate(uint64_t rendering
      ASSERT(m_state.renderingUpdates.size() < 2);
      m_state.renderingUpdates.append(renderingUpdateID);
      m_state.isWaitingForTiles = m_sceneState->hasPendingTiles(m_state.renderingUpdates.first());
@@ -329380,7 +329715,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..19952fdd227861b9552468b14d0f7878
      scheduleUpdateLocked();
  }
  
-@@ -579,6 +2079,14 @@ ASCIILiteral ThreadedCompositor::stateToString(ThreadedCompositor::State state)
+@@ -579,6 +2098,14 @@ ASCIILiteral ThreadedCompositor::stateToString(ThreadedCompositor::State state)
  void ThreadedCompositor::scheduleUpdateLocked()
  {
      assertIsHeld(m_state.lock);
@@ -329395,7 +329730,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..19952fdd227861b9552468b14d0f7878
      WTFEmitSignpost(this, ScheduleComposition, "reasons: %s, state: %s, waiting for tiles: %s, render timer active: %s", makeUTF8CString(reasonsToString(m_state.reasons)), stateToString(m_state.state).characters(), m_state.isWaitingForTiles ? "yes" : "no", m_state.isRenderTimerActive ? "yes" : "no");
  
      switch (m_state.state) {
-@@ -603,7 +2111,17 @@ void ThreadedCompositor::scheduleUpdateLocked()
+@@ -603,7 +2130,17 @@ void ThreadedCompositor::scheduleUpdateLocked()
  void ThreadedCompositor::frameComplete()
  {
      ASSERT(m_workQueue->runLoop().isCurrent());
@@ -329413,7 +329748,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..19952fdd227861b9552468b14d0f7878
      Locker locker { m_state.lock };
      WTFEmitSignpost(this, FrameComplete, "reasons: %s, state: %s, waiting for tiles: %s", makeUTF8CString(reasonsToString(m_state.reasons)), stateToString(m_state.state).characters(), m_state.isWaitingForTiles ? "yes" : "no");
  
-@@ -626,6 +2144,112 @@ void ThreadedCompositor::frameComplete()
+@@ -626,6 +2163,112 @@ void ThreadedCompositor::frameComplete()
      }
  }
  
