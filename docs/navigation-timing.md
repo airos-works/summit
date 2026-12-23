@@ -25,6 +25,16 @@ this page says what changed and how to trace a navigation.
   to the tab's current web process first, which asks for the navigation
   policy when its main thread is free (1-8 ms when idle, up to 130 ms while
   it is busy loading a page).
+- While a new page has nothing to show, the picture of the page before stays,
+  so that ordinary pages follow each other without a white flash. That ends
+  after four seconds, counted from the first page that has arrived without
+  showing anything (a page that sends the tab on again does not start the
+  time anew): the tab then shows the new page as it is, empty, in the
+  background it has declared so far. It also ends with Stop. What the page
+  sends later appears as usual. This is the same on every platform
+  (`limitPreviousPictureHaiku()` and `completePageTransitionIfNeeded()` in
+  `WebLocalFrameLoaderClient.cpp`). A stylesheet that does not answer can
+  hold the picture for about a second longer.
 - Nothing else changes: the address field, the tab's loading dot and the
   progress line react within 1-4 ms of the key, as before.
 
