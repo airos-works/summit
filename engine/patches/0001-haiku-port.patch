@@ -72713,10 +72713,10 @@ index 0000000000000000000000000000000000000000..7299f74138cb42689c96348e481419fe
 +#endif // USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER)
 diff --git a/Source/WebCore/platform/graphics/haiku/DashManifestHaiku.cpp b/Source/WebCore/platform/graphics/haiku/DashManifestHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..b2dc14fd7024b299bc318d73930be739a1122c39
+index 0000000000000000000000000000000000000000..01a02f85eab6c0ffb6510533a95d69ee01f69d8c
 --- /dev/null
 +++ b/Source/WebCore/platform/graphics/haiku/DashManifestHaiku.cpp
-@@ -0,0 +1,495 @@
+@@ -0,0 +1,499 @@
 +/* Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#include "DashManifestHaiku.h"
 +#include <libxml/parser.h>
@@ -73084,7 +73084,11 @@ index 0000000000000000000000000000000000000000..b2dc14fd7024b299bc318d73930be739
 +    at += 2;
 +    unsigned count = unsigned(bigEndian(data + at, 2)); at += 2;
 +    if (at + size_t(count) * 12 > boxSize || !count) { error = "Invalid DASH sidx references"; return false; }
-+    uint64_t position = rep.index->range->first + boxSize + offset;
++    // A file ends before 2^63, and so do the ranges asked for: no sum below wraps.
++    constexpr uint64_t limit = INT64_MAX;
++    const uint64_t indexStart = rep.index->range->first;
++    if (indexStart > limit - boxSize || offset > limit - boxSize - indexStart) { error = "DASH sidx offset is out of range"; return false; }
++    uint64_t position = indexStart + boxSize + offset;
 +    for (unsigned index = 0; index < count; ++index, at += 12) {
 +        uint32_t reference = uint32_t(bigEndian(data + at, 4)), duration = uint32_t(bigEndian(data + at + 4, 4));
 +        if (reference >> 31) { error = "Hierarchical DASH sidx indexes are not supported"; return false; }
