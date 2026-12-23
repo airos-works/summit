@@ -1359,8 +1359,8 @@ public final class WebPage {
 
         @Override
         public void onHttpAuthRequest(long requestId, @NonNull String host, int port, @NonNull String scheme,
-                                      @NonNull String realm, boolean isProxy, boolean isRetry) {
-            HttpAuthRequest handler = new HttpAuthRequest(requestId, scheme, port, isProxy, isRetry);
+                                      @NonNull String realm, boolean isProxy, boolean isRetry, boolean isBasic) {
+            HttpAuthRequest handler = new HttpAuthRequest(requestId, scheme, port, isProxy, isRetry, isBasic);
             httpAuthRequests.put(requestId, handler);
             client.onReceivedHttpAuthRequest(WebPage.this, handler, host, realm);
         }
@@ -1995,16 +1995,19 @@ public final class WebPage {
         private final int port;
         private final boolean isProxy;
         private final boolean isRetry;
+        private final boolean isBasic;
         // Whether the request ended, answered by the app or cancelled by WebKit. Destroying the page drops it without
         // ending it this way, as nobody hears of that.
         boolean ended;
 
-        HttpAuthRequest(long requestId, @NonNull String scheme, int port, boolean isProxy, boolean isRetry) {
+        HttpAuthRequest(long requestId, @NonNull String scheme, int port, boolean isProxy, boolean isRetry,
+                        boolean isBasic) {
             this.requestId = requestId;
             this.scheme = scheme;
             this.port = port;
             this.isProxy = isProxy;
             this.isRetry = isRetry;
+            this.isBasic = isBasic;
         }
 
         // The app may answer from any thread, as after it looked the credentials up. Destroying the page cancelled
@@ -2035,6 +2038,11 @@ public final class WebPage {
         @Override
         public boolean isRetry() {
             return isRetry;
+        }
+
+        @Override
+        public boolean isBasic() {
+            return isBasic;
         }
 
         @Override

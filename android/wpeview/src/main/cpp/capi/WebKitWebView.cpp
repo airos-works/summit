@@ -431,7 +431,7 @@ public:
         , m_onRunColorChooser(getMethod<void(jlong, jint, jboolean)>("onRunColorChooser"))
         , m_onColorChooserFinished(getMethod<void(jlong)>("onColorChooserFinished"))
         , m_onAuthenticate(
-              getMethod<void(jlong, jstring, jint, jstring, jstring, jboolean, jboolean)>("onAuthenticate"))
+              getMethod<void(jlong, jstring, jint, jstring, jstring, jboolean, jboolean, jboolean)>("onAuthenticate"))
         , m_onAuthenticationCancelled(getMethod<void(jlong)>("onAuthenticationCancelled"))
         , m_onIsPlayingAudioChanged(getMethod<void(jboolean)>("onIsPlayingAudioChanged"))
         , m_onIsWebProcessResponsiveChanged(getMethod<void(jboolean)>("onIsWebProcessResponsiveChanged"))
@@ -545,7 +545,7 @@ public:
     const JNI::Method<void(jlong, jstringArray, jboolean)> m_onRunFileChooser;
     const JNI::Method<void(jlong, jint, jboolean)> m_onRunColorChooser;
     const JNI::Method<void(jlong)> m_onColorChooserFinished;
-    const JNI::Method<void(jlong, jstring, jint, jstring, jstring, jboolean, jboolean)> m_onAuthenticate;
+    const JNI::Method<void(jlong, jstring, jint, jstring, jstring, jboolean, jboolean, jboolean)> m_onAuthenticate;
     const JNI::Method<void(jlong)> m_onAuthenticationCancelled;
     const JNI::Method<void(jboolean)> m_onIsPlayingAudioChanged;
     const JNI::Method<void(jboolean)> m_onIsWebProcessResponsiveChanged;
@@ -1869,6 +1869,9 @@ gboolean JNIWebKitWebViewCache::onAuthenticate(
     default:
         break;
     }
+    auto authentication = webkit_authentication_request_get_scheme(request);
+    bool isBasic = authentication == WEBKIT_AUTHENTICATION_SCHEME_DEFAULT
+        || authentication == WEBKIT_AUTHENTICATION_SCHEME_HTTP_BASIC;
 
     jlong requestId = ++bridge->m_lastAuthenticationRequestId;
     bridge->m_authenticationRequests.emplace(requestId, WEBKIT_AUTHENTICATION_REQUEST(g_object_ref(request)));
@@ -1889,7 +1892,7 @@ gboolean JNIWebKitWebViewCache::onAuthenticate(
             static_cast<jstring>(jHost), static_cast<jint>(webkit_authentication_request_get_port(request)),
             static_cast<jstring>(jScheme), static_cast<jstring>(jRealm),
             static_cast<jboolean>(webkit_authentication_request_is_for_proxy(request)),
-            static_cast<jboolean>(webkit_authentication_request_is_retry(request)))) {
+            static_cast<jboolean>(webkit_authentication_request_is_retry(request)), static_cast<jboolean>(isBasic))) {
         Logging::logError("cannot deliver WebKitWebView onAuthenticate callback");
         // The app may have destroyed the WebView before the call failed, which let go of the request.
         bridge = webViewBridge(webView);

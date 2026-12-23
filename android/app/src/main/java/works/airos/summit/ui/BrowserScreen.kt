@@ -215,7 +215,7 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
   // and a gesture that starts on the page while they move must reach it directly, with the page's place fixed for
   // the gesture (MainActivity.dispatchTouchEvent): through Compose it would see their movement as the finger's.
   val uncovered = panel == Panel.Page && !menuOpen && !editing && !browser.shieldPanel && tab != null && !tab.crashed &&
-    browser.contextMenu == null && browser.permissionPrompt == null && browser.savedDetails.pending == null &&
+    browser.contextMenu == null && browser.permissionPrompt == null && browser.signIns.question == null && browser.savedDetails.pending == null &&
     browser.textSelection == null && !showsStartPage(tab)
   SideEffect { browser.pageUncovered = uncovered }
 
@@ -440,6 +440,7 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
           )
         }
         browser.permissionPrompt?.let { PermissionPromptDialog(browser, it) }
+          ?: browser.signIns.question?.takeIf { panel == Panel.Page && preview == null }?.let { HttpSignInDialog(browser, it) }
         works.airos.summit.core.SignIns.pending?.let {
           PasskeyDialog(browser, it, panel == Panel.Page && tab?.page?.engineHandle == it.view)
         }

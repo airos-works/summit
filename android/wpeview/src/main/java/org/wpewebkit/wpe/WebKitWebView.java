@@ -492,7 +492,7 @@ public final class WebKitWebView {
 
         // The scheme is the one of the address that is loaded, also when a proxy asks.
         void onHttpAuthRequest(long requestId, @NonNull String host, int port, @NonNull String scheme,
-                               @NonNull String realm, boolean isProxy, boolean isRetry);
+                               @NonNull String realm, boolean isProxy, boolean isRetry, boolean isBasic);
         void onHttpAuthRequestCancelled(long requestId);
 
         void onPlayingAudioChanged(boolean isPlayingAudio);
@@ -896,11 +896,13 @@ public final class WebKitWebView {
 
     @Keep
     private void onAuthenticate(long requestId, String host, int port, String scheme, String realm, boolean isProxy,
-                                boolean isRetry) {
+                                boolean isRetry, boolean isBasic) {
         Listener currentListener = listener;
         if (currentListener != null)
             MainLooperDispatcher.post(
-                () -> currentListener.onHttpAuthRequest(requestId, host, port, scheme, realm, isProxy, isRetry));
+                ()
+                    -> currentListener.onHttpAuthRequest(
+                        requestId, host, port, scheme, realm, isProxy, isRetry, isBasic));
         else
             nativeAuthenticationCancel(mNativePtr, requestId);
     }

@@ -177,6 +177,9 @@ class Browser private constructor(private val appContext: Context) {
   private var scrollSettledAt = 0L
 
   val savedDetails = SavedDetails(this)
+  val signIns = HttpSignIns(this)
+  /** When the person last touched the window or pressed a key (uptime). */
+  internal var lastInput = 0L
   val downloads = Downloads(appContext)
   var showDownloads: (() -> Unit)? = null
   /** Summit's WebExtensions (the same engine code as air/OS's). */
@@ -1051,7 +1054,7 @@ class Browser private constructor(private val appContext: Context) {
     val resolved = address ?: result!!.url.ifEmpty { return }
     navigateResolved(target, resolved)
     // Where a typed site leads is remembered (#722), as history is: nothing of private tabs.
-    if (typed && result?.search == false && !target.private && !target.tor && target.visit == null) AddressNative.typed(target.id, resolved)
+    if (typed && result?.search == false && !target.private && !target.tor && target.visit == null) AddressNative.typed(target.id, signIns.take(null, resolved))
   }
 
   /** Only a tap in this tab's current warning may retry its GET. Never replay a form. */
@@ -1077,7 +1080,7 @@ class Browser private constructor(private val appContext: Context) {
     if (target.visit != null && OffTheRecordNative.visitSite(resolved) != target.visit.site)
       return leaveVisit(target, resolved)
     // #529: link tracking protection and HTTPS-Only for the addresses Summit loads itself.
-    val url = privacy.appNavigation(target, resolved)
+    val url = signIns.take(target, privacy.appNavigation(target, resolved))
     AddressNative.forgetTyped(target.id)
     target.focusAddress = false
     // A Tor tab waits on the Tor page until tor is connected.
@@ -1241,7 +1244,7 @@ class Browser private constructor(private val appContext: Context) {
       Log.i(TAG, "restored tab ${tab.id}")
     } else if (tab.url.isNotEmpty() && tab.url != "about:blank") {
       // A new tab's address (a link opened in a new tab, a restored tab): as go()'s (#529).
-      if (!tab.extensionPage) tab.url = privacy.appNavigation(tab, tab.url)
+      if (!tab.extensionPage) tab.url = signIns.take(tab, privacy.appNavigation(tab, tab.url))
       tab.appLoad = true
       tab.awaitingResponse = tab.url.startsWith("https://")
       privacy.applyScripts(tab, page, tab.url)
@@ -1300,6 +1303,7 @@ class Browser private constructor(private val appContext: Context) {
         if (errorPage) tab.connection = null
         tab.appLoad = false
         tab.arriving = url
+        signIns.started(tab)
         reader.pageStarted(tab, url)
         contentBlocker.pageStarted(tab, url)
         // Block scripts (#529) also for loads not asked about: back, forward, reload.
@@ -1377,11 +1381,14 @@ class Browser private constructor(private val appContext: Context) {
         // #529: the HTTPS-Only page's link, bounce tracking, link tracking protection, HTTPS-Only, Block scripts.
         if (privacy.pageNavigation(tab, page, url, request.method, request.isForMainFrame, request.hasGesture(),
             request.isRedirect)) return true
+        if (request.isForMainFrame && request.method == "GET" && signIns.followed(tab, url)) return true
         return extensions.storeOfferChosen(tab, url)
       }
 
       override fun doUpdateVisitedHistory(page: WebPage, url: String, isReload: Boolean) {
         tab.awaitingResponse = false
+        // Not for a navigation within the page.
+        if (tab.arriving.isNotEmpty()) signIns.arrived(tab)
         tab.postPage = tab.postPending
         tab.postPending = false
         if (!tab.private && !offTheRecord.asking(tab)) tab.lastCommittedUrl = url
@@ -1438,6 +1445,11 @@ class Browser private constructor(private val appContext: Context) {
         }
         pageDownload(tab, download)
       }
+
+      override fun onReceivedHttpAuthRequest(page: WebPage, handler: WebPageClient.HttpAuthHandler, host: String, realm: String) =
+        signIns.asked(tab, handler, host, realm)
+
+      override fun onHttpAuthRequestCanceled(page: WebPage, handler: WebPageClient.HttpAuthHandler) = signIns.gone(handler)
 
       override fun onWebProcessTerminated(page: WebPage, reason: Int) {
         translation.invalidate(tab)
@@ -1942,6 +1954,7 @@ class Browser private constructor(private val appContext: Context) {
     val page = tab.page ?: return
     works.airos.summit.core.SignIns.cancel(page.engineHandle)
     permissionPrompts.removeAll { it.tab === tab }
+    signIns.closed(tab)
     contentBlocker.pageClosed(extensions.pageIdOf(tab))
     tab.stoppedRequests = 0
     if (keepState) tab.state = tab.pageState()

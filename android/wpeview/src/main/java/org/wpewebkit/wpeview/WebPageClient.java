@@ -83,6 +83,9 @@ public class WebPageClient {
         /** Whether the server did not accept the credentials it was given for this load, and asks again. */
         boolean isRetry();
 
+        /** Whether the password itself is sent (Basic), which others can read on a connection that is not encrypted. */
+        boolean isBasic();
+
         /**
          * The scheme of the address that is loaded: "https" when the connection to the site is encrypted, "http" when
          * it is not. When a proxy asks, it is still the scheme of that address, as WebKit does not tell how the proxy

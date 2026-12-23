@@ -196,6 +196,11 @@ class MainActivity : ComponentActivity() {
     data.add(KeyboardShortcuts.group())
   }
 
+  override fun onUserInteraction() {
+    super.onUserInteraction()
+    if (::browser.isInitialized) browser.lastInput = android.os.SystemClock.uptimeMillis()
+  }
+
   override fun onWindowFocusChanged(hasFocus: Boolean) {
     super.onWindowFocusChanged(hasFocus)
     if (!hasFocus) cycleOrder = longArrayOf()

@@ -611,6 +611,18 @@ profile format matches the compiler's.
   provider may decline a debug, sideloaded or Play build independently.
   Summit leaves the choice with the user and never retries with the app
   in place of the website. See the [emulator test](../tests/android-passkeys/README.md).
+- **Sign-in by HTTP** (#800, `browser/HttpSignIns.kt`,
+  `ui/HttpSignInDialog.kt`). A server or proxy that asks for a name and
+  password (Basic, Digest) gets a question over the tab that loads from it,
+  with the rules and words of `src/core/HttpSignIn.h`: it names the server
+  that asks, and says when the connection is not encrypted. A picture or
+  frame of another site gets no question. A tab behind asks when it is shown;
+  a proxy's question shows over any tab of the same kind, because the engine
+  asks once for all of them. **Cancel** or Back shows the server's own page,
+  and the tab does not ask for that server again until it loads a page after
+  another touch or key. A name and password in an address only fill in the
+  question of that very server. Nothing is saved: the engine keeps an answer
+  until Summit ends, private and Tor tabs for themselves.
 - **Containers and profiles** (#548). In the page menu choose **New
   Container Tab…**, or hold a link and choose **Open in container…**.
   Personal, Work, Banking and Shopping each have their own cookies, storage,
