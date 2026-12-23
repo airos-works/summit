@@ -44384,7 +44384,7 @@ index 4258423c70b7ac3411bf9c70ba5a39e9c8becbc9..0bc6b3f5b97066d20d07b207bccc9916
  
      // FIXME: Do we need to consult the content security policy here about blocked plug-ins?
 diff --git a/Source/WebCore/loader/FrameLoader.cpp b/Source/WebCore/loader/FrameLoader.cpp
-index c03bc4274b80e7fa3ab72475776be1dbeecb751f..eedce47dce5d46266aff9c97a18b3c52dacee48c 100644
+index c03bc4274b80e7fa3ab72475776be1dbeecb751f..bfda2fd8515a36416a87b63a9fa3ea54b5be75db 100644
 --- a/Source/WebCore/loader/FrameLoader.cpp
 +++ b/Source/WebCore/loader/FrameLoader.cpp
 @@ -36,6 +36,7 @@
@@ -44546,8 +44546,48 @@ index c03bc4274b80e7fa3ab72475776be1dbeecb751f..eedce47dce5d46266aff9c97a18b3c52
              return;
          }
      }
+@@ -5158,6 +5239,13 @@ void FrameLoader::setRedirectedRequestForContinuingHistoryLoad(std::optional<Res
+     m_redirectedRequestForContinuingHistoryLoad = request ? makeUnique<ResourceRequest>(WTF::move(*request)) : nullptr;
+ }
+ 
++#if USE(SUMMIT)
++void FrameLoader::setRequesterForContinuingHistoryLoadHaiku(std::optional<NavigationRequester>&& requester)
++{
++    m_requesterForContinuingHistoryLoadHaiku = WTF::move(requester);
++}
++#endif
++
+ // FIXME: This function should really be split into a couple pieces, some of
+ // which should be methods of HistoryController and some of which should be
+ // methods of FrameLoader.
+@@ -5167,6 +5255,9 @@ void FrameLoader::loadDifferentDocumentItem(HistoryItem& item, HistoryItem* from
+ 
+     Ref frame = m_frame.get();
+     auto redirectedRequest = std::exchange(m_redirectedRequestForContinuingHistoryLoad, nullptr);
++#if USE(SUMMIT)
++    auto continuedRequester = std::exchange(m_requesterForContinuingHistoryLoadHaiku, std::nullopt);
++#endif
+ 
+     // History items should not be reported to the parent.
+     m_shouldReportResourceTimingToParentFrame = false;
+@@ -5280,6 +5371,15 @@ void FrameLoader::loadDifferentDocumentItem(HistoryItem& item, HistoryItem* from
+     action.setNavigationAPIType(determineNavigationType(loadType, NavigationHistoryBehavior::Auto));
+     action.setPolicyAlreadyDecided(policyAlreadyDecided);
+ 
++#if USE(SUMMIT)
++    // Site isolation (#455): this process has only the frame's initial empty
++    // document, which did not ask for the load. As its requester it is an
++    // insecure client of an unknown address space, which the network process
++    // does not let load from this computer or the local network.
++    if (continuedRequester && shouldTreatAsContinuingLoad != ShouldTreatAsContinuingLoad::No)
++        action.setRequesterHaiku(WTF::move(*continuedRequester));
++#endif
++
+     ResourceRequest originalRequest;
+     if (redirectedRequest && shouldTreatAsContinuingLoad != ShouldTreatAsContinuingLoad::No)
+         originalRequest = std::exchange(request, WTF::move(*redirectedRequest));
 diff --git a/Source/WebCore/loader/FrameLoader.h b/Source/WebCore/loader/FrameLoader.h
-index 9ac316001ee9587e20e30bf89c0997af80494b68..5c1a15a22a5b3b06c7f9533716e8707900da3afb 100644
+index 9ac316001ee9587e20e30bf89c0997af80494b68..80bbf3abc31538a1ad49cdd105ef36341bf4cc83 100644
 --- a/Source/WebCore/loader/FrameLoader.h
 +++ b/Source/WebCore/loader/FrameLoader.h
 @@ -163,7 +163,7 @@ public:
@@ -44569,7 +44609,17 @@ index 9ac316001ee9587e20e30bf89c0997af80494b68..5c1a15a22a5b3b06c7f9533716e87079
  
      // FIXME: These are all functions which stop loads. We have too many.
      void stopAllLoadersAndCheckCompleteness();
-@@ -378,6 +381,10 @@ public:
+@@ -350,6 +353,9 @@ public:
+     void setNavigationUpgradeToHTTPSBehavior(NavigationUpgradeToHTTPSBehavior behavior) { m_navigationUpgradeToHTTPSBehavior = behavior; }
+ 
+     WEBCORE_EXPORT void setRedirectedRequestForContinuingHistoryLoad(std::optional<ResourceRequest>&&);
++#if USE(SUMMIT)
++    WEBCORE_EXPORT void setRequesterForContinuingHistoryLoadHaiku(std::optional<NavigationRequester>&&);
++#endif
+ 
+     bool shouldSkipHTTPSUpgradeForSameSiteNavigation() const { return m_shouldSkipHTTPSUpgradeForSameSiteNavigation; }
+ 
+@@ -378,6 +384,10 @@ public:
      enum class IsServiceWorkerNavigationLoad : bool { No, Yes };
      enum class WillOpenInNewWindow : bool { No, Yes };
      // For subresource requests the FrameLoadType parameter has no effect and can be skipped.
@@ -44580,6 +44630,16 @@ index 9ac316001ee9587e20e30bf89c0997af80494b68..5c1a15a22a5b3b06c7f9533716e87079
      void updateRequestAndAddExtraFields(ResourceRequest&, IsMainResource, FrameLoadType = FrameLoadType::Standard, ShouldUpdateAppInitiatedValue = ShouldUpdateAppInitiatedValue::Yes, IsServiceWorkerNavigationLoad = IsServiceWorkerNavigationLoad::No, WillOpenInNewWindow = WillOpenInNewWindow::No, Document* = nullptr);
  
      void scheduleRefreshIfNeeded(Document&, const String& content, IsMetaRefresh);
+@@ -627,6 +637,9 @@ private:
+     bool m_inStopForBackForwardCache { false };
+     NavigationUpgradeToHTTPSBehavior m_navigationUpgradeToHTTPSBehavior { NavigationUpgradeToHTTPSBehavior::BasedOnPolicy };
+     std::unique_ptr<ResourceRequest> m_redirectedRequestForContinuingHistoryLoad;
++#if USE(SUMMIT)
++    std::optional<NavigationRequester> m_requesterForContinuingHistoryLoadHaiku;
++#endif
+     bool m_shouldSkipHTTPSUpgradeForSameSiteNavigation { false };
+     bool m_shouldRestoreScrollPositionAndViewState { false };
+ 
 diff --git a/Source/WebCore/loader/FrameLoaderClient.h b/Source/WebCore/loader/FrameLoaderClient.h
 index abd05ea6e2f1bc9274edd8028491f023aaf5e293..2fc8729be04a5b6a2d63f704ccc46beb59bb0242 100644
 --- a/Source/WebCore/loader/FrameLoaderClient.h
@@ -44872,6 +44932,20 @@ index 76ef366dbdb3a02925004cb55699d159d764edea..5612254efa1b66ac803fac6fff32576a
  
      NODELETE WEBCORE_EXPORT static void recordResponsesForTesting();
      WEBCORE_EXPORT Vector<ResourceResponse> responsesForTesting() const;
+diff --git a/Source/WebCore/loader/NavigationAction.h b/Source/WebCore/loader/NavigationAction.h
+index 5dbacab23fb59df66889d87608ee078b745044be..4dfbf5d461707b9d37cd4302b5caec5968f348bd 100644
+--- a/Source/WebCore/loader/NavigationAction.h
++++ b/Source/WebCore/loader/NavigationAction.h
+@@ -80,6 +80,9 @@ public:
+     NavigationAction& operator=(NavigationAction&&);
+ 
+     const std::optional<NavigationRequester>& requester() const LIFETIME_BOUND { return m_requester; }
++#if USE(SUMMIT)
++    void setRequesterHaiku(NavigationRequester&& requester) { m_requester = WTF::move(requester); }
++#endif
+ 
+     struct UIEventWithKeyStateData {
+         NODELETE UIEventWithKeyStateData(const UIEventWithKeyState&);
 diff --git a/Source/WebCore/loader/PingLoader.cpp b/Source/WebCore/loader/PingLoader.cpp
 index 61b8336b9848cd02c7e5b8191282fa80845fbb13..4e3b2f9228a2d0414a79f73d05f8370603078acb 100644
 --- a/Source/WebCore/loader/PingLoader.cpp
@@ -46075,10 +46149,22 @@ index da16607874d08d4b1b4b53bdd53f68ff8ba851e7..cc49140807e82be599ad648c097a3990
  
      // Checks if there is an opened popup, called by RenderMenuList::showPopup().
 diff --git a/Source/WebCore/page/DragController.cpp b/Source/WebCore/page/DragController.cpp
-index fa46b3e1915b8f5a95c0e8285a1e646ec5b73168..ebc8918146ba7b669bac2e1c538b4f4bf7c67db8 100644
+index fa46b3e1915b8f5a95c0e8285a1e646ec5b73168..485c1bfd7494b37cb38baed9e0c4ddcb1a27d12e 100644
 --- a/Source/WebCore/page/DragController.cpp
 +++ b/Source/WebCore/page/DragController.cpp
-@@ -1816,10 +1816,20 @@ std::pair<DragImage, RefPtr<TextIndicator>> DragController::dragImageAndTextIndi
+@@ -552,6 +552,11 @@ std::optional<DragOperation> DragController::operationForLoad(const DragData& dr
+     RefPtr localMainFrame = m_page->localMainFrame();
+     if (!localMainFrame)
+         return std::nullopt;
++#if USE(SUMMIT)
++    // As m_didInitiateDrag below, for a drag that began in a frame of another process.
++    if (dragData.flags().contains(DragApplicationFlags::IsSource) && !m_didInitiateDrag)
++        return std::nullopt;
++#endif
+     RefPtr document = localMainFrame->documentAtPoint(dragData.clientPosition());
+ 
+     bool pluginDocumentAcceptsDrags = false;
+@@ -1816,10 +1821,20 @@ std::pair<DragImage, RefPtr<TextIndicator>> DragController::dragImageAndTextIndi
  
  #if !PLATFORM(COCOA) && !(PLATFORM(WIN) && USE(CAIRO))
  
@@ -46100,7 +46186,7 @@ index fa46b3e1915b8f5a95c0e8285a1e646ec5b73168..ebc8918146ba7b669bac2e1c538b4f4b
  #endif
  
 diff --git a/Source/WebCore/page/EventHandler.cpp b/Source/WebCore/page/EventHandler.cpp
-index 1a305af38e2b830dc577d8b5a0fb083230643a12..e6718a77faa04069c609ef87ba32f0aebd932ef2 100644
+index 1a305af38e2b830dc577d8b5a0fb083230643a12..54c0678cb63a5358ba872c53b858de7c5af6c070 100644
 --- a/Source/WebCore/page/EventHandler.cpp
 +++ b/Source/WebCore/page/EventHandler.cpp
 @@ -92,6 +92,9 @@
@@ -46193,7 +46279,39 @@ index 1a305af38e2b830dc577d8b5a0fb083230643a12..e6718a77faa04069c609ef87ba32f0ae
      stopAutoscrollTimer();
      if (isPanScrollInProgress) {
          // We invalidate the click when exiting pan scrolling so that we don't inadvertently navigate
-@@ -2632,10 +2663,9 @@ bool EventHandler::swallowAnyClickEvent(const PlatformMouseEvent& platformMouseE
+@@ -2374,12 +2405,30 @@ HandleUserInputEventResult EventHandler::mouseMoved(const PlatformMouseEvent& ev
+     return result;
+ }
+ 
+-void EventHandler::mouseDidLeaveLocalRoot()
++void EventHandler::mouseDidLeaveLocalRoot(bool pointerIsInDescendantFrame)
+ {
+     // FIXME: Dispatch mouseout and mouseleave to m_elementUnderMouse.
+     Ref frame = m_frame.get();
+     InspectorInstrumentation::mouseDidLeaveLocalRoot(frame);
+ 
++#if USE(SUMMIT)
++    // Those events, and :hover, as when the pointer leaves the window.
++    if (!pointerIsInDescendantFrame) {
++        Vector<Ref<LocalFrame>> frames;
++        for (RefPtr<Frame> current = frame.ptr(); current; current = current->tree().traverseNext(frame.ptr())) {
++            if (RefPtr localFrame = dynamicDowncast<LocalFrame>(current); localFrame && &localFrame->rootFrame() == &frame->rootFrame())
++                frames.append(localFrame.releaseNonNull());
++        }
++        for (auto& localFrame : frames) {
++            CheckedRef eventHandler = localFrame->eventHandler();
++            eventHandler->m_lastMouseMoveWasPassedToRemoteSubframe = false;
++            eventHandler->mousePointerDidDisappear();
++        }
++    }
++#else
++    UNUSED_PARAM(pointerIsInDescendantFrame);
++#endif
++
+     if (m_lastMouseMoveWasPassedToRemoteSubframe || !frame->isRootFrame())
+         return;
+ 
+@@ -2632,10 +2681,9 @@ bool EventHandler::swallowAnyClickEvent(const PlatformMouseEvent& platformMouseE
  
      bool swallowed = false;
      RefPtr clickCaptureElement = std::exchange(m_clickCaptureElement, nullptr);
@@ -46206,7 +46324,7 @@ index 1a305af38e2b830dc577d8b5a0fb083230643a12..e6718a77faa04069c609ef87ba32f0ae
          swallowed = !dispatchMouseEvent(eventName, nodeToClick.get(), m_clickCount, platformMouseEvent, FireMouseOverOut::No);
  
      // Prefer nodeToClick for didDispatchClickEvent since it represents the actual click location.
-@@ -3168,10 +3198,8 @@ void EventHandler::pointerCaptureElementDidChange(Element* element)
+@@ -3168,10 +3216,8 @@ void EventHandler::pointerCaptureElementDidChange(Element* element)
      if (element && m_clickNode)
          m_clickCaptureElement = element;
  
@@ -46219,7 +46337,7 @@ index 1a305af38e2b830dc577d8b5a0fb083230643a12..e6718a77faa04069c609ef87ba32f0ae
      if (element)
          updateMouseEventTargetNode(eventNames().gotpointercaptureEvent, element, m_lastPlatformMouseEvent, FireMouseOverOut::Yes);
  }
-@@ -3242,7 +3270,7 @@ static RefPtr<Element> getElementOrAncestorElementForNode(Node* targetNode)
+@@ -3242,7 +3288,7 @@ static RefPtr<Element> getElementOrAncestorElementForNode(Node* targetNode)
      return targetElement;
  }
  
@@ -46228,7 +46346,7 @@ index 1a305af38e2b830dc577d8b5a0fb083230643a12..e6718a77faa04069c609ef87ba32f0ae
  {
      Ref frame = m_frame.get();
      RefPtr<Element> targetElement;
-@@ -3313,16 +3341,17 @@ void EventHandler::updateMouseEventTargetNode(const AtomString& eventType, Node*
+@@ -3313,16 +3359,17 @@ void EventHandler::updateMouseEventTargetNode(const AtomString& eventType, Node*
                  enteredElementsChain.shrink(enteredElementsChain.size() - i);
              }
  
@@ -46249,7 +46367,7 @@ index 1a305af38e2b830dc577d8b5a0fb083230643a12..e6718a77faa04069c609ef87ba32f0ae
  
              for (auto& weakChain : borrow(enteredElementsChain).get() | std::views::reverse) {
                  RefPtr chain = weakChain;
-@@ -3331,7 +3360,7 @@ void EventHandler::updateMouseEventTargetNode(const AtomString& eventType, Node*
+@@ -3331,7 +3378,7 @@ void EventHandler::updateMouseEventTargetNode(const AtomString& eventType, Node*
  
                  if ((hasCapturingMouseEnterListener || chain->hasEventListeners(eventNames.pointerenterEvent) || chain->hasEventListeners(eventNames.mouseenterEvent))
                      && !isElementAnAncestorOfLastElementUnderMouse(chain.get())) {
@@ -46258,7 +46376,7 @@ index 1a305af38e2b830dc577d8b5a0fb083230643a12..e6718a77faa04069c609ef87ba32f0ae
                  }
              }
  
-@@ -3523,7 +3552,31 @@ bool EventHandler::dispatchMouseEvent(const AtomString& eventType, Node* targetN
+@@ -3523,7 +3570,31 @@ bool EventHandler::dispatchMouseEvent(const AtomString& eventType, Node* targetN
          if (RefPtr window = frame->window())
              window->updateLastUserClickEvent(platformMouseEvent.modifiers());
      }
@@ -46291,7 +46409,7 @@ index 1a305af38e2b830dc577d8b5a0fb083230643a12..e6718a77faa04069c609ef87ba32f0ae
  
      bool isMouseDownEvent = eventType == eventNames().mousedownEvent;
  
-@@ -3541,6 +3594,7 @@ bool EventHandler::dispatchMouseEvent(const AtomString& eventType, Node* targetN
+@@ -3541,6 +3612,7 @@ bool EventHandler::dispatchMouseEvent(const AtomString& eventType, Node* targetN
  
      if (elementUnderMouse) {
          auto shouldDispatchPointerEvent = didRetargetToMouseMoveTargetOverride ? Element::ShouldDispatchPointerEvent::No : Element::ShouldDispatchPointerEvent::Yes;
@@ -46299,7 +46417,7 @@ index 1a305af38e2b830dc577d8b5a0fb083230643a12..e6718a77faa04069c609ef87ba32f0ae
          auto [eventIsDispatched, eventIsDefaultPrevented] = elementUnderMouse->dispatchMouseEvent(platformMouseEvent, eventType, clickCount, nullptr, IsSyntheticClick::No, shouldDispatchPointerEvent);
          m_mouseMoveTargetOverride = nullptr;
          m_capturesDragging = CapturesDragging::InabilityReason::Unknown;
-@@ -3550,6 +3604,12 @@ bool EventHandler::dispatchMouseEvent(const AtomString& eventType, Node* targetN
+@@ -3550,6 +3622,12 @@ bool EventHandler::dispatchMouseEvent(const AtomString& eventType, Node* targetN
              else if (eventType == eventNames().mousemoveEvent)
                  m_capturesDragging = CapturesDragging::InabilityReason::MouseMoveIsCancelled;
          }
@@ -46312,7 +46430,62 @@ index 1a305af38e2b830dc577d8b5a0fb083230643a12..e6718a77faa04069c609ef87ba32f0ae
          if (eventIsDispatched == Element::EventIsDispatched::No)
              return false;
      }
-@@ -4150,6 +4210,22 @@ bool EventHandler::sendContextMenuEvent(const PlatformMouseEvent& event)
+@@ -3781,6 +3859,19 @@ std::pair<HandleUserInputEventResult, OptionSet<EventHandling>> EventHandler::ha
+     return { handleWheelEventResult, handling };
+ }
+ 
++#if USE(SUMMIT)
++static std::optional<FrameIdentifier>& wheelDeclinedByRemoteFrameHaiku()
++{
++    static NeverDestroyed<std::optional<FrameIdentifier>> frameID;
++    return frameID;
++}
++
++void EventHandler::setWheelDeclinedByRemoteFrameHaiku(std::optional<FrameIdentifier> frameID)
++{
++    wheelDeclinedByRemoteFrameHaiku() = frameID;
++}
++#endif
++
+ HandleUserInputEventResult EventHandler::handleWheelEventInternal(const PlatformWheelEvent& event, OptionSet<WheelEventProcessingSteps> processingSteps, OptionSet<EventHandling>& handling)
+ {
+     Ref frame = m_frame.get();
+@@ -3849,9 +3940,34 @@ HandleUserInputEventResult EventHandler::handleWheelEventInternal(const Platform
+     if (element) {
+         if (isOverWidget) {
+             if (RefPtr remoteSubframe = dynamicDowncast<RemoteFrame>(subframeForTargetNode(protect(result.targetNode()).get()))) {
++#if USE(SUMMIT)
++                // An event the frame's process declined goes to the iframe
++                // element and what scrolls around it, as one that a frame of
++                // this process does not use.
++                if (wheelDeclinedByRemoteFrameHaiku() != remoteSubframe->frameID()) {
++                    if (auto wheelEventDataForRemoteFrame = userInputEventDataForRemoteFrame(remoteSubframe.get(), result.doublePointInInnerNodeFrame())) {
++                        m_isHandlingWheelEvent = false;
++                        return *wheelEventDataForRemoteFrame;
++                    }
++                }
++#else
+                 if (auto wheelEventDataForRemoteFrame = userInputEventDataForRemoteFrame(remoteSubframe.get(), result.doublePointInInnerNodeFrame()))
+                     return *wheelEventDataForRemoteFrame;
++#endif
+             } else if (RefPtr widget = widgetForElement(*element)) {
++#if USE(SUMMIT)
++                // passWheelEventToWidget() does not say that the event is for a
++                // remote frame inside the subframe.
++                if (RefPtr subframeView = dynamicDowncast<LocalFrameView>(*widget)) {
++                    auto [subframeResult, _] = protect(subframeView->frame())->eventHandler().handleWheelEvent(event, processingSteps);
++                    if (auto wheelEventDataForRemoteFrame = subframeResult.remoteUserInputEventData()) {
++                        m_isHandlingWheelEvent = false;
++                        return *wheelEventDataForRemoteFrame;
++                    }
++                    if (subframeResult.wasHandled())
++                        return completeWidgetWheelEvent(event, widget, scrollableArea);
++                } else
++#endif
+                 if (passWheelEventToWidget(event, *widget, processingSteps))
+                     return completeWidgetWheelEvent(event, widget, scrollableArea);
+             }
+@@ -4150,6 +4266,22 @@ bool EventHandler::sendContextMenuEvent(const PlatformMouseEvent& event)
          selectClosestContextualWordOrLinkFromHitTestResult(mouseEvent.hitTestResult(), shouldAppendTrailingWhitespace(mouseEvent, frame));
      }
  
@@ -46335,7 +46508,7 @@ index 1a305af38e2b830dc577d8b5a0fb083230643a12..e6718a77faa04069c609ef87ba32f0ae
      auto swallowEvent = !dispatchMouseEvent(eventNames().contextmenuEvent, protect(mouseEvent.targetNode()).get(), 0, event, FireMouseOverOut::No);
  
      return swallowEvent;
-@@ -4323,6 +4399,9 @@ void EventHandler::fakeMouseMoveEventTimerFired()
+@@ -4323,6 +4455,9 @@ void EventHandler::fakeMouseMoveEventTimerFired()
  
      auto modifiers = PlatformKeyboardEvent::currentStateOfModifierKeys();
      PlatformMouseEvent fakeMouseMoveEvent(*m_lastKnownMousePosition, m_lastKnownMouseGlobalPosition, std::unexpected { MouseButtonState::None }, PlatformEvent::Type::MouseMoved, 0, modifiers, MonotonicTime::now(), 0, SyntheticClickType::NoTap, MouseEventInputSource::Default);
@@ -46345,7 +46518,7 @@ index 1a305af38e2b830dc577d8b5a0fb083230643a12..e6718a77faa04069c609ef87ba32f0ae
      auto result = mouseMoved(fakeMouseMoveEvent);
      if (auto remoteUserInputEventData = result.remoteUserInputEventData()) {
          if (RefPtr page = frame->page())
-@@ -4503,14 +4582,11 @@ bool EventHandler::internalKeyEvent(const PlatformKeyboardEvent& initialKeyEvent
+@@ -4503,14 +4638,11 @@ bool EventHandler::internalKeyEvent(const PlatformKeyboardEvent& initialKeyEvent
          capsLockStateMayHaveChanged();
  
  #if ENABLE(PAN_SCROLLING)
@@ -46363,7 +46536,7 @@ index 1a305af38e2b830dc577d8b5a0fb083230643a12..e6718a77faa04069c609ef87ba32f0ae
  
          // If we were in panscroll mode, we swallow the key event
          return true;
-@@ -5297,7 +5373,9 @@ bool EventHandler::defaultKeyboardScrollEventHandler(KeyboardEvent& event, Scrol
+@@ -5297,7 +5429,9 @@ bool EventHandler::defaultKeyboardScrollEventHandler(KeyboardEvent& event, Scrol
  
  void EventHandler::defaultPageUpDownEventHandler(KeyboardEvent& event)
  {
@@ -46374,7 +46547,7 @@ index 1a305af38e2b830dc577d8b5a0fb083230643a12..e6718a77faa04069c609ef87ba32f0ae
      ASSERT(event.type() == eventNames().keydownEvent);
  
      if (event.ctrlKey() || event.metaKey() || event.altKey() || event.shiftKey())
-@@ -5313,7 +5391,9 @@ void EventHandler::defaultPageUpDownEventHandler(KeyboardEvent& event)
+@@ -5313,7 +5447,9 @@ void EventHandler::defaultPageUpDownEventHandler(KeyboardEvent& event)
  
  void EventHandler::defaultHomeEndEventHandler(KeyboardEvent& event)
  {
@@ -46385,7 +46558,7 @@ index 1a305af38e2b830dc577d8b5a0fb083230643a12..e6718a77faa04069c609ef87ba32f0ae
      ASSERT(event.type() == eventNames().keydownEvent);
  
      if (event.ctrlKey() || event.metaKey() || event.altKey() || event.shiftKey())
-@@ -5819,8 +5899,13 @@ std::expected<bool, RemoteFrameGeometryTransformer> EventHandler::handleTouchEve
+@@ -5819,8 +5955,13 @@ std::expected<bool, RemoteFrameGeometryTransformer> EventHandler::handleTouchEve
                      targetEventHandler->m_touchPressElementWasRemoved = false;
                  }
              }
@@ -46399,7 +46572,7 @@ index 1a305af38e2b830dc577d8b5a0fb083230643a12..e6718a77faa04069c609ef87ba32f0ae
              m_originatingTouchPointTargets.set(touchPointTargetKey, element);
              touchTarget = element;
          } else if (pointState == PlatformTouchPoint::TouchReleased || pointState == PlatformTouchPoint::TouchCancelled) {
-@@ -5842,8 +5927,19 @@ std::expected<bool, RemoteFrameGeometryTransformer> EventHandler::handleTouchEve
+@@ -5842,8 +5983,19 @@ std::expected<bool, RemoteFrameGeometryTransformer> EventHandler::handleTouchEve
          if (!touchTargetNode)
              continue;
          Ref document = touchTargetNode->document();
@@ -46419,7 +46592,7 @@ index 1a305af38e2b830dc577d8b5a0fb083230643a12..e6718a77faa04069c609ef87ba32f0ae
          RefPtr targetFrame = document->frame();
          if (!targetFrame)
              continue;
-@@ -5869,6 +5965,10 @@ std::expected<bool, RemoteFrameGeometryTransformer> EventHandler::handleTouchEve
+@@ -5869,6 +6021,10 @@ std::expected<bool, RemoteFrameGeometryTransformer> EventHandler::handleTouchEve
          page->pointerCaptureController().dispatchEventForTouchAtIndex(
              *pointerTarget, event, index, !index, *document->windowProxy(), { 0, 0 });
  #endif
@@ -46431,7 +46604,7 @@ index 1a305af38e2b830dc577d8b5a0fb083230643a12..e6718a77faa04069c609ef87ba32f0ae
          // pagePoint should always be relative to the target elements containing frame.
          pagePoint = LayoutPoint(targetFrame->view()->windowToContents(flooredIntPoint(point.pos())));
 diff --git a/Source/WebCore/page/EventHandler.h b/Source/WebCore/page/EventHandler.h
-index 031a751429cb1e8ecf2ab50d545f98834f81bc02..3f876c70b5a9a1ef186f53acdeb7afb1169c1a72 100644
+index 031a751429cb1e8ecf2ab50d545f98834f81bc02..361dcb67dd028b6014b8f0244501355748519620 100644
 --- a/Source/WebCore/page/EventHandler.h
 +++ b/Source/WebCore/page/EventHandler.h
 @@ -175,6 +175,10 @@ public:
@@ -46454,6 +46627,15 @@ index 031a751429cb1e8ecf2ab50d545f98834f81bc02..3f876c70b5a9a1ef186f53acdeb7afb1
  
      WEBCORE_EXPORT void dispatchFakeMouseMoveEventSoon();
      void dispatchFakeMouseMoveEventSoonInQuad(const FloatQuad&);
+@@ -244,7 +248,7 @@ public:
+ 
+     WEBCORE_EXPORT HandleUserInputEventResult mouseMoved(const PlatformMouseEvent&);
+     WEBCORE_EXPORT bool passMouseMovedEventToScrollbars(const PlatformMouseEvent&);
+-    WEBCORE_EXPORT void mouseDidLeaveLocalRoot();
++    WEBCORE_EXPORT void mouseDidLeaveLocalRoot(bool pointerIsInDescendantFrame);
+ 
+     WEBCORE_EXPORT void lostMouseCapture();
+ 
 @@ -523,7 +527,8 @@ private:
  #endif
      
@@ -46464,7 +46646,20 @@ index 031a751429cb1e8ecf2ab50d545f98834f81bc02..3f876c70b5a9a1ef186f53acdeb7afb1
  
      void notifyScrollableAreasOfMouseEvents(const AtomString& eventType, Element* lastElementUnderMouse, Element* elementUnderMouse);
  
-@@ -759,6 +764,9 @@ private:
+@@ -575,6 +580,12 @@ private:
+ 
+     bool passMouseDownEventToWidget(Widget*);
+ 
++#if USE(SUMMIT)
++public:
++    // The remote frame whose process declined the wheel event being handled.
++    WEBCORE_EXPORT static void setWheelDeclinedByRemoteFrameHaiku(std::optional<FrameIdentifier>);
++private:
++#endif
+     HandleUserInputEventResult handleWheelEventInternal(const PlatformWheelEvent&, OptionSet<WheelEventProcessingSteps>, OptionSet<EventHandling>&);
+     bool passWheelEventToWidget(const PlatformWheelEvent&, Widget&, OptionSet<WheelEventProcessingSteps>);
+     void determineWheelEventTarget(const PlatformWheelEvent&, RefPtr<Element>& eventTarget, WeakPtr<ScrollableArea>&, bool& isOverWidget);
+@@ -759,6 +770,9 @@ private:
      PlatformMouseEvent m_lastPlatformMouseEvent;
  
  #if !ENABLE(IOS_TOUCH_EVENTS)
@@ -50538,7 +50733,7 @@ index 5bfa572004d3aa5f03451ed6783f206d723fe53a..29e75dae21475dc22242fef30408bee6
  }
  
 diff --git a/Source/WebCore/page/scrolling/ScrollingTree.cpp b/Source/WebCore/page/scrolling/ScrollingTree.cpp
-index c32b226fd7e2320129d9a062bf40b11ecba5f1e7..a0a2f128ff5211e92ec108c5cc88a5c2579c8be9 100644
+index c32b226fd7e2320129d9a062bf40b11ecba5f1e7..c174884bba3fa5b48bb827368e300de22fa5b52a 100644
 --- a/Source/WebCore/page/scrolling/ScrollingTree.cpp
 +++ b/Source/WebCore/page/scrolling/ScrollingTree.cpp
 @@ -49,6 +49,11 @@
@@ -50553,7 +50748,7 @@ index c32b226fd7e2320129d9a062bf40b11ecba5f1e7..a0a2f128ff5211e92ec108c5cc88a5c2
  namespace WebCore {
  
  WTF_MAKE_TZONE_ALLOCATED_IMPL(ScrollingTree);
-@@ -136,6 +141,32 @@ OptionSet<WheelEventProcessingSteps> ScrollingTree::computeWheelProcessingSteps(
+@@ -136,20 +141,77 @@ OptionSet<WheelEventProcessingSteps> ScrollingTree::computeWheelProcessingSteps(
      return { WheelEventProcessingSteps::AsyncScrolling };
  }
  
@@ -50586,7 +50781,13 @@ index c32b226fd7e2320129d9a062bf40b11ecba5f1e7..a0a2f128ff5211e92ec108c5cc88a5c2
  OptionSet<WheelEventProcessingSteps> ScrollingTree::determineWheelEventProcessing(const PlatformWheelEvent& wheelEvent)
  {
      // This method is invoked by the event handling thread
-@@ -146,10 +177,36 @@ OptionSet<WheelEventProcessingSteps> ScrollingTree::determineWheelEventProcessin
+     Locker locker { m_treeStateLock };
++#if USE(SUMMIT)
++    m_wheelIsOverRemoteFrameHaiku = false;
++#endif
+ 
+     auto latchedNodeAndSteps = m_latchingController.latchingDataForEvent(wheelEvent, m_allowLatching);
+     if (latchedNodeAndSteps) {
          LOG_WITH_STREAM(ScrollLatching, stream << "\nScrollingTree::determineWheelEventProcessing " << wheelEvent << " have latched node " << latchedNodeAndSteps->scrollingNodeID << " steps " << latchedNodeAndSteps->processingSteps << " gesture state " << m_treeState.gestureState);
          return latchedNodeAndSteps->processingSteps;
      }
@@ -50611,8 +50812,10 @@ index c32b226fd7e2320129d9a062bf40b11ecba5f1e7..a0a2f128ff5211e92ec108c5cc88a5c2
 +    // cancel them.
 +    bool waitsForPage = processingSteps.containsAny({ WheelEventProcessingSteps::SynchronousScrolling, WheelEventProcessingSteps::BlockingDOMEventDispatch });
 +    if (continuesBurst) {
-+        if (waitsForPage)
-+            processingSteps = { WheelEventProcessingSteps::AsyncScrolling, WheelEventProcessingSteps::NonBlockingDOMEventDispatch };
++        if (waitsForPage) {
++            // Nor does it go over to a remote frame that comes under the pointer.
++            processingSteps = m_wheelIsOverRemoteFrameHaiku.exchange(false) ? OptionSet { WheelEventProcessingSteps::AsyncScrolling } : OptionSet { WheelEventProcessingSteps::AsyncScrolling, WheelEventProcessingSteps::NonBlockingDOMEventDispatch };
++        }
 +        m_wheelLatchForStepsHaiku.lastEventTime = MonotonicTime::now();
 +        m_wheelLatchForStepsHaiku.steps = processingSteps;
 +    } else if (waitsForPage || !wheelLatchEnabledHaiku())
@@ -50623,7 +50826,7 @@ index c32b226fd7e2320129d9a062bf40b11ecba5f1e7..a0a2f128ff5211e92ec108c5cc88a5c2
  
      m_latchingController.receivedWheelEvent(wheelEvent, processingSteps, m_allowLatching);
  
-@@ -158,11 +215,36 @@ OptionSet<WheelEventProcessingSteps> ScrollingTree::determineWheelEventProcessin
+@@ -158,11 +220,36 @@ OptionSet<WheelEventProcessingSteps> ScrollingTree::determineWheelEventProcessin
      return processingSteps;
  }
  
@@ -50660,7 +50863,7 @@ index c32b226fd7e2320129d9a062bf40b11ecba5f1e7..a0a2f128ff5211e92ec108c5cc88a5c2
  
      if (isMonitoringWheelEvents())
          receivedWheelEventWithPhases(wheelEvent.phase(), wheelEvent.momentumPhase());
-@@ -210,12 +292,27 @@ WheelEventHandlingResult ScrollingTree::handleWheelEvent(const PlatformWheelEven
+@@ -210,12 +297,27 @@ WheelEventHandlingResult ScrollingTree::handleWheelEvent(const PlatformWheelEven
              }
          }
  
@@ -50688,7 +50891,7 @@ index c32b226fd7e2320129d9a062bf40b11ecba5f1e7..a0a2f128ff5211e92ec108c5cc88a5c2
  
          LOG_WITH_STREAM(Scrolling, stream << "ScrollingTree::handleWheelEvent found node " << (node ? node->scrollingNodeID() : std::optional<ScrollingNodeID> { }) << " for point " << position);
  
-@@ -232,6 +329,19 @@ WheelEventHandlingResult ScrollingTree::handleWheelEvent(const PlatformWheelEven
+@@ -232,6 +334,19 @@ WheelEventHandlingResult ScrollingTree::handleWheelEvent(const PlatformWheelEven
  
      static constexpr OptionSet<WheelEventProcessingSteps> mainThreadSteps = { WheelEventProcessingSteps::NonBlockingDOMEventDispatch, WheelEventProcessingSteps::BlockingDOMEventDispatch };
      result.steps.add(processingSteps & mainThreadSteps);
@@ -50708,7 +50911,7 @@ index c32b226fd7e2320129d9a062bf40b11ecba5f1e7..a0a2f128ff5211e92ec108c5cc88a5c2
      return result;
  }
  
-@@ -629,7 +739,15 @@ bool ScrollingTree::commitTreeStateInternal(std::unique_ptr<ScrollingStateTree>&
+@@ -629,7 +744,15 @@ bool ScrollingTree::commitTreeStateInternal(std::unique_ptr<ScrollingStateTree>&
  bool ScrollingTree::commitTreeState(std::unique_ptr<ScrollingStateTree>&& scrollingStateTree, std::optional<LayerHostingContextIdentifier> hostingContextIdentifier)
  {
      SetForScope inCommitTreeState(m_inCommitTreeState, true);
@@ -50724,7 +50927,7 @@ index c32b226fd7e2320129d9a062bf40b11ecba5f1e7..a0a2f128ff5211e92ec108c5cc88a5c2
      return commitTreeStateInternal(WTF::move(scrollingStateTree), hostingContextIdentifier);
  }
  
-@@ -765,6 +883,9 @@ void ScrollingTree::removeAllNodes()
+@@ -765,6 +888,9 @@ void ScrollingTree::removeAllNodes()
  void ScrollingTree::applyLayerPositions()
  {
      Locker locker { m_treeLock };
@@ -50735,7 +50938,7 @@ index c32b226fd7e2320129d9a062bf40b11ecba5f1e7..a0a2f128ff5211e92ec108c5cc88a5c2
      if (!m_needsApplyLayerPositions.exchange(false))
          return;
 diff --git a/Source/WebCore/page/scrolling/ScrollingTree.h b/Source/WebCore/page/scrolling/ScrollingTree.h
-index 0e02243a74a870071beacd21882dfa3f2f7c8a96..f34e9e217e5131da9f790418be7a5ff69d860f1a 100644
+index 0e02243a74a870071beacd21882dfa3f2f7c8a96..278356268784fd4a317bca24305afe18248d438b 100644
 --- a/Source/WebCore/page/scrolling/ScrollingTree.h
 +++ b/Source/WebCore/page/scrolling/ScrollingTree.h
 @@ -52,6 +52,29 @@
@@ -50768,7 +50971,21 @@ index 0e02243a74a870071beacd21882dfa3f2f7c8a96..f34e9e217e5131da9f790418be7a5ff6
  class IntPoint;
  class ScrollingStateTree;
  class ScrollingStateNode;
-@@ -253,6 +276,9 @@ public:
+@@ -103,6 +126,13 @@ public:
+ 
+     WEBCORE_EXPORT bool isUserScrollInProgressAtEventLocation(const PlatformWheelEvent&);
+     WEBCORE_EXPORT OptionSet<WheelEventProcessingSteps> determineWheelEventProcessing(const PlatformWheelEvent&);
++#if USE(SUMMIT)
++    // Whether the event last given to determineWheelEventProcessing() is over a
++    // cross-site iframe another process renders (#455): only that process, asked
++    // through the main thread, knows what it scrolls.
++    bool wheelIsOverRemoteFrameHaiku() const { return m_wheelIsOverRemoteFrameHaiku; }
++    void setWheelIsOverRemoteFrameHaiku() const { m_wheelIsOverRemoteFrameHaiku = true; }
++#endif
+     WEBCORE_EXPORT virtual WheelEventHandlingResult handleWheelEvent(const PlatformWheelEvent&, OptionSet<WheelEventProcessingSteps> = { });
+ #if PLATFORM(MAC)
+     // Stops spring animations in the scroller under the wheel event and in the scrollers that enclose it. This hit tests the
+@@ -253,6 +283,9 @@ public:
  
      virtual void lockLayersForHitTesting() { }
      virtual void unlockLayersForHitTesting() { }
@@ -50778,7 +50995,7 @@ index 0e02243a74a870071beacd21882dfa3f2f7c8a96..f34e9e217e5131da9f790418be7a5ff6
  
      class HitTestLocker {
      public:
-@@ -397,6 +423,26 @@ private:
+@@ -397,6 +430,27 @@ private:
      ScrollingTreeLatchingController m_latchingController;
      ScrollingTreeGestureState m_gestureState;
  
@@ -50798,6 +51015,7 @@ index 0e02243a74a870071beacd21882dfa3f2f7c8a96..f34e9e217e5131da9f790418be7a5ff6
 +        bool matches(const PlatformWheelEvent&, MonotonicTime) const;
 +    };
 +    static bool wheelLatchEnabledHaiku();
++    mutable std::atomic<bool> m_wheelIsOverRemoteFrameHaiku { false };
 +    WheelLatchHaiku m_wheelLatchForStepsHaiku WTF_GUARDED_BY_LOCK(m_treeStateLock);
 +    WheelLatchHaiku m_wheelLatchForNodeHaiku WTF_GUARDED_BY_LOCK(m_treeLock);
 +#endif
@@ -51279,7 +51497,7 @@ index 508156f8eb3212b72696c0301b00d1c768bd90cf..40bfb7360ebcb9f35137b7a8169d4ce9
  
  } // namespace WebCore
 diff --git a/Source/WebCore/page/scrolling/coordinated/ScrollingTreeCoordinated.cpp b/Source/WebCore/page/scrolling/coordinated/ScrollingTreeCoordinated.cpp
-index ad384c1027a70b4df493fcfdaba62c93fecee1fa..76f6034ab23ae2d5a454dc5328a08ec60c1f1faf 100644
+index ad384c1027a70b4df493fcfdaba62c93fecee1fa..c97edce93f9d1703889cbdb4315f22c14d18c726 100644
 --- a/Source/WebCore/page/scrolling/coordinated/ScrollingTreeCoordinated.cpp
 +++ b/Source/WebCore/page/scrolling/coordinated/ScrollingTreeCoordinated.cpp
 @@ -106,6 +106,25 @@ void ScrollingTreeCoordinated::applyLayerPositionsInternal()
@@ -51308,6 +51526,32 @@ index ad384c1027a70b4df493fcfdaba62c93fecee1fa..76f6034ab23ae2d5a454dc5328a08ec6
  void ScrollingTreeCoordinated::didCompleteRenderingUpdate()
  {
      // If there's a composition requested or ongoing, wait for didCompletePlatformRenderingUpdate() that will be
+@@ -340,6 +359,12 @@ OptionSet<EventListenerRegionType> ScrollingTreeCoordinated::eventListenerRegion
+     Vector<LayerAndPoint, 16> layersAtPoint;
+     collectDescendantLayersAtPoint(layersAtPoint, *rootContentsLayer, point, [&] (auto layer, auto transformedPoint) {
+         assertIsHeld(layer->lock());
++#if USE(SUMMIT) && !USE(TEXTURE_MAPPER)
++        // The iframe element paints nothing here, so its layer has no event
++        // region. The main thread finds out whether it can be hit.
++        if (layer->hostsRemoteFrameHaiku())
++            return true;
++#endif
+         return layerEventRegionContainsPoint(layer, transformedPoint);
+     });
+ 
+@@ -349,6 +374,12 @@ OptionSet<EventListenerRegionType> ScrollingTreeCoordinated::eventListenerRegion
+     auto [hitLayer, transformedPoint] = layersAtPoint.last();
+ 
+     Locker hitLayerLocker { hitLayer->lock() };
++#if USE(SUMMIT) && !USE(TEXTURE_MAPPER)
++    if (hitLayer->hostsRemoteFrameHaiku()) {
++        setWheelIsOverRemoteFrameHaiku();
++        return { EventListenerRegionType::Wheel, EventListenerRegionType::NonPassiveWheel };
++    }
++#endif
+     return hitLayer->eventRegion().eventListenerRegionTypesForPoint(roundedIntPoint(transformedPoint));
+ }
+ #endif
 diff --git a/Source/WebCore/page/scrolling/coordinated/ScrollingTreeCoordinated.h b/Source/WebCore/page/scrolling/coordinated/ScrollingTreeCoordinated.h
 index 21c9a91acd37ea8cdd747b95338a885f83cc6cd8..ff7b0457aad2a1766ee00276c01d3852e12ea712 100644
 --- a/Source/WebCore/page/scrolling/coordinated/ScrollingTreeCoordinated.h
@@ -61525,7 +61769,7 @@ index 0b08a6cd861c45b241c7548b277298068cd4002c..0e43fd681d884e95d6aab6ac1f8354aa
  }
  
 diff --git a/Source/WebCore/platform/graphics/coordinated/CoordinatedPlatformLayer.h b/Source/WebCore/platform/graphics/coordinated/CoordinatedPlatformLayer.h
-index 8d340a5a66d20c4e39137d6104c249b5197ef598..b39ee0e8d7aad1fe49213b148ccb99899285cd8a 100644
+index 8d340a5a66d20c4e39137d6104c249b5197ef598..fa33aad848fd0d030df4ad57585ec5f4e20bf618 100644
 --- a/Source/WebCore/platform/graphics/coordinated/CoordinatedPlatformLayer.h
 +++ b/Source/WebCore/platform/graphics/coordinated/CoordinatedPlatformLayer.h
 @@ -39,11 +39,15 @@
@@ -61617,7 +61861,19 @@ index 8d340a5a66d20c4e39137d6104c249b5197ef598..b39ee0e8d7aad1fe49213b148ccb9989
  #if !USE(TEXTURE_MAPPER)
      // This can be used from any thread.
      void setOffscreenCanvasContentsBuffer(std::unique_ptr<CoordinatedPlatformLayerBuffer>&&, PlaceholderFrameIdentifier, const std::optional<IntRect>& dirtyRect);
-@@ -251,8 +299,15 @@ public:
+@@ -232,6 +280,11 @@ public:
+ 
+     void setEventRegion(const EventRegion&) WTF_REQUIRES_LOCK(m_lock);
+     const EventRegion& eventRegion() const WTF_REQUIRES_LOCK(m_lock);
++#if USE(SUMMIT) && !USE(TEXTURE_MAPPER)
++    // The layer of a cross-site iframe another process renders.
++    void setHostsRemoteFrameHaiku(bool hosts) WTF_REQUIRES_LOCK(m_lock) { m_hostsRemoteFrameHaiku = hosts; }
++    bool hostsRemoteFrameHaiku() const WTF_REQUIRES_LOCK(m_lock) { return m_hostsRemoteFrameHaiku; }
++#endif
+ 
+     void setClipPath(const Path&, WindRule) REQUIRE_LOCK_OR_MAIN_THREAD;
+ 
+@@ -251,8 +304,15 @@ public:
  #endif
  
      void flushCompositingState(const OptionSet<CompositionReason>&, std::optional<uint64_t> renderingUpdateID = std::nullopt);
@@ -61634,7 +61890,7 @@ index 8d340a5a66d20c4e39137d6104c249b5197ef598..b39ee0e8d7aad1fe49213b148ccb9989
      bool hasPendingTilesCreation() const { assertIsMainThread(); return m_pendingTilesCreation; }
  #endif
      bool hasPendingBackingStoreTileUpdates() const;
-@@ -262,6 +317,9 @@ public:
+@@ -262,6 +322,9 @@ public:
  #endif
      bool isCompositionRequiredOrOngoing() const;
      void requestComposition(CompositionReason);
@@ -61644,7 +61900,7 @@ index 8d340a5a66d20c4e39137d6104c249b5197ef598..b39ee0e8d7aad1fe49213b148ccb9989
      void didApplyLayerScrollingPositions();
      RunLoop* compositingRunLoop() const;
      int maxTextureSize() const;
-@@ -281,9 +339,16 @@ private:
+@@ -281,9 +344,16 @@ private:
  
      bool needsBackingStore() const;
      void purgeBackingStores(std::optional<uint64_t> renderingUpdateID = std::nullopt);
@@ -61661,7 +61917,7 @@ index 8d340a5a66d20c4e39137d6104c249b5197ef598..b39ee0e8d7aad1fe49213b148ccb9989
  #else
      void notifyBackingStoreUpdateRequiredIfNeeded() WTF_REQUIRES_CAPABILITY(mainThread);
      void setNeedsTilesUpdate(bool);
-@@ -327,7 +392,7 @@ private:
+@@ -327,7 +397,7 @@ private:
          ContentsRectClipsDescendants,
          ContentsTiling,
          ContentsVisible,
@@ -61670,7 +61926,7 @@ index 8d340a5a66d20c4e39137d6104c249b5197ef598..b39ee0e8d7aad1fe49213b148ccb9989
          Damage,
  #endif
          DebugIndicators,
-@@ -417,14 +482,20 @@ private:
+@@ -417,14 +487,20 @@ private:
  #else
      RefPtr<SkiaCompositingLayer> m_target;
      sk_sp<GrContextThreadSafeProxy> m_threadSafeGrContext;
@@ -61692,7 +61948,17 @@ index 8d340a5a66d20c4e39137d6104c249b5197ef598..b39ee0e8d7aad1fe49213b148ccb9989
      FloatRect m_visibleRect WTF_GUARDED_BY_CAPABILITY(mainThread);
      IntRect m_transformedVisibleRect WTF_GUARDED_BY_CAPABILITY(mainThread);
      Vector<IntRect, 1> m_dirtyRegion WTF_GUARDED_BY_CAPABILITY(mainThread);
-@@ -529,6 +600,11 @@ private:
+@@ -479,6 +555,9 @@ private:
+     FloatPoint m_boundsOrigin WTF_GUARDED_BY_LOCK(m_lock);
+     TransformationMatrix m_transform WTF_GUARDED_BY_LOCK(m_lock);
+     EventRegion m_eventRegion WTF_GUARDED_BY_LOCK(m_lock);
++#if USE(SUMMIT) && !USE(TEXTURE_MAPPER)
++    bool m_hostsRemoteFrameHaiku WTF_GUARDED_BY_LOCK(m_lock) { false };
++#endif
+     bool m_masksToBounds WTF_GUARDED_BY_LOCK(m_lock) { false };
+     RefPtr<CoordinatedPlatformLayer> m_mask WTF_GUARDED_BY_LOCK(m_lock);
+     ThreadSafeWeakPtr<CoordinatedPlatformLayer> m_parent WTF_GUARDED_BY_LOCK(m_lock);
+@@ -529,6 +608,11 @@ private:
      Color m_debugBorderColor WTF_GUARDED_BY_LOCK(m_lock);
      float m_debugBorderWidth WTF_GUARDED_BY_LOCK(m_lock) { 0 };
      int m_repaintCount WTF_GUARDED_BY_LOCK(m_lock) { -1 };
@@ -61704,7 +61970,7 @@ index 8d340a5a66d20c4e39137d6104c249b5197ef598..b39ee0e8d7aad1fe49213b148ccb9989
  #else
      std::atomic<float> m_contentsScale { 1. };
  #endif
-@@ -541,6 +617,10 @@ private:
+@@ -541,6 +625,10 @@ private:
      struct {
          Lock lock;
          std::optional<std::unique_ptr<CoordinatedPlatformLayerBuffer>> buffer WTF_GUARDED_BY_LOCK(lock);
@@ -63213,7 +63479,7 @@ index 430f9bb3c96c160997148ef1fbfdf0c1302f2aed..7a7dedcdc5f6d8545396258553a5a417
  
  } // namespace WebCore
 diff --git a/Source/WebCore/platform/graphics/coordinated/GraphicsLayerCoordinated.cpp b/Source/WebCore/platform/graphics/coordinated/GraphicsLayerCoordinated.cpp
-index 32e1fac40f79edd94694bad216c41860108d4df0..5f43ab817f54801decd2134e7b1cda67014d5bd9 100644
+index 32e1fac40f79edd94694bad216c41860108d4df0..83248aa0f3f87cf94ecee570029239ed4cbd3140 100644
 --- a/Source/WebCore/platform/graphics/coordinated/GraphicsLayerCoordinated.cpp
 +++ b/Source/WebCore/platform/graphics/coordinated/GraphicsLayerCoordinated.cpp
 @@ -42,10 +42,16 @@
@@ -63368,7 +63634,7 @@ index 32e1fac40f79edd94694bad216c41860108d4df0..5f43ab817f54801decd2134e7b1cda67
      delegate->setThreadSafeGrContext(m_platformLayer->threadSafeGrContext());
  #endif
      return delegate;
-@@ -484,6 +564,115 @@ void GraphicsLayerCoordinated::setContentsToNativeImage(NativeImage* image)
+@@ -484,6 +564,116 @@ void GraphicsLayerCoordinated::setContentsToNativeImage(NativeImage* image)
      noteLayerPropertyChanged(Change::ContentsImage, ScheduleFlush::Yes);
  }
  
@@ -63463,7 +63729,8 @@ index 32e1fac40f79edd94694bad216c41860108d4df0..5f43ab817f54801decd2134e7b1cda67
 +    auto& host = remoteFrameHostsHaiku().add(identifier, RemoteFrameHostHaiku { }).iterator->value;
 +    host.proxy = m_contentsBufferProxy;
 +    showRemoteFrameHaiku(host);
-+    noteLayerPropertyChanged({ Change::ContentsBuffer, Change::ContentsBufferNeedsDisplay }, ScheduleFlush::Yes);
++    // The event region: the scrolling tree asks the layer whether it hosts one.
++    noteLayerPropertyChanged({ Change::ContentsBuffer, Change::ContentsBufferNeedsDisplay, Change::EventRegion }, ScheduleFlush::Yes);
 +}
 +
 +void GraphicsLayerCoordinated::stopHostingRemoteFrameHaiku()
@@ -63484,7 +63751,7 @@ index 32e1fac40f79edd94694bad216c41860108d4df0..5f43ab817f54801decd2134e7b1cda67
  void GraphicsLayerCoordinated::setContentsToSolidColor(const Color& color)
  {
      if (m_contentsColor == color)
-@@ -701,8 +890,21 @@ bool GraphicsLayerCoordinated::addAnimation(const GraphicsLayerKeyframeValueList
+@@ -701,8 +891,21 @@ bool GraphicsLayerCoordinated::addAnimation(const GraphicsLayerKeyframeValueList
          return false;
  
      switch (valueList.property()) {
@@ -63506,7 +63773,7 @@ index 32e1fac40f79edd94694bad216c41860108d4df0..5f43ab817f54801decd2134e7b1cda67
          int listIndex = validateFilterOperations(valueList);
          if (listIndex < 0)
              return false;
-@@ -877,7 +1079,7 @@ void GraphicsLayerCoordinated::flushCompositingState(const FloatRect& visibleRec
+@@ -877,7 +1080,7 @@ void GraphicsLayerCoordinated::flushCompositingState(const FloatRect& visibleRec
  
      recursiveCommitChanges(commitState);
  
@@ -63515,7 +63782,18 @@ index 32e1fac40f79edd94694bad216c41860108d4df0..5f43ab817f54801decd2134e7b1cda67
      bool hasPendingTilesCreation = updateBackingStoresIfNeeded();
      if (hasPendingTilesCreation)
          client().notifySubsequentFlushRequired(this);
-@@ -1454,7 +1656,7 @@ bool GraphicsLayerCoordinated::needsCommit(CommitState& commitState) const
+@@ -1311,6 +1514,10 @@ void GraphicsLayerCoordinated::commitLayerChanges(CommitState& commitState, floa
+         if (m_pendingChanges.contains(Change::EventRegion))
+             m_platformLayer->setEventRegion(m_eventRegion);
+ 
++#if USE(SUMMIT) && !USE(TEXTURE_MAPPER)
++        m_platformLayer->setHostsRemoteFrameHaiku(m_remoteFrameHostHaiku && m_contentsBufferProxy);
++#endif
++
+         if (m_pendingChanges.contains(Change::Children)) {
+             m_platformLayer->setChildren(m_children.map<Vector<Ref<CoordinatedPlatformLayer>>>([](const auto& child) {
+                 return Ref { downcast<GraphicsLayerCoordinated>(child).coordinatedPlatformLayer() };
+@@ -1454,7 +1661,7 @@ bool GraphicsLayerCoordinated::needsCommit(CommitState& commitState) const
      if (isRunningTransformAnimation() || m_hasDescendantsWithRunningTransformAnimations)
          return true;
  
@@ -63524,7 +63802,7 @@ index 32e1fac40f79edd94694bad216c41860108d4df0..5f43ab817f54801decd2134e7b1cda67
      if (m_platformLayer->hasPendingTilesCreation() || m_hasDescendantsWithPendingTilesCreation)
          return true;
  #endif
-@@ -1493,7 +1695,7 @@ void GraphicsLayerCoordinated::recursiveCommitChanges(CommitState& commitState,
+@@ -1493,7 +1700,7 @@ void GraphicsLayerCoordinated::recursiveCommitChanges(CommitState& commitState,
      if (RefPtr replicaLayer = downcast<GraphicsLayerCoordinated>(m_replicaLayer))
          replicaLayer->commitLayerChanges(childCommitState, pageScaleFactor, baseRelativePosition, affectedByTransformAnimation);
  
@@ -63533,7 +63811,7 @@ index 32e1fac40f79edd94694bad216c41860108d4df0..5f43ab817f54801decd2134e7b1cda67
      bool hasDescendantsWithPendingTilesCreation = false;
  #endif
      bool hasDescendantsWithRunningTransformAnimations = false;
-@@ -1501,7 +1703,7 @@ void GraphicsLayerCoordinated::recursiveCommitChanges(CommitState& commitState,
+@@ -1501,7 +1708,7 @@ void GraphicsLayerCoordinated::recursiveCommitChanges(CommitState& commitState,
          auto& child = downcast<GraphicsLayerCoordinated>(currentChild.get());
          child.recursiveCommitChanges(childCommitState, pageScaleFactor, positionRelativeToBase, affectedByPageScale);
  
@@ -63542,7 +63820,7 @@ index 32e1fac40f79edd94694bad216c41860108d4df0..5f43ab817f54801decd2134e7b1cda67
          if (child.coordinatedPlatformLayer().hasPendingTilesCreation() || child.m_hasDescendantsWithPendingTilesCreation)
              hasDescendantsWithPendingTilesCreation = true;
  #endif
-@@ -1510,13 +1712,13 @@ void GraphicsLayerCoordinated::recursiveCommitChanges(CommitState& commitState,
+@@ -1510,13 +1717,13 @@ void GraphicsLayerCoordinated::recursiveCommitChanges(CommitState& commitState,
      }
  
      m_hasDescendantsWithPendingChanges = false;
@@ -179873,6 +180151,39 @@ index df5af7540c92fda42ab553f14230fee7b5faecaf..ecadec0d96ed6b2344d36f3f74bcbd92
  };
  
  #endif
+diff --git a/Source/WebKit/Shared/GoToBackForwardItemParameters.h b/Source/WebKit/Shared/GoToBackForwardItemParameters.h
+index 26262ee324c6fdcca8cfde502035ac5aa4c40f7f..fa395645b6ce58c9da06a8ff8f77f9f9ce80dcb7 100644
+--- a/Source/WebKit/Shared/GoToBackForwardItemParameters.h
++++ b/Source/WebKit/Shared/GoToBackForwardItemParameters.h
+@@ -32,6 +32,7 @@
+ #include <WebCore/AgentClusterAssignment.h>
+ #include <WebCore/FrameLoaderTypes.h>
+ #include <WebCore/NavigationIdentifier.h>
++#include <WebCore/NavigationRequester.h>
+ #include <WebCore/PublicSuffix.h>
+ #include <WebCore/ResourceRequest.h>
+ #include <WebCore/ResourceResponse.h>
+@@ -56,6 +57,8 @@ struct GoToBackForwardItemParameters {
+     std::optional<WebCore::AgentClusterAssignment> agentClusterAssignment;
+     std::optional<WebCore::ResourceRequest> redirectedRequest;
+     WebCore::ResourceResponse redirectResponseForInspector { };
++    // Who asked for a load that goes on in another process, as LoadParameters::requester.
++    std::optional<WebCore::NavigationRequester> requester { };
+ };
+ 
+ } // namespace WebKit
+diff --git a/Source/WebKit/Shared/GoToBackForwardItemParameters.serialization.in b/Source/WebKit/Shared/GoToBackForwardItemParameters.serialization.in
+index 9c04ccef735f0a557cd5d8a5d65a7764cc112a55..99b8d8e98415a734eab710865b0fde45575c55e5 100644
+--- a/Source/WebKit/Shared/GoToBackForwardItemParameters.serialization.in
++++ b/Source/WebKit/Shared/GoToBackForwardItemParameters.serialization.in
+@@ -34,6 +34,7 @@
+     std::optional<WebCore::AgentClusterAssignment> agentClusterAssignment;
+     std::optional<WebCore::ResourceRequest> redirectedRequest;
+     WebCore::ResourceResponse redirectResponseForInspector;
++    std::optional<WebCore::NavigationRequester> requester;
+ };
+ 
+ enum class WebKit::FrameTraversalResult : uint8_t {
 diff --git a/Source/WebKit/Shared/NativeWebKeyboardEvent.h b/Source/WebKit/Shared/NativeWebKeyboardEvent.h
 index f5d41f9410efabb8d866d24437488dac215547c2..891ec9e84aa7874834c6f2ca776f0f7854528bdf 100644
 --- a/Source/WebKit/Shared/NativeWebKeyboardEvent.h
@@ -196584,7 +196895,7 @@ index 0000000000000000000000000000000000000000..31008e05014af523ab1e2cf0f25bfc49
 +
 +} // extern "C"
 diff --git a/Source/WebKit/UIProcess/API/wpe/WPEWebView.cpp b/Source/WebKit/UIProcess/API/wpe/WPEWebView.cpp
-index e664c4a2d97eb93f01f31bb1eb9ddd06388e4e32..b814521582ef08df0686f9714d6db2c56d94bb17 100644
+index e664c4a2d97eb93f01f31bb1eb9ddd06388e4e32..6bfbbc9a7bcc59c160f42cdd79e738d0adba40ac 100644
 --- a/Source/WebKit/UIProcess/API/wpe/WPEWebView.cpp
 +++ b/Source/WebKit/UIProcess/API/wpe/WPEWebView.cpp
 @@ -38,6 +38,7 @@
@@ -196613,6 +196924,20 @@ index e664c4a2d97eb93f01f31bb1eb9ddd06388e4e32..b814521582ef08df0686f9714d6db2c5
  void View::frameDisplayed()
  {
      m_client->frameDisplayed(*this);
+@@ -197,7 +209,12 @@ bool View::updateDrag(const WebKit::NativeWebMouseEvent& event)
+ 
+     auto clientPosition = WebCore::roundedIntPoint(event.position());
+     auto globalPosition = WebCore::roundedIntPoint(event.globalPosition());
+-    WebCore::DragData dragData(&m_dragData.value(), clientPosition, globalPosition, m_dragMask);
++    // With site isolation, the process the drag is over may not be the one it
++    // began in, and applies the rules for a drag between origins by this flag.
++    OptionSet<WebCore::DragApplicationFlags> flags;
++    if (protect(page().preferences())->siteIsolationEnabled())
++        flags.add(WebCore::DragApplicationFlags::IsSource);
++    WebCore::DragData dragData(&m_dragData.value(), clientPosition, globalPosition, m_dragMask, flags);
+     page().dragUpdated(dragData);
+     if (event.type() == WebKit::WebEventType::MouseUp) {
+         page().performDragOperation(dragData, { }, { }, { });
 diff --git a/Source/WebKit/UIProcess/API/wpe/WPEWebView.h b/Source/WebKit/UIProcess/API/wpe/WPEWebView.h
 index 17faa577b107fe154c654d8f6155b82a0b5905c3..d4f4192a47455d414f4ad68a021dee95fcbabfaa 100644
 --- a/Source/WebKit/UIProcess/API/wpe/WPEWebView.h
@@ -255372,7 +255697,7 @@ index f44c759288a69f8e265c7debe1c4f2bee4fb0cd6..b347626558fa08ea2f21ed5a5f1fb161
  
  } // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/WebPageProxy.cpp b/Source/WebKit/UIProcess/WebPageProxy.cpp
-index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..85d6a08964b324a7070132b128dc3f567d2ad698 100644
+index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..302e6d95870fba572ddbb178eb6a9f2c7f1dda81 100644
 --- a/Source/WebKit/UIProcess/WebPageProxy.cpp
 +++ b/Source/WebKit/UIProcess/WebPageProxy.cpp
 @@ -26,6 +26,12 @@
@@ -255684,7 +256009,104 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..85d6a08964b324a7070132b128dc3f56
      sendWithAsyncReplyToProcessContainingFrame(m_mainFrame->frameID(), Messages::WebPage::PerformDragOperation(m_mainFrame->frameID(), WTF::move(dragData), WTF::move(sandboxExtensionHandle), WTF::move(sandboxExtensionsForUpload)), [protectedThis = Ref { *this }, frameID = m_mainFrame->frameID()] (DragOperationResult dragOperationResult) mutable {
          protect(protectedThis->pageClient())->didPerformDragOperation(std::holds_alternative<bool>(dragOperationResult) ? std::get<bool>(dragOperationResult) : false);
      });
-@@ -6105,9 +6235,57 @@ bool WebPageProxy::handleKeyboardEvent(Ref<NativeWebKeyboardEvent>&& eventMoveIn
+@@ -5073,7 +5203,14 @@ void WebPageProxy::performDragControllerAction(DragControllerAction action, Drag
+     if (!hasRunningProcess())
+         return;
+ 
++#if PLATFORM(GTK) || PLATFORM(WPE)
++    // The view may let go of the dragged data before the reply names the frame to pass the event on to.
++    auto selectionData = Box<SelectionData>::create(*dragData.platformData());
++    DragData ownDragData(selectionData.get(), dragData.clientPosition(), dragData.globalPosition(), dragData.draggingSourceOperationMask(), dragData.flags());
++    auto completionHandler = [this, protectedThis = Ref { *this }, action, selectionData, dragData = WTF::move(ownDragData), dragEventNumber, frameID](IPC::Connection* connection, std::optional<WebCore::DragOperation> dragOperation, WebCore::DragHandlingMethod dragHandlingMethod, bool mouseIsOverFileInput, unsigned numberOfItemsToBeAccepted, const IntRect& insertionRect, const IntRect& editableElementRect, std::optional<WebCore::RemoteUserInputEventData> remoteUserInputEventData) mutable {
++#else
+     auto completionHandler = [this, protectedThis = Ref { *this }, action, dragData, dragEventNumber, frameID](IPC::Connection* connection, std::optional<WebCore::DragOperation> dragOperation, WebCore::DragHandlingMethod dragHandlingMethod, bool mouseIsOverFileInput, unsigned numberOfItemsToBeAccepted, const IntRect& insertionRect, const IntRect& editableElementRect, std::optional<WebCore::RemoteUserInputEventData> remoteUserInputEventData) mutable {
++#endif
+         if (!m_pageClient)
+             return;
+ 
+@@ -5094,7 +5231,7 @@ void WebPageProxy::performDragControllerAction(DragControllerAction action, Drag
+     };
+ #if PLATFORM(GTK) || PLATFORM(WPE)
+     ASSERT(dragData.platformData());
+-    sendWithAsyncReplyToProcessContainingFrame(frameID, Messages::WebPage::PerformDragControllerAction(action, dragData.clientPosition(), dragData.globalPosition(), dragData.draggingSourceOperationMask(), *dragData.platformData(), dragData.flags()), WTF::move(completionHandler));
++    sendWithAsyncReplyToProcessContainingFrame(frameID, Messages::WebPage::PerformDragControllerAction(frameID, action, dragData.clientPosition(), dragData.globalPosition(), dragData.draggingSourceOperationMask(), *dragData.platformData(), dragData.flags()), WTF::move(completionHandler));
+ #else
+     auto filenames = dragData.fileNames();
+ 
+@@ -5191,9 +5328,10 @@ void WebPageProxy::dragWasHandledInFrame(uint64_t dragEventNumber, const std::op
+ void WebPageProxy::sendDragExitedToFrame(const std::optional<FrameIdentifier>& frameID, const IntPoint& clientPosition, const DragData& dragData)
+ {
+ #if PLATFORM(GTK) || PLATFORM(WPE)
+-    UNUSED_PARAM(frameID);
+-    UNUSED_PARAM(clientPosition);
+-    UNUSED_PARAM(dragData);
++    if (frameID && !WebFrameProxy::webFrame(frameID))
++        return;
++
++    sendWithAsyncReplyToProcessContainingFrame(frameID, Messages::WebPage::PerformDragControllerAction(frameID, DragControllerAction::Exited, clientPosition, dragData.globalPosition(), dragData.draggingSourceOperationMask(), *dragData.platformData(), dragData.flags()), [](std::optional<WebCore::DragOperation>, WebCore::DragHandlingMethod, bool, unsigned, const IntRect&, const IntRect&, std::optional<WebCore::RemoteUserInputEventData>) { });
+ #else
+     if (frameID && !WebFrameProxy::webFrame(frameID))
+         return;
+@@ -5205,7 +5343,7 @@ void WebPageProxy::sendDragExitedToFrame(const std::optional<FrameIdentifier>& f
+ }
+ 
+ #if PLATFORM(GTK) || PLATFORM(WPE)
+-void WebPageProxy::startDrag(SelectionData&& selectionData, OptionSet<WebCore::DragOperation> dragOperationMask, std::optional<ShareableBitmap::Handle>&& dragImageHandle, IntPoint&& dragImageHotspot)
++void WebPageProxy::startDrag(IPC::Connection& connection, SelectionData&& selectionData, OptionSet<WebCore::DragOperation> dragOperationMask, std::optional<ShareableBitmap::Handle>&& dragImageHandle, IntPoint&& dragImageHotspot, FrameIdentifier frameID)
+ {
+ #if PLATFORM(GTK) || PLATFORM(WPE)
+     if (RefPtr pageClient = this->pageClient()) {
+@@ -5213,6 +5351,15 @@ void WebPageProxy::startDrag(SelectionData&& selectionData, OptionSet<WebCore::D
+         pageClient->startDrag(WTF::move(selectionData), dragOperationMask, WTF::move(dragImage), WTF::move(dragImageHotspot));
+     }
+ #endif
++    // With site isolation, the process of a cross-site iframe the drag began in hears of its end on its own.
++    if (protect(preferences())->siteIsolationEnabled()) {
++        if (RefPtr frame = WebFrameProxy::webFrame(frameID); frame && frame->page() == this && frame->process().hasConnection(connection)) {
++            m_dragSourceFrameID = frameID;
++            m_dragSourceProcess = frame->process();
++            didStartDrag(frameID);
++            return;
++        }
++    }
+     didStartDrag();
+ }
+ #endif
+@@ -5453,7 +5600,22 @@ void WebPageProxy::mouseMoveWasHandledInFrame(FrameIdentifier frameID)
+     if (!previousFrameID || *previousFrameID == frameID || !WebFrameProxy::webFrame(*previousFrameID))
+         return;
+ 
+-    sendToProcessContainingFrame(*previousFrameID, Messages::WebPage::MouseDidLeaveLocalRoot(*previousFrameID));
++    auto pointerIsIn = [frameID](const WebFrameProxy& frame) {
++        for (RefPtr current = WebFrameProxy::webFrame(frameID); current; current = current->parentFrame()) {
++            if (current.get() == &frame)
++                return true;
++        }
++        return false;
++    };
++    RefPtr previousFrame = WebFrameProxy::webFrame(*previousFrameID);
++    sendToProcessContainingFrame(*previousFrameID, Messages::WebPage::MouseDidLeaveLocalRoot(*previousFrameID, pointerIsIn(*previousFrame)));
++#if USE(SUMMIT)
++    // The frames of other processes around it that the pointer has left too.
++    for (RefPtr frame = previousFrame->parentFrame(); frame && !pointerIsIn(*frame); frame = frame->parentFrame()) {
++        if (RefPtr parent = frame->parentFrame(); parent && &parent->process() != &frame->process())
++            sendToProcessContainingFrame(frame->frameID(), Messages::WebPage::MouseDidLeaveLocalRoot(frame->frameID(), false));
++    }
++#endif
+ }
+ 
+ void WebPageProxy::recordUIProcessUserActivation(const WebEvent& event)
+@@ -5865,6 +6027,9 @@ void WebPageProxy::sendWheelEvent(WebCore::FrameIdentifier frameID, Ref<WebWheel
+     Ref process = processContainingFrame(frameID);
+     if (protect(drawingArea())->shouldSendWheelEventsToEventDispatcher()) {
+         sendWheelEventScrollingAccelerationCurveIfNecessary(frameID, event);
++#if USE(SUMMIT) && PLATFORM(WPE)
++        rememberWheelEventHaiku(event);
++#endif
+         sendWithAsyncReplyToProcessContainingFrame(frameID, Messages::EventDispatcher::WheelEvent(webPageIDInProcess(process), WTF::move(event), rubberBandableEdges), [weakThis = WeakPtr { *this }] (IPC::Connection* connection, bool handled) mutable {
+             RefPtr protectedThis = weakThis.get();
+             if (!protectedThis || !connection)
+@@ -6105,9 +6270,57 @@ bool WebPageProxy::handleKeyboardEvent(Ref<NativeWebKeyboardEvent>&& eventMoveIn
  
  const WebPreferencesStore& WebPageProxy::preferencesStore() const
  {
@@ -255742,7 +256164,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..85d6a08964b324a7070132b128dc3f56
  #if ENABLE(TOUCH_EVENTS)
  
  static TrackingType mergeTrackingTypes(TrackingType a, TrackingType b)
-@@ -6439,6 +6617,9 @@ static void doneWithTouchEvents(PageClient& pageClient, const QueuedTouchEvents&
+@@ -6439,6 +6652,9 @@ static void doneWithTouchEvents(PageClient& pageClient, const QueuedTouchEvents&
  
  void WebPageProxy::discardQueuedTouchEvents()
  {
@@ -255752,7 +256174,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..85d6a08964b324a7070132b128dc3f56
      internals().touchActions = WebCore::TouchAction::Auto;
      RefPtr pageClient = this->pageClient();
      while (!internals().touchEventQueue.isEmpty()) {
-@@ -6450,10 +6631,18 @@ void WebPageProxy::discardQueuedTouchEvents()
+@@ -6450,10 +6666,18 @@ void WebPageProxy::discardQueuedTouchEvents()
  
  void WebPageProxy::processNextQueuedTouchEvent()
  {
@@ -255773,7 +256195,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..85d6a08964b324a7070132b128dc3f56
      auto frameID = m_mainFrame->frameID();
  
      ASSERT(!internals().touchEventQueue.isEmpty());
-@@ -6484,6 +6673,10 @@ void WebPageProxy::processNextQueuedTouchEvent()
+@@ -6484,6 +6708,10 @@ void WebPageProxy::processNextQueuedTouchEvent()
          // Ignore replies for events that have already been discarded, e.g. because the page was closed or the
          // web process exited. handleTouchEvent() never replaces the event at the head of the queue.
          auto& touchEventQueue = internals().touchEventQueue;
@@ -255784,7 +256206,31 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..85d6a08964b324a7070132b128dc3f56
          if (touchEventQueue.isEmpty() || touchEventQueue.first().forwardedEvent.ptr() != sentEvent.ptr())
              return;
  
-@@ -8200,8 +8393,16 @@ bool WebPageProxy::isPageOpenedByDOMShowingInitialEmptyDocument() const
+@@ -8030,10 +8258,14 @@ void WebPageProxy::continueNavigationInNewProcess(API::Navigation& navigation, W
+             std::optional<ResourceRequest> redirectedRequest;
+             if (navigation.currentRequestIsRedirect())
+                 redirectedRequest = navigation.currentRequest();
++            std::optional<NavigationRequester> requester;
++            if (auto& action = navigation.lastNavigationAction())
++                requester = action->requester;
+             frame.prepareForProvisionalLoadInProcess(newProcess, navigation, browsingContextGroup, inheritedSite, [
+                 navigationID = navigation.navigationID(),
+                 frameState = WTF::move(frameState),
+                 redirectedRequest = WTF::move(redirectedRequest),
++                requester = WTF::move(requester),
+                 shouldTreatAsContinuingLoad,
+                 existingNetworkResourceLoadIdentifierToResume,
+                 agentClusterAssignment = navigation.agentClusterAssignment(),
+@@ -8043,7 +8275,7 @@ void WebPageProxy::continueNavigationInNewProcess(API::Navigation& navigation, W
+                 preventProcessShutdownScope = newProcess->shutdownPreventingScope()
+             ] (std::optional<PageIdentifier> pageID) mutable {
+                 if (pageID)
+-                    newProcess->sendWithAsyncReply(Messages::WebPage::GoToBackForwardItem({ navigationID, frameState.releaseNonNull(), FrameLoadType::IndexedBackForward, shouldTreatAsContinuingLoad, std::nullopt, lastNavigationWasAppInitiated, ShouldRestoreFromBackForwardCache::Unspecified, existingNetworkResourceLoadIdentifierToResume, WTF::move(publicSuffix), { }, agentClusterAssignment, WTF::move(redirectedRequest) }), [](FrameTraversalResult) { }, *pageID);
++                    newProcess->sendWithAsyncReply(Messages::WebPage::GoToBackForwardItem({ navigationID, frameState.releaseNonNull(), FrameLoadType::IndexedBackForward, shouldTreatAsContinuingLoad, std::nullopt, lastNavigationWasAppInitiated, ShouldRestoreFromBackForwardCache::Unspecified, existingNetworkResourceLoadIdentifierToResume, WTF::move(publicSuffix), { }, agentClusterAssignment, WTF::move(redirectedRequest), { }, WTF::move(requester) }), [](FrameTraversalResult) { }, *pageID);
+             });
+             return;
+         }
+@@ -8200,8 +8432,16 @@ bool WebPageProxy::isPageOpenedByDOMShowingInitialEmptyDocument() const
  
  void WebPageProxy::setUserAgent(String&& userAgent, IsCustomUserAgent isCustomUserAgent)
  {
@@ -255802,7 +256248,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..85d6a08964b324a7070132b128dc3f56
      m_userAgent = WTF::move(userAgent);
      m_hasCustomUserAgent = isCustomUserAgent == IsCustomUserAgent::Yes;
  
-@@ -8241,8 +8442,13 @@ void WebPageProxy::setCustomUserAgent(String&& customUserAgent)
+@@ -8241,8 +8481,13 @@ void WebPageProxy::setCustomUserAgent(String&& customUserAgent)
          return;
      }
  
@@ -255816,7 +256262,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..85d6a08964b324a7070132b128dc3f56
  }
  
  void WebPageProxy::resumeActiveDOMObjectsAndAnimations()
-@@ -8410,6 +8616,13 @@ void WebPageProxy::setTextZoomFactor(double zoomFactor)
+@@ -8410,6 +8655,13 @@ void WebPageProxy::setTextZoomFactor(double zoomFactor)
      forEachWebContentProcessIncludingProvisionalPage([&](auto& webProcess, auto pageID) {
          webProcess.send(Messages::WebPage::DidSetTextZoomFactor(m_textZoomFactor), pageID);
      });
@@ -255830,7 +256276,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..85d6a08964b324a7070132b128dc3f56
  }
  
  void WebPageProxy::setPageZoomFactor(double zoomFactor)
-@@ -8419,6 +8632,10 @@ void WebPageProxy::setPageZoomFactor(double zoomFactor)
+@@ -8419,6 +8671,10 @@ void WebPageProxy::setPageZoomFactor(double zoomFactor)
  
      closeOverlayedViews();
  
@@ -255841,7 +256287,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..85d6a08964b324a7070132b128dc3f56
      m_pageZoomFactor = zoomFactor;
  
      if (!hasRunningProcess())
-@@ -8427,6 +8644,12 @@ void WebPageProxy::setPageZoomFactor(double zoomFactor)
+@@ -8427,6 +8683,12 @@ void WebPageProxy::setPageZoomFactor(double zoomFactor)
      forEachWebContentProcessIncludingProvisionalPage([&](auto& webProcess, auto pageID) {
          webProcess.send(Messages::WebPage::DidSetPageZoomFactor(m_pageZoomFactor), pageID);
      });
@@ -255854,7 +256300,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..85d6a08964b324a7070132b128dc3f56
  }
  
  void WebPageProxy::setPageAndTextZoomFactors(double pageZoomFactor, double textZoomFactor)
-@@ -10281,6 +10504,13 @@ void WebPageProxy::tabCaptureWindowStateDidChange()
+@@ -10281,6 +10543,13 @@ void WebPageProxy::tabCaptureWindowStateDidChange()
  
  void WebPageProxy::preferencesDidChange()
  {
@@ -255868,7 +256314,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..85d6a08964b324a7070132b128dc3f56
  #if ENABLE(ADAPTIVE_DARK_MODE)
      // AX custom color mode is toggled through a preference.
      effectivePageAppearanceMightHaveChanged();
-@@ -10359,7 +10589,7 @@ void WebPageProxy::didDestroyFrame(IPC::Connection& connection, FrameIdentifier
+@@ -10359,7 +10628,7 @@ void WebPageProxy::didDestroyFrame(IPC::Connection& connection, FrameIdentifier
  
  void WebPageProxy::frameWasRemoved(FrameIdentifier frameID, WebFrameProxy* frame, IPC::Connection* sender)
  {
@@ -255877,7 +256323,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..85d6a08964b324a7070132b128dc3f56
      protect(protect(websiteDataStore())->authenticatorManager())->cancelRequest(webPageIDInMainFrameProcess(), frameID);
  #endif
  #if ENABLE(PHONE_NUMBER_POSSESSION)
-@@ -10940,7 +11170,7 @@ void WebPageProxy::didStartProvisionalLoadForFrameShared(Ref<WebProcessProxy>&&
+@@ -10940,7 +11209,7 @@ void WebPageProxy::didStartProvisionalLoadForFrameShared(Ref<WebProcessProxy>&&
          m_navigationClient->didStartProvisionalLoadForFrame(*this, WTF::move(request), WTF::move(frameInfo));
      }
  
@@ -255886,7 +256332,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..85d6a08964b324a7070132b128dc3f56
      protect(protect(websiteDataStore())->authenticatorManager())->cancelRequest(m_webPageID, frameID);
  #endif
  #if ENABLE(PHONE_NUMBER_POSSESSION)
-@@ -10994,6 +11224,10 @@ void WebPageProxy::didExplicitOpenForFrame(IPC::Connection& connection, FrameIde
+@@ -10994,6 +11263,10 @@ void WebPageProxy::didExplicitOpenForFrame(IPC::Connection& connection, FrameIde
          process->didCommitMeaningfulProvisionalLoad();
  
      pageLoadState->commitChanges();
@@ -255897,7 +256343,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..85d6a08964b324a7070132b128dc3f56
  
  #if ENABLE(WEBDRIVER_BIDI)
      // https://html.spec.whatwg.org/multipage/dynamic-markup-insertion.html#document-open-steps runs the URL and history
-@@ -11430,6 +11664,20 @@ void WebPageProxy::didCommitLoadForFrame(IPC::Connection& connection, FrameIdent
+@@ -11430,6 +11703,20 @@ void WebPageProxy::didCommitLoadForFrame(IPC::Connection& connection, FrameIdent
      if (protect(preferences())->siteIsolationEnabled() && !frame->provisionalLoadProcess().hasConnection(connection))
          return;
  
@@ -255918,7 +256364,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..85d6a08964b324a7070132b128dc3f56
      // BackForwardGoToItem is sent on the same connection ahead of this commit, so the current index has already advanced
      // and the traversal queue can stop waiting for the main-frame load; no-op unless it is waiting.
      if (frame->isMainFrame()) {
-@@ -11446,6 +11694,11 @@ void WebPageProxy::didCommitLoadForFrame(IPC::Connection& connection, FrameIdent
+@@ -11446,6 +11733,11 @@ void WebPageProxy::didCommitLoadForFrame(IPC::Connection& connection, FrameIdent
          resetGeolocationUsageState();
          recordFirstPartyVisit(request.url());
          m_usingOverrideHardwareConcurrency = shouldUseOverrideHardwareConcurrency(request.url());
@@ -255930,7 +256376,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..85d6a08964b324a7070132b128dc3f56
  
  #if ENABLE(GPU_PROCESS) && (ENABLE(VIDEO) || ENABLE(WEB_AUDIO))
          // The new document has no media sessions, and the GPU process hears that over a connection that is
-@@ -11682,6 +11935,9 @@ void WebPageProxy::didCommitLoadForFrame(IPC::Connection& connection, FrameIdent
+@@ -11682,6 +11974,9 @@ void WebPageProxy::didCommitLoadForFrame(IPC::Connection& connection, FrameIdent
          responseSandboxFlags.add(SandboxFlag::Origin);
          provisionalURLIsRejected = ProvisionalURLIsRejected::Yes;
      }
@@ -255940,7 +256386,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..85d6a08964b324a7070132b128dc3f56
      frame->didCommitLoad(mimeType, containsPluginDocument, WTF::move(documentSecurityPolicy), WTF::move(cspOriginsThatUpgradeInsecureNavigations), WTF::move(webArchiveMainFrameOrigin), WTF::move(reportedOpaqueOriginIdentifier), responseSandboxFlags);
  
      if (frame->isMainFrame()) {
-@@ -12594,6 +12850,50 @@ void WebPageProxy::didFailLoadForFrame(IPC::Connection& connection, FrameIdentif
+@@ -12594,6 +12889,50 @@ void WebPageProxy::didFailLoadForFrame(IPC::Connection& connection, FrameIdentif
      }
  }
  
@@ -255991,7 +256437,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..85d6a08964b324a7070132b128dc3f56
  void WebPageProxy::didSameDocumentNavigationForFrame(IPC::Connection& connection, FrameIdentifier frameID, std::optional<WebCore::NavigationIdentifier> navigationID, SameDocumentNavigationType navigationType, IPC::Untrusted<URL>&& untrustedURL, const UserData& userData)
  {
      RefPtr protectedPageClient { pageClient() };
-@@ -12632,6 +12932,9 @@ void WebPageProxy::didSameDocumentNavigationForFrame(IPC::Connection& connection
+@@ -12632,6 +12971,9 @@ void WebPageProxy::didSameDocumentNavigationForFrame(IPC::Connection& connection
          protectedPageLoadState->didSameDocumentNavigation(transaction, url);
  
      protectedPageLoadState->clearPendingAPIRequest(transaction);
@@ -256001,7 +256447,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..85d6a08964b324a7070132b128dc3f56
  #if ENABLE(WEBDRIVER_BIDI)
      RefPtr automationSession = activeAutomationSession();
      URL previousURL = automationSession ? frame->url() : URL { };
-@@ -12706,6 +13009,9 @@ void WebPageProxy::didSameDocumentNavigationForFrameViaJS(IPC::Connection& conne
+@@ -12706,6 +13048,9 @@ void WebPageProxy::didSameDocumentNavigationForFrameViaJS(IPC::Connection& conne
          protectedPageLoadState->didSameDocumentNavigation(transaction, url);
  
      protectedPageLoadState->clearPendingAPIRequest(transaction);
@@ -256011,7 +256457,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..85d6a08964b324a7070132b128dc3f56
  #if ENABLE(WEBDRIVER_BIDI)
      RefPtr automationSession = activeAutomationSession();
      URL previousURL = automationSession ? frame->url() : URL { };
-@@ -12739,6 +13045,12 @@ void WebPageProxy::didChangeMainDocument(IPC::Connection& connection, FrameIdent
+@@ -12739,6 +13084,12 @@ void WebPageProxy::didChangeMainDocument(IPC::Connection& connection, FrameIdent
  {
      RefPtr frame = WebFrameProxy::webFrame(frameID);
  
@@ -256024,7 +256470,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..85d6a08964b324a7070132b128dc3f56
  #if ENABLE(MEDIA_STREAM)
      if (m_userMediaPermissionRequestManager) {
          auto shouldClearAllGrantedRequests = [&] {
-@@ -12868,6 +13180,10 @@ void WebPageProxy::didReceiveTitleForFrame(IPC::Connection&, FrameIdentifier fra
+@@ -12868,6 +13219,10 @@ void WebPageProxy::didReceiveTitleForFrame(IPC::Connection&, FrameIdentifier fra
  
      if (frame->isMainFrame()) {
          protectedPageLoadState->setTitle(transaction, String { title });
@@ -256035,7 +256481,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..85d6a08964b324a7070132b128dc3f56
          // FIXME: Ideally we'd enable this on iPhone as well but this currently regresses PLT.
          bool deviceClassIsSmallScreen = false;
  #if PLATFORM(IOS_FAMILY)
-@@ -13192,6 +13508,10 @@ void WebPageProxy::decidePolicyForNavigationAction(Ref<WebProcessProxy>&& proces
+@@ -13192,6 +13547,10 @@ void WebPageProxy::decidePolicyForNavigationAction(Ref<WebProcessProxy>&& proces
          provisionalPage->setNavigation(*navigation);
  
      navigation->setCurrentRequest(ResourceRequest(request));
@@ -256046,7 +256492,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..85d6a08964b324a7070132b128dc3f56
      navigation->setLastNavigationAction(navigationActionData, RefPtr { hitTestJSHandle });
      if (!navigationActionData.redirectResponse.isNull() && !SecurityOrigin::create(navigationActionData.redirectResponse.url())->isSameOriginAs(SecurityOrigin::create(request.url())))
          navigation->setHasCrossOriginRedirect();
-@@ -13521,6 +13841,15 @@ void WebPageProxy::decidePolicyForNavigationAction(Ref<WebProcessProxy>&& proces
+@@ -13521,6 +13880,15 @@ void WebPageProxy::decidePolicyForNavigationAction(Ref<WebProcessProxy>&& proces
  
  void WebPageProxy::adjustAdvancedPrivacyProtectionsIfNeeded(API::WebsitePolicies& policies, const URL& destinationURL)
  {
@@ -256062,7 +256508,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..85d6a08964b324a7070132b128dc3f56
      if (!protect(websiteDataStore())->trackingPreventionEnabled())
          return;
  
-@@ -14161,11 +14490,43 @@ void WebPageProxy::contentRuleListNotification(IPC::Untrusted<URL>&& untrustedUR
+@@ -14161,11 +14529,43 @@ void WebPageProxy::contentRuleListNotification(IPC::Untrusted<URL>&& untrustedUR
  {
      auto url = WTF::move(untrustedURL).unsafeExtractWithoutValidation(IPC::UnvalidatedReason::NeedsReview);
  
@@ -256106,7 +256552,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..85d6a08964b324a7070132b128dc3f56
      m_navigationClient->contentRuleListMatchedRule(*this, WTF::move(matchedRule));
  }
  #endif
-@@ -14173,7 +14534,7 @@ void WebPageProxy::contentRuleListMatchedRule(WebCore::ContentRuleListMatchedRul
+@@ -14173,7 +14573,7 @@ void WebPageProxy::contentRuleListMatchedRule(WebCore::ContentRuleListMatchedRul
  #if ENABLE(WK_WEB_EXTENSIONS) && ENABLE(CONTENT_EXTENSIONS)
  void WebPageProxy::contentRuleListDidBlockLoad(WebExtensionContentRuleListBlockedLoadInfo&& info)
  {
@@ -256115,7 +256561,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..85d6a08964b324a7070132b128dc3f56
      if (RefPtr webExtensionController = this->webExtensionController())
          webExtensionController->resourceLoadWasBlockedByContentRuleList(identifier(), WTF::move(info));
  #endif
-@@ -14403,6 +14764,9 @@ void WebPageProxy::createNewPage(IPC::Connection& connection, WindowFeatures&& w
+@@ -14403,6 +14803,9 @@ void WebPageProxy::createNewPage(IPC::Connection& connection, WindowFeatures&& w
          shouldOpenExternalURLsPolicy = navigationActionData.shouldOpenExternalURLsPolicy,
          openedBlobURL,
          wantsNoOpener = windowFeatures.wantsNoOpener()
@@ -256125,7 +256571,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..85d6a08964b324a7070132b128dc3f56
      ] (RefPtr<WebPageProxy> newPage) mutable {
  
  #if PLATFORM(MAC)
-@@ -14421,6 +14785,17 @@ void WebPageProxy::createNewPage(IPC::Connection& connection, WindowFeatures&& w
+@@ -14421,6 +14824,17 @@ void WebPageProxy::createNewPage(IPC::Connection& connection, WindowFeatures&& w
              pageClient->dismissAnyOpenPicker();
  
          newPage->setOpenedByDOM();
@@ -256143,7 +256589,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..85d6a08964b324a7070132b128dc3f56
  
          if (!wantsNoOpener && mainFrameURL.protocolIs("https"_s)) {
              if (Site openerSite { mainFrameURL }; !openerSite.isEmpty())
-@@ -14466,6 +14841,18 @@ void WebPageProxy::createNewPage(IPC::Connection& connection, WindowFeatures&& w
+@@ -14466,6 +14880,18 @@ void WebPageProxy::createNewPage(IPC::Connection& connection, WindowFeatures&& w
              return;
          }
  
@@ -256162,7 +256608,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..85d6a08964b324a7070132b128dc3f56
          ASSERT(newPage->m_mainFrame);
  
          auto sendReply = [
-@@ -14750,8 +15137,12 @@ void WebPageProxy::askClientToClose()
+@@ -14750,8 +15176,12 @@ void WebPageProxy::askClientToClose()
          return;
  
      WEBPAGEPROXY_RELEASE_LOG(Process, "askClientToClose:");
@@ -256175,7 +256621,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..85d6a08964b324a7070132b128dc3f56
  
  #if ENABLE(DOCUMENT_PIP)
      if (isDocumentPictureInPicture()) {
-@@ -15706,6 +16097,9 @@ void WebPageProxy::applyMutedState(WebCore::MediaProducerMutedStateFlags state,
+@@ -15706,6 +16136,9 @@ void WebPageProxy::applyMutedState(WebCore::MediaProducerMutedStateFlags state,
      WEBPAGEPROXY_RELEASE_LOG(Media, "setMuted, app state = %d, final state = %d", state.toRaw(), newState.toRaw());
  
      internals().mutedState = newState;
@@ -256185,7 +256631,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..85d6a08964b324a7070132b128dc3f56
  
      if (!hasRunningProcess())
          return completionHandler();
-@@ -15732,6 +16126,10 @@ void WebPageProxy::applyMutedState(WebCore::MediaProducerMutedStateFlags state,
+@@ -15732,6 +16165,10 @@ void WebPageProxy::applyMutedState(WebCore::MediaProducerMutedStateFlags state,
  
  void WebPageProxy::setMediaCaptureEnabled(bool enabled)
  {
@@ -256196,7 +256642,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..85d6a08964b324a7070132b128dc3f56
      m_mediaCaptureEnabled = enabled;
  
      if (!hasRunningProcess())
-@@ -15744,6 +16142,10 @@ void WebPageProxy::setMediaCaptureEnabled(bool enabled)
+@@ -15744,6 +16181,10 @@ void WebPageProxy::setMediaCaptureEnabled(bool enabled)
  
  void WebPageProxy::stopMediaCapture(MediaProducerMediaCaptureKind kind, CompletionHandler<void()>&& completionHandler)
  {
@@ -256207,7 +256653,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..85d6a08964b324a7070132b128dc3f56
      if (!hasRunningProcess())
          return completionHandler();
  
-@@ -15935,6 +16337,9 @@ void WebPageProxy::didChangeIntrinsicContentSize(const IntSize& intrinsicContent
+@@ -15935,6 +16376,9 @@ void WebPageProxy::didChangeIntrinsicContentSize(const IntSize& intrinsicContent
  #if USE(APPKIT)
      if (RefPtr pageClient = this->pageClient())
          pageClient->intrinsicContentSizeDidChange(intrinsicContentSize);
@@ -256217,7 +256663,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..85d6a08964b324a7070132b128dc3f56
  #endif
  }
  
-@@ -16109,16 +16514,59 @@ WebInspectorUIProxy* WebPageProxy::inspector() const
+@@ -16109,16 +16553,59 @@ WebInspectorUIProxy* WebPageProxy::inspector() const
      return m_inspector.get();
  }
  
@@ -256279,7 +256725,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..85d6a08964b324a7070132b128dc3f56
      if (RefPtr webExtensionController = this->webExtensionController()) {
          loadInfo.parentFrameIsMainFrame = isParentFrameMainFrame(loadInfo, mainFrame());
          webExtensionController->resourceLoadDidSendRequest(identifier(), loadInfo, request);
-@@ -16131,20 +16579,24 @@ void WebPageProxy::resourceLoadDidSendRequest(ResourceLoadInfo&& loadInfo, WebCo
+@@ -16131,20 +16618,24 @@ void WebPageProxy::resourceLoadDidSendRequest(ResourceLoadInfo&& loadInfo, WebCo
  
  void WebPageProxy::resourceLoadDidPerformHTTPRedirection(ResourceLoadInfo&& loadInfo, WebCore::ResourceResponse&& response, WebCore::ResourceRequest&& request)
  {
@@ -256306,7 +256752,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..85d6a08964b324a7070132b128dc3f56
      if (RefPtr webExtensionController = this->webExtensionController()) {
          loadInfo.parentFrameIsMainFrame = isParentFrameMainFrame(loadInfo, mainFrame());
          webExtensionController->resourceLoadDidReceiveChallenge(identifier(), loadInfo, challenge);
-@@ -16157,20 +16609,24 @@ void WebPageProxy::resourceLoadDidReceiveChallenge(ResourceLoadInfo&& loadInfo,
+@@ -16157,20 +16648,24 @@ void WebPageProxy::resourceLoadDidReceiveChallenge(ResourceLoadInfo&& loadInfo,
  
  void WebPageProxy::resourceLoadDidReceiveResponse(ResourceLoadInfo&& loadInfo, WebCore::ResourceResponse&& response)
  {
@@ -256333,7 +256779,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..85d6a08964b324a7070132b128dc3f56
      if (RefPtr webExtensionController = this->webExtensionController()) {
          loadInfo.parentFrameIsMainFrame = isParentFrameMainFrame(loadInfo, mainFrame());
          webExtensionController->resourceLoadDidCompleteWithError(identifier(), loadInfo, response, error);
-@@ -17214,6 +17670,26 @@ void WebPageProxy::checkSpellingOfString(const String& text, CompletionHandler<v
+@@ -17214,6 +17709,26 @@ void WebPageProxy::checkSpellingOfString(const String& text, CompletionHandler<v
      completionHandler(misspellingLocation, misspellingLength);
  }
  
@@ -256360,7 +256806,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..85d6a08964b324a7070132b128dc3f56
  void WebPageProxy::checkGrammarOfString(const String& text, CompletionHandler<void(Vector<WebCore::GrammarDetail>&&, int32_t badGrammarLocation, int32_t badGrammarLength)>&& completionHandler)
  {
      Vector<GrammarDetail> grammarDetails;
-@@ -18470,6 +18946,10 @@ void WebPageProxy::resetState(ResetStateReason resetStateReason)
+@@ -18470,6 +18985,10 @@ void WebPageProxy::resetState(ResetStateReason resetStateReason)
      m_webDeviceOrientationUpdateProviderProxy = nullptr;
  #endif
  
@@ -256371,7 +256817,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..85d6a08964b324a7070132b128dc3f56
      for (Ref editCommand : std::exchange(m_editCommandSet, { }))
          editCommand->invalidate();
  
-@@ -18496,7 +18976,7 @@ void WebPageProxy::resetState(ResetStateReason resetStateReason)
+@@ -18496,7 +19015,7 @@ void WebPageProxy::resetState(ResetStateReason resetStateReason)
      resetSpeechSynthesizer();
  #endif
  
@@ -256380,7 +256826,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..85d6a08964b324a7070132b128dc3f56
      protect(protect(websiteDataStore())->authenticatorManager())->cancelRequest(m_webPageID, std::nullopt);
  #endif
  
-@@ -18551,6 +19031,13 @@ void WebPageProxy::resetStateAfterProcessExited(ProcessTerminationReason termina
+@@ -18551,6 +19070,13 @@ void WebPageProxy::resetStateAfterProcessExited(ProcessTerminationReason termina
  {
      RefPtr protectedPageClient { pageClient() };
  
@@ -256394,7 +256840,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..85d6a08964b324a7070132b128dc3f56
  #if ASSERT_ENABLED
      // FIXME: It's weird that resetStateAfterProcessExited() is called even though the process is launching.
      if (terminationReason != ProcessTerminationReason::NavigationSwap)
-@@ -18965,9 +19452,9 @@ WebPageCreationParameters WebPageProxy::creationParameters(WebProcessProxy& proc
+@@ -18965,9 +19491,9 @@ WebPageCreationParameters WebPageProxy::creationParameters(WebProcessProxy& proc
      parameters.hasResourceLoadClient = !!m_resourceLoadClient;
      parameters.portsForUpgradingInsecureSchemeForTesting = m_configuration->portsForUpgradingInsecureSchemeForTesting();
  
@@ -256407,7 +256853,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..85d6a08964b324a7070132b128dc3f56
  
      if (RefPtr weakWebExtensionController = m_weakWebExtensionController.get())
          parameters.webExtensionControllerParameters = weakWebExtensionController->parameters(m_configuration, process);
-@@ -19509,6 +19996,16 @@ void WebPageProxy::queryPermission(const ClientOrigin& clientOrigin, const Permi
+@@ -19509,6 +20035,16 @@ void WebPageProxy::queryPermission(const ClientOrigin& clientOrigin, const Permi
          name = "screen-wake-lock"_s;
          shouldChangeDeniedToPrompt = false;
      }
@@ -256424,7 +256870,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..85d6a08964b324a7070132b128dc3f56
  
      if (name.isNull()) {
          completionHandler({ });
-@@ -19613,6 +20110,14 @@ void WebPageProxy::willStartCapture(UserMediaPermissionRequestProxy& request, Co
+@@ -19613,6 +20149,14 @@ void WebPageProxy::willStartCapture(UserMediaPermissionRequestProxy& request, Co
  
      activateMediaStreamCaptureInPage();
  
@@ -256439,7 +256885,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..85d6a08964b324a7070132b128dc3f56
  #if ENABLE(GPU_PROCESS)
      Ref preferences = m_preferences;
      if (!preferences->captureVideoInGPUProcessEnabled() && !preferences->captureAudioInGPUProcessEnabled())
-@@ -19651,6 +20156,58 @@ void WebPageProxy::microphoneMuteStatusChanged(bool isMuting)
+@@ -19651,6 +20195,58 @@ void WebPageProxy::microphoneMuteStatusChanged(bool isMuting)
      setMuted(mutedState, FromApplication::No);
  }
  
@@ -256498,7 +256944,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..85d6a08964b324a7070132b128dc3f56
  void WebPageProxy::requestUserMediaPermissionForFrame(IPC::Connection& connection, UserMediaRequestIdentifier userMediaID, FrameInfoData&& frameInfo, IPC::Untrusted<WebCore::SecurityOriginData>&& untrustedUserMediaDocumentOriginIdentifier, IPC::Untrusted<WebCore::SecurityOriginData>&& untrustedTopLevelDocumentOriginIdentifier, MediaStreamRequest&& request)
  {
      Ref validationProcess = WebProcessProxy::fromConnection(connection);
-@@ -19662,6 +20219,11 @@ void WebPageProxy::requestUserMediaPermissionForFrame(IPC::Connection& connectio
+@@ -19662,6 +20258,11 @@ void WebPageProxy::requestUserMediaPermissionForFrame(IPC::Connection& connectio
      MESSAGE_CHECK(process, frame);
      MESSAGE_CHECK(process, frame->page() == this);
  
@@ -256510,7 +256956,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..85d6a08964b324a7070132b128dc3f56
  #if PLATFORM(MAC)
      CoreAudioCaptureDeviceManager::singleton().setFilterTapEnabledDevices(!protect(preferences())->captureAudioInGPUProcessEnabled());
  #endif
-@@ -23095,7 +23657,13 @@ void WebPageProxy::decidePolicyForSOAuthorizationLoad(const String& extension, C
+@@ -23095,7 +23696,13 @@ void WebPageProxy::decidePolicyForSOAuthorizationLoad(const String& extension, C
  #if ENABLE(WEB_AUTHN)
  void WebPageProxy::setMockWebAuthenticationConfiguration(MockWebAuthenticationConfiguration&& configuration)
  {
@@ -256524,7 +256970,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..85d6a08964b324a7070132b128dc3f56
  }
  #endif
  
-@@ -24297,6 +24865,14 @@ INSTANTIATE_SEND_TO_PROCESS_CONTAINING_FRAME(WebPage::TogglePDFAccessibilityDisp
+@@ -24297,6 +24904,14 @@ INSTANTIATE_SEND_TO_PROCESS_CONTAINING_FRAME(WebPage::TogglePDFAccessibilityDisp
  #endif
  #if ENABLE(MEDIA_STREAM)
  INSTANTIATE_SEND_TO_PROCESS_CONTAINING_FRAME(WebPage::UserMediaAccessWasDenied);
@@ -256539,8 +256985,36 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..85d6a08964b324a7070132b128dc3f56
  #endif
  #if ENABLE(ENCRYPTED_MEDIA)
  INSTANTIATE_SEND_TO_PROCESS_CONTAINING_FRAME(WebPage::MediaKeySystemWasGranted);
+@@ -25113,6 +25728,27 @@ void WebPageProxy::didCacheBackForwardItem(BackForwardItemIdentifier itemID, Com
+         return completionHandler(false);
+     }
+ 
++#if USE(SUMMIT)
++    // Site isolation (#455): caching takes the child frames off the page and
++    // tells only the processes that have one of them. Another page's process
++    // that sees this page (its opener's, or a page it opened) would keep them
++    // in its frame tree, as window.length and named frames. Such a page isn't
++    // cached: its child frames are destroyed, which every process hears of.
++    if (protect(preferences())->siteIsolationEnabled()) {
++        auto frameProcesses = activeRemoteFrameProcesses();
++        bool isSeenByOtherPage = false;
++        forEachWebContentProcess([&](auto& process, auto) {
++            if (&process == &legacyMainFrameProcess() || frameProcesses.containsIf([&](auto& frameProcess) { return frameProcess.ptr() == &process; }))
++                return;
++            isSeenByOtherPage = isSeenByOtherPage || process.pages().containsIf([&](auto& page) { return page.ptr() != this; });
++        });
++        if (isSeenByOtherPage) {
++            WEBPAGEPROXY_RELEASE_LOG(ProcessSwapping, "didCacheBackForwardItem: not caching itemID %" PUBLIC_LOG_STRING ", another page's process sees this page", itemID.toString());
++            return completionHandler(false);
++        }
++    }
++#endif
++
+     protect(backForwardCache())->addEntry(*item, legacyMainFrameProcess().coreProcessIdentifier());
+ 
+     RefPtr entry = item->backForwardCacheEntry();
 diff --git a/Source/WebKit/UIProcess/WebPageProxy.h b/Source/WebKit/UIProcess/WebPageProxy.h
-index f9af47b7641e1b5dceedfe0ba32623e5d58dea7a..6eb5bf007ac2d935f32bc180f2c4b89ed516fd66 100644
+index f9af47b7641e1b5dceedfe0ba32623e5d58dea7a..e3e057d0b5327582bf92e1d545e13ad8e49614b8 100644
 --- a/Source/WebKit/UIProcess/WebPageProxy.h
 +++ b/Source/WebKit/UIProcess/WebPageProxy.h
 @@ -64,6 +64,10 @@
@@ -256593,7 +257067,7 @@ index f9af47b7641e1b5dceedfe0ba32623e5d58dea7a..6eb5bf007ac2d935f32bc180f2c4b89e
      void resourceLoadDidSendRequest(ResourceLoadInfo&&, WebCore::ResourceRequest&&);
      void resourceLoadDidPerformHTTPRedirection(ResourceLoadInfo&&, WebCore::ResourceResponse&&, WebCore::ResourceRequest&&);
      void resourceLoadDidReceiveChallenge(ResourceLoadInfo&&, WebCore::AuthenticationChallenge&&);
-@@ -1255,6 +1270,49 @@ public:
+@@ -1255,6 +1270,55 @@ public:
      void clearSelection(std::optional<WebCore::FrameIdentifier> = std::nullopt);
      void restoreSelectionInFocusedEditableElement();
  
@@ -256623,6 +257097,12 @@ index f9af47b7641e1b5dceedfe0ba32623e5d58dea7a..6eb5bf007ac2d935f32bc180f2c4b89e
 +    // slot: the frame's part of the surface's pictures, in pixels (empty: all).
 +    void didCreateRemoteFrameSurfaceHaiku(IPC::Connection&, WebCore::FrameIdentifier, uint64_t surfaceID, const WebCore::IntRect& slot);
 +    void remoteFrameReleaseBufferHaiku(IPC::Connection&, WebCore::LayerHostingContextIdentifier, RendererBufferIdentifier);
++    // The mouse wheel over a cross-site iframe: the embedder's process says
++    // which iframe an event is for (point: in its coordinates); its process gets
++    // the UI process's own copy of the event, and the embedder what it declines.
++    void rememberWheelEventHaiku(const WebWheelEvent&);
++    void wheelEventForRemoteFrameHaiku(IPC::Connection&, WebCore::FrameIdentifier source, WebCore::FrameIdentifier target, WebCore::DoublePoint, MonotonicTime timestamp, CompletionHandler<void(bool)>&&);
++    void sendWheelEventToRemoteFrameHaiku(IPC::Connection*, WebCore::FrameIdentifier source, WebCore::FrameIdentifier target, const WebCore::DoublePoint&, const WebWheelEvent&, CompletionHandler<void(bool)>&&);
 +    // A picture of a frame of the main frame's site inside a cross-site iframe,
 +    // for that iframe's process.
 +    void nestedRootFramePictureHaiku(IPC::Connection&, WebCore::FrameIdentifier, WebCore::ShareableBitmapHandle&&, CompletionHandler<void()>&&);
@@ -256643,17 +257123,19 @@ index f9af47b7641e1b5dceedfe0ba32623e5d58dea7a..6eb5bf007ac2d935f32bc180f2c4b89e
      NODELETE PageClient* pageClient() const;
  
      void setViewNeedsDisplay(const WebCore::Region&);
-@@ -2045,6 +2103,9 @@ public:
- #if PLATFORM(GTK) || PLATFORM(WPE)
-     void startDrag(WebCore::SelectionData&&, OptionSet<WebCore::DragOperation>, std::optional<WebCore::ShareableBitmapHandle>&& dragImage, WebCore::IntPoint&& dragImageHotspot);
+@@ -2043,7 +2107,10 @@ public:
+         const String& title, const String& url, const String& visibleURL, RefPtr<WebCore::SharedBuffer>&& archiveData, const String& originIdentifier);
  #endif
+ #if PLATFORM(GTK) || PLATFORM(WPE)
+-    void startDrag(WebCore::SelectionData&&, OptionSet<WebCore::DragOperation>, std::optional<WebCore::ShareableBitmapHandle>&& dragImage, WebCore::IntPoint&& dragImageHotspot);
++    void startDrag(IPC::Connection&, WebCore::SelectionData&&, OptionSet<WebCore::DragOperation>, std::optional<WebCore::ShareableBitmapHandle>&& dragImage, WebCore::IntPoint&& dragImageHotspot, WebCore::FrameIdentifier);
++#endif
 +#if PLATFORM(HAIKU)
 +    void startDragHaiku(WebCore::PasteboardCustomData&&, OptionSet<WebCore::DragOperation>, std::optional<WebCore::ShareableBitmapHandle>&&, const WebCore::IntPoint&, const String&);
-+#endif
+ #endif
  #if ENABLE(MODEL_PROCESS)
      void modelDragEnded(const WebCore::NodeIdentifier);
- #endif
-@@ -2159,6 +2220,9 @@ public:
+@@ -2159,6 +2226,9 @@ public:
  #endif
  
      void preferencesDidChange();
@@ -256663,7 +257145,7 @@ index f9af47b7641e1b5dceedfe0ba32623e5d58dea7a..6eb5bf007ac2d935f32bc180f2c4b89e
  
  #if ENABLE(CONTEXT_MENUS)
      // Called by the WebContextMenuProxy.
-@@ -2272,6 +2336,9 @@ public:
+@@ -2272,6 +2342,9 @@ public:
      bool mayStartMediaWhenInWindow() const { return m_mayStartMediaWhenInWindow; }
      void setMediaCaptureEnabled(bool);
      bool mediaCaptureEnabled() const { return m_mediaCaptureEnabled; }
@@ -256673,7 +257155,7 @@ index f9af47b7641e1b5dceedfe0ba32623e5d58dea7a..6eb5bf007ac2d935f32bc180f2c4b89e
      void stopMediaCapture(WebCore::MediaProducerMediaCaptureKind);
      void stopMediaCapture(WebCore::MediaProducerMediaCaptureKind, CompletionHandler<void()>&&);
  
-@@ -2385,6 +2452,9 @@ public:
+@@ -2385,6 +2458,9 @@ public:
      void unwrapCryptoKey(WebCore::WrappedCryptoKey&&, CompletionHandler<void(std::optional<Vector<uint8_t>>&&)>&&);
  
      // These paint the document of the main frame, or of the frame given as the root, with its subframes. The rect is in the contents coordinates of that frame's view.
@@ -256683,7 +257165,7 @@ index f9af47b7641e1b5dceedfe0ba32623e5d58dea7a..6eb5bf007ac2d935f32bc180f2c4b89e
      void takeSnapshotLegacy(const WebCore::IntRect&, const WebCore::IntSize& bitmapSize, SnapshotOptions, CompletionHandler<void(std::optional<WebCore::ShareableBitmapHandle>&&)>&&);
      void takeSnapshotLegacy(std::optional<WebCore::FrameIdentifier> rootFrameID, const WebCore::IntRect&, const WebCore::IntSize& bitmapSize, SnapshotOptions, CompletionHandler<void(std::optional<WebCore::ShareableBitmapHandle>&&)>&&);
  #if PLATFORM(COCOA)
-@@ -3689,6 +3759,11 @@ private:
+@@ -3689,6 +3765,11 @@ private:
  
  #if ENABLE(MEDIA_STREAM)
      UserMediaPermissionRequestManagerProxy& userMediaPermissionRequestManager() LIFETIME_BOUND;
@@ -256695,7 +257177,7 @@ index f9af47b7641e1b5dceedfe0ba32623e5d58dea7a..6eb5bf007ac2d935f32bc180f2c4b89e
      void requestUserMediaPermissionForFrame(IPC::Connection&, WebCore::UserMediaRequestIdentifier, FrameInfoData&&, IPC::Untrusted<WebCore::SecurityOriginData>&& userMediaDocumentOriginIdentifier, IPC::Untrusted<WebCore::SecurityOriginData>&& topLevelDocumentOriginIdentifier, WebCore::MediaStreamRequest&&);
      void enumerateMediaDevicesForFrame(IPC::Connection&, WebCore::FrameIdentifier, IPC::Untrusted<WebCore::SecurityOriginData>&& userMediaDocumentOriginData, IPC::Untrusted<WebCore::SecurityOriginData>&& topLevelDocumentOriginData, CompletionHandler<void(const Vector<WebCore::CaptureDeviceWithCapabilities>&, WebCore::MediaDeviceHashSalts&&)>&&);
      void beginMonitoringCaptureDevices();
-@@ -3831,6 +3906,10 @@ private:
+@@ -3831,6 +3912,10 @@ private:
  
      // Spelling and grammar.
      void checkSpellingOfString(const String& text, CompletionHandler<void(int32_t misspellingLocation, int32_t misspellingLength)>&&);
@@ -256706,7 +257188,7 @@ index f9af47b7641e1b5dceedfe0ba32623e5d58dea7a..6eb5bf007ac2d935f32bc180f2c4b89e
      void checkGrammarOfString(const String& text, CompletionHandler<void(Vector<WebCore::GrammarDetail>&&, int32_t badGrammarLocation, int32_t badGrammarLength)>&&);
      void spellingUIIsShowing(CompletionHandler<void(bool)>&&);
      void updateSpellingUIWithMisspelledWord(const String& misspelledWord);
-@@ -4368,6 +4447,13 @@ private:
+@@ -4368,6 +4453,13 @@ private:
      Ref<WebProcessProxy> m_legacyMainFrameProcess;
      const Ref<WebPageGroup> m_pageGroup;
      Ref<WebPreferences> m_preferences;
@@ -256720,7 +257202,7 @@ index f9af47b7641e1b5dceedfe0ba32623e5d58dea7a..6eb5bf007ac2d935f32bc180f2c4b89e
  
      const Ref<WebUserContentControllerProxy> m_userContentController;
  
-@@ -4581,6 +4667,9 @@ private:
+@@ -4581,6 +4673,9 @@ private:
  
      // Whether WebPageProxy::close() has been called on this page.
      bool m_isClosed { false };
@@ -256730,7 +257212,7 @@ index f9af47b7641e1b5dceedfe0ba32623e5d58dea7a..6eb5bf007ac2d935f32bc180f2c4b89e
  
      // Whether it can run modal child web pages.
      bool m_canRunModal { false };
-@@ -4834,6 +4923,10 @@ private:
+@@ -4834,6 +4929,10 @@ private:
      RefPtr<WebDeviceOrientationUpdateProviderProxy> m_webDeviceOrientationUpdateProviderProxy;
  #endif
  
@@ -256742,10 +257224,10 @@ index f9af47b7641e1b5dceedfe0ba32623e5d58dea7a..6eb5bf007ac2d935f32bc180f2c4b89e
  
  #if ENABLE(APP_BOUND_DOMAINS)
 diff --git a/Source/WebKit/UIProcess/WebPageProxy.messages.in b/Source/WebKit/UIProcess/WebPageProxy.messages.in
-index 0a95eebc9f1cfe6606ff93e931f636a16ca58a97..53f90ceeff5b13ceb5335a83c1b94707af6f3d53 100644
+index 0a95eebc9f1cfe6606ff93e931f636a16ca58a97..06b517b32d8fe1a9c27e08d481e87d5b888258b7 100644
 --- a/Source/WebKit/UIProcess/WebPageProxy.messages.in
 +++ b/Source/WebKit/UIProcess/WebPageProxy.messages.in
-@@ -27,8 +27,34 @@ Copyright (C) 2010-2024 Apple Inc. All rights reserved.
+@@ -27,8 +27,35 @@ Copyright (C) 2010-2024 Apple Inc. All rights reserved.
      SharedPreferencesNeedsConnection
  ]
  messages -> WebPageProxy {
@@ -256755,6 +257237,7 @@ index 0a95eebc9f1cfe6606ff93e931f636a16ca58a97..53f90ceeff5b13ceb5335a83c1b94707
 +#if USE(SUMMIT) && PLATFORM(WPE)
 +    PictureInPictureFrameSummit(int32_t width, int32_t height, Vector<uint8_t> pixels, bool paused, double time, double duration, double volume, bool muted)
 +    PictureInPictureEndedSummit()
++    [EnabledBy=SiteIsolationEnabled] WheelEventForRemoteFrameHaiku(WebCore::FrameIdentifier sourceFrameID, WebCore::FrameIdentifier targetFrameID, WebCore::DoublePoint point, MonotonicTime timestamp) -> (bool handled)
 +    DidCreateRemoteFrameSurfaceHaiku(WebCore::FrameIdentifier frameID, uint64_t surfaceID, WebCore::IntRect slot)
 +    RemoteFrameReleaseBufferHaiku(WebCore::LayerHostingContextIdentifier host, WebKit::RendererBufferIdentifier bufferID)
 +    NestedRootFramePictureHaiku(WebCore::FrameIdentifier frameID, WebCore::ShareableBitmapHandle picture) -> ()
@@ -256780,7 +257263,7 @@ index 0a95eebc9f1cfe6606ff93e931f636a16ca58a97..53f90ceeff5b13ceb5335a83c1b94707
      ShowPage()
      ClosePage()
      RunJavaScriptAlert(WebCore::FrameIdentifier frameID, struct WebKit::FrameInfoData frameInfo, String message) -> () Synchronous
-@@ -99,7 +125,7 @@ messages -> WebPageProxy {
+@@ -99,7 +126,7 @@ messages -> WebPageProxy {
      DidChangeScrollbarsForMainFrame(bool hasHorizontalScrollbar, bool hasVerticalScrollbar)
      DidChangeScrollOffsetPinningForMainFrame(WebCore::RectEdges<bool> pinnedState)
      DidChangePageCount(unsigned pageCount)
@@ -256789,7 +257272,7 @@ index 0a95eebc9f1cfe6606ff93e931f636a16ca58a97..53f90ceeff5b13ceb5335a83c1b94707
      ThemeColorChanged(WebCore::Color themeColor)
  #endif
      PageExtendedBackgroundColorDidChange(WebCore::Color backgroundColor)
-@@ -339,6 +365,11 @@ messages -> WebPageProxy {
+@@ -339,6 +366,11 @@ messages -> WebPageProxy {
  
  #if ENABLE(MEDIA_STREAM)
      # MediaSteam messages
@@ -256801,7 +257284,7 @@ index 0a95eebc9f1cfe6606ff93e931f636a16ca58a97..53f90ceeff5b13ceb5335a83c1b94707
      RequestUserMediaPermissionForFrame(WebCore::UserMediaRequestIdentifier userMediaID, struct WebKit::FrameInfoData frameInfo, IPC::Untrusted<WebCore::SecurityOriginData> userMediaDocumentOriginIdentifier, IPC::Untrusted<WebCore::SecurityOriginData> topLevelDocumentOriginIdentifier, struct WebCore::MediaStreamRequest request)
      EnumerateMediaDevicesForFrame(WebCore::FrameIdentifier frameID, IPC::Untrusted<WebCore::SecurityOriginData> userMediaDocumentOriginIdentifier, IPC::Untrusted<WebCore::SecurityOriginData> topLevelDocumentOriginIdentifier) -> (Vector<WebCore::CaptureDeviceWithCapabilities> devices, struct WebCore::MediaDeviceHashSalts mediaDeviceIdentifierHashSalts)
      BeginMonitoringCaptureDevices()
-@@ -358,6 +389,10 @@ messages -> WebPageProxy {
+@@ -358,6 +390,10 @@ messages -> WebPageProxy {
      CheckTextOfParagraph(String text, OptionSet<WebCore::TextCheckingType> checkingTypes, int32_t insertionPoint) -> (Vector<WebCore::TextCheckingResult> results) Synchronous
  #endif
      CheckSpellingOfString(String text) -> (int32_t misspellingLocation, int32_t misspellingLength) Synchronous
@@ -256812,18 +257295,20 @@ index 0a95eebc9f1cfe6606ff93e931f636a16ca58a97..53f90ceeff5b13ceb5335a83c1b94707
      CheckGrammarOfString(String text) -> (Vector<WebCore::GrammarDetail> results, int32_t badGrammarLocation, int32_t badGrammarLength) Synchronous
      SpellingUIIsShowing() -> (bool isShowing) Synchronous
      UpdateSpellingUIWithMisspelledWord(String misspelledWord)
-@@ -377,6 +412,10 @@ messages -> WebPageProxy {
-     StartDrag(WebCore::SelectionData selectionData, OptionSet<WebCore::DragOperation> dragOperationMask, std::optional<WebCore::ShareableBitmapHandle> dragImage, WebCore::IntPoint dragImageHotspot)
+@@ -374,7 +410,11 @@ messages -> WebPageProxy {
+     SetPromisedDataForImage(String pasteboardName, Ref<WebCore::SharedBuffer> imageData, String imageUTI, RefPtr<WebCore::SharedBuffer> tiffData, String filename, String extension, String title, String url, String visibleURL, RefPtr<WebCore::SharedBuffer> archiveData, String originIdentifier)
  #endif
- 
-+#if PLATFORM(HAIKU) && ENABLE(DRAG_SUPPORT)
-+    StartDragHaiku(WebCore::PasteboardCustomData data, OptionSet<WebCore::DragOperation> operations, std::optional<WebCore::ShareableBitmapHandle> image, WebCore::IntPoint hotspot, String title)
+ #if (PLATFORM(GTK) || PLATFORM(WPE)) && ENABLE(DRAG_SUPPORT)
+-    StartDrag(WebCore::SelectionData selectionData, OptionSet<WebCore::DragOperation> dragOperationMask, std::optional<WebCore::ShareableBitmapHandle> dragImage, WebCore::IntPoint dragImageHotspot)
++    StartDrag(WebCore::SelectionData selectionData, OptionSet<WebCore::DragOperation> dragOperationMask, std::optional<WebCore::ShareableBitmapHandle> dragImage, WebCore::IntPoint dragImageHotspot, WebCore::FrameIdentifier frameID)
 +#endif
 +
++#if PLATFORM(HAIKU) && ENABLE(DRAG_SUPPORT)
++    StartDragHaiku(WebCore::PasteboardCustomData data, OptionSet<WebCore::DragOperation> operations, std::optional<WebCore::ShareableBitmapHandle> image, WebCore::IntPoint hotspot, String title)
+ #endif
+ 
  #if PLATFORM(IOS_FAMILY) && ENABLE(DRAG_SUPPORT)
-     WillReceiveEditDragSnapshot()
-     DidReceiveEditDragSnapshot(RefPtr<WebCore::TextIndicator> textIndicator)
-@@ -531,6 +570,10 @@ messages -> WebPageProxy {
+@@ -531,6 +571,10 @@ messages -> WebPageProxy {
      ContentRuleListMatchedRule(struct WebCore::ContentRuleListMatchedRule matchedRule)
  #endif
  
@@ -282285,10 +282770,10 @@ index a28be7fe345bd70e2dbf59a8b4c05ed9dcc81ecf..6d3fc202fd047d81d617ef1da501ed79
  } // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/wpe/RemoteFrameSurfaceRelayHaiku.cpp b/Source/WebKit/UIProcess/wpe/RemoteFrameSurfaceRelayHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..bde535c269cb2271e31c496069ef104f32d865ab
+index 0000000000000000000000000000000000000000..57e9af55405309931c3fd2958b91c769fa0c1738
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/wpe/RemoteFrameSurfaceRelayHaiku.cpp
-@@ -0,0 +1,421 @@
+@@ -0,0 +1,496 @@
 +/*
 + * Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause
 + */
@@ -282315,14 +282800,21 @@ index 0000000000000000000000000000000000000000..bde535c269cb2271e31c496069ef104f
 +#include "WebFrameProxy.h"
 +#include "WebPageMessages.h"
 +#include "WebPageProxy.h"
++#include "WebPreferences.h"
 +#include "WebProcessProxy.h"
++#include "WebWheelEvent.h"
 +#include <WebCore/DMABufBufferAttributes.h>
++#include <WebCore/DoublePoint.h>
 +#include <WebCore/LayerHostingContextIdentifier.h>
++#include <WebCore/RemoteUserInputEventData.h>
++#include <WebCore/ScrollTypes.h>
 +#include <WebCore/ShareableBitmap.h>
++#include <wtf/Deque.h>
 +#include <wtf/HashMap.h>
 +#include <wtf/HashSet.h>
 +#include <wtf/NeverDestroyed.h>
 +#include <wtf/RefCounted.h>
++#include <wtf/WeakHashMap.h>
 +#include <wtf/WeakPtr.h>
 +
 +namespace WebKit {
@@ -282632,6 +283124,74 @@ index 0000000000000000000000000000000000000000..bde535c269cb2271e31c496069ef104f
 +        return completionHandler();
 +    Ref hostProcess = parent->process();
 +    hostProcess->sendWithAsyncReply(Messages::WebPage::NestedRootFramePictureHaiku(frame->layerHostingContextIdentifier(), WTF::move(picture)), WTF::move(completionHandler), webPageIDInProcess(hostProcess));
++}
++
++// The wheel events last sent to each page's main frame process. That process
++// names one by its time and says which cross-site iframe it is for; the event
++// itself it can't make up.
++static WeakHashMap<WebPageProxy, Deque<Ref<WebWheelEvent>>>& recentWheelEventsHaiku()
++{
++    static NeverDestroyed<WeakHashMap<WebPageProxy, Deque<Ref<WebWheelEvent>>>> events;
++    return events;
++}
++
++void WebPageProxy::rememberWheelEventHaiku(const WebWheelEvent& event)
++{
++    if (!protect(preferences())->siteIsolationEnabled())
++        return;
++    // More are never on their way: the next one waits for an answer, or 50 ms.
++    static constexpr size_t mostEvents = 64;
++    auto& events = recentWheelEventsHaiku().ensure(*this, [] {
++        return Deque<Ref<WebWheelEvent>> { };
++    }).iterator->value;
++    if (events.size() >= mostEvents)
++        events.removeFirst();
++    events.append(event.copy());
++}
++
++void WebPageProxy::wheelEventForRemoteFrameHaiku(IPC::Connection& connection, FrameIdentifier source, FrameIdentifier target, DoublePoint point, MonotonicTime timestamp, CompletionHandler<void(bool)>&& completionHandler)
++{
++    RefPtr<WebWheelEvent> event;
++    if (auto it = recentWheelEventsHaiku().find(*this); it != recentWheelEventsHaiku().end()) {
++        it->value.removeFirstMatching([&](auto& recent) {
++            if (recent->timestamp() != timestamp)
++                return false;
++            event = recent.ptr();
++            return true;
++        });
++    }
++    if (!event)
++        return completionHandler(false);
++    sendWheelEventToRemoteFrameHaiku(&connection, source, target, point, *event, WTF::move(completionHandler));
++}
++
++// sourceEvent: in the coordinates of source, the root frame of its process that
++// the event was sent to, and whose process found the iframe target under it.
++void WebPageProxy::sendWheelEventToRemoteFrameHaiku(IPC::Connection* connection, FrameIdentifier source, FrameIdentifier target, const DoublePoint& point, const WebWheelEvent& sourceEvent, CompletionHandler<void(bool)>&& completionHandler)
++{
++    if (isClosed() || !frameForRemoteUserInputEventRedispatch(connection, source, target))
++        return completionHandler(false);
++
++    auto finish = [weakThis = WeakPtr { *this }, source, target, sourceEvent = sourceEvent.copy(), completionHandler = WTF::move(completionHandler)](bool handled) mutable {
++        RefPtr protectedThis = weakThis.get();
++        if (handled || !protectedThis || protectedThis->isClosed() || !WebFrameProxy::webFrame(source))
++            return completionHandler(handled);
++        // Scrolled to its end, or nothing to scroll: the page around the iframe.
++        Ref process = protectedThis->processContainingFrame(source);
++        process->sendWithAsyncReply(Messages::WebPage::HandleWheelEventDeclinedByRemoteFrameHaiku(source, WTF::move(sourceEvent), target), WTF::move(completionHandler), protectedThis->webPageIDInProcess(process));
++    };
++
++    Ref event = sourceEvent.copy();
++    event->setPosition(roundedIntPoint(point));
++    static constexpr OptionSet steps { WheelEventProcessingSteps::SynchronousScrolling, WheelEventProcessingSteps::BlockingDOMEventDispatch };
++    Ref process = processContainingFrame(target);
++    process->sendWithAsyncReply(Messages::WebPage::HandleWheelEvent(target, event.copyRef(), steps, std::nullopt), [weakThis = WeakPtr { *this }, target, event, finish = WTF::move(finish)](IPC::Connection* connection, std::optional<ScrollingNodeID>, std::optional<WheelScrollGestureState>, bool handled, std::optional<RemoteUserInputEventData> remoteData) mutable {
++        RefPtr protectedThis = weakThis.get();
++        if (!remoteData || !protectedThis)
++            return finish(handled);
++        // A cross-site iframe inside that one.
++        protectedThis->sendWheelEventToRemoteFrameHaiku(connection, target, remoteData->targetFrameID, remoteData->transformedPoint, event, WTF::move(finish));
++    }, webPageIDInProcess(process));
 +}
 +
 +#if USE(ATSPI)
@@ -316989,6 +317549,28 @@ index d1f249d5c208c1e1546bae0679529246137d6eaa..c5aff07f7f06744d93756381211402b0
  }
  #endif
  
+diff --git a/Source/WebKit/WebProcess/WebCoreSupport/gtk/WebDragClientGtk.cpp b/Source/WebKit/WebProcess/WebCoreSupport/gtk/WebDragClientGtk.cpp
+index 0b36fe39d501eac90cc908c03c500119ce8d09df..1ecc378b9580c0d3010032d0d5f97564398f69f9 100644
+--- a/Source/WebKit/WebProcess/WebCoreSupport/gtk/WebDragClientGtk.cpp
++++ b/Source/WebKit/WebProcess/WebCoreSupport/gtk/WebDragClientGtk.cpp
+@@ -60,7 +60,7 @@ void WebDragClient::didConcludeEditDrag()
+ {
+ }
+ 
+-void WebDragClient::startDrag(DragItem dragItem, DataTransfer& dataTransfer, Frame&, const std::optional<WebCore::NodeIdentifier>&)
++void WebDragClient::startDrag(DragItem dragItem, DataTransfer& dataTransfer, Frame& frame, const std::optional<WebCore::NodeIdentifier>&)
+ {
+     std::optional<ShareableBitmap::Handle> handle;
+     auto* dragSurface = dragItem.image.platformImage().get();
+@@ -76,7 +76,7 @@ void WebDragClient::startDrag(DragItem dragItem, DataTransfer& dataTransfer, Fra
+     }
+ 
+     m_page->willStartDrag();
+-    m_page->send(Messages::WebPageProxy::StartDrag(dataTransfer.pasteboard().selectionData(), dataTransfer.sourceOperationMask(), WTF::move(handle), dataTransfer.dragLocation()));
++    m_page->send(Messages::WebPageProxy::StartDrag(dataTransfer.pasteboard().selectionData(), dataTransfer.sourceOperationMask(), WTF::move(handle), dataTransfer.dragLocation(), frame.frameID()));
+ }
+ 
+ }; // namespace WebKit.
 diff --git a/Source/WebKit/WebProcess/WebCoreSupport/haiku/WebErrorsHaiku.cpp b/Source/WebKit/WebProcess/WebCoreSupport/haiku/WebErrorsHaiku.cpp
 new file mode 100644
 index 0000000000000000000000000000000000000000..06e5d2054d87db887c39f2fea694476392074eb9
@@ -317185,6 +317767,25 @@ index 0000000000000000000000000000000000000000..abc82f6d26d2b1374740dc304282ae75
 +};
 +
 +}
+diff --git a/Source/WebKit/WebProcess/WebCoreSupport/wpe/WebDragClientWPE.cpp b/Source/WebKit/WebProcess/WebCoreSupport/wpe/WebDragClientWPE.cpp
+index 6afc232954c5f3d9e3a49990ca10654026f0cfe9..57e3ef33932c27652bdb5953e823d0c154ab1f70 100644
+--- a/Source/WebKit/WebProcess/WebCoreSupport/wpe/WebDragClientWPE.cpp
++++ b/Source/WebKit/WebProcess/WebCoreSupport/wpe/WebDragClientWPE.cpp
+@@ -47,12 +47,12 @@ void WebDragClient::didConcludeEditDrag()
+ {
+ }
+ 
+-void WebDragClient::startDrag(DragItem, DataTransfer& dataTransfer, Frame&, const std::optional<WebCore::NodeIdentifier>&)
++void WebDragClient::startDrag(DragItem, DataTransfer& dataTransfer, Frame& frame, const std::optional<WebCore::NodeIdentifier>&)
+ {
+     m_page->willStartDrag();
+ 
+     std::optional<ShareableBitmap::Handle> handle;
+-    m_page->send(Messages::WebPageProxy::StartDrag(dataTransfer.pasteboard().selectionData(), dataTransfer.sourceOperationMask(), WTF::move(handle), dataTransfer.dragLocation()));
++    m_page->send(Messages::WebPageProxy::StartDrag(dataTransfer.pasteboard().selectionData(), dataTransfer.sourceOperationMask(), WTF::move(handle), dataTransfer.dragLocation(), frame.frameID()));
+ }
+ 
+ }; // namespace WebKit.
 diff --git a/Source/WebKit/WebProcess/WebCoreSupport/wpe/WebEditorClientWPE.cpp b/Source/WebKit/WebProcess/WebCoreSupport/wpe/WebEditorClientWPE.cpp
 index ed7d052722789575e24cdf72389295ea54db8f6b..444846c7b2a422f25e485f97728b79dc26853a21 100644
 --- a/Source/WebKit/WebProcess/WebCoreSupport/wpe/WebEditorClientWPE.cpp
@@ -327441,10 +328042,21 @@ index ce3676ca33d1246ce7c8dde9c75d9b4e500a259b..f2816489a293a30305975b45d6a1c223
      UpdateGeometry(WebCore::IntSize size) -> ()
  #endif
 diff --git a/Source/WebKit/WebProcess/WebPage/EventDispatcher.cpp b/Source/WebKit/WebProcess/WebPage/EventDispatcher.cpp
-index 5c9748ce3e39a5686262445a796af8ea08935cf4..af42c0dd631ff364074b320d005eafc1670a5130 100644
+index 5c9748ce3e39a5686262445a796af8ea08935cf4..426498abf76555da20ca125de68dba8785ec82c4 100644
 --- a/Source/WebKit/WebProcess/WebPage/EventDispatcher.cpp
 +++ b/Source/WebKit/WebProcess/WebPage/EventDispatcher.cpp
-@@ -36,15 +36,29 @@
+@@ -27,24 +27,41 @@
+ #include "EventDispatcher.h"
+ 
+ #include "EventDispatcherMessages.h"
++#include "MessageSenderInlines.h"
+ #include "MomentumEventDispatcher.h"
+ #include "RemoteWebTouchEvent.h"
+ #include "WebEventConversion.h"
+ #include "WebPage.h"
++#include "WebPageProxyMessages.h"
+ #include "WebProcess.h"
+ #include "WebProcessProxyMessages.h"
  #include "WebTouchEvent.h"
  #include "WebWheelEvent.h"
  #include <WebCore/DisplayUpdate.h>
@@ -327459,6 +328071,7 @@ index 5c9748ce3e39a5686262445a796af8ea08935cf4..af42c0dd631ff364074b320d005eafc1
 +#include <WebCore/NodeInlines.h>
  #include <WebCore/Page.h>
  #include <WebCore/PageInlines.h>
++#include <WebCore/RemoteUserInputEventData.h>
  #include <WebCore/WheelEventTestMonitor.h>
  #include <wtf/MainThread.h>
 +#include <wtf/NeverDestroyed.h>
@@ -327474,7 +328087,7 @@ index 5c9748ce3e39a5686262445a796af8ea08935cf4..af42c0dd631ff364074b320d005eafc1
  
  #if ENABLE(ASYNC_SCROLLING)
  #include <WebCore/AsyncScrollingCoordinator.h>
-@@ -65,6 +79,61 @@
+@@ -65,6 +82,61 @@
  namespace WebKit {
  using namespace WebCore;
  
@@ -327536,7 +328149,7 @@ index 5c9748ce3e39a5686262445a796af8ea08935cf4..af42c0dd631ff364074b320d005eafc1
  EventDispatcher::EventDispatcher(WebProcess& process)
      : m_process(process)
      , m_queue(WorkQueue::create("com.apple.WebKit.EventDispatcher"_s, WorkQueue::QOS::UserInteractive))
-@@ -74,6 +143,16 @@ EventDispatcher::EventDispatcher(WebProcess& process)
+@@ -74,6 +146,16 @@ EventDispatcher::EventDispatcher(WebProcess& process)
      , m_observerID(DisplayLinkObserverID::generate())
  #endif
  {
@@ -327553,7 +328166,7 @@ index 5c9748ce3e39a5686262445a796af8ea08935cf4..af42c0dd631ff364074b320d005eafc1
  }
  
  EventDispatcher::~EventDispatcher()
-@@ -110,6 +189,10 @@ void EventDispatcher::removeScrollingTreeForPage(WebPage& webPage)
+@@ -110,6 +192,10 @@ void EventDispatcher::removeScrollingTreeForPage(WebPage& webPage)
      ASSERT(m_scrollingTrees.contains(webPage.identifier()));
  
      m_scrollingTrees.remove(webPage.identifier());
@@ -327564,7 +328177,7 @@ index 5c9748ce3e39a5686262445a796af8ea08935cf4..af42c0dd631ff364074b320d005eafc1
  }
  #endif
  
-@@ -127,6 +210,12 @@ void EventDispatcher::internalWheelEvent(PageIdentifier pageID, const WebWheelEv
+@@ -127,6 +213,12 @@ void EventDispatcher::internalWheelEvent(PageIdentifier pageID, const WebWheelEv
              if (RefPtr corePage = webPage->corePage()) {
                  if (CheckedPtr keyboardScrollingAnimator = corePage->currentKeyboardScrollingAnimator())
                      keyboardScrollingAnimator->stopScrollingImmediately();
@@ -327577,7 +328190,7 @@ index 5c9748ce3e39a5686262445a796af8ea08935cf4..af42c0dd631ff364074b320d005eafc1
              }
          }
      });
-@@ -145,6 +234,10 @@ void EventDispatcher::internalWheelEvent(PageIdentifier pageID, const WebWheelEv
+@@ -145,6 +237,10 @@ void EventDispatcher::internalWheelEvent(PageIdentifier pageID, const WebWheelEv
          Locker locker { m_scrollingTreesLock };
          RefPtr scrollingTree = m_scrollingTrees.get(pageID);
          if (!scrollingTree) {
@@ -327588,7 +328201,7 @@ index 5c9748ce3e39a5686262445a796af8ea08935cf4..af42c0dd631ff364074b320d005eafc1
              dispatchWheelEventViaMainThread(pageID, wheelEvent, processingSteps, WTF::move(completionHandler));
              break;
          }
-@@ -164,9 +257,91 @@ void EventDispatcher::internalWheelEvent(PageIdentifier pageID, const WebWheelEv
+@@ -164,9 +260,96 @@ void EventDispatcher::internalWheelEvent(PageIdentifier pageID, const WebWheelEv
              useMainThreadForScrolling = false;
  #endif
  
@@ -327609,7 +328222,12 @@ index 5c9748ce3e39a5686262445a796af8ea08935cf4..af42c0dd631ff364074b320d005eafc1
 +            }
 +            burst.lastEventTime = now;
 +            burst.modifiers = wheelEvent.modifiers();
-+            if (useMainThreadForScrolling && processingSteps.contains(WheelEventProcessingSteps::BlockingDOMEventDispatch)) {
++            if (scrollingTree->wheelIsOverRemoteFrameHaiku() && !burst.scrollsFreely) {
++                // The frame's process has what scrolls: this one could only
++                // scroll the page around it. Should that process hang, the
++                // wheel goes on elsewhere in the page.
++                answersEarly = true;
++            } else if (useMainThreadForScrolling && processingSteps.contains(WheelEventProcessingSteps::BlockingDOMEventDispatch)) {
 +                if (!burst.scrollsFreely && !burst.pageCancels && burst.awaitingAnswer && now - burst.awaitingAnswerSince > longestWaitForAnswer)
 +                    burst.scrollsFreely = true;
 +                answersEarly = !burst.pageCancels;
@@ -327681,7 +328299,7 @@ index 5c9748ce3e39a5686262445a796af8ea08935cf4..af42c0dd631ff364074b320d005eafc1
              if (useMainThreadForScrolling) {
                  scrollingTree->willSendEventToMainThread(platformWheelEvent);
                  dispatchWheelEventViaMainThread(pageID, wheelEvent, processingSteps, WTF::move(completionHandler));
-@@ -176,6 +351,26 @@ void EventDispatcher::internalWheelEvent(PageIdentifier pageID, const WebWheelEv
+@@ -176,6 +359,26 @@ void EventDispatcher::internalWheelEvent(PageIdentifier pageID, const WebWheelEv
  
              auto result = scrollingTree->handleWheelEvent(platformWheelEvent, processingSteps);
  
@@ -327708,7 +328326,7 @@ index 5c9748ce3e39a5686262445a796af8ea08935cf4..af42c0dd631ff364074b320d005eafc1
              if (result.needsMainThreadProcessing()) {
                  if (result.steps.contains(WheelEventProcessingSteps::SynchronousScrolling)) {
                      dispatchWheelEventViaMainThread(pageID, wheelEvent, result.steps, WTF::move(completionHandler));
-@@ -208,6 +403,143 @@ void EventDispatcher::wheelEvent(PageIdentifier pageID, Ref<WebWheelEvent>&& whe
+@@ -208,6 +411,143 @@ void EventDispatcher::wheelEvent(PageIdentifier pageID, Ref<WebWheelEvent>&& whe
      internalWheelEvent(pageID, wheelEvent, rubberBandableEdges, WTF::move(completionHandler));
  }
  
@@ -327852,7 +328470,7 @@ index 5c9748ce3e39a5686262445a796af8ea08935cf4..af42c0dd631ff364074b320d005eafc1
  #if ENABLE(MAC_GESTURE_EVENTS)
  void EventDispatcher::gestureEvent(FrameIdentifier frameID, PageIdentifier pageID, Ref<WebGestureEvent>&& gestureEvent, CompletionHandler<void(std::optional<WebEventType>, bool, std::optional<RemoteUserInputEventData>)>&& completionHandler)
  {
-@@ -330,6 +662,15 @@ void EventDispatcher::touchEvent(PageIdentifier pageID, FrameIdentifier frameID,
+@@ -330,6 +670,15 @@ void EventDispatcher::touchEvent(PageIdentifier pageID, FrameIdentifier frameID,
  
      if (trackingType == TrackingType::NotTracking) {
          completionHandler(touchEvent->type(), false, touchActions);
@@ -327868,13 +328486,22 @@ index 5c9748ce3e39a5686262445a796af8ea08935cf4..af42c0dd631ff364074b320d005eafc1
          return;
      }
      if (trackingType == TrackingType::Asynchronous) {
-@@ -357,8 +698,26 @@ void EventDispatcher::dispatchWheelEvent(PageIdentifier pageID, const WebWheelEv
+@@ -357,8 +706,35 @@ void EventDispatcher::dispatchWheelEvent(PageIdentifier pageID, const WebWheelEv
  
      bool handled = false;
      if (webPage && webPage->mainFrame()) {
 +#if USE(SUMMIT)
 +        auto [result, handling] = webPage->wheelEvent(webPage->mainFrame()->frameID(), wheelEvent, processingSteps);
 +        handled = result.wasHandled();
++#if PLATFORM(WPE)
++        // Over a cross-site iframe another process renders: that one handles
++        // it, by way of the UI process, or else the page around the iframe.
++        // An event the page scrolls without waiting for an answer is not its.
++        if (auto remoteData = result.remoteUserInputEventData(); remoteData && processingSteps.contains(WheelEventProcessingSteps::SynchronousScrolling)) {
++            webPage->sendWithAsyncReply(Messages::WebPageProxy::WheelEventForRemoteFrameHaiku(webPage->mainFrame()->frameID(), remoteData->targetFrameID, remoteData->transformedPoint, wheelEvent.timestamp()), WTF::move(completionHandler));
++            return;
++        }
++#endif
 +        // The page has answered an event it could cancel: what it decided
 +        // holds for the rest of the burst.
 +        if (wheelBurstsEnabledHaiku() && processingSteps.contains(WheelEventProcessingSteps::BlockingDOMEventDispatch)) {
@@ -328094,7 +328721,7 @@ index b7411c6e56ce7f9eddc0fc4fdd7b22d4729a38c1..305dd0ef4ce337311208fb23fb812c06
  
  bool WebCookieJar::isEligibleForCache(WebFrame& frame, const URL& firstPartyForCookies, const URL& resourceURL) const
 diff --git a/Source/WebKit/WebProcess/WebPage/WebPage.cpp b/Source/WebKit/WebProcess/WebPage/WebPage.cpp
-index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..4f8523ca88b57eb5352aa0cd2b429c97e0d4d9b0 100644
+index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..5b4dc79cb7292d69894500dff85aca9ba9868610 100644
 --- a/Source/WebKit/WebProcess/WebPage/WebPage.cpp
 +++ b/Source/WebKit/WebProcess/WebPage/WebPage.cpp
 @@ -27,6 +27,9 @@
@@ -328230,7 +328857,21 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..4f8523ca88b57eb5352aa0cd2b429c97
      completionHandler(coreFrame->loader().shouldClose());
  }
  
-@@ -3269,11 +3317,78 @@ WebPage* WebPage::fromCorePage(Page& page)
+@@ -3232,7 +3280,13 @@ void WebPage::goToBackForwardItem(GoToBackForwardItemParameters&& parameters, Co
+         targetLocalFrame->loader().setRedirectedRequestForContinuingHistoryLoad(WTF::move(parameters.redirectedRequest));
+         auto redirectedRequestScope = makeScopeExit([targetLocalFrame] {
+             targetLocalFrame->loader().setRedirectedRequestForContinuingHistoryLoad(std::nullopt);
++#if USE(SUMMIT)
++            targetLocalFrame->loader().setRequesterForContinuingHistoryLoadHaiku(std::nullopt);
++#endif
+         });
++#if USE(SUMMIT)
++        targetLocalFrame->loader().setRequesterForContinuingHistoryLoadHaiku(WTF::move(parameters.requester));
++#endif
+         protect(corePage())->goToItem(*targetLocalFrame, item, parameters.backForwardType, parameters.shouldTreatAsContinuingLoad, parameters.shouldRestoreFromBackForwardCache, [weakTargetLocalFrame = WeakPtr { *targetLocalFrame }, item, navigationID = parameters.navigationID, completionHandler = WTF::move(completionHandler)] mutable {
+             RefPtr targetLocalFrame = weakTargetLocalFrame;
+             if (!targetLocalFrame) {
+@@ -3269,11 +3323,78 @@ WebPage* WebPage::fromCorePage(Page& page)
      return client.isEmptyChromeClient() ? nullptr : downcast<WebChromeClient>(client).page();
  }
  
@@ -328309,7 +328950,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..4f8523ca88b57eb5352aa0cd2b429c97
      m_viewSize = viewSize;
      RefPtr view = protect(protect(corePage())->mainFrame())->virtualView();
      if (!view) {
-@@ -3284,6 +3399,16 @@ void WebPage::setSize(const WebCore::IntSize& viewSize)
+@@ -3284,6 +3405,16 @@ void WebPage::setSize(const WebCore::IntSize& viewSize)
      view->resize(viewSize);
      protect(drawingArea())->setNeedsDisplay();
  
@@ -328326,7 +328967,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..4f8523ca88b57eb5352aa0cd2b429c97
  #if ENABLE(ACCESSIBILITY_ISOLATED_TREE)
      cacheAXSize(m_viewSize);
  #endif
-@@ -3302,8 +3427,23 @@ void WebPage::drawRect(GraphicsContext& graphicsContext, const IntRect& rect)
+@@ -3302,8 +3433,23 @@ void WebPage::drawRect(GraphicsContext& graphicsContext, const IntRect& rect)
      GraphicsContextStateSaver stateSaver(graphicsContext);
      graphicsContext.clip(rect);
  
@@ -328350,7 +328991,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..4f8523ca88b57eb5352aa0cd2b429c97
  #if PLATFORM(GTK) || PLATFORM(WIN) || PLATFORM(PLAYSTATION) || PLATFORM(WPE)
      if (!m_page->settings().acceleratedCompositingEnabled() && m_page->inspectorController().enabled() && m_page->inspectorController().shouldShowOverlay()) {
          graphicsContext.beginTransparencyLayer(1);
-@@ -3461,9 +3601,17 @@ void WebPage::didScalePageInViewCoordinates(double scale, const IntPoint& origin
+@@ -3461,9 +3607,17 @@ void WebPage::didScalePageInViewCoordinates(double scale, const IntPoint& origin
      RefPtr frameView = localMainFrameView();
      if (!frameView)
          return;
@@ -328368,7 +329009,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..4f8523ca88b57eb5352aa0cd2b429c97
  
      didScalePage(scale, adjustedOrigin);
  }
-@@ -3612,6 +3760,10 @@ void WebPage::setUseFixedLayout(bool fixed)
+@@ -3612,6 +3766,10 @@ void WebPage::setUseFixedLayout(bool fixed)
      view->setUseFixedLayout(fixed);
      if (!fixed)
          setFixedLayoutSize(IntSize());
@@ -328379,7 +329020,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..4f8523ca88b57eb5352aa0cd2b429c97
  
      send(Messages::WebPageProxy::UseFixedLayoutDidChange(fixed));
  }
-@@ -3738,7 +3890,14 @@ void WebPage::viewportPropertiesDidChange(const ViewportArguments& viewportArgum
+@@ -3738,7 +3896,14 @@ void WebPage::viewportPropertiesDidChange(const ViewportArguments& viewportArgum
          int minimumLayoutFallbackWidth = std::max<int>(settings.layoutFallbackWidth(), m_viewSize.width());
          ViewportAttributes attr = computeViewportAttributes(viewportArguments, minimumLayoutFallbackWidth, deviceWidth, deviceHeight, 1, m_viewSize);
          setFixedLayoutSize(roundedIntSize(attr.layoutSize));
@@ -328394,7 +329035,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..4f8523ca88b57eb5352aa0cd2b429c97
      }
  #else
      UNUSED_PARAM(viewportArguments);
-@@ -3749,9 +3908,20 @@ void WebPage::viewportPropertiesDidChange(const ViewportArguments& viewportArgum
+@@ -3749,9 +3914,20 @@ void WebPage::viewportPropertiesDidChange(const ViewportArguments& viewportArgum
  
  FloatSize WebPage::screenSizeForFingerprintingProtections(const LocalFrame& frame, FloatSize defaultSize) const
  {
@@ -328415,7 +329056,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..4f8523ca88b57eb5352aa0cd2b429c97
  
      // The view size including scrollbars, not the zoomed unobscuredContentRectIncludingScrollbars(), since
      // letting the zoom through would leak the value we're hiding here.
-@@ -4265,9 +4435,23 @@ void WebPage::pageDidScroll()
+@@ -4265,9 +4441,23 @@ void WebPage::pageDidScroll()
  
  void WebPage::pageStoppedScrolling()
  {
@@ -328439,7 +329080,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..4f8523ca88b57eb5352aa0cd2b429c97
  }
  
  void WebPage::setHasActiveAnimatedScrolls(bool hasActiveAnimatedScrolls)
-@@ -4335,6 +4519,18 @@ void WebPage::unfreezeLayerTree(LayerTreeFreezeReason reason)
+@@ -4335,6 +4525,18 @@ void WebPage::unfreezeLayerTree(LayerTreeFreezeReason reason)
      m_layerTreeFreezeReasons.remove(reason);
      WEBPAGE_RELEASE_LOG_FORWARDABLE(ProcessSuspension, WebPageUnfreezeLayerTree, static_cast<unsigned>(reason), m_layerTreeFreezeReasons.toRaw(), oldReasons);
      updateDrawingAreaLayerTreeFreezeState();
@@ -328458,7 +329099,40 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..4f8523ca88b57eb5352aa0cd2b429c97
  }
  
  void WebPage::updateDrawingAreaLayerTreeFreezeState()
-@@ -4787,6 +4983,42 @@ void WebPage::dispatchWheelEventWithoutScrolling(FrameIdentifier frameID, Ref<We
+@@ -4622,11 +4824,11 @@ void WebPage::mouseEvent(FrameIdentifier frameID, Ref<WebMouseEvent>&& mouseEven
+ #endif
+ }
+ 
+-void WebPage::mouseDidLeaveLocalRoot(FrameIdentifier frameID)
++void WebPage::mouseDidLeaveLocalRoot(FrameIdentifier frameID, bool pointerIsInDescendantFrame)
+ {
+     RefPtr frame = WebProcess::singleton().webFrame(frameID);
+     if (RefPtr localFrame = frame ? frame->coreLocalFrame() : nullptr)
+-        localFrame->eventHandler().mouseDidLeaveLocalRoot();
++        localFrame->eventHandler().mouseDidLeaveLocalRoot(pointerIsInDescendantFrame);
+ }
+ 
+ void WebPage::setLastKnownMousePosition(WebCore::FrameIdentifier frameID, const DoublePoint& eventPoint, const DoublePoint& globalPoint, std::optional<WebCore::LastKnownMousePositionSource>&& source)
+@@ -4767,6 +4969,18 @@ std::pair<HandleUserInputEventResult, OptionSet<EventHandling>> WebPage::wheelEv
+     return { result, handling };
+ }
+ 
++#if USE(SUMMIT) && PLATFORM(WPE)
++void WebPage::handleWheelEventDeclinedByRemoteFrameHaiku(FrameIdentifier frameID, Ref<WebWheelEvent>&& event, FrameIdentifier declinedFrameID, CompletionHandler<void(bool)>&& completionHandler)
++{
++    EventHandler::setWheelDeclinedByRemoteFrameHaiku(declinedFrameID);
++    auto declinedScope = makeScopeExit([] {
++        EventHandler::setWheelDeclinedByRemoteFrameHaiku(std::nullopt);
++    });
++    auto [result, _] = wheelEvent(frameID, event, { WheelEventProcessingSteps::SynchronousScrolling, WheelEventProcessingSteps::BlockingDOMEventDispatch });
++    completionHandler(result.wasHandled());
++}
++#endif
++
+ #if PLATFORM(IOS_FAMILY)
+ void WebPage::dispatchWheelEventWithoutScrolling(FrameIdentifier frameID, Ref<WebWheelEvent>&& wheelEventRef, CompletionHandler<void(bool, std::optional<RemoteUserInputEventData>)>&& completionHandler)
+ {
+@@ -4787,6 +5001,42 @@ void WebPage::dispatchWheelEventWithoutScrolling(FrameIdentifier frameID, Ref<We
  
  void WebPage::keyEvent(FrameIdentifier frameID, Ref<WebKeyboardEvent>&& keyboardEventRefMoveIn, CompletionHandler<void(bool)>&& completionHandler)
  {
@@ -328501,7 +329175,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..4f8523ca88b57eb5352aa0cd2b429c97
      const Ref keyboardEvent = WTF::move(keyboardEventRefMoveIn);
      SetForScope userIsInteractingChange { m_userIsInteracting, true };
  
-@@ -5148,6 +5380,9 @@ void WebPage::connectInspector(Inspector::FrontendChannel::ConnectionType connec
+@@ -5148,6 +5398,9 @@ void WebPage::connectInspector(Inspector::FrontendChannel::ConnectionType connec
  void WebPage::disconnectInspector()
  {
      ensureInspectorTarget()->disconnect();
@@ -328511,7 +329185,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..4f8523ca88b57eb5352aa0cd2b429c97
  }
  
  void WebPage::sendMessageToTargetBackend(const String& message)
-@@ -5353,6 +5588,11 @@ void WebPage::setActivityState(OptionSet<ActivityState> activityState, ActivityS
+@@ -5353,6 +5606,11 @@ void WebPage::setActivityState(OptionSet<ActivityState> activityState, ActivityS
  
      ASSERT_WITH_MESSAGE(m_page, "setActivityState called on %" PRIu64 " but WebCore page was null", identifier().toUInt64());
      if (RefPtr page = m_page) {
@@ -328523,7 +329197,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..4f8523ca88b57eb5352aa0cd2b429c97
          SetForScope currentlyChangingActivityState { m_lastActivityStateChanges, changed };
          page->setActivityState(activityState);
      }
-@@ -5465,7 +5705,17 @@ void WebPage::setUserAgent(String&& userAgent)
+@@ -5465,7 +5723,17 @@ void WebPage::setUserAgent(String&& userAgent)
  
  void WebPage::setHasCustomUserAgent(bool hasCustomUserAgent)
  {
@@ -328541,7 +329215,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..4f8523ca88b57eb5352aa0cd2b429c97
  }
  
  void WebPage::suspendActiveDOMObjectsAndAnimations()
-@@ -5478,6 +5728,21 @@ void WebPage::resumeActiveDOMObjectsAndAnimations()
+@@ -5478,6 +5746,21 @@ void WebPage::resumeActiveDOMObjectsAndAnimations()
      protect(corePage())->resumeActiveDOMObjectsAndAnimations();
  }
  
@@ -328563,7 +329237,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..4f8523ca88b57eb5352aa0cd2b429c97
  void WebPage::suspend(CompletionHandler<void(bool)>&& completionHandler)
  {
      RefPtr page = m_page;
-@@ -5575,6 +5840,11 @@ void WebPage::runJavaScript(WebFrame* frame, RunJavaScriptParameters&& parameter
+@@ -5575,6 +5858,11 @@ void WebPage::runJavaScript(WebFrame* frame, RunJavaScriptParameters&& parameter
          completionHandler(makeUnexpected(ExceptionDetails { "Unable to execute JavaScript: Target frame could not be found in the page"_s, 0, 0, ExceptionDetails::Type::InvalidTargetFrame }));
          return;
      }
@@ -328575,7 +329249,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..4f8523ca88b57eb5352aa0cd2b429c97
  
      RefPtr world = m_userContentController->worldForIdentifier(worldIdentifier);
      if (!world) {
-@@ -5886,6 +6156,17 @@ void WebPage::adjustSettingsForLockdownMode(Settings& settings, const WebPrefere
+@@ -5886,6 +6174,17 @@ void WebPage::adjustSettingsForLockdownMode(Settings& settings, const WebPrefere
      settings.disableUnstableFeaturesForModernWebKit();
      Settings::disableGlobalUnstableFeaturesForModernWebKit();
      settings.disableFeaturesForLockdownMode();
@@ -328593,7 +329267,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..4f8523ca88b57eb5352aa0cd2b429c97
  
      // Though these settings are still unstable, the web process must stay in sync with the UI process to avoid state mismatches.
      if (originalSiteIsolationEnabled)
-@@ -5893,7 +6174,9 @@ void WebPage::adjustSettingsForLockdownMode(Settings& settings, const WebPrefere
+@@ -5893,7 +6192,9 @@ void WebPage::adjustSettingsForLockdownMode(Settings& settings, const WebPrefere
      if (originalUseUIProcessForBackForwardItemLoading)
          settings.setUseUIProcessForBackForwardItemLoading(true);
  
@@ -328604,7 +329278,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..4f8523ca88b57eb5352aa0cd2b429c97
      if (settings.downloadableBinaryFontTrustedTypes() != DownloadableBinaryFontTrustedTypes::None) {
          auto downloadableBinaryFontTrustedTypes = DownloadableBinaryFontTrustedTypes::Restricted;
  #if HAVE(CTFONTMANAGER_CREATEMEMORYSAFEFONTDESCRIPTORFROMDATA)
-@@ -5922,7 +6205,7 @@ void WebPage::updateSettings(const WebPreferencesStore& store, Settings& setting
+@@ -5922,7 +6223,7 @@ void WebPage::updateSettings(const WebPreferencesStore& store, Settings& setting
  {
      updateSettingsGenerated(store, settings);
  
@@ -328613,7 +329287,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..4f8523ca88b57eb5352aa0cd2b429c97
      if (!settings.acceleratedCompositingEnabled()) {
          RELEASE_LOG(Layers, "updateSettings: acceleratedCompositingEnabled setting was false. WebKit cannot function in this mode; changing setting to true");
          settings.setAcceleratedCompositingEnabled(true);
-@@ -6160,15 +6443,25 @@ void WebPage::didUpdateRendering(OptionSet<DidUpdateRenderingFlags> flags)
+@@ -6160,15 +6461,25 @@ void WebPage::didUpdateRendering(OptionSet<DidUpdateRenderingFlags> flags)
  #endif
      }
  
@@ -328643,7 +329317,38 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..4f8523ca88b57eb5352aa0cd2b429c97
  }
  
  bool WebPage::shouldTriggerRenderingUpdate(unsigned rescheduledRenderingUpdateCount) const
-@@ -7116,6 +7409,40 @@ void WebPage::didReceiveGeolocationPermissionDecision(GeolocationIdentifier geol
+@@ -6530,14 +6841,16 @@ NotificationPermissionRequestManager* WebPage::notificationPermissionRequestMana
+ #if ENABLE(DRAG_SUPPORT)
+ 
+ #if PLATFORM(GTK) || PLATFORM(WPE)
+-void WebPage::performDragControllerAction(DragControllerAction action, const IntPoint& clientPosition, const IntPoint& globalPosition, OptionSet<DragOperation> draggingSourceOperationMask, SelectionData&& selectionData, OptionSet<DragApplicationFlags> flags, CompletionHandler<void(std::optional<DragOperation>, DragHandlingMethod, bool, unsigned, IntRect, IntRect, std::optional<RemoteUserInputEventData>)>&& completionHandler)
++void WebPage::performDragControllerAction(std::optional<FrameIdentifier> frameID, DragControllerAction action, const IntPoint& clientPosition, const IntPoint& globalPosition, OptionSet<DragOperation> draggingSourceOperationMask, SelectionData&& selectionData, OptionSet<DragApplicationFlags> flags, CompletionHandler<void(std::optional<DragOperation>, DragHandlingMethod, bool, unsigned, IntRect, IntRect, std::optional<RemoteUserInputEventData>)>&& completionHandler)
+ {
+     if (!m_page)
+         return completionHandler(std::nullopt, DragHandlingMethod::None, false, 0, { }, { }, std::nullopt);
+ 
+-    RefPtr localMainFrame = this->localMainFrame();
++    // With site isolation, the frame of this process the drag is over.
++    RefPtr webFrame = frameID ? WebProcess::singleton().webFrame(*frameID) : &mainWebFrame();
++    RefPtr localMainFrame = webFrame ? webFrame->coreLocalFrame() : nullptr;
+     if (!localMainFrame)
+-        return;
++        return completionHandler(std::nullopt, DragHandlingMethod::None, false, 0, { }, { }, std::nullopt);
+ 
+     DragData dragData(&selectionData, clientPosition, globalPosition, draggingSourceOperationMask, flags, anyDragDestinationAction(), m_identifier);
+     switch (action) {
+@@ -6554,7 +6867,9 @@ void WebPage::performDragControllerAction(DragControllerAction action, const Int
+         return completionHandler(std::nullopt, DragHandlingMethod::None, false, 0, { }, { }, std::nullopt);
+ 
+     case DragControllerAction::PerformDragOperation: {
+-        m_page->dragController().performDragOperation(WTF::move(dragData), *localMainFrame);
++        auto dropTarget = m_page->dragController().performDragOperation(WTF::move(dragData), *localMainFrame);
++        if (std::holds_alternative<RemoteUserInputEventData>(dropTarget))
++            return completionHandler(std::nullopt, DragHandlingMethod::None, false, 0, { }, { }, std::get<RemoteUserInputEventData>(dropTarget));
+         return completionHandler(std::nullopt, DragHandlingMethod::None, false, 0, { }, { }, std::nullopt);
+     }
+     }
+@@ -7116,6 +7431,40 @@ void WebPage::didReceiveGeolocationPermissionDecision(GeolocationIdentifier geol
  
  #if ENABLE(MEDIA_STREAM)
  
@@ -328684,7 +329389,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..4f8523ca88b57eb5352aa0cd2b429c97
  void WebPage::userMediaAccessWasGranted(UserMediaRequestIdentifier userMediaID, WebCore::CaptureDevice&& audioDevice, WebCore::CaptureDevice&& videoDevice, WebCore::MediaDeviceHashSalts&& mediaDeviceIdentifierHashSalts, Vector<SandboxExtension::Handle>&& handles, CompletionHandler<void()>&& completionHandler)
  {
      SandboxExtension::consumePermanently(handles);
-@@ -7910,8 +8237,12 @@ void WebPage::paintRemoteFrameContents(FrameIdentifier frameID, const IntRect& r
+@@ -7910,8 +8259,12 @@ void WebPage::paintRemoteFrameContents(FrameIdentifier frameID, const IntRect& r
  {
  #if ENABLE(GPU_PROCESS)
      // Painting remote frames supported only for snapshot purposes.
@@ -328698,7 +329403,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..4f8523ca88b57eb5352aa0cd2b429c97
      // A frame can be painted more than once, as one straddling a page break is when printing. Each
      // placeholder draws the frame where it was painted, under the clip it was painted with, so the
      // frame records once, covering every part that was painted, at the largest scale it was painted at.
-@@ -8458,6 +8789,13 @@ void WebPage::didChangeOrMoveSelection(LocalFrame& frame)
+@@ -8458,6 +8811,13 @@ void WebPage::didChangeOrMoveSelection(LocalFrame& frame)
  {
      didChangeSelectionOrOverflowScrollPosition();
  
@@ -328712,7 +329417,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..4f8523ca88b57eb5352aa0cd2b429c97
      if (m_userIsInteracting && frame.selection().isRange())
          m_userInteractionsSincePageTransition.add(UserInteractionFlag::SelectedRange);
  
-@@ -9060,6 +9398,10 @@ static void setUseDynamicViewportUnitsAsDefaultIfNeeded(LocalFrame* frame)
+@@ -9060,6 +9420,10 @@ static void setUseDynamicViewportUnitsAsDefaultIfNeeded(LocalFrame* frame)
  
  void WebPage::didCommitLoad(WebFrame* frame)
  {
@@ -328723,7 +329428,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..4f8523ca88b57eb5352aa0cd2b429c97
  #if ENABLE(UI_SIDE_COMPOSITING)
      // Lets updateVisibleContentRects() throw away visible rect updates the UI process queued before this
      // navigation. With UI-side compositing off at runtime there are no transactions, but there are no visible
-@@ -9077,6 +9419,13 @@ void WebPage::didCommitLoad(WebFrame* frame)
+@@ -9077,6 +9441,13 @@ void WebPage::didCommitLoad(WebFrame* frame)
      dismissVolumetricScenesForDetachedElements();
  #endif
  
@@ -328737,7 +329442,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..4f8523ca88b57eb5352aa0cd2b429c97
      if (frame->isMainFrame())
          m_textManipulationIncludesSubframes = false;
      else if (m_textManipulationIncludesSubframes)
-@@ -9140,6 +9489,15 @@ void WebPage::didCommitLoad(WebFrame* frame)
+@@ -9140,6 +9511,15 @@ void WebPage::didCommitLoad(WebFrame* frame)
              scalePage(1, IntPoint());
      }
  
@@ -328753,7 +329458,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..4f8523ca88b57eb5352aa0cd2b429c97
      // This timer can race with loading and clobber the scroll position saved on the current history item.
      m_pageScrolledHysteresis.cancel();
  
-@@ -9408,7 +9766,7 @@ void WebPage::loadAndDecodeImage(WebCore::ResourceRequest&& request, std::option
+@@ -9408,7 +9788,7 @@ void WebPage::loadAndDecodeImage(WebCore::ResourceRequest&& request, std::option
      });
  }
  
@@ -328762,7 +329467,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..4f8523ca88b57eb5352aa0cd2b429c97
  void WebPage::flushPendingThemeColorChange()
  {
      if (!m_pendingThemeColorChange)
-@@ -9678,6 +10036,17 @@ void WebPage::didChangeScrollOffsetForFrame(LocalFrame& frame)
+@@ -9678,6 +10058,17 @@ void WebPage::didChangeScrollOffsetForFrame(LocalFrame& frame)
          return;
  
      updateMainFrameScrollOffsetPinning();
@@ -328781,7 +329486,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..4f8523ca88b57eb5352aa0cd2b429c97
  
  void WebPage::postMessage(const String& messageName, API::Object* messageBody)
 diff --git a/Source/WebKit/WebProcess/WebPage/WebPage.h b/Source/WebKit/WebProcess/WebPage/WebPage.h
-index d303785b6c6536e462531495bfb9783b6d69877f..9e4b575bfa3007cc8b3d3d726b297e93f9cdf702 100644
+index d303785b6c6536e462531495bfb9783b6d69877f..c0719b03f100c1eecd07420957226550896abd05 100644
 --- a/Source/WebKit/WebProcess/WebPage/WebPage.h
 +++ b/Source/WebKit/WebProcess/WebPage/WebPage.h
 @@ -25,6 +25,10 @@
@@ -328817,7 +329522,7 @@ index d303785b6c6536e462531495bfb9783b6d69877f..9e4b575bfa3007cc8b3d3d726b297e93
  class CachedPage;
  class CaptureDevice;
  class DocumentLoader;
-@@ -990,6 +1001,85 @@ public:
+@@ -990,6 +1001,88 @@ public:
      bool suspendForProcessSwap();
  
      void sendSetWindowFrame(const WebCore::FloatRect&);
@@ -328830,6 +329535,9 @@ index d303785b6c6536e462531495bfb9783b6d69877f..9e4b575bfa3007cc8b3d3d726b297e93
 +    // passed on by the UI process from the frame's process
 +    // (WebPageRemoteFramesHaiku.cpp).
 +    void remoteFrameSurfaceResetHaiku(WebCore::LayerHostingContextIdentifier, bool clear);
++    // A wheel event over the cross-site iframe declinedFrame that its process
++    // did not use: the iframe's embedder gets it, as from a frame it renders.
++    void handleWheelEventDeclinedByRemoteFrameHaiku(WebCore::FrameIdentifier, Ref<WebWheelEvent>&&, WebCore::FrameIdentifier declinedFrame, CompletionHandler<void(bool)>&&);
 +    void remoteFrameDMABufBufferHaiku(WebCore::LayerHostingContextIdentifier, RendererBufferIdentifier, WebCore::DMABufBufferAttributes&&);
 +    void remoteFrameSHMBufferHaiku(WebCore::LayerHostingContextIdentifier, RendererBufferIdentifier, WebCore::ShareableBitmapHandle&&);
 +    void remoteFrameDestroyBufferHaiku(WebCore::LayerHostingContextIdentifier, RendererBufferIdentifier);
@@ -328903,7 +329611,16 @@ index d303785b6c6536e462531495bfb9783b6d69877f..9e4b575bfa3007cc8b3d3d726b297e93
  
      double textZoomFactor() const;
      void didSetTextZoomFactor(double);
-@@ -1931,7 +2021,7 @@ public:
+@@ -1560,7 +1653,7 @@ public:
+     void restoreSelectionInFocusedEditableElement();
+ 
+ #if ENABLE(DRAG_SUPPORT) && (PLATFORM(GTK) || PLATFORM(WPE))
+-    void performDragControllerAction(DragControllerAction, const WebCore::IntPoint& clientPosition, const WebCore::IntPoint& globalPosition, OptionSet<WebCore::DragOperation> draggingSourceOperationMask, WebCore::SelectionData&&, OptionSet<WebCore::DragApplicationFlags>, CompletionHandler<void(std::optional<WebCore::DragOperation>, WebCore::DragHandlingMethod, bool, unsigned, WebCore::IntRect, WebCore::IntRect, std::optional<WebCore::RemoteUserInputEventData>)>&&);
++    void performDragControllerAction(std::optional<WebCore::FrameIdentifier>, DragControllerAction, const WebCore::IntPoint& clientPosition, const WebCore::IntPoint& globalPosition, OptionSet<WebCore::DragOperation> draggingSourceOperationMask, WebCore::SelectionData&&, OptionSet<WebCore::DragApplicationFlags>, CompletionHandler<void(std::optional<WebCore::DragOperation>, WebCore::DragHandlingMethod, bool, unsigned, WebCore::IntRect, WebCore::IntRect, std::optional<WebCore::RemoteUserInputEventData>)>&&);
+ #endif
+ 
+ #if ENABLE(DRAG_SUPPORT) && !PLATFORM(GTK) && !PLATFORM(WPE)
+@@ -1931,7 +2024,7 @@ public:
  #endif
  
      void themeColorChanged() { m_pendingThemeColorChange = true; }
@@ -328912,7 +329629,7 @@ index d303785b6c6536e462531495bfb9783b6d69877f..9e4b575bfa3007cc8b3d3d726b297e93
      void flushPendingThemeColorChange();
  #endif
  
-@@ -2014,7 +2104,7 @@ public:
+@@ -2014,7 +2107,7 @@ public:
  #if ENABLE(WK_WEB_EXTENSIONS)
      WebExtensionControllerProxy* webExtensionControllerProxy() const
      {
@@ -328921,7 +329638,16 @@ index d303785b6c6536e462531495bfb9783b6d69877f..9e4b575bfa3007cc8b3d3d726b297e93
          return m_webExtensionController.get();
  #else
          return nullptr;
-@@ -2683,6 +2773,13 @@ private:
+@@ -2595,7 +2688,7 @@ private:
+ 
+     void setLastKnownMousePosition(WebCore::FrameIdentifier, const WebCore::DoublePoint&, const WebCore::DoublePoint&, std::optional<WebCore::LastKnownMousePositionSource>&& = std::nullopt);
+     void mousePointerDidDisappear();
+-    void mouseDidLeaveLocalRoot(WebCore::FrameIdentifier);
++    void mouseDidLeaveLocalRoot(WebCore::FrameIdentifier, bool pointerIsInDescendantFrame);
+     void dispatchFakeMouseMoveEventInFrame(WebCore::FrameIdentifier, const WebCore::DoublePoint&, const WebCore::DoublePoint&);
+ 
+     RefPtr<WebCore::SecurityOrigin> potentialTapSecurityOrigin(const WebCore::LocalFrame&) const;
+@@ -2683,6 +2776,13 @@ private:
      void runJavaScript(WebFrame*, RunJavaScriptParameters&&, ContentWorldIdentifier, bool, CompletionHandler<void(RunJavaScriptResult&&)>&&);
      void runJavaScriptInFrameInScriptWorld(RunJavaScriptParameters&&, std::optional<WebCore::FrameIdentifier>, const ContentWorldData&, bool, CompletionHandler<void(RunJavaScriptResult&&)>&&);
      void clearContentWorld(ContentWorldIdentifier, CompletionHandler<void()>&&);
@@ -328935,7 +329661,7 @@ index d303785b6c6536e462531495bfb9783b6d69877f..9e4b575bfa3007cc8b3d3d726b297e93
      void getAccessibilityTreeData(CompletionHandler<void(const std::optional<IPC::SharedBufferReference>&)>&&);
      void updateRenderingWithForcedRepaint(CompletionHandler<void()>&&);
      void takeSnapshot(std::optional<WebCore::FrameIdentifier> rootFrameID, WebCore::IntRect snapshotRect, WebCore::IntSize bitmapSize, SnapshotOptions, CompletionHandler<void(std::optional<ImageBufferBackendHandle>&&, WebCore::Headroom)>&&);
-@@ -2806,6 +2903,15 @@ private:
+@@ -2806,6 +2906,15 @@ private:
      void didReceiveGeolocationPermissionDecision(GeolocationIdentifier, const String& authorizationToken, WebCore::AccuracyMode);
  
  #if ENABLE(MEDIA_STREAM)
@@ -328951,7 +329677,7 @@ index d303785b6c6536e462531495bfb9783b6d69877f..9e4b575bfa3007cc8b3d3d726b297e93
      void userMediaAccessWasGranted(WebCore::UserMediaRequestIdentifier, WebCore::CaptureDevice&& audioDeviceUID, WebCore::CaptureDevice&& videoDeviceUID, WebCore::MediaDeviceHashSalts&& mediaDeviceIdentifierHashSalt, Vector<SandboxExtensionHandle>&&, CompletionHandler<void()>&&);
      void userMediaAccessWasDenied(WebCore::UserMediaRequestIdentifier, uint64_t reason, String&& message, WebCore::MediaConstraintType);
  #endif
-@@ -3188,6 +3294,10 @@ private:
+@@ -3188,6 +3297,10 @@ private:
  
  #if USE(ATSPI)
      const RefPtr<WebCore::AccessibilityRootAtspi> m_accessibilityRootObject;
@@ -328962,7 +329688,7 @@ index d303785b6c6536e462531495bfb9783b6d69877f..9e4b575bfa3007cc8b3d3d726b297e93
  #endif
  
  #if USE(GRAPHICS_LAYER_TEXTURE_MAPPER) || USE(GRAPHICS_LAYER_WC)
-@@ -3264,8 +3374,31 @@ private:
+@@ -3264,8 +3377,31 @@ private:
  
      const Ref<WebUserContentController> m_userContentController;
  
@@ -328997,9 +329723,18 @@ index d303785b6c6536e462531495bfb9783b6d69877f..9e4b575bfa3007cc8b3d3d726b297e93
  
      const UniqueRef<WebScreenOrientationManager> m_screenOrientationManager;
 diff --git a/Source/WebKit/WebProcess/WebPage/WebPage.messages.in b/Source/WebKit/WebProcess/WebPage/WebPage.messages.in
-index 519835784c5e7a430f8db02f176af9fbe34c6475..97e5afee99ec9d83151c8283968670aac86469de 100644
+index 519835784c5e7a430f8db02f176af9fbe34c6475..683337037733e6dbbfed60c8235579b8dec00d77 100644
 --- a/Source/WebKit/WebProcess/WebPage/WebPage.messages.in
 +++ b/Source/WebKit/WebProcess/WebPage/WebPage.messages.in
+@@ -68,7 +68,7 @@ messages -> WebPage WantsAsyncDispatchMessage {
+     MouseEvent(WebCore::FrameIdentifier frameID, Ref<WebKit::WebMouseEvent> event, std::optional<Vector<WebKit::SandboxExtensionHandle>> sandboxExtensions) -> (bool handled, struct std::optional<WebCore::RemoteUserInputEventData> remoteUserInputEventData)
+     SetLastKnownMousePosition(WebCore::FrameIdentifier frameID, WebCore::DoublePoint eventPoint, WebCore::DoublePoint globalPoint, enum:uint8_t std::optional<WebCore::LastKnownMousePositionSource> source);
+     MousePointerDidDisappear();
+-    MouseDidLeaveLocalRoot(WebCore::FrameIdentifier frameID)
++    MouseDidLeaveLocalRoot(WebCore::FrameIdentifier frameID, bool pointerIsInDescendantFrame)
+     DispatchFakeMouseMoveEventInFrame(WebCore::FrameIdentifier frameID, WebCore::DoublePoint eventPoint, WebCore::DoublePoint globalPoint)
+ 
+ #if PLATFORM(COCOA)
 @@ -306,6 +306,11 @@ messages -> WebPage WantsAsyncDispatchMessage {
  #endif
  
@@ -329012,6 +329747,15 @@ index 519835784c5e7a430f8db02f176af9fbe34c6475..97e5afee99ec9d83151c8283968670aa
  
      ClearContentWorld(WebKit::ContentWorldIdentifier worldIdentifier) -> ()
  
+@@ -431,7 +436,7 @@ messages -> WebPage WantsAsyncDispatchMessage {
+ 
+     # Drag and drop.
+ #if (PLATFORM(GTK) || PLATFORM(WPE)) && ENABLE(DRAG_SUPPORT)
+-    PerformDragControllerAction(enum:uint8_t WebKit::DragControllerAction action, WebCore::IntPoint clientPosition, WebCore::IntPoint globalPosition, OptionSet<WebCore::DragOperation> draggingSourceOperationMask, WebCore::SelectionData selection, OptionSet<WebCore::DragApplicationFlags> flags) -> (enum:uint8_t std::optional<WebCore::DragOperation> dragOperation, enum:uint8_t WebCore::DragHandlingMethod dragHandlingMethod, bool mouseIsOverFileInput, unsigned numberOfItemsToBeAccepted, WebCore::IntRect insertionRect, WebCore::IntRect editableElementRect, struct std::optional<WebCore::RemoteUserInputEventData> remoteUserInputEventData)
++    PerformDragControllerAction(std::optional<WebCore::FrameIdentifier> frameID, enum:uint8_t WebKit::DragControllerAction action, WebCore::IntPoint clientPosition, WebCore::IntPoint globalPosition, OptionSet<WebCore::DragOperation> draggingSourceOperationMask, WebCore::SelectionData selection, OptionSet<WebCore::DragApplicationFlags> flags) -> (enum:uint8_t std::optional<WebCore::DragOperation> dragOperation, enum:uint8_t WebCore::DragHandlingMethod dragHandlingMethod, bool mouseIsOverFileInput, unsigned numberOfItemsToBeAccepted, WebCore::IntRect insertionRect, WebCore::IntRect editableElementRect, struct std::optional<WebCore::RemoteUserInputEventData> remoteUserInputEventData)
+ #endif
+ #if !PLATFORM(GTK) && !PLATFORM(WPE) && ENABLE(DRAG_SUPPORT)
+     PerformDragControllerAction(std::optional<WebCore::FrameIdentifier> frameID, enum:uint8_t WebKit::DragControllerAction action, WebCore::DragData dragData) -> (enum:uint8_t std::optional<WebCore::DragOperation> dragOperation, enum:uint8_t WebCore::DragHandlingMethod dragHandlingMethod, bool mouseIsOverFileInput, unsigned numberOfItemsToBeAccepted, WebCore::IntRect insertionRect, WebCore::IntRect editableElementRect, struct std::optional<WebCore::RemoteUserInputEventData> remoteUserInputEventData)
 @@ -530,6 +535,15 @@ messages -> WebPage WantsAsyncDispatchMessage {
  
  #if ENABLE(MEDIA_STREAM)
@@ -329028,7 +329772,7 @@ index 519835784c5e7a430f8db02f176af9fbe34c6475..97e5afee99ec9d83151c8283968670aa
      UserMediaAccessWasGranted(WebCore::UserMediaRequestIdentifier userMediaID, WebCore::CaptureDevice audioDevice, WebCore::CaptureDevice videoDevice, struct WebCore::MediaDeviceHashSalts mediaDeviceIdentifierHashSalts, Vector<WebKit::SandboxExtensionHandle> sandboxExtensionHandles) -> ()
      UserMediaAccessWasDenied(WebCore::UserMediaRequestIdentifier userMediaID, uint64_t reason, String messsage, enum:uint8_t WebCore::MediaConstraintType invalidConstraint)
      CaptureDevicesChanged()
-@@ -581,6 +595,34 @@ messages -> WebPage WantsAsyncDispatchMessage {
+@@ -581,6 +595,35 @@ messages -> WebPage WantsAsyncDispatchMessage {
  #endif
      DrawToPDF(std::optional<WebCore::FloatRect> rect, bool allowTransparentBackground) -> (RefPtr<WebCore::SharedBuffer> data)
  #endif
@@ -329049,6 +329793,7 @@ index 519835784c5e7a430f8db02f176af9fbe34c6475..97e5afee99ec9d83151c8283968670aa
 +#endif
 +#if USE(SUMMIT) && PLATFORM(WPE)
 +    RemoteFrameSurfaceResetHaiku(WebCore::LayerHostingContextIdentifier host, bool clear)
++    HandleWheelEventDeclinedByRemoteFrameHaiku(WebCore::FrameIdentifier frameID, Ref<WebKit::WebWheelEvent> event, WebCore::FrameIdentifier declinedFrameID) -> (bool handled)
 +    RemoteFrameDMABufBufferHaiku(WebCore::LayerHostingContextIdentifier host, WebKit::RendererBufferIdentifier bufferID, WebCore::DMABufBufferAttributes attributes)
 +    RemoteFrameSHMBufferHaiku(WebCore::LayerHostingContextIdentifier host, WebKit::RendererBufferIdentifier bufferID, WebCore::ShareableBitmapHandle handle)
 +    NestedRootFramePictureHaiku(WebCore::LayerHostingContextIdentifier host, WebCore::ShareableBitmapHandle picture) -> ()
@@ -329063,7 +329808,7 @@ index 519835784c5e7a430f8db02f176af9fbe34c6475..97e5afee99ec9d83151c8283968670aa
  #if PLATFORM(GTK)
      DrawPagesForPrinting(WebCore::FrameIdentifier frameID, struct WebKit::PrintInfo printInfo) -> (std::optional<WebCore::SharedMemory::Handle> data, WebCore::ResourceError error)
      DrawPagesForPrintingDuringDOMPrintOperation(WebCore::FrameIdentifier frameID, struct WebKit::PrintInfo printInfo) -> (std::optional<WebCore::SharedMemory::Handle> data, WebCore::ResourceError error) AllowedWhenWaitingForSyncReplyDuringUnboundedIPC
-@@ -666,6 +708,12 @@ messages -> WebPage WantsAsyncDispatchMessage {
+@@ -666,6 +709,12 @@ messages -> WebPage WantsAsyncDispatchMessage {
      SetWritingSuggestion(String text, struct WebKit::EditingRange selectionRange)
      ConfirmCompositionAsync()
  #endif
