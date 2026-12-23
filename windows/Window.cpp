@@ -312,9 +312,8 @@ void Window::navigate(std::string url)
         return;
     }
     editing = false;
-    // From its start: the site's name shows in a narrow window too.
-    SendMessageW(address, EM_SETSEL, 0, 0);
-    SendMessageW(address, EM_SCROLLCARET, 0, 0);
+    siteShown = {};
+    showSite();
     palette->leaveSite();
     app.typedWatch.Closed(tab()->id);
     tab()->navigate(std::move(url));
@@ -350,6 +349,27 @@ void Window::fillAddress(const std::wstring& value)
     filling = true;
     SetWindowTextW(address, value.c_str());
     filling = false;
+}
+
+void Window::showSite()
+{
+    RECT box {};
+    GetClientRect(address, &box);
+    std::pair now { windowText(address), int(box.right) };
+    if (editing || now == siteShown) return;
+    siteShown = std::move(now);
+    const auto& text = siteShown.first;
+    const auto to = [&](size_t place) {
+        SendMessageW(address, EM_SETSEL, place, place);
+        SendMessageW(address, EM_SCROLLCARET, 0, 0);
+    };
+    to(0);
+    const auto scheme = text.find(L"://");
+    if (scheme == text.npos) return;
+    const auto end = std::min(text.find_first_of(L"/?#", scheme + 3), text.size());
+    // The last letter of the name, or its port.
+    const auto place = SendMessageW(address, EM_POSFROMCHAR, end - 1, 0);
+    if (place == -1 || short(LOWORD(place)) + px(9) > box.right) to(end);
 }
 
 void Window::dismiss()
@@ -1092,6 +1112,7 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
             case EN_SETFOCUS: showBars(); editing = true; invalidate(); break;
             case EN_KILLFOCUS:
                 editing = false;
+                siteShown = {};
                 dismiss();
                 if (!closing) palette->leaveSite();
                 if (tab() && !closing) chrome();

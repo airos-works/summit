@@ -230,6 +230,7 @@ void Window::layoutAddress()
     }
     ReleaseDC(hwnd, dc);
     MoveWindow(address, left, addressRect.top + px(8), std::max(1, right - left), px(21), TRUE);
+    showSite();
 }
 
 // Protected video (#608). One notice at a time, for the selected tab.
@@ -322,6 +323,7 @@ void Window::chrome()
         const auto& shown = tab()->asked.empty() ? record.url : tab()->asked;
         auto value = shown == "summit:home" ? std::wstring() : wide(shown);
         if (value != windowText(address)) fillAddress(value);
+        showSite();
     }
     InvalidateRect(hwnd, &tabRow, FALSE);
     if (!IsRectEmpty(&sideRect)) InvalidateRect(hwnd, &sideRect, FALSE);

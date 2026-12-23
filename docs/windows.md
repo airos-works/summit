@@ -221,7 +221,7 @@ page's menu).
 
 ## Address field
 
-The address field follows the page that is shown.
+The address field follows the page that is shown. Where the site's name does not fit, its end shows.
 
 The list under the field has the rows of the other desktops, from the same rules
 ([browser-ui.md](browser-ui.md), #742): visited pages and bookmarks with their site icons, open tabs (**Switch to

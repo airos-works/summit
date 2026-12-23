@@ -483,6 +483,10 @@ struct Window {
     void noticeChanged(Tab&);
     void invalidate();
     void fillAddress(const std::wstring&);
+    // Scrolls the address, while nobody types in it, so that the end of the
+    // site's name shows: it says whose site it is.
+    void showSite();
+    std::pair<std::wstring, int> siteShown;
     void focusAddress();
     // The focus goes back to the page and the field shows its address.
     void leaveAddress();

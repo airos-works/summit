@@ -443,6 +443,12 @@ bool Tab::toOpenTab(WKNavigationActionRef action)
     return window.app.switchToOpenTab(urlString(adopt(WKURLRequestCopyURL(request.get())).get()), this);
 }
 
+// Windows keeps its own logic here and does not use src/core/PageAddress.h:
+// the engine's C API gives the committed address itself, and does not tell a
+// redirect, which PageAddress must know. The rules are the same: a tab's
+// address is that of the last committed page; only an address that a person
+// entered shows earlier, in the address field alone, until it arrives, is
+// stopped or gives way; a load that Summit starts for a page is the page's.
 std::string Tab::arrivedURL() const
 {
     if (!page) return {};
