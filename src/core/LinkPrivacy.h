@@ -63,7 +63,8 @@ public:
     // another site; nullopt when nothing is removed.
     std::optional<std::string> CleanNavigation(std::string_view url, std::string_view sourceURL) const;
     // Copy Clean Link: url without the parameters of both lists and the
-    // usual campaign parameters (utm_*), whatever the site.
+    // usual campaign parameters (utm_*), whatever the site, and without a user
+    // name and password. Nothing of these: url as it is, byte for byte.
     std::string CleanForSharing(std::string_view url) const;
     // A link through a known tracking redirector: where it goes (followed
     // through up to five redirectors), an http(s) address on another site
@@ -87,5 +88,9 @@ std::string PercentDecode(std::string_view);
 std::optional<std::string> Base64Decode(std::string_view);
 // Whether two addresses are on one site (registrable domain).
 bool SameSite(std::string_view a, std::string_view b);
+
+// Every copied or shared link that is to be clean goes through this one, also
+// before there are rules (null).
+std::string ForSharing(const Rules* rules, std::string_view url);
 
 } // namespace summit::linkprivacy

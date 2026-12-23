@@ -272,8 +272,7 @@ std::shared_ptr<const linkprivacy::Rules> LinkPrivacyService::Rules() const
 
 std::string LinkPrivacyService::CleanForSharing(const std::string& url) const
 {
-    auto rules = Rules();
-    return rules ? rules->CleanForSharing(url) : url;
+    return linkprivacy::ForSharing(Rules().get(), url);
 }
 
 LinkPrivacyService::Status LinkPrivacyService::CurrentStatus() const
