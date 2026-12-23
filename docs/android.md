@@ -146,6 +146,12 @@ cached branch protection flags before reusing a build directory. See
 [compiler hardening](hardening.md#allocator-and-compiler-hardening-457-458)
 for the arm64 interpreter exception and release APK checks.
 
+A changed recipe or patch in `tools/android/cerbero-recipes` is rebuilt by
+itself: cerbero compares a checksum of both. The engine needs the last patch
+of `gst-plugins-bad-1.0` (#811), so `build-deps.sh` and `check-hardening.py`
+stop a build whose MediaCodec plugin lacks it. They look for a text that only
+this patch has; when a later patch becomes necessary, change it in both.
+
 ### Android networking tests
 
 After building the x86_64 dependencies, start an x86_64 emulator and run

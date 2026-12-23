@@ -24,6 +24,10 @@ FORTIFIED = DEPS | {ENGINE, "libWPEWebDriver.so", "libsummit.so", "libtor.so"}
 MODULES = {"libWPEInjectedBundle.so", "libgioopenssl.so", "libgstcoreelements.so", "libgstgio.so",
            "libgstplayback.so", "libgstandroidmedia.so"}
 
+# A text only Summit's last patch of the plugin has (cerbero-recipes/
+# gst-plugins-bad-1.0). The engine must not ship with an older one (#811).
+PATCHED_PLUGIN = ("libgstandroidmedia.so", b"Failed to dequeue output buffer: %d")
+
 
 def check_manifest(apk, play_bundle=None):
     analyzer = Path(os.environ["ANDROID_HOME"]) / "cmdline-tools/latest/bin/apkanalyzer"
@@ -78,6 +82,8 @@ def check_library(path, arm64):
         yield "engine does not use the bundled zlib"
     if path.name == "libZ.so" and "[libZ.so]" not in info:
         yield "incorrect bundled zlib SONAME"
+    if path.name == PATCHED_PLUGIN[0] and PATCHED_PLUGIN[1] not in path.read_bytes():
+        yield "built without Summit's GStreamer patches"
     if "GNU_RELRO" not in info or "BIND_NOW" not in info:
         yield "missing full RELRO"
     if not re.search(r"GNU_STACK\s+.*\sRW\s", info):
