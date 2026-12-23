@@ -1677,10 +1677,13 @@ Done:
       (`tools/android/cerbero-recipes/gst-plugins-bad-1.0`): it looked an
       encoder's level up by its profile and gave no output caps.
       `SUMMIT_ANDROID_SOFTWARE_ENCODERS=1` also takes MediaCodec's software
-      encoders, to try the path on an emulator (H.264 and VP8 calls pass). Two GStreamer bugs fixed on the way: the
+      encoders, to try the path on an emulator. Two GStreamer bugs fixed on the way: the
       encoder stopped at the first frame-rate change of a call, and a muted
       remote `<video>` never played (suspended before it knew it plays a
-      MediaStream).
+      MediaStream). VP8 and VP9 in calls are sent with libwebrtc's own
+      (software) encoders, which follow a sent picture that changes its
+      size (`GStreamerVideoEncoderFactory.cpp`, #811). H.264 calls send no
+      video for now: the MediaCodec encoders do not start (#811).
 - [x] WebTransport over HTTP/3, air/OS's implementation
       (`NetworkProcess/webtransport/haiku`, `USE(SUMMIT_WEBTRANSPORT)`):
       ngtcp2 on OpenSSL 3.5's QUIC TLS interface and nghttp3, built by
