@@ -2575,6 +2575,13 @@ outside it):
   in about 12 seconds. The helper also exits when the web process goes away.
   Run `python3 linux/tests/audio.py BUILD` in a disposable container with
   PulseAudio and Python GI to test with a virtual microphone and speaker.
+- **Back and Forward that a page cancels** (#791): a page may cancel them
+  within its own document. The address, the list and WebDriver then stay
+  where the page is (`WebPageProxy::goToBackForwardItem()`; the fault and
+  the fix are the same on every platform). To test, start WPEWebDriver as
+  for the site isolation test above and run
+  `python3 linux/tests/history.py /opt/summit/bin/summit-gnome`; it also
+  checks ordinary back, forward, reload and `history.go()`.
 - **Files in `/tmp`** (#757): the network process, which reads local files,
   has a `/tmp` of its own, because the real one holds other programs'
   sockets, and a read-only mount does not keep a process from connecting to
