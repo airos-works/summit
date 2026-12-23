@@ -408,12 +408,39 @@ Cocoa's gets its list this way. air/OS still had candidates without it,
 because libwebrtc falls back to the default route when the list is empty;
 Windows had none.
 
-Not on Windows yet: H.264 (calls use VP8 or VP9), MediaRecorder, mDNS
-host names (the network process cannot register them yet: until the page
-has camera or microphone access, a host candidate carries a `.local` name
-nobody answers, so the other side is reached through its own candidates),
-keeping WebRTC's UDP away from a proxy as on air/OS (#339; Tor windows
-have no WebRTC at all), system or tab audio with a shared screen, and a
+Names (#846, #808). `DNSResolveQueueCurl` was an empty stub on Windows too: a
+STUN or TURN server given by name was never looked up, and gathering never
+ended. It now asks `getaddrinfo()` on a thread, as air/OS does, and always
+answers: a name that does not exist ends gathering at once, one whose name
+server is silent after Windows' own 12 seconds. Pages get no
+`icecandidateerror` event for it: WebKit has the event, but no port sends it.
+Host candidates' names:
+
+- The network process keeps the `.local` names of every web process it serves,
+  so tabs of different processes reach each other without the network.
+- `getaddrinfo()` asks the network for the names of other computers (multicast
+  DNS), so Summit reaches a peer there that answers for its own.
+- Summit does not answer for its names on the network. `DnsServiceRegister`
+  announces a service and its host's name, but Windows answers no question for
+  that host's address (asked from a second computer, where it did answer for its
+  own name and for the service). A responder of our own makes Windows ask the
+  user about its firewall, and it hears nothing until they allow it. The peer
+  still gets connected when Summit reaches it first; two Windows computers with
+  Summit in one network connect through their public address or a relay.
+
+With a proxy (Preferences > Network, or Windows' own) WebRTC does what it does
+on air/OS (#339): no UDP, no lookup on this computer, and TURN over TCP or TLS
+through the proxy, which gets the relay's name. Hosts on the proxy's exception
+list are reached directly. Windows has no secure DNS setting that a lookup would
+have to follow. Tor windows have no WebRTC at all.
+
+Two changes in libwebrtc let gathering end behind a proxy: a UDP port whose
+socket is refused is finished even without a STUN server (it stayed in progress
+for good), and a TURN server over UDP whose name was not found fails at once
+instead of after 40 seconds. air/OS has the same two waits still.
+
+Not on Windows yet: H.264 (calls use VP8 or VP9), MediaRecorder, answering for
+host names on the network (above), system or tab audio with a shared screen, and a
 choice of camera or microphone in the permission dialog (the page's own
 device picker or the first one).
 

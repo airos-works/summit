@@ -838,7 +838,8 @@ From the privacy audit of 5 December 2026 (#406).
   looked up on this machine while a proxy is in use, even a plain
   `socks5://` one (names of pages resolved locally): HTTP `CONNECT` and the
   SOCKS5 `CONNECT` both carry the name to the proxy. A SOCKS4 proxy cannot
-  carry TCP for WebRTC here: relays are refused under it.
+  carry TCP for WebRTC here: relays are refused under it. Windows does the
+  same since #846.
 - **`:visited` per site within a tab** (#468): the tab's visited-link store
   holds the links visited while it showed the current top-level site (links
   followed from it and its own pages). A later site in the same tab cannot
