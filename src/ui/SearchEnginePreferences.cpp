@@ -4,6 +4,7 @@
 #include "SessionRequest.h"
 #include "Messages.h"
 #include "SharedProfile.h"
+#include "core/LinkPrivacy.h"
 #include "core/Address.h"
 #include <Alert.h>
 #include <Button.h>
@@ -14,6 +15,7 @@
 #include <StringView.h>
 #include <TextControl.h>
 #include <Window.h>
+#include <ctime>
 #include <interface/ColumnListView.h>
 #include <interface/ColumnTypes.h>
 
@@ -111,8 +113,12 @@ void EditSearchEngine(std::shared_ptr<SharedProfile> profile, BMessenger near, C
 
 void FetchSearchEngine(std::shared_ptr<SharedProfile> profile, BMessenger near, const OpenSearchLink& link, BWebKitView* view)
 {
+    std::vector<std::string> accepted;
+    if (profile) accepted = profile->Read([&](const Profile& kept) {
+        return kept.AcceptedCertificates(linkprivacy::HostOf(link.url), std::time(nullptr));
+    });
     GetWithSession(view, link.url, "application/opensearchdescription+xml, application/xml;q=0.9, text/xml;q=0.9",
-        kMaxOpenSearchBytes, [profile = std::move(profile), near, link](SessionResponse response) {
+        kMaxOpenSearchBytes, std::move(accepted), [profile = std::move(profile), near, link](SessionResponse response) {
             std::string error;
             std::optional<CustomEngine> engine;
             if (response.status == 200) engine = ParseOpenSearch(response.body, error);

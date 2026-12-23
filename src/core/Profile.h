@@ -880,6 +880,9 @@ struct Profile {
     // Remembers a trusted certificate (host names compare without case); false
     // when that host already had it.
     bool TrustCertificate(const TrustedCertificate&);
+    // The SHA-256 of the certificates the user accepted for host, without
+    // the lapsed ones.
+    std::vector<std::string> AcceptedCertificates(const std::string& host, int64_t now) const;
     // Records (allowed or denied) or forgets (nullopt) a site's permission;
     // false when nothing changed or the names are not usable.
     // until: when it lapses (seconds since 1970), 0 for never.

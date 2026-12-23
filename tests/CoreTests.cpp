@@ -874,6 +874,10 @@ int main()
     CHECK(profile.TrustCertificate({"router.lan", std::string(64, 'b'), "", 300}));
     CHECK(profile.trustedCertificates.size() == 2 && profile.trustedCertificates[0].host == "router.lan"
         && profile.trustedCertificates[0].sha256 == routerCertificate);
+    // What a request of Summit's own may accept: this host's, not lapsed.
+    CHECK(profile.AcceptedCertificates("router.lan", 300) == std::vector<std::string>({routerCertificate, std::string(64, 'b')}));
+    CHECK(profile.AcceptedCertificates("router.lan", 201 + summit::kTrustedCertificateLifetime) == std::vector<std::string>({std::string(64, 'b')}));
+    CHECK(profile.AcceptedCertificates("nas.lan", 300).empty() && profile.AcceptedCertificates("", 300).empty());
     profile.AddBookmark({"https://webkit.org", "WebKit — 浏览器"}, false);
     profile.Visit({"https://example.com/", "First title"});
     profile.Visit({"https://webkit.org/", "WebKit"});

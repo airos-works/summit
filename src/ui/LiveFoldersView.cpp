@@ -4,6 +4,7 @@
 #include "Messages.h"
 #include "SessionRequest.h"
 #include "SharedProfile.h"
+#include "core/LinkPrivacy.h"
 #include "core/OwnConnections.h"
 #include <Alert.h>
 #include <Button.h>
@@ -378,7 +379,9 @@ void LiveFoldersView::Ask(bool manual, const std::string& only)
             std::lock_guard lock(all.lock);
             all.asking.insert(folder.id);
         }
-        GetWithSession(page, live::RequestURL(folder), "application/json", kMaxAnswer, [folder](SessionResponse response) {
+        const auto address = live::RequestURL(folder);
+        auto accepted = fProfile->Read([&](const Profile& profile) { return profile.AcceptedCertificates(linkprivacy::HostOf(address), now); });
+        GetWithSession(page, address, "application/json", kMaxAnswer, std::move(accepted), [folder](SessionResponse response) {
             auto& all = All();
             {
                 std::lock_guard lock(all.lock);

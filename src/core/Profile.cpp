@@ -1509,6 +1509,14 @@ bool Profile::ExternalApplicationAllowed(const std::string& scheme, const std::s
     return !origin.empty() && found != externalApplications.end() && found->second.count(origin);
 }
 
+std::vector<std::string> Profile::AcceptedCertificates(const std::string& host, int64_t now) const
+{
+    std::vector<std::string> accepted;
+    for (const auto& certificate : trustedCertificates)
+        if (!host.empty() && certificate.host == host && !TrustedCertificateExpired(certificate, now)) accepted.push_back(certificate.sha256);
+    return accepted;
+}
+
 bool Profile::TrustCertificate(const TrustedCertificate& certificate)
 {
     auto lower = [](std::string text) {
