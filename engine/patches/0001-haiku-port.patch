@@ -47148,14 +47148,15 @@ index d59a8b1df3459943df435e97b64f55f409faf91b..a396dd85c87ba19e7537e9521f4fe448
      // We may attempt to add the same script more than once, so ensure it's only added once per document in a world.
      if (!document->recordInjectedUserScript(world, script))
 diff --git a/Source/WebCore/page/LocalFrameView.cpp b/Source/WebCore/page/LocalFrameView.cpp
-index b2efbd5f90cb4d2c3c9b82c6f9dfe3cb34292c09..38b16f62760578180b8a17646e87d83e6858b1ec 100644
+index b2efbd5f90cb4d2c3c9b82c6f9dfe3cb34292c09..b816d2cadc6260714cd73ad4d09a9a9c81639bd0 100644
 --- a/Source/WebCore/page/LocalFrameView.cpp
 +++ b/Source/WebCore/page/LocalFrameView.cpp
-@@ -171,8 +171,20 @@
+@@ -171,8 +171,21 @@
  #define FRAME_ID m_frame->frameID().toUInt64()
  #define FRAMEVIEW_RELEASE_LOG(channel, fmt, ...) RELEASE_LOG_FORWARDABLE(channel, fmt, PAGE_ID, FRAME_ID, m_frame->isMainFrame(), ##__VA_ARGS__)
  
 +#if USE(SUMMIT)
++#include "PaintedContentRectSummit.h"
 +#include <wtf/HashSet.h>
 +#include <wtf/NeverDestroyed.h>
 +#include <wtf/Scope.h>
@@ -47172,7 +47173,7 @@ index b2efbd5f90cb4d2c3c9b82c6f9dfe3cb34292c09..38b16f62760578180b8a17646e87d83e
  using namespace HTMLNames;
  
  WTF_MAKE_TZONE_ALLOCATED_IMPL(LocalFrameView);
-@@ -1967,6 +1979,31 @@ void LocalFrameView::setBaseLayoutViewportOrigin(LayoutPoint origin, TriggerLayo
+@@ -1967,6 +1980,31 @@ void LocalFrameView::setBaseLayoutViewportOrigin(LayoutPoint origin, TriggerLayo
          return;
  
      m_layoutViewportOrigin = origin;
@@ -47204,7 +47205,7 @@ index b2efbd5f90cb4d2c3c9b82c6f9dfe3cb34292c09..38b16f62760578180b8a17646e87d83e
      if (layoutTriggering == TriggerLayoutOrNot::Yes)
          setViewportConstrainedObjectsNeedLayout();
      
-@@ -3072,6 +3109,10 @@ void LocalFrameView::viewportContentsChanged()
+@@ -3072,6 +3110,10 @@ void LocalFrameView::viewportContentsChanged()
  
          if (CheckedPtr renderView = frameView.m_frame->contentRenderer())
              renderView->updateVisibleViewportRect(visibleRect);
@@ -47215,7 +47216,7 @@ index b2efbd5f90cb4d2c3c9b82c6f9dfe3cb34292c09..38b16f62760578180b8a17646e87d83e
      });
  }
  
-@@ -3446,8 +3487,13 @@ void LocalFrameView::maintainScrollPositionAtAnchor(ContainerNode* anchorNode)
+@@ -3446,8 +3488,13 @@ void LocalFrameView::maintainScrollPositionAtAnchor(ContainerNode* anchorNode)
      LOG(Scrolling, "LocalFrameView::maintainScrollPositionAtAnchor at %p", anchorNode);
  
      m_maintainScrollPositionAnchor = anchorNode;
@@ -47230,7 +47231,7 @@ index b2efbd5f90cb4d2c3c9b82c6f9dfe3cb34292c09..38b16f62760578180b8a17646e87d83e
  
      cancelScheduledScrolls();
  
-@@ -5105,10 +5151,30 @@ void LocalFrameView::flushAnyPendingPostLayoutTasks()
+@@ -5105,10 +5152,30 @@ void LocalFrameView::flushAnyPendingPostLayoutTasks()
  void LocalFrameView::performPostLayoutTasks()
  {
      ScriptDisallowedScope::InMainThread scriptDisallowedScope;
@@ -47261,7 +47262,7 @@ index b2efbd5f90cb4d2c3c9b82c6f9dfe3cb34292c09..38b16f62760578180b8a17646e87d83e
  
      if (!layoutContext().isLayoutNested() && m_frame->document()->documentElement())
          fireLayoutRelatedMilestonesIfNeeded();
-@@ -5118,6 +5184,10 @@ void LocalFrameView::performPostLayoutTasks()
+@@ -5118,6 +5185,10 @@ void LocalFrameView::performPostLayoutTasks()
          renderView->adjustAXCustomColorModeAfterLayout();
  #endif
  
@@ -47272,7 +47273,7 @@ index b2efbd5f90cb4d2c3c9b82c6f9dfe3cb34292c09..38b16f62760578180b8a17646e87d83e
  #if PLATFORM(IOS_FAMILY)
      // Only send layout-related delegate callbacks synchronously for the main frame to
      // avoid re-entering layout for the main frame while delivering a layout-related delegate
-@@ -5131,32 +5201,56 @@ void LocalFrameView::performPostLayoutTasks()
+@@ -5131,32 +5202,56 @@ void LocalFrameView::performPostLayoutTasks()
      // FIXME: We should consider adding DidLayout as a LayoutMilestone. That would let us merge this
      // with didLayout(LayoutMilestones).
      m_frame->loader().client().dispatchDidLayout();
@@ -47329,7 +47330,38 @@ index b2efbd5f90cb4d2c3c9b82c6f9dfe3cb34292c09..38b16f62760578180b8a17646e87d83e
  
      protect(m_frame->document())->scheduleDeferredAXObjectCacheUpdate();
  
-@@ -6327,8 +6421,31 @@ void LocalFrameView::paintOverhangAreas(GraphicsContext& context, const IntRect&
+@@ -5600,6 +5695,18 @@ void LocalFrameView::setPagination(const Pagination& pagination)
+     protect(m_frame->document()->styleScope())->didChangeStyleSheetEnvironment();
+ }
+ 
++#if USE(SUMMIT)
++IntRect paintedContentRectSummit(const ScrollView& scrollView)
++{
++    auto rect = scrollView.visibleContentRect(ScrollableArea::LegacyIOSDocumentVisibleRect);
++#if OS(ANDROID)
++    if (auto* view = dynamicDowncast<LocalFrameView>(scrollView); view && view->frame().isRootFrame() && view->obscuredContentInsets().bottom() > 0 && !view->frame().settings().acceleratedCompositingEnabled())
++        rect.setHeight(std::max(rect.height(), static_cast<int>(std::ceil(view->height() / view->visibleContentScaleFactor()))));
++#endif
++    return rect;
++}
++#endif
++
+ IntRect LocalFrameView::windowClipRect() const
+ {
+     ASSERT(m_frame->view() == this);
+@@ -5611,7 +5718,11 @@ IntRect LocalFrameView::windowClipRect() const
+         return contentsToWindow(IntRect(IntPoint(), totalContentsSize()));
+ 
+     // Set our clip rect to be our contents.
++#if USE(SUMMIT)
++    IntRect clipRect = contentsToWindow(paintedContentRectSummit(*this));
++#else
+     IntRect clipRect = contentsToWindow(visibleContentRect(LegacyIOSDocumentVisibleRect));
++#endif
+ 
+     if (!m_frame->ownerElement()) {
+         // When SI is enabled, this frame has no local owner element. Apply the visible rect that
+@@ -6327,8 +6438,31 @@ void LocalFrameView::paintOverhangAreas(GraphicsContext& context, const IntRect&
      ScrollView::paintOverhangAreas(context, horizontalOverhangArea, verticalOverhangArea, dirtyRect);
  }
  
@@ -47361,7 +47393,7 @@ index b2efbd5f90cb4d2c3c9b82c6f9dfe3cb34292c09..38b16f62760578180b8a17646e87d83e
      // Style updating, render tree creation, and layout needs to be done multiple times
      // for more than one reason. But one reason is that when an <object> element determines
      // what it needs to load a subframe, a second pass is needed. That requires update
-@@ -6375,6 +6492,23 @@ void LocalFrameView::updateLayoutAndStyleIfNeededRecursive(OptionSet<LayoutOptio
+@@ -6375,6 +6509,23 @@ void LocalFrameView::updateLayoutAndStyleIfNeededRecursive(OptionSet<LayoutOptio
              break;
      }
  
@@ -47385,7 +47417,7 @@ index b2efbd5f90cb4d2c3c9b82c6f9dfe3cb34292c09..38b16f62760578180b8a17646e87d83e
  #if ASSERT_ENABLED
      auto needsStyleRecalc = [&] {
          DescendantsDeque deque;
-@@ -6450,6 +6584,11 @@ bool LocalFrameView::qualifiesAsSignificantRenderedText() const
+@@ -6450,6 +6601,11 @@ bool LocalFrameView::qualifiesAsSignificantRenderedText() const
      return m_hasReachedSignificantRenderedTextThreshold;
  }
  
@@ -47397,7 +47429,7 @@ index b2efbd5f90cb4d2c3c9b82c6f9dfe3cb34292c09..38b16f62760578180b8a17646e87d83e
  void LocalFrameView::checkAndDispatchDidReachVisuallyNonEmptyState()
  {
      auto qualifiesAsVisuallyNonEmpty = [&] {
-@@ -6532,6 +6671,34 @@ void LocalFrameView::checkAndDispatchDidReachVisuallyNonEmptyState()
+@@ -6532,6 +6688,34 @@ void LocalFrameView::checkAndDispatchDidReachVisuallyNonEmptyState()
          return;
  
      m_contentQualifiesAsVisuallyNonEmpty = true;
@@ -48498,6 +48530,56 @@ index 5cf294c5d5d3bb19c2ecc681f2055b7e3e738d89..f2cfbc94d816a920b6c4543957ac880f
      FloatSize viewportSize = chrome().pageRect().size();
      FloatRect windowRect = chrome().windowRect();
      if (features.x)
+diff --git a/Source/WebCore/page/PaintedContentRectSummit.h b/Source/WebCore/page/PaintedContentRectSummit.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..6d4e7f737498328f69172a972c961fa2f6bffdef
+--- /dev/null
++++ b/Source/WebCore/page/PaintedContentRectSummit.h
+@@ -0,0 +1,44 @@
++/*
++ * Copyright (C) 2026 Summit contributors
++ *
++ * Redistribution and use in source and binary forms, with or without
++ * modification, are permitted provided that the following conditions
++ * are met:
++ * 1. Redistributions of source code must retain the above copyright
++ *    notice, this list of conditions and the following disclaimer.
++ * 2. Redistributions in binary form must reproduce the above copyright
++ *    notice, this list of conditions and the following disclaimer in the
++ *    documentation and/or other materials provided with the distribution.
++ *
++ * THIS SOFTWARE IS PROVIDED BY APPLE INC. AND ITS CONTRIBUTORS ``AS IS'' AND
++ * ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
++ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
++ * ARE DISCLAIMED. IN NO EVENT SHALL APPLE INC. OR ITS CONTRIBUTORS BE LIABLE
++ * FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
++ * DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
++ * SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
++ * CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
++ * OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
++ * OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
++ */
++
++#pragma once
++
++#if USE(SUMMIT)
++
++namespace WebCore {
++
++class IntRect;
++class ScrollView;
++
++// The part of the contents that is painted and repainted: the visible one,
++// and what the browser's toolbars cover at the bottom. On Android the view
++// keeps its height while they slide away, and the page hears of it when the
++// scroll has ended (webkit_summit_web_view_set_obscured_bottom()). Layers
++// reach below the toolbars; a page painted without them has to as well, or
++// the toolbar leaves a white strip behind.
++IntRect paintedContentRectSummit(const ScrollView&);
++
++} // namespace WebCore
++
++#endif
 diff --git a/Source/WebCore/page/Performance.cpp b/Source/WebCore/page/Performance.cpp
 index 0be569fe41552638366980580aaa5c92ae7b5837..c969e9d28d42cce21ca93a5ce529be9547af4009 100644
 --- a/Source/WebCore/page/Performance.cpp
@@ -52682,6 +52764,66 @@ index 2ac82308320e7de2013e4b33be018ebe427a5f15..c98068ed8c42800c7ca9360c9a9e18b3
      
  #if PLATFORM(COCOA)
      virtual void handleWheelEventPhase(PlatformWheelEventPhase) { }
+diff --git a/Source/WebCore/platform/ScrollView.cpp b/Source/WebCore/platform/ScrollView.cpp
+index 2d58e994ef021eead36f3e71b58e6c63569560a4..9c43b5bf15888b027753c1a399774f8112b52124 100644
+--- a/Source/WebCore/platform/ScrollView.cpp
++++ b/Source/WebCore/platform/ScrollView.cpp
+@@ -34,6 +34,7 @@
+ #include "HostWindow.h"
+ #include "Logging.h"
+ #include "NativeImage.h"
++#include "PaintedContentRectSummit.h"
+ #include "PlatformMouseEvent.h"
+ #include "PlatformWheelEvent.h"
+ #include "ScrollAnimator.h"
+@@ -917,7 +918,11 @@ const int panIconSizeLength = 16;
+ 
+ IntRect ScrollView::rectToCopyOnScroll() const
+ {
++#if USE(SUMMIT)
++    IntRect scrollViewRect = convertToRootView(IntRect({ }, paintedContentRectSummit(*this).size()));
++#else
+     IntRect scrollViewRect = convertToRootView(IntRect(0, 0, visibleWidth(), visibleHeight()));
++#endif
+     if (hasOverlayScrollbars()) {
+         if (verticalScrollbar() && !hasLayerForVerticalScrollbar()) {
+             if (shouldPlaceVerticalScrollbarOnLeft())
+@@ -1489,7 +1494,11 @@ void ScrollView::repaintContentRectangle(const IntRect& rect)
+ {
+     IntRect paintRect = rect;
+     if (!paintsEntireContents())
++#if USE(SUMMIT)
++        paintRect.intersect(paintedContentRectSummit(*this));
++#else
+         paintRect.intersect(visibleContentRect(LegacyIOSDocumentVisibleRect));
++#endif
+     if (paintRect.isEmpty())
+         return;
+ 
+@@ -1586,7 +1595,11 @@ void ScrollView::paint(GraphicsContext& context, const IntRect& rect, SecurityOr
+ 
+     IntRect documentDirtyRect = rect;
+     if (!paintsEntireContents()) {
++#if USE(SUMMIT)
++        IntRect visibleAreaWithoutScrollbars(locationOfContents(), paintedContentRectSummit(*this).size());
++#else
+         IntRect visibleAreaWithoutScrollbars(locationOfContents(), visibleContentRect(LegacyIOSDocumentVisibleRect).size());
++#endif
+         documentDirtyRect.intersect(visibleAreaWithoutScrollbars);
+     }
+ 
+@@ -1601,7 +1614,11 @@ void ScrollView::paint(GraphicsContext& context, const IntRect& rect, SecurityOr
+             context.translate(-scrollX(), -scrollY());
+             documentDirtyRect.moveBy(scrollPosition());
+ 
++#if USE(SUMMIT)
++            context.clip(paintedContentRectSummit(*this));
++#else
+             context.clip(visibleContentRect(LegacyIOSDocumentVisibleRect));
++#endif
+         }
+ 
+         paintContents(context, documentDirtyRect, securityOriginPaintPolicy, regionContext);
 diff --git a/Source/WebCore/platform/ScrollableArea.cpp b/Source/WebCore/platform/ScrollableArea.cpp
 index acb8550262f713e607e811732beabc17da814017..7cea483d7dbe3f44b8c8ca3587153f115a4de860 100644
 --- a/Source/WebCore/platform/ScrollableArea.cpp
@@ -142992,10 +143134,18 @@ index f6997e71c7e6b675d2e926e16af8bf55a6dce8e0..7250b50d8a5f6178f9b020453d5b1491
          if (offset < start)
              return false;
 diff --git a/Source/WebCore/rendering/RenderView.cpp b/Source/WebCore/rendering/RenderView.cpp
-index 44dd6a3b5158f4fc2355b53159c0f673b9338793..632f1ffddcf068ec750cd2fae751226a571e77e9 100644
+index 44dd6a3b5158f4fc2355b53159c0f673b9338793..453f7637c4c5dbefbbed65f52748cf8b55a625d0 100644
 --- a/Source/WebCore/rendering/RenderView.cpp
 +++ b/Source/WebCore/rendering/RenderView.cpp
-@@ -193,7 +193,15 @@ void RenderView::layout()
+@@ -48,6 +48,7 @@
+ #include "Logging.h"
+ #include "NodeTraversal.h"
+ #include "Page.h"
++#include "PaintedContentRectSummit.h"
+ #include "RenderBoxInlines.h"
+ #include "RenderBoxModelObjectInlines.h"
+ #include "RenderCounter.h"
+@@ -193,7 +194,15 @@ void RenderView::layout()
      if (!needsLayout())
          return;
  
@@ -143011,7 +143161,7 @@ index 44dd6a3b5158f4fc2355b53159c0f673b9338793..632f1ffddcf068ec750cd2fae751226a
  
      m_pageLogicalHeightChanged = false;
  
-@@ -381,8 +389,24 @@ bool RenderView::shouldRepaint(const LayoutRect& rect) const
+@@ -381,8 +390,24 @@ bool RenderView::shouldRepaint(const LayoutRect& rect) const
      return !m_documentState.printing && !rect.isEmpty();
  }
  
@@ -143036,6 +143186,18 @@ index 44dd6a3b5158f4fc2355b53159c0f673b9338793..632f1ffddcf068ec750cd2fae751226a
      // The contents background could come from the root (document element) renderer.
      // If the root is not composited, repainting this RenderView should repaint it and
      // its background. But if it's composited, then the background doesn't get repainted
+@@ -465,7 +490,11 @@ void RenderView::repaintViewRectangle(const LayoutRect& repaintRect)
+     frameView().addTrackedRepaintRect(snapRectToDevicePixels(repaintRect, m_documentState.deviceScaleFactor));
+ 
+     if (m_accumulatedRepaintRegion)
++#if USE(SUMMIT)
++        accumulateRepaintRect(enclosingRect, paintedContentRectSummit(frameView()));
++#else
+         accumulateRepaintRect(enclosingRect, enclosingIntRect(viewRect));
++#endif
+     else
+         frameView().repaintContentRectangle(enclosingRect);
+ }
 diff --git a/Source/WebCore/rendering/RenderViewTransitionCapture.cpp b/Source/WebCore/rendering/RenderViewTransitionCapture.cpp
 index 9f06bbfcad615bf760fc37ac41424f09339420b4..161d2ad31c0351863640c6460c03c0521c92bf27 100644
 --- a/Source/WebCore/rendering/RenderViewTransitionCapture.cpp
