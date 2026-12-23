@@ -25,6 +25,7 @@
 #include <wtsapi32.h>
 #include "ReplaceBar.h"
 #include "PageCaptures.h"
+#include "core/PageAddress.h"
 #include <WebKit/WKFindOptions.h>
 #include <WebKit/WKInspector.h>
 
@@ -366,10 +367,10 @@ void Window::showSite()
         SendMessageW(address, EM_SCROLLCARET, 0, 0);
     };
     to(0);
-    const auto scheme = text.find(L"://");
-    if (scheme == text.npos) return;
-    const auto end = std::min(text.find_first_of(L"/?#", scheme + 3), text.size());
-    // The last letter of the name, or its port.
+    const auto bytes = utf8(text);
+    const auto end = wide(bytes.substr(0, AddressHostEnd(bytes))).size();
+    if (!end) return;
+    // The last letter of the name.
     const auto place = SendMessageW(address, EM_POSFROMCHAR, end - 1, 0);
     if (place == -1 || short(LOWORD(place)) + px(9) > box.right) to(end);
 }
