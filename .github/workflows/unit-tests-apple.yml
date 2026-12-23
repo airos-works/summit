@@ -1,7 +1,8 @@
 # The shared core's unit tests on macOS and in the iOS simulator. Apart from the
 # other platforms' (unit-tests.yml), because GitHub can take hours to find an
 # arm64 Mac, and the next run would wait for this one. "The job was not acquired
-# by Runner" is that shortage, not a failed test: run it again.
+# by Runner" is that shortage, not a failed test: rerun-without-mac.yml runs it
+# again.
 name: Unit tests on macOS and iOS
 
 on:

@@ -1,0 +1,33 @@
+# GitHub often has no arm64 Mac free and then fails the run of "Unit tests on
+# macOS and iOS" after 15 minutes, untested. This runs the newest one on main
+# again (tools/ci/rerun-without-mac.sh). It never reruns a failed test.
+name: Wait for a Mac
+
+on:
+  workflow_run:
+    workflows: ["Unit tests on macOS and iOS"]
+    types: [completed]
+    branches: [main]
+  # GitHub may not report the end of a run that a workflow started again.
+  schedule:
+    - cron: '7,37 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: write
+
+concurrency:
+  group: rerun-without-mac
+  cancel-in-progress: false
+
+jobs:
+  rerun:
+    name: Run again if there was no Mac
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - run: tools/ci/rerun-without-mac.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
