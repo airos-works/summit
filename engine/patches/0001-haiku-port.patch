@@ -65917,7 +65917,7 @@ index 81fa7808e3851ecb4c1a415e66a02b2c1299324e..0374c93615e08d35f4ddd95e63d247d3
  
 diff --git a/Source/WebCore/platform/graphics/egl/GraphicsContextGLThreadedSummit.cpp b/Source/WebCore/platform/graphics/egl/GraphicsContextGLThreadedSummit.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..c925bb5be389b1e217c1e42be376b8baae92315f
+index 0000000000000000000000000000000000000000..2bad0be8dd94ce0d500a1da9de2e4b73b37056e7
 --- /dev/null
 +++ b/Source/WebCore/platform/graphics/egl/GraphicsContextGLThreadedSummit.cpp
 @@ -0,0 +1,711 @@
@@ -66315,9 +66315,9 @@ index 0000000000000000000000000000000000000000..c925bb5be389b1e217c1e42be376b8ba
 +    m_bridge->detach();
 +    if (!m_context)
 +        return;
-+    // The ANGLE context goes on the WebGL thread, after its last commands.
++    // The ANGLE context and its client go on the WebGL thread, after its last commands.
 +    auto* target = m_context.get();
-+    postTo(target, [context = WTF::move(m_context)](GraphicsContextGL&) mutable {
++    postTo(target, [context = WTF::move(m_context), bridge = m_bridge.copyRef()](GraphicsContextGL&) mutable {
 +        context->setClient(nullptr);
 +        context = nullptr;
 +    });
