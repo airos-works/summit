@@ -2571,6 +2571,9 @@ PID should appear. Check for `lost` followed by `restored` in
 during long waits because a shared futex can survive a process exit.
 WebKit allows two relaunches in 30 seconds. On the third failure in that
 window, it terminates the web processes to stop a crash loop.
+Each page then says that it stopped working and can be reloaded (before, its
+tab turned into an empty New Tab without a word). To test it, end the
+GPU helper three times within 30 seconds while a page draws with WebGL.
 
 When a tab's web process ends before its first page has loaded, the engine
 forgets the address. The tab keeps it, and Reload loads it (#748). To check,
