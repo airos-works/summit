@@ -93,6 +93,9 @@ constexpr uint32 kOpenInMainWindow = 'tomw';
 // elsewhere (#715).
 constexpr uint32 kRouteLink = 'trlk';
 constexpr uint32 kAdoptTab = 'tadp';
+// To the window that gave the tab ("from" in kAdoptTab), once the other has it;
+// "late": it was given up waiting for.
+constexpr uint32 kTabTaken = 'ttkn';
 // File › Print… and Save as PDF…; the print job's pages come back as
 // B_WEBKIT_PRINT_PAGES.
 constexpr uint32 kPrint = 'prnt';

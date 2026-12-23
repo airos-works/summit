@@ -49,7 +49,7 @@ private:
     BListView* fList;
     BStringView* fHeading;
     BTextView* fDetails;
-    BStringView* fStatus;
+    BTextView* fStatus;
     BButton *fAdd, *fToggle, *fRemove, *fInstall, *fCancel, *fOptions;
     // Keyboard Shortcuts…, Check for Updates, and Update (a waiting version
     // that asks for more access).
@@ -62,6 +62,9 @@ private:
     BCheckBox* fPrivate;
     BCheckBox* fAutoUpdate;
     BGroupView* fApproval;
+    // What can be set for an installed extension; not there while another is
+    // reviewed, so that the access it asks for has the room.
+    BGroupView* fManage;
     BMenuField* fSiteMode;
     BListView* fSites;
     BTextControl* fSiteHost;

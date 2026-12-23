@@ -1883,6 +1883,7 @@ private:
     // the tab once it is there (at index; -1 after the last).
     void DetachTab(int64 id, const BMessenger& target, int32 index = -1, uint64 command = 0);
     void AdoptTab(BMessage& message);
+    void TabTaken(bool late);
     void TabDraggedOut(int64 id, BPoint where);
     // The page area shows the crash view of a tab whose process ended.
     void ShowCrashView(Tab& tab);
@@ -2517,6 +2518,10 @@ private:
         std::map<int64, int64> tabs;
     };
     std::optional<MovingTabGroup> fMovingTabGroup;
+    // Tabs given to other windows that do not have them yet, and what
+    // extensions are told once they do (SyncBrowserWindow).
+    uint32 fTabsLeaving = 0;
+    std::vector<int64> fMovedWhileLeaving;
     // Restored extension pages still to be made (the index CreateTab asked
     // for) and the group each one is in.
     std::vector<std::pair<int32, int64>> fRestoredTabGroups;

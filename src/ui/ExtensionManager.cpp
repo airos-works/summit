@@ -142,7 +142,7 @@ std::shared_ptr<BBitmap> LoadIcon(const std::string& package)
 }
 }
 ExtensionManager::ExtensionManager(BMessenger owner, std::shared_ptr<std::atomic<unsigned>> windows)
-    : BWindow(BRect(130, 90, 1040, 690), "Extensions — Summit", B_TITLED_WINDOW,
+    : BWindow(BRect(130, 90, 930, 690), "Extensions — Summit", B_TITLED_WINDOW,
         B_ASYNCHRONOUS_CONTROLS | B_AUTO_UPDATE_SIZE_LIMITS | B_CLOSE_ON_ESCAPE)
     , fOwner(owner), fWindows(std::move(windows))
 {
@@ -167,7 +167,6 @@ ExtensionManager::ExtensionManager(BMessenger owner, std::shared_ptr<std::atomic
     fList->SetSelectionMessage(new BMessage(selectEntry));
     auto* list = new BScrollView("extension-list-scroll", fList, 0, false, true);
     list->SetExplicitMinSize(BSize(220, 120));
-    list->SetExplicitMaxSize(BSize(280, B_SIZE_UNLIMITED));
     fHeading = new BStringView("extension-heading", "No extension selected");
     fHeading->SetFont(be_bold_font);
     fDetails = new BTextView("extension-details");
@@ -182,6 +181,8 @@ ExtensionManager::ExtensionManager(BMessenger owner, std::shared_ptr<std::atomic
     auto* details = new BScrollView("extension-details-scroll", fDetails, 0, false, true);
     // All of the window fits a screen 768 pixels high.
     details->SetExplicitMinSize(BSize(420, 90));
+    // It takes what the controls below leave, all of it during a review.
+    details->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNLIMITED));
     fToggle = new BButton("extension-toggle", "Enable", new BMessage(kExtensionEnable));
     fRemove = new BButton("extension-remove", "Remove", new BMessage(kExtensionRemove));
     // Open the settings in the location requested by the manifest.
@@ -209,6 +210,7 @@ ExtensionManager::ExtensionManager(BMessenger owner, std::shared_ptr<std::atomic
     auto* sites = new BScrollView("extension-sites-scroll", fSites, 0, false, true);
     sites->SetExplicitMinSize(BSize(200, 64));
     sites->SetExplicitPreferredSize(BSize(B_SIZE_UNSET, 80));
+    sites->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, 120));
     fSiteHost = new BTextControl("extension-site-host", "Site:", "", new BMessage(siteAllow));
     fSiteHost->SetToolTip("A site's name, like example.com");
     fSiteOneDay = new BCheckBox("extension-site-day", "For one day", new BMessage());
@@ -219,8 +221,20 @@ ExtensionManager::ExtensionManager(BMessenger owner, std::shared_ptr<std::atomic
         "They can read and change the sites it has access to.");
     fSiteNote = new BStringView("extension-site-note", "");
     fSiteNote->SetHighUIColor(B_PANEL_TEXT_COLOR, B_DARKEN_2_TINT);
-    fStatus = new BStringView("extension-status", "");
-    fStatus->SetTruncation(B_TRUNCATE_END);
+    fSiteNote->SetTruncation(B_TRUNCATE_END);
+    fSiteNote->SetExplicitMinSize(BSize(0, B_SIZE_UNSET));
+    // Two lines: a long message must not make the window wider than the screen.
+    fStatus = new BTextView("extension-status", B_WILL_DRAW);
+    fStatus->MakeEditable(false);
+    fStatus->SetWordWrap(true);
+    fStatus->SetInsets(0, 0, 0, 0);
+    fStatus->SetViewUIColor(B_PANEL_BACKGROUND_COLOR);
+    fStatus->SetLowUIColor(B_PANEL_BACKGROUND_COLOR);
+    font_height line;
+    be_plain_font->GetHeight(&line);
+    const float lines = 2 * std::ceil(line.ascent + line.descent + line.leading) + 2;
+    fStatus->SetExplicitMinSize(BSize(100, lines));
+    fStatus->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, lines));
     fFiles = new BCheckBox("extension-files", "Allow access to local files", new BMessage());
     fInstall = new BButton("extension-install", "Install", new BMessage(kExtensionApprove));
     fCancel = new BButton("extension-cancel", "Cancel installation", new BMessage(kExtensionCancel));
@@ -235,11 +249,25 @@ ExtensionManager::ExtensionManager(BMessenger owner, std::shared_ptr<std::atomic
     BLayoutBuilder::Group<>(this, B_VERTICAL, 0).Add(fCards);
     fCards->CardLayout()->AddView(listCard);
     fCards->CardLayout()->AddView(fOptionsCard);
+    // The window is no taller than the lowest limit of its pages, also those not
+    // shown: an empty options page would keep it at its least height.
+    for (auto* card : { listCard, fOptionsCard }) card->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNLIMITED));
     BLayoutBuilder::Group<>(fOptionsCard)
         .SetInsets(12)
         .AddGroup(B_HORIZONTAL, 12)
             .Add(new BButton("back-to-extensions", "Back to Extensions", new BMessage(backFromOptions)))
             .Add(fOptionsTitle).AddGlue().End();
+    fManage = new BGroupView(B_VERTICAL, 8);
+    BLayoutBuilder::Group<>(fManage)
+        .AddGroup(B_HORIZONTAL, 8).Add(fToggle).Add(fRemove).Add(fUpdate).AddGlue().Add(fOptions).End()
+        .Add(fPinned)
+        .Add(fPrivate)
+        .Add(fAutoUpdate)
+        .Add(fUserScripts)
+        .Add(fSiteMode)
+        .Add(sites)
+        .AddGroup(B_HORIZONTAL, 8).Add(fSiteHost).Add(fSiteOneDay).Add(fSiteAllow).Add(fSiteRemove).End()
+        .Add(fSiteNote);
     BLayoutBuilder::Group<>(listCard)
         .SetInsets(16)
         .AddGroup(B_HORIZONTAL).Add(title).AddGlue().Add(fShortcuts).Add(fCheckUpdates).Add(fAdd).End()
@@ -247,19 +275,11 @@ ExtensionManager::ExtensionManager(BMessenger owner, std::shared_ptr<std::atomic
             .Add(storeButton("Chrome Web Store", kChromeExtensionStore))
             .Add(storeButton("Firefox Add-ons", kFirefoxExtensionStore)).AddGlue().End()
         .AddGroup(B_HORIZONTAL, 8).Add(fStoreURL).Add(fStoreInstall).End()
-        .AddGroup(B_HORIZONTAL, 16)
-            .Add(list)
-            .AddGroup(B_VERTICAL, 8)
+        .AddSplit(B_HORIZONTAL, 10)
+            .Add(list, 1)
+            .AddGroup(B_VERTICAL, 8, 3)
                 .Add(fHeading).Add(details)
-                .AddGroup(B_HORIZONTAL, 8).Add(fToggle).Add(fRemove).Add(fUpdate).AddGlue().Add(fOptions).End()
-                .Add(fPinned)
-                .Add(fPrivate)
-                .Add(fAutoUpdate)
-                .Add(fUserScripts)
-                .Add(fSiteMode)
-                .Add(sites)
-                .AddGroup(B_HORIZONTAL, 8).Add(fSiteHost).Add(fSiteOneDay).Add(fSiteAllow).Add(fSiteRemove).End()
-                .Add(fSiteNote)
+                .Add(fManage)
                 .Add(fApproval)
             .End()
         .End()
@@ -411,6 +431,8 @@ void ExtensionManager::Render()
     fCancel->SetEnabled(fBusy);
     if (fBusy && fApproval->IsHidden()) fApproval->Show();
     else if (!fBusy && !fApproval->IsHidden()) fApproval->Hide();
+    if (fBusy && !fManage->IsHidden(fManage)) fManage->Hide();
+    else if (!fBusy && fManage->IsHidden(fManage)) fManage->Show();
     if (fBusy) {
         fHeading->SetText(fDraftName.empty() ? "Add extension" : ("Install " + fDraftName + "?").c_str());
         fDetails->SetText(fDraftBody.empty() ? fStatusText.c_str() : fDraftBody.c_str());
@@ -466,6 +488,8 @@ void ExtensionManager::Render()
         fDetails->SetText("Add a CRX3, ZIP or XPI package, or an unpacked extension folder. You can review its requested access before installing it.");
     }
     fStatus->SetText(ExtensionDisplayText(fStatusText).c_str());
+    const rgb_color ink = ui_color(B_PANEL_TEXT_COLOR);
+    fStatus->SetFontAndColor(be_plain_font, B_FONT_ALL, &ink);
     fStatus->SetToolTip(fStatusText.c_str());
     // The engine knows a running extension's sites: ask when another is shown.
     const std::string shown = item && item->loaded && !fBusy ? item->identifier : std::string();

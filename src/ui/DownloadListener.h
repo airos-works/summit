@@ -83,8 +83,9 @@ private:
         }
         fAsking = request.identifier;
         fAnswered = false;
-        if (!request.directory.empty()) fPanel->SetPanelDirectory(request.directory.c_str());
+        // The name before the folder: the panel looks at it then to enable Save.
         fPanel->SetSaveText(request.filename.c_str());
+        if (!request.directory.empty()) fPanel->SetPanelDirectory(request.directory.c_str());
         fPanel->Window()->SetTitle("Summit: Save Download As");
         fPanel->Show();
     }

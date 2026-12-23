@@ -4658,6 +4658,13 @@ bool BrowserWindow::AddressKey(char key)
 void BrowserWindow::SyncBrowserWindow(const std::vector<int64>& moved)
 {
     NormalizeTabGroups();
+    // Tabs on their way to another window: extensions know a tab by the same
+    // identifier only when that window has it before it is gone from here.
+    if (fTabsLeaving && !fClosingWindow && !fTabs.empty()) {
+        fMovedWhileLeaving.insert(fMovedWhileLeaving.end(), moved.begin(), moved.end());
+        ReportTabGroups();
+        return;
+    }
     std::vector<BWebKitView*> views;
     std::vector<BWebKitView*> highlightedViews;
     views.reserve(fTabs.size());
@@ -7739,6 +7746,8 @@ void BrowserWindow::ExportBookmarks()
         fExportPanel = std::make_unique<BFilePanel>(B_SAVE_PANEL, &target, nullptr, 0, false, new BMessage(kExportBookmarksChosen));
         fExportPanel->Window()->SetTitle("Summit: Export Bookmarks");
         BPath home;
+        // The name before the folder: the panel looks at it then to enable Save.
+        fExportPanel->SetSaveText("bookmarks.html");
         if (find_directory(B_USER_DIRECTORY, &home) == B_OK) fExportPanel->SetPanelDirectory(home.Path());
     }
     fExportPanel->SetSaveText("bookmarks.html");
@@ -8937,6 +8946,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
             break;
         }
         case kAdoptTab: AdoptTab(*message); break;
+        case kTabTaken: TabTaken(message->GetBool("late", false)); break;
         case kContainersChanged: ContainersChanged(*message); break;
         case kCloseTabsToRight: {
             const int64 id = message->GetInt64("id", fSelected);
@@ -10820,6 +10830,8 @@ void BrowserWindow::SaveLinkAs(const std::string& url, const std::string& filena
         fSavePanel = std::make_unique<BFilePanel>(B_SAVE_PANEL, &target, nullptr, 0, false, new BMessage(kSaveLinkAsChosen));
         BPath downloads;
         std::string error;
+        // The name before the folder: the panel looks at it then to enable Save.
+        fSavePanel->SetSaveText(filename.c_str());
         if (FindDownloads(downloads, error)) fSavePanel->SetPanelDirectory(downloads.Path());
     }
     fSavePanelURL = url;

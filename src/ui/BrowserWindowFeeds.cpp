@@ -494,6 +494,8 @@ bool BrowserWindow::FeedsPageRequest(Tab& tab, const std::string& source, const 
             fFeedsExportPanel = std::make_unique<BFilePanel>(B_SAVE_PANEL, &target, nullptr, 0, false, new BMessage(kFeedsExportChosen));
             fFeedsExportPanel->Window()->SetTitle("Summit: Export Feeds (OPML)");
             BPath home;
+            // The name before the folder: the panel looks at it then to enable Save.
+            fFeedsExportPanel->SetSaveText("feeds.opml");
             if (find_directory(B_USER_DIRECTORY, &home) == B_OK) fFeedsExportPanel->SetPanelDirectory(home.Path());
         }
         fFeedsExportPanel->SetSaveText("feeds.opml");

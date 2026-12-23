@@ -48,6 +48,7 @@
 #include <LayoutBuilder.h>
 #include <MenuBar.h>
 #include <MenuItem.h>
+#include <MessageRunner.h>
 #include <PopUpMenu.h>
 #include <NodeInfo.h>
 #include <Path.h>
@@ -621,6 +622,12 @@ void BrowserWindow::DetachTab(int64 id, const BMessenger& target, int32 index, u
         const auto index = found - fTabs.begin();
         if (index + 1 < static_cast<long>(fTabs.size())) next = fTabs[index + 1].id;
         else if (index > 0) next = fTabs[index - 1].id;
+        // Not one that goes with it (tabGroups.move), if there is another.
+        if (fMovingTabGroup) {
+            const auto stays = [&](const Tab& tab) { return !fMovingTabGroup->tabs.contains(tab.id); };
+            if (const auto after = std::find_if(found, fTabs.end(), stays); after != fTabs.end()) next = after->id;
+            else if (const auto before = std::find_if(std::make_reverse_iterator(found), fTabs.rend(), stays); before != fTabs.rend()) next = before->id;
+        }
     }
     // The page view moves with its state; its notifications follow it.
     auto* moved = new Tab(std::move(*found));
@@ -638,7 +645,10 @@ void BrowserWindow::DetachTab(int64 id, const BMessenger& target, int32 index, u
         adopt.AddString("folder_icon", folder->icon.c_str());
         adopt.AddString("folder_color", folder->color.c_str());
     }
-    if (fMergingAway) adopt.AddBool("quiet", true);
+    // The rest of a group an extension moves comes as quietly as its last tab,
+    // which has the command.
+    if (fMergingAway || fMovingTabGroup) adopt.AddBool("quiet", true);
+    adopt.AddMessenger("from", BMessenger(this));
     if (command) adopt.AddUInt64("command", command);
     if (target.SendMessage(&adopt) != B_OK) {
         // The other window went away: keep the tab here.
@@ -650,12 +660,16 @@ void BrowserWindow::DetachTab(int64 id, const BMessenger& target, int32 index, u
         if (command) RespondToCommand(command, B_BAD_VALUE, { }, "The window is gone.");
         return;
     }
+    ++fTabsLeaving;
+    BMessage late(kTabTaken);
+    late.AddBool("late", true);
+    BMessageRunner::StartSending(BMessenger(this), &late, 3000000, 1);
     if (fTabs.empty()) {
         // Enter the normal close handshake even with no documents left.
         // Setting fClosingWindow before that handshake makes BeginWindowClose
         // return early, leaving a hidden window that prevents quitting.
+        // It starts when the other window has the tabs (TabTaken).
         Hide();
-        BeginWindowClose();
         return;
     }
     // The others follow at once (MoveAllTabs).
@@ -671,6 +685,16 @@ void BrowserWindow::AdoptTab(BMessage& message)
     Tab* adopted = nullptr;
     if (message.FindPointer("tab", reinterpret_cast<void**>(&adopted)) != B_OK || !adopted) return;
     std::unique_ptr<Tab> tab(adopted);
+    // However this ends, the window it came from hears of it.
+    struct Answer {
+        BMessenger from;
+        ~Answer()
+        {
+            BMessage taken(kTabTaken);
+            from.SendMessage(&taken, static_cast<BHandler*>(nullptr), 0);
+        }
+    } answer;
+    message.FindMessenger("from", &answer.from);
     const uint64 command = message.GetUInt64("command", 0);
     if (fClosingWindow) {
         // Too late for this window: the page closes with it.
@@ -733,6 +757,15 @@ void BrowserWindow::AdoptTab(BMessage& message)
     if (IsHidden()) Show();
     Activate();
     SaveSession();
+}
+
+void BrowserWindow::TabTaken(bool late)
+{
+    if (!fTabsLeaving) return;
+    fTabsLeaving = late ? 0 : fTabsLeaving - 1;
+    if (fTabsLeaving) return;
+    if (!fTabs.empty()) SyncBrowserWindow(std::exchange(fMovedWhileLeaving, { }));
+    else if (!fClosingWindow) BeginWindowClose();
 }
 
 void BrowserWindow::ShowCrashView(Tab& tab)

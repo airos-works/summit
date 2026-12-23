@@ -262,6 +262,10 @@ forward, and the window that takes the tab answers once it is there. A
 window left without tabs closes. Tabs cannot move between private and normal
 windows (each has its own session), as in Chrome.
 
+`tabGroups.move` to another window moves the group's tabs, and the groups inside
+it, the same way (#736). The tabs keep their identifiers: the window that gives
+them away reports its own tabs only when the other has them (`kTabTaken`).
+
 ## Not implemented
 
 `tabs.onMoved` (never fired yet). Native messaging hosts are in

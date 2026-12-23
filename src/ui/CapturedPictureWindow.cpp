@@ -42,10 +42,10 @@ status_t WritePNG(BBitmap* picture, BPositionIO& output)
 }
 
 // The top of the picture, as wide as fits, in the display's pixels.
-std::unique_ptr<BBitmap> Preview(const BBitmap& picture, float scale, BSize& size)
+std::unique_ptr<BBitmap> Preview(const BBitmap& picture, float scale, float most, BSize& size)
 {
     const int width = int(picture.Bounds().Width()) + 1, height = int(picture.Bounds().Height()) + 1;
-    const double shrink = std::max({ 1.0, width / double(kPreviewWidth * scale), std::min(width, height) / double(kPreviewHeight * scale) });
+    const double shrink = std::max({ 1.0, width / double(most * scale), std::min(width, height) / double(kPreviewHeight * scale) });
     const int across = std::max(1, int(width / shrink)), down = std::max(1, std::min(int(height / shrink), int(kPreviewHeight * scale)));
     auto small = std::make_unique<BBitmap>(BRect(0, 0, across - 1, down - 1), B_RGB32);
     if (small->InitCheck() != B_OK) return nullptr;
@@ -70,10 +70,10 @@ std::unique_ptr<BBitmap> Preview(const BBitmap& picture, float scale, BSize& siz
 
 class PreviewView final : public BView {
 public:
-    PreviewView(std::unique_ptr<BBitmap> bitmap, BSize size)
+    PreviewView(std::unique_ptr<BBitmap> bitmap, BSize size, float width)
         : BView("preview", B_WILL_DRAW | B_FULL_UPDATE_ON_RESIZE), fBitmap(std::move(bitmap)), fSize(size)
     {
-        SetExplicitMinSize(BSize(kPreviewWidth + 1, size.height + 1));
+        SetExplicitMinSize(BSize(width + 1, size.height + 1));
         SetExplicitPreferredSize(ExplicitMinSize());
         SetViewUIColor(B_PANEL_BACKGROUND_COLOR);
         SetToolTip("The page as it was captured");
@@ -94,13 +94,17 @@ private:
 
 class CapturedPictureWindow final : public BWindow {
 public:
-    CapturedPictureWindow(std::unique_ptr<BBitmap> picture, const std::string& name, const BMessenger& target, uint32 done)
+    CapturedPictureWindow(std::unique_ptr<BBitmap> picture, const std::string& name, const BMessenger& target, uint32 done, float room)
         : BWindow(BRect(0, 0, 100, 60), "Captured Page — Summit", B_TITLED_WINDOW_LOOK, B_NORMAL_WINDOW_FEEL,
             B_NOT_RESIZABLE | B_NOT_ZOOMABLE | B_AUTO_UPDATE_SIZE_LIMITS | B_CLOSE_ON_ESCAPE | B_ASYNCHRONOUS_CONTROLS)
         , fPicture(std::move(picture)), fName(name), fTarget(target), fDone(done)
     {
         BSize size;
-        auto preview = Preview(*fPicture, std::max(1.0f, BWebKitDisplayScale()), size);
+        // Over a phone-sized window (the mobile view): no wider than it, and
+        // the size in a line of its own.
+        const bool narrow = room < kPreviewWidth + 50;
+        const float across = narrow ? std::max(200.0f, room - 50) : kPreviewWidth;
+        auto preview = Preview(*fPicture, std::max(1.0f, BWebKitDisplayScale()), across, size);
         const std::string pixels = std::to_string(int(fPicture->Bounds().Width()) + 1) + " × "
             + std::to_string(int(fPicture->Bounds().Height()) + 1) + " pixels";
         fState = new BStringView("state", pixels.c_str());
@@ -110,12 +114,15 @@ public:
         auto* cancel = new BButton("cancel", "Cancel", new BMessage(B_QUIT_REQUESTED));
         BLayoutBuilder::Group<>(this, B_VERTICAL, B_USE_DEFAULT_SPACING)
             .SetInsets(B_USE_WINDOW_SPACING)
-            .Add(new PreviewView(std::move(preview), size))
-            .AddGroup(B_HORIZONTAL)
+            .Add(new PreviewView(std::move(preview), size, across))
+            .AddGroup(narrow ? B_VERTICAL : B_HORIZONTAL)
                 .Add(fState, 1)
+                .AddGroup(B_HORIZONTAL)
+                    .AddGlue(narrow ? 1 : 0)
                 .Add(cancel)
                 .Add(fCopy)
                 .Add(fSave)
+                .End()
             .End();
         AddShortcut('C', B_COMMAND_KEY, new BMessage(kCopy));
         AddShortcut('S', B_COMMAND_KEY, new BMessage(kSave));
@@ -222,11 +229,12 @@ private:
             BMessage chosen(kSaveTo);
             fPanel = std::make_unique<BFilePanel>(B_SAVE_PANEL, &target, nullptr, 0, false, &chosen);
             BPath folder;
+            // The name before the folder: the panel looks at it then to enable Save.
+            fPanel->SetSaveText(fName.c_str());
             if (find_directory(B_USER_DIRECTORY, &folder) == B_OK && folder.Append("Downloads") == B_OK) {
                 create_directory(folder.Path(), 0755);
                 fPanel->SetPanelDirectory(folder.Path());
             }
-            fPanel->SetSaveText(fName.c_str());
             fPanel->Window()->SetTitle("Save Captured Page — Summit");
         }
         fPanel->Show();
@@ -263,7 +271,7 @@ public:
 
 void ShowCapturedPicture(std::unique_ptr<BBitmap> picture, const std::string& fileName, BWindow* over, const BMessenger& target, uint32 done)
 {
-    auto* window = new CapturedPictureWindow(std::move(picture), fileName, target, done);
+    auto* window = new CapturedPictureWindow(std::move(picture), fileName, target, done, over ? over->Frame().Width() : 10000);
     if (over) window->CenterIn(over->Frame());
     else window->CenterOnScreen();
     window->Show();
