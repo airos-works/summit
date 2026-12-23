@@ -526,6 +526,13 @@ for installed font names (#565–572).
   draws its canvas pictures; under protection they come back in one colour
   (`libraryColours` [1, 1]) while the page's own drawing keeps its colours.
   Turn the content blocker off for the test site first.
+- tests/fixtures/page-marks.html (#789): what a page can see of Summit's own
+  scripts, in the page, in a frame it has just made and in a loaded one: names,
+  script functions where the engine has native ones (`toString`, `prototype`,
+  the stack), `window.webkit` and its message handlers, attributes, elements
+  and events. Serve `tests/fixtures` over http, open it and read its title,
+  which should be "Page marks: none", or `window.pageMarks`. **Look again**
+  repeats it after a feature was used. It is the same page for every platform.
 
 ## Measurements
 

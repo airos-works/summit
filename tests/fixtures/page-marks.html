@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Page marks</title>
+<!-- What a page can see of the browser's own scripts (#789). It must find
+nothing: open it, wait for the title, "Page marks: none" or their number, and
+read the list. window.pageMarks is the list for a test program. "Look again"
+after using a feature (Picture in Picture, a password, a tiled tab) repeats it.
+It looks in this page, in a frame the page has just made and reads at once,
+and in a frame with an address. The rules do not know the engine's names:
+every function a page can reach must read as the engine's own, under its own
+name, and the page itself adds nothing before it looks. -->
+<body>
+<h1>Page marks</h1>
+<p><button id="again">Look again</button> <button id="pop">Blocked pop-up</button> <a id="link" href="#here">A link in the page</a></p>
+<video id="video" width="160" height="90" controls></video>
+<form><label>Name <input autocomplete="username"></label> <label>Password <input type="password" autocomplete="current-password"></label></form>
+<pre id="out">Looking…</pre>
+<script>
+(() => {
+'use strict';
+const OURS = /summit|air-?os/i;
+const HANDLERS = ['summitPopups', 'summitPip', 'summitDrm', 'summitFollow', 'summitPasswords', 'summitPasskeys', 'summitForms', 'summitAutoFill', 'summitEmbeds', 'summitHistory', 'summitChanges', 'summit'];
+const own = new Set(['pageMarks']);
+
+const look = (view, where) => {
+  const marks = [];
+  const mark = (kind, name, detail) => marks.push({ where, kind, name, detail: detail === undefined ? '' : String(detail).slice(0, 160) });
+  const text = view.Function.prototype.toString;
+  const keys = (object) => { try { return Reflect.ownKeys(object); } catch (error) { return []; } };
+  const label = (key) => typeof key === 'symbol' ? key.description || 'symbol' : key;
+  // A page's own global functions and ids are not the browser's.
+  const isPages = (key) => own.has(key) || view.document.getElementById(key);
+
+  // The engine's functions read "function NAME() { [native code] }", their
+  // name is the property's, and those of an interface make no objects.
+  const checkFunction = (path, key, value, accessor) => {
+    let source;
+    try { source = text.call(value); } catch (error) { return mark('not a function to toString', path, error); }
+    if (!/\{\s*\[native code\]\s*\}\s*$/.test(source)) return mark('script instead of native code', path, source.replace(/\s+/g, ' '));
+    const shown = (/^(?:async )?function\*?\s*(.*?)\(/.exec(source) || [, ''])[1];
+    const wanted = label(key);
+    if (typeof key !== 'string' || !/^[a-z]/.test(wanted)) return;
+    const names = accessor ? [wanted, accessor + ' ' + wanted] : [wanted];
+    // Aliases (addListener, trimLeft...) keep one name in both places.
+    if (!names.includes(shown) && shown !== value.name) mark('another name in toString', path, shown + ' / ' + value.name);
+    if (/^bound /.test(shown) || /^bound /.test(value.name)) mark('bound function', path, value.name);
+    // (webkitURL and webkitSpeechRecognition are interfaces.)
+    if (!accessor && !/^(?:[A-Z]|webkit(?:URL|SpeechRecognition)$)/.test(wanted) && Object.getOwnPropertyDescriptor(value, 'prototype')) mark('method with a prototype', path);
+  };
+  const checkObject = (path, object, deep) => {
+    for (const key of keys(object)) {
+      const name = path + '.' + label(key);
+      if (OURS.test(label(key))) mark('name', name);
+      let slot;
+      try { slot = Object.getOwnPropertyDescriptor(object, key); } catch (error) { continue; }
+      if (!slot || object === view && isPages(key)) continue;
+      if (slot.get) checkFunction(name, key, slot.get, 'get');
+      if (slot.set) checkFunction(name, key, slot.set, 'set');
+      if (typeof slot.value === 'function') {
+        if (key === 'constructor') continue;
+        if (/^[a-z]/.test(label(key))) checkFunction(name, key, slot.value);
+        if (deep && slot.value.prototype) checkObject(name + '.prototype', slot.value.prototype, false);
+        if (deep && /^[A-Z]/.test(label(key))) checkObject(name, slot.value, false);
+      }
+    }
+  };
+  checkObject('window', view, true);
+  for (const name of ['document', 'navigator', 'screen', 'history', 'location'])
+    checkObject(name, view[name], false);
+  // Properties every browser of this engine puts on the prototype.
+  for (const key of keys(view.document)) if (key !== 'location') mark('property on document itself', label(key));
+  for (const key of keys(view.navigator)) mark('property on navigator itself', label(key));
+
+  // The handlers a script posts to. Safari shows pages no window.webkit.
+  if ('webkit' in view) {
+    mark('window.webkit', 'webkit');
+    let handlers;
+    try { handlers = view.webkit.messageHandlers; } catch (error) { }
+    for (const name of new Set([...keys(handlers || {}).map(label), ...HANDLERS])) {
+      let there = false;
+      try { there = !!(handlers && handlers[name]); } catch (error) { }
+      if (there) mark('message handler', name);
+    }
+  }
+
+  // Attributes, elements and styles in the document.
+  const walk = (root) => {
+    for (const element of root.querySelectorAll('*')) {
+      for (const attribute of element.attributes) if (OURS.test(attribute.name) || OURS.test(attribute.value) && element.localName !== 'a') mark('attribute', element.localName, attribute.name + '=' + attribute.value);
+      if (OURS.test(element.localName)) mark('element', element.localName);
+      if (element.shadowRoot) walk(element.shadowRoot);
+    }
+    for (const sheet of [...(root.styleSheets || []), ...(root.adoptedStyleSheets || [])]) {
+      try { for (const rule of sheet.cssRules) if (OURS.test(rule.cssText)) mark('style', rule.cssText); } catch (error) { }
+    }
+  };
+  walk(view.document);
+
+  // Events a script answers: a browser of this engine leaves them alone.
+  const target = view.document.createElement('video');
+  view.document.documentElement.append(target);
+  for (const type of ['summitpictureinpicturequery', 'summitpictureinpicturetoggle'])
+    if (!target.dispatchEvent(new view.Event(type, { bubbles: true, cancelable: true }))) mark('event answered', type);
+  target.remove();
+
+  // A script around open() is in the stack of what the page passes to it.
+  let stack = '';
+  try { view.open({ toString() { stack = new view.Error().stack || ''; throw 0; } }); } catch (error) { }
+  const frames = stack.split('\n').filter((line) => line && !/toString|look@|page-marks/.test(line) && !/native code/.test(line));
+  if (frames.length) mark('function in the stack of open()', frames.join(' | '));
+  return marks;
+};
+
+const guarded = (view, where) => { try { return look(view, where); } catch (error) { return [{ where, kind: 'the look failed', name: '', detail: String(error) }]; } };
+const run = async () => {
+  const marks = guarded(window, 'page');
+  // Read before any script had time to run in it, then again.
+  const fresh = document.createElement('iframe');
+  document.body.append(fresh);
+  marks.push(...guarded(fresh.contentWindow, 'new frame'));
+  await new Promise((done) => setTimeout(done, 300));
+  marks.push(...guarded(fresh.contentWindow, 'new frame, later'));
+  fresh.remove();
+  const loaded = document.createElement('iframe');
+  await new Promise((done) => { loaded.onload = done; loaded.src = location.pathname.replace(/[^/]*$/, 'platform.html'); document.body.append(loaded); setTimeout(done, 5000); });
+  try { if (loaded.contentWindow.document) marks.push(...guarded(loaded.contentWindow, 'frame')); } catch (error) { marks.push({ where: 'frame', kind: 'not looked at', name: '', detail: String(error) }); }
+  loaded.remove();
+  window.pageMarks = marks;
+  document.title = 'Page marks: ' + (marks.length || 'none');
+  document.getElementById('out').textContent = marks.length ? marks.map((m) => [m.where, m.kind, m.name, m.detail].filter(Boolean).join(' · ')).join('\n') : 'None.';
+};
+document.getElementById('again').onclick = run;
+document.getElementById('pop').onclick = () => setTimeout(() => window.open('platform.html'), 3000);
+addEventListener('load', () => setTimeout(run, 300));
+})();
+</script>
+</body>
+</html>
