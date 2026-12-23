@@ -4481,6 +4481,11 @@ void BrowserWindow::tabInserted(Tab& tab, size_t index)
     } else
         adw_tab_view_append(ADW_TAB_VIEW(fParkedView), container);
     updateTabPage(tab);
+    // Pinned already: it comes from another window (Merge All Windows).
+    if (tab.pinned()) {
+        tabPinnedChanged(tab);
+        tabMoved(tab, index);
+    }
 }
 
 void BrowserWindow::tabRemoving(Tab& tab)

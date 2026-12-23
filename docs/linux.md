@@ -919,7 +919,9 @@ to a window's tabs, `BrowserWindowTabs.cpp` of each desktop shows them.
 - **Undo Tab Change** (#724): the tab menu and KDE's Edit menu name the change ("Undo Close Tabs"). Ctrl+Z,
   Ctrl+Shift+Z and Ctrl+Y do it when no text field has the keyboard. A page has the key first: one that uses it (a
   drawing program) keeps it. A tab its own page closed (a sign-in window) is not a change. Closed tabs come back with
-  their back and forward lists, container, pin, group and name.
+  their back and forward lists, container, pin, group and name. Moving tabs to another window, by its menu, by
+  dragging or with Merge All Windows, is not a change that can be undone: each window keeps its own changes, and a
+  window that lost its last tab is gone with them. With no other change the entry is grey (KDE) or left out (GNOME).
 - **Go to the tab that already shows a link** (#731; Preferences › General › Tabs): for plain clicks on links and for
   links from other applications. The found tab goes to the link's place on the page (`#…`). Links from other
   applications never open in a private window.
