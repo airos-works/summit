@@ -3,6 +3,7 @@
 #include "Instance.h"
 #include "Paint.h"
 #include "TorService.h"
+#include "core/ExternalLinks.h"
 #include "core/Address.h"
 #include "core/AddressField.h"
 #include "core/ChangeStack.h"
@@ -235,6 +236,12 @@ struct Tab {
     void addressChanged();
     // A name and password in an address are for the question of its server.
     bool signsInByAddress(WKNavigationActionRef);
+    // A link for another program (ExternalLinks.cpp): no page loads for it.
+    bool handsOn(WKNavigationActionRef);
+    void handOn(const std::string& url, externallinks::Request);
+    // Its open question goes with the page that asked.
+    void dropQuestion();
+    ULONGLONG askedProgram = 0; // when this page asked, GetTickCount64
     void takeSignIn(std::string& url);
     void noteMethod(WKNavigationActionRef);
     void setZoom(double);
@@ -369,7 +376,7 @@ struct Window {
         ULONGLONG time = 0;
         bool middle = false, ctrl = false, shift = false, alt = false;
     } lastClick;
-    ULONGLONG lastInput = 0; // a key or a button, GetTickCount64
+    ULONGLONG lastInput = 0; // a key or a button, GetTickCount64; not typing in the window's own fields
     bool backgroundClick() const
     {
         return GetTickCount64() - lastClick.time < 1500 && (lastClick.middle || lastClick.ctrl) && !lastClick.shift;

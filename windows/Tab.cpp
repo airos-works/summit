@@ -52,6 +52,7 @@ Tab::~Tab()
 void Tab::release()
 {
     if (window.app.signIns) window.app.signIns->closed(id);
+    dropQuestion();
     asked.clear();
     waitingForExtensions = false;
     freezer.Reset();
@@ -110,6 +111,8 @@ void Tab::connect()
         WKFramePolicyListenerRef listener, WKTypeRef, const void* info) {
         if (WKNavigationActionShouldPerformDownload(action))
             WKFramePolicyListenerDownload(listener);
+        else if (from(info).handsOn(action))
+            WKFramePolicyListenerIgnore(listener);
         else if (WKNavigationActionGetNavigationType(action) == kWKFrameNavigationTypeLinkClicked && from(info).window.previewClick()
             && from(info).window.previewLink(from(info), urlString(adopt(WKURLRequestCopyURL(adopt(WKNavigationActionCopyRequest(action)).get())).get()))) {
             from(info).window.lastClick = {};
@@ -199,7 +202,7 @@ void Tab::connect()
     ui.createNewPage = [](WKPageRef, WKPageConfigurationRef config, WKNavigationActionRef action,
         WKWindowFeaturesRef, const void* info) -> WKPageRef {
         auto& source = from(info).window;
-        if (source.closing || from(info).routed(action)) return nullptr;
+        if (source.closing || from(info).handsOn(action) || from(info).routed(action)) return nullptr;
         // A small window has no other tabs.
         auto& window = source.tabHome();
         // A middle or Ctrl+click opens the link behind this tab.
@@ -268,6 +271,16 @@ void Tab::connect()
 
 void Tab::navigate(std::string url, bool forPage)
 {
+    if (externallinks::Is(url)) {
+        // Typed, a bookmark or a command: no page. A kept tab never starts a program.
+        if (window.app.restoring) return;
+        onMain([id = id, url] {
+            externallinks::Request request { URLScheme(url), {}, true };
+            if (auto* tab = tabWithID(id)) tab->handOn(url, request);
+        });
+        addressChanged();
+        return;
+    }
     // The name and icon a person gave the tab stay with it (#712).
     PageRecord next { std::move(url) };
     next.tabName = record.tabName;
@@ -510,6 +523,8 @@ void Tab::committed()
     provisional = 0;
     asked.clear();
     if (window.app.signIns) window.app.signIns->arrived(id);
+    dropQuestion();
+    if (askedProgram < window.lastInput) askedProgram = 0;
     addressChanged();
     postPage = std::exchange(posting, false);
     if (!window.privateMode)

@@ -231,6 +231,17 @@ another asks when it is shown. A name and password in an address are taken out o
 that server. Nothing is saved: the engine keeps an answer in memory until Summit quits, private windows for themselves.
 Link previews do not ask.
 
+## Links for other programs
+
+A link for another program (`mailto:`, `tel:`, the ones that start a meeting) opens that program after a question (#815,
+`windows/ExternalLinks.cpp`), with the rules and words of `src/core/ExternalLinks.h`. The question names the site that
+asks and the program Windows has for the link. **Always allow** holds for that site and kind of link, only after a
+click, and is listed in **Preferences › Sites › Site permissions**; private and Tor windows do not offer it, and neither
+does a frame of another site, whose question names that site. A page that tries by itself gets one question. Schemes
+whose programs take instructions (`search-ms:`, `ms-msdt:` and the like) are never handed on. The address goes to
+`ShellExecuteEx` as one argument with everything escaped that could end it, up to 2048 characters. Without a program a
+notice says so. No page is loaded in any of these cases, and a restored tab never starts a program.
+
 ## Address field
 
 The address field follows the page that is shown. Where the site's name does not fit, its end shows.

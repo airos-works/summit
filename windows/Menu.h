@@ -49,8 +49,10 @@ std::optional<std::vector<std::wstring>> askForm(HWND owner, const std::wstring&
     const std::wstring& accept = L"OK", const std::wstring& text = {}, HWND* shown = nullptr);
 // A question with a button that goes on, Cancel (the default) and,
 // when `option` is not null, a check box ("Don’t ask again").
+// `guarded`: a key or click meant for the page does not accept it, for half a
+// second after it opened.
 bool askQuestion(HWND owner, const std::wstring& title, const std::wstring& text, const std::wstring& accept,
-    const wchar_t* optionText = nullptr, bool* option = nullptr);
+    const wchar_t* optionText = nullptr, bool* option = nullptr, HWND* shown = nullptr, bool guarded = false);
 
 // Asks for a keyboard shortcut for a command: the keys as core/Shortcuts.h
 // writes them, or nullopt when cancelled. `conflict` says what saving does.

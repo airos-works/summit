@@ -786,7 +786,9 @@ bool Window::handle(MSG& msg)
                     selectTab(id);
                     break;
                 }
-    if (msg.message == WM_LBUTTONUP || msg.message == WM_MBUTTONUP || msg.message == WM_KEYDOWN) lastInput = GetTickCount64();
+    const bool typing = msg.message == WM_KEYDOWN && (msg.hwnd == address || msg.hwnd == find) && GetKeyState(VK_CONTROL) >= 0
+        && msg.wParam != VK_RETURN && (msg.wParam < VK_F1 || msg.wParam > VK_F24);
+    if (msg.message == WM_LBUTTONUP || msg.message == WM_MBUTTONUP || (msg.message == WM_KEYDOWN && !typing)) lastInput = GetTickCount64();
     if (cycleKey(msg) || mouseKey(msg)) return true;
     if (previewKey(msg)) return true;
     if (preview.frame && GetAncestor(msg.hwnd, GA_ROOT) == preview.frame && msg.message != WM_KEYDOWN && msg.message != WM_SYSKEYDOWN) return false;

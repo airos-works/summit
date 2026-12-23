@@ -169,6 +169,7 @@ struct Form {
     UINT dpi = 96;
     HWND textControl = nullptr;
     HWND* shown = nullptr;
+    ULONGLONG armed = 0; // no OK before
     void (*ready)(HWND dialog, HWND text) = nullptr;
 };
 constexpr int firstField = 100, optionID = 90, firstChoice = 1000;
@@ -303,6 +304,7 @@ INT_PTR CALLBACK formProc(HWND dialog, UINT message, WPARAM w, LPARAM l)
             if (size_t(index % 100) < choices.size()) SetDlgItemTextW(dialog, firstField + index / 100, choices[size_t(index % 100)].first.c_str());
             return TRUE;
         }
+        if (LOWORD(w) == IDOK && GetTickCount64() < form->armed) return TRUE;
         if (LOWORD(w) == IDOK || LOWORD(w) == IDCANCEL) {
             if (LOWORD(w) == IDOK) {
                 for (size_t i = 0; i < form->fields.size(); ++i) {
@@ -348,9 +350,12 @@ std::optional<std::vector<std::wstring>> askForm(HWND owner, const std::wstring&
     return std::move(form.values);
 }
 
-bool askQuestion(HWND owner, const std::wstring& title, const std::wstring& text, const std::wstring& accept, const wchar_t* optionText, bool* option)
+bool askQuestion(HWND owner, const std::wstring& title, const std::wstring& text, const std::wstring& accept, const wchar_t* optionText, bool* option,
+    HWND* shown, bool guarded)
 {
     Form form;
+    form.shown = shown;
+    if (guarded) form.armed = GetTickCount64() + 500;
     form.title = title;
     form.text = text;
     form.accept = accept;
