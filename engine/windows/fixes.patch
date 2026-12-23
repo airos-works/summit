@@ -1,0 +1,93 @@
+diff --git a/Source/WTF/wtf/win/MemoryPressureHandlerWin.cpp b/Source/WTF/wtf/win/MemoryPressureHandlerWin.cpp
+index 3e22c2c414..eb2dc2bed8 100644
+--- a/Source/WTF/wtf/win/MemoryPressureHandlerWin.cpp
++++ b/Source/WTF/wtf/win/MemoryPressureHandlerWin.cpp
+@@ -57,4 +57,9 @@ void MemoryPressureHandler::beginWaitingForLowMemoryNotification()
+ void MemoryPressureHandler::windowsLowMemoryNotificationFired()
+ {
++#if USE(SUMMIT)
++    // A wait that ran once still has to be given back.
++    if (m_lowMemoryWaitHandle)
++        ::UnregisterWaitEx(m_lowMemoryWaitHandle, nullptr);
++#endif
+     m_lowMemoryWaitHandle = nullptr;
+ 
+@@ -67,4 +72,12 @@ void MemoryPressureHandler::windowsLowMemoryNotificationFired()
+         setMemoryPressureStatus(SystemMemoryPressureStatus::Critical);
+         releaseMemory(Critical::Yes);
++#if USE(SUMMIT)
++        // The notification stays signaled for as long as memory is low.
++        // Waiting for it again now would come straight back here, for ever:
++        // every process used a whole core, and took millions of handles. The
++        // measurement timer looks each minute, and waits again once there is
++        // memory.
++        return;
++#endif
+     }
+     beginWaitingForLowMemoryNotification();
+@@ -82,4 +95,7 @@ void MemoryPressureHandler::windowsMeasurementTimerFired()
+         return;
+     }
++#if USE(SUMMIT)
++    beginWaitingForLowMemoryNotification();
++#endif
+ 
+ #if CPU(X86)
+diff --git a/Source/WebCore/platform/graphics/displaylists/DisplayListItems.cpp b/Source/WebCore/platform/graphics/displaylists/DisplayListItems.cpp
+index 63e76b6a3a..f5ebd1d815 100644
+--- a/Source/WebCore/platform/graphics/displaylists/DisplayListItems.cpp
++++ b/Source/WebCore/platform/graphics/displaylists/DisplayListItems.cpp
+@@ -330,4 +330,9 @@ void DrawGlyphs::dump(TextStream& ts, OptionSet<AsTextFlag>) const
+ void DrawTextBlob::apply(GraphicsContext& context) const
+ {
++#if USE(SUMMIT)
++    // A context that only records what is painted has no canvas to draw to.
++    if (!context.hasPlatformContext())
++        return;
++#endif
+     if (m_textBlob)
+         static_cast<GraphicsContextSkia*>(&context)->drawSkiaText(m_textBlob, SkFloatToScalar(m_localAnchor.x()), SkFloatToScalar(m_localAnchor.y()), m_enableAntialiasing, m_isVertical);
+diff --git a/Source/WebCore/platform/graphics/skia/FontSkia.cpp b/Source/WebCore/platform/graphics/skia/FontSkia.cpp
+index d9a40ddb1a..27c6878d8b 100644
+--- a/Source/WebCore/platform/graphics/skia/FontSkia.cpp
++++ b/Source/WebCore/platform/graphics/skia/FontSkia.cpp
+@@ -295,4 +295,9 @@ bool FontBase::enableAntialiasing(FontSmoothingMode smoothingMode) const
+ void FontBase::drawGlyphs(GraphicsContext& graphicsContext, std::span<const GlyphBufferGlyph> glyphs, std::span<const GlyphBufferAdvance> advances, const FloatPoint& position, FontSmoothingMode smoothingMode) const
+ {
++#if USE(SUMMIT)
++    // A context that only records what is painted has no canvas to draw to.
++    if (!graphicsContext.hasPlatformContext())
++        return;
++#endif
+     auto blob = buildTextBlob(glyphs, advances, smoothingMode);
+     if (!blob)
+diff --git a/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.cpp b/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.cpp
+index 3905cfbe41..8cfcc18bf2 100644
+--- a/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.cpp
++++ b/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.cpp
+@@ -441,5 +441,13 @@ void NetworkDataTaskCurl::curlDidReceiveData(CurlRequest&, Ref<SharedBuffer>&& b
+             bytesWritten += segment.segment->size();
+         }
++#if USE(SUMMIT)
++        // The browser's progress meter needs the totals. A server that does
++        // not say how much is coming leaves the second one at 0.
++        m_downloadBytesWritten += bytesWritten;
++        auto expected = m_response.expectedContentLength();
++        download->didReceiveData(bytesWritten, m_downloadBytesWritten, expected > 0 ? static_cast<uint64_t>(expected) : 0);
++#else
+         download->didReceiveData(bytesWritten, 0, 0);
++#endif
+         return;
+     }
+diff --git a/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.h b/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.h
+index 6029d2c780..72123b5503 100644
+--- a/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.h
++++ b/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.h
+@@ -148,4 +148,7 @@ private:
+     bool m_allowOverwriteDownload { false };
+     FileSystem::FileHandle m_downloadDestinationFile;
++#if USE(SUMMIT)
++    uint64_t m_downloadBytesWritten { 0 };
++#endif
+ 
+     bool m_blockingCookies { false };

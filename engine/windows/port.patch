@@ -1006,6 +1006,15 @@ index 0374c93615..86c1818bc9 100644
 +    eglContextAttributes.append(EGL_CONTEXT_VIRTUALIZATION_GROUP_ANGLE);
      eglContextAttributes.append(0);
  #endif
+@@ -457,5 +462,7 @@ bool GraphicsContextGLEGL::platformInitializeContext()
+     eglContextAttributes.append(EGL_NONE);
+ 
+-#if USE(SUMMIT)
++#if USE(SUMMIT) && !PLATFORM(WIN)
++    // (Not on Windows: there every WebGL context is the GPU process's, made
++    // and drawn on the thread that also composites, and has to share with it.)
+     if (!isMainThread() && !isWebGLThreadSummit()) {
+         // Worker OffscreenCanvas publishes CPU snapshots/ImageBitmaps. It has
 diff --git a/Source/WebCore/platform/graphics/haiku/DashResourceLoaderHaiku.cpp b/Source/WebCore/platform/graphics/haiku/DashResourceLoaderHaiku.cpp
 index ca5f86db29..c0803fae67 100644
 --- a/Source/WebCore/platform/graphics/haiku/DashResourceLoaderHaiku.cpp
@@ -3847,3 +3856,31 @@ index 359b9eea4568127d445d4dea8ab2faa397b77240..e0f3240662f246cc77d21fee5abccc61
 +
      return nullptr;
  }
+diff --git a/Source/WebKit/UIProcess/API/C/WKDownloadRef.cpp b/Source/WebKit/UIProcess/API/C/WKDownloadRef.cpp
+index a3a23dbb45..e763a1ad3a 100644
+--- a/Source/WebKit/UIProcess/API/C/WKDownloadRef.cpp
++++ b/Source/WebKit/UIProcess/API/C/WKDownloadRef.cpp
+@@ -36,4 +36,8 @@
+ #include "WKDownloadClient.h"
+ #include "WebPageProxy.h"
++#if USE(SUMMIT) && PLATFORM(WIN)
++#include "WebProcessPool.h"
++#include "WebsiteDataStore.h"
++#endif
+ 
+ namespace API {
+@@ -45,4 +49,14 @@ template<> struct ClientTraits<WKDownloadClientBase> {
+ using namespace WebKit;
+ 
++#if USE(SUMMIT) && PLATFORM(WIN)
++// Downloads a URL that no page asks for now, to try a failed download again.
++// The caller owns the result.
++extern "C" WK_EXPORT WKDownloadRef WKSummitStartDownload(WKContextRef context, WKWebsiteDataStoreRef dataStore, WKURLRef url)
++{
++    WebCore::ResourceRequest request { URL { toWTFString(url).impl() } };
++    return toAPILeakingRef(protect(toImpl(context))->download(*protect(toImpl(dataStore)), nullptr, request, std::nullopt));
++}
++#endif
++
+ WKTypeID WKDownloadGetTypeID()
+ {
