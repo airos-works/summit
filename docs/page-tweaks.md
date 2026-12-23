@@ -128,10 +128,17 @@ appearance, sites that stay light get the dark style of Page Tweaks above.
   itself (a dark head or menu, the shade behind a dialog) would become light, and
   text over a picture hard to read. The script marks such parts
   (`data-page-colors="keep"`) and the light parts in them (`"turn"`), and the
-  style follows the marks. It looks only at what is near the view, before the
-  first paint on known sites, then after loading, scrolling, a click, a new size
+  style follows the marks. It looks only at what is near the view: on known
+  sites before each frame that shows something new, until a second after the
+  page has loaded, then after scrolling, a click, a new size
   or an addition by the page, less often while nothing changes. A pass took 2 to 26 ms
   in an Android emulator (pages of 270 to 5,900 elements).
+- The page's own ground is marked in the same way, on `html` and on `body`. It
+  fills the view while only the head of a page has arrived: nasa.gov paints
+  `html` black and was white for up to a second, python.org paints `body` dark
+  blue and was light blue.
+- A page that changes every property slowly (`transition: all`) would change
+  over to its marks slowly too, so the script ends those transitions.
 - Fields and buttons without colours of the page get their dark look
   (`color-scheme: dark`); Page Tweaks' Dark does this too, but has no marks.
 - Known limits: a black icon that is a picture stays black, and a page inside a
@@ -166,6 +173,13 @@ had a dark version and were left alone (example.com, GitHub, MDN, YouTube, Steam
 Discord, Lobsters, Haiku, Reddit), the others (Wikipedia, BBC, GOV.UK, Stack
 Overflow, Python, Arch Linux, Debian, W3C, kernel.org, Hacker News, Rust,
 Apple, The Guardian) were recognised as light, before and after the style.
+
+Checked again on GNOME and KDE on 23 December 2026 with recordings of 23 sites,
+in windows with software drawing, the screen sampled about every 20 ms: at the
+second visit at most 4 % of the page was light at any time, except on apple.com
+(77 %, pages made of background pictures, which keep their colours). nasa.gov
+stayed dark in 20 later visits and python.org in 10. A first visit is light
+until the page is recognised.
 
 Checked on Windows 11 on 23 December 2026 with the same 20 sites, Dark Pages on
 and off. On: at the second visit at most a seventh of the page was light at any

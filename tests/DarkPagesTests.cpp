@@ -77,6 +77,10 @@ int main()
     const std::string script = kScript;
     CHECK(sheet.find("\n[data-page-colors=\"keep\"] { -apple-color-filter: none !important; }") != std::string::npos
         && sheet.find("\n[data-page-colors=\"turn\"] { -apple-color-filter: apple-invert-lightness() !important; }") != std::string::npos);
+    // The page's own ground can keep its colour as well: the root's mark comes after the rule that turns the root, and is as strong.
+    const auto turned = sheet.find(":root:not([data-page-colors=\"off\"]) { -apple-color-filter");
+    CHECK(turned != std::string::npos && sheet.find("\n:root[data-page-colors=\"keep\"] { -apple-color-filter: none !important; }", turned) != std::string::npos
+        && script.find("marks.set(root, 'keep')") != std::string::npos);
     CHECK(script.find("state ? 'keep' : 'turn'") != std::string::npos && script.find("name = 'data-page-colors'") != std::string::npos);
     // The script asks the style whether it is there.
     CHECK(sheet.find("--page-colors-turned: 1;") != std::string::npos && script.find("getPropertyValue('--page-colors-turned')") != std::string::npos);
