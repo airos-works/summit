@@ -1,6 +1,6 @@
 // Summit for KDE: first-run setup (#647, core/FirstRun.h,
 // docs/first-run.md), as air/OS's FirstRunWindow: a QWizard over the first
-// window of a new profile (and File › Run Setup Again): welcome (Use
+// window of a new profile (and Run Setup Again): welcome (Use
 // Recommended Settings, or Customise), Summit's own connections, the search
 // engine, the protection level, and importing, passwords and the default
 // browser. Browser::finishFirstRun applies it.
@@ -151,7 +151,7 @@ private:
             "safety lists); none is made before you choose here."));
         welcomeLayout->addWidget(Text(welcome, m_first ? "Use Recommended Settings keeps exactly these defaults. Customise lets you "
             "choose the connections, the search engine, the protection level, importing, passwords and the default browser. You can "
-            "change everything later in Settings, or with File › Run Setup Again."
+            "change everything later in Settings, or with Help › Run Setup Again."
             : "Keep Current Settings leaves everything as it is. Customise shows your current choices for the connections, the "
             "search engine, the protection level, passwords and the default browser, to change them.", true));
         welcomeLayout->addStretch();

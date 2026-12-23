@@ -1,6 +1,6 @@
 // Summit for GNOME: first-run setup (#647, core/FirstRun.h,
 // docs/first-run.md), as air/OS's FirstRunWindow: a dialog over the first
-// window of a new profile (and File › Run Setup Again), an AdwNavigationView
+// window of a new profile (and Run Setup Again), an AdwNavigationView
 // of pages: welcome (Use Recommended Settings, or Customise), Summit's own
 // connections, the search engine, the protection level, and importing,
 // passwords and the default browser. Browser::finishFirstRun applies it.
@@ -186,7 +186,7 @@ void ShowFirstRun(GtkWindow* parent, summit::desktop::Window* window, bool first
         "lists); none is made before you choose here."));
     gtk_box_append(GTK_BOX(welcome), Text(first ? "Use Recommended Settings keeps exactly these defaults. Customise lets you choose "
         "the connections, the search engine, the protection level, importing, passwords and the default browser. You can change "
-        "everything later in Preferences, or with Run Setup Again in the main menu."
+        "everything later in Preferences, or with Run Setup Again in the menu under More Tools."
         : "Keep Current Settings leaves everything as it is. Customise shows your current choices for the connections, the "
         "search engine, the protection level, passwords and the default browser, to change them.", true));
     auto* spacer = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);

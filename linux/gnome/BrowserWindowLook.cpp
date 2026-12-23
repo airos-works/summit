@@ -232,7 +232,7 @@ GtkWidget* BrowserWindow::buildTweaksButton()
 {
     installLookActions();
     fTweaks = gtk_menu_button_new();
-    gtk_menu_button_set_icon_name(GTK_MENU_BUTTON(fTweaks), "preferences-desktop-appearance-symbolic");
+    gtk_menu_button_set_icon_name(GTK_MENU_BUTTON(fTweaks), "applications-graphics-symbolic");
     gtk_widget_set_tooltip_text(fTweaks, "Page Tweaks: this site's look");
     gtk_menu_button_set_create_popup_func(GTK_MENU_BUTTON(fTweaks), [](GtkMenuButton* button, gpointer data) {
         auto* self = static_cast<BrowserWindow*>(data);

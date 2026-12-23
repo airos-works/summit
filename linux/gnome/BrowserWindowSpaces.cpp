@@ -441,7 +441,6 @@ void BrowserWindow::fillSpacesMenu()
 // The tab menu's Move Tab to Space ▸, as it opens.
 void BrowserWindow::fillTabSpaceMenu(const Tab& tab)
 {
-    g_menu_remove_all(fTabSpaceSection);
     // Pinned tabs show by their container instead.
     if (!fModel->spacesOn() || tab.pinned())
         return;
@@ -454,7 +453,7 @@ void BrowserWindow::fillTabSpaceMenu(const Tab& tab)
     auto* fresh = g_menu_new();
     AppendItem(fresh, "New Space…", "win.tab-move-space", "+");
     AppendSection(spaces, fresh);
-    AppendSubmenu(fTabSpaceSection, "Move Tab to Space", spaces);
+    AppendSubmenu(fTabMoveMenu, "Space", spaces); // emptied by fillTabChangeMenus
 }
 
 // The name and icon of a new space (into which a tab may move), or of one

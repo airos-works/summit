@@ -200,14 +200,9 @@ void BrowserWindow::tabChangeUndone()
         adw_toast_dismiss(fUndoToast);
 }
 
-void BrowserWindow::fillTabNameMenu()
+void BrowserWindow::fillTabChangeMenus()
 {
-    g_menu_remove_all(fTabNameMenu);
-    g_menu_append(fTabNameMenu, "Rename Tab…", "win.rename-tab");
-    g_menu_append(fTabNameMenu, "Change Icon…", "win.tab-icon");
-    g_menu_append(fTabNameMenu, "Show Tab Details", "win.tab-details");
     g_menu_remove_all(fTabUndoMenu);
-    g_menu_append(fTabUndoMenu, "Tidy Tabs", "win.tidy-tabs");
     if (const auto what = fModel->undoTabsName(); !what.empty())
         AppendOwned(fTabUndoMenu, KeyItem("Undo " + what, "win.undo-tabs", "<Control>z"));
     if (const auto what = fModel->redoTabsName(); !what.empty())
@@ -217,10 +212,10 @@ void BrowserWindow::fillTabNameMenu()
         g_menu_append(fMuteMenu, browser().siteMuted(*tab) ? "Unmute Site" : "Mute Site", "win.mute-site");
     // Where the tab can go (#733).
     g_menu_remove_all(fTabMoveMenu);
-    g_menu_append(fTabMoveMenu, "Move Tab to New Window", "win.tab-move-window");
+    g_menu_append(fTabMoveMenu, "New Window", "win.tab-move-window");
     const Tab* tab = menuTab();
     if (tab && browser().canBeSmall(*tab))
-        g_menu_append(fTabMoveMenu, "Open in Small Window", "win.small-window");
+        g_menu_append(fTabMoveMenu, "Small Window", "win.small-window");
     if (!tab)
         return;
     auto targets = [this](const char* label, const std::vector<Browser::TabTarget>& list, const char* action) {
@@ -239,10 +234,11 @@ void BrowserWindow::fillTabNameMenu()
         g_menu_append_submenu(fTabMoveMenu, label, G_MENU_MODEL(menu));
         g_object_unref(menu);
     };
-    targets("Move Tab to Window", browser().windowsForTab(*tab), "win.tab-to-window");
-    targets("Move Tab to Profile", browser().profilesForTab(*tab), "win.tab-to-profile");
+    targets("Window", browser().windowsForTab(*tab), "win.tab-to-window");
+    targets("Profile", browser().profilesForTab(*tab), "win.tab-to-profile");
+    g_menu_remove_all(fMergeSection);
     if (browser().canMergeWindows(*fModel))
-        g_menu_append(fTabMoveMenu, "Merge All Windows", "win.merge-windows");
+        g_menu_append(fMergeSection, "Merge All Windows", "win.merge-windows");
 }
 
 void BrowserWindow::askTabName(uint64_t id)

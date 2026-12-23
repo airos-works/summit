@@ -30,8 +30,8 @@ Front ends: air/OS, GNOME and KDE (#685).
   (no container or one of the containers), Move Space Left / Right, and
   Delete Space. The last space cannot be deleted; a deleted space's tabs go
   to the first space.
-- **Tab menu › Move Tab to Space ▸** moves a tab to another space or a new
-  one. A moved tab leaves its tiling (on GNOME and KDE its group too). Pinned tabs are not moved: they show by
+- **Tab menu › Move Tab to Space ▸** (Linux: **Move Tab to ▸**, with the
+  windows) moves a tab to another space or a new one. A moved tab leaves its tiling (on GNOME and KDE its group too). Pinned tabs are not moved: they show by
   their container (below).
 - **New tabs** open in the window's space. New Tab (Command-T, the **+**)
   opens in the space's container when it has one, else in the container

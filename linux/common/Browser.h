@@ -637,7 +637,7 @@ public:
         std::function<void(summit::mcp::Approval)> answer) { answer(summit::mcp::Approval::Denied); }
     // First-run setup (#647, core/FirstRun.h): show it over this window.
     // first: Summit's own connections wait for it (it cannot be closed
-    // without choosing); else File › Run Setup Again.
+    // without choosing); else Run Setup Again.
     virtual void showFirstRun(bool first) { }
     // Preferences › Shortcuts changed the profile's keys (#642): the
     // window's accelerators again.
@@ -1659,6 +1659,8 @@ public:
     enum class Aid { CaretBrowsing, ZoomTextOnly, ReduceMotion, IncreaseContrast, OverrideColors };
     bool aid(Aid) const;
     void setAid(Aid, bool on);
+    // From a page's input method: the caret is in a text field.
+    void textFieldFocused();
     // The smallest text size pages get, in pixels (0: none).
     void setMinimumFontSize(int pixels);
     // The system's name servers (secure DNS's Automatic mode, #484).
@@ -2398,6 +2400,8 @@ private:
     // network process's allocators: given back 5 s after the last page of a
     // burst goes, at most every 30 s (#620).
     void scheduleFreeMemoryRelease();
+    bool fTextFieldFocused = false;
+    bool fSpellingLoaded = false;
     guint fFreeMemorySource = 0;
     gint64 fLastFreeMemoryRelease = 0;
     void stopSync();

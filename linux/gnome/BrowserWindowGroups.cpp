@@ -445,6 +445,7 @@ void BrowserWindow::fillTabGroupMenu(const Tab& tab)
             Append(existing, fModel->groupTitle(group.id), "win.tab-group-add", std::to_string(group.id));
     g_menu_append_section(fGroupMenu, nullptr, G_MENU_MODEL(existing));
     g_object_unref(existing);
+    g_menu_append_submenu(fGroupSection, "Add to Group", G_MENU_MODEL(fGroupMenu));
     for (const auto* group = fModel->group(tab.group()); group; group = fModel->group(group->parent))
         if (auto* menu = groupMenu(group->id))
             Submenu(fGroupSection, "Group “" + TitleOf(*group) + "”", menu);

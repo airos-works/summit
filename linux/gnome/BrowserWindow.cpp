@@ -735,6 +735,10 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
                 ".summit-address.remote-control { background-image: repeating-linear-gradient(135deg,"
                 " transparent 0px, transparent 8px, rgba(255, 159, 10, 0.20) 8px, rgba(255, 159, 10, 0.20) 16px); }"
                 ".summit-bookmark:checked { color: @accent_color; }"
+                ".summit-zoom-row { padding: 0 4px 0 12px; }"
+                ".summit-zoom-row button { min-height: 28px; min-width: 28px; padding: 0; }"
+                ".summit-zoom-row button.numeric { min-width: 52px; font-weight: normal; }"
+                ".summit-zoom-row separator { margin: 6px; }"
                 ".summit-bookmarks-bar button { min-height: 20px; padding: 2px 8px; }"
                 ".summit-bookmarks-bar separator { margin-top: 4px; margin-bottom: 4px; }");
             gtk_style_context_add_provider_for_display(gdk_display_get_default(), GTK_STYLE_PROVIDER(provider),
@@ -842,198 +846,9 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     gtk_widget_set_hexpand(clamp, TRUE);
     adw_header_bar_set_title_widget(ADW_HEADER_BAR(header), clamp);
 
-    auto* menu = g_menu_new();
-    auto* section = g_menu_new();
-    g_menu_append(section, "New Tab", "win.new-tab");
-    // Containers (#528): none in private and Tor windows.
-    // Filled again as extensions change them (containersChanged).
-    if (!fModel->isPrivate()) {
-        fContainersMenu = g_menu_new();
-        containersChanged();
-        g_menu_append_submenu(section, "New Container Tab", G_MENU_MODEL(fContainersMenu));
-        g_object_unref(fContainersMenu);
-    }
-    g_menu_append(section, "New Window", "app.new-window");
-    g_menu_append(section, "New Private Window", "app.new-private-window");
-    g_menu_append(section, "New Private Window with Tor", "app.new-tor-window");
-    if (!fModel->isTor())
-        g_menu_append(section, "New Small Window", "win.new-small-window");
-    g_menu_append(section, "Lock Private Windows", "win.lock-private-windows");
-    if (fModel->isTor())
-        g_menu_append(section, "New Tor Connection for This Site", "win.new-tor-connection");
-    g_menu_append(section, "Reopen Closed Tab", "win.reopen-tab");
-    g_menu_append(section, "Open File…", "win.open-file");
-    g_menu_append(section, "Share…", "win.share");
-    g_menu_append(section, "E-mail Page Address", "win.email-page");
-    g_menu_append_section(menu, nullptr, G_MENU_MODEL(section));
-    g_object_unref(section);
-    section = g_menu_new();
-    auto* zoom = g_menu_new();
-    g_menu_append(zoom, "Zoom In", "win.zoom-in");
-    g_menu_append(zoom, "Zoom Out", "win.zoom-out");
-    g_menu_append(zoom, "Actual Size", "win.zoom-reset");
-    g_menu_append_section(section, nullptr, G_MENU_MODEL(zoom));
-    g_object_unref(zoom);
-    // Accessibility aids, as air/OS's View menu (Browser::setAid).
-    auto* aids = g_menu_new();
-    g_menu_append(aids, "Caret Browsing", "win.aid-caret-browsing");
-    g_menu_append(aids, "Zoom Text Only", "win.aid-zoom-text-only");
-    g_menu_append(aids, "Reduce Motion", "win.aid-reduce-motion");
-    g_menu_append(aids, "Increase Contrast", "win.aid-increase-contrast");
-    g_menu_append(aids, "Override Page Colours", "win.aid-override-colors");
-    auto* viewMenu = g_menu_new();
-    g_menu_append(viewMenu, "Vertical Tabs", "win.vertical-tabs");
-    g_menu_append(viewMenu, "Collapse Sidebar", "win.collapse-tabs");
-    if (!isPrivate)
-        g_menu_append(viewMenu, "New Live Folder…", "win.new-live-folder");
-    g_menu_append(viewMenu, "Bookmarks Bar", "win.bookmarks-bar");
-    g_menu_append(viewMenu, "Compact Mode", "win.compact-mode");
-    g_menu_append(viewMenu, "Focus Mode", "win.focus-mode");
-    fSpacesMenu = g_menu_new();
-    g_menu_append_section(viewMenu, nullptr, G_MENU_MODEL(fSpacesMenu));
-    g_object_unref(fSpacesMenu);
-    g_menu_append(viewMenu, "Page Tweaks…", "win.page-tweaks");
-    g_menu_append(viewMenu, "Dark Pages", "win.dark-pages");
-    g_menu_append(viewMenu, "Dark Page on This Site", "win.dark-page-site");
-    g_menu_append(viewMenu, "Automatic Picture in Picture on This Site", "win.auto-pip-site");
-    g_menu_append_submenu(section, "View", G_MENU_MODEL(viewMenu));
-    g_object_unref(viewMenu);
-    g_menu_append_submenu(section, "Accessibility", G_MENU_MODEL(aids));
-    g_object_unref(aids);
-    g_menu_append(section, "Find…", "win.find");
-    g_menu_append(section, "Find and Replace…", "win.find-replace");
-    auto* selection = g_menu_new();
-    g_menu_append(selection, "Use Selection for Find", "win.find-selection");
-    g_menu_append(selection, "Jump to Selection", "win.jump-to-selection");
-    g_menu_append_submenu(section, "Selection", G_MENU_MODEL(selection));
-    g_object_unref(selection);
-    // The page's largest video (as air/OS's View menu).
-    AppendItem(section, "Picture in Picture", "win.picture-in-picture", "largest");
-    auto* speech = g_menu_new();
-    g_menu_append(speech, "Start Speaking", "win.start-speaking");
-    g_menu_append(speech, "Stop Speaking", "win.stop-speaking");
-    g_menu_append_submenu(section, "Speech", G_MENU_MODEL(speech));
-    g_object_unref(speech);
-    // As air/OS's Edit menu (also Preferences › General).
-    g_menu_append(section, "Check Spelling While Typing", "win.spell-checking");
-    g_menu_append(section, "Reader View", "win.reader");
-    g_menu_append(section, "Print…", "win.print");
-    g_menu_append(section, "Save as PDF…", "win.save-pdf");
-    g_menu_append(section, "Save Page As…", "win.save-page");
-    auto* capture = g_menu_new();
-    g_menu_append(capture, "Capture Visible Page", "win.capture-visible");
-    g_menu_append(capture, "Capture Full Page", "win.capture-page");
-    g_menu_append(capture, "Capture Area", "win.capture-area");
-    g_menu_append_submenu(section, "Capture", G_MENU_MODEL(capture));
-    g_object_unref(capture);
-    g_menu_append(section, "Copy Clean Link", "win.copy-clean-link");
-    g_menu_append(section, "Copy Address", "win.copy-address");
-    g_menu_append(section, "Copy as Markdown", "win.copy-markdown");
-    g_menu_append(section, "Copy Link with Highlight", "win.copy-highlight-link");
-    g_menu_append(section, "Hardened Mode for This Site", "win.hardened");
-    g_menu_append_section(menu, nullptr, G_MENU_MODEL(section));
-    g_object_unref(section);
-    section = g_menu_new();
-    g_menu_append(section, "Home", "win.home");
-    g_menu_append(section, "History", "win.history");
-    if (!isPrivate) {
-        g_menu_append(section, "Tabs from Other Devices", "win.device-tabs");
-        // Send to Device for this page, filled as the menu opens (#725).
-        fSendPageMenu = g_menu_new();
-        g_menu_append_section(section, nullptr, G_MENU_MODEL(fSendPageMenu));
-        g_object_unref(fSendPageMenu);
-    }
-    // Tabs the clean-up closed (#633), filled as the menu opens.
-    if (!isPrivate) {
-        fCleanedMenu = g_menu_new();
-        g_menu_append_submenu(section, "Recently Cleaned", G_MENU_MODEL(fCleanedMenu));
-        g_object_unref(fCleanedMenu);
-    }
-    // As air/OS's and KDE's Bookmarks menu: its commands, then the
-    // bookmarks; and the Reading List's unread pages (fillMainMenus).
-    fBookmarksMenu = g_menu_new();
-    g_menu_append_submenu(section, "Bookmarks", G_MENU_MODEL(fBookmarksMenu));
-    fReadingMenu = g_menu_new();
-    g_menu_append_submenu(section, "Reading List", G_MENU_MODEL(fReadingMenu));
-    g_menu_append(section, "Feeds", "win.feeds");
-    g_menu_append(section, "Translate Page…", "win.translate-page");
-    g_menu_append(section, "Translate Text…", "win.translate-text");
-    g_menu_append(section, "Install as App…", "win.install-app");
-    g_menu_append(section, "Open in Summit", "win.open-in-browser");
-    g_menu_append_section(menu, nullptr, G_MENU_MODEL(section));
-    g_object_unref(section);
-    section = g_menu_new();
-    g_menu_append(section, "Downloads", "win.downloads");
-    g_menu_append(section, "Extensions", "win.extensions");
-    // View › Sidebar on air/OS: the extensions' sidebars (#389).
-    fSidebarMenu = g_menu_new();
-    g_menu_append_submenu(section, "Sidebar", G_MENU_MODEL(fSidebarMenu));
-    g_object_unref(fSidebarMenu);
-    g_menu_append(section, "Privacy Report", "win.privacy-report");
-    g_menu_append(section, "Task Manager", "win.task-manager");
-    g_menu_append(section, "Clear History and Website Data…", "app.clear-data");
-    g_menu_append(section, "Import from Another Browser…", "win.import-browser");
-    g_menu_append(section, "Export Bookmarks…", "win.export-bookmarks");
-    g_menu_append(section, "View Page Source", "win.view-source");
-    g_menu_append(section, "Web Inspector", "win.inspector");
-    g_menu_append(section, "Responsive Design Mode", "win.responsive-design");
-    g_menu_append_section(menu, nullptr, G_MENU_MODEL(section));
-    g_object_unref(section);
-    // Tab tiling (#336).
-    section = g_menu_new();
-    {
-        auto* tiling = g_menu_new();
-        auto* part = g_menu_new();
-        g_menu_append(part, "Tile with Previous Tab", "win.tile-previous-tab");
-        g_menu_append(part, "Untile", "win.untile");
-        g_menu_append_section(tiling, nullptr, G_MENU_MODEL(part));
-        g_object_unref(part);
-        part = g_menu_new();
-        AppendItem(part, "Side by Side", "win.tile-arrange", "side-by-side");
-        AppendItem(part, "Stacked", "win.tile-arrange", "stacked");
-        AppendItem(part, "Grid", "win.tile-arrange", "grid");
-        g_menu_append_section(tiling, nullptr, G_MENU_MODEL(part));
-        g_object_unref(part);
-        part = g_menu_new();
-        g_menu_append(part, "Next Tile", "win.next-tile");
-        g_menu_append(part, "Previous Tile", "win.previous-tile");
-        g_menu_append(part, "Follower Mode", "win.tile-follower");
-        g_menu_append_section(tiling, nullptr, G_MENU_MODEL(part));
-        g_object_unref(part);
-        g_menu_append_submenu(section, "Tiling", G_MENU_MODEL(tiling));
-        g_object_unref(tiling);
-    }
-    g_menu_append_section(menu, nullptr, G_MENU_MODEL(section));
-    g_object_unref(section);
-    // Profiles (#157): each opens a window of its own Summit.
-    section = g_menu_new();
-    fProfilesMenu = g_menu_new();
-    g_menu_append_submenu(section, "Profiles", G_MENU_MODEL(fProfilesMenu));
-    g_menu_append_section(menu, nullptr, G_MENU_MODEL(section));
-    g_object_unref(section);
-    section = g_menu_new();
-    g_menu_append(section, "Preferences", "app.preferences");
-    g_menu_append(section, "Keyboard Shortcuts", "win.show-help-overlay");
-    g_menu_append(section, "Check for Updates…", "win.check-updates");
-    g_menu_append(section, "Run Setup Again…", "win.run-setup");
-    g_menu_append(section, "About Summit", "app.about");
-    g_menu_append(section, "Close Window", "win.close-window");
-    g_menu_append(section, "Quit", "app.quit");
-    g_menu_append_section(menu, nullptr, G_MENU_MODEL(section));
-    g_object_unref(section);
-    auto* menuButton = gtk_menu_button_new();
-    fMenuButton = menuButton;
-    gtk_menu_button_set_icon_name(GTK_MENU_BUTTON(menuButton), "open-menu-symbolic");
-    gtk_menu_button_set_menu_model(GTK_MENU_BUTTON(menuButton), G_MENU_MODEL(menu));
-    gtk_menu_button_set_primary(GTK_MENU_BUTTON(menuButton), TRUE);
-    gtk_widget_set_tooltip_text(menuButton, "Main Menu");
-    g_object_unref(menu);
+    fMenuButton = buildMainMenu();
     fillMainMenus();
-    g_signal_connect(menuButton, "notify::active", G_CALLBACK(+[](GtkMenuButton* button, GParamSpec*, BrowserWindow* self) {
-        if (gtk_menu_button_get_active(button))
-            self->fillMainMenus();
-    }), this);
-    adw_header_bar_pack_end(ADW_HEADER_BAR(header), menuButton);
+    adw_header_bar_pack_end(ADW_HEADER_BAR(header), fMenuButton);
     adw_header_bar_pack_end(ADW_HEADER_BAR(header), buildDownloadsButton());
     fBookmark = gtk_toggle_button_new();
     gtk_button_set_icon_name(GTK_BUTTON(fBookmark), "non-starred-symbolic");
@@ -1768,90 +1583,7 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
             browser().setMuted(*tab, !tab->muted());
     }), this);
     // The tab menu (a right click on a tab): for the tab it opened on.
-    auto* tabMenu = g_menu_new();
-    auto* tabSection = g_menu_new();
-    g_menu_append(tabSection, "Reload", "win.tab-reload");
-    g_menu_append(tabSection, "Duplicate Tab", "win.tab-duplicate");
-    g_menu_append(tabSection, "Pin Tab", "win.tab-pinned");
-    fPinMenu = g_menu_new();
-    g_menu_append_section(tabSection, nullptr, G_MENU_MODEL(fPinMenu));
-    g_object_unref(fPinMenu);
-    g_menu_append(tabSection, "Mute Tab", "win.tab-muted");
-    fMuteMenu = g_menu_new();
-    g_menu_append_section(tabSection, nullptr, G_MENU_MODEL(fMuteMenu));
-    g_object_unref(fMuteMenu);
-    // As air/OS's tab menu: frees what the page holds (it loads again when
-    // selected), and Forget This Site… for the tab's site (#328).
-    g_menu_append(tabSection, "Unload Tab", "win.tab-unload");
-    g_menu_append(tabSection, "Unload Other Tabs", "win.tab-unload-others");
-    // Copy Address, or Copy Addresses for highlighted tabs (#633): the
-    // label is set as the menu opens.
-    fCopyAddressMenu = g_menu_new();
-    g_menu_append_section(tabSection, nullptr, G_MENU_MODEL(fCopyAddressMenu));
-    g_object_unref(fCopyAddressMenu);
-    fSendTabMenu = g_menu_new();
-    g_menu_append_section(tabSection, nullptr, G_MENU_MODEL(fSendTabMenu));
-    g_object_unref(fSendTabMenu);
-    if (!fModel->isPrivate())
-        g_menu_append(tabSection, "Forget This Site…", "win.tab-forget-site");
-    g_menu_append_section(tabMenu, nullptr, G_MENU_MODEL(tabSection));
-    g_object_unref(tabSection);
-    // The tab's name and icon (#712), Tidy Tabs and Undo (#723, #724):
-    // filled as the menu opens (fillTabNameMenu).
-    fTabNameMenu = g_menu_new();
-    g_menu_append_section(tabMenu, nullptr, G_MENU_MODEL(fTabNameMenu));
-    g_object_unref(fTabNameMenu);
-    fTabUndoMenu = g_menu_new();
-    // Off the record (#345): filled as the menu opens.
-    fOtrSection = g_menu_new();
-    g_menu_append_section(tabMenu, nullptr, G_MENU_MODEL(fOtrSection));
-    // Containers (#634, #635): Reopen in ▸ and Always Open This Site in ▸,
-    // filled as the menu opens; none in private and Tor windows.
-    fContainerSection = g_menu_new();
-    g_menu_append_section(tabMenu, nullptr, G_MENU_MODEL(fContainerSection));
-    // Tab tiling (#336): the window's other tabs, filled as the menu opens.
-    tabSection = g_menu_new();
-    fTileWithMenu = g_menu_new();
-    g_menu_append_submenu(tabSection, "Tile with", G_MENU_MODEL(fTileWithMenu));
-    g_menu_append(tabSection, "Untile Tab", "win.tab-untile");
-    g_menu_append_section(tabMenu, nullptr, G_MENU_MODEL(tabSection));
-    g_object_unref(tabSection);
-    // Tab groups, as air/OS's: a new one or one of the window's; for a
-    // grouped tab, its group's items too. Filled as the menu opens.
-    tabSection = g_menu_new();
-    fGroupMenu = g_menu_new();
-    g_menu_append_submenu(tabSection, "Add Tab to Group", G_MENU_MODEL(fGroupMenu));
-    g_menu_append(tabSection, "Remove from Group", "win.tab-group-remove");
-    g_menu_append_section(tabMenu, nullptr, G_MENU_MODEL(tabSection));
-    g_object_unref(tabSection);
-    fGroupSection = g_menu_new();
-    g_menu_append_section(tabMenu, nullptr, G_MENU_MODEL(fGroupSection));
-    fTabSpaceSection = g_menu_new();
-    g_menu_append_section(tabMenu, nullptr, G_MENU_MODEL(fTabSpaceSection));
-    g_object_unref(fTabSpaceSection);
-    fTabMoveMenu = g_menu_new();
-    g_menu_append_section(tabMenu, nullptr, G_MENU_MODEL(fTabMoveMenu));
-    g_object_unref(fTabMoveMenu);
-    tabSection = g_menu_new();
-    g_menu_append(tabSection, "Close Tab", "win.tab-close");
-    g_menu_append(tabSection, "Close Other Tabs", "win.tab-close-others");
-    g_menu_append(tabSection, "Close Tabs to the Left", "win.tab-close-left");
-    g_menu_append(tabSection, "Close Tabs to the Right", "win.tab-close-right");
-    // Tab hygiene (#633).
-    g_menu_append(tabSection, "Close Duplicate Tabs", "win.tab-close-duplicates");
-    {
-        auto* sort = g_menu_new();
-        AppendItem(sort, "By Site", "win.tab-sort", "site");
-        AppendItem(sort, "By Title", "win.tab-sort", "title");
-        g_menu_append_submenu(tabSection, "Sort Tabs", G_MENU_MODEL(sort));
-        g_object_unref(sort);
-    }
-    g_menu_append(tabSection, "Bookmark All Tabs", "win.bookmark-all-tabs");
-    g_menu_append(tabSection, "Reopen Closed Tab", "win.reopen-tab");
-    g_menu_append_section(tabMenu, nullptr, G_MENU_MODEL(fTabUndoMenu));
-    g_object_unref(fTabUndoMenu);
-    g_menu_append_section(tabMenu, nullptr, G_MENU_MODEL(tabSection));
-    g_object_unref(tabSection);
+    auto* tabMenu = buildTabMenu();
     adw_tab_view_set_menu_model(ADW_TAB_VIEW(fTabView), G_MENU_MODEL(tabMenu));
     g_object_unref(tabMenu);
     g_signal_connect(fTabView, "setup-menu", G_CALLBACK(+[](AdwTabView*, AdwTabPage* page, BrowserWindow* self) {
@@ -1872,7 +1604,7 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
                 g_simple_action_set_state(G_SIMPLE_ACTION(action), g_variant_new_boolean(on));
         };
         state("tab-pinned", tab->pinned());
-        self->fillTabNameMenu();
+        self->fillTabChangeMenus();
         g_menu_remove_all(self->fPinMenu);
         if (tab->pinned() && !tab->offTheRecord() && tab->url() != tab->pinTarget()) {
             if (!tab->pinTarget().empty())
@@ -1900,15 +1632,19 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
         if (!tab->unrecorded())
             self->appendSendToDevice(self->fSendTabMenu, tab->url(), tab->title());
         state("tab-muted", tab->muted());
-        g_menu_remove_all(self->fTileWithMenu);
+        g_menu_remove_all(self->fTileWithSection);
+        auto* others = g_menu_new();
         for (const Tab* other : self->fModel->stripTabs()) {
             if (other == tab)
                 continue;
             std::string label = other->displayTitle();
             if (label.size() > 60)
                 label = label.substr(0, 57) + "…";
-            AppendItem(self->fTileWithMenu, label.c_str(), "win.tab-tile-with", std::to_string(other->id()));
+            AppendItem(others, label.c_str(), "win.tab-tile-with", std::to_string(other->id()));
         }
+        if (g_menu_model_get_n_items(G_MENU_MODEL(others)))
+            g_menu_append_submenu(self->fTileWithSection, "Tile with", G_MENU_MODEL(others));
+        g_object_unref(others);
         if (auto* action = g_action_map_lookup_action(G_ACTION_MAP(self->fWindow), "tab-untile"))
             g_simple_action_set_enabled(G_SIMPLE_ACTION(action), self->fModel->tilingOf(*tab) != nullptr);
         self->fillTabContainerMenus(*tab);
@@ -4618,8 +4354,17 @@ void BrowserWindow::tabChanged(Tab& tab, unsigned changes)
         gtk_widget_set_visible(fStatus, !tab.hoveredLink().empty() && fModel->chromeShown().status);
     }
     if (changes & ZoomChanged) {
-        if (!summit::IsDefaultZoom(tab.zoom())) {
-            auto* toast = adw_toast_new(("Zoom " + summit::ZoomLabel(tab.zoom())).c_str());
+        updateZoomRow();
+        // The menu's row says it, or one message for all steps: messages that
+        // wait for each other would lag behind the page.
+        const auto text = "Zoom " + summit::ZoomLabel(tab.zoom());
+        if (fMenuButton && gtk_menu_button_get_active(GTK_MENU_BUTTON(fMenuButton))) {
+        } else if (fZoomToast)
+            adw_toast_set_title(fZoomToast, text.c_str());
+        else if (!summit::IsDefaultZoom(tab.zoom())) {
+            auto* toast = adw_toast_new(text.c_str());
+            fZoomToast = toast;
+            g_object_add_weak_pointer(G_OBJECT(toast), reinterpret_cast<gpointer*>(&fZoomToast));
             adw_toast_set_timeout(toast, 1);
             adw_toast_overlay_add_toast(ADW_TOAST_OVERLAY(g_object_get_data(G_OBJECT(fWindow), "summit-toasts")), toast);
         }
@@ -6177,8 +5922,8 @@ void BrowserWindow::fillTabContainerMenus(const Tab& tab)
             AppendItem(others, container.name.c_str(), "win.tab-reopen-in", std::to_string(container.id));
     g_menu_append_section(reopen, nullptr, G_MENU_MODEL(others));
     g_object_unref(others);
-    g_menu_append_submenu(fContainerSection, "Reopen in", G_MENU_MODEL(reopen));
-    g_object_unref(reopen);
+    g_menu_append_submenu(fContainerSection, "Reopen in Container", G_MENU_MODEL(reopen));
+    g_object_unref(reopen); // the menu keeps it
     // Always Open This Site in ▸: the lasting containers, the rule's
     // marked, and Any Container (no rule).
     if (Browser::containerRuleSite(tab).empty())
@@ -6196,7 +5941,10 @@ void BrowserWindow::fillTabContainerMenus(const Tab& tab)
     AppendItem(any, "Any Container", "win.tab-always-open", "0");
     g_menu_append_section(always, nullptr, G_MENU_MODEL(any));
     g_object_unref(any);
-    g_menu_append_submenu(fContainerSection, "Always Open This Site in", G_MENU_MODEL(always));
+    auto* rule = g_menu_new();
+    g_menu_append_submenu(rule, "Always Open This Site in", G_MENU_MODEL(always));
+    g_menu_append_section(reopen, nullptr, G_MENU_MODEL(rule));
+    g_object_unref(rule);
     g_object_unref(always);
 }
 
@@ -6251,6 +5999,7 @@ void BrowserWindow::closeActionNotice()
 
 void BrowserWindow::fillMainMenus()
 {
+    updateZoomRow();
     fillSpacesMenu();
     if (fSendPageMenu) {
         g_menu_remove_all(fSendPageMenu);

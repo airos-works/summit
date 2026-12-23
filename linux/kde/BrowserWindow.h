@@ -496,7 +496,7 @@ private:
     // Find and Replace in the page's fields (#710, BrowserWindowReplace.cpp).
     QWidget* buildReplaceBar(QWidget* parent);
     // BrowserWindowPageTools.cpp (#719, #720, #739).
-    void installPageTools(QMenu* view);
+    void installPageTools(QMenu* view, QMenu* site);
     void addCaptures(QMenu* file);
     void selectionSearch(const summit::selectionsearch::Selection*) override;
     void showReplaceBar(bool show);

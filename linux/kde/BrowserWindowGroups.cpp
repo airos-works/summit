@@ -572,7 +572,7 @@ void BrowserWindow::addTabGroupMenus(QMenu& menu, const Tab& tab)
         }
         return;
     }
-    auto* groups = menu.addMenu(QStringLiteral("Add Tab to Group"));
+    auto* groups = menu.addMenu(QStringLiteral("Add to Group"));
     groups->addAction(QStringLiteral("New Group"), this, [this, id] {
         if (auto* tab = m_model->find(id))
             if (int64_t group = m_model->groupTabs({ tab }))

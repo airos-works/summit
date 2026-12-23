@@ -124,7 +124,7 @@ void BrowserWindow::copyPicture(const std::string& png)
     QGuiApplication::clipboard()->setMimeData(data);
 }
 
-void BrowserWindow::installPageTools(QMenu* view)
+void BrowserWindow::installPageTools(QMenu* view, QMenu* siteMenu)
 {
     m_selectionSearch = new SelectionSearchButton(m_stack);
     connect(m_selectionSearch, &QToolButton::clicked, this, [this] {
@@ -134,14 +134,14 @@ void BrowserWindow::installPageTools(QMenu* view)
             browser().searchFor(*tab, text);
     });
 
-    auto toggle = [view](const QString& text) {
-        auto* action = view->addAction(text);
+    auto toggle = [](QMenu* menu, const QString& text) {
+        auto* action = menu->addAction(text);
         action->setCheckable(true);
         return action;
     };
-    auto* pictures = toggle(QStringLiteral("Automatic Picture in Picture on This Site"));
-    auto* dark = toggle(QStringLiteral("Dark Pages"));
-    auto* site = toggle(QStringLiteral("Dark Page on This Site"));
+    auto* pictures = toggle(siteMenu, QStringLiteral("Automatic Picture in Picture on This Site"));
+    auto* dark = toggle(view, QStringLiteral("Dark Pages"));
+    auto* site = toggle(siteMenu, QStringLiteral("Dark Page on This Site"));
     connect(pictures, &QAction::triggered, this, [this](bool on) {
         if (auto* tab = selectedTab())
             browser().pageTools().allowPictureInPicture(*tab, on);

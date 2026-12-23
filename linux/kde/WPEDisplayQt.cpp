@@ -5,6 +5,7 @@
 
 #include "PageAccessible.h"
 #include "WebViewWidget.h"
+#include "common/Browser.h"
 #include "common/FrameStats.h"
 
 #include <QClipboard>
@@ -734,7 +735,10 @@ static void summit_wpe_im_context_qt_class_init(SummitWPEIMContextQtClass* klass
     };
     // Qt runs the input method before the widget sees a key (inputMethodEvent).
     contextClass->filter_key_event = [](WPEInputMethodContext*, WPEEvent*) -> gboolean { return FALSE; };
-    contextClass->focus_in = [](WPEInputMethodContext*) { QGuiApplication::inputMethod()->update(Qt::ImQueryAll); };
+    contextClass->focus_in = [](WPEInputMethodContext*) {
+        QGuiApplication::inputMethod()->update(Qt::ImQueryAll);
+        summit::desktop::Browser::shared().textFieldFocused();
+    };
     contextClass->focus_out = [](WPEInputMethodContext*) { QGuiApplication::inputMethod()->commit(); };
     contextClass->set_cursor_area = [](WPEInputMethodContext* wpeContext, int x, int y, int width, int height) {
         auto* context = SUMMIT_WPE_IM_CONTEXT_QT(wpeContext);

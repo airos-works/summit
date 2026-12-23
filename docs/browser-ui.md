@@ -206,7 +206,7 @@ On air/OS and on Linux (GNOME and KDE). The rules are shared in
   while the computer sleeps), with no polling. The tabs it closes go to
   **History › Recently Cleaned** (the latest 100, with **Reopen All**), and
   the notice bar offers **Undo** for 20 seconds. Clearing all history
-  clears the list. On Linux the list is in GNOME's main menu and KDE's Go
+  clears the list. On Linux the list is in GNOME's History and KDE's Go
   menu, and Undo is a toast (GNOME) or the notice line (KDE).
 - A tab's menu: **Copy Address** (**Copy Addresses**, one per line, when
   several tabs are selected), **Unload Other Tabs**, **Close Tabs to the

@@ -642,7 +642,7 @@ certificate exceptions and bounce tracking protection.
   and Always for this site; Preferences › Privacy has the switch.
 - **Fraudulent and malicious website warnings** (#483, Safe Browsing): air/OS's
   lists and warning, checked on this computer; see safe-browsing.md › Linux.
-- **Privacy Report** (#342, #483; the main menu on GNOME, Tools on KDE): the
+- **Privacy Report** (#342, #483; menu › More Tools on GNOME, Tools on KDE): the
   page `summit:privacy-report` (core/PrivacyStats' page, as air/OS's) with
   what the protections of normal windows did in the last 30 days: trackers
   and ads blocked (cloaked trackers under their own name), the data saved,
@@ -698,9 +698,9 @@ by `linux/common/Pages.cpp`. Their buttons and links are
 `summit-bookmarks:` and `summit-reading-list:` addresses that act only when
 they carry the run's random token and come from the page itself.
 
-- **History** (`summit:history`; GNOME: menu › History; KDE: Go › Show
-  History; Ctrl+H): the visits by day, searchable.
-- **Bookmarks** (`summit:bookmarks`; menu › Bookmarks; KDE: Bookmarks › Show
+- **History** (`summit:history`; GNOME: menu › History › Show History; KDE:
+  Go › Show History; Ctrl+H): the visits by day, searchable.
+- **Bookmarks** (`summit:bookmarks`; both: Bookmarks › Show
   All Bookmarks; Ctrl+Shift+O): folders, the bookmarks bar, search, edit,
   move by dragging, new folders. Deleting a folder that still holds bookmarks
   asks first. *Import…* reads Netscape HTML exports (every browser's) and
@@ -714,12 +714,12 @@ they carry the run's random token and come from the page itself.
   loading. The page's *Saved Copy* opens it as `summit-reading-list-copy:<id>`
   (a local scheme). Opening a page marks it read.
 - **Reader View**: a toolbar button (and View › Reader View in KDE, menu ›
-  Reader View in GNOME, Ctrl+Alt+R) appears on pages with an article and
+  Page Tools › Reader View in GNOME, Ctrl+Alt+R) appears on pages with an article and
   toggles it, as `tabs.toggleReaderMode` does.
 - **Reopen Closed Tab** (Ctrl+Shift+T) brings back the last closed tab or
   window.
 - **View Page Source** (Ctrl+U, also from the address field; GNOME: menu ›
-  View Page Source; KDE: View › View Page Source; and the page's context
+  More Tools; KDE: Tools › View Page Source; and the page's context
   menu): the document as the server sent it (the main resource, not what
   scripts made of it) in a new tab, `summit:source?id=<random id>`, with line
   numbers and Wrap Lines. A page not in UTF-8 is read as Windows-1252. The
@@ -805,9 +805,9 @@ they carry the run's random token and come from the page itself.
   Tabs, Edit Folder…, New Folder… and Delete on a folder, Delete Separator on
   a separator and New Folder… on free space in the bar, then Show All Bookmarks and
   Hide Bookmarks Bar; what does not fit is under ». **Add to Bookmarks Bar**
-  (GNOME's menu, KDE's Bookmarks menu) puts the page at its end. Shown or
-  hidden for every window with View › Bookmarks Bar or the menu's
-  Bookmarks Bar (Ctrl+Shift+B) and in Preferences (`showBookmarksBar`, as
+  (the Bookmarks menu on both) puts the page at its end. Shown or
+  hidden for every window with View › Bookmarks Bar or the Bookmarks
+  menu's (Ctrl+Shift+B) and in Preferences (`showBookmarksBar`, as
   air/OS's); not in pop-ups and web apps. Buttons show their site's icon
   (WebKit's icon database, `Browser::siteIcon`). Drag and drop, as
   air/OS's: a button dragged along the bar moves there, or into a folder
@@ -828,10 +828,11 @@ they carry the run's random token and come from the page itself.
   `create-popup-func`, KDE's `aboutToShow`). The Bookmarks tab's result
   page is core's, as on air/OS. Tests: `kit/ui/steps/smart.txt` (GNOME) and
   `smart-kde.txt`, profile `smartprofile.json`.
-- **The File menu's** extras, as air/OS's (GNOME: the main menu; KDE:
+- **The File menu's** extras, as air/OS's (GNOME: menu › More Tools; KDE:
   File): **Open File…** (Ctrl+O, in a new tab), **Import from Another
   Browser…** (below), **Export Bookmarks…**
-  (Netscape bookmarks HTML) and **Close Window** (Ctrl+Shift+W). Test:
+  (Netscape bookmarks HTML) and **Close Window** (Ctrl+Shift+W; on GNOME
+  only the key, as the window has a button for it). Test:
   `kit/ui/steps/filemenu.txt` (GNOME: 2 bookmarks and a folder imported and
   exported, a local file opened, the window closed).
 - **Save Page As…** (Ctrl+S), as air/OS's formats: a web page is saved as
@@ -1066,16 +1067,16 @@ fits, it shows the host's end, which names the site (`AddressHostEnd`).
 
 ## Tabs from other devices
 
-With **Open tabs** on in [Summit Sync](sync.md#open-tabs-725) and the vault unlocked, **Tabs from Other Devices** (GNOME's
-main menu, KDE's Go menu, or typed as a command) lists them, and **Send to Device** is in the same menus for the page
+With **Open tabs** on in [Summit Sync](sync.md#open-tabs-725) and the vault unlocked, **Tabs from Other Devices** (GNOME:
+menu › History; KDE's Go menu; or typed as a command) lists them, and **Send to Device** is in GNOME's Save and Share and KDE's File menu for the page
 and in the menus of a tab and a link. A tab that arrives opens in the background with a message that shows it. With no window open it waits in
 the profile, also over a restart, and the next window or the desktop's notification opens it. Private and Tor windows take no part. The code is `linux/common/DeviceTabs.cpp` and
 `DeviceTabs.cpp` of each desktop.
 
 ## Import from another browser (#726)
 
-**Import from Another Browser…** (GNOME's main menu, KDE's File menu, and the
-first run) lists the profiles found on this computer
+**Import from Another Browser…** (GNOME: menu › More Tools; KDE's File menu; and
+the first run) lists the profiles found on this computer
 ([bookmarks.md](bookmarks.md)); the person picks one, and what to bring:
 bookmarks and history (on), open tabs, passwords and cookies (off). Nothing is
 read before Import is pressed. The windows are `linux/gnome/ImportWindow.cpp`
@@ -1174,8 +1175,8 @@ interface); all are off at first.
 
 - **Automatic Picture in Picture** ([picture-in-picture.md](picture-in-picture.md#automatic-picture-in-picture-719)):
   `Window::select` asks before it shows another tab, and puts the video back when
-  its tab is shown. View › Automatic Picture in Picture on This Site has the
-  exceptions.
+  its tab is shown. This Site › Automatic Picture in Picture (GNOME: menu ›
+  Page Tools; KDE: View) has the exceptions.
 - **The Search button at selected text** ([browser-ui.md](browser-ui.md#search-button-for-selected-text-720))
   is a button of the window over the page. It never takes the focus. A press
   elsewhere, Escape, a menu, the find bars, zooming and another tab or window
@@ -1190,13 +1191,13 @@ interface); all are off at first.
   KDE: a picture of the bars slides, and the layout's margins move the page.
   Without animations both change at once.
 - **Dark pages** ([page-tweaks.md](page-tweaks.md#dark-pages-every-site-without-a-dark-version-739))
-  follow the desktop's dark style. View › Dark Pages turns them on and off, View ›
-  Dark Page on This Site is the site's exception. Private tabs learn their sites
+  follow the desktop's dark style. View › Dark Pages turns them on and off, This
+  Site › Dark Page (GNOME: menu › Page Tools; KDE: View) is the site's exception. Private tabs learn their sites
   anew each time; Tor windows never darken a page.
 
 ## Pictures of a page (#711)
 
-**Capture** (GNOME's main menu, KDE's File menu, or typed as commands) has the
+**Capture** (GNOME: menu › Save and Share; KDE's File menu; or typed as commands) has the
 visible page, the full page and an area ([browser-ui.md](browser-ui.md#pictures-of-a-page-711)).
 The message bar shows the progress with Cancel, then the picture's size with
 **Copy** and **Save…**. `linux/common/PagePictures.cpp` runs core's scripts and
@@ -1291,8 +1292,8 @@ the first window of a new profile, GNOME an `AdwDialog` with an
 `AdwNavigationView`, KDE a `QWizard`. Welcome (Use Recommended Settings,
 or Customise…), Summit's own connections, search engine, protection level,
 and importing, passwords and the default browser. The first time it cannot
-be closed; if its window goes, the next window shows it. File › Run Setup
-Again… (GNOME: the main menu) shows it again with the profile's current
+be closed; if its window goes, the next window shows it. Help › Run Setup
+Again… (GNOME: menu › More Tools) shows it again with the profile's current
 choices and Keep Current Settings. `--no-first-run`, WebDriver and the MCP
 server skip it (stderr says why). Until it is done Summit holds its own
 connections; finishing (`common/Setup.cpp`, `Browser::finishFirstRun`)
@@ -1330,7 +1331,7 @@ for https and text/html after, the button greyed out).
 
 ## Accessibility
 
-As air/OS's View menu and Preferences › Browsing (GNOME: menu ›
+As air/OS's View menu and Preferences › Browsing (GNOME: menu › View ›
 Accessibility and Preferences › General › Accessibility; KDE: View ›
 Accessibility and Preferences › Browsing): **Caret Browsing** (F7), **Zoom
 Text Only**, **Reduce Motion** and **Increase Contrast** (pages'
@@ -1341,7 +1342,7 @@ user style sheet in every frame of every page, open ones included) and the
 **smallest text size**. They are the profile's (`Browser::setAid`) and apply
 to every window at once. Test: `kit/ui/steps/aids.txt`.
 
-**Speech** (GNOME: menu › Speech; KDE: Edit › Speech; Speak in a selection's
+**Speech** (GNOME: menu › Page Tools; KDE: Edit › Speech; Speak in a selection's
 menu): Start Speaking reads the selection, else the page's article, aloud
 with the page's `speechSynthesis` from an isolated world, as air/OS's; Stop
 Speaking ends it. The voices are eSpeak NG's, loaded at run time
@@ -1391,7 +1392,7 @@ not in the GNOME and KDE strips yet.
 - **Menus.** Making and changing tilings:
   - The tab menu has **Tile with ▸** (the window's other tabs) and **Untile
     Tab**.
-  - The main menu's **Tiling** submenu (View › Tiling on KDE) has Tile with
+  - **View › Tiling** has Tile with
     Previous Tab, Untile, Side by Side, Stacked, Grid, Next Tile, Previous
     Tile and Follower Mode.
   - Ctrl+Alt+] and Ctrl+Alt+[ move between tiles.
@@ -1684,8 +1685,8 @@ from the decide-policy request method, downloads from
 `webkit_download_get_web_view`). Settings › General › Energy has the same
 choices as air/OS.
 
-The busy-tab notice, Window (GNOME main menu, KDE Tools) › Task Manager
-(Shift+Esc), the `task_manager` MCP tool and the unresponsive-page notice
+The busy-tab notice, Task Manager (GNOME: menu › More Tools; KDE: Tools;
+Shift+Esc), the `task_manager` MCP tool and the unresponsive-page notice
 (`notify::is-web-process-responsive`: Wait / End This Page) are described in
 [task-manager.md](task-manager.md); processes are read from
 `/proc/<pid>/stat` and `statm` (`linux/common/TaskManager.cpp`).
@@ -1974,7 +1975,7 @@ and the events (air/OS's page script, `src/ui/PageScripts.cpp`), the
 engine's video controls get their button, and a button shows over the video
 under the pointer (players such as YouTube cover theirs). The page context
 menu's **Picture in Picture** takes the video under the pointer, and the
-main menu's (KDE: View) the page's largest. One video at a time.
+one in menu › Page Tools (KDE: View) the page's largest. One video at a time.
 
 The engine (`WebPagePictureInPictureSummitWPE.cpp`, as `WebPageHaiku.cpp`)
 fits the video's frames into the window and sends them, at most 30 a second
@@ -2031,7 +2032,7 @@ desktop's notification service.
 
 ## Share
 
-File › Share… (summit#145) and a page's `navigator.share()` (Web Share, files
+Share… (GNOME: menu › Save and Share; KDE: File; summit#145) and a page's `navigator.share()` (Web Share, files
 too: `webkit_summit_settings_set_web_share`) open air/OS's share menu at the
 pointer: Copy Link (the page's address without tracking parameters), Copy
 Text, E-mail… (a new message in the desktop's mail application, mailto:)
@@ -2330,7 +2331,7 @@ Ctrl+Shift+I, so the tests use F12.
 
 ## Responsive Design Mode
 
-As on air/OS (#155, developer-tools.md): the main menu's Responsive Design
+As on air/OS (#155, developer-tools.md): menu › More Tools › Responsive Design
 Mode on GNOME, Tools › Responsive Design Mode on KDE, Ctrl+Shift+M or
 Shift+Alt+M, shows the selected tab's page at a device's size (iPhone 15,
 iPad, Pixel 8, Desktop or a typed size, Rotate) centred over grey, with the
@@ -2472,7 +2473,7 @@ messages.
   Command, and Alt for Control. A key Summit itself uses is not given to an
   extension.
 - Extension sidebars (Firefox's `sidebar_action`, Chrome's `side_panel`),
-  as on air/OS: the main menu's *Sidebar* (GNOME) or *View › Sidebar* (KDE)
+  as on air/OS: *View › Extension Sidebar* (GNOME) or *View › Sidebar* (KDE)
   lists them, and the panel opens left of the pages with its title and a
   close button. `sidebarAction` (`open`, `close`, `toggle`, `isOpen`,
   `setPanel`, `getPanel`, `setTitle`, `getTitle`) and `sidePanel`

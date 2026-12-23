@@ -87,7 +87,7 @@ pipeline there (`appsrc` into the platform audio sink media plays to) takes
 the place of the `BSoundPlayer`, and the end is reported a third of a second
 after the last sample, once the sink has played what it holds. The packages
 recommend eSpeak NG (`libespeak-ng1`, Fedora's `espeak-ng`); the menus are as
-air/OS's (GNOME: menu › Speech; KDE: Edit › Speech; Speak on a selection).
+air/OS's (GNOME: menu › Page Tools; KDE: Edit › Speech; Speak on a selection).
 
 ## Speech recognition (#159)
 

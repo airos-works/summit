@@ -289,6 +289,20 @@ std::string CertificateProblem(GTlsCertificateFlags errors)
     return text;
 }
 
+
+// The desktop's languages for the engine, NULL at the end: GLib's names
+// without encodings and "C".
+std::vector<const char*> systemLanguages()
+{
+    std::vector<const char*> preferred;
+    for (const char* const* name = g_get_language_names(); *name; ++name) {
+        if (!strchr(*name, '.') && !strchr(*name, '@') && strcmp(*name, "C"))
+            preferred.push_back(*name);
+    }
+    preferred.push_back(nullptr);
+    return preferred;
+}
+
 } // namespace
 
 Browser* Browser::sShared;
@@ -2277,22 +2291,10 @@ std::string Browser::open(WPEDisplay* display)
         static_cast<Browser*>(data)->fPages->serveCopy(request);
     }, this, nullptr);
     webkit_security_manager_register_uri_scheme_as_local(webkit_web_context_get_security_manager(fContext), Pages::kCopyScheme);
-    // Spelling as the profile says, in the system's languages.
+    // Spelling as the profile says; its dictionaries wait for a text field
+    // (textFieldFocused).
     webkit_web_context_set_spell_checking_enabled(fContext, fProfile.spellChecking);
-    const char* const* languages = g_get_language_names();
-    std::vector<const char*> preferred;
-    for (size_t i = 0; languages[i]; ++i) {
-        if (strchr(languages[i], '.') || strchr(languages[i], '@') || !strcmp(languages[i], "C"))
-            continue;
-        preferred.push_back(languages[i]);
-    }
-    preferred.push_back(nullptr);
-    webkit_web_context_set_preferred_languages(fContext, preferred.data());
-    if (!fProfile.spellingLanguage.empty()) {
-        const char* spelling[] = { fProfile.spellingLanguage.c_str(), nullptr };
-        webkit_web_context_set_spell_checking_languages(fContext, spelling);
-    } else
-        webkit_web_context_set_spell_checking_languages(fContext, preferred.data());
+    webkit_web_context_set_preferred_languages(fContext, systemLanguages().data());
 
     loadContainers();
     resolveContainerRules();
@@ -2328,6 +2330,12 @@ std::string Browser::open(WPEDisplay* display)
                 window->delegate()->notice(summit::OwnConnectionsNotice(pending) + " Allow it in Preferences › Privacy.");
                 break;
             }
+    }, nullptr);
+    // Reading the filter lists and starting leave free memory behind, some 10 MB,
+    // which glibc keeps: given back once, when that is over.
+    g_timeout_add_seconds_once(5, [](gpointer) {
+        if (sShared)
+            sShared->scheduleFreeMemoryRelease();
     }, nullptr);
     return load.error.empty() || load.writable ? std::string() : load.error;
 }
@@ -3147,6 +3155,22 @@ void Browser::wakeSync()
         browser->wakeSync();
         return G_SOURCE_REMOVE;
     }, this);
+}
+
+// The dictionaries take 10 ms and some megabytes: read when the caret is first
+// in a page's text field, not at the start.
+void Browser::textFieldFocused()
+{
+    fTextFieldFocused = true;
+    if (fSpellingLoaded || !fProfile.spellChecking || fQuitting)
+        return;
+    fSpellingLoaded = true;
+    if (fProfile.spellingLanguage.empty()) {
+        webkit_web_context_set_spell_checking_languages(fContext, systemLanguages().data());
+        return;
+    }
+    const char* spelling[] = { fProfile.spellingLanguage.c_str(), nullptr };
+    webkit_web_context_set_spell_checking_languages(fContext, spelling);
 }
 
 void Browser::scheduleFreeMemoryRelease()
@@ -4031,6 +4055,8 @@ void Browser::applySettings()
     for (auto* session : sessions)
         giveTrackingPrevention(session);
     webkit_web_context_set_spell_checking_enabled(fContext, fProfile.spellChecking);
+    if (fTextFieldFocused)
+        textFieldFocused();
     applyHardened();
     for (auto* session : sessions)
         applyNetworkSettings(session);

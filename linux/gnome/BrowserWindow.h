@@ -191,7 +191,7 @@ private:
     // Tab names and icons, Tidy Tabs and Undo Tab Change (#712, #723, #724;
     // BrowserWindowTabs.cpp).
     void installTabActions();
-    void fillTabNameMenu();
+    void fillTabChangeMenus();
     void askTabName(uint64_t tab);
     void askTabIcon(uint64_t tab);
     void undoTabs(bool redo);
@@ -224,7 +224,6 @@ private:
     std::shared_ptr<CardWidgets> fCards;
     int fSwitcherColumns = 1;
     uint64_t fSwitcherSaid = 0;
-    GMenu* fTabNameMenu = nullptr;
     GMenu* fTabUndoMenu = nullptr;
     // The link preview's bar (#645): its page's site.
     void updatePreviewBar();
@@ -388,7 +387,6 @@ private:
     GtkWidget* fSpaceFoot = nullptr;
     GtkWidget* fSpaceMarks = nullptr;
     GMenu* fSpacesMenu = nullptr; // the View menu's section with Spaces ▸
-    GMenu* fTabSpaceSection = nullptr; // the tab menu's
     bool fSyncingStrip = false;
     ChromeInUse chromeExtent() const;
     bool focusInChrome() const;
@@ -417,7 +415,7 @@ private:
     GtkWidget* fTabView = nullptr; // AdwTabView
     GtkWidget* fTileArea = nullptr; // SummitTileArea over it while tiles show
     GMenu* fPinMenu = nullptr;
-    GMenu* fTileWithMenu = nullptr; // the tab menu's Tile with ▸
+    GMenu* fTileWithSection = nullptr; // the tab menu's Tile with ▸, while there are other tabs
     GMenu* fGroupMenu = nullptr; // the tab menu's Add Tab to Group ▸
     GMenu* fBookmarksMenu = nullptr; // the main menu's Bookmarks ▸, filled as it opens
     GMenu* fReadingMenu = nullptr; // the main menu's Reading List ▸, filled as it opens
@@ -431,6 +429,14 @@ private:
     GtkWidget* fSidebarPage = nullptr;
     WebKitWebView* fSidebarView = nullptr;
     void fillMainMenus();
+    // The menus' layout (BrowserWindowMenus.cpp).
+    GtkWidget* buildMainMenu();
+    GMenu* buildTabMenu();
+    GtkWidget* buildZoomRow();
+    void updateZoomRow();
+    GtkWidget* fZoomButton = nullptr; // the zoom row's percentage
+    AdwToast* fZoomToast = nullptr; // weak: the zoom message on screen
+    GMenu* fMergeSection = nullptr; // the tab menu's All Tabs › Merge All Windows
     GMenu* fGroupSection = nullptr; // the tab menu's group items, for a grouped tab
     GtkWidget* fTileDropPanel = nullptr; // "Drop to tile", over the page
     GtkWidget* fContainerChip = nullptr; // the selected tab's container (#528)

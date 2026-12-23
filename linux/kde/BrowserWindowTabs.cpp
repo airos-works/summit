@@ -121,20 +121,16 @@ void BrowserWindow::addTabEditMenu(QMenu* edit)
 
 void BrowserWindow::addTabNameMenu(QMenu& menu, uint64_t id)
 {
-    menu.addSeparator();
-    menu.addAction(QStringLiteral("Rename Tab…"), this, [this, id] { askTabName(id); });
     menu.addAction(QStringLiteral("Change Icon…"), this, [this, id] { askTabIcon(id); });
     // Once the menu is gone, which gives the focus back.
     menu.addAction(QStringLiteral("Show Tab Details"), this, [this, id] {
         withChrome([this, id] { QMetaObject::invokeMethod(this, [this, id] { showTabCard(id, true); }, Qt::QueuedConnection); });
     });
-    menu.addSeparator();
 }
 
 void BrowserWindow::addTabUndoMenu(QMenu& menu)
 {
     menu.addSeparator();
-    menu.addAction(QStringLiteral("Tidy Tabs"), this, [this] { tidyTabs(); });
     if (const auto what = m_model->undoTabsName(); !what.empty())
         menu.addAction(QStringLiteral("Undo ") + Label(what) + QStringLiteral("\tCtrl+Z"), this, [this] { undoTabs(false); });
     if (const auto what = m_model->redoTabsName(); !what.empty())
@@ -178,7 +174,7 @@ void BrowserWindow::addTabMoveMenu(QMenu& menu, uint64_t id)
     if (!tab)
         return;
     if (Browser::shared().canBeSmall(*tab))
-        menu.addAction(QStringLiteral("Open in Small Window"), this, [this, id] {
+        menu.addAction(QStringLiteral("Small Window"), this, [this, id] {
             if (Tab* tab = m_model ? m_model->find(id) : nullptr; tab && Browser::shared().canBeSmall(*tab))
                 Browser::shared().moveToSmallWindow(*tab);
         });
@@ -192,15 +188,13 @@ void BrowserWindow::addTabMoveMenu(QMenu& menu, uint64_t id)
                     move(*tab, to);
             });
     };
-    targets(QStringLiteral("Move Tab to Window"), Browser::shared().windowsForTab(*tab), [](Tab& tab, const std::string& to) {
+    targets(QStringLiteral("Window"), Browser::shared().windowsForTab(*tab), [](Tab& tab, const std::string& to) {
         Browser::shared().moveToWindow(tab, std::stoull(to));
     });
-    targets(QStringLiteral("Move Tab to Profile"), Browser::shared().profilesForTab(*tab), [this](Tab& tab, const std::string& to) {
+    targets(QStringLiteral("Profile"), Browser::shared().profilesForTab(*tab), [this](Tab& tab, const std::string& to) {
         if (auto error = Browser::shared().moveToProfile(tab, to); !error.empty())
             showNotice(QString::fromStdString(error));
     });
-    if (Browser::shared().canMergeWindows(*m_model))
-        menu.addAction(QStringLiteral("Merge All Windows"), this, [this] { mergeWindows(); });
 }
 
 void BrowserWindow::addMuteSite(QMenu& menu, uint64_t id)

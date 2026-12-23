@@ -679,6 +679,7 @@ static gboolean imContextGtkFilterKeyEvent(WPEInputMethodContext*, WPEEvent*)
 static void imContextGtkFocusIn(WPEInputMethodContext* wpeContext)
 {
     gtk_im_context_focus_in(SUMMIT_WPE_IM_CONTEXT_GTK(wpeContext)->context);
+    summit::desktop::Browser::shared().textFieldFocused();
 }
 
 static void imContextGtkFocusOut(WPEInputMethodContext* wpeContext)

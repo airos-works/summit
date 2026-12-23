@@ -367,7 +367,7 @@ void BrowserWindow::addTabSpaceMenu(QMenu& menu, const Tab& tab)
 {
     if (!m_model->spacesOn())
         return;
-    auto* spaces = menu.addMenu(QStringLiteral("Move Tab to Space"));
+    auto* spaces = menu.addMenu(QStringLiteral("Space"));
     const uint64_t id = tab.id();
     for (const auto& entry : browser().spaces()) {
         if (entry.id == m_model->spaceOf(tab).id)
