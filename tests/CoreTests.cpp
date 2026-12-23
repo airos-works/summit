@@ -31,6 +31,7 @@
 #include <fstream>
 #include <iostream>
 #include <sys/stat.h>
+#include <thread>
 #include "TestPosix.h"
 
 static int checks = 0, failures = 0;
@@ -1477,6 +1478,32 @@ int main()
         { std::ofstream out(file); out << R"({"version":2,"tabs":[],"selected":0,"bookmarks":[],"history":[]})"; }
         load = Profile::LoadOrRestore(file, monday + 7 * 86400);
         CHECK(!load.error.empty() && !load.writable && load.damagedCopy.empty() && std::filesystem::exists(file));
+        // One that cannot be read (#817) is neither moved nor written over: a
+        // copy to look at. Held by another program on Windows; elsewhere a
+        // link to a folder, which not even root can read as a file.
+        std::filesystem::remove(file);
+        CHECK(first.Save(folder / "profile.json.1", error, 0, false));
+#ifdef _WIN32
+        CHECK(second.Save(file, error, 0, false));
+        HANDLE held = CreateFileW(file.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+        const auto free = [&] { CloseHandle(held); };
+#else
+        std::filesystem::create_directory_symlink(folder, file);
+        CHECK(second.Save(folder / "ready.json", error, 0, false));
+        const auto free = [&] { std::filesystem::rename(folder / "ready.json", file); };
+#endif
+        load = Profile::LoadOrRestore(file, monday + 7 * 86400, std::chrono::milliseconds(120));
+        CHECK(!load.error.empty() && !load.writable && load.damagedCopy.empty() && std::filesystem::exists(file));
+        CHECK(load.restoredFrom == folder / "profile.json.1" && load.profile.homeURL == "https://first.example/");
+        // It can be read after a moment: nothing happened.
+        std::thread frees([&] {
+            std::this_thread::sleep_for(std::chrono::milliseconds(200));
+            free();
+        });
+        load = Profile::LoadOrRestore(file, monday + 7 * 86400, std::chrono::seconds(20));
+        frees.join();
+        CHECK(load.writable && load.damagedCopy.empty() && std::filesystem::is_regular_file(file));
+        CHECK(load.error.empty() && load.restoredFrom.empty() && load.profile.homeURL == "https://second.example/");
         // A first start.
         load = Profile::LoadOrRestore(folder / "new" / "profile.json", monday);
         CHECK(load.error.empty() && load.writable && load.restoredFrom.empty());

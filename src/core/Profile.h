@@ -11,6 +11,7 @@
 #include "PageRecord.h"
 #include "PageTweaks.h"
 #include "Protocol.h"
+#include <chrono>
 #include "ReadingList.h"
 #include "SiteSearch.h"
 #include "Spaces.h"
@@ -817,7 +818,10 @@ struct Profile {
     // can be read (Backups()), so that a power cut that zero-filled the
     // file costs at most the last changes (#93). The damaged file is kept
     // beside it as profile.damaged-DATE.json.
-    static ProfileLoad LoadOrRestore(const std::filesystem::path& path, int64_t now = std::time(nullptr));
+    // A file that is there and cannot be read (another program holds it, #817)
+    // is tried again for as long as `wait`.
+    static ProfileLoad LoadOrRestore(const std::filesystem::path& path, int64_t now = std::time(nullptr),
+        std::chrono::milliseconds wait = std::chrono::seconds(4));
     // Writes the profile (a new file, then renamed over the old one). The
     // file it replaces becomes path.1, and the first save of a day is also
     // kept as profile-backup-DATE.json, for the last kDailyBackups days.
@@ -915,8 +919,8 @@ struct ProfileLoad {
     // Where the unreadable file was moved.
     std::filesystem::path damagedCopy;
     // Whether the profile may be saved. Not when the file is a newer
-    // Summit's (an unknown version) or could not be moved aside: it is then
-    // left as it is.
+    // Summit's (an unknown version), could not be read at all (nobody knows
+    // what is in it) or could not be moved aside: it is then left as it is.
     bool writable = true;
 };
 // The permissions sites can ask for, in the order the Preferences list them.

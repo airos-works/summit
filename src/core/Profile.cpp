@@ -26,6 +26,7 @@
 #include <cstring>
 #include <fstream>
 #include <functional>
+#include <thread>
 #include <fcntl.h>
 #include <sys/stat.h>
 #ifdef _WIN32
@@ -130,6 +131,7 @@ TranslationOffer DecideTranslation(const TranslationPreferences& preferences, co
 
 // A newer Summit's profile, which this one leaves as it is.
 static constexpr const char* kUnknownVersion = "Unknown profile version";
+static constexpr const char* kUnreadable = "The profile file cannot be read. Another program may be using it.";
 bool SyncAuthorizationURL(std::string_view url)
 {
     if (url.starts_with("http://127.0.0.1:53682/")) return true;
@@ -354,15 +356,47 @@ static void DecodeBookmarks(const json& value, BookmarkNode& folder, size_t dept
         folder.children.push_back(std::move(node));
     }
 }
+// The whole file, or nullopt when it cannot be opened or read to its end:
+// that says nothing about what is in it.
+static std::optional<std::string> ReadProfileFile(const std::filesystem::path& path, size_t limit)
+{
+    std::string data;
+    char part[65536];
+#ifdef _WIN32
+    HANDLE file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (file == INVALID_HANDLE_VALUE) return std::nullopt;
+    DWORD count = 0;
+    BOOL read;
+    while ((read = ReadFile(file, part, sizeof part, &count, nullptr)) && count && data.size() <= limit) data.append(part, count);
+    CloseHandle(file);
+    if (!read) return std::nullopt;
+#else
+    const int file = open(path.c_str(), O_RDONLY | O_CLOEXEC);
+    if (file < 0) return std::nullopt;
+    ssize_t count;
+    while (((count = read(file, part, sizeof part)) > 0 || (count < 0 && errno == EINTR)) && data.size() <= limit)
+        if (count > 0) data.append(part, static_cast<size_t>(count));
+    close(file);
+    if (count < 0) return std::nullopt;
+#endif
+    return data;
+}
+// Whether something has this name, also when nobody may say what.
+static bool Present(const std::filesystem::path& path)
+{
+    std::error_code error;
+    return std::filesystem::exists(path, error) || error;
+}
 Profile Profile::Load(const std::filesystem::path& path, std::string& error)
 {
     error.clear();
-    Profile profile;
     try {
-        if (!std::filesystem::exists(path)) return profile;
-        if (std::filesystem::file_size(path) > 16 * 1024 * 1024) throw std::runtime_error("Profile is too large");
-        std::ifstream stream(path);
-        return FromJSON(json::parse(stream), error);
+        if (!Present(path)) return {};
+        constexpr size_t limit = 16 * 1024 * 1024;
+        const auto data = ReadProfileFile(path, limit);
+        if (!data) throw std::runtime_error(kUnreadable);
+        if (data->size() > limit) throw std::runtime_error("Profile is too large");
+        return FromJSON(json::parse(*data), error);
     } catch (const std::exception& e) { error = e.what(); return {}; }
 }
 
@@ -1598,9 +1632,18 @@ static void WriteFileAtomically(const std::filesystem::path& path, const std::st
         if (!FlushFileBuffers(file)) fail();
         CloseHandle(file);
         file = INVALID_HANDLE_VALUE;
-        if (keepPrevious && std::filesystem::exists(path)) {
-            if (!ReplaceFileW(path.c_str(), temporary.c_str(), PreviousCopy(path).c_str(), 0, nullptr, nullptr)) fail();
-        } else if (!MoveFileExW(temporary.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) fail();
+        // Another program may hold the file for a moment, as at the start.
+        for (int tries = 0;; ++tries) {
+            if (keepPrevious && std::filesystem::exists(path)
+                    ? ReplaceFileW(path.c_str(), temporary.c_str(), PreviousCopy(path).c_str(), 0, nullptr, nullptr)
+                    : MoveFileExW(temporary.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) break;
+            const auto error = GetLastError();
+            if (tries == 20 || (error != ERROR_SHARING_VIOLATION && error != ERROR_ACCESS_DENIED && error != ERROR_UNABLE_TO_REMOVE_REPLACED)) {
+                SetLastError(error);
+                fail();
+            }
+            Sleep(50);
+        }
     } catch (...) {
         if (file != INVALID_HANDLE_VALUE) CloseHandle(file);
         DeleteFileW(temporary.c_str());
@@ -1695,7 +1738,7 @@ void Profile::ScrubBackups(const std::filesystem::path& path, const std::functio
     }
     for (const auto& damaged : DamagedCopies(path)) std::filesystem::remove(damaged, ignored);
 }
-ProfileLoad Profile::LoadOrRestore(const std::filesystem::path& path, int64_t now)
+ProfileLoad Profile::LoadOrRestore(const std::filesystem::path& path, int64_t now, std::chrono::milliseconds wait)
 {
     ProfileLoad result;
     std::error_code ignored;
@@ -1704,8 +1747,15 @@ ProfileLoad Profile::LoadOrRestore(const std::filesystem::path& path, int64_t no
         if (auto time = ModificationTime(damaged); time && now - *time > kDamagedCopySeconds)
             std::filesystem::remove(damaged, ignored);
     }
-    const bool present = std::filesystem::exists(path, ignored);
+    bool present = Present(path);
     result.profile = Load(path, result.error);
+    // A virus scanner or a backup holds the file for a moment.
+    for (const auto end = std::chrono::steady_clock::now() + wait; result.error == kUnreadable && std::chrono::steady_clock::now() < end;) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        present = Present(path);
+        result.profile = Load(path, result.error);
+    }
+    const bool unreadable = result.error == kUnreadable;
     if (present && result.error.empty()) return result;
     if (result.error == kUnknownVersion) {
         result.writable = false;
@@ -1725,7 +1775,12 @@ ProfileLoad Profile::LoadOrRestore(const std::filesystem::path& path, int64_t no
         if (auto time = ModificationTime(backup)) result.restoredTime = *time;
         break;
     }
-    if (present) {
+    if (unreadable) {
+        // It may be all right. A copy to look at, and nothing is saved over it.
+        result.writable = false;
+        result.error += result.restoredFrom.empty() ? " Nothing is saved until Summit starts again and can read it."
+                                                    : " Summit shows a copy of it, and nothing is saved until Summit starts again and can read it.";
+    } else if (present) {
         // Kept for whoever wants to look, out of the way of the next save.
         auto damaged = path.parent_path() / path.stem();
         damaged += ".damaged-" + Stamp(now, true);
