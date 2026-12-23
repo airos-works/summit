@@ -156,7 +156,7 @@ if (SUMMIT_KDE)
     # every later Qt 6 (Plasma 6 has 6.6 and later).
     find_package(Qt6 6.4 REQUIRED COMPONENTS DBus Widgets OpenGL OpenGLWidgets PrintSupport)
     set(CMAKE_AUTOMOC ON)
-    add_executable(summit-kde kde/main.cpp kde/BrowserWindow.cpp kde/BrowserWindowDownloads.cpp kde/ContainerPreferences.cpp kde/BrowserWindowExtensions.cpp kde/BrowserWindowShield.cpp kde/BrowserWindowTranslate.cpp
+    add_executable(summit-kde kde/main.cpp kde/BrowserWindow.cpp kde/BrowserWindowDownloads.cpp kde/ContainerPreferences.cpp kde/EntryProblem.cpp kde/BrowserWindowExtensions.cpp kde/BrowserWindowShield.cpp kde/BrowserWindowTranslate.cpp
     kde/Announce.cpp kde/PageAccessible.cpp
     kde/BrowserWindowAgent.cpp kde/FirstRun.cpp kde/Shortcuts.cpp
     kde/PictureInPictureWindow.cpp kde/Preferences.cpp kde/SyncPreferences.cpp kde/BrowserWindowLook.cpp kde/BrowserWindowChrome.cpp kde/TaskManagerWindow.cpp kde/TileArea.cpp kde/WebViewWidget.cpp kde/WPEDisplayQt.cpp

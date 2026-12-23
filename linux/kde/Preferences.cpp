@@ -2,6 +2,8 @@
 // (#483), saved site permissions (#485), the proxy (#484), update checks
 // (#481) and Clear History and Website Data.
 #include "BrowserWindow.h"
+#include "EntryProblem.h"
+#include "common/EntryProblems.h"
 #include "common/Fingerprint.h"
 #include "common/LiveFolders.h"
 #include "common/OwnConnections.h"
@@ -694,7 +696,10 @@ QGroupBox* energyGroup(QWidget* parent)
     sites->setPlaceholderText(QStringLiteral("example.com, music.example.org"));
     sites->setToolTip(QStringLiteral("Never unloaded by Energy Saver or Memory Saver nor warned about. A site covers its subdomains."));
     QObject::connect(sites, &QLineEdit::editingFinished, group, [sites] {
-        auto list = summit::desktop::ParseSiteList(sites->text().toStdString());
+        std::string wrong;
+        auto list = summit::desktop::ParseSiteList(sites->text().toStdString(), &wrong);
+        if (refuse(sites, summit::desktop::SiteListProblem(wrong)))
+            return;
         sites->setText(qt(summit::desktop::SiteListText(list)));
         Browser::shared().profile().keepAwakeSites = std::move(list);
         Browser::shared().saveSoon();
@@ -1469,6 +1474,10 @@ QGroupBox* secureDNSGroup(QWidget* parent)
         const auto& dns = Browser::shared().profile().network.dns;
         form->setRowVisible(nextDNS, dns.mode == "provider" && dns.provider == "nextdns");
         form->setRowVisible(custom, dns.mode == "custom");
+        // What was wrong goes with its field.
+        for (auto* field : { nextDNS, custom })
+            if (!form->isRowVisible(field))
+                refuse(field, {});
         auto description = summit::network::ResolveSecureDNS(dns, Browser::systemNameServers()).description;
         if (Browser::shared().profile().network.proxy.Manual())
             description += " (names a proxy reaches are looked up by the proxy)";
@@ -1491,18 +1500,14 @@ QGroupBox* secureDNSGroup(QWidget* parent)
     });
     QObject::connect(nextDNS, &QLineEdit::editingFinished, group, [nextDNS, apply] {
         std::string text = summit::Trim(nextDNS->text().toStdString());
-        bool valid = !text.empty() && text.find_first_not_of("abcdefABCDEF0123456789") == std::string::npos;
-        nextDNS->setStyleSheet(valid ? QString() : QStringLiteral("color: red"));
-        if (!valid)
+        if (refuse(nextDNS, summit::desktop::NextDNSProblem(text)))
             return;
         Browser::shared().profile().network.dns.nextDNSId = text;
         apply();
     });
     QObject::connect(custom, &QLineEdit::editingFinished, group, [custom, apply] {
         std::string text = summit::Trim(custom->text().toStdString());
-        bool valid = summit::network::ValidDoHURL(text);
-        custom->setStyleSheet(valid ? QString() : QStringLiteral("color: red"));
-        if (!valid)
+        if (refuse(custom, summit::desktop::SecureDNSProblem(text)))
             return;
         Browser::shared().profile().network.dns.customURL = text;
         apply();
@@ -1536,10 +1541,7 @@ QWidget* networkPage(QWidget* parent)
             edit->setPlaceholderText(QStringLiteral("host:port"));
         QObject::connect(edit, &QLineEdit::editingFinished, group, [edit, member] {
             std::string text = summit::Trim(edit->text().toStdString());
-            bool valid = text.empty() || member == &summit::network::ProxySettings::bypass
-                || (member == &summit::network::ProxySettings::exitLocation ? !summit::network::ProxyTimeZone(text).empty() : summit::network::ValidHostPort(text));
-            edit->setStyleSheet(valid ? QString() : QStringLiteral("color: red"));
-            if (!valid)
+            if (refuse(edit, summit::desktop::ProxyProblem(member, text)))
                 return;
             Browser::shared().profile().network.proxy.*member = text;
             Browser::shared().applySettings();

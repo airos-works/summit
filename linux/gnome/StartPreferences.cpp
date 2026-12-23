@@ -2,9 +2,11 @@
 // before closing (#729), the defaults for every site (#730) and Memory
 // Saver (#735).
 #include "Preferences.h"
+#include "EntryProblem.h"
 
 #include "common/Browser.h"
 #include "common/DefaultBrowser.h"
+#include "common/EntryProblems.h"
 #include "core/MemorySaver.h"
 
 #include <vector>
@@ -104,13 +106,9 @@ void AddStartRows(AdwPreferencesGroup* group)
     adw_entry_row_set_show_apply_button(ADW_ENTRY_ROW(pages), TRUE);
     g_signal_connect(pages, "apply", G_CALLBACK(+[](AdwEntryRow* row, gpointer) {
         auto& browser = Browser::shared();
-        if (browser.setStartPages(gtk_editable_get_text(GTK_EDITABLE(row)))) {
-            gtk_widget_remove_css_class(GTK_WIDGET(row), "error");
+        if (!Refuse(row, browser.setStartPages(gtk_editable_get_text(GTK_EDITABLE(row))) ? "" : summit::desktop::kStartPagesProblem))
             gtk_editable_set_text(GTK_EDITABLE(row), browser.startPagesText().c_str());
-        } else
-            gtk_widget_add_css_class(GTK_WIDGET(row), "error");
     }), nullptr);
-    g_signal_connect(pages, "changed", G_CALLBACK(+[](GtkWidget* row, gpointer) { gtk_widget_remove_css_class(row, "error"); }), nullptr);
     adw_preferences_group_add(group, pages);
 
     auto* login = adw_switch_row_new();

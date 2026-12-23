@@ -8,7 +8,9 @@
 
 #include "Announce.h"
 #include "ConfirmLoss.h"
+#include "EntryProblem.h"
 #include "common/Browser.h"
+#include "common/EntryProblems.h"
 #include "core/ContainerRules.h"
 #include "core/Profile.h"
 
@@ -287,11 +289,8 @@ GtkWidget* ContainerRow(Page* page, const Browser::Container& container)
         gtk_widget_set_tooltip_text(add, "A site listed here (with its subdomains) always opens in this container, also from links in other containers.");
         g_signal_connect(add, "apply", G_CALLBACK(+[](AdwEntryRow* row, gpointer) {
             const std::string text = gtk_editable_get_text(GTK_EDITABLE(row));
-            if (summit::ContainerRuleHost(text).empty()) {
-                gtk_widget_add_css_class(GTK_WIDGET(row), "error");
+            if (Refuse(row, summit::desktop::ContainerSiteProblem(text)))
                 return;
-            }
-            gtk_widget_remove_css_class(GTK_WIDGET(row), "error");
             Browser::shared().setContainerRule(text, ContainerOf(row));
             if (auto* page = PageOf(GTK_WIDGET(row)))
                 FillLater(page);

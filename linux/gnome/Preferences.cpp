@@ -3,10 +3,12 @@
 // update checks (#481) and Clear History and Website Data.
 #include "Preferences.h"
 #include "ConfirmLoss.h"
+#include "EntryProblem.h"
 
 #include "core/AutoFill.h"
 
 #include "common/Browser.h"
+#include "common/EntryProblems.h"
 #include "common/Fingerprint.h"
 #include "common/LiveFolders.h"
 #include "common/OwnConnections.h"
@@ -186,13 +188,8 @@ GtkWidget* AddProxyRow(AdwPreferencesGroup* group, const char* title, std::strin
     g_signal_connect(row, "apply", G_CALLBACK(+[](AdwEntryRow* row, gpointer) {
         auto field = *static_cast<std::string summit::network::ProxySettings::**>(g_object_get_data(G_OBJECT(row), "summit-field"));
         std::string text = summit::Trim(gtk_editable_get_text(GTK_EDITABLE(row)));
-        bool valid = field == &summit::network::ProxySettings::exitLocation ? !summit::network::ProxyTimeZone(text).empty()
-            : field == &summit::network::ProxySettings::bypass || summit::network::ValidHostPort(text);
-        if (!text.empty() && !valid) {
-            gtk_widget_add_css_class(GTK_WIDGET(row), "error");
+        if (Refuse(row, summit::desktop::ProxyProblem(field, text)))
             return;
-        }
-        gtk_widget_remove_css_class(GTK_WIDGET(row), "error");
         Browser::shared().profile().network.proxy.*field = text;
         Browser::shared().applySettings();
         Browser::shared().saveSoon();
@@ -1741,14 +1738,8 @@ void AddSecureDNSGroup(AdwPreferencesPage* page)
         g_signal_connect(row, "apply", G_CALLBACK(+[](AdwEntryRow* row, SecureDNSRows* rows) {
             std::string text = summit::Trim(gtk_editable_get_text(GTK_EDITABLE(row)));
             bool custom = g_object_get_data(G_OBJECT(row), "summit-custom");
-            // An https:// address with a host; NextDNS's ID is hexadecimal.
-            bool valid = custom ? summit::network::ValidDoHURL(text)
-                : !text.empty() && text.find_first_not_of("abcdefABCDEF0123456789") == std::string::npos;
-            if (!valid) {
-                gtk_widget_add_css_class(GTK_WIDGET(row), "error");
+            if (Refuse(row, custom ? summit::desktop::SecureDNSProblem(text) : summit::desktop::NextDNSProblem(text)))
                 return;
-            }
-            gtk_widget_remove_css_class(GTK_WIDGET(row), "error");
             auto& dns = Browser::shared().profile().network.dns;
             (custom ? dns.customURL : dns.nextDNSId) = text;
             ApplySecureDNS(rows);
@@ -2143,7 +2134,10 @@ void AddEnergyGroup(AdwPreferencesPage* page)
     adw_entry_row_set_show_apply_button(ADW_ENTRY_ROW(sites), TRUE);
     gtk_widget_set_tooltip_text(sites, "Never unloaded by Energy Saver or Memory Saver nor warned about. A site covers its subdomains.");
     g_signal_connect(sites, "apply", G_CALLBACK(+[](AdwEntryRow* row, gpointer) {
-        auto list = summit::desktop::ParseSiteList(gtk_editable_get_text(GTK_EDITABLE(row)));
+        std::string wrong;
+        auto list = summit::desktop::ParseSiteList(gtk_editable_get_text(GTK_EDITABLE(row)), &wrong);
+        if (Refuse(row, summit::desktop::SiteListProblem(wrong)))
+            return;
         gtk_editable_set_text(GTK_EDITABLE(row), summit::desktop::SiteListText(list).c_str());
         Browser::shared().profile().keepAwakeSites = std::move(list);
         Browser::shared().saveSoon();

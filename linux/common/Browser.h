@@ -2550,7 +2550,8 @@ struct EnergyModeChoice {
     const char* label;
 };
 inline constexpr EnergyModeChoice kEnergyModes[] = { { "off", "Off" }, { "battery", "On battery" }, { "always", "Always" } };
-std::vector<std::string> ParseSiteList(const std::string& text);
+// notASite: the first word that is none, which the list leaves out.
+std::vector<std::string> ParseSiteList(const std::string& text, std::string* notASite = nullptr);
 std::string SiteListText(const std::vector<std::string>& sites);
 
 // The Linux Preferences page that has an air/OS Preferences section's

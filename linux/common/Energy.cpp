@@ -115,12 +115,15 @@ void WindowDelegate::busyTabWarning(const std::string& site, const std::vector<u
         { tabs.size() > 1 ? "Unload Tabs" : "Unload Tab", answer("unload") } });
 }
 
-std::vector<std::string> ParseSiteList(const std::string& text)
+std::vector<std::string> ParseSiteList(const std::string& text, std::string* notASite)
 {
     std::vector<std::string> sites;
     std::string word;
     auto take = [&] {
-        if (auto site = energy::NormalizeSite(word); !site.empty() && std::find(sites.begin(), sites.end(), site) == sites.end())
+        if (auto site = energy::NormalizeSite(word); site.empty()) {
+            if (notASite && notASite->empty())
+                *notASite = word;
+        } else if (std::find(sites.begin(), sites.end(), site) == sites.end())
             sites.push_back(std::move(site));
         word.clear();
     };

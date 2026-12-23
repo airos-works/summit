@@ -2,6 +2,7 @@
 // applications open, the rules for links (#715, core's LinkRouting.h) with
 // their editor and Test a Link, and the addresses that are rewritten.
 #include "BrowserWindow.h"
+#include "Announce.h"
 
 #include "core/BrowserProfiles.h"
 #include "core/LinkRouting.h"
@@ -161,6 +162,11 @@ public:
             save();
         });
         connect(m_text, &QLineEdit::textEdited, this, [this] { edited(); });
+        // The sentence follows the typing; it is spoken when that is done (#839).
+        connect(m_text, &QLineEdit::editingFinished, this, [this] {
+            if (m_problem->isVisible() && !m_problem->text().isEmpty())
+                announce(m_text, m_problem->text(), true);
+        });
         connect(m_pages, &QCheckBox::toggled, this, [this] { edited(); });
         for (auto* combo : { m_match, m_target, m_container, m_space, m_profile })
             connect(combo, &QComboBox::currentIndexChanged, this, [this] { edited(); });
@@ -200,8 +206,10 @@ public:
                 problem = "There are too many.";
             m_rewriteProblem->setText(qt(problem));
             m_rewriteProblem->setVisible(!problem.empty());
-            if (!problem.empty())
+            if (!problem.empty()) {
+                announce(m_from, m_rewriteProblem->text(), true);
                 return;
+            }
             m_rules.rewrites.push_back(rewrite);
             new QTreeWidgetItem(m_rewrites, { qt(rewrite.from), qt(rewrite.to) });
             m_from->clear();

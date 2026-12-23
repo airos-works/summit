@@ -2,8 +2,11 @@
 // before closing (#729), the defaults for every site (#730) and Memory
 // Saver (#735).
 #include "BrowserWindow.h"
+#include "Announce.h"
+#include "EntryProblem.h"
 
 #include "common/DefaultBrowser.h"
+#include "common/EntryProblems.h"
 #include "core/MemorySaver.h"
 
 #include <QAbstractSpinBox>
@@ -90,13 +93,11 @@ void addStartRows(QFormLayout* form, QWidget* parent)
 
     auto* pages = new QLineEdit(QString::fromStdString(browser.startPagesText()), parent);
     pages->setPlaceholderText(QStringLiteral("example.com news.example.org"));
-    auto* problem = new QLabel(QStringLiteral("These are not all addresses. Put a space between them (20 at most)."), parent);
-    problem->setWordWrap(true);
+    auto* problem = new QLabel(parent);
     problem->setVisible(false);
     QObject::connect(pages, &QLineEdit::editingFinished, pages, [pages, problem] {
         const bool good = Browser::shared().setStartPages(pages->text().toStdString());
-        problem->setVisible(!good);
-        if (good)
+        if (!refuse(pages, good ? "" : summit::desktop::kStartPagesProblem, problem))
             pages->setText(QString::fromStdString(Browser::shared().startPagesText()));
     });
     form->addRow(QStringLiteral("Pages to open at every start:"), pages);
@@ -111,6 +112,8 @@ void addStartRows(QFormLayout* form, QWidget* parent)
         const auto error = summit::desktop::SetOpenAtLogin(on);
         loginProblem->setText(QString::fromStdString(error));
         loginProblem->setVisible(!error.empty());
+        if (!error.empty())
+            announce(login, loginProblem->text(), true);
         const QSignalBlocker quiet(login);
         login->setChecked(summit::desktop::OpensAtLogin());
     });

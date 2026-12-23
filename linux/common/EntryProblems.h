@@ -1,0 +1,48 @@
+// Why Preferences do not take what was typed, in words (#839): shown beside
+// the field and spoken by both interfaces. Empty: it is taken.
+#pragma once
+
+#include "core/Address.h"
+#include "core/ContainerRules.h"
+#include "core/NetworkSettings.h"
+
+#include <string>
+
+namespace summit::desktop {
+
+// An empty field is taken: no proxy, no location.
+inline std::string ProxyProblem(std::string summit::network::ProxySettings::*field, const std::string& text)
+{
+    using Settings = summit::network::ProxySettings;
+    if (text.empty() || field == &Settings::bypass)
+        return {};
+    if (field == &Settings::exitLocation)
+        return summit::network::ProxyTimeZone(text).empty() ? "This is neither a country's two letters, such as NL, nor a time zone, such as America/Chicago." : "";
+    return summit::network::ValidHostPort(text) ? "" : "Write the proxy's name and port, such as proxy.example.com:8080.";
+}
+
+inline std::string NextDNSProblem(const std::string& text)
+{
+    return !text.empty() && text.find_first_not_of("abcdefABCDEF0123456789") == std::string::npos
+        ? "" : "A NextDNS configuration ID has only digits and the letters a to f.";
+}
+
+inline std::string SecureDNSProblem(const std::string& text)
+{
+    return summit::network::ValidDoHURL(text) ? "" : "Write the server's whole address, starting with https://.";
+}
+
+inline std::string ContainerSiteProblem(const std::string& text)
+{
+    return summit::ContainerRuleHost(text).empty() ? "This is not a site's name. Write it as in example.com." : "";
+}
+
+// For ParseSiteList()'s word that is no site.
+inline std::string SiteListProblem(const std::string& notASite)
+{
+    return notASite.empty() ? "" : "“" + notASite + "” is not a site's name. Write it as in example.com.";
+}
+
+inline constexpr const char* kStartPagesProblem = "These are not all addresses. Put a space between them (20 at most).";
+
+} // namespace summit::desktop

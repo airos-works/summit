@@ -1448,6 +1448,11 @@ reader says only "text". A dialog names the field that starts with
 `adw_dialog_set_focus()` before it is shown; a field that takes the focus
 after that is not read.
 
+A preference that does not take what was typed says why in a sentence under the
+field, and a screen reader says it, each time (#839). The sentences are in
+`linux/common/EntryProblems.h`; `Refuse()` (`linux/gnome/EntryProblem.h`) and
+`refuse()` (`linux/kde/EntryProblem.h`) show and speak them.
+
 Checked on 23 December with Orca 50 on both shells, on X11 and on Wayland
 (GNOME's compositor, headless): Tab and the heading key go into and out of
 another site's frame, and Ctrl+L and Escape move between the page and the

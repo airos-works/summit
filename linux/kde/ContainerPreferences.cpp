@@ -6,6 +6,8 @@
 // changes go through the engine (Browser::createContainer and the rest,
 // common/Containers.cpp).
 #include "BrowserWindow.h"
+#include "EntryProblem.h"
+#include "common/EntryProblems.h"
 
 #include "core/ContainerRules.h"
 #include "core/Profile.h"
@@ -276,6 +278,9 @@ QWidget* containersPage(QWidget* parent)
     siteRow->addWidget(page->addSite);
     siteRow->addWidget(page->removeSite);
     layout->addLayout(siteRow);
+    auto* siteProblem = new QLabel(widget);
+    siteProblem->hide();
+    layout->addWidget(siteProblem);
     auto* sitesHint = new QLabel(QStringLiteral("A site listed here (with its subdomains) always opens in this container, also from links in other containers."), widget);
     sitesHint->setWordWrap(true);
     sitesHint->setEnabled(false);
@@ -351,10 +356,10 @@ QWidget* containersPage(QWidget* parent)
                 page->measure();
         });
     });
-    auto addSite = [page] {
+    auto addSite = [page, siteProblem] {
         const uint32_t id = page->selected();
         const std::string host = page->site->text().trimmed().toStdString();
-        if (!id || summit::ContainerRuleHost(host).empty())
+        if (!id || refuse(page->site, summit::desktop::ContainerSiteProblem(host), siteProblem))
             return;
         Browser::shared().setContainerRule(host, id);
         page->site->clear();
