@@ -2339,6 +2339,8 @@ std::string Browser::open(WPEDisplay* display)
     prepareTemporaryContainers();
     // What the last run was to clear when it quit (#328, #819).
     clearLeftOver();
+    // Profiles whose deletion was cut short (#826).
+    finishDeletions();
     scheduleUpdateCheck(true);
     // A connection this version added stays off until the user answers in
     // Preferences › Privacy (#625); the first window says so once.
@@ -2989,7 +2991,8 @@ bool Browser::profileRunning(const std::string& id) const
         return false;
     g_autoptr(GVariant) reply = g_dbus_connection_call_sync(bus, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
         "NameHasOwner", g_variant_new("(s)", ApplicationIDFor(id).c_str()), G_VARIANT_TYPE("(b)"), G_DBUS_CALL_FLAGS_NONE, 2000, nullptr, nullptr);
-    gboolean owned = FALSE;
+    // Without an answer: perhaps, so nothing of it is deleted.
+    gboolean owned = TRUE;
     if (reply)
         g_variant_get(reply, "(b)", &owned);
     return owned;
@@ -3043,6 +3046,44 @@ std::string Browser::createProfile(const std::string& name, std::string& id)
     return {};
 }
 
+namespace {
+// Beside the window: many files, or a keyring that asks. The list notes the
+// profile until nothing of it is left, for the next start (#826).
+void EraseProfile(const std::filesystem::path& list, const std::string& id)
+{
+    std::vector<std::filesystem::path> folders;
+    for (const char* base : { g_get_user_config_dir(), g_get_user_data_dir(), g_get_user_cache_dir() })
+        folders.push_back(summit::BrowserProfiles::Directory(XdgDirectory(base), id));
+    std::thread([list, id, folders] {
+        // Its key first: by itself it would open what is on a sync storage.
+        bool gone = ForgetSyncKey(folders.front().string());
+        // Its folders to the Trash; deleted where there is no Trash.
+        for (const auto& folder : folders) {
+            std::error_code failure;
+            if (!std::filesystem::exists(std::filesystem::symlink_status(folder, failure)))
+                continue;
+            g_autoptr(GFile) file = g_file_new_for_path(folder.c_str());
+            if (!g_file_trash(file, nullptr, nullptr))
+                std::filesystem::remove_all(folder, failure);
+            if (std::filesystem::exists(std::filesystem::symlink_status(folder, failure))) {
+                g_message("Summit: a deleted profile's folder is still there: %s", folder.c_str());
+                gone = false;
+            }
+        }
+        std::string error;
+        if (gone)
+            summit::BrowserProfiles::Update(list, [&](summit::BrowserProfiles& profiles) { return profiles.FinishDeleting(id); }, error);
+    }).detach();
+}
+} // namespace
+
+void Browser::finishDeletions()
+{
+    for (const auto& id : profiles().deleting)
+        if (!profileRunning(id))
+            EraseProfile(profilesBase(), id);
+}
+
 std::string Browser::deleteProfile(const std::string& id)
 {
     if (id == summit::BrowserProfiles::kDefaultID || id == sProfileID)
@@ -3052,22 +3093,13 @@ std::string Browser::deleteProfile(const std::string& id)
     std::string error;
     bool removed = false;
     summit::BrowserProfiles::Update(profilesBase(), [&](summit::BrowserProfiles& list) {
-        removed = list.Remove(id);
+        removed = list.BeginDeleting(id);
         return removed;
     }, error);
     if (!error.empty())
         return error;
-    ForgetSyncKey(summit::BrowserProfiles::Directory(XdgDirectory(g_get_user_config_dir()), id).string());
-    // Its folders to the Trash; deleted where there is no Trash.
-    for (const char* base : { g_get_user_config_dir(), g_get_user_data_dir(), g_get_user_cache_dir() }) {
-        const auto directory = summit::BrowserProfiles::Directory(XdgDirectory(base), id);
-        std::error_code ignored;
-        if (!std::filesystem::exists(directory, ignored))
-            continue;
-        g_autoptr(GFile) file = g_file_new_for_path(directory.c_str());
-        if (!g_file_trash(file, nullptr, nullptr))
-            std::filesystem::remove_all(directory, ignored);
-    }
+    if (removed)
+        EraseProfile(profilesBase(), id);
     for (const auto& window : windows())
         if (window->delegate())
             window->delegate()->profilesChanged();

@@ -1665,6 +1665,15 @@ int main()
         CHECK(BrowserProfiles::CleanName(std::string(39, 'a') + "\xc3\xa9x") == std::string(39, 'a'));
         CHECK(BrowserProfiles::CleanName(" \t ").empty());
         CHECK(!profiles.Remove("default") && profiles.Remove("workstuff2") && !profiles.Find("workstuff2"));
+        // A deletion is noted until nothing is left (#826), and its folder is no new profile's.
+        CHECK(!profiles.BeginDeleting("default") && !profiles.BeginDeleting("nobody") && profiles.BeginDeleting("workstuff") && !profiles.Find("workstuff"));
+        CHECK(profiles.Save(base, error));
+        profiles = BrowserProfiles::Load(base);
+        CHECK(profiles.deleting == std::vector<std::string> { "workstuff" } && profiles.Add("Work Stuff", "red").id == "workstuff2");
+        CHECK(profiles.FinishDeleting("workstuff") && !profiles.FinishDeleting("workstuff") && profiles.Add("Work Stuff", "red").id == "workstuff");
+        { std::ofstream out(base / "profiles.json"); out << R"({"profiles":[{"id":"a","name":"A"}],"deleting":["a","default","../b",3,"gone","gone"]})"; }
+        profiles = BrowserProfiles::Load(base);
+        CHECK(profiles.entries.size() == 2 && profiles.deleting == std::vector<std::string> { "gone" });
         // The default profile is always first, never reopened, and a damaged file gives it alone.
         { std::ofstream out(base / "profiles.json"); out << R"({"profiles":[{"id":"a","name":"A","reopen":true},{"id":"default","name":"Me","reopen":true},{"id":"A!"}]})"; }
         profiles = BrowserProfiles::Load(base);

@@ -384,18 +384,22 @@ bool ProtectSyncKeys(const std::string& profile, bool seal, std::string_view in,
     }
 }
 
-void ForgetSyncKey(const std::string& profile)
+bool ForgetSyncKey(const std::string& profile)
 {
     if (!SecretsAvailable())
-        return;
-    std::thread([profile] {
-        g_autoptr(GHashTable) attributes = g_hash_table_new_full(g_str_hash, g_str_equal, nullptr, g_free);
-        g_hash_table_insert(attributes, const_cast<char*>("profile"), g_strdup(profile.c_str()));
-        g_autoptr(GError) error = nullptr;
-        library().clear(&kSyncSchema, attributes, nullptr, &error); // FALSE without an error: it had none
-        if (error)
-            g_message("Summit: the sync key of a deleted profile stays in the keyring: %s", error->message);
-    }).detach();
+        return true; // None was ever kept.
+    g_autoptr(GHashTable) attributes = g_hash_table_new_full(g_str_hash, g_str_equal, nullptr, g_free);
+    g_hash_table_insert(attributes, const_cast<char*>("profile"), g_strdup(profile.c_str()));
+    g_autoptr(GError) error = nullptr;
+    library().clear(&kSyncSchema, attributes, nullptr, &error); // FALSE without an error: it had none
+    // A locked keyring clears nothing and calls that no error: look, without
+    // asking to unlock it.
+    GList* left = !error && library().search ? library().search(&kSyncSchema, attributes, 1 << 1 /* all */, nullptr, &error) : nullptr;
+    const bool gone = !error && !left;
+    g_list_free_full(left, g_object_unref);
+    if (!gone)
+        g_message("Summit: the sync key of a deleted profile is still in the keyring: %s", error ? error->message : "it is locked");
+    return gone;
 }
 
 bool ReadSyncLogins(std::vector<sync::Login>& out)

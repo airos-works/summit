@@ -1609,8 +1609,11 @@ data.
   Open and Delete…. Deleting moves the profile's folders to the Trash, after a
   confirmation, and removes the key of its sync file from the keyring (#826):
   a profile taken out of the Trash asks for the sync password again. Saved
-  passwords and passkeys are shared by all profiles and stay. A profile can't be deleted while it is running, nor can the
-  default profile or the window's own.
+  passwords and passkeys are shared by all profiles and stay. A deletion that
+  is cut short (Summit was killed, the keyring stayed locked) is noted under
+  `deleting` in `profiles.json` and finished at the next start of any profile;
+  until then no new profile gets that folder. A profile can't be deleted while
+  it is running, nor can the default profile or the window's own.
 
 ## Safe Mode
 

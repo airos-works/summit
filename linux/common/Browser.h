@@ -2116,6 +2116,8 @@ public:
     std::string openProfile(const std::string& id, const std::string& url = {}, bool isPrivate = false);
     std::string createProfile(const std::string& name, std::string& id);
     std::string deleteProfile(const std::string& id);
+    // Deletions that were cut short (#826), at the start.
+    void finishDeletions();
     bool profileRunning(const std::string& id) const;
     const std::filesystem::path& configDirectory() const { return fConfigDir; }
     const std::filesystem::path& dataDirectory() const { return fDataDir; }
