@@ -2688,6 +2688,12 @@ Summit as the packages install it (`/opt/summit`) unless it is started with
 `--testing`, as air/OS's test switches (#411); a copy run from a build tree
 keeps them. Package tests: `summit --testing ...`.
 
+The network process may write only to the profile's data and cache folders and
+to the download folder. Any of them, or a folder above them, can be a symbolic
+link (#847): the sandbox gets the real folder, and the link leads to it there
+too. A link that leads nowhere, in a circle or to `/` is left out, which costs
+that folder and not the network process.
+
 Hardened mode (#456, `hardening.md`) is WebKit's Lockdown Mode, as on air/OS:
 Preferences › Privacy › Hardened mode offers only chosen sites (default),
 unfamiliar sites or every site. The page menu (GNOME), View menu (KDE)

@@ -2409,7 +2409,7 @@ void Browser::watchSessionDownloads(WebKitNetworkSession* session)
             std::string name = SafeFileName(suggested ? suggested : "");
             // Never over an existing file: "name (2).ext".
             std::filesystem::path target = dir / name;
-            for (int n = 2; std::filesystem::exists(target) && n < 1000; ++n)
+            for (int n = 2; std::filesystem::exists(target, ignored) && n < 1000; ++n)
                 target = NumberedFile(dir / name, n);
             webkit_download_set_destination(download, browser->fDownloads->destination(download, target, false).c_str());
             return TRUE;
