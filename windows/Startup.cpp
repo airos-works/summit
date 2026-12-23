@@ -111,6 +111,7 @@ bool Window::ask(Closing closing, const ClosingState& state)
     // The menus here name things in sentence case.
     auto text = wide(question->title + "\n\n" + question->text), confirm = wide(question->confirm);
     for (const auto& [from, to] : { std::pair { L"Reopen Closed Tab", L"Reopen closed tab" }, { L"Reopen Closed Window in the history", L"Reopen closed tab" },
+             { L"Undo Tab Change", L"Undo tab change" },
              { L"Close Group", L"Close group" }, { L"Close Window", L"Close window" } })
         for (auto* part : { &text, &confirm })
             if (const auto at = part->rfind(from); at != std::wstring::npos) part->replace(at, wcslen(from), to);
@@ -142,6 +143,7 @@ void Window::closeGroup(int64_t id)
     ClosingState state;
     state.tabs = strip.Members(id).size();
     state.group = group->title;
+    state.undoesTabs = true;
     const auto name = group->title.empty() ? std::wstring(L"the group") : L"“" + wide(group->title) + L"”";
     if (ask(Closing::Group, state) && strip.FindGroup(id)) closeTogether(strip.Members(id), L"Closed " + name + L".", false, "Close group");
 }

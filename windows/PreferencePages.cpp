@@ -331,8 +331,6 @@ PreferencePage browsing(Application& app)
     PreferencePage page { "browsing", L"Browsing", L"\uE774" };
     auto& rows = page.rows;
     rows.push_back(heading(L"Pages"));
-    rows.push_back(names(app, "autoplay", L"Media that play by themselves", profile.autoplay,
-        { { "allow", L"Allow" }, { "block-audio", L"Only without sound" }, { "block", L"Block" } }, L"For pages opened from now on.", &Application::applyPreferences));
     rows.push_back(toggle(app, "preload-pages", L"Preload pages and connect to sites ahead of time", profile.preloadPages, L"Never in private windows.", &Application::applyPreferences));
     rows.push_back(heading(L"Memory"));
     rows.push_back(names(app, "memory-saver", L"Memory Saver", profile.memorySaver,
@@ -479,6 +477,9 @@ PreferencePage sites(Application& app)
     auto& profile = app.profile;
     PreferencePage page { "sites", L"Sites", L"\uE12B" };
     auto& rows = page.rows;
+    rows.push_back(heading(L"Every site"));
+    rows.push_back(names(app, "autoplay", L"Media that play by themselves", profile.autoplay,
+        { { "allow", L"Allow" }, { "block-audio", L"Only without sound" }, { "block", L"Block" } }, L"For pages opened from now on.", &Application::applyPreferences));
     struct Answer { std::string permission, origin; bool allowed; };
     std::vector<Answer> answers;
     std::vector<std::wstring> items;
@@ -518,7 +519,6 @@ PreferencePage sites(Application& app)
         zoomed.push_back(site);
         items.push_back(wide(site) + L"\t" + wide(ZoomLabel(zoom)));
     }
-    // Defaults for every site (#730). Media that play by themselves are in Browsing.
     std::vector<std::string> quiet(profile.mutedSites.begin(), profile.mutedSites.end());
     std::vector<std::wstring> quietItems;
     for (const auto& site : quiet) quietItems.push_back(wide(DisplayText(site, 200)));

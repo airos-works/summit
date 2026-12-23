@@ -151,7 +151,8 @@ the strip is `src/core/TabStrip`.
   has the focus and the page does not use the keys itself (#724).
 * **Vertical tabs** puts the tabs in a sidebar. Drag its edge to change the width, or below the smallest width for
   icons only.
-* **Mute site** in a tab's menu turns a site's sound off in every tab; Preferences → Sites has the list (#730). Pages
+* **Mute site** in a tab's menu turns a site's sound off in every tab; Preferences → Sites has the list, and the
+  default for media that play by themselves (#730). A new default does not change what a site was allowed. Pages
   cannot send notifications on Windows, so there is no setting for their requests.
 * **Preferences → Tabs → Go to the tab that already shows a link** (off, this window, all windows) counts for plain
   clicks and for links from other apps, never for private windows (#731).
@@ -278,8 +279,8 @@ The Summit menu's **Page** has what can be done with the page shown (#745).
 
 Ctrl+comma, **Preferences…** in the toolbar menu or a settings row of the address field opens the window (#746). It
 has the sections of the other desktops for what Windows has: General, Search (default and private engine, !bangs, your
-own engines), Tabs, Browsing (autoplay, text size, text cursor, reduced motion, more contrast), Privacy (blocker and
-its exceptions, WebRTC), Network (proxy, Tor bridges), Sites (permission answers and zoom levels), Languages, Sign-ins and sync,
+own engines), Tabs, Browsing (text size, text cursor, reduced motion, more contrast), Privacy (blocker and
+its exceptions, WebRTC), Network (proxy, Tor bridges), Sites (autoplay, permission answers, muted sites and zoom levels), Languages, Sign-ins and sync,
 Since Last Visit, Shortcuts, History and data, and Compatibility. A change counts at once.
 
 * **General** has what a start opens (the windows and tabs of last time, the same with no page loaded until its tab is

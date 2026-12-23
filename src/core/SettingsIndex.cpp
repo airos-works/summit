@@ -81,7 +81,7 @@ const std::vector<Setting> kSettings {
     {"sync:data-32", "Sync passkeys", "sync", "what to sync, webauthn", All4, "Eligible Summit passkeys", "Eligible Summit passkeys", "Eligible Summit passkeys", "Eligible Summit passkeys"},
 
     // Browsing.
-    {"autoplay", "Media that play by themselves", "browsing", "autoplay, video, sound, audio", L | W, "", "", "", "", "sites"},
+    {"autoplay", "Media that play by themselves", "sites", "autoplay, video, sound, audio", L | W},
     {"block-notification-requests", "Block requests to send notifications", "sites", "notification prompts, stop asking, push", L},
     {"muted-sites", "Muted sites", "sites", "mute site, sound, silence, audio", L | W},
     {"spell-checking", "Check spelling while typing", "browsing", "spell check, spelling, dictionary, typos", D},
