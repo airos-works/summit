@@ -1044,10 +1044,10 @@ class Browser private constructor(private val appContext: Context) {
   }
 
   /** Goes where the address field text says: an address, a bookmark keyword or a search. */
-  fun go(text: String, tab: Tab? = selected, typed: Boolean = false) {
+  fun go(text: String, tab: Tab? = selected, typed: Boolean = false, privateEngine: Boolean = tab?.private == true) {
     val target = tab ?: newTab()
     val address = (if (target.tor) torAddress(text.trim()) else null)
-    val result = if (address == null) SummitCore.resolve(text.trim(), target.private) else null
+    val result = if (address == null) SummitCore.resolve(text.trim(), privateEngine) else null
     val resolved = address ?: result!!.url.ifEmpty { return }
     navigateResolved(target, resolved)
     // Where a typed site leads is remembered (#722), as history is: nothing of private tabs.
@@ -1971,7 +1971,8 @@ class Browser private constructor(private val appContext: Context) {
     if (text.isBlank() || (after.private && privateLocked)) return
     val tab = newTab(private = after.private, after = after, tor = after.tor, container = after.container)
     tab.focusAddress = false
-    go(text, tab)
+    // From an off-the-record visit the new tab is an ordinary one, as its address field's search is (#778).
+    go(text, tab, privateEngine = after.private)
   }
 
   fun endTextSelection() {
