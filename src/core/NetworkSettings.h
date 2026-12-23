@@ -110,6 +110,15 @@ std::string EngineSettingsJSON(const NetworkChoices&, const std::vector<std::str
 // system default (also under a PAC script, which only the engine runs).
 std::optional<std::string> ProxyFor(const ProxySettings&, std::string_view url);
 
+// GIO's address of a proxy ("direct://", "http://name:password@host:port",
+// "socks5://host:port", "socks://...") as libcurl's: "" for none, nullopt for
+// one that libcurl cannot use. A SOCKS proxy always looks the names up itself,
+// as GIO has it do.
+std::optional<std::string> CurlProxy(std::string_view gioAddress);
+// The entry for CURLOPT_RESOLVE with a DoH provider's known addresses
+// ("dns.quad9.net:443:9.9.9.9,[2620:fe::fe]"), or empty.
+std::string CurlResolveEntry(const ResolvedDNS&);
+
 // Only on request, on a worker thread. Return a zone, or empty if we
 // can't check through the manual proxy. No direct fallback.
 std::string CheckProxyTimeZone(const ProxySettings&);

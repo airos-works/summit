@@ -282,13 +282,10 @@ public:
 
     // Supply the user's choice for privacy.network.webRTCIPHandlingPolicy.
     void updateWebRTCPolicy();
-    // The proxy of each session again: an extension's (proxy.settings) when
-    // one controls it, else Preferences' (#484). After a session is made or
-    // Preferences change.
-    void reapplyProxy();
-    bool controlsProxy(bool isPrivate) const { return !(isPrivate ? fProxyPrivate : fProxyRegular).empty(); }
-    // The proxy of one session (the network lock's pause included).
-    void applyProxyTo(WebKitNetworkSession*, const std::string& valueJSON);
+    bool controlsProxy(bool isPrivate) const { return !proxyValue(isPrivate).empty(); }
+    // proxy.settings of the extension that controls the proxy (JSON, "" for
+    // none), of the normal windows or the private ones.
+    const std::string& proxyValue(bool isPrivate) const { return isPrivate ? fProxyPrivate : fProxyRegular; }
 
 private:
     using Reply = std::function<void(const nlohmann::json& fields)>;

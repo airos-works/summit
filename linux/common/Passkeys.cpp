@@ -5,6 +5,7 @@
 #include "Fingerprint.h"
 #include "Secrets.h"
 #include "core/TestingSwitches.h"
+#include "core/WebAppIcon.h"
 #include "core/AutoFill.h"
 #include "core/NetworkSettings.h"
 #include "ui/PageScripts.h"
@@ -16,6 +17,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -222,31 +224,52 @@ size_t WellKnownBody(char* data, size_t size, size_t count, void* context)
     return length;
 }
 
-// https only, redirects too; no cookies or credentials; 10 seconds. The
-// proxy and TLS of Summit's own requests (Preferences' proxy, #417).
-WellKnown FetchWellKnown(const std::string& url, const std::string& userAgent)
+// What a request may reach for the page: asked once the name is looked up and
+// before anything is requested.
+struct WellKnownPlace {
+    const std::string& page;
+    const std::string& url;
+    bool proxied; // the address is the proxy's, which looks the name up
+};
+
+int CheckWellKnownPlace(void* data, char* connected, char*, int, int)
 {
-    static std::once_flag initialized;
-    std::call_once(initialized, [] { curl_global_init(CURL_GLOBAL_DEFAULT); });
+    const auto& place = *static_cast<const WellKnownPlace*>(data);
+    return summit::MayFetchForPage(place.page, place.url, place.proxied || !connected ? "" : connected) ? CURL_PREREQFUNC_OK
+                                                                                                    : CURL_PREREQFUNC_ABORT;
+}
+
+// One address of the way. Its redirect goes to next.
+WellKnown FetchWellKnownStep(const std::string& page, const std::string& url, const std::string& userAgent, RequestRoute& route,
+    long milliseconds, std::string& next)
+{
     WellKnown response;
-    CURL* handle = curl_easy_init();
-    if (!handle) {
+    // Not in the local network, unless the page is there itself. Through a
+    // proxy only what the address itself says counts: looking the name up
+    // here would tell the system's name server.
+    if (!summit::MayFetchForPage(page, url, { })) {
+        response.error = "the address is in the local network";
+        return response;
+    }
+    std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> owned(curl_easy_init(), curl_easy_cleanup);
+    CURL* handle = owned.get();
+    if (!handle || !route.apply(handle, url)) {
         response.error = "could not start the request";
         return response;
     }
+    WellKnownPlace place { page, url, route.throughProxy() };
     char errorBuffer[CURL_ERROR_SIZE] = { };
     curl_easy_setopt(handle, CURLOPT_URL, url.c_str());
-    summit::network::ApplyToCurl(handle, url);
     curl_easy_setopt(handle, CURLOPT_USERAGENT, userAgent.empty() ? summit::network::kBackgroundUserAgent : userAgent.c_str());
     curl_easy_setopt(handle, CURLOPT_SSLVERSION, static_cast<long>(CURL_SSLVERSION_TLSv1_2));
     curl_easy_setopt(handle, CURLOPT_PROTOCOLS_STR, "https");
-    curl_easy_setopt(handle, CURLOPT_REDIR_PROTOCOLS_STR, "https");
-    curl_easy_setopt(handle, CURLOPT_FOLLOWLOCATION, 1L);
-    curl_easy_setopt(handle, CURLOPT_MAXREDIRS, 5L);
-    curl_easy_setopt(handle, CURLOPT_TIMEOUT, 10L);
+    curl_easy_setopt(handle, CURLOPT_FOLLOWLOCATION, 0L);
+    curl_easy_setopt(handle, CURLOPT_TIMEOUT_MS, milliseconds);
     curl_easy_setopt(handle, CURLOPT_NOSIGNAL, 1L);
     curl_easy_setopt(handle, CURLOPT_ACCEPT_ENCODING, "");
     curl_easy_setopt(handle, CURLOPT_ERRORBUFFER, errorBuffer);
+    curl_easy_setopt(handle, CURLOPT_PREREQFUNCTION, CheckWellKnownPlace);
+    curl_easy_setopt(handle, CURLOPT_PREREQDATA, &place);
     for (const char* bundle : { "/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt", "/etc/ssl/ca-bundle.pem",
              "/etc/ssl/cert.pem" }) {
         if (access(bundle, R_OK) == 0) {
@@ -256,25 +279,54 @@ WellKnown FetchWellKnown(const std::string& url, const std::string& userAgent)
     }
     curl_easy_setopt(handle, CURLOPT_WRITEFUNCTION, WellKnownBody);
     curl_easy_setopt(handle, CURLOPT_WRITEDATA, &response.body);
-    curl_slist* headers = curl_slist_append(nullptr, "Accept: application/json");
-    curl_easy_setopt(handle, CURLOPT_HTTPHEADER, headers);
+    std::unique_ptr<curl_slist, decltype(&curl_slist_free_all)> headers(curl_slist_append(nullptr, "Accept: application/json"), curl_slist_free_all);
+    curl_easy_setopt(handle, CURLOPT_HTTPHEADER, headers.get());
     const CURLcode code = curl_easy_perform(handle);
-    if (code == CURLE_OK) {
-        curl_easy_getinfo(handle, CURLINFO_RESPONSE_CODE, &response.status);
-        char* type = nullptr;
-        if (curl_easy_getinfo(handle, CURLINFO_CONTENT_TYPE, &type) == CURLE_OK && type) {
-            std::string mimeType(type);
-            mimeType = mimeType.substr(0, mimeType.find(';'));
-            while (!mimeType.empty() && (mimeType.back() == ' ' || mimeType.back() == '\t'))
-                mimeType.pop_back();
-            response.mimeType = std::move(mimeType);
-        }
-    } else {
+    if (code != CURLE_OK) {
         response.error = *errorBuffer ? errorBuffer : curl_easy_strerror(code);
         response.body.clear();
+        return response;
     }
-    curl_slist_free_all(headers);
-    curl_easy_cleanup(handle);
+    curl_easy_getinfo(handle, CURLINFO_RESPONSE_CODE, &response.status);
+    char* text = nullptr;
+    if (response.status >= 300 && response.status < 400 && curl_easy_getinfo(handle, CURLINFO_REDIRECT_URL, &text) == CURLE_OK && text)
+        next = text;
+    text = nullptr;
+    if (curl_easy_getinfo(handle, CURLINFO_CONTENT_TYPE, &text) == CURLE_OK && text) {
+        std::string mimeType(text);
+        mimeType = mimeType.substr(0, mimeType.find(';'));
+        while (!mimeType.empty() && (mimeType.back() == ' ' || mimeType.back() == '\t'))
+            mimeType.pop_back();
+        response.mimeType = std::move(mimeType);
+    }
+    return response;
+}
+
+// By the proxy and the name lookup of the page's own session, and not at all
+// when they fail. WebAuthn (Level 3, 5.11) wants redirects followed, https
+// only: each one is a request of its own here, since another address can have
+// another proxy. No cookies, credentials or referrer; 10 seconds in all.
+WellKnown FetchWellKnown(const std::string& page, std::string url, const std::string& userAgent, RequestRoute route)
+{
+    static std::once_flag initialized;
+    std::call_once(initialized, [] { curl_global_init(CURL_GLOBAL_DEFAULT); });
+    const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    WellKnown response;
+    for (int redirects = 0; redirects <= 5; ++redirects) {
+        const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(end - std::chrono::steady_clock::now()).count();
+        if (left <= 0) {
+            response = { };
+            response.error = "no answer in time";
+            return response;
+        }
+        std::string next;
+        response = FetchWellKnownStep(page, url, userAgent, route, static_cast<long>(left), next);
+        if (next.empty())
+            return response;
+        url = std::move(next);
+    }
+    response = { };
+    response.error = "too many redirects";
     return response;
 }
 
@@ -298,8 +350,10 @@ void Fetch(WebKitWebView* view, const char* url, const char* userAgent, guint64 
         webkit_summit_passkeys_fetched(token, 0, nullptr, nullptr, tab ? "not from a Tor window" : "no window");
         return;
     }
-    std::thread([url = std::string(url), userAgent = std::string(userAgent ? userAgent : ""), token] {
-        auto response = FetchWellKnown(url, userAgent);
+    const char* page = webkit_web_view_get_uri(view);
+    std::thread([page = std::string(page ? page : ""), url = std::string(url), userAgent = std::string(userAgent ? userAgent : ""),
+                    route = browser.requestRoute(browser.session(*tab)), token] {
+        auto response = FetchWellKnown(page, url, userAgent, route);
         RunOnMain([token, response = std::move(response)] {
             GBytes* body = g_bytes_new(response.body.data(), response.body.size());
             webkit_summit_passkeys_fetched(token, response.status, response.mimeType.c_str(), body,

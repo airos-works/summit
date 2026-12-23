@@ -3300,16 +3300,13 @@ void Extensions::privateSessionCreated(WebKitNetworkSession* session)
         return;
     }
     webkit_summit_extensions_attach_private_session(session);
-    applyProxyTo(session, fProxyPrivate);
 }
 
 void Extensions::containerSessionCreated(WebKitNetworkSession* session)
 {
-    // A container's pages get the profile's extensions (#528), and its
-    // requests the profile's proxy (the extension's or Preferences').
+    // A container's pages get the profile's extensions (#528).
     if (fReady)
         webkit_summit_extensions_attach_container_session(session, TRUE);
-    applyProxyTo(session, fProxyRegular);
 }
 
 void Extensions::updateWebRTCPolicy()
@@ -3319,15 +3316,6 @@ void Extensions::updateWebRTCPolicy()
         return;
     fWebRTCPolicy = policy;
     call({ { "op", "webRTCPolicy" }, { "value", policy } });
-}
-
-void Extensions::reapplyProxy()
-{
-    fBrowser.session(false);
-    for (auto* session : fBrowser.profileSessions())
-        applyProxyTo(session, fProxyRegular);
-    if (fPrivateSession)
-        applyProxyTo(fPrivateSession, fProxyPrivate);
 }
 
 void Extensions::setAllowedInPrivate(const std::string& identifier, bool allowed)
@@ -3848,72 +3836,9 @@ void Extensions::applyProxy(const json& fields)
 {
     fProxyRegular = Text(fields, "regular");
     fProxyPrivate = Text(fields, "private");
-    fBrowser.session(false);
-    for (auto* session : fBrowser.profileSessions())
-        applyProxyTo(session, fProxyRegular);
-    if (fPrivateSession)
-        applyProxyTo(fPrivateSession, fProxyPrivate);
-    if (fBrowser.profile().fingerprintingBlendIn)
-        fBrowser.refreshNetworkSettings();
+    fBrowser.refreshNetworkSettings();
     if (!fProxyRegular.empty())
         g_message("Summit: the proxy is set by %s", Text(fields, "regular_extension").c_str());
-}
-
-// proxy.settings: Chrome's ProxyConfig or Firefox's settings, as far as
-// core/NetworkSettings follows them (fixed servers; not PAC scripts), else
-// Preferences' proxy (#484: the system's unless the user chose one).
-void Extensions::applyProxyTo(WebKitNetworkSession* session, const std::string& valueJSON)
-{
-    if (!session)
-        return;
-    // The network lock (#419): the VPN went down, so nothing loads until it
-    // is back or the user goes on without it. A proxy nobody listens on
-    // stops every connection at once (the load-failed page says why).
-    if (!fBrowser.networkPaused().empty() && session != fBrowser.existingTorSession()) {
-        auto* settings = webkit_network_proxy_settings_new("http://127.0.0.1:9", nullptr);
-        webkit_network_session_set_proxy_settings(session, WEBKIT_NETWORK_PROXY_MODE_CUSTOM, settings);
-        webkit_network_proxy_settings_free(settings);
-        return;
-    }
-    std::optional<summit::network::ProxySettings> proxy;
-    if (!valueJSON.empty())
-        proxy = summit::network::ProxyFromExtension(json::parse(valueJSON, nullptr, false));
-    else
-        proxy = fBrowser.profile().network.proxy;
-    if (!proxy || proxy->mode == "system" || (proxy->mode == "manual" && !proxy->Manual())) {
-        webkit_network_session_set_proxy_settings(session, WEBKIT_NETWORK_PROXY_MODE_DEFAULT, nullptr);
-        return;
-    }
-    if (proxy->mode == "none") {
-        webkit_network_session_set_proxy_settings(session, WEBKIT_NETWORK_PROXY_MODE_NO_PROXY, nullptr);
-        return;
-    }
-    std::vector<std::string> bypass;
-    std::string list = proxy->bypass;
-    for (size_t start = 0; start <= list.size();) {
-        size_t end = list.find(',', start);
-        auto entry = summit::Trim(list.substr(start, end == std::string::npos ? std::string::npos : end - start));
-        if (!entry.empty())
-            bypass.push_back(entry);
-        if (end == std::string::npos)
-            break;
-        start = end + 1;
-    }
-    std::vector<const char*> ignore;
-    for (auto& entry : bypass)
-        ignore.push_back(entry.c_str());
-    ignore.push_back(nullptr);
-    // A SOCKS proxy carries what the HTTP proxies do not (GIO's socks5://
-    // sends host names to it, as Chrome's SOCKS5 does).
-    std::string fallback = proxy->socks.empty() ? std::string() : "socks5://" + proxy->socks;
-    auto* settings = webkit_network_proxy_settings_new(fallback.empty() ? nullptr : fallback.c_str(), ignore.data());
-    std::string scheme = proxy->tls ? "https://" : "http://";
-    if (!proxy->http.empty())
-        webkit_network_proxy_settings_add_proxy_for_scheme(settings, "http", (scheme + proxy->http).c_str());
-    if (!proxy->https.empty())
-        webkit_network_proxy_settings_add_proxy_for_scheme(settings, "https", (scheme + proxy->https).c_str());
-    webkit_network_session_set_proxy_settings(session, WEBKIT_NETWORK_PROXY_MODE_CUSTOM, settings);
-    webkit_network_proxy_settings_free(settings);
 }
 
 // ---------------------------------------------------------------- TABS

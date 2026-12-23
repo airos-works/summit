@@ -196,6 +196,39 @@ std::optional<std::string> ProxyFor(const ProxySettings& proxy, std::string_view
     return std::string();
 }
 
+std::optional<std::string> CurlProxy(std::string_view address)
+{
+    const size_t slashes = address.find("://");
+    if (slashes == std::string_view::npos) return std::nullopt;
+    const std::string scheme = Lower(std::string(address.substr(0, slashes)));
+    if (scheme == "direct") return std::string();
+    std::string server(address.substr(slashes + 3));
+    if (const size_t end = server.find_first_of("/?#"); end != std::string::npos) server.erase(end);
+    if (server.empty() || server.find_first_of(" \t\r\n") != std::string::npos) return std::nullopt;
+    if (scheme == "http" || scheme == "https") return scheme + "://" + server;
+    if (scheme == "socks" || scheme == "socks5" || scheme == "socks5h") return "socks5h://" + server;
+    if (scheme == "socks4" || scheme == "socks4a") return "socks4a://" + server;
+    return std::nullopt;
+}
+
+std::string CurlResolveEntry(const ResolvedDNS& dns)
+{
+    if (dns.bootstrap.empty() || dns.url.rfind("https://", 0) != 0) return std::string();
+    std::string host = dns.url.substr(8), port = "443";
+    host.erase(std::min(host.find_first_of("/?#"), host.size()));
+    if (const size_t colon = host.rfind(':'); colon != std::string::npos && host.find(']', colon) == std::string::npos) {
+        port = host.substr(colon + 1);
+        host.erase(colon);
+    }
+    std::string entry = host + ":" + port + ":";
+    for (size_t i = 0; i < dns.bootstrap.size(); ++i) {
+        const std::string& address = dns.bootstrap[i];
+        if (i) entry += ',';
+        entry += address.find(':') != std::string::npos ? "[" + address + "]" : address;
+    }
+    return entry;
+}
+
 std::string EngineSettingsJSON(const NetworkChoices& choices, const std::vector<std::string>& systemNameServers, bool privateSession,
     bool profileSession)
 {

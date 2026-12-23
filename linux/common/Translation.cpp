@@ -1087,7 +1087,7 @@ void Translation::startView()
         fOrigin += "0123456789abcdef"[byte & 15];
     }
     fOrigin += "/";
-    fSession = webkit_network_session_new_ephemeral();
+    fSession = fBrowser.makeSession(Browser::SessionKind::Offline);
     WebKitUserContentManager* manager = webkit_user_content_manager_new();
     webkit_user_content_manager_register_script_message_handler_with_reply(manager, "summitTranslation", nullptr);
     g_signal_connect(manager, "script-message-with-reply-received::summitTranslation",

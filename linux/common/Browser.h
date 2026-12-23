@@ -19,6 +19,7 @@
 #include "core/SiteSearch.h"
 #include "core/Suggest.h"
 #include "core/Address.h"
+#include "common/AppNetwork.h"
 #include "common/Downloads.h"
 #include "common/ElementPicker.h"
 #include "common/PageTools.h"
@@ -1446,6 +1447,9 @@ public:
 
     WebKitWebContext* context() const { return fContext; }
     WebKitNetworkSession* session(bool isPrivate, bool tor = false, uint32_t container = 0);
+    // Offline: for a page of Summit's own that loads nothing.
+    enum class SessionKind { Profile, Container, Private, Tor, OffTheRecord, Offline };
+    WebKitNetworkSession* makeSession(SessionKind, uint32_t container = 0);
     WebKitNetworkSession* session(const Tab& tab) { return tab.fOtr ? tab.fOtr->session : session(tab.fPrivate, tab.isTor(), tab.fContainer); }
     // The profile's own sessions made so far: the normal one and each
     // container's (#528). Settings and site choices go to all of them.
@@ -1538,6 +1542,10 @@ public:
     // The session when it was made already (null otherwise).
     WebKitNetworkSession* existingSession(bool isPrivate) const { return isPrivate ? fPrivateSession : fSession; }
     WebKitNetworkSession* existingTorSession() const { return fTorSession; }
+    // The proxy and the secure DNS of a session's pages, for a request that
+    // Summit makes on their behalf. One that sends nothing for the Tor
+    // windows' session.
+    RequestRoute requestRoute(WebKitNetworkSession*);
     // Summit's privacy protections (#483).
     Protections& protections() { return *fProtections; }
     // Saved passwords of web forms (#487).
@@ -2328,6 +2336,11 @@ private:
     // the normal session again after each change.
     void applyCrossSiteCookies();
     // Secure DNS and the rest of the session's network settings (#484).
+    // A session's way to the network, by Preferences and the extensions: its
+    // proxy, and secure DNS and the rest of the engine's network settings.
+    // refreshNetworkSettings gives it again to all but the Tor windows'.
+    void giveNetwork(WebKitNetworkSession*);
+    ProxyChoice proxyChoice(WebKitNetworkSession*) const;
     void applyNetworkSettings(WebKitNetworkSession*);
     void refreshNetworkSettings();
     void prepareCertificateFiles();

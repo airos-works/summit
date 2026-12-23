@@ -165,6 +165,20 @@ int main()
         Expect(!MayFetchForPage(page, url, "") && MayFetchForPage("http://192.168.1.5:3000/", url, "192.168.1.1"), url);
     Expect(MayFetchForPage(page, "https://site.example/i.png", "10.0.0.5"), "the page's own host");
 
+    Expect(CurlProxy("direct://") == "" && !CurlProxy("") && !CurlProxy("host:1") && !CurlProxy("http://") && !CurlProxy("quic://p.example:1"),
+        "no proxy, and proxies that cannot be used");
+    Expect(CurlProxy("http://name:pass%20word@p.example:3128/") == "http://name:pass%20word@p.example:3128" && CurlProxy("HTTPS://p.example:443") == "https://p.example:443",
+        "HTTP proxies");
+    Expect(CurlProxy("socks://p.example:1080") == "socks5h://p.example:1080" && CurlProxy("socks5://[::1]:1080") == "socks5h://[::1]:1080"
+            && CurlProxy("socks4://p.example:1080") == "socks4a://p.example:1080", "SOCKS proxies look the names up");
+    ResolvedDNS dns;
+    dns.url = "https://dns.quad9.net/dns-query";
+    Expect(CurlResolveEntry(dns).empty(), "no known addresses");
+    dns.bootstrap = { "9.9.9.9", "2620:fe::fe" };
+    Expect(CurlResolveEntry(dns) == "dns.quad9.net:443:9.9.9.9,[2620:fe::fe]", "a provider's known addresses");
+    dns.url = "https://dns.example:8443/q";
+    Expect(CurlResolveEntry(dns) == "dns.example:8443:9.9.9.9,[2620:fe::fe]", "a provider's port");
+
     if (failures) {
         std::cerr << failures << " failure(s)\n";
         return 1;

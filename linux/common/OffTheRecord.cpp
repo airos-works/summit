@@ -139,9 +139,9 @@ void Browser::startOffTheRecord(Tab& tab, const std::string& url)
         return;
     auto visit = std::make_shared<OffTheRecordVisit>();
     visit->site = site;
-    visit->session = webkit_network_session_new_ephemeral();
+    visit->session = makeSession(SessionKind::OffTheRecord);
     // What private sessions get: tracking prevention, cookies, hardened mode,
-    // the network settings, the protections, the downloads (as private ones).
+    // the protections, the downloads (as private ones).
     setUpSession(visit->session);
     std::erase_if(fOtrVisits, [](const auto& weak) { return weak.expired(); });
     fOtrVisits.push_back(visit);

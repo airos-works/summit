@@ -2325,8 +2325,6 @@ std::string Browser::open(WPEDisplay* display)
     // Last run's temporary containers go; those the session uses are made
     // again (#634). Before the session's windows.
     prepareTemporaryContainers();
-    // Preferences' proxy unless an extension sets one (#484).
-    fExtensions->reapplyProxy();
     // What the last quit could not finish clearing (#328).
     resumeQuitClearing();
     scheduleUpdateCheck(true);
@@ -2439,8 +2437,51 @@ void Browser::watchSessionDownloads(WebKitNetworkSession* session)
     })), this);
 }
 
-// What every session but the Tor one gets: tracking prevention, the
-// cookie policy, hardened mode, the network settings, the protections and
+// The only place that makes a session (tools/test_linux_sessions.py): each
+// kind has its way to the network before anything can load in it.
+WebKitNetworkSession* Browser::makeSession(SessionKind kind, uint32_t container)
+{
+    if (kind == SessionKind::Profile || kind == SessionKind::Container) {
+        const auto folder = kind == SessionKind::Container ? std::filesystem::path("containers") / std::to_string(container) : std::filesystem::path();
+        const auto data = fDataDir / folder;
+        // A container's store is "firefox-container-<id>" to extensions
+        // (tabs' cookieStoreId).
+        auto* session = kind == SessionKind::Container
+            ? webkit_summit_network_session_new_for_container((data / "website-data").c_str(), (fCacheDir / folder).c_str(), container)
+            : webkit_network_session_new((data / "website-data").c_str(), (fCacheDir / "website-data").c_str());
+        giveNetwork(session);
+        webkit_website_data_manager_set_favicons_enabled(webkit_network_session_get_website_data_manager(session), TRUE);
+        webkit_cookie_manager_set_persistent_storage(webkit_network_session_get_cookie_manager(session),
+            (data / "cookies.sqlite").c_str(), WEBKIT_COOKIE_PERSISTENT_STORAGE_SQLITE);
+        return session;
+    }
+    auto* session = webkit_network_session_new_ephemeral();
+    switch (kind) {
+    case SessionKind::Tor:
+        // In a network process of its own, started now and ended with the
+        // session (#515): its TLS session cache and connections never meet
+        // the other windows'. Its way is tor's, whatever Preferences say.
+        fTorSession = session;
+        webkit_summit_network_session_use_own_network_process(session);
+        fTorSecret = summit::tor::NewSecret();
+        fTorGenerations.clear();
+        giveTorSettings();
+        break;
+    case SessionKind::Offline:
+        GiveProxy(session, ProxyChoice::Paused());
+        break;
+    case SessionKind::Private:
+        fPrivateSession = session;
+        [[fallthrough]];
+    default:
+        giveNetwork(session);
+        break;
+    }
+    return session;
+}
+
+// What every session but the Tor one gets besides its way to the network:
+// tracking prevention, the cookie policy, hardened mode, the protections and
 // the downloads.
 void Browser::setUpSession(WebKitNetworkSession* session)
 {
@@ -2450,7 +2491,6 @@ void Browser::setUpSession(WebKitNetworkSession* session)
         for (const auto& host : fFamiliarHosts)
             webkit_summit_hardened_set_site_policy(session, ("/" + host).c_str(), 0);
     }
-    applyNetworkSettings(session);
     if (fProtections)
         fProtections->sessionCreated(session);
     watchSessionDownloads(session);
@@ -2472,14 +2512,7 @@ WebKitNetworkSession* Browser::session(bool isPrivate, bool tor, uint32_t contai
             // extension, none of the profile's per-site choices: tracking
             // prevention, third-party cookie blocking and the strictest
             // fingerprinting protection for every site.
-            fTorSession = webkit_network_session_new_ephemeral();
-            // In a network process of its own, started now and ended with
-            // the session (#515): its TLS session cache and connections
-            // never meet the other windows'.
-            webkit_summit_network_session_use_own_network_process(fTorSession);
-            fTorSecret = summit::tor::NewSecret();
-            fTorGenerations.clear();
-            giveTorSettings();
+            makeSession(SessionKind::Tor);
             webkit_network_session_set_itp_enabled(fTorSession, TRUE);
             webkit_cookie_manager_set_accept_policy(webkit_network_session_get_cookie_manager(fTorSession), WEBKIT_COOKIE_POLICY_ACCEPT_NO_THIRD_PARTY);
             webkit_summit_fingerprinting_set_site_policy(fTorSession, "*", 1);
@@ -2496,7 +2529,7 @@ WebKitNetworkSession* Browser::session(bool isPrivate, bool tor, uint32_t contai
     }
     if (isPrivate) {
         if (!fPrivateSession) {
-            fPrivateSession = webkit_network_session_new_ephemeral();
+            makeSession(SessionKind::Private);
             applyCommon(fPrivateSession);
             // The extensions allowed in private browsing serve its pages too.
             if (fExtensions)
@@ -2513,13 +2546,7 @@ WebKitNetworkSession* Browser::session(bool isPrivate, bool tor, uint32_t contai
         // from the profile's and the other containers', as Firefox's. Made
         // after the profile's session, with which extensions start.
         session(false);
-        const auto data = fDataDir / "containers" / std::to_string(container);
-        const auto cache = fCacheDir / "containers" / std::to_string(container);
-        // Its store is "firefox-container-<id>" to extensions (tabs' cookieStoreId).
-        auto* made = webkit_summit_network_session_new_for_container((data / "website-data").c_str(), cache.c_str(), container);
-        webkit_website_data_manager_set_favicons_enabled(webkit_network_session_get_website_data_manager(made), TRUE);
-        webkit_cookie_manager_set_persistent_storage(webkit_network_session_get_cookie_manager(made),
-            (data / "cookies.sqlite").c_str(), WEBKIT_COOKIE_PERSISTENT_STORAGE_SQLITE);
+        auto* made = makeSession(SessionKind::Container, container);
         fContainerSessions[container] = made;
         applyCommon(made);
         applyCrossSiteCookies();
@@ -2528,14 +2555,7 @@ WebKitNetworkSession* Browser::session(bool isPrivate, bool tor, uint32_t contai
         return made;
     }
     if (!fSession) {
-        auto data = fDataDir / "website-data";
-        auto cache = fCacheDir / "website-data";
-        fSession = webkit_network_session_new(data.c_str(), cache.c_str());
-        auto* manager = webkit_network_session_get_website_data_manager(fSession);
-        webkit_website_data_manager_set_favicons_enabled(manager, TRUE);
-        auto cookies = fDataDir / "cookies.sqlite";
-        webkit_cookie_manager_set_persistent_storage(webkit_network_session_get_cookie_manager(fSession),
-            cookies.c_str(), WEBKIT_COOKIE_PERSISTENT_STORAGE_SQLITE);
+        fSession = makeSession(SessionKind::Profile);
         applyCommon(fSession);
         applyCrossSiteCookies();
     }
@@ -4074,12 +4094,9 @@ void Browser::applySettings()
     if (fTextFieldFocused)
         textFieldFocused();
     applyHardened();
-    for (auto* session : sessions)
-        applyNetworkSettings(session);
+    refreshNetworkSettings();
     if (fProtections)
         fProtections->apply();
-    if (fExtensions)
-        fExtensions->reapplyProxy();
     // Website colours and Page Tweaks (#643, #637).
     if (fLook)
         fLook->settingsChanged();
@@ -4168,7 +4185,40 @@ void Browser::refreshNetworkSettings()
     for (auto* visit : offTheRecordSessions())
         sessions.push_back(visit);
     for (auto* session : sessions)
-        applyNetworkSettings(session);
+        giveNetwork(session);
+}
+
+void Browser::giveNetwork(WebKitNetworkSession* session)
+{
+    GiveProxy(session, proxyChoice(session));
+    applyNetworkSettings(session);
+}
+
+// An extension's proxy.settings (Chrome's ProxyConfig or Firefox's, as far as
+// core/NetworkSettings follows them: fixed servers, no PAC scripts), else
+// Preferences' proxy (#484: the system's unless the user chose one).
+ProxyChoice Browser::proxyChoice(WebKitNetworkSession* session) const
+{
+    // The network lock (#419): the VPN went down, so nothing loads until it
+    // is back or the user goes on without it. A proxy nobody listens on
+    // stops every connection at once (the load-failed page says why).
+    if (!fNetworkPaused.empty())
+        return ProxyChoice::Paused();
+    // Off-the-record visits (#345) have no extensions.
+    const bool isPrivate = session == fPrivateSession;
+    if (fExtensions && fExtensions->controlsProxy(isPrivate) && (isPrivate || !webkit_network_session_is_ephemeral(session))) {
+        const auto proxy = summit::network::ProxyFromExtension(nlohmann::json::parse(fExtensions->proxyValue(isPrivate), nullptr, false));
+        if (proxy && proxy->mode != "pac")
+            return ProxyChoice::Of(*proxy);
+    }
+    return ProxyChoice::Of(fProfile.network.proxy);
+}
+
+RequestRoute Browser::requestRoute(WebKitNetworkSession* session)
+{
+    if (!session || session == fTorSession)
+        return {};
+    return { proxyChoice(session), summit::network::ResolveSecureDNS(fProfile.network.dns, systemNameServers()) };
 }
 
 void Browser::applyNetworkSettings(WebKitNetworkSession* session)
@@ -8383,10 +8433,7 @@ void Browser::setNetworkPaused(const std::string& reason)
     g_message("Summit: network lock: %s", reason.empty() ? "loading again" : "paused");
     // Every session but Tor's: the profile's and containers', private and
     // off-the-record visits'.
-    if (fExtensions)
-        fExtensions->reapplyProxy();
-    for (auto* visit : offTheRecordSessions())
-        fExtensions->applyProxyTo(visit, {});
+    refreshNetworkSettings();
 }
 
 void Browser::continueWithoutVpn()
