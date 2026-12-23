@@ -157474,7 +157474,7 @@ index 3cea44425b65c7a26ef0cab79dce5a859c5277b7..62f75455ad683c0f02a275756a9b3311
  
  void NetworkSessionCurl::didReceiveChallenge(WebSocketTask& webSocketTask, WebCore::AuthenticationChallenge&& challenge, CompletionHandler<void(WebKit::AuthenticationChallengeDisposition, const WebCore::Credential&)>&& challengeCompletionHandler)
 diff --git a/Source/WebKit/NetworkProcess/curl/NetworkStorageSessionCurl.cpp b/Source/WebKit/NetworkProcess/curl/NetworkStorageSessionCurl.cpp
-index 6f93da32cd8804c7cd509c0fc57260aaaf4f7651..0cdca9dddd9e288a7c5ffe2691f8f9ef7b5cbd1a 100644
+index 6f93da32cd8804c7cd509c0fc57260aaaf4f7651..5b956330de23ec8dc00a02fde6b53203d7940c5a 100644
 --- a/Source/WebKit/NetworkProcess/curl/NetworkStorageSessionCurl.cpp
 +++ b/Source/WebKit/NetworkProcess/curl/NetworkStorageSessionCurl.cpp
 @@ -31,12 +31,16 @@
@@ -157540,7 +157540,7 @@ index 6f93da32cd8804c7cd509c0fc57260aaaf4f7651..0cdca9dddd9e288a7c5ffe2691f8f9ef
              if (!cookies.isEmpty())
                  cookies.append("; "_s);
              if (!cookie.name.isEmpty())
-@@ -100,30 +134,196 @@ NetworkStorageSession::NetworkStorageSession(PAL::SessionID sessionID, const Str
+@@ -100,30 +134,198 @@ NetworkStorageSession::NetworkStorageSession(PAL::SessionID sessionID, const Str
  
  NetworkStorageSession::~NetworkStorageSession()
  {
@@ -157717,13 +157717,15 @@ index 6f93da32cd8804c7cd509c0fc57260aaaf4f7651..0cdca9dddd9e288a7c5ffe2691f8f9ef
 +        }
 +    }
 +    Cookie stored = cookie;
-+    // Safari's cap on the lifetime of cookies that scripts set.
-+    if (auto cappedLifetime = clientSideCookieCap(RegistrableDomain { firstParty }, requiresScriptTrackingPrivacy, webPageProxyID)) {
++    // Without an expiry it is a session cookie. The Cookie Store API leaves
++    // the flag off, which the database reads as expired (Summit #779).
++    stored.session = !stored.expires;
++    // Safari's cap on the lifetime of cookies that scripts set; as for
++    // document.cookie, session cookies have none.
++    if (auto cappedLifetime = clientSideCookieCap(RegistrableDomain { firstParty }, requiresScriptTrackingPrivacy, webPageProxyID); cappedLifetime && stored.expires) {
 +        double cap = (WallTime::now() + *cappedLifetime).secondsSinceEpoch().milliseconds();
-+        if (!stored.expires || *stored.expires > cap) {
++        if (*stored.expires > cap)
 +            stored.expires = cap;
-+            stored.session = false;
-+        }
 +    }
 +    if (stored.created <= 0)
 +        stored.created = WallTime::now().secondsSinceEpoch().milliseconds();
@@ -157740,7 +157742,7 @@ index 6f93da32cd8804c7cd509c0fc57260aaaf4f7651..0cdca9dddd9e288a7c5ffe2691f8f9ef
  }
  
  void NetworkStorageSession::setCookiesFromHTTPResponse(const URL& firstParty, const URL& url, const String& value) const
-@@ -138,7 +338,14 @@ void NetworkStorageSession::setCookieAcceptPolicy(CookieAcceptPolicy policy) con
+@@ -138,7 +340,14 @@ void NetworkStorageSession::setCookieAcceptPolicy(CookieAcceptPolicy policy) con
  
  HTTPCookieAcceptPolicy NetworkStorageSession::cookieAcceptPolicy() const
  {
@@ -157755,7 +157757,7 @@ index 6f93da32cd8804c7cd509c0fc57260aaaf4f7651..0cdca9dddd9e288a7c5ffe2691f8f9ef
      case CookieAcceptPolicy::Always:
          return HTTPCookieAcceptPolicy::AlwaysAccept;
      case CookieAcceptPolicy::Never:
-@@ -153,15 +360,43 @@ HTTPCookieAcceptPolicy NetworkStorageSession::cookieAcceptPolicy() const
+@@ -153,15 +362,43 @@ HTTPCookieAcceptPolicy NetworkStorageSession::cookieAcceptPolicy() const
      return HTTPCookieAcceptPolicy::OnlyFromMainDocumentDomain;
  }
  
@@ -157802,7 +157804,7 @@ index 6f93da32cd8804c7cd509c0fc57260aaaf4f7651..0cdca9dddd9e288a7c5ffe2691f8f9ef
  }
  
  void NetworkStorageSession::setCookies(const Vector<Cookie>& cookies, const URL&, const URL& /* mainDocumentURL */)
-@@ -182,8 +417,7 @@ void NetworkStorageSession::setCookie(const Cookie& cookie, const URL&, const UR
+@@ -182,8 +419,7 @@ void NetworkStorageSession::setCookie(const Cookie& cookie, const URL&, const UR
  
  void NetworkStorageSession::deleteCookie(const Cookie& cookie, CompletionHandler<void()>&& completionHandler)
  {
@@ -157812,7 +157814,7 @@ index 6f93da32cd8804c7cd509c0fc57260aaaf4f7651..0cdca9dddd9e288a7c5ffe2691f8f9ef
      completionHandler();
  }
  
-@@ -199,9 +433,9 @@ void NetworkStorageSession::deleteAllCookies(CompletionHandler<void()>&& complet
+@@ -199,9 +435,9 @@ void NetworkStorageSession::deleteAllCookies(CompletionHandler<void()>&& complet
      completionHandler();
  }
  
@@ -157824,7 +157826,7 @@ index 6f93da32cd8804c7cd509c0fc57260aaaf4f7651..0cdca9dddd9e288a7c5ffe2691f8f9ef
      completionHandler();
  }
  
-@@ -212,6 +446,11 @@ void NetworkStorageSession::deleteCookiesForHostnames(std::span<const String> co
+@@ -212,6 +448,11 @@ void NetworkStorageSession::deleteCookiesForHostnames(std::span<const String> co
      completionHandler();
  }
  
@@ -157836,7 +157838,7 @@ index 6f93da32cd8804c7cd509c0fc57260aaaf4f7651..0cdca9dddd9e288a7c5ffe2691f8f9ef
  Vector<Cookie> NetworkStorageSession::getAllCookies()
  {
      return cookieDatabase().getAllCookies();
-@@ -222,31 +461,59 @@ void NetworkStorageSession::getHostnamesWithCookies(HashSet<String>& hostnames)
+@@ -222,31 +463,59 @@ void NetworkStorageSession::getHostnamesWithCookies(HashSet<String>& hostnames)
      hostnames = cookieDatabase().allDomains();
  }
  
