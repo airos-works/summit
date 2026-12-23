@@ -259208,6 +259208,194 @@ index 0000000000000000000000000000000000000000..6236e3b79db1a89c34af27d797cf0c72
 +} // namespace WebKit
 +
 +#endif // ENABLE(WEB_AUTHN) && USE(SUMMIT_PASSKEYS)
+diff --git a/Source/WebKit/UIProcess/WebBackForwardCache.cpp b/Source/WebKit/UIProcess/WebBackForwardCache.cpp
+index 590fbfdb6a4b4f6a7b41f74c386440a8be43d19c..dd87be3e9e844656cba0b1f3eb914590947ae1c8 100644
+--- a/Source/WebKit/UIProcess/WebBackForwardCache.cpp
++++ b/Source/WebKit/UIProcess/WebBackForwardCache.cpp
+@@ -128,6 +128,20 @@ void WebBackForwardCache::addEntry(WebBackForwardListItem& item, WebCore::Proces
+     addEntry(item, WebBackForwardCacheEntry::create(*this, item.identifier(), item.mainFrameItem().identifier(), WTF::move(processIdentifier), nullptr));
+ }
+ 
++#if USE(SUMMIT)
++void WebBackForwardCache::documentWasEditedSummit(const WebBackForwardListItem& item)
++{
++    if (auto number = item.mainFrameItem().frameState().documentSequenceNumber; number > 0)
++        m_editedDocumentsSummit.add(number);
++}
++
++bool WebBackForwardCache::wasDocumentEditedSummit(const WebBackForwardListItem& item) const
++{
++    auto number = item.mainFrameItem().frameState().documentSequenceNumber;
++    return number > 0 && m_editedDocumentsSummit.contains(number);
++}
++#endif
++
+ void WebBackForwardCache::removeEntry(WebBackForwardListItem& item)
+ {
+     ASSERT(m_itemsWithCachedPage.contains(item));
+diff --git a/Source/WebKit/UIProcess/WebBackForwardCache.h b/Source/WebKit/UIProcess/WebBackForwardCache.h
+index f066082972fcbff3c407635fd29a3d4f4b54fe62..926412924906bec735b0ac8b6537c02c1f145584 100644
+--- a/Source/WebKit/UIProcess/WebBackForwardCache.h
++++ b/Source/WebKit/UIProcess/WebBackForwardCache.h
+@@ -30,6 +30,7 @@
+ #include <WebCore/ProcessIdentifier.h>
+ #include <pal/SessionID.h>
+ #include <wtf/Forward.h>
++#include <wtf/HashSet.h>
+ #include <wtf/SwiftBridging.h>
+ #include <wtf/TZoneMalloc.h>
+ #include <wtf/WeakListHashSet.h>
+@@ -73,6 +74,13 @@ public:
+     void removeEntriesForFrameItem(WebPageProxyIdentifier, WebCore::BackForwardFrameItemIdentifier);
+     Ref<SuspendedPageProxy> takeSuspendedPage(WebBackForwardListItem&);
+ 
++#if USE(SUMMIT)
++    // Documents in which somebody typed or edited: they are kept as long as any page, however large (#862). A document
++    // keeps its number through navigations within it.
++    void documentWasEditedSummit(const WebBackForwardListItem&);
++    bool wasDocumentEditedSummit(const WebBackForwardListItem&) const;
++#endif
++
+ private:
+ 
+     void removeOldestEntry();
+@@ -82,6 +90,9 @@ private:
+     WeakRef<WebProcessPool> m_processPool;
+     unsigned m_capacity { 0 };
+     WeakListHashSet<WebBackForwardListItem> m_itemsWithCachedPage;
++#if USE(SUMMIT)
++    HashSet<int64_t> m_editedDocumentsSummit;
++#endif
+ } DERIVED_CLASS_SWIFT_SHARED_REFERENCE(refWebBackForwardCache, derefWebBackForwardCache);
+ 
+ } // namespace WebKit
+diff --git a/Source/WebKit/UIProcess/WebBackForwardCacheEntry.cpp b/Source/WebKit/UIProcess/WebBackForwardCacheEntry.cpp
+index 9ae1609e89f91261f6b111fbbbe4d7609d3e8acf..1365a97abf645558711430ae11ecca307421d4a0 100644
+--- a/Source/WebKit/UIProcess/WebBackForwardCacheEntry.cpp
++++ b/Source/WebKit/UIProcess/WebBackForwardCacheEntry.cpp
+@@ -38,11 +38,72 @@
+ #include "WebProcessProxy.h"
+ #include <wtf/Borrow.h>
+ #include <wtf/TZoneMallocInlines.h>
++#if USE(SUMMIT)
++#if OS(HAIKU)
++#include <OS.h>
++#elif OS(LINUX)
++#include <stdio.h>
++#include <unistd.h>
++#endif
++#include <wtf/text/MakeString.h>
++#endif
+ 
+ namespace WebKit {
+ 
+ static const Seconds expirationDelay { 30_min };
+ 
++#if USE(SUMMIT)
++// Summit (#862): a page kept for Back holds everything it had: 665 MiB for a
++// benchmark that was left for a small page. A page whose process is that
++// large goes after two minutes, as hidden processes give back their caches;
++// going back to it later loads it again. Not a page in which somebody typed:
++// what an editor or a script keeps would be lost. SUMMIT_HEAVY_PAGE_KEEP_S sets the
++// seconds (0: 30 minutes, as for every other page), SUMMIT_HEAVY_PAGE_MIB the
++// size.
++static Seconds heavyPageExpirationDelaySummit()
++{
++    static const Seconds delay = [] {
++        const char* value = getenv("SUMMIT_HEAVY_PAGE_KEEP_S");
++        return std::min(expirationDelay, Seconds(value && *value ? std::max(0.0, atof(value)) : 120.0));
++    }();
++    return delay;
++}
++
++// 0 where it is not known: the page then stays as long as the others.
++static uint64_t residentMemorySummit(ProcessID processID)
++{
++    uint64_t resident = 0;
++#if OS(HAIKU)
++    area_info area;
++    ssize_t cookie = 0;
++    while (get_next_area_info(processID, &cookie, &area) == B_OK) {
++        // app_server's screen buffer, which every web process maps.
++        if (strcmp(area.name, "direct present back buffer"))
++            resident += area.ram_size;
++    }
++#elif OS(LINUX)
++    if (auto* file = fopen(makeUTF8CString(makeString("/proc/"_s, processID, "/statm"_s)).legacyCStringPointer(), "re")) {
++        unsigned long long size = 0, pages = 0, shared = 0;
++        if (fscanf(file, "%llu %llu %llu", &size, &pages, &shared) == 3 && pages > shared)
++            resident = (pages - shared) * sysconf(_SC_PAGESIZE);
++        fclose(file);
++    }
++#else
++    UNUSED_PARAM(processID);
++#endif
++    return resident;
++}
++
++static bool isHeavyPageProcessSummit(const WebProcessProxy& process)
++{
++    static const uint64_t limit = [] {
++        const char* value = getenv("SUMMIT_HEAVY_PAGE_MIB");
++        return static_cast<uint64_t>(value && *value ? std::max(atoll(value), 0LL) : 400) * MB;
++    }();
++    return process.processID() > 0 && residentMemorySummit(process.processID()) >= limit;
++}
++#endif
++
+ WTF_MAKE_TZONE_ALLOCATED_IMPL(WebBackForwardCacheEntry);
+ 
+ Ref<WebBackForwardCacheEntry> WebBackForwardCacheEntry::create(WebBackForwardCache& backForwardCache, WebCore::BackForwardItemIdentifier backForwardItemID, WebCore::BackForwardFrameItemIdentifier backForwardFrameItemID, WebCore::ProcessIdentifier processIdentifier, RefPtr<SuspendedPageProxy>&& suspendedPage)
+@@ -58,6 +119,12 @@ WebBackForwardCacheEntry::WebBackForwardCacheEntry(WebBackForwardCache& backForw
+     , m_suspendedPage(WTF::move(suspendedPage))
+     , m_expirationTimer(RunLoop::mainSingleton(), "WebBackForwardCacheEntry::ExpirationTimer"_s, this, &WebBackForwardCacheEntry::expirationTimerFired)
+ {
++#if USE(SUMMIT)
++    if (auto delay = heavyPageExpirationDelaySummit()) {
++        m_expirationTimer.startOneShot(delay);
++        return;
++    }
++#endif
+     m_expirationTimer.startOneShot(expirationDelay);
+ }
+ 
+@@ -182,6 +249,22 @@ void WebBackForwardCacheEntry::expirationTimerFired()
+ {
+     ASSERT(m_backForwardItemID);
+     ASSERT(m_backForwardFrameItemID);
++#if USE(SUMMIT)
++    if (auto delay = heavyPageExpirationDelaySummit(); delay && !std::exchange(m_didCheckForHeavyPageSummit, true)) {
++        RefPtr process = this->process();
++        auto wasEdited = [&] {
++            RefPtr cache = m_backForwardCache.get();
++            RefPtr frameItem = WebBackForwardListFrameItem::itemForID(*m_backForwardItemID, *m_backForwardFrameItemID);
++            RefPtr item = frameItem ? frameItem->backForwardListItem() : nullptr;
++            return !cache || !item || cache->wasDocumentEditedSummit(*item);
++        };
++        if (!process || wasEdited() || !isHeavyPageProcessSummit(*process)) {
++            m_expirationTimer.startOneShot(expirationDelay - delay);
++            return;
++        }
++        RELEASE_LOG(BackForwardCache, "%p - WebBackForwardCacheEntry::expirationTimerFired: the page's process is large, so the page is not kept longer", this);
++    }
++#endif
+     RELEASE_LOG(BackForwardCache, "%p - WebBackForwardCacheEntry::expirationTimerFired backForwardItemID=%s backForwardFrameItemID=%s, hasSuspendedPage=%d", this, m_backForwardItemID->toString(), m_backForwardFrameItemID->toString(), !!m_suspendedPage);
+     RefPtr item = WebBackForwardListFrameItem::itemForID(*m_backForwardItemID, *m_backForwardFrameItemID);
+     ASSERT(item);
+diff --git a/Source/WebKit/UIProcess/WebBackForwardCacheEntry.h b/Source/WebKit/UIProcess/WebBackForwardCacheEntry.h
+index 4ee33f420c02657d1104575879d8c2c02a8c4348..2324c21afd224ae6780840d981c073b88bd7ccb5 100644
+--- a/Source/WebKit/UIProcess/WebBackForwardCacheEntry.h
++++ b/Source/WebKit/UIProcess/WebBackForwardCacheEntry.h
+@@ -109,6 +109,9 @@ private:
+     Vector<Ref<WebFrameProxy>> m_cachedChildren;
+     std::optional<std::pair<URL, WebCore::SecurityOriginData>> m_mainFrameURLAndOrigin;
+     RunLoop::Timer m_expirationTimer;
++#if USE(SUMMIT)
++    bool m_didCheckForHeavyPageSummit { false };
++#endif
+     RefPtr<API::WebsitePolicies> m_websitePolicies;
+     bool m_contentExtensionsDisabledByReload { false };
+ } DERIVED_CLASS_SWIFT_SHARED_REFERENCE(refWebBackForwardCacheEntry, derefWebBackForwardCacheEntry);
 diff --git a/Source/WebKit/UIProcess/WebBackForwardList.cpp b/Source/WebKit/UIProcess/WebBackForwardList.cpp
 index 80570af2541a30515fd4b61aa6819eb1b9b2ea2f..dfce4aed03245a6513440c9c6b0da2f4002f50e6 100644
 --- a/Source/WebKit/UIProcess/WebBackForwardList.cpp
@@ -259396,7 +259584,7 @@ index f44c759288a69f8e265c7debe1c4f2bee4fb0cd6..b347626558fa08ea2f21ed5a5f1fb161
  
  } // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/WebPageProxy.cpp b/Source/WebKit/UIProcess/WebPageProxy.cpp
-index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..0954961fddcf13ba39ad8c2665699a1a789f786d 100644
+index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..d12b5a5d5a7ad3d0ad714025d85dd7956d7ff606 100644
 --- a/Source/WebKit/UIProcess/WebPageProxy.cpp
 +++ b/Source/WebKit/UIProcess/WebPageProxy.cpp
 @@ -26,6 +26,12 @@
@@ -260597,7 +260785,18 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..0954961fddcf13ba39ad8c2665699a1a
  }
  
  void WebPageProxy::compositionWasCanceled()
-@@ -17214,6 +17786,26 @@ void WebPageProxy::checkSpellingOfString(const String& text, CompletionHandler<v
+@@ -16343,6 +16915,10 @@ void WebPageProxy::registerEditCommandForUndo(IPC::Connection& connection, WebUn
+ {
+     Ref process = WebProcessProxy::fromConnection(connection);
+     auto pageIDInProcess = webPageIDInProcess(process);
++#if USE(SUMMIT)
++    if (RefPtr item = backForwardList().currentItem())
++        protect(backForwardCache())->documentWasEditedSummit(*item);
++#endif
+     registerEditCommand(WebEditCommandProxy::create(commandID, WTF::move(label), *this, process, pageIDInProcess), UndoOrRedo::Undo);
+ }
+ 
+@@ -17214,6 +17790,26 @@ void WebPageProxy::checkSpellingOfString(const String& text, CompletionHandler<v
      completionHandler(misspellingLocation, misspellingLength);
  }
  
@@ -260624,7 +260823,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..0954961fddcf13ba39ad8c2665699a1a
  void WebPageProxy::checkGrammarOfString(const String& text, CompletionHandler<void(Vector<WebCore::GrammarDetail>&&, int32_t badGrammarLocation, int32_t badGrammarLength)>&& completionHandler)
  {
      Vector<GrammarDetail> grammarDetails;
-@@ -18470,6 +19062,10 @@ void WebPageProxy::resetState(ResetStateReason resetStateReason)
+@@ -18470,6 +19066,10 @@ void WebPageProxy::resetState(ResetStateReason resetStateReason)
      m_webDeviceOrientationUpdateProviderProxy = nullptr;
  #endif
  
@@ -260635,7 +260834,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..0954961fddcf13ba39ad8c2665699a1a
      for (Ref editCommand : std::exchange(m_editCommandSet, { }))
          editCommand->invalidate();
  
-@@ -18496,7 +19092,7 @@ void WebPageProxy::resetState(ResetStateReason resetStateReason)
+@@ -18496,7 +19096,7 @@ void WebPageProxy::resetState(ResetStateReason resetStateReason)
      resetSpeechSynthesizer();
  #endif
  
@@ -260644,7 +260843,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..0954961fddcf13ba39ad8c2665699a1a
      protect(protect(websiteDataStore())->authenticatorManager())->cancelRequest(m_webPageID, std::nullopt);
  #endif
  
-@@ -18551,6 +19147,13 @@ void WebPageProxy::resetStateAfterProcessExited(ProcessTerminationReason termina
+@@ -18551,6 +19151,13 @@ void WebPageProxy::resetStateAfterProcessExited(ProcessTerminationReason termina
  {
      RefPtr protectedPageClient { pageClient() };
  
@@ -260658,7 +260857,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..0954961fddcf13ba39ad8c2665699a1a
  #if ASSERT_ENABLED
      // FIXME: It's weird that resetStateAfterProcessExited() is called even though the process is launching.
      if (terminationReason != ProcessTerminationReason::NavigationSwap)
-@@ -18965,9 +19568,9 @@ WebPageCreationParameters WebPageProxy::creationParameters(WebProcessProxy& proc
+@@ -18965,9 +19572,9 @@ WebPageCreationParameters WebPageProxy::creationParameters(WebProcessProxy& proc
      parameters.hasResourceLoadClient = !!m_resourceLoadClient;
      parameters.portsForUpgradingInsecureSchemeForTesting = m_configuration->portsForUpgradingInsecureSchemeForTesting();
  
@@ -260671,7 +260870,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..0954961fddcf13ba39ad8c2665699a1a
  
      if (RefPtr weakWebExtensionController = m_weakWebExtensionController.get())
          parameters.webExtensionControllerParameters = weakWebExtensionController->parameters(m_configuration, process);
-@@ -19509,6 +20112,16 @@ void WebPageProxy::queryPermission(const ClientOrigin& clientOrigin, const Permi
+@@ -19509,6 +20116,16 @@ void WebPageProxy::queryPermission(const ClientOrigin& clientOrigin, const Permi
          name = "screen-wake-lock"_s;
          shouldChangeDeniedToPrompt = false;
      }
@@ -260688,7 +260887,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..0954961fddcf13ba39ad8c2665699a1a
  
      if (name.isNull()) {
          completionHandler({ });
-@@ -19613,6 +20226,14 @@ void WebPageProxy::willStartCapture(UserMediaPermissionRequestProxy& request, Co
+@@ -19613,6 +20230,14 @@ void WebPageProxy::willStartCapture(UserMediaPermissionRequestProxy& request, Co
  
      activateMediaStreamCaptureInPage();
  
@@ -260703,7 +260902,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..0954961fddcf13ba39ad8c2665699a1a
  #if ENABLE(GPU_PROCESS)
      Ref preferences = m_preferences;
      if (!preferences->captureVideoInGPUProcessEnabled() && !preferences->captureAudioInGPUProcessEnabled())
-@@ -19651,6 +20272,58 @@ void WebPageProxy::microphoneMuteStatusChanged(bool isMuting)
+@@ -19651,6 +20276,58 @@ void WebPageProxy::microphoneMuteStatusChanged(bool isMuting)
      setMuted(mutedState, FromApplication::No);
  }
  
@@ -260762,7 +260961,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..0954961fddcf13ba39ad8c2665699a1a
  void WebPageProxy::requestUserMediaPermissionForFrame(IPC::Connection& connection, UserMediaRequestIdentifier userMediaID, FrameInfoData&& frameInfo, IPC::Untrusted<WebCore::SecurityOriginData>&& untrustedUserMediaDocumentOriginIdentifier, IPC::Untrusted<WebCore::SecurityOriginData>&& untrustedTopLevelDocumentOriginIdentifier, MediaStreamRequest&& request)
  {
      Ref validationProcess = WebProcessProxy::fromConnection(connection);
-@@ -19662,6 +20335,11 @@ void WebPageProxy::requestUserMediaPermissionForFrame(IPC::Connection& connectio
+@@ -19662,6 +20339,11 @@ void WebPageProxy::requestUserMediaPermissionForFrame(IPC::Connection& connectio
      MESSAGE_CHECK(process, frame);
      MESSAGE_CHECK(process, frame->page() == this);
  
@@ -260774,7 +260973,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..0954961fddcf13ba39ad8c2665699a1a
  #if PLATFORM(MAC)
      CoreAudioCaptureDeviceManager::singleton().setFilterTapEnabledDevices(!protect(preferences())->captureAudioInGPUProcessEnabled());
  #endif
-@@ -23095,7 +23773,13 @@ void WebPageProxy::decidePolicyForSOAuthorizationLoad(const String& extension, C
+@@ -23095,7 +23777,13 @@ void WebPageProxy::decidePolicyForSOAuthorizationLoad(const String& extension, C
  #if ENABLE(WEB_AUTHN)
  void WebPageProxy::setMockWebAuthenticationConfiguration(MockWebAuthenticationConfiguration&& configuration)
  {
@@ -260788,7 +260987,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..0954961fddcf13ba39ad8c2665699a1a
  }
  #endif
  
-@@ -24297,6 +24981,14 @@ INSTANTIATE_SEND_TO_PROCESS_CONTAINING_FRAME(WebPage::TogglePDFAccessibilityDisp
+@@ -24297,6 +24985,14 @@ INSTANTIATE_SEND_TO_PROCESS_CONTAINING_FRAME(WebPage::TogglePDFAccessibilityDisp
  #endif
  #if ENABLE(MEDIA_STREAM)
  INSTANTIATE_SEND_TO_PROCESS_CONTAINING_FRAME(WebPage::UserMediaAccessWasDenied);
@@ -260803,7 +261002,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..0954961fddcf13ba39ad8c2665699a1a
  #endif
  #if ENABLE(ENCRYPTED_MEDIA)
  INSTANTIATE_SEND_TO_PROCESS_CONTAINING_FRAME(WebPage::MediaKeySystemWasGranted);
-@@ -25113,6 +25805,27 @@ void WebPageProxy::didCacheBackForwardItem(BackForwardItemIdentifier itemID, Com
+@@ -25113,6 +25809,27 @@ void WebPageProxy::didCacheBackForwardItem(BackForwardItemIdentifier itemID, Com
          return completionHandler(false);
      }
  
@@ -333011,7 +333210,7 @@ index b7411c6e56ce7f9eddc0fc4fdd7b22d4729a38c1..305dd0ef4ce337311208fb23fb812c06
  
  bool WebCookieJar::isEligibleForCache(WebFrame& frame, const URL& firstPartyForCookies, const URL& resourceURL) const
 diff --git a/Source/WebKit/WebProcess/WebPage/WebPage.cpp b/Source/WebKit/WebProcess/WebPage/WebPage.cpp
-index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..b5982b0f724f90cbffd0972714e19240f8dabb1c 100644
+index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..19fd12c1eda5eba88eba9dd1b27d071b9929f713 100644
 --- a/Source/WebKit/WebProcess/WebPage/WebPage.cpp
 +++ b/Source/WebKit/WebProcess/WebPage/WebPage.cpp
 @@ -27,6 +27,9 @@
@@ -333730,18 +333929,20 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..b5982b0f724f90cbffd0972714e19240
      if (m_userIsInteracting && frame.selection().isRange())
          m_userInteractionsSincePageTransition.add(UserInteractionFlag::SelectedRange);
  
-@@ -9060,6 +9434,10 @@ static void setUseDynamicViewportUnitsAsDefaultIfNeeded(LocalFrame* frame)
+@@ -9060,6 +9434,12 @@ static void setUseDynamicViewportUnitsAsDefaultIfNeeded(LocalFrame* frame)
  
  void WebPage::didCommitLoad(WebFrame* frame)
  {
 +#if USE(SUMMIT)
-+    if (frame->isMainFrame())
++    if (frame->isMainFrame()) {
 +        WebProcess::singleton().updateExitTimeZone();
++        WebProcess::singleton().mainFramePageWasReplacedSummit();
++    }
 +#endif
  #if ENABLE(UI_SIDE_COMPOSITING)
      // Lets updateVisibleContentRects() throw away visible rect updates the UI process queued before this
      // navigation. With UI-side compositing off at runtime there are no transactions, but there are no visible
-@@ -9077,6 +9455,13 @@ void WebPage::didCommitLoad(WebFrame* frame)
+@@ -9077,6 +9457,13 @@ void WebPage::didCommitLoad(WebFrame* frame)
      dismissVolumetricScenesForDetachedElements();
  #endif
  
@@ -333755,7 +333956,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..b5982b0f724f90cbffd0972714e19240
      if (frame->isMainFrame())
          m_textManipulationIncludesSubframes = false;
      else if (m_textManipulationIncludesSubframes)
-@@ -9140,6 +9525,15 @@ void WebPage::didCommitLoad(WebFrame* frame)
+@@ -9140,6 +9527,15 @@ void WebPage::didCommitLoad(WebFrame* frame)
              scalePage(1, IntPoint());
      }
  
@@ -333771,7 +333972,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..b5982b0f724f90cbffd0972714e19240
      // This timer can race with loading and clobber the scroll position saved on the current history item.
      m_pageScrolledHysteresis.cancel();
  
-@@ -9408,7 +9802,7 @@ void WebPage::loadAndDecodeImage(WebCore::ResourceRequest&& request, std::option
+@@ -9408,7 +9804,7 @@ void WebPage::loadAndDecodeImage(WebCore::ResourceRequest&& request, std::option
      });
  }
  
@@ -333780,7 +333981,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..b5982b0f724f90cbffd0972714e19240
  void WebPage::flushPendingThemeColorChange()
  {
      if (!m_pendingThemeColorChange)
-@@ -9678,6 +10072,17 @@ void WebPage::didChangeScrollOffsetForFrame(LocalFrame& frame)
+@@ -9678,6 +10074,17 @@ void WebPage::didChangeScrollOffsetForFrame(LocalFrame& frame)
          return;
  
      updateMainFrameScrollOffsetPinning();
@@ -338780,7 +338981,7 @@ index 0000000000000000000000000000000000000000..aacfeeceba168012ea90e271790c58db
 +
 +#endif // USE(SUMMIT) && PLATFORM(WPE)
 diff --git a/Source/WebKit/WebProcess/WebProcess.cpp b/Source/WebKit/WebProcess/WebProcess.cpp
-index ed68aa2b250744a3dbf63fea2e1e9193396c2958..ee93aa90bb55cdcb76b5be0fcca5e8ebfbd5f5d6 100644
+index ed68aa2b250744a3dbf63fea2e1e9193396c2958..760082047809c535214674d9d4485de013c89f0b 100644
 --- a/Source/WebKit/WebProcess/WebProcess.cpp
 +++ b/Source/WebKit/WebProcess/WebProcess.cpp
 @@ -26,6 +26,14 @@
@@ -338821,15 +339022,21 @@ index ed68aa2b250744a3dbf63fea2e1e9193396c2958..ee93aa90bb55cdcb76b5be0fcca5e8eb
  #include <WebCore/PermissionController.h>
  #include <WebCore/PlatformKeyboardEvent.h>
  #include <WebCore/PlatformMediaEngineConfigurationFactory.h>
-@@ -170,6 +186,7 @@
+@@ -167,10 +183,13 @@
+ #include <algorithm>
+ #include <pal/Logging.h>
+ #include <wtf/Borrow.h>
++#include <wtf/CPUTime.h>
  #include <wtf/CallbackAggregator.h>
  #include <wtf/CoroutineUtilities.h>
  #include <wtf/DateMath.h>
 +#include <wtf/TimeZone.h>
  #include <wtf/Language.h>
++#include <wtf/MemoryFootprint.h>
  #include <wtf/ProcessPrivilege.h>
  #include <wtf/RunLoop.h>
-@@ -185,6 +202,9 @@
+ #include <wtf/RuntimeApplicationChecks.h>
+@@ -185,6 +204,9 @@
  
  #if !OS(WINDOWS)
  #include <unistd.h>
@@ -338839,7 +339046,7 @@ index ed68aa2b250744a3dbf63fea2e1e9193396c2958..ee93aa90bb55cdcb76b5be0fcca5e8eb
  #endif
  
  #if ENABLE(MEDIA_STREAM)
-@@ -315,6 +335,50 @@ static const Seconds nonVisibleProcessEarlyMemoryCleanupDelay { 10_s };
+@@ -315,6 +337,50 @@ static const Seconds nonVisibleProcessEarlyMemoryCleanupDelay { 10_s };
  static const Seconds nonVisibleProcessMemoryCleanupDelay { 120_s };
  #endif
  
@@ -338890,7 +339097,7 @@ index ed68aa2b250744a3dbf63fea2e1e9193396c2958..ee93aa90bb55cdcb76b5be0fcca5e8eb
  namespace WebKit {
  using namespace WebCore;
  
-@@ -323,10 +387,130 @@ WTF_MAKE_TZONE_ALLOCATED_IMPL(WebProcess);
+@@ -323,10 +389,207 @@ WTF_MAKE_TZONE_ALLOCATED_IMPL(WebProcess);
  #if !PLATFORM(GTK) && !PLATFORM(WPE)
  [[noreturn]] static void callExit(IPC::Connection*)
  {
@@ -339018,10 +339225,87 @@ index ed68aa2b250744a3dbf63fea2e1e9193396c2958..ee93aa90bb55cdcb76b5be0fcca5e8eb
 +}
 +#endif
 +
++#if USE(SUMMIT)
++// Summit (#862): a heavy page that was left for a small one kept its
++// process at several times the memory the small page needs, for as long as
++// nothing else happened: garbage of the old page, and free blocks between
++// live ones that the allocator only gives back when it is told to. Once the
++// process is quiet after a main frame's page was replaced, it collects its
++// garbage and gives the free memory back. Pages in the back/forward cache
++// stay there. SUMMIT_LEFT_PAGE_RELEASE_S sets the seconds between checks
++// (0 turns this off); SUMMIT_LEFT_PAGE_TRACE=1 logs each release.
++static void leftPageReleaseFiredSummit();
++
++struct LeftPageReleaseSummit {
++    RunLoop::Timer timer { RunLoop::mainSingleton(), "WebProcess::LeftPageReleaseSummit"_s, leftPageReleaseFiredSummit };
++    std::optional<CPUTime> lastCPUTime;
++    unsigned checksLeft { 0 };
++};
++
++static LeftPageReleaseSummit& leftPageReleaseSummit()
++{
++    static NeverDestroyed<LeftPageReleaseSummit> release;
++    return release;
++}
++
++static Seconds leftPageReleaseDelaySummit()
++{
++    static const Seconds delay = [] {
++        const char* value = getenv("SUMMIT_LEFT_PAGE_RELEASE_S");
++        return Seconds(value && *value ? std::max(0.0, atof(value)) : 10.0);
++    }();
++    return delay;
++}
++
++static void leftPageReleaseFiredSummit()
++{
++    // A collection stops the main thread for up to about 0.1 s, so it waits
++    // until the process used less than 5 % of a core since the last check:
++    // no loading, animation or scrolling.
++    static constexpr double quietPercentage = 5;
++    // Below this the pause is not worth what it can give back.
++    static constexpr size_t smallestFootprint = 300 * MB;
++
++    auto& release = leftPageReleaseSummit();
++    auto now = CPUTime::get();
++    bool quiet = now && release.lastCPUTime && now->percentageCPUUsageSince(*release.lastCPUTime) < quietPercentage;
++    release.lastCPUTime = now;
++    if (!quiet) {
++        if (now && release.checksLeft && release.checksLeft--)
++            release.timer.startOneShot(leftPageReleaseDelaySummit());
++        return;
++    }
++
++    auto before = memoryFootprint();
++    if (before < smallestFootprint)
++        return;
++    auto started = MonotonicTime::now();
++    GarbageCollectionController::singleton().garbageCollectNow();
++    static const bool trace = [] {
++        const char* value = getenv("SUMMIT_LEFT_PAGE_TRACE");
++        return value && !strcmp(value, "1");
++    }();
++    if (!trace)
++        return;
++    auto milliseconds = (MonotonicTime::now() - started).milliseconds();
++    WTFLogAlways("Summit left page: released memory in %.0f ms, footprint %.1f -> %.1f MiB", milliseconds, before / 1048576.0, memoryFootprint() / 1048576.0);
++}
++
++void WebProcess::mainFramePageWasReplacedSummit()
++{
++    if (!leftPageReleaseDelaySummit())
++        return;
++    auto& release = leftPageReleaseSummit();
++    release.lastCPUTime = CPUTime::get();
++    release.checksLeft = 60;
++    release.timer.startOneShot(leftPageReleaseDelaySummit());
++}
++#endif
++
  #if PLATFORM(GTK) || PLATFORM(WPE)
  static void crashAfter10Seconds(IPC::Connection*)
  {
-@@ -412,7 +596,7 @@ WebProcess::WebProcess()
+@@ -412,7 +675,7 @@ WebProcess::WebProcess()
      addSupplement<WebMediaKeyStorageManager>();
  #endif
  
@@ -339030,7 +339314,7 @@ index ed68aa2b250744a3dbf63fea2e1e9193396c2958..ee93aa90bb55cdcb76b5be0fcca5e8eb
      addSupplementWithoutRefCountedCheck<UserMediaCaptureManager>();
  #endif
  
-@@ -473,6 +657,29 @@ void WebProcess::initializeProcess(const AuxiliaryProcessInitializationParameter
+@@ -473,6 +736,29 @@ void WebProcess::initializeProcess(const AuxiliaryProcessInitializationParameter
      Inspector::IdentifiersFactory::setIdentifierPrefix(String::number(parameters.processIdentifier->toUInt64()));
  }
  
@@ -339060,7 +339344,7 @@ index ed68aa2b250744a3dbf63fea2e1e9193396c2958..ee93aa90bb55cdcb76b5be0fcca5e8eb
  void WebProcess::initializeConnection(IPC::Connection* connection)
  {
      AuxiliaryProcess::initializeConnection(connection);
-@@ -494,6 +701,12 @@ void WebProcess::initializeConnection(IPC::Connection* connection)
+@@ -494,6 +780,12 @@ void WebProcess::initializeConnection(IPC::Connection* connection)
  #endif
  
      protect(eventDispatcher())->initializeConnection(*connection);
@@ -339073,7 +339357,7 @@ index ed68aa2b250744a3dbf63fea2e1e9193396c2958..ee93aa90bb55cdcb76b5be0fcca5e8eb
  #if ENABLE(UI_SIDE_COMPOSITING)
      Ref { m_viewUpdateDispatcher }->initializeConnection(*connection);
  #endif
-@@ -515,6 +728,82 @@ static void scheduleLogMemoryStatistics(LogMemoryStatisticsReason reason)
+@@ -515,6 +807,82 @@ static void scheduleLogMemoryStatistics(LogMemoryStatisticsReason reason)
      });
  }
  
@@ -339156,7 +339440,7 @@ index ed68aa2b250744a3dbf63fea2e1e9193396c2958..ee93aa90bb55cdcb76b5be0fcca5e8eb
  void WebProcess::initializeWebProcess(WebProcessCreationParameters&& parameters, CompletionHandler<void(ProcessIdentity)>&& completionHandler)
  {
      TraceScope traceScope(InitializeWebProcessStart, InitializeWebProcessEnd);
-@@ -525,6 +814,10 @@ void WebProcess::initializeWebProcess(WebProcessCreationParameters&& parameters,
+@@ -525,6 +893,10 @@ void WebProcess::initializeWebProcess(WebProcessCreationParameters&& parameters,
  
      m_isPrintProcess = parameters.isPrintProcess;
  
@@ -339167,7 +339451,7 @@ index ed68aa2b250744a3dbf63fea2e1e9193396c2958..ee93aa90bb55cdcb76b5be0fcca5e8eb
      if (parameters.websiteDataStoreParameters)
          setWebsiteDataStoreParameters(WTF::move(*parameters.websiteDataStoreParameters));
  
-@@ -539,6 +832,12 @@ void WebProcess::initializeWebProcess(WebProcessCreationParameters&& parameters,
+@@ -539,6 +911,12 @@ void WebProcess::initializeWebProcess(WebProcessCreationParameters&& parameters,
      // Match the QoS of the UIProcess and the scrolling thread but use a slightly lower priority.
      WTF::Thread::setCurrentThreadIsUserInteractive(-1);
  
@@ -339180,7 +339464,7 @@ index ed68aa2b250744a3dbf63fea2e1e9193396c2958..ee93aa90bb55cdcb76b5be0fcca5e8eb
      m_suppressMemoryPressureHandler = parameters.shouldSuppressMemoryPressureHandler;
      if (!m_suppressMemoryPressureHandler) {
          auto& memoryPressureHandler = MemoryPressureHandler::singleton();
-@@ -546,7 +845,12 @@ void WebProcess::initializeWebProcess(WebProcessCreationParameters&& parameters,
+@@ -546,7 +924,12 @@ void WebProcess::initializeWebProcess(WebProcessCreationParameters&& parameters,
              // If this process contains only non-visible content (e.g. only contains background
              // tabs), then treat the memory warning as if it was a critical warning to maximize the
              // amount of memory released for foreground apps to use.
@@ -339193,7 +339477,7 @@ index ed68aa2b250744a3dbf63fea2e1e9193396c2958..ee93aa90bb55cdcb76b5be0fcca5e8eb
                  critical = Critical::Yes;
  
              if (JSC::Options::dumpHeapOnLowMemory()) [[unlikely]]
-@@ -657,6 +961,12 @@ void WebProcess::initializeWebProcess(WebProcessCreationParameters&& parameters,
+@@ -657,6 +1040,12 @@ void WebProcess::initializeWebProcess(WebProcessCreationParameters&& parameters,
      if (!parameters.timeZoneOverride.isEmpty())
          setTimeZoneOverride(parameters.timeZoneOverride);
  
@@ -339206,7 +339490,7 @@ index ed68aa2b250744a3dbf63fea2e1e9193396c2958..ee93aa90bb55cdcb76b5be0fcca5e8eb
      if (!parameters.overrideLanguages.isEmpty()) {
          LOG_WITH_STREAM(Language, stream << "Web Process initialization is setting overrideLanguages: " << parameters.overrideLanguages);
          overrideUserPreferredLanguages(WTF::map(parameters.overrideLanguages, [](auto& language) -> RefPtr<StringImpl> {
-@@ -838,6 +1148,10 @@ void WebProcess::setWebsiteDataStoreParameters(WebProcessDataStoreParameters&& p
+@@ -838,6 +1227,10 @@ void WebProcess::setWebsiteDataStoreParameters(WebProcessDataStoreParameters&& p
  {
      ASSERT(!m_sessionID);
      m_sessionID = parameters.sessionID;
@@ -339217,7 +339501,7 @@ index ed68aa2b250744a3dbf63fea2e1e9193396c2958..ee93aa90bb55cdcb76b5be0fcca5e8eb
  
  #if ENABLE(VIDEO)
      if (!parameters.mediaCacheDirectory.isEmpty())
-@@ -1047,9 +1361,79 @@ void WebProcess::setDisableFontSubpixelAntialiasingForTesting(bool disable)
+@@ -1047,9 +1440,79 @@ void WebProcess::setDisableFontSubpixelAntialiasingForTesting(bool disable)
      WebCore::Font::setDisableFontSubpixelAntialiasingForTesting(disable);
  }
  
@@ -339297,7 +339581,7 @@ index ed68aa2b250744a3dbf63fea2e1e9193396c2958..ee93aa90bb55cdcb76b5be0fcca5e8eb
      overrideUserPreferredLanguages(WTF::map(languages, [](auto& language) -> RefPtr<StringImpl> {
          return language.impl();
      }));
-@@ -1104,6 +1488,12 @@ WebPage* WebProcess::webPage(PageIdentifier pageID) const
+@@ -1104,6 +1567,12 @@ WebPage* WebProcess::webPage(PageIdentifier pageID) const
  
  void WebProcess::createWebPage(PageIdentifier pageID, WebPageCreationParameters&& parameters)
  {
@@ -339310,7 +339594,7 @@ index ed68aa2b250744a3dbf63fea2e1e9193396c2958..ee93aa90bb55cdcb76b5be0fcca5e8eb
      m_hasEverHadAnyWebPages = true;
  
      // Read before the parameters are moved from.
-@@ -1140,12 +1530,21 @@ void WebProcess::createWebPage(PageIdentifier pageID, WebPageCreationParameters&
+@@ -1140,12 +1609,21 @@ void WebProcess::createWebPage(PageIdentifier pageID, WebPageCreationParameters&
  #endif
  
          // Balanced by an enableTermination in removeWebPage.
@@ -339332,7 +339616,7 @@ index ed68aa2b250744a3dbf63fea2e1e9193396c2958..ee93aa90bb55cdcb76b5be0fcca5e8eb
  #endif
      } else
          page->reinitializeWebPage(WTF::move(parameters));
-@@ -1208,6 +1607,9 @@ void WebProcess::removeWebPage(PageIdentifier pageID)
+@@ -1208,6 +1686,9 @@ void WebProcess::removeWebPage(PageIdentifier pageID)
  #if ENABLE(WEBDRIVER_BIDI)
      m_pendingBidiPreloadScripts.remove(pageID);
  #endif
@@ -339342,7 +339626,7 @@ index ed68aa2b250744a3dbf63fea2e1e9193396c2958..ee93aa90bb55cdcb76b5be0fcca5e8eb
  
      enableTermination();
      updateCPULimit();
-@@ -1215,6 +1617,12 @@ void WebProcess::removeWebPage(PageIdentifier pageID)
+@@ -1215,6 +1696,12 @@ void WebProcess::removeWebPage(PageIdentifier pageID)
  
  #if OS(LINUX)
      HighPriorityThreads::singleton().setEnabled(hasVisibleWebPage());
@@ -339355,7 +339639,7 @@ index ed68aa2b250744a3dbf63fea2e1e9193396c2958..ee93aa90bb55cdcb76b5be0fcca5e8eb
  #endif
  }
  
-@@ -1978,8 +2386,18 @@ void WebProcess::pageActivityStateDidChange(PageIdentifier, OptionSet<WebCore::A
+@@ -1978,8 +2465,18 @@ void WebProcess::pageActivityStateDidChange(PageIdentifier, OptionSet<WebCore::A
          updateCPUMonitorState(CPUMonitorUpdateReason::VisibilityHasChanged);
  #if OS(LINUX)
          HighPriorityThreads::singleton().setEnabled(hasVisibleWebPage());
@@ -339374,7 +339658,7 @@ index ed68aa2b250744a3dbf63fea2e1e9193396c2958..ee93aa90bb55cdcb76b5be0fcca5e8eb
  }
  
  void WebProcess::releaseMemory(CompletionHandler<void()>&& completionHandler)
-@@ -2397,6 +2815,20 @@ void WebProcess::prefetchDNS(const String& hostname)
+@@ -2397,6 +2894,20 @@ void WebProcess::prefetchDNS(const String& hostname)
      m_dnsPrefetchHystereris.impulse();
  }
  
@@ -339395,7 +339679,18 @@ index ed68aa2b250744a3dbf63fea2e1e9193396c2958..ee93aa90bb55cdcb76b5be0fcca5e8eb
  bool WebProcess::hasVisibleWebPage() const
  {
      for (auto& page : m_pageMap.values()) {
-@@ -2865,6 +3297,8 @@ bool WebProcess::shouldUseRemoteRenderingForWebGL() const
+@@ -2414,6 +2925,10 @@ void WebProcess::setBackForwardCacheCapacity(unsigned capacity)
+ void WebProcess::clearCachedPage(BackForwardFrameItemIdentifier backForwardFrameItemID, CompletionHandler<void()>&& completionHandler)
+ {
+     BackForwardCache::singleton().remove(backForwardFrameItemID);
++#if USE(SUMMIT)
++    // Its memory is free now, or garbage: give it back when the process is quiet.
++    mainFramePageWasReplacedSummit();
++#endif
+     completionHandler();
+ }
+ 
+@@ -2865,6 +3380,8 @@ bool WebProcess::shouldUseRemoteRenderingForWebGL() const
  #if USE(COORDINATED_GRAPHICS)
  #if USE(GBM)
      return m_useGPUProcessForWebGL && WebCore::GraphicsContextGLGBM::checkRequirements();
@@ -339405,21 +339700,22 @@ index ed68aa2b250744a3dbf63fea2e1e9193396c2958..ee93aa90bb55cdcb76b5be0fcca5e8eb
      return false;
  #endif
 diff --git a/Source/WebKit/WebProcess/WebProcess.h b/Source/WebKit/WebProcess/WebProcess.h
-index 8c8e78fc1d36175c58c5e26ea7da03124db1507d..e1d287d30292b10b75e48452853439412e5e7bf0 100644
+index 8c8e78fc1d36175c58c5e26ea7da03124db1507d..206d7afc66f4e678fc7312a6a80c067ece225a8a 100644
 --- a/Source/WebKit/WebProcess/WebProcess.h
 +++ b/Source/WebKit/WebProcess/WebProcess.h
-@@ -252,6 +252,10 @@ public:
+@@ -252,6 +252,11 @@ public:
  #endif
      Awaitable<unsigned> countWebPagesForTesting();
      void removeWebPage(WebCore::PageIdentifier);
 +#if USE(SUMMIT)
 +    void setExitTimeZone(const String&, bool tor = false);
 +    void updateExitTimeZone();
++    void mainFramePageWasReplacedSummit();
 +#endif
      NODELETE WebPage* focusedWebPage() const;
      bool hasEverHadAnyWebPages() const { return m_hasEverHadAnyWebPages; }
      bool isBroadcastChannelEnabled() const { return m_isBroadcastChannelEnabled; }
-@@ -266,6 +270,20 @@ public:
+@@ -266,6 +271,20 @@ public:
      bool fullKeyboardAccessEnabled() const { return m_fullKeyboardAccessEnabled; }
  
      void contentWorldDestroyed(ContentWorldIdentifier);
@@ -339440,7 +339736,7 @@ index 8c8e78fc1d36175c58c5e26ea7da03124db1507d..e1d287d30292b10b75e4845285343941
  
  #if HAVE(MOUSE_DEVICE_OBSERVATION)
      bool hasMouseDevice() const { return m_hasMouseDevice; }
-@@ -411,6 +429,9 @@ public:
+@@ -411,6 +430,9 @@ public:
  #endif
  
      void prefetchDNS(const String&);
@@ -339450,7 +339746,7 @@ index 8c8e78fc1d36175c58c5e26ea7da03124db1507d..e1d287d30292b10b75e4845285343941
  
      WebAutomationSessionProxy* automationSessionProxy() LIFETIME_BOUND { return m_automationSessionProxy.get(); }
  #if ENABLE(MODEL_PROCESS)
-@@ -590,6 +611,10 @@ public:
+@@ -590,6 +612,10 @@ public:
  #endif
  
  private:
@@ -339461,7 +339757,7 @@ index 8c8e78fc1d36175c58c5e26ea7da03124db1507d..e1d287d30292b10b75e4845285343941
      WebProcess();
      ~WebProcess();
  
-@@ -620,6 +645,10 @@ private:
+@@ -620,6 +646,10 @@ private:
      NODELETE void setHasSuspendedPageProxy(bool);
      void setIsInProcessCache(bool, CompletionHandler<void()>&&);
      void markIsNoLongerPrewarmed();
@@ -339472,7 +339768,7 @@ index 8c8e78fc1d36175c58c5e26ea7da03124db1507d..e1d287d30292b10b75e4845285343941
  
      void registerURLSchemeAsEmptyDocument(const String&);
      void registerURLSchemeAsSecure(const String&) const;
-@@ -841,6 +870,9 @@ private:
+@@ -841,6 +871,9 @@ private:
      HashMap<WebCore::PageIdentifier, Ref<WebPage>> m_pageMap;
  #if ENABLE(WEBDRIVER_BIDI)
      HashMap<WebCore::PageIdentifier, BidiPreloadScripts> m_pendingBidiPreloadScripts;
