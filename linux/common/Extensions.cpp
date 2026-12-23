@@ -3,6 +3,7 @@
 // engine, the same catalog, the same answers to browser commands, with
 // several windows instead of one.
 #include "common/Extensions.h"
+#include "OtherPrograms.h"
 
 #include "common/Browser.h"
 #include "core/Address.h"
@@ -2727,29 +2728,14 @@ void Extensions::openDownload(const json& fields)
     auto path = Text(fields, "path");
     if (path.empty())
         return;
-    bool open = Text(fields, "operation") == "open";
-    fs::path target = open ? fs::path(path) : fs::path(path).parent_path();
-    gchar* uri = g_filename_to_uri(target.c_str(), nullptr, nullptr);
-    if (!uri)
+    if (Text(fields, "operation") != "open") {
+        fBrowser.showInFolder(path);
         return;
-    if (!open && fBus) {
-        // The file manager selects the file where it can (FileManager1).
-        gchar* item = g_filename_to_uri(path.c_str(), nullptr, nullptr);
-        const char* items[] = { item, nullptr };
-        g_dbus_connection_call(fBus, "org.freedesktop.FileManager1", "/org/freedesktop/FileManager1", "org.freedesktop.FileManager1",
-            "ShowItems", g_variant_new("(^ass)", items, ""), nullptr, G_DBUS_CALL_FLAGS_NONE, -1, nullptr,
-            [](GObject* bus, GAsyncResult* result, gpointer data) {
-                GVariant* reply = g_dbus_connection_call_finish(G_DBUS_CONNECTION(bus), result, nullptr);
-                if (reply)
-                    g_variant_unref(reply);
-                else
-                    g_app_info_launch_default_for_uri(static_cast<char*>(data), nullptr, nullptr);
-                g_free(data);
-            }, g_strdup(uri));
-        g_free(item);
-    } else
-        g_app_info_launch_default_for_uri(uri, nullptr, nullptr);
-    g_free(uri);
+    }
+    g_autofree gchar* uri = g_filename_to_uri(path.c_str(), nullptr, nullptr);
+    g_autoptr(GAppLaunchContext) context = LaunchContext();
+    if (uri)
+        g_app_info_launch_default_for_uri(uri, context, nullptr);
 }
 
 // ---------------------------------------------------------------- engine events

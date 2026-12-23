@@ -1339,6 +1339,8 @@ public:
     // The interface's window became the active one.
     void windowFocused(Window&);
     Window* focusedWindow() const { return fFocused; }
+    // Show in Folder (ShowInFolder.h); a window says when nothing opened.
+    void showInFolder(const std::string& path);
     // Makes a window of the interface (shown, with no tabs yet), for
     // extensions' windows.create; set by the interface.
     std::function<Window*(bool isPrivate)> windowFactory;

@@ -1,5 +1,6 @@
 // Summit for Linux: the downloads list (Downloads.h).
 #include "common/Downloads.h"
+#include "OtherPrograms.h"
 
 #include "common/Browser.h"
 #include "core/DownloadText.h"
@@ -359,10 +360,10 @@ void Downloads::open(uint64_t id)
     if (!item || item->record.state != State::Succeeded || item->record.path.empty())
         return;
     auto launch = [path = item->record.path] {
-        gchar* uri = g_filename_to_uri(path.c_str(), nullptr, nullptr);
+        g_autofree gchar* uri = g_filename_to_uri(path.c_str(), nullptr, nullptr);
+        g_autoptr(GAppLaunchContext) context = LaunchContext();
         if (uri)
-            g_app_info_launch_default_for_uri(uri, nullptr, nullptr);
-        g_free(uri);
+            g_app_info_launch_default_for_uri(uri, context, nullptr);
     };
     // Programs, scripts, packages and web pages ask first, naming the site
     // (#436, as Chrome and Firefox warn on dangerous types).
@@ -401,37 +402,7 @@ void Downloads::show(uint64_t id)
 {
     auto* item = findItem(id);
     std::string path = item && !item->record.path.empty() ? item->record.path : fBrowser.downloadDirectory();
-    gchar* uri = g_filename_to_uri(path.c_str(), nullptr, nullptr);
-    if (!uri)
-        return;
-    // The file manager selects the file where it can (FileManager1), or the folder opens.
-    GDBusConnection* bus = g_bus_get_sync(G_BUS_TYPE_SESSION, nullptr, nullptr);
-    std::error_code ignored;
-    if (bus && item && std::filesystem::exists(path, ignored)) {
-        const char* items[] = { uri, nullptr };
-        std::string folder = std::filesystem::path(path).parent_path().string();
-        g_dbus_connection_call(bus, "org.freedesktop.FileManager1", "/org/freedesktop/FileManager1", "org.freedesktop.FileManager1",
-            "ShowItems", g_variant_new("(^ass)", items, ""), nullptr, G_DBUS_CALL_FLAGS_NONE, 2000, nullptr,
-            [](GObject* bus, GAsyncResult* result, gpointer data) {
-                GVariant* reply = g_dbus_connection_call_finish(G_DBUS_CONNECTION(bus), result, nullptr);
-                if (reply)
-                    g_variant_unref(reply);
-                else if (gchar* folder = g_filename_to_uri(static_cast<char*>(data), nullptr, nullptr)) {
-                    g_app_info_launch_default_for_uri(folder, nullptr, nullptr);
-                    g_free(folder);
-                }
-                g_free(data);
-            }, g_strdup(folder.c_str()));
-    } else {
-        std::string folder = item ? std::filesystem::path(path).parent_path().string() : path;
-        if (gchar* folderUri = g_filename_to_uri(folder.c_str(), nullptr, nullptr)) {
-            g_app_info_launch_default_for_uri(folderUri, nullptr, nullptr);
-            g_free(folderUri);
-        }
-    }
-    if (bus)
-        g_object_unref(bus);
-    g_free(uri);
+    fBrowser.showInFolder(path);
 }
 
 void Downloads::remove(uint64_t id)

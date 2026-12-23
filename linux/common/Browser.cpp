@@ -1,9 +1,11 @@
 // Summit for Linux: the browser both desktop interfaces share (Browser.h).
 #include "Browser.h"
+#include "OtherPrograms.h"
 #include "UpdateCheck.h"
 #include "LiveFolders.h"
 #include "PageDrops.h"
 #include "Secrets.h"
+#include "ShowInFolder.h"
 #include "SyncStores.h"
 #include "TabCards.h"
 #include "VideoDrivers.h"
@@ -3057,6 +3059,21 @@ void Browser::saveSoon()
     }, this);
 }
 
+void Browser::showInFolder(const std::string& path)
+{
+    ShowInFolder(path, [path](bool shown) {
+        if (shown)
+            return;
+        auto& browser = Browser::shared();
+        auto* window = browser.fFocused;
+        for (auto& each : browser.fWindows)
+            if (!window || !window->delegate())
+                window = each.get();
+        if (window && window->delegate())
+            window->delegate()->notice("No file manager could open the folder of “" + std::filesystem::path(path).filename().string() + "”");
+    });
+}
+
 void Browser::saveNow()
 {
     if (fSaveSource)
@@ -5137,7 +5154,8 @@ void Browser::openExternal(Tab& tab, const std::string& url, bool userGesture, b
     g_object_unref(application);
     const std::string origin = typed || !tab.showsPage() ? std::string() : summit::ProtocolOrigin(tab.url());
     auto launch = [url, window = tab.window().id()] {
-        g_app_info_launch_default_for_uri_async(url.c_str(), nullptr, nullptr, +[](GObject*, GAsyncResult* result, gpointer data) {
+        g_autoptr(GAppLaunchContext) context = LaunchContext();
+        g_app_info_launch_default_for_uri_async(url.c_str(), context, nullptr, +[](GObject*, GAsyncResult* result, gpointer data) {
             std::unique_ptr<uint64_t> window(static_cast<uint64_t*>(data));
             GError* error = nullptr;
             if (g_app_info_launch_default_for_uri_finish(result, &error))

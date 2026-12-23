@@ -1,4 +1,5 @@
 #include "Vpn.h"
+#include "OtherPrograms.h"
 
 #include "Browser.h"
 
@@ -391,7 +392,8 @@ void Vpn::showApp()
 {
     if (GDesktopAppInfo* info = g_desktop_app_info_new(kProtonDesktopFile)) {
         GError* error = nullptr;
-        if (!g_app_info_launch(G_APP_INFO(info), nullptr, nullptr, &error)) {
+        g_autoptr(GAppLaunchContext) context = LaunchContext();
+        if (!g_app_info_launch(G_APP_INFO(info), nullptr, context, &error)) {
             g_message("Summit: cannot start Proton VPN: %s", error ? error->message : "");
             g_clear_error(&error);
         }

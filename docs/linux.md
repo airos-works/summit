@@ -2447,6 +2447,14 @@ complete one. Over HTTP/2 this needs Summit's libsoup
 (`tools/android/cerbero-recipes/libsoup/0008-http2-broken-body-error.patch`):
 without it a broken answer never ended, for pages and `fetch()` as well.
 
+Show in Folder (#840, `linux/common/ShowInFolder.cpp`) asks the file manager
+(`org.freedesktop.FileManager1`) to select the file, then the desktop portal
+(`OpenURI.OpenDirectory`), then opens the folder with the desktop's program for
+folders. Each gets three seconds, and the window says when nothing opened.
+Programs that Summit starts get an environment without what `AppRun` sets for
+the AppImage (`LaunchContext()`, `linux/common/OtherPrograms.h`).
+Extensions' `downloads.show()` goes the same way.
+
 A private or Tor window's download is in a hidden folder until it is complete
 (`.summit-private-…` in the Downloads folder, `linux/common/PrivateDownload`,
 #788), under a name that says nothing about it, and then moves to its own name,
