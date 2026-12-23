@@ -29238,7 +29238,7 @@ index 2cc176672f25768f84331b5969325be6206a853e..008965878e7864a00546f1dd17df2d1c
          if (auto* wrapper = oldFocus->wrapper())
              wrapper->stateChanged("focused", false);
 diff --git a/Source/WebCore/accessibility/atspi/AccessibilityObjectAtspi.cpp b/Source/WebCore/accessibility/atspi/AccessibilityObjectAtspi.cpp
-index d0908c2560d403289026662f5110bb3898785eb2..9c7fc52af69b735dc1b7ace20c47285cb30166f7 100644
+index d0908c2560d403289026662f5110bb3898785eb2..bbdcd78ed810e27c9a125277acb1c4b4aff09dad 100644
 --- a/Source/WebCore/accessibility/atspi/AccessibilityObjectAtspi.cpp
 +++ b/Source/WebCore/accessibility/atspi/AccessibilityObjectAtspi.cpp
 @@ -27,6 +27,12 @@
@@ -29337,8 +29337,62 @@ index d0908c2560d403289026662f5110bb3898785eb2..9c7fc52af69b735dc1b7ace20c47285c
  
          g_set_error(error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED, "Unknown property '%s'", propertyName);
          return nullptr;
+@@ -886,7 +947,10 @@ String AccessibilityObjectAtspi::id() const
+ HashMap<String, String> AccessibilityObjectAtspi::attributes() const
+ {
+     HashMap<String, String> map;
+-#if PLATFORM(GTK)
++#if PLATFORM(GTK) || USE(SUMMIT)
++    // Orca reads a page with its script for the web only from a toolkit it
++    // knows by this name: with the default one, the next heading is always the
++    // same, and the arrow keys read nothing.
+     map.add("toolkit"_s, "WebKitGTK"_s);
+ #elif PLATFORM(WPE)
+     map.add("toolkit"_s, "WPEWebKit"_s);
+diff --git a/Source/WebCore/accessibility/atspi/AccessibilityObjectTextAtspi.cpp b/Source/WebCore/accessibility/atspi/AccessibilityObjectTextAtspi.cpp
+index bd8237cb581d6bd0c74316bf06ea464e80aeab7a..edd00eb8ab337ac7c072de775f6895d91926ce53 100644
+--- a/Source/WebCore/accessibility/atspi/AccessibilityObjectTextAtspi.cpp
++++ b/Source/WebCore/accessibility/atspi/AccessibilityObjectTextAtspi.cpp
+@@ -255,6 +255,12 @@ static Vector<unsigned, 128> offsetMapping(const String& text)
+ 
+ static inline unsigned UTF16OffsetToUTF8(const Vector<unsigned, 128>& mapping, unsigned offset)
+ {
++#if USE(SUMMIT)
++    // Positions outside the object's own text (a line's end after a button in
++    // the middle of it) have offsets past its end.
++    if (!mapping.isEmpty())
++        offset = std::min<unsigned>(offset, mapping.size() - 1);
++#endif
+     return mapping.isEmpty() ? offset : mapping[offset];
+ }
+ 
+@@ -341,6 +347,13 @@ UTF8CString AccessibilityObjectAtspi::text(int startOffset, int endOffset) const
+     if (endOffset <= startOffset)
+         return { };
+ 
++#if USE(SUMMIT)
++    // g_utf8_substring() does not stop at the end of the text.
++    endOffset = std::min(endOffset, length);
++    if (startOffset >= endOffset)
++        return { };
++#endif
++
+     if (!startOffset && endOffset == length)
+         return utf8Text;
+ 
+@@ -477,6 +490,10 @@ UTF8CString AccessibilityObjectAtspi::textAtOffset(int offset, TextGranularity g
+         auto boundaryOffset = this->boundaryOffset(utf16Offset, granularity);
+         startOffset = UTF16OffsetToUTF8(mapping, std::max<int>(boundaryOffset.x(), 0));
+         endOffset = UTF16OffsetToUTF8(mapping, std::min<int>(boundaryOffset.y(), utf16Text.length()));
++#if USE(SUMMIT)
++        startOffset = std::min(startOffset, length);
++        endOffset = std::clamp(endOffset, startOffset, length);
++#endif
+     }
+ 
+     GUniquePtr<char> substring(g_utf8_substring(utf8Text.legacyCStringPointer(), startOffset, endOffset));
 diff --git a/Source/WebCore/accessibility/atspi/AccessibilityRootAtspi.cpp b/Source/WebCore/accessibility/atspi/AccessibilityRootAtspi.cpp
-index fc2a5985690cc3c67b5f94c97eafa838fae25fc5..21cce763874b9d6f5d90ce351e74d114c428c300 100644
+index fc2a5985690cc3c67b5f94c97eafa838fae25fc5..a2fcd6742b99bbf675d3a325dfd7ae16f353a706 100644
 --- a/Source/WebCore/accessibility/atspi/AccessibilityRootAtspi.cpp
 +++ b/Source/WebCore/accessibility/atspi/AccessibilityRootAtspi.cpp
 @@ -31,6 +31,8 @@
@@ -29350,6 +29404,17 @@ index fc2a5985690cc3c67b5f94c97eafa838fae25fc5..21cce763874b9d6f5d90ce351e74d114
  #include <wtf/glib/GLibExtras.h>
  
  namespace WebCore {
+@@ -69,8 +71,8 @@ GDBusInterfaceVTable AccessibilityRootAtspi::s_accessibleFunctions = {
+             GVariantBuilder builder = G_VARIANT_BUILDER_INIT(G_VARIANT_TYPE("(a{ss})"));
+ 
+             g_variant_builder_open(&builder, G_VARIANT_TYPE("a{ss}"));
+-#if PLATFORM(GTK)
+-            g_variant_builder_add(&builder, "{ss}", "toolkit", "WebKitGTK");
++#if PLATFORM(GTK) || USE(SUMMIT)
++            g_variant_builder_add(&builder, "{ss}", "toolkit", "WebKitGTK"); // as the objects'
+ #elif PLATFORM(WPE)
+             g_variant_builder_add(&builder, "{ss}", "toolkit", "WPEWebKit");
+ #endif
 @@ -208,6 +210,18 @@ AccessibilityObjectAtspi* AccessibilityRootAtspi::child() const
          return nullptr;
  
