@@ -119777,10 +119777,75 @@ index 273e6f4331b67f6610441f5dcb1c338db99c5cb8..bf5d793c969314c6616fc8eb745974ac
      return supportedFormats;
  }
 diff --git a/Source/WebCore/platform/mediastream/libwebrtc/gstreamer/GStreamerVideoFrameLibWebRTC.cpp b/Source/WebCore/platform/mediastream/libwebrtc/gstreamer/GStreamerVideoFrameLibWebRTC.cpp
-index a4f8f396dcfa75fe3bd8c79b350a1c6504cc4a6e..b84a0a4972152916d1e8c2728998f274b6241b32 100644
+index a4f8f396dcfa75fe3bd8c79b350a1c6504cc4a6e..cb805f6ce56683177c9da467721f1cbc4b3e5ed5 100644
 --- a/Source/WebCore/platform/mediastream/libwebrtc/gstreamer/GStreamerVideoFrameLibWebRTC.cpp
 +++ b/Source/WebCore/platform/mediastream/libwebrtc/gstreamer/GStreamerVideoFrameLibWebRTC.cpp
-@@ -136,6 +136,8 @@ webrtc::scoped_refptr<webrtc::I420BufferInterface> GStreamerVideoFrameLibWebRTC:
+@@ -27,6 +27,9 @@
+ #include "LibWebRTCVideoFrameUtilities.h"
+ 
+ #include <wtf/MediaTime.h>
++#if USE(SUMMIT)
++#include <wtf/Scope.h>
++#endif
+ #include <wtf/glib/GUniquePtr.h>
+ 
+ namespace WebCore {
+@@ -69,11 +72,54 @@ GRefPtr<GstSample> convertLibWebRTCVideoFrameToGStreamerSample(const webrtc::Vid
+     if (auto colorSpace = colorSpaceFromLibWebRTCVideoFrame(frame))
+         fillVideoInfoColorimetryFromColorSpace(&info, *colorSpace);
+ 
++#if USE(SUMMIT)
++    // GStreamer's GL upload wants the rows and the planes laid out its own way
++    // (rows of a multiple of four bytes, an even number of rows in each plane),
++    // whatever the video meta says. libwebrtc's buffers differ when the width
++    // is no multiple of eight or the height is odd.
++    bool hasDefaultLayout = true;
++    for (unsigned i = 0; i < 3; ++i)
++        hasDefaultLayout &= strides[i] == GST_VIDEO_INFO_PLANE_STRIDE(&info, i) && offsets[i] == GST_VIDEO_INFO_PLANE_OFFSET(&info, i);
++
++    GRefPtr<GstBuffer> buffer;
++    if (!hasDefaultLayout) {
++        auto releaseSource = makeScopeExit([i420Buffer] {
++            i420Buffer->Release();
++        });
++        buffer = adoptGRef(gst_buffer_new_allocate(nullptr, GST_VIDEO_INFO_SIZE(&info), nullptr));
++        GstMapInfo map;
++        if (!buffer || !gst_buffer_map(buffer.get(), &map, GST_MAP_WRITE))
++            return nullptr;
++
++        auto destination = unsafeMakeSpan(map.data, map.size);
++        zeroSpan(destination);
++        const std::array<const uint8_t*, 3> planes { i420Buffer->DataY(), i420Buffer->DataU(), i420Buffer->DataV() };
++        for (unsigned i = 0; i < 3; ++i) {
++            size_t rows = i ? i420Buffer->ChromaHeight() : height;
++            size_t rowSize = i ? i420Buffer->ChromaWidth() : i420Buffer->width();
++            auto source = unsafeMakeSpan(planes[i], strides[i] * rows);
++            size_t destinationOffset = GST_VIDEO_INFO_PLANE_OFFSET(&info, i);
++            size_t destinationStride = GST_VIDEO_INFO_PLANE_STRIDE(&info, i);
++            for (size_t row = 0; row < rows; ++row)
++                memcpySpan(destination.subspan(destinationOffset + row * destinationStride, rowSize), source.subspan(row * strides[i], rowSize));
++            offsets[i] = destinationOffset;
++            strides[i] = destinationStride;
++        }
++        gst_buffer_unmap(buffer.get(), &map);
++    } else {
++        auto dataSize = i420Buffer->StrideY() * height + (i420Buffer->StrideU() + i420Buffer->StrideV()) * i420Buffer->ChromaHeight();
++        buffer = adoptGRef(gst_buffer_new_wrapped_full(static_cast<GstMemoryFlags>(GST_MEMORY_FLAG_NO_SHARE | GST_MEMORY_FLAG_READONLY),
++            i420Buffer->MutableDataY(), dataSize, 0, dataSize, i420Buffer, [](gpointer buffer) {
++                reinterpret_cast<webrtc::I420Buffer*>(buffer)->Release();
++        }));
++    }
++#else
+     auto dataSize = i420Buffer->StrideY() * height + (i420Buffer->StrideU() + i420Buffer->StrideV()) * i420Buffer->ChromaHeight();
+     GRefPtr buffer = adoptGRef(gst_buffer_new_wrapped_full(static_cast<GstMemoryFlags>(GST_MEMORY_FLAG_NO_SHARE | GST_MEMORY_FLAG_READONLY),
+         i420Buffer->MutableDataY(), dataSize, 0, dataSize, i420Buffer, [](gpointer buffer) {
+             reinterpret_cast<webrtc::I420Buffer*>(buffer)->Release();
+     }));
++#endif
+ 
+     GstClockTime pts;
+     if (frame.render_parameters().use_low_latency_rendering) {
+@@ -136,6 +182,8 @@ webrtc::scoped_refptr<webrtc::I420BufferInterface> GStreamerVideoFrameLibWebRTC:
              return nullptr;
  
          GstMappedFrame frame(sample, GST_MAP_READ);
