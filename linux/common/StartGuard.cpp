@@ -1,0 +1,194 @@
+#include "StartGuard.h"
+
+#include <epoxy/egl.h>
+#include <epoxy/gl.h>
+#include <glib.h>
+
+#include <atomic>
+#include <barrier>
+#include <cerrno>
+#include <csignal>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <linux/close_range.h>
+#include <string>
+#include <sys/prctl.h>
+#include <sys/syscall.h>
+#include <sys/wait.h>
+#include <thread>
+#include <unistd.h>
+#include <vector>
+
+extern char** environ;
+
+namespace summit::desktop {
+
+namespace {
+
+constexpr const char* kSecondStart = "SUMMIT_SECOND_START";
+constexpr const char* kMesaVendor = "/usr/share/glvnd/egl_vendor.d/50_mesa.json";
+constexpr unsigned kGuardedSeconds = 10;
+
+std::atomic<bool> sGuarded { false };
+// Made before anything can crash: the handler must not allocate.
+std::vector<std::string> sStrings;
+std::vector<char*> sArguments, sEnvironment;
+char sProgram[4096];
+
+void StartAgain(int signal)
+{
+    if (!sGuarded.exchange(false)) {
+        // The crash happens again, as it would have.
+        ::signal(signal, SIG_DFL);
+        return;
+    }
+    static const char message[] = "Summit: crashed while starting; starting once more, with a check of the graphics driver\n";
+    [[maybe_unused]] auto written = write(STDERR_FILENO, message, sizeof(message) - 1);
+    // The new program would inherit the blocked signal.
+    sigset_t none;
+    sigemptyset(&none);
+    sigprocmask(SIG_SETMASK, &none, nullptr);
+    // A copy of this process crashes as this one would have, so that the system records the crash. It is not this
+    // process's child: nothing would wait for it. Its files are closed first: while the crash is written, the session
+    // bus would take it for a running Summit, and the new one would hand it its pages and end.
+    if (auto child = _Fork(); !child) {
+        syscall(SYS_close_range, 3u, ~0u, 0);
+        if (!_Fork()) {
+            ::signal(signal, SIG_DFL);
+            raise(signal);
+        }
+        _exit(0);
+    } else if (child > 0)
+        waitpid(child, nullptr, 0);
+    syscall(SYS_close_range, 3u, ~0u, CLOSE_RANGE_CLOEXEC);
+    // By its path: the process is called "exe" otherwise.
+    execve(sProgram, sArguments.data(), sEnvironment.data());
+    execve("/proc/self/exe", sArguments.data(), sEnvironment.data());
+    ::signal(signal, SIG_DFL);
+}
+
+// In a process of its own, which the driver may crash.
+bool ContextsWork(bool testing)
+{
+    // Testing switches only count with --testing (#411); GateSandboxSwitches() comes later.
+    if (testing && getenv("SUMMIT_TEST_START_BROKEN"))
+        raise(SIGSEGV);
+    auto display = eglGetPlatformDisplayEXT(EGL_PLATFORM_SURFACELESS_MESA, EGL_DEFAULT_DISPLAY, nullptr);
+    if (!display || !eglInitialize(display, nullptr, nullptr))
+        return true; // Not this problem.
+    // As many as a window with its first page takes (three channels for each thread), all at the same time: the crash
+    // gave back what this process had, so that one alone still finds room.
+    constexpr unsigned kContexts = 6;
+    std::atomic<bool> works { true };
+    std::barrier allMade(kContexts);
+    std::vector<std::thread> threads;
+    for (unsigned i = 0; i < kContexts; ++i) {
+        threads.emplace_back([&] {
+            eglBindAPI(EGL_OPENGL_ES_API);
+            const EGLint attributes[] = { EGL_CONTEXT_CLIENT_VERSION, 2, EGL_NONE };
+            auto context = eglCreateContext(display, EGL_NO_CONFIG_KHR, EGL_NO_CONTEXT, attributes);
+            if (!context || !eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, context))
+                works = false;
+            else {
+                // The driver gives a context it has no channel for without an error, but no memory in it, and draws
+                // nothing with it (GLContext::currentContextDrawsSummit() in the engine is the same test).
+                const unsigned char data[16] = { };
+                GLuint buffer = 0, texture = 0, framebuffer = 0;
+                glGenBuffers(1, &buffer);
+                glBindBuffer(GL_ARRAY_BUFFER, buffer);
+                glBufferData(GL_ARRAY_BUFFER, sizeof(data), data, GL_STATIC_DRAW);
+                if (glGetError() == GL_OUT_OF_MEMORY)
+                    works = false;
+                glGenTextures(1, &texture);
+                glBindTexture(GL_TEXTURE_2D, texture);
+                glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 1, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+                glGenFramebuffers(1, &framebuffer);
+                glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
+                glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, texture, 0);
+                glClearColor(1, 0, 1, 1);
+                glClear(GL_COLOR_BUFFER_BIT);
+                unsigned char pixel[4] = { };
+                glReadPixels(0, 0, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, pixel);
+                if (pixel[0] != 255 || pixel[1] || pixel[2] != 255)
+                    works = false;
+            }
+            allMade.arrive_and_wait();
+        });
+    }
+    for (auto& thread : threads)
+        thread.join();
+    return works;
+}
+
+bool DriverWorks(bool testing)
+{
+    auto child = fork();
+    if (child < 0)
+        return true;
+    if (!child) {
+        for (int signal : { SIGSEGV, SIGBUS, SIGABRT })
+            ::signal(signal, SIG_DFL);
+        // The driver's crash here is an answer, not one to report.
+        prctl(PR_SET_DUMPABLE, 0);
+        alarm(10);
+        _exit(ContextsWork(testing) ? 0 : 1);
+    }
+    int status = 0;
+    while (waitpid(child, &status, 0) < 0 && errno == EINTR) { }
+    return WIFEXITED(status) && !WEXITSTATUS(status);
+}
+
+} // namespace
+
+void GuardStart(int argc, char** argv)
+{
+    if (getenv(kSecondStart)) {
+        // The only second start: a crash of this one ends it.
+        unsetenv(kSecondStart);
+        bool testing = false;
+        for (int i = 1; i < argc; ++i)
+            testing |= !strcmp(argv[i], "--testing");
+        if (DriverWorks(testing)) {
+            fprintf(stderr, "Summit: the graphics driver works; drawing with it as before\n");
+            return;
+        }
+        if (access(kMesaVendor, R_OK))
+            fprintf(stderr, "Summit: the graphics driver makes no context that works, and Mesa's EGL is not installed\n");
+        else {
+            fprintf(stderr, "Summit: the graphics driver makes no context that works (too many programs or tabs draw with this card?); "
+                "drawing in software until Summit is started again\n");
+            setenv("LIBGL_ALWAYS_SOFTWARE", "1", 1);
+            setenv("__EGL_VENDOR_LIBRARY_FILENAMES", kMesaVendor, 1);
+            setenv("GDK_DISABLE", "vulkan", 0);
+        }
+        return;
+    }
+    if (access("/proc/driver/nvidia/version", F_OK))
+        return;
+
+    for (int i = 0; i < argc; ++i)
+        sStrings.push_back(argv[i]);
+    for (char** variable = environ; *variable; ++variable)
+        sStrings.push_back(*variable);
+    sStrings.push_back(std::string(kSecondStart) + "=1");
+    for (size_t i = 0; i < sStrings.size(); ++i)
+        (i < static_cast<size_t>(argc) ? sArguments : sEnvironment).push_back(sStrings[i].data());
+    sArguments.push_back(nullptr);
+    sEnvironment.push_back(nullptr);
+
+    [[maybe_unused]] auto length = readlink("/proc/self/exe", sProgram, sizeof(sProgram) - 1);
+
+    sGuarded = true;
+    struct sigaction action { };
+    action.sa_handler = StartAgain;
+    sigaction(SIGSEGV, &action, nullptr);
+    sigaction(SIGBUS, &action, nullptr);
+    // The handler stays (the engine may have put its own before it) and lets later crashes through.
+    g_timeout_add_seconds(kGuardedSeconds, +[](gpointer) -> gboolean {
+        sGuarded = false;
+        return G_SOURCE_REMOVE;
+    }, nullptr);
+}
+
+} // namespace summit::desktop

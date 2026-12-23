@@ -60,7 +60,7 @@ pkg_check_modules(SUMMIT_GST REQUIRED IMPORTED_TARGET gstreamer-1.0)
 add_library(summit_desktop STATIC common/Browser.cpp common/BuiltInResources.cpp common/Containers.cpp common/Downloads.cpp common/PrivateDownload.cpp common/ElementPicker.cpp common/Extensions.cpp
     common/AutoFill.cpp common/Feeds.cpp common/Keymap.cpp common/Mcp.cpp common/McpBrowserTools.cpp common/McpPageTools.cpp common/Pages.cpp common/Passkeys.cpp common/Fingerprint.cpp common/Passwords.cpp common/PictureInPicture.cpp common/Protections.cpp common/SafeBrowsing.cpp common/SinceLastVisit.cpp common/Secrets.cpp common/SyncStores.cpp common/DefaultBrowser.cpp common/OffTheRecord.cpp common/PrivateLock.cpp common/Automation.cpp common/Share.cpp common/Responsive.cpp common/TorService.cpp common/Translation.cpp common/UpdateCheck.cpp common/VideoCodecs.cpp common/VideoDrivers.cpp common/Vpn.cpp
     common/FrameFence.cpp common/FrameStats.cpp common/Profiler.cpp common/Setup.cpp common/WebApps.cpp common/WindowChrome.cpp common/Energy.cpp common/TaskManager.cpp common/Look.cpp
-    common/TabChanges.cpp common/Spaces.cpp common/TabCards.cpp common/MoveTabs.cpp common/Drops.cpp common/Startup.cpp common/Closing.cpp common/SiteSound.cpp common/MemorySaver.cpp
+    common/TabChanges.cpp common/Spaces.cpp common/TabCards.cpp common/MoveTabs.cpp common/Drops.cpp common/Startup.cpp common/StartGuard.cpp common/Closing.cpp common/SiteSound.cpp common/MemorySaver.cpp
     common/AddressField.cpp common/SiteRequest.cpp
     common/DeviceTabs.cpp
     common/ImportJob.cpp

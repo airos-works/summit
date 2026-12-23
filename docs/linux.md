@@ -226,6 +226,18 @@ hardware where the machine can:
   again on the same EGL fence. GPU painting waited on an image atlas once for
   each tile drawn from it, so after 1024 descriptors the web process hung
   (MotionMark Images, #687). The engine now waits once per context.
+- **A start that crashes with NVIDIA's driver** (#755): the driver has a limited
+  number of channels for the whole card (about 400 on a Tesla P4 with the 580
+  driver), and each thread that draws takes three. When other programs or tabs
+  have used them up, Summit crashed in GTK or Qt, before its first window. A
+  crash in the first ten seconds, only with NVIDIA's driver, now starts Summit
+  once more, with the same command line (`linux/common/StartGuard.cpp`). That
+  start first asks the driver for six contexts, in a process of its own. If they
+  do not work, everything draws in software until Summit is started again; if
+  they do, it starts as usual. It happens once for each start, nothing is
+  remembered, and the system still records the crash. The log says what was
+  done. Test: `SUMMIT_TEST_START_BROKEN=1`, with `--testing`, lets that check
+  fail; then send SIGSEGV to a Summit that is starting.
 - **After a lost GL context** (#852; a GPU reset, or a driver that fails): the
   compositor makes a new context and paints the page again, as
   [on Android](android.md) (#402). On Linux the page stayed black with
