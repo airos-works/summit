@@ -7,6 +7,7 @@
 #include <Message.h>
 #include <Messenger.h>
 #include <Path.h>
+#include <Screen.h>
 #include <Window.h>
 #include <deque>
 #include <functional>
@@ -87,6 +88,13 @@ private:
         fPanel->SetSaveText(request.filename.c_str());
         if (!request.directory.empty()) fPanel->SetPanelDirectory(request.directory.c_str());
         fPanel->Window()->SetTitle("Summit: Save Download As");
+        // The panel belongs to no window, so the system puts it where the last
+        // one was. One that hung below a window's title may be remembered
+        // above the screen's edge, where it had slid to.
+        if (BWindow* window = fPanel->Window(); window->Lock()) {
+            if (!BScreen(window).Frame().Contains(window->Frame())) window->CenterOnScreen();
+            window->Unlock();
+        }
         fPanel->Show();
     }
     bool fPrivate, fActive = true;
