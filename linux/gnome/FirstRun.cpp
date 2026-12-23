@@ -186,7 +186,7 @@ void ShowFirstRun(GtkWindow* parent, summit::desktop::Window* window, bool first
         "lists); none is made before you choose here."));
     gtk_box_append(GTK_BOX(welcome), Text(first ? "Use Recommended Settings keeps exactly these defaults. Customise lets you choose "
         "the connections, the search engine, the protection level, importing, passwords and the default browser. You can change "
-        "everything later in Preferences, or with Run Setup Again in the menu under More Tools."
+        "everything later in Preferences, or with Run Setup Again in the menu under Help."
         : "Keep Current Settings leaves everything as it is. Customise shows your current choices for the connections, the "
         "search engine, the protection level, passwords and the default browser, to change them.", true));
     auto* spacer = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);

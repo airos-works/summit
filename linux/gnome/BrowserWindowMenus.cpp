@@ -3,8 +3,10 @@
 // that change are filled as a menu opens (fillMainMenus, "setup-menu").
 //
 // GNOME's guidelines ask for a short main menu: what is used often is in it,
-// the rest one level down, by what it is about: the page (Save and Share, Page
-// Tools), the window (View), and Summit (More Tools). Every item is in one place.
+// the rest one level down, by what it is about: the page (Print, Save and
+// Share; Page Tools), the window (View), and Summit (More Tools, Help). Every
+// item is in one place. All of it fits a screen 800 points high: a new item
+// goes into a submenu.
 #include "BrowserWindow.h"
 
 #include "core/Zoom.h"
@@ -118,8 +120,6 @@ GtkWidget* BrowserWindow::buildMainMenu()
     Add(open, "New Private Window with Tor", "app.new-tor-window");
     if (fModel->isTor())
         Add(open, "New Tor Connection for This Site", "win.new-tor-connection");
-    else
-        Add(open, "New Small Window", "win.new-small-window");
     // In a web app's window: its page in a browser window.
     AddIfEnabled(open, "Open in Summit", "win.open-in-browser");
 
@@ -148,17 +148,16 @@ GtkWidget* BrowserWindow::buildMainMenu()
     }
     // Their commands, then the bookmarks and the unread pages (fillMainMenus).
     fBookmarksMenu = Submenu(library, "Bookmarks");
-    fReadingMenu = Submenu(library, "Reading List");
-    Add(library, "Feeds", "win.feeds");
+    fReadingMenu = Submenu(library, "Reading List and Feeds");
     Add(library, "Downloads", "win.downloads");
     Add(library, "Extensions", "win.extensions");
 
     auto* page = Section(menu);
     Add(page, "Find…", "win.find");
-    Add(page, "Print…", "win.print");
     {
-        auto* share = Submenu(page, "Save and Share");
+        auto* share = Submenu(page, "Print, Save and Share");
         auto* part = Section(share);
+        Add(part, "Print…", "win.print");
         Add(part, "Save Page As…", "win.save-page");
         Add(part, "Save as PDF…", "win.save-pdf");
         Add(part, "Install as App…", "win.install-app");
@@ -202,9 +201,8 @@ GtkWidget* BrowserWindow::buildMainMenu()
         Add(part, "Hardened Mode", "win.hardened");
     }
 
-    auto* window = Section(menu);
     {
-        auto* view = Submenu(window, "View");
+        auto* view = Submenu(page, "View");
         auto* part = Section(view);
         Add(part, "Bookmarks Bar", "win.bookmarks-bar");
         Add(part, "Vertical Tabs", "win.vertical-tabs");
@@ -232,6 +230,8 @@ GtkWidget* BrowserWindow::buildMainMenu()
         fSidebarMenu = Submenu(part, "Extension Sidebar");
         if (!isPrivate)
             Add(part, "New Live Folder…", "win.new-live-folder");
+        if (!fModel->isTor())
+            Add(part, "New Small Window", "win.new-small-window");
         // Accessibility aids, as air/OS's View menu (Browser::setAid).
         auto* aids = Submenu(Section(view), "Accessibility");
         Add(aids, "Caret Browsing", "win.aid-caret-browsing");
@@ -241,7 +241,7 @@ GtkWidget* BrowserWindow::buildMainMenu()
         Add(aids, "Override Page Colours", "win.aid-override-colors");
     }
     {
-        auto* tools = Submenu(window, "More Tools");
+        auto* tools = Submenu(page, "More Tools");
         auto* part = Section(tools);
         Add(part, "Open File…", "win.open-file");
         Add(part, "Import from Another Browser…", "win.import-browser");
@@ -254,17 +254,19 @@ GtkWidget* BrowserWindow::buildMainMenu()
         Add(part, "View Page Source", "win.view-source");
         Add(part, "Web Inspector", "win.inspector");
         Add(part, "Responsive Design Mode", "win.responsive-design");
-        part = Section(tools);
-        Add(part, "Check for Updates…", "win.check-updates");
-        Add(part, "Run Setup Again…", "win.run-setup");
     }
 
     auto* app = Section(menu);
     // Profiles (#157): each opens a window of its own Summit.
     fProfilesMenu = Submenu(app, "Profiles");
     Add(app, "Preferences", "app.preferences");
-    Add(app, "Keyboard Shortcuts", "win.show-help-overlay");
-    Add(app, "About Summit", "app.about");
+    {
+        auto* help = Submenu(app, "Help");
+        Add(help, "Keyboard Shortcuts", "win.show-help-overlay");
+        Add(help, "Run Setup Again…", "win.run-setup");
+        Add(help, "Check for Updates…", "win.check-updates");
+        Add(help, "About Summit", "app.about");
+    }
     Add(app, "Quit", "app.quit");
 
     auto* button = gtk_menu_button_new();

@@ -6082,6 +6082,7 @@ void BrowserWindow::fillMainMenus()
         auto* commands = g_menu_new();
         g_menu_append(commands, "Add to Reading List", "win.add-reading-list");
         g_menu_append(commands, "Show Reading List", "win.reading-list");
+        g_menu_append(commands, "Show Feeds", "win.feeds");
         g_menu_append_section(fReadingMenu, nullptr, G_MENU_MODEL(commands));
         g_object_unref(commands);
         auto* unread = g_menu_new();

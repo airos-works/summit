@@ -707,7 +707,7 @@ they carry the run's random token and come from the page itself.
   Firefox's `places.sqlite` (through `libsqlite3.so.0`), into a folder named
   after the file. *Export…* writes Netscape HTML.
 - **Reading List** (`summit:reading-list`; Add to Reading List, Ctrl+Alt+D;
-  a Reading List submenu of the unread pages: GNOME's main menu, KDE's
+  a submenu of the unread pages: GNOME's main menu, KDE's
   Bookmarks menu). An added page
   is saved for reading offline as MHTML in
   `~/.local/share/summit/ReadingList/<id>.mhtml`, after it has finished
@@ -749,7 +749,7 @@ they carry the run's random token and come from the page itself.
   extension) are asked about without a site and never remembered. One
   question shows at a time. `externalApplications` in the profile keeps the
   sites allowed.
-- **Keyboard Shortcuts** (GNOME: menu › Keyboard Shortcuts) lists the keys of
+- **Keyboard Shortcuts** (GNOME: menu › Help) lists the keys of
   the window's actions.
 - **Search for the selection**: the page's context menu has "Search for
   “…”" after Copy when text is selected (the search engine's results in a
@@ -794,7 +794,7 @@ they carry the run's random token and come from the page itself.
   GtkFlowBox of tiles and the GtkListView of rows; KDE: the QTabBar's rows
   (pinned tabs hidden) under the tiles in a QScrollArea, a drawn edge.
   Full screen, pop-ups and web apps have no sidebar.
-- **Keyboard Shortcuts**: GNOME's menu › Keyboard Shortcuts; KDE's Help ›
+- **Keyboard Shortcuts**: GNOME's and KDE's Help ›
   Keyboard Shortcuts (Ctrl+?), every menu command with keys, read from the
   menus.
 - **The bookmarks bar**, as air/OS's: the Bookmarks Bar folder under the
@@ -1070,7 +1070,7 @@ fits, it shows the host's end, which names the site (`AddressHostEnd`).
 ## Tabs from other devices
 
 With **Open tabs** on in [Summit Sync](sync.md#open-tabs-725) and the vault unlocked, **Tabs from Other Devices** (GNOME:
-menu › History; KDE's Go menu; or typed as a command) lists them, and **Send to Device** is in GNOME's Save and Share and KDE's File menu for the page
+menu › History; KDE's Go menu; or typed as a command) lists them, and **Send to Device** is in GNOME's Print, Save and Share and KDE's File menu for the page
 and in the menus of a tab and a link. A tab that arrives opens in the background with a message that shows it. With no window open it waits in
 the profile, also over a restart, and the next window or the desktop's notification opens it. Private and Tor windows take no part. The code is `linux/common/DeviceTabs.cpp` and
 `DeviceTabs.cpp` of each desktop.
@@ -1114,7 +1114,7 @@ The rules are core's (`LinkRouting.h`, docs/tabs-and-links.md);
   interface) with Test a Link. A rule that is not finished says why, and is
   not saved.
 
-A small window (**New Small Window**, Ctrl+Alt+N; **Open in Small Window** of a
+A small window (**New Small Window**, Ctrl+Alt+N, GNOME: menu › View; **Open in Small Window** of a
 tab or a link) is a `Window` with `fSmall`: one page and its address, no tabs,
 not in the saved session. What it opens in a tab goes to
 `Window::tabHome()`, the browser window used last. **Open in Main Window** in
@@ -1199,7 +1199,7 @@ interface); all are off at first.
 
 ## Pictures of a page (#711)
 
-**Capture** (GNOME: menu › Save and Share; KDE's File menu; or typed as commands) has the
+**Capture** (GNOME: menu › Print, Save and Share; KDE's File menu; or typed as commands) has the
 visible page, the full page and an area ([browser-ui.md](browser-ui.md#pictures-of-a-page-711)).
 The message bar shows the progress with Cancel, then the picture's size with
 **Copy** and **Save…**. `linux/common/PagePictures.cpp` runs core's scripts and
@@ -1295,7 +1295,7 @@ the first window of a new profile, GNOME an `AdwDialog` with an
 or Customise…), Summit's own connections, search engine, protection level,
 and importing, passwords and the default browser. The first time it cannot
 be closed; if its window goes, the next window shows it. Help › Run Setup
-Again… (GNOME: menu › More Tools) shows it again with the profile's current
+Again… shows it again with the profile's current
 choices and Keep Current Settings. `--no-first-run`, WebDriver and the MCP
 server skip it (stderr says why). Until it is done Summit holds its own
 connections; finishing (`common/Setup.cpp`, `Browser::finishFirstRun`)
@@ -1548,7 +1548,7 @@ rest:
   followed, with its name, folder, how often to look and *Notify me of new
   posts*. A feed document opened directly (an XML page that is a feed) shows
   as its preview once; *Show the feed file* and Back show the file.
-- **The Feeds page** (GNOME: menu › Feeds; KDE: Go › Show Feeds;
+- **The Feeds page** (GNOME: menu › Reading List and Feeds; KDE: Go › Show Feeds;
   `summit:feeds`): unread, all, starred, per feed and folder, search, mark
   read, star, save to the Reading List, each feed's settings, Refresh,
   Unfollow (asked first), Import OPML and Export OPML.
@@ -2034,7 +2034,7 @@ desktop's notification service.
 
 ## Share
 
-Share… (GNOME: menu › Save and Share; KDE: File; summit#145) and a page's `navigator.share()` (Web Share, files
+Share… (GNOME: menu › Print, Save and Share; KDE: File; summit#145) and a page's `navigator.share()` (Web Share, files
 too: `webkit_summit_settings_set_web_share`) open air/OS's share menu at the
 pointer: Copy Link (the page's address without tracking parameters), Copy
 Text, E-mail… (a new message in the desktop's mail application, mailto:)

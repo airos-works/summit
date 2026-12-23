@@ -35,7 +35,7 @@ inline const std::vector<summit::OwnConnection>& OwnConnections()
                 connection.control = "the system's location settings, and Site Permissions › Location";
                 connection.switchable = false;
             } else if (name == "feeds") {
-                connection.control = "Unfollow the feed (Feeds in the main menu)";
+                connection.control = "Unfollow the feed (Show Feeds in the menu)";
             } else if (name == "tor") {
                 connection.when = "only while a Tor window is open";
             }

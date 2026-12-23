@@ -1174,9 +1174,7 @@ BrowserWindow::BrowserWindow(bool isPrivate, bool tor)
         m_actionNoticeButtons = new QHBoxLayout;
         barLayout->addLayout(m_actionNoticeButtons);
         auto* close = new QToolButton(m_actionNotice);
-        close->setIcon(QIcon::fromTheme(QStringLiteral("window-close")));
-        if (close->icon().isNull())
-            close->setText(QStringLiteral("✕"));
+        close->setIcon(QIcon::fromTheme(QStringLiteral("window-close"), style()->standardIcon(QStyle::SP_TitleBarCloseButton)));
         close->setAutoRaise(true);
         close->setToolTip(QStringLiteral("Close"));
         close->setAccessibleName(QStringLiteral("Close"));
@@ -2009,6 +2007,16 @@ void BrowserWindow::buildMenus()
         setWindowState(windowState() ^ Qt::WindowFullScreen);
     }, "view-fullscreen");
     view->addSeparator();
+    // The toolbar button's action has the keys, which this shows, and is Stop
+    // while a page loads.
+    auto* reload = add(view, QStringLiteral("&Reload"), {}, [this] {
+        if (auto* tab = selectedTab())
+            browser().reload(*tab);
+    });
+    connect(view, &QMenu::aboutToShow, reload, [this, reload] {
+        const auto key = m_reload->shortcut().toString(QKeySequence::NativeText);
+        reload->setText(key.isEmpty() ? QStringLiteral("&Reload") : QStringLiteral("&Reload\t") + key);
+    });
     add(view, QStringLiteral("Reload Ignoring Cache"), { QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_R), QKeySequence(Qt::SHIFT | Qt::Key_F5) }, [this] {
         if (auto* tab = selectedTab())
             browser().reload(*tab, true);
