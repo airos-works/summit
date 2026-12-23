@@ -139,6 +139,7 @@ void AuthenticationPrompt::MessageReceived(BMessage* message)
             Answer(message->what == kSignIn);
             Quit();
             return;
+        case kAuthenticationAccounts: AccountsFound(*message); return;
         case kNameChanged:
             for (const auto& [user, password] : fFields.accounts) {
                 if (user == fName->Text()) {
@@ -149,6 +150,24 @@ void AuthenticationPrompt::MessageReceived(BMessage* message)
             return;
         default:
             BWindow::MessageReceived(message);
+    }
+}
+
+// The key store answered after the sheet was shown: its accounts fill in what
+// is still empty, never what the user typed.
+void AuthenticationPrompt::AccountsFound(const BMessage& message)
+{
+    const char* user = nullptr;
+    const char* password = nullptr;
+    for (int32 i = 0; message.FindString("user", i, &user) == B_OK && message.FindString("password", i, &password) == B_OK; ++i)
+        fFields.accounts.emplace_back(user, password);
+    if (fFields.failed || *fPassword->Text()) return;
+    const std::string name = fName->Text();
+    for (const auto& [saved, secret] : fFields.accounts) {
+        if (!name.empty() && name != saved) continue;
+        if (name.empty()) fName->SetText(saved.c_str());
+        fPassword->SetText(secret.c_str());
+        return;
     }
 }
 

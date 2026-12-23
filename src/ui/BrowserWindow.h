@@ -2125,11 +2125,13 @@ private:
         // origin: the site's, where Remember saves (empty for a proxy).
         std::string origin, host, realm, scheme, user;
         int32 port = 0, failures = 0;
-        bool secure = false, proxy = false, lookingUp = false;
+        bool secure = false, proxy = false, lookingUp = false, keyStoreRaised = false;
         std::vector<std::pair<std::string, std::string>> accounts;
     };
     void AuthenticationRequested(const BMessage& message);
     void AuthenticationAccounts(const BMessage& message);
+    // The key store took too long: asks without its accounts.
+    void AuthenticationLate(const BMessage& message);
     void AuthenticationAnswered(const BMessage& message);
     void ShowAuthenticationPrompt();
     // A tab closes or moves to another window: its requests go on without

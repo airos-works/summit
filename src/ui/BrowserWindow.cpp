@@ -9295,6 +9295,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
         }
         case B_WEBKIT_AUTHENTICATION_REQUESTED: AuthenticationRequested(*message); break;
         case kAuthenticationAccounts: AuthenticationAccounts(*message); break;
+        case kAuthenticationLate: AuthenticationLate(*message); break;
         case kAuthenticationAnswer: AuthenticationAnswered(*message); break;
         case B_WEBKIT_PASSKEY_REQUESTED: PasskeyRequested(*message); break;
         case kPasskeyAnswer: PasskeyAnswered(*message); break;

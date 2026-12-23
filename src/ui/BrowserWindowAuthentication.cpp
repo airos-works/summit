@@ -15,10 +15,13 @@
 #include "SharedProfile.h"
 #include "core/ExtensionPrivacy.h"
 #include "core/Profile.h"
+#include <MessageRunner.h>
+#include <Roster.h>
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
 #include <cstring>
+#include <strings.h>
 #include <thread>
 
 namespace summit {
@@ -40,6 +43,19 @@ template<typename Request> std::string AuthenticationSpace(const Request& reques
 {
     return std::string(request.proxy ? "proxy " : "") + request.host + ":" + std::to_string(request.port) + " "
         + request.scheme + " " + request.realm;
+}
+
+// How long the key store may take before the sheet is shown without it.
+constexpr bigtime_t kKeyStoreWait = 2000000;
+constexpr char kKeyStoreSignature[] = "application/x-vnd.Haiku-keystore_server";
+
+// The key store is asking the user something (to allow Summit, or the
+// keyring's password): a sheet that opened now would take what is typed.
+bool KeyStoreAsksUser()
+{
+    app_info active;
+    return be_roster->GetActiveAppInfo(&active) == B_OK
+        && !strcasecmp(active.signature, kKeyStoreSignature);
 }
 
 // The port is shown when it is not the scheme's own.
@@ -103,8 +119,33 @@ void BrowserWindow::AuthenticationRequested(const BMessage& message)
             }
             window.SendMessage(&accounts);
         }).detach();
+        // One that does not answer must not keep the question away.
+        BMessage late(kAuthenticationLate);
+        late.AddUInt64("identifier", identifier);
+        BMessageRunner::StartSending(BMessenger(this), &late, kKeyStoreWait, 1);
     }
     fAuthentications.push_back(std::move(request));
+    ShowAuthenticationPrompt();
+}
+
+void BrowserWindow::AuthenticationLate(const BMessage& message)
+{
+    const uint64 identifier = message.GetUInt64("identifier", 0);
+    auto found = std::find_if(fAuthentications.begin(), fAuthentications.end(),
+        [&](const AuthenticationRequest& request) { return request.identifier == identifier; });
+    if (found == fAuthentications.end() || !found->lookingUp) return;
+    // Its question can open behind this window, where nobody sees it: it is
+    // brought to the front once. One the user puts aside stays there.
+    if (!KeyStoreAsksUser() && IsActive() && !std::exchange(found->keyStoreRaised, true)) {
+        if (const team_id keyStore = be_roster->TeamFor(kKeyStoreSignature); keyStore >= 0 && be_roster->ActivateApp(keyStore) == B_OK)
+            snooze(50000);
+    }
+    if (KeyStoreAsksUser()) {
+        BMessageRunner::StartSending(BMessenger(this), &message, kKeyStoreWait, 1);
+        return;
+    }
+    std::fprintf(stderr, "Summit: the key store does not answer; asking for the name and password without it\n");
+    found->lookingUp = false;
     ShowAuthenticationPrompt();
 }
 
@@ -115,13 +156,24 @@ void BrowserWindow::AuthenticationAccounts(const BMessage& message)
         [&](const AuthenticationRequest& request) { return request.identifier == identifier; });
     if (found == fAuthentications.end()) return;
     found->lookingUp = false;
+    // Shown without them already (AuthenticationLate).
+    if (fAuthenticationShown == identifier && fAuthenticationPrompt.IsValid()) {
+        BMessage accounts(message);
+        fAuthenticationPrompt.SendMessage(&accounts);
+        return;
+    }
     const char* user = nullptr;
     const char* password = nullptr;
     for (int32 i = 0; message.FindString("user", i, &user) == B_OK && message.FindString("password", i, &password) == B_OK; ++i)
         found->accounts.emplace_back(user, password);
     // One saved account signs in by itself, the first time only: one the
-    // server refused is asked about.
-    if (found->accounts.size() == 1 && !found->failures) {
+    // server refused is asked about. Not while the sheet asks for the same
+    // server: its answer is this one's too.
+    const bool asking = fAuthenticationPrompt.IsValid() && std::any_of(fAuthentications.begin(), fAuthentications.end(),
+        [&](const AuthenticationRequest& request) {
+            return request.identifier == fAuthenticationShown && AuthenticationSpace(request) == AuthenticationSpace(*found);
+        });
+    if (found->accounts.size() == 1 && !found->failures && !asking) {
         const auto [savedUser, savedPassword] = found->accounts.front();
         const auto space = AuthenticationSpace(*found);
         fAuthenticationUsers[space] = savedUser;

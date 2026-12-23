@@ -18,6 +18,9 @@ constexpr uint32 kAuthenticationAnswer = 'auan';
 // The key store's accounts for a request's site, found off the window's
 // thread: "identifier", repeated "user" and "password".
 constexpr uint32 kAuthenticationAccounts = 'auac';
+// The key store has not answered for a while: "identifier". The sheet is
+// shown without it; accounts that come later go to the open sheet.
+constexpr uint32 kAuthenticationLate = 'aula';
 
 // A site's own text (a realm, an account name) as a prompt may show it: no
 // control or direction characters, cut at limit bytes with an ellipsis.
@@ -54,6 +57,7 @@ public:
 
 private:
     void Answer(bool signIn);
+    void AccountsFound(const BMessage& message);
     Fields fFields;
     BMessenger fTarget;
     BTextControl* fName = nullptr;
