@@ -107,6 +107,8 @@ install(TARGETS gstsummitaudio LIBRARY DESTINATION libexec/wpe-webkit-2.0/audio)
 if (SUMMIT_GNOME)
     # gtk4-unix-print: GtkPrintUnixDialog and GtkPrintJob (printing the PDF the engine makes).
     pkg_check_modules(SUMMIT_ADWAITA REQUIRED IMPORTED_TARGET gtk4>=4.14 gtk4-unix-print libadwaita-1>=1.5)
+    # The Picture in Picture window stays above others in an X11 session.
+    pkg_check_modules(SUMMIT_X11 IMPORTED_TARGET x11)
     add_executable(summit-gnome gnome/main.cpp gnome/BrowserWindow.cpp gnome/BrowserWindowDownloads.cpp gnome/ContainerPreferences.cpp gnome/BrowserWindowExtensions.cpp gnome/BrowserWindowShield.cpp gnome/BrowserWindowTranslate.cpp
     gnome/BrowserWindowAgent.cpp gnome/FirstRun.cpp gnome/Shortcuts.cpp
     gnome/PictureInPictureWindow.cpp gnome/Preferences.cpp gnome/SyncPreferences.cpp gnome/BrowserWindowLook.cpp gnome/BrowserWindowChrome.cpp gnome/TaskManagerWindow.cpp gnome/TileArea.cpp gnome/WebViewWidget.cpp
@@ -122,6 +124,10 @@ if (SUMMIT_GNOME)
     target_compile_definitions(summit-gnome PRIVATE SUMMIT_VERSION="${SUMMIT_VERSION}")
     target_compile_options(summit-gnome PRIVATE -Wall -Wno-unused-parameter -Wno-missing-field-initializers)
     target_link_libraries(summit-gnome PRIVATE summit_desktop PkgConfig::SUMMIT_ADWAITA)
+    if (SUMMIT_X11_FOUND)
+        target_link_libraries(summit-gnome PRIVATE PkgConfig::SUMMIT_X11)
+        target_compile_definitions(summit-gnome PRIVATE SUMMIT_HAS_X11)
+    endif ()
     install(TARGETS summit-gnome RUNTIME DESTINATION bin)
 endif ()
 

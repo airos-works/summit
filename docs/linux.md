@@ -1895,7 +1895,7 @@ and only when something changed, to the browser
 (`webkit_summit_web_view_set_picture_in_picture_handler`), with the time,
 duration, paused, volume and muted state. The window (GNOME:
 `gnome/PictureInPictureWindow.cpp`, KDE: `kde/PictureInPictureWindow.cpp`,
-above other windows where the compositor allows it) shows them and, while
+above other windows in an X11 session, and where the compositor allows it) shows them and, while
 the pointer is over it, back and forward 10 seconds, play and pause, the
 timeline (none for live streams), mute, Back to Tab and Close; Space plays
 and pauses, Escape closes. Resizing the window asks for frames of the new
