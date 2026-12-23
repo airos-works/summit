@@ -395,6 +395,10 @@ Setup puts `summit-cli.exe` beside Summit, in
 & "$env:LOCALAPPDATA\Programs\Summit\summit-cli.exe" tabs
 ```
 
+CI starts the installed program (`tests/windows/Install.ps1`): `--version`,
+`--help`, a wrong command and a call without a profile by their exit codes, and
+all commands against a server of the test's own (`CommandLineTests.exe`).
+
 Windows PowerShell 5.1 drops the double quotes inside an argument: write
 `eval "document.title + '!'"` with single quotes in the script, and the JSON of
 `call` with `\"`.

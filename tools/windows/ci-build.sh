@@ -67,7 +67,7 @@ mv "$work/$installer" "$work/SHA256SUMS" "$destination/"
 # Test these against the installed DLLs on the Windows job. Only the
 # installer and source archives go to the release.
 mkdir -p "$destination/Tests"
-cp "$root/app/"{Profile,History,Update,Signature,ExtensionArchiveInstall,CompactHeap,Scale,MP4Audio,AudioTempo,PlaybackTimer,RunLoop}Tests.exe "$destination/Tests/"
+cp "$root/app/"{Profile,History,CommandLine,Update,Signature,ExtensionArchiveInstall,CompactHeap,Scale,MP4Audio,AudioTempo,PlaybackTimer,RunLoop}Tests.exe "$destination/Tests/"
 cp "$root/app/ContextBench.exe" "$destination/Tests/"
 cp "$root/app/"{SyncVault,SyncRecords,SyncPanel,SyncService,SavedDetails}Tests.exe "$root/app/sync-webdav.exe" "$destination/Tests/"
 # Unmodified upstream tarballs and the configure command accompany the DLLs.
