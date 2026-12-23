@@ -70404,7 +70404,7 @@ index 78a2665e718954c1011ae8630c761039fba6c35e..00c5fcd0168fb46f9eb9fb260f92a50f
      {
          GLContext::ScopedGLContextCurrent scopedCurrent(*context);
 diff --git a/Source/WebCore/platform/graphics/gstreamer/VideoDecoderGStreamer.cpp b/Source/WebCore/platform/graphics/gstreamer/VideoDecoderGStreamer.cpp
-index 800be5e62513409008354f25b311296885e17739..5e0e8fcd47032681f732146b2bb2d7351ebeec5a 100644
+index 800be5e62513409008354f25b311296885e17739..2522a53a51580cb5f435943e499fd6b2e5700a86 100644
 --- a/Source/WebCore/platform/graphics/gstreamer/VideoDecoderGStreamer.cpp
 +++ b/Source/WebCore/platform/graphics/gstreamer/VideoDecoderGStreamer.cpp
 @@ -25,6 +25,7 @@
@@ -70415,7 +70415,46 @@ index 800be5e62513409008354f25b311296885e17739..5e0e8fcd47032681f732146b2bb2d735
  #include "PlatformVideoColorSpace.h"
  #include "VideoFrameContentHint.h"
  #include "VideoFrameGStreamer.h"
-@@ -193,10 +194,18 @@ GStreamerInternalVideoDecoder::GStreamerInternalVideoDecoder(const String& codec
+@@ -99,6 +100,17 @@ private:
+     const GRefPtr<GstCaps> m_chunkTimestampCaps { adoptGRef(gst_caps_new_empty_simple("timestamp/x-webkit-webcodecs-chunk")) };
+     const VideoFrame::Rotation m_rotation;
+     const bool m_isMirrored { false };
++
++#if USE(SUMMIT) && OS(ANDROID)
++    // MediaCodec's decoder can refuse a stream, for an odd size for example. A software decoder then takes over from the
++    // first key frame on. Used on the decoder queue.
++    bool replaceWithSoftwareDecoder();
++
++    const String m_codecName;
++    const VideoDecoder::Config m_config;
++    bool m_usesMediaCodec { false };
++    RefPtr<GStreamerInternalVideoDecoder> m_softwareDecoder;
++#endif
+ };
+ 
+ void GStreamerVideoDecoder::create(const String& codecName, const Config& config, CreateCallback&& callback, OutputCallback&& outputCallback)
+@@ -184,22 +196,45 @@ void GStreamerVideoDecoder::close()
+     m_internalDecoder->close();
+ }
+ 
++#if USE(SUMMIT) && OS(ANDROID)
++static bool isMediaCodecFactory(GstElementFactory* factory)
++{
++    return g_str_has_prefix(GST_OBJECT_NAME(factory), "amcviddec-");
++}
++
++#endif
++
+ GStreamerInternalVideoDecoder::GStreamerInternalVideoDecoder(const String& codecName, const VideoDecoder::Config& config, VideoDecoder::OutputCallback&& outputCallback, GRefPtr<GstElement>&& element)
+     : m_outputCallback(WTF::move(outputCallback))
+     , m_rotation(config.rotation)
+     , m_isMirrored(config.isMirrored)
++#if USE(SUMMIT) && OS(ANDROID)
++    , m_codecName(codecName.isolatedCopy())
++    , m_config(config)
++#endif
+ {
+     GST_DEBUG_OBJECT(element.get(), "Configuring decoder for codec %s", codecName);
      configureVideoDecoderForHarnessing(element);
  
  #if USE(GSTREAMER_GL)
@@ -70438,7 +70477,13 @@ index 800be5e62513409008354f25b311296885e17739..5e0e8fcd47032681f732146b2bb2d735
  #endif
  
      auto* factory = gst_element_get_factory(element.get());
-@@ -237,6 +246,11 @@ GStreamerInternalVideoDecoder::GStreamerInternalVideoDecoder(const String& codec
++#if USE(SUMMIT) && OS(ANDROID)
++    m_usesMediaCodec = isMediaCodecFactory(factory);
++#endif
+     ASCIILiteral parser;
+     if (codecName.startsWith("avc1"_s)) {
+         m_inputCaps = adoptGRef(gst_caps_new_simple("video/x-h264", "stream-format", G_TYPE_STRING, "avc", "alignment", G_TYPE_STRING, "au", nullptr));
+@@ -237,6 +272,11 @@ GStreamerInternalVideoDecoder::GStreamerInternalVideoDecoder(const String& codec
      if (config.width && config.height)
          gst_caps_set_simple(m_inputCaps.get(), "width", G_TYPE_INT, config.width, "height", G_TYPE_INT, config.height, nullptr);
  
@@ -70450,6 +70495,88 @@ index 800be5e62513409008354f25b311296885e17739..5e0e8fcd47032681f732146b2bb2d735
      m_colorSpaceFromConfig = config.colorSpace;
  
      GRefPtr<GstElement> harnessedElement;
+@@ -338,8 +378,52 @@ GStreamerInternalVideoDecoder::GStreamerInternalVideoDecoder(const String& codec
+     }));
+ }
+ 
++#if USE(SUMMIT) && OS(ANDROID)
++static GRefPtr<GstElement> createSoftwareVideoDecoder(const GstCaps* inputCaps)
++{
++    GRefPtr caps = adoptGRef(gst_caps_new_empty_simple(gst_structure_get_name(gst_caps_get_structure(inputCaps, 0))));
++    auto* factories = gst_element_factory_list_get_elements(GST_ELEMENT_FACTORY_TYPE_DECODER | GST_ELEMENT_FACTORY_TYPE_MEDIA_VIDEO, GST_RANK_MARGINAL);
++    auto* candidates = g_list_sort(gst_element_factory_list_filter(factories, caps.get(), GST_PAD_SINK, false), reinterpret_cast<GCompareFunc>(gst_plugin_feature_rank_compare_func));
++    GRefPtr<GstElement> element;
++    for (auto* item = candidates; item && !element; item = item->next) {
++        if (auto* factory = GST_ELEMENT_FACTORY_CAST(item->data); !isMediaCodecFactory(factory))
++            element = gst_element_factory_create(factory, nullptr);
++    }
++    gst_plugin_feature_list_free(candidates);
++    gst_plugin_feature_list_free(factories);
++    return element;
++}
++
++bool GStreamerInternalVideoDecoder::replaceWithSoftwareDecoder()
++{
++    if (!m_usesMediaCodec || m_outputCaps || m_isClosed)
++        return false;
++
++    auto element = createSoftwareVideoDecoder(m_inputCaps.get());
++    if (!element)
++        return false;
++
++    GST_INFO_OBJECT(m_harness->element(), "The decoder refused the stream, continuing with %" GST_PTR_FORMAT, element.get());
++    Ref decoder = create(m_codecName, m_config, [weakThis = ThreadSafeWeakPtr { *this }](auto&& result) {
++        if (RefPtr protectedThis = weakThis.get(); protectedThis && !protectedThis->m_isClosed)
++            protectedThis->m_outputCallback(WTF::move(result));
++    }, WTF::move(element));
++    if (!decoder->isConfigured())
++        return false;
++
++    gst_element_set_state(m_harness->element(), GST_STATE_NULL);
++    m_softwareDecoder = WTF::move(decoder);
++    return true;
++}
++#endif
++
+ Ref<VideoDecoder::DecodePromise> GStreamerInternalVideoDecoder::decode(VideoEncodedData&& frame)
+ {
++#if USE(SUMMIT) && OS(ANDROID)
++    if (RefPtr decoder = m_softwareDecoder)
++        return decoder->decode(WTF::move(frame));
++    VideoEncodedData sameFrame { frame.data.copyRef(), frame.isKeyFrame, frame.timestamp, frame.duration };
++#endif
+     GST_DEBUG_OBJECT(m_harness->element(), "Decoding%s frame", frame.isKeyFrame ? " key" : "");
+     auto buffer = wrapSharedBuffer(WTF::move(frame.data));
+     if (!buffer)
+@@ -359,8 +443,13 @@ Ref<VideoDecoder::DecodePromise> GStreamerInternalVideoDecoder::decode(VideoEnco
+ 
+     // FIXME: Maybe configure segment here, could be useful for reverse playback.
+     auto result = m_harness->pushSample(adoptGRef(gst_sample_new(buffer.get(), m_inputCaps.get(), nullptr, nullptr)));
+-    if (!result)
++    if (!result) {
++#if USE(SUMMIT) && OS(ANDROID)
++        if (sameFrame.isKeyFrame && replaceWithSoftwareDecoder())
++            return Ref { *m_softwareDecoder }->decode(WTF::move(sameFrame));
++#endif
+         return VideoDecoder::DecodePromise::createAndReject("Decode error"_s);
++    }
+ 
+     m_harness->processOutputSamples();
+     return VideoDecoder::DecodePromise::createAndResolve();
+@@ -373,6 +462,13 @@ void GStreamerInternalVideoDecoder::flush()
+         return;
+     }
+ 
++#if USE(SUMMIT) && OS(ANDROID)
++    if (RefPtr decoder = m_softwareDecoder) {
++        decoder->flush();
++        return;
++    }
++#endif
++
+     m_harness->reset();
+ }
+ 
 diff --git a/Source/WebCore/platform/graphics/gstreamer/VideoEncoderGStreamer.cpp b/Source/WebCore/platform/graphics/gstreamer/VideoEncoderGStreamer.cpp
 index 1ba9ab8fb26c31e53ccd767d455079bf345afd63..694426b58ad229e4f2fb9283f6d9bb0d050442e2 100644
 --- a/Source/WebCore/platform/graphics/gstreamer/VideoEncoderGStreamer.cpp
