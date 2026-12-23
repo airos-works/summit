@@ -1,5 +1,28 @@
 # Summit performance: Speedometer 3.1 baseline, where the time goes, stress test
 
+## 23 December 2026 — Clang and ThinLTO for the air/OS engine: +5.8 % (#776)
+
+The air/OS engine is built with GCC 13.3. The same source built with Clang 20,
+lld, ThinLTO and `-split-machine-functions` is faster on the X399
+(Threadripper 1950X, GTX 1070 with NVK). Speedometer 3.1, five fresh runs
+each, alternating:
+
+| Engine | Runs | Mean | Iterations 2-10 |
+| --- | --- | ---: | ---: |
+| GCC, profile trained on air/OS | 15.1, 15.0, 14.8, 14.3, 15.0 | 14.84 | 76.2 ms |
+| Clang, profile of the Linux engine | 15.7, 15.8, 15.7, 15.6, 15.7 | 15.70 | 70.8 ms |
+
+All 20 suites are faster, most of all TodoMVC-JavaScript-ES5 (-18 %),
+ES6-Webpack-Complex-DOM (-16 %) and jQuery (-15 %). `libWebKit.so` is 14 MB
+smaller, and the code used most lies together in 5 MB. The profile was not
+trained on air/OS, so one of its own may add to this.
+
+The engine's source now builds with either compiler. CI still uses GCC:
+#776 has what is left to do. For training with Clang, `SUMMIT_PROFILE_GENERATE`
+is the path of LLVM's profile runtime built for air/OS, and every process
+writes its counters to `$SUMMIT_PGO_DIR` every 10 seconds, those of
+JavaScriptCore and of WebKit apart (`wtf/ProfileCountersSummit.h`).
+
 ## 23 December 2026 — malloc fetches the next free block ahead (#771)
 
 `mi_malloc` was the largest native function on the main thread in Speedometer
