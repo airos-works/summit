@@ -226,6 +226,28 @@ hardware where the machine can:
   again on the same EGL fence. GPU painting waited on an image atlas once for
   each tile drawn from it, so after 1024 descriptors the web process hung
   (MotionMark Images, #687). The engine now waits once per context.
+- **After a lost GL context** (#852; a GPU reset, or a driver that fails): the
+  compositor makes a new context and paints the page again, as
+  [on Android](android.md) (#402). On Linux the page stayed black with
+  NVIDIA's driver, and only a part came back with Reload; with Mesa a playing
+  video turned green. Textures of the lost context were used again by their
+  numbers, which meant nothing in the new one, or another texture. Now:
+  - the texture pool drops a lost context's textures and gives none to another
+    context's group, and imported DMA-BUFs are imported again;
+  - GStreamer gets a new GL display and context. A playing video goes on
+    through new `glupload` and `glcolorconvert` elements, before its next frame
+    or the format of its first one; a paused one decodes its frame again;
+  - a WebGL canvas that does not draw again keeps its last picture. Without a
+    graphics card WebGL shares its textures with the compositor instead of
+    DMA-BUFs: it gets `webglcontextlost`, also when it does not draw again, and
+    its old context no longer deletes the new one's textures. What the page draws
+    once, in its `webglcontextrestored` handler, is shown; that first picture
+    could be dropped before.
+
+  Not repaired: a video that has ended stays empty until it is played again.
+
+  Test: `SUMMIT_TEST_CONTEXT_LOSS_AFTER_FRAMES=N`, with
+  `SUMMIT_TEST_CONTEXT_LOSS_MODE=refuse-once` to let the first new context fail.
 - **Painting without a GPU**: OpenGL then runs on the CPU as well. Skia paints
   the pages itself; only compositing goes through OpenGL. Each web process
   has one GL context fewer and compiles fewer shaders (#753).
