@@ -151,7 +151,7 @@ size_t Application::mergeWindows(Window& into)
         std::ranges::stable_partition(ids, [&](int64_t id) { return id != selected; });
         for (auto id : ids)
             if (auto* tab = tabWithID(id); tab && transfer(*tab, into, into.tabs.size(), true)) ++count;
-        // In their order again, with their groups and split views.
+        // In their order again, with their groups, folders and split views.
         std::vector<int64_t> place;
         for (const auto& tab : into.strip.tabs) if (!order.Find(tab.id)) place.push_back(tab.id);
         std::vector<int64_t> pins, others;
@@ -160,13 +160,11 @@ size_t Application::mergeWindows(Window& into)
         place.insert(place.begin() + kept, pins.begin(), pins.end());
         place.insert(place.end(), others.begin(), others.end());
         into.strip.SetOrder(place);
-        for (const auto& group : order.groups) {
-            std::vector<int64_t> members;
-            for (auto id : order.Members(group.id)) if (into.findTab(id)) members.push_back(id);
-            if (members.empty()) continue;
-            into.strip.groups.push_back(group);
-            into.strip.AddToGroup(members, group.id);
-        }
+        into.strip.groups.insert(into.strip.groups.end(), order.groups.begin(), order.groups.end());
+        into.strip.folders.insert(into.strip.folders.end(), order.folders.begin(), order.folders.end());
+        for (auto& tab : into.strip.tabs)
+            if (const auto* before = order.Find(tab.id)) tab.group = before->group, tab.folder = before->folder;
+        into.strip.Normalize();
         for (auto tiling : tilings)
             if (std::ranges::all_of(tiling.Tabs(), [&](int64_t id) { return into.findTab(id); })) {
                 tiling.id = into.nextTiling++;

@@ -105,6 +105,7 @@ class PictureInPicture;
 class MediaPanel;
 class PagePictures;
 class TabCard;
+class GroupPanel;
 class TabSwitcher;
 class LiveFolders;
 class LiveList;
@@ -251,11 +252,13 @@ struct Button {
     const wchar_t* help;
     bool enabled = true;
 };
-// A tab or a tab group's header in the strip or the sidebar.
+// A tab, a tab group's header, or in the sidebar a folder of pinned tabs.
 struct StripItem {
-    int64_t key; // the tab's id, or the group's negated
+    int64_t key; // the tab's id, or the group's or folder's negated
     RECT rect, close, audio;
-    bool group() const { return key < 0; }
+    bool folder = false;
+    int depth = 0; // groups around it, in the sidebar
+    bool group() const { return key < 0 && !folder; }
 };
 // The strip before a change, for Undo (core/ChangeStack.h).
 struct StripState {
@@ -381,6 +384,14 @@ struct Window {
     void cardDue();
     void cardChanged(int64_t tab);
     void closeCard();
+
+    // GroupPanel.cpp: the tabs of a closed group or a folder (#736).
+    static constexpr UINT_PTR panelTimer = 9;
+    std::unique_ptr<GroupPanel> panel;
+    void panelHover(int64_t key);
+    void panelDue();
+    void openPanel(int64_t key, bool focus);
+    void closePanel();
     void showDetails(Tab&);
     std::vector<int64_t> cycleIDs() const;
     bool cycleKey(const MSG&);
@@ -480,8 +491,12 @@ struct Window {
     void editPin(Tab&);
     void separateFromPin(Tab&);
     void duplicate(Tab&);
-    void group(Tab&, int64_t group = 0);
+    void group(Tab&, int64_t group = 0, int64_t parent = 0);
     void nameGroup(int64_t);
+    std::wstring groupName(int64_t) const; // "Outer / Inner"
+    std::wstring folderName(int64_t) const;
+    void nameFolder(int64_t);
+    void putInFolder(Tab&, int64_t folder);
     void closeGroup(int64_t);
     void unloadGroup(int64_t);
     // MoveTabs.cpp (#733, #734)
@@ -511,6 +526,7 @@ struct Window {
     void hideToast();
     void tabMenu(Tab&, POINT screen);
     void groupMenu(int64_t, POINT screen);
+    void folderMenu(int64_t, POINT screen);
     void stripMenu(POINT screen);
     void itemMenu(int64_t key, POINT screen);
 
@@ -580,7 +596,9 @@ struct Window {
     void paintStrip(const Painter&, const Colors&);
     void paintTab(const Painter&, const Colors&, const StripItem&, Tab&);
     void paintGroup(const Painter&, const Colors&, const StripItem&, const TabStrip::Group&);
+    void paintFolder(const Painter&, const Colors&, const StripItem&);
     const StripItem* stripHit(POINT) const;
+    int64_t stripKey(int64_t tab) const; // the item that shows it
     bool stripMouse(UINT, POINT);
     void dropPlace(POINT, bool rested = false);
     void endDrag(bool drop);

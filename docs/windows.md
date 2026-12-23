@@ -139,7 +139,16 @@ the strip is `src/core/TabStrip`.
   tab. **Edit pin…** changes its name and page, **Separate from pin** moves the page it has wandered to into a tab of
   its own. The number a mail or chat page puts in its title shows as a badge.
 * **Groups** have a name and one of nine colors. Click the header to collapse or expand; drag a tab in or out, or
-  drag the header to move all of it.
+  drag the header to move all of it. A closed group shows its header and, when one of its tabs is selected, that tab.
+* **Groups in groups** (#736), three deep: **Add to group → New group inside this one…** in a tab's menu, **Move group
+  into** in a group's, or in the vertical tabs a header dragged onto another one. The vertical tabs indent them; across
+  the top each is a group of its own called "Outer / Inner". What is done to a group (close, unload, move) is done to
+  those inside it. **Sort tabs** in a group's menu sorts its own tabs only.
+* **Folders of pinned tabs** (#736): **Move to folder** in a pinned tab's menu, or in the vertical tabs a pinned tab
+  dropped on a folder. There a folder is one tile with its first four icons; across the top its tabs stay side by side.
+* Rest the pointer on a closed group's header or a folder's tile for a panel of its tabs with a filter
+  (`windows/GroupPanel.cpp`). Clicking a folder, or Enter on it, opens it with the keyboard in the filter: the arrow
+  keys choose, Enter opens the tab, Shift+F10 has its menu.
 * **Rename tab…** (F2 in the tab strip) and **Change icon…** in a tab's menu give it a name and an emoji or one or two
   letters (#712). They stay with the tab when it goes to other pages and over a restart, the address field finds the tab
   by its name, and an empty field goes back to the page's title or the site's icon.
@@ -157,7 +166,7 @@ the strip is `src/core/TabStrip`.
 * **Preferences → Tabs → Go to the tab that already shows a link** (off, this window, all windows) counts for plain
   clicks and for links from other apps, never for private windows (#731).
 * **Move tab to new window**, **Move tab to window** (by the page each shows) and **Merge all windows** take tabs along
-  with their page, back list, groups and split views; so does dragging a tab out of the window or onto another. Tabs
+  with their page, back list, groups, folders and split views; so does dragging a tab out of the window or onto another. Tabs
   never go between ordinary, private and Tor windows (#733). Tabs that are not loaded stay so, and extensions keep
   knowing a tab by the same id: the window that gets it tells them first.
 * **Preferences → Browsing → Memory Saver** unloads the heaviest unused tabs by this computer's memory (#735, rules in

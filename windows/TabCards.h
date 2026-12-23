@@ -4,6 +4,29 @@
 
 namespace summit::win {
 
+// The window of a card or a panel at the tabs, and its place at an item.
+HWND cardWindow(const wchar_t* name, const wchar_t* title, WNDPROC, HWND owner, void* self, DWORD extra);
+void placeCard(Window&, HWND card, int64_t key, int width, int height);
+
+// A window's double-buffered painting.
+template<typename Draw> void buffered(HWND hwnd, Draw draw)
+{
+    PAINTSTRUCT ps {};
+    auto screen = BeginPaint(hwnd, &ps);
+    RECT client;
+    GetClientRect(hwnd, &client);
+    auto dc = CreateCompatibleDC(screen);
+    auto bitmap = CreateCompatibleBitmap(screen, client.right, client.bottom);
+    auto old = SelectObject(dc, bitmap);
+    SetBkMode(dc, TRANSPARENT);
+    draw(dc, client);
+    BitBlt(screen, 0, 0, client.right, client.bottom, dc, 0, 0, SRCCOPY);
+    SelectObject(dc, old);
+    DeleteObject(bitmap);
+    DeleteDC(dc);
+    EndPaint(hwnd, &ps);
+}
+
 // Small pictures of pages for the two kinds of cards. They are taken when a
 // card needs one, kept in memory only (at most 8 MB), and never taken of
 // private or Tor windows.

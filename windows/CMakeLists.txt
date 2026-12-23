@@ -88,6 +88,8 @@ target_sources(Summit PRIVATE PanelDialog.cpp DeviceTabs.cpp Import.cpp LiveFold
 # The debugging server (#738); screenshots become PNG with windowscodecs.
 target_sources(Summit PRIVATE Mcp.cpp McpTools.cpp)
 target_link_libraries(Summit PRIVATE ws2_32 windowscodecs)
+# The panel of a closed tab group or a folder of pinned tabs (#736).
+target_sources(Summit PRIVATE GroupPanel.cpp)
 # Hidden tabs and covered windows (#692); wtsapi32 tells of a locked session.
 target_sources(Summit PRIVATE Freezing.cpp StorageAccess.cpp)
 target_link_libraries(Summit PRIVATE wtsapi32)

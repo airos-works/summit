@@ -8,7 +8,7 @@
 namespace summit::win {
 namespace {
 constexpr int kSideMinimum = 150, kSideDefault = 230, kSideMaximum = 480, kSideCollapsed = 52, kSideCollapseBelow = 110;
-constexpr int kRow = 34, kTile = 40;
+constexpr int kRow = 34, kTile = 40, kIndent = 12;
 
 RECT inset(RECT r, int x, int y) { InflateRect(&r, -x, -y); return r; }
 
@@ -19,10 +19,12 @@ COLORREF groupColor(const std::string& name)
 }
 }
 
-// A collapsed group says how many tabs it hides.
+// A collapsed group says how many tabs it hides. Across the top one inside
+// another is called by both names.
 std::wstring Window::groupText(const TabStrip::Group& group) const
 {
-    auto text = group.title.empty() ? std::wstring(L"Group") : wide(group.title);
+    auto text = wide(vertical() ? group.title : strip.FullTitle(group.id));
+    if (text.empty()) text = L"Group";
     if (group.collapsed) text += L"  " + std::to_wstring(strip.Members(group.id).size());
     return text;
 }
@@ -63,17 +65,21 @@ void Window::layoutStrip()
     auto dc = GetDC(hwnd);
     Painter measure { dc };
     const auto* selected = tab();
-    struct Place { int64_t key; bool pinned; };
+    struct Place { int64_t key; bool pinned, folder = false; int depth = 0; };
     std::vector<Place> places;
-    int64_t header = 0;
+    std::vector<int64_t> folders;
     for (const auto& item : strip.tabs) {
-        const auto* owner = strip.FindGroup(item.group);
-        if (owner && owner->id != header) places.push_back({ -owner->id, false });
-        header = item.group;
-        // A collapsed group shows its header, and the selected tab.
-        if (owner && owner->collapsed && !(selected && selected->id == item.id)) continue;
-        places.push_back({ item.id, item.pinned });
+        if (!item.pinned) break;
+        // In the sidebar a folder is one tile, where its first pin is.
+        const bool folder = item.folder && vertical();
+        if (!folder) places.push_back({ item.id, true });
+        else if (std::ranges::find(folders, item.folder) == folders.end()) {
+            folders.push_back(item.folder);
+            places.push_back({ -item.folder, true, true });
+        }
     }
+    // A collapsed group shows its header, and the selected tab.
+    for (const auto& row : strip.Rows(selected ? selected->id : 0)) places.push_back({ row.header ? -row.id : row.id, false, false, row.depth });
     if (vertical()) {
         const int left = stripRect.left + px(6), right = stripRect.right - px(6);
         const int tile = px(kTile), columns = std::max(1, (right - left) / tile);
@@ -91,10 +97,10 @@ void Window::layoutStrip()
             } else {
                 if (pins) { y += tile + px(6); pins = false; }
                 const int height = px(place.key < 0 ? 28 : kRow);
-                rect = { left, y, right, y + height };
+                rect = { left + (narrow ? 0 : std::min(place.depth, summit::groups::kMaxDepth) * px(kIndent)), y, right, y + height };
                 y += height;
             }
-            StripItem item { place.key, inset(rect, 0, px(1)), {}, {} };
+            StripItem item { place.key, inset(rect, 0, px(1)), {}, {}, place.folder, place.depth };
             if (place.key > 0 && !place.pinned && !narrow) {
                 item.close = { rect.right - px(28), rect.top, rect.right - px(2), rect.bottom };
                 auto* shown = findTab(place.key);
@@ -138,7 +144,7 @@ void Window::layoutStrip()
     int scroll = std::clamp(stripScroll, 0, std::max(0, stripLength - view));
     if (std::exchange(revealSelected, false) && selected) {
         for (const auto& item : stripItems) {
-            if (item.key != selected->id) continue;
+            if (item.key != stripKey(selected->id)) continue;
             const int start = (vertical() ? item.rect.top - stripRect.top : item.rect.left - stripRect.left) + stripScroll;
             const int end = start + (vertical() ? item.rect.bottom - item.rect.top : item.rect.right - item.rect.left);
             if (start < scroll) scroll = start;
@@ -151,6 +157,12 @@ void Window::layoutStrip()
             for (RECT* r : { &item.rect, &item.close, &item.audio })
                 if (!IsRectEmpty(r)) OffsetRect(r, vertical() ? 0 : -by, vertical() ? -by : 0);
     }
+}
+
+int64_t Window::stripKey(int64_t id) const
+{
+    const auto* entry = strip.Find(id);
+    return entry && entry->folder && vertical() ? -entry->folder : id;
 }
 
 const StripItem* Window::stripHit(POINT point) const
@@ -194,6 +206,28 @@ void Window::paintGroup(const Painter& paint, const Colors& color, const StripIt
         paint.text({ chip.left + px(4), chip.top, chip.left + px(24), chip.bottom }, icons, words, group.collapsed ? L"\uE76C" : L"\uE70D");
         paint.text({ chip.left + px(28), chip.top, chip.right - px(6), chip.bottom }, smallFont, words, text.c_str(), DT_LEFT);
     } else paint.text(inset(chip, px(5), 0), smallFont, words, group.title.empty() && !group.collapsed ? L"" : text.c_str());
+}
+
+// A folder of pinned tabs: the icons of its first four.
+void Window::paintFolder(const Painter& paint, const Colors& color, const StripItem& item)
+{
+    const auto pins = strip.Pins(-item.key);
+    const bool here = tab() && std::ranges::find(pins, tab()->id) != pins.end(), hot = hoverItem == item.key, joins = drag.join == item.key;
+    const RECT area = item.rect;
+    const int size = px(12), gap = px(3), half = size + (gap + 1) / 2;
+    const int middle = (area.left + area.right) / 2, centre = (area.top + area.bottom) / 2;
+    const RECT box { middle - half - px(4), centre - half - px(4), middle + half + px(4), centre + half + px(4) };
+    if (here || hot) paint.fill(area, here ? color.bar : color.over, px(8));
+    if (here) paint.fill({ area.left, area.top + px(6), area.left + px(3), area.bottom - px(6) }, color.accent, px(1));
+    paint.fill(box, joins ? mix(color.strip, color.accent, 35) : mix(here ? color.bar : hot ? color.over : color.strip, color.ink, 12), px(6));
+    for (size_t i = 0; i < std::min<size_t>(pins.size(), 4); ++i) {
+        const int x = middle + (i % 2 ? (gap + 1) / 2 : -half), y = centre + (i / 2 ? (gap + 1) / 2 : -half);
+        auto* pin = findTab(pins[i]);
+        if (!pin) continue;
+        if (auto bitmap = icon(*pin, size)) paint.icon(bitmap, size, x, y, pin->unloaded() ? 110 : 255);
+        else paint.text({ x, y, x + size, y + size }, tinyIcons, color.soft, L"\uE80F");
+    }
+    if (joins) paint.frame(area, color.accent, px(2));
 }
 
 void Window::paintTab(const Painter& paint, const Colors& color, const StripItem& item, Tab& shown)
@@ -299,7 +333,8 @@ void Window::paintStrip(const Painter& paint, const Colors& color)
     for (const auto& item : stripItems) {
         if (!vertical() && (item.rect.right < stripRect.left || item.rect.left > stripRect.right)) continue;
         if (vertical() && (item.rect.bottom < stripRect.top || item.rect.top > stripRect.bottom)) continue;
-        if (item.group()) {
+        if (item.folder) paintFolder(paint, color, item);
+        else if (item.group()) {
             if (const auto* group = strip.FindGroup(-item.key)) paintGroup(paint, color, item, *group);
         } else if (auto* shown = findTab(item.key)) paintTab(paint, color, item, *shown);
     }
@@ -316,7 +351,7 @@ void Window::dropPlace(POINT point, bool rested)
 {
     // Over the middle of another tab for a moment: the two go side by side.
     const auto joined = std::exchange(drag.join, 0);
-    if (const auto* over = drag.key > 0 ? stripHit(point) : nullptr; over && !over->group() && over->key != drag.key && !strip.Find(over->key)->pinned) {
+    if (const auto* over = drag.key > 0 ? stripHit(point) : nullptr; over && over->key > 0 && over->key != drag.key && !strip.Find(over->key)->pinned) {
         const bool side = vertical();
         const int from = side ? over->rect.top : over->rect.left, length = side ? over->rect.bottom - over->rect.top : over->rect.right - over->rect.left;
         const int at = side ? point.y : point.x;
@@ -331,52 +366,76 @@ void Window::dropPlace(POINT point, bool rested)
     } else KillTimer(hwnd, joinTimer);
     const bool side = vertical();
     const auto* moving = drag.key > 0 ? strip.Find(drag.key) : nullptr;
+    const auto* taken = drag.key < 0 ? strip.FindGroup(-drag.key) : nullptr;
     const auto pinned = strip.PinnedCount();
+    const bool pin = moving ? moving->pinned : drag.key < 0 && !taken;
+    // A pinned tab goes into the folder it is held over.
+    if (const auto* over = moving && pin ? stripHit(point) : nullptr; over && over->folder) {
+        const int quarter = (over->rect.right - over->rect.left) / 4;
+        if (point.x >= over->rect.left + quarter && point.x < over->rect.right - quarter) {
+            drag.join = over->key;
+            drag.marker = {};
+            return;
+        }
+    }
+    // The groups a group can go into: across the top those it is in, so that
+    // it passes others whole; in the sidebar any that has room for it.
+    auto into = [&](int64_t group) {
+        if (!taken) return group;
+        for (; group; group = strip.FindGroup(group)->parent) {
+            const auto around = strip.Path(taken->parent);
+            if (std::ranges::find(around, group) != around.end() || (side && (group == taken->parent || strip.CanPutGroup(taken->id, group)))) break;
+        }
+        return group;
+    };
     size_t index = strip.tabs.size();
     int64_t group = 0;
     RECT marker {};
     const StripItem* last = nullptr;
     auto line = [&](const RECT& at, bool after) {
-        const bool tile = side && moving && moving->pinned;
-        if (side && !tile) {
+        if (side && !pin) {
             const int y = after ? at.bottom : at.top;
-            marker = { at.left, y - px(1), at.right, y + px(1) };
+            // As far in as the tabs of the group it goes into.
+            const int left = stripRect.left + px(6) + (app.profile.verticalTabsCollapsed ? 0 : int(strip.Path(group).size()) * px(kIndent));
+            marker = { left, y - px(1), at.right, y + px(1) };
         } else {
             const int x = after ? at.right : at.left;
             marker = { x - px(1), at.top + px(2), x + px(1), at.bottom - px(2) };
         }
     };
     for (const auto& item : stripItems) {
-        const auto* here = item.group() ? nullptr : strip.Find(item.key);
+        const auto* here = item.key < 0 ? nullptr : strip.Find(item.key);
         // Pins move among the pins, the others after them.
-        if (here && moving && here->pinned != moving->pinned) continue;
-        if (item.group() && moving && moving->pinned) continue;
-        if (here && drag.key < 0 && here->pinned) continue;
+        if ((item.folder || (here && here->pinned)) != pin) continue;
         last = &item;
-        const bool inRow = !side || (moving && moving->pinned);
+        const bool inRow = !side || pin;
         const int from = inRow ? item.rect.left : item.rect.top, to = inRow ? item.rect.right : item.rect.bottom;
         const int at = inRow ? point.x : point.y;
         if (inRow && side && point.y >= item.rect.bottom) continue;
         if (at >= to) continue;
         const bool after = at > (from + to) / 2;
-        line(item.rect, after);
-        if (item.group()) {
+        if (item.folder) {
+            const auto pins = strip.Pins(-item.key);
+            index = strip.Index(after ? pins.back() : pins.front()) + (after ? 1 : 0);
+        } else if (item.group()) {
             const auto members = strip.Members(-item.key);
             index = strip.Index(members.front());
-            // Right of a header is inside its group.
-            group = after ? -item.key : 0;
-            if (after && strip.FindGroup(-item.key)->collapsed) index += members.size();
+            // Right of a header is inside its group, left of it beside it.
+            const auto* header = strip.FindGroup(-item.key);
+            group = into(after ? header->id : header->parent);
+            if (after && header->collapsed) index += members.size();
         } else {
             index = strip.Index(item.key) + (after ? 1 : 0);
-            group = here->group;
+            group = into(here->group);
         }
+        line(item.rect, after);
         drag.index = index;
         drag.group = group;
         drag.marker = marker;
         return;
     }
     if (last) line(last->rect, true);
-    drag.index = moving && moving->pinned ? pinned : index;
+    drag.index = pin ? pinned : index;
     drag.group = 0;
     drag.marker = marker;
 }
@@ -388,7 +447,9 @@ void Window::endDrag(bool drop)
     hideDropPanel();
     if (!done.key && !done.resizing) return;
     if (GetCapture() == hwnd) ReleaseCapture();
-    if (done.moving && drop && !done.resizing && (done.join || done.tile)) {
+    if (done.moving && drop && !done.resizing && done.join < 0) {
+        if (auto* moved = findTab(done.key)) putInFolder(*moved, -done.join);
+    } else if (done.moving && drop && !done.resizing && (done.join || done.tile)) {
         auto* moved = findTab(done.key);
         auto* anchor = findTab(done.join ? done.join : done.tile);
         if (moved && anchor) {
@@ -403,9 +464,11 @@ void Window::endDrag(bool drop)
         // Over the page, where it cannot be a pane.
     } else if (done.moving && drop && !done.resizing) {
         auto next = strip;
-        const bool changed = done.key > 0 ? next.Drop(done.key, done.index, done.group) : next.MoveGroup(-done.key, done.index);
+        const bool folder = done.key < 0 && next.FindFolder(-done.key);
+        const bool changed = done.key > 0 ? next.Drop(done.key, done.index, done.group)
+            : folder ? next.MoveFolder(-done.key, done.index) : next.MoveGroup(-done.key, done.index, done.group);
         if (changed) {
-            changing("Move tab");
+            changing(done.key > 0 ? "Move tab" : folder ? "Move folder" : "Move group");
             strip = std::move(next);
             // Away from the tabs of its split view it leaves it.
             if (const auto* tiling = done.key > 0 ? tilingOf(done.key) : nullptr) {
@@ -484,7 +547,7 @@ bool Window::stripMouse(UINT msg, POINT point)
         drag.before = tab() ? tab()->id : 0;
         SetCapture(hwnd);
         // As in other browsers a tab comes forward when it is pressed.
-        if (!item->group()) selectTab(item->key);
+        if (item->key > 0) selectTab(item->key);
         return true;
     }
     if (msg == WM_LBUTTONUP && (drag.key || drag.resizing)) {
@@ -494,6 +557,7 @@ bool Window::stripMouse(UINT msg, POINT point)
         if (resized) app.schedule();
         else if (!moved && key < 0) {
             if (const auto* group = strip.FindGroup(-key)) collapse(group->id, !group->collapsed);
+            else if (strip.FindFolder(-key)) openPanel(key, true);
         }
         return true;
     }

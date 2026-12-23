@@ -4,6 +4,7 @@
 #include "Preferences.h"
 #include "PictureInPicture.h"
 #include "MediaPanel.h"
+#include "GroupPanel.h"
 #include "TabCards.h"
 #include "Palette.h"
 #include "core/Shortcuts.h"
@@ -250,7 +251,6 @@ void Window::select(size_t index)
     closeCard();
     if (tab()->selections.size() < 100) tab()->selections.push_back(TabUseNow());
     openerReturn.Selected(tab()->id);
-    if (const auto* group = strip.FindGroup(strip.Find(tab()->id)->group)) strip.SetCollapsed(group->id, false);
     focusKey = leftKey = 0;
     revealSelected = true;
     layout();
@@ -935,6 +935,7 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
         }
         if (w == cleanUpTimer) cleanUp();
         if (w == cardTimer) cardDue();
+        else if (w == panelTimer) panelDue();
         if (w == cycleTimer) cycleDue();
         if (w == Tab::captureTimer) {
             KillTimer(hwnd, Tab::captureTimer);
@@ -976,6 +977,7 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
             endCycle(true);
             // Its own buttons take the focus for a moment.
             if (card && !card->focused() && reinterpret_cast<HWND>(l) != card->hwnd()) closeCard();
+            if (panel && !panel->focused() && reinterpret_cast<HWND>(l) != panel->hwnd()) closePanel();
         }
         else app.checkProxy();
         if (app.extensions) app.extensions->changed(*this);
