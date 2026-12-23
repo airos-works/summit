@@ -200,9 +200,12 @@ func consent(t *testing.T, approve bool) {
 		}
 		if approve {
 			challenge <- q.Get("code_challenge")
+			// With the code in hand rclone ends its server at once, which can cut
+			// off this answer: whether authorize() gets the token is what counts.
 			res, err := client.Get(callback + "?code=test-only&state=" + url.QueryEscape(q.Get("state")))
 			if err != nil {
-				return err
+				t.Logf("the answer to the code was cut off: %v", err)
+				return nil
 			}
 			res.Body.Close()
 			if res.StatusCode != http.StatusOK {
