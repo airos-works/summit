@@ -119691,14 +119691,17 @@ index 545f3a94edb43b896ccf03d3d9e786ba14fa312d..c18fd4636d28c3b64d7ad14d0305d4bd
  
      // Used for mock testing
 diff --git a/Source/WebCore/platform/mediastream/libwebrtc/gstreamer/GStreamerVideoEncoderFactory.cpp b/Source/WebCore/platform/mediastream/libwebrtc/gstreamer/GStreamerVideoEncoderFactory.cpp
-index 273e6f4331b67f6610441f5dcb1c338db99c5cb8..bf5d793c969314c6616fc8eb745974ac6d8064cd 100644
+index 273e6f4331b67f6610441f5dcb1c338db99c5cb8..8ffe4f19984301362cbfb2708d0e6e9003a91188 100644
 --- a/Source/WebCore/platform/mediastream/libwebrtc/gstreamer/GStreamerVideoEncoderFactory.cpp
 +++ b/Source/WebCore/platform/mediastream/libwebrtc/gstreamer/GStreamerVideoEncoderFactory.cpp
-@@ -37,11 +37,15 @@
+@@ -37,11 +37,18 @@
  #include "webrtc/api/make_ref_counted.h"
  #include "webrtc/api/video_codecs/vp9_profile.h"
  #include "webrtc/modules/video_coding/codecs/vp9/include/vp9.h"
 +#if USE(SUMMIT)
++#if OS(ANDROID)
++#include "webrtc/modules/video_coding/codecs/vp8/include/vp8.h"
++#endif
 +#include "webrtc/media/engine/simulcast_encoder_adapter.h"
 +#endif
  #include "webrtc/modules/video_coding/include/video_codec_interface.h"
@@ -119710,7 +119713,7 @@ index 273e6f4331b67f6610441f5dcb1c338db99c5cb8..bf5d793c969314c6616fc8eb745974ac
  #include <wtf/Lock.h>
  #include <wtf/StdMap.h>
  #include <wtf/TZoneMallocInlines.h>
-@@ -283,11 +287,43 @@ private:
+@@ -283,11 +290,51 @@ private:
      HashMap<int64_t, uint32_t> m_rtpTimestamps;
  };
  
@@ -119742,6 +119745,14 @@ index 273e6f4331b67f6610441f5dcb1c338db99c5cb8..bf5d793c969314c6616fc8eb745974ac
 +        GST_INFO("Using VP9 P2 encoder from LibWebRTC.");
 +        return webrtc::CreateVp9Encoder(environment, { webrtc::VP9Profile::kProfile2 });
 +    }
++#if OS(ANDROID)
++    // VP8 is libwebrtc's own encoder as well: it does simulcast itself and follows a sent picture
++    // that changes its size, as when the device is turned.
++    if (format.IsSameCodec(webrtc::SdpVideoFormat::VP8())) {
++        GST_INFO("Using VP8 encoder from LibWebRTC.");
++        return webrtc::CreateVp8Encoder(environment);
++    }
++#endif
 +    // Simulcast, as libwebrtc's own factories give it: one GStreamer encoder
 +    // per stream (one for a single stream), for VP8 and H.264, which have no
 +    // simulcast of their own.
@@ -119754,7 +119765,7 @@ index 273e6f4331b67f6610441f5dcb1c338db99c5cb8..bf5d793c969314c6616fc8eb745974ac
      if (format == webrtc::SdpVideoFormat::VP9Profile0()) {
          GST_INFO("Using VP9 P0 encoder from LibWebRTC.");
          return webrtc::CreateVp9Encoder(environment, { webrtc::VP9Profile::kProfile0 });
-@@ -330,10 +366,21 @@ std::vector<webrtc::SdpVideoFormat> GStreamerVideoEncoderFactory::GetSupportedFo
+@@ -330,10 +377,21 @@ std::vector<webrtc::SdpVideoFormat> GStreamerVideoEncoderFactory::GetSupportedFo
              supportedFormats.push_back(WTF::move(format));
      }
  
