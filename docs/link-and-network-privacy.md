@@ -128,7 +128,9 @@ Node.js is installed) and `tests/PageLinksTests.cpp`.
   site data, Downloads list. History and the downloads list go at once; the
   engine's data is waited for within the quit (0.8 s at most, inside the
   ~1.3 s budget) and otherwise finished at the next start
-  (`clear-on-quit.json` in the profile records what is left).
+  (`clear-on-quit.json` in the profile records what is left). This is air/OS's;
+  on Linux *Browsing history* leaves the form values, which have a Clear of
+  their own and may sync.
 - **Forget sites when their last tab closes, except:** the list of sites kept
   signed in (also set from a site's shield panel). A site's cookies, storage
   and cache are removed 30 seconds after its last tab closed; a tab of it

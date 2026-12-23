@@ -2325,8 +2325,8 @@ std::string Browser::open(WPEDisplay* display)
     // Last run's temporary containers go; those the session uses are made
     // again (#634). Before the session's windows.
     prepareTemporaryContainers();
-    // What the last quit could not finish clearing (#328).
-    resumeQuitClearing();
+    // What the last run was to clear when it quit (#328, #819).
+    clearLeftOver();
     scheduleUpdateCheck(true);
     // A connection this version added stays off until the user answers in
     // Preferences › Privacy (#625); the first window says so once.
@@ -2708,8 +2708,11 @@ std::string Browser::homeUrl() const
 
 void Browser::saveProfile()
 {
-    if (fProfileWritable)
-        fWriter.Schedule(fProfile, fProfilePath);
+    if (!fProfileWritable)
+        return;
+    if (fQuitNote)
+        fQuitNote->Keep(fProfile);
+    fWriter.Schedule(fProfile, fProfilePath);
 }
 
 void Browser::saveAndScrub(const std::function<void(summit::Profile&)>& removal)
@@ -7891,15 +7894,18 @@ void Browser::removeAllSavedPermissions()
 
 // The lists of a new profile, or of one after an update, are put in place while
 // the first pages already load (#858). Such a page waits here with its decision
-// not yet made, and then goes through decide-policy as it would have.
+// not yet made, and then goes through decide-policy as it would have. So does
+// every page while what the last run left over is cleared (#819).
 bool Browser::holdForLists(Tab& tab, WebKitWebView* view, WebKitPolicyDecision* decision, PolicyHandler decide)
 {
     constexpr int64_t kStart = 10000; // a first page later than this does not wait
-    if (fListsWaitOver)
-        return false;
-    if (!fProtections || !fProtections->pagesWaitForLists() || (!fListsWaitSince && NowMs() - fStartedAt > kStart)) {
-        fListsWaitOver = fHeld.empty();
-        return false;
+    if (!fHoldForClearing) {
+        if (fListsWaitOver)
+            return false;
+        if (!fProtections || !fProtections->pagesWaitForLists() || (!fListsWaitSince && NowMs() - fStartedAt > kStart)) {
+            fListsWaitOver = fHeld.empty();
+            return false;
+        }
     }
     auto* action = webkit_navigation_policy_decision_get_navigation_action(WEBKIT_NAVIGATION_POLICY_DECISION(decision));
     auto* frame = webkit_navigation_action_get_target_frame_info(action);
@@ -7907,7 +7913,7 @@ bool Browser::holdForLists(Tab& tab, WebKitWebView* view, WebKitPolicyDecision* 
     if (!target || (frame && !webkit_frame_info_is_main_frame(frame)) || (!g_str_has_prefix(target, "https://") && !g_str_has_prefix(target, "http://")))
         return false;
     // A site whose blocker is off, with its subdomains as in the engine.
-    if (!tab.unrecorded()) {
+    if (!fHoldForClearing && !tab.unrecorded()) {
         const auto off = fProfile.BlockerSitesOff();
         for (std::string host = summit::CrossSiteCookieSite(target); !host.empty();) {
             if (off.count(host))
@@ -7925,7 +7931,12 @@ bool Browser::holdForLists(Tab& tab, WebKitWebView* view, WebKitPolicyDecision* 
         fHeldTimer = g_timeout_add(5, [](gpointer) -> gboolean {
             auto& browser = Browser::shared();
             const int64_t waited = NowMs() - browser.fListsWaitSince;
-            const bool ready = summit::ContentBlockerService::Shared().ListsReady();
+            // Ten seconds at most, for an engine that does not answer.
+            if (browser.fHoldForClearing && waited < 10000)
+                return G_SOURCE_CONTINUE;
+            browser.fHoldForClearing = false;
+            const bool ready = !browser.fProtections || !browser.fProtections->pagesWaitForLists()
+                || summit::ContentBlockerService::Shared().ListsReady();
             // The service says ready on its own thread; the engine takes the
             // lists on this one. So a turn later.
             if (waited < 2000 && !(ready && std::exchange(browser.fListsSeenReady, ready)))
@@ -8147,48 +8158,44 @@ void Browser::forgetSite(const std::string& site)
     saveAndScrub(forget);
 }
 
-void Browser::clearOnQuit()
+void Browser::clearChosen(const summit::quitclearing::Work& work, std::function<void()> done)
 {
-    if (fQuitCleared)
-        return;
-    fQuitCleared = true;
-    const auto choices = fProfile.clearOnQuit;
-    if (choices.empty())
-        return;
     std::function<void(summit::Profile&)> removal;
-    if (choices.contains("history")) {
+    if (work.Has("history")) {
         removal = historyRemoval(0);
         removal(fProfile);
         fSinceLastVisit->forgetAll();
         fProtections->forgetStatisticsSince(0);
     }
-    if (choices.contains("downloads"))
+    if (work.Has("downloads"))
         fDownloads->clear();
     if (removal)
         saveAndScrub(removal);
     else
         saveProfile();
-    const unsigned types = DataTypes(choices.contains("cookies"), choices.contains("cache"));
-    if (!types)
-        return;
     // Sites kept signed in keep their cookies and data.
-    std::set<std::string> kept;
-    for (const auto& [site, shields] : fProfile.siteShields) {
-        if (shields.keepSignedIn)
-            kept.insert(site);
-    }
-    // Written first: what the engine has not finished when Summit is gone
-    // is cleared at the next start.
-    const auto pending = fConfigDir / "clear-on-quit.json";
-    {
-        std::ofstream file(pending, std::ios::binary | std::ios::trunc);
-        file << nlohmann::json { { "types", types }, { "kept", kept } }.dump();
-    }
+    if (const unsigned types = DataTypes(work.Has("cookies"), work.Has("cache")))
+        clearWebsiteData(types, work.kept, { }, std::move(done));
+    else
+        done();
+}
+
+void Browser::clearOnQuit()
+{
+    if (std::exchange(fQuitCleared, true))
+        return;
+    const auto work = summit::quitclearing::WorkOf(fProfile);
+    if (work.choices.empty())
+        return;
+    // What the engine has not finished when Summit is gone is cleared at the
+    // next start, and so is what this start still clears.
+    if (fQuitNote)
+        fQuitNote->Keep(fProfile);
     auto finished = std::make_shared<bool>(false);
-    clearWebsiteData(types, kept, { }, [finished, pending] {
+    clearChosen(work, [this, finished, whole = !fLeftOver] {
         *finished = true;
-        std::error_code ignored;
-        std::filesystem::remove(pending, ignored);
+        if (fQuitNote && whole)
+            fQuitNote->End();
     });
     // Up to two seconds for the network process.
     const int64_t deadline = NowMs() + 2000;
@@ -8200,30 +8207,37 @@ void Browser::clearOnQuit()
         g_message("Summit: website data is cleared at the next start");
 }
 
-void Browser::resumeQuitClearing()
+// What is to be cleared when Summit quits is noted while it runs: after a
+// crash or a kill the next start clears it, before its first page (#819).
+void Browser::clearLeftOver()
 {
-    const auto pending = fConfigDir / "clear-on-quit.json";
-    std::ifstream file(pending, std::ios::binary);
-    if (!file)
+    if (!fProfileWritable)
         return;
-    std::stringstream text;
-    text << file.rdbuf();
-    auto json = nlohmann::json::parse(text.str(), nullptr, false);
-    const unsigned types = json.is_object() ? json.value("types", 0u) & static_cast<unsigned>(WEBKIT_WEBSITE_DATA_ALL) : 0u;
-    std::set<std::string> kept;
-    if (json.is_object() && json.contains("kept") && json["kept"].is_array()) {
-        for (const auto& site : json["kept"])
-            if (site.is_string())
-                kept.insert(site.get<std::string>());
+    const auto path = fConfigDir / "clear-on-quit.json";
+    // A version before #819 noted only the engine's types.
+    if (std::ifstream file(path, std::ios::binary); file) {
+        const auto old = nlohmann::json::parse(file, nullptr, false);
+        file.close();
+        if (old.is_object() && old.contains("types") && old["types"].is_number_unsigned()) {
+            const auto types = old["types"].get<unsigned>();
+            auto choices = nlohmann::json::array();
+            if (types & WEBKIT_WEBSITE_DATA_COOKIES)
+                choices.push_back("cookies");
+            if (types & WEBKIT_WEBSITE_DATA_DISK_CACHE)
+                choices.push_back("cache");
+            std::ofstream(path, std::ios::binary | std::ios::trunc)
+                << nlohmann::json { { "choices", choices }, { "kept", old.value("kept", nlohmann::json::array()) } }.dump();
+        }
     }
-    if (!types) {
-        std::error_code ignored;
-        std::filesystem::remove(pending, ignored);
+    fQuitNote = std::make_unique<summit::quitclearing::Note>(path);
+    const auto left = fQuitNote->Begin(fProfile);
+    if (!left)
         return;
-    }
-    clearWebsiteData(types, kept, { }, [pending] {
-        std::error_code ignored;
-        std::filesystem::remove(pending, ignored);
+    g_message("Summit: clearing what the last run was to clear when it quit");
+    fLeftOver = fHoldForClearing = true;
+    clearChosen(*left, [this] {
+        fLeftOver = fHoldForClearing = false;
+        fQuitNote->Cleared(fProfile);
     });
 }
 

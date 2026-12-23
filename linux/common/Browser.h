@@ -59,6 +59,7 @@
 #include "core/PageProtections.h"
 #include "core/Profile.h"
 #include "core/ProfileWriter.h"
+#include "core/QuitClearing.h"
 
 #include <wpe/webkit.h>
 
@@ -2350,10 +2351,14 @@ private:
     std::set<std::string> fHardenedSites;
     std::set<std::string> fFamiliarHosts;
     // When Summit quits (#328): the profile's clearOnQuit choices; the
-    // website data part waits for the engine briefly and is finished at the
-    // next start when it could not (clear-on-quit.json).
+    // website data part waits for the engine briefly. What was not cleared
+    // then, or after a crash all of it, goes at the next start (#819,
+    // QuitClearing.h).
     void clearOnQuit();
-    void resumeQuitClearing();
+    void clearLeftOver();
+    void clearChosen(const summit::quitclearing::Work&, std::function<void()> done);
+    std::unique_ptr<summit::quitclearing::Note> fQuitNote;
+    bool fLeftOver = false, fHoldForClearing = false; // under way; pages wait for it
     void clearWebsiteData(unsigned types, std::set<std::string> kept, std::vector<std::string> sites, std::function<void()> done);
     void clearWebsiteDataOf(WebKitNetworkSession*, unsigned types, std::set<std::string> kept, std::vector<std::string> sites, std::function<void()> done);
     bool fQuitCleared = false;

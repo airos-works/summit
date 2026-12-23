@@ -588,8 +588,10 @@ certificate exceptions and bounce tracking protection.
   `linux/kde/ConfirmLoss.h`). A single bookmark goes without a question.
 - **When Summit quits, clear** (Preferences › Privacy): history, cookies and
   website data, cache, the downloads list. Quitting waits up to two seconds for
-  the network process; what it could not finish is cleared at the next start
-  (`clear-on-quit.json`). Logging out (SIGTERM), SIGINT and SIGHUP quit as Quit
+  the network process. `clear-on-quit.json` beside the profile notes the choices
+  while Summit runs, so what was not cleared, after a crash or a kill all of it
+  (#819, `src/core/QuitClearing.h`), goes at the next start: pages wait for
+  that, ten seconds at most. Logging out (SIGTERM), SIGINT and SIGHUP quit as Quit
   does.
 - **Logging out of GNOME** (#842, `linux/common/SessionEnd.cpp`): the display
   can be gone before SIGTERM comes, and changes are saved up to two seconds
