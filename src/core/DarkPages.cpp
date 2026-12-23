@@ -11,7 +11,7 @@ const char* const kScript = R"js((() => {
 if (globalThis.summitDarkPages) return;
 const handler = globalThis.webkit && webkit.messageHandlers && webkit.messageHandlers.summitDarkPages;
 if (!handler || !/^https?:$/.test(location.protocol)) return;
-const root = document.documentElement, name = 'data-summit-dark';
+const root = document.documentElement, name = 'data-page-colors';
 if (!root || root.namespaceURI !== 'http://www.w3.org/1999/xhtml') return;
 let sent = null, timer = 0, stopped = false;
 const linear = (value) => value <= .04045 ? value / 12.92 : ((value + .055) / 1.055) ** 2.4;
@@ -39,7 +39,7 @@ const canvas = () => {
   return /\bdark\b/.test(getComputedStyle(root).colorScheme) && matchMedia('(prefers-color-scheme: dark)').matches ? 0 : 1;
 };
 // Whether the style is on this page.
-const styled = () => getComputedStyle(root).getPropertyValue('--summit-dark-page').trim() === '1';
+const styled = () => getComputedStyle(root).getPropertyValue('--page-colors-turned').trim() === '1';
 let short = false;
 const isDark = () => {
   const width = root.clientWidth || innerWidth, height = innerHeight, under = canvas();
@@ -383,12 +383,12 @@ std::string StyleSheet()
     // The marks of the script. They hold in the shadow trees of components
     // too, where a selector from the root does not reach. In a part that
     // keeps its colours the fields do as well.
-    return "@media (prefers-color-scheme: dark) {\n" + DarkPageRules(":root:not([data-summit-dark=\"off\"])")
-        + ":root:not([data-summit-dark=\"off\"]) { --summit-dark-page: 1; }\n"
-          "[data-summit-dark=\"keep\"] { -apple-color-filter: none !important; }\n"
-          "[data-summit-dark=\"turn\"] { -apple-color-filter: apple-invert-lightness() !important; }\n"
-          ":is(input, textarea, select)[data-summit-dark=\"turn\"] { color-scheme: dark; }\n"
-          "[data-summit-dark=\"keep\"] :is(input, textarea, select, button):not([data-summit-dark=\"turn\"], [data-summit-dark=\"turn\"] *) { color-scheme: inherit; }\n"
+    return "@media (prefers-color-scheme: dark) {\n" + DarkPageRules(":root:not([data-page-colors=\"off\"])")
+        + ":root:not([data-page-colors=\"off\"]) { --page-colors-turned: 1; }\n"
+          "[data-page-colors=\"keep\"] { -apple-color-filter: none !important; }\n"
+          "[data-page-colors=\"turn\"] { -apple-color-filter: apple-invert-lightness() !important; }\n"
+          ":is(input, textarea, select)[data-page-colors=\"turn\"] { color-scheme: dark; }\n"
+          "[data-page-colors=\"keep\"] :is(input, textarea, select, button):not([data-page-colors=\"turn\"], [data-page-colors=\"turn\"] *) { color-scheme: inherit; }\n"
           "}\n";
 }
 

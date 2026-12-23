@@ -119,7 +119,7 @@ appearance, sites that stay light get the dark style of Page Tweaks above.
   history and Forget This Site remove it. It is never synced.
   A page of the browser's own about an address that did not load says nothing
   about its site: Linux marks these with `data-summit-page` on the root element.
-- A dark page of a light site is left alone (`data-summit-dark="off"` on its root
+- A dark page of a light site is left alone (`data-page-colors="off"` on its root
   element); three in a row make it a dark site.
 - Private windows start with nothing remembered, since a page can find out that
   it is painted dark and so that it was visited before. Tor windows never do it.
@@ -127,7 +127,7 @@ appearance, sites that stay light get the dark style of Page Tweaks above.
 - The style turns the lightness of every colour, so a part that is dark by
   itself (a dark head or menu, the shade behind a dialog) would become light, and
   text over a picture hard to read. The script marks such parts
-  (`data-summit-dark="keep"`) and the light parts in them (`"turn"`), and the
+  (`data-page-colors="keep"`) and the light parts in them (`"turn"`), and the
   style follows the marks. It looks only at what is near the view, before the
   first paint on known sites, then after loading, scrolling, a click, a new size
   or an addition by the page, less often while nothing changes. A pass took 2 to 26 ms

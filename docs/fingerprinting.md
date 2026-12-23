@@ -527,9 +527,18 @@ or key the engine knows of.
 GNOME and KDE do the same (`linux/common/PictureInPicture.cpp`): Picture in
 Picture's handler is in the world of Automatic Picture in Picture, and Page
 Tweaks and Save as Text run in worlds of their own. Only Allow Copy stays in
-the page's world, without a name. Tor windows run no Page Tweaks. Not hidden
-yet, on every platform: the attribute `data-summit-dark` that Dark Pages puts
-on a part of a page that is dark already.
+the page's world, without a name. Tor windows run no Page Tweaks. The card on
+store pages has no attribute; what it remembers is in the world it runs in.
+
+Dark Pages needs marks a style sheet can match, and its sheet is made before
+the page is known, so they are the same on every page: the attribute
+`data-page-colors` on parts of a page that keep their colours, and the custom
+property `--page-colors-turned`, by which the script finds that the style is
+there (the engine gives out no computed value for the colour filter). They do
+not name the browser, but a page that looks for them finds them. Names made
+anew for each start would be worse: two sites could compare them. In any case
+a page can see that its colours were changed: a root without a background
+computes to white, and links without a colour to plain blue.
 
 Still visible: `toString` of those functions, the stack of what is passed to
 `open()`, an event the video controls send, and the attribute that marks a
@@ -559,8 +568,8 @@ Automatic Picture in Picture, while it plays). Those need the engine.
   repeats it after a feature was used. It is the same page for every platform.
   A run counts only if it can fail: set `window.__summitTest = 1` in the page's
   console and look again, which must give one more mark. Known marks (#789):
-  Dark Pages' custom property `--summit-dark-page` and its `data-summit-dark`
-  attributes, and `data-summit-pip` on a video that plays while automatic
+  Dark Pages' custom property `--page-colors-turned` and its `data-page-colors`
+  attributes (without the browser's name, #789), and `data-summit-pip` on a video that plays while automatic
   Picture in Picture is on. The page itself has nothing Dark Pages marks, so
   try that one on a site too.
 
