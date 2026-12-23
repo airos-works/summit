@@ -61,11 +61,17 @@ void present(Window& window)
 std::string withoutRedirector(const std::string& url) { return linkRules().Debounce(url, false).value_or(url); }
 }
 
+// Names of another device's: Summit for Windows has no profiles, containers or
+// spaces. As if the rule were not there, except that a link meant for a
+// private window never opens in an ordinary one (#715).
+static bool elsewhere(const routing::Decision& decision)
+{
+    return decision.target != routing::Target::PrivateWindow && !(decision.profile + decision.container + decision.space).empty();
+}
+
 bool Application::openRouted(const std::string& url, const routing::Decision& decision, Tab* from, bool select)
 {
-    // Names of another device's: Summit for Windows has no profiles,
-    // containers or spaces. As if the rule were not there.
-    if (!decision.profile.empty() || !decision.container.empty() || !decision.space.empty()) return false;
+    if (elsewhere(decision)) return false;
     switch (decision.target) {
     case routing::Target::Default: return false;
     // A link followed in a page opens in a tab anyway.
@@ -85,7 +91,7 @@ bool Application::openRouted(const std::string& url, const routing::Decision& de
         auto* window = open(decision.target == routing::Target::PrivateWindow, &session);
         if (window && !select && from) SetForegroundWindow(from->window.hwnd);
         else if (window) present(*window);
-        return window;
+        return window || decision.target == routing::Target::PrivateWindow;
     }
     }
     return false;
@@ -105,7 +111,7 @@ bool Application::routeFollowed(Tab& tab, const std::string& url, bool select)
     if (linkprivacy::SameSite(address, tab.record.url)) return false;
     const auto decision = routing::Route(profile.linkRouting, { address, "", false });
     if (decision.rule < 0 || decision.target == routing::Target::Default || decision.target == routing::Target::Tab
-        || !(decision.profile + decision.container + decision.space).empty()) return false;
+        || elsewhere(decision)) return false;
     // Not a window from inside the engine's question.
     onMain([this, id = tab.id, address, decision, select] {
         if (auto* from = tabWithID(id)) openRouted(address, decision, from, select);

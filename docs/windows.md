@@ -281,7 +281,8 @@ line there, and its keys follow the registry and the profile (`src/core/Shortcut
   C API does not tell a redirect, so one is taken for it when it comes while a page is on its way and nothing was pressed
   since.
 * Windows does not say which application a link comes from, and Summit has no profiles, containers or spaces here. Rules
-  from another device that name one are kept, shown with the name, and leave the link where it would open anyway.
+  from another device that name one are kept, shown with the name, and leave the link where it would open anyway. One
+  for a private window opens it there whatever else it names.
 
 A small window (#716) has one page and its address, without tabs: **New small window** (Ctrl+Alt+N) in the Summit menu
 to search from, **Open in small window** in a tab's menu, **Open Link in Small Window** in a page's. What it opens in a
