@@ -37,6 +37,11 @@ const maxFiles = 512
 var (
 	vaultID    = regexp.MustCompile("^[a-f0-9]{64}$")
 	objectName = regexp.MustCompile("^(vault|[a-f0-9]{32}-[a-f0-9]{16})$")
+	// The addresses in an error's text: a vault's name or a port can hold any
+	// digits, and a host any word.
+	addresses  = regexp.MustCompile(`https?://[^\s"]+|\blookup \S+`)
+	refused    = regexp.MustCompile(`(^|[^\w.:-])(401|403)\b`)
+	tooMany    = regexp.MustCompile(`(^|[^\w.:-])429\b`)
 	badRequest = errors.New("invalid input")
 	badListing = errors.New("invalid vault listing")
 	exists     = errors.New("already exists")
@@ -407,17 +412,18 @@ func errorCode(err error) string {
 	case errors.Is(err, fs.ErrorObjectNotFound):
 		return "missing"
 	}
-	s := strings.ToLower(err.Error())
+	text := strings.ToLower(err.Error())
+	s := addresses.ReplaceAllString(text, "")
 	switch {
 	// Before the storage's own refusals: a proxy's "Proxy Authentication
 	// Required" and SOCKS's "authentication failed" are not about the account.
 	case strings.Contains(s, "proxyconnect") || strings.Contains(s, "proxy authentication required") || strings.Contains(s, "socks connect"):
 		return "proxy"
-	case strings.Contains(s, "429") || strings.Contains(s, "rate limit"):
+	case tooMany.MatchString(s) || strings.Contains(s, "rate limit"):
 		return "busy"
-	case strings.Contains(s, "drive.proton.me"):
+	case strings.Contains(text, "drive.proton.me"):
 		return "activate"
-	case strings.Contains(s, "401") || strings.Contains(s, "403") || strings.Contains(s, "unauthorized") ||
+	case refused.MatchString(s) || strings.Contains(s, "unauthorized") ||
 		strings.Contains(s, "invalid_grant") || strings.Contains(s, "login") || strings.Contains(s, "authentication"):
 		return "signin"
 	case strings.Contains(s, "certificate"):

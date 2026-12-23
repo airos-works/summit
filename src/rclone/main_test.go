@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -259,5 +260,30 @@ func TestIsolation(t *testing.T) {
 	}
 	if s.session()["pass"] == "" {
 		t.Error("empty password was not obscured")
+	}
+}
+
+// Only what the storage said counts, not the digits and words of its address.
+func TestErrorCode(t *testing.T) {
+	for text, want := range map[string]string{
+		`Propfind "https://dav.test:54013/dav/a401bc": dial tcp 127.0.0.1:54013: connect: connection refused`: "unavailable",
+		`Propfind "https://dav.test/dav/0a4293": dial tcp: lookup login.test: no such host`:                   "unavailable",
+		`Get "https://login.test/403/": dial tcp [::1]:40301: i/o timeout`:                                    "unavailable",
+		`write tcp 10.0.0.2:401->10.0.0.3:443: broken pipe`:                                                   "unavailable",
+		`Get "https://authentication.test/": tls: failed to verify certificate`:                               "certificate",
+		`read metadata failed: 401 Unauthorized`:                                                              "signin",
+		`googleapi: Error 403: The user has no access, forbidden`:                                             "signin",
+		`HTTP error 403 (403 Forbidden) returned body: ""`:                                                    "signin",
+		`401 POST https://mail.test/api: Invalid access token (Code=401, Status=401)`:                         "signin",
+		`oauth2: "invalid_grant" "Token has been expired or revoked."`:                                        "signin",
+		`couldn't initialize a new proton drive instance: incorrect login credentials`:                        "signin",
+		`googleapi: Error 429: Quota exceeded, rateLimitExceeded`:                                             "busy",
+		`HTTP error 429 (429 Too Many Requests)`:                                                              "busy",
+		`please open https://drive.proton.me once`:                                                            "activate",
+		`Propfind "https://dav.test/": proxyconnect tcp: dial tcp 127.0.0.1:4010: connection refused`:         "proxy",
+	} {
+		if got := errorCode(errors.New(text)); got != want {
+			t.Errorf("%q: %q, expected %q", text, got, want)
+		}
 	}
 }
