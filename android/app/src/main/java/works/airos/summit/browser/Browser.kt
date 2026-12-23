@@ -1422,7 +1422,7 @@ class Browser private constructor(private val appContext: Context) {
         if (privacy.pageNavigation(tab, page, url, request.method, request.isForMainFrame, request.hasGesture(),
             request.isRedirect)) return true
         if (request.isForMainFrame && request.method == "GET" && signIns.followed(tab, url)) return true
-        return extensions.storeOfferChosen(tab, url)
+        return extensions.storeOfferChosen(tab, url) || externalLinks.own(url)
       }
 
       override fun doUpdateVisitedHistory(page: WebPage, url: String, isReload: Boolean) {

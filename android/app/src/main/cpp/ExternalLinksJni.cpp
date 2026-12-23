@@ -52,6 +52,11 @@ links::Request RequestOf(const json& value)
 
 #define LINKS_JNI(ret, name) extern "C" JNIEXPORT ret JNICALL Java_works_airos_summit_browser_ExternalLinksNative_##name
 
+LINKS_JNI(jboolean, own)(JNIEnv* env, jclass, jbyteArray address)
+{
+    return links::Own(ToString(env, address));
+}
+
 // Null for an address that a page loads. Else {url, scheme, package, web}: the
 // address as an app gets it, empty when none may; the web page to load when no
 // app takes it.
