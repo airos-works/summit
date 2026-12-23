@@ -1,5 +1,16 @@
 # Summit performance: Speedometer 3.1 baseline, where the time goes, stress test
 
+## 23 December 2026 — malloc fetches the next free block ahead (#771)
+
+`mi_malloc` was the largest native function on the main thread in Speedometer
+3.1, 5.5 % by itself. It reads the link to the next free block from the block it
+hands out, and the caller then writes that block; after a sweep neither is in
+the cache. It now prefetches the next block of that size while handing out this
+one (`SUMMIT_MIMALLOC_PREFETCH`, on by default).
+
+X399, eight runs each, alternating: 14.68 before, 14.94 after. All 20 suites are
+faster, by 0.6 to 4.1 %. Not measured on ARM.
+
 ## 23 December 2026 — mimalloc gives back only what stays unused (#765)
 
 mimalloc hands free memory back to the system one second after it was freed.
