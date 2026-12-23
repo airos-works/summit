@@ -33,7 +33,8 @@ geometry. The matching original drawing is `docs/summit-icon.png`; `app.svg`
 is the supplied editable SVG tracing. The app and Deskbar launcher both use
 the HVIF resource.
 
-Android and Linux use `launcher.png`. After replacing it, run
+Android, Linux and Windows use `launcher.png`. After replacing it, run
 `python3 tools/android/make-launcher-icon.py` with Pillow installed and
 check in the generated Android icons. Linux packaging generates the GNOME
-and KDE icon sizes directly from the PNG.
+and KDE icon sizes directly from the PNG. For Windows, run
+`tools\windows\make-icon.ps1` on Windows and check in `windows/Summit.ico`.
