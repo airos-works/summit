@@ -241,6 +241,8 @@ void Window::select(size_t index)
     dismiss();
     if (tab() && index != active) {
         tab()->lastUsed = TabUseNow();
+        // Before the other page shows, and not for a pane that stays beside it.
+        if (const auto* tiling = tilingOf(tab()->id); !drag.key && !minimized && (!tiling || tiling != tilingOf(tabs[index]->id))) app.tools->left(*tab());
         if (fullscreenTab) toggleFullscreen();
         closeFind();
     }
@@ -268,8 +270,9 @@ void Window::select(size_t index)
                 tile->lastUsed = TabUseNow();
                 if (tile->unloaded()) tile->load();
             }
-    // Looking at the page again brings its video back.
-    if (selected->popped && !drag.key) app.pip->end();
+    // Looking at the page again brings its video back, unless the person put
+    // it in the window: then the tab says where it is.
+    if (!drag.key) app.tools->shown(*selected);
     showPages();
     if (app.extensions) app.extensions->changed(*this);
     // Hiding the other page can give the address field the focus: it still has

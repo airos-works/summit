@@ -345,7 +345,7 @@ The Summit menu's **Page** has what can be done with the page shown (#745).
 Ctrl+comma, **Preferences…** in the toolbar menu or a settings row of the address field opens the window (#746). It
 has the sections of the other desktops for what Windows has: General, Search (default and private engine, !bangs, your
 own engines), Tabs, Browsing (the toolbar that hides while scrolling, the
-Search button at selected text, dark pages, text size, text cursor, reduced motion, more contrast), Privacy (blocker and
+Search button at selected text, dark pages, automatic Picture in Picture, text size, text cursor, reduced motion, more contrast), Privacy (blocker and
 its exceptions, WebRTC), Network (proxy, Tor bridges), Sites (autoplay, permission answers, muted sites and zoom levels), Languages, Sign-ins and sync,
 Since Last Visit, Shortcuts, History and data, Compatibility, and Developer. A change counts at once.
 

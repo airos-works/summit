@@ -337,6 +337,11 @@ HWND Tab::keys() const { return popped ? window.hwnd : child; }
 void Tab::show(bool on)
 {
     if (!view || popped) return;
+    if (!on && !failed && window.app.pip && window.app.pip->waiting(*this)) {
+        // Left behind the other page until its video is out (#719).
+        SetWindowPos(child, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        return;
+    }
     visible = on && !failed;
     WKViewSetIsInWindow(view.get(), visible);
     if (visible) resized(window.frameOf(*this));

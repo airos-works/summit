@@ -14,17 +14,20 @@ index 3a9accaedd..e482c66e01 100644
      }
  
 diff --git a/Source/WebKit/UIProcess/API/C/WKUserContentControllerRef.cpp b/Source/WebKit/UIProcess/API/C/WKUserContentControllerRef.cpp
-index a8c7639601..24e11e9341 100644
+index a8c7639..abe4b07 100644
 --- a/Source/WebKit/UIProcess/API/C/WKUserContentControllerRef.cpp
 +++ b/Source/WebKit/UIProcess/API/C/WKUserContentControllerRef.cpp
-@@ -42,6 +42,14 @@
+@@ -42,6 +42,17 @@
  #include "WebScriptMessageHandler.h"
  #include "WebUserContentControllerProxy.h"
  #include <wtf/TZoneMallocInlines.h>
 +#if USE(SUMMIT) && PLATFORM(WIN)
 +#include "APIUserStyleSheet.h"
++#include "RunJavaScriptParameters.h"
++#include "TransferString.h"
 +#include <WebCore/Color.h>
 +#include <WebCore/ColorTypes.h>
++#include <WebCore/RunJavaScriptParameters.h>
 +#include <wtf/HashMap.h>
 +#include <wtf/NeverDestroyed.h>
 +#include <wtf/text/StringHash.h>
@@ -32,7 +35,7 @@ index a8c7639601..24e11e9341 100644
  
  using namespace WebKit;
  
-@@ -138,6 +146,71 @@ extern "C" WK_EXPORT void WKSummitAddDetailsScript(WKUserContentControllerRef co
+@@ -138,6 +149,99 @@ extern "C" WK_EXPORT void WKSummitAddDetailsScript(WKUserContentControllerRef co
      protect(toImpl(controller))->addUserScript(script, InjectUserScriptImmediately::No);
  }
  
@@ -89,6 +92,34 @@ index a8c7639601..24e11e9341 100644
 +    }
 +    for (auto& sheet : old)
 +        controller->removeUserStyleSheet(sheet);
++}
++
++// WKPageEvaluateJavaScriptInFrame in such a world: with a user gesture, for
++// the browser's own Picture in Picture, which leaves the page none. A null
++// frame is the main frame.
++extern "C" WK_EXPORT void WKSummitEvaluateJavaScriptInFrameWorld(WKPageRef pageRef, WKFrameInfoRef frame, WKStringRef worldName, WKStringRef scriptRef,
++    void* context, WKPageEvaluateJavaScriptFunction callback)
++{
++    auto script = IPC::TransferString::create(toImpl(scriptRef)->stringView());
++    if (!script) {
++        if (callback)
++            callback(nullptr, nullptr, context);
++        return;
++    }
++    auto frameID = frame ? std::optional(toImpl(frame)->frameInfoData().frameID) : std::nullopt;
++    Ref world = summitToolWorld(worldName);
++    protect(toImpl(pageRef))->runJavaScriptInFrameInScriptWorld(RunJavaScriptParameters {
++        WTF::move(*script),
++        JSC::SourceTaintedOrigin::Untainted,
++        URL { },
++        WebCore::RunAsAsyncFunction::No,
++        std::nullopt,
++        WebCore::ForceUserGesture::Yes,
++        WebCore::RemoveTransientActivation::Yes
++    }, frameID, world, !!callback, [context, callback] (auto&& result) {
++        if (callback)
++            callback(result ? toAPI(result->toAPI().get()) : nullptr, nullptr, context);
++    });
 +}
 +
 +// What a page shows before it paints, and behind one without a background of

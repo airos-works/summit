@@ -5,16 +5,21 @@
 #include "MediaPanel.h"
 #include "Menu.h"
 #include "Palette.h"
+#include "PictureInPicture.h"
 #include "Script.h"
 #include "core/ScrollChrome.h"
+#include "core/SyncVault.h"
+#include "ui/PageScripts.h"
 #include "core/SelectionSearch.h"
 #include <WebKit/WKMutableArray.h>
 #include <WebKit/WKPage.h>
 #include <WebKit/WKScriptMessageRef.h>
 #include <WebKit/WKString.h>
+#include <WebKit/WKUserScriptRef.h>
 #include <ctime>
 #include <commctrl.h>
 #include <dwmapi.h>
+#include <nlohmann/json.hpp>
 #include <windowsx.h>
 
 namespace summit::win {
@@ -31,22 +36,37 @@ const auto setScript = engineCall<void (*)(WKUserContentControllerRef, WKStringR
 const auto setSheet = engineCall<void (*)(WKUserContentControllerRef, WKStringRef world, WKStringRef source, WKArrayRef patterns)>("WKSummitSetUserStyleSheet");
 const auto setBackground = engineCall<void (*)(WKPageRef, bool set, uint8_t red, uint8_t green, uint8_t blue)>("WKSummitPageSetBackgroundColor");
 
+const auto evaluateInFrame = engineCall<void (*)(WKPageRef, WKFrameInfoRef, WKStringRef world, WKStringRef script, void*, WKPageEvaluateJavaScriptFunction)>("WKSummitEvaluateJavaScriptInFrameWorld");
+
 Owned<WKStringRef> text(const char* value) { return adopt(WKStringCreateWithUTF8CString(value)); }
 
 // The dark style of Page Tweaks, for sites turned dark by hand.
 constexpr const char* kTweakWorld = "summit-dark-tweaks";
-enum Tool : size_t { Scrolling, Selecting, Darkening };
+enum Tool : size_t { Scrolling, Selecting, Darkening, Pictures };
 }
 
 const PageTools::Script PageTools::scripts[] = {
     { scrollchrome::kWorldName, scrollchrome::kHandlerName, scrollchrome::kScript, scrollchrome::kStopScript, false, &PageTools::scrolled },
     { selectionsearch::kWorldName, selectionsearch::kHandlerName, selectionsearch::kScript, selectionsearch::kStopScript, true, &PageTools::selected },
     { darkpages::kWorldName, darkpages::kHandlerName, darkpages::kScript, darkpages::kStopScript, true, &PageTools::looked },
+    { autopip::kWorldName, autopip::kHandlerName, autopip::kScript, autopip::kStopScript, true, &PageTools::video },
 };
 
 PageKind pageKind(const Tab& tab)
 {
     return tab.window.tor ? PageKind::Tor : tab.window.privateMode ? PageKind::Private : PageKind::Ordinary;
+}
+
+void setWorldScript(WKUserContentControllerRef controller, const char* world, const char* handler, const std::string& source, WKScriptMessageHandlerCallback callback, const void* context)
+{
+    if (setScript) setScript(controller, text(world).get(), text(handler).get(), text(source.c_str()).get(), true, callback, context);
+}
+
+bool runInWorld(WKPageRef page, WKFrameInfoRef frame, const char* world, const std::string& script, void* context, WKPageEvaluateJavaScriptFunction answered)
+{
+    if (!evaluateInFrame) return false;
+    evaluateInFrame(page, frame, text(world).get(), text(script.c_str()).get(), context, answered);
+    return true;
 }
 
 PageTools::PageTools(Application& app)
@@ -72,7 +92,7 @@ bool PageTools::on(size_t script, PageKind kind) const
     case Scrolling: return profile.hideToolbarWhileScrolling;
     case Selecting: return profile.selectionSearchButton;
     case Darkening: return darkpages::Active(profile.darkPages, fDark, kind == PageKind::Tor);
-    default: return false;
+    default: return profile.autoPictureInPicture.enabled;
     }
 }
 
@@ -80,10 +100,25 @@ void PageTools::install(WKUserContentControllerRef ref, PageKind kind)
 {
     auto known = std::ranges::find(fControllers, ref, &Controller::ref);
     const bool again = known != fControllers.end();
-    if (!again) known = fControllers.insert(known, { ref, kind });
-    else std::ranges::fill(known->on, false);
+    if (!again) {
+        known = fControllers.insert(known, { ref, kind });
+        known->channel = "c" + sync::Hex(sync::RandomBytes(16));
+    } else std::ranges::fill(known->on, false);
+    const auto page = StandInsForPages(false, true, true, known->channel).page;
+    WKUserContentControllerAddUserScript(ref, adopt(WKUserScriptCreateWithSource(text(page.c_str()).get(), kWKInjectAtDocumentStart, false)).get());
+    setWorldScript(ref, kPageWorld, "summitPip", {}, PictureInPicture::message);
+    setWorldScript(ref, kPageWorld, "summitDrm", {}, protectedMedia);
+    setWorldScript(ref, kPageWorld, autopip::kHandlerName, {}, message, &scripts[Pictures]);
+    standIns(*known);
     update(*known, again);
     sheets(*known);
+}
+
+// The page scripts of kPageWorld. Its handlers stay, for the open pages.
+void PageTools::standIns(const Controller& controller)
+{
+    setWorldScript(controller.ref, kPageWorld, "summitPage", StandInsForPages(false, true, true, controller.channel).browser + (controller.on[Pictures] ? autopip::kScript : ""),
+        [](WKScriptMessageRef, WKCompletionListenerRef listener, const void*) { if (listener) WKCompletionListenerComplete(listener, text("").get()); });
 }
 
 // Only what changed: a handler that is taken away and put back is dead for
@@ -94,7 +129,8 @@ void PageTools::update(Controller& controller, bool again)
         const auto& script = scripts[i];
         const bool now = on(i, controller.kind);
         if (std::exchange(controller.on[i], now) == now) continue;
-        setScript(controller.ref, text(script.world).get(), text(script.handler).get(), now ? text(script.source).get() : nullptr, script.allFrames, message, &script);
+        if (i == Pictures) standIns(controller);
+        else setScript(controller.ref, text(script.world).get(), text(script.handler).get(), now ? text(script.source).get() : nullptr, script.allFrames, message, &script);
         // Open pages follow without loading again.
         const auto world = wide(script.world);
         eachPage([&](Tab& tab) {
@@ -155,11 +191,15 @@ void PageTools::starting(Tab& tab)
 
 void PageTools::committed(Tab& tab)
 {
+    fPictures.PageGone(uint64_t(tab.id));
+    fFrames.erase(tab.id);
     applyBackground(tab);
 }
 
 void PageTools::gone(Tab& tab)
 {
+    fPictures.PageGone(uint64_t(tab.id));
+    fFrames.erase(tab.id);
     if (tab.window.tab() == &tab) tab.window.hideSearchButton();
     // The last private page takes what was found out about its sites along.
     if (pageKind(tab) != PageKind::Private || !fPrivate.Size()) return;
@@ -466,5 +506,55 @@ void PageTools::applyBackground(Tab& tab)
     if (!setBackground || !tab.page) return;
     const auto color = background(tab);
     setBackground(tab.page, color != RGB(255, 255, 255), GetRValue(color), GetGValue(color), GetBValue(color));
+}
+
+// ------------------------------------------- automatic Picture in Picture
+
+void PageTools::video(Tab& tab, const std::string& said, WKFrameInfoRef frame)
+{
+    fPictures.PageMessage(uint64_t(tab.id), said);
+    const auto json = nlohmann::json::parse(said, nullptr, false);
+    const auto token = json.is_object() ? json.find("token") : json.end();
+    if (!json.is_object() || token == json.end() || !token->is_string()) return;
+    auto& frames = fFrames[tab.id];
+    if (frames.size() >= 64) frames.clear();
+    frames[token->get<std::string>()] = adopt(static_cast<WKFrameInfoRef>(WKRetain(frame)));
+}
+
+void PageTools::left(Tab& tab)
+{
+    if (!fApp.profile.autoPictureInPicture.enabled || !tab.page || tab.failed || !fApp.pip || fApp.ending || tab.window.closing) return;
+    autopip::TabState state;
+    state.url = tab.record.url;
+    state.audible = tab.playingAudio();
+    state.muted = tab.muted;
+    state.capturing = tab.capturing();
+    state.fullscreen = tab.window.fullscreenTab == &tab;
+    const auto token = fPictures.TabLeft(uint64_t(tab.id), state, fApp.profile.autoPictureInPicture);
+    if (!token) return;
+    WKFrameInfoRef frame = nullptr;
+    if (const auto known = fFrames.find(tab.id); known != fFrames.end())
+        if (const auto of = known->second.find(*token); of != known->second.end()) frame = of->second.get();
+    fApp.pip->enter(tab, *token, frame, true);
+}
+
+void PageTools::shown(Tab& tab)
+{
+    if (!fPictures.TabShown(uint64_t(tab.id)) || !fApp.pip) return;
+    if (tab.popped) fApp.pip->end();
+    else fApp.pip->cancel(tab);
+}
+
+void PageTools::pictureByHand(const Tab& tab) { fPictures.OpenedByHand(uint64_t(tab.id)); }
+void PageTools::pictureClosed(bool byPerson) { fPictures.Closed(byPerson); }
+
+bool PageTools::pictureAllowed(const Tab& tab) const
+{
+    return autopip::AllowedOn(fApp.profile.autoPictureInPicture, tab.record.url);
+}
+
+void PageTools::allowPicture(Tab& tab, bool allowed)
+{
+    if (autopip::SetAllowedOn(fApp.profile.autoPictureInPicture, tab.record.url, allowed)) fApp.schedule();
 }
 }

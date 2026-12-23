@@ -530,6 +530,11 @@ Tweaks and Save as Text run in worlds of their own. Only Allow Copy stays in
 the page's world, without a name. Tor windows run no Page Tweaks. The card on
 store pages has no attribute; what it remembers is in the world it runs in.
 
+Windows does the same since #719 (`PageTools::install` in `windows/PageTools.cpp`):
+the page side is `StandInsForPages`, and the handlers of Picture in Picture,
+protected video and the tabs' undo keys are in worlds of Summit's. Windows has
+no notice for a blocked pop-up, so nothing stands around `window.open` there.
+
 Dark Pages needs marks a style sheet can match, and its sheet is made before
 the page is known, so they are the same on every page: the attribute
 `data-page-colors` on parts of a page that keep their colours, and the custom

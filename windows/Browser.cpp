@@ -190,7 +190,7 @@ bool update(HWND window, bool automatic)
 // script answers like a browser without the key system. A page that asks
 // for Widevine, PlayReady or FairPlay gets a notice that says why its
 // video won't play, where the site's own message is often a format error.
-static void protectedMedia(WKScriptMessageRef message, WKCompletionListenerRef listener, const void*)
+void protectedMedia(WKScriptMessageRef message, WKCompletionListenerRef listener, const void*)
 {
     if (listener) WKCompletionListenerComplete(listener, adopt(WKStringCreateWithUTF8CString("")).get());
     auto frame = WKScriptMessageGetFrameInfo(message);
@@ -213,12 +213,6 @@ static void protectedMedia(WKScriptMessageRef message, WKCompletionListenerRef l
 
 void installPageScripts(WKUserContentControllerRef controller, PageKind kind)
 {
-    auto source = adopt(WKStringCreateWithUTF8CString(kDrmScript));
-    auto script = adopt(WKUserScriptCreateWithSource(source.get(), kWKInjectAtDocumentStart, false));
-    WKUserContentControllerAddUserScript(controller, script.get());
-    WKUserContentControllerAddScriptMessageHandler(controller, adopt(WKStringCreateWithUTF8CString("summitDrm")).get(),
-        protectedMedia, nullptr);
-    PictureInPicture::install(controller);
     Window::installUndoKeys(controller);
     if (auto* app = Application::shared; app && app->tools) app->tools->install(controller, kind);
 }

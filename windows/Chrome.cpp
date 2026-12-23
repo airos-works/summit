@@ -728,6 +728,7 @@ void Window::menu(unsigned kind)
         separator(page);
         if (!privateMode && syncsTabs(app)) appendSendMenu(page, *this);
         add(page, PopVideo, L"&Picture in Picture\tCtrl+Shift+P", web, tab()->popped);
+        if (profile.autoPictureInPicture.enabled) add(page, AutoPicture, L"Automat&ic Picture in Picture on this site", web, app.tools->pictureAllowed(*tab()));
         if (!tor) {
             separator(page);
             add(page, DarkPages, L"&Dark pages", true, profile.darkPages.enabled);

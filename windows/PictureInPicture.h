@@ -13,14 +13,19 @@ class PictureInPicture {
 public:
     explicit PictureInPicture(Application&);
     ~PictureInPicture();
-    // The page API and the button on videos (kPictureInPictureScript).
-    static void install(WKUserContentControllerRef);
+    // What the pages' scripts say (PageTools::install).
+    static void message(WKScriptMessageRef, WKCompletionListenerRef, const void*);
 
     // The page's largest video, or back when the tab's video is out.
     void toggle(Tab&);
-    void enter(Tab&, const std::string& token, WKFrameInfoRef);
+    // automatic: its tab is being left (#719). The page needs to be on screen
+    // until it is in the window, so Tab::show leaves it there while waiting().
+    void enter(Tab&, const std::string& token, WKFrameInfoRef, bool automatic = false);
+    bool waiting(const Tab&) const;
+    // An automatic one that is not open yet is not wanted any more.
+    void cancel(const Tab&);
     // The video goes back to its page; back() shows its tab as well.
-    void end();
+    void end(bool byPerson = false);
     void back();
     bool shows(const Tab& tab) const { return fHwnd && fTab == tab.id; }
     // The tab's page or the tab goes.
@@ -35,7 +40,6 @@ public:
 private:
     enum Command : unsigned { Rewind = 1, Play, Skip, Mute, Back, Close };
     static LRESULT CALLBACK procedure(HWND, UINT, WPARAM, LPARAM);
-    static void message(WKScriptMessageRef, WKCompletionListenerRef, const void*);
     LRESULT handle(UINT, WPARAM, LPARAM);
     Tab* tab() const;
     void open(Tab&);
@@ -52,10 +56,11 @@ private:
     HWND fButtons[6] {};
     HFONT fIcons = nullptr;
     int64_t fTab = 0;
-    std::string fToken;
     Owned<WKFrameInfoRef> fFrame;
     // Asked for; the page's answer comes as a request for full screen.
     ULONGLONG fAsked = 0;
+    UINT_PTR fWait = 0;
+    void waited();
     struct Context {
         int64_t tab = 0;
         std::string token;

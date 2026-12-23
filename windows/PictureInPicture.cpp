@@ -1,4 +1,6 @@
 #include "PictureInPicture.h"
+#include "PageTools.h"
+#include "Script.h"
 #include "ui/PageScripts.h"
 #include <WebKit/WKPageFullScreenClient.h>
 #include <WebKit/WKPage.h>
@@ -30,15 +32,9 @@ PictureInPicture::PictureInPicture(Application& app) : fApp(app) { }
 
 PictureInPicture::~PictureInPicture()
 {
+    if (fWait) KillTimer(nullptr, fWait);
     if (fHwnd) DestroyWindow(fHwnd);
     if (fIcons) DeleteObject(fIcons);
-}
-
-void PictureInPicture::install(WKUserContentControllerRef controller)
-{
-    auto script = adopt(WKUserScriptCreateWithSource(adopt(WKStringCreateWithUTF8CString(kPictureInPictureScript)).get(), kWKInjectAtDocumentStart, false));
-    WKUserContentControllerAddUserScript(controller, script.get());
-    WKUserContentControllerAddScriptMessageHandler(controller, adopt(WKStringCreateWithUTF8CString("summitPip")).get(), message, nullptr);
 }
 
 void PictureInPicture::message(WKScriptMessageRef message, WKCompletionListenerRef listener, const void*)
@@ -76,27 +72,19 @@ int PictureInPicture::px(int value) const { return MulDiv(value, fDpi, 96); }
 
 void PictureInPicture::run(Tab& tab, const std::string& script, WKPageEvaluateJavaScriptFunction answered)
 {
-    if (tab.page) WKPageEvaluateJavaScriptInFrame(tab.page, fFrame.get(), wkString(wide(script)).get(), this, answered);
+    if (tab.page) runInWorld(tab.page, fFrame.get(), kPageWorld, script, this, answered);
 }
 
 void PictureInPicture::toggle(Tab& tab)
 {
     if (shows(tab)) return end();
     if (!tab.page || tab.failed) return;
-    struct Call { int64_t tab; };
-    WKPageEvaluateJavaScriptInMainFrame(tab.page, wkString(L"window.__summitPipLargest ? window.__summitPipLargest() : ''").get(), new Call { tab.id },
-        [](WKTypeRef result, WKErrorRef, void* data) {
-            std::unique_ptr<Call> call(static_cast<Call*>(data));
-            auto* app = Application::shared;
-            if (!app || !app->pip) return;
-            for (auto& window : app->windows)
-                if (auto* tab = window->findTab(call->tab)) {
-                    const auto token = result && WKGetTypeID(result) == WKStringGetTypeID() ? utf8(string(static_cast<WKStringRef>(result))) : std::string();
-                    if (validToken(token)) app->pip->enter(*tab, token, nullptr);
-                    else window->showToast(L"There is no video on this page to show in Picture in Picture.");
-                    return;
-                }
-        });
+    askWorld(tab, wide(kPageWorld).c_str(), kLargestVideoScript, [](Tab& tab, std::optional<std::string> token) {
+        auto* app = Application::shared;
+        if (!app || !app->pip) return;
+        if (token && validToken(*token)) app->pip->enter(tab, *token, nullptr);
+        else tab.window.showToast(L"There is no video on this page to show in Picture in Picture.");
+    });
 }
 
 bool PictureInPicture::contextVideo(const Tab& tab) const
@@ -112,13 +100,47 @@ bool PictureInPicture::enterContext(Tab& tab)
     return true;
 }
 
-void PictureInPicture::enter(Tab& tab, const std::string& token, WKFrameInfoRef frame)
+bool PictureInPicture::waiting(const Tab& tab) const
+{
+    return fWait && fTab == tab.id && !fHwnd;
+}
+
+// The page did not come, or came: a tab that was left is hidden now.
+void PictureInPicture::waited()
+{
+    if (fWait) KillTimer(nullptr, std::exchange(fWait, 0));
+    if (fHwnd) return;
+    auto* asked = tab();
+    fTab = 0;
+    fAsked = 0;
+    if (asked) {
+        // A late answer of the page would find nobody.
+        run(*asked, "globalThis.summitPicture?.leave()");
+        if (asked->page) WKPageRequestExitFullScreen(asked->page);
+        asked->show(asked->window.onScreen(*asked) && !asked->window.minimized);
+    }
+    fFrame.reset();
+}
+
+void PictureInPicture::cancel(const Tab& tab)
+{
+    if (waiting(tab)) waited();
+}
+
+void PictureInPicture::enter(Tab& tab, const std::string& token, WKFrameInfoRef frame, bool automatic)
 {
     if (!validToken(token) || !tab.page || tab.failed) return;
     // One video at a time.
+    if (fWait) waited();
     if (fHwnd) close(true);
+    if (!automatic) fApp.tools->pictureByHand(tab);
+    else fWait = SetTimer(nullptr, 0, 3000, [](HWND, UINT, UINT_PTR, DWORD) {
+        auto* app = Application::shared;
+        if (!app || !app->pip || !app->pip->fWait) return;
+        app->pip->waited();
+        app->tools->pictureClosed(false);
+    });
     fTab = tab.id;
-    fToken = token;
     fFrame = frame ? adopt(static_cast<WKFrameInfoRef>(WKRetain(frame))) : nullptr;
     fAsked = GetTickCount64();
     fAspect = 16. / 9;
@@ -135,13 +157,13 @@ void PictureInPicture::enter(Tab& tab, const std::string& token, WKFrameInfoRef 
             try { v.setAttribute('popover', 'manual'); v.showPopover(); } catch { }
             v.dispatchEvent(new Event('enterpictureinpicture', { bubbles: true }));
         }).catch(() => {});
-        window.__summitPipLeave = () => {
-            delete window.__summitPipLeave;
+        globalThis.summitPicture = { video: v, leave() {
+            delete globalThis.summitPicture;
             try { v.hidePopover(); } catch { }
             if (had === null) v.removeAttribute('popover'); else v.setAttribute('popover', had);
             v.style.cssText = old;
             v.dispatchEvent(new Event('leavepictureinpicture', { bubbles: true }));
-        };
+        } };
         return String(v.videoWidth / v.videoHeight || '');)" " })(document.querySelector('video[data-summit-pip=\"" + token + "\"]'))",
         [](WKTypeRef result, WKErrorRef, void*) {
             auto* app = Application::shared;
@@ -165,10 +187,12 @@ bool PictureInPicture::fullscreen(Tab& tab, bool enter)
         if (!fAsked || GetTickCount64() - fAsked > 5000 || !tab.child) return false;
         fAsked = 0;
         open(tab);
+        if (fWait && fHwnd) waited();
         return fHwnd;
     }
     if (!fHwnd) return false;
     close(true);
+    fApp.tools->pictureClosed(false);
     return true;
 }
 
@@ -240,7 +264,7 @@ void PictureInPicture::close(bool tabStays)
             if (GetParent(shown->child) != shown->window.hwnd) SetParent(shown->child, shown->window.hwnd);
         }
         if (tabStays) {
-            run(*shown, "window.__summitPipLeave?.()");
+            run(*shown, "globalThis.summitPicture?.leave()");
             shown->show(shown->window.onScreen(*shown) && !shown->window.minimized);
             shown->window.invalidate();
         }
@@ -250,7 +274,7 @@ void PictureInPicture::close(bool tabStays)
     if (window) DestroyWindow(window);
 }
 
-void PictureInPicture::end()
+void PictureInPicture::end(bool byPerson)
 {
     auto* shown = tab();
     if (!fHwnd) return;
@@ -258,6 +282,7 @@ void PictureInPicture::end()
     // not keep the window.
     const auto page = shown ? shown->page : nullptr;
     close(true);
+    fApp.tools->pictureClosed(byPerson);
     if (page) WKPageRequestExitFullScreen(page);
 }
 
@@ -274,14 +299,17 @@ void PictureInPicture::back()
 void PictureInPicture::gone(Tab& tab)
 {
     if (fContext.tab == tab.id) fContext = {};
-    if (fTab == tab.id) close(false);
+    if (fTab != tab.id) return;
+    if (fWait) KillTimer(nullptr, std::exchange(fWait, 0));
+    close(false);
+    if (fApp.tools) fApp.tools->pictureClosed(false);
 }
 
 void PictureInPicture::video(const char* command)
 {
     auto* shown = tab();
     if (!shown) return;
-    run(*shown, "((c) => { const v = document.querySelector('video[data-summit-pip=\"" + fToken + R"("]'); if (!v) return '';
+    run(*shown, R"(((c) => { const v = globalThis.summitPicture?.video; if (!v?.isConnected) return '';
         const move = (by) => { if (Number.isFinite(v.duration)) v.currentTime = Math.max(0, Math.min(v.duration, v.currentTime + by)); };
         if (c === 'play') { if (v.paused) v.play().catch(() => {}); else v.pause(); }
         else if (c === 'back') move(-10);
@@ -319,7 +347,7 @@ bool PictureInPicture::key(const MSG& msg)
     if (GetKeyState(VK_CONTROL) < 0 || GetKeyState(VK_MENU) < 0) {
         const bool out = msg.wParam == 'W' || (msg.wParam == 'P' && GetKeyState(VK_SHIFT) < 0);
         if (GetKeyState(VK_CONTROL) >= 0) return false;
-        if (out) end();
+        if (out) end(true);
         else if (auto* shown = tab()) return shown->window.handle(const_cast<MSG&>(msg));
         return true;
     }
@@ -338,7 +366,7 @@ bool PictureInPicture::key(const MSG& msg)
     case VK_UP: video("louder"); return true;
     case VK_DOWN: video("quieter"); return true;
     case 'M': video("mute"); return true;
-    case VK_ESCAPE: end(); return true;
+    case VK_ESCAPE: end(true); return true;
     }
     return false;
 }
@@ -473,10 +501,10 @@ LRESULT PictureInPicture::handle(UINT msg, WPARAM w, LPARAM l)
         case Skip: video("skip"); break;
         case Mute: video("mute"); break;
         case Back: back(); break;
-        case Close: end(); break;
+        case Close: end(true); break;
         }
         return 0;
-    case WM_CLOSE: end(); return 0;
+    case WM_CLOSE: end(true); return 0;
     }
     return DefWindowProcW(fHwnd, msg, w, l);
 }

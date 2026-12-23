@@ -72,6 +72,15 @@ On air/OS and Haiku the switch is in Preferences › General › Tabs, and the s
 exception is View › Automatic Picture in Picture on This Site. A window that opens
 by itself does not take the keyboard from the tab that was chosen.
 
+On Windows the switch is in Preferences › Browsing and the site's exception is in
+the Summit menu, Page › Automatic Picture in Picture on this site. The page itself
+moves to the window (see [below](#on-windows-745)) and answers a moment later. So
+the tab that was left stays on screen, behind the other one, until its video is
+out, or for three seconds at most.
+Looking at the tab again puts only an automatic window back; for one opened by
+hand the tab shows a note, and a click on it brings the page back. A call whose
+sound is muted goes on in the window: a hidden tab would stop its picture.
+
 ## How it works
 
 **The button** is part of a script of `src/ui/PageScripts.cpp` that runs at

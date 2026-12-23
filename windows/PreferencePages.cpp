@@ -416,6 +416,7 @@ PreferencePage browsing(Application& app)
     rows.push_back(toggle(app, "scroll-toolbar", L"Hide the toolbar while scrolling down", profile.hideToolbarWhileScrolling, L"Scrolling up, or the pointer at the window’s top edge, brings it back.", &Application::applyPageTools));
     rows.push_back(toggle(app, "selection-search", L"Show a Search button at selected text", profile.selectionSearchButton, L"It searches with this window’s search engine, in a new tab.", &Application::applyPageTools));
     rows.push_back(toggle(app, "dark-pages", L"Dark pages", profile.darkPages.enabled, L"While Windows’ app mode is dark, sites without a dark version are shown dark. Pictures and video keep their colours.", &Application::applyPageTools));
+    rows.push_back(toggle(app, "auto-picture", L"Move playing videos to Picture in Picture when leaving their tab", profile.autoPictureInPicture.enabled, L"Videos with sound and video calls. Showing the tab again puts them back.", &Application::applyPageTools));
     rows.push_back(heading(L"Memory"));
     rows.push_back(names(app, "memory-saver", L"Memory Saver", profile.memorySaver,
         { { "off", L"Off" }, { "moderate", L"Moderate" }, { "balanced", L"Balanced" }, { "maximum", L"Maximum" } },

@@ -225,8 +225,7 @@ addEventListener('keydown', event => {
     addEventListener('keydown', last);
 }, true);
 })())JS";
-    WKUserContentControllerAddUserScript(controller, adopt(WKUserScriptCreateWithSource(adopt(WKStringCreateWithUTF8CString(script)).get(), kWKInjectAtDocumentStart, false)).get());
-    WKUserContentControllerAddScriptMessageHandler(controller, adopt(WKStringCreateWithUTF8CString("summitTabKeys")).get(),
+    setWorldScript(controller, "summit-keys", "summitTabKeys", script,
         [](WKScriptMessageRef message, WKCompletionListenerRef listener, const void*) {
             if (listener) WKCompletionListenerComplete(listener, adopt(WKStringCreateWithUTF8CString("")).get());
             auto frame = WKScriptMessageGetFrameInfo(message);
@@ -234,13 +233,12 @@ addEventListener('keydown', event => {
             if (!page || !Application::shared) return;
             for (auto& window : Application::shared->windows) {
                 if (window->closing || !window->tab() || window->tab()->page != page) continue;
-                // The page's scripts can send this too: only for a key the
-                // person has just pressed.
+                // Only for a key the person has just pressed.
                 const auto key = std::exchange(window->undoKey, {});
                 if (key.time && GetTickCount64() - key.time < 2000) window->undoTabs(key.redo);
                 return;
             }
-        }, nullptr);
+        });
 }
 
 // Commands that are the same few lines everywhere; false for others.
@@ -257,6 +255,7 @@ bool Window::pageCommand(unsigned id)
     case SplitView: toggleSplit(); return true;
     case ReaderView: current->toggleReader(); return true;
     case PopVideo: app.pip->toggle(*current); return true;
+    case AutoPicture: app.tools->allowPicture(*current, !app.tools->pictureAllowed(*current)); return true;
     case DarkPage: app.tools->setDarkens(*current, !app.tools->darkens(*current)); return true;
     case DarkPages:
         app.profile.darkPages.enabled = !app.profile.darkPages.enabled;
