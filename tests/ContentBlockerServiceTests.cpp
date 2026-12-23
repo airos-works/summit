@@ -18,6 +18,10 @@
 //     in use (ListsReady), and a compile cut short in its store is removed.
 //   summit_content_blocker_service_tests RESOURCES STATE damaged
 //     the same with a list damaged behind its header: compiled again (#802).
+//   summit_content_blocker_service_tests RESOURCES STATE updated
+//     a profile whose compiled lists an update left in the old folder starts
+//     with copies of STATE's; the user's own filters, added list and choices
+//     are kept, and compiled right after.
 // RESOURCES is resources/content-blocker; STATE a directory the test owns.
 
 #include "core/ContentBlockerService.h"
@@ -55,6 +59,7 @@ struct Record {
     std::vector<std::string> hosts;
     size_t publications = 0, leftoverChecks = 0;
     bool holdCompile = false, holdLookUp = false;
+    bool ownFilter = false, addedList = false;
     bool defer = false, stallRead = false, reading = false, downloading = false, timedOut = false;
 };
 
@@ -82,6 +87,15 @@ public:
             }
             std::error_code code;
             const auto size = fs::file_size(sourcePath, code);
+            {
+                std::ifstream in(sourcePath, std::ios::binary);
+                std::stringstream text;
+                text << in.rdbuf();
+                std::lock_guard lock(record.lock);
+                if (text.view().find("zqownfilter") != std::string_view::npos) record.ownFilter = true;
+                if (text.view().find("zqaddedlist") != std::string_view::npos) record.addedList = true;
+                record.changed.notify_all();
+            }
             std::ofstream(fs::path(store) / ("ContentRuleList-" + identifier)) << size;
             ContentBlockerService::Shared().EngineAnswered(request, code ? "no source" : "", code ? 0 : int64_t(size), 0.01);
         }).detach();
@@ -155,6 +169,7 @@ public:
 
     std::vector<std::string> Languages() override { return { "en" }; }
     fs::path PreparedLists() const override { return fPrepared; }
+    std::string StoreName() const override { return fStore; }
     bool LinkPrepared() const override { return fLink; }
     void RemoveLeftovers() override
     {
@@ -162,6 +177,7 @@ public:
         ++fRecord.leftoverChecks;
     }
     fs::path fPrepared;
+    std::string fStore = "Store";
     bool fLink = false;
 
     Download Fetch(const std::string& url, const std::string&, const std::string&, bool, const std::atomic<bool>&, std::string& error) override
@@ -480,12 +496,69 @@ void CheckDamagedPrepared(Record& record, FakePlatform& platform, const fs::path
     fs::remove_all(prepared, code);
     fs::remove_all(profile, code);
 }
+
+void CheckUpdated(Record& record, FakePlatform& platform, const fs::path& state)
+{
+    auto& service = ContentBlockerService::Shared();
+    const auto profile = fs::path(state.string() + "-updated");
+    std::error_code code;
+    fs::remove_all(profile, code);
+    fs::create_directories(profile / "Lists");
+    fs::create_directories(profile / "Store");
+    const auto read = [](const fs::path& path) {
+        std::ifstream in(path, std::ios::binary);
+        std::stringstream text;
+        text << in.rdbuf();
+        return text.str();
+    };
+    std::ofstream(profile / "Store" / "ContentRuleList-summit-network-1") << "old";
+    std::ofstream(profile / "my-filters.txt") << "/zqownfilter-banner.js\n";
+    std::ofstream(profile / "Lists" / "custom-1.txt") << "! Title: Added\n/zqaddedlist-banner.js\n";
+    std::string choices;
+    for (const auto& list : contentblocker::Catalogue())
+        if (contentblocker::GroupOf(list.category) == contentblocker::Group::CookieNotices) choices += (choices.empty() ? "\"" : ",\"") + list.name + "\":false";
+    std::ofstream(profile / "settings.json") << R"({"version":2,"groups":{"summit":{"key":"old","identifiers":["summit-network-1","summit-hiding"]},"summit-cname":{"key":"old","identifiers":["summit-cname-network-1"]},"summit-cookies":{"key":"old","identifiers":["summit-cookies-network-1","summit-cookies-hiding"]}},"custom":[{"name":"custom-1","title":"Added","url":"","enabled":true,"file":true}],"choices":{)" << choices << "}}";
+    platform.fPrepared = state;
+    platform.fStore = "Compiled";
+    record.holdCompile = true;
+    service.Start(profile, contentblocker::Level::Standard);
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+    while (!service.ListsReady() && std::chrono::steady_clock::now() < until)
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    Expect(service.ListsReady(), "updated: ready with the package's lists");
+    {
+        std::unique_lock lock(record.lock);
+        Expect(!record.active.empty() && Has(record.active.back(), "summit-network-") && Has(record.active.back(), "summit-hiding"), "updated: the package's lists in use");
+        // Each saved group was looked for, not only the first missing one.
+        for (const char* group : { "summit-network-1", "summit-cname-network-1", "summit-cookies-network-1" })
+            Expect(Has(record.lookedUp, group), std::string("updated: ") + group + " looked for");
+        Expect(!record.active.empty() && !Has(record.active.back(), "summit-cookies-"), "updated: not the group that is turned off");
+        // At once, not after the start's usual delay.
+        Expect(record.changed.wait_for(lock, std::chrono::seconds(10), [&] { return !record.compiled.empty(); }), "updated: the profile's own lists compiled");
+        Expect(Has(record.active.back(), "summit-network-"), "updated: the package's lists in use during the compile");
+        record.holdCompile = false;
+        record.changed.notify_all();
+    }
+    Expect(!fs::exists(profile / "Compiled" / "ContentRuleList-summit-cookies-network-1"), "updated: no file of the group that is turned off");
+    {
+        std::unique_lock lock(record.lock);
+        Expect(record.changed.wait_for(lock, std::chrono::seconds(30), [&] { return record.ownFilter && record.addedList && Has(record.compiled, "summit-csp"); }), "updated: the user's filters and added list compiled");
+        const size_t sets = record.active.size();
+        Expect(record.changed.wait_for(lock, std::chrono::seconds(30), [&] { return record.active.size() > sets || !Has(record.lookedUp, "summit-csp"); }), "updated: then in use");
+    }
+    service.Stop();
+    const auto settings = read(profile / "settings.json");
+    Expect(settings.find("custom-1") != std::string::npos && settings.find(": false") != std::string::npos, "updated: the added list and the choices kept");
+    Expect(read(profile / "my-filters.txt") == "/zqownfilter-banner.js\n" && read(profile / "Lists" / "custom-1.txt").find("zqaddedlist") != std::string::npos, "updated: the user's files untouched");
+    Expect(read(profile / "Store" / "ContentRuleList-summit-network-1") == "old" && read(profile / "Compiled" / "ContentRuleList-summit-network-1") != "old", "updated: the old folder not used");
+    Expect(!record.timedOut, "updated: no wait timed out");
+}
 } // namespace
 
 int main(int argc, char** argv)
 {
     if (argc < 4) {
-        std::cerr << "usage: " << argv[0] << " RESOURCES STATE first|second|start-off|race|prepared|damaged\n";
+        std::cerr << "usage: " << argv[0] << " RESOURCES STATE first|second|start-off|race|prepared|damaged|updated\n";
         return 2;
     }
     const fs::path resources = argv[1], state = argv[2];
@@ -512,6 +585,10 @@ int main(int argc, char** argv)
     }
     if (phase == "damaged") {
         CheckDamagedPrepared(record, fake, state);
+        return failures ? 1 : 0;
+    }
+    if (phase == "updated") {
+        CheckUpdated(record, fake, state);
         return failures ? 1 : 0;
     }
     if (phase == "race") {

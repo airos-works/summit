@@ -703,6 +703,15 @@ have read 45 MB, 1.4 s and more on Windows. On Windows pages wait for that for u
 the lists are still not ready then, or could not be made, a bar in every tab
 says that pages load without protection until they are.
 
+A profile none of whose compiled lists can be used, as after an update that
+changes their format or folder, gets the copies too, without the groups whose
+lists the user has turned off. The user's own filters and added lists are not
+in them: the profile's lists are compiled from their sources at once, and the
+copies block until then. On Linux the compiled lists are in the profile's
+`content-blocker/Compiled` (`ContentBlockerPlatform::StoreName`), and an older
+version's `Store` is removed 30 seconds after the start; going back to that
+version compiles the lists again.
+
 Cost: 44 MB installed, 14 MB of download. Measured on Linux (GNOME, software
 rendering, a busy build server, 22 December 2026, 8 new profiles each, a page
 that asks an ad host every 100 ms from its start): without them a median of 302

@@ -161,6 +161,7 @@ public:
             names.push_back(host.c_str());
         webkit_summit_content_blocker_set_cloaked_tracker_hosts(names.data(), names.size());
     }
+    std::string StoreName() const override { return "Compiled"; }
     // The package's (#747, tools/linux/prepare-lists.sh).
     std::filesystem::path PreparedLists() const override
     {

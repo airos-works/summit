@@ -50,12 +50,16 @@ public:
     virtual std::string BuiltInText(const std::string& name) = 0;
     // The system's preferred languages ("de", "pt_BR"), first the first.
     virtual std::vector<std::string> Languages() = 0;
+    // The profile's folder for compiled lists. With another name than before,
+    // the old ones are not used and are removed after the start.
+    virtual std::string StoreName() const { return "Store"; }
     // Lists compiled ahead of the first start (Windows: Setup, #599; the
     // others: the packages, #747), as a ContentBlocker folder (settings.json
     // and Store/); a new profile starts with copies of them. Empty when there
-    // are none. Asked once, on the service's thread, for a new profile only.
+    // are none. Asked on the service's thread, for a new profile and for one
+    // none of whose compiled lists can be used (after an update).
     virtual std::filesystem::path PreparedLists() const { return { }; }
-    // Puts them in a new profile's store and says what is in them
+    // Puts them in the profile's store and says what is in them
     // (settings.json's text). Android, whose lists are in the APK, writes
     // them there itself.
     virtual bool InstallPrepared(const std::filesystem::path& store, std::string& settings);
@@ -336,8 +340,9 @@ private:
     // Looks up the lists compiled before (this or an earlier start) and
     // applies them; false when one is missing.
     bool UseCompiled(std::unique_lock<std::mutex>&);
-    // A new profile: copies the platform's PreparedLists() in; false when
-    // there are none.
+    std::filesystem::path Store() const;
+    // Copies the platform's PreparedLists() into a profile without compiled
+    // lists; false when there are none.
     bool UsePrepared(std::unique_lock<std::mutex>&);
     // Whether one of them is damaged; its group's key is cleared then.
     bool PreparedDamaged(std::unique_lock<std::mutex>&);
