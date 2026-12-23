@@ -200,8 +200,9 @@ start in a `<select>` list box. The Linux code compiles, but has not been run ye
 Checked in Windows 11 on 23 December 2026, in ordinary and private windows at 100 %:
 the page and a scrolling box, up and down, a link, ending by a click, a letter,
 Escape, the wheel and the release after a drag, and the setting turned off and on
-with pages open. It is on by default there, with a switch in **Preferences ›
-Shortcuts › Mouse**. Tor windows, frames and display scales were not checked.
+with pages open; also a cross-origin frame, the page at 200 % and the mark over a
+dark window. It is on by default there, with a switch in **Preferences › Shortcuts ›
+Mouse**. Tor windows were not checked.
 
 On air/OS and Haiku the switch is **Scroll by pressing the middle button on a
 page** in Preferences › Shortcuts › Mouse, on by default.

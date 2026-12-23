@@ -13,12 +13,15 @@ public:
     enum class Kind { Visible, Page, Area };
     void start(Tab&, Kind);
     std::optional<TranslationNotice> notice(const Tab&) const;
-    // A button of the notice.
-    void command(const std::string&);
+    // A button of the notice of this tab.
+    void command(const Tab&, const std::string&);
     // Escape ends a capture under way; a finished one keeps its notice.
     bool escape(const Tab&);
-    // Another tab is shown, or this one has another page.
+    // The tab has another page: a capture under way ends. A finished one
+    // stays with its tab until it is copied, saved or closed.
     void left(const Tab&);
+    // Forgets the pictures of closed tabs.
+    void tidy();
 
 private:
     struct Job;
@@ -44,7 +47,9 @@ private:
     void save(const JobPointer&);
     void copy(const JobPointer&);
 
-    JobPointer fJob;
+    JobPointer fJob; // under way
+    std::map<int64_t, JobPointer> fDone; // by tab
+    JobPointer jobOf(const Tab&) const;
 };
 
 }

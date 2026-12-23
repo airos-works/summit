@@ -42,6 +42,9 @@ Tab::Tab(Window& owner, PageRecord data, int64_t number)
 
 Tab::~Tab()
 {
+    if (window.app.captures) onMain([] {
+        if (Application::shared && Application::shared->captures) Application::shared->captures->tidy();
+    });
     release();
 }
 

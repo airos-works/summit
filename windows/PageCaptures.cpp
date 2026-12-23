@@ -124,15 +124,23 @@ struct PageCaptures::Request {
 
 Tab* PageCaptures::tabOf(const JobPointer& job) const
 {
-    if (job != fJob) return nullptr;
     auto* tab = Application::shared->findTab(job->tab);
-    return tab && tab->page ? tab : nullptr;
+    if (const auto done = fDone.find(job->tab); done != fDone.end() && done->second == job) return tab;
+    return job == fJob && tab && tab->page ? tab : nullptr;
+}
+
+PageCaptures::JobPointer PageCaptures::jobOf(const Tab& tab) const
+{
+    if (fJob && fJob->tab == tab.id) return fJob;
+    const auto done = fDone.find(tab.id);
+    return done == fDone.end() ? nullptr : done->second;
 }
 
 std::optional<TranslationNotice> PageCaptures::notice(const Tab& tab) const
 {
-    if (!fJob || fJob->tab != tab.id || fJob->notice.text.empty()) return {};
-    return fJob->notice;
+    const auto job = jobOf(tab);
+    if (!job || job->notice.text.empty()) return {};
+    return job->notice;
 }
 
 void PageCaptures::say(const JobPointer& job, std::string text, std::vector<std::pair<std::string, std::string>> buttons)
@@ -152,9 +160,11 @@ void PageCaptures::restore(const JobPointer& job)
 
 void PageCaptures::end(const JobPointer& job, const wchar_t* toast)
 {
-    if (job != fJob) return;
-    restore(job);
-    fJob = nullptr;
+    if (job == fJob) {
+        restore(job);
+        fJob = nullptr;
+    } else if (const auto done = fDone.find(job->tab); done != fDone.end() && done->second == job) fDone.erase(done);
+    else return;
     auto* tab = Application::shared->findTab(job->tab);
     if (!tab || tab->window.closing) return;
     tab->window.translationChanged(*tab);
@@ -164,6 +174,12 @@ void PageCaptures::end(const JobPointer& job, const wchar_t* toast)
 void PageCaptures::left(const Tab& tab)
 {
     if (fJob && fJob->tab == tab.id) end(JobPointer(fJob));
+}
+
+void PageCaptures::tidy()
+{
+    if (fJob && !Application::shared->findTab(fJob->tab)) fJob = nullptr;
+    std::erase_if(fDone, [](const auto& done) { return !Application::shared->findTab(done.first); });
 }
 
 void PageCaptures::later(const JobPointer& job, unsigned milliseconds, std::function<void()> run)
@@ -190,6 +206,7 @@ void PageCaptures::start(Tab& tab, Kind kind)
 {
     if (fJob) end(JobPointer(fJob));
     if (!tab.page) return;
+    fDone.erase(tab.id);
     auto job = fJob = std::make_shared<Job>();
     job->tab = tab.id;
     job->kind = kind;
@@ -304,15 +321,17 @@ void PageCaptures::encode(const JobPointer& job)
         onMain([this, job] {
             if (!tabOf(job)) return;
             if (job->png.empty()) return end(job, kFailed);
+            fDone[job->tab] = job;
+            fJob = nullptr;
             say(job, "Captured " + std::to_string(job->plan.pixelWidth) + " × " + std::to_string(job->plan.pixelHeight) + " pixels.",
                 { { "Save…", "save" }, { "Copy", "copy" }, { "Close", "cancel" } });
         });
     }).detach();
 }
 
-void PageCaptures::command(const std::string& id)
+void PageCaptures::command(const Tab& tab, const std::string& id)
 {
-    const JobPointer job(fJob);
+    const auto job = jobOf(tab);
     if (!job) return;
     if (id == "cancel") end(job);
     else if (id == "save") save(job);
@@ -326,7 +345,7 @@ void PageCaptures::command(const std::string& id)
 bool PageCaptures::escape(const Tab& tab)
 {
     const JobPointer job(fJob);
-    if (!job || job->tab != tab.id || job->notice.buttons.empty() || job->notice.buttons.back().first != "Cancel") return false;
+    if (!job || job->tab != tab.id) return false;
     end(job);
     return true;
 }

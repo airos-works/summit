@@ -320,8 +320,9 @@ The Summit menu's **Page** has what can be done with the page shown (#745).
   `src/core/PageCapture`. A full page is scrolled through first, so that pictures that load late are in it, and its fixed bars show once. An area is dragged with the
   mouse, or moved and sized with the arrow keys (Shift sizes) and taken with Enter. A bar above the page then has
   **Save…**, **Copy** and **Close**; Escape or **Cancel** stops a capture under way. A page that is too tall for one
-  picture asks whether to take its first part. The bar and its picture go with a change of tab or page. Pictures are PNG
-  files in the screen's own pixels; nothing is written before **Save…**.
+  picture asks whether to take its first part. The bar and its picture stay with the tab, also when it goes to
+  another page, until they are closed; a new page ends a capture under way. Pictures are PNG files in the screen's own
+  pixels; nothing is written before **Save…**.
 * **Pasting a picture** (#775): a picture on the clipboard, a PNG or a bitmap, goes into a text field that takes
   pictures and to pages that take pasted files, as `image.png`. HTML on the clipboard goes before it.
 * **Reader view** (Ctrl+Alt+R, or the book at the end of the address field) shows an article without the rest of its

@@ -243,7 +243,6 @@ void Window::select(size_t index)
         tab()->lastUsed = TabUseNow();
         if (fullscreenTab) toggleFullscreen();
         closeFind();
-        if (app.captures) app.captures->left(*tab());
     }
     hideSearchButton();
     showBars();
@@ -730,7 +729,7 @@ void Window::command(unsigned id)
         if (pageCommand(id)) break;
         if (id >= NoticeButton && id - NoticeButton < noticeButtons.size()) {
             const auto chosen = noticeButtons[id - NoticeButton].second;
-            if (app.captures && app.captures->notice(*tab())) app.captures->command(chosen);
+            if (app.captures && app.captures->notice(*tab())) app.captures->command(*tab(), chosen);
             else app.translation->command(*tab(), chosen);
             break;
         }
