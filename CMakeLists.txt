@@ -72,6 +72,10 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_executable(summit_private_download_tests tests/PrivateDownloadTests.cpp linux/common/PrivateDownload.cpp)
     target_include_directories(summit_private_download_tests PRIVATE linux)
     add_test(NAME summit_private_download COMMAND summit_private_download_tests)
+    add_executable(summit_desktop_proxy_tests tests/DesktopProxyTests.cpp linux/common/DesktopProxy.cpp)
+    target_include_directories(summit_desktop_proxy_tests PRIVATE linux)
+    target_compile_features(summit_desktop_proxy_tests PRIVATE cxx_std_20)
+    add_test(NAME summit_desktop_proxy COMMAND summit_desktop_proxy_tests)
 endif()
 # Not with SUMMIT_SANITIZE: LeakSanitizer cannot run inside the seccomp filter.
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|aarch64)$" AND NOT SUMMIT_SANITIZE)
@@ -128,6 +132,7 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME summit_own_connections COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_SOURCE_DIR}/tools/test_own_connections.py)
     add_test(NAME summit_linux_sessions COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_SOURCE_DIR}/tools/test_linux_sessions.py)
     add_test(NAME summit_windows_sessions COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_SOURCE_DIR}/tools/test_windows_sessions.py)
+    add_test(NAME summit_own_requests COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_SOURCE_DIR}/tools/test_own_requests.py)
 endif()
 add_test(NAME summit_core COMMAND summit_tests)
 add_executable(summit_session_state_tests tests/SessionStateTests.cpp)
@@ -470,7 +475,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Haiku" AND NOT SUMMIT_TESTS_ONLY)
     find_program(HAIKU_RC rc REQUIRED)
     find_program(HAIKU_XRES xres REQUIRED)
     add_executable(Summit src/main.cpp src/ui/BrowserWindow.cpp src/ui/BookmarkEditor.cpp src/ui/BookmarkImport.cpp src/ui/Chrome.cpp src/ui/ExtensionPermissionPrompt.cpp src/ui/ExtensionController.cpp src/ui/ExtensionInstaller.cpp src/ui/ExtensionManager.cpp
-        src/core/ExtensionStoreDownload.cpp src/core/ProxyTimeZone.cpp src/ui/CertificateInfoWindow.cpp src/ui/ReaderMode.cpp src/ui/PageTranslation.cpp src/ui/BrowserWindowTranslation.cpp
+        src/core/ExtensionStoreDownload.cpp src/core/OwnRequest.cpp src/core/ProxyTimeZone.cpp src/ui/CertificateInfoWindow.cpp src/ui/ReaderMode.cpp src/ui/PageTranslation.cpp src/ui/BrowserWindowTranslation.cpp
         src/ui/ProtocolHandlers.cpp src/ui/FaviconCache.cpp src/ui/PreferencesWindow.cpp src/ui/DefaultBrowser.cpp src/ui/SharedProfile.cpp src/ui/Containers.cpp src/ui/DirectWindowRescue.cpp
         src/ui/AddressSuggestions.cpp src/ui/SitePermissions.cpp src/ui/Location.cpp
         src/ui/SourceView.cpp src/ui/DevToolsWindow.cpp src/ui/DevToolsNetwork.cpp src/ui/DevToolsConsole.cpp src/ui/DevToolsStorage.cpp src/ui/DevToolsElements.cpp src/ui/DevToolsSources.cpp src/ui/DevToolsPerformance.cpp src/ui/PageSourceWindow.cpp

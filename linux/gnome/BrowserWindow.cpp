@@ -5817,10 +5817,7 @@ bool BrowserWindow::authenticate(Tab& tab, WebKitAuthenticationRequest* request)
             summit::desktop::SaveSignIn(*signIn, gtk_editable_get_text(GTK_EDITABLE(user)), gtk_editable_get_text(GTK_EDITABLE(password)));
         else if (remember && g_object_get_data(G_OBJECT(dialog), "summit-saved"))
             summit::desktop::SaveSignIn(*signIn, { }, { });
-        auto* credential = webkit_credential_new(gtk_editable_get_text(GTK_EDITABLE(user)),
-            gtk_editable_get_text(GTK_EDITABLE(password)), WEBKIT_CREDENTIAL_PERSISTENCE_FOR_SESSION);
-        webkit_authentication_request_authenticate(request, credential);
-        webkit_credential_free(credential);
+        Browser::shared().signIn(request, gtk_editable_get_text(GTK_EDITABLE(user)), gtk_editable_get_text(GTK_EDITABLE(password)));
     }), nullptr);
     // The page went before an answer.
     g_signal_connect_object(request, "cancelled", G_CALLBACK(adw_dialog_force_close), dialog, G_CONNECT_SWAPPED);

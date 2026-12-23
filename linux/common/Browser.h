@@ -1555,6 +1555,9 @@ public:
     // Summit makes on their behalf. One that sends nothing for the Tor
     // windows' session.
     RequestRoute requestRoute(WebKitNetworkSession*);
+    // The answer of a sign-in dialog. One for a proxy also serves the
+    // session's requests that Summit makes itself.
+    void signIn(WebKitAuthenticationRequest*, const std::string& user, const std::string& password);
     // Summit's privacy protections (#483).
     Protections& protections() { return *fProtections; }
     // Saved passwords of web forms (#487).
@@ -2357,6 +2360,10 @@ private:
     // proxy, and secure DNS and the rest of the engine's network settings.
     // refreshNetworkSettings gives it again to all but the Tor windows'.
     void giveNetwork(WebKitNetworkSession*);
+    void giveOwnRequestWay();
+    // Names and passwords for proxies from the keyring.
+    ProxySignIns fSavedProxySignIns;
+    std::shared_ptr<AskedProxies> fAskedProxySignIns = std::make_shared<AskedProxies>();
     ProxyChoice proxyChoice(WebKitNetworkSession*) const;
     void applyNetworkSettings(WebKitNetworkSession*);
     void refreshNetworkSettings();

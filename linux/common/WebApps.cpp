@@ -4,7 +4,8 @@
 #include "Browser.h"
 #include "core/Favicon.h"
 #include "core/NetworkSettings.h"
-#include "core/WebAppIconRequest.h"
+#include "core/OwnRequest.h"
+#include "core/WebAppIcon.h"
 #include "core/WebAppManifest.h"
 
 #include <curl/curl.h>
@@ -50,33 +51,15 @@ size_t Collect(char* data, size_t size, size_t count, void* target)
 
 std::string Download(const std::string& url, const std::string& page)
 {
-    static std::once_flag initialized;
-    std::call_once(initialized, [] { curl_global_init(CURL_GLOBAL_DEFAULT); });
     std::string body;
-    std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> curl(curl_easy_init(), curl_easy_cleanup);
-    if (!curl)
-        return body;
-    auto* handle = curl.get();
-    curl_easy_setopt(handle, CURLOPT_URL, url.c_str());
-    summit::network::ApplyToCurl(handle, url);
-    curl_easy_setopt(handle, CURLOPT_USERAGENT, summit::network::kBackgroundUserAgent);
-    curl_easy_setopt(handle, CURLOPT_SSLVERSION, static_cast<long>(CURL_SSLVERSION_TLSv1_2));
-    const summit::WebAppIconRequest rules(handle, page, url);
-    curl_easy_setopt(handle, CURLOPT_CONNECTTIMEOUT, 15L);
-    curl_easy_setopt(handle, CURLOPT_TIMEOUT, 30L);
-    curl_easy_setopt(handle, CURLOPT_NOSIGNAL, 1L);
-    for (const char* bundle : { "/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt", "/etc/ssl/ca-bundle.pem",
-             "/etc/ssl/cert.pem" }) {
-        if (access(bundle, R_OK) == 0) {
-            curl_easy_setopt(handle, CURLOPT_CAINFO, bundle);
-            break;
-        }
-    }
-    curl_easy_setopt(handle, CURLOPT_WRITEFUNCTION, Collect);
-    curl_easy_setopt(handle, CURLOPT_WRITEDATA, &body);
-    long status = 0;
-    if (curl_easy_perform(handle) != CURLE_OK || curl_easy_getinfo(handle, CURLINFO_RESPONSE_CODE, &status) != CURLE_OK
-        || status < 200 || status >= 300)
+    summit::network::OwnRequest request(url);
+    // The page names the icon's address.
+    request.Protocols("http,https", summit::network::RedirectProtocols(url), 5);
+    request.OnlyIf([&page](const std::string& address, const std::string& connected) { return summit::MayFetchForPage(page, address, connected); });
+    request.Body(Collect, &body);
+    request.TimeLimit(std::chrono::seconds(30));
+    curl_easy_setopt(request.Handle(), CURLOPT_CONNECTTIMEOUT, 15L);
+    if (request.Perform() != CURLE_OK || request.Status() < 200 || request.Status() >= 300)
         body.clear();
     return body;
 }

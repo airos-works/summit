@@ -7,6 +7,7 @@
 #include "core/OwnConnections.h"
 #include "core/ReadingList.h"
 #include "core/NetworkSettings.h"
+#include "core/OwnRequest.h"
 
 #include <curl/curl.h>
 #include <nlohmann/json.hpp>
@@ -177,45 +178,24 @@ size_t Header(char* data, size_t size, size_t count, void* context)
 
 Feeds::Response Feeds::get(const std::string& url, const std::string& etag, const std::string& lastModified)
 {
-    static std::once_flag initialized;
-    std::call_once(initialized, [] { curl_global_init(CURL_GLOBAL_DEFAULT); });
     Response response;
     // Summit's own connections (#625): said beside the feed.
     if (!summit::OwnConnectionAllowed("feeds")) {
         response.error = summit::OwnConnectionOffText("feeds");
         return response;
     }
-    std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> curl(curl_easy_init(), curl_easy_cleanup);
-    if (!curl) {
+    summit::network::OwnRequest request(url);
+    auto* handle = request.Handle();
+    if (!handle) {
         response.error = "Could not start the request.";
         return response;
     }
-    auto* handle = curl.get();
     Headers headers;
-    curl_easy_setopt(handle, CURLOPT_URL, url.c_str());
-    // Preferences' proxy, the generic user agent and TLS 1.2 or later of all
-    // Summit's own requests (#417).
-    summit::network::ApplyToCurl(handle, url);
-    curl_easy_setopt(handle, CURLOPT_USERAGENT, summit::network::kBackgroundUserAgent);
-    curl_easy_setopt(handle, CURLOPT_SSLVERSION, static_cast<long>(CURL_SSLVERSION_TLSv1_2));
-    curl_easy_setopt(handle, CURLOPT_PROTOCOLS_STR, "http,https");
-    curl_easy_setopt(handle, CURLOPT_REDIR_PROTOCOLS_STR, summit::network::RedirectProtocols(url));
-    curl_easy_setopt(handle, CURLOPT_FOLLOWLOCATION, 1L);
-    curl_easy_setopt(handle, CURLOPT_MAXREDIRS, 5L);
+    request.Protocols("http,https", summit::network::RedirectProtocols(url), 5);
+    request.Body(Body, &response.body);
+    request.TimeLimit(std::chrono::seconds(45));
     curl_easy_setopt(handle, CURLOPT_ACCEPT_ENCODING, "");
     curl_easy_setopt(handle, CURLOPT_CONNECTTIMEOUT, 15L);
-    curl_easy_setopt(handle, CURLOPT_TIMEOUT, 45L);
-    curl_easy_setopt(handle, CURLOPT_NOSIGNAL, 1L);
-    // Summit's libcurl has no bundle path: the distribution's roots.
-    for (const char* bundle : { "/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt", "/etc/ssl/ca-bundle.pem",
-             "/etc/ssl/cert.pem" }) {
-        if (access(bundle, R_OK) == 0) {
-            curl_easy_setopt(handle, CURLOPT_CAINFO, bundle);
-            break;
-        }
-    }
-    curl_easy_setopt(handle, CURLOPT_WRITEFUNCTION, Body);
-    curl_easy_setopt(handle, CURLOPT_WRITEDATA, &response.body);
     curl_easy_setopt(handle, CURLOPT_HEADERFUNCTION, Header);
     curl_easy_setopt(handle, CURLOPT_HEADERDATA, &headers);
     curl_slist* list = curl_slist_append(nullptr,
@@ -226,11 +206,9 @@ Feeds::Response Feeds::get(const std::string& url, const std::string& etag, cons
         list = curl_slist_append(list, ("If-Modified-Since: " + lastModified).c_str());
     std::unique_ptr<curl_slist, decltype(&curl_slist_free_all)> requestHeaders(list, curl_slist_free_all);
     curl_easy_setopt(handle, CURLOPT_HTTPHEADER, list);
-    const CURLcode result = curl_easy_perform(handle);
-    curl_easy_getinfo(handle, CURLINFO_RESPONSE_CODE, &response.status);
-    char* effective = nullptr;
-    if (curl_easy_getinfo(handle, CURLINFO_EFFECTIVE_URL, &effective) == CURLE_OK && effective)
-        response.finalURL = effective;
+    const CURLcode result = request.Perform();
+    response.status = request.Status();
+    response.finalURL = request.URL();
     response.etag = headers.etag;
     response.lastModified = headers.lastModified;
     response.maxAge = headers.maxAge;
@@ -239,7 +217,7 @@ Feeds::Response Feeds::get(const std::string& url, const std::string& etag, cons
     else if (result == CURLE_UNSUPPORTED_PROTOCOL)
         response.error = "The server sent this feed on to an address that is not https.";
     else if (result != CURLE_OK)
-        response.error = curl_easy_strerror(result);
+        response.error = request.Error();
     else if (response.status >= 400)
         response.error = "The server answered " + std::to_string(response.status) + ".";
     return response;

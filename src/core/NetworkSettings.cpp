@@ -331,6 +331,11 @@ void SetUpdateCurlHook(UpdateCurlHook hook)
     gUpdateCurlHook.store(hook);
 }
 
+bool HasUpdateCurlHook()
+{
+    return gUpdateCurlHook.load();
+}
+
 bool ApplyToUpdateCurl(void* curl, const std::string& url)
 {
     if (!curl) return false;

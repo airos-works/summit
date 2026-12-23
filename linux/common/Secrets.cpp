@@ -60,6 +60,9 @@ struct Library {
     // saved passwords).
     GList* (*search)(const SecretSchema*, GHashTable*, int flags, void*, GError**) = nullptr;
     GHashTable* (*attributesOf)(void* retrievable) = nullptr;
+    void* (*secretOf)(void* retrievable, void*, GError**) = nullptr;
+    const char* (*textOf)(void* value) = nullptr;
+    void (*valueUnref)(void* value) = nullptr;
     bool loaded() const { return lookup && store && clear && free; }
 };
 
@@ -74,6 +77,9 @@ const Library& library()
             l.free = reinterpret_cast<decltype(l.free)>(dlsym(handle, "secret_password_free"));
             l.search = reinterpret_cast<decltype(l.search)>(dlsym(handle, "secret_password_searchv_sync"));
             l.attributesOf = reinterpret_cast<decltype(l.attributesOf)>(dlsym(handle, "secret_retrievable_get_attributes"));
+            l.secretOf = reinterpret_cast<decltype(l.secretOf)>(dlsym(handle, "secret_retrievable_retrieve_secret_sync"));
+            l.textOf = reinterpret_cast<decltype(l.textOf)>(dlsym(handle, "secret_value_get_text"));
+            l.valueUnref = reinterpret_cast<decltype(l.valueUnref)>(dlsym(handle, "secret_value_unref"));
         }
         return l;
     }();
@@ -125,6 +131,36 @@ void LookUpSignIn(const HttpSignIn& signIn, std::function<void(const std::string
             result->answer(result->user, result->password);
         }, result);
     }).detach();
+}
+
+bool FindSignIn(const std::string& host, unsigned port, std::string& user, std::string& password)
+{
+    if (!SecretsAvailable() || !library().search || !library().secretOf || !library().textOf || !library().valueUnref)
+        return false;
+    GHashTable* attributes = Attributes({ host, port, { } });
+    g_hash_table_remove(attributes, "realm");
+    GError* error = nullptr;
+    // SECRET_SEARCH_ALL | SECRET_SEARCH_LOAD_SECRETS, without UNLOCK.
+    GList* items = library().search(&kSchema, attributes, (1 << 1) | (1 << 3), nullptr, &error);
+    g_clear_error(&error);
+    g_hash_table_unref(attributes);
+    bool found = false;
+    for (GList* item = items; item && !found; item = item->next) {
+        void* secret = library().secretOf(item->data, nullptr, &error);
+        g_clear_error(&error);
+        if (!secret)
+            continue;
+        const char* text = library().textOf(secret);
+        auto parsed = nlohmann::json::parse(text ? text : "", nullptr, false);
+        library().valueUnref(secret);
+        if (!parsed.is_object() || !parsed.value("user", nlohmann::json()).is_string() || !parsed.value("password", nlohmann::json()).is_string())
+            continue;
+        user = parsed["user"].get<std::string>();
+        password = parsed["password"].get<std::string>();
+        found = !user.empty();
+    }
+    g_list_free_full(items, g_object_unref);
+    return found;
 }
 
 void SaveSignIn(const HttpSignIn& signIn, const std::string& user, const std::string& password)

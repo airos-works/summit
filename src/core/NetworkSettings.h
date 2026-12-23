@@ -151,6 +151,7 @@ void ApplyToCurl(void* curl, const std::string& url);
 // (#417). A failed setup cancels the transfer, including any mirror fallback.
 using UpdateCurlHook = bool (*)(void* curl);
 void SetUpdateCurlHook(UpdateCurlHook);
+bool HasUpdateCurlHook();
 bool ApplyToUpdateCurl(void* curl, const std::string& url);
 
 // Where Summit's own requests may be sent on to (CURLOPT_REDIR_PROTOCOLS_STR):

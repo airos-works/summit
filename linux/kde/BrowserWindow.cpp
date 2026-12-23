@@ -5817,10 +5817,7 @@ bool BrowserWindow::authenticate(Tab& tab, WebKitAuthenticationRequest* request)
                 summit::desktop::SaveSignIn(signIn, user->text().toStdString(), password->text().toStdString());
             else if (remember && *saved)
                 summit::desktop::SaveSignIn(signIn, { }, { });
-            auto* credential = webkit_credential_new(user->text().toUtf8().constData(), password->text().toUtf8().constData(),
-                WEBKIT_CREDENTIAL_PERSISTENCE_FOR_SESSION);
-            webkit_authentication_request_authenticate(request, credential);
-            webkit_credential_free(credential);
+            Browser::shared().signIn(request, user->text().toStdString(), password->text().toStdString());
         } else
             webkit_authentication_request_cancel(request);
         g_object_unref(request);
