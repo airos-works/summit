@@ -16,7 +16,10 @@
 # SUMMIT_TEST_ENV    settings every run gets (default SUMMIT_OVERLAY_SCROLLBARS=0:
 #                    classic scroll bars, as GTK's and Safari's wpt runs have;
 #                    overlay ones fade, and references captured right after a
-#                    scroll show them while the test's later picture does not)
+#                    scroll show them while the test's later picture does not;
+#                    and SUMMIT_LOCAL_NETWORK_ACCESS=0: wpt's hosts are on the
+#                    local network, and nobody is there to allow it, so
+#                    WebTransport and shared worker tests would fail, #781)
 port=4444
 for a in "$@"; do case $a in --port=*) port=${a#--port=};; esac; done
 case $port in
@@ -50,4 +53,4 @@ done
 rm -rf "$dir/profile" && mkdir -p "$dir/profile" && cp "$dir/profile.json.seed" "$dir/profile/profile.json"
 REMOTE
 exec $SSH -o ExitOnForwardFailure=yes -L 127.0.0.1:$port:127.0.0.1:$port \
-  "cd $quotedBuild && exec env WEBKIT_EXEC_PATH=$quotedBuild/lib/summit-webkit SUMMIT_WEBDRIVER_BROWSER=$quotedBuild/apps/Summit ${SUMMIT_TEST_ENV-SUMMIT_OVERLAY_SCROLLBARS=0} ${SUMMIT_REMOTE_ENV:-} $quotedBuild/lib/summit-webkit/WebKitWebDriver --port=$port --host=127.0.0.1" </dev/null
+  "cd $quotedBuild && exec env WEBKIT_EXEC_PATH=$quotedBuild/lib/summit-webkit SUMMIT_WEBDRIVER_BROWSER=$quotedBuild/apps/Summit ${SUMMIT_TEST_ENV-SUMMIT_OVERLAY_SCROLLBARS=0 SUMMIT_LOCAL_NETWORK_ACCESS=0} ${SUMMIT_REMOTE_ENV:-} $quotedBuild/lib/summit-webkit/WebKitWebDriver --port=$port --host=127.0.0.1" </dev/null

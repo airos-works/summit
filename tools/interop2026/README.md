@@ -100,8 +100,11 @@ of the Summit to test in `SUMMIT_REMOTE_DIR` (default `xh`; e.g. a copy
 with a test engine's libraries in `lib/summit-webkit/lib`) and
 `SUMMIT_REMOTE_ENV` extra `NAME=VALUE` settings for it (its stderr lands in
 the wpt log).
-Every run also gets `SUMMIT_TEST_ENV` (default `SUMMIT_OVERLAY_SCROLLBARS=0`:
-classic scroll bars, which never fade; set it empty for the overlay ones).
+Every run also gets `SUMMIT_TEST_ENV` (default `SUMMIT_OVERLAY_SCROLLBARS=0`,
+classic scroll bars, which never fade, and `SUMMIT_LOCAL_NETWORK_ACCESS=0`,
+because wpt's hosts are on the local network and nobody is there to allow it:
+[#781](https://github.com/airos-works/summit/issues/781); set it empty for
+Summit's own defaults).
 
 Without a board, a local air/OS VM works too (it reproduces the X399's
 reftest pictures): make one from the latest x86_64 image with
