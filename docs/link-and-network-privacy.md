@@ -95,6 +95,15 @@ Both copies take the clean address (Copy Clean Link's) while Preferences ›
 Privacy › Remove tracking parameters from links is on (the default, and
 always in private windows); the highlight link always does.
 
+**One rule for every copied address (#822).** `CopiedAddress` in
+`src/core/LinkPrivacy.h` decides it: clean while that setting is on and always
+in private and Tor windows, and never with a user name and password; an address
+with nothing to take away comes back character for character. With the setting off
+only Copy Clean Link cleans. GNOME and KDE use it for Copy Address (page, tab,
+bookmark), Copy as Markdown, a link's Copy Link, E-mail Page and Share. Where the
+copy differs from the address, the page's and the link's context menu has **Copy
+Original Address** or **Copy Original Link** as well.
+
 The highlight's terms come from `resources/text-fragment/selection-link.js`,
 run in an isolated world of Summit's own (the page's scripts cannot see or
 change it). It flattens the page's visible text as WebKit's finder searches

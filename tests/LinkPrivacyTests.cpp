@@ -102,6 +102,22 @@ int main(int argc, char** argv)
             Expect(ForSharing(some, same) == same, same);
     }
 
+    // Copied addresses (#822): the setting or a private window decides.
+    const std::string tracked = "https://blog.example/post?utm_source=tw&page=2#top", plain = "https://blog.example/post?page=2#top";
+    Expect(CopiedAddress(&rules, tracked, true, false) == plain && CopiedAddress(&rules, tracked, false, true) == plain,
+        "copied: clean with the setting on, and in private windows");
+    Expect(CopiedAddress(nullptr, tracked, true, false) == plain, "copied: clean before the lists are there");
+    Expect(CopiedAddress(&rules, tracked, false, false) == tracked && CopiedAddress(nullptr, tracked, false, false) == tracked,
+        "copied: as it is with the setting off");
+    for (const bool setting : { true, false })
+        Expect(CopiedAddress(&rules, "https://me:secret@blog.example/a?b=1", setting, false) == "https://blog.example/a?b=1", "copied: no name and password");
+    for (const auto* same : { "https://blog.example/post", "https://blog.example/post?", "https://blog.example/post?#", "https://blog.example/?a=&b&&c==d&",
+             "https://blog.example/?a=1&a=1&a=2", "https://blog.example/?q=%7e%7E+x%20y&%75=%E4", "https://blog.example/?q=m\xc3\xbcnchen&x=a;b",
+             "https://blog.example/a#?utm_source=x", "https://blog.example/#utm_source=x&b", "HTTPS://Blog.Example:443/%2e/?B=1",
+             "https://blog.example/?my_utm_source=1", "file:///tmp/a?utm_source=x",
+             "mailto:a@b.example?subject=utm_source", "summit:history", "", "not an address" })
+        Expect(CopiedAddress(&rules, same, true, true) == same && CopiedAddress(&rules, same, false, false) == same, std::string("copied: unchanged: ") + same);
+
     Expect(rules.AddDebounce(R"([{"include":["*://go.redirectingat.com/*"],"exclude":[],"action":"redirect","param":"url"},
         {"include":["*://pvn.mediamarkt.de/trck/eclick/*"],"exclude":[],"action":"base64,redirect","param":"url64fb"},
         {"include":["*://*.cdn.ampproject.org/c/s/*"],"pref":"brave.de_amp.enabled","exclude":[],"prepend_scheme":"https","action":"regex-path","param":"^/c/s/(.*)$"},

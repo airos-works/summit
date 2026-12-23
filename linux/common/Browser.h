@@ -1849,6 +1849,8 @@ public:
     // isolated world), given to done with what to tell the user, or an
     // empty link and why not.
     std::string sharingAddress(const Tab&, bool clean) const;
+    // Any address a command copies or sends (#822; core's CopiedAddress).
+    std::string copiedAddress(const std::string& url, bool isPrivate) const;
     void copyLinkWithHighlight(Tab&, std::function<void(const std::string& link, const std::string& message)> done);
     // Speech › Start Speaking / Stop Speaking and the selection's Speak, as
     // air/OS's: the page's speechSynthesis (the engine's eSpeak NG voices),

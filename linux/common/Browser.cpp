@@ -5457,7 +5457,12 @@ std::string Browser::sharingAddress(const Tab& tab, bool clean) const
     const auto& url = tab.url();
     if (!url.starts_with("https://") && !url.starts_with("http://"))
         return url.starts_with("file:") ? url : std::string();
-    return clean || tab.isPrivate() || fProfile.removeTrackingParameters ? fProtections->cleanForSharing(url) : url;
+    return clean ? fProtections->cleanForSharing(url) : copiedAddress(url, tab.isPrivate());
+}
+
+std::string Browser::copiedAddress(const std::string& url, bool isPrivate) const
+{
+    return fProtections->copiedAddress(url, fProfile.removeTrackingParameters, isPrivate);
 }
 
 void Browser::copyLinkWithHighlight(Tab& tab, std::function<void(const std::string&, const std::string&)> done)

@@ -5699,8 +5699,13 @@ bool BrowserWindow::showContextMenu(ContextMenuInfo& info)
             AppendItem(part, "Open Link in New Tor Window", "win.open-tor-window", info.linkUrl);
         AppendItem(part, "Download Linked File", "win.download", info.linkUrl);
         AppendItem(part, "Save Linked File As…", "win.save-link-as", info.linkUrl);
-        AppendItem(part, "Copy Link", "win.copy-text", info.linkUrl);
-        if (auto clean = browser().protections().cleanForSharing(info.linkUrl); clean != info.linkUrl)
+        // As every copied address (#822), and the other one of the two where
+        // they differ: with its tracking parameters, or without (#324).
+        const auto copied = browser().copiedAddress(info.linkUrl, fModel->isPrivate());
+        AppendItem(part, "Copy Link", "win.copy-text", copied);
+        if (copied != info.linkUrl)
+            AppendItem(part, "Copy Original Link", "win.copy-text", info.linkUrl);
+        else if (auto clean = browser().protections().cleanForSharing(info.linkUrl); clean != info.linkUrl)
             AppendItem(part, "Copy Clean Link", "win.copy-text", clean);
         // As air/OS's: the link, titled with its text.
         auto linkItem = [&](const char* label, const char* action) {
@@ -5797,10 +5802,13 @@ bool BrowserWindow::showContextMenu(ContextMenuInfo& info)
         if (browser().sinceLastVisit().canTrack(*info.tab))
             g_menu_append(page, browser().sinceLastVisit().tracked(*info.tab) ? "Stop Tracking Changes" : "Track Changes",
                 browser().sinceLastVisit().tracked(*info.tab) ? "win.untrack-changes" : "win.track-changes");
+        const auto copied = browser().copiedAddress(url, fModel->isPrivate());
         if (!url.empty())
-            AppendItem(page, "Copy Page Address", "win.copy-text", url);
-        if (g_str_has_prefix(url.c_str(), "https://") || g_str_has_prefix(url.c_str(), "http://"))
-            g_menu_append(page, "Copy Clean Link", "win.copy-clean-link");
+            AppendItem(page, "Copy Page Address", "win.copy-text", copied);
+        if (copied != url)
+            AppendItem(page, "Copy Original Address", "win.copy-text", url);
+        else if (const auto clean = browser().protections().cleanForSharing(url); clean != url)
+            AppendItem(page, "Copy Clean Link", "win.copy-text", clean);
         AppendItem(page, "Select All", "win.editing", WEBKIT_EDITING_COMMAND_SELECT_ALL);
         auto* more = section();
         g_menu_append(more, "Save Page As…", "win.save-page");
@@ -6633,7 +6641,7 @@ void BrowserWindow::showBookmarkMenu(GtkWidget* button, const summit::BookmarkNo
     } else if (node.id) {
         AppendItem(menu, "Open", "win.open-bookmark", node.url);
         AppendItem(menu, "Open in New Tab", "win.open-new-tab", node.url);
-        AppendItem(menu, "Copy Address", "win.copy-text", node.url);
+        AppendItem(menu, "Copy Address", "win.copy-text", browser().copiedAddress(node.url, fModel->isPrivate()));
         AppendItem(menu, "Edit Bookmark…", "win.edit-bookmark", id);
         AppendItem(menu, "Remove from Bookmarks Bar", "win.remove-from-bar", id);
         AppendItem(menu, "Delete Bookmark", "win.delete-bookmark", id);
