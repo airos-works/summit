@@ -512,6 +512,23 @@ for installed font names (#565–572).
 - `document.fonts.check()` answers true for any installed family on every
   WebKit, protected or not: it only checks `@font-face` loads.
 
+## Summit's own scripts in pages (#789)
+
+A site could recognise Summit by what its scripts leave in the page. On air/OS
+they run in Summit's own world, with their message handlers. Only the
+stand-ins for page APIs (`window.open` for blocked pop-ups, Picture in
+Picture, DRM) are in the page's: they have no name and no handler (one handler
+is enough for `window.webkit` to appear), and reach Summit's world through an
+event with a random name for each view (`StandInsForPages`,
+`src/ui/PageScripts.h`, which says how to use them on every platform). What
+they say counts as the page's word: Picture in Picture opens only on a click
+or key the engine knows of.
+
+Still visible: `toString` of those functions, the stack of what is passed to
+`open()`, an event the video controls send, and the attribute that marks a
+video for a moment while it goes to Picture in Picture (all the time with
+Automatic Picture in Picture, while it plays). Those need the engine.
+
 ## Tests
 
 - tests/FingerprintingTests.cpp (script list parsing, the shipped list) and

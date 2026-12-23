@@ -5,6 +5,7 @@
 // session.
 #if SUMMIT_MODERN_WEBKIT
 #include "BrowserWindow.h"
+#include "PageScripts.h"
 #include "Chrome.h"
 #include "FeatureMessages.h"
 #include "ResponsiveDesign.h"
@@ -30,32 +31,6 @@ rgb_color Mix(rgb_color a, rgb_color b, float amount)
     auto mix = [amount](uint8 x, uint8 y) { return uint8(std::lround(x + (float(y) - float(x)) * amount)); };
     return { mix(a.red, b.red), mix(a.green, b.green), mix(a.blue, b.blue), 255 };
 }
-
-// Follower mode: the first tile's page sends the links clicked in it to the
-// window, which loads them in the second tile. Added to the page view once
-// (main frame, every document); it does nothing while the window's handler
-// is not there. It listens on the window last, so that a page that handles a
-// click itself (a router that shows the link in the page) keeps it.
-const char* const kFollowerScript = R"js((() => {
-if (window.__summitFollow) return;
-window.__summitFollow = true;
-window.addEventListener('click', event => {
-  const handlers = window.webkit && window.webkit.messageHandlers;
-  const handler = handlers && handlers.summitFollow;
-  if (!handler || event.defaultPrevented || event.button !== 0
-      || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-  const link = event.target instanceof Element ? event.target.closest('a[href], area[href]') : null;
-  if (!link || link.hasAttribute('download')) return;
-  let url;
-  try { url = new URL(link.href, document.baseURI); } catch (error) { return; }
-  if (url.protocol !== 'http:' && url.protocol !== 'https:') return;
-  // A link to a place in this page stays in it.
-  const here = new URL(location.href);
-  if (url.hash && url.origin === here.origin && url.pathname === here.pathname && url.search === here.search) return;
-  event.preventDefault();
-  handler.postMessage(url.href).catch(() => {});
-}, false);
-})();)js";
 
 // Where a dragged tab would tile: a borderless window over that part of the
 // page. Pages go into the screen directly, under nothing but other windows,
@@ -648,17 +623,23 @@ void BrowserWindow::FollowerLink(Tab& tab, const std::string& url)
     target->view->LoadURL(url.c_str());
 }
 
+// Follower mode: the first tile's page sends the links clicked in it to the
+// window, which loads them in the second tile (kStandInBrowser's follow()).
+// The script stays once it is there; it does nothing while the window's
+// handler is not. It listens on the window last, so that a page that handles
+// a click itself (a router that shows the link in the page) keeps it.
 void BrowserWindow::UpdateFollowerScript(Tab& tab)
 {
     const auto* tiling = TilingOf(tab.id);
     const bool wanted = tiling && FollowerOf(*tiling, tab.id) && tab.view;
     if (wanted && tab.followerScriptView != tab.view) {
-        tab.view->AddUserScript(kFollowerScript, true, false);
-        tab.view->EvaluateJavaScript(kFollowerScript, BMessenger(), 0);
+        tab.view->AddUserScript(kFollowLinksScript, true, false, true);
+        if (!tab.standInChannel.empty())
+            tab.view->EvaluateJavaScriptIsolated(FollowLinksNowScript(tab.standInChannel).c_str(), BMessenger(), 0, tab.loadGeneration);
         tab.followerScriptView = tab.view;
     }
     if (wanted && tab.followerHandlerView != tab.view) {
-        tab.view->AddScriptMessageHandler("summitFollow", BMessenger(this));
+        tab.view->AddScriptMessageHandler("summitFollow", BMessenger(this), true);
         tab.followerHandlerView = tab.view;
     } else if (!wanted && tab.followerHandlerView) {
         if (tab.followerHandlerView == tab.view) tab.view->RemoveScriptMessageHandler("summitFollow");

@@ -15,12 +15,14 @@ const BLOCKS = new Set(['p', 'li', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'blockquo
   'caption', 'summary', 'article', 'section', 'div', 'main', 'aside', 'header', 'footer', 'table', 'ul', 'ol', 'dl', 'body',
   'fieldset', 'details', 'legend', 'address', 'figure', 'form', 'dialog', 'center', 'hgroup', 'search']);
 const SKIP = new Set(['script', 'style', 'noscript', 'template', 'textarea', 'select', 'option', 'button', 'svg', 'math', 'iframe',
-  'canvas', 'video', 'audio', 'object', 'embed', 'nav', 'input', 'summit-since-last-visit']);
+  'canvas', 'video', 'audio', 'object', 'embed', 'nav', 'input']);
+// This script's own element. Nothing in the page carries Summit's name (#789).
+const own = new WeakSet();
 const SKIP_ROLES = new Set(['navigation', 'banner', 'contentinfo', 'search', 'menu', 'menubar', 'toolbar', 'tablist', 'timer',
   'marquee', 'status', 'alert', 'log', 'progressbar', 'slider', 'tooltip', 'dialog', 'alertdialog']);
 const skipped = (element) => {
   const name = element.localName;
-  if (SKIP.has(name) || element.hidden) return true;
+  if (SKIP.has(name) || element.hidden || own.has(element)) return true;
   if (element.getAttribute('aria-hidden') === 'true' || element.hasAttribute('aria-live') || element.hasAttribute('contenteditable')) return true;
   const role = element.getAttribute('role');
   if (role && SKIP_ROLES.has(role)) return true;
@@ -148,7 +150,7 @@ const shown = (element) => {
 // -------------------------------------------------------------------- view
 const reduceMotion = () => window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
 const highlights = typeof Highlight === 'function' && window.CSS && CSS.highlights;
-const TINT = 'summit-since-last-visit', CURRENT = 'summit-since-last-visit-current';
+const TINT = 'new-text', CURRENT = 'new-text-current';
 let pageSheet = null;
 const tintRules = () => {
   if (!highlights || !document.adoptedStyleSheets) return;
@@ -234,7 +236,8 @@ const button = (text, label, action) => {
   return made;
 };
 const makeView = () => {
-  const host = element('summit-since-last-visit');
+  const host = element('div');
+  own.add(host);
   // A line along the bottom of the window that what it shows hangs above:
   // Android's engine lifts fixed elements anchored to the bottom above its
   // toolbars (setObscuredBottom), but not fixed ones inside one that fills

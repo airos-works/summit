@@ -91,7 +91,7 @@ return true;
 
 const char* const kAreaStartScript = R"js((() => {
 if (globalThis.summitCaptureArea) summitCaptureArea.end('cancelled');
-const host = document.createElement('summit-capture-area');
+const host = document.createElement('div');
 const fixed = { all: 'initial', position: 'fixed', inset: '0', width: '100vw', height: '100vh', 'max-width': 'none', 'max-height': 'none', margin: '0',
   border: '0', padding: '0', background: 'none', overflow: 'hidden', display: 'block', 'z-index': '2147483647', cursor: 'crosshair', 'touch-action': 'none' };
 for (const name in fixed) host.style.setProperty(name, fixed[name], 'important');

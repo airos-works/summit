@@ -33,6 +33,41 @@ extern const char* const kPopupScript;
 extern const char* const kDrmScript;
 extern const char* const kPictureInPictureScript;
 extern const char* const kPasswordScript;
+// The first three without a trace in the page (#789): a message handler in the
+// page's world makes window.webkit, which a script cannot take away. page, for
+// the page's world, stands in for the APIs only, with no name and no handler;
+// browser, for the browser's isolated world, talks to the application and has
+// the button on videos. How to use them, the same for every platform:
+//   1. A channel for each view (or for the views that share a content
+//      manager): small letters and digits, random, never logged. A page that
+//      knew it could listen.
+//   2. The handlers summitPopups, summitDrm and summitPip in the browser's
+//      world, never in the page's. Their messages are those above.
+//   3. browser as a user script of that world, page as one of the page's
+//      (unless empty), both at document start and in every frame. If the
+//      platform has Automatic Picture in Picture, its script belongs in the
+//      same world: the two share a video's mark.
+//   4. kLargestVideoScript for the menu's Picture in Picture.
+// send is what the browser script sends with, a JavaScript function
+// (name, text) that says whether the handler is there; kSendToHandlers is the
+// one for window.webkit.messageHandlers.
+// The two speak through an event of visualViewport. What comes that way is
+// the page's word: Picture in Picture starts only on the user's click or key
+// (navigator.userActivation, asked in the browser's world), and the
+// application checks the rest as if the page had posted it.
+struct PageStandIns {
+    std::string page, browser;
+};
+extern const char* const kSendToHandlers;
+PageStandIns StandInsForPages(bool popups, bool drm, bool pictureInPicture, std::string_view channel,
+    std::string_view send = kSendToHandlers);
+// Links clicked in the main frame go to summitFollow (the browser's world):
+// for new documents (a script of the browser's world, after the one above),
+// and for the open one (any isolated world).
+extern const char* const kFollowLinksScript;
+std::string FollowLinksNowScript(std::string_view channel);
+// The token of the main frame's largest video, or empty; in any isolated world.
+extern const char* const kLargestVideoScript;
 // Passkey autofill (#111): tells the browser where a sign-in field marked
 // autocomplete="… webauthn" is when the user goes into it, so that the
 // native menu of the site's passkeys opens under it. Runs in every frame; a

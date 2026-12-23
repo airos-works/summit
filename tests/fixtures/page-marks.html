@@ -96,6 +96,7 @@ const look = (view, where) => {
     }
   };
   walk(view.document);
+  try { for (const name of view.CSS.highlights.keys()) if (OURS.test(name)) mark('highlight', name); } catch (error) { }
 
   // Events a script answers: a browser of this engine leaves them alone.
   const target = view.document.createElement('video');

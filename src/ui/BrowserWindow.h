@@ -353,6 +353,7 @@ private:
         BView* card = nullptr;
         // The page view follower mode's script was added to, and the one
         // that has its message handler while follower mode is on (#336).
+        std::string standInChannel;
         BView* followerScriptView = nullptr;
         BView* followerHandlerView = nullptr;
         // A restored background tab loads this when it is first selected.
@@ -1473,7 +1474,8 @@ private:
     // The scripts and script message handlers every web tab gets: pop-up
     // detection, the Picture in Picture API and the password manager.
     // unrecorded: a private window's or off-the-record visit's page (#345).
-    void AddPageScripts(BWebKitView* view, bool unrecorded);
+    // Returns the name of the view's channel (StandInsForPages).
+    std::string AddPageScripts(BWebKitView* view, bool unrecorded);
     void PageScriptMessage(BMessage& message);
     // Since Last Visit (BrowserWindowSinceLastVisit.cpp).
     void AddSinceLastVisitScript(BWebKitView* view, bool unrecorded);

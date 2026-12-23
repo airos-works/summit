@@ -119,6 +119,7 @@
 #include "CertificateInfoWindow.h"
 #include "ReaderMode.h"
 #include "core/Bangs.h"
+#include "PageScripts.h"
 #include "PageTranslation.h"
 #include "FeedService.h"
 #include "TranslateWindow.h"
@@ -165,7 +166,7 @@ namespace summit {
 // A Firefox Add-ons item's add-on ID came from Mozilla ("slug"; "identifier"
 // and "name" unless that failed).
 static constexpr uint32 kStoreItemResolved = 'stir';
-// The identifier of window.__summitPipLargest()'s answer (reader requests
+// The identifier of kLargestVideoScript's answer (reader requests
 // count up from 1).
 static constexpr uint64 kPictureInPictureQuery = uint64(1) << 61;
 // The page script of Install as App… (#75).
@@ -3014,7 +3015,7 @@ void BrowserWindow::AttachPageView(Tab& tab, BWebKitView* webView, bool extensio
     webView->SetURLSchemeHandler("summit-reader", BMessenger(this));
     // Local: web pages cannot link to it, and its History rows can open file:// pages.
     webView->SetURLSchemeHandler("summit-page", BMessenger(this), B_WEBKIT_SCHEME_LOCAL);
-    if (!extensionPage) AddPageScripts(webView, Unrecorded(tab));
+    tab.standInChannel = extensionPage ? std::string() : AddPageScripts(webView, Unrecorded(tab));
     tab.pageToolScripts = 0;
     AddPageToolScripts(tab);
     if (fDarkPages) ApplyDarkPages(tab);
@@ -8750,7 +8751,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
                 break;
             }
             if (message->GetUInt64("identifier", 0) == kPictureInPictureQuery) {
-                // window.__summitPipLargest(): the page's largest video.
+                // kLargestVideoScript: the page's largest video.
                 const char* token = nullptr;
                 if (message->FindString("result", &token) == B_OK && token && *token) StartPictureInPicture(token);
                 else fStatus->SetText("This page has no video for Picture in Picture.");
@@ -8821,8 +8822,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
             if (!tab || tab->processExited) break;
             const char* token = nullptr;
             if (message->FindString("token", &token) == B_OK && token && *token) StartPictureInPicture(token);
-            else tab->view->EvaluateJavaScript("window.__summitPipLargest ? window.__summitPipLargest() : ''",
-                BMessenger(this), kPictureInPictureQuery);
+            else tab->view->EvaluateJavaScriptIsolated(kLargestVideoScript, BMessenger(this), kPictureInPictureQuery, tab->loadGeneration);
             break;
         }
         case kPictureInPictureCommand: PictureInPictureCommand(*message); break;
