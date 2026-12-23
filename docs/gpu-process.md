@@ -329,9 +329,9 @@ With the switch off the picture stays only until something configures the
 layer again, such as a change of the canvas's style or a zoom.
 
 With `=1` the web process paints its tiles on the CPU. Pictures and WebGL
-frames (shared bitmaps from the GPU process) are copied as they are. Video
-frames and accelerated 2D canvases are still drawn and read back in the
-web process, so it still opens the GPU device.
+frames (shared bitmaps from the GPU process) are copied as they are.
+Accelerated 2D canvases are still drawn and read back in the web process, so
+it still opens the GPU device. Video pictures go as planes, see below.
 
 Damage, direct present (step 3), WebGL frames by identifier (step 4) and
 tiles that follow an animation came next; see the section after the
@@ -523,17 +523,61 @@ of one core, web process + GPU process.
   14.2 +- 0.79 on. That is no difference.
 - Video frames that a decoder hands out as planes crashed the web process with
   `=1`: their buffers said they were native images. They have a type of their
-  own now. The same change for camera and WebRTC pictures is not tested.
+  own now.
 
-A video costs six to seven times the CPU because each picture is converted and
+A video cost six to seven times the CPU because each picture was converted and
 read back in the web process (14 ms), sent as 8 MB of pixels and uploaded
-again.
+again. The next section replaces that; its cost on this computer is not
+measured yet.
+
+**Video pictures as planes.** Pictures that a decoder hands out as NV12 or
+I420, and camera and WebRTC pictures (I420), go to the GPU process as they
+are, 3 MB instead of 8 MB for 1920x1080. The compositor there uploads and
+converts them with the code that the web process's compositor uses
+(`CoordinatedPlatformLayerBufferVideoPlanesHaiku::upload()`), so the colours
+are the same as with the switch off.
+
+- The web process packs the rows of a frame's pictures into one shared memory
+  and keeps it for the next frame. It waits for the answer to a frame before
+  it writes the next, so one frame is in flight at most and a slow GPU process
+  cannot make memory pile up. After 5 s without a picture both processes let
+  go of it.
+- The GPU process maps it read-only. From the web process it takes only the
+  size (8192 at most on a side), the format and where a picture starts. It
+  works out the planes and rows itself and checks them against the memory it
+  mapped; a picture that does not fit ends the web process. It uploads before
+  it answers and keeps no pointer into the memory.
+- A frame that finds no shared memory counts as a lost compositor, and the
+  page is sent again.
+
+Checked in the air/OS VM (llvmpipe) with a test decoder that hands out fixed
+pictures in padded rows:
+
+- Pictures are identical to the last pixel to the switch off and to the engine
+  before: I420 at 641x361, 321x241, 1281x721 and 1920x1080, NV12 at 640x360,
+  640x361 and 1280x720 (BT.601 below 720 lines, BT.709 from there), each
+  plain, turned by 90 degrees, mirrored, and with round corners and opacity.
+  The same for made-up camera pictures (`VideoTrackGenerator`) in BT.601 and
+  BT.709, with odd sizes and with full range, which the switch off also treats
+  as limited range. A WebRTC call from the page to itself plays.
+- A 1920x1080 video at 30 fps costs 89 to 90 + 153 to 164 % CPU, 236 to 255 %
+  with the switch off (llvmpipe converts on the CPU in both). The web process
+  prepares a frame in 0.9 ms. No frame is dropped.
+- After the GPU process was killed, and after it was stopped for 25 s, a
+  playing video went on and four paused ones came back unchanged.
+
+10-bit pictures are narrowed to NV12 by the decoder before this point. A real
+camera is not tested.
+
+A decoder that hands out whole RGB pictures (FFmpeg on the CPU) still costs
+more with the switch on, 103 to 118 + 126 to 129 % against 135 to 159 %: 8 MB
+are copied several times in memory made anew for each frame.
 
 **What stands between `=1` and the default:**
 
 - radv, Panfrost and V3D are not tested.
-- 2D canvas and video frames are drawn and read back in the web process
-  (step 5, #524), which the table above shows as their extra CPU.
+- 2D canvas is drawn and read back in the web process (step 5), which the
+  table above shows as its extra CPU.
   Accelerated 2D canvas is 2.3 times faster than a CPU canvas on the X399
   (59.9 against 26.3 fps, 1500 arcs and 3000 lines), so it has to move to
   the GPU process, not fall back to the CPU.
