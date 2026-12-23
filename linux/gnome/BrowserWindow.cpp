@@ -1866,6 +1866,9 @@ void BrowserWindow::closed()
     setExtensionTheme({ });
     // The model's tabs go now; the window's widgets with the window.
     browser().closeWindow(*model);
+    // The messages can go after this object.
+    g_clear_weak_pointer(&fZoomToast);
+    g_clear_weak_pointer(&fCrashToast);
     g_object_set_data(G_OBJECT(fWindow), "summit-browser-window", nullptr);
     // GTK destroys the window after this returns, and that fires signals
     // connected with this object: the surface's state, focus leaving the
@@ -4330,6 +4333,7 @@ void BrowserWindow::tabSelected(Tab& tab)
 {
     if (fAutoFill)
         browser().autoFill().dismiss();
+    updateCrashNote(tab);
     if (auto* page = pageForTab(tab); page && adw_tab_view_get_selected_page(ADW_TAB_VIEW(fTabView)) != page)
         adw_tab_view_set_selected_page(ADW_TAB_VIEW(fTabView), page);
     fEditingAddress = false;
@@ -4404,13 +4408,28 @@ void BrowserWindow::tabChanged(Tab& tab, unsigned changes)
             adw_toast_overlay_add_toast(ADW_TOAST_OVERLAY(g_object_get_data(G_OBJECT(fWindow), "summit-toasts")), toast);
         }
     }
-    if (changes & CrashedChanged && tab.crashed()) {
-        auto* toast = adw_toast_new("This page stopped working");
-        adw_toast_set_button_label(toast, "Reload");
-        adw_toast_set_action_name(toast, "win.reload");
-        adw_toast_set_timeout(toast, 0);
-        adw_toast_overlay_add_toast(ADW_TOAST_OVERLAY(g_object_get_data(G_OBJECT(fWindow), "summit-toasts")), toast);
+    if (changes & CrashedChanged)
+        updateCrashNote(tab);
+}
+
+// The note stays until the page works again, and its button reloads the selected tab: it goes with another tab.
+void BrowserWindow::updateCrashNote(Tab& tab)
+{
+    if (tab.crashed() == !!fCrashToast)
+        return;
+    if (fCrashToast) {
+        auto* toast = fCrashToast;
+        g_clear_weak_pointer(&fCrashToast);
+        adw_toast_dismiss(toast);
+        return;
     }
+    auto* toast = adw_toast_new("This page stopped working");
+    fCrashToast = toast;
+    g_object_add_weak_pointer(G_OBJECT(toast), reinterpret_cast<gpointer*>(&fCrashToast));
+    adw_toast_set_button_label(toast, "Reload");
+    adw_toast_set_action_name(toast, "win.reload");
+    adw_toast_set_timeout(toast, 0);
+    adw_toast_overlay_add_toast(ADW_TOAST_OVERLAY(g_object_get_data(G_OBJECT(fWindow), "summit-toasts")), toast);
 }
 
 void BrowserWindow::pageCreated(Tab& tab)

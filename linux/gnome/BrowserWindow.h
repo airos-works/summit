@@ -436,6 +436,8 @@ private:
     void updateZoomRow();
     GtkWidget* fZoomButton = nullptr; // the zoom row's percentage
     AdwToast* fZoomToast = nullptr; // weak: the zoom message on screen
+    void updateCrashNote(summit::desktop::Tab&);
+    AdwToast* fCrashToast = nullptr; // weak: "This page stopped working", for the selected tab
     GMenu* fMergeSection = nullptr; // the tab menu's All Tabs › Merge All Windows
     GMenu* fGroupSection = nullptr; // the tab menu's group items, for a grouped tab
     GtkWidget* fTileDropPanel = nullptr; // "Drop to tile", over the page
