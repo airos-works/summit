@@ -761,6 +761,11 @@ void Protections::start(const std::filesystem::path& directory)
         giveBlockerChoices(session);
 }
 
+bool Protections::pagesWaitForLists() const
+{
+    return fStarted && summit::ContentBlockerService::Shared().CurrentLevel() != blocker::Level::Off;
+}
+
 void Protections::navigationDecided(const std::string& source, const std::string& target, bool redirect, bool userGesture,
     bool formSubmission, bool browserInitiated)
 {

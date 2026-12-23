@@ -2398,6 +2398,22 @@ private:
     std::unique_ptr<Extensions> fExtensions;
     std::unique_ptr<Downloads> fDownloads;
     std::unique_ptr<Protections> fProtections;
+    // The first pages after the start wait until the content blocker's lists
+    // are in use (#858), for two seconds at most; later ones never do.
+    using PolicyHandler = gboolean (*)(WebKitWebView*, WebKitPolicyDecision*, WebKitPolicyDecisionType, Tab*);
+    struct HeldNavigation {
+        uint64_t tab;
+        WebKitWebView* view; // only compared
+        WebKitPolicyDecision* decision;
+        PolicyHandler decide;
+    };
+    bool holdForLists(Tab&, WebKitWebView*, WebKitPolicyDecision*, PolicyHandler);
+    void dropHeld(uint64_t tab);
+    void releaseHeld();
+    std::vector<HeldNavigation> fHeld;
+    unsigned fHeldTimer = 0;
+    int64_t fListsWaitSince = 0, fStartedAt = 0;
+    bool fListsWaitOver = false, fListsSeenReady = false;
     std::unique_ptr<Passwords> fPasswords;
     std::unique_ptr<Passkeys> fPasskeys;
     std::unique_ptr<Vpn> fVpn;

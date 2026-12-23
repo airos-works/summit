@@ -703,6 +703,23 @@ have read 45 MB, 1.4 s and more on Windows. On Windows pages wait for that for u
 the lists are still not ready then, or could not be made, a bar in every tab
 says that pages load without protection until they are.
 
+On Linux the first pages after the start wait as well (#858,
+`Browser::holdForLists` in `linux/common/Browser.cpp`), for two seconds at most:
+then they load without the lists and Summit's log says so. That is enough for
+lists that are compiled already, the package's or the profile's. The user's own
+filters are not waited for while they are compiled again. Nothing waits when the blocker is
+off, on a site whose shield is off, or once the first pages have gone ahead:
+a tab opened later never does.
+
+Measured with GNOME and KDE in containers on a busy build server (24 December
+2026), first starts after an update with the copying slowed to 0.6 to 5 s and
+only those starts in which the page's other requests arrived: before, 4 to 30
+requests to an ad host got through in 15 of 16 starts. Now none did in the 9
+starts whose lists came within the limit, and 10 to 32 in the 3 where they came
+later. At normal speed the wait was over 0.1 s in 4 of 26 first starts with warm
+files and in none of 25 ordinary starts, and the time to the first page did not
+change beyond the noise, with warm and with cold files.
+
 A profile none of whose compiled lists can be used, as after an update that
 changes their format or folder, gets the copies too, without the groups whose
 lists the user has turned off. The user's own filters and added lists are not

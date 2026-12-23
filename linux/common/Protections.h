@@ -57,6 +57,9 @@ public:
     // Preferences changed: the blocker's level and fingerprinting protection
     // for the pages loaded from now on.
     void apply();
+    // Whether pages at the start wait for the blocker's lists (#858): not
+    // when it is off, also when a private window has its lists in use then.
+    bool pagesWaitForLists() const;
     // Whether the engine has the blocker (false: Preferences says so).
     bool blockerAvailable() const;
 

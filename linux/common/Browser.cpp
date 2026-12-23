@@ -2180,6 +2180,7 @@ std::string Browser::open(WPEDisplay* display)
     // The protections, before the first session and page (#483).
     fProtections = std::make_unique<Protections>(*this);
     fProtections->start(fDataDir / "content-blocker");
+    fStartedAt = NowMs();
     fPasswords = std::make_unique<Passwords>(*this);
     fPasskeys = std::make_unique<Passkeys>(*this);
     fPasskeys->install();
@@ -2353,6 +2354,9 @@ std::string Browser::open(WPEDisplay* display)
 Browser::~Browser()
 {
     fQuitting = true;
+    if (fHeldTimer)
+        g_source_remove(fHeldTimer);
+    dropHeld(0);
     if (fUpdateSource)
         g_source_remove(fUpdateSource);
     if (fBudgetSource)
@@ -4957,6 +4961,7 @@ void Browser::stop(Tab& tab)
 {
     if (!tab.fView)
         return;
+    dropHeld(tab.fId);
     // A new tab without a page keeps its address, for Reload and the saved
     // session (#821). Not one that a page opened: that page may write into it,
     // and would do so under the other site's address.
@@ -7269,7 +7274,7 @@ void Browser::configurePage(Tab& tab)
         // interface uses the pointer's last position.
         return delegate->showContextMenu(info);
     }));
-    connect("decide-policy", G_CALLBACK(+[](WebKitWebView* view, WebKitPolicyDecision* decision, WebKitPolicyDecisionType type, Tab* tab) -> gboolean {
+    static constexpr Browser::PolicyHandler decidePolicy = +[](WebKitWebView* view, WebKitPolicyDecision* decision, WebKitPolicyDecisionType type, Tab* tab) -> gboolean {
         if (type == WEBKIT_POLICY_DECISION_TYPE_NEW_WINDOW_ACTION) {
             // A link with target=_blank, or a middle click: a new tab.
             auto* action = webkit_navigation_policy_decision_get_navigation_action(WEBKIT_NAVIGATION_POLICY_DECISION(decision));
@@ -7575,6 +7580,11 @@ void Browser::configurePage(Tab& tab)
                 return Browser::shared().applySitePolicies(*tab, decision, target, method);
         }
         return FALSE;
+    };
+    connect("decide-policy", G_CALLBACK(+[](WebKitWebView* view, WebKitPolicyDecision* decision, WebKitPolicyDecisionType type, Tab* tab) -> gboolean {
+        if (type == WEBKIT_POLICY_DECISION_TYPE_NAVIGATION_ACTION && Browser::shared().holdForLists(*tab, view, decision, decidePolicy))
+            return TRUE;
+        return decidePolicy(view, decision, type, tab);
     }));
 }
 
@@ -7821,6 +7831,89 @@ void Browser::removeAllSavedPermissions()
 }
 
 // ---------------------------------------------------------------- shields, forgetting (#483)
+
+// The lists of a new profile, or of one after an update, are put in place while
+// the first pages already load (#858). Such a page waits here with its decision
+// not yet made, and then goes through decide-policy as it would have.
+bool Browser::holdForLists(Tab& tab, WebKitWebView* view, WebKitPolicyDecision* decision, PolicyHandler decide)
+{
+    constexpr int64_t kStart = 10000; // a first page later than this does not wait
+    if (fListsWaitOver)
+        return false;
+    if (!fProtections || !fProtections->pagesWaitForLists() || (!fListsWaitSince && NowMs() - fStartedAt > kStart)) {
+        fListsWaitOver = fHeld.empty();
+        return false;
+    }
+    auto* action = webkit_navigation_policy_decision_get_navigation_action(WEBKIT_NAVIGATION_POLICY_DECISION(decision));
+    auto* frame = webkit_navigation_action_get_target_frame_info(action);
+    const char* target = webkit_uri_request_get_uri(webkit_navigation_action_get_request(action));
+    if (!target || (frame && !webkit_frame_info_is_main_frame(frame)) || (!g_str_has_prefix(target, "https://") && !g_str_has_prefix(target, "http://")))
+        return false;
+    // A site whose blocker is off, with its subdomains as in the engine.
+    if (!tab.unrecorded()) {
+        const auto off = fProfile.BlockerSitesOff();
+        for (std::string host = summit::CrossSiteCookieSite(target); !host.empty();) {
+            if (off.count(host))
+                return false;
+            const size_t dot = host.find('.');
+            host = dot == std::string::npos ? std::string() : host.substr(dot + 1);
+        }
+    }
+    // One page a tab: the navigation this one replaces is over.
+    dropHeld(tab.fId);
+    fHeld.push_back({ tab.fId, view, WEBKIT_POLICY_DECISION(g_object_ref(decision)), decide });
+    if (!fListsWaitSince)
+        fListsWaitSince = NowMs();
+    if (!fHeldTimer) {
+        fHeldTimer = g_timeout_add(5, [](gpointer) -> gboolean {
+            auto& browser = Browser::shared();
+            const int64_t waited = NowMs() - browser.fListsWaitSince;
+            const bool ready = summit::ContentBlockerService::Shared().ListsReady();
+            // The service says ready on its own thread; the engine takes the
+            // lists on this one. So a turn later.
+            if (waited < 2000 && !(ready && std::exchange(browser.fListsSeenReady, ready)))
+                return G_SOURCE_CONTINUE;
+            if (!ready)
+                std::fprintf(stderr, "Summit: content blocker: lists not ready after %lld ms; pages load without them\n", static_cast<long long>(waited));
+            else if (waited >= 100)
+                std::fprintf(stderr, "Summit: content blocker: the first page waited %lld ms for the lists\n", static_cast<long long>(waited));
+            browser.fHeldTimer = 0;
+            browser.releaseHeld();
+            return G_SOURCE_REMOVE;
+        }, nullptr);
+    }
+    return true;
+}
+
+// The tab's page is no longer wanted (0: no tab's is).
+void Browser::dropHeld(uint64_t tab)
+{
+    for (size_t i = fHeld.size(); i--;) {
+        if (tab && fHeld[i].tab != tab)
+            continue;
+        auto* decision = fHeld[i].decision;
+        fHeld.erase(fHeld.begin() + i);
+        webkit_policy_decision_ignore(decision);
+        g_object_unref(decision);
+    }
+}
+
+void Browser::releaseHeld()
+{
+    fListsWaitOver = true;
+    for (auto& held : std::exchange(fHeld, { })) {
+        // Each looked up anew: a decision can close tabs.
+        Tab* tab = nullptr;
+        for (auto& window : fWindows)
+            if (!tab)
+                tab = window->find(held.tab);
+        if (!tab || tab->fView != held.view)
+            webkit_policy_decision_ignore(held.decision);
+        else if (!held.decide(held.view, held.decision, WEBKIT_POLICY_DECISION_TYPE_NAVIGATION_ACTION, tab))
+            webkit_policy_decision_use(held.decision);
+        g_object_unref(held.decision);
+    }
+}
 
 std::string Browser::shieldSite(const Tab& tab)
 {
