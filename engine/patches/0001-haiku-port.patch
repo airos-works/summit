@@ -28057,6 +28057,19 @@ index 0000000000000000000000000000000000000000..48e19a5957df4c1ae60378dd9a84cbe4
 @@ -0,0 +1,2 @@
 +/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
 +enum USBTransferStatus { "ok", "stall", "babble" };
+diff --git a/Source/WebCore/PlatformGTK.cmake b/Source/WebCore/PlatformGTK.cmake
+index 2808aaaba3ffd6b14e44c8d8edfa318875f78226..92a63c4651cf340d741862618a5e796247268a55 100644
+--- a/Source/WebCore/PlatformGTK.cmake
++++ b/Source/WebCore/PlatformGTK.cmake
+@@ -68,6 +68,8 @@ list(APPEND WebCore_PRIVATE_FRAMEWORK_HEADERS
+     platform/graphics/x11/XErrorTrapper.h
+ 
+     platform/text/enchant/TextCheckerEnchant.h
++
++    platform/unix/SharedMemoryUnix.h
+ )
+ 
+ list(APPEND WebCore_LIBRARIES
 diff --git a/Source/WebCore/PlatformHaiku.cmake b/Source/WebCore/PlatformHaiku.cmake
 index b6c24e619a3f0a8db081578e9fe7fbc8524e30b7..9f93ed0f00d0d4b198119e18cfcaa54a0e620bb9 100644
 --- a/Source/WebCore/PlatformHaiku.cmake
@@ -28780,7 +28793,7 @@ index b6c24e619a3f0a8db081578e9fe7fbc8524e30b7..9f93ed0f00d0d4b198119e18cfcaa54a
 +    )
 +endif ()
 diff --git a/Source/WebCore/PlatformWPE.cmake b/Source/WebCore/PlatformWPE.cmake
-index e93453006a316a6e85462bd71aa2b7303836de76..19480b6bf65a92828339214324de00f388b6798a 100644
+index e93453006a316a6e85462bd71aa2b7303836de76..03819f66eece49b699eef3be1056a1e076541880 100644
 --- a/Source/WebCore/PlatformWPE.cmake
 +++ b/Source/WebCore/PlatformWPE.cmake
 @@ -18,6 +18,23 @@ if (USE_EXTERNAL_HOLEPUNCH)
@@ -28807,6 +28820,15 @@ index e93453006a316a6e85462bd71aa2b7303836de76..19480b6bf65a92828339214324de00f3
  list(APPEND WebCore_UNIFIED_SOURCE_LIST_FILES
      "SourcesWPE.txt"
  
+@@ -73,6 +90,8 @@ list(APPEND WebCore_PRIVATE_FRAMEWORK_HEADERS
+     platform/graphics/libwpe/PlatformDisplayLibWPE.h
+ 
+     platform/text/enchant/TextCheckerEnchant.h
++
++    platform/unix/SharedMemoryUnix.h
+ )
+ 
+ set(WebCore_USER_AGENT_SCRIPTS_DEPENDENCIES ${WEBCORE_DIR}/platform/wpe/RenderThemeWPE.cpp)
 diff --git a/Source/WebCore/Sources.txt b/Source/WebCore/Sources.txt
 index 4b6879d20fb7d2ac4a9706d8a4a7d6c131c39029..c3397c519446058268fb0107a1473d8499cb3c61 100644
 --- a/Source/WebCore/Sources.txt
@@ -137492,18 +137514,243 @@ index 0000000000000000000000000000000000000000..61ae33855a5afa959b7eacb13a49eee2
 +
 +} // namespace WebCore
 diff --git a/Source/WebCore/platform/unix/SharedMemoryUnix.cpp b/Source/WebCore/platform/unix/SharedMemoryUnix.cpp
-index 4bea27beca3a08045670d9e955c894f50b5832f6..11de3c9be6622b337950b54cd7760ec266d5e9a9 100644
+index 4bea27beca3a08045670d9e955c894f50b5832f6..c5706843dc294606bd2f6028842a80c24b8261ca 100644
 --- a/Source/WebCore/platform/unix/SharedMemoryUnix.cpp
 +++ b/Source/WebCore/platform/unix/SharedMemoryUnix.cpp
-@@ -28,7 +28,7 @@
+@@ -27,8 +27,9 @@
+ 
  #include "config.h"
  #include "SharedMemory.h"
++#include "SharedMemoryUnix.h"
  
 -#if USE(UNIX_DOMAIN_SOCKETS) && !OS(ANDROID)
 +#if USE(UNIX_DOMAIN_SOCKETS) && !OS(ANDROID) && !OS(HAIKU)
  
  #include <errno.h>
  #include <fcntl.h>
+@@ -37,8 +38,10 @@
+ #include <sys/stat.h>
+ #include <sys/types.h>
+ #include <unistd.h>
++#include <utility>
+ #include <wtf/Assertions.h>
+ #include <wtf/CryptographicallyRandomNumber.h>
++#include <wtf/RuntimeApplicationChecks.h>
+ #include <wtf/SafeStrerror.h>
+ #include <wtf/UniStdExtras.h>
+ #include <wtf/posix/POSIXExtras.h>
+@@ -49,6 +52,15 @@
+ #if HAVE(LINUX_MEMFD_H)
+ #include <linux/memfd.h>
+ #include <sys/syscall.h>
++
++// linux/fcntl.h has these, but cannot be included beside fcntl.h.
++#ifndef F_ADD_SEALS
++#define F_ADD_SEALS (1024 + 9)
++#define F_GET_SEALS (1024 + 10)
++#define F_SEAL_SEAL 0x0001
++#define F_SEAL_SHRINK 0x0002
++#define F_SEAL_GROW 0x0004
++#endif
+ #endif
+ 
+ namespace WebCore {
+@@ -77,25 +89,61 @@ static inline int accessModeMMap(SharedMemory::Protection protection)
+     return PROT_READ | PROT_WRITE;
+ }
+ 
+-static UnixFileDescriptor createSharedMemory()
++#if HAVE(LINUX_MEMFD_H)
++static int createMemFd()
+ {
+-    int fileDescriptor = -1;
++    int fileDescriptor;
++    do {
++        fileDescriptor = syscall(__NR_memfd_create, "WebKitSharedMemory", MFD_CLOEXEC | MFD_ALLOW_SEALING);
++    } while (fileDescriptor == -1 && errno == EINTR);
++    return fileDescriptor;
++}
++
++// Every process of the browser runs on the same kernel, so what this one finds
++// is true of the others.
++static bool isMemFdAvailable()
++{
++    static const bool isAvailable = [] {
++        UnixFileDescriptor fileDescriptor { createMemFd(), UnixFileDescriptor::Adopt };
++        return fileDescriptor || errno != ENOSYS;
++    }();
++    return isAvailable;
++}
++#endif
+ 
++// The size of the memory stays what it is, for this process and for those that
++// get a handle.
++static bool fixSize(const UnixFileDescriptor& fileDescriptor)
++{
+ #if HAVE(LINUX_MEMFD_H)
+-    static bool isMemFdAvailable = true;
+-    if (isMemFdAvailable) {
+-        do {
+-            fileDescriptor = syscall(__NR_memfd_create, "WebKitSharedMemory", MFD_CLOEXEC);
+-        } while (fileDescriptor == -1 && errno == EINTR);
++    if (isMemFdAvailable())
++        return fcntl(fileDescriptor.value(), F_ADD_SEALS, F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_SEAL) != -1;
++#else
++    UNUSED_PARAM(fileDescriptor);
++#endif
++    return true;
++}
+ 
+-        if (fileDescriptor != -1)
+-            return UnixFileDescriptor { fileDescriptor, UnixFileDescriptor::Adopt };
++static bool hasFixedSize(const UnixFileDescriptor& fileDescriptor)
++{
++#if HAVE(LINUX_MEMFD_H)
++    if (isMemFdAvailable()) {
++        int seals = fcntl(fileDescriptor.value(), F_GET_SEALS);
++        return seals != -1 && (seals & F_SEAL_SHRINK);
++    }
++#else
++    UNUSED_PARAM(fileDescriptor);
++#endif
++    return true;
++}
+ 
+-        if (errno != ENOSYS)
+-            return { };
++static UnixFileDescriptor createSharedMemory()
++{
++    int fileDescriptor = -1;
+ 
+-        isMemFdAvailable = false;
+-    }
++#if HAVE(LINUX_MEMFD_H)
++    if (isMemFdAvailable())
++        return UnixFileDescriptor { createMemFd(), UnixFileDescriptor::Adopt };
+ #endif
+ 
+ #if HAVE(SHM_ANON)
+@@ -133,6 +181,11 @@ RefPtr<SharedMemory> SharedMemory::allocate(size_t size)
+             return nullptr;
+     }
+ 
++    if (!fixSize(fileDescriptor)) {
++        SAFE_WTFLOGALWAYS("Failed to fix the size of shared memory: %s", safeStrerror(errno));
++        return nullptr;
++    }
++
+     void* data = mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_SHARED, fileDescriptor.value(), 0);
+     if (data == MAP_FAILED)
+         return nullptr;
+@@ -144,12 +197,47 @@ RefPtr<SharedMemory> SharedMemory::allocate(size_t size)
+     return instance;
+ }
+ 
++static thread_local bool s_mapsSharedFile { false };
++
++MapsSharedFileScope::MapsSharedFileScope()
++    : m_previous(std::exchange(s_mapsSharedFile, true))
++{
++}
++
++MapsSharedFileScope::~MapsSharedFileScope()
++{
++    s_mapsSharedFile = m_previous;
++}
++
+ RefPtr<SharedMemory> SharedMemory::map(Handle&& handle, Protection protection, CopyOnWrite copyOnWrite)
+ {
+     // Copy-on-write is not supported on this platform.
+     // FIXME: https://bugs.webkit.org/show_bug.cgi?id=305633
+     ASSERT_UNUSED(copyOnWrite, copyOnWrite == CopyOnWrite::No);
+ 
++    // All of it is there, and stays there. Memory from allocate() always passes.
++    // The only other handles are of files (wrapMap()), and they are taken by:
++    // - A web process: the network cache's bodies, from the network process, and
++    //   compiled content rule lists, from the UI process. It trusts both
++    //   already, and ends alone if a file fails it.
++    // - The network process, inside a MapsSharedFileScope: the same rule lists,
++    //   which only the UI process can send, and its own cache's bodies, which it
++    //   has mapped already as the record it read.
++    // Neither process shortens such a file: they write a new one and delete or
++    // replace the old one, whose pages stay. A file that is already too short is refused
++    // here. If something else shortens one later, reading past its new end
++    // raises SIGBUS and the reader ends as after a crash, and is started again:
++    // it never reads other memory.
++    struct stat status;
++    if (fstat(handle.m_handle.value(), &status) == -1 || status.st_size < 0 || static_cast<uint64_t>(status.st_size) < handle.size()) {
++        WTFLogAlways("Shared memory is smaller than its handle says");
++        return nullptr;
++    }
++    if (!s_mapsSharedFile && !isInWebProcess() && !hasFixedSize(handle.m_handle)) {
++        WTFLogAlways("Shared memory without a fixed size is not mapped");
++        return nullptr;
++    }
++
+     void* data = mmap(0, handle.size(), accessModeMMap(protection), MAP_SHARED, handle.m_handle.value(), 0);
+     if (data == MAP_FAILED)
+         return nullptr;
+diff --git a/Source/WebCore/platform/unix/SharedMemoryUnix.h b/Source/WebCore/platform/unix/SharedMemoryUnix.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..e2c6a413ad88947fb42420f5bac29f7281087934
+--- /dev/null
++++ b/Source/WebCore/platform/unix/SharedMemoryUnix.h
+@@ -0,0 +1,55 @@
++/*
++ * Copyright (C) 2026 AirOS contributors.
++ *
++ * Redistribution and use in source and binary forms, with or without
++ * modification, are permitted provided that the following conditions
++ * are met:
++ * 1. Redistributions of source code must retain the above copyright
++ *    notice, this list of conditions and the following disclaimer.
++ * 2. Redistributions in binary form must reproduce the above copyright
++ *    notice, this list of conditions and the following disclaimer in the
++ *    documentation and/or other materials provided with the distribution.
++ *
++ * THIS SOFTWARE IS PROVIDED BY APPLE INC. AND ITS CONTRIBUTORS ``AS IS''
++ * AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO,
++ * THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR
++ * PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL APPLE INC. OR ITS CONTRIBUTORS
++ * BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
++ * CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
++ * SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
++ * INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
++ * CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
++ * ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF
++ * THE POSSIBILITY OF SUCH DAMAGE.
++ */
++
++#pragma once
++
++#include <WebCore/SharedMemory.h>
++#include <wtf/Noncopyable.h>
++
++#if USE(UNIX_DOMAIN_SOCKETS) && !OS(ANDROID) && !OS(HAIKU)
++
++namespace WebCore {
++
++// While one exists, SharedMemory::map() on this thread also takes a handle of a
++// file (SharedMemory::wrapMap()), whose size is not fixed. Only for handles that
++// no web process can have sent:
++// - compiled content rule lists, whose messages to the network process
++//   (AddContentRuleLists, SetTrackingPreventionContentRuleList) come from the UI
++//   process (WebCompiledContentRuleListData.cpp);
++// - a body of the network cache, whose handle the network process has just made
++//   itself (NetworkCacheEntry.cpp).
++class MapsSharedFileScope {
++    WTF_MAKE_NONCOPYABLE(MapsSharedFileScope);
++public:
++    WEBCORE_EXPORT MapsSharedFileScope();
++    WEBCORE_EXPORT ~MapsSharedFileScope();
++
++private:
++    bool m_previous;
++};
++
++} // namespace WebCore
++
++#endif // USE(UNIX_DOMAIN_SOCKETS) && !OS(ANDROID) && !OS(HAIKU)
 diff --git a/Source/WebCore/platform/win/LoggingWin.cpp b/Source/WebCore/platform/win/LoggingWin.cpp
 index d769d3f0dbb34129c60a4f56bd86155398e1f186..3c673905c32267fda8ce206e60c11430ab48b816 100644
 --- a/Source/WebCore/platform/win/LoggingWin.cpp
@@ -156001,6 +156248,32 @@ index 0000000000000000000000000000000000000000..18987ccb29fc7459f934d9015ae58c5c
 +
 +} // namespace NetworkCache
 +} // namespace WebKit
+diff --git a/Source/WebKit/NetworkProcess/cache/NetworkCacheEntry.cpp b/Source/WebKit/NetworkProcess/cache/NetworkCacheEntry.cpp
+index 6a7751dc918aa9a3ef44287eae393856610edc35..85309fe376426c1f35a1bdc9c8fc134bda3551cc 100644
+--- a/Source/WebKit/NetworkProcess/cache/NetworkCacheEntry.cpp
++++ b/Source/WebKit/NetworkProcess/cache/NetworkCacheEntry.cpp
+@@ -35,6 +35,10 @@
+ #include <wtf/persistence/PersistentEncoder.h>
+ #include <wtf/text/StringBuilder.h>
+ 
++#if USE(UNIX_DOMAIN_SOCKETS) && !OS(ANDROID) && !OS(HAIKU)
++#include <WebCore/SharedMemoryUnix.h>
++#endif
++
+ namespace WebKit {
+ namespace NetworkCache {
+ 
+@@ -208,6 +212,10 @@ void Entry::initializeBufferFromStorageRecord() const
+ {
+ #if ENABLE(SHAREABLE_RESOURCE)
+     if (auto handle = shareableResourceHandle()) {
++#if USE(UNIX_DOMAIN_SOCKETS) && !OS(ANDROID) && !OS(HAIKU)
++        // The cache's file, not memory of a fixed size.
++        WebCore::MapsSharedFileScope scope;
++#endif
+         m_buffer = WTF::move(*handle).tryWrapInSharedBuffer();
+         if (m_buffer)
+             return;
 diff --git a/Source/WebKit/NetworkProcess/cache/NetworkCacheFileSystem.cpp b/Source/WebKit/NetworkProcess/cache/NetworkCacheFileSystem.cpp
 index f2f196085abf24796656a0cbf254660423271095..a5af7a4539966bcc3250548c72f3447d94c9ff9b 100644
 --- a/Source/WebKit/NetworkProcess/cache/NetworkCacheFileSystem.cpp
@@ -180162,10 +180435,34 @@ index facab49e4dc5c5611b85957b32d0f0f0548ed957..b5bf3ff566e3b20e89fca840fa588219
  
  private:
 diff --git a/Source/WebKit/Shared/WebCompiledContentRuleListData.cpp b/Source/WebKit/Shared/WebCompiledContentRuleListData.cpp
-index 2ab815fe656653bc063cbe15549cde887358c149..edd9593ae9aab1b8934d0d69ae1709d47a64a117 100644
+index 2ab815fe656653bc063cbe15549cde887358c149..7fbe24029b1a29cf33a7ff1e00b7ed60dcc46c4f 100644
 --- a/Source/WebKit/Shared/WebCompiledContentRuleListData.cpp
 +++ b/Source/WebKit/Shared/WebCompiledContentRuleListData.cpp
-@@ -42,7 +42,11 @@ std::optional<WebCore::SharedMemoryHandle> WebCompiledContentRuleListData::creat
+@@ -29,6 +29,9 @@
+ #if ENABLE(CONTENT_EXTENSIONS)
+ 
+ #include "ArgumentCoders.h"
++#if USE(UNIX_DOMAIN_SOCKETS) && !OS(ANDROID) && !OS(HAIKU)
++#include <WebCore/SharedMemoryUnix.h>
++#endif
+ 
+ namespace WebKit {
+ 
+@@ -37,14 +40,27 @@ NODELETE static size_t ruleListDataSize(size_t topURLFiltersBytecodeOffset, size
+     return topURLFiltersBytecodeOffset + topURLFiltersBytecodeSize;
+ }
+ 
++static RefPtr<WebCore::SharedMemory> mapRuleListData(WebCore::SharedMemoryHandle&& handle)
++{
++#if USE(UNIX_DOMAIN_SOCKETS) && !OS(ANDROID) && !OS(HAIKU)
++    // The UI process's file, also in the network process.
++    WebCore::MapsSharedFileScope scope;
++#endif
++    return WebCore::SharedMemory::map(WTF::move(handle), WebCore::SharedMemory::Protection::ReadOnly);
++}
++
+ std::optional<WebCore::SharedMemoryHandle> WebCompiledContentRuleListData::createDataHandle(WebCore::SharedMemory::Protection protection) const
+ {
      return Ref { *data }->createHandle(protection);
  }
  
@@ -180176,9 +180473,12 @@ index 2ab815fe656653bc063cbe15549cde887358c149..edd9593ae9aab1b8934d0d69ae1709d4
 +#endif
 +    )
      : identifier(WTF::move(identifier))
-     , data(dataHandle ? WebCore::SharedMemory::map(WTF::move(*dataHandle), WebCore::SharedMemory::Protection::ReadOnly) : nullptr)
+-    , data(dataHandle ? WebCore::SharedMemory::map(WTF::move(*dataHandle), WebCore::SharedMemory::Protection::ReadOnly) : nullptr)
++    , data(dataHandle ? mapRuleListData(WTF::move(*dataHandle)) : nullptr)
      , actionsOffset(actionsOffset)
-@@ -53,6 +57,9 @@ WebCompiledContentRuleListData::WebCompiledContentRuleListData(String&& identifi
+     , actionsSize(actionsSize)
+     , urlFiltersBytecodeOffset(urlFiltersBytecodeOffset)
+@@ -53,6 +69,9 @@ WebCompiledContentRuleListData::WebCompiledContentRuleListData(String&& identifi
      , topURLFiltersBytecodeSize(topURLFiltersBytecodeSize)
      , frameURLFiltersBytecodeOffset(frameURLFiltersBytecodeOffset)
      , frameURLFiltersBytecodeSize(frameURLFiltersBytecodeSize)
