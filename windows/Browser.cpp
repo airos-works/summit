@@ -626,6 +626,8 @@ int Application::run(std::wstring_view argument)
     // for its lists (holdNavigation, #599).
     startBlockerService();
     restoring = false;
+    // Sync stays unlocked across restarts: its first tick asks when to sync.
+    if (sync) setSyncTimer(USER_TIMER_MINIMUM);
     schedule();
     updateTimer = SetTimer(nullptr, 0, UpdateCheckDelaySeconds(true) * 1000, [](HWND, UINT, UINT_PTR, DWORD) {
         if (application) application->check();
