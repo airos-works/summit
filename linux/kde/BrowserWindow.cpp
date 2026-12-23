@@ -3477,7 +3477,7 @@ std::string BrowserWindow::updateSuggestions(const QString& text, bool complete)
     };
     // One site is searched (#721): that search and the site's pages.
     const bool site = m_model->siteSearch().Active();
-    const auto provider = summit::SuggestionSearchEngine(m_model->isTor(), m_model->isPrivate());
+    const auto provider = m_model->searchEngine();
     auto& profile = browser().profile();
     const auto query = trimmed.toStdString();
     const bool keyword = !site && profile.bookmarks.ResolveKeyword(query).has_value();

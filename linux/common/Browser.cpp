@@ -1846,13 +1846,20 @@ std::vector<uint64_t> Window::recentIDs() const
     return ids;
 }
 
-summit::Address Window::resolve(const std::string& text) const
+summit::SearchEngine Window::searchEngine(const Tab* tab) const
+{
+    if (!tab)
+        tab = fSelected;
+    return summit::SuggestionSearchEngine(fTor, fPrivate || (tab && tab->unrecorded()));
+}
+
+summit::Address Window::resolve(const std::string& text, const Tab* tab) const
 {
     auto address = summit::ResolveAddress(text, [this](std::string_view word) {
         return fBrowser->fProfile.bookmarks.ResolveKeyword(word).has_value();
     });
-    if (address.search && fPrivate && !fTor)
-        address.url = summit::SearchURL(address.terms.empty() ? summit::Trim(text) : address.terms, true);
+    if (address.search)
+        address.url = searchEngine(tab).URL(address.terms.empty() ? text : address.terms);
     return address;
 }
 
@@ -1867,7 +1874,7 @@ void Window::go(const std::string& text, Tab* target)
     else if (auto tor = fTor ? Browser::torAddress(trimmed) : std::nullopt)
         url = *tor; // an onion site, or DuckDuckGo's onion service
     else
-        url = resolve(trimmed).url;
+        url = resolve(trimmed, target).url;
     if (url.empty())
         return;
     Tab& tab = target ? *target : (fSelected ? *fSelected : newTab(url));

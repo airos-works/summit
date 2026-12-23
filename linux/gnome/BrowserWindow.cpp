@@ -4193,7 +4193,7 @@ std::string BrowserWindow::updateSuggestions(bool complete)
     std::string trimmed = summit::Trim(text);
     // One site is searched (#721): that search and the site's pages.
     const bool site = fModel->siteSearch().Active();
-    const auto provider = summit::SuggestionSearchEngine(fModel->isTor(), fModel->isPrivate());
+    const auto provider = fModel->searchEngine();
     const bool keyword = !site && profile.bookmarks.ResolveKeyword(trimmed).has_value();
     // A !bang (#624): where it goes, first; and bangs being typed.
     if (const auto resolved = keyword || site ? summit::Address{} : fModel->resolve(trimmed); !resolved.bang.empty())
