@@ -51447,10 +51447,23 @@ index d42424676eec9e2348e87eb0f5e98e26f8dbafbc..ef8de2e6966efb99161812624e082afa
      void scrollingTreeNodeScrollUpdated(ScrollingTreeScrollingNode&, ScrollUpdateType);
  
 diff --git a/Source/WebCore/page/scrolling/ThreadedScrollingTreeScrollingNodeDelegate.cpp b/Source/WebCore/page/scrolling/ThreadedScrollingTreeScrollingNodeDelegate.cpp
-index 2ed7d36c89629fb7899ad4b6bcdf348b628f4b50..608315b6aee5426e3f470c5879d48591434bbd92 100644
+index 2ed7d36c89629fb7899ad4b6bcdf348b628f4b50..d5b421b0ceded4451136c81e5f5d02226467ff74 100644
 --- a/Source/WebCore/page/scrolling/ThreadedScrollingTreeScrollingNodeDelegate.cpp
 +++ b/Source/WebCore/page/scrolling/ThreadedScrollingTreeScrollingNodeDelegate.cpp
-@@ -245,6 +245,12 @@ void ThreadedScrollingTreeScrollingNodeDelegate::removeWheelEventTestCompletionD
+@@ -183,6 +183,12 @@ void ThreadedScrollingTreeScrollingNodeDelegate::willStartAnimatedScroll()
+ 
+ void ThreadedScrollingTreeScrollingNodeDelegate::didStopAnimatedScroll()
+ {
++#if USE(SUMMIT)
++    // The gesture's last event left the scroll snap in progress, as its glide
++    // was running. Nothing ended that: a snapping page that was scrolled with
++    // a finger got no scrollend event and did not snap again after a layout.
++    updateSnapScrollState();
++#endif
+     scrollingNode()->didStopAnimatedScroll();
+ }
+ 
+@@ -245,6 +251,12 @@ void ThreadedScrollingTreeScrollingNodeDelegate::removeWheelEventTestCompletionD
  
  FloatPoint ThreadedScrollingTreeScrollingNodeDelegate::adjustedScrollPosition(const FloatPoint& position) const
  {
