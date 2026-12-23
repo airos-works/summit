@@ -22,7 +22,9 @@ name, and the page itself adds nothing before it looks. -->
 const OURS = /summit|air-?os/i;
 const HANDLERS = ['summitPopups', 'summitPip', 'summitDrm', 'summitFollow', 'summitPasswords', 'summitPasskeys', 'summitForms', 'summitAutoFill', 'summitEmbeds', 'summitHistory', 'summitChanges', 'summit',
   // Android's others.
-  'summitAutofill', 'summitTranslation', 'summitTranslationWorld', 'summitOpenSearch', 'summitSinceLastVisit', 'summitPageCapture', 'summitDarkPages', 'summitAutoPip', 'summitVideoHelp', 'summitSelectionSearch'];
+  'summitAutofill', 'summitTranslation', 'summitTranslationWorld', 'summitOpenSearch', 'summitSinceLastVisit', 'summitPageCapture', 'summitDarkPages', 'summitAutoPip', 'summitVideoHelp', 'summitSelectionSearch',
+  // Linux's others.
+  'summitDrops', 'summitPickerWorld', 'summitScrollChrome', 'summitSeek', 'summitSelection', 'summitTabKeys'];
 const own = new Set(['pageMarks']);
 
 const look = (view, where) => {
