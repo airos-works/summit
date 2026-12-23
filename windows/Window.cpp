@@ -851,6 +851,13 @@ bool Window::handle(MSG& msg)
         case 'N': if (shift) id = TorWindow; break;
         case 'X': if (!privateMode) id = ExtensionMenu; break;
         case VK_HOME: id = Home; break;
+        // The page's window keeps every key from Windows: these are the
+        // window's own.
+        case VK_F4: PostMessageW(hwnd, WM_SYSCOMMAND, SC_CLOSE, 0); return true;
+        case VK_SPACE:
+            if (shift) break;
+            PostMessageW(hwnd, WM_SYSCOMMAND, SC_KEYMENU, ' ');
+            return true;
         case VK_RETURN:
             if (msg.hwnd != address) break;
             palette->accept(Palette::Where::NewTab);
