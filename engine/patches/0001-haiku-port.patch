@@ -69871,10 +69871,10 @@ index 0000000000000000000000000000000000000000..e65f46261bca3b7c73ff39bafbac54fe
 +#endif
 diff --git a/Source/WebCore/platform/graphics/haiku/CoordinatedPlatformLayerBufferVideoPlanesHaiku.h b/Source/WebCore/platform/graphics/haiku/CoordinatedPlatformLayerBufferVideoPlanesHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..617bafe2820a84b3800dc81b71ebad1d7e4f1370
+index 0000000000000000000000000000000000000000..7299f74138cb42689c96348e481419fec2535818
 --- /dev/null
 +++ b/Source/WebCore/platform/graphics/haiku/CoordinatedPlatformLayerBufferVideoPlanesHaiku.h
-@@ -0,0 +1,75 @@
+@@ -0,0 +1,79 @@
 +/* Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#pragma once
 +
@@ -69937,6 +69937,10 @@ index 0000000000000000000000000000000000000000..617bafe2820a84b3800dc81b71ebad1d
 +    // to RGB as they are drawn; they are not used after that. The same for
 +    // every compositor (CoordinatedPlatformLayerBufferYUV.cpp).
 +    static std::unique_ptr<CoordinatedPlatformLayerBuffer> upload(const VideoPlanesHaiku&, OptionSet<TextureMapperFlags>);
++    // The same for a picture that is not planes: BGRA, premultiplied, rows
++    // without gaps. It is drawn as CoordinatedPlatformLayerBufferNativeImage
++    // draws one.
++    static std::unique_ptr<CoordinatedPlatformLayerBuffer> uploadPixels(const uint8_t*, const IntSize&, bool isOpaque);
 +
 +protected:
 +    explicit CoordinatedPlatformLayerBufferVideoPlanesHaiku(const IntSize& size)
@@ -102035,10 +102039,10 @@ index 45242ec5ed899dd9f9422061261f78a1bcd611eb..1cfd561ef163c9dc28589bde2090b664
      unsigned m_textureID { 0 };
 diff --git a/Source/WebCore/platform/graphics/texmap/coordinated/CoordinatedPlatformLayerBufferYUV.cpp b/Source/WebCore/platform/graphics/texmap/coordinated/CoordinatedPlatformLayerBufferYUV.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..0c602cf255e511afdfbb7cb79afe8f7971624e67
+index 0000000000000000000000000000000000000000..4d0a29322890122087dc1734d0b5ae930cf1df90
 --- /dev/null
 +++ b/Source/WebCore/platform/graphics/texmap/coordinated/CoordinatedPlatformLayerBufferYUV.cpp
-@@ -0,0 +1,208 @@
+@@ -0,0 +1,222 @@
 +/*
 + * Copyright (C) 2015, 2024 Igalia S.L.
 + *
@@ -102072,6 +102076,7 @@ index 0000000000000000000000000000000000000000..0c602cf255e511afdfbb7cb79afe8f79
 +#include "PlatformDisplay.h"
 +#include "TextureMapper.h"
 +#if PLATFORM(HAIKU)
++#include "CoordinatedPlatformLayerBufferRGB.h"
 +#include "CoordinatedPlatformLayerBufferVideoPlanesHaiku.h"
 +#endif
 +
@@ -102163,6 +102168,19 @@ index 0000000000000000000000000000000000000000..0c602cf255e511afdfbb7cb79afe8f79
 +    }
 +    buffer->m_isOpaquePictureHaiku = true;
 +    return buffer;
++}
++
++std::unique_ptr<CoordinatedPlatformLayerBuffer> CoordinatedPlatformLayerBufferVideoPlanesHaiku::uploadPixels(const uint8_t* pixels, const IntSize& size, bool isOpaque)
++{
++    OptionSet<BitmapTexture::Flags> textureFlags { BitmapTexture::Flags::UseBGRALayout };
++    OptionSet<TextureMapperFlags> flags;
++    if (!isOpaque) {
++        textureFlags.add(BitmapTexture::Flags::SupportsAlpha);
++        flags.add(TextureMapperFlags::ShouldBlend);
++    }
++    Ref texture = BitmapTexturePool::singleton().acquireTexture(size, textureFlags);
++    texture->updateContents(pixels, IntRect({ }, size), { }, size.width() * 4, PixelFormat::BGRA8);
++    return CoordinatedPlatformLayerBufferRGB::create(WTF::move(texture), flags, nullptr);
 +}
 +#endif
 +
@@ -148049,7 +148067,7 @@ index 62f5f4a92f6f4bda7121828b57d4423beedf32d9..0adcddbeb2ae342576e0f5fbbcc3eb90
  void GPUProcess::stopRunLoop()
 diff --git a/Source/WebKit/GPUProcess/graphics/RemoteCompositorHaiku.cpp b/Source/WebKit/GPUProcess/graphics/RemoteCompositorHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..65f175c93bcebdb409c3f1360f89d761ecae8ea6
+index 0000000000000000000000000000000000000000..7b10d15be294569f27013d55d1935c38132183e2
 --- /dev/null
 +++ b/Source/WebKit/GPUProcess/graphics/RemoteCompositorHaiku.cpp
 @@ -0,0 +1,869 @@
@@ -148083,8 +148101,6 @@ index 0000000000000000000000000000000000000000..65f175c93bcebdb409c3f1360f89d761
 +#include <WebCore/TextureMapperLayer.h>
 +#include <cstring>
 +#include <mutex>
-+#include <skia/core/SkData.h>
-+#include <skia/core/SkImage.h>
 +#include <wtf/Lock.h>
 +#include <wtf/MonotonicTime.h>
 +#include <wtf/NeverDestroyed.h>
@@ -148476,13 +148492,16 @@ index 0000000000000000000000000000000000000000..65f175c93bcebdb409c3f1360f89d761
 +        m_animatedClients.remove(id);
 +    }
 +
-+    auto pixelsAt = [&](uint64_t offset, const IntSize& size) -> std::span<const uint8_t> {
++    auto pixelsIn = [](std::span<const uint8_t> pixels, uint64_t offset, const IntSize& size) -> std::span<const uint8_t> {
 +        if (size.isEmpty() || size.width() > maximumTargetSideHaiku || size.height() > maximumTargetSideHaiku)
 +            return { };
 +        uint64_t length = static_cast<uint64_t>(size.width()) * size.height() * 4;
 +        if (offset > pixels.size() || length > pixels.size() - offset)
 +            return { };
 +        return pixels.subspan(offset, length);
++    };
++    auto pixelsAt = [&](uint64_t offset, const IntSize& size) {
++        return pixelsIn(pixels, offset, size);
 +    };
 +
 +    CoordinatedCommitHandles handles;
@@ -148602,19 +148621,18 @@ index 0000000000000000000000000000000000000000..65f175c93bcebdb409c3f1360f89d761
 +            m_contents.set(*owner, WTF::move(buffer));
 +            continue;
 +        }
++        // Pixels: with this frame's tiles, or in the memory for pictures if
++        // the layer had contents before.
 +        auto size = decoder.decode<IntSize>();
++        auto isOpaque = decoder.decode<bool>();
++        auto isInVideoMemory = decoder.decode<bool>();
 +        auto offset = decoder.decode<uint64_t>();
-+        if (!size || !offset)
++        if (!size || !isOpaque || !isInVideoMemory || !offset || (*isInVideoMemory && !m_videoMemory))
 +            REJECT_FRAME();
-+        auto bytes = pixelsAt(*offset, *size);
++        auto bytes = pixelsIn(*isInVideoMemory ? m_videoMemory->span() : pixels, *offset, *size);
 +        std::unique_ptr<CoordinatedPlatformLayerBuffer> buffer;
-+        if (!bytes.empty()) {
-+            auto info = SkImageInfo::Make(size->width(), size->height(), kBGRA_8888_SkColorType, kPremul_SkAlphaType);
-+            if (auto image = SkImages::RasterFromData(info, SkData::MakeWithCopy(bytes.data(), bytes.size()), size->width() * 4)) {
-+                if (RefPtr nativeImage = NativeImage::create(WTF::move(image)))
-+                    buffer = CoordinatedPlatformLayerBufferNativeImage::create(nativeImage.releaseNonNull(), nullptr);
-+            }
-+        }
++        if (!bytes.empty())
++            buffer = CoordinatedPlatformLayerBufferVideoPlanesHaiku::uploadPixels(bytes.data(), *size, *isOpaque);
 +        handles.contentsLayers.append(buffer.get());
 +        if (buffer)
 +            m_contents.set(*owner, WTF::move(buffer));
@@ -321349,10 +321367,10 @@ index 9365e5c7aa6eeafa436a244cd8006e53fe7d1a6c..13bde4e10d84a8a735237d074a878769
  #endif
 diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/RemoteCompositorProxyHaiku.cpp b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/RemoteCompositorProxyHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..96c149ced04a82b69cff2e79b3e8444c394eee32
+index 0000000000000000000000000000000000000000..bf0fb2fa9b53dcab6a93c1161b25f37eeb230f65
 --- /dev/null
 +++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/RemoteCompositorProxyHaiku.cpp
-@@ -0,0 +1,385 @@
+@@ -0,0 +1,417 @@
 +/* Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#include "config.h"
 +#include "RemoteCompositorProxyHaiku.h"
@@ -321378,6 +321396,7 @@ index 0000000000000000000000000000000000000000..96c149ced04a82b69cff2e79b3e8444c
 +#include <WebCore/TextureMapperPlatformLayer.h>
 +#include <cstring>
 +#include <skia/core/SkImage.h>
++#include <skia/core/SkPixmap.h>
 +#include <wtf/MainThread.h>
 +#include <wtf/MonotonicTime.h>
 +
@@ -321510,25 +321529,37 @@ index 0000000000000000000000000000000000000000..96c149ced04a82b69cff2e79b3e8444c
 +
 +// A contents layer's pixels, rows top first, premultiplied BGRA. Pictures
 +// and WebGL frames (which come from the GPU process as shared bitmaps) are
-+// images in memory, copied without the GPU. The rest (an accelerated canvas,
-+// a video picture that is not planes in memory) is drawn with the web
-+// process's own TextureMapper and read back, until those are made in the GPU
-+// process (docs/gpu-process.md steps 4 and 5).
-+bool RemoteCompositorProxyHaiku::readContents(TextureMapper* textureMapper, TextureMapperPlatformLayer& layer, IntSize& size, Vector<uint8_t>& pixels)
++// images in memory, used as they are where the layout is the same. The rest
++// (an accelerated canvas, a video picture that is not planes in memory) is
++// drawn with the web process's own TextureMapper and read back, until those
++// are made in the GPU process (docs/gpu-process.md steps 4 and 5).
++bool RemoteCompositorProxyHaiku::readContents(TextureMapper* textureMapper, TextureMapperPlatformLayer& layer, Contents& contents)
 +{
 +    // Every contents layer of the coordinated compositor is a buffer.
 +    auto& buffer = static_cast<CoordinatedPlatformLayerBuffer&>(layer);
-+    size = buffer.size();
++    contents.size = buffer.size();
++    const auto& size = contents.size;
++    auto& pixels = contents.storage;
 +    if (size.isEmpty() || size.width() > 16384 || size.height() > 16384)
 +        return false;
 +    if (auto* imageBuffer = dynamicDowncast<CoordinatedPlatformLayerBufferNativeImage>(buffer)) {
 +        const auto* image = imageBuffer->image();
 +        const auto& platformImage = image ? image->platformImage() : nullptr;
 +        if (platformImage && !platformImage->isTextureBacked() && platformImage->width() == size.width() && platformImage->height() == size.height()) {
-+            pixels.resize(static_cast<size_t>(size.width()) * size.height() * 4);
-+            auto info = SkImageInfo::Make(size.width(), size.height(), kBGRA_8888_SkColorType, kPremul_SkAlphaType);
-+            if (platformImage->readPixels(nullptr, info, pixels.mutableSpan().data(), size.width() * 4, 0, 0))
++            contents.isOpaque = !image->hasAlpha();
++            const size_t rowBytes = static_cast<size_t>(size.width()) * 4;
++            const size_t bytes = rowBytes * size.height();
++            SkPixmap pixmap;
++            if (platformImage->peekPixels(&pixmap) && pixmap.colorType() == kBGRA_8888_SkColorType && pixmap.alphaType() != kUnpremul_SkAlphaType && pixmap.rowBytes() == rowBytes) {
++                contents.pixels = std::span { static_cast<const uint8_t*>(pixmap.addr()), bytes };
 +                return true;
++            }
++            pixels.resize(bytes);
++            auto info = SkImageInfo::Make(size.width(), size.height(), kBGRA_8888_SkColorType, kPremul_SkAlphaType);
++            if (platformImage->readPixels(nullptr, info, pixels.mutableSpan().data(), rowBytes, 0, 0)) {
++                contents.pixels = pixels.span();
++                return true;
++            }
 +        }
 +    }
 +    if (!textureMapper)
@@ -321544,6 +321575,8 @@ index 0000000000000000000000000000000000000000..96c149ced04a82b69cff2e79b3e8444c
 +    auto bytes = pixels.mutableSpan();
 +    for (size_t i = 0; i + 3 < bytes.size(); i += 4)
 +        std::swap(bytes[i], bytes[i + 2]);
++    contents.isOpaque = false;
++    contents.pixels = pixels.span();
 +    return true;
 +}
 +
@@ -321576,7 +321609,7 @@ index 0000000000000000000000000000000000000000..96c149ced04a82b69cff2e79b3e8444c
 +
 +    // The pixels go in one piece of shared memory: where each starts.
 +    Vector<std::span<const uint8_t>> pieces;
-+    Vector<Vector<uint8_t>> contentsPixels;
++    Vector<Contents> contentsPixels;
 +    uint64_t total = 0;
 +    auto addPiece = [&](std::span<const uint8_t> piece) {
 +        uint64_t offset = total;
@@ -321607,7 +321640,17 @@ index 0000000000000000000000000000000000000000..96c149ced04a82b69cff2e79b3e8444c
 +    RELEASE_ASSERT(handles.contentsLayerOwners.size() == handles.contentsLayers.size());
 +    scene << static_cast<uint64_t>(handles.contentsLayers.size());
 +    contentsPixels.reserveInitialCapacity(handles.contentsLayers.size());
-+    Vector<VideoPlanesHaiku> pictures;
++    // What goes into m_videoMemory, the rows without gaps: how a picture is
++    // laid out follows from its size and format, and the GPU process works
++    // it out itself.
++    struct Rows {
++        uint64_t offset;
++        const uint8_t* data;
++        size_t rowBytes;
++        size_t packedRowBytes;
++        size_t rows;
++    };
++    Vector<Rows> pictures;
 +    uint64_t videoBytes = 0;
 +    for (size_t i = 0; i < handles.contentsLayers.size(); ++i) {
 +        auto owner = handles.contentsLayerOwners[i];
@@ -321638,20 +321681,34 @@ index 0000000000000000000000000000000000000000..96c149ced04a82b69cff2e79b3e8444c
 +        if (auto picture = video ? video->planesHaiku() : std::nullopt; picture && picture->hasValidSize()) {
 +            m_sentContents.set(owner, layer);
 +            scene << owner << static_cast<uint8_t>(4) << picture->size << picture->nv12 << picture->bt709 << videoBytes;
-+            videoBytes += picture->packedBytes();
-+            pictures.append(WTF::move(*picture));
++            for (unsigned plane = 0; plane < picture->planeCount(); ++plane) {
++                const auto& source = picture->planes[plane];
++                pictures.append({ videoBytes, source.data, source.rowBytes, picture->packedRowBytes(plane), picture->rows(plane) });
++                videoBytes += pictures.last().packedRowBytes * pictures.last().rows;
++            }
 +            continue;
 +        }
-+        IntSize size;
-+        Vector<uint8_t> pixels;
-+        if (!layer || !readContents(textureMapper, *layer, size, pixels)) {
++        // Contents that replace others are likely to be replaced again (a
++        // video, a canvas): they go where the last ones were.
++        const bool isUpdate = m_sentContents.contains(owner);
++        Contents contents;
++        if (!layer || !readContents(textureMapper, *layer, contents)) {
 +            m_sentContents.remove(owner);
 +            scene << owner << static_cast<uint8_t>(0);
 +            continue;
 +        }
 +        m_sentContents.set(owner, layer);
-+        contentsPixels.append(WTF::move(pixels));
-+        scene << owner << static_cast<uint8_t>(2) << size << addPiece(contentsPixels.last().span());
++        contentsPixels.append(WTF::move(contents));
++        const auto& last = contentsPixels.last();
++        scene << owner << static_cast<uint8_t>(2) << last.size << last.isOpaque << isUpdate;
++        if (isUpdate) {
++            videoBytes = roundUpToMultipleOf<16>(videoBytes);
++            scene << videoBytes;
++            const size_t rowBytes = static_cast<size_t>(last.size.width()) * 4;
++            pictures.append({ videoBytes, last.pixels.data(), rowBytes, rowBytes, static_cast<size_t>(last.size.height()) });
++            videoBytes += last.pixels.size();
++        } else
++            scene << addPiece(last.pixels);
 +    }
 +
 +    // The frame's changes are taken from the scene already: without them the
@@ -321688,26 +321745,19 @@ index 0000000000000000000000000000000000000000..96c149ced04a82b69cff2e79b3e8444c
 +        }
 +        if (!m_videoMemory)
 +            return frameNotSent();
-+        // The rows without gaps: how the planes are laid out follows from
-+        // the size and the format, and the GPU process works it out itself.
-+        auto* destination = m_videoMemory->mutableSpan().data();
 +        for (auto& picture : pictures) {
-+            for (unsigned plane = 0; plane < picture.planeCount(); ++plane) {
-+                const auto& source = picture.planes[plane];
-+                const size_t rowBytes = picture.packedRowBytes(plane);
-+                const size_t rows = picture.rows(plane);
-+                if (source.rowBytes == rowBytes)
-+                    memcpy(destination, source.data, rowBytes * rows);
-+                else {
-+                    for (size_t row = 0; row < rows; ++row)
-+                        memcpy(destination + row * rowBytes, source.data + row * source.rowBytes, rowBytes);
-+                }
-+                destination += rowBytes * rows;
++            auto* destination = m_videoMemory->mutableSpan().data() + picture.offset;
++            if (picture.rowBytes == picture.packedRowBytes)
++                memcpy(destination, picture.data, picture.rowBytes * picture.rows);
++            else {
++                for (size_t row = 0; row < picture.rows; ++row)
++                    memcpy(destination + row * picture.packedRowBytes, picture.data + row * picture.rowBytes, picture.packedRowBytes);
 +            }
 +        }
 +        m_videoMemoryUsedAt = startedAt;
 +    } else if (m_videoMemory && startedAt - m_videoMemoryUsedAt > 5_s) {
-+        // The video ended, or was paused for a while.
++        // The video ended, or was paused for a while. (A page that shows
++        // nothing new keeps it until its next frame.)
 +        m_videoMemory = nullptr;
 +        options |= RemoteCompositeReleasesVideoMemory;
 +    }
@@ -321740,10 +321790,10 @@ index 0000000000000000000000000000000000000000..96c149ced04a82b69cff2e79b3e8444c
 +#endif // ENABLE(GPU_PROCESS) && USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER) && USE(SUMMIT)
 diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/RemoteCompositorProxyHaiku.h b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/RemoteCompositorProxyHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..c508cc3500ff0392e504f5868f9b8ee8c4375273
+index 0000000000000000000000000000000000000000..802c05bdc6291a545ed33a534684765fbda0007d
 --- /dev/null
 +++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/RemoteCompositorProxyHaiku.h
-@@ -0,0 +1,117 @@
+@@ -0,0 +1,125 @@
 +/* Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#pragma once
 +
@@ -321838,7 +321888,14 @@ index 0000000000000000000000000000000000000000..c508cc3500ff0392e504f5868f9b8ee8
 +    void didReceiveInvalidMessage(IPC::Connection&, IPC::MessageName, const Vector<uint32_t>&) final;
 +    void didReceiveMessage(IPC::Connection&, IPC::Decoder&) final { }
 +
-+    bool readContents(WebCore::TextureMapper*, WebCore::TextureMapperPlatformLayer&, WebCore::IntSize&, Vector<uint8_t>&);
++    // Pixels in the layer's own image, or in the storage.
++    struct Contents {
++        WebCore::IntSize size;
++        bool isOpaque { false };
++        std::span<const uint8_t> pixels;
++        Vector<uint8_t> storage;
++    };
++    bool readContents(WebCore::TextureMapper*, WebCore::TextureMapperPlatformLayer&, Contents&);
 +    bool ensureVideoMemory(size_t);
 +
 +    const Ref<IPC::Connection> m_gpuProcessConnection;
@@ -321851,9 +321908,10 @@ index 0000000000000000000000000000000000000000..c508cc3500ff0392e504f5868f9b8ee8
 +    // The clients of layers whose tiles follow an animation: the GPU process
 +    // sends their transforms back, and they ask for tiles as in one process.
 +    HashMap<WebCore::PlatformLayerIdentifier, RefPtr<WebCore::CoordinatedAnimatedBackingStoreClient>> m_animatedClients;
-+    // The planes of a frame's video pictures. The GPU process has it mapped
-+    // and is done with it when it answers the frame, which this process waits
-+    // for, so every frame uses the same memory and no more is ever waiting.
++    // A frame's video pictures and other contents that replace earlier ones.
++    // The GPU process has it mapped and is done with it when it answers the
++    // frame, which this process waits for, so every frame uses the same
++    // memory and no more is ever waiting.
 +    RefPtr<WebCore::SharedMemory> m_videoMemory;
 +    MonotonicTime m_videoMemoryUsedAt;
 +};
