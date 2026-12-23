@@ -18,6 +18,7 @@
 #include <QKeyEvent>
 #include <QMimeData>
 #include <QMouseEvent>
+#include <QOpenGLContext>
 #include <QPainter>
 #include <QPixmap>
 #include <QPointer>
@@ -356,7 +357,9 @@ unsigned WebViewWidget::textureForBuffer(WPEBuffer* buffer)
         }
         if (pixels) {
             glPixelStorei(GL_UNPACK_ROW_LENGTH, stride / 4);
-            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, wpe_buffer_get_width(buffer), wpe_buffer_get_height(buffer), 0, format,
+            // OpenGL ES takes BGRA pixels only into a BGRA texture: with GL_RGBA the page stayed black (#755).
+            const GLint internalFormat = format == GL_BGRA && QOpenGLContext::currentContext()->isOpenGLES() ? GL_BGRA : GL_RGBA;
+            glTexImage2D(GL_TEXTURE_2D, 0, internalFormat, wpe_buffer_get_width(buffer), wpe_buffer_get_height(buffer), 0, format,
                 GL_UNSIGNED_BYTE, g_bytes_get_data(pixels, nullptr));
             glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
         }
