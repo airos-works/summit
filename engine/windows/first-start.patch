@@ -71,3 +71,17 @@ index ced826e..1b85cfc 100644
  
      connect();
      sendCreationParametersToNewProcess();
+diff --git a/Source/WebKit/NetworkProcess/Classifier/ResourceLoadStatisticsStore.cpp b/Source/WebKit/NetworkProcess/Classifier/ResourceLoadStatisticsStore.cpp
+--- a/Source/WebKit/NetworkProcess/Classifier/ResourceLoadStatisticsStore.cpp
++++ b/Source/WebKit/NetworkProcess/Classifier/ResourceLoadStatisticsStore.cpp
+@@ -1129,6 +1129,10 @@
+ {
+     assertIsCurrent(m_workQueue);
+ 
++    // Written to the disk once for a new profile, not after each of the 25
++    // tables and indices (airos-works/summit#797).
++    auto transaction = beginTransactionIfNecessary();
++
+     if (!m_database->executeCommand(createObservedDomain)) {
+         ITP_RELEASE_LOG_DATABASE_ERROR("createSchema: failed to execute statement createObservedDomain");
+         return false;
