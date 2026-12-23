@@ -1260,9 +1260,13 @@ void GateSandboxSwitches(int& argc, char** argv);
 void TakeProfileArgument(int& argc, char** argv);
 // --private-url=ADDRESS: a link that a rule of another profile sends to a
 // private window of this one (#715). Taken out of argv and wiped there, so that
-// the process list does not show it for as long as Summit runs. Empty when
-// there is none, or not a web address.
-std::string TakePrivateURLArgument(int& argc, char** argv);
+// the process list does not show it for as long as Summit runs; not a web
+// address: left out. The same for the addresses and files beside
+// --private-window, which is taken out with them.
+std::vector<std::string> TakePrivateURLArguments(int& argc, char** argv);
+// For the running Summit's action open-private ("as").
+GVariant* StringsVariant(const std::vector<std::string>&);
+std::vector<std::string> Strings(GVariant*);
 // --automation (WebDriver, docs/linux.md "WebDriver"): takes it from the
 // arguments; AutomationRequested() says whether it was there.
 void TakeAutomationArgument(int& argc, char** argv);
@@ -1876,6 +1880,7 @@ public:
     void saveLinkAs(Tab&, const std::string& url);
     // Open Link in New Private Window (as air/OS's).
     Window* openInPrivateWindow(const std::string& url);
+    Window* openInPrivateWindow(const std::vector<std::string>& urls); // one window, the first in front
 
     // Off-the-record visits (#345, as air/OS's; docs/off-the-record.md).
     // Whether the tab's page can go off the record (Reload Off the Record):

@@ -5627,6 +5627,14 @@ Window* Browser::openInPrivateWindow(const std::string& url)
     return window;
 }
 
+Window* Browser::openInPrivateWindow(const std::vector<std::string>& urls)
+{
+    Window* window = urls.empty() ? nullptr : openInPrivateWindow(urls.front());
+    for (size_t i = 1; window && i < urls.size(); ++i)
+        window->newTab(urls[i], false);
+    return window;
+}
+
 std::pair<size_t, std::string> Browser::bookmarkTabs(const Window& window)
 {
     char name[64] = "Tabs";

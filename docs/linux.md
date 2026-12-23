@@ -1123,6 +1123,8 @@ The rules are core's (`LinkRouting.h`, docs/tabs-and-links.md);
 - A rule for a private window always opens one: here when this computer lacks
   the profile it names, else in that profile (`--private-url=ADDRESS`, which
   Summit takes out of its process's arguments at once).
+- `summit --private-window ADDRESS…` opens the addresses or files in one private
+  window, in a running Summit too.
 - "Sites to replace" change every main-frame address before it loads, except
   redirects, Back and Forward, and Reload.
 - Preferences › General › Links has the editor (`LinkPreferences.cpp` of each

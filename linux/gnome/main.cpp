@@ -126,8 +126,9 @@ void OpenWebApp(GApplication* application, const std::string& id)
 
 // --app=ID on the command line of the first Summit.
 std::string gFirstWebApp;
-// --private-url=ADDRESS: a link rule of another profile (#715).
-std::string gFirstPrivateURL;
+// --private-url=ADDRESS: a link rule of another profile (#715); and the
+// addresses beside --private-window.
+std::vector<std::string> gFirstPrivateURLs;
 
 void Startup(GApplication* application, gpointer)
 {
@@ -249,9 +250,9 @@ void Startup(GApplication* application, gpointer)
         }), nullptr);
         g_action_map_add_action(G_ACTION_MAP(application), G_ACTION(openApp));
         g_object_unref(openApp);
-        GSimpleAction* openPrivate = g_simple_action_new("open-private", G_VARIANT_TYPE_STRING);
+        GSimpleAction* openPrivate = g_simple_action_new("open-private", G_VARIANT_TYPE_STRING_ARRAY);
         g_signal_connect(openPrivate, "activate", G_CALLBACK(+[](GSimpleAction*, GVariant* parameter, gpointer) {
-            Browser::shared().openInPrivateWindow(g_variant_get_string(parameter, nullptr));
+            Browser::shared().openInPrivateWindow(summit::desktop::Strings(parameter));
         }), nullptr);
         g_action_map_add_action(G_ACTION_MAP(application), G_ACTION(openPrivate));
         g_object_unref(openPrivate);
@@ -469,8 +470,8 @@ void Activate(GApplication* application, gpointer)
         OpenWebApp(application, std::exchange(gFirstWebApp, {}));
         return;
     }
-    if (!gFirstPrivateURL.empty()) {
-        Browser::shared().openInPrivateWindow(std::exchange(gFirstPrivateURL, {}));
+    if (!gFirstPrivateURLs.empty()) {
+        Browser::shared().openInPrivateWindow(std::exchange(gFirstPrivateURLs, {}));
         return;
     }
     if (gFirstWindowAsked) {
@@ -896,7 +897,7 @@ int main(int argc, char** argv)
     summit::desktop::TakeSafeModeArgument(argc, argv);
     // --no-first-run (#647).
     summit::desktop::TakeFirstRunArgument(argc, argv);
-    gFirstPrivateURL = summit::desktop::TakePrivateURLArgument(argc, argv);
+    gFirstPrivateURLs = summit::desktop::TakePrivateURLArguments(argc, argv);
     // Pages' own scroll bars and menus look like the desktop's.
     g_set_prgname("works.airos.Summit");
     g_set_application_name("Summit");
@@ -948,10 +949,10 @@ int main(int argc, char** argv)
             gFirstWebApp = app;
             return -1;
         }
-        if (!gFirstPrivateURL.empty()) {
+        if (!gFirstPrivateURLs.empty()) {
             GError* error = nullptr;
             if (g_application_register(application, nullptr, &error) && g_application_get_is_remote(application)) {
-                g_action_group_activate_action(G_ACTION_GROUP(application), "open-private", g_variant_new_string(gFirstPrivateURL.c_str()));
+                g_action_group_activate_action(G_ACTION_GROUP(application), "open-private", summit::desktop::StringsVariant(gFirstPrivateURLs));
                 g_dbus_connection_flush_sync(g_application_get_dbus_connection(application), nullptr, nullptr);
                 return 0;
             }

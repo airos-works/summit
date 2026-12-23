@@ -644,8 +644,9 @@ int main(int argc, char** argv)
     bool newWindowAsked = false, privateWindowAsked = false;
     // --app=ID (an installed web app's launcher, #75).
     std::string webApp;
-    // --private-url=ADDRESS: a link rule of another profile (#715).
-    const std::string privateURL = summit::desktop::TakePrivateURLArgument(argc, argv);
+    // --private-url=ADDRESS: a link rule of another profile (#715); and the
+    // addresses beside --private-window.
+    const auto privateURLs = summit::desktop::TakePrivateURLArguments(argc, argv);
     int kept = 1;
     for (int i = 1; i < argc; ++i) {
         if (!strncmp(argv[i], "--app=", 6))
@@ -682,9 +683,9 @@ int main(int argc, char** argv)
         }), nullptr);
         g_action_map_add_action(G_ACTION_MAP(application), G_ACTION(action));
         g_object_unref(action);
-        action = g_simple_action_new("open-private", G_VARIANT_TYPE_STRING);
+        action = g_simple_action_new("open-private", G_VARIANT_TYPE_STRING_ARRAY);
         g_signal_connect(action, "activate", G_CALLBACK(+[](GSimpleAction*, GVariant* parameter, gpointer) {
-            Browser::shared().openInPrivateWindow(g_variant_get_string(parameter, nullptr));
+            Browser::shared().openInPrivateWindow(summit::desktop::Strings(parameter));
         }), nullptr);
         g_action_map_add_action(G_ACTION_MAP(application), G_ACTION(action));
         g_object_unref(action);
@@ -699,8 +700,8 @@ int main(int argc, char** argv)
         if (!webApp.empty()) {
             g_action_group_activate_action(G_ACTION_GROUP(application), "open-app", g_variant_new_string(webApp.c_str()));
             g_dbus_connection_flush_sync(g_application_get_dbus_connection(application), nullptr, nullptr);
-        } else if (!privateURL.empty()) {
-            g_action_group_activate_action(G_ACTION_GROUP(application), "open-private", g_variant_new_string(privateURL.c_str()));
+        } else if (!privateURLs.empty()) {
+            g_action_group_activate_action(G_ACTION_GROUP(application), "open-private", summit::desktop::StringsVariant(privateURLs));
             g_dbus_connection_flush_sync(g_application_get_dbus_connection(application), nullptr, nullptr);
         } else if (privateWindowAsked || newWindowAsked) {
             g_action_group_activate_action(G_ACTION_GROUP(application), privateWindowAsked ? "new-private-window" : "new-window", nullptr);
@@ -894,8 +895,8 @@ int main(int argc, char** argv)
         QApplication::setQuitOnLastWindowClosed(false);
     } else if (!webApp.empty())
         openWebApp(webApp); // started for a web app: only its window
-    else if (!privateURL.empty())
-        Browser::shared().openInPrivateWindow(privateURL);
+    else if (!privateURLs.empty())
+        Browser::shared().openInPrivateWindow(privateURLs);
     else if (privateWindowAsked)
         newWindow(true);
     else if (newWindowAsked)

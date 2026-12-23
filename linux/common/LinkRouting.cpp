@@ -26,24 +26,63 @@ bool SameName(const std::string& a, const std::string& b)
 
 // ---------------------------------------------------------------- rules (#715)
 
-std::string TakePrivateURLArgument(int& argc, char** argv)
+std::vector<std::string> TakePrivateURLArguments(int& argc, char** argv)
 {
-    constexpr std::string_view option = "--private-url=";
-    std::string url;
+    constexpr std::string_view option = "--private-url=", window = "--private-window";
+    std::vector<std::string> urls;
+    // An address beside --private-window; empty for an option and its value.
+    const auto beside = [&](int i) -> std::string {
+        if (argv[i][0] == '-' || !argv[i][0] || (argv[i - 1][0] == '-' && argv[i - 1][1] != '-' && i > 1))
+            return {};
+        if (g_file_test(argv[i], G_FILE_TEST_EXISTS) || g_str_has_prefix(argv[i], "file:")) {
+            g_autoptr(GFile) file = g_file_new_for_commandline_arg(argv[i]);
+            g_autofree char* uri = g_file_get_uri(file);
+            return uri;
+        }
+        return summit::ResolveExternalAddress(argv[i]).url;
+    };
+    const bool asked = std::any_of(argv + 1, argv + argc, [&](const char* argument) { return argument == window; });
+    std::vector<bool> taken(argc);
+    for (int i = 1; i < argc; ++i) {
+        std::string url;
+        if (g_str_has_prefix(argv[i], option.data())) {
+            url = summit::WebActionURL(argv[i] + option.size());
+            taken[i] = true;
+        } else if (asked)
+            taken[i] = !(url = beside(i)).empty();
+        if (!url.empty())
+            urls.push_back(std::move(url));
+    }
     int kept = 1;
     for (int i = 1; i < argc; ++i) {
-        if (!g_str_has_prefix(argv[i], option.data())) {
+        if (taken[i]) {
+            char* const value = argv[i] + (g_str_has_prefix(argv[i], option.data()) ? option.size() : 0);
+            std::fill_n(value, strlen(value), ' ');
+        } else if (urls.empty() || argv[i] != window)
             argv[kept++] = argv[i];
-            continue;
-        }
-        char* const value = argv[i] + option.size();
-        if (!summit::WebActionURL(value).empty())
-            url = value;
-        std::fill_n(value, strlen(value), ' ');
     }
     argv[kept] = nullptr;
     argc = kept;
-    return url;
+    return urls;
+}
+
+GVariant* StringsVariant(const std::vector<std::string>& texts)
+{
+    GVariantBuilder builder;
+    g_variant_builder_init(&builder, G_VARIANT_TYPE_STRING_ARRAY);
+    for (const auto& text : texts)
+        if (g_utf8_validate(text.c_str(), -1, nullptr))
+            g_variant_builder_add(&builder, "s", text.c_str());
+    return g_variant_builder_end(&builder);
+}
+
+std::vector<std::string> Strings(GVariant* array)
+{
+    std::vector<std::string> texts;
+    gsize count = 0;
+    g_autofree const char** items = g_variant_get_strv(array, &count);
+    texts.assign(items, items + count);
+    return texts;
 }
 
 bool Browser::openRouted(const std::string& url, const routing::Decision& decision, Tab* from, bool select)
