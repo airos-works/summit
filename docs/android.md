@@ -1698,6 +1698,9 @@ Done:
       (software) encoders, which follow a sent picture that changes its
       size (`GStreamerVideoEncoderFactory.cpp`, #811). H.264 calls send no
       video for now: the MediaCodec encoders do not start (#811).
+      WebCodecs' `VideoDecoder` tells MediaCodec's decoders a frame rate of
+      0/1 (unknown): they take no stream without one, and VP8, VP9, AV1 and
+      HEVC gave only "Decode error" (`VideoDecoderGStreamer.cpp`, #856).
 - [x] WebTransport over HTTP/3, air/OS's implementation
       (`NetworkProcess/webtransport/haiku`, `USE(SUMMIT_WEBTRANSPORT)`):
       ngtcp2 on OpenSSL 3.5's QUIC TLS interface and nghttp3, built by
