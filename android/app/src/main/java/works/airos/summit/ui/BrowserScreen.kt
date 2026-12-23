@@ -593,13 +593,16 @@ private fun SlidingBars(
 
 @Composable
 private fun PreviewBar(browser: Browser, tab: Tab) {
-  val address = remember(tab.url) { SummitCore.previewAddress(tab.url) }
+  // The site, as in the address field: the end of a long host name stays in sight.
+  val address = remember(tab.url) {
+    (if (tab.url.startsWith("http://")) "http://" else "") + SummitCore.shortAddress(tab.url).substringBefore('/')
+  }
   Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface)) {
     Row(Modifier.fillMaxWidth().padding(end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
       ToolIcon(SummitIcons.Close, "Close preview") { browser.finishPreview(tab) }
       Column(Modifier.weight(1f)) {
         Text("Preview", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-        Text(address, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(address, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.StartEllipsis)
       }
       TextButton(onClick = { browser.finishPreview(tab, keep = true) }) { Text("Open as Tab") }
     }

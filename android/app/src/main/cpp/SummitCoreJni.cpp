@@ -368,11 +368,6 @@ SUMMIT_JNI(jlong, finishPreview)(JNIEnv*, jclass, jlong source, jlong current, j
     return summit::LinkPreview { source, current }.Finish(requested, keep);
 }
 
-SUMMIT_JNI(jstring, previewAddress)(JNIEnv* env, jclass, jstring url)
-{
-    return ToJava(env, summit::DisplayAddress(ToString(env, url)));
-}
-
 SUMMIT_JNI(jstring, searchOnce)(JNIEnv* env, jclass, jstring id, jstring text, jboolean privateMode)
 {
     std::lock_guard lock(gLock);

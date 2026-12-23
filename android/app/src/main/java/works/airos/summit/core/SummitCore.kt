@@ -45,7 +45,6 @@ object SummitCore {
   @JvmStatic external fun webActionURL(text: String): String
   @JvmStatic external fun previewTarget(link: String, from: Long, selected: Long, current: Long, canShare: Boolean): String
   @JvmStatic external fun finishPreview(source: Long, current: Long, requested: Long, keep: Boolean): Long
-  @JvmStatic external fun previewAddress(url: String): String
   @JvmStatic external fun searchOnce(id: String, text: String, privateMode: Boolean): String
   @JvmStatic external fun stepRecentTab(order: LongArray, eligible: LongArray, current: Long, reverse: Boolean): Long
   @JvmStatic external fun matchAddress(typed: String, limit: Int, complete: Boolean, tabs: String, privateMode: Boolean,
