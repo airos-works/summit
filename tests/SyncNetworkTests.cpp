@@ -28,7 +28,8 @@ int main()
     fs::create_directories(folder);
     const auto helper = folder / "helper", kept = folder / "request", answer = folder / "answer";
     // On Haiku the helper gets the number of its socket, elsewhere the socket as its input and output.
-    std::ofstream(helper) << "#!/bin/sh\n[ $# = 0 ] || exec <&$1 >&$1\nread -r line\nprintf '%s' \"$line\" > '" << kept.string() << "'\ncat '" << answer.string() << "'\nread -r line\n";
+    // Without a request it ends at once: it must not keep an empty one.
+    std::ofstream(helper) << "#!/bin/sh\n[ $# = 0 ] || exec <&$1 >&$1\nread -r line || exit\nprintf '%s' \"$line\" > '" << kept.string() << "'\ncat '" << answer.string() << "'\nread -r line\n";
     fs::permissions(helper, fs::perms::owner_all);
 
     // The error text, and the request in sent (null when none was sent).
