@@ -163,6 +163,10 @@ script runner; dedicated workers, which upstream suspends only for the
 back/forward cache); media elements pause their players
 (`HTMLMediaElement::suspend`; the page still sees them play, and they go on
 when it resumes).
+Resuming starts the page's CSS animations. A page that wakes in the background
+is still hidden, so `resume()` stops them again (#692). On Windows each such
+page kept a core busy for the whole wake; Linux, measured too, showed no cost.
+Showing the page starts them, as for any hidden tab.
 When a frozen page runs again, for a wake or for good, the timers that fell
 due while it was frozen run at once (`dom/EventLoop.cpp` asks
 `summitResumingFrozenPage`), not after the time they had left when it froze,
