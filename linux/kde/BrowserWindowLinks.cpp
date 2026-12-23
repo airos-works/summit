@@ -54,6 +54,9 @@ void BrowserWindow::updateSmallWindow()
     // Room for the address: what the menus have too.
     if (small)
         m_vpnAction->setVisible(false);
+    // A narrower tool bar would put the address into its overflow menu, and a
+    // page chooses the size of a window it opens. (A web app has no address.)
+    setMinimumWidth(m_model && m_model->webApp().empty() ? 420 : 0);
 }
 
 void BrowserWindow::runCommandById(const std::string& id)

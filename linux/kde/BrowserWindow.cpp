@@ -488,10 +488,26 @@ public:
 
     QLabel* robot = new QLabel(this);
 
+    // From its start; when the host does not fit, up to the host's end.
+    void showHost()
+    {
+        setCursorPosition(0);
+        const std::string address = text().toStdString();
+        const auto host = QString::fromStdString(address.substr(0, summit::AddressHostEnd(address)));
+        if (fontMetrics().horizontalAdvance(host) < width() / 2)
+            return;
+        // QLineEdit scrolls as it paints, and only as far as it must: from
+        // the start to the host's end.
+        grab();
+        setCursorPosition(int(host.size()));
+    }
+
 protected:
     void resizeEvent(QResizeEvent* event) override
     {
         QLineEdit::resizeEvent(event);
+        if (!hasFocus() && event->oldSize().width() != width())
+            showHost();
         if (robot->parentWidget() == this)
             robot->move(11, (height() - robot->height()) / 2);
     }
@@ -2933,10 +2949,17 @@ void BrowserWindow::updateAddress(bool force)
     QString url = tab ? qt(tab->addressShown()) : QString();
     if (url == QLatin1String("about:blank"))
         url.clear();
+    // Entered, and nothing typed yet: what is typed next replaces the address.
+    const bool ready = !force && m_address->hasFocus();
+    if (ready && url == m_address->text())
+        return;
     leaveSiteSearch();
     m_settingAddress = true;
     m_address->setText(url);
-    m_address->setCursorPosition(0);
+    if (ready)
+        m_address->selectAll();
+    else
+        static_cast<AddressField*>(m_address)->showHost();
     m_settingAddress = false;
     m_typed = url;
 }
@@ -2944,7 +2967,13 @@ void BrowserWindow::updateAddress(bool force)
 void BrowserWindow::updatePasswords()
 {
     Tab* tab = selectedTab();
-    m_passwords->setVisible(tab && !browser().passwords().accounts(*tab).empty());
+    const bool show = tab && !browser().passwords().accounts(*tab).empty();
+    if (show == m_passwords->isVisible())
+        return;
+    m_passwords->setVisible(show);
+    // The key takes room from the address.
+    if (!m_editingAddress && !m_address->hasFocus())
+        static_cast<AddressField*>(m_address)->showHost();
 }
 
 // The accounts saved for the page's focused login form: the one picked fills

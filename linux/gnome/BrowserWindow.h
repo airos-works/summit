@@ -276,6 +276,8 @@ private:
     void updateTranslation();
     void showTranslateMenu();
     void updateAddress(bool force = false);
+    void showAddressHost();
+    int fAddressWidth = 0;
     // The address field's key button (#487): the saved accounts of the page's
     // login form, and their menu.
     void updatePasswords();

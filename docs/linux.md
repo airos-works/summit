@@ -1037,11 +1037,16 @@ page last committed in it (`src/core/PageAddress.h`), and everything that asks
 for it gets that one: the field, the tab lists, the site's settings, the
 questions a page asks, bookmarks, sharing, the tools and `summit-cli`. Only an
 address the person entered shows in the field before its page does, without
-the lock of the page before it; when it is stopped, the page's returns. Loads
-Summit starts for a page (an https address in place of an http one, a cleaned
-link) count as the page's. In code, every load goes through
-`Browser::loadIn`, and `Tab::url()` is the address to use, not
-`webkit_web_view_get_uri`.
+the lock of the page before it, also while http is tried after https failed;
+when it is stopped, the page's returns. Loads Summit starts for a page (an
+https address in place of an http one, a cleaned link) count as the page's. In
+code, every load goes through `Browser::loadIn`, and `Tab::url()` is the
+address to use, not `webkit_web_view_get_uri`.
+
+The field leaves out a user name and password (`DisplayAddress`) and shows an
+international host in punycode, also while an entered address waits. A field
+too narrow for the address shows it from its start; when not even the host
+fits, it shows the host's end, which names the site (`AddressHostEnd`).
 
 ## The address field's memory and site search
 

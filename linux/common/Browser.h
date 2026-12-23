@@ -163,7 +163,7 @@ public:
     const std::string& url() const { return fUrl; }
     // What the address field shows: that, or the address the person entered,
     // until its page shows (core/PageAddress.h).
-    const std::string& addressShown() const { return entering() ? fAddress.EnteredAddress() : fUrl; }
+    std::string addressShown() const;
     // Whether it shows a page, whose address url() then is.
     bool showsPage() const { return fView && fAddress.HasPage(); }
     bool entering() const { return !fAddress.EnteredAddress().empty(); }
@@ -343,7 +343,7 @@ private:
     // Reader" (#639) does not open it again when the tab comes back to it,
     // until another page.
     std::string fReaderAutoShown;
-    const std::string& restorableURL() const { return !fReaderURL.empty() && fUrl == fReaderURL && !entering() ? fReaderSource : addressShown(); }
+    const std::string& restorableURL() const { return !fReaderURL.empty() && fUrl == fReaderURL && !entering() ? fReaderSource : entering() ? fAddress.EnteredAddress() : fUrl; }
     bool fExtensionPage = false;
     bool fStoreOfferShown = false;
     std::string fStoreOfferDismissed;

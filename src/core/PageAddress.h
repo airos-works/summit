@@ -7,12 +7,32 @@
 
 #include "Protocol.h"
 
+#include <algorithm>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
 
 namespace summit {
+
+// Where the host ends in an address (a byte offset; 0: it has none). A field
+// too narrow for the host shows this end: its last labels name the site.
+inline size_t AddressHostEnd(std::string_view address)
+{
+    const auto scheme = address.find("://");
+    if (scheme == std::string_view::npos || address.find_first_of("/?#\\") < scheme)
+        return 0;
+    const size_t start = scheme + 3;
+    const size_t end = std::min(address.find_first_of("/?#\\", start), address.size());
+    const auto authority = address.substr(start, end - start);
+    const auto at = authority.rfind('@');
+    const size_t host = at == std::string_view::npos ? 0 : at + 1;
+    // An IPv6 address has colons of its own.
+    const auto bracket = authority.find(']', host);
+    const auto port = authority.find(':', bracket == std::string_view::npos ? host : bracket);
+    const size_t hostEnd = std::min(port, authority.size());
+    return hostEnd > host ? start + hostEnd : 0;
+}
 
 class PageAddress {
 public:
@@ -100,11 +120,13 @@ public:
     }
 
     // Nothing loads any more: what the engine reports is the page's address.
-    // (Ended follows for a load that ended.)
+    // Ended follows for a load that ended. Without it the engine asks for the
+    // entered address again (http after https failed), so that one stays.
     void Idle()
     {
         fAppLoad = false;
-        ForgetEntered();
+        if (!fWaiting || !fEnteredStarted)
+            ForgetEntered();
     }
 
     // The tab shows a page (or a blank one a page opened), not only an

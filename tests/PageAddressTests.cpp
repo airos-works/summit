@@ -162,6 +162,34 @@ int main()
         CHECK(tab.page == B + "#1");
     }
     {
+        // https failed: idle for a moment without an end, then http.
+        const std::string http = "http://b.example/";
+        auto tab = On(A);
+        tab.Enter(http);
+        tab.Start(http);
+        tab.state.Idle();
+        tab.Report(A, false);
+        CHECK(tab.Shown() == http && tab.page == A);
+        tab.Report(http, true);
+        tab.Start(http);
+        CHECK(tab.Shown() == http && tab.page == A);
+        tab.Stop(A);
+        CHECK(tab.Shown() == A && tab.page == A);
+        // The same for a load the page started: the page's address throughout.
+        tab.Start(http);
+        tab.state.Idle();
+        tab.Report(A, false);
+        tab.Report(http, true);
+        CHECK(tab.Shown() == A && tab.page == A);
+        tab.Start(http);
+        tab.Stop(A);
+        CHECK(tab.Shown() == A && tab.page == A);
+        // An entered address whose load never started goes with it.
+        tab.Enter(B);
+        tab.state.Idle();
+        CHECK(tab.Shown() == A);
+    }
+    {
         // The document's own changes, still loading or not.
         auto tab = On(A);
         tab.Start(B);
@@ -195,6 +223,19 @@ int main()
     CHECK(!summit::PageAddress::SameDocumentSite("http://a.example/", "https://a.example/"));
     CHECK(summit::PageAddress::SameDocumentSite("file:///a.html", "file:///a.html#b"));
     CHECK(!summit::PageAddress::SameDocumentSite("about:blank", "https://a.example/"));
+    // What a narrow field keeps in sight.
+    auto upToHost = [](std::string_view address) { return std::string(address.substr(0, summit::AddressHostEnd(address))); };
+    CHECK(upToHost("https://a.example.many.labels.site.test/a.b/c?d#e") == "https://a.example.many.labels.site.test");
+    CHECK(upToHost("https://site.test:8443/") == "https://site.test");
+    CHECK(upToHost("https://site.test") == "https://site.test");
+    CHECK(upToHost("https://site.test?https://b.example/") == "https://site.test");
+    CHECK(upToHost("https://b.example:1@site.test:2/x@y") == "https://b.example:1@site.test");
+    CHECK(upToHost("http://[2001:db8::1]:80/") == "http://[2001:db8::1]");
+    CHECK(upToHost("file:///home/a.html").empty() && upToHost("about:blank").empty() && upToHost("").empty());
+    CHECK(upToHost("two words").empty() && upToHost("data:text/html,https://b.example/").empty());
+    CHECK(upToHost("https://xn--bcher-kva.example/") == "https://xn--bcher-kva.example");
+    CHECK(upToHost("https://b\xC3\xBC" "cher.example:81/\xC3\xBC") == "https://b\xC3\xBC" "cher.example");
+    CHECK(upToHost("https://\xD7\x90\xD7\x91.\xD7\xA7\xD7\x95\xD7\x9D/a") == "https://\xD7\x90\xD7\x91.\xD7\xA7\xD7\x95\xD7\x9D");
     if (!failures)
         std::puts("page address: all checks passed");
     return failures ? 1 : 0;

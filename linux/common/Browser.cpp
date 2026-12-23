@@ -3587,6 +3587,24 @@ std::string Browser::torPage(const Tab&) const
     return summit::tor::RenderTorPage(page);
 }
 
+std::string Tab::addressShown() const
+{
+    // Without a user name and password, which can look like the site.
+    std::string shown = summit::DisplayAddress(entering() ? fAddress.EnteredAddress() : fUrl);
+    // An international host in the engine's spelling (punycode) while it waits
+    // too: letters that look alike or read from the right mislead nobody.
+    const size_t end = summit::AddressHostEnd(shown);
+    const size_t start = end ? shown.find("://") + 3 : 0;
+    const std::string host = shown.substr(start, end - start);
+    if (g_str_is_ascii(host.c_str()))
+        return shown;
+    if (gchar* ascii = g_hostname_to_ascii(host.c_str())) {
+        shown.replace(start, end - start, ascii);
+        g_free(ascii);
+    }
+    return shown;
+}
+
 void Browser::loadIn(Tab& tab, const std::string& url, const std::string& entered)
 {
     const std::string target = url, shown = entered;
@@ -6983,6 +7001,10 @@ void Browser::configurePage(Tab& tab)
         // Ended before the tab's first page had loaded, the engine forgets
         // the address: the tab keeps it, so that Reload can load it (#748).
         unsigned changes = CrashedChanged | LoadingChanged;
+        if (tab->entering()) {
+            tab->fAddress.ForgetEntered();
+            changes |= AddressChanged;
+        }
         if (tab->fUrl.empty() && !tab->fUrlBefore.empty()
             && !webkit_back_forward_list_get_current_item(webkit_web_view_get_back_forward_list(view))) {
             tab->fUrl = tab->fUrlBefore;

@@ -1977,6 +1977,18 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     g_signal_connect(fWindow, "realize", G_CALLBACK(+[](GtkWidget* widget, BrowserWindow* self) {
         if (GdkSurface* surface = gtk_native_get_surface(GTK_NATIVE(widget)))
             g_signal_connect(surface, "notify::state", G_CALLBACK(+[](GObject*, GParamSpec*, BrowserWindow* self) { self->reportWindowState(); }), self);
+        // The field got another width: with the window, or as something beside
+        // the address shows or goes.
+        if (GdkFrameClock* clock = gtk_widget_get_frame_clock(widget))
+            g_signal_connect(clock, "after-paint", G_CALLBACK(+[](GdkFrameClock*, BrowserWindow* self) {
+                auto* text = gtk_editable_get_delegate(GTK_EDITABLE(self->fAddress));
+                const int width = text ? gtk_widget_get_width(GTK_WIDGET(text)) : 0;
+                if (std::exchange(self->fAddressWidth, width) == width || self->fEditingAddress || self->addressHasFocus())
+                    return;
+                self->fSettingAddress = true;
+                self->showAddressHost();
+                self->fSettingAddress = false;
+            }), self);
     }), this);
     g_signal_connect(fWindow, "close-request", G_CALLBACK(+[](GtkWindow*, BrowserWindow* self) -> gboolean {
         if (self->fModel && browser().askBeforeClosing(*self->fModel, [self] { self->requestClose(); }))
@@ -2098,6 +2110,8 @@ void BrowserWindow::closed()
     disconnectHandlers(fWindow, this);
     if (fBarsBack)
         g_source_remove(std::exchange(fBarsBack, 0));
+    if (GdkFrameClock* clock = gtk_widget_get_frame_clock(fWindow))
+        g_signal_handlers_disconnect_by_data(clock, this);
     // And the window's actions (a shortcut while it goes).
     if (gchar** names = g_action_group_list_actions(G_ACTION_GROUP(fWindow))) {
         for (gchar** name = names; *name; ++name) {
@@ -3965,11 +3979,28 @@ void BrowserWindow::updateAddress(bool force)
     std::string url = tab ? tab->addressShown() : std::string();
     if (url == "about:blank")
         url.clear();
+    // Entered, and nothing typed yet: what is typed next replaces the address.
+    const bool ready = !force && addressHasFocus();
+    if (ready && url == gtk_editable_get_text(GTK_EDITABLE(fAddress)))
+        return;
     leaveSiteSearch();
     fSettingAddress = true;
     gtk_editable_set_text(GTK_EDITABLE(fAddress), url.c_str());
+    if (ready)
+        gtk_editable_select_region(GTK_EDITABLE(fAddress), 0, -1);
+    else
+        showAddressHost();
     fSettingAddress = false;
     fTypedAddress = url;
+}
+
+// From its start; when the host does not fit, up to the host's end.
+void BrowserWindow::showAddressHost()
+{
+    const std::string text = gtk_editable_get_text(GTK_EDITABLE(fAddress));
+    gtk_editable_set_position(GTK_EDITABLE(fAddress), 0);
+    if (const size_t end = summit::AddressHostEnd(text))
+        gtk_editable_set_position(GTK_EDITABLE(fAddress), int(g_utf8_strlen(text.c_str(), gssize(end))));
 }
 
 void BrowserWindow::updatePasswords()
