@@ -1767,6 +1767,10 @@ Done:
       A decoder that refuses the stream itself, as the emulator's VP8 and
       VP9 decoders do for odd widths, gives way to the software decoder at
       the first key frame.
+      A canvas, WebGL, `createImageBitmap()` and `VideoFrame` read a video
+      that MediaCodec decodes through a converter of its own
+      (`GStreamerVideoFrameConverter.cpp`, #763). Each of the last eight
+      videos keeps its running pipeline until it is unused for a while.
 - [x] WebTransport over HTTP/3, air/OS's implementation
       (`NetworkProcess/webtransport/haiku`, `USE(SUMMIT_WEBTRANSPORT)`):
       ngtcp2 on OpenSSL 3.5's QUIC TLS interface and nghttp3, built by
