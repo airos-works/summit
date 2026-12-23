@@ -148067,10 +148067,10 @@ index 62f5f4a92f6f4bda7121828b57d4423beedf32d9..0adcddbeb2ae342576e0f5fbbcc3eb90
  void GPUProcess::stopRunLoop()
 diff --git a/Source/WebKit/GPUProcess/graphics/RemoteCompositorHaiku.cpp b/Source/WebKit/GPUProcess/graphics/RemoteCompositorHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..7b10d15be294569f27013d55d1935c38132183e2
+index 0000000000000000000000000000000000000000..e2d30eb308a3388ab4b0176120a2bbd696d688f6
 --- /dev/null
 +++ b/Source/WebKit/GPUProcess/graphics/RemoteCompositorHaiku.cpp
-@@ -0,0 +1,869 @@
+@@ -0,0 +1,968 @@
 +/* Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#include "config.h"
 +#include "RemoteCompositorHaiku.h"
@@ -148081,6 +148081,8 @@ index 0000000000000000000000000000000000000000..7b10d15be294569f27013d55d1935c38
 +#include "Decoder.h"
 +#include "DirectPresentHaiku.h"
 +#include "GPUConnectionToWebProcess.h"
++#include "GPUProcess.h"
++#include "GPUProcessProxyMessages.h"
 +#include "Logging.h"
 +#include "RemoteCompositorHaikuMessages.h"
 +#include "StreamConnectionWorkQueue.h"
@@ -148273,18 +148275,108 @@ index 0000000000000000000000000000000000000000..7b10d15be294569f27013d55d1935c38
 +    workQueue->stopAndWaitForCompletion();
 +}
 +
++// SUMMIT_TEST_GPU_COMPOSITOR_LOSS_AFTER_FRAMES=N: in the GPU process the GL
++// contexts of its compositors are lost at a compositor's Nth frame.
++// SUMMIT_TEST_GPU_COMPOSITOR_LOSS_MODE: "painted" after that frame was drawn;
++// "repeat" at every compositor's Nth frame; "refuse" and no compositor gets a
++// context after that; else once.
++enum class TestLossHaiku : uint8_t { Once, Painted, Repeat, Refuse };
++static TestLossHaiku testLossModeHaiku()
++{
++    static const TestLossHaiku mode = [] {
++        const char* value = getenv("SUMMIT_TEST_GPU_COMPOSITOR_LOSS_MODE");
++        if (value && !strcmp(value, "painted"))
++            return TestLossHaiku::Painted;
++        if (value && !strcmp(value, "repeat"))
++            return TestLossHaiku::Repeat;
++        if (value && !strcmp(value, "refuse"))
++            return TestLossHaiku::Refuse;
++        return TestLossHaiku::Once;
++    }();
++    return mode;
++}
++static std::atomic<bool> s_testedLossHaiku { false };
++
++static bool testRefusesContextsHaiku()
++{
++    return s_testedLossHaiku && testLossModeHaiku() == TestLossHaiku::Refuse;
++}
++
++void RemoteCompositorHaiku::testContextLoss(bool painted)
++{
++    static const int afterFrames = [] {
++        const char* value = getenv("SUMMIT_TEST_GPU_COMPOSITOR_LOSS_AFTER_FRAMES");
++        return value ? atoi(value) : 0;
++    }();
++    if (afterFrames <= 0 || !m_context || painted != (testLossModeHaiku() == TestLossHaiku::Painted) || ++m_testFrames != static_cast<unsigned>(afterFrames))
++        return;
++    if (s_testedLossHaiku.exchange(true) && testLossModeHaiku() != TestLossHaiku::Repeat)
++        return;
++    WTFLogAlways("Summit GPU compositor test: context lost at frame %u", m_testFrames);
++    m_context->resourceState().markLost();
++}
++
++bool RemoteCompositorHaiku::makeContextCurrent()
++{
++    if (m_context && m_context->makeContextCurrent())
++        return true;
++    noteContextLoss();
++    return false;
++}
++
++bool RemoteCompositorHaiku::checkForContextLoss()
++{
++    if (!m_context->checkForContextLoss())
++        return false;
++    noteContextLoss();
++    return true;
++}
++
++// The web process replaces this compositor with one that has a new context.
++// When that one loses it again at once, or gets none, the driver's device is
++// gone for this process: it asks to be ended, as one that is not needed, and
++// the web processes go on with a new GPU process.
++void RemoteCompositorHaiku::noteContextLoss()
++{
++    if (std::exchange(m_notedContextLoss, true))
++        return;
++    static Lock lock;
++    static MonotonicTime lastLoss WTF_GUARDED_BY_LOCK(lock);
++    static bool isEnding WTF_GUARDED_BY_LOCK(lock) { false };
++    bool ends = false;
++    {
++        Locker locker { lock };
++        auto now = MonotonicTime::now();
++        // One that was made before the last loss lost its context with it.
++        if (lastLoss && m_createdAt > lastLoss && now - lastLoss < 5_s)
++            ends = !std::exchange(isEnding, true);
++        if (!lastLoss || m_createdAt > lastLoss)
++            lastLoss = now;
++    }
++    WTFLogAlways("Summit GPU compositor: %s; %s", m_context ? "its GL context was lost" : "no GL context", ends ? "again, so this GPU process ends" : "the web process replaces it");
++    if (!ends)
++        return;
++    callOnMainRunLoop([weakConnection = m_gpuConnectionToWebProcess] {
++        if (RefPtr connection = weakConnection.get())
++            protect(connection->gpuProcess().parentProcessConnection())->send(Messages::GPUProcessProxy::ProcessIsReadyToExit(), 0);
++    });
++}
++
 +void RemoteCompositorHaiku::workQueueInitialize()
 +{
 +    m_connection->open(*this, m_workQueue);
++    m_createdAt = MonotonicTime::now();
 +    if (auto* display = PlatformDisplay::sharedDisplayIfExists()) {
-+        m_context = GLContext::createOffscreen(*display);
++        // In a new share group when the last one was lost.
++        if (!testRefusesContextsHaiku())
++            m_context = GLContext::createOffscreen(*display);
 +        if (m_context && m_context->makeContextCurrent())
 +            m_textureMapper = TextureMapper::create();
 +        else
 +            m_context = nullptr;
 +    }
 +    if (!m_context)
-+        RELEASE_LOG_ERROR(WebGL, "Summit remote compositor: no GL context; frames stay empty");
++        noteContextLoss();
 +    m_connection->startReceivingMessages(*this, Messages::RemoteCompositorHaiku::messageReceiverName(), m_identifier.toUInt64());
 +}
 +
@@ -148359,7 +148451,7 @@ index 0000000000000000000000000000000000000000..7b10d15be294569f27013d55d1935c38
 +{
 +    MESSAGE_CHECK_COMPLETION(!size.isEmpty() && size.width() <= maximumTargetSideHaiku && size.height() <= maximumTargetSideHaiku && !m_targets.contains(targetID)
 +        && bytesPerRow >= static_cast<uint32_t>(size.width()) * 4 && bytesPerRow <= static_cast<uint32_t>(maximumTargetSideHaiku) * 4, completionHandler(false));
-+    if (!m_context || !m_context->makeContextCurrent())
++    if (!makeContextCurrent())
 +        return completionHandler(false);
 +
 +    auto target = makeUnique<Target>();
@@ -148409,12 +148501,15 @@ index 0000000000000000000000000000000000000000..7b10d15be294569f27013d55d1935c38
 +
 +void RemoteCompositorHaiku::destroyTargetObjects(Target& target)
 +{
-+    if (target.framebuffer)
-+        glDeleteFramebuffers(1, &target.framebuffer);
-+    if (target.colorBuffer)
-+        glDeleteRenderbuffers(1, &target.colorBuffer);
-+    if (target.depthStencilBuffer)
-+        glDeleteRenderbuffers(1, &target.depthStencilBuffer);
++    // They are gone with a context that was lost.
++    if (m_context && m_context->resourceState().canDeleteResources()) {
++        if (target.framebuffer)
++            glDeleteFramebuffers(1, &target.framebuffer);
++        if (target.colorBuffer)
++            glDeleteRenderbuffers(1, &target.colorBuffer);
++        if (target.depthStencilBuffer)
++            glDeleteRenderbuffers(1, &target.depthStencilBuffer);
++    }
 +    if (target.area >= 0)
 +        delete_area(target.area);
 +    target = { };
@@ -148781,13 +148876,13 @@ index 0000000000000000000000000000000000000000..7b10d15be294569f27013d55d1935c38
 +    return transforms;
 +}
 +
-+void RemoteCompositorHaiku::composite(uint64_t targetID, IntSize viewportSize, float deviceScaleFactor, Color clearColor, uint8_t options, Vector<uint8_t>&& scene, uint64_t commitCount, Vector<uint8_t>&& commits, std::optional<SharedMemory::Handle>&& pixelsHandle, std::optional<SharedMemory::Handle>&& videoHandle, CompletionHandler<void(bool, uint64_t, bool, uint64_t, Vector<IntRect>&&, AnimatedTransforms&&)>&& completionHandler)
++void RemoteCompositorHaiku::composite(uint64_t targetID, IntSize viewportSize, float deviceScaleFactor, Color clearColor, uint8_t options, Vector<uint8_t>&& scene, uint64_t commitCount, Vector<uint8_t>&& commits, std::optional<SharedMemory::Handle>&& pixelsHandle, std::optional<SharedMemory::Handle>&& videoHandle, CompletionHandler<void(bool, bool, uint64_t, bool, uint64_t, Vector<IntRect>&&, AnimatedTransforms&&)>&& completionHandler)
 +{
 +    auto startedAt = MonotonicTime::now();
 +    auto* target = m_targets.get(targetID);
 +    if (!target || !(deviceScaleFactor > 0 && deviceScaleFactor <= 16))
 +        WTFLogAlways("Summit GPU compositor: refused a frame for target %llu (%s), scale %.2f", static_cast<unsigned long long>(targetID), target ? "known" : "unknown", deviceScaleFactor);
-+    MESSAGE_CHECK_COMPLETION(target && deviceScaleFactor > 0 && deviceScaleFactor <= 16, completionHandler(false, 0, false, 0, { }, { }));
++    MESSAGE_CHECK_COMPLETION(target && deviceScaleFactor > 0 && deviceScaleFactor <= 16, completionHandler(false, false, 0, false, 0, { }, { }));
 +    // Also for a frame that is not drawn: the web process sends it once.
 +    if (options & RemoteCompositeReleasesVideoMemory)
 +        m_videoMemory = nullptr;
@@ -148795,18 +148890,19 @@ index 0000000000000000000000000000000000000000..7b10d15be294569f27013d55d1935c38
 +        m_videoMemory = SharedMemory::map(WTF::move(*videoHandle), SharedMemory::Protection::ReadOnly);
 +        if (!m_videoMemory)
 +            WTFLogAlways("Summit GPU compositor: refused a frame whose video memory did not map");
-+        MESSAGE_CHECK_COMPLETION(m_videoMemory, completionHandler(false, 0, false, 0, { }, { }));
++        MESSAGE_CHECK_COMPLETION(m_videoMemory, completionHandler(false, false, 0, false, 0, { }, { }));
 +    }
 +
-+    if (!m_context || !m_context->makeContextCurrent())
-+        return completionHandler(false, 0, false, 0, { }, { });
++    testContextLoss(false);
++    if (!makeContextCurrent())
++        return completionHandler(false, false, 0, false, 0, { }, { });
 +
 +    RefPtr<SharedMemory> pixels;
 +    if (pixelsHandle) {
 +        pixels = SharedMemory::map(WTF::move(*pixelsHandle), SharedMemory::Protection::ReadOnly);
 +        if (!pixels)
 +            WTFLogAlways("Summit GPU compositor: refused a frame whose pixels did not map");
-+        MESSAGE_CHECK_COMPLETION(pixels, completionHandler(false, 0, false, 0, { }, { }));
++        MESSAGE_CHECK_COMPLETION(pixels, completionHandler(false, false, 0, false, 0, { }, { }));
 +    }
 +
 +    // Damage as the web process's compositor collects it (ThreadedCompositor::paintToTextureMapper()).
@@ -148824,7 +148920,7 @@ index 0000000000000000000000000000000000000000..7b10d15be294569f27013d55d1935c38
 +    // Every tile in the frame is uploaded: the web process paced the frame.
 +    CoordinatedBackingStore::setUploadDeadlineHaiku(0);
 +    CoordinatedBackingStore::setViewportHaiku(IntRect({ }, viewportSize));
-+    MESSAGE_CHECK_COMPLETION(applyFrame(scene.span(), commitCount, commits.span(), pixels ? pixels->span() : std::span<const uint8_t> { }), completionHandler(false, 0, false, 0, { }, { }));
++    MESSAGE_CHECK_COMPLETION(applyFrame(scene.span(), commitCount, commits.span(), pixels ? pixels->span() : std::span<const uint8_t> { }), completionHandler(false, false, 0, false, 0, { }, { }));
 +
 +    auto size = target->size;
 +    glBindFramebuffer(GL_FRAMEBUFFER, target->framebuffer);
@@ -148930,7 +149026,10 @@ index 0000000000000000000000000000000000000000..7b10d15be294569f27013d55d1935c38
 +                damageRects.append(rect);
 +        }
 +    }
-+    completionHandler(hasRunningAnimations, (MonotonicTime::now() - startedAt).microsecondsAs<uint64_t>(), presentedDirectly, presentSequence, WTF::move(damageRects), takeAnimatedTransforms());
++    testContextLoss(true);
++    if (checkForContextLoss())
++        return completionHandler(false, false, 0, false, 0, { }, { });
++    completionHandler(true, hasRunningAnimations, (MonotonicTime::now() - startedAt).microsecondsAs<uint64_t>(), presentedDirectly, presentSequence, WTF::move(damageRects), takeAnimatedTransforms());
 +}
 +
 +} // namespace WebKit
@@ -148942,10 +149041,10 @@ index 0000000000000000000000000000000000000000..7b10d15be294569f27013d55d1935c38
 +#endif // ENABLE(GPU_PROCESS) && USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER) && USE(SUMMIT)
 diff --git a/Source/WebKit/GPUProcess/graphics/RemoteCompositorHaiku.h b/Source/WebKit/GPUProcess/graphics/RemoteCompositorHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..c4f0660e54c73ba969790a790759fac108c872f9
+index 0000000000000000000000000000000000000000..3bc23a6e5271a65e7317e7a6f998f65991078509
 --- /dev/null
 +++ b/Source/WebKit/GPUProcess/graphics/RemoteCompositorHaiku.h
-@@ -0,0 +1,140 @@
+@@ -0,0 +1,149 @@
 +/* Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#pragma once
 +
@@ -149027,7 +149126,7 @@ index 0000000000000000000000000000000000000000..c4f0660e54c73ba969790a790759fac1
 +    void createTarget(uint64_t targetID, WebCore::IntSize, int32_t area, uint32_t bytesPerRow, CompletionHandler<void(bool)>&&);
 +    void destroyTarget(uint64_t targetID);
 +    using AnimatedTransforms = Vector<std::pair<WebCore::PlatformLayerIdentifier, WebCore::TransformationMatrix>>;
-+    void composite(uint64_t targetID, WebCore::IntSize viewportSize, float deviceScaleFactor, WebCore::Color clearColor, uint8_t options, Vector<uint8_t>&& scene, uint64_t commitCount, Vector<uint8_t>&& commits, std::optional<WebCore::SharedMemory::Handle>&& pixels, std::optional<WebCore::SharedMemory::Handle>&& videoMemory, CompletionHandler<void(bool, uint64_t, bool, uint64_t, Vector<WebCore::IntRect>&&, AnimatedTransforms&&)>&&);
++    void composite(uint64_t targetID, WebCore::IntSize viewportSize, float deviceScaleFactor, WebCore::Color clearColor, uint8_t options, Vector<uint8_t>&& scene, uint64_t commitCount, Vector<uint8_t>&& commits, std::optional<WebCore::SharedMemory::Handle>&& pixels, std::optional<WebCore::SharedMemory::Handle>&& videoMemory, CompletionHandler<void(bool, bool, uint64_t, bool, uint64_t, Vector<WebCore::IntRect>&&, AnimatedTransforms&&)>&&);
 +    void setDirectPresentTarget(int32_t area);
 +    // Answers once the copy of a frame presented directly is in the screen.
 +    void waitForDirectCopy(uint64_t presentSequence, CompletionHandler<void()>&&);
@@ -149035,6 +149134,12 @@ index 0000000000000000000000000000000000000000..c4f0660e54c73ba969790a790759fac1
 +    void setScanTiming(int64_t scanStart, int64_t period, WebCore::IntRect output, uint32_t flags, double totalLinesRatio);
 +
 +    void answerDirectCopies();
++    // The context, current and working. Without one the web process is
++    // answered that nothing was drawn, and replaces this compositor.
++    bool makeContextCurrent();
++    bool checkForContextLoss();
++    void noteContextLoss();
++    void testContextLoss(bool painted);
 +    struct Target;
 +    void destroyTargetObjects(Target&);
 +    WebCore::TextureMapperLayer& ensureLayer(WebCore::PlatformLayerIdentifier);
@@ -149052,6 +149157,9 @@ index 0000000000000000000000000000000000000000..c4f0660e54c73ba969790a790759fac1
 +
 +    // On the work queue.
 +    std::unique_ptr<WebCore::GLContext> m_context;
++    MonotonicTime m_createdAt;
++    bool m_notedContextLoss { false };
++    unsigned m_testFrames { 0 };
 +    std::unique_ptr<WebCore::TextureMapper> m_textureMapper;
 +    std::optional<WebCore::PlatformLayerIdentifier> m_rootLayerID;
 +    HashMap<WebCore::PlatformLayerIdentifier, std::unique_ptr<WebCore::TextureMapperLayer>> m_layers;
@@ -149088,7 +149196,7 @@ index 0000000000000000000000000000000000000000..c4f0660e54c73ba969790a790759fac1
 +#endif // ENABLE(GPU_PROCESS) && USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER) && USE(SUMMIT)
 diff --git a/Source/WebKit/GPUProcess/graphics/RemoteCompositorHaiku.messages.in b/Source/WebKit/GPUProcess/graphics/RemoteCompositorHaiku.messages.in
 new file mode 100644
-index 0000000000000000000000000000000000000000..5e1d4878482babcc31a5588601c58d50c4377307
+index 0000000000000000000000000000000000000000..9775aafe84106e20165e5a852bb43f4f665bf630
 --- /dev/null
 +++ b/Source/WebKit/GPUProcess/graphics/RemoteCompositorHaiku.messages.in
 @@ -0,0 +1,19 @@
@@ -149104,7 +149212,7 @@ index 0000000000000000000000000000000000000000..5e1d4878482babcc31a5588601c58d50
 +messages -> RemoteCompositorHaiku Stream {
 +    void CreateTarget(uint64_t targetID, WebCore::IntSize size, int32_t area, uint32_t bytesPerRow) -> (bool created) Synchronous
 +    void DestroyTarget(uint64_t targetID)
-+    void Composite(uint64_t targetID, WebCore::IntSize viewportSize, float deviceScaleFactor, WebCore::Color clearColor, uint8_t options, Vector<uint8_t> scene, uint64_t commitCount, Vector<uint8_t> commits, std::optional<WebCore::SharedMemory::Handle> pixels, std::optional<WebCore::SharedMemory::Handle> videoMemory) -> (bool hasRunningAnimations, uint64_t compositeMicroseconds, bool presentedDirectly, uint64_t presentSequence, Vector<WebCore::IntRect> damage, Vector<std::pair<WebCore::PlatformLayerIdentifier, WebCore::TransformationMatrix>> animatedTransforms) Synchronous NotStreamEncodable
++    void Composite(uint64_t targetID, WebCore::IntSize viewportSize, float deviceScaleFactor, WebCore::Color clearColor, uint8_t options, Vector<uint8_t> scene, uint64_t commitCount, Vector<uint8_t> commits, std::optional<WebCore::SharedMemory::Handle> pixels, std::optional<WebCore::SharedMemory::Handle> videoMemory) -> (bool drawn, bool hasRunningAnimations, uint64_t compositeMicroseconds, bool presentedDirectly, uint64_t presentSequence, Vector<WebCore::IntRect> damage, Vector<std::pair<WebCore::PlatformLayerIdentifier, WebCore::TransformationMatrix>> animatedTransforms) Synchronous NotStreamEncodable
 +    void SetDirectPresentTarget(int32_t area)
 +    void WaitForDirectCopy(uint64_t presentSequence) -> ()
 +    void SetScanTiming(int64_t scanStart, int64_t period, WebCore::IntRect output, uint32_t flags, double totalLinesRatio)
@@ -321367,10 +321475,10 @@ index 9365e5c7aa6eeafa436a244cd8006e53fe7d1a6c..13bde4e10d84a8a735237d074a878769
  #endif
 diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/RemoteCompositorProxyHaiku.cpp b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/RemoteCompositorProxyHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..bf0fb2fa9b53dcab6a93c1161b25f37eeb230f65
+index 0000000000000000000000000000000000000000..e653a3c870e0391c4d05ebd1fafa93c12493b56b
 --- /dev/null
 +++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/RemoteCompositorProxyHaiku.cpp
-@@ -0,0 +1,417 @@
+@@ -0,0 +1,427 @@
 +/* Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#include "config.h"
 +#include "RemoteCompositorProxyHaiku.h"
@@ -321460,8 +321568,8 @@ index 0000000000000000000000000000000000000000..bf0fb2fa9b53dcab6a93c1161b25f37e
 +
 +void RemoteCompositorProxyHaiku::didClose(IPC::Connection&)
 +{
-+    // The GPU process went away. Its frames stop; recovery (sending the
-+    // whole scene again to a new one) is a later step.
++    // The GPU process went away: the next frame finds out, and the page is
++    // sent to a compositor in a new one (ThreadedCompositor::recreateContextHaiku()).
 +    m_lost = true;
 +    WTFLogAlways("Summit remote compositor: the GPU process connection closed");
 +}
@@ -321481,6 +321589,10 @@ index 0000000000000000000000000000000000000000..bf0fb2fa9b53dcab6a93c1161b25f37e
 +        return false;
 +    }
 +    auto [created] = result.takeReply();
++    // Without a GL context, or memory for the frame: another compositor may
++    // have them.
++    if (!created)
++        m_lost = true;
 +    return created;
 +}
 +
@@ -321774,7 +321886,13 @@ index 0000000000000000000000000000000000000000..bf0fb2fa9b53dcab6a93c1161b25f37e
 +        m_lost = true;
 +        return std::nullopt;
 +    }
-+    auto [hasRunningAnimations, gpuMicroseconds, presentedDirectly, presentSequence, damage, animatedTransforms] = result.takeReply();
++    auto [drawn, hasRunningAnimations, gpuMicroseconds, presentedDirectly, presentSequence, damage, animatedTransforms] = result.takeReply();
++    if (!drawn) {
++        // The compositor there lost its GL context, and with it the page.
++        WTFLogAlways("Summit remote compositor: a frame was not drawn");
++        m_lost = true;
++        return std::nullopt;
++    }
 +    auto doneAt = MonotonicTime::now();
 +    // What the layers' transforms will be: the tiles they need, asked for
 +    // as the web process's own compositor asks (TextureMapperLayer).
@@ -321920,7 +322038,7 @@ index 0000000000000000000000000000000000000000..802c05bdc6291a545ed33a534684765f
 +
 +#endif // ENABLE(GPU_PROCESS) && USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER) && USE(SUMMIT)
 diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/ThreadedCompositor.cpp b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/ThreadedCompositor.cpp
-index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..c16d5c060d3e93173f2870d213955a659887fd3b 100644
+index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..b8b98465a41a60f3ee8e5fe34d8a9c71510d97dc 100644
 --- a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/ThreadedCompositor.cpp
 +++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/ThreadedCompositor.cpp
 @@ -26,6 +26,15 @@
@@ -322169,7 +322287,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..c16d5c060d3e93173f2870d213955a65
  
          // GLNativeWindowType depends on the EGL implementation: reinterpret_cast works
          // for pointers (only if they are 64-bit wide and not for other cases), and static_cast for
-@@ -110,19 +284,562 @@ ThreadedCompositor::ThreadedCompositor(WebPage& webPage, LayerTreeHost& layerTre
+@@ -110,19 +284,567 @@ ThreadedCompositor::ThreadedCompositor(WebPage& webPage, LayerTreeHost& layerTre
          auto nativeSurfaceHandle = (GLNativeWindowType)m_surface->window();
          auto context = GLContext::create(PlatformDisplay::sharedDisplay(), nativeSurfaceHandle);
          if (!context || !context->makeContextCurrent()) {
@@ -322445,10 +322563,13 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..c16d5c060d3e93173f2870d213955a65
 +    // The rendering update it was for is dropped with the lost context.
 +    m_lastCompositedRenderingUpdateID.store(0);
 +#if ENABLE(GPU_PROCESS) && USE(TEXTURE_MAPPER) && USE(SUMMIT)
-+    // A compositor in the GPU process that went away is replaced (made here,
-+    // on the main thread, with a connection to a new GPU process).
++    // A compositor in the GPU process that went away or lost its GL context is
++    // replaced (made here, on the main thread, with a connection to a new GPU
++    // process if the old one is gone). The last try before the page would get
++    // a new web process is without the GPU process.
++    const bool remoteCompositorWasLost = m_remoteCompositorHaiku && m_remoteCompositorHaiku->isLost();
 +    RefPtr<RemoteCompositorProxyHaiku> newRemoteCompositor;
-+    if (m_remoteCompositorHaiku && m_remoteCompositorHaiku->isLost())
++    if (remoteCompositorWasLost && m_contextRecoveryAttemptsHaiku < 2)
 +        newRemoteCompositor = RemoteCompositorProxyHaiku::create();
 +#endif
 +    bool ready = false;
@@ -322464,7 +322585,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..c16d5c060d3e93173f2870d213955a65
 +        // layers' contents is as good as before, and is sent to the new one.
 +        // Nothing would make it again for a WebGL canvas whose context was
 +        // lost with the GPU process, or for a paused video.
-+        if (newRemoteCompositor && m_context && m_context->makeContextCurrent())
++        if (remoteCompositorWasLost && m_context && m_context->makeContextCurrent())
 +            m_sceneState->releaseCommittedLayersWhileHiddenHaiku();
 +        else
 +#endif
@@ -322484,17 +322605,19 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..c16d5c060d3e93173f2870d213955a65
 +        m_textureMapper = TextureMapper::create();
 +        m_shaderWarmupStartedHaiku = false;
 +#if ENABLE(GPU_PROCESS) && USE(TEXTURE_MAPPER) && USE(SUMMIT)
-+        if (newRemoteCompositor) {
++        if (remoteCompositorWasLost) {
 +            m_remoteCompositorHaiku->close();
 +            m_remoteCompositorHaiku = WTF::move(newRemoteCompositor);
 +            m_sceneState->discardRemoteFrameHaiku();
-+            if (m_remoteCompositorHaiku->open(m_workQueue->runLoop()))
++            if (m_remoteCompositorHaiku && m_remoteCompositorHaiku->open(m_workQueue->runLoop())) {
 +                m_surface->setRemoteCompositorHaiku(RefPtr { m_remoteCompositorHaiku });
-+            else {
++                WTFLogAlways("Summit compositor: a new compositor in the GPU process");
++            } else {
++                m_remoteCompositorHaiku = nullptr;
 +                m_surface->setRemoteCompositorHaiku(nullptr);
 +                m_sceneState->setLayerCommitModeHaiku(LayerCommitModeHaiku::InProcess);
++                WTFLogAlways("Summit compositor: compositing in the web process from now on");
 +            }
-+            WTFLogAlways("Summit compositor: a new compositor in the GPU process");
 +        }
 +#endif
 +        {
@@ -322733,7 +322856,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..c16d5c060d3e93173f2870d213955a65
  
  uint64_t ThreadedCompositor::surfaceID() const
  {
-@@ -142,13 +859,39 @@ void ThreadedCompositor::invalidate()
+@@ -142,13 +864,39 @@ void ThreadedCompositor::invalidate()
  
      m_didCompositeRunLoopObserver->invalidate();
      m_workQueue->dispatchSync([this] {
@@ -322773,7 +322896,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..c16d5c060d3e93173f2870d213955a65
      });
      m_sceneState = nullptr;
      m_layerTreeHost = nullptr;
-@@ -156,6 +899,68 @@ void ThreadedCompositor::invalidate()
+@@ -156,6 +904,68 @@ void ThreadedCompositor::invalidate()
      m_surface = nullptr;
  }
  
@@ -322842,7 +322965,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..c16d5c060d3e93173f2870d213955a65
  void ThreadedCompositor::startRenderTimer()
  {
      assertIsHeld(m_state.lock);
-@@ -188,8 +993,37 @@ void ThreadedCompositor::updateRenderTimer()
+@@ -188,8 +998,37 @@ void ThreadedCompositor::updateRenderTimer()
      }
  
      if (m_state.isRenderTimerActive) {
@@ -322882,7 +323005,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..c16d5c060d3e93173f2870d213955a65
      } else
          m_renderTimer.stop();
  }
-@@ -256,11 +1090,19 @@ void ThreadedCompositor::pendingTilesDidChange()
+@@ -256,11 +1095,19 @@ void ThreadedCompositor::pendingTilesDidChange()
          return;
  
      m_state.isWaitingForTiles = false;
@@ -322902,7 +323025,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..c16d5c060d3e93173f2870d213955a65
      m_workQueue->dispatch([this, protectedThis = Ref { *this }] {
          {
              Locker locker { m_state.lock };
-@@ -283,6 +1125,7 @@ void ThreadedCompositor::preRenderedTilesDidChange()
+@@ -283,6 +1130,7 @@ void ThreadedCompositor::preRenderedTilesDidChange()
          if (changedPreRenderedTiles == CoordinatedSceneState::ChangedPreRenderedTiles::Yes)
              preRenderedTilesDidChange();
      });
@@ -322910,7 +323033,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..c16d5c060d3e93173f2870d213955a65
  }
  
  void ThreadedCompositor::setDamagePropagationSettings(std::optional<OptionSet<DamagePropagationFlags>> flags, unsigned rectangleThreshold)
-@@ -298,7 +1141,13 @@ void ThreadedCompositor::setDamagePropagationSettings(std::optional<OptionSet<Da
+@@ -298,7 +1146,13 @@ void ThreadedCompositor::setDamagePropagationSettings(std::optional<OptionSet<Da
  
  bool ThreadedCompositor::damageUsedForCompositing() const
  {
@@ -322924,7 +323047,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..c16d5c060d3e93173f2870d213955a65
  }
  
  bool ThreadedCompositor::drawsOverlay() const
-@@ -307,6 +1156,7 @@ bool ThreadedCompositor::drawsOverlay() const
+@@ -307,6 +1161,7 @@ bool ThreadedCompositor::drawsOverlay() const
      // Damaging what it drew would feed its own rects back into what they show next, growing
      // until they cover the surface. So the frame repaints in full instead.
      // The FPS counter has no such loop and damages its own box.
@@ -322932,7 +323055,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..c16d5c060d3e93173f2870d213955a65
      return m_damage.showAccumulatedDamageOverlay;
  }
  
-@@ -326,12 +1176,22 @@ void ThreadedCompositor::recordFrameDamage(Damage&& damage)
+@@ -326,12 +1181,22 @@ void ThreadedCompositor::recordFrameDamage(Damage&& damage)
  
      // Nothing changed this frame: an empty damage contributes nothing to the targets, since Damage::add()
      // ignores empty damage. Skip it rather than replace the recorded frame damage with an empty one.
@@ -322956,7 +323079,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..c16d5c060d3e93173f2870d213955a65
  static void drawDamageOverlay(SkCanvas& canvas, const Damage& damage, const IntSize& size, SkColor color)
  {
      SkPaint paint;
-@@ -345,9 +1205,276 @@ static void drawDamageOverlay(SkCanvas& canvas, const Damage& damage, const IntS
+@@ -345,9 +1210,271 @@ static void drawDamageOverlay(SkCanvas& canvas, const Damage& damage, const IntS
      else
          canvas.drawPaint(paint);
  }
@@ -323166,24 +323289,19 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..c16d5c060d3e93173f2870d213955a65
 +    m_surface->setRemotePresentedDirectlyHaiku(false);
 +    // Without a target the commits wait for the next frame's.
 +    auto targetID = m_surface->remoteTargetIDHaiku();
-+    if (!targetID || !m_remoteCompositorHaiku) {
-+        if (m_remoteCompositorHaiku && m_remoteCompositorHaiku->isLost())
-+            contextLostHaiku();
++    if (!targetID || !m_remoteCompositorHaiku)
 +        return TargetContents::Invalid;
-+    }
 +    // Into the screen from the GPU process (step 3), when this frame would
 +    // go there from this one.
 +    if (m_surface->plansRemoteDirectPresentHaiku())
 +        options |= RemoteCompositePresentsDirectly;
 +    auto frame = m_sceneState->takeRemoteFrameHaiku();
 +    auto result = m_remoteCompositorHaiku->composite(*targetID, m_viewportSize, m_deviceScaleFactor, m_surface->clearColorHaiku(), options, WTF::move(frame), m_textureMapper.get());
-+    if (!result) {
-+        // The GPU process exited: as after a lost GL context, every layer
-+        // is repainted and sent in full, to a compositor in a new one.
-+        if (m_remoteCompositorHaiku->isLost())
-+            contextLostHaiku();
++    // The GPU process exited, or its compositor lost its GL context: the
++    // caller starts the recovery, as after a lost context here. Every layer
++    // is repainted and sent in full, to another compositor.
++    if (!result)
 +        return TargetContents::Invalid;
-+    }
 +    m_surface->setRemotePresentedDirectlyHaiku(result->presentedDirectly, result->presentSequence);
 +    if (m_damage.flags && remoteDamage) {
 +        Damage frameDamage(m_viewportSize, m_damage.flags->contains(DamagePropagationFlags::Unified) ? Damage::Mode::BoundingBox : Damage::Mode::Rectangles);
@@ -323389,7 +323507,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..c16d5c060d3e93173f2870d213955a65
  
      Vector<CoordinatedSceneState::RenderingUpdate, 2> renderingUpdates;
      if (renderingUpdateID) {
-@@ -512,28 +1751,247 @@ void ThreadedCompositor::renderLayerTree()
+@@ -512,28 +1751,254 @@ void ThreadedCompositor::renderLayerTree()
      }
  
      m_surface->willRenderFrame(m_viewportSize);
@@ -323494,6 +323612,13 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..c16d5c060d3e93173f2870d213955a65
 +#if ENABLE(GPU_PROCESS) && USE(TEXTURE_MAPPER) && USE(SUMMIT)
 +    const bool paintsInGPUProcessHaiku = m_sceneState->layerCommitModeHaiku() == LayerCommitModeHaiku::GPUProcess;
 +    const auto targetContents = paintsInGPUProcessHaiku ? paintInGPUProcessHaiku(reasons) : paintToCurrentGLContext(reasons);
++    if (paintsInGPUProcessHaiku && m_remoteCompositorHaiku && m_remoteCompositorHaiku->isLost()) {
++        // Nothing was drawn: the target has an older frame or none, which is
++        // not shown. As when this process's context is lost.
++        WTFEndSignpost(this, PaintToGLContext);
++        contextLostHaiku();
++        return;
++    }
 +#else
      const auto targetContents = paintToCurrentGLContext(reasons);
 +#endif
@@ -323639,7 +323764,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..c16d5c060d3e93173f2870d213955a65
  
      RunLoop::mainSingleton().dispatch([this, protectedThis = Ref { *this }] {
          if (m_layerTreeHost)
-@@ -549,13 +2007,32 @@ void ThreadedCompositor::requestCompositionForRenderingUpdate(uint64_t rendering
+@@ -549,13 +2014,32 @@ void ThreadedCompositor::requestCompositionForRenderingUpdate(uint64_t rendering
      ASSERT(m_state.renderingUpdates.size() < 2);
      m_state.renderingUpdates.append(renderingUpdateID);
      m_state.isWaitingForTiles = m_sceneState->hasPendingTiles(m_state.renderingUpdates.first());
@@ -323672,7 +323797,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..c16d5c060d3e93173f2870d213955a65
      scheduleUpdateLocked();
  }
  
-@@ -579,6 +2056,14 @@ ASCIILiteral ThreadedCompositor::stateToString(ThreadedCompositor::State state)
+@@ -579,6 +2063,14 @@ ASCIILiteral ThreadedCompositor::stateToString(ThreadedCompositor::State state)
  void ThreadedCompositor::scheduleUpdateLocked()
  {
      assertIsHeld(m_state.lock);
@@ -323687,7 +323812,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..c16d5c060d3e93173f2870d213955a65
      WTFEmitSignpost(this, ScheduleComposition, "reasons: %s, state: %s, waiting for tiles: %s, render timer active: %s", makeUTF8CString(reasonsToString(m_state.reasons)), stateToString(m_state.state).characters(), m_state.isWaitingForTiles ? "yes" : "no", m_state.isRenderTimerActive ? "yes" : "no");
  
      switch (m_state.state) {
-@@ -603,7 +2088,17 @@ void ThreadedCompositor::scheduleUpdateLocked()
+@@ -603,7 +2095,17 @@ void ThreadedCompositor::scheduleUpdateLocked()
  void ThreadedCompositor::frameComplete()
  {
      ASSERT(m_workQueue->runLoop().isCurrent());
@@ -323705,7 +323830,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..c16d5c060d3e93173f2870d213955a65
      Locker locker { m_state.lock };
      WTFEmitSignpost(this, FrameComplete, "reasons: %s, state: %s, waiting for tiles: %s", makeUTF8CString(reasonsToString(m_state.reasons)), stateToString(m_state.state).characters(), m_state.isWaitingForTiles ? "yes" : "no");
  
-@@ -626,6 +2121,112 @@ void ThreadedCompositor::frameComplete()
+@@ -626,6 +2128,112 @@ void ThreadedCompositor::frameComplete()
      }
  }
  
