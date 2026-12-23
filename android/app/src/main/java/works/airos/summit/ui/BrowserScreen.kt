@@ -953,7 +953,8 @@ private fun AddressField(browser: Browser, tab: Tab?, input: AddressInput, modif
             else -> SummitCore.shortAddress(url).substringBefore('/')
           },
           maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
+          // The end of a long host name says whose site it is, as in Chrome.
+          overflow = if (blank || SummitCore.isExtensionPageURL(url)) TextOverflow.Ellipsis else TextOverflow.StartEllipsis,
           color = if (blank) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
           style = MaterialTheme.typography.bodyLarge,
           modifier = Modifier.fillMaxWidth().combinedClickable(onClick = { requester.requestFocus() },

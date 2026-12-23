@@ -322,7 +322,7 @@ private fun TabCard(browser: Browser, tab: Tab, current: Boolean, aspect: Float,
           Text(title, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
             style = MaterialTheme.typography.titleSmall)
           if (!host.isNullOrEmpty() && title != tab.url && title != host)
-            Text(host, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall,
+            Text(host, maxLines = 1, overflow = TextOverflow.StartEllipsis, style = MaterialTheme.typography.bodySmall,
               color = colors.onSurfaceVariant)
         }
       }
