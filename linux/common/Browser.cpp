@@ -6907,7 +6907,7 @@ void Browser::configurePage(Tab& tab)
             && !tab->fTitle.empty() && tab->fTitle != tab->fUrl && tab->fTitle.size() <= 65536) {
             tab->fAwaitingHistoryTitle.clear();
             for (auto& page : Browser::shared().fProfile.history) {
-                if (page.url != tab->fUrl)
+                if (page.url != stored)
                     continue;
                 if (page.title.empty() || page.title == page.url)
                     page.title = tab->fTitle;
@@ -6950,6 +6950,7 @@ void Browser::configurePage(Tab& tab)
         const bool entered = tab->entering();
         tab->fAddress.Idle();
         unsigned changes = entered ? AddressChanged : 0;
+            const auto stored = summit::WithoutUserInfo(tab->fUrl);
         const char* uri = webkit_web_view_get_uri(view);
         if (auto page = tab->fAddress.Reported(tab->fUrl, uri ? uri : "", false))
             changes |= Browser::shared().takeAddress(*tab, *page);

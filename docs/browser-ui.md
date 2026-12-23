@@ -477,6 +477,15 @@ per-command choice and press again are not offered.
   `<profile>/WebKit/Pages/{history,bookmarks}.html` and loads the file;
   `BrowserWindow::StoredURL` maps the file URL back, so the address bar stays
   empty and nothing reaches history.
+- History keeps no user name and password of an address: a page opened as
+  `https://name:password@host/` is recorded as `https://host/`, and so are
+  imported pages and the typed addresses that lead elsewhere
+  (`WithoutUserInfo` in `src/core/Address.h`). Entries that Summit stored
+  before are cleaned when the profile is read, and its copies with the first
+  save after that. **Open and closed tabs keep the address as it was opened**,
+  with name and password, in the saved session: a tab that comes back has to
+  load, and not every platform can ask for them yet (#800). A bookmark keeps
+  what it was given.
 - `src/core/Favicon.*` — `.ico` entry choice (closest to 32 px) and DIB
   decoding with the AND mask, area-averaged scaling to 16×16, a stored-deflate
   PNG encoder (no zlib), base64 and the cache key (the host). Other formats go

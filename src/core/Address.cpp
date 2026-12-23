@@ -380,7 +380,13 @@ std::string DisplayAddress(std::string_view url)
         if (!(code < 0x20 || code == 0x7f || Invisible(code))) shown.append(url.substr(index, length));
         index += length;
     }
-    // https://user:password@host/: the host only, as Chrome shows it.
+    // The host only, as Chrome shows it.
+    return WithoutUserInfo(shown);
+}
+
+std::string WithoutUserInfo(std::string_view url)
+{
+    std::string shown(url);
     const auto scheme = shown.find("://");
     if (scheme != std::string::npos) {
         const auto start = scheme + 3;

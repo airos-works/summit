@@ -15,7 +15,9 @@
 #include "SiteSearch.h"
 #include "Spaces.h"
 #include "SyncTabs.h"
+#include <atomic>
 #include <cstdint>
+#include <memory>
 #include <tuple>
 #include <ctime>
 #include <filesystem>
@@ -829,6 +831,9 @@ struct Profile {
     // them (#425). A copy that cannot be read is deleted, and so are the
     // damaged copies LoadOrRestore() set aside.
     static void ScrubBackups(const std::filesystem::path& path, const std::function<void(Profile&)>& removal);
+    // Set when FromJSON() took a password out of an address: the next Save()
+    // takes it out of the copies too, once (snapshots share it).
+    std::shared_ptr<std::atomic<bool>> cleanCopies;
     // Damaged copies are kept this long for whoever wants to look.
     static constexpr int64_t kDamagedCopySeconds = 7 * 24 * 3600;
     static std::vector<std::filesystem::path> DamagedCopies(const std::filesystem::path& path);

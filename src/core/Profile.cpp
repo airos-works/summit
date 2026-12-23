@@ -593,6 +593,17 @@ Profile Profile::FromJSON(const json& j, std::string& error)
             profile.bookmarks.Assign(std::move(bar), std::move(other), nextID);
         } else profile.bookmarks.AssignPages(pages);
         profile.history = Decode(j.at("history"), 2000);
+        // Up to December 2026 an address was kept with its password.
+        const auto clean = [&](std::string& url) {
+            auto stored = WithoutUserInfo(url);
+            if (stored == url) return;
+            url = std::move(stored);
+            if (!profile.cleanCopies) profile.cleanCopies = std::make_shared<std::atomic<bool>>(true);
+        };
+        for (auto& page : profile.history) {
+            if (page.title == page.url) clean(page.title);
+            clean(page.url);
+        }
         // Reading List (#156).
         if (auto list = j.find("readingList"); list != j.end() && list->is_array()) {
             for (const auto& entry : *list) {
@@ -949,6 +960,8 @@ Profile Profile::FromJSON(const json& j, std::string& error)
                 text("url", redirect.url);
                 text("target", redirect.target);
                 text("title", redirect.title);
+                clean(redirect.url);
+                clean(redirect.target);
                 if (auto visits = item.find("visits"); visits != item.end() && visits->is_number_integer())
                     redirect.visits = static_cast<int>(std::clamp<int64_t>(visits->get<int64_t>(), 1, 1000000));
                 if (auto time = item.find("visited"); time != item.end() && time->is_number_integer()) redirect.visited = time->get<int64_t>();
@@ -2005,6 +2018,44 @@ std::string Profile::Serialize() const
     return data;
 }
 
+// Takes the passwords out of the addresses in a copy's history and typed
+// redirects. The copies are for a broken profile: all else in the file stays
+// as it is, its date too, and one that cannot be read or written is left alone.
+static void CleanCopy(const std::filesystem::path& copy)
+{
+    try {
+        const auto time = std::filesystem::last_write_time(copy);
+        nlohmann::json document;
+        {
+            std::ifstream in(copy, std::ios::binary);
+            document = nlohmann::json::parse(in);
+        }
+        bool changed = false;
+        const auto clean = [&](const char* list, std::initializer_list<const char*> names) {
+            const auto items = document.find(list);
+            if (items == document.end() || !items->is_array()) return;
+            for (auto& item : *items) {
+                if (!item.is_object()) continue;
+                for (const auto* name : names) {
+                    const auto value = item.find(name);
+                    if (value == item.end() || !value->is_string()) continue;
+                    const auto& text = value->get_ref<const std::string&>();
+                    if (std::string_view(name) == "title" && item.value("url", std::string()) != text) continue;
+                    auto stored = WithoutUserInfo(text);
+                    if (stored == text) continue;
+                    *value = std::move(stored);
+                    changed = true;
+                }
+            }
+        };
+        // The title first: only one that is the address itself.
+        clean("history", {"title", "url"});
+        clean("typedRedirects", {"url", "target"});
+        if (!changed) return;
+        WriteFileAtomically(copy, document.dump());
+        std::filesystem::last_write_time(copy, time);
+    } catch (const std::exception&) { }
+}
 bool Profile::Save(const std::filesystem::path& path, std::string& error, int64_t now, bool copies) const
 {
     error.clear();
@@ -2040,6 +2091,10 @@ bool Profile::Save(const std::filesystem::path& path, std::string& error, int64_
             }
         }
     } catch (const std::exception&) { }
+    // The copies made before still have the passwords this one was cleaned of.
+    if (cleanCopies && cleanCopies->exchange(false)) {
+        for (const auto& copy : Backups(path)) CleanCopy(copy);
+    }
     return true;
 }
 static bool RecordVisit(Profile& profile, const PageRecord& page, int64_t micros, bool download = false, uint32_t transition = 0, int64_t referrer = 0)
@@ -2049,6 +2104,9 @@ static bool RecordVisit(Profile& profile, const PageRecord& page, int64_t micros
     const bool counts = transition != 4 && transition != 7 && transition != 8 && transition != 9;
     if (page.url.rfind("https://", 0) != 0 && page.url.rfind("http://", 0) != 0) return false;
     if (page.url.size() > 65536 || page.title.size() > 65536 || page.url.find('\0') != std::string::npos) return false;
+    auto record = page;
+    record.url = WithoutUserInfo(page.url);
+    if (record.title == page.url) record.title = record.url;
     int visits = 0;
     bool countKnown = false;
     std::string oldTitle;
@@ -2057,7 +2115,7 @@ static bool RecordVisit(Profile& profile, const PageRecord& page, int64_t micros
     std::vector<std::pair<int64_t, int64_t>> referrers;
     auto& history = profile.history;
     history.erase(std::remove_if(history.begin(), history.end(), [&](const auto& old) {
-        if (old.url != page.url) return false;
+        if (old.url != record.url) return false;
         visits = std::max(visits, HistoryVisitCount(old));
         countKnown |= old.visitCountKnown;
         if (oldTitle.empty()) oldTitle = old.title;
@@ -2068,7 +2126,6 @@ static bool RecordVisit(Profile& profile, const PageRecord& page, int64_t micros
         return true;
     }), history.end());
     times.push_back(micros);
-    auto record = page;
     if (download && !oldTitle.empty()) record.title = std::move(oldTitle);
     if (transition) transitions.emplace_back(micros, transition);
     record.visitTransitions = std::move(transitions);
@@ -2370,8 +2427,9 @@ bool Profile::VisitDownload(const PageRecord& page, int64_t startedMicros)
 bool Profile::SetDownloadTitle(const std::string& url, int64_t startedMicros, const std::string& filename)
 {
     if (filename.empty() || filename.size() > 65536) return false;
+    const auto stored = WithoutUserInfo(url);
     for (auto& page : history) {
-        if (page.url != url || !page.title.empty()) continue;
+        if (page.url != stored || !page.title.empty()) continue;
         if (std::find(page.visitTransitions.begin(), page.visitTransitions.end(), std::pair<int64_t, uint32_t>{startedMicros, 7})
             == page.visitTransitions.end()) continue;
         page.title = filename;
@@ -2452,6 +2510,8 @@ void Profile::ClearHistory()
 
 bool Profile::RememberTypedRedirect(TypedRedirect redirect, int64_t now)
 {
+    redirect.url = WithoutUserInfo(redirect.url);
+    redirect.target = WithoutUserInfo(redirect.target);
     const auto known = std::find_if(typedRedirects.begin(), typedRedirects.end(), [&](const auto& entry) { return entry.url == redirect.url; });
     if (redirect.target.empty()) {
         // It stays on its own site now.
@@ -2538,7 +2598,8 @@ size_t Profile::ImportHistory(const std::vector<PageRecord>& pages, bool* change
     for (const auto& page : pages) {
         if (page.url.rfind("https://", 0) != 0 && page.url.rfind("http://", 0) != 0) continue;
         if (page.url.size() > 65536 || page.title.size() > 65536 || page.url.find('\0') != std::string::npos) continue;
-        if (auto found = known.find(page.url); found != known.end()) {
+        const auto url = WithoutUserInfo(page.url);
+        if (auto found = known.find(url); found != known.end()) {
             // A page visited in both keeps the later visit and the larger count.
             auto& existing = history[found->second];
             const auto before = existing;
@@ -2557,7 +2618,7 @@ size_t Profile::ImportHistory(const std::vector<PageRecord>& pages, bool* change
                 || before.visitTransitions != existing.visitTransitions || before.visitCountKnown != existing.visitCountKnown;
             continue;
         }
-        PageRecord record{page.url, page.title, page.visited, false, std::clamp(page.visits, 0, 1000000)};
+        PageRecord record{url, page.title, page.visited, false, std::clamp(page.visits, 0, 1000000)};
         record.visitTransitions = page.visitTransitions;
         record.visitCountKnown = page.visitCountKnown;
         SetHistoryVisitTimes(record, HistoryVisitTimes(page));
