@@ -247110,7 +247110,7 @@ index a083ccf142a092afe2cdf791c520c0d1411152d7..c810663596bede8b8f7a5acf5439958c
      ReadOnly,
      ReadWrite,
 diff --git a/Source/WebKit/UIProcess/Launcher/glib/BubblewrapLauncher.cpp b/Source/WebKit/UIProcess/Launcher/glib/BubblewrapLauncher.cpp
-index 30ceb2135c5554a6d9783935f2953df2c3254403..c86cdb5e6dab10694e23c478d13bcd355ed333f6 100644
+index 30ceb2135c5554a6d9783935f2953df2c3254403..9dec52c9edbae5239383e1dd7d6968403440fbc3 100644
 --- a/Source/WebKit/UIProcess/Launcher/glib/BubblewrapLauncher.cpp
 +++ b/Source/WebKit/UIProcess/Launcher/glib/BubblewrapLauncher.cpp
 @@ -37,12 +37,32 @@
@@ -247429,8 +247429,8 @@ index 30ceb2135c5554a6d9783935f2953df2c3254403..c86cdb5e6dab10694e23c478d13bcd35
 +    if (!device.startsWith("/sys/devices/"_s))
 +        return { };
 +    return device;
-+}
-+
+ }
+ 
 +// Whether a V4L2 video node is a memory-to-memory device (a decoder or an
 +// encoder) rather than a capture device such as a camera. Asked once per node.
 +static bool isV4L2MemoryToMemoryNode(const String& path, const struct stat& node)
@@ -247457,8 +247457,8 @@ index 30ceb2135c5554a6d9783935f2953df2c3254403..c86cdb5e6dab10694e23c478d13bcd35
 +    UNUSED_PARAM(node);
 +    return false;
 +#endif
- }
- 
++}
++
 +// Web processes need V4L2 only for hardware decoders and encoders (#486):
 +// cameras reach them through the camera portal (PipeWireCaptureDeviceManager)
 +// and screens through the screencast portal, so capture nodes (cameras,
@@ -247704,7 +247704,7 @@ index 30ceb2135c5554a6d9783935f2953df2c3254403..c86cdb5e6dab10694e23c478d13bcd35
      // Otherwise, only the network process should have network access. If we are the network
      // process, then we are not sandboxed and have already bailed out before this point.
      return true;
-@@ -778,6 +1261,171 @@ static std::optional<UTF8CString> directoryContainingDBusSocket(StringView dbusA
+@@ -778,6 +1261,230 @@ static std::optional<UTF8CString> directoryContainingDBusSocket(StringView dbusA
      return std::nullopt;
  }
  
@@ -247828,6 +247828,60 @@ index 30ceb2135c5554a6d9783935f2953df2c3254403..c86cdb5e6dab10694e23c478d13bcd35
 +    }
 +}
 +
++// Where path is once the links in it are followed that the sandbox has too: those
++// below the folders mounted whole so far. A mount onto such a link fails, and
++// bubblewrap with it. Null if the links lead in a circle.
++static String followMountedLinksSummit(const String& path, const Vector<String>& mounted)
++{
++    GUniquePtr<char> current(g_canonicalize_filename(makeUTF8CString(path).legacyCStringPointer(), "/"));
++    for (unsigned followed = 0; followed < 40; ++followed) {
++        auto currentPath = String::fromUTF8(current.get());
++        size_t start = notFound;
++        for (auto& folder : mounted) {
++            if (folder.length() > 1 && currentPath.startsWith(makeString(folder, '/')) && (start == notFound || folder.length() > start))
++                start = folder.length();
++        }
++        if (start == notFound)
++            return currentPath;
++        bool isLink = false;
++        while (start != notFound && !isLink) {
++            size_t end = currentPath.find('/', start + 1);
++            auto part = currentPath.left(end == notFound ? currentPath.length() : end);
++            GUniquePtr<char> target(g_file_read_link(makeUTF8CString(part).legacyCStringPointer(), nullptr));
++            if (target) {
++                GUniquePtr<char> folder(g_path_get_dirname(makeUTF8CString(part).legacyCStringPointer()));
++                auto rest = end == notFound ? String(emptyString()) : currentPath.substring(end);
++                current.reset(g_canonicalize_filename(makeUTF8CString(makeString(String::fromUTF8(target.get()), rest)).legacyCStringPointer(), folder.get()));
++                isLink = true;
++            }
++            start = end;
++        }
++        if (!isLink)
++            return currentPath;
++    }
++    return { };
++}
++
++// As bindIfExists(), for a path that can lead through links of the user's (#847).
++// The path itself then works through them. One that leads nowhere is left out, and
++// one to the root folder, which would replace the whole sandbox.
++static void bindFollowingLinksSummit(Vector<UTF8CString>& args, const String& path, BindFlags bindFlags, Vector<String>& mounted)
++{
++    auto destination = followMountedLinksSummit(path, mounted);
++    if (destination.isEmpty() || !FileSystem::fileExists(path.impl()))
++        return;
++    auto option = bindFlags == BindFlags::ReadWrite ? "--bind-try"_s : "--ro-bind-try"_s;
++    String realPath = FileSystem::realPath(path.impl());
++    if (realPath == "/"_s)
++        return;
++    auto source = makeUTF8CString(realPath);
++    args.appendList<UTF8CString>({ option, source, source });
++    if (destination != realPath)
++        args.appendList<UTF8CString>({ option, source, makeUTF8CString(destination) });
++    mounted.append(realPath);
++    mounted.append(destination);
++}
++
 +// What Summit's network process needs beyond the system's files (#486).
 +static void bindSummitNetworkProcessPaths(Vector<UTF8CString>& args, const char* writablePaths)
 +{
@@ -247837,12 +247891,17 @@ index 30ceb2135c5554a6d9783935f2953df2c3254403..c86cdb5e6dab10694e23c478d13bcd35
 +    bindIfExists(args, "/media");
 +    bindIfExists(args, "/mnt");
 +    bindIfExists(args, "/run/media");
++    Vector<String> mounted;
++    for (auto& folder : { String::fromUTF8(g_get_home_dir()), String { "/media"_s }, String { "/mnt"_s }, String { "/run/media"_s } }) {
++        mounted.append(folder);
++        mounted.append(String { FileSystem::realPath(folder.impl()) });
++    }
 +
 +    // The browser's folders: its data (cookies, HSTS, storage), cache and
 +    // downloads.
 +    for (auto path : String::fromUTF8(writablePaths).split(':')) {
 +        if (path.startsWith('/'))
-+            bindIfExists(args, makeUTF8CString(path), BindFlags::ReadWrite);
++            bindFollowingLinksSummit(args, path, BindFlags::ReadWrite, mounted);
 +    }
 +
 +    // Name lookup beyond /etc: systemd-resolved's varlink socket and stub
@@ -247856,16 +247915,16 @@ index 30ceb2135c5554a6d9783935f2953df2c3254403..c86cdb5e6dab10694e23c478d13bcd35
 +    const char* configDir = g_get_user_config_dir();
 +    const char* runtimeDir = g_get_user_runtime_dir();
 +    GUniquePtr<char> dconfDatabase(g_build_filename(configDir, "dconf", nullptr));
-+    bindIfExists(args, dconfDatabase.get());
++    bindFollowingLinksSummit(args, String::fromUTF8(dconfDatabase.get()), BindFlags::ReadOnly, mounted);
 +    GUniquePtr<char> dconfRuntime(g_build_filename(runtimeDir, "dconf", nullptr));
 +    bindIfExists(args, dconfRuntime.get(), BindFlags::ReadWrite);
 +    GUniquePtr<char> kioConfig(g_build_filename(configDir, "kioslaverc", nullptr));
-+    bindIfExists(args, kioConfig.get());
++    bindFollowingLinksSummit(args, String::fromUTF8(kioConfig.get()), BindFlags::ReadOnly, mounted);
 +
 +    // Client certificates through p11-kit: the user's module settings, the
 +    // p11-kit server and GNOME Keyring's PKCS #11 socket (not its others).
 +    GUniquePtr<char> pkcs11Config(g_build_filename(configDir, "pkcs11", nullptr));
-+    bindIfExists(args, pkcs11Config.get());
++    bindFollowingLinksSummit(args, String::fromUTF8(pkcs11Config.get()), BindFlags::ReadOnly, mounted);
 +    GUniquePtr<char> p11kitServer(g_build_filename(runtimeDir, "p11-kit", nullptr));
 +    bindIfExists(args, p11kitServer.get(), BindFlags::ReadWrite);
 +    GUniquePtr<char> keyringPkcs11(g_build_filename(runtimeDir, "keyring", "pkcs11", nullptr));
@@ -247876,7 +247935,7 @@ index 30ceb2135c5554a6d9783935f2953df2c3254403..c86cdb5e6dab10694e23c478d13bcd35
  static void addExtraPaths(const HashMap<UTF8CString, SandboxPermission>& paths, Vector<UTF8CString>& args)
  {
      for (const auto& pathAndPermission : paths) {
-@@ -792,19 +1440,40 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
+@@ -792,19 +1499,40 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
  {
      ASSERT(launcher);
  
@@ -247917,7 +247976,7 @@ index 30ceb2135c5554a6d9783935f2953df2c3254403..c86cdb5e6dab10694e23c478d13bcd35
          "--dev"_s, "/dev"_s,
          "--proc"_s, "/proc"_s,
          "--tmpfs"_s, "/tmp"_s,
-@@ -813,22 +1482,32 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
+@@ -813,22 +1541,32 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
          "--setenv"_s, "XDG_RUNTIME_DIR"_s, runDir,
          "--symlink"_s, "../run"_s, "/var/run"_s,
          "--symlink"_s, "../tmp"_s, "/var/tmp"_s,
@@ -247950,7 +248009,7 @@ index 30ceb2135c5554a6d9783935f2953df2c3254403..c86cdb5e6dab10694e23c478d13bcd35
  #if defined(WEBKIT_SWIFT_STDLIB_LIBRARY_PATH)
          "--ro-bind-try"_s, ASCIILiteral { WEBKIT_SWIFT_STDLIB_LIBRARY_PATH }, ASCIILiteral { WEBKIT_SWIFT_STDLIB_LIBRARY_PATH },
  #endif
-@@ -842,9 +1521,41 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
+@@ -842,9 +1580,41 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
          "--ro-bind-try"_s, "/usr/local/lib32"_s, "/usr/local/lib32"_s,
  #endif
  
@@ -247992,7 +248051,7 @@ index 30ceb2135c5554a6d9783935f2953df2c3254403..c86cdb5e6dab10694e23c478d13bcd35
      if (enableDebugPermissions()) {
          auto rrOutputDir = makeUTF8CString(FileSystem::pathByAppendingComponent(FileSystem::stringFromFileSystemRepresentation(g_get_user_data_dir()), "rr"_s));
  
-@@ -865,7 +1576,11 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
+@@ -865,7 +1635,11 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
  
      if (launchOptions.processType == ProcessLauncher::ProcessType::DBusProxy) {
          sandboxArgs.appendList<UTF8CString>({
@@ -248004,7 +248063,7 @@ index 30ceb2135c5554a6d9783935f2953df2c3254403..c86cdb5e6dab10694e23c478d13bcd35
              "--bind"_s, sandboxedUserRuntimeDirectory(), sandboxedUserRuntimeDirectory(),
          });
  
-@@ -885,6 +1600,14 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
+@@ -885,6 +1659,14 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
                  "--bind"_s, *a11yBusDirectory, *a11yBusDirectory,
              });
          }
@@ -248019,7 +248078,7 @@ index 30ceb2135c5554a6d9783935f2953df2c3254403..c86cdb5e6dab10694e23c478d13bcd35
  #endif
      }
  
-@@ -911,7 +1634,13 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
+@@ -911,7 +1693,13 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
      // The easiest method is for us to pretend to be a flatpak and if that
      // fails just blocking portals entirely as it just becomes a sandbox escape.
      GUniquePtr<char> instanceID(g_strdup_printf("webkit-%d-%" PRIu64, getpid(), launchOptions.processIdentifier.toUInt64()));
@@ -248033,7 +248092,7 @@ index 30ceb2135c5554a6d9783935f2953df2c3254403..c86cdb5e6dab10694e23c478d13bcd35
      if (flatpakInfoFd != -1) {
          g_subprocess_launcher_take_fd(launcher, flatpakInfoFd, flatpakInfoFd);
          sandboxArgs.appendList<UTF8CString>({
-@@ -946,9 +1675,13 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
+@@ -946,9 +1734,13 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
          }
  
          bindDBusSession(sandboxArgs, dbusProxy, flatpakInfoFd != -1);
@@ -248047,7 +248106,7 @@ index 30ceb2135c5554a6d9783935f2953df2c3254403..c86cdb5e6dab10694e23c478d13bcd35
          bindFonts(sandboxArgs);
  #if USE(LIBHYPHEN)
          bindHyphenationDictionaries(sandboxArgs);
-@@ -956,8 +1689,10 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
+@@ -956,8 +1748,10 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
          bindGStreamerData(sandboxArgs);
          bindOpenGL(sandboxArgs);
  
@@ -248058,7 +248117,7 @@ index 30ceb2135c5554a6d9783935f2953df2c3254403..c86cdb5e6dab10694e23c478d13bcd35
  
  #if USE(ATSPI)
          auto accessibilityBusAddress = launchOptions.extraInitializationData.get("accessibilityBusAddress"_s);
-@@ -974,6 +1709,27 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
+@@ -974,6 +1768,27 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
      } else {
          // Only X11 users need this for XShm which is only the Web process.
          sandboxArgs.append("--unshare-ipc"_s);
@@ -248086,7 +248145,7 @@ index 30ceb2135c5554a6d9783935f2953df2c3254403..c86cdb5e6dab10694e23c478d13bcd35
      }
  
  #if ENABLE(DEVELOPER_MODE)
-@@ -991,15 +1747,37 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
+@@ -991,15 +1806,37 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
      }
  #endif
  
