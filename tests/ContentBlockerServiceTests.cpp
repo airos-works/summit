@@ -533,8 +533,22 @@ void CheckUpdated(Record& record, FakePlatform& platform, const fs::path& state)
         for (const char* group : { "summit-network-1", "summit-cname-network-1", "summit-cookies-network-1" })
             Expect(Has(record.lookedUp, group), std::string("updated: ") + group + " looked for");
         Expect(!record.active.empty() && !Has(record.active.back(), "summit-cookies-"), "updated: not the group that is turned off");
-        // At once, not after the start's usual delay.
-        Expect(record.changed.wait_for(lock, std::chrono::seconds(10), [&] { return !record.compiled.empty(); }), "updated: the profile's own lists compiled");
+    }
+    // At once, not after the start's usual delay (15 s). Timed to the start of
+    // the conversion: with the sanitizers that alone can take ten seconds.
+    bool begun = false;
+    for (const auto soon = std::chrono::steady_clock::now() + std::chrono::seconds(10); !begun && std::chrono::steady_clock::now() < soon;) {
+        begun = !service.CurrentStatus().activity.empty();
+        if (!begun) {
+            std::lock_guard lock(record.lock);
+            begun = !record.compiled.empty();
+        }
+        if (!begun) std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    Expect(begun, "updated: the profile's own lists converted at once");
+    {
+        std::unique_lock lock(record.lock);
+        Expect(record.changed.wait_for(lock, std::chrono::seconds(60), [&] { return !record.compiled.empty(); }), "updated: the profile's own lists compiled");
         Expect(Has(record.active.back(), "summit-network-"), "updated: the package's lists in use during the compile");
         record.holdCompile = false;
         record.changed.notify_all();
