@@ -300,6 +300,8 @@ void Palette::show()
     SetWindowPos(list, HWND_TOP, at.x, at.y, std::max<int>(window.px(320), field.right - field.left), count * rowHeight() + border,
         SWP_SHOWWINDOW | SWP_NOACTIVATE);
     InvalidateRect(list, nullptr, FALSE);
+    // At once: until it is drawn it is white, and keys put its own painting off.
+    UpdateWindow(list);
 }
 
 void Palette::select(int index)
