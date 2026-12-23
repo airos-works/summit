@@ -1256,6 +1256,11 @@ void GateSandboxSwitches(int& argc, char** argv);
 // the profile's D-Bus name keeps one process per profile, a second start
 // handing its windows to the first.
 void TakeProfileArgument(int& argc, char** argv);
+// --private-url=ADDRESS: a link that a rule of another profile sends to a
+// private window of this one (#715). Taken out of argv and wiped there, so that
+// the process list does not show it for as long as Summit runs. Empty when
+// there is none, or not a web address.
+std::string TakePrivateURLArgument(int& argc, char** argv);
 // --automation (WebDriver, docs/linux.md "WebDriver"): takes it from the
 // arguments; AutomationRequested() says whether it was there.
 void TakeAutomationArgument(int& argc, char** argv);
@@ -2071,7 +2076,7 @@ public:
     summit::BrowserProfiles profiles() const;
     ProfileLabel profileLabel() const;
     // url: a page to open there, instead of a new window.
-    std::string openProfile(const std::string& id, const std::string& url = {});
+    std::string openProfile(const std::string& id, const std::string& url = {}, bool isPrivate = false);
     std::string createProfile(const std::string& name, std::string& id);
     std::string deleteProfile(const std::string& id);
     bool profileRunning(const std::string& id) const;

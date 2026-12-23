@@ -2921,7 +2921,7 @@ bool Browser::profileRunning(const std::string& id) const
     return owned;
 }
 
-std::string Browser::openProfile(const std::string& id, const std::string& url)
+std::string Browser::openProfile(const std::string& id, const std::string& url, bool isPrivate)
 {
     if (id == sProfileID) {
         if (windowFactory) {
@@ -2940,7 +2940,7 @@ std::string Browser::openProfile(const std::string& id, const std::string& url)
     std::vector<std::string> arguments { binary };
     if (id != summit::BrowserProfiles::kDefaultID)
         arguments.push_back("--profile=" + id);
-    arguments.push_back(url.empty() ? "--new-window" : url);
+    arguments.push_back(url.empty() ? (isPrivate ? "--private-window" : "--new-window") : isPrivate ? "--private-url=" + url : url);
     std::vector<char*> argv;
     for (auto& argument : arguments)
         argv.push_back(argument.data());

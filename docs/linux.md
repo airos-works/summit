@@ -1110,6 +1110,9 @@ The rules are core's (`LinkRouting.h`, docs/tabs-and-links.md);
 - A link followed in a page asks the rules marked "Also links from one site to
   another", in the policy decision, when it leaves the site. Private, Tor and
   off-the-record tabs never do.
+- A rule for a private window always opens one: here when this computer lacks
+  the profile it names, else in that profile (`--private-url=ADDRESS`, which
+  Summit takes out of its process's arguments at once).
 - "Sites to replace" change every main-frame address before it loads, except
   redirects, Back and Forward, and Reload.
 - Preferences › General › Links has the editor (`LinkPreferences.cpp` of each

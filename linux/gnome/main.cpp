@@ -126,6 +126,8 @@ void OpenWebApp(GApplication* application, const std::string& id)
 
 // --app=ID on the command line of the first Summit.
 std::string gFirstWebApp;
+// --private-url=ADDRESS: a link rule of another profile (#715).
+std::string gFirstPrivateURL;
 
 void Startup(GApplication* application, gpointer)
 {
@@ -247,6 +249,12 @@ void Startup(GApplication* application, gpointer)
         }), nullptr);
         g_action_map_add_action(G_ACTION_MAP(application), G_ACTION(openApp));
         g_object_unref(openApp);
+        GSimpleAction* openPrivate = g_simple_action_new("open-private", G_VARIANT_TYPE_STRING);
+        g_signal_connect(openPrivate, "activate", G_CALLBACK(+[](GSimpleAction*, GVariant* parameter, gpointer) {
+            Browser::shared().openInPrivateWindow(g_variant_get_string(parameter, nullptr));
+        }), nullptr);
+        g_action_map_add_action(G_ACTION_MAP(application), G_ACTION(openPrivate));
+        g_object_unref(openPrivate);
     }
 
     struct AppAction {
@@ -459,6 +467,10 @@ void Activate(GApplication* application, gpointer)
     if (!gFirstWebApp.empty()) {
         // Started for a web app: only its window.
         OpenWebApp(application, std::exchange(gFirstWebApp, {}));
+        return;
+    }
+    if (!gFirstPrivateURL.empty()) {
+        Browser::shared().openInPrivateWindow(std::exchange(gFirstPrivateURL, {}));
         return;
     }
     if (gFirstWindowAsked) {
@@ -884,6 +896,7 @@ int main(int argc, char** argv)
     summit::desktop::TakeSafeModeArgument(argc, argv);
     // --no-first-run (#647).
     summit::desktop::TakeFirstRunArgument(argc, argv);
+    gFirstPrivateURL = summit::desktop::TakePrivateURLArgument(argc, argv);
     // Pages' own scroll bars and menus look like the desktop's.
     g_set_prgname("works.airos.Summit");
     g_set_application_name("Summit");
@@ -933,6 +946,16 @@ int main(int argc, char** argv)
             }
             g_clear_error(&error);
             gFirstWebApp = app;
+            return -1;
+        }
+        if (!gFirstPrivateURL.empty()) {
+            GError* error = nullptr;
+            if (g_application_register(application, nullptr, &error) && g_application_get_is_remote(application)) {
+                g_action_group_activate_action(G_ACTION_GROUP(application), "open-private", g_variant_new_string(gFirstPrivateURL.c_str()));
+                g_dbus_connection_flush_sync(g_application_get_dbus_connection(application), nullptr, nullptr);
+                return 0;
+            }
+            g_clear_error(&error);
             return -1;
         }
         bool isPrivate = g_variant_dict_contains(options, "private-window");

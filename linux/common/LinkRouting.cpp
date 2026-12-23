@@ -3,11 +3,13 @@
 #include "Browser.h"
 #include "Protections.h"
 
+#include "core/Address.h"
 #include "core/BrowserProfiles.h"
 #include "core/LinkPrivacy.h"
 #include "core/LinkRouting.h"
 
 #include <algorithm>
+#include <cstring>
 
 namespace summit::desktop {
 
@@ -24,17 +26,46 @@ bool SameName(const std::string& a, const std::string& b)
 
 // ---------------------------------------------------------------- rules (#715)
 
+std::string TakePrivateURLArgument(int& argc, char** argv)
+{
+    constexpr std::string_view option = "--private-url=";
+    std::string url;
+    int kept = 1;
+    for (int i = 1; i < argc; ++i) {
+        if (!g_str_has_prefix(argv[i], option.data())) {
+            argv[kept++] = argv[i];
+            continue;
+        }
+        char* const value = argv[i] + option.size();
+        if (!summit::WebActionURL(value).empty())
+            url = value;
+        std::fill_n(value, strlen(value), ' ');
+    }
+    argv[kept] = nullptr;
+    argc = kept;
+    return url;
+}
+
 bool Browser::openRouted(const std::string& url, const routing::Decision& decision, Tab* from, bool select)
 {
-    // A name this computer lacks: as if the rule were not there.
+    // A name this computer lacks: as if the rule were not there. A rule for a
+    // private window opens one all the same, here.
+    const bool isPrivate = decision.target == routing::Target::PrivateWindow;
     if (!decision.profile.empty()) {
         const auto all = profiles();
         const auto found = std::find_if(all.entries.begin(), all.entries.end(), [&](const auto& entry) { return SameName(entry.name, decision.profile); });
-        if (found == all.entries.end())
-            return false;
-        if (found->id != CurrentProfileID())
-            return openProfile(found->id, url).empty();
+        if (found == all.entries.end()) {
+            if (!isPrivate)
+                return false;
+        } else if (found->id != CurrentProfileID()) {
+            if (openProfile(found->id, url, isPrivate).empty())
+                return true;
+            if (!isPrivate)
+                return false;
+        }
     }
+    if (isPrivate)
+        return openInPrivateWindow(url);
     uint32_t container = 0;
     if (!decision.container.empty()) {
         const auto found = std::find_if(fContainers.begin(), fContainers.end(), [&](const auto& entry) { return SameName(entry.name, decision.container); });
@@ -58,7 +89,7 @@ bool Browser::openRouted(const std::string& url, const routing::Decision& decisi
     case routing::Target::SmallWindow:
         return openSmallWindow(url, false, container);
     case routing::Target::PrivateWindow:
-        return openInPrivateWindow(url);
+        return false; // above
     case routing::Target::Window:
         window = windowFactory ? windowFactory(false) : nullptr;
         break;
