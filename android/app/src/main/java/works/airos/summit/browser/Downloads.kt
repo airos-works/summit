@@ -23,6 +23,13 @@ import java.io.File
  * them. No storage permission is needed for that on Android 10 and later.
  */
 class Downloads(private val context: Context) {
+  companion object {
+    /** The files in the cache of downloads that run, in every profile. */
+    internal fun pieces(cache: File): List<File> =
+      (File(cache, "Profiles").listFiles().orEmpty().toList() + cache)
+        .flatMap { File(it, "downloads").listFiles().orEmpty().toList() }
+  }
+
   class Item(val name: String, val url: String, val private: Boolean = false, val tor: Boolean = false) {
     fun visibleIn(privateTab: Boolean, privateLocked: Boolean) = private == privateTab && !(private && privateLocked)
 
@@ -46,6 +53,14 @@ class Downloads(private val context: Context) {
   }
 
   val items = mutableStateListOf<Item>()
+
+  init {
+    // No download runs yet: these were left when Summit was killed (#788). No list names them, private downloads
+    // least of all, and none can be continued.
+    val left = pieces(context.cacheDir)
+    if (left.isNotEmpty()) kotlin.concurrent.thread(name = "download pieces") { left.forEach { it.delete() } }
+  }
+
   // WPE transfers outlive their tab and the activity. Keep publication in the same process-wide owner.
   private val scope = CoroutineScope(Dispatchers.Main.immediate)
   private var nextId = 1L

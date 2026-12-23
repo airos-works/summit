@@ -815,6 +815,10 @@ profile format matches the compiler's.
   alive, which libsoup takes for the normal end
   (`NetworkDataTaskSoup::didFinishDownload`; Linux too). Spaces in a
   `Content-Disposition` name stay spaces (`ResourceResponse::platformSuggestedFilename`).
+  A response over HTTP/2 that breaks off fails the download as well; it used
+  to stay "in progress" for ever (#777, libsoup patch 0008). A download runs
+  in the app's cache. What is left there when Android stops Summit goes at
+  the next start, for private tabs too (#788).
 - **Downloads** (#436): a page's second download without a tap in between
   waits behind "SITE wants to download multiple files" (Allow lets the site
   until Summit quits); file names lose bidi controls, leading dots and
