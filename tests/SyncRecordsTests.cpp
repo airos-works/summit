@@ -567,8 +567,67 @@ static void ContainerRules()
     }
 }
 
+// Link rules (#715): one setting, so the list of the last change counts.
+// Containers, spaces and profiles are named; a device may lack them.
+static void LinkRules()
+{
+    using namespace summit::routing;
+    Archive archive;
+    Client a, b;
+    a.groups = b.groups = Preferences;
+    auto& ra = a.data.profile.linkRouting;
+    auto& rb = b.data.profile.linkRouting;
+    a.run(archive);
+    b.run(archive);
+    CHECK(rb.Empty());
+    Rule work, notes, bank;
+    work.text = "work.example";
+    work.pages = true;
+    work.container = "Travel";
+    notes.match = Match::Pattern;
+    notes.text = "docs.example/notes/*";
+    notes.source = "org.mail";
+    notes.target = Target::Window;
+    notes.profile = "Office";
+    bank.text = "bank.example";
+    bank.target = Target::PrivateWindow;
+    ra.rules = {work, notes, bank};
+    ra.rewrites = {{true, "www.a.example", "old.a.example"}, {false, "b.example", "c.example"}};
+    ra.fallback.target = Target::SmallWindow;
+    a.run(archive);
+    const auto containers = b.data.profile.containerRules;
+    const auto spaces = b.data.profile.spaces;
+    CHECK(b.run(archive).changed == Preferences);
+    // Rules with their order, rewrites and the fallback, and they decide the same.
+    CHECK(rb == ra && rb.rules.size() == 3 && rb.rewrites.size() == 2);
+    CHECK(Rewrite(rb, "https://www.a.example/x") == "https://old.a.example/x" && !Rewrite(rb, "https://b.example/"));
+    CHECK(Route(rb, {"https://bank.example/", "", true}).target == Target::PrivateWindow);
+    CHECK(Route(rb, {"https://else.example/", "", true}).target == Target::SmallWindow);
+    // Names this device lacks: the rule still names them, so its front end
+    // sees that it has none and opens the link as usual. Nothing is made.
+    CHECK(Route(rb, {"https://work.example/", "", false}).container == "Travel");
+    CHECK(Route(rb, {"https://docs.example/notes/1", "org.mail", true}).profile == "Office");
+    CHECK(b.data.profile.containerRules == containers && b.data.profile.spaces == spaces && b.data.profile.spaceContainers.empty());
+    // Kept there, and not sent back as a change.
+    std::string error;
+    CHECK(summit::Profile::FromJSON(Json::parse(b.data.profile.Serialize()), error).linkRouting == ra && error.empty());
+    CHECK(!b.run(archive).sent && !a.run(archive).changed);
+    // Removed on one device, gone on the other, in both directions.
+    ra.rules.erase(ra.rules.begin());
+    ra.rewrites.pop_back();
+    a.run(archive);
+    b.run(archive);
+    CHECK(rb == ra && rb.rules.size() == 2 && rb.rewrites.size() == 1);
+    CHECK(Route(rb, {"https://work.example/", "", false}).rule == -2);
+    rb = {};
+    b.run(archive);
+    a.run(archive);
+    CHECK(ra.Empty() && ra.fallback.target == Target::Default);
+}
+
 int main()
 {
+    LinkRules();
     ContainerRules();
     MultipleHeads();
     CompetingPasswords();
