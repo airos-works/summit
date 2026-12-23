@@ -95,6 +95,15 @@ Both copies take the clean address (Copy Clean Link's) while Preferences ›
 Privacy › Remove tracking parameters from links is on (the default, and
 always in private windows); the highlight link always does.
 
+**One rule for every copied address (#822).** `CopiedAddress` in
+`src/core/LinkPrivacy.h` decides it: clean while that setting is on and always
+in private and Tor windows, and never with a user name and password; an address
+with nothing to take away comes back character for character. With the setting off
+only Copy Clean Link cleans. GNOME and KDE use it for Copy Address (page, tab,
+bookmark), Copy as Markdown, a link's Copy Link, E-mail Page and Share. Where the
+copy differs from the address, the page's and the link's context menu has **Copy
+Original Address** or **Copy Original Link** as well.
+
 The highlight's terms come from `resources/text-fragment/selection-link.js`,
 run in an isolated world of Summit's own (the page's scripts cannot see or
 change it). It flattens the page's visible text as WebKit's finder searches
@@ -252,7 +261,11 @@ processes launched later). The network process applies it per request
 - **Partitioning**: a request to another site than its top-level page's
   (`firstPartyForCookies`) gets its own libcurl share for (session, top-level
   site): connections, TLS session tickets and DNS cache are not shared with
-  other sites' pages (`CurlPartitionShareHaiku`, at most 48 shares). A
+  other sites' pages (`CurlPartitionShareHaiku`, at most 192 shares).
+  Requests have a share for each worker of the request scheduler: libcurl
+  does not support one connection pool used by several threads (see
+  [networking](networking.md)), and a host's requests are all in one worker,
+  so its connections are reused as before. A
   site's shares are dropped, closing their idle connections, a minute after
   a tab that has been at that site closes, if no open page has been at it
   by then (the network process notes each page's top-level sites

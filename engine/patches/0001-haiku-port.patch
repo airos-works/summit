@@ -127827,10 +127827,10 @@ index 0000000000000000000000000000000000000000..d625abe118f86f78fcf71cd8cc714e8b
 +#endif // PLATFORM(HAIKU) && USE(SUMMIT)
 diff --git a/Source/WebCore/platform/network/curl/CurlNetworkSettingsHaiku.cpp b/Source/WebCore/platform/network/curl/CurlNetworkSettingsHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..641e41d550464e1a12bc144db605042ec8b8e38e
+index 0000000000000000000000000000000000000000..8706656dc0bf5b18e0ffa6a2967c3f6a4a95c2a0
 --- /dev/null
 +++ b/Source/WebCore/platform/network/curl/CurlNetworkSettingsHaiku.cpp
-@@ -0,0 +1,1019 @@
+@@ -0,0 +1,1028 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -127840,6 +127840,7 @@ index 0000000000000000000000000000000000000000..641e41d550464e1a12bc144db605042e
 +
 +#include "CurlContext.h"
 +#include "CurlProxyAutoConfigHaiku.h"
++#include "CurlRequestScheduler.h"
 +#include "CurlSSLVerifier.h"
 +#include "HTTPHeaderMap.h"
 +#include "HTTPHeaderNames.h"
@@ -128301,8 +128302,12 @@ index 0000000000000000000000000000000000000000..641e41d550464e1a12bc144db605042e
 +{
 +    // Caches: a third party's per top-level site, every non-default
 +    // session's apart from the profile's.
-+    if (!partition.isEmpty() || !m_isDefaultSession)
-+        handle.setPartitionShareHaiku(CurlPartitionShareHaiku::get(m_sessionKey, partition, use == Use::Request), use == Use::Request);
++    if (!partition.isEmpty() || !m_isDefaultSession) {
++        std::optional<unsigned> requestWorker;
++        if (use == Use::Request)
++            requestWorker = CurlContext::singleton().scheduler().workerIndexForHost(url.host().toString());
++        handle.setPartitionShareHaiku(CurlPartitionShareHaiku::get(m_sessionKey, partition, requestWorker), use == Use::Request);
++    }
 +    handle.setPartitionHaiku(partition);
 +    handle.setHttp3ScopeHaiku(http3ScopeHaiku(partition));
 +    if (!partition.isEmpty() && CurlContext::singleton().isAltSvcEnabled()) {
@@ -128749,12 +128754,15 @@ index 0000000000000000000000000000000000000000..641e41d550464e1a12bc144db605042e
 +    return map;
 +}
 +
-+static constexpr unsigned maximumPartitions = 48;
++// Shares, not sites: a site has up to one for each of the scheduler's workers
++// (four) and one for its WebSocket streams.
++static constexpr unsigned maximumPartitionShares = 192;
 +static constexpr Seconds idlePartitionLifetime = 10_min;
 +
-+Ref<CurlPartitionShareHaiku> CurlPartitionShareHaiku::get(uint64_t sessionKey, const String& partition, bool sharesConnections)
++Ref<CurlPartitionShareHaiku> CurlPartitionShareHaiku::get(uint64_t sessionKey, const String& partition, std::optional<unsigned> requestWorker)
 +{
-+    auto key = makeString(sessionKey, sharesConnections ? " r "_s : " s "_s, partition);
++    // forgetPartition and forgetSession read the key's two ends.
++    auto key = requestWorker ? makeString(sessionKey, " r"_s, *requestWorker, ' ', partition) : makeString(sessionKey, " s "_s, partition);
 +    auto now = MonotonicTime::now();
 +    Locker locker { s_partitionsLock };
 +    auto& map = partitions();
@@ -128769,7 +128777,7 @@ index 0000000000000000000000000000000000000000..641e41d550464e1a12bc144db605042e
 +    map.removeIf([&](auto& entry) {
 +        return now - entry.value.usedAt > idlePartitionLifetime;
 +    });
-+    while (map.size() >= maximumPartitions) {
++    while (map.size() >= maximumPartitionShares) {
 +        auto oldest = map.begin();
 +        for (auto it = map.begin(); it != map.end(); ++it) {
 +            if (it->value.usedAt < oldest->value.usedAt)
@@ -128777,7 +128785,7 @@ index 0000000000000000000000000000000000000000..641e41d550464e1a12bc144db605042e
 +        }
 +        map.remove(oldest);
 +    }
-+    Ref share = adoptRef(*new CurlPartitionShareHaiku(sharesConnections));
++    Ref share = adoptRef(*new CurlPartitionShareHaiku(requestWorker.has_value()));
 +    map.add(key, PartitionEntry { share.copyRef(), now });
 +    return share;
 +}
@@ -128786,14 +128794,15 @@ index 0000000000000000000000000000000000000000..641e41d550464e1a12bc144db605042e
 +{
 +    if (partition.isEmpty())
 +        return;
-+    auto requests = makeString(sessionKey, " r "_s, partition);
-+    auto others = makeString(sessionKey, " s "_s, partition);
++    // Every worker's share of the site, and its streams'.
++    auto session = makeString(sessionKey, ' ');
++    auto site = makeString(' ', partition);
 +    auto now = MonotonicTime::now();
 +    Vector<RefPtr<CurlPartitionShareHaiku>> dropped;
 +    {
 +        Locker locker { s_partitionsLock };
 +        partitions().removeIf([&](auto& entry) {
-+            if (entry.key != requests && entry.key != others && now - entry.value.usedAt <= idlePartitionLifetime)
++            if (!(entry.key.startsWith(session) && entry.key.endsWith(site)) && now - entry.value.usedAt <= idlePartitionLifetime)
 +                return false;
 +            dropped.append(WTF::move(entry.value.share));
 +            return true;
@@ -128852,10 +128861,10 @@ index 0000000000000000000000000000000000000000..641e41d550464e1a12bc144db605042e
 +#endif // PLATFORM(HAIKU) && USE(SUMMIT)
 diff --git a/Source/WebCore/platform/network/curl/CurlNetworkSettingsHaiku.h b/Source/WebCore/platform/network/curl/CurlNetworkSettingsHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..b5080aaedb63d26c9e86a551771169a6df2e0d27
+index 0000000000000000000000000000000000000000..8dcc1eccdb8d1eb382d8ea8b849ae3639f249fa3
 --- /dev/null
 +++ b/Source/WebCore/platform/network/curl/CurlNetworkSettingsHaiku.h
-@@ -0,0 +1,258 @@
+@@ -0,0 +1,268 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
@@ -129089,9 +129098,19 @@ index 0000000000000000000000000000000000000000..b5080aaedb63d26c9e86a551771169a6
 +// the scheduler's pool. Kept while used, and for a while after: least
 +// recently used partitions beyond a limit are let go, closing their idle
 +// connections.
++//
++// Requests have a share per worker of the request scheduler: libcurl does not
++// support a connection pool used by several threads at once, whatever the lock
++// functions do (CURLSHOPT_SHARE, CURL_LOCK_DATA_CONNECT). With one for all the
++// workers, one used connections another was freeing
++// (tests/connection-partition/share-race.c), and a transfer could wait for a
++// connection another worker was making, with nothing to wake it. A host's
++// requests are all in one worker, so no connection is reused less.
 +class CurlPartitionShareHaiku : public ThreadSafeRefCounted<CurlPartitionShareHaiku> {
 +public:
-+    static Ref<CurlPartitionShareHaiku> get(uint64_t sessionKey, const String& partition, bool sharesConnections);
++    // requestWorker: the scheduler's worker whose requests use the share
++    // (with their connections); none for WebSocket streams.
++    static Ref<CurlPartitionShareHaiku> get(uint64_t sessionKey, const String& partition, std::optional<unsigned> requestWorker);
 +    // Forgets a session's partitions (its settings changed: a new proxy
 +    // must not reuse connections made without it).
 +    static void forgetSession(uint64_t sessionKey);
@@ -131360,7 +131379,7 @@ index 64dbc254d60ad4fb87da4d1c829e1d5ae7146544..9e5b8a12357ab534c66e33e17116db5d
  
  } // namespace WebCore
 diff --git a/Source/WebCore/platform/network/curl/CurlRequestScheduler.cpp b/Source/WebCore/platform/network/curl/CurlRequestScheduler.cpp
-index 393535b29c7ea90e6c7cb83d261a93963e09b5d7..119729a2feb2162aac4e3537bbcd6780573d497a 100644
+index 393535b29c7ea90e6c7cb83d261a93963e09b5d7..d033d0a99847196ec47b7a98994d67821e6058cb 100644
 --- a/Source/WebCore/platform/network/curl/CurlRequestScheduler.cpp
 +++ b/Source/WebCore/platform/network/curl/CurlRequestScheduler.cpp
 @@ -27,8 +27,14 @@
@@ -131504,7 +131523,7 @@ index 393535b29c7ea90e6c7cb83d261a93963e09b5d7..119729a2feb2162aac4e3537bbcd6780
 +
 +CurlRequestScheduler::Worker& CurlRequestScheduler::workerForHost(const String& host)
 +{
-+    return *m_workers[host.hash() % m_workers.size()];
++    return *m_workers[workerIndexForHost(host)];
 +}
 +
 +CurlRequestScheduler::Worker* CurlRequestScheduler::workerForClient(CurlRequestSchedulerClient* client)
@@ -131808,7 +131827,7 @@ index 393535b29c7ea90e6c7cb83d261a93963e09b5d7..119729a2feb2162aac4e3537bbcd6780
  
  }
 diff --git a/Source/WebCore/platform/network/curl/CurlRequestScheduler.h b/Source/WebCore/platform/network/curl/CurlRequestScheduler.h
-index 8f554b37e49dee04ddd702866d9efd764ed5d2a6..0e61f60513da6ea2a328903a43e05be25a175df7 100644
+index 8f554b37e49dee04ddd702866d9efd764ed5d2a6..91de1f5ece640fdc9020b623a188fc2da5979583 100644
 --- a/Source/WebCore/platform/network/curl/CurlRequestScheduler.h
 +++ b/Source/WebCore/platform/network/curl/CurlRequestScheduler.h
 @@ -29,10 +29,14 @@
@@ -131839,7 +131858,7 @@ index 8f554b37e49dee04ddd702866d9efd764ed5d2a6..0e61f60513da6ea2a328903a43e05be2
  class CurlRequestScheduler {
      WTF_MAKE_TZONE_ALLOCATED(CurlRequestScheduler);
      WTF_MAKE_NONCOPYABLE(CurlRequestScheduler);
-@@ -50,40 +60,96 @@ public:
+@@ -50,40 +60,99 @@ public:
      CurlRequestScheduler(long maxConnects, long maxTotalConnections, long maxHostConnections);
      ~CurlRequestScheduler();
  
@@ -131848,6 +131867,9 @@ index 8f554b37e49dee04ddd702866d9efd764ed5d2a6..0e61f60513da6ea2a328903a43e05be2
      void cancel(CurlRequestSchedulerClient*);
  
 -    void callOnWorkerThread(Function<void()>&&);
++    // The worker that runs the transfers add() gets for host. Any thread.
++    unsigned workerIndexForHost(const String& host) const { return host.hash() % m_workers.size(); }
++
 +    // Runs on the thread that owns the client's transfer.
 +    void callOnWorkerThread(CurlRequestSchedulerClient*, Function<void()>&&);
 +
@@ -132978,10 +133000,10 @@ index 4aa8f5e2ad82c59e7dfa4f66e56a83bec94581f6..c3b28d745ad1eee5fca0bd85817086b2
      WEBCORE_EXPORT void send(CurlStreamID, UniqueArray<uint8_t>&&, size_t);
  
 diff --git a/Source/WebCore/platform/network/curl/DNSResolveQueueCurl.cpp b/Source/WebCore/platform/network/curl/DNSResolveQueueCurl.cpp
-index 0a21c097975d267a561b77b3f750872b987bd98f..cbf0439675f099326caf3c8d20d5d73c0fdb15e1 100644
+index 0a21c097975d267a561b77b3f750872b987bd98f..7b088161065ccf740c3e3266b2297f1d71a2ff6e 100644
 --- a/Source/WebCore/platform/network/curl/DNSResolveQueueCurl.cpp
 +++ b/Source/WebCore/platform/network/curl/DNSResolveQueueCurl.cpp
-@@ -31,10 +31,214 @@
+@@ -31,10 +31,210 @@
  #include "NotImplemented.h"
  #include <wtf/TZoneMallocInlines.h>
  
@@ -132991,7 +133013,6 @@ index 0a21c097975d267a561b77b3f750872b987bd98f..cbf0439675f099326caf3c8d20d5d73c
 +#include "CurlNetworkSettingsHaiku.h"
 +#include "CurlRequestScheduler.h"
 +#include "CurlRequestSchedulerClient.h"
-+#include "RegistrableDomain.h"
 +#include <wtf/ThreadSafeRefCounted.h>
 +#endif
 +#include <cstdlib>
@@ -133119,9 +133140,9 @@ index 0a21c097975d267a561b77b3f750872b987bd98f..cbf0439675f099326caf3c8d20d5d73c
 +}
 +
 +// The lookup is a transfer of the request scheduler, in the worker of the
-+// page's site (its partition, or the name's own site when it is the
-+// page's), not one of its own on a thread: with DNS over HTTPS its lookups
-+// are transfers on the partition's connection to the provider, and libcurl
++// name's own requests, whose share (CurlPartitionShareHaiku) it fills, not
++// one of its own on a thread: with DNS over HTTPS its lookups
++// are transfers on that share's connection to the provider, and libcurl
 +// lets a transfer that finds such a connection still being made by another
 +// multi handle wait (PIPEWAIT) until that multi handle has something to do,
 +// which a lookup's own one never has. One thread per lookup left the others
@@ -133184,19 +133205,16 @@ index 0a21c097975d267a561b77b3f750872b987bd98f..cbf0439675f099326caf3c8d20d5d73c
 +    curl_easy_setopt(handle->handle(), CURLOPT_CONNECTTIMEOUT, 10L);
 +    curl_easy_setopt(handle->handle(), CURLOPT_OPENSOCKETDATA, addresses.get());
 +    curl_easy_setopt(handle->handle(), CURLOPT_OPENSOCKETFUNCTION, noteAndRefuseSocketHaiku);
-+    auto worker = partition.isEmpty() ? RegistrableDomain { url }.string() : partition;
-+    if (worker.isEmpty())
-+        worker = url.host().toString();
 +    Ref transfer = adoptRef(*new DNSPrefetchTransferHaiku(WTF::move(handle), WTF::move(addresses), settings.releaseNonNull(), url, partition, WTF::move(done)));
 +    // The scheduler holds it (retain) until the transfer ends.
-+    CurlContext::singleton().scheduler().add(transfer.ptr(), worker);
++    CurlContext::singleton().scheduler().add(transfer.ptr(), url.host().toString());
 +}
 +#endif
 +#else
  void DNSResolveQueueCurl::updateIsUsingProxy()
  {
      notImplemented();
-@@ -44,7 +248,62 @@ void DNSResolveQueueCurl::platformResolve(const String& /* hostname */)
+@@ -44,7 +244,62 @@ void DNSResolveQueueCurl::platformResolve(const String& /* hostname */)
  {
      notImplemented();
  }
@@ -133259,7 +133277,7 @@ index 0a21c097975d267a561b77b3f750872b987bd98f..cbf0439675f099326caf3c8d20d5d73c
  void DNSResolveQueueCurl::resolve(const String& /* hostname */, uint64_t /* identifier */, DNSCompletionHandler&& /* completionHandler */)
  {
      notImplemented();
-@@ -54,6 +313,7 @@ void DNSResolveQueueCurl::stopResolve(uint64_t /* identifier */)
+@@ -54,6 +309,7 @@ void DNSResolveQueueCurl::stopResolve(uint64_t /* identifier */)
  {
      notImplemented();
  }
@@ -354500,6 +354518,34 @@ index 3161450fdfdcf8229a8d3aa0eb6cd0604c5ac3e1..b1f97596bc3ef001413aa4f489bd3f69
    #elif MI_TLS_MODEL_DYNAMIC_PTHREADS
      _mi_tls_keys_init();
      if (_mi_theap_default_key!=0) pthread_setspecific(_mi_theap_default_key, theap);
+diff --git a/Source/bmalloc/mimalloc/mimalloc/src/page.c b/Source/bmalloc/mimalloc/mimalloc/src/page.c
+index 8f9fbab284d309bace8d4fa41d3c846c439aff54..de53ebc5875e804f5f17d750cf779e8ca7de7faa 100644
+--- a/Source/bmalloc/mimalloc/mimalloc/src/page.c
++++ b/Source/bmalloc/mimalloc/mimalloc/src/page.c
+@@ -214,9 +214,23 @@ void _mi_page_free_collect(mi_page_t* page, bool force) {
+       // append -- only on shutdown (force) as this is a linear operation
+       mi_block_t* tail = page->local_free;
+       mi_block_t* next;
++      #if defined(__HAIKU__)
++      // Summit: a block freed twice makes this list a circle. Stop there, as
++      // mi_page_thread_collect_to_local does (in secure mode it ends the
++      // process), instead of keeping the thread in this loop for ever.
++      size_t count = 1;
+       while ((next = mi_block_next(page, tail)) != NULL) {
++        if mi_unlikely(++count > page->capacity) {
++          _mi_error_message(EFAULT, "corrupted local free list\n");
++          return; // the list cannot be used
++        }
+         tail = next;
+       }
++      #else
++      while ((next = mi_block_next(page, tail)) != NULL) {
++        tail = next;
++      }
++      #endif
+       mi_block_set_next(page, tail, page->free);
+       page->free = page->local_free;
+       page->local_free = NULL;
 diff --git a/Source/bmalloc/mimalloc/mimalloc/src/prim/unix/prim.c b/Source/bmalloc/mimalloc/mimalloc/src/prim/unix/prim.c
 index ba8dfb1f87d7e2a7b90fe9061793f703c6ccd5b3..dcb3e645b8f7c9093ab7e68c3422b9bad30760d9 100644
 --- a/Source/bmalloc/mimalloc/mimalloc/src/prim/unix/prim.c

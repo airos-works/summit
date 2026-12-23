@@ -1000,4 +1000,9 @@ std::string Protections::cleanForSharing(const std::string& url) const
     return summit::linkprivacy::ForSharing(fRules.get(), url);
 }
 
+std::string Protections::copiedAddress(const std::string& url, bool removeTrackingParameters, bool isPrivate) const
+{
+    return linkprivacy::CopiedAddress(fRules.get(), url, removeTrackingParameters, isPrivate);
+}
+
 } // namespace summit::desktop

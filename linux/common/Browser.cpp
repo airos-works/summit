@@ -2929,7 +2929,7 @@ bool Browser::profileRunning(const std::string& id) const
     return owned;
 }
 
-std::string Browser::openProfile(const std::string& id, const std::string& url)
+std::string Browser::openProfile(const std::string& id, const std::string& url, bool isPrivate)
 {
     if (id == sProfileID) {
         if (windowFactory) {
@@ -2948,7 +2948,7 @@ std::string Browser::openProfile(const std::string& id, const std::string& url)
     std::vector<std::string> arguments { binary };
     if (id != summit::BrowserProfiles::kDefaultID)
         arguments.push_back("--profile=" + id);
-    arguments.push_back(url.empty() ? "--new-window" : url);
+    arguments.push_back(url.empty() ? (isPrivate ? "--private-window" : "--new-window") : isPrivate ? "--private-url=" + url : url);
     std::vector<char*> argv;
     for (auto& argument : arguments)
         argv.push_back(argument.data());
@@ -5483,7 +5483,12 @@ std::string Browser::sharingAddress(const Tab& tab, bool clean) const
     const auto& url = tab.url();
     if (!url.starts_with("https://") && !url.starts_with("http://"))
         return url.starts_with("file:") ? url : std::string();
-    return clean || tab.isPrivate() || fProfile.removeTrackingParameters ? fProtections->cleanForSharing(url) : url;
+    return clean ? fProtections->cleanForSharing(url) : copiedAddress(url, tab.isPrivate());
+}
+
+std::string Browser::copiedAddress(const std::string& url, bool isPrivate) const
+{
+    return fProtections->copiedAddress(url, fProfile.removeTrackingParameters, isPrivate);
 }
 
 void Browser::copyLinkWithHighlight(Tab& tab, std::function<void(const std::string&, const std::string&)> done)

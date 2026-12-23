@@ -535,9 +535,12 @@ certificate exceptions and bounce tracking protection.
     The browser reads the list again on each change (`wxct`); a removed
     container's tabs close and its data goes. Test: `kit/ui/steps/ctx.txt`
     (fixture `www/ctx.zip`).
-- **Copy Clean Link** (page menu on GNOME, View menu on KDE, and on links'
-  context menu when the link has tracking parameters) copies the address
-  without them.
+- **Copy Clean Link** (page menu on GNOME, View menu on KDE) copies the
+  address without its tracking parameters. Every other copy is clean too
+  while Remove tracking parameters is on; a link's or the page's context menu
+  then has Copy Original Link or Copy Original Address where they differ, and
+  Copy Clean Link while the setting is off (#822,
+  `docs/link-and-network-privacy.md`).
 - **Copy Address** (Ctrl+Shift+C), **Copy as Markdown** (Ctrl+Shift+Alt+C)
   and **Copy Link with Highlight** (also in the selection's context menu),
   beside Copy Clean Link, as air/OS's (#644,
@@ -763,7 +766,7 @@ they carry the run's random token and come from the page itself.
   Link to Reading List (its offline copy is saved when it is first opened
   from the list); a text field's has Undo and Redo; the page's own has Stop
   while it loads, Bookmark This Page (or Remove Bookmark), Add to Reading
-  List, Copy Page Address, Copy Clean Link, Select All, Save Page As… and
+  List, Copy Page Address, Copy Clean Link (or Copy Original Address, #822), Select All, Save Page As… and
   Print…. Tests: `kit/ui/steps/ctxmenu.txt`, `ctxmenu-kde.txt`.
 - **Tabs and navigation**. Both interfaces place horizontal tabs above
   the address field. The shield to its left opens site protections and
@@ -1108,6 +1111,9 @@ The rules are core's (`LinkRouting.h`, docs/tabs-and-links.md);
 - A link followed in a page asks the rules marked "Also links from one site to
   another", in the policy decision, when it leaves the site. Private, Tor and
   off-the-record tabs never do.
+- A rule for a private window always opens one: here when this computer lacks
+  the profile it names, else in that profile (`--private-url=ADDRESS`, which
+  Summit takes out of its process's arguments at once).
 - "Sites to replace" change every main-frame address before it loads, except
   redirects, Back and Forward, and Reload.
 - Preferences › General › Links has the editor (`LinkPreferences.cpp` of each

@@ -385,6 +385,11 @@ std::string Rules::CleanForSharing(std::string_view url) const
     return cleaned;
 }
 
+std::string CopiedAddress(const Rules* rules, std::string_view url, bool removeTrackingParameters, bool privateOrTor)
+{
+    return removeTrackingParameters || privateOrTor ? ForSharing(rules, url) : WithoutUserInfo(url);
+}
+
 std::optional<std::string> Rules::DebounceOnce(std::string_view url, bool amp) const
 {
     const auto parts = Split(url);

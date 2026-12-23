@@ -9,6 +9,7 @@
 #include "core/ContentBlockerService.h"
 #include "core/ExtensionPrivacy.h"
 #include "core/LinkPrivacy.h"
+#include "core/PageAddress.h"
 #include "core/PasswordHealth.h"
 #include "core/PrivacyStats.h"
 #include "core/SinceLastVisit.h"
@@ -791,8 +792,17 @@ void BrowserWindow::ReloadCrashedTab(Tab& tab)
     tab.exitedInBackground = false;
     tab.unresponsive = tab.waitedForPage = false;
     if (!PrepareTabNavigation(tab)) return;
-    tab.view->Reload();
+    ReloadPage(tab);
     RefreshNoticeBar();
+}
+
+void BrowserWindow::ReloadPage(Tab& tab, bool fromOrigin)
+{
+    // A tab without a page has nothing the engine could reload, and while an
+    // address the user entered is under way they mean that one (#812, #821).
+    if (const auto address = AddressToLoad(tab.askedURL, !tab.hasPage, tab.url); !address.empty()) tab.view->LoadURL(LoadableURL(address).c_str());
+    else if (fromOrigin) tab.view->ReloadFromOrigin();
+    else tab.view->Reload();
 }
 
 void BrowserWindow::CrashReportReady(const BMessage& message)
@@ -1590,13 +1600,14 @@ int64 BrowserWindow::RecordVisit(const PageRecord& visit, uint32 transition, int
     if (tor::IsOnionURL(visit.url)) return 0;
     std::optional<PageRecord> recorded;
     std::optional<std::string> oldTitle;
+    const std::string stored = WithoutUserInfo(visit.url);
     fShared->Change([&](Profile& profile) -> uint32 {
         for (const auto& page : profile.history) {
-            if (page.url == visit.url) { oldTitle = page.title; break; }
+            if (page.url == stored) { oldTitle = page.title; break; }
         }
         if (!(transition ? profile.VisitWithTransition(visit, transition, referrer) : profile.Visit(visit))) return 0;
         for (const auto& page : profile.history) {
-            if (page.url == visit.url) { recorded = page; break; }
+            if (page.url == stored) { recorded = page; break; }
         }
         return SharedProfile::kHistoryChanged;
     }, BMessenger(this), false);

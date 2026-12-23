@@ -153,6 +153,58 @@ again then, on a new connection, and answered at once (300.0 s). With both
 interfaces left out, the network was gone and both addresses went away, as
 before.
 
+## A connection pool per worker
+
+### What the user saw
+
+Now and then a page stopped loading part of the way, and loaded after Stop
+and Reload; less often every later page that needed certain hosts stopped
+too, until Summit was restarted.
+
+### What was wrong
+
+The request scheduler runs transfers on four worker threads with a libcurl
+multi handle each; a host's requests are all in one of them. A page's
+third-party requests take their connections from a pool of the page's site
+(partitioning, [privacy](link-and-network-privacy.md)), and that pool was one
+libcurl share for all four workers. libcurl does not support that: "It is not
+supported to share connections between multiple concurrent threads"
+(CURLSHOPT_SHARE), with lock functions or without.
+
+- `tests/connection-partition/share-race.sh` drives libcurl 8.24.0 as the
+  network process does, with ThreadSanitizer: data races and uses after free
+  while one thread attaches a connection another is closing. With a pool per
+  thread, or with only DNS answers and TLS sessions shared, it reports none.
+- A transfer may wait for a connection that is still being made, to use it
+  too (HTTP/2, DNS over HTTPS). When another worker was making it, nothing
+  woke the transfer.
+- In a browser that had run for eleven hours, one worker had been in an endless
+  loop for more than two and a half: a list of free blocks in the allocator had become a
+  circle, which a block freed twice does. The worker's transfers and more
+  than a thousand queued tasks waited behind it (`engine_report` of the
+  network process: a worker whose `queuedTasks` only grows).
+
+- Six sites in six tabs, each page asking 24 third-party hosts for 6 to 12
+  files each over connections the server ended at random (a VM, the release of
+  23 December, hosts in the guest's hosts file): its network process crashed
+  in 4 of 10 runs of about a minute, nine times in all, where a worker
+  returned a connection to the pool and another freed it ("left intact" in
+  libcurl's `multi.c`). With a pool per worker: no crash in six runs, no page
+  or request that stalled.
+
+### How it works now
+
+- `CurlPartitionShareHaiku` is per session, top-level site and worker
+  (`CurlRequestScheduler::workerIndexForHost`), so a pool is used by one
+  thread. Each worker keeps its own DNS answers and TLS sessions of the site
+  as well; a host's are all in one worker, so none is asked for twice.
+- A name looked up ahead (`rel=dns-prefetch`) is looked up in the worker of
+  the name's own requests, where they find the answer.
+- mimalloc's walk of a page's local free list stops when it is longer than
+  the page can hold and ends the process, as it does for the list other
+  threads free to. A block freed twice in the network process is then a crash
+  report and a new network process instead of loads that never end.
+
 ## HTTP/3 (#119)
 
 air/OS's system curl speaks HTTP/3 since 28 October (ngtcp2 and nghttp3;

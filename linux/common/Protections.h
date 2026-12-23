@@ -66,6 +66,7 @@ public:
     std::optional<std::string> filterNavigation(const std::string& url, const std::string& source, bool isPrivate) const;
     // Copy Clean Link.
     std::string cleanForSharing(const std::string& url) const;
+    std::string copiedAddress(const std::string& url, bool removeTrackingParameters, bool isPrivate) const;
     // A site's shield choices changed (or were forgotten): the engine gets
     // them for its next pages.
     void siteChanged(const std::string& site);

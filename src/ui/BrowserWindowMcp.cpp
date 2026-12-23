@@ -328,7 +328,7 @@ std::string BrowserWindow::McpRequest(const std::string& text)
     // As the toolbar's buttons do on an error page (#89): Reload tries the
     // address again, Back shows the page before it.
     if (action == "reload") {
-        if (tab->errorView && !tab->loading) RetryFailedLoad(*tab); else tab->view->Reload();
+        if (tab->errorView && !tab->loading) RetryFailedLoad(*tab); else ReloadPage(*tab);
         return json{{"reloading", tabName(*tab)}}.dump();
     }
     if (action == "stop") { tab->view->Stop(); return json{{"stopped", tabName(*tab)}}.dump(); }

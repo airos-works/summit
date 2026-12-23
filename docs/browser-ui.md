@@ -120,6 +120,19 @@ working like Firefox's address bar:
   focus; `BrowserWindow::AddressModified()` drives both from the field's
   modification messages.
 
+## Reload and Stop while a page loads (#812, #813, #821)
+
+Reload (Command-R, View › Reload) always reloads. While an address the user
+entered is under way it asks for that one again; otherwise it reloads the page
+the tab shows. The toolbar's button is Stop while the tab loads, and so are
+View › Stop and Escape: in the page, which gets the key too, and in the address
+field when nothing typed is left to give up.
+
+A new tab stopped before its first page came keeps the address, and Reload
+loads it (`BrowserWindow::ReloadPage`, `AddressToLoad` in
+`src/core/PageAddress.h`). A tab that a page opened is `about:blank` until its
+page is there.
+
 ## Address and tab shortcuts
 
 - Type part of a title or address and choose **Switch to Tab** to return to

@@ -77,6 +77,15 @@ private:
     std::vector<DebounceRule> fDebounce;
 };
 
+// What a command that copies or sends an address gives (#822): Copy Address,
+// Copy as Markdown, Copy Link, E-mail Page, Share and a bookmark's or history
+// entry's Copy Address, on every platform. Never with a user name and password;
+// without the tracking parameters where Remove Tracking Parameters is on, and
+// always in private and Tor windows. An address with nothing to take away comes
+// back character for character. rules may be null (not loaded yet).
+// Copy Clean Link itself is ForSharing, whatever the setting.
+std::string CopiedAddress(const Rules* rules, std::string_view url, bool removeTrackingParameters, bool privateOrTor);
+
 // URL helpers (http(s) only; empty on anything else).
 std::string HostOf(std::string_view url);
 // Removes the query parameters whose names are in names (or start with a

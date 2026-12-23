@@ -341,6 +341,12 @@ private:
         int32 loadErrorCode = 0;
         bool loadErrorProvisional = false;
         uint64 loadGeneration = 0, loadSuccessSequence = 0;
+        // Whether the view shows a page yet, not only an address it will load
+        // (#821), and the address the user asked for last while that is under
+        // way (the generation it was asked in): what Reload loads.
+        bool hasPage = false;
+        std::string askedURL { };
+        uint64 askedGeneration = 0;
         bool closeQueued = false;
         bool closeRequested = false;
         bool closeApproved = false;
@@ -1904,6 +1910,8 @@ private:
     void ShowCrashView(Tab& tab);
     void RemoveCrashView(Tab& tab);
     void ReloadCrashedTab(Tab& tab);
+    // The page the tab shows, or the address it waits for (core/PageAddress.h).
+    void ReloadPage(Tab& tab, bool fromOrigin = false);
     // A crashed process's report (kCrashReportReady) for the tabs it showed,
     // and the user's answer to sending one (kCrashReportAnswer), then every
     // window's (kCrashReportAnswered).

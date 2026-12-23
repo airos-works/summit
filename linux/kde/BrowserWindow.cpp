@@ -4069,7 +4069,9 @@ void BrowserWindow::showBookmarkMenu(int64_t id, const QPoint& global)
         const std::string url = node->url;
         menu.addAction(QStringLiteral("Open"), this, [this, url] { m_model->go(url); });
         menu.addAction(QStringLiteral("Open in New Tab"), this, [this, url] { m_model->newTab(url, false, selectedTab()); });
-        menu.addAction(QStringLiteral("Copy Address"), this, [url] { QGuiApplication::clipboard()->setText(QString::fromStdString(url)); });
+        menu.addAction(QStringLiteral("Copy Address"), this, [this, url] {
+            QGuiApplication::clipboard()->setText(qt(browser().copiedAddress(url, m_model->isPrivate())));
+        });
         menu.addAction(QIcon::fromTheme(QStringLiteral("document-edit")), QStringLiteral("Edit Bookmark…"), this, [this, id] { editBookmark(id); });
         menu.addAction(QStringLiteral("Remove from Bookmarks Bar"), this, [this, id] {
             const auto message = browser().removeFromBookmarksBar(id);
@@ -5498,10 +5500,15 @@ bool BrowserWindow::showContextMenu(ContextMenuInfo& info)
                 browser().noteUserGesture();
                 webkit_web_view_download_uri(view, address.toUtf8().constData());
             });
-        menu->addAction(copy, this, [address] { QGuiApplication::clipboard()->setText(address); });
-        // The link without its tracking parameters (#324).
-        if (open.contains(QLatin1String("Link"))) {
-            if (QString clean = qt(browser().protections().cleanForSharing(url)); clean != address)
+        // A link as every copied address (#822), and the other one of the two
+        // where they differ: with its tracking parameters, or without (#324).
+        const bool link = open.contains(QLatin1String("Link"));
+        const QString copied = link ? qt(browser().copiedAddress(url, m_model->isPrivate())) : address;
+        menu->addAction(copy, this, [copied] { QGuiApplication::clipboard()->setText(copied); });
+        if (link) {
+            if (copied != address)
+                menu->addAction(QStringLiteral("Copy Original Link"), this, [address] { QGuiApplication::clipboard()->setText(address); });
+            else if (QString clean = qt(browser().protections().cleanForSharing(url)); clean != address)
                 menu->addAction(QStringLiteral("Copy Clean Link"), this, [clean] { QGuiApplication::clipboard()->setText(clean); });
             // As air/OS's: the link, titled with its text.
             const std::string link = url, text = info.linkText;
@@ -5627,10 +5634,13 @@ bool BrowserWindow::showContextMenu(ContextMenuInfo& info)
                 }
             });
         }
+        const std::string copied = browser().copiedAddress(url, m_model->isPrivate());
         if (!url.empty())
-            menu->addAction(QStringLiteral("Copy Page Address"), this, [address = qt(url)] { QGuiApplication::clipboard()->setText(address); });
-        if (url.rfind("https://", 0) == 0 || url.rfind("http://", 0) == 0)
-            menu->addAction(QStringLiteral("Copy Clean Link"), this, [clean = qt(browser().protections().cleanForSharing(url))] {
+            menu->addAction(QStringLiteral("Copy Page Address"), this, [address = qt(copied)] { QGuiApplication::clipboard()->setText(address); });
+        if (copied != url)
+            menu->addAction(QStringLiteral("Copy Original Address"), this, [address = qt(url)] { QGuiApplication::clipboard()->setText(address); });
+        else if (const auto clean = browser().protections().cleanForSharing(url); clean != url)
+            menu->addAction(QStringLiteral("Copy Clean Link"), this, [clean = qt(clean)] {
                 QGuiApplication::clipboard()->setText(clean);
             });
         menu->addAction(QStringLiteral("Select All"), this, editing(WEBKIT_EDITING_COMMAND_SELECT_ALL));

@@ -1256,6 +1256,11 @@ void GateSandboxSwitches(int& argc, char** argv);
 // the profile's D-Bus name keeps one process per profile, a second start
 // handing its windows to the first.
 void TakeProfileArgument(int& argc, char** argv);
+// --private-url=ADDRESS: a link that a rule of another profile sends to a
+// private window of this one (#715). Taken out of argv and wiped there, so that
+// the process list does not show it for as long as Summit runs. Empty when
+// there is none, or not a web address.
+std::string TakePrivateURLArgument(int& argc, char** argv);
 // --automation (WebDriver, docs/linux.md "WebDriver"): takes it from the
 // arguments; AutomationRequested() says whether it was there.
 void TakeAutomationArgument(int& argc, char** argv);
@@ -1851,6 +1856,8 @@ public:
     // isolated world), given to done with what to tell the user, or an
     // empty link and why not.
     std::string sharingAddress(const Tab&, bool clean) const;
+    // Any address a command copies or sends (#822; core's CopiedAddress).
+    std::string copiedAddress(const std::string& url, bool isPrivate) const;
     void copyLinkWithHighlight(Tab&, std::function<void(const std::string& link, const std::string& message)> done);
     // Speech › Start Speaking / Stop Speaking and the selection's Speak, as
     // air/OS's: the page's speechSynthesis (the engine's eSpeak NG voices),
@@ -2071,7 +2078,7 @@ public:
     summit::BrowserProfiles profiles() const;
     ProfileLabel profileLabel() const;
     // url: a page to open there, instead of a new window.
-    std::string openProfile(const std::string& id, const std::string& url = {});
+    std::string openProfile(const std::string& id, const std::string& url = {}, bool isPrivate = false);
     std::string createProfile(const std::string& name, std::string& id);
     std::string deleteProfile(const std::string& id);
     bool profileRunning(const std::string& id) const;

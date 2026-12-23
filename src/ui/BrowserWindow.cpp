@@ -3,6 +3,7 @@
 #include "LossAlert.h"
 #include "MemorySaverService.h"
 #include "LinkRouter.h"
+#include "core/PageAddress.h"
 #include "core/SiteDefaults.h"
 #include "core/RequestOtr.h"
 #include "AppNetwork.h"
@@ -1730,6 +1731,7 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
     view->AddSeparatorItem();
     AddItem(view, "Focus Address", kFocusAddress, 'L');
     AddItem(view, "Reload", kReload, 'R');
+    AddItem(view, "Stop", kStopLoading, 0);
     AddItem(view, "Home", kHome, 'H', B_SHIFT_KEY);
     view->AddSeparatorItem();
     AddItem(view, "Zoom In", kZoomIn, '+');
@@ -1923,7 +1925,7 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
     fBack->SetMenuMessage(backMenu);
     fForward->SetMenuMessage(forwardMenu);
 #endif
-    fReload = new ToolButton("reload", "Reload / stop", Icon::Reload, kReload);
+    fReload = new ToolButton("reload", "Reload / stop", Icon::Reload, kReloadOrStop);
     fAddress = new AddressControl;
     fAddress->SetExplicitMinSize(BSize(fPopup ? 120 : 240, 30));
     static_cast<AddressControl*>(fAddress)->SetKeyHandler([this](char key) { return AddressKey(key); });
@@ -2871,6 +2873,8 @@ void BrowserWindow::CreateTab(const std::string& input, bool select, BWebView* a
     created.title = address.url == "summit:home" ? "Start Page" : address.url == kHistoryPage ? "History"
         : address.url == kBookmarksPage ? "Bookmarks" : address.url == kReadingListPage ? "Reading List"
         : address.url == kPrivacyReportPage ? "Privacy Report" : address.url == kFeedsPage ? "Feeds" : "Loading…";
+    // A tab a page opened has a blank page until its own is there.
+    if (newPage) created.hasPage = address.url == "about:blank";
     created.pageRevision = fPagesRevision;
     created.lastSelected = system_time();
     created.lastUsed = TabUseNow();
@@ -3152,6 +3156,8 @@ std::string BrowserWindow::DiscardTab(int64 id, bool force)
     tab->deferredURL = LoadableURL(tab->url);
     tab->loading = tab->back = tab->forward = false;
     tab->progress = 0;
+    tab->hasPage = false;
+    tab->askedURL.clear();
     tab->processID = 0;
     tab->pageIdentifier = 0;
     tab->processExited = tab->unresponsive = tab->waitedForPage = false;
@@ -3210,6 +3216,8 @@ bool BrowserWindow::MoveTabToSession(Tab& tab, std::shared_ptr<OffTheRecordVisit
     tab.deferredURL.clear();
     tab.loading = tab.back = tab.forward = false;
     tab.progress = 0;
+    tab.hasPage = false;
+    tab.askedURL.clear();
     tab.processID = 0;
     tab.pageIdentifier = 0;
     tab.processExited = tab.unresponsive = tab.waitedForPage = false;
@@ -4210,7 +4218,13 @@ void BrowserWindow::Navigate(const std::string& text, bool resolved)
             ShowError("POST bookmark searches require Summit's modern engine.");
             return;
 #endif
-        } else tab->view->LoadURL(LoadableURL(address.url).c_str());
+        } else {
+            tab->view->LoadURL(LoadableURL(address.url).c_str());
+#if SUMMIT_MODERN_WEBKIT
+            tab->askedURL = address.url;
+            tab->askedGeneration = tab->loadGeneration;
+#endif
+        }
         NavigationTrace("LoadURL returned");
         tab->pageRevision = fPagesRevision;
     }
@@ -4649,6 +4663,10 @@ bool BrowserWindow::AddressKey(char key)
         // A second Escape puts the page's address back.
         if (auto* tab = ActiveTab()) {
             fAutofill = { };
+#if SUMMIT_MODERN_WEBKIT
+            // With nothing typed to give up, Escape stops the page (#813).
+            if (tab->loading && textView->Text() == DisplayURL(tab->url)) PostMessage(kStopLoading);
+#endif
             fAddressTyped = fAddressShown = DisplayURL(tab->url);
             show(fAddressShown, 0);
             fAddressUndo.Changed(fAddressShown);
@@ -5104,8 +5122,7 @@ void BrowserWindow::BrowserCommand(const BMessage& message)
         }
         case B_WEBKIT_BROWSER_RELOAD_TAB:
             if (!PrepareTabNavigation(*tab)) { RespondToCommand(identifier, B_BUSY, { }, "The tab is closing."); return; }
-            if (message.GetBool("bypass_cache", false)) tab->view->ReloadFromOrigin();
-            else tab->view->Reload();
+            ReloadPage(*tab, message.GetBool("bypass_cache", false));
             RespondToCommand(identifier, B_OK);
             return;
         case B_WEBKIT_BROWSER_GO_BACK: case B_WEBKIT_BROWSER_GO_FORWARD: {
@@ -5362,6 +5379,11 @@ void BrowserWindow::DispatchMessage(BMessage* message, BHandler* handler)
     }
     if (message && GestureMouse(*message, handler)) return;
     if (message && fSearchButtonShown && message->what == B_KEY_DOWN && message->GetString("bytes", "")[0] == B_ESCAPE) HideSearchButton();
+    // Escape in the page stops its loading, as in other browsers; the page gets
+    // the key too.
+    if (message && message->what == B_KEY_DOWN && message->GetString("bytes", "")[0] == B_ESCAPE && !fFullScreenTab
+        && !(message->GetInt32("modifiers", 0) & (B_SHIFT_KEY | B_COMMAND_KEY | B_CONTROL_KEY | B_OPTION_KEY)))
+        if (auto* tab = ActiveTab(); tab && tab->loading && handler == tab->view) PostMessage(kStopLoading);
     // The user clicked or typed: the page's next download is theirs (#436).
     if (message && (message->what == B_MOUSE_DOWN || message->what == B_KEY_DOWN) && dynamic_cast<BWebKitView*>(handler))
         if (auto* tab = ActiveTab(); tab && handler == tab->view) tab->downloadsSinceInput = 0;
@@ -7447,6 +7469,10 @@ void BrowserWindow::MenusBeginning()
             item->SetEnabled(!change.empty());
         }
     RefreshPageToolItems();
+    if (auto* stop = KeyMenuBar() ? KeyMenuBar()->FindItem(kStopLoading) : nullptr) {
+        const auto* tab = ActiveTab();
+        stop->SetEnabled(tab && tab->loading);
+    }
     if (fSpellingItem) fSpellingItem->SetMarked(fShared->Read([](const Profile& profile) { return profile.spellChecking; }));
     if (fZoomTextOnlyItem) fZoomTextOnlyItem->SetMarked(fShared->Read([](const Profile& profile) { return profile.zoomTextOnly; }));
 #endif
@@ -8588,7 +8614,11 @@ void BrowserWindow::MessageReceived(BMessage* message)
                 }
 #endif
                 PrepareGeneratedPageReload(*target);
+#if SUMMIT_MODERN_WEBKIT
+                ReloadPage(*target);
+#else
                 target->view->Reload();
+#endif
             } else if (message->what == kDuplicateTab) {
                 int32 index = 0;
                 for (size_t i = 0; i < fTabs.size(); ++i) if (fTabs[i].id == id) index = int32(i) + 1;
@@ -8656,20 +8686,27 @@ void BrowserWindow::MessageReceived(BMessage* message)
             if (tab->unloadedView) { LoadHeldPage(tab->id); break; }
             if (tab->processExited || tab->crashView) { ReloadCrashedTab(*tab); break; }
             if (tab->errorView && !tab->loading) { RetryFailedLoad(*tab); break; }
-            if (!tab->loading && !PrepareNavigation()) break;
+            if (!PrepareNavigation()) break;
 #endif
-            if (tab->loading) {
+            tab->nextTransition = 9;
+            PrepareGeneratedPageReload(*tab);
 #if SUMMIT_MODERN_WEBKIT
-                tab->view->Stop();
+            ReloadPage(*tab);
 #else
-                tab->view->StopLoading();
+            tab->view->Reload();
 #endif
-            } else {
-                tab->nextTransition = 9;
-                PrepareGeneratedPageReload(*tab);
-                tab->view->Reload();
-            }
         } break;
+        case kReloadOrStop:
+            if (tab) PostMessage(tab->loading ? kStopLoading : kReload);
+            break;
+        case kStopLoading:
+            if (!tab || !tab->loading) break;
+#if SUMMIT_MODERN_WEBKIT
+            tab->view->Stop();
+#else
+            tab->view->StopLoading();
+#endif
+            break;
         case kHome: Navigate(HomeAddress()); break;
         case kFocusAddress:
 #if SUMMIT_MODERN_WEBKIT
@@ -8926,7 +8963,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
                 if (const auto error = DiscardTab(id); !error.empty()) fStatus->SetText(("Task Manager: " + error).c_str());
             } else if (action == "reload") {
                 if (!target->deferredURL.empty()) SelectTab(id);
-                else if (target->view && PrepareTabNavigation(*target)) target->view->Reload();
+                else if (target->view && PrepareTabNavigation(*target)) ReloadPage(*target);
             } else if (action == "show") {
                 SelectTab(id);
                 Activate();
@@ -10599,7 +10636,7 @@ void BrowserWindow::ShowPageContextMenu(const BMessage& message)
         auto* forward = new BMenuItem("Forward", new BMessage(kForward));
         forward->SetEnabled(tab->forward);
         menu->AddItem(forward);
-        menu->AddItem(new BMenuItem(tab->loading ? "Stop" : "Reload", new BMessage(kReload)));
+        menu->AddItem(new BMenuItem(tab->loading ? "Stop" : "Reload", new BMessage(tab->loading ? kStopLoading : kReload)));
 #if SUMMIT_MODERN_WEBKIT
         // Off-the-record visits (#345): any site, in a session of its own.
         if (!fPrivate) {
@@ -11052,6 +11089,9 @@ void BrowserWindow::NewPageRequested(const BMessage& message)
     // opener fills in or sends somewhere later (sign-in, payment, printing).
     std::string url = message.GetString("url", "");
     if (url.empty()) url = "about:blank";
+    // What the new tab is called until its own page is there. (CreateTab turns
+    // another application's address away.)
+    const std::string shown = IsExternalScheme(URLScheme(url)) ? url : OpenedTabAddress(message.GetBool("opener", true), url);
     const int32 modifiers = message.GetInt32("modifiers", 0);
     const int32 button = message.GetInt32("button", 0);
     if (!opener || fClosingWindow || opener->id == fPreview.page) { BWebKitView::DeclineNewPage(identifier); return; }
@@ -11062,7 +11102,7 @@ void BrowserWindow::NewPageRequested(const BMessage& message)
         int32 index = -1;
         for (size_t i = 0; i < fTabs.size(); ++i) if (fTabs[i].id == opener->id) index = int32(i) + 1;
         fNewTabVisit = opener->offTheRecord;
-        CreateTab(url, true, nullptr, index, 0, 0, identifier, 0);
+        CreateTab(shown, true, nullptr, index, 0, 0, identifier, 0);
         return;
     }
     // A link with a target clicked with the preview modifiers (#645): a
@@ -11094,7 +11134,7 @@ void BrowserWindow::NewPageRequested(const BMessage& message)
         BMessage request(kNewWindow);
         request.AddUInt64("new_page", identifier);
         bool sized = false;
-        request.AddString("new_page_url", url.c_str());
+        request.AddString("new_page_url", shown.c_str());
         // The page belongs to the opener's context, so it opens in a window of the same kind.
         request.AddBool("private", fPrivate);
         request.AddBool("tor", fTor);
@@ -11135,7 +11175,7 @@ void BrowserWindow::NewPageRequested(const BMessage& message)
     if (background && opener->id == fSelected) index = BackgroundTabIndex();
     // The engine names the opener's container; the page is already of it.
     const int64 openerID = opener->id, before = fNextID;
-    CreateTab(url, !background, nullptr, index, 0, 0, identifier, message.GetUInt32("container", opener->container));
+    CreateTab(shown, !background, nullptr, index, 0, 0, identifier, message.GetUInt32("container", opener->container));
     NoteOpener(before, openerID);
 }
 
@@ -11228,6 +11268,7 @@ void BrowserWindow::WebKitStateChanged(const BMessage& message)
     auto* tab = FindTab(sender);
     if (!tab) return;
     const std::string titleBefore = tab->title;
+    const std::string urlBefore = tab->url;
     if (message.what == B_WEBKIT_PROCESS_EXITED && message.HasString("reason")) {
         // The engine's second notice says why the process ended.
         ProcessExitReason(*tab, message.GetString("reason", ""));
@@ -11355,7 +11396,11 @@ void BrowserWindow::WebKitStateChanged(const BMessage& message)
             }
         }
     }
-    if (message.FindString("url", &value) == B_OK && value && *value) {
+    // The engine has no address for the blank page of a tab a page opened: a
+    // load that was stopped or refused there leaves that page.
+    if (message.FindString("url", &value) == B_OK && value && !*value && tab->hasPage) value = "about:blank";
+    else if (message.FindString("url", &value) != B_OK) value = nullptr;
+    if (value && *value) {
         tab->readerActive = !tab->readerURL.empty() && tab->readerURL == value;
         const std::string before = tab->url;
         tab->url = StoredURL(value);
@@ -11375,7 +11420,9 @@ void BrowserWindow::WebKitStateChanged(const BMessage& message)
     // An unloaded tab keeps the title it had until its page loads.
     if (message.FindString("title", &value) == B_OK && value && (*value || tab->deferredURL.empty())) {
         const auto before = tab->title;
-        tab->title = *value ? value : tab->url == "summit:home" ? "Start Page" : tab->url;
+        bool loads = false;
+        tab->title = *value ? value : tab->url == "summit:home" ? "Start Page"
+            : tab->url == "about:blank" && message.FindBool("loading", &loads) == B_OK && loads ? "Loading…" : tab->url;
 #if SUMMIT_MODERN_WEBKIT
         if (tab->title != before && *value) TypedAddressLanded(*tab, tab->url, tab->title, true);
 #endif
@@ -11455,6 +11502,12 @@ void BrowserWindow::WebKitStateChanged(const BMessage& message)
     double progress;
     if (message.FindDouble("progress", &progress) == B_OK && std::isfinite(progress))
         tab->progress = static_cast<float>(std::clamp(progress, 0.0, 1.0));
+#if SUMMIT_MODERN_WEBKIT
+    // The progress passes its first tenth when a page is committed.
+    if (const bool shown = tab->loading ? tab->progress > 0.11f : tab->loadOutcome == "succeeded" || tab->loadOutcome == "idle";
+        shown && *message.GetString("url", "")) tab->hasPage = true;
+    if (tab->loadGeneration > tab->askedGeneration && (!tab->loading || tab->progress > 0.11f)) tab->askedURL.clear();
+#endif
     // pageZoom is the window's own: it sets every change, and the engine's
     // report can predate the latest one.
     if (tab->loading) {
@@ -11533,6 +11586,14 @@ void BrowserWindow::WebKitStateChanged(const BMessage& message)
     UpdateSafetyWarning(*tab);
     if (tab->id == fSelected) {
         if (!fAddress->TextView()->IsFocus()) fAddress->SetText(DisplayURL(tab->ShownURL()).c_str());
+        else if (tab->loadOutcome == "cancelled" && tab->url != urlBefore && fAddress->Text() == DisplayURL(urlBefore)) {
+            // Stopped with Escape in the field: the address of the page that
+            // stays, not that of the one that did not come.
+            fAddressTyped = fAddressShown = DisplayURL(tab->ShownURL());
+            fAddress->SetText(fAddressShown.c_str());
+            fAddress->TextView()->SelectAll();
+            fAddressUndo.Changed(fAddressShown);
+        }
         ShowTabStatus(*tab);
         if (tab->certificate && !tab->certificate->asked) AskAboutCertificate(*tab);
         ProbeReader(*tab);

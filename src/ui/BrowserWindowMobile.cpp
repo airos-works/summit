@@ -1260,7 +1260,7 @@ bool BrowserWindow::MobileMessage(BMessage& message)
             RefreshMobileEditing();
             return true;
         case kMobileReloadStop:
-            PostMessage(kReload);
+            PostMessage(kReloadOrStop);
             return true;
         case kMobileSection:
             ui.listSection = message.GetInt32("index", kBookmarksSection);
