@@ -107,11 +107,12 @@ install(TARGETS gstsummitaudio LIBRARY DESTINATION libexec/wpe-webkit-2.0/audio)
 if (SUMMIT_GNOME)
     # gtk4-unix-print: GtkPrintUnixDialog and GtkPrintJob (printing the PDF the engine makes).
     pkg_check_modules(SUMMIT_ADWAITA REQUIRED IMPORTED_TARGET gtk4>=4.14 gtk4-unix-print libadwaita-1>=1.5)
-    # The Picture in Picture window stays above others in an X11 session.
+    # The Picture in Picture window, and small windows that shall, stay above
+    # others in an X11 session.
     pkg_check_modules(SUMMIT_X11 IMPORTED_TARGET x11)
     add_executable(summit-gnome gnome/main.cpp gnome/BrowserWindow.cpp gnome/BrowserWindowDownloads.cpp gnome/ContainerPreferences.cpp gnome/BrowserWindowExtensions.cpp gnome/BrowserWindowShield.cpp gnome/BrowserWindowTranslate.cpp
     gnome/BrowserWindowAgent.cpp gnome/FirstRun.cpp gnome/Shortcuts.cpp
-    gnome/PictureInPictureWindow.cpp gnome/Preferences.cpp gnome/SyncPreferences.cpp gnome/BrowserWindowLook.cpp gnome/BrowserWindowChrome.cpp gnome/TaskManagerWindow.cpp gnome/TileArea.cpp gnome/WebViewWidget.cpp
+    gnome/PictureInPictureWindow.cpp gnome/KeepAbove.cpp gnome/Preferences.cpp gnome/SyncPreferences.cpp gnome/BrowserWindowLook.cpp gnome/BrowserWindowChrome.cpp gnome/TaskManagerWindow.cpp gnome/TileArea.cpp gnome/WebViewWidget.cpp
     gnome/BrowserWindowMenus.cpp gnome/BrowserWindowTabs.cpp gnome/BrowserWindowSpaces.cpp gnome/BrowserWindowTabCards.cpp gnome/BrowserWindowDrops.cpp gnome/StartPreferences.cpp
     gnome/PreferencesSearch.cpp
     gnome/SearchEngines.cpp

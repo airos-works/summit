@@ -201,7 +201,10 @@ Window* Browser::outsideWindow()
 
 Window* Browser::makeSmallWindow(bool isPrivate)
 {
-    Window* window = windowFactory ? windowFactory(isPrivate) : nullptr;
+    const bool above = canKeepAbove && fProfile.smallWindowsAbove;
+    // One that is not above others itself is still seen over the one it is
+    // opened from.
+    Window* window = openWindowOver(above ? nullptr : fFocused, isPrivate);
     if (!window)
         return nullptr;
     window->fSmall = true;
@@ -209,7 +212,27 @@ Window* Browser::makeSmallWindow(bool isPrivate)
     window->setType("popup");
     if (window->delegate())
         window->delegate()->setWindowSize(520, 720);
+    window->setKeepAbove(above);
     return window;
+}
+
+Window* Browser::openWindowOver(Window* front, bool isPrivate)
+{
+    if (!windowFactory)
+        return nullptr;
+    fOpeningOver = front && front->fKeepAbove ? front : nullptr;
+    Window* window = windowFactory(isPrivate);
+    fOpeningOver = nullptr;
+    return window;
+}
+
+void Window::setKeepAbove(bool above)
+{
+    if (above == fKeepAbove || (above && (!fSmall || !fBrowser->canKeepAbove)))
+        return;
+    fKeepAbove = above;
+    if (fDelegate)
+        fDelegate->setKeepAbove(above);
 }
 
 Window* Browser::openSmallWindow(const std::string& url, bool isPrivate, uint32_t container)

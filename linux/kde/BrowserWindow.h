@@ -184,6 +184,10 @@ public:
     // Qt's own, which the delegate's would hide.
     using QMainWindow::setWindowState;
     void setWindowSize(double width, double height) override;
+    void setKeepAbove(bool) override;
+    // Transient for front (null: for none). Before it is shown: Qt tells the
+    // window manager then.
+    static void stayOver(QWidget* window, BrowserWindow* front);
     void bookmarksChanged() override { updateToolbar(); updateBookmarksBar(); }
     void closedTabsKept() override
     {
@@ -486,6 +490,7 @@ private:
     void runCommandById(const std::string& id);
     std::map<std::string, QAction*, std::less<>> m_commands; // those no menu has
     QAction* m_mainWindow = nullptr;
+    QAction* m_keepAbove = nullptr; // X11 only (#841)
     QAction* m_smallWindow = nullptr;
     void runCommand(const std::string& id, const std::string& typed);
     void find(bool forward, bool again);

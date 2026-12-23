@@ -7,6 +7,7 @@
 #include "../common/DefaultBrowser.h"
 #include "../common/Extensions.h"
 #include "BrowserWindow.h"
+#include "KeepAbove.h"
 #include "PictureInPictureWindow.h"
 #include "Preferences.h"
 #include "WebViewWidget.h"
@@ -155,8 +156,11 @@ void Startup(GApplication* application, gpointer)
     };
     Browser::shared().inspectorWindow = InspectorWindow;
     // Extensions' windows.create.
+    Browser::shared().canKeepAbove = summit::gnome::CanKeepAbove();
     Browser::shared().windowFactory = [application](bool isPrivate) -> summit::desktop::Window* {
         auto* window = BrowserWindow::create(ADW_APPLICATION(application), isPrivate);
+        if (auto* over = Browser::shared().openingOver())
+            gtk_window_set_transient_for(window->gtkWindow(), static_cast<BrowserWindow*>(over->delegate())->gtkWindow());
         window->present();
         return &window->window();
     };
@@ -620,6 +624,9 @@ void ShowPreferences(GtkApplication* application, const std::string& page)
             [](bool on) { Browser::shared().profile().tabPreferences.returnToOpener = on; });
         toggle("Open pop-up windows as tabs", Browser::shared().profile().PopUpsAsTabs(true),
             [](bool on) { Browser::shared().profile().popUps = on ? "tabs" : "windows"; });
+        if (Browser::shared().canKeepAbove)
+            toggle("Keep small windows above other windows", Browser::shared().profile().smallWindowsAbove,
+                [](bool on) { Browser::shared().profile().smallWindowsAbove = on; });
         guint hours = 0;
         for (guint i = 0; i < std::size(summit::kCloseUnusedChoices); ++i)
             if (summit::kCloseUnusedChoices[i] == summit::CloseUnusedHours(preferences.closeUnusedHours))

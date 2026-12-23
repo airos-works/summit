@@ -797,6 +797,7 @@ Profile Profile::FromJSON(const json& j, std::string& error)
                 std::pair { "shiftContextMenu", &profile.shiftContextMenu },
                 std::pair { "selectionSearchButton", &profile.selectionSearchButton },
                 std::pair { "hideToolbarWhileScrolling", &profile.hideToolbarWhileScrolling },
+                std::pair { "smallWindowsAbove", &profile.smallWindowsAbove },
                 std::pair { "backgroundNotifications", &profile.backgroundNotifications } })
             if (auto value = j.find(name); value != j.end() && value->is_boolean()) *field = value->get<bool>();
         if (auto popUps = j.find("popUps"); popUps != j.end() && popUps->is_string() && (*popUps == "tabs" || *popUps == "windows"))
@@ -2117,7 +2118,7 @@ std::string Profile::Serialize() const
                 {"linkPreviewClick", tabPreferences.linkPreviewClick}, {"switchToOpen", tabPreferences.switchToOpen},
                 {"hoverCards", tabPreferences.hoverCards}, {"switcherCards", tabPreferences.switcherCards}}},
             {"selectionSearchButton", selectionSearchButton}, {"hideToolbarWhileScrolling", hideToolbarWhileScrolling},
-            {"popUps", popUps},
+            {"popUps", popUps}, {"smallWindowsAbove", smallWindowsAbove},
             {"autoPictureInPicture", autopip::ToJson(autoPictureInPicture)},
             {"darkPages", darkpages::ToJson(darkPages)}, {"darkPageSites", darkPageSites.Json()},
             {"startUnloaded", startUnloaded}, {"startPages", startPages},

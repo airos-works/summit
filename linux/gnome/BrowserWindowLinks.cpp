@@ -2,6 +2,7 @@
 // and the extra mouse buttons run (#717). What they do is in
 // common/LinkRouting.cpp and common/PageMouse.cpp. docs/linux.md.
 #include "BrowserWindow.h"
+#include "KeepAbove.h"
 
 using summit::desktop::Browser;
 
@@ -61,6 +62,23 @@ void BrowserWindow::installLinkActions()
     gtk_actionable_set_action_name(GTK_ACTIONABLE(fMainWindowButton), "win.main-window");
     if (auto* header = gtk_widget_get_ancestor(fMenuButton, ADW_TYPE_HEADER_BAR))
         adw_header_bar_pack_end(ADW_HEADER_BAR(header), fMainWindowButton);
+    if (Browser::shared().canKeepAbove) {
+        fKeepAboveButton = gtk_toggle_button_new();
+        gtk_button_set_icon_name(GTK_BUTTON(fKeepAboveButton), "view-pin-symbolic");
+        gtk_widget_set_tooltip_text(fKeepAboveButton, "Keep Above Other Windows");
+        gtk_accessible_update_property(GTK_ACCESSIBLE(fKeepAboveButton), GTK_ACCESSIBLE_PROPERTY_LABEL, "Keep Above Other Windows", -1);
+        g_signal_connect(fKeepAboveButton, "toggled", G_CALLBACK(+[](GtkToggleButton* button, BrowserWindow* self) {
+            if (self->fModel)
+                self->fModel->setKeepAbove(gtk_toggle_button_get_active(button));
+        }), this);
+        if (auto* header = gtk_widget_get_ancestor(fMenuButton, ADW_TYPE_HEADER_BAR))
+            adw_header_bar_pack_end(ADW_HEADER_BAR(header), fKeepAboveButton);
+        // The window manager forgets it while the window is hidden.
+        g_signal_connect_after(fWindow, "map", G_CALLBACK(+[](GtkWidget* window, BrowserWindow* self) {
+            if (self->fModel && self->fModel->keepsAbove())
+                KeepAbove(window, true);
+        }), this);
+    }
     updateSmallWindow();
 }
 
@@ -70,6 +88,10 @@ void BrowserWindow::updateSmallWindow()
         return;
     const bool small = fModel->small();
     gtk_widget_set_visible(fMainWindowButton, small);
+    if (fKeepAboveButton) {
+        gtk_widget_set_visible(fKeepAboveButton, small);
+        gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(fKeepAboveButton), fModel->keepsAbove());
+    }
     if (small) {
         // Room for the address: what the menus have too.
         gtk_widget_set_visible(fBookmark, FALSE);
@@ -78,6 +100,12 @@ void BrowserWindow::updateSmallWindow()
         gtk_widget_add_css_class(fWindow, "summit-small-window");
     }
     g_simple_action_set_enabled(G_SIMPLE_ACTION(g_action_map_lookup_action(G_ACTION_MAP(fWindow), "main-window")), small);
+}
+
+void BrowserWindow::setKeepAbove(bool above)
+{
+    KeepAbove(fWindow, above);
+    updateSmallWindow();
 }
 
 } // namespace summit::gnome

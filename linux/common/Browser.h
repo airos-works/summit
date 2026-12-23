@@ -549,6 +549,9 @@ public:
     virtual void setLocked(bool) { }
     virtual void setWindowState(const std::string&) { }
     virtual void setWindowSize(double width, double height) { }
+    // Above other programs' windows, or no longer (#841; asked only where
+    // Browser::canKeepAbove).
+    virtual void setKeepAbove(bool) { }
     // The bookmarks changed (by an extension, or another window).
     virtual void bookmarksChanged() { }
     // The first closed tab there is: Reopen Closed Tab has something to do.
@@ -1077,6 +1080,9 @@ public:
     // is not small); it is not part of the saved session.
     bool small() const { return fSmall; }
     Window& tabHome();
+    // Whether it stays above other programs' windows (#841).
+    bool keepsAbove() const { return fKeepAbove; }
+    void setKeepAbove(bool);
     // Whether tabs of other may move here (#733).
     bool takesTabsOf(const Window& other) const;
     void setType(const std::string&);
@@ -1116,7 +1122,7 @@ private:
     // nobody has to be asked.
     bool fAskingToClose = false, fCloseAnswered = false;
     bool fRestoring = false; // no page is made (beginRestoring)
-    bool fSmall = false;
+    bool fSmall = false, fKeepAbove = false;
     bool fAttention = false;
     // Compact Mode and Focus Mode (WindowChrome.cpp).
     bool fCompact = false, fFocus = false, fPageFullscreen = false;
@@ -1350,6 +1356,16 @@ public:
     // Makes a window of the interface (shown, with no tabs yet), for
     // extensions' windows.create; set by the interface.
     std::function<Window*(bool isPrivate)> windowFactory;
+    // Whether a window can stay above other programs' (#841): in an X11
+    // session. Wayland has no way to ask for it. The interface says it once.
+    bool canKeepAbove = false;
+    // Preferences shows no row for this one of core's SettingsIndex here.
+    bool settingHidden(std::string_view id) const { return id == "small-windows-above" && !canKeepAbove; }
+    // While windowFactory runs: the window the new one must not be hidden
+    // behind (transient for it), or null.
+    Window* openingOver() const { return fOpeningOver; }
+    // A window opened from front: over it, when front stays above others.
+    Window* openWindowOver(Window* front, bool isPrivate);
     // Opens the Preferences window (the shells set it; MCP preferences show).
     // Opens Preferences, at a page when one is named (air/OS's section ids,
     // "privacy"; the command palette's settings rows, #631; see
@@ -2445,6 +2461,7 @@ private:
     std::string fInspectorAddress;
     uint64_t fNextWindowId = 1000;
     Window* fFocused = nullptr;
+    Window* fOpeningOver = nullptr;
     std::unique_ptr<Extensions> fExtensions;
     std::unique_ptr<Downloads> fDownloads;
     std::unique_ptr<Protections> fProtections;

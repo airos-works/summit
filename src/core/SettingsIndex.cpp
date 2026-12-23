@@ -53,6 +53,7 @@ const std::vector<Setting> kSettings {
     {"pinned-close-field", "When closing a pinned tab", "general", "pinned tabs, pin", All4, "Closing a pinned tab"},
     {"preview-click-field", "Preview links with", "general", "link preview, peek, glance", All4, "Preview a link with"},
     {"pop-ups-tabs", "Open pop-up windows as tabs", "general", "popups, window.open, new window, sized window", D},
+    {"small-windows-above", "Keep small windows above other windows", "general", "always on top, stay on top, float, mini window, pin window", L},
     {"links-outside", "Open links from other applications in", "general", "external links, new window, private window, small window, mini window", L | W},
     {"mouse-gestures", "Mouse gestures", "shortcuts", "gestures, right button, draw, strokes, rocker, mouse buttons, back button, side buttons", All4,
         "Draw gestures with the right button held", "", "", "", "general"},

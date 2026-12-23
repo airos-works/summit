@@ -125,7 +125,8 @@ private:
     {
         fResults->clear();
         const auto typed = text().trimmed();
-        const auto found = settings::Search(typed.toStdString(), settings::kKDE);
+        const auto found = settings::Search(typed.toStdString(), settings::kKDE, 20,
+            [](const settings::Setting& setting) { return !desktop::Browser::shared().settingHidden(setting.id); });
         for (const auto& result : found) {
             auto* item = new QListWidgetItem(kde::text(result.setting->label) + QLatin1Char('\n')
                 + kde::text(settings::SectionName(settings::SectionOn(*result.setting, settings::kKDE))), fResults);

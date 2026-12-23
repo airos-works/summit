@@ -1198,6 +1198,17 @@ not in the saved session. What it opens in a tab goes to
 `Window::tabHome()`, the browser window used last. **Open in Main Window** in
 its bar moves the tab with its page.
 
+**Keep Above Other Windows** in its bar keeps this small window above the
+windows of other programs; "Keep small windows above other windows" in
+Preferences › General (`Profile::smallWindowsAbove`, off) does it for new ones.
+Only an X11 session has them (`Browser::canKeepAbove`): under Wayland a program
+cannot ask for this, so neither the button nor the setting is shown. The window
+menu of the desktop often can (Plasma: More Actions › Keep Above Others; GNOME:
+Always on Top). Small windows and extensions' pop-up windows that are opened
+from such a window are transient for it (`Browser::openWindowOver`), and so is
+the Task Manager; else they would open behind it. A normal browser window
+opens below it, as every other program's does.
+
 ## Mouse gestures and buttons (#717)
 
 `linux/common/PageMouse.cpp` feeds core's recogniser (`MouseGestures.h`) from

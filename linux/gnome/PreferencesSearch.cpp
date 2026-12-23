@@ -126,7 +126,8 @@ void ShowResults(GtkSearchEntry* entry, GtkWidget* stack)
     auto* list = GTK_LIST_BOX(g_object_get_data(G_OBJECT(stack), kResults));
     gtk_list_box_remove_all(list);
     const std::string typed = gtk_editable_get_text(GTK_EDITABLE(entry));
-    const auto found = settings::Search(typed, settings::kGNOME);
+    const auto found = settings::Search(typed, settings::kGNOME, 20,
+        [](const settings::Setting& setting) { return !desktop::Browser::shared().settingHidden(setting.id); });
     for (const auto& result : found) {
         auto* row = adw_action_row_new();
         adw_preferences_row_set_use_markup(ADW_PREFERENCES_ROW(row), FALSE);
