@@ -14,6 +14,7 @@
 #include "core/Profile.h"
 #include "core/ProfileWriter.h"
 #include "core/ScrollChrome.h"
+#include "core/SelectionSearch.h"
 #include "core/Suggest.h"
 #include "core/TabFreezing.h"
 #include "core/TabHygiene.h"
@@ -380,6 +381,7 @@ struct Window {
     void jumpToSelection();
     void findSelection();
     void searchSelection();
+    void searchFor(Tab& from, const std::string& terms);
     // PageTools.cpp. The bars above the page while it is scrolled down
     // (#732): lift is how far they are out of the window, slide on the way.
     scrollchrome::Toolbar scrolled { 88 };
@@ -399,6 +401,12 @@ struct Window {
     void slideBars();
     void stepBars();
     void barsPointer(const MSG&);
+    // The Search button at selected text (#720).
+    HWND searchButton = nullptr;
+    std::string searchText;
+    void showSearchButton(const selectionsearch::Selection&);
+    void hideSearchButton();
+    void pressSearchButton();
     // TranslateText.cpp; text, when given, is translated at once.
     void translateText(const std::string& text = {});
     void translateSelection();

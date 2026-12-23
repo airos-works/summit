@@ -5,6 +5,7 @@
 #include "Palette.h"
 #include "Script.h"
 #include "core/ScrollChrome.h"
+#include "core/SelectionSearch.h"
 #include <WebKit/WKPage.h>
 #include <WebKit/WKScriptMessageRef.h>
 #include <WebKit/WKString.h>
@@ -26,11 +27,12 @@ const auto setScript = engineCall<void (*)(WKUserContentControllerRef, WKStringR
 
 Owned<WKStringRef> text(const char* value) { return adopt(WKStringCreateWithUTF8CString(value)); }
 
-enum Tool : size_t { Scrolling };
+enum Tool : size_t { Scrolling, Selecting };
 }
 
 const PageTools::Script PageTools::scripts[] = {
     { scrollchrome::kWorldName, scrollchrome::kHandlerName, scrollchrome::kScript, scrollchrome::kStopScript, false, &PageTools::scrolled },
+    { selectionsearch::kWorldName, selectionsearch::kHandlerName, selectionsearch::kScript, selectionsearch::kStopScript, true, &PageTools::selected },
 };
 
 PageKind pageKind(const Tab& tab)
@@ -59,6 +61,7 @@ bool PageTools::on(size_t script, PageKind) const
     const auto& profile = fApp.profile;
     switch (script) {
     case Scrolling: return profile.hideToolbarWhileScrolling;
+    case Selecting: return profile.selectionSearchButton;
     default: return false;
     }
 }
@@ -94,8 +97,10 @@ void PageTools::update(Controller& controller, bool again)
 void PageTools::changed()
 {
     for (auto& controller : fControllers) update(controller);
-    if (fApp.profile.hideToolbarWhileScrolling) return;
-    for (const auto& window : fApp.windows) window->showBars();
+    for (const auto& window : fApp.windows) {
+        if (!fApp.profile.hideToolbarWhileScrolling) window->showBars();
+        if (!fApp.profile.selectionSearchButton) window->hideSearchButton();
+    }
 }
 
 void PageTools::message(WKScriptMessageRef message, WKCompletionListenerRef listener, const void* context)
@@ -118,6 +123,12 @@ void PageTools::starting(Tab& tab)
 {
     if (tab.window.tab() != &tab) return;
     tab.window.revealBars();
+    tab.window.hideSearchButton();
+}
+
+void PageTools::gone(Tab& tab)
+{
+    if (tab.window.tab() == &tab) tab.window.hideSearchButton();
 }
 
 // ------------------------------------------------- the toolbar and scrolling
@@ -188,6 +199,7 @@ void Window::slideBars()
 {
     const int target = scrolled.Hidden() ? barsHeight() : 0;
     if (target == lift) return;
+    hideSearchButton();
     BOOL animated = TRUE;
     SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &animated, 0);
     if (!animated || minimized || !IsWindowVisible(hwnd)) return placeBars(target);
@@ -217,5 +229,125 @@ void Window::barsPointer(const MSG& msg)
 {
     if ((msg.message != WM_MOUSEMOVE && msg.message != WM_NCMOUSEMOVE) || !scrolled.Hidden() || !pointerAtBars()) return;
     if (scrolled.SetNeeded(true)) slideBars();
+}
+
+// --------------------------------------------- the Search button at a selection
+
+namespace {
+constexpr UINT_PTR kSearchButton = 0x53656c;
+
+void paintSearchButton(HWND button, HDC dc, const Window& window)
+{
+    RECT area;
+    GetClientRect(button, &area);
+    const auto colors = window.colors();
+    const auto state = GetWindowLongPtrW(button, GWLP_USERDATA);
+    const Painter painter { dc };
+    SetBkMode(dc, TRANSPARENT);
+    HIGHCONTRASTW contrast { sizeof(contrast) };
+    const bool high = SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(contrast), &contrast, 0) && (contrast.dwFlags & HCF_HIGHCONTRASTON);
+    painter.fill(area, high ? GetSysColor(COLOR_BTNTEXT) : mix(colors.bar, colors.ink, 28));
+    InflateRect(&area, -window.px(1), -window.px(1));
+    painter.fill(area, high ? GetSysColor(state ? COLOR_HIGHLIGHT : COLOR_BTNFACE) : state ? colors.over : colors.input);
+    const auto ink = high ? GetSysColor(state ? COLOR_HIGHLIGHTTEXT : COLOR_BTNTEXT) : colors.ink;
+    painter.text({ area.left + window.px(8), area.top, area.left + window.px(28), area.bottom }, window.icons, high ? ink : colors.accent, L"\uE721");
+    painter.text({ area.left + window.px(34), area.top, area.right - window.px(10), area.bottom }, window.smallFont, ink, L"Search", DT_LEFT);
+}
+
+LRESULT CALLBACK searchButtonProc(HWND button, UINT msg, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR data)
+{
+    auto& window = *reinterpret_cast<Window*>(data);
+    auto inside = [&](LPARAM at) {
+        RECT area;
+        GetClientRect(button, &area);
+        return PtInRect(&area, { GET_X_LPARAM(at), GET_Y_LPARAM(at) });
+    };
+    auto over = [&](bool on) {
+        if (bool(GetWindowLongPtrW(button, GWLP_USERDATA)) == on) return;
+        SetWindowLongPtrW(button, GWLP_USERDATA, on);
+        InvalidateRect(button, nullptr, FALSE);
+    };
+    switch (msg) {
+    // It never takes the focus: the page would lose its selection.
+    case WM_MOUSEACTIVATE: return MA_NOACTIVATE;
+    case WM_SETFOCUS:
+        if (w) SetFocus(reinterpret_cast<HWND>(w));
+        return 0;
+    case WM_LBUTTONDOWN: SetCapture(button); return 0;
+    case WM_LBUTTONUP:
+        if (GetCapture() != button) return 0;
+        ReleaseCapture();
+        if (inside(l)) window.pressSearchButton();
+        return 0;
+    case BM_CLICK: window.pressSearchButton(); return 0;
+    case WM_MOUSEMOVE: {
+        over(inside(l));
+        TRACKMOUSEEVENT tracking { sizeof(tracking), TME_LEAVE, button };
+        TrackMouseEvent(&tracking);
+        return 0;
+    }
+    case WM_MOUSELEAVE: over(false); return 0;
+    case WM_SETCURSOR: SetCursor(LoadCursorW(nullptr, IDC_HAND)); return TRUE;
+    case WM_ERASEBKGND: return 1;
+    case WM_PRINTCLIENT: paintSearchButton(button, reinterpret_cast<HDC>(w), window); return 0;
+    case WM_PAINT: {
+        PAINTSTRUCT paint;
+        paintSearchButton(button, BeginPaint(button, &paint), window);
+        EndPaint(button, &paint);
+        return 0;
+    }
+    case WM_NCDESTROY: RemoveWindowSubclass(button, searchButtonProc, kSearchButton); break;
+    }
+    return DefSubclassProc(button, msg, w, l);
+}
+}
+
+void PageTools::selected(Tab& tab, const std::string& said, WKFrameInfoRef)
+{
+    auto& window = tab.window;
+    if (window.tab() != &tab) return;
+    const auto selection = selectionsearch::ParseMessage(said);
+    if (!selection || window.finding || window.minimized || window.asking || tab.popped || GetForegroundWindow() != window.hwnd) return window.hideSearchButton();
+    window.showSearchButton(*selection);
+}
+
+void Window::showSearchButton(const selectionsearch::Selection& selection)
+{
+    RECT page;
+    if (!tab()->child || !GetWindowRect(tab()->child, &page)) return hideSearchButton();
+    auto dc = GetDC(hwnd);
+    const int wide = px(48) + Painter { dc }.width(smallFont, L"Search"), high = px(32);
+    ReleaseDC(hwnd, dc);
+    const double scale = dpi / 96.;
+    const auto place = selectionsearch::Place(selection, (page.right - page.left) / scale, (page.bottom - page.top) / scale, wide / scale, high / scale);
+    if (!place) return hideSearchButton();
+    const auto name = L"Search for “" + summit::win::wide(selectionsearch::Shortened(selection.text)) + L"”";
+    if (!searchButton) {
+        searchButton = CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, L"BUTTON", name.c_str(), WS_POPUP | BS_OWNERDRAW, 0, 0, 0, 0, hwnd, nullptr, GetModuleHandleW(nullptr), nullptr);
+        if (!searchButton) return;
+        SetWindowSubclass(searchButton, searchButtonProc, kSearchButton, reinterpret_cast<DWORD_PTR>(this));
+        const DWORD corner = 2; // DWMWCP_ROUND, Windows 11
+        DwmSetWindowAttribute(searchButton, 33, &corner, sizeof(corner));
+    } else SetWindowTextW(searchButton, name.c_str());
+    searchText = selection.text;
+    SetWindowPos(searchButton, HWND_TOP, page.left + int(place->x * scale), page.top + int(place->y * scale), wide, high, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    InvalidateRect(searchButton, nullptr, FALSE);
+}
+
+void Window::hideSearchButton()
+{
+    searchText.clear();
+    if (searchButton) DestroyWindow(std::exchange(searchButton, nullptr));
+}
+
+void Window::pressSearchButton()
+{
+    // Not inside the button's own message: it goes.
+    onMain([id = tab() ? tab()->id : 0, terms = std::exchange(searchText, {})] {
+        auto* tab = tabWithID(id);
+        if (!tab || tab->window.closing || terms.empty()) return;
+        tab->window.hideSearchButton();
+        tab->window.searchFor(*tab, terms);
+    });
 }
 }

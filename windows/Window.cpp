@@ -242,6 +242,7 @@ void Window::select(size_t index)
         if (fullscreenTab) toggleFullscreen();
         if (finding) showFind(false);
     }
+    hideSearchButton();
     showBars();
     if (preview.frame && tabs[index]->id != preview.source) closePreview();
     active = index;
@@ -363,6 +364,7 @@ void Window::showFind(bool on)
 {
     if (on && !tab()->page) return;
     showBars();
+    hideSearchButton();
     finding = on;
     if (on && fullscreen) toggleFullscreen();
     ShowWindow(find, on ? SW_SHOW : SW_HIDE);
@@ -436,6 +438,7 @@ void Window::toggleFullscreen()
     }
     hideFullscreenHint();
     showBars();
+    hideSearchButton();
     fullscreen = !fullscreen;
     if (fullscreen) {
         dismiss();
@@ -462,6 +465,7 @@ void Window::command(unsigned id)
     if (!tab() || closing) return;
     auto page = tab()->page;
     auto& profile = app.profile;
+    hideSearchButton();
     // What opens at the bars, or shows there, brings them back.
     if (lift && (id == Star || id == Menu || id == TabList || id == BookmarksMenu || id == HistoryMenu || id == ExtensionMenu || id == TorMenu || id == TranslateMenu)) showBars();
     if (compact)
@@ -722,6 +726,12 @@ bool Window::handle(MSG& msg)
 {
     if (!tab() || closing) return false;
     if (lift) barsPointer(msg);
+    if (searchButton && msg.hwnd != searchButton) {
+        const bool pressed = msg.message == WM_LBUTTONDOWN || msg.message == WM_RBUTTONDOWN || msg.message == WM_MBUTTONDOWN || msg.message == WM_NCLBUTTONDOWN || msg.message == WM_POINTERDOWN;
+        const bool key = (msg.message == WM_KEYDOWN || msg.message == WM_SYSKEYDOWN) && (msg.wParam == VK_ESCAPE || msg.wParam == VK_APPS || msg.wParam == VK_F10);
+        if (pressed || key) hideSearchButton();
+        if (key && msg.wParam == VK_ESCAPE) return true;
+    }
     if (msg.message == WM_LBUTTONUP || msg.message == WM_MBUTTONUP)
         lastClick = { GetTickCount64(), msg.message == WM_MBUTTONUP, GetKeyState(VK_CONTROL) < 0, GetKeyState(VK_SHIFT) < 0, GetKeyState(VK_MENU) < 0 };
     // A click in another pane goes to it, and then to its page.
@@ -895,6 +905,7 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
         return 0;
     case WM_DPICHANGED: {
         showBars();
+        hideSearchButton();
         dpi = HIWORD(w);
         theme();
         RECT frame = *reinterpret_cast<RECT*>(l);
@@ -958,6 +969,7 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
         break;
     case WM_SIZE:
         if (!address || closing) break;
+        hideSearchButton();
         if (minimized != (w == SIZE_MINIMIZED)) {
             minimized = w == SIZE_MINIMIZED;
             showPages();
@@ -966,6 +978,7 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
         return 0;
     case WM_MOVE:
         dismiss();
+        hideSearchButton();
         layoutPreview();
         break;
     case WM_EXITSIZEMOVE:
@@ -984,6 +997,8 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
     case WM_ACTIVATE:
         if (!LOWORD(w)) {
             dismiss();
+            // A screen reader that presses it may activate it first.
+            if (!searchButton || reinterpret_cast<HWND>(l) != searchButton) hideSearchButton();
             endCycle(true);
             // Its own buttons take the focus for a moment.
             if (card && !card->focused() && reinterpret_cast<HWND>(l) != card->hwnd()) closeCard();
@@ -1180,6 +1195,7 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
         if (app.extensions) app.extensions->closed(*this);
         fullscreenTab = nullptr;
         hideFullscreenHint();
+        hideSearchButton();
         hideDropPanel();
         media.reset();
         card.reset();

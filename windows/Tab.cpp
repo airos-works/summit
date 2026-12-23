@@ -42,6 +42,7 @@ void Tab::release()
     freezer.Reset();
     if (!page) return;
     if (window.app.pip) window.app.pip->gone(*this);
+    if (window.app.tools) window.app.tools->gone(*this);
     if (window.app.translation) window.app.translation->gone(*this);
     if (window.app.sync && !window.privateMode) window.app.sync->detach(*this);
     WKPageSetPageStateClient(page, nullptr);
@@ -341,6 +342,7 @@ void Tab::setZoom(double value)
 {
     if (!page) return;
     zoom = std::clamp(value, kMinimumZoom, kMaximumZoom);
+    if (window.tab() == this) window.hideSearchButton();
     if (window.app.profile.zoomTextOnly) WKPageSetPageAndTextZoomFactors(page, 1, zoom);
     else WKPageSetPageAndTextZoomFactors(page, zoom, 1);
 }
@@ -492,7 +494,10 @@ void Tab::fail(WKErrorRef reason)
     } else error = L"The web process stopped. Reload to try again.";
     if (error.empty()) error = L"Check the address and your internet connection.";
     failed = true;
-    if (window.tab() == this) window.showBars();
+    if (window.tab() == this) {
+        window.showBars();
+        window.hideSearchButton();
+    }
     record.title = "Page unavailable";
     show(false);
     if (window.onScreen(*this)) window.invalidate();

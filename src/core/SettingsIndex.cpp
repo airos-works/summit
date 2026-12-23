@@ -36,7 +36,7 @@ const std::vector<Setting> kSettings {
         "Keep running after the last window closes, for notifications from sites"},
     {"recent-tabs", "Cycle through recently used tabs with Ctrl+Tab", "general", "tab switching, recent order, mru", All4},
     {"tab-switcher", "Show cards of the tabs while Ctrl+Tab is held", "general", "tab switcher, thumbnails, previews, ctrl tab", All4},
-    {"selection-search", "Show a Search button at selected text", "general", "highlight, selection, quick search, popup button", D, "", "", "", "", "browsing"},
+    {"selection-search", "Show a Search button at selected text", "general", "highlight, selection, quick search, popup button", All4, "", "", "", "", "browsing"},
     {"auto-picture", "Move playing videos to Picture in Picture when leaving their tab", "general", "automatic picture in picture, pip, floating video, video call", D, "", "", "", "", "browsing"},
     {"video-codecs", "Video codecs", "general", "h264, h.264, hevc, h265, openh264, ffmpeg, install codecs, black video, video does not play", L, "", "", "", "", "browsing"},
     {"video-help", "Show help on videos that cannot be played", "general", "codecs, h264, hevc, video message, black video", L, "", "", "", "", "browsing"},

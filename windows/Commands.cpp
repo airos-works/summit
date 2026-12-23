@@ -2,6 +2,7 @@
 #include "DeviceTabs.h"
 #include "Import.h"
 #include "LiveFolders.h"
+#include "PageTools.h"
 #include "PictureInPicture.h"
 #include "Preferences.h"
 #include "Script.h"
