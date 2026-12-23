@@ -172,7 +172,8 @@ the strip is `src/core/TabStrip`.
   click is passed on when it is released.
 * **Jump to selection**, **Use selection for find** and **E-mail page address** are in the Page menu and among the
   commands of the address field, and can have keys. **Search with** the window's own search engine is in
-  the menu of selected text. Pop-up windows always open as tabs on Windows (#740).
+  the menu of selected text. Typing "wheel" in the address field also finds the switch for the wheel zoom. Pop-up
+  windows always open as tabs on Windows, so there is no switch for them (#740).
 * Files and links dropped on the window open in new tabs, in the strip where they are dropped. A `.crx` or `.xpi`
   package starts the extension manager's install question (#734). Pages do not get files dropped on them yet: the
   engine's Windows port has no drag and drop.

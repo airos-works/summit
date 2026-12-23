@@ -6,6 +6,7 @@
 #include "Script.h"
 #include "Translation.h"
 #include "core/Commands.h"
+#include "core/SettingsIndex.h"
 #include "core/PageLinks.h"
 #include "core/LinkPrivacy.h"
 #include "core/Shortcuts.h"
@@ -176,12 +177,17 @@ bool Window::available(std::string_view id) const
     if (id == "next-pane" || id == "previous-pane") return shownTiling();
     if (id == "extensions") return !privateMode && app.extensions;
     if (commands::IsSettings(*command)) return !preferencePageFor(commands::Section(*command)).empty();
+    if (commands::IsSetting(*command)) {
+        const auto* setting = settings::Find(commands::SettingID(*command));
+        return setting && (setting->platforms & settings::kWindows);
+    }
     return commandNumber(id) != 0;
 }
 
 void Window::runCommand(std::string_view id)
 {
-    if (id.starts_with("settings:")) showPreferences(preferencePageFor(id.substr(9)));
+    if (const auto* found = commands::Find(id); found && commands::IsSetting(*found)) showPreferences({}, commands::SettingID(*found));
+    else if (id.starts_with("settings:")) showPreferences(preferencePageFor(id.substr(9)));
     else if (auto number = commandNumber(id)) command(number);
 }
 
