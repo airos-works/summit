@@ -11260,7 +11260,11 @@ void BrowserWindow::WebKitStateChanged(const BMessage& message)
             tab->drmKeySystem.clear();
             tab->pipToken.clear();
             tab->ResetMedia();
-            if (tab->id == fSelected) RefreshNoticeBar();
+            if (tab->id == fSelected) {
+                // The link under the pointer belonged to the page that goes.
+                fHoveredLink.clear();
+                RefreshNoticeBar();
+            }
         }
         tab->loadGeneration = generation;
         fAutoPipControl.PageGone(uint64_t(tab->id));
@@ -11338,6 +11342,11 @@ void BrowserWindow::WebKitStateChanged(const BMessage& message)
         tab->readerActive = !tab->readerURL.empty() && tab->readerURL == value;
         const std::string before = tab->url;
         tab->url = StoredURL(value);
+        // Pointed at after the load began, on the page that is gone now. (A
+        // page that only changes its own address keeps its links.)
+        if (bool loading = false; tab->id == fSelected && tab->url != before
+            && message.FindBool("loading", &loading) == B_OK && loading)
+            fHoveredLink.clear();
         UpdateBookmarkQueryLocation(*tab, value);
         ApplySiteZoom(*tab);
         if (const std::string host = linkprivacy::HostOf(tab->url);
