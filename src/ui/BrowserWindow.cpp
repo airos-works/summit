@@ -5519,7 +5519,13 @@ void BrowserWindow::ScheduleSessionSave(uint32 what)
 // background (#621). The pulse runs only while there is a caret to blink.
 void BrowserWindow::UpdatePulse()
 {
-    const bigtime_t wanted = IsActive() && dynamic_cast<BTextView*>(CurrentFocus()) ? 500000 : 0;
+    bool needed = IsActive() && dynamic_cast<BTextView*>(CurrentFocus());
+#if SUMMIT_MODERN_WEBKIT
+    // The mobile view's Sync page follows Sync with it, also while the window
+    // that asks for the keyring is the active one (#768).
+    needed |= fMobileUI.syncBody != nullptr;
+#endif
+    const bigtime_t wanted = needed ? 500000 : 0;
     if (PulseRate() != wanted) SetPulseRate(wanted);
 }
 

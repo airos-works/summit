@@ -258,7 +258,9 @@ private:
         }
         if (fWaiting) {
             fForm->AddNote(kKeyringQuestion);
-            fForm->AddButton("Show Question", new BMessage(kShowQuestion), B_ACTION_DEFAULT);
+            auto* button = fForm->AddButton("Show Question", new BMessage(kShowQuestion), B_ACTION_DEFAULT);
+            button->SetExplicitMinSize(BSize(B_SIZE_UNSET, TargetSize()));
+            button->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, TargetSize()));
         }
         fForm->Content()->GroupLayout()->AddItem(BSpaceLayoutItem::CreateGlue(), 1000);
         GroupLayout()->AddView(fForm);
