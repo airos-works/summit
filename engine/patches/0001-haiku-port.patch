@@ -155498,7 +155498,7 @@ index 0000000000000000000000000000000000000000..946467899244c474c799b24fb0d97651
 +
 +#endif
 diff --git a/Source/WebKit/NetworkProcess/NetworkSession.cpp b/Source/WebKit/NetworkProcess/NetworkSession.cpp
-index 2fa35eaa9aa4006df9e84e3173942e1ee34d9994..f1ebd58a71656e9f9b67a68addf3943a2222a509 100644
+index 2fa35eaa9aa4006df9e84e3173942e1ee34d9994..e4aeb0580225534fec556d83b806428520a2115b 100644
 --- a/Source/WebKit/NetworkProcess/NetworkSession.cpp
 +++ b/Source/WebKit/NetworkProcess/NetworkSession.cpp
 @@ -86,6 +86,10 @@
@@ -155553,7 +155553,48 @@ index 2fa35eaa9aa4006df9e84e3173942e1ee34d9994..f1ebd58a71656e9f9b67a68addf3943a
      for (auto& loader : std::exchange(m_keptAliveLoads, { }))
          loader->abort();
  }
-@@ -1228,6 +1252,9 @@ void NetworkSession::setInspectionForServiceWorkersAllowed(bool inspectable)
+@@ -427,6 +451,24 @@ void NetworkSession::destroyPrivateClickMeasurementStore(CompletionHandler<void(
+     m_privateClickMeasurement->destroyStoreForTesting(WTF::move(completionHandler));
+ }
+ 
++#if USE(SUMMIT)
++// The statistics store sends these limits from its own queue once it has opened its database, and a page restored at
++// start-up can set cookies before that (Summit #784). These are the store's defaults; it sends them again. Nothing
++// removed them when tracking prevention was turned off: they stayed until the process ended.
++static void setAgeCaps(NetworkStorageSession& storageSession, bool trackingPreventionEnabled, bool scriptWrittenStorageRemovalEnabled)
++{
++    if (!trackingPreventionEnabled) {
++        storageSession.setAgeCapForClientSideCookies(std::nullopt, NetworkStorageSession::ShouldCapAllClientSideCookies::No);
++        storageSession.resetCacheMaxAgeCapForPrevalentResources();
++        return;
++    }
++
++    constexpr Seconds ageCap = 24_h * 7;
++    storageSession.setAgeCapForClientSideCookies(ageCap, scriptWrittenStorageRemovalEnabled ? NetworkStorageSession::ShouldCapAllClientSideCookies::Yes : NetworkStorageSession::ShouldCapAllClientSideCookies::No);
++    storageSession.setCacheMaxAgeCapForPrevalentResources(ageCap);
++}
++#endif
++
+ void NetworkSession::setTrackingPreventionEnabled(bool enabled)
+ {
+     ASSERT(!m_isInvalidated);
+@@ -436,8 +478,14 @@ void NetworkSession::setTrackingPreventionEnabled(bool enabled)
+ 
+     RELEASE_LOG(Storage, "%p - NetworkSession::setTrackingPreventionEnabled: sessionID=%" PRIu64 ", enabled=%d", this, m_sessionID.toUInt64(), enabled);
+ 
+-    if (auto* storageSession = networkStorageSession())
++    if (auto* storageSession = networkStorageSession()) {
+         storageSession->setTrackingPreventionEnabled(enabled);
++#if USE(SUMMIT)
++        // As in the store: ephemeral sessions have none.
++        if (!m_sessionID.isEphemeral())
++            setAgeCaps(*storageSession, enabled, m_scriptWrittenStorageRemovalEnabled);
++#endif
++    }
+     if (!enabled) {
+         destroyResourceLoadStatistics([] { });
+         return;
+@@ -1228,6 +1276,9 @@ void NetworkSession::setInspectionForServiceWorkersAllowed(bool inspectable)
  void NetworkSession::setPersistedDomains(HashSet<WebCore::RegistrableDomain>&& domains)
  {
      m_persistedDomains = WTF::move(domains);
