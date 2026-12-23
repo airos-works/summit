@@ -58,6 +58,10 @@ int main()
         Saved(profile, path);
         std::string error;
         Expect(Profile::Load(path, error).h264NoticeOff, "OpenH264 not offered again");
+        // Help on videos without a codec: on until switched off.
+        Expect(profile.videoHelp && Profile::Load(path, error).videoHelp, "help on videos");
+        profile.videoHelp = false;
+        Expect(Saved(profile, path)["videoHelp"] == false && !Profile::Load(path, error).videoHelp, "no help on videos");
     }
 
     // Use Recommended Settings: only setupDone changes.

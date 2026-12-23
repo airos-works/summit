@@ -1,13 +1,50 @@
 // Preferences › General › Browsing: the tools of common/PageTools.cpp (#719,
-// #720, #732, #739). docs/linux.md.
+// #720, #732, #739), and the video codecs (common/VideoCodecs.h). docs/linux.md.
 #include "BrowserWindow.h"
 
 #include <QCheckBox>
+#include <QDialog>
 #include <QFormLayout>
+#include <QHBoxLayout>
+#include <QLabel>
+#include <QPushButton>
 
 using summit::desktop::Browser;
 
 namespace summit::kde {
+
+// What this computer plays, with the button that installs what is missing.
+static void addVideoCodecRow(QWidget* parent, QFormLayout* form)
+{
+    auto* row = new QWidget(parent);
+    auto* layout = new QHBoxLayout(row);
+    layout->setContentsMargins(0, 0, 0, 0);
+    auto* status = new QLabel(row);
+    status->setWordWrap(true);
+    auto* install = new QPushButton(QStringLiteral("Install…"), row);
+    auto* help = new QPushButton(QStringLiteral("Help"), row);
+    help->setToolTip(QStringLiteral("Video codecs on Linux, at summitbrowser.works"));
+    layout->addWidget(status, 1);
+    layout->addWidget(install);
+    layout->addWidget(help);
+    QObject::connect(install, &QPushButton::clicked, row, [] { Browser::shared().videoCodecs().install(); });
+    QObject::connect(help, &QPushButton::clicked, row, [row] {
+        // The page opens in the window under Preferences.
+        if (auto* dialog = qobject_cast<QDialog*>(row->window()))
+            dialog->close();
+        Browser::shared().videoCodecs().openHelp();
+    });
+    auto show = [status, install] {
+        const auto& codecs = Browser::shared().videoCodecs();
+        status->setText(QString::fromStdString(codecs.status()));
+        install->setVisible(codecs.canInstall());
+    };
+    form->addRow(QStringLiteral("Video codecs:"), row);
+    show();
+    const int watch = Browser::shared().videoCodecs().watch(show);
+    QObject::connect(row, &QObject::destroyed, [watch] { Browser::shared().videoCodecs().unwatch(watch); });
+    Browser::shared().videoCodecs().check();
+}
 
 void addPageToolRows(QWidget* parent, QFormLayout* form)
 {
@@ -32,6 +69,9 @@ void addPageToolRows(QWidget* parent, QFormLayout* form)
     add(QStringLiteral("Dark pages"),
         QStringLiteral("With dark colours, sites without a dark version of their own are shown dark. View > Dark Page on This Site has exceptions."),
         [](Profile& profile) -> bool& { return profile.darkPages.enabled; });
+    add(QStringLiteral("Show help on videos that cannot be played"), QStringLiteral("When this computer has no codec for them."),
+        [](Profile& profile) -> bool& { return profile.videoHelp; });
+    addVideoCodecRow(parent, form);
 }
 
 } // namespace summit::kde

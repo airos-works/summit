@@ -866,6 +866,9 @@ void ShowPreferences(GtkApplication* application, const std::string& page)
 
 int main(int argc, char** argv)
 {
+    // The process that looks for video decoders (VideoCodecs.h).
+    if (argc > 1 && !strcmp(argv[1], "--video-codecs"))
+        return summit::desktop::PrintVideoCodecs();
     // The MCP profile tool's helper for Summit's own process (Profiler.h).
     if (argc > 1 && !strcmp(argv[1], "--mcp-profile"))
         return summit::desktop::profiler::HelperMain(argc, argv);

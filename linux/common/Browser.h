@@ -43,6 +43,7 @@
 #include "common/Pages.h"
 #include "common/WebApps.h"
 #include "common/Passkeys.h"
+#include "common/VideoCodecs.h"
 #include "common/Vpn.h"
 #include "common/Passwords.h"
 #include "common/Protections.h"
@@ -1514,12 +1515,9 @@ public:
     // turned on or off.
     void vpnChanged(bool exitChanged);
     void vpnSettingsChanged();
-    // H.264 (VideoCodecs.cpp): where the system's OpenH264 is a stand-in that
-    // plays nothing and no other decoder is there, a normal window offers to
-    // install the real one, once per start.
-    void offerH264();
-    void showH264Notice();
-    void installOpenH264();
+    // Missing video codecs: what is said, and installing them.
+    VideoCodecs& videoCodecs() { return *fVideoCodecs; }
+    // A window to say something about this computer in (VideoCodecs.cpp).
     WindowDelegate* noticeWindow();
     // The network lock (#419): why loading is paused, or empty; going on
     // without the VPN (the paused page's button).
@@ -2388,6 +2386,7 @@ private:
     std::unique_ptr<ElementPicker> fElementPicker;
     std::unique_ptr<PictureInPicture> fPictureInPicture;
     std::unique_ptr<PageTools> fPageTools;
+    std::unique_ptr<VideoCodecs> fVideoCodecs;
     // Notification permissions: what the engine's processes know, and this
     // run's answers that were not saved (origin, allowed).
     std::map<std::string, bool> fAppliedNotificationPermissions;
@@ -2399,7 +2398,6 @@ private:
     std::unique_ptr<McpService> fMcp;
     bool fFirstRunPending = false;
     bool fFirstRunShown = false;
-    bool fH264Asked = false; // offerH264
     std::string fFirstRunSkip;
     GFileMonitor* fProfilesMonitor = nullptr;
     std::unique_ptr<WebApps> fWebApps;

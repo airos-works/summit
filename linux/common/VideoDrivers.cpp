@@ -87,6 +87,28 @@ void SetRanks(std::string ranks)
     g_setenv("GST_PLUGIN_FEATURE_RANK", ranks.c_str(), TRUE);
 }
 
+constexpr const char* kStandInRanks = "openh264dec:NONE,openh264enc:NONE";
+
+// Takes the elements of a stand-in OpenH264 out, or a decision about them
+// that this process inherited and that no longer holds. True for a stand-in.
+bool SetOpenH264Ranks()
+{
+    if (const char* set = g_getenv("GST_PLUGIN_FEATURE_RANK")) {
+        std::string ranks = set;
+        if (const auto at = ranks.find(kStandInRanks); at != std::string::npos) {
+            const auto end = at + strlen(kStandInRanks);
+            ranks.erase(at, end - at + (ranks[end] == ','));
+            g_setenv("GST_PLUGIN_FEATURE_RANK", ranks.c_str(), TRUE);
+        }
+    }
+    if (!OpenH264IsStandIn())
+        return false;
+    SetRanks(kStandInRanks);
+    return true;
+}
+
+} // namespace
+
 // This program runs from an AppImage (linux/data/AppRun sets APPDIR, which
 // programs started from it inherit: only one inside it counts).
 bool InAppImage()
@@ -98,8 +120,6 @@ bool InAppImage()
     const std::string prefix = std::string(dir) + "/";
     return program && g_str_has_prefix(program, prefix.c_str());
 }
-
-} // namespace
 
 bool OpenH264IsStandIn()
 {
@@ -126,28 +146,33 @@ bool OpenH264IsStandIn()
     return standIn;
 }
 
-bool HasH264Decoder()
+summit::videocodecs::Codecs FindVideoDecoders()
 {
+    summit::videocodecs::Codecs codecs;
+    UseOwnGStreamerRegistry();
+    SetOpenH264Ranks();
     if (!gst_init_check(nullptr, nullptr, nullptr))
-        return false;
+        return codecs; // nothing plays: not a matter of codecs
     GList* decoders = gst_element_factory_list_get_elements(
         GST_ELEMENT_FACTORY_TYPE_DECODER | GST_ELEMENT_FACTORY_TYPE_MEDIA_VIDEO, GST_RANK_MARGINAL);
-    GstCaps* caps = gst_caps_new_empty_simple("video/x-h264");
-    GList* h264 = gst_element_factory_list_filter(decoders, caps, GST_PAD_SINK, FALSE);
-    const bool found = h264;
-    gst_plugin_feature_list_free(h264);
+    auto has = [decoders](const char* format) {
+        GstCaps* caps = gst_caps_from_string(format);
+        GList* found = gst_element_factory_list_filter(decoders, caps, GST_PAD_SINK, FALSE);
+        gst_caps_unref(caps);
+        const bool any = found;
+        gst_plugin_feature_list_free(found);
+        return any;
+    };
+    codecs = { has("video/x-h264"), has("video/x-h265"), has("video/mpeg, mpegversion=(int)4") };
     gst_plugin_feature_list_free(decoders);
-    gst_caps_unref(caps);
-    return found;
+    return codecs;
 }
 
 void ConfigureVideoForDisplay(WPEDisplay* display)
 {
     UseOwnGStreamerRegistry();
-    if (OpenH264IsStandIn()) {
-        SetRanks("openh264dec:NONE,openh264enc:NONE");
+    if (SetOpenH264Ranks())
         g_message("Summit: the OpenH264 library is a stand-in that plays nothing (noopenh264): not used for H.264");
-    }
 
     WPEDRMDevice* device = display ? wpe_display_get_drm_device(display) : nullptr;
     if (!device)

@@ -253,13 +253,8 @@ hardware where the machine can:
   plays H.264: on a Framework laptop (Fedora 45, Radeon 840M) Reddit's
   videos ran over a black picture. Summit asks the library for a decoder
   when it starts (`OpenH264IsStandIn`, `linux/common/VideoDrivers.cpp`)
-  and leaves a stub out, so sites that also have VP9 or AV1 send those. If
-  no other decoder for H.264 is there (the graphics card's, libav's), a
-  window says so once per start, with **Install OpenH264** (the system asks
-  for the password, then runs `dnf install openh264`) and **Don't Show
-  Again** (`linux/common/VideoCodecs.cpp`). `sudo dnf install openh264`
-  does the same: Cisco's library, from the `fedora-cisco-openh264`
-  repository that Fedora enables. Start Summit again afterwards.
+  and leaves a stub out, so sites that also have VP9 or AV1 send those. What
+  is still missing is said, and can be installed: [Video codecs](#video-codecs).
 - **Video on nouveau** (NVIDIA cards without NVIDIA's driver): frames reach
   the engine in GL memory, not as DMA-BUFs, because software-decoded frames in
   system-memory DMA-BUFs (GStreamer's udmabuf) show as garbage, seconds late.
@@ -1663,6 +1658,49 @@ The busy-tab notice, Window (GNOME main menu, KDE Tools) › Task Manager
 (`notify::is-web-process-responsive`: Wait / End This Page) are described in
 [task-manager.md](task-manager.md); processes are read from
 `/proc/<pid>/stat` and `statm` (`linux/common/TaskManager.cpp`).
+
+## Video codecs
+
+Added 23 December 2026. Codecs come from the distribution, and some do not
+have all of them. `linux/common/VideoCodecs.cpp` asks GStreamer, in a process
+of its own (`summit-gnome --video-codecs`, two seconds after the start and
+when Preferences open), for decoders of H.264, HEVC and MPEG-4 Part 2, which
+stands for FFmpeg's. Where one is missing:
+
+- **On the video.** A page script in an isolated world
+  (`src/core/VideoCodecHelp.cpp`) finds videos that show nothing: without a
+  source they can use, with sound but no picture, or waiting for a Media
+  Source that stays empty. It looks into open shadow trees too, where Reddit's
+  player is. The message says which codec is needed when the page names it,
+  and "probably" otherwise; it has **Install Codecs…** when the
+  distribution's own repositories have it, and **How to Fix This**. Dead
+  links, blocked addresses, sound files and encrypted videos get none. With
+  H.264 there, only plain files are looked at, not Media Source players,
+  which fail for other reasons. Players in closed shadow trees, and sites
+  that show a text of their own instead of a video, are not seen.
+- **In a bar**, once per start, when H.264 is missing, until **Don't Show
+  Again**.
+- **In Preferences › General › Browsing**: Video codecs, with what this
+  computer plays, **Install…** and **Help**; and a switch for the message on
+  videos (`videoHelp` in the profile).
+
+Installing runs the package manager with `pkexec`: the system asks for the
+password and shows the command. Fedora: `dnf -y install openh264
+gstreamer1-plugin-openh264 gstreamer1-plugin-libav` (Cisco's library, from
+the `fedora-cisco-openh264` repository that Fedora enables). Debian, Ubuntu
+and what is made from them: `apt-get update`, then `apt-get install
+gstreamer1.0-libav gstreamer1.0-plugins-bad`. Success is what a new
+`--video-codecs` finds, not the exit status. Web processes keep the decoders
+they started with, so Summit has to be started again. There is no button on
+image-based Fedora, in the AppImage (it has codecs of its own) and elsewhere;
+nor for HEVC on Fedora, which only RPM Fusion has. **How to Fix This** and
+**Help** open <https://summitbrowser.works/linux-codecs/> at the system's part.
+
+Do not suggest `dnf swap mesa-va-drivers mesa-va-drivers-freeworld`: on
+Fedora 44 and 45 it removed `mesa-dri-drivers` and `mesa-libgbm` in a
+container. `dnf install mesa-va-drivers-freeworld` did not.
+
+Tests: `tests/VideoCodecHelpTests.cpp`, `tools/test-video-codec-help.mjs`.
 
 ## Debugging tools (MCP server)
 

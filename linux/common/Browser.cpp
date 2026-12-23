@@ -2205,6 +2205,7 @@ std::string Browser::open(WPEDisplay* display)
     fTranslation = std::make_unique<Translation>(*this);
     fElementPicker = std::make_unique<ElementPicker>(*this);
     fPictureInPicture = std::make_unique<PictureInPicture>(*this);
+    fVideoCodecs = std::make_unique<VideoCodecs>(*this);
     fPageTools = std::make_unique<PageTools>(*this);
     if (fAutomation)
         startAutomation();
@@ -3236,7 +3237,7 @@ Window& Browser::newWindow(bool isPrivate, WindowDelegate* delegate, bool tor)
     if (windowCreated)
         windowCreated();
     if (!isPrivate && !tor)
-        offerH264();
+        videoCodecs().start();
     // First-run setup (#647): over the first window, once it is built.
     if (fFirstRunPending && !fFirstRunShown && delegate) {
         fFirstRunShown = true;
