@@ -3,6 +3,7 @@
 #include "Extensions.h"
 #include "Menu.h"
 #include "PageTools.h"
+#include "ReplaceBar.h"
 #include "PictureInPicture.h"
 #include "Sync.h"
 #include "Translation.h"
@@ -439,6 +440,7 @@ void Tab::committed()
     applyDark();
     readerActive = std::exchange(readerLoading, false);
     if (window.app.translation) window.app.translation->committed(*this);
+    if (window.replacing && window.tab() == this) window.replacing->start();
     applySiteMute();
     readerAvailable = false;
     if (readerShown != record.url) readerShown.clear();

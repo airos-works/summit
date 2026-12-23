@@ -308,6 +308,10 @@ writes them to the engine's cookie store (`Data\Cookies.sqlite`), and only in th
 
 The Summit menu's **Page** has what can be done with the page shown (#745).
 
+* **Find and replace…** (#710, `windows/ReplaceBar.cpp`) in the Summit menu opens a bar for the text field of the page
+  that has the focus: Enter for the next match, Shift+Enter for the previous one, and in the lower field Enter to replace.
+  **Match case**, **Whole words**, **Replace all** and its **Undo** have Alt keys. The page's own undo takes
+  replacements back too. Password fields and fields in frames of other sites are left alone.
 * **Pasting a picture** (#775): a picture on the clipboard, a PNG or a bitmap, goes into a text field that takes
   pictures and to pages that take pasted files, as `image.png`. HTML on the clipboard goes before it.
 * **Reader view** (Ctrl+Alt+R, or the book at the end of the address field) shows an article without the rest of its

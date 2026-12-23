@@ -23,6 +23,7 @@
 #include <shlobj.h>
 #include <windowsx.h>
 #include <wtsapi32.h>
+#include "ReplaceBar.h"
 #include <WebKit/WKFindOptions.h>
 #include <WebKit/WKInspector.h>
 
@@ -240,7 +241,7 @@ void Window::select(size_t index)
     if (tab() && index != active) {
         tab()->lastUsed = TabUseNow();
         if (fullscreenTab) toggleFullscreen();
-        if (finding) showFind(false);
+        closeFind();
     }
     hideSearchButton();
     showBars();
@@ -301,7 +302,7 @@ void Window::close(Tab* target)
 void Window::navigate(std::string url)
 {
     dismiss();
-    if (finding) showFind(false);
+    closeFind();
     if (url == "summit:history") { showHistory(); return; }
     if (url == "summit:bookmarks") { menu(BookmarksMenu); return; }
     if (url.starts_with("summit:") && url != "summit:home") {
@@ -365,6 +366,7 @@ void Window::showFind(bool on)
     if (on && !tab()->page) return;
     showBars();
     hideSearchButton();
+    if (on) showReplace(false);
     finding = on;
     if (on && fullscreen) toggleFullscreen();
     ShowWindow(find, on ? SW_SHOW : SW_HIDE);
@@ -377,6 +379,12 @@ void Window::showFind(bool on)
         SetFocus(tab()->keys());
     }
     invalidate();
+}
+
+void Window::closeFind()
+{
+    if (finding) showFind(false);
+    showReplace(false);
 }
 
 void Window::findText(bool backwards)
@@ -409,7 +417,7 @@ bool Window::pageFullscreen(Tab& requester, bool enter)
         return true;
     }
     if (closing || minimized || tab() != &requester || GetForegroundWindow() != hwnd) return false;
-    if (finding) showFind(false);
+    closeFind();
     if (!fullscreen) toggleFullscreen();
     fullscreenTab = &requester;
     hideFullscreenHint();
@@ -997,6 +1005,9 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
     case WM_ACTIVATE:
         if (!LOWORD(w)) {
             dismiss();
+            // The find or replace bar has the keyboard again with the window.
+            const auto focus = GetFocus();
+            leftControl = focus == find || ReplaceBar::owns(focus) ? focus : nullptr;
             // A screen reader that presses it may activate it first.
             if (!searchButton || reinterpret_cast<HWND>(l) != searchButton) hideSearchButton();
             endCycle(true);
@@ -1043,6 +1054,10 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
             return 0;
         }
         if (focusKey || (tab() && tab()->popped)) return 0;
+        if (const auto control = std::exchange(leftControl, nullptr); control && IsWindowVisible(control) && IsWindowEnabled(control)) {
+            SetFocus(control);
+            return 0;
+        }
         if (tab()) SetFocus(tab()->child && !tab()->failed && !editing ? tab()->child : address);
         return 0;
     case WM_ERASEBKGND: return 1;

@@ -82,7 +82,7 @@ Tab* Application::transfer(Tab& tab, Window& to, size_t index, bool merging)
     if (pip && pip->shows(tab)) pip->end();
     if (from.fullscreenTab == &tab) from.toggleFullscreen();
     if (from.preview.source == id) from.closePreview();
-    if (from.tab() == &tab && from.finding) from.showFind(false);
+    if (from.tab() == &tab) from.closeFind();
     auto created = tab.moved(to);
     auto* added = created.get();
     // Undo there would open it a second time.

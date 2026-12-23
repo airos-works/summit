@@ -230,7 +230,7 @@ void Window::remove(const std::vector<int64_t>& ids, bool record)
             for (size_t i = active; !next && i < tabs.size(); ++i) if (good(i)) next = tabs[i]->id;
             for (size_t i = active; !next && i-- > 0;) if (good(i)) next = tabs[i]->id;
         }
-        if (finding) showFind(false);
+        closeFind();
     }
     const bool tiled = std::ranges::any_of(ids, [this](auto id) { return tilingOf(id); });
     // Beside a closed pane is another.

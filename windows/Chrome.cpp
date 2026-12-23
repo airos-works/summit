@@ -6,6 +6,7 @@
 #include "Translation.h"
 #include "Menu.h"
 #include "Palette.h"
+#include "ReplaceBar.h"
 #include "ui/RemoteControlIcon.h"
 #include "core/UserAgent.h"
 #include "core/Zoom.h"
@@ -54,6 +55,7 @@ void Window::theme()
     field = CreateSolidBrush(dark ? RGB(31, 35, 42) : RGB(255, 255, 255));
     palette->theme();
     if (liveList) liveList->restyle();
+    if (replacing) replacing->restyle();
 }
 
 void Window::layout()
@@ -175,6 +177,7 @@ void Window::layout()
     if (tab() && app.translation && app.translation->offered(*tab()))
         pageButton(TranslateMenu, L"\uE8C1", app.translation->active(*tab()) ? L"Translated page: original or other languages" : L"Translate this page");
     layoutAddress();
+    if (replacing) replacing->place({ 0, toolbar + px(50), width, bars + top });
     if (finding) {
         MoveWindow(find, width - px(371), toolbar + px(57), px(237), px(22), TRUE);
         button(FindPrev, width - px(112), toolbar + px(52), L"\uE70E", L"Previous match (Shift+Enter)");
@@ -725,6 +728,7 @@ void Window::menu(unsigned kind)
         add(page, EmailPage, L"&E-mail page address", web);
         add(root, MediaMenu, L"&Media controls…");
         add(root, Find, L"&Find on page\tCtrl+F", tab()->page);
+        add(root, FindReplace, L"Fin&d and replace…", tab()->page && !tab()->popped);
         add(root, Fullscreen, L"Full screen\tF11", true, fullscreen);
         add(root, Inspect, L"Web &Inspector\tF12", tab()->page);
         // Since Last Visit: the next visit shows what changed since now.

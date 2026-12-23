@@ -5,6 +5,7 @@
 #include "core/EnergySaver.h"
 #include "core/Shortcuts.h"
 #include <dwmapi.h>
+#include <oleacc.h>
 #include <windowsx.h>
 #include <WebKit/WKPagePrivate.h>
 
@@ -645,5 +646,14 @@ void Window::endCycle(bool cancel)
     if (cancel) return cycle.Cancel();
     const auto id = cycle.Finish(cycleIDs());
     if (id && tab() && id != tab()->id) selectTab(id);
+}
+
+void accessibleName(HWND control, const wchar_t* name)
+{
+    IAccPropServices* names = nullptr;
+    if (FAILED(CoCreateInstance(__uuidof(CAccPropServices), nullptr, CLSCTX_INPROC_SERVER, __uuidof(IAccPropServices), reinterpret_cast<void**>(&names)))) return;
+    static const GUID property = { 0x608d3df8, 0x8128, 0x4aa7, { 0xa4, 0x28, 0xf5, 0x5e, 0x49, 0x26, 0x72, 0x91 } }; // PROPID_ACC_NAME
+    names->SetHwndPropStr(control, DWORD(OBJID_CLIENT), CHILDID_SELF, property, name);
+    names->Release();
 }
 }

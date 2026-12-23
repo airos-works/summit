@@ -4,7 +4,6 @@
 #include "Paint.h"
 #include "TabCards.h"
 #include <commctrl.h>
-#include <oleacc.h>
 #include <uxtheme.h>
 #include <windowsx.h>
 
@@ -27,15 +26,6 @@ Window* windowOf(HWND hwnd)
     for (const auto& window : Application::shared->windows) if (window->hwnd == hwnd && !window->closing) return window.get();
     return nullptr;
 }
-
-void named(HWND control, const wchar_t* name)
-{
-    IAccPropServices* names = nullptr;
-    if (FAILED(CoCreateInstance(__uuidof(CAccPropServices), nullptr, CLSCTX_INPROC_SERVER, __uuidof(IAccPropServices), reinterpret_cast<void**>(&names)))) return;
-    static const GUID property = { 0x608d3df8, 0x8128, 0x4aa7, { 0xa4, 0x28, 0xf5, 0x5e, 0x49, 0x26, 0x72, 0x91 } }; // PROPID_ACC_NAME
-    names->SetHwndPropStr(control, DWORD(OBJID_CLIENT), CHILDID_SELF, property, name);
-    names->Release();
-}
 }
 
 GroupPanel::GroupPanel(Window& window, int64_t item, bool focus) : fWindow(window), fItem(item), fFocus(focus)
@@ -53,8 +43,8 @@ GroupPanel::GroupPanel(Window& window, int64_t item, bool focus) : fWindow(windo
     SendMessageW(fList, LB_SETITEMHEIGHT, 0, px(kRow));
     SetWindowTheme(fList, window.dark ? L"DarkMode_Explorer" : L"Explorer", nullptr);
     if (window.accessNamed) {
-        named(fEdit, L"Filter tabs");
-        named(fList, L"Tabs");
+        accessibleName(fEdit, L"Filter tabs");
+        accessibleName(fList, L"Tabs");
     }
     SetWindowSubclass(fEdit, childProcedure, 1, DWORD_PTR(this));
     SetWindowSubclass(fList, childProcedure, 1, DWORD_PTR(this));

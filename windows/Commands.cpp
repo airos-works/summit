@@ -32,7 +32,7 @@ constexpr Entry entries[] = {
     { "reopen-closed-tab", UndoClose }, { "close-tab", CloseTab }, { "duplicate-tab", DuplicateTab },
     { "next-tab", NextTab }, { "previous-tab", PreviousTab }, { "undo-tabs", UndoTabs }, { "redo-tabs", RedoTabs },
     { "back", Back }, { "forward", Forward }, { "reload", Reload }, { "scroll-top", ScrollTop }, { "scroll-bottom", ScrollBottom },
-    { "focus-address", AddressBar }, { "find", Find }, { "developer-tools", Inspect },
+    { "focus-address", AddressBar }, { "find", Find }, { "find-replace", FindReplace }, { "developer-tools", Inspect },
     { "zoom-in", ZoomIn }, { "zoom-out", ZoomOut }, { "actual-size", ZoomReset }, { "bookmark", Star },
     { "device-tabs", OtherDevicesTabs }, { "import-browser", ImportBrowser }, { "new-live-folder", NewLiveFolder },
     { "new-small-window", NewSmallWindow }, { "small-window", OpenInSmallWindow },
@@ -174,6 +174,7 @@ bool Window::available(std::string_view id) const
     if (compact && (id == "split-view" || id == "pin-tab" || id == "rename-tab" || id == "tab-icon" || id == "group-tab" || id == "next-tab" || id == "previous-tab")) return false;
     if (id == "merge-windows") return std::ranges::any_of(app.windows, [this](auto& window) { return takesTabsOf(*window); });
     if (id == "mute-site") return canMuteSite(*tab());
+    if (id == "find-replace") return tab()->page && !tab()->popped;
     if (id == "undo-tabs") return changes.CanUndo();
     if (id == "redo-tabs") return changes.CanRedo();
     if (id == "back") return tab()->page && WKPageCanGoBack(tab()->page);
@@ -284,6 +285,7 @@ bool Window::pageCommand(unsigned id)
     case TidyTabs: tidyTabs(); return true;
     case JumpToSelection: jumpToSelection(); return true;
     case FindSelection: findSelection(); return true;
+    case FindReplace: showReplace(true); return true;
     case MergeWindows: {
         const auto count = app.mergeWindows(*this);
         showToast(!count ? std::wstring(L"There is no other window to merge.") : L"Moved " + std::to_wstring(count) + (count == 1 ? L" tab here." : L" tabs here."));

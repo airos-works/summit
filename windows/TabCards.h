@@ -7,6 +7,8 @@ namespace summit::win {
 // The window of a card or a panel at the tabs, and its place at an item.
 HWND cardWindow(const wchar_t* name, const wchar_t* title, WNDPROC, HWND owner, void* self, DWORD extra);
 void placeCard(Window&, HWND card, int64_t key, int width, int height);
+// What screen readers call a control without a label.
+void accessibleName(HWND, const wchar_t*);
 
 // A window's double-buffered painting.
 template<typename Draw> void buffered(HWND hwnd, Draw draw)

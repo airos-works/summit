@@ -95,6 +95,7 @@ enum Command : unsigned {
     // Tabs of other devices (DeviceTabs.cpp).
     OtherDevicesTabs = 300, SendToDevice = 1900, SendToDeviceLimit = 50,
     ImportBrowser = 301, // Import.cpp
+    FindReplace = 306, // ReplaceBar.cpp
     NewLiveFolder = 302, // LiveFolders.cpp
     NewSmallWindow = 303, OpenInSmallWindow = 304, OpenInMainWindow = 305, // Links.cpp
     ChooseTab = 2000,
@@ -112,6 +113,7 @@ class PagePictures;
 class PageTools;
 class TabCard;
 class GroupPanel;
+class ReplaceBar;
 class TabSwitcher;
 class LiveFolders;
 class LiveList;
@@ -339,6 +341,7 @@ struct Window {
     int64_t focusKey = 0;
     // The one that had it when a dialog or another program took the focus.
     int64_t leftKey = 0;
+    HWND leftControl = nullptr;
     bool focusInStrip = false;
     bool accessNamed = false; // a UI Automation client has asked
     // A message about something done to tabs, with a button (Undo).
@@ -420,6 +423,7 @@ struct Window {
     // GroupPanel.cpp: the tabs of a closed group or a folder (#736).
     static constexpr UINT_PTR panelTimer = 9;
     std::unique_ptr<GroupPanel> panel;
+    std::unique_ptr<ReplaceBar> replacing;
     void panelHover(int64_t key);
     void panelDue();
     void openPanel(int64_t key, bool focus);
@@ -477,6 +481,9 @@ struct Window {
     void dismiss();
     void showHistory();
     void showFind(bool);
+    void showReplace(bool);
+    // Both bars, which are for the page shown.
+    void closeFind();
     void findText(bool);
     void command(unsigned);
     void menu(unsigned);

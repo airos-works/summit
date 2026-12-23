@@ -1,4 +1,5 @@
 #include "PageTools.h"
+#include "ReplaceBar.h"
 #include "GroupPanel.h"
 #include "MainThread.h"
 #include "MediaPanel.h"
@@ -142,14 +143,16 @@ void PageTools::scrolled(Tab& tab, const std::string& said, WKFrameInfoRef)
 // The bars above the page's notices, without them.
 int Window::barsHeight() const
 {
-    return px((vertical() || compact ? 0 : 38) + (finding ? 88 : 50));
+    RECT client {};
+    if (replacing) GetClientRect(hwnd, &client);
+    return px((vertical() || compact ? 0 : 38) + (finding ? 88 : 50) + (replacing ? replacing->height(client.right) : 0));
 }
 
 // The keyboard, a menu, a list or a drag needs them, or the pointer is at the
 // window's top edge, on its title bar, or on the bars while they are there.
 bool Window::barsInUse() const
 {
-    if (finding || editing || drag.key || drag.resizing || media || panel || asking || (palette && palette->visible())) return true;
+    if (finding || replacing || editing || drag.key || drag.resizing || media || panel || asking || (palette && palette->visible())) return true;
     const auto focus = GetFocus();
     if (focus == address || focus == find || (focus == hwnd && focusKey)) return true;
     GUITHREADINFO thread { sizeof(thread) };
@@ -307,7 +310,7 @@ void PageTools::selected(Tab& tab, const std::string& said, WKFrameInfoRef)
     auto& window = tab.window;
     if (window.tab() != &tab) return;
     const auto selection = selectionsearch::ParseMessage(said);
-    if (!selection || window.finding || window.minimized || window.asking || tab.popped || GetForegroundWindow() != window.hwnd) return window.hideSearchButton();
+    if (!selection || window.finding || window.replacing || window.minimized || window.asking || tab.popped || GetForegroundWindow() != window.hwnd) return window.hideSearchButton();
     window.showSearchButton(*selection);
 }
 
