@@ -169421,14 +169421,14 @@ index f3463374b0046902cb4483b60479be2d205fe9d3..addfd3eb78092455326ff6cb56c95def
  #endif
  };
 diff --git a/Source/WebKit/Platform/IPC/StreamClientConnection.h b/Source/WebKit/Platform/IPC/StreamClientConnection.h
-index 8694abcef6fe10641799961e207616b6fbcd2b73..69af4f309ae7067ef9a621c2363cbb1476d89d32 100644
+index 8694abcef6fe10641799961e207616b6fbcd2b73..281b1e134faec677f8db122d7ff1978045b3d061 100644
 --- a/Source/WebKit/Platform/IPC/StreamClientConnection.h
 +++ b/Source/WebKit/Platform/IPC/StreamClientConnection.h
 @@ -456,7 +456,11 @@ std::optional<StreamClientConnection::SendSyncResult<T>> StreamClientConnection:
          auto wakeUpResult = m_buffer.release(messageEncoder.size());
          wakeUpServer(wakeUpResult);
          if constexpr (T::isReplyStreamEncodable) {
-+#if USE(SUMMIT) && OS(LINUX)
++#if USE(SUMMIT) && (OS(LINUX) || PLATFORM(WIN))
 +            auto replySpan = m_buffer.tryAcquireAll(timeout, m_connection.ptr());
 +#else
              auto replySpan = m_buffer.tryAcquireAll(timeout);
@@ -169440,7 +169440,7 @@ index 8694abcef6fe10641799961e207616b6fbcd2b73..69af4f309ae7067ef9a621c2363cbb14
      // If a batch is pending, the server may be asleep and nothing else will wake it, so it would
      // never free the space waited for below. Flush the batch first. This does nothing if no batch is pending.
      flushBatch();
-+#if USE(SUMMIT) && OS(LINUX)
++#if USE(SUMMIT) && (OS(LINUX) || PLATFORM(WIN))
 +    return m_buffer.tryAcquire(timeout, m_connection.ptr());
 +#else
      return m_buffer.tryAcquire(timeout);
@@ -169449,14 +169449,14 @@ index 8694abcef6fe10641799961e207616b6fbcd2b73..69af4f309ae7067ef9a621c2363cbb14
  
  inline Error StreamClientConnection::acquireFailureError() const
 diff --git a/Source/WebKit/Platform/IPC/StreamClientConnectionBuffer.h b/Source/WebKit/Platform/IPC/StreamClientConnectionBuffer.h
-index f02edaa9d6c1b66ab9c71388f4267c6a8c6aff71..f9bdf1a0d6b3bb1f84009012e1641d21461a6fc3 100644
+index f02edaa9d6c1b66ab9c71388f4267c6a8c6aff71..7c604200503ff761088889064096249ba8b104fd 100644
 --- a/Source/WebKit/Platform/IPC/StreamClientConnectionBuffer.h
 +++ b/Source/WebKit/Platform/IPC/StreamClientConnectionBuffer.h
 @@ -26,6 +26,9 @@
  #pragma once
  
  #include "IPCEvent.h"
-+#if USE(SUMMIT) && OS(LINUX)
++#if USE(SUMMIT) && (OS(LINUX) || PLATFORM(WIN))
 +#include "Connection.h"
 +#endif
  #include "IPCSemaphore.h"
@@ -169497,8 +169497,8 @@ index f02edaa9d6c1b66ab9c71388f4267c6a8c6aff71..f9bdf1a0d6b3bb1f84009012e1641d21
 -inline std::optional<std::span<uint8_t>> StreamClientConnectionBuffer::tryAcquire(Timeout timeout)
 +inline bool StreamClientConnectionBuffer::waitForServer(Timeout timeout, [[maybe_unused]] const Connection* connection)
 +{
-+#if USE(SUMMIT) && OS(LINUX)
-+    // A Linux futex outlives a dead GPU process. The IPC receive thread
++#if USE(SUMMIT) && (OS(LINUX) || PLATFORM(WIN))
++    // A Linux futex or a Windows semaphore outlives a dead GPU process. The IPC receive thread
 +    // invalidates the dedicated connection even when this thread is stuck
 +    // waiting for a reply or space in the command stream (#475).
 +    while (connection && timeout.secondsUntilDeadline() > 100_ms) {
@@ -316781,6 +316781,203 @@ index f4ace2deebf39510c97871b5209002f06e4d5fa0..f92c729f46536e81c3d4ac1a4d7d2c30
  #endif
  }
  #endif
+diff --git a/Source/WebKit/WebProcess/GPU/graphics/RemoteImageBufferProxy.cpp b/Source/WebKit/WebProcess/GPU/graphics/RemoteImageBufferProxy.cpp
+index f76870b894043e7271e813d72960f9bd67d6613a..44cc061c187e415294e40c2046ec8d6f0af30d5e 100644
+--- a/Source/WebKit/WebProcess/GPU/graphics/RemoteImageBufferProxy.cpp
++++ b/Source/WebKit/WebProcess/GPU/graphics/RemoteImageBufferProxy.cpp
+@@ -69,17 +69,35 @@ class RemoteImageBufferProxyFlushFence : public ThreadSafeRefCounted<RemoteImage
+     WTF_MAKE_NONCOPYABLE(RemoteImageBufferProxyFlushFence);
+     WTF_MAKE_TZONE_ALLOCATED(RemoteImageBufferProxyFlushFence);
+ public:
++#if USE(SUMMIT)
++    static Ref<RemoteImageBufferProxyFlushFence> create(IPC::Event event, RefPtr<IPC::Connection>&& connection)
++    {
++        return adoptRef(*new RemoteImageBufferProxyFlushFence { WTF::move(event), WTF::move(connection) });
++    }
++#else
+     static Ref<RemoteImageBufferProxyFlushFence> create(IPC::Event event)
+     {
+         return adoptRef(*new RemoteImageBufferProxyFlushFence { WTF::move(event) });
+     }
++#endif
+ 
+     bool waitFor(Seconds timeout)
+     {
+         Locker locker { m_lock };
+         if (m_signaled)
+             return true;
++#if USE(SUMMIT)
++        // A GPU process that ended never signals. The main thread waits here
++        // when it paints a canvas, and the page stood still until the timeout,
++        // 15 s (Summit #752). The connection turns invalid on its own thread.
++        IPC::Timeout deadline { timeout };
++        while (!(m_signaled = m_event.waitFor(std::min(deadline.secondsUntilDeadline(), 50_ms)))) {
++            if (deadline.didTimeOut() || !m_connection || !m_connection->isValid())
++                break;
++        }
++#else
+         m_signaled = m_event.waitFor(timeout);
++#endif
+         return m_signaled;
+     }
+ 
+@@ -92,10 +110,20 @@ public:
+     }
+ 
+ private:
++#if USE(SUMMIT)
++    RemoteImageBufferProxyFlushFence(IPC::Event event, RefPtr<IPC::Connection>&& connection)
++        : m_connection(WTF::move(connection))
++        , m_event(WTF::move(event))
++    {
++    }
++    // Null when it had closed before.
++    const RefPtr<IPC::Connection> m_connection;
++#else
+     RemoteImageBufferProxyFlushFence(IPC::Event event)
+         : m_event(WTF::move(event))
+     {
+     }
++#endif
+     Lock m_lock;
+     std::atomic<bool> m_signaled { false };
+     IPC::Event WTF_GUARDED_BY_LOCK(m_lock) m_event;
+@@ -549,7 +577,12 @@ bool RemoteImageBufferProxy::flushDrawingContextAsync()
+     }
+ 
+     send(Messages::RemoteImageBuffer::FlushContext());
++#if USE(SUMMIT)
++    RefPtr renderingBackend = m_renderingBackend.get();
++    m_pendingFlush = RemoteImageBufferProxyFlushFence::create(WTF::move(*event), renderingBackend ? renderingBackend->gpuProcessIPCConnection() : nullptr);
++#else
+     m_pendingFlush = RemoteImageBufferProxyFlushFence::create(WTF::move(*event));
++#endif
+     return true;
+ }
+ 
+@@ -625,7 +658,11 @@ static std::optional<ImageBufferBackendHandle> copyBackendHandle(const std::opti
+ 
+ std::unique_ptr<WebCore::SerializedImageBuffer> RemoteSerializedImageBufferProxy::clone() const
+ {
+-    return std::unique_ptr<WebCore::SerializedImageBuffer>(new RemoteSerializedImageBufferProxy(m_parameters, m_renderingMode, m_memoryCost, copyBackendHandle(m_backendHandle), m_connection));
++    auto result = std::unique_ptr<RemoteSerializedImageBufferProxy>(new RemoteSerializedImageBufferProxy(m_parameters, m_renderingMode, m_memoryCost, copyBackendHandle(m_backendHandle), m_connection));
++#if USE(SUMMIT)
++    result->m_gpuProcessIPCConnection = m_gpuProcessIPCConnection;
++#endif
++    return result;
+ }
+ 
+ std::optional<WebCore::ImageBufferTransferHandle> RemoteSerializedImageBufferProxy::sinkIntoTransferHandle()
+diff --git a/Source/WebKit/WebProcess/GPU/graphics/RemoteImageBufferProxy.h b/Source/WebKit/WebProcess/GPU/graphics/RemoteImageBufferProxy.h
+index dc4aec59ecd7aa7b5c355ee7a83da2fd1346ba92..3b10b68c2b72a6624ea7596aac7105ce2f2a3df4 100644
+--- a/Source/WebKit/WebProcess/GPU/graphics/RemoteImageBufferProxy.h
++++ b/Source/WebKit/WebProcess/GPU/graphics/RemoteImageBufferProxy.h
+@@ -203,6 +203,10 @@ private:
+     std::optional<ImageBufferBackendHandle> m_backendHandle;
+     RefPtr<IPC::Connection> m_connection;
+     WeakPtr<RemoteRenderingBackendProxy> m_renderingBackend;
++#if USE(SUMMIT)
++    // Of the GPU process that has the pixels.
++    RefPtr<IPC::Connection> m_gpuProcessIPCConnection;
++#endif
+ };
+ 
+ } // namespace WebKit
+diff --git a/Source/WebKit/WebProcess/GPU/graphics/RemoteRenderingBackendProxy.cpp b/Source/WebKit/WebProcess/GPU/graphics/RemoteRenderingBackendProxy.cpp
+index f2049971d4f1dc191bc9b45a0b05fae13db71e28..97eb6e09bc82a253fe13647fdceb4bf618d463f1 100644
+--- a/Source/WebKit/WebProcess/GPU/graphics/RemoteRenderingBackendProxy.cpp
++++ b/Source/WebKit/WebProcess/GPU/graphics/RemoteRenderingBackendProxy.cpp
+@@ -248,18 +248,12 @@ void RemoteRenderingBackendProxy::gpuProcessConnectionDidClose()
+     }
+ 
+     // Note: sends below will re-enter at ensureGPUProcessConnection.
+-    for (auto& [identifier, weakImageBuffer] : borrow(m_imageBuffers)) {
+-        RefPtr imageBuffer  = weakImageBuffer.get();
++    for (auto& weakImageBuffer : borrow(m_imageBuffers).values()) {
++        RefPtr imageBuffer = weakImageBuffer.get();
+         if (!imageBuffer)
+             continue;
+ 
+-        auto useLosslessCompression = WebCore::UseLosslessCompression::No;
+-        // Client-allocated backing store survived the GPU process, so hand the same
+-        // surface back rather than allocating a replacement.
+-        if (auto backingStore = imageBuffer->createBackingStoreHandleForGPUProcess())
+-            send(Messages::RemoteRenderingBackend::CreateMappableImageBuffer(imageBuffer->logicalSize(), imageBuffer->renderingMode(), imageBuffer->renderingPurpose(), imageBuffer->resolutionScale(), imageBuffer->colorSpace(), { imageBuffer->pixelFormat(), useLosslessCompression }, WTF::move(*backingStore), identifier, imageBuffer->contextIdentifier()));
+-        else
+-            send(Messages::RemoteRenderingBackend::CreateImageBuffer(imageBuffer->logicalSize(), imageBuffer->renderingMode(), imageBuffer->renderingPurpose(), imageBuffer->resolutionScale(), imageBuffer->colorSpace(), { imageBuffer->pixelFormat(), useLosslessCompression }, identifier, imageBuffer->contextIdentifier()));
++        sendCreateImageBuffer(*imageBuffer);
+     }
+     for (auto& [identifier, weakImageBufferSet] : borrow(m_imageBufferSets)) {
+         RefPtr imageBufferSet = weakImageBufferSet.get();
+@@ -269,6 +263,17 @@ void RemoteRenderingBackendProxy::gpuProcessConnectionDidClose()
+     }
+ }
+ 
++void RemoteRenderingBackendProxy::sendCreateImageBuffer(RemoteImageBufferProxy& imageBuffer)
++{
++    auto useLosslessCompression = WebCore::UseLosslessCompression::No;
++    // Client-allocated backing store survived the GPU process, so hand the same
++    // surface back rather than allocating a replacement.
++    if (auto backingStore = imageBuffer.createBackingStoreHandleForGPUProcess())
++        send(Messages::RemoteRenderingBackend::CreateMappableImageBuffer(imageBuffer.logicalSize(), imageBuffer.renderingMode(), imageBuffer.renderingPurpose(), imageBuffer.resolutionScale(), imageBuffer.colorSpace(), { imageBuffer.pixelFormat(), useLosslessCompression }, WTF::move(*backingStore), imageBuffer.renderingResourceIdentifier(), imageBuffer.contextIdentifier()));
++    else
++        send(Messages::RemoteRenderingBackend::CreateImageBuffer(imageBuffer.logicalSize(), imageBuffer.renderingMode(), imageBuffer.renderingPurpose(), imageBuffer.resolutionScale(), imageBuffer.colorSpace(), { imageBuffer.pixelFormat(), useLosslessCompression }, imageBuffer.renderingResourceIdentifier(), imageBuffer.contextIdentifier()));
++}
++
+ void RemoteRenderingBackendProxy::didBecomeUnresponsive()
+ {
+     if (!m_isResponsive)
+@@ -378,6 +383,9 @@ std::unique_ptr<RemoteSerializedImageBufferProxy> RemoteRenderingBackendProxy::m
+     // needed, is asked for after the buffer is re-materialised.
+     std::unique_ptr result = makeUnique<RemoteSerializedImageBufferProxy>(imageBuffer.parameters(), imageBuffer.renderingMode(), imageBuffer.memoryCost(), imageBuffer.takeBackendHandleForSerialization(), *this);
+     send(Messages::RemoteRenderingBackend::MoveToSerializedBuffer(identifier, result->identifier()));
++#if USE(SUMMIT)
++    result->m_gpuProcessIPCConnection = m_gpuProcessIPCConnection;
++#endif
+     return result;
+ }
+ 
+@@ -425,6 +433,16 @@ RefPtr<RemoteImageBufferProxy> RemoteRenderingBackendProxy::moveToImageBuffer(Re
+     auto resultIdentifier = result->renderingResourceIdentifier();
+     bool isNewEntry = m_imageBuffers.add(resultIdentifier, result).isNewEntry;
+     ASSERT_UNUSED(isNewEntry, isNewEntry);
++#if USE(SUMMIT)
++    // The GPU process the buffer was handed over in has ended. The new one never had it: it would
++    // wait 15 s for it, with every frame of the page behind it, and then end this process for an
++    // invalid message (#752). Make the buffer again, as gpuProcessConnectionDidClose() does.
++    ensureGPUProcessConnection();
++    if (serialized.m_gpuProcessIPCConnection != m_gpuProcessIPCConnection) {
++        sendCreateImageBuffer(result);
++        return result;
++    }
++#endif
+     send(Messages::RemoteRenderingBackend::MoveToImageBuffer(serialized.identifier(), resultIdentifier, result->contextIdentifier()));
+     return result;
+ }
+@@ -433,6 +451,11 @@ std::optional<WebCore::ImageBufferTransferIdentifier> RemoteRenderingBackendProx
+ {
+     // Waited for, so that the buffer is already in place when the message naming it is sent: a
+     // recipient's claim then never has to wait for this process.
++#if USE(SUMMIT)
++    ensureGPUProcessConnection();
++    if (serialized.m_gpuProcessIPCConnection != m_gpuProcessIPCConnection)
++        return std::nullopt;
++#endif
+     auto sendResult = sendSync(Messages::RemoteRenderingBackend::MoveSerializedBufferToTransferHeap(serialized.identifier()));
+     if (!sendResult.succeeded())
+         return std::nullopt;
+diff --git a/Source/WebKit/WebProcess/GPU/graphics/RemoteRenderingBackendProxy.h b/Source/WebKit/WebProcess/GPU/graphics/RemoteRenderingBackendProxy.h
+index 9b50b4a784bd0c45dbfe9a19cb8cf2351617b728..6760dc2332f8d56030019b39b64a1898146c099d 100644
+--- a/Source/WebKit/WebProcess/GPU/graphics/RemoteRenderingBackendProxy.h
++++ b/Source/WebKit/WebProcess/GPU/graphics/RemoteRenderingBackendProxy.h
+@@ -237,6 +237,7 @@ private:
+     void didReceiveInvalidMessage(IPC::Connection&, IPC::MessageName, const Vector<uint32_t>& indicesOfObjectsFailingDecoding) final { }
+     void gpuProcessConnectionDidClose();
+     void disconnectGPUProcess();
++    void sendCreateImageBuffer(RemoteImageBufferProxy&);
+     void ensureGPUProcessConnection();
+     void ensureCurrentGPUProcessConnection();
+     // Calls gpuProcessConnectionDidClose() in a task of its own, so that it can be called while painting.
 diff --git a/Source/WebKit/WebProcess/GPU/graphics/WebGPU/RemoteCompositorIntegrationProxy.cpp b/Source/WebKit/WebProcess/GPU/graphics/WebGPU/RemoteCompositorIntegrationProxy.cpp
 index c7ee1af689eaf8faf32a015bb9da547f6498d235..23799b96213cc26ae1f508aac8ca89965d34c9fc 100644
 --- a/Source/WebKit/WebProcess/GPU/graphics/WebGPU/RemoteCompositorIntegrationProxy.cpp
