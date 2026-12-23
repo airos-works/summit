@@ -474,6 +474,8 @@ void BrowserWindow::AskToForgetSite(const std::string& site)
         + (folders ? ", its live folders" : "") + " and its permissions and protection choices are removed. Saved passwords stay.";
     auto* alert = new BAlert("Forget This Site", text.c_str(), "Cancel", "Forget", nullptr, B_WIDTH_AS_USUAL, B_WARNING_ALERT);
     alert->SetShortcut(0, B_ESCAPE);
+    // Nothing brings the data back: Return must not remove it.
+    alert->SetDefaultButton(alert->ButtonAt(0));
     BMessage* reply = new BMessage(kForgetSiteConfirmed);
     reply->AddString("site", site.c_str());
     alert->Go(new BInvoker(reply, this));
