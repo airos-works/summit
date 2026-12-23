@@ -95,7 +95,8 @@ void themeDialog(HWND dialog, bool dark)
     EnumChildWindows(dialog, [](HWND child, LPARAM dark) -> BOOL {
         wchar_t name[64] {};
         GetClassNameW(child, name, 64);
-        const bool field = !_wcsicmp(name, L"Edit") || !_wcsicmp(name, L"ComboBox");
+        // A field with a scroll bar needs the other theme: its bar stays light otherwise.
+        const bool field = (!_wcsicmp(name, L"Edit") && !(GetWindowLongW(child, GWL_STYLE) & WS_VSCROLL)) || !_wcsicmp(name, L"ComboBox");
         setWindowTheme(child, dark ? (field ? L"DarkMode_CFD" : L"DarkMode_Explorer") : nullptr);
         if (!_wcsicmp(name, WC_LISTVIEWW)) {
             SendMessageW(child, LVM_SETBKCOLOR, 0, dark ? darkField : GetSysColor(COLOR_WINDOW));

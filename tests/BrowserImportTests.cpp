@@ -7,6 +7,7 @@
 #include "core/BrowserImportParts.h"
 #include "core/ImportDatabase.h"
 #include "core/LinkPrivacy.h"
+#include "core/Profile.h"
 #include "TestPosix.h"
 #include <nlohmann/json.hpp>
 #include <openssl/evp.h>
@@ -472,6 +473,92 @@ static void DatabaseTests(const fs::path& work)
     CHECK(got.notes.size() == 1 && got.notes[0].ends_with("so this database cannot be read."));
 }
 
+// WebKit's cookie jar on Windows, open in another connection as the network
+// process has it.
+static void CookieJar(const fs::path& work)
+{
+    void* handle = dlopen(kLibrary, RTLD_NOW);
+    auto open = reinterpret_cast<int (*)(const char*, void**)>(dlsym(handle, "sqlite3_open"));
+    auto exec = reinterpret_cast<int (*)(void*, const char*, void*, void*, char**)>(dlsym(handle, "sqlite3_exec"));
+    auto close = reinterpret_cast<int (*)(void*)>(dlsym(handle, "sqlite3_close"));
+    fs::create_directories(work);
+    const auto path = work / u8"jär.sqlite";
+    CookieCount count;
+    std::string error;
+    CHECK(!StoreCookies(path, {{"a", "1", "a.test", "/"}}, kLibrary, count, error) && !error.empty() && !fs::exists(path));
+    void* engine = nullptr;
+    CHECK(open(reinterpret_cast<const char*>(path.u8string().c_str()), &engine) == 0);
+    const auto run = [&](const std::string& sql) { return exec(engine, sql.c_str(), nullptr, nullptr, nullptr) == 0; };
+    // As CookieJarDB makes it.
+    CHECK(run("PRAGMA journal_mode = WAL; CREATE TABLE Cookie (name TEXT NOT NULL, value TEXT, domain TEXT NOT NULL, path TEXT NOT NULL, expires INTEGER NOT NULL, "
+        "size INTEGER NOT NULL, session INTEGER NOT NULL, httponly INTEGER NOT NULL DEFAULT 0, secure INTEGER NOT NULL DEFAULT 0, created REAL NOT NULL DEFAULT 0, "
+        "samesite INTEGER NOT NULL DEFAULT 0, partitionkey TEXT NOT NULL DEFAULT '', lastupdated INTEGER NOT NULL DEFAULT CURRENT_TIMESTAMP, UNIQUE(name, domain, path, partitionkey));"
+        "INSERT INTO Cookie (name, value, domain, path, expires, size, session) VALUES ('kept', 'mine', '.a.test', '/', 99999999999000, 8, 0), ('old', 'mine', 'a.test', '/', 1000, 7, 0), "
+        "('now', 'mine', 'a.test', '/', 0, 7, 1)"));
+    CHECK(!StoreCookies(path, {{"a", "1", "a.test", "/"}}, kLibrary, count, error) && error.find("format") != error.npos);
+    CHECK(run("PRAGMA user_version = 3"));
+    std::vector<Cookie> cookies {
+        {"kept", "theirs", ".a.test", "/", "", 4102444800, false, false}, {"old", "theirs", "a.test", "/", "None", 4102444800, true, true},
+        {"now", "theirs", "a.test", "/", "", 0, false, false}, {"quote'; DROP TABLE Cookie; --", "v'\"1", ".A.Test", "", "Strict", 0, true, false},
+    };
+    for (int i = 0; i < 450; ++i) cookies.push_back({"n" + std::to_string(i), "v", "many.test", "/x", "Lax", 4102444800, false, false});
+    CHECK(StoreCookies(path, cookies, kLibrary, count, error) && count.added == 452 && count.kept == 2 && count.failed == 0);
+    // The other connection sees them at once, and can write again.
+    {
+        summit::ImportDatabase jar(kLibrary);
+        std::string rows;
+        CHECK(jar.OpenInPlace(path, error));
+        CHECK(jar.Query("SELECT name || '|' || value || '|' || domain || '|' || path || '|' || expires || '|' || size || '|' || session || '|' || httponly || '|' || secure || '|' || samesite || '|' || (created > 1000000000000) "
+            "FROM Cookie WHERE domain != 'many.test' ORDER BY name", [&](void* row) { rows += jar.Text(row, 0) + "\n"; }, error));
+        CHECK(rows == "kept|mine|.a.test|/|99999999999000|8|0|0|0|0|0\nnow|mine|a.test|/|0|7|1|0|0|0|0\n"
+            "old|theirs|a.test|/|4102444800000|9|0|1|1|0|1\nquote'; DROP TABLE Cookie; --|v'\"1|.a.test|/|0|33|1|0|1|2|1\n");
+    }
+    CHECK(run("UPDATE Cookie SET value = 'x' WHERE name = 'n449'"));
+    // Held by the other for longer than the wait: said, and nothing half done.
+    CHECK(run("BEGIN IMMEDIATE"));
+    count = {};
+    CHECK(StoreCookies(path, {{"late", "1", "a.test", "/"}}, kLibrary, count, error) && count.failed == 1 && !count.added);
+    CHECK(run("COMMIT"));
+    close(engine);
+}
+
+static void PasswordFile()
+{
+    Imported got;
+    std::string error;
+    CHECK(ReadPasswordsCSV("\xEF\xBB\xBFname,url,username,password,note\r\nShop,https://shop.test/login,ann,\"a,\"\"b\"\"\nc\",\r\n\r\n"
+        "Again,https://shop.test/,ann,other,\napp,android://x@com.example/,bob,pw,\nEmpty,https://none.test/,carl,,\nShort\nLast,http://last.test:8080/,,pw", got, error));
+    CHECK(got.logins.size() == 2 && got.logins[0].origin == "https://shop.test" && got.logins[0].user == "ann" && got.logins[0].password == "a,\"b\"\nc");
+    CHECK(got.logins.size() == 2 && got.logins[1].origin == "http://last.test:8080" && got.logins[1].user.empty() && got.logins[1].password == "pw");
+    CHECK(got.notes.size() == 1 && got.notes[0].starts_with("2 rows were left out"));
+    Imported firefox, none, other;
+    CHECK(ReadPasswordsCSV("\"url\",\"username\",\"password\",\"httpRealm\"\n\"https://a.test\",\"u\",\"p\",\"\"", firefox, error) && firefox.logins.size() == 1);
+    CHECK(!ReadPasswordsCSV("url,username,password\n", none, error) && error == "No accounts were found in the file.");
+    CHECK(!ReadPasswordsCSV("<html>no</html>", other, error) && error.starts_with("This is not a password export"));
+    CHECK(!ReadPasswordsCSV("", other, error));
+}
+
+static void Texts()
+{
+    summit::Profile profile;
+    summit::ImportedBookmarks read;
+    read.source = "Firefox";
+    read.bookmarks.children.push_back({ 0, "A", "https://a.test/", false, 0, {} });
+    summit::PageRecord page;
+    page.url = "https://b.test/";
+    page.visited = 1700000000;
+    read.history.push_back(page);
+    bool changed = false;
+    CHECK(StoreBookmarks(profile, read, changed) == "Imported 1 bookmark, 1 folder from Firefox into the folder “Imported from Firefox” in Other Bookmarks. Added 1 page to History." && changed);
+    CHECK(StoreBookmarks(profile, read, changed) == "Nothing new to import: every bookmark from Firefox is bookmarked already." && !changed);
+    Source source;
+    source.browser = "Firefox";
+    Imported empty;
+    std::vector<std::string> notes { "3 passwords from Firefox were not imported: …" };
+    NoteMissing(source, Passwords | Cookies, empty, notes);
+    CHECK(notes.size() == 2 && notes[1] == "Firefox has no cookies to import.");
+}
+
 int main(int argc, char** argv)
 {
     if (argc != 2) return 2;
@@ -488,6 +575,9 @@ int main(int argc, char** argv)
     DiscoveryTests(work);
     FormatTests(fixtures);
     DatabaseTests(work);
+    CookieJar(work / "jar");
+    PasswordFile();
+    Texts();
     // No copy of a database stays behind.
     CHECK(fs::is_empty(work / "tmp"));
     fs::remove_all(work);

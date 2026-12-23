@@ -234,6 +234,22 @@ With **Open tabs** on in [Summit Sync](sync.md#open-tabs-725) and the vault unlo
 Private and Tor windows take no part. The code is `windows/DeviceTabs.cpp`; its dialog is made in code on
 `windows/PanelDialog.h`, which new dialogs can use too.
 
+## Import from another browser
+
+**Bookmarks › Import from another browser…** in the Summit menu, or the command in the address field, brings over
+bookmarks and history, open tabs, passwords and cookies (#726). Only bookmarks and history are ticked to begin with, and
+nothing is read before you press **Import**. What was there stays as it is.
+
+* Chrome, Edge and other Chromium browsers lock newer passwords and cookies to themselves, and Chrome its open tabs too.
+  Summit cannot read those and says what it left out. Export the passwords there as a CSV file and choose it with **Import from a file…**; delete
+  the file afterwards, because anyone can read it.
+* A running Chrome or Edge keeps its cookies to itself. Close it first.
+* **Import from a file…** also takes an exported bookmarks page, a `Bookmarks` file or a `places.sqlite`.
+
+What is read and what is left out is in [bookmarks.md](bookmarks.md#passwords-cookies-and-open-tabs-from-another-browser-726).
+The code is `windows/Import.cpp`. WebKit's C API cannot set a cookie, so `StoreCookies` in `src/core/BrowserImportStore.cpp`
+writes them to the engine's cookie store (`Data\Cookies.sqlite`), and only in the form of it that it knows.
+
 ## Page features
 
 The Summit menu's **Page** has what can be done with the page shown (#745).

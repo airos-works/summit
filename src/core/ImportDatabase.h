@@ -2,7 +2,10 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <initializer_list>
 #include <string>
+#include <string_view>
+#include <variant>
 
 namespace summit {
 // A path as UTF-8 on every platform, and a file's time (seconds, 0 unknown).
@@ -24,6 +27,12 @@ public:
     ImportDatabase& operator=(const ImportDatabase&) = delete;
 
     bool Open(const std::filesystem::path& source, std::string& error);
+    // The database itself, for Summit's own that another of its processes has
+    // open: no copy, and up to two seconds' wait for the other's writes.
+    bool OpenInPlace(const std::filesystem::path& path, std::string& error);
+    using Value = std::variant<int64_t, double, std::string_view>;
+    // One statement without rows. changed: how many rows it changed.
+    bool Run(const std::string& sql, std::initializer_list<Value> values, int* changed, std::string& error);
     // Calls row(statement) for each row; the columns are read with the
     // functions below.
     bool Query(const std::string& sql, const std::function<void(void*)>& row, std::string& error);
@@ -49,5 +58,11 @@ private:
     const void* (*fBlob)(void*, int) = nullptr;
     int (*fBytes)(void*, int) = nullptr;
     const char* (*fMessage)(void*) = nullptr;
+    // For OpenInPlace() and Run() only.
+    int (*fBindText)(void*, int, const char*, int, void (*)(void*)) = nullptr;
+    int (*fBindInt64)(void*, int, long long) = nullptr;
+    int (*fBindDouble)(void*, int, double) = nullptr;
+    int (*fBusyTimeout)(void*, int) = nullptr;
+    int (*fChanges)(void*) = nullptr;
 };
 }

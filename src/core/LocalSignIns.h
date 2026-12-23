@@ -38,6 +38,10 @@ public:
     bool Remove(const std::string& site, const std::string& id);
     bool LoginsFor(const std::string& origin, std::vector<Login>&);
     bool Save(const Login&);
+    // Many at once (an import), in one write. An account that is there
+    // already keeps its password: `kept`. Those no store takes are `refused`.
+    struct Added { size_t added = 0, kept = 0, refused = 0; };
+    bool Add(const std::vector<Login>&, Added&);
     bool Forget(const std::string& origin, const std::string& user);
 
 private:

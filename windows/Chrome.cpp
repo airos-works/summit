@@ -626,7 +626,10 @@ void Window::menu(unsigned kind)
         unsigned choice = CloseUnused;
         for (int one : kCloseUnusedChoices)
             add(unused, choice++, !one ? L"Never" : (std::to_wstring(one < 24 ? one : one / 24) + (one < 24 ? L" hours" : one == 24 ? L" day" : L" days")).c_str(), true, hours == one);
-        pages(submenu(L"&Bookmarks"), profile.bookmarks.Pages(), 1000);
+        auto bookmarks = submenu(L"&Bookmarks");
+        add(bookmarks, ImportBrowser, L"&Import from another browser…");
+        separator(bookmarks);
+        pages(bookmarks, profile.bookmarks.Pages(), 1000);
         history(submenu(L"&History"));
         add(root, Downloads, downloading() ? L"&Downloads in progress…\tCtrl+J" : L"&Downloads folder\tCtrl+J");
         separator(root);

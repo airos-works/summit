@@ -1,6 +1,7 @@
 #include "PanelDialog.h"
 #include "Browser.h"
 #include "Menu.h"
+#include <commctrl.h>
 
 namespace summit::win {
 
@@ -155,7 +156,34 @@ INT_PTR CALLBACK PanelDialog::proc(HWND dialog, UINT message, WPARAM w, LPARAM l
     case WM_DRAWITEM:
         self->draw(*reinterpret_cast<DRAWITEMSTRUCT*>(l));
         return TRUE;
+    case WM_NOTIFY: {
+        // The dark theme leaves the text of a check box black: drawn here.
+        const auto* draw = reinterpret_cast<NMCUSTOMDRAW*>(l);
+        wchar_t type[16] {};
+        if (!self->dark || draw->hdr.code != NM_CUSTOMDRAW || !GetClassNameW(draw->hdr.hwndFrom, type, 16) || _wcsicmp(type, L"Button")
+            || (GetWindowLongW(draw->hdr.hwndFrom, GWL_STYLE) & BS_TYPEMASK) != BS_AUTOCHECKBOX) return FALSE;
+        SetWindowLongPtrW(dialog, DWLP_MSGRESULT, CDRF_DODEFAULT);
+        if (draw->dwDrawStage == CDDS_PREPAINT) {
+            RECT r = draw->rc;
+            r.left += self->px(18);
+            SetTextColor(draw->hdc, IsWindowEnabled(draw->hdr.hwndFrom) ? self->color.ink : self->color.soft);
+            SetBkMode(draw->hdc, TRANSPARENT);
+            const bool cues = !(SendMessageW(dialog, WM_QUERYUISTATE, 0, 0) & UISF_HIDEACCEL);
+            DrawTextW(draw->hdc, windowText(draw->hdr.hwndFrom).c_str(), -1, &r, DT_SINGLELINE | DT_VCENTER | DT_LEFT | (cues ? 0 : DT_HIDEPREFIX));
+            if (draw->uItemState & CDIS_FOCUS) DrawFocusRect(draw->hdc, &r);
+            SetWindowLongPtrW(dialog, DWLP_MSGRESULT, CDRF_SKIPDEFAULT);
+        }
+        return TRUE;
+    }
     case WM_COMMAND:
+        // Return without a default button: it presses the one with the focus.
+        if (LOWORD(w) == IDOK && !HIWORD(w)) {
+            const auto focus = GetFocus();
+            if (GetParent(focus) == dialog && GetDlgCtrlID(focus) != IDOK && (SendMessageW(focus, WM_GETDLGCODE, 0, 0) & (DLGC_DEFPUSHBUTTON | DLGC_UNDEFPUSHBUTTON))) {
+                SendMessageW(focus, BM_CLICK, 0, 0);
+                return TRUE;
+            }
+        }
         if (LOWORD(w) == IDCANCEL) {
             if (self->closing()) self->finish(IDCANCEL);
         } else self->command(LOWORD(w), HIWORD(w));

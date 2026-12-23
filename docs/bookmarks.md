@@ -1252,6 +1252,8 @@ uses it; bookmarks and history stay with `BookmarkIO`.
   begin with. An account or a cookie that is there already stays, unless
   replacing passwords is ticked; cookies go to the ordinary windows' store.
   The window then says what came over and what was left out.
+- On Windows: **Bookmarks › Import from another browser…** in the Summit menu
+  (`windows/Import.cpp`); see [windows.md](windows.md#import-from-another-browser).
 - `tests/BrowserImportTests.cpp` reads fixtures written by Chromium 159,
   Firefox 162 and 72, and Falkon. The Windows key formats are tested with data
   made for the test.

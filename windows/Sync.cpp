@@ -19,7 +19,6 @@
 #include <utility>
 
 namespace summit::win {
-namespace {
 bool protect(bool seal, std::string_view in, std::string& out)
 {
     if (in.empty() || in.size() > MAXDWORD) return false;
@@ -37,6 +36,8 @@ bool protect(bool seal, std::string_view in, std::string& out)
     }
     return result.cbData > 0;
 }
+
+namespace {
 
 bool list(void* context, WinEmitPasskey emit, void* target)
 {
@@ -377,6 +378,7 @@ void WinSync::signIns(HWND owner)
 }
 
 sync::Service& WinSync::service() { return *impl->service; }
+sync::LocalSignIns& WinSync::store() { return impl->store; }
 
 void WinSync::tick()
 {

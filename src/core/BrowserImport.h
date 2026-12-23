@@ -1,4 +1,5 @@
 #pragma once
+#include "BookmarkIO.h"
 #include "CloudSync.h"
 #include <cstdint>
 #include <filesystem>
@@ -32,6 +33,7 @@
 //  6. Let go of Imported at once; it wipes passwords and cookies.
 //
 // Never write any of it to a log or a file of your own.
+namespace summit { struct Profile; }
 namespace summit::importing {
 enum Kind : uint32_t { Passwords = 1, Cookies = 2, OpenTabs = 4, BookmarksAndHistory = 8 };
 // "Passwords", "Cookies (stay signed in)", "Open tabs", "Bookmarks and history".
@@ -119,6 +121,29 @@ struct Imported {
     ~Imported();
 };
 Imported Read(const Source& source, uint32_t kinds, const Helpers& helpers);
+
+// A password export (CSV) of a browser or a password manager: columns named
+// url, username and password. False when no account is in it.
+bool ReadPasswordsCSV(std::string_view text, Imported& imported, std::string& error);
+
+// ---- Putting it away, for the front ends that share a way to ----
+
+// Bookmarks into a folder of their own, and the history. Returns what came
+// along, for the user ("" when neither was there).
+std::string StoreBookmarks(Profile& profile, const ImportedBookmarks& read, bool& changed);
+// "Firefox has no cookies to import.", for what was chosen and is not there
+// unless a note says why.
+void NoteMissing(const Source& source, uint32_t kinds, const Imported& imported, std::vector<std::string>& notes);
+// "1 password", "3 passwords".
+std::string CountText(size_t number, const char* one, const char* many);
+
+// Cookies into the file where WebKit's curl network layer keeps them
+// (CookieJarDB), for Windows: the engine has no call for it there. It reads
+// the file for every request, so they count at once, also while it runs.
+// False when the file is not there or not of the version known here; nothing
+// was changed then.
+struct CookieCount { size_t added = 0, kept = 0, failed = 0; };
+bool StoreCookies(const std::filesystem::path& jar, const std::vector<Cookie>& cookies, const std::string& sqliteLibrary, CookieCount& count, std::string& error);
 
 // The parts, for the tests. False or nullopt for damaged data.
 bool ParseChromiumSession(std::string_view data, std::vector<Window>& windows);

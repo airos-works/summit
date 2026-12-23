@@ -95,7 +95,9 @@ ImportDatabase::ImportDatabase(const std::string& library)
     };
     fLoaded = load(fOpen, "sqlite3_open_v2") && load(fClose, "sqlite3_close") && load(fPrepare, "sqlite3_prepare_v2")
         && load(fStep, "sqlite3_step") && load(fFinalize, "sqlite3_finalize") && load(fInt64, "sqlite3_column_int64")
-        && load(fBlob, "sqlite3_column_blob") && load(fBytes, "sqlite3_column_bytes") && load(fMessage, "sqlite3_errmsg");
+        && load(fBlob, "sqlite3_column_blob") && load(fBytes, "sqlite3_column_bytes") && load(fMessage, "sqlite3_errmsg")
+        && load(fBindText, "sqlite3_bind_text") && load(fBindInt64, "sqlite3_bind_int64") && load(fBindDouble, "sqlite3_bind_double")
+        && load(fBusyTimeout, "sqlite3_busy_timeout") && load(fChanges, "sqlite3_changes");
 }
 
 ImportDatabase::~ImportDatabase()
@@ -152,6 +154,44 @@ bool ImportDatabase::Open(const std::filesystem::path& source, std::string& erro
         return false;
     }
     return true;
+}
+
+bool ImportDatabase::OpenInPlace(const std::filesystem::path& path, std::string& error)
+{
+    if (!fLoaded) { error = "SQLite is not installed."; return false; }
+    constexpr int kReadWrite = 0x2; // never makes the file
+    const auto name = path.u8string();
+    if (fOpen(reinterpret_cast<const char*>(name.c_str()), &fDatabase, kReadWrite, nullptr) != 0) {
+        error = fDatabase ? fMessage(fDatabase) : "could not open the database";
+        return false;
+    }
+    fBusyTimeout(fDatabase, 2000);
+    return true;
+}
+
+bool ImportDatabase::Run(const std::string& sql, std::initializer_list<Value> values, int* changed, std::string& error)
+{
+    void* statement = nullptr;
+    if (fPrepare(fDatabase, sql.c_str(), -1, &statement, nullptr) != 0) { error = fMessage(fDatabase); return false; }
+    int index = 0, status = 0;
+    for (const auto& value : values) {
+        ++index;
+        if (const auto* number = std::get_if<int64_t>(&value)) status = fBindInt64(statement, index, *number);
+        else if (const auto* real = std::get_if<double>(&value)) status = fBindDouble(statement, index, *real);
+        else {
+            // Alive until the statement is finalized: not copied.
+            const auto text = std::get<std::string_view>(value);
+            status = fBindText(statement, index, text.data() ? text.data() : "", int(text.size()), nullptr);
+        }
+        if (status) break;
+    }
+    constexpr int kDone = 101, kRow = 100;
+    if (!status) while ((status = fStep(statement)) == kRow) { }
+    const bool ok = status == kDone;
+    if (!ok) error = fMessage(fDatabase);
+    else if (changed) *changed = fChanges(fDatabase);
+    fFinalize(statement);
+    return ok;
 }
 
 bool ImportDatabase::Query(const std::string& sql, const std::function<void(void*)>& row, std::string& error)

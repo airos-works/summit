@@ -285,8 +285,18 @@ static void PhoneAndWindowsStore()
     CHECK(store.Summaries(entries) && entries.size() == 1 && entries[0].user == login.user);
     CHECK(store.Forget(login.origin, login.user));
     CHECK(store.Read(Logins, existing) && existing.logins.empty());
+    CHECK(store.Save(login));
+    LocalSignIns::Added added;
+    CHECK(store.Add({{login.origin, login.user, "theirs"}, {login.origin, "second", "pw"}, {login.origin, "second", "again"}, {"ftp://x", "u", "pw"}, {login.origin, "third", ""}}, added));
+    CHECK(added.added == 1 && added.kept == 2 && added.refused == 2);
+    found.clear();
+    CHECK(store.LoginsFor(login.origin, found) && found.size() == 2
+        && std::ranges::count(found, login) == 1 && std::ranges::count(found, Login {login.origin, "second", "pw"}) == 1);
+    locked = true;
+    CHECK(!store.Add({{login.origin, "fourth", "pw"}}, added));
+    locked = false;
     std::ofstream(path, std::ios::binary) << "corrupt";
-    CHECK(!store.Read(Logins | Passkeys, existing) && !store.Save(login));
+    CHECK(!store.Read(Logins | Passkeys, existing) && !store.Save(login) && !store.Add({login}, added));
     std::filesystem::remove(path);
     CHECK(!store.Read(Logins | Passkeys, existing));
 }

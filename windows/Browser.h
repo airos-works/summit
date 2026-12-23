@@ -84,6 +84,7 @@ enum Command : unsigned {
     SinceLastVisitTrack = 1750, SinceLastVisitUntrack = 1751, SinceLastVisitPage = 1800, SinceLastVisitPageLimit = 150,
     // Tabs of other devices (DeviceTabs.cpp).
     OtherDevicesTabs = 300, SendToDevice = 1900, SendToDeviceLimit = 50,
+    ImportBrowser = 301, // Import.cpp
     ChooseTab = 2000,
     ChoosePage = 10000
 };

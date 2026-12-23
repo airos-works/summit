@@ -14,8 +14,6 @@
 namespace summit::desktop {
 namespace {
 
-std::string Count(size_t number, const char* one, const char* many) { return std::to_string(number) + " " + (number == 1 ? one : many); }
-
 // The key a Chromium browser keeps in KWallet. The wallet asks the person
 // itself, so the calls wait as long as that takes.
 void WalletKeys(const std::string& product, std::vector<std::string>& keys)
@@ -204,9 +202,9 @@ void ImportJob::store()
             ++fPending;
             AddFormLogins(std::move(logins), [job = shared_from_this()](size_t added, size_t kept, bool available) {
                 if (added || (available && !kept))
-                    job->fReport.done.push_back("Imported " + Count(added, "password", "passwords") + ".");
+                    job->fReport.done.push_back("Imported " + importing::CountText(added, "password", "passwords") + ".");
                 if (kept)
-                    job->fReport.done.push_back(Count(kept, "account was", "accounts were") + " saved in Summit already and kept as " + (kept == 1 ? "it is." : "they are."));
+                    job->fReport.done.push_back(importing::CountText(kept, "account was", "accounts were") + " saved in Summit already and kept as " + (kept == 1 ? "it is." : "they are."));
                 if (!available)
                     job->fReport.notes.push_back("Not every password could be saved: the desktop’s keyring did not answer. Unlock the keyring and import again.");
                 job->step();
@@ -218,15 +216,8 @@ void ImportJob::store()
             openWindows();
     }
     // What was asked for and not there; a note says why where something was.
-    if (fImported) {
-        auto none = [this](uint32_t kind, bool empty, const char* what) {
-            if ((fKinds & kind) && empty && std::none_of(fReport.notes.begin(), fReport.notes.end(), [&](const auto& note) { return note.find(what) != std::string::npos; }))
-                fReport.notes.push_back(fSource.browser + " has no " + what + "s to import.");
-        };
-        none(importing::Passwords, fImported->logins.empty(), "password");
-        none(importing::Cookies, fImported->cookies.empty(), "cookie");
-        none(importing::OpenTabs, fImported->windows.empty(), "open tab");
-    }
+    if (fImported)
+        NoteMissing(fSource, fKinds, *fImported, fReport.notes);
     // Wipes its passwords and cookies.
     fImported.reset();
     step();
@@ -242,10 +233,10 @@ void ImportJob::storeCookies()
         {
             if (--pending)
                 return;
-            job->fReport.done.push_back("Imported " + Count(added, "cookie", "cookies") + "."
-                + (kept ? " " + Count(kept, "was", "were") + " in Summit already." : ""));
+            job->fReport.done.push_back("Imported " + importing::CountText(added, "cookie", "cookies") + "."
+                + (kept ? " " + importing::CountText(kept, "was", "were") + " in Summit already." : ""));
             if (failed)
-                job->fReport.notes.push_back(Count(failed, "cookie", "cookies") + " could not be stored.");
+                job->fReport.notes.push_back(importing::CountText(failed, "cookie", "cookies") + " could not be stored.");
             job->step();
         }
     };
@@ -321,7 +312,7 @@ void ImportJob::openWindows()
             window->delegate()->presentWindow();
     }
     if (opened)
-        fReport.done.push_back("Opened " + Count(opened, "tab", "tabs") + " in " + Count(windows, "new window", "new windows") + ". Each loads when you go to it.");
+        fReport.done.push_back("Opened " + importing::CountText(opened, "tab", "tabs") + " in " + importing::CountText(windows, "new window", "new windows") + ". Each loads when you go to it.");
 }
 
 void ImportJob::step()

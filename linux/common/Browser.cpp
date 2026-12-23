@@ -9,6 +9,7 @@
 #include "VideoDrivers.h"
 
 #include "core/BookmarkIO.h"
+#include "core/BrowserImport.h"
 #include "core/BookmarkQueries.h"
 #include "core/CertificateRevocations.h"
 #include "core/OwnConnections.h"
@@ -5544,43 +5545,14 @@ std::string Browser::importBookmarks(const std::string& path)
 
 std::string Browser::addImportedBookmarks(const summit::ImportedBookmarks& imported)
 {
-    const std::string folderTitle = "Imported from " + imported.source;
-    const size_t found = summit::CountBookmarks(imported.bookmarks);
-    const auto result = fProfile.bookmarks.Import(imported.bookmarks, folderTitle, std::time(nullptr));
-    bool historyChanged = false;
-    const size_t pages = fProfile.ImportHistory(imported.history, &historyChanged);
-    if (result.Changed() || historyChanged) {
+    bool changed = false;
+    auto text = summit::importing::StoreBookmarks(fProfile, imported, changed);
+    if (changed) {
         saveProfile();
         bookmarksEdited();
         if (fPages)
             fPages->refresh(summit::kHistoryPage);
     }
-    auto count = [](size_t n, const char* one, const char* many) { return std::to_string(n) + " " + (n == 1 ? one : many); };
-    std::string text;
-    if (result.added || result.foldersAdded || result.separatorsAdded) {
-        std::string items;
-        auto describe = [&](size_t n, const char* one, const char* many) {
-            if (n) items += (items.empty() ? "" : ", ") + count(n, one, many);
-        };
-        describe(result.added, "bookmark", "bookmarks");
-        describe(result.foldersAdded, "folder", "folders");
-        describe(result.separatorsAdded, "separator", "separators");
-        text = "Imported " + items + " from " + imported.source + " into the folder “" + folderTitle + "” in Other Bookmarks.";
-    } else if (!result.updated && found && result.duplicates == found)
-        text = "Nothing new to import: every bookmark from " + imported.source + " is bookmarked already.";
-    else if (!result.updated && (found || imported.history.empty()))
-        text = "There were no new bookmarks to import from " + imported.source + ".";
-    if (result.updated)
-        text += (text.empty() ? "" : " ") + std::string("Updated bookmark metadata on ") + count(result.updated, "existing item", "existing items") + ".";
-    if (result.unsupported)
-        text += " " + count(result.unsupported, "bookmark", "bookmarks") + " could not be kept: Summit bookmarks web addresses, files, "
-            "javascript: bookmarklets and place: smart folders.";
-    if (result.overLimit)
-        text += " Some items did not fit in Summit's bookmarks.";
-    if (pages)
-        text += (text.empty() ? "" : " ") + std::string("Added ") + count(pages, "page", "pages") + " to History.";
-    else if (historyChanged)
-        text += (text.empty() ? "" : " ") + std::string("Updated visits for pages already in History.");
     return text;
 }
 

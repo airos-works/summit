@@ -19,6 +19,8 @@ public:
     void settings(HWND);
     void signIns(HWND);
     sync::Service& service();
+    // Where saved passwords and passkeys are.
+    sync::LocalSignIns& store();
 
 private:
     struct Impl;
@@ -48,5 +50,7 @@ struct ChoiceDialog {
     void cancel();
 };
 std::string syncDialog(HWND, sync::Service&, WindowsHello&);
+// Sealed for this Windows user (DPAPI), without a prompt.
+bool protect(bool seal, std::string_view in, std::string& out);
 void signInsDialog(HWND, sync::LocalSignIns&, WindowsHello&);
 }

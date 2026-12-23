@@ -244,6 +244,27 @@ bool LocalSignIns::Save(const Login& item)
     return Write(data);
 }
 
+bool LocalSignIns::Add(const std::vector<Login>& items, Added& result)
+{
+    std::lock_guard lock(fMutex);
+    Data data;
+    Added count;
+    if (!Load(data)) return false;
+    std::set<std::pair<std::string, std::string>> known;
+    for (const auto& login : data.logins) known.emplace(login.origin, login.user);
+    for (const auto& item : items) {
+        if (!ValidLogin(item)) ++count.refused;
+        else if (!known.emplace(item.origin, item.user).second) ++count.kept;
+        else {
+            data.logins.push_back(item);
+            ++count.added;
+        }
+    }
+    if (count.added && !Write(data)) return false;
+    result = count;
+    return true;
+}
+
 bool LocalSignIns::Forget(const std::string& origin, const std::string& user)
 {
     std::lock_guard lock(fMutex);
