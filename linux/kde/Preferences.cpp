@@ -83,9 +83,12 @@ void fillPermissions(QTreeWidget* tree)
         if (saved.until)
             state += QStringLiteral(" until ")
                 + QDateTime::fromSecsSinceEpoch(saved.until).toString(QStringLiteral("d MMM HH:mm"));
-        auto* item = new QTreeWidgetItem(tree, { qt(saved.origin), qt(summit::desktop::PermissionLabel(saved.permission)), state });
+        auto* item = new QTreeWidgetItem(tree, { qt(saved.site), qt(summit::desktop::PermissionLabel(saved.permission)), state });
         item->setData(0, Qt::UserRole, qt(saved.permission));
+        item->setData(1, Qt::UserRole, qt(saved.origin));
     }
+    tree->resizeColumnToContents(0);
+    tree->resizeColumnToContents(1);
 }
 
 // Certificate exceptions (#409, #483): what the warning's Continue accepted.
@@ -1352,6 +1355,10 @@ QWidget* sitePermissionsPage(QWidget* parent)
     layout->addWidget(text);
     auto* tree = new QTreeWidget(page);
     tree->setHeaderLabels({ QStringLiteral("Site"), QStringLiteral("Permission"), QStringLiteral("Answer") });
+    // "b.example on a.example" needs the room.
+    tree->header()->setStretchLastSection(false);
+    tree->header()->setSectionResizeMode(QHeaderView::ResizeToContents);
+    tree->header()->setSectionResizeMode(0, QHeaderView::Stretch);
     tree->setRootIsDecorated(false);
     tree->setSelectionMode(QAbstractItemView::ExtendedSelection);
     layout->addWidget(tree);
@@ -1365,7 +1372,8 @@ QWidget* sitePermissionsPage(QWidget* parent)
     fillPermissions(tree);
     QObject::connect(remove, &QPushButton::clicked, page, [tree] {
         for (auto* item : tree->selectedItems())
-            Browser::shared().removeSavedPermission(item->data(0, Qt::UserRole).toString().toStdString(), item->text(0).toStdString());
+            Browser::shared().removeSavedPermission(item->data(0, Qt::UserRole).toString().toStdString(),
+                item->data(1, Qt::UserRole).toString().toStdString());
         fillPermissions(tree);
     });
     QObject::connect(removeAll, &QPushButton::clicked, page, [tree] {

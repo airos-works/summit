@@ -29,6 +29,13 @@ frames, open shadow trees, the document title and the `title`, `alt`,
 `placeholder` and `aria-label` attributes. Work and retained originals have
 limits; the notice identifies a partial translation when a limit is reached.
 
+**Reader view** shows an article in one language. Opened while a page is
+translated only in part, it takes the page's own text; opened on a translated
+page, it takes the translation. `settle()` in `document.js` decides by the text
+that is left, not by the notice, and gives the page its own text back first
+(Linux and air/OS; Windows does so by the state of its notice). Back on the page, the
+translation is offered again.
+
 ## Automatic translation with Blend in (#521)
 
 This is **off by default**. Enable Blend in and automatic translation in
@@ -316,8 +323,16 @@ the content policy above, a session in memory and no proxy. Translation rules ca
 and Tor windows have no translation. The page script runs in a world of Summit's own when the engine offers
 `WKSummitEvaluateJavaScriptInWorld`, and in the page's world until then: a page can then see that it is translated.
 
-Not on Windows: translating a selection or typed text, and automatic translation with Blend in (the engine there has no
-fingerprinting protection).
+**Translate Selection** in the menu of selected text, and **Translate text…** in the Page menu and the translate button's
+menu, open the Translate window (`windows/TranslateText.cpp`): as on Linux, with the page translator, up to 20,000
+characters and no history. A page translation in progress stops for it and goes on afterwards.
+
+Reader view shows an article in one language: a page that is translated only in part gets its own text back first, a page
+that is translated is read in the translation. A long article takes minutes on a slow computer (42,000 characters took
+94 s in a busy virtual machine); the bar stays until the end, and what is on screen comes first.
+
+There is no Blend in on Windows, so no option to translate automatically with it either: the engine there has no
+fingerprinting protection.
 
 ## What is on screen first (#618)
 

@@ -1,6 +1,7 @@
 // Summit for GNOME: the card of the tab under the pointer (#713) and the
 // cards of the tabs while Ctrl+Tab is held (#714). What they say is
 // common/TabCards.cpp's. docs/browser-ui.md.
+#include "Announce.h"
 #include "BrowserWindow.h"
 
 #include "common/TabCards.h"
@@ -502,7 +503,7 @@ void BrowserWindow::tabSwitcherChanged()
     gtk_overlay_add_overlay(GTK_OVERLAY(fActionOverlay), panel);
 #if GTK_CHECK_VERSION(4, 14, 0)
     if (current < cards.size() && std::exchange(fSwitcherSaid, cards[current].tab) != cards[current].tab)
-        gtk_accessible_announce(GTK_ACCESSIBLE(fWindow), cards[current].title.c_str(), GTK_ACCESSIBLE_ANNOUNCEMENT_PRIORITY_HIGH);
+        Announce(GTK_ACCESSIBLE(fWindow), cards[current].title.c_str(), GTK_ACCESSIBLE_ANNOUNCEMENT_PRIORITY_HIGH);
 #endif
 }
 

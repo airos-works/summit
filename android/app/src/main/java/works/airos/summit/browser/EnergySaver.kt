@@ -108,10 +108,10 @@ class EnergySaver(private val context: Context, private val browser: Browser) {
     }
   }
 
-  private companion object {
-    const val TAG = "Summit"
-    const val INTERVAL_MS = 10_000L
-    const val RECHECK_MS = 5 * 60_000L
+  internal companion object {
+    private const val TAG = "Summit"
+    private const val INTERVAL_MS = 10_000L
+    private const val RECHECK_MS = 5 * 60_000L
     const val NO_ANSWER_MS = 60_000L
     const val FORM_KEPT_MS = 10 * 60_000L
   }

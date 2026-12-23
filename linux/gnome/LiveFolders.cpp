@@ -1,6 +1,7 @@
 // Summit for GNOME: live folders under the vertical tabs (#737,
 // docs/live-folders.md). The lists and when they are asked for are
 // common/LiveFolders.cpp's.
+#include "Announce.h"
 #include "BrowserWindow.h"
 
 #include "common/LiveFolders.h"
@@ -69,7 +70,7 @@ struct FolderDialog : std::enable_shared_from_this<FolderDialog> {
         if (const auto wrong = folders().save(folder); !wrong.empty()) {
             gtk_label_set_text(GTK_LABEL(problem), wrong.c_str());
             gtk_widget_set_visible(problem, TRUE);
-            gtk_accessible_announce(GTK_ACCESSIBLE(problem), wrong.c_str(), GTK_ACCESSIBLE_ANNOUNCEMENT_PRIORITY_HIGH);
+            Announce(GTK_ACCESSIBLE(problem), wrong.c_str(), GTK_ACCESSIBLE_ANNOUNCEMENT_PRIORITY_HIGH);
             return;
         }
         const auto done = saved;

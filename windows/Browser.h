@@ -7,10 +7,14 @@
 #include "core/AddressField.h"
 #include "core/ChangeStack.h"
 #include "core/CloseQuestions.h"
+#include "core/LinkPrivacy.h"
+#include "core/LinkRouting.h"
 #include "core/MouseGestures.h"
 #include "core/TabSelection.h"
 #include "core/Profile.h"
 #include "core/ProfileWriter.h"
+#include "core/ScrollChrome.h"
+#include "core/SelectionSearch.h"
 #include "core/Suggest.h"
 #include "core/TabFreezing.h"
 #include "core/TabHygiene.h"
@@ -31,6 +35,8 @@
 
 // engine/windows: the navigation goes ahead with Summit's policies.
 extern "C" __declspec(dllimport) void WKSummitUsePolicy(WKPageRef, WKNavigationActionRef, WKFramePolicyListenerRef);
+// The same with policies of our own for the page (a site's autoplay answer).
+extern "C" __declspec(dllimport) void WKSummitUsePolicyWith(WKPageRef, WKNavigationActionRef, WKFramePolicyListenerRef, WKWebsitePoliciesRef);
 
 namespace summit::win {
 namespace fs = std::filesystem;
@@ -58,7 +64,8 @@ struct Tab;
 std::wstring label(const Tab&);
 bool update(HWND, bool automatic);
 // The page-world scripts every window's pages get (#608: protected video).
-void installPageScripts(WKUserContentControllerRef);
+enum class PageKind;
+void installPageScripts(WKUserContentControllerRef, PageKind);
 // Summit.exe --prepare-blocker (Setup, #599): compiles this version's default
 // filter lists for new profiles.
 bool prepareBlocker();
@@ -77,10 +84,10 @@ enum Command : unsigned {
     DismissNotice, StopCapture, ForgetCapture, TorWindow, TorMenu, TorNewCircuits, TorEndSession,
     // Tabs (Tabs.cpp, Strip.cpp; #743).
     UndoTabs = 180, RedoTabs, ScrollTop, ScrollBottom, CopyAddress, CopyCleanLink, CopyMarkdown, EmailPage, Preferences, AddEngine,
-    SplitView = 220, NextPane, PreviousPane, ReaderView, ReaderAlways, PopVideo, MediaMenu, TranslateMenu, TranslatePage, RenameTab, TabIcon, TidyTabs, MuteSite, MergeWindows, TabToNewWindow, JumpToSelection, FindSelection,
+    SplitView = 220, NextPane, PreviousPane, ReaderView, ReaderAlways, PopVideo, MediaMenu, TranslateMenu, TranslatePage, TranslateText, RenameTab, TabIcon, TidyTabs, MuteSite, MergeWindows, TabToNewWindow, JumpToSelection, FindSelection,
     DuplicateTab, PinTab, MuteTab, GroupTab, MoveTabBack, MoveTabForward, CloseOtherTabs, CloseDuplicateTabs, SortBySite, SortByTitle,
     UnloadOtherTabs, VerticalTabs, SidebarCollapse, ToastAction, DismissToast, TabMenu, FocusStrip,
-    TorBridges = 900, CloseUnused = 950, NoticeButton = 970,
+    TorBridges = 900, CloseUnused = 950, NoticeButton = 970, RemoteControl = 980, StopAgent,
     SearchProvider = 1000, AgentProvider = 1500,
     // Since Last Visit's menu items and settings (SinceLastVisit.cpp).
     SinceLastVisitToggle = 1700, SinceLastVisitStyle = 1710, SinceLastVisitKeep = 1730, SinceLastVisitStopAll = 1740,
@@ -88,19 +95,28 @@ enum Command : unsigned {
     // Tabs of other devices (DeviceTabs.cpp).
     OtherDevicesTabs = 300, SendToDevice = 1900, SendToDeviceLimit = 50,
     ImportBrowser = 301, // Import.cpp
+    FindReplace = 306, // ReplaceBar.cpp
+    NewLiveFolder = 302, // LiveFolders.cpp
+    NewSmallWindow = 303, OpenInSmallWindow = 304, OpenInMainWindow = 305, // Links.cpp
     ChooseTab = 2000,
     ChoosePage = 10000
 };
 class WinSync;
 class WinSinceLastVisit;
 class WinExtensions;
+class McpService;
 class Palette;
 class PopupMenu;
 class PictureInPicture;
 class MediaPanel;
 class PagePictures;
+class PageTools;
 class TabCard;
+class GroupPanel;
+class ReplaceBar;
 class TabSwitcher;
+class LiveFolders;
+class LiveList;
 class Translation;
 struct Application;
 struct Window;
@@ -202,6 +218,10 @@ struct Tab {
     void resized(RECT);
     Tab* followerFor(WKNavigationActionRef) const;
     bool toOpenTab(WKNavigationActionRef);
+    bool routed(WKNavigationActionRef);
+    bool rewritten(WKNavigationActionRef);
+    // Since when the page to come is on its way, 0 when none is.
+    ULONGLONG provisional = 0;
     void noteMethod(WKNavigationActionRef);
     void setZoom(double);
     void applyUserAgent();
@@ -240,11 +260,13 @@ struct Button {
     const wchar_t* help;
     bool enabled = true;
 };
-// A tab or a tab group's header in the strip or the sidebar.
+// A tab, a tab group's header, or in the sidebar a folder of pinned tabs.
 struct StripItem {
-    int64_t key; // the tab's id, or the group's negated
+    int64_t key; // the tab's id, or the group's or folder's negated
     RECT rect, close, audio;
-    bool group() const { return key < 0; }
+    bool folder = false;
+    int depth = 0; // groups around it, in the sidebar
+    bool group() const { return key < 0 && !folder; }
 };
 // The strip before a change, for Undo (core/ChangeStack.h).
 struct StripState {
@@ -264,6 +286,11 @@ struct Window {
     Application& app;
     // A Tor window (#609) is private too.
     const bool privateMode, tor;
+    // One page and its address, without tabs (#716). Not in the session.
+    const bool compact;
+    // The empty tab of a window made for another, which takes its place.
+    int64_t blankTab = 0;
+    const int64_t id = Tab::newID();
     HWND hwnd = nullptr, address = nullptr, find = nullptr, tip = nullptr;
     UINT dpi = 96;
     HFONT font = nullptr, smallFont = nullptr, largeFont = nullptr, icons = nullptr, tinyFont = nullptr, tinyIcons = nullptr;
@@ -291,7 +318,7 @@ struct Window {
     OpenerReturn openerReturn;
     // The strip on screen (Strip.cpp). sideRect: the vertical tabs.
     std::vector<StripItem> stripItems;
-    RECT stripRect {}, sideRect {};
+    RECT stripRect {}, sideRect {}, liveLine {};
     int stripScroll = 0, stripLength = 0;
     bool revealSelected = true;
     int64_t hoverItem = 0;
@@ -314,6 +341,7 @@ struct Window {
     int64_t focusKey = 0;
     // The one that had it when a dialog or another program took the focus.
     int64_t leftKey = 0;
+    HWND leftControl = nullptr;
     bool focusInStrip = false;
     bool accessNamed = false; // a UI Automation client has asked
     // A message about something done to tabs, with a button (Undo).
@@ -327,12 +355,14 @@ struct Window {
         ULONGLONG time = 0;
         bool middle = false, ctrl = false, shift = false, alt = false;
     } lastClick;
+    ULONGLONG lastInput = 0; // a key or a button, GetTickCount64
     bool backgroundClick() const
     {
         return GetTickCount64() - lastClick.time < 1500 && (lastClick.middle || lastClick.ctrl) && !lastClick.shift;
     }
     std::vector<Button> buttons;
     std::unique_ptr<Palette> palette;
+    std::unique_ptr<LiveList> liveList; // below the vertical tabs
     // Media Controls (MediaPanel.cpp): open while it is there.
     std::unique_ptr<MediaPanel> media;
     // TabCards.cpp: the card of the tab under the pointer (#713) and the
@@ -354,12 +384,50 @@ struct Window {
     void jumpToSelection();
     void findSelection();
     void searchSelection();
+    void searchFor(Tab& from, const std::string& terms);
+    // PageTools.cpp. The bars above the page while it is scrolled down
+    // (#732): lift is how far they are out of the window, slide on the way.
+    scrollchrome::Toolbar scrolled { 88 };
+    int lift = 0;
+    struct Slide {
+        int from = 0, to = 0;
+        ULONGLONG start = 0;
+    } slide;
+    static constexpr UINT_PTR slideTimer = 10;
+    int barsHeight() const;
+    bool barsInUse() const;
+    bool pointerAtBars() const;
+    void pageScrolled(const scrollchrome::Position&);
+    void revealBars();
+    void showBars();
+    void placeBars(int up);
+    void slideBars();
+    void stepBars();
+    void barsPointer(const MSG&);
+    // The Search button at selected text (#720).
+    HWND searchButton = nullptr;
+    std::string searchText;
+    void showSearchButton(const selectionsearch::Selection&);
+    void hideSearchButton();
+    void pressSearchButton();
+    // TranslateText.cpp; text, when given, is translated at once.
+    void translateText(const std::string& text = {});
+    void translateSelection();
     // What a search in this window goes to.
     std::wstring searchEngineName() const;
     void cardHover(int64_t key);
     void cardDue();
     void cardChanged(int64_t tab);
     void closeCard();
+
+    // GroupPanel.cpp: the tabs of a closed group or a folder (#736).
+    static constexpr UINT_PTR panelTimer = 9;
+    std::unique_ptr<GroupPanel> panel;
+    std::unique_ptr<ReplaceBar> replacing;
+    void panelHover(int64_t key);
+    void panelDue();
+    void openPanel(int64_t key, bool focus);
+    void closePanel();
     void showDetails(Tab&);
     std::vector<int64_t> cycleIDs() const;
     bool cycleKey(const MSG&);
@@ -373,7 +441,12 @@ struct Window {
     bool playPause(int command);
     std::vector<std::string> menuURLs;
     unsigned hover = 0;
-    Window(Application&, bool privateMode, bool tor = false);
+    Window(Application&, bool privateMode, bool tor = false, bool compact = false);
+    // Where what this window opens in a tab goes: itself, or for a small
+    // window the browser window used last. itself when there can be none.
+    Window& tabHome();
+    void dropBlank();
+    bool canBeSmall() const;
     ~Window();
     bool create(const WindowSession*);
     bool handle(MSG&);
@@ -408,6 +481,9 @@ struct Window {
     void dismiss();
     void showHistory();
     void showFind(bool);
+    void showReplace(bool);
+    // Both bars, which are for the page shown.
+    void closeFind();
     void findText(bool);
     void command(unsigned);
     void menu(unsigned);
@@ -454,8 +530,12 @@ struct Window {
     void editPin(Tab&);
     void separateFromPin(Tab&);
     void duplicate(Tab&);
-    void group(Tab&, int64_t group = 0);
+    void group(Tab&, int64_t group = 0, int64_t parent = 0);
     void nameGroup(int64_t);
+    std::wstring groupName(int64_t) const; // "Outer / Inner"
+    std::wstring folderName(int64_t) const;
+    void nameFolder(int64_t);
+    void putInFolder(Tab&, int64_t folder);
     void closeGroup(int64_t);
     void unloadGroup(int64_t);
     // MoveTabs.cpp (#733, #734)
@@ -485,6 +565,7 @@ struct Window {
     void hideToast();
     void tabMenu(Tab&, POINT screen);
     void groupMenu(int64_t, POINT screen);
+    void folderMenu(int64_t, POINT screen);
     void stripMenu(POINT screen);
     void itemMenu(int64_t key, POINT screen);
 
@@ -554,12 +635,22 @@ struct Window {
     void paintStrip(const Painter&, const Colors&);
     void paintTab(const Painter&, const Colors&, const StripItem&, Tab&);
     void paintGroup(const Painter&, const Colors&, const StripItem&, const TabStrip::Group&);
+    void paintFolder(const Painter&, const Colors&, const StripItem&);
     const StripItem* stripHit(POINT) const;
+    int64_t stripKey(int64_t tab) const; // the item that shows it
     bool stripMouse(UINT, POINT);
     void dropPlace(POINT, bool rested = false);
     void endDrag(bool drop);
     bool scrollStrip(int delta, POINT screen);
     void setVertical(bool);
+
+    // Mcp.cpp: while a debugging client uses Summit (docs/mcp.md), the texts of
+    // the robot in the address field and of the Stop button, and the tabs a
+    // client acts in.
+    std::wstring remoteTip, agentTip;
+    std::vector<int64_t> remoteTabs;
+    std::pair<std::wstring, std::wstring> remoteTexts() const;
+    bool remoteChanged();
 
     // Access.cpp: UI Automation and the keyboard focus in the chrome.
     LRESULT accessible(WPARAM, LPARAM);
@@ -580,8 +671,10 @@ struct Application {
     Owned<WKContextRef> context;
     Owned<WKPreferencesRef> preferences, privatePreferences;
     Owned<WKWebsiteDataStoreRef> store, privateStore;
-    // For pages without Sync's controller (private windows, a read-only profile).
-    Owned<WKUserContentControllerRef> pageScripts;
+    // For pages without Sync's controller (private and Tor windows, a
+    // read-only profile), by PageKind.
+    Owned<WKUserContentControllerRef> pageScripts[3];
+    std::unique_ptr<PageTools> tools;
     // The Tor session (#609): its own store, network process and preferences
     // while a Tor window is open, and the tor that Summit runs for it.
     Owned<WKWebsiteDataStoreRef> torStore;
@@ -590,18 +683,20 @@ struct Application {
     std::unique_ptr<WinSinceLastVisit> sinceLastVisit;
     std::unique_ptr<WinSync> sync;
     std::unique_ptr<WinExtensions> extensions;
+    std::unique_ptr<McpService> mcp;
     UINT_PTR saveTimer = 0, updateTimer = 0, syncTimer = 0;
     UINT syncInterval = 0;
     std::unique_ptr<TorService> tor;
     std::unique_ptr<PictureInPicture> pip;
     std::unique_ptr<Translation> translation;
+    std::unique_ptr<LiveFolders> live; // LiveFolders.cpp (#737)
     // Where typed addresses lead (core/AddressField.h).
     TypedRedirectWatch typedWatch;
     Application();
     ~Application();
     WKWebsiteDataStoreRef dataStore(bool privateMode, bool torMode = false);
     Owned<WKPageConfigurationRef> configuration(bool privateMode, bool torMode = false);
-    Window* open(bool privateMode, const WindowSession* = nullptr, bool torMode = false);
+    Window* open(bool privateMode, const WindowSession* = nullptr, bool torMode = false, bool compact = false);
     bool torReady() const { return tor && tor->state().ready(); }
     void startTor();
     // Startup.cpp (#728).
@@ -616,6 +711,16 @@ struct Application {
     // null when none shows it.
     Window* switchToOpenTab(const std::string& url, Tab* source, const Window* here = nullptr);
     void openOutside(Window&, const std::string& url);
+    // The rules for links (#715, core/LinkRouting.h): one of another
+    // application, one followed in a tab to another site, and the address to
+    // load instead, if any. True when the link was opened.
+    bool routeOutside(const std::string& url);
+    bool routeFollowed(Tab&, const std::string& url, bool select);
+    bool openRouted(const std::string& url, const routing::Decision&, Tab* from, bool select);
+    std::optional<std::string> rewrittenAddress(const std::string& url) const;
+    Window* outsideWindow();
+    Window* openSmall(bool privateMode, const std::string& url = {}, Window* over = nullptr);
+    void moveToSmall(Tab&);
     void setSiteMuted(const std::string& url, bool);
     std::unique_ptr<PagePictures> pictures; // TabCards.cpp
     // MemorySaver.cpp (#735)
@@ -648,6 +753,7 @@ struct Application {
     void applyPreferences();
     void applyZoom();
     void applyBlocker();
+    void applyPageTools();
     void setBlockerOff(const std::string& site, bool off);
     void applyProxy();
     // Windows’ proxy may have changed while Summit follows it.
@@ -667,6 +773,10 @@ struct Application {
     UINT_PTR heldTimer = 0;
     bool blockerStarted = false;
     bool holdNavigation(WKPageRef, WKNavigationActionRef, WKFramePolicyListenerRef);
+    void letNavigationGo(WKPageRef, WKNavigationActionRef, WKFramePolicyListenerRef);
+    // Media that play by themselves on url's site (#730); nothing: the default.
+    std::optional<bool> siteAutoplay(const std::string& url) const;
+    void setSiteAutoplay(const std::string& url, std::optional<bool> allowed);
     void releaseNavigations();
     // Hidden tabs' pages are frozen after a while (#617, #692), and a covered
     // window's page is not drawn (#619, #692): Freezing.cpp.
@@ -690,6 +800,8 @@ struct Application {
 };
 // MemorySaver.cpp: a process's own memory in bytes, 0: unknown.
 uint64_t processMemory(DWORD pid);
+// Nothing of a window, or of an area of its inside, can be seen (Freezing.cpp).
+bool coveredWindow(HWND, const RECT* area = nullptr);
 // The tab with this id in any window (Script.cpp).
 Tab* tabWithID(int64_t id);
 // Icons.cpp: site icons, drawn by the page and kept per site. icon() gives a
@@ -713,6 +825,8 @@ std::string pressedKeys(const MSG&);
 void copyText(HWND owner, const std::wstring&);
 // Data.rc: a file built into Summit.exe.
 std::string builtIn(const wchar_t* name);
+// The built-in lists for links with tracking and redirectors (Commands.cpp).
+const linkprivacy::Rules& linkRules();
 void startDownload(WKDownloadRef);
 bool downloading();
 size_t runningDownloads();

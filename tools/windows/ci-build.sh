@@ -56,7 +56,7 @@ trap 'rm -rf "$work"' EXIT
 python3 "$repo/tools/windows/stage.py" "$root" "$work/runtime" "$commit"
 installer="Summit-$version-x64-Setup.exe"
 makensis -V2 -DOUTPUT="$work/$installer" -DVERSION="$version" \
-    -DPAYLOAD="$work/runtime" -DLAUNCHER="$root/app/Launcher.exe" "$repo/windows/Installer.nsi"
+    -DPAYLOAD="$work/runtime" -DLAUNCHER="$root/app/Launcher.exe" -DCLI="$root/app/summit-cli.exe" "$repo/windows/Installer.nsi"
 test -s "$work/$installer"
 python3 "$repo/tools/windows/authenticode.py" --prepare "$work/$installer"
 # The update client accepts exactly one canonical entry and verifies its
@@ -67,7 +67,7 @@ mv "$work/$installer" "$work/SHA256SUMS" "$destination/"
 # Test these against the installed DLLs on the Windows job. Only the
 # installer and source archives go to the release.
 mkdir -p "$destination/Tests"
-cp "$root/app/"{Profile,History,Update,Signature,ExtensionArchiveInstall,CompactHeap,Scale,MP4Audio,AudioTempo,PlaybackTimer,RunLoop}Tests.exe "$destination/Tests/"
+cp "$root/app/"{Profile,History,CommandLine,Update,Signature,ExtensionArchiveInstall,CompactHeap,Scale,MP4Audio,AudioTempo,PlaybackTimer,RunLoop}Tests.exe "$destination/Tests/"
 cp "$root/app/ContextBench.exe" "$destination/Tests/"
 cp "$root/app/"{SyncVault,SyncRecords,SyncPanel,SyncService,SavedDetails}Tests.exe "$root/app/sync-webdav.exe" "$destination/Tests/"
 # Unmodified upstream tarballs and the configure command accompany the DLLs.

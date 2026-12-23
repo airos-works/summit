@@ -173,6 +173,17 @@ int main()
         const nlohmann::json arguments = {{"ref", "e3"}, {"text", ""}, {"tab", "1.2"}};
         Expect(HasTarget(arguments) && Target(arguments) == nlohmann::json({{"ref", "e3"}}), "target: ref only");
         Expect(!HasTarget({{"tab", "1.2"}, {"text", ""}}), "no target");
+        // How it is clicked goes with a named element too.
+        std::string error;
+        Expect(ClickFrom(arguments, error).Plain() && error.empty(), "a plain click by default");
+        Expect(ClickFrom({{"ref", "e3"}, {"button", "left"}, {"count", 1}}, error).Plain(), "plain when said");
+        const auto right = ClickFrom({{"ref", "e3"}, {"button", "right"}}, error);
+        Expect(right.button == ClickKind::Right && right.count == 1 && !right.Plain(), "right click");
+        const auto twice = ClickFrom({{"text", "Save"}, {"count", 2}, {"modifiers", "Ctrl+Shift"}}, error);
+        Expect(twice.button == ClickKind::Left && twice.count == 2 && twice.control && twice.shift && !twice.alt && !twice.Plain(), "double click with keys");
+        Expect(ClickFrom({{"count", 99}}, error).count == 3 && ClickFrom({{"count", -1}}, error).count == 1, "count kept in bounds");
+        Expect(ClickFrom({{"button", "side"}}, error).Plain() && !error.empty(), "unknown button");
+        Expect(ClickFrom({{"modifiers", "Hyper"}}, error).Plain() && !error.empty(), "unknown modifier");
         const std::string script = ActScript({{"name", "x'); alert(1); ('"}}, "click");
         Expect(script.find("\"name\":\"x'); alert(1); ('\"") != std::string::npos, "name passed as a JSON string");
         Expect(SnapshotScript(5).find("const limit = 5;") != std::string::npos, "snapshot limit");

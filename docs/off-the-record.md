@@ -40,6 +40,10 @@ Summit way.
 - **Leaving the site.** A page of another site (link, typed address, redirect,
   history) ends the visit for that tab: the tab moves to the window's own
   session and loads the address there.
+- **Searches.** The address field, its suggestions, the page's menu and the
+  Search button for selected text use the search engine of private windows
+  (#778). The results are another site's page, so they end the visit or open
+  in an ordinary tab, as links to other sites do.
 - Private and Tor windows never ask: their sessions are already unrecorded.
   Reload Off the Record is not offered there.
 

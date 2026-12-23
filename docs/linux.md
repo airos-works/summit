@@ -253,13 +253,8 @@ hardware where the machine can:
   plays H.264: on a Framework laptop (Fedora 45, Radeon 840M) Reddit's
   videos ran over a black picture. Summit asks the library for a decoder
   when it starts (`OpenH264IsStandIn`, `linux/common/VideoDrivers.cpp`)
-  and leaves a stub out, so sites that also have VP9 or AV1 send those. If
-  no other decoder for H.264 is there (the graphics card's, libav's), a
-  window says so once per start, with **Install OpenH264** (the system asks
-  for the password, then runs `dnf install openh264`) and **Don't Show
-  Again** (`linux/common/VideoCodecs.cpp`). `sudo dnf install openh264`
-  does the same: Cisco's library, from the `fedora-cisco-openh264`
-  repository that Fedora enables. Start Summit again afterwards.
+  and leaves a stub out, so sites that also have VP9 or AV1 send those. What
+  is still missing is said, and can be installed: [Video codecs](#video-codecs).
 - **Video on nouveau** (NVIDIA cards without NVIDIA's driver): frames reach
   the engine in GL memory, not as DMA-BUFs, because software-decoded frames in
   system-memory DMA-BUFs (GStreamer's udmabuf) show as garbage, seconds late.
@@ -368,6 +363,12 @@ certificate exceptions and bounce tracking protection.
   which makes them the data store's persisted sites as air/OS does
   (`WebsiteDataStore::setPersistedSiteURLs`); private windows do not take
   them (#463). Forget This Site removes the exception.
+- **Private windows** (#463, #758): private windows, off-the-record visits and
+  Tor windows always prevent cross-site tracking and protect against
+  fingerprinting, and block trackers at least at Standard, whatever
+  Preferences says. `core/ExtensionPrivacy.h` (`...InForce`) decides what is in
+  force, as on air/OS; code that gives a session its protections asks it and
+  does not read the profile's field.
 - **Block Element…** (#320, the page's context menu; `linux/common/ElementPicker.cpp`)
   runs the blocker's picker (`resources/content-blocker/picker.js`) in the
   page's isolated world `summit-picker`: an overlay outlines what is under the
@@ -919,7 +920,9 @@ to a window's tabs, `BrowserWindowTabs.cpp` of each desktop shows them.
 - **Undo Tab Change** (#724): the tab menu and KDE's Edit menu name the change ("Undo Close Tabs"). Ctrl+Z,
   Ctrl+Shift+Z and Ctrl+Y do it when no text field has the keyboard. A page has the key first: one that uses it (a
   drawing program) keeps it. A tab its own page closed (a sign-in window) is not a change. Closed tabs come back with
-  their back and forward lists, container, pin, group and name.
+  their back and forward lists, container, pin, group and name. Moving tabs to another window, by its menu, by
+  dragging or with Merge All Windows, is not a change that can be undone: each window keeps its own changes, and a
+  window that lost its last tab is gone with them. With no other change the entry is grey (KDE) or left out (GNOME).
 - **Go to the tab that already shows a link** (#731; Preferences › General › Tabs): for plain clicks on links and for
   links from other applications. The found tab goes to the link's place on the page (`#…`). Links from other
   applications never open in a private window.
@@ -1004,7 +1007,10 @@ when a download starts leaves the keyboard with the page, and goes after 5 s.
 `SiteSound.cpp`: **Mute Site** in a tab's menu turns off the sound of every
 tab of the site (`mutedSites`), now and after a restart. **Block requests to
 send notifications** answers sites that were not asked about before with no.
-Both, and the autoplay choice, are in Preferences › Site Permissions.
+Both, and the autoplay choice, are in Preferences › Site Permissions. A site's
+own autoplay answer (`AutoplayFor` in core's `SiteDefaults.h`) goes before that
+choice with each navigation: it is made in the shield's panel or comes from
+sync, and is in the list of answers. Private pages keep only refusals.
 
 ## Memory Saver (#735)
 
@@ -1320,9 +1326,9 @@ Speaking ends it. The voices are eSpeak NG's, loaded at run time
 ([web-apis.md](web-apis.md#speech-synthesis-145)). Test:
 `kit/ui/steps/speech.txt` (image `summit-uitest:speech`, with eSpeak NG).
 
-**Screen readers** (GNOME). The page's accessibility tree is in its web
-process, on the AT-SPI bus. WebKit gives the view that tree's root
-("bus name:path", `wpe_view_accessible_bind()`), and the web view widget
+**Screen readers.** A page's accessibility tree is in its web process, on the
+AT-SPI bus. WebKit gives the view that tree's root ("bus name:path",
+`wpe_view_accessible_bind()`). On GNOME the web view widget
 (`WebViewWidget.cpp`) embeds it with GTK 4.14's `GtkAtSpiSocket` as its
 first accessible child, as WebKitGTK's web view does. A screen reader walking
 the window's tree then reaches the page, and the page root's `Parent` is the
@@ -1332,8 +1338,17 @@ socket is parented again at each query of the widget's children. The first
 walk of a new page finds the widget without the page; the next one finds it.
 Checked on 19 December: from the application's root, the second walk reached
 the page's buttons with site isolation off, and both the page's and a
-cross-site iframe's with it on. On KDE the page's tree is not in the
-window's: Qt's AT-SPI bridge has no way to embed another process's objects.
+cross-site iframe's with it on.
+
+On KDE, `linux/kde/PageAccessible.cpp` does it (#773). Qt's AT-SPI bridge
+answers for all of its objects with one `QDBusVirtualObject` and cannot name
+another process's object as a child. Once a screen reader runs, Summit takes
+that object's place on Qt's connection: it answers what is asked about the
+children of a page's widget, with the page's root first, and hands every other
+call to Qt's object. It tells the page's root its parent
+(`org.a11y.atspi.Socket.Embedded`), and the screen reader when a page's root
+comes or goes (a new page, a new web process). A field's name comes from its
+label without the `&` of the label's shortcut (`Announce.cpp`).
 
 What appears without taking the focus is announced: the tab switcher's tab,
 the row chosen under the address field, messages, and what Find and Replace
@@ -1652,6 +1667,49 @@ The busy-tab notice, Window (GNOME main menu, KDE Tools) › Task Manager
 (`notify::is-web-process-responsive`: Wait / End This Page) are described in
 [task-manager.md](task-manager.md); processes are read from
 `/proc/<pid>/stat` and `statm` (`linux/common/TaskManager.cpp`).
+
+## Video codecs
+
+Added 23 December 2026. Codecs come from the distribution, and some do not
+have all of them. `linux/common/VideoCodecs.cpp` asks GStreamer, in a process
+of its own (`summit-gnome --video-codecs`, two seconds after the start and
+when Preferences open), for decoders of H.264, HEVC and MPEG-4 Part 2, which
+stands for FFmpeg's. Where one is missing:
+
+- **On the video.** A page script in an isolated world
+  (`src/core/VideoCodecHelp.cpp`) finds videos that show nothing: without a
+  source they can use, with sound but no picture, or waiting for a Media
+  Source that stays empty. It looks into open shadow trees too, where Reddit's
+  player is. The message says which codec is needed when the page names it,
+  and "probably" otherwise; it has **Install Codecs…** when the
+  distribution's own repositories have it, and **How to Fix This**. Dead
+  links, blocked addresses, sound files and encrypted videos get none. With
+  H.264 there, only plain files are looked at, not Media Source players,
+  which fail for other reasons. Players in closed shadow trees, and sites
+  that show a text of their own instead of a video, are not seen.
+- **In a bar**, once per start, when H.264 is missing, until **Don't Show
+  Again**.
+- **In Preferences › General › Browsing**: Video codecs, with what this
+  computer plays, **Install…** and **Help**; and a switch for the message on
+  videos (`videoHelp` in the profile).
+
+Installing runs the package manager with `pkexec`: the system asks for the
+password and shows the command. Fedora: `dnf -y install openh264
+gstreamer1-plugin-openh264 gstreamer1-plugin-libav` (Cisco's library, from
+the `fedora-cisco-openh264` repository that Fedora enables). Debian, Ubuntu
+and what is made from them: `apt-get update`, then `apt-get install
+gstreamer1.0-libav gstreamer1.0-plugins-bad`. Success is what a new
+`--video-codecs` finds, not the exit status. Web processes keep the decoders
+they started with, so Summit has to be started again. There is no button on
+image-based Fedora, in the AppImage (it has codecs of its own) and elsewhere;
+nor for HEVC on Fedora, which only RPM Fusion has. **How to Fix This** and
+**Help** open <https://summitbrowser.works/linux-codecs/> at the system's part.
+
+Do not suggest `dnf swap mesa-va-drivers mesa-va-drivers-freeworld`: on
+Fedora 44 and 45 it removed `mesa-dri-drivers` and `mesa-libgbm` in a
+container. `dnf install mesa-va-drivers-freeworld` did not.
+
+Tests: `tests/VideoCodecHelpTests.cpp`, `tools/test-video-codec-help.mjs`.
 
 ## Debugging tools (MCP server)
 
@@ -2096,8 +2154,32 @@ shown in the parent page's layer for the iframe. Since 22 December 2026:
   page. It scrolls on the main thread. After the page's rendering updates it
   is painted into a picture for the iframe's process, at most 30 times a
   second and only sent when it changed.
-- **Input** needs no separate routing: the frame that receives a click is the
-  one the user sees.
+- **Clicks and keys** need no separate routing: the frame that receives a click
+  is the one the user sees.
+- **The mouse wheel.** The layer of a cross-site iframe tells the scrolling tree
+  that it hosts one (`hostsRemoteFrameHaiku()`), so an event over it goes to the
+  main thread instead of scrolling the page. That thread names the iframe to the
+  UI process, which sends the frame's process its own copy of the event
+  (`WebPageProxy::sendWheelEventToRemoteFrameHaiku()`). An event that process
+  declines (nothing to scroll, or scrolled to its end) comes back to the parent,
+  which treats the iframe as an element that does not scroll: that is scroll
+  chaining, and it works through nested frames. A burst of notches that began on
+  the page keeps scrolling the page. The page around the iframe gets no `wheel`
+  events for notches over it.
+- **Touch.** A tap in a cross-site iframe clicks there, and a pan scrolls it.
+  Its page gets no touch or pointer events for them: those still go to the page
+  around the iframe. Forwarding them needs work in the queue that Android shares.
+- **The pointer leaving a frame** ends its hover and sends `mouseleave`, also to
+  the frames around it that the pointer left with it.
+- **Drag and drop** between frames of different processes follows the rules for a
+  drag between origins: the page the drag ends on gets no events and no data
+  unless the drag began in its own process.
+- **Going back** in a frame passes the original requester on to the frame's new
+  process, as other loads do. Without it, the network process refuses a page on
+  this computer or the local network.
+- **A page that another page's process sees** (a pop-up, for the page that
+  opened it) is not kept in the back/forward cache: the other process would keep
+  the old child frames in `length`.
 - **Accessibility (AT-SPI).** The parent's `AXRemoteFrame` gives the child
   page's root as its one child, and that root names it as its `Parent`. Both
   references go through the UI process, since the sandbox's D-Bus proxy lets a
@@ -2115,29 +2197,37 @@ keep the screen each check read, and look at the pictures: a frame can take
 clicks without being drawn. `--memory busy` loads a long article with eight
 cross-site embeds that each run a script and a canvas.
 
-Measured on 22 December 2026 in containers with Xvfb, Weston and software
-rendering. "Before" is the release build of 21 December on the same machine
+Measured on 23 December 2026 in containers with Xvfb, Weston and software
+rendering, except the eight small frames (22 December). "Before" is the release build of 21 December on the same machine
 (remote frames composited, one frame a process), except its WPT count, which
 is from 19 December:
 
 | | Isolation off | Isolation on, before | Isolation on |
 | --- | ---: | ---: | ---: |
 | `site-isolation.py`, GNOME and KDE | all pass | fails at two frames (GNOME) | all pass |
-| Layout renderings that match isolation off | 13 of 13 | 4 of 13 | 11 of 13 |
-| WPT `html/browsers` full passes (838 URLs) | 613 | 534 | 621 |
+| Layout renderings that match isolation off | 13 of 13 | 4 of 13 | 12 of 13 |
+| WPT `html/browsers` full passes (838 URLs) | 613 | 534 | 622 |
 | Eight cross-site frames, PSS | 202 MiB | 850 MiB | 352-361 MiB |
 | PSS per added frame | - | 83 MiB | 24-25 MiB |
-| Busy page, PSS (GNOME) | 302-306 MiB | 1274 MiB | 494-535 MiB |
-| Busy page, PSS (KDE) | 318 MiB | - | 488 MiB |
+| Busy page, frames on public addresses, PSS (GNOME) | 264-338 MiB | - | 293-373 MiB |
+| Busy page, frames on public addresses, PSS (KDE) | 284-350 MiB | - | 303-372 MiB |
+| Busy page, eight loopback sites, PSS (GNOME) | 268-342 MiB | 1274 MiB | 461-568 MiB |
+| Busy page, eight loopback sites, PSS (KDE) | 269-354 MiB | - | 465-525 MiB |
 
-The two renderings that differ are the rotated frames. Only pixels on their
-edges differ: the compositor clips a rotated frame without antialiasing.
+The rendering that differs is the frame rotated in 2D, and only by pixels on
+its edges: the compositor clips a rotated frame without antialiasing.
 
-The 613 full passes with isolation off are the release build's; this engine
-had 610. The three others come and go. Repeated about 20 times on each build
-with isolation off, `script-closable.html` had an error 12 of 19 times (18 of
-20 on the release build), `consume-user-activation/window-open.html` crashed 7
-of 18 times (5 of 20), and `pageswap-push-from-click.html` always passed.
+Frames on public addresses share one process, whatever their number: WebKit
+gives a process of its own only to a site it knows to be of value to the user,
+and Summit does not record which are (`isolatedSiteStoreUserSignalsEnabled`).
+That keeps the busy page within 1.06 to 1.16 times the default. It also means
+that a site the user is signed in to shares that process with the other
+cross-site frames of the page, though never with the page itself. Sites on the
+loopback address and the local network each get a process, about 32 MiB for a
+small frame, of which 23 MiB are its own.
+
+With isolation off, this engine and the release of 21 December both have 613
+full passes and the same 102 timeouts in total; three or so tests come and go.
 
 Going to another site and back passes too, and frames keep drawing an
 animated canvas. The accessibility walk finds the button of a cross-site frame
@@ -2151,23 +2241,26 @@ the session then timed out.
 Thresholds for turning the switch on by default on Linux:
 
 - WPT `html/browsers`: at least the default's full passes, with no new timeouts
-  or crashes. Met for the count (621 against 613). New timeouts: `going-back.sub.https.html` (going back in a
-  frame that went to another process) and two variants of
-  `about-blank-popup-navigated-by-non-opener.window.html`. No crash.
+  or crashes. Met for the count (622 against 613). Not met for timeouts:
+  `popups-crash.https.html` times out (as it mostly does with isolation off),
+  and `forward-triggers-hashchange.html` stops answering WebDriver in
+  about a quarter of the runs, which the runner reports as a crash. No process
+  crashes. It never happened in eight runs with isolation off.
 - `LayoutTests/http/tests/site-isolation` renderings matching isolation off:
-  11 of the 13 sampled, the other two but for their edges.
-- At most about 40 MiB PSS per added frame process: met (about 25).
+  12 of the 13 sampled, the other but for its edges.
+- At most about 40 MiB PSS per added frame process: met (25 to 32).
 - No idle spares counted per frame: met (one spare, whatever the number of frames).
-- Busy-site tab memory at most 1.5 times the default: not met (1.62 to 1.75
-  times on GNOME, 1.53 on KDE).
+- Busy-site tab memory at most 1.5 times the default: met for frames on public
+  addresses (at most 1.16). Eight sites with a process each take 1.48 to 1.73
+  times.
 
-The switch therefore stays off by default. Also missing before that: the mouse
-wheel over a cross-site frame scrolls the main page, not the frame. The reply
-of `EventDispatcher::WheelEvent` has no place for the remote frame under the
-pointer; only the macOS path (`WebPage::HandleWheelEvent`) passes the event
-on. A fix also has to scroll the page when the frame itself cannot scroll. Not
-tested: DMA-BUF buffers (a real GPU), video inside a cross-site frame, and
-fractional scales.
+The switch stays off by default. Known gaps with it on: a cross-site frame gets
+no touch or pointer events for touches (see above), and the hang in going
+forward. Not tested: DMA-BUF buffers (a real GPU), fractional scales and arm64.
+Video in a cross-site frame, downloads, file inputs, pop-ups, context menus,
+find, copy and paste, and keyboard scrolling work as with isolation off on both
+desktops. So do permission prompts on GNOME; on KDE the location prompt appears,
+and answering it was not tested.
 
 The GNOME front end now embeds the page's AT-SPI tree in the window's (see
 [Accessibility](#accessibility)). KDE does not.
@@ -2236,6 +2329,23 @@ file or show it in the file manager. The list is kept in
 `~/.local/share/summit/downloads.json` in air/OS's format, without private
 windows' downloads. The engine cannot continue a download of an earlier run,
 so one that Summit's quitting cut off comes back as failed, to be tried again.
+One that breaks off by itself is failed too, with the amount that arrived and
+Try Again (#777), and leaves no file: while it runs the file's name belongs to
+an empty file beside the piece (`NAME.wkdownload`), and both go when it fails,
+when Summit quits or crashes, or at the next start if the whole computer went
+down. An answer without a length and without chunks cannot be told from a
+complete one. Over HTTP/2 this needs Summit's libsoup
+(`tools/android/cerbero-recipes/libsoup/0008-http2-broken-body-error.patch`):
+without it a broken answer never ended, for pages and `fetch()` as well.
+
+A private or Tor window's download is in a hidden folder until it is complete
+(`.summit-private-…` in the Downloads folder, `linux/common/PrivateDownload`,
+#788), under a name that says nothing about it, and then moves to its own name,
+without the address WebKit puts on every finished file (#787). The folder is
+locked while its Summit runs. What a power cut leaves is known by the folder's
+name and removed at the next start; nothing is written down about it. A file
+saved to another disk is held beside its destination, where the next start does
+not look.
 
 As on air/OS (#436): a page's second download without a click or key press in
 between (a typed address counts as one) waits for "SITE wants to download

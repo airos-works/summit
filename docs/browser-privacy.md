@@ -268,6 +268,15 @@ rather than a mechanism of Summit's.
   browsing, and the removal of all data of sites it classifies as trackers.
   Sites that already had data when ITP first ran are grandfathered for a
   while, and the exception sites below are never cleared.
+- The 7-day cap, and the one on how long third parties' responses stay in the
+  cache, came from the statistics store's own queue once it had opened its
+  database. A page restored at start-up, or open while the network process
+  restarted after a crash, could set cookies for their full lifetime before
+  that (new profiles on Linux: 12 of 20 starts on GNOME, 12 of 12 on KDE).
+  `NetworkSession.cpp` now sets both together with tracking prevention itself,
+  on every platform, and removes them when it is turned off; before, they
+  stayed until the process ended (#784). Private and Tor windows have no cap,
+  as in WebKit: their cookies end with the window.
 - WebKit's decision (`NetworkStorageSession::thirdPartyCookieBlockingDecisionForRequest`)
   was computed but ignored by the Curl port: `NetworkStorageSessionCurl.cpp`
   now applies it to `document.cookie` and to raw cookie reads (only

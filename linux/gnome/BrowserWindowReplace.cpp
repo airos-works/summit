@@ -1,5 +1,6 @@
 // Summit for GNOME: the Find and Replace bar (#710). What it does is in
 // common/ReplaceSession.cpp. docs/linux.md.
+#include "Announce.h"
 #include "BrowserWindow.h"
 
 namespace summit::gnome {
@@ -126,7 +127,7 @@ GtkWidget* BrowserWindow::buildReplaceBar()
         // The button that had the focus went: the bar keeps it.
         if (focused && (!gtk_widget_get_sensitive(focus) || !gtk_widget_get_visible(focus)))
             gtk_widget_grab_focus(fReplaceWith);
-        gtk_accessible_announce(GTK_ACCESSIBLE(fReplaceBar), status.text.c_str(), GTK_ACCESSIBLE_ANNOUNCEMENT_PRIORITY_LOW);
+        Announce(GTK_ACCESSIBLE(fReplaceBar), status.text.c_str(), GTK_ACCESSIBLE_ANNOUNCEMENT_PRIORITY_LOW);
     };
     fReplace.tooLong = [this](int seconds) {
         confirmWithOption("Replace without Undo?",

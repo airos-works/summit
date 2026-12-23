@@ -1,5 +1,8 @@
+#include "PageTools.h"
 #include "Preferences.h"
 #include "Browser.h"
+#include "LinkRules.h"
+#include "Mcp.h"
 #include "Menu.h"
 #include "SinceLastVisit.h"
 #include "Sync.h"
@@ -140,7 +143,7 @@ HWND owner() { return preferencesWindow(); }
 Window* ordinary(Application& app)
 {
     for (auto window = app.windows.rbegin(); window != app.windows.rend(); ++window)
-        if (!(*window)->privateMode && !(*window)->closing) return window->get();
+        if (!(*window)->privateMode && !(*window)->compact && !(*window)->closing) return window->get();
     return app.open(false);
 }
 
@@ -178,6 +181,83 @@ void editEngine(Application& app, CustomEngine engine, HWND over)
 }
 
 namespace {
+// Where links open (#715, core/LinkRouting.h).
+void linkRows(Application& app, std::vector<Row>& rows)
+{
+    static constexpr routing::Target places[] = { routing::Target::Default, routing::Target::Window, routing::Target::PrivateWindow, routing::Target::SmallWindow };
+    static int select = -1; // for the list after a change
+    auto& rules = app.profile.linkRouting;
+    rows.push_back(heading(L"Links"));
+    rows.push_back(choice("links-outside", L"Open links from other applications in", { L"A tab", L"A new window", L"A private window", L"A small window" },
+        int(std::max<ptrdiff_t>(0, std::ranges::find(places, rules.fallback.target) - places)) % int(std::size(places)), [&app](int index) {
+            app.profile.linkRouting.fallback.target = places[index];
+            app.schedule();
+        }, L"Unless a rule below says otherwise."));
+    std::vector<std::wstring> items;
+    for (const auto& rule : rules.rules) items.push_back(linkRuleText(rule));
+    auto move = [&app](int step) {
+        return [&app, step](int item) {
+            auto& list = app.profile.linkRouting.rules;
+            const int to = item + step;
+            if (item < 0 || to < 0 || to >= int(list.size())) return;
+            std::swap(list[size_t(item)], list[size_t(to)]);
+            select = to;
+            app.schedule();
+        };
+    };
+    auto edit = [&app](int item) {
+        const bool added = item < 0;
+        auto& list = app.profile.linkRouting.rules;
+        if (added && list.size() >= routing::kMaxRules) {
+            MessageBoxW(owner(), L"There can be 100 rules.", L"Preferences", MB_ICONINFORMATION);
+            return;
+        }
+        auto rule = added ? routing::Rule {} : list[size_t(item)];
+        if (!editLinkRule(owner(), rule, added)) return;
+        if (added) list.push_back(std::move(rule));
+        else if (size_t(item) < list.size()) list[size_t(item)] = std::move(rule);
+        if (added) select = int(list.size()) - 1;
+        app.schedule();
+    };
+    rows.push_back(list("link-rules", L"Link rules", L"The first rule that fits a link decides where it opens.", items, {
+        { L"Add…", [edit](int) { edit(-1); } },
+        { L"Edit…", edit, true },
+        { L"Remove", [&app](int item) {
+            auto& list = app.profile.linkRouting.rules;
+            if (size_t(item) < list.size()) list.erase(list.begin() + item);
+            app.schedule();
+        }, true },
+        { L"Move up", move(-1), true },
+        { L"Move down", move(1), true },
+        { L"Test…", [&app](int) { testLinkRules(owner(), app.profile.linkRouting); } } }));
+    rows.back().empty = L"No rules";
+    rows.back().select = std::exchange(select, -1);
+    std::vector<std::wstring> sites;
+    for (const auto& rewrite : rules.rewrites) sites.push_back(wide(rewrite.from) + L"\t" + wide(rewrite.to) + (rewrite.enabled ? L"" : L" (off)"));
+    rows.push_back(list("link-rewrites-list", L"Sites to replace", L"Another site opens instead, with the rest of the address.", sites, {
+        { L"Add…", [&app](int) {
+            routing::HostRewrite rewrite;
+            for (std::wstring wrong;;) {
+                const auto values = askForm(owner(), L"Add Site to Replace", { { L"Instead of", wide(rewrite.from), L"www.example.com" }, { L"Open", wide(rewrite.to), L"old.example.com" } }, L"Add", wrong);
+                if (!values) return;
+                rewrite = routing::Cleaned(routing::HostRewrite { true, utf8((*values)[0]), utf8((*values)[1]) });
+                auto problem = routing::Problem(rewrite);
+                if (problem.empty() && app.profile.linkRouting.rewrites.size() >= routing::kMaxRewrites) problem = "There can be 100 sites.";
+                if (problem.empty()) break;
+                wrong = wide(problem);
+            }
+            app.profile.linkRouting.rewrites.push_back(std::move(rewrite));
+            app.schedule();
+        } },
+        { L"Remove", [&app](int item) {
+            auto& list = app.profile.linkRouting.rewrites;
+            if (size_t(item) < list.size()) list.erase(list.begin() + item);
+            app.schedule();
+        }, true } }));
+    rows.back().empty = L"None";
+    rows.back().words = L"rewrite, redirect, replace site, old reddit, alternative front end";
+}
+
 PreferencePage general(Application& app)
 {
     auto& profile = app.profile;
@@ -216,6 +296,7 @@ PreferencePage general(Application& app)
     }, L"The Home button opens it. Leave it empty for the start page."));
     rows.push_back(action("make-default-browser", L"Default browser", L"Open links from other apps in Summit.",
         { { L"Choose default browser…", [](int) { ShellExecuteW(owner(), L"open", L"ms-settings:defaultapps", nullptr, nullptr, SW_SHOW); } } }));
+    linkRows(app, rows);
     rows.push_back(heading(L"Ask before"));
     rows.push_back(toggle(app, "ask-close-window", L"Closing a window with several tabs", profile.closeWarnings.window, L"Not for the last window when its tabs come back at the next start."));
     rows.push_back(toggle(app, "ask-close-group", L"Closing a tab group", profile.closeWarnings.group));
@@ -331,9 +412,9 @@ PreferencePage browsing(Application& app)
     PreferencePage page { "browsing", L"Browsing", L"\uE774" };
     auto& rows = page.rows;
     rows.push_back(heading(L"Pages"));
-    rows.push_back(names(app, "autoplay", L"Media that play by themselves", profile.autoplay,
-        { { "allow", L"Allow" }, { "block-audio", L"Only without sound" }, { "block", L"Block" } }, L"For pages opened from now on.", &Application::applyPreferences));
     rows.push_back(toggle(app, "preload-pages", L"Preload pages and connect to sites ahead of time", profile.preloadPages, L"Never in private windows.", &Application::applyPreferences));
+    rows.push_back(toggle(app, "scroll-toolbar", L"Hide the toolbar while scrolling down", profile.hideToolbarWhileScrolling, L"Scrolling up, or the pointer at the window’s top edge, brings it back.", &Application::applyPageTools));
+    rows.push_back(toggle(app, "selection-search", L"Show a Search button at selected text", profile.selectionSearchButton, L"It searches with this window’s search engine, in a new tab.", &Application::applyPageTools));
     rows.push_back(heading(L"Memory"));
     rows.push_back(names(app, "memory-saver", L"Memory Saver", profile.memorySaver,
         { { "off", L"Off" }, { "moderate", L"Moderate" }, { "balanced", L"Balanced" }, { "maximum", L"Maximum" } },
@@ -479,6 +560,9 @@ PreferencePage sites(Application& app)
     auto& profile = app.profile;
     PreferencePage page { "sites", L"Sites", L"\uE12B" };
     auto& rows = page.rows;
+    rows.push_back(heading(L"Every site"));
+    rows.push_back(names(app, "autoplay", L"Media that play by themselves", profile.autoplay,
+        { { "allow", L"Allow" }, { "block-audio", L"Only without sound" }, { "block", L"Block" } }, L"For pages opened from now on. A site’s own answer, in its tab’s menu, goes first.", &Application::applyPreferences));
     struct Answer { std::string permission, origin; bool allowed; };
     std::vector<Answer> answers;
     std::vector<std::wstring> items;
@@ -488,6 +572,7 @@ PreferencePage sites(Application& app)
         if (permission == "geolocation") return L"Location";
         if (permission == "notifications") return L"Notifications";
         if (permission == "storage-access") return L"Cross-site cookies";
+        if (permission == "autoplay") return L"Media that play by themselves";
         auto text = wide(permission);
         for (auto& c : text) if (c == L'-') c = L' ';
         if (!text.empty()) text[0] = wchar_t(towupper(text[0]));
@@ -503,7 +588,7 @@ PreferencePage sites(Application& app)
         for (const auto& [origin, allowed] : origins) answers.push_back({ permission, origin, allowed });
     std::stable_sort(answers.begin(), answers.end(), [](const auto& a, const auto& b) { return a.origin < b.origin; });
     for (const auto& one : answers) items.push_back(wide(DisplayText(siteName(one), 200)) + L"\t" + label(one.permission) + (one.allowed ? L": allowed" : L": blocked"));
-    rows.push_back(list("site-permissions", L"Site permissions", L"What you answered when a site asked. Sites that are not here ask again.", items, {
+    rows.push_back(list("site-permissions", L"Site permissions", L"What you answered when a site asked, or chose in its tab’s menu. Sites that are not here ask again.", items, {
         { L"Allow or block", [&app, answers](int item) {
             const auto& one = answers[size_t(item)];
             if (app.profile.SetSitePermission(one.permission, one.origin, !one.allowed)) app.schedule();
@@ -518,7 +603,6 @@ PreferencePage sites(Application& app)
         zoomed.push_back(site);
         items.push_back(wide(site) + L"\t" + wide(ZoomLabel(zoom)));
     }
-    // Defaults for every site (#730). Media that play by themselves are in Browsing.
     std::vector<std::string> quiet(profile.mutedSites.begin(), profile.mutedSites.end());
     std::vector<std::wstring> quietItems;
     for (const auto& site : quiet) quietItems.push_back(wide(DisplayText(site, 200)));
@@ -707,6 +791,56 @@ PreferencePage data(Application& app)
     return page;
 }
 
+PreferencePage developer(Application& app)
+{
+    auto& profile = app.profile;
+    PreferencePage page { "developer", L"Developer", L"\uE943" };
+    auto& rows = page.rows;
+    const auto applied = [&app] {
+        app.schedule();
+        if (app.mcp) app.mcp->apply();
+    };
+    const auto option = [&](const char* id, const wchar_t* title, bool& value, const wchar_t* detail) {
+        auto row = toggle(app, id, title, value, detail);
+        row.toggle = [&value, applied](bool on) {
+            value = on;
+            applied();
+        };
+        rows.push_back(std::move(row));
+    };
+    option("mcp-enabled", L"Let debugging tools connect to Summit", profile.mcpEnabled,
+        L"An MCP server for tools such as Claude Code, and for summit-cli. Whoever has its access token can read every page and act in it.");
+    rows.push_back(action("mcp-status", L"Status", app.mcp ? app.mcp->status() : L"Off.", { { L"Copy client configuration", [&app](int) {
+        if (app.mcp) copyText(owner(), app.mcp->clientConfiguration());
+    } } }));
+    rows.back().enabled = app.mcp && !profile.mcpToken.empty();
+    rows.push_back(text("mcp-port", L"Port", std::to_string(profile.mcpPort), L"7790", [&app, applied](const std::wstring& typed) -> std::wstring {
+        const auto value = Trim(utf8(typed));
+        const int port = value.empty() || value.size() > 5 || value.find_first_not_of("0123456789") != value.npos ? 0 : std::stoi(value);
+        if (port < 1 || port > 65535) return L"Enter a number from 1 to 65535.";
+        app.profile.mcpPort = port;
+        applied();
+        return {};
+    }));
+    option("mcp-local", L"Only from this computer", profile.mcpLocalOnly, L"Turned off, other computers can connect, without encryption: only on a network of your own.");
+    option("mcp-private", L"Also in private and Tor windows", profile.mcpPrivateWindows, L"");
+    option("mcp-ask", L"Ask before a new client acts", profile.mcpAskClients, L"Allow it once, for 30 minutes or always. Clients on other computers are asked about too.");
+    // The first start turns it on (McpService::apply), so it is no choice before.
+    if (profile.mcpToken.empty()) rows.back().on = true, rows.back().enabled = false;
+    std::vector<std::wstring> allowed;
+    for (const auto& client : profile.mcpApprovedClients) allowed.push_back(wide(DisplayText(client, 80)));
+    rows.push_back(list("mcp-forget", L"Clients allowed always", L"", std::move(allowed), { { L"Forget all", [&app, applied](int) {
+        app.profile.mcpApprovedClients.clear();
+        applied();
+    } } }));
+    rows.back().empty = L"None.";
+    rows.push_back(action("mcp-new-token", L"New access token", L"Clients that have the old one can no longer connect.", { { L"New token…", [&app](int) {
+        if (app.mcp && askQuestion(owner(), L"New access token", L"Every client needs the new configuration afterwards.", L"New token")) app.mcp->newToken();
+        refreshPreferences();
+    } } }));
+    return page;
+}
+
 PreferencePage compatibility(Application& app)
 {
     PreferencePage page { "compatibility", L"Compatibility", L"\uE9F9" };
@@ -731,6 +865,7 @@ std::vector<PreferencePage> preferencePages(Application& app)
     pages.push_back(shortcutsPage(app));
     pages.push_back(data(app));
     pages.push_back(compatibility(app));
+    pages.push_back(developer(app));
     return pages;
 }
 
@@ -739,7 +874,7 @@ std::string_view preferencePageFor(std::string_view section)
     if (section == "sync") return "autofill";
     if (section == "links") return "sites";
     if (section == "security") return "privacy";
-    for (std::string_view page : { "general", "browsing", "autofill", "since-last-visit", "shortcuts", "compatibility", "privacy", "network", "data", "sites", "languages" })
+    for (std::string_view page : { "general", "browsing", "autofill", "since-last-visit", "shortcuts", "compatibility", "developer", "privacy", "network", "data", "sites", "languages" })
         if (page == section) return page;
     return {};
 }
@@ -749,6 +884,8 @@ std::string_view preferencePageFor(std::string_view section)
 void Application::applySearch() { profile.ApplySearchSettings(); }
 
 void Application::redrawWindows() { for (auto& window : windows) window->invalidate(); }
+
+void Application::applyPageTools() { tools->changed(); }
 
 void Application::applyPreferences()
 {

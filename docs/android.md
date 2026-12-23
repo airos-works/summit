@@ -433,7 +433,8 @@ profile format matches the compiler's.
   *Open in new tab* still opens a copy.
 - **Defaults for every site** (#730), at the top of Settings › Site
   permissions: *Block requests to send notifications* (sites already allowed
-  keep their answer), autoplay, and the muted sites. **Mute site** in a tab's
+  keep their answer), autoplay (a site's own answer, which sync can bring,
+  goes before it), and the muted sites. **Mute site** in a tab's
   menu silences every tab of the site, after a restart too; muted from a
   private tab it lasts until the private tabs close and is never saved.
 - **Start page** (#741). A new tab shows favorites (the Bookmarks Bar
@@ -814,6 +815,10 @@ profile format matches the compiler's.
   alive, which libsoup takes for the normal end
   (`NetworkDataTaskSoup::didFinishDownload`; Linux too). Spaces in a
   `Content-Disposition` name stay spaces (`ResourceResponse::platformSuggestedFilename`).
+  A response over HTTP/2 that breaks off fails the download as well; it used
+  to stay "in progress" for ever (#777, libsoup patch 0008). A download runs
+  in the app's cache. What is left there when Android stops Summit goes at
+  the next start, for private tabs too (#788).
 - **Downloads** (#436): a page's second download without a tap in between
   waits behind "SITE wants to download multiple files" (Allow lets the site
   until Summit quits); file names lose bidi controls, leading dots and
@@ -967,8 +972,10 @@ the mode and on the device's RAM. Once a minute, while Summit is in front and
 has more than one page, `MemorySaver.kt` adds up its processes' memory off
 the main thread. Summit's own use and Android's shortage (`availMem` against
 twice the threshold) both count, and the heaviest pages go first. A page with
-a form the person typed in, or that plays sound, stays; so it does when Android
-says that memory is low while Summit is in front (`Browser.onTrimMemory`).
+a form the person typed in, or that plays sound or records, stays; so it does
+when Android says that memory is low while Summit is in front
+(`Browser.onTrimMemory`), and when more pages are open than the device keeps
+(`maxLivePages`, `enforcePageBudget`): then another page goes.
 
 ### Dark Pages (#739)
 
@@ -1346,9 +1353,14 @@ What still keeps isolation opt-in:
   bilinear scaling of it into the page, one after the other. Those
   numbers are from before [direct frames](#webgl-frames-shown-without-the-renderer-708),
   which have not been measured on this phone yet.
-- Video: isolated UIDs cannot use Android's codec service, so isolated
-  renderers decode in software (CPU 217 % against 59 %). Decoding and
-  showing video in the GPU process is the fix.
+- Video (a 1080p30 file: CPU 217 % against 59 %). Files are already decoded in the
+  GPU process, with Android's codecs; showing them directly is still to
+  come. Until then each picture is copied three times on the CPU: into a
+  bitmap in the GPU process, into the page in the renderer, and into a
+  hardware buffer in the app. Media Source Extensions are still decoded in
+  software in the renderer, since isolated UIDs cannot use Android's codec
+  service. That decoder is to move to the GPU process; parsing the site's
+  containers stays in the renderer.
 - 2D canvas: Charts-chartjs spends 57 % of the renderer's main thread
   in Skia's software path filling and stroking; ordinary renderers
   draw it on the GPU. Only drawing canvases in the GPU process (WebKit's
@@ -1441,10 +1453,11 @@ low resolution. WebGL came back after each of two GPU process exits.
 Rotation, other tabs, the home screen, swiping and the tab previews worked.
 
 Not checked yet: a phone's GPU and display (Aquarium with 500 fish is to
-reach 90 % of the ordinary renderer's rate there), canvases in cross-site
-frames, and a renderer that sends false names or rectangles: the checks
-above have been read for that, not tried. That trial has to pass before
-isolation can become the default.
+reach 90 % of the ordinary renderer's rate there) and canvases in
+cross-site frames. A test build whose renderer sends false names,
+rectangles and counts passed on the emulator: it was ended or ignored, and
+the GPU process, the app and another site's tab went on. That has to pass
+again on a release candidate before isolation can become the default.
 
 ### Android 16 emulator checks, 21 December 2026
 
@@ -1964,7 +1977,13 @@ Measured on 30 November 2026:
   back, for a page that fits once they are hidden. smh.com.au, five flings
   down and five up on the POCO C95 Pro: 15-28 slow frames at 52-57 fps
   before, 5-12 at 61 fps after (Chrome 3-4; 4-5 with the toolbars never
-  hiding). An engine without the call keeps the old resizing. Touches below
+  hiding). An engine without the call keeps the old resizing. A page
+  painted without layers (isolated web processes) also paints what the
+  toolbars cover (`paintedContentRectSummit()`), since WebKit otherwise
+  stops at the inset and a white strip showed when they slid away: in 38 of
+  144 screenshots on the emulator before, in 3 of 252 after. The two of
+  those that were kept show the end of the page scrolled past for a moment,
+  as the ordinary renderer can show it too. Touches below
   the bottom toolbar's top are the toolbar's although the page's view goes
   on under it (`Browser.pageTouchableHeight`, set as `SlidingBars` places
   the toolbars; `MainActivity.pageUnder` sends a touch to the page directly

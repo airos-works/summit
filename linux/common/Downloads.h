@@ -4,6 +4,7 @@
 // downloads.json; private windows' downloads are never written there).
 #pragma once
 
+#include "common/PrivateDownload.h"
 #include "core/DownloadHistory.h"
 
 #include <wpe/webkit.h>
@@ -36,6 +37,10 @@ public:
         int64_t reported = 0;
         // The page it was downloaded from (normal windows; #436).
         std::string referrer;
+        // A private window's, while it runs: where its data is (#788), and
+        // whether it may replace the file it is saved as.
+        std::unique_ptr<PrivateDownload> held;
+        bool overwrite = false;
     };
 
     explicit Downloads(Browser&);
@@ -45,6 +50,9 @@ public:
     void load(const std::filesystem::path& file);
     // A download the engine started (in a private window's session or not).
     void track(WebKitDownload*, bool isPrivate, bool isTor = false);
+
+    // The file the engine writes for a download that goes to TARGET.
+    std::string destination(WebKitDownload*, const std::filesystem::path& target, bool overwrite);
 
     // Newest first.
     const std::vector<std::unique_ptr<Item>>& items() const { return fItems; }

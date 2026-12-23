@@ -13,6 +13,7 @@
 #include <ctime>
 #include <fstream>
 #include <sstream>
+#include <thread>
 
 namespace summit::desktop {
 
@@ -54,6 +55,9 @@ Downloads::~Downloads()
 void Downloads::load(const std::filesystem::path& file)
 {
     fFile = file;
+    // What private downloads left when everything stopped at once (#788).
+    // Not here: the folder may be large, or on a slow disk.
+    std::thread(PrivateDownload::RemoveLeftovers, std::filesystem::path(fBrowser.downloadDirectory())).detach();
     std::ifstream in(file, std::ios::binary);
     if (!in)
         return;
@@ -71,6 +75,18 @@ void Downloads::load(const std::filesystem::path& file)
             item->record.state = State::Failed;
             if (item->record.error.empty())
                 item->record.error = "Summit stopped while it downloaded";
+            // What the engine left behind: the piece that arrived, and the
+            // empty file that kept its name.
+            if (const std::filesystem::path path = item->record.path; path.is_absolute()) {
+                std::error_code error;
+                auto piece = path;
+                piece += ".wkdownload";
+                if (std::filesystem::is_regular_file(std::filesystem::symlink_status(piece, error))) {
+                    std::filesystem::remove(piece, error);
+                    if (std::filesystem::is_regular_file(std::filesystem::symlink_status(path, error)) && !std::filesystem::file_size(path, error) && !error)
+                        std::filesystem::remove(path, error);
+                }
+            }
         }
         fItems.push_back(std::move(item));
     }
@@ -149,11 +165,11 @@ void Downloads::track(WebKitDownload* download, bool isPrivate, bool isTor)
         if (auto* item = self->itemFor(download)) {
             // WPE 2.0 gives a path (older APIs gave a file: URI).
             gchar* path = g_str_has_prefix(destination, "file:") ? g_filename_from_uri(destination, nullptr, nullptr) : g_strdup(destination);
-            if (path) {
+            if (path && !item->held) {
                 item->record.path = path;
                 item->record.filename = std::filesystem::path(path).filename().string();
-                g_free(path);
             }
+            g_free(path);
             self->report(*item, "progress");
             self->save();
             self->notify();
@@ -189,10 +205,17 @@ void Downloads::track(WebKitDownload* download, bool isPrivate, bool isTor)
         bool cancelled = item->cancelled || g_error_matches(error, WEBKIT_DOWNLOAD_ERROR, WEBKIT_DOWNLOAD_ERROR_CANCELLED_BY_USER);
         item->record.state = cancelled ? State::Cancelled : State::Failed;
         item->record.error = cancelled ? std::string() : std::string(error && error->message ? error->message : "The download failed");
-        if (!cancelled)
+        if (!cancelled) {
             g_message("Summit: download %s failed: %s", item->record.url.c_str(), item->record.error.c_str());
+            // Once some of it has arrived only the disk or the connection can
+            // fail, and the network library's words for that are its own (#777).
+            if (item->record.received && !g_error_matches(error, WEBKIT_DOWNLOAD_ERROR, WEBKIT_DOWNLOAD_ERROR_DESTINATION))
+                item->record.error = "Connection lost";
+        }
         // The partial file is no use without a way to continue it.
-        if (!item->record.path.empty()) {
+        if (item->held)
+            item->held.reset();
+        else if (!item->record.path.empty()) {
             std::error_code ignored;
             std::filesystem::remove(item->record.path, ignored);
         }
@@ -214,6 +237,20 @@ void Downloads::track(WebKitDownload* download, bool isPrivate, bool isTor)
         window->delegate()->downloadStarted();
 }
 
+std::string Downloads::destination(WebKitDownload* download, const std::filesystem::path& target, bool overwrite)
+{
+    auto* item = itemFor(download);
+    if (!item || !item->isPrivate)
+        return target.string();
+    item->held = PrivateDownload::Create(PrivateDownload::FolderFor(target, fBrowser.downloadDirectory()));
+    if (!item->held)
+        return target.string();
+    item->overwrite = overwrite;
+    item->record.path = target.string();
+    item->record.filename = target.filename().string();
+    return item->held->file().string();
+}
+
 void Downloads::finish(Item& item)
 {
     // "failed" comes before "finished" for a download that failed.
@@ -221,7 +258,18 @@ void Downloads::finish(Item& item)
         item.record.state = State::Succeeded;
         item.record.received = webkit_download_get_received_data_length(item.download);
         item.record.expected = static_cast<int64_t>(item.record.received);
+        if (item.held) {
+            std::string error;
+            if (const auto kept = item.held->keep(item.record.path, item.overwrite, error); !kept.empty()) {
+                item.record.path = kept.string();
+                item.record.filename = kept.filename().string();
+            } else {
+                item.record.state = State::Failed;
+                item.record.error = "The file could not be saved: " + error;
+            }
+        }
     }
+    item.held.reset();
     item.record.finished = Now();
     item.rate = 0;
     // Where the file came from (#436), as Chrome and Firefox record it on

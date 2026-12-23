@@ -373,5 +373,17 @@
         return {...state(), restored};
     }
 
-    globalThis.__summitTranslation = Object.freeze({sample, begin, collect, apply, fail, restore, state});
+    // Before Reader view takes the article: a page translated only in part
+    // gets its own text back, so that the article is in one language. A
+    // translated page stays as it is (text no one sees, such as a title
+    // attribute, may be left). Call fail() first for the batches out.
+    function settle() {
+        if (!active) return state();
+        survey();
+        const shown = ({node, key}) => (key === '' || key === '#title') && (node === document || node.isConnected);
+        return truncated || queue.some(shown) || [...entries.values()].some(entry => entry.pending && shown(entry))
+            ? restore() : state();
+    }
+
+    globalThis.__summitTranslation = Object.freeze({sample, begin, collect, apply, fail, restore, settle, state});
 })();

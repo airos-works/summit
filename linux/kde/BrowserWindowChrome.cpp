@@ -155,7 +155,7 @@ void BrowserWindow::showChromeParts()
     auto* tab = selectedTab();
     m_progress->setVisible(top && tab && tab->loading());
     if (!shown.status)
-        m_status->setVisible(false);
+        updateStatus();
     if (!m_revealStrip)
         return;
     m_revealStrip->setGeometry(0, 0, width(), 3);

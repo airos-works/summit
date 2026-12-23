@@ -12,17 +12,18 @@ set(sources CloudSync SyncPanel SyncRecords SyncTabs SyncTransport SyncVault Sav
     ExtensionArchiveInstall ExtensionBlocklist ExtensionCatalog ExtensionIdentity ExtensionManagement ExtensionPackage
     ExtensionUpdate ExtensionUpdateCheck WebAppManifest
     FindReplace AutoPictureInPicture DarkPages PageCapture PageSelection ScrollChrome SelectionSearch
-    Address AddressField Bangs BookmarkIO BookmarkKeywords BookmarkQueries Bookmarks BrowserImport BrowserImportChromium BrowserImportFirefox BrowserImportStore ContentBlocker ContentBlockerService DownloadHistory DownloadText EnergySaver
+    Address AddressField Bangs BookmarkIO BookmarkKeywords BookmarkQueries Bookmarks BrowserImport BrowserImportChromium BrowserImportFirefox BrowserImportStore EngineCookies ContentBlocker ContentBlockerService DownloadHistory DownloadText EnergySaver
     Favicon HistoryVisits ImportDatabase InternalPages LinkPrivacy ListsManifest NetworkSettings PrivacyStats Profile ProfileWriter Protocol
     PageTweaks ReadingList ReleaseSignature SinceLastVisit SinceLastVisitScript Suggest Tor UpdateCheck UserAgent Zoom
     Calculator Commands PageLinks ContainerRules SettingsIndex Shortcuts SiteSearch Spaces
     TabHygiene TabOrganizer TabStrip TabTiling LinkRouting MouseGestures MemorySaver CloseQuestions SiteDefaults TabGroups LiveFolders
-    PageLanguage TranslationModels)
+    PageLanguage TranslationModels
+    Mcp McpAgent McpClients McpHttp)
 list(TRANSFORM sources PREPEND "${core}/")
 list(TRANSFORM sources APPEND ".cpp")
 add_library(summit_core STATIC ${sources})
 target_include_directories(summit_core PUBLIC "${root}/src" "${root}/vendor" "${DEPS}/include")
-target_link_libraries(summit_core PUBLIC "${DEPS}/lib/libcrypto.lib" "${DEPS}/lib/icuuc.lib")
+target_link_libraries(summit_core PUBLIC "${DEPS}/lib/libcrypto.lib" "${DEPS}/lib/icuuc.lib" ws2_32)
 # The language detector of translation, as in the root CMakeLists.txt.
 file(STRINGS "${root}/vendor/cld2/sources.list" SUMMIT_CLD2_SOURCES)
 list(TRANSFORM SUMMIT_CLD2_SOURCES PREPEND "${root}/vendor/cld2/")
@@ -35,16 +36,36 @@ set(SUMMIT_COMMIT "local" CACHE STRING "Source revision")
 string(REPLACE "." "," PE_VERSION "${SUMMIT_VERSION}")
 configure_file(Summit.rc.in Summit.rc @ONLY)
 configure_file(Data.rc.in Data.rc @ONLY)
+# The resource compiler names no files it reads: without these a changed page
+# script or list would not get into a build by hand over an older one (CI's has
+# the commit in its flags and compiles this anew each time).
+file(STRINGS "${CMAKE_CURRENT_BINARY_DIR}/Data.rc" embedded REGEX "RCDATA +\"")
+list(TRANSFORM embedded REPLACE "^[^\"]*\"([^\"]*)\".*$" "\\1")
+set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/Data.rc" PROPERTIES OBJECT_DEPENDS "${embedded}")
 set(resources "${CMAKE_CURRENT_BINARY_DIR}/Summit.rc" Summit.manifest)
 add_executable(Launcher WIN32 Launcher.cpp ${resources})
 set_target_properties(Launcher PROPERTIES MSVC_RUNTIME_LIBRARY MultiThreaded)
 target_link_options(Launcher PRIVATE /entry:SummitLaunch)
+# summit-cli (#738): drives the running Summit from scripts, over its debugging
+# server. One file beside the launcher, so with the static C++ runtime. The C
+# library is Windows' own (ucrtbase.dll, in every Windows 10 and later): the
+# static one calls its initialisers through Control Flow Guard, but lld-link
+# leaves them out of the guard table, so the program ended before it began.
+add_executable(summit-cli "${root}/tools/cli/summit-cli.cpp" "${core}/CommandLine.cpp" ${resources})
+set_target_properties(summit-cli PROPERTIES MSVC_RUNTIME_LIBRARY MultiThreaded)
+target_include_directories(summit-cli PRIVATE "${root}/src" "${root}/vendor")
+target_compile_definitions(summit-cli PRIVATE SUMMIT_VERSION="${SUMMIT_VERSION}")
+target_link_libraries(summit-cli PRIVATE ws2_32 shell32 ole32)
+target_link_options(summit-cli PRIVATE /nodefaultlib:libucrt.lib /defaultlib:ucrt.lib)
 add_executable(SignatureTests "${root}/tests/ReleaseSignatureTests.cpp")
 target_link_libraries(SignatureTests PRIVATE summit_core)
 add_executable(UpdateTests "${root}/tests/UpdateCheckTests.cpp")
 target_link_libraries(UpdateTests PRIVATE summit_core)
 add_executable(HistoryTests "${root}/tests/HistoryPageTests.cpp")
 target_link_libraries(HistoryTests PRIVATE summit_core)
+# Starts the built summit-cli against a server of its own.
+add_executable(CommandLineTests "${root}/tests/CommandLineTests.cpp" "${core}/CommandLine.cpp")
+target_link_libraries(CommandLineTests PRIVATE summit_core ws2_32)
 foreach (test SyncVault SyncRecords SyncService SyncPanel SavedDetails ExtensionArchiveInstall)
     add_executable(${test}Tests "${root}/tests/${test}Tests.cpp")
     target_link_libraries(${test}Tests PRIVATE summit_core)
@@ -68,7 +89,14 @@ add_executable(Summit WIN32 Blocker.cpp Browser.cpp Capture.cpp Window.cpp Chrom
 target_compile_definitions(Summit PRIVATE USE_SUMMIT=1 SUMMIT_WVERSION=L"${SUMMIT_VERSION}" SUMMIT_COMMIT="${SUMMIT_COMMIT}")
 target_include_directories(Summit PRIVATE "${HEADERS}")
 target_link_libraries(Summit PRIVATE summit_core "${ENGINE}/lib/WebKit2.lib" comctl32 comdlg32 shlwapi dwmapi d2d1 dwrite dxgi crypt32 runtimeobject uxtheme ws2_32)
-target_sources(Summit PRIVATE PanelDialog.cpp DeviceTabs.cpp Import.cpp)
+target_sources(Summit PRIVATE TranslateText.cpp)
+target_sources(Summit PRIVATE PanelDialog.cpp DeviceTabs.cpp Import.cpp LiveFolders.cpp LinkRules.cpp)
+# The debugging server (#738); screenshots become PNG with windowscodecs.
+target_sources(Summit PRIVATE Mcp.cpp McpTools.cpp)
+target_link_libraries(Summit PRIVATE ws2_32 windowscodecs)
+# The panel of a closed tab group or a folder of pinned tabs (#736).
+target_sources(Summit PRIVATE GroupPanel.cpp)
+target_sources(Summit PRIVATE PageTools.cpp)
 # Hidden tabs and covered windows (#692); wtsapi32 tells of a locked session.
 target_sources(Summit PRIVATE Freezing.cpp StorageAccess.cpp)
 target_link_libraries(Summit PRIVATE wtsapi32)
@@ -113,3 +141,5 @@ target_link_libraries(summit_trust PUBLIC crypt32 "${DEPS}/lib/libcrypto.lib" "$
 target_link_libraries(Summit PRIVATE summit_trust)
 add_executable(TrustTests "${root}/tests/windows/TrustTests.cpp")
 target_link_libraries(TrustTests PRIVATE summit_trust)
+target_sources(Summit PRIVATE Autoplay.cpp)
+target_sources(Summit PRIVATE ReplaceBar.cpp)

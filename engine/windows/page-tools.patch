@@ -1,0 +1,106 @@
+diff --git a/Source/WebCore/Modules/modern-media-controls/media/controls-visibility-support.js b/Source/WebCore/Modules/modern-media-controls/media/controls-visibility-support.js
+index 3a9accaedd..e482c66e01 100644
+--- a/Source/WebCore/Modules/modern-media-controls/media/controls-visibility-support.js
++++ b/Source/WebCore/Modules/modern-media-controls/media/controls-visibility-support.js
+@@ -67,7 +67,9 @@ class ControlsVisibilitySupport extends MediaControllerSupport
+     _updateControls()
+     {
+         const media = this.mediaController.media;
+-        const isVideo = media instanceof HTMLVideoElement && media.videoTracks.length > 0;
++        // Summit's Windows media player lists no tracks (#759). A video with a
++        // picture has a size once its metadata is there.
++        const isVideo = media instanceof HTMLVideoElement && (media.videoTracks.length > 0 || media.videoWidth > 0);
+         this.mediaController.controls.autoHideController.fadesWhileIdle = isVideo ? !media.paused && !media.webkitCurrentPlaybackTargetIsWireless : false;
+     }
+ 
+diff --git a/Source/WebKit/UIProcess/API/C/WKUserContentControllerRef.cpp b/Source/WebKit/UIProcess/API/C/WKUserContentControllerRef.cpp
+index a8c7639601..24e11e9341 100644
+--- a/Source/WebKit/UIProcess/API/C/WKUserContentControllerRef.cpp
++++ b/Source/WebKit/UIProcess/API/C/WKUserContentControllerRef.cpp
+@@ -42,6 +42,14 @@
+ #include "WebScriptMessageHandler.h"
+ #include "WebUserContentControllerProxy.h"
+ #include <wtf/TZoneMallocInlines.h>
++#if USE(SUMMIT) && PLATFORM(WIN)
++#include "APIUserStyleSheet.h"
++#include <WebCore/Color.h>
++#include <WebCore/ColorTypes.h>
++#include <wtf/HashMap.h>
++#include <wtf/NeverDestroyed.h>
++#include <wtf/text/StringHash.h>
++#endif
+ 
+ using namespace WebKit;
+ 
+@@ -138,6 +146,71 @@ extern "C" WK_EXPORT void WKSummitAddDetailsScript(WKUserContentControllerRef co
+     protect(toImpl(controller))->addUserScript(script, InjectUserScriptImmediately::No);
+ }
+ 
++// The browser's tools for pages (Summit #719, #720, #732, #739). A world of
++// the same name is the one of WKSummitEvaluateJavaScriptInWorld. Worlds are
++// held for good, so use a few constant names.
++static API::ContentWorld& summitToolWorld(WKStringRef name)
++{
++    static NeverDestroyed<HashMap<String, Ref<API::ContentWorld>>> worlds;
++    auto key = toWTFString(name);
++    return worlds.get().ensure(key, [&] {
++        return API::ContentWorld::sharedWorldWithName(key);
++    }).iterator->value.get();
++}
++
++// The one script and message handler of an isolated world, at document start,
++// for the pages that load from now on. A null source takes them away. The
++// page cannot see either.
++extern "C" WK_EXPORT void WKSummitSetWorldScript(WKUserContentControllerRef controllerRef, WKStringRef worldName, WKStringRef handlerName,
++    WKStringRef source, bool allFrames, WKScriptMessageHandlerCallback callback, const void* context)
++{
++    Ref controller = *toImpl(controllerRef);
++    Ref world = summitToolWorld(worldName);
++    auto name = toWTFString(handlerName);
++    controller->removeAllUserScripts(world.get());
++    controller->removeUserMessageHandlerForName(name, world.get());
++    if (!source)
++        return;
++    controller->addUserScriptMessageHandler(WebScriptMessageHandler::create(makeUnique<WebScriptMessageClient>(name, callback, context), name, world));
++    controller->addUserScript(API::UserScript::create(WebCore::UserScript { toWTFString(source), { }, { }, { },
++        WebCore::UserScriptInjectionTime::DocumentStart,
++        allFrames ? WebCore::UserContentInjectedFrames::InjectInAllFrames : WebCore::UserContentInjectedFrames::InjectInTopFrameOnly }, world), InjectUserScriptImmediately::No);
++}
++
++// The one user style sheet of an isolated world, in all frames whose address
++// matches one of the patterns. It counts at once in open pages. No source or
++// no pattern takes it away (an empty list would mean every page).
++extern "C" WK_EXPORT void WKSummitSetUserStyleSheet(WKUserContentControllerRef controllerRef, WKStringRef worldName, WKStringRef source, WKArrayRef patterns)
++{
++    Ref controller = *toImpl(controllerRef);
++    Ref world = summitToolWorld(worldName);
++    Vector<Ref<API::UserStyleSheet>> old;
++    for (RefPtr sheet : controller->userStyleSheets().elementsOfType<API::UserStyleSheet>()) {
++        if (&sheet->contentWorld() == world.ptr())
++            old.append(sheet.releaseNonNull());
++    }
++    Vector<String> allowed;
++    if (source && patterns)
++        allowed = toImpl(patterns)->toStringVector();
++    // The new one first: no moment without.
++    if (!allowed.isEmpty()) {
++        controller->addUserStyleSheet(API::UserStyleSheet::create(WebCore::UserStyleSheet { toWTFString(source), { }, WTF::move(allowed), { },
++            WebCore::UserContentInjectedFrames::InjectInAllFrames, WebCore::UserContentMatchParentFrame::Never, WebCore::UserStyleLevel::User }, world));
++    }
++    for (auto& sheet : old)
++        controller->removeUserStyleSheet(sheet);
++}
++
++// What a page shows before it paints, and behind one without a background of
++// its own. Not set (the engine's white) when set is false.
++extern "C" WK_EXPORT void WKSummitPageSetBackgroundColor(WKPageRef pageRef, bool set, uint8_t red, uint8_t green, uint8_t blue)
++{
++    std::optional<WebCore::Color> color;
++    if (set)
++        color = WebCore::Color { WebCore::SRGBA<uint8_t> { red, green, blue } };
++    protect(toImpl(pageRef))->setBackgroundColor(color);
++}
++
+ extern "C" WK_EXPORT bool WKSummitHasSecureContent(WKPageRef page)
+ {
+     return page && toImpl(page)->pageLoadState().hasOnlySecureContent();

@@ -88,6 +88,11 @@ public:
     // "always", "never", "never-site", "offer".
     void command(Tab&, const std::string& command, const std::string& code = {});
 
+    // Before Reader view takes the tab's article: a page translated only in
+    // part gets its own text back (settle() in document.js). The page runs
+    // this before the script that takes the article.
+    void beforeReader(Tab&);
+
     // For Preferences: the languages there are models for (codes, by name),
     // and a code's name.
     static std::vector<std::string> languages();

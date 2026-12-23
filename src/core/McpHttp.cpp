@@ -24,7 +24,8 @@ namespace {
 #ifdef _WIN32
 using Socket = SOCKET;
 constexpr Socket kNoSocket = INVALID_SOCKET;
-constexpr int kAddressInUse = WSAEADDRINUSE;
+// Another program's exclusive port, and one Windows keeps, give "no access".
+bool AddressInUse(int error) { return error == WSAEADDRINUSE || error == WSAEACCES; }
 int LastError() { return WSAGetLastError(); }
 bool Interrupted() { return false; }
 void Close(Socket socket) { closesocket(socket); }
@@ -35,6 +36,12 @@ void PrepareSockets()
     static const int started = [] { WSADATA data; return WSAStartup(MAKEWORD(2, 2), &data); }();
     (void)started;
 }
+// Private from the start: a process that starts between socket() and
+// NotInherited() would keep the port.
+Socket OpenSocket(int type)
+{
+    return WSASocketW(AF_INET, type, 0, nullptr, 0, WSA_FLAG_OVERLAPPED | WSA_FLAG_NO_HANDLE_INHERIT);
+}
 // Two servers could share a port with SO_REUSEADDR.
 constexpr int kListenOption = SO_EXCLUSIVEADDRUSE;
 // Windows waits for sockets only: one that hears itself.
@@ -44,7 +51,7 @@ bool MakeSignal(Socket (&ends)[2])
     address.sin_family = AF_INET;
     address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     int length = sizeof(address);
-    ends[0] = socket(AF_INET, SOCK_DGRAM, 0);
+    ends[0] = OpenSocket(SOCK_DGRAM);
     return ends[0] != kNoSocket && bind(ends[0], reinterpret_cast<sockaddr*>(&address), length) == 0
         && getsockname(ends[0], reinterpret_cast<sockaddr*>(&address), &length) == 0
         && connect(ends[0], reinterpret_cast<sockaddr*>(&address), length) == 0;
@@ -57,13 +64,14 @@ void Signal(const Socket (&ends)[2])
 #else
 using Socket = int;
 constexpr Socket kNoSocket = -1;
-constexpr int kAddressInUse = EADDRINUSE;
+bool AddressInUse(int error) { return error == EADDRINUSE; }
 int LastError() { return errno; }
 bool Interrupted() { return errno == EINTR; }
 void Close(Socket socket) { close(socket); }
 int Poll(pollfd* waits, unsigned count, int milliseconds) { return poll(waits, count, milliseconds); }
 void NotInherited(Socket socket) { fcntl(socket, F_SETFD, FD_CLOEXEC); }
 void PrepareSockets() { }
+Socket OpenSocket(int type) { return socket(AF_INET, type, 0); }
 constexpr int kListenOption = SO_REUSEADDR;
 bool MakeSignal(Socket (&ends)[2]) { return pipe(ends) == 0; }
 void Signal(const Socket (&ends)[2])
@@ -330,7 +338,7 @@ std::string HttpServer::Start()
     if (IsRunning()) return { };
     if (fOptions.token.empty() && !fOptions.handler) return "no access token";
     PrepareSockets();
-    const Socket fd = socket(AF_INET, SOCK_STREAM, 0);
+    const Socket fd = OpenSocket(SOCK_STREAM);
     if (fd == kNoSocket) return ErrorText(LastError());
     // Processes Summit starts (the engine's, a restarted Summit) must not
     // keep the port.
@@ -348,12 +356,12 @@ std::string HttpServer::Start()
     int failure = 0;
     for (int attempt = 0; attempt < 8; ++attempt) {
         failure = bind(fd, reinterpret_cast<sockaddr*>(&address), sizeof(address)) == 0 ? 0 : LastError();
-        if (failure != kAddressInUse) break;
+        if (!AddressInUse(failure)) break;
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
     }
     if (!failure && listen(fd, 16) < 0) failure = LastError();
     if (failure) {
-        const std::string error = failure == kAddressInUse ? "port " + std::to_string(fOptions.port) + " is in use"
+        const std::string error = AddressInUse(failure) ? "port " + std::to_string(fOptions.port) + " is in use"
             : ErrorText(failure);
         Close(fd);
         return error;

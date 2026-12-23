@@ -56,17 +56,26 @@ Json McpAgentAct(const Json& arguments, const std::string& action)
     // background tab, the element's own click() and value with input events.
     const bool onScreen = !ref.tab || summary.value("selected", int64(-1)) == ref.tab;
     Json result;
+    const std::string button = mcp::StringArgument(arguments, "button", "left");
+    const int clicks = static_cast<int>(mcp::IntegerArgument(arguments, mcp::HasArgument(arguments, "clicks") ? "clicks" : "count", 1, 1, 3));
+    const Json modifiers = arguments.value("modifiers", Json::array());
+    // Only real input can do more than the element's own click().
+    const bool plain = button == "left" && clicks == 1 && modifiers.empty();
+    if (action == "click" && !onScreen && !plain)
+        throw ToolError("the tab is not on screen: only a plain click works in it (tab_control selects it)");
     if (action == "click" && onScreen) {
         result = Parsed(McpRunIsolated(ref, mcp::ActScript(target, "locate")));
     }
+    if (action == "click" && !plain && result.value("covered", false))
+        throw ToolError("something covers the element: only a plain click reaches it");
     if (action == "click" && onScreen && !result.value("covered", false)) {
         // CSS pixels to the view's (page zoom and the display's scale).
         const Json geometry = Ask(ref, {{"action", "geometry"}});
         const double viewWidth = geometry.contains("view") ? geometry["view"].value("width", 0.0) : 0.0;
         const double cssWidth = result.value("viewportWidth", 0.0);
         const double scale = viewWidth > 0 && cssWidth > 0 ? viewWidth / cssWidth : 1.0;
-        const Json clicked = Ask(ref, {{"action", "input"}, {"kind", "click"}, {"button", "left"}, {"clicks", 1},
-            {"x", result.value("x", 0.0) * scale}, {"y", result.value("y", 0.0) * scale}});
+        const Json clicked = Ask(ref, {{"action", "input"}, {"kind", "click"}, {"button", button}, {"clicks", clicks},
+            {"modifiers", modifiers}, {"x", result.value("x", 0.0) * scale}, {"y", result.value("y", 0.0) * scale}});
         if (clicked.contains("error")) throw ToolError(clicked["error"].get<std::string>());
         result["method"] = "input";
     } else if (action == "type" && onScreen) {

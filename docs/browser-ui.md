@@ -869,6 +869,12 @@ engine (`src/ui/BrowserWindowPageTools.cpp`). Pages that are open when it is tur
 have the button after their next load. The search opens in a new tab in the
 page's container, in a private or Tor window with that window's search engine.
 
+On Windows the switch is in Preferences › Browsing (`windows/PageTools.cpp`). The
+button is a small window of its own that never takes the focus. It goes with the
+tab, a new page, another zoom, a moved, resized or inactive window, a menu and the
+find bar. It searches as the page menu's *Search with* does: with the window's
+own engine, the private one in private windows and the onion service in Tor windows.
+
 ## Jump to Selection and Use Selection for Find (#740)
 
 Shared scripts: `src/core/PageSelection.{h,cpp}`. Jump to Selection scrolls the

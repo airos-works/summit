@@ -128,22 +128,36 @@ void BrowserWindow::downloadStarted()
         if (gtk_event_controller_motion_contains_pointer(pointer))
             return G_SOURCE_CONTINUE;
         g_object_set_data(G_OBJECT(popover), "summit-away", nullptr);
-        // The focus stays where it was: closing gives it to the button.
+        // The focus stays where it was: closing gives it to the button. An
+        // address half typed stays too: its field does not hear of it, and
+        // the text is not selected (the next key would replace it).
         auto* window = GTK_WINDOW(gtk_widget_get_root(GTK_WIDGET(popover)));
         auto* focus = window ? gtk_window_get_focus(window) : nullptr;
         if (focus && !gtk_widget_is_ancestor(focus, GTK_WIDGET(popover)))
             g_object_ref(focus);
         else
             focus = nullptr;
+        g_object_set_data(G_OBJECT(popover), "summit-closing", GINT_TO_POINTER(1));
         gtk_popover_popdown(GTK_POPOVER(popover));
         if (focus) {
-            if (gtk_widget_get_mapped(focus))
-                gtk_widget_grab_focus(focus);
+            if (gtk_widget_get_mapped(focus)) {
+                if (GTK_IS_TEXT(focus))
+                    gtk_text_grab_focus_without_selecting(GTK_TEXT(focus));
+                else
+                    gtk_widget_grab_focus(focus);
+            }
             g_object_unref(focus);
         }
+        g_object_set_data(G_OBJECT(popover), "summit-closing", nullptr);
         return G_SOURCE_REMOVE;
     }, g_object_ref(popover), g_object_unref);
     g_object_set_data(G_OBJECT(popover), "summit-away", GUINT_TO_POINTER(away));
+}
+
+bool BrowserWindow::downloadsClosing() const
+{
+    auto* popover = fDownloadsButton ? gtk_menu_button_get_popover(GTK_MENU_BUTTON(fDownloadsButton)) : nullptr;
+    return popover && g_object_get_data(G_OBJECT(popover), "summit-closing");
 }
 
 void BrowserWindow::downloadsChanged()
@@ -181,6 +195,9 @@ void BrowserWindow::fillDownloads()
             index = 0;
             for (auto& item : downloads.items()) {
                 auto* row = gtk_list_box_get_row_at_index(GTK_LIST_BOX(fDownloadsList), static_cast<int>(index++));
+                // Its name is known once the server has answered.
+                if (auto* title = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(row), "summit-title")); title && !item->record.filename.empty())
+                    gtk_label_set_text(GTK_LABEL(title), item->record.filename.c_str());
                 if (auto* status = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(row), "summit-status")))
                     gtk_label_set_text(GTK_LABEL(status), downloads.statusText(*item).c_str());
                 if (auto* progress = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(row), "summit-progress"))) {
@@ -221,6 +238,7 @@ void BrowserWindow::fillDownloads()
         gtk_label_set_ellipsize(GTK_LABEL(title), PANGO_ELLIPSIZE_MIDDLE);
         gtk_label_set_max_width_chars(GTK_LABEL(title), 36);
         gtk_box_append(GTK_BOX(text), title);
+        g_object_set_data(G_OBJECT(row), "summit-title", title);
         if (item.record.state == State::Active) {
             auto* progress = gtk_progress_bar_new();
             double fraction = downloads.fraction(item);

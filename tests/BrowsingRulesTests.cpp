@@ -158,6 +158,21 @@ int main()
     Expect(AnswerNotificationRequest(profile.sitePermissions, "https://a.test", true) == NotificationAnswer::Allow
         && AnswerNotificationRequest(profile.sitePermissions, "https://b.test", true) == NotificationAnswer::Deny
         && AnswerNotificationRequest(profile.sitePermissions, "https://b.test", false) == NotificationAnswer::Ask, "notifications");
+    {
+        auto& answers = profile.sitePermissions["autoplay"];
+        answers["https://a.test"] = answers["https://a.test:8443"] = true;
+        answers["https://b.test"] = false;
+        const auto autoplay = [&](const char* url, const char* byDefault, SavedAnswers kept = SavedAnswers::All) {
+            return AutoplayFor(profile.sitePermissions, url, byDefault, kept);
+        };
+        Expect(autoplay("https://a.test/x?y#z", "block") == "allow" && autoplay("https://me:pw@a.test:8443/", "block") == "allow"
+            && autoplay("https://a.test/@b.test/", "block") == "allow" && autoplay("https://b.test/", "allow") == "block", "autoplay: the site's answer");
+        Expect(autoplay("http://a.test/", "block") == "block" && autoplay("https://www.a.test/", "block-audio") == "block-audio"
+            && autoplay("about:blank", "allow") == "allow", "autoplay: the default");
+        Expect(autoplay("https://a.test/", "block", SavedAnswers::Refusals) == "block" && autoplay("https://b.test/", "allow", SavedAnswers::Refusals) == "block"
+            && autoplay("https://b.test/", "allow", SavedAnswers::None) == "allow", "autoplay: private and Tor pages");
+        profile.sitePermissions.erase("autoplay");
+    }
 
     // The profile keeps all of it.
     profile.blockNotificationRequests = profile.startUnloaded = true;

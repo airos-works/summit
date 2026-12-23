@@ -3,6 +3,7 @@
 // src/core/CommandLine; this is the profile, the connection and the output.
 #include "core/CommandLine.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -49,6 +50,14 @@ constexpr Socket kNoSocket = -1;
 void Close(Socket socket) { close(socket); }
 #endif
 
+// Arguments are UTF-8 on every system.
+fs::path PathOf(const std::string& text) { return fs::path(std::u8string(text.begin(), text.end())); }
+std::string TextOf(const fs::path& path)
+{
+    const auto text = path.u8string();
+    return std::string(text.begin(), text.end());
+}
+
 fs::path DefaultProfile()
 {
 #ifdef _WIN32
@@ -71,10 +80,10 @@ fs::path DefaultProfile()
 // The server's port and token, from the profile only its owner can read.
 void ReadServer(const Command& command, int& port, std::string& token)
 {
-    const auto folder = command.profile.empty() ? DefaultProfile() : fs::path(command.profile);
+    const auto folder = command.profile.empty() ? DefaultProfile() : PathOf(command.profile);
     std::ifstream file(folder / "profile.json", std::ios::binary);
     const auto data = file ? Json::parse(file, nullptr, false) : Json();
-    if (!data.is_object()) throw Failure { kUnreachable, "No Summit profile in " + folder.string() + "." };
+    if (!data.is_object()) throw Failure { kUnreachable, "No Summit profile in " + TextOf(folder) + "." };
     const auto mcp = data.value("mcp", Json::object());
     if (!mcp.is_object() || !mcp.contains("enabled") || mcp["enabled"] != true || !mcp.contains("token") || !mcp["token"].is_string())
         throw Failure { kUnreachable, "Summit's debugging server is off. Turn it on in Preferences > Developer (Let debugging tools connect to Summit)." };
@@ -246,7 +255,7 @@ int Run(Command& command)
         for (const auto& block : result.value("content", Json::array()))
             if (block.value("type", "") == "image") image = Decode64(block.value("data", ""));
         if (image.empty()) throw Failure { kFailed, "Summit gave no picture." };
-        std::ofstream file(fs::path(command.output), std::ios::binary | std::ios::trunc);
+        std::ofstream file(PathOf(command.output), std::ios::binary | std::ios::trunc);
         if (!file.write(image.data(), std::streamsize(image.size())) || !file.flush()) throw Failure { kFailed, "Could not write " + command.output + "." };
         return kOk;
     }
@@ -257,15 +266,10 @@ int Run(Command& command)
 
 } // namespace
 
-int main(int argc, char** argv)
+static int Main(const std::vector<std::string>& arguments)
 {
-#ifdef _WIN32
-    WSADATA data;
-    WSAStartup(MAKEWORD(2, 2), &data);
-    SetConsoleOutputCP(CP_UTF8);
-#endif
     std::string error;
-    auto command = Parse({ argv + 1, argv + argc }, error);
+    auto command = Parse(arguments, error);
     if (!command) {
         std::cerr << "summit-cli: " << error << "\n";
         return kUsage;
@@ -280,3 +284,31 @@ int main(int argc, char** argv)
         return kFailed;
     }
 }
+
+#ifdef _WIN32
+int wmain(int argc, wchar_t** argv)
+{
+    std::vector<std::string> arguments;
+    for (int i = 1; i < argc; ++i) {
+        const int length = WideCharToMultiByte(CP_UTF8, 0, argv[i], -1, nullptr, 0, nullptr, nullptr);
+        std::string text(size_t(std::max(length, 1)), '\0');
+        WideCharToMultiByte(CP_UTF8, 0, argv[i], -1, text.data(), length, nullptr, nullptr);
+        text.pop_back();
+        arguments.push_back(std::move(text));
+    }
+    WSADATA data;
+    WSAStartup(MAKEWORD(2, 2), &data);
+    // The code page is the console's, not the program's: it goes back.
+    const UINT before = GetConsoleOutputCP();
+    SetConsoleOutputCP(CP_UTF8);
+    const int status = Main(arguments);
+    std::cout.flush();
+    if (before) SetConsoleOutputCP(before);
+    return status;
+}
+#else
+int main(int argc, char** argv)
+{
+    return Main({ argv + 1, argv + argc });
+}
+#endif

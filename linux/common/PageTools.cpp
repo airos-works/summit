@@ -2,6 +2,7 @@
 
 #include "Browser.h"
 #include "PictureInPicture.h"
+#include "VideoCodecs.h"
 #include "WorldScripts.h"
 
 #include "core/ScrollChrome.h"
@@ -65,7 +66,13 @@ void PageTools::apply(WebKitWebView* view, const Tab& tab)
     SetWorldScript(view, pictures, profile.autoPictureInPicture.enabled);
     SetWorldScript(view, selection, profile.selectionSearchButton);
     SetWorldScript(view, scrolling, profile.hideToolbarWhileScrolling);
+    fBrowser.videoCodecs().apply(view);
     applyDark(view, tab);
+}
+
+void PageTools::videoCodecsChanged()
+{
+    eachPage([this](Tab& tab) { fBrowser.videoCodecs().apply(tab.view()); });
 }
 
 void PageTools::settingsChanged()

@@ -119,6 +119,7 @@
 #include "CertificateInfoWindow.h"
 #include "ReaderMode.h"
 #include "core/Bangs.h"
+#include "PageScripts.h"
 #include "PageTranslation.h"
 #include "FeedService.h"
 #include "TranslateWindow.h"
@@ -165,7 +166,7 @@ namespace summit {
 // A Firefox Add-ons item's add-on ID came from Mozilla ("slug"; "identifier"
 // and "name" unless that failed).
 static constexpr uint32 kStoreItemResolved = 'stir';
-// The identifier of window.__summitPipLargest()'s answer (reader requests
+// The identifier of kLargestVideoScript's answer (reader requests
 // count up from 1).
 static constexpr uint64 kPictureInPictureQuery = uint64(1) << 61;
 // The page script of Install as App… (#75).
@@ -3014,7 +3015,7 @@ void BrowserWindow::AttachPageView(Tab& tab, BWebKitView* webView, bool extensio
     webView->SetURLSchemeHandler("summit-reader", BMessenger(this));
     // Local: web pages cannot link to it, and its History rows can open file:// pages.
     webView->SetURLSchemeHandler("summit-page", BMessenger(this), B_WEBKIT_SCHEME_LOCAL);
-    if (!extensionPage) AddPageScripts(webView, Unrecorded(tab));
+    tab.standInChannel = extensionPage ? std::string() : AddPageScripts(webView, Unrecorded(tab));
     tab.pageToolScripts = 0;
     AddPageToolScripts(tab);
     if (fDarkPages) ApplyDarkPages(tab);
@@ -4133,8 +4134,9 @@ void BrowserWindow::Navigate(const std::string& text, bool resolved)
     if (fTor && address.search) address.url = TorSearchURL(address.terms.empty() ? text : address.terms);
     else
 #endif
-    // Private windows may search with an engine of their own (#624).
-    if (fPrivate && address.search) address.url = SearchURL(address.terms.empty() ? Trim(text) : address.terms, true);
+    // Private windows may search with an engine of their own (#624), which a
+    // tab off the record uses too (#778).
+    if (Unrecorded(ActiveTab()) && address.search) address.url = SearchURL(address.terms.empty() ? Trim(text) : address.terms, true);
     if (keyword && IsBookmarkletURL(address.url)) { RunBookmarklet(address.url); return; }
     if (IsExternalScheme(URLScheme(address.url))) {
         if (auto* tab = ActiveTab()) fProtocolHandlers->Open(address.url, tab->id, tab->url);
@@ -4407,7 +4409,7 @@ void BrowserWindow::ShowSuggestions(const std::string& typed, bool complete)
     SuggestionRow search;
     search.kind = SuggestionRow::Kind::Search;
     search.title = Trim(typed);
-    const auto provider = SuggestionSearchEngine(fTor, fPrivate);
+    const auto provider = SuggestionSearchEngine(fTor, Unrecorded(ActiveTab()));
     search.detail = std::string("Search with ") + provider.name;
     search.url = provider.URL(typed);
     search.fill = typed;
@@ -5891,6 +5893,7 @@ void BrowserWindow::RefreshChrome()
     static_cast<AddressControl*>(fAddress)->SetOffTheRecord(active && active->offTheRecord,
         active && active->offTheRecord ? "Off the record: this tab keeps no history of " + active->offTheRecord->site
             + ", and its cookies and site data are forgotten when it leaves the site or closes" : std::string());
+    ShowSearchEngine();
     static_cast<AddressControl*>(fAddress)->SetCapture({ std::pair { active && active->capturingCamera, active && active->cameraMuted },
         std::pair { active && active->capturingMicrophone, active && active->microphoneMuted },
         std::pair { active && active->capturingScreen, active && active->screenMuted } });
@@ -7056,14 +7059,18 @@ std::string BrowserWindow::NewTabAddress() const
     auto page = fShared->NewTabOverride();
     return page.empty() ? HomeAddress() : page;
 }
-// What a search in this window goes to.
-std::string BrowserWindow::SearchEngineName() const
+// What a search from the selected tab goes to.
+std::string BrowserWindow::SearchEngineName()
 {
-    return fTor ? "DuckDuckGo" : CurrentSearchEngine(fPrivate).name;
+    return fTor ? "DuckDuckGo" : CurrentSearchEngine(Unrecorded(ActiveTab())).name;
 }
 void BrowserWindow::ShowSearchEngine()
 {
-    fAddress->SetToolTip(("Search with " + SearchEngineName() + " or enter a website address").c_str());
+    // Asked with every change of the tab (RefreshChrome): seldom another one.
+    if (auto name = SearchEngineName(); name != fSearchEngineShown) {
+        fSearchEngineShown = std::move(name);
+        fAddress->SetToolTip(("Search with " + fSearchEngineShown + " or enter a website address").c_str());
+    }
 }
 void BrowserWindow::ApplySiteZoom(Tab& tab)
 {
@@ -8744,7 +8751,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
                 break;
             }
             if (message->GetUInt64("identifier", 0) == kPictureInPictureQuery) {
-                // window.__summitPipLargest(): the page's largest video.
+                // kLargestVideoScript: the page's largest video.
                 const char* token = nullptr;
                 if (message->FindString("result", &token) == B_OK && token && *token) StartPictureInPicture(token);
                 else fStatus->SetText("This page has no video for Picture in Picture.");
@@ -8815,8 +8822,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
             if (!tab || tab->processExited) break;
             const char* token = nullptr;
             if (message->FindString("token", &token) == B_OK && token && *token) StartPictureInPicture(token);
-            else tab->view->EvaluateJavaScript("window.__summitPipLargest ? window.__summitPipLargest() : ''",
-                BMessenger(this), kPictureInPictureQuery);
+            else tab->view->EvaluateJavaScriptIsolated(kLargestVideoScript, BMessenger(this), kPictureInPictureQuery, tab->loadGeneration);
             break;
         }
         case kPictureInPictureCommand: PictureInPictureCommand(*message); break;
@@ -9695,7 +9701,14 @@ void BrowserWindow::MessageReceived(BMessage* message)
             break;
         }
 #if SUMMIT_MODERN_WEBKIT
-        case kToggleDownloadsPanel: ToggleDownloadsPanel(); break;
+        case kToggleDownloadsPanel:
+            // The menu (Command+J) goes into a panel that opened by itself;
+            // its button closes it.
+            if (fDownloadsPanelByItself && fDownloadsPanel.IsValid() && !message->HasInt32("be:value")) {
+                fDownloadsPanelByItself = false;
+                fDownloadsPanel.SendMessage(kDownloadsPanelStay);
+            } else ToggleDownloadsPanel();
+            break;
         case kDownloadsPanelClosed: {
             BMessenger panel;
             if (message->FindMessenger("panel", &panel) != B_OK || panel != fDownloadsPanel) break;
@@ -11545,7 +11558,8 @@ void BrowserWindow::ToggleDownloadsPanel(bool open)
         width = frame.Width();
     }
     fDownloadsPanelMenus = std::make_shared<std::atomic<bool>>(false);
-    auto* panel = new DownloadsPanel(this, fPrivate, anchor, fDownloadsPanelMenus, width);
+    auto* panel = new DownloadsPanel(this, fPrivate, anchor, fDownloadsPanelMenus, width, open);
+    fDownloadsPanelByItself = open;
     fDownloadsPanel = BMessenger(panel);
     panel->Show();
 }
@@ -11699,6 +11713,7 @@ void BrowserWindow::ToggleReader()
     if (!tab->readerAvailable || !PrepareNavigation()) return;
     const auto& source = ReaderExtractScript();
     if (source.empty()) { fStatus->SetText("Reader mode resources are unavailable."); return; }
+    SettleTranslation(*tab);
     tab->readerRequest = ++fReaderRequest;
     tab->readerGeneration = tab->loadGeneration;
     tab->readerRequestURL = tab->url;

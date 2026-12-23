@@ -339,7 +339,19 @@ void Window::applyStrip(const StripState& state)
             found->parent = group.parent;
         }
     }
-    fPinFolders = state.pinFolders;
+    // The folders as they were, and those that came with tabs of another window
+    // since (Merge All Windows).
+    auto folders = state.pinFolders;
+    for (const auto& folder : fPinFolders) {
+        const bool came = std::none_of(folders.begin(), folders.end(), [&](const auto& then) { return then.id == folder.id; })
+            && std::any_of(fTabs.begin(), fTabs.end(), [&](const auto& tab) {
+                   return tab->fPinFolder == folder.id
+                       && std::none_of(state.tabs.begin(), state.tabs.end(), [&](const auto& entry) { return entry.key == tab->fStripKey; });
+               });
+        if (came)
+            folders.push_back(folder);
+    }
+    fPinFolders = std::move(folders);
     Tab* show = nullptr;
     std::vector<Tab*> order;
     for (const auto& entry : state.tabs) {

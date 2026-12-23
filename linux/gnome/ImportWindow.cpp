@@ -1,6 +1,7 @@
 // Summit for GNOME: Import from Another Browser (#726). What it finds and
 // reads is core/BrowserImport's, where it goes common/ImportJob's; nothing is
 // read before Import is pressed.
+#include "Announce.h"
 #include "BrowserWindow.h"
 
 #include "common/ImportJob.h"
@@ -129,7 +130,7 @@ struct ImportWindow : std::enable_shared_from_this<ImportWindow> {
         group("Imported", report.done, "object-select-symbolic");
         group("Left Out", report.notes, "dialog-information-symbolic");
         auto announce = [&report](AdwDialog* shown) {
-            gtk_accessible_announce(GTK_ACCESSIBLE(shown), report.notes.empty() ? "Import finished." : "Import finished. Some things were left out.",
+            Announce(GTK_ACCESSIBLE(shown), report.notes.empty() ? "Import finished." : "Import finished. Some things were left out.",
                 GTK_ACCESSIBLE_ANNOUNCEMENT_PRIORITY_MEDIUM);
         };
         // A window with the tabs is in front now: the report goes there.
@@ -266,7 +267,7 @@ void BrowserWindow::showImport()
     }), self);
     adw_dialog_present(dialog, GTK_WIDGET(fWindow));
     if (self->sources.empty())
-        gtk_accessible_announce(GTK_ACCESSIBLE(dialog), "No other browser of yours was found on this computer.", GTK_ACCESSIBLE_ANNOUNCEMENT_PRIORITY_MEDIUM);
+        Announce(GTK_ACCESSIBLE(dialog), "No other browser of yours was found on this computer.", GTK_ACCESSIBLE_ANNOUNCEMENT_PRIORITY_MEDIUM);
 }
 
 } // namespace summit::gnome

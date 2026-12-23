@@ -29,6 +29,8 @@ public:
     // Preferences or the desktop's appearance changed: every open page.
     void settingsChanged();
     void setDesktopDark(bool);
+    // What videos without a decoder say (VideoCodecs.h).
+    void videoCodecsChanged();
     // A navigation of the tab's page began, and it shows another document.
     void pageStarting(Tab&);
     void pageCommitted(Tab&);

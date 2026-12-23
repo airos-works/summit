@@ -796,6 +796,9 @@ struct Profile {
     // Linux: the offer to install OpenH264 (linux/common/VideoCodecs.cpp) is
     // not shown again.
     bool h264NoticeOff = false;
+    // Linux: a video that this computer has no decoder for says so
+    // (VideoCodecHelp.h).
+    bool videoHelp = true;
     bool SetProtocolHandler(const std::string& scheme, const ProtocolHandler&);
     bool RemoveProtocolHandler(const std::string& scheme);
     // In-memory variants use the same validation and size limits as disk

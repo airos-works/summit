@@ -6,6 +6,7 @@
 // hardened mode, staying signed in when Summit clears data on quit, and
 // Forget This Site.
 #include "BrowserWindow.h"
+#include "core/ExtensionPrivacy.h"
 
 #include <algorithm>
 #include <string>
@@ -39,7 +40,7 @@ std::string Summary(Tab& tab, const std::string& site)
         summary = "Compatibility mode: nothing is blocked and no extension runs on this site.";
     else if (choices.shields.off)
         summary = "Shields are down: nothing is blocked on this site.";
-    else if (profile.contentBlocking == "off")
+    else if (summit::ContentBlockingInForce(profile, tab.isPrivate()) == "off")
         summary = "Blocking trackers and ads is off in Preferences.";
     else if (!browser().protections().blockerAvailable())
         summary = "The blocker is off (SUMMIT_CONTENT_BLOCKER=0).";
@@ -299,9 +300,9 @@ GtkWidget* BrowserWindow::buildShieldPanel()
     // its cookies under "Prevent cross-site tracking" (shields down do too).
     auto* cookies = adw_combo_row_new();
     adw_preferences_row_set_title(ADW_PREFERENCES_ROW(cookies), "Cross-site cookies");
-    adw_action_row_set_subtitle(ADW_ACTION_ROW(cookies), profile.preventCrossSiteTracking
+    adw_action_row_set_subtitle(ADW_ACTION_ROW(cookies), summit::PreventCrossSiteTrackingInForce(profile, tab->isPrivate())
         ? "Allow: what its pages embed keeps its cookies (some sign-ins need it)."
-        : "Allowed everywhere: Prevent cross-site tracking is off in Preferences.");
+        : "Allowed everywhere: Prevent cross-site tracking is off.");
     const char* cookieChoices[] = { "Block", "Allow", nullptr };
     auto* cookieModel = gtk_string_list_new(cookieChoices);
     adw_combo_row_set_model(ADW_COMBO_ROW(cookies), G_LIST_MODEL(cookieModel));
@@ -421,6 +422,29 @@ GtkWidget* BrowserWindow::buildShieldPanel()
     g_signal_connect(fonts, "notify::selected", G_CALLBACK((+[](AdwComboRow* row, GParamSpec*, gpointer data) {
         reinterpret_cast<void (*)(GObject*, const char*, int32_t)>(data)(G_OBJECT(row), "web-fonts", int32_t(adw_combo_row_get_selected(row)) - 1);
     })), reinterpret_cast<gpointer>(+change));
+
+    // #730: the answer of this page's address, before Preferences' one.
+    auto* autoplay = adw_combo_row_new();
+    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(autoplay), "Media that play by themselves");
+    const std::string autoplayDefault = std::string("Default (") + (profile.autoplay == "allow" ? "Allow" : profile.autoplay == "block" ? "Block" : "Only without sound") + ")";
+    const char* autoplayLabels[] = { autoplayDefault.c_str(), "Allow", "Block", nullptr };
+    auto* autoplayModel = gtk_string_list_new(autoplayLabels);
+    adw_combo_row_set_model(ADW_COMBO_ROW(autoplay), G_LIST_MODEL(autoplayModel));
+    g_object_unref(autoplayModel);
+    const auto autoplayAnswer = browser().siteAutoplay(*tab);
+    adw_combo_row_set_selected(ADW_COMBO_ROW(autoplay), !autoplayAnswer ? 0 : *autoplayAnswer ? 1 : 2);
+    gtk_widget_set_sensitive(autoplay, !tab->unrecorded());
+    add(autoplay, false);
+    g_signal_connect(autoplay, "notify::selected", G_CALLBACK((+[](AdwComboRow* row, GParamSpec*, gpointer) {
+        auto* rows = static_cast<ShieldRows*>(g_object_get_data(G_OBJECT(g_object_get_data(G_OBJECT(row), "summit-popover")), "summit-shield"));
+        const guint index = adw_combo_row_get_selected(row);
+        for (auto& window : browser().windows()) {
+            if (Tab* tab = window->find(rows->tab)) {
+                browser().setSiteAutoplay(*tab, index ? std::optional(index == 1) : std::nullopt);
+                break;
+            }
+        }
+    })), nullptr);
 
     auto* reader = add(SwitchRow("Always use Reader on this site", "Its articles open in Reader view.", choices.shields.readerAlways), false);
     g_signal_connect(reader, "notify::active", G_CALLBACK(+[](AdwSwitchRow* row, GParamSpec*, gpointer data) {

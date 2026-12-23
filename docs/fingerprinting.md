@@ -512,6 +512,23 @@ for installed font names (#565–572).
 - `document.fonts.check()` answers true for any installed family on every
   WebKit, protected or not: it only checks `@font-face` loads.
 
+## Summit's own scripts in pages (#789)
+
+A site could recognise Summit by what its scripts leave in the page. On air/OS
+they run in Summit's own world, with their message handlers. Only the
+stand-ins for page APIs (`window.open` for blocked pop-ups, Picture in
+Picture, DRM) are in the page's: they have no name and no handler (one handler
+is enough for `window.webkit` to appear), and reach Summit's world through an
+event with a random name for each view (`StandInsForPages`,
+`src/ui/PageScripts.h`, which says how to use them on every platform). What
+they say counts as the page's word: Picture in Picture opens only on a click
+or key the engine knows of.
+
+Still visible: `toString` of those functions, the stack of what is passed to
+`open()`, an event the video controls send, and the attribute that marks a
+video for a moment while it goes to Picture in Picture (all the time with
+Automatic Picture in Picture, while it plays). Those need the engine.
+
 ## Tests
 
 - tests/FingerprintingTests.cpp (script list parsing, the shipped list) and
@@ -526,6 +543,19 @@ for installed font names (#565–572).
   draws its canvas pictures; under protection they come back in one colour
   (`libraryColours` [1, 1]) while the page's own drawing keeps its colours.
   Turn the content blocker off for the test site first.
+- tests/fixtures/page-marks.html (#789): what a page can see of Summit's own
+  scripts, in the page, in a frame it has just made and in a loaded one: names,
+  script functions where the engine has native ones (`toString`, `prototype`,
+  the stack), `window.webkit` and its message handlers, attributes, elements
+  and events. Serve `tests/fixtures` over http, open it and read its title,
+  which should be "Page marks: none", or `window.pageMarks`. **Look again**
+  repeats it after a feature was used. It is the same page for every platform.
+  A run counts only if it can fail: set `window.__summitTest = 1` in the page's
+  console and look again, which must give one more mark. Known marks (#789):
+  Dark Pages' custom property `--summit-dark-page` and its `data-summit-dark`
+  attributes, and `data-summit-pip` on a video that plays while automatic
+  Picture in Picture is on. The page itself has nothing Dark Pages marks, so
+  try that one on a site too.
 
 ## Measurements
 

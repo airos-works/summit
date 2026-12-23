@@ -139,7 +139,16 @@ the strip is `src/core/TabStrip`.
   tab. **Edit pin…** changes its name and page, **Separate from pin** moves the page it has wandered to into a tab of
   its own. The number a mail or chat page puts in its title shows as a badge.
 * **Groups** have a name and one of nine colors. Click the header to collapse or expand; drag a tab in or out, or
-  drag the header to move all of it.
+  drag the header to move all of it. A closed group shows its header and, when one of its tabs is selected, that tab.
+* **Groups in groups** (#736), three deep: **Add to group → New group inside this one…** in a tab's menu, **Move group
+  into** in a group's, or in the vertical tabs a header dragged onto another one. The vertical tabs indent them; across
+  the top each is a group of its own called "Outer / Inner". What is done to a group (close, unload, move) is done to
+  those inside it. **Sort tabs** in a group's menu sorts its own tabs only.
+* **Folders of pinned tabs** (#736): **Move to folder** in a pinned tab's menu, or in the vertical tabs a pinned tab
+  dropped on a folder. There a folder is one tile with its first four icons; across the top its tabs stay side by side.
+* Rest the pointer on a closed group's header or a folder's tile for a panel of its tabs with a filter
+  (`windows/GroupPanel.cpp`). Clicking a folder, or Enter on it, opens it with the keyboard in the filter: the arrow
+  keys choose, Enter opens the tab, Shift+F10 has its menu.
 * **Rename tab…** (F2 in the tab strip) and **Change icon…** in a tab's menu give it a name and an emoji or one or two
   letters (#712). They stay with the tab when it goes to other pages and over a restart, the address field finds the tab
   by its name, and an empty field goes back to the page's title or the site's icon.
@@ -151,12 +160,15 @@ the strip is `src/core/TabStrip`.
   has the focus and the page does not use the keys itself (#724).
 * **Vertical tabs** puts the tabs in a sidebar. Drag its edge to change the width, or below the smallest width for
   icons only.
-* **Mute site** in a tab's menu turns a site's sound off in every tab; Preferences → Sites has the list (#730). Pages
-  cannot send notifications on Windows, so there is no setting for their requests.
+* **Mute site** in a tab's menu turns a site's sound off in every tab; Preferences → Sites has the list, and the
+  default for media that play by themselves (#730). **Media that play by themselves** in the same menu is the site's own
+  answer, which goes before the default, holds for the frames in its pages and is listed under **Site permissions**
+  (`windows/Autoplay.cpp`). Private tabs keep only a site's refusal, Tor tabs no answer. Pages cannot send
+  notifications on Windows, so there is no setting for their requests.
 * **Preferences → Tabs → Go to the tab that already shows a link** (off, this window, all windows) counts for plain
   clicks and for links from other apps, never for private windows (#731).
 * **Move tab to new window**, **Move tab to window** (by the page each shows) and **Merge all windows** take tabs along
-  with their page, back list, groups and split views; so does dragging a tab out of the window or onto another. Tabs
+  with their page, back list, groups, folders and split views; so does dragging a tab out of the window or onto another. Tabs
   never go between ordinary, private and Tor windows (#733). Tabs that are not loaded stay so, and extensions keep
   knowing a tab by the same id: the window that gets it tells them first.
 * **Preferences → Browsing → Memory Saver** unloads the heaviest unused tabs by this computer's memory (#735, rules in
@@ -171,7 +183,8 @@ the strip is `src/core/TabStrip`.
   click is passed on when it is released.
 * **Jump to selection**, **Use selection for find** and **E-mail page address** are in the Page menu and among the
   commands of the address field, and can have keys. **Search with** the window's own search engine is in
-  the menu of selected text. Pop-up windows always open as tabs on Windows (#740).
+  the menu of selected text. Typing "wheel" in the address field also finds the switch for the wheel zoom. Pop-up
+  windows always open as tabs on Windows, so there is no switch for them (#740).
 * Files and links dropped on the window open in new tabs, in the strip where they are dropped. A `.crx` or `.xpi`
   package starts the extension manager's install question (#734). Pages do not get files dropped on them yet: the
   engine's Windows port has no drag and drop.
@@ -227,6 +240,25 @@ is first the next time, and Enter runs it.
 line there, and its keys follow the registry and the profile (`src/core/Shortcuts.h`). The lists for !bangs and
 **Copy Clean Link** are built into `Summit.exe` (`windows/Data.rc.in`).
 
+## Link rules and small windows
+
+**Preferences › General › Links** says where links open (#715). The rules are the shared ones of `src/core/LinkRouting.h`
+([tabs-and-links.md](tabs-and-links.md)) and are synced; `windows/Links.cpp` carries them out.
+
+* A link of another application asks the rules, then the tab that shows it, then the browser window used last. **Open
+  links from other applications in** is for those no rule fits.
+* A rule marked **Also links from one site to another** is asked too when a click in an ordinary window leaves the site.
+* **Sites to replace** change an address before it loads, but not in redirects, Back, Forward, Reload and forms. WebKit's
+  C API does not tell a redirect, so one is taken for it when it comes while a page is on its way and nothing was pressed
+  since.
+* Windows does not say which application a link comes from, and Summit has no profiles, containers or spaces here. Rules
+  from another device that name one are kept, shown with the name, and leave the link where it would open anyway.
+
+A small window (#716) has one page and its address, without tabs: **New small window** (Ctrl+Alt+N) in the Summit menu
+to search from, **Open in small window** in a tab's menu, **Open Link in Small Window** in a page's. What it opens in a
+tab goes to the browser window used last. **Open in main window**, the button beside the address, moves the page there as
+it is. Small windows do not come back at the next start. The code is `Window::compact`.
+
 ## Tabs from other devices
 
 With **Open tabs** on in [Summit Sync](sync.md#open-tabs-725) and the vault unlocked (#725):
@@ -240,6 +272,21 @@ With **Open tabs** on in [Summit Sync](sync.md#open-tabs-725) and the vault unlo
 
 Private and Tor windows take no part. The code is `windows/DeviceTabs.cpp`; its dialog is made in code on
 `windows/PanelDialog.h`, which new dialogs can use too.
+
+## Live folders
+
+**Tabs › New live folder…** in the Summit menu, the menu of the tab strip, or the command in the address field adds a
+folder of GitHub or GitLab pull requests or issues below the vertical tabs (#737). What it lists and when it asks is in
+[live-folders.md](live-folders.md).
+
+* Click a row to go to its tab or open one. Ctrl+click, the middle button and Ctrl+Enter open it in the background.
+* From the tabs, Tab goes to the folders; the arrow keys, Enter, Left and Right work there, and Esc goes to the page.
+* The menu of a row or folder refreshes, edits and removes it.
+
+The code is `windows/LiveFolders.cpp`: `LiveFolders` makes the requests for the whole application, and `LiveList` is
+one window's list, a tree view so that screen readers know it. A folder counts as hidden while its window is
+minimized, on another desktop or wholly behind others. WebKit's C API does not give out cookies, so
+`src/core/EngineCookies` reads the ones for the site from the engine's own store (`Data\Cookies.sqlite`).
 
 ## Import from another browser
 
@@ -261,6 +308,12 @@ writes them to the engine's cookie store (`Data\Cookies.sqlite`), and only in th
 
 The Summit menu's **Page** has what can be done with the page shown (#745).
 
+* **Find and replace…** (#710, `windows/ReplaceBar.cpp`) in the Summit menu opens a bar for the text field of the page
+  that has the focus: Enter for the next match, Shift+Enter for the previous one, and in the lower field Enter to replace.
+  **Match case**, **Whole words**, **Replace all** and its **Undo** have Alt keys. The page's own undo takes
+  replacements back too. Password fields and fields in frames of other sites are left alone.
+* **Pasting a picture** (#775): a picture on the clipboard, a PNG or a bitmap, goes into a text field that takes
+  pictures and to pages that take pasted files, as `image.png`. HTML on the clipboard goes before it.
 * **Reader view** (Ctrl+Alt+R, or the book at the end of the address field) shows an article without the rest of its
   page: [reader-mode.md](reader-mode.md).
 * **Picture in Picture** (Ctrl+Shift+P, the button on a video, its context menu, or the page's own button) shows a
@@ -278,9 +331,10 @@ The Summit menu's **Page** has what can be done with the page shown (#745).
 
 Ctrl+comma, **Preferences…** in the toolbar menu or a settings row of the address field opens the window (#746). It
 has the sections of the other desktops for what Windows has: General, Search (default and private engine, !bangs, your
-own engines), Tabs, Browsing (autoplay, text size, text cursor, reduced motion, more contrast), Privacy (blocker and
-its exceptions, WebRTC), Network (proxy, Tor bridges), Sites (permission answers and zoom levels), Languages, Sign-ins and sync,
-Since Last Visit, Shortcuts, History and data, and Compatibility. A change counts at once.
+own engines), Tabs, Browsing (the toolbar that hides while scrolling, the
+Search button at selected text, text size, text cursor, reduced motion, more contrast), Privacy (blocker and
+its exceptions, WebRTC), Network (proxy, Tor bridges), Sites (autoplay, permission answers, muted sites and zoom levels), Languages, Sign-ins and sync,
+Since Last Visit, Shortcuts, History and data, Compatibility, and Developer. A change counts at once.
 
 * **General** has what a start opens (the windows and tabs of last time, the same with no page loaded until its tab is
   selected, or one new window), pages to open at every start, and Summit in Windows' list of startup apps (#728).
@@ -314,6 +368,62 @@ cookies in its requests and none in `document.cookie`, except partitioned ones (
 
 A frame that calls `document.requestStorageAccess()` makes Summit ask (`windows/StorageAccess.cpp`). A remembered answer
 is under **Sites → Site permissions**; any other lasts until the tab is closed. Private windows remember nothing.
+
+## Debugging tools and summit-cli
+
+Preferences > Developer turns on the same MCP server as on air/OS and Linux
+([mcp.md](mcp.md)): the switch, the port, **Only from this computer** (on),
+**Also in private and Tor windows** (off), **Ask before a new client acts**
+(on), the clients allowed always, a new access token, and **Copy client
+configuration**. With **Only from this computer** off, Windows' firewall may
+ask about Summit too. The `SUMMIT_MCP` environment switches do not exist here.
+
+While a client acts, the address field shows stripes and a robot, whose tip
+names the client and which opens these settings. The tabs it acts in have an
+orange dot, and in such a tab the field has a **Stop** button, which ends the
+client's session and closes the tabs it opened for itself.
+
+The tools have Linux's names and arguments: `summit_info`, `tabs`, `open_tab`
+(without `container` and `lean`), `open_window`, `navigate`, `tab_control`,
+`evaluate` (in the page's own world), `dom`, `snapshot`, `select_option`,
+`click`, `type_text`, `press_key`, `scroll`, `screenshot`, `content_blocker`,
+`extensions`, `processes`, `threads`, `cpu` and `memory`. The tools that need
+the Web Inspector's protocol (`console`, `network`, `timeline`, `heap` and the
+like), logs, stacks, downloads, bookmarks and settings are not there yet.
+Clicks, keys and the wheel are window messages to the page's window, with the
+keys said to be held set for that time, so the page sees trusted events. They
+need the tab on screen; elements named by ref, role, text or label also work in
+other tabs, by script. `summit_info` says with `isolated_world` whether the
+engine runs the tools' own scripts apart from the page's.
+
+`type_text` and `press_key` answer once the page has had the keys (the engine
+hands them over one by one), so a click or a script that follows finds the
+text. `click` takes `button`, `count` and `modifiers` for named elements too;
+where the element is covered or its tab is not on screen, only a plain click
+works. Each `summit-cli` command is a session of its own that ends with it, so
+the robot shows only while the command runs.
+
+A tab is not frozen while a client acts in it, and its page keeps drawing when
+another window, such as the client's terminal, covers Summit.
+
+Setup puts `summit-cli.exe` beside Summit, in
+`%LOCALAPPDATA%\Programs\Summit`. It is one file and not on the `PATH`:
+
+```powershell
+& "$env:LOCALAPPDATA\Programs\Summit\summit-cli.exe" tabs
+```
+
+CI starts the installed program (`tests/windows/Install.ps1`): `--version`,
+`--help`, a wrong command and a call without a profile by their exit codes, and
+all commands against a server of the test's own (`CommandLineTests.exe`).
+
+Windows PowerShell 5.1 drops the double quotes inside an argument: write
+`eval "document.title + '!'"` with single quotes in the script, and the JSON of
+`call` with `\"`.
+
+The code: `windows/Mcp.cpp` (the server's settings, the question, what the
+window shows), `windows/McpTools.cpp` (the tools), and the shared
+`src/core/Mcp*.cpp`, whose HTTP server runs on Winsock here.
 
 ## Extensions
 
@@ -401,7 +511,8 @@ and attempt. Each build performs these steps.
    [the bindings for saved details and passkeys](../engine/windows/sync.patch),
    [the WebExtensions bindings](../engine/windows/extensions.patch)
    [the Tor session's network process and proxy](../engine/windows/tor.patch)
-   [WebRTC with camera, microphone and screen capture](../engine/windows/webrtc.patch)
+   [WebRTC with camera, microphone and screen capture](../engine/windows/webrtc.patch),
+   [the calls for the browser's own tools in pages](../engine/windows/page-tools.patch)
    and [pages that survive the end of the GPU process](../engine/windows/gpu-recovery.patch):
    a page sends the GPU process only what changed, so after a crash or a lost
    update the page is asked for all its layers. A frame does not wait for a GPU
@@ -524,6 +635,26 @@ it on. Context switches again did not fall: 1,303 and 785 a second off, 1,438
 and 738 on. Most came from shops and news pages, which catch up while they are
 awake. The first frame after a switch came after 123 and 84 ms (medians) with
 freezing off, 65 and 128 ms with it on.
+
+The context switches of these runs are not reliable: the script subtracted
+the totals of threads that had ended, which made the figures with freezing
+off too low on 23 December. Whether wake-ups fall is still open.
+
+**The browser process at rest.** With two or more pages open it woke 62 to 79
+times a second, even minimised, in builds with and without freezing. The view's
+`SetTimer` for the active state ran while `CreateWindowEx` was still making
+its window. Without a window handle that starts a timer of the thread, which
+nothing can stop. `WebView::updateActiveStateSoon` now does nothing until
+there is a window. Wake-ups of the browser process a second, one plain page
+and a blank one, 12 s a sample, pointer on the window:
+
+| | Before (two builds) | Now |
+| --- | --- | --- |
+| Shown, after the second page was opened | 62 to 79 | 12 to 14 |
+| Minimised | 67, 77 | 0.1 |
+
+What is left while the window is shown are the tooltip controls, which look
+for the pointer about ten times a second each while it is on the window.
 
 ### Media sources
 

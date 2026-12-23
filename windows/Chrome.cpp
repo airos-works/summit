@@ -1,11 +1,16 @@
 #include "SinceLastVisit.h"
 #include "Browser.h"
 #include "DeviceTabs.h"
+#include "LiveFolders.h"
+#include "PageTools.h"
 #include "Translation.h"
 #include "Menu.h"
 #include "Palette.h"
+#include "ReplaceBar.h"
+#include "ui/RemoteControlIcon.h"
 #include "core/UserAgent.h"
 #include "core/Zoom.h"
+#include <tuple>
 #include <commctrl.h>
 #include <dwmapi.h>
 
@@ -49,6 +54,8 @@ void Window::theme()
     tinyIcons = make(12, FW_NORMAL, L"Segoe MDL2 Assets");
     field = CreateSolidBrush(dark ? RGB(31, 35, 42) : RGB(255, 255, 255));
     palette->theme();
+    if (liveList) liveList->restyle();
+    if (replacing) replacing->restyle();
 }
 
 void Window::layout()
@@ -58,7 +65,10 @@ void Window::layout()
     int width = client.right;
     // Vertical tabs need no row above the toolbar.
     const bool side = vertical();
-    int toolbar = side ? 0 : px(38), bottom = fullscreen ? 0 : toolbar + px(finding ? 88 : 50);
+    // The rows above the page, moved out of the window by lift while it is
+    // scrolled down (#732). Notices stay, below what is left of them.
+    const int top = fullscreen ? 0 : -lift, bars = fullscreen ? 0 : barsHeight();
+    int toolbar = top + (side || compact ? 0 : px(38)), bottom = top + bars;
     bool noticed = !notice().empty();
     noticeButtons.clear();
     translationShown = translationLook();
@@ -68,9 +78,11 @@ void Window::layout()
     if (noticed) bottom = noticeRect.bottom;
     toastRect = toast.empty() || fullscreen ? RECT {} : RECT { 0, bottom, width, bottom + px(36) };
     if (!IsRectEmpty(&toastRect)) bottom = toastRect.bottom;
-    tabRow = { 0, 0, width, bottom };
-    const int below = std::max<LONG>(bottom, client.bottom), column = sideWidth();
-    sideRect = side ? RECT { 0, bottom, column, below } : RECT {};
+    tabRow = { 0, top, width, bottom };
+    // Laid out once for a slide: the page has its height without the bars
+    // from the start of their going to the end of their coming.
+    const int below = std::max<LONG>(bottom, client.bottom + (lift && !fullscreen ? std::max(0, bars - lift) : 0)), column = sideWidth();
+    sideRect = side ? RECT { 0, bottom, column, std::max<LONG>(bottom, client.bottom) } : RECT {};
     pageRect = { column, bottom, std::max(column, width), below };
     showPages();
     layoutPreview();
@@ -83,6 +95,8 @@ void Window::layout()
         SendMessageW(tip, TTM_DELTOOLW, 0, reinterpret_cast<LPARAM>(&tool));
     }
     buttons.clear();
+    if (liveList && !side) liveList->place({});
+    std::tie(remoteTip, agentTip) = remoteTexts();
     if (fullscreen || !width) {
         stripRect = {};
         layoutStrip();
@@ -100,24 +114,30 @@ void Window::layout()
     if (side) {
         const bool narrow = app.profile.verticalTabsCollapsed;
         const int foot = std::max<int>(sideRect.top, sideRect.bottom - px(narrow ? 76 : 42));
-        stripRect = { sideRect.left, sideRect.top + px(4), sideRect.right - 1, foot };
+        const int lists = liveList && !narrow ? liveList->wanted(sideRect.right - 1 - sideRect.left, foot - sideRect.top - px(4)) : 0;
+        stripRect = { sideRect.left, sideRect.top + px(4), sideRect.right - 1, foot - lists };
         layoutStrip();
+        liveLine = lists ? RECT { sideRect.left + px(10), foot - lists + px(4), sideRect.right - px(10), foot - lists + px(5) } : RECT {};
+        if (liveList) liveList->place(lists ? RECT { sideRect.left, foot - lists + px(9), sideRect.right - 1, foot } : RECT {});
         button(NewTab, narrow ? (column - px(32)) / 2 : px(8), foot + px(5), L"\uE710", L"New tab (Ctrl+T)");
         if (narrow) button(SidebarCollapse, (column - px(32)) / 2, foot + px(39), L"\uE76C", L"Show tab titles");
         else {
             button(TabList, column - px(76), foot + px(5), L"\uE70D", L"All tabs");
             button(SidebarCollapse, column - px(41), foot + px(5), L"\uE76B", L"Show tab icons only");
         }
-    } else {
-        stripRect = { px(9), px(5), std::max(px(60), width - px(88) - (tor ? px(120) : 0)), px(38) };
+    } else if (compact) {
+        stripRect = {};
         layoutStrip();
-        button(NewTab, std::min<int>(stripRect.right, stripRect.left + stripLength - stripScroll) + px(4), px(4), L"\uE710", L"New tab (Ctrl+T)");
-        button(TabList, width - px(40), px(4), L"\uE70D", L"All tabs");
+    } else {
+        stripRect = { px(9), top + px(5), std::max(px(60), width - px(88) - (tor ? px(120) : 0)), top + px(38) };
+        layoutStrip();
+        button(NewTab, std::min<int>(stripRect.right, stripRect.left + stripLength - stripScroll) + px(4), top + px(4), L"\uE710", L"New tab (Ctrl+T)");
+        button(TabList, width - px(40), top + px(4), L"\uE70D", L"All tabs");
     }
     if (tor) {
-        RECT area { width - px(162), px(8), width - px(46), px(32) };
+        RECT area { width - px(162), top + px(8), width - px(46), top + px(32) };
         // Without the tab row it is left of the toolbar's last buttons.
-        if (side) area = { width - px(205), px(13), width - px(89), px(37) };
+        if (side) area = { width - px(205), top + px(13), width - px(89), top + px(37) };
         buttons.push_back({ TorMenu, area, L"", L"Tor connection" });
         tool.uId = TorMenu;
         tool.rect = area;
@@ -127,9 +147,12 @@ void Window::layout()
     button(Back, px(9), toolbar + px(8), L"\uE72B", L"Back (Alt+Left)");
     button(Forward, px(43), toolbar + px(8), L"\uE72A", L"Forward (Alt+Right)");
     button(Reload, px(77), toolbar + px(8), L"\uE72C", L"Reload or stop (Ctrl+R)");
-    button(Home, px(111), toolbar + px(8), L"\uE80F", L"Home (Alt+Home)");
-    button(Star, width - px(79), toolbar + px(8), L"\uE734", L"Bookmark this page (Ctrl+D)");
-    bool extensions = !privateMode && app.extensions;
+    if (compact) button(OpenInMainWindow, width - px(79), toolbar + px(8), L"\uE8A7", L"Open in main window");
+    else {
+        button(Home, px(111), toolbar + px(8), L"\uE80F", L"Home (Alt+Home)");
+        button(Star, width - px(79), toolbar + px(8), L"\uE734", L"Bookmark this page (Ctrl+D)");
+    }
+    bool extensions = !privateMode && !compact && app.extensions;
     if (extensions)
         button(ExtensionMenu, width - px(117), toolbar + px(8), L"\uEA86", L"Extensions (Alt+X)");
     button(Menu, width - px(41), toolbar + px(8), L"\uE712", L"Summit menu (Alt+F)");
@@ -139,18 +162,22 @@ void Window::layout()
         button(MediaMenu, width - right - px(30), toolbar + px(8), L"\uE8D6", L"Media controls");
         right += px(38);
     }
-    addressRect = { px(152), toolbar + px(6), width - right, toolbar + px(42) };
+    addressRect = { px(compact ? 118 : 152), toolbar + px(6), width - right, toolbar + px(42) };
+    // In place of the field's icon (docs/mcp.md).
+    if (!remoteTip.empty()) button(RemoteControl, addressRect.left + px(2), toolbar + px(8), L"", remoteTip.c_str());
     // Buttons for the page, at the field's end.
     addressEnd = addressRect.right - px(12);
     auto pageButton = [&](unsigned id, const wchar_t* glyph, const wchar_t* help) {
         addressEnd -= px(addressEnd == addressRect.right - px(12) ? 22 : 32);
         button(id, addressEnd, toolbar + px(8), glyph, help);
     };
+    if (!agentTip.empty()) pageButton(StopAgent, L"\uE71A", agentTip.c_str());
     if (tab() && !tab()->failed && (tab()->readerAvailable || tab()->readerActive))
         pageButton(ReaderView, L"\uE736", tab()->readerActive ? L"Leave Reader view (Ctrl+Alt+R)" : L"Reader view (Ctrl+Alt+R)");
     if (tab() && app.translation && app.translation->offered(*tab()))
         pageButton(TranslateMenu, L"\uE8C1", app.translation->active(*tab()) ? L"Translated page: original or other languages" : L"Translate this page");
     layoutAddress();
+    if (replacing) replacing->place({ 0, toolbar + px(50), width, bars + top });
     if (finding) {
         MoveWindow(find, width - px(371), toolbar + px(57), px(237), px(22), TRUE);
         button(FindPrev, width - px(112), toolbar + px(52), L"\uE70E", L"Previous match (Shift+Enter)");
@@ -272,6 +299,7 @@ std::wstring Window::torStatus() const
 void Window::noticeChanged(Tab& changed)
 {
     if (&changed != tab() || closing) return;
+    if (!notice().empty()) showBars();
     layout();
     invalidate();
 }
@@ -390,6 +418,38 @@ void Window::paintStart(HDC buffer, const Colors& color, Tab& shown, RECT area, 
     SetViewportOrgEx(buffer, -origin.x, -origin.y, nullptr);
 }
 
+// The field while a debugging client uses Summit: diagonal stripes and a robot.
+static void stripes(HDC dc, RECT area, COLORREF color, int width)
+{
+    const int state = SaveDC(dc), height = area.bottom - area.top;
+    IntersectClipRect(dc, area.left, area.top, area.right, area.bottom);
+    SelectObject(dc, GetStockObject(NULL_PEN));
+    SelectObject(dc, GetStockObject(DC_BRUSH));
+    SetDCBrushColor(dc, color);
+    for (int x = area.left - height; x < area.right; x += 2 * width) {
+        const POINT band[] { { x, area.bottom }, { x + height, area.top }, { x + height + width, area.top }, { x + width, area.bottom } };
+        Polygon(dc, band, 4);
+    }
+    RestoreDC(dc, state);
+}
+
+static void paintRobot(HDC dc, RECT place, int side)
+{
+    BITMAPINFO info {};
+    info.bmiHeader = { sizeof(BITMAPINFOHEADER), ui::robotSize, -ui::robotSize, 1, 32, BI_RGB };
+    void* pixels = nullptr;
+    auto bitmap = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &pixels, nullptr, 0);
+    if (!bitmap) return;
+    std::copy(ui::robotPixels.begin(), ui::robotPixels.end(), static_cast<uint32_t*>(pixels));
+    auto source = CreateCompatibleDC(dc);
+    auto old = SelectObject(source, bitmap);
+    GdiAlphaBlend(dc, (place.left + place.right - side) / 2, (place.top + place.bottom - side) / 2, side, side, source, 0, 0, ui::robotSize, ui::robotSize,
+        { AC_SRC_OVER, 0, 255, AC_SRC_ALPHA });
+    SelectObject(source, old);
+    DeleteDC(source);
+    DeleteObject(bitmap);
+}
+
 void Window::paint(HDC target, RECT dirty)
 {
     if (!tab() || IsRectEmpty(&dirty)) return;
@@ -421,7 +481,7 @@ void Window::paint(HDC target, RECT dirty)
     };
     if (!fullscreen) {
         fill(tabRow, bar);
-        if (!vertical()) fill({ 0, 0, tabRow.right, px(38) }, strip);
+        if (!vertical() && !compact) fill({ 0, tabRow.top, tabRow.right, tabRow.top + px(38) }, strip);
         if (!IsRectEmpty(&noticeRect)) {
             auto message = notice();
             const bool translation = !noticeButtons.empty();
@@ -444,7 +504,9 @@ void Window::paint(HDC target, RECT dirty)
         fill(addressRect, editing ? accent : strip, 9);
         InflateRect(&inside, -px(editing ? 2 : 1), -px(editing ? 2 : 1));
         fill(inside, input, 8);
-        text({ inside.left + px(4), inside.top, inside.left + px(33), inside.bottom }, icons,
+        if (!remoteTip.empty()) stripes(buffer, { inside.left + px(3), inside.top + px(1), inside.right - px(3), inside.bottom - px(1) },
+            mix(input, RGB(240, 150, 40), dark ? 34 : 26), px(7));
+        else text({ inside.left + px(4), inside.top, inside.left + px(33), inside.bottom }, icons,
             tab()->failed ? RGB(216, 98, 58) : soft,
             tab()->failed ? L"\uE7BA" : tab()->page && !editing ? L"\uE774" : L"\uE721");
         if (!IsRectEmpty(&siteRect)) {
@@ -492,6 +554,11 @@ void Window::paint(HDC target, RECT dirty)
                 fill(b.rect, color, 12);
                 auto status = torStatus();
                 text(b.rect, smallFont, RGB(255, 255, 255), status.c_str());
+                continue;
+            }
+            if (b.id == RemoteControl) {
+                if (hover == b.id) fill(b.rect, over, 6);
+                paintRobot(buffer, b.rect, px(ui::robotSize));
                 continue;
             }
             if (b.id == ToastAction) {
@@ -591,41 +658,50 @@ void Window::menu(unsigned kind)
         separator(root);
         add(root, VerticalTabs, L"&Vertical tabs", true, profile.verticalTabs);
     } else {
+        if (compact) {
+            add(root, OpenInMainWindow, L"Open in &main window");
+            separator(root);
+        }
         add(root, NewTab, L"New &tab\tCtrl+T");
         add(root, NewWindow, L"New &window\tCtrl+N");
         add(root, PrivateWindow, L"New &private window\tCtrl+Shift+N");
         add(root, TorWindow, L"New private window with T&or\tAlt+Shift+N");
+        add(root, NewSmallWindow, (L"New s&mall window\t" + shortcutFor("new-small-window")).c_str());
         add(root, OpenFile, L"&Open file…\tCtrl+O");
         separator(root);
-        auto tabMenu = submenu(L"T&abs");
-        const auto* current = strip.Find(tab()->id);
-        add(tabMenu, PinTab, current && current->pinned ? L"Un&pin tab" : L"&Pin tab");
-        add(tabMenu, GroupTab, L"New &group with this tab…", current && !current->pinned);
-        add(tabMenu, RenameTab, L"Re&name tab…");
-        add(tabMenu, TabIcon, L"C&hange icon…");
-        add(tabMenu, DuplicateTab, L"&Duplicate tab", !tab()->record.url.empty());
-        add(tabMenu, MuteTab, L"&Mute tab", true, tab()->muted);
-        add(tabMenu, SplitView, tilingOf(tab()->id) ? L"End sp&lit view" : L"Sp&lit view", true);
-        add(tabMenu, MoveTabBack, L"Move tab &back\tCtrl+Shift+PgUp");
-        add(tabMenu, MoveTabForward, L"Move tab &forward\tCtrl+Shift+PgDn");
-        add(tabMenu, TabToNewWindow, L"Move tab to ne&w window", tabs.size() > 1);
-        add(tabMenu, MergeWindows, L"Merge &all windows", available("merge-windows"));
-        separator(tabMenu);
-        add(tabMenu, TidyTabs, L"Tid&y tabs", tabs.size() > 1);
-        add(tabMenu, SortBySite, L"Sort by &site", tabs.size() > 1);
-        add(tabMenu, SortByTitle, L"Sort by &title", tabs.size() > 1);
-        add(tabMenu, CloseDuplicateTabs, L"&Close duplicate tabs", tabs.size() > 1);
-        add(tabMenu, UnloadOtherTabs, L"&Unload other tabs", tabs.size() > 1);
-        add(tabMenu, UndoClose, L"&Reopen closed tab\tCtrl+Shift+T", !privateMode && !profile.closedSessions.empty());
-        separator(tabMenu);
-        add(tabMenu, VerticalTabs, L"&Vertical tabs", true, profile.verticalTabs);
-        add(tabMenu, SidebarCollapse, L"Tab &icons only", profile.verticalTabs, profile.verticalTabsCollapsed);
-        const auto hours = CloseUnusedHours(profile.tabPreferences.closeUnusedHours);
-        auto unused = CreatePopupMenu();
-        AppendMenuW(tabMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(unused), L"Close tabs not used f&or");
-        unsigned choice = CloseUnused;
-        for (int one : kCloseUnusedChoices)
-            add(unused, choice++, !one ? L"Never" : (std::to_wstring(one < 24 ? one : one / 24) + (one < 24 ? L" hours" : one == 24 ? L" day" : L" days")).c_str(), true, hours == one);
+        if (!compact) {
+            auto tabMenu = submenu(L"T&abs");
+            const auto* current = strip.Find(tab()->id);
+            add(tabMenu, PinTab, current && current->pinned ? L"Un&pin tab" : L"&Pin tab");
+            add(tabMenu, GroupTab, L"New &group with this tab…", current && !current->pinned);
+            add(tabMenu, RenameTab, L"Re&name tab…");
+            add(tabMenu, TabIcon, L"C&hange icon…");
+            add(tabMenu, DuplicateTab, L"&Duplicate tab", !tab()->record.url.empty());
+            add(tabMenu, MuteTab, L"&Mute tab", true, tab()->muted);
+            add(tabMenu, SplitView, tilingOf(tab()->id) ? L"End sp&lit view" : L"Sp&lit view", true);
+            add(tabMenu, MoveTabBack, L"Move tab &back\tCtrl+Shift+PgUp");
+            add(tabMenu, MoveTabForward, L"Move tab &forward\tCtrl+Shift+PgDn");
+            add(tabMenu, TabToNewWindow, L"Move tab to ne&w window", tabs.size() > 1);
+            add(tabMenu, OpenInSmallWindow, L"Open in small windo&w", available("small-window"));
+            add(tabMenu, MergeWindows, L"Merge &all windows", available("merge-windows"));
+            separator(tabMenu);
+            add(tabMenu, TidyTabs, L"Tid&y tabs", tabs.size() > 1);
+            add(tabMenu, SortBySite, L"Sort by &site", tabs.size() > 1);
+            add(tabMenu, SortByTitle, L"Sort by &title", tabs.size() > 1);
+            add(tabMenu, CloseDuplicateTabs, L"&Close duplicate tabs", tabs.size() > 1);
+            add(tabMenu, UnloadOtherTabs, L"&Unload other tabs", tabs.size() > 1);
+            add(tabMenu, UndoClose, L"&Reopen closed tab\tCtrl+Shift+T", !privateMode && !profile.closedSessions.empty());
+            separator(tabMenu);
+            add(tabMenu, VerticalTabs, L"&Vertical tabs", true, profile.verticalTabs);
+            add(tabMenu, SidebarCollapse, L"Tab &icons only", profile.verticalTabs, profile.verticalTabsCollapsed);
+            if (!privateMode) add(tabMenu, NewLiveFolder, L"New &live folder…");
+            const auto hours = CloseUnusedHours(profile.tabPreferences.closeUnusedHours);
+            auto unused = CreatePopupMenu();
+            AppendMenuW(tabMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(unused), L"Close tabs not used f&or");
+            unsigned choice = CloseUnused;
+            for (int one : kCloseUnusedChoices)
+                add(unused, choice++, !one ? L"Never" : (std::to_wstring(one < 24 ? one : one / 24) + (one < 24 ? L" hours" : one == 24 ? L" day" : L" days")).c_str(), true, hours == one);
+        }
         auto bookmarks = submenu(L"&Bookmarks");
         add(bookmarks, ImportBrowser, L"&Import from another browser…");
         separator(bookmarks);
@@ -642,6 +718,7 @@ void Window::menu(unsigned kind)
         add(page, ReaderView, tab()->readerActive ? L"Leave &Reader view\tCtrl+Alt+R" : L"&Reader view\tCtrl+Alt+R", web && (tab()->readerAvailable || tab()->readerActive));
         add(page, ReaderAlways, L"&Always use Reader on this site", web && !privateMode, web && readerAlways());
         if (!tor) add(page, TranslatePage, L"&Translate page", web && !tab()->readerActive);
+        if (!tor) add(page, TranslateText, L"Translate te&xt…");
         separator(page);
         if (!privateMode && syncsTabs(app)) appendSendMenu(page, *this);
         add(page, PopVideo, L"&Picture in Picture\tCtrl+Shift+P", web, tab()->popped);
@@ -651,6 +728,7 @@ void Window::menu(unsigned kind)
         add(page, EmailPage, L"&E-mail page address", web);
         add(root, MediaMenu, L"&Media controls…");
         add(root, Find, L"&Find on page\tCtrl+F", tab()->page);
+        add(root, FindReplace, L"Fin&d and replace…", tab()->page && !tab()->popped);
         add(root, Fullscreen, L"Full screen\tF11", true, fullscreen);
         add(root, Inspect, L"Web &Inspector\tF12", tab()->page);
         // Since Last Visit: the next visit shows what changed since now.
@@ -667,7 +745,7 @@ void Window::menu(unsigned kind)
         add(root, About, L"&About Summit");
         add(root, Exit, L"Close window\tAlt+F4");
     }
-    POINT point { tabRow.right - px(10), fullscreen ? px(10) : px(kind == TabList || kind == TorMenu ? 38 : 82) };
+    POINT point { tabRow.right - px(10), fullscreen ? px(10) : px(compact ? 44 : kind == TabList || kind == TorMenu ? 38 : 82) };
     ClientToScreen(hwnd, &point);
     auto choice = TrackPopupMenuEx(root, TPM_RETURNCMD | TPM_RIGHTALIGN | TPM_RIGHTBUTTON,
         point.x, point.y, hwnd, nullptr);

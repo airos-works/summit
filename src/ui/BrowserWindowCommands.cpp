@@ -4,6 +4,7 @@
 // does what the menu does, and its row shows the menu item's keys.
 #if SUMMIT_MODERN_WEBKIT
 #include "BrowserWindow.h"
+#include "Chrome.h"
 #include "AddressSuggestions.h"
 #include "ExtensionShortcuts.h"
 #include "FeatureMessages.h"
@@ -59,6 +60,7 @@ constexpr Binding kBindings[] = {
     {"compact-mode", kToggleCompactMode}, {"focus-mode", kToggleFocusMode}, {"task-manager", kShowTaskManager},
     {"mute-site", kToggleSiteMute}, {"next-tab", kNextTab}, {"previous-tab", kPreviousTab},
     {"merge-windows", kMergeWindows}, {"rename-tab", kRenameTab}, {"tab-icon", kChangeTabIcon}, {"tidy-tabs", kTidyTabs}, {"undo-tabs", kUndoTabChange},
+    {"import-browser", kImportFromBrowser}, {"media-controls", kMediaMenu}, {"add-search-engine", kAddSearchEngine},
     {"redo-tabs", kRedoTabChange},
     {"lock-private-windows", kLockPrivateWindows}, {"preferences", kShowPreferences},
 };

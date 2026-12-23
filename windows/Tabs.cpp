@@ -1,6 +1,7 @@
 #include "Browser.h"
 #include "DeviceTabs.h"
 #include "Extensions.h"
+#include "GroupPanel.h"
 #include "Menu.h"
 #include "core/SiteDefaults.h"
 #include "core/TabOrganizer.h"
@@ -119,6 +120,7 @@ void Window::follow()
     revealSelected = true;
     layout();
     invalidate();
+    if (panel) panel->refresh();
     if (app.extensions) app.extensions->changed(*this);
     if (!privateMode) app.schedule();
     scheduleCleanUp();
@@ -129,8 +131,7 @@ void Window::step(int by)
     const auto count = int(tabs.size());
     for (int i = 1; i <= count; ++i) {
         const auto index = size_t(((int(active) + by * i) % count + count) % count);
-        const auto* group = strip.FindGroup(strip.Find(tabs[index]->id)->group);
-        if (group && group->collapsed) continue;
+        if (strip.Hidden(tabs[index]->id)) continue;
         select(index);
         return;
     }
@@ -224,13 +225,12 @@ void Window::remove(const std::vector<int64_t>& ids, bool record)
         // into a collapsed group while there is another.
         for (int pass = 0; !next && pass < 2; ++pass) {
             auto good = [&](size_t i) {
-                const auto* group = strip.FindGroup(strip.Find(tabs[i]->id)->group);
-                return std::ranges::find(ids, tabs[i]->id) == ids.end() && (pass || !group || !group->collapsed);
+                return std::ranges::find(ids, tabs[i]->id) == ids.end() && (pass || !strip.Hidden(tabs[i]->id));
             };
             for (size_t i = active; !next && i < tabs.size(); ++i) if (good(i)) next = tabs[i]->id;
             for (size_t i = active; !next && i-- > 0;) if (good(i)) next = tabs[i]->id;
         }
-        if (finding) showFind(false);
+        closeFind();
     }
     const bool tiled = std::ranges::any_of(ids, [this](auto id) { return tilingOf(id); });
     // Beside a closed pane is another.
@@ -510,13 +510,50 @@ void Window::separateFromPin(Tab& target)
 
 // ---- Groups ----
 
-void Window::group(Tab& target, int64_t to)
+void Window::group(Tab& target, int64_t to, int64_t parent)
 {
     const auto name = to ? std::string() : SuggestGroupName({ { target.id, target.record.url, target.record.title } });
     changing("Group tab");
-    const auto made = strip.AddToGroup({ target.id }, to, name);
+    const auto made = strip.AddToGroup({ target.id }, to, name, {}, parent);
     follow();
     if (!to) nameGroup(made);
+}
+
+std::wstring Window::groupName(int64_t id) const
+{
+    const auto title = strip.FullTitle(id);
+    return title.empty() ? L"Unnamed group" : wide(title);
+}
+
+std::wstring Window::folderName(int64_t id) const
+{
+    const auto* folder = strip.FindFolder(id);
+    return !folder || folder->title.empty() ? L"Folder" : wide(folder->title);
+}
+
+void Window::nameFolder(int64_t id)
+{
+    const auto* folder = strip.FindFolder(id);
+    if (!folder) return;
+    auto answer = askForm(hwnd, L"Name folder", { { L"Name", wide(folder->title), L"Folder", kMaxTabName } }, L"Save");
+    if (!answer || !strip.FindFolder(id)) return;
+    const auto name = CleanTabName(utf8(answer->front()));
+    if (name == strip.FindFolder(id)->title) return;
+    changing("Name folder");
+    strip.SetFolderTitle(id, name);
+    follow();
+}
+
+// 0: a new one, which gets its name at once.
+void Window::putInFolder(Tab& target, int64_t folder)
+{
+    auto next = strip;
+    const auto made = next.PutInFolder(target.id, folder);
+    if (!made || next == strip) return;
+    changing("Move to folder");
+    strip = std::move(next);
+    follow();
+    if (!folder) nameFolder(made);
 }
 
 void Window::nameGroup(int64_t id)
@@ -532,21 +569,10 @@ void Window::nameGroup(int64_t id)
     follow();
 }
 
+// The selected tab stays in sight below the header of a closed group.
 void Window::collapse(int64_t id, bool on)
 {
     if (!strip.SetCollapsed(id, on)) return;
-    // The selected tab goes to the nearest one that stays in sight.
-    if (on && tab() && strip.Find(tab()->id)->group == id) {
-        for (int by : { 1, -1 })
-            for (int i = int(active) + by; i >= 0 && i < int(tabs.size()); i += by) {
-                const auto* other = strip.FindGroup(strip.Find(tabs[size_t(i)]->id)->group);
-                if (other && other->collapsed) continue;
-                select(size_t(i));
-                follow();
-                accessCollapsed(id, on);
-                return;
-            }
-    }
     follow();
     accessCollapsed(id, on);
 }
@@ -677,6 +703,16 @@ void Window::tabMenu(Tab& target, POINT screen)
     sendMenu(menu, *this, "Send to device", target.record.url, target.record.title);
     menu.add(target.muted ? L"Un&mute tab" : L"&Mute tab", on([this](Tab& t) { mute(t, !t.muted); }));
     if (canMuteSite(target)) menu.add(SiteMuted(profile.mutedSites, target.record.url) ? L"Unmute site" : L"Mute site", on([this](Tab& t) { muteSite(t); }));
+    if (canMuteSite(target)) {
+        auto media = menu.sub(L"Media that play by themselves");
+        const auto answer = app.siteAutoplay(target.record.url);
+        auto add = [&](const std::wstring& label, std::optional<bool> value) {
+            media.add(label, on([this, value](Tab& t) { app.setSiteAutoplay(t.record.url, value); }), true, answer == value, true);
+        };
+        add(profile.autoplay == "allow" ? L"As in Preferences (allow)" : profile.autoplay == "block" ? L"As in Preferences (block)" : L"As in Preferences (only without sound)", std::nullopt);
+        add(L"Allow on this site", true);
+        add(L"Block on this site", false);
+    }
     menu.separator();
     menu.add(entry.pinned ? L"Un&pin tab" : L"&Pin tab", on([this, pinned = entry.pinned](Tab& t) { pin(t, !pinned); }));
     menu.add(L"Rename tab…\tF2", on([this](Tab& t) { renameTab(t); }));
@@ -691,13 +727,27 @@ void Window::tabMenu(Tab& target, POINT screen)
             invalidate();
             app.schedule();
         }, !host.empty() && profile.tabPreferences.unreadBadges, !profile.tabPreferences.unreadBadgesOff.contains(host));
+        auto folders = menu.sub(L"Move to &folder");
+        folders.add(L"&New folder…", on([this](Tab& t) { putInFolder(t, 0); }));
+        if (strip.folders.size() > (entry.folder ? 1 : 0)) folders.separator();
+        for (const auto& other : strip.folders)
+            if (other.id != entry.folder) folders.add(PopupMenu::plain(folderName(other.id)), on([this, to = other.id](Tab& t) { putInFolder(t, to); }));
+        if (entry.folder) {
+            menu.add(L"Name folder…", [this, folder = entry.folder] { nameFolder(folder); });
+            menu.add(L"Remove from folder", on([this](Tab& t) {
+                changing("Remove from folder");
+                strip.TakeFromFolder(t.id);
+                follow();
+            }));
+        }
     } else {
         auto groups = menu.sub(L"&Add to group");
         groups.add(L"&New group…", on([this](Tab& t) { group(t); }));
-        groups.separator();
+        if (entry.group && strip.Path(entry.group).size() < size_t(summit::groups::kMaxDepth))
+            groups.add(L"New group &inside this one…", on([this, parent = entry.group](Tab& t) { group(t, 0, parent); }));
+        if (strip.groups.size() > (entry.group ? 1 : 0)) groups.separator();
         for (const auto& other : strip.groups)
-            if (other.id != entry.group)
-                groups.add(other.title.empty() ? L"Unnamed group" : PopupMenu::plain(wide(other.title)), on([this, to = other.id](Tab& t) { group(t, to); }));
+            if (other.id != entry.group) groups.add(PopupMenu::plain(groupName(other.id)), on([this, to = other.id](Tab& t) { group(t, to); }));
         menu.add(L"Remove &from group", on([this](Tab& t) {
             changing("Ungroup tab");
             strip.Ungroup({ t.id });
@@ -756,6 +806,31 @@ void Window::groupMenu(int64_t id, POINT screen)
             follow();
         }, true, group->color == color.name, true);
     menu.add(group->collapsed ? L"&Expand" : L"C&ollapse", [this, id, on = !group->collapsed] { collapse(id, on); });
+    const auto own = std::ranges::count(strip.tabs, id, &TabStrip::Tab::group);
+    auto order = menu.sub(L"&Sort tabs", own > 1);
+    for (const auto by : { TabSort::Site, TabSort::Title })
+        order.add(by == TabSort::Site ? L"By &site" : L"By &title", [this, id, by] {
+            auto next = strip;
+            if (!next.SortGroup(id, hygieneTabs(), by)) return;
+            changing("Sort group");
+            strip = std::move(next);
+            follow();
+        });
+    auto put = [this, id](int64_t to) {
+        return [this, id, to] {
+            auto next = strip;
+            if (!next.PutGroup(id, to)) return;
+            changing(to ? "Move group" : "Move group out");
+            strip = std::move(next);
+            follow();
+        };
+    };
+    std::vector<int64_t> places;
+    for (const auto& other : strip.groups) if (strip.CanPutGroup(id, other.id)) places.push_back(other.id);
+    auto into = menu.sub(L"&Move group into", group->parent || !places.empty());
+    if (group->parent) into.add(L"&Top level", put(0));
+    if (group->parent && !places.empty()) into.separator();
+    for (auto to : places) into.add(PopupMenu::plain(groupName(to)), put(to));
     menu.separator();
     menu.add(L"New &tab in group", [this, id] {
         const auto members = strip.Members(id);
@@ -778,6 +853,21 @@ void Window::groupMenu(int64_t id, POINT screen)
     menu.show(hwnd, screen);
 }
 
+void Window::folderMenu(int64_t id, POINT screen)
+{
+    dismiss();
+    if (!strip.FindFolder(id)) return;
+    PopupMenu menu;
+    menu.add(L"&Show tabs", [this, id] { openPanel(-id, true); });
+    menu.add(L"&Name folder…", [this, id] { nameFolder(id); });
+    menu.add(L"&Remove folder", [this, id] {
+        changing("Remove folder");
+        strip.RemoveFolder(id);
+        follow();
+    });
+    menu.show(hwnd, screen);
+}
+
 void Window::stripMenu(POINT screen)
 {
     dismiss();
@@ -795,12 +885,14 @@ void Window::stripMenu(POINT screen)
     menu.separator();
     menu.add(L"&Vertical tabs", [this] { command(VerticalTabs); }, true, app.profile.verticalTabs);
     if (vertical()) menu.add(L"&Icons only", [this] { command(SidebarCollapse); }, true, app.profile.verticalTabsCollapsed);
+    if (!privateMode) menu.add(L"New &live folder…", [this] { command(NewLiveFolder); });
     menu.show(hwnd, screen);
 }
 
 void Window::itemMenu(int64_t key, POINT screen)
 {
-    if (key < 0) groupMenu(-key, screen);
+    if (key < 0 && strip.FindFolder(-key)) folderMenu(-key, screen);
+    else if (key < 0) groupMenu(-key, screen);
     else if (auto* target = findTab(key)) tabMenu(*target, screen);
 }
 }

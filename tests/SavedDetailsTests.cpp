@@ -21,6 +21,16 @@ int main(int argc, char** argv)
         return 0;
     }
     CHECK(WhenUserStarts({"", ""}).empty());
+    // The page's half of the stand-ins (#789) names nothing of Summit's and
+    // asks for no message handler; a channel that could end the string in the
+    // script gives none.
+    const auto standIns = StandInsForPages(true, true, true, "c0123abc");
+    CHECK(standIns.page.find("c0123abc") != std::string::npos && standIns.browser.find("c0123abc") != std::string::npos);
+    CHECK(standIns.page.find("ummit's") != std::string::npos && standIns.page.find("summit") == std::string::npos);
+    CHECK(standIns.page.find("webkit") == std::string::npos && standIns.page.find("window.__") == std::string::npos);
+    CHECK((standIns.page + standIns.browser).find('$') == std::string::npos);
+    CHECK(StandInsForPages(true, true, true, "a'b").page.empty() && StandInsForPages(true, true, true, "").browser.empty());
+    CHECK(StandInsForPages(false, false, false, "c0").page.empty() && !StandInsForPages(false, false, false, "c0").browser.empty());
     const auto path = std::filesystem::temp_directory_path() / ("details-" + Hex(RandomBytes(16)));
     std::filesystem::create_directories(path);
     FormHistory forms(path / "forms", false);

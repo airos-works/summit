@@ -5,7 +5,9 @@
 #include "../common/Profiler.h"
 #include "../common/DefaultBrowser.h"
 #include "../common/Extensions.h"
+#include "Announce.h"
 #include "BrowserWindow.h"
+#include "PageAccessible.h"
 #include "PictureInPictureWindow.h"
 #include "WebViewWidget.h"
 
@@ -464,7 +466,7 @@ void showPreferences(QWidget* parent, const std::string& page)
     auto* privacy = new QGroupBox(QStringLiteral("Privacy"), dialog);
     auto* privacyForm = new QFormLayout(privacy);
     auto* crossSite = new QCheckBox(QStringLiteral("Prevent cross-site tracking"), privacy);
-    crossSite->setToolTip(QStringLiteral("Sites' embedded third parties keep no cookies unless you allow them."));
+    crossSite->setToolTip(QStringLiteral("Sites' embedded third parties keep no cookies unless you allow them. Always on in private windows."));
     crossSite->setChecked(profile.preventCrossSiteTracking);
     QObject::connect(crossSite, &QCheckBox::toggled, dialog, [](bool on) {
         Browser::shared().profile().preventCrossSiteTracking = on;
@@ -620,6 +622,9 @@ private:
 
 int main(int argc, char** argv)
 {
+    // The process that looks for video decoders (VideoCodecs.h).
+    if (argc > 1 && !strcmp(argv[1], "--video-codecs"))
+        return summit::desktop::PrintVideoCodecs();
     // The MCP profile tool's helper for Summit's own process (Profiler.h).
     if (argc > 1 && !strcmp(argv[1], "--mcp-profile"))
         return summit::desktop::profiler::HelperMain(argc, argv);
@@ -710,6 +715,8 @@ int main(int argc, char** argv)
     QApplication::setApplicationVersion(QStringLiteral(SUMMIT_VERSION));
     QGuiApplication::setDesktopFileName(QStringLiteral("works.airos.Summit"));
     QApplication::setWindowIcon(QIcon::fromTheme(QStringLiteral("works.airos.Summit")));
+    summit::kde::nameFieldsByLabels();
+    summit::kde::preparePageAccessibility();
 
     std::string startError = Browser::start(summit::kde::wpeDisplayQt());
     if (!startError.empty()) {

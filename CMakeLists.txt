@@ -34,14 +34,14 @@ if(SUMMIT_SANITIZE)
     target_compile_options(summit_cld2 PRIVATE -fno-sanitize=shift)
 endif()
 add_library(summit_core src/core/SavedDetails.cpp src/core/LocalSignIns.cpp src/core/SyncVault.cpp src/core/SyncRecords.cpp src/core/SyncTabs.cpp src/core/SyncTransport.cpp src/core/SyncPanel.cpp src/core/CloudSync.cpp
-    src/core/Address.cpp src/core/Bangs.cpp src/core/Calculator.cpp src/core/Commands.cpp src/core/SettingsIndex.cpp src/core/SiteSearch.cpp src/core/AddressField.cpp src/core/Shortcuts.cpp src/core/FirstRun.cpp src/core/PageLinks.cpp src/core/AutoFill.cpp src/core/PaymentCards.cpp src/core/Protocol.cpp src/core/HistoryVisits.cpp src/core/FrequentSites.cpp src/core/Profile.cpp src/core/ProfileWriter.cpp src/core/Bookmarks.cpp src/core/BookmarkIO.cpp src/core/ImportDatabase.cpp src/core/BrowserImport.cpp src/core/BrowserImportChromium.cpp src/core/BrowserImportFirefox.cpp src/core/BrowserImportStore.cpp src/core/BookmarkKeywords.cpp src/core/BookmarkQueries.cpp src/core/ExtensionBrowserData.cpp src/core/ExtensionPrivacy.cpp src/core/ExtensionArchiveInstall.cpp src/core/ExtensionCatalog.cpp src/core/ExtensionIdentity.cpp src/core/ExtensionStore.cpp src/core/ExtensionBlocklist.cpp
+    src/core/Address.cpp src/core/Bangs.cpp src/core/Calculator.cpp src/core/Commands.cpp src/core/SettingsIndex.cpp src/core/SiteSearch.cpp src/core/AddressField.cpp src/core/Shortcuts.cpp src/core/FirstRun.cpp src/core/PageLinks.cpp src/core/AutoFill.cpp src/core/PaymentCards.cpp src/core/Protocol.cpp src/core/HistoryVisits.cpp src/core/FrequentSites.cpp src/core/Profile.cpp src/core/ProfileWriter.cpp src/core/Bookmarks.cpp src/core/BookmarkIO.cpp src/core/ImportDatabase.cpp src/core/BrowserImport.cpp src/core/BrowserImportChromium.cpp src/core/BrowserImportFirefox.cpp src/core/BrowserImportStore.cpp src/core/EngineCookies.cpp src/core/BookmarkKeywords.cpp src/core/BookmarkQueries.cpp src/core/ExtensionBrowserData.cpp src/core/ExtensionPrivacy.cpp src/core/ExtensionArchiveInstall.cpp src/core/ExtensionCatalog.cpp src/core/ExtensionIdentity.cpp src/core/ExtensionStore.cpp src/core/ExtensionBlocklist.cpp
     src/core/ExtensionShortcut.cpp src/core/ExtensionUpdate.cpp src/core/ExtensionUpdateCheck.cpp src/core/ExtensionManagement.cpp src/core/UserAgent.cpp
     src/core/ExtensionPackage.cpp src/core/StoreOffer.cpp src/core/DownloadText.cpp src/core/DownloadHistory.cpp src/core/FormHistory.cpp src/core/Favicon.cpp src/core/InternalPages.cpp src/core/Zoom.cpp src/core/Suggest.cpp src/core/DevTools.cpp src/core/DevToolsFormat.cpp src/core/DevToolsElements.cpp src/core/PageSource.cpp
     src/core/Mcp.cpp src/core/McpHttp.cpp src/core/McpClients.cpp src/core/McpAgent.cpp src/core/McpInspector.cpp src/core/WebAppManifest.cpp src/core/Feeds.cpp src/core/FeedPages.cpp src/core/TabTiling.cpp src/core/TabHygiene.cpp src/core/TabOrganizer.cpp src/core/TabStrip.cpp src/core/LinkRouting.cpp src/core/MouseGestures.cpp src/core/MemorySaver.cpp src/core/CloseQuestions.cpp src/core/SiteDefaults.cpp src/core/TabGroups.cpp src/core/LiveFolders.cpp src/core/Spaces.cpp src/core/UpdateCheck.cpp src/core/ReleaseSignature.cpp src/core/ListsManifest.cpp src/core/Spelling.cpp src/core/PageLanguage.cpp src/core/TranslationModels.cpp src/core/LoadError.cpp src/core/TestingSwitches.cpp src/core/ProfileLock.cpp src/core/BrowserProfiles.cpp
     src/core/SafeBrowsing.cpp src/core/PasswordHealth.cpp src/core/ReadingList.cpp src/core/ContentBlocker.cpp src/core/ContentBlockerService.cpp src/core/Fingerprinting.cpp src/core/PrivacyStats.cpp src/core/LinkPrivacy.cpp src/core/NetworkSettings.cpp src/core/SiteForgetting.cpp
     src/core/PageProtections.cpp src/core/Tor.cpp src/core/PrivacyTest.cpp src/core/RequestOtr.cpp src/core/SinceLastVisit.cpp src/core/SinceLastVisitScript.cpp src/core/PageTweaks.cpp
     src/core/FindReplace.cpp
-    src/core/AutoPictureInPicture.cpp src/core/DarkPages.cpp src/core/PageCapture.cpp src/core/PageSelection.cpp src/core/ScrollChrome.cpp src/core/SelectionSearch.cpp
+    src/core/AutoPictureInPicture.cpp src/core/DarkPages.cpp src/core/PageCapture.cpp src/core/PageSelection.cpp src/core/ScrollChrome.cpp src/core/SelectionSearch.cpp src/core/VideoCodecHelp.cpp
     src/core/CertificateRevocations.cpp src/core/ContainerRules.cpp src/core/EnergySaver.cpp)
 target_compile_features(summit_core PUBLIC cxx_std_20)
 target_link_libraries(summit_core PUBLIC OpenSSL::Crypto Threads::Threads ${CMAKE_DL_LIBS})
@@ -68,6 +68,11 @@ enable_testing()
 add_executable(summit_software_frame_damage_tests tests/SoftwareFrameDamageTests.cpp)
 target_include_directories(summit_software_frame_damage_tests PRIVATE android/wpeview/src/main/cpp/Platform)
 add_test(NAME summit_software_frame_damage COMMAND summit_software_frame_damage_tests)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_executable(summit_private_download_tests tests/PrivateDownloadTests.cpp linux/common/PrivateDownload.cpp)
+    target_include_directories(summit_private_download_tests PRIVATE linux)
+    add_test(NAME summit_private_download COMMAND summit_private_download_tests)
+endif()
 # Not with SUMMIT_SANITIZE: LeakSanitizer cannot run inside the seccomp filter.
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|aarch64)$" AND NOT SUMMIT_SANITIZE)
     set(SUMMIT_ANDROID_SERVICE android/wpeview/src/main/cpp/Service)
@@ -135,6 +140,9 @@ add_test(NAME summit_since_last_visit COMMAND summit_since_last_visit_tests)
 add_executable(summit_find_replace_tests tests/FindReplaceTests.cpp)
 target_link_libraries(summit_find_replace_tests PRIVATE summit_core)
 add_test(NAME summit_find_replace COMMAND summit_find_replace_tests)
+add_executable(summit_video_codec_help_tests tests/VideoCodecHelpTests.cpp)
+target_link_libraries(summit_video_codec_help_tests PRIVATE summit_core)
+add_test(NAME summit_video_codec_help COMMAND summit_video_codec_help_tests)
 add_executable(summit_auto_pip_tests tests/AutoPictureInPictureTests.cpp)
 target_link_libraries(summit_auto_pip_tests PRIVATE summit_core)
 add_test(NAME summit_auto_pip COMMAND summit_auto_pip_tests)
@@ -283,7 +291,7 @@ add_executable(summit-cli tools/cli/summit-cli.cpp src/core/CommandLine.cpp)
 if(CMAKE_SYSTEM_NAME STREQUAL "Haiku")
     target_link_libraries(summit-cli PRIVATE network)
 elseif(WIN32)
-    target_link_libraries(summit-cli PRIVATE ws2_32)
+    target_link_libraries(summit-cli PRIVATE ws2_32 shell32 ole32)
 endif()
 target_include_directories(summit-cli PRIVATE src vendor)
 target_compile_features(summit-cli PRIVATE cxx_std_20)
@@ -330,6 +338,7 @@ if(SUMMIT_NODE)
     add_test(NAME summit_text_fragment COMMAND ${SUMMIT_NODE} ${CMAKE_SOURCE_DIR}/tools/test-text-fragment.mjs)
     add_test(NAME summit_media_controls COMMAND ${SUMMIT_NODE} ${CMAKE_SOURCE_DIR}/tools/test-media-controls.mjs)
     add_test(NAME summit_auto_picture_script COMMAND ${SUMMIT_NODE} ${CMAKE_SOURCE_DIR}/tools/test-auto-picture.mjs)
+    add_test(NAME summit_video_codec_help_script COMMAND ${SUMMIT_NODE} ${CMAKE_SOURCE_DIR}/tools/test-video-codec-help.mjs)
     add_test(NAME summit_page_capture_script COMMAND ${SUMMIT_NODE} ${CMAKE_SOURCE_DIR}/tools/test-page-capture.mjs)
 endif()
 add_executable(summit_tor_tests tests/TorTests.cpp)

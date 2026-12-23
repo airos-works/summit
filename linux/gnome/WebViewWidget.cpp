@@ -1800,6 +1800,10 @@ static void widgetDispose(GObject* object)
     widgetClearPageAccessible(widget);
     g_clear_pointer(&widget->offload, gtk_widget_unparent);
     widget->picture = nullptr;
+    // A menu of the page that is still open, or closing: Reload Off the Record
+    // in it takes the page, and this widget, away.
+    while (auto* child = gtk_widget_get_first_child(GTK_WIDGET(widget)))
+        gtk_widget_unparent(child);
     if (widget->view) {
         if (widgetOwnsView(widget))
             SUMMIT_WPE_VIEW_GTK(widget->view)->widget = nullptr;

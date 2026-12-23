@@ -1,9 +1,11 @@
 #include "TabCards.h"
+#include "GroupPanel.h"
 #include "Menu.h"
 #include "Paint.h"
 #include "core/EnergySaver.h"
 #include "core/Shortcuts.h"
 #include <dwmapi.h>
+#include <oleacc.h>
 #include <windowsx.h>
 #include <WebKit/WKPagePrivate.h>
 
@@ -32,40 +34,6 @@ struct Asked {
     std::string url;
 };
 
-HWND popup(const wchar_t* name, const wchar_t* title, WNDPROC procedure, HWND owner, void* self, DWORD extra)
-{
-    WNDCLASSW type {};
-    type.style = CS_DROPSHADOW;
-    type.lpfnWndProc = procedure;
-    type.hInstance = GetModuleHandleW(nullptr);
-    type.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-    type.lpszClassName = name;
-    RegisterClassW(&type); // Fails, harmlessly, after the first time.
-    auto hwnd = CreateWindowExW(WS_EX_TOOLWINDOW | extra, name, title, WS_POPUP | WS_CLIPCHILDREN, 0, 0, 0, 0, owner, nullptr, type.hInstance, self);
-    const DWORD corner = 2; // DWMWCP_ROUND, Windows 11
-    if (hwnd) DwmSetWindowAttribute(hwnd, 33, &corner, sizeof(corner));
-    return hwnd;
-}
-
-// A window's double-buffered painting.
-template<typename Draw> void buffered(HWND hwnd, Draw draw)
-{
-    PAINTSTRUCT ps {};
-    auto screen = BeginPaint(hwnd, &ps);
-    RECT client;
-    GetClientRect(hwnd, &client);
-    auto dc = CreateCompatibleDC(screen);
-    auto bitmap = CreateCompatibleBitmap(screen, client.right, client.bottom);
-    auto old = SelectObject(dc, bitmap);
-    SetBkMode(dc, TRANSPARENT);
-    draw(dc, client);
-    BitBlt(screen, 0, 0, client.right, client.bottom, dc, 0, 0, SRCCOPY);
-    SelectObject(dc, old);
-    DeleteObject(bitmap);
-    DeleteDC(dc);
-    EndPaint(hwnd, &ps);
-}
-
 void drawPicture(HDC dc, const RECT& r, HBITMAP image)
 {
     auto source = CreateCompatibleDC(dc);
@@ -89,6 +57,48 @@ void drawPage(const Painter& painter, const Window& window, Tab& tab, RECT r)
     }
     painter.frame(r, mix(color.bar, color.ink, 18), 1);
 }
+}
+
+HWND cardWindow(const wchar_t* name, const wchar_t* title, WNDPROC procedure, HWND owner, void* self, DWORD extra)
+{
+    WNDCLASSW type {};
+    type.style = CS_DROPSHADOW;
+    type.lpfnWndProc = procedure;
+    type.hInstance = GetModuleHandleW(nullptr);
+    type.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    type.lpszClassName = name;
+    RegisterClassW(&type); // Fails, harmlessly, after the first time.
+    auto hwnd = CreateWindowExW(WS_EX_TOOLWINDOW | extra, name, title, WS_POPUP | WS_CLIPCHILDREN, 0, 0, 0, 0, owner, nullptr, type.hInstance, self);
+    const DWORD corner = 2; // DWMWCP_ROUND, Windows 11
+    if (hwnd) DwmSetWindowAttribute(hwnd, 33, &corner, sizeof(corner));
+    return hwnd;
+}
+
+// Below its item, beside it with vertical tabs, never over the strip.
+void placeCard(Window& window, HWND card, int64_t key, int width, int height)
+{
+    const StripItem* at = nullptr;
+    for (const auto& item : window.stripItems) if (item.key == key) at = &item;
+    RECT strip = window.vertical() ? window.sideRect : window.stripRect;
+    RECT from = at ? at->rect : strip;
+    MapWindowPoints(window.hwnd, nullptr, reinterpret_cast<POINT*>(&strip), 2);
+    MapWindowPoints(window.hwnd, nullptr, reinterpret_cast<POINT*>(&from), 2);
+    MONITORINFO monitor { sizeof(monitor) };
+    GetMonitorInfoW(MonitorFromRect(&from, MONITOR_DEFAULTTONEAREST), &monitor);
+    const auto& work = monitor.rcWork;
+    const int gap = window.px(4);
+    POINT corner;
+    if (window.vertical()) {
+        corner.x = strip.right + gap;
+        if (corner.x + width > work.right) corner.x = std::max(work.left, strip.left - gap - width);
+        corner.y = std::clamp(from.top, work.top, std::max(work.top, work.bottom - height));
+    } else {
+        corner.x = std::clamp(from.left, work.left, std::max(work.left, work.right - width));
+        corner.y = strip.bottom + gap;
+        if (corner.y + height > work.bottom) corner.y = std::max(work.top, strip.top - gap - height);
+    }
+    SetWindowPos(card, nullptr, corner.x, corner.y, width, height, SWP_NOZORDER | SWP_NOACTIVATE);
+    InvalidateRect(card, nullptr, FALSE);
 }
 
 // ---- Pictures ----
@@ -169,7 +179,7 @@ void PagePictures::forget()
 
 TabCard::TabCard(Window& window, Tab& tab, bool focus) : fWindow(window), fTab(tab.id), fFocus(focus)
 {
-    fHwnd = popup(kCard, L"Tab", procedure, window.hwnd, this, WS_EX_CONTROLPARENT | (focus ? 0 : WS_EX_NOACTIVATE));
+    fHwnd = cardWindow(kCard, L"Tab", procedure, window.hwnd, this, WS_EX_CONTROLPARENT | (focus ? 0 : WS_EX_NOACTIVATE));
     if (!fHwnd) return;
     auto button = [&](Part part) {
         return CreateWindowExW(0, L"BUTTON", L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW, 0, 0, 0, 0, fHwnd, HMENU(INT_PTR(part)), GetModuleHandleW(nullptr), nullptr);
@@ -255,8 +265,6 @@ void TabCard::refresh()
 void TabCard::layout()
 {
     auto* tab = fWindow.findTab(fTab);
-    const StripItem* at = nullptr;
-    for (const auto& item : fWindow.stripItems) if (item.key == fTab) at = &item;
     if (!tab) return;
     const int width = px(kCardWidth), edge = px(kEdge);
     int y = px(62);
@@ -277,26 +285,7 @@ void TabCard::layout()
     MoveWindow(fPin, edge, y, half, px(30), TRUE);
     MoveWindow(fMute, edge + half + px(6), y, half, px(30), TRUE);
     const int height = y + px(30) + edge;
-    // Below its tab, beside it with vertical tabs, never over the strip.
-    RECT strip = fWindow.vertical() ? fWindow.sideRect : fWindow.stripRect;
-    RECT from = at ? at->rect : strip;
-    MapWindowPoints(fWindow.hwnd, nullptr, reinterpret_cast<POINT*>(&strip), 2);
-    MapWindowPoints(fWindow.hwnd, nullptr, reinterpret_cast<POINT*>(&from), 2);
-    MONITORINFO monitor { sizeof(monitor) };
-    GetMonitorInfoW(MonitorFromRect(&from, MONITOR_DEFAULTTONEAREST), &monitor);
-    const auto& work = monitor.rcWork;
-    POINT corner;
-    if (fWindow.vertical()) {
-        corner.x = strip.right + px(4);
-        if (corner.x + width > work.right) corner.x = std::max(work.left, strip.left - px(4) - width);
-        corner.y = std::clamp(from.top, work.top, std::max(work.top, work.bottom - height));
-    } else {
-        corner.x = std::clamp(from.left, work.left, std::max(work.left, work.right - width));
-        corner.y = strip.bottom + px(4);
-        if (corner.y + height > work.bottom) corner.y = std::max(work.top, strip.top - px(4) - height);
-    }
-    SetWindowPos(fHwnd, nullptr, corner.x, corner.y, width, height, SWP_NOZORDER | SWP_NOACTIVATE);
-    InvalidateRect(fHwnd, nullptr, FALSE);
+    placeCard(fWindow, fHwnd, fTab, width, height);
 }
 
 void TabCard::paint()
@@ -395,7 +384,7 @@ LRESULT TabCard::handle(UINT msg, WPARAM w, LPARAM l)
 
 TabSwitcher::TabSwitcher(Window& window) : fWindow(window)
 {
-    fHwnd = popup(kSwitcher, L"Tabs", procedure, window.hwnd, this, WS_EX_NOACTIVATE);
+    fHwnd = cardWindow(kSwitcher, L"Tabs", procedure, window.hwnd, this, WS_EX_NOACTIVATE);
     refresh();
     if (fHwnd) ShowWindow(fHwnd, SW_SHOWNOACTIVATE);
 }
@@ -515,6 +504,7 @@ LRESULT TabSwitcher::handle(UINT msg, WPARAM w, LPARAM l)
 
 void Window::cardHover(int64_t key)
 {
+    panelHover(key);
     // Not over a group's header, nor while tabs are dragged.
     if (!app.profile.tabPreferences.hoverCards || drag.key || cycle.Active()) return;
     auto* target = key > 0 ? findTab(key) : nullptr;
@@ -553,6 +543,7 @@ void Window::cardDue()
 
 void Window::closeCard()
 {
+    closePanel();
     KillTimer(hwnd, cardTimer);
     if (!card) return;
     const bool back = card->focused() && GetForegroundWindow() == card->hwnd();
@@ -570,6 +561,7 @@ void Window::showDetails(Tab& target)
 void Window::cardChanged(int64_t id)
 {
     if (card && card->tab() == id) card->refresh();
+    if (panel) panel->changed(id);
     if (switcher) switcher->refresh();
 }
 
@@ -586,8 +578,7 @@ std::vector<int64_t> Window::cycleIDs() const
         });
     else {
         std::erase_if(list, [&](const Tab* each) {
-            const auto* group = strip.FindGroup(strip.Find(each->id)->group);
-            return each != tab() && group && group->collapsed;
+            return each != tab() && strip.Hidden(each->id);
         });
         if (const auto at = std::ranges::find(list, tab()); at != list.end()) std::rotate(list.begin(), at, list.end());
     }
@@ -655,5 +646,14 @@ void Window::endCycle(bool cancel)
     if (cancel) return cycle.Cancel();
     const auto id = cycle.Finish(cycleIDs());
     if (id && tab() && id != tab()->id) selectTab(id);
+}
+
+void accessibleName(HWND control, const wchar_t* name)
+{
+    IAccPropServices* names = nullptr;
+    if (FAILED(CoCreateInstance(__uuidof(CAccPropServices), nullptr, CLSCTX_INPROC_SERVER, __uuidof(IAccPropServices), reinterpret_cast<void**>(&names)))) return;
+    static const GUID property = { 0x608d3df8, 0x8128, 0x4aa7, { 0xa4, 0x28, 0xf5, 0x5e, 0x49, 0x26, 0x72, 0x91 } }; // PROPID_ACC_NAME
+    names->SetHwndPropStr(control, DWORD(OBJID_CLIENT), CHILDID_SELF, property, name);
+    names->Release();
 }
 }

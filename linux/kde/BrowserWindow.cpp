@@ -80,7 +80,6 @@
 #include <QScreen>
 #include <QShowEvent>
 #include <QStackedWidget>
-#include <QStatusBar>
 #include <QTabBar>
 #include <QStyleOptionTab>
 #include <QTimer>
@@ -580,6 +579,8 @@ QIcon TabIcon(const summit::desktop::Icon& icon, bool faded, bool unread)
 
 QString permissionQuestion(const PermissionPrompt& prompt)
 {
+    if (!prompt.question.empty())
+        return qt(prompt.question);
     QStringList what;
     for (auto& permission : prompt.permissions) {
         what << (permission == "geolocation" ? QStringLiteral("know your location")
@@ -588,7 +589,6 @@ QString permissionQuestion(const PermissionPrompt& prompt)
             : permission == "microphone" ? QStringLiteral("use your microphone")
             : permission == "screen" ? QStringLiteral("share your screen")
             : permission == "clipboard" ? QStringLiteral("read your clipboard")
-            : permission == "storage-access" ? QStringLiteral("use its cookies here")
             : permission == "local-network" ? QStringLiteral("connect to devices on your local network")
             : permission == "loopback-network" ? QStringLiteral("connect to servers on this computer")
             : qt(permission));
@@ -1349,11 +1349,15 @@ BrowserWindow::BrowserWindow(bool isPrivate, bool tor)
     };
 
     m_status = new QLabel(m_stack);
+    m_status->setTextFormat(Qt::PlainText);
     m_status->setAutoFillBackground(true);
     m_status->setFrameShape(QFrame::StyledPanel);
     m_status->setMargin(2);
     m_status->setVisible(false);
     m_status->setAttribute(Qt::WA_TransparentForMouseEvents);
+    m_messageTimer = new QTimer(this);
+    m_messageTimer->setSingleShot(true);
+    connect(m_messageTimer, &QTimer::timeout, this, &BrowserWindow::updateStatus);
 
     // Suggestions under the address field.
     m_suggestions = new QListWidget(this);
@@ -2680,6 +2684,9 @@ void BrowserWindow::updateTranslation()
     m_translateButton->setChecked(button.active);
     m_translateButton->setToolTip(QString::fromStdString(button.tip));
     const auto notice = tab ? browser().translation().notice(*tab) : std::nullopt;
+    // The keyboard goes back to the page with the button that had it.
+    const auto* focused = QApplication::focusWidget();
+    const bool hadFocus = focused && m_translationBar->isAncestorOf(focused);
     while (auto* item = m_translationButtons->takeAt(0)) {
         delete item->widget();
         delete item;
@@ -2699,6 +2706,8 @@ void BrowserWindow::updateTranslation()
         }
     }
     m_translationBar->setVisible(notice.has_value());
+    if (hadFocus)
+        focusPage();
 }
 
 void BrowserWindow::showTranslateMenu()
@@ -3407,6 +3416,11 @@ bool BrowserWindow::eventFilter(QObject* object, QEvent* event)
             auto* key = static_cast<QKeyEvent*>(event);
             if (key->key() == Qt::Key_U && (key->modifiers() & ~Qt::KeypadModifier) == Qt::ControlModifier)
                 return true;
+            // Escape is the field's (below) before it is Stop.
+            if (key->key() == Qt::Key_Escape && !key->modifiers()) {
+                event->accept();
+                return true;
+            }
         }
         if (event->type() == QEvent::KeyPress) {
             auto* key = static_cast<QKeyEvent*>(event);
@@ -3477,7 +3491,7 @@ std::string BrowserWindow::updateSuggestions(const QString& text, bool complete)
     };
     // One site is searched (#721): that search and the site's pages.
     const bool site = m_model->siteSearch().Active();
-    const auto provider = summit::SuggestionSearchEngine(m_model->isTor(), m_model->isPrivate());
+    const auto provider = m_model->searchEngine();
     auto& profile = browser().profile();
     const auto query = trimmed.toStdString();
     const bool keyword = !site && profile.bookmarks.ResolveKeyword(query).has_value();
@@ -3863,7 +3877,7 @@ void BrowserWindow::tabSelected(Tab& tab)
     updateAddress(true);
     updatePasswords();
     updateToolbar();
-    m_status->setVisible(false);
+    updateStatus();
     if (m_findBar->isVisible())
         showFindBar(false);
     showReplaceBar(false);
@@ -3888,6 +3902,9 @@ void BrowserWindow::tabChanged(Tab& tab, unsigned changes)
     }
     if (changes & (TitleChanged | LoadingChanged | IconChanged | AudioChanged | AddressChanged | HighlightChanged | UnloadedChanged))
         updateTab(tab);
+    if (changes & TitleChanged)
+        if (auto* page = pageWidget(tab))
+            page->setAccessibleName(qt(tab.title()));
     if (&tab != selectedTab())
         return;
     if (changes & AddressChanged)
@@ -3921,11 +3938,7 @@ void BrowserWindow::tabChanged(Tab& tab, unsigned changes)
     if (changes & PasswordsChanged)
         updatePasswords();
     if (changes & HoverChanged) {
-        m_status->setText(qt(tab.hoveredLink()));
-        m_status->adjustSize();
-        m_status->move(0, m_stack->height() - m_status->height());
-        m_status->setVisible(!tab.hoveredLink().empty() && m_model->chromeShown().status);
-        m_status->raise();
+        updateStatus();
     }
     if ((changes & ZoomChanged) && !summit::IsDefaultZoom(tab.zoom()))
         showStatus(QStringLiteral("Zoom %1").arg(qt(summit::ZoomLabel(tab.zoom()))), 1500);
@@ -3940,6 +3953,7 @@ void BrowserWindow::pageCreated(Tab& tab)
         return;
     auto* page = new WebViewWidget(tab.view(), box);
     page->setProperty(kTabId, QVariant::fromValue<qulonglong>(tab.id()));
+    page->setAccessibleName(qt(tab.title()));
     box->layout()->addWidget(page);
     if (tab.responsive().active)
         responsiveChanged(tab);
@@ -4144,8 +4158,24 @@ void BrowserWindow::actionNotice(const std::string& text, std::vector<summit::de
 
 void BrowserWindow::showStatus(const QString& text, int milliseconds)
 {
-    statusBar()->showMessage(text, milliseconds);
+    m_message = text;
+    m_messageTimer->start(milliseconds);
+    updateStatus();
     announce(this, text);
+}
+
+// Over the page's lower corner, so that the page keeps its size: the link under
+// the pointer, or the last message for as long as it lasts.
+void BrowserWindow::updateStatus()
+{
+    auto* tab = selectedTab();
+    const auto link = tab && m_model->chromeShown().status ? qt(tab->hoveredLink()) : QString();
+    const auto text = !link.isEmpty() ? link : m_messageTimer->isActive() ? m_message : QString();
+    m_status->setText(text);
+    m_status->resize(m_status->sizeHint().boundedTo(m_stack->size()));
+    m_status->move(0, m_stack->height() - m_status->height());
+    m_status->setVisible(!text.isEmpty());
+    m_status->raise();
 }
 
 void BrowserWindow::dismissNotice(const std::string& text)
@@ -4780,7 +4810,6 @@ void BrowserWindow::fullscreenChanged(Tab&, bool fullscreen)
     m_sidebar->setVisible(!fullscreen && m_sidebarView);
     if (m_model)
         updateTabLayout(); // the bars, the tab strip or the sidebar hide too
-    statusBar()->setVisible(!fullscreen && !statusBar()->currentMessage().isEmpty());
     if (fullscreen)
         setWindowState(windowState() | Qt::WindowFullScreen);
     else
@@ -4793,13 +4822,15 @@ void BrowserWindow::fullscreenChanged(Tab&, bool fullscreen)
 void BrowserWindow::showPermissionPrompt(PermissionPrompt& prompt)
 {
     auto* box = new QMessageBox(QMessageBox::Question, QStringLiteral("Summit"), permissionQuestion(prompt), QMessageBox::NoButton, this);
+    if (!prompt.detail.empty())
+        box->setInformativeText(qt(prompt.detail));
     auto* allow = box->addButton(QStringLiteral("Allow"), QMessageBox::AcceptRole);
     box->addButton(QStringLiteral("Don't Allow"), QMessageBox::RejectRole);
     box->setDefaultButton(allow);
     QCheckBox* remember = nullptr;
     if (prompt.rememberable) {
         // Unticked (#485): one click must not grant a site a device for ever.
-        remember = new QCheckBox(QStringLiteral("Remember for this site"), box);
+        remember = new QCheckBox(prompt.question.empty() ? QStringLiteral("Remember for this site") : QStringLiteral("Remember for these sites"), box);
         remember->setChecked(false);
         box->setCheckBox(remember);
     }
@@ -5488,6 +5519,16 @@ bool BrowserWindow::showContextMenu(ContextMenuInfo& info)
     if (info.linkUrl.empty() && info.imageUrl.empty() && info.mediaUrl.empty() && !info.editable) {
         menu->addAction(m_back);
         menu->addAction(m_forward);
+        if (info.tab->loading())
+            menu->addAction(QIcon::fromTheme(QStringLiteral("process-stop")), QStringLiteral("Stop"), this, [this] {
+                if (auto* tab = selectedTab())
+                    browser().stop(*tab);
+            });
+        else
+            menu->addAction(QIcon::fromTheme(QStringLiteral("view-refresh")), QStringLiteral("Reload"), this, [this] {
+                if (auto* tab = selectedTab())
+                    browser().reload(*tab);
+            });
         // Off the record (#345), as air/OS's page menu.
         if (info.tab->offTheRecord())
             menu->addAction(QStringLiteral("End Off-the-Record Visit"), this, [this] {
@@ -5498,16 +5539,6 @@ bool BrowserWindow::showContextMenu(ContextMenuInfo& info)
             menu->addAction(QStringLiteral("Reload Off the Record"), this, [this] {
                 if (auto* tab = selectedTab())
                     browser().reloadOffTheRecord(*tab);
-            });
-        if (info.tab->loading())
-            menu->addAction(QIcon::fromTheme(QStringLiteral("process-stop")), QStringLiteral("Stop"), this, [this] {
-                if (auto* tab = selectedTab())
-                    browser().stop(*tab);
-            });
-        else
-            menu->addAction(QIcon::fromTheme(QStringLiteral("view-refresh")), QStringLiteral("Reload"), this, [this] {
-                if (auto* tab = selectedTab())
-                    browser().reload(*tab);
             });
         menu->addSeparator();
         // The page itself, as air/OS's menu.

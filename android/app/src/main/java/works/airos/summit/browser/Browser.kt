@@ -1044,10 +1044,10 @@ class Browser private constructor(private val appContext: Context) {
   }
 
   /** Goes where the address field text says: an address, a bookmark keyword or a search. */
-  fun go(text: String, tab: Tab? = selected, typed: Boolean = false) {
+  fun go(text: String, tab: Tab? = selected, typed: Boolean = false, privateEngine: Boolean = tab?.private == true) {
     val target = tab ?: newTab()
     val address = (if (target.tor) torAddress(text.trim()) else null)
-    val result = if (address == null) SummitCore.resolve(text.trim(), target.private) else null
+    val result = if (address == null) SummitCore.resolve(text.trim(), privateEngine) else null
     val resolved = address ?: result!!.url.ifEmpty { return }
     navigateResolved(target, resolved)
     // Where a typed site leads is remembered (#722), as history is: nothing of private tabs.
@@ -1316,6 +1316,7 @@ class Browser private constructor(private val appContext: Context) {
           tab.postPending = method == "POST"
           // The site's own user agent (#639), from this navigation on; private and Tor tabs keep the window's.
           page.settings.setNavigationUserAgent(if (tab.private || tab.tor || tab.desktopSite) null else SummitCore.siteUserAgent(uri))
+          page.settings.autoplayPolicy = autoplayPolicy(tab, uri)
         }
         if (mainFrame && shouldCancelMainFrameNavigation(page, uri, method)) return true
         return safeBrowsing.stopNavigation(tab, page, uri, method, mainFrame)
@@ -1366,6 +1367,8 @@ class Browser private constructor(private val appContext: Context) {
       }
 
       override fun onReceivedError(page: WebPage, request: WPEResourceRequest, error: WPEResourceError) {
+        // Back to the Tor page: it is no address that the engine could load again.
+        if (request.isForMainFrame && tab.tor && request.url.toString() == TOR_PAGE) return showTorPage(tab)
         // Each main-frame failure shows an error page at its address (below).
         if (request.isForMainFrame) {
           tab.failedLoad = request.url.toString()
@@ -1556,9 +1559,16 @@ class Browser private constructor(private val appContext: Context) {
     // As air/OS (main.cpp AutoplayValue): the autoplay setting is the engine's autoplay policy, for every
     // site; WebKit's gesture preference stays off, as there.
     page.settings.mediaPlaybackRequiresUserGesture = false
-    page.settings.autoplayPolicy = when (SummitCore.setting("autoplay")) {
+    page.settings.autoplayPolicy = autoplayPolicy(tab, tab.url)
+  }
+
+  /** The site's own answer (#730), else Settings'. Private tabs keep only refusals, and Tor tabs no answers (#463). */
+  private fun autoplayPolicy(tab: Tab, url: String): Int {
+    val address = if (tab.tor) null else android.net.Uri.parse(url).takeIf { it.scheme == "https" || it.scheme == "http" }
+    val answer = address?.let { SummitCore.sitePermission("autoplay", "${it.scheme}://${it.encodedAuthority?.substringAfterLast('@')}") }.orEmpty()
+    return when (answer.takeUnless { it == "allow" && (tab.private || tab.visit != null) }.orEmpty().ifEmpty { SummitCore.setting("autoplay") }) {
       "allow" -> WebSettings.AUTOPLAY_ALLOW
-      "block" -> WebSettings.AUTOPLAY_DENY
+      "block", "deny" -> WebSettings.AUTOPLAY_DENY
       else -> WebSettings.AUTOPLAY_ALLOW_WITHOUT_SOUND
     }
   }
@@ -1825,7 +1835,7 @@ class Browser private constructor(private val appContext: Context) {
   private val budgetCheck = object : Runnable {
     override fun run() {
       val next = enforcePageBudget(tabs.filter { it.live }, selected, maxLivePages, SystemClock.uptimeMillis(),
-        ::scheduleTabSync, ::discard)
+        onChanged = {}) { if (capturing(it)) false else { memorySaver.unload(it, patience = 3_000); true } }
       if (next != null) handler.postAtTime(this, next)
     }
   }
@@ -1850,9 +1860,15 @@ class Browser private constructor(private val appContext: Context) {
     discardTabs(tabs.toList(), if (keepSelected) selected else null, onChanged = ::scheduleTabSync, discard = ::discard)
   }
 
-  /** Release a silent page, keeping its history, title and picture. The caller publishes the change. */
+  /** The page uses the camera, the microphone or the screen. */
+  private fun capturing(tab: Tab) = tab.page?.let { EnergyNative.capturing(it.engineHandle) } == true
+
+  /**
+   * Release a page that neither plays sound nor records, keeping its history, title and picture. The caller publishes
+   * the change.
+   */
   fun discard(tab: Tab): Boolean {
-    if (!tab.live || tab.playingAudio || (preview != null && tab === selected)) return false
+    if (!tab.live || tab.playingAudio || capturing(tab) || (preview != null && tab === selected)) return false
     if (view?.page === tab.page) view?.setPage(null)
     destroyPage(tab, keepState = true)
     return true
@@ -1877,6 +1893,8 @@ class Browser private constructor(private val appContext: Context) {
     tab.stoppedRequests = 0
     if (keepState) tab.state = tab.pageState()
     tab.page = null
+    tab.askedToUnload = false
+    tab.formKeptUntil = 0
     tab.playingAudio = false
     tab.loading = false
     page.destroy()
@@ -1963,7 +1981,8 @@ class Browser private constructor(private val appContext: Context) {
     if (text.isBlank() || (after.private && privateLocked)) return
     val tab = newTab(private = after.private, after = after, tor = after.tor, container = after.container)
     tab.focusAddress = false
-    go(text, tab)
+    // From an off-the-record visit the new tab is an ordinary one, as its address field's search is (#778).
+    go(text, tab, privateEngine = after.private)
   }
 
   fun endTextSelection() {

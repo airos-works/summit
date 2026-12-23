@@ -813,6 +813,16 @@ struct WinExtensions::Impl {
 WinExtensions::WinExtensions(Application& app) : m_impl(std::make_unique<Impl>(app)) { }
 WinExtensions::~WinExtensions() = default;
 bool WinExtensions::starting() const { return m_impl->starting; }
+std::string WinExtensions::describe() const
+{
+    auto list = json::array();
+    for (const auto& entry : m_impl->entries) {
+        const auto failure = m_impl->failures.find(entry.identifier);
+        list.push_back({ { "id", entry.identifier }, { "name", entry.name }, { "version", entry.version }, { "enabled", entry.enabled },
+            { "loaded", m_impl->running.contains(entry.identifier) }, { "error", failure == m_impl->failures.end() ? std::string() : failure->second } });
+    }
+    return list.dump(-1, ' ', false, json::error_handler_t::replace);
+}
 
 void WinExtensions::changed(Window& window)
 {

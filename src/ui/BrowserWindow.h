@@ -353,6 +353,7 @@ private:
         BView* card = nullptr;
         // The page view follower mode's script was added to, and the one
         // that has its message handler while follower mode is on (#336).
+        std::string standInChannel;
         BView* followerScriptView = nullptr;
         BView* followerHandlerView = nullptr;
         // A restored background tab loads this when it is first selected.
@@ -640,6 +641,7 @@ private:
     void ProbeTranslation(Tab&, bool manual = false);
     void StartTranslation(Tab&, bool localOnly = false);
     void RestoreTranslation(Tab&);
+    void SettleTranslation(Tab&);
     void CancelTranslation(Tab&, bool invalidated = true);
     void PrepareTranslation(Tab&);
     void TranslationScript(Tab&, const char* action, const std::string& expression, bool library = false);
@@ -739,6 +741,8 @@ private:
     // When the panel closed because the button was clicked: that click
     // closes it, and does not open it again.
     bigtime_t fDownloadsPanelClosedAt = 0;
+    // Opened by a download, without the keyboard.
+    bool fDownloadsPanelByItself = false;
     // The shield button in the address field and its panel (#319,
     // BrowserWindowShields.cpp, ShieldPanel.h). ShieldMessage takes the
     // engine's protection events and the panel's messages (false for
@@ -901,7 +905,8 @@ private:
     void ChangeZoom(int direction);
     void ShowZoom();
     void ShowSearchEngine();
-    std::string SearchEngineName() const;
+    std::string fSearchEngineShown;
+    std::string SearchEngineName();
     // items: the extensions' "tab" menu items (B_WEBKIT_EXTENSION_MENU), or null.
     void ShowTabMenu(const BMessage&, const BMessage* items = nullptr);
     // List All Tabs (the tab strip's chevron): every tab of the window.
@@ -1470,7 +1475,8 @@ private:
     // The scripts and script message handlers every web tab gets: pop-up
     // detection, the Picture in Picture API and the password manager.
     // unrecorded: a private window's or off-the-record visit's page (#345).
-    void AddPageScripts(BWebKitView* view, bool unrecorded);
+    // Returns the name of the view's channel (StandInsForPages).
+    std::string AddPageScripts(BWebKitView* view, bool unrecorded);
     void PageScriptMessage(BMessage& message);
     // Since Last Visit (BrowserWindowSinceLastVisit.cpp).
     void AddSinceLastVisitScript(BWebKitView* view, bool unrecorded);

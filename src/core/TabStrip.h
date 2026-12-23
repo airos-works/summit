@@ -2,9 +2,13 @@
 // The order of a window's tabs with its pinned tabs and tab groups: which
 // tab goes where when tabs are pinned, grouped, moved, dragged or sorted.
 // Pinned tabs come first and are in no group; a group's tabs stay together;
-// a tab put between two tabs of a group joins it. Pure rules, host-tested in
+// a tab put between two tabs of a group joins it. A group can be in another
+// and pinned tabs in a folder (#736, TabGroups.h): the tabs of the groups
+// inside a group are its tabs too. Pure rules, host-tested in
 // tests/TabStripTests.cpp; the front end owns the tabs and follows `tabs`.
 #include "Profile.h"
+#include "TabGroups.h"
+#include "TabHygiene.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -28,7 +32,8 @@ public:
     struct Tab {
         int64_t id = 0;
         bool pinned = false;
-        int64_t group = 0; // 0: none
+        int64_t group = 0; // 0: none; the innermost one it is in
+        int64_t folder = 0; // of pinned tabs
         bool operator==(const Tab&) const = default;
     };
     struct Group {
@@ -36,16 +41,32 @@ public:
         std::string title;
         std::string color = "grey";
         bool collapsed = false;
+        int64_t parent = 0; // the group it is in
         bool operator==(const Group&) const = default;
+    };
+    struct Folder {
+        int64_t id = 0; // from the groups' numbers: no group has it
+        std::string title;
+        bool operator==(const Folder&) const = default;
     };
     std::vector<Tab> tabs;
     std::vector<Group> groups;
+    std::vector<Folder> folders;
 
     const Tab* Find(int64_t id) const;
     const Group* FindGroup(int64_t group) const;
     size_t Index(int64_t id) const; // tabs.size() when missing
     size_t PinnedCount() const;
+    // Its tabs, those of the groups inside it too.
     std::vector<int64_t> Members(int64_t group) const;
+    // The groups around one, outermost first, itself last.
+    std::vector<int64_t> Path(int64_t group) const;
+    // "Outer / Inner"; empty titles are left out.
+    std::string FullTitle(int64_t group) const;
+    // Whether a tab is hidden by a collapsed group around it.
+    bool Hidden(int64_t id) const;
+    // The groups' headers and the tabs to show after the pinned ones.
+    std::vector<summit::groups::Row> Rows(int64_t keep) const;
 
     // A new tab before `index` (clamped after the pinned tabs). Between two
     // tabs of a group it joins the group.
@@ -57,15 +78,36 @@ public:
     // To the end of the pinned tabs, or to the start of the others.
     bool SetPinned(int64_t id, bool pinned);
     // Puts tabs in a group (0: a new one, in the first colour no group has,
-    // where the first of the tabs is), after its last tab, in the order
-    // given; pinned tabs are unpinned. The group's id, 0 for no such group.
-    int64_t AddToGroup(const std::vector<int64_t>& ids, int64_t group = 0, const std::string& title = {}, const std::string& color = {});
-    // Takes tabs out of their groups, each to the place after its group.
+    // where the first of the tabs is, inside `parent`), after its last tab, in
+    // the order given; pinned tabs are unpinned. The group's id, 0 for no
+    // such group.
+    int64_t AddToGroup(const std::vector<int64_t>& ids, int64_t group = 0, const std::string& title = {}, const std::string& color = {}, int64_t parent = 0);
+    // Takes tabs out of their groups, each to the place after its group and
+    // into the group around that.
     bool Ungroup(const std::vector<int64_t>& ids);
+    // What is in it goes to the group around it.
     void Dissolve(int64_t group);
     // A group's tabs so that they start before the tab now at `index`
-    // (tabs.size(): the end), never into another group.
-    bool MoveGroup(int64_t group, size_t index);
+    // (tabs.size(): the end), into the group `into` (0: into none).
+    bool MoveGroup(int64_t group, size_t index, int64_t into = 0);
+    // Into another group, after its last tab, or out of all (0), after the
+    // outermost it was in.
+    bool CanPutGroup(int64_t group, int64_t into) const;
+    bool PutGroup(int64_t group, int64_t into);
+    // A group's own tabs; those of other groups keep their places.
+    bool SortGroup(int64_t group, const std::vector<HygieneTab>& tabs, TabSort by);
+
+    // Folders of pinned tabs. A folder goes with its last pin.
+    const Folder* FindFolder(int64_t folder) const;
+    std::vector<int64_t> Pins(int64_t folder) const;
+    // A pinned tab into a folder (0: a new one), after its last pin. The
+    // folder's id, 0 when it cannot.
+    int64_t PutInFolder(int64_t id, int64_t folder = 0, const std::string& title = {});
+    bool TakeFromFolder(int64_t id);
+    bool SetFolderTitle(int64_t folder, const std::string& title);
+    void RemoveFolder(int64_t folder); // the pins stay
+    // Its pins so that they start before the tab now at `index`.
+    bool MoveFolder(int64_t folder, size_t index);
     // The tabs in this order (SortedTabs); ignored unless it has them all.
     bool SetOrder(const std::vector<int64_t>& ids);
     bool SetTitle(int64_t group, const std::string& title);
@@ -96,6 +138,11 @@ public:
 
 private:
     std::string NextColor() const;
+    std::vector<summit::groups::Group> CoreGroups() const;
+    std::vector<summit::groups::Tab> CoreTabs() const;
+    bool Inside(int64_t at, int64_t group) const;
+    int64_t Common(int64_t a, int64_t b) const;
+    void Leave(Tab&, size_t index);
 };
 
 } // namespace summit

@@ -777,7 +777,7 @@ void ShowPreferences(GtkApplication* application, const std::string& page)
     auto* tracking = adw_preferences_group_new();
     auto* crossSite = adw_switch_row_new();
     adw_preferences_row_set_title(ADW_PREFERENCES_ROW(crossSite), "Prevent cross-site tracking");
-    adw_action_row_set_subtitle(ADW_ACTION_ROW(crossSite), "Sites' embedded third parties keep no cookies unless you allow them.");
+    adw_action_row_set_subtitle(ADW_ACTION_ROW(crossSite), "Sites' embedded third parties keep no cookies unless you allow them. Always on in private windows.");
     adw_switch_row_set_active(ADW_SWITCH_ROW(crossSite), profile.preventCrossSiteTracking);
     g_signal_connect(crossSite, "notify::active", G_CALLBACK(+[](AdwSwitchRow* row, GParamSpec*, gpointer) {
         Browser::shared().profile().preventCrossSiteTracking = adw_switch_row_get_active(row);
@@ -866,6 +866,9 @@ void ShowPreferences(GtkApplication* application, const std::string& page)
 
 int main(int argc, char** argv)
 {
+    // The process that looks for video decoders (VideoCodecs.h).
+    if (argc > 1 && !strcmp(argv[1], "--video-codecs"))
+        return summit::desktop::PrintVideoCodecs();
     // The MCP profile tool's helper for Summit's own process (Profiler.h).
     if (argc > 1 && !strcmp(argv[1], "--mcp-profile"))
         return summit::desktop::profiler::HelperMain(argc, argv);

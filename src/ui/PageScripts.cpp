@@ -62,13 +62,15 @@ if (original) {
 }
 })();)js";
 
-const char* const kPictureInPictureScript = R"js((() => {
+namespace {
+constexpr const char* kPictureInPictureAPI = R"js((() => {
 if (window.__summitPip) return;
 window.__summitPip = true;
 const handlers = window.webkit && window.webkit.messageHandlers;
 const handler = handlers && handlers.summitPip;
 if (!handler || !window.HTMLVideoElement || HTMLVideoElement.prototype.requestPictureInPicture) return;
 const post = (message) => handler.postMessage(JSON.stringify(message)).catch(() => {});
+const hostName = 'summit-pip-button';
 const prefix = String(Math.floor(Math.random() * 1e8) + 1e8);
 let current = null, next = 0;
 const tokenOf = (video) => {
@@ -139,7 +141,11 @@ window.__summitPipLargest = () => {
   }
   return best ? tokenOf(best) : '';
 };
-// A Picture in Picture button at the right edge of the video under the
+)js";
+
+// The button on videos: after a script that has current (the video shown),
+// request (a function that shows its this) and hostName.
+constexpr const char* kPictureInPictureButton = R"js(// A Picture in Picture button at the right edge of the video under the
 // pointer: players such as YouTube cover the video and take its right
 // clicks. It lives in a closed shadow root on a fixed host of its own, out of
 // the page's layout and styles, and the page does not see its clicks (these
@@ -169,7 +175,7 @@ const ensureHost = (video) => {
   const parent = fullscreen || document.documentElement;
   if (!parent) return false;
   if (!host) {
-    host = document.createElement('summit-pip-button');
+    host = document.createElement(hostName);
     const fixed = { all: 'initial', position: 'fixed', left: '0', top: '0', width: '0', height: '0', 'z-index': '2147483647',
       display: 'block', overflow: 'visible', 'pointer-events': 'none', visibility: 'visible', opacity: '1', transform: 'none' };
     for (const key in fixed) host.style.setProperty(key, fixed[key], 'important');
@@ -275,7 +281,298 @@ const firstVideo = (event) => {
   overlay();
 };
 for (const type of mediaEvents) window.addEventListener(type, firstVideo, { capture: true, passive: true });
+)js";
+
+// What stands in for page APIs (#789), in the page's world. It takes what it
+// needs before the page's first script runs, and calls nothing through a
+// prototype the page can change: channel must stay unknown to it. Methods and
+// getters are written as such: like the engine's, they have no prototype.
+constexpr const char* kStandInHead = R"js((() => {
+'use strict';
+const channel = '$CHANNEL$';
+const { apply, defineProperty, ownKeys, getOwnPropertyDescriptor } = Reflect;
+const Message = MessageEvent, Pointer = MouseEvent, Outcome = Promise, Failure = DOMException, Mistake = TypeError, Text = String;
+const { dispatchEvent, addEventListener: listen, removeEventListener: unlisten } = EventTarget.prototype;
+const later = setTimeout, never = clearTimeout, write = JSON.stringify;
+// The events go to visualViewport: it is not in the page's tree, and unlike the
+// window it keeps its listeners when the page calls document.open(). Summit's
+// world takes what it accepts by cancelling the event.
+const meeting = getOwnPropertyDescriptor(window, 'visualViewport').get;
+const send = (event) => !apply(dispatchEvent, apply(meeting, window, []), [event]);
+const tell = (type, text) => send(new Message(channel, { __proto__: null, cancelable: true, data: type + ' ' + text }));
+const refuse = (error) => new Outcome((done, failed) => failed(error));
+const put = (object, members) => {
+  const keys = ownKeys(members);
+  for (let i = 0; i < keys.length; ++i) {
+    const slot = getOwnPropertyDescriptor(members, keys[i]);
+    slot.__proto__ = null;
+    slot.enumerable = slot.configurable = true;
+    defineProperty(object, keys[i], slot);
+  }
+};
+)js";
+
+constexpr const char* kStandInPictureInPicture = R"js(
+const Video = window.HTMLVideoElement;
+// The page's globals can outlive a document (document.open(), a frame's first
+// address): once is enough.
+if (Video && 'requestPictureInPicture' in Video.prototype) return;
+if (Video) {
+  let current = null;
+  const entered = (event) => { current = event.target; }, left = (event) => { if (current === event.target) current = null; };
+  // Before each request too: document.open() takes them away.
+  const watch = () => {
+    apply(listen, window, ['enterpictureinpicture', entered, true]);
+    apply(listen, window, ['leavepictureinpicture', left, true]);
+  };
+  const pipWindow = { width: 0, height: 0, onresize: null, addEventListener() {}, removeEventListener() {}, dispatchEvent() { return true; } };
+  put(Document.prototype, {
+    get pictureInPictureEnabled() { return true; },
+    get pictureInPictureElement() { return current && current.isConnected && current.ownerDocument === this ? current : null; },
+    exitPictureInPicture() {
+      const video = current;
+      if (!video) return refuse(new Failure('No video is in Picture in Picture.', 'InvalidStateError'));
+      return new Outcome((done) => {
+        apply(listen, video, ['leavepictureinpicture', () => done(), { __proto__: null, once: true }]);
+        later(done, 2000);
+        tell('exit', '');
+      });
+    }
+  });
+  put(Video.prototype, {
+    get disablePictureInPicture() { return this.hasAttribute('disablepictureinpicture'); },
+    set disablePictureInPicture(value) { if (value) this.setAttribute('disablepictureinpicture', ''); else this.removeAttribute('disablepictureinpicture'); },
+    requestPictureInPicture() {
+      const video = this;
+      if (video.readyState === 0) return refuse(new Failure('The video has no data yet.', 'InvalidStateError'));
+      if (video.disablePictureInPicture) return refuse(new Failure('Picture in Picture is turned off for this video.', 'InvalidStateError'));
+      if (current === video) return new Outcome((done) => done(pipWindow));
+      return new Outcome((done, failed) => {
+        const shown = () => { never(timer); done(pipWindow); };
+        const fail = (text) => {
+          never(timer);
+          apply(unlisten, video, ['enterpictureinpicture', shown]);
+          failed(new Failure(text, 'NotAllowedError'));
+        };
+        const timer = later(() => fail('Picture in Picture did not start.'), 5000);
+        watch();
+        apply(listen, video, ['enterpictureinpicture', shown, { __proto__: null, once: true }]);
+        if (!send(new Pointer(channel, { __proto__: null, cancelable: true, relatedTarget: video }))) fail('Picture in Picture needs a click or a key press.');
+      });
+    }
+  });
+  watch();
+}
+)js";
+
+constexpr const char* kStandInPopups = R"js(
+const open = window.open;
+put(window, { open() {
+  const opened = apply(open, this, arguments);
+  if (!opened) {
+    const url = arguments[0], target = arguments[1];
+    let href = 'about:blank';
+    try {
+      if (url !== undefined && url !== null && Text(url) !== '') href = new URL(Text(url), document.baseURI).href;
+    } catch (error) {
+      try { href = Text(url); } catch (error) { }
+    }
+    tell('popup', write({ __proto__: null, url: href, target: target ? Text(target) : '' }));
+  }
+  return opened;
+} });
+)js";
+
+// See kDrmScript.
+constexpr const char* kStandInDrm = R"js(
+if (!navigator.requestMediaKeySystemAccess && window.isSecureContext) {
+  let told = false;
+  const name = (keySystem) => {
+    if (told || !keySystem || keySystem === 'org.w3.clearkey') return;
+    told = true;
+    tell('drm', keySystem);
+  };
+  put(Navigator.prototype, { requestMediaKeySystemAccess(keySystem, supportedConfigurations) {
+    if (arguments.length < 2) return refuse(new Mistake('Not enough arguments'));
+    const wanted = Text(keySystem);
+    if (!wanted) return refuse(new Mistake('The keySystem parameter is empty.'));
+    if (!supportedConfigurations || !supportedConfigurations.length) return refuse(new Mistake('The supportedConfigurations parameter is empty.'));
+    name(wanted);
+    return refuse(new Failure('Unsupported keySystem or supportedConfigurations.', 'NotSupportedError'));
+  } });
+  const capabilities = window.MediaCapabilities && MediaCapabilities.prototype, original = capabilities && capabilities.decodingInfo;
+  if (original) put(capabilities, { decodingInfo(configuration) {
+    const answer = apply(original, this, arguments);
+    let keySystem = null, wanted = '';
+    try { keySystem = configuration && configuration.keySystemConfiguration; } catch (error) { }
+    if (keySystem === null || keySystem === undefined) return answer;
+    try { wanted = Text(keySystem.keySystem); } catch (error) { }
+    name(wanted);
+    return new Outcome((done, failed) => answer.then(() => done({ supported: false, smooth: false, powerEfficient: false, keySystemAccess: null }), failed));
+  } });
+}
+)js";
+
+// The other end, in Summit's world. The page's half may be made to say
+// anything (a page can call its functions as it likes), so it gets no more
+// than the page API gives: Picture in Picture needs the user's click or key,
+// as the engine counts them, not as the page says.
+constexpr const char* kStandInBrowser = R"js((() => {
+const channel = '$CHANNEL$', pictureInPicture = $PIP$;
+const make = () => {
+const post = $SEND$;
+const say = (message) => post('summitPip', JSON.stringify(message));
+const hostName = 'div';
+const prefix = String(Math.floor(Math.random() * 1e8) + 1e8);
+let current = null, next = 0, marked = null, told = false;
+// The engine finds the video by this attribute, which the page can see: it
+// goes as soon as it has been read (unless Automatic Picture in Picture, a
+// script of the same world, keeps one there).
+const unmark = () => {
+  if (marked && !globalThis.summitAutoPip) delete marked.dataset.summitPip;
+  marked = null;
+};
+const tokenOf = (video) => {
+  unmark();
+  if (!video.dataset.summitPip) {
+    video.dataset.summitPip = prefix + String(++next);
+    marked = video;
+  }
+  return video.dataset.summitPip;
+};
+// Only the mark of now: a newer one has its own time.
+const unmarkIn = (time) => {
+  const token = marked && marked.dataset.summitPip;
+  if (token) setTimeout(() => { if (marked && marked.dataset.summitPip === token) unmark(); }, time);
+};
+const enter = (video) => {
+  say({ type: 'enter', token: tokenOf(video) });
+  unmarkIn(6000);
+};
+const request = function () { enter(this); return Promise.resolve(); };
+// As the standard has it: a page that shows a video may change to another.
+const active = () => current || !!(navigator.userActivation && navigator.userActivation.isActive);
+const allowed = (video) => video instanceof HTMLVideoElement && video.isConnected && video.readyState > 0
+  && !video.hasAttribute('disablepictureinpicture') && active();
+const onChannel = (event) => {
+  attach();
+  const text = typeof event.data === 'string' ? event.data : '', space = text.indexOf(' ');
+  const type = text.slice(0, space), rest = text.slice(space + 1);
+  if (event instanceof MouseEvent) {
+    if (!pictureInPicture || !allowed(event.relatedTarget)) return;
+    enter(event.relatedTarget);
+  } else if (type === 'exit' && pictureInPicture) say({ type: 'exit' });
+  else if (type === 'popup' && rest.length < 20000) post('summitPopups', rest);
+  else if (type === 'drm' && !told) { told = true; post('summitDrm', JSON.stringify({ keySystem: rest.slice(0, 199) })); }
+  else if (type === 'follow') follow();
+  else return;
+  event.preventDefault();
+};
+// A tiled tab that another follows (#336): see BrowserWindowTiling.cpp. The
+// handler is there while it is one.
+const onFollow = (event) => {
+  if (event.defaultPrevented || event.button !== 0
+      || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  const link = event.target instanceof Element ? event.target.closest('a[href], area[href]') : null;
+  if (!link || link.hasAttribute('download')) return;
+  let url;
+  try { url = new URL(link.href, document.baseURI); } catch (error) { return; }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') return;
+  // A link to a place in this page stays in it.
+  const here = new URL(location.href);
+  if (url.hash && url.origin === here.origin && url.pathname === here.pathname && url.search === here.search) return;
+  if (post('summitFollow', url.href)) event.preventDefault();
+};
+const follow = () => { if (window.top === window) window.addEventListener('click', onFollow, false); };
+const listeners = [];
+if (pictureInPicture && window.HTMLVideoElement) {
+listeners.push(['enterpictureinpicture', (event) => { current = event.target; unmark(); }],
+  ['leavepictureinpicture', (event) => { if (current === event.target) current = null; }],
+  // The Picture in Picture button of the engine's own video controls (#83),
+  // which cannot call this script from their world: they ask first whether
+  // the browser shows videos in their own window, then toggle.
+  ['summitpictureinpicturequery', (event) => { if (event.target instanceof HTMLVideoElement) event.preventDefault(); }],
+  ['summitpictureinpicturetoggle', (event) => {
+    if (current && current === event.target) say({ type: 'exit' });
+    else if (allowed(event.target)) enter(event.target);
+  }],
+  // The menu's choice may come late: the mark of a video under it goes with
+  // the next press in the page.
+  ['pointerdown', () => unmarkIn(1000)],
+  // Players lay their controls over the video: find it under the pointer.
+  ['contextmenu', (event) => {
+    const video = document.elementsFromPoint(event.clientX, event.clientY).find((element) => element instanceof HTMLVideoElement);
+    if (video && video.readyState > 0) say({ type: 'context', token: tokenOf(video) });
+  }]);
+)js";
+constexpr const char* kStandInBrowserTail = R"js(}
+// Again in each document of the same window, and after document.open(): a
+// listener that is there stays one. The wrapper keeps the listener alive.
+let meeting = null;
+const attach = () => {
+  meeting = visualViewport;
+  meeting.addEventListener(channel, onChannel);
+  for (const [type, listener] of listeners) window.addEventListener(type, listener, true);
+};
+return { follow, attach };
+};
+(globalThis.summitStandIns ||= make()).attach();
 })();)js";
+
+std::string Filled(std::string text, std::string_view name, std::string_view value)
+{
+    for (size_t at = 0; (at = text.find(name, at)) != std::string::npos; at += value.size()) text.replace(at, name.size(), value);
+    return text;
+}
+}
+
+const char* const kPictureInPictureScript = [] {
+    static const std::string script = std::string(kPictureInPictureAPI) + kPictureInPictureButton + "})();";
+    return script.c_str();
+}();
+
+const char* const kSendToHandlers = R"js((name, text) => {
+  const handler = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers[name];
+  if (!handler) return false;
+  try { Promise.resolve(handler.postMessage(text)).catch(() => {}); } catch (error) { }
+  return true;
+})js";
+
+PageStandIns StandInsForPages(bool popups, bool drm, bool pictureInPicture, std::string_view channel, std::string_view send)
+{
+    PageStandIns scripts;
+    if (channel.empty() || channel.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789") != std::string_view::npos) return scripts;
+    scripts.page = std::string(kStandInHead) + (pictureInPicture ? kStandInPictureInPicture : "") + (popups ? kStandInPopups : "")
+        + (drm ? kStandInDrm : "") + "})();";
+    scripts.browser = std::string(kStandInBrowser) + kPictureInPictureButton + kStandInBrowserTail;
+    scripts.page = Filled(std::move(scripts.page), "$CHANNEL$", channel);
+    scripts.browser = Filled(Filled(std::move(scripts.browser), "$CHANNEL$", channel), "$PIP$", pictureInPicture ? "true" : "false");
+    scripts.browser = Filled(std::move(scripts.browser), "$SEND$", send);
+    if (!popups && !drm && !pictureInPicture) scripts.page.clear();
+    return scripts;
+}
+
+const char* const kFollowLinksScript = "if (globalThis.summitStandIns) summitStandIns.follow();";
+
+std::string FollowLinksNowScript(std::string_view channel)
+{
+    return "visualViewport.dispatchEvent(new MessageEvent('" + std::string(channel) + "', { cancelable: true, data: 'follow ' }))";
+}
+
+const char* const kLargestVideoScript = R"js((() => {
+let best = null, area = 0;
+for (const video of document.querySelectorAll('video')) {
+  const rect = video.getBoundingClientRect(), size = rect.width * rect.height, score = size * (video.paused ? 1 : 4);
+  if (video.readyState > 0 && size > 0 && score > area && !video.hasAttribute('disablepictureinpicture')) { best = video; area = score; }
+}
+if (!best) return '';
+if (best.dataset.summitPip) return best.dataset.summitPip;
+const token = best.dataset.summitPip = String(Math.floor(Math.random() * 1e15) + 1e15);
+const unmark = () => { if (best.dataset.summitPip === token) delete best.dataset.summitPip; };
+best.addEventListener('enterpictureinpicture', unmark, { once: true });
+setTimeout(unmark, 6000);
+return token;
+})())js";
 
 const char* const kPasswordScript = R"js((() => {
 // In the browser's own script world: the page cannot see this script, its

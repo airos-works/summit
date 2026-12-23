@@ -298,4 +298,45 @@ check('the retained-text limit stops reading and says the page is partly transla
     assert.equal(view.api.state().truncated, true);
 });
 
+check('before Reader view: a page translated in part gets its own text back, a whole one stays', () => {
+    const view = page({paragraphs: 12});
+    const originals = view.items.map(p => p.firstChild.data);
+    assert.equal(view.api.settle().active, false); // Not translated: nothing to do.
+    let {epoch} = view.api.begin('de', 'en');
+    const first = view.api.collect().groups;
+    view.api.apply(epoch, translateBatch(first));
+    assert.ok(view.items[0].firstChild.data.startsWith('EN '));
+    assert.equal(view.api.settle().active, false);
+    assert.deepEqual(view.items.map(p => p.firstChild.data), originals);
+    // Whole, before and after the page changed something without text.
+    ({epoch} = view.api.begin('de', 'en'));
+    translateAll(view, epoch);
+    assert.equal(view.api.settle().active, true);
+    view.items[2].setAttribute('class', 'read');
+    view.flush();
+    assert.equal(view.api.settle().active, true);
+    assert.ok(view.items.every(p => p.firstChild.data.startsWith('EN ')));
+    // Only an attribute is left.
+    view.items[1].setAttribute('title', 'Hinweis');
+    view.flush();
+    assert.equal(view.api.settle().active, true);
+    // The website put its own text into one paragraph since.
+    view.items[4].firstChild.data = 'Absatz 4: Neu von der Website.';
+    view.flush();
+    assert.equal(view.api.settle().active, false);
+    assert.equal(view.items[4].firstChild.data, 'Absatz 4: Neu von der Website.');
+    assert.equal(view.items[5].firstChild.data, originals[5]);
+});
+
+check('before Reader view: text still at the translator counts as not translated', () => {
+    const view = page({paragraphs: 2});
+    const originals = view.items.map(p => p.firstChild.data);
+    const {epoch} = view.api.begin('de', 'en');
+    const first = view.api.collect().groups, ahead = view.api.collect().groups;
+    assert.deepEqual(names(view, [...first, ...ahead]).sort(), ['p0', 'p1', 'title']);
+    view.api.apply(epoch, translateBatch(first));
+    assert.equal(view.api.settle().active, false);
+    assert.deepEqual(view.items.map(p => p.firstChild.data), originals);
+});
+
 console.log(`${checks} checks passed`);

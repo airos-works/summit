@@ -238,4 +238,31 @@ nlohmann::json Target(const nlohmann::json& arguments)
         if (arguments.contains(key) && arguments[key].is_string() && !arguments[key].get<std::string>().empty()) target[key] = arguments[key];
     return target;
 }
+
+ClickKind ClickFrom(const nlohmann::json& arguments, std::string& error)
+{
+    error.clear();
+    ClickKind click;
+    const auto text = [&arguments](const char* key) {
+        return arguments.is_object() && arguments.contains(key) && arguments[key].is_string() ? arguments[key].get<std::string>() : std::string();
+    };
+    const std::string button = text("button");
+    if (button == "right") click.button = ClickKind::Right;
+    else if (button == "middle") click.button = ClickKind::Middle;
+    else if (!button.empty() && button != "left") error = "Unknown button " + button + ".";
+    if (arguments.is_object() && arguments.contains("count") && arguments["count"].is_number())
+        click.count = static_cast<int>(std::clamp(arguments["count"].get<double>(), 1.0, 3.0));
+    std::string held = text("modifiers");
+    while (!held.empty()) {
+        const auto plus = held.find('+');
+        const std::string name = held.substr(0, plus);
+        held.erase(0, plus == std::string::npos ? held.size() : plus + 1);
+        if (name == "Ctrl" || name == "Control") click.control = true;
+        else if (name == "Shift") click.shift = true;
+        else if (name == "Alt") click.alt = true;
+        else if (name == "Meta" || name == "Super") click.meta = true;
+        else if (!name.empty()) error = "Unknown modifier " + name + ".";
+    }
+    return error.empty() ? click : ClickKind { };
+}
 }

@@ -82,6 +82,17 @@ $summary = @(
     ('| Installed files | {0:N1} MiB |' -f ($installed / 1MB))
     ('| Setup | {0:N1} s |' -f $watch.Elapsed.TotalSeconds)
 )
+# summit-cli as Setup put it there, without Summit's libraries on the PATH.
+$cli = "$install\summit-cli.exe"
+$answer = @(& $cli --version)
+if ($LASTEXITCODE -ne 0 -or $answer -cnotcontains "summit-cli $Version") { throw "summit-cli --version failed ($LASTEXITCODE): $answer" }
+$answer = @(& $cli --help)
+if ($LASTEXITCODE -ne 0 -or $answer.Count -lt 5) { throw "summit-cli --help failed ($LASTEXITCODE): $answer" }
+& $cli no-such-command
+if ($LASTEXITCODE -ne 2) { throw "summit-cli took a wrong command ($LASTEXITCODE)." }
+& $cli tabs
+if ($LASTEXITCODE -ne 3) { throw "summit-cli without a Summit profile ended with $LASTEXITCODE." }
+if (Test-Path $profileRoot) { throw 'summit-cli made a profile.' }
 $path = $env:PATH
 $mode = $env:SUMMIT_GRAPHICS_MODE
 $web = $null
@@ -92,6 +103,8 @@ try {
         & (Join-Path $BuildDirectory "Tests\$test.exe")
         if ($LASTEXITCODE -ne 0) { throw "$test failed." }
     }
+    & (Join-Path $BuildDirectory 'Tests\CommandLineTests.exe') $cli
+    if ($LASTEXITCODE -ne 0) { throw 'summit-cli failed against a test server.' }
     $measurements = @(& (Join-Path $BuildDirectory 'Tests\ScaleTests.exe') --bench)
     if ($LASTEXITCODE -ne 0) { throw 'ScaleTests failed.' }
     # Keep each context isolated so its commit and working set stay comparable.
@@ -193,7 +206,7 @@ try {
 $profileFile = Join-Path $profileRoot 'Profile.json'
 $before = (Get-FileHash $profileFile).Hash
 $process = Start-Process -FilePath "$install\Uninstall.exe" -ArgumentList '/S' -Wait -PassThru
-if ($process.ExitCode -ne 0 -or (Test-Path $key) -or (Test-Path "$install\Summit.exe") -or
+if ($process.ExitCode -ne 0 -or (Test-Path $key) -or (Test-Path "$install\Summit.exe") -or (Test-Path $cli) -or
     (Test-Path $appsKey) -or (Test-Path $shortcut) -or (Test-Path $handler) -or
     (Test-Path "HKCU:\$capabilities") -or (Get-ItemProperty 'HKCU:\Software\RegisteredApplications').Summit -or
     (Test-Path "$install\app-$Version") -or (Get-FileHash $profileFile).Hash -ne $before) {

@@ -17,7 +17,7 @@ namespace summit::win {
 // Never between ordinary, private and Tor windows.
 bool Window::takesTabsOf(const Window& other) const
 {
-    return this != &other && !closing && !other.closing && privateMode == other.privateMode && tor == other.tor && !tabs.empty() && !other.tabs.empty();
+    return this != &other && !closing && !other.closing && (!compact || blankTab) && privateMode == other.privateMode && tor == other.tor && !tabs.empty() && !other.tabs.empty();
 }
 
 // The same tab, with its id and its page, for another window. This one is
@@ -82,7 +82,7 @@ Tab* Application::transfer(Tab& tab, Window& to, size_t index, bool merging)
     if (pip && pip->shows(tab)) pip->end();
     if (from.fullscreenTab == &tab) from.toggleFullscreen();
     if (from.preview.source == id) from.closePreview();
-    if (from.tab() == &tab && from.finding) from.showFind(false);
+    if (from.tab() == &tab) from.closeFind();
     auto created = tab.moved(to);
     auto* added = created.get();
     // Undo there would open it a second time.
@@ -106,6 +106,7 @@ void Application::moveToWindow(Tab& tab, Window& to)
 {
     if (auto* moved = transfer(tab, to, to.tabs.size())) {
         to.selectTab(moved->id);
+        to.dropBlank();
         if (IsIconic(to.hwnd)) ShowWindow(to.hwnd, SW_RESTORE);
         SetForegroundWindow(to.hwnd);
     }
@@ -150,7 +151,7 @@ size_t Application::mergeWindows(Window& into)
         std::ranges::stable_partition(ids, [&](int64_t id) { return id != selected; });
         for (auto id : ids)
             if (auto* tab = tabWithID(id); tab && transfer(*tab, into, into.tabs.size(), true)) ++count;
-        // In their order again, with their groups and split views.
+        // In their order again, with their groups, folders and split views.
         std::vector<int64_t> place;
         for (const auto& tab : into.strip.tabs) if (!order.Find(tab.id)) place.push_back(tab.id);
         std::vector<int64_t> pins, others;
@@ -159,13 +160,11 @@ size_t Application::mergeWindows(Window& into)
         place.insert(place.begin() + kept, pins.begin(), pins.end());
         place.insert(place.end(), others.begin(), others.end());
         into.strip.SetOrder(place);
-        for (const auto& group : order.groups) {
-            std::vector<int64_t> members;
-            for (auto id : order.Members(group.id)) if (into.findTab(id)) members.push_back(id);
-            if (members.empty()) continue;
-            into.strip.groups.push_back(group);
-            into.strip.AddToGroup(members, group.id);
-        }
+        into.strip.groups.insert(into.strip.groups.end(), order.groups.begin(), order.groups.end());
+        into.strip.folders.insert(into.strip.folders.end(), order.folders.begin(), order.folders.end());
+        for (auto& tab : into.strip.tabs)
+            if (const auto* before = order.Find(tab.id)) tab.group = before->group, tab.folder = before->folder;
+        into.strip.Normalize();
         for (auto tiling : tilings)
             if (std::ranges::all_of(tiling.Tabs(), [&](int64_t id) { return into.findTab(id); })) {
                 tiling.id = into.nextTiling++;
@@ -184,6 +183,7 @@ void Window::moveMenu(PopupMenu& menu, Tab& target)
 {
     const auto id = target.id;
     menu.add(L"Move tab to new window", [this, id] { if (auto* tab = findTab(id)) app.moveToNewWindow(*tab); }, tabs.size() > 1);
+    if (canBeSmall()) menu.add(L"Open in small window", [this, id] { if (auto* tab = findTab(id)) app.moveToSmall(*tab); });
     std::vector<Window*> others;
     for (const auto& window : app.windows) if (window->takesTabsOf(*this)) others.push_back(window.get());
     if (others.empty()) return;

@@ -1237,7 +1237,8 @@ uses it; bookmarks and history stay with `BookmarkIO`.
   `logins.json` or the newer `logins.db`. With a primary password the import
   asks for it.
 - **Falkon's** are read from its own database; those behind its master password
-  are not.
+  are not. Its history comes from there too, with the time of each page's last
+  visit, the only one it keeps.
 - **Cookies** that ran out, are partitioned or belong to a Firefox container
   are left out. Firefox's cookies that end with the session are not read.
 - **Open tabs** come from the session files: normal windows, with their order,
@@ -1255,5 +1256,6 @@ uses it; bookmarks and history stay with `BookmarkIO`.
 - On Windows: **Bookmarks › Import from another browser…** in the Summit menu
   (`windows/Import.cpp`); see [windows.md](windows.md#import-from-another-browser).
 - `tests/BrowserImportTests.cpp` reads fixtures written by Chromium 159,
-  Firefox 162 and 72, and Falkon. The Windows key formats are tested with data
+  Firefox 162 and 72, and Falkon; the import was also tried on air/OS with
+  profiles of its Firefox 161 and Falkon 23.08. The Windows key formats are tested with data
   made for the test.

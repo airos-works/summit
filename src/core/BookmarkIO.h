@@ -34,8 +34,9 @@ struct BookmarkImportOptions {
 // Recognises what path holds: a folder of bookmark files (WebPositive's
 // Bookmarks folder), Netscape bookmarks HTML (Firefox's, Chrome's or any
 // browser's export), Chrome's or Chromium's Bookmarks JSON (and the History
-// beside it), Firefox's places.sqlite (bookmarks and history) or Chrome's
-// History database.
+// beside it), Falkon's bookmarks.json (and the history in browsedata.db beside
+// it), Firefox's places.sqlite (bookmarks and history) or Chrome's History
+// database.
 bool ReadImport(const std::filesystem::path& path, const BookmarkImportOptions& options, ImportedBookmarks& imported,
     std::string& error);
 
@@ -49,6 +50,8 @@ bool ReadBookmarkDirectory(const std::filesystem::path& directory, const Bookmar
 bool ReadFirefoxPlaces(const std::filesystem::path& places, const std::string& sqliteLibrary, BookmarkNode* folder,
     std::vector<PageRecord>* history, std::string& error);
 bool ReadChromeHistory(const std::filesystem::path& historyFile, const std::string& sqliteLibrary,
+    std::vector<PageRecord>& history, std::string& error);
+bool ReadFalkonHistory(const std::filesystem::path& browseData, const std::string& sqliteLibrary,
     std::vector<PageRecord>& history, std::string& error);
 
 // The bookmarks bar as a folder marked as the toolbar, then Other Bookmarks'

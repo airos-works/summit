@@ -360,7 +360,9 @@ void Translation::answered(Tab& tab, State& state, const std::string& action, co
             if (state.active) prepare(tab);
             else fail(tab, "This page could not start translation.");
             return;
-        } else if (action == "restore") {
+        } else if (action == "settle" && result.value("active", false)) {
+            // Translated as a whole: it stays so.
+        } else if (action == "restore" || action == "settle") {
             state.active = false;
             state.epoch = result.value("epoch", uint64_t(0));
             state.phase = "offered";
@@ -549,6 +551,8 @@ void Translation::prepare(Tab& tab)
     state.phase = "downloading";
     state.message = "Preparing language files…";
     fTab = tab.id;
+    if (fText) finishText({}, "Stopped: a page is being translated.");
+    fRoute = state.from + ">" + state.to;
     state.job = prepareModels(TranslationRoute(models(), state.from, state.to));
     if (!fWork) fail(tab, "This language pair is not available for local translation.");
     else changed(tab);
@@ -572,7 +576,10 @@ bool Translation::tick()
     const auto time = now();
     if (fBusy && fDeadline && time > fDeadline) {
         if (auto* tab = tabWithID(fTab)) fail(*tab, "Local translation took too long. Please try again.");
-        else stopTranslator();
+        else {
+            stopTranslator();
+            if (fText) finishText({}, "Local translation took too long. Please try again.");
+        }
     } else if (fReady && !fBusy && fLastWork && time - fLastWork > kIdleRelease) {
         stopTranslator();
         fTab = 0;
@@ -668,6 +675,10 @@ void Translation::menu(Tab& tab, POINT screen)
     menu.add(L"&Never translate " + name, run("never"), kept, choices.never.contains(language));
     if (!site.empty()) menu.add(L"Never translate " + PopupMenu::plain(wide(site)), run("never-site"), kept, choices.neverSites.contains(site));
     menu.add(L"Offer to translate &pages", run("offer"), kept, choices.offer);
+    menu.separator();
+    menu.add(L"Translate te&xt…", [id = tab.id] {
+        if (auto* tab = tabWithID(id)) tab->window.translateText();
+    });
     menu.show(tab.window.hwnd, screen);
 }
 
@@ -732,6 +743,15 @@ void Translation::command(Tab& tab, const std::string& command, const std::strin
 
 void Translation::report(const std::string& status, const std::string& text)
 {
+    if (fText) {
+        if (status == "downloading") fText->progress(text);
+        else if (status == "ready") runText();
+        else {
+            stopTranslator();
+            finishText({}, text.empty() ? "Could not translate this text." : text);
+        }
+        return;
+    }
     auto* tab = tabWithID(fTab);
     if (!tab) return;
     auto& state = this->state(*tab);
@@ -953,13 +973,91 @@ void Translation::call(Call kind, const std::string& body)
 void Translation::result(uint64_t job, Call kind, const std::optional<std::string>& text)
 {
     if (job != fJob || !fPage) return;
-    if (!text) return report("error", "The local translator could not process this page. Please try again.");
+    if (!text) return report("error", fText ? "The local translator could not process this text. Please try again." : "The local translator could not process this page. Please try again.");
     fBusy = false;
     fDeadline = 0;
     fLastWork = now();
     if (kind == Call::Configure) {
         fReady = true;
         report("ready");
+    } else if (kind == Call::Text) {
+        const auto answer = text->size() <= kMostAnswer ? json::parse(*text, nullptr, false) : json();
+        const bool good = answer.is_object() && answer.contains("text") && answer["text"].is_string();
+        finishText(good ? answer["text"].get<std::string>() : std::string(), good ? "" : "The local translator returned incomplete text.");
     } else report("result", *text);
+}
+
+// ---- Text ----
+
+std::string Translation::target() const
+{
+    const auto language = targetOf(fApp.profile);
+    return language.empty() ? "en" : language;
+}
+
+void Translation::translateText(const std::string& text, const std::string& from, const std::string& to,
+    std::function<void(const std::string&)> progress, std::function<void(const TextResult&)> done)
+{
+    cancelText();
+    TextResult answer;
+    answer.from = from.empty() ? std::string() : PageLanguageKey(from);
+    answer.to = to.empty() ? target() : PageLanguageKey(to);
+    if (text.find_first_not_of(" \t\r\n") == std::string::npos) answer.error = "There is no text to translate.";
+    else if (text.size() > 20000) answer.error = "The text is too long to translate at once (20,000 characters at most).";
+    else if (answer.from.empty()) {
+        // The best guess, for a short text too, if there are models for it.
+        answer.from = DetectPageLanguage(text).code;
+        if (answer.from.empty() || std::ranges::none_of(models(), [&](const auto& model) { return model.from == answer.from || model.to == answer.from; }))
+            answer.error = "Could not tell which language the text is in. Choose it.";
+    }
+    if (answer.error.empty() && answer.from == answer.to) answer.error = "The text is already in " + TranslationLanguageName(answer.to) + ".";
+    const auto route = answer.error.empty() ? TranslationRoute(models(), answer.from, answer.to) : std::vector<TranslationModel>();
+    if (answer.error.empty() && route.empty())
+        answer.error = "Translation from " + TranslationLanguageName(answer.from) + " to " + TranslationLanguageName(answer.to) + " is not available.";
+    if (!answer.error.empty()) return done(answer);
+    // The translator is one: a page's work stops. A page that is done keeps
+    // its translation.
+    const auto key = answer.from + ">" + answer.to;
+    if (auto* tab = tabWithID(fTab); tab && (fBusy || this->state(*tab).phase != "translated" || fRoute != key)) {
+        cancel(*tab, false);
+        changed(*tab);
+    }
+    fTab = 0;
+    fText = std::make_unique<TextJob>(TextJob { text, answer.from, answer.to, std::move(progress), std::move(done) });
+    ensureTick();
+    if (fReady && fPage && !fBusy && fRoute == key) return runText();
+    fRoute = key;
+    prepareModels(route);
+}
+
+void Translation::cancelText()
+{
+    if (!fText) return;
+    fText.reset();
+    stopTranslator();
+}
+
+void Translation::runText()
+{
+    fBusy = true;
+    fDeadline = now() + 150 * kSecond;
+    fLastWork = now();
+    fText->progress("Translating…");
+    call(Call::Text, "summitTranslator.translateText(" + json(fText->text).dump() + ")");
+}
+
+void Translation::finishText(const std::string& translation, const std::string& error)
+{
+    if (auto job = std::move(fText)) job->done({ translation, job->from, job->to, error });
+}
+
+// The article is read from the page's text: a page that is only partly
+// translated gets its own back first. The page's script knows what is left.
+void Translation::beforeReader(Tab& tab)
+{
+    const auto* state = existing(tab);
+    if (!state || !state->active) return;
+    cancel(tab, false);
+    script(tab, "settle", "globalThis.__summitTranslation?.settle() || {}");
 }
 }

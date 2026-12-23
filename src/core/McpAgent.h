@@ -24,4 +24,18 @@ std::string ActScript(const nlohmann::json& target, const std::string& action, c
 // Whether the arguments name an element (ref, role, text or label).
 bool HasTarget(const nlohmann::json& arguments);
 nlohmann::json Target(const nlohmann::json& arguments);
+
+// How click clicks, from its arguments: "button" (left, middle, right),
+// "count" (1 to 3) and "modifiers" ("Ctrl+Shift").
+struct ClickKind {
+    enum Button { Left, Middle, Right };
+    Button button = Left;
+    int count = 1;
+    bool control = false, shift = false, alt = false, meta = false;
+    // An element's own click(), used where no real input reaches it, is this
+    // one only.
+    bool Plain() const { return button == Left && count == 1 && !control && !shift && !alt && !meta; }
+};
+// error: which value is unknown (then the answer is a plain click).
+ClickKind ClickFrom(const nlohmann::json& arguments, std::string& error);
 }

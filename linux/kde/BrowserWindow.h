@@ -505,7 +505,7 @@ private:
     void fillExtensionsList();
     void closeExtensionOptions();
     void showNotice(const QString&);
-    void showStatus(const QString& text, int milliseconds); // in the status bar
+    void showStatus(const QString& text, int milliseconds); // over the page's lower corner
     // A notice with an Undo link (Window::undoClose).
     void showUndoNotice(const QString&);
     // The shield (BrowserWindowShield.cpp, #483).
@@ -609,6 +609,9 @@ private:
     QProgressBar* m_progress = nullptr;
     QListWidget* m_suggestions = nullptr;
     QLabel* m_status = nullptr;
+    QTimer* m_messageTimer = nullptr; // runs while m_message shows
+    QString m_message;
+    void updateStatus();
     QLabel* m_tileDrop = nullptr; // "Drop to tile", over the page
     QLabel* m_containerChip = nullptr; // the selected tab's container (#528)
     QAction* m_containerChipAction = nullptr;

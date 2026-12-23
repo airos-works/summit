@@ -121,6 +121,10 @@ open windows by themselves. Web app windows can be as small as 320×240.
   downloads question, and the next start reopens its windows (#58).
 - Bookmarks, history, the bookmarks bar and the look are shared: a change in
   one window shows in all of them.
+- The list of downloads opens by itself when one starts. It then leaves the
+  keyboard with the page and goes after 5 seconds, unless the pointer is on it.
+  Command+J goes into it. Opened with its button or Command+J it has the
+  keyboard, and closes when another window is used.
 - Downloads are reported in the window whose page started them. Quitting with
   downloads running asks once, for the whole application (#729).
 - Extensions: `windows.create()` opens a real window; commands naming a tab or

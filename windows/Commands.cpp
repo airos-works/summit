@@ -1,11 +1,14 @@
 #include "Browser.h"
 #include "DeviceTabs.h"
 #include "Import.h"
+#include "LiveFolders.h"
+#include "PageTools.h"
 #include "PictureInPicture.h"
 #include "Preferences.h"
 #include "Script.h"
 #include "Translation.h"
 #include "core/Commands.h"
+#include "core/SettingsIndex.h"
 #include "core/PageLinks.h"
 #include "core/LinkPrivacy.h"
 #include "core/Shortcuts.h"
@@ -29,16 +32,19 @@ constexpr Entry entries[] = {
     { "reopen-closed-tab", UndoClose }, { "close-tab", CloseTab }, { "duplicate-tab", DuplicateTab },
     { "next-tab", NextTab }, { "previous-tab", PreviousTab }, { "undo-tabs", UndoTabs }, { "redo-tabs", RedoTabs },
     { "back", Back }, { "forward", Forward }, { "reload", Reload }, { "scroll-top", ScrollTop }, { "scroll-bottom", ScrollBottom },
-    { "focus-address", AddressBar }, { "find", Find }, { "developer-tools", Inspect },
+    { "focus-address", AddressBar }, { "find", Find }, { "find-replace", FindReplace }, { "developer-tools", Inspect },
     { "zoom-in", ZoomIn }, { "zoom-out", ZoomOut }, { "actual-size", ZoomReset }, { "bookmark", Star },
-    { "device-tabs", OtherDevicesTabs }, { "import-browser", ImportBrowser },
+    { "device-tabs", OtherDevicesTabs }, { "import-browser", ImportBrowser }, { "new-live-folder", NewLiveFolder },
+    { "new-small-window", NewSmallWindow }, { "small-window", OpenInSmallWindow },
     { "show-bookmarks", BookmarksMenu }, { "show-history", HistoryMenu }, { "clear-history", ClearHistory }, { "downloads", Downloads },
     { "extensions", ManageExtensions }, { "copy-address", CopyAddress }, { "copy-clean-link", CopyCleanLink },
     { "copy-markdown", CopyMarkdown }, { "email-page", EmailPage }, { "vertical-tabs", VerticalTabs },
     { "preferences", Preferences }, { "reader", ReaderView }, { "picture-in-picture", PopVideo }, { "media-controls", MediaMenu }, { "rename-tab", RenameTab }, { "tab-icon", TabIcon }, { "tidy-tabs", TidyTabs }, { "mute-site", MuteSite }, { "merge-windows", MergeWindows }, { "jump-to-selection", JumpToSelection }, { "find-selection", FindSelection }, { "translate-page", TranslatePage }, { "split-view", SplitView }, { "next-pane", NextPane }, { "previous-pane", PreviousPane }, { "add-search-engine", AddEngine },
 };
 
-// Copy Clean Link's lists, read when it is first used.
+}
+
+// The lists for links with tracking and redirectors, read when first used.
 const linkprivacy::Rules& linkRules()
 {
     static const auto rules = [] {
@@ -46,10 +52,10 @@ const linkprivacy::Rules& linkRules()
         lists.AddQueryFilter(builtIn(L"QUERYFILTER"));
         lists.AddQueryFilter(builtIn(L"SUMMITQUERYFILTER"));
         lists.AddCleanURLs(builtIn(L"CLEANURLS"));
+        lists.AddDebounce(builtIn(L"DEBOUNCE"));
         return lists;
     }();
     return rules;
-}
 }
 
 std::string builtIn(const wchar_t* name)
@@ -164,8 +170,11 @@ bool Window::available(std::string_view id) const
 {
     const auto* command = commands::Find(id);
     if (!command || !commands::Available(*command, { webPage(), privateMode, tor })) return false;
+    if (id == "small-window") return canBeSmall();
+    if (compact && (id == "split-view" || id == "pin-tab" || id == "rename-tab" || id == "tab-icon" || id == "group-tab" || id == "next-tab" || id == "previous-tab")) return false;
     if (id == "merge-windows") return std::ranges::any_of(app.windows, [this](auto& window) { return takesTabsOf(*window); });
     if (id == "mute-site") return canMuteSite(*tab());
+    if (id == "find-replace") return tab()->page && !tab()->popped;
     if (id == "undo-tabs") return changes.CanUndo();
     if (id == "redo-tabs") return changes.CanRedo();
     if (id == "back") return tab()->page && WKPageCanGoBack(tab()->page);
@@ -176,12 +185,17 @@ bool Window::available(std::string_view id) const
     if (id == "next-pane" || id == "previous-pane") return shownTiling();
     if (id == "extensions") return !privateMode && app.extensions;
     if (commands::IsSettings(*command)) return !preferencePageFor(commands::Section(*command)).empty();
+    if (commands::IsSetting(*command)) {
+        const auto* setting = settings::Find(commands::SettingID(*command));
+        return setting && (setting->platforms & settings::kWindows);
+    }
     return commandNumber(id) != 0;
 }
 
 void Window::runCommand(std::string_view id)
 {
-    if (id.starts_with("settings:")) showPreferences(preferencePageFor(id.substr(9)));
+    if (const auto* found = commands::Find(id); found && commands::IsSetting(*found)) showPreferences({}, commands::SettingID(*found));
+    else if (id.starts_with("settings:")) showPreferences(preferencePageFor(id.substr(9)));
     else if (auto number = commandNumber(id)) command(number);
 }
 
@@ -244,6 +258,7 @@ bool Window::pageCommand(unsigned id)
     case ReaderView: current->toggleReader(); return true;
     case PopVideo: app.pip->toggle(*current); return true;
     case TranslatePage: app.translation->translatePage(*current); return true;
+    case TranslateText: translateText(); return true;
     case TranslateMenu: {
         // Under its button, or the pointer when that is gone.
         POINT point {};
@@ -270,6 +285,7 @@ bool Window::pageCommand(unsigned id)
     case TidyTabs: tidyTabs(); return true;
     case JumpToSelection: jumpToSelection(); return true;
     case FindSelection: findSelection(); return true;
+    case FindReplace: showReplace(true); return true;
     case MergeWindows: {
         const auto count = app.mergeWindows(*this);
         showToast(!count ? std::wstring(L"There is no other window to merge.") : L"Moved " + std::to_wstring(count) + (count == 1 ? L" tab here." : L" tabs here."));
@@ -301,6 +317,12 @@ bool Window::pageCommand(unsigned id)
         return true;
     case OtherDevicesTabs: showDeviceTabs(*this); return true;
     case ImportBrowser: showImport(*this); return true;
+    case NewLiveFolder: editLiveFolder(*this); return true;
+    case NewSmallWindow: app.openSmall(privateMode && !tor); return true;
+    case OpenInSmallWindow: app.moveToSmall(*current); return true;
+    case OpenInMainWindow:
+        if (auto& home = tabHome(); &home != this) app.moveToWindow(*current, home);
+        return true;
     case EmailPage:
         if (webPage()) ShellExecuteW(hwnd, L"open", wide("mailto:?subject=" + PercentEncode(record.title) + "&body=" + PercentEncode(record.url)).c_str(),
             nullptr, nullptr, SW_SHOWNORMAL);

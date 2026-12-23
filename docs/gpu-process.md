@@ -327,6 +327,12 @@ picture stays (`WebGLRenderingContextBase::layerContentsDisplayDelegate()`).
 With the switch off the picture stays only until something configures the
 layer again, such as a change of the canvas's style or a zoom.
 
+The process can be gone before the web process hears of it. The first
+replacement then went over the old connection and failed with it, and only the
+second one held (4 of 13 kills in a VM). The replacement now drops a connection
+whose compositor has just gone (`RemoteCompositorProxyHaiku::create()`): the
+first one held in all of 18 kills, back after 0.57 to 1.24 s.
+
 With `=1` the web process paints its tiles on the CPU. Pictures and WebGL
 frames (shared bitmaps from the GPU process) are copied as they are.
 Accelerated 2D canvases are still drawn and read back in the web process, so
@@ -526,8 +532,23 @@ of one core, web process + GPU process.
 
 A video cost six to seven times the CPU because each picture was converted and
 read back in the web process (14 ms), sent as 8 MB of pixels and uploaded
-again. The next section replaces that; its cost on this computer is not
-measured yet.
+again. The next sections replace that, and with them the same computer, with
+the same air/OS (hrev60207+4608) for both modes, measured later that day (two
+runs of 8 s for each page, web process + GPU process):
+
+| Page | Off | `=1` |
+| --- | --- | --- |
+| H.264 video, 1920x1080, 30 fps (NVDEC) | 12, 12 | 11 + 4, 13 + 4 |
+| 2D canvas | 9, 9 | 14 + 4, 15 + 5 |
+
+- The video plays at 30.0 frames a second in both modes, none dropped, and the
+  canvas page at 60.0. Preparing a frame of the canvas page takes the web
+  process 1.7 to 1.9 ms, which is mostly reading the canvas back.
+- After the GPU process was killed during the video, the picture was back
+  after 0.53 s; the video went on and no frame was dropped.
+- After a made-up loss of the GL context (see below) it was back after 0.06 s
+  during the video, and after 0.06, 0.50 and 1.04 s for three losses in a row
+  on the canvas page, the last one in the web process.
 
 **Video pictures as planes.** Pictures that a decoder hands out as NV12 or
 I420, and camera and WebRTC pictures (I420), go to the GPU process as they
@@ -565,8 +586,8 @@ pictures in padded rows:
 - After the GPU process was killed, and after it was stopped for 25 s, a
   playing video went on and four paused ones came back unchanged.
 
-10-bit pictures are narrowed to NV12 by the decoder before this point. A real
-camera is not tested.
+10-bit pictures are narrowed to NV12 by the decoder before this point. Not
+tested: 10-bit video and a real camera (none was connected).
 
 **Whole pictures.** A decoder that hands out RGB (FFmpeg on the CPU) and any
 other contents that replace earlier ones, such as a canvas, use the same

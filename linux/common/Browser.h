@@ -43,6 +43,7 @@
 #include "common/Pages.h"
 #include "common/WebApps.h"
 #include "common/Passkeys.h"
+#include "common/VideoCodecs.h"
 #include "common/Vpn.h"
 #include "common/Passwords.h"
 #include "common/Protections.h"
@@ -387,6 +388,10 @@ struct PermissionPrompt {
     // "clipboard", "storage-access", "midi", "pointer-lock", ...
     std::vector<std::string> permissions;
     std::string site; // the origin's short address
+    // A frame asking for its site's cookies ("storage-access", #758): the
+    // question naming both sites, and what Allow lets the frame's site do.
+    // Empty for every other permission.
+    std::string question, detail;
     // Whether the answer may be kept for the site (#485): never in private
     // windows, nor for screen sharing and clipboard reads (Profile keeps only
     // SitePermissionNames()). The interface's "Remember" box starts unticked.
@@ -733,8 +738,11 @@ public:
     void go(const std::string& text, Tab* tab = nullptr);
     // What Enter does with typed text that is not a bookmark keyword: a
     // !bang (#624; a bookmark keyword keeps its "!word"), an address, or a
-    // search with this window's engine (private windows may have their own).
-    summit::Address resolve(const std::string& text) const;
+    // search with this window's engine (private windows may have their own,
+    // which a tab off the record uses too). tab: the one shown.
+    summit::Address resolve(const std::string& text, const Tab* tab = nullptr) const;
+    // What the address field searches with in that tab.
+    summit::SearchEngine searchEngine(const Tab* tab = nullptr) const;
     void goResolved(const std::string& url);
     std::vector<OpenTab> suggestibleTabs() const;
     std::vector<SearchEngine> searchChoices(const std::string& text) const;
@@ -1511,12 +1519,9 @@ public:
     // turned on or off.
     void vpnChanged(bool exitChanged);
     void vpnSettingsChanged();
-    // H.264 (VideoCodecs.cpp): where the system's OpenH264 is a stand-in that
-    // plays nothing and no other decoder is there, a normal window offers to
-    // install the real one, once per start.
-    void offerH264();
-    void showH264Notice();
-    void installOpenH264();
+    // Missing video codecs: what is said, and installing them.
+    VideoCodecs& videoCodecs() { return *fVideoCodecs; }
+    // A window to say something about this computer in (VideoCodecs.cpp).
     WindowDelegate* noticeWindow();
     // The network lock (#419): why loading is paused, or empty; going on
     // without the VPN (the paused page's button).
@@ -1601,6 +1606,7 @@ public:
     // Preferences › Site Permissions (#485): the saved answers, and removing one.
     struct SavedPermission {
         std::string permission, origin;
+        std::string site; // the origin as shown: "b.example on a.example" for a site pair
         bool allowed = false;
         int64_t until = 0; // seconds since the epoch; 0: until removed
     };
@@ -1649,6 +1655,10 @@ public:
     // Turns it on or off for the site of the tab's page (normal windows only:
     // the choice is kept in the profile) and loads the page again.
     void setSiteHardened(Tab&, bool on);
+    // The page's own answer for media that play by themselves (#730), none
+    // for Preferences'. Setting it loads the site's pages again.
+    std::optional<bool> siteAutoplay(const Tab&) const;
+    void setSiteAutoplay(Tab&, std::optional<bool> allowed);
     // Zoom of a tab's page (and remembered for its site in normal windows).
     void setZoom(Tab&, double zoom);
     // The tab's zoom given to its page: times its site's Page Tweaks text
@@ -2109,6 +2119,7 @@ private:
     void createPage(Tab&, WebKitWebView* related = nullptr);
     void watchSessionDownloads(WebKitNetworkSession*);
     void setUpSession(WebKitNetworkSession*);
+    void giveTrackingPrevention(WebKitNetworkSession*);
     void destroyPage(Tab&, bool keepState);
     void configurePage(Tab&);
     void removeTab(Window&, Tab&);
@@ -2385,6 +2396,7 @@ private:
     std::unique_ptr<ElementPicker> fElementPicker;
     std::unique_ptr<PictureInPicture> fPictureInPicture;
     std::unique_ptr<PageTools> fPageTools;
+    std::unique_ptr<VideoCodecs> fVideoCodecs;
     // Notification permissions: what the engine's processes know, and this
     // run's answers that were not saved (origin, allowed).
     std::map<std::string, bool> fAppliedNotificationPermissions;
@@ -2396,7 +2408,6 @@ private:
     std::unique_ptr<McpService> fMcp;
     bool fFirstRunPending = false;
     bool fFirstRunShown = false;
-    bool fH264Asked = false; // offerH264
     std::string fFirstRunSkip;
     GFileMonitor* fProfilesMonitor = nullptr;
     std::unique_ptr<WebApps> fWebApps;

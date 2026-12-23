@@ -1,5 +1,7 @@
 package works.airos.summit.browser
 
+import java.io.File
+import java.nio.file.Files
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -34,5 +36,18 @@ class DownloadsTest {
     assertFalse(private.visibleIn(privateTab = false, privateLocked = false))
     assertFalse(private.visibleIn(privateTab = true, privateLocked = true))
     assertTrue(private.visibleIn(privateTab = true, privateLocked = false))
+  }
+
+  @Test fun piecesOfEveryProfileAreFoundAndNothingElse() {
+    val cache = Files.createTempDirectory("cache").toFile()
+    try {
+      assertEquals(emptyList<File>(), Downloads.pieces(cache))
+      val pieces = listOf("downloads/1-map", "downloads/1-map.wkdownload", "Profiles/work/downloads/2-map")
+      for (path in pieces + listOf("other/1-map", "Profiles/work/other", "map"))
+        File(cache, path).apply { parentFile!!.mkdirs() }.writeText("x")
+      assertEquals(pieces.map { File(cache, it) }.toSet(), Downloads.pieces(cache).toSet())
+    } finally {
+      cache.deleteRecursively()
+    }
   }
 }

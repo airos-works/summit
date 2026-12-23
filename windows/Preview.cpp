@@ -72,7 +72,7 @@ void registerClasses()
 
 bool Window::previewClick() const
 {
-    if (GetTickCount64() - lastClick.time > 1500 || lastClick.middle || lastClick.ctrl) return false;
+    if (compact || GetTickCount64() - lastClick.time > 1500 || lastClick.middle || lastClick.ctrl) return false;
     switch (ParsePreviewClick(app.profile.tabPreferences.linkPreviewClick)) {
     case PreviewClick::Shift: return lastClick.shift && !lastClick.alt;
     case PreviewClick::Alt: return lastClick.alt && !lastClick.shift;

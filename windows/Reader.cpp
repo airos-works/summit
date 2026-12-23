@@ -1,6 +1,7 @@
 #include "Browser.h"
 #include "Menu.h"
 #include "Script.h"
+#include "Translation.h"
 #include "core/Address.h"
 #include "core/ReaderScripts.h"
 #include <nlohmann/json.hpp>
@@ -20,6 +21,8 @@ bool web(const std::string& url) { return url.starts_with("https://") || url.sta
 
 void open(Tab& tab, bool byItself)
 {
+    // A restore sent now runs before the extraction.
+    tab.window.app.translation->beforeReader(tab);
     static const auto extraction = MakeReaderExtractScript(builtIn(L"READABILITY"), builtIn(L"PURIFY"), builtIn(L"READEREXTRACT"));
     askWorld(tab, kWorld, extraction, [visit = tab.visit, byItself](Tab& tab, std::optional<std::string> answer) {
         if (tab.visit != visit || tab.readerActive) return;

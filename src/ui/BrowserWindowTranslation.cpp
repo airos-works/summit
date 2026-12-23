@@ -85,6 +85,14 @@ void BrowserWindow::RestoreTranslation(Tab& tab)
     tab.translation.dismissed = false;
     TranslationScript(tab, "restore", "globalThis.__summitTranslation?.restore() || {}");
 }
+// Reader view takes the article from the page's text: a page translated only in
+// part gets its own text back first. The page's script knows what is left.
+void BrowserWindow::SettleTranslation(Tab& tab)
+{
+    if (!tab.translation.active) return;
+    CancelTranslation(tab, false);
+    TranslationScript(tab, "settle", "globalThis.__summitTranslation?.settle() || {}");
+}
 void BrowserWindow::PrepareTranslation(Tab& tab)
 {
     if (fTranslationTab && fTranslationTab != tab.id) {
@@ -225,7 +233,9 @@ bool BrowserWindow::TranslationResult(const BMessage& message)
             state.epoch = result.at("epoch").get<uint64>(); state.active = result.value("active", false);
             if (!state.active) { fail("This page could not start translation."); return true; }
             PrepareTranslation(*tab); return true;
-        } else if (action == "restore") {
+        } else if (action == "settle" && result.value("active", false)) {
+            // Translated as a whole: it stays so.
+        } else if (action == "restore" || action == "settle") {
             state.active = false; state.epoch = result.value("epoch", uint64(0));
             state.phase = "offered"; state.message.clear(); state.dismissed = true;
         } else if (action == "collect") {

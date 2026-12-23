@@ -6,6 +6,7 @@
 // hardened mode, staying signed in when Summit clears data on quit, and
 // Forget This Site.
 #include "BrowserWindow.h"
+#include "core/ExtensionPrivacy.h"
 #include "NavigationIcon.h"
 
 #include <QPlainTextEdit>
@@ -58,7 +59,7 @@ QString Summary(Tab& tab, const std::string& site)
         summary = QStringLiteral("Compatibility mode: nothing is blocked and no extension runs on this site.");
     else if (choices.shields.off)
         summary = QStringLiteral("Shields are down: nothing is blocked on this site.");
-    else if (profile.contentBlocking == "off")
+    else if (summit::ContentBlockingInForce(profile, tab.isPrivate()) == "off")
         summary = QStringLiteral("Blocking trackers and ads is off in Preferences.");
     else if (!browser().protections().blockerAvailable())
         summary = QStringLiteral("The blocker is off (SUMMIT_CONTENT_BLOCKER=0).");
@@ -242,9 +243,9 @@ void BrowserWindow::showShieldPanel()
     cookies->addItem(QStringLiteral("Block"), -1);
     cookies->addItem(QStringLiteral("Allow"), 1);
     cookies->setCurrentIndex(choices.crossSiteCookies ? 1 : 0);
-    cookies->setToolTip(profile.preventCrossSiteTracking
+    cookies->setToolTip(summit::PreventCrossSiteTrackingInForce(profile, tab->isPrivate())
         ? QStringLiteral("Allow: what its pages embed keeps its cookies (some sign-ins need it).")
-        : QStringLiteral("Allowed everywhere: Prevent cross-site tracking is off in Preferences."));
+        : QStringLiteral("Allowed everywhere: Prevent cross-site tracking is off."));
     cookiesLayout->addWidget(cookies, 1);
     layout->addWidget(cookiesRow);
     dependent.push_back(cookiesRow);
@@ -374,6 +375,28 @@ void BrowserWindow::showShieldPanel()
     fontsLayout->addWidget(fonts, 1);
     layout->addWidget(fontsRow);
     connect(fonts, &QComboBox::currentIndexChanged, panel, [fonts, change](int) { change("web-fonts", fonts->currentData().toInt()); });
+    // #730: the answer of this page's address, before Preferences' one.
+    auto* autoplayRow = new QWidget(panel);
+    auto* autoplayLayout = new QHBoxLayout(autoplayRow);
+    autoplayLayout->setContentsMargins(0, 0, 0, 0);
+    autoplayLayout->addWidget(new QLabel(QStringLiteral("Media that play by themselves:"), autoplayRow));
+    auto* autoplay = new QComboBox(autoplayRow);
+    autoplay->addItems({ profile.autoplay == "allow" ? QStringLiteral("Default (Allow)")
+            : profile.autoplay == "block" ? QStringLiteral("Default (Block)") : QStringLiteral("Default (Only without sound)"),
+        QStringLiteral("Allow"), QStringLiteral("Block") });
+    const auto autoplayAnswer = browser().siteAutoplay(*tab);
+    autoplay->setCurrentIndex(!autoplayAnswer ? 0 : *autoplayAnswer ? 1 : 2);
+    autoplayRow->setEnabled(!tab->unrecorded());
+    autoplayLayout->addWidget(autoplay, 1);
+    layout->addWidget(autoplayRow);
+    connect(autoplay, &QComboBox::currentIndexChanged, panel, [id](int index) {
+        for (auto& window : browser().windows()) {
+            if (Tab* tab = window->find(id)) {
+                browser().setSiteAutoplay(*tab, index > 0 ? std::optional(index == 1) : std::nullopt);
+                break;
+            }
+        }
+    });
     auto* reader = new QCheckBox(QStringLiteral("Always use Reader on this site"), panel);
     reader->setChecked(choices.shields.readerAlways);
     layout->addWidget(reader);

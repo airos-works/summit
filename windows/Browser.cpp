@@ -1,5 +1,7 @@
 #include "Browser.h"
 #include "DeviceTabs.h"
+#include "LiveFolders.h"
+#include "PageTools.h"
 #include "Palette.h"
 #include "Preferences.h"
 #include "core/Bangs.h"
@@ -8,6 +10,7 @@
 #include "Sync.h"
 #include "Translation.h"
 #include "MainThread.h"
+#include "Mcp.h"
 #include "SinceLastVisit.h"
 #include "core/ContentBlockerService.h"
 #include "core/ExtensionPrivacy.h"
@@ -15,7 +18,9 @@
 #include "core/UpdateCheck.h"
 #include "ui/PageScripts.h"
 #include "PictureInPicture.h"
+#include "ReplaceBar.h"
 #include "MediaPanel.h"
+#include "GroupPanel.h"
 #include "TabCards.h"
 #include <commctrl.h>
 #include <ctime>
@@ -205,7 +210,7 @@ static void protectedMedia(WKScriptMessageRef message, WKCompletionListenerRef l
             }
 }
 
-void installPageScripts(WKUserContentControllerRef controller)
+void installPageScripts(WKUserContentControllerRef controller, PageKind kind)
 {
     auto source = adopt(WKStringCreateWithUTF8CString(kDrmScript));
     auto script = adopt(WKUserScriptCreateWithSource(source.get(), kWKInjectAtDocumentStart, false));
@@ -214,6 +219,7 @@ void installPageScripts(WKUserContentControllerRef controller)
         protectedMedia, nullptr);
     PictureInPicture::install(controller);
     Window::installUndoKeys(controller);
+    if (auto* app = Application::shared; app && app->tools) app->tools->install(controller, kind);
 }
 
 // With only a software rasterizer, uploading a full-size video frame
@@ -289,6 +295,7 @@ Application::Application()
     startBlocker();
     // Before WinSync: its content controller carries Since Last Visit's script.
     if (writable) sinceLastVisit = std::make_unique<WinSinceLastVisit>(*this);
+    tools = std::make_unique<PageTools>(*this);
     if (writable) sync = std::make_unique<WinSync>(*this);
     if (writable) extensions = std::make_unique<WinExtensions>(*this);
     if (startup.entry) startup.services = startup.now();
@@ -307,6 +314,7 @@ void Application::setSyncTimer(UINT interval)
 
 Application::~Application()
 {
+    mcp.reset();
     cleanUpDownloads();
     removeNotification();
     ContentBlockerService::Shared().Stop();
@@ -316,6 +324,7 @@ Application::~Application()
     if (syncTimer) KillTimer(nullptr, syncTimer);
     if (heldTimer) KillTimer(nullptr, heldTimer);
     windows.clear();
+    live.reset();
     pip.reset();
     translation.reset();
     extensions.reset();
@@ -392,16 +401,18 @@ Owned<WKPageConfigurationRef> Application::configuration(bool privateMode, bool 
     WKPageConfigurationSetPreferences(config.get(), torMode ? torPreferences.get() : privateMode ? privatePreferences.get() : preferences.get());
     if (sync && !privateMode) sync->configure(config.get());
     else {
-        if (!pageScripts) {
-            pageScripts = adopt(WKUserContentControllerCreate());
-            installPageScripts(pageScripts.get());
+        const auto kind = torMode ? PageKind::Tor : privateMode ? PageKind::Private : PageKind::Ordinary;
+        auto& scripts = pageScripts[size_t(kind)];
+        if (!scripts) {
+            scripts = adopt(WKUserContentControllerCreate());
+            installPageScripts(scripts.get(), kind);
         }
-        WKPageConfigurationSetUserContentController(config.get(), pageScripts.get());
+        WKPageConfigurationSetUserContentController(config.get(), scripts.get());
     }
     return config;
 }
 
-Window* Application::open(bool privateMode, const WindowSession* session, bool torMode)
+Window* Application::open(bool privateMode, const WindowSession* session, bool torMode, bool compact)
 {
     // tor connects while the window opens.
     if (torMode) startTor();
@@ -421,7 +432,7 @@ Window* Application::open(bool privateMode, const WindowSession* session, bool t
             if (startup.entry) startup.networkProcess = startup.now();
         }
     }
-    auto window = std::make_unique<Window>(*this, privateMode, torMode);
+    auto window = std::make_unique<Window>(*this, privateMode, torMode, compact);
     auto* result = window.get();
     windows.push_back(std::move(window));
     if (result->privateMode) ContentBlockerService::Shared().SetPrivateSessions(true);
@@ -430,7 +441,7 @@ Window* Application::open(bool privateMode, const WindowSession* session, bool t
         if (torMode && tor && std::ranges::none_of(windows, [](auto& w) { return w->tor; })) tor->stop();
         return nullptr;
     }
-    if (!result->privateMode) openSentTabs(*this, result);
+    if (!result->privateMode && !compact) openSentTabs(*this, result);
     return result;
 }
 
@@ -547,7 +558,7 @@ void Application::save()
     if (!writable || restoring) return;
     std::vector<WindowSession> sessions;
     for (const auto& window : windows)
-        if (!window->privateMode && !window->closing && !window->tabs.empty())
+        if (!window->privateMode && !window->compact && !window->closing && !window->tabs.empty())
             sessions.push_back(window->session());
     if (!profile.restoreSession) profile.windows.clear();
     else if (!sessions.empty()) profile.windows = std::move(sessions);
@@ -613,6 +624,9 @@ int Application::run(std::wstring_view argument)
         }
     }
     startWith(*last, true);
+    // Where a rule or the setting sends it, once there is a window.
+    std::string outside;
+    if (!url.empty() && !profile.linkRouting.Empty()) outside = std::exchange(url, {});
     // A link a tab of another window shows already: that window comes up.
     HWND showing = nullptr;
     if (auto* window = url.empty() ? nullptr : switchToOpenTab(url, nullptr)) {
@@ -633,8 +647,10 @@ int Application::run(std::wstring_view argument)
     }
     pip = std::make_unique<PictureInPicture>(*this);
     translation = std::make_unique<Translation>(*this);
+    live = std::make_unique<LiveFolders>(*this);
     if (!open(false, last) && windows.empty()) throw std::runtime_error("Unable to open Summit.");
     if (showing) SetForegroundWindow(showing);
+    if (!outside.empty() && !routeOutside(outside)) openOutside(*windows.back(), outside);
     // The pages to open at every start load behind the shown one.
     if (!(profile.restoreSession && profile.startUnloaded))
         for (const auto& tab : windows.back()->tabs)
@@ -650,6 +666,8 @@ int Application::run(std::wstring_view argument)
     if (sync) setSyncTimer(USER_TIMER_MINIMUM);
     openSentTabs(*this);
     schedule();
+    mcp = std::make_unique<McpService>(*this);
+    if (profile.mcpEnabled) mcp->apply();
     updateTimer = SetTimer(nullptr, 0, UpdateCheckDelaySeconds(true) * 1000, [](HWND, UINT, UINT_PTR, DWORD) {
         if (application) application->check();
     });
@@ -657,7 +675,8 @@ int Application::run(std::wstring_view argument)
         if (!message->hwnd) return false;
         if (preferencesMessage(*message)) return true;
         if (application->pip && application->pip->key(*message)) return true;
-        if (MediaPanel::key(*message) || TabCard::key(*message)) return true;
+        if (MediaPanel::key(*message) || TabCard::key(*message) || GroupPanel::key(*message)) return true;
+        if (ReplaceBar::owns(message->hwnd)) return ReplaceBar::key(*message);
         auto root = GetAncestor(message->hwnd, GA_ROOT);
         for (const auto& window : application->windows)
             if (window->hwnd == root || window->palette->list == root || (window->preview.frame && window->preview.frame == root)) return window->handle(*message);

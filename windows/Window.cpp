@@ -1,11 +1,16 @@
 #include "SinceLastVisit.h"
 #include "Browser.h"
+#include "Mcp.h"
+#include "Preferences.h"
+#include "PageTools.h"
 #include "PictureInPicture.h"
 #include "MediaPanel.h"
+#include "GroupPanel.h"
 #include "TabCards.h"
 #include "Palette.h"
 #include "core/Shortcuts.h"
 #include "Extensions.h"
+#include "LiveFolders.h"
 #include "Sync.h"
 #include "Translation.h"
 #include "Menu.h"
@@ -18,6 +23,7 @@
 #include <shlobj.h>
 #include <windowsx.h>
 #include <wtsapi32.h>
+#include "ReplaceBar.h"
 #include <WebKit/WKFindOptions.h>
 #include <WebKit/WKInspector.h>
 
@@ -63,8 +69,8 @@ static void fitWindow(HWND hwnd, bool fullscreen = false)
             SWP_NOZORDER | SWP_NOACTIVATE);
 }
 
-Window::Window(Application& owner, bool priv, bool torMode)
-    : app(owner), privateMode(priv || torMode), tor(torMode)
+Window::Window(Application& owner, bool priv, bool torMode, bool compact)
+    : app(owner), privateMode(priv || torMode), tor(torMode), compact(compact)
 {
 }
 
@@ -77,10 +83,17 @@ Window::~Window()
 bool Window::create(const WindowSession* session)
 {
     dpi = GetDpiForSystem();
-    int width = std::min(px(1260), GetSystemMetrics(SM_CXSCREEN) * 9 / 10);
-    int height = std::min(px(860), GetSystemMetrics(SM_CYSCREEN) * 9 / 10);
+    const auto size = [this] {
+        SIZE first { std::min<LONG>(px(1260), GetSystemMetrics(SM_CXSCREEN) * 9 / 10), std::min<LONG>(px(860), GetSystemMetrics(SM_CYSCREEN) * 9 / 10) };
+        return compact ? SIZE { std::min<LONG>(px(520), first.cx), std::min<LONG>(px(720), first.cy) } : first;
+    };
+    const auto first = size();
     if (!CreateWindowExW(0, windowClass, L"Summit", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
-            CW_USEDEFAULT, 0, width, height, nullptr, nullptr, GetModuleHandleW(nullptr), this)) return false;
+            CW_USEDEFAULT, 0, first.cx, first.cy, nullptr, nullptr, GetModuleHandleW(nullptr), this)) return false;
+    // The system's scale is the one Summit started with. The window's own
+    // differs after a change of the scale, or on another screen.
+    if (const auto real = size(); real.cx != first.cx || real.cy != first.cy)
+        SetWindowPos(hwnd, nullptr, 0, 0, real.cx, real.cy, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
     // Check the saved coordinates before converting and subtracting LONGs.
     if (session && session->HasFrame() && std::ranges::all_of(session->frame,
             [](double value) { return value > LONG_MIN / 2 && value < LONG_MAX / 2; })) {
@@ -196,6 +209,16 @@ void Window::insertTab(std::unique_ptr<Tab> created, Tab* opener)
 
 void Window::open(PageRecord data, bool activate, WKPageConfigurationRef config, Tab* opener)
 {
+    if (compact && !tabs.empty()) {
+        if (auto& home = tabHome(); &home != this) {
+            home.open(std::move(data), activate, config, opener);
+            if (activate) {
+                if (IsIconic(home.hwnd)) ShowWindow(home.hwnd, SW_RESTORE);
+                SetForegroundWindow(home.hwnd);
+            }
+            return;
+        }
+    }
     auto created = std::make_unique<Tab>(*this, std::move(data));
     auto* added = created.get();
     insertTab(std::move(created), opener);
@@ -207,6 +230,7 @@ void Window::open(PageRecord data, bool activate, WKPageConfigurationRef config,
         layout();
         invalidate();
     }
+    dropBlank();
     if (!privateMode) app.schedule();
 }
 
@@ -217,8 +241,10 @@ void Window::select(size_t index)
     if (tab() && index != active) {
         tab()->lastUsed = TabUseNow();
         if (fullscreenTab) toggleFullscreen();
-        if (finding) showFind(false);
+        closeFind();
     }
+    hideSearchButton();
+    showBars();
     if (preview.frame && tabs[index]->id != preview.source) closePreview();
     active = index;
     editing = false;
@@ -229,7 +255,6 @@ void Window::select(size_t index)
     closeCard();
     if (tab()->selections.size() < 100) tab()->selections.push_back(TabUseNow());
     openerReturn.Selected(tab()->id);
-    if (const auto* group = strip.FindGroup(strip.Find(tab()->id)->group)) strip.SetCollapsed(group->id, false);
     focusKey = leftKey = 0;
     revealSelected = true;
     layout();
@@ -246,6 +271,9 @@ void Window::select(size_t index)
     if (selected->popped && !drag.key) app.pip->end();
     showPages();
     if (app.extensions) app.extensions->changed(*this);
+    // Hiding the other page can give the address field the focus: it still has
+    // that page's address then.
+    editing = false;
     chrome();
     if (!selected->page) focusAddress();
     else SetFocus(selected->keys());
@@ -274,7 +302,7 @@ void Window::close(Tab* target)
 void Window::navigate(std::string url)
 {
     dismiss();
-    if (finding) showFind(false);
+    closeFind();
     if (url == "summit:history") { showHistory(); return; }
     if (url == "summit:bookmarks") { menu(BookmarksMenu); return; }
     if (url.starts_with("summit:") && url != "summit:home") {
@@ -306,6 +334,7 @@ summit::Address Window::resolve(const std::string& text) const
 void Window::focusAddress()
 {
     if (fullscreen) toggleFullscreen();
+    showBars();
     editing = true;
     SetFocus(address);
     SendMessageW(address, EM_SETSEL, 0, -1);
@@ -335,6 +364,9 @@ void Window::leaveAddress()
 void Window::showFind(bool on)
 {
     if (on && !tab()->page) return;
+    showBars();
+    hideSearchButton();
+    if (on) showReplace(false);
     finding = on;
     if (on && fullscreen) toggleFullscreen();
     ShowWindow(find, on ? SW_SHOW : SW_HIDE);
@@ -347,6 +379,12 @@ void Window::showFind(bool on)
         SetFocus(tab()->keys());
     }
     invalidate();
+}
+
+void Window::closeFind()
+{
+    if (finding) showFind(false);
+    showReplace(false);
 }
 
 void Window::findText(bool backwards)
@@ -379,7 +417,7 @@ bool Window::pageFullscreen(Tab& requester, bool enter)
         return true;
     }
     if (closing || minimized || tab() != &requester || GetForegroundWindow() != hwnd) return false;
-    if (finding) showFind(false);
+    closeFind();
     if (!fullscreen) toggleFullscreen();
     fullscreenTab = &requester;
     hideFullscreenHint();
@@ -407,6 +445,8 @@ void Window::toggleFullscreen()
         if (page) WKPageRequestExitFullScreen(page);
     }
     hideFullscreenHint();
+    showBars();
+    hideSearchButton();
     fullscreen = !fullscreen;
     if (fullscreen) {
         dismiss();
@@ -433,6 +473,28 @@ void Window::command(unsigned id)
     if (!tab() || closing) return;
     auto page = tab()->page;
     auto& profile = app.profile;
+    hideSearchButton();
+    // What opens at the bars, or shows there, brings them back.
+    if (lift && (id == Star || id == Menu || id == TabList || id == BookmarksMenu || id == HistoryMenu || id == ExtensionMenu || id == TorMenu || id == TranslateMenu)) showBars();
+    if (compact)
+        switch (id) {
+        // For the tabs of the browser window.
+        case UndoClose: case TabList: case VerticalTabs: case SidebarCollapse: case TidyTabs:
+        case SortBySite: case SortByTitle: case MergeWindows: case UndoTabs: case RedoTabs: case NewLiveFolder:
+            if (auto& home = tabHome(); &home != this) {
+                SetForegroundWindow(home.hwnd);
+                home.command(id);
+            }
+            return;
+        // It has no strip for these.
+        case PinTab: case GroupTab: case MoveTabBack: case MoveTabForward: case SplitView: case RenameTab: case TabIcon:
+        case CloseDuplicateTabs: case UnloadOtherTabs: case NextTab: case PreviousTab: case OpenInSmallWindow: return;
+        case TabToNewWindow: id = OpenInMainWindow; break;
+        case FocusStrip:
+            if (tab()->child) SetFocus(tab()->keys());
+            else focusAddress();
+            return;
+        }
     switch (id) {
     case Back: if (page && WKPageCanGoBack(page)) WKPageGoBack(page); break;
     case Forward: if (page && WKPageCanGoForward(page)) WKPageGoForward(page); break;
@@ -513,6 +575,8 @@ void Window::command(unsigned id)
         break;
     }
     case DismissToast: hideToast(); break;
+    case RemoteControl: showPreferences("developer"); break;
+    case StopAgent: if (app.mcp) app.mcp->stop(*tab()); break;
     case FocusStrip: focusChrome(true, tab()->id); break;
     case AddressBar: focusAddress(); break;
     case OpenFile: {
@@ -605,6 +669,8 @@ void Window::command(unsigned id)
             L"Filter lists refresh on each list’s schedule. Summit gets signed lists from github.com. "
             L"Publishers supply lists without a hosted copy and fallback downloads. "
             L"Set Block ads and trackers to Off in Preferences to stop these in regular windows. Private windows still use protection.\n\n"
+            L"Live folders ask GitHub, or the GitLab server you gave, every five minutes while the folder shows, with your sign-in there. "
+            L"Remove the folder in the vertical tabs to stop.\n\n"
             L"When you translate a page in a language for the first time, its language files come from Mozilla. "
             L"The page’s text stays on this computer.\n\n"
             L"If you connect a Sync vault, Summit checks the storage provider you chose for encrypted changes. "
@@ -667,6 +733,13 @@ void Window::command(unsigned id)
 bool Window::handle(MSG& msg)
 {
     if (!tab() || closing) return false;
+    if (lift) barsPointer(msg);
+    if (searchButton && msg.hwnd != searchButton) {
+        const bool pressed = msg.message == WM_LBUTTONDOWN || msg.message == WM_RBUTTONDOWN || msg.message == WM_MBUTTONDOWN || msg.message == WM_NCLBUTTONDOWN || msg.message == WM_POINTERDOWN;
+        const bool key = (msg.message == WM_KEYDOWN || msg.message == WM_SYSKEYDOWN) && (msg.wParam == VK_ESCAPE || msg.wParam == VK_APPS || msg.wParam == VK_F10);
+        if (pressed || key) hideSearchButton();
+        if (key && msg.wParam == VK_ESCAPE) return true;
+    }
     if (msg.message == WM_LBUTTONUP || msg.message == WM_MBUTTONUP)
         lastClick = { GetTickCount64(), msg.message == WM_MBUTTONUP, GetKeyState(VK_CONTROL) < 0, GetKeyState(VK_SHIFT) < 0, GetKeyState(VK_MENU) < 0 };
     // A click in another pane goes to it, and then to its page.
@@ -677,6 +750,7 @@ bool Window::handle(MSG& msg)
                     selectTab(id);
                     break;
                 }
+    if (msg.message == WM_LBUTTONUP || msg.message == WM_MBUTTONUP || msg.message == WM_KEYDOWN) lastInput = GetTickCount64();
     if (cycleKey(msg) || mouseKey(msg)) return true;
     if (previewKey(msg)) return true;
     if (preview.frame && GetAncestor(msg.hwnd, GA_ROOT) == preview.frame && msg.message != WM_KEYDOWN && msg.message != WM_SYSKEYDOWN) return false;
@@ -692,6 +766,7 @@ bool Window::handle(MSG& msg)
     unsigned key = unsigned(msg.wParam), id = 0;
     if (ctrl && GetKeyState(VK_RMENU) < 0) return false; // AltGr
     if (msg.hwnd == hwnd && focusKey && !ctrl && chromeKey(key, shift)) return true;
+    if (liveList && liveList->key(msg)) return true;
     // The registry's commands, with the keys the profile gives them.
     if (ctrl)
         if (auto number = commandNumber(shortcuts::CommandWith(app.profile.shortcuts, pressedKeys(msg)))) {
@@ -825,6 +900,7 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
         // A locked session shows none of the windows (#619, #692).
         WTSRegisterSessionNotification(hwnd, NOTIFY_FOR_THIS_SESSION);
         app.watchCoverage();
+        if (app.live) app.live->attach(*this);
         return 0;
     case WM_WTSSESSION_CHANGE:
         if (w == WTS_SESSION_LOCK || w == WTS_SESSION_UNLOCK) {
@@ -833,9 +909,11 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
         }
         return 0;
     case WM_GETMINMAXINFO:
-        reinterpret_cast<MINMAXINFO*>(l)->ptMinTrackSize = { px(500), px(280) };
+        reinterpret_cast<MINMAXINFO*>(l)->ptMinTrackSize = { px(compact ? 360 : 500), px(280) };
         return 0;
     case WM_DPICHANGED: {
+        showBars();
+        hideSearchButton();
         dpi = HIWORD(w);
         theme();
         RECT frame = *reinterpret_cast<RECT*>(l);
@@ -884,7 +962,9 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
             invalidate();
         }
         if (w == cleanUpTimer) cleanUp();
+        if (w == slideTimer) stepBars();
         if (w == cardTimer) cardDue();
+        else if (w == panelTimer) panelDue();
         if (w == cycleTimer) cycleDue();
         if (w == Tab::captureTimer) {
             KillTimer(hwnd, Tab::captureTimer);
@@ -897,6 +977,7 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
         break;
     case WM_SIZE:
         if (!address || closing) break;
+        hideSearchButton();
         if (minimized != (w == SIZE_MINIMIZED)) {
             minimized = w == SIZE_MINIMIZED;
             showPages();
@@ -905,6 +986,7 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
         return 0;
     case WM_MOVE:
         dismiss();
+        hideSearchButton();
         layoutPreview();
         break;
     case WM_EXITSIZEMOVE:
@@ -923,9 +1005,15 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
     case WM_ACTIVATE:
         if (!LOWORD(w)) {
             dismiss();
+            // The find or replace bar has the keyboard again with the window.
+            const auto focus = GetFocus();
+            leftControl = focus == find || ReplaceBar::owns(focus) ? focus : nullptr;
+            // A screen reader that presses it may activate it first.
+            if (!searchButton || reinterpret_cast<HWND>(l) != searchButton) hideSearchButton();
             endCycle(true);
             // Its own buttons take the focus for a moment.
             if (card && !card->focused() && reinterpret_cast<HWND>(l) != card->hwnd()) closeCard();
+            if (panel && !panel->focused() && reinterpret_cast<HWND>(l) != panel->hwnd()) closePanel();
         }
         else app.checkProxy();
         if (app.extensions) app.extensions->changed(*this);
@@ -942,7 +1030,11 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
         if (reinterpret_cast<HWND>(l) != hwnd) endSplitter();
         if (reinterpret_cast<HWND>(l) != hwnd && gesture.strokes.Active()) endGesture();
         return 0;
+    case WM_NOTIFY:
+        if (LRESULT result = 0; liveList && l && liveList->notify(*reinterpret_cast<NMHDR*>(l), result)) return result;
+        break;
     case WM_CONTEXTMENU:
+        if (liveList && liveList->menu(reinterpret_cast<HWND>(w), { GET_X_LPARAM(l), GET_Y_LPARAM(l) })) return 0;
         if (focusKey && focusInStrip && reinterpret_cast<HWND>(w) == hwnd) {
             for (const auto& item : stripItems) {
                 if (item.key != focusKey) continue;
@@ -962,6 +1054,10 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
             return 0;
         }
         if (focusKey || (tab() && tab()->popped)) return 0;
+        if (const auto control = std::exchange(leftControl, nullptr); control && IsWindowVisible(control) && IsWindowEnabled(control)) {
+            SetFocus(control);
+            return 0;
+        }
         if (tab()) SetFocus(tab()->child && !tab()->failed && !editing ? tab()->child : address);
         return 0;
     case WM_ERASEBKGND: return 1;
@@ -986,7 +1082,7 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
     case WM_COMMAND:
         if (reinterpret_cast<HWND>(l) == address) {
             switch (HIWORD(w)) {
-            case EN_SETFOCUS: editing = true; invalidate(); break;
+            case EN_SETFOCUS: showBars(); editing = true; invalidate(); break;
             case EN_KILLFOCUS:
                 editing = false;
                 dismiss();
@@ -1061,20 +1157,18 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
     case WM_COPYDATA: {
         auto data = reinterpret_cast<COPYDATASTRUCT*>(l);
         if (!data || data->dwData != 1 || data->cbData > 65534 || data->cbData % 2 || !tab() || closing) return FALSE;
-        auto* target = this;
-        if (privateMode) {
-            auto it = std::ranges::find_if(app.windows, [](auto& item) { return !item->privateMode; });
-            target = it == app.windows.end() ? app.open(false) : it->get();
+        std::string url;
+        if (data->cbData) {
+            url = externalURL({ static_cast<const wchar_t*>(data->lpData), data->cbData / sizeof(wchar_t) });
+            if (url.empty()) return FALSE;
+            if (app.routeOutside(url)) return TRUE;
         }
+        auto* target = privateMode || compact ? app.outsideWindow() : this;
         if (!target) return FALSE;
         if (IsIconic(target->hwnd)) ShowWindow(target->hwnd, SW_RESTORE);
         SetForegroundWindow(target->hwnd);
-        if (!data->cbData) target->open();
-        else {
-            auto url = externalURL({ static_cast<const wchar_t*>(data->lpData), data->cbData / sizeof(wchar_t) });
-            if (url.empty()) return FALSE;
-            app.openOutside(*target, url);
-        }
+        if (url.empty()) target->open();
+        else app.openOutside(*target, url);
         return TRUE;
     }
     case refreshPage:
@@ -1116,6 +1210,7 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
         if (app.extensions) app.extensions->closed(*this);
         fullscreenTab = nullptr;
         hideFullscreenHint();
+        hideSearchButton();
         hideDropPanel();
         media.reset();
         card.reset();

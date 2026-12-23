@@ -285,7 +285,12 @@ int main()
         CHECK(DownloadStatusText(status) == "File moved or missing");
         status.state = DownloadStatus::State::Failed;
         status.error = "Connection reset";
+        CHECK(DownloadStatusText(status) == "Failed at 3.0 MiB — Connection reset");
+        status.expected = 15 * 1024 * 1024;
+        CHECK(DownloadStatusText(status) == "Failed at 3.0 of 15.0 MiB — Connection reset");
+        status.received = 0;
         CHECK(DownloadStatusText(status) == "Failed — Connection reset");
+        status.received = 3 * 1024 * 1024;
         status.reconnecting = true;
         status.expected = 15 * 1024 * 1024;
         CHECK(DownloadStatusText(status) == "Connection lost, reconnecting — 3.0 of 15.0 MiB");

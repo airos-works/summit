@@ -7,6 +7,7 @@
 #include "core/BrowserImportParts.h"
 #include "core/ImportDatabase.h"
 #include "core/LinkPrivacy.h"
+#include "core/EngineCookies.h"
 #include "core/Profile.h"
 #include "TestPosix.h"
 #include <nlohmann/json.hpp>
@@ -331,6 +332,17 @@ static void FalkonTests(const fs::path& fixtures, const fs::path& work)
     CHECK(got.cookies.size() == 3 && FindCookie(got, ".shop.example", "wide") && FindCookie(got, ".shop.example", "wide")->value == "all");
     CHECK(got.windows.size() == 1 && got.windows[0].tabs.size() == 2 && got.windows[0].selected == 1 && got.windows[0].tabs[1].title == "news.example /second?q=1 ä");
     CHECK(got.notes.size() == 1 && got.notes[0] == "1 password from Falkon was not imported: Falkon’s master password protects it. Export it in Falkon’s password manager.");
+    // Its history is in the same database, beside the bookmarks.
+    WriteText(falkon->folder / "bookmarks.json", R"({"roots":{"bookmark_bar":{"children":[{"type":"url","name":"Shop","url":"http://shop.example/"}],"name":"bar","type":"folder"}}})");
+    summit::BookmarkImportOptions options;
+    options.sqliteLibrary = kLibrary;
+    summit::ImportedBookmarks imported;
+    std::string error;
+    CHECK(summit::ReadImport(falkon->folder / "bookmarks.json", options, imported, error) && imported.source == "Falkon" && imported.bookmarks.children.size() == 1);
+    CHECK(imported.history.size() == 2 && imported.history[0].url == "http://news.example:8099/second?q=1" && imported.history[0].title == "news.example /second?q=1 ä"
+        && imported.history[0].visited == 1797898753 && imported.history[0].visits == 1 && imported.history[0].visitTimes == std::vector<int64_t>{1797898753044000});
+    options.history = false;
+    CHECK(summit::ReadImport(falkon->folder / "bookmarks.json", options, imported, error) && imported.history.empty());
 }
 
 static void DiscoveryTests(const fs::path& work)
@@ -514,6 +526,17 @@ static void CookieJar(const fs::path& work)
             "old|theirs|a.test|/|4102444800000|9|0|1|1|0|1\nquote'; DROP TABLE Cookie; --|v'\"1|.a.test|/|0|33|1|0|1|2|1\n");
     }
     CHECK(run("UPDATE Cookie SET value = 'x' WHERE name = 'n449'"));
+    // What the engine would send (core/EngineCookies.h).
+    CHECK(run("DELETE FROM Cookie; INSERT INTO Cookie (name, value, domain, path, expires, size, session, secure, partitionkey) VALUES "
+        "('host', '1', 'www.shop.test', '/', 99999999999000, 5, 0, 0, ''), ('wide', '2', '.shop.test', '/', 0, 5, 1, 0, ''), ('deep', '3', '.shop.test', '/a/b', 99999999999000, 5, 0, 0, ''), "
+        "('locked', '4', '.www.shop.test', '/', 99999999999000, 5, 0, 1, ''), ('late', '5', '.shop.test', '/', 1000, 5, 0, 0, ''), ('other', '6', 'shop.test', '/', 99999999999000, 5, 0, 0, ''), "
+        "('part', '7', '.shop.test', '/', 99999999999000, 5, 0, 0, 'https://x.test'), ('bad', 'a;b', '.shop.test', '/', 99999999999000, 5, 0, 0, ''), ('evil', '8', 'notshop.test', '/', 99999999999000, 5, 0, 0, '')"));
+    std::string header;
+    CHECK(summit::CookieHeader(path, "https://WWW.shop.test:8443/a/b?q=/x", kLibrary, header, error) && header == "deep=3; host=1; wide=2; locked=4");
+    CHECK(summit::CookieHeader(path, "http://www.shop.test/a/bc", kLibrary, header, error) && header == "host=1; wide=2");
+    CHECK(summit::CookieHeader(path, "https://shop.test", kLibrary, header, error) && header == "wide=2; other=6");
+    CHECK(!summit::CookieHeader(path, "https://a'b.test/", kLibrary, header, error) && header.empty());
+    CHECK(!summit::CookieHeader(path, "file:///etc", kLibrary, header, error) && summit::CookieHeader(work / "none", "https://shop.test/", kLibrary, header, error) && header.empty());
     // Held by the other for longer than the wait: said, and nothing half done.
     CHECK(run("BEGIN IMMEDIATE"));
     count = {};

@@ -88,6 +88,18 @@ static void TestToolbar()
     // Another tab: its place is where it starts, not a way scrolled.
     CHECK(!bar.Show() && !bar.Scrolled(at(3000), now += 1000) && !bar.Scrolled(at(3040), now += 60) && bar.Scrolled(at(3060), now += 60));
     CHECK(bar.Show() && !bar.Show());
+    // Asking about the focus with every message does not lose the way of a slow one.
+    CHECK(!bar.Scrolled(at(100), now += 1000));
+    bool gone = false;
+    for (double top = 110; top <= 170; top += 10) {
+        bar.SetNeeded(false);
+        gone |= bar.Scrolled(at(top), now += 60);
+    }
+    CHECK(gone && bar.Hidden() && bar.Show());
+    // The first message after the page got the toolbar's room is one turn of the wheel.
+    CHECK(!bar.Scrolled(at(100), now += 1000) && bar.Scrolled(at(200), now += 60) && bar.Scrolled(at(104, 680), now += 1000) && !bar.Hidden());
+    // At its end that room pushes the page up.
+    CHECK(!bar.Show() && !bar.Scrolled(at(4300), now += 1000) && bar.Scrolled(at(4400), now += 60) && !bar.Scrolled(at(4320, 680), now += 1000) && bar.Hidden() && bar.Show());
 
     // Short pages and pages that snap never hide it.
     Toolbar other(80);

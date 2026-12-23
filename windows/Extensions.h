@@ -10,6 +10,8 @@ public:
     explicit WinExtensions(Application&);
     ~WinExtensions();
     bool starting() const;
+    // The installed ones, as a JSON list for the debugging tools.
+    std::string describe() const;
     void changed(Window&);
     void sync(Window&);
     void closed(Window&);

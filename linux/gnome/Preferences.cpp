@@ -91,7 +91,7 @@ void FillSitePermissions(AdwPreferencesGroup* group)
     for (const auto& saved : list) {
         auto* row = adw_action_row_new();
         // Titles are markup.
-        g_autofree char* title = g_markup_escape_text(saved.origin.c_str(), -1);
+        g_autofree char* title = g_markup_escape_text(saved.site.c_str(), -1);
         adw_preferences_row_set_title(ADW_PREFERENCES_ROW(row), title);
         std::string subtitle = summit::desktop::PermissionLabel(saved.permission) + ": " + (saved.allowed ? "Allowed" : "Blocked")
             + ExpiryText(saved.until);

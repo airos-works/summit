@@ -155,6 +155,14 @@ A pointer that rests at the window's top edge brings them back, as do Command+L,
 Find in Page and another tab. Compact Mode, Focus Mode, pop-up windows and web
 apps have rules of their own and are left alone.
 
+On Windows (Preferences › Browsing; `windows/PageTools.cpp`) the tab row, the
+toolbar and vertical tabs' place slide in 200 ms, at once when Windows' animation
+effects are off. The page is laid out once: before the slide when the bars go,
+after it when they come back. The pointer at the page area's top edge or on the
+title bar brings them back. So do the address field, the find bar, a menu or
+list of the toolbar, F6, another tab, a new page and a page that failed. A
+notice, such as the one of a page that uses the camera, brings them back too.
+
 ## Middle-click autoscroll (#718)
 
 A middle click on the page starts scrolling by the pointer's distance from the

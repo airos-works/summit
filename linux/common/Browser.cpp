@@ -13,6 +13,7 @@
 #include "core/BookmarkQueries.h"
 #include "core/CertificateRevocations.h"
 #include "core/OwnConnections.h"
+#include "core/SiteDefaults.h"
 #include "core/Address.h"
 #include "core/Bangs.h"
 #include "core/Commands.h"
@@ -1846,13 +1847,20 @@ std::vector<uint64_t> Window::recentIDs() const
     return ids;
 }
 
-summit::Address Window::resolve(const std::string& text) const
+summit::SearchEngine Window::searchEngine(const Tab* tab) const
+{
+    if (!tab)
+        tab = fSelected;
+    return summit::SuggestionSearchEngine(fTor, fPrivate || (tab && tab->unrecorded()));
+}
+
+summit::Address Window::resolve(const std::string& text, const Tab* tab) const
 {
     auto address = summit::ResolveAddress(text, [this](std::string_view word) {
         return fBrowser->fProfile.bookmarks.ResolveKeyword(word).has_value();
     });
-    if (address.search && fPrivate && !fTor)
-        address.url = summit::SearchURL(address.terms.empty() ? summit::Trim(text) : address.terms, true);
+    if (address.search)
+        address.url = searchEngine(tab).URL(address.terms.empty() ? text : address.terms);
     return address;
 }
 
@@ -1867,7 +1875,7 @@ void Window::go(const std::string& text, Tab* target)
     else if (auto tor = fTor ? Browser::torAddress(trimmed) : std::nullopt)
         url = *tor; // an onion site, or DuckDuckGo's onion service
     else
-        url = resolve(trimmed).url;
+        url = resolve(trimmed, target).url;
     if (url.empty())
         return;
     Tab& tab = target ? *target : (fSelected ? *fSelected : newTab(url));
@@ -1975,7 +1983,7 @@ void GateSandboxSwitches(int& argc, char** argv)
 std::string PermissionLabel(const std::string& permission)
 {
     static const std::pair<const char*, const char*> names[] = { { "geolocation", "Location" }, { "notifications", "Notifications" },
-        { "camera", "Camera" }, { "microphone", "Microphone" }, { "popups", "Pop-up windows" }, { "storage-access", "Cookies in other sites" },
+        { "camera", "Camera" }, { "microphone", "Microphone" }, { "popups", "Pop-up windows" }, { "autoplay", "Media that play by themselves" }, { "storage-access", "Cross-site cookies" },
         { "local-network", "Local network" }, { "loopback-network", "Apps on this computer" } };
     for (const auto& [name, label] : names) {
         if (permission == name)
@@ -2198,6 +2206,7 @@ std::string Browser::open(WPEDisplay* display)
     fTranslation = std::make_unique<Translation>(*this);
     fElementPicker = std::make_unique<ElementPicker>(*this);
     fPictureInPicture = std::make_unique<PictureInPicture>(*this);
+    fVideoCodecs = std::make_unique<VideoCodecs>(*this);
     fPageTools = std::make_unique<PageTools>(*this);
     if (fAutomation)
         startAutomation();
@@ -2392,17 +2401,16 @@ void Browser::watchSessionDownloads(WebKitNetworkSession* session)
             const char* address = request ? webkit_uri_request_get_uri(request) : nullptr;
             if (auto chosen = address ? browser->fSaveAsTargets.find(address) : browser->fSaveAsTargets.end(); chosen != browser->fSaveAsTargets.end()) {
                 webkit_download_set_allow_overwrite(download, TRUE);
-                webkit_download_set_destination(download, chosen->second.c_str());
+                webkit_download_set_destination(download, browser->fDownloads->destination(download, chosen->second, true).c_str());
                 browser->fSaveAsTargets.erase(chosen);
                 return TRUE;
             }
             std::string name = SafeFileName(suggested ? suggested : "");
             // Never over an existing file: "name (2).ext".
             std::filesystem::path target = dir / name;
-            std::filesystem::path stem = std::filesystem::path(name).stem(), extension = std::filesystem::path(name).extension();
             for (int n = 2; std::filesystem::exists(target) && n < 1000; ++n)
-                target = dir / (stem.string() + " (" + std::to_string(n) + ")" + extension.string());
-            webkit_download_set_destination(download, target.c_str());
+                target = NumberedFile(dir / name, n);
+            webkit_download_set_destination(download, browser->fDownloads->destination(download, target, false).c_str());
             return TRUE;
         })), browser);
         browser->fDownloads->track(download, webkit_network_session_is_ephemeral(session), session == browser->fTorSession);
@@ -2414,12 +2422,7 @@ void Browser::watchSessionDownloads(WebKitNetworkSession* session)
 // the downloads.
 void Browser::setUpSession(WebKitNetworkSession* session)
 {
-    // "Prevent cross-site tracking" (as air/OS: WebKit's tracking
-    // prevention and third-party cookie blocking).
-    webkit_network_session_set_itp_enabled(session, fProfile.preventCrossSiteTracking);
-    auto* cookies = webkit_network_session_get_cookie_manager(session);
-    webkit_cookie_manager_set_accept_policy(cookies, fProfile.preventCrossSiteTracking
-        ? WEBKIT_COOKIE_POLICY_ACCEPT_NO_THIRD_PARTY : WEBKIT_COOKIE_POLICY_ACCEPT_ALWAYS);
+    giveTrackingPrevention(session);
     giveHardened(session);
     if (!webkit_network_session_is_ephemeral(session)) {
         for (const auto& host : fFamiliarHosts)
@@ -3229,7 +3232,7 @@ Window& Browser::newWindow(bool isPrivate, WindowDelegate* delegate, bool tor)
     if (windowCreated)
         windowCreated();
     if (!isPrivate && !tor)
-        offerH264();
+        videoCodecs().start();
     // First-run setup (#647): over the first window, once it is built.
     if (fFirstRunPending && !fFirstRunShown && delegate) {
         fFirstRunShown = true;
@@ -3721,7 +3724,7 @@ std::string Browser::privacyTestURL(const Tab& tab)
     settings.privateWindow = tab.isPrivate();
     settings.gpc = fProfile.network.gpc;
     settings.partition = fProfile.network.partition;
-    settings.preventCrossSiteTracking = fProfile.preventCrossSiteTracking;
+    settings.preventCrossSiteTracking = summit::PreventCrossSiteTrackingInForce(fProfile, tab.isPrivate());
     settings.removeTrackingParameters = tab.isPrivate() || fProfile.removeTrackingParameters;
     settings.fingerprinting = summit::FingerprintingProtectionInForce(fProfile, tab.isPrivate())
         && !fProfile.fingerprintingOff.contains("127.0.0.1") && !fProfile.fingerprintingOff.contains("localhost");
@@ -3759,11 +3762,15 @@ WebKitWebsitePolicies* Browser::websitePolicies(bool tor, const std::string& url
         if (auto found = fProfile.siteShields.find(summit::CrossSiteCookieSite(url)); found != fProfile.siteShields.end())
             agent = summit::SiteUserAgent(found->second.UserAgentChoice());
     }
-    // Autoplay, and Global Privacy Control (#325, #483: Sec-GPC and
-    // navigator.globalPrivacyControl, Preferences › Privacy).
+    // Autoplay (#730: the site's own answer first), and Global Privacy
+    // Control (#325, #483: Sec-GPC and navigator.globalPrivacyControl,
+    // Preferences › Privacy).
+    if (!fProfile.DropExpiredSitePermissions(NowSeconds()).empty())
+        saveSoon();
+    const auto autoplay = summit::AutoplayFor(fProfile.sitePermissions, url, fProfile.autoplay,
+        tor ? summit::SavedAnswers::None : unrecorded ? summit::SavedAnswers::Refusals : summit::SavedAnswers::All);
     return webkit_website_policies_new_with_policies("autoplay",
-        fProfile.autoplay == "allow" ? WEBKIT_AUTOPLAY_ALLOW
-            : fProfile.autoplay == "block" ? WEBKIT_AUTOPLAY_DENY : WEBKIT_AUTOPLAY_ALLOW_WITHOUT_SOUND,
+        autoplay == "allow" ? WEBKIT_AUTOPLAY_ALLOW : autoplay == "block" ? WEBKIT_AUTOPLAY_DENY : WEBKIT_AUTOPLAY_ALLOW_WITHOUT_SOUND,
         "global-privacy-control", fProfile.network.gpc || tor ? WEBKIT_GLOBAL_PRIVACY_CONTROL_POLICY_ENABLED : WEBKIT_GLOBAL_PRIVACY_CONTROL_POLICY_UNSET,
         "custom-user-agent", agent, nullptr);
 }
@@ -3969,11 +3976,8 @@ void Browser::applySettings()
         sessions.push_back(fPrivateSession);
     for (auto* visit : offTheRecordSessions())
         sessions.push_back(visit);
-    for (auto* session : sessions) {
-        webkit_network_session_set_itp_enabled(session, fProfile.preventCrossSiteTracking);
-        webkit_cookie_manager_set_accept_policy(webkit_network_session_get_cookie_manager(session),
-            fProfile.preventCrossSiteTracking ? WEBKIT_COOKIE_POLICY_ACCEPT_NO_THIRD_PARTY : WEBKIT_COOKIE_POLICY_ACCEPT_ALWAYS);
-    }
+    for (auto* session : sessions)
+        giveTrackingPrevention(session);
     webkit_web_context_set_spell_checking_enabled(fContext, fProfile.spellChecking);
     applyHardened();
     for (auto* session : sessions)
@@ -3990,6 +3994,18 @@ void Browser::applySettings()
     // Pages share fSettings (or fScriptsOffSettings), so they have the rest
     // already; the autoplay, GPC and HTTPS policies (a navigation's website
     // policies) and hardened mode apply from each page's next load.
+}
+
+void Browser::giveTrackingPrevention(WebKitNetworkSession* session)
+{
+    // "Prevent cross-site tracking" (as air/OS: WebKit's tracking prevention
+    // and third-party cookie blocking).
+    // Private windows and off-the-record visits always have it (#463, #758).
+    // The Tor session has it from the start (session()) and never comes here.
+    const bool prevent = summit::PreventCrossSiteTrackingInForce(fProfile, webkit_network_session_is_ephemeral(session));
+    webkit_network_session_set_itp_enabled(session, prevent);
+    webkit_cookie_manager_set_accept_policy(webkit_network_session_get_cookie_manager(session),
+        prevent ? WEBKIT_COOKIE_POLICY_ACCEPT_NO_THIRD_PARTY : WEBKIT_COOKIE_POLICY_ACCEPT_ALWAYS);
 }
 
 void Browser::giveHardened(WebKitNetworkSession* session, bool raiseOnly)
@@ -6515,6 +6531,15 @@ void Browser::handlePermission(Tab& tab, WebKitPermissionRequest* request)
     prompt->unrecorded = tab.unrecorded();
     prompt->permissions = permissions;
     prompt->site = summit::ShortAddress(origin);
+    if (WEBKIT_IS_WEBSITE_DATA_ACCESS_PERMISSION_REQUEST(request)) {
+        // As air/OS and Windows ask it.
+        auto* access = WEBKIT_WEBSITE_DATA_ACCESS_PERMISSION_REQUEST(request);
+        const std::string site = webkit_website_data_access_permission_request_get_current_domain(access);
+        const std::string embedded = webkit_website_data_access_permission_request_get_requesting_domain(access);
+        prompt->question = "Allow " + embedded + " to use cookies and website data while you browse " + site + "?";
+        prompt->detail = "This lets " + embedded + " recognize you here, for example to keep you signed in, and to see your activity on "
+            + site + ".";
+    }
     const auto& saveable = summit::SitePermissionNames();
     prompt->rememberable = !tab.unrecorded() && std::all_of(permissions.begin(), permissions.end(), [&](const std::string& permission) {
         return std::find(saveable.begin(), saveable.end(), permission) != saveable.end();
@@ -7454,11 +7479,12 @@ std::vector<Browser::SavedPermission> Browser::savedPermissions()
         saveSoon();
     std::vector<SavedPermission> list;
     for (const auto& [permission, origins] : fProfile.sitePermissions) {
-        // Autoplay answers are Preferences' own (the site's media policy).
-        if (permission == "autoplay")
-            continue;
-        for (const auto& [origin, allowed] : origins)
-            list.push_back({ permission, origin, allowed, fProfile.SitePermissionUntil(permission, origin) });
+        for (const auto& [origin, allowed] : origins) {
+            std::string site = origin;
+            if (const auto space = origin.find(' '); permission == "storage-access" && space != std::string::npos)
+                site = origin.substr(space + 1) + " on " + origin.substr(0, space);
+            list.push_back({ permission, origin, site, allowed, fProfile.SitePermissionUntil(permission, origin) });
+        }
     }
     std::sort(list.begin(), list.end(), [](const SavedPermission& a, const SavedPermission& b) {
         return std::tie(a.origin, a.permission) < std::tie(b.origin, b.permission);
@@ -7553,6 +7579,31 @@ void Browser::removeSavedPermission(const std::string& permission, const std::st
 {
     if (fProfile.SetSitePermission(permission, origin, std::nullopt))
         saveSoon();
+}
+
+std::optional<bool> Browser::siteAutoplay(const Tab& tab) const
+{
+    const auto list = fProfile.sitePermissions.find("autoplay");
+    if (list == fProfile.sitePermissions.end() || !tab.fView)
+        return std::nullopt;
+    const auto answer = list->second.find(PageOrigin(tab.fView));
+    return answer == list->second.end() ? std::nullopt : std::optional(answer->second);
+}
+
+void Browser::setSiteAutoplay(Tab& tab, std::optional<bool> allowed)
+{
+    if (!shieldEditable(tab) || !tab.fView)
+        return;
+    const std::string origin = PageOrigin(tab.fView);
+    if (!fProfile.SetSitePermission("autoplay", origin, allowed))
+        return;
+    saveSoon();
+    for (auto& window : fWindows) {
+        for (auto& other : window->tabs()) {
+            if (!other->unrecorded() && other->fView && PageOrigin(other->fView) == origin)
+                reload(*other);
+        }
+    }
 }
 
 void Browser::removeAllSavedPermissions()

@@ -12,6 +12,8 @@
 // painting.
 #pragma once
 
+#include "core/VideoCodecHelp.h"
+
 #include <wpe/wpe-platform.h>
 
 namespace summit::desktop {
@@ -41,14 +43,17 @@ void ConfigureVideoForDisplay(WPEDisplay*);
 // lists openh264dec, so the engine told sites that it plays H.264, and their
 // videos ran with sound over a black picture (reddit.com).
 // ConfigureVideoForDisplay takes the elements out, so that sites which also
-// have VP9 or AV1 send those; Browser::offerH264 offers the real library.
+// have VP9 or AV1 send those; VideoCodecs offers the real library.
 //
 // Whether the system's library is the stand-in. It is asked for a decoder:
 // both export the same functions and the same version. The AppImage carries
 // a library of its own.
 bool OpenH264IsStandIn();
-// Whether GStreamer has a decoder for H.264 that Summit uses: hardware's, or
-// libav's. Loads GStreamer: for a thread other than the interface's.
-bool HasH264Decoder();
+// The formats GStreamer has a decoder for that Summit uses, the hardware's or
+// a library's. Loads GStreamer and its plug-ins: for a process of its own
+// (VideoCodecs.h).
+summit::videocodecs::Codecs FindVideoDecoders();
+// This program runs from an AppImage.
+bool InAppImage();
 
 } // namespace summit::desktop

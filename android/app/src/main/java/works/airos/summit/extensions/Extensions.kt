@@ -94,6 +94,8 @@ object ExtensionsNative {
 class Extensions(private val context: Context, private val browser: Browser) {
   companion object {
     private const val TAG = "Summit"
+    /** Out of the page's reach (#789): its own functions could otherwise read the links' token. */
+    private const val STORE_OFFER_WORLD = "summit-store-offer"
     private const val BROWSER_TARGET = "1"
     private const val ACTION_TARGET = "2"
     // ExtensionActionPopupWPE.h: summitPopupShowWPE ('wxps'), summitPopupCloseWPE ('wxpc').
@@ -698,7 +700,7 @@ class Extensions(private val context: Context, private val browser: Browser) {
     if (!ready || tab.private) return
     val item = ExtensionsNative.storeItem(tab.url).takeIf { it.isNotEmpty() }?.let { JSONObject(it) }
     if (item == null || tab.storeOfferDismissed == tab.url) {
-      if (tab.storeOfferShown) page.evaluateJavascript(ExtensionsNative.storeOfferScript(""), null)
+      if (tab.storeOfferShown) page.evaluateJavascriptInWorld(STORE_OFFER_WORLD, ExtensionsNative.storeOfferScript(""), null)
       tab.storeOfferShown = false
       return
     }
@@ -737,7 +739,7 @@ class Extensions(private val context: Context, private val browser: Browser) {
     val offer = JSONObject().put("name", name.ifEmpty { installedItem?.name.orEmpty() })
       .put("installed", installedItem != null).put("disabled", false).put("token", storeOfferToken)
       .put("item", item.optString("identifier")).put("store", if (firefox) "Firefox Add-ons" else "Chrome Web Store")
-    page.evaluateJavascript(ExtensionsNative.storeOfferScript(offer.toString()), null)
+    page.evaluateJavascriptInWorld(STORE_OFFER_WORLD, ExtensionsNative.storeOfferScript(offer.toString()), null)
     tab.storeOfferShown = true
   }
 

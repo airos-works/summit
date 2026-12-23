@@ -186,11 +186,16 @@ void Window::searchSelection()
         onMain([id = tab.id, terms] {
             auto* tab = tabWithID(id);
             if (!tab || tab->window.closing) return;
-            PageRecord page;
-            page.url = tab->window.tor ? summit::tor::kTorSearchPrefix + PercentEncode(terms) : SearchURL(terms, tab->window.privateMode);
-            tab->window.open(std::move(page), true, nullptr, tab);
+            tab->window.searchFor(*tab, terms);
         });
     });
+}
+
+void Window::searchFor(Tab& from, const std::string& terms)
+{
+    PageRecord page;
+    page.url = tor ? summit::tor::kTorSearchPrefix + PercentEncode(terms) : SearchURL(terms, privateMode);
+    open(std::move(page), true, nullptr, &from);
 }
 
 // The find field gets the selected text; an open find bar shows it.

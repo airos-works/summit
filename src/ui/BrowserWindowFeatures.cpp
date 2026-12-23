@@ -23,6 +23,7 @@
 #include "Messages.h"
 #include "NoticeBar.h"
 #include "PageScripts.h"
+#include "core/SyncVault.h"
 #include "PasswordStore.h"
 #include "PictureInPictureWindow.h"
 #include "PrintJob.h"
@@ -202,27 +203,23 @@ private:
 };
 }
 
-void BrowserWindow::AddPageScripts(BWebKitView* view, bool unrecorded)
+std::string BrowserWindow::AddPageScripts(BWebKitView* view, bool unrecorded)
 {
     // SUMMIT_PAGE_SCRIPTS (a testing switch) leaves some out, to measure
     // what each costs (#614).
     using summit::testing::PageScriptEnabled;
-    if (PageScriptEnabled("popups")) {
-        view->AddScriptMessageHandler("summitPopups", BMessenger(this));
-        view->AddUserScript(kPopupScript, true, true);
-    }
-    if (PageScriptEnabled("drm")) {
-        view->AddScriptMessageHandler("summitDrm", BMessenger(this));
-        view->AddUserScript(kDrmScript, true, true);
-    }
-    if (PageScriptEnabled("pip")) {
-        view->AddScriptMessageHandler("summitPip", BMessenger(this));
-        view->AddUserScript(kPictureInPictureScript, true, true);
-    }
+    // Nothing of these shows in the page (#789): their handlers are in the
+    // browser's world, and the page's half reaches it by a random name.
+    const bool popups = PageScriptEnabled("popups"), drm = PageScriptEnabled("drm"), pip = PageScriptEnabled("pip");
+    std::string channel = "c" + sync::Hex(sync::RandomBytes(16));
+    const auto standIns = StandInsForPages(popups, drm, pip, channel);
+    for (const auto& [name, wanted] : { std::pair { "summitPopups", popups }, { "summitDrm", drm }, { "summitPip", pip } })
+        if (wanted) view->AddScriptMessageHandler(name, BMessenger(this), true);
+    view->AddUserScript(standIns.browser.c_str(), true, true, true);
+    if (!standIns.page.empty()) view->AddUserScript(standIns.page.c_str(), true, true);
     // The helpers that handle the user's saved data run in the browser's
     // own script world: the page's scripts cannot post to their handlers,
-    // read the replies or change the built-ins they use. (Those above stand
-    // in for page APIs, so they must be in the page's world.)
+    // read the replies or change the built-ins they use.
     if (PageScriptEnabled("history")) {
         view->AddScriptMessageHandler("summitHistory", BMessenger(this), true);
         view->AddUserScript(kHistoryPageScript, false, false, true);
@@ -269,6 +266,7 @@ void BrowserWindow::AddPageScripts(BWebKitView* view, bool unrecorded)
         view->AddUserScript(savedDetails.c_str(), true, true, true);
     // What changed since the last visit (docs/since-last-visit.md).
     AddSinceLastVisitScript(view, unrecorded);
+    return channel;
 }
 
 void BrowserWindow::PageScriptMessage(BMessage& message)
@@ -379,7 +377,7 @@ void BrowserWindow::PageScriptMessage(BMessage& message)
             && !blocker.EmbedsAllowed(site) && !ShieldChoicesFor(site, Unrecorded(*tab)).shields.off;
         reply = on ? "on" : "off";
     } else if (tab && name == "summitPopups") {
-        // The page's own world posts this, so it is taken as a request only:
+        // The page can make this say anything, so it is taken as a request only:
         // from the tab's top document, for a web address, and opened later
         // as one (never resolved like a typed address).
         const auto url = text("url");

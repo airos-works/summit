@@ -1,0 +1,342 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Summit <summit@localhost>
+Date: Wed, 23 Dec 2026 00:00:00 +0000
+Subject: [PATCH] http2: end a response that breaks off, and one with trailers
+
+A response that was being read when its connection dropped, its stream was
+reset or it ended short of its Content-Length waited for more data for ever
+(summit#777): the error reached the message, never the body's stream. Each
+one kept its connection, so a few of them stopped a whole site.
+
+From upstream, cee29d53adbb ("http2: Fix stalls when the reader is slower
+than the session timeout", after 3.6.6), only this part of it:
+- soup_body_input_stream_http2_set_error () and the error of a body stream;
+- set_io_error () gives the connection's error to the bodies being read.
+
+Ours, not upstream as of December 2026:
+- on_stream_close_callback (): a stream that closes before its response is
+  complete fails it, also with NO_ERROR, and also while its start is still
+  being sniffed;
+- io_read_ready (): the same when nghttp2 ends the session by itself, as
+  1.68 does for a body shorter than its Content-Length;
+- report_failed_messages_later (): nghttp2 1.71 resets only that stream, and
+  does so while writing. A response still being sniffed then waited until
+  something else was read on its connection;
+- on_frame_recv_callback (): trailer fields end the body. They did not, so
+  such a response never ended either;
+- create_source (): a body that is complete is ready.
+
+---
+ libsoup/http2/soup-body-input-stream-http2.c |  34 ++++++-
+ libsoup/http2/soup-body-input-stream-http2.h |   5 +
+ libsoup/http2/soup-client-message-io-http2.c | 131 +++++++++++++++++++++++--
+ 3 files changed, 159 insertions(+), 11 deletions(-)
+
+diff --git a/libsoup/http2/soup-body-input-stream-http2.c b/libsoup/http2/soup-body-input-stream-http2.c
+index ce3c57e..10d8356 100644
+--- a/libsoup/http2/soup-body-input-stream-http2.c
++++ b/libsoup/http2/soup-body-input-stream-http2.c
+@@ -47,6 +47,7 @@ typedef struct {
+         gsize len;
+         gsize pos;
+         gboolean completed;
++        GError *error;
+         GCancellable *need_more_data_cancellable;
+ } SoupBodyInputStreamHttp2Private;
+ 
+@@ -175,6 +176,11 @@ soup_body_input_stream_http2_read_real (GInputStream  *stream,
+ 
+         priv->pos += count;
+ 
++        if (count == 0 && priv->error) {
++                g_propagate_error (error, g_error_copy (priv->error));
++                return -1;
++        }
++
+         /* We need to block until the read is completed.
+          * So emit a signal saying we need more data. */
+         if (count == 0 && blocking && !priv->completed) {
+@@ -215,7 +221,7 @@ soup_body_input_stream_http2_read_nonblocking (GPollableInputStream  *stream,
+         SoupBodyInputStreamHttp2Private *priv = soup_body_input_stream_http2_get_instance_private (memory_stream);
+         GError *inner_error = NULL;
+ 
+-        gsize read = soup_body_input_stream_http2_read_real (G_INPUT_STREAM (stream), FALSE, buffer, count, NULL, &inner_error);
++        gssize read = soup_body_input_stream_http2_read_real (G_INPUT_STREAM (stream), FALSE, buffer, count, NULL, &inner_error);
+ 
+         if (read == 0 && !priv->completed && !inner_error) {
+                 g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_WOULD_BLOCK, _("Operation would block"));
+@@ -239,6 +245,29 @@ soup_body_input_stream_http2_complete (SoupBodyInputStreamHttp2 *stream)
+         }
+ }
+ 
++gboolean
++soup_body_input_stream_http2_is_complete (SoupBodyInputStreamHttp2 *stream)
++{
++        SoupBodyInputStreamHttp2Private *priv = soup_body_input_stream_http2_get_instance_private (stream);
++
++        return priv->completed;
++}
++
++/* No more data will arrive, and what did is not all of it. What did arrive is
++ * read first. Does nothing for a body that is complete. */
++void
++soup_body_input_stream_http2_set_error (SoupBodyInputStreamHttp2 *stream,
++                                        const GError             *error)
++{
++        SoupBodyInputStreamHttp2Private *priv = soup_body_input_stream_http2_get_instance_private (stream);
++
++        if (priv->completed)
++                return;
++
++        priv->error = g_error_copy (error);
++        soup_body_input_stream_http2_complete (stream);
++}
++
+ static gssize
+ soup_body_input_stream_http2_skip (GInputStream  *stream,
+                                    gsize          count,
+@@ -351,7 +380,7 @@ soup_body_input_stream_http2_create_source (GPollableInputStream *stream,
+         SoupBodyInputStreamHttp2Private *priv = soup_body_input_stream_http2_get_instance_private (SOUP_BODY_INPUT_STREAM_HTTP2 (stream));
+         GSource *base_source, *pollable_source;
+ 
+-        if (priv->pos < priv->len) {
++        if (priv->pos < priv->len || priv->completed) {
+                 base_source = g_timeout_source_new (0);
+         } else {
+                 if (!priv->need_more_data_cancellable)
+@@ -388,6 +417,7 @@ soup_body_input_stream_http2_finalize (GObject *object)
+         SoupBodyInputStreamHttp2Private *priv = soup_body_input_stream_http2_get_instance_private (stream);
+ 
+         g_queue_free_full (priv->chunks, (GDestroyNotify)g_bytes_unref);
++        g_clear_error (&priv->error);
+ 
+         G_OBJECT_CLASS (soup_body_input_stream_http2_parent_class)->finalize (object);
+ }
+diff --git a/libsoup/http2/soup-body-input-stream-http2.h b/libsoup/http2/soup-body-input-stream-http2.h
+index b55cd6f..8393e58 100644
+--- a/libsoup/http2/soup-body-input-stream-http2.h
++++ b/libsoup/http2/soup-body-input-stream-http2.h
+@@ -14,6 +14,11 @@ void           soup_body_input_stream_http2_add_data   (SoupBodyInputStreamHttp2
+ 
+ void           soup_body_input_stream_http2_complete   (SoupBodyInputStreamHttp2 *stream);
+ 
++void           soup_body_input_stream_http2_set_error  (SoupBodyInputStreamHttp2 *stream,
++                                                        const GError             *error);
++
++gboolean       soup_body_input_stream_http2_is_complete (SoupBodyInputStreamHttp2 *stream);
++
+ /* This is only used for tests */
+ gboolean       soup_body_input_stream_http2_is_blocked (SoupBodyInputStreamHttp2 *stream);
+ 
+diff --git a/libsoup/http2/soup-client-message-io-http2.c b/libsoup/http2/soup-client-message-io-http2.c
+index c1604c2..1b77587 100644
+--- a/libsoup/http2/soup-client-message-io-http2.c
++++ b/libsoup/http2/soup-client-message-io-http2.c
+@@ -63,6 +63,7 @@ typedef struct {
+         gpointer read_fd;
+         GSource *write_source;
+         GSource *write_idle_source;
++        GSource *failed_idle_source;
+ 
+         GHashTable *messages;
+         GHashTable *closed_messages;
+@@ -239,6 +240,9 @@ static void
+ set_io_error (SoupClientMessageIOHTTP2 *io,
+               GError                   *error)
+ {
++        GHashTableIter iter;
++        SoupHTTP2MessageData *data;
++
+         h2_debug (io, NULL, "[SESSION] IO error: %s", error->message);
+ 
+         if (!io->error)
+@@ -246,6 +250,13 @@ set_io_error (SoupClientMessageIOHTTP2 *io,
+         else
+                 g_error_free (error);
+ 
++        /* Response bodies being read won't receive any more data */
++        g_hash_table_iter_init (&iter, io->messages);
++        while (g_hash_table_iter_next (&iter, NULL, (gpointer *)&data)) {
++                if (data->body_istream)
++                        soup_body_input_stream_http2_set_error (SOUP_BODY_INPUT_STREAM_HTTP2 (data->body_istream), io->error);
++        }
++
+         if (io->close_task && !io->goaway_sent) {
+                 g_task_return_boolean (io->close_task, TRUE);
+                 g_clear_object (&io->close_task);
+@@ -509,6 +520,75 @@ clear_read_source (SoupClientMessageIOHTTP2 *io)
+         g_clear_pointer (&io->read_source, g_source_unref);
+ }
+ 
++/* Nothing more will arrive for this message. Does nothing for one that is
++ * complete. Before the body is handed out (its start is sniffed first) the
++ * request fails, after that the reading of the body. */
++static void
++fail_unfinished_message (SoupHTTP2MessageData *data,
++                         const GError         *error)
++{
++        if (data->body_istream)
++                soup_body_input_stream_http2_set_error (SOUP_BODY_INPUT_STREAM_HTTP2 (data->body_istream), error);
++        if (data->state < STATE_READ_DATA && !data->error)
++                data->error = g_error_copy (error);
++}
++
++/* nghttp2 ended the session by itself, without an error of the connection:
++ * for example a response was shorter than its Content-Length, which some
++ * versions answer with a GOAWAY. Nothing more is read, so whatever is not
++ * complete never will be. */
++static void
++fail_unfinished_messages (SoupClientMessageIOHTTP2 *io)
++{
++        g_autoptr (GError) error = g_error_new_literal (G_IO_ERROR, G_IO_ERROR_PARTIAL_INPUT,
++                                                        _("Connection terminated unexpectedly"));
++        GHashTableIter iter;
++        SoupHTTP2MessageData *data;
++
++        g_hash_table_iter_init (&iter, io->messages);
++        while (g_hash_table_iter_next (&iter, NULL, (gpointer *)&data))
++                fail_unfinished_message (data, error);
++        g_list_foreach (io->pending_io_messages,
++                        (GFunc)soup_http2_message_data_check_status,
++                        NULL);
++}
++
++static gboolean
++io_failed_idle_cb (SoupClientMessageIOHTTP2 *io)
++{
++        /* As in io_read_ready(): the last message to finish must not
++         * disconnect the connection, and free this, on the way. */
++        SoupConnection *conn = g_weak_ref_get (&io->conn);
++
++        g_clear_pointer (&io->failed_idle_source, g_source_unref);
++        if (conn)
++                soup_connection_set_in_use (conn, TRUE);
++        g_list_foreach (io->pending_io_messages,
++                        (GFunc)soup_http2_message_data_check_status,
++                        NULL);
++        if (conn) {
++                soup_connection_set_in_use (conn, FALSE);
++                g_object_unref (conn);
++        }
++        return G_SOURCE_REMOVE;
++}
++
++/* A stream can also close while we write: nghttp2 resets the one whose
++ * response is shorter than its Content-Length (1.71 does). Only reading looks
++ * at the waiting messages afterwards, and nothing more may arrive. */
++static void
++report_failed_messages_later (SoupClientMessageIOHTTP2 *io)
++{
++        if (io->failed_idle_source)
++                return;
++
++        io->failed_idle_source = g_idle_source_new ();
++        g_source_set_static_name (io->failed_idle_source, "Soup HTTP/2 failed message idle source");
++        g_source_set_priority (io->failed_idle_source, G_PRIORITY_DEFAULT);
++        g_source_set_callback (io->failed_idle_source, (GSourceFunc)io_failed_idle_cb, io, NULL);
++        g_source_attach (io->failed_idle_source, g_main_context_get_thread_default ());
++}
++
+ static gboolean
+ io_read_ready (GObject                  *stream,
+                SoupClientMessageIOHTTP2 *io)
+@@ -538,6 +618,11 @@ io_read_ready (GObject                  *stream,
+                 }
+         }
+ 
++        /* The write before the last read may have ended the session. */
++        if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_WOULD_BLOCK) &&
++            !nghttp2_session_want_read (io->session))
++                g_clear_error (&error);
++
+         if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_WOULD_BLOCK)) {
+                 g_error_free (error);
+                 if (conn) {
+@@ -554,7 +639,8 @@ io_read_ready (GObject                  *stream,
+                 g_list_foreach (io->pending_io_messages,
+                                 (GFunc)soup_http2_message_data_check_status,
+                                 NULL);
+-        }
++        } else
++                fail_unfinished_messages (io);
+ 
+         clear_read_source (io);
+         if (conn) {
+@@ -767,6 +853,17 @@ handle_goaway (SoupClientMessageIOHTTP2 *io,
+         }
+ }
+ 
++static void
++body_received (SoupHTTP2MessageData *data)
++{
++        soup_body_input_stream_http2_complete (SOUP_BODY_INPUT_STREAM_HTTP2 (data->body_istream));
++        if (data->state == STATE_READ_DATA_START) {
++                io_try_sniff_content (data, FALSE, data->item->cancellable);
++                if (data->state == STATE_READ_DATA && data->item->async)
++                        soup_http2_message_data_check_status (data);
++        }
++}
++
+ static int
+ on_frame_recv_callback (nghttp2_session     *session,
+                         const nghttp2_frame *frame,
+@@ -824,6 +921,13 @@ on_frame_recv_callback (nghttp2_session     *session,
+                                 io->in_callback--;
+                                 return 0;
+                         }
++                        /* Trailer fields end a body as its last DATA frame does. */
++                        if (data->body_istream) {
++                                if (frame->hd.flags & NGHTTP2_FLAG_END_STREAM)
++                                        body_received (data);
++                                io->in_callback--;
++                                return 0;
++                        }
+                         break;
+                 case NGHTTP2_HCAT_RESPONSE:
+                         if (SOUP_STATUS_IS_INFORMATIONAL (status)) {
+@@ -868,14 +972,8 @@ on_frame_recv_callback (nghttp2_session     *session,
+                         data->metrics->response_body_bytes_received += frame->data.hd.length + FRAME_HEADER_SIZE;
+                 soup_message_got_body_data (data->msg, frame->data.hd.length + FRAME_HEADER_SIZE);
+                 if (frame->hd.flags & NGHTTP2_FLAG_END_STREAM) {
+-                        if (data->body_istream) {
+-                                soup_body_input_stream_http2_complete (SOUP_BODY_INPUT_STREAM_HTTP2 (data->body_istream));
+-                                if (data->state == STATE_READ_DATA_START) {
+-                                        io_try_sniff_content (data, FALSE, data->item->cancellable);
+-                                        if (data->state == STATE_READ_DATA && data->item->async)
+-                                                soup_http2_message_data_check_status (data);
+-                                }
+-                        }
++                        if (data->body_istream)
++                                body_received (data);
+                 } else if (nghttp2_session_get_stream_effective_recv_data_length (session, frame->hd.stream_id) == 0) {
+                         io_try_write (io, !data->item->async);
+                 }
+@@ -1132,6 +1230,17 @@ on_stream_close_callback (nghttp2_session *session,
+                 break;
+         }
+ 
++        /* What has not arrived won't any more, whatever the reason (also
++         * NO_ERROR: the server gave up half way). */
++        if (data->state < STATE_READ_DATA ||
++            (data->body_istream && !soup_body_input_stream_http2_is_complete (SOUP_BODY_INPUT_STREAM_HTTP2 (data->body_istream)))) {
++                g_autoptr (GError) error = data->error ? g_error_copy (data->error) :
++                        g_error_new_literal (G_IO_ERROR, G_IO_ERROR_PARTIAL_INPUT, _("Connection terminated unexpectedly"));
++                fail_unfinished_message (data, error);
++                if (data->error && data->task)
++                        report_failed_messages_later (data->io);
++        }
++
+         data->io->in_callback--;
+         return 0;
+ }
+@@ -2009,6 +2118,10 @@ soup_client_message_io_http2_destroy (SoupClientMessageIO *iface)
+                 g_source_destroy (io->write_idle_source);
+                 g_source_unref (io->write_idle_source);
+         }
++        if (io->failed_idle_source) {
++                g_source_destroy (io->failed_idle_source);
++                g_source_unref (io->failed_idle_source);
++        }
+ 
+         g_weak_ref_clear (&io->conn);
+         g_clear_object (&io->stream);

@@ -22,6 +22,7 @@
 #include <Path.h>
 #include <Roster.h>
 #include <Screen.h>
+#include <InterfaceDefs.h>
 #include <String.h>
 #include <algorithm>
 #include <cmath>
@@ -34,7 +35,7 @@ namespace summit {
 namespace {
 // Actions of a row (to the panel, "identifier").
 constexpr uint32 kOpenDownload = 'dpop', kShowDownload = 'dpsh', kCancelDownload = 'dpcn', kRetryDownload = 'dprt',
-    kDeferRemove = 'dsrm', kUndoRemove = 'dsun', kCommitRemove = 'dscm',
+    kDeferRemove = 'dsrm', kUndoRemove = 'dsun', kCommitRemove = 'dscm', kLeaveByItself = 'dslv',
     kRemoveDownload = 'dprm', kCopyDownloadLink = 'dpcp', kClearDownloads = 'dpcl', kPauseDownload = 'dpps',
     kResumeDownload = 'dprs';
 // Rows the panel shows; older downloads are in the Downloads folder.
@@ -437,11 +438,12 @@ void DownloadsButton::Draw(BRect update)
 }
 
 DownloadsPanel::DownloadsPanel(BWindow* owner, bool privateBrowsing, BRect anchor,
-    std::shared_ptr<std::atomic<bool>> menusCancelled, float width)
+    std::shared_ptr<std::atomic<bool>> menusCancelled, float width, bool byItself)
     : BWindow(BRect(0, 0, 100, 100), "Downloads", B_BORDERED_WINDOW_LOOK, B_FLOATING_SUBSET_WINDOW_FEEL,
         B_NOT_MOVABLE | B_NOT_CLOSABLE | B_NOT_ZOOMABLE | B_NOT_MINIMIZABLE | B_NOT_RESIZABLE
-            | B_WILL_ACCEPT_FIRST_CLICK | B_ASYNCHRONOUS_CONTROLS | B_AUTO_UPDATE_SIZE_LIMITS | B_CLOSE_ON_ESCAPE)
-    , fOwner(owner), fPrivate(privateBrowsing), fTor(IsTorWindow(owner)), fAnchor(anchor), fWidth(width), fMenusCancelled(std::move(menusCancelled))
+            | B_WILL_ACCEPT_FIRST_CLICK | B_ASYNCHRONOUS_CONTROLS | B_AUTO_UPDATE_SIZE_LIMITS | B_CLOSE_ON_ESCAPE
+            | (byItself ? B_AVOID_FOCUS : 0))
+    , fOwner(owner), fPrivate(privateBrowsing), fTor(IsTorWindow(owner)), fAnchor(anchor), fWidth(width), fMenusCancelled(std::move(menusCancelled)), fByItself(byItself)
 {
     fList = new DownloadsView(fWidth > 0);
     fList->SetMenusCancelled(fMenusCancelled);
@@ -464,6 +466,10 @@ DownloadsPanel::DownloadsPanel(BWindow* owner, bool privateBrowsing, BRect ancho
         fUndo->Hide();
     }
     AddToSubset(owner);
+    if (fByItself) {
+        BMessage leave(kLeaveByItself);
+        fLeave = std::make_unique<BMessageRunner>(BMessenger(this), &leave, 5000000, 1);
+    }
     DownloadList::Default().AddListener(BMessenger(this));
     Refresh();
 }
@@ -635,6 +641,25 @@ void DownloadsPanel::MessageReceived(BMessage* message)
 {
     switch (message->what) {
     case kDownloadsChanged: Refresh(); break;
+    case kLeaveByItself: {
+        if (!fByItself) break;
+        BPoint pointer;
+        uint32 buttons = 0;
+        get_mouse(&pointer, &buttons);
+        if (!Frame().Contains(pointer)) {
+            PostMessage(B_QUIT_REQUESTED);
+            break;
+        }
+        BMessage leave(kLeaveByItself);
+        fLeave = std::make_unique<BMessageRunner>(BMessenger(this), &leave, 1000000, 1);
+        break;
+    }
+    case kDownloadsPanelStay:
+        fByItself = false;
+        fLeave.reset();
+        SetFlags(Flags() & ~B_AVOID_FOCUS);
+        Activate();
+        break;
     case kDeferRemove: {
         if (!fUndo || fPending || message->IsSourceRemote()) break;
         const auto entry = DownloadList::Default().Find(message->GetUInt64("identifier", 0));

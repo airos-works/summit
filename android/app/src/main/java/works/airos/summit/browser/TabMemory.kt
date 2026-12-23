@@ -15,15 +15,19 @@ internal fun discardTabs(
   return count
 }
 
-/** Return the next useful check in uptime milliseconds, or wait for a lifecycle change. */
+/**
+ * Unloads the pages over [limit], the longest unused first; [discard] may ask the page first (Tab.askedToUnload). Pages
+ * with a changed form stay over the limit. Return the next useful check in uptime milliseconds, or wait for a lifecycle
+ * change.
+ */
 internal fun enforcePageBudget(
   live: List<Tab>, selected: Tab?, limit: Int, now: Long, onChanged: () -> Unit, discard: (Tab) -> Boolean,
 ): Long? {
-  val excess = live.size - limit
+  val excess = live.count { !it.askedToUnload } - limit
   if (excess <= 0) return null
   var next: Long? = null
   val candidates = live.filter {
-    if (it === selected || !it.autoDiscardable || it.playingAudio) return@filter false
+    if (it === selected || !it.autoDiscardable || it.playingAudio || it.askedToUnload || it.formKeptUntil > now) return@filter false
     val expires = it.pageCreated + NEW_PAGE_GRACE_MS
     if (expires > now) next = minOf(next ?: expires, expires)
     expires <= now

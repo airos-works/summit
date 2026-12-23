@@ -1,4 +1,7 @@
 #include "Browser.h"
+#include "GroupPanel.h"
+#include "LiveFolders.h"
+#include "MainThread.h"
 #include <oleacc.h>
 #include <uiautomation.h>
 
@@ -132,7 +135,8 @@ public:
         case UIA_IsControlElementPropertyId: case UIA_IsContentElementPropertyId: flag(true); break;
         case UIA_IsOffscreenPropertyId: {
             const auto area = this->area(*window);
-            flag(fKind != Root && IsRectEmpty(&area));
+            // The bars are out of the window while the page is scrolled (#732).
+            flag(fKind != Root && (IsRectEmpty(&area) || area.bottom <= 0));
             break;
         }
         case UIA_OrientationPropertyId:
@@ -144,6 +148,11 @@ public:
                 const auto at = std::ranges::find(shown, fKey);
                 if (at != shown.end()) number(property == UIA_SizeOfSetPropertyId ? int(shown.size()) : int(at - shown.begin()) + 1);
             }
+            break;
+        case UIA_LevelPropertyId:
+            // Tabs and groups inside groups.
+            if (fKind == Item && window->vertical())
+                for (const auto& item : window->stripItems) if (item.key == fKey) number(item.depth + 1);
             break;
         case UIA_LiveSettingPropertyId:
             if (fKind == Message) number(Polite);
@@ -308,6 +317,10 @@ public:
     {
         auto* window = windowOf(fWindow);
         const auto* group = window ? window->strip.FindGroup(-fKey) : nullptr;
+        if (window && window->strip.FindFolder(-fKey)) {
+            *out = window->panel && window->panel->item() == fKey ? ExpandCollapseState_Expanded : ExpandCollapseState_Collapsed;
+            return S_OK;
+        }
         if (!group) return UIA_E_ELEMENTNOTAVAILABLE;
         *out = group->collapsed ? ExpandCollapseState_Collapsed : ExpandCollapseState_Expanded;
         return S_OK;
@@ -320,7 +333,14 @@ private:
     {
         auto* window = windowOf(fWindow);
         if (!window || !available()) return UIA_E_ELEMENTNOTAVAILABLE;
-        window->collapse(-fKey, !on);
+        if (window->strip.FindFolder(-fKey)) {
+            // A folder's tabs are in its panel. Not inside the client's call.
+            onMain([hwnd = fWindow, key = fKey, on] {
+                auto* window = windowOf(hwnd);
+                if (window && on) window->openPanel(key, true);
+                else if (window) window->closePanel();
+            });
+        } else window->collapse(-fKey, !on);
         return S_OK;
     }
     const Button* button(Window& window) const
@@ -332,7 +352,7 @@ private:
     static std::vector<int64_t> tabKeys(Window& window)
     {
         std::vector<int64_t> keys;
-        for (const auto& item : window.stripItems) if (!item.group()) keys.push_back(item.key);
+        for (const auto& item : window.stripItems) if (item.key > 0) keys.push_back(item.key);
         return keys;
     }
     static std::vector<std::pair<Kind, int64_t>> children(Window& window, Kind parent)
@@ -352,7 +372,7 @@ private:
     {
         auto* window = windowOf(fWindow);
         if (!window || window->closing || !window->tab()) return false;
-        if (fKind == Item) return fKey > 0 ? window->findTab(fKey) != nullptr : window->strip.FindGroup(-fKey) != nullptr;
+        if (fKind == Item) return fKey > 0 ? window->findTab(fKey) != nullptr : window->strip.FindGroup(-fKey) || window->strip.FindFolder(-fKey);
         if (fKind == Command) return button(*window) != nullptr;
         return true;
     }
@@ -372,9 +392,12 @@ private:
         if (fKind != Item) return {};
         if (fKey < 0) {
             const auto* group = window.strip.FindGroup(-fKey);
-            const auto count = window.strip.Members(-fKey).size();
-            return (group->title.empty() ? std::wstring(L"Unnamed group") : wide(group->title) + L" group")
-                + L", " + std::to_wstring(count) + (count == 1 ? L" tab" : L" tabs");
+            const auto count = (group ? window.strip.Members(-fKey) : window.strip.Pins(-fKey)).size();
+            const auto tabs = L", " + std::to_wstring(count) + (count == 1 ? L" tab" : L" tabs");
+            if (!group) return window.folderName(-fKey) + (window.strip.FindFolder(-fKey)->title.empty() ? L"" : L" folder") + L" of pinned tabs" + tabs;
+            auto text = (group->title.empty() ? std::wstring(L"Unnamed group") : wide(group->title) + L" group") + tabs;
+            if (group->parent) text += L", in group " + window.groupName(group->parent);
+            return text;
         }
         // The state a glance at the strip shows.
         auto* tab = window.findTab(fKey);
@@ -385,7 +408,7 @@ private:
             if (window.app.profile.tabPreferences.unreadBadges)
                 if (const auto unread = ParseUnreadTitle(tab->record.title).count; unread) text += L", " + wide(UnreadBadgeText(unread)) + L" unread";
         }
-        if (const auto* group = window.strip.FindGroup(entry->group)) text += L", in " + (group->title.empty() ? std::wstring(L"a group") : L"group " + wide(group->title));
+        if (entry->group) text += L", in " + (window.strip.FullTitle(entry->group).empty() ? std::wstring(L"a group") : L"group " + window.groupName(entry->group));
         if (tab->captureKinds()) text += L", capturing";
         else if (tab->muted) text += L", muted";
         else if (tab->audible) text += L", playing sound";
@@ -475,6 +498,8 @@ void Window::focusChrome(bool inStrip, int64_t key)
 {
     if (fullscreen) return;
     dismiss();
+    if (inStrip) key = stripKey(key);
+    showBars();
     focusInStrip = inStrip;
     focusKey = key;
     if (GetFocus() != hwnd) SetFocus(hwnd);
@@ -506,6 +531,7 @@ bool Window::chromeKey(unsigned key, bool shift)
     auto at = std::ranges::find(keys, focusKey);
     const int index = at == keys.end() ? 0 : int(at - keys.begin()), last = int(keys.size()) - 1;
     const auto* group = focusInStrip && focusKey < 0 ? strip.FindGroup(-focusKey) : nullptr;
+    const bool folder = focusInStrip && focusKey < 0 && !group;
     const bool side = focusInStrip && vertical();
     if (group && side && (key == VK_LEFT || key == VK_RIGHT)) {
         const auto kept = focusKey;
@@ -523,6 +549,10 @@ bool Window::chromeKey(unsigned key, bool shift)
             // Before the tabs, and after the last button, is the address field.
             focusKey = 0;
             focusAddress();
+        } else if (focusInStrip && liveList && liveList->on()) {
+            focusKey = 0;
+            liveList->focus();
+            invalidate();
         } else if (focusInStrip) {
             for (const auto& button : buttons)
                 if (button.enabled) {
@@ -535,6 +565,8 @@ bool Window::chromeKey(unsigned key, bool shift)
         const auto chosen = focusKey;
         if (!focusInStrip) {
             command(unsigned(chosen));
+        } else if (folder) {
+            openPanel(chosen, true);
         } else if (group) {
             collapse(-chosen, !group->collapsed);
             focusChrome(true, chosen);
@@ -547,10 +579,12 @@ bool Window::chromeKey(unsigned key, bool shift)
     case VK_F2:
         if (!focusInStrip) return true;
         if (group) nameGroup(-focusKey);
+        else if (folder) nameFolder(-focusKey);
         else if (auto* named = findTab(focusKey)) renameTab(*named);
         return true;
     case VK_DELETE:
         if (!focusInStrip) return true;
+        if (folder) return true;
         if (group) closeGroup(-focusKey);
         else closeByUser(findTab(focusKey));
         if (!closing && tab()) focusChrome(true, tab()->id);

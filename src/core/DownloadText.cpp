@@ -114,7 +114,10 @@ std::string DownloadStatusText(const DownloadStatus& status)
         if (status.reconnecting)
             return "Connection lost, reconnecting — " + (status.expected > 0 && uint64_t(status.expected) >= status.received
                 ? FormatByteProgress(status.received, uint64_t(status.expected)) : FormatByteSize(status.received));
-        return status.error.empty() ? "Failed" : "Failed — " + status.error;
+        // How much of it arrived, when it broke off.
+        return "Failed" + (status.received ? " at " + (status.expected > 0 && uint64_t(status.expected) >= status.received
+                ? FormatByteProgress(status.received, uint64_t(status.expected)) : FormatByteSize(status.received)) : "")
+            + (status.error.empty() ? "" : " — " + status.error);
     case DownloadStatus::State::Cancelled:
         return "Cancelled";
     }

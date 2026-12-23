@@ -1,6 +1,7 @@
 #include "SiteDefaults.h"
 
 #include "Address.h"
+#include "Protocol.h"
 
 namespace summit {
 
@@ -35,6 +36,22 @@ NotificationAnswer AnswerNotificationRequest(const std::map<std::string, std::ma
         if (const auto answer = kind->second.find(origin); answer != kind->second.end())
             return answer->second ? NotificationAnswer::Allow : NotificationAnswer::Deny;
     return blockRequests ? NotificationAnswer::Deny : NotificationAnswer::Ask;
+}
+
+std::string AutoplayFor(const std::map<std::string, std::map<std::string, bool>>& sitePermissions,
+    std::string_view url, const std::string& byDefault, SavedAnswers answers)
+{
+    const auto kind = answers == SavedAnswers::None ? sitePermissions.end() : sitePermissions.find("autoplay");
+    if (kind == sitePermissions.end()) return byDefault;
+    // Answers are kept by origin, which has no user name and password.
+    std::string address(url.substr(0, url.find_first_of("?#")));
+    if (const auto start = address.find("://"); start != std::string::npos) {
+        const auto end = address.find('/', start + 3);
+        if (const auto at = address.rfind('@', end); at != std::string::npos && at > start) address.erase(start + 3, at - start - 2);
+    }
+    const auto answer = kind->second.find(ProtocolOrigin(address));
+    if (answer == kind->second.end() || (answer->second && answers == SavedAnswers::Refusals)) return byDefault;
+    return answer->second ? "allow" : "block";
 }
 
 } // namespace summit

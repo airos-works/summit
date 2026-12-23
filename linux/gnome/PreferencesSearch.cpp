@@ -1,6 +1,7 @@
 // Summit for GNOME: search in Preferences (#727). core/SettingsIndex knows
 // every setting and other words for it; a page of the dialog lists what
 // matches, and choosing a row goes to the setting and highlights it.
+#include "Announce.h"
 #include "Preferences.h"
 
 #include "common/Browser.h"
@@ -140,7 +141,7 @@ void ShowResults(GtkSearchEntry* entry, GtkWidget* stack)
     const bool blank = typed.find_first_not_of(' ') == std::string::npos;
     gtk_stack_set_visible_child_name(GTK_STACK(stack), blank ? "blank" : found.empty() ? "none" : "results");
     if (!blank)
-        gtk_accessible_announce(GTK_ACCESSIBLE(entry), found.empty() ? "No settings found"
+        Announce(GTK_ACCESSIBLE(entry), found.empty() ? "No settings found"
             : (std::to_string(found.size()) + (found.size() == 1 ? " setting found" : " settings found")).c_str(),
             GTK_ACCESSIBLE_ANNOUNCEMENT_PRIORITY_MEDIUM);
 }

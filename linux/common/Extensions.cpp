@@ -1335,6 +1335,8 @@ void Extensions::evaluateReader(Tab& tab, bool extract, std::function<void(const
         std::function<void(const std::string&)> done;
     };
     const auto& script = extract ? extraction : probe;
+    if (extract)
+        fBrowser.translation().beforeReader(tab);
     webkit_web_view_evaluate_javascript(tab.view(), script.c_str(), script.size(), "summit-reader", nullptr, nullptr,
         [](GObject* object, GAsyncResult* result, gpointer data) {
             std::unique_ptr<Request> request(static_cast<Request*>(data));

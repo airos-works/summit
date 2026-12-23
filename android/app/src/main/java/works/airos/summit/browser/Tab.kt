@@ -157,8 +157,10 @@ class Tab(val id: Long, val private: Boolean, url: String, title: String = "", v
   /** The page is, and the page being loaded will be, the answer to a form sent (POST): Energy Saver keeps it loaded. */
   internal var postPage = false
   internal var postPending = false
-  /** Energy Saver leaves the page loaded until then (uptime): a form has changes, or the page did not answer. */
+  /** The page stays loaded until then (uptime): a form has changes, or the page did not answer. */
   internal var formKeptUntil = 0L
+  /** The page is being asked for changed forms, and goes when it has none (MemorySaver.unload). */
+  internal var askedToUnload = false
   /** Uptime when the tab was last on screen, for choosing which pages to discard. */
   var lastShown: Long = 0
     internal set

@@ -92,6 +92,9 @@ Both are kept with the window (`WindowSession::TabGroup::parent`,
 `pinFolders`, `pinFolderOf`). Older versions of Summit ignore them and show
 the groups side by side.
 
+`TabStrip.h`, which Windows uses, has these rules too: moving, dropping and
+sorting tabs and groups, undo, and the session.
+
 On air/OS (`BrowserWindowNesting.cpp`, `TabStripView::NestTabs`): the menu of a
 group's label has **Sort Tabs**, **Move Group Into** and **Move Out of**; a tab's
 menu has the same commands under **Tab Group**, for the keyboard, and **Add Tab to

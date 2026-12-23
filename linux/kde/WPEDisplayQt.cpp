@@ -3,6 +3,7 @@
 // (the Qt window its widget is in).
 #include "WPEDisplayQt.h"
 
+#include "PageAccessible.h"
 #include "WebViewWidget.h"
 #include "common/FrameStats.h"
 
@@ -39,6 +40,9 @@ G_DECLARE_FINAL_TYPE(SummitWPEScreenQt, summit_wpe_screen_qt, SUMMIT, WPE_SCREEN
 G_DECLARE_FINAL_TYPE(SummitWPEClipboardQt, summit_wpe_clipboard_qt, SUMMIT, WPE_CLIPBOARD_QT, WPEClipboard)
 #define SUMMIT_TYPE_WPE_IM_CONTEXT_QT (summit_wpe_im_context_qt_get_type())
 G_DECLARE_FINAL_TYPE(SummitWPEIMContextQt, summit_wpe_im_context_qt, SUMMIT, WPE_IM_CONTEXT_QT, WPEInputMethodContext)
+
+#define SUMMIT_TYPE_WPE_VIEW_ACCESSIBLE_QT (summit_wpe_view_accessible_qt_get_type())
+G_DECLARE_FINAL_TYPE(SummitWPEViewAccessibleQt, summit_wpe_view_accessible_qt, SUMMIT, WPE_VIEW_ACCESSIBLE_QT, GObject)
 
 G_END_DECLS
 
@@ -87,6 +91,14 @@ struct _SummitWPEDisplayQt {
 struct _SummitWPEViewQt {
     WPEView parent;
     summit::kde::WebViewWidget* widget;
+    // The page's accessibility tree (PageAccessible.h): "bus name:path".
+    char* pageRoot;
+    SummitWPEViewAccessibleQt* accessible;
+};
+
+struct _SummitWPEViewAccessibleQt {
+    GObject parent;
+    SummitWPEViewQt* view; // cleared when the view goes
 };
 
 struct _SummitWPEToplevelQt {
@@ -116,6 +128,9 @@ struct _SummitWPEIMContextQt {
 
 G_DEFINE_FINAL_TYPE(SummitWPEDisplayQt, summit_wpe_display_qt, WPE_TYPE_DISPLAY)
 G_DEFINE_FINAL_TYPE(SummitWPEViewQt, summit_wpe_view_qt, WPE_TYPE_VIEW)
+static void viewAccessibleQtInterfaceInit(WPEViewAccessibleInterface*);
+G_DEFINE_FINAL_TYPE_WITH_CODE(SummitWPEViewAccessibleQt, summit_wpe_view_accessible_qt, G_TYPE_OBJECT,
+    G_IMPLEMENT_INTERFACE(WPE_TYPE_VIEW_ACCESSIBLE, viewAccessibleQtInterfaceInit))
 G_DEFINE_FINAL_TYPE(SummitWPEToplevelQt, summit_wpe_toplevel_qt, WPE_TYPE_TOPLEVEL)
 G_DEFINE_FINAL_TYPE(SummitWPEScreenQt, summit_wpe_screen_qt, WPE_TYPE_SCREEN)
 G_DEFINE_FINAL_TYPE(SummitWPEClipboardQt, summit_wpe_clipboard_qt, WPE_TYPE_CLIPBOARD)
@@ -351,8 +366,14 @@ WPEDisplay* wpeDisplayQt()
 
 void attachWidget(WPEView* view, WebViewWidget* widget)
 {
-    if (SUMMIT_IS_WPE_VIEW_QT(view))
-        SUMMIT_WPE_VIEW_QT(view)->widget = widget;
+    if (!SUMMIT_IS_WPE_VIEW_QT(view))
+        return;
+    auto* qt = SUMMIT_WPE_VIEW_QT(view);
+    if (qt->pageRoot && qt->widget && qt->widget != widget)
+        setPageAccessible(qt->widget, {});
+    qt->widget = widget;
+    if (qt->pageRoot && widget)
+        setPageAccessible(widget, QString::fromUtf8(qt->pageRoot));
 }
 
 WebViewWidget* attachedWidget(WPEView* view)
@@ -418,10 +439,33 @@ QVariant inputMethodQuery(WPEInputMethodContext* context, Qt::InputMethodQuery q
 
 // ---------------------------------------------------------------- view
 
+// WebKit gives the view the root of its web process's accessibility tree, again
+// for each new process; the widget that shows the view has it as a child.
+static void viewAccessibleQtInterfaceInit(WPEViewAccessibleInterface* iface)
+{
+    iface->bind = [](WPEViewAccessible* accessible, const char* root) {
+        auto* view = SUMMIT_WPE_VIEW_ACCESSIBLE_QT(accessible)->view;
+        if (!view)
+            return;
+        g_free(view->pageRoot);
+        view->pageRoot = g_strdup(root);
+        if (view->widget)
+            summit::kde::setPageAccessible(view->widget, QString::fromUtf8(root));
+    };
+}
+
+static void summit_wpe_view_accessible_qt_class_init(SummitWPEViewAccessibleQtClass*) { }
+static void summit_wpe_view_accessible_qt_init(SummitWPEViewAccessibleQt*) { }
+
 static void summit_wpe_view_qt_class_init(SummitWPEViewQtClass* klass)
 {
     G_OBJECT_CLASS(klass)->dispose = [](GObject* object) {
         summit::desktop::frames::Forget(WPE_VIEW(object));
+        auto* view = SUMMIT_WPE_VIEW_QT(object);
+        if (view->accessible)
+            view->accessible->view = nullptr;
+        g_clear_object(&view->accessible);
+        g_clear_pointer(&view->pageRoot, g_free);
         G_OBJECT_CLASS(summit_wpe_view_qt_parent_class)->dispose(object);
     };
     auto* viewClass = WPE_VIEW_CLASS(klass);
@@ -445,6 +489,14 @@ static void summit_wpe_view_qt_class_init(SummitWPEViewQtClass* klass)
     viewClass->can_be_mapped = [](WPEView* view) -> gboolean {
         auto* widget = SUMMIT_WPE_VIEW_QT(view)->widget;
         return widget && widget->isVisible();
+    };
+    viewClass->get_accessible = [](WPEView* wpeView) {
+        auto* view = SUMMIT_WPE_VIEW_QT(wpeView);
+        if (!view->accessible) {
+            view->accessible = SUMMIT_WPE_VIEW_ACCESSIBLE_QT(g_object_new(SUMMIT_TYPE_WPE_VIEW_ACCESSIBLE_QT, nullptr));
+            view->accessible->view = view;
+        }
+        return WPE_VIEW_ACCESSIBLE(view->accessible);
     };
 }
 

@@ -1,5 +1,6 @@
 // Summit for GNOME: a browser window (BrowserWindow.h).
 #include "BrowserWindow.h"
+#include "Announce.h"
 #include "SlidePane.h"
 #include "ui/RemoteControlIcon.h"
 #include "Preferences.h"
@@ -158,6 +159,8 @@ namespace {
 
 std::string PermissionQuestion(const PermissionPrompt& prompt)
 {
+    if (!prompt.question.empty())
+        return prompt.question;
     std::string what;
     for (size_t i = 0; i < prompt.permissions.size(); ++i) {
         const std::string& permission = prompt.permissions[i];
@@ -167,7 +170,6 @@ std::string PermissionQuestion(const PermissionPrompt& prompt)
             : permission == "microphone" ? "use your microphone"
             : permission == "screen" ? "share your screen"
             : permission == "clipboard" ? "read your clipboard"
-            : permission == "storage-access" ? "use its cookies here"
             : permission == "local-network" ? "connect to devices on your local network"
             : permission == "loopback-network" ? "connect to servers on this computer"
             : permission;
@@ -1702,7 +1704,7 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
                 gtk_editable_set_position(GTK_EDITABLE(self->fAddress), -1);
                 self->fSettingAddress = false;
                 // The focus stays in the field, so nothing else tells a screen reader the row.
-                gtk_accessible_announce(GTK_ACCESSIBLE(self->fAddress), static_cast<const char*>(g_object_get_data(G_OBJECT(target), "summit-said")),
+                Announce(GTK_ACCESSIBLE(self->fAddress), static_cast<const char*>(g_object_get_data(G_OBJECT(target), "summit-said")),
                     GTK_ACCESSIBLE_ANNOUNCEMENT_PRIORITY_HIGH);
             } else {
                 gtk_list_box_unselect_all(list);
@@ -1718,11 +1720,15 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     gtk_widget_add_controller(fAddress, addressKeys);
     auto* addressFocus = gtk_event_controller_focus_new();
     g_signal_connect(addressFocus, "leave", G_CALLBACK(+[](GtkEventControllerFocus*, BrowserWindow* self) {
+        if (self->downloadsClosing())
+            return;
         self->hideSuggestions();
         self->fEditingAddress = false;
         self->updateAddress(true);
     }), this);
     g_signal_connect(addressFocus, "enter", G_CALLBACK(+[](GtkEventControllerFocus*, BrowserWindow* self) {
+        if (self->downloadsClosing())
+            return;
         // Select it all, as other browsers do, once GTK has placed the cursor.
         g_idle_add_once([](gpointer data) {
             auto* self = static_cast<BrowserWindow*>(data);
@@ -4011,7 +4017,7 @@ void BrowserWindow::showPasswordMenu()
     gtk_entry_get_icon_area(GTK_ENTRY(fAddress), GTK_ENTRY_ICON_SECONDARY, &area);
     gtk_popover_set_pointing_to(GTK_POPOVER(popover), &area);
     g_signal_connect(popover, "closed", G_CALLBACK(+[](GtkPopover* popover, gpointer) {
-        g_idle_add_once([](gpointer data) { gtk_widget_unparent(GTK_WIDGET(data)); }, popover);
+        g_idle_add_once([](gpointer data) { gtk_widget_unparent(GTK_WIDGET(data)); g_object_unref(data); }, g_object_ref(popover)); // its parent may go first
     }), nullptr);
     gtk_popover_popup(GTK_POPOVER(popover));
 }
@@ -4193,7 +4199,7 @@ std::string BrowserWindow::updateSuggestions(bool complete)
     std::string trimmed = summit::Trim(text);
     // One site is searched (#721): that search and the site's pages.
     const bool site = fModel->siteSearch().Active();
-    const auto provider = summit::SuggestionSearchEngine(fModel->isTor(), fModel->isPrivate());
+    const auto provider = fModel->searchEngine();
     const bool keyword = !site && profile.bookmarks.ResolveKeyword(trimmed).has_value();
     // A !bang (#624): where it goes, first; and bangs being typed.
     if (const auto resolved = keyword || site ? summit::Address{} : fModel->resolve(trimmed); !resolved.bang.empty())
@@ -4481,6 +4487,11 @@ void BrowserWindow::tabInserted(Tab& tab, size_t index)
     } else
         adw_tab_view_append(ADW_TAB_VIEW(fParkedView), container);
     updateTabPage(tab);
+    // Pinned already: it comes from another window (Merge All Windows).
+    if (tab.pinned()) {
+        tabPinnedChanged(tab);
+        tabMoved(tab, index);
+    }
 }
 
 void BrowserWindow::tabRemoving(Tab& tab)
@@ -4955,7 +4966,7 @@ void BrowserWindow::fullscreenChanged(Tab&, bool fullscreen)
 
 void BrowserWindow::showPermissionPrompt(PermissionPrompt& prompt)
 {
-    auto* dialog = adw_alert_dialog_new(PermissionQuestion(prompt).c_str(), nullptr);
+    auto* dialog = adw_alert_dialog_new(PermissionQuestion(prompt).c_str(), prompt.detail.empty() ? nullptr : prompt.detail.c_str());
     adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "deny", "Don't Allow", "allow", "Allow", nullptr);
     adw_alert_dialog_set_response_appearance(ADW_ALERT_DIALOG(dialog), "allow", ADW_RESPONSE_SUGGESTED);
     adw_alert_dialog_set_default_response(ADW_ALERT_DIALOG(dialog), "allow");
@@ -4963,7 +4974,7 @@ void BrowserWindow::showPermissionPrompt(PermissionPrompt& prompt)
     GtkWidget* remember = nullptr;
     if (prompt.rememberable) {
         // Unticked (#485): one click must not grant a site a device for ever.
-        remember = gtk_check_button_new_with_label("Remember for this site");
+        remember = gtk_check_button_new_with_label(prompt.question.empty() ? "Remember for this site" : "Remember for these sites");
         gtk_check_button_set_active(GTK_CHECK_BUTTON(remember), FALSE);
         gtk_widget_set_halign(remember, GTK_ALIGN_CENTER);
         adw_alert_dialog_set_extra_child(ADW_ALERT_DIALOG(dialog), remember);
@@ -5376,7 +5387,7 @@ bool BrowserWindow::autoFillKey(guint keyval)
                 gtk_adjustment_clamp_page(adjustment, bounds.origin.y, bounds.origin.y + bounds.size.height);
         }
         // The focus stays in the page's field.
-        gtk_accessible_announce(GTK_ACCESSIBLE(fWindow), static_cast<const char*>(g_object_get_data(G_OBJECT(row), "summit-said")),
+        Announce(GTK_ACCESSIBLE(fWindow), static_cast<const char*>(g_object_get_data(G_OBJECT(row), "summit-said")),
             GTK_ACCESSIBLE_ANNOUNCEMENT_PRIORITY_HIGH);
         return true;
     }
@@ -5605,7 +5616,7 @@ bool BrowserWindow::showOptionMenu(Tab& tab, WebKitOptionMenu* menu, const WebKi
     g_signal_connect(popover, "closed", G_CALLBACK(+[](GtkPopover* popover, gpointer) {
         auto* menu = WEBKIT_OPTION_MENU(g_object_get_data(G_OBJECT(popover), "summit-menu"));
         webkit_option_menu_close(menu);
-        g_idle_add_once([](gpointer data) { gtk_widget_unparent(GTK_WIDGET(data)); }, popover);
+        g_idle_add_once([](gpointer data) { gtk_widget_unparent(GTK_WIDGET(data)); g_object_unref(data); }, g_object_ref(popover)); // its parent may go first
     }), nullptr);
     // The page closed the menu (the element went away).
     g_signal_connect_object(menu, "close", G_CALLBACK(gtk_popover_popdown), popover, G_CONNECT_SWAPPED);
@@ -5860,7 +5871,7 @@ GtkWidget* BrowserWindow::showMenu(GtkWidget* parent, GMenuModel* model, double 
     GdkRectangle at { static_cast<int>(x), static_cast<int>(y), 1, 1 };
     gtk_popover_set_pointing_to(GTK_POPOVER(popover), &at);
     g_signal_connect(popover, "closed", G_CALLBACK(+[](GtkPopover* popover, gpointer) {
-        g_idle_add_once([](gpointer data) { gtk_widget_unparent(GTK_WIDGET(data)); }, popover);
+        g_idle_add_once([](gpointer data) { gtk_widget_unparent(GTK_WIDGET(data)); g_object_unref(data); }, g_object_ref(popover)); // its parent may go first
     }), nullptr);
     gtk_popover_popup(GTK_POPOVER(popover));
     return popover;
@@ -6111,7 +6122,7 @@ void BrowserWindow::showNewTabMenu(GtkWidget* anchor, double x, double y)
     gtk_popover_set_pointing_to(GTK_POPOVER(popover), &point);
     g_signal_connect(popover, "closed", G_CALLBACK(+[](GtkWidget* popover, gpointer) {
         // After its item (if one was chosen) has run.
-        g_idle_add_once([](gpointer data) { gtk_widget_unparent(GTK_WIDGET(data)); }, popover);
+        g_idle_add_once([](gpointer data) { gtk_widget_unparent(GTK_WIDGET(data)); g_object_unref(data); }, g_object_ref(popover)); // its parent may go first
     }), nullptr);
     gtk_popover_popup(GTK_POPOVER(popover));
 }
@@ -6181,7 +6192,7 @@ void BrowserWindow::actionNotice(const std::string& text, std::vector<summit::de
         gtk_box_append(GTK_BOX(fActionNoticeButtons), button);
     }
     gtk_action_bar_set_revealed(GTK_ACTION_BAR(fActionNotice), TRUE);
-    gtk_accessible_announce(GTK_ACCESSIBLE(fWindow), text.c_str(), GTK_ACCESSIBLE_ANNOUNCEMENT_PRIORITY_MEDIUM);
+    Announce(GTK_ACCESSIBLE(fWindow), text.c_str(), GTK_ACCESSIBLE_ANNOUNCEMENT_PRIORITY_MEDIUM);
 }
 
 void BrowserWindow::dismissNotice(const std::string& text)

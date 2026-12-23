@@ -11,7 +11,9 @@ processes write to stderr, stack traces and a sampling profiler for any of its
 processes. It is off unless it is turned on.
 
 Summit for Linux has the same server with a Linux tool set; see
-[linux.md](linux.md#debugging-tools-mcp-server).
+[linux.md](linux.md#debugging-tools-mcp-server). Summit for Windows has the
+server with a part of the tools; see
+[windows.md](windows.md#debugging-tools-and-summit-cli).
 
 ## Turning it on
 
@@ -141,8 +143,13 @@ For an agent that uses sites rather than debugs them (after Ardia's
   element is scrolled into view and clicked or typed into with real input
   messages (the page sees trusted events and a user gesture); in a
   background tab the element's own `click()`, or its value set with `input`
-  and `change` events. `type_text` takes `clear` (replace the text) and
+  and `change` events. `click` takes `button`, `clicks` (or `count`) and
+  `modifiers` for these too; anything but a plain click needs the tab on
+  screen and nothing over the element. `type_text` takes `clear` (replace the text) and
   `submit` (Enter, or the form's submission in a background tab).
+  On Linux and Windows `click` also takes `button` (`right`, `middle`),
+  `count` (2 for a double click) and `modifiers` (`"Ctrl+Shift"`) for an
+  element; these need the tab on screen and nothing over the element.
 - **Refs** are kept in Summit's isolated world of the tab
   (`BWebKitView::EvaluateJavaScriptIsolated` with `keepWorld`): the page
   cannot see the script, its refs or the built-ins it uses. They last for
@@ -353,7 +360,8 @@ The commands and answers are in `src/core/CommandLine`, the program in
 `tools/cli/summit-cli.cpp`. The front ends name some arguments differently;
 the command reads the server's tool list and fits its calls to it.
 `tests/CommandLineTests.cpp` runs the program against the real transport.
-Windows gets it together with its MCP server.
+On Windows it is `summit-cli.exe` beside Summit
+([windows.md](windows.md#debugging-tools-and-summit-cli)).
 
 ## Testing
 
