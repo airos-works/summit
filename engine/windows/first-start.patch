@@ -1,0 +1,73 @@
+diff --git a/Source/WebCore/platform/network/curl/CookieJarDB.cpp b/Source/WebCore/platform/network/curl/CookieJarDB.cpp
+index 52ba52c..610b9ba 100644
+--- a/Source/WebCore/platform/network/curl/CookieJarDB.cpp
++++ b/Source/WebCore/platform/network/curl/CookieJarDB.cpp
+@@ -192,6 +192,10 @@ std::expected<void, CookieJarDB::DatabaseError> CookieJarDB::tryOpenDatabase()
+         return makeUnexpected(errorForSQLiteResult(m_database.lastError()));
+     }
+ 
++    // Before anything is written: this runs on the network process's main
++    // thread, and the first page waits for it (airos-works/summit#797).
++    m_database.setSynchronous(SQLiteDatabase::SyncNormal);
++
+     if (existsDatabaseFile) {
+         if (auto result = checkDatabaseValidity(); !result)
+             return result;
+@@ -206,16 +210,17 @@ std::expected<void, CookieJarDB::DatabaseError> CookieJarDB::tryOpenDatabase()
+         if (auto result = executeSQLStatement(m_database.prepareStatement(DELETE_ALL_SESSION_COOKIE_SQL)); !result)
+             return result;
+     } else {
+-        for (auto sql : { CREATE_COOKIE_TABLE_SQL, CREATE_DOMAIN_INDEX_SQL, CREATE_PATH_INDEX_SQL }) {
++        SQLiteTransaction transaction(m_database);
++        transaction.begin();
++        for (auto sql : { CREATE_COOKIE_TABLE_SQL, CREATE_DOMAIN_INDEX_SQL, CREATE_PATH_INDEX_SQL, CREATE_EXPIRES_INDEX_SQL }) {
+             if (auto result = executeSQLStatement(m_database.prepareStatement(sql)); !result)
+                 return result;
+         }
+         if (auto result = executeSQLStatement(m_database.prepareStatementSlow(makeString("PRAGMA user_version="_s, schemaVersion))); !result)
+             return result;
++        transaction.commit();
+     }
+ 
+-    m_database.setSynchronous(SQLiteDatabase::SyncNormal);
+-
+     // Also for databases made before the index existed.
+     if (!executeSQLStatement(m_database.prepareStatement(CREATE_EXPIRES_INDEX_SQL)))
+         LOG_ERROR("Unable to create the cookie expiry index (%d %s)", m_database.lastError(), m_database.lastErrorMsg());
+diff --git a/Source/WebKit/UIProcess/Network/NetworkProcessProxy.cpp b/Source/WebKit/UIProcess/Network/NetworkProcessProxy.cpp
+index ced826e..1b85cfc 100644
+--- a/Source/WebKit/UIProcess/Network/NetworkProcessProxy.cpp
++++ b/Source/WebKit/UIProcess/Network/NetworkProcessProxy.cpp
+@@ -167,6 +167,12 @@ using namespace WebCore;
+ 
+ static constexpr Seconds networkProcessResponsivenessTimeout = 6_s;
+ 
++// A new network process first opens its databases on its main thread. On a
++// slow disk that takes longer than the timeout, and another process would
++// only begin again (airos-works/summit#797).
++static constexpr Seconds networkProcessTimeToStart = 30_s;
++static MonotonicTime newestNetworkProcessCreated;
++
+ NODELETE static WeakHashSet<NetworkProcessProxy>& networkProcessesSet()
+ {
+     RELEASE_ASSERT(RunLoop::isMain());
+@@ -412,6 +418,11 @@ void NetworkProcessProxy::requestTermination()
+ 
+ void NetworkProcessProxy::didBecomeUnresponsive()
+ {
++    if (MonotonicTime::now() - newestNetworkProcessCreated < networkProcessTimeToStart) {
++        stopResponsivenessTimer();
++        startResponsivenessTimer(UseLazyStop::No);
++        return;
++    }
+     RELEASE_LOG_ERROR(Process, "NetworkProcessProxy::didBecomeUnresponsive: NetworkProcess with PID %d became unresponsive, terminating it", processID());
+ 
+     terminate();
+@@ -529,6 +540,7 @@ NetworkProcessProxy::NetworkProcessProxy()
+ #endif
+ {
+     RELEASE_LOG(Process, "%p - NetworkProcessProxy::NetworkProcessProxy", this);
++    newestNetworkProcessCreated = MonotonicTime::now();
+ 
+     connect();
+     sendCreationParametersToNewProcess();

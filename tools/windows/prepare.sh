@@ -44,6 +44,7 @@ git -C "$checkout" apply "$repo/engine/windows/tor.patch"
 git -C "$checkout" apply "$repo/engine/windows/webrtc.patch"
 git -C "$checkout" apply "$repo/engine/windows/gpu-recovery.patch"
 git -C "$checkout" apply "$repo/engine/windows/page-tools.patch"
+git -C "$checkout" apply "$repo/engine/windows/first-start.patch"
 
 mkdir -p "$src"
 touch "$root/.summit-windows-source"

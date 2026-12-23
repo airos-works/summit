@@ -153,12 +153,14 @@ public:
 
     std::vector<std::string> Languages() override { return { "en" }; }
     fs::path PreparedLists() const override { return fPrepared; }
+    bool LinkPrepared() const override { return fLink; }
     void RemoveLeftovers() override
     {
         std::lock_guard lock(fRecord.lock);
         ++fRecord.leftoverChecks;
     }
     fs::path fPrepared;
+    bool fLink = false;
 
     Download Fetch(const std::string& url, const std::string&, const std::string&, bool, const std::atomic<bool>&, std::string& error) override
     {
@@ -330,6 +332,40 @@ void CheckFinishPrepared(const fs::path& folder)
     fs::remove_all(folder, code);
 }
 // A new profile with the lists compiled ahead (Windows Setup, #599).
+// Prepared lists are linked where the platform says so, else copied (#797).
+void CheckLinkPrepared(Record& record)
+{
+    const auto root = fs::temp_directory_path() / ("summit-link-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    const auto file = root / "prepared" / "Store" / "ContentRuleList-one";
+    fs::create_directories(file.parent_path());
+    std::ofstream(file) << "one";
+    std::ofstream(root / "prepared" / "settings.json") << "{}";
+    const auto read = [](const fs::path& path) {
+        std::ifstream in(path);
+        return std::string(std::istreambuf_iterator<char>(in), { });
+    };
+    FakePlatform platform(root, record);
+    platform.fPrepared = root / "prepared";
+    std::string settings;
+    for (bool link : { false, true }) {
+        const auto store = root / (link ? "linked" : "copied");
+        fs::create_directories(store);
+        // Left by a start that was cut short.
+        std::ofstream(store / "ContentRuleList-one") << "older";
+        platform.fLink = link;
+        Expect(platform.InstallPrepared(store, settings) && settings == "{}", "link: installed");
+        Expect(read(store / "ContentRuleList-one") == "one", "link: the prepared list");
+        Expect(fs::equivalent(file, store / "ContentRuleList-one") == link, link ? "link: one file" : "link: a file of its own");
+        // Again over the link itself, as after a second start cut short.
+        Expect(platform.InstallPrepared(store, settings) && read(file) == "one", "link: twice");
+        std::ofstream(store / "new") << "newer";
+        fs::rename(store / "new", store / "ContentRuleList-one");
+        Expect(read(store / "ContentRuleList-one") == "newer" && read(file) == "one", "link: a new list leaves the prepared one alone");
+    }
+    std::error_code code;
+    fs::remove_all(root, code);
+}
+
 void CheckPrepared(Record& record, FakePlatform& platform, const fs::path& state)
 {
     auto& service = ContentBlockerService::Shared();
@@ -410,6 +446,7 @@ int main(int argc, char** argv)
     service.SetPlatform(std::move(platform));
     if (phase == "prepared") {
         CheckFinishPrepared(state.string() + "-finish");
+        CheckLinkPrepared(record);
         CheckPrepared(record, fake, state);
         return failures ? 1 : 0;
     }

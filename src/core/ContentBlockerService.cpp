@@ -1491,8 +1491,19 @@ bool ContentBlockerPlatform::InstallPrepared(const std::filesystem::path& store,
     for (auto entry = std::filesystem::directory_iterator(prepared / "Store", code); !code && entry != std::filesystem::directory_iterator();
          entry.increment(code)) {
         if (entry->path().filename().string().rfind("ContentRuleList-", 0) != 0) continue;
-        std::error_code copy;
-        if (!std::filesystem::copy_file(entry->path(), store / entry->path().filename(), std::filesystem::copy_options::overwrite_existing, copy)) return false;
+        std::error_code link, copy;
+        const auto target = store / entry->path().filename();
+        // Nothing writes into a list in place (a new one replaces it by its
+        // name), so one file can serve the package and the profiles.
+        if (LinkPrepared()) {
+            std::filesystem::remove(target, link);
+            std::filesystem::create_hard_link(entry->path(), target, link);
+            if (!link) {
+                ++files;
+                continue;
+            }
+        }
+        if (!std::filesystem::copy_file(entry->path(), target, std::filesystem::copy_options::overwrite_existing, copy)) return false;
         ++files;
     }
     return !code && files;
@@ -1513,7 +1524,7 @@ bool ContentBlockerService::UsePrepared(std::unique_lock<std::mutex>& lock)
     // profile's as usual after the start (kStartRebuildDelay).
     ReadGroups(*groups, fCompiled);
     SaveSettings();
-    std::fprintf(stderr, "Summit: content blocker: prepared lists copied for a new profile in %.0f ms\n",
+    std::fprintf(stderr, "Summit: content blocker: prepared lists put in a new profile in %.0f ms\n",
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
     return !fCompiled.empty();
 }

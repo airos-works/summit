@@ -67,6 +67,7 @@ public:
         if (!input.seekg(0).read(content.data(), size)) return {};
         return content;
     }
+    bool LinkPrepared() const override { return true; }
     // Setup's copy of the default lists for this version (#599).
     fs::path PreparedLists() const override
     {

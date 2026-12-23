@@ -518,7 +518,9 @@ and attempt. Each build performs these steps.
    and [pages that survive the end of the GPU process](../engine/windows/gpu-recovery.patch):
    a page sends the GPU process only what changed, so after a crash or a lost
    update the page is asked for all its layers. A frame does not wait for a GPU
-   process that ended (#752).
+   process that ended (#752). Then apply
+   [a new profile's first page on a slow disk](../engine/windows/first-start.patch)
+   (#797).
 2. Bootstrap the pinned Windows SDK, x64 C++ runtime, LLVM support
    library, WebKit's vcpkg dependencies and the media libraries. The
    SDK download cache has a list of package hashes. The overlay OpenSSL
@@ -2021,6 +2023,23 @@ We have not found what the wait is, so this is still open. On Windows 11 the
 same stage takes 1.1 to 2.0 seconds. The `%TEMP%` clean-up found no unfinished
 compiles left on either guest (119 and 69 files of the name pattern, none
 with the placeholder header).
+
+##### A new profile on a slow disk (23 December, #797)
+
+With the guest's disk limited to 120 reads and 40 writes a second (about a
+mechanical disk), the first page typed into a new profile came 9 to 19 seconds
+after Enter with an idle processor. Three things added up: the 44 MB of prepared
+lists were copied into the profile; the network process made its cookie
+database on its main thread, in several commits that each waited for the disk;
+and since it did not answer for six seconds meanwhile, the browser ended it and
+started another one, which began again.
+
+The lists are hard links now, the cookie database is made in one commit
+([first-start.patch](../engine/windows/first-start.patch)), and a network
+process is not taken for hung in its first 30 seconds. With the same limit five
+new profiles took 1.1, 1.1, 1.5, 2.0 and 6.8 seconds, second starts 0.2 to 1.6.
+A network process that stops answering later is still replaced (tried by
+suspending it). The host ran other builds during all of these.
 
 ##### What the Windows 10 process starts wait for (19 December)
 

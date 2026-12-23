@@ -682,7 +682,11 @@ packages carry the default lists compiled:
   SHA256SUMS). Without it the package is made all the same.
 - Windows: Setup compiles them for the installed version (`--prepare-blocker`).
 
-A new profile gets copies (`ContentBlockerPlatform::InstallPrepared`). Lists of
+A new profile gets copies (`ContentBlockerPlatform::InstallPrepared`), on
+Windows hard links to Setup's files where the disk allows it: writing 44 MB held
+up the first page on a slow disk (#797). A list is only ever replaced by a new
+file of its name, never written in place, and an old version's folder can go
+while a profile still uses the lists that came from it. Lists of
 an older commit are used at once and compiled again in the background ten
 seconds later, as after any change of the lists; a file the engine refuses is
 compiled as before.

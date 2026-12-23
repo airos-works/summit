@@ -59,6 +59,10 @@ public:
     // (settings.json's text). Android, whose lists are in the APK, writes
     // them there itself.
     virtual bool InstallPrepared(const std::filesystem::path& store, std::string& settings);
+    // The prepared lists and the profile are the same user's, usually on one
+    // disk: link the files instead of copying them (Windows, #797: 44 MB held
+    // up a new profile's first page). Where that fails they are copied.
+    virtual bool LinkPrepared() const { return false; }
     // Removes what an earlier compile cut short left outside the store (the
     // service's thread, once, some time after the start).
     virtual void RemoveLeftovers() { }
