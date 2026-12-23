@@ -150448,7 +150448,7 @@ index 6982fc84c89236c4649db98e8f8cb29c932aa6c0..fe35327fd98278df2b97c5d3eed48c11
      case WebCore::CaptureDevice::DeviceType::Speaker:
      case WebCore::CaptureDevice::DeviceType::Unknown:
 diff --git a/Source/WebKit/NetworkProcess/Classifier/ResourceLoadStatisticsStore.cpp b/Source/WebKit/NetworkProcess/Classifier/ResourceLoadStatisticsStore.cpp
-index 7ffbf430fe8e5a52beba57cdf96ce29f25fae73a..6994222dbeb24532261cb18db12767772adca051 100644
+index 7ffbf430fe8e5a52beba57cdf96ce29f25fae73a..58e5f139812594efdd3672295c60ff85ee98d90e 100644
 --- a/Source/WebKit/NetworkProcess/Classifier/ResourceLoadStatisticsStore.cpp
 +++ b/Source/WebKit/NetworkProcess/Classifier/ResourceLoadStatisticsStore.cpp
 @@ -66,6 +66,11 @@
@@ -150467,7 +150467,7 @@ index 7ffbf430fe8e5a52beba57cdf96ce29f25fae73a..6994222dbeb24532261cb18db1276777
      }
  
      auto userWasPromptedEarlier = hasUserGrantedStorageAccessThroughPrompt(*subFrameStatus.second, topFrameDomain);
-+#if PLATFORM(HAIKU)
++#if USE(SUMMIT) && (PLATFORM(HAIKU) || PLATFORM(WIN))
 +    // The host keeps the user's answer for each site pair and gives it back
 +    // without asking again (SitePermissionsHaiku, Summit #141); asking it
 +    // every time lets a change made in its preferences apply.
@@ -155853,7 +155853,7 @@ index 3669a3571a0efe7a23e10880ab82c18c66bcced9..76e5e4cc20551b1ff5465f204453eee9
      if (metaData.headerHash != computeSHA1(headerData, salt)) {
          LOG(NetworkCacheStorage, "(NetworkProcess) header checksum mismatch");
 diff --git a/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.cpp b/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.cpp
-index 691ab383bf1f6e6341bbb2e6f38c1be6a969dd85..164e0edaf9c4443e641da4e73e75b425f7cc4300 100644
+index 691ab383bf1f6e6341bbb2e6f38c1be6a969dd85..169c1d04dc6e5c69121283748cccee9caff232e4 100644
 --- a/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.cpp
 +++ b/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.cpp
 @@ -35,12 +35,34 @@
@@ -156020,7 +156020,7 @@ index 691ab383bf1f6e6341bbb2e6f38c1be6a969dd85..164e0edaf9c4443e641da4e73e75b425
 +#endif
 +    // A preconnect sends no request: it needs no cookies.
 +    bool mayHaveCookies = !m_blockingCookies;
-+#if PLATFORM(HAIKU)
++#if USE(SUMMIT)
 +    // A cross-site request whose cookies tracking prevention blocks still
 +    // sends its partitioned (CHIPS) cookies (appendCookieHeader).
 +    mayHaveCookies = request.allowCookies() && m_storedCredentialsPolicy == WebCore::StoredCredentialsPolicy::Use;
@@ -156634,7 +156634,7 @@ index 691ab383bf1f6e6341bbb2e6f38c1be6a969dd85..164e0edaf9c4443e641da4e73e75b425
 +static SameSiteInfo sameSiteInfoForCookies(const ResourceRequest& request)
 +{
 +    auto sameSiteInfo = SameSiteInfo::create(request);
-+#if PLATFORM(HAIKU)
++#if USE(SUMMIT)
 +    const auto& firstParty = request.firstPartyForCookies();
 +    if (request.isSameSiteUnspecified())
 +        sameSiteInfo.isSameSite = firstParty.isEmpty() || areRegistrableDomainsEqual(firstParty, request.url());
@@ -156684,7 +156684,7 @@ index 691ab383bf1f6e6341bbb2e6f38c1be6a969dd85..164e0edaf9c4443e641da4e73e75b425
 +        if (request.url().protocolIs("http"_s) && WebCore::CurlNetworkSettingsHaiku::isOnionHost(request.url().host()))
 +            includeSecureCookies = IncludeSecureCookies::Yes;
 +#endif
-+#if PLATFORM(HAIKU)
++#if USE(SUMMIT)
 +        // Blocked (shouldBlockCookies): the storage session sends only the
 +        // partitioned cookies, deciding with this frame's storage access.
 +        auto applyTrackingPrevention = m_blockingCookies ? ApplyTrackingPrevention::Yes : ApplyTrackingPrevention::No;
@@ -156695,11 +156695,11 @@ index 691ab383bf1f6e6341bbb2e6f38c1be6a969dd85..164e0edaf9c4443e641da4e73e75b425
          if (!cookieHeaderField.isEmpty())
              request.addHTTPHeaderField(HTTPHeaderName::Cookie, cookieHeaderField);
      }
-@@ -552,14 +1111,77 @@ void NetworkDataTaskCurl::handleCookieHeaders(const WebCore::ResourceRequest& re
+@@ -552,14 +1111,79 @@ void NetworkDataTaskCurl::handleCookieHeaders(const WebCore::ResourceRequest& re
  {
      static constexpr auto setCookieHeader = "set-cookie: "_s;
  
-+#if PLATFORM(HAIKU)
++#if USE(SUMMIT)
 +    // Only same-site requests and top-level navigations may set SameSite=Lax
 +    // or Strict cookies (RFC 6265bis 5.7, step 23): a cross-site image,
 +    // fetch or frame cannot.
@@ -156733,6 +156733,8 @@ index 691ab383bf1f6e6341bbb2e6f38c1be6a969dd85..164e0edaf9c4443e641da4e73e75b425
                  String setCookieString = header.right(header.length() - setCookieHeader.length());
 +#if PLATFORM(HAIKU)
 +                setCookieString = CookieUtil::adjustExpiresToServerClock(setCookieString, serverDate);
++#endif
++#if USE(SUMMIT)
 +                if (!maySetSameSiteCookies) {
 +                    auto cookie = CookieUtil::parseCookieHeader(setCookieString);
 +                    if (cookie && cookie->sameSite != Cookie::SameSitePolicy::None)
@@ -156741,7 +156743,7 @@ index 691ab383bf1f6e6341bbb2e6f38c1be6a969dd85..164e0edaf9c4443e641da4e73e75b425
 +                if (m_blockingCookies) {
 +                    bool partitioned = false;
 +                    if (!CookieUtil::parseCookieHeader(setCookieString, &partitioned) || !partitioned) {
-+#if USE(SUMMIT)
++#if PLATFORM(HAIKU)
 +                        refusedCookies = true;
 +#endif
 +                        continue;
@@ -156773,7 +156775,7 @@ index 691ab383bf1f6e6341bbb2e6f38c1be6a969dd85..164e0edaf9c4443e641da4e73e75b425
  }
  
  void NetworkDataTaskCurl::blockCookies()
-@@ -572,12 +1194,22 @@ void NetworkDataTaskCurl::unblockCookies()
+@@ -572,12 +1196,22 @@ void NetworkDataTaskCurl::unblockCookies()
      m_blockingCookies = false;
  }
  
@@ -157215,7 +157217,7 @@ index 3cea44425b65c7a26ef0cab79dce5a859c5277b7..62f75455ad683c0f02a275756a9b3311
  
  void NetworkSessionCurl::didReceiveChallenge(WebSocketTask& webSocketTask, WebCore::AuthenticationChallenge&& challenge, CompletionHandler<void(WebKit::AuthenticationChallengeDisposition, const WebCore::Credential&)>&& challengeCompletionHandler)
 diff --git a/Source/WebKit/NetworkProcess/curl/NetworkStorageSessionCurl.cpp b/Source/WebKit/NetworkProcess/curl/NetworkStorageSessionCurl.cpp
-index 6f93da32cd8804c7cd509c0fc57260aaaf4f7651..c5bf4ad5f490da360f9764f59070a354ee52dde9 100644
+index 6f93da32cd8804c7cd509c0fc57260aaaf4f7651..0cdca9dddd9e288a7c5ffe2691f8f9ef7b5cbd1a 100644
 --- a/Source/WebKit/NetworkProcess/curl/NetworkStorageSessionCurl.cpp
 +++ b/Source/WebKit/NetworkProcess/curl/NetworkStorageSessionCurl.cpp
 @@ -31,12 +31,16 @@
@@ -157240,7 +157242,7 @@ index 6f93da32cd8804c7cd509c0fc57260aaaf4f7651..c5bf4ad5f490da360f9764f59070a354
  }
  
 -static std::pair<String, bool> cookiesForSession(const NetworkStorageSession& session, const URL& firstParty, const SameSiteInfo& sameSiteInfo, const URL& url, bool forHTTPHeader, IncludeSecureCookies includeSecureCookies)
-+#if PLATFORM(HAIKU)
++#if USE(SUMMIT)
 +// A cookie a document sets with SameSite=Lax or Strict is dropped unless the
 +// document is same-site with its top-level page (RFC 6265bis 5.7, step 22).
 +static bool scriptMaySetCookie(const String& cookieString, const SameSiteInfo& sameSiteInfo)
@@ -157272,7 +157274,7 @@ index 6f93da32cd8804c7cd509c0fc57260aaaf4f7651..c5bf4ad5f490da360f9764f59070a354
  
      if (auto result = session.cookieDatabase().searchCookies(firstParty, sameSiteInfo, url, searchHTTPOnly, secure, std::nullopt)) {
          for (const auto& cookie : *result) {
-+#if PLATFORM(HAIKU)
++#if USE(SUMMIT)
 +            if (partitionedOnly && cookie.partitionKey.isEmpty())
 +                continue;
 +#else
@@ -157421,7 +157423,7 @@ index 6f93da32cd8804c7cd509c0fc57260aaaf4f7651..c5bf4ad5f490da360f9764f59070a354
 -void NetworkStorageSession::setCookiesFromDOM(const URL& firstParty, const SameSiteInfo&, const URL& url, std::optional<FrameIdentifier>, std::optional<WebPageProxyIdentifier> webPageProxyID, ApplyTrackingPrevention, RequiresScriptTrackingPrivacy requiresScriptTrackingPrivacy, const String& value, ShouldRelaxThirdPartyCookieBlocking, IsKnownCrossSiteTracker) const
 +void NetworkStorageSession::setCookiesFromDOM(const URL& firstParty, const SameSiteInfo& sameSiteInfo, const URL& url, [[maybe_unused]] std::optional<FrameIdentifier> frameID, std::optional<WebPageProxyIdentifier> webPageProxyID, [[maybe_unused]] ApplyTrackingPrevention applyTrackingPrevention, RequiresScriptTrackingPrivacy requiresScriptTrackingPrivacy, const String& value, [[maybe_unused]] ShouldRelaxThirdPartyCookieBlocking shouldRelaxThirdPartyCookieBlocking, [[maybe_unused]] IsKnownCrossSiteTracker isKnownCrossSiteTracker) const
  {
-+#if PLATFORM(HAIKU)
++#if USE(SUMMIT)
 +    if (!scriptMaySetCookie(value, sameSiteInfo))
 +        return;
 +    if (onlyPartitionedCookies(*this, firstParty, url, frameID, webPageProxyID, applyTrackingPrevention, shouldRelaxThirdPartyCookieBlocking, isKnownCrossSiteTracker)) {
@@ -157443,7 +157445,7 @@ index 6f93da32cd8804c7cd509c0fc57260aaaf4f7651..c5bf4ad5f490da360f9764f59070a354
 +bool NetworkStorageSession::setCookieFromDOM(const URL& firstParty, const SameSiteInfo& sameSiteInfo, const URL& url, [[maybe_unused]] std::optional<FrameIdentifier> frameID, std::optional<WebPageProxyIdentifier> webPageProxyID, [[maybe_unused]] ApplyTrackingPrevention applyTrackingPrevention, RequiresScriptTrackingPrivacy requiresScriptTrackingPrivacy, const Cookie& cookie, [[maybe_unused]] ShouldRelaxThirdPartyCookieBlocking shouldRelaxThirdPartyCookieBlocking, [[maybe_unused]] IsKnownCrossSiteTracker isKnownCrossSiteTracker) const
  {
 -    // FIXME: Implement for the Cookie Store API.
-+#if PLATFORM(HAIKU)
++#if USE(SUMMIT)
 +    if (cookie.httpOnly)
 +        return false;
 +    if (!sameSiteInfo.isSameSite && cookie.sameSite != Cookie::SameSitePolicy::None)
@@ -157503,7 +157505,7 @@ index 6f93da32cd8804c7cd509c0fc57260aaaf4f7651..c5bf4ad5f490da360f9764f59070a354
 -std::pair<String, bool> NetworkStorageSession::cookiesForDOM(const URL& firstParty, const SameSiteInfo& sameSiteInfo, const URL& url, std::optional<FrameIdentifier>, std::optional<WebPageProxyIdentifier>, IncludeSecureCookies includeSecureCookies, ApplyTrackingPrevention, ShouldRelaxThirdPartyCookieBlocking, IsKnownCrossSiteTracker) const
 +std::pair<String, bool> NetworkStorageSession::cookiesForDOM(const URL& firstParty, const SameSiteInfo& sameSiteInfo, const URL& url, [[maybe_unused]] std::optional<FrameIdentifier> frameID, [[maybe_unused]] std::optional<WebPageProxyIdentifier> webPageProxyID, IncludeSecureCookies includeSecureCookies, [[maybe_unused]] ApplyTrackingPrevention applyTrackingPrevention, [[maybe_unused]] ShouldRelaxThirdPartyCookieBlocking shouldRelaxThirdPartyCookieBlocking, [[maybe_unused]] IsKnownCrossSiteTracker isKnownCrossSiteTracker) const
  {
-+#if PLATFORM(HAIKU)
++#if USE(SUMMIT)
 +    bool partitionedOnly = onlyPartitionedCookies(*this, firstParty, url, frameID, webPageProxyID, applyTrackingPrevention, shouldRelaxThirdPartyCookieBlocking, isKnownCrossSiteTracker);
 +    return cookiesForSession(*this, firstParty, sameSiteInfo, url, false, includeSecureCookies, partitionedOnly);
 +#else
@@ -157517,7 +157519,7 @@ index 6f93da32cd8804c7cd509c0fc57260aaaf4f7651..c5bf4ad5f490da360f9764f59070a354
 +std::optional<Vector<Cookie>> NetworkStorageSession::cookiesForDOMAsVector(const URL& firstParty, const SameSiteInfo& sameSiteInfo, const URL& url, [[maybe_unused]] std::optional<FrameIdentifier> frameID, [[maybe_unused]] std::optional<WebPageProxyIdentifier> webPageProxyID, IncludeSecureCookies includeSecureCookies, [[maybe_unused]] ApplyTrackingPrevention applyTrackingPrevention, [[maybe_unused]] ShouldRelaxThirdPartyCookieBlocking shouldRelaxThirdPartyCookieBlocking, [[maybe_unused]] IsKnownCrossSiteTracker isKnownCrossSiteTracker, CookieStoreGetOptions&& options) const
  {
 -    // FIXME: Implement for the Cookie Store API.
-+#if PLATFORM(HAIKU)
++#if USE(SUMMIT)
 +    bool partitionedOnly = onlyPartitionedCookies(*this, firstParty, url, frameID, webPageProxyID, applyTrackingPrevention, shouldRelaxThirdPartyCookieBlocking, isKnownCrossSiteTracker);
 +    auto secure = includeSecureCookies == IncludeSecureCookies::Yes ? std::nullopt : std::optional<bool> { false };
 +    auto found = cookieDatabase().searchCookies(firstParty, sameSiteInfo, url, std::optional<bool> { false }, secure, std::nullopt);
@@ -157596,7 +157598,7 @@ index 6f93da32cd8804c7cd509c0fc57260aaaf4f7651..c5bf4ad5f490da360f9764f59070a354
 -void NetworkStorageSession::hasCookies(const RegistrableDomain&, CompletionHandler<void(bool)>&& completionHandler) const
 +void NetworkStorageSession::hasCookies([[maybe_unused]] const RegistrableDomain& domain, CompletionHandler<void(bool)>&& completionHandler) const
  {
-+#if PLATFORM(HAIKU)
++#if USE(SUMMIT)
 +    // document.hasStorageAccess() of a frame whose cookies are not blocked
 +    // (a site the user made an exception for, Summit #141) is whether its
 +    // site has any.
@@ -157619,7 +157621,7 @@ index 6f93da32cd8804c7cd509c0fc57260aaaf4f7651..c5bf4ad5f490da360f9764f59070a354
      if (!cookies)
          return false;
  
-+#if PLATFORM(HAIKU)
++#if USE(SUMMIT)
 +    bool partitionedOnly = onlyPartitionedCookies(*this, firstParty, url, frameID, webPageProxyID, applyTrackingPrevention, shouldRelaxThirdPartyCookieBlocking, IsKnownCrossSiteTracker::No);
 +    if (partitionedOnly) {
 +        cookies->removeAllMatching([](auto& cookie) {
@@ -157634,7 +157636,7 @@ index 6f93da32cd8804c7cd509c0fc57260aaaf4f7651..c5bf4ad5f490da360f9764f59070a354
 -std::pair<String, bool> NetworkStorageSession::cookieRequestHeaderFieldValue(const URL& firstParty, const SameSiteInfo& sameSiteInfo, const URL& url, std::optional<FrameIdentifier>, std::optional<WebPageProxyIdentifier>, IncludeSecureCookies includeSecureCookies, ApplyTrackingPrevention, ShouldRelaxThirdPartyCookieBlocking, IsKnownCrossSiteTracker) const
 +std::pair<String, bool> NetworkStorageSession::cookieRequestHeaderFieldValue(const URL& firstParty, const SameSiteInfo& sameSiteInfo, const URL& url, [[maybe_unused]] std::optional<FrameIdentifier> frameID, [[maybe_unused]] std::optional<WebPageProxyIdentifier> webPageProxyID, IncludeSecureCookies includeSecureCookies, [[maybe_unused]] ApplyTrackingPrevention applyTrackingPrevention, [[maybe_unused]] ShouldRelaxThirdPartyCookieBlocking shouldRelaxThirdPartyCookieBlocking, [[maybe_unused]] IsKnownCrossSiteTracker isKnownCrossSiteTracker) const
  {
-+#if PLATFORM(HAIKU)
++#if USE(SUMMIT)
 +    bool partitionedOnly = onlyPartitionedCookies(*this, firstParty, url, frameID, webPageProxyID, applyTrackingPrevention, shouldRelaxThirdPartyCookieBlocking, isKnownCrossSiteTracker);
 +    return cookiesForSession(*this, firstParty, sameSiteInfo, url, true, includeSecureCookies, partitionedOnly);
 +#else
@@ -157644,7 +157646,7 @@ index 6f93da32cd8804c7cd509c0fc57260aaaf4f7651..c5bf4ad5f490da360f9764f59070a354
  
  void NetworkStorageSession::setProxySettings(const CurlProxySettings& proxySettings)
 diff --git a/Source/WebKit/NetworkProcess/curl/WebSocketTaskCurl.cpp b/Source/WebKit/NetworkProcess/curl/WebSocketTaskCurl.cpp
-index 7e5950fd8a266c007da3c9004230035c29fdabd5..ba64d6be7ba74e4b94833e6c59ce6dc58dc53952 100644
+index 7e5950fd8a266c007da3c9004230035c29fdabd5..be2eed3491f1f1ce1896b233ea5fb8de44b55f46 100644
 --- a/Source/WebKit/NetworkProcess/curl/WebSocketTaskCurl.cpp
 +++ b/Source/WebKit/NetworkProcess/curl/WebSocketTaskCurl.cpp
 @@ -31,23 +31,36 @@
@@ -157889,7 +157891,7 @@ index 7e5950fd8a266c007da3c9004230035c29fdabd5..ba64d6be7ba74e4b94833e6c59ce6dc5
          } else
              didFail(WTF::move(errorReason));
      });
-@@ -326,6 +492,16 @@ std::expected<bool, String> WebSocketTask::validateOpeningHandshake()
+@@ -326,6 +492,18 @@ std::expected<bool, String> WebSocketTask::validateOpeningHandshake()
      }
  
      auto serverSetCookie = m_handshake->serverSetCookie();
@@ -157897,6 +157899,8 @@ index 7e5950fd8a266c007da3c9004230035c29fdabd5..ba64d6be7ba74e4b94833e6c59ce6dc5
 +    // Expires read against the server's clock (#489).
 +    if (!serverSetCookie.isEmpty())
 +        serverSetCookie = WebCore::CookieUtil::adjustExpiresToServerClock(serverSetCookie, WebCore::parseHTTPDate(m_handshake->serverHandshakeResponse().httpHeaderField(WebCore::HTTPHeaderName::Date)));
++#endif
++#if USE(SUMMIT)
 +    if (m_blockingCookies && !serverSetCookie.isEmpty()) {
 +        bool partitioned = false;
 +        if (!WebCore::CookieUtil::parseCookieHeader(serverSetCookie, &partitioned) || !partitioned)
