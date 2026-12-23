@@ -215,7 +215,7 @@ bool BrowserWindow::SafeBrowsingMessage(BMessage& message)
             if (block.empty()) {
                 if (!frame) {
                     blocker.PassPageBriefly(url);
-                    if (PrepareTabNavigation(*tab)) tab->view->LoadURL(url.c_str());
+                    if (PrepareTabNavigation(*tab)) LoadForPage(*tab, url);
                 }
                 return true;
             }
@@ -267,7 +267,7 @@ bool BrowserWindow::SafeBrowsingMessage(BMessage& message)
             // Only this address is allowed until Summit quits.
             SafeBrowsingService::Shared().AllowURL(url);
         RemoveSafetyWarning(*tab);
-        if (PrepareTabNavigation(*tab)) tab->view->LoadURL(url.c_str());
+        if (PrepareTabNavigation(*tab)) LoadForPage(*tab, url);
         return true;
     }
     default:

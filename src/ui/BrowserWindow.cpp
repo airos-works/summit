@@ -4703,6 +4703,15 @@ void BrowserWindow::RespondToCommand(uint64 identifier, status_t status, const s
     fWebKitContext->RespondToBrowserCommand(identifier, status, views, error);
 }
 
+void BrowserWindow::LoadForPage(Tab& tab, const std::string& url)
+{
+#ifdef B_WEBKIT_HAS_LOAD_FOR_PAGE
+    tab.view->LoadURLForPage(url.c_str());
+#else
+    tab.view->LoadURL(url.c_str());
+#endif
+}
+
 bool BrowserWindow::PrepareTabNavigation(const Tab& tab)
 {
     // A tab whose close is being committed no longer accepts navigation.
@@ -11113,7 +11122,7 @@ void BrowserWindow::LinkOpenRequested(const BMessage& message)
         auto* page = FindTab(sender);
         if (!page) return;
         if (fPrivate || page->offTheRecord) {
-            page->view->LoadURL(url);
+            LoadForPage(*page, url);
             return;
         }
         BMessage route(kRouteLink);
@@ -11918,7 +11927,7 @@ void BrowserWindow::CertificateDecision(const BMessage& message)
         found->offTheRecord->context->AllowServerCertificate(problem.host.c_str(), problem.sha256.c_str());
         found->certificate.reset();
         found->loadError.clear();
-        found->view->LoadURL(problem.url.c_str());
+        LoadForPage(*found, problem.url);
         if (found->id == fSelected) ShowTabStatus(*found);
         return;
     }
@@ -11932,7 +11941,7 @@ void BrowserWindow::CertificateDecision(const BMessage& message)
     be_app->PostMessage(&trust);
     found->certificate.reset();
     found->loadError.clear();
-    found->view->LoadURL(problem.url.c_str());
+    LoadForPage(*found, problem.url);
     if (found->id == fSelected) ShowTabStatus(*found);
 }
 

@@ -177,7 +177,7 @@ void BrowserWindow::OnionLocationReceived(const BMessage& message)
     if (automatic && PrepareTabNavigation(*tab)) {
         tab->onionAddress.clear();
         if (tab->id == fSelected) fStatus->SetText("Opening this site's .onion address");
-        tab->view->LoadURL(LoadableURL(*offer).c_str());
+        LoadForPage(*tab, LoadableURL(*offer));
         return;
     }
     if (tab->id == fSelected) RefreshChrome();

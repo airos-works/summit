@@ -200,7 +200,7 @@ void BrowserWindow::RouteToContainer(const BMessage& message)
     auto loadHere = [&] {
         if (!source || IsClosing()) return;
         Containers::Shared().MarkRouted(source->messenger);
-        source->view->LoadURL(url.c_str());
+        LoadForPage(*source, url);
     };
     if (!info) {
         if (!message.GetBool("not_moved", false)) loadHere();

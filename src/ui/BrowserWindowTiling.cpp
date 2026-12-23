@@ -620,7 +620,7 @@ void BrowserWindow::FollowerLink(Tab& tab, const std::string& url)
     auto* target = follower ? follower : &tab;
     if (!PrepareTabNavigation(*target)) return;
     target->nextTransition = 0;
-    target->view->LoadURL(url.c_str());
+    LoadForPage(*target, url);
 }
 
 // Follower mode: the first tile's page sends the links clicked in it to the

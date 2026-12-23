@@ -109,7 +109,7 @@ bool BrowserWindow::OffTheRecordMessage(BMessage& message)
         // (the engine keeps the choice in memory; containers share it).
         const std::string host = linkprivacy::HostOf(url);
         if (!host.empty()) fWebKitContext->SetSitePermission("request-otr", host.c_str(), 0);
-        if (PrepareTabNavigation(*tab)) tab->view->LoadURL(url.c_str());
+        if (PrepareTabNavigation(*tab)) LoadForPage(*tab, url);
         return true;
     }
     case kReloadOffTheRecord: {

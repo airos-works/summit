@@ -1383,6 +1383,8 @@ private:
     void TabCloseSettled(int64 id, bool closed);
     void RespondToCommand(uint64 identifier, status_t, const std::vector<BWebKitView*>& = { }, const char* error = nullptr);
     bool PrepareTabNavigation(const Tab&);
+    // Loads it in place of a load the page started, and counts as that (#795).
+    static void LoadForPage(Tab&, const std::string& url);
     std::vector<OpenCommand> fOpenCommands;
     std::vector<CloseCommand> fCloseCommands;
     // Tabs opened for windows.create(), per extension. This single-window
