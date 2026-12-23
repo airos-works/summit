@@ -12,10 +12,16 @@
 #include <mutex>
 #include <string_view>
 #include <thread>
+#include <tuple>
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <d3d11.h>
+
+extern "C" {
+#include <libavutil/hwcontext_d3d11va.h>
+}
 
 namespace SummitMedia {
 
@@ -181,15 +187,95 @@ bool VideoDevice::attach(AVCodecContext& context, AVHWDeviceType type)
     return false;
 }
 
+static bool decodes(ID3D11VideoDevice* device, AVCodecID codec, bool tenBit, int width, int height)
+{
+    // D3D11_DECODER_PROFILE_* for 4:2:0. They are defined in dxguid.lib only,
+    // and older SDKs don't name the AV1 one.
+    static constexpr GUID h264 { 0x1b81be68, 0xa0c7, 0x11d3, { 0xb9, 0x84, 0x00, 0xc0, 0x4f, 0x2e, 0x73, 0xc5 } };
+    static constexpr GUID hevc { 0x5b11d51b, 0x2f4c, 0x4452, { 0xbc, 0xc3, 0x09, 0xf2, 0xa1, 0x16, 0x0c, 0xc0 } };
+    static constexpr GUID hevc10 { 0x107af0e0, 0xef1a, 0x4d19, { 0xab, 0xa8, 0x67, 0xa1, 0x63, 0x07, 0x3d, 0x13 } };
+    static constexpr GUID vp9 { 0x463707f8, 0xa1d0, 0x4585, { 0x87, 0x6d, 0x83, 0xaa, 0x6d, 0x60, 0xb8, 0x9e } };
+    static constexpr GUID vp9ten { 0xa4c749ef, 0x6ecf, 0x48aa, { 0x84, 0x48, 0x50, 0xa7, 0xa1, 0x16, 0x5f, 0xf7 } };
+    static constexpr GUID av1 { 0xb8be4ccb, 0xcf53, 0x46ba, { 0x8d, 0x59, 0xd6, 0xb8, 0xa6, 0xda, 0x5d, 0x2a } };
+    const GUID* profile = nullptr;
+    switch (codec) {
+    case AV_CODEC_ID_H264: profile = tenBit ? nullptr : &h264; break;
+    case AV_CODEC_ID_HEVC: profile = tenBit ? &hevc10 : &hevc; break;
+    case AV_CODEC_ID_VP9: profile = tenBit ? &vp9ten : &vp9; break;
+    case AV_CODEC_ID_AV1: profile = &av1; break;
+    default: break;
+    }
+    if (!device || !profile)
+        return false;
+    auto format = tenBit ? DXGI_FORMAT_P010 : DXGI_FORMAT_NV12;
+    BOOL supported = FALSE;
+    if (FAILED(device->CheckVideoDecoderFormat(profile, format, &supported)) || !supported)
+        return false;
+    // An adaptive stream may have no dimensions until decoding.
+    D3D11_VIDEO_DECODER_DESC desc { *profile, static_cast<UINT>(width > 0 ? width : 1920), static_cast<UINT>(height > 0 ? height : 1080), format };
+    UINT count = 0;
+    return SUCCEEDED(device->GetVideoDecoderConfigCount(&desc, &count)) && count;
+}
+
+bool VideoDevice::decodesAV1(const AVCodecParameters& parameters) const
+{
+    if (!m_device)
+        return false;
+    auto* context = reinterpret_cast<AVHWDeviceContext*>(m_device->data);
+    // av1C: marker and version, profile and level, then the bit depth flags.
+    if (context->type != AV_HWDEVICE_TYPE_D3D11VA || parameters.extradata_size < 4 || parameters.extradata[0] != 0x81
+        || parameters.extradata[1] >> 5)
+        return false;
+    return decodes(static_cast<AVD3D11VADeviceContext*>(context->hwctx)->video_device, AV_CODEC_ID_AV1,
+        parameters.extradata[2] & 0x40, parameters.width, parameters.height);
+}
+
+bool VideoDevice::adapterDecodes(AVCodecID codec, bool tenBit, int width, int height)
+{
+    auto* setting = std::getenv("SUMMIT_VIDEO_DECODER");
+    if (setting && !std::strcmp(setting, "software"))
+        return false;
+    // One device for the few questions a page asks. A type that failed is
+    // not tried again, and creating one here makes playback's faster.
+    static constexpr AVHWDeviceType types[] { AV_HWDEVICE_TYPE_D3D11VA };
+    static std::mutex lock;
+    static std::vector<std::tuple<AVCodecID, bool, int, int, bool>> answers;
+    std::lock_guard guard(lock);
+    for (auto& [oldCodec, oldTenBit, oldWidth, oldHeight, answer] : answers) {
+        if (oldCodec == codec && oldTenBit == tenBit && oldWidth == width && oldHeight == height)
+            return answer;
+    }
+    VideoDevice device;
+    bool answer = device.prepare(types, -1) && device.m_device
+        && decodes(static_cast<AVD3D11VADeviceContext*>(reinterpret_cast<AVHWDeviceContext*>(device.m_device->data)->hwctx)->video_device, codec, tenBit, width, height);
+    if (answers.size() < 256)
+        answers.emplace_back(codec, tenBit, width, height, answer);
+    return answer;
+}
+
 int Decoder::open(const AVCodecParameters& parameters, AVRational timeBase, VideoDevice* hardware, Hardware when)
 {
     if (m_codec || parameters.width < 0 || parameters.height < 0
         || int64_t(parameters.width) * parameters.height > maxPixels || parameters.ch_layout.nb_channels > 32)
         return AVERROR(EINVAL);
-    // The native AV1 decoder in this FFmpeg build requires hardware. dav1d
-    // also works on the many Windows GPUs without an AV1 video unit.
-    auto* codec = parameters.codec_id == AV_CODEC_ID_AV1
-        ? avcodec_find_decoder_by_name("libdav1d") : avcodec_find_decoder(parameters.codec_id);
+    auto* setting = std::getenv("SUMMIT_VIDEO_DECODER");
+    std::string_view mode = setting ? setting : "auto";
+    auto* codec = avcodec_find_decoder(parameters.codec_id);
+    if (parameters.codec_id == AV_CODEC_ID_AV1) {
+        // The native AV1 decoder in this FFmpeg build requires hardware.
+        // dav1d also works on the many Windows GPUs without an AV1 video
+        // unit, and until a device exists.
+        codec = avcodec_find_decoder_by_name("libdav1d");
+        static constexpr AVHWDeviceType types[] { AV_HWDEVICE_TYPE_D3D11VA };
+        if (hardware && (mode == "auto" || mode == "d3d11va")) {
+            if (!hardware->prepare(types, when == Hardware::Later ? 150 : -1))
+                m_awaitingHardware = true;
+            else if (hardware->decodesAV1(parameters)) {
+                if (auto* native = avcodec_find_decoder_by_name("av1"))
+                    codec = native;
+            }
+        }
+    }
     if (!codec)
         return AVERROR_DECODER_NOT_FOUND;
     m_codec = avcodec_alloc_context3(codec);
@@ -226,9 +312,7 @@ int Decoder::open(const AVCodecParameters& parameters, AVRational timeBase, Vide
         m_codec->thread_count = workers;
         if (workers > 1 && raisePlaybackThreads())
             m_codec->get_buffer2 = bufferForRaisedThread;
-        auto* setting = std::getenv("SUMMIT_VIDEO_DECODER");
-        std::string_view mode = setting ? setting : "auto";
-        if (hardware && mode != "software"
+        if (hardware && !m_awaitingHardware && mode != "software"
             && (!smallAVC || hardware->active() || mode == "d3d11va" || mode == "nvdec")) {
             // The device types this decoder can use, in the order tried.
             auto supports = [&](AVHWDeviceType type) {

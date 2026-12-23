@@ -20,6 +20,7 @@ endforeach ()
 
 if (ENABLE_MEDIA_SOURCE)
     set_source_files_properties("${SUMMIT_WINDOWS_PORT}/SummitDecoder.cpp" "${SUMMIT_WINDOWS_PORT}/SummitTempo.cpp"
+        "${SUMMIT_WINDOWS_PORT}/VideoSurface.cpp"
         "${SUMMIT_WINDOWS_PORT}/MediaCapabilitiesWin.cpp" PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
     set(summit_parsers
         platform/graphics/haiku/DashManifestHaiku.cpp
@@ -49,6 +50,8 @@ if (ENABLE_MEDIA_SOURCE)
         platform/graphics/haiku/MediaPlayerPrivateHaikuMSE.cpp
         "${SUMMIT_WINDOWS_PORT}/SummitDecoder.cpp"
         "${SUMMIT_WINDOWS_PORT}/SummitTempo.cpp"
+        "${SUMMIT_WINDOWS_PORT}/VideoSurface.cpp"
+        "${SUMMIT_WINDOWS_PORT}/VideoLayerWin.cpp"
         "${SUMMIT_WINDOWS_PORT}/FilePlayerWin.cpp"
         "${SUMMIT_WINDOWS_PORT}/MediaCapabilitiesWin.cpp"
     )

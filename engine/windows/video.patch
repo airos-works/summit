@@ -1,0 +1,387 @@
+diff --git a/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaikuMSE.cpp b/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaikuMSE.cpp
+index 1127be5eeb..9102c50cbc 100644
+--- a/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaikuMSE.cpp
++++ b/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaikuMSE.cpp
+@@ -2675,4 +2675,8 @@ MediaPlayerPrivateHaikuMSE::MediaPlayerPrivateHaikuMSE(MediaPlayer& player)
+ MediaPlayerPrivateHaikuMSE::~MediaPlayerPrivateHaikuMSE()
+ {
++#if USE(SUMMIT) && PLATFORM(WIN)
++    m_videoIsComposited = false;
++    m_videoLayer = nullptr;
++#endif
+     m_playbackTimer.stop();
+     m_dash = nullptr;
+@@ -3655,4 +3659,20 @@ void MediaPlayerPrivateHaikuMSE::videoFrameAvailable()
+     if (m_layerBufferProxy && m_layerBufferProxy->isValid())
+         return;
++#endif
++#if USE(SUMMIT) && PLATFORM(WIN)
++    if (bool composited = m_videoRenderer->isComposited(); composited != m_videoIsComposited) {
++        if (composited && !m_videoLayer) {
++            m_videoLayer = makeUnique<VideoLayerWin>([this]() -> std::optional<SummitMedia::SharedPicture> {
++                return m_videoRenderer ? m_videoRenderer->frameForCompositor() : std::nullopt;
++            });
++        }
++        m_videoIsComposited = composited;
++        MSE_TRACE("video goes to the %s\n", composited ? "compositor" : "page");
++        player->renderingModeChanged();
++    }
++    if (m_videoIsComposited) {
++        m_videoLayer->pictureChanged();
++        return;
++    }
+ #endif
+     player->repaint();
+diff --git a/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaikuMSE.h b/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaikuMSE.h
+index 446724fb88..02dda6da2c 100644
+--- a/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaikuMSE.h
++++ b/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaikuMSE.h
+@@ -43,4 +43,7 @@
+ #include "WebMParserHaiku.h"
+ #endif
++#if USE(SUMMIT) && PLATFORM(WIN)
++#include "VideoLayerWin.h"
++#endif
+ #include <atomic>
+ #include <memory>
+@@ -329,4 +332,12 @@ private:
+     RefPtr<CoordinatedPlatformLayerBufferProxy> platformLayerBufferProxy() const final { return m_layerBufferProxy; }
+     RefPtr<CoordinatedPlatformLayerBufferProxy> m_layerBufferProxy;
++#endif
++#if USE(SUMMIT) && PLATFORM(WIN)
++    // Hardware frames go to the compositor without leaving the GPU. Others
++    // are painted into the page.
++    bool supportsAcceleratedRendering() const final { return m_videoIsComposited; }
++    PlatformLayer* platformLayer() final { return m_videoIsComposited ? m_videoLayer.get() : nullptr; }
++    std::unique_ptr<VideoLayerWin> m_videoLayer;
++    bool m_videoIsComposited { false };
+ #endif
+     ColorSpace colorSpace() final;
+diff --git a/Source/WebCore/platform/graphics/texmap/TextureMapperPlatformLayer.h b/Source/WebCore/platform/graphics/texmap/TextureMapperPlatformLayer.h
+index 7440427076..37b90cee7d 100644
+--- a/Source/WebCore/platform/graphics/texmap/TextureMapperPlatformLayer.h
++++ b/Source/WebCore/platform/graphics/texmap/TextureMapperPlatformLayer.h
+@@ -58,4 +58,9 @@ public:
+ #endif
+ 
++#if USE(SUMMIT) && PLATFORM(WIN)
++    // A VideoLayerWin, whose pictures go to the compositor with its updates.
++    virtual bool isVideoLayerWin() const { return false; }
++#endif
++
+     void setClient(TextureMapperPlatformLayer::Client* client) { m_client = client; }
+ 
+diff --git a/Source/WebKit/GPUProcess/graphics/wc/RemoteWCLayerTreeHost.cpp b/Source/WebKit/GPUProcess/graphics/wc/RemoteWCLayerTreeHost.cpp
+index 8b2ba41b50..b1cf63d841 100644
+--- a/Source/WebKit/GPUProcess/graphics/wc/RemoteWCLayerTreeHost.cpp
++++ b/Source/WebKit/GPUProcess/graphics/wc/RemoteWCLayerTreeHost.cpp
+@@ -99,11 +99,12 @@ uint64_t RemoteWCLayerTreeHost::messageSenderDestinationID() const
+ 
+ #if USE(SUMMIT)
+-void RemoteWCLayerTreeHost::update(WCUpdateInfo&& update, CompletionHandler<void(std::optional<WebKit::UpdateInfo>, bool needsFullUpdate)>&& completionHandler)
++void RemoteWCLayerTreeHost::update(WCUpdateInfo&& update, CompletionHandler<void(std::optional<WebKit::UpdateInfo>, bool needsFullUpdate, bool videoFailed)>&& completionHandler)
+ {
+     remoteGraphicsStreamWorkQueue().dispatch([scene = m_scene.get(), update = WTF::move(update), completionHandler = WTF::move(completionHandler)]() mutable {
+         bool needsFullUpdate = false;
+-        auto updateInfo = scene->update(WTF::move(update), needsFullUpdate);
+-        RunLoop::mainSingleton().dispatch([updateInfo = WTF::move(updateInfo), needsFullUpdate, completionHandler = WTF::move(completionHandler)]() mutable {
+-            completionHandler(WTF::move(updateInfo), needsFullUpdate);
++        bool videoFailed = false;
++        auto updateInfo = scene->update(WTF::move(update), needsFullUpdate, videoFailed);
++        RunLoop::mainSingleton().dispatch([updateInfo = WTF::move(updateInfo), needsFullUpdate, videoFailed, completionHandler = WTF::move(completionHandler)]() mutable {
++            completionHandler(WTF::move(updateInfo), needsFullUpdate, videoFailed);
+         });
+     });
+diff --git a/Source/WebKit/GPUProcess/graphics/wc/RemoteWCLayerTreeHost.h b/Source/WebKit/GPUProcess/graphics/wc/RemoteWCLayerTreeHost.h
+index e23289195a..8b89dc0f43 100644
+--- a/Source/WebKit/GPUProcess/graphics/wc/RemoteWCLayerTreeHost.h
++++ b/Source/WebKit/GPUProcess/graphics/wc/RemoteWCLayerTreeHost.h
+@@ -54,5 +54,5 @@ public:
+     // message handlers
+ #if USE(SUMMIT)
+-    void update(WCUpdateInfo&&, CompletionHandler<void(std::optional<WebKit::UpdateInfo>, bool needsFullUpdate)>&&);
++    void update(WCUpdateInfo&&, CompletionHandler<void(std::optional<WebKit::UpdateInfo>, bool needsFullUpdate, bool videoFailed)>&&);
+ #else
+     void update(WCUpdateInfo&&, CompletionHandler<void(std::optional<WebKit::UpdateInfo>)>&&);
+diff --git a/Source/WebKit/GPUProcess/graphics/wc/RemoteWCLayerTreeHost.messages.in b/Source/WebKit/GPUProcess/graphics/wc/RemoteWCLayerTreeHost.messages.in
+index 4f2110c765..833b5535da 100644
+--- a/Source/WebKit/GPUProcess/graphics/wc/RemoteWCLayerTreeHost.messages.in
++++ b/Source/WebKit/GPUProcess/graphics/wc/RemoteWCLayerTreeHost.messages.in
+@@ -29,5 +29,5 @@
+ ]
+ messages -> RemoteWCLayerTreeHost {
+-    Update(struct WebKit::WCUpdateInfo updateInfo) -> (std::optional<WebKit::UpdateInfo> updateInfo, bool needsFullUpdate)
++    Update(struct WebKit::WCUpdateInfo updateInfo) -> (std::optional<WebKit::UpdateInfo> updateInfo, bool needsFullUpdate, bool videoFailed)
+ }
+ 
+diff --git a/Source/WebKit/GPUProcess/graphics/wc/WCScene.cpp b/Source/WebKit/GPUProcess/graphics/wc/WCScene.cpp
+index fa0cc0134a..780cbfa68f 100644
+--- a/Source/WebKit/GPUProcess/graphics/wc/WCScene.cpp
++++ b/Source/WebKit/GPUProcess/graphics/wc/WCScene.cpp
+@@ -44,4 +44,7 @@
+ #include <WebCore/TextureMapperPlatformLayer.h>
+ #include <WebCore/TextureMapperSparseBackingStore.h>
++#if USE(SUMMIT) && PLATFORM(WIN)
++#include "VideoLayerWin.h"
++#endif
+ #include <wtf/HashSet.h>
+ #include <wtf/TZoneMallocInlines.h>
+@@ -86,4 +89,7 @@ public:
+ 
+     WCContentBuffer* contentBuffer { nullptr };
++#if USE(SUMMIT) && PLATFORM(WIN)
++    std::unique_ptr<WebCore::SharedVideoLayerWin> video;
++#endif
+     Markable<WebCore::LayerHostingContextIdentifier> hostIdentifier;
+ };
+@@ -180,6 +186,9 @@ void WCScene::replaceLayers(const WCUpdateInfo& update)
+ }
+ 
+-std::optional<UpdateInfo> WCScene::update(WCUpdateInfo&& update, bool& needsFullUpdate)
++std::optional<UpdateInfo> WCScene::update(WCUpdateInfo&& update, bool& needsFullUpdate, bool& videoFailed)
+ {
++#if !PLATFORM(WIN)
++    UNUSED_PARAM(videoFailed);
++#endif
+     bool isCurrent = m_context->makeContextCurrent();
+     if (isCurrent && !m_textureMapper)
+@@ -331,4 +340,17 @@ std::optional<UpdateInfo> WCScene::update(WCUpdateInfo&& update)
+                 }
+                 layer->texmapLayer->setContentsLayer(nullptr);
++#if USE(SUMMIT) && PLATFORM(WIN)
++                layer->video = nullptr;
++            } else if (auto& changes = layerUpdate.platformLayer; changes.videoID) {
++                if (!layer->video)
++                    layer->video = makeUnique<WebCore::SharedVideoLayerWin>();
++                if (!layer->video->setPicture({ changes.videoID, changes.videoHandle, changes.videoSize.width(), changes.videoSize.height() }))
++                    videoFailed = true;
++                if (layer->contentBuffer) {
++                    layer->contentBuffer->setClient(nullptr);
++                    layer->contentBuffer = nullptr;
++                }
++                layer->texmapLayer->setContentsLayer(layer->video.get());
++#endif
+             } else {
+                 WCContentBuffer* contentBuffer = nullptr;
+diff --git a/Source/WebKit/GPUProcess/graphics/wc/WCScene.h b/Source/WebKit/GPUProcess/graphics/wc/WCScene.h
+index e33078453e..4906d60505 100644
+--- a/Source/WebKit/GPUProcess/graphics/wc/WCScene.h
++++ b/Source/WebKit/GPUProcess/graphics/wc/WCScene.h
+@@ -55,5 +55,5 @@ public:
+     void initialize(WCSceneContext&);
+ #if USE(SUMMIT)
+-    std::optional<UpdateInfo> update(WCUpdateInfo&&, bool& needsFullUpdate);
++    std::optional<UpdateInfo> update(WCUpdateInfo&&, bool& needsFullUpdate, bool& videoFailed);
+ #else
+     std::optional<UpdateInfo> update(WCUpdateInfo&&);
+diff --git a/Source/WebKit/WebProcess/GPU/graphics/wc/RemoteWCLayerTreeHostProxy.cpp b/Source/WebKit/WebProcess/GPU/graphics/wc/RemoteWCLayerTreeHostProxy.cpp
+index 9d908ccb85..4519608dc6 100644
+--- a/Source/WebKit/WebProcess/GPU/graphics/wc/RemoteWCLayerTreeHostProxy.cpp
++++ b/Source/WebKit/WebProcess/GPU/graphics/wc/RemoteWCLayerTreeHostProxy.cpp
+@@ -78,5 +78,5 @@ void RemoteWCLayerTreeHostProxy::gpuProcessConnectionDidClose(GPUProcessConnecti
+ 
+ #if USE(SUMMIT)
+-void RemoteWCLayerTreeHostProxy::update(WCUpdateInfo&& updateInfo, CompletionHandler<void(std::optional<WebKit::UpdateInfo>, bool needsFullUpdate)>&& completionHandler)
++void RemoteWCLayerTreeHostProxy::update(WCUpdateInfo&& updateInfo, CompletionHandler<void(std::optional<WebKit::UpdateInfo>, bool needsFullUpdate, bool videoFailed)>&& completionHandler)
+ #else
+ void RemoteWCLayerTreeHostProxy::update(WCUpdateInfo&& updateInfo, CompletionHandler<void(std::optional<WebKit::UpdateInfo>)>&& completionHandler)
+diff --git a/Source/WebKit/WebProcess/GPU/graphics/wc/RemoteWCLayerTreeHostProxy.h b/Source/WebKit/WebProcess/GPU/graphics/wc/RemoteWCLayerTreeHostProxy.h
+index 4d144e6639..aae0add539 100644
+--- a/Source/WebKit/WebProcess/GPU/graphics/wc/RemoteWCLayerTreeHostProxy.h
++++ b/Source/WebKit/WebProcess/GPU/graphics/wc/RemoteWCLayerTreeHostProxy.h
+@@ -49,5 +49,5 @@ public:
+ 
+ #if USE(SUMMIT)
+-    void update(WCUpdateInfo&&, CompletionHandler<void(std::optional<WebKit::UpdateInfo>, bool needsFullUpdate)>&&);
++    void update(WCUpdateInfo&&, CompletionHandler<void(std::optional<WebKit::UpdateInfo>, bool needsFullUpdate, bool videoFailed)>&&);
+     // Called when the GPU process that had this page's layers is gone.
+     void setLayersLostHandler(Function<void()>&& handler) { m_layersLostHandler = WTF::move(handler); }
+diff --git a/Source/WebKit/WebProcess/WebPage/wc/DrawingAreaWC.cpp b/Source/WebKit/WebProcess/WebPage/wc/DrawingAreaWC.cpp
+index cd0779fcf5..f54c2aa992 100644
+--- a/Source/WebKit/WebProcess/WebPage/wc/DrawingAreaWC.cpp
++++ b/Source/WebKit/WebProcess/WebPage/wc/DrawingAreaWC.cpp
+@@ -51,4 +51,5 @@
+ #if USE(SUMMIT) && PLATFORM(WIN)
+ #include <cmath>
++#include "VideoSurface.h"
+ #endif
+ 
+@@ -305,18 +306,34 @@ void DrawingAreaWC::sendUpdateAC()
+             rootLayer.viewOverlayRootLayer->flushCompositingState(visibleRect);
+ 
++#if USE(SUMMIT) && PLATFORM(WIN)
++        bool sendsVideo = m_updateInfo.changedLayers.containsIf([](auto& layer) {
++            return layer.changes.contains(WCLayerChange::PlatformLayer) && layer.platformLayer.videoID;
++        });
++#else
++        constexpr bool sendsVideo = false;
++#endif
+         auto fence = m_webPage->ensureRemoteRenderingBackendProxy().flushImageBuffers();
+ 
+-        m_commitQueue->dispatch([this, weakThis = WeakPtr(*this), stateID = m_backingStoreStateID, updateInfo = std::exchange(m_updateInfo, { }), fence = WTF::move(fence), willCallDisplayDidRefresh]() mutable {
++        m_commitQueue->dispatch([this, weakThis = WeakPtr(*this), sendsVideo, stateID = m_backingStoreStateID, updateInfo = std::exchange(m_updateInfo, { }), fence = WTF::move(fence), willCallDisplayDidRefresh]() mutable {
+             fence();
+-            RunLoop::mainSingleton().dispatch([this, weakThis = WTF::move(weakThis), stateID, updateInfo = WTF::move(updateInfo), willCallDisplayDidRefresh]() mutable {
++            RunLoop::mainSingleton().dispatch([this, weakThis = WTF::move(weakThis), sendsVideo, stateID, updateInfo = WTF::move(updateInfo), willCallDisplayDidRefresh]() mutable {
+                 if (!weakThis)
+                     return;
+-                m_remoteWCLayerTreeHostProxy->update(WTF::move(updateInfo), [this, weakThis = WTF::move(weakThis), stateID, willCallDisplayDidRefresh](std::optional<UpdateInfo> updateInfo
++                m_remoteWCLayerTreeHostProxy->update(WTF::move(updateInfo), [this, weakThis = WTF::move(weakThis), sendsVideo, stateID, willCallDisplayDidRefresh](std::optional<UpdateInfo> updateInfo
+ #if USE(SUMMIT)
+-                    , bool needsFullUpdate
++                    , bool needsFullUpdate, bool videoFailed
+ #endif
+                 ) {
+                     if (!weakThis)
+                         return;
++#if USE(SUMMIT) && PLATFORM(WIN)
++                    // No answer at all, from a GPU process that ended, says
++                    // nothing about the pictures.
++                    if (sendsVideo && (videoFailed || !needsFullUpdate))
++                        SummitMedia::VideoSurface::compositorResult(!videoFailed);
++#else
++                    UNUSED_PARAM(sendsVideo);
++                    UNUSED_PARAM(videoFailed);
++#endif
+ #if USE(SUMMIT)
+                     if (!needsFullUpdate)
+diff --git a/Source/WebKit/WebProcess/WebPage/wc/GraphicsLayerWC.cpp b/Source/WebKit/WebProcess/WebPage/wc/GraphicsLayerWC.cpp
+index cabe8941f4..aec79fea34 100644
+--- a/Source/WebKit/WebProcess/WebPage/wc/GraphicsLayerWC.cpp
++++ b/Source/WebKit/WebProcess/WebPage/wc/GraphicsLayerWC.cpp
+@@ -34,4 +34,7 @@
+ #include <WebCore/GraphicsContext.h>
+ #include <WebCore/TransformState.h>
++#if USE(SUMMIT) && PLATFORM(WIN)
++#include "VideoLayerWin.h"
++#endif
+ #include <wtf/TZoneMallocInlines.h>
+ 
+@@ -170,4 +173,7 @@ GraphicsLayerWC::GraphicsLayerWC(Type layerType, GraphicsLayerClient& client, Ob
+ GraphicsLayerWC::~GraphicsLayerWC()
+ {
++#if USE(SUMMIT) && PLATFORM(WIN)
++    detachVideoLayer();
++#endif
+     willBeDestroyed();
+     if (m_observer)
+@@ -432,9 +438,35 @@ void GraphicsLayerWC::setContentsToPlatformLayer(PlatformLayer* platformLayer, C
+     if (m_platformLayer == platformLayer)
+         return;
++#if USE(SUMMIT) && PLATFORM(WIN)
++    detachVideoLayer();
++#endif
+     m_platformLayer = platformLayer;
++#if USE(SUMMIT) && PLATFORM(WIN)
++    if (platformLayer && platformLayer->isVideoLayerWin())
++        static_cast<VideoLayerWin*>(platformLayer)->attach(*this);
++#endif
+     noteLayerPropertyChanged(WCLayerChange::PlatformLayer);
+     updateDebugIndicators();
+ }
+ 
++#if USE(SUMMIT) && PLATFORM(WIN)
++void GraphicsLayerWC::detachVideoLayer()
++{
++    if (m_platformLayer && m_platformLayer->isVideoLayerWin())
++        static_cast<VideoLayerWin*>(m_platformLayer)->detach(*this);
++}
++
++void GraphicsLayerWC::platformLayerWillBeDestroyed()
++{
++    m_platformLayer = nullptr;
++    noteLayerPropertyChanged(WCLayerChange::PlatformLayer);
++}
++
++void GraphicsLayerWC::setPlatformLayerNeedsDisplay()
++{
++    noteLayerPropertyChanged(WCLayerChange::PlatformLayer);
++}
++#endif
++
+ void GraphicsLayerWC::setContentsToPlatformLayerHost(WebCore::LayerHostingContextIdentifier identifier)
+ {
+@@ -676,6 +708,18 @@ void GraphicsLayerWC::flushCompositingStateForThisLayerOnly()
+     if (update.changes & WCLayerChange::PlatformLayer) {
+         update.platformLayer.hasLayer = m_platformLayer;
++#if USE(SUMMIT) && PLATFORM(WIN)
++        bool isVideo = m_platformLayer && m_platformLayer->isVideoLayerWin();
++        if (isVideo) {
++            if (auto picture = static_cast<VideoLayerWin*>(m_platformLayer)->take()) {
++                update.platformLayer.videoID = picture->id;
++                update.platformLayer.videoHandle = picture->handle;
++                update.platformLayer.videoSize = { picture->width, picture->height };
++            }
++        }
++#else
++        constexpr bool isVideo = false;
++#endif
+ #if ENABLE(WEBGL)
+-        if (m_platformLayer)
++        if (m_platformLayer && !isVideo)
+             update.platformLayer.identifiers = static_cast<WCPlatformLayerGCGL*>(m_platformLayer)->takeContentBufferIdentifiers();
+ #endif
+diff --git a/Source/WebKit/WebProcess/WebPage/wc/GraphicsLayerWC.h b/Source/WebKit/WebProcess/WebPage/wc/GraphicsLayerWC.h
+index 2b5fd26f3e..fdc61a680d 100644
+--- a/Source/WebKit/WebProcess/WebPage/wc/GraphicsLayerWC.h
++++ b/Source/WebKit/WebProcess/WebPage/wc/GraphicsLayerWC.h
+@@ -30,4 +30,7 @@
+ #include "WCUpdateInfo.h"
+ #include <WebCore/GraphicsLayerContentsDisplayDelegate.h>
++#if USE(SUMMIT) && PLATFORM(WIN)
++#include <WebCore/TextureMapperPlatformLayer.h>
++#endif
+ #include <wtf/DoublyLinkedList.h>
+ 
+@@ -39,5 +42,9 @@ namespace WebKit {
+ class WCTiledBacking;
+ 
+-class GraphicsLayerWC final : public WebCore::GraphicsLayer, public DoublyLinkedListNode<GraphicsLayerWC> {
++class GraphicsLayerWC final : public WebCore::GraphicsLayer, public DoublyLinkedListNode<GraphicsLayerWC>
++#if USE(SUMMIT) && PLATFORM(WIN)
++    , private WebCore::TextureMapperPlatformLayer::Client
++#endif
++{
+ public:
+     struct Observer {
+@@ -120,4 +127,11 @@ private:
+     };
+ 
++#if USE(SUMMIT) && PLATFORM(WIN)
++    // A video says when it has another picture, and when it ends.
++    void platformLayerWillBeDestroyed() override;
++    void setPlatformLayerNeedsDisplay() override;
++    void detachVideoLayer();
++#endif
++
+     enum ScheduleFlushOrNot { ScheduleFlush, DontScheduleFlush };
+     void noteLayerPropertyChanged(OptionSet<WCLayerChange>, ScheduleFlushOrNot = ScheduleFlush);
+diff --git a/Source/WebKit/WebProcess/WebPage/wc/WCUpdateInfo.h b/Source/WebKit/WebProcess/WebPage/wc/WCUpdateInfo.h
+index 4e23989f8b..e7850b4ffa 100644
+--- a/Source/WebKit/WebProcess/WebPage/wc/WCUpdateInfo.h
++++ b/Source/WebKit/WebProcess/WebPage/wc/WCUpdateInfo.h
+@@ -117,4 +117,10 @@ struct WCLayerUpdateInfo {
+         bool hasLayer;
+         Vector<WCContentBufferIdentifier> identifiers;
++#if USE(SUMMIT) && PLATFORM(WIN)
++        // The video picture to show (SummitMedia::SharedPicture), or no id.
++        uint64_t videoID { 0 };
++        uint64_t videoHandle { 0 };
++        WebCore::IntSize videoSize { };
++#endif
+     } platformLayer { };
+ 
+diff --git a/Source/WebKit/WebProcess/WebPage/wc/WCUpdateInfo.serialization.in b/Source/WebKit/WebProcess/WebPage/wc/WCUpdateInfo.serialization.in
+index c121069211..c66f8bce9f 100644
+--- a/Source/WebKit/WebProcess/WebPage/wc/WCUpdateInfo.serialization.in
++++ b/Source/WebKit/WebProcess/WebPage/wc/WCUpdateInfo.serialization.in
+@@ -74,4 +74,9 @@ header: "WCUpdateInfo.h"
+     bool hasLayer;
+     Vector<WebKit::WCContentBufferIdentifier> identifiers;
++#if USE(SUMMIT) && PLATFORM(WIN)
++    uint64_t videoID;
++    uint64_t videoHandle;
++    WebCore::IntSize videoSize;
++#endif
+ }
+ 

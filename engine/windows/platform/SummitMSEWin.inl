@@ -317,6 +317,17 @@ public:
         m_lastFullRequest = m_presented.count;
         return fullImage();
     }
+    // The newest picture is one the compositor can draw by itself.
+    bool isComposited() const { return m_composited; }
+    std::optional<SummitMedia::SharedPicture> frameForCompositor()
+    {
+        Locker lock { m_lock };
+        if (!m_composited)
+            return std::nullopt;
+        m_lastRequested = m_presented.count;
+        m_frameRequested.notifyOne();
+        return m_surface.take();
+    }
     PresentedFrame lastPresentedFrame()
     {
         Locker lock { m_lock };
@@ -346,6 +357,7 @@ public:
         Locker lock { m_lock };
         if (m_original && fullImage())
             m_original.reset();
+        m_surface.trim();
     }
 
     // Frame threading and B-picture reordering can put input several frames
@@ -381,10 +393,18 @@ public:
                 return true;
             }
         }
+        bool composited = m_surface.convert(frame);
+        bool wantsPixels = !composited;
+        if (composited) {
+            // For a canvas reading every frame keep the readback off the
+            // UI. Anyone else reads the shown picture when they need it.
+            Locker lock { m_lock };
+            wantsPixels = m_lastFullRequest && m_presented.count - m_lastFullRequest <= 2;
+        }
         if (!m_converting)
             m_converting = std::make_unique<SummitMedia::VideoPicture>();
         sk_sp<SkImage> picture, paintImage;
-        if (!m_converting->read(frame) || !prepareImages({ frame.width, frame.height }, picture, paintImage))
+        if (wantsPixels && (!m_converting->read(frame) || !prepareImages({ frame.width, frame.height }, picture, paintImage)))
             return false;
         while (current(generation) && m_ready) {
             double rate = m_clock.rate();
@@ -421,10 +441,13 @@ public:
             if (m_ready && m_lastRequested != m_presented.count)
                 ++m_coalesced;
             m_info.size = IntSize(frame.width, frame.height);
-            if (picture)
+            if (picture || !wantsPixels)
                 m_original.reset();
             else
                 m_original.swap(m_converting);
+            if (composited)
+                m_surface.publish();
+            m_composited = composited;
             m_image = WTF::move(picture);
             m_paintImage = WTF::move(paintImage);
             m_presented = { m_presented.count + 1, pts, m_info.size };
@@ -506,6 +529,13 @@ private:
             sk_sp<SkData> pixels;
             m_image = convert(*m_original, m_presented.size, pixels);
         }
+        if (!m_image && m_composited) {
+            sk_sp<SkData> pixels;
+            auto format = imageInfo(m_presented.size);
+            auto dst = buffer(pixels, format.computeMinByteSize());
+            if (!dst.empty() && m_surface.read(dst, m_presented.size.width(), m_presented.size.height()))
+                m_image = SkImages::RasterFromData(format, pixels, format.minRowBytes());
+        }
         return m_image;
     }
 
@@ -559,6 +589,8 @@ private:
     IntSize m_paintSize WTF_GUARDED_BY_LOCK(m_lock);
     std::unique_ptr<SummitMedia::VideoPicture> m_original WTF_GUARDED_BY_LOCK(m_lock);
     std::unique_ptr<SummitMedia::VideoPicture> m_converting;
+    SummitMedia::VideoSurface m_surface;
+    std::atomic<bool> m_composited { false };
     std::vector<uint8_t> m_scratch;
     std::array<sk_sp<SkData>, 2> m_pixels;
     std::array<sk_sp<SkData>, 2> m_paintPixels;
