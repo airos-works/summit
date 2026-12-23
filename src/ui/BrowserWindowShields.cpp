@@ -465,8 +465,13 @@ void BrowserWindow::AskToForgetSite(const std::string& site)
     if (site.empty() || fPrivate) return;
     // The whole site goes (main.cpp ForgetSite): name it, not the host.
     const std::string domain = RegistrableDomain(site);
-    const std::string text = "Forget " + (domain.empty() ? site : domain) + "?\n\nIts cookies, stored data and cache, its pages in History, the values typed "
-        "into its forms and its permissions and protection choices are removed. Saved passwords stay.";
+    const std::string whole = domain.empty() ? site : domain;
+    const bool folders = fShared->Read([&](const Profile& profile) {
+        return std::any_of(profile.liveFolders.begin(), profile.liveFolders.end(),
+            [&](const auto& folder) { return RegistrableDomain(live::PageURL(folder)) == whole; });
+    });
+    const std::string text = "Forget " + whole + "?\n\nIts cookies, stored data and cache, its pages in History, the values typed into its forms"
+        + (folders ? ", its live folders" : "") + " and its permissions and protection choices are removed. Saved passwords stay.";
     auto* alert = new BAlert("Forget This Site", text.c_str(), "Cancel", "Forget", nullptr, B_WIDTH_AS_USUAL, B_WARNING_ALERT);
     alert->SetShortcut(0, B_ESCAPE);
     BMessage* reply = new BMessage(kForgetSiteConfirmed);
