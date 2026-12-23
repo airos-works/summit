@@ -7,6 +7,7 @@
 #include "Menu.h"
 #include "Palette.h"
 #include "ReplaceBar.h"
+#include "PageCaptures.h"
 #include "ui/RemoteControlIcon.h"
 #include "core/UserAgent.h"
 #include "core/Zoom.h"
@@ -254,8 +255,10 @@ std::wstring Window::notice() const
 std::optional<TranslationNotice> Window::translationNotice() const
 {
     auto* current = tab();
-    if (!current || !app.translation || fullscreen || current->captureKinds() || !current->status.empty()) return std::nullopt;
-    return app.translation->notice(*current);
+    if (!current || fullscreen || current->captureKinds() || !current->status.empty()) return std::nullopt;
+    if (app.captures)
+        if (auto capture = app.captures->notice(*current)) return capture;
+    return app.translation ? app.translation->notice(*current) : std::nullopt;
 }
 
 std::wstring Window::translationLook() const
@@ -490,7 +493,7 @@ void Window::paint(HDC target, RECT dirty)
             auto words = translation ? ink : dark ? RGB(250, 236, 200) : RGB(74, 55, 0);
             auto kinds = tab() ? tab()->captureKinds() : 0;
             text({ px(10), noticeRect.top, px(38), noticeRect.bottom }, icons, words,
-                translation ? L"\uE8C1" : kinds & 4 ? L"\uE7F4" : kinds & 2 ? L"\uE714" : kinds ? L"\uE720" : L"\uE7BA");
+                translation ? app.captures && tab() && app.captures->notice(*tab()) ? L"\uE722" : L"\uE8C1" : kinds & 4 ? L"\uE7F4" : kinds & 2 ? L"\uE714" : kinds ? L"\uE720" : L"\uE7BA");
             LONG end = noticeRect.right - px(48);
             for (const auto& b : buttons) if (b.id == NoticeButton) end = b.rect.left - px(10);
             text({ px(42), noticeRect.top, end, noticeRect.bottom }, smallFont, words,
@@ -723,6 +726,10 @@ void Window::menu(unsigned kind)
         separator(page);
         if (!privateMode && syncsTabs(app)) appendSendMenu(page, *this);
         add(page, PopVideo, L"&Picture in Picture\tCtrl+Shift+P", web, tab()->popped);
+        separator(page);
+        add(page, CaptureVisible, L"Capture &visible page", web);
+        add(page, CapturePage, L"Capture &full page", web);
+        add(page, CaptureArea, L"Capture a&rea", web);
         separator(page);
         add(page, JumpToSelection, L"&Jump to selection", tab()->page);
         add(page, FindSelection, L"&Use selection for find", tab()->page);

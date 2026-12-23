@@ -96,6 +96,7 @@ enum Command : unsigned {
     OtherDevicesTabs = 300, SendToDevice = 1900, SendToDeviceLimit = 50,
     ImportBrowser = 301, // Import.cpp
     FindReplace = 306, // ReplaceBar.cpp
+    CaptureVisible = 307, CapturePage = 308, CaptureArea = 309, // PageCaptures.cpp
     NewLiveFolder = 302, // LiveFolders.cpp
     NewSmallWindow = 303, OpenInSmallWindow = 304, OpenInMainWindow = 305, // Links.cpp
     ChooseTab = 2000,
@@ -114,6 +115,7 @@ class PageTools;
 class TabCard;
 class GroupPanel;
 class ReplaceBar;
+class PageCaptures;
 class TabSwitcher;
 class LiveFolders;
 class LiveList;
@@ -489,6 +491,7 @@ struct Window {
     void showHistory();
     void showFind(bool);
     void showReplace(bool);
+    void capturePage(unsigned command);
     // Both bars, which are for the page shown.
     void closeFind();
     void findText(bool);
@@ -730,6 +733,7 @@ struct Application {
     void moveToSmall(Tab&);
     void setSiteMuted(const std::string& url, bool);
     std::unique_ptr<PagePictures> pictures; // TabCards.cpp
+    std::unique_ptr<PageCaptures> captures; // after the first one
     // MemorySaver.cpp (#735)
     UINT_PTR memoryTimer = 0;
     int memoryPressure = 0;

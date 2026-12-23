@@ -19,6 +19,7 @@
 #include "ui/PageScripts.h"
 #include "PictureInPicture.h"
 #include "ReplaceBar.h"
+#include "PageCaptures.h"
 #include "MediaPanel.h"
 #include "GroupPanel.h"
 #include "TabCards.h"

@@ -24,6 +24,7 @@
 #include <windowsx.h>
 #include <wtsapi32.h>
 #include "ReplaceBar.h"
+#include "PageCaptures.h"
 #include <WebKit/WKFindOptions.h>
 #include <WebKit/WKInspector.h>
 
@@ -242,6 +243,7 @@ void Window::select(size_t index)
         tab()->lastUsed = TabUseNow();
         if (fullscreenTab) toggleFullscreen();
         closeFind();
+        if (app.captures) app.captures->left(*tab());
     }
     hideSearchButton();
     showBars();
@@ -708,7 +710,8 @@ void Window::command(unsigned id)
         if (pageCommand(id)) break;
         if (id >= NoticeButton && id - NoticeButton < noticeButtons.size()) {
             const auto chosen = noticeButtons[id - NoticeButton].second;
-            app.translation->command(*tab(), chosen);
+            if (app.captures && app.captures->notice(*tab())) app.captures->command(chosen);
+            else app.translation->command(*tab(), chosen);
             break;
         }
         if (app.sinceLastVisit && app.sinceLastVisit->command(id, tab())) break;
@@ -866,7 +869,8 @@ bool Window::handle(MSG& msg)
                 // First the list goes, then what was typed.
                 if (!palette->escape()) leaveAddress();
                 return true;
-            } else if (tab()->loading) id = Reload;
+            } else if (app.captures && app.captures->escape(*tab())) return true;
+            else if (tab()->loading) id = Reload;
             break;
         }
     }
