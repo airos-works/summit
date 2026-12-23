@@ -3,6 +3,7 @@
 #include "PrivacyStatsService.h"
 #include "StallTrace.h"
 #include "Messages.h"
+#include "core/Address.h"
 #include "core/ContentBlockerService.h"
 #include "core/Favicon.h"
 #include "core/Zoom.h"
@@ -59,6 +60,7 @@ SharedProfile::SharedProfile(std::filesystem::path path) : fPath(std::move(path)
     if (!fLoadError.empty() && fWritable) { ++fRevision; fUnsavedOtherChanges = true; }
     fSavedWindows = std::move(fProfile.windows);
     fProfile.windows.clear();
+    MoveSessionPages();
     if (fWritable) MovePageFiles();
     fForms = std::make_unique<FormHistory>(fPath.parent_path() / "form-history.json", fWritable);
     fSinceLastVisit = std::make_unique<sincelastvisit::Store>(fPath.parent_path() / "since-last-visit");
@@ -474,6 +476,22 @@ void SharedProfile::ScrubCopies(const std::function<void(Profile&)>& removal)
 {
     std::lock_guard saving(fSaveMutex);
     Profile::ScrubBackups(fPath, removal);
+}
+
+// Back/forward lists of that time have the pages where they were then.
+void SharedProfile::MoveSessionPages()
+{
+    const auto old = fPath.parent_path() / "Pages";
+    std::vector<std::pair<std::string, std::string>> moved;
+    for (const char* name : { "start.html", "history.html", "bookmarks.html", "reading-list.html", "privacy-report.html", "feeds.html" })
+        moved.emplace_back(FileURL((old / name).string()), FileURL((PagesDirectory() / name).string()));
+    auto move = [&](std::vector<PageRecord>& tabs) {
+        for (auto& tab : tabs)
+            for (const auto& [from, to] : moved)
+                if (!tab.sessionState.empty()) MoveSessionAddress(tab.sessionState, from, to);
+    };
+    for (auto& window : fSavedWindows) move(window.tabs);
+    for (auto& closed : fProfile.closedSessions) move(closed.tabs);
 }
 
 // Summit before 22 December 2026 kept these in the profile folder itself.

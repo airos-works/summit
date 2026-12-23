@@ -199,8 +199,40 @@ void Hold()
 }
 }
 
+namespace {
+void Undo()
+{
+    AddressUndo undo;
+    const std::string page = "https://harbour.example/";
+    undo.Reset(page);
+    Expect(!undo.Undo() && !undo.Redo(), "nothing to undo");
+    for (const char* text : { "s", "sh", "shi", "ship" }) undo.Changed(text);
+    Expect(undo.Undo() == page && !undo.Undo(), "a run of typing goes at once");
+    Expect(undo.Redo() == "ship" && !undo.Redo(), "and comes back");
+    undo.Changed("shi");
+    undo.Changed("sh");
+    undo.Changed("sh pasted text");
+    undo.Changed("sh pasted text!");
+    Expect(undo.Undo() == "sh pasted text" && undo.Undo() == "sh" && undo.Undo() == "ship" && undo.Undo() == page, "deleting, pasting, typing");
+    // Escape puts the page's address back; Undo returns what was typed.
+    undo.Reset(page);
+    undo.Changed("s");
+    undo.Changed("sh");
+    undo.Changed(page);
+    Expect(undo.Undo() == "sh" && undo.Undo() == page, "after Escape");
+    undo.Changed("\xC3\xA9");
+    undo.Changed("\xC3\xA9\xC3\xA9");
+    Expect(undo.Undo() == page && undo.Redo() == "\xC3\xA9\xC3\xA9", "letters of two bytes; a new change ends Redo");
+    for (int i = 0; i < 300; ++i) undo.Changed("pasted text " + std::string(size_t(i % 7) * 3, 'x'));
+    int steps = 0;
+    while (undo.Undo()) ++steps;
+    Expect(steps == 99, "bounded");
+}
+}
+
 int main()
 {
+    Undo();
     Watch();
     Memory();
     Email();

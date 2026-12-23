@@ -72,6 +72,28 @@ private:
     std::map<int64_t, Watched> fTabs;
 };
 
+// Undo and Redo of the field (#770). The toolkit's own undo knows only what
+// was typed, not the completions and addresses the browser puts there, and
+// mixes the two. Text is what the user left in the field, without a
+// completion. One step takes back a run of typing or deleting, a paste or a
+// cut.
+class AddressUndo {
+public:
+    // The page's address, while the field is not being edited.
+    void Reset(std::string text);
+    void Changed(std::string text);
+    bool CanUndo() const { return fAt > 0; }
+    bool CanRedo() const { return fAt + 1 < fSteps.size(); }
+    // The text to show; nothing when there is no such step.
+    std::optional<std::string> Undo();
+    std::optional<std::string> Redo();
+
+private:
+    std::vector<std::string> fSteps { std::string() };
+    size_t fAt = 0;
+    int fRun = 0; // 1 typing, -1 deleting
+};
+
 // Whether two addresses are of different hosts ("www." aside); false unless
 // both are http(s).
 bool LeavesSite(std::string_view url, std::string_view target);

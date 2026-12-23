@@ -100,6 +100,48 @@ bool Same(const Suggestion& a, const Suggestion& b)
 }
 }
 
+void AddressUndo::Reset(std::string text)
+{
+    fSteps.assign(1, std::move(text));
+    fAt = 0;
+    fRun = 0;
+}
+
+void AddressUndo::Changed(std::string text)
+{
+    const std::string& last = fSteps[fAt];
+    if (text == last) return;
+    // One character more or less continues the run; the first one replaces
+    // what was selected and starts it.
+    const auto characters = [](const std::string& value) {
+        return std::count_if(value.begin(), value.end(), [](char c) { return (static_cast<unsigned char>(c) & 0xc0) != 0x80; });
+    };
+    const auto more = characters(text) - characters(last);
+    const int run = more == 1 ? 1 : more == -1 ? -1 : characters(text) == 1 ? 1 : 0;
+    fSteps.resize(fAt + 1);
+    if (run && run == fRun && more == run) fSteps[fAt] = std::move(text);
+    else {
+        fSteps.push_back(std::move(text));
+        if (fSteps.size() > 100) fSteps.erase(fSteps.begin());
+        fAt = fSteps.size() - 1;
+    }
+    fRun = run;
+}
+
+std::optional<std::string> AddressUndo::Undo()
+{
+    if (!CanUndo()) return std::nullopt;
+    fRun = 0;
+    return fSteps[--fAt];
+}
+
+std::optional<std::string> AddressUndo::Redo()
+{
+    if (!CanRedo()) return std::nullopt;
+    fRun = 0;
+    return fSteps[++fAt];
+}
+
 bool LeavesSite(std::string_view url, std::string_view target)
 {
     const auto from = Host(url), to = Host(target);

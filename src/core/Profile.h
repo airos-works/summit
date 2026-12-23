@@ -297,6 +297,9 @@ enum class TranslationOffer { None, Offer, Automatic, AutomaticLocal };
 TranslationOffer DecideTranslation(const TranslationPreferences&, const std::string& language, const std::string& site,
     bool blendingInWithModels = false);
 
+// In a tab's back/forward list (PageRecord::sessionState as air/OS's engine
+// writes it: each string after its length), an address that is another now.
+void MoveSessionAddress(std::string& sessionState, std::string_view from, std::string_view to);
 struct ClosedSession {
     uint64_t id = 0;
     int64_t time = 0;

@@ -192,6 +192,14 @@ static json EncodeTabs(const std::vector<PageRecord>& tabs, size_t& budget)
     }
     return result;
 }
+void MoveSessionAddress(std::string& state, std::string_view from, std::string_view to)
+{
+    const auto length = [](size_t size) {
+        return std::string { char(size & 0xff), char(size >> 8 & 0xff), char(size >> 16 & 0xff), char(size >> 24 & 0xff) };
+    };
+    const std::string before = length(from.size()) + std::string(from), after = length(to.size()) + std::string(to);
+    for (size_t at = 0; (at = state.find(before, at)) != std::string::npos; at += after.size()) state.replace(at, before.size(), after);
+}
 static void DecodeTabStates(const json& value, std::vector<PageRecord>& tabs)
 {
     for (size_t i = 0; i < tabs.size() && i < value.size(); ++i) {

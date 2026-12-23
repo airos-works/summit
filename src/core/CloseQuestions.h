@@ -25,6 +25,7 @@ struct ClosingState {
     std::string group;          // the group's name
     bool lastWindow = false;    // closing it quits, and the session returns
     bool privateWindow = false; // its tabs do not come back
+    bool reopensWindows = false; // there is a Reopen Closed Window; else Reopen Closed Tab brings a window back
 };
 // Nothing to ask: nullopt.
 std::optional<CloseQuestion> AskBeforeClosing(Closing, const ClosingState&, const Profile&);

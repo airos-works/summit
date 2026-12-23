@@ -131,6 +131,9 @@ int main()
     ClosingState state;
     state.tabs = 3;
     Expect(AskBeforeClosing(Closing::Window, state, profile).has_value(), "window");
+    Expect(AskBeforeClosing(Closing::Window, state, profile)->text == "Reopen Closed Tab brings it back.", "without Reopen Closed Window");
+    state.reopensWindows = true;
+    Expect(AskBeforeClosing(Closing::Window, state, profile)->text.starts_with("Reopen Closed Window "), "with Reopen Closed Window");
     state.lastWindow = true;
     Expect(!AskBeforeClosing(Closing::Window, state, profile), "the last window comes back");
     state.privateWindow = true;

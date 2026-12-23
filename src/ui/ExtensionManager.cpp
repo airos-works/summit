@@ -142,7 +142,7 @@ std::shared_ptr<BBitmap> LoadIcon(const std::string& package)
 }
 }
 ExtensionManager::ExtensionManager(BMessenger owner, std::shared_ptr<std::atomic<unsigned>> windows)
-    : BWindow(BRect(130, 110, 1040, 680), "Extensions — Summit", B_TITLED_WINDOW,
+    : BWindow(BRect(130, 90, 1040, 690), "Extensions — Summit", B_TITLED_WINDOW,
         B_ASYNCHRONOUS_CONTROLS | B_AUTO_UPDATE_SIZE_LIMITS | B_CLOSE_ON_ESCAPE)
     , fOwner(owner), fWindows(std::move(windows))
 {
@@ -166,7 +166,7 @@ ExtensionManager::ExtensionManager(BMessenger owner, std::shared_ptr<std::atomic
     fList = new BListView("extension-list");
     fList->SetSelectionMessage(new BMessage(selectEntry));
     auto* list = new BScrollView("extension-list-scroll", fList, 0, false, true);
-    list->SetExplicitMinSize(BSize(220, 250));
+    list->SetExplicitMinSize(BSize(220, 120));
     list->SetExplicitMaxSize(BSize(280, B_SIZE_UNLIMITED));
     fHeading = new BStringView("extension-heading", "No extension selected");
     fHeading->SetFont(be_bold_font);
@@ -180,7 +180,8 @@ ExtensionManager::ExtensionManager(BMessenger owner, std::shared_ptr<std::atomic
     auto color = ui_color(B_DOCUMENT_TEXT_COLOR);
     fDetails->SetFontAndColor(be_plain_font, B_FONT_ALL, &color);
     auto* details = new BScrollView("extension-details-scroll", fDetails, 0, false, true);
-    details->SetExplicitMinSize(BSize(420, 260));
+    // All of the window fits a screen 768 pixels high.
+    details->SetExplicitMinSize(BSize(420, 90));
     fToggle = new BButton("extension-toggle", "Enable", new BMessage(kExtensionEnable));
     fRemove = new BButton("extension-remove", "Remove", new BMessage(kExtensionRemove));
     // Open the settings in the location requested by the manifest.

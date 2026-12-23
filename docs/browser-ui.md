@@ -79,6 +79,9 @@ working like Firefox's address bar:
   ("github.com/jm" → "github.com/jm**gasper/**"). Backspace removes the
   completion and keeps what you typed; completion only happens while typing
   forward at the end, never with spaces (that is a search).
+- **Undo and Redo** in the field on air/OS (#770) take back a run of typing, a paste or
+  a cut, without the completions (`AddressUndo` in `src/core/AddressField.h`). The
+  oldest step is the page's address, and Undo after Escape returns what was typed.
 - **The list under the field** shows what Enter will do (visit the completed
   site or the address typed, or search with the chosen engine), then matching
   pages from history and bookmarks — every typed word must appear in the page's

@@ -39,7 +39,7 @@ struct Binding {
     bool menu = true;
 };
 constexpr Binding kBindings[] = {
-    {"new-tab", kNewTab}, {"new-live-folder", kNewLiveFolder}, {"small-window", kSmallWindow}, {"back", kBack, false}, {"forward", kForward, false},
+    {"new-tab", kNewTab}, {"new-live-folder", kNewLiveFolder}, {"new-small-window", kNewSmallWindow}, {"small-window", kSmallWindow}, {"back", kBack, false}, {"forward", kForward, false},
     {"scroll-top", kScrollToTop, false}, {"scroll-bottom", kScrollToBottom, false}, {"new-window", kNewWindow}, {"new-private-window", kNewPrivateWindow},
     {"new-tor-window", kNewTorWindow}, {"new-tor-circuit", kNewTorCircuit}, {"reopen-closed-tab", kReopenTab},
     {"close-tab", kCloseTab}, {"duplicate-tab", kDuplicateTab, false}, {"reload", kReload}, {"focus-address", kFocusAddress},

@@ -333,9 +333,9 @@ with the profile `/boot/home/summit/claude-mw-profile`.
 
 ## The small window (#716, air/OS)
 
-File › Open in Small Window (Command+Option+N) shows the page, or an empty address field from the start page, in a
-window with one page, its address and no tabs (`BrowserWindowSmall.cpp`). Open in Main Window, or the same keys, moves
-the page as it is into a tab of the frontmost ordinary window. New tabs and middle-clicked links of a small window open
+File › New Small Window (Command+Option+N) opens an empty window with one page, its address and no tabs
+(`BrowserWindowSmall.cpp`); File › Open in Small Window opens the page in one. In a small window, Open in Main Window
+has the same keys and moves the page as it is into a tab of the frontmost ordinary window. New tabs and middle-clicked links of a small window open
 in that window too; a link that opens a page of its own gets another small window. Small windows are not part of the
 session, and links from other applications never open in one unless a rule says so.
 

@@ -479,8 +479,8 @@ public:
             item->SetEnabled(enabled);
             menu->AddItem(item);
         };
-        bool redo = false;
-        add("Undo", B_UNDO, text, text->UndoState(&redo) != B_UNDO_UNAVAILABLE && !redo);
+        auto* window = dynamic_cast<BrowserWindow*>(fControl.Window());
+        add("Undo", B_UNDO, text, window && window->AddressCanUndo());
         menu->AddSeparatorItem();
         add("Cut", B_CUT, text, start != end && text->IsEditable());
         add("Copy", B_COPY, text, start != end);
@@ -534,6 +534,20 @@ private:
     std::function<void()> fPlain;
 };
 
+// Undo and Redo of the field, which the text view cannot do (AddressUndo).
+class AddressUndoFilter final : public BMessageFilter {
+public:
+    explicit AddressUndoFilter(uint32 what) : BMessageFilter(what), fWhat(what) { }
+    filter_result Filter(BMessage*, BHandler** target) override
+    {
+        if (auto* view = dynamic_cast<BView*>(*target); view && view->Window()) view->Window()->PostMessage(fWhat == B_UNDO ? kAddressUndo : kAddressRedo);
+        return B_SKIP_MESSAGE;
+    }
+
+private:
+    uint32 fWhat;
+};
+
 class RemoteControlIcon final : public BView {
 public:
     RemoteControlIcon()
@@ -569,6 +583,9 @@ public:
         TextView()->AddFilter(fPasteFilter);
         TextView()->SetStylable(true);
         TextView()->AddFilter(new AddressPlainFilter([this] { Plain(); }));
+        TextView()->SetDoesUndo(false);
+        TextView()->AddFilter(new AddressUndoFilter(B_UNDO));
+        TextView()->AddFilter(new AddressUndoFilter(B_REDO));
 #if SUMMIT_MODERN_WEBKIT
         TextView()->AddFilter(new AddressMenuFilter(*this));
 #endif
@@ -637,6 +654,8 @@ public:
     {
         BTextControl::SetText(text);
         Emphasize();
+        // The page's address, or a tab's: Undo goes back to it.
+        if (auto* window = dynamic_cast<BrowserWindow*>(Window()); window && !TextView()->IsFocus()) window->AddressSet(text ? text : "");
     }
     void MakeFocus(bool focus) override
     {
@@ -1588,7 +1607,13 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
     // the profile's network.
     if (fWebApp.empty() && !fTor) AddItem(file, "Install as App…", kInstallWebApp);
     else AddItem(file, "Open in Summit", kOpenInBrowser);
-    if (fWebApp.empty()) AddItem(file, fSmall ? "Open in Main Window" : "Open in Small Window", kSmallWindow, 'N', B_OPTION_KEY);
+    if (fWebApp.empty()) {
+        if (fSmall) AddItem(file, "Open in Main Window", kSmallWindow, 'N', B_OPTION_KEY);
+        else {
+            AddItem(file, "New Small Window", kNewSmallWindow, 'N', B_OPTION_KEY);
+            AddItem(file, "Open in Small Window", kSmallWindow);
+        }
+    }
     AddItem(file, "Save Page As…", kSavePage, 'S');
     AddItem(file, "Share…", kSharePage);
     AddItem(file, "E-mail Page Address", kEmailPage);
@@ -4241,7 +4266,23 @@ void BrowserWindow::AddressModified()
     fAddressTyped = text;
     fAddressShown = text;
     fAutofill = { };
+    fAddressUndo.Changed(text);
     ShowSuggestions(text, forward);
+}
+
+void BrowserWindow::StepAddress(bool redo)
+{
+#if SUMMIT_MODERN_WEBKIT
+    if (fSiteSearch.Active() || !fOmniboxExtension.empty()) return;
+#endif
+    const auto text = redo ? fAddressUndo.Redo() : fAddressUndo.Undo();
+    if (!text) return;
+    HideSuggestions();
+    fAutofill = { };
+    fAddressTyped = fAddressShown = *text;
+    fAddress->SetText(text->c_str());
+    fAddress->TextView()->Select(text->size(), text->size());
+    fAddress->TextView()->ScrollToSelection();
 }
 
 std::function<bool(std::string_view)> BrowserWindow::BookmarkKeywordOwns() const
@@ -4575,6 +4616,7 @@ bool BrowserWindow::AddressKey(char key)
             fAutofill = { };
             fAddressTyped = fAddressShown = DisplayURL(tab->url);
             show(fAddressShown, 0);
+            fAddressUndo.Changed(fAddressShown);
 #if SUMMIT_MODERN_WEBKIT
             // With the chrome hidden (#630) the page has the keys again,
             // and the toolbar goes.
@@ -8215,6 +8257,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
             break;
         }
         case kAddressModified: AddressModified(); break;
+        case kAddressUndo: case kAddressRedo: StepAddress(message->what == kAddressRedo); break;
 #if SUMMIT_MODERN_WEBKIT
         case kLeaveSiteSearch: LeaveSiteSearch(true); break;
         case kSyncTabsCommand: SyncTabsCommand(*message); break;
@@ -9170,6 +9213,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
             if (tab && tab->view) tab->view->EvaluateJavaScriptIsolated(message->what == kScrollToTop ? kScrollTopScript : kScrollBottomScript,
                 BMessenger(), 0, tab->loadGeneration);
             break;
+        case kNewSmallWindow: OpenSmallWindow({}); break;
         case kSmallWindow:
             if (const char* link = message->GetString("url", nullptr); link && *link) OpenSmallWindow(link);
             else SmallWindowCommand();

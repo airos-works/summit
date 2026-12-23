@@ -207,6 +207,8 @@ public:
         const char* property) override;
     status_t GetSupportedSuites(BMessage* data) override;
     bool QuitRequested() override;
+    bool AddressCanUndo() const { return fAddressUndo.CanUndo(); }
+    void AddressSet(const char* text) { fAddressUndo.Reset(text); }
     void MenusBeginning() override;
     void FrameMoved(BPoint where) override;
     void FrameResized(float width, float height) override;
@@ -1293,6 +1295,8 @@ private:
     // Address field type-ahead: the typed site is completed in the field and
     // matching pages are listed under it (core/Suggest.h, AddressSuggestions.h).
     void AddressModified();
+    void StepAddress(bool redo);
+    AddressUndo fAddressUndo;
     // The arrow keys, Escape and Tab in the field; true when used.
     bool AddressKey(char key);
     void ShowSuggestions(const std::string& typed, bool complete = false);

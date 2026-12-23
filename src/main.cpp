@@ -5000,6 +5000,7 @@ private:
         state.windows = fWindows.size();
         state.lastWindow = fWindows.size() == 1;
         state.privateWindow = record->privateBrowsing;
+        state.reopensWindows = true;
         const auto question = fShared->Read([&](const summit::Profile& profile) {
             return summit::AskBeforeClosing(summit::Closing::Window, state, profile);
         });

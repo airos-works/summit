@@ -21,6 +21,7 @@ constexpr uint32 kHome = 'home';
 constexpr uint32 kFocusAddress = 'fadr';
 // The address field's text changed (BTextControl modification message).
 constexpr uint32 kAddressModified = 'admo';
+constexpr uint32 kAddressUndo = 'adun', kAddressRedo = 'adre';
 // A row of the address field's suggestion list was clicked ("index", "url").
 constexpr uint32 kSuggestionChosen = 'sgch';
 // After a click: closes the suggestion list if the field lost the focus.

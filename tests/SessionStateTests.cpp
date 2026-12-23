@@ -150,6 +150,18 @@ int main()
         const auto& forgotten = loaded.closedSessions.back().tabs[0].sessionState;
         CHECK(forgotten.empty() && forgotten.capacity() < kMaxTabSessionState);
     }
+    {
+        // An address that is another now, only where it is a whole string.
+        auto entry = [](const std::string& text) { return std::string { char(text.size()), 0, 0, 0 } + text; };
+        const std::string from = "file:///p/Pages/start.html", to = "file:///p/WebKit/Pages/start.html";
+        const std::string other = entry(from + "?x") + entry("see " + from);
+        std::string state = "SBFL" + entry(from) + entry(from) + other + entry(from);
+        MoveSessionAddress(state, from, to);
+        CHECK(state == "SBFL" + entry(to) + entry(to) + other + entry(to));
+        const auto once = state;
+        MoveSessionAddress(state, from, to);
+        CHECK(state == once);
+    }
     std::filesystem::remove_all(directory);
     std::cout << checks << " checks, " << failures << " failures\n";
     return failures ? 1 : 0;

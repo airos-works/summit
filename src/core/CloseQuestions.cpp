@@ -15,7 +15,9 @@ std::optional<CloseQuestion> AskBeforeClosing(Closing closing, const ClosingStat
         // The last window's tabs come back at the next start.
         if (state.lastWindow && profile.restoreSession && !state.privateWindow) return std::nullopt;
         return CloseQuestion { "Close this window and its " + tabs + "?",
-            state.privateWindow ? "Private tabs can't be reopened." : "Reopen Closed Window in the history brings it back.", "Close Window" };
+            state.privateWindow ? "Private tabs can't be reopened."
+                : state.reopensWindows ? "Reopen Closed Window in the history brings it back." : "Reopen Closed Tab brings it back.",
+            "Close Window" };
     case Closing::Quit:
         break;
     }
