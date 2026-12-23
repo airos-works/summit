@@ -1,6 +1,7 @@
 #include "Browser.h"
 #include "DeviceTabs.h"
 #include "PictureInPicture.h"
+#include "SinceLastVisit.h"
 #include "Sync.h"
 #include "core/CloudSync.h"
 #include <WebKit/WKArray.h>
@@ -91,7 +92,20 @@ void Tab::configureMenu()
         if (after == count) append(link.list);
         for (size_t i = 0; i < count; ++i) {
             const auto item = static_cast<WKContextMenuItemRef>(WKArrayGetItemAtIndex(proposed, i));
-            if (WKContextMenuItemGetTag(item) == kWKContextMenuItemTagSearchWeb) {
+            const auto tag = WKContextMenuItemGetTag(item);
+            // Since Last Visit: only the page's own menu has these, not the
+            // menu of a link, a picture or a selection.
+            if (tag == kWKContextMenuItemTagReload || tag == kWKContextMenuItemTagStop) {
+                auto* visits = tab.window.app.sinceLastVisit.get();
+                if (const auto tracked = visits ? visits->tracks(tab) : std::nullopt) {
+                    Items changes { tab, {} };
+                    changes.add(*tracked ? L"Stop tracking changes" : L"Track changes", [tracked = *tracked](Tab& tab) {
+                        tab.window.app.sinceLastVisit->command(tracked ? SinceLastVisitUntrack : SinceLastVisitTrack, &tab);
+                    });
+                    append(changes.list);
+                }
+            }
+            if (tag == kWKContextMenuItemTagSearchWeb) {
                 // The engine's own goes to Google, whatever was chosen.
                 Items search { tab, {} };
                 search.add((L"Search with " + tab.window.searchEngineName()).c_str(), [](Tab& tab) { tab.window.searchSelection(); });

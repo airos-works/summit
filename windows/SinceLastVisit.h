@@ -7,8 +7,8 @@
 
 namespace summit::win {
 
-// Since Last Visit (docs/since-last-visit.md), as air/OS's: the ⋯ menu's
-// Track Changes, the page script in the top frame of regular windows' pages
+// Since Last Visit (docs/since-last-visit.md), as air/OS's: Track
+// Changes in a page's menu and the ⋯ menu, the page script in the top frame of regular windows' pages
 // (WinSync's content controller; private windows have none), its messages,
 // and the tracked pages in since-last-visit\ beside the profile. UI thread,
 // except where noted.
@@ -26,6 +26,8 @@ public:
     // The ⋯ menu's Track Changes (or Stop Tracking Changes) for the tab's
     // page, the settings submenu's items, and their commands (Window.cpp).
     void pageItem(HMENU menu, Tab&);
+    // Whether the tab's page is tracked; nullopt when it cannot be.
+    std::optional<bool> tracks(const Tab&) const;
     void menu(HMENU settings, bool enabled);
     bool command(unsigned id, Tab* current);
     // The tracked pages' keys, for Preferences.

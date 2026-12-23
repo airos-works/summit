@@ -12,7 +12,7 @@ WinSinceLastVisit::WinSinceLastVisit(Application& application)
     : app(application)
     , store(std::make_shared<sincelastvisit::Store>(app.path.parent_path() / L"since-last-visit"))
 {
-    // The tracked pages are read at once (the ⋯ menu asks whether a page is
+    // The tracked pages are read at once (the menus ask whether a page is
     // tracked); those not visited for longer than the setting go a while
     // after start.
     std::thread([store = store, enabled = app.profile.sinceLastVisit.enabled, days = app.profile.sinceLastVisit.keepDays] {
@@ -82,11 +82,18 @@ void Tell(Tab& tab, const wchar_t* text)
 }
 } // namespace
 
+std::optional<bool> WinSinceLastVisit::tracks(const Tab& tab) const
+{
+    if (!tab.page || !sincelastvisit::CanTrack(app.profile.sinceLastVisit, tab.record.url, !Recorded(app, tab.page))) return std::nullopt;
+    // A stat of nothing: the store has the tracked pages in memory.
+    return sincelastvisit::IsTracked(*store, tab.record.url);
+}
+
 void WinSinceLastVisit::pageItem(HMENU menu, Tab& tab)
 {
-    if (!tab.page || !sincelastvisit::CanTrack(app.profile.sinceLastVisit, tab.record.url, !Recorded(app, tab.page))) return;
-    // A stat of nothing: the store has the tracked pages in memory.
-    if (sincelastvisit::IsTracked(*store, tab.record.url))
+    const auto tracked = tracks(tab);
+    if (!tracked) return;
+    if (*tracked)
         AppendMenuW(menu, MF_STRING, SinceLastVisitUntrack, L"Stop &tracking changes");
     else
         AppendMenuW(menu, MF_STRING, SinceLastVisitTrack, L"&Track changes");
@@ -145,7 +152,7 @@ void WinSinceLastVisit::menu(HMENU settings, bool enabled)
     };
     auto root = CreatePopupMenu();
     AppendMenuW(settings, MF_POPUP, reinterpret_cast<UINT_PTR>(root), L"Since &Last Visit");
-    add(root, SinceLastVisitToggle, L"Offer Track changes in the ⋯ menu", enabled, preferences.enabled);
+    add(root, SinceLastVisitToggle, L"Offer Track changes in the page menu", enabled, preferences.enabled);
     auto styles = CreatePopupMenu();
     for (size_t i = 0; i < std::size(sincelastvisit::kStyles); ++i)
         add(styles, SinceLastVisitStyle + unsigned(i), wide(sincelastvisit::kStyles[i].label), true,
@@ -164,7 +171,7 @@ void WinSinceLastVisit::menu(HMENU settings, bool enabled)
         pages.push_back(page.key);
     }
     auto tracked = CreatePopupMenu();
-    if (pages.empty()) add(tracked, 0, L"None (choose Track changes in the ⋯ menu on a page)", false);
+    if (pages.empty()) add(tracked, 0, L"None (right-click a page and choose Track changes)", false);
     for (size_t i = 0; i < pages.size(); ++i) {
         auto name = wide(std::string(sincelastvisit::KeyPage(pages[i])));
         if (name.size() > 80) name = name.substr(0, 77) + L"…";

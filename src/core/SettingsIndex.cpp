@@ -141,7 +141,7 @@ const std::vector<Setting> kSettings {
     {"download-pack", "Language packs", "languages", "download languages, offline translation", A},
 
     {"since-last-visit", "Offer Track Changes in the page menu", "since-last-visit", "since last visit, tracked pages, changed pages, diff, watch page", All4,
-        "", "", "", "Offer Track changes in the ⋯ menu"},
+        "", "", "", "Offer Track changes in the page menu"},
     {"since-last-visit-style", "Show changes on tracked pages", "since-last-visit", "track changes, highlight, marks", All4, "Show changes", "Show changes", "Show changes", "Show changes"},
     {"since-last-visit-keep", "Stop tracking pages not visited for", "since-last-visit", "track changes, forget tracked pages", All4},
     {"since-last-visit-stop-all", "Stop tracking every page", "since-last-visit", "track changes, tracked pages, remove", All4,
