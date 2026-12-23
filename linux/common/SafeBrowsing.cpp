@@ -231,6 +231,12 @@ void SafeBrowsing::run()
             return fStopping || fUpdateRequested || (fEnabled && Now() >= next) || Now() >= certificates;
         });
         if (fStopping) break;
+        // Only Tor windows (#831).
+        if (summit::ScheduledConnectionsWait()) {
+            const auto later = Now() + summit::kScheduledConnectionWait;
+            if (next <= Now()) next = later;
+            if (certificates <= Now()) certificates = later;
+        }
         const bool warnings = fUpdateRequested || (fEnabled && Now() >= next);
         if (!warnings && Now() < certificates) continue;
         fUpdateRequested = false;

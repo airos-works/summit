@@ -2130,7 +2130,7 @@ void Extensions::watchScreenLock()
 void Extensions::checkBlocklist()
 {
     const int64_t now = static_cast<int64_t>(time(nullptr));
-    if (fBlocklistFetching || fInstalled.empty() || !summit::ExtensionBlocklistDue(fRoot, now)
+    if (fBlocklistFetching || fInstalled.empty() || summit::ScheduledConnectionsWait() || !summit::ExtensionBlocklistDue(fRoot, now)
         || !summit::OwnConnectionAllowed("extension-blocklist"))
         return;
     fBlocklistFetching = true;
@@ -2174,7 +2174,7 @@ void Extensions::answerUpdate(const std::string& identifier, const char* status,
 void Extensions::updateRound(bool manual, const std::string& only)
 {
     // Not in Safe Mode until extensions are turned back on (#628).
-    if (!fReady || !fCatalog || fUpdating || !fUpdateQueue.empty() || fSafeModeOff)
+    if (!fReady || !fCatalog || fUpdating || !fUpdateQueue.empty() || fSafeModeOff || (!manual && summit::ScheduledConnectionsWait()))
         return;
     const int64_t now = static_cast<int64_t>(time(nullptr));
     std::vector<summit::ExtensionUpdateCheck> checks;

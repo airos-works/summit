@@ -18,6 +18,8 @@
 // neither in a hosts list here nor in tools/own-connections-named.txt.
 #include <algorithm>
 #include <array>
+#include <atomic>
+#include <cstdint>
 #include <mutex>
 #include <set>
 #include <span>
@@ -264,6 +266,22 @@ inline bool OwnConnectionsHeld()
     std::lock_guard lock(detail::OwnConnectionMutex());
     return detail::OwnConnectionsHeld();
 }
+
+// Somebody with only Tor windows open does not expect requests from this
+// computer's own address (#831): what Summit asks by a schedule waits for
+// another window. What the user asks for goes out. Senders look again after
+// kScheduledConnectionWait seconds.
+namespace detail {
+inline std::atomic<bool>& OnlyTorWindows()
+{
+    static std::atomic<bool> only { false };
+    return only;
+}
+} // namespace detail
+
+inline constexpr int64_t kScheduledConnectionWait = 300;
+inline void SetOnlyTorWindows(bool only) { detail::OnlyTorWindows() = only; }
+inline bool ScheduledConnectionsWait() { return detail::OnlyTorWindows(); }
 
 inline bool OwnConnectionAllowed(std::string_view id)
 {

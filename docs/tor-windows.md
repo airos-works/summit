@@ -150,8 +150,18 @@ network process ignores prefetch requests from the session. In the engine
   Summit does not offer to allow one (Brave does, per extension).
 - Safe Browsing checks addresses against lists kept on disk: no address
   leaves Summit. Its list downloads and the update checks are the
-  application's own requests, the same with or without Tor windows, and
-  never use the session.
+  application's own requests: they go over the ordinary network and never
+  use the session.
+- **While only Tor windows are open** (Linux, #831), what Summit asks for by
+  a schedule waits: the filter, link privacy and site warning lists,
+  certificate revocations, the checks for updates of Summit and of
+  extensions, the list of malicious extensions, and feeds. It goes out within
+  about five minutes after another window opens; the lists Summit has stay in
+  use meanwhile. Update Now and Check for Updates work at once, over the
+  ordinary network. A connected Sync does not wait. Opening only Tor windows
+  for weeks therefore means old lists. On the other platforms these requests
+  are made with or without Tor windows
+  (`ScheduledConnectionsWait` in `core/OwnConnections.h`).
 
 ### Onion names
 

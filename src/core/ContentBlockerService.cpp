@@ -1702,7 +1702,10 @@ void ContentBlockerService::Run()
                     if (!list.bundled && !list.urls.empty() && !std::filesystem::exists(fDirectory / "Lists" / (list.name + ".txt"), code))
                         missing = true;
                 }
-                if (missing) {
+                if (missing && ScheduledConnectionsWait()) {
+                    // Only Tor windows (#831): with the lists there are.
+                    next = std::min(next, Now() + kScheduledConnectionWait);
+                } else if (missing) {
                     fActivity = "Downloading the lists…";
                     lock.unlock();
                     UpdateLists(false, { });
@@ -1752,6 +1755,10 @@ void ContentBlockerService::Run()
         const std::string only = std::exchange(fUpdateOnly, std::string());
         if (!ListsWanted() && !requested) {
             next = Now() + 3600;
+            continue;
+        }
+        if (ScheduledConnectionsWait() && !requested) {
+            next = Now() + kScheduledConnectionWait;
             continue;
         }
         fActivity = "Updating the lists…";

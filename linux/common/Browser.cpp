@@ -3252,6 +3252,7 @@ void Browser::quit()
 Window& Browser::newWindow(bool isPrivate, WindowDelegate* delegate, bool tor)
 {
     fWindows.push_back(std::unique_ptr<Window>(new Window(*this, fNextWindowId++, isPrivate, tor, delegate)));
+    updateScheduledConnections();
     // Tabs other devices sent while no window was open, or before the last
     // quit (#725).
     if (!fProfile.sentTabs.empty())
@@ -3362,6 +3363,7 @@ void Browser::closeWindow(Window& window)
     if (fFocused == &window)
         fFocused = nullptr;
     std::erase_if(fWindows, [&](auto& w) { return w.get() == &window; });
+    updateScheduledConnections();
     if (!fFocused && !fWindows.empty())
         fFocused = fWindows.back().get();
     if (std::none_of(fWindows.begin(), fWindows.end(), [](auto& w) { return w->isPrivate() && !w->isTor(); }))
@@ -8129,6 +8131,27 @@ bool Browser::holdDownload(WebKitDownload* download)
     return true;
 }
 
+void Browser::updateScheduledConnections()
+{
+    // Without a window it stays as it was: the last one may have been Tor's.
+    if (fWindows.empty())
+        return;
+    const bool only = std::all_of(fWindows.begin(), fWindows.end(), [](auto& w) { return w->isTor(); });
+    const bool waited = summit::ScheduledConnectionsWait();
+    summit::SetOnlyTorWindows(only);
+    if (only || !waited || fQuitting)
+        return;
+    // Their timers are hours apart; each looks whether it is due. The lists
+    // look by themselves.
+    g_timeout_add_seconds_once(summit::kScheduledConnectionWait / 2, [](gpointer) {
+        if (!sShared || summit::ScheduledConnectionsWait())
+            return;
+        sShared->checkForUpdates();
+        if (sShared->fExtensions)
+            sShared->fExtensions->scheduledChecks();
+    }, nullptr);
+}
+
 void Browser::scheduleUpdateCheck(bool first)
 {
     // Re-read the preference and daily stamp when the timer fires. The user
@@ -8143,7 +8166,7 @@ void Browser::scheduleUpdateCheck(bool first)
 
 void Browser::checkForUpdates(bool now, Window* asker)
 {
-    if (!now && (fUpdateStatus.checking || !fProfile.checkForUpdates || !summit::UpdateCheckDue(fProfile.lastUpdateCheck, NowSeconds())))
+    if (!now && (summit::ScheduledConnectionsWait() || fUpdateStatus.checking || !fProfile.checkForUpdates || !summit::UpdateCheckDue(fProfile.lastUpdateCheck, NowSeconds())))
         return;
     const uint64_t askerID = asker ? asker->id() : 0;
     // The asking window, if it is still open.

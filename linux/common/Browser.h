@@ -2356,6 +2356,7 @@ private:
     summit::ProfileWriter fWriter;
     UpdateStatus fUpdateStatus;
     void scheduleUpdateCheck(bool first);
+    void updateScheduledConnections();
     guint fUpdateSource = 0;
     bool fProfileWritable = true;
     std::filesystem::path fConfigDir, fDataDir, fCacheDir, fProfilePath;

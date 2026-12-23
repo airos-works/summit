@@ -395,6 +395,11 @@ void Protections::updateLinkLists()
         scheduleLinkListUpdate(6 * 3600);
         return;
     }
+    // Only Tor windows (#831).
+    if (summit::ScheduledConnectionsWait()) {
+        scheduleLinkListUpdate(summit::kScheduledConnectionWait);
+        return;
+    }
     const int64_t now = static_cast<int64_t>(time(nullptr));
     const int64_t updated = LinkListsUpdated(fLinkListDirectory);
     if (updated && now - updated < kLinkListInterval && now >= updated) {

@@ -264,6 +264,9 @@ void Feeds::fetch(const std::string& url, const std::string& etag, const std::st
 
 void Feeds::tick(bool force, const std::string& only)
 {
+    // Only Tor windows (#831).
+    if (!force && summit::ScheduledConnectionsWait())
+        return;
     const int64_t now = std::time(nullptr);
     std::vector<summit::FeedSubscription> feeds = force ? fStore->Feeds() : fStore->Due(now);
     if (force && !only.empty())

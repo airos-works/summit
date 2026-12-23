@@ -271,6 +271,12 @@ public:
     // listed extension cannot be installed and an installed one is turned
     // off (its Installed::entry.blockReason says why).
     void checkBlocklist();
+    // Both daily checks, if due: after they waited for a window (#831).
+    void scheduledChecks()
+    {
+        checkBlocklist();
+        updateRound(false);
+    }
     // Status of the last installation or removal, for the interface.
     const std::string& status() const { return fStatus; }
 

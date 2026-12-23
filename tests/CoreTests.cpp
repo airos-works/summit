@@ -199,6 +199,12 @@ int main()
             CHECK(connection.switchable || std::string(connection.control).size() > 3);
         }
         CHECK(kOwnConnectionsSchema == 1);
+        // Only Tor windows (#831): what goes by a schedule waits, what is asked for does not.
+        CHECK(!ScheduledConnectionsWait());
+        SetOnlyTorWindows(true);
+        CHECK(ScheduledConnectionsWait() && OwnConnectionAllowed("filter-lists"));
+        SetOnlyTorWindows(false);
+        CHECK(!ScheduledConnectionsWait());
         OwnConnectionChoices fresh;
         CHECK(fresh.acceptedSchema == kOwnConnectionsSchema && fresh.enabled && fresh.off.empty());
         CHECK(OwnConnectionAllowed(fresh, "updates") && OwnConnectionAllowed(fresh, "captive-portal"));
