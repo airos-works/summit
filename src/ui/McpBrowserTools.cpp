@@ -491,13 +491,13 @@ void RegisterMcpBrowserTools(mcp::Server& server, const std::shared_ptr<McpConte
     };
     server.Add({"click",
         "Clicks in a tab's page: an element by ref (from snapshot), role and name, visible text or label (scrolled "
-        "into view and clicked in its middle; in a background tab with the element's own click), or at view "
+        "into view and clicked in its middle; in a background tab with the element's own plain click), or at view "
         "coordinates (pixels from the page view's top left; default the middle), with synthesized mouse messages "
         "(the pointer does not move). Coordinates need the tab selected (activate=true selects it and raises the window).",
         Schema().String("tab", kTabArgument).Number("x", "X in the page view").Number("y", "Y in the page view")
             .String("ref", "An element's ref from snapshot (e12)").String("role", "Its role, with name")
             .String("name", "Its accessible name").String("text", "Its visible text").String("label", "A field's label")
-            .Enum("button", "left (default), right or middle", {"left", "right", "middle"}).Integer("clicks", "1-3")
+            .Enum("button", "left (default), right or middle", {"left", "right", "middle"}).Integer("clicks", "1-3").Integer("count", "The same as clicks")
             .Enum("kind", "click (default), down, up or move", {"click", "down", "up", "move"})
             .StringArray("modifiers", "shift, control, command, option").Boolean("activate", "Select the tab and raise the window first")
             .String("extension", "Instead of the page: this extension's toolbar button (identifier from extensions); "
@@ -505,7 +505,7 @@ void RegisterMcpBrowserTools(mcp::Server& server, const std::shared_ptr<McpConte
         [input](const Json& arguments) {
             if (mcp::HasTarget(arguments)) return ToolResult::Data(McpAgentAct(arguments, "click"));
             Json request = {{"action", "input"}, {"kind", mcp::StringArgument(arguments, "kind", "click")},
-                {"button", mcp::StringArgument(arguments, "button", "left")}, {"clicks", mcp::IntegerArgument(arguments, "clicks", 1, 1, 3)}};
+                {"button", mcp::StringArgument(arguments, "button", "left")}, {"clicks", mcp::IntegerArgument(arguments, mcp::HasArgument(arguments, "clicks") ? "clicks" : "count", 1, 1, 3)}};
             if (mcp::HasArgument(arguments, "extension")) request["extension"] = mcp::StringArgument(arguments, "extension");
             if (mcp::HasArgument(arguments, "x")) request["x"] = mcp::NumberArgument(arguments, "x", 0);
             if (mcp::HasArgument(arguments, "y")) request["y"] = mcp::NumberArgument(arguments, "y", 0);

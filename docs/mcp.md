@@ -143,7 +143,9 @@ For an agent that uses sites rather than debugs them (after Ardia's
   element is scrolled into view and clicked or typed into with real input
   messages (the page sees trusted events and a user gesture); in a
   background tab the element's own `click()`, or its value set with `input`
-  and `change` events. `type_text` takes `clear` (replace the text) and
+  and `change` events. `click` takes `button`, `clicks` (or `count`) and
+  `modifiers` for these too; anything but a plain click needs the tab on
+  screen and nothing over the element. `type_text` takes `clear` (replace the text) and
   `submit` (Enter, or the form's submission in a background tab).
 - **Refs** are kept in Summit's isolated world of the tab
   (`BWebKitView::EvaluateJavaScriptIsolated` with `keepWorld`): the page
