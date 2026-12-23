@@ -317,8 +317,7 @@ the compositing thread:
 
 When the GPU process exits, the compositor recovers as it does from a lost
 GL context: every layer is repainted and sent in full to a compositor in a
-new GPU process (after three failures in a row, the page gets a new web
-process). Contents that nothing would make again, such as the last frame of
+new GPU process. Contents that nothing would make again, such as the last frame of
 a WebGL canvas that does not handle `webglcontextrestored`, are kept in the
 web process and sent again, as when a hidden page is shown
 (`releaseCommittedLayersWhileHiddenHaiku()`). The full repaint configures
@@ -578,6 +577,28 @@ costs 76 to 103 + 74 to 96 % CPU (103 to 119 + 126 to 129 % before, 148 to
 26 to 34. Canvases and composited images, with and without alpha, are identical to
 the last pixel to the switch off.
 
+**A GL context lost in a GPU process that lives on.** The answer to a frame
+says whether it was drawn. When a compositor in the GPU process finds its
+context lost, before or after it drew, the web process replaces it with
+another one, which gets a context in a new share group, and sends the page
+again. A frame that was not drawn is not shown; before, the window got the
+target with an older frame in it.
+
+- If the next compositor loses its context too, or gets none, within 5 s, the
+  driver's device is gone for that process. The GPU process then asks to be
+  ended, which does not count as a crash, and the pages go on with a new one.
+- The third try composites in the web process, as with the switch off, until
+  the page gets another web process. If that fails too, the page gets one.
+- `SUMMIT_TEST_GPU_COMPOSITOR_LOSS_AFTER_FRAMES=N` loses the contexts at a
+  compositor's Nth frame, `SUMMIT_TEST_GPU_COMPOSITOR_LOSS_MODE` says how
+  (`painted`, `repeat`, `refuse`; else once).
+
+In the air/OS VM all four modes end with the page identical to the last pixel,
+with canvases and images and with four paused videos: about 0.3 s after one
+loss, and in the web process after three. WebGL pages go on, and so do a kill,
+a freeze of 25 s and hidden tabs. A real reset of a GPU is not tested: the
+test marks the context as lost.
+
 **What stands between `=1` and the default:**
 
 - radv, Panfrost and V3D are not tested.
@@ -590,7 +611,5 @@ the last pixel to the switch off.
   uploaded again to the compositor's context (no shared textures).
 - Tiles are painted on the CPU, which costs MotionMark 619 to 457 on NVK
   (step 7).
-- A GL context lost inside a GPU process that lives on is not recovered by
-  its compositor.
 - Mesa lets two presents be in flight for each process, which all pages in
   the GPU process share.
