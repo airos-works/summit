@@ -1,3 +1,4 @@
+#include "Menu.h"
 #include "Sync.h"
 #include "core/SyncPanel.h"
 #include "core/SyncVault.h"
@@ -15,6 +16,7 @@ struct Settings {
     sync::Panel panel { &service };
     std::string authorize;
     std::vector<HWND> controls;
+    std::wstring said; // the problem that a screen reader was told
     HWND dialog = nullptr;
     HFONT normal = nullptr, bold = nullptr;
     int top = 0, height = 0, maxHeight = 0;
@@ -84,6 +86,7 @@ struct Settings {
         GetClientRect(dialog, &client);
         int margin = px(18), width = client.right - 2 * margin;
         int y = px(12), index = firstRow;
+        HWND problem = nullptr;
         auto control = [&](int id, LPCWSTR type, DWORD style, const std::wstring& text, int x, int w, int h,
                            bool heading = false, DWORD ex = 0) {
             HWND child = CreateWindowExW(ex, type, text.c_str(), WS_VISIBLE | WS_CHILD | style,
@@ -107,7 +110,8 @@ struct Settings {
                 SelectObject(dc, heading && bold ? bold : normal);
                 DrawTextW(dc, title.c_str(), -1, &r, DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX);
                 int h = std::max(px(18), int(r.bottom) + px(2));
-                control(id, L"STATIC", SS_LEFT | SS_NOPREFIX, title, 0, width, h, heading);
+                const auto line = control(id, L"STATIC", SS_LEFT | SS_NOPREFIX, title, 0, width, h, heading);
+                if (row.kind == Kind::Problem) problem = line;
                 y += h + px(6);
                 break;
             }
@@ -163,6 +167,7 @@ struct Settings {
         auto first = GetNextDlgTabItem(dialog, nullptr, FALSE);
         if (first) SendMessageW(dialog, WM_NEXTDLGCTL, reinterpret_cast<WPARAM>(first), TRUE);
         InvalidateRect(dialog, nullptr, TRUE);
+        if (problem && windowText(problem) != said) sayProblem(problem, said = windowText(problem));
     }
     void press(int index, int event)
     {
@@ -184,8 +189,13 @@ struct Settings {
             confirming = false;
             if (!ok) return;
         }
+        said.clear();
         panel.Press(action, field);
         update();
+        // The same mistake again: nothing was drawn anew.
+        for (size_t i = 0; said.empty() && i < panel.Rows().size(); ++i)
+            if (panel.Rows()[i].kind == Kind::Problem)
+                sayProblem(GetDlgItem(dialog, firstRow + int(i)), said = wide(panel.Rows()[i].label));
     }
     static INT_PTR CALLBACK proc(HWND dialog, UINT msg, WPARAM w, LPARAM l)
     {

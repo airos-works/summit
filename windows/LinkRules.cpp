@@ -102,7 +102,7 @@ private:
         next = routing::Cleaned(std::move(next));
         if (const auto wrong = routing::Problem(next); !wrong.empty()) {
             SetWindowTextW(item(Problem), wide(wrong).c_str());
-            NotifyWinEvent(EVENT_SYSTEM_ALERT, item(Problem), OBJID_CLIENT, CHILDID_SELF);
+            sayProblem(item(Problem), wide(wrong));
             MessageBeep(MB_ICONWARNING);
             SetFocus(item(Text));
             return;

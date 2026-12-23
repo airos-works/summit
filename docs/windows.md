@@ -428,6 +428,8 @@ Since Last Visit, Shortcuts, History and data, Compatibility, and Developer. A c
 * Ctrl+F goes to that field, Ctrl+Tab to the next section, Tab through the settings; Escape or Ctrl+W closes.
 * **Add Search Engine** (a command of the address field) adds the engine a page describes itself (OpenSearch, #721):
   the page fetches its own description, and the dialog shows it before anything is kept.
+* What a field or a dialog does not take stays there, with the reason in a sentence under it, and a screen reader says the
+  sentence, each time (#839). `sayProblem()` (`windows/Access.cpp`) speaks it; `askForm()` takes a check for its fields.
 * **Shortcuts → Change…** records the keys you press and says which command loses them.
 * **Network → Proxy** counts for pages, in private windows too, and for sync, updates, filter lists, language files and
   live folders. A proxy that fails is an error; nothing goes out without it instead. Windows' proxy

@@ -171,6 +171,10 @@ struct Form {
     HWND* shown = nullptr;
     ULONGLONG armed = 0; // no OK before
     void (*ready)(HWND dialog, HWND text) = nullptr;
+    std::function<FormProblem(const std::vector<std::wstring>&)> check;
+    FormProblem problem;
+    HWND problemControl = nullptr;
+    HFONT bold = nullptr;
 };
 constexpr int firstField = 100, optionID = 90, firstChoice = 1000;
 
@@ -207,6 +211,13 @@ void layoutForm(HWND dialog, Form& form)
         SendMessageW(edit, EM_SETLIMITTEXT, form.fields[i].limit, 0);
         setCue(edit, form.fields[i].hint);
         y += px(36);
+        if (i == form.problem.field && !form.problem.text.empty()) {
+            const auto normal = std::exchange(form.font, form.bold);
+            const int h = height(form.problem.text);
+            form.problemControl = add(0, L"STATIC", form.problem.text, SS_NOPREFIX, margin, y - px(4), width - 2 * margin, h, -1);
+            form.font = normal;
+            y += h + px(6);
+        }
         // Nine in a row.
         const auto& choices = form.fields[i].choices;
         for (size_t c = 0; c < choices.size(); ++c)
@@ -232,7 +243,44 @@ void layoutForm(HWND dialog, Form& form)
     GetMonitorInfoW(MonitorFromRect(&owner, MONITOR_DEFAULTTONEAREST), &monitor);
     const auto x = std::clamp<LONG>((owner.left + owner.right - w) / 2, monitor.rcWork.left, std::max(monitor.rcWork.left, monitor.rcWork.right - w));
     const auto top = std::clamp<LONG>(owner.top + (owner.bottom - owner.top - h) / 3, monitor.rcWork.top, std::max(monitor.rcWork.top, monitor.rcWork.bottom - h));
-    SetWindowPos(dialog, nullptr, x, top, w, h, SWP_NOZORDER);
+    if (form.problem.text.empty()) {
+        SetWindowPos(dialog, nullptr, x, top, w, h, SWP_NOZORDER);
+        return;
+    }
+    // It grows where it stands.
+    RECT now;
+    GetWindowRect(dialog, &now);
+    SetWindowPos(dialog, nullptr, now.left, std::max<LONG>(monitor.rcWork.top, std::min<LONG>(now.top, monitor.rcWork.bottom - h)), w, h, SWP_NOZORDER);
+}
+
+void nameButtons(HWND dialog, const Form& form)
+{
+    SendMessageW(dialog, DM_SETDEFID, form.question ? IDCANCEL : IDOK, 0);
+    // The dialog manager marks OK as well: only the one Enter presses.
+    for (int id : { IDOK, IDCANCEL })
+        SendDlgItemMessageW(dialog, id, BM_SETSTYLE, (id == IDCANCEL) == form.question ? BS_DEFPUSHBUTTON : BS_PUSHBUTTON, TRUE);
+}
+
+// The same dialog with the sentence under the field.
+void showProblem(HWND dialog, Form& form)
+{
+    for (size_t i = 0; i < form.fields.size(); ++i) form.fields[i].value = form.values[i];
+    form.problem.field = std::min(form.problem.field, form.fields.size() - 1);
+    form.values.clear();
+    SendMessageW(dialog, WM_SETREDRAW, FALSE, 0);
+    while (auto child = GetWindow(dialog, GW_CHILD)) DestroyWindow(child);
+    form.textControl = form.problemControl = nullptr;
+    layoutForm(dialog, form);
+    themeDialog(dialog, form.dark);
+    if (form.ready) form.ready(dialog, form.textControl);
+    nameButtons(dialog, form);
+    const auto field = GetDlgItem(dialog, firstField + int(form.problem.field));
+    SetFocus(field);
+    SendMessageW(field, EM_SETSEL, 0, -1);
+    SendMessageW(dialog, WM_SETREDRAW, TRUE, 0);
+    RedrawWindow(dialog, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
+    MessageBeep(MB_ICONWARNING);
+    sayProblem(form.problemControl, form.problem.text);
 }
 
 INT_PTR CALLBACK formProc(HWND dialog, UINT message, WPARAM w, LPARAM l)
@@ -245,6 +293,8 @@ INT_PTR CALLBACK formProc(HWND dialog, UINT message, WPARAM w, LPARAM l)
         form->dpi = GetDpiForWindow(GetParent(dialog) ? GetParent(dialog) : dialog);
         form->font = CreateFontW(-MulDiv(12, form->dpi, 96), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
             OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
+        if (form->check) form->bold = CreateFontW(-MulDiv(12, form->dpi, 96), 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+            OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
         SetWindowTextW(dialog, form->title.c_str());
         layoutForm(dialog, *form);
         themeDialog(dialog, form->dark);
@@ -255,10 +305,7 @@ INT_PTR CALLBACK formProc(HWND dialog, UINT message, WPARAM w, LPARAM l)
         SetFocus(first);
         if (form->shown) *form->shown = dialog;
         if (!form->fields.empty()) SendMessageW(first, EM_SETSEL, 0, -1);
-        SendMessageW(dialog, DM_SETDEFID, form->question ? IDCANCEL : IDOK, 0);
-        // The dialog manager marks OK as well: only the one Enter presses.
-        for (int id : { IDOK, IDCANCEL })
-            SendDlgItemMessageW(dialog, id, BM_SETSTYLE, (id == IDCANCEL) == form->question ? BS_DEFPUSHBUTTON : BS_PUSHBUTTON, TRUE);
+        nameButtons(dialog, *form);
         return FALSE;
     }
     case WM_CTLCOLORDLG: case WM_CTLCOLORSTATIC: case WM_CTLCOLOREDIT: case WM_CTLCOLORBTN:
@@ -313,6 +360,11 @@ INT_PTR CALLBACK formProc(HWND dialog, UINT message, WPARAM w, LPARAM l)
                     value.resize(size_t(GetWindowTextW(edit, value.data(), int(value.size()))));
                     form->values.push_back(std::move(value));
                 }
+                if (form->check && !form->fields.empty())
+                    if (form->problem = form->check(form->values); !form->problem.text.empty()) {
+                        showProblem(dialog, *form);
+                        return TRUE;
+                    }
                 if (form->optionText) form->option = IsDlgButtonChecked(dialog, optionID) == BST_CHECKED;
             }
             EndDialog(dialog, LOWORD(w));
@@ -322,6 +374,7 @@ INT_PTR CALLBACK formProc(HWND dialog, UINT message, WPARAM w, LPARAM l)
     case WM_NCDESTROY:
         if (form && form->shown) *form->shown = nullptr;
         if (form && form->font) DeleteObject(form->font);
+        if (form && form->bold) DeleteObject(form->bold);
         return FALSE;
     }
     return FALSE;
@@ -338,7 +391,7 @@ bool runForm(HWND owner, Form& form)
 }
 
 std::optional<std::vector<std::wstring>> askForm(HWND owner, const std::wstring& title, const std::vector<FormField>& fields,
-    const std::wstring& accept, const std::wstring& text, HWND* shown)
+    const std::wstring& accept, const std::wstring& text, HWND* shown, std::function<FormProblem(const std::vector<std::wstring>&)> check)
 {
     Form form;
     form.shown = shown;
@@ -346,6 +399,7 @@ std::optional<std::vector<std::wstring>> askForm(HWND owner, const std::wstring&
     form.text = text;
     form.accept = accept;
     form.fields = fields;
+    form.check = std::move(check);
     if (!runForm(owner, form)) return std::nullopt;
     return std::move(form.values);
 }
