@@ -11422,7 +11422,7 @@ void BrowserWindow::WebKitStateChanged(const BMessage& message)
         const auto before = tab->title;
         bool loads = false;
         tab->title = *value ? value : tab->url == "summit:home" ? "Start Page"
-            : tab->url == "about:blank" && message.FindBool("loading", &loads) == B_OK && loads ? "Loading…" : tab->url;
+            : tab->url == "about:blank" && message.FindBool("loading", &loads) == B_OK && loads ? "Loading…" : WithoutUserInfo(tab->url);
 #if SUMMIT_MODERN_WEBKIT
         if (tab->title != before && *value) TypedAddressLanded(*tab, tab->url, tab->title, true);
 #endif
@@ -11551,7 +11551,7 @@ void BrowserWindow::WebKitStateChanged(const BMessage& message)
         // lock: only a new address or title is looked up (#217).
         && tab->historyTitleKey != tab->url + '\n' + tab->title) {
         tab->historyTitleKey = tab->url + '\n' + tab->title;
-        const std::string url = tab->url, title = tab->title;
+        const std::string url = WithoutUserInfo(tab->url), title = tab->title; // as the history keeps it
         std::optional<PageRecord> retitled;
         fShared->Change([&](Profile& profile) -> uint32 {
             uint32 changes = 0;
@@ -12122,7 +12122,7 @@ void BrowserWindow::TitleChanged(const BString& title, BWebView* view)
 {
     if (auto* tab = FindTab(view)) {
         tab->title = title.String();
-        const std::string url = tab->url, title = tab->title;
+        const std::string url = WithoutUserInfo(tab->url), title = tab->title; // as the history keeps it
         fShared->Change([&](Profile& profile) -> uint32 {
             for (auto& page : profile.history) if (page.url == url) page.title = title;
             return 0;
