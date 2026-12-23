@@ -1,18 +1,24 @@
 // A separate process keeps downloads, signature verification and decompression
 // off the UI thread and lets a check finish if the last window closes.
 #include "core/ReleaseSignature.h"
-#include "core/NetworkSettings.h"
+#include "Instance.h"
+#include "WindowsTrust.h"
+#include "core/RequestRoute.h"
 #include "core/UpdateCheck.h"
 #include <windows.h>
 #include <commctrl.h>
 #include <winhttp.h>
 #include <shlobj.h>
+#include <curl/curl.h>
 #include <openssl/evp.h>
 #include <array>
 #include <atomic>
 #include <ctime>
 #include <filesystem>
+#include <fstream>
+#include <functional>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -23,6 +29,8 @@ using Internet = std::unique_ptr<void, decltype(&WinHttpCloseHandle)>;
 using Handle = std::unique_ptr<void, decltype(&CloseHandle)>;
 constexpr auto registry = L"Software\\airOS\\Summit";
 constexpr auto release = L"/airos-works/summit/releases/download/latest-windows/";
+constexpr auto tooLarge = "The update exceeds the download limit.";
+constexpr auto unavailable = "The Windows release is unavailable. Try again later.";
 
 // Only manual checks create a dialog. Its thread never waits for the
 // network or Setup, and closing it leaves the update running silently.
@@ -107,11 +115,136 @@ std::wstring InstalledVersion()
     return version;
 }
 
-template<class Sink>
-void Download(HINTERNET connection, const std::wstring& name, size_t limit, Sink write, Progress* progress = nullptr)
+fs::path LocalFolder()
+{
+    PWSTR local = nullptr;
+    Require(SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &local)), "No local app data folder.");
+    auto folder = fs::path(local) / L"Summit" SUMMIT_INSTANCE;
+    CoTaskMemFree(local);
+    return folder;
+}
+
+// The proxy of Preferences, from the profile: Summit need not be running. One
+// that cannot be read ends the check, which then does not go another way.
+summit::network::ProxySettings ReadProxy()
+{
+    const auto path = LocalFolder() / L"Profile.json";
+    std::error_code error;
+    if (!fs::exists(path, error) && !error) return {};
+    std::ifstream file(path, std::ios::binary);
+    const auto profile = file ? nlohmann::json::parse(file, nullptr, false) : nlohmann::json();
+    Require(profile.is_object(), "Could not read Summit’s network settings.");
+    const auto network = profile.find("network");
+    return network == profile.end() ? summit::network::ProxySettings {} : summit::network::FromJSON(*network).proxy;
+}
+
+using Sink = std::function<void(const char*, DWORD)>;
+
+// The files of the release. With "Windows’ proxy" WinHTTP asks for them, which
+// knows Windows' settings, a script too; with another choice of Preferences
+// libcurl does, as for all of Summit's own requests.
+class Source {
+public:
+    explicit Source(summit::network::ProxySettings settings)
+        : proxy(std::move(settings))
+        , session(nullptr, WinHttpCloseHandle)
+        , connection(nullptr, WinHttpCloseHandle)
+    {
+        if (proxy.mode != "system") {
+            Require(!curl_global_init(CURL_GLOBAL_DEFAULT), "Could not start the download.");
+            return;
+        }
+        constexpr std::string_view agent = summit::network::kBackgroundUserAgent;
+        const std::wstring userAgent(agent.begin(), agent.end());
+        session.reset(WinHttpOpen(userAgent.c_str(), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+            WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0));
+        Require(session && WinHttpSetTimeouts(session.get(), 15000, 15000, 30000, 60000), "Could not open WinHTTP.");
+        connection.reset(WinHttpConnect(session.get(), L"github.com", INTERNET_DEFAULT_HTTPS_PORT, 0));
+        Require(connection != nullptr, "Could not connect to GitHub.");
+    }
+
+    void Get(const std::wstring& name, size_t limit, const Sink& write, Progress* progress = nullptr) const
+    {
+        if (connection) ThroughWindows(name, limit, write, progress);
+        else ThroughProxy(name, limit, write, progress);
+    }
+
+private:
+    void ThroughWindows(const std::wstring&, size_t, const Sink&, Progress*) const;
+    void ThroughProxy(const std::wstring&, size_t, const Sink&, Progress*) const;
+
+    summit::network::ProxySettings proxy;
+    Internet session, connection;
+};
+
+void Source::ThroughProxy(const std::wstring& name, size_t limit, const Sink& write, Progress* progress) const
+{
+    struct Transfer {
+        const Sink& write;
+        size_t limit;
+        Progress* progress;
+        std::exception_ptr failure;
+    } transfer { write, limit, progress, {} };
+    std::string url = "https://github.com";
+    for (const auto* part : { release, name.c_str() })
+        for (; *part; ++part) url += static_cast<char>(*part);
+    std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> handle(curl_easy_init(), curl_easy_cleanup);
+    Require(!!handle, "Could not start the download.");
+    auto* easy = handle.get();
+    const auto route = summit::network::RouteFor(proxy, {}, url);
+    curl_easy_setopt(easy, CURLOPT_URL, url.c_str());
+    curl_easy_setopt(easy, CURLOPT_PROXY, route.proxy.c_str());
+    curl_easy_setopt(easy, CURLOPT_NOPROXY, route.noProxy.c_str());
+    curl_easy_setopt(easy, CURLOPT_USERAGENT, summit::network::kBackgroundUserAgent);
+    curl_easy_setopt(easy, CURLOPT_PROTOCOLS_STR, "https");
+    curl_easy_setopt(easy, CURLOPT_REDIR_PROTOCOLS_STR, "https");
+    curl_easy_setopt(easy, CURLOPT_FOLLOWLOCATION, 1L);
+    curl_easy_setopt(easy, CURLOPT_MAXREDIRS, 5L);
+    curl_easy_setopt(easy, CURLOPT_FAILONERROR, 1L);
+    curl_easy_setopt(easy, CURLOPT_SSLVERSION, static_cast<long>(CURL_SSLVERSION_TLSv1_2));
+    curl_easy_setopt(easy, CURLOPT_SSL_OPTIONS, CURLSSLOPT_NATIVE_CA);
+    curl_easy_setopt(easy, CURLOPT_SSL_CTX_FUNCTION, +[](CURL*, void* context, void*) {
+        Summit::enableWindowsRootUpdates(static_cast<ssl_ctx_st*>(context));
+        return CURLE_OK;
+    });
+    curl_easy_setopt(easy, CURLOPT_CONNECTTIMEOUT, 30L);
+    curl_easy_setopt(easy, CURLOPT_LOW_SPEED_LIMIT, 1L);
+    curl_easy_setopt(easy, CURLOPT_LOW_SPEED_TIME, 60L);
+    curl_easy_setopt(easy, CURLOPT_WRITEDATA, &transfer);
+    curl_easy_setopt(easy, CURLOPT_WRITEFUNCTION, +[](char* bytes, size_t width, size_t count, void* context) -> size_t {
+        auto& transfer = *static_cast<Transfer*>(context);
+        const size_t n = width * count;
+        try {
+            Require(n <= transfer.limit, tooLarge);
+            transfer.limit -= n;
+            transfer.write(bytes, static_cast<DWORD>(n));
+        } catch (...) {
+            transfer.failure = std::current_exception();
+            return CURL_WRITEFUNC_ERROR;
+        }
+        return n;
+    });
+    curl_easy_setopt(easy, CURLOPT_NOPROGRESS, 0L);
+    curl_easy_setopt(easy, CURLOPT_XFERINFODATA, &transfer);
+    curl_easy_setopt(easy, CURLOPT_XFERINFOFUNCTION, +[](void* context, curl_off_t total, curl_off_t received, curl_off_t, curl_off_t) {
+        auto* progress = static_cast<Transfer*>(context)->progress;
+        if (progress) progress->percent = total > 0 && received <= total ? static_cast<int>(100 * received / total) : -1;
+        return 0;
+    });
+    const auto result = curl_easy_perform(easy);
+    if (transfer.failure) std::rethrow_exception(transfer.failure);
+    Require(result != CURLE_HTTP_RETURNED_ERROR, unavailable);
+    curl_off_t received = 0;
+    curl_easy_getinfo(easy, CURLINFO_SIZE_DOWNLOAD_T, &received);
+    Require(result == CURLE_OK, received ? "The update download was interrupted."
+        : route.proxy.empty() ? "Could not connect to the Summit release on GitHub."
+        : "Could not connect to the Summit release on GitHub through the proxy of Preferences › Network.");
+}
+
+void Source::ThroughWindows(const std::wstring& name, size_t limit, const Sink& write, Progress* progress) const
 {
     const auto path = release + name;
-    Internet request(WinHttpOpenRequest(connection, L"GET", path.c_str(), nullptr, WINHTTP_NO_REFERER,
+    Internet request(WinHttpOpenRequest(connection.get(), L"GET", path.c_str(), nullptr, WINHTTP_NO_REFERER,
         WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE | WINHTTP_FLAG_REFRESH), WinHttpCloseHandle);
     DWORD redirects = WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP;
     Require(request && WinHttpSetOption(request.get(), WINHTTP_OPTION_REDIRECT_POLICY, &redirects, sizeof redirects)
@@ -119,7 +252,7 @@ void Download(HINTERNET connection, const std::wstring& name, size_t limit, Sink
         "Could not connect to the Summit release on GitHub.");
     DWORD status = 0, size = sizeof status;
     Require(WinHttpQueryHeaders(request.get(), WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
-        nullptr, &status, &size, nullptr) && status == 200, "The Windows release is unavailable. Try again later.");
+        nullptr, &status, &size, nullptr) && status == 200, unavailable);
     // Content-Length is optional and used only to display progress.
     DWORD total = 0;
     size = sizeof total;
@@ -132,7 +265,7 @@ void Download(HINTERNET connection, const std::wstring& name, size_t limit, Sink
         DWORD n = 0;
         Require(WinHttpReadData(request.get(), buffer.data(), buffer.size(), &n), "The update download was interrupted.");
         if (!n) break;
-        Require(n <= limit, "The update exceeds the download limit.");
+        Require(n <= limit, tooLarge);
         limit -= n;
         write(buffer.data(), n);
         if (progress && total) {
@@ -142,10 +275,10 @@ void Download(HINTERNET connection, const std::wstring& name, size_t limit, Sink
     }
 }
 
-std::string Metadata(HINTERNET connection, const wchar_t* name)
+std::string Metadata(const Source& source, const wchar_t* name)
 {
     std::string data;
-    Download(connection, name, 16384, [&](const char* chunk, DWORD size) { data.append(chunk, size); });
+    source.Get(name, 16384, [&](const char* chunk, DWORD size) { data.append(chunk, size); });
     return data;
 }
 
@@ -173,7 +306,7 @@ std::string SHA256(HANDLE file)
     return result;
 }
 
-void Install(HINTERNET connection, const summit::WindowsInstaller& next, const fs::path& path,
+void Install(const Source& source, const summit::WindowsInstaller& next, const fs::path& path,
     const std::wstring& current, Progress* progress)
 {
     Handle file(CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr), CloseHandle);
@@ -182,7 +315,7 @@ void Install(HINTERNET connection, const summit::WindowsInstaller& next, const f
         throw std::runtime_error("Could not create the update file.");
     }
     if (progress) progress->phase = Progress::Downloading;
-    Download(connection, std::wstring(next.fileName.begin(), next.fileName.end()), 512 * 1024 * 1024,
+    source.Get(std::wstring(next.fileName.begin(), next.fileName.end()), 512 * 1024 * 1024,
         [&](const char* chunk, DWORD size) {
             DWORD written = 0;
             Require(WriteFile(file.get(), chunk, size, &written, nullptr) && written == size, "Could not save the update.");
@@ -217,31 +350,22 @@ void Check(Progress* progress)
 {
     auto current = InstalledVersion();
     Require(!current.empty(), "Install Summit before checking for updates.");
-    constexpr std::string_view agent = summit::network::kBackgroundUserAgent;
-    const std::wstring userAgent(agent.begin(), agent.end());
-    Internet session(WinHttpOpen(userAgent.c_str(), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
-        WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0), WinHttpCloseHandle);
-    Require(session && WinHttpSetTimeouts(session.get(), 15000, 15000, 30000, 60000), "Could not open WinHTTP.");
-    Internet connection(WinHttpConnect(session.get(), L"github.com", INTERNET_DEFAULT_HTTPS_PORT, 0), WinHttpCloseHandle);
-    Require(connection != nullptr, "Could not connect to GitHub.");
-    const auto sums = Metadata(connection.get(), L"SHA256SUMS");
-    const auto signature = Metadata(connection.get(), L"SHA256SUMS.minisig");
+    const Source source(ReadProxy());
+    const auto sums = Metadata(source, L"SHA256SUMS");
+    const auto signature = Metadata(source, L"SHA256SUMS.minisig");
     std::string error;
     if (!summit::VerifyMinisign(sums, signature, summit::ReleaseSigningKeys(), error))
         throw std::runtime_error("Summit could not verify the Windows release. " + error);
     const auto next = summit::ParseWindowsInstaller(sums, std::string(current.begin(), current.end()));
     Require(next.has_value(), "The signed Windows release has an invalid filename or version.");
     if (next->newer) {
-        PWSTR local = nullptr;
-        Require(SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &local)), "No local app data folder.");
-        auto folder = fs::path(local) / "Summit" / "Updates";
-        CoTaskMemFree(local);
+        const auto folder = LocalFolder() / L"Updates";
         fs::create_directories(folder);
         const auto path = folder / next->fileName;
         std::error_code ignored;
         fs::remove(path, ignored);
         try {
-            Install(connection.get(), *next, path, current, progress);
+            Install(source, *next, path, current, progress);
         } catch (...) {
             fs::remove(path, ignored);
             throw;

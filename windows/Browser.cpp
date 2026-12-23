@@ -175,6 +175,14 @@ bool update(HWND window, bool automatic)
     wchar_t path[32768];
     DWORD length = GetModuleFileNameW(nullptr, path, std::size(path));
     if (!length || length >= std::size(path)) return false;
+    // The updater reads the proxy from the profile.
+    if (application) {
+        application->save();
+        if (const auto error = application->writer.Flush(); !error.empty()) {
+            if (!automatic) MessageBoxW(window, wide(error).c_str(), L"Summit", MB_ICONERROR);
+            return false;
+        }
+    }
     auto executable = fs::path(path).replace_filename(L"SummitUpdate.exe");
     std::wstring command = L"\"" + executable.wstring() + L"\"";
     if (automatic) command += L" --automatic";
