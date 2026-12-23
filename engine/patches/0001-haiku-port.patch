@@ -38986,7 +38986,7 @@ index 9a478d95a3c6cf3e528f91b47fdfca8084829343..ecb858f6bf4ebfc85e26011c2ec874a3
  }
  
 diff --git a/Source/WebCore/html/HTMLMediaElement.cpp b/Source/WebCore/html/HTMLMediaElement.cpp
-index c52a643487ad2b056576b4a0a37f4f0b1a06581c..c2efa7c88ea5c2b6c22d4bd802657bfde3304767 100644
+index c52a643487ad2b056576b4a0a37f4f0b1a06581c..e74b77764f4df698c02da06151df1151e2eefc0e 100644
 --- a/Source/WebCore/html/HTMLMediaElement.cpp
 +++ b/Source/WebCore/html/HTMLMediaElement.cpp
 @@ -26,6 +26,9 @@
@@ -39210,7 +39210,32 @@ index c52a643487ad2b056576b4a0a37f4f0b1a06581c..c2efa7c88ea5c2b6c22d4bd802657bfd
      case ReasonForSuspension::JavaScriptDebuggerPaused:
      case ReasonForSuspension::WillDeferLoading:
          // Do nothing, we don't pause media playback in these cases.
-@@ -9240,7 +9346,7 @@ static inline bool isRemoteMediaStreamVideoTrack(const Ref<MediaStreamTrack>& it
+@@ -7645,9 +7751,24 @@ bool HTMLMediaElement::elementIsHidden() const
+     if (m_videoFullscreenMode != VideoFullscreenModeNone)
+         return false;
+ 
++#if USE(SUMMIT)
++    if (m_shownInPictureInPictureSummit)
++        return false;
++#endif
++
+     return protect(document())->hidden() && (!m_player || !m_player->isVisibleForCanvas());
+ }
+ 
++#if USE(SUMMIT)
++void HTMLMediaElement::setShownInPictureInPictureSummit(bool shown)
++{
++    if (m_shownInPictureInPictureSummit == shown)
++        return;
++    m_shownInPictureInPictureSummit = shown;
++    visibilityStateChanged();
++}
++#endif
++
+ void HTMLMediaElement::visibilityStateChanged()
+ {
+     bool elementIsHidden = this->elementIsHidden();
+@@ -9240,7 +9361,7 @@ static inline bool isRemoteMediaStreamVideoTrack(const Ref<MediaStreamTrack>& it
  
  HTMLMediaElement::SleepType HTMLMediaElement::shouldDisableSleep() const
  {
@@ -39220,10 +39245,22 @@ index c52a643487ad2b056576b4a0a37f4f0b1a06581c..c2efa7c88ea5c2b6c22d4bd802657bfd
  #endif
      if (m_sentEndEvent)
 diff --git a/Source/WebCore/html/HTMLMediaElement.h b/Source/WebCore/html/HTMLMediaElement.h
-index 92a151c3fad764249becf73cf560af6cb864a3c2..7bc27b2306f02094a47840810f6c70d91ee75d44 100644
+index 92a151c3fad764249becf73cf560af6cb864a3c2..62c52a6478dec235a711bd2d140657c8c3847d30 100644
 --- a/Source/WebCore/html/HTMLMediaElement.h
 +++ b/Source/WebCore/html/HTMLMediaElement.h
-@@ -991,6 +991,10 @@ private:
+@@ -726,6 +726,11 @@ public:
+ 
+     void updateMediaPlayer(IntSize, bool);
+     WEBCORE_EXPORT bool elementIsHidden() const;
++#if USE(SUMMIT)
++    // Summit's Picture in Picture window (#74, #719) shows its frames: seen,
++    // also while the page is hidden, so a muted one goes on playing there.
++    WEBCORE_EXPORT void setShownInPictureInPictureSummit(bool);
++#endif
+ 
+     bool showingStats() const { return m_showingStats; }
+     void setShowingStats(bool);
+@@ -991,6 +996,10 @@ private:
      FloatSize mediaPlayerVideoLayerSize() const final { return videoLayerSize(); }
      void mediaPlayerVideoLayerSizeDidChange(const FloatSize& size) final { m_videoLayerSize = size; }
  
@@ -39233,6 +39270,16 @@ index 92a151c3fad764249becf73cf560af6cb864a3c2..7bc27b2306f02094a47840810f6c70d9
 +#endif
      MediaPlayerClientIdentifier mediaPlayerClientIdentifier() const final { return identifier(); }
      SoundStageSize mediaPlayerSoundStageSize() const final { return soundStageSize(); }
+ 
+@@ -1560,6 +1569,9 @@ private:
+     AudioSessionMode m_modeAtMostRecentPlayback;
+ #endif
+     bool m_wasInterruptedForInvisibleAutoplay { false };
++#if USE(SUMMIT)
++    bool m_shownInPictureInPictureSummit { false };
++#endif
+ 
+     bool m_showingStats { false };
  
 diff --git a/Source/WebCore/html/HTMLMediaElement.idl b/Source/WebCore/html/HTMLMediaElement.idl
 index d0bcc5f943d0f8e8f8cf9183a065f15861606b0e..bb086c6541804231f937524e32e59e1f03e9ca86 100644
@@ -192504,10 +192551,10 @@ index 0000000000000000000000000000000000000000..d28a6cad6339adf79b155cf974e85bfd
 +
 diff --git a/Source/WebKit/UIProcess/API/haiku/WebKitView.cpp b/Source/WebKit/UIProcess/API/haiku/WebKitView.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..96376783202f35451b718c1607368a0cb0dca2bf
+index 0000000000000000000000000000000000000000..5a514c2908d2cce005eb49ea1f12ac83c0df80a4
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/API/haiku/WebKitView.cpp
-@@ -0,0 +1,1660 @@
+@@ -0,0 +1,1668 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -193444,6 +193491,14 @@ index 0000000000000000000000000000000000000000..96376783202f35451b718c1607368a0c
 +        state->directExposurePending = false;
 +}
 +
++void BWebKitView::SetEmptyViewColor(rgb_color color)
++{
++    if (m_emptyColor == color)
++        return;
++    m_emptyColor = color;
++    Invalidate();
++}
++
 +void BWebKitView::Draw(BRect update)
 +{
 +    UpdateGeometry();
@@ -193475,7 +193530,7 @@ index 0000000000000000000000000000000000000000..96376783202f35451b718c1607368a0c
 +    // The frame is opaque, so only what it does not cover needs the base colour.
 +    // A window that is being enlarged shows it until the next frame arrives.
 +    if (!frame || !destination.Contains(update)) {
-+        SetHighColor(255, 255, 255, 255);
++        SetHighColor(m_emptyColor);
 +        FillRect(update);
 +    }
 +    if (frame) {
@@ -194170,10 +194225,10 @@ index 0000000000000000000000000000000000000000..96376783202f35451b718c1607368a0c
 +}
 diff --git a/Source/WebKit/UIProcess/API/haiku/WebKitView.h b/Source/WebKit/UIProcess/API/haiku/WebKitView.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..1ad88bc62624cc1c94a4efcdbeef4941d96f53da
+index 0000000000000000000000000000000000000000..aee3f679286846b7a4f55fb5a4b5deb39c86da1d
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/API/haiku/WebKitView.h
-@@ -0,0 +1,842 @@
+@@ -0,0 +1,866 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
@@ -194496,8 +194551,14 @@ index 0000000000000000000000000000000000000000..1ad88bc62624cc1c94a4efcdbeef4941
 +    // A middle click or Command-click on a link. The page did not navigate.
 +    // Fields: "view", "url", "modifiers", "button" (native bits); with
 +    // SetLinkOpenRules also "preview" (bool: the click had the preview
-+    // modifiers) and "outside" (bool: a plain click that leaves the site).
++    // modifiers) and "outside" (bool: a plain click that leaves the site),
++    // with SetLinkRouter "routed" (bool: the router took it) and "source"
++    // (the page's address).
 +    B_WEBKIT_LINK_OPEN_REQUESTED = 'wlop',
++    // The answer to TakePicture: "view", "identifier" (uint64), and "width",
++    // "height" (int32) and "pixels" (B_RAW_TYPE, 32-bit B_RGB32 rows without
++    // padding), or no pixels when there is no picture.
++    B_WEBKIT_PAGE_PICTURE = 'wpic',
 +    // The pointer moved on to or off a link. Fields: "view", "url" (empty when
 +    // it left the link), optional "title".
 +    B_WEBKIT_LINK_HOVERED = 'wlhv',
@@ -194581,6 +194642,8 @@ index 0000000000000000000000000000000000000000..1ad88bc62624cc1c94a4efcdbeef4941
 +#define B_WEBKIT_HAS_LEAN_LOADING 1
 +#define B_WEBKIT_HAS_REQUEST_OFF_THE_RECORD 1
 +#define B_WEBKIT_HAS_SESSION_STATE 1
++#define B_WEBKIT_HAS_PAGE_PICTURE 1
++#define B_WEBKIT_HAS_LINK_ROUTER 1
 +#define B_WEBKIT_HAS_FORCE_PASTE 1
 +
 +// ExecuteEditCommand: Force Paste (#638). Inserts the clipboard's plain text
@@ -194826,6 +194889,10 @@ index 0000000000000000000000000000000000000000..1ad88bc62624cc1c94a4efcdbeef4941
 +    // page's own world of the main frame. Any thread.
 +#define B_WEBKIT_HAS_SITE_USER_CONTENT 1
 +    void SetSiteStyleSheet(const char* key, const char* source, const char* patterns);
++    // What the view shows where it has no picture of a page yet (Summit #739:
++    // a page that is shown dark starts dark): white by default. Window locked.
++#define B_WEBKIT_HAS_EMPTY_VIEW_COLOR 1
++    void SetEmptyViewColor(rgb_color color);
 +    void SetSiteUserScript(const char* key, const char* source, const char* patterns);
 +    // Offers window.webkit.messageHandlers.<name> to the view's pages; their
 +    // messages reach target as B_WEBKIT_SCRIPT_MESSAGE.
@@ -194901,6 +194968,17 @@ index 0000000000000000000000000000000000000000..1ad88bc62624cc1c94a4efcdbeef4941
 +    // another site (registrable domain) than the page's ("outside"). Off by
 +    // default. Any thread.
 +    void SetLinkOpenRules(uint32 previewModifiers, bool stayOnSite);
++    // Asked, on WebKit's main thread, about every plain click on a main-frame
++    // http(s) link that leaves the site, with the link's and the page's
++    // address: true when the host opens it elsewhere (it then gets
++    // B_WEBKIT_LINK_OPEN_REQUESTED with "routed" and the page stays). For all
++    // views; null: none. Set it before the first view is made.
++    static void SetLinkRouter(bool (*router)(const char* url, const char* page));
++    // Asks for a small picture of what the page shows (its visible part,
++    // width pixels wide, cut off below height), painted by its web process
++    // at low priority to the page: B_WEBKIT_PAGE_PICTURE. Never of a page in a
++    // private context. Any thread.
++    void TakePicture(int32 width, int32 height, uint64 identifier);
 +    // Answers B_WEBKIT_AUTHENTICATION_REQUESTED with a name and password
 +    // (persistence: B_WEBKIT_CREDENTIAL_*). A null name continues without
 +    // signing in: the page gets the server's own response. Any thread;
@@ -194998,6 +195076,7 @@ index 0000000000000000000000000000000000000000..1ad88bc62624cc1c94a4efcdbeef4941
 +    void MessageReceived(BMessage*) override;
 +
 +private:
++    rgb_color m_emptyColor { 255, 255, 255, 255 };
 +    friend class BWebKitContext;
 +    friend class BWebKitInspectorSession;
 +    friend class WebKit::ExtensionActionPopupHaiku;
@@ -195018,10 +195097,10 @@ index 0000000000000000000000000000000000000000..1ad88bc62624cc1c94a4efcdbeef4941
 +};
 diff --git a/Source/WebKit/UIProcess/API/haiku/WebKitViewEmbedding.cpp b/Source/WebKit/UIProcess/API/haiku/WebKitViewEmbedding.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..6626ab6a322692a24ba8da9a89375c442e9f0f99
+index 0000000000000000000000000000000000000000..21f4b0abf867eca0dbcc8ce03bdc1df4f60f3cc8
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/API/haiku/WebKitViewEmbedding.cpp
-@@ -0,0 +1,1729 @@
+@@ -0,0 +1,1790 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +// BWebKitView's embedding interfaces (WebKitEmbedding.h): user scripts,
@@ -195057,6 +195136,7 @@ index 0000000000000000000000000000000000000000..6626ab6a322692a24ba8da9a89375c44
 +#include "WebPageMessages.h"
 +#include "PrintInfo.h"
 +#include "WebFrameProxy.h"
++#include <WebCore/ShareableBitmap.h>
 +#include <WebCore/SharedMemory.h>
 +#include "WebScriptMessageHandler.h"
 +#include "WebURLSchemeHandler.h"
@@ -195092,7 +195172,12 @@ index 0000000000000000000000000000000000000000..6626ab6a322692a24ba8da9a89375c44
 +#include <vector>
 +#include <cstdlib>
 +#include <cstring>
++#include <algorithm>
 +#include <wtf/HashMap.h>
++WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_BEGIN
++#include <skia/core/SkImage.h>
++#include <skia/core/SkImageInfo.h>
++WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_END
 +#include <wtf/JSONValues.h>
 +#include <wtf/NeverDestroyed.h>
 +#include <wtf/RunLoop.h>
@@ -195905,6 +195990,61 @@ index 0000000000000000000000000000000000000000..6626ab6a322692a24ba8da9a89375c44
 +    UNUSED_PARAM(previewModifiers);
 +    UNUSED_PARAM(stayOnSite);
 +#endif
++}
++
++void BWebKitView::SetLinkRouter(bool (*router)(const char* url, const char* page))
++{
++#if USE(SUMMIT)
++    WebViewStateHaiku::linkRouter = router;
++#else
++    UNUSED_PARAM(router);
++#endif
++}
++
++void BWebKitView::TakePicture(int32 width, int32 height, uint64 identifier)
++{
++    if (m_status != B_OK || width <= 0 || height <= 0 || width > 2048 || height > 2048)
++        return;
++    WTF::RunLoop::mainSingleton().dispatch([state = m_state, width, height, identifier] {
++        auto answer = [state, identifier](const uint32_t* pixels, int32 columns, int32 rows) {
++            BMessage message(B_WEBKIT_PAGE_PICTURE);
++            message.AddUInt64("identifier", identifier);
++            if (pixels) {
++                message.AddInt32("width", columns);
++                message.AddInt32("height", rows);
++                message.AddData("pixels", B_RAW_TYPE, pixels, static_cast<ssize_t>(columns) * rows * 4);
++            }
++            {
++                std::lock_guard guard(state->mutex);
++                message.AddMessenger("view", state->view);
++            }
++            state->target.SendMessage(&message, static_cast<BHandler*>(nullptr), 0);
++        };
++        RefPtr page = pageHaiku(state);
++        if (!page || !page->hasRunningProcess() || page->websiteDataStore().sessionID().isEphemeral() || page->viewSize().isEmpty()) {
++            answer(nullptr, 0, 0);
++            return;
++        }
++        const auto view = page->viewSize();
++        const int drawn = std::max(1, static_cast<int>(std::lround(static_cast<double>(width) * view.height() / view.width())));
++        page->takeSnapshotLegacy({ }, { width, std::min(drawn, 4096) },
++            { SnapshotOption::VisibleContentRect, SnapshotOption::ExcludeSelectionHighlighting }, [answer, height](std::optional<WebCore::ShareableBitmap::Handle>&& handle) {
++                RefPtr bitmap = handle ? WebCore::ShareableBitmap::create(WTF::move(*handle), WebCore::SharedMemory::Protection::ReadOnly) : nullptr;
++                auto image = bitmap ? bitmap->createPlatformImage(WebCore::BackingStoreCopy::DontCopyBackingStore) : nullptr;
++                if (!image || image->width() <= 0 || image->height() <= 0) {
++                    answer(nullptr, 0, 0);
++                    return;
++                }
++                const int columns = image->width(), rows = std::min<int>(image->height(), height);
++                std::vector<uint32_t> pixels(static_cast<size_t>(columns) * rows);
++                // BGRA is B_RGB32's order in memory.
++                const auto info = SkImageInfo::Make(columns, rows, kBGRA_8888_SkColorType, kPremul_SkAlphaType);
++                if (image->readPixels(nullptr, info, pixels.data(), static_cast<size_t>(columns) * 4, 0, 0))
++                    answer(pixels.data(), columns, rows);
++                else
++                    answer(nullptr, 0, 0);
++            });
++    });
 +}
 +
 +void BWebKitView::AnswerAuthentication(uint64 identifier, const char* name, const char* password, uint32 persistence)
@@ -263755,16 +263895,19 @@ index 0000000000000000000000000000000000000000..4bacf045a2c597f0e182667aa572dc93
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/haiku/DownloadRegistryHaiku.cpp b/Source/WebKit/UIProcess/haiku/DownloadRegistryHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..d556b07fbc4a70368ce943ccee5ad7e57f95cf45
+index 0000000000000000000000000000000000000000..df3ab4a5bfa2e61e5a6c3e7fe81ba944944575ec
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/DownloadRegistryHaiku.cpp
-@@ -0,0 +1,831 @@
+@@ -0,0 +1,867 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
 +#include "DownloadRegistryHaiku.h"
 +
 +#include "APIDownloadClient.h"
++#include "AuthenticationChallengeDisposition.h"
++#include "AuthenticationChallengeProxy.h"
++#include "AuthenticationDecisionListener.h"
 +#include "DownloadFilenameHaiku.h"
 +#include "DownloadProxy.h"
 +#include "WebPageProxy.h"
@@ -263773,6 +263916,8 @@ index 0000000000000000000000000000000000000000..d556b07fbc4a70368ce943ccee5ad7e5
 +#endif
 +#include "WebKitContext.h"
 +#include "SummitHaikuTypes.h"
++#include <WebCore/AuthenticationChallenge.h>
++#include <WebCore/CertificateInfo.h>
 +#include <WebCore/HTTPHeaderNames.h>
 +#include <WebCore/ParsedContentRange.h>
 +#include <WebCore/ResourceError.h>
@@ -263784,12 +263929,16 @@ index 0000000000000000000000000000000000000000..d556b07fbc4a70368ce943ccee5ad7e5
 +#include <unistd.h>
 +#include <utility>
 +#include <wtf/FileSystem.h>
++#include <wtf/HexNumber.h>
 +#include <wtf/MonotonicTime.h>
 +#include <wtf/RunLoop.h>
 +#include <wtf/TZoneMallocInlines.h>
 +#include <wtf/text/CString.h>
 +#include <wtf/text/MakeString.h>
 +#include <wtf/text/StringToIntegerConversion.h>
++#if USE(SUMMIT) && USE(CURL)
++#include <WebCore/CurlSSLVerifier.h>
++#endif
 +
 +namespace WebKit {
 +
@@ -263809,6 +263958,13 @@ index 0000000000000000000000000000000000000000..d556b07fbc4a70368ce943ccee5ad7e5
 +                return registry->decideDestination(download, response, filename, WTF::move(completion));
 +        }
 +        completion(AllowOverwrite::No, { });
++    }
++
++    void didReceiveAuthenticationChallenge(DownloadProxy&, AuthenticationChallengeProxy& challenge) override
++    {
++        if (auto registry = m_registry.lock(); registry && !m_terminal)
++            return registry->didReceiveAuthenticationChallenge(challenge);
++        challenge.listener().completeChallenge(AuthenticationChallengeDisposition::Cancel);
 +    }
 +
 +    void didCreateDestination(DownloadProxy& download, const String& path) override
@@ -264417,6 +264573,25 @@ index 0000000000000000000000000000000000000000..d556b07fbc4a70368ce943ccee5ad7e5
 +    std::exchange(item->pendingDestination, nullptr)(AllowOverwrite::Yes, String { path });
 +}
 +
++void DownloadRegistryHaiku::didReceiveAuthenticationChallenge(AuthenticationChallengeProxy& challenge)
++{
++    ASSERT(RunLoop::isMain());
++#if USE(SUMMIT) && USE(CURL)
++    const auto& space = challenge.core().protectionSpace();
++    if (m_serverTrust && space.authenticationScheme() == WebCore::ProtectionSpace::AuthenticationScheme::ServerTrustEvaluationRequested) {
++        auto digest = WebCore::CurlSSLVerifier::leafSHA256Haiku(space.certificateInfo());
++        if (!digest.isEmpty() && m_serverTrust(space.host(), String { toHexString(digest.span()) }.convertToASCIILowercase())) {
++            // Any non-empty credential: the network process then accepts only
++            // the certificate it showed.
++            challenge.listener().completeChallenge(AuthenticationChallengeDisposition::UseCredential,
++                WebCore::Credential("accept server trust"_s, emptyString(), WebCore::CredentialPersistence::None));
++            return;
++        }
++    }
++#endif
++    challenge.listener().completeChallenge(AuthenticationChallengeDisposition::Cancel);
++}
++
 +void DownloadRegistryHaiku::didCreateDestination(DownloadProxy& download, const String& path)
 +{
 +    ASSERT(RunLoop::isMain());
@@ -264586,16 +264761,17 @@ index 0000000000000000000000000000000000000000..d556b07fbc4a70368ce943ccee5ad7e5
 +{
 +    ASSERT(RunLoop::isMain());
 +    m_shuttingDown = true;
++    m_serverTrust = nullptr;
 +    cancelAll();
 +}
 +
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/haiku/DownloadRegistryHaiku.h b/Source/WebKit/UIProcess/haiku/DownloadRegistryHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..d29ac153c859d7dd790474043e8cfb1572d61d62
+index 0000000000000000000000000000000000000000..fe5d6d27b652ea645bb286ea2b88d6baeb2ef393
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/DownloadRegistryHaiku.h
-@@ -0,0 +1,136 @@
+@@ -0,0 +1,143 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
@@ -264613,6 +264789,7 @@ index 0000000000000000000000000000000000000000..d29ac153c859d7dd790474043e8cfb15
 +
 +namespace WebKit {
 +
++class AuthenticationChallengeProxy;
 +class DownloadProxy;
 +enum class AllowOverwrite : bool;
 +
@@ -264705,6 +264882,11 @@ index 0000000000000000000000000000000000000000..d29ac153c859d7dd790474043e8cfb15
 +    // An empty name keeps the download's own.
 +    using FilenameDeterminer = Function<void(uint64_t identifier, const String& suggestedFilename, CompletionHandler<void(String, std::optional<Destination>)>&&)>;
 +    void setFilenameDeterminer(FilenameDeterminer&&);
++    // Whether the user trusted this certificate for the host: a download that
++    // continues, or that no page started, asks here and not through a page.
++    using ServerTrust = Function<bool(const String& host, const String& sha256)>;
++    void setServerTrust(ServerTrust&& trust) { m_serverTrust = WTF::move(trust); }
++    void didReceiveAuthenticationChallenge(AuthenticationChallengeProxy&);
 +    void didCreateDestination(DownloadProxy&, const String&);
 +    void didReceiveData(DownloadProxy&, uint64_t);
 +    void didFinish(DownloadProxy&);
@@ -264725,6 +264907,7 @@ index 0000000000000000000000000000000000000000..d29ac153c859d7dd790474043e8cfb15
 +    BMessenger m_listener;
 +    Function<void(const DownloadRegistryEventHaiku&)> m_observer;
 +    FilenameDeterminer m_filenameDeterminer;
++    ServerTrust m_serverTrust;
 +    String m_directory;
 +    bool m_shuttingDown { false };
 +    bool m_keepFailedDownloads { false };
@@ -272779,10 +272962,10 @@ index 0000000000000000000000000000000000000000..638c14c0e12f050e1731766bb41fb0f6
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/haiku/WebView.cpp b/Source/WebKit/UIProcess/haiku/WebView.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..cc8399e86eb4a1d725eb8ddfab8916226e6b432b
+index 0000000000000000000000000000000000000000..04b186093fbb43501aeb2457702b88f643fa5f18
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/WebView.cpp
-@@ -0,0 +1,4606 @@
+@@ -0,0 +1,4613 @@
 +/*
 + * Copyright (C) 2013 Intel Corporation. All rights reserved.
 + *
@@ -273942,7 +274125,7 @@ index 0000000000000000000000000000000000000000..cc8399e86eb4a1d725eb8ddfab891622
 +            listener->ignore();
 +            return;
 +        }
-+        bool previewClick = false, leavesSite = false;
++        bool previewClick = false, leavesSite = false, routed = false;
 +#if USE(SUMMIT)
 +        // Summit #645, #632 (SetLinkOpenRules): a left click with the host's
 +        // preview modifiers, or a pinned tab's plain click on a link to
@@ -273953,17 +274136,20 @@ index 0000000000000000000000000000000000000000..cc8399e86eb4a1d725eb8ddfab891622
 +                const uint32_t clickModifiers = nativeModifiersHaiku(action->modifiers()) & (B_SHIFT_KEY | B_COMMAND_KEY | B_CONTROL_KEY | B_OPTION_KEY);
 +                const uint32_t previewModifiers = state->previewLinkModifiers.load();
 +                previewClick = previewModifiers && clickModifiers == previewModifiers && action->mouseButton() == WebMouseEventButton::Left;
-+                if (!clickModifiers && state->linksStayOnSite.load() && action->isProcessingUserGesture()
++                auto* router = WebViewStateHaiku::linkRouter.load();
++                if (!clickModifiers && (state->linksStayOnSite.load() || router) && action->isProcessingUserGesture()
 +                    && (action->mouseButton() == WebMouseEventButton::Left || action->mouseButton() == WebMouseEventButton::None)) {
 +                    URL current { page.pageLoadState().url() };
-+                    leavesSite = current.protocolIsInHTTPFamily() && !RegistrableDomain(current).matches(url);
++                    const bool leaves = current.protocolIsInHTTPFamily() && !RegistrableDomain(current).matches(url);
++                    leavesSite = leaves && state->linksStayOnSite.load();
++                    routed = leaves && router && router(makeUTF8CString(url.string()).legacyCStringPointer(), makeUTF8CString(current.string()).legacyCStringPointer());
 +                }
 +            }
 +        }
 +#endif
 +        if (action->navigationType() == NavigationType::LinkClicked
 +            && (action->mouseButton() == WebMouseEventButton::Middle || action->modifiers().contains(WebEventModifier::ControlKey)
-+                || previewClick || leavesSite)) {
++                || previewClick || leavesSite || routed)) {
 +            // A middle click or Command-click on a link opens it in a new tab
 +            // (the host decides); the page itself stays where it is.
 +            if (auto state = m_state.lock(); state && !state->closed && action->request().url().isValid()) {
@@ -273975,6 +274161,10 @@ index 0000000000000000000000000000000000000000..cc8399e86eb4a1d725eb8ddfab891622
 +                    message.AddBool("preview", true);
 +                if (leavesSite)
 +                    message.AddBool("outside", true);
++                if (routed) {
++                    message.AddBool("routed", true);
++                    message.AddString("source", makeUTF8CString(page.pageLoadState().url().string()).legacyCStringPointer());
++                }
 +                if (sendToHostHaiku(state, message) == B_OK) {
 +                    listener->ignore();
 +                    return;
@@ -277391,10 +277581,10 @@ index 0000000000000000000000000000000000000000..cc8399e86eb4a1d725eb8ddfab891622
 +}
 diff --git a/Source/WebKit/UIProcess/haiku/WebViewContextHaiku.cpp b/Source/WebKit/UIProcess/haiku/WebViewContextHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..91a8d1e5367aa0d0fa2973b18d6b521611ba9d3f
+index 0000000000000000000000000000000000000000..7639781982efd386e0a95f98caa28df88d0640e4
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/WebViewContextHaiku.cpp
-@@ -0,0 +1,819 @@
+@@ -0,0 +1,825 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -277603,6 +277793,9 @@ index 0000000000000000000000000000000000000000..91a8d1e5367aa0d0fa2973b18d6b5216
 +{
 +    ASSERT(RunLoop::isMain());
 +    m_processPool->setLegacyDownloadClient(m_downloads->createClient());
++    m_downloads->setServerTrust([this](const String& host, const String& sha256) {
++        return allowsServerCertificate(host, sha256);
++    });
 +#if ENABLE(WK_WEB_EXTENSIONS)
 +    // Extensions with the downloads permission observe and start this
 +    // context's downloads; a private context keeps its own separate history.
@@ -277643,6 +277836,9 @@ index 0000000000000000000000000000000000000000..91a8d1e5367aa0d0fa2973b18d6b5216
 +    m_extensionPackages->setPrivateStore(m_dataStore.ptr());
 +#endif
 +    m_processPool->setLegacyDownloadClient(m_downloads->createClient());
++    m_downloads->setServerTrust([this](const String& host, const String& sha256) {
++        return allowsServerCertificate(host, sha256);
++    });
 +}
 +
 +WebViewContextHaiku::WebViewContextHaiku(Ref<WebsiteDataStore>&& dataStore, std::shared_ptr<WebViewContextHaiku> owner, uint32_t container)
@@ -278700,10 +278896,10 @@ index 0000000000000000000000000000000000000000..d8b3d80700d2f3b3ff7eba196a71052f
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/haiku/WebViewStateHaiku.h b/Source/WebKit/UIProcess/haiku/WebViewStateHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..dc5c48d997bf3ccb44721b22013573bfc50479b4
+index 0000000000000000000000000000000000000000..6732d97b0de06789eeab9afddba7b20c2bd3780c
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/WebViewStateHaiku.h
-@@ -0,0 +1,333 @@
+@@ -0,0 +1,335 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
@@ -278874,6 +279070,8 @@ index 0000000000000000000000000000000000000000..dc5c48d997bf3ccb44721b22013573bf
 +    // link to another site.
 +    std::atomic<uint32_t> previewLinkModifiers { 0 };
 +    std::atomic<bool> linksStayOnSite { false };
++    // BWebKitView::SetLinkRouter: for every view.
++    static inline std::atomic<bool (*)(const char*, const char*)> linkRouter { nullptr };
 +#endif
 +    const std::shared_ptr<JavaScriptDialogRequestsHaiku> dialogs { std::make_shared<JavaScriptDialogRequestsHaiku>() };
 +    std::shared_ptr<WebViewContextHaiku> context;
@@ -333678,10 +333876,10 @@ index 0000000000000000000000000000000000000000..cbe8a07cfccacaac1c69b5dda685ab3e
 +} // namespace WebKit
 diff --git a/Source/WebKit/WebProcess/WebPage/haiku/WebPageHaiku.cpp b/Source/WebKit/WebProcess/WebPage/haiku/WebPageHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..37344a3882f1043b6c53ff79baebc719d98cb618
+index 0000000000000000000000000000000000000000..e001a0269514e051cd54b0b4fd5bd05b40bbcf9d
 --- /dev/null
 +++ b/Source/WebKit/WebProcess/WebPage/haiku/WebPageHaiku.cpp
-@@ -0,0 +1,598 @@
+@@ -0,0 +1,601 @@
 +/*
 + * Copyright (C) 2014 Haiku, inc.
 + *
@@ -333829,8 +334027,10 @@ index 0000000000000000000000000000000000000000..37344a3882f1043b6c53ff79baebc719
 +        return;
 +    if (entry->timer)
 +        entry->timer->stop();
-+    if (RefPtr video = entry->video.get())
++    if (RefPtr video = entry->video.get()) {
++        video->setShownInPictureInPictureSummit(false);
 +        video->dispatchEvent(Event::create("leavepictureinpicture"_s, Event::CanBubble::Yes, Event::IsCancelable::No));
++    }
 +    if (notifyHost) {
 +        BMessage message(pictureInPictureEndedHaiku);
 +        message.AddUInt64("page", pageID);
@@ -333967,6 +334167,7 @@ index 0000000000000000000000000000000000000000..37344a3882f1043b6c53ff79baebc719
 +    });
 +    picture->timer->startRepeating(33_ms);
 +    pictureInPicturesHaiku().set(pageID, WTF::move(picture));
++    video->setShownInPictureInPictureSummit(true);
 +    video->dispatchEvent(Event::create("enterpictureinpicture"_s, Event::CanBubble::Yes, Event::IsCancelable::No));
 +    sendPictureInPictureFrameHaiku(pageID);
 +}
@@ -334282,10 +334483,10 @@ index 0000000000000000000000000000000000000000..37344a3882f1043b6c53ff79baebc719
 +} // namespace WebKit
 diff --git a/Source/WebKit/WebProcess/WebPage/summit/WebPagePictureInPictureSummitWPE.cpp b/Source/WebKit/WebProcess/WebPage/summit/WebPagePictureInPictureSummitWPE.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..949b6f23b50d6cae842a4093c241ac4d35176c41
+index 0000000000000000000000000000000000000000..3beb4880f856ac9391e9c54c6a299c1cf9babc71
 --- /dev/null
 +++ b/Source/WebKit/WebProcess/WebPage/summit/WebPagePictureInPictureSummitWPE.cpp
-@@ -0,0 +1,264 @@
+@@ -0,0 +1,267 @@
 +/*
 + * Copyright (C) 2026 air/OS contributors.
 + *
@@ -334374,8 +334575,10 @@ index 0000000000000000000000000000000000000000..949b6f23b50d6cae842a4093c241ac4d
 +        return;
 +    if (entry->timer)
 +        entry->timer->stop();
-+    if (RefPtr video = entry->video.get())
++    if (RefPtr video = entry->video.get()) {
++        video->setShownInPictureInPictureSummit(false);
 +        video->dispatchEvent(Event::create("leavepictureinpicture"_s, Event::CanBubble::Yes, Event::IsCancelable::No));
++    }
 +    if (notifyHost) {
 +        if (RefPtr page = entry->page.get())
 +            page->send(Messages::WebPageProxy::PictureInPictureEndedSummit());
@@ -334485,6 +334688,7 @@ index 0000000000000000000000000000000000000000..949b6f23b50d6cae842a4093c241ac4d
 +    });
 +    picture->timer->startRepeating(33_ms);
 +    pictureInPicturesSummit().set(pageID, WTF::move(picture));
++    video->setShownInPictureInPictureSummit(true);
 +    video->dispatchEvent(Event::create("enterpictureinpicture"_s, Event::CanBubble::Yes, Event::IsCancelable::No));
 +    sendPictureInPictureFrameSummit(pageID);
 +}
