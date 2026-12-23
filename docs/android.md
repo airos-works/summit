@@ -1943,6 +1943,15 @@ Measured on 30 November 2026:
   waits for the frame when it first paints it: X399 chart suites 8.47 ->
   10.85 (Chart.js -24 %, Perf-Dashboard -38 %), canvases drawn and read back
   correctly on NVK through zink.
+  A canvas that takes longer than 2 s for a frame (#866; Linux and Android):
+  with software drawing (GL_RENDERER names llvmpipe, softpipe, swrast or
+  SwiftShader) it keeps the picture it had, the rest of the page is drawn, and
+  the frame is shown when it is there. On a GPU the compositor still waits up
+  to 2 s and then drops that composition. The other way needs a fence that
+  tells when a frame is finished, and NVIDIA's driver (580.196.07) reports an
+  EGL fence as signaled after 5.5 to 11 s although the GPU is still drawing;
+  its GL fence is right. `SUMMIT_CANVAS_LATE_FRAMES=1` or `=0` chooses the way,
+  for tests.
   Patterns of GPU images keep their sampling (`imageSmoothingEnabled =
   false` stays pixelated) on the raster thread and in `SkiaReplayCanvas`
   (`SkiaShaderSamplingSummit.h` reads it from Skia's image shader). A lost
