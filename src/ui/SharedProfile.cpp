@@ -62,6 +62,8 @@ SharedProfile::SharedProfile(std::filesystem::path path) : fPath(std::move(path)
     fProfile.windows.clear();
     MoveSessionPages();
     if (fWritable) MovePageFiles();
+    // Its records are not read either, so none is written over them.
+    else fProfile.sinceLastVisit.enabled = false;
     fForms = std::make_unique<FormHistory>(fPath.parent_path() / "form-history.json", fWritable);
     fSinceLastVisit = std::make_unique<sincelastvisit::Store>(fPath.parent_path() / "since-last-visit");
     // The tracked pages are read at once (the page menus ask whether a page
@@ -474,6 +476,8 @@ void SharedProfile::ForgetSite(const std::string& site, const BMessenger& sender
 
 void SharedProfile::ScrubCopies(const std::function<void(Profile&)>& removal)
 {
+    // Of a profile file that could not be read these are the good copies.
+    if (!fWritable) return;
     std::lock_guard saving(fSaveMutex);
     Profile::ScrubBackups(fPath, removal);
 }

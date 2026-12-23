@@ -6676,9 +6676,7 @@ private:
         if (!fShared || fShared->LoadError().empty()) return { };
         const auto damaged = fShared->DamagedCopy().filename().string();
         const std::string kept = damaged.empty() ? std::string() : " The damaged file was kept as " + damaged + ".";
-        if (!fShared->Writable())
-            return "Summit could not read your profile and has left it as it is; changes in this session are not saved.";
-        if (fShared->RestoredFrom().empty())
+        if (fShared->Writable() && fShared->RestoredFrom().empty())
             return "Your profile could not be read and there was no earlier copy, so Summit started a new one." + kept;
         const time_t when = static_cast<time_t>(fShared->RestoredTime());
         const time_t now = std::time(nullptr);
@@ -6688,6 +6686,10 @@ private:
             std::strftime(text, sizeof text, now - when < 6 * 86400 ? "%A, %H:%M" : "%e %B, %H:%M", &local);
         std::string date = text;
         date.erase(0, date.find_first_not_of(' '));
+        // Another program may hold the file (#817), or it is a newer Summit's.
+        if (!fShared->Writable())
+            return "Summit could not read your profile and left it as it is. " + (fShared->RestoredFrom().empty() ? std::string("Changes")
+                : "This is a copy" + (date.empty() ? std::string() : " from " + date) + "; changes") + " are not saved until Summit restarts.";
         return "Your profile was damaged. Summit restored it from " + (date.empty() ? std::string("an earlier copy") : date)
             + " and saves it again." + kept;
     }
