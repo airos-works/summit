@@ -135,7 +135,9 @@ summit::network::ProxySettings ReadProxy()
     const auto profile = file ? nlohmann::json::parse(file, nullptr, false) : nlohmann::json();
     Require(profile.is_object(), "Could not read Summit’s network settings.");
     const auto network = profile.find("network");
-    return network == profile.end() ? summit::network::ProxySettings {} : summit::network::FromJSON(*network).proxy;
+    auto proxy = network == profile.end() ? summit::network::ProxySettings {} : summit::network::FromJSON(*network).proxy;
+    if (proxy.mode == "manual" && !proxy.Manual()) proxy.mode = "system"; // as Application::proxyInForce
+    return proxy;
 }
 
 using Sink = std::function<void(const char*, DWORD)>;

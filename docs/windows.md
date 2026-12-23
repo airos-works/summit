@@ -432,7 +432,8 @@ Since Last Visit, Shortcuts, History and data, Compatibility, and Developer. A c
 * **Network → Proxy** counts for pages, in private windows too, and for sync, updates, filter lists, language files and
   live folders. A proxy that fails is an error; nothing goes out without it instead. Windows' proxy
   is the server and the exceptions of Settings → Network & internet → Proxy, read again when a Summit window comes to
-  the front; a set-up script there is not followed, and sync refuses to go out beside one. Tor windows always use Tor.
+  the front. A set-up script there is not followed yet (#879): Summit says so in the window and in Preferences, and
+  loads nothing until the person chooses to go on without a proxy or gives a server. Tor windows always use Tor.
   A proxy from Preferences also keeps calls behind relays; Windows' own does not.
   `SummitUpdate.exe` reads the choice from the profile and goes through WinHTTP only with **Windows' proxy**, a script too.
 

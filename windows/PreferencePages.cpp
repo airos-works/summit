@@ -518,7 +518,8 @@ PreferencePage network(Application& app)
     PreferencePage page { "network", L"Network", L"\uE839" };
     auto& rows = page.rows;
     rows.push_back(names(app, "proxy-manual", L"Proxy", proxy.mode, { { "system", L"Windows’ proxy" }, { "none", L"No proxy" }, { "manual", L"This server" } },
-        L"For pages, sync, updates, filter lists and language files. Tor windows always use Tor.", &Application::applyProxy));
+        app.proxyApplied.mode == "pac" ? L"Windows uses a proxy script, which Summit can’t follow: nothing loads until you choose “No proxy” or a server. Tor windows always use Tor."
+            : L"For pages, sync, updates, filter lists and language files. Tor windows always use Tor.", &Application::applyProxy));
     const auto server = !proxy.socks.empty() ? "socks5://" + proxy.socks : !proxy.https.empty() ? proxy.https : proxy.http;
     rows.push_back(text("proxy-server", L"Proxy server", server, L"proxy.example:8080", [&app](const std::wstring& typed) -> std::wstring {
         auto value = Trim(utf8(typed));
@@ -1002,18 +1003,20 @@ std::string internetSetting(const wchar_t* name)
 }
 
 // The person's proxy, or Windows' when they follow that. The engine by itself
-// knows only the environment's; a set-up script (PAC) is not followed, and
-// named beside the mode "system".
+// knows only the environment's. A set-up script (PAC) cannot be followed yet
+// (#879): mode "pac", with which nothing goes out until the person chooses.
 network::ProxySettings Application::proxyInForce() const
 {
     auto chosen = profile.network.proxy;
+    // "This server" without one yet: still Windows'.
+    if (chosen.mode == "manual" && !chosen.Manual()) chosen.mode = "system";
     if (chosen.mode != "system") return chosen;
-    chosen.pacURL = internetSetting(L"AutoConfigURL");
     DWORD on = 0, size = sizeof(on);
-    if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings", L"ProxyEnable", RRF_RT_REG_DWORD, nullptr, &on, &size) || !on)
-        return chosen;
-    auto proxy = network::ProxyFromWindows(internetSetting(L"ProxyServer"), internetSetting(L"ProxyOverride"));
-    return proxy.Manual() ? proxy : chosen;
+    if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings", L"ProxyEnable", RRF_RT_REG_DWORD, nullptr, &on, &size)) on = 0;
+    if (on)
+        if (auto proxy = network::ProxyFromWindows(internetSetting(L"ProxyServer"), internetSetting(L"ProxyOverride")); proxy.Manual()) return proxy;
+    if (chosen.pacURL = internetSetting(L"AutoConfigURL"); !chosen.pacURL.empty()) chosen.mode = "pac";
+    return chosen;
 }
 
 // Before anything can send: Summit's own downloads, and sync's helper. Where
@@ -1036,12 +1039,7 @@ void Application::takeProxy()
     });
     sync::SetHelperNetworkSource([](const std::vector<std::string>& hosts) -> std::optional<sync::HelperNetwork> {
         std::lock_guard lock(ownProxyLock);
-        if (ownProxy.mode == "system") {
-            if (ownProxy.pacURL.empty()) return std::nullopt;
-            sync::HelperNetwork network;
-            network.refuse = "Windows uses a proxy script, which sync can’t follow. Choose a proxy server in Preferences › Network.";
-            return network;
-        }
+        if (ownProxy.mode == "system") return std::nullopt;
         return network::HelperNetworkFor(ownProxy, {}, hosts);
     });
 }
@@ -1049,6 +1047,25 @@ void Application::takeProxy()
 void Application::checkProxy()
 {
     if (proxyInForce() != proxyApplied) applyProxy();
+}
+
+// The notice of a script in Windows' settings, and its buttons (#879).
+std::optional<TranslationNotice> Application::scriptNotice() const
+{
+    if (proxyApplied.mode != "pac") return std::nullopt;
+    return TranslationNotice { "Windows uses a proxy script, which Summit can’t follow. Nothing loads until you choose.",
+        { { "Go on without a proxy", "proxy-none" }, { "Network settings…", "proxy-settings" } } };
+}
+
+void Application::scriptCommand(Window& window, const std::string& command)
+{
+    if (command == "proxy-settings") return showPreferences("network", "proxy-manual");
+    if (command != "proxy-none") return;
+    profile.network.proxy.mode = "none";
+    applyProxy();
+    schedule();
+    refreshPreferences();
+    if (window.tab() && window.tab()->failed) window.command(Reload);
 }
 
 // Third-party cookies (#758), as air/OS: blocked unless the person allowed the
@@ -1073,7 +1090,13 @@ void Application::applyTracking()
 void Application::applyProxy()
 {
     applyPreferences(); // a proxy keeps WebRTC to relays
+    const bool script = proxyApplied.mode == "pac";
     takeProxy();
+    if (script != (proxyApplied.mode == "pac")) {
+        for (const auto& window : windows)
+            if (auto* shown = window->tab()) window->translationChanged(*shown);
+        refreshPreferences();
+    }
     const auto& proxy = proxyApplied;
     // The engine has one for http and https.
     auto route = network::RouteFor(proxy, {}, "https:");
