@@ -163,7 +163,10 @@ struct BrowserWindow::CardWidgets final : QObject {
                 leave.stop();
             else if (type == QEvent::Leave)
                 left();
-            else if (type == QEvent::KeyPress && static_cast<QKeyEvent*>(event)->key() == Qt::Key_Escape) {
+            else if (type == QEvent::ShortcutOverride && static_cast<QKeyEvent*>(event)->key() == Qt::Key_Escape) {
+                event->accept(); // the card's, not Stop's
+                return true;
+            } else if (type == QEvent::KeyPress && static_cast<QKeyEvent*>(event)->key() == Qt::Key_Escape) {
                 window->closeTabCard(false);
                 return true;
             }
@@ -308,6 +311,10 @@ void BrowserWindow::showTabCard(uint64_t id, bool focus)
         layout->addLayout(buttons);
         cards->card = card;
     }
+    // The pointer went over a tab on its way to the menu: its card is not to
+    // come instead of this one.
+    cards->open.stop();
+    cards->leave.stop();
     if (focus)
         cards->hovered = 0;
     cards->shown = id;

@@ -51,6 +51,8 @@ size_t Browser::openDropped(Window& window, const std::vector<std::string>& urls
 {
     size_t opened = 0;
     Tab* first = nullptr;
+    // Opening is not a change to undo, nor is putting them in their place.
+    StripChange quiet(window, {});
     for (const auto& url : urls) {
         if (opened == kMaxDropped)
             break;
@@ -86,7 +88,7 @@ size_t Browser::openDropped(Window& window, const std::vector<std::string>& urls
             first = &tab;
         ++opened;
     }
-    // Opening is not a change to undo; the first one shows.
+    // The first one shows.
     if (first)
         window.select(*first);
     return opened;

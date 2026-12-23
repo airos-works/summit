@@ -71,6 +71,8 @@ void ShowGestures(QWidget* parent)
     scroll->setMinimumWidth(page->minimumSizeHint().width() + scroll->verticalScrollBar()->sizeHint().width());
     layout->addWidget(scroll);
     auto* close = new QDialogButtonBox(QDialogButtonBox::Close, dialog);
+    // Return in a list chooses there: it does not close all of this as well.
+    close->button(QDialogButtonBox::Close)->setAutoDefault(false);
     QObject::connect(close, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
     layout->addWidget(close);
     dialog->resize(dialog->minimumSizeHint().width(), 560);
