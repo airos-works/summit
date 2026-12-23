@@ -401,7 +401,7 @@ class Privacy private constructor(private val appContext: Context, private val b
     if (!mainFrame || !url.startsWith("http")) return false
     // A site on the Request-OTR list asks first (#345).
     if (offTheRecord.intercept(tab, page, url)) return true
-    val current = page.url
+    val current = tab.committedUrl
     // A server redirect comes from where the navigation it follows went.
     val source = if (redirect) tab.lastNavigationTarget.ifEmpty { current } else current
     navigationDecided(tab, source, url, redirect, gesture, browserInitiated = false)

@@ -33,6 +33,10 @@ class Tab(val id: Long, val private: Boolean, url: String, title: String = "", v
   var url by mutableStateOf(url)
   /** The address of the page the tab shows (its last committed load), private tabs' too; a new tab's to begin with. */
   internal var committedUrl = url
+  /** The address of a load that has started while the previous page still shows; "" once its page is there. */
+  internal var arriving = ""
+  /** The app itself loads [url] (typed, a bookmark, a new tab): it shows before its page is there. */
+  internal var appLoad = false
   var title by mutableStateOf(title)
   /** The name and the icon (an emoji, or one or two letters) the person gave it (#712); "" for the page's own. */
   var name by mutableStateOf("")
@@ -187,9 +191,12 @@ class Tab(val id: Long, val private: Boolean, url: String, title: String = "", v
       (text as? String)?.let { runCatching { Base64.decode(it, Base64.DEFAULT) }.getOrNull() }?.takeIf { it.isNotEmpty() }
   }
 
-  /** The tab's own name, else the page's title: a blank tab (about:blank, the new tab page) is a New Tab, as in Chrome. */
+  /**
+   * The tab's own name, else the page's title: a blank tab (about:blank, the new tab page) is a New Tab, as in Chrome.
+   * One that a page opened is not: that page can write into it.
+   */
   val displayTitle: String
     get() = name.ifEmpty { pageTitle }
   val pageTitle: String
-    get() = title.ifBlank { url.takeUnless { it.isBlank() || it == "about:blank" } ?: if (tor) "Tor Tab" else "New Tab" }
+    get() = title.ifBlank { url.takeUnless { it.isBlank() || it == "about:blank" } ?: if (openerId != 0L) "about:blank" else if (tor) "Tor Tab" else "New Tab" }
 }

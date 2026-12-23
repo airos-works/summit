@@ -178,6 +178,8 @@ public final class WebPage {
 
     private @Nullable String originalUrl;
     String url = "about:blank";
+    // The address of the page on the screen; url is already the next one's while a load is on its way.
+    private String shownUrl = "about:blank";
     // The title of the page, empty while it has none.
     String title = "";
     // The last title the page reported, which getTitle returns.
@@ -613,7 +615,7 @@ public final class WebPage {
     // A page without a title has its address as its title, so the title changes with the title, and with the address
     // once a navigation is done, not when a load starts, as with android.webkit.WebView.
     void updateTitle() {
-        String newTitle = title.isEmpty() ? titleFromUrl(url) : title;
+        String newTitle = title.isEmpty() ? titleFromUrl(shownUrl) : title;
         if (newTitle.equals(reportedTitle))
             return;
         reportedTitle = newTitle;
@@ -1233,6 +1235,7 @@ public final class WebPage {
 
         @Override
         public void onHistoryChanged(@NonNull String uri, boolean goBack, boolean goForward) {
+            shownUrl = uri;
             canGoBack = goBack;
             canGoForward = goForward;
             client.doUpdateVisitedHistory(WebPage.this, uri, /* isReload */ false);
@@ -1261,7 +1264,8 @@ public final class WebPage {
         @Override
         public void onScriptDialog(long dialogId, int type, @Nullable String dialogUrl, @Nullable String message,
                                    @NonNull String defaultText) {
-            ScriptDialog dialog = new ScriptDialog(dialogId, type, dialogUrl, message, defaultText);
+            // WebKit's address may already be the one of a load that has not arrived: the page on the screen asks.
+            ScriptDialog dialog = new ScriptDialog(dialogId, type, shownUrl, message, defaultText);
             pendingScriptDialogs.add(dialog);
             boolean ran = false;
             try {

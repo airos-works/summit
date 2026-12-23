@@ -1078,6 +1078,8 @@ class Browser private constructor(private val appContext: Context) {
     if (target.tor && !torState.ready) return waitForTor(target, url)
     pictures.invalidate(target)
     target.url = url
+    target.appLoad = true
+    target.connection = null
     target.awaitingResponse = url.startsWith("https://")
     target.state = null
     var page = target.page
@@ -1232,6 +1234,7 @@ class Browser private constructor(private val appContext: Context) {
     } else if (tab.url.isNotEmpty() && tab.url != "about:blank") {
       // A new tab's address (a link opened in a new tab, a restored tab): as go()'s (#529).
       if (!tab.extensionPage) tab.url = privacy.appNavigation(tab, tab.url)
+      tab.appLoad = true
       tab.awaitingResponse = tab.url.startsWith("https://")
       privacy.applyScripts(tab, page, tab.url)
       page.loadUrl(tab.url)
@@ -1262,7 +1265,8 @@ class Browser private constructor(private val appContext: Context) {
       override fun onPageStarted(page: WebPage, url: String) {
         tab.mediaDocument++
         // The error page of a failed load starts at the failed address; any other load ends the failure.
-        if (tab.errorPageComing && url == tab.failedLoad) tab.errorPageComing = false
+        val errorPage = tab.errorPageComing && url == tab.failedLoad
+        if (errorPage) tab.errorPageComing = false
         else tab.failedLoad = ""
         if (textSelection?.tab === tab) textSelection?.end(clearPage = false)
         visitAwaitingTitle = 0L
@@ -1277,10 +1281,14 @@ class Browser private constructor(private val appContext: Context) {
         if (tab === selected) showToolbars()
         pictures.invalidate(tab)
         if (url != tab.url) tab.onionLocation = ""
-        tab.connection = null
         tab.loading = true
         tab.crashed = false
-        tab.url = url
+        // The address and the lock are those of the page on the screen. They change when the next page is there, or a
+        // page could show itself under the address of a server that does not answer. What the person entered shows.
+        tab.url = if (errorPage || url == tab.url) url else if (tab.appLoad) tab.url else tab.committedUrl
+        if (errorPage) tab.connection = null
+        tab.appLoad = false
+        tab.arriving = url
         reader.pageStarted(tab, url)
         contentBlocker.pageStarted(tab, url)
         // Block scripts (#529) also for loads not asked about: back, forward, reload.
@@ -1289,12 +1297,21 @@ class Browser private constructor(private val appContext: Context) {
 
       override fun onPageFinished(page: WebPage, url: String) {
         visitAwaitingTitle = 0L
+        // Stopped, or answered without a page: the previous one stays, with its address.
+        val arrived = tab.arriving.isEmpty()
+        if (!arrived) {
+          tab.arriving = ""
+          if (!tab.appLoad) {
+            tab.url = tab.committedUrl
+            tab.awaitingResponse = false
+          }
+        }
         tab.connection = Connection.parse(page.getTLSInfo())
         tab.loading = false
         tab.progress = 100
         // A failed load and its error page are no visit: they would fill History and the address suggestions with
         // "Can't connect" and "Secure connection failed" under the address.
-        if (!tab.private && !tab.awaitingResponse && !offTheRecord.asking(tab) && url.startsWith("http") && url != tab.failedLoad
+        if (arrived && !tab.private && !tab.awaitingResponse && !offTheRecord.asking(tab) && url.startsWith("http") && url != tab.failedLoad
           && !tab.readerActive) {
           val time = SummitCore.visit(url, tab.title)
           if (!page.hasDocumentTitle() && page.url == url) visitAwaitingTitle = time
@@ -1357,6 +1374,14 @@ class Browser private constructor(private val appContext: Context) {
         tab.postPending = false
         if (!tab.private && !offTheRecord.asking(tab)) tab.lastCommittedUrl = url
         if (tab.url != url) pictures.invalidate(tab)
+        // Not for a navigation within the page.
+        if (tab.arriving.isNotEmpty()) tab.connection = null
+        // An entered address that only names another part of the page starts no load.
+        else {
+          tab.appLoad = false
+          if (tab.connection == null) tab.connection = Connection.parse(page.getTLSInfo())
+        }
+        tab.arriving = ""
         tab.url = url
         tab.committedUrl = url
         siteSound.apply(tab)
@@ -1387,7 +1412,10 @@ class Browser private constructor(private val appContext: Context) {
         // back in the address field, as in Chrome. The file's stayed there, and in the session, so a tab loaded again
         // (shown after being discarded, or after a restart) asked for the file again, over a blank page.
         val file = download.url.toString()
-        if (tab.url != tab.committedUrl && (tab.url == file || tab.url == download.requestedUrl?.toString())) {
+        val asked = download.requestedUrl?.toString()
+        if ((tab.arriving.isNotEmpty() && (tab.arriving == file || tab.arriving == asked))
+          || (tab.url != tab.committedUrl && (tab.url == file || tab.url == asked))) {
+          tab.arriving = ""
           tab.url = tab.committedUrl
           tab.loading = false
           tab.awaitingResponse = false
@@ -1430,13 +1458,13 @@ class Browser private constructor(private val appContext: Context) {
       override fun onReceivedTitle(page: WebPage, title: String) {
         if (visitAwaitingTitle != 0L && page.hasDocumentTitle()) {
           if (tab.page === page && !tab.private && !page.isDestroyed)
-            SummitCore.setVisitTitle(page.url, visitAwaitingTitle, title)
+            SummitCore.setVisitTitle(tab.committedUrl, visitAwaitingTitle, title)
           visitAwaitingTitle = 0L
         }
         tab.title = title
-        if (!tab.private && AddressNative.titled(tab.id, page.url, title)) SummitCore.save()
+        if (!tab.private && AddressNative.titled(tab.id, tab.committedUrl, title)) SummitCore.save()
         // The document is committed: the lock can show before the page has finished loading.
-        if (tab.connection == null) tab.connection = Connection.parse(page.getTLSInfo())
+        if (tab.connection == null && tab.arriving.isEmpty() && !tab.appLoad) tab.connection = Connection.parse(page.getTLSInfo())
         // The card names the extension from the store page's title.
         if (!tab.loading) extensions.updateStoreOffer(tab)
         tab.canGoBack = page.canGoBack()
@@ -1460,7 +1488,7 @@ class Browser private constructor(private val appContext: Context) {
       override fun onCreateWindow(opener: WebPage, request: WindowRequest) {
         // A transient page cannot be the opener of a lasting window.
         if (tab === preview) return
-        val created = Tab(nextId++, tab.private, "", tor = tab.tor, visit = tab.visit, container = tab.container)
+        val created = Tab(nextId++, tab.private, "about:blank", tor = tab.tor, visit = tab.visit, container = tab.container)
         created.openerId = tab.id
         created.group = tab.group
         tabs.add((tabs.indexOf(tab) + 1).coerceAtLeast(tabs.count { it.pinned }), created)

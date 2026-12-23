@@ -789,10 +789,13 @@ private fun AddressField(browser: Browser, tab: Tab?, input: AddressInput, modif
   }
   // A locked private tab (#479) shows nothing of its site.
   val url = tab?.url.orEmpty().let { if (it == Browser.TOR_PAGE || (browser.privateLocked && tab?.private == true)) "" else it }
+  val blank = url.isEmpty() || url == "about:blank"
   // The lock is the connection's (#415), not the address's: an error page for an https address has none.
   val connection = if (url.isEmpty()) null else tab?.connection
   val secure = connection?.secure == true && url.startsWith("https://")
-  val notSecure = connection?.secure == false || (url.startsWith("http://") && !(tab?.loading == true && connection == null))
+  val notSecure = connection?.secure == false || (url.startsWith("http://") &&
+    // Not for an address whose page is not there yet.
+    !(tab?.loading == true && connection == null && url != tab.committedUrl))
   // An onion site's connection is end-to-end encrypted by Tor, http:// too.
   val onion = tab?.tor == true && runCatching { works.airos.summit.browser.TorNative.isOnionHost(android.net.Uri.parse(url).host.orEmpty()) }
     .getOrDefault(false)
@@ -943,13 +946,15 @@ private fun AddressField(browser: Browser, tab: Tab?, input: AddressInput, modif
         Text(
           when {
             browser.privateLocked && tab?.private == true -> "Private tab"
-            url.isEmpty() || url == "about:blank" -> "Search or enter address"
+            // Written out in a tab that a page opened: that page can write into it before another one arrives.
+            blank && tab?.openerId != 0L && tab != null -> "about:blank"
+            blank -> "Search or enter address"
             SummitCore.isExtensionPageURL(url) -> tab?.title.orEmpty().ifEmpty { "Extension" }
             else -> SummitCore.shortAddress(url).substringBefore('/')
           },
           maxLines = 1,
           overflow = TextOverflow.Ellipsis,
-          color = if (url.isEmpty() || url == "about:blank") MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+          color = if (blank) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
           style = MaterialTheme.typography.bodyLarge,
           modifier = Modifier.fillMaxWidth().combinedClickable(onClick = { requester.requestFocus() },
             onLongClick = { pasteMenu = true }),

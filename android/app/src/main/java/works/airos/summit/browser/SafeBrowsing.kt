@@ -110,8 +110,7 @@ class SafeBrowsing(private val context: Context, private val blocker: ContentBlo
       tab.loading = false
       tab.awaitingResponse = false
       // The previous document is still visible. Never label it with the blocked URL.
-      tab.url = tab.lastCommittedUrl.takeUnless { it == url || it.isEmpty() }
-        ?: page.url.takeUnless { it == url || it.isEmpty() } ?: "about:blank"
+      tab.url = tab.committedUrl.takeUnless { it == url || it.isEmpty() } ?: "about:blank"
       tab.safetyWarning = Warning(url, threat == "malware", method == "GET", block)
     }
     return true
