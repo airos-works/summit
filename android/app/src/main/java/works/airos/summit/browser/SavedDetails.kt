@@ -79,7 +79,8 @@ class SavedDetails(private val browser: Browser) {
       reply.reply("")
       return
     }
-    val url = page.url
+    // The page that asks: page.url is already the next one's while a load is on its way.
+    val url = tab.committedUrl
     val secure = tab.connection?.secure == true
     val serial = ++sequence
     saving = type == "submit"
@@ -99,7 +100,7 @@ class SavedDetails(private val browser: Browser) {
         return@launch
       }
       val item = Offer(tab, page, passwords, JSONObject(data), target, url, secure, serial)
-      if (sequence != serial || !active(tab, page, passwords) || (!item.saving && url != page.url)) {
+      if (sequence != serial || !active(tab, page, passwords) || (!item.saving && url != tab.committedUrl)) {
         if (sequence == serial) saving = false
         release(item)
       }
@@ -127,7 +128,7 @@ class SavedDetails(private val browser: Browser) {
     if (item !== pending) return
     val tab = item.tab
     val page = item.page
-    if (!active(tab, page, item.passwords) || (!item.saving && page.url != item.url)) {
+    if (!active(tab, page, item.passwords) || (!item.saving && tab.committedUrl != item.url)) {
       dismiss()
       return
     }
@@ -138,7 +139,7 @@ class SavedDetails(private val browser: Browser) {
       val data = withContext(Dispatchers.IO) {
         SummitCore.answerDetails(item.id, item.selected, item.url.encodeToByteArray(), secure)
       }
-      val current = sequence == item.serial && active(tab, page, item.passwords) && item.url == page.url &&
+      val current = sequence == item.serial && active(tab, page, item.passwords) && item.url == tab.committedUrl &&
         secure == (tab.connection?.secure == true)
       item.reply?.reply(if (current && !item.saving) data.orEmpty() else "")
       if ((current || item.saving) && data == null) browser.view?.let {

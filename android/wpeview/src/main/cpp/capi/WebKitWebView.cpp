@@ -257,6 +257,11 @@ struct WebKitWebViewBridge {
     // on them. The app may ask for a load before WebKit decided on the one before, as for the first page of a new
     // view, and WebKit then decides on each in turn. The app is not asked about its own loads.
     std::deque<std::string> m_appLoadUris;
+    // Whether WebKit decided on a load of the app that has not started yet.
+    bool m_appLoadDecided {false};
+    // The address of the load that started last, after its redirects. The view's own is already the one of the next
+    // load when the app asks for it before this one commits.
+    std::string m_startedUri;
     // The authentication requests that the app was asked about and has not answered, by the id it was given. WebKit
     // cancels a request when its load ends or another one starts, and a later answer for it is dropped.
     std::unordered_map<jlong, WebKitAuthenticationRequest*> m_authenticationRequests;
@@ -572,7 +577,7 @@ private:
     static void updateAwaitsFirstPage(WebKitWebViewBridge* bridge);
     static void onBackForwardListChanged(
         WebKitBackForwardList*, WebKitBackForwardListItem*, gpointer, WebKitWebViewBridge* bridge);
-    static void reportHistory(WebKitWebViewBridge* bridge, bool committed = false);
+    static void reportHistory(WebKitWebViewBridge* bridge, bool committed = false, const char* committedUri = nullptr);
     static gboolean onDecidePolicy(WebKitWebView*, WebKitPolicyDecision* decision,
         WebKitPolicyDecisionType decisionType, WebKitWebViewBridge* bridge);
     static bool shouldOverrideUrlLoading(
@@ -791,7 +796,10 @@ void JNIWebKitWebViewCache::onLoadChanged(
     // WEBKIT_LOAD_REDIRECTED and WEBKIT_LOAD_COMMITTED are intentionally not surfaced, but a page that commits is
     // reported as visited.
     if (loadEvent == WEBKIT_LOAD_STARTED) {
-        auto jUri = JNI::String(startedLoadUri(bridge));
+        const char* startedUri = startedLoadUri(bridge);
+        bridge->m_startedUri = startedUri ? startedUri : "";
+        bridge->m_appLoadDecided = false;
+        auto jUri = JNI::String(startedUri);
         // Each navigation is decided on before its load starts. Should a load start without, the loads of the app still
         // to be decided on are no longer taken as the app's, as after a navigation of the page.
         if (!bridge->m_navigationPending)
@@ -831,8 +839,9 @@ void JNIWebKitWebViewCache::onLoadCommitted(WebKitWebView* webView, WebKitWebVie
     // The origin of the new document, before Java hears of anything. WebKit gives the view the address of a load
     // that the app asked for as soon as it asks, so while one waits to be decided on, the address may not be the
     // one that committed: the document then asks nothing of the app until the next one commits.
-    bridge->m_documentOrigin
-        = bridge->m_appLoadUris.empty() ? permissionOrigin(webkit_web_view_get_uri(webView)) : std::string();
+    bool appLoadWaits = !bridge->m_appLoadUris.empty() || bridge->m_appLoadDecided;
+    bridge->m_documentOrigin = appLoadWaits ? std::string() : permissionOrigin(webkit_web_view_get_uri(webView));
+    std::string committedUri = appLoadWaits ? bridge->m_startedUri : std::string();
     bridge->m_loadStarting = false;
     bridge->m_pageCommitted = true;
     updateAwaitsFirstPage(bridge);
@@ -858,7 +867,7 @@ void JNIWebKitWebViewCache::onLoadCommitted(WebKitWebView* webView, WebKitWebVie
         if (!bridge)
             return;
     }
-    reportHistory(bridge, true);
+    reportHistory(bridge, true, committedUri.empty() ? nullptr : committedUri.c_str());
     bridge = webViewBridge(webView);
     if (bridge && startPageIcons(bridge))
         bridge = webViewBridge(webView);
@@ -940,9 +949,9 @@ void JNIWebKitWebViewCache::onBackForwardListChanged(
 // page has no load events, so it is reported when the address or the Back/Forward list changes while nothing loads, or
 // when a load WebKit was asked for ends without a new page, such as going back to an address within the page. A load
 // stopped before it commits changes nothing.
-void JNIWebKitWebViewCache::reportHistory(WebKitWebViewBridge* bridge, bool committed)
+void JNIWebKitWebViewCache::reportHistory(WebKitWebViewBridge* bridge, bool committed, const char* committedUri)
 {
-    const char* uri = webkit_web_view_get_uri(bridge->m_webView);
+    const char* uri = committedUri ? committedUri : webkit_web_view_get_uri(bridge->m_webView);
     bool canGoBack = webkit_web_view_can_go_back(bridge->m_webView);
     bool canGoForward = webkit_web_view_can_go_forward(bridge->m_webView);
     // A page that commits is always a navigation, also a reload or a load of the same address. Emptying the address
@@ -1265,6 +1274,10 @@ gboolean JNIWebKitWebViewCache::onDecidePolicy(WebKitWebView* webView, WebKitPol
             bridge->m_navigationUri = uri ? uri : "";
             bridge->m_navigationMethod = method ? method : "GET";
             bridge->m_navigationPending = true;
+            if (webkit_navigation_action_is_redirect(action))
+                bridge->m_startedUri = bridge->m_navigationUri;
+            else
+                bridge->m_appLoadDecided = isAppLoad;
         }
         countNavigation(bridge, action, isMainFrame, isAppLoad || isOpenedByUser);
         // The page's autoplay policy goes with the navigation of its main frame (as GNOME Web gives its per-site
@@ -1624,6 +1637,7 @@ void JNIWebKitWebViewCache::onWebProcessTerminated(
     bridge->m_navigationPending = false;
     bridge->m_failedLoadUri.clear();
     bridge->m_appLoadUris.clear();
+    bridge->m_appLoadDecided = false;
     bridge->m_alternateLoadUri.clear();
 
     // WebKit ends every load of the view with it, also one in another web process that would have replaced the page,

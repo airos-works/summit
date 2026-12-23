@@ -1306,7 +1306,7 @@ class Browser private constructor(private val appContext: Context) {
             tab.awaitingResponse = false
           }
         }
-        tab.connection = Connection.parse(page.getTLSInfo())
+        tab.connection = if (tab.appLoad && tab.url != tab.committedUrl) null else Connection.parse(page.getTLSInfo())
         tab.loading = false
         tab.progress = 100
         // A failed load and its error page are no visit: they would fill History and the address suggestions with
@@ -1381,8 +1381,10 @@ class Browser private constructor(private val appContext: Context) {
           tab.appLoad = false
           if (tab.connection == null) tab.connection = Connection.parse(page.getTLSInfo())
         }
+        // An entered address whose load has yet to start stays, also when another page arrives before it.
+        val entered = tab.arriving.isNotEmpty() && tab.appLoad
         tab.arriving = ""
-        tab.url = url
+        if (!entered) tab.url = url
         tab.committedUrl = url
         siteSound.apply(tab)
         if (!tab.private && AddressNative.committed(tab.id, url, tab.title)) SummitCore.save()
