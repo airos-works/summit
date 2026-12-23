@@ -620,6 +620,8 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
             auto* provider = gtk_css_provider_new();
             gtk_css_provider_load_from_string(provider,
                 "toolbarview.summit-window-bars.summit-tor > .top-bar { background-image: linear-gradient(160deg, #3b2d5c, #2a2f45); color: #f2ecfb; }"
+                // The strip's selected tab has the window's colour, which is light under that text.
+                "window.summit-tor .summit-tab-strip tabbar tab:selected { background-color: alpha(white, 0.16); }"
                 ".summit-tor-badge { background: #7d4698; color: white; border-radius: 6px; padding: 1px 8px; font-weight: bold; }");
             gtk_style_context_add_provider_for_display(gdk_display_get_default(), GTK_STYLE_PROVIDER(provider),
                 GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
