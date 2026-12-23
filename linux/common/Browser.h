@@ -388,6 +388,10 @@ struct PermissionPrompt {
     // "clipboard", "storage-access", "midi", "pointer-lock", ...
     std::vector<std::string> permissions;
     std::string site; // the origin's short address
+    // A frame asking for its site's cookies ("storage-access", #758): the
+    // question naming both sites, and what Allow lets the frame's site do.
+    // Empty for every other permission.
+    std::string question, detail;
     // Whether the answer may be kept for the site (#485): never in private
     // windows, nor for screen sharing and clipboard reads (Profile keeps only
     // SitePermissionNames()). The interface's "Remember" box starts unticked.
@@ -1602,6 +1606,7 @@ public:
     // Preferences › Site Permissions (#485): the saved answers, and removing one.
     struct SavedPermission {
         std::string permission, origin;
+        std::string site; // the origin as shown: "b.example on a.example" for a site pair
         bool allowed = false;
         int64_t until = 0; // seconds since the epoch; 0: until removed
     };

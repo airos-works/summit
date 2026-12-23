@@ -579,6 +579,8 @@ QIcon TabIcon(const summit::desktop::Icon& icon, bool faded, bool unread)
 
 QString permissionQuestion(const PermissionPrompt& prompt)
 {
+    if (!prompt.question.empty())
+        return qt(prompt.question);
     QStringList what;
     for (auto& permission : prompt.permissions) {
         what << (permission == "geolocation" ? QStringLiteral("know your location")
@@ -587,7 +589,6 @@ QString permissionQuestion(const PermissionPrompt& prompt)
             : permission == "microphone" ? QStringLiteral("use your microphone")
             : permission == "screen" ? QStringLiteral("share your screen")
             : permission == "clipboard" ? QStringLiteral("read your clipboard")
-            : permission == "storage-access" ? QStringLiteral("use its cookies here")
             : permission == "local-network" ? QStringLiteral("connect to devices on your local network")
             : permission == "loopback-network" ? QStringLiteral("connect to servers on this computer")
             : qt(permission));
@@ -4821,13 +4822,15 @@ void BrowserWindow::fullscreenChanged(Tab&, bool fullscreen)
 void BrowserWindow::showPermissionPrompt(PermissionPrompt& prompt)
 {
     auto* box = new QMessageBox(QMessageBox::Question, QStringLiteral("Summit"), permissionQuestion(prompt), QMessageBox::NoButton, this);
+    if (!prompt.detail.empty())
+        box->setInformativeText(qt(prompt.detail));
     auto* allow = box->addButton(QStringLiteral("Allow"), QMessageBox::AcceptRole);
     box->addButton(QStringLiteral("Don't Allow"), QMessageBox::RejectRole);
     box->setDefaultButton(allow);
     QCheckBox* remember = nullptr;
     if (prompt.rememberable) {
         // Unticked (#485): one click must not grant a site a device for ever.
-        remember = new QCheckBox(QStringLiteral("Remember for this site"), box);
+        remember = new QCheckBox(prompt.question.empty() ? QStringLiteral("Remember for this site") : QStringLiteral("Remember for these sites"), box);
         remember->setChecked(false);
         box->setCheckBox(remember);
     }

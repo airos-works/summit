@@ -1983,7 +1983,7 @@ void GateSandboxSwitches(int& argc, char** argv)
 std::string PermissionLabel(const std::string& permission)
 {
     static const std::pair<const char*, const char*> names[] = { { "geolocation", "Location" }, { "notifications", "Notifications" },
-        { "camera", "Camera" }, { "microphone", "Microphone" }, { "popups", "Pop-up windows" }, { "autoplay", "Media that play by themselves" }, { "storage-access", "Cookies in other sites" },
+        { "camera", "Camera" }, { "microphone", "Microphone" }, { "popups", "Pop-up windows" }, { "autoplay", "Media that play by themselves" }, { "storage-access", "Cross-site cookies" },
         { "local-network", "Local network" }, { "loopback-network", "Apps on this computer" } };
     for (const auto& [name, label] : names) {
         if (permission == name)
@@ -6531,6 +6531,15 @@ void Browser::handlePermission(Tab& tab, WebKitPermissionRequest* request)
     prompt->unrecorded = tab.unrecorded();
     prompt->permissions = permissions;
     prompt->site = summit::ShortAddress(origin);
+    if (WEBKIT_IS_WEBSITE_DATA_ACCESS_PERMISSION_REQUEST(request)) {
+        // As air/OS and Windows ask it.
+        auto* access = WEBKIT_WEBSITE_DATA_ACCESS_PERMISSION_REQUEST(request);
+        const std::string site = webkit_website_data_access_permission_request_get_current_domain(access);
+        const std::string embedded = webkit_website_data_access_permission_request_get_requesting_domain(access);
+        prompt->question = "Allow " + embedded + " to use cookies and website data while you browse " + site + "?";
+        prompt->detail = "This lets " + embedded + " recognize you here, for example to keep you signed in, and to see your activity on "
+            + site + ".";
+    }
     const auto& saveable = summit::SitePermissionNames();
     prompt->rememberable = !tab.unrecorded() && std::all_of(permissions.begin(), permissions.end(), [&](const std::string& permission) {
         return std::find(saveable.begin(), saveable.end(), permission) != saveable.end();
@@ -7470,8 +7479,12 @@ std::vector<Browser::SavedPermission> Browser::savedPermissions()
         saveSoon();
     std::vector<SavedPermission> list;
     for (const auto& [permission, origins] : fProfile.sitePermissions) {
-        for (const auto& [origin, allowed] : origins)
-            list.push_back({ permission, origin, allowed, fProfile.SitePermissionUntil(permission, origin) });
+        for (const auto& [origin, allowed] : origins) {
+            std::string site = origin;
+            if (const auto space = origin.find(' '); permission == "storage-access" && space != std::string::npos)
+                site = origin.substr(space + 1) + " on " + origin.substr(0, space);
+            list.push_back({ permission, origin, site, allowed, fProfile.SitePermissionUntil(permission, origin) });
+        }
     }
     std::sort(list.begin(), list.end(), [](const SavedPermission& a, const SavedPermission& b) {
         return std::tie(a.origin, a.permission) < std::tie(b.origin, b.permission);

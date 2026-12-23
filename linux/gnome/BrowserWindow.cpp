@@ -159,6 +159,8 @@ namespace {
 
 std::string PermissionQuestion(const PermissionPrompt& prompt)
 {
+    if (!prompt.question.empty())
+        return prompt.question;
     std::string what;
     for (size_t i = 0; i < prompt.permissions.size(); ++i) {
         const std::string& permission = prompt.permissions[i];
@@ -168,7 +170,6 @@ std::string PermissionQuestion(const PermissionPrompt& prompt)
             : permission == "microphone" ? "use your microphone"
             : permission == "screen" ? "share your screen"
             : permission == "clipboard" ? "read your clipboard"
-            : permission == "storage-access" ? "use its cookies here"
             : permission == "local-network" ? "connect to devices on your local network"
             : permission == "loopback-network" ? "connect to servers on this computer"
             : permission;
@@ -4965,7 +4966,7 @@ void BrowserWindow::fullscreenChanged(Tab&, bool fullscreen)
 
 void BrowserWindow::showPermissionPrompt(PermissionPrompt& prompt)
 {
-    auto* dialog = adw_alert_dialog_new(PermissionQuestion(prompt).c_str(), nullptr);
+    auto* dialog = adw_alert_dialog_new(PermissionQuestion(prompt).c_str(), prompt.detail.empty() ? nullptr : prompt.detail.c_str());
     adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "deny", "Don't Allow", "allow", "Allow", nullptr);
     adw_alert_dialog_set_response_appearance(ADW_ALERT_DIALOG(dialog), "allow", ADW_RESPONSE_SUGGESTED);
     adw_alert_dialog_set_default_response(ADW_ALERT_DIALOG(dialog), "allow");
@@ -4973,7 +4974,7 @@ void BrowserWindow::showPermissionPrompt(PermissionPrompt& prompt)
     GtkWidget* remember = nullptr;
     if (prompt.rememberable) {
         // Unticked (#485): one click must not grant a site a device for ever.
-        remember = gtk_check_button_new_with_label("Remember for this site");
+        remember = gtk_check_button_new_with_label(prompt.question.empty() ? "Remember for this site" : "Remember for these sites");
         gtk_check_button_set_active(GTK_CHECK_BUTTON(remember), FALSE);
         gtk_widget_set_halign(remember, GTK_ALIGN_CENTER);
         adw_alert_dialog_set_extra_child(ADW_ALERT_DIALOG(dialog), remember);
