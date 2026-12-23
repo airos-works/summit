@@ -34,6 +34,8 @@
 
 // engine/windows: the navigation goes ahead with Summit's policies.
 extern "C" __declspec(dllimport) void WKSummitUsePolicy(WKPageRef, WKNavigationActionRef, WKFramePolicyListenerRef);
+// The same with policies of our own for the page (a site's autoplay answer).
+extern "C" __declspec(dllimport) void WKSummitUsePolicyWith(WKPageRef, WKNavigationActionRef, WKFramePolicyListenerRef, WKWebsitePoliciesRef);
 
 namespace summit::win {
 namespace fs = std::filesystem;
@@ -756,6 +758,10 @@ struct Application {
     UINT_PTR heldTimer = 0;
     bool blockerStarted = false;
     bool holdNavigation(WKPageRef, WKNavigationActionRef, WKFramePolicyListenerRef);
+    void letNavigationGo(WKPageRef, WKNavigationActionRef, WKFramePolicyListenerRef);
+    // Media that play by themselves on url's site (#730); nothing: the default.
+    std::optional<bool> siteAutoplay(const std::string& url) const;
+    void setSiteAutoplay(const std::string& url, std::optional<bool> allowed);
     void releaseNavigations();
     // Hidden tabs' pages are frozen after a while (#617, #692), and a covered
     // window's page is not drawn (#619, #692): Freezing.cpp.

@@ -37,7 +37,8 @@ string(REPLACE "." "," PE_VERSION "${SUMMIT_VERSION}")
 configure_file(Summit.rc.in Summit.rc @ONLY)
 configure_file(Data.rc.in Data.rc @ONLY)
 # The resource compiler names no files it reads: without these a changed page
-# script or list would not get into a build that has the last one's objects.
+# script or list would not get into a build by hand over an older one (CI's has
+# the commit in its flags and compiles this anew each time).
 file(STRINGS "${CMAKE_CURRENT_BINARY_DIR}/Data.rc" embedded REGEX "RCDATA +\"")
 list(TRANSFORM embedded REPLACE "^[^\"]*\"([^\"]*)\".*$" "\\1")
 set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/Data.rc" PROPERTIES OBJECT_DEPENDS "${embedded}")
@@ -140,3 +141,4 @@ target_link_libraries(summit_trust PUBLIC crypt32 "${DEPS}/lib/libcrypto.lib" "$
 target_link_libraries(Summit PRIVATE summit_trust)
 add_executable(TrustTests "${root}/tests/windows/TrustTests.cpp")
 target_link_libraries(TrustTests PRIVATE summit_trust)
+target_sources(Summit PRIVATE Autoplay.cpp)

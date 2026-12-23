@@ -161,8 +161,10 @@ the strip is `src/core/TabStrip`.
 * **Vertical tabs** puts the tabs in a sidebar. Drag its edge to change the width, or below the smallest width for
   icons only.
 * **Mute site** in a tab's menu turns a site's sound off in every tab; Preferences → Sites has the list, and the
-  default for media that play by themselves (#730). A new default does not change what a site was allowed. Pages
-  cannot send notifications on Windows, so there is no setting for their requests.
+  default for media that play by themselves (#730). **Media that play by themselves** in the same menu is the site's own
+  answer, which goes before the default, holds for the frames in its pages and is listed under **Site permissions**
+  (`windows/Autoplay.cpp`). Private tabs keep only a site's refusal, Tor tabs no answer. Pages cannot send
+  notifications on Windows, so there is no setting for their requests.
 * **Preferences → Tabs → Go to the tab that already shows a link** (off, this window, all windows) counts for plain
   clicks and for links from other apps, never for private windows (#731).
 * **Move tab to new window**, **Move tab to window** (by the page each shows) and **Merge all windows** take tabs along
@@ -306,6 +308,8 @@ writes them to the engine's cookie store (`Data\Cookies.sqlite`), and only in th
 
 The Summit menu's **Page** has what can be done with the page shown (#745).
 
+* **Pasting a picture** (#775): a picture on the clipboard, a PNG or a bitmap, goes into a text field that takes
+  pictures and to pages that take pasted files, as `image.png`. HTML on the clipboard goes before it.
 * **Reader view** (Ctrl+Alt+R, or the book at the end of the address field) shows an article without the rest of its
   page: [reader-mode.md](reader-mode.md).
 * **Picture in Picture** (Ctrl+Shift+P, the button on a video, its context menu, or the page's own button) shows a

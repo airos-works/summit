@@ -113,7 +113,7 @@ void Tab::connect()
         } else if (from(info).noteMethod(action), from(info).toOpenTab(action)) {
             WKFramePolicyListenerIgnore(listener);
         } else if (!from(info).window.app.holdNavigation(sender, action, listener))
-            WKSummitUsePolicy(sender, action, listener);
+            from(info).window.app.letNavigationGo(sender, action, listener);
     };
     nav.decidePolicyForNavigationResponse = [](WKPageRef, WKNavigationResponseRef response,
         WKFramePolicyListenerRef listener, WKTypeRef, const void*) {

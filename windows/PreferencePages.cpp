@@ -561,7 +561,7 @@ PreferencePage sites(Application& app)
     auto& rows = page.rows;
     rows.push_back(heading(L"Every site"));
     rows.push_back(names(app, "autoplay", L"Media that play by themselves", profile.autoplay,
-        { { "allow", L"Allow" }, { "block-audio", L"Only without sound" }, { "block", L"Block" } }, L"For pages opened from now on.", &Application::applyPreferences));
+        { { "allow", L"Allow" }, { "block-audio", L"Only without sound" }, { "block", L"Block" } }, L"For pages opened from now on. A site’s own answer, in its tab’s menu, goes first.", &Application::applyPreferences));
     struct Answer { std::string permission, origin; bool allowed; };
     std::vector<Answer> answers;
     std::vector<std::wstring> items;
@@ -571,6 +571,7 @@ PreferencePage sites(Application& app)
         if (permission == "geolocation") return L"Location";
         if (permission == "notifications") return L"Notifications";
         if (permission == "storage-access") return L"Cross-site cookies";
+        if (permission == "autoplay") return L"Media that play by themselves";
         auto text = wide(permission);
         for (auto& c : text) if (c == L'-') c = L' ';
         if (!text.empty()) text[0] = wchar_t(towupper(text[0]));
@@ -586,7 +587,7 @@ PreferencePage sites(Application& app)
         for (const auto& [origin, allowed] : origins) answers.push_back({ permission, origin, allowed });
     std::stable_sort(answers.begin(), answers.end(), [](const auto& a, const auto& b) { return a.origin < b.origin; });
     for (const auto& one : answers) items.push_back(wide(DisplayText(siteName(one), 200)) + L"\t" + label(one.permission) + (one.allowed ? L": allowed" : L": blocked"));
-    rows.push_back(list("site-permissions", L"Site permissions", L"What you answered when a site asked. Sites that are not here ask again.", items, {
+    rows.push_back(list("site-permissions", L"Site permissions", L"What you answered when a site asked, or chose in its tab’s menu. Sites that are not here ask again.", items, {
         { L"Allow or block", [&app, answers](int item) {
             const auto& one = answers[size_t(item)];
             if (app.profile.SetSitePermission(one.permission, one.origin, !one.allowed)) app.schedule();

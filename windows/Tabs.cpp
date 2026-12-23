@@ -703,6 +703,16 @@ void Window::tabMenu(Tab& target, POINT screen)
     sendMenu(menu, *this, "Send to device", target.record.url, target.record.title);
     menu.add(target.muted ? L"Un&mute tab" : L"&Mute tab", on([this](Tab& t) { mute(t, !t.muted); }));
     if (canMuteSite(target)) menu.add(SiteMuted(profile.mutedSites, target.record.url) ? L"Unmute site" : L"Mute site", on([this](Tab& t) { muteSite(t); }));
+    if (canMuteSite(target)) {
+        auto media = menu.sub(L"Media that play by themselves");
+        const auto answer = app.siteAutoplay(target.record.url);
+        auto add = [&](const std::wstring& label, std::optional<bool> value) {
+            media.add(label, on([this, value](Tab& t) { app.setSiteAutoplay(t.record.url, value); }), true, answer == value, true);
+        };
+        add(profile.autoplay == "allow" ? L"As in Preferences (allow)" : profile.autoplay == "block" ? L"As in Preferences (block)" : L"As in Preferences (only without sound)", std::nullopt);
+        add(L"Allow on this site", true);
+        add(L"Block on this site", false);
+    }
     menu.separator();
     menu.add(entry.pinned ? L"Un&pin tab" : L"&Pin tab", on([this, pinned = entry.pinned](Tab& t) { pin(t, !pinned); }));
     menu.add(L"Rename tab…\tF2", on([this](Tab& t) { renameTab(t); }));

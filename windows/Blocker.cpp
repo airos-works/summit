@@ -264,7 +264,7 @@ void Application::releaseNavigations()
     noteBlockerReady();
     auto navigations = std::exchange(held, { });
     for (auto& navigation : navigations) {
-        WKSummitUsePolicy(navigation.page, navigation.action, navigation.listener);
+        letNavigationGo(navigation.page, navigation.action, navigation.listener);
         WKRelease(navigation.listener);
         WKRelease(navigation.action);
         WKRelease(navigation.page);
