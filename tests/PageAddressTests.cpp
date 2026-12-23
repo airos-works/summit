@@ -98,6 +98,22 @@ int main()
         Tab opened;
         opened.Report("about:blank", false);
         CHECK(opened.state.HasPage() && opened.state.UnshownAddress().empty());
+        // What a front end calls it until its own page is there.
+        CHECK(summit::OpenedTabAddress(true, B) == "about:blank");
+        CHECK(summit::OpenedTabAddress(true, "") == "about:blank");
+        CHECK(summit::OpenedTabAddress(false, B) == B);
+        CHECK(summit::OpenedTabAddress(false, "") == "about:blank");
+        // Its page starts, is sent on, and is stopped, or sends nothing (204).
+        opened.Report(summit::OpenedTabAddress(true, B), false);
+        opened.Start(B);
+        CHECK(opened.Shown() == "about:blank");
+        opened.Redirect(C);
+        CHECK(opened.Shown() == "about:blank");
+        opened.Stop("about:blank");
+        CHECK(opened.Shown() == "about:blank" && opened.state.UnshownAddress().empty());
+        opened.Start(C);
+        opened.Commit(C);
+        CHECK(opened.Shown() == C);
     }
     {
         auto tab = On(A);

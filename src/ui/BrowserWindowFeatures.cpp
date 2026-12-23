@@ -9,6 +9,7 @@
 #include "core/ContentBlockerService.h"
 #include "core/ExtensionPrivacy.h"
 #include "core/LinkPrivacy.h"
+#include "core/PageAddress.h"
 #include "core/PasswordHealth.h"
 #include "core/PrivacyStats.h"
 #include "core/SinceLastVisit.h"
@@ -791,8 +792,17 @@ void BrowserWindow::ReloadCrashedTab(Tab& tab)
     tab.exitedInBackground = false;
     tab.unresponsive = tab.waitedForPage = false;
     if (!PrepareTabNavigation(tab)) return;
-    tab.view->Reload();
+    ReloadPage(tab);
     RefreshNoticeBar();
+}
+
+void BrowserWindow::ReloadPage(Tab& tab, bool fromOrigin)
+{
+    // A tab without a page has nothing the engine could reload, and while an
+    // address the user entered is under way they mean that one (#812, #821).
+    if (const auto address = AddressToLoad(tab.askedURL, !tab.hasPage, tab.url); !address.empty()) tab.view->LoadURL(LoadableURL(address).c_str());
+    else if (fromOrigin) tab.view->ReloadFromOrigin();
+    else tab.view->Reload();
 }
 
 void BrowserWindow::CrashReportReady(const BMessage& message)

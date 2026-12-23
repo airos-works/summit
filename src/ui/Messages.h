@@ -17,6 +17,8 @@ constexpr uint32 kScrollToTop = 'sctp', kScrollToBottom = 'scbt';
 constexpr uint32 kBackForwardMenu = 'bfmn';
 constexpr uint32 kGoToHistoryItem = 'gthi';
 constexpr uint32 kReload = 'reld';
+constexpr uint32 kStopLoading = 'rlst';
+constexpr uint32 kReloadOrStop = 'rlos'; // the toolbar's button
 constexpr uint32 kHome = 'home';
 constexpr uint32 kFocusAddress = 'fadr';
 // The address field's text changed (BTextControl modification message).

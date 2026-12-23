@@ -43,6 +43,14 @@ inline std::string AddressToLoad(std::string_view asked, bool noPage, std::strin
     return std::string(!asked.empty() ? asked : noPage ? address : std::string_view());
 }
 
+// The address of a tab that a page opened, until its own page is there: the tab
+// is about:blank. One without an opener (a link with a target) can show the
+// address it waits for (`target`), as a tab the person opened does.
+inline std::string OpenedTabAddress(bool opener, std::string_view target)
+{
+    return std::string(opener || target.empty() ? std::string_view("about:blank") : target);
+}
+
 class PageAddress {
 public:
     // The app asked the engine for target (the engine's own spelling of it),
