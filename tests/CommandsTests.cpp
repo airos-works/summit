@@ -2,6 +2,7 @@
 // learning, quick create and the rows the front ends show.
 #include "core/Calculator.h"
 #include "core/Commands.h"
+#include "core/SettingsIndex.h"
 #include <iostream>
 
 using namespace summit;
@@ -92,6 +93,9 @@ int main(int argc, char** argv)
     Expect(FirstCommand("translate") == "translate-page", "translate");
     Expect(FirstCommand("adblock") == "settings:privacy", "settings search: adblock");
     Expect(FirstCommand("proxy") == "settings:network", "settings search: proxy");
+    Expect(FirstCommand("pop-ups as") == "setting:pop-ups-tabs", "one setting: pop-ups as tabs");
+    Expect(FirstCommand("wheel") == "setting:command-wheel-zoom" || FirstCommand("wheel") == "setting:wheel-zoom", "one setting: wheel zoom");
+    Expect(FirstCommand("camera") == "settings:sites", "sections stay");
     Expect(FirstCommand("devtools") == "developer-tools", "synonyms");
     // In a Tor window, Tor's own command is there too.
     commands::Where tor{true, true, true};
@@ -161,6 +165,7 @@ int main(int argc, char** argv)
     for (const auto& command : commands::All()) {
         Expect(!command.label.empty(), "label");
         Expect(commands::Find(command.id) == &command, "unique id " + std::string(command.id));
+        if (commands::IsSetting(command)) Expect(settings::Find(commands::SettingID(command)), "a setting " + std::string(command.id));
     }
 
     if (failures) return 1;

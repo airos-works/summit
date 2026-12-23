@@ -15,6 +15,7 @@
 #include "ShortcutKeys.h"
 #include "SourceView.h"
 #include "core/Commands.h"
+#include "core/SettingsIndex.h"
 #include "core/Shortcuts.h"
 #include <OS.h>
 #include <cctype>
@@ -324,6 +325,10 @@ void BrowserWindow::AddCommandRows(const std::string& typed, std::vector<Suggest
         || tab->url.starts_with("file:")), fPrivate, fTor};
     auto supported = [this](std::string_view id) {
         if (id.starts_with("settings:")) return true;
+        if (id.starts_with("setting:")) {
+            const auto* setting = settings::Find(id.substr(8));
+            return setting && (setting->platforms & settings::kAirOS);
+        }
         const auto* binding = FindBinding(id);
         return binding && (!binding->menu || CommandMenuItem(id));
     };
@@ -354,7 +359,7 @@ void BrowserWindow::AddCommandRows(const std::string& typed, std::vector<Suggest
             const auto* command = commands::Find(found.command);
             row.kind = SuggestionRow::Kind::Command;
             row.title = found.title;
-            row.detail = command && commands::IsSettings(*command) ? "Preferences" : "";
+            row.detail = command && (commands::IsSettings(*command) || commands::IsSetting(*command)) ? "Preferences" : "";
             row.command = found.command;
             row.shortcut = found.label;
         }
@@ -401,6 +406,12 @@ bool BrowserWindow::PerformCommand(const std::string& id)
     if (commands::IsSettings(*command)) {
         BMessage show(kShowPreferences);
         show.AddString("tab", std::string(commands::Section(*command)).c_str());
+        be_app->PostMessage(&show);
+        return true;
+    }
+    if (commands::IsSetting(*command)) {
+        BMessage show(kShowPreferences);
+        show.AddString("setting", std::string(commands::SettingID(*command)).c_str());
         be_app->PostMessage(&show);
         return true;
     }

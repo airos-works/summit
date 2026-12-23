@@ -1382,7 +1382,7 @@ public:
 #endif
         if (message->what == summit::kShowPreferences) {
             // An alert's other buttons ("which" above 0) only close it (OwnConnectionsUI.h).
-            if (message->GetInt32("which", 0) == 0) ShowPreferences(message->GetString("tab", nullptr));
+            if (message->GetInt32("which", 0) == 0) ShowPreferences(message->GetString("tab", nullptr), message->GetString("setting", nullptr));
             return;
         }
 #if SUMMIT_MODERN_WEBKIT
@@ -5339,10 +5339,11 @@ private:
         fWindows.front().messenger.SendMessage(&request);
     }
     // tab: the Preferences tab to show ("sites", "developer"...), or null.
-    void ShowPreferences(const char* tab = nullptr)
+    void ShowPreferences(const char* tab = nullptr, const char* setting = nullptr)
     {
         BMessage show(summit::kShowPreferences);
         if (tab) show.AddString("tab", tab);
+        if (setting) show.AddString("setting", setting);
         if (fPreferences.IsValid()) {
             fPreferences.SendMessage(&show);
             return;
@@ -5410,7 +5411,7 @@ private:
             window->MoveOnScreen();
             window->Unlock();
         }
-        if (tab) fPreferences.SendMessage(&show);
+        if (tab || setting) fPreferences.SendMessage(&show);
         BMessage browser = DefaultBrowserState();
         fPreferences.SendMessage(&browser);
         SendPreferencesState();

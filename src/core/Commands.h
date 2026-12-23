@@ -24,7 +24,8 @@ enum Needs : uint32_t {
 
 struct Command {
     // Stable: front ends and saved picks (and a shortcut editor) key on it.
-    // Preferences sections are "settings:<section>" (air/OS's section ids).
+    // Preferences sections are "settings:<section>" (air/OS's section ids),
+    // single settings "setting:<id>" (core/SettingsIndex's ids).
     std::string_view id;
     std::string_view label;
     // Other words for it, comma-separated: "pip, floating video".
@@ -35,10 +36,16 @@ struct Command {
     uint32_t needs = 0;
 };
 
-// Every command, browser commands first, then Preferences sections.
+// Every command, browser commands first, then Preferences sections and some
+// single settings.
 const std::vector<Command>& All();
 const Command* Find(std::string_view id);
 inline bool IsSettings(const Command& command) { return command.id.starts_with("settings:"); }
+// A row that goes to one setting in Preferences (#740): a front end offers
+// those its Preferences show (SettingsIndex's Setting::platforms).
+inline bool IsSetting(const Command& command) { return command.id.starts_with("setting:"); }
+// "setting:pop-ups-tabs" -> "pop-ups-tabs".
+inline std::string_view SettingID(const Command& command) { return IsSetting(command) ? command.id.substr(8) : std::string_view(); }
 // "settings:privacy" -> "privacy".
 inline std::string_view Section(const Command& command) { return IsSettings(command) ? command.id.substr(9) : std::string_view(); }
 

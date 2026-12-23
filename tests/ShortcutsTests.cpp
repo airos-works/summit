@@ -49,7 +49,7 @@ int main()
     Equal(sc::ShortcutFor(settings, "focus-address"), "Mod+L", "Focus Address default");
     Equal(sc::ShortcutFor(settings, "duplicate-tab"), "", "no default");
     Equal(sc::CommandWith(settings, "Mod+L"), "focus-address", "who has Mod+L");
-    Expect(sc::IsEditable("new-tab") && !sc::IsEditable("settings:privacy") && !sc::IsEditable("nope"), "editable");
+    Expect(sc::IsEditable("new-tab") && !sc::IsEditable("settings:privacy") && !sc::IsEditable("setting:pop-ups-tabs") && !sc::IsEditable("nope"), "editable");
     Expect(sc::Editable().size() > 30, "editable list");
 
     // Rebinding New Tab to a free key.

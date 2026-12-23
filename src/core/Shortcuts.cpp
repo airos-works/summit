@@ -123,14 +123,14 @@ std::vector<const commands::Command*> Editable()
 {
     std::vector<const commands::Command*> list;
     for (const auto& command : commands::All())
-        if (!commands::IsSettings(command)) list.push_back(&command);
+        if (!commands::IsSettings(command) && !commands::IsSetting(command)) list.push_back(&command);
     return list;
 }
 
 bool IsEditable(std::string_view id)
 {
     const auto* command = commands::Find(id);
-    return command && !commands::IsSettings(*command);
+    return command && !commands::IsSettings(*command) && !commands::IsSetting(*command);
 }
 
 namespace {

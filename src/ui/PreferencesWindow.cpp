@@ -1705,6 +1705,13 @@ void PreferencesWindow::MessageReceived(BMessage* message)
 #endif
         case kShowPreferences:
             Activate();
+            if (const char* setting = nullptr; message->FindString("setting", &setting) == B_OK) {
+                // One setting, as if chosen in the search.
+                BMessage chosen(kSettingsSearchChosen);
+                chosen.AddString("id", setting);
+                SearchMessage(&chosen);
+                break;
+            }
             if (message->HasString("tab")) fSearch->Clear();
             if (const char* tab = nullptr; message->FindString("tab", &tab) == B_OK && tab) {
                 if (std::strcmp(tab, "tor") == 0) tab = "privacy";

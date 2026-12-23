@@ -319,6 +319,9 @@ command bars), on air/OS, GNOME and KDE:
   in them: "adblock", "trackers" or "fingerprinting" offer Privacy Settings,
   "proxy" or "doh" Network Settings, "camera" Site Permissions. Choosing one
   opens Preferences at that section (on Linux, at the page that has it).
+  Two settings that are looked for like commands have rows of their own on
+  air/OS, "Zoom with Command and the Mouse Wheel" and "Open Pop-up Windows as
+  Tabs" (#740): Preferences opens with that setting in view and marked.
 - **Learning.** The command chosen for a text is remembered with that text
   (lower case, at most 24 characters, 16 texts per command), weighing half as
   much after 30 days. A command chosen for exactly this text within the last

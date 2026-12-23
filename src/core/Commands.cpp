@@ -109,6 +109,10 @@ const std::vector<Command> kCommands {
     {"settings:sites", "Site Permissions", "camera, microphone, location, notifications, pop-ups, permissions", "", 0},
     {"settings:links", "Link Handlers", "mailto, protocols, email links", "", 0},
     {"settings:developer", "Developer Settings", "mcp, automation, debugging server, webdriver, extension developer mode", "", 0},
+    // Single settings (core/SettingsIndex) that are looked for as commands.
+    {"setting:command-wheel-zoom", "Zoom with Command and the Mouse Wheel", "mouse wheel zoom, wheel zoom, scroll wheel zoom, ctrl scroll", "", 0},
+    {"setting:wheel-zoom", "Zoom with Ctrl and the Mouse Wheel", "mouse wheel zoom, wheel zoom, scroll wheel zoom", "", 0},
+    {"setting:pop-ups-tabs", "Open Pop-up Windows as Tabs", "pop-ups as tabs, popups as tabs, window.open", "", 0},
 };
 
 // Registered "*.new" sites (Google's .new domains).

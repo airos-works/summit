@@ -2185,6 +2185,7 @@ int64 BrowserWindow::GroupTabs(const std::vector<int64>& tabs, int64 group, cons
         return fTabs.size();
     };
     size_t position;
+    bool placed = false; // beside the group's own tabs
     if (!group) {
         // A new group, in the first colour no group of the window has.
         group = NewTabGroupID();
@@ -2200,6 +2201,7 @@ int64 BrowserWindow::GroupTabs(const std::vector<int64>& tabs, int64 group, cons
         // After the group's last tab.
         position = 0;
         for (size_t i = 0; i < fTabs.size(); ++i) if (InGroup(fTabs[i], group)) position = i + 1;
+        placed = position > 0;
     }
     // The tabs go there one after another, in the order given.
     std::vector<Tab> moving;
@@ -2211,8 +2213,9 @@ int64 BrowserWindow::GroupTabs(const std::vector<int64>& tabs, int64 group, cons
     }
     position = std::clamp(position, std::min(pinned, fTabs.size()), fTabs.size());
     // A new group goes after a group it was in the middle of, unless it is
-    // made inside that one.
-    if (moving.front().group != group)
+    // made inside that one. (A tab that joins a group inside another is in the
+    // middle of the outer one, where it belongs.)
+    if (!placed)
         while (position > pinned && position < fTabs.size()) {
             const int64 common = CommonGroup(fTabs[position - 1].group, fTabs[position].group);
             if (!common || (inside && GroupInside(inside, common))) break;
