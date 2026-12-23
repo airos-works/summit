@@ -310,6 +310,9 @@ void Window::navigate(std::string url)
         return;
     }
     editing = false;
+    // From its start: the site's name shows in a narrow window too.
+    SendMessageW(address, EM_SETSEL, 0, 0);
+    SendMessageW(address, EM_SCROLLCARET, 0, 0);
     palette->leaveSite();
     app.typedWatch.Closed(tab()->id);
     tab()->navigate(std::move(url));
