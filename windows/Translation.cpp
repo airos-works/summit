@@ -360,7 +360,9 @@ void Translation::answered(Tab& tab, State& state, const std::string& action, co
             if (state.active) prepare(tab);
             else fail(tab, "This page could not start translation.");
             return;
-        } else if (action == "restore") {
+        } else if (action == "settle" && result.value("active", false)) {
+            // Translated as a whole: it stays so.
+        } else if (action == "restore" || action == "settle") {
             state.active = false;
             state.epoch = result.value("epoch", uint64_t(0));
             state.phase = "offered";
@@ -1049,9 +1051,13 @@ void Translation::finishText(const std::string& translation, const std::string& 
     if (auto job = std::move(fText)) job->done({ translation, job->from, job->to, error });
 }
 
+// The article is read from the page's text: a page that is only partly
+// translated gets its own back first. The page's script knows what is left.
 void Translation::beforeReader(Tab& tab)
 {
     const auto* state = existing(tab);
-    if (state && state->active && (state->phase != "translated" || state->truncated)) restore(tab);
+    if (!state || !state->active) return;
+    cancel(tab, false);
+    script(tab, "settle", "globalThis.__summitTranslation?.settle() || {}");
 }
 }
