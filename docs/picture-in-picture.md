@@ -65,6 +65,9 @@ says when a front end opens and closes the window.
 - The engine's Picture in Picture is started before the other tab is shown; it
   goes on in the hidden tab. Checked in Summit for Linux (22 December 2026) by
   starting it and opening a new tab at once.
+- WebKit pauses silent video in a hidden page. A video in Summit's window counts as
+  seen (`HTMLMediaElement::setShownInPictureInPictureSummit`), or a call whose
+  picture is muted, with the voices in elements of their own, would stand still.
 - Haiku's engine lists no audio or video tracks, so the page script takes a video
   for silent only where the engine lists its picture but no sound.
 

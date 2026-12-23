@@ -147,7 +147,8 @@ appearance, sites that stay light get the dark style of Page Tweaks above.
 On air/OS and Haiku (`src/ui/BrowserWindowDarkPages.cpp`) the setting is in
 Preferences › General and in View › Dark Pages, and View › Dark Page on This Site
 changes the site. The dark appearance is the system's (a dark panel or document
-colour), and open pages follow a change of it at once.
+colour), and open pages follow a change of it at once. The view
+itself is dark until a page has painted (`BWebKitView::SetEmptyViewColor`).
 
 On Windows (`windows/PageTools.cpp`) the setting is in Preferences › Browsing and
 in the Summit menu's Page › Dark pages, with Dark page on this site below it. The
