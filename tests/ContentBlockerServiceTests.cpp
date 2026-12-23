@@ -346,6 +346,11 @@ void CheckLinkPrepared(Record& record)
     };
     FakePlatform platform(root, record);
     platform.fPrepared = root / "prepared";
+    // Not every file system or sandbox has hard links (Haiku's BFS, Android's
+    // app folders): a list is copied there.
+    std::error_code code;
+    fs::create_hard_link(file, root / "probe", code);
+    const bool links = !code;
     std::string settings;
     for (bool link : { false, true }) {
         const auto store = root / (link ? "linked" : "copied");
@@ -355,14 +360,13 @@ void CheckLinkPrepared(Record& record)
         platform.fLink = link;
         Expect(platform.InstallPrepared(store, settings) && settings == "{}", "link: installed");
         Expect(read(store / "ContentRuleList-one") == "one", "link: the prepared list");
-        Expect(fs::equivalent(file, store / "ContentRuleList-one") == link, link ? "link: one file" : "link: a file of its own");
+        Expect(fs::equivalent(file, store / "ContentRuleList-one") == (link && links), link && links ? "link: one file" : "link: a file of its own");
         // Again over the link itself, as after a second start cut short.
         Expect(platform.InstallPrepared(store, settings) && read(file) == "one", "link: twice");
         std::ofstream(store / "new") << "newer";
         fs::rename(store / "new", store / "ContentRuleList-one");
         Expect(read(store / "ContentRuleList-one") == "newer" && read(file) == "one", "link: a new list leaves the prepared one alone");
     }
-    std::error_code code;
     fs::remove_all(root, code);
 }
 
