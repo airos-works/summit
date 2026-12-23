@@ -1600,13 +1600,14 @@ int64 BrowserWindow::RecordVisit(const PageRecord& visit, uint32 transition, int
     if (tor::IsOnionURL(visit.url)) return 0;
     std::optional<PageRecord> recorded;
     std::optional<std::string> oldTitle;
+    const std::string stored = WithoutUserInfo(visit.url);
     fShared->Change([&](Profile& profile) -> uint32 {
         for (const auto& page : profile.history) {
-            if (page.url == visit.url) { oldTitle = page.title; break; }
+            if (page.url == stored) { oldTitle = page.title; break; }
         }
         if (!(transition ? profile.VisitWithTransition(visit, transition, referrer) : profile.Visit(visit))) return 0;
         for (const auto& page : profile.history) {
-            if (page.url == visit.url) { recorded = page; break; }
+            if (page.url == stored) { recorded = page; break; }
         }
         return SharedProfile::kHistoryChanged;
     }, BMessenger(this), false);
