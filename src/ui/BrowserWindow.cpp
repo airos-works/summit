@@ -696,8 +696,18 @@ public:
         view->SetFontAndColor(0, view->TextLength(), &font, B_FONT_ALL, &dim);
         view->SetFontAndColor(static_cast<int32>(start), static_cast<int32>(end), &font, B_FONT_ALL, &strong);
         fEmphasized = true;
-        view->ScrollToOffset(0);
-        view->ScrollToOffset(static_cast<int32>(end));
+        fSiteEnd = static_cast<int32>(end);
+        ShowSite();
+    }
+    // The end of a host name says whose site it is: where the field is too
+    // narrow, the start is out of sight. A layout (a button appears, the
+    // window is resized) puts the text back to its start, so each ends here.
+    void ShowSite()
+    {
+        BTextView* view = TextView();
+        if (!fEmphasized || view->IsFocus() || fSiteEnd > view->TextLength()) return;
+        const float right = view->PointAt(fSiteEnd).x + 1, width = view->Bounds().Width();
+        view->ScrollTo(std::max(0.0f, right - width), view->Bounds().top);
     }
 
 #if SUMMIT_MODERN_WEBKIT
@@ -1037,6 +1047,7 @@ public:
             TextView()->MoveTo(text.LeftTop());
             TextView()->ResizeTo(std::max(1.0f, text.Width()), text.Height());
             TextView()->SetTextRect(TextView()->Bounds());
+            ShowSite();
             return;
         } else fFullTextFrame = TextView()->Frame();
         constexpr float width = 28;
@@ -1092,6 +1103,8 @@ public:
         TextView()->MoveTo(text.LeftTop());
         TextView()->ResizeTo(std::max(1.0f, text.Width()), text.Height());
         TextView()->SetTextRect(TextView()->Bounds());
+        ShowSite();
+        ShowSite();
     }
     // At most half of what is left for the text.
     void PlaceSiteSearch(BRect& text)
@@ -1137,6 +1150,7 @@ private:
     BRect fFullTextFrame;
     bool fMobile = false;
     bool fEmphasized = false, fWasFocused = false;
+    int32 fSiteEnd = 0;     // of the emphasised part
     bool fCertificateShown = false, fCertificateVerified = false;
     bool fReaderShown = false, fReaderActive = false, fReaderEnabled = false;
     bool fShieldShown = false, fShieldDown = false;
