@@ -408,7 +408,7 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
                   else {
                     PageHost(browser)
                     if (tab != null) TextSelectionLayer(browser, tab)
-                    if (tab?.crashed == true) Crashed(tab)
+                    if (tab?.crashed == true) Crashed(browser, tab)
                     else if (preview == null) StartPage(browser, tab)
                   }
                 }
@@ -631,7 +631,7 @@ private fun PageHost(browser: Browser) {
 
 /** The page's web process ended while it was shown. */
 @Composable
-private fun Crashed(tab: Tab) {
+private fun Crashed(browser: Browser, tab: Tab) {
   Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).padding(32.dp),
     verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
     Text("This page stopped", style = MaterialTheme.typography.titleLarge)
@@ -641,7 +641,7 @@ private fun Crashed(tab: Tab) {
     Spacer(Modifier.height(16.dp))
     androidx.compose.material3.Button(onClick = {
       tab.crashed = false
-      tab.page?.reload()
+      browser.reload(tab)
     }) { Text("Reload") }
   }
 }
@@ -675,7 +675,7 @@ private fun Toolbar(
       if (wide && !focused) {
         ToolIcon(SummitIcons.Back, "Back", enabled = tab != null && browser.canGoBack(tab)) { tab?.let(browser::goBack) }
         ToolIcon(SummitIcons.Forward, "Forward", enabled = tab?.canGoForward == true) { tab?.page?.goForward() }
-        ReloadStop(tab)
+        ReloadStop(browser, tab)
       }
       AddressField(browser, tab, input, Modifier.weight(1f), onFocus = {
         focused = it
@@ -683,7 +683,7 @@ private fun Toolbar(
         // A typed address is most often a new site, which needs a new web process: start it while the user types.
         if (it) tab?.page?.prewarmProcess()
       })
-      if (!wide && !focused) ReloadStop(tab)
+      if (!wide && !focused) ReloadStop(browser, tab)
       if (wide && !focused) {
         BookmarkStar(browser, tab)
         ShareButton(browser, tab)
@@ -698,9 +698,9 @@ private fun Toolbar(
 }
 
 @Composable
-private fun ReloadStop(tab: Tab?) {
+private fun ReloadStop(browser: Browser, tab: Tab?) {
   if (tab?.loading == true) ToolIcon(SummitIcons.Close, "Stop") { tab.page?.stopLoading() }
-  else ToolIcon(SummitIcons.Reload, "Reload", enabled = tab != null) { tab?.page?.reload() }
+  else ToolIcon(SummitIcons.Reload, "Reload", enabled = tab != null) { tab?.let(browser::reload) }
 }
 
 @Composable

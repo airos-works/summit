@@ -1066,6 +1066,12 @@ class Browser private constructor(private val appContext: Context) {
     }
   }
 
+  /** Loads the page anew, or the address the person asked for while no page of it shows yet (#812, #821). */
+  fun reload(tab: Tab) {
+    val asked = if (tab.loading && tab.url != tab.committedUrl) tab.url else ""
+    if (AddressNative.reloadLoads(asked, !tab.hasPage, tab.url)) navigateResolved(tab, tab.url) else tab.page?.reload()
+  }
+
   fun navigateResolved(target: Tab, resolved: String) {
     if ((target !in tabs && target !== preview) || resolved.isEmpty()) return
     if (target.visit != null && OffTheRecordNative.visitSite(resolved) != target.visit.site)
@@ -1210,6 +1216,7 @@ class Browser private constructor(private val appContext: Context) {
     // extension's configuration in the tab's own session.
     val openerCommand = tab.openerCommand
     tab.openerCommand = ""
+    tab.hasPage = openerCommand.isNotEmpty()
     val context = tab.visit?.context ?: tab.container?.let { containerContext(it) } ?: contextFor(tab.private, tab.tor)
     tab.extensionPage = extensions.preparePage(if (tab.isolated) "" else tab.url, openerCommand = openerCommand, privateTab = tab.private)
     // The placeholder is a normal page: an extension's page needs one made for it.
@@ -1230,6 +1237,7 @@ class Browser private constructor(private val appContext: Context) {
       tab.torPending = wanted
       showTorPage(tab)
     } else if (state != null && page.restoreState(state)) {
+      tab.hasPage = true
       Log.i(TAG, "restored tab ${tab.id}")
     } else if (tab.url.isNotEmpty() && tab.url != "about:blank") {
       // A new tab's address (a link opened in a new tab, a restored tab): as go()'s (#529).
@@ -1302,7 +1310,8 @@ class Browser private constructor(private val appContext: Context) {
         if (!arrived) {
           tab.arriving = ""
           if (!tab.appLoad) {
-            tab.url = tab.committedUrl
+            // A new tab stopped before its first page keeps the address, for Reload and the session (#821).
+            if (tab.hasPage) tab.url = tab.committedUrl
             tab.awaitingResponse = false
           }
         }
@@ -1386,6 +1395,7 @@ class Browser private constructor(private val appContext: Context) {
         tab.arriving = ""
         if (!entered) tab.url = url
         tab.committedUrl = url
+        tab.hasPage = true
         siteSound.apply(tab)
         if (!tab.private && AddressNative.committed(tab.id, url, tab.title)) SummitCore.save()
         tab.canGoBack = page.canGoBack()

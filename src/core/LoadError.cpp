@@ -86,7 +86,7 @@ LoadFailureText DescribeLoadFailure(LoadFailure failure, const std::string& url,
         return {"The server took too long", host + " didn't answer in time. The site may be busy or down, or "
             "the connection may be very slow."};
     case LoadFailure::Offline:
-        return {"You're offline", "This computer isn't connected to a network. Summit loads the page again by "
+        return {"You're offline", "This device isn't connected to a network. Summit loads the page again by "
             "itself when the connection comes back."};
     case LoadFailure::Secure:
         return {"Secure connection failed", "Summit couldn't set up a secure connection to " + host + ". The "

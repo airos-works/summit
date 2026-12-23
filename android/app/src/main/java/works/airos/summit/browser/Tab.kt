@@ -37,6 +37,8 @@ class Tab(val id: Long, val private: Boolean, url: String, title: String = "", v
   internal var arriving = ""
   /** The app itself loads [url] (typed, a bookmark, a new tab): it shows before its page is there. */
   internal var appLoad = false
+  /** The live page has shown one (or is blank for the page that opened it), not only an address it will load (#821). */
+  internal var hasPage = false
   var title by mutableStateOf(title)
   /** The name and the icon (an emoji, or one or two letters) the person gave it (#712); "" for the page's own. */
   var name by mutableStateOf("")

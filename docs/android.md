@@ -462,6 +462,8 @@ profile format matches the compiler's.
   the engines are in Settings › Search engine and home page, and **Add Search
   Engine** as a command takes the page's own.
   ([more](browser-ui.md#site-search-and-engines-of-your-own-721))
+- **Stop and Reload before the first page** (#821). A new tab that is stopped
+  before its first page came keeps the address, and Reload asks for it again.
 - **The address field remembers** where a typed site leads and offers an e-mail
   address's site (#722). *Go to an open tab first* in Settings makes Enter show
   the tab that has the page. Private and Tor tabs leave nothing behind.
