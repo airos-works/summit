@@ -700,7 +700,7 @@ private fun Toolbar(
 
 @Composable
 private fun ReloadStop(browser: Browser, tab: Tab?) {
-  if (tab?.loading == true) ToolIcon(SummitIcons.Close, "Stop") { tab.page?.stopLoading() }
+  if (tab?.loading == true) ToolIcon(SummitIcons.Close, "Stop") { browser.stop(tab) }
   else ToolIcon(SummitIcons.Reload, "Reload", enabled = tab != null) { tab?.let(browser::reload) }
 }
 

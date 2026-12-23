@@ -1075,6 +1075,13 @@ class Browser private constructor(private val appContext: Context) {
     if (AddressNative.reloadLoads(asked, !tab.hasPage, tab.url)) navigateResolved(tab, tab.url) else tab.page?.reload()
   }
 
+  /** Stops the load. A tab without a page keeps the address it was asked for, also over a restart (#821). */
+  fun stop(tab: Tab) {
+    tab.page?.stopLoading()
+    if (!tab.hasPage) tab.awaitingResponse = false
+    sessionChanged(tab)
+  }
+
   fun navigateResolved(target: Tab, resolved: String) {
     if ((target !in tabs && target !== preview) || resolved.isEmpty()) return
     if (target.visit != null && OffTheRecordNative.visitSite(resolved) != target.visit.site)
