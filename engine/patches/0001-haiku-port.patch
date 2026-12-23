@@ -324880,10 +324880,10 @@ index 9365e5c7aa6eeafa436a244cd8006e53fe7d1a6c..5ce53ba739cab0b1889bad816efbcb11
  #endif
 diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/RemoteCompositorProxyHaiku.cpp b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/RemoteCompositorProxyHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..49eac7a9750af5342ef4322b78ccef24e75174cc
+index 0000000000000000000000000000000000000000..c65dae279ff60506ba87d1e4965c3bcf92b707ee
 --- /dev/null
 +++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/RemoteCompositorProxyHaiku.cpp
-@@ -0,0 +1,438 @@
+@@ -0,0 +1,447 @@
 +/* Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#include "config.h"
 +#include "RemoteCompositorProxyHaiku.h"
@@ -324902,6 +324902,8 @@ index 0000000000000000000000000000000000000000..49eac7a9750af5342ef4322b78ccef24
 +#include <WebCore/CoordinatedPlatformLayerBuffer.h>
 +#include <WebCore/CoordinatedPlatformLayerBufferNativeImage.h>
 +#include <WebCore/CoordinatedPlatformLayerBufferVideoPlanesHaiku.h>
++#include <WebCore/GLFence.h>
++#include <WebCore/SkiaCanvasRasterQueue.h>
 +#include <WebCore/NativeImage.h>
 +#include <WebCore/CoordinatedTileBuffer.h>
 +#include <WebCore/SharedMemory.h>
@@ -325093,6 +325095,13 @@ index 0000000000000000000000000000000000000000..49eac7a9750af5342ef4322b78ccef24
 +    if (!textureMapper)
 +        return false;
 +    buffer.prepareForPaintingHaiku();
++    // A canvas's frame that is not drawn yet: these pixels are sent once, so
++    // they have to be the canvas's (the first one waits for a GL context).
++    auto latest = MonotonicTime::now() + 10_s;
++    while (takeSkiaCanvasRasterLateFrames().waiting && MonotonicTime::now() < latest) {
++        sleep(5_ms);
++        buffer.prepareForPaintingHaiku();
++    }
 +    auto texture = BitmapTexture::create(size, BitmapTexture::Flags::SupportsAlpha);
 +    textureMapper->beginPainting(TextureMapper::FlipY::Yes, texture.ptr());
 +    buffer.paintToTextureMapper(*textureMapper, FloatRect({ }, size), TransformationMatrix(), 1);
