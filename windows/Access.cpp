@@ -135,7 +135,8 @@ public:
         case UIA_IsControlElementPropertyId: case UIA_IsContentElementPropertyId: flag(true); break;
         case UIA_IsOffscreenPropertyId: {
             const auto area = this->area(*window);
-            flag(fKind != Root && IsRectEmpty(&area));
+            // The bars are out of the window while the page is scrolled (#732).
+            flag(fKind != Root && (IsRectEmpty(&area) || area.bottom <= 0));
             break;
         }
         case UIA_OrientationPropertyId:
@@ -498,6 +499,7 @@ void Window::focusChrome(bool inStrip, int64_t key)
     if (fullscreen) return;
     dismiss();
     if (inStrip) key = stripKey(key);
+    showBars();
     focusInStrip = inStrip;
     focusKey = key;
     if (GetFocus() != hwnd) SetFocus(hwnd);

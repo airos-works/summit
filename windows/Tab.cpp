@@ -2,6 +2,7 @@
 #include "MainThread.h"
 #include "Extensions.h"
 #include "Menu.h"
+#include "PageTools.h"
 #include "PictureInPicture.h"
 #include "Sync.h"
 #include "Translation.h"
@@ -133,6 +134,7 @@ void Tab::connect()
         tab.awaitingTitle.clear();
         tab.failed = false;
         tab.error.clear();
+        tab.window.app.tools->starting(tab);
         tab.changed();
     };
     nav.didCommitNavigation = [](WKPageRef, WKNavigationRef, WKTypeRef, const void* info) {
@@ -490,6 +492,7 @@ void Tab::fail(WKErrorRef reason)
     } else error = L"The web process stopped. Reload to try again.";
     if (error.empty()) error = L"Check the address and your internet connection.";
     failed = true;
+    if (window.tab() == this) window.showBars();
     record.title = "Page unavailable";
     show(false);
     if (window.onScreen(*this)) window.invalidate();

@@ -49,6 +49,7 @@ void Window::setVertical(bool on)
     for (auto& window : app.windows) {
         window->stripScroll = 0;
         window->revealSelected = true;
+        window->showBars();
         window->layout();
         window->invalidate();
     }

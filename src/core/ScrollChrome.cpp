@@ -81,18 +81,21 @@ bool Toolbar::Show()
 
 bool Toolbar::SetNeeded(bool needed)
 {
+    // Asked with every message: only a change starts the way anew, or slow
+    // scrolling would never add up.
+    if (fNeeded != needed) fTurn = fLast.top;
     fNeeded = needed;
-    fTurn = fLast.top;
     return needed && Set(false);
 }
 
 bool Toolbar::Scrolled(const Position& position, int64_t now)
 {
     const Position last = std::exchange(fLast, position);
-    // Another scroller, or the page was laid out again (by the toolbar's own
-    // going and coming, a window size, a zoom): its position is a new start.
-    // So is being pushed up because the page became shorter.
-    const bool laidOut = last.view != position.view || (position.maximum < last.maximum && position.top < last.top && position.top >= position.maximum - 1);
+    // Another scroller, or the page was laid out again (a window size, a
+    // zoom): its position is a new start. So is being pushed up because the
+    // page became shorter. The toolbar's own going and coming moves nothing
+    // else, and one turn of a wheel may be all that is told after it.
+    const bool laidOut = std::abs(last.view - position.view) > fHeight + 1 || (position.maximum < last.maximum && position.top < last.top && position.top >= position.maximum - 1);
     if (!fKnown || last.scroller != position.scroller || laidOut) {
         const bool first = !std::exchange(fKnown, true);
         fTurn = position.top;

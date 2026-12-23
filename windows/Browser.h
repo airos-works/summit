@@ -13,6 +13,7 @@
 #include "core/TabSelection.h"
 #include "core/Profile.h"
 #include "core/ProfileWriter.h"
+#include "core/ScrollChrome.h"
 #include "core/Suggest.h"
 #include "core/TabFreezing.h"
 #include "core/TabHygiene.h"
@@ -60,7 +61,8 @@ struct Tab;
 std::wstring label(const Tab&);
 bool update(HWND, bool automatic);
 // The page-world scripts every window's pages get (#608: protected video).
-void installPageScripts(WKUserContentControllerRef);
+enum class PageKind;
+void installPageScripts(WKUserContentControllerRef, PageKind);
 // Summit.exe --prepare-blocker (Setup, #599): compiles this version's default
 // filter lists for new profiles.
 bool prepareBlocker();
@@ -104,6 +106,7 @@ class PopupMenu;
 class PictureInPicture;
 class MediaPanel;
 class PagePictures;
+class PageTools;
 class TabCard;
 class GroupPanel;
 class TabSwitcher;
@@ -375,6 +378,25 @@ struct Window {
     void jumpToSelection();
     void findSelection();
     void searchSelection();
+    // PageTools.cpp. The bars above the page while it is scrolled down
+    // (#732): lift is how far they are out of the window, slide on the way.
+    scrollchrome::Toolbar scrolled { 88 };
+    int lift = 0;
+    struct Slide {
+        int from = 0, to = 0;
+        ULONGLONG start = 0;
+    } slide;
+    static constexpr UINT_PTR slideTimer = 10;
+    int barsHeight() const;
+    bool barsInUse() const;
+    bool pointerAtBars() const;
+    void pageScrolled(const scrollchrome::Position&);
+    void revealBars();
+    void showBars();
+    void placeBars(int up);
+    void slideBars();
+    void stepBars();
+    void barsPointer(const MSG&);
     // TranslateText.cpp; text, when given, is translated at once.
     void translateText(const std::string& text = {});
     void translateSelection();
@@ -632,8 +654,10 @@ struct Application {
     Owned<WKContextRef> context;
     Owned<WKPreferencesRef> preferences, privatePreferences;
     Owned<WKWebsiteDataStoreRef> store, privateStore;
-    // For pages without Sync's controller (private windows, a read-only profile).
-    Owned<WKUserContentControllerRef> pageScripts;
+    // For pages without Sync's controller (private and Tor windows, a
+    // read-only profile), by PageKind.
+    Owned<WKUserContentControllerRef> pageScripts[3];
+    std::unique_ptr<PageTools> tools;
     // The Tor session (#609): its own store, network process and preferences
     // while a Tor window is open, and the tor that Summit runs for it.
     Owned<WKWebsiteDataStoreRef> torStore;
@@ -712,6 +736,7 @@ struct Application {
     void applyPreferences();
     void applyZoom();
     void applyBlocker();
+    void applyPageTools();
     void setBlockerOff(const std::string& site, bool off);
     void applyProxy();
     // Windows’ proxy may have changed while Summit follows it.

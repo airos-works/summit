@@ -2,6 +2,7 @@
 #include "Browser.h"
 #include "Mcp.h"
 #include "Preferences.h"
+#include "PageTools.h"
 #include "PictureInPicture.h"
 #include "MediaPanel.h"
 #include "GroupPanel.h"
@@ -241,6 +242,7 @@ void Window::select(size_t index)
         if (fullscreenTab) toggleFullscreen();
         if (finding) showFind(false);
     }
+    showBars();
     if (preview.frame && tabs[index]->id != preview.source) closePreview();
     active = index;
     editing = false;
@@ -330,6 +332,7 @@ summit::Address Window::resolve(const std::string& text) const
 void Window::focusAddress()
 {
     if (fullscreen) toggleFullscreen();
+    showBars();
     editing = true;
     SetFocus(address);
     SendMessageW(address, EM_SETSEL, 0, -1);
@@ -359,6 +362,7 @@ void Window::leaveAddress()
 void Window::showFind(bool on)
 {
     if (on && !tab()->page) return;
+    showBars();
     finding = on;
     if (on && fullscreen) toggleFullscreen();
     ShowWindow(find, on ? SW_SHOW : SW_HIDE);
@@ -431,6 +435,7 @@ void Window::toggleFullscreen()
         if (page) WKPageRequestExitFullScreen(page);
     }
     hideFullscreenHint();
+    showBars();
     fullscreen = !fullscreen;
     if (fullscreen) {
         dismiss();
@@ -457,6 +462,8 @@ void Window::command(unsigned id)
     if (!tab() || closing) return;
     auto page = tab()->page;
     auto& profile = app.profile;
+    // What opens at the bars, or shows there, brings them back.
+    if (lift && (id == Star || id == Menu || id == TabList || id == BookmarksMenu || id == HistoryMenu || id == ExtensionMenu || id == TorMenu || id == TranslateMenu)) showBars();
     if (compact)
         switch (id) {
         // For the tabs of the browser window.
@@ -714,6 +721,7 @@ void Window::command(unsigned id)
 bool Window::handle(MSG& msg)
 {
     if (!tab() || closing) return false;
+    if (lift) barsPointer(msg);
     if (msg.message == WM_LBUTTONUP || msg.message == WM_MBUTTONUP)
         lastClick = { GetTickCount64(), msg.message == WM_MBUTTONUP, GetKeyState(VK_CONTROL) < 0, GetKeyState(VK_SHIFT) < 0, GetKeyState(VK_MENU) < 0 };
     // A click in another pane goes to it, and then to its page.
@@ -886,6 +894,7 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
         reinterpret_cast<MINMAXINFO*>(l)->ptMinTrackSize = { px(compact ? 360 : 500), px(280) };
         return 0;
     case WM_DPICHANGED: {
+        showBars();
         dpi = HIWORD(w);
         theme();
         RECT frame = *reinterpret_cast<RECT*>(l);
@@ -934,6 +943,7 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
             invalidate();
         }
         if (w == cleanUpTimer) cleanUp();
+        if (w == slideTimer) stepBars();
         if (w == cardTimer) cardDue();
         else if (w == panelTimer) panelDue();
         if (w == cycleTimer) cycleDue();
@@ -1042,7 +1052,7 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
     case WM_COMMAND:
         if (reinterpret_cast<HWND>(l) == address) {
             switch (HIWORD(w)) {
-            case EN_SETFOCUS: editing = true; invalidate(); break;
+            case EN_SETFOCUS: showBars(); editing = true; invalidate(); break;
             case EN_KILLFOCUS:
                 editing = false;
                 dismiss();

@@ -1,6 +1,7 @@
 #include "Browser.h"
 #include "DeviceTabs.h"
 #include "LiveFolders.h"
+#include "PageTools.h"
 #include "Palette.h"
 #include "Preferences.h"
 #include "core/Bangs.h"
@@ -208,7 +209,7 @@ static void protectedMedia(WKScriptMessageRef message, WKCompletionListenerRef l
             }
 }
 
-void installPageScripts(WKUserContentControllerRef controller)
+void installPageScripts(WKUserContentControllerRef controller, PageKind kind)
 {
     auto source = adopt(WKStringCreateWithUTF8CString(kDrmScript));
     auto script = adopt(WKUserScriptCreateWithSource(source.get(), kWKInjectAtDocumentStart, false));
@@ -217,6 +218,7 @@ void installPageScripts(WKUserContentControllerRef controller)
         protectedMedia, nullptr);
     PictureInPicture::install(controller);
     Window::installUndoKeys(controller);
+    if (auto* app = Application::shared; app && app->tools) app->tools->install(controller, kind);
 }
 
 // With only a software rasterizer, uploading a full-size video frame
@@ -292,6 +294,7 @@ Application::Application()
     startBlocker();
     // Before WinSync: its content controller carries Since Last Visit's script.
     if (writable) sinceLastVisit = std::make_unique<WinSinceLastVisit>(*this);
+    tools = std::make_unique<PageTools>(*this);
     if (writable) sync = std::make_unique<WinSync>(*this);
     if (writable) extensions = std::make_unique<WinExtensions>(*this);
     if (startup.entry) startup.services = startup.now();
@@ -397,11 +400,13 @@ Owned<WKPageConfigurationRef> Application::configuration(bool privateMode, bool 
     WKPageConfigurationSetPreferences(config.get(), torMode ? torPreferences.get() : privateMode ? privatePreferences.get() : preferences.get());
     if (sync && !privateMode) sync->configure(config.get());
     else {
-        if (!pageScripts) {
-            pageScripts = adopt(WKUserContentControllerCreate());
-            installPageScripts(pageScripts.get());
+        const auto kind = torMode ? PageKind::Tor : privateMode ? PageKind::Private : PageKind::Ordinary;
+        auto& scripts = pageScripts[size_t(kind)];
+        if (!scripts) {
+            scripts = adopt(WKUserContentControllerCreate());
+            installPageScripts(scripts.get(), kind);
         }
-        WKPageConfigurationSetUserContentController(config.get(), pageScripts.get());
+        WKPageConfigurationSetUserContentController(config.get(), scripts.get());
     }
     return config;
 }

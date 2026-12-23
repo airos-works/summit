@@ -1,3 +1,4 @@
+#include "PageTools.h"
 #include "Preferences.h"
 #include "Browser.h"
 #include "LinkRules.h"
@@ -412,6 +413,7 @@ PreferencePage browsing(Application& app)
     auto& rows = page.rows;
     rows.push_back(heading(L"Pages"));
     rows.push_back(toggle(app, "preload-pages", L"Preload pages and connect to sites ahead of time", profile.preloadPages, L"Never in private windows.", &Application::applyPreferences));
+    rows.push_back(toggle(app, "scroll-toolbar", L"Hide the toolbar while scrolling down", profile.hideToolbarWhileScrolling, L"Scrolling up, or the pointer at the window’s top edge, brings it back.", &Application::applyPageTools));
     rows.push_back(heading(L"Memory"));
     rows.push_back(names(app, "memory-saver", L"Memory Saver", profile.memorySaver,
         { { "off", L"Off" }, { "moderate", L"Moderate" }, { "balanced", L"Balanced" }, { "maximum", L"Maximum" } },
@@ -880,6 +882,8 @@ std::string_view preferencePageFor(std::string_view section)
 void Application::applySearch() { profile.ApplySearchSettings(); }
 
 void Application::redrawWindows() { for (auto& window : windows) window->invalidate(); }
+
+void Application::applyPageTools() { tools->changed(); }
 
 void Application::applyPreferences()
 {

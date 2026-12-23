@@ -42,7 +42,7 @@ const std::vector<Setting> kSettings {
     {"video-help", "Show help on videos that cannot be played", "general", "codecs, h264, hevc, video message, black video", L, "", "", "", "", "browsing"},
     {"dark-pages", "Dark pages", "general", "dark mode, dark reader, night mode, darken websites, force dark", D,
         "Show light pages dark in the dark appearance", "", "", "", "browsing"},
-    {"scroll-toolbar", "Hide the toolbar while scrolling down", "general", "auto-hide toolbar, auto hide, hide address bar, more room, compact", D, "", "", "", "", "browsing"},
+    {"scroll-toolbar", "Hide the toolbar while scrolling down", "general", "auto-hide toolbar, auto hide, hide address bar, more room, compact", All4, "", "", "", "", "browsing"},
     {"tab-cards", "Show a card with the page when pointing at a tab", "general", "hover card, thumbnail, preview, memory use", All4},
     {"tabs-next", "Open new tabs next to the current tab", "general", "new tab position, tab order", All4},
     {"tabs-opener", "Return to the opener when closing a tab", "general", "close tab, parent tab", All4, "Closing a tab goes back to the tab that opened it"},

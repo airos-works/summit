@@ -34,6 +34,7 @@ void Window::toggleMedia()
         return;
     }
     if (GetTickCount64() - closedAt < 250) return;
+    showBars();
     RECT client;
     GetClientRect(hwnd, &client);
     const int width = client.right;

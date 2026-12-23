@@ -1,6 +1,7 @@
 #include "Sync.h"
 
 #include "DeviceTabs.h"
+#include "PageTools.h"
 #include "PasskeysWin.h"
 #include "SinceLastVisit.h"
 #include "core/Protocol.h"
@@ -141,7 +142,7 @@ struct WinSync::Impl {
         , forms(app.path.parent_path() / L"form-history.json", true)
         , scripts(adopt(WKUserContentControllerCreate()))
     {
-        installPageScripts(scripts.get());
+        installPageScripts(scripts.get(), PageKind::Ordinary);
         sync::Stores stores;
         if (engine.details()) {
             stores.forms = &forms;
@@ -204,7 +205,7 @@ struct WinSync::Impl {
         installed = groups;
         WKUserContentControllerRemoveAllUserScripts(scripts.get());
         WKUserContentControllerRemoveAllUserMessageHandlers(scripts.get());
-        installPageScripts(scripts.get());
+        installPageScripts(scripts.get(), PageKind::Ordinary);
         // Since Last Visit's, which is not Sync's, goes back.
         if (app.sinceLastVisit) app.sinceLastVisit->install(scripts.get(), engine.install);
         auto install = [&](bool passwords, WKScriptMessageHandlerCallback callback) {
@@ -394,6 +395,7 @@ void WinSync::tick()
         app.profile.ApplySearchSettings();
         app.setBlocker();
     }
+    if (changed & sync::Preferences) app.tools->changed();
     if (changed & sync::kProfileData) {
         for (auto& window : app.windows) {
             if (changed & sync::Preferences)

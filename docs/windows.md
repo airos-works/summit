@@ -323,7 +323,8 @@ The Summit menu's **Page** has what can be done with the page shown (#745).
 
 Ctrl+comma, **Preferences…** in the toolbar menu or a settings row of the address field opens the window (#746). It
 has the sections of the other desktops for what Windows has: General, Search (default and private engine, !bangs, your
-own engines), Tabs, Browsing (text size, text cursor, reduced motion, more contrast), Privacy (blocker and
+own engines), Tabs, Browsing (the toolbar that hides while scrolling, text size,
+text cursor, reduced motion, more contrast), Privacy (blocker and
 its exceptions, WebRTC), Network (proxy, Tor bridges), Sites (autoplay, permission answers, muted sites and zoom levels), Languages, Sign-ins and sync,
 Since Last Visit, Shortcuts, History and data, Compatibility, and Developer. A change counts at once.
 
@@ -502,7 +503,8 @@ and attempt. Each build performs these steps.
    [the bindings for saved details and passkeys](../engine/windows/sync.patch),
    [the WebExtensions bindings](../engine/windows/extensions.patch)
    [the Tor session's network process and proxy](../engine/windows/tor.patch)
-   [WebRTC with camera, microphone and screen capture](../engine/windows/webrtc.patch)
+   [WebRTC with camera, microphone and screen capture](../engine/windows/webrtc.patch),
+   [the calls for the browser's own tools in pages](../engine/windows/page-tools.patch)
    and [pages that survive the end of the GPU process](../engine/windows/gpu-recovery.patch):
    a page sends the GPU process only what changed, so after a crash or a lost
    update the page is asked for all its layers. A frame does not wait for a GPU

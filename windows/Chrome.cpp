@@ -2,6 +2,7 @@
 #include "Browser.h"
 #include "DeviceTabs.h"
 #include "LiveFolders.h"
+#include "PageTools.h"
 #include "Translation.h"
 #include "Menu.h"
 #include "Palette.h"
@@ -62,7 +63,10 @@ void Window::layout()
     int width = client.right;
     // Vertical tabs need no row above the toolbar.
     const bool side = vertical();
-    int toolbar = side || compact ? 0 : px(38), bottom = fullscreen ? 0 : toolbar + px(finding ? 88 : 50);
+    // The rows above the page, moved out of the window by lift while it is
+    // scrolled down (#732). Notices stay, below what is left of them.
+    const int top = fullscreen ? 0 : -lift, bars = fullscreen ? 0 : barsHeight();
+    int toolbar = top + (side || compact ? 0 : px(38)), bottom = top + bars;
     bool noticed = !notice().empty();
     noticeButtons.clear();
     translationShown = translationLook();
@@ -72,9 +76,11 @@ void Window::layout()
     if (noticed) bottom = noticeRect.bottom;
     toastRect = toast.empty() || fullscreen ? RECT {} : RECT { 0, bottom, width, bottom + px(36) };
     if (!IsRectEmpty(&toastRect)) bottom = toastRect.bottom;
-    tabRow = { 0, 0, width, bottom };
-    const int below = std::max<LONG>(bottom, client.bottom), column = sideWidth();
-    sideRect = side ? RECT { 0, bottom, column, below } : RECT {};
+    tabRow = { 0, top, width, bottom };
+    // Laid out once for a slide: the page has its height without the bars
+    // from the start of their going to the end of their coming.
+    const int below = std::max<LONG>(bottom, client.bottom + (lift && !fullscreen ? std::max(0, bars - lift) : 0)), column = sideWidth();
+    sideRect = side ? RECT { 0, bottom, column, std::max<LONG>(bottom, client.bottom) } : RECT {};
     pageRect = { column, bottom, std::max(column, width), below };
     showPages();
     layoutPreview();
@@ -121,15 +127,15 @@ void Window::layout()
         stripRect = {};
         layoutStrip();
     } else {
-        stripRect = { px(9), px(5), std::max(px(60), width - px(88) - (tor ? px(120) : 0)), px(38) };
+        stripRect = { px(9), top + px(5), std::max(px(60), width - px(88) - (tor ? px(120) : 0)), top + px(38) };
         layoutStrip();
-        button(NewTab, std::min<int>(stripRect.right, stripRect.left + stripLength - stripScroll) + px(4), px(4), L"\uE710", L"New tab (Ctrl+T)");
-        button(TabList, width - px(40), px(4), L"\uE70D", L"All tabs");
+        button(NewTab, std::min<int>(stripRect.right, stripRect.left + stripLength - stripScroll) + px(4), top + px(4), L"\uE710", L"New tab (Ctrl+T)");
+        button(TabList, width - px(40), top + px(4), L"\uE70D", L"All tabs");
     }
     if (tor) {
-        RECT area { width - px(162), px(8), width - px(46), px(32) };
+        RECT area { width - px(162), top + px(8), width - px(46), top + px(32) };
         // Without the tab row it is left of the toolbar's last buttons.
-        if (side) area = { width - px(205), px(13), width - px(89), px(37) };
+        if (side) area = { width - px(205), top + px(13), width - px(89), top + px(37) };
         buttons.push_back({ TorMenu, area, L"", L"Tor connection" });
         tool.uId = TorMenu;
         tool.rect = area;
@@ -290,6 +296,7 @@ std::wstring Window::torStatus() const
 void Window::noticeChanged(Tab& changed)
 {
     if (&changed != tab() || closing) return;
+    if (!notice().empty()) showBars();
     layout();
     invalidate();
 }
@@ -471,7 +478,7 @@ void Window::paint(HDC target, RECT dirty)
     };
     if (!fullscreen) {
         fill(tabRow, bar);
-        if (!vertical() && !compact) fill({ 0, 0, tabRow.right, px(38) }, strip);
+        if (!vertical() && !compact) fill({ 0, tabRow.top, tabRow.right, tabRow.top + px(38) }, strip);
         if (!IsRectEmpty(&noticeRect)) {
             auto message = notice();
             const bool translation = !noticeButtons.empty();
