@@ -2728,6 +2728,7 @@ tools/linux/run.sh tools/linux/build-deps.sh x86_64      # ICU, OpenSSL, ngtcp2,
 tools/linux/run.sh tools/linux/build-deps.sh arm64
 tools/linux/run.sh tools/linux/build-engine.sh x86_64    # WPE WebKit with -DSUMMIT_LINUX=ON, into /opt/summit
 tools/linux/run.sh tools/linux/build-app.sh x86_64       # summit-gnome and summit-kde
+SUMMIT_LINUX_NETWORK=none tools/linux/run.sh tools/linux/start-test.sh   # both start and bring a tab back, without a screen
 tools/linux/build-sync.sh x86_64                         # private rclone helper, host Go 1.26+
 tools/linux/run.sh tools/linux/package.sh x86_64         # .deb and .rpm into $SUMMIT_LINUX_ROOT/packages
 tools/linux/run.sh tools/linux/appimage.sh x86_64        # the AppImage, from package.sh's staged tree
@@ -2747,7 +2748,6 @@ at airos-summit.local; it publishes the `latest-linux` release).
 - Hardening (#458, `tools/linux/env.sh`), as Debian's, Ubuntu's and Fedora's
   own packages are built: the libraries built from source, the engine and the
   interfaces are compiled with `-fstack-protector-strong
-SUMMIT_LINUX_NETWORK=none tools/linux/run.sh tools/linux/start-test.sh   # both start and bring a tab back, without a screen
   -fstack-clash-protection -D_FORTIFY_SOURCE=3` and linked with `-z relro
   -z now -z noexecstack`; the libraries and the interfaces also start
   automatic variables zeroed (`-ftrivial-auto-var-init=zero`). On arm64 the engine signs

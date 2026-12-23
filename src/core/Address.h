@@ -72,13 +72,13 @@ std::string DisplayText(std::string_view text, size_t maxCharacters);
 // An address as the address field shows it while it is not edited (#434):
 // without user name and password, and without bidi and invisible characters.
 std::string DisplayAddress(std::string_view url);
+// https://user:password@host/ as https://host/: what history keeps, so that
+// no password is stored with it.
+std::string WithoutUserInfo(std::string_view url);
 // Whether a page's origin has a private connection: https, a file, or this
 // computer (http://localhost, 127.0.0.1, [::1]). Passwords are saved and
 // filled only there (#415), cards only there (AutoFill).
 bool SecureOrigin(std::string_view origin);
-// https://user:password@host/ as https://host/: what history keeps, so that
-// no password is stored with it.
-std::string WithoutUserInfo(std::string_view url);
 // A page sent without encryption: http, not on this computer (#415).
 bool InsecurePage(std::string_view url);
 // The host of an address ("https://user@Example.com:8443/a": example.com).

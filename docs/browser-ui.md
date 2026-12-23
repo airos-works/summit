@@ -468,15 +468,6 @@ per-command choice and press again are not offered.
   (`Profile::LoadOrRestore`), which a bar under the toolbar says until it is
   dismissed. The profile folder's `lock` file is held (`flock`) while Summit
   runs (#93, [issue-fixes-2026-10-20-app.md](issue-fixes-2026-10-20-app.md)).
-- `src/core/InternalPages.*` — day grouping (local calendar days, stepped back
-  at noon so daylight saving cannot skip one) and the two pages' HTML. The pages
-  are self-contained: icons are `data:` PNGs in a `<style>` block, one class per
-  distinct icon; hrefs are only emitted for http, https and file URLs.
-- `summit:history` and `summit:bookmarks` are real addresses (`ResolveAddress`),
-  restored with the session like `summit:home`. The window writes them to
-  `<profile>/WebKit/Pages/{history,bookmarks}.html` and loads the file;
-  `BrowserWindow::StoredURL` maps the file URL back, so the address bar stays
-  empty and nothing reaches history.
 - History keeps no user name and password of an address: a page opened as
   `https://name:password@host/` is recorded as `https://host/`, and so are
   imported pages and the typed addresses that lead elsewhere
@@ -486,6 +477,15 @@ per-command choice and press again are not offered.
   with name and password, in the saved session: a tab that comes back has to
   load, and not every platform can ask for them yet (#800). A bookmark keeps
   what it was given.
+- `src/core/InternalPages.*` — day grouping (local calendar days, stepped back
+  at noon so daylight saving cannot skip one) and the two pages' HTML. The pages
+  are self-contained: icons are `data:` PNGs in a `<style>` block, one class per
+  distinct icon; hrefs are only emitted for http, https and file URLs.
+- `summit:history` and `summit:bookmarks` are real addresses (`ResolveAddress`),
+  restored with the session like `summit:home`. The window writes them to
+  `<profile>/WebKit/Pages/{history,bookmarks}.html` and loads the file;
+  `BrowserWindow::StoredURL` maps the file URL back, so the address bar stays
+  empty and nothing reaches history.
 - `src/core/Favicon.*` — `.ico` entry choice (closest to 32 px) and DIB
   decoding with the AND mask, area-averaged scaling to 16×16, a stored-deflate
   PNG encoder (no zlib), base64 and the cache key (the host). Other formats go
