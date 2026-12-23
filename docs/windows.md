@@ -243,6 +243,21 @@ With **Open tabs** on in [Summit Sync](sync.md#open-tabs-725) and the vault unlo
 Private and Tor windows take no part. The code is `windows/DeviceTabs.cpp`; its dialog is made in code on
 `windows/PanelDialog.h`, which new dialogs can use too.
 
+## Live folders
+
+**Tabs › New live folder…** in the Summit menu, the menu of the tab strip, or the command in the address field adds a
+folder of GitHub or GitLab pull requests or issues below the vertical tabs (#737). What it lists and when it asks is in
+[live-folders.md](live-folders.md).
+
+* Click a row to go to its tab or open one. Ctrl+click, the middle button and Ctrl+Enter open it in the background.
+* From the tabs, Tab goes to the folders; the arrow keys, Enter, Left and Right work there, and Esc goes to the page.
+* The menu of a row or folder refreshes, edits and removes it.
+
+The code is `windows/LiveFolders.cpp`: `LiveFolders` makes the requests for the whole application, and `LiveList` is
+one window's list, a tree view so that screen readers know it. A folder counts as hidden while its window is
+minimized, on another desktop or wholly behind others. WebKit's C API does not give out cookies, so
+`src/core/EngineCookies` reads the ones for the site from the engine's own store (`Data\Cookies.sqlite`).
+
 ## Import from another browser
 
 **Bookmarks › Import from another browser…** in the Summit menu, or the command in the address field, brings over

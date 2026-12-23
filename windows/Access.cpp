@@ -1,4 +1,5 @@
 #include "Browser.h"
+#include "LiveFolders.h"
 #include <oleacc.h>
 #include <uiautomation.h>
 
@@ -523,6 +524,10 @@ bool Window::chromeKey(unsigned key, bool shift)
             // Before the tabs, and after the last button, is the address field.
             focusKey = 0;
             focusAddress();
+        } else if (focusInStrip && liveList && liveList->on()) {
+            focusKey = 0;
+            liveList->focus();
+            invalidate();
         } else if (focusInStrip) {
             for (const auto& button : buttons)
                 if (button.enabled) {

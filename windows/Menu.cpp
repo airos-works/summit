@@ -81,7 +81,7 @@ void allowDarkMenus()
 
 static constexpr COLORREF darkBack = RGB(32, 36, 42), darkField = RGB(24, 27, 32), darkInk = RGB(233, 240, 242);
 
-static void setWindowTheme(HWND window, const wchar_t* name)
+void setWindowTheme(HWND window, const wchar_t* name)
 {
     static auto function = reinterpret_cast<HRESULT(WINAPI*)(HWND, LPCWSTR, LPCWSTR)>(
         GetProcAddress(GetModuleHandleW(L"uxtheme.dll"), "SetWindowTheme"));
@@ -147,6 +147,12 @@ static LRESULT CALLBACK cueProc(HWND edit, UINT message, WPARAM w, LPARAM l, UIN
 
 void setCue(HWND edit, const std::wstring& text)
 {
+    // Another text for the same field.
+    if (DWORD_PTR old = 0; GetWindowSubclass(edit, cueProc, 7, &old)) {
+        delete reinterpret_cast<std::wstring*>(old);
+        RemoveWindowSubclass(edit, cueProc, 7);
+        InvalidateRect(edit, nullptr, TRUE);
+    }
     if (!text.empty()) SetWindowSubclass(edit, cueProc, 7, reinterpret_cast<DWORD_PTR>(new std::wstring(text)));
 }
 

@@ -13,6 +13,8 @@ On air/OS the folders are below the vertical tabs (`src/ui/LiveFoldersView`):
 opens a row's page or goes to its tab; the right-click menu refreshes, edits
 and removes a folder. The collapsed sidebar and private windows show none.
 
+On Windows they are in the same place; see [windows.md](windows.md#live-folders).
+
 ## What a folder lists
 
 - **GitHub**: yours, the ones you are asked to review, the ones assigned to
@@ -40,7 +42,8 @@ how many there are. Newest change first.
   2 MiB are refused.
 - Listed as "Live folders" in Summit's own connections, where it can be
   switched off. Each folder then says so and keeps the rows it has; switched
-  on again, one that is due asks at once.
+  on again, one that is due asks at once. Windows has no such switches yet:
+  remove the folder there.
 
 A row's address is built from checked parts (GitHub) or must be on the server
 that was asked (GitLab), so an answer cannot put another site's address in the

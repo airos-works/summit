@@ -286,6 +286,7 @@ void Window::paintStrip(const Painter& paint, const Colors& color)
     if (!IsRectEmpty(&sideRect)) {
         paint.fill(sideRect, color.strip);
         paint.fill({ sideRect.right - 1, sideRect.top, sideRect.right, sideRect.bottom }, mix(color.strip, color.ink, 14));
+        if (!IsRectEmpty(&liveLine)) paint.fill(liveLine, mix(color.strip, color.ink, 14));
     }
     const int saved = SaveDC(paint.dc);
     IntersectClipRect(paint.dc, stripRect.left, stripRect.top - px(1), stripRect.right, stripRect.bottom + px(vertical() ? 0 : 1));

@@ -12,7 +12,7 @@ set(sources CloudSync SyncPanel SyncRecords SyncTabs SyncTransport SyncVault Sav
     ExtensionArchiveInstall ExtensionBlocklist ExtensionCatalog ExtensionIdentity ExtensionManagement ExtensionPackage
     ExtensionUpdate ExtensionUpdateCheck WebAppManifest
     FindReplace AutoPictureInPicture DarkPages PageCapture PageSelection ScrollChrome SelectionSearch
-    Address AddressField Bangs BookmarkIO BookmarkKeywords BookmarkQueries Bookmarks BrowserImport BrowserImportChromium BrowserImportFirefox BrowserImportStore ContentBlocker ContentBlockerService DownloadHistory DownloadText EnergySaver
+    Address AddressField Bangs BookmarkIO BookmarkKeywords BookmarkQueries Bookmarks BrowserImport BrowserImportChromium BrowserImportFirefox BrowserImportStore EngineCookies ContentBlocker ContentBlockerService DownloadHistory DownloadText EnergySaver
     Favicon HistoryVisits ImportDatabase InternalPages LinkPrivacy ListsManifest NetworkSettings PrivacyStats Profile ProfileWriter Protocol
     PageTweaks ReadingList ReleaseSignature SinceLastVisit SinceLastVisitScript Suggest Tor UpdateCheck UserAgent Zoom
     Calculator Commands PageLinks ContainerRules SettingsIndex Shortcuts SiteSearch Spaces
@@ -69,7 +69,7 @@ target_compile_definitions(Summit PRIVATE USE_SUMMIT=1 SUMMIT_WVERSION=L"${SUMMI
 target_include_directories(Summit PRIVATE "${HEADERS}")
 target_link_libraries(Summit PRIVATE summit_core "${ENGINE}/lib/WebKit2.lib" comctl32 comdlg32 shlwapi dwmapi d2d1 dwrite dxgi crypt32 runtimeobject uxtheme ws2_32)
 target_sources(Summit PRIVATE TranslateText.cpp)
-target_sources(Summit PRIVATE PanelDialog.cpp DeviceTabs.cpp Import.cpp)
+target_sources(Summit PRIVATE PanelDialog.cpp DeviceTabs.cpp Import.cpp LiveFolders.cpp)
 # Hidden tabs and covered windows (#692); wtsapi32 tells of a locked session.
 target_sources(Summit PRIVATE Freezing.cpp StorageAccess.cpp)
 target_link_libraries(Summit PRIVATE wtsapi32)

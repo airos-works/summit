@@ -15,6 +15,7 @@
 // window's page) while its window keeps the last frame; it draws again as
 // soon as any of it can be seen.
 #include "Browser.h"
+#include "LiveFolders.h"
 #include "core/Protocol.h"
 #include <WebKit/WKPagePrivate.h>
 #include <WebKit/WKString.h>
@@ -148,15 +149,20 @@ static bool opaqueWindow(HWND hwnd, RECT& rect)
     return !IsRectEmpty(&rect);
 }
 
-// Nothing of target can be seen: it is on another virtual desktop, or the
-// windows above it (and the edges of the screens) hide all of it.
-static bool coveredWindow(HWND target)
+// Nothing of target, or of an area of its inside, can be seen: it is on
+// another virtual desktop, or the windows above it (and the edges of the
+// screens) hide all of it.
+bool coveredWindow(HWND target, const RECT* area)
 {
     DWORD cloaked = 0;
     if (SUCCEEDED(DwmGetWindowAttribute(target, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))) && cloaked) return true;
     RECT rect {};
     if (FAILED(DwmGetWindowAttribute(target, DWMWA_EXTENDED_FRAME_BOUNDS, &rect, sizeof(rect))) && !GetWindowRect(target, &rect))
         return false;
+    if (area) {
+        rect = *area;
+        MapWindowPoints(target, nullptr, reinterpret_cast<POINT*>(&rect), 2);
+    }
     HRGN seen = CreateRectRgnIndirect(&rect);
     HRGN screens = CreateRectRgn(0, 0, 0, 0);
     EnumDisplayMonitors(nullptr, nullptr, [](HMONITOR, HDC, LPRECT area, LPARAM data) -> BOOL {
@@ -240,6 +246,8 @@ void Application::checkCoverage()
         if (covered) window->coveredSince = now;
         updateCoverage(*window);
     }
+    // Live folders that can be seen again and are due (#737).
+    if (live) live->shown();
 }
 
 void Application::updateCoverage(Window& window)

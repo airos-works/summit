@@ -6,6 +6,7 @@
 #include "Palette.h"
 #include "core/Shortcuts.h"
 #include "Extensions.h"
+#include "LiveFolders.h"
 #include "Sync.h"
 #include "Translation.h"
 #include "Menu.h"
@@ -608,6 +609,8 @@ void Window::command(unsigned id)
             L"Filter lists refresh on each list’s schedule. Summit gets signed lists from github.com. "
             L"Publishers supply lists without a hosted copy and fallback downloads. "
             L"Set Block ads and trackers to Off in Preferences to stop these in regular windows. Private windows still use protection.\n\n"
+            L"Live folders ask GitHub, or the GitLab server you gave, every five minutes while the folder shows, with your sign-in there. "
+            L"Remove the folder in the vertical tabs to stop.\n\n"
             L"When you translate a page in a language for the first time, its language files come from Mozilla. "
             L"The page’s text stays on this computer.\n\n"
             L"If you connect a Sync vault, Summit checks the storage provider you chose for encrypted changes. "
@@ -695,6 +698,7 @@ bool Window::handle(MSG& msg)
     unsigned key = unsigned(msg.wParam), id = 0;
     if (ctrl && GetKeyState(VK_RMENU) < 0) return false; // AltGr
     if (msg.hwnd == hwnd && focusKey && !ctrl && chromeKey(key, shift)) return true;
+    if (liveList && liveList->key(msg)) return true;
     // The registry's commands, with the keys the profile gives them.
     if (ctrl)
         if (auto number = commandNumber(shortcuts::CommandWith(app.profile.shortcuts, pressedKeys(msg)))) {
@@ -828,6 +832,7 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
         // A locked session shows none of the windows (#619, #692).
         WTSRegisterSessionNotification(hwnd, NOTIFY_FOR_THIS_SESSION);
         app.watchCoverage();
+        if (app.live) app.live->attach(*this);
         return 0;
     case WM_WTSSESSION_CHANGE:
         if (w == WTS_SESSION_LOCK || w == WTS_SESSION_UNLOCK) {
@@ -945,7 +950,11 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
         if (reinterpret_cast<HWND>(l) != hwnd) endSplitter();
         if (reinterpret_cast<HWND>(l) != hwnd && gesture.strokes.Active()) endGesture();
         return 0;
+    case WM_NOTIFY:
+        if (LRESULT result = 0; liveList && l && liveList->notify(*reinterpret_cast<NMHDR*>(l), result)) return result;
+        break;
     case WM_CONTEXTMENU:
+        if (liveList && liveList->menu(reinterpret_cast<HWND>(w), { GET_X_LPARAM(l), GET_Y_LPARAM(l) })) return 0;
         if (focusKey && focusInStrip && reinterpret_cast<HWND>(w) == hwnd) {
             for (const auto& item : stripItems) {
                 if (item.key != focusKey) continue;

@@ -88,6 +88,7 @@ enum Command : unsigned {
     // Tabs of other devices (DeviceTabs.cpp).
     OtherDevicesTabs = 300, SendToDevice = 1900, SendToDeviceLimit = 50,
     ImportBrowser = 301, // Import.cpp
+    NewLiveFolder = 302, // LiveFolders.cpp
     ChooseTab = 2000,
     ChoosePage = 10000
 };
@@ -101,6 +102,8 @@ class MediaPanel;
 class PagePictures;
 class TabCard;
 class TabSwitcher;
+class LiveFolders;
+class LiveList;
 class Translation;
 struct Application;
 struct Window;
@@ -291,7 +294,7 @@ struct Window {
     OpenerReturn openerReturn;
     // The strip on screen (Strip.cpp). sideRect: the vertical tabs.
     std::vector<StripItem> stripItems;
-    RECT stripRect {}, sideRect {};
+    RECT stripRect {}, sideRect {}, liveLine {};
     int stripScroll = 0, stripLength = 0;
     bool revealSelected = true;
     int64_t hoverItem = 0;
@@ -333,6 +336,7 @@ struct Window {
     }
     std::vector<Button> buttons;
     std::unique_ptr<Palette> palette;
+    std::unique_ptr<LiveList> liveList; // below the vertical tabs
     // Media Controls (MediaPanel.cpp): open while it is there.
     std::unique_ptr<MediaPanel> media;
     // TabCards.cpp: the card of the tab under the pointer (#713) and the
@@ -598,6 +602,7 @@ struct Application {
     std::unique_ptr<TorService> tor;
     std::unique_ptr<PictureInPicture> pip;
     std::unique_ptr<Translation> translation;
+    std::unique_ptr<LiveFolders> live; // LiveFolders.cpp (#737)
     // Where typed addresses lead (core/AddressField.h).
     TypedRedirectWatch typedWatch;
     Application();
@@ -693,6 +698,8 @@ struct Application {
 };
 // MemorySaver.cpp: a process's own memory in bytes, 0: unknown.
 uint64_t processMemory(DWORD pid);
+// Nothing of a window, or of an area of its inside, can be seen (Freezing.cpp).
+bool coveredWindow(HWND, const RECT* area = nullptr);
 // The tab with this id in any window (Script.cpp).
 Tab* tabWithID(int64_t id);
 // Icons.cpp: site icons, drawn by the page and kept per site. icon() gives a

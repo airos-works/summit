@@ -1,6 +1,7 @@
 #include "SinceLastVisit.h"
 #include "Browser.h"
 #include "DeviceTabs.h"
+#include "LiveFolders.h"
 #include "Translation.h"
 #include "Menu.h"
 #include "Palette.h"
@@ -49,6 +50,7 @@ void Window::theme()
     tinyIcons = make(12, FW_NORMAL, L"Segoe MDL2 Assets");
     field = CreateSolidBrush(dark ? RGB(31, 35, 42) : RGB(255, 255, 255));
     palette->theme();
+    if (liveList) liveList->restyle();
 }
 
 void Window::layout()
@@ -83,6 +85,7 @@ void Window::layout()
         SendMessageW(tip, TTM_DELTOOLW, 0, reinterpret_cast<LPARAM>(&tool));
     }
     buttons.clear();
+    if (liveList && !side) liveList->place({});
     if (fullscreen || !width) {
         stripRect = {};
         layoutStrip();
@@ -100,8 +103,11 @@ void Window::layout()
     if (side) {
         const bool narrow = app.profile.verticalTabsCollapsed;
         const int foot = std::max<int>(sideRect.top, sideRect.bottom - px(narrow ? 76 : 42));
-        stripRect = { sideRect.left, sideRect.top + px(4), sideRect.right - 1, foot };
+        const int lists = liveList && !narrow ? liveList->wanted(sideRect.right - 1 - sideRect.left, foot - sideRect.top - px(4)) : 0;
+        stripRect = { sideRect.left, sideRect.top + px(4), sideRect.right - 1, foot - lists };
         layoutStrip();
+        liveLine = lists ? RECT { sideRect.left + px(10), foot - lists + px(4), sideRect.right - px(10), foot - lists + px(5) } : RECT {};
+        if (liveList) liveList->place(lists ? RECT { sideRect.left, foot - lists + px(9), sideRect.right - 1, foot } : RECT {});
         button(NewTab, narrow ? (column - px(32)) / 2 : px(8), foot + px(5), L"\uE710", L"New tab (Ctrl+T)");
         if (narrow) button(SidebarCollapse, (column - px(32)) / 2, foot + px(39), L"\uE76C", L"Show tab titles");
         else {
@@ -620,6 +626,7 @@ void Window::menu(unsigned kind)
         separator(tabMenu);
         add(tabMenu, VerticalTabs, L"&Vertical tabs", true, profile.verticalTabs);
         add(tabMenu, SidebarCollapse, L"Tab &icons only", profile.verticalTabs, profile.verticalTabsCollapsed);
+        if (!privateMode) add(tabMenu, NewLiveFolder, L"New &live folder…");
         const auto hours = CloseUnusedHours(profile.tabPreferences.closeUnusedHours);
         auto unused = CreatePopupMenu();
         AppendMenuW(tabMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(unused), L"Close tabs not used f&or");

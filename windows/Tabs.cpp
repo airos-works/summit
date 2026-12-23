@@ -795,6 +795,7 @@ void Window::stripMenu(POINT screen)
     menu.separator();
     menu.add(L"&Vertical tabs", [this] { command(VerticalTabs); }, true, app.profile.verticalTabs);
     if (vertical()) menu.add(L"&Icons only", [this] { command(SidebarCollapse); }, true, app.profile.verticalTabsCollapsed);
+    if (!privateMode) menu.add(L"New &live folder…", [this] { command(NewLiveFolder); });
     menu.show(hwnd, screen);
 }
 

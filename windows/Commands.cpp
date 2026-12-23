@@ -1,6 +1,7 @@
 #include "Browser.h"
 #include "DeviceTabs.h"
 #include "Import.h"
+#include "LiveFolders.h"
 #include "PictureInPicture.h"
 #include "Preferences.h"
 #include "Script.h"
@@ -32,7 +33,7 @@ constexpr Entry entries[] = {
     { "back", Back }, { "forward", Forward }, { "reload", Reload }, { "scroll-top", ScrollTop }, { "scroll-bottom", ScrollBottom },
     { "focus-address", AddressBar }, { "find", Find }, { "developer-tools", Inspect },
     { "zoom-in", ZoomIn }, { "zoom-out", ZoomOut }, { "actual-size", ZoomReset }, { "bookmark", Star },
-    { "device-tabs", OtherDevicesTabs }, { "import-browser", ImportBrowser },
+    { "device-tabs", OtherDevicesTabs }, { "import-browser", ImportBrowser }, { "new-live-folder", NewLiveFolder },
     { "show-bookmarks", BookmarksMenu }, { "show-history", HistoryMenu }, { "clear-history", ClearHistory }, { "downloads", Downloads },
     { "extensions", ManageExtensions }, { "copy-address", CopyAddress }, { "copy-clean-link", CopyCleanLink },
     { "copy-markdown", CopyMarkdown }, { "email-page", EmailPage }, { "vertical-tabs", VerticalTabs },
@@ -308,6 +309,7 @@ bool Window::pageCommand(unsigned id)
         return true;
     case OtherDevicesTabs: showDeviceTabs(*this); return true;
     case ImportBrowser: showImport(*this); return true;
+    case NewLiveFolder: editLiveFolder(*this); return true;
     case EmailPage:
         if (webPage()) ShellExecuteW(hwnd, L"open", wide("mailto:?subject=" + PercentEncode(record.title) + "&body=" + PercentEncode(record.url)).c_str(),
             nullptr, nullptr, SW_SHOWNORMAL);

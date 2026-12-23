@@ -1,5 +1,6 @@
 #include "Browser.h"
 #include "DeviceTabs.h"
+#include "LiveFolders.h"
 #include "Palette.h"
 #include "Preferences.h"
 #include "core/Bangs.h"
@@ -316,6 +317,7 @@ Application::~Application()
     if (syncTimer) KillTimer(nullptr, syncTimer);
     if (heldTimer) KillTimer(nullptr, heldTimer);
     windows.clear();
+    live.reset();
     pip.reset();
     translation.reset();
     extensions.reset();
@@ -633,6 +635,7 @@ int Application::run(std::wstring_view argument)
     }
     pip = std::make_unique<PictureInPicture>(*this);
     translation = std::make_unique<Translation>(*this);
+    live = std::make_unique<LiveFolders>(*this);
     if (!open(false, last) && windows.empty()) throw std::runtime_error("Unable to open Summit.");
     if (showing) SetForegroundWindow(showing);
     // The pages to open at every start load behind the shown one.

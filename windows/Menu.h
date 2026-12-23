@@ -55,6 +55,8 @@ std::optional<std::string> askShortcut(HWND owner, const std::wstring& command, 
 
 // What an empty text field says, in a colour that can be read in the dark
 // too (EM_SETCUEBANNER's cannot).
+// A visual style by name, for a control of its own look.
+void setWindowTheme(HWND, const wchar_t* name);
 void setCue(HWND edit, const std::wstring& text);
 
 // Dark mode for pop-up menus, dialogs and common controls.

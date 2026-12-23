@@ -7,6 +7,7 @@
 #include "core/BrowserImportParts.h"
 #include "core/ImportDatabase.h"
 #include "core/LinkPrivacy.h"
+#include "core/EngineCookies.h"
 #include "core/Profile.h"
 #include "TestPosix.h"
 #include <nlohmann/json.hpp>
@@ -514,6 +515,17 @@ static void CookieJar(const fs::path& work)
             "old|theirs|a.test|/|4102444800000|9|0|1|1|0|1\nquote'; DROP TABLE Cookie; --|v'\"1|.a.test|/|0|33|1|0|1|2|1\n");
     }
     CHECK(run("UPDATE Cookie SET value = 'x' WHERE name = 'n449'"));
+    // What the engine would send (core/EngineCookies.h).
+    CHECK(run("DELETE FROM Cookie; INSERT INTO Cookie (name, value, domain, path, expires, size, session, secure, partitionkey) VALUES "
+        "('host', '1', 'www.shop.test', '/', 99999999999000, 5, 0, 0, ''), ('wide', '2', '.shop.test', '/', 0, 5, 1, 0, ''), ('deep', '3', '.shop.test', '/a/b', 99999999999000, 5, 0, 0, ''), "
+        "('locked', '4', '.www.shop.test', '/', 99999999999000, 5, 0, 1, ''), ('late', '5', '.shop.test', '/', 1000, 5, 0, 0, ''), ('other', '6', 'shop.test', '/', 99999999999000, 5, 0, 0, ''), "
+        "('part', '7', '.shop.test', '/', 99999999999000, 5, 0, 0, 'https://x.test'), ('bad', 'a;b', '.shop.test', '/', 99999999999000, 5, 0, 0, ''), ('evil', '8', 'notshop.test', '/', 99999999999000, 5, 0, 0, '')"));
+    std::string header;
+    CHECK(summit::CookieHeader(path, "https://WWW.shop.test:8443/a/b?q=/x", kLibrary, header, error) && header == "deep=3; host=1; wide=2; locked=4");
+    CHECK(summit::CookieHeader(path, "http://www.shop.test/a/bc", kLibrary, header, error) && header == "host=1; wide=2");
+    CHECK(summit::CookieHeader(path, "https://shop.test", kLibrary, header, error) && header == "wide=2; other=6");
+    CHECK(!summit::CookieHeader(path, "https://a'b.test/", kLibrary, header, error) && header.empty());
+    CHECK(!summit::CookieHeader(path, "file:///etc", kLibrary, header, error) && summit::CookieHeader(work / "none", "https://shop.test/", kLibrary, header, error) && header.empty());
     // Held by the other for longer than the wait: said, and nothing half done.
     CHECK(run("BEGIN IMMEDIATE"));
     count = {};
