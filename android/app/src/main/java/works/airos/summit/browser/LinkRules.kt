@@ -57,12 +57,14 @@ class LinkRules(private val browser: Browser, private val context: Context) {
     val decision = JSONObject(RoutingNative.route(url, app, page))
     val to = decision.getString("to")
     if (to == "default") return null
+    // Always private, also with a profile or container this phone lacks.
+    if (to == "private") return Place(true, null)
     val profile = decision.getString("profile")
     if (profile.isNotEmpty() && !profile.equals(profileName, ignoreCase = true)) return null
     val name = decision.getString("container")
     val container = Container.entries.firstOrNull { it.title.equals(name, ignoreCase = true) }
     if (name.isNotEmpty() && container == null) return null
-    return Place(to == "private", container)
+    return Place(false, container)
   }
 
   /** Opens a link from another app where a rule says; false when none does. */
