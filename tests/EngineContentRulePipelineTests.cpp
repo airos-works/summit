@@ -10,6 +10,7 @@
 #include <WebCore/ResourceRequest.h>
 #include <wtf/MainThread.h>
 #include <wtf/text/MakeString.h>
+#include <wtf/text/StringBuilder.h>
 #include <cstdio>
 
 using namespace WebCore;
@@ -68,11 +69,12 @@ static RefPtr<MemoryRules> compile(const String& json)
     return compiler.output.copyRef();
 }
 
+static URL url(const char* address) { return address ? URL { String::fromUTF8(address).impl() } : URL { }; }
+
 static auto actions(ContentExtensionsBackend& backend, const char* request, const char* top = nullptr, const char* frame = nullptr,
     ResourceType type = ResourceType::Script, RequestMethod method = RequestMethod::Post)
 {
-    ResourceLoadInfo info { URL { String::fromUTF8(request) }, top ? URL { String::fromUTF8(top) } : URL { },
-        frame ? URL { String::fromUTF8(frame) } : URL { }, { type }, false, method };
+    ResourceLoadInfo info { url(request), url(top), url(frame), { type }, false, method };
     Vector<DeserializedAction> result;
     for (auto& list : backend.actionsForResourceLoad(info))
         result.appendVector(WTF::move(list.actions));
@@ -111,14 +113,14 @@ int main()
         "real backend deserializes one header action for overlapping alternatives and retains an unconditional action");
     ResourceRequest request(URL { "https://allowed.test/TOKEN"_s });
     request.setHTTPHeaderField("x-pipeline"_s, "seed"_s);
-    HashMap<String, ModifyHeadersAction::ModifyHeadersOperationType> applied;
+    ModifyHeadersAction::AppliedHeaders applied;
     for (auto& action : selected) {
         if (auto* headerAction = std::get_if<ModifyHeadersAction>(&action.data())) {
             auto owned = headerAction->isolatedCopy();
-            owned.applyToRequest(request, applied);
+            owned.applyToRequest(request, applied, "compound"_s);
         }
     }
-    check(request.httpHeaderField("x-pipeline"_s) == "seed; once"_s, "deserialized append action changes an actual ResourceRequest once");
+    check(request.httpHeaderField("x-pipeline"_s) == "seed, once"_s, "deserialized append action changes an actual ResourceRequest once");
     check(count<ModifyHeadersAction>(actions(backend, "https://second.test/TOKEN", "https://top.test/", "https://frame.test/")) == 1,
         "alternative-only match reaches the real backend");
     struct Case { const char* request; const char* top; const char* frame; };
@@ -197,6 +199,34 @@ int main()
         check(actions(legacy, "https://request.test/", "https://match.test/", "https://match.test/", ResourceType::Script, RequestMethod::Get).isEmpty(),
             "legacy cache does not bypass real request method filtering");
     }
+
+    // Rules for one site each that match every address, as in Summit's hiding lists: the matcher leaves out the other
+    // sites' while it reads them (#868). The same request again uses its resume cache, which must follow the page.
+    StringBuilder sites;
+    sites.append('[');
+    for (unsigned i = 0; i < 300; ++i) {
+        sites.append("{\"trigger\":{\"url-filter\":\".*\",\"resource-type\":[\"script\"],\""_s, i % 2 ? "if-frame-url"_s : "if-top-url"_s,
+            "\":[\"^https://site"_s, i, "\\\\.test/\"]},\"action\":{\"type\":\"block\"}},"_s);
+    }
+    sites.append("{\"trigger\":{\"url-filter\":\".*\",\"resource-type\":[\"script\"],\"unless-frame-url\":[\"^https://site7\\\\.test/\"]},\"action\":{\"type\":\"block-cookies\"}}]"_s);
+    auto siteRules = compile(sites.toString());
+    if (!siteRules)
+        return 1;
+    ContentExtensionsBackend siteBackend;
+    siteBackend.addContentExtension("sites"_s, siteRules.releaseNonNull(), URL { }, ContentExtension::ShouldCompileCSS::No);
+    struct SiteCase { const char* top; const char* frame; unsigned blocks; unsigned cookies; };
+    for (auto& test : { SiteCase { "https://site4.test/", "https://site7.test/", 2, 0 }, SiteCase { "https://site4.test/", "https://site9.test/", 2, 1 },
+        SiteCase { "https://site5.test/", "https://site9.test/", 1, 1 }, SiteCase { "https://site5.test/", "https://site6.test/", 0, 1 },
+        SiteCase { "https://site4.test/", "https://site7.test/", 2, 0 }, SiteCase { "https://site299.test/", "https://site299.test/", 1, 1 },
+        SiteCase { "https://other.test/", "https://other.test/", 0, 1 } }) {
+        for (const char* request : { "https://request.test/a", "https://request.test/a", "https://request.test/b" }) {
+            auto result = actions(siteBackend, request, test.top, test.frame);
+            check(count<BlockLoadAction>(result) == test.blocks && count<BlockCookiesAction>(result) == test.cookies && result.size() == test.blocks + test.cookies,
+                "only the page's own site rules match, whatever page asked before");
+        }
+    }
+    check(actions(siteBackend, "https://request.test/a", "https://site4.test/", "https://site7.test/", ResourceType::Image).isEmpty(),
+        "site rules keep their resource types");
 
     for (auto extra : { R"JSON("url-filter-alternatives":[])JSON"_s, R"JSON("url-filter-alternatives":[3])JSON"_s,
         R"JSON("url-conditions":[])JSON"_s, R"JSON("url-conditions":[{"type":"if-top-url","urls":["a"]}],"if-top-url":["b"])JSON"_s,
