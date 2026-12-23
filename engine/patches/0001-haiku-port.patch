@@ -192151,10 +192151,10 @@ index 0000000000000000000000000000000000000000..d28a6cad6339adf79b155cf974e85bfd
 +
 diff --git a/Source/WebKit/UIProcess/API/haiku/WebKitView.cpp b/Source/WebKit/UIProcess/API/haiku/WebKitView.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..c091d77a241c8f080c298e124ceb729a40d3e659
+index 0000000000000000000000000000000000000000..96376783202f35451b718c1607368a0cb0dca2bf
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/API/haiku/WebKitView.cpp
-@@ -0,0 +1,1648 @@
+@@ -0,0 +1,1660 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -192747,6 +192747,18 @@ index 0000000000000000000000000000000000000000..c091d77a241c8f080c298e124ceb729a
 +}
 +
 +void BWebKitView::LoadURL(const char* url) { SendCommand(viewLoadHaiku, url); }
++
++void BWebKitView::LoadURLForPage(const char* url)
++{
++    if (m_status != B_OK || !url)
++        return;
++    ++m_state->findRequestIdentifier;
++    ++m_state->nativeDropRequest;
++    BMessage message(viewLoadHaiku);
++    message.AddString("url", url);
++    message.AddBool("forPage", true);
++    dispatchViewMessageHaiku(m_state, std::move(message));
++}
 +status_t BWebKitView::LoadForm(const char* url, const char* formData)
 +{
 +    if (m_status != B_OK)
@@ -193805,10 +193817,10 @@ index 0000000000000000000000000000000000000000..c091d77a241c8f080c298e124ceb729a
 +}
 diff --git a/Source/WebKit/UIProcess/API/haiku/WebKitView.h b/Source/WebKit/UIProcess/API/haiku/WebKitView.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..0f5f0fb2bf9c0e3cdde12dd8e228b3072341b233
+index 0000000000000000000000000000000000000000..1ad88bc62624cc1c94a4efcdbeef4941d96f53da
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/API/haiku/WebKitView.h
-@@ -0,0 +1,838 @@
+@@ -0,0 +1,842 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
@@ -194268,6 +194280,10 @@ index 0000000000000000000000000000000000000000..0f5f0fb2bf9c0e3cdde12dd8e228b307
 +    ~BWebKitView() override;
 +    status_t InitCheck() const;
 +    void LoadURL(const char*);
++    // Loads it in place of a load the page started (a certificate accepted, a
++    // rule's answer): B_WEBKIT_STATE_CHANGED reports it as the page's own.
++    void LoadURLForPage(const char*);
++#define B_WEBKIT_HAS_LOAD_FOR_PAGE 1
 +    // Navigate with application/x-www-form-urlencoded POST data, for a saved
 +    // search shortcut. HTTP(S) only, at most 1 MiB of UTF-8/escaped form data.
 +    // An empty body is still a POST. Callable from any thread.
@@ -231517,7 +231533,7 @@ index 0000000000000000000000000000000000000000..4da3092c11924284021c6bdf3fbd9e86
 +#endif // ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
 diff --git a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextMenusHaiku.cpp b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextMenusHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..be515fbbe52b4b5ab4eaf1266de8becb3478bb63
+index 0000000000000000000000000000000000000000..402dcbc24ebaf76ebacc31117308abc3cb0915c7
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextMenusHaiku.cpp
 @@ -0,0 +1,428 @@
@@ -231682,7 +231698,7 @@ index 0000000000000000000000000000000000000000..be515fbbe52b4b5ab4eaf1266de8becb
 +    if (parameters.frameIdentifier)
 +        info->setDouble("frameId"_s, toWebAPI(*parameters.frameIdentifier));
 +    if (parameters.pageURL.isEmpty())
-+        info->setString("pageUrl"_s, page.pageLoadState().activeURL().string());
++        info->setString("pageUrl"_s, page.pageLoadState().url().string());
 +    if (!parameters.frameURL.isEmpty())
 +        info->setString("frameUrl"_s, parameters.frameURL.string());
 +    if (!parameters.linkURL.isEmpty()) {
@@ -231768,7 +231784,7 @@ index 0000000000000000000000000000000000000000..be515fbbe52b4b5ab4eaf1266de8becb
 +#endif
 +            continue;
 +        WebExtensionMenuItemContextParameters parameters;
-+        parameters.pageURL = page.pageLoadState().activeURL();
++        parameters.pageURL = page.pageLoadState().url();
 +        parameters.targetElementIdentifier = targetElement;
 +        // Firefox's viewType: a tab's page, or the extension's popup or sidebar.
 +        if (context->getTab(page.identifier()))
@@ -241618,10 +241634,10 @@ index 0000000000000000000000000000000000000000..c329701025b94fae8faa149d9af8235a
 +#endif // ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
 diff --git a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionTabHaiku.cpp b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionTabHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..940452c9008582cef832618f5a806b9bd4a72c68
+index 0000000000000000000000000000000000000000..1d4c673bda396ab6fc36f9c4954fc8464d22782a
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionTabHaiku.cpp
-@@ -0,0 +1,423 @@
+@@ -0,0 +1,425 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -241843,7 +241859,9 @@ index 0000000000000000000000000000000000000000..940452c9008582cef832618f5a806b9b
 +        return URL { };
 +    if (auto* discarded = discardedTabHaiku(m_extensionContext.get(), *page); discarded && page->pageLoadState().activeURL().isEmpty())
 +        return URL { discarded->url.impl() };
-+    return page->pageLoadState().activeURL();
++    // The page on screen, as in Chrome: one on its way is pendingURL().
++    auto& loadState = page->pageLoadState();
++    return loadState.url().isEmpty() ? loadState.activeURL() : loadState.url();
 +}
 +
 +URL WebExtensionTab::pendingURL() const
@@ -272253,10 +272271,10 @@ index 0000000000000000000000000000000000000000..638c14c0e12f050e1731766bb41fb0f6
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/haiku/WebView.cpp b/Source/WebKit/UIProcess/haiku/WebView.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..59ddbb793e2fbcd77707e8bf2149da561e431ff6
+index 0000000000000000000000000000000000000000..a847a68c76340581a5c33f89f18b9e28fc11c083
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/WebView.cpp
-@@ -0,0 +1,4565 @@
+@@ -0,0 +1,4594 @@
 +/*
 + * Copyright (C) 2013 Intel Corporation. All rights reserved.
 + *
@@ -272624,6 +272642,15 @@ index 0000000000000000000000000000000000000000..59ddbb793e2fbcd77707e8bf2149da56
 +static void rememberNativeNavigationHaiku(WebViewStateHaiku& state, RefPtr<API::Navigation>&& navigation)
 +{
 +    state.nativeNavigationIdentifier = navigation ? std::optional { navigation->navigationID() } : std::nullopt;
++}
++
++// The load goes on under another identifier, the browser's or the page's as before.
++static void replaceNativeNavigationHaiku(WebViewStateHaiku& state, WebCore::NavigationIdentifier previous, WebCore::NavigationIdentifier next)
++{
++    if (state.nativeNavigationIdentifier == previous)
++        state.nativeNavigationIdentifier = next;
++    if (state.pageNavigationIdentifier == previous)
++        state.pageNavigationIdentifier = next;
 +}
 +
 +static void notifyCloseDecisionHaiku(const std::shared_ptr<WebViewStateHaiku>& state, bool approved)
@@ -273396,7 +273423,7 @@ index 0000000000000000000000000000000000000000..59ddbb793e2fbcd77707e8bf2149da56
 +                auto cleanURL = url;
 +                cleanURL.removeCredentials();
 +                message.AddString("url", makeUTF8CString(cleanURL.string()).legacyCStringPointer());
-+                message.AddString("source_url", makeUTF8CString(page.pageLoadState().activeURL().string()).legacyCStringPointer());
++                message.AddString("source_url", makeUTF8CString(page.pageLoadState().url().string()).legacyCStringPointer());
 +                message.AddString("committed_url", makeUTF8CString(page.pageLoadState().url().string()).legacyCStringPointer());
 +                message.AddBool("user_gesture", gesture);
 +                message.AddBool("trusted", gesture || clientNavigation);
@@ -273498,9 +273525,16 @@ index 0000000000000000000000000000000000000000..59ddbb793e2fbcd77707e8bf2149da56
 +                    // referrer with the redirector).
 +                    if (newRequest.url().host() != url.host() || !protocolHostAndPortAreEqual(newRequest.url(), url))
 +                        newRequest.clearHTTPReferrer();
-+                    RunLoop::mainSingleton().dispatch([weakPage = WeakPtr { page }, newRequest = WTF::move(newRequest)]() mutable {
-+                        if (RefPtr page = weakPage.get(); page && !page->isClosed())
-+                            page->loadRequest(WTF::move(newRequest));
++                    // Another address for a load the browser asked for is still
++                    // the browser's; for a page's, still the page's.
++                    auto previous = navigation ? std::optional { navigation->navigationID() } : std::nullopt;
++                    RunLoop::mainSingleton().dispatch([weakPage = WeakPtr { page }, weakState = m_state, previous, newRequest = WTF::move(newRequest)]() mutable {
++                        RefPtr page = weakPage.get();
++                        if (!page || page->isClosed())
++                            return;
++                        RefPtr navigation = page->loadRequest(WTF::move(newRequest));
++                        if (auto state = weakState.lock(); state && navigation && previous)
++                            replaceNativeNavigationHaiku(*state, *previous, navigation->navigationID());
 +                    });
 +                    return;
 +                }
@@ -273522,7 +273556,7 @@ index 0000000000000000000000000000000000000000..59ddbb793e2fbcd77707e8bf2149da56
 +                    cleanURL.removeCredentials();
 +                    message.AddString("url", makeUTF8CString(cleanURL.string()).legacyCStringPointer());
 +                    message.AddString("reason", reason.c_str());
-+                    message.AddString("source_url", makeUTF8CString(page.pageLoadState().activeURL().string()).legacyCStringPointer());
++                    message.AddString("source_url", makeUTF8CString(page.pageLoadState().url().string()).legacyCStringPointer());
 +                    message.AddBool("redirect", action->isRedirect());
 +                    message.AddBool("frame", !action->targetFrame()->isMainFrame());
 +                    sendToHostHaiku(state, message);
@@ -273551,6 +273585,11 @@ index 0000000000000000000000000000000000000000..59ddbb793e2fbcd77707e8bf2149da56
 +            // requested in the meantime. Page-initiated requests still count
 +            // here; provisional starts and document commits are also tracked.
 +            RefPtr navigation = action->mainFrameNavigation();
++            // WebKit asks for http by itself when https did not answer: the
++            // browser's load again if it was the browser's.
++            if (navigation && page.pageLoadState().httpFallbackInProgress() && state->load.identified && state->load.navigationIdentifier
++                && page.pageLoadState().pendingAPIRequest().navigationID == navigation->navigationID())
++                replaceNativeNavigationHaiku(*state, *state->load.navigationIdentifier, navigation->navigationID());
 +            if (!navigation || state->nativeNavigationIdentifier != navigation->navigationID())
 +                navigationChangedHaiku(state);
 +            trackLoadHaiku(state, navigation.get(), page);
@@ -274216,7 +274255,7 @@ index 0000000000000000000000000000000000000000..59ddbb793e2fbcd77707e8bf2149da56
 +            m_pageURL = { };
 +            if (auto state = m_state.lock()) {
 +                if (RefPtr client = state->client; client && client->page())
-+                    m_pageURL = client->page()->pageLoadState().activeURL();
++                    m_pageURL = client->page()->pageLoadState().url();
 +            }
 +        }
 +        completionHandler(WTF::move(decisions));
@@ -275400,7 +275439,7 @@ index 0000000000000000000000000000000000000000..59ddbb793e2fbcd77707e8bf2149da56
 +    BMessage message(B_WEBKIT_SCHEME_REGISTRATION);
 +    message.AddString("scheme", makeUTF8CString(scheme).legacyCStringPointer());
 +    message.AddString("url", makeUTF8CString(url.string()).legacyCStringPointer());
-+    message.AddString("source_url", makeUTF8CString(m_page->pageLoadState().activeURL().string()).legacyCStringPointer());
++    message.AddString("source_url", makeUTF8CString(m_page->pageLoadState().url().string()).legacyCStringPointer());
 +    message.AddBool("remove", remove);
 +    sendToHostHaiku(m_state, message);
 +}
@@ -275551,10 +275590,16 @@ index 0000000000000000000000000000000000000000..59ddbb793e2fbcd77707e8bf2149da56
 +    // stall would put another site's address over it. Those the browser
 +    // asked for (typed, bookmarks, history, reload) show theirs at once, as
 +    // in the GLib ports (webkitWebViewWillStartLoad).
-+    const bool browserLoad = !state.pendingAPIRequestURL().isNull()
-+        || (m_state->load.identified && m_state->nativeNavigationIdentifier
-+            && m_state->load.navigationIdentifier == m_state->nativeNavigationIdentifier);
-+    const URL& shownURL = state.isProvisional() && !browserLoad && state.unreachableURL().isEmpty() ? state.url() : state.activeURL();
++    // A request made through the same interface for a page's navigation
++    // (another address from the navigation filter, http after https,
++    // LoadURLForPage) is the page's.
++    const auto pendingNavigation = state.pendingAPIRequest().navigationID;
++    const bool requested = !state.pendingAPIRequestURL().isNull();
++    const auto shownNavigation = requested && pendingNavigation ? std::optional { *pendingNavigation }
++        : m_state->load.identified ? m_state->load.navigationIdentifier : std::nullopt;
++    const bool browserLoad = shownNavigation ? shownNavigation == m_state->nativeNavigationIdentifier
++        && shownNavigation != m_state->pageNavigationIdentifier : requested;
++    const URL& shownURL = (state.isProvisional() || requested) && !browserLoad && state.unreachableURL().isEmpty() ? state.url() : state.activeURL();
 +    message.AddString("url", makeUTF8CString(shownURL.string()).legacyCStringPointer());
 +    message.AddString("title", makeUTF8CString(state.title()).legacyCStringPointer());
 +    message.AddBool("loading", state.isLoading());
@@ -275789,6 +275834,8 @@ index 0000000000000000000000000000000000000000..59ddbb793e2fbcd77707e8bf2149da56
 +            m_state->load.sameDocumentIdentifier = fragmentDocument;
 +            m_state->load.sameDocumentURL = WTF::move(fragmentURL);
 +            rememberNativeNavigationHaiku(*m_state, WTF::move(navigation));
++            m_state->pageNavigationIdentifier = message.what == viewContinueCertificateHaiku || message.GetBool("forPage", false)
++                ? m_state->nativeNavigationIdentifier : std::nullopt;
 +            notifyState();
 +        }
 +        break;
@@ -275965,12 +276012,12 @@ index 0000000000000000000000000000000000000000..59ddbb793e2fbcd77707e8bf2149da56
 +            || message.FindBool("wrapSelection", &wrapSelection) != B_OK)
 +            break;
 +        String query = String::fromUTF8(bytes);
-+        auto searchURL = m_page->pageLoadState().activeURL();
++        auto searchURL = m_page->pageLoadState().url();
 +        auto reply = [state = m_state, identifier, query, searchURL](bool found, status_t error = B_OK) {
 +            if (state->closed || state->findRequestIdentifier != identifier)
 +                return;
 +            RefPtr client = state->client;
-+            if (!client || !client->page() || client->page()->pageLoadState().activeURL() != searchURL)
++            if (!client || !client->page() || client->page()->pageLoadState().url() != searchURL)
 +                return;
 +            if (error == B_OK && !client->page()->hasRunningProcess())
 +                error = B_NO_INIT;
@@ -278133,10 +278180,10 @@ index 0000000000000000000000000000000000000000..d8b3d80700d2f3b3ff7eba196a71052f
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/haiku/WebViewStateHaiku.h b/Source/WebKit/UIProcess/haiku/WebViewStateHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..9c4a02d115bd00e4a96af7de064462ebdc3dc90e
+index 0000000000000000000000000000000000000000..dc5c48d997bf3ccb44721b22013573bfc50479b4
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/WebViewStateHaiku.h
-@@ -0,0 +1,330 @@
+@@ -0,0 +1,333 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
@@ -278398,6 +278445,9 @@ index 0000000000000000000000000000000000000000..9c4a02d115bd00e4a96af7de064462eb
 +    // The policy callback for a native request is asynchronous. Its matching
 +    // identifier describes the request we already observed, not a new one.
 +    std::optional<WebCore::NavigationIdentifier> nativeNavigationIdentifier;
++    // The one of these the host asked for in place of a page's own load
++    // (BWebKitView::LoadURLForPage).
++    std::optional<WebCore::NavigationIdentifier> pageNavigationIdentifier;
 +    std::optional<WebCore::ScriptExecutionContextIdentifier> documentIdentifier;
 +    std::optional<WebCore::ScriptExecutionContextIdentifier> closeDocumentIdentifier;
 +    bool closeApprovalInvalidated { false };
