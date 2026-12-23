@@ -160587,7 +160587,7 @@ index 0000000000000000000000000000000000000000..7260fae707832a6aa88c00a5031e933d
 +
 +} // namespace WebKit
 diff --git a/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.cpp b/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.cpp
-index 51eba53bd94d83d4ce210d46f3224f5a2af06823..33a9b47c5e5b3ecbb12784dacc528b6115e5ddca 100644
+index 51eba53bd94d83d4ce210d46f3224f5a2af06823..fa66b89202914dc4c79d5663946a94d8fe196334 100644
 --- a/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.cpp
 +++ b/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.cpp
 @@ -29,13 +29,18 @@
@@ -161126,7 +161126,23 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..33a9b47c5e5b3ecbb12784dacc528b61
      g_output_stream_close(m_downloadOutputStream.get(), nullptr, nullptr);
      m_downloadOutputStream = nullptr;
  
-@@ -1472,6 +1828,25 @@ void NetworkDataTaskSoup::startingCallback(SoupMessage* soupMessage, NetworkData
+@@ -1382,11 +1738,15 @@ void NetworkDataTaskSoup::didFinishDownload()
+         return;
+     }
+ 
++#if !USE(SUMMIT)
++    // Summit records where a file came from itself: never for a private
++    // window's, and only if the user wants it (summit#787).
+     GRefPtr<GFileInfo> info = adoptGRef(g_file_info_new());
+     auto uri = makeUTF8CString(m_response.url().string());
+     g_file_info_set_attribute_string(info.get(), "metadata::download-uri", uri.legacyCStringPointer());
+     g_file_info_set_attribute_string(info.get(), "xattr::xdg.origin.url", uri.legacyCStringPointer());
+     g_file_set_attributes_async(m_downloadDestinationFile.get(), info.get(), G_FILE_QUERY_INFO_NONE, RunLoopSourcePriority::AsyncIONetwork, nullptr, nullptr, nullptr);
++#endif
+ 
+     clearRequest();
+     auto* download = protect(NetworkProcess::singleton())->downloadManager().download(*m_pendingDownloadID);
+@@ -1472,6 +1832,25 @@ void NetworkDataTaskSoup::startingCallback(SoupMessage* soupMessage, NetworkData
          return;
  
      ASSERT(task->m_soupMessage.get() == soupMessage);
@@ -161152,7 +161168,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..33a9b47c5e5b3ecbb12784dacc528b61
      task->didStartRequest();
  }
  
-@@ -1543,6 +1918,14 @@ void NetworkDataTaskSoup::restartedCallback(SoupMessage* soupMessage, NetworkDat
+@@ -1543,6 +1922,14 @@ void NetworkDataTaskSoup::restartedCallback(SoupMessage* soupMessage, NetworkDat
  
  void NetworkDataTaskSoup::didRestart()
  {
