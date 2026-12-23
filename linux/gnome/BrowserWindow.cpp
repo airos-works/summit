@@ -4011,7 +4011,7 @@ void BrowserWindow::showPasswordMenu()
     gtk_entry_get_icon_area(GTK_ENTRY(fAddress), GTK_ENTRY_ICON_SECONDARY, &area);
     gtk_popover_set_pointing_to(GTK_POPOVER(popover), &area);
     g_signal_connect(popover, "closed", G_CALLBACK(+[](GtkPopover* popover, gpointer) {
-        g_idle_add_once([](gpointer data) { gtk_widget_unparent(GTK_WIDGET(data)); }, popover);
+        g_idle_add_once([](gpointer data) { gtk_widget_unparent(GTK_WIDGET(data)); g_object_unref(data); }, g_object_ref(popover)); // its parent may go first
     }), nullptr);
     gtk_popover_popup(GTK_POPOVER(popover));
 }
@@ -5605,7 +5605,7 @@ bool BrowserWindow::showOptionMenu(Tab& tab, WebKitOptionMenu* menu, const WebKi
     g_signal_connect(popover, "closed", G_CALLBACK(+[](GtkPopover* popover, gpointer) {
         auto* menu = WEBKIT_OPTION_MENU(g_object_get_data(G_OBJECT(popover), "summit-menu"));
         webkit_option_menu_close(menu);
-        g_idle_add_once([](gpointer data) { gtk_widget_unparent(GTK_WIDGET(data)); }, popover);
+        g_idle_add_once([](gpointer data) { gtk_widget_unparent(GTK_WIDGET(data)); g_object_unref(data); }, g_object_ref(popover)); // its parent may go first
     }), nullptr);
     // The page closed the menu (the element went away).
     g_signal_connect_object(menu, "close", G_CALLBACK(gtk_popover_popdown), popover, G_CONNECT_SWAPPED);
@@ -5860,7 +5860,7 @@ GtkWidget* BrowserWindow::showMenu(GtkWidget* parent, GMenuModel* model, double 
     GdkRectangle at { static_cast<int>(x), static_cast<int>(y), 1, 1 };
     gtk_popover_set_pointing_to(GTK_POPOVER(popover), &at);
     g_signal_connect(popover, "closed", G_CALLBACK(+[](GtkPopover* popover, gpointer) {
-        g_idle_add_once([](gpointer data) { gtk_widget_unparent(GTK_WIDGET(data)); }, popover);
+        g_idle_add_once([](gpointer data) { gtk_widget_unparent(GTK_WIDGET(data)); g_object_unref(data); }, g_object_ref(popover)); // its parent may go first
     }), nullptr);
     gtk_popover_popup(GTK_POPOVER(popover));
     return popover;
@@ -6111,7 +6111,7 @@ void BrowserWindow::showNewTabMenu(GtkWidget* anchor, double x, double y)
     gtk_popover_set_pointing_to(GTK_POPOVER(popover), &point);
     g_signal_connect(popover, "closed", G_CALLBACK(+[](GtkWidget* popover, gpointer) {
         // After its item (if one was chosen) has run.
-        g_idle_add_once([](gpointer data) { gtk_widget_unparent(GTK_WIDGET(data)); }, popover);
+        g_idle_add_once([](gpointer data) { gtk_widget_unparent(GTK_WIDGET(data)); g_object_unref(data); }, g_object_ref(popover)); // its parent may go first
     }), nullptr);
     gtk_popover_popup(GTK_POPOVER(popover));
 }
