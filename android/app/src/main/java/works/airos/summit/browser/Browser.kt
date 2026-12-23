@@ -1275,7 +1275,10 @@ class Browser private constructor(private val appContext: Context) {
         // The error page of a failed load starts at the failed address; any other load ends the failure.
         val errorPage = tab.errorPageComing && url == tab.failedLoad
         if (errorPage) tab.errorPageComing = false
-        else tab.failedLoad = ""
+        else {
+          tab.failedLoad = ""
+          tab.offline = false
+        }
         if (textSelection?.tab === tab) textSelection?.end(clearPage = false)
         visitAwaitingTitle = 0L
         translation.invalidate(tab)
@@ -1564,6 +1567,16 @@ class Browser private constructor(private val appContext: Context) {
     val text = JSONObject(SummitCore.describeLoadFailure(kind, url, error.description))
     page.loadAlternateHtml(ErrorPage.html(text.optString("title"), text.optString("explanation")), url, url)
     tab.loading = false
+    // A form is not sent again by itself.
+    tab.offline = kind == "offline" && !tab.postPending
+  }
+
+  /** There is a network again: the pages that said "You're offline" load, as they promise. */
+  fun networkReturned() {
+    for (tab in tabs.filter { it.offline }) {
+      tab.offline = false
+      tab.page?.reload()
+    }
   }
 
   fun applySettings(tab: Tab) {

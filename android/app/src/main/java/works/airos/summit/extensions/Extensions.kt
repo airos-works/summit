@@ -1023,6 +1023,10 @@ class Extensions(private val context: Context, private val browser: Browser) {
     val main = android.os.Handler(android.os.Looper.getMainLooper())
     context.getSystemService(android.net.ConnectivityManager::class.java)?.registerDefaultNetworkCallback(
       object : android.net.ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: android.net.Network) {
+          // Its name servers are given just after this (onLinkPropertiesChanged).
+          main.postDelayed({ browser.networkReturned() }, 1000)
+        }
         override fun onLost(network: android.net.Network) {
           main.post { reapplyNetwork() }
         }
