@@ -1349,9 +1349,14 @@ What still keeps isolation opt-in:
   bilinear scaling of it into the page, one after the other. Those
   numbers are from before [direct frames](#webgl-frames-shown-without-the-renderer-708),
   which have not been measured on this phone yet.
-- Video: isolated UIDs cannot use Android's codec service, so isolated
-  renderers decode in software (CPU 217 % against 59 %). Decoding and
-  showing video in the GPU process is the fix.
+- Video (a 1080p30 file: CPU 217 % against 59 %). Files are already decoded in the
+  GPU process, with Android's codecs; showing them directly is still to
+  come. Until then each picture is copied three times on the CPU: into a
+  bitmap in the GPU process, into the page in the renderer, and into a
+  hardware buffer in the app. Media Source Extensions are still decoded in
+  software in the renderer, since isolated UIDs cannot use Android's codec
+  service. That decoder is to move to the GPU process; parsing the site's
+  containers stays in the renderer.
 - 2D canvas: Charts-chartjs spends 57 % of the renderer's main thread
   in Skia's software path filling and stroking; ordinary renderers
   draw it on the GPU. Only drawing canvases in the GPU process (WebKit's
