@@ -76,7 +76,9 @@ async function workerDraw() {
             worker.onmessage = event => resolve(event.data);
             worker.onerror = event => reject(new Error(event.message));
         });
-        check(value === '0,255,0,255,0', 'worker returned ' + value);
+        // Fingerprinting protection changes some of the pixels a page reads by one.
+        const got = value.split(',').map(Number);
+        check(got.length === 5 && [0, 255, 0, 255].every((v, i) => Math.abs(got[i] - v) <= 1) && got[4] === 0, 'worker returned ' + value);
     } finally {
         clearTimeout(timer);
         worker.terminate();
