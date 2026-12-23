@@ -69268,10 +69268,22 @@ index 6e63e89c1f1061f1817ac6ae2c353ff95b06e187..e662e57487e9592ac1e1c00429f9214a
      else
          types = GStreamerRegistryScanner().mimeTypeSet(GStreamerRegistryScanner::Configuration::Decoding);
 diff --git a/Source/WebCore/platform/graphics/gstreamer/GStreamerVideoFrameConverter.cpp b/Source/WebCore/platform/graphics/gstreamer/GStreamerVideoFrameConverter.cpp
-index 65c52787ad7b81e89a2c898127fa8407d529fa06..a073068300df07bc64af7560d7fd09b96ab7e2c8 100644
+index 65c52787ad7b81e89a2c898127fa8407d529fa06..d534098e0592bac14c6f84bc132d9633d2479ade 100644
 --- a/Source/WebCore/platform/graphics/gstreamer/GStreamerVideoFrameConverter.cpp
 +++ b/Source/WebCore/platform/graphics/gstreamer/GStreamerVideoFrameConverter.cpp
-@@ -133,13 +133,19 @@ GRefPtr<GstSample> GStreamerVideoFrameConverter::Pipeline::run(const GRefPtr<Gst
+@@ -106,6 +106,11 @@ GRefPtr<GstSample> GStreamerVideoFrameConverter::Pipeline::run(const GRefPtr<Gst
+         GRefPtr<GstCaps> outputCaps = adoptGRef(gst_caps_copy(destinationCaps));
+         gst_caps_set_features(outputCaps.get(), 0, gst_caps_features_new(GST_CAPS_FEATURE_MEMORY_GL_MEMORY, nullptr));
+         gst_caps_set_simple(outputCaps.get(), "format", G_TYPE_STRING, "RGBA", nullptr);
++#if USE(SUMMIT)
++        // The colours of the wanted picture are not those of this RGBA step: with
++        // a YUV range on it, videoconvert would take its full range for 16-235.
++        gst_structure_remove_fields(gst_caps_get_structure(outputCaps.get(), 0), "colorimetry", "chroma-site", nullptr);
++#endif
+         g_object_set(m_capsfilter.get(), "caps", outputCaps.get(), nullptr);
+     }
+ #endif
+@@ -133,13 +138,19 @@ GRefPtr<GstSample> GStreamerVideoFrameConverter::Pipeline::run(const GRefPtr<Gst
      gst_app_src_push_sample(GST_APP_SRC_CAST(m_src.get()), sample.get());
  
      GRefPtr bus = adoptGRef(gst_element_get_bus(m_pipeline.get()));
@@ -69879,6 +69891,84 @@ index 78a2665e718954c1011ae8630c761039fba6c35e..75843687b836376275adc348acd4071d
      if (!context) {
          GST_ERROR("No sharing GL context");
          return nullptr;
+diff --git a/Source/WebCore/platform/graphics/gstreamer/VideoEncoderGStreamer.cpp b/Source/WebCore/platform/graphics/gstreamer/VideoEncoderGStreamer.cpp
+index 1ba9ab8fb26c31e53ccd767d455079bf345afd63..2f3cce07922e659bef9c6ad0a863a0047a2fa06a 100644
+--- a/Source/WebCore/platform/graphics/gstreamer/VideoEncoderGStreamer.cpp
++++ b/Source/WebCore/platform/graphics/gstreamer/VideoEncoderGStreamer.cpp
+@@ -25,6 +25,7 @@
+ #include "GStreamerCommon.h"
+ #include "GStreamerElementHarness.h"
+ #include "GStreamerRegistryScanner.h"
++#include "GStreamerVideoFrameConverter.h"
+ #include "GUniquePtrGStreamer.h"
+ #include "VideoEncoderPrivateGStreamer.h"
+ #include "VideoFrameGStreamer.h"
+@@ -323,6 +324,49 @@ String GStreamerInternalVideoEncoder::initialize(const String& codecName)
+     return emptyString();
+ }
+ 
++#if USE(SUMMIT)
++static GRefPtr<GstSample> sampleInSystemMemory(GRefPtr<GstSample>&& sample)
++{
++    auto* caps = sample ? gst_sample_get_caps(sample.get()) : nullptr;
++    if (!caps || gst_caps_is_empty(caps) || gst_caps_is_any(caps))
++        return nullptr;
++
++    auto* features = gst_caps_get_features(caps, 0);
++    if (!features || gst_caps_features_is_equal(features, GST_CAPS_FEATURES_MEMORY_SYSTEM_MEMORY))
++        return WTF::move(sample);
++
++    auto* structure = gst_caps_get_structure(caps, 0);
++    auto width = gstStructureGet<int>(structure, "width"_s);
++    auto height = gstStructureGet<int>(structure, "height"_s);
++    if (!width || !height || *width <= 0 || *height <= 0)
++        return nullptr;
++
++    // The colours stay as they are declared. For RGB the matrix and range are the ones GStreamer takes
++    // for this size (BT.709 for HD), as in its own converter; so are all, if nothing is declared.
++    GstVideoInfo info;
++    gst_video_info_set_format(&info, GST_VIDEO_FORMAT_I420, *width, *height);
++    GstVideoColorimetry declared;
++    if (auto* string = gst_structure_get_string(structure, "colorimetry"); string && gst_video_colorimetry_from_string(&declared, string)) {
++        if (declared.matrix == GST_VIDEO_COLOR_MATRIX_RGB || declared.matrix == GST_VIDEO_COLOR_MATRIX_UNKNOWN) {
++            declared.matrix = info.colorimetry.matrix;
++            declared.range = info.colorimetry.range;
++        }
++        info.colorimetry = declared;
++    }
++    GUniquePtr<char> colorimetry(gst_video_colorimetry_to_string(&info.colorimetry));
++
++    GRefPtr outputCaps = adoptGRef(gst_caps_new_simple("video/x-raw", "format", G_TYPE_STRING, "I420", "width", G_TYPE_INT, *width, "height", G_TYPE_INT, *height, "colorimetry", G_TYPE_STRING, colorimetry.get(), nullptr));
++    for (auto* field : { "pixel-aspect-ratio", "framerate" }) {
++        if (auto* value = gst_structure_get_value(structure, field))
++            gst_caps_set_value(outputCaps.get(), field, value);
++    }
++    // The conversion has a time limit, which a busy machine can miss: once more, then the page is told.
++    if (auto converted = GStreamerVideoFrameConverter::singleton().convert(sample, outputCaps))
++        return converted;
++    return GStreamerVideoFrameConverter::singleton().convert(sample, outputCaps);
++}
++#endif
++
+ bool GStreamerInternalVideoEncoder::encode(VideoEncoder::RawFrame&& rawFrame, bool shouldGenerateKeyFrame)
+ {
+     if (!m_isInitialized) {
+@@ -343,6 +387,15 @@ bool GStreamerInternalVideoEncoder::encode(VideoEncoder::RawFrame&& rawFrame, bo
+     auto& gstVideoFrame = downcast<VideoFrameGStreamer>(rawFrame.frame.get());
+     GRefPtr sample = gstVideoFrame.sample();
+ 
++#if USE(SUMMIT)
++    // Pictures outside ordinary memory are converted first; a frame that has no picture is not encoded.
++    sample = sampleInSystemMemory(WTF::move(sample));
++    if (!sample) {
++        GST_WARNING_OBJECT(m_harness->element(), "The frame has no picture");
++        return false;
++    }
++#endif
++
+     auto orientation = webkitGstImageOrientationTag(gstVideoFrame.rotation(), gstVideoFrame.isMirrored());
+     if (orientation != m_orientation) {
+         auto orientationCString = makeUTF8CString(orientation);
 diff --git a/Source/WebCore/platform/graphics/gstreamer/VideoFrameGStreamer.cpp b/Source/WebCore/platform/graphics/gstreamer/VideoFrameGStreamer.cpp
 index 8ba95db09d94f7177bc0e19f5786832d1de6017c..78cb8ea3afcfb866e156165a57e1b3fd74dec0c9 100644
 --- a/Source/WebCore/platform/graphics/gstreamer/VideoFrameGStreamer.cpp
