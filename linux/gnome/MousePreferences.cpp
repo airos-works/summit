@@ -110,7 +110,7 @@ void AddMouseGroup(AdwPreferencesPage* page)
     // The engine's own (#718); without it the switch could do nothing.
     auto* scroll = adw_switch_row_new();
     adw_preferences_row_set_title(ADW_PREFERENCES_ROW(scroll), "Scroll by pressing the middle button on a page");
-    adw_action_row_set_subtitle(ADW_ACTION_ROW(scroll), "Follows the pointer until the next click. Links still open in a new tab, and text fields paste");
+    adw_action_row_set_subtitle(ADW_ACTION_ROW(scroll), "Follows the pointer until the next click. Links still open in a new tab, and text fields are left alone");
     adw_switch_row_set_active(ADW_SWITCH_ROW(scroll), Browser::shared().autoscrolls());
     gtk_widget_set_sensitive(scroll, Browser::canAutoscroll());
     g_signal_connect(scroll, "notify::active", G_CALLBACK(+[](AdwSwitchRow* row, GParamSpec*, gpointer) {

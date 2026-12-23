@@ -102,7 +102,7 @@ QGroupBox* mouseGroup(QWidget* parent)
     form->addRow(zoom);
     // The engine's own (#718); without it the box could do nothing.
     auto* scroll = new QCheckBox(QStringLiteral("Scroll by pressing the middle button on a page"), group);
-    scroll->setToolTip(QStringLiteral("Follows the pointer until the next click. Links still open in a new tab, and text fields paste."));
+    scroll->setToolTip(QStringLiteral("Follows the pointer until the next click. Links still open in a new tab, and text fields are left alone."));
     scroll->setChecked(Browser::shared().autoscrolls());
     scroll->setEnabled(Browser::canAutoscroll());
     QObject::connect(scroll, &QCheckBox::toggled, scroll, [](bool on) {

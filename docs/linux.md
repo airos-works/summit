@@ -226,6 +226,10 @@ hardware where the machine can:
   again on the same EGL fence. GPU painting waited on an image atlas once for
   each tile drawn from it, so after 1024 descriptors the web process hung
   (MotionMark Images, #687). The engine now waits once per context.
+- **Painting without a GPU**: OpenGL then runs on the CPU as well. Skia paints
+  the pages itself; only compositing goes through OpenGL. Each web process
+  has one GL context fewer and compiles fewer shaders (#753).
+  `WEBKIT_SKIA_ENABLE_CPU_RENDERING=0` paints through OpenGL.
 - **Video**: GStreamer, with the system's hardware decoders: VA-API (`va`
   elements: Intel, AMD), NVDEC (`nvcodec`, with NVIDIA's driver), V4L2 (ARM
   boards' stateful and stateless decoders). Decoded frames reach the
@@ -1130,8 +1134,8 @@ site's frame, which cannot be asked, the event goes to the frame as before.
 
 **Scroll by pressing the middle button on a page** (#718, the same group) is the
 engine's autoscroll ([scrolling.md](scrolling.md)). It is off until it is turned
-on, because the middle button pastes on Linux; text fields still paste. The switch
-is grey with an engine that does not have the feature `MiddleClickAutoscrollSummit`.
+on, as other Linux browsers have it. A press in a text field does not scroll (Summit
+does not paste the selection there yet). The switch is grey with an engine that does not have the feature `MiddleClickAutoscrollSummit`.
 
 ## Find and Replace, and the selection (#710, #740)
 

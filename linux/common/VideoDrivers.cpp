@@ -175,8 +175,13 @@ void ConfigureVideoForDisplay(WPEDisplay* display)
         g_message("Summit: the OpenH264 library is a stand-in that plays nothing (noopenh264): not used for H.264");
 
     WPEDRMDevice* device = display ? wpe_display_get_drm_device(display) : nullptr;
-    if (!device)
-        return; // pages are drawn on the CPU: the engine uses no DMA-BUFs for video
+    if (!device) {
+        // No GPU: OpenGL runs on the CPU too. Pages are painted by Skia
+        // itself, not through it (VideoDrivers.h). The engine uses no
+        // DMA-BUFs for video.
+        g_setenv("WEBKIT_SKIA_ENABLE_CPU_RENDERING", "1", FALSE);
+        return;
+    }
     const char* node = wpe_drm_device_get_render_node(device);
     if (!node)
         node = wpe_drm_device_get_primary_node(device);
