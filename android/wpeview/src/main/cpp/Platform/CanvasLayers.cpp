@@ -74,6 +74,18 @@ CanvasLayers::ReplacedFrame CanvasLayers::remove(Layer& layer, ASurfaceTransacti
     return replaced;
 }
 
+// ASurfaceTransaction_setGeometry() cuts a target that starts above or left of its parent to what is inside, and scales
+// the whole source into that: a canvas scrolled half out of the page was squeezed.
+static void setGeometry(ASurfaceTransaction* transaction, ASurfaceControl* surfaceControl, int32_t width,
+    int32_t height, const SummitDirectCanvas& canvas, int32_t transform)
+{
+    ASurfaceTransaction_setCrop(transaction, surfaceControl, ARect {0, 0, width, height});
+    ASurfaceTransaction_setBufferTransform(transaction, surfaceControl, transform);
+    ASurfaceTransaction_setPosition(transaction, surfaceControl, canvas.x, canvas.y);
+    ASurfaceTransaction_setScale(transaction, surfaceControl, static_cast<float>(canvas.displayWidth) / width,
+        static_cast<float>(canvas.displayHeight) / height);
+}
+
 std::vector<CanvasLayers::ReplacedFrame> CanvasLayers::clear(ASurfaceTransaction* transaction)
 {
     std::vector<ReplacedFrame> replaced;
@@ -113,10 +125,9 @@ std::vector<CanvasLayers::ReplacedFrame> CanvasLayers::update(
             }
         }
 
-        const ARect target {canvas.x, canvas.y, canvas.x + canvas.displayWidth, canvas.y + canvas.displayHeight};
         ASurfaceTransaction_setZOrder(transaction, layer.canvas, (2 * (i - count)) + 1);
         // GL draws from the bottom up.
-        ASurfaceTransaction_setGeometry(transaction, layer.canvas, ARect {0, 0, canvas.width, canvas.height}, target,
+        setGeometry(transaction, layer.canvas, canvas.width, canvas.height, canvas,
             ANATIVEWINDOW_TRANSFORM_MIRROR_VERTICAL);
         ASurfaceTransaction_setBufferTransparency(transaction, layer.canvas,
             canvas.isOpaque ? ASURFACE_TRANSACTION_TRANSPARENCY_OPAQUE
@@ -140,8 +151,8 @@ std::vector<CanvasLayers::ReplacedFrame> CanvasLayers::update(
                 AHardwareBuffer_Desc desc {};
                 AHardwareBuffer_describe(canvas.backdrop, &desc);
                 ASurfaceTransaction_setZOrder(transaction, layer.backdrop, 2 * (i - count));
-                ASurfaceTransaction_setGeometry(transaction, layer.backdrop,
-                    ARect {0, 0, static_cast<int32_t>(desc.width), static_cast<int32_t>(desc.height)}, target, 0);
+                setGeometry(transaction, layer.backdrop, static_cast<int32_t>(desc.width),
+                    static_cast<int32_t>(desc.height), canvas, ANATIVEWINDOW_TRANSFORM_IDENTITY);
                 if (isNew || layer.backdropSerial != canvas.backdropSerial)
                     ASurfaceTransaction_setBuffer(transaction, layer.backdrop, canvas.backdrop, -1);
                 layer.backdropSerial = canvas.backdropSerial;
