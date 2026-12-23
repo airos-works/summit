@@ -159199,7 +159199,7 @@ index 3669a3571a0efe7a23e10880ab82c18c66bcced9..76e5e4cc20551b1ff5465f204453eee9
      if (metaData.headerHash != computeSHA1(headerData, salt)) {
          LOG(NetworkCacheStorage, "(NetworkProcess) header checksum mismatch");
 diff --git a/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.cpp b/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.cpp
-index 691ab383bf1f6e6341bbb2e6f38c1be6a969dd85..99377358ee6c3bf3f242562afedb010ad5dfca02 100644
+index 691ab383bf1f6e6341bbb2e6f38c1be6a969dd85..87445d5f573d4b3f49e9acf2dfb779fb9ce1873b 100644
 --- a/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.cpp
 +++ b/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.cpp
 @@ -35,12 +35,34 @@
@@ -159489,7 +159489,7 @@ index 691ab383bf1f6e6341bbb2e6f38c1be6a969dd85..99377358ee6c3bf3f242562afedb010a
 +        asks = asks && !m_preconnectOnlyHaiku;
 +#endif
 +        if (asks)
-+            tryProxyAuthentication(AuthenticationChallenge(receivedResponse, 0, m_response), true);
++            tryProxyAuthentication(AuthenticationChallenge(receivedResponse, m_proxyAuthFailureCount++, m_response), true);
 +        else
 +            failForRefusedTunnel();
 +        return;
@@ -159538,7 +159538,13 @@ index 691ab383bf1f6e6341bbb2e6f38c1be6a969dd85..99377358ee6c3bf3f242562afedb010a
      if (m_response.isUnauthorized() && receivedResponse.availableHttpAuth) {
          tryHttpAuthentication(AuthenticationChallenge(receivedResponse, m_authFailureCount, m_response));
          m_authFailureCount++;
-@@ -184,6 +415,15 @@ void NetworkDataTaskCurl::curlDidReceiveResponse(CurlRequest& request, CurlRespo
+@@ -180,10 +411,20 @@ void NetworkDataTaskCurl::curlDidReceiveResponse(CurlRequest& request, CurlRespo
+     }
+ 
+     if (m_response.isProxyAuthenticationRequired() && receivedResponse.availableProxyAuth) {
+-        tryProxyAuthentication(AuthenticationChallenge(receivedResponse, 0, m_response));
++        // A saved password that the proxy refused must not be sent again and again.
++        tryProxyAuthentication(AuthenticationChallenge(receivedResponse, m_proxyAuthFailureCount++, m_response));
          return;
      }
  
@@ -159554,7 +159560,7 @@ index 691ab383bf1f6e6341bbb2e6f38c1be6a969dd85..99377358ee6c3bf3f242562afedb010a
      invokeDidReceiveResponse();
  }
  
-@@ -193,6 +433,15 @@ void NetworkDataTaskCurl::curlDidReceiveData(CurlRequest&, Ref<SharedBuffer>&& b
+@@ -193,6 +434,15 @@ void NetworkDataTaskCurl::curlDidReceiveData(CurlRequest&, Ref<SharedBuffer>&& b
      if (state() == State::Canceling || state() == State::Completed || (!m_client && !isDownload()))
          return;
  
@@ -159570,7 +159576,7 @@ index 691ab383bf1f6e6341bbb2e6f38c1be6a969dd85..99377358ee6c3bf3f242562afedb010a
      if (isDownload()) {
          auto* download = protect(NetworkProcess::singleton())->downloadManager().download(*m_pendingDownloadID);
          RELEASE_ASSERT(download);
-@@ -218,6 +467,15 @@ void NetworkDataTaskCurl::curlDidComplete(CurlRequest&, NetworkLoadMetrics&& net
+@@ -218,6 +468,15 @@ void NetworkDataTaskCurl::curlDidComplete(CurlRequest&, NetworkLoadMetrics&& net
      if (state() == State::Canceling || state() == State::Completed || (!m_client && !isDownload()))
          return;
  
@@ -159586,7 +159592,7 @@ index 691ab383bf1f6e6341bbb2e6f38c1be6a969dd85..99377358ee6c3bf3f242562afedb010a
      if (isDownload()) {
          auto* download = protect(NetworkProcess::singleton())->downloadManager().download(*m_pendingDownloadID);
          RELEASE_ASSERT(download);
-@@ -236,13 +494,51 @@ void NetworkDataTaskCurl::curlDidFailWithError(CurlRequest& request, ResourceErr
+@@ -236,13 +495,51 @@ void NetworkDataTaskCurl::curlDidFailWithError(CurlRequest& request, ResourceErr
      if (state() == State::Canceling || state() == State::Completed || (!m_client && !isDownload()))
          return;
  
@@ -159639,7 +159645,7 @@ index 691ab383bf1f6e6341bbb2e6f38c1be6a969dd85..99377358ee6c3bf3f242562afedb010a
          if (m_client)
              m_client->didCompleteWithError(resourceError);
          else {
-@@ -256,22 +552,6 @@ void NetworkDataTaskCurl::curlDidFailWithError(CurlRequest& request, ResourceErr
+@@ -256,22 +553,6 @@ void NetworkDataTaskCurl::curlDidFailWithError(CurlRequest& request, ResourceErr
      m_client->didCompleteWithError(resourceError);
  }
  
@@ -159662,7 +159668,7 @@ index 691ab383bf1f6e6341bbb2e6f38c1be6a969dd85..99377358ee6c3bf3f242562afedb010a
  bool NetworkDataTaskCurl::shouldRedirectAsGET(const ResourceRequest& request, bool crossOrigin)
  {
      if (request.httpMethod() == "GET"_s || request.httpMethod() == "HEAD"_s)
-@@ -295,11 +575,23 @@ bool NetworkDataTaskCurl::shouldRedirectAsGET(const ResourceRequest& request, bo
+@@ -295,11 +576,23 @@ bool NetworkDataTaskCurl::shouldRedirectAsGET(const ResourceRequest& request, bo
  void NetworkDataTaskCurl::invokeDidReceiveResponse()
  {
      didReceiveResponse(ResourceResponse(m_response), NegotiatedLegacyTLS::No, PrivateRelayed::No, std::nullopt, [this, protectedThis = Ref { *this }](PolicyAction policyAction) {
@@ -159686,7 +159692,7 @@ index 691ab383bf1f6e6341bbb2e6f38c1be6a969dd85..99377358ee6c3bf3f242562afedb010a
              if (m_curlRequest)
                  m_curlRequest->completeDidReceiveResponse();
              break;
-@@ -307,6 +599,30 @@ void NetworkDataTaskCurl::invokeDidReceiveResponse()
+@@ -307,6 +600,30 @@ void NetworkDataTaskCurl::invokeDidReceiveResponse()
              invalidateAndCancel();
              break;
          case PolicyAction::Download: {
@@ -159717,7 +159723,7 @@ index 691ab383bf1f6e6341bbb2e6f38c1be6a969dd85..99377358ee6c3bf3f242562afedb010a
              m_downloadDestinationFile = FileSystem::openFile(m_pendingDownloadLocation.impl(), FileSystem::FileOpenMode::Truncate, FileSystem::FileAccessPermission::All, { }, !m_allowOverwriteDownload);
              if (!m_downloadDestinationFile) {
                  if (m_client)
-@@ -319,6 +635,23 @@ void NetworkDataTaskCurl::invokeDidReceiveResponse()
+@@ -319,6 +636,23 @@ void NetworkDataTaskCurl::invokeDidReceiveResponse()
              Ref download = Download::create(downloadManager, *m_pendingDownloadID, *this, *m_session, suggestedFilename());
              downloadManager->dataTaskBecameDownloadTask(*m_pendingDownloadID, download.copyRef());
              download->didCreateDestination(m_pendingDownloadLocation);
@@ -159741,7 +159747,7 @@ index 691ab383bf1f6e6341bbb2e6f38c1be6a969dd85..99377358ee6c3bf3f242562afedb010a
              if (m_curlRequest)
                  m_curlRequest->completeDidReceiveResponse();
              break;
-@@ -330,6 +663,118 @@ void NetworkDataTaskCurl::invokeDidReceiveResponse()
+@@ -330,6 +664,118 @@ void NetworkDataTaskCurl::invokeDidReceiveResponse()
      });
  }
  
@@ -159860,7 +159866,7 @@ index 691ab383bf1f6e6341bbb2e6f38c1be6a969dd85..99377358ee6c3bf3f242562afedb010a
  void NetworkDataTaskCurl::willPerformHTTPRedirection()
  {
      static const int maxRedirects = 20;
-@@ -346,6 +791,12 @@ void NetworkDataTaskCurl::willPerformHTTPRedirection()
+@@ -346,6 +792,12 @@ void NetworkDataTaskCurl::willPerformHTTPRedirection()
      }
  
      ResourceRequest request = m_firstRequest;
@@ -159873,7 +159879,7 @@ index 691ab383bf1f6e6341bbb2e6f38c1be6a969dd85..99377358ee6c3bf3f242562afedb010a
      if (!redirectedURL.hasFragmentIdentifier() && request.url().hasFragmentIdentifier())
          redirectedURL.setFragmentIdentifier(request.url().fragmentIdentifier());
      request.setURL(WTF::move(redirectedURL));
-@@ -402,6 +853,14 @@ void NetworkDataTaskCurl::willPerformHTTPRedirection()
+@@ -402,6 +854,14 @@ void NetworkDataTaskCurl::willPerformHTTPRedirection()
          if (m_curlRequest)
              m_curlRequest->cancel();
  
@@ -159888,7 +159894,7 @@ index 691ab383bf1f6e6341bbb2e6f38c1be6a969dd85..99377358ee6c3bf3f242562afedb010a
          auto requestCopy = newRequest;
          restrictRequestReferrerToOriginIfNeeded(requestCopy);
          m_curlRequest = createCurlRequest(WTF::move(requestCopy));
-@@ -409,6 +868,7 @@ void NetworkDataTaskCurl::willPerformHTTPRedirection()
+@@ -409,6 +869,7 @@ void NetworkDataTaskCurl::willPerformHTTPRedirection()
              m_curlRequest->setUserPass(m_initialCredential.user(), m_initialCredential.password());
              m_curlRequest->setAuthenticationScheme(ProtectionSpace::AuthenticationScheme::HTTPBasic);
          }
@@ -159896,7 +159902,7 @@ index 691ab383bf1f6e6341bbb2e6f38c1be6a969dd85..99377358ee6c3bf3f242562afedb010a
  
          if (m_state != State::Suspended) {
              m_state = State::Suspended;
-@@ -476,9 +936,16 @@ void NetworkDataTaskCurl::tryHttpAuthentication(AuthenticationChallenge&& challe
+@@ -476,9 +937,16 @@ void NetworkDataTaskCurl::tryHttpAuthentication(AuthenticationChallenge&& challe
      });
  }
  
@@ -159915,7 +159921,7 @@ index 691ab383bf1f6e6341bbb2e6f38c1be6a969dd85..99377358ee6c3bf3f242562afedb010a
          if (m_state == State::Canceling || m_state == State::Completed)
              return;
  
-@@ -489,18 +956,50 @@ void NetworkDataTaskCurl::tryProxyAuthentication(WebCore::AuthenticationChalleng
+@@ -489,18 +957,50 @@ void NetworkDataTaskCurl::tryProxyAuthentication(WebCore::AuthenticationChalleng
          }
  
          if (disposition == AuthenticationChallengeDisposition::UseCredential && !credential.isEmpty()) {
@@ -159968,7 +159974,7 @@ index 691ab383bf1f6e6341bbb2e6f38c1be6a969dd85..99377358ee6c3bf3f242562afedb010a
  void NetworkDataTaskCurl::tryServerTrustEvaluation(AuthenticationChallenge&& challenge)
  {
      m_client->didReceiveChallenge(AuthenticationChallenge(challenge), NegotiatedLegacyTLS::No, [this, protectedThis = Ref { *this }, challenge](AuthenticationChallengeDisposition disposition, const Credential& credential) {
-@@ -523,14 +1022,40 @@ void NetworkDataTaskCurl::restartWithCredential(const ProtectionSpace& protectio
+@@ -523,14 +1023,40 @@ void NetworkDataTaskCurl::restartWithCredential(const ProtectionSpace& protectio
      ASSERT(m_curlRequest);
  
      auto previousRequest = m_curlRequest->resourceRequest();
@@ -160009,7 +160015,7 @@ index 691ab383bf1f6e6341bbb2e6f38c1be6a969dd85..99377358ee6c3bf3f242562afedb010a
  
      if (m_state != State::Suspended) {
          m_state = State::Suspended;
-@@ -538,11 +1063,72 @@ void NetworkDataTaskCurl::restartWithCredential(const ProtectionSpace& protectio
+@@ -538,11 +1064,72 @@ void NetworkDataTaskCurl::restartWithCredential(const ProtectionSpace& protectio
      }
  }
  
@@ -160083,7 +160089,7 @@ index 691ab383bf1f6e6341bbb2e6f38c1be6a969dd85..99377358ee6c3bf3f242562afedb010a
          if (!cookieHeaderField.isEmpty())
              request.addHTTPHeaderField(HTTPHeaderName::Cookie, cookieHeaderField);
      }
-@@ -552,14 +1138,79 @@ void NetworkDataTaskCurl::handleCookieHeaders(const WebCore::ResourceRequest& re
+@@ -552,14 +1139,79 @@ void NetworkDataTaskCurl::handleCookieHeaders(const WebCore::ResourceRequest& re
  {
      static constexpr auto setCookieHeader = "set-cookie: "_s;
  
@@ -160163,7 +160169,7 @@ index 691ab383bf1f6e6341bbb2e6f38c1be6a969dd85..99377358ee6c3bf3f242562afedb010a
  }
  
  void NetworkDataTaskCurl::blockCookies()
-@@ -572,12 +1223,22 @@ void NetworkDataTaskCurl::unblockCookies()
+@@ -572,12 +1224,22 @@ void NetworkDataTaskCurl::unblockCookies()
      m_blockingCookies = false;
  }
  
@@ -160188,7 +160194,7 @@ index 691ab383bf1f6e6341bbb2e6f38c1be6a969dd85..99377358ee6c3bf3f242562afedb010a
      if (shouldBlockCookies)
          return true;
 diff --git a/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.h b/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.h
-index 34a4d1cd69624e0f86025f8ee86667dffd0646dc..d4414163161beec90d6f806ea8cffb60d3bc27f5 100644
+index 34a4d1cd69624e0f86025f8ee86667dffd0646dc..100ab0528c273e0df03886299744a3fba75c856a 100644
 --- a/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.h
 +++ b/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.h
 @@ -32,6 +32,11 @@
@@ -160276,7 +160282,13 @@ index 34a4d1cd69624e0f86025f8ee86667dffd0646dc..d4414163161beec90d6f806ea8cffb60
      const RefPtr<WebCore::SecurityOrigin> m_sourceOrigin;
  
      State m_state { State::Suspended };
-@@ -115,6 +151,25 @@ private:
+@@ -110,11 +146,31 @@ private:
+     WebCore::ResourceResponse m_response;
+     unsigned m_redirectCount { 0 };
+     unsigned m_authFailureCount { 0 };
++    unsigned m_proxyAuthFailureCount { 0 };
+ 
+     bool m_allowOverwriteDownload { false };
      FileSystem::FileHandle m_downloadDestinationFile;
  
      bool m_blockingCookies { false };
