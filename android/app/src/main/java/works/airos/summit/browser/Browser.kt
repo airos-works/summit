@@ -178,6 +178,11 @@ class Browser private constructor(private val appContext: Context) {
 
   val savedDetails = SavedDetails(this)
   val signIns = HttpSignIns(this)
+  val externalLinks = ExternalLinks(this)
+  internal val packages get() = appContext.packageManager
+  internal val ownPackage: String get() = appContext.packageName
+  internal fun startApp(intent: android.content.Intent) = appContext.startActivity(intent)
+  internal fun toast(text: String, length: Int) = android.widget.Toast.makeText(appContext, text, length).show()
   /** When the person last touched the window or pressed a key (uptime). */
   internal var lastInput = 0L
   val downloads = Downloads(appContext)
@@ -1084,6 +1089,7 @@ class Browser private constructor(private val appContext: Context) {
 
   fun navigateResolved(target: Tab, resolved: String) {
     if ((target !in tabs && target !== preview) || resolved.isEmpty()) return
+    if (externalLinks.entered(target, resolved)) return
     if (target.visit != null && OffTheRecordNative.visitSite(resolved) != target.visit.site)
       return leaveVisit(target, resolved)
     // #529: link tracking protection and HTTPS-Only for the addresses Summit loads itself.
@@ -1311,6 +1317,7 @@ class Browser private constructor(private val appContext: Context) {
         tab.appLoad = false
         tab.arriving = url
         signIns.started(tab)
+        externalLinks.started(tab)
         reader.pageStarted(tab, url)
         contentBlocker.pageStarted(tab, url)
         // Block scripts (#529) also for loads not asked about: back, forward, reload.
@@ -1383,6 +1390,7 @@ class Browser private constructor(private val appContext: Context) {
           torPageAction(tab, url)
           return true
         }
+        if (externalLinks.handsOn(tab, url, request.isForMainFrame, request.hasGesture())) return true
         if (request.isForMainFrame && request.isLinkClick && !request.isRedirect
           && (linkRules.openFromPage(tab, url) || switchToOpenTab(url, tab))) return true
         // #529: the HTTPS-Only page's link, bounce tracking, link tracking protection, HTTPS-Only, Block scripts.
@@ -1962,6 +1970,7 @@ class Browser private constructor(private val appContext: Context) {
     works.airos.summit.core.SignIns.cancel(page.engineHandle)
     permissionPrompts.removeAll { it.tab === tab }
     signIns.closed(tab)
+    externalLinks.closed(tab)
     contentBlocker.pageClosed(extensions.pageIdOf(tab))
     tab.stoppedRequests = 0
     if (keepState) tab.state = tab.pageState()

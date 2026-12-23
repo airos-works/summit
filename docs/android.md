@@ -623,6 +623,17 @@ profile format matches the compiler's.
   another touch or key. A name and password in an address only fill in the
   question of that very server. Nothing is saved: the engine keeps an answer
   until Summit ends, private and Tor tabs for themselves.
+- **Links for other apps** (#815, `browser/ExternalLinks.kt`,
+  `ui/ExternalLinkDialog.kt`). `mailto:`, `tel:`, a meeting's link and
+  Android's `intent:` links open another app after a question that names the
+  site and the app, with the rules and words of `src/core/ExternalLinks.h`.
+  **Always allow** holds for that site and kind of link, only after a tap; it
+  is in **Settings › Site permissions**, and private and Tor tabs do not offer
+  it. A page that tries by itself gets one question. Only apps that say they
+  open links from web pages are found (`BROWSABLE`). Of an `intent:` link
+  (`src/core/AndroidIntent.h`) Summit takes the address, the app's package and
+  the web page to load when no app opens it, nothing else: not which part of
+  an app, not an action, extras or another intent.
 - **Containers and profiles** (#548). In the page menu choose **New
   Container Tab…**, or hold a link and choose **Open in container…**.
   Personal, Work, Banking and Shopping each have their own cookies, storage,

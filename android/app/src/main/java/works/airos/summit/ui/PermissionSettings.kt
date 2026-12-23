@@ -104,7 +104,16 @@ private fun sitePermissionEntries(): List<SitePermissionEntry> {
   val list = org.json.JSONArray(SummitCore.sitePermissions())
   return (0 until list.length()).map { list.getJSONObject(it) }
     .map { SitePermissionEntry(it.getString("permission"), it.getString("origin"), it.getBoolean("allowed"), it.optLong("until")) }
-    .filter { it.permission in permissionNames }
+    .filter { it.permission in permissionNames || it.permission.startsWith(OPENS) }
+}
+
+/** Links of a scheme that a site opens in other apps without a question (#815). */
+private const val OPENS = "opens:"
+
+private fun setAnswer(browser: Browser, entry: SitePermissionEntry, answer: String) {
+  if (entry.permission.startsWith(OPENS)) return browser.externalLinks.forget(entry.permission.removePrefix(OPENS), entry.origin)
+  PermissionsNative.setAnswer(entry.permission, entry.origin, answer, if (answer.isEmpty()) 0 else entry.until)
+  Permissions.get(browser).forget(entry.permission, entry.origin)
 }
 
 private fun untilText(until: Long): String =
@@ -120,8 +129,7 @@ private fun untilText(until: Long): String =
 fun SitePermissionsScreen(browser: Browser, onDone: () -> Unit) {
   var entries by remember { mutableStateOf(sitePermissionEntries()) }
   fun change(entry: SitePermissionEntry, answer: String) {
-    PermissionsNative.setAnswer(entry.permission, entry.origin, answer, entry.until)
-    Permissions.get(browser).forget(entry.permission, entry.origin)
+    setAnswer(browser, entry, answer)
     SummitCore.save()
     entries = sitePermissionEntries()
   }
@@ -138,7 +146,8 @@ fun SitePermissionsScreen(browser: Browser, onDone: () -> Unit) {
           color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp))
       }
       val byPermission = entries.groupBy { it.permission }
-      for ((permission, name) in permissionNames) {
+      val opens = byPermission.keys.filter { it.startsWith(OPENS) }.sorted().associateWith { "Open ${it.removePrefix(OPENS)}: links in other apps" }
+      for ((permission, name) in permissionNames + opens) {
         val answers = byPermission[permission] ?: continue
         Text(name, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary,
           modifier = Modifier.padding(start = 16.dp, top = 12.dp))
@@ -149,7 +158,8 @@ fun SitePermissionsScreen(browser: Browser, onDone: () -> Unit) {
               Text((if (entry.allowed) "Allowed" else "Blocked") + untilText(entry.until),
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            TextButton(onClick = { change(entry, if (entry.allowed) "deny" else "allow") }) {
+            // Without its answer such a site asks: there is no lasting no.
+            if (permission !in opens) TextButton(onClick = { change(entry, if (entry.allowed) "deny" else "allow") }) {
               Text(if (entry.allowed) "Block" else "Allow")
             }
             TextButton(onClick = { change(entry, "") }) { Text("Remove") }
@@ -158,10 +168,7 @@ fun SitePermissionsScreen(browser: Browser, onDone: () -> Unit) {
       }
       if (entries.isNotEmpty()) {
         TextButton(onClick = {
-          for (entry in entries) {
-            PermissionsNative.setAnswer(entry.permission, entry.origin, "", 0)
-            Permissions.get(browser).forget(entry.permission, entry.origin)
-          }
+          for (entry in entries) setAnswer(browser, entry, "")
           SummitCore.save()
           entries = sitePermissionEntries()
         }, modifier = Modifier.padding(8.dp)) { Text("Remove All") }

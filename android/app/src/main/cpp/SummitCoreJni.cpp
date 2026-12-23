@@ -1175,6 +1175,10 @@ SUMMIT_JNI(jstring, sitePermissions)(JNIEnv* env, jclass)
         for (const auto& [origin, allowed] : origins)
             list.push_back({{"permission", permission}, {"origin", origin}, {"allowed", allowed},
                 {"until", gProfile.SitePermissionUntil(permission, origin)}});
+    // Sites that may open links in other apps (#815), with the rest.
+    for (const auto& [scheme, origins] : gProfile.externalApplications)
+        for (const auto& origin : origins)
+            list.push_back({{"permission", "opens:" + scheme}, {"origin", origin}, {"allowed", true}, {"until", 0}});
     return ToJava(env, list.dump());
 }
 

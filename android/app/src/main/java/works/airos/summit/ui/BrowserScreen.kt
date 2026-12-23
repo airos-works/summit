@@ -215,7 +215,7 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
   // and a gesture that starts on the page while they move must reach it directly, with the page's place fixed for
   // the gesture (MainActivity.dispatchTouchEvent): through Compose it would see their movement as the finger's.
   val uncovered = panel == Panel.Page && !menuOpen && !editing && !browser.shieldPanel && tab != null && !tab.crashed &&
-    browser.contextMenu == null && browser.permissionPrompt == null && browser.signIns.question == null && browser.savedDetails.pending == null &&
+    browser.contextMenu == null && browser.permissionPrompt == null && browser.signIns.question == null && browser.externalLinks.question == null && browser.savedDetails.pending == null &&
     browser.textSelection == null && !showsStartPage(tab)
   SideEffect { browser.pageUncovered = uncovered }
 
@@ -441,6 +441,7 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
         }
         browser.permissionPrompt?.let { PermissionPromptDialog(browser, it) }
           ?: browser.signIns.question?.takeIf { panel == Panel.Page && preview == null }?.let { HttpSignInDialog(browser, it) }
+          ?: browser.externalLinks.question?.takeIf { panel == Panel.Page && preview == null }?.let { ExternalLinkDialog(browser, it) }
         works.airos.summit.core.SignIns.pending?.let {
           PasskeyDialog(browser, it, panel == Panel.Page && tab?.page?.engineHandle == it.view)
         }
@@ -1322,17 +1323,20 @@ private fun PageContextMenu(browser: Browser, request: Browser.ContextMenu) {
   val actions = buildList<Pair<String, () -> Unit>> {
     if (menu.linkUrl.isNotEmpty()) {
       val url = menu.linkUrl
-      add("Open in new tab" to { browser.newTab(url, private = tab.private, select = false, after = tab, tor = tab.tor); Unit })
+      // Another app's link (#815) is no page: it has no tab of its own, and nothing to download.
+      val page = !browser.externalLinks.isOne(url)
+      if (!page) add("Open in another app" to { browser.externalLinks.chosen(tab, url) })
+      if (page) add("Open in new tab" to { browser.newTab(url, private = tab.private, select = false, after = tab, tor = tab.tor); Unit })
       if (browser.previewTarget(tab, url).isNotEmpty()) add("Preview Link" to { browser.previewLink(tab, url) })
-      if (!tab.private) add("Open in private tab" to { browser.newTab(url, private = true, select = true); Unit })
-      if (!tab.tor && browser.torAvailable) add("Open in Tor tab" to { browser.newTorTab(url); Unit })
+      if (page && !tab.private) add("Open in private tab" to { browser.newTab(url, private = true, select = true); Unit })
+      if (page && !tab.tor && browser.torAvailable) add("Open in Tor tab" to { browser.newTorTab(url); Unit })
       add("Copy link" to { copy("Link", url) })
       // #529: without its tracking parameters, as Firefox's Copy Clean Link; Share sends the clean link too.
       val clean = browser.privacy.cleanLink(url)
       if (clean != url) add("Copy clean link" to { copy("Link", clean) })
       if (menu.linkText.isNotBlank()) add("Copy link text" to { copy("Link text", menu.linkText.trim()) })
       add("Share link" to { share(clean) })
-      add("Download link" to { browser.downloadFromPage(tab, url) })
+      if (page) add("Download link" to { browser.downloadFromPage(tab, url) })
     }
     if (menu.imageUrl.isNotEmpty()) {
       val url = menu.imageUrl
