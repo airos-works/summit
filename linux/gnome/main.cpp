@@ -3,6 +3,7 @@
 // (GApplication's D-Bus uniqueness).
 #include "../common/Profiler.h"
 #include "../common/StartGuard.h"
+#include "../common/SessionEnd.h"
 #include "../common/DefaultBrowser.h"
 #include "../common/Extensions.h"
 #include "BrowserWindow.h"
@@ -21,6 +22,7 @@
 #include <string>
 
 using summit::desktop::Browser;
+using summit::desktop::FollowSessionEnd;
 using summit::gnome::BrowserWindow;
 
 namespace {
@@ -986,6 +988,10 @@ int main(int argc, char** argv)
             return G_SOURCE_CONTINUE;
         }, application);
     }
+    // GNOME closes the display before that signal comes (#842).
+    g_signal_connect(application, "startup", G_CALLBACK(+[](GApplication* application, gpointer) {
+        FollowSessionEnd([application] { Quit(application); });
+    }), nullptr);
     int status = g_application_run(G_APPLICATION(application), argc, argv);
     g_object_unref(application);
     return status;

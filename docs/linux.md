@@ -591,6 +591,13 @@ certificate exceptions and bounce tracking protection.
   the network process; what it could not finish is cleared at the next start
   (`clear-on-quit.json`). Logging out (SIGTERM), SIGINT and SIGHUP quit as Quit
   does.
+- **Logging out of GNOME** (#842, `linux/common/SessionEnd.cpp`): the display
+  can be gone before SIGTERM comes, and changes are saved up to two seconds
+  after they are made. So both interfaces register with
+  `org.gnome.SessionManager` where one is running. They save when it asks
+  whether the session may end (the answer is always yes, at once), and quit
+  when it ends, answering when all is saved or after two seconds. A logout that
+  is called off changes nothing.
 - **Saved passwords** (#487, `linux/common/Passwords.cpp`): a helper in a
   script world of Summit's own (`resources/autofill/summit-autofill.js`, the
   one Android uses; pages cannot reach it) reports the focused login form of

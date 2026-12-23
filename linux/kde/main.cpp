@@ -4,6 +4,7 @@
 // loop on Linux is GLib's, which also delivers GApplication's calls).
 #include "../common/Profiler.h"
 #include "../common/StartGuard.h"
+#include "../common/SessionEnd.h"
 #include "../common/DefaultBrowser.h"
 #include "../common/Extensions.h"
 #include "Announce.h"
@@ -58,6 +59,7 @@
 #include <string>
 
 using summit::desktop::Browser;
+using summit::desktop::FollowSessionEnd;
 using summit::kde::BrowserWindow;
 
 namespace {
@@ -936,6 +938,11 @@ int main(int argc, char** argv)
             return G_SOURCE_CONTINUE;
         }, nullptr);
     }
+    // In a GNOME session, which closes the display before that signal comes (#842). Plasma asks the windows.
+    FollowSessionEnd([] {
+        QApplication::closeAllWindows();
+        QApplication::quit();
+    });
     int status = app.exec();
     g_object_unref(application);
     return status;

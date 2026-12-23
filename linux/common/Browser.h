@@ -1320,6 +1320,8 @@ public:
     sync::Service* syncService() { return fSync.get(); }
     // Saves the profile soon (after changes that come in bursts, as visits).
     void saveSoon();
+    // What saveSoon() would write in up to two seconds, now.
+    void saveNow();
     // Saves the profile now, then removes from its backup copies what
     // removal removed from it (and deletes the damaged copies): for what
     // was cleared or forgotten (#530).

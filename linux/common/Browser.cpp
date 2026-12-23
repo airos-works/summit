@@ -3053,6 +3053,13 @@ void Browser::saveSoon()
     }, this);
 }
 
+void Browser::saveNow()
+{
+    if (fSaveSource)
+        g_source_remove(std::exchange(fSaveSource, 0));
+    saveSession();
+}
+
 std::vector<summit::WindowSession> Browser::savedSession() const
 {
     if (!fProfile.restoreSession)
