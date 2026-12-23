@@ -540,8 +540,8 @@ are the same as with the switch off.
 - The web process packs the rows of a frame's pictures into one shared memory
   and keeps it for the next frame. It waits for the answer to a frame before
   it writes the next, so one frame is in flight at most and a slow GPU process
-  cannot make memory pile up. After 5 s without a picture both processes let
-  go of it.
+  cannot make memory pile up. The first frame that comes after 5 s without a
+  picture lets both processes give it up.
 - The GPU process maps it read-only. From the web process it takes only the
   size (8192 at most on a side), the format and where a picture starts. It
   works out the planes and rows itself and checks them against the memory it
@@ -569,9 +569,14 @@ pictures in padded rows:
 10-bit pictures are narrowed to NV12 by the decoder before this point. A real
 camera is not tested.
 
-A decoder that hands out whole RGB pictures (FFmpeg on the CPU) still costs
-more with the switch on, 103 to 118 + 126 to 129 % against 135 to 159 %: 8 MB
-are copied several times in memory made anew for each frame.
+**Whole pictures.** A decoder that hands out RGB (FFmpeg on the CPU) and any
+other contents that replace earlier ones, such as a canvas, use the same
+memory: one copy into it, and the GPU process uploads from there. Before, 8 MB
+were copied four times in memory made anew for each frame. The 1920x1080 video
+costs 76 to 103 + 74 to 96 % CPU (103 to 119 + 126 to 129 % before, 148 to
+161 % with the switch off), and a frame's round trip is 8 to 9 ms instead of
+26 to 34. Canvases and composited images, with and without alpha, are identical to
+the last pixel to the switch off.
 
 **What stands between `=1` and the default:**
 
