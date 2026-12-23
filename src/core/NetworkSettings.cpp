@@ -446,7 +446,8 @@ std::optional<ProxySettings> ProxyFromExtension(const nlohmann::json& value)
     ProxySettings proxy;
     if (const auto mode = value.find("mode"); mode != value.end() && mode->is_string()) {
         if (*mode == "direct") { proxy.mode = "none"; return proxy; }
-        if (*mode == "system") { proxy.mode = "system"; return proxy; }
+        // What get() answers without an extension's: it wishes nothing itself.
+        if (*mode == "system") return std::nullopt;
         if (*mode == "auto_detect") { proxy.mode = "pac"; proxy.pacURL = "http://wpad/wpad.dat"; return proxy; }
         if (*mode == "pac_script") {
             const auto script = value.find("pacScript");
@@ -506,7 +507,7 @@ std::optional<ProxySettings> ProxyFromExtension(const nlohmann::json& value)
     }
     if (const auto type = value.find("proxyType"); type != value.end() && type->is_string()) {
         if (*type == "none") { proxy.mode = "none"; return proxy; }
-        if (*type == "system") { proxy.mode = "system"; return proxy; }
+        if (*type == "system") return std::nullopt;
         if (*type == "autoDetect") { proxy.mode = "pac"; proxy.pacURL = "http://wpad/wpad.dat"; return proxy; }
         if (*type == "autoConfig") return PacFromURL(value.value("autoConfigUrl", std::string()));
         if (*type != "manual") return std::nullopt;

@@ -706,7 +706,7 @@ SUMMIT_EXT_JNI(jstring, applyProxy)(JNIEnv* env, jclass, jlong session, jstring 
     // Without an extension's: Settings › Proxy (#484), the system's unless the person chose one.
     const auto proxy = summit::android::SessionProxy(ToString(env, valueJson));
     if (!proxy)
-        return ToJava(env, "PAC scripts and automatic detection are not supported");
+        return ToJava(env, "it names no proxy, or a script or a detection, which are not followed");
     if (proxy->mode == "none" || proxy->mode == "system" || !proxy->Manual()) {
         setProxy(reinterpret_cast<void*>(session), proxy->mode == "none" ? modeNoProxy : modeDefault, nullptr);
         return ToJava(env, "");

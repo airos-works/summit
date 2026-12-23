@@ -990,10 +990,14 @@ class Extensions(private val context: Context, private val browser: Browser) {
   val vpnTimeZone = VpnTimeZone(context) { reapplyNetwork() }
 
   private fun direct(extension: String): Boolean {
-    val mode = if (extension.isEmpty()) JSONObject(SummitCore.proxySettings()).optString("mode", "system")
-      else runCatching { JSONObject(extension).optString("mode") }.getOrDefault("")
-    return when (mode) {
-      "direct", "none" -> true
+    val wish = runCatching { JSONObject(extension) }.getOrNull()
+    when (wish?.optString("mode")?.ifEmpty { wish.optString("proxyType") }) {
+      "direct", "none" -> return true
+      "fixed_servers", "manual" -> return false
+    }
+    // No extension's, or one that changes nothing (ProxyFromExtension).
+    return when (JSONObject(SummitCore.proxySettings()).optString("mode", "system")) {
+      "none" -> true
       "system" -> context.getSystemService(android.net.ConnectivityManager::class.java)?.defaultProxy == null
       else -> false
     }
