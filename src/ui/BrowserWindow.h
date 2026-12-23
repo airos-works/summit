@@ -739,6 +739,8 @@ private:
     // When the panel closed because the button was clicked: that click
     // closes it, and does not open it again.
     bigtime_t fDownloadsPanelClosedAt = 0;
+    // Opened by a download, without the keyboard.
+    bool fDownloadsPanelByItself = false;
     // The shield button in the address field and its panel (#319,
     // BrowserWindowShields.cpp, ShieldPanel.h). ShieldMessage takes the
     // engine's protection events and the panel's messages (false for

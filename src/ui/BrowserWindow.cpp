@@ -9701,7 +9701,14 @@ void BrowserWindow::MessageReceived(BMessage* message)
             break;
         }
 #if SUMMIT_MODERN_WEBKIT
-        case kToggleDownloadsPanel: ToggleDownloadsPanel(); break;
+        case kToggleDownloadsPanel:
+            // The menu (Command+J) goes into a panel that opened by itself;
+            // its button closes it.
+            if (fDownloadsPanelByItself && fDownloadsPanel.IsValid() && !message->HasInt32("be:value")) {
+                fDownloadsPanelByItself = false;
+                fDownloadsPanel.SendMessage(kDownloadsPanelStay);
+            } else ToggleDownloadsPanel();
+            break;
         case kDownloadsPanelClosed: {
             BMessenger panel;
             if (message->FindMessenger("panel", &panel) != B_OK || panel != fDownloadsPanel) break;
@@ -11551,7 +11558,8 @@ void BrowserWindow::ToggleDownloadsPanel(bool open)
         width = frame.Width();
     }
     fDownloadsPanelMenus = std::make_shared<std::atomic<bool>>(false);
-    auto* panel = new DownloadsPanel(this, fPrivate, anchor, fDownloadsPanelMenus, width);
+    auto* panel = new DownloadsPanel(this, fPrivate, anchor, fDownloadsPanelMenus, width, open);
+    fDownloadsPanelByItself = open;
     fDownloadsPanel = BMessenger(panel);
     panel->Show();
 }
