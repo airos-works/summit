@@ -1771,6 +1771,9 @@ Done:
       that MediaCodec decodes through a converter of its own
       (`GStreamerVideoFrameConverter.cpp`, #763). Each of the last eight
       videos keeps its running pipeline until it is unused for a while.
+      When a video ends, its decoder closes and takes its last picture with
+      it, so the page and the canvas get a copy in a texture of the player's
+      own first (`keepLastPicture()`, #876).
 - [x] WebTransport over HTTP/3, air/OS's implementation
       (`NetworkProcess/webtransport/haiku`, `USE(SUMMIT_WEBTRANSPORT)`):
       ngtcp2 on OpenSSL 3.5's QUIC TLS interface and nghttp3, built by
