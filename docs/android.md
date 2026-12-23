@@ -2063,7 +2063,10 @@ Measured on 30 November 2026:
   content inset). The page then lays out above them: fixed elements sit on
   the bottom toolbar, `innerHeight` is what can be seen, and the end of the
   page can be scrolled into sight. `100vh` is the height with the toolbars
-  hidden, as in Chrome. Pulling the page down at its top brings the toolbars
+  hidden, as in Chrome, and `100dvh` the height they leave free (#785).
+  Each change of the inset lays the page's fixed boxes out again (#782). A tap
+  between the end of the slide and that change reaches what the page shows
+  there, below its `innerHeight` (#794). Pulling the page down at its top brings the toolbars
   back, for a page that fits once they are hidden. smh.com.au, five flings
   down and five up on the POCO C95 Pro: 15-28 slow frames at 52-57 fps
   before, 5-12 at 61 fps after (Chrome 3-4; 4-5 with the toolbars never
