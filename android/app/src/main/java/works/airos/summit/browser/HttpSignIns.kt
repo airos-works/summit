@@ -106,11 +106,13 @@ class HttpSignIns(private val browser: Browser) {
     return taken.getString("url")
   }
 
-  /** A link with a name and password loads without them. */
+  /** A link with a name and password loads without them. The address field stays with the page until the next is there. */
   fun followed(tab: Tab, url: String): Boolean {
-    if ('@' !in url || HttpSignInNative.take(url.encodeToByteArray()) == null) return false
+    val page = tab.page ?: return false
+    val clean = take(tab, url)
+    if (clean == url) return false
     // Not from inside the engine's question about the link.
-    browser.later { if (tab in browser.tabs || tab === browser.preview) browser.navigateResolved(tab, url) }
+    browser.later { if (tab.page === page) page.loadUrl(clean) }
     return true
   }
 }
