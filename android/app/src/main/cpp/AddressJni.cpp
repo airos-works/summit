@@ -5,6 +5,7 @@
 // works.airos.summit.browser.AddressNative.
 #include "core/AddressField.h"
 #include "core/Commands.h"
+#include "core/PageAddress.h"
 #include "core/Profile.h"
 #include "core/SiteSearch.h"
 
@@ -98,6 +99,11 @@ ADDRESS_JNI(jboolean, committed)(JNIEnv* env, jclass, jlong tab, jstring url, js
     const auto led = gTyped.Committed(tab, ToString(env, url), ToString(env, title), Milliseconds());
     std::lock_guard lock(gLock);
     return led && gProfile.RememberTypedRedirect(*led, std::time(nullptr));
+}
+
+ADDRESS_JNI(jboolean, reloadLoads)(JNIEnv* env, jclass, jstring asked, jboolean noPage, jstring url)
+{
+    return !summit::AddressToLoad(ToString(env, asked), noPage, ToString(env, url)).empty();
 }
 
 ADDRESS_JNI(jboolean, titled)(JNIEnv* env, jclass, jlong tab, jstring url, jstring title)

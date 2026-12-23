@@ -15,6 +15,8 @@ internal object AddressNative {
   @JvmStatic external fun forgetTyped(tab: Long)
   @JvmStatic external fun committed(tab: Long, url: String, title: String): Boolean
   @JvmStatic external fun titled(tab: Long, url: String, title: String): Boolean
+  /** Whether Reload loads [url], the tab's address, and not the page it shows (#812, #821). */
+  @JvmStatic external fun reloadLoads(asked: String, noPage: Boolean, url: String): Boolean
   // Searching one site, and engines of the person's own (#721).
   @JvmStatic external fun siteSearchHint(text: String, privateTab: Boolean): String
   @JvmStatic external fun siteSearchEnter(text: String, privateTab: Boolean): String
@@ -49,7 +51,7 @@ class AddressCommands(private val browser: Browser, private val context: Context
     "tab-icon" to { tab -> browser.labelEdit = Browser.LabelEdit(tab, icon = true) },
     "tidy-tabs" to { tab -> browser.groups.tidy(tab.private) },
     "mute-site" to { tab -> browser.siteSound.set(tab, !browser.siteSound.muted(tab)) },
-    "reload" to { tab -> tab.page?.reload() },
+    "reload" to { tab -> browser.reload(tab) },
     "reader" to { tab -> browser.reader.toggle(tab) },
     "find" to { _ -> browser.startFind() },
     "add-search-engine" to { tab -> browser.engines.offer(tab) },
