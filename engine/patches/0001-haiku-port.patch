@@ -69166,6 +69166,32 @@ index 6e63e89c1f1061f1817ac6ae2c353ff95b06e187..e662e57487e9592ac1e1c00429f9214a
          types = singleton().mimeTypeSet(GStreamerRegistryScanner::Configuration::Decoding);
      else
          types = GStreamerRegistryScanner().mimeTypeSet(GStreamerRegistryScanner::Configuration::Decoding);
+diff --git a/Source/WebCore/platform/graphics/gstreamer/GStreamerVideoFrameConverter.cpp b/Source/WebCore/platform/graphics/gstreamer/GStreamerVideoFrameConverter.cpp
+index 65c52787ad7b81e89a2c898127fa8407d529fa06..a073068300df07bc64af7560d7fd09b96ab7e2c8 100644
+--- a/Source/WebCore/platform/graphics/gstreamer/GStreamerVideoFrameConverter.cpp
++++ b/Source/WebCore/platform/graphics/gstreamer/GStreamerVideoFrameConverter.cpp
+@@ -133,13 +133,19 @@ GRefPtr<GstSample> GStreamerVideoFrameConverter::Pipeline::run(const GRefPtr<Gst
+     gst_app_src_push_sample(GST_APP_SRC_CAST(m_src.get()), sample.get());
+ 
+     GRefPtr bus = adoptGRef(gst_element_get_bus(m_pipeline.get()));
+-    GRefPtr message = adoptGRef(gst_bus_timed_pop_filtered(bus.get(), 400 * GST_MSECOND, static_cast<GstMessageType>(GST_MESSAGE_ERROR | GST_MESSAGE_ASYNC_DONE)));
++#if USE(SUMMIT)
++    // Only ASYNC_DONE means that the frame was converted.
++    auto messageTypes = static_cast<GstMessageType>(GST_MESSAGE_ERROR | GST_MESSAGE_WARNING | GST_MESSAGE_ASYNC_DONE);
++#else
++    auto messageTypes = static_cast<GstMessageType>(GST_MESSAGE_ERROR | GST_MESSAGE_ASYNC_DONE);
++#endif
++    GRefPtr message = adoptGRef(gst_bus_timed_pop_filtered(bus.get(), 400 * GST_MSECOND, messageTypes));
+     if (!message) {
+         GST_ERROR_OBJECT(m_pipeline.get(), "Video frame conversion 400ms timeout expired.");
+         return nullptr;
+     }
+ 
+-    if (GST_MESSAGE_TYPE(message.get()) == GST_MESSAGE_ERROR) {
++    if (GST_MESSAGE_TYPE(message.get()) != GST_MESSAGE_ASYNC_DONE) {
+         GST_ERROR_OBJECT(m_pipeline.get(), "Unable to convert video frame. Error: %" GST_PTR_FORMAT, message.get());
+         return nullptr;
+     }
 diff --git a/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp b/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp
 index 25c5744816ddb47f35a0556914e303ce64fb4013..a6dba4d775996041fcf3812c8bff0efec8283c27 100644
 --- a/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp
@@ -69752,6 +69778,22 @@ index 78a2665e718954c1011ae8630c761039fba6c35e..75843687b836376275adc348acd4071d
      if (!context) {
          GST_ERROR("No sharing GL context");
          return nullptr;
+diff --git a/Source/WebCore/platform/graphics/gstreamer/VideoFrameGStreamer.cpp b/Source/WebCore/platform/graphics/gstreamer/VideoFrameGStreamer.cpp
+index 8ba95db09d94f7177bc0e19f5786832d1de6017c..78cb8ea3afcfb866e156165a57e1b3fd74dec0c9 100644
+--- a/Source/WebCore/platform/graphics/gstreamer/VideoFrameGStreamer.cpp
++++ b/Source/WebCore/platform/graphics/gstreamer/VideoFrameGStreamer.cpp
+@@ -978,7 +978,10 @@ RefPtr<VideoFrameGStreamer> VideoFrameGStreamer::resizeTo(const IntSize& destina
+     options.rotation = rotation();
+     options.isMirrored = isMirrored();
+     auto colorSpace = this->colorSpace();
+-    return VideoFrameGStreamer::create(resizedSample(destinationSize), options, WTF::move(colorSpace));
++    auto sample = resizedSample(destinationSize);
++    if (!sample)
++        return nullptr;
++    return VideoFrameGStreamer::create(WTF::move(sample), options, WTF::move(colorSpace));
+ }
+ 
+ RefPtr<ImageGStreamer> VideoFrameGStreamer::convertToImage()
 diff --git a/Source/WebCore/platform/graphics/gstreamer/WebKitWebSourceGStreamer.cpp b/Source/WebCore/platform/graphics/gstreamer/WebKitWebSourceGStreamer.cpp
 index 5801fd37d4e8bdf225fb6ada7e2f31ca071f51cc..23c289f72b6195741dd6b2d64c61d32f38861e23 100644
 --- a/Source/WebCore/platform/graphics/gstreamer/WebKitWebSourceGStreamer.cpp
@@ -114688,6 +114730,19 @@ index cb0faac6841dbb16dcbcd00587e08febc34c49c7..685a9d4e39cea9ac4b06f4eb82f1da25
      m_portal->closeSession(session->path);
  }
  
+diff --git a/Source/WebCore/platform/mediastream/gstreamer/GStreamerMediaStreamSource.cpp b/Source/WebCore/platform/mediastream/gstreamer/GStreamerMediaStreamSource.cpp
+index 205a281fbb6f6a857f79404db47600657f19fcc8..22b47e3cf8597386ee74962060bffe0039fad2c0 100644
+--- a/Source/WebCore/platform/mediastream/gstreamer/GStreamerMediaStreamSource.cpp
++++ b/Source/WebCore/platform/mediastream/gstreamer/GStreamerMediaStreamSource.cpp
+@@ -362,6 +362,8 @@ public:
+             captureSize.setWidth(roundUpToMultipleOf(2, captureSize.width()));
+             captureSize.setHeight(roundUpToMultipleOf(2, captureSize.height()));
+             sample = gstVideoFrame->resizedSample(captureSize);
++            if (!sample)
++                return;
+         }
+ 
+         if (!m_track)
 diff --git a/Source/WebCore/platform/mediastream/gstreamer/GStreamerVideoCaptureSource.cpp b/Source/WebCore/platform/mediastream/gstreamer/GStreamerVideoCaptureSource.cpp
 index 0599a2ee52c15e6b382d4677e2931d361eb9eb54..8ad3b92c6795fda72a7f383f965add45462ed0ff 100644
 --- a/Source/WebCore/platform/mediastream/gstreamer/GStreamerVideoCaptureSource.cpp
@@ -119721,6 +119776,19 @@ index 273e6f4331b67f6610441f5dcb1c338db99c5cb8..bf5d793c969314c6616fc8eb745974ac
  
      return supportedFormats;
  }
+diff --git a/Source/WebCore/platform/mediastream/libwebrtc/gstreamer/GStreamerVideoFrameLibWebRTC.cpp b/Source/WebCore/platform/mediastream/libwebrtc/gstreamer/GStreamerVideoFrameLibWebRTC.cpp
+index a4f8f396dcfa75fe3bd8c79b350a1c6504cc4a6e..b84a0a4972152916d1e8c2728998f274b6241b32 100644
+--- a/Source/WebCore/platform/mediastream/libwebrtc/gstreamer/GStreamerVideoFrameLibWebRTC.cpp
++++ b/Source/WebCore/platform/mediastream/libwebrtc/gstreamer/GStreamerVideoFrameLibWebRTC.cpp
+@@ -136,6 +136,8 @@ webrtc::scoped_refptr<webrtc::I420BufferInterface> GStreamerVideoFrameLibWebRTC:
+             return nullptr;
+ 
+         GstMappedFrame frame(sample, GST_MAP_READ);
++        if (!frame) [[unlikely]]
++            return nullptr;
+         return webrtc::I420Buffer::Copy(frame.width(), frame.height(), frame.componentData(0).data(), frame.componentStride(0),
+             frame.componentData(1).data(), frame.componentStride(1), frame.componentData(2).data(), frame.componentStride(2));
+     }
 diff --git a/Source/WebCore/platform/mediastream/libwebrtc/gstreamer/RealtimeOutgoingAudioSourceLibWebRTC.cpp b/Source/WebCore/platform/mediastream/libwebrtc/gstreamer/RealtimeOutgoingAudioSourceLibWebRTC.cpp
 index 15e8cdd361a77a88ddc264824894e4df9712a6c0..9060e77f6f3ed4d42dda4cd1e03ab1d6f5df3d59 100644
 --- a/Source/WebCore/platform/mediastream/libwebrtc/gstreamer/RealtimeOutgoingAudioSourceLibWebRTC.cpp
