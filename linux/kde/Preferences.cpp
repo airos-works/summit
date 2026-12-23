@@ -20,6 +20,7 @@
 #include <QIcon>
 #include <QPixmap>
 #include <QMessageBox>
+#include "ConfirmLoss.h"
 #include <QComboBox>
 #include <QDateTime>
 #include <QDialog>
@@ -486,7 +487,11 @@ QGroupBox* mcpGroup(QWidget* parent)
     auto* token = new QPushButton(QStringLiteral("New Access Token"), group);
     token->setToolTip(QStringLiteral("Clients with the old token can no longer connect."));
     token->setEnabled(!service.fromEnvironment());
-    QObject::connect(token, &QPushButton::clicked, group, [] { Browser::shared().mcp().newToken(); });
+    QObject::connect(token, &QPushButton::clicked, group, [group] {
+        if (ConfirmLoss(group, QStringLiteral("New Access Token"),
+                QStringLiteral("Make a new access token? Clients with the old one can no longer connect."), QStringLiteral("New Token")))
+            Browser::shared().mcp().newToken();
+    });
     buttons->addWidget(copy);
     buttons->addWidget(token);
     buttons->addStretch();
@@ -610,9 +615,8 @@ QGroupBox* sinceLastVisitGroup(QWidget* parent)
         Browser::shared().sinceLastVisit().untrackKey(pages->currentItem()->data(Qt::UserRole).toString().toStdString(), fill);
     });
     QObject::connect(stopAll, &QPushButton::clicked, group, [group, fill] {
-        if (QMessageBox::question(group, QStringLiteral("Stop Tracking All"),
-                QStringLiteral("Stop tracking changes on every page? What Summit kept of them is forgotten."))
-            != QMessageBox::Yes)
+        if (!ConfirmLoss(group, QStringLiteral("Stop Tracking All"),
+                QStringLiteral("Stop tracking changes on every page? What Summit kept of them is forgotten."), QStringLiteral("Stop Tracking All")))
             return;
         Browser::shared().sinceLastVisit().forgetAll();
         fill();
@@ -784,10 +788,9 @@ QGroupBox* profilesGroup(QWidget* parent)
         const auto* entry = Browser::shared().profiles().Find(id);
         if (!entry)
             return;
-        if (QMessageBox::question(group, QStringLiteral("Delete Profile"),
+        if (!ConfirmLoss(group, QStringLiteral("Delete Profile"),
                 QStringLiteral("Delete the profile “%1”?\n\nIts history, bookmarks, cookies, website data, extensions and settings go to the Trash.")
-                    .arg(qt(entry->name)))
-            != QMessageBox::Yes)
+                    .arg(qt(entry->name)), QStringLiteral("Delete Profile")))
             return;
         if (auto error = Browser::shared().deleteProfile(id); !error.empty())
             QMessageBox::warning(group, QStringLiteral("Delete Profile"), qt(error));
@@ -1107,10 +1110,10 @@ QGroupBox* passwordsGroup(QWidget* parent)
         remove->setEnabled(false);
         QPointer<QTreeWidget> guard(tree);
         if (item->data(0, Qt::UserRole + 1).toString() == QStringLiteral("passkey")) {
-            const auto answer = QMessageBox::question(tree->window(), QStringLiteral("Remove Passkey"),
-                QStringLiteral("Remove the passkey for %1? You can no longer sign in to the site with it.").arg(qt(origin)));
-            if (answer != QMessageBox::Yes) {
-                remove->setEnabled(true);
+            if (!ConfirmLoss(tree->window(), QStringLiteral("Remove Passkey"),
+                    QStringLiteral("Remove the passkey for %1? You can no longer sign in to the site with it.").arg(qt(origin)), QStringLiteral("Remove Passkey"))) {
+                if (guard)
+                    remove->setEnabled(true);
                 return;
             }
             summit::desktop::Passkeys::remove(origin, item->data(1, Qt::UserRole).toString().toStdString(), [guard, fill](bool) {
@@ -1119,7 +1122,15 @@ QGroupBox* passwordsGroup(QWidget* parent)
             });
             return;
         }
-        summit::desktop::RemoveFormLogin(origin, item->data(1, Qt::UserRole).toString().toStdString(), [guard, fill] {
+        const std::string user = item->data(1, Qt::UserRole).toString().toStdString();
+        if (!ConfirmLoss(tree->window(), QStringLiteral("Remove Password"),
+                (user.empty() ? QStringLiteral("Remove the saved password for %1?").arg(qt(origin))
+                              : QStringLiteral("Remove the saved password of %1 for %2?").arg(qt(user), qt(origin))), QStringLiteral("Remove Password"))) {
+            if (guard)
+                remove->setEnabled(true);
+            return;
+        }
+        summit::desktop::RemoveFormLogin(origin, user, [guard, fill] {
             if (guard)
                 (*fill)();
         });
@@ -1226,7 +1237,10 @@ QGroupBox* autoFillGroup(QWidget* parent)
     const auto count = Browser::shared().autoFill().formHistory().Count();
     auto* clear = new QPushButton(QStringLiteral("Clear Form History (%1)").arg(count), group);
     clear->setEnabled(count > 0);
-    QObject::connect(clear, &QPushButton::clicked, group, [clear] {
+    QObject::connect(clear, &QPushButton::clicked, group, [clear, group] {
+        if (!ConfirmLoss(group, QStringLiteral("Clear Form History"),
+                QStringLiteral("Clear everything Summit remembers of what you typed into forms?"), QStringLiteral("Clear Form History")))
+            return;
         Browser::shared().autoFill().formHistory().Clear(0);
         clear->setText(QStringLiteral("Clear Form History (0)"));
         clear->setEnabled(false);

@@ -545,6 +545,13 @@ certificate exceptions and bounce tracking protection.
   and **Copy Link with Highlight** (also in the selection's context menu),
   beside Copy Clean Link, as air/OS's (#644,
   `docs/link-and-network-privacy.md`).
+- **Questions before something is lost for good** (#834, as #806's): deleting a
+  profile, a container or a bookmarks folder, clearing a container's data, a
+  site's form history or the shortcuts, removing a password, a passkey or an
+  extension, stopping a page's change tracking and replacing the agent server's
+  access token ask first. Cancel is the default button and what Escape does, so
+  Return alone never deletes (`linux/gnome/ConfirmLoss.h`,
+  `linux/kde/ConfirmLoss.h`). A single bookmark goes without a question.
 - **When Summit quits, clear** (Preferences › Privacy): history, cookies and
   website data, cache, the downloads list. Quitting waits up to two seconds for
   the network process; what it could not finish is cleared at the next start

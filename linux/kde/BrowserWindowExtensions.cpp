@@ -21,6 +21,7 @@
 #include <QListWidget>
 #include <QMenu>
 #include <QMessageBox>
+#include "ConfirmLoss.h"
 #include <QPainter>
 #include <QPushButton>
 #include <QScreen>
@@ -603,8 +604,8 @@ void BrowserWindow::showExtensions()
             return;
         QString identifier = item->data(Qt::UserRole).toString();
         QString name = item->data(Qt::UserRole + 1).toString();
-        if (QMessageBox::question(dialog, QStringLiteral("Remove Extension"),
-                QStringLiteral("Remove “%1” and the data it keeps?").arg(name)) == QMessageBox::Yes)
+        if (ConfirmLoss(dialog, QStringLiteral("Remove Extension"),
+                QStringLiteral("Remove “%1” and the data it keeps?").arg(name), QStringLiteral("Remove Extension")))
             browser().extensions().remove(identifier.toStdString());
     });
     connect(dialog, &QObject::destroyed, this, [this] { m_extensionsList = nullptr; });

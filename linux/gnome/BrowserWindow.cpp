@@ -2362,8 +2362,8 @@ void BrowserWindow::installActions()
         { "open-bookmark-folder", [](BrowserWindow* self, GVariant* parameter) {
             browser().openFolderInTabs(*self->fModel, std::strtoll(g_variant_get_string(parameter, nullptr), nullptr, 10));
         }, "s" },
-        { "delete-bookmark", [](BrowserWindow*, GVariant* parameter) {
-            browser().deleteBookmark(std::strtoll(g_variant_get_string(parameter, nullptr), nullptr, 10));
+        { "delete-bookmark", [](BrowserWindow* self, GVariant* parameter) {
+            browser().askDeleteBookmark(std::strtoll(g_variant_get_string(parameter, nullptr), nullptr, 10), self);
         }, "s" },
         { "remove-from-bar", [](BrowserWindow* self, GVariant* parameter) {
             const auto message = browser().removeFromBookmarksBar(std::strtoll(g_variant_get_string(parameter, nullptr), nullptr, 10));

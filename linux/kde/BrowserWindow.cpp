@@ -4070,7 +4070,7 @@ void BrowserWindow::showBookmarkMenu(int64_t id, const QPoint& global)
         menu.addAction(QStringLiteral("Open All in Tabs"), this, [this, id] { browser().openFolderInTabs(*m_model, id); });
         menu.addAction(QIcon::fromTheme(QStringLiteral("document-edit")), QStringLiteral("Edit Folder…"), this, [this, id] { editBookmark(id); });
         menu.addAction(QIcon::fromTheme(QStringLiteral("folder-new")), QStringLiteral("New Folder…"), this, [newFolder, id] { newFolder(id); });
-        menu.addAction(QIcon::fromTheme(QStringLiteral("edit-delete")), QStringLiteral("Delete Folder"), this, [id] { browser().deleteBookmark(id); });
+        menu.addAction(QIcon::fromTheme(QStringLiteral("edit-delete")), QStringLiteral("Delete Folder"), this, [this, id] { browser().askDeleteBookmark(id, this); });
         menu.addSeparator();
     } else if (!node) {
         menu.addAction(QIcon::fromTheme(QStringLiteral("folder-new")), QStringLiteral("New Folder…"), this,

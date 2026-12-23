@@ -5340,6 +5340,30 @@ void Browser::deleteBookmark(int64_t id)
     bookmarksEdited();
 }
 
+void Browser::askDeleteBookmark(int64_t id, WindowDelegate* delegate, std::function<void()> done)
+{
+    const auto* node = fProfile.bookmarks.Find(id);
+    if (!node || !fProfile.bookmarks.Parent(id))
+        return;
+    auto remove = [this, id, done = std::move(done)] {
+        if (!fProfile.bookmarks.Find(id))
+            return;
+        deleteBookmark(id);
+        if (done)
+            done();
+    };
+    const size_t inside = node->folder ? summit::CountBookmarks(*node) : 0;
+    if (!inside || !delegate) {
+        remove();
+        return;
+    }
+    delegate->confirm("Delete Folder", "Delete the folder “" + node->title + "” and the "
+        + (inside == 1 ? std::string("bookmark") : std::to_string(inside) + " bookmarks") + " in it?", "Delete", [remove](bool accepted) {
+        if (accepted)
+            remove();
+    });
+}
+
 std::string Browser::removeFromBookmarksBar(int64_t id)
 {
     const auto* parent = fProfile.bookmarks.Parent(id);

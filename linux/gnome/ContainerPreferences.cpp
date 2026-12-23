@@ -6,6 +6,7 @@
 // (Browser::createContainer and the rest, common/Containers.cpp).
 #include "Preferences.h"
 
+#include "ConfirmLoss.h"
 #include "common/Browser.h"
 #include "core/ContainerRules.h"
 #include "core/Profile.h"
@@ -151,21 +152,12 @@ void ConfirmDelete(GtkButton* button, gpointer)
     const auto* container = Browser::shared().findContainer(id);
     if (!container)
         return;
-    auto* dialog = adw_alert_dialog_new(("Delete the container “" + container->name + "”?").c_str(),
-        "Its tabs close, and its cookies and website data are deleted.");
-    adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "cancel", "_Cancel", "delete", "_Delete", nullptr);
-    adw_alert_dialog_set_response_appearance(ADW_ALERT_DIALOG(dialog), "delete", ADW_RESPONSE_DESTRUCTIVE);
-    adw_alert_dialog_set_default_response(ADW_ALERT_DIALOG(dialog), "cancel");
-    adw_alert_dialog_set_close_response(ADW_ALERT_DIALOG(dialog), "cancel");
-    g_object_set_data(G_OBJECT(dialog), "summit-container", GUINT_TO_POINTER(id));
-    g_signal_connect_object(dialog, "response", G_CALLBACK(+[](AdwAlertDialog* dialog, const char* response, GtkWidget* button) {
-        if (g_strcmp0(response, "delete"))
-            return;
-        Browser::shared().removeContainer(ContainerOf(dialog));
-        if (auto* page = PageOf(button))
+    ConfirmLoss(GTK_WIDGET(button), "Delete the container “" + container->name + "”?",
+        "Its tabs close, and its cookies and website data are deleted.", "_Delete", [button, id] {
+        Browser::shared().removeContainer(id);
+        if (auto* page = PageOf(GTK_WIDGET(button)))
             FillLater(page, true);
-    }), button, G_CONNECT_DEFAULT);
-    adw_dialog_present(ADW_DIALOG(dialog), GTK_WIDGET(button));
+    });
 }
 
 void ShowNewContainer(GtkButton* button, gpointer)
@@ -310,17 +302,22 @@ GtkWidget* ContainerRow(Page* page, const Browser::Container& container)
     auto* clear = tag(gtk_button_new_with_mnemonic("C_lear"));
     gtk_widget_set_valign(clear, GTK_ALIGN_CENTER);
     g_signal_connect(clear, "clicked", G_CALLBACK(+[](GtkButton* button, gpointer) {
-        GtkWidget* widget = GTK_WIDGET(button);
-        auto* page = PageOf(widget);
-        if (!page)
+        const auto* container = Browser::shared().findContainer(ContainerOf(button));
+        if (!container)
             return;
-        page->sizesKnown = false;
-        ShowSizes(page);
-        GtkWidget* held = GTK_WIDGET(g_object_ref(page->widget));
-        Browser::shared().clearContainerData(ContainerOf(button), [held] {
-            if (auto* page = static_cast<Page*>(g_object_get_data(G_OBJECT(held), "summit-containers")))
-                Measure(page);
-            g_object_unref(held);
+        ConfirmLoss(GTK_WIDGET(button), "Clear the website data of “" + container->name + "”?",
+            "Its cookies and website data are deleted. It signs you out of its sites.", "C_lear", [button] {
+            auto* page = PageOf(GTK_WIDGET(button));
+            if (!page)
+                return;
+            page->sizesKnown = false;
+            ShowSizes(page);
+            GtkWidget* held = GTK_WIDGET(g_object_ref(page->widget));
+            Browser::shared().clearContainerData(ContainerOf(button), [held] {
+                if (auto* page = static_cast<Page*>(g_object_get_data(G_OBJECT(held), "summit-containers")))
+                    Measure(page);
+                g_object_unref(held);
+            });
         });
     }), nullptr);
     adw_action_row_add_suffix(ADW_ACTION_ROW(data), clear);

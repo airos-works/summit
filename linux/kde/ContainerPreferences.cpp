@@ -18,6 +18,7 @@
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMessageBox>
+#include "ConfirmLoss.h"
 #include <QPainter>
 #include <QPixmap>
 #include <QPointer>
@@ -325,10 +326,9 @@ QWidget* containersPage(QWidget* parent)
         const auto* container = Browser::shared().findContainer(id);
         if (!container)
             return;
-        const auto answer = QMessageBox::warning(page->widget, QStringLiteral("Delete container"),
+        if (!ConfirmLoss(page->widget, QStringLiteral("Delete Container"),
             QStringLiteral("Delete the container “%1”? Its tabs close, and its cookies and website data are deleted.").arg(qt(container->name)),
-            QMessageBox::Cancel | QMessageBox::Yes, QMessageBox::Cancel);
-        if (answer != QMessageBox::Yes)
+            QStringLiteral("Delete Container")))
             return;
         Browser::shared().removeContainer(id);
         page->fill();
@@ -336,7 +336,12 @@ QWidget* containersPage(QWidget* parent)
     });
     QObject::connect(page->clear, &QPushButton::clicked, widget, [page] {
         const uint32_t id = page->selected();
-        if (!id)
+        const auto* container = Browser::shared().findContainer(id);
+        if (!id || !container)
+            return;
+        if (!ConfirmLoss(page->widget, QStringLiteral("Clear Website Data"),
+                QStringLiteral("Clear the cookies and website data of the container “%1”? It signs you out of its sites.").arg(qt(container->name)),
+                QStringLiteral("Clear Website Data")))
             return;
         page->sizesKnown = false;
         page->showSelected();

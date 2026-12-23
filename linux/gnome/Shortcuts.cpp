@@ -9,6 +9,7 @@
 // whether a page used a key), so the page's policy of air/OS's editor is not
 // offered here.
 #include "BrowserWindow.h"
+#include "ConfirmLoss.h"
 #include "common/Browser.h"
 #include "core/Commands.h"
 #include "core/Shortcuts.h"
@@ -418,17 +419,10 @@ void AddShortcutsPage(AdwPreferencesDialog* dialog)
     page->resetAll = gtk_button_new_with_label("Reset All…");
     gtk_widget_set_valign(page->resetAll, GTK_ALIGN_CENTER);
     g_signal_connect(page->resetAll, "clicked", G_CALLBACK(+[](GtkButton* button, gpointer data) {
-        auto* confirm = adw_alert_dialog_new("Reset All Shortcuts?", "Every command gets its own keys back.");
-        adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(confirm), "cancel", "_Cancel", "reset", "_Reset All", nullptr);
-        adw_alert_dialog_set_response_appearance(ADW_ALERT_DIALOG(confirm), "reset", ADW_RESPONSE_DESTRUCTIVE);
-        adw_alert_dialog_set_close_response(ADW_ALERT_DIALOG(confirm), "cancel");
-        g_signal_connect(confirm, "response", G_CALLBACK(+[](AdwAlertDialog*, const char* response, gpointer data) {
-            if (g_strcmp0(response, "reset"))
-                return;
+        ConfirmLoss(GTK_WIDGET(button), "Reset All Shortcuts?", "Every command gets its own keys back.", "_Reset All", [data] {
             shortcuts::ResetAll(Browser::shared().profile().shortcuts);
             Saved(static_cast<Page*>(data), "Every command has its own keys again.");
-        }), data);
-        adw_dialog_present(ADW_DIALOG(confirm), GTK_WIDGET(button));
+        });
     }), page);
     gtk_box_append(GTK_BOX(footer), page->status);
     gtk_box_append(GTK_BOX(footer), page->resetAll);

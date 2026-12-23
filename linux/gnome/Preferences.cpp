@@ -2,6 +2,7 @@
 // protections (#483), saved site permissions (#485), the proxy (#484),
 // update checks (#481) and Clear History and Website Data.
 #include "Preferences.h"
+#include "ConfirmLoss.h"
 
 #include "core/AutoFill.h"
 
@@ -753,9 +754,13 @@ void RemovePasswordOf(GtkWidget* button, AdwPreferencesGroup* group)
 {
     const std::string origin = static_cast<const char*>(g_object_get_data(G_OBJECT(button), "summit-origin"));
     const std::string user = static_cast<const char*>(g_object_get_data(G_OBJECT(button), "summit-user"));
-    gtk_widget_set_sensitive(button, FALSE);
-    auto later = LaterFor(GTK_WIDGET(group), [](GtkWidget* group, const std::string&) { FillPasswords(ADW_PREFERENCES_GROUP(group)); });
-    summit::desktop::RemoveFormLogin(origin, user, [later] { later({ }); });
+    // The button is its owner: its row can be gone by then.
+    ConfirmLoss(button, "Remove Password?", (user.empty() ? "The saved password" : "The saved password of " + user) + " for " + origin + " is deleted.", "_Remove",
+        [button, group, origin, user] {
+            gtk_widget_set_sensitive(button, FALSE);
+            auto later = LaterFor(GTK_WIDGET(group), [](GtkWidget* group, const std::string&) { FillPasswords(ADW_PREFERENCES_GROUP(group)); });
+            summit::desktop::RemoveFormLogin(origin, user, [later] { later({ }); });
+        });
 }
 
 GtkWidget* PasswordRowButton(GtkWidget* row, const char* icon, const char* tip)
@@ -869,21 +874,10 @@ void FillPasswords(AdwPreferencesGroup* group)
                     g_signal_connect(button, "clicked", G_CALLBACK(+[](GtkButton* button, AdwPreferencesGroup* group) {
                         const std::string site = static_cast<const char*>(g_object_get_data(G_OBJECT(button), "summit-site"));
                         const std::string credential = static_cast<const char*>(g_object_get_data(G_OBJECT(button), "summit-credential"));
-                        auto* dialog = adw_alert_dialog_new("Remove Passkey?",
-                            ("You can no longer sign in to " + site + " with it.").c_str());
-                        adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "cancel", "_Cancel", "remove", "_Remove", nullptr);
-                        adw_alert_dialog_set_response_appearance(ADW_ALERT_DIALOG(dialog), "remove", ADW_RESPONSE_DESTRUCTIVE);
-                        adw_alert_dialog_set_close_response(ADW_ALERT_DIALOG(dialog), "cancel");
-                        g_object_set_data_full(G_OBJECT(dialog), "summit-site", g_strdup(site.c_str()), g_free);
-                        g_object_set_data_full(G_OBJECT(dialog), "summit-credential", g_strdup(credential.c_str()), g_free);
-                        g_signal_connect(dialog, "response", G_CALLBACK(+[](AdwAlertDialog* dialog, const char* response, AdwPreferencesGroup* group) {
-                            if (g_strcmp0(response, "remove"))
-                                return;
+                        ConfirmLoss(GTK_WIDGET(group), "Remove Passkey?", "You can no longer sign in to " + site + " with it.", "_Remove", [group, site, credential] {
                             auto later = LaterFor(GTK_WIDGET(group), [](GtkWidget* group, const std::string&) { FillPasswords(ADW_PREFERENCES_GROUP(group)); });
-                            summit::desktop::Passkeys::remove(static_cast<const char*>(g_object_get_data(G_OBJECT(dialog), "summit-site")),
-                                static_cast<const char*>(g_object_get_data(G_OBJECT(dialog), "summit-credential")), [later](bool) { later({ }); });
-                        }), group);
-                        adw_dialog_present(ADW_DIALOG(dialog), GTK_WIDGET(button));
+                            summit::desktop::Passkeys::remove(site, credential, [later](bool) { later({ }); });
+                        });
                     }), group);
                     adw_preferences_group_add(group, row);
                     rows->push_back(row);
@@ -1164,9 +1158,11 @@ void AddAutoFillGroup(AdwPreferencesPage* page)
     gtk_widget_set_valign(clearButton, GTK_ALIGN_CENTER);
     gtk_widget_set_sensitive(clearButton, count > 0);
     g_signal_connect(clearButton, "clicked", G_CALLBACK(+[](GtkButton* button, AdwActionRow* row) {
-        Browser::shared().autoFill().formHistory().Clear(0);
-        adw_action_row_set_subtitle(row, "0 values");
-        gtk_widget_set_sensitive(GTK_WIDGET(button), FALSE);
+        ConfirmLoss(GTK_WIDGET(button), "Clear form history?", "Summit forgets everything you typed into forms.", "_Clear", [button, row] {
+            Browser::shared().autoFill().formHistory().Clear(0);
+            adw_action_row_set_subtitle(row, "0 values");
+            gtk_widget_set_sensitive(GTK_WIDGET(button), FALSE);
+        });
     }), clear);
     adw_action_row_add_suffix(ADW_ACTION_ROW(clear), clearButton);
     adw_preferences_group_add(ADW_PREFERENCES_GROUP(group), clear);
@@ -1228,24 +1224,17 @@ void FillProfiles(AdwPreferencesGroup* group)
             g_object_set_data_full(G_OBJECT(remove), "summit-name", g_strdup(entry.name.c_str()), g_free);
             g_signal_connect(remove, "clicked", G_CALLBACK(+[](GtkButton* button, AdwPreferencesGroup* group) {
                 const std::string name = static_cast<const char*>(g_object_get_data(G_OBJECT(button), "summit-name"));
-                auto* dialog = adw_alert_dialog_new(("Delete the profile “" + name + "”?").c_str(),
-                    "Its history, bookmarks, cookies, website data, extensions and settings go to the Trash.");
-                adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "cancel", "_Cancel", "delete", "_Delete", nullptr);
-                adw_alert_dialog_set_response_appearance(ADW_ALERT_DIALOG(dialog), "delete", ADW_RESPONSE_DESTRUCTIVE);
-                adw_alert_dialog_set_close_response(ADW_ALERT_DIALOG(dialog), "cancel");
-                g_object_set_data_full(G_OBJECT(dialog), "summit-profile", g_strdup(static_cast<const char*>(g_object_get_data(G_OBJECT(button), "summit-profile"))), g_free);
-                g_signal_connect_object(dialog, "response", G_CALLBACK(+[](AdwAlertDialog* dialog, const char* response, AdwPreferencesGroup* group) {
-                    if (g_strcmp0(response, "delete"))
-                        return;
-                    auto error = Browser::shared().deleteProfile(static_cast<const char*>(g_object_get_data(G_OBJECT(dialog), "summit-profile")));
+                const std::string id = static_cast<const char*>(g_object_get_data(G_OBJECT(button), "summit-profile"));
+                ConfirmLoss(GTK_WIDGET(group), "Delete the profile “" + name + "”?",
+                    "Its history, bookmarks, cookies, website data, extensions and settings go to the Trash.", "_Delete", [group, id] {
+                    auto error = Browser::shared().deleteProfile(id);
                     if (!error.empty()) {
                         auto* failed = adw_alert_dialog_new("The profile was not deleted", error.c_str());
                         adw_alert_dialog_add_response(ADW_ALERT_DIALOG(failed), "close", "_Close");
                         adw_dialog_present(ADW_DIALOG(failed), GTK_WIDGET(group));
                     }
                     FillProfiles(group);
-                }), group, GConnectFlags(0));
-                adw_dialog_present(ADW_DIALOG(dialog), GTK_WIDGET(button));
+                });
             }), group);
             adw_action_row_add_suffix(ADW_ACTION_ROW(row), remove);
         }
@@ -1606,7 +1595,10 @@ void AddDeveloperPreferences(AdwPreferencesPage* page)
     }), nullptr);
     auto* token = gtk_button_new_with_label("New Access Token");
     gtk_widget_set_tooltip_text(token, "Clients with the old token can no longer connect.");
-    g_signal_connect(token, "clicked", G_CALLBACK(+[](GtkButton*, gpointer) { Browser::shared().mcp().newToken(); }), nullptr);
+    g_signal_connect(token, "clicked", G_CALLBACK(+[](GtkButton* button, gpointer) {
+        ConfirmLoss(GTK_WIDGET(button), "Make a new access token?", "Clients with the old one can no longer connect.", "_New Token",
+            [] { Browser::shared().mcp().newToken(); });
+    }), nullptr);
     gtk_widget_set_sensitive(token, !service.fromEnvironment());
     gtk_box_append(GTK_BOX(buttons), copy);
     gtk_box_append(GTK_BOX(buttons), token);
@@ -2048,18 +2040,11 @@ void AddSinceLastVisitGroup(AdwPreferencesPage* page)
     gtk_widget_set_valign(stopAll, GTK_ALIGN_CENTER);
     gtk_widget_add_css_class(stopAll, "flat");
     g_object_set_data(G_OBJECT(pages), "summit-stop-all", stopAll);
-    g_signal_connect(stopAll, "clicked", G_CALLBACK(+[](GtkButton* button, AdwPreferencesGroup* pages) {
-        auto* dialog = adw_alert_dialog_new("Stop tracking every page?", "What Summit kept of them is forgotten.");
-        adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "cancel", "_Cancel", "stop", "_Stop Tracking All", nullptr);
-        adw_alert_dialog_set_response_appearance(ADW_ALERT_DIALOG(dialog), "stop", ADW_RESPONSE_DESTRUCTIVE);
-        adw_alert_dialog_set_close_response(ADW_ALERT_DIALOG(dialog), "cancel");
-        g_signal_connect_object(dialog, "response", G_CALLBACK(+[](AdwAlertDialog*, const char* response, AdwPreferencesGroup* pages) {
-            if (g_strcmp0(response, "stop"))
-                return;
+    g_signal_connect(stopAll, "clicked", G_CALLBACK(+[](GtkButton*, AdwPreferencesGroup* pages) {
+        ConfirmLoss(GTK_WIDGET(pages), "Stop tracking every page?", "What Summit kept of them is forgotten.", "_Stop Tracking All", [pages] {
             Browser::shared().sinceLastVisit().forgetAll();
             RefillTrackedPages(pages);
-        }), pages, G_CONNECT_DEFAULT);
-        adw_dialog_present(ADW_DIALOG(dialog), GTK_WIDGET(button));
+        });
     }), pages);
     adw_preferences_group_set_header_suffix(ADW_PREFERENCES_GROUP(pages), stopAll);
     g_signal_connect(keep, "notify::selected", G_CALLBACK(+[](AdwComboRow* row, GParamSpec*, AdwPreferencesGroup* pages) {

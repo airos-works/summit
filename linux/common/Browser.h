@@ -1905,6 +1905,9 @@ public:
     std::string addToBookmarksBar(const Tab&);
     // A bar button's menu: deletes the bookmark, folder (with what is in it) or separator.
     void deleteBookmark(int64_t id);
+    // The same, but a folder with bookmarks in it is asked about first
+    // (#834); done: afterwards, when it was deleted.
+    void askDeleteBookmark(int64_t id, WindowDelegate*, std::function<void()> done = { });
     // The bar's menus, as air/OS's: Remove from Bookmarks Bar moves the
     // bookmark into Other Bookmarks; New Folder… makes a folder in a folder
     // (the bar's, or a folder on it). What happened, for the user.
