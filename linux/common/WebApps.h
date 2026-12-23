@@ -36,7 +36,7 @@ public:
 private:
     void installPlan(uint64_t windowId, const std::string& pageInfo, const std::string& error);
     // On a thread: the icon's file (PNG or SVG, in the profile's Apps folder), or "".
-    static std::string saveIcon(const std::string& iconURL, const std::string& path);
+    static std::string saveIcon(const std::string& iconURL, const std::string& page, const std::string& path);
     bool writeDesktopEntry(const summit::WebApp&, const std::string& icon, std::string& error) const;
 
     Browser& fBrowser;

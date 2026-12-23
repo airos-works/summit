@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <charconv>
 #include <cmath>
 #include <sstream>
 
@@ -303,6 +304,43 @@ bool ApplyToUpdateCurl(void* curl, const std::string& url)
     if (auto hook = gUpdateCurlHook.load()) return hook(curl);
     ApplyToCurl(curl, url);
     return true;
+}
+
+const char* RedirectProtocols(std::string_view url)
+{
+    std::string start(url.substr(0, 8));
+    std::transform(start.begin(), start.end(), start.begin(), [](unsigned char c) { return std::tolower(c); });
+    return start == "https://" ? "https" : "http,https";
+}
+
+bool IsLocalAddress(std::string_view address)
+{
+    if (const auto zone = address.find('%'); zone != address.npos) address = address.substr(0, zone);
+    if (address.find(':') != address.npos) {
+        // ::1, ::, and IPv4 addresses written as IPv6 (::ffff:192.168.1.1).
+        if (address.starts_with("::")) {
+            const auto last = address.rfind(':');
+            if (address.find('.') != address.npos) return IsLocalAddress(address.substr(last + 1));
+            return true;
+        }
+        unsigned first = 0;
+        const auto part = address.substr(0, address.find(':'));
+        const auto [end, error] = std::from_chars(part.data(), part.data() + part.size(), first, 16);
+        if (error != std::errc() || end != part.data() + part.size()) return true;
+        // fc00::/7, fe80::/10 and fec0::/10, ff00::/8.
+        return (first & 0xfe00) == 0xfc00 || first >= 0xfe80;
+    }
+    unsigned parts[4] = {};
+    for (size_t i = 0; i < 4; ++i) {
+        const auto dot = address.find('.');
+        const auto part = address.substr(0, dot);
+        const auto [end, error] = std::from_chars(part.data(), part.data() + part.size(), parts[i]);
+        if (error != std::errc() || end != part.data() + part.size() || parts[i] > 255 || (dot == address.npos) != (i == 3)) return true;
+        address = dot == address.npos ? std::string_view() : address.substr(dot + 1);
+    }
+    const auto [a, b, c, d] = parts;
+    return a == 0 || a == 10 || a == 127 || a >= 224 || (a == 100 && b >= 64 && b < 128) || (a == 169 && b == 254)
+        || (a == 172 && b >= 16 && b < 32) || (a == 192 && b == 168) || (a == 192 && b == 0 && c == 0) || (a == 198 && (b == 18 || b == 19));
 }
 
 namespace {

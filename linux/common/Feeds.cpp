@@ -198,7 +198,7 @@ Feeds::Response Feeds::get(const std::string& url, const std::string& etag, cons
     curl_easy_setopt(handle, CURLOPT_USERAGENT, summit::network::kBackgroundUserAgent);
     curl_easy_setopt(handle, CURLOPT_SSLVERSION, static_cast<long>(CURL_SSLVERSION_TLSv1_2));
     curl_easy_setopt(handle, CURLOPT_PROTOCOLS_STR, "http,https");
-    curl_easy_setopt(handle, CURLOPT_REDIR_PROTOCOLS_STR, "http,https");
+    curl_easy_setopt(handle, CURLOPT_REDIR_PROTOCOLS_STR, summit::network::RedirectProtocols(url));
     curl_easy_setopt(handle, CURLOPT_FOLLOWLOCATION, 1L);
     curl_easy_setopt(handle, CURLOPT_MAXREDIRS, 5L);
     curl_easy_setopt(handle, CURLOPT_ACCEPT_ENCODING, "");
@@ -235,6 +235,8 @@ Feeds::Response Feeds::get(const std::string& url, const std::string& etag, cons
     response.maxAge = headers.maxAge;
     if (result == CURLE_WRITE_ERROR)
         response.error = "The feed is larger than 8 MB.";
+    else if (result == CURLE_UNSUPPORTED_PROTOCOL)
+        response.error = "The server sent this feed on to an address that is not https.";
     else if (result != CURLE_OK)
         response.error = curl_easy_strerror(result);
     else if (response.status >= 400)

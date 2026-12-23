@@ -144,6 +144,13 @@ using UpdateCurlHook = bool (*)(void* curl);
 void SetUpdateCurlHook(UpdateCurlHook);
 bool ApplyToUpdateCurl(void* curl, const std::string& url);
 
+// Where Summit's own requests may be sent on to (CURLOPT_REDIR_PROTOCOLS_STR):
+// an https address only to https ones.
+const char* RedirectProtocols(std::string_view url);
+// Whether the address is this computer's or of a local network: 127.0.0.1,
+// 192.168.1.1, fe80::1. address: as text, without brackets.
+bool IsLocalAddress(std::string_view address);
+
 nlohmann::json ToJSON(const NetworkChoices&);
 NetworkChoices FromJSON(const nlohmann::json&);
 

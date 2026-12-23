@@ -12,6 +12,7 @@
 #include <SymLink.h>
 #include <Directory.h>
 #include "core/NetworkSettings.h"
+#include "core/WebAppIconRequest.h"
 #include <curl/curl.h>
 #include <OS.h>
 #include <algorithm>
@@ -45,7 +46,7 @@ size_t Collect(char* data, size_t size, size_t count, void* target)
     return size * count;
 }
 
-std::string Download(const std::string& url)
+std::string Download(const std::string& url, const std::string& page)
 {
     std::string body;
     std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> curl(curl_easy_init(), curl_easy_cleanup);
@@ -53,10 +54,7 @@ std::string Download(const std::string& url)
     auto* handle = curl.get();
     curl_easy_setopt(handle, CURLOPT_URL, url.c_str());
     summit::network::ApplyToCurl(handle, url);
-    curl_easy_setopt(handle, CURLOPT_FOLLOWLOCATION, 1L);
-    curl_easy_setopt(handle, CURLOPT_MAXREDIRS, 5L);
-    curl_easy_setopt(handle, CURLOPT_PROTOCOLS_STR, "http,https");
-    curl_easy_setopt(handle, CURLOPT_REDIR_PROTOCOLS_STR, "http,https");
+    const WebAppIconRequest rules(handle, page, url);
     curl_easy_setopt(handle, CURLOPT_CONNECTTIMEOUT, 15L);
     curl_easy_setopt(handle, CURLOPT_TIMEOUT, 30L);
     curl_easy_setopt(handle, CURLOPT_WRITEFUNCTION, Collect);
@@ -129,7 +127,7 @@ std::string InstallWebApp(const WebAppPlan& plan, const std::filesystem::path& p
     const BString url(app.startURL.c_str());
     file.WriteAttrString("META:url", &url);
     if (!plan.iconURL.empty()) {
-        const auto icon = Download(plan.iconURL);
+        const auto icon = Download(plan.iconURL, plan.startURL);
         if (!icon.empty()) SetIcons(file, icon);
     }
     app.launcher = launcher.string();

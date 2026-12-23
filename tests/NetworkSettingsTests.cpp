@@ -1,4 +1,5 @@
 #include "core/NetworkSettings.h"
+#include "core/WebAppIcon.h"
 #include <iostream>
 
 using namespace summit::network;
@@ -147,6 +148,22 @@ int main()
     Expect(ProxyFromWindows("http://proxy.example/", "").https == "proxy.example:80", "Windows' proxy with a scheme and no port");
     Expect(ProxyFromWindows("socks5://127.0.0.1:9050", "").socks == "127.0.0.1:9050", "Windows' SOCKS proxy");
     Expect(ProxyFromWindows("", "*.x").mode == "none" && ProxyFromWindows("bad/host:1", "").mode == "none", "Windows without a usable proxy");
+
+    Expect(std::string(RedirectProtocols("HTTPS://a.example/")) == "https" && std::string(RedirectProtocols("http://a.example/")) == "http,https",
+        "https stays https");
+    for (const char* address : {"127.0.0.1", "10.1.2.3", "192.168.1.1", "172.16.0.1", "172.31.255.255", "169.254.1.1", "100.64.0.1", "0.0.0.0",
+             "224.0.0.1", "::1", "::", "fe80::1%eth0", "fd12::1", "ff02::1", "::ffff:192.168.1.1", "1.2.3", "x"})
+        Expect(IsLocalAddress(address), address);
+    for (const char* address : {"93.184.215.14", "172.15.0.1", "172.32.0.1", "100.63.0.1", "100.128.0.1", "11.0.0.1", "2606:4700::1111", "::ffff:8.8.8.8"})
+        Expect(!IsLocalAddress(address), address);
+    using summit::MayFetchForPage;
+    const std::string page = "https://site.example/app/";
+    Expect(MayFetchForPage(page, "https://cdn.example/i.png", "93.184.215.14") && MayFetchForPage(page, "https://cdn.example/i.png", ""), "a public icon");
+    Expect(!MayFetchForPage(page, "https://cdn.example/i.png", "192.168.1.1"), "a public name that leads to the local network");
+    for (const char* url : {"http://192.168.1.1/i.png", "http://localhost:8080/i.png", "http://router/i.png", "http://nas.local/i.png", "http://[::1]/i.png",
+             "http://0x7f.1/i.png", "http://2130706433/i.png"})
+        Expect(!MayFetchForPage(page, url, "") && MayFetchForPage("http://192.168.1.5:3000/", url, "192.168.1.1"), url);
+    Expect(MayFetchForPage(page, "https://site.example/i.png", "10.0.0.5"), "the page's own host");
 
     if (failures) {
         std::cerr << failures << " failure(s)\n";

@@ -81,7 +81,7 @@ Response Get(const std::string& url, const std::string& etag, const std::string&
     // server learns nothing of Summit from it.
     network::ApplyToCurl(handle, url);
     curl_easy_setopt(handle, CURLOPT_PROTOCOLS_STR, "http,https");
-    curl_easy_setopt(handle, CURLOPT_REDIR_PROTOCOLS_STR, "http,https");
+    curl_easy_setopt(handle, CURLOPT_REDIR_PROTOCOLS_STR, network::RedirectProtocols(url));
     curl_easy_setopt(handle, CURLOPT_FOLLOWLOCATION, 1L);
     curl_easy_setopt(handle, CURLOPT_MAXREDIRS, 5L);
     curl_easy_setopt(handle, CURLOPT_ACCEPT_ENCODING, "");
@@ -104,6 +104,7 @@ Response Get(const std::string& url, const std::string& etag, const std::string&
     char* effective = nullptr;
     if (curl_easy_getinfo(handle, CURLINFO_EFFECTIVE_URL, &effective) == CURLE_OK && effective) response.finalURL = effective;
     if (result == CURLE_WRITE_ERROR && response.body.size() + 1 > kMaxBody) response.error = "The feed is larger than 8 MB.";
+    else if (result == CURLE_UNSUPPORTED_PROTOCOL) response.error = "The server sent this feed on to an address that is not https.";
     else if (result != CURLE_OK) response.error = curl_easy_strerror(result);
     else if (response.status >= 400) response.error = "The server answered " + std::to_string(response.status) + ".";
     return response;

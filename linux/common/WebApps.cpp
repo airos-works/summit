@@ -4,6 +4,7 @@
 #include "Browser.h"
 #include "core/Favicon.h"
 #include "core/NetworkSettings.h"
+#include "core/WebAppIconRequest.h"
 #include "core/WebAppManifest.h"
 
 #include <curl/curl.h>
@@ -47,7 +48,7 @@ size_t Collect(char* data, size_t size, size_t count, void* target)
     return size * count;
 }
 
-std::string Download(const std::string& url)
+std::string Download(const std::string& url, const std::string& page)
 {
     static std::once_flag initialized;
     std::call_once(initialized, [] { curl_global_init(CURL_GLOBAL_DEFAULT); });
@@ -60,10 +61,7 @@ std::string Download(const std::string& url)
     summit::network::ApplyToCurl(handle, url);
     curl_easy_setopt(handle, CURLOPT_USERAGENT, summit::network::kBackgroundUserAgent);
     curl_easy_setopt(handle, CURLOPT_SSLVERSION, static_cast<long>(CURL_SSLVERSION_TLSv1_2));
-    curl_easy_setopt(handle, CURLOPT_FOLLOWLOCATION, 1L);
-    curl_easy_setopt(handle, CURLOPT_MAXREDIRS, 5L);
-    curl_easy_setopt(handle, CURLOPT_PROTOCOLS_STR, "http,https");
-    curl_easy_setopt(handle, CURLOPT_REDIR_PROTOCOLS_STR, "http,https");
+    const summit::WebAppIconRequest rules(handle, page, url);
     curl_easy_setopt(handle, CURLOPT_CONNECTTIMEOUT, 15L);
     curl_easy_setopt(handle, CURLOPT_TIMEOUT, 30L);
     curl_easy_setopt(handle, CURLOPT_NOSIGNAL, 1L);
@@ -228,7 +226,7 @@ void WebApps::installPlan(uint64_t windowId, const std::string& pageInfo, const 
                     std::string icon;
                     uint64_t windowId;
                 };
-                auto* done = new Done { this, alive, app, iconURL.empty() ? std::string() : saveIcon(iconURL, iconBase), windowId };
+                auto* done = new Done { this, alive, app, iconURL.empty() ? std::string() : saveIcon(iconURL, app.startURL, iconBase), windowId };
                 g_idle_add_full(G_PRIORITY_DEFAULT_IDLE, [](gpointer data) -> gboolean {
                     auto* done = static_cast<Done*>(data);
                     auto still = done->alive.lock();
@@ -257,9 +255,9 @@ void WebApps::installPlan(uint64_t windowId, const std::string& pageInfo, const 
         });
 }
 
-std::string WebApps::saveIcon(const std::string& iconURL, const std::string& base)
+std::string WebApps::saveIcon(const std::string& iconURL, const std::string& page, const std::string& base)
 {
-    const std::string data = Download(iconURL);
+    const std::string data = Download(iconURL, page);
     if (data.empty())
         return {};
     auto write = [](const std::string& path, std::string_view bytes) {
