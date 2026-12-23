@@ -49807,10 +49807,10 @@ index 025d300f4d7bcdb7b6b9907c9af5a7f9d61e761a..11a1957a96d524df073e5497673dcfa2
  
 diff --git a/Source/WebCore/page/SummitPageFreezing.cpp b/Source/WebCore/page/SummitPageFreezing.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..e5ccdcff4d81d2b2e583b7a6026d1757c397c2b2
+index 0000000000000000000000000000000000000000..fa269303400e3f369f504b99153035ac1f8bb37e
 --- /dev/null
 +++ b/Source/WebCore/page/SummitPageFreezing.cpp
-@@ -0,0 +1,229 @@
+@@ -0,0 +1,239 @@
 +/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -49819,6 +49819,7 @@ index 0000000000000000000000000000000000000000..e5ccdcff4d81d2b2e583b7a6026d1757
 +#if USE(SUMMIT)
 +
 +#include "ActiveDOMObject.h"
++#include "AnimationTimelinesController.h"
 +#include "ContextDestructionObserverInlines.h"
 +#include "Document.h"
 +#include "DocumentLoader.h"
@@ -49913,6 +49914,15 @@ index 0000000000000000000000000000000000000000..e5ccdcff4d81d2b2e583b7a6026d1757
 +    resumingFrozenPage = true;
 +    page.resumeActiveDOMObjectsAndAnimations();
 +    resumingFrozenPage = false;
++    // That starts CSS animations whether or not the page is shown. A page that
++    // wakes in the background keeps them stopped, as Page::setIsVisibleInternal
++    // left them; showing it starts them.
++    if (!page.isVisible() && settings->hiddenPageCSSAnimationSuspensionEnabled()) {
++        for (auto& document : documentsOf(page)) {
++            if (CheckedPtr timelines = document->timelinesController())
++                timelines->suspendAnimations();
++        }
++    }
 +    fireLifecycleEvent(page, resumeEventName());
 +}
 +
