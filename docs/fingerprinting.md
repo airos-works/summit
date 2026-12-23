@@ -550,6 +550,12 @@ Automatic Picture in Picture, while it plays). Those need the engine.
   and events. Serve `tests/fixtures` over http, open it and read its title,
   which should be "Page marks: none", or `window.pageMarks`. **Look again**
   repeats it after a feature was used. It is the same page for every platform.
+  A run counts only if it can fail: set `window.__summitTest = 1` in the page's
+  console and look again, which must give one more mark. Known marks (#789):
+  Dark Pages' custom property `--summit-dark-page` and its `data-summit-dark`
+  attributes, and `data-summit-pip` on a video that plays while automatic
+  Picture in Picture is on. The page itself has nothing Dark Pages marks, so
+  try that one on a site too.
 
 ## Measurements
 

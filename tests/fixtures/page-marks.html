@@ -20,7 +20,9 @@ name, and the page itself adds nothing before it looks. -->
 (() => {
 'use strict';
 const OURS = /summit|air-?os/i;
-const HANDLERS = ['summitPopups', 'summitPip', 'summitDrm', 'summitFollow', 'summitPasswords', 'summitPasskeys', 'summitForms', 'summitAutoFill', 'summitEmbeds', 'summitHistory', 'summitChanges', 'summit'];
+const HANDLERS = ['summitPopups', 'summitPip', 'summitDrm', 'summitFollow', 'summitPasswords', 'summitPasskeys', 'summitForms', 'summitAutoFill', 'summitEmbeds', 'summitHistory', 'summitChanges', 'summit',
+  // Android's others.
+  'summitAutofill', 'summitTranslation', 'summitTranslationWorld', 'summitOpenSearch', 'summitSinceLastVisit', 'summitPageCapture', 'summitDarkPages', 'summitAutoPip', 'summitVideoHelp', 'summitSelectionSearch'];
 const own = new Set(['pageMarks']);
 
 const look = (view, where) => {
@@ -97,6 +99,12 @@ const look = (view, where) => {
   };
   walk(view.document);
   try { for (const name of view.CSS.highlights.keys()) if (OURS.test(name)) mark('highlight', name); } catch (error) { }
+
+  // A style of ours can also set custom properties. They are in no list: a page has to know the name.
+  for (const name of ['--summit-dark-page']) {
+    const value = view.getComputedStyle(view.document.documentElement).getPropertyValue(name);
+    if (value) mark('custom property', name, value);
+  }
 
   // Events a script answers: a browser of this engine leaves them alone.
   const target = view.document.createElement('video');
