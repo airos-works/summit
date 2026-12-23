@@ -412,8 +412,9 @@ Names (#846, #808). `DNSResolveQueueCurl` was an empty stub on Windows too: a
 STUN or TURN server given by name was never looked up, and gathering never
 ended. It now asks `getaddrinfo()` on a thread, as air/OS does, and always
 answers: a name that does not exist ends gathering at once, one whose name
-server is silent after Windows' own 12 seconds. Pages get no
-`icecandidateerror` event for it: WebKit has the event, but no port sends it.
+server is silent after Windows' own 12 seconds. The page gets no
+`icecandidateerror` event then: WebKit only sends it for a server address it does
+not allow, on every platform.
 Host candidates' names:
 
 - The network process keeps the `.local` names of every web process it serves,
