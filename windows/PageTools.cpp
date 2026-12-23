@@ -3,13 +3,16 @@
 #include "GroupPanel.h"
 #include "MainThread.h"
 #include "MediaPanel.h"
+#include "Menu.h"
 #include "Palette.h"
 #include "Script.h"
 #include "core/ScrollChrome.h"
 #include "core/SelectionSearch.h"
+#include <WebKit/WKMutableArray.h>
 #include <WebKit/WKPage.h>
 #include <WebKit/WKScriptMessageRef.h>
 #include <WebKit/WKString.h>
+#include <ctime>
 #include <commctrl.h>
 #include <dwmapi.h>
 #include <windowsx.h>
@@ -25,15 +28,20 @@ template<typename Call> Call engineCall(const char* name)
 }
 // engine/windows/page-tools.patch. An engine without them has no page tools.
 const auto setScript = engineCall<void (*)(WKUserContentControllerRef, WKStringRef world, WKStringRef handler, WKStringRef source, bool allFrames, WKScriptMessageHandlerCallback, const void*)>("WKSummitSetWorldScript");
+const auto setSheet = engineCall<void (*)(WKUserContentControllerRef, WKStringRef world, WKStringRef source, WKArrayRef patterns)>("WKSummitSetUserStyleSheet");
+const auto setBackground = engineCall<void (*)(WKPageRef, bool set, uint8_t red, uint8_t green, uint8_t blue)>("WKSummitPageSetBackgroundColor");
 
 Owned<WKStringRef> text(const char* value) { return adopt(WKStringCreateWithUTF8CString(value)); }
 
-enum Tool : size_t { Scrolling, Selecting };
+// The dark style of Page Tweaks, for sites turned dark by hand.
+constexpr const char* kTweakWorld = "summit-dark-tweaks";
+enum Tool : size_t { Scrolling, Selecting, Darkening };
 }
 
 const PageTools::Script PageTools::scripts[] = {
     { scrollchrome::kWorldName, scrollchrome::kHandlerName, scrollchrome::kScript, scrollchrome::kStopScript, false, &PageTools::scrolled },
     { selectionsearch::kWorldName, selectionsearch::kHandlerName, selectionsearch::kScript, selectionsearch::kStopScript, true, &PageTools::selected },
+    { darkpages::kWorldName, darkpages::kHandlerName, darkpages::kScript, darkpages::kStopScript, true, &PageTools::looked },
 };
 
 PageKind pageKind(const Tab& tab)
@@ -42,7 +50,7 @@ PageKind pageKind(const Tab& tab)
 }
 
 PageTools::PageTools(Application& app)
-    : fApp(app)
+    : fApp(app), fDark(darkMode())
 {
 }
 
@@ -57,12 +65,13 @@ template<typename Call> void PageTools::eachPage(Call call)
     }
 }
 
-bool PageTools::on(size_t script, PageKind) const
+bool PageTools::on(size_t script, PageKind kind) const
 {
     const auto& profile = fApp.profile;
     switch (script) {
     case Scrolling: return profile.hideToolbarWhileScrolling;
     case Selecting: return profile.selectionSearchButton;
+    case Darkening: return darkpages::Active(profile.darkPages, fDark, kind == PageKind::Tor);
     default: return false;
     }
 }
@@ -74,6 +83,7 @@ void PageTools::install(WKUserContentControllerRef ref, PageKind kind)
     if (!again) known = fControllers.insert(known, { ref, kind });
     else std::ranges::fill(known->on, false);
     update(*known, again);
+    sheets(*known);
 }
 
 // Only what changed: a handler that is taken away and put back is dead for
@@ -97,11 +107,21 @@ void PageTools::update(Controller& controller, bool again)
 
 void PageTools::changed()
 {
-    for (auto& controller : fControllers) update(controller);
+    fDark = darkMode();
+    for (auto& controller : fControllers) {
+        update(controller);
+        sheets(controller);
+    }
+    eachPage([this](Tab& tab) { applyBackground(tab); });
     for (const auto& window : fApp.windows) {
         if (!fApp.profile.hideToolbarWhileScrolling) window->showBars();
         if (!fApp.profile.selectionSearchButton) window->hideSearchButton();
     }
+}
+
+void PageTools::appearanceChanged()
+{
+    if (darkMode() != fDark) changed();
 }
 
 void PageTools::message(WKScriptMessageRef message, WKCompletionListenerRef listener, const void* context)
@@ -120,16 +140,34 @@ void PageTools::message(WKScriptMessageRef message, WKCompletionListenerRef list
         (app->tools.get()->*script.said)(*sender, utf8(string(static_cast<WKStringRef>(body))), frame);
 }
 
+void PageTools::created(Tab& tab)
+{
+    applyBackground(tab);
+}
+
 void PageTools::starting(Tab& tab)
 {
+    applyBackground(tab);
     if (tab.window.tab() != &tab) return;
     tab.window.revealBars();
     tab.window.hideSearchButton();
 }
 
+void PageTools::committed(Tab& tab)
+{
+    applyBackground(tab);
+}
+
 void PageTools::gone(Tab& tab)
 {
     if (tab.window.tab() == &tab) tab.window.hideSearchButton();
+    // The last private page takes what was found out about its sites along.
+    if (pageKind(tab) != PageKind::Private || !fPrivate.Size()) return;
+    bool others = false;
+    eachPage([&](Tab& other) { others |= &other != &tab && pageKind(other) == PageKind::Private; });
+    if (others) return;
+    fPrivate.Clear();
+    applySheets(PageKind::Private);
 }
 
 // ------------------------------------------------- the toolbar and scrolling
@@ -352,5 +390,81 @@ void Window::pressSearchButton()
         tab->window.hideSearchButton();
         tab->window.searchFor(*tab, terms);
     });
+}
+
+// -------------------------------------------------------------- dark pages
+
+darkpages::Verdicts& PageTools::verdicts(PageKind kind)
+{
+    return kind == PageKind::Private ? fPrivate : fApp.profile.darkPageSites;
+}
+
+bool PageTools::darkPages(const Tab& tab) const
+{
+    return on(Darkening, pageKind(tab));
+}
+
+void PageTools::sheets(const Controller& controller)
+{
+    if (!setSheet) return;
+    const auto kind = controller.kind;
+    const auto& settings = fApp.profile.darkPages;
+    const bool active = on(Darkening, kind);
+    auto set = [&](const char* world, const std::string& sheet, const std::vector<std::string>& patterns) {
+        auto list = adopt(WKMutableArrayCreate());
+        for (const auto& pattern : patterns) WKArrayAppendItem(list.get(), text(pattern.c_str()).get());
+        setSheet(controller.ref, text(world).get(), patterns.empty() ? nullptr : text(sheet.c_str()).get(), list.get());
+    };
+    set(darkpages::kWorldName, darkpages::StyleSheet(), active ? darkpages::Patterns(settings, verdicts(kind)) : std::vector<std::string>());
+    std::vector<std::string> byHand;
+    if (active && kind == PageKind::Ordinary)
+        for (const auto& [host, tweak] : fApp.profile.pageTweaks)
+            if (tweak.dark) byHand.push_back(PageTweakPatterns(host));
+    PageTweak dark;
+    dark.dark = true;
+    set(kTweakWorld, PageTweakStyleSheet(dark), byHand);
+}
+
+void PageTools::applySheets(PageKind kind)
+{
+    for (const auto& controller : fControllers)
+        if (controller.kind == kind) sheets(controller);
+}
+
+void PageTools::looked(Tab& tab, const std::string& said, WKFrameInfoRef)
+{
+    const auto report = darkpages::ParseMessage(said);
+    if (!report) return;
+    const auto kind = pageKind(tab);
+    auto& sites = verdicts(kind);
+    if (sites.Learn(*report, std::time(nullptr))) applySheets(kind);
+    if (sites.TakeUnsaved() && kind == PageKind::Ordinary) fApp.schedule();
+}
+
+bool PageTools::darkens(const Tab& tab) const
+{
+    return darkpages::Darkens(fApp.profile.darkPages, const_cast<PageTools*>(this)->verdicts(pageKind(tab)), fApp.profile.pageTweaks, PageTweakHost(tab.record.url));
+}
+
+void PageTools::setDarkens(Tab& tab, bool dark)
+{
+    auto& profile = fApp.profile;
+    if (tab.window.privateMode || !darkpages::SetSite(profile.darkPages, profile.darkPageSites, profile.pageTweaks, PageTweakHost(tab.record.url), dark)) return;
+    changed();
+    fApp.schedule();
+}
+
+COLORREF PageTools::background(const Tab& tab) const
+{
+    // White for a site that stays as it is.
+    if (!setBackground || !darkPages(tab) || fApp.profile.darkPages.offSites.contains(PageTweakHost(tab.record.url))) return RGB(255, 255, 255);
+    return RGB(darkpages::kBackground >> 16, darkpages::kBackground >> 8 & 0xff, darkpages::kBackground & 0xff);
+}
+
+void PageTools::applyBackground(Tab& tab)
+{
+    if (!setBackground || !tab.page) return;
+    const auto color = background(tab);
+    setBackground(tab.page, color != RGB(255, 255, 255), GetRValue(color), GetGValue(color), GetBValue(color));
 }
 }

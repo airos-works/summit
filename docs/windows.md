@@ -336,6 +336,8 @@ The Summit menu's **Page** has what can be done with the page shown (#745).
   frames and Web Audio have only Mute tab. A keyboard's Play/Pause key works while a Summit window is active.
 * **Translate page** (or the button in the address field when a page is in another language) translates it on this
   computer: [page-translation.md](page-translation.md#on-windows-745).
+* **Dark pages** shows sites without a dark version dark while Windows' app mode is dark:
+  [page-tweaks.md](page-tweaks.md#dark-pages-every-site-without-a-dark-version-739).
 * Pages follow Windows' dark mode (`prefers-color-scheme`), except in Tor windows.
 
 ## Preferences
@@ -343,7 +345,7 @@ The Summit menu's **Page** has what can be done with the page shown (#745).
 Ctrl+comma, **Preferences…** in the toolbar menu or a settings row of the address field opens the window (#746). It
 has the sections of the other desktops for what Windows has: General, Search (default and private engine, !bangs, your
 own engines), Tabs, Browsing (the toolbar that hides while scrolling, the
-Search button at selected text, text size, text cursor, reduced motion, more contrast), Privacy (blocker and
+Search button at selected text, dark pages, text size, text cursor, reduced motion, more contrast), Privacy (blocker and
 its exceptions, WebRTC), Network (proxy, Tor bridges), Sites (autoplay, permission answers, muted sites and zoom levels), Languages, Sign-ins and sync,
 Since Last Visit, Shortcuts, History and data, Compatibility, and Developer. A change counts at once.
 

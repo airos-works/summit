@@ -142,6 +142,14 @@ Preferences › General and in View › Dark Pages, and View › Dark Page on Th
 changes the site. The dark appearance is the system's (a dark panel or document
 colour), and open pages follow a change of it at once.
 
+On Windows (`windows/PageTools.cpp`) the setting is in Preferences › Browsing and
+in the Summit menu's Page › Dark pages, with Dark page on this site below it. The
+dark appearance is Windows' app mode. Ordinary and private windows have user
+content of their own, so a private window's findings go with the last of them.
+There are no Page Tweaks on Windows yet. A site that is turned dark by hand
+although it was taken for dark gets their dark style there too, while Dark Pages
+is on.
+
 Checked on air/OS on 23 December 2026 with 20 sites in the dark appearance, on a
 first visit and on a second. Six were dark by themselves and left alone
 (example.com, GitHub, MDN, LWN, Haiku, OpenStreetMap). The other 14 (Wikipedia,
@@ -158,6 +166,12 @@ had a dark version and were left alone (example.com, GitHub, MDN, YouTube, Steam
 Discord, Lobsters, Haiku, Reddit), the others (Wikipedia, BBC, GOV.UK, Stack
 Overflow, Python, Arch Linux, Debian, W3C, kernel.org, Hacker News, Rust,
 Apple, The Guardian) were recognised as light, before and after the style.
+
+Checked on Windows 11 on 23 December 2026 with the same 20 sites, Dark Pages on
+and off. On: at the second visit at most a seventh of the page was light at any
+time, but for the BBC (37 %, its light placeholder pictures), The Guardian (36 %
+for 78 ms) and OpenStreetMap (72 %, the map itself). Off: every site had its own
+look. A full-screen video keeps its colours either way.
 
 Checked in Summit for Android on 23 December 2026 with 20 sites: 13 light ones
 (those above without GOV.UK, W3C and Rust, with CNN, Amazon and GNU) were

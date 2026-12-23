@@ -662,6 +662,7 @@ void Window::command(unsigned id)
             auto clear = [](Profile& copy) { copy.ClearHistory(); };
             clear(profile);
             app.typedWatch.Clear();
+            app.tools->changed();
             forgetIcons();
             if (app.sinceLastVisit) app.sinceLastVisit->forgetAll();
             for (auto& window : app.windows) window->dismiss();
@@ -970,6 +971,7 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
             theme();
             layout();
             invalidate();
+            app.tools->appearanceChanged();
             for (auto& item : tabs) item->applyDark();
             if (preview.tab) preview.tab->applyDark();
         }

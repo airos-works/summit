@@ -88,6 +88,7 @@ void Tab::create(WKPageConfigurationRef popup)
     freezer.Reset();
     connect();
     if (window.app.extensions) window.app.extensions->changed(window);
+    window.app.tools->created(*this);
     show(window.onScreen(*this) && !window.minimized);
 }
 
@@ -483,6 +484,7 @@ void Tab::committed()
     ++visit;
     // The engine tells only a page's running process.
     applyDark();
+    window.app.tools->committed(*this);
     readerActive = std::exchange(readerLoading, false);
     if (window.app.translation) window.app.translation->committed(*this);
     if (window.app.captures) window.app.captures->left(*this);

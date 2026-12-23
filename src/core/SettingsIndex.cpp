@@ -40,7 +40,7 @@ const std::vector<Setting> kSettings {
     {"auto-picture", "Move playing videos to Picture in Picture when leaving their tab", "general", "automatic picture in picture, pip, floating video, video call", D, "", "", "", "", "browsing"},
     {"video-codecs", "Video codecs", "general", "h264, h.264, hevc, h265, openh264, ffmpeg, install codecs, black video, video does not play", L, "", "", "", "", "browsing"},
     {"video-help", "Show help on videos that cannot be played", "general", "codecs, h264, hevc, video message, black video", L, "", "", "", "", "browsing"},
-    {"dark-pages", "Dark pages", "general", "dark mode, dark reader, night mode, darken websites, force dark", D,
+    {"dark-pages", "Dark pages", "general", "dark mode, dark reader, night mode, darken websites, force dark", All4,
         "Show light pages dark in the dark appearance", "", "", "", "browsing"},
     {"scroll-toolbar", "Hide the toolbar while scrolling down", "general", "auto-hide toolbar, auto hide, hide address bar, more room, compact", All4, "", "", "", "", "browsing"},
     {"tab-cards", "Show a card with the page when pointing at a tab", "general", "hover card, thumbnail, preview, memory use", All4},

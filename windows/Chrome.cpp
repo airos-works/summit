@@ -369,7 +369,7 @@ void Window::paintStart(HDC buffer, const Colors& color, Tab& shown, RECT area, 
         return;
     }
     if (shown.page && !shown.failed) {
-        if (shown.covered) painter.fill(area, RGB(255, 255, 255));
+        if (shown.covered) painter.fill(area, app.tools->background(shown));
         return;
     }
     auto fill = [&](RECT r, COLORREF shade) { painter.fill(r, shade); };
@@ -728,6 +728,11 @@ void Window::menu(unsigned kind)
         separator(page);
         if (!privateMode && syncsTabs(app)) appendSendMenu(page, *this);
         add(page, PopVideo, L"&Picture in Picture\tCtrl+Shift+P", web, tab()->popped);
+        if (!tor) {
+            separator(page);
+            add(page, DarkPages, L"&Dark pages", true, profile.darkPages.enabled);
+            if (!privateMode) add(page, DarkPage, L"Dar&k page on this site", web && app.tools->darkPages(*tab()), web && app.tools->darkens(*tab()));
+        }
         separator(page);
         add(page, CaptureVisible, L"Capture &visible page", web);
         add(page, CapturePage, L"Capture &full page", web);

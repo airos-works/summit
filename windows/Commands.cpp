@@ -257,6 +257,13 @@ bool Window::pageCommand(unsigned id)
     case SplitView: toggleSplit(); return true;
     case ReaderView: current->toggleReader(); return true;
     case PopVideo: app.pip->toggle(*current); return true;
+    case DarkPage: app.tools->setDarkens(*current, !app.tools->darkens(*current)); return true;
+    case DarkPages:
+        app.profile.darkPages.enabled = !app.profile.darkPages.enabled;
+        app.applyPageTools();
+        app.schedule();
+        refreshPreferences();
+        return true;
     case TranslatePage: app.translation->translatePage(*current); return true;
     case TranslateText: translateText(); return true;
     case TranslateMenu: {
