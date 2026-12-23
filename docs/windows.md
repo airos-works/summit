@@ -617,6 +617,26 @@ and 738 on. Most came from shops and news pages, which catch up while they are
 awake. The first frame after a switch came after 123 and 84 ms (medians) with
 freezing off, 65 and 128 ms with it on.
 
+The context switches of these runs are not reliable: the script subtracted
+the totals of threads that had ended, which made the figures with freezing
+off too low on 23 December. Whether wake-ups fall is still open.
+
+**The browser process at rest.** With two or more pages open it woke 62 to 79
+times a second, even minimised, in builds with and without freezing. The view's
+`SetTimer` for the active state ran while `CreateWindowEx` was still making
+its window. Without a window handle that starts a timer of the thread, which
+nothing can stop. `WebView::updateActiveStateSoon` now does nothing until
+there is a window. Wake-ups of the browser process a second, one plain page
+and a blank one, 12 s a sample, pointer on the window:
+
+| | Before (two builds) | Now |
+| --- | --- | --- |
+| Shown, after the second page was opened | 62 to 79 | 12 to 14 |
+| Minimised | 67, 77 | 0.1 |
+
+What is left while the window is shown are the tooltip controls, which look
+for the pointer about ten times a second each while it is on the window.
+
 ### Media sources
 
 WebKit handles network requests and provides bounded input to the decoders.

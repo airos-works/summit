@@ -3047,6 +3047,19 @@ index 2957c75dea..3cddd4a30d 100644
 +#endif
              auto info = SkImageInfo::MakeN32Premul(scaledRect.width(), scaledRect.height(), SkColorSpace::MakeSRGB());
              auto surface = SkSurfaces::Raster(info);
+@@ -695,6 +710,12 @@ void WebView::updateActiveStateSoon()
+     // active state after a 0-delay timer fires, at which point GetActiveWindow() will return
+     // the newly-activated window.
+ 
++    // CreateWindowEx shows the view, which leads here, before m_window is set. A timer without
++    // a window can't be stopped: it woke the thread 64 times a second for good (Summit #692).
++    // The constructor updates the state itself.
++    if (!m_window)
++        return;
++
+     ::SetTimer(m_window, UpdateActiveStateTimer, 0, 0);
+ }
+ 
 diff --git a/Source/WebKit/UIProcess/win/WebView.h b/Source/WebKit/UIProcess/win/WebView.h
 index c1f10ebb43..842055c9a2 100644
 --- a/Source/WebKit/UIProcess/win/WebView.h
