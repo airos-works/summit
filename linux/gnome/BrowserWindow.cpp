@@ -1719,11 +1719,15 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     gtk_widget_add_controller(fAddress, addressKeys);
     auto* addressFocus = gtk_event_controller_focus_new();
     g_signal_connect(addressFocus, "leave", G_CALLBACK(+[](GtkEventControllerFocus*, BrowserWindow* self) {
+        if (self->downloadsClosing())
+            return;
         self->hideSuggestions();
         self->fEditingAddress = false;
         self->updateAddress(true);
     }), this);
     g_signal_connect(addressFocus, "enter", G_CALLBACK(+[](GtkEventControllerFocus*, BrowserWindow* self) {
+        if (self->downloadsClosing())
+            return;
         // Select it all, as other browsers do, once GTK has placed the cursor.
         g_idle_add_once([](gpointer data) {
             auto* self = static_cast<BrowserWindow*>(data);

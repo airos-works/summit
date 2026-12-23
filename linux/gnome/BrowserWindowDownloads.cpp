@@ -128,22 +128,36 @@ void BrowserWindow::downloadStarted()
         if (gtk_event_controller_motion_contains_pointer(pointer))
             return G_SOURCE_CONTINUE;
         g_object_set_data(G_OBJECT(popover), "summit-away", nullptr);
-        // The focus stays where it was: closing gives it to the button.
+        // The focus stays where it was: closing gives it to the button. An
+        // address half typed stays too: its field does not hear of it, and
+        // the text is not selected (the next key would replace it).
         auto* window = GTK_WINDOW(gtk_widget_get_root(GTK_WIDGET(popover)));
         auto* focus = window ? gtk_window_get_focus(window) : nullptr;
         if (focus && !gtk_widget_is_ancestor(focus, GTK_WIDGET(popover)))
             g_object_ref(focus);
         else
             focus = nullptr;
+        g_object_set_data(G_OBJECT(popover), "summit-closing", GINT_TO_POINTER(1));
         gtk_popover_popdown(GTK_POPOVER(popover));
         if (focus) {
-            if (gtk_widget_get_mapped(focus))
-                gtk_widget_grab_focus(focus);
+            if (gtk_widget_get_mapped(focus)) {
+                if (GTK_IS_TEXT(focus))
+                    gtk_text_grab_focus_without_selecting(GTK_TEXT(focus));
+                else
+                    gtk_widget_grab_focus(focus);
+            }
             g_object_unref(focus);
         }
+        g_object_set_data(G_OBJECT(popover), "summit-closing", nullptr);
         return G_SOURCE_REMOVE;
     }, g_object_ref(popover), g_object_unref);
     g_object_set_data(G_OBJECT(popover), "summit-away", GUINT_TO_POINTER(away));
+}
+
+bool BrowserWindow::downloadsClosing() const
+{
+    auto* popover = fDownloadsButton ? gtk_menu_button_get_popover(GTK_MENU_BUTTON(fDownloadsButton)) : nullptr;
+    return popover && g_object_get_data(G_OBJECT(popover), "summit-closing");
 }
 
 void BrowserWindow::downloadsChanged()

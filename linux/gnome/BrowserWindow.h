@@ -348,6 +348,8 @@ private:
     GtkWidget* buildDownloadsButton();
     void fillDownloads();
     void showDownloads();
+    // The list closes by itself just now and gives the focus back.
+    bool downloadsClosing() const;
 
     // BrowserWindowLook.cpp: the paintbrush (#637) and its panel, the
     // toolbar's media button and the sidebar's cards (#646).
