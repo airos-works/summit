@@ -58,6 +58,7 @@ type request struct {
 	Session      map[string]string
 	Name         string
 	Blob         []byte
+	Network      *network
 }
 
 type response struct {
@@ -263,6 +264,11 @@ type drive struct {
 func (d *drive) run(ctx context.Context, r *request, send func(response) error) (response, error) {
 	var out response
 	if r.Op == "open" && d.store == nil {
+		if r.Network != nil {
+			if err := r.Network.apply(); err != nil {
+				return out, err
+			}
+		}
 		ri, s, err := r.config()
 		if err != nil {
 			return out, err
@@ -388,6 +394,8 @@ func errorCode(err error) string {
 		return ""
 	case errors.Is(err, badRequest):
 		return "input"
+	case errors.Is(err, badNetwork):
+		return "network"
 	case errors.Is(err, signIn):
 		return "signin"
 	case errors.Is(err, oauthBusy):
@@ -401,6 +409,10 @@ func errorCode(err error) string {
 	}
 	s := strings.ToLower(err.Error())
 	switch {
+	// Before the storage's own refusals: a proxy's "Proxy Authentication
+	// Required" and SOCKS's "authentication failed" are not about the account.
+	case strings.Contains(s, "proxyconnect") || strings.Contains(s, "proxy authentication required") || strings.Contains(s, "socks connect"):
+		return "proxy"
 	case strings.Contains(s, "429") || strings.Contains(s, "rate limit"):
 		return "busy"
 	case strings.Contains(s, "drive.proton.me"):

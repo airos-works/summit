@@ -6,6 +6,7 @@
 #include <array>
 #include <chrono>
 #include <cstdio>
+#include <mutex>
 #include <string_view>
 #include <thread>
 #ifdef _WIN32
@@ -54,6 +55,8 @@ void Fail(const std::string& code, const std::string& provider)
         throw Error("Check the storage account fields.");
     }
     if (code == "signin") throw SignInNeeded("Sign in to your storage again. Check your credentials and any two-factor code.");
+    if (code == "network") throw Error("Sync can’t use the proxy or secure DNS chosen in the settings. Check them and try again.");
+    if (code == "proxy") throw Error("Couldn’t reach your storage through the proxy. Check the proxy’s address, name and password.");
     if (code == "busy") throw Error("The provider is limiting requests. Wait an hour before trying again.");
     if (code == "activate") throw Error("Open drive.proton.me once to set up Proton Drive, then try again.");
     if (code == "certificate") throw Error("Summit couldn’t verify the storage server’s certificate.");
@@ -279,6 +282,32 @@ struct Transport::Process {
     }
 };
 
+namespace {
+std::mutex gNetworkLock;
+HelperNetworkSource gNetwork;
+
+// The hosts of a storage: a WebDAV folder's own, else the provider's. A
+// provider can name more of its own for the files.
+std::vector<std::string> StorageHosts(const std::string& provider, std::string url)
+{
+    if (provider == "drive") return {"www.googleapis.com", "oauth2.googleapis.com"};
+    if (provider == "protondrive") return {"drive-api.proton.me"};
+    const auto start = url.find("://");
+    if (start == url.npos) return {};
+    url.erase(0, start + 3);
+    url.erase(std::min(url.find_first_of("/?#"), url.size()));
+    if (url.starts_with('[')) return {url.substr(1, url.find(']') - 1)};
+    url.erase(std::min(url.find(':'), url.size()));
+    return {url};
+}
+}
+
+void SetHelperNetworkSource(HelperNetworkSource source)
+{
+    std::lock_guard lock(gNetworkLock);
+    gNetwork = std::move(source);
+}
+
 Transport::Transport(const std::filesystem::path& executable, const std::atomic<bool>& stop, Authorize authorize, Refreshed refreshed)
     : fAuthorize(std::move(authorize)), fRefreshed(std::move(refreshed))
 {
@@ -321,6 +350,24 @@ void Transport::Open(const std::string& vault, const Connection& account, const 
             request["mailbox"] = account.mailbox;
             request["code"] = account.code;
         } else request["url"] = account.url;
+    }
+    HelperNetworkSource source;
+    {
+        std::lock_guard lock(gNetworkLock);
+        source = gNetwork;
+    }
+    if (source) {
+        auto url = account.url;
+        if (const auto kept = previous.find("url"); kept != previous.end()) url = kept->second;
+        if (const auto network = source(StorageHosts(account.provider, url))) {
+            if (!network->refuse.empty()) throw Error(network->refuse);
+            auto& given = request["network"] = nlohmann::json::object();
+            for (const auto& [name, value] : { std::pair { "proxy", &network->proxy }, std::pair { "proxyUser", &network->proxyUser },
+                     std::pair { "proxyPassword", &network->proxyPassword }, std::pair { "dns", &network->dns } })
+                if (!value->empty()) given[name] = *value;
+            if (!network->direct.empty()) given["direct"] = network->direct;
+            if (!network->dnsAddresses.empty()) given["dnsAddresses"] = network->dnsAddresses;
+        }
     }
     if (!Request(std::move(request)).contains("session")) throw Error(kStorage);
 }

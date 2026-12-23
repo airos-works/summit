@@ -229,6 +229,11 @@ categories in the local account for the same reason. The rules are in
    profiles. It receives a vault locator and encrypted objects. Provider
    sessions stay in the local encrypted account. Proton's one-time code,
    original password and optional mailbox password are not kept.
+   The application can give it a proxy, that proxy's exceptions and a DNS
+   over HTTPS server with the first request
+   (`SetHelperNetworkSource`, [network.go](../src/rclone/network.go)).
+   Every request then follows them, redirects too, and one that cannot
+   fails. Otherwise the helper follows its environment.
    WebDAV needs the server password for future requests.
 3. **Encrypt before uploading.** Objects live in
    `Summit Sync/v1/<locator>/`. The locator is a domain-separated SHA-256
