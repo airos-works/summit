@@ -69206,7 +69206,7 @@ index d4763f18ecfcb1aaa2818603a9ed1b429e1a39c9..5d251d1b5ec76d27fe8eb16afbc28b19
  
  RefPtr<Icon> Icon::createIconForFiles(const Vector<String>&)
 diff --git a/Source/WebCore/platform/graphics/gstreamer/GStreamerCommon.cpp b/Source/WebCore/platform/graphics/gstreamer/GStreamerCommon.cpp
-index 5ca8dad7ec7f412787c9af9533cfa5ace651e269..0ad567ad4d8371e78fbb67491e594c26046e3a88 100644
+index 5ca8dad7ec7f412787c9af9533cfa5ace651e269..357586a3984a0f155c73748e7f9f7e5ae8de44c6 100644
 --- a/Source/WebCore/platform/graphics/gstreamer/GStreamerCommon.cpp
 +++ b/Source/WebCore/platform/graphics/gstreamer/GStreamerCommon.cpp
 @@ -452,7 +452,11 @@ bool ensureGStreamerInitialized()
@@ -69221,6 +69221,18 @@ index 5ca8dad7ec7f412787c9af9533cfa5ace651e269..0ad567ad4d8371e78fbb67491e594c26
      static std::once_flag onceFlag;
      static bool isGStreamerInitialized;
      std::call_once(onceFlag, [] {
+@@ -2222,6 +2226,11 @@ GRefPtr<GstCaps> buildDMABufCaps()
+ #if USE(GSTREAMER_GL)
+ static std::optional<GRefPtr<GstContext>> requestGLContext(ASCIILiteral contextType)
+ {
++#if USE(SUMMIT) && OS(ANDROID)
++    // An isolated renderer has no display.
++    if (!PlatformDisplay::sharedDisplayIfExists())
++        return std::nullopt;
++#endif
+     auto& sharedDisplay = PlatformDisplay::sharedDisplay();
+     auto* gstGLDisplay = sharedDisplay.gstGLDisplay();
+     auto* gstGLContext = sharedDisplay.gstGLContext();
 diff --git a/Source/WebCore/platform/graphics/gstreamer/GStreamerRegistryScanner.cpp b/Source/WebCore/platform/graphics/gstreamer/GStreamerRegistryScanner.cpp
 index 6e63e89c1f1061f1817ac6ae2c353ff95b06e187..e662e57487e9592ac1e1c00429f9214a0ae8362c 100644
 --- a/Source/WebCore/platform/graphics/gstreamer/GStreamerRegistryScanner.cpp
@@ -69870,10 +69882,41 @@ index 78a2665e718954c1011ae8630c761039fba6c35e..75843687b836376275adc348acd4071d
          GST_ERROR("No sharing GL context");
          return nullptr;
 diff --git a/Source/WebCore/platform/graphics/gstreamer/VideoDecoderGStreamer.cpp b/Source/WebCore/platform/graphics/gstreamer/VideoDecoderGStreamer.cpp
-index 800be5e62513409008354f25b311296885e17739..92bad0e37a54873e21b6b104ae7dc74cb38be86b 100644
+index 800be5e62513409008354f25b311296885e17739..5e0e8fcd47032681f732146b2bb2d7351ebeec5a 100644
 --- a/Source/WebCore/platform/graphics/gstreamer/VideoDecoderGStreamer.cpp
 +++ b/Source/WebCore/platform/graphics/gstreamer/VideoDecoderGStreamer.cpp
-@@ -237,6 +237,11 @@ GStreamerInternalVideoDecoder::GStreamerInternalVideoDecoder(const String& codec
+@@ -25,6 +25,7 @@
+ #include "GStreamerCommon.h"
+ #include "GStreamerElementHarness.h"
+ #include "GStreamerRegistryScanner.h"
++#include "PlatformDisplay.h"
+ #include "PlatformVideoColorSpace.h"
+ #include "VideoFrameContentHint.h"
+ #include "VideoFrameGStreamer.h"
+@@ -193,10 +194,18 @@ GStreamerInternalVideoDecoder::GStreamerInternalVideoDecoder(const String& codec
+     configureVideoDecoderForHarnessing(element);
+ 
+ #if USE(GSTREAMER_GL)
+-    if (!setGstElementGLContext(element.get(), GST_GL_DISPLAY_CONTEXT_TYPE))
+-        return;
+-    if (!setGstElementGLContext(element.get(), "gst.gl.app_context"_s))
+-        return;
++#if USE(SUMMIT) && OS(ANDROID)
++    // An isolated renderer has no display: its decoders output to memory.
++    bool hasDisplay = PlatformDisplay::sharedDisplayIfExists();
++#else
++    constexpr bool hasDisplay = true;
++#endif
++    if (hasDisplay) {
++        if (!setGstElementGLContext(element.get(), GST_GL_DISPLAY_CONTEXT_TYPE))
++            return;
++        if (!setGstElementGLContext(element.get(), "gst.gl.app_context"_s))
++            return;
++    }
+ #endif
+ 
+     auto* factory = gst_element_get_factory(element.get());
+@@ -237,6 +246,11 @@ GStreamerInternalVideoDecoder::GStreamerInternalVideoDecoder(const String& codec
      if (config.width && config.height)
          gst_caps_set_simple(m_inputCaps.get(), "width", G_TYPE_INT, config.width, "height", G_TYPE_INT, config.height, nullptr);
  
