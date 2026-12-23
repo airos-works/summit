@@ -246,6 +246,9 @@ void Window::select(size_t index)
     if (selected->popped && !drag.key) app.pip->end();
     showPages();
     if (app.extensions) app.extensions->changed(*this);
+    // Hiding the other page can give the address field the focus: it still has
+    // that page's address then.
+    editing = false;
     chrome();
     if (!selected->page) focusAddress();
     else SetFocus(selected->keys());
