@@ -69737,10 +69737,20 @@ index 6e63e89c1f1061f1817ac6ae2c353ff95b06e187..e662e57487e9592ac1e1c00429f9214a
      else
          types = GStreamerRegistryScanner().mimeTypeSet(GStreamerRegistryScanner::Configuration::Decoding);
 diff --git a/Source/WebCore/platform/graphics/gstreamer/GStreamerVideoFrameConverter.cpp b/Source/WebCore/platform/graphics/gstreamer/GStreamerVideoFrameConverter.cpp
-index 65c52787ad7b81e89a2c898127fa8407d529fa06..14bd18add5d7da6a4e3311ea419f42f55a26b5d6 100644
+index 65c52787ad7b81e89a2c898127fa8407d529fa06..02abaebd60f2f7c5e69dd4615ddcf95b52c8f63d 100644
 --- a/Source/WebCore/platform/graphics/gstreamer/GStreamerVideoFrameConverter.cpp
 +++ b/Source/WebCore/platform/graphics/gstreamer/GStreamerVideoFrameConverter.cpp
-@@ -46,12 +46,22 @@ GST_DEBUG_CATEGORY_STATIC(webkit_gst_video_frame_converter_debug);
+@@ -33,6 +33,9 @@
+ #include <wtf/glib/RunLoopSourcePriority.h>
+ 
+ #if USE(GSTREAMER_GL)
++#if USE(SUMMIT) && OS(ANDROID)
++#include <epoxy/gl.h>
++#endif
+ #include <gst/gl/gl.h>
+ #endif
+ 
+@@ -46,12 +49,23 @@ GST_DEBUG_CATEGORY_STATIC(webkit_gst_video_frame_converter_debug);
  
  static const Seconds s_releaseUnusedPipelinesTimerInterval = 30_s;
  
@@ -69749,6 +69759,7 @@ index 65c52787ad7b81e89a2c898127fa8407d529fa06..14bd18add5d7da6a4e3311ea419f42f5
 +// 1.6 s in an emulator that draws without a GPU); the next ones took up to 0.6 s there with the machine busy.
 +static constexpr Seconds s_firstConversionTimeout = 2_s;
 +static constexpr Seconds s_conversionTimeout = 1_s;
++static constexpr size_t s_maxGLPipelines = 8;
 +#endif
 +
  GStreamerVideoFrameConverter::Pipeline::Pipeline(Type type)
@@ -69763,7 +69774,17 @@ index 65c52787ad7b81e89a2c898127fa8407d529fa06..14bd18add5d7da6a4e3311ea419f42f5
      switch (m_type) {
      case Type::SystemMemory: {
          auto videoConvert = createVideoConvertScaleElement();
-@@ -92,10 +102,23 @@ GStreamerVideoFrameConverter::Pipeline::Pipeline(Type type)
+@@ -67,6 +81,9 @@ GStreamerVideoFrameConverter::Pipeline::Pipeline(Type type)
+         auto gldownload = makeGStreamerElement("gldownload"_s);
+         auto videoconvert = makeGStreamerElement("videoconvert"_s);
+         m_pipeline = gst_element_factory_make("pipeline", "video-frame-converter-gl");
++#if USE(SUMMIT) && OS(ANDROID)
++        m_download = gldownload;
++#endif
+         m_capsfilter = gst_element_factory_make("capsfilter", nullptr);
+         gst_bin_add_many(GST_BIN_CAST(m_pipeline.get()), m_src.get(), glcolorconvert, m_capsfilter.get(), gldownload, videoconvert, m_sink.get(), nullptr);
+         gst_element_link_many(m_src.get(), glcolorconvert, m_capsfilter.get(), gldownload, videoconvert, m_sink.get(), nullptr);
+@@ -92,10 +109,23 @@ GStreamerVideoFrameConverter::Pipeline::Pipeline(Type type)
      }
  }
  
@@ -69788,7 +69809,7 @@ index 65c52787ad7b81e89a2c898127fa8407d529fa06..14bd18add5d7da6a4e3311ea419f42f5
  #if USE(GSTREAMER_GL)
      if (m_type == Type::GLMemory || m_type == Type::DMABufMemory) {
          if (!setGstElementGLContext(m_pipeline.get(), GST_GL_DISPLAY_CONTEXT_TYPE))
-@@ -106,6 +129,16 @@ GRefPtr<GstSample> GStreamerVideoFrameConverter::Pipeline::run(const GRefPtr<Gst
+@@ -106,6 +136,16 @@ GRefPtr<GstSample> GStreamerVideoFrameConverter::Pipeline::run(const GRefPtr<Gst
          GRefPtr<GstCaps> outputCaps = adoptGRef(gst_caps_copy(destinationCaps));
          gst_caps_set_features(outputCaps.get(), 0, gst_caps_features_new(GST_CAPS_FEATURE_MEMORY_GL_MEMORY, nullptr));
          gst_caps_set_simple(outputCaps.get(), "format", G_TYPE_STRING, "RGBA", nullptr);
@@ -69805,7 +69826,7 @@ index 65c52787ad7b81e89a2c898127fa8407d529fa06..14bd18add5d7da6a4e3311ea419f42f5
          g_object_set(m_capsfilter.get(), "caps", outputCaps.get(), nullptr);
      }
  #endif
-@@ -125,6 +158,16 @@ GRefPtr<GstSample> GStreamerVideoFrameConverter::Pipeline::run(const GRefPtr<Gst
+@@ -125,6 +165,16 @@ GRefPtr<GstSample> GStreamerVideoFrameConverter::Pipeline::run(const GRefPtr<Gst
      GST_TRACE_OBJECT(m_pipeline.get(), "Converting sample with caps %" GST_PTR_FORMAT " to %" GST_PTR_FORMAT, gst_sample_get_caps(sample.get()), newCaps.get());
      g_object_set(m_sink.get(), "caps", newCaps.get(), nullptr);
  
@@ -69822,7 +69843,7 @@ index 65c52787ad7b81e89a2c898127fa8407d529fa06..14bd18add5d7da6a4e3311ea419f42f5
      auto scopeExit = WTF::makeScopeExit([&] {
          gst_element_set_state(m_pipeline.get(), GST_STATE_NULL);
      });
-@@ -133,20 +176,78 @@ GRefPtr<GstSample> GStreamerVideoFrameConverter::Pipeline::run(const GRefPtr<Gst
+@@ -133,19 +183,104 @@ GRefPtr<GstSample> GStreamerVideoFrameConverter::Pipeline::run(const GRefPtr<Gst
      gst_app_src_push_sample(GST_APP_SRC_CAST(m_src.get()), sample.get());
  
      GRefPtr bus = adoptGRef(gst_element_get_bus(m_pipeline.get()));
@@ -69857,8 +69878,26 @@ index 65c52787ad7b81e89a2c898127fa8407d529fa06..14bd18add5d7da6a4e3311ea419f42f5
 +    gst_element_set_state(m_pipeline.get(), GST_STATE_NULL);
 +    m_inputCaps = nullptr;
 +    m_destinationCaps = nullptr;
- }
- 
++}
++
++// Whether there was a GL error since the last call. The pipeline draws and reads in its own context.
++bool GStreamerVideoFrameConverter::Pipeline::takeGLError()
++{
++    if (!m_download)
++        return false;
++    GRefPtr<GstGLContext> context;
++    g_object_get(m_download.get(), "context", &context.outPtr(), nullptr);
++    if (!context)
++        return true;
++    bool hasError = false;
++    gst_gl_context_thread_add(context.get(), +[](GstGLContext*, gpointer data) {
++        // A lost context can give errors without end.
++        for (unsigned i = 0; i < 16 && glGetError() != GL_NO_ERROR; ++i)
++            *static_cast<bool*>(data) = true;
++    }, &hasError);
++    return hasError;
++}
++
 +GRefPtr<GstSample> GStreamerVideoFrameConverter::Pipeline::convertInRunningPipeline(const GRefPtr<GstSample>& sample, Seconds timeout)
 +{
 +    static constexpr auto failures = static_cast<GstMessageType>(GST_MESSAGE_ERROR | GST_MESSAGE_WARNING);
@@ -69886,6 +69925,15 @@ index 65c52787ad7b81e89a2c898127fa8407d529fa06..14bd18add5d7da6a4e3311ea419f42f5
 +    if (converted) {
 +        m_timedOut = false;
 +        m_pause = 0_s;
++        // GStreamer does not notice when drawing or reading fails.
++        if (takeGLError()) {
++            // Starting can cause errors too, so the first picture gets a second try.
++            if (timeout == s_firstConversionTimeout)
++                return convertInRunningPipeline(sample, s_conversionTimeout);
++            GST_ERROR_OBJECT(m_pipeline.get(), "Unable to convert video frame: GL error");
++            stop();
++            return nullptr;
++        }
 +        return converted;
 +    }
 +
@@ -69897,13 +69945,69 @@ index 65c52787ad7b81e89a2c898127fa8407d529fa06..14bd18add5d7da6a4e3311ea419f42f5
 +    m_timedOut = true;
 +    stop();
 +    return nullptr;
+ }
++#endif
+ 
+ GStreamerVideoFrameConverter& GStreamerVideoFrameConverter::singleton()
+ {
+@@ -175,8 +310,13 @@ GStreamerVideoFrameConverter::Pipeline& GStreamerVideoFrameConverter::ensurePipe
+     if (features && gst_caps_features_contains(features, GST_CAPS_FEATURE_MEMORY_DMABUF))
+         return ensure(m_dmabufMemoryPipeline, Pipeline::Type::DMABufMemory);
+ 
+-    if (features && gst_caps_features_contains(features, GST_CAPS_FEATURE_MEMORY_GL_MEMORY))
++    if (features && gst_caps_features_contains(features, GST_CAPS_FEATURE_MEMORY_GL_MEMORY)) {
++#if USE(SUMMIT) && OS(ANDROID)
++        return ensureGLPipeline(caps);
++#else
+         return ensure(m_glMemoryPipeline, Pipeline::Type::GLMemory);
++#endif
++    }
+ #else
+     UNUSED_PARAM(caps);
+ #endif
+@@ -184,6 +324,27 @@ GStreamerVideoFrameConverter::Pipeline& GStreamerVideoFrameConverter::ensurePipe
+     return ensure(m_systemMemoryPipeline, Pipeline::Type::SystemMemory);
+ }
+ 
++#if USE(SUMMIT) && OS(ANDROID) && USE(GSTREAMER_GL)
++GStreamerVideoFrameConverter::Pipeline& GStreamerVideoFrameConverter::ensureGLPipeline(GstCaps* caps)
++{
++    // All frames of a stream have the same caps object, and no two streams do. The one used last comes last.
++    auto index = m_glMemoryPipelines.findIf([&](auto& pipeline) { return pipeline->streamCaps() == caps; });
++    std::unique_ptr<Pipeline> pipeline;
++    if (index != notFound) {
++        pipeline = WTF::move(m_glMemoryPipelines[index]);
++        m_glMemoryPipelines.removeAt(index);
++    } else {
++        if (m_glMemoryPipelines.size() >= s_maxGLPipelines)
++            m_glMemoryPipelines.removeAt(0);
++        pipeline = makeUnique<Pipeline>(Pipeline::Type::GLMemory);
++        pipeline->setStreamCaps(caps);
++    }
++    pipeline->setLastUseTime(MonotonicTime::now());
++    m_glMemoryPipelines.append(WTF::move(pipeline));
++    return *m_glMemoryPipelines.last();
 +}
 +#endif
 +
- GStreamerVideoFrameConverter& GStreamerVideoFrameConverter::singleton()
+ void GStreamerVideoFrameConverter::scheduleReleaseUnusedPipelinesTimer()
  {
-     static NeverDestroyed<GStreamerVideoFrameConverter> sharedInstance;
-@@ -234,7 +335,12 @@ GRefPtr<GstSample> GStreamerVideoFrameConverter::convert(const GRefPtr<GstSample
+     if (m_isReleaseUnusedPipelinesTimerScheduled)
+@@ -216,7 +377,13 @@ void GStreamerVideoFrameConverter::releaseUnusedPipelinesTimerFired()
+ 
+     releaseIfUnused(m_systemMemoryPipeline);
+ #if USE(GSTREAMER_GL)
++#if USE(SUMMIT) && OS(ANDROID)
++    for (auto& pipeline : m_glMemoryPipelines)
++        releaseIfUnused(pipeline);
++    m_glMemoryPipelines.removeAllMatching([](auto& pipeline) { return !pipeline; });
++#else
+     releaseIfUnused(m_glMemoryPipeline);
++#endif
+     releaseIfUnused(m_dmabufMemoryPipeline);
+ #endif
+ 
+@@ -234,7 +401,12 @@ GRefPtr<GstSample> GStreamerVideoFrameConverter::convert(const GRefPtr<GstSample
          return GRefPtr(sample);
  
      Locker locker { m_lock };
@@ -69918,10 +70022,10 @@ index 65c52787ad7b81e89a2c898127fa8407d529fa06..14bd18add5d7da6a4e3311ea419f42f5
          return nullptr;
  
 diff --git a/Source/WebCore/platform/graphics/gstreamer/GStreamerVideoFrameConverter.h b/Source/WebCore/platform/graphics/gstreamer/GStreamerVideoFrameConverter.h
-index ac12acb7c880110cfd8a69d675a4e9a2d61f0491..d1ac5d3b39340a0fc207b3f52e8805ba065d3bcb 100644
+index ac12acb7c880110cfd8a69d675a4e9a2d61f0491..fdad9b3b0ad7f716f5a6edaa4014680b7da9dc87 100644
 --- a/Source/WebCore/platform/graphics/gstreamer/GStreamerVideoFrameConverter.h
 +++ b/Source/WebCore/platform/graphics/gstreamer/GStreamerVideoFrameConverter.h
-@@ -65,6 +65,12 @@ private:
+@@ -65,6 +65,16 @@ private:
          MonotonicTime lastUseTime() const { return m_lastUseTime; }
          void setLastUseTime(MonotonicTime time) { m_lastUseTime = time; }
  
@@ -69929,18 +70033,26 @@ index ac12acb7c880110cfd8a69d675a4e9a2d61f0491..d1ac5d3b39340a0fc207b3f52e8805ba
 +        // After a second time-out in a row it rests for a while, a longer one each time: a page that
 +        // draws a video in every frame would otherwise wait for each of them.
 +        bool isPaused() const { return MonotonicTime::now() < m_pausedUntil; }
++
++        // The stream that a pipeline for GL frames works for.
++        const GstCaps* streamCaps() const { return m_streamCaps.get(); }
++        void setStreamCaps(GstCaps* caps) { m_streamCaps = caps; }
 +#endif
 +
      private:
          Type m_type { Type::SystemMemory };
          GRefPtr<GstElement> m_pipeline;
-@@ -72,6 +78,17 @@ private:
+@@ -72,6 +82,21 @@ private:
          GRefPtr<GstElement> m_sink;
          GRefPtr<GstElement> m_capsfilter;
          MonotonicTime m_lastUseTime;
 +#if USE(SUMMIT) && OS(ANDROID)
 +        void stop();
 +        GRefPtr<GstSample> convertInRunningPipeline(const GRefPtr<GstSample>&, Seconds timeout);
++        bool takeGLError();
++
++        GRefPtr<GstCaps> m_streamCaps;
++        GRefPtr<GstElement> m_download;
 +
 +        // Set while the pipeline runs: the frames it runs for.
 +        GRefPtr<GstCaps> m_inputCaps;
@@ -69952,6 +70064,20 @@ index ac12acb7c880110cfd8a69d675a4e9a2d61f0491..d1ac5d3b39340a0fc207b3f52e8805ba
      };
  
      Pipeline& ensurePipeline(GstCaps*) WTF_REQUIRES_LOCK(m_lock);
+@@ -83,7 +108,13 @@ private:
+     Lock m_lock;
+     std::unique_ptr<Pipeline> m_systemMemoryPipeline WTF_GUARDED_BY_LOCK(m_lock);
+ #if USE(GSTREAMER_GL)
++#if USE(SUMMIT) && OS(ANDROID)
++    // One for each stream, so that videos that are read in turn do not restart it each time.
++    Pipeline& ensureGLPipeline(GstCaps*) WTF_REQUIRES_LOCK(m_lock);
++    Vector<std::unique_ptr<Pipeline>> m_glMemoryPipelines WTF_GUARDED_BY_LOCK(m_lock);
++#else
+     std::unique_ptr<Pipeline> m_glMemoryPipeline WTF_GUARDED_BY_LOCK(m_lock);
++#endif
+     std::unique_ptr<Pipeline> m_dmabufMemoryPipeline WTF_GUARDED_BY_LOCK(m_lock);
+ #endif
+     bool m_isReleaseUnusedPipelinesTimerScheduled WTF_GUARDED_BY_LOCK(m_lock) { false };
 diff --git a/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp b/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp
 index 25c5744816ddb47f35a0556914e303ce64fb4013..7377fcd898b1d1fce86cbd0be458c2250edfc3ae 100644
 --- a/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp
