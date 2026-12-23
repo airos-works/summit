@@ -105,7 +105,12 @@ jobs:
             # A crashed program would wait for an answer to an alert: save a report instead.
             mkdir -p ~/config/settings/system/debug_server
             echo "default_action report" > ~/config/settings/system/debug_server/settings
-            ctest --test-dir build-host --output-on-failure --no-tests=error --timeout 600 -j 4 || {
+            failed=
+            ctest --test-dir build-host --output-on-failure --no-tests=error --timeout 600 -j 4 -LE loopback || failed=1
+            # Connections to the machine itself get lost where its processors' clocks differ (one-processor.cpp).
+            g++ -std=c++20 tools/haiku-vm/one-processor.cpp -o build-host/one-processor && build-host/one-processor || failed=1
+            ctest --test-dir build-host --output-on-failure --no-tests=error --timeout 600 -L loopback || failed=1
+            [ -z "$failed" ] || {
               for report in ~/Desktop/*.report; do
                 [ ! -f "$report" ] || { echo "== $report"; sed '/Registers:/,/^Protection Flags/d' "$report"; }
               done
