@@ -72,6 +72,9 @@ std::string DisplayText(std::string_view text, size_t maxCharacters);
 // An address as the address field shows it while it is not edited (#434):
 // without user name and password, and without bidi and invisible characters.
 std::string DisplayAddress(std::string_view url);
+// https://user:password@host/ as https://host/: what history keeps, so that
+// no password is stored with it.
+std::string WithoutUserInfo(std::string_view url);
 // Whether a page's origin has a private connection: https, a file, or this
 // computer (http://localhost, 127.0.0.1, [::1]). Passwords are saved and
 // filled only there (#415), cards only there (AutoFill).

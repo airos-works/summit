@@ -2,6 +2,7 @@
 #include "core/AutoFill.h"
 #include "core/UserAgent.h"
 #include "core/Profile.h"
+#include "core/SyncTabs.h"
 #include "core/ProfileWriter.h"
 #include "core/Favicon.h"
 #include "core/Spelling.h"
@@ -30,6 +31,7 @@
 #include <fstream>
 #include <iostream>
 #include <sys/stat.h>
+#include <thread>
 #include "TestPosix.h"
 
 static int checks = 0, failures = 0;
@@ -371,6 +373,68 @@ int main()
     CHECK(DisplayText("abcdefghij", 5) == "abcd\xe2\x80\xa6");
     CHECK(DisplayAddress("https://accounts.google.com@evil.example/a?b@c") == "https://evil.example/a?b@c");
     CHECK(DisplayAddress("https://host/a@b") == "https://host/a@b");
+    CHECK(WithoutUserInfo("https://ann:secret@host:81/a@b?c") == "https://host:81/a@b?c");
+    CHECK(WithoutUserInfo("https://host/a@b") == "https://host/a@b" && WithoutUserInfo("about:blank") == "about:blank");
+    {
+        // History never keeps the password of an address.
+        Profile visited;
+        CHECK(visited.Visit({"https://ann:secret@host/x", "One"}) && visited.Visit({"https://host/x", "Two"}));
+        CHECK(visited.history.size() == 1 && visited.history[0].url == "https://host/x" && visited.history[0].visits == 2);
+        Profile imported;
+        CHECK(imported.ImportHistory({{"https://ann:secret@host/y", "Y", 1700000000}}) == 1);
+        CHECK(imported.history[0].url == "https://host/y");
+        // One kept by an earlier version is cleaned when the profile is read.
+        std::string wrong;
+        auto earlier = nlohmann::json::parse(visited.Serialize());
+        earlier["history"][0]["url"] = "https://ann:secret@host/x";
+        const auto cleaned = Profile::FromJSON(earlier, wrong);
+        CHECK(wrong.empty() && cleaned.history.size() == 1 && cleaned.history[0].url == "https://host/x");
+        CHECK(visited.RememberTypedRedirect({"https://ann:secret@host/", "https://bob:pw@other.example/", "Other", 1}, 1700000000));
+        CHECK(visited.typedRedirects[0].url == "https://host/" && visited.typedRedirects[0].target == "https://other.example/");
+        CHECK(visited.Serialize().find("secret") == std::string::npos);
+        // So are the copies kept beside it, with the first save.
+        {
+            const auto folder = std::filesystem::temp_directory_path() / ("summit-clean-" + std::to_string(getpid()));
+            const auto file = folder / "profile.json";
+            std::filesystem::create_directories(folder);
+            const auto text = [&](const char* name) {
+                std::ifstream in(folder / name);
+                return std::string((std::istreambuf_iterator<char>(in)), {});
+            };
+            std::ofstream(file) << earlier.dump();
+            // A copy has a content of its own, and a setting that this version
+            // does not know. Another one is damaged.
+            auto older = earlier;
+            older["fromTheFuture"] = {{"kept", 1}};
+            older["homeURL"] = "https://older.example/";
+            older["history"][0]["title"] = older["history"][0]["url"];
+            older["typedRedirects"] = {{{"url", "https://ann:secret@host/"}, {"target", "https://bob:secret@other.example/"}}};
+            const auto damaged = earlier.dump().substr(0, 200) + " https://ann:secret@host/";
+            std::ofstream(folder / "profile.json.1") << older.dump();
+            std::ofstream(folder / "profile-backup-2023-11-12.json") << older.dump();
+            std::ofstream(folder / "profile-backup-2023-11-11.json") << damaged;
+            const auto date = std::filesystem::file_time_type::clock::now() - std::chrono::hours(50);
+            std::filesystem::last_write_time(folder / "profile-backup-2023-11-12.json", date);
+            auto loaded = Profile::LoadOrRestore(file, 1700000000);
+            CHECK(loaded.error.empty() && loaded.profile.history.size() == 1);
+            const Profile snapshot = loaded.profile; // as ProfileWriter takes one
+            CHECK(snapshot.Save(file, wrong, 1700000000));
+            // profile.json.1 is now the file this save replaced.
+            earlier["history"][0]["url"] = "https://host/x";
+            CHECK(nlohmann::json::parse(text("profile.json.1")) == earlier);
+            older["history"][0]["title"] = older["history"][0]["url"] = "https://host/x";
+            older["typedRedirects"] = {{{"url", "https://host/"}, {"target", "https://other.example/"}}};
+            CHECK(nlohmann::json::parse(text("profile-backup-2023-11-12.json")) == older);
+            CHECK(std::chrono::abs(std::filesystem::last_write_time(folder / "profile-backup-2023-11-12.json") - date) < std::chrono::seconds(2));
+            CHECK(text("profile-backup-2023-11-11.json") == damaged);
+            CHECK(text("profile.json").find("secret") == std::string::npos);
+            CHECK(std::distance(std::filesystem::directory_iterator(folder), {}) == 5);
+            CHECK(!loaded.profile.cleanCopies->load());
+            std::filesystem::remove_all(folder);
+        }
+        // A tab whose address has a password is not listed for other devices.
+        CHECK(sync::TabsToSync({{"https://ann:secret@host/z", "T"}}).empty());
+    }
     CHECK(DisplayAddress("https://ex\xe2\x80\x8b" "ample.com/") == "https://example.com/");
     CHECK(SecureOrigin("https://example.com") && SecureOrigin("http://localhost:8000") && SecureOrigin("http://[::1]"));
     CHECK(!SecureOrigin("http://example.com") && !SecureOrigin("http://localhost.example.com"));
@@ -1414,6 +1478,32 @@ int main()
         { std::ofstream out(file); out << R"({"version":2,"tabs":[],"selected":0,"bookmarks":[],"history":[]})"; }
         load = Profile::LoadOrRestore(file, monday + 7 * 86400);
         CHECK(!load.error.empty() && !load.writable && load.damagedCopy.empty() && std::filesystem::exists(file));
+        // One that cannot be read (#817) is neither moved nor written over: a
+        // copy to look at. Held by another program on Windows; elsewhere a
+        // link to a folder, which not even root can read as a file.
+        std::filesystem::remove(file);
+        CHECK(first.Save(folder / "profile.json.1", error, 0, false));
+#ifdef _WIN32
+        CHECK(second.Save(file, error, 0, false));
+        HANDLE held = CreateFileW(file.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+        const auto free = [&] { CloseHandle(held); };
+#else
+        std::filesystem::create_directory_symlink(folder, file);
+        CHECK(second.Save(folder / "ready.json", error, 0, false));
+        const auto free = [&] { std::filesystem::rename(folder / "ready.json", file); };
+#endif
+        load = Profile::LoadOrRestore(file, monday + 7 * 86400, std::chrono::milliseconds(120));
+        CHECK(!load.error.empty() && !load.writable && load.damagedCopy.empty() && std::filesystem::exists(file));
+        CHECK(load.restoredFrom == folder / "profile.json.1" && load.profile.homeURL == "https://first.example/");
+        // It can be read after a moment: nothing happened.
+        std::thread frees([&] {
+            std::this_thread::sleep_for(std::chrono::milliseconds(200));
+            free();
+        });
+        load = Profile::LoadOrRestore(file, monday + 7 * 86400, std::chrono::seconds(20));
+        frees.join();
+        CHECK(load.writable && load.damagedCopy.empty() && std::filesystem::is_regular_file(file));
+        CHECK(load.error.empty() && load.restoredFrom.empty() && load.profile.homeURL == "https://second.example/");
         // A first start.
         load = Profile::LoadOrRestore(folder / "new" / "profile.json", monday);
         CHECK(load.error.empty() && load.writable && load.restoredFrom.empty());

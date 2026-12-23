@@ -717,7 +717,9 @@ they carry the run's random token and come from the page itself.
   Page Tools › Reader View in GNOME, Ctrl+Alt+R) appears on pages with an article and
   toggles it, as `tabs.toggleReaderMode` does.
 - **Reopen Closed Tab** (Ctrl+Shift+T) brings back the last closed tab or
-  window.
+  window. The last 25 closes are kept, across restarts; tabs closed in one
+  action (Close Other Tabs, a group) count as one of them, and each comes back
+  in turn (#818, `docs/browser-windows.md`).
 - **View Page Source** (Ctrl+U, also from the address field; GNOME: menu ›
   More Tools; KDE: Tools › View Page Source; and the page's context
   menu): the document as the server sent it (the main resource, not what
@@ -2687,6 +2689,12 @@ Summit as the packages install it (`/opt/summit`) unless it is started with
 `--testing`, as air/OS's test switches (#411); a copy run from a build tree
 keeps them. Package tests: `summit --testing ...`.
 
+The network process may write only to the profile's data and cache folders and
+to the download folder. Any of them, or a folder above them, can be a symbolic
+link (#847): the sandbox gets the real folder, and the link leads to it there
+too. A link that leads nowhere, in a circle or to `/` is left out, which costs
+that folder and not the network process.
+
 Hardened mode (#456, `hardening.md`) is WebKit's Lockdown Mode, as on air/OS:
 Preferences › Privacy › Hardened mode offers only chosen sites (default),
 unfamiliar sites or every site. The page menu (GNOME), View menu (KDE)
@@ -2721,6 +2729,7 @@ tools/linux/run.sh tools/linux/build-deps.sh x86_64      # ICU, OpenSSL, ngtcp2,
 tools/linux/run.sh tools/linux/build-deps.sh arm64
 tools/linux/run.sh tools/linux/build-engine.sh x86_64    # WPE WebKit with -DSUMMIT_LINUX=ON, into /opt/summit
 tools/linux/run.sh tools/linux/build-app.sh x86_64       # summit-gnome and summit-kde
+SUMMIT_LINUX_NETWORK=none tools/linux/run.sh tools/linux/start-test.sh   # both start and bring a tab back, without a screen
 tools/linux/build-sync.sh x86_64                         # private rclone helper, host Go 1.26+
 tools/linux/run.sh tools/linux/package.sh x86_64         # .deb and .rpm into $SUMMIT_LINUX_ROOT/packages
 tools/linux/run.sh tools/linux/appimage.sh x86_64        # the AppImage, from package.sh's staged tree

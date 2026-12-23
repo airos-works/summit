@@ -1726,6 +1726,7 @@ void PreferencesWindow::MessageReceived(BMessage* message)
                 // keyring prompt can end up behind the new window and block
                 // Sync. Load the selected list here, including recent imports.
                 if (fBrowsing && std::strcmp(tab, "browsing") == 0) fBrowsing->ShowAccounts();
+                if (auto* containers = dynamic_cast<ContainerPreferences*>(fSectionContents[index])) containers->MeasureData();
                 if (fAutoFill && std::strcmp(tab, "autofill") == 0) fAutoFill->ShowCards();
 #endif
             }

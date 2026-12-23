@@ -34,6 +34,15 @@ inline size_t AddressHostEnd(std::string_view address)
     return hostEnd > host ? start + hostEnd : 0;
 }
 
+// What Reload loads anew (#812, #821); empty: the engine reloads the page the
+// tab shows. `asked` is the address of the person's own load that is under
+// way, `noPage` whether the tab shows none (the load failed, or was stopped
+// before the first page came), `address` the tab's.
+inline std::string AddressToLoad(std::string_view asked, bool noPage, std::string_view address)
+{
+    return std::string(!asked.empty() ? asked : noPage ? address : std::string_view());
+}
+
 class PageAddress {
 public:
     // The app asked the engine for target (the engine's own spelling of it),
@@ -42,6 +51,8 @@ public:
     {
         fAppLoad = true;
         fAppTarget = std::move(target);
+        if (!fHasPage && !fAppTarget.empty())
+            fUnshown = fAppTarget;
     }
 
     // The load just asked for is of an address the person entered.
@@ -78,6 +89,8 @@ public:
     {
         fWaiting = true;
         fTarget = fDecided;
+        if (!fHasPage && !fTarget.empty())
+            fUnshown = fTarget;
         if (DecidedEntered())
             fEnteredStarted = true;
         else
@@ -132,6 +145,10 @@ public:
     // The tab shows a page (or a blank one a page opened), not only an
     // address it will load.
     bool HasPage() const { return fHasPage; }
+    // The address of a new tab whose first load ended or was stopped before a
+    // page came: the tab keeps it, for Reload and the saved session (#821).
+    // Empty once there is a page: Stop then goes back to that one's address.
+    std::string UnshownAddress() const { return fHasPage ? std::string() : fUnshown; }
     bool Waiting() const { return fWaiting; }
 
     // A document's own address changes only within its site.
@@ -145,6 +162,7 @@ public:
 
 private:
     std::string fEntered, fEnteredTarget, fAppTarget, fDecided, fTarget;
+    std::string fUnshown;
     bool fHasPage = false, fWaiting = false, fAppLoad = false, fDecidedHistory = false, fEnteredStarted = false;
 };
 

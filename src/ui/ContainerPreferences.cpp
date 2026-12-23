@@ -23,7 +23,7 @@ namespace summit {
 
 namespace {
 constexpr uint32 kSelected = 'cpsl', kSave = 'cpsv', kCreate = 'cpcr', kDelete = 'cpdl', kClear = 'cpcl', kAddSite = 'cpas',
-    kRemoveSite = 'cprs', kSiteSelected = 'cpss', kSiteEdited = 'cpse', kNewTabs = 'cpnt', kChoice = 'cpch', kDeleteConfirmed = 'cpdc';
+    kRemoveSite = 'cprs', kSiteSelected = 'cpss', kSiteEdited = 'cpse', kNewTabs = 'cpnt', kChoice = 'cpch', kDeleteConfirmed = 'cpdc', kClearConfirmed = 'cpcc';
 // Firefox's palette and icons (contextualIdentities), as the engine keeps them.
 constexpr const char* kColors[] = { "blue", "turquoise", "green", "yellow", "orange", "red", "pink", "purple", "toolbar" };
 constexpr uint32 kColorCodes[] = { 0x37adff, 0x00c79a, 0x51cd00, 0xffcb00, 0xff9f00, 0xff613d, 0xff4bda, 0xaf51f5, 0x7c7c7d };
@@ -101,7 +101,7 @@ ContainerPreferences::ContainerPreferences(BMessenger owner)
     fSave = new BButton("container-save", "Save", new BMessage(kSave));
     fCreate = new BButton("container-create", "New Container", new BMessage(kCreate));
     fDelete = new BButton("container-delete", "Delete…", new BMessage(kDelete));
-    fClear = new BButton("container-clear", "Clear Website Data", new BMessage(kClear));
+    fClear = new BButton("container-clear", "Clear Website Data…", new BMessage(kClear));
     fData = new BStringView("container-data", "");
     fSites = new BColumnListView("container-sites", B_NAVIGABLE, B_FANCY_BORDER, true);
     fSites->AddColumn(new BStringColumn("Always opens here", 400, 80, 800, B_TRUNCATE_MIDDLE), 0);
@@ -211,7 +211,11 @@ void ContainerPreferences::ShowState(const BMessage& state)
     // The data each container keeps, measured again when the list changed.
     std::vector<uint32> after;
     for (const auto& entry : fEntries) after.push_back(entry.id);
-    if (fSizesKnown && before == after) return;
+    if (!fSizesKnown || before != after) MeasureData();
+}
+
+void ContainerPreferences::MeasureData()
+{
     BMessage sizes;
     sizes.AddMessenger("reply", BMessenger(this));
     Send("sizes", std::move(sizes));
@@ -338,11 +342,21 @@ void ContainerPreferences::MessageReceived(BMessage* message)
             break;
         case kClear: {
             if (const auto* entry = Selected()) {
-                BMessage fields;
-                fields.AddUInt32("container", entry->id);
-                fields.AddMessenger("reply", BMessenger(this));
-                Send("clear_data", std::move(fields));
+                const auto text = "Clear the website data of the container “" + entry->name
+                    + "”?\n\nIts cookies and the data websites keep in it are deleted. You will be signed out of the sites you use in it.";
+                auto* alert = LossAlert("Clear Website Data", text.c_str(), "Clear");
+                auto* answer = new BMessage(kClearConfirmed);
+                answer->AddUInt32("container", entry->id);
+                alert->Go(new BInvoker(answer, this));
             }
+            break;
+        }
+        case kClearConfirmed: {
+            if (message->GetInt32("which", 0) != 1) break;
+            BMessage fields;
+            fields.AddUInt32("container", message->GetUInt32("container", 0));
+            fields.AddMessenger("reply", BMessenger(this));
+            Send("clear_data", std::move(fields));
             break;
         }
         case kSiteEdited: ShowSelected(); break;

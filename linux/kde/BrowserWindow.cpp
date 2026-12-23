@@ -497,10 +497,18 @@ public:
         if (fontMetrics().horizontalAdvance(host) < width() / 2)
             return;
         // QLineEdit scrolls as it paints, and only as far as it must: from
-        // the start to the host's end.
+        // the start to the host's end. A resize that still waits is
+        // delivered by grab(): resizeEvent comes back here.
+        if (showing)
+            return;
+        showing = true;
         grab();
+        showing = false;
         setCursorPosition(int(host.size()));
     }
+
+private:
+    bool showing = false;
 
 protected:
     void resizeEvent(QResizeEvent* event) override

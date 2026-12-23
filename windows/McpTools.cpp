@@ -192,10 +192,9 @@ void addTabTools(mcp::Server& server)
                     if (back) WKPageGoBack(page);
                     else WKPageGoForward(page);
                 } else if (action == "stop") {
-                    if (page) WKPageStopLoading(page);
+                    tab.stop();
                 } else if (tab.failed) load(tab, tab.record.url);
-                else if (action == "reload") WKPageReload(page);
-                else WKPageReloadFromOrigin(page);
+                else tab.reload(action != "reload");
                 return Json(tab.id);
             }).get<int64_t>();
             // The load starts on the main thread; then it is waited for.

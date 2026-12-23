@@ -92,6 +92,15 @@ int main(int argc, char** argv)
     Expect(rules.CleanForSharing("https://www.youtube.com/watch?v=x&si=abc") == "https://www.youtube.com/watch?v=x",
         "Copy Clean Link: YouTube si (navigation list)");
     Expect(rules.CleanForSharing("about:blank") == "about:blank", "Copy Clean Link: other schemes untouched");
+    // No name and password goes to anybody, with or without rules.
+    for (const Rules* some : { static_cast<const Rules*>(&rules), static_cast<const Rules*>(nullptr) }) {
+        Expect(ForSharing(some, "https://me:secret@intra.example:8443/a?utm_source=x&b=1#c@d") == "https://intra.example:8443/a?b=1#c@d",
+            "shared: no name and password");
+        Expect(ForSharing(some, "http://me@intra.example") == "http://intra.example", "shared: no name");
+        for (const char* same : { "https://a.example", "https://a.example/@me/1?to=x@y.example&&c=%20&d#e@f", "https://a.example/?", "https://a.example/?q=a+b#",
+                 "https://a.example?to=x@y.example", "mailto:x@y.example", "file://host/a@b", "about:blank", "" })
+            Expect(ForSharing(some, same) == same, same);
+    }
 
     Expect(rules.AddDebounce(R"([{"include":["*://go.redirectingat.com/*"],"exclude":[],"action":"redirect","param":"url"},
         {"include":["*://pvn.mediamarkt.de/trck/eclick/*"],"exclude":[],"action":"base64,redirect","param":"url64fb"},

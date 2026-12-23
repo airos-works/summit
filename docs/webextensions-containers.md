@@ -42,7 +42,7 @@ Without any extension: create a container (name, Firefox's colours and
 icons), rename it, change its colour or icon, or delete it (after asking:
 its tabs close and its data is erased). Each container lists the sites that
 always open in it (add and remove them there), and the website data it
-keeps, with **Clear Website Data** for that container alone. **New tabs open
+keeps, with **Clear Website Data…** for that container alone. **New tabs open
 in** chooses the container of New Tab, Command+T and the New Tab button: no
 container (the default), a new temporary container, or one of the
 containers. Links, Open Link in New Tab and tabs that already have a

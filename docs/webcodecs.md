@@ -15,6 +15,12 @@ is missing fails to be created. H.264 comes in both WebCodecs formats:
 `description`, which the encoder's first output carries) and `annexb`. Each
 encoder and decoder runs on its own work queue in the web process.
 
+Linux and Android use GStreamer's encoders and decoders instead of those in
+the table, and Linux also encodes AV1. The frames of a video that is still
+in the graphics card's memory are copied out before they are encoded, with
+the size, colours and time they had. If a picture cannot be read twice in a
+row, the encoder reports an error instead of leaving it out silently.
+
 Audio: `AudioData` (kept in the page's sample format, converted on
 `copyTo`); Opus through libopus (`AudioEncoder` mono or stereo, 2.5–60 ms
 packets, the OpusHead as `description`; `AudioDecoder` giving `f32`

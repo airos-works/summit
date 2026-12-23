@@ -57,6 +57,8 @@ std::optional<LinkPlace> PlaceOfLink(const std::string& url, const std::string& 
     if (!decision.profile.empty()) {
         const auto profiles = KnownProfiles();
         const auto found = std::find_if(profiles.entries.begin(), profiles.entries.end(), [&](const auto& entry) { return SameName(entry.name, decision.profile); });
+        // A link meant for a private window never opens in an ordinary one.
+        if (found == profiles.entries.end() && place.target == routing::Target::PrivateWindow) return place;
         if (found == profiles.entries.end()) return std::nullopt;
         if (found->id != CurrentProfileID()) {
             // Its containers and spaces are its own Summit's business.

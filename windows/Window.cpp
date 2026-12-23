@@ -532,18 +532,14 @@ void Window::command(unsigned id)
     switch (id) {
     case Back: if (page && WKPageCanGoBack(page)) WKPageGoBack(page); break;
     case Forward: if (page && WKPageCanGoForward(page)) WKPageGoForward(page); break;
+    case StopLoading: tab()->stop(); break;
     case RefreshFromOrigin:
     case Reload:
         // Ctrl+R on the Tor page after tor failed tries again.
         if (tor && app.tor && app.tor->state().phase == "failed" && (!page || tab()->failed)) {
             app.startTor();
             if (tab()->failed) navigate(tab()->record.url);
-        } else if (tab()->failed) navigate(tab()->record.url);
-        else if (page) {
-            if (tab()->loading && id == Reload) WKPageStopLoading(page);
-            else if (id == RefreshFromOrigin) WKPageReloadFromOrigin(page);
-            else WKPageReload(page);
-        }
+        } else tab()->reload(id == RefreshFromOrigin);
         break;
     case Home: navigate(profile.homeURL); break;
     case Star:
@@ -786,7 +782,9 @@ bool Window::handle(MSG& msg)
                     selectTab(id);
                     break;
                 }
-    if (msg.message == WM_LBUTTONUP || msg.message == WM_MBUTTONUP || msg.message == WM_KEYDOWN) lastInput = GetTickCount64();
+    const bool typing = msg.message == WM_KEYDOWN && (msg.hwnd == address || msg.hwnd == find) && GetKeyState(VK_CONTROL) >= 0
+        && msg.wParam != VK_RETURN && (msg.wParam < VK_F1 || msg.wParam > VK_F24);
+    if (msg.message == WM_LBUTTONUP || msg.message == WM_MBUTTONUP || (msg.message == WM_KEYDOWN && !typing)) lastInput = GetTickCount64();
     if (cycleKey(msg) || mouseKey(msg)) return true;
     if (previewKey(msg)) return true;
     if (preview.frame && GetAncestor(msg.hwnd, GA_ROOT) == preview.frame && msg.message != WM_KEYDOWN && msg.message != WM_SYSKEYDOWN) return false;
@@ -907,7 +905,7 @@ bool Window::handle(MSG& msg)
                 if (!palette->escape()) leaveAddress();
                 return true;
             } else if (app.captures && app.captures->escape(*tab())) return true;
-            else if (tab()->loading) id = Reload;
+            else if (tab()->loading) id = StopLoading;
             break;
         }
     }
@@ -1199,7 +1197,7 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
             return 0;
         }
         auto id = hit(point);
-        if (msg == WM_LBUTTONUP && id) command(id);
+        if (msg == WM_LBUTTONUP && id) command(commandOf(id));
         else if (id == ReaderView) {
             ClientToScreen(hwnd, &point);
             readerMenu(point);

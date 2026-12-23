@@ -18,10 +18,11 @@ namespace summit {
 //   "host", "dark", "font", "textSize" (int32 percent), "hideSticky",
 //   "allowCopy", "css", "editing" (Edit Text on), "pageDark" (the page is
 //   dark without the tweak), "saved" (false: a private window, where
-//   changes are not kept), and "hidden" (strings "line\tselector\tcount").
+//   changes are not kept), "canUndoReset" (Reset Site was the last
+//   change), and "hidden" (strings "line\tselector\tcount").
 // The panel sends kPageTweakChange: "field" ("dark", "font", "textSize",
 // "hideSticky", "allowCopy", "css", "editText", "removeHidden" with
-// "line", "reset") and "value" (bool, string or int32 as fits), and
+// "line", "reset", "undoReset") and "value" (bool, string or int32 as fits), and
 // kPageTweaksClosed ("deactivated").
 constexpr uint32 kTogglePageTweaks = 'ptgl';
 constexpr uint32 kPageTweaksState = 'pwst';
@@ -55,7 +56,7 @@ private:
     BButton* fReset;
     BStringView* fNote;
     std::string fHost, fShownCSS, fShownHidden = "\n\n";
-    bool fWasActive = false, fDeactivated = false;
+    bool fWasActive = false, fDeactivated = false, fCanUndoReset = false;
 };
 }
 #endif

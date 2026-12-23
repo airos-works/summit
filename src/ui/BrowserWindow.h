@@ -777,6 +777,8 @@ private:
     BMessenger fTweaksPanel;
     BButton* fTweaksButton = nullptr;
     int64 fTweaksPanelTab = 0;
+    // What Reset Site removed, by its site, for Undo Reset.
+    std::optional<std::pair<std::string, PageTweak>> fResetTweak;
     bigtime_t fTweaksPanelClosedAt = 0;
     std::map<std::string, std::pair<std::string, std::string>> fAppliedTweaks;
     std::map<std::string, std::pair<std::string, std::string>> WantedPageTweaks() const;
@@ -1542,6 +1544,8 @@ private:
         bool cleaned = false;
         // Its first tab closed: the strip before it is on the undo stack.
         bool noted = false;
+        // Its closed tabs are one close of the 25 that are kept (#818).
+        uint64_t batch = 0;
     } fBulkClose;
     std::vector<ClosedForUndo> fUndoTabs;
     std::string fUndoText;
@@ -1875,7 +1879,7 @@ private:
     // sessions.getRecentlyClosed (not of private windows).
     bool HasClosedTab() const;
     void ReopenProfileTab();
-    void RecordClosedSession(const std::vector<PageRecord>& tabs, bool window, size_t index);
+    void RecordClosedSession(const std::vector<PageRecord>& tabs, bool window, size_t index, uint64_t* batch = nullptr);
     // Reopen Closed Tab took url back.
     void ForgetClosedSessionTab(const std::string& url);
     // Tells extensions how the bookmarks changed since the last report

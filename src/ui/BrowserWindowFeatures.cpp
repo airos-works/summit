@@ -1852,7 +1852,7 @@ void BrowserWindow::BrowsingDataReply(const BMessage& message)
     });
 }
 
-void BrowserWindow::RecordClosedSession(const std::vector<PageRecord>& tabs, bool window, size_t index)
+void BrowserWindow::RecordClosedSession(const std::vector<PageRecord>& tabs, bool window, size_t index, uint64_t* batch)
 {
     if (fPrivate || fPopup) return;
     std::vector<PageRecord> kept;
@@ -1861,7 +1861,7 @@ void BrowserWindow::RecordClosedSession(const std::vector<PageRecord>& tabs, boo
     if (kept.empty()) return;
     window = window && kept.size() > 1;
     fShared->Change([&](Profile& profile) {
-        profile.RecordClosedSession(std::move(kept), window, index);
+        profile.RecordClosedSession(std::move(kept), window, index, batch);
         return SharedProfile::kClosedSessionsChanged;
     });
     fWebKitContext->NotifySessionsChanged();

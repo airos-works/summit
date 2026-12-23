@@ -3,6 +3,7 @@
 #include "Instance.h"
 #include "Paint.h"
 #include "TorService.h"
+#include "core/ExternalLinks.h"
 #include "core/Address.h"
 #include "core/AddressField.h"
 #include "core/ChangeStack.h"
@@ -99,6 +100,7 @@ enum Command : unsigned {
     CaptureVisible = 307, CapturePage = 308, CaptureArea = 309, // PageCaptures.cpp
     NewLiveFolder = 302, // LiveFolders.cpp
     DarkPages = 310, DarkPage = 311, AutoPicture = 312, // PageTools.cpp
+    StopLoading = 313,
     NewSmallWindow = 303, OpenInSmallWindow = 304, OpenInMainWindow = 305, // Links.cpp
     ChooseTab = 2000,
     ChoosePage = 10000
@@ -233,8 +235,19 @@ struct Tab {
     // The address of the page that is shown.
     std::string arrivedURL() const;
     void addressChanged();
+    // Reload, also of an address whose load ended before the tab had a page.
+    void reload(bool fromOrigin = false);
+    // Stop, also of a load the engine does not have yet.
+    void stop();
+    void stopped();
     // A name and password in an address are for the question of its server.
     bool signsInByAddress(WKNavigationActionRef);
+    // A link for another program (ExternalLinks.cpp): no page loads for it.
+    bool handsOn(WKNavigationActionRef);
+    void handOn(const std::string& url, externallinks::Request);
+    // Its open question goes with the page that asked.
+    void dropQuestion();
+    ULONGLONG askedProgram = 0; // when this page asked, GetTickCount64
     void takeSignIn(std::string& url);
     void noteMethod(WKNavigationActionRef);
     void setZoom(double);
@@ -369,7 +382,7 @@ struct Window {
         ULONGLONG time = 0;
         bool middle = false, ctrl = false, shift = false, alt = false;
     } lastClick;
-    ULONGLONG lastInput = 0; // a key or a button, GetTickCount64
+    ULONGLONG lastInput = 0; // a key or a button, GetTickCount64; not typing in the window's own fields
     bool backgroundClick() const
     {
         return GetTickCount64() - lastClick.time < 1500 && (lastClick.middle || lastClick.ctrl) && !lastClick.shift;
@@ -505,6 +518,9 @@ struct Window {
     void closeFind();
     void findText(bool);
     void command(unsigned);
+    // A button of the window: Reload is Stop while the tab loads. The command
+    // and its keys always reload (#812).
+    unsigned commandOf(unsigned button) { return button == Reload && tab() && tab()->loading ? unsigned(StopLoading) : button; }
     void menu(unsigned);
     void toggleFullscreen();
     bool pageFullscreen(Tab&, bool enter);
@@ -798,6 +814,7 @@ struct Application {
     // Media that play by themselves on url's site (#730); nothing: the default.
     std::optional<bool> siteAutoplay(const std::string& url) const;
     void setSiteAutoplay(const std::string& url, std::optional<bool> allowed);
+    bool dropNavigations(WKPageRef);
     void releaseNavigations();
     // Hidden tabs' pages are frozen after a while (#617, #692), and a covered
     // window's page is not drawn (#619, #692): Freezing.cpp.

@@ -406,7 +406,8 @@ void Downloads::show(uint64_t id)
         return;
     // The file manager selects the file where it can (FileManager1), or the folder opens.
     GDBusConnection* bus = g_bus_get_sync(G_BUS_TYPE_SESSION, nullptr, nullptr);
-    if (bus && item && std::filesystem::exists(path)) {
+    std::error_code ignored;
+    if (bus && item && std::filesystem::exists(path, ignored)) {
         const char* items[] = { uri, nullptr };
         std::string folder = std::filesystem::path(path).parent_path().string();
         g_dbus_connection_call(bus, "org.freedesktop.FileManager1", "/org/freedesktop/FileManager1", "org.freedesktop.FileManager1",

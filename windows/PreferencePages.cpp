@@ -575,6 +575,7 @@ PreferencePage sites(Application& app)
         if (permission == "notifications") return L"Notifications";
         if (permission == "storage-access") return L"Cross-site cookies";
         if (permission == "autoplay") return L"Media that play by themselves";
+        if (permission.starts_with("opens:")) return L"Open " + wide(permission.substr(6)) + L": links in other applications";
         auto text = wide(permission);
         for (auto& c : text) if (c == L'-') c = L' ';
         if (!text.empty()) text[0] = wchar_t(towupper(text[0]));
@@ -588,16 +589,22 @@ PreferencePage sites(Application& app)
     };
     for (const auto& [permission, origins] : profile.sitePermissions)
         for (const auto& [origin, allowed] : origins) answers.push_back({ permission, origin, allowed });
+    // Sites that may open links in other programs (#815), here with the rest.
+    for (const auto& [scheme, origins] : profile.externalApplications)
+        for (const auto& origin : origins) answers.push_back({ "opens:" + scheme, origin, true });
     std::stable_sort(answers.begin(), answers.end(), [](const auto& a, const auto& b) { return a.origin < b.origin; });
     for (const auto& one : answers) items.push_back(wide(DisplayText(siteName(one), 200)) + L"\t" + label(one.permission) + (one.allowed ? L": allowed" : L": blocked"));
     rows.push_back(list("site-permissions", L"Site permissions", L"What you answered when a site asked, or chose in its tab’s menu. Sites that are not here ask again.", items, {
         { L"Allow or block", [&app, answers](int item) {
             const auto& one = answers[size_t(item)];
-            if (app.profile.SetSitePermission(one.permission, one.origin, !one.allowed)) app.schedule();
+            // Without the answer it asks: there is no lasting no.
+            if (one.permission.starts_with("opens:") ? app.profile.AllowExternalApplication(one.permission.substr(6), one.origin, false)
+                    : app.profile.SetSitePermission(one.permission, one.origin, !one.allowed)) app.schedule();
         }, true },
         { L"Remove", [&app, answers](int item) {
             const auto& one = answers[size_t(item)];
-            if (app.profile.SetSitePermission(one.permission, one.origin, std::nullopt)) app.schedule();
+            if (one.permission.starts_with("opens:") ? app.profile.AllowExternalApplication(one.permission.substr(6), one.origin, false)
+                    : app.profile.SetSitePermission(one.permission, one.origin, std::nullopt)) app.schedule();
         }, true } }));
     std::vector<std::string> zoomed;
     items.clear();

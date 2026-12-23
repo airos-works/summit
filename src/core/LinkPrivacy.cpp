@@ -1,4 +1,5 @@
 #include "LinkPrivacy.h"
+#include "Address.h"
 #include "PrivacyStats.h"
 #include <nlohmann/json.hpp>
 #include <algorithm>
@@ -359,10 +360,18 @@ std::optional<std::string> Rules::CleanNavigation(std::string_view url, std::str
     return cleaned;
 }
 
+std::string ForSharing(const Rules* rules, std::string_view url)
+{
+    // Before the lists are there no parameter is known to be a tracker's.
+    static const Rules none {};
+    return (rules ? *rules : none).CleanForSharing(url);
+}
+
 std::string Rules::CleanForSharing(std::string_view url) const
 {
-    std::string cleaned(url);
-    if (!IsHTTPURL(url)) return cleaned;
+    if (!IsHTTPURL(url)) return std::string(url);
+    // Nobody else needs a name and password.
+    auto cleaned = WithoutUserInfo(url);
     // Campaign parameters a shared link never needs (Copy Clean Link keeps
     // everything else a page may need: ids, search terms, positions).
     std::vector<std::string> names { "utm_*", "fbclid", "gclid", "dclid", "gbraid", "wbraid", "msclkid", "mc_cid", "mc_eid",

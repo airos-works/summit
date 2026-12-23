@@ -40,7 +40,8 @@ The first rule that matches a link decides where it opens; links from other appl
 their own place. Rules apply to links followed in pages only when they say so. An address that a browser and a rule
 could read differently (user names, backslashes, percent signs in the host, unusual numeric hosts) matches no rule and
 opens as usual. Containers, spaces and profiles are named, so that a synced rule means the same everywhere; a name
-this device lacks makes the link open as usual. Host rewrites change only the host and are never applied twice.
+this device lacks makes the link open as usual. A rule for a private window has no container or space, so that a
+missing name never opens such a link in an ordinary tab. Host rewrites change only the host and are never applied twice.
 A link followed in a private or Tor window never leaves it.
 
 ## Mouse gestures

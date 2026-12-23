@@ -6,6 +6,7 @@
 #include "ReplaceBar.h"
 #include "PageCaptures.h"
 #include "SignIn.h"
+#include "core/PageAddress.h"
 #include "PictureInPicture.h"
 #include "Sync.h"
 #include "Translation.h"
@@ -13,6 +14,7 @@
 #include "core/ContentBlockerService.h"
 #include "core/Zoom.h"
 #include <WebKit/WKErrorRef.h>
+#include <WebKit/WKPageConfigurationRef.h>
 #include <WebKit/WKPagePrivate.h>
 #include <WebKit/WKFrameInfoRef.h>
 #include <WebKit/WKFramePolicyListener.h>
@@ -52,6 +54,7 @@ Tab::~Tab()
 void Tab::release()
 {
     if (window.app.signIns) window.app.signIns->closed(id);
+    dropQuestion();
     asked.clear();
     waitingForExtensions = false;
     freezer.Reset();
@@ -110,6 +113,8 @@ void Tab::connect()
         WKFramePolicyListenerRef listener, WKTypeRef, const void* info) {
         if (WKNavigationActionShouldPerformDownload(action))
             WKFramePolicyListenerDownload(listener);
+        else if (from(info).handsOn(action))
+            WKFramePolicyListenerIgnore(listener);
         else if (WKNavigationActionGetNavigationType(action) == kWKFrameNavigationTypeLinkClicked && from(info).window.previewClick()
             && from(info).window.previewLink(from(info), urlString(adopt(WKURLRequestCopyURL(adopt(WKNavigationActionCopyRequest(action)).get())).get()))) {
             from(info).window.lastClick = {};
@@ -185,7 +190,13 @@ void Tab::connect()
     nav.navigationActionDidBecomeDownload = [](WKPageRef, WKNavigationActionRef, WKDownloadRef download, const void*) {
         startDownload(download);
     };
-    nav.navigationResponseDidBecomeDownload = [](WKPageRef, WKNavigationResponseRef, WKDownloadRef download, const void*) {
+    nav.navigationResponseDidBecomeDownload = [](WKPageRef, WKNavigationResponseRef, WKDownloadRef download, const void* info) {
+        // A new tab whose address was a file: a restart does not fetch it again.
+        if (auto& tab = from(info); tab.arrivedURL().empty()) {
+            tab.asked.clear();
+            tab.record.url = "about:blank";
+            tab.record.title.clear();
+        }
         startDownload(download);
     };
     nav.contextMenuDidCreateDownload = [](WKPageRef, WKDownloadRef download, const void*) { startDownload(download); };
@@ -199,16 +210,25 @@ void Tab::connect()
     ui.createNewPage = [](WKPageRef, WKPageConfigurationRef config, WKNavigationActionRef action,
         WKWindowFeaturesRef, const void* info) -> WKPageRef {
         auto& source = from(info).window;
-        if (source.closing || from(info).routed(action)) return nullptr;
+        if (source.closing || from(info).handsOn(action) || from(info).routed(action)) return nullptr;
         // A small window has no other tabs.
         auto& window = source.tabHome();
         // A middle or Ctrl+click opens the link behind this tab.
         const bool behind = source.backgroundClick();
         const auto last = Tab::newID();
-        window.open({}, !behind, config, &from(info));
+        // Its address is that of the link from the start, for Stop and Reload
+        // (#821), when the page that opens it cannot write into the empty
+        // page: the engine relates the two only then.
+        PageRecord opens;
+        if (!WKPageConfigurationGetRelatedPage(config))
+            if (auto url = urlString(adopt(WKURLRequestCopyURL(adopt(WKNavigationActionCopyRequest(action)).get())).get()); url.starts_with("http:") || url.starts_with("https:"))
+                opens.url = opens.title = std::move(url);
+        const auto target = opens.url;
+        window.open(std::move(opens), !behind, config, &from(info));
         if (&window != &source && !behind) SetForegroundWindow(window.hwnd);
         auto* added = std::ranges::max_element(window.tabs, {}, [](auto& item) { return item->id; })->get();
         if (added->id < last) return nullptr;
+        added->asked = target;
         auto popup = added->page;
         WKRetain(popup);
         return popup;
@@ -268,6 +288,16 @@ void Tab::connect()
 
 void Tab::navigate(std::string url, bool forPage)
 {
+    if (externallinks::Is(url)) {
+        // Typed, a bookmark or a command: no page. A kept tab never starts a program.
+        if (window.app.restoring) return;
+        onMain([id = id, url] {
+            externallinks::Request request { URLScheme(url), {}, true };
+            if (auto* tab = tabWithID(id)) tab->handOn(url, request);
+        });
+        addressChanged();
+        return;
+    }
     // The name and icon a person gave the tab stay with it (#712).
     PageRecord next { std::move(url) };
     next.tabName = record.tabName;
@@ -496,6 +526,39 @@ std::string Tab::arrivedURL() const
     return url(going ? WKPageCopyCommittedURL(page) : WKPageCopyActiveURL(page));
 }
 
+void Tab::reload(bool fromOrigin)
+{
+    // The person's own load goes on from its start; then a page that is not
+    // there, or never was, is loaded and not loaded again.
+    if (const auto address = AddressToLoad(loading ? asked : std::string(), failed || waitingForExtensions || arrivedURL().empty(), record.url); !address.empty())
+        return navigate(address);
+    if (!page) return;
+    if (fromOrigin) WKPageReloadFromOrigin(page);
+    else WKPageReload(page);
+}
+
+void Tab::stop()
+{
+    // Not given to the engine yet: it would not say that it stopped.
+    const bool waits = std::exchange(waitingForExtensions, false);
+    const bool held = page && window.app.dropNavigations(page);
+    if (page) WKPageStopLoading(page);
+    if (waits || held) stopped();
+}
+
+void Tab::stopped()
+{
+    provisional = 0;
+    loading = false;
+    if (window.app.signIns) window.app.signIns->ended(id);
+    uncover();
+    window.app.updateFreezing();
+    asked.clear();
+    addressChanged();
+    if (shownTitleURL == record.url && !shownTitle.empty()) record.title = shownTitle;
+    changed();
+}
+
 // The address follows the page that is shown.
 void Tab::addressChanged()
 {
@@ -510,6 +573,8 @@ void Tab::committed()
     provisional = 0;
     asked.clear();
     if (window.app.signIns) window.app.signIns->arrived(id);
+    dropQuestion();
+    if (askedProgram < window.lastInput) askedProgram = 0;
     addressChanged();
     postPage = std::exchange(posting, false);
     if (!window.privateMode)

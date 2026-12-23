@@ -70,6 +70,36 @@ Tab On(const std::string& address)
 int main()
 {
     {
+        // A new tab's first load is stopped (#821): the address stays, also
+        // that of a redirect's start, and Reload loads it.
+        Tab tab;
+        tab.Enter(B);
+        CHECK(tab.state.UnshownAddress() == B);
+        tab.Start(B);
+        tab.Stop("");
+        CHECK(!tab.state.HasPage() && tab.state.UnshownAddress() == B);
+        CHECK(summit::AddressToLoad("", !tab.state.HasPage(), tab.state.UnshownAddress()) == B);
+        // Another address is tried, and comes.
+        tab.Enter(A);
+        tab.Start(A);
+        tab.Commit(A);
+        tab.Finish();
+        CHECK(tab.state.HasPage() && tab.state.UnshownAddress().empty());
+        // With a page, Stop goes back to it, and Reload is the engine's.
+        tab.Enter(C);
+        tab.Start(C);
+        tab.Stop(A);
+        CHECK(tab.Shown() == A && tab.state.UnshownAddress().empty());
+        CHECK(summit::AddressToLoad("", !tab.state.HasPage(), tab.page).empty());
+        // F5 while the person's own load goes on: that one again (#812).
+        CHECK(summit::AddressToLoad(C, false, A) == C);
+        CHECK(summit::AddressToLoad("", true, A) == A);
+        // A blank page another page opened is a page.
+        Tab opened;
+        opened.Report("about:blank", false);
+        CHECK(opened.state.HasPage() && opened.state.UnshownAddress().empty());
+    }
+    {
         auto tab = On(A);
         CHECK(tab.page == A && tab.Shown() == A && tab.state.HasPage());
         // The page goes elsewhere, and a redirect while it waits.

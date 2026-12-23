@@ -27,7 +27,7 @@ namespace summit {
 namespace {
 constexpr uint32 kAdd = 'lrad', kEdit = 'lred', kRemove = 'lrrm', kUp = 'lrup', kDown = 'lrdn', kRuleSelected = 'lrsl', kFallback = 'lrfb',
     kAddRewrite = 'lrra', kRemoveRewrite = 'lrrr', kRewriteSelected = 'lrrs', kRewriteEdited = 'lrre', kTestEdited = 'lrte',
-    kRuleSaved = 'lrsv', kSave = 'lrok', kCancel = 'lrcn', kMatchChosen = 'lrmc', kChoice = 'lrch';
+    kRuleSaved = 'lrsv', kSave = 'lrok', kCancel = 'lrcn', kMatchChosen = 'lrmc', kTargetChosen = 'lrtc', kChoice = 'lrch';
 
 BStringView* Title(const char* name, const char* text)
 {
@@ -138,7 +138,7 @@ public:
         fPages = new BCheckBox("rule-pages", "Also links from one site to another in pages", nullptr);
         fPages->SetValue(rule.pages ? B_CONTROL_ON : B_CONTROL_OFF);
         fOpenIn = Choices("rule-target", "Open in:", { { "tab", "A new tab" }, { "window", "A new window" }, { "private", "A private window" },
-            { "small", "A small window" } }, rule.target == routing::Target::Default ? "tab" : routing::TargetName(rule.target));
+            { "small", "A small window" } }, rule.target == routing::Target::Default ? "tab" : routing::TargetName(rule.target), kTargetChosen);
         std::vector<std::pair<std::string, std::string>> containers { { "", "None" } }, spaceNames { { "", "The window's" } }, profiles { { "", "This one" } };
         for (const auto& container : Containers::Shared().List()) if (!container.temporary) containers.emplace_back(container.name, container.name);
         for (const auto& space : spaces) spaceNames.emplace_back(space.space.name, space.space.name);
@@ -169,6 +169,7 @@ public:
         fText->SetExplicitMinSize(BSize(320, B_SIZE_UNSET));
         SetDefaultButton(save);
         ShowMatch();
+        ShowTarget();
         CenterOnScreen();
         fText->MakeFocus();
     }
@@ -176,6 +177,7 @@ public:
     {
         switch (message->what) {
         case kMatchChosen: ShowMatch(); break;
+        case kTargetChosen: ShowTarget(); break;
         case kCancel: PostMessage(B_QUIT_REQUESTED); break;
         case kSave: {
             routing::Rule rule;
@@ -218,6 +220,13 @@ private:
         fText->SetEnabled(match != "any");
         fText->TextView()->SetToolTip(match == "pattern" ? "Such as *.example.com/docs/*" : nullptr);
         fProblem->SetText(match == "pattern" ? "A * stands for anything, as in *.example.com/docs/*." : "");
+    }
+    // A private window is in no container and no space.
+    void ShowTarget()
+    {
+        const bool ordinary = Chosen(fOpenIn) != "private";
+        fContainer->SetEnabled(ordinary);
+        fSpace->SetEnabled(ordinary);
     }
     BMessenger fTarget;
     int32 fIndex;

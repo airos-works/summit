@@ -4018,6 +4018,20 @@ void BrowserWindow::WebKitCloseResult(const BMessage& message)
     ContinueTabCloses();
 }
 
+// Every tab of a big close can come back (#818). The older ones without
+// their back lists, once those take as much as the profile keeps of them.
+template<typename Closed, typename State> static void LimitClosed(std::vector<Closed>& tabs, State state)
+{
+    constexpr size_t kMostClosedTabs = 1024;
+    if (tabs.size() > kMostClosedTabs) tabs.erase(tabs.begin());
+    size_t bytes = 0;
+    for (auto tab = tabs.rbegin(); tab != tabs.rend(); ++tab) {
+        auto& data = state(*tab);
+        if (bytes + data.size() > kMaxSessionStateTotal) std::string().swap(data);
+        else bytes += data.size();
+    }
+}
+
 void BrowserWindow::FinishCloseTab(int64 id)
 {
     if (id == fPreview.source) FinishLinkPreview(fPreview.page, false);
@@ -4048,13 +4062,17 @@ void BrowserWindow::FinishCloseTab(int64 id)
             fClosedTabs.back().page.tabIcon = fTabs[i].icon;
             fClosedDetails.push_back({i, fTabs[i].url, fTabs[i].title, fTabs[i].sessionState, fTabs[i].group, fTabs[i].container, id,
                 fTabs[i].name, fTabs[i].icon, fTabs[i].space});
-            if (fClosedDetails.size() > 200) fClosedDetails.erase(fClosedDetails.begin());
+            LimitClosed(fClosedDetails, [](ClosedForUndo& closed) -> std::string& { return closed.sessionState; });
 #else
             fClosedTabs.push_back({{fTabs[i].url, fTabs[i].title}});
 #endif
-            if (fClosedTabs.size() > 25) fClosedTabs.erase(fClosedTabs.begin());
 #if SUMMIT_MODERN_WEBKIT
-            RecordClosedSession({fClosedTabs.back().page}, false, i);
+            LimitClosed(fClosedTabs, [](ClosedTab& closed) -> std::string& { return closed.page.sessionState; });
+#else
+            if (fClosedTabs.size() > 25) fClosedTabs.erase(fClosedTabs.begin());
+#endif
+#if SUMMIT_MODERN_WEBKIT
+            RecordClosedSession({fClosedTabs.back().page}, false, i, fBulkClose.pending.contains(id) ? &fBulkClose.batch : nullptr);
             // A temporary container's closed tab holds it a short while (#634).
             if (fClosedTabs.back().container && summit::Containers::Shared().IsTemporary(fClosedTabs.back().container)
                 && !fClosedTemporaryTimer) {

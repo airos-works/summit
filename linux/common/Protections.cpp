@@ -997,7 +997,7 @@ std::string Protections::privacyReportPage()
 
 std::string Protections::cleanForSharing(const std::string& url) const
 {
-    return fRules ? fRules->CleanForSharing(url) : url;
+    return summit::linkprivacy::ForSharing(fRules.get(), url);
 }
 
 } // namespace summit::desktop

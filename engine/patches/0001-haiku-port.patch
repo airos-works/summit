@@ -61699,7 +61699,7 @@ index 361f7658dcb2872e1048d43a9e945668e42b5cb4..d70868d504c1ee71c61b6e353551d8a5
      IntRect m_contentsRect;
      IntRect m_visibleRect;
 diff --git a/Source/WebCore/platform/graphics/coordinated/CoordinatedPlatformLayer.cpp b/Source/WebCore/platform/graphics/coordinated/CoordinatedPlatformLayer.cpp
-index 0b08a6cd861c45b241c7548b277298068cd4002c..0e43fd681d884e95d6aab6ac1f8354aa7d31cbb5 100644
+index 0b08a6cd861c45b241c7548b277298068cd4002c..7efe4e26f5542f1f2272f6dd7bb32e2da5cab7f3 100644
 --- a/Source/WebCore/platform/graphics/coordinated/CoordinatedPlatformLayer.cpp
 +++ b/Source/WebCore/platform/graphics/coordinated/CoordinatedPlatformLayer.cpp
 @@ -39,6 +39,10 @@
@@ -61713,7 +61713,7 @@ index 0b08a6cd861c45b241c7548b277298068cd4002c..0e43fd681d884e95d6aab6ac1f8354aa
  
  namespace WebCore {
  
-@@ -141,6 +145,61 @@ void CoordinatedPlatformLayer::invalidateTarget()
+@@ -141,6 +145,67 @@ void CoordinatedPlatformLayer::invalidateTarget()
      }
  }
  
@@ -61744,6 +61744,12 @@ index 0b08a6cd861c45b241c7548b277298068cd4002c..0e43fd681d884e95d6aab6ac1f8354aa
 +{
 +    assertIsMainThread();
 +    waitUntilPaintingFinished();
++    {
++        // Updates committed while the first try for a new context had failed: they are for the target that is gone,
++        // and all of the state is committed again. One with tiles alone crashed the new target, which had no backing store.
++        Locker locker { m_committedRenderingUpdatesLock };
++        m_committedRenderingUpdates.clear();
++    }
 +    // The new context's (LayerTreeHost gave it to the tile manager): for tiles, video frames, canvases and
 +    // scroll bars made from now on. The owner hands it to its contents and uploads its image again.
 +    {
@@ -61775,7 +61781,7 @@ index 0b08a6cd861c45b241c7548b277298068cd4002c..0e43fd681d884e95d6aab6ac1f8354aa
  void CoordinatedPlatformLayer::invalidateClient()
  {
      ASSERT(isMainThread());
-@@ -373,6 +432,19 @@ void CoordinatedPlatformLayer::setTransformedVisibleAndCoverageRects(const IntRe
+@@ -373,6 +438,19 @@ void CoordinatedPlatformLayer::setTransformedVisibleAndCoverageRects(const IntRe
      setNeedsTilesUpdate(true);
  }
  
@@ -61795,7 +61801,7 @@ index 0b08a6cd861c45b241c7548b277298068cd4002c..0e43fd681d884e95d6aab6ac1f8354aa
  #if ENABLE(SCROLLING_THREAD)
  void CoordinatedPlatformLayer::setScrollingNodeID(std::optional<ScrollingNodeID> nodeID)
  {
-@@ -553,8 +625,13 @@ void CoordinatedPlatformLayer::setContentsBuffer(std::unique_ptr<CoordinatedPlat
+@@ -553,8 +631,13 @@ void CoordinatedPlatformLayer::setContentsBuffer(std::unique_ptr<CoordinatedPlat
  
      if (dirtyRegion)
          addDamage(WTF::move(*dirtyRegion));
@@ -61809,7 +61815,7 @@ index 0b08a6cd861c45b241c7548b277298068cd4002c..0e43fd681d884e95d6aab6ac1f8354aa
  }
  
  void CoordinatedPlatformLayer::setScrollbarContentsBuffer(std::unique_ptr<CoordinatedPlatformLayerBuffer>&& buffer, const FloatRect& rect)
-@@ -610,6 +687,25 @@ void CoordinatedPlatformLayer::discardVideoContentsBuffer()
+@@ -610,6 +693,25 @@ void CoordinatedPlatformLayer::discardVideoContentsBuffer()
      m_videoContents.buffer = std::nullopt;
  }
  
@@ -61835,7 +61841,7 @@ index 0b08a6cd861c45b241c7548b277298068cd4002c..0e43fd681d884e95d6aab6ac1f8354aa
  void CoordinatedPlatformLayer::setOffscreenCanvasContentsBuffer(std::unique_ptr<CoordinatedPlatformLayerBuffer>&& buffer, PlaceholderFrameIdentifier frame, const std::optional<IntRect>& dirtyRect)
  {
      ASSERT(buffer);
-@@ -749,6 +845,31 @@ void CoordinatedPlatformLayer::addDamage(Damage&& damage)
+@@ -749,6 +851,31 @@ void CoordinatedPlatformLayer::addDamage(Damage&& damage)
      addPendingChange(Change::Damage);
  }
  
@@ -61867,7 +61873,7 @@ index 0b08a6cd861c45b241c7548b277298068cd4002c..0e43fd681d884e95d6aab6ac1f8354aa
  void CoordinatedPlatformLayer::damageWholeLayer()
  {
      // An empty Damage rejects everything added to it later, so it must never become the layer's damage.
-@@ -971,6 +1092,23 @@ void CoordinatedPlatformLayer::updateBackingStore()
+@@ -971,6 +1098,23 @@ void CoordinatedPlatformLayer::updateBackingStore()
      if (!m_owner || !m_backingStoreProxy || (m_dirtyRegion.isEmpty() && !m_needsTilesUpdate))
          return;
  
@@ -61891,7 +61897,7 @@ index 0b08a6cd861c45b241c7548b277298068cd4002c..0e43fd681d884e95d6aab6ac1f8354aa
      bool shouldCreateDestroyTiles = m_needsTilesUpdate;
      auto tilesUpdate = m_backingStoreProxy->updateIfNeeded(m_transformedVisibleRect, m_transformedCoverageRect, sizeOnMainThread(), m_visibleRect, m_contentsScale, m_contentsOpaque, m_scrollDirection, shouldCreateDestroyTiles, m_dirtyRegion, *this);
      m_dirtyRegion.clear();
-@@ -1310,6 +1448,10 @@ void CoordinatedPlatformLayer::flushCompositingStateProperties(const OptionSet<C
+@@ -1310,6 +1454,10 @@ void CoordinatedPlatformLayer::flushCompositingStateProperties(const OptionSet<C
      auto& layer = ensureTarget();
      for (auto& properties : propertiesList) {
          const auto& changes = properties.changes;
@@ -61902,7 +61908,7 @@ index 0b08a6cd861c45b241c7548b277298068cd4002c..0e43fd681d884e95d6aab6ac1f8354aa
          if (changes.contains(Change::Position)) {
              Locker locker { m_scrollingPosition.lock };
              bool scrollingIsNewer = isScrollingPositionNewer(properties.positionScrollingSequence);
-@@ -1458,9 +1600,26 @@ void CoordinatedPlatformLayer::flushCompositingStateVideoContents(const OptionSe
+@@ -1458,9 +1606,26 @@ void CoordinatedPlatformLayer::flushCompositingStateVideoContents(const OptionSe
      auto& layer = ensureTarget();
  
      auto buffer = std::exchange(m_videoContents.buffer, std::nullopt);
@@ -69262,10 +69268,22 @@ index 6e63e89c1f1061f1817ac6ae2c353ff95b06e187..e662e57487e9592ac1e1c00429f9214a
      else
          types = GStreamerRegistryScanner().mimeTypeSet(GStreamerRegistryScanner::Configuration::Decoding);
 diff --git a/Source/WebCore/platform/graphics/gstreamer/GStreamerVideoFrameConverter.cpp b/Source/WebCore/platform/graphics/gstreamer/GStreamerVideoFrameConverter.cpp
-index 65c52787ad7b81e89a2c898127fa8407d529fa06..a073068300df07bc64af7560d7fd09b96ab7e2c8 100644
+index 65c52787ad7b81e89a2c898127fa8407d529fa06..d534098e0592bac14c6f84bc132d9633d2479ade 100644
 --- a/Source/WebCore/platform/graphics/gstreamer/GStreamerVideoFrameConverter.cpp
 +++ b/Source/WebCore/platform/graphics/gstreamer/GStreamerVideoFrameConverter.cpp
-@@ -133,13 +133,19 @@ GRefPtr<GstSample> GStreamerVideoFrameConverter::Pipeline::run(const GRefPtr<Gst
+@@ -106,6 +106,11 @@ GRefPtr<GstSample> GStreamerVideoFrameConverter::Pipeline::run(const GRefPtr<Gst
+         GRefPtr<GstCaps> outputCaps = adoptGRef(gst_caps_copy(destinationCaps));
+         gst_caps_set_features(outputCaps.get(), 0, gst_caps_features_new(GST_CAPS_FEATURE_MEMORY_GL_MEMORY, nullptr));
+         gst_caps_set_simple(outputCaps.get(), "format", G_TYPE_STRING, "RGBA", nullptr);
++#if USE(SUMMIT)
++        // The colours of the wanted picture are not those of this RGBA step: with
++        // a YUV range on it, videoconvert would take its full range for 16-235.
++        gst_structure_remove_fields(gst_caps_get_structure(outputCaps.get(), 0), "colorimetry", "chroma-site", nullptr);
++#endif
+         g_object_set(m_capsfilter.get(), "caps", outputCaps.get(), nullptr);
+     }
+ #endif
+@@ -133,13 +138,19 @@ GRefPtr<GstSample> GStreamerVideoFrameConverter::Pipeline::run(const GRefPtr<Gst
      gst_app_src_push_sample(GST_APP_SRC_CAST(m_src.get()), sample.get());
  
      GRefPtr bus = adoptGRef(gst_element_get_bus(m_pipeline.get()));
@@ -69873,6 +69891,84 @@ index 78a2665e718954c1011ae8630c761039fba6c35e..75843687b836376275adc348acd4071d
      if (!context) {
          GST_ERROR("No sharing GL context");
          return nullptr;
+diff --git a/Source/WebCore/platform/graphics/gstreamer/VideoEncoderGStreamer.cpp b/Source/WebCore/platform/graphics/gstreamer/VideoEncoderGStreamer.cpp
+index 1ba9ab8fb26c31e53ccd767d455079bf345afd63..2f3cce07922e659bef9c6ad0a863a0047a2fa06a 100644
+--- a/Source/WebCore/platform/graphics/gstreamer/VideoEncoderGStreamer.cpp
++++ b/Source/WebCore/platform/graphics/gstreamer/VideoEncoderGStreamer.cpp
+@@ -25,6 +25,7 @@
+ #include "GStreamerCommon.h"
+ #include "GStreamerElementHarness.h"
+ #include "GStreamerRegistryScanner.h"
++#include "GStreamerVideoFrameConverter.h"
+ #include "GUniquePtrGStreamer.h"
+ #include "VideoEncoderPrivateGStreamer.h"
+ #include "VideoFrameGStreamer.h"
+@@ -323,6 +324,49 @@ String GStreamerInternalVideoEncoder::initialize(const String& codecName)
+     return emptyString();
+ }
+ 
++#if USE(SUMMIT)
++static GRefPtr<GstSample> sampleInSystemMemory(GRefPtr<GstSample>&& sample)
++{
++    auto* caps = sample ? gst_sample_get_caps(sample.get()) : nullptr;
++    if (!caps || gst_caps_is_empty(caps) || gst_caps_is_any(caps))
++        return nullptr;
++
++    auto* features = gst_caps_get_features(caps, 0);
++    if (!features || gst_caps_features_is_equal(features, GST_CAPS_FEATURES_MEMORY_SYSTEM_MEMORY))
++        return WTF::move(sample);
++
++    auto* structure = gst_caps_get_structure(caps, 0);
++    auto width = gstStructureGet<int>(structure, "width"_s);
++    auto height = gstStructureGet<int>(structure, "height"_s);
++    if (!width || !height || *width <= 0 || *height <= 0)
++        return nullptr;
++
++    // The colours stay as they are declared. For RGB the matrix and range are the ones GStreamer takes
++    // for this size (BT.709 for HD), as in its own converter; so are all, if nothing is declared.
++    GstVideoInfo info;
++    gst_video_info_set_format(&info, GST_VIDEO_FORMAT_I420, *width, *height);
++    GstVideoColorimetry declared;
++    if (auto* string = gst_structure_get_string(structure, "colorimetry"); string && gst_video_colorimetry_from_string(&declared, string)) {
++        if (declared.matrix == GST_VIDEO_COLOR_MATRIX_RGB || declared.matrix == GST_VIDEO_COLOR_MATRIX_UNKNOWN) {
++            declared.matrix = info.colorimetry.matrix;
++            declared.range = info.colorimetry.range;
++        }
++        info.colorimetry = declared;
++    }
++    GUniquePtr<char> colorimetry(gst_video_colorimetry_to_string(&info.colorimetry));
++
++    GRefPtr outputCaps = adoptGRef(gst_caps_new_simple("video/x-raw", "format", G_TYPE_STRING, "I420", "width", G_TYPE_INT, *width, "height", G_TYPE_INT, *height, "colorimetry", G_TYPE_STRING, colorimetry.get(), nullptr));
++    for (auto* field : { "pixel-aspect-ratio", "framerate" }) {
++        if (auto* value = gst_structure_get_value(structure, field))
++            gst_caps_set_value(outputCaps.get(), field, value);
++    }
++    // The conversion has a time limit, which a busy machine can miss: once more, then the page is told.
++    if (auto converted = GStreamerVideoFrameConverter::singleton().convert(sample, outputCaps))
++        return converted;
++    return GStreamerVideoFrameConverter::singleton().convert(sample, outputCaps);
++}
++#endif
++
+ bool GStreamerInternalVideoEncoder::encode(VideoEncoder::RawFrame&& rawFrame, bool shouldGenerateKeyFrame)
+ {
+     if (!m_isInitialized) {
+@@ -343,6 +387,15 @@ bool GStreamerInternalVideoEncoder::encode(VideoEncoder::RawFrame&& rawFrame, bo
+     auto& gstVideoFrame = downcast<VideoFrameGStreamer>(rawFrame.frame.get());
+     GRefPtr sample = gstVideoFrame.sample();
+ 
++#if USE(SUMMIT)
++    // Pictures outside ordinary memory are converted first; a frame that has no picture is not encoded.
++    sample = sampleInSystemMemory(WTF::move(sample));
++    if (!sample) {
++        GST_WARNING_OBJECT(m_harness->element(), "The frame has no picture");
++        return false;
++    }
++#endif
++
+     auto orientation = webkitGstImageOrientationTag(gstVideoFrame.rotation(), gstVideoFrame.isMirrored());
+     if (orientation != m_orientation) {
+         auto orientationCString = makeUTF8CString(orientation);
 diff --git a/Source/WebCore/platform/graphics/gstreamer/VideoFrameGStreamer.cpp b/Source/WebCore/platform/graphics/gstreamer/VideoFrameGStreamer.cpp
 index 8ba95db09d94f7177bc0e19f5786832d1de6017c..78cb8ea3afcfb866e156165a57e1b3fd74dec0c9 100644
 --- a/Source/WebCore/platform/graphics/gstreamer/VideoFrameGStreamer.cpp
@@ -247014,7 +247110,7 @@ index a083ccf142a092afe2cdf791c520c0d1411152d7..c810663596bede8b8f7a5acf5439958c
      ReadOnly,
      ReadWrite,
 diff --git a/Source/WebKit/UIProcess/Launcher/glib/BubblewrapLauncher.cpp b/Source/WebKit/UIProcess/Launcher/glib/BubblewrapLauncher.cpp
-index 30ceb2135c5554a6d9783935f2953df2c3254403..c86cdb5e6dab10694e23c478d13bcd355ed333f6 100644
+index 30ceb2135c5554a6d9783935f2953df2c3254403..9dec52c9edbae5239383e1dd7d6968403440fbc3 100644
 --- a/Source/WebKit/UIProcess/Launcher/glib/BubblewrapLauncher.cpp
 +++ b/Source/WebKit/UIProcess/Launcher/glib/BubblewrapLauncher.cpp
 @@ -37,12 +37,32 @@
@@ -247333,8 +247429,8 @@ index 30ceb2135c5554a6d9783935f2953df2c3254403..c86cdb5e6dab10694e23c478d13bcd35
 +    if (!device.startsWith("/sys/devices/"_s))
 +        return { };
 +    return device;
-+}
-+
+ }
+ 
 +// Whether a V4L2 video node is a memory-to-memory device (a decoder or an
 +// encoder) rather than a capture device such as a camera. Asked once per node.
 +static bool isV4L2MemoryToMemoryNode(const String& path, const struct stat& node)
@@ -247361,8 +247457,8 @@ index 30ceb2135c5554a6d9783935f2953df2c3254403..c86cdb5e6dab10694e23c478d13bcd35
 +    UNUSED_PARAM(node);
 +    return false;
 +#endif
- }
- 
++}
++
 +// Web processes need V4L2 only for hardware decoders and encoders (#486):
 +// cameras reach them through the camera portal (PipeWireCaptureDeviceManager)
 +// and screens through the screencast portal, so capture nodes (cameras,
@@ -247608,7 +247704,7 @@ index 30ceb2135c5554a6d9783935f2953df2c3254403..c86cdb5e6dab10694e23c478d13bcd35
      // Otherwise, only the network process should have network access. If we are the network
      // process, then we are not sandboxed and have already bailed out before this point.
      return true;
-@@ -778,6 +1261,171 @@ static std::optional<UTF8CString> directoryContainingDBusSocket(StringView dbusA
+@@ -778,6 +1261,230 @@ static std::optional<UTF8CString> directoryContainingDBusSocket(StringView dbusA
      return std::nullopt;
  }
  
@@ -247732,6 +247828,60 @@ index 30ceb2135c5554a6d9783935f2953df2c3254403..c86cdb5e6dab10694e23c478d13bcd35
 +    }
 +}
 +
++// Where path is once the links in it are followed that the sandbox has too: those
++// below the folders mounted whole so far. A mount onto such a link fails, and
++// bubblewrap with it. Null if the links lead in a circle.
++static String followMountedLinksSummit(const String& path, const Vector<String>& mounted)
++{
++    GUniquePtr<char> current(g_canonicalize_filename(makeUTF8CString(path).legacyCStringPointer(), "/"));
++    for (unsigned followed = 0; followed < 40; ++followed) {
++        auto currentPath = String::fromUTF8(current.get());
++        size_t start = notFound;
++        for (auto& folder : mounted) {
++            if (folder.length() > 1 && currentPath.startsWith(makeString(folder, '/')) && (start == notFound || folder.length() > start))
++                start = folder.length();
++        }
++        if (start == notFound)
++            return currentPath;
++        bool isLink = false;
++        while (start != notFound && !isLink) {
++            size_t end = currentPath.find('/', start + 1);
++            auto part = currentPath.left(end == notFound ? currentPath.length() : end);
++            GUniquePtr<char> target(g_file_read_link(makeUTF8CString(part).legacyCStringPointer(), nullptr));
++            if (target) {
++                GUniquePtr<char> folder(g_path_get_dirname(makeUTF8CString(part).legacyCStringPointer()));
++                auto rest = end == notFound ? String(emptyString()) : currentPath.substring(end);
++                current.reset(g_canonicalize_filename(makeUTF8CString(makeString(String::fromUTF8(target.get()), rest)).legacyCStringPointer(), folder.get()));
++                isLink = true;
++            }
++            start = end;
++        }
++        if (!isLink)
++            return currentPath;
++    }
++    return { };
++}
++
++// As bindIfExists(), for a path that can lead through links of the user's (#847).
++// The path itself then works through them. One that leads nowhere is left out, and
++// one to the root folder, which would replace the whole sandbox.
++static void bindFollowingLinksSummit(Vector<UTF8CString>& args, const String& path, BindFlags bindFlags, Vector<String>& mounted)
++{
++    auto destination = followMountedLinksSummit(path, mounted);
++    if (destination.isEmpty() || !FileSystem::fileExists(path.impl()))
++        return;
++    auto option = bindFlags == BindFlags::ReadWrite ? "--bind-try"_s : "--ro-bind-try"_s;
++    String realPath = FileSystem::realPath(path.impl());
++    if (realPath == "/"_s)
++        return;
++    auto source = makeUTF8CString(realPath);
++    args.appendList<UTF8CString>({ option, source, source });
++    if (destination != realPath)
++        args.appendList<UTF8CString>({ option, source, makeUTF8CString(destination) });
++    mounted.append(realPath);
++    mounted.append(destination);
++}
++
 +// What Summit's network process needs beyond the system's files (#486).
 +static void bindSummitNetworkProcessPaths(Vector<UTF8CString>& args, const char* writablePaths)
 +{
@@ -247741,12 +247891,17 @@ index 30ceb2135c5554a6d9783935f2953df2c3254403..c86cdb5e6dab10694e23c478d13bcd35
 +    bindIfExists(args, "/media");
 +    bindIfExists(args, "/mnt");
 +    bindIfExists(args, "/run/media");
++    Vector<String> mounted;
++    for (auto& folder : { String::fromUTF8(g_get_home_dir()), String { "/media"_s }, String { "/mnt"_s }, String { "/run/media"_s } }) {
++        mounted.append(folder);
++        mounted.append(String { FileSystem::realPath(folder.impl()) });
++    }
 +
 +    // The browser's folders: its data (cookies, HSTS, storage), cache and
 +    // downloads.
 +    for (auto path : String::fromUTF8(writablePaths).split(':')) {
 +        if (path.startsWith('/'))
-+            bindIfExists(args, makeUTF8CString(path), BindFlags::ReadWrite);
++            bindFollowingLinksSummit(args, path, BindFlags::ReadWrite, mounted);
 +    }
 +
 +    // Name lookup beyond /etc: systemd-resolved's varlink socket and stub
@@ -247760,16 +247915,16 @@ index 30ceb2135c5554a6d9783935f2953df2c3254403..c86cdb5e6dab10694e23c478d13bcd35
 +    const char* configDir = g_get_user_config_dir();
 +    const char* runtimeDir = g_get_user_runtime_dir();
 +    GUniquePtr<char> dconfDatabase(g_build_filename(configDir, "dconf", nullptr));
-+    bindIfExists(args, dconfDatabase.get());
++    bindFollowingLinksSummit(args, String::fromUTF8(dconfDatabase.get()), BindFlags::ReadOnly, mounted);
 +    GUniquePtr<char> dconfRuntime(g_build_filename(runtimeDir, "dconf", nullptr));
 +    bindIfExists(args, dconfRuntime.get(), BindFlags::ReadWrite);
 +    GUniquePtr<char> kioConfig(g_build_filename(configDir, "kioslaverc", nullptr));
-+    bindIfExists(args, kioConfig.get());
++    bindFollowingLinksSummit(args, String::fromUTF8(kioConfig.get()), BindFlags::ReadOnly, mounted);
 +
 +    // Client certificates through p11-kit: the user's module settings, the
 +    // p11-kit server and GNOME Keyring's PKCS #11 socket (not its others).
 +    GUniquePtr<char> pkcs11Config(g_build_filename(configDir, "pkcs11", nullptr));
-+    bindIfExists(args, pkcs11Config.get());
++    bindFollowingLinksSummit(args, String::fromUTF8(pkcs11Config.get()), BindFlags::ReadOnly, mounted);
 +    GUniquePtr<char> p11kitServer(g_build_filename(runtimeDir, "p11-kit", nullptr));
 +    bindIfExists(args, p11kitServer.get(), BindFlags::ReadWrite);
 +    GUniquePtr<char> keyringPkcs11(g_build_filename(runtimeDir, "keyring", "pkcs11", nullptr));
@@ -247780,7 +247935,7 @@ index 30ceb2135c5554a6d9783935f2953df2c3254403..c86cdb5e6dab10694e23c478d13bcd35
  static void addExtraPaths(const HashMap<UTF8CString, SandboxPermission>& paths, Vector<UTF8CString>& args)
  {
      for (const auto& pathAndPermission : paths) {
-@@ -792,19 +1440,40 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
+@@ -792,19 +1499,40 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
  {
      ASSERT(launcher);
  
@@ -247821,7 +247976,7 @@ index 30ceb2135c5554a6d9783935f2953df2c3254403..c86cdb5e6dab10694e23c478d13bcd35
          "--dev"_s, "/dev"_s,
          "--proc"_s, "/proc"_s,
          "--tmpfs"_s, "/tmp"_s,
-@@ -813,22 +1482,32 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
+@@ -813,22 +1541,32 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
          "--setenv"_s, "XDG_RUNTIME_DIR"_s, runDir,
          "--symlink"_s, "../run"_s, "/var/run"_s,
          "--symlink"_s, "../tmp"_s, "/var/tmp"_s,
@@ -247854,7 +248009,7 @@ index 30ceb2135c5554a6d9783935f2953df2c3254403..c86cdb5e6dab10694e23c478d13bcd35
  #if defined(WEBKIT_SWIFT_STDLIB_LIBRARY_PATH)
          "--ro-bind-try"_s, ASCIILiteral { WEBKIT_SWIFT_STDLIB_LIBRARY_PATH }, ASCIILiteral { WEBKIT_SWIFT_STDLIB_LIBRARY_PATH },
  #endif
-@@ -842,9 +1521,41 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
+@@ -842,9 +1580,41 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
          "--ro-bind-try"_s, "/usr/local/lib32"_s, "/usr/local/lib32"_s,
  #endif
  
@@ -247896,7 +248051,7 @@ index 30ceb2135c5554a6d9783935f2953df2c3254403..c86cdb5e6dab10694e23c478d13bcd35
      if (enableDebugPermissions()) {
          auto rrOutputDir = makeUTF8CString(FileSystem::pathByAppendingComponent(FileSystem::stringFromFileSystemRepresentation(g_get_user_data_dir()), "rr"_s));
  
-@@ -865,7 +1576,11 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
+@@ -865,7 +1635,11 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
  
      if (launchOptions.processType == ProcessLauncher::ProcessType::DBusProxy) {
          sandboxArgs.appendList<UTF8CString>({
@@ -247908,7 +248063,7 @@ index 30ceb2135c5554a6d9783935f2953df2c3254403..c86cdb5e6dab10694e23c478d13bcd35
              "--bind"_s, sandboxedUserRuntimeDirectory(), sandboxedUserRuntimeDirectory(),
          });
  
-@@ -885,6 +1600,14 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
+@@ -885,6 +1659,14 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
                  "--bind"_s, *a11yBusDirectory, *a11yBusDirectory,
              });
          }
@@ -247923,7 +248078,7 @@ index 30ceb2135c5554a6d9783935f2953df2c3254403..c86cdb5e6dab10694e23c478d13bcd35
  #endif
      }
  
-@@ -911,7 +1634,13 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
+@@ -911,7 +1693,13 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
      // The easiest method is for us to pretend to be a flatpak and if that
      // fails just blocking portals entirely as it just becomes a sandbox escape.
      GUniquePtr<char> instanceID(g_strdup_printf("webkit-%d-%" PRIu64, getpid(), launchOptions.processIdentifier.toUInt64()));
@@ -247937,7 +248092,7 @@ index 30ceb2135c5554a6d9783935f2953df2c3254403..c86cdb5e6dab10694e23c478d13bcd35
      if (flatpakInfoFd != -1) {
          g_subprocess_launcher_take_fd(launcher, flatpakInfoFd, flatpakInfoFd);
          sandboxArgs.appendList<UTF8CString>({
-@@ -946,9 +1675,13 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
+@@ -946,9 +1734,13 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
          }
  
          bindDBusSession(sandboxArgs, dbusProxy, flatpakInfoFd != -1);
@@ -247951,7 +248106,7 @@ index 30ceb2135c5554a6d9783935f2953df2c3254403..c86cdb5e6dab10694e23c478d13bcd35
          bindFonts(sandboxArgs);
  #if USE(LIBHYPHEN)
          bindHyphenationDictionaries(sandboxArgs);
-@@ -956,8 +1689,10 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
+@@ -956,8 +1748,10 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
          bindGStreamerData(sandboxArgs);
          bindOpenGL(sandboxArgs);
  
@@ -247962,7 +248117,7 @@ index 30ceb2135c5554a6d9783935f2953df2c3254403..c86cdb5e6dab10694e23c478d13bcd35
  
  #if USE(ATSPI)
          auto accessibilityBusAddress = launchOptions.extraInitializationData.get("accessibilityBusAddress"_s);
-@@ -974,6 +1709,27 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
+@@ -974,6 +1768,27 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
      } else {
          // Only X11 users need this for XShm which is only the Web process.
          sandboxArgs.append("--unshare-ipc"_s);
@@ -247990,7 +248145,7 @@ index 30ceb2135c5554a6d9783935f2953df2c3254403..c86cdb5e6dab10694e23c478d13bcd35
      }
  
  #if ENABLE(DEVELOPER_MODE)
-@@ -991,15 +1747,37 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
+@@ -991,15 +1806,37 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
      }
  #endif
  
@@ -322753,7 +322908,7 @@ index 0000000000000000000000000000000000000000..7efb189b4eb9c5a164426310d2d0f844
 +
 +#endif // USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER) && USE(SUMMIT)
 diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/CoordinatedSceneState.cpp b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/CoordinatedSceneState.cpp
-index f8d94d63f6833c75758b2acb2cb8e732ba9954a9..dd5cba78267fa4605292e61d65860771ff3788d5 100644
+index f8d94d63f6833c75758b2acb2cb8e732ba9954a9..d2d432289cf8a0b44d1ff025669a1215586716c8 100644
 --- a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/CoordinatedSceneState.cpp
 +++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/CoordinatedSceneState.cpp
 @@ -28,9 +28,26 @@
@@ -323096,7 +323251,7 @@ index f8d94d63f6833c75758b2acb2cb8e732ba9954a9..dd5cba78267fa4605292e61d65860771
 +    UNUSED_PARAM(renderingUpdateID);
 +    if (!renderingUpdates.isEmpty())
 +        commitPendingLayers();
-+
+ 
 +    Vector<Ref<CoordinatedPlatformLayer>, 16> layersWithPendingTileUpdates;
 +#if USE(SUMMIT)
 +    if (m_layerCommitModeHaiku != LayerCommitModeHaiku::Off)
@@ -323122,7 +323277,7 @@ index f8d94d63f6833c75758b2acb2cb8e732ba9954a9..dd5cba78267fa4605292e61d65860771
 +    if (didCommit)
 +        didCommit();
 +#endif
- 
++
 +    for (auto& layer : layersWithPendingTileUpdates)
 +        layer->processPendingBackingStoreTileUpdates();
 +
@@ -323173,7 +323328,7 @@ index f8d94d63f6833c75758b2acb2cb8e732ba9954a9..dd5cba78267fa4605292e61d65860771
  
      while (!m_committedLayers.isEmpty()) {
          auto layer = m_committedLayers.takeAny();
-@@ -239,6 +552,45 @@ void CoordinatedSceneState::invalidateCommittedLayers()
+@@ -239,6 +552,50 @@ void CoordinatedSceneState::invalidateCommittedLayers()
      }
  }
  
@@ -323208,6 +323363,11 @@ index f8d94d63f6833c75758b2acb2cb8e732ba9954a9..dd5cba78267fa4605292e61d65860771
 +#if !USE(TEXTURE_MAPPER)
 +    // The compositor gave up every committed layer (invalidateCommittedLayers()):
 +    // the next rendering update commits them all again.
++    // Updates queued since then are for the layers as they were.
++    {
++        Locker locker { m_renderingUpdatesQueueLock };
++        m_renderingUpdatesQueue.clear();
++    }
 +    m_layersToAdd.add(m_rootLayer);
 +    for (Ref layer : m_layers)
 +        m_layersToAdd.add(WTF::move(layer));
@@ -323219,7 +323379,7 @@ index f8d94d63f6833c75758b2acb2cb8e732ba9954a9..dd5cba78267fa4605292e61d65860771
  void CoordinatedSceneState::invalidate()
  {
      assertIsMainThread();
-@@ -248,6 +600,14 @@ void CoordinatedSceneState::invalidate()
+@@ -248,6 +605,14 @@ void CoordinatedSceneState::invalidate()
      for (Ref layer : layers)
          layer->invalidateClient();
  
@@ -323234,7 +323394,7 @@ index f8d94d63f6833c75758b2acb2cb8e732ba9954a9..dd5cba78267fa4605292e61d65860771
      // Layers detached since the last flush can still be referenced by the scrolling tree
      // until its next commit, so they must not keep a pointer to the client either.
      auto layersToRemove = WTF::move(m_layersToRemove);
-@@ -255,6 +615,7 @@ void CoordinatedSceneState::invalidate()
+@@ -255,6 +620,7 @@ void CoordinatedSceneState::invalidate()
          layer->invalidateClient();
  
      m_layersToAdd = { };
@@ -323242,7 +323402,7 @@ index f8d94d63f6833c75758b2acb2cb8e732ba9954a9..dd5cba78267fa4605292e61d65860771
      m_layersWithPendingBackingStoreUpdate = { };
  
      {
-@@ -262,10 +623,12 @@ void CoordinatedSceneState::invalidate()
+@@ -262,10 +628,12 @@ void CoordinatedSceneState::invalidate()
          m_layersWithPendingScrollingPosition = { };
      }
  
@@ -323255,7 +323415,7 @@ index f8d94d63f6833c75758b2acb2cb8e732ba9954a9..dd5cba78267fa4605292e61d65860771
  }
  
  void CoordinatedSceneState::waitUntilPaintingFinished()
-@@ -316,6 +679,31 @@ bool CoordinatedSceneState::hasPendingTiles(uint64_t renderingUpdateID) const
+@@ -316,6 +684,31 @@ bool CoordinatedSceneState::hasPendingTiles(uint64_t renderingUpdateID) const
      return !m_pendingTiles.isEmpty() && m_pendingTiles[0].renderingUpdateID <= renderingUpdateID;
  }
  
@@ -323287,7 +323447,7 @@ index f8d94d63f6833c75758b2acb2cb8e732ba9954a9..dd5cba78267fa4605292e61d65860771
  CoordinatedSceneState::ChangedPreRenderedTiles CoordinatedSceneState::didPaintPreRenderedTile(CoordinatedPlatformLayer& layer)
  {
      Locker locker { m_layersWithPreRenderedTilesLock };
-@@ -362,6 +750,7 @@ CoordinatedSceneState::ChangedPreRenderedTiles CoordinatedSceneState::processLay
+@@ -362,6 +755,7 @@ CoordinatedSceneState::ChangedPreRenderedTiles CoordinatedSceneState::processLay
      // otherwise they already scheduled a new task in the compositor.
      return wasEmpty ? ChangedPreRenderedTiles::Yes : ChangedPreRenderedTiles::No;
  }
@@ -326286,7 +326446,7 @@ index 0000000000000000000000000000000000000000..9d631661d1c582ec9f6f75ea46ab9756
 +
 +#endif // ENABLE(GPU_PROCESS) && USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER) && USE(SUMMIT)
 diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/ThreadedCompositor.cpp b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/ThreadedCompositor.cpp
-index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..bce7fe50d0d4d47424f3f5ecb7addb8fa2da8908 100644
+index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..19952fdd227861b9552468b14d0f7878b29d86c0 100644
 --- a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/ThreadedCompositor.cpp
 +++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/ThreadedCompositor.cpp
 @@ -26,6 +26,15 @@
@@ -326545,7 +326705,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..bce7fe50d0d4d47424f3f5ecb7addb8f
  
          // GLNativeWindowType depends on the EGL implementation: reinterpret_cast works
          // for pointers (only if they are 64-bit wide and not for other cases), and static_cast for
-@@ -110,19 +288,567 @@ ThreadedCompositor::ThreadedCompositor(WebPage& webPage, LayerTreeHost& layerTre
+@@ -110,19 +288,576 @@ ThreadedCompositor::ThreadedCompositor(WebPage& webPage, LayerTreeHost& layerTre
          auto nativeSurfaceHandle = (GLNativeWindowType)m_surface->window();
          auto context = GLContext::create(PlatformDisplay::sharedDisplay(), nativeSurfaceHandle);
          if (!context || !context->makeContextCurrent()) {
@@ -326697,6 +326857,15 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..bce7fe50d0d4d47424f3f5ecb7addb8f
 +            m_contextStateSkia = nullptr;
 +            m_threadSafeGrContext = nullptr;
 +        }
++        // SUMMIT_TEST_CONTEXT_LOSS_MODE=refuse-once: the first try fails, as while the driver still resets.
++        static bool refuseOnce = [] {
++            const char* mode = getenv("SUMMIT_TEST_CONTEXT_LOSS_MODE");
++            return mode && !strcmp(mode, "refuse-once");
++        }();
++        if (std::exchange(refuseOnce, false)) {
++            WTFLogAlways("Summit compositor: refusing a new GL context once (SUMMIT_TEST_CONTEXT_LOSS_MODE)");
++            return;
++        }
 +        // In a new share group: PlatformDisplay::sharingGLContext() replaces a lost root.
 +        auto context = GLContext::create(PlatformDisplay::sharedDisplay(), (GLNativeWindowType)m_surface->window());
 +        if (!context || !context->makeContextCurrent())
@@ -326716,7 +326885,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..bce7fe50d0d4d47424f3f5ecb7addb8f
 +        m_state.isWaitingForTiles = false;
 +        m_state.state = State::Idle;
 +        ready = true;
-     });
++    });
 +    if (!ready) {
 +        // The driver may still be resetting: again in 200 ms.
 +        m_workQueue->dispatchAfter(200_ms, [this, protectedThis = Ref { *this }] {
@@ -326729,8 +326898,8 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..bce7fe50d0d4d47424f3f5ecb7addb8f
 +    }
 +    WTFLogAlways("Summit compositor: new GL context %.1f ms after the loss was found", (MonotonicTime::now() - m_contextLostAtSkia).milliseconds());
 +    return true;
- }
- 
++}
++
 +void ThreadedCompositor::resumeAfterContextLossSkia()
 +{
 +    ASSERT(RunLoop::isMain());
@@ -326888,7 +327057,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..bce7fe50d0d4d47424f3f5ecb7addb8f
 +            m_releasedWhileHiddenHaiku = false;
 +        }
 +        ready = true;
-+    });
+     });
 +    if (ready)
 +        WTFLogAlways("Summit compositor: replacement ready at=%.6f", MonotonicTime::now().secondsSinceEpoch().seconds());
 +    return ready;
@@ -326899,8 +327068,8 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..bce7fe50d0d4d47424f3f5ecb7addb8f
 +    ASSERT(RunLoop::isMain());
 +    Locker locker { m_state.lock };
 +    m_recoveringContextHaiku = false;
-+}
-+
+ }
+ 
 +// Mesa's zink keeps the GPU memory a process frees in caches of its screen:
 +// buffers go into one that destroys those unused for half a second only when
 +// another buffer goes in, and small allocations (tiles up to 1 MiB) live in
@@ -327114,7 +327283,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..bce7fe50d0d4d47424f3f5ecb7addb8f
  
  uint64_t ThreadedCompositor::surfaceID() const
  {
-@@ -142,13 +868,39 @@ void ThreadedCompositor::invalidate()
+@@ -142,13 +877,39 @@ void ThreadedCompositor::invalidate()
  
      m_didCompositeRunLoopObserver->invalidate();
      m_workQueue->dispatchSync([this] {
@@ -327154,7 +327323,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..bce7fe50d0d4d47424f3f5ecb7addb8f
      });
      m_sceneState = nullptr;
      m_layerTreeHost = nullptr;
-@@ -156,6 +908,68 @@ void ThreadedCompositor::invalidate()
+@@ -156,6 +917,68 @@ void ThreadedCompositor::invalidate()
      m_surface = nullptr;
  }
  
@@ -327223,7 +327392,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..bce7fe50d0d4d47424f3f5ecb7addb8f
  void ThreadedCompositor::startRenderTimer()
  {
      assertIsHeld(m_state.lock);
-@@ -188,8 +1002,37 @@ void ThreadedCompositor::updateRenderTimer()
+@@ -188,8 +1011,37 @@ void ThreadedCompositor::updateRenderTimer()
      }
  
      if (m_state.isRenderTimerActive) {
@@ -327263,7 +327432,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..bce7fe50d0d4d47424f3f5ecb7addb8f
      } else
          m_renderTimer.stop();
  }
-@@ -256,11 +1099,19 @@ void ThreadedCompositor::pendingTilesDidChange()
+@@ -256,11 +1108,19 @@ void ThreadedCompositor::pendingTilesDidChange()
          return;
  
      m_state.isWaitingForTiles = false;
@@ -327283,7 +327452,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..bce7fe50d0d4d47424f3f5ecb7addb8f
      m_workQueue->dispatch([this, protectedThis = Ref { *this }] {
          {
              Locker locker { m_state.lock };
-@@ -283,6 +1134,7 @@ void ThreadedCompositor::preRenderedTilesDidChange()
+@@ -283,6 +1143,7 @@ void ThreadedCompositor::preRenderedTilesDidChange()
          if (changedPreRenderedTiles == CoordinatedSceneState::ChangedPreRenderedTiles::Yes)
              preRenderedTilesDidChange();
      });
@@ -327291,7 +327460,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..bce7fe50d0d4d47424f3f5ecb7addb8f
  }
  
  void ThreadedCompositor::setDamagePropagationSettings(std::optional<OptionSet<DamagePropagationFlags>> flags, unsigned rectangleThreshold)
-@@ -298,7 +1150,13 @@ void ThreadedCompositor::setDamagePropagationSettings(std::optional<OptionSet<Da
+@@ -298,7 +1159,13 @@ void ThreadedCompositor::setDamagePropagationSettings(std::optional<OptionSet<Da
  
  bool ThreadedCompositor::damageUsedForCompositing() const
  {
@@ -327305,7 +327474,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..bce7fe50d0d4d47424f3f5ecb7addb8f
  }
  
  bool ThreadedCompositor::drawsOverlay() const
-@@ -307,6 +1165,7 @@ bool ThreadedCompositor::drawsOverlay() const
+@@ -307,6 +1174,7 @@ bool ThreadedCompositor::drawsOverlay() const
      // Damaging what it drew would feed its own rects back into what they show next, growing
      // until they cover the surface. So the frame repaints in full instead.
      // The FPS counter has no such loop and damages its own box.
@@ -327313,7 +327482,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..bce7fe50d0d4d47424f3f5ecb7addb8f
      return m_damage.showAccumulatedDamageOverlay;
  }
  
-@@ -326,12 +1185,22 @@ void ThreadedCompositor::recordFrameDamage(Damage&& damage)
+@@ -326,12 +1194,22 @@ void ThreadedCompositor::recordFrameDamage(Damage&& damage)
  
      // Nothing changed this frame: an empty damage contributes nothing to the targets, since Damage::add()
      // ignores empty damage. Skip it rather than replace the recorded frame damage with an empty one.
@@ -327337,7 +327506,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..bce7fe50d0d4d47424f3f5ecb7addb8f
  static void drawDamageOverlay(SkCanvas& canvas, const Damage& damage, const IntSize& size, SkColor color)
  {
      SkPaint paint;
-@@ -345,9 +1214,274 @@ static void drawDamageOverlay(SkCanvas& canvas, const Damage& damage, const IntS
+@@ -345,9 +1223,274 @@ static void drawDamageOverlay(SkCanvas& canvas, const Damage& damage, const IntS
      else
          canvas.drawPaint(paint);
  }
@@ -327612,7 +327781,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..bce7fe50d0d4d47424f3f5ecb7addb8f
      auto* canvas = m_surface->canvas();
      if (!canvas)
          return TargetContents::Invalid;
-@@ -377,9 +1511,19 @@ TargetContents ThreadedCompositor::paintToCurrentGLContext(const OptionSet<Compo
+@@ -377,9 +1520,19 @@ TargetContents ThreadedCompositor::paintToCurrentGLContext(const OptionSet<Compo
      if (damageUsedForCompositing() && !drawsOverlay())
          priorTargetDamage = m_surface->renderTargetDamage();
  
@@ -327632,7 +327801,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..bce7fe50d0d4d47424f3f5ecb7addb8f
  
      // Record into every target, so each one repaints this frame's damage the next time it is used.
      if (frameDamage)
-@@ -405,11 +1549,19 @@ TargetContents ThreadedCompositor::paintToCurrentGLContext(const OptionSet<Compo
+@@ -405,11 +1558,19 @@ TargetContents ThreadedCompositor::paintToCurrentGLContext(const OptionSet<Compo
  
      if (auto* surface = canvas->getSurface())
          PlatformDisplay::sharedDisplay().skiaGrContext()->flushAndSubmit(surface, GrSyncCpu::kNo);
@@ -327652,7 +327821,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..bce7fe50d0d4d47424f3f5ecb7addb8f
  }
  
  #if HAVE(OS_SIGNPOST) || USE(SYSPROF_CAPTURE) || USE(ATRACE_CAPTURE)
-@@ -435,6 +1587,57 @@ void ThreadedCompositor::renderLayerTree()
+@@ -435,6 +1596,57 @@ void ThreadedCompositor::renderLayerTree()
  
      if (m_suspendedCount > 0)
          return;
@@ -327710,7 +327879,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..bce7fe50d0d4d47424f3f5ecb7addb8f
  
      OptionSet<CompositionReason> reasons;
      std::optional<uint64_t> renderingUpdateID;
-@@ -458,6 +1661,12 @@ void ThreadedCompositor::renderLayerTree()
+@@ -458,6 +1670,12 @@ void ThreadedCompositor::renderLayerTree()
                  auto index = m_state.renderingUpdates.reverseFindIf([&](const auto& item) {
                      return !m_sceneState->hasPendingTiles(item);
                  });
@@ -327723,7 +327892,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..bce7fe50d0d4d47424f3f5ecb7addb8f
                  ASSERT(index != notFound);
                  renderingUpdateID = m_state.renderingUpdates[index];
                  m_state.renderingUpdates.removeAt(0, index + 1);
-@@ -470,7 +1679,44 @@ void ThreadedCompositor::renderLayerTree()
+@@ -470,7 +1688,44 @@ void ThreadedCompositor::renderLayerTree()
  
          ASSERT(m_state.state == State::Scheduled);
          m_state.state = State::InProgress;
@@ -327768,7 +327937,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..bce7fe50d0d4d47424f3f5ecb7addb8f
  
      Vector<CoordinatedSceneState::RenderingUpdate, 2> renderingUpdates;
      if (renderingUpdateID) {
-@@ -512,28 +1758,254 @@ void ThreadedCompositor::renderLayerTree()
+@@ -512,28 +1767,254 @@ void ThreadedCompositor::renderLayerTree()
      }
  
      m_surface->willRenderFrame(m_viewportSize);
@@ -328025,7 +328194,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..bce7fe50d0d4d47424f3f5ecb7addb8f
  
      RunLoop::mainSingleton().dispatch([this, protectedThis = Ref { *this }] {
          if (m_layerTreeHost)
-@@ -549,13 +2021,32 @@ void ThreadedCompositor::requestCompositionForRenderingUpdate(uint64_t rendering
+@@ -549,13 +2030,32 @@ void ThreadedCompositor::requestCompositionForRenderingUpdate(uint64_t rendering
      ASSERT(m_state.renderingUpdates.size() < 2);
      m_state.renderingUpdates.append(renderingUpdateID);
      m_state.isWaitingForTiles = m_sceneState->hasPendingTiles(m_state.renderingUpdates.first());
@@ -328058,7 +328227,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..bce7fe50d0d4d47424f3f5ecb7addb8f
      scheduleUpdateLocked();
  }
  
-@@ -579,6 +2070,14 @@ ASCIILiteral ThreadedCompositor::stateToString(ThreadedCompositor::State state)
+@@ -579,6 +2079,14 @@ ASCIILiteral ThreadedCompositor::stateToString(ThreadedCompositor::State state)
  void ThreadedCompositor::scheduleUpdateLocked()
  {
      assertIsHeld(m_state.lock);
@@ -328073,7 +328242,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..bce7fe50d0d4d47424f3f5ecb7addb8f
      WTFEmitSignpost(this, ScheduleComposition, "reasons: %s, state: %s, waiting for tiles: %s, render timer active: %s", makeUTF8CString(reasonsToString(m_state.reasons)), stateToString(m_state.state).characters(), m_state.isWaitingForTiles ? "yes" : "no", m_state.isRenderTimerActive ? "yes" : "no");
  
      switch (m_state.state) {
-@@ -603,7 +2102,17 @@ void ThreadedCompositor::scheduleUpdateLocked()
+@@ -603,7 +2111,17 @@ void ThreadedCompositor::scheduleUpdateLocked()
  void ThreadedCompositor::frameComplete()
  {
      ASSERT(m_workQueue->runLoop().isCurrent());
@@ -328091,7 +328260,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..bce7fe50d0d4d47424f3f5ecb7addb8f
      Locker locker { m_state.lock };
      WTFEmitSignpost(this, FrameComplete, "reasons: %s, state: %s, waiting for tiles: %s", makeUTF8CString(reasonsToString(m_state.reasons)), stateToString(m_state.state).characters(), m_state.isWaitingForTiles ? "yes" : "no");
  
-@@ -626,6 +2135,112 @@ void ThreadedCompositor::frameComplete()
+@@ -626,6 +2144,112 @@ void ThreadedCompositor::frameComplete()
      }
  }
  

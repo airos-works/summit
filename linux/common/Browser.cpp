@@ -525,6 +525,7 @@ void Window::closeTabs(const std::vector<uint64_t>& ids, bool clearHighlightsOnA
     bool removed = false, grouped = false, tiled = false, temporary = false;
     std::optional<size_t> selectedIndex;
     uint64_t neighbour = 0, successor = 0, opener = 0;
+    uint64_t batch = 0; // Closed together: one close of the 25 kept (#818).
     for (uint64_t id : ids) {
         auto position = std::find_if(fTabs.rbegin(), fTabs.rend(), [id](const auto& tab) { return tab->id() == id; });
         if (position == fTabs.rend() || position->get() == fRemoving)
@@ -537,7 +538,7 @@ void Window::closeTabs(const std::vector<uint64_t>& ids, bool clearHighlightsOnA
         if (!tab.unrecorded() && !fClosing && !fCleaning && !fBrowser->fQuitting && !tab.fUrl.empty()) {
             // Reopened in its container (#634).
             const auto before = fBrowser->fProfile.lastClosedSessionID;
-            fBrowser->recordClosed({ fBrowser->closedPage(tab) }, false, index, { tab.fContainer });
+            fBrowser->recordClosed({ fBrowser->closedPage(tab) }, false, index, { tab.fContainer }, ids.size() > 1 ? &batch : nullptr);
             if (fBrowser->fProfile.lastClosedSessionID != before)
                 closedSession = fBrowser->fProfile.lastClosedSessionID;
         }
@@ -2416,7 +2417,7 @@ void Browser::watchSessionDownloads(WebKitNetworkSession* session)
             std::string name = SafeFileName(suggested ? suggested : "");
             // Never over an existing file: "name (2).ext".
             std::filesystem::path target = dir / name;
-            for (int n = 2; std::filesystem::exists(target) && n < 1000; ++n)
+            for (int n = 2; std::filesystem::exists(target, ignored) && n < 1000; ++n)
                 target = NumberedFile(dir / name, n);
             webkit_download_set_destination(download, browser->fDownloads->destination(download, target, false).c_str());
             return TRUE;
@@ -4618,12 +4619,13 @@ bool Browser::transferTab(Tab& tab, Window& target, size_t index)
     return true;
 }
 
-void Browser::recordClosed(std::vector<summit::PageRecord> tabs, bool window, size_t index, std::vector<uint32_t> containers)
+void Browser::recordClosed(std::vector<summit::PageRecord> tabs, bool window, size_t index, std::vector<uint32_t> containers,
+    uint64_t* batch)
 {
     if (tabs.empty())
         return;
     const auto before = fProfile.lastClosedSessionID;
-    fProfile.RecordClosedSession(std::move(tabs), window, index);
+    fProfile.RecordClosedSession(std::move(tabs), window, index, batch);
     // Their containers (#634), when it was recorded.
     if (fProfile.lastClosedSessionID != before)
         rememberClosedContainers(window, containers);
@@ -6930,8 +6932,9 @@ void Browser::configurePage(Tab& tab)
         if (!tab->fAwaitingHistoryTitle.empty() && !tab->unrecorded() && tab->fUrl == tab->fAwaitingHistoryTitle
             && !tab->fTitle.empty() && tab->fTitle != tab->fUrl && tab->fTitle.size() <= 65536) {
             tab->fAwaitingHistoryTitle.clear();
+            const auto stored = summit::WithoutUserInfo(tab->fUrl);
             for (auto& page : Browser::shared().fProfile.history) {
-                if (page.url != tab->fUrl)
+                if (page.url != stored)
                     continue;
                 if (page.title.empty() || page.title == page.url)
                     page.title = tab->fTitle;

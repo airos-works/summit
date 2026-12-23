@@ -26,6 +26,7 @@
 #include <cstring>
 #include <fstream>
 #include <functional>
+#include <thread>
 #include <fcntl.h>
 #include <sys/stat.h>
 #ifdef _WIN32
@@ -130,6 +131,7 @@ TranslationOffer DecideTranslation(const TranslationPreferences& preferences, co
 
 // A newer Summit's profile, which this one leaves as it is.
 static constexpr const char* kUnknownVersion = "Unknown profile version";
+static constexpr const char* kUnreadable = "The profile file cannot be read. Another program may be using it.";
 bool SyncAuthorizationURL(std::string_view url)
 {
     if (url.starts_with("http://127.0.0.1:53682/")) return true;
@@ -354,15 +356,47 @@ static void DecodeBookmarks(const json& value, BookmarkNode& folder, size_t dept
         folder.children.push_back(std::move(node));
     }
 }
+// The whole file, or nullopt when it cannot be opened or read to its end:
+// that says nothing about what is in it.
+static std::optional<std::string> ReadProfileFile(const std::filesystem::path& path, size_t limit)
+{
+    std::string data;
+    char part[65536];
+#ifdef _WIN32
+    HANDLE file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (file == INVALID_HANDLE_VALUE) return std::nullopt;
+    DWORD count = 0;
+    BOOL read;
+    while ((read = ReadFile(file, part, sizeof part, &count, nullptr)) && count && data.size() <= limit) data.append(part, count);
+    CloseHandle(file);
+    if (!read) return std::nullopt;
+#else
+    const int file = open(path.c_str(), O_RDONLY | O_CLOEXEC);
+    if (file < 0) return std::nullopt;
+    ssize_t count;
+    while (((count = read(file, part, sizeof part)) > 0 || (count < 0 && errno == EINTR)) && data.size() <= limit)
+        if (count > 0) data.append(part, static_cast<size_t>(count));
+    close(file);
+    if (count < 0) return std::nullopt;
+#endif
+    return data;
+}
+// Whether something has this name, also when nobody may say what.
+static bool Present(const std::filesystem::path& path)
+{
+    std::error_code error;
+    return std::filesystem::exists(path, error) || error;
+}
 Profile Profile::Load(const std::filesystem::path& path, std::string& error)
 {
     error.clear();
-    Profile profile;
     try {
-        if (!std::filesystem::exists(path)) return profile;
-        if (std::filesystem::file_size(path) > 16 * 1024 * 1024) throw std::runtime_error("Profile is too large");
-        std::ifstream stream(path);
-        return FromJSON(json::parse(stream), error);
+        if (!Present(path)) return {};
+        constexpr size_t limit = 16 * 1024 * 1024;
+        const auto data = ReadProfileFile(path, limit);
+        if (!data) throw std::runtime_error(kUnreadable);
+        if (data->size() > limit) throw std::runtime_error("Profile is too large");
+        return FromJSON(json::parse(*data), error);
     } catch (const std::exception& e) { error = e.what(); return {}; }
 }
 
@@ -410,6 +444,19 @@ Profile Profile::FromJSON(const json& j, std::string& error)
                     }
                 }
                 previous = session.id;
+                // Tabs closed in one action (#818), stored as a window for the
+                // versions before, which allow 25 sessions.
+                const auto places = item.find("indexes");
+                if (session.window && places != item.end() && places->is_array() && places->size() == session.tabs.size()
+                    && std::all_of(item.at("tabs").begin(), item.at("tabs").end(), [](const json& tab) { return tab.contains("closedWindowTabID"); })) {
+                    for (size_t i = 0; i < session.tabs.size(); ++i) {
+                        ClosedSession one { std::exchange(session.tabs[i].closedWindowTabID, 0), session.time, {}, false,
+                            (*places)[i].get<size_t>(), session.id };
+                        one.tabs.push_back(std::move(session.tabs[i]));
+                        profile.closedSessions.push_back(std::move(one));
+                    }
+                    continue;
+                }
                 profile.closedSessions.push_back(std::move(session));
             }
             LimitClosedTabStates(profile.closedSessions);
@@ -580,6 +627,17 @@ Profile Profile::FromJSON(const json& j, std::string& error)
             profile.bookmarks.Assign(std::move(bar), std::move(other), nextID);
         } else profile.bookmarks.AssignPages(pages);
         profile.history = Decode(j.at("history"), 2000);
+        // Up to December 2026 an address was kept with its password.
+        const auto clean = [&](std::string& url) {
+            auto stored = WithoutUserInfo(url);
+            if (stored == url) return;
+            url = std::move(stored);
+            if (!profile.cleanCopies) profile.cleanCopies = std::make_shared<std::atomic<bool>>(true);
+        };
+        for (auto& page : profile.history) {
+            if (page.title == page.url) clean(page.title);
+            clean(page.url);
+        }
         // Reading List (#156).
         if (auto list = j.find("readingList"); list != j.end() && list->is_array()) {
             for (const auto& entry : *list) {
@@ -936,6 +994,8 @@ Profile Profile::FromJSON(const json& j, std::string& error)
                 text("url", redirect.url);
                 text("target", redirect.target);
                 text("title", redirect.title);
+                clean(redirect.url);
+                clean(redirect.target);
                 if (auto visits = item.find("visits"); visits != item.end() && visits->is_number_integer())
                     redirect.visits = static_cast<int>(std::clamp<int64_t>(visits->get<int64_t>(), 1, 1000000));
                 if (auto time = item.find("visited"); time != item.end() && time->is_number_integer()) redirect.visited = time->get<int64_t>();
@@ -1572,9 +1632,18 @@ static void WriteFileAtomically(const std::filesystem::path& path, const std::st
         if (!FlushFileBuffers(file)) fail();
         CloseHandle(file);
         file = INVALID_HANDLE_VALUE;
-        if (keepPrevious && std::filesystem::exists(path)) {
-            if (!ReplaceFileW(path.c_str(), temporary.c_str(), PreviousCopy(path).c_str(), 0, nullptr, nullptr)) fail();
-        } else if (!MoveFileExW(temporary.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) fail();
+        // Another program may hold the file for a moment, as at the start.
+        for (int tries = 0;; ++tries) {
+            if (keepPrevious && std::filesystem::exists(path)
+                    ? ReplaceFileW(path.c_str(), temporary.c_str(), PreviousCopy(path).c_str(), 0, nullptr, nullptr)
+                    : MoveFileExW(temporary.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) break;
+            const auto error = GetLastError();
+            if (tries == 20 || (error != ERROR_SHARING_VIOLATION && error != ERROR_ACCESS_DENIED && error != ERROR_UNABLE_TO_REMOVE_REPLACED)) {
+                SetLastError(error);
+                fail();
+            }
+            Sleep(50);
+        }
     } catch (...) {
         if (file != INVALID_HANDLE_VALUE) CloseHandle(file);
         DeleteFileW(temporary.c_str());
@@ -1669,7 +1738,7 @@ void Profile::ScrubBackups(const std::filesystem::path& path, const std::functio
     }
     for (const auto& damaged : DamagedCopies(path)) std::filesystem::remove(damaged, ignored);
 }
-ProfileLoad Profile::LoadOrRestore(const std::filesystem::path& path, int64_t now)
+ProfileLoad Profile::LoadOrRestore(const std::filesystem::path& path, int64_t now, std::chrono::milliseconds wait)
 {
     ProfileLoad result;
     std::error_code ignored;
@@ -1678,8 +1747,15 @@ ProfileLoad Profile::LoadOrRestore(const std::filesystem::path& path, int64_t no
         if (auto time = ModificationTime(damaged); time && now - *time > kDamagedCopySeconds)
             std::filesystem::remove(damaged, ignored);
     }
-    const bool present = std::filesystem::exists(path, ignored);
+    bool present = Present(path);
     result.profile = Load(path, result.error);
+    // A virus scanner or a backup holds the file for a moment.
+    for (const auto end = std::chrono::steady_clock::now() + wait; result.error == kUnreadable && std::chrono::steady_clock::now() < end;) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        present = Present(path);
+        result.profile = Load(path, result.error);
+    }
+    const bool unreadable = result.error == kUnreadable;
     if (present && result.error.empty()) return result;
     if (result.error == kUnknownVersion) {
         result.writable = false;
@@ -1699,7 +1775,12 @@ ProfileLoad Profile::LoadOrRestore(const std::filesystem::path& path, int64_t no
         if (auto time = ModificationTime(backup)) result.restoredTime = *time;
         break;
     }
-    if (present) {
+    if (unreadable) {
+        // It may be all right. A copy to look at, and nothing is saved over it.
+        result.writable = false;
+        result.error += result.restoredFrom.empty() ? " Nothing is saved until Summit starts again and can read it."
+                                                    : " Summit shows a copy of it, and nothing is saved until Summit starts again and can read it.";
+    } else if (present) {
         // Kept for whoever wants to look, out of the way of the next save.
         auto damaged = path.parent_path() / path.stem();
         damaged += ".damaged-" + Stamp(now, true);
@@ -1771,6 +1852,23 @@ std::string Profile::Serialize() const
         for (size_t c = 0; c < closedSessions.size(); ++c) {
             const auto& session = closedSessions[c];
             auto tabs = std::move(closedTabs[c]);
+            size_t end = c + 1;
+            while (session.batch && end < closedSessions.size() && closedSessions[end].batch == session.batch) ++end;
+            if (end - c > 1) {
+                // One item, which older versions read as a closed window.
+                json indexes = json::array();
+                tabs[0]["closedWindowTabID"] = session.id;
+                indexes.push_back(session.index);
+                for (size_t i = c + 1; i < end; ++i) {
+                    closedTabs[i][0]["closedWindowTabID"] = closedSessions[i].id;
+                    tabs.push_back(std::move(closedTabs[i][0]));
+                    indexes.push_back(closedSessions[i].index);
+                }
+                closed.push_back({{"id", session.batch}, {"time", closedSessions[end - 1].time}, {"tabs", std::move(tabs)},
+                    {"index", 0}, {"window", true}, {"indexes", std::move(indexes)}});
+                c = end - 1;
+                continue;
+            }
             if (session.window) {
                 for (size_t i = 0; i < session.tabs.size(); ++i)
                     if (auto id = session.tabs[i].closedWindowTabID) tabs[i]["closedWindowTabID"] = id;
@@ -1975,6 +2073,44 @@ std::string Profile::Serialize() const
     return data;
 }
 
+// Takes the passwords out of the addresses in a copy's history and typed
+// redirects. The copies are for a broken profile: all else in the file stays
+// as it is, its date too, and one that cannot be read or written is left alone.
+static void CleanCopy(const std::filesystem::path& copy)
+{
+    try {
+        const auto time = std::filesystem::last_write_time(copy);
+        nlohmann::json document;
+        {
+            std::ifstream in(copy, std::ios::binary);
+            document = nlohmann::json::parse(in);
+        }
+        bool changed = false;
+        const auto clean = [&](const char* list, std::initializer_list<const char*> names) {
+            const auto items = document.find(list);
+            if (items == document.end() || !items->is_array()) return;
+            for (auto& item : *items) {
+                if (!item.is_object()) continue;
+                for (const auto* name : names) {
+                    const auto value = item.find(name);
+                    if (value == item.end() || !value->is_string()) continue;
+                    const auto& text = value->get_ref<const std::string&>();
+                    if (std::string_view(name) == "title" && item.value("url", std::string()) != text) continue;
+                    auto stored = WithoutUserInfo(text);
+                    if (stored == text) continue;
+                    *value = std::move(stored);
+                    changed = true;
+                }
+            }
+        };
+        // The title first: only one that is the address itself.
+        clean("history", {"title", "url"});
+        clean("typedRedirects", {"url", "target"});
+        if (!changed) return;
+        WriteFileAtomically(copy, document.dump());
+        std::filesystem::last_write_time(copy, time);
+    } catch (const std::exception&) { }
+}
 bool Profile::Save(const std::filesystem::path& path, std::string& error, int64_t now, bool copies) const
 {
     error.clear();
@@ -2010,6 +2146,10 @@ bool Profile::Save(const std::filesystem::path& path, std::string& error, int64_
             }
         }
     } catch (const std::exception&) { }
+    // The copies made before still have the passwords this one was cleaned of.
+    if (cleanCopies && cleanCopies->exchange(false)) {
+        for (const auto& copy : Backups(path)) CleanCopy(copy);
+    }
     return true;
 }
 static bool RecordVisit(Profile& profile, const PageRecord& page, int64_t micros, bool download = false, uint32_t transition = 0, int64_t referrer = 0)
@@ -2019,6 +2159,9 @@ static bool RecordVisit(Profile& profile, const PageRecord& page, int64_t micros
     const bool counts = transition != 4 && transition != 7 && transition != 8 && transition != 9;
     if (page.url.rfind("https://", 0) != 0 && page.url.rfind("http://", 0) != 0) return false;
     if (page.url.size() > 65536 || page.title.size() > 65536 || page.url.find('\0') != std::string::npos) return false;
+    auto record = page;
+    record.url = WithoutUserInfo(page.url);
+    if (record.title == page.url) record.title = record.url;
     int visits = 0;
     bool countKnown = false;
     std::string oldTitle;
@@ -2027,7 +2170,7 @@ static bool RecordVisit(Profile& profile, const PageRecord& page, int64_t micros
     std::vector<std::pair<int64_t, int64_t>> referrers;
     auto& history = profile.history;
     history.erase(std::remove_if(history.begin(), history.end(), [&](const auto& old) {
-        if (old.url != page.url) return false;
+        if (old.url != record.url) return false;
         visits = std::max(visits, HistoryVisitCount(old));
         countKnown |= old.visitCountKnown;
         if (oldTitle.empty()) oldTitle = old.title;
@@ -2038,7 +2181,6 @@ static bool RecordVisit(Profile& profile, const PageRecord& page, int64_t micros
         return true;
     }), history.end());
     times.push_back(micros);
-    auto record = page;
     if (download && !oldTitle.empty()) record.title = std::move(oldTitle);
     if (transition) transitions.emplace_back(micros, transition);
     record.visitTransitions = std::move(transitions);
@@ -2160,11 +2302,21 @@ void Profile::RecordCleanedTabs(std::vector<PageRecord> tabs, int64_t now)
         recentlyCleaned.erase(recentlyCleaned.begin(), recentlyCleaned.end() - kMaxRecentlyCleaned);
 }
 
-void Profile::RecordClosedSession(std::vector<PageRecord> tabs, bool window, size_t index)
+void Profile::RecordClosedSession(std::vector<PageRecord> tabs, bool window, size_t index, uint64_t* batch)
 {
     // Use the same limits as the on-disk tab decoder. A large page title
     // or a window with too many tabs must not make the profile unreadable.
-    if (tabs.empty() || tabs.size() > 512 || UINT64_MAX - lastClosedSessionID < 1 + (window ? tabs.size() : 0)) return;
+    constexpr size_t mostTabs = 512, mostCloses = 25, mostSessions = 4096;
+    if (window && tabs.size() > mostTabs) {
+        // In parts, the first of them on top.
+        for (size_t start = (tabs.size() - 1) / mostTabs * mostTabs;; start -= mostTabs) {
+            const auto first = tabs.begin() + static_cast<std::ptrdiff_t>(start);
+            RecordClosedSession({std::make_move_iterator(first), std::make_move_iterator(tabs.end())}, true, index);
+            tabs.erase(first, tabs.end());
+            if (!start) return;
+        }
+    }
+    if (tabs.empty() || tabs.size() > mostTabs || UINT64_MAX - lastClosedSessionID < 2 + (window ? tabs.size() : 0)) return;
     // Closed windows can contain hundreds of tabs. Reserve at most 1 MiB
     // of URL and title text for this optional part of the profile.
     constexpr size_t textLimit = 1024 * 1024;
@@ -2175,19 +2327,34 @@ void Profile::RecordClosedSession(std::vector<PageRecord> tabs, bool window, siz
         bytes += page.url.size() + page.title.size();
     }
     if (bytes > textLimit) return;
-    size_t firstKept = closedSessions.size();
-    while (firstKept && closedSessions.size() - firstKept < 24) {
-        for (const auto& tab : closedSessions[firstKept - 1].tabs)
+    uint64_t together = 0;
+    if (batch && !window && tabs.size() == 1) {
+        size_t members = 0;
+        for (auto it = closedSessions.rbegin(); *batch && it != closedSessions.rend() && it->batch == *batch; ++it) ++members;
+        // A new one also when something else closed in between, or it is full:
+        // each is one item of the profile file.
+        if (!members || members >= mostTabs) *batch = ++lastClosedSessionID;
+        together = *batch;
+    }
+    size_t firstKept = closedSessions.size(), closes = 1;
+    uint64_t current = together;
+    while (firstKept && closedSessions.size() - firstKept < mostSessions - 1) {
+        const auto& session = closedSessions[firstKept - 1];
+        const bool same = session.batch && session.batch == current;
+        if (!same && closes == mostCloses) break;
+        for (const auto& tab : session.tabs)
             bytes += tab.url.size() + tab.title.size();
         if (bytes > textLimit) break;
         --firstKept;
+        if (!same) ++closes;
+        current = session.batch;
     }
-    closedSessions.erase(closedSessions.begin(), closedSessions.begin() + firstKept);
+    closedSessions.erase(closedSessions.begin(), closedSessions.begin() + static_cast<std::ptrdiff_t>(firstKept));
     const auto sessionID = ++lastClosedSessionID;
     if (window) {
         for (auto& tab : tabs) tab.closedWindowTabID = ++lastClosedSessionID;
     }
-    closedSessions.push_back({sessionID, static_cast<int64_t>(std::time(nullptr)), std::move(tabs), window, index});
+    closedSessions.push_back({sessionID, static_cast<int64_t>(std::time(nullptr)), std::move(tabs), window, index, together});
     LimitClosedTabStates(closedSessions);
 }
 
@@ -2315,8 +2482,9 @@ bool Profile::VisitDownload(const PageRecord& page, int64_t startedMicros)
 bool Profile::SetDownloadTitle(const std::string& url, int64_t startedMicros, const std::string& filename)
 {
     if (filename.empty() || filename.size() > 65536) return false;
+    const auto stored = WithoutUserInfo(url);
     for (auto& page : history) {
-        if (page.url != url || !page.title.empty()) continue;
+        if (page.url != stored || !page.title.empty()) continue;
         if (std::find(page.visitTransitions.begin(), page.visitTransitions.end(), std::pair<int64_t, uint32_t>{startedMicros, 7})
             == page.visitTransitions.end()) continue;
         page.title = filename;
@@ -2397,6 +2565,8 @@ void Profile::ClearHistory()
 
 bool Profile::RememberTypedRedirect(TypedRedirect redirect, int64_t now)
 {
+    redirect.url = WithoutUserInfo(redirect.url);
+    redirect.target = WithoutUserInfo(redirect.target);
     const auto known = std::find_if(typedRedirects.begin(), typedRedirects.end(), [&](const auto& entry) { return entry.url == redirect.url; });
     if (redirect.target.empty()) {
         // It stays on its own site now.
@@ -2483,7 +2653,8 @@ size_t Profile::ImportHistory(const std::vector<PageRecord>& pages, bool* change
     for (const auto& page : pages) {
         if (page.url.rfind("https://", 0) != 0 && page.url.rfind("http://", 0) != 0) continue;
         if (page.url.size() > 65536 || page.title.size() > 65536 || page.url.find('\0') != std::string::npos) continue;
-        if (auto found = known.find(page.url); found != known.end()) {
+        const auto url = WithoutUserInfo(page.url);
+        if (auto found = known.find(url); found != known.end()) {
             // A page visited in both keeps the later visit and the larger count.
             auto& existing = history[found->second];
             const auto before = existing;
@@ -2502,7 +2673,7 @@ size_t Profile::ImportHistory(const std::vector<PageRecord>& pages, bool* change
                 || before.visitTransitions != existing.visitTransitions || before.visitCountKnown != existing.visitCountKnown;
             continue;
         }
-        PageRecord record{page.url, page.title, page.visited, false, std::clamp(page.visits, 0, 1000000)};
+        PageRecord record{url, page.title, page.visited, false, std::clamp(page.visits, 0, 1000000)};
         record.visitTransitions = page.visitTransitions;
         record.visitCountKnown = page.visitCountKnown;
         SetHistoryVisitTimes(record, HistoryVisitTimes(page));

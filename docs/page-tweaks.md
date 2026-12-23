@@ -18,7 +18,8 @@ Summit's own.
 | **Custom CSS** | Any CSS for the site, after the tweaks above. For safety it cannot load anything: `url()`, `image-set()`, `image()`, `cross-fade()`, `element()`, `src()` and `expression()` become `none`, and `@import`, backslashes (escapes) and NUL characters are removed. At most 32 KB. |
 
 **Reset Site** removes all of the site's tweaks (hidden elements stay: they
-are My filters' rules).
+are My filters' rules). On air/OS the button then says **Undo Reset** until the
+next change or until the panel closes.
 
 ## Which pages
 

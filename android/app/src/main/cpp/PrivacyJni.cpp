@@ -662,7 +662,7 @@ SUMMIT_PRIVACY_JNI(jstring, cleanForSharing)(JNIEnv* env, jclass, jstring urlStr
         std::lock_guard lock(gPrivacyLock);
         rules = gRules;
     }
-    return ToJava(env, rules && !WebHost(url).empty() ? rules->CleanForSharing(url) : url);
+    return ToJava(env, summit::linkprivacy::ForSharing(rules.get(), url));
 }
 
 // ---------------------------------------------------------------- HTTPS-Only and Block scripts

@@ -11,11 +11,14 @@
 #include "PageRecord.h"
 #include "PageTweaks.h"
 #include "Protocol.h"
+#include <chrono>
 #include "ReadingList.h"
 #include "SiteSearch.h"
 #include "Spaces.h"
 #include "SyncTabs.h"
+#include <atomic>
 #include <cstdint>
+#include <memory>
 #include <tuple>
 #include <ctime>
 #include <filesystem>
@@ -306,6 +309,9 @@ struct ClosedSession {
     std::vector<PageRecord> tabs;
     bool window = false;
     size_t index = 0;
+    // The tabs closed in one action (Close Other Tabs, a group) share this:
+    // each is a session of its own, and all of them are one close (#818).
+    uint64_t batch = 0;
 };
 
 // Flush an owner-only temporary file before replacing an existing file.
@@ -333,7 +339,9 @@ struct Profile {
     // after the last session is restored, so old IDs cannot name a new close.
     std::vector<ClosedSession> closedSessions;
     uint64_t lastClosedSessionID = 0;
-    void RecordClosedSession(std::vector<PageRecord>, bool window, size_t index);
+    // The last 25 closes are kept. Several tabs closed in one action count
+    // as one: record each with the same batch, which starts at 0.
+    void RecordClosedSession(std::vector<PageRecord>, bool window, size_t index, uint64_t* batch = nullptr);
     std::optional<ClosedSession> TakeClosedSession(std::string_view id);
     size_t ForgetClosedPages(const std::function<bool(const PageRecord&, int64_t)>&);
     // In folders: the bookmarks bar and Other Bookmarks. profile.json keeps
@@ -810,7 +818,10 @@ struct Profile {
     // can be read (Backups()), so that a power cut that zero-filled the
     // file costs at most the last changes (#93). The damaged file is kept
     // beside it as profile.damaged-DATE.json.
-    static ProfileLoad LoadOrRestore(const std::filesystem::path& path, int64_t now = std::time(nullptr));
+    // A file that is there and cannot be read (another program holds it, #817)
+    // is tried again for as long as `wait`.
+    static ProfileLoad LoadOrRestore(const std::filesystem::path& path, int64_t now = std::time(nullptr),
+        std::chrono::milliseconds wait = std::chrono::seconds(4));
     // Writes the profile (a new file, then renamed over the old one). The
     // file it replaces becomes path.1, and the first save of a day is also
     // kept as profile-backup-DATE.json, for the last kDailyBackups days.
@@ -824,6 +835,9 @@ struct Profile {
     // them (#425). A copy that cannot be read is deleted, and so are the
     // damaged copies LoadOrRestore() set aside.
     static void ScrubBackups(const std::filesystem::path& path, const std::function<void(Profile&)>& removal);
+    // Set when FromJSON() took a password out of an address: the next Save()
+    // takes it out of the copies too, once (snapshots share it).
+    std::shared_ptr<std::atomic<bool>> cleanCopies;
     // Damaged copies are kept this long for whoever wants to look.
     static constexpr int64_t kDamagedCopySeconds = 7 * 24 * 3600;
     static std::vector<std::filesystem::path> DamagedCopies(const std::filesystem::path& path);
@@ -905,8 +919,8 @@ struct ProfileLoad {
     // Where the unreadable file was moved.
     std::filesystem::path damagedCopy;
     // Whether the profile may be saved. Not when the file is a newer
-    // Summit's (an unknown version) or could not be moved aside: it is then
-    // left as it is.
+    // Summit's (an unknown version), could not be read at all (nobody knows
+    // what is in it) or could not be moved aside: it is then left as it is.
     bool writable = true;
 };
 // The permissions sites can ask for, in the order the Preferences list them.

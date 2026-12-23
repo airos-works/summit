@@ -158,6 +158,9 @@ void PageTweaksPanel::ShowState(const BMessage& state)
     fEdit->SetLabel(state.GetBool("editing", false) ? "Stop Editing" : "Edit Text");
     for (BControl* control : std::initializer_list<BControl*> { fSticky, fCopy, fApplyCSS, fReset })
         control->SetEnabled(saved);
+    // The same button takes it back: nothing has to be asked first.
+    fCanUndoReset = saved && state.GetBool("canUndoReset", false);
+    fReset->SetLabel(fCanUndoReset ? "Undo Reset" : "Reset Site");
     fFont->SetEnabled(saved);
     fTextSize->SetEnabled(saved);
     fCSS->MakeEditable(saved);
@@ -243,7 +246,7 @@ void PageTweaksPanel::MessageReceived(BMessage* message)
         break;
     }
     case kApplyCSSPressed: change.AddString("value", fCSS->Text()); Send("css", change); break;
-    case kResetPressed: Send("reset", change); break;
+    case kResetPressed: Send(fCanUndoReset ? "undoReset" : "reset", change); break;
     default: BWindow::MessageReceived(message);
     }
 }

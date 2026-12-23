@@ -28,6 +28,8 @@ public:
     void AttachedToWindow() override;
     void MessageReceived(BMessage*) override;
     void ShowState(const BMessage& state);
+    // Asks how much data each container keeps now; the list shows it.
+    void MeasureData();
 
 private:
     struct Entry {
