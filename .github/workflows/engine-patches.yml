@@ -1,0 +1,31 @@
+name: Engine patches
+# Every engine patch still applies, to the pinned WebKit and in the order of
+# tools/windows/prepare.sh, and the port's patch has the checksum in
+# engine/sources.lock.json. Nothing is compiled: a change of the port's patch
+# that breaks a Windows patch shows here in half a minute and not hours later
+# in the Windows build. No concurrency group: a newer push must not cancel it.
+on:
+  push:
+    branches: [main]
+    paths: &paths
+      - 'engine/**'
+      - 'tools/windows/prepare.sh'
+      - 'tools/check-engine-patches.py'
+      - '.github/workflows/engine-patches.yml'
+  pull_request:
+    paths: *paths
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  apply:
+    name: Patches apply
+    # No compiler and no cache: not worth a self-hosted runner the builds need.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Apply the engine patches to the pinned WebKit
+        run: python3 -B tools/check-engine-patches.py

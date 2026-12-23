@@ -122,6 +122,18 @@ in `/data3/airos/summit-upstream`):
 7. Land; CI builds air/OS, Linux, Android and Windows from it. Note the move
    in the table above.
 
+## Do the patches still apply?
+
+`tools/check-engine-patches.py` applies the port's patch to the pinned WebKit and
+then the Windows patches in the order of `tools/windows/prepare.sh`, and compares
+the port's patch with its checksum in `engine/sources.lock.json`. It compiles
+nothing and takes 10 to 20 seconds. `.github/workflows/engine-patches.yml` runs it
+for every change in `engine/`. Run it yourself before landing a change to the
+port's patch: a Windows patch can fail on lines that another platform's change
+moved (#776). `--webkit DIR` uses a WebKit clone you have, without writing to it.
+It says nothing about whether the result compiles, and does not cover the patches
+in `engine/arm64/patches` and `engine/image-codec-patches`.
+
 ## Who does what
 
 - **Owner**: decides when a move starts and approves landing it; decides
