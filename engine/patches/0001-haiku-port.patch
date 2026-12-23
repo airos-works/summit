@@ -155488,7 +155488,7 @@ index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..216cad7c70c4b42d11738aff24eca630
  }
  
 diff --git a/Source/WebKit/NetworkProcess/NetworkProcess.h b/Source/WebKit/NetworkProcess/NetworkProcess.h
-index 686504d0c6c8eddd994e3f582d0415b0c3deff10..60e16a147e90d62b0020f85f25b6e9715ec93590 100644
+index 686504d0c6c8eddd994e3f582d0415b0c3deff10..20a13576f1845bc5672e2ad9b2edeecaa1006ae4 100644
 --- a/Source/WebKit/NetworkProcess/NetworkProcess.h
 +++ b/Source/WebKit/NetworkProcess/NetworkProcess.h
 @@ -43,6 +43,9 @@
@@ -155531,7 +155531,7 @@ index 686504d0c6c8eddd994e3f582d0415b0c3deff10..60e16a147e90d62b0020f85f25b6e971
      void renameOriginInWebsiteData(PAL::SessionID, WebCore::SecurityOriginData&&, WebCore::SecurityOriginData&&, OptionSet<WebsiteDataType>, CompletionHandler<void()>&&);
      void websiteDataOriginDirectoryForTesting(PAL::SessionID, WebCore::ClientOrigin&&, OptionSet<WebsiteDataType>, CompletionHandler<void(const String&)>&&);
  
-@@ -554,6 +564,66 @@ public:
+@@ -554,6 +564,67 @@ public:
      void setScriptSourceProfilingAlwaysProfileForTesting(bool, CompletionHandler<void(bool)>&&);
  #endif
  #endif
@@ -155586,6 +155586,7 @@ index 686504d0c6c8eddd994e3f582d0415b0c3deff10..60e16a147e90d62b0020f85f25b6e971
 +    // CNAME uncloaking (#484): the tracker hosts, and whether a page's
 +    // requests are checked (its blocker is on).
 +    void setCloakedTrackerHostsSoup(Vector<uint64_t>&& sortedHostHashes);
++    void openContentRuleListSummit(String&& path, CompletionHandler<void(UnixFileDescriptor&&)>&&);
 +    void setCloakedTrackerCheckSoup(WebPageProxyIdentifier page, bool checks)
 +    {
 +        if (checks)
@@ -155598,7 +155599,7 @@ index 686504d0c6c8eddd994e3f582d0415b0c3deff10..60e16a147e90d62b0020f85f25b6e971
  
  private:
      NetworkProcess();
-@@ -804,6 +874,22 @@ private:
+@@ -804,6 +875,22 @@ private:
  #if HAVE(SECURITY_OVERRIDES)
      std::unique_ptr<SecurityOverridesObserver> m_securityOverridesObserver;
  #endif
@@ -155622,10 +155623,10 @@ index 686504d0c6c8eddd994e3f582d0415b0c3deff10..60e16a147e90d62b0020f85f25b6e971
      struct DeleteWebsiteDataTask {
          std::optional<PAL::SessionID> sessionID;
 diff --git a/Source/WebKit/NetworkProcess/NetworkProcess.messages.in b/Source/WebKit/NetworkProcess/NetworkProcess.messages.in
-index 3e127ceccb274b58a1cbea771d4877337aae8ce2..6a4f76b6394fe655969eb3f2ff0e26b5727382d1 100644
+index 3e127ceccb274b58a1cbea771d4877337aae8ce2..76ad940a76238441501bc9373421935deb6f1a8e 100644
 --- a/Source/WebKit/NetworkProcess/NetworkProcess.messages.in
 +++ b/Source/WebKit/NetworkProcess/NetworkProcess.messages.in
-@@ -48,6 +48,17 @@ messages -> NetworkProcess : AuxiliaryProcess WantsAsyncDispatchMessage {
+@@ -48,6 +48,19 @@ messages -> NetworkProcess : AuxiliaryProcess WantsAsyncDispatchMessage {
      PrefetchDNS(String hostname)
      SetPersistentCredentialStorageEnabled(PAL::SessionID sessionID, bool enabled)
  #endif
@@ -155639,11 +155640,13 @@ index 3e127ceccb274b58a1cbea771d4877337aae8ce2..6a4f76b6394fe655969eb3f2ff0e26b5
 +    // the pages whose blocker is off.
 +    SetCloakedTrackerHostsSoup(Vector<uint64_t> sortedHostHashes)
 +    SetCloakedTrackerCheckSoup(WebKit::WebPageProxyIdentifier pageIdentifier, bool checks)
++    // A compiled content rule list, opened through this process's read-only mount of its folder.
++    OpenContentRuleListSummit(String path) -> (UnixFileDescriptor file)
 +#endif
  
  #if USE(CURL)
      SetNetworkProxySettings(PAL::SessionID sessionID, WebCore::CurlProxySettings settings)
-@@ -62,6 +73,10 @@ messages -> NetworkProcess : AuxiliaryProcess WantsAsyncDispatchMessage {
+@@ -62,6 +75,10 @@ messages -> NetworkProcess : AuxiliaryProcess WantsAsyncDispatchMessage {
      FetchWebsiteData(PAL::SessionID sessionID, OptionSet<WebKit::WebsiteDataType> websiteDataTypes, OptionSet<WebKit::WebsiteDataFetchOption> fetchOptions) -> (struct WebKit::WebsiteData websiteData)
      DeleteWebsiteData(PAL::SessionID sessionID, OptionSet<WebKit::WebsiteDataType> websiteDataTypes, WallTime modifiedSince, HashSet<WebCore::ProcessIdentifier> activeWebProcesses) -> ()
      DeleteWebsiteDataForOrigins(PAL::SessionID sessionID, OptionSet<WebKit::WebsiteDataType> websiteDataTypes, Vector<WebCore::SecurityOriginData> origins, Vector<String> cookieHostNames, Vector<String> HSTSCacheHostNames, Vector<WebCore::RegistrableDomain> registrableDomains) -> ()
@@ -155654,7 +155657,7 @@ index 3e127ceccb274b58a1cbea771d4877337aae8ce2..6a4f76b6394fe655969eb3f2ff0e26b5
      RenameOriginInWebsiteData(PAL::SessionID sessionID, WebCore::SecurityOriginData oldOrigin, WebCore::SecurityOriginData newOrigin, OptionSet<WebKit::WebsiteDataType> websiteDataTypes) -> ()
      WebsiteDataOriginDirectoryForTesting(PAL::SessionID sessionID, struct WebCore::ClientOrigin origin, OptionSet<WebKit::WebsiteDataType> websiteDataType) -> (String directory)
      LastPageLoadNetworkActivityCompletionCodeForTesting(PAL::SessionID sessionID, WebCore::PageIdentifier pageID) -> (enum:uint8_t std::optional<WebKit::NetworkActivityTracker::CompletionCode> completionCode)
-@@ -336,4 +351,23 @@ messages -> NetworkProcess : AuxiliaryProcess WantsAsyncDispatchMessage {
+@@ -336,4 +353,23 @@ messages -> NetworkProcess : AuxiliaryProcess WantsAsyncDispatchMessage {
      SetScriptSourceProfilingAlwaysProfileForTesting(bool alwaysProfile) -> (bool wantsScripts)
  #endif
  #endif
@@ -158919,10 +158922,21 @@ index 32b805a59795b80dd31a8899928ab3c65bd5447e..34ca57e8950f2ad704e304e11a593dfc
          return { };
  
 diff --git a/Source/WebKit/NetworkProcess/cache/NetworkCacheData.h b/Source/WebKit/NetworkProcess/cache/NetworkCacheData.h
-index cc7a0a0e4460d116c46638d1dd29a72d9ced2c7c..75df0e219d08a56457e889678c6ed07d61cf60c5 100644
+index cc7a0a0e4460d116c46638d1dd29a72d9ced2c7c..ede55681f60107d30a0f8ff6d5ff9aa8eb335c4f 100644
 --- a/Source/WebKit/NetworkProcess/cache/NetworkCacheData.h
 +++ b/Source/WebKit/NetworkProcess/cache/NetworkCacheData.h
-@@ -108,6 +108,9 @@ private:
+@@ -96,6 +96,10 @@ public:
+ 
+ #if USE(GLIB)
+     GBytes* bytes() const { return m_buffer.get(); }
++#if OS(LINUX) && !OS(ANDROID)
++    // Of the file that is mapped, or -1. Stays this object's.
++    int platformFileDescriptorSummit() const { return m_fileHandle ? m_fileHandle->platformHandle() : -1; }
++#endif
+ #endif
+ private:
+ #if PLATFORM(COCOA)
+@@ -108,6 +112,9 @@ private:
  #endif
  #if USE(CURL)
      Box<Variant<Vector<uint8_t>, FileSystem::MappedFileData>> m_buffer;
@@ -163827,10 +163841,10 @@ index 0a7e52d01dd56d51e8436587c304e53f72d738f6..01f5aef8e1a7fc681d0afe15fffb0a38
      GRefPtr<SoupMultipartInputStream> m_multipartInputStream;
      GRefPtr<GCancellable> m_cancellable;
 diff --git a/Source/WebKit/NetworkProcess/soup/NetworkProcessSoup.cpp b/Source/WebKit/NetworkProcess/soup/NetworkProcessSoup.cpp
-index 13d10d2ddbbf9b58898a9ecc2d2ac6124a84f8eb..ae027a532312f5d9a788cc2928c52624cd8bbc91 100644
+index 13d10d2ddbbf9b58898a9ecc2d2ac6124a84f8eb..e4d4bcbc879b0d08bdaeba0b6729ca76317c44eb 100644
 --- a/Source/WebKit/NetworkProcess/soup/NetworkProcessSoup.cpp
 +++ b/Source/WebKit/NetworkProcess/soup/NetworkProcessSoup.cpp
-@@ -34,8 +34,17 @@
+@@ -34,16 +34,28 @@
  #include "WebCookieManager.h"
  #include "WebKitCachedResolver.h"
  #include "WebKitOverridingResolver.h"
@@ -163846,9 +163860,20 @@ index 13d10d2ddbbf9b58898a9ecc2d2ac6124a84f8eb..ae027a532312f5d9a788cc2928c52624
  #include <WebCore/NotImplemented.h>
 +#include <WebCore/ResourceHandle.h>
  #include <WebCore/SoupNetworkSession.h>
++#include <fcntl.h>
  #include <libsoup/soup.h>
  #include <wtf/CallbackAggregator.h>
-@@ -117,14 +126,37 @@ void NetworkProcess::userPreferredLanguagesChanged(const Vector<String>& languag
+ #include <wtf/FileSystem.h>
+ #include <wtf/RAMSize.h>
+ #include <wtf/glib/GRefPtr.h>
+ #include <wtf/glib/GUniquePtr.h>
++#include <wtf/unix/UnixFileDescriptor.h>
+ #include <wtf/text/CString.h>
++#include <wtf/text/MakeString.h>
+ #include <wtf/text/StringBuilder.h>
+ 
+ namespace WebKit {
+@@ -117,14 +129,37 @@ void NetworkProcess::userPreferredLanguagesChanged(const Vector<String>& languag
  {
      auto acceptLanguages = buildAcceptLanguages(languages);
      SoupNetworkSession::setInitialAcceptLanguages(acceptLanguages);
@@ -163886,7 +163911,7 @@ index 13d10d2ddbbf9b58898a9ecc2d2ac6124a84f8eb..ae027a532312f5d9a788cc2928c52624
      g_resolver_set_default(cachedResolver.get());
  
      if (!parameters.localhostAliasesForTesting.isEmpty()) {
-@@ -188,6 +220,62 @@ void NetworkProcess::setNetworkProxySettings(PAL::SessionID sessionID, SoupNetwo
+@@ -188,6 +223,71 @@ void NetworkProcess::setNetworkProxySettings(PAL::SessionID sessionID, SoupNetwo
          static_cast<NetworkSessionSoup&>(*session).setProxySettings(settings);
  }
  
@@ -163943,6 +163968,15 @@ index 13d10d2ddbbf9b58898a9ecc2d2ac6124a84f8eb..ae027a532312f5d9a788cc2928c52624
 +void NetworkProcess::setCloakedTrackerHostsSoup(Vector<uint64_t>&& sortedHostHashes)
 +{
 +    SummitSecureDNS::setCloakedTrackerHosts(WTF::move(sortedHostHashes));
++}
++
++void NetworkProcess::openContentRuleListSummit(String&& path, CompletionHandler<void(UnixFileDescriptor&&)>&& completionHandler)
++{
++    const char* mounts = getenv("SUMMIT_READ_ONLY_MOUNTS");
++    if (!mounts || !*mounts || !path.startsWith('/'))
++        return completionHandler({ });
++    auto file = makeUTF8CString(makeString(String::fromUTF8(mounts), path));
++    completionHandler(UnixFileDescriptor { open(file.legacyCStringPointer(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK), UnixFileDescriptor::Adopt });
 +}
 +#endif
 +
@@ -183495,10 +183529,72 @@ index facab49e4dc5c5611b85957b32d0f0f0548ed957..b5bf3ff566e3b20e89fca840fa588219
  
  private:
 diff --git a/Source/WebKit/Shared/WebCompiledContentRuleListData.cpp b/Source/WebKit/Shared/WebCompiledContentRuleListData.cpp
-index 2ab815fe656653bc063cbe15549cde887358c149..edd9593ae9aab1b8934d0d69ae1709d47a64a117 100644
+index 2ab815fe656653bc063cbe15549cde887358c149..140d930dfed0aaa8bc2aa2a14b96b3466546fd01 100644
 --- a/Source/WebKit/Shared/WebCompiledContentRuleListData.cpp
 +++ b/Source/WebKit/Shared/WebCompiledContentRuleListData.cpp
-@@ -42,7 +42,11 @@ std::optional<WebCore::SharedMemoryHandle> WebCompiledContentRuleListData::creat
+@@ -29,9 +29,61 @@
+ #if ENABLE(CONTENT_EXTENSIONS)
+ 
+ #include "ArgumentCoders.h"
++#if OS(LINUX) && !OS(ANDROID)
++#include <sys/mman.h>
++#include <sys/stat.h>
++#include <sys/statvfs.h>
++#endif
+ 
+ namespace WebKit {
+ 
++#if OS(LINUX) && !OS(ANDROID)
++RefPtr<ContentRuleListFileSummit> ContentRuleListFileSummit::create(UnixFileDescriptor&& descriptor, uint64_t size)
++{
++    struct stat status;
++    struct statvfs fileSystem;
++    if (!descriptor || !size || fstat(descriptor.value(), &status) || !S_ISREG(status.st_mode)
++        || status.st_size < 0 || static_cast<uint64_t>(status.st_size) < size
++        || fstatvfs(descriptor.value(), &fileSystem) || !(fileSystem.f_flag & ST_RDONLY))
++        return nullptr;
++    void* data = mmap(nullptr, size, PROT_READ, MAP_SHARED, descriptor.value(), 0);
++    if (data == MAP_FAILED)
++        return nullptr;
++    return adoptRef(*new ContentRuleListFileSummit(WTF::move(descriptor), data, size));
++}
++
++ContentRuleListFileSummit::ContentRuleListFileSummit(UnixFileDescriptor&& descriptor, void* data, size_t size)
++    : m_descriptor(WTF::move(descriptor))
++    , m_data(data)
++    , m_size(size)
++{
++}
++
++ContentRuleListFileSummit::~ContentRuleListFileSummit()
++{
++    munmap(m_data, m_size);
++}
++
++Ref<WebCore::SharedMemory> ContentRuleListFileSummit::memory() const
++{
++    return WebCore::SharedMemory::wrapMap(m_data, m_size, m_descriptor.value()).releaseNonNull();
++}
++
++static RefPtr<ContentRuleListFileSummit> takeFile(std::optional<WebCore::SharedMemoryHandle>& handle)
++{
++    if (!handle)
++        return nullptr;
++    auto size = handle->size();
++    auto descriptor = handle->releaseHandle();
++    if (auto file = ContentRuleListFileSummit::create(UnixFileDescriptor { descriptor.value(), UnixFileDescriptor::Duplicate }, size)) {
++        handle = std::nullopt;
++        return file;
++    }
++    handle = WebCore::SharedMemoryHandle { WTF::move(descriptor), size };
++    return nullptr;
++}
++#endif
++
+ NODELETE static size_t ruleListDataSize(size_t topURLFiltersBytecodeOffset, size_t topURLFiltersBytecodeSize)
+ {
+     return topURLFiltersBytecodeOffset + topURLFiltersBytecodeSize;
+@@ -42,9 +94,18 @@ std::optional<WebCore::SharedMemoryHandle> WebCompiledContentRuleListData::creat
      return Ref { *data }->createHandle(protection);
  }
  
@@ -183509,9 +183605,16 @@ index 2ab815fe656653bc063cbe15549cde887358c149..edd9593ae9aab1b8934d0d69ae1709d4
 +#endif
 +    )
      : identifier(WTF::move(identifier))
++#if OS(LINUX) && !OS(ANDROID)
++    , file(takeFile(dataHandle))
++    , data(file ? RefPtr { file->memory() } : dataHandle ? WebCore::SharedMemory::map(WTF::move(*dataHandle), WebCore::SharedMemory::Protection::ReadOnly) : nullptr)
++#else
      , data(dataHandle ? WebCore::SharedMemory::map(WTF::move(*dataHandle), WebCore::SharedMemory::Protection::ReadOnly) : nullptr)
++#endif
      , actionsOffset(actionsOffset)
-@@ -53,6 +57,9 @@ WebCompiledContentRuleListData::WebCompiledContentRuleListData(String&& identifi
+     , actionsSize(actionsSize)
+     , urlFiltersBytecodeOffset(urlFiltersBytecodeOffset)
+@@ -53,6 +114,9 @@ WebCompiledContentRuleListData::WebCompiledContentRuleListData(String&& identifi
      , topURLFiltersBytecodeSize(topURLFiltersBytecodeSize)
      , frameURLFiltersBytecodeOffset(frameURLFiltersBytecodeOffset)
      , frameURLFiltersBytecodeSize(frameURLFiltersBytecodeSize)
@@ -183522,10 +183625,46 @@ index 2ab815fe656653bc063cbe15549cde887358c149..edd9593ae9aab1b8934d0d69ae1709d4
      if (data) {
          if (data->size() < ruleListDataSize(actionsOffset, actionsSize)
 diff --git a/Source/WebKit/Shared/WebCompiledContentRuleListData.h b/Source/WebKit/Shared/WebCompiledContentRuleListData.h
-index 24d87df72a5135c1ec4164efda92b77143209161..5bc2aadfc881f53452824bbd33596cbc4dff8866 100644
+index 24d87df72a5135c1ec4164efda92b77143209161..1d46a661a6e838c613ac2cc36bff99e873f0bbe1 100644
 --- a/Source/WebKit/Shared/WebCompiledContentRuleListData.h
 +++ b/Source/WebKit/Shared/WebCompiledContentRuleListData.h
-@@ -49,7 +49,11 @@ public:
+@@ -30,9 +30,35 @@
+ #include <WebCore/SharedBuffer.h>
+ #include <WebCore/SharedMemory.h>
+ #include <wtf/RefPtr.h>
++#if OS(LINUX) && !OS(ANDROID)
++#include <wtf/ThreadSafeRefCounted.h>
++#include <wtf/unix/UnixFileDescriptor.h>
++#endif
+ 
+ namespace WebKit {
+ 
++#if OS(LINUX) && !OS(ANDROID)
++// The compiled list's file, opened through a read-only mount: whoever gets the
++// descriptor can read the file and not change it, so every process uses the
++// file's own pages and none needs a copy.
++class ContentRuleListFileSummit final : public ThreadSafeRefCounted<ContentRuleListFileSummit> {
++public:
++    // Null unless it is a regular file on a read-only mount with at least that size.
++    static RefPtr<ContentRuleListFileSummit> create(UnixFileDescriptor&&, uint64_t size);
++    ~ContentRuleListFileSummit();
++
++    // Valid as long as this is.
++    Ref<WebCore::SharedMemory> memory() const;
++
++private:
++    ContentRuleListFileSummit(UnixFileDescriptor&&, void*, size_t);
++
++    UnixFileDescriptor m_descriptor;
++    void* m_data;
++    size_t m_size;
++};
++#endif
++
+ class WebCompiledContentRuleListData {
+ public:
+     WebCompiledContentRuleListData(String&& identifier, Ref<WebCore::SharedMemory>&& data, uint64_t actionsOffset, uint64_t actionsSize, uint64_t urlFiltersBytecodeOffset, uint64_t urlFiltersBytecodeSize, uint64_t topURLFiltersBytecodeOffset, uint64_t topURLFiltersBytecodeSize, uint64_t frameURLFiltersBytecodeOffset, uint64_t frameURLFiltersBytecodeSize)
+@@ -49,11 +75,19 @@ public:
      {
      }
  
@@ -183538,7 +183677,15 @@ index 24d87df72a5135c1ec4164efda92b77143209161..5bc2aadfc881f53452824bbd33596cbc
  
      std::optional<WebCore::SharedMemoryHandle> createDataHandle(WebCore::SharedMemory::Protection = WebCore::SharedMemory::Protection::ReadOnly) const;
  
-@@ -63,6 +67,9 @@ public:
+     String identifier;
++#if OS(LINUX) && !OS(ANDROID)
++    // What data is of, if it is not a copy.
++    RefPtr<ContentRuleListFileSummit> file;
++#endif
+     RefPtr<WebCore::SharedMemory> data;
+     uint64_t actionsOffset { 0 };
+     uint64_t actionsSize { 0 };
+@@ -63,6 +97,9 @@ public:
      uint64_t topURLFiltersBytecodeSize { 0 };
      uint64_t frameURLFiltersBytecodeOffset { 0 };
      uint64_t frameURLFiltersBytecodeSize { 0 };
@@ -187411,10 +187558,22 @@ index 5e7b52b44030885ad32837caabb908dd942fa7ad..5db9d8aae0c7bd13ab09c096a999d156
      static std::error_code parseRuleList(const WTF::String&, WebCore::ContentExtensions::CSSSelectorsAllowed);
  
 diff --git a/Source/WebKit/UIProcess/API/APIContentRuleListStore.cpp b/Source/WebKit/UIProcess/API/APIContentRuleListStore.cpp
-index 7041da0725473afb0f2d30179e9c4df399961872..593095fad4a294aa842ee80442691c273c997632 100644
+index 7041da0725473afb0f2d30179e9c4df399961872..0ec9d9d3c53b9014b24df2101c6f6266aaafd9fc 100644
 --- a/Source/WebKit/UIProcess/API/APIContentRuleListStore.cpp
 +++ b/Source/WebKit/UIProcess/API/APIContentRuleListStore.cpp
-@@ -50,6 +50,7 @@
+@@ -34,6 +34,11 @@
+ #include "Logging.h"
+ #include "NetworkCacheData.h"
+ #include "NetworkCacheFileSystem.h"
++#if OS(LINUX) && !OS(ANDROID)
++#include "BubblewrapLauncher.h"
++#include "NetworkProcessMessages.h"
++#include "NetworkProcessProxy.h"
++#endif
+ #include "WebCompiledContentRuleList.h"
+ #include <WebCore/ContentExtensionCompiler.h>
+ #include <WebCore/ContentExtensionError.h>
+@@ -50,6 +55,7 @@
  #include <wtf/HashMap.h>
  #include <wtf/NeverDestroyed.h>
  #include <wtf/RunLoop.h>
@@ -187422,30 +187581,34 @@ index 7041da0725473afb0f2d30179e9c4df399961872..593095fad4a294aa842ee80442691c27
  #include <wtf/StdLibExtras.h>
  #include <wtf/WeakRandom.h>
  #include <wtf/WorkQueue.h>
-@@ -57,6 +58,10 @@
+@@ -57,6 +63,13 @@
  #include <wtf/persistence/PersistentEncoder.h>
  #include <wtf/text/MakeString.h>
  
 +#if OS(LINUX) && !OS(ANDROID)
++#include <fcntl.h>
 +#include <sys/mman.h>
++#include <sys/stat.h>
++#include <wtf/unix/UnixFileDescriptor.h>
 +#endif
 +
  namespace API {
  using namespace WebKit::NetworkCache;
  using namespace FileSystem;
-@@ -258,6 +263,11 @@ static std::optional<ContentRuleListMetaData> decodeContentRuleListMetaData(cons
+@@ -258,6 +271,12 @@ static std::optional<ContentRuleListMetaData> decodeContentRuleListMetaData(cons
  struct MappedData {
      ContentRuleListMetaData metaData;
      WebKit::NetworkCache::Data data;
 +#if OS(LINUX) && !OS(ANDROID)
-+    // What other processes get: a copy of the compiled part, without the header
-+    // and the source, made off the main thread.
++    // What other processes get: the file, if none of them can change it, or a
++    // copy of the compiled part, without the header and the source.
++    RefPtr<WebKit::ContentRuleListFileSummit> file { };
 +    RefPtr<WebCore::SharedMemory> sharedMemory { };
 +#endif
  };
  
  static bool validateContentRuleListActionsMatchingEverything(const WTF::String& path, const WebKit::NetworkCache::Data& fileData, const ContentRuleListMetaData& metaData)
-@@ -295,6 +305,24 @@ static std::optional<MappedData> openAndMapContentRuleList(const WTF::String& pa
+@@ -295,6 +314,24 @@ static std::optional<MappedData> openAndMapContentRuleList(const WTF::String& pa
      return {{ WTF::move(*metaData), { WTF::move(fileData) }}};
  }
  
@@ -187470,7 +187633,7 @@ index 7041da0725473afb0f2d30179e9c4df399961872..593095fad4a294aa842ee80442691c27
  static bool writeDataToFile(const WebKit::NetworkCache::Data& fileData, FileHandle& fileHandle)
  {
      bool success = true;
-@@ -337,7 +365,7 @@ static std::expected<MappedData, std::error_code> compiledToFile(WTF::String&& j
+@@ -337,7 +374,7 @@ static std::expected<MappedData, std::error_code> compiledToFile(WTF::String&& j
              writeToFile(sourceJSON.is8Bit());
              m_sourceWritten += sizeof(bool);
              if (sourceJSON.is8Bit()) {
@@ -187479,7 +187642,7 @@ index 7041da0725473afb0f2d30179e9c4df399961872..593095fad4a294aa842ee80442691c27
                  m_sourceWritten += sourceJSON.length();
              } else {
                  writeToFile(WebKit::NetworkCache::Data(asBytes(sourceJSON.span16())));
-@@ -431,6 +459,14 @@ static std::expected<MappedData, std::error_code> compiledToFile(WTF::String&& j
+@@ -431,6 +468,14 @@ static std::expected<MappedData, std::error_code> compiledToFile(WTF::String&& j
          return makeUnexpected(ContentRuleListStore::Error::CompileFailed);
      }
  
@@ -187494,7 +187657,7 @@ index 7041da0725473afb0f2d30179e9c4df399961872..593095fad4a294aa842ee80442691c27
      std::array<uint8_t, currentVersionFileHeaderSize> invalidHeader;
      invalidHeader.fill(0xFF);
  
-@@ -462,6 +498,8 @@ static std::expected<MappedData, std::error_code> compiledToFile(WTF::String&& j
+@@ -462,6 +507,8 @@ static std::expected<MappedData, std::error_code> compiledToFile(WTF::String&& j
          return makeUnexpected(ContentRuleListStore::Error::CompileFailed);
      }
  
@@ -187503,62 +187666,8 @@ index 7041da0725473afb0f2d30179e9c4df399961872..593095fad4a294aa842ee80442691c27
      if (!FileSystem::makeSafeToUseMemoryMapForPath(finalFilePath.impl())) {
          RELEASE_LOG_ERROR(ContentRuleLists, "Content Rule List compiling failed: makeSafeToUseMemoryMapForPath failed.");
          return makeUnexpected(ContentRuleListStore::Error::CompileFailed);
-@@ -473,19 +511,36 @@ static std::expected<MappedData, std::error_code> compiledToFile(WTF::String&& j
-         return makeUnexpected(ContentRuleListStore::Error::CompileFailed);
-     }
- 
-+#if OS(LINUX) && !OS(ANDROID)
-+    auto sharedMemory = copyCompiledPart(mappedData, metaData);
-+    if (!sharedMemory) {
-+        RELEASE_LOG_ERROR(ContentRuleLists, "Content Rule List compiling failed: No shared memory.");
-+        return makeUnexpected(ContentRuleListStore::Error::CompileFailed);
-+    }
-+    return {{ WTF::move(metaData), WTF::move(mappedData), WTF::move(sharedMemory) }};
-+#else
+@@ -476,16 +523,37 @@ static std::expected<MappedData, std::error_code> compiledToFile(WTF::String&& j
      return {{ WTF::move(metaData), WTF::move(mappedData) }};
-+#endif
- }
- 
- static Ref<API::ContentRuleList> createExtension(WTF::String&& identifier, MappedData&& data)
- {
-+#if OS(LINUX) && !OS(ANDROID)
-+    auto sharedMemory = WTF::move(data.sharedMemory);
-+#else
-     auto sharedMemory = data.data.tryCreateSharedMemory();
-+#endif
- 
-     // Content extensions are always compiled to files, and at this point the file
-     // has been already mapped, therefore tryCreateSharedMemory() cannot fail.
-     RELEASE_ASSERT(sharedMemory);
- 
-+#if OS(LINUX) && !OS(ANDROID)
-+    const size_t actionsOffset = 0;
-+#else
-     const size_t headerAndSourceSize = headerSize(data.metaData.version) + data.metaData.sourceSize;
-     const size_t actionsOffset = headerAndSourceSize;
-+#endif
-     const size_t urlFiltersOffset = actionsOffset + data.metaData.actionsSize;
-     const size_t topURLFiltersOffset = urlFiltersOffset + data.metaData.urlFiltersBytecodeSize;
-     const size_t frameURLFiltersOffset = topURLFiltersOffset + data.metaData.topURLFiltersBytecodeSize;
-@@ -593,6 +648,16 @@ void ContentRuleListStore::lookupContentRuleListFile(WTF::String&& filePath, WTF
-             return;
-         }
- 
-+#if OS(LINUX) && !OS(ANDROID)
-+        contentRuleList->sharedMemory = copyCompiledPart(contentRuleList->data, contentRuleList->metaData);
-+        if (!contentRuleList->sharedMemory) {
-+            RunLoop::mainSingleton().dispatch([protectedThis = WTF::move(protectedThis), completionHandler = WTF::move(completionHandler)] () mutable {
-+                completionHandler(nullptr, Error::LookupFailed);
-+            });
-+            return;
-+        }
-+#endif
-+
-         RunLoop::mainSingleton().dispatch([protectedThis = WTF::move(protectedThis), identifier = WTF::move(identifier).isolatedCopy(), contentRuleList = WTF::move(*contentRuleList), completionHandler = WTF::move(completionHandler)] () mutable {
-             completionHandler(createExtension(WTF::move(identifier), WTF::move(contentRuleList)), { });
-         });
-@@ -622,17 +687,124 @@ void ContentRuleListStore::compileContentRuleList(WTF::String&& identifier, WTF:
-     compileContentRuleListFile(WTF::move(filePath), WTF::move(identifier), WTF::move(json), WebCore::ContentExtensions::CSSSelectorsAllowed::Yes, WTF::move(completionHandler));
  }
  
 +#if USE(SUMMIT)
@@ -187571,7 +187680,165 @@ index 7041da0725473afb0f2d30179e9c4df399961872..593095fad4a294aa842ee80442691c27
 +    }();
 +    return enabled;
 +}
++#endif
 +
+ static Ref<API::ContentRuleList> createExtension(WTF::String&& identifier, MappedData&& data)
+ {
++#if OS(LINUX) && !OS(ANDROID)
++    auto file = WTF::move(data.file);
++    auto sharedMemory = file ? RefPtr { file->memory() } : WTF::move(data.sharedMemory);
++#else
+     auto sharedMemory = data.data.tryCreateSharedMemory();
++#endif
+ 
+     // Content extensions are always compiled to files, and at this point the file
+     // has been already mapped, therefore tryCreateSharedMemory() cannot fail.
+     RELEASE_ASSERT(sharedMemory);
+ 
+     const size_t headerAndSourceSize = headerSize(data.metaData.version) + data.metaData.sourceSize;
++#if OS(LINUX) && !OS(ANDROID)
++    const size_t actionsOffset = file ? headerAndSourceSize : 0;
++#else
+     const size_t actionsOffset = headerAndSourceSize;
++#endif
+     const size_t urlFiltersOffset = actionsOffset + data.metaData.actionsSize;
+     const size_t topURLFiltersOffset = urlFiltersOffset + data.metaData.urlFiltersBytecodeSize;
+     const size_t frameURLFiltersOffset = topURLFiltersOffset + data.metaData.topURLFiltersBytecodeSize;
+@@ -502,12 +570,118 @@ static Ref<API::ContentRuleList> createExtension(WTF::String&& identifier, Mappe
+         frameURLFiltersOffset,
+         data.metaData.frameURLFiltersBytecodeSize
+     );
++#if OS(LINUX) && !OS(ANDROID)
++    compiledContentRuleListData.file = WTF::move(file);
++#endif
+ 
+     RefPtr compiledContentRuleList = WebKit::WebCompiledContentRuleList::create(WTF::move(compiledContentRuleListData));
+     ASSERT(compiledContentRuleList);
+     return API::ContentRuleList::create(compiledContentRuleList.releaseNonNull(), WTF::move(data.data));
+ }
+ 
++#if OS(LINUX) && !OS(ANDROID)
++// The file the network process opened, if it is the one that is mapped here and
++// it was opened through a read-only mount.
++static RefPtr<WebKit::ContentRuleListFileSummit> checkedFile(UnixFileDescriptor&& descriptor, const WTF::String& path, const WebKit::NetworkCache::Data& mapped)
++{
++#if ENABLE(BUBBLEWRAP_SANDBOX)
++    if (!descriptor || !WebKit::isReadOnlyInNetworkProcessSummit(parentPath(path.impl())))
++        return nullptr;
++    auto own = mapped.platformFileDescriptorSummit();
++    struct stat expected, received;
++    if (own < 0 || fstat(own, &expected) || fstat(descriptor.value(), &received)
++        || expected.st_dev != received.st_dev || expected.st_ino != received.st_ino || expected.st_size != received.st_size
++        || static_cast<uint64_t>(expected.st_size) != mapped.size())
++        return nullptr;
++    int flags = fcntl(descriptor.value(), F_GETFL);
++    if (flags == -1 || (flags & O_ACCMODE) != O_RDONLY)
++        return nullptr;
++    // Checks the mount.
++    return WebKit::ContentRuleListFileSummit::create(WTF::move(descriptor), mapped.size());
++#else
++    UNUSED_PARAM(descriptor);
++    UNUSED_PARAM(path);
++    UNUSED_PARAM(mapped);
++    return nullptr;
++#endif
++}
++
++static bool isNamedReadOnlyFolder(const WTF::String& folder)
++{
++    const char* folders = getenv("SUMMIT_NETWORK_PROCESS_READ_ONLY_PATHS");
++    return folders && WTF::String::fromUTF8(folders).split(':').containsIf([&](auto& path) {
++        return folder == path || folder == WTF::String { realPath(path.impl()) };
++    });
++}
++#endif
++
++// Main thread: the list, with what other processes get of it. On Linux that is
++// the file itself where the network process has its folder read-only: it opens
++// the file through that mount, and nobody can write to it from the descriptor.
++// Elsewhere, or when there is no answer soon, it is a copy.
++static void finishExtension(WTF::String&& identifier, const WTF::String& path, MappedData&& data, CompletionHandler<void(RefPtr<API::ContentRuleList>, std::error_code)>&& completionHandler)
++{
++    ASSERT(RunLoop::isMain());
++#if OS(LINUX) && !OS(ANDROID)
++    static constexpr Seconds longestWait = 1_s;
++
++    struct Pending : public RefCounted<Pending> {
++        WTF::String identifier;
++        WTF::String path;
++        std::optional<MappedData> data;
++        CompletionHandler<void(RefPtr<API::ContentRuleList>, std::error_code)> completionHandler;
++        MonotonicTime start { MonotonicTime::now() };
++
++        void answer(UnixFileDescriptor&& descriptor, ASCIILiteral reason)
++        {
++            if (!completionHandler)
++                return;
++            data->file = checkedFile(WTF::move(descriptor), path, data->data);
++            if (traceContentRuleListCompiles())
++                WTFLogAlways("Summit content rule list %s: pages get %s (%s, %.0f ms)", makeUTF8CString(identifier).legacyCStringPointer(), data->file ? "its file" : "a copy", reason.characters(), (MonotonicTime::now() - start).milliseconds());
++            if (data->file) {
++                // The file stays mapped for its source, but its pages are not needed in this process now.
++                auto file = data->data.span();
++                madvise(const_cast<uint8_t*>(file.data()), file.size(), MADV_DONTNEED);
++                completionHandler(createExtension(WTF::move(identifier), WTF::move(*data)), { });
++                return;
++            }
++            // Off the main thread. The queue ends there, after its one task.
++            Ref queue = WorkQueue::create("ContentRuleList copy"_s);
++            queue->dispatch([queue, identifier = WTF::move(identifier).isolatedCopy(), data = WTF::move(*data), completionHandler = WTF::move(completionHandler)]() mutable {
++                data.sharedMemory = copyCompiledPart(data.data, data.metaData);
++                RunLoop::mainSingleton().dispatch([queue = WTF::move(queue), identifier = WTF::move(identifier).isolatedCopy(), data = WTF::move(data), completionHandler = WTF::move(completionHandler)]() mutable {
++                    if (!data.sharedMemory) {
++                        RELEASE_LOG_ERROR(ContentRuleLists, "Content Rule List: No shared memory.");
++                        completionHandler(nullptr, ContentRuleListStore::Error::LookupFailed);
++                        return;
++                    }
++                    completionHandler(createExtension(WTF::move(identifier), WTF::move(data)), { });
++                });
++            });
++        }
++    };
++    Ref pending = adoptRef(*new Pending);
++    pending->identifier = WTF::move(identifier);
++    pending->path = path;
++    pending->data = WTF::move(data);
++    pending->completionHandler = WTF::move(completionHandler);
++    if (!isNamedReadOnlyFolder(parentPath(path.impl()))) {
++        pending->answer({ }, "another folder"_s);
++        return;
++    }
++    WebKit::NetworkProcessProxy::ensureDefaultNetworkProcess()->sendWithAsyncReply(Messages::NetworkProcess::OpenContentRuleListSummit(path), [pending](UnixFileDescriptor&& descriptor) {
++        pending->answer(WTF::move(descriptor), "answered"_s);
++    });
++    RunLoop::mainSingleton().dispatchAfter(longestWait, [pending] {
++        pending->answer({ }, "no answer in time"_s);
++    });
++#else
++    UNUSED_PARAM(path);
++    completionHandler(createExtension(WTF::move(identifier), WTF::move(data)), { });
++#endif
++}
++
+ static WTF::String getContentRuleListSourceFromMappedFile(const MappedData& mappedData)
+ {
+     ASSERT(!RunLoop::isMain());
+@@ -593,8 +767,8 @@ void ContentRuleListStore::lookupContentRuleListFile(WTF::String&& filePath, WTF
+             return;
+         }
+ 
+-        RunLoop::mainSingleton().dispatch([protectedThis = WTF::move(protectedThis), identifier = WTF::move(identifier).isolatedCopy(), contentRuleList = WTF::move(*contentRuleList), completionHandler = WTF::move(completionHandler)] () mutable {
+-            completionHandler(createExtension(WTF::move(identifier), WTF::move(contentRuleList)), { });
++        RunLoop::mainSingleton().dispatch([protectedThis = WTF::move(protectedThis), filePath = WTF::move(filePath).isolatedCopy(), identifier = WTF::move(identifier).isolatedCopy(), contentRuleList = WTF::move(*contentRuleList), completionHandler = WTF::move(completionHandler)] () mutable {
++            finishExtension(WTF::move(identifier), filePath, WTF::move(contentRuleList), WTF::move(completionHandler));
+         });
+     });
+ }
+@@ -622,17 +796,113 @@ void ContentRuleListStore::compileContentRuleList(WTF::String&& identifier, WTF:
+     compileContentRuleListFile(WTF::move(filePath), WTF::move(identifier), WTF::move(json), WebCore::ContentExtensions::CSSSelectorsAllowed::Yes, WTF::move(completionHandler));
+ }
+ 
++#if USE(SUMMIT)
 +// A hiding rule's selector is checked with WebCore's CSS parser, which runs on the main thread only. The rest of
 +// the list is parsed on the store's queue, and the main thread checks the selectors a few milliseconds at a time,
 +// so what else it has to do is not held up. All on the main thread, the first compile of Summit's two hiding lists
@@ -187607,9 +187874,8 @@ index 7041da0725473afb0f2d30179e9c4df399961872..593095fad4a294aa842ee80442691c27
 +        });
 +        return;
 +    }
-+    RunLoop::mainSingleton().dispatch([protectedThis = WTF::move(protectedThis), identifier = WTF::move(identifier), data = WTF::move(result.value()), completionHandler = WTF::move(completionHandler)] () mutable {
-+        auto contentRuleList = createExtension(WTF::move(identifier), WTF::move(data));
-+        completionHandler(contentRuleList.ptr(), { });
++    RunLoop::mainSingleton().dispatch([protectedThis = WTF::move(protectedThis), filePath = filePath.isolatedCopy(), identifier = WTF::move(identifier), data = WTF::move(result.value()), completionHandler = WTF::move(completionHandler)] () mutable {
++        finishExtension(WTF::move(identifier), filePath, WTF::move(data), WTF::move(completionHandler));
 +    });
 +}
 +#endif
@@ -187682,6 +187948,18 @@ index 7041da0725473afb0f2d30179e9c4df399961872..593095fad4a294aa842ee80442691c27
      }
  
      m_workQueue->dispatch([protectedThis = Ref { *this }, filePath = WTF::move(filePath).isolatedCopy(), identifier = WTF::move(identifier).isolatedCopy(), json = WTF::move(json).isolatedCopy(), parsedRules = crossThreadCopy(WTF::move(parsedRules).value()), storePath = m_storePath.isolatedCopy(), completionHandler = WTF::move(completionHandler), cssSelectorsAllowed] () mutable {
+@@ -657,9 +927,8 @@ void ContentRuleListStore::compileContentRuleListFile(WTF::String&& filePath, WT
+             return;
+         }
+ 
+-        RunLoop::mainSingleton().dispatch([protectedThis = WTF::move(protectedThis), identifier = WTF::move(identifier), data = WTF::move(result.value()), completionHandler = WTF::move(completionHandler)] () mutable {
+-            auto contentRuleList = createExtension(WTF::move(identifier), WTF::move(data));
+-            completionHandler(contentRuleList.ptr(), { });
++        RunLoop::mainSingleton().dispatch([protectedThis = WTF::move(protectedThis), filePath = WTF::move(filePath).isolatedCopy(), identifier = WTF::move(identifier), data = WTF::move(result.value()), completionHandler = WTF::move(completionHandler)] () mutable {
++            finishExtension(WTF::move(identifier), filePath, WTF::move(data), WTF::move(completionHandler));
+         });
+     });
+ }
 diff --git a/Source/WebKit/UIProcess/API/APIContentWorld.cpp b/Source/WebKit/UIProcess/API/APIContentWorld.cpp
 index 1b5007fb56993d802f22a94ec9b72e598238a516..03cb32efcae9113a87d0ca2530d879c1bce04bbd 100644
 --- a/Source/WebKit/UIProcess/API/APIContentWorld.cpp
@@ -249381,10 +249659,18 @@ index a083ccf142a092afe2cdf791c520c0d1411152d7..c810663596bede8b8f7a5acf5439958c
      ReadOnly,
      ReadWrite,
 diff --git a/Source/WebKit/UIProcess/Launcher/glib/BubblewrapLauncher.cpp b/Source/WebKit/UIProcess/Launcher/glib/BubblewrapLauncher.cpp
-index 30ceb2135c5554a6d9783935f2953df2c3254403..c5308bee64ddbb461868f10bccbb5fa8a397914a 100644
+index 30ceb2135c5554a6d9783935f2953df2c3254403..e3688990aef256d7c5692987a256ed9cb1674324 100644
 --- a/Source/WebKit/UIProcess/Launcher/glib/BubblewrapLauncher.cpp
 +++ b/Source/WebKit/UIProcess/Launcher/glib/BubblewrapLauncher.cpp
-@@ -37,12 +37,32 @@
+@@ -27,6 +27,7 @@
+ #include <sys/ioctl.h>
+ #include <sys/mman.h>
+ #include <wtf/FileSystem.h>
++#include <wtf/Lock.h>
+ #include <wtf/NeverDestroyed.h>
+ #include <wtf/UUID.h>
+ #include <wtf/UniStdExtras.h>
+@@ -37,12 +38,32 @@
  #include <wtf/glib/GUniquePtr.h>
  #include <wtf/glib/Sandbox.h>
  #include <wtf/text/MakeString.h>
@@ -249417,7 +249703,7 @@ index 30ceb2135c5554a6d9783935f2953df2c3254403..c5308bee64ddbb461868f10bccbb5fa8
  #if !defined(MFD_ALLOW_SEALING) && HAVE(LINUX_MEMFD_H)
  #include <linux/memfd.h>
  #endif
-@@ -279,6 +299,171 @@ static void bindWayland(Vector<UTF8CString>& args)
+@@ -279,6 +300,171 @@ static void bindWayland(Vector<UTF8CString>& args)
  }
  #endif
  
@@ -249589,7 +249875,7 @@ index 30ceb2135c5554a6d9783935f2953df2c3254403..c5308bee64ddbb461868f10bccbb5fa8
  static void bindPulse(Vector<UTF8CString>& args)
  {
      // FIXME: The server can be defined in config files we'd have to parse.
-@@ -327,6 +512,7 @@ static void bindSndio(Vector<UTF8CString>& args)
+@@ -327,6 +513,7 @@ static void bindSndio(Vector<UTF8CString>& args)
      GUniquePtr<char> sndioHomeDir(g_build_filename(homeDir, ".sndio", nullptr));
      bindIfExists(args, sndioHomeDir.get(), BindFlags::ReadWrite);
  }
@@ -249597,7 +249883,7 @@ index 30ceb2135c5554a6d9783935f2953df2c3254403..c5308bee64ddbb461868f10bccbb5fa8
  
  static void bindFonts(Vector<UTF8CString>& args)
  {
-@@ -423,6 +609,26 @@ static const char* environmentVariableValue(const char* name, const char* defaul
+@@ -423,6 +610,26 @@ static const char* environmentVariableValue(const char* name, const char* defaul
      return value ? value : defaultValue;
  }
  
@@ -249624,7 +249910,7 @@ index 30ceb2135c5554a6d9783935f2953df2c3254403..c5308bee64ddbb461868f10bccbb5fa8
  static void bindGStreamerData(Vector<UTF8CString>& args)
  {
      if (!bindPathVar(args, "GST_PLUGIN_PATH_1_0"))
-@@ -431,12 +637,26 @@ static void bindGStreamerData(Vector<UTF8CString>& args)
+@@ -431,12 +638,26 @@ static void bindGStreamerData(Vector<UTF8CString>& args)
      if (!bindPathVar(args, "GST_PLUGIN_SYSTEM_PATH_1_0"))
          bindPathVar(args, "GST_PLUGIN_SYSTEM_PATH");
  
@@ -249651,7 +249937,7 @@ index 30ceb2135c5554a6d9783935f2953df2c3254403..c5308bee64ddbb461868f10bccbb5fa8
  
      bindPathVar(args, "GST_PRESET_PATH");
  
-@@ -473,7 +693,7 @@ static void bindGStreamerData(Vector<UTF8CString>& args)
+@@ -473,7 +694,7 @@ static void bindGStreamerData(Vector<UTF8CString>& args)
      args.appendList({ "--dev-bind-try"_s, "/dev/udmabuf"_s, "/dev/udmabuf"_s });
  }
  
@@ -249660,7 +249946,7 @@ index 30ceb2135c5554a6d9783935f2953df2c3254403..c5308bee64ddbb461868f10bccbb5fa8
  {
      args.appendList({
          "--dev-bind-try"_s, "/dev/dri"_s, "/dev/dri"_s,
-@@ -490,13 +710,114 @@ static void bindOpenGL(Vector<UTF8CString>& args)
+@@ -490,13 +711,114 @@ static void bindOpenGL(Vector<UTF8CString>& args)
          "--dev-bind-try"_s, "/dev/ion"_s, "/dev/ion"_s,
          // WSL2 (Mesa d3d12)
          "--dev-bind-try"_s, "/dev/dxg"_s, "/dev/dxg"_s,
@@ -249681,8 +249967,8 @@ index 30ceb2135c5554a6d9783935f2953df2c3254403..c5308bee64ddbb461868f10bccbb5fa8
 -#endif
      });
 +#endif
-+}
-+
+ }
+ 
 +#if USE(SUMMIT)
 +// The sysfs folder of a character device ("/sys/devices/pci0000:00/0000:00:02.0"),
 +// or a null string.
@@ -249770,14 +250056,14 @@ index 30ceb2135c5554a6d9783935f2953df2c3254403..c5308bee64ddbb461868f10bccbb5fa8
 +        args.appendList<UTF8CString>({ "--dev-bind-try"_s, nodePath, nodePath });
 +    }
 +    return devices;
- }
++}
 +#endif
- 
++
 +#if !USE(SUMMIT)
  static void bindV4l(Vector<UTF8CString>& args)
  {
      args.appendList({
-@@ -522,6 +843,7 @@ static void bindV4l(Vector<UTF8CString>& args)
+@@ -522,6 +844,7 @@ static void bindV4l(Vector<UTF8CString>& args)
          });
      }
  }
@@ -249785,7 +250071,7 @@ index 30ceb2135c5554a6d9783935f2953df2c3254403..c5308bee64ddbb461868f10bccbb5fa8
  
  static bool enableDebugPermissions()
  {
-@@ -557,7 +879,153 @@ static const char* seccompStrerror(int negativeErrno)
+@@ -557,7 +880,153 @@ static const char* seccompStrerror(int negativeErrno)
      return g_strerror(-negativeErrno);
  }
  
@@ -249939,7 +250225,7 @@ index 30ceb2135c5554a6d9783935f2953df2c3254403..c5308bee64ddbb461868f10bccbb5fa8
  {
      // NOTE: This is shared code (flatpak-run.c - LGPLv2.1+)
      // There are today a number of different Linux container
-@@ -682,6 +1150,11 @@ static int setupSeccomp()
+@@ -682,6 +1151,11 @@ static int setupSeccomp()
      if (!seccomp)
          g_error("Failed to init seccomp");
  
@@ -249951,7 +250237,7 @@ index 30ceb2135c5554a6d9783935f2953df2c3254403..c5308bee64ddbb461868f10bccbb5fa8
      for (auto& rule : syscallBlockList) {
          int r;
          if (rule.arg)
-@@ -729,6 +1202,10 @@ static int setupSeccomp()
+@@ -729,6 +1203,10 @@ static int setupSeccomp()
  
  static bool shouldUnshareNetwork(ProcessLauncher::ProcessType processType, Vector<char*>& argv)
  {
@@ -249962,7 +250248,7 @@ index 30ceb2135c5554a6d9783935f2953df2c3254403..c5308bee64ddbb461868f10bccbb5fa8
      // gdbserver requires network access for remote debugging.
      if (enableDebugPermissions() && endsWith(UTF8CStringView::unsafeFromUTF8(argv[0]).span(), "gdbserver"_s))
          return false;
-@@ -752,6 +1229,12 @@ static bool shouldUnshareNetwork(ProcessLauncher::ProcessType processType, Vecto
+@@ -752,6 +1230,12 @@ static bool shouldUnshareNetwork(ProcessLauncher::ProcessType processType, Vecto
      }
  #endif
  
@@ -249975,7 +250261,7 @@ index 30ceb2135c5554a6d9783935f2953df2c3254403..c5308bee64ddbb461868f10bccbb5fa8
      // Otherwise, only the network process should have network access. If we are the network
      // process, then we are not sandboxed and have already bailed out before this point.
      return true;
-@@ -778,6 +1261,241 @@ static std::optional<UTF8CString> directoryContainingDBusSocket(StringView dbusA
+@@ -778,6 +1262,285 @@ static std::optional<UTF8CString> directoryContainingDBusSocket(StringView dbusA
      return std::nullopt;
  }
  
@@ -250135,6 +250421,19 @@ index 30ceb2135c5554a6d9783935f2953df2c3254403..c5308bee64ddbb461868f10bccbb5fa8
 +
 +static constexpr auto summitReadOnlyMounts = "/run/summit-read-only"_s;
 +
++static Lock readOnlyFoldersLockSummit;
++static Vector<String>& readOnlyFoldersSummit() WTF_REQUIRES_LOCK(readOnlyFoldersLockSummit)
++{
++    static NeverDestroyed<Vector<String>> folders;
++    return folders.get();
++}
++
++bool isReadOnlyInNetworkProcessSummit(const String& folder)
++{
++    Locker locker { readOnlyFoldersLockSummit };
++    return readOnlyFoldersSummit().contains(folder);
++}
++
 +// As bindIfExists(), for a path that can lead through links of the user's (#847).
 +// The path itself then works through them. One that leads nowhere is left out, and
 +// one to the root folder, which would replace the whole sandbox: false then.
@@ -250157,7 +250456,7 @@ index 30ceb2135c5554a6d9783935f2953df2c3254403..c5308bee64ddbb461868f10bccbb5fa8
 +}
 +
 +// What Summit's network process needs beyond the system's files (#486).
-+static void bindSummitNetworkProcessPaths(Vector<UTF8CString>& args, const char* writablePaths)
++static void bindSummitNetworkProcessPaths(Vector<UTF8CString>& args, const char* writablePaths, const char* readOnlyPaths)
 +{
 +    // Files a page uploads are read here, from wherever the user picked
 +    // them: the user's files and removable drives, read-only.
@@ -250173,6 +250472,7 @@ index 30ceb2135c5554a6d9783935f2953df2c3254403..c5308bee64ddbb461868f10bccbb5fa8
 +
 +    // The browser's folders: its data (cookies, HSTS, storage), cache and
 +    // downloads.
++    const size_t firstWritable = mounted.size();
 +    Vector<String> readOnly;
 +    for (auto path : String::fromUTF8(writablePaths).split(':')) {
 +        if (!path.startsWith('/') || !bindFollowingLinksSummit(args, path, BindFlags::ReadWrite, mounted))
@@ -250185,6 +250485,36 @@ index 30ceb2135c5554a6d9783935f2953df2c3254403..c5308bee64ddbb461868f10bccbb5fa8
 +        readOnly.append(path);
 +    }
 +    args.appendList<UTF8CString>({ "--setenv"_s, "SUMMIT_READ_ONLY_MOUNTS"_s, summitReadOnlyMounts });
++
++    // Folders in those that it may only read (SUMMIT_NETWORK_PROCESS_READ_ONLY_PATHS):
++    // the compiled content rule lists, whose files every page gets. Read-only
++    // wherever the folder around them is mounted.
++    Vector<String> readOnlyFolders;
++    for (auto path : String::fromUTF8(readOnlyPaths).split(':')) {
++        if (!path.startsWith('/'))
++            continue;
++        // Now, for one that is made later would be writable.
++        FileSystem::makeAllDirectories(path.impl());
++        String folder = FileSystem::realPath(path.impl());
++        if (FileSystem::fileTypeFollowingSymlinks(folder.impl()) != FileSystem::FileType::Directory)
++            continue;
++        auto source = makeUTF8CString(folder);
++        // mounted has the real path and the path in the sandbox of each writable folder.
++        for (size_t i = firstWritable; i + 1 < mounted.size(); i += 2) {
++            if (!folder.startsWith(makeString(mounted[i], '/')))
++                continue;
++            auto rest = folder.substring(mounted[i].length());
++            args.appendList<UTF8CString>({ "--ro-bind"_s, source, source });
++            if (mounted[i + 1] != mounted[i])
++                args.appendList<UTF8CString>({ "--ro-bind"_s, source, makeUTF8CString(makeString(mounted[i + 1], rest)) });
++        }
++        args.appendList<UTF8CString>({ "--ro-bind"_s, source, makeUTF8CString(makeString(summitReadOnlyMounts, folder)) });
++        readOnlyFolders.append(folder.isolatedCopy());
++    }
++    {
++        Locker locker { readOnlyFoldersLockSummit };
++        readOnlyFoldersSummit() = WTF::move(readOnlyFolders);
++    }
 +
 +    // Name lookup beyond /etc: systemd-resolved's varlink socket and stub
 +    // resolver files, nscd, Avahi (mDNS).
@@ -250217,7 +250547,7 @@ index 30ceb2135c5554a6d9783935f2953df2c3254403..c5308bee64ddbb461868f10bccbb5fa8
  static void addExtraPaths(const HashMap<UTF8CString, SandboxPermission>& paths, Vector<UTF8CString>& args)
  {
      for (const auto& pathAndPermission : paths) {
-@@ -792,19 +1510,40 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
+@@ -792,19 +1555,40 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
  {
      ASSERT(launcher);
  
@@ -250258,7 +250588,7 @@ index 30ceb2135c5554a6d9783935f2953df2c3254403..c5308bee64ddbb461868f10bccbb5fa8
          "--dev"_s, "/dev"_s,
          "--proc"_s, "/proc"_s,
          "--tmpfs"_s, "/tmp"_s,
-@@ -813,22 +1552,32 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
+@@ -813,22 +1597,32 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
          "--setenv"_s, "XDG_RUNTIME_DIR"_s, runDir,
          "--symlink"_s, "../run"_s, "/var/run"_s,
          "--symlink"_s, "../tmp"_s, "/var/tmp"_s,
@@ -250291,7 +250621,7 @@ index 30ceb2135c5554a6d9783935f2953df2c3254403..c5308bee64ddbb461868f10bccbb5fa8
  #if defined(WEBKIT_SWIFT_STDLIB_LIBRARY_PATH)
          "--ro-bind-try"_s, ASCIILiteral { WEBKIT_SWIFT_STDLIB_LIBRARY_PATH }, ASCIILiteral { WEBKIT_SWIFT_STDLIB_LIBRARY_PATH },
  #endif
-@@ -842,9 +1591,41 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
+@@ -842,9 +1636,41 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
          "--ro-bind-try"_s, "/usr/local/lib32"_s, "/usr/local/lib32"_s,
  #endif
  
@@ -250333,7 +250663,7 @@ index 30ceb2135c5554a6d9783935f2953df2c3254403..c5308bee64ddbb461868f10bccbb5fa8
      if (enableDebugPermissions()) {
          auto rrOutputDir = makeUTF8CString(FileSystem::pathByAppendingComponent(FileSystem::stringFromFileSystemRepresentation(g_get_user_data_dir()), "rr"_s));
  
-@@ -865,7 +1646,11 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
+@@ -865,7 +1691,11 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
  
      if (launchOptions.processType == ProcessLauncher::ProcessType::DBusProxy) {
          sandboxArgs.appendList<UTF8CString>({
@@ -250345,7 +250675,7 @@ index 30ceb2135c5554a6d9783935f2953df2c3254403..c5308bee64ddbb461868f10bccbb5fa8
              "--bind"_s, sandboxedUserRuntimeDirectory(), sandboxedUserRuntimeDirectory(),
          });
  
-@@ -885,6 +1670,14 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
+@@ -885,6 +1715,14 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
                  "--bind"_s, *a11yBusDirectory, *a11yBusDirectory,
              });
          }
@@ -250360,7 +250690,7 @@ index 30ceb2135c5554a6d9783935f2953df2c3254403..c5308bee64ddbb461868f10bccbb5fa8
  #endif
      }
  
-@@ -911,7 +1704,13 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
+@@ -911,7 +1749,13 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
      // The easiest method is for us to pretend to be a flatpak and if that
      // fails just blocking portals entirely as it just becomes a sandbox escape.
      GUniquePtr<char> instanceID(g_strdup_printf("webkit-%d-%" PRIu64, getpid(), launchOptions.processIdentifier.toUInt64()));
@@ -250374,7 +250704,7 @@ index 30ceb2135c5554a6d9783935f2953df2c3254403..c5308bee64ddbb461868f10bccbb5fa8
      if (flatpakInfoFd != -1) {
          g_subprocess_launcher_take_fd(launcher, flatpakInfoFd, flatpakInfoFd);
          sandboxArgs.appendList<UTF8CString>({
-@@ -946,9 +1745,13 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
+@@ -946,9 +1790,13 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
          }
  
          bindDBusSession(sandboxArgs, dbusProxy, flatpakInfoFd != -1);
@@ -250388,7 +250718,7 @@ index 30ceb2135c5554a6d9783935f2953df2c3254403..c5308bee64ddbb461868f10bccbb5fa8
          bindFonts(sandboxArgs);
  #if USE(LIBHYPHEN)
          bindHyphenationDictionaries(sandboxArgs);
-@@ -956,8 +1759,10 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
+@@ -956,8 +1804,10 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
          bindGStreamerData(sandboxArgs);
          bindOpenGL(sandboxArgs);
  
@@ -250399,7 +250729,7 @@ index 30ceb2135c5554a6d9783935f2953df2c3254403..c5308bee64ddbb461868f10bccbb5fa8
  
  #if USE(ATSPI)
          auto accessibilityBusAddress = launchOptions.extraInitializationData.get("accessibilityBusAddress"_s);
-@@ -974,6 +1779,27 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
+@@ -974,6 +1824,27 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
      } else {
          // Only X11 users need this for XShm which is only the Web process.
          sandboxArgs.append("--unshare-ipc"_s);
@@ -250407,7 +250737,7 @@ index 30ceb2135c5554a6d9783935f2953df2c3254403..c5308bee64ddbb461868f10bccbb5fa8
 +        if (gpuProcess)
 +            bindOpenGL(sandboxArgs, true);
 +        if (summitNetworkPaths) {
-+            bindSummitNetworkProcessPaths(sandboxArgs, summitNetworkPaths);
++            bindSummitNetworkProcessPaths(sandboxArgs, summitNetworkPaths, g_getenv("SUMMIT_NETWORK_PROCESS_READ_ONLY_PATHS"));
 +            // Without /.flatpak-info it would not send the credentials the
 +            // launcher waits for (AuxiliaryProcess::initializeConnection).
 +            sandboxArgs.appendList<UTF8CString>({ "--setenv"_s, "SUMMIT_SANDBOXED_NETWORK_PROCESS"_s, "1"_s });
@@ -250427,7 +250757,7 @@ index 30ceb2135c5554a6d9783935f2953df2c3254403..c5308bee64ddbb461868f10bccbb5fa8
      }
  
  #if ENABLE(DEVELOPER_MODE)
-@@ -991,15 +1817,37 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
+@@ -991,15 +1862,37 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
      }
  #endif
  
@@ -250466,13 +250796,19 @@ index 30ceb2135c5554a6d9783935f2953df2c3254403..c5308bee64ddbb461868f10bccbb5fa8
          makeUTF8CString(String::number(bwrapFd)),
          "--"_s,
 diff --git a/Source/WebKit/UIProcess/Launcher/glib/BubblewrapLauncher.h b/Source/WebKit/UIProcess/Launcher/glib/BubblewrapLauncher.h
-index 9d505b89fddc839257d3f9a335d9cb5e1fdd3b07..9e2051532b3d743a965f50cb403594825e846538 100644
+index 9d505b89fddc839257d3f9a335d9cb5e1fdd3b07..d1c00656d1b22aee1fdecb040f553b06225434b3 100644
 --- a/Source/WebKit/UIProcess/Launcher/glib/BubblewrapLauncher.h
 +++ b/Source/WebKit/UIProcess/Launcher/glib/BubblewrapLauncher.h
-@@ -39,6 +39,15 @@ namespace WebKit {
+@@ -39,6 +39,21 @@ namespace WebKit {
  GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher*, const ProcessLauncher::LaunchOptions&, XDGDBusProxy&, Vector<char*>& argv, GError**);
  int argumentsToFileDescriptor(const Vector<UTF8CString>&, const char*);
  
++#if USE(SUMMIT)
++// Whether the network process launched last can only read this folder, and has
++// it below its read-only mounts.
++bool isReadOnlyInNetworkProcessSummit(const String& folder);
++#endif
++
 +#if USE(SUMMIT) && USE(GSTREAMER)
 +namespace SummitAudio {
 +void grant(uint64_t process, uint64_t page, uint64_t frame, bool muted);

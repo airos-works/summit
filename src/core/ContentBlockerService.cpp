@@ -1501,9 +1501,10 @@ bool ContentBlockerPlatform::InstallPrepared(const std::filesystem::path& store,
         std::error_code link, copy;
         const auto target = store / entry->path().filename();
         // Nothing writes into a list in place (a new one replaces it by its
-        // name), so one file can serve the package and the profiles.
+        // name): pages have the file itself mapped, and one file can serve the
+        // package and the profiles.
+        std::filesystem::remove(target, link);
         if (LinkPrepared()) {
-            std::filesystem::remove(target, link);
             std::filesystem::create_hard_link(entry->path(), target, link);
             if (!link) {
                 ++files;

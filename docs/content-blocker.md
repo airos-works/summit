@@ -733,6 +733,13 @@ copies block until then. On Linux the compiled lists are in the profile's
 version's `Store` is removed 30 seconds after the start; going back to that
 version compiles the lists again.
 
+On Linux pages use the compiled lists' files themselves, not a copy in shared
+memory. The network process opens them, because its sandbox has their folder
+read-only (`SUMMIT_NETWORK_PROCESS_READ_ONLY_PATHS`), and the browser checks what
+it gets. Pages get a copy as before when there is no answer within a second or
+the sandbox is off. `SUMMIT_TRACE_CONTENT_RULE_LISTS=1` says which it was for
+each list.
+
 Cost: 44 MB installed, 14 MB of download. Measured on Linux (GNOME, software
 rendering, a busy build server, 22 December 2026, 8 new profiles each, a page
 that asks an ad host every 100 ms from its start): without them a median of 302
