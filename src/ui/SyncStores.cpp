@@ -10,6 +10,10 @@
 #include <Key.h>
 #include <KeyStore.h>
 #include <Message.h>
+#include <OS.h>
+#include <Roster.h>
+#include <algorithm>
+#include <atomic>
 #include <dlfcn.h>
 #include <openssl/crypto.h>
 
@@ -17,6 +21,12 @@ namespace summit {
 namespace {
 using namespace sync;
 using KeyID = std::pair<std::string, std::string>;
+std::atomic<bigtime_t> sKeyringSince { 0 };
+// Sync has one worker.
+struct KeyringUse {
+    KeyringUse() { sKeyringSince = system_time(); }
+    ~KeyringUse() { sKeyringSince = 0; }
+};
 struct Original {
     std::unique_ptr<BKey> key;
     bool backedUp;
@@ -146,6 +156,17 @@ bool Save(uint32_t groups, const Secrets& expected, const Secrets& after)
 }
 }
 
+bigtime_t SyncKeyringWait()
+{
+    const bigtime_t since = sKeyringSince;
+    return since ? std::max<bigtime_t>(1, system_time() - since) : 0;
+}
+
+void ShowKeyringQuestion()
+{
+    if (const team_id server = be_roster->TeamFor("application/x-vnd.Haiku-keystore_server"); server >= 0) be_roster->ActivateApp(server);
+}
+
 sync::Stores SyncStores(FormHistory& forms, bool defaultProfile)
 {
     sync::Stores stores;
@@ -162,6 +183,7 @@ sync::Stores SyncStores(FormHistory& forms, bool defaultProfile)
     // still guards them; while it is locked, sync waits for it.
     stores.protect = [](bool seal, std::string_view in, std::string& out) {
         constexpr std::string_view kContext = "summit sync unlock";
+        const KeyringUse use;
         if (!seal) return vault::Open(in, kContext, out);
         out = vault::Seal(in, kContext);
         return !out.empty();
@@ -173,8 +195,14 @@ sync::Stores SyncStores(FormHistory& forms, bool defaultProfile)
             stores.available |= sync::Passkeys;
             stores.enablePasskeyBackup = enable;
         }
-        stores.read = [](uint32_t groups, sync::Secrets& out) { return Read(groups, out); };
-        stores.save = Save;
+        stores.read = [](uint32_t groups, sync::Secrets& out) {
+            const KeyringUse use;
+            return Read(groups, out);
+        };
+        stores.save = [](uint32_t groups, const Secrets& expected, const Secrets& after) {
+            const KeyringUse use;
+            return Save(groups, expected, after);
+        };
     }
     return stores;
 }

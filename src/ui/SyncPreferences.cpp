@@ -1,6 +1,7 @@
 #include "SyncPreferences.h"
 #include "SecretVault.h"
 #include "SharedProfile.h"
+#include "SyncStores.h"
 #include "compat/MobileKit.h"
 #include "core/SyncPanel.h"
 
@@ -22,7 +23,9 @@
 
 namespace summit {
 namespace {
-constexpr uint32 kPress = 'cybt', kDiscard = 'sydc', kVerified = 'cyok';
+constexpr uint32 kPress = 'cybt', kDiscard = 'sydc', kVerified = 'cyok', kShowQuestion = 'cykq';
+constexpr const char* kKeyringQuestion = "The system is asking whether Summit may use its keyring, where the keys of saved sign-ins are. "
+    "Sync goes on when that is answered. The question may be behind other windows.";
 
 class Note final : public BTextView {
 public:
@@ -94,6 +97,7 @@ public:
             return;
         }
         if (message->what == kDiscard) return DeleteOld();
+        if (message->what == kShowQuestion) return ShowKeyringQuestion();
         if (message->what != kPress && message->what != kVerified) {
             BGroupView::MessageReceived(message);
             return;
@@ -149,6 +153,7 @@ private:
     std::map<std::string, BCheckBox*> fChecks;
     std::vector<BButton*> fButtons;
     uint32 fGeneration = 0;
+    bool fWaiting = false; // for the system's keyring question (#768)
 
     BMessage* Command(const std::string& action)
     {
@@ -251,6 +256,10 @@ private:
                 fFields.emplace(row.id, field);
             }
         }
+        if (fWaiting) {
+            fForm->AddNote(kKeyringQuestion);
+            fForm->AddButton("Show Question", new BMessage(kShowQuestion), B_ACTION_DEFAULT);
+        }
         fForm->Content()->GroupLayout()->AddItem(BSpaceLayoutItem::CreateGlue(), 1000);
         GroupLayout()->AddView(fForm);
     }
@@ -262,7 +271,9 @@ private:
 
     void Refresh()
     {
-        if (!fPanel.Refresh()) return;
+        const bool waiting = SyncKeyringWait() > 3000000;
+        if (!fPanel.Refresh() && waiting == fWaiting) return;
+        fWaiting = waiting;
         ++fGeneration;
         if (fBody) {
             ClearFields();
@@ -343,6 +354,12 @@ private:
                 body.AddGroup(B_VERTICAL, B_USE_SMALL_SPACING)
                     .Add(new BStringView("sync-label", label)).Add(field).End();
             }
+        }
+        if (fWaiting) {
+            body.Add(new Note(kKeyringQuestion, true));
+            auto* show = new BButton("show-keyring-question", "Show Question", new BMessage(kShowQuestion));
+            fButtons.push_back(show);
+            body.AddGroup(B_HORIZONTAL).Add(show).AddGlue().End();
         }
         body.AddGlue(1000);
         GroupLayout()->AddView(fBody);

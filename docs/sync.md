@@ -51,6 +51,11 @@ profiles and can replace them when Summit exits. Summit Sync merges
 individual items in a running profile. The two systems have independent
 folders, formats and credentials. Avoid having both write the same data.
 
+On air/OS and Haiku the system asks once for each new build whether Summit may use
+the keyring ("Application keyring access"), and that window can be behind others.
+When Sync has waited for the keyring for three seconds, Preferences › Sync says so and
+Show Question brings the window to the front (#768).
+
 ## Connect your storage
 
 | Provider | What Summit asks for |
