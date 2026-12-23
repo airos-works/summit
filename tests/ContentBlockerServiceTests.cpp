@@ -512,7 +512,7 @@ void CheckUpdated(Record& record, FakePlatform& platform, const fs::path& state)
         return text.str();
     };
     std::ofstream(profile / "Store" / "ContentRuleList-summit-network-1") << "old";
-    std::ofstream(profile / "my-filters.txt") << "/zqownfilter-banner.js\n";
+    std::ofstream(profile / "my-filters.txt", std::ios::binary) << "/zqownfilter-banner.js\n";
     std::ofstream(profile / "Lists" / "custom-1.txt") << "! Title: Added\n/zqaddedlist-banner.js\n";
     std::string choices;
     for (const auto& list : contentblocker::Catalogue())
