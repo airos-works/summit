@@ -26,6 +26,9 @@
 #include <cstring>
 #include <fstream>
 #include <functional>
+#include <mutex>
+#include <optional>
+#include <set>
 #include <thread>
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -1612,16 +1615,96 @@ static std::filesystem::path DailyPrefix(const std::filesystem::path& path)
     prefix += "-backup-";
     return prefix;
 }
+
+// ---------------------------------------------------------------- unfinished files (#849)
+
+// The names of the files that this process writes now.
+static std::mutex sWritingMutex;
+static std::set<std::filesystem::path> sWriting;
+struct Writing {
+    std::filesystem::path file;
+    ~Writing()
+    {
+        std::lock_guard lock(sWritingMutex);
+        sWriting.erase(file.filename());
+    }
+};
+// The name of the file that `name` was to replace, when it is one that
+// WriteFileAtomically made: NAME.tmp-X, or NAME.XXXXXX of versions before
+// December 2026. The latter must look random: profile.json.backup, .Broken and
+// .251223 are somebody's own copies.
+static std::optional<std::filesystem::path::string_type> UnfinishedOf(const std::filesystem::path::string_type& name, bool& old)
+{
+    const auto lower = [](auto c) { return c >= 'a' && c <= 'z'; };
+    const auto upper = [](auto c) { return c >= 'A' && c <= 'Z'; };
+    const auto digit = [](auto c) { return c >= '0' && c <= '9'; };
+    const auto dot = name.rfind('.');
+    if (dot == name.npos || !dot) return std::nullopt;
+    auto end = name.substr(dot + 1);
+    const auto mark = std::filesystem::path("tmp-").native();
+    old = !end.starts_with(mark);
+    if (end.starts_with(mark) && end.size() > mark.size()) {
+        for (auto c : end.substr(mark.size()))
+            if (!lower(c) && !upper(c) && !digit(c) && c != '-') return std::nullopt;
+        return name.substr(0, dot);
+    }
+    const auto lowers = std::count_if(end.begin(), end.end(), lower), uppers = std::count_if(end.begin(), end.end(), upper),
+        digits = std::count_if(end.begin(), end.end(), digit);
+    if (end.size() != 6 || lowers + uppers + digits != 6 || lowers == 6 || uppers == 6 || digits == 6 || (upper(end[0]) && lowers == 5))
+        return std::nullopt;
+    return name.substr(0, dot);
+}
+template<typename Wanted>
+static void RemoveUnfinished(const std::filesystem::path& folder, int64_t olderThan, bool profile, const Wanted& wanted)
+{
+    std::lock_guard lock(sWritingMutex);
+    std::vector<std::filesystem::path> found;
+    std::error_code error;
+    for (auto entry = std::filesystem::directory_iterator(folder.empty() ? std::filesystem::path(".") : folder, error);
+        !error && entry != std::filesystem::directory_iterator(); entry.increment(error)) {
+        bool old = false;
+        const auto of = UnfinishedOf(entry->path().filename().native(), old);
+        if (!of || !wanted(*of) || sWriting.contains(entry->path().filename())) continue;
+#ifdef _WIN32
+        std::error_code ignored;
+        struct _stat64 status { };
+        if (!std::filesystem::is_regular_file(entry->symlink_status(ignored)) || _wstat64(entry->path().c_str(), &status)) continue;
+#else
+        struct stat status { };
+        if (lstat(entry->path().c_str(), &status) || !S_ISREG(status.st_mode) || status.st_uid != geteuid()) continue;
+        // As mkstemp makes them.
+        if (old && (status.st_mode & 07777) != 0600) continue;
+#endif
+        // An old name also needs the content: a profile, or nothing yet.
+        if (old && profile) {
+            std::ifstream file(entry->path(), std::ios::binary);
+            if (const int first = file.get(); !file.is_open() || (first != std::ifstream::traits_type::eof() && first != '{')) continue;
+        }
+        if (olderThan && std::time(nullptr) - static_cast<int64_t>(status.st_mtime) < olderThan) continue;
+        found.push_back(entry->path());
+    }
+    for (const auto& file : found) std::filesystem::remove(file, error);
+}
+void RemoveUnfinishedFiles(const std::filesystem::path& path, int64_t olderThan)
+{
+    RemoveUnfinished(path.parent_path(), olderThan, false, [name = path.filename().native()](const auto& of) { return of == name; });
+}
+
 // Writes data to a new file beside path, on the disk before it returns, and
 // renames it to path.
 static void WriteFileAtomically(const std::filesystem::path& path, const std::string& data,
     bool keepPrevious = false)
 {
+    Writing writing;
 #ifdef _WIN32
     // Keep the full Unicode path. ReplaceFile rotates the backup and publishes
     // the flushed snapshot without a gap in which profile.json is missing.
     auto temporary = path;
     temporary += L".tmp-" + std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(GetTickCount64());
+    {
+        std::lock_guard lock(sWritingMutex);
+        sWriting.insert((writing.file = temporary).filename());
+    }
     HANDLE file = CreateFileW(temporary.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
     const auto fail = [] { throw std::system_error(GetLastError(), std::system_category()); };
     if (file == INVALID_HANDLE_VALUE) fail();
@@ -1650,8 +1733,14 @@ static void WriteFileAtomically(const std::filesystem::path& path, const std::st
         throw;
     }
 #else
-    std::string temporary = path.string() + ".XXXXXX";
-    int fd = mkstemp(temporary.data());
+    std::string temporary = path.string() + ".tmp-XXXXXX";
+    int fd = -1;
+    {
+        // Known as being written before anybody can take it for a leftover.
+        std::lock_guard lock(sWritingMutex);
+        fd = mkstemp(temporary.data());
+        if (fd >= 0) sWriting.insert((writing.file = temporary).filename());
+    }
     if (fd < 0) throw std::runtime_error(std::strerror(errno));
     try {
         size_t written = 0;
@@ -1690,6 +1779,24 @@ static std::optional<int64_t> ModificationTime(const std::filesystem::path& path
 void WriteProfileFile(const std::filesystem::path& path, const std::string& bytes)
 {
     WriteFileAtomically(path, bytes);
+    // Once in each run: what an earlier one left when it was killed.
+    static std::mutex mutex;
+    static std::set<std::filesystem::path> looked;
+    {
+        std::lock_guard lock(mutex);
+        if (!looked.insert(path).second) return;
+    }
+    RemoveUnfinishedFiles(path, kUnfinishedSeconds);
+}
+
+// Those of the profile and of the copies that Backups() lists.
+static void RemoveUnfinishedProfiles(const std::filesystem::path& path, int64_t olderThan)
+{
+    const auto name = path.filename().native(), previous = PreviousCopy(path).filename().native(),
+        prefix = DailyPrefix(path).native(), extension = path.extension().native();
+    RemoveUnfinished(path.parent_path(), olderThan, true, [&](const auto& of) {
+        return of == name || of == previous || (of.starts_with(prefix) && of.ends_with(extension));
+    });
 }
 
 std::vector<std::filesystem::path> Profile::Backups(const std::filesystem::path& path)
@@ -1737,11 +1844,16 @@ void Profile::ScrubBackups(const std::filesystem::path& path, const std::functio
         std::filesystem::remove(copy, ignored);
     }
     for (const auto& damaged : DamagedCopies(path)) std::filesystem::remove(damaged, ignored);
+    // Whoever clears the profile holds its lock: nobody else writes it.
+    RemoveUnfinishedProfiles(path, 0);
 }
 ProfileLoad Profile::LoadOrRestore(const std::filesystem::path& path, int64_t now, std::chrono::milliseconds wait)
 {
     ProfileLoad result;
     std::error_code ignored;
+    // Another Summit may be writing one now (only later is it known whether
+    // this one gets the profile's lock).
+    RemoveUnfinishedProfiles(path, kUnfinishedSeconds);
     // Damaged copies older than a week are of no more use (#425).
     for (const auto& damaged : DamagedCopies(path)) {
         if (auto time = ModificationTime(damaged); time && now - *time > kDamagedCopySeconds)

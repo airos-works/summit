@@ -481,6 +481,12 @@ per-command choice and press again are not offered.
   (`Profile::LoadOrRestore`), which a bar under the toolbar says until it is
   dismissed. The profile folder's `lock` file is held (`flock`) while Summit
   runs (#93, [issue-fixes-2026-10-20-app.md](issue-fixes-2026-10-20-app.md)).
+- A save writes a new file (`profile.json.tmp-…`) and renames it. One that was cut
+  off, because Summit was killed or the computer went off, leaves that file with
+  the whole profile in it: the next start removes it when it is older than five
+  minutes, and Clear History and Forget This Site remove it at once (#849). Form
+  history and the other files the core writes this way are cleaned with their
+  first write after a start.
 - History keeps no user name and password of an address: a page opened as
   `https://name:password@host/` is recorded as `https://host/`, and so are
   imported pages and the typed addresses that lead elsewhere

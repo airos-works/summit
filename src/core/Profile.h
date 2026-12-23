@@ -316,6 +316,13 @@ struct ClosedSession {
 
 // Flush an owner-only temporary file before replacing an existing file.
 void WriteProfileFile(const std::filesystem::path&, const std::string& bytes);
+// A write that was cut off (Summit was killed, the computer went off) leaves
+// its unfinished file beside path, with everything in it (#849). Removes those:
+// ordinary files of this user with exactly such a name, none that this process
+// writes. olderThan: seconds, so that another process's write is left alone; 0
+// only for a caller that holds the profile's lock.
+constexpr int64_t kUnfinishedSeconds = 300;
+void RemoveUnfinishedFiles(const std::filesystem::path& path, int64_t olderThan);
 
 struct ProfileLoad;
 // An address that was typed and led to another site (#722, AddressField.h).

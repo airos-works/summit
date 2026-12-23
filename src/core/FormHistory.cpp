@@ -240,6 +240,7 @@ size_t FormHistory::Clear(int64_t since)
         // read is replaced by an empty one.
         ++fRevision;
     }
+    if (fWritable) RemoveUnfinishedFiles(fPath, 0);
     SaveSoon();
     return removed;
 }
@@ -257,6 +258,7 @@ size_t FormHistory::ForgetSites(const std::vector<std::string>& sites)
         removed = before - fEntries.size();
         if (removed) ++fRevision;
     }
+    if (fWritable) RemoveUnfinishedFiles(fPath, 0);
     if (removed) SaveSoon();
     return removed;
 }

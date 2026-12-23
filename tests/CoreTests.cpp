@@ -432,6 +432,53 @@ int main()
             CHECK(!loaded.profile.cleanCopies->load());
             std::filesystem::remove_all(folder);
         }
+        // What a save leaves behind when Summit is killed goes away (#849).
+        {
+            const auto folder = std::filesystem::temp_directory_path() / ("summit-unfinished-" + std::to_string(getpid()));
+            const auto file = folder / "profile.json";
+            std::filesystem::create_directories(folder);
+            const std::set<std::string> leftovers = {"profile.json.3zN28Y", "profile.json.tmp-aB3dE9", "profile.json.tmp-4242-998877",
+                "profile.json.1.tmp-aB3dE9", "profile-backup-2023-11-12.json.Qw3rTy"};
+            // Copies of the user's own, and other files' leftovers.
+            const std::set<std::string> others = {"profile.json.backup", "profile.json.Broken", "profile.json.SECOND", "profile.json.251223",
+                "profile.json.old", "profile.json.3zN28Y7", "profile.json.tmp-", "profile.json.tmp-a b", "other.json.3zN28Y",
+                "myprofile.json.3zN28Y", "form-history.json.3zN28Y", "profile-backup-2023-11-12.json"};
+            const auto names = [&] {
+                std::set<std::string> result;
+                for (const auto& entry : std::filesystem::directory_iterator(folder)) result.insert(entry.path().filename().string());
+                return result;
+            };
+            const auto put = [&](const std::string& name, int minutes) {
+                std::ofstream(folder / name) << visited.Serialize();
+                std::filesystem::permissions(folder / name, std::filesystem::perms::owner_read | std::filesystem::perms::owner_write);
+                std::filesystem::last_write_time(folder / name, std::filesystem::file_time_type::clock::now() - std::chrono::minutes(minutes));
+            };
+            for (const auto& name : leftovers) put(name, 10);
+            for (const auto& name : others) put(name, 10);
+            put("profile.json", 10);
+            // Of the old name, but no profile, or for others to read.
+            std::ofstream(folder / "profile.json.aB1cD2") << "notes";
+            std::filesystem::permissions(folder / "profile.json.aB1cD2", std::filesystem::perms::owner_read | std::filesystem::perms::owner_write);
+            std::filesystem::last_write_time(folder / "profile.json.aB1cD2", std::filesystem::file_time_type::clock::now() - std::chrono::minutes(10));
+            put("profile.json.tmp-New123", 1); // perhaps another Summit's, at work
+            std::filesystem::create_directory(folder / "profile.json.tmp-folder");
+            auto expected = others;
+            expected.insert({"profile.json", "profile.json.aB1cD2", "profile.json.tmp-New123", "profile.json.tmp-folder"});
+            std::error_code noLink; // Windows may refuse one
+            std::filesystem::create_symlink(folder / "other.json.3zN28Y", folder / "profile.json.tmp-link", noLink);
+            if (!noLink) expected.insert("profile.json.tmp-link");
+            CHECK(Profile::LoadOrRestore(file).error.empty() && names() == expected);
+            // Clearing the history takes every one, however new.
+            Profile::ScrubBackups(file, [](Profile& profile) { profile.ClearHistory(); });
+            expected.erase("profile.json.tmp-New123");
+            CHECK(names() == expected);
+            // Another file: its own only.
+            RemoveUnfinishedFiles(folder / "form-history.json", 0);
+            expected.erase("form-history.json.3zN28Y");
+            CHECK(names() == expected);
+            CHECK(visited.Save(file, wrong) && !names().contains("profile.json.tmp-New123"));
+            std::filesystem::remove_all(folder);
+        }
         // A tab whose address has a password is not listed for other devices.
         CHECK(sync::TabsToSync({{"https://ann:secret@host/z", "T"}}).empty());
     }
@@ -1592,6 +1639,16 @@ int main()
         CHECK(list.size() == 2 && list[0].id == first && list[0].read == 0 && list[0].archived == 30 && list[0].title == "One");
         CHECK(FindReadingListURL(list, "https://a.example/two#x") && !FindReadingListURL(list, "https://a.example/three"));
         CHECK(CountUnread(list) == 2 && ReadingListArchiveName(first) == first + ".mhtml");
+        {
+            const auto folder = std::filesystem::temp_directory_path() / ("summit-offline-" + std::to_string(getpid()));
+            std::filesystem::create_directories(folder);
+            for (const auto& name : {first + ".mhtml", first + ".mhtml.tmp", second + ".mhtml", std::string("x.mhtml")}) std::ofstream(folder / name) << "x";
+            RemoveReadingListArchive(folder, first);
+            RemoveReadingListArchive(folder, "x");
+            CHECK(!std::filesystem::exists(folder / (first + ".mhtml")) && !std::filesystem::exists(folder / (first + ".mhtml.tmp"))
+                && std::filesystem::exists(folder / (second + ".mhtml")) && std::filesystem::exists(folder / "x.mhtml"));
+            std::filesystem::remove_all(folder);
+        }
         CHECK(!IsReadingListID("../x") && !IsReadingListID("") && !IsReadingListID("ABC"));
         Profile saved;
         saved.readingList = list;

@@ -415,24 +415,10 @@ void Pages::bookmarkLink(Tab& tab, const summit::BookmarkPageLink& link)
         if (!node || !bookmarks.Parent(link.id))
             return;
         const bool folder = node->folder, separator = node->separator;
-        const size_t inside = folder ? summit::CountBookmarks(*node) : 0;
-        auto remove = [this, id = link.id, folder, separator, findTab]() {
-            if (!fBrowser.profile().bookmarks.Remove(id))
-                return;
-            fBrowser.saveProfile();
-            fBrowser.bookmarksEdited();
+        fBrowser.askDeleteBookmark(link.id, delegate, [folder, separator, findTab] {
             if (auto* tab = findTab(); tab && tab->window().delegate())
                 tab->window().delegate()->notice(folder ? "Folder deleted" : separator ? "Separator deleted" : "Bookmark deleted");
-        };
-        if (folder && inside && delegate) {
-            const std::string question = "Delete the folder “" + node->title + "” and the "
-                + (inside == 1 ? std::string("bookmark") : std::to_string(inside) + " bookmarks") + " in it?";
-            delegate->confirm("Delete Folder", question, "Delete", [remove](bool accepted) {
-                if (accepted)
-                    remove();
-            });
-        } else
-            remove();
+        });
         return;
     }
     if (action == "move") {
@@ -620,11 +606,8 @@ std::string Pages::addReadingListItem(const std::string& url, const std::string&
     std::vector<std::string> dropped;
     auto& list = fBrowser.profile().readingList;
     const std::string id = summit::AddToReadingList(list, url, title, std::time(nullptr), &dropped);
-    std::error_code ignored;
-    for (const auto& gone : dropped) {
-        if (summit::IsReadingListID(gone))
-            std::filesystem::remove(readingListFolder() / summit::ReadingListArchiveName(gone), ignored);
-    }
+    for (const auto& gone : dropped)
+        summit::RemoveReadingListArchive(readingListFolder(), gone);
     if (!id.empty())
         readingListChanged();
     return id;
@@ -762,7 +745,6 @@ void Pages::readingListLink(Tab& tab, const summit::ReadingListPageLink& link)
         openReadingListItem(tab, link.id, link.action == "offline");
         return;
     }
-    std::error_code ignored;
     if (link.action == "read" || link.action == "unread") {
         auto* item = summit::FindReadingListItem(list, link.id);
         if (!item)
@@ -772,8 +754,7 @@ void Pages::readingListLink(Tab& tab, const summit::ReadingListPageLink& link)
         auto removed = std::erase_if(list, [&](const summit::ReadingListItem& item) { return item.id == link.id; });
         if (!removed)
             return;
-        if (summit::IsReadingListID(link.id))
-            std::filesystem::remove(readingListFolder() / summit::ReadingListArchiveName(link.id), ignored);
+        summit::RemoveReadingListArchive(readingListFolder(), link.id);
     } else if (link.action == "clear-read") {
         std::vector<std::string> gone;
         for (const auto& item : list) {
@@ -783,10 +764,8 @@ void Pages::readingListLink(Tab& tab, const summit::ReadingListPageLink& link)
         if (gone.empty())
             return;
         std::erase_if(list, [](const summit::ReadingListItem& item) { return item.read != 0; });
-        for (const auto& id : gone) {
-            if (summit::IsReadingListID(id))
-                std::filesystem::remove(readingListFolder() / summit::ReadingListArchiveName(id), ignored);
-        }
+        for (const auto& id : gone)
+            summit::RemoveReadingListArchive(readingListFolder(), id);
     } else
         return;
     readingListChanged();
