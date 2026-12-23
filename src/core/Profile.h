@@ -306,6 +306,9 @@ struct ClosedSession {
     std::vector<PageRecord> tabs;
     bool window = false;
     size_t index = 0;
+    // The tabs closed in one action (Close Other Tabs, a group) share this:
+    // each is a session of its own, and all of them are one close (#818).
+    uint64_t batch = 0;
 };
 
 // Flush an owner-only temporary file before replacing an existing file.
@@ -333,7 +336,9 @@ struct Profile {
     // after the last session is restored, so old IDs cannot name a new close.
     std::vector<ClosedSession> closedSessions;
     uint64_t lastClosedSessionID = 0;
-    void RecordClosedSession(std::vector<PageRecord>, bool window, size_t index);
+    // The last 25 closes are kept. Several tabs closed in one action count
+    // as one: record each with the same batch, which starts at 0.
+    void RecordClosedSession(std::vector<PageRecord>, bool window, size_t index, uint64_t* batch = nullptr);
     std::optional<ClosedSession> TakeClosedSession(std::string_view id);
     size_t ForgetClosedPages(const std::function<bool(const PageRecord&, int64_t)>&);
     // In folders: the bookmarks bar and Other Bookmarks. profile.json keeps

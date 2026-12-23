@@ -410,6 +410,19 @@ Profile Profile::FromJSON(const json& j, std::string& error)
                     }
                 }
                 previous = session.id;
+                // Tabs closed in one action (#818), stored as a window for the
+                // versions before, which allow 25 sessions.
+                const auto places = item.find("indexes");
+                if (session.window && places != item.end() && places->is_array() && places->size() == session.tabs.size()
+                    && std::all_of(item.at("tabs").begin(), item.at("tabs").end(), [](const json& tab) { return tab.contains("closedWindowTabID"); })) {
+                    for (size_t i = 0; i < session.tabs.size(); ++i) {
+                        ClosedSession one { std::exchange(session.tabs[i].closedWindowTabID, 0), session.time, {}, false,
+                            (*places)[i].get<size_t>(), session.id };
+                        one.tabs.push_back(std::move(session.tabs[i]));
+                        profile.closedSessions.push_back(std::move(one));
+                    }
+                    continue;
+                }
                 profile.closedSessions.push_back(std::move(session));
             }
             LimitClosedTabStates(profile.closedSessions);
@@ -1771,6 +1784,23 @@ std::string Profile::Serialize() const
         for (size_t c = 0; c < closedSessions.size(); ++c) {
             const auto& session = closedSessions[c];
             auto tabs = std::move(closedTabs[c]);
+            size_t end = c + 1;
+            while (session.batch && end < closedSessions.size() && closedSessions[end].batch == session.batch) ++end;
+            if (end - c > 1) {
+                // One item, which older versions read as a closed window.
+                json indexes = json::array();
+                tabs[0]["closedWindowTabID"] = session.id;
+                indexes.push_back(session.index);
+                for (size_t i = c + 1; i < end; ++i) {
+                    closedTabs[i][0]["closedWindowTabID"] = closedSessions[i].id;
+                    tabs.push_back(std::move(closedTabs[i][0]));
+                    indexes.push_back(closedSessions[i].index);
+                }
+                closed.push_back({{"id", session.batch}, {"time", closedSessions[end - 1].time}, {"tabs", std::move(tabs)},
+                    {"index", 0}, {"window", true}, {"indexes", std::move(indexes)}});
+                c = end - 1;
+                continue;
+            }
             if (session.window) {
                 for (size_t i = 0; i < session.tabs.size(); ++i)
                     if (auto id = session.tabs[i].closedWindowTabID) tabs[i]["closedWindowTabID"] = id;
@@ -2160,11 +2190,21 @@ void Profile::RecordCleanedTabs(std::vector<PageRecord> tabs, int64_t now)
         recentlyCleaned.erase(recentlyCleaned.begin(), recentlyCleaned.end() - kMaxRecentlyCleaned);
 }
 
-void Profile::RecordClosedSession(std::vector<PageRecord> tabs, bool window, size_t index)
+void Profile::RecordClosedSession(std::vector<PageRecord> tabs, bool window, size_t index, uint64_t* batch)
 {
     // Use the same limits as the on-disk tab decoder. A large page title
     // or a window with too many tabs must not make the profile unreadable.
-    if (tabs.empty() || tabs.size() > 512 || UINT64_MAX - lastClosedSessionID < 1 + (window ? tabs.size() : 0)) return;
+    constexpr size_t mostTabs = 512, mostCloses = 25, mostSessions = 4096;
+    if (window && tabs.size() > mostTabs) {
+        // In parts, the first of them on top.
+        for (size_t start = (tabs.size() - 1) / mostTabs * mostTabs;; start -= mostTabs) {
+            const auto first = tabs.begin() + static_cast<std::ptrdiff_t>(start);
+            RecordClosedSession({std::make_move_iterator(first), std::make_move_iterator(tabs.end())}, true, index);
+            tabs.erase(first, tabs.end());
+            if (!start) return;
+        }
+    }
+    if (tabs.empty() || tabs.size() > mostTabs || UINT64_MAX - lastClosedSessionID < 2 + (window ? tabs.size() : 0)) return;
     // Closed windows can contain hundreds of tabs. Reserve at most 1 MiB
     // of URL and title text for this optional part of the profile.
     constexpr size_t textLimit = 1024 * 1024;
@@ -2175,19 +2215,34 @@ void Profile::RecordClosedSession(std::vector<PageRecord> tabs, bool window, siz
         bytes += page.url.size() + page.title.size();
     }
     if (bytes > textLimit) return;
-    size_t firstKept = closedSessions.size();
-    while (firstKept && closedSessions.size() - firstKept < 24) {
-        for (const auto& tab : closedSessions[firstKept - 1].tabs)
+    uint64_t together = 0;
+    if (batch && !window && tabs.size() == 1) {
+        size_t members = 0;
+        for (auto it = closedSessions.rbegin(); *batch && it != closedSessions.rend() && it->batch == *batch; ++it) ++members;
+        // A new one also when something else closed in between, or it is full:
+        // each is one item of the profile file.
+        if (!members || members >= mostTabs) *batch = ++lastClosedSessionID;
+        together = *batch;
+    }
+    size_t firstKept = closedSessions.size(), closes = 1;
+    uint64_t current = together;
+    while (firstKept && closedSessions.size() - firstKept < mostSessions - 1) {
+        const auto& session = closedSessions[firstKept - 1];
+        const bool same = session.batch && session.batch == current;
+        if (!same && closes == mostCloses) break;
+        for (const auto& tab : session.tabs)
             bytes += tab.url.size() + tab.title.size();
         if (bytes > textLimit) break;
         --firstKept;
+        if (!same) ++closes;
+        current = session.batch;
     }
-    closedSessions.erase(closedSessions.begin(), closedSessions.begin() + firstKept);
+    closedSessions.erase(closedSessions.begin(), closedSessions.begin() + static_cast<std::ptrdiff_t>(firstKept));
     const auto sessionID = ++lastClosedSessionID;
     if (window) {
         for (auto& tab : tabs) tab.closedWindowTabID = ++lastClosedSessionID;
     }
-    closedSessions.push_back({sessionID, static_cast<int64_t>(std::time(nullptr)), std::move(tabs), window, index});
+    closedSessions.push_back({sessionID, static_cast<int64_t>(std::time(nullptr)), std::move(tabs), window, index, together});
     LimitClosedTabStates(closedSessions);
 }
 

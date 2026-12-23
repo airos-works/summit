@@ -5,6 +5,7 @@
 #include "TestPosix.h"
 #include <fstream>
 #include <iostream>
+#include <set>
 
 static int checks = 0, failures = 0;
 #define CHECK(x) do { ++checks; if (!(x)) { ++failures; std::cerr << __FILE__ << ':' << __LINE__ << ": " #x "\n"; } } while (0)
@@ -92,6 +93,66 @@ int main()
         CHECK(remainder["tabs"][0]["sessionId"] == lastID);
         auto last = nested.TakeClosedSession(lastID);
         CHECK(last && last->tabs.front().url == "https://three.example/" && nested.closedSessions.empty());
+        // Tabs closed in one action are one close of the 25 (#818).
+        Profile many;
+        for (size_t i = 0; i < 30; ++i) many.RecordClosedSession({{"https://single.example/" + std::to_string(i), ""}}, false, 0);
+        uint64_t batch = 0;
+        for (size_t i = 0; i < 600; ++i) many.RecordClosedSession({{"https://many.example/" + std::to_string(i), ""}}, false, i, &batch);
+        CHECK(many.closedSessions.size() == 623); // 600 tabs are two items of at most 512, beside 23 others.
+        many.RecordClosedSession({{"https://single.example/last", ""}}, false, 7);
+        CHECK(many.closedSessions.size() == 623);
+        many.closedSessions[100].tabs.front().sessionState = "state";
+        CHECK(many.Save(path, error, 0, false));
+        // Versions before read the same file: 25 sessions, in the order of their numbers.
+        const auto stored = nlohmann::json::parse(std::ifstream(path));
+        const auto& items = stored.at("closedSessions");
+        CHECK(items.size() == 25);
+        uint64_t before = 0;
+        std::set<uint64_t> ids;
+        for (const auto& item : items) {
+            const auto id = item.at("id").get<uint64_t>();
+            CHECK(id > before && id <= stored.at("lastClosedSessionID").get<uint64_t>() && ids.insert(id).second);
+            before = id;
+            CHECK(item.at("tabs").size() <= 512 && (item.at("window").get<bool>() || item.at("tabs").size() == 1));
+            for (const auto& tab : item.at("tabs"))
+                if (item.at("window").get<bool>()) CHECK(ids.insert(tab.at("closedWindowTabID").get<uint64_t>()).second);
+        }
+        auto again = Profile::Load(path, error);
+        CHECK(error.empty() && again.closedSessions.size() == 623);
+        for (size_t i = 0; i < again.closedSessions.size() && i < many.closedSessions.size(); ++i) {
+            const auto& was = many.closedSessions[i];
+            const auto& is = again.closedSessions[i];
+            CHECK(is.id == was.id && is.index == was.index && is.batch == was.batch && !is.window && is.tabs.size() == 1
+                && is.tabs.front().url == was.tabs.front().url && is.tabs.front().sessionState == was.tabs.front().sessionState
+                && !is.tabs.front().closedWindowTabID);
+        }
+        CHECK(again.TakeClosedSession("")->index == 7);
+        for (size_t i = 600; i-- > 0;) {
+            const auto one = again.TakeClosedSession("");
+            CHECK(one && one->index == i && one->tabs.front().url == "https://many.example/" + std::to_string(i));
+        }
+        CHECK(again.closedSessions.size() == 22 && again.closedSessions.back().tabs.front().url == "https://single.example/29");
+        // Something else closed in between: the numbers stay in order.
+        Profile mixed;
+        uint64_t first = 0, second = 0;
+        for (size_t i = 0; i < 4; ++i) {
+            mixed.RecordClosedSession({{"https://a.example/" + std::to_string(i), ""}}, false, i, &first);
+            if (i % 2) mixed.RecordClosedSession({{"https://b.example/" + std::to_string(i), ""}}, false, i, &second);
+        }
+        mixed.TakeClosedSession(std::to_string(mixed.closedSessions.front().id));
+        CHECK(mixed.Save(path, error, 0, false));
+        again = Profile::Load(path, error);
+        CHECK(error.empty() && again.closedSessions.size() == 5);
+        // A window with more tabs than one item holds, the first part on top.
+        Profile large;
+        std::vector<PageRecord> tabs700;
+        for (size_t i = 0; i < 700; ++i) tabs700.push_back({"https://window.example/" + std::to_string(i), ""});
+        large.RecordClosedSession(tabs700, true, 0);
+        CHECK(large.closedSessions.size() == 2);
+        auto part = large.TakeClosedSession("");
+        CHECK(part && part->window && part->tabs.size() == 512 && part->tabs.front().url == "https://window.example/0");
+        part = large.TakeClosedSession("");
+        CHECK(part && part->tabs.size() == 188 && part->tabs.back().url == "https://window.example/699");
         std::filesystem::remove(path);
     }
     MemoryStore store;

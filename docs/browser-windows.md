@@ -169,6 +169,19 @@ Unmute Tab lets one of its tabs be heard until it leaves the site. Muted
 sites are in the Site Permissions list as Sound: Muted, where Allow or Remove
 unmutes them. A private window follows the list but can't add to it.
 
+### What Reopen Closed Tab keeps (#818)
+
+The profile keeps the last 25 closes. The tabs closed in one action (Close
+Other Tabs, Close Tabs to the Right, a group) are one close, however many they
+are, and Reopen Closed Tab brings them back one after another, the last closed
+first; Undo brings all of them back at once. In all at most 4,096 closed tabs
+and 1 MiB of addresses and titles are kept.
+
+In the profile file such a close is one item, a closed window with the places
+of its tabs in `indexes` (more than 512 tabs are several items). A version of
+Summit from before reads it as a closed window. Private and Tor windows' tabs
+are never written.
+
 ### Back/forward lists across restarts (#627)
 
 Each tab keeps its back and forward lists, and where each page in them was

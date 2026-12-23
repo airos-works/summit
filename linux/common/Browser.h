@@ -2237,7 +2237,9 @@ private:
     void changed(Tab&, unsigned changes);
     void endPrivateBrowsing();
     // containers: each tab's (#634), parallel to tabs (empty: none).
-    void recordClosed(std::vector<summit::PageRecord> tabs, bool window, size_t index, std::vector<uint32_t> containers = {});
+    // batch: the same for the tabs closed in one action (Profile).
+    void recordClosed(std::vector<summit::PageRecord> tabs, bool window, size_t index, std::vector<uint32_t> containers = {},
+        uint64_t* batch = nullptr);
     // Containers.cpp (#634, #635). The containers of closed tabs (by the
     // ClosedSession id of a closed tab, the closedWindowTabID of a closed
     // window's tab) and when they closed (monotonic seconds): they reopen

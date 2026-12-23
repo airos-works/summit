@@ -238,6 +238,8 @@ void Window::remove(const std::vector<int64_t>& ids, bool record)
     if (const auto* tiling = next ? tilingOf(selected) : nullptr)
         if (const auto beside = NextTile(*tiling, selected); std::ranges::find(ids, beside) == ids.end()) next = beside;
     for (auto id : ids) dropTile(id);
+    // Closed together: one close of the 25 that are kept (#818).
+    uint64_t batch = 0;
     for (auto id : ids) {
         const auto index = indexOf(id);
         if (index >= tabs.size()) continue;
@@ -245,7 +247,7 @@ void Window::remove(const std::vector<int64_t>& ids, bool record)
         if (fullscreenTab == target) toggleFullscreen();
         if (record && !privateMode && !target->record.url.empty() && target->record.url != "summit:home") {
             target->keepSession();
-            app.profile.RecordClosedSession({ target->record }, false, index);
+            app.profile.RecordClosedSession({ target->record }, false, index, ids.size() > 1 ? &batch : nullptr);
         }
         openerReturn.Forget(id);
         strip.Remove(id);
