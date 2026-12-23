@@ -524,6 +524,13 @@ event with a random name for each view (`StandInsForPages`,
 they say counts as the page's word: Picture in Picture opens only on a click
 or key the engine knows of.
 
+GNOME and KDE do the same (`linux/common/PictureInPicture.cpp`): Picture in
+Picture's handler is in the world of Automatic Picture in Picture, and Page
+Tweaks and Save as Text run in worlds of their own. Only Allow Copy stays in
+the page's world, without a name. Tor windows run no Page Tweaks. Not hidden
+yet, on every platform: the attribute `data-summit-dark` that Dark Pages puts
+on a part of a page that is dark already.
+
 Still visible: `toString` of those functions, the stack of what is passed to
 `open()`, an event the video controls send, and the attribute that marks a
 video for a moment while it goes to Picture in Picture (all the time with

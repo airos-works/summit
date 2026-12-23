@@ -42,7 +42,7 @@ constexpr const char* kMediaCardScript = R"JS((() => {
   const w = window, session = navigator.mediaSession, meta = session && session.metadata;
   const media = Array.from(document.querySelectorAll('video, audio'));
   const element = media.find(e => !e.paused && !e.muted) || media.find(e => !e.paused) || media.find(e => e.currentTime > 0) || null;
-  const videos = media.filter(e => e.localName === 'video' && e.readyState > 0 && !e.disablePictureInPicture);
+  const videos = media.filter(e => e.localName === 'video' && e.readyState > 0 && !e.hasAttribute('disablepictureinpicture'));
   let art = '';
   if (meta && meta.artwork && meta.artwork.length) {
     let best = null, bestSize = 0;

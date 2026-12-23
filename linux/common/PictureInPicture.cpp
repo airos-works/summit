@@ -1,5 +1,7 @@
 // Summit for Linux: Picture in Picture (PictureInPicture.h).
 #include "common/PictureInPicture.h"
+#include "core/AutoPictureInPicture.h"
+#include "core/SyncVault.h"
 #include "core/TestingSwitches.h"
 
 #include "common/Browser.h"
@@ -25,6 +27,8 @@ namespace summit::desktop {
 namespace {
 constexpr const char* kHandler = "summitPip";
 constexpr const char* kMarker = "summit-pip";
+// That of Automatic Picture in Picture: the two share a video's mark.
+constexpr const char* kWorld = summit::autopip::kWorldName;
 
 bool ValidToken(const std::string& token)
 {
@@ -56,14 +60,23 @@ void PictureInPicture::pageCreated(WebKitWebView* view)
     if (!manager || g_object_get_data(G_OBJECT(manager), kMarker))
         return;
     g_object_set_data(G_OBJECT(manager), kMarker, GINT_TO_POINTER(1));
-    // In the page's own world, as on air/OS: it gives the page the API.
-    auto* script = webkit_user_script_new(kPictureInPictureScript, WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES,
-        WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START, nullptr, nullptr);
-    if (summit::testing::PageScriptEnabled("pip"))
-        webkit_user_content_manager_add_script(manager, script);
-    webkit_user_script_unref(script);
-    webkit_user_content_manager_register_script_message_handler(manager, kHandler, nullptr);
+    if (!summit::testing::PageScriptEnabled("pip"))
+        return;
+    // The page's world gets the API only. All else, and the handler, is in
+    // Summit's: one handler in the page's world would show it window.webkit
+    // (#789). The two halves find each other by a random name.
+    const auto scripts = summit::StandInsForPages(false, false, true, "c" + summit::sync::Hex(summit::sync::RandomBytes(16)));
+    if (!webkit_user_content_manager_register_script_message_handler(manager, kHandler, kWorld))
+        return;
     g_signal_connect(manager, "script-message-received::summitPip", G_CALLBACK(message), this);
+    auto* own = webkit_user_script_new_for_world(scripts.browser.c_str(), WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES,
+        WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START, kWorld, nullptr, nullptr);
+    webkit_user_content_manager_add_script(manager, own);
+    webkit_user_script_unref(own);
+    auto* page = webkit_user_script_new(scripts.page.c_str(), WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES,
+        WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START, nullptr, nullptr);
+    webkit_user_content_manager_add_script(manager, page);
+    webkit_user_script_unref(page);
 }
 
 Tab* PictureInPicture::tabFor(WebKitUserContentManager* manager) const
@@ -142,9 +155,8 @@ void PictureInPicture::startLargest(Tab& tab)
 {
     if (!tab.view())
         return;
-    static constexpr char kSource[] = "window.__summitPipLargest ? window.__summitPipLargest() : ''";
     const uint64_t id = tab.id();
-    webkit_web_view_evaluate_javascript(tab.view(), kSource, -1, nullptr, nullptr, nullptr,
+    webkit_web_view_evaluate_javascript(tab.view(), summit::kLargestVideoScript, -1, kWorld, nullptr, nullptr,
         +[](GObject* object, GAsyncResult* result, gpointer data) {
             auto id = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(data));
             g_autoptr(JSCValue) value = webkit_web_view_evaluate_javascript_finish(WEBKIT_WEB_VIEW(object), result, nullptr);

@@ -75,8 +75,8 @@ by itself does not take the keyboard from the tab that was chosen.
 ## How it works
 
 **The button** is part of a script of `src/ui/PageScripts.cpp` that runs at
-document start in every frame: on air/OS in Summit's own world
-(`StandInsForPages`), on Linux and Windows still in the page's
+document start in every frame: on air/OS and Linux in Summit's own world
+(`StandInsForPages`), on Windows still in the page's
 (`kPictureInPictureScript`). A passive `mousemove` listener on the window notes the
 pointer and, at most every 90 ms, looks for a video under it with
 `document.elementsFromPoint` (which sees through the players' overlays), or,
