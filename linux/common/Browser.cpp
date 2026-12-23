@@ -2162,6 +2162,8 @@ std::string Browser::open(WPEDisplay* display)
         std::filesystem::create_directories(downloads, ignored);
         std::string paths = fDataDir.string() + ":" + fCacheDir.string() + ":" + downloads.string();
         g_setenv("SUMMIT_NETWORK_PROCESS_PATHS", paths.c_str(), TRUE);
+        // It reads the compiled content rule lists there, and cannot change them.
+        g_setenv("SUMMIT_NETWORK_PROCESS_READ_ONLY_PATHS", (fDataDir / "content-blocker" / "Compiled").c_str(), TRUE);
     }
     if (const char* disabled = g_getenv("WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS"); disabled && strcmp(disabled, "0"))
         g_warning("Summit: the sandbox is off (WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS): web pages run with your rights");
