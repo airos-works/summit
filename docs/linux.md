@@ -1401,7 +1401,9 @@ label without the `&` of the label's shortcut (`Announce.cpp`).
 
 On GNOME a placeholder is no name: a new text field without a label of its own
 gets one with `NameField()` (`linux/gnome/Announce.h`), otherwise a screen
-reader says only "text".
+reader says only "text". A dialog names the field that starts with
+`adw_dialog_set_focus()` before it is shown; a field that takes the focus
+after that is not read.
 
 Checked on 23 December with Orca 50 on both shells, on X11 and on Wayland
 (GNOME's compositor, headless): Tab and the heading key go into and out of

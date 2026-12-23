@@ -101,8 +101,8 @@ struct ImportWindow : std::enable_shared_from_this<ImportWindow> {
             gtk_editable_set_text(entry, "");
         }), new std::shared_ptr<ImportWindow>(shared_from_this()), [](gpointer data, GClosure*) { delete static_cast<std::shared_ptr<ImportWindow>*>(data); },
             GConnectFlags(0));
+        adw_dialog_set_focus(ADW_DIALOG(ask), entry);
         adw_dialog_present(ADW_DIALOG(ask), GTK_WIDGET(dialog));
-        gtk_widget_grab_focus(entry);
     }
     void finished(const ImportJob::Report& report)
     {

@@ -160,9 +160,9 @@ void BrowserWindow::showDeviceTabs()
         g_signal_handlers_disconnect_by_data(self->search, self);
         g_idle_add_once([](gpointer data) { delete static_cast<TabsDialog*>(data); }, self);
     }), state);
-    adw_dialog_present(dialog, GTK_WIDGET(fWindow));
     if (browser().syncsTabs())
-        gtk_widget_grab_focus(state->search);
+        adw_dialog_set_focus(dialog, state->search);
+    adw_dialog_present(dialog, GTK_WIDGET(fWindow));
 }
 
 void BrowserWindow::appendSendToDevice(GMenu* menu, const std::string& url, const std::string& title)

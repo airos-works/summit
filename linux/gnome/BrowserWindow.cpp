@@ -3539,8 +3539,8 @@ void BrowserWindow::showNewBookmarkFolder(int64_t parent)
         if (!error.empty())
             self->toast(error);
     }), this);
+    adw_dialog_set_focus(ADW_DIALOG(dialog), entry);
     adw_dialog_present(ADW_DIALOG(dialog), fWindow);
-    gtk_widget_grab_focus(entry);
     gtk_editable_select_region(GTK_EDITABLE(entry), 0, -1);
 }
 
@@ -3569,8 +3569,8 @@ void BrowserWindow::showNewProfile()
         if (!error.empty())
             self->toast(error);
     }), this);
+    adw_dialog_set_focus(ADW_DIALOG(dialog), entry);
     adw_dialog_present(ADW_DIALOG(dialog), fWindow);
-    gtk_widget_grab_focus(entry);
 }
 
 void BrowserWindow::closeBlockElement(uint64_t session)
@@ -5051,10 +5051,10 @@ void BrowserWindow::showPasskeyPrompt(const summit::desktop::PasskeyPromptFields
         passkeys.confirm(fields.identifier, account);
     }), this);
     fPasskeyDialog = GTK_WIDGET(dialog);
-    adw_dialog_present(ADW_DIALOG(dialog), fWindow);
     if (pin)
-        gtk_widget_grab_focus(pin);
-    else if (glyph && fields.confirm.empty()) {
+        adw_dialog_set_focus(ADW_DIALOG(dialog), pin);
+    adw_dialog_present(ADW_DIALOG(dialog), fWindow);
+    if (!pin && glyph && fields.confirm.empty()) {
         // While the reader waits, Return must not reach Cancel.
         gtk_widget_set_focusable(glyph, TRUE);
         gtk_widget_grab_focus(glyph);
