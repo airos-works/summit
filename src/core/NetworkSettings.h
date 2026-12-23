@@ -126,8 +126,10 @@ std::string CheckProxyTimeZone(const ProxySettings&);
 // An extension's proxy.settings value (#329): Chrome's ({"mode": "direct" |
 // "system" | "fixed_servers", "rules": {...}}) or Firefox's ({"proxyType":
 // "none" | "system" | "manual" | "autoConfig" | "autoDetect", "http":
-// "host:port", ...}); PAC scripts and WPAD become mode "pac". nullopt for
-// what cannot be followed (nothing usable).
+// "host:port", ...}); PAC scripts and WPAD become mode "pac". nullopt leaves
+// Preferences' proxy in force: for what cannot be followed (nothing usable)
+// and for "system", which proxy.settings.get() answers while no extension has
+// set a proxy, so extensions put it back when they are done.
 std::optional<ProxySettings> ProxyFromExtension(const nlohmann::json&);
 // Windows' own proxy setting (Internet Settings' ProxyServer and
 // ProxyOverride): "host:port" for everything, or "http=…;https=…;socks=…";
