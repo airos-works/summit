@@ -1,5 +1,6 @@
 // Summit for GNOME: a browser window (BrowserWindow.h).
 #include "BrowserWindow.h"
+#include "Announce.h"
 #include "SlidePane.h"
 #include "ui/RemoteControlIcon.h"
 #include "Preferences.h"
@@ -1702,7 +1703,7 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
                 gtk_editable_set_position(GTK_EDITABLE(self->fAddress), -1);
                 self->fSettingAddress = false;
                 // The focus stays in the field, so nothing else tells a screen reader the row.
-                gtk_accessible_announce(GTK_ACCESSIBLE(self->fAddress), static_cast<const char*>(g_object_get_data(G_OBJECT(target), "summit-said")),
+                Announce(GTK_ACCESSIBLE(self->fAddress), static_cast<const char*>(g_object_get_data(G_OBJECT(target), "summit-said")),
                     GTK_ACCESSIBLE_ANNOUNCEMENT_PRIORITY_HIGH);
             } else {
                 gtk_list_box_unselect_all(list);
@@ -5381,7 +5382,7 @@ bool BrowserWindow::autoFillKey(guint keyval)
                 gtk_adjustment_clamp_page(adjustment, bounds.origin.y, bounds.origin.y + bounds.size.height);
         }
         // The focus stays in the page's field.
-        gtk_accessible_announce(GTK_ACCESSIBLE(fWindow), static_cast<const char*>(g_object_get_data(G_OBJECT(row), "summit-said")),
+        Announce(GTK_ACCESSIBLE(fWindow), static_cast<const char*>(g_object_get_data(G_OBJECT(row), "summit-said")),
             GTK_ACCESSIBLE_ANNOUNCEMENT_PRIORITY_HIGH);
         return true;
     }
@@ -6186,7 +6187,7 @@ void BrowserWindow::actionNotice(const std::string& text, std::vector<summit::de
         gtk_box_append(GTK_BOX(fActionNoticeButtons), button);
     }
     gtk_action_bar_set_revealed(GTK_ACTION_BAR(fActionNotice), TRUE);
-    gtk_accessible_announce(GTK_ACCESSIBLE(fWindow), text.c_str(), GTK_ACCESSIBLE_ANNOUNCEMENT_PRIORITY_MEDIUM);
+    Announce(GTK_ACCESSIBLE(fWindow), text.c_str(), GTK_ACCESSIBLE_ANNOUNCEMENT_PRIORITY_MEDIUM);
 }
 
 void BrowserWindow::dismissNotice(const std::string& text)

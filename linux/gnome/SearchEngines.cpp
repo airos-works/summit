@@ -2,6 +2,7 @@
 // page's own engine (OpenSearch), and searching one site from the address
 // field (#721, core/SiteSearch.h). The rules are the core's; the address
 // field's shared part is common/AddressField.cpp.
+#include "Announce.h"
 #include "BrowserWindow.h"
 #include "Preferences.h"
 
@@ -37,7 +38,7 @@ struct EngineDialog {
         if (!wrong.empty()) {
             gtk_label_set_text(GTK_LABEL(problem), wrong.c_str());
             gtk_widget_set_visible(problem, TRUE);
-            gtk_accessible_announce(GTK_ACCESSIBLE(problem), wrong.c_str(), GTK_ACCESSIBLE_ANNOUNCEMENT_PRIORITY_HIGH);
+            Announce(GTK_ACCESSIBLE(problem), wrong.c_str(), GTK_ACCESSIBLE_ANNOUNCEMENT_PRIORITY_HIGH);
             return;
         }
         browser().saveSoon();
@@ -387,7 +388,7 @@ void BrowserWindow::showSiteSearch()
         gtk_accessible_reset_property(GTK_ACCESSIBLE(fAddress), GTK_ACCESSIBLE_PROPERTY_LABEL);
     else {
         gtk_accessible_update_property(GTK_ACCESSIBLE(fAddress), GTK_ACCESSIBLE_PROPERTY_LABEL, label.c_str(), -1);
-        gtk_accessible_announce(GTK_ACCESSIBLE(fAddress), label.c_str(), GTK_ACCESSIBLE_ANNOUNCEMENT_PRIORITY_MEDIUM);
+        Announce(GTK_ACCESSIBLE(fAddress), label.c_str(), GTK_ACCESSIBLE_ANNOUNCEMENT_PRIORITY_MEDIUM);
     }
 }
 
