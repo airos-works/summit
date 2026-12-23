@@ -28020,7 +28020,7 @@ index 0000000000000000000000000000000000000000..48e19a5957df4c1ae60378dd9a84cbe4
 +/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
 +enum USBTransferStatus { "ok", "stall", "babble" };
 diff --git a/Source/WebCore/PlatformHaiku.cmake b/Source/WebCore/PlatformHaiku.cmake
-index b6c24e619a3f0a8db081578e9fe7fbc8524e30b7..1f7f5f648afd3396703cd79e2a972f2adb411023 100644
+index b6c24e619a3f0a8db081578e9fe7fbc8524e30b7..4052c681311e3fa8e93931249f3026d47e88015d 100644
 --- a/Source/WebCore/PlatformHaiku.cmake
 +++ b/Source/WebCore/PlatformHaiku.cmake
 @@ -1,26 +1,261 @@
@@ -28494,7 +28494,7 @@ index b6c24e619a3f0a8db081578e9fe7fbc8524e30b7..1f7f5f648afd3396703cd79e2a972f2a
    textencoding
    translation
    ${WEBP_LIBRARIES}
-@@ -63,6 +473,246 @@ list(APPEND WebCore_SYSTEM_INCLUDE_DIRECTORIES
+@@ -63,6 +473,247 @@ list(APPEND WebCore_SYSTEM_INCLUDE_DIRECTORIES
    ${SQLITE_INCLUDE_DIR}
    ${WEBP_INCLUDE_DIRS}
    ${ZLIB_INCLUDE_DIRS}
@@ -28671,6 +28671,7 @@ index b6c24e619a3f0a8db081578e9fe7fbc8524e30b7..1f7f5f648afd3396703cd79e2a972f2a
 +
 +
 +    list(APPEND WebCore_PRIVATE_FRAMEWORK_HEADERS
++        platform/graphics/haiku/CoordinatedPlatformLayerBufferVideoPlanesHaiku.h
 +        platform/graphics/haiku/PlatformDisplayHaiku.h
 +    )
 +
@@ -69683,10 +69684,10 @@ index 0000000000000000000000000000000000000000..77289f74b34c5d6b8502f739b918054d
 +#endif
 diff --git a/Source/WebCore/platform/graphics/haiku/CoordinatedPlatformLayerBufferPlanesHaiku.h b/Source/WebCore/platform/graphics/haiku/CoordinatedPlatformLayerBufferPlanesHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..8554e8af96db1724051feb847b744d2c53ca0630
+index 0000000000000000000000000000000000000000..b68edc43ce58eeff9c2d0ed442b34410df546062
 --- /dev/null
 +++ b/Source/WebCore/platform/graphics/haiku/CoordinatedPlatformLayerBufferPlanesHaiku.h
-@@ -0,0 +1,130 @@
+@@ -0,0 +1,99 @@
 +/*
 + * Copyright (C) 2026 Haiku, Inc. All rights reserved.
 + *
@@ -69716,9 +69717,7 @@ index 0000000000000000000000000000000000000000..8554e8af96db1724051feb847b744d2c
 +
 +#if USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER) && USE(SKIA)
 +
-+#include "BitmapTexturePool.h"
-+#include "CoordinatedPlatformLayerBuffer.h"
-+#include "CoordinatedPlatformLayerBufferYUV.h"
++#include "CoordinatedPlatformLayerBufferVideoPlanesHaiku.h"
 +#include "MediaDecoderSelectionHaiku.h"
 +#include "TextureMapper.h"
 +
@@ -69733,16 +69732,11 @@ index 0000000000000000000000000000000000000000..8554e8af96db1724051feb847b744d2c
 +// and converts to RGB as it draws. That is a third of the bytes an RGB
 +// picture would upload and no conversion on the CPU, which on the Pi matters
 +// twice: the firmware's decoder slows the ARM's memory down while it works.
-+// NVDEC's pictures are NV12: the luma plane and one of Cb and Cr in pairs,
-+// which goes into a two-channel texture (GL_RG). A context without RG
-+// textures (OpenGL ES 2 without EXT_texture_rg) gets the pairs split into
-+// two planes on the CPU instead.
-+class CoordinatedPlatformLayerBufferPlanesHaiku final : public CoordinatedPlatformLayerBuffer {
++// NVDEC's pictures are NV12: the luma plane and one of Cb and Cr in pairs.
++class CoordinatedPlatformLayerBufferPlanesHaiku final : public CoordinatedPlatformLayerBufferVideoPlanesHaiku {
 +public:
 +    CoordinatedPlatformLayerBufferPlanesHaiku(sk_sp<SkData>&& planes, const AddOnVideoDecoderHaiku::I420Layout& layout)
-+        // Not a native image: a compositor in the GPU process looks for those
-+        // (RemoteCompositorProxyHaiku::readContents()).
-+        : CoordinatedPlatformLayerBuffer(Type::Video, IntSize(layout.width, layout.height), { }, nullptr)
++        : CoordinatedPlatformLayerBufferVideoPlanesHaiku(IntSize(layout.width, layout.height))
 +        , m_planes(WTF::move(planes))
 +        , m_layout(layout)
 +    {
@@ -69761,49 +69755,25 @@ index 0000000000000000000000000000000000000000..8554e8af96db1724051feb847b744d2c
 +            m_buffer->paintToTextureMapper(textureMapper, targetRect, modelViewMatrix, opacity);
 +    }
 +
++    std::optional<VideoPlanesHaiku> planesHaiku() const final
++    {
++        if (!m_planes)
++            return std::nullopt;
++        auto* bytes = static_cast<const uint8_t*>(m_planes->data());
++        VideoPlanesHaiku picture { m_size, m_layout.nv12, m_layout.bt709(), { } };
++        picture.planes[0] = { bytes, m_layout.lumaRowBytes };
++        for (unsigned plane = 1; plane < picture.planeCount(); ++plane)
++            picture.planes[plane] = { bytes + m_layout.chromaOffset(plane), m_layout.chromaRowBytes() };
++        return picture;
++    }
++
 +private:
 +    void uploadPlanes()
 +    {
-+        if (!m_buffer && m_planes) {
-+            auto* bytes = static_cast<const uint8_t*>(m_planes->data());
-+            IntSize chromaSize((m_layout.width + 1) / 2, (m_layout.height + 1) / 2);
-+            Vector<RefPtr<BitmapTexture>, 4> textures;
-+            auto& pool = BitmapTexturePool::singleton();
-+            auto upload = [&](const uint8_t* plane, const IntSize& size, size_t rowBytes, BitmapTexture::Flags flag = BitmapTexture::Flags::SingleChannel) {
-+                Ref texture = pool.acquireTexture(size, flag);
-+                texture->updateContents(plane, IntRect({ }, size), { }, rowBytes, PixelFormat::RGBA8);
-+                textures.append(WTF::move(texture));
-+            };
-+            auto colorSpace = m_layout.bt709() ? CoordinatedPlatformLayerBufferYUV::YuvToRgbColorSpace::Bt709 : CoordinatedPlatformLayerBufferYUV::YuvToRgbColorSpace::Bt601;
-+            upload(bytes, m_size, m_layout.lumaRowBytes);
-+            if (m_layout.nv12 && BitmapTexture::supportsTwoChannelHaiku()) {
-+                upload(bytes + m_layout.chromaOffset(1), chromaSize, m_layout.chromaRowBytes(), BitmapTexture::Flags::TwoChannel);
-+                m_buffer = CoordinatedPlatformLayerBufferYUV::create(CoordinatedPlatformLayerBufferYUV::Format::NV12, 2, WTF::move(textures),
-+                    { 0, 1, 0, 0 }, { 0, 0, 0, 0 }, colorSpace, CoordinatedPlatformLayerBufferYUV::TransferFunction::Bt709, m_size, m_flags, nullptr);
-+            } else {
-+                if (m_layout.nv12) {
-+                    size_t chromaRowBytes = chromaSize.width();
-+                    size_t chromaBytes = chromaRowBytes * chromaSize.height();
-+                    Vector<uint8_t> split(chromaBytes * 2);
-+                    const uint8_t* pairs = bytes + m_layout.chromaOffset(1);
-+                    for (int row = 0; row < chromaSize.height(); ++row) {
-+                        const uint8_t* from = pairs + row * m_layout.chromaRowBytes();
-+                        uint8_t* cb = split.mutableSpan().data() + row * chromaRowBytes;
-+                        uint8_t* cr = cb + chromaBytes;
-+                        for (int x = 0; x < chromaSize.width(); ++x) {
-+                            cb[x] = from[2 * x];
-+                            cr[x] = from[2 * x + 1];
-+                        }
-+                    }
-+                    upload(split.span().data(), chromaSize, chromaRowBytes);
-+                    upload(split.span().data() + chromaBytes, chromaSize, chromaRowBytes);
-+                } else {
-+                    upload(bytes + m_layout.chromaOffset(1), chromaSize, m_layout.chromaRowBytes());
-+                    upload(bytes + m_layout.chromaOffset(2), chromaSize, m_layout.chromaRowBytes());
-+                }
-+                m_buffer = CoordinatedPlatformLayerBufferYUV::create(CoordinatedPlatformLayerBufferYUV::Format::YUV420, 3, WTF::move(textures),
-+                    { 0, 1, 2, 0 }, { 0, 0, 0, 0 }, colorSpace, CoordinatedPlatformLayerBufferYUV::TransferFunction::Bt709, m_size, m_flags, nullptr);
-+            }
++        if (m_buffer)
++            return;
++        if (auto picture = planesHaiku()) {
++            m_buffer = upload(*picture, m_flags);
 +            // The decoder may use the memory for another picture.
 +            m_planes = nullptr;
 +        }
@@ -69819,10 +69789,10 @@ index 0000000000000000000000000000000000000000..8554e8af96db1724051feb847b744d2c
 +#endif // USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER) && USE(SKIA)
 diff --git a/Source/WebCore/platform/graphics/haiku/CoordinatedPlatformLayerBufferVideoFrameHaiku.h b/Source/WebCore/platform/graphics/haiku/CoordinatedPlatformLayerBufferVideoFrameHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..bd6a871548934c3a3fa5e017fe6c5d41c0b845fa
+index 0000000000000000000000000000000000000000..e65f46261bca3b7c73ff39bafbac54fe20f263fd
 --- /dev/null
 +++ b/Source/WebCore/platform/graphics/haiku/CoordinatedPlatformLayerBufferVideoFrameHaiku.h
-@@ -0,0 +1,81 @@
+@@ -0,0 +1,76 @@
 +/*
 + * Copyright (C) 2026 Summit contributors.
 + *
@@ -69844,9 +69814,7 @@ index 0000000000000000000000000000000000000000..bd6a871548934c3a3fa5e017fe6c5d41
 +
 +#if ENABLE(VIDEO) && USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER) && USE(SKIA)
 +
-+#include "BitmapTexturePool.h"
-+#include "CoordinatedPlatformLayerBuffer.h"
-+#include "CoordinatedPlatformLayerBufferYUV.h"
++#include "CoordinatedPlatformLayerBufferVideoPlanesHaiku.h"
 +#include "TextureMapper.h"
 +#include "VideoFrameHaiku.h"
 +
@@ -69855,10 +69823,10 @@ index 0000000000000000000000000000000000000000..bd6a871548934c3a3fa5e017fe6c5d41
 +// An I420 video frame (camera, screen or WebRTC picture) for the compositor:
 +// three single-channel textures it converts to RGB as it draws, as for the
 +// Raspberry Pi's decoder (CoordinatedPlatformLayerBufferPlanesHaiku).
-+class CoordinatedPlatformLayerBufferVideoFrameHaiku final : public CoordinatedPlatformLayerBuffer {
++class CoordinatedPlatformLayerBufferVideoFrameHaiku final : public CoordinatedPlatformLayerBufferVideoPlanesHaiku {
 +public:
 +    explicit CoordinatedPlatformLayerBufferVideoFrameHaiku(Ref<VideoFrameHaiku>&& frame)
-+        : CoordinatedPlatformLayerBuffer(Type::Video, frame->size(), { }, nullptr)
++        : CoordinatedPlatformLayerBufferVideoPlanesHaiku(frame->size())
 +        , m_frame(WTF::move(frame))
 +    {
 +        ASSERT(m_frame->format() == VideoFrameHaiku::Format::I420);
@@ -69867,30 +69835,27 @@ index 0000000000000000000000000000000000000000..bd6a871548934c3a3fa5e017fe6c5d41
 +    // I420 has no alpha (see CoordinatedPlatformLayerBufferPlanesHaiku).
 +    bool coversTargetOpaquelyHaiku() final { return (m_frame || m_buffer) && !m_flags.contains(TextureMapperFlags::ShouldBlend); }
 +
++    std::optional<VideoPlanesHaiku> planesHaiku() const final
++    {
++        if (!m_frame)
++            return std::nullopt;
++        auto& colorSpace = m_frame->colorSpace();
++        bool bt709 = m_size.height() >= 720;
++        if (colorSpace.matrix)
++            bt709 = *colorSpace.matrix == PlatformVideoMatrixCoefficients::Bt709;
++        VideoPlanesHaiku picture { m_size, false, bt709, { } };
++        for (unsigned plane = 0; plane < 3; ++plane)
++            picture.planes[plane] = { m_frame->plane(plane).data, m_frame->plane(plane).stride };
++        return picture;
++    }
++
 +    void paintToTextureMapper(TextureMapper& textureMapper, const FloatRect& targetRect, const TransformationMatrix& modelViewMatrix, float opacity) final
 +    {
-+        if (!m_buffer && m_frame) {
-+            IntSize chromaSize((m_size.width() + 1) / 2, (m_size.height() + 1) / 2);
-+            Vector<RefPtr<BitmapTexture>, 4> textures;
-+            auto& pool = BitmapTexturePool::singleton();
-+            auto upload = [&](const VideoFrameHaiku::Plane& plane, const IntSize& size) {
-+                Ref texture = pool.acquireTexture(size, BitmapTexture::Flags::SingleChannel);
-+                texture->updateContents(plane.data, IntRect({ }, size), { }, plane.stride, PixelFormat::RGBA8);
-+                textures.append(WTF::move(texture));
-+            };
-+            upload(m_frame->plane(0), m_size);
-+            upload(m_frame->plane(1), chromaSize);
-+            upload(m_frame->plane(2), chromaSize);
-+
-+            auto& colorSpace = m_frame->colorSpace();
-+            bool bt709 = m_size.height() >= 720;
-+            if (colorSpace.matrix)
-+                bt709 = *colorSpace.matrix == PlatformVideoMatrixCoefficients::Bt709;
-+            m_buffer = CoordinatedPlatformLayerBufferYUV::create(CoordinatedPlatformLayerBufferYUV::Format::YUV420, 3, WTF::move(textures),
-+                { 0, 1, 2, 0 }, { 0, 0, 0, 0 },
-+                bt709 ? CoordinatedPlatformLayerBufferYUV::YuvToRgbColorSpace::Bt709 : CoordinatedPlatformLayerBufferYUV::YuvToRgbColorSpace::Bt601,
-+                CoordinatedPlatformLayerBufferYUV::TransferFunction::Bt709, m_size, m_flags, nullptr);
-+            m_frame = nullptr;
++        if (!m_buffer) {
++            if (auto picture = planesHaiku()) {
++                m_buffer = upload(*picture, m_flags);
++                m_frame = nullptr;
++            }
 +        }
 +        if (m_buffer)
 +            m_buffer->paintToTextureMapper(textureMapper, targetRect, modelViewMatrix, opacity);
@@ -69904,6 +69869,87 @@ index 0000000000000000000000000000000000000000..bd6a871548934c3a3fa5e017fe6c5d41
 +} // namespace WebCore
 +
 +#endif
+diff --git a/Source/WebCore/platform/graphics/haiku/CoordinatedPlatformLayerBufferVideoPlanesHaiku.h b/Source/WebCore/platform/graphics/haiku/CoordinatedPlatformLayerBufferVideoPlanesHaiku.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..617bafe2820a84b3800dc81b71ebad1d7e4f1370
+--- /dev/null
++++ b/Source/WebCore/platform/graphics/haiku/CoordinatedPlatformLayerBufferVideoPlanesHaiku.h
+@@ -0,0 +1,75 @@
++/* Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause */
++#pragma once
++
++#if USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER)
++
++#include "CoordinatedPlatformLayerBuffer.h"
++#include <array>
++#include <optional>
++
++namespace WebCore {
++
++// A video picture as planes of eight-bit samples in memory, 4:2:0 and limited
++// range: I420 (three planes), or NV12 (luma, and Cb and Cr in pairs).
++struct VideoPlanesHaiku {
++    struct Plane {
++        const uint8_t* data { nullptr };
++        size_t rowBytes { 0 };
++    };
++
++    IntSize size;
++    bool nv12 { false };
++    bool bt709 { false };
++    std::array<Plane, 3> planes { };
++
++    static constexpr int maximumSide = 8192;
++    bool hasValidSize() const { return !size.isEmpty() && size.width() <= maximumSide && size.height() <= maximumSide; }
++    unsigned planeCount() const { return nv12 ? 2 : 3; }
++    IntSize chromaSize() const { return { (size.width() + 1) / 2, (size.height() + 1) / 2 }; }
++    // What the samples of a row take, and the rows, for a valid size.
++    size_t packedRowBytes(unsigned plane) const { return plane ? static_cast<size_t>(chromaSize().width()) * (nv12 ? 2 : 1) : size.width(); }
++    size_t rows(unsigned plane) const { return plane ? chromaSize().height() : size.height(); }
++    size_t packedBytes() const
++    {
++        size_t bytes = 0;
++        for (unsigned plane = 0; plane < planeCount(); ++plane)
++            bytes += packedRowBytes(plane) * rows(plane);
++        return bytes;
++    }
++    // Points the planes at packedBytes() bytes, one plane after another
++    // without gaps between the rows.
++    void setPackedData(const uint8_t* data)
++    {
++        for (unsigned plane = 0; plane < planeCount(); ++plane) {
++            planes[plane] = { data, packedRowBytes(plane) };
++            data += packedRowBytes(plane) * rows(plane);
++        }
++    }
++};
++
++// A video's picture that comes as planes: a decoder's
++// (CoordinatedPlatformLayerBufferPlanesHaiku) or a camera's and WebRTC's
++// (CoordinatedPlatformLayerBufferVideoFrameHaiku).
++class CoordinatedPlatformLayerBufferVideoPlanesHaiku : public CoordinatedPlatformLayerBuffer {
++public:
++    // The picture, until it was uploaded here: a compositor in the GPU
++    // process is sent the planes instead (#475 step 5).
++    virtual std::optional<VideoPlanesHaiku> planesHaiku() const = 0;
++
++    // Uploads the planes into textures of the current context, which convert
++    // to RGB as they are drawn; they are not used after that. The same for
++    // every compositor (CoordinatedPlatformLayerBufferYUV.cpp).
++    static std::unique_ptr<CoordinatedPlatformLayerBuffer> upload(const VideoPlanesHaiku&, OptionSet<TextureMapperFlags>);
++
++protected:
++    explicit CoordinatedPlatformLayerBufferVideoPlanesHaiku(const IntSize& size)
++        : CoordinatedPlatformLayerBuffer(Type::Video, size, { }, nullptr)
++    {
++    }
++};
++
++} // namespace WebCore
++
++SPECIALIZE_TYPE_TRAITS_COORDINATED_PLATFORM_LAYER_BUFFER_TYPE(CoordinatedPlatformLayerBufferVideoPlanesHaiku, Type::Video)
++
++#endif // USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER)
 diff --git a/Source/WebCore/platform/graphics/haiku/DashManifestHaiku.cpp b/Source/WebCore/platform/graphics/haiku/DashManifestHaiku.cpp
 new file mode 100644
 index 0000000000000000000000000000000000000000..b2dc14fd7024b299bc318d73930be739a1122c39
@@ -101989,10 +102035,10 @@ index 45242ec5ed899dd9f9422061261f78a1bcd611eb..1cfd561ef163c9dc28589bde2090b664
      unsigned m_textureID { 0 };
 diff --git a/Source/WebCore/platform/graphics/texmap/coordinated/CoordinatedPlatformLayerBufferYUV.cpp b/Source/WebCore/platform/graphics/texmap/coordinated/CoordinatedPlatformLayerBufferYUV.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..df26c74cc2bd9ea663b1525a5912ca21ecd3b4d4
+index 0000000000000000000000000000000000000000..0c602cf255e511afdfbb7cb79afe8f7971624e67
 --- /dev/null
 +++ b/Source/WebCore/platform/graphics/texmap/coordinated/CoordinatedPlatformLayerBufferYUV.cpp
-@@ -0,0 +1,154 @@
+@@ -0,0 +1,208 @@
 +/*
 + * Copyright (C) 2015, 2024 Igalia S.L.
 + *
@@ -102025,6 +102071,9 @@ index 0000000000000000000000000000000000000000..df26c74cc2bd9ea663b1525a5912ca21
 +#include "BitmapTexturePool.h"
 +#include "PlatformDisplay.h"
 +#include "TextureMapper.h"
++#if PLATFORM(HAIKU)
++#include "CoordinatedPlatformLayerBufferVideoPlanesHaiku.h"
++#endif
 +
 +namespace WebCore {
 +
@@ -102065,6 +102114,57 @@ index 0000000000000000000000000000000000000000..df26c74cc2bd9ea663b1525a5912ca21
 +}
 +
 +CoordinatedPlatformLayerBufferYUV::~CoordinatedPlatformLayerBufferYUV() = default;
++
++#if PLATFORM(HAIKU)
++// NV12's pairs go into a two-channel texture (GL_RG). A context without RG
++// textures (OpenGL ES 2 without EXT_texture_rg) gets the pairs split into two
++// planes on the CPU instead.
++std::unique_ptr<CoordinatedPlatformLayerBuffer> CoordinatedPlatformLayerBufferVideoPlanesHaiku::upload(const VideoPlanesHaiku& picture, OptionSet<TextureMapperFlags> flags)
++{
++    const IntSize chromaSize = picture.chromaSize();
++    Vector<RefPtr<BitmapTexture>, 4> textures;
++    auto& pool = BitmapTexturePool::singleton();
++    auto upload = [&](const uint8_t* plane, const IntSize& size, size_t rowBytes, BitmapTexture::Flags flag = BitmapTexture::Flags::SingleChannel) {
++        Ref texture = pool.acquireTexture(size, flag);
++        texture->updateContents(plane, IntRect({ }, size), { }, rowBytes, PixelFormat::RGBA8);
++        textures.append(WTF::move(texture));
++    };
++    auto colorSpace = picture.bt709 ? CoordinatedPlatformLayerBufferYUV::YuvToRgbColorSpace::Bt709 : CoordinatedPlatformLayerBufferYUV::YuvToRgbColorSpace::Bt601;
++    const auto& planes = picture.planes;
++    upload(planes[0].data, picture.size, planes[0].rowBytes);
++
++    std::unique_ptr<CoordinatedPlatformLayerBufferYUV> buffer;
++    if (picture.nv12 && BitmapTexture::supportsTwoChannelHaiku()) {
++        upload(planes[1].data, chromaSize, planes[1].rowBytes, BitmapTexture::Flags::TwoChannel);
++        buffer = CoordinatedPlatformLayerBufferYUV::create(CoordinatedPlatformLayerBufferYUV::Format::NV12, 2, WTF::move(textures),
++            { 0, 1, 0, 0 }, { 0, 0, 0, 0 }, colorSpace, CoordinatedPlatformLayerBufferYUV::TransferFunction::Bt709, picture.size, flags, nullptr);
++    } else {
++        if (picture.nv12) {
++            size_t chromaRowBytes = chromaSize.width();
++            size_t chromaBytes = chromaRowBytes * chromaSize.height();
++            Vector<uint8_t> split(chromaBytes * 2);
++            for (int row = 0; row < chromaSize.height(); ++row) {
++                const uint8_t* from = planes[1].data + row * planes[1].rowBytes;
++                uint8_t* cb = split.mutableSpan().data() + row * chromaRowBytes;
++                uint8_t* cr = cb + chromaBytes;
++                for (int x = 0; x < chromaSize.width(); ++x) {
++                    cb[x] = from[2 * x];
++                    cr[x] = from[2 * x + 1];
++                }
++            }
++            upload(split.span().data(), chromaSize, chromaRowBytes);
++            upload(split.span().data() + chromaBytes, chromaSize, chromaRowBytes);
++        } else {
++            upload(planes[1].data, chromaSize, planes[1].rowBytes);
++            upload(planes[2].data, chromaSize, planes[2].rowBytes);
++        }
++        buffer = CoordinatedPlatformLayerBufferYUV::create(CoordinatedPlatformLayerBufferYUV::Format::YUV420, 3, WTF::move(textures),
++            { 0, 1, 2, 0 }, { 0, 0, 0, 0 }, colorSpace, CoordinatedPlatformLayerBufferYUV::TransferFunction::Bt709, picture.size, flags, nullptr);
++    }
++    buffer->m_isOpaquePictureHaiku = true;
++    return buffer;
++}
++#endif
 +
 +void CoordinatedPlatformLayerBufferYUV::paintToTextureMapper(TextureMapper& textureMapper, const FloatRect& targetRect, const TransformationMatrix& modelViewMatrix, float opacity)
 +{
@@ -102149,10 +102249,10 @@ index 0000000000000000000000000000000000000000..df26c74cc2bd9ea663b1525a5912ca21
 +#endif // USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER)
 diff --git a/Source/WebCore/platform/graphics/texmap/coordinated/CoordinatedPlatformLayerBufferYUV.h b/Source/WebCore/platform/graphics/texmap/coordinated/CoordinatedPlatformLayerBufferYUV.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..684281a320d85cb0e0388f43e5a660d0fa50a09f
+index 0000000000000000000000000000000000000000..6cb2ee02a37e2ea678b64a1bcbc1f2a52a8a4a44
 --- /dev/null
 +++ b/Source/WebCore/platform/graphics/texmap/coordinated/CoordinatedPlatformLayerBufferYUV.h
-@@ -0,0 +1,64 @@
+@@ -0,0 +1,70 @@
 +/*
 + * Copyright (C) 2015, 2024 Igalia S.L.
 + *
@@ -102201,6 +102301,12 @@ index 0000000000000000000000000000000000000000..684281a320d85cb0e0388f43e5a660d0
 +
 +private:
 +    void paintToTextureMapper(TextureMapper&, const FloatRect&, const TransformationMatrix& modelViewMatrix = TransformationMatrix(), float opacity = 1.0) override;
++#if PLATFORM(HAIKU)
++    friend class CoordinatedPlatformLayerBufferVideoPlanesHaiku;
++    // Pictures of CoordinatedPlatformLayerBufferVideoPlanesHaiku have no alpha.
++    bool coversTargetOpaquelyHaiku() override { return m_isOpaquePictureHaiku && !m_flags.contains(TextureMapperFlags::ShouldBlend); }
++    bool m_isOpaquePictureHaiku { false };
++#endif
 +
 +    Format m_format { Format::AYUV };
 +    unsigned m_planeCount { 0 };
@@ -147943,10 +148049,10 @@ index 62f5f4a92f6f4bda7121828b57d4423beedf32d9..0adcddbeb2ae342576e0f5fbbcc3eb90
  void GPUProcess::stopRunLoop()
 diff --git a/Source/WebKit/GPUProcess/graphics/RemoteCompositorHaiku.cpp b/Source/WebKit/GPUProcess/graphics/RemoteCompositorHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..1344dbfdcb89bd9f0e8ce74a0caae7fd7ccef55a
+index 0000000000000000000000000000000000000000..65f175c93bcebdb409c3f1360f89d761ecae8ea6
 --- /dev/null
 +++ b/Source/WebKit/GPUProcess/graphics/RemoteCompositorHaiku.cpp
-@@ -0,0 +1,831 @@
+@@ -0,0 +1,869 @@
 +/* Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#include "config.h"
 +#include "RemoteCompositorHaiku.h"
@@ -147965,6 +148071,7 @@ index 0000000000000000000000000000000000000000..1344dbfdcb89bd9f0e8ce74a0caae7fd
 +#include <WebCore/CoordinatedBackingStore.h>
 +#include <WebCore/CoordinatedPlatformLayer.h>
 +#include <WebCore/CoordinatedPlatformLayerBufferNativeImage.h>
++#include <WebCore/CoordinatedPlatformLayerBufferVideoPlanesHaiku.h>
 +#include <WebCore/CoordinatedTileBuffer.h>
 +#include <WebCore/Damage.h>
 +#include <WebCore/FloatRoundedRect.h>
@@ -148181,6 +148288,7 @@ index 0000000000000000000000000000000000000000..1344dbfdcb89bd9f0e8ce74a0caae7fd
 +    for (auto& target : m_targets.values())
 +        destroyTargetObjects(*target);
 +    m_targets.clear();
++    m_videoMemory = nullptr;
 +    m_textureMapper = nullptr;
 +    m_context = nullptr;
 +    m_connection->invalidate();
@@ -148433,7 +148541,7 @@ index 0000000000000000000000000000000000000000..1344dbfdcb89bd9f0e8ce74a0caae7fd
 +    for (uint64_t i = 0; i < *contentsCount; ++i) {
 +        auto owner = decoder.decode<PlatformLayerIdentifier>();
 +        auto kind = decoder.decode<uint8_t>();
-+        if (!owner || !kind || *kind > 3)
++        if (!owner || !kind || *kind > 4)
 +            REJECT_FRAME();
 +        if (!*kind) {
 +            m_contents.remove(*owner);
@@ -148464,6 +148572,32 @@ index 0000000000000000000000000000000000000000..1344dbfdcb89bd9f0e8ce74a0caae7fd
 +                handles.contentsLayers.append(it != m_contents.end() ? it->value.get() : nullptr);
 +                continue;
 +            }
++            handles.contentsLayers.append(buffer.get());
++            m_contents.set(*owner, WTF::move(buffer));
++            continue;
++        }
++        if (*kind == 4) {
++            // A video picture's planes. Only its size, its format and where
++            // it starts come from the web process; the rest follows from
++            // those. It may write the memory at any time, which changes what
++            // is seen and nothing else. Uploaded now: see m_videoMemory.
++            VideoPlanesHaiku picture;
++            auto size = decoder.decode<IntSize>();
++            auto nv12 = decoder.decode<bool>();
++            auto bt709 = decoder.decode<bool>();
++            auto offset = decoder.decode<uint64_t>();
++            if (!size || !nv12 || !bt709 || !offset || !m_videoMemory)
++                REJECT_FRAME();
++            picture.size = *size;
++            picture.nv12 = *nv12;
++            picture.bt709 = *bt709;
++            if (!picture.hasValidSize())
++                REJECT_FRAME();
++            auto memory = m_videoMemory->span();
++            if (*offset > memory.size() || picture.packedBytes() > memory.size() - *offset)
++                REJECT_FRAME();
++            picture.setPackedData(memory.subspan(*offset).data());
++            auto buffer = CoordinatedPlatformLayerBufferVideoPlanesHaiku::upload(picture, { });
 +            handles.contentsLayers.append(buffer.get());
 +            m_contents.set(*owner, WTF::move(buffer));
 +            continue;
@@ -148629,13 +148763,23 @@ index 0000000000000000000000000000000000000000..1344dbfdcb89bd9f0e8ce74a0caae7fd
 +    return transforms;
 +}
 +
-+void RemoteCompositorHaiku::composite(uint64_t targetID, IntSize viewportSize, float deviceScaleFactor, Color clearColor, uint8_t options, Vector<uint8_t>&& scene, uint64_t commitCount, Vector<uint8_t>&& commits, std::optional<SharedMemory::Handle>&& pixelsHandle, CompletionHandler<void(bool, uint64_t, bool, uint64_t, Vector<IntRect>&&, AnimatedTransforms&&)>&& completionHandler)
++void RemoteCompositorHaiku::composite(uint64_t targetID, IntSize viewportSize, float deviceScaleFactor, Color clearColor, uint8_t options, Vector<uint8_t>&& scene, uint64_t commitCount, Vector<uint8_t>&& commits, std::optional<SharedMemory::Handle>&& pixelsHandle, std::optional<SharedMemory::Handle>&& videoHandle, CompletionHandler<void(bool, uint64_t, bool, uint64_t, Vector<IntRect>&&, AnimatedTransforms&&)>&& completionHandler)
 +{
 +    auto startedAt = MonotonicTime::now();
 +    auto* target = m_targets.get(targetID);
 +    if (!target || !(deviceScaleFactor > 0 && deviceScaleFactor <= 16))
 +        WTFLogAlways("Summit GPU compositor: refused a frame for target %llu (%s), scale %.2f", static_cast<unsigned long long>(targetID), target ? "known" : "unknown", deviceScaleFactor);
 +    MESSAGE_CHECK_COMPLETION(target && deviceScaleFactor > 0 && deviceScaleFactor <= 16, completionHandler(false, 0, false, 0, { }, { }));
++    // Also for a frame that is not drawn: the web process sends it once.
++    if (options & RemoteCompositeReleasesVideoMemory)
++        m_videoMemory = nullptr;
++    if (videoHandle) {
++        m_videoMemory = SharedMemory::map(WTF::move(*videoHandle), SharedMemory::Protection::ReadOnly);
++        if (!m_videoMemory)
++            WTFLogAlways("Summit GPU compositor: refused a frame whose video memory did not map");
++        MESSAGE_CHECK_COMPLETION(m_videoMemory, completionHandler(false, 0, false, 0, { }, { }));
++    }
++
 +    if (!m_context || !m_context->makeContextCurrent())
 +        return completionHandler(false, 0, false, 0, { }, { });
 +
@@ -148780,10 +148924,10 @@ index 0000000000000000000000000000000000000000..1344dbfdcb89bd9f0e8ce74a0caae7fd
 +#endif // ENABLE(GPU_PROCESS) && USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER) && USE(SUMMIT)
 diff --git a/Source/WebKit/GPUProcess/graphics/RemoteCompositorHaiku.h b/Source/WebKit/GPUProcess/graphics/RemoteCompositorHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..8f15c3e29aed028e6271cacd8180a997e101082d
+index 0000000000000000000000000000000000000000..c4f0660e54c73ba969790a790759fac108c872f9
 --- /dev/null
 +++ b/Source/WebKit/GPUProcess/graphics/RemoteCompositorHaiku.h
-@@ -0,0 +1,136 @@
+@@ -0,0 +1,140 @@
 +/* Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#pragma once
 +
@@ -148865,7 +149009,7 @@ index 0000000000000000000000000000000000000000..8f15c3e29aed028e6271cacd8180a997
 +    void createTarget(uint64_t targetID, WebCore::IntSize, int32_t area, uint32_t bytesPerRow, CompletionHandler<void(bool)>&&);
 +    void destroyTarget(uint64_t targetID);
 +    using AnimatedTransforms = Vector<std::pair<WebCore::PlatformLayerIdentifier, WebCore::TransformationMatrix>>;
-+    void composite(uint64_t targetID, WebCore::IntSize viewportSize, float deviceScaleFactor, WebCore::Color clearColor, uint8_t options, Vector<uint8_t>&& scene, uint64_t commitCount, Vector<uint8_t>&& commits, std::optional<WebCore::SharedMemory::Handle>&& pixels, CompletionHandler<void(bool, uint64_t, bool, uint64_t, Vector<WebCore::IntRect>&&, AnimatedTransforms&&)>&&);
++    void composite(uint64_t targetID, WebCore::IntSize viewportSize, float deviceScaleFactor, WebCore::Color clearColor, uint8_t options, Vector<uint8_t>&& scene, uint64_t commitCount, Vector<uint8_t>&& commits, std::optional<WebCore::SharedMemory::Handle>&& pixels, std::optional<WebCore::SharedMemory::Handle>&& videoMemory, CompletionHandler<void(bool, uint64_t, bool, uint64_t, Vector<WebCore::IntRect>&&, AnimatedTransforms&&)>&&);
 +    void setDirectPresentTarget(int32_t area);
 +    // Answers once the copy of a frame presented directly is in the screen.
 +    void waitForDirectCopy(uint64_t presentSequence, CompletionHandler<void()>&&);
@@ -148896,6 +149040,10 @@ index 0000000000000000000000000000000000000000..8f15c3e29aed028e6271cacd8180a997
 +    HashMap<WebCore::PlatformLayerIdentifier, RefPtr<WebCore::CoordinatedBackingStore>> m_backingStores;
 +    HashMap<WebCore::PlatformLayerIdentifier, std::unique_ptr<WebCore::CoordinatedPlatformLayerBuffer>> m_contents;
 +    HashMap<uint64_t, std::unique_ptr<Target>> m_targets;
++    // Where the web process puts the planes of video pictures. It writes the
++    // next ones there once a frame is answered: nothing may point into it
++    // after that.
++    RefPtr<WebCore::SharedMemory> m_videoMemory;
 +    const uint64_t m_webProcessID;
 +    const int32_t m_webProcessTeam;
 +
@@ -148922,7 +149070,7 @@ index 0000000000000000000000000000000000000000..8f15c3e29aed028e6271cacd8180a997
 +#endif // ENABLE(GPU_PROCESS) && USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER) && USE(SUMMIT)
 diff --git a/Source/WebKit/GPUProcess/graphics/RemoteCompositorHaiku.messages.in b/Source/WebKit/GPUProcess/graphics/RemoteCompositorHaiku.messages.in
 new file mode 100644
-index 0000000000000000000000000000000000000000..2b9001da8a3b82fb349a4ecc417de95990bd8ad9
+index 0000000000000000000000000000000000000000..5e1d4878482babcc31a5588601c58d50c4377307
 --- /dev/null
 +++ b/Source/WebKit/GPUProcess/graphics/RemoteCompositorHaiku.messages.in
 @@ -0,0 +1,19 @@
@@ -148938,7 +149086,7 @@ index 0000000000000000000000000000000000000000..2b9001da8a3b82fb349a4ecc417de959
 +messages -> RemoteCompositorHaiku Stream {
 +    void CreateTarget(uint64_t targetID, WebCore::IntSize size, int32_t area, uint32_t bytesPerRow) -> (bool created) Synchronous
 +    void DestroyTarget(uint64_t targetID)
-+    void Composite(uint64_t targetID, WebCore::IntSize viewportSize, float deviceScaleFactor, WebCore::Color clearColor, uint8_t options, Vector<uint8_t> scene, uint64_t commitCount, Vector<uint8_t> commits, std::optional<WebCore::SharedMemory::Handle> pixels) -> (bool hasRunningAnimations, uint64_t compositeMicroseconds, bool presentedDirectly, uint64_t presentSequence, Vector<WebCore::IntRect> damage, Vector<std::pair<WebCore::PlatformLayerIdentifier, WebCore::TransformationMatrix>> animatedTransforms) Synchronous NotStreamEncodable
++    void Composite(uint64_t targetID, WebCore::IntSize viewportSize, float deviceScaleFactor, WebCore::Color clearColor, uint8_t options, Vector<uint8_t> scene, uint64_t commitCount, Vector<uint8_t> commits, std::optional<WebCore::SharedMemory::Handle> pixels, std::optional<WebCore::SharedMemory::Handle> videoMemory) -> (bool hasRunningAnimations, uint64_t compositeMicroseconds, bool presentedDirectly, uint64_t presentSequence, Vector<WebCore::IntRect> damage, Vector<std::pair<WebCore::PlatformLayerIdentifier, WebCore::TransformationMatrix>> animatedTransforms) Synchronous NotStreamEncodable
 +    void SetDirectPresentTarget(int32_t area)
 +    void WaitForDirectCopy(uint64_t presentSequence) -> ()
 +    void SetScanTiming(int64_t scanStart, int64_t period, WebCore::IntRect output, uint32_t flags, double totalLinesRatio)
@@ -172431,7 +172579,7 @@ index 630b588134260676488e859083e5645a6971265a..176dc9f768b09be25e05ad319c337638
  
  
 diff --git a/Source/WebKit/Scripts/webkit/opaque_ipc_types.tracking.in b/Source/WebKit/Scripts/webkit/opaque_ipc_types.tracking.in
-index 467d945fb543f5f0fddf255c6bd05796b9b927c5..40746d70f0da94f351da119ea23759ce5f679b3e 100644
+index 467d945fb543f5f0fddf255c6bd05796b9b927c5..2d1c11b0b5ae10338e9d655d0c47623dce18586a 100644
 --- a/Source/WebKit/Scripts/webkit/opaque_ipc_types.tracking.in
 +++ b/Source/WebKit/Scripts/webkit/opaque_ipc_types.tracking.in
 @@ -448,6 +448,8 @@
@@ -172443,7 +172591,7 @@ index 467d945fb543f5f0fddf255c6bd05796b9b927c5..40746d70f0da94f351da119ea23759ce
      [Legacy] MessageParamReply RemoteMediaResourceLoader.DataReceived remoteData
      [Legacy] MessageParam RemoteBuffer.Copy data
      [Legacy] MessageParam RemoteQueue.WriteBuffer data
-@@ -580,3 +582,50 @@
+@@ -580,3 +582,51 @@
  [NeedsReview] MessageParam NetworkTransportSession.ExportKeyingMaterial label std::span<const uint8_t>
  [NeedsReview] MessageParam NetworkTransportSession.ExportKeyingMaterial context std::span<const uint8_t>
  [NeedsReview] MessageParamReply NetworkTransportSession.ExportKeyingMaterial keyingMaterial std::optional<Vector<uint8_t>>
@@ -172478,6 +172626,7 @@ index 467d945fb543f5f0fddf255c6bd05796b9b927c5..40746d70f0da94f351da119ea23759ce
 +[UnsafeWrapper, Docs='RemoteCompositorHaiku decodes the scene with checked counts and layer identifiers of its own page only'] MessageParam RemoteCompositorHaiku.Composite scene Vector<uint8_t>
 +[UnsafeWrapper, Docs='RemoteCompositorHaiku decodes the commits with the bounded coder of CoordinatedLayerCommitCoderHaiku; a commit that fails ends the web process'] MessageParam RemoteCompositorHaiku.Composite commits Vector<uint8_t>
 +[UnsafeWrapper, Docs='RemoteCompositorHaiku checks each tile and image offset and size against the shared memory before it copies pixels'] MessageParam RemoteCompositorHaiku.Composite pixels std::optional<WebCore::SharedMemory::Handle>
++[UnsafeWrapper, Docs='RemoteCompositorHaiku maps it read-only and works out where the planes of a video picture are from its size and format; both are checked against the memory it mapped'] MessageParam RemoteCompositorHaiku.Composite videoMemory std::optional<WebCore::SharedMemory::Handle>
 +
 +# Summit's compiled-script cache (#461): bytecode a web process compiled for a
 +# site it has loaded, written to that site's file as bytes; the network process
@@ -318360,10 +318509,10 @@ index 0000000000000000000000000000000000000000..714509808785e9e4850816cbcb6e02db
 +#endif // USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER) && USE(SUMMIT)
 diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/CoordinatedLayerCommitCoderHaiku.h b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/CoordinatedLayerCommitCoderHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..f8665bc9c99e8f76bb504dcde4970ff2060b3904
+index 0000000000000000000000000000000000000000..7efb189b4eb9c5a164426310d2d0f844f4f4b37a
 --- /dev/null
 +++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/CoordinatedLayerCommitCoderHaiku.h
-@@ -0,0 +1,69 @@
+@@ -0,0 +1,71 @@
 +/* Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#pragma once
 +
@@ -318415,6 +318564,8 @@ index 0000000000000000000000000000000000000000..f8665bc9c99e8f76bb504dcde4970ff2
 +    RemoteCompositeClipsToDamage = 1 << 2,
 +    // Into the screen (step 3) instead of reading the frame back.
 +    RemoteCompositePresentsDirectly = 1 << 3,
++    // The memory for video pictures is not needed for now.
++    RemoteCompositeReleasesVideoMemory = 1 << 4,
 +};
 +
 +// A frame's commits for the GPU process (CoordinatedSceneState, then
@@ -321198,10 +321349,10 @@ index 9365e5c7aa6eeafa436a244cd8006e53fe7d1a6c..13bde4e10d84a8a735237d074a878769
  #endif
 diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/RemoteCompositorProxyHaiku.cpp b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/RemoteCompositorProxyHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..c597de0f4d79afd937a4e911fa7ef5fdf2161800
+index 0000000000000000000000000000000000000000..96c149ced04a82b69cff2e79b3e8444c394eee32
 --- /dev/null
 +++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/RemoteCompositorProxyHaiku.cpp
-@@ -0,0 +1,319 @@
+@@ -0,0 +1,385 @@
 +/* Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#include "config.h"
 +#include "RemoteCompositorProxyHaiku.h"
@@ -321219,6 +321370,7 @@ index 0000000000000000000000000000000000000000..c597de0f4d79afd937a4e911fa7ef5fd
 +#include <WebCore/CoordinatedBackingStore.h>
 +#include <WebCore/CoordinatedPlatformLayerBuffer.h>
 +#include <WebCore/CoordinatedPlatformLayerBufferNativeImage.h>
++#include <WebCore/CoordinatedPlatformLayerBufferVideoPlanesHaiku.h>
 +#include <WebCore/NativeImage.h>
 +#include <WebCore/CoordinatedTileBuffer.h>
 +#include <WebCore/SharedMemory.h>
@@ -321281,6 +321433,7 @@ index 0000000000000000000000000000000000000000..c597de0f4d79afd937a4e911fa7ef5fd
 +    m_isOpen = false;
 +    m_sentContents.clear();
 +    m_animatedClients.clear();
++    m_videoMemory = nullptr;
 +    if (RefPtr streamConnection = std::exchange(m_streamConnection, nullptr))
 +        streamConnection->invalidate();
 +    m_gpuProcessConnection->send(Messages::GPUConnectionToWebProcess::ReleaseRemoteCompositorHaiku(m_identifier.toUInt64()), 0, IPC::SendOption::DispatchMessageEvenWhenWaitingForSyncReply);
@@ -321345,12 +321498,22 @@ index 0000000000000000000000000000000000000000..c597de0f4d79afd937a4e911fa7ef5fd
 +    m_streamConnection->send(Messages::RemoteCompositorHaiku::DestroyTarget(targetID), m_identifier);
 +}
 +
++// Makes m_videoMemory hold this many bytes and still be of about that size.
++// True when it is a new one, which the GPU process has to be given.
++bool RemoteCompositorProxyHaiku::ensureVideoMemory(size_t bytes)
++{
++    if (m_videoMemory && m_videoMemory->size() >= bytes && m_videoMemory->size() / 4 <= bytes)
++        return false;
++    m_videoMemory = SharedMemory::allocate(bytes);
++    return m_videoMemory;
++}
++
 +// A contents layer's pixels, rows top first, premultiplied BGRA. Pictures
 +// and WebGL frames (which come from the GPU process as shared bitmaps) are
-+// images in memory, copied without the GPU. The rest (a video frame, an
-+// accelerated canvas) is drawn with the web process's own TextureMapper and
-+// read back, until those are made in the GPU process (docs/gpu-process.md
-+// steps 4 and 5).
++// images in memory, copied without the GPU. The rest (an accelerated canvas,
++// a video picture that is not planes in memory) is drawn with the web
++// process's own TextureMapper and read back, until those are made in the GPU
++// process (docs/gpu-process.md steps 4 and 5).
 +bool RemoteCompositorProxyHaiku::readContents(TextureMapper* textureMapper, TextureMapperPlatformLayer& layer, IntSize& size, Vector<uint8_t>& pixels)
 +{
 +    // Every contents layer of the coordinated compositor is a buffer.
@@ -321444,6 +321607,8 @@ index 0000000000000000000000000000000000000000..c597de0f4d79afd937a4e911fa7ef5fd
 +    RELEASE_ASSERT(handles.contentsLayerOwners.size() == handles.contentsLayers.size());
 +    scene << static_cast<uint64_t>(handles.contentsLayers.size());
 +    contentsPixels.reserveInitialCapacity(handles.contentsLayers.size());
++    Vector<VideoPlanesHaiku> pictures;
++    uint64_t videoBytes = 0;
 +    for (size_t i = 0; i < handles.contentsLayers.size(); ++i) {
 +        auto owner = handles.contentsLayerOwners[i];
 +        auto* layer = handles.contentsLayers[i];
@@ -321467,6 +321632,16 @@ index 0000000000000000000000000000000000000000..c597de0f4d79afd937a4e911fa7ef5fd
 +            scene << owner << static_cast<uint8_t>(3) << display->context << display->version;
 +            continue;
 +        }
++        // A video's planes, which the GPU process uploads and converts as it
++        // draws, as this process's compositor does.
++        auto* video = layer ? dynamicDowncast<CoordinatedPlatformLayerBufferVideoPlanesHaiku>(static_cast<CoordinatedPlatformLayerBuffer&>(*layer)) : nullptr;
++        if (auto picture = video ? video->planesHaiku() : std::nullopt; picture && picture->hasValidSize()) {
++            m_sentContents.set(owner, layer);
++            scene << owner << static_cast<uint8_t>(4) << picture->size << picture->nv12 << picture->bt709 << videoBytes;
++            videoBytes += picture->packedBytes();
++            pictures.append(WTF::move(*picture));
++            continue;
++        }
 +        IntSize size;
 +        Vector<uint8_t> pixels;
 +        if (!layer || !readContents(textureMapper, *layer, size, pixels)) {
@@ -321479,11 +321654,20 @@ index 0000000000000000000000000000000000000000..c597de0f4d79afd937a4e911fa7ef5fd
 +        scene << owner << static_cast<uint8_t>(2) << size << addPiece(contentsPixels.last().span());
 +    }
 +
++    // The frame's changes are taken from the scene already: without them the
++    // compositor there has another page than this one. The recovery sends all
++    // of it again.
++    auto frameNotSent = [this]() -> std::optional<CompositeResult> {
++        WTFLogAlways("Summit remote compositor: no shared memory for a frame");
++        m_lost = true;
++        return std::nullopt;
++    };
++
 +    std::optional<SharedMemory::Handle> pixelsHandle;
 +    if (total) {
 +        RefPtr memory = SharedMemory::allocate(total);
 +        if (!memory)
-+            return std::nullopt;
++            return frameNotSent();
 +        auto destination = memory->mutableSpan();
 +        size_t offset = 0;
 +        for (auto& piece : pieces) {
@@ -321492,7 +321676,40 @@ index 0000000000000000000000000000000000000000..c597de0f4d79afd937a4e911fa7ef5fd
 +        }
 +        pixelsHandle = memory->createHandle(SharedMemory::Protection::ReadOnly);
 +        if (!pixelsHandle)
-+            return std::nullopt;
++            return frameNotSent();
++    }
++
++    std::optional<SharedMemory::Handle> videoHandle;
++    if (videoBytes) {
++        if (ensureVideoMemory(videoBytes)) {
++            videoHandle = m_videoMemory->createHandle(SharedMemory::Protection::ReadOnly);
++            if (!videoHandle)
++                m_videoMemory = nullptr;
++        }
++        if (!m_videoMemory)
++            return frameNotSent();
++        // The rows without gaps: how the planes are laid out follows from
++        // the size and the format, and the GPU process works it out itself.
++        auto* destination = m_videoMemory->mutableSpan().data();
++        for (auto& picture : pictures) {
++            for (unsigned plane = 0; plane < picture.planeCount(); ++plane) {
++                const auto& source = picture.planes[plane];
++                const size_t rowBytes = picture.packedRowBytes(plane);
++                const size_t rows = picture.rows(plane);
++                if (source.rowBytes == rowBytes)
++                    memcpy(destination, source.data, rowBytes * rows);
++                else {
++                    for (size_t row = 0; row < rows; ++row)
++                        memcpy(destination + row * rowBytes, source.data + row * source.rowBytes, rowBytes);
++                }
++                destination += rowBytes * rows;
++            }
++        }
++        m_videoMemoryUsedAt = startedAt;
++    } else if (m_videoMemory && startedAt - m_videoMemoryUsedAt > 5_s) {
++        // The video ended, or was paused for a while.
++        m_videoMemory = nullptr;
++        options |= RemoteCompositeReleasesVideoMemory;
 +    }
 +
 +    Vector<uint8_t> sceneBytes(scene.span());
@@ -321502,7 +321719,7 @@ index 0000000000000000000000000000000000000000..c597de0f4d79afd937a4e911fa7ef5fd
 +    // The tile buffers are done with: the GPU process has their pixels.
 +    handles = { };
 +    auto encodedAt = MonotonicTime::now();
-+    auto result = m_streamConnection->sendSync(Messages::RemoteCompositorHaiku::Composite(targetID, viewportSize, deviceScaleFactor, clearColor, options, WTF::move(sceneBytes), frame.commitCount, WTF::move(commitBytes), WTF::move(pixelsHandle)), m_identifier);
++    auto result = m_streamConnection->sendSync(Messages::RemoteCompositorHaiku::Composite(targetID, viewportSize, deviceScaleFactor, clearColor, options, WTF::move(sceneBytes), frame.commitCount, WTF::move(commitBytes), WTF::move(pixelsHandle), WTF::move(videoHandle)), m_identifier);
 +    if (!result.succeeded()) {
 +        m_lost = true;
 +        return std::nullopt;
@@ -321515,7 +321732,7 @@ index 0000000000000000000000000000000000000000..c597de0f4d79afd937a4e911fa7ef5fd
 +        if (auto client = m_animatedClients.get(layer))
 +            client->requestBackingStoreUpdateIfNeeded(transform);
 +    }
-+    return CompositeResult { hasRunningAnimations, presentedDirectly, presentSequence, WTF::move(damage), encodedAt - startedAt, doneAt - encodedAt, Seconds::fromMicroseconds(gpuMicroseconds), static_cast<size_t>(total) };
++    return CompositeResult { hasRunningAnimations, presentedDirectly, presentSequence, WTF::move(damage), encodedAt - startedAt, doneAt - encodedAt, Seconds::fromMicroseconds(gpuMicroseconds), static_cast<size_t>(total + videoBytes) };
 +}
 +
 +} // namespace WebKit
@@ -321523,10 +321740,10 @@ index 0000000000000000000000000000000000000000..c597de0f4d79afd937a4e911fa7ef5fd
 +#endif // ENABLE(GPU_PROCESS) && USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER) && USE(SUMMIT)
 diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/RemoteCompositorProxyHaiku.h b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/RemoteCompositorProxyHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..065d13b94871984db17a7731a689ef32ac580b6d
+index 0000000000000000000000000000000000000000..c508cc3500ff0392e504f5868f9b8ee8c4375273
 --- /dev/null
 +++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/RemoteCompositorProxyHaiku.h
-@@ -0,0 +1,109 @@
+@@ -0,0 +1,117 @@
 +/* Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#pragma once
 +
@@ -321542,6 +321759,7 @@ index 0000000000000000000000000000000000000000..065d13b94871984db17a7731a689ef32
 +#include <atomic>
 +#include <wtf/CompletionHandler.h>
 +#include <wtf/HashMap.h>
++#include <wtf/MonotonicTime.h>
 +#include <wtf/ThreadSafeRefCounted.h>
 +
 +namespace IPC {
@@ -321550,6 +321768,7 @@ index 0000000000000000000000000000000000000000..065d13b94871984db17a7731a689ef32
 +
 +namespace WebCore {
 +class CoordinatedAnimatedBackingStoreClient;
++class SharedMemory;
 +class TextureMapper;
 +class TextureMapperPlatformLayer;
 +}
@@ -321620,6 +321839,7 @@ index 0000000000000000000000000000000000000000..065d13b94871984db17a7731a689ef32
 +    void didReceiveMessage(IPC::Connection&, IPC::Decoder&) final { }
 +
 +    bool readContents(WebCore::TextureMapper*, WebCore::TextureMapperPlatformLayer&, WebCore::IntSize&, Vector<uint8_t>&);
++    bool ensureVideoMemory(size_t);
 +
 +    const Ref<IPC::Connection> m_gpuProcessConnection;
 +    const RemoteCompositorHaikuIdentifier m_identifier;
@@ -321631,6 +321851,11 @@ index 0000000000000000000000000000000000000000..065d13b94871984db17a7731a689ef32
 +    // The clients of layers whose tiles follow an animation: the GPU process
 +    // sends their transforms back, and they ask for tiles as in one process.
 +    HashMap<WebCore::PlatformLayerIdentifier, RefPtr<WebCore::CoordinatedAnimatedBackingStoreClient>> m_animatedClients;
++    // The planes of a frame's video pictures. The GPU process has it mapped
++    // and is done with it when it answers the frame, which this process waits
++    // for, so every frame uses the same memory and no more is ever waiting.
++    RefPtr<WebCore::SharedMemory> m_videoMemory;
++    MonotonicTime m_videoMemoryUsedAt;
 +};
 +
 +} // namespace WebKit
