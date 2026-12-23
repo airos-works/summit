@@ -169627,6 +169627,128 @@ index ac16f94526097e61ecec3591283264d8694622dc..231c3b4d8c19223b07a9eec8d28a4a72
      std::atomic<bool> m_shouldQuit { false };
  
      mutable Lock m_lock;
+diff --git a/Source/WebKit/Platform/IPC/glib/ConnectionGLib.cpp b/Source/WebKit/Platform/IPC/glib/ConnectionGLib.cpp
+index 1afcb32f9bdb35c22181402ddc7c17c9b2226ce8..9935949b4d9d65da7cd685ef280655691914dd02 100644
+--- a/Source/WebKit/Platform/IPC/glib/ConnectionGLib.cpp
++++ b/Source/WebKit/Platform/IPC/glib/ConnectionGLib.cpp
+@@ -205,7 +205,14 @@ std::unique_ptr<Decoder> Connection::createMessageDecoder()
+             }
+             break;
+         case AttachmentInfo::Type::Unset:
++#if USE(SUMMIT)
++        default:
++            // Refused like any other malformed message.
++            RELEASE_LOG_FAULT(IPC, "createMessageDecoder: attachment %zu has no known type", i);
++            return nullptr;
++#else
+             RELEASE_ASSERT_NOT_REACHED();
++#endif
+         }
+ #else
+         if (!attachmentInfo.isNull()) {
+@@ -285,15 +292,42 @@ IGNORE_CLANG_WARNINGS_END
+ 
+ void Connection::readyReadHandler()
+ {
++#if USE(SUMMIT) && OS(ANDROID)
++    // A malformed message header closes the connection. The client also hears of it, and ends a web
++    // process that sent one.
++    auto refuseMessage = [&] {
++        WTFLogAlways("Summit: process %d refused a message with a bad header", getpid());
++        {
++            Locker lock { m_incomingMessagesLock };
++            if (m_syncState) {
++                dispatcher()->dispatch([protectedThis = Ref { *this }] {
++                    if (RefPtr client = protectedThis->m_client.get())
++                        client->didReceiveInvalidMessage(protectedThis, MessageName::NetworkProcessProxy_TerminateWebProcess, { });
++                });
++            }
++        }
++        close();
++    };
++#endif
++
+ #if OS(ANDROID)
+     if (m_pendingIncomingHardwareBufferCount) {
+         if (!receiveIncomingHardwareBuffers())
+             return;
+ 
++#if USE(SUMMIT)
++        auto decoder = createMessageDecoder();
++        if (!decoder || !m_incomingHardwareBuffers.isEmpty()) {
++            refuseMessage();
++            return;
++        }
++        processIncomingMessage(makeUniqueRefFromNonNullUniquePtr(WTF::move(decoder)));
++#else
+         if (auto decoder = createMessageDecoder())
+             processIncomingMessage(makeUniqueRefFromNonNullUniquePtr(WTF::move(decoder)));
+         else
+             close();
++#endif
+     }
+ #endif
+ 
+@@ -313,7 +347,13 @@ void Connection::readyReadHandler()
+             }
+ 
+             if (m_isConnected) {
+-                RELEASE_LOG_ERROR(IPC, "Error receiving IPC message on socket %d in process %d: %s", g_socket_get_fd(m_socket.get()), getpid(), error->message);
++#if USE(SUMMIT)
++                // There is no GError when the kernel cut off the passed file descriptors.
++                const char* errorMessage = error ? error->message : "file descriptors are missing";
++#else
++                const char* errorMessage = error->message;
++#endif
++                RELEASE_LOG_ERROR(IPC, "Error receiving IPC message on socket %d in process %d: %s", g_socket_get_fd(m_socket.get()), getpid(), errorMessage);
+                 close();
+             }
+             return;
+@@ -325,21 +365,44 @@ void Connection::readyReadHandler()
+         }
+ 
+ #if OS(ANDROID)
++#if USE(SUMMIT)
++        if (m_readBuffer.size() < sizeof(MessageInfo)) {
++            refuseMessage();
++            return;
++        }
++#else
+         RELEASE_ASSERT(m_readBuffer.size() >= sizeof(MessageInfo));
++#endif
+         const auto& messageInfo = reinterpretCastSpanStartTo<MessageInfo>(m_readBuffer.span());
+         if (auto hardwareBufferCount = messageInfo.hardwareBufferCount()) {
++            // Never left over from the message before: see the check after createMessageDecoder().
+             RELEASE_ASSERT(m_incomingHardwareBuffers.isEmpty());
+             RELEASE_ASSERT(!m_pendingIncomingHardwareBufferCount);
++#if USE(SUMMIT)
++            if (hardwareBufferCount > messageInfo.attachmentCount() || hardwareBufferCount > s_attachmentMaxAmount) {
++                refuseMessage();
++                return;
++            }
++#endif
+             m_pendingIncomingHardwareBufferCount = hardwareBufferCount;
+             if (!receiveIncomingHardwareBuffers())
+                 return;
+         }
+ #endif // OS(ANDROID)
+ 
++#if USE(SUMMIT) && OS(ANDROID)
++        auto decoder = createMessageDecoder();
++        if (!decoder || !m_incomingHardwareBuffers.isEmpty()) {
++            refuseMessage();
++            return;
++        }
++        processIncomingMessage(makeUniqueRefFromNonNullUniquePtr(WTF::move(decoder)));
++#else
+         if (auto decoder = createMessageDecoder())
+             processIncomingMessage(makeUniqueRefFromNonNullUniquePtr(WTF::move(decoder)));
+         else
+             close();
++#endif
+     }
+ }
+ 
 diff --git a/Source/WebKit/Platform/IPC/haiku/ArgumentCodersHaiku.h b/Source/WebKit/Platform/IPC/haiku/ArgumentCodersHaiku.h
 new file mode 100644
 index 0000000000000000000000000000000000000000..2b968b6ac3681112fefa4f50dc2da402d020dd5d
