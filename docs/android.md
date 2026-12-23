@@ -1748,6 +1748,9 @@ Done:
       WebCodecs' `VideoDecoder` tells MediaCodec's decoders a frame rate of
       0/1 (unknown): they take no stream without one, and VP8, VP9, AV1 and
       HEVC gave only "Decode error" (`VideoDecoderGStreamer.cpp`, #856).
+      A decoder that refuses the stream itself, as the emulator's VP8 and
+      VP9 decoders do for odd widths, gives way to the software decoder at
+      the first key frame.
 - [x] WebTransport over HTTP/3, air/OS's implementation
       (`NetworkProcess/webtransport/haiku`, `USE(SUMMIT_WEBTRANSPORT)`):
       ngtcp2 on OpenSSL 3.5's QUIC TLS interface and nghttp3, built by
