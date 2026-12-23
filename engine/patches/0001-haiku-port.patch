@@ -256886,7 +256886,7 @@ index f44c759288a69f8e265c7debe1c4f2bee4fb0cd6..b347626558fa08ea2f21ed5a5f1fb161
  
  } // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/WebPageProxy.cpp b/Source/WebKit/UIProcess/WebPageProxy.cpp
-index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..221ade1845f24ee33718e759fc4c30b44c1424cb 100644
+index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..0954961fddcf13ba39ad8c2665699a1a789f786d 100644
 --- a/Source/WebKit/UIProcess/WebPageProxy.cpp
 +++ b/Source/WebKit/UIProcess/WebPageProxy.cpp
 @@ -26,6 +26,12 @@
@@ -257754,7 +257754,21 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..221ade1845f24ee33718e759fc4c30b4
          // FIXME: Ideally we'd enable this on iPhone as well but this currently regresses PLT.
          bool deviceClassIsSmallScreen = false;
  #if PLATFORM(IOS_FAMILY)
-@@ -13192,6 +13603,10 @@ void WebPageProxy::decidePolicyForNavigationAction(Ref<WebProcessProxy>&& proces
+@@ -13124,6 +13535,13 @@ void WebPageProxy::decidePolicyForNavigationAction(Ref<WebProcessProxy>&& proces
+     if (navigationID)
+         navigation = m_navigationState->navigation(*navigationID);
+ 
++#if USE(SUMMIT)
++    // A Back or Forward names the entry it loads. A load that names none is one of its own, also when it comes with the
++    // number of a Back or Forward: continued as that, it would load the entry in place of its own address.
++    if (navigation && navigation->targetItem() && !navigationActionData.targetBackForwardItemIdentifier && navigationActionData.redirectResponse.isNull())
++        navigation = nullptr;
++#endif
++
+     if (navigation && !fromAPI)
+         protectedPageLoadState->clearPendingAPIRequest(*transaction);
+ 
+@@ -13192,6 +13610,10 @@ void WebPageProxy::decidePolicyForNavigationAction(Ref<WebProcessProxy>&& proces
          provisionalPage->setNavigation(*navigation);
  
      navigation->setCurrentRequest(ResourceRequest(request));
@@ -257765,7 +257779,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..221ade1845f24ee33718e759fc4c30b4
      navigation->setLastNavigationAction(navigationActionData, RefPtr { hitTestJSHandle });
      if (!navigationActionData.redirectResponse.isNull() && !SecurityOrigin::create(navigationActionData.redirectResponse.url())->isSameOriginAs(SecurityOrigin::create(request.url())))
          navigation->setHasCrossOriginRedirect();
-@@ -13521,6 +13936,15 @@ void WebPageProxy::decidePolicyForNavigationAction(Ref<WebProcessProxy>&& proces
+@@ -13521,6 +13943,15 @@ void WebPageProxy::decidePolicyForNavigationAction(Ref<WebProcessProxy>&& proces
  
  void WebPageProxy::adjustAdvancedPrivacyProtectionsIfNeeded(API::WebsitePolicies& policies, const URL& destinationURL)
  {
@@ -257781,7 +257795,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..221ade1845f24ee33718e759fc4c30b4
      if (!protect(websiteDataStore())->trackingPreventionEnabled())
          return;
  
-@@ -14161,11 +14585,43 @@ void WebPageProxy::contentRuleListNotification(IPC::Untrusted<URL>&& untrustedUR
+@@ -14161,11 +14592,43 @@ void WebPageProxy::contentRuleListNotification(IPC::Untrusted<URL>&& untrustedUR
  {
      auto url = WTF::move(untrustedURL).unsafeExtractWithoutValidation(IPC::UnvalidatedReason::NeedsReview);
  
@@ -257790,9 +257804,9 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..221ade1845f24ee33718e759fc4c30b4
 +    if (RefPtr webExtensionController = this->webExtensionController())
 +        webExtensionController->handleContentRuleListNotification(identifier(), url, results);
 +#endif
-+    m_navigationClient->contentRuleListNotification(*this, WTF::move(url), WTF::move(results));
-+}
-+
+     m_navigationClient->contentRuleListNotification(*this, WTF::move(url), WTF::move(results));
+ }
+ 
 +#if PLATFORM(HAIKU) && USE(SUMMIT)
 +void WebPageProxy::summitProtectionEventHaiku(const String& kind, URL&& url, const String& canonicalName, const String& type)
 +{
@@ -257812,10 +257826,10 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..221ade1845f24ee33718e759fc4c30b4
 +    results.summary.blockedCookies = result.blockedCookies;
 +    results.summary.hasNotifications = true;
 +    results.results.append({ makeString("summit-network-"_s, kind), WTF::move(result) });
-     m_navigationClient->contentRuleListNotification(*this, WTF::move(url), WTF::move(results));
- }
++    m_navigationClient->contentRuleListNotification(*this, WTF::move(url), WTF::move(results));
++}
 +#endif
- 
++
  void WebPageProxy::contentRuleListMatchedRule(WebCore::ContentRuleListMatchedRule&& matchedRule)
  {
 +#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
@@ -257825,7 +257839,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..221ade1845f24ee33718e759fc4c30b4
      m_navigationClient->contentRuleListMatchedRule(*this, WTF::move(matchedRule));
  }
  #endif
-@@ -14173,7 +14629,7 @@ void WebPageProxy::contentRuleListMatchedRule(WebCore::ContentRuleListMatchedRul
+@@ -14173,7 +14636,7 @@ void WebPageProxy::contentRuleListMatchedRule(WebCore::ContentRuleListMatchedRul
  #if ENABLE(WK_WEB_EXTENSIONS) && ENABLE(CONTENT_EXTENSIONS)
  void WebPageProxy::contentRuleListDidBlockLoad(WebExtensionContentRuleListBlockedLoadInfo&& info)
  {
@@ -257834,7 +257848,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..221ade1845f24ee33718e759fc4c30b4
      if (RefPtr webExtensionController = this->webExtensionController())
          webExtensionController->resourceLoadWasBlockedByContentRuleList(identifier(), WTF::move(info));
  #endif
-@@ -14403,6 +14859,9 @@ void WebPageProxy::createNewPage(IPC::Connection& connection, WindowFeatures&& w
+@@ -14403,6 +14866,9 @@ void WebPageProxy::createNewPage(IPC::Connection& connection, WindowFeatures&& w
          shouldOpenExternalURLsPolicy = navigationActionData.shouldOpenExternalURLsPolicy,
          openedBlobURL,
          wantsNoOpener = windowFeatures.wantsNoOpener()
@@ -257844,7 +257858,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..221ade1845f24ee33718e759fc4c30b4
      ] (RefPtr<WebPageProxy> newPage) mutable {
  
  #if PLATFORM(MAC)
-@@ -14421,6 +14880,17 @@ void WebPageProxy::createNewPage(IPC::Connection& connection, WindowFeatures&& w
+@@ -14421,6 +14887,17 @@ void WebPageProxy::createNewPage(IPC::Connection& connection, WindowFeatures&& w
              pageClient->dismissAnyOpenPicker();
  
          newPage->setOpenedByDOM();
@@ -257862,7 +257876,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..221ade1845f24ee33718e759fc4c30b4
  
          if (!wantsNoOpener && mainFrameURL.protocolIs("https"_s)) {
              if (Site openerSite { mainFrameURL }; !openerSite.isEmpty())
-@@ -14466,6 +14936,18 @@ void WebPageProxy::createNewPage(IPC::Connection& connection, WindowFeatures&& w
+@@ -14466,6 +14943,18 @@ void WebPageProxy::createNewPage(IPC::Connection& connection, WindowFeatures&& w
              return;
          }
  
@@ -257881,7 +257895,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..221ade1845f24ee33718e759fc4c30b4
          ASSERT(newPage->m_mainFrame);
  
          auto sendReply = [
-@@ -14750,8 +15232,12 @@ void WebPageProxy::askClientToClose()
+@@ -14750,8 +15239,12 @@ void WebPageProxy::askClientToClose()
          return;
  
      WEBPAGEPROXY_RELEASE_LOG(Process, "askClientToClose:");
@@ -257894,7 +257908,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..221ade1845f24ee33718e759fc4c30b4
  
  #if ENABLE(DOCUMENT_PIP)
      if (isDocumentPictureInPicture()) {
-@@ -15706,6 +16192,9 @@ void WebPageProxy::applyMutedState(WebCore::MediaProducerMutedStateFlags state,
+@@ -15706,6 +16199,9 @@ void WebPageProxy::applyMutedState(WebCore::MediaProducerMutedStateFlags state,
      WEBPAGEPROXY_RELEASE_LOG(Media, "setMuted, app state = %d, final state = %d", state.toRaw(), newState.toRaw());
  
      internals().mutedState = newState;
@@ -257904,7 +257918,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..221ade1845f24ee33718e759fc4c30b4
  
      if (!hasRunningProcess())
          return completionHandler();
-@@ -15732,6 +16221,10 @@ void WebPageProxy::applyMutedState(WebCore::MediaProducerMutedStateFlags state,
+@@ -15732,6 +16228,10 @@ void WebPageProxy::applyMutedState(WebCore::MediaProducerMutedStateFlags state,
  
  void WebPageProxy::setMediaCaptureEnabled(bool enabled)
  {
@@ -257915,7 +257929,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..221ade1845f24ee33718e759fc4c30b4
      m_mediaCaptureEnabled = enabled;
  
      if (!hasRunningProcess())
-@@ -15744,6 +16237,10 @@ void WebPageProxy::setMediaCaptureEnabled(bool enabled)
+@@ -15744,6 +16244,10 @@ void WebPageProxy::setMediaCaptureEnabled(bool enabled)
  
  void WebPageProxy::stopMediaCapture(MediaProducerMediaCaptureKind kind, CompletionHandler<void()>&& completionHandler)
  {
@@ -257926,7 +257940,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..221ade1845f24ee33718e759fc4c30b4
      if (!hasRunningProcess())
          return completionHandler();
  
-@@ -15935,6 +16432,9 @@ void WebPageProxy::didChangeIntrinsicContentSize(const IntSize& intrinsicContent
+@@ -15935,6 +16439,9 @@ void WebPageProxy::didChangeIntrinsicContentSize(const IntSize& intrinsicContent
  #if USE(APPKIT)
      if (RefPtr pageClient = this->pageClient())
          pageClient->intrinsicContentSizeDidChange(intrinsicContentSize);
@@ -257936,7 +257950,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..221ade1845f24ee33718e759fc4c30b4
  #endif
  }
  
-@@ -16109,16 +16609,59 @@ WebInspectorUIProxy* WebPageProxy::inspector() const
+@@ -16109,16 +16616,59 @@ WebInspectorUIProxy* WebPageProxy::inspector() const
      return m_inspector.get();
  }
  
@@ -257998,7 +258012,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..221ade1845f24ee33718e759fc4c30b4
      if (RefPtr webExtensionController = this->webExtensionController()) {
          loadInfo.parentFrameIsMainFrame = isParentFrameMainFrame(loadInfo, mainFrame());
          webExtensionController->resourceLoadDidSendRequest(identifier(), loadInfo, request);
-@@ -16131,20 +16674,24 @@ void WebPageProxy::resourceLoadDidSendRequest(ResourceLoadInfo&& loadInfo, WebCo
+@@ -16131,20 +16681,24 @@ void WebPageProxy::resourceLoadDidSendRequest(ResourceLoadInfo&& loadInfo, WebCo
  
  void WebPageProxy::resourceLoadDidPerformHTTPRedirection(ResourceLoadInfo&& loadInfo, WebCore::ResourceResponse&& response, WebCore::ResourceRequest&& request)
  {
@@ -258025,7 +258039,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..221ade1845f24ee33718e759fc4c30b4
      if (RefPtr webExtensionController = this->webExtensionController()) {
          loadInfo.parentFrameIsMainFrame = isParentFrameMainFrame(loadInfo, mainFrame());
          webExtensionController->resourceLoadDidReceiveChallenge(identifier(), loadInfo, challenge);
-@@ -16157,20 +16704,24 @@ void WebPageProxy::resourceLoadDidReceiveChallenge(ResourceLoadInfo&& loadInfo,
+@@ -16157,20 +16711,24 @@ void WebPageProxy::resourceLoadDidReceiveChallenge(ResourceLoadInfo&& loadInfo,
  
  void WebPageProxy::resourceLoadDidReceiveResponse(ResourceLoadInfo&& loadInfo, WebCore::ResourceResponse&& response)
  {
@@ -258052,7 +258066,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..221ade1845f24ee33718e759fc4c30b4
      if (RefPtr webExtensionController = this->webExtensionController()) {
          loadInfo.parentFrameIsMainFrame = isParentFrameMainFrame(loadInfo, mainFrame());
          webExtensionController->resourceLoadDidCompleteWithError(identifier(), loadInfo, response, error);
-@@ -16327,6 +16878,20 @@ void WebPageProxy::backForwardGoToItemShared(IPC::Connection& connection, BackFo
+@@ -16327,6 +16885,20 @@ void WebPageProxy::backForwardGoToItemShared(IPC::Connection& connection, BackFo
  #else
      backForwardList().backForwardGoToItemShared(connection, itemID);
  #endif
@@ -258073,7 +258087,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..221ade1845f24ee33718e759fc4c30b4
  }
  
  void WebPageProxy::compositionWasCanceled()
-@@ -17214,6 +17779,26 @@ void WebPageProxy::checkSpellingOfString(const String& text, CompletionHandler<v
+@@ -17214,6 +17786,26 @@ void WebPageProxy::checkSpellingOfString(const String& text, CompletionHandler<v
      completionHandler(misspellingLocation, misspellingLength);
  }
  
@@ -258100,7 +258114,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..221ade1845f24ee33718e759fc4c30b4
  void WebPageProxy::checkGrammarOfString(const String& text, CompletionHandler<void(Vector<WebCore::GrammarDetail>&&, int32_t badGrammarLocation, int32_t badGrammarLength)>&& completionHandler)
  {
      Vector<GrammarDetail> grammarDetails;
-@@ -18470,6 +19055,10 @@ void WebPageProxy::resetState(ResetStateReason resetStateReason)
+@@ -18470,6 +19062,10 @@ void WebPageProxy::resetState(ResetStateReason resetStateReason)
      m_webDeviceOrientationUpdateProviderProxy = nullptr;
  #endif
  
@@ -258111,7 +258125,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..221ade1845f24ee33718e759fc4c30b4
      for (Ref editCommand : std::exchange(m_editCommandSet, { }))
          editCommand->invalidate();
  
-@@ -18496,7 +19085,7 @@ void WebPageProxy::resetState(ResetStateReason resetStateReason)
+@@ -18496,7 +19092,7 @@ void WebPageProxy::resetState(ResetStateReason resetStateReason)
      resetSpeechSynthesizer();
  #endif
  
@@ -258120,7 +258134,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..221ade1845f24ee33718e759fc4c30b4
      protect(protect(websiteDataStore())->authenticatorManager())->cancelRequest(m_webPageID, std::nullopt);
  #endif
  
-@@ -18551,6 +19140,13 @@ void WebPageProxy::resetStateAfterProcessExited(ProcessTerminationReason termina
+@@ -18551,6 +19147,13 @@ void WebPageProxy::resetStateAfterProcessExited(ProcessTerminationReason termina
  {
      RefPtr protectedPageClient { pageClient() };
  
@@ -258134,7 +258148,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..221ade1845f24ee33718e759fc4c30b4
  #if ASSERT_ENABLED
      // FIXME: It's weird that resetStateAfterProcessExited() is called even though the process is launching.
      if (terminationReason != ProcessTerminationReason::NavigationSwap)
-@@ -18965,9 +19561,9 @@ WebPageCreationParameters WebPageProxy::creationParameters(WebProcessProxy& proc
+@@ -18965,9 +19568,9 @@ WebPageCreationParameters WebPageProxy::creationParameters(WebProcessProxy& proc
      parameters.hasResourceLoadClient = !!m_resourceLoadClient;
      parameters.portsForUpgradingInsecureSchemeForTesting = m_configuration->portsForUpgradingInsecureSchemeForTesting();
  
@@ -258147,7 +258161,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..221ade1845f24ee33718e759fc4c30b4
  
      if (RefPtr weakWebExtensionController = m_weakWebExtensionController.get())
          parameters.webExtensionControllerParameters = weakWebExtensionController->parameters(m_configuration, process);
-@@ -19509,6 +20105,16 @@ void WebPageProxy::queryPermission(const ClientOrigin& clientOrigin, const Permi
+@@ -19509,6 +20112,16 @@ void WebPageProxy::queryPermission(const ClientOrigin& clientOrigin, const Permi
          name = "screen-wake-lock"_s;
          shouldChangeDeniedToPrompt = false;
      }
@@ -258164,7 +258178,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..221ade1845f24ee33718e759fc4c30b4
  
      if (name.isNull()) {
          completionHandler({ });
-@@ -19613,6 +20219,14 @@ void WebPageProxy::willStartCapture(UserMediaPermissionRequestProxy& request, Co
+@@ -19613,6 +20226,14 @@ void WebPageProxy::willStartCapture(UserMediaPermissionRequestProxy& request, Co
  
      activateMediaStreamCaptureInPage();
  
@@ -258179,7 +258193,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..221ade1845f24ee33718e759fc4c30b4
  #if ENABLE(GPU_PROCESS)
      Ref preferences = m_preferences;
      if (!preferences->captureVideoInGPUProcessEnabled() && !preferences->captureAudioInGPUProcessEnabled())
-@@ -19651,6 +20265,58 @@ void WebPageProxy::microphoneMuteStatusChanged(bool isMuting)
+@@ -19651,6 +20272,58 @@ void WebPageProxy::microphoneMuteStatusChanged(bool isMuting)
      setMuted(mutedState, FromApplication::No);
  }
  
@@ -258238,7 +258252,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..221ade1845f24ee33718e759fc4c30b4
  void WebPageProxy::requestUserMediaPermissionForFrame(IPC::Connection& connection, UserMediaRequestIdentifier userMediaID, FrameInfoData&& frameInfo, IPC::Untrusted<WebCore::SecurityOriginData>&& untrustedUserMediaDocumentOriginIdentifier, IPC::Untrusted<WebCore::SecurityOriginData>&& untrustedTopLevelDocumentOriginIdentifier, MediaStreamRequest&& request)
  {
      Ref validationProcess = WebProcessProxy::fromConnection(connection);
-@@ -19662,6 +20328,11 @@ void WebPageProxy::requestUserMediaPermissionForFrame(IPC::Connection& connectio
+@@ -19662,6 +20335,11 @@ void WebPageProxy::requestUserMediaPermissionForFrame(IPC::Connection& connectio
      MESSAGE_CHECK(process, frame);
      MESSAGE_CHECK(process, frame->page() == this);
  
@@ -258250,7 +258264,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..221ade1845f24ee33718e759fc4c30b4
  #if PLATFORM(MAC)
      CoreAudioCaptureDeviceManager::singleton().setFilterTapEnabledDevices(!protect(preferences())->captureAudioInGPUProcessEnabled());
  #endif
-@@ -23095,7 +23766,13 @@ void WebPageProxy::decidePolicyForSOAuthorizationLoad(const String& extension, C
+@@ -23095,7 +23773,13 @@ void WebPageProxy::decidePolicyForSOAuthorizationLoad(const String& extension, C
  #if ENABLE(WEB_AUTHN)
  void WebPageProxy::setMockWebAuthenticationConfiguration(MockWebAuthenticationConfiguration&& configuration)
  {
@@ -258264,7 +258278,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..221ade1845f24ee33718e759fc4c30b4
  }
  #endif
  
-@@ -24297,6 +24974,14 @@ INSTANTIATE_SEND_TO_PROCESS_CONTAINING_FRAME(WebPage::TogglePDFAccessibilityDisp
+@@ -24297,6 +24981,14 @@ INSTANTIATE_SEND_TO_PROCESS_CONTAINING_FRAME(WebPage::TogglePDFAccessibilityDisp
  #endif
  #if ENABLE(MEDIA_STREAM)
  INSTANTIATE_SEND_TO_PROCESS_CONTAINING_FRAME(WebPage::UserMediaAccessWasDenied);
@@ -258279,7 +258293,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..221ade1845f24ee33718e759fc4c30b4
  #endif
  #if ENABLE(ENCRYPTED_MEDIA)
  INSTANTIATE_SEND_TO_PROCESS_CONTAINING_FRAME(WebPage::MediaKeySystemWasGranted);
-@@ -25113,6 +25798,27 @@ void WebPageProxy::didCacheBackForwardItem(BackForwardItemIdentifier itemID, Com
+@@ -25113,6 +25805,27 @@ void WebPageProxy::didCacheBackForwardItem(BackForwardItemIdentifier itemID, Com
          return completionHandler(false);
      }
  
@@ -273475,10 +273489,10 @@ index 0000000000000000000000000000000000000000..638c14c0e12f050e1731766bb41fb0f6
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/haiku/WebView.cpp b/Source/WebKit/UIProcess/haiku/WebView.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..04b186093fbb43501aeb2457702b88f643fa5f18
+index 0000000000000000000000000000000000000000..c4df2f99405e7f385eec5ccf01efafd292142509
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/WebView.cpp
-@@ -0,0 +1,4613 @@
+@@ -0,0 +1,4645 @@
 +/*
 + * Copyright (C) 2013 Intel Corporation. All rights reserved.
 + *
@@ -273533,6 +273547,7 @@ index 0000000000000000000000000000000000000000..04b186093fbb43501aeb2457702b88f6
 +#include "ProcessTerminationReason.h"
 +#include "WebBackForwardList.h"
 +#include "WebBackForwardListItem.h"
++#include "WebNavigationState.h"
 +#include "SessionState.h"
 +#include "APINavigation.h"
 +#include "APIUIClient.h"
@@ -274069,6 +274084,29 @@ index 0000000000000000000000000000000000000000..04b186093fbb43501aeb2457702b88f6
 +{
 +    return !state.closed && state.load.pending && state.load.identified && navigation
 +        && state.load.navigationIdentifier == navigation->navigationID();
++}
++
++// Whether the Back or Forward that is waited for has just arrived at its entry within the page's document. Its callback
++// carries the document's navigation, as an anchor's does, and not the one the traversal was started with.
++static bool arrivedByTraversalHaiku(const WebViewStateHaiku& state, WebPageProxy& page)
++{
++    if (!state.load.pending || !state.load.identified || !state.load.navigationIdentifier)
++        return false;
++    RefPtr navigation = page.navigationState().navigation(*state.load.navigationIdentifier);
++    RefPtr fromItem = navigation ? navigation->fromItem() : nullptr;
++    RefPtr targetItem = navigation ? navigation->targetItem() : nullptr;
++    return fromItem && targetItem && page.backForwardList().currentItem() == targetItem
++        && fromItem->mainFrameState().documentSequenceNumber == targetItem->mainFrameState().documentSequenceNumber
++        && String { page.pageLoadState().url().string() } == targetItem->url();
++}
++
++// The same when only a frame moved, which no callback for the main frame tells.
++static bool arrivedByFrameTraversalHaiku(const WebViewStateHaiku& state, WebPageProxy& page)
++{
++    if (!arrivedByTraversalHaiku(state, page))
++        return false;
++    RefPtr navigation = page.navigationState().navigation(*state.load.navigationIdentifier);
++    return navigation->fromItem()->mainFrameState().itemSequenceNumber == navigation->targetItem()->mainFrameState().itemSequenceNumber;
 +}
 +
 +static void finishLoadHaiku(const std::shared_ptr<WebViewStateHaiku>& state, WebPageProxy& page)
@@ -275347,7 +275385,7 @@ index 0000000000000000000000000000000000000000..04b186093fbb43501aeb2457702b88f6
 +            bool requestedFragment = state->load.pending && state->load.sameDocumentIdentifier
 +                && state->load.sameDocumentIdentifier == state->documentIdentifier
 +                && state->load.sameDocumentURL == String { page.pageLoadState().url().string() };
-+            if (matchesLoadHaiku(*state, navigation) || requestedFragment
++            if (matchesLoadHaiku(*state, navigation) || requestedFragment || arrivedByTraversalHaiku(*state, page)
 +                || (!state->load.pending && !page.pageLoadState().pendingAPIRequest().navigationID)) {
 +                // Fragment/history API navigation succeeds without a main
 +                // resource load, but still updates the address and history.
@@ -276504,7 +276542,15 @@ index 0000000000000000000000000000000000000000..04b186093fbb43501aeb2457702b88f6
 +    WKPageStateClientV0 observer { };
 +    observer.base.clientInfo = this;
 +    auto changed = [](const void* context) { static_cast<const WebView*>(context)->scheduleNotifyStateHaiku(); };
-+    observer.didChangeIsLoading = changed;
++    observer.didChangeIsLoading = [](const void* context) {
++        auto& view = *static_cast<const WebView*>(context);
++        view.scheduleNotifyStateHaiku();
++        RunLoop::mainSingleton().dispatch([protectedView = Ref { const_cast<WebView&>(view) }] {
++            RefPtr page = protectedView->m_page;
++            if (page && !page->pageLoadState().isLoading() && arrivedByFrameTraversalHaiku(*protectedView->m_state, *page))
++                finishLoadHaiku(protectedView->m_state, *page);
++        });
++    };
 +    observer.didChangeTitle = changed;
 +    observer.didChangeActiveURL = changed;
 +    observer.didChangeEstimatedProgress = changed;
@@ -330366,7 +330412,7 @@ index b7411c6e56ce7f9eddc0fc4fdd7b22d4729a38c1..305dd0ef4ce337311208fb23fb812c06
  
  bool WebCookieJar::isEligibleForCache(WebFrame& frame, const URL& firstPartyForCookies, const URL& resourceURL) const
 diff --git a/Source/WebKit/WebProcess/WebPage/WebPage.cpp b/Source/WebKit/WebProcess/WebPage/WebPage.cpp
-index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..5b4dc79cb7292d69894500dff85aca9ba9868610 100644
+index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..b5982b0f724f90cbffd0972714e19240f8dabb1c 100644
 --- a/Source/WebKit/WebProcess/WebPage/WebPage.cpp
 +++ b/Source/WebKit/WebProcess/WebPage/WebPage.cpp
 @@ -27,6 +27,9 @@
@@ -330502,7 +330548,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..5b4dc79cb7292d69894500dff85aca9b
      completionHandler(coreFrame->loader().shouldClose());
  }
  
-@@ -3232,7 +3280,13 @@ void WebPage::goToBackForwardItem(GoToBackForwardItemParameters&& parameters, Co
+@@ -3232,8 +3280,25 @@ void WebPage::goToBackForwardItem(GoToBackForwardItemParameters&& parameters, Co
          targetLocalFrame->loader().setRedirectedRequestForContinuingHistoryLoad(WTF::move(parameters.redirectedRequest));
          auto redirectedRequestScope = makeScopeExit([targetLocalFrame] {
              targetLocalFrame->loader().setRedirectedRequestForContinuingHistoryLoad(std::nullopt);
@@ -330510,13 +330556,36 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..5b4dc79cb7292d69894500dff85aca9b
 +            targetLocalFrame->loader().setRequesterForContinuingHistoryLoadHaiku(std::nullopt);
 +#endif
          });
+-        protect(corePage())->goToItem(*targetLocalFrame, item, parameters.backForwardType, parameters.shouldTreatAsContinuingLoad, parameters.shouldRestoreFromBackForwardCache, [weakTargetLocalFrame = WeakPtr { *targetLocalFrame }, item, navigationID = parameters.navigationID, completionHandler = WTF::move(completionHandler)] mutable {
 +#if USE(SUMMIT)
 +        targetLocalFrame->loader().setRequesterForContinuingHistoryLoadHaiku(WTF::move(parameters.requester));
++
++        // A step within the frame's document creates no document loader to take its navigation. Kept, it would go to the
++        // next load the page starts, when the page cancels the step (also from its own handler) or only a frame moves.
++        if (RefPtr currentItem = targetLocalFrame->loader().history().currentItem(); currentItem
++            && parameters.shouldTreatAsContinuingLoad == ShouldTreatAsContinuingLoad::No && item->shouldDoSameDocumentNavigationTo(*currentItem))
++            m_pendingNavigationID = std::nullopt;
 +#endif
-         protect(corePage())->goToItem(*targetLocalFrame, item, parameters.backForwardType, parameters.shouldTreatAsContinuingLoad, parameters.shouldRestoreFromBackForwardCache, [weakTargetLocalFrame = WeakPtr { *targetLocalFrame }, item, navigationID = parameters.navigationID, completionHandler = WTF::move(completionHandler)] mutable {
++        protect(corePage())->goToItem(*targetLocalFrame, item, parameters.backForwardType, parameters.shouldTreatAsContinuingLoad, parameters.shouldRestoreFromBackForwardCache, [weakThis = WeakPtr { *this }, weakTargetLocalFrame = WeakPtr { *targetLocalFrame }, item, navigationID = parameters.navigationID, completionHandler = WTF::move(completionHandler)] mutable {
++#if USE(SUMMIT)
++            // Nor when the traversal ended before it created one.
++            if (RefPtr protectedThis = weakThis; protectedThis && protectedThis->m_pendingNavigationID == navigationID)
++                protectedThis->m_pendingNavigationID = std::nullopt;
++#endif
              RefPtr targetLocalFrame = weakTargetLocalFrame;
              if (!targetLocalFrame) {
-@@ -3269,11 +3323,78 @@ WebPage* WebPage::fromCorePage(Page& page)
+                 completionHandler(FrameTraversalResult::NotTaken);
+@@ -3247,6 +3312,9 @@ void WebPage::goToBackForwardItem(GoToBackForwardItemParameters&& parameters, Co
+         });
+     } else {
+         WEBPAGE_RELEASE_LOG_ERROR(ProcessSwapping, "goToBackForwardItem: No target local frame found for navigationID=%" PRIu64 ", backForwardItemID=%s — navigation silently dropped", parameters.navigationID.object().toUInt64(), parameters.frameState->itemID->toString());
++#if USE(SUMMIT)
++        m_pendingNavigationID = std::nullopt;
++#endif
+         completionHandler(FrameTraversalResult::NotTaken);
+     }
+ }
+@@ -3269,11 +3337,78 @@ WebPage* WebPage::fromCorePage(Page& page)
      return client.isEmptyChromeClient() ? nullptr : downcast<WebChromeClient>(client).page();
  }
  
@@ -330595,7 +330664,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..5b4dc79cb7292d69894500dff85aca9b
      m_viewSize = viewSize;
      RefPtr view = protect(protect(corePage())->mainFrame())->virtualView();
      if (!view) {
-@@ -3284,6 +3405,16 @@ void WebPage::setSize(const WebCore::IntSize& viewSize)
+@@ -3284,6 +3419,16 @@ void WebPage::setSize(const WebCore::IntSize& viewSize)
      view->resize(viewSize);
      protect(drawingArea())->setNeedsDisplay();
  
@@ -330612,7 +330681,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..5b4dc79cb7292d69894500dff85aca9b
  #if ENABLE(ACCESSIBILITY_ISOLATED_TREE)
      cacheAXSize(m_viewSize);
  #endif
-@@ -3302,8 +3433,23 @@ void WebPage::drawRect(GraphicsContext& graphicsContext, const IntRect& rect)
+@@ -3302,8 +3447,23 @@ void WebPage::drawRect(GraphicsContext& graphicsContext, const IntRect& rect)
      GraphicsContextStateSaver stateSaver(graphicsContext);
      graphicsContext.clip(rect);
  
@@ -330636,7 +330705,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..5b4dc79cb7292d69894500dff85aca9b
  #if PLATFORM(GTK) || PLATFORM(WIN) || PLATFORM(PLAYSTATION) || PLATFORM(WPE)
      if (!m_page->settings().acceleratedCompositingEnabled() && m_page->inspectorController().enabled() && m_page->inspectorController().shouldShowOverlay()) {
          graphicsContext.beginTransparencyLayer(1);
-@@ -3461,9 +3607,17 @@ void WebPage::didScalePageInViewCoordinates(double scale, const IntPoint& origin
+@@ -3461,9 +3621,17 @@ void WebPage::didScalePageInViewCoordinates(double scale, const IntPoint& origin
      RefPtr frameView = localMainFrameView();
      if (!frameView)
          return;
@@ -330654,7 +330723,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..5b4dc79cb7292d69894500dff85aca9b
  
      didScalePage(scale, adjustedOrigin);
  }
-@@ -3612,6 +3766,10 @@ void WebPage::setUseFixedLayout(bool fixed)
+@@ -3612,6 +3780,10 @@ void WebPage::setUseFixedLayout(bool fixed)
      view->setUseFixedLayout(fixed);
      if (!fixed)
          setFixedLayoutSize(IntSize());
@@ -330665,7 +330734,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..5b4dc79cb7292d69894500dff85aca9b
  
      send(Messages::WebPageProxy::UseFixedLayoutDidChange(fixed));
  }
-@@ -3738,7 +3896,14 @@ void WebPage::viewportPropertiesDidChange(const ViewportArguments& viewportArgum
+@@ -3738,7 +3910,14 @@ void WebPage::viewportPropertiesDidChange(const ViewportArguments& viewportArgum
          int minimumLayoutFallbackWidth = std::max<int>(settings.layoutFallbackWidth(), m_viewSize.width());
          ViewportAttributes attr = computeViewportAttributes(viewportArguments, minimumLayoutFallbackWidth, deviceWidth, deviceHeight, 1, m_viewSize);
          setFixedLayoutSize(roundedIntSize(attr.layoutSize));
@@ -330680,7 +330749,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..5b4dc79cb7292d69894500dff85aca9b
      }
  #else
      UNUSED_PARAM(viewportArguments);
-@@ -3749,9 +3914,20 @@ void WebPage::viewportPropertiesDidChange(const ViewportArguments& viewportArgum
+@@ -3749,9 +3928,20 @@ void WebPage::viewportPropertiesDidChange(const ViewportArguments& viewportArgum
  
  FloatSize WebPage::screenSizeForFingerprintingProtections(const LocalFrame& frame, FloatSize defaultSize) const
  {
@@ -330701,7 +330770,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..5b4dc79cb7292d69894500dff85aca9b
  
      // The view size including scrollbars, not the zoomed unobscuredContentRectIncludingScrollbars(), since
      // letting the zoom through would leak the value we're hiding here.
-@@ -4265,9 +4441,23 @@ void WebPage::pageDidScroll()
+@@ -4265,9 +4455,23 @@ void WebPage::pageDidScroll()
  
  void WebPage::pageStoppedScrolling()
  {
@@ -330725,7 +330794,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..5b4dc79cb7292d69894500dff85aca9b
  }
  
  void WebPage::setHasActiveAnimatedScrolls(bool hasActiveAnimatedScrolls)
-@@ -4335,6 +4525,18 @@ void WebPage::unfreezeLayerTree(LayerTreeFreezeReason reason)
+@@ -4335,6 +4539,18 @@ void WebPage::unfreezeLayerTree(LayerTreeFreezeReason reason)
      m_layerTreeFreezeReasons.remove(reason);
      WEBPAGE_RELEASE_LOG_FORWARDABLE(ProcessSuspension, WebPageUnfreezeLayerTree, static_cast<unsigned>(reason), m_layerTreeFreezeReasons.toRaw(), oldReasons);
      updateDrawingAreaLayerTreeFreezeState();
@@ -330744,7 +330813,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..5b4dc79cb7292d69894500dff85aca9b
  }
  
  void WebPage::updateDrawingAreaLayerTreeFreezeState()
-@@ -4622,11 +4824,11 @@ void WebPage::mouseEvent(FrameIdentifier frameID, Ref<WebMouseEvent>&& mouseEven
+@@ -4622,11 +4838,11 @@ void WebPage::mouseEvent(FrameIdentifier frameID, Ref<WebMouseEvent>&& mouseEven
  #endif
  }
  
@@ -330758,7 +330827,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..5b4dc79cb7292d69894500dff85aca9b
  }
  
  void WebPage::setLastKnownMousePosition(WebCore::FrameIdentifier frameID, const DoublePoint& eventPoint, const DoublePoint& globalPoint, std::optional<WebCore::LastKnownMousePositionSource>&& source)
-@@ -4767,6 +4969,18 @@ std::pair<HandleUserInputEventResult, OptionSet<EventHandling>> WebPage::wheelEv
+@@ -4767,6 +4983,18 @@ std::pair<HandleUserInputEventResult, OptionSet<EventHandling>> WebPage::wheelEv
      return { result, handling };
  }
  
@@ -330777,7 +330846,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..5b4dc79cb7292d69894500dff85aca9b
  #if PLATFORM(IOS_FAMILY)
  void WebPage::dispatchWheelEventWithoutScrolling(FrameIdentifier frameID, Ref<WebWheelEvent>&& wheelEventRef, CompletionHandler<void(bool, std::optional<RemoteUserInputEventData>)>&& completionHandler)
  {
-@@ -4787,6 +5001,42 @@ void WebPage::dispatchWheelEventWithoutScrolling(FrameIdentifier frameID, Ref<We
+@@ -4787,6 +5015,42 @@ void WebPage::dispatchWheelEventWithoutScrolling(FrameIdentifier frameID, Ref<We
  
  void WebPage::keyEvent(FrameIdentifier frameID, Ref<WebKeyboardEvent>&& keyboardEventRefMoveIn, CompletionHandler<void(bool)>&& completionHandler)
  {
@@ -330820,7 +330889,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..5b4dc79cb7292d69894500dff85aca9b
      const Ref keyboardEvent = WTF::move(keyboardEventRefMoveIn);
      SetForScope userIsInteractingChange { m_userIsInteracting, true };
  
-@@ -5148,6 +5398,9 @@ void WebPage::connectInspector(Inspector::FrontendChannel::ConnectionType connec
+@@ -5148,6 +5412,9 @@ void WebPage::connectInspector(Inspector::FrontendChannel::ConnectionType connec
  void WebPage::disconnectInspector()
  {
      ensureInspectorTarget()->disconnect();
@@ -330830,7 +330899,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..5b4dc79cb7292d69894500dff85aca9b
  }
  
  void WebPage::sendMessageToTargetBackend(const String& message)
-@@ -5353,6 +5606,11 @@ void WebPage::setActivityState(OptionSet<ActivityState> activityState, ActivityS
+@@ -5353,6 +5620,11 @@ void WebPage::setActivityState(OptionSet<ActivityState> activityState, ActivityS
  
      ASSERT_WITH_MESSAGE(m_page, "setActivityState called on %" PRIu64 " but WebCore page was null", identifier().toUInt64());
      if (RefPtr page = m_page) {
@@ -330842,7 +330911,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..5b4dc79cb7292d69894500dff85aca9b
          SetForScope currentlyChangingActivityState { m_lastActivityStateChanges, changed };
          page->setActivityState(activityState);
      }
-@@ -5465,7 +5723,17 @@ void WebPage::setUserAgent(String&& userAgent)
+@@ -5465,7 +5737,17 @@ void WebPage::setUserAgent(String&& userAgent)
  
  void WebPage::setHasCustomUserAgent(bool hasCustomUserAgent)
  {
@@ -330860,7 +330929,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..5b4dc79cb7292d69894500dff85aca9b
  }
  
  void WebPage::suspendActiveDOMObjectsAndAnimations()
-@@ -5478,6 +5746,21 @@ void WebPage::resumeActiveDOMObjectsAndAnimations()
+@@ -5478,6 +5760,21 @@ void WebPage::resumeActiveDOMObjectsAndAnimations()
      protect(corePage())->resumeActiveDOMObjectsAndAnimations();
  }
  
@@ -330882,7 +330951,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..5b4dc79cb7292d69894500dff85aca9b
  void WebPage::suspend(CompletionHandler<void(bool)>&& completionHandler)
  {
      RefPtr page = m_page;
-@@ -5575,6 +5858,11 @@ void WebPage::runJavaScript(WebFrame* frame, RunJavaScriptParameters&& parameter
+@@ -5575,6 +5872,11 @@ void WebPage::runJavaScript(WebFrame* frame, RunJavaScriptParameters&& parameter
          completionHandler(makeUnexpected(ExceptionDetails { "Unable to execute JavaScript: Target frame could not be found in the page"_s, 0, 0, ExceptionDetails::Type::InvalidTargetFrame }));
          return;
      }
@@ -330894,7 +330963,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..5b4dc79cb7292d69894500dff85aca9b
  
      RefPtr world = m_userContentController->worldForIdentifier(worldIdentifier);
      if (!world) {
-@@ -5886,6 +6174,17 @@ void WebPage::adjustSettingsForLockdownMode(Settings& settings, const WebPrefere
+@@ -5886,6 +6188,17 @@ void WebPage::adjustSettingsForLockdownMode(Settings& settings, const WebPrefere
      settings.disableUnstableFeaturesForModernWebKit();
      Settings::disableGlobalUnstableFeaturesForModernWebKit();
      settings.disableFeaturesForLockdownMode();
@@ -330912,7 +330981,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..5b4dc79cb7292d69894500dff85aca9b
  
      // Though these settings are still unstable, the web process must stay in sync with the UI process to avoid state mismatches.
      if (originalSiteIsolationEnabled)
-@@ -5893,7 +6192,9 @@ void WebPage::adjustSettingsForLockdownMode(Settings& settings, const WebPrefere
+@@ -5893,7 +6206,9 @@ void WebPage::adjustSettingsForLockdownMode(Settings& settings, const WebPrefere
      if (originalUseUIProcessForBackForwardItemLoading)
          settings.setUseUIProcessForBackForwardItemLoading(true);
  
@@ -330923,7 +330992,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..5b4dc79cb7292d69894500dff85aca9b
      if (settings.downloadableBinaryFontTrustedTypes() != DownloadableBinaryFontTrustedTypes::None) {
          auto downloadableBinaryFontTrustedTypes = DownloadableBinaryFontTrustedTypes::Restricted;
  #if HAVE(CTFONTMANAGER_CREATEMEMORYSAFEFONTDESCRIPTORFROMDATA)
-@@ -5922,7 +6223,7 @@ void WebPage::updateSettings(const WebPreferencesStore& store, Settings& setting
+@@ -5922,7 +6237,7 @@ void WebPage::updateSettings(const WebPreferencesStore& store, Settings& setting
  {
      updateSettingsGenerated(store, settings);
  
@@ -330932,7 +331001,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..5b4dc79cb7292d69894500dff85aca9b
      if (!settings.acceleratedCompositingEnabled()) {
          RELEASE_LOG(Layers, "updateSettings: acceleratedCompositingEnabled setting was false. WebKit cannot function in this mode; changing setting to true");
          settings.setAcceleratedCompositingEnabled(true);
-@@ -6160,15 +6461,25 @@ void WebPage::didUpdateRendering(OptionSet<DidUpdateRenderingFlags> flags)
+@@ -6160,15 +6475,25 @@ void WebPage::didUpdateRendering(OptionSet<DidUpdateRenderingFlags> flags)
  #endif
      }
  
@@ -330962,7 +331031,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..5b4dc79cb7292d69894500dff85aca9b
  }
  
  bool WebPage::shouldTriggerRenderingUpdate(unsigned rescheduledRenderingUpdateCount) const
-@@ -6530,14 +6841,16 @@ NotificationPermissionRequestManager* WebPage::notificationPermissionRequestMana
+@@ -6530,14 +6855,16 @@ NotificationPermissionRequestManager* WebPage::notificationPermissionRequestMana
  #if ENABLE(DRAG_SUPPORT)
  
  #if PLATFORM(GTK) || PLATFORM(WPE)
@@ -330982,7 +331051,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..5b4dc79cb7292d69894500dff85aca9b
  
      DragData dragData(&selectionData, clientPosition, globalPosition, draggingSourceOperationMask, flags, anyDragDestinationAction(), m_identifier);
      switch (action) {
-@@ -6554,7 +6867,9 @@ void WebPage::performDragControllerAction(DragControllerAction action, const Int
+@@ -6554,7 +6881,9 @@ void WebPage::performDragControllerAction(DragControllerAction action, const Int
          return completionHandler(std::nullopt, DragHandlingMethod::None, false, 0, { }, { }, std::nullopt);
  
      case DragControllerAction::PerformDragOperation: {
@@ -330993,7 +331062,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..5b4dc79cb7292d69894500dff85aca9b
          return completionHandler(std::nullopt, DragHandlingMethod::None, false, 0, { }, { }, std::nullopt);
      }
      }
-@@ -7116,6 +7431,40 @@ void WebPage::didReceiveGeolocationPermissionDecision(GeolocationIdentifier geol
+@@ -7116,6 +7445,40 @@ void WebPage::didReceiveGeolocationPermissionDecision(GeolocationIdentifier geol
  
  #if ENABLE(MEDIA_STREAM)
  
@@ -331034,7 +331103,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..5b4dc79cb7292d69894500dff85aca9b
  void WebPage::userMediaAccessWasGranted(UserMediaRequestIdentifier userMediaID, WebCore::CaptureDevice&& audioDevice, WebCore::CaptureDevice&& videoDevice, WebCore::MediaDeviceHashSalts&& mediaDeviceIdentifierHashSalts, Vector<SandboxExtension::Handle>&& handles, CompletionHandler<void()>&& completionHandler)
  {
      SandboxExtension::consumePermanently(handles);
-@@ -7910,8 +8259,12 @@ void WebPage::paintRemoteFrameContents(FrameIdentifier frameID, const IntRect& r
+@@ -7910,8 +8273,12 @@ void WebPage::paintRemoteFrameContents(FrameIdentifier frameID, const IntRect& r
  {
  #if ENABLE(GPU_PROCESS)
      // Painting remote frames supported only for snapshot purposes.
@@ -331048,7 +331117,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..5b4dc79cb7292d69894500dff85aca9b
      // A frame can be painted more than once, as one straddling a page break is when printing. Each
      // placeholder draws the frame where it was painted, under the clip it was painted with, so the
      // frame records once, covering every part that was painted, at the largest scale it was painted at.
-@@ -8458,6 +8811,13 @@ void WebPage::didChangeOrMoveSelection(LocalFrame& frame)
+@@ -8458,6 +8825,13 @@ void WebPage::didChangeOrMoveSelection(LocalFrame& frame)
  {
      didChangeSelectionOrOverflowScrollPosition();
  
@@ -331062,7 +331131,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..5b4dc79cb7292d69894500dff85aca9b
      if (m_userIsInteracting && frame.selection().isRange())
          m_userInteractionsSincePageTransition.add(UserInteractionFlag::SelectedRange);
  
-@@ -9060,6 +9420,10 @@ static void setUseDynamicViewportUnitsAsDefaultIfNeeded(LocalFrame* frame)
+@@ -9060,6 +9434,10 @@ static void setUseDynamicViewportUnitsAsDefaultIfNeeded(LocalFrame* frame)
  
  void WebPage::didCommitLoad(WebFrame* frame)
  {
@@ -331073,7 +331142,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..5b4dc79cb7292d69894500dff85aca9b
  #if ENABLE(UI_SIDE_COMPOSITING)
      // Lets updateVisibleContentRects() throw away visible rect updates the UI process queued before this
      // navigation. With UI-side compositing off at runtime there are no transactions, but there are no visible
-@@ -9077,6 +9441,13 @@ void WebPage::didCommitLoad(WebFrame* frame)
+@@ -9077,6 +9455,13 @@ void WebPage::didCommitLoad(WebFrame* frame)
      dismissVolumetricScenesForDetachedElements();
  #endif
  
@@ -331087,7 +331156,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..5b4dc79cb7292d69894500dff85aca9b
      if (frame->isMainFrame())
          m_textManipulationIncludesSubframes = false;
      else if (m_textManipulationIncludesSubframes)
-@@ -9140,6 +9511,15 @@ void WebPage::didCommitLoad(WebFrame* frame)
+@@ -9140,6 +9525,15 @@ void WebPage::didCommitLoad(WebFrame* frame)
              scalePage(1, IntPoint());
      }
  
@@ -331103,7 +331172,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..5b4dc79cb7292d69894500dff85aca9b
      // This timer can race with loading and clobber the scroll position saved on the current history item.
      m_pageScrolledHysteresis.cancel();
  
-@@ -9408,7 +9788,7 @@ void WebPage::loadAndDecodeImage(WebCore::ResourceRequest&& request, std::option
+@@ -9408,7 +9802,7 @@ void WebPage::loadAndDecodeImage(WebCore::ResourceRequest&& request, std::option
      });
  }
  
@@ -331112,7 +331181,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..5b4dc79cb7292d69894500dff85aca9b
  void WebPage::flushPendingThemeColorChange()
  {
      if (!m_pendingThemeColorChange)
-@@ -9678,6 +10058,17 @@ void WebPage::didChangeScrollOffsetForFrame(LocalFrame& frame)
+@@ -9678,6 +10072,17 @@ void WebPage::didChangeScrollOffsetForFrame(LocalFrame& frame)
          return;
  
      updateMainFrameScrollOffsetPinning();
