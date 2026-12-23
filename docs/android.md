@@ -1444,10 +1444,11 @@ low resolution. WebGL came back after each of two GPU process exits.
 Rotation, other tabs, the home screen, swiping and the tab previews worked.
 
 Not checked yet: a phone's GPU and display (Aquarium with 500 fish is to
-reach 90 % of the ordinary renderer's rate there), canvases in cross-site
-frames, and a renderer that sends false names or rectangles: the checks
-above have been read for that, not tried. That trial has to pass before
-isolation can become the default.
+reach 90 % of the ordinary renderer's rate there) and canvases in
+cross-site frames. A test build whose renderer sends false names,
+rectangles and counts passed on the emulator: it was ended or ignored, and
+the GPU process, the app and another site's tab went on. That has to pass
+again on a release candidate before isolation can become the default.
 
 ### Android 16 emulator checks, 21 December 2026
 
@@ -1967,7 +1968,13 @@ Measured on 30 November 2026:
   back, for a page that fits once they are hidden. smh.com.au, five flings
   down and five up on the POCO C95 Pro: 15-28 slow frames at 52-57 fps
   before, 5-12 at 61 fps after (Chrome 3-4; 4-5 with the toolbars never
-  hiding). An engine without the call keeps the old resizing. Touches below
+  hiding). An engine without the call keeps the old resizing. A page
+  painted without layers (isolated web processes) also paints what the
+  toolbars cover (`paintedContentRectSummit()`), since WebKit otherwise
+  stops at the inset and a white strip showed when they slid away: in 38 of
+  144 screenshots on the emulator before, in 3 of 252 after. The two of
+  those that were kept show the end of the page scrolled past for a moment,
+  as the ordinary renderer can show it too. Touches below
   the bottom toolbar's top are the toolbar's although the page's view goes
   on under it (`Browser.pageTouchableHeight`, set as `SlidingBars` places
   the toolbars; `MainActivity.pageUnder` sends a touch to the page directly
