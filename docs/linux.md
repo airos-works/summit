@@ -2148,8 +2148,32 @@ shown in the parent page's layer for the iframe. Since 22 December 2026:
   page. It scrolls on the main thread. After the page's rendering updates it
   is painted into a picture for the iframe's process, at most 30 times a
   second and only sent when it changed.
-- **Input** needs no separate routing: the frame that receives a click is the
-  one the user sees.
+- **Clicks and keys** need no separate routing: the frame that receives a click
+  is the one the user sees.
+- **The mouse wheel.** The layer of a cross-site iframe tells the scrolling tree
+  that it hosts one (`hostsRemoteFrameHaiku()`), so an event over it goes to the
+  main thread instead of scrolling the page. That thread names the iframe to the
+  UI process, which sends the frame's process its own copy of the event
+  (`WebPageProxy::sendWheelEventToRemoteFrameHaiku()`). An event that process
+  declines (nothing to scroll, or scrolled to its end) comes back to the parent,
+  which treats the iframe as an element that does not scroll: that is scroll
+  chaining, and it works through nested frames. A burst of notches that began on
+  the page keeps scrolling the page. The page around the iframe gets no `wheel`
+  events for notches over it.
+- **Touch.** A tap in a cross-site iframe clicks there, and a pan scrolls it.
+  Its page gets no touch or pointer events for them: those still go to the page
+  around the iframe. Forwarding them needs work in the queue that Android shares.
+- **The pointer leaving a frame** ends its hover and sends `mouseleave`, also to
+  the frames around it that the pointer left with it.
+- **Drag and drop** between frames of different processes follows the rules for a
+  drag between origins: the page the drag ends on gets no events and no data
+  unless the drag began in its own process.
+- **Going back** in a frame passes the original requester on to the frame's new
+  process, as other loads do. Without it, the network process refuses a page on
+  this computer or the local network.
+- **A page that another page's process sees** (a pop-up, for the page that
+  opened it) is not kept in the back/forward cache: the other process would keep
+  the old child frames in `length`.
 - **Accessibility (AT-SPI).** The parent's `AXRemoteFrame` gives the child
   page's root as its one child, and that root names it as its `Parent`. Both
   references go through the UI process, since the sandbox's D-Bus proxy lets a
@@ -2167,29 +2191,37 @@ keep the screen each check read, and look at the pictures: a frame can take
 clicks without being drawn. `--memory busy` loads a long article with eight
 cross-site embeds that each run a script and a canvas.
 
-Measured on 22 December 2026 in containers with Xvfb, Weston and software
-rendering. "Before" is the release build of 21 December on the same machine
+Measured on 23 December 2026 in containers with Xvfb, Weston and software
+rendering, except the eight small frames (22 December). "Before" is the release build of 21 December on the same machine
 (remote frames composited, one frame a process), except its WPT count, which
 is from 19 December:
 
 | | Isolation off | Isolation on, before | Isolation on |
 | --- | ---: | ---: | ---: |
 | `site-isolation.py`, GNOME and KDE | all pass | fails at two frames (GNOME) | all pass |
-| Layout renderings that match isolation off | 13 of 13 | 4 of 13 | 11 of 13 |
-| WPT `html/browsers` full passes (838 URLs) | 613 | 534 | 621 |
+| Layout renderings that match isolation off | 13 of 13 | 4 of 13 | 12 of 13 |
+| WPT `html/browsers` full passes (838 URLs) | 613 | 534 | 622 |
 | Eight cross-site frames, PSS | 202 MiB | 850 MiB | 352-361 MiB |
 | PSS per added frame | - | 83 MiB | 24-25 MiB |
-| Busy page, PSS (GNOME) | 302-306 MiB | 1274 MiB | 494-535 MiB |
-| Busy page, PSS (KDE) | 318 MiB | - | 488 MiB |
+| Busy page, frames on public addresses, PSS (GNOME) | 264-338 MiB | - | 293-373 MiB |
+| Busy page, frames on public addresses, PSS (KDE) | 284-350 MiB | - | 303-372 MiB |
+| Busy page, eight loopback sites, PSS (GNOME) | 268-342 MiB | 1274 MiB | 461-568 MiB |
+| Busy page, eight loopback sites, PSS (KDE) | 269-354 MiB | - | 465-525 MiB |
 
-The two renderings that differ are the rotated frames. Only pixels on their
-edges differ: the compositor clips a rotated frame without antialiasing.
+The rendering that differs is the frame rotated in 2D, and only by pixels on
+its edges: the compositor clips a rotated frame without antialiasing.
 
-The 613 full passes with isolation off are the release build's; this engine
-had 610. The three others come and go. Repeated about 20 times on each build
-with isolation off, `script-closable.html` had an error 12 of 19 times (18 of
-20 on the release build), `consume-user-activation/window-open.html` crashed 7
-of 18 times (5 of 20), and `pageswap-push-from-click.html` always passed.
+Frames on public addresses share one process, whatever their number: WebKit
+gives a process of its own only to a site it knows to be of value to the user,
+and Summit does not record which are (`isolatedSiteStoreUserSignalsEnabled`).
+That keeps the busy page within 1.06 to 1.16 times the default. It also means
+that a site the user is signed in to shares that process with the other
+cross-site frames of the page, though never with the page itself. Sites on the
+loopback address and the local network each get a process, about 32 MiB for a
+small frame, of which 23 MiB are its own.
+
+With isolation off, this engine and the release of 21 December both have 613
+full passes and the same 102 timeouts in total; three or so tests come and go.
 
 Going to another site and back passes too, and frames keep drawing an
 animated canvas. The accessibility walk finds the button of a cross-site frame
@@ -2203,23 +2235,26 @@ the session then timed out.
 Thresholds for turning the switch on by default on Linux:
 
 - WPT `html/browsers`: at least the default's full passes, with no new timeouts
-  or crashes. Met for the count (621 against 613). New timeouts: `going-back.sub.https.html` (going back in a
-  frame that went to another process) and two variants of
-  `about-blank-popup-navigated-by-non-opener.window.html`. No crash.
+  or crashes. Met for the count (622 against 613). Not met for timeouts:
+  `popups-crash.https.html` times out (as it mostly does with isolation off),
+  and `forward-triggers-hashchange.html` stops answering WebDriver in
+  about a quarter of the runs, which the runner reports as a crash. No process
+  crashes. It never happened in eight runs with isolation off.
 - `LayoutTests/http/tests/site-isolation` renderings matching isolation off:
-  11 of the 13 sampled, the other two but for their edges.
-- At most about 40 MiB PSS per added frame process: met (about 25).
+  12 of the 13 sampled, the other but for its edges.
+- At most about 40 MiB PSS per added frame process: met (25 to 32).
 - No idle spares counted per frame: met (one spare, whatever the number of frames).
-- Busy-site tab memory at most 1.5 times the default: not met (1.62 to 1.75
-  times on GNOME, 1.53 on KDE).
+- Busy-site tab memory at most 1.5 times the default: met for frames on public
+  addresses (at most 1.16). Eight sites with a process each take 1.48 to 1.73
+  times.
 
-The switch therefore stays off by default. Also missing before that: the mouse
-wheel over a cross-site frame scrolls the main page, not the frame. The reply
-of `EventDispatcher::WheelEvent` has no place for the remote frame under the
-pointer; only the macOS path (`WebPage::HandleWheelEvent`) passes the event
-on. A fix also has to scroll the page when the frame itself cannot scroll. Not
-tested: DMA-BUF buffers (a real GPU), video inside a cross-site frame, and
-fractional scales.
+The switch stays off by default. Known gaps with it on: a cross-site frame gets
+no touch or pointer events for touches (see above), and the hang in going
+forward. Not tested: DMA-BUF buffers (a real GPU), fractional scales and arm64.
+Video in a cross-site frame, downloads, file inputs, pop-ups, context menus,
+find, copy and paste, and keyboard scrolling work as with isolation off on both
+desktops. So do permission prompts on GNOME; on KDE the location prompt appears,
+and answering it was not tested.
 
 The GNOME front end now embeds the page's AT-SPI tree in the window's (see
 [Accessibility](#accessibility)). KDE does not.
