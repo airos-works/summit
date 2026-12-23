@@ -1230,8 +1230,14 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
         else if (!closing) close(reinterpret_cast<Tab*>(l));
         return 0;
     case WM_ENDSESSION:
-        // Another application stopped the shutdown.
+        // Another application or the user stopped the shutdown.
         if (!w) app.ending = false;
+        else {
+            // It may have waited for another application since it was asked
+            // for: what changed meanwhile. Windows ends Summit after this.
+            app.save();
+            app.writer.Flush();
+        }
         return 0;
     case WM_QUERYENDSESSION:
         app.ending = true;
