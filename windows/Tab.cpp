@@ -143,7 +143,10 @@ void Tab::connect()
         WKFramePolicyListenerRef listener, WKTypeRef, const void*) {
         auto frame = adopt(WKNavigationResponseCopyFrameInfo(response));
         auto reply = adopt(WKNavigationResponseCopyResponse(response));
-        if (WKURLResponseIsAttachment(reply.get())
+        const int status = WKURLResponseHTTPStatusCode(reply.get());
+        // "No content": the page that is shown stays, and nothing is saved.
+        if (status == 204 || status == 205) WKFramePolicyListenerUse(listener);
+        else if (WKURLResponseIsAttachment(reply.get())
             || (!WKNavigationResponseCanShowMIMEType(response) && WKFrameInfoGetIsMainFrame(frame.get())))
             WKFramePolicyListenerDownload(listener);
         else WKFramePolicyListenerUse(listener);
