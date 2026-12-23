@@ -2710,13 +2710,20 @@ index b7d59f2aeb..d72f7f8d4b 100644
 +#endif
  #include "WKAPICast.h"
  #include "WebFramePolicyListenerProxy.h"
-@@ -47,4 +52,12 @@ void WKFramePolicyListenerUse(WKFramePolicyListenerRef policyListenerRef)
+@@ -47,4 +52,19 @@ void WKFramePolicyListenerUse(WKFramePolicyListenerRef policyListenerRef)
  }
  
 +#if USE(SUMMIT) && PLATFORM(WIN) && ENABLE(CONTENT_EXTENSIONS)
 +extern "C" WK_EXPORT void WKSummitUsePolicy(WKPageRef page, WKNavigationActionRef action, WKFramePolicyListenerRef listener)
 +{
 +    auto policies = SummitContentBlockerWPE::singleton().navigationPolicies(*toImpl(page), *toImpl(action), nullptr);
++    protect(toImpl(listener))->use(policies.get());
++}
++
++// The same, on top of policies of the application's own (a site's autoplay answer, Summit #730).
++extern "C" WK_EXPORT void WKSummitUsePolicyWith(WKPageRef page, WKNavigationActionRef action, WKFramePolicyListenerRef listener, WKWebsitePoliciesRef websitePolicies)
++{
++    auto policies = SummitContentBlockerWPE::singleton().navigationPolicies(*toImpl(page), *toImpl(action), protect(toImpl(websitePolicies)).get());
 +    protect(toImpl(listener))->use(policies.get());
 +}
 +#endif
@@ -3671,4 +3678,172 @@ index 9a2fcb8424..f92d8d42b5 100644
 -    }
 -  ]
 +  }
+ }
+diff --git a/Source/WebCore/platform/win/PasteboardWin.cpp b/Source/WebCore/platform/win/PasteboardWin.cpp
+index 359b9eea4568127d445d4dea8ab2faa397b77240..e0f3240662f246cc77d21fee5abccc6190ef2059 100644
+--- a/Source/WebCore/platform/win/PasteboardWin.cpp
++++ b/Source/WebCore/platform/win/PasteboardWin.cpp
+@@ -28,5 +28,7 @@
+ #include "Pasteboard.h"
+ 
++#include "BitmapImage.h"
+ #include "BitmapInfo.h"
++#include "Blob.h"
+ #include "CachedImage.h"
+ #include "ClipboardUtilitiesWin.h"
+@@ -34,4 +36,5 @@
+ #include "CommonAtomStrings.h"
+ #include "ContainerNodeInlines.h"
++#include "DOMURL.h"
+ #include "Document.h"
+ #include "DocumentFragment.h"
+@@ -42,5 +45,7 @@
+ #include "HWndDC.h"
+ #include "HitTestResult.h"
++#include "ImageUtilities.h"
+ #include "LocalFrameInlines.h"
++#include "NativeImage.h"
+ #include "NotImplemented.h"
+ #include "PasteboardStrategy.h"
+@@ -280,4 +285,81 @@ int64_t Pasteboard::changeCount() const
+ }
+ 
++// A picture on the clipboard (Summit #775). Programs put it there as a DIB, or
++// Windows makes one of their bitmap; many add a PNG, which keeps transparency.
++static FORMATETC* pngFormat()
++{
++    static FORMATETC format { static_cast<CLIPFORMAT>(::RegisterClipboardFormatW(L"PNG")), nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL };
++    return &format;
++}
++
++static FORMATETC* dibFormat()
++{
++    static FORMATETC format { CF_DIB, nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL };
++    return &format;
++}
++
++static bool containsPicture(IDataObject* dataObject)
++{
++    return dataObject && (dataObject->QueryGetData(pngFormat()) == S_OK || dataObject->QueryGetData(dibFormat()) == S_OK);
++}
++
++static Vector<uint8_t> bytesFromDataObject(IDataObject* dataObject, FORMATETC* format)
++{
++    STGMEDIUM medium { };
++    if (dataObject->QueryGetData(format) != S_OK || FAILED(dataObject->GetData(format, &medium)))
++        return { };
++    Vector<uint8_t> bytes;
++    if (medium.tymed == TYMED_HGLOBAL && medium.hGlobal) {
++        if (auto* data = static_cast<const uint8_t*>(::GlobalLock(medium.hGlobal))) {
++            if (auto size = ::GlobalSize(medium.hGlobal); size <= 1024 * MB)
++                bytes.append(unsafeMakeSpan(data, size));
++            ::GlobalUnlock(medium.hGlobal);
++        }
++    }
++    ::ReleaseStgMedium(&medium);
++    return bytes;
++}
++
++// The picture as a PNG; empty without one.
++static Vector<uint8_t> pictureFromDataObject(IDataObject* dataObject)
++{
++    if (!dataObject)
++        return { };
++
++    static constexpr std::array<uint8_t, 8> signature { 0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n' };
++    auto png = bytesFromDataObject(dataObject, pngFormat());
++    if (png.size() > signature.size() && spanHasPrefix(png.span(), std::span<const uint8_t> { signature }))
++        return png;
++
++    // A DIB is a BMP file without the file header, which says where the pixels
++    // begin: after the header, its colour masks and the palette.
++    auto dib = bytesFromDataObject(dataObject, dibFormat());
++    BITMAPINFOHEADER header;
++    if (dib.size() <= sizeof(header))
++        return { };
++    memcpySpan(asMutableByteSpan(header), dib.span().first(sizeof(header)));
++    if (header.biSize < sizeof(header) || header.biClrUsed > 65536)
++        return { };
++    uint64_t pixels = header.biSize;
++    if (header.biSize == sizeof(header) && header.biCompression == BI_BITFIELDS)
++        pixels += 3 * sizeof(DWORD);
++    pixels += uint64_t { header.biClrUsed ? header.biClrUsed : header.biBitCount <= 8 ? 1u << header.biBitCount : 0u } * sizeof(RGBQUAD);
++    if (pixels >= dib.size())
++        return { };
++    BITMAPFILEHEADER file { };
++    file.bfType = 0x4d42; // "BM"
++    file.bfSize = static_cast<DWORD>(sizeof(file) + dib.size());
++    file.bfOffBits = static_cast<DWORD>(sizeof(file) + pixels);
++
++    Vector<uint8_t> bmp;
++    bmp.reserveInitialCapacity(sizeof(file) + dib.size());
++    bmp.append(asByteSpan(file));
++    bmp.appendVector(dib);
++    Ref image = BitmapImage::create();
++    if (image->setData(SharedBuffer::create(WTF::move(bmp)), true) < EncodedDataStatus::SizeAvailable)
++        return { };
++    return encodeData(image->currentNativeImage(), "image/png"_s);
++}
++
+ Vector<String> Pasteboard::typesSafeForBindings(const String& origin)
+ {
+@@ -291,7 +373,16 @@ Vector<String> Pasteboard::typesSafeForBindings(const String& origin)
+     }
+ 
+-    domPasteboardTypes.add(textPlainContentTypeAtom());
+-    domPasteboardTypes.add("text/uri-list"_s);
+-    domPasteboardTypes.add(textHTMLContentTypeAtom());
++    // What is there, so that a page finds the picture instead of empty text.
++    auto contains = [&](std::initializer_list<FORMATETC*> formats) {
++        return !m_dataObject || std::ranges::any_of(formats, [&](auto* format) {
++            return m_dataObject->QueryGetData(format) == S_OK;
++        });
++    };
++    if (contains({ plainTextWFormat(), plainTextFormat() }))
++        domPasteboardTypes.add(textPlainContentTypeAtom());
++    if (contains({ urlWFormat(), urlFormat() }))
++        domPasteboardTypes.add("text/uri-list"_s);
++    if (!m_dataObject || containsHTML(m_dataObject.get()))
++        domPasteboardTypes.add(textHTMLContentTypeAtom());
+ 
+     return copyToVector(domPasteboardTypes);
+@@ -373,4 +464,5 @@ struct PasteboardFileCounter final : PasteboardFileReader {
+     void readFilename(const String&) final { ++count; }
+     void readBuffer(const String&, const String&, Ref<SharedBuffer>&&) final { ++count; }
++    bool shouldReadBuffer(const String&) const final { return false; }
+ 
+     unsigned count { 0 };
+@@ -382,5 +474,7 @@ Pasteboard::FileContentState Pasteboard::fileContentState()
+     PasteboardFileCounter reader;
+     read(reader);
+-    return reader.count ? FileContentState::MayContainFilePaths : FileContentState::NoFileOrImageData;
++    if (reader.count)
++        return FileContentState::MayContainFilePaths;
++    return containsPicture(m_dataObject.get()) ? FileContentState::InMemoryImage : FileContentState::NoFileOrImageData;
+ }
+ 
+@@ -389,6 +483,12 @@ void Pasteboard::read(PasteboardFileReader& reader, std::optional<size_t>)
+     if (m_dataObject) {
+         STGMEDIUM medium;
+-        if (FAILED(m_dataObject->GetData(cfHDropFormat(), &medium)))
++        if (FAILED(m_dataObject->GetData(cfHDropFormat(), &medium))) {
++            constexpr auto type = "image/png"_s;
++            if (!reader.shouldReadBuffer(type))
++                return;
++            if (auto picture = pictureFromDataObject(m_dataObject.get()); !picture.isEmpty())
++                reader.readBuffer("image.png"_s, type, SharedBuffer::create(WTF::move(picture)));
+             return;
++        }
+ 
+         HDROP hdrop = reinterpret_cast<HDROP>(GlobalLock(medium.hGlobal));
+@@ -885,4 +985,10 @@ RefPtr<DocumentFragment> Pasteboard::documentFragment(LocalFrame& frame, const S
+     }
+     
++    // Neither HTML nor text: a picture, as an image element.
++    if (RefPtr document = frame.document()) {
++        if (auto picture = pictureFromDataObject(m_dataObject.get()); !picture.isEmpty())
++            return createFragmentForImageAndURL(*document, DOMURL::createObjectURL(*document, Blob::create(document.get(), WTF::move(picture), "image/png"_s)), { });
++    }
++
+     return nullptr;
  }
