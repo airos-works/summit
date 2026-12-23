@@ -39,6 +39,7 @@
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QIcon>
+#include <QKeyEvent>
 #include <QLineEdit>
 #include <QMenu>
 #include <QSystemTrayIcon>
@@ -216,12 +217,28 @@ void openUrls(const std::vector<std::string>& urls)
 
 namespace summit::kde {
 
+// Return in a field takes the field's text. A plain QDialog would also press
+// its first button, "Make Summit the Default Browser".
+class SettingsDialog final : public QDialog {
+public:
+    using QDialog::QDialog;
+
+protected:
+    void keyPressEvent(QKeyEvent* event) override
+    {
+        if (event->key() != Qt::Key_Return && event->key() != Qt::Key_Enter)
+            QDialog::keyPressEvent(event);
+        else if (auto* button = qobject_cast<QPushButton*>(focusWidget()))
+            button->click();
+    }
+};
+
 // Preferences (the profile's settings, as air/OS's Preferences window has them).
 void showPreferences(QWidget* parent, const std::string& page)
 {
     auto& browser = Browser::shared();
     auto& profile = browser.profile();
-    auto* dialog = new QDialog(parent);
+    auto* dialog = new SettingsDialog(parent);
     dialog->setAttribute(Qt::WA_DeleteOnClose);
     dialog->setWindowTitle(QStringLiteral("Summit Settings"));
     auto* dialogLayout = new QVBoxLayout(dialog);
@@ -557,6 +574,9 @@ void showPreferences(QWidget* parent, const std::string& page)
     for (auto* scroll : { generalScroll, privacyScroll })
         scroll->setMinimumWidth(std::min(scroll->widget()->minimumSizeHint().width() + scroll->verticalScrollBar()->sizeHint().width(),
             dialog->screen()->availableGeometry().width() - 80));
+    // None looks like the one that Return presses (SettingsDialog).
+    for (auto* button : dialog->findChildren<QPushButton*>())
+        button->setAutoDefault(false);
     dialog->show();
     if (one)
         showSetting(tabs, page.substr(8));
