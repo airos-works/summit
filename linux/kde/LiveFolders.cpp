@@ -246,6 +246,7 @@ QWidget* BrowserWindow::buildLiveFolders(QWidget* parent)
     m_liveFolders = tree;
     tree->setAccessibleName(QStringLiteral("Live folders"));
     tree->setHeaderHidden(true);
+    tree->setHeaderLabel(QStringLiteral("Live Folders")); // a screen reader reads it all the same
     tree->setFrameShape(QFrame::NoFrame);
     tree->setIndentation(14);
     tree->setExpandsOnDoubleClick(false);
