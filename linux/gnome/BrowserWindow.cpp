@@ -798,9 +798,10 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
                 const auto code = Browser::containerColorCode(color);
                 css += std::string(" .summit-container-") + color + " { color: " + code + "; box-shadow: inset 0 -2px " + code + "; }";
             }
-            // GTK 4.22 repaints a pixel row less than some fonts draw (DejaVu Sans at 100 %): bits of the last address stayed
+            // GTK 4.22 repaints a pixel row less than some fonts draw (DejaVu Sans at 100 %): bits of the last address or title stayed
             // above the new one. A shadow above the text, too faint to see, makes it repaint that row (#769).
-            css += " .summit-address > text { text-shadow: 0 -1px alpha(currentColor, 0.006); }";
+            css += " .summit-address > text, .summit-tab-strip tabbar tab label, .summit-tab-sidebar row label"
+                " { text-shadow: 0 -1px alpha(currentColor, 0.006); }";
             // A temporary container's (#634): dashed.
             css += " .summit-container.summit-container-temporary { box-shadow: none; border-bottom: 2px dashed; border-radius: 0; }";
             auto* provider = gtk_css_provider_new();
