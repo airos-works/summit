@@ -155,7 +155,7 @@ class Browser private constructor(private val appContext: Context) {
   var connectionInfo by mutableStateOf<Tab?>(null)
   /** Private tabs wait for the device's unlock (AndroidSettings.LOCK_PRIVATE_TABS, #479). */
   var privateLocked by mutableStateOf(false)
-  /** Counts the requests to show the page, closing panels and the menu (keyboard shortcuts, KeyboardShortcuts). */
+  /** Counts the requests to show the page, closing panels and the menu (keyboard shortcuts, links from other apps). */
   var showPageRequests by mutableStateOf(0)
   /** A newer Summit for Android (#481), offered in the page menu. */
   var updateOffer by mutableStateOf<UpdateCheck.Offer?>(null)
@@ -1099,6 +1099,8 @@ class Browser private constructor(private val appContext: Context) {
     val url = SummitCore.resolveExternal(text).url
     if (!url.startsWith("http://") && !url.startsWith("https://")) return
     if (!linkRules.openFromApp(url, app) && !switchToOpenTab(url, null)) go(url, newTab())
+    // Over the tab switcher, Settings or another screen that was left open.
+    showPageRequests++
   }
 
   /** On the next turn of the main thread. */
