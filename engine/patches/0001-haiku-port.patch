@@ -323845,10 +323845,10 @@ index 9365e5c7aa6eeafa436a244cd8006e53fe7d1a6c..5ce53ba739cab0b1889bad816efbcb11
  #endif
 diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/RemoteCompositorProxyHaiku.cpp b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/RemoteCompositorProxyHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..e653a3c870e0391c4d05ebd1fafa93c12493b56b
+index 0000000000000000000000000000000000000000..49eac7a9750af5342ef4322b78ccef24e75174cc
 --- /dev/null
 +++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/RemoteCompositorProxyHaiku.cpp
-@@ -0,0 +1,427 @@
+@@ -0,0 +1,438 @@
 +/* Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#include "config.h"
 +#include "RemoteCompositorProxyHaiku.h"
@@ -323887,9 +323887,19 @@ index 0000000000000000000000000000000000000000..e653a3c870e0391c4d05ebd1fafa93c1
 +namespace WebKit {
 +using namespace WebCore;
 +
-+RefPtr<RemoteCompositorProxyHaiku> RemoteCompositorProxyHaiku::create()
++RefPtr<RemoteCompositorProxyHaiku> RemoteCompositorProxyHaiku::create(const RemoteCompositorProxyHaiku* replaced)
 +{
 +    assertIsMainRunLoop();
++    // The compositing thread can hear that the GPU process went away before
++    // this thread does: a compositor made on the old connection would be lost
++    // at once, and the page would wait for the next try.
++    if (replaced && replaced->m_connectionClosed) {
++        RefPtr current = WebProcess::singleton().existingGPUProcessConnection();
++        if (current && &current->connection() == replaced->m_gpuProcessConnection.ptr()) {
++            WTFLogAlways("Summit remote compositor: gives up the old connection to the GPU process");
++            current->close();
++        }
++    }
 +    Ref gpuProcessConnection = WebProcess::singleton().ensureGPUProcessConnection();
 +    return adoptRef(*new RemoteCompositorProxyHaiku(Ref { gpuProcessConnection->connection() }));
 +}
@@ -323940,6 +323950,7 @@ index 0000000000000000000000000000000000000000..e653a3c870e0391c4d05ebd1fafa93c1
 +{
 +    // The GPU process went away: the next frame finds out, and the page is
 +    // sent to a compositor in a new one (ThreadedCompositor::recreateContextHaiku()).
++    m_connectionClosed = true;
 +    m_lost = true;
 +    WTFLogAlways("Summit remote compositor: the GPU process connection closed");
 +}
@@ -324278,10 +324289,10 @@ index 0000000000000000000000000000000000000000..e653a3c870e0391c4d05ebd1fafa93c1
 +#endif // ENABLE(GPU_PROCESS) && USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER) && USE(SUMMIT)
 diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/RemoteCompositorProxyHaiku.h b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/RemoteCompositorProxyHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..802c05bdc6291a545ed33a534684765fbda0007d
+index 0000000000000000000000000000000000000000..9d631661d1c582ec9f6f75ea46ab9756efb17534
 --- /dev/null
 +++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/RemoteCompositorProxyHaiku.h
-@@ -0,0 +1,125 @@
+@@ -0,0 +1,127 @@
 +/* Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#pragma once
 +
@@ -324324,7 +324335,8 @@ index 0000000000000000000000000000000000000000..802c05bdc6291a545ed33a534684765f
 +    WTF_OVERRIDE_DELETE_FOR_CHECKED_PTR(RemoteCompositorProxyHaiku);
 +public:
 +    // Main thread. Null without a GPU process.
-+    static RefPtr<RemoteCompositorProxyHaiku> create();
++    // replaced: the lost compositor this one is for, if any.
++    static RefPtr<RemoteCompositorProxyHaiku> create(const RemoteCompositorProxyHaiku* replaced = nullptr);
 +    ~RemoteCompositorProxyHaiku();
 +
 +    void ref() const final { ThreadSafeRefCounted::ref(); }
@@ -324391,6 +324403,7 @@ index 0000000000000000000000000000000000000000..802c05bdc6291a545ed33a534684765f
 +    RefPtr<IPC::StreamClientConnection> m_streamConnection;
 +    bool m_isOpen { false };
 +    std::atomic<bool> m_lost { false };
++    std::atomic<bool> m_connectionClosed { false };
 +    // The contents each layer was last sent: a buffer sent once is not sent again.
 +    HashMap<WebCore::PlatformLayerIdentifier, WebCore::TextureMapperPlatformLayer*> m_sentContents;
 +    // The clients of layers whose tiles follow an animation: the GPU process
@@ -324408,7 +324421,7 @@ index 0000000000000000000000000000000000000000..802c05bdc6291a545ed33a534684765f
 +
 +#endif // ENABLE(GPU_PROCESS) && USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER) && USE(SUMMIT)
 diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/ThreadedCompositor.cpp b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/ThreadedCompositor.cpp
-index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..b8b98465a41a60f3ee8e5fe34d8a9c71510d97dc 100644
+index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..c5e0d46f46d3768c89eb08387ff0963224a26992 100644
 --- a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/ThreadedCompositor.cpp
 +++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/ThreadedCompositor.cpp
 @@ -26,6 +26,15 @@
@@ -324940,7 +324953,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..b8b98465a41a60f3ee8e5fe34d8a9c71
 +    const bool remoteCompositorWasLost = m_remoteCompositorHaiku && m_remoteCompositorHaiku->isLost();
 +    RefPtr<RemoteCompositorProxyHaiku> newRemoteCompositor;
 +    if (remoteCompositorWasLost && m_contextRecoveryAttemptsHaiku < 2)
-+        newRemoteCompositor = RemoteCompositorProxyHaiku::create();
++        newRemoteCompositor = RemoteCompositorProxyHaiku::create(m_remoteCompositorHaiku.get());
 +#endif
 +    bool ready = false;
 +    m_workQueue->dispatchSync([&] {
