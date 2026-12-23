@@ -1123,8 +1123,8 @@ interface); all are off at first.
   is a button of the window over the page. It never takes the focus. A press
   elsewhere, Escape, a menu, the find bars, zooming and another tab or window
   take it away. It searches in a tab next to this one, in the same container; in
-  a private window with the engine for private windows, as "Search for" in the
-  page's menu does.
+  a private window with the engine for private windows and in a Tor window with
+  the onion service, as "Search for" in the page's menu does.
 - **Hide the toolbar while scrolling down** ([scrolling.md](scrolling.md#the-toolbar-goes-while-scrolling-down-732)).
   `Window::pageScrolled` feeds core's rule, one for each window. The page has the
   window's whole height from the start of the slide until the bars are back, and
