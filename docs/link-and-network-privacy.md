@@ -252,7 +252,11 @@ processes launched later). The network process applies it per request
 - **Partitioning**: a request to another site than its top-level page's
   (`firstPartyForCookies`) gets its own libcurl share for (session, top-level
   site): connections, TLS session tickets and DNS cache are not shared with
-  other sites' pages (`CurlPartitionShareHaiku`, at most 48 shares). A
+  other sites' pages (`CurlPartitionShareHaiku`, at most 192 shares).
+  Requests have a share for each worker of the request scheduler: libcurl
+  does not support one connection pool used by several threads (see
+  [networking](networking.md)), and a host's requests are all in one worker,
+  so its connections are reused as before. A
   site's shares are dropped, closing their idle connections, a minute after
   a tab that has been at that site closes, if no open page has been at it
   by then (the network process notes each page's top-level sites

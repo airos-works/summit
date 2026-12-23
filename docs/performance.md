@@ -530,7 +530,10 @@ transfers), waking it only when its own multi handle has something to do,
 which a lookup's own never had. The lookups now run in the request
 scheduler's worker multi handles. The same wait between those workers is
 older than this change: the A build showed it as about 1.1 s more for the
-page's last image in 4 of 10 DNS over HTTPS loads.
+page's last image in 4 of 10 DNS over HTTPS loads. (Since 23 December the
+workers share no connections, so there is nothing of another worker's to wait
+for, and a lookup runs in the worker of the name's own requests:
+[networking](networking.md).)
 
 ## 19 December 2026 — What the release reaches, and what stays (#620)
 
