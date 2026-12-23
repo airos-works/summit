@@ -1,5 +1,51 @@
 # Summit performance: Speedometer 3.1 baseline, where the time goes, stress test
 
+## 24 December 2026 — Clang with a profile trained on air/OS: 14.9 -> 18.8 (#776)
+
+The entry below used the Linux engine's profile, because Clang had none from
+air/OS. Now it has: an instrumented Clang engine ran the shared training
+(docs/pgo.md) on the X399, and the engine was built again with that profile,
+ThinLTO, functions split into hot and cold parts, and frame pointers. This
+build also has the change for #764 below. CI still builds the air/OS engine
+with GCC; #776 says what the switch waits for.
+
+X399, air/OS, builds alternating within each round:
+
+| | GCC | Clang | |
+|---|---|---|---|
+| Speedometer 3.1, 6 rounds | 14.93 (sd 0.15) | 18.80 (sd 0.15) | +25.9 % |
+| MotionMark 1.3.2, 3 rounds | 1163 | 1429 | +22.9 % |
+| JetStream 3.0, 3 rounds | 168.7 | 176.6 | +4.7 % |
+
+With the Linux profile Speedometer gave 15.78 in the same rounds, so most of
+the gain comes from the profile, not from the compiler alone. All 20 suites are
+faster, by 8 % (chartjs) to 50 % (TodoMVC-JavaScript-ES5).
+
+Sites that were not in the training, CPU time of all Summit processes per load
+(4 rounds, 20 loads per site and build): Rust's `Vec` page 764 -> 634 ms, the CSS
+Grid spec 638 -> 547, haiku-os.org 400 -> 361, LWN 229 -> 211, Stack Overflow's
+questions 1013 -> 934, BBC 2401 -> 2222: 7 to 17 % less.
+
+Memory shows no difference: 436 and 422 MiB with one page, 5857 and 5888 MiB
+with 18, and the ranges of the three rounds overlap. The two engine libraries
+take 218 MB instead of 235.
+
+**A counter that every DOM change raises (#764).** `ScriptDisallowedScope`
+counts in a `thread_local` variable, which costs a call of `__tls_get_addr()` per
+access in a shared library. The main thread now has a plain counter. That
+function's share of the main thread in Speedometer fell from 0.44-0.54 % to
+0.08 %; the score cannot show so little.
+
+**Only half of the page's work is measured.** `tools/bench/page-sampler.c` and
+`timed-profile.py` sample the main thread's stacks with their times and keep
+those inside Speedometer's measured steps: 48 % of the samples. The rest loads
+the suites. In the measured half JIT code takes 26 %, DOM and bindings 12 %,
+style 7 %, allocation 6 %, layout 6 %, and no single function of the engine more
+than 2 %. The main thread waits for nothing there worth a change (about 30 ms of
+13 s). Warm the profile folder first: with a new one Summit still compiles its
+filter lists, and the content blocker then takes 4 % of the news suites that it
+does not take otherwise.
+
 ## 23 December 2026 — Clang and ThinLTO for the air/OS engine: +5.8 % (#776)
 
 The air/OS engine is built with GCC 13.3. The same source built with Clang 20,
