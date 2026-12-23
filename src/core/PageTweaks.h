@@ -63,8 +63,15 @@ std::string PageTweakStyleSheet(const PageTweak&);
 // The rules that turn a page dark, for the root elements the selector names;
 // DarkPages.h uses them too.
 std::string DarkPageRules(const std::string& root);
-// The host's script, for the browser's isolated world at document start in
-// the top frame ("" when it needs none).
+// The host's scripts, for document start in the top frame ("" for none):
+// own for the browser's isolated world; page for the page's, since only a
+// script there can change what the page's Event does. Neither leaves a name
+// on window (#789).
+struct PageTweakScriptParts {
+    std::string own, page;
+};
+PageTweakScriptParts PageTweakScripts(const PageTweak&);
+// Both in one.
 std::string PageTweakScript(const PageTweak&);
 // Edit Text: turns the page's designMode on or off; the result is "on" or
 // "off".

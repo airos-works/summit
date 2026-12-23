@@ -112,14 +112,21 @@ std::string Shortened(std::string text)
 }
 
 // Each page's user content manager remembers what it was given.
-using Given = std::map<std::string, std::pair<WebKitUserStyleSheet*, WebKitUserScript*>>;
+struct GivenContent {
+    WebKitUserStyleSheet* sheet = nullptr;
+    WebKitUserScript *own = nullptr, *page = nullptr;
+    bool operator==(const GivenContent&) const = default;
+};
+using Given = std::map<std::string, GivenContent>;
 
-void Release(Given::mapped_type& content)
+template<typename Content>
+void Release(Content& content)
 {
-    if (content.first)
-        webkit_user_style_sheet_unref(content.first);
-    if (content.second)
-        webkit_user_script_unref(content.second);
+    if (content.sheet)
+        webkit_user_style_sheet_unref(content.sheet);
+    for (auto* script : { content.own, content.page })
+        if (script)
+            webkit_user_script_unref(script);
 }
 
 } // namespace
@@ -147,12 +154,8 @@ Look::~Look()
         if (window.poll)
             g_source_remove(window.poll);
     }
-    for (auto& [host, content] : fHosts) {
-        if (content.sheet)
-            webkit_user_style_sheet_unref(content.sheet);
-        if (content.script)
-            webkit_user_script_unref(content.script);
-    }
+    for (auto& [host, content] : fHosts)
+        Release(content);
 }
 
 Tab* Look::findTab(uint64_t id) const
@@ -174,7 +177,10 @@ void Look::pageCreated(Tab& tab)
 {
     if (!fHostsBuilt)
         rebuildHosts();
-    applyTweaks(tab.view());
+    // Not in Tor windows, as on air/OS: a site could tell from it that the
+    // visit is this profile's.
+    if (!tab.isTor())
+        applyTweaks(tab.view());
     g_signal_connect(tab.view(), "notify::theme-color", G_CALLBACK(+[](WebKitWebView*, GParamSpec*, gpointer data) {
         auto& look = Browser::shared().look();
         if (Tab* tab = look.findTab(GPOINTER_TO_SIZE(data)))
@@ -304,34 +310,34 @@ void Look::rebuildHosts()
     for (const auto& [host, tweak] : fBrowser.profile().pageTweaks) {
         HostContent content;
         content.sheetSource = summit::PageTweakStyleSheet(tweak);
-        content.scriptSource = summit::PageTweakScript(tweak);
-        if (content.sheetSource.empty() && content.scriptSource.empty())
+        content.scriptSources = summit::PageTweakScripts(tweak);
+        const auto& [own, page] = content.scriptSources;
+        if (content.sheetSource.empty() && own.empty() && page.empty())
             continue;
         if (auto old = fHosts.find(host); old != fHosts.end() && old->second.sheetSource == content.sheetSource
-            && old->second.scriptSource == content.scriptSource) {
+            && old->second.scriptSources.own == own && old->second.scriptSources.page == page) {
             content = old->second;
             old->second.sheet = nullptr;
-            old->second.script = nullptr;
+            old->second.own = old->second.page = nullptr;
         } else {
             const std::string pattern = summit::PageTweakPatterns(host);
             const char* allow[] = { pattern.c_str(), nullptr };
             if (!content.sheetSource.empty())
                 content.sheet = webkit_user_style_sheet_new(content.sheetSource.c_str(), WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES,
                     WEBKIT_USER_STYLE_LEVEL_USER, allow, nullptr);
-            if (!content.scriptSource.empty())
-                // In the page's own world: Allow Copy changes the page's
-                // Event.prototype, which another world does not share.
-                content.script = webkit_user_script_new(content.scriptSource.c_str(), WEBKIT_USER_CONTENT_INJECT_TOP_FRAME,
+            if (!own.empty())
+                content.own = webkit_user_script_new_for_world(own.c_str(), WEBKIT_USER_CONTENT_INJECT_TOP_FRAME,
+                    WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START, kTweaksWorld, allow, nullptr);
+            if (!page.empty())
+                // Allow Copy changes the page's Event.prototype, which
+                // another world does not share.
+                content.page = webkit_user_script_new(page.c_str(), WEBKIT_USER_CONTENT_INJECT_TOP_FRAME,
                     WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START, allow, nullptr);
         }
         wanted.emplace(host, std::move(content));
     }
-    for (auto& [host, content] : fHosts) {
-        if (content.sheet)
-            webkit_user_style_sheet_unref(content.sheet);
-        if (content.script)
-            webkit_user_script_unref(content.script);
-    }
+    for (auto& [host, content] : fHosts)
+        Release(content);
     fHosts = std::move(wanted);
 }
 
@@ -339,9 +345,9 @@ void Look::applyTweaksToAll()
 {
     for (const auto& window : fBrowser.windows()) {
         for (const auto& tab : window->tabs())
-            if (tab->view())
+            if (tab->view() && !tab->isTor())
                 applyTweaks(tab->view());
-        if (Tab* preview = window->preview(); preview && preview->view())
+        if (Tab* preview = window->preview(); preview && preview->view() && !preview->isTor())
             applyTweaks(preview->view());
     }
 }
@@ -365,14 +371,15 @@ void Look::applyTweaks(WebKitWebView* view)
     }
     for (auto it = given->begin(); it != given->end();) {
         auto wanted = fHosts.find(it->first);
-        if (wanted != fHosts.end() && wanted->second.sheet == it->second.first && wanted->second.script == it->second.second) {
+        if (wanted != fHosts.end() && it->second == GivenContent { wanted->second.sheet, wanted->second.own, wanted->second.page }) {
             ++it;
             continue;
         }
-        if (it->second.first)
-            webkit_user_content_manager_remove_style_sheet(manager, it->second.first);
-        if (it->second.second)
-            webkit_user_content_manager_remove_script(manager, it->second.second);
+        if (it->second.sheet)
+            webkit_user_content_manager_remove_style_sheet(manager, it->second.sheet);
+        for (auto* script : { it->second.own, it->second.page })
+            if (script)
+                webkit_user_content_manager_remove_script(manager, script);
         Release(it->second);
         it = given->erase(it);
     }
@@ -381,9 +388,10 @@ void Look::applyTweaks(WebKitWebView* view)
             continue;
         if (content.sheet)
             webkit_user_content_manager_add_style_sheet(manager, webkit_user_style_sheet_ref(content.sheet));
-        if (content.script)
-            webkit_user_content_manager_add_script(manager, webkit_user_script_ref(content.script));
-        given->emplace(host, std::make_pair(content.sheet, content.script));
+        for (auto* script : { content.own, content.page })
+            if (script)
+                webkit_user_content_manager_add_script(manager, webkit_user_script_ref(script));
+        given->emplace(host, GivenContent { content.sheet, content.own, content.page });
     }
 }
 
@@ -416,13 +424,18 @@ bool Look::changeTweak(Tab& tab, const std::function<void(summit::PageTweak&)>& 
     settingsChanged();
     // A script runs as a page starts: the site's open pages get what was
     // turned on now (what was turned off leaves them at their next load).
-    const std::string script = summit::PageTweakScript(changed);
-    if (!script.empty() && script != summit::PageTweakScript(before)) {
-        const std::string now = "window.__summitPageTweaks = false;\n" + script;
+    const auto now = summit::PageTweakScripts(changed), old = summit::PageTweakScripts(before);
+    const std::string own = now.own == old.own ? std::string() : now.own, page = now.page == old.page ? std::string() : now.page;
+    if (!own.empty() || !page.empty()) {
         for (const auto& window : fBrowser.windows())
-            for (const auto& other : window->tabs())
-                if (other->view() && !other->unrecorded() && !other->crashed() && summit::PageTweakHost(other->url()) == host)
-                    webkit_web_view_evaluate_javascript(other->view(), now.c_str(), now.size(), nullptr, nullptr, nullptr, nullptr, nullptr);
+            for (const auto& other : window->tabs()) {
+                if (!other->view() || other->unrecorded() || other->crashed() || summit::PageTweakHost(other->url()) != host)
+                    continue;
+                if (!own.empty())
+                    webkit_web_view_evaluate_javascript(other->view(), own.c_str(), own.size(), kTweaksWorld, nullptr, nullptr, nullptr, nullptr);
+                if (!page.empty())
+                    webkit_web_view_evaluate_javascript(other->view(), page.c_str(), page.size(), nullptr, nullptr, nullptr, nullptr, nullptr);
+            }
     }
     return true;
 }

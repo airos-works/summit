@@ -139,9 +139,10 @@ private:
     // Each host's sheet and script now (shared by every page's manager)
     // and their sources.
     struct HostContent {
-        std::string sheetSource, scriptSource;
+        std::string sheetSource;
+        summit::PageTweakScriptParts scriptSources;
         WebKitUserStyleSheet* sheet = nullptr;
-        WebKitUserScript* script = nullptr;
+        WebKitUserScript *own = nullptr, *page = nullptr; // Summit's world, the page's
     };
     std::map<std::string, HostContent> fHosts;
     bool fHostsBuilt = false;

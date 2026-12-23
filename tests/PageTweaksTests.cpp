@@ -71,6 +71,12 @@ int main()
     PageTweak sticky;
     sticky.hideSticky = true;
     CHECK(PageTweakScript(sticky).find("unstick") != std::string::npos && PageTweakStyleSheet(sticky).empty());
+    // Only what must change the page's own Event runs in the page's world,
+    // and no name of the browser's stays there (#789).
+    const auto both = [] { PageTweak tweak; tweak.allowCopy = tweak.hideSticky = true; return PageTweakScripts(tweak); }();
+    CHECK(PageTweakScripts(copy).own.empty() && PageTweakScripts(sticky).page.empty());
+    CHECK(both.page == PageTweakScripts(copy).page && both.own == PageTweakScripts(sticky).own && !both.page.empty() && !both.own.empty());
+    CHECK((both.page + both.own).find("ummit") == std::string::npos);
     PageTweak custom;
     custom.css = "h1 { color: url(x) }";
     CHECK(PageTweakStyleSheet(custom).find("url(") == std::string::npos);

@@ -180,19 +180,17 @@ std::string PageTweakStyleSheet(const PageTweak& tweak)
     return sheet;
 }
 
-std::string PageTweakScript(const PageTweak& tweak)
+PageTweakScriptParts PageTweakScripts(const PageTweak& tweak)
 {
-    if (!tweak.hideSticky && !tweak.allowCopy) return { };
-    std::string script = "(() => {\n"
-                         "if (window.__summitPageTweaks) return;\n"
-                         "window.__summitPageTweaks = true;\n";
+    PageTweakScriptParts scripts;
     if (tweak.allowCopy) {
         // The page's listeners still hear of these events (its editors
         // keep working, as do the browser's own), but cannot cancel them:
         // preventDefault() and returnValue = false do nothing for them,
         // handler properties' "return false" is dropped, and inline
         // handlers (oncopy="return false") are taken off at load.
-        script += "const types = new Set(['copy', 'cut', 'paste', 'contextmenu', 'selectstart', 'dragstart']);\n"
+        scripts.page = "(() => {\n"
+                  "const types = new Set(['copy', 'cut', 'paste', 'contextmenu', 'selectstart', 'dragstart']);\n"
                   "const prevent = Event.prototype.preventDefault;\n"
                   "Event.prototype.preventDefault = function() { if (!types.has(this.type)) prevent.call(this); };\n"
                   "const returnValue = Object.getOwnPropertyDescriptor(Event.prototype, 'returnValue');\n"
@@ -209,13 +207,15 @@ std::string PageTweakScript(const PageTweak& tweak)
                   "const inline = () => { for (const type of types) for (const element of document.querySelectorAll('[on' + type + ']'))\n"
                   "  element.removeAttribute('on' + type); };\n"
                   "document.addEventListener('DOMContentLoaded', inline);\n"
-                  "addEventListener('load', inline);\n";
+                  "addEventListener('load', inline);\n"
+                  "})();\n";
     }
     if (tweak.hideSticky) {
         // Looks at what is at the top of the window (a few points, their
         // ancestors) a moment after loading, scrolling or resizing, rather
         // than at every element of the page.
-        script += "let timer = 0;\n"
+        scripts.own = "(() => {\n"
+                  "let timer = 0;\n"
                   "const unstick = () => {\n"
                   "  timer = 0;\n"
                   "  const root = document.documentElement;\n"
@@ -237,9 +237,16 @@ std::string PageTweakScript(const PageTweak& tweak)
                   "addEventListener('scroll', later, { passive: true });\n"
                   "addEventListener('resize', later);\n"
                   "addEventListener('load', later);\n"
-                  "if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', later); else later();\n";
+                  "if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', later); else later();\n"
+                  "})();\n";
     }
-    return script + "})();\n";
+    return scripts;
+}
+
+std::string PageTweakScript(const PageTweak& tweak)
+{
+    auto scripts = PageTweakScripts(tweak);
+    return scripts.page + scripts.own;
 }
 
 const char* const kPageTweakEditTextScript =

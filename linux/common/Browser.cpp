@@ -4900,7 +4900,7 @@ void Browser::applyZoom(Tab& tab)
     if (!tab.fView)
         return;
     const char* uri = webkit_web_view_get_uri(tab.fView);
-    const double text = fLook ? fLook->textFactor(uri ? uri : tab.fUrl) : 1.0;
+    const double text = fLook && !tab.isTor() ? fLook->textFactor(uri ? uri : tab.fUrl) : 1.0;
     // Page Tweaks' text size beside the page's zoom (#695), where the engine
     // has it; both are the text's with Zoom Text Only.
     static auto setTextZoom = reinterpret_cast<void (*)(WebKitWebView*, double)>(dlsym(RTLD_DEFAULT, "webkit_summit_web_view_set_text_zoom"));
@@ -5689,7 +5689,7 @@ void Browser::savePageIn(Window& window)
             auto* saving = new Saving { this, windowID, path };
             if (endsWith(".txt")) {
                 // The text, as air/OS's Text format: what the page shows.
-                webkit_web_view_evaluate_javascript(tab->fView, "document.body ? document.body.innerText : ''", -1, nullptr, nullptr, nullptr,
+                webkit_web_view_evaluate_javascript(tab->fView, "document.body ? document.body.innerText : ''", -1, "summit-text", nullptr, nullptr,
                     +[](GObject* object, GAsyncResult* result, gpointer data) {
                         std::unique_ptr<Saving> saving(static_cast<Saving*>(data));
                         JSCValue* value = webkit_web_view_evaluate_javascript_finish(WEBKIT_WEB_VIEW(object), result, nullptr);
