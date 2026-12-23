@@ -33164,14 +33164,26 @@ index 4bdd6c1cf426634949dd641ae2d66bfd2f9c6836..fb7683968514941082c440a9af0eecbc
  
  } // namespace WebCore::ContentExtensions
 diff --git a/Source/WebCore/contentextensions/SerializedNFA.cpp b/Source/WebCore/contentextensions/SerializedNFA.cpp
-index a9d8eeba6b5752e81edf7acf1be43eddc73e9419..8204a4fb9764a9ca4b47b1ea27f317421034ba81 100644
+index a9d8eeba6b5752e81edf7acf1be43eddc73e9419..e77a2471328525775c8537487c1dc719c50304d8 100644
 --- a/Source/WebCore/contentextensions/SerializedNFA.cpp
 +++ b/Source/WebCore/contentextensions/SerializedNFA.cpp
-@@ -50,6 +50,20 @@ bool writeAllToFile(FileSystem::FileHandle& file, const T& container)
+@@ -35,6 +35,7 @@
+ 
+ namespace WebCore::ContentExtensions {
+ 
++#if !USE(SUMMIT)
+ template<typename T>
+ bool writeAllToFile(FileSystem::FileHandle& file, const T& container)
+ {
+@@ -47,9 +48,24 @@ bool writeAllToFile(FileSystem::FileHandle& file, const T& container)
+     }
+     return true;
+ }
++#endif
  
  std::optional<SerializedNFA> SerializedNFA::serialize(NFA&& nfa)
  {
-+#if OS(WINDOWS) && USE(SUMMIT)
++#if USE(SUMMIT)
 +    Storage storage;
 +    storage.reserveInitialCapacity(nfa.nodes.sizeInBytes() + nfa.transitions.sizeInBytes() + nfa.targets.sizeInBytes()
 +        + nfa.epsilonTransitionsTargets.sizeInBytes() + nfa.actions.sizeInBytes());
@@ -33188,7 +33200,7 @@ index a9d8eeba6b5752e81edf7acf1be43eddc73e9419..8204a4fb9764a9ca4b47b1ea27f31742
      auto [filename, fileHandle] = FileSystem::openTemporaryFile("SerializedNFA"_s);
      if (!fileHandle)
          return std::nullopt;
-@@ -70,6 +84,7 @@ std::optional<SerializedNFA> SerializedNFA::serialize(NFA&& nfa)
+@@ -70,6 +86,7 @@ std::optional<SerializedNFA> SerializedNFA::serialize(NFA&& nfa)
      FileSystem::deleteFile(filename);
      if (!mappedFile)
          return std::nullopt;
@@ -33196,7 +33208,7 @@ index a9d8eeba6b5752e81edf7acf1be43eddc73e9419..8204a4fb9764a9ca4b47b1ea27f31742
  
      Metadata metadata {
          nfa.nodes.size(),
-@@ -95,7 +110,7 @@ std::optional<SerializedNFA> SerializedNFA::serialize(NFA&& nfa)
+@@ -95,7 +112,7 @@ std::optional<SerializedNFA> SerializedNFA::serialize(NFA&& nfa)
      return { { WTF::move(*mappedFile), WTF::move(metadata) } };
  }
  
@@ -33206,17 +33218,18 @@ index a9d8eeba6b5752e81edf7acf1be43eddc73e9419..8204a4fb9764a9ca4b47b1ea27f31742
      , m_metadata(WTF::move(metadata))
  {
 diff --git a/Source/WebCore/contentextensions/SerializedNFA.h b/Source/WebCore/contentextensions/SerializedNFA.h
-index 2ff8f7d3fd143bd4cc0568bfab18b7d2562520f4..47c678b3c209363a9d74c17a1e2a58fa5c709bd5 100644
+index 2ff8f7d3fd143bd4cc0568bfab18b7d2562520f4..f1523d92469799fdf62977de51cdef551ab0f833 100644
 --- a/Source/WebCore/contentextensions/SerializedNFA.h
 +++ b/Source/WebCore/contentextensions/SerializedNFA.h
-@@ -177,12 +177,19 @@ private:
+@@ -177,12 +177,20 @@ private:
          size_t epsilonTransitionsTargetsOffset { 0 };
          size_t actionsOffset { 0 };
      };
 -    SerializedNFA(FileSystem::MappedFileData&&, Metadata&&);
-+#if OS(WINDOWS) && USE(SUMMIT)
-+    // Summit on Windows (#599): in memory. A temporary file per NFA (thousands
-+    // per list compile) was scanned by the antivirus when it closed.
++#if USE(SUMMIT)
++    // Summit: in memory. A list compile makes thousands of NFAs. On Windows the
++    // antivirus scanned the temporary file of each when it closed (#599); on
++    // air/OS making and deleting the files took 7 % of the compile (#873).
 +    using Storage = Vector<uint8_t>;
 +#else
 +    using Storage = FileSystem::MappedFileData;
