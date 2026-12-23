@@ -535,7 +535,7 @@ certificate exceptions and bounce tracking protection.
     The browser reads the list again on each change (`wxct`); a removed
     container's tabs close and its data goes. Test: `kit/ui/steps/ctx.txt`
     (fixture `www/ctx.zip`).
-- **Copy Clean Link** (page menu on GNOME, View menu on KDE) copies the
+- **Copy Clean Link** (menu › Print, Save and Share on GNOME, Edit on KDE) copies the
   address without its tracking parameters. Every other copy is clean too
   while Remove tracking parameters is on; a link's or the page's context menu
   then has Copy Original Link or Copy Original Address where they differ, and
