@@ -1,0 +1,20 @@
+diff --git a/Source/WebKit/WebProcess/WebProcess.cpp b/Source/WebKit/WebProcess/WebProcess.cpp
+index ee93aa9..2d21be3 100644
+--- a/Source/WebKit/WebProcess/WebProcess.cpp
++++ b/Source/WebKit/WebProcess/WebProcess.cpp
+@@ -3178,6 +3178,15 @@ void WebProcess::setUseGPUProcessFromPreferences(const WebPreferencesStore& stor
+ 
+ void WebProcess::setUseGPUProcessForCanvasRendering(bool useGPUProcessForCanvasRendering)
+ {
++#if PLATFORM(HAIKU) && USE(SUMMIT)
++    // SUMMIT_GPU_PROCESS_CANVAS=1: 2D canvases are drawn in the GPU process
++    // (#475 step 5, an experiment; docs/gpu-process.md).
++    static const bool drawsInGPUProcess = [] {
++        const char* value = getenv("SUMMIT_GPU_PROCESS_CANVAS");
++        return value && !strcmp(value, "1");
++    }();
++    useGPUProcessForCanvasRendering |= drawsInGPUProcess;
++#endif
+     m_useGPUProcessForCanvasRendering = useGPUProcessForCanvasRendering;
+ }
+ 

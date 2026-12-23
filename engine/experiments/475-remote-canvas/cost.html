@@ -1,0 +1,17 @@
+<!doctype html><title>canvasbench</title><style>body{margin:0;background:#0a5}canvas{position:absolute;left:10px;top:10px}#o{position:absolute;left:10px;top:500px;background:#fff;font:13px monospace}</style>
+<canvas id=c width=800 height=480></canvas><div id=o>-</div><script>
+// ?kind: one kind of frame, over and over. Reports the frame rate and the script's time a frame.
+const kind=location.search.slice(1)||'arcs',x=c.getContext('2d'),W=800,H=480,h=i=>'hsl('+(i*37%360)+',80%,50%)';
+const sprite=document.createElement('canvas');sprite.width=sprite.height=64;{const s=sprite.getContext('2d');s.fillStyle='#fc3';s.beginPath();s.arc(32,32,30,0,7);s.fill()}
+const F={arcs(n){for(let i=0;i<1500;i++){x.strokeStyle=h(i);x.beginPath();x.arc((i*53+n)%W,(i*31)%H,8+i%20,0,5);x.stroke()}},
+rects(n){for(let i=0;i<4000;i++){x.fillStyle=h(i);x.fillRect((i*53+n)%W,(i*31)%H,12,12)}},
+text(n){x.font='14px sans-serif';for(let i=0;i<400;i++){x.fillStyle=h(i);x.fillText('Summit '+i+' '+n%10,(i*53)%W,(i*31+n)%H)}},
+sprites(n){for(let i=0;i<2000;i++)x.drawImage(sprite,(i*53+n)%W,(i*31)%H,32,32)},
+readall(n){F.few(n);const d=x.getImageData(0,0,W,H);window.sum=d.data[4*(n%W)]},
+readmany(n){for(let i=0;i<100;i++){x.fillStyle=h(i);x.fillRect((i*53+n)%W,(i*31)%H,12,12);window.sum=x.getImageData((i*53)%W,(i*31)%H,1,1).data[0]}},
+readwrite(n){F.few(n);const d=x.getImageData(0,0,W,H);for(let i=0;i<d.data.length;i+=64)d.data[i]^=255;x.putImageData(d,0,0)},
+few(n){for(let i=0;i<50;i++){x.fillStyle=h(i);x.fillRect((i*53+n)%W,(i*31)%H,40,40)}}};
+let n=0,js=0,rec=null;(function go(){const t=performance.now();x.clearRect(0,0,W,H);F[kind](n++);js+=performance.now()-t;requestAnimationFrame(go)})();
+function begin(){rec={t:performance.now(),n,js};return 1}
+function result(){const s=(performance.now()-rec.t)/1000,k=n-rec.n;return kind+' '+(k/s).toFixed(1)+' fps, script '+((js-rec.js)/k).toFixed(2)+' ms a frame'}
+</script>
