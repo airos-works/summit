@@ -33,6 +33,24 @@ void ExpectCanonical(const std::string& url, const std::string& expected)
 
 int main()
 {
+    // Addresses that are canonical already take a short way (PlainURL()), and
+    // those that only look like it must not.
+    ExpectCanonical("evil.example", "evil.example/");
+    ExpectCanonical("https://a_b.evil-1.example/x/Y.zip?q=1?2", "a_b.evil-1.example/x/Y.zip?q=1?2");
+    ExpectCanonical("http://evil.example?q", "evil.example/?q");
+    ExpectCanonical("evil.example/a?//b/../c", "evil.example/a?//b/../c");
+    ExpectCanonical("evil.example/a//b", "evil.example/a/b");
+    ExpectCanonical("evil.example/a/../b", "evil.example/b");
+    ExpectCanonical("evil.example/.well-known/x", "evil.example/.well-known/x");
+    ExpectCanonical("evil.example/a%62#c", "evil.example/ab");
+    ExpectCanonical("Evil.Example./A", "evil.example/A");
+    ExpectCanonical(".evil..example/", "evil.example/");
+    ExpectCanonical("evil.example:8080/a", "evil.example/a");
+    ExpectCanonical("user@evil.example/a", "evil.example/a");
+    ExpectCanonical("ftp://evil.example/", "(none)");
+    ExpectCanonical("0x7f.1/", "127.0.0.1/");
+    ExpectCanonical("1.2.0x3.4/a", "1.2.3.4/a");
+    ExpectCanonical("evil.0x1f/", "evil.0x1f/");
     // Google Safe Browsing's canonicalisation examples (Update API v4).
     ExpectCanonical("http://host/%25%32%35", "host/%25");
     ExpectCanonical("http://host/%25%32%35%25%32%35", "host/%25%25");

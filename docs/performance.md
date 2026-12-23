@@ -1,5 +1,27 @@
 # Summit performance: Speedometer 3.1 baseline, where the time goes, stress test
 
+## 24 December 2026 — Site warning lists are read four times faster (#872)
+
+A profile of page loads showed a Summit thread that kept a core busy: it was
+reading the lists of phishing and malware sites, 463 000 lines, as it does at a
+profile's first start and whenever a list has changed. Each line went through
+the whole canonicalisation, about twenty strings, and `EVP_Digest()` made a
+digest object and looked SHA-256 up for each.
+
+An address that is canonical already is now recognised in one pass
+(`PlainURL()` in `src/core/SafeBrowsing.cpp`), and each thread keeps one digest
+object. CPU time on the X399 (GCC, `-O2`), the lists of this day:
+
+| List | Entries | Before | After |
+|---|---:|---:|---:|
+| malware | 275 518 | 1852 ms | 450 ms |
+| phishing | 148 890 | 589 ms | 138 ms |
+| phishing addresses | 24 011 | 157 ms | 31 ms |
+
+The hashes of all three lists are the same as before, and so are the results
+for 3.46 million addresses: every line, lines changed at random, and random
+text. All platforms use this code.
+
 ## 24 December 2026 — Clang with a profile trained on air/OS: 14.9 -> 18.8 (#776)
 
 The entry below used the Linux engine's profile, because Clang had none from

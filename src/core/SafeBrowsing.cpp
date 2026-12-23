@@ -214,9 +214,45 @@ std::optional<Threat> ParseThreat(std::string_view name)
     return std::nullopt;
 }
 
+// An address that is in its canonical form already, taken apart: a host name
+// in lower case, then a path without empty, "." and ".." segments, and nothing
+// escaped or to escape. Nearly every line of the lists is one, and the general
+// way below makes some twenty strings of each.
+static std::optional<CanonicalURL> PlainURL(std::string_view url)
+{
+    if (url.starts_with("https://")) url.remove_prefix(8);
+    else if (url.starts_with("http://")) url.remove_prefix(7);
+    const size_t hostEnd = std::min(url.size(), url.find_first_of("/?"));
+    const auto host = url.substr(0, hostEnd), tail = url.substr(hostEnd);
+    char previous = '.';
+    for (char c : host) {
+        if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || (c == '.' && previous != '.'))) return std::nullopt;
+        previous = c;
+    }
+    if (previous == '.') return std::nullopt;
+    // Only a name whose last label starts with a letter is never an IPv4 address in some spelling.
+    const char last = host[host.rfind('.') + 1];
+    if (last < 'a' || last > 'z') return std::nullopt;
+    const size_t question = tail.find('?');
+    const auto path = tail.substr(0, question);
+    for (unsigned char c : tail) if (c <= 32 || c >= 127 || c == '#' || c == '%') return std::nullopt;
+    if (path.find("//") != std::string_view::npos || path.find("/.") != std::string_view::npos) return std::nullopt;
+    CanonicalURL result;
+    result.host = host;
+    if (path.empty()) result.path = "/";
+    else result.path = path;
+    if (question != std::string_view::npos) {
+        result.hasQuery = true;
+        result.query = tail.substr(question + 1);
+    }
+    return result;
+}
+
 std::optional<CanonicalURL> Canonicalize(std::string_view input)
 {
+    if (auto plain = PlainURL(Trim(input))) return plain;
     std::string url;
+    url.reserve(input.size());
     for (char c : Trim(input)) if (c != '\t' && c != '\r' && c != '\n') url += c;
     if (const auto hash = url.find('#'); hash != std::string::npos) url.erase(hash);
     std::string_view rest(url);
@@ -310,9 +346,19 @@ std::vector<std::string> Expressions(const CanonicalURL& url)
 
 static uint64_t Hash(std::string_view expression)
 {
+    // One digest object per thread: EVP_Digest() makes one, and looks the
+    // algorithm up, for each of the lists' 460 000 lines.
+    struct Context {
+        EVP_MD_CTX* context = EVP_MD_CTX_new();
+        EVP_MD* algorithm = EVP_MD_fetch(nullptr, "SHA256", nullptr);
+        ~Context() { EVP_MD_CTX_free(context); EVP_MD_free(algorithm); }
+    };
+    static thread_local Context sha256;
     unsigned char digest[EVP_MAX_MD_SIZE];
     unsigned int length = 0;
-    if (EVP_Digest(expression.data(), expression.size(), digest, &length, EVP_sha256(), nullptr) != 1 || length < 8) return 0;
+    if (!sha256.context || !sha256.algorithm || EVP_DigestInit_ex(sha256.context, sha256.algorithm, nullptr) != 1
+        || EVP_DigestUpdate(sha256.context, expression.data(), expression.size()) != 1
+        || EVP_DigestFinal_ex(sha256.context, digest, &length) != 1 || length < 8) return 0;
     uint64_t value = 0;
     for (int i = 0; i < 8; ++i) value = (value << 8) | digest[i];
     return value;
