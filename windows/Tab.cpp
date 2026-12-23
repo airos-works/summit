@@ -5,6 +5,7 @@
 #include "PageTools.h"
 #include "ReplaceBar.h"
 #include "PageCaptures.h"
+#include "SignIn.h"
 #include "PictureInPicture.h"
 #include "Sync.h"
 #include "Translation.h"
@@ -50,6 +51,7 @@ Tab::~Tab()
 
 void Tab::release()
 {
+    if (window.app.signIns) window.app.signIns->closed(id);
     asked.clear();
     waitingForExtensions = false;
     freezer.Reset();
@@ -125,6 +127,8 @@ void Tab::connect()
             auto request = adopt(WKNavigationActionCopyRequest(action));
             WKFramePolicyListenerIgnore(listener);
             tab.window.open({ urlString(adopt(WKURLRequestCopyURL(request.get())).get()) }, false, nullptr, &tab);
+        } else if (from(info).signsInByAddress(action)) {
+            WKFramePolicyListenerIgnore(listener);
         } else if (from(info).noteMethod(action), from(info).toOpenTab(action)) {
             WKFramePolicyListenerIgnore(listener);
         } else if (!from(info).window.app.holdNavigation(sender, action, listener))
@@ -139,11 +143,17 @@ void Tab::connect()
             WKFramePolicyListenerDownload(listener);
         else WKFramePolicyListenerUse(listener);
     };
+    nav.didReceiveAuthenticationChallenge = [](WKPageRef, WKAuthenticationChallengeRef challenge, const void* info) {
+        auto& tab = from(info);
+        if (!tab.window.app.signIns) tab.window.app.signIns = std::make_unique<SignIns>();
+        tab.window.app.signIns->asked(tab, challenge);
+    };
     nav.didStartProvisionalNavigation = [](WKPageRef, WKNavigationRef, WKTypeRef, const void* info) {
         ContentBlockerService::Shared().PageLoadStarted();
         auto& tab = from(info);
         if (tab.window.fullscreenTab == &tab) tab.window.toggleFullscreen();
         if (tab.window.app.sync && !tab.window.privateMode) tab.window.app.sync->navigation(tab);
+        if (tab.window.app.signIns) tab.window.app.signIns->started(tab);
         tab.loading = true;
         tab.provisional = GetTickCount64();
         tab.awaitingTitle.clear();
@@ -284,6 +294,7 @@ void Tab::navigate(std::string url, bool forPage)
         return;
     }
     if (auto other = window.app.rewrittenAddress(next.url)) next.url = std::move(*other);
+    takeSignIn(next.url);
     const auto target = next.url;
     // The record follows the page that is shown.
     const bool stays = page && (asked.empty() || !arrivedURL().empty());
@@ -401,6 +412,24 @@ static std::string mainAddress(WKNavigationActionRef action)
     return urlString(adopt(WKURLRequestCopyURL(request.get())).get());
 }
 
+void Tab::takeSignIn(std::string& url)
+{
+    auto taken = httpsignin::TakeFromAddress(url);
+    if (!taken || (taken->user.empty() && taken->password.empty())) return;
+    if (!window.app.signIns) window.app.signIns = std::make_unique<SignIns>();
+    window.app.signIns->fill(*this, std::move(*taken));
+}
+
+bool Tab::signsInByAddress(WKNavigationActionRef action)
+{
+    auto url = mainAddress(action);
+    if (url.empty() || !adopt(WKNavigationActionCopyTargetFrameInfo(action)) || !httpsignin::TakeFromAddress(url)) return false;
+    onMain([id = id, url = mainAddress(action)] {
+        if (auto* tab = tabWithID(id); tab && !tab->window.closing) tab->navigate(url, true);
+    });
+    return true;
+}
+
 // A link to another site that a rule for links takes elsewhere (#715).
 bool Tab::routed(WKNavigationActionRef action)
 {
@@ -480,6 +509,7 @@ void Tab::committed()
 {
     provisional = 0;
     asked.clear();
+    if (window.app.signIns) window.app.signIns->arrived(id);
     addressChanged();
     postPage = std::exchange(posting, false);
     if (!window.privateMode)
@@ -528,6 +558,7 @@ void Tab::finished()
 void Tab::fail(WKErrorRef reason)
 {
     provisional = 0;
+    if (window.app.signIns) window.app.signIns->ended(id);
     uncover();
     if (window.fullscreenTab == this) window.pageFullscreen(*this, false);
     loading = false;

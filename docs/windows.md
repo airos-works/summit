@@ -219,6 +219,18 @@ Preferences › Tabs › **Preview links with** changes the click or turns it of
 The code is in `windows/Split.cpp` (over `src/core/TabTiling`), `windows/Preview.cpp` and `windows/PageMenu.cpp` (the
 page's menu).
 
+## Sign-in by HTTP
+
+A server or proxy that asks for a name and password by HTTP (Basic, Digest) gets a question over the tab that loads from
+it (#800, `windows/SignIn.cpp`), with the rules and words of `src/core/HttpSignIn.h`. It names the server that asks, not
+the page on the screen, quotes the server's own words as such, and says when the connection is not encrypted. A picture
+or frame of another site gets no question; its own answer shows in its place. **Cancel** shows the server's own page,
+and the tab does not ask for that server again until it loads a page after another key or click. For an https address
+behind a proxy there is no such page: the proxy's answer is never shown as the site's, the load just fails. A tab behind
+another asks when it is shown. A name and password in an address are taken out of it and only fill in the question of
+that server. Nothing is saved: the engine keeps an answer in memory until Summit quits, private windows for themselves.
+Link previews do not ask.
+
 ## Address field
 
 The address field follows the page that is shown. Where the site's name does not fit, its end shows.

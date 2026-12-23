@@ -35,15 +35,18 @@ private:
 };
 
 // A small dialog of labelled text fields, in the window's font and colours
-// (Dialogs for names and addresses). nullopt when cancelled.
+// (Dialogs for names and addresses). nullopt when cancelled. `shown` is the
+// dialog while it is open: WM_COMMAND with IDCANCEL closes it.
 struct FormField {
     std::wstring label, value, hint;
     size_t limit = 4096;
     // Emoji to pick for it, with what a screen reader calls each.
     std::vector<std::pair<std::wstring, std::wstring>> choices {};
+    // A password; and the field to start in, when it is not the first.
+    bool secret = false, start = false;
 };
 std::optional<std::vector<std::wstring>> askForm(HWND owner, const std::wstring& title, const std::vector<FormField>&,
-    const std::wstring& accept = L"OK", const std::wstring& text = {});
+    const std::wstring& accept = L"OK", const std::wstring& text = {}, HWND* shown = nullptr);
 // A question with a button that goes on, Cancel (the default) and,
 // when `option` is not null, a check box ("Don’t ask again").
 bool askQuestion(HWND owner, const std::wstring& title, const std::wstring& text, const std::wstring& accept,

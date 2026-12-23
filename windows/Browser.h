@@ -117,6 +117,7 @@ class TabCard;
 class GroupPanel;
 class ReplaceBar;
 class PageCaptures;
+class SignIns;
 class TabSwitcher;
 class LiveFolders;
 class LiveList;
@@ -232,6 +233,9 @@ struct Tab {
     // The address of the page that is shown.
     std::string arrivedURL() const;
     void addressChanged();
+    // A name and password in an address are for the question of its server.
+    bool signsInByAddress(WKNavigationActionRef);
+    void takeSignIn(std::string& url);
     void noteMethod(WKNavigationActionRef);
     void setZoom(double);
     void applyUserAgent();
@@ -739,6 +743,7 @@ struct Application {
     void setSiteMuted(const std::string& url, bool);
     std::unique_ptr<PagePictures> pictures; // TabCards.cpp
     std::unique_ptr<PageCaptures> captures; // after the first one
+    std::unique_ptr<SignIns> signIns; // the same
     // MemorySaver.cpp (#735)
     UINT_PTR memoryTimer = 0;
     int memoryPressure = 0;

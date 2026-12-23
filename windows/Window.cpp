@@ -25,7 +25,9 @@
 #include <wtsapi32.h>
 #include "ReplaceBar.h"
 #include "PageCaptures.h"
+#include "SignIn.h"
 #include "core/PageAddress.h"
+#include "MainThread.h"
 #include <WebKit/WKFindOptions.h>
 #include <WebKit/WKInspector.h>
 
@@ -286,6 +288,10 @@ void Window::select(size_t index)
     // A page that loaded behind is looked at for its language now.
     if (app.translation && !selected->loading) app.translation->loaded(*selected);
     accessChanged(selected->id);
+    if (app.signIns) onMain([] {
+        for (const auto& window : Application::shared->windows)
+            if (window->hwnd == GetForegroundWindow()) return Application::shared->signIns->show(*window);
+    });
     scheduleCleanUp();
     if (!privateMode) app.schedule();
 }
@@ -1047,7 +1053,13 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
             if (card && !card->focused() && reinterpret_cast<HWND>(l) != card->hwnd()) closeCard();
             if (panel && !panel->focused() && reinterpret_cast<HWND>(l) != panel->hwnd()) closePanel();
         }
-        else app.checkProxy();
+        else {
+            app.checkProxy();
+            if (app.signIns) onMain([id = id] {
+                for (const auto& window : Application::shared->windows)
+                    if (window->id == id) return Application::shared->signIns->show(*window);
+            });
+        }
         if (app.extensions) app.extensions->changed(*this);
         break;
     case WM_GETOBJECT:

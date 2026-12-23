@@ -168,6 +168,7 @@ struct Form {
     HFONT font = nullptr;
     UINT dpi = 96;
     HWND textControl = nullptr;
+    HWND* shown = nullptr;
     void (*ready)(HWND dialog, HWND text) = nullptr;
 };
 constexpr int firstField = 100, optionID = 90, firstChoice = 1000;
@@ -200,7 +201,8 @@ void layoutForm(HWND dialog, Form& form)
     for (size_t i = 0; i < form.fields.size(); ++i) {
         add(0, L"STATIC", form.fields[i].label, 0, margin, y, width - 2 * margin, px(20), -1);
         y += px(21);
-        auto edit = add(WS_EX_CLIENTEDGE, L"EDIT", form.fields[i].value, WS_TABSTOP | ES_AUTOHSCROLL, margin, y, width - 2 * margin, px(26), firstField + int(i));
+        auto edit = add(WS_EX_CLIENTEDGE, L"EDIT", form.fields[i].value, WS_TABSTOP | ES_AUTOHSCROLL | (form.fields[i].secret ? ES_PASSWORD : 0),
+            margin, y, width - 2 * margin, px(26), firstField + int(i));
         SendMessageW(edit, EM_SETLIMITTEXT, form.fields[i].limit, 0);
         setCue(edit, form.fields[i].hint);
         y += px(36);
@@ -247,7 +249,10 @@ INT_PTR CALLBACK formProc(HWND dialog, UINT message, WPARAM w, LPARAM l)
         themeDialog(dialog, form->dark);
         if (form->ready) form->ready(dialog, form->textControl);
         auto first = GetDlgItem(dialog, form->fields.empty() ? (form->question ? IDCANCEL : IDOK) : firstField);
+        for (size_t i = 0; i < form->fields.size(); ++i)
+            if (form->fields[i].start) first = GetDlgItem(dialog, firstField + int(i));
         SetFocus(first);
+        if (form->shown) *form->shown = dialog;
         if (!form->fields.empty()) SendMessageW(first, EM_SETSEL, 0, -1);
         SendMessageW(dialog, DM_SETDEFID, form->question ? IDCANCEL : IDOK, 0);
         // The dialog manager marks OK as well: only the one Enter presses.
@@ -313,6 +318,7 @@ INT_PTR CALLBACK formProc(HWND dialog, UINT message, WPARAM w, LPARAM l)
         }
         return FALSE;
     case WM_NCDESTROY:
+        if (form && form->shown) *form->shown = nullptr;
         if (form && form->font) DeleteObject(form->font);
         return FALSE;
     }
@@ -330,9 +336,10 @@ bool runForm(HWND owner, Form& form)
 }
 
 std::optional<std::vector<std::wstring>> askForm(HWND owner, const std::wstring& title, const std::vector<FormField>& fields,
-    const std::wstring& accept, const std::wstring& text)
+    const std::wstring& accept, const std::wstring& text, HWND* shown)
 {
     Form form;
+    form.shown = shown;
     form.title = title;
     form.text = text;
     form.accept = accept;
