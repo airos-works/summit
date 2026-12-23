@@ -5322,10 +5322,18 @@ index 6a13f105c859a061a686669abd66e11f85694cf3..7f4709d675208609621de67c2aff2289
  
  #endif
 diff --git a/Source/WTF/wtf/CMakeLists.txt b/Source/WTF/wtf/CMakeLists.txt
-index baece1f410fae21588bf92657e8add43d4ee54c7..3b69a3918462961abe10d891c8f83a89e61dbeff 100644
+index baece1f410fae21588bf92657e8add43d4ee54c7..5435aead8390983f2ac29861f6f534e8179f6a98 100644
 --- a/Source/WTF/wtf/CMakeLists.txt
 +++ b/Source/WTF/wtf/CMakeLists.txt
-@@ -800,7 +800,6 @@ set(WTF_PRIVATE_INCLUDE_DIRECTORIES
+@@ -262,6 +262,7 @@ set(WTF_PUBLIC_HEADERS
+     ProcessID.h
+     ProcessMemoryStatus.h
+     ProcessPrivilege.h
++    ProfileCountersSummit.h
+     PtrTag.h
+     RAMSize.h
+     RandomDevice.h
+@@ -800,7 +801,6 @@ set(WTF_PRIVATE_INCLUDE_DIRECTORIES
      "${CMAKE_BINARY_DIR}"
      "${WTF_DERIVED_SOURCES_DIR}"
      "$<$<NOT:$<COMPILE_LANGUAGE:Swift>>:${WTF_DIR}>"
@@ -5333,7 +5341,7 @@ index baece1f410fae21588bf92657e8add43d4ee54c7..3b69a3918462961abe10d891c8f83a89
      "${WTF_DIR}/wtf/dtoa"
      "${WTF_DIR}/wtf/fast_float"
      "${WTF_DIR}/wtf/persistence"
-@@ -811,6 +810,10 @@ set(WTF_PRIVATE_INCLUDE_DIRECTORIES
+@@ -811,6 +811,10 @@ set(WTF_PRIVATE_INCLUDE_DIRECTORIES
      "${WTF_DIR}/wtf/unicode"
  )
  
@@ -5644,6 +5652,64 @@ index bc9cd6453468244f148584d9edd48c5d65693d64..ca183f21cfbcd33f408e29324b3e58f8
  list(APPEND WTF_LIBRARIES
      DbgHelp
      shlwapi
+diff --git a/Source/WTF/wtf/ProfileCountersSummit.h b/Source/WTF/wtf/ProfileCountersSummit.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..bdb2abe033e7e13061f4f1ab20fc25c2ce6b8aa7
+--- /dev/null
++++ b/Source/WTF/wtf/ProfileCountersSummit.h
+@@ -0,0 +1,52 @@
++/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
++#pragma once
++
++// Summit's engine instrumented by Clang (profile-guided optimization, built
++// with SUMMIT_PGO_GENERATE; docs/pgo.md). Processes often end without exit(),
++// when LLVM's runtime would write the counters, so every process writes them
++// itself every 10 seconds, cumulatively, to <pid>[-name].profraw in
++// $SUMMIT_PGO_DIR or $HOME/pgo (HOME is the app's files directory on Android).
++// LLVM's runtime appends a whole profile at each write, so each goes to a new
++// file that then replaces the last.
++//
++// The runtime is linked into each library and knows only that library's
++// counters: include this once in each, with a name of its own (air/OS has
++// JavaScriptCore apart from WebKit).
++
++#if defined(SUMMIT_PGO_GENERATE)
++
++#include <chrono>
++#include <cstdio>
++#include <cstdlib>
++#include <string>
++#include <sys/stat.h>
++#include <thread>
++#include <unistd.h>
++
++extern "C" int __llvm_profile_write_file(void);
++extern "C" void __llvm_profile_set_filename(const char*);
++
++static void startWritingProfileCountersSummit(const char* library = nullptr)
++{
++    std::thread([library] {
++        std::string directory;
++        if (const char* chosen = getenv("SUMMIT_PGO_DIR"))
++            directory = chosen;
++        else {
++            const char* home = getenv("HOME");
++            directory = std::string(home ? home : "/data/local/tmp") + "/pgo";
++        }
++        mkdir(directory.c_str(), 0700);
++        std::string path = directory + "/" + std::to_string(getpid()) + (library ? std::string("-") + library : std::string()) + ".profraw";
++        std::string writing = path + ".writing";
++        for (;;) {
++            std::this_thread::sleep_for(std::chrono::seconds(10));
++            unlink(writing.c_str());
++            __llvm_profile_set_filename(writing.c_str());
++            if (!__llvm_profile_write_file())
++                rename(writing.c_str(), path.c_str());
++        }
++    }).detach();
++}
++
++#endif // defined(SUMMIT_PGO_GENERATE)
 diff --git a/Source/WTF/wtf/RunLoop.cpp b/Source/WTF/wtf/RunLoop.cpp
 index 4826728b17c6f0a99c81eeb03d634919c27a159a..a055812aafcfaf2339f3a77c7ccf9fc648f32f02 100644
 --- a/Source/WTF/wtf/RunLoop.cpp
@@ -5757,58 +5823,20 @@ index 0ce10d86ee9e763d8d3b906aea74bfbee27ca452..3c0b6cadceba93cb0a5eba7f5bcad69f
  
      LayerTreeHostRenderingUpdateStart,
 diff --git a/Source/WTF/wtf/Threading.cpp b/Source/WTF/wtf/Threading.cpp
-index 6405d918b3afe789c1d076770a57621ebf0fef1c..d92d9548ed80f329b80ba7d16ee694a5b1b67616 100644
+index 6405d918b3afe789c1d076770a57621ebf0fef1c..f83b5d16c92a24548fa2abbcc48fcada2891bbf3 100644
 --- a/Source/WTF/wtf/Threading.cpp
 +++ b/Source/WTF/wtf/Threading.cpp
-@@ -25,6 +25,14 @@
+@@ -25,6 +25,9 @@
   */
  
  #include "config.h"
 +#if defined(SUMMIT_PGO_GENERATE)
-+#include <chrono>
-+#include <string>
-+#include <cstdio>
-+#include <sys/stat.h>
-+#include <thread>
-+#include <unistd.h>
++#include <wtf/ProfileCountersSummit.h>
 +#endif
  #include <wtf/Threading.h>
  
  #include <bmalloc/BPlatform.h>
-@@ -493,10 +501,42 @@ void Thread::dump(PrintStream& out) const
- ThreadSpecificKey Thread::s_key = InvalidThreadSpecificKey;
- #endif
- 
-+#if defined(SUMMIT_PGO_GENERATE)
-+// Summit's instrumented Android engine (profile-guided optimization): Android
-+// ends app processes without exit(), when LLVM's runtime would write the
-+// counters, so every process writes them itself every 10 seconds, to
-+// $HOME/pgo/<pid>.profraw (HOME is the app's files directory), cumulatively.
-+// LLVM's runtime appends a whole profile at each write, so each goes to a new
-+// file that then replaces the last.
-+extern "C" int __llvm_profile_write_file(void);
-+extern "C" void __llvm_profile_set_filename(const char*);
-+
-+static void startWritingProfileCountersSummit()
-+{
-+    std::thread([] {
-+        const char* home = getenv("HOME");
-+        std::string directory = std::string(home ? home : "/data/local/tmp") + "/pgo";
-+        mkdir(directory.c_str(), 0700);
-+        std::string path = directory + "/" + std::to_string(getpid()) + ".profraw";
-+        std::string writing = path + ".writing";
-+        for (;;) {
-+            std::this_thread::sleep_for(std::chrono::seconds(10));
-+            unlink(writing.c_str());
-+            __llvm_profile_set_filename(writing.c_str());
-+            if (!__llvm_profile_write_file())
-+                rename(writing.c_str(), path.c_str());
-+        }
-+    }).detach();
-+}
-+#endif
-+
- void initialize()
+@@ -497,6 +500,9 @@ void initialize()
  {
      static std::once_flag onceKey;
      std::call_once(onceKey, [] {
@@ -14510,7 +14538,7 @@ index 4e9b7d9a288ed49bd3e7ac16eda7a99f27466575..e76b309f6263086d7ad91075532d7da7
      m_backing->setUncapturedErrorCallback([weakThis = WeakPtr { *this }](::WebGPU::Error&& error) {
          if (RefPtr protectedThis = weakThis)
 diff --git a/Source/WebCore/Modules/WebGPU/GPUQueue.cpp b/Source/WebCore/Modules/WebGPU/GPUQueue.cpp
-index aed2d8615868f8345bfff4143be8d9a91f327c51..0404be2aa93e7a88c093840fbb550ef08c8c684d 100644
+index aed2d8615868f8345bfff4143be8d9a91f327c51..49f7fcdff2c897459bd8d5f1d6d4fdeb9d5775f1 100644
 --- a/Source/WebCore/Modules/WebGPU/GPUQueue.cpp
 +++ b/Source/WebCore/Modules/WebGPU/GPUQueue.cpp
 @@ -1212,7 +1212,12 @@ static bool isStateValid(const auto& source, const std::optional<GPUOrigin2D>& o
@@ -14519,8 +14547,8 @@ index aed2d8615868f8345bfff4143be8d9a91f327c51..0404be2aa93e7a88c093840fbb550ef0
  // compiler <-> pipeline dependencies
 -#if PLATFORM(COCOA)
 +// The CPU conversion below is all the Dawn backend has (no IOSurface path). GCC knows __fp16 on
-+// ARM only; elsewhere the same IEEE half is _Float16.
-+#if USE(DAWN) && !CPU(ARM64) && !CPU(ARM)
++// ARM only; elsewhere the same IEEE half is _Float16. Clang knows it everywhere.
++#if USE(DAWN) && !COMPILER(CLANG) && !CPU(ARM64) && !CPU(ARM)
 +using __fp16 = _Float16;
 +#endif
 +#if PLATFORM(COCOA) || USE(DAWN)
@@ -26038,14 +26066,15 @@ index 0000000000000000000000000000000000000000..31bacf1e007ddc0921782c00c67c0838
 +#endif
 diff --git a/Source/WebCore/Modules/webhid/HIDDevice.h b/Source/WebCore/Modules/webhid/HIDDevice.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..241f46cb8e2f84a4a009e87d2185185c306b7f6a
+index 0000000000000000000000000000000000000000..0ccb4c4bb6e49381e5351d3efbea6707ef072e8a
 --- /dev/null
 +++ b/Source/WebCore/Modules/webhid/HIDDevice.h
-@@ -0,0 +1,72 @@
+@@ -0,0 +1,73 @@
 +/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#pragma once
 +#if ENABLE(WEBUSB)
 +#include "ActiveDOMObject.h"
++#include "ContextDestructionObserverInlines.h"
 +#include "BufferSource.h"
 +#include "EventTarget.h"
 +#include "EventTargetInterfaces.h"
@@ -26357,7 +26386,7 @@ index 0000000000000000000000000000000000000000..8c1d0ac4baf5a83835b37aedb54dd1a9
 +};
 diff --git a/Source/WebCore/Modules/webusb/USB.cpp b/Source/WebCore/Modules/webusb/USB.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..be51a52483c5cbcbd44e29e3e739d248fc600dc2
+index 0000000000000000000000000000000000000000..9146ecb3951dc85b59329316d4a89fbe730ef807
 --- /dev/null
 +++ b/Source/WebCore/Modules/webusb/USB.cpp
 @@ -0,0 +1,262 @@
@@ -26368,7 +26397,7 @@ index 0000000000000000000000000000000000000000..be51a52483c5cbcbd44e29e3e739d248
 +#include "Chrome.h"
 +#include "ChromeClient.h"
 +#include "ContextDestructionObserverInlines.h"
-+#include "Document.h"
++#include "DocumentPage.h"
 +#include "EventNames.h"
 +#include "EventTargetInlines.h"
 +#include "FrameDestructionObserverInlines.h"
@@ -26625,14 +26654,15 @@ index 0000000000000000000000000000000000000000..be51a52483c5cbcbd44e29e3e739d248
 +#endif
 diff --git a/Source/WebCore/Modules/webusb/USB.h b/Source/WebCore/Modules/webusb/USB.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..e0686525a32746eae64d661a28beea16534f8253
+index 0000000000000000000000000000000000000000..61d81fb2a5fba949c903d22507f60655c90763d3
 --- /dev/null
 +++ b/Source/WebCore/Modules/webusb/USB.h
-@@ -0,0 +1,51 @@
+@@ -0,0 +1,52 @@
 +/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#pragma once
 +#if ENABLE(WEBUSB)
 +#include "ActiveDOMObject.h"
++#include "ContextDestructionObserverInlines.h"
 +#include "EventTarget.h"
 +#include "EventTargetInterfaces.h"
 +#include "IDLTypes.h"
@@ -28028,10 +28058,10 @@ index 0000000000000000000000000000000000000000..48e19a5957df4c1ae60378dd9a84cbe4
 +/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
 +enum USBTransferStatus { "ok", "stall", "babble" };
 diff --git a/Source/WebCore/PlatformHaiku.cmake b/Source/WebCore/PlatformHaiku.cmake
-index b6c24e619a3f0a8db081578e9fe7fbc8524e30b7..4052c681311e3fa8e93931249f3026d47e88015d 100644
+index b6c24e619a3f0a8db081578e9fe7fbc8524e30b7..9f93ed0f00d0d4b198119e18cfcaa54a0e620bb9 100644
 --- a/Source/WebCore/PlatformHaiku.cmake
 +++ b/Source/WebCore/PlatformHaiku.cmake
-@@ -1,26 +1,261 @@
+@@ -1,26 +1,260 @@
 +include(platform/Haiku.cmake)
  include(platform/ImageDecoders.cmake)
  include(platform/OpenSSL.cmake)
@@ -28151,19 +28181,18 @@ index b6c24e619a3f0a8db081578e9fe7fbc8524e30b7..4052c681311e3fa8e93931249f3026d4
    accessibility/playstation/AXObjectCachePlayStation.cpp
    accessibility/playstation/AccessibilityObjectPlayStation.cpp
  
--  editing/glib/EditorGLib.cpp
 +  bindings/js/CachedScriptSourceProviderHaiku.cpp
++
+   editing/glib/EditorGLib.cpp
  
--  page/PointerLockController.cpp
-+  editing/glib/EditorGLib.cpp
- 
-   page/haiku/DragControllerHaiku.cpp
-   page/haiku/EventHandlerHaiku.cpp
++  page/haiku/DragControllerHaiku.cpp
 +  page/haiku/ResourceUsageThreadHaiku.cpp
 +  page/linux/ResourceUsageOverlayLinux.cpp
 +
-+  page/PointerLockController.cpp
-+
+   page/PointerLockController.cpp
+ 
+-  page/haiku/DragControllerHaiku.cpp
+-  page/haiku/EventHandlerHaiku.cpp
 +  platform/Cursor.cpp
 +
 +  platform/haiku/CursorHaiku.cpp
@@ -28297,7 +28326,7 @@ index b6c24e619a3f0a8db081578e9fe7fbc8524e30b7..4052c681311e3fa8e93931249f3026d4
    platform/graphics/controls/EmptyControlFactory.cpp
  
    platform/mock/GeolocationClientMock.cpp
-@@ -28,27 +263,202 @@ list(APPEND WebCore_SOURCES
+@@ -28,27 +262,202 @@ list(APPEND WebCore_SOURCES
    platform/text/Hyphenation.cpp
    platform/text/LocaleICU.cpp
  
@@ -28502,7 +28531,7 @@ index b6c24e619a3f0a8db081578e9fe7fbc8524e30b7..4052c681311e3fa8e93931249f3026d4
    textencoding
    translation
    ${WEBP_LIBRARIES}
-@@ -63,6 +473,247 @@ list(APPEND WebCore_SYSTEM_INCLUDE_DIRECTORIES
+@@ -63,6 +472,247 @@ list(APPEND WebCore_SYSTEM_INCLUDE_DIRECTORIES
    ${SQLITE_INCLUDE_DIR}
    ${WEBP_INCLUDE_DIRS}
    ${ZLIB_INCLUDE_DIRS}
@@ -50029,18 +50058,6 @@ index 760e884a26c005e23456db7ee55593b4ea8a1e67..369d6c5c5aac25cc5043c6d12ab9a44d
  }
  
  } // namespace WebCore
-diff --git a/Source/WebCore/page/haiku/EventHandlerHaiku.cpp b/Source/WebCore/page/haiku/EventHandlerHaiku.cpp
-index 89f2b38d398b9fb7d5319d06bf0b918cfc569e1b..fbd1eea56e97654861c4b24b25c0da6e9f750604 100644
---- a/Source/WebCore/page/haiku/EventHandlerHaiku.cpp
-+++ b/Source/WebCore/page/haiku/EventHandlerHaiku.cpp
-@@ -37,6 +37,7 @@
- #include "HandleUserInputEventResult.h"
- #include "HitTestResult.h"
- #include "KeyboardEvent.h"
-+#include "LocalFrameView.h"
- #include "MouseEventWithHitTestResults.h"
- #include "NotImplemented.h"
- #include "Page.h"
 diff --git a/Source/WebCore/page/haiku/ResourceUsageThreadHaiku.cpp b/Source/WebCore/page/haiku/ResourceUsageThreadHaiku.cpp
 new file mode 100644
 index 0000000000000000000000000000000000000000..eac28aa0d30bc1ff0c511ffb6a0a504ab2dc4130
@@ -78585,7 +78602,7 @@ index 0000000000000000000000000000000000000000..c87bc8c087edd855e17a9d94d145ab2b
 +} // namespace SummitMPEGTS
 diff --git a/Source/WebCore/platform/graphics/haiku/MediaDecoderSelectionHaiku.cpp b/Source/WebCore/platform/graphics/haiku/MediaDecoderSelectionHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..bdc745990159f126cd07267b39b825ddca47e266
+index 0000000000000000000000000000000000000000..18bc5502634d1ab58ad3f99376c0a062f6912bcd
 --- /dev/null
 +++ b/Source/WebCore/platform/graphics/haiku/MediaDecoderSelectionHaiku.cpp
 @@ -0,0 +1,1444 @@
@@ -79227,10 +79244,10 @@ index 0000000000000000000000000000000000000000..bdc745990159f126cd07267b39b825dd
 +
 +// Not among Haiku's colour spaces: three planes, luma and then Cb and Cr with
 +// half the rows of half the length (the Raspberry Pi add-on's).
-+constexpr color_space colorSpaceI420 = static_cast<color_space>(0x49343230); // 'I420'
++const color_space colorSpaceI420 = static_cast<color_space>(0x49343230); // 'I420'
 +// NV12 with sixteen-bit samples, the value in their upper ten bits (rpi_hevc's
 +// ten-bit pictures).
-+constexpr color_space colorSpaceP010 = static_cast<color_space>(0x50303130); // 'P010'
++const color_space colorSpaceP010 = static_cast<color_space>(0x50303130); // 'P010'
 +
 +// P010 rows (`sourceRowBytes` apart) to NV12 rows of `layout`: the top eight
 +// bits of each sample. The luma rows and then the rows of Cb and Cr pairs
@@ -80035,10 +80052,10 @@ index 0000000000000000000000000000000000000000..bdc745990159f126cd07267b39b825dd
 +} // namespace WebCore
 diff --git a/Source/WebCore/platform/graphics/haiku/MediaDecoderSelectionHaiku.h b/Source/WebCore/platform/graphics/haiku/MediaDecoderSelectionHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..ff582f23094174fff0cf70369a24713fd2500924
+index 0000000000000000000000000000000000000000..1dcf411a68740834a50bfb4fbe0df5db57dfe0e2
 --- /dev/null
 +++ b/Source/WebCore/platform/graphics/haiku/MediaDecoderSelectionHaiku.h
-@@ -0,0 +1,259 @@
+@@ -0,0 +1,260 @@
 +/*
 + * Copyright (C) 2026 Haiku, Inc. All rights reserved.
 + *
@@ -80230,7 +80247,8 @@ index 0000000000000000000000000000000000000000..ff582f23094174fff0cf70369a24713f
 +// converts as it draws (CoordinatedPlatformLayerBufferPlanesHaiku). Before,
 +// it converted each picture to RGB32 on the processor and the compositor
 +// uploaded 8 MB. An add-on that does not know NV12 answers with RGB32.
-+constexpr color_space colorSpaceNV12Haiku = static_cast<color_space>(0x4e563132); // 'NV12'
++// (Not constexpr: the value is outside the enumeration, which Clang refuses there.)
++const color_space colorSpaceNV12Haiku = static_cast<color_space>(0x4e563132); // 'NV12'
 +// Whether to ask for NV12 where a decoder can give it: SUMMIT_NVDEC_NV12=0
 +// (or SUMMIT_VIDEO_PLANES=0) says no.
 +bool nv12PlanesWantedHaiku();
@@ -104402,52 +104420,56 @@ index 0000000000000000000000000000000000000000..06ce18441ca1537e8c251a343de6b3f0
 +
 +#endif // ErrorsHaiku_h
 +
-diff --git a/Source/WebCore/platform/haiku/FileSystemHaiku.cpp b/Source/WebCore/platform/haiku/FileSystemHaiku.cpp
-new file mode 100644
-index 0000000000000000000000000000000000000000..da3798ddefcd2af6b6bc357c67f821fce04c1113
---- /dev/null
+diff --git a/Source/WebCore/page/haiku/EventHandlerHaiku.cpp b/Source/WebCore/platform/haiku/FileSystemHaiku.cpp
+similarity index 63%
+rename from Source/WebCore/page/haiku/EventHandlerHaiku.cpp
+rename to Source/WebCore/platform/haiku/FileSystemHaiku.cpp
+index 89f2b38d398b9fb7d5319d06bf0b918cfc569e1b..da3798ddefcd2af6b6bc357c67f821fce04c1113 100644
+--- a/Source/WebCore/page/haiku/EventHandlerHaiku.cpp
 +++ b/Source/WebCore/platform/haiku/FileSystemHaiku.cpp
-@@ -0,0 +1,64 @@
-+/*
-+ * Copyright (C) 2007 Ryan Leavengood <leavengood@gmail.com>
-+ * Copyright (C) 2010 Stephan Aßmus <superstippi@gmx.de>
-+ *
+@@ -1,9 +1,9 @@
+ /*
+- * Copyright (C) 2006 Zack Rusin <zack@kde.org>
+  * Copyright (C) 2007 Ryan Leavengood <leavengood@gmail.com>
+- * Copyright (C) 2009 Maxime Simon <simon.maxime@gmail.com>
+  * Copyright (C) 2010 Stephan Aßmus <superstippi@gmx.de>
+  *
 + * All rights reserved.
 + *
-+ * Redistribution and use in source and binary forms, with or without
-+ * modification, are permitted provided that the following conditions
-+ * are met:
-+ * 1. Redistributions of source code must retain the above copyright
-+ *    notice, this list of conditions and the following disclaimer.
-+ * 2. Redistributions in binary form must reproduce the above copyright
-+ *    notice, this list of conditions and the following disclaimer in the
-+ *    documentation and/or other materials provided with the distribution.
-+ *
-+ * THIS SOFTWARE IS PROVIDED BY APPLE COMPUTER, INC. ``AS IS'' AND ANY
-+ * EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
-+ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR
-+ * PURPOSE ARE DISCLAIMED.  IN NO EVENT SHALL APPLE COMPUTER, INC. OR
-+ * CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
-+ * EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
-+ * PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
-+ * PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY
-+ * OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
-+ * (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
-+ * OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE. 
-+ */
-+
-+#include "config.h"
+  * Redistribution and use in source and binary forms, with or without
+  * modification, are permitted provided that the following conditions
+  * are met:
+@@ -27,40 +27,38 @@
+  */
+ 
+ #include "config.h"
+-#include "EventHandler.h"
 +#include "wtf/FileSystem.h"
-+
-+#include "NotImplemented.h"
+ 
+-#include "DataTransfer.h"
+-#include "EventNames.h"
+-#include "FocusController.h"
+-#include "Frame.h"
+-#include "FrameView.h"
+-#include "HandleUserInputEventResult.h"
+-#include "HitTestResult.h"
+-#include "KeyboardEvent.h"
+-#include "MouseEventWithHitTestResults.h"
+ #include "NotImplemented.h"
+-#include "Page.h"
+-#include "PlatformKeyboardEvent.h"
+-#include "PlatformWheelEvent.h"
+-#include "RenderWidget.h"
 +#include <wtf/text/CString.h>
-+
+ 
+-#include <interface/View.h>
 +#include <FindDirectory.h>
 +#include <Path.h>
-+
-+
-+namespace WebCore {
-+
+ 
+ 
+ namespace WebCore {
+ 
+-void EventHandler::focusDocumentView()
 +namespace FileSystem {
 +
 +UTF8CString fileSystemRepresentation(const String& path)
@@ -104461,17 +104483,25 @@ index 0000000000000000000000000000000000000000..da3798ddefcd2af6b6bc357c67f821fc
 +}
 +
 +String homeDirectoryPath()
-+{
+ {
+-    BView* view = m_frame->view()->platformWidget();
+-    if (view && view->LockLooperWithTimeout(5000) == B_OK) {
+-        view->MakeFocus(true);
+-        view->UnlockLooper();
+-    }
 +    BPath path;
 +    if (find_directory(B_USER_DIRECTORY, &path) != B_OK)
 +        return String();
-+
+ 
+-    Page* page = m_frame->page();
+-    if (page)
+-        page->focusController().setFocusedFrame(&m_frame.get());
 +    return String::fromUTF8(path.Path());
-+}
-+
+ }
+ 
 +} // namespace FileSystem
-+} // namespace WebCore
-+
+ } // namespace WebCore
+ 
 diff --git a/Source/WebCore/platform/haiku/KURLHaiku.cpp b/Source/WebCore/platform/haiku/KURLHaiku.cpp
 new file mode 100644
 index 0000000000000000000000000000000000000000..432b3fa427d05edaf6fdbe93aa47ed7c9cea72cd
@@ -181210,10 +181240,10 @@ index 0000000000000000000000000000000000000000..91eee9c9b6b28cbf66bf0ee5e0a61717
 +} // namespace WebKit
 diff --git a/Source/WebKit/Shared/haiku/ProcessDiagnosticsHaiku.cpp b/Source/WebKit/Shared/haiku/ProcessDiagnosticsHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..b92a09e0533297025d8b27ea72de8658142961a4
+index 0000000000000000000000000000000000000000..b748b4b22e7ae3b466ca66f59e6da1c41d6c5bd4
 --- /dev/null
 +++ b/Source/WebKit/Shared/haiku/ProcessDiagnosticsHaiku.cpp
-@@ -0,0 +1,491 @@
+@@ -0,0 +1,500 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -181230,6 +181260,7 @@ index 0000000000000000000000000000000000000000..b92a09e0533297025d8b27ea72de8658
 +#include <unistd.h>
 +#include <vector>
 +#include <wtf/MonotonicTime.h>
++#include <wtf/ProfileCountersSummit.h> // Empty except in an engine built for profiling.
 +#include <wtf/RunLoop.h>
 +#if PLATFORM(HAIKU)
 +#include <OS.h>
@@ -181705,6 +181736,14 @@ index 0000000000000000000000000000000000000000..b92a09e0533297025d8b27ea72de8658
 +
 +} // namespace ProcessDiagnosticsHaiku
 +} // namespace WebKit
++
++#if defined(SUMMIT_PGO_GENERATE)
++// WTF::initialize() writes only libJavaScriptCore's counters.
++[[maybe_unused]] static const bool writesWebKitProfileCountersSummit = [] {
++    startWritingProfileCountersSummit("WebKit");
++    return true;
++}();
++#endif
 diff --git a/Source/WebKit/Shared/haiku/ProcessDiagnosticsHaiku.h b/Source/WebKit/Shared/haiku/ProcessDiagnosticsHaiku.h
 new file mode 100644
 index 0000000000000000000000000000000000000000..0e7ac194e5eb59df51cb06fd02535a68195957f8
@@ -184378,6 +184417,28 @@ index 118d4677cab69a32a19cd8c314359a09feb1d8ac..acff5b24458700c5d2cf55885aa2ae3d
  static void callAsyncJavaScript(bool withUserGesture, WKPageRef page, WKStringRef script, WKDictionaryRef arguments, WKFrameInfoRef frame, void* context, WKPageEvaluateJavaScriptFunction callback)
  {
      auto extractArguments = [] (API::Dictionary* dictionary) -> std::optional<Vector<std::pair<String, JavaScriptEvaluationResult>>> {
+diff --git a/Source/WebKit/UIProcess/API/C/WKPageUIClient.h b/Source/WebKit/UIProcess/API/C/WKPageUIClient.h
+index aa395e66a7dee2a08085fcf0041748d062400181..233e101382b6257bc8336f9542d7316236983ebf 100644
+--- a/Source/WebKit/UIProcess/API/C/WKPageUIClient.h
++++ b/Source/WebKit/UIProcess/API/C/WKPageUIClient.h
+@@ -25,6 +25,11 @@
+ 
+ #pragma once
+ 
++// Summit: the build copies this header, and it is included from both places.
++// GCC takes identical files for one, Clang does not.
++#ifndef WKPageUIClient_h
++#define WKPageUIClient_h
++
+ #include <WebKit/WKBase.h>
+ #include <WebKit/WKEvent.h>
+ #include <WebKit/WKGeometry.h>
+@@ -1947,3 +1952,5 @@ typedef struct WKPageUIClientV19 {
+ #ifdef __cplusplus
+ }
+ #endif
++
++#endif // WKPageUIClient_h
 diff --git a/Source/WebKit/UIProcess/API/C/WKPreferences.cpp b/Source/WebKit/UIProcess/API/C/WKPreferences.cpp
 index 0b59d5da58120c83c2dc5e3957c709d5090d8388..87a1a06c871c8ab46027d58d2f317b4cbdaa52d9 100644
 --- a/Source/WebKit/UIProcess/API/C/WKPreferences.cpp
@@ -212509,10 +212570,10 @@ index 0000000000000000000000000000000000000000..4b1a46ed18bbe7035dca789ac20f4893
 +#endif
 diff --git a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextAPIDebuggerHaiku.cpp b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextAPIDebuggerHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..b0e0e63d7e5a790b504571d5babc9488c4f6119a
+index 0000000000000000000000000000000000000000..b79cbfbf206d2281813491e540edc9965d9d749a
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextAPIDebuggerHaiku.cpp
-@@ -0,0 +1,5880 @@
+@@ -0,0 +1,5881 @@
 +/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +// chrome.debugger and runtime.getContexts.
@@ -215689,7 +215750,8 @@ index 0000000000000000000000000000000000000000..b0e0e63d7e5a790b504571d5babc9488
 +    }
 +    PrintInfo info;
 +    info.pageSetupScaleFactor = scale;
-+    info.margin = WebCore::FloatBoxExtent(margin("marginTop"_s) / scale, margin("marginRight"_s) / scale, margin("marginBottom"_s) / scale, margin("marginLeft"_s) / scale);
++    auto scaledMargin = [&](ASCIILiteral key) { return static_cast<float>(margin(key) / scale); };
++    info.margin = WebCore::FloatBoxExtent(scaledMargin("marginTop"_s), scaledMargin("marginRight"_s), scaledMargin("marginBottom"_s), scaledMargin("marginLeft"_s));
 +    info.availablePaperWidth = std::max(36.0, paperWidth * 96 - margin("marginLeft"_s) - margin("marginRight"_s)) / scale;
 +    info.availablePaperHeight = std::max(36.0, paperHeight * 96 - margin("marginTop"_s) - margin("marginBottom"_s)) / scale;
 +    // pageRanges: the first range ("2-4", "3"); the rest are not printed.
@@ -316625,7 +316687,7 @@ index ed7d052722789575e24cdf72389295ea54db8f6b..444846c7b2a422f25e485f97728b79dc
      if (frame.editor().insertText(platformEvent.text(), &event))
          event.setDefaultHandled();
 diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/AcceleratedSurface.cpp b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/AcceleratedSurface.cpp
-index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..83ef0e7af82af4ba4eb78abc92d78175f9184816 100644
+index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..7aff1607159e5762509ce0bf23b8ada74bcdb3ea 100644
 --- a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/AcceleratedSurface.cpp
 +++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/AcceleratedSurface.cpp
 @@ -26,6 +26,37 @@
@@ -316706,40 +316768,10 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..83ef0e7af82af4ba4eb78abc92d78175
  Ref<AcceleratedSurface> AcceleratedSurface::create(WebPage& webPage, Function<void()>&& frameCompleteHandler, RenderingPurpose renderingPurpose)
  {
      return adoptRef(*new AcceleratedSurface(webPage, WTF::move(frameCompleteHandler), renderingPurpose));
-@@ -115,19 +165,1193 @@ static bool useExplicitSync()
- AcceleratedSurface::AcceleratedSurface(WebPage& webPage, Function<void()>&& frameCompleteHandler, RenderingPurpose renderingPurpose)
-     : m_webPage(webPage)
-     , m_frameCompleteHandler(WTF::move(frameCompleteHandler))
-+#if USE(TEXTURE_MAPPER)
-+    , m_useSkia(renderingPurpose == RenderingPurpose::NonComposited)
-+#endif
-     , m_id(generateID())
-     , m_renderingPurpose(renderingPurpose)
--#if PLATFORM(GTK) || ENABLE(WPE_PLATFORM)
-+#if PLATFORM(GTK) || ENABLE(WPE_PLATFORM) || PLATFORM(HAIKU)
-     , m_hardwareAccelerationEnabled(webPage.corePage()->settings().hardwareAccelerationEnabled())
- #endif
-     , m_backgroundColor(webPage.effectiveBackgroundColor())
-     , m_swapChain(*this)
-     , m_isVisible(webPage.activityState().contains(ActivityState::IsVisible))
-     , m_useExplicitSync(usesGL() && useExplicitSync())
-+#if PLATFORM(HAIKU)
-+    // The readback walks the rectangles (see readBackThroughPixelBuffer); a
-+    // bounding box made a scrollbar and an ad at opposite sides the whole frame.
-+    , m_damageTracker(m_swapChain, [] {
-+        // SUMMIT_FINE_DAMAGE=0 keeps one bounding box per target, as before.
-+        const char* value = getenv("SUMMIT_FINE_DAMAGE");
-+        return !value || strcmp(value, "0");
-+    }())
-+#else
-     , m_damageTracker(m_swapChain, !usesGL())
-+#endif
-+{
-+#if PLATFORM(HAIKU)
-+    IPCFuzzHaiku::surfaceCreated(m_id);
-+#endif
-+}
-+
+@@ -112,20 +162,1195 @@ static bool useExplicitSync()
+     return extensions.ANDROID_native_fence_sync && (display.eglCheckVersion(1, 5) || extensions.KHR_fence_sync);
+ }
+ 
 +#if PLATFORM(HAIKU)
 +// app_server's copy of the screen, mapped once for the life of the process.
 +// Mesa keeps the pages of the mapping it presents into locked for the GPU,
@@ -317774,10 +317806,10 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..83ef0e7af82af4ba4eb78abc92d78175
 +}
 +
 +bool directCopyCompletedHaiku(const DirectPresenterHaiku& presenter, uint64_t sequence)
- {
++{
 +    return presenter.copyCompleted(sequence);
- }
- 
++}
++
 +void setDirectCopyCompletedHandlerHaiku(DirectPresenterHaiku& presenter, std::function<void()>&& handler)
 +{
 +    presenter.setCopyCompletedHandler(WTF::move(handler));
@@ -317898,10 +317930,42 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..83ef0e7af82af4ba4eb78abc92d78175
 +}
 +#endif
 +
- AcceleratedSurface::~AcceleratedSurface() = default;
++// Below DirectPresenterHaiku: the constructor needs the complete type, too.
+ AcceleratedSurface::AcceleratedSurface(WebPage& webPage, Function<void()>&& frameCompleteHandler, RenderingPurpose renderingPurpose)
+     : m_webPage(webPage)
+     , m_frameCompleteHandler(WTF::move(frameCompleteHandler))
++#if USE(TEXTURE_MAPPER)
++    , m_useSkia(renderingPurpose == RenderingPurpose::NonComposited)
++#endif
+     , m_id(generateID())
+     , m_renderingPurpose(renderingPurpose)
+-#if PLATFORM(GTK) || ENABLE(WPE_PLATFORM)
++#if PLATFORM(GTK) || ENABLE(WPE_PLATFORM) || PLATFORM(HAIKU)
+     , m_hardwareAccelerationEnabled(webPage.corePage()->settings().hardwareAccelerationEnabled())
+ #endif
+     , m_backgroundColor(webPage.effectiveBackgroundColor())
+     , m_swapChain(*this)
+     , m_isVisible(webPage.activityState().contains(ActivityState::IsVisible))
+     , m_useExplicitSync(usesGL() && useExplicitSync())
++#if PLATFORM(HAIKU)
++    // The readback walks the rectangles (see readBackThroughPixelBuffer); a
++    // bounding box made a scrollbar and an ad at opposite sides the whole frame.
++    , m_damageTracker(m_swapChain, [] {
++        // SUMMIT_FINE_DAMAGE=0 keeps one bounding box per target, as before.
++        const char* value = getenv("SUMMIT_FINE_DAMAGE");
++        return !value || strcmp(value, "0");
++    }())
++#else
+     , m_damageTracker(m_swapChain, !usesGL())
++#endif
+ {
++#if PLATFORM(HAIKU)
++    IPCFuzzHaiku::surfaceCreated(m_id);
++#endif
+ }
  
- WTF_MAKE_TZONE_ALLOCATED_IMPL(AcceleratedSurface::RenderTarget);
-@@ -137,6 +1361,10 @@ AcceleratedSurface::RenderTarget::RenderTarget(AcceleratedSurface& surface, cons
+ AcceleratedSurface::~AcceleratedSurface() = default;
+@@ -137,6 +1362,10 @@ AcceleratedSurface::RenderTarget::RenderTarget(AcceleratedSurface& surface, cons
      , m_surface(surface)
      , m_size(size)
  {
@@ -317912,7 +317976,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..83ef0e7af82af4ba4eb78abc92d78175
  }
  
  AcceleratedSurface::RenderTarget::~RenderTarget() = default;
-@@ -167,7 +1395,7 @@ void AcceleratedSurface::RenderTarget::createSkiaSurfaceForFramebuffer(unsigned
+@@ -167,7 +1396,7 @@ void AcceleratedSurface::RenderTarget::createSkiaSurfaceForFramebuffer(unsigned
      m_skiaSurface = SkSurfaces::WrapBackendRenderTarget(display.skiaGrContext(), backendRenderTarget, origin, kRGBA_8888_SkColorType, SkColorSpace::MakeSRGB(), &properties);
  }
  
@@ -317921,7 +317985,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..83ef0e7af82af4ba4eb78abc92d78175
  WTF_MAKE_TZONE_ALLOCATED_IMPL(AcceleratedSurface::RenderTargetShareableBuffer);
  
  AcceleratedSurface::RenderTargetShareableBuffer::RenderTargetShareableBuffer(AcceleratedSurface& surface, const IntSize& size)
-@@ -191,14 +1419,23 @@ AcceleratedSurface::RenderTargetShareableBuffer::~RenderTargetShareableBuffer()
+@@ -191,14 +1420,23 @@ AcceleratedSurface::RenderTargetShareableBuffer::~RenderTargetShareableBuffer()
  {
      m_skiaSurface = nullptr;
  
@@ -317953,7 +318017,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..83ef0e7af82af4ba4eb78abc92d78175
  
      WebProcess::singleton().parentProcessConnection()->send(Messages::AcceleratedBackingStore::DidDestroyBuffer(m_id), m_surface->surfaceID());
  }
-@@ -209,15 +1446,59 @@ void AcceleratedSurface::RenderTargetShareableBuffer::initializeColorBuffer(EGLI
+@@ -209,15 +1447,59 @@ void AcceleratedSurface::RenderTargetShareableBuffer::initializeColorBuffer(EGLI
      glBindRenderbuffer(GL_RENDERBUFFER, m_colorBuffer);
      if (image)
          glEGLImageTargetRenderbufferStorageOES(GL_RENDERBUFFER, image);
@@ -318014,7 +318078,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..83ef0e7af82af4ba4eb78abc92d78175
      WebProcess::singleton().parentProcessConnection()->send(Messages::AcceleratedBackingStore::Frame(m_id, WTF::move(damageRects), WTF::move(m_renderingFenceFD)), m_surface->surfaceID());
  }
  
-@@ -227,6 +1508,15 @@ void AcceleratedSurface::RenderTargetShareableBuffer::willRenderFrame()
+@@ -227,6 +1509,15 @@ void AcceleratedSurface::RenderTargetShareableBuffer::willRenderFrame()
          if (auto fence = GLFence::importFD(PlatformDisplay::sharedDisplay().glDisplay(), WTF::move(m_releaseFenceFD)))
              fence->serverWait();
      }
@@ -318030,7 +318094,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..83ef0e7af82af4ba4eb78abc92d78175
  }
  
  std::unique_ptr<GLFence> AcceleratedSurface::RenderTargetShareableBuffer::createRenderingFence(bool useExplicitSync) const
-@@ -246,6 +1536,10 @@ void AcceleratedSurface::RenderTargetShareableBuffer::sync(bool useExplicitSync)
+@@ -246,6 +1537,10 @@ void AcceleratedSurface::RenderTargetShareableBuffer::sync(bool useExplicitSync)
          if (!m_renderingFenceFD)
              fence->clientWait();
      }
@@ -318041,7 +318105,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..83ef0e7af82af4ba4eb78abc92d78175
  }
  
  void AcceleratedSurface::RenderTargetShareableBuffer::setReleaseFenceFD(UnixFileDescriptor&& releaseFence)
-@@ -321,7 +1615,16 @@ static uint64_t usageToAHardwareBufferUsage(RendererBufferFormat::Usage usage)
+@@ -321,7 +1616,16 @@ static uint64_t usageToAHardwareBufferUsage(RendererBufferFormat::Usage usage)
  {
      switch (usage) {
      case RendererBufferFormat::Usage::Rendering:
@@ -318058,7 +318122,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..83ef0e7af82af4ba4eb78abc92d78175
      case RendererBufferFormat::Usage::Mapping:
          return AHARDWAREBUFFER_USAGE_GPU_FRAMEBUFFER | AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE | AHARDWAREBUFFER_USAGE_CPU_READ_RARELY;
      case RendererBufferFormat::Usage::Scanout:
-@@ -348,6 +1651,13 @@ std::unique_ptr<AcceleratedSurface::RenderTarget> AcceleratedSurface::RenderTarg
+@@ -348,6 +1652,13 @@ std::unique_ptr<AcceleratedSurface::RenderTarget> AcceleratedSurface::RenderTarg
  
      AHardwareBuffer* hardwareBufferPtr { nullptr };
      int result = AHardwareBuffer_allocate(&description, &hardwareBufferPtr);
@@ -318072,7 +318136,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..83ef0e7af82af4ba4eb78abc92d78175
      if (result) {
          LOG_ERROR("Failed to create AHardwareBuffer of size %dx%d, format %s, error code: %d",
              size.width(), size.height(), FourCC(bufferFormat.fourcc).string().data(), result);
-@@ -364,71 +1674,689 @@ std::unique_ptr<AcceleratedSurface::RenderTarget> AcceleratedSurface::RenderTarg
+@@ -364,71 +1675,689 @@ std::unique_ptr<AcceleratedSurface::RenderTarget> AcceleratedSurface::RenderTarg
              size.width(), size.height(), FourCC(bufferFormat.fourcc).string().data(), eglGetError());
          return nullptr;
      }
@@ -318806,7 +318870,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..83ef0e7af82af4ba4eb78abc92d78175
      SkImageInfo info = SkImageInfo::Make(m_bitmap->size().width(), m_bitmap->size().height(), SkColorType::kBGRA_8888_SkColorType, SkAlphaType::kPremul_SkAlphaType);
  
      if (m_surface->usesGL()) {
-@@ -438,6 +2366,7 @@ void AcceleratedSurface::RenderTargetSHMImage::didRenderFrame()
+@@ -438,6 +2367,7 @@ void AcceleratedSurface::RenderTargetSHMImage::didRenderFrame()
          m_skiaSurface->readPixels(info, m_bitmap->mutableSpan().data(), m_bitmap->bytesPerRow(), 0, 0);
  }
  
@@ -318814,7 +318878,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..83ef0e7af82af4ba4eb78abc92d78175
  std::unique_ptr<AcceleratedSurface::RenderTarget> AcceleratedSurface::RenderTargetTexture::create(AcceleratedSurface& surface, const IntSize& size)
  {
      auto texture = BitmapTexture::create(size);
-@@ -492,8 +2421,9 @@ AcceleratedSurface::RenderTargetTexture::RenderTargetTexture(AcceleratedSurface&
+@@ -492,8 +2422,9 @@ AcceleratedSurface::RenderTargetTexture::RenderTargetTexture(AcceleratedSurface&
  }
  
  AcceleratedSurface::RenderTargetTexture::~RenderTargetTexture() = default;
@@ -318825,7 +318889,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..83ef0e7af82af4ba4eb78abc92d78175
  
  #if USE(WPE_RENDERER)
  std::unique_ptr<AcceleratedSurface::RenderTarget> AcceleratedSurface::RenderTargetWPEBackend::create(AcceleratedSurface& surface, const IntSize& initialSize, UnixFileDescriptor&& hostFD)
-@@ -571,7 +2501,7 @@ void AcceleratedSurface::RenderTargetWPEBackend::didRenderFrame()
+@@ -571,7 +2502,7 @@ void AcceleratedSurface::RenderTargetWPEBackend::didRenderFrame()
  AcceleratedSurface::SwapChain::SwapChain(AcceleratedSurface& surface)
      : m_surface(surface)
  {
@@ -318834,7 +318898,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..83ef0e7af82af4ba4eb78abc92d78175
      if (!m_surface->hardwareAccelerationEnabled()) {
          m_type = Type::SharedMemory;
          return;
-@@ -609,7 +2539,7 @@ AcceleratedSurface::SwapChain::SwapChain(AcceleratedSurface& surface)
+@@ -609,7 +2540,7 @@ AcceleratedSurface::SwapChain::SwapChain(AcceleratedSurface& surface)
      case PlatformDisplay::Type::GBM:
  #endif
          break;
@@ -318843,7 +318907,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..83ef0e7af82af4ba4eb78abc92d78175
  #if USE(WPE_RENDERER)
      case PlatformDisplay::Type::WPE:
          m_type = Type::WPEBackend;
-@@ -623,11 +2553,19 @@ AcceleratedSurface::SwapChain::SwapChain(AcceleratedSurface& surface)
+@@ -623,11 +2554,19 @@ AcceleratedSurface::SwapChain::SwapChain(AcceleratedSurface& surface)
      case PlatformDisplay::Type::Default:
          break;
  #endif // PLATFORM(GTK)
@@ -318864,7 +318928,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..83ef0e7af82af4ba4eb78abc92d78175
  void AcceleratedSurface::SwapChain::setupBufferFormat()
  {
      if (m_type != Type::EGLImage)
-@@ -726,7 +2664,7 @@ bool AcceleratedSurface::SwapChain::resize(const IntSize& size)
+@@ -726,7 +2665,7 @@ bool AcceleratedSurface::SwapChain::resize(const IntSize& size)
  
  bool AcceleratedSurface::SwapChain::handleBufferFormatChangeIfNeeded()
  {
@@ -318873,7 +318937,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..83ef0e7af82af4ba4eb78abc92d78175
      if (m_type == Type::EGLImage) {
          Locker locker { m_bufferFormatLock };
          if (m_bufferFormatChanged) {
-@@ -739,10 +2677,180 @@ bool AcceleratedSurface::SwapChain::handleBufferFormatChangeIfNeeded()
+@@ -739,10 +2678,180 @@ bool AcceleratedSurface::SwapChain::handleBufferFormatChangeIfNeeded()
      return false;
  }
  
@@ -319055,7 +319119,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..83ef0e7af82af4ba4eb78abc92d78175
  #if USE(GBM) || OS(ANDROID)
      case Type::EGLImage: {
          Locker locker { m_bufferFormatLock };
-@@ -750,7 +2858,11 @@ std::unique_ptr<AcceleratedSurface::RenderTarget> AcceleratedSurface::SwapChain:
+@@ -750,7 +2859,11 @@ std::unique_ptr<AcceleratedSurface::RenderTarget> AcceleratedSurface::SwapChain:
      }
  #endif
      case Type::Texture:
@@ -319067,7 +319131,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..83ef0e7af82af4ba4eb78abc92d78175
      case Type::SharedMemory:
          return RenderTargetSHMImage::create(m_surface.get(), m_size);
  #endif
-@@ -789,6 +2901,11 @@ AcceleratedSurface::RenderTarget* AcceleratedSurface::SwapChain::nextTarget()
+@@ -789,6 +2902,11 @@ AcceleratedSurface::RenderTarget* AcceleratedSurface::SwapChain::nextTarget()
              if (auto target = createTarget())
                  m_freeTargets.append(WTF::move(target));
          }
@@ -319079,7 +319143,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..83ef0e7af82af4ba4eb78abc92d78175
  
  #if ENABLE(WPE_PLATFORM)
          if (m_freeTargets.size() != targetsToCreate)
-@@ -818,7 +2935,27 @@ void AcceleratedSurface::SwapChain::releaseTarget(RendererBufferIdentifier targe
+@@ -818,7 +2936,27 @@ void AcceleratedSurface::SwapChain::releaseTarget(RendererBufferIdentifier targe
          m_freeTargets.insert(0, WTF::move(m_lockedTargets[index]));
          m_lockedTargets.removeAt(index);
      }
@@ -319107,7 +319171,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..83ef0e7af82af4ba4eb78abc92d78175
  
  void AcceleratedSurface::SwapChain::reset()
  {
-@@ -836,6 +2973,11 @@ void AcceleratedSurface::SwapChain::releaseUnusedBuffers()
+@@ -836,6 +2974,11 @@ void AcceleratedSurface::SwapChain::releaseUnusedBuffers()
  #if USE(WPE_RENDERER)
      ASSERT(m_type != Type::WPEBackend);
  #endif
@@ -319119,7 +319183,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..83ef0e7af82af4ba4eb78abc92d78175
  
  #if ENABLE(WPE_PLATFORM)
      WebProcess::singleton().parentProcessConnection()->send(Messages::AcceleratedBackingStore::DidChangeBufferConfiguration(m_lockedTargets.size()), m_surface->surfaceID());
-@@ -877,6 +3019,17 @@ Vector<IntRect, 1> AcceleratedSurface::SwapChainDamageTracker::takeFrameDamageRe
+@@ -877,6 +3020,17 @@ Vector<IntRect, 1> AcceleratedSurface::SwapChainDamageTracker::takeFrameDamageRe
      if (frameDamage.mode() != Damage::Mode::Rectangles || m_swapChain.size().isEmpty())
          return frameDamage.rects();
  
@@ -319137,7 +319201,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..83ef0e7af82af4ba4eb78abc92d78175
      // The frame damage is fine-grained, because the compositing restriction needs it that way, but the
      // platform only wants a bounded number of rects. Merge it down to the threshold here, which is the
      // only thing the threshold bounds.
-@@ -904,7 +3057,7 @@ bool AcceleratedSurface::shouldPaintMirrored() const
+@@ -904,7 +3058,7 @@ bool AcceleratedSurface::shouldPaintMirrored() const
      switch (m_swapChain.type()) {
      case SwapChain::Type::Invalid:
          return false;
@@ -319146,7 +319210,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..83ef0e7af82af4ba4eb78abc92d78175
      case SwapChain::Type::Texture:
  #if USE(GBM) || OS(ANDROID)
      case SwapChain::Type::EGLImage:
-@@ -935,6 +3088,10 @@ void AcceleratedSurface::preferredBufferFormatsDidChange()
+@@ -935,6 +3089,10 @@ void AcceleratedSurface::preferredBufferFormatsDidChange()
  
  void AcceleratedSurface::visibilityDidChange(bool isVisible)
  {
@@ -319157,7 +319221,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..83ef0e7af82af4ba4eb78abc92d78175
      if (m_isVisible == isVisible)
          return;
  
-@@ -985,7 +3142,7 @@ void AcceleratedSurface::backgroundColorDidChange()
+@@ -985,7 +3143,7 @@ void AcceleratedSurface::backgroundColorDidChange()
      if (isOpaque == wasOpaque)
          return;
  
@@ -319166,7 +319230,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..83ef0e7af82af4ba4eb78abc92d78175
      m_swapChain.setupBufferFormat();
  #endif
  }
-@@ -1003,7 +3160,7 @@ void AcceleratedSurface::didCreateCompositingRunLoop(RunLoop& runLoop)
+@@ -1003,7 +3161,7 @@ void AcceleratedSurface::didCreateCompositingRunLoop(RunLoop& runLoop)
  #endif
  
      m_compositingRunLoop = &runLoop;
@@ -319175,7 +319239,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..83ef0e7af82af4ba4eb78abc92d78175
      WebProcess::singleton().parentProcessConnection()->addMessageReceiver(runLoop, *this, Messages::AcceleratedSurface::messageReceiverName(), m_id);
  #endif
  }
-@@ -1011,6 +3168,10 @@ void AcceleratedSurface::didCreateCompositingRunLoop(RunLoop& runLoop)
+@@ -1011,6 +3169,10 @@ void AcceleratedSurface::didCreateCompositingRunLoop(RunLoop& runLoop)
  void AcceleratedSurface::willDestroyCompositingRunLoop()
  {
      m_frameCompleteHandler = nullptr;
@@ -319186,7 +319250,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..83ef0e7af82af4ba4eb78abc92d78175
  
  #if USE(WPE_RENDERER)
      if (m_swapChain.type() == SwapChain::Type::WPEBackend)
-@@ -1018,7 +3179,7 @@ void AcceleratedSurface::willDestroyCompositingRunLoop()
+@@ -1018,7 +3180,7 @@ void AcceleratedSurface::willDestroyCompositingRunLoop()
  #endif
  
      m_compositingRunLoop = nullptr;
@@ -319195,7 +319259,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..83ef0e7af82af4ba4eb78abc92d78175
      WebProcess::singleton().parentProcessConnection()->removeMessageReceiver(Messages::AcceleratedSurface::messageReceiverName(), m_id);
  #endif
  }
-@@ -1029,6 +3190,14 @@ void AcceleratedSurface::willDestroyGLContext()
+@@ -1029,6 +3191,14 @@ void AcceleratedSurface::willDestroyGLContext()
      m_pendingFrameNotifyTargets.clear();
      m_target = nullptr;
      m_swapChain.reset();
@@ -319210,7 +319274,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..83ef0e7af82af4ba4eb78abc92d78175
  }
  
  uint64_t AcceleratedSurface::window()
-@@ -1049,6 +3218,11 @@ bool AcceleratedSurface::isOpaque() const
+@@ -1049,6 +3219,11 @@ bool AcceleratedSurface::isOpaque() const
  
  SkCanvas* AcceleratedSurface::canvas()
  {
@@ -319222,7 +319286,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..83ef0e7af82af4ba4eb78abc92d78175
      if (auto* surface = m_target ? m_target->skiaSurface() : nullptr)
          return surface->getCanvas();
  
-@@ -1067,6 +3241,11 @@ void AcceleratedSurface::willRenderFrame(const IntSize& size)
+@@ -1067,6 +3242,11 @@ void AcceleratedSurface::willRenderFrame(const IntSize& size)
      m_target = m_swapChain.nextTarget();
      if (m_target)
          m_target->willRenderFrame();
@@ -319234,7 +319298,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..83ef0e7af82af4ba4eb78abc92d78175
  }
  
  std::optional<Color> AcceleratedSurface::backgroundColor()
-@@ -1084,9 +3263,45 @@ std::optional<SkColor> AcceleratedSurface::skiaClearColor(const OptionSet<WebCor
+@@ -1084,9 +3264,45 @@ std::optional<SkColor> AcceleratedSurface::skiaClearColor(const OptionSet<WebCor
      if (reasons.contains(CompositionReason::AsyncScrolling))
          return backgroundColor ? SkColor(*backgroundColor) : SK_ColorWHITE;
  
@@ -319280,7 +319344,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..83ef0e7af82af4ba4eb78abc92d78175
  void AcceleratedSurface::didRenderFrame(TargetContents targetContents)
  {
  #if PLATFORM(GTK) || PLATFORM(WPE)
-@@ -1096,18 +3311,177 @@ void AcceleratedSurface::didRenderFrame(TargetContents targetContents)
+@@ -1096,18 +3312,177 @@ void AcceleratedSurface::didRenderFrame(TargetContents targetContents)
      if (!m_target)
          return;
  
@@ -319458,7 +319522,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..83ef0e7af82af4ba4eb78abc92d78175
  void AcceleratedSurface::sendFrame()
  {
      if (m_pendingFrameNotifyTargets.isEmpty())
-@@ -1117,19 +3491,87 @@ void AcceleratedSurface::sendFrame()
+@@ -1117,19 +3492,87 @@ void AcceleratedSurface::sendFrame()
      target->sendFrame(WTF::move(damageRects));
  }
  
@@ -330570,7 +330634,7 @@ index 0000000000000000000000000000000000000000..0a859b269a8f116614dff645d60315b9
 +#endif // USE(TEXTURE_MAPPER)
 diff --git a/Source/WebKit/WebProcess/WebPage/haiku/PDFPrintingHaiku.cpp b/Source/WebKit/WebProcess/WebPage/haiku/PDFPrintingHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..eec9d8d33f1f6fbe930b0cfddcc056a113a5170a
+index 0000000000000000000000000000000000000000..18fa7b61ebf2e1c1d70b6a98af7ece7c0907a68e
 --- /dev/null
 +++ b/Source/WebKit/WebProcess/WebPage/haiku/PDFPrintingHaiku.cpp
 @@ -0,0 +1,252 @@
@@ -330614,7 +330678,7 @@ index 0000000000000000000000000000000000000000..eec9d8d33f1f6fbe930b0cfddcc056a1
 +// viewer executes these scripts; no PDF content is evaluated as JavaScript.
 +class PDFPrintJob : public std::enable_shared_from_this<PDFPrintJob> {
 +public:
-+    using Completion = CompletionHandler<void(std::optional<SharedMemoryHandle>&&, uint32_t, IntSize)>;
++    using Completion = CompletionHandler<void(std::optional<WebCore::SharedMemoryHandle>&&, uint32_t, IntSize)>;
 +
 +    PDFPrintJob(PDFJSDocument& document, const PrintInfo& info, uint32_t first, uint32_t count, float rasterScale, Completion&& completion)
 +        : m_document(&document)
@@ -330779,7 +330843,7 @@ index 0000000000000000000000000000000000000000..eec9d8d33f1f6fbe930b0cfddcc056a1
 +        auto completion = WTF::move(m_completion);
 +        if (m_timer)
 +            m_timer->stop();
-+        std::optional<SharedMemoryHandle> handle;
++        std::optional<WebCore::SharedMemoryHandle> handle;
 +        if (success && m_pdf) {
 +            m_pdf->close();
 +            if (m_stream.bytesWritten() <= (512u << 20)) {
@@ -352168,10 +352232,10 @@ index 3c50ce91c297eed9f6001c1098e08598156e582e..1b1723eedec01d9c7a72d05042c4f0e3
  endif ()
 diff --git a/Source/cmake/OptionsHaiku.cmake b/Source/cmake/OptionsHaiku.cmake
 new file mode 100644
-index 0000000000000000000000000000000000000000..e305b16e23335a0604dfd568802fe3b3ad6abddb
+index 0000000000000000000000000000000000000000..21407f14f388109c13e366a74844099310c90374
 --- /dev/null
 +++ b/Source/cmake/OptionsHaiku.cmake
-@@ -0,0 +1,497 @@
+@@ -0,0 +1,510 @@
 +include(GNUInstallDirs)
 +include(VersioningUtils)
 +
@@ -352200,16 +352264,29 @@ index 0000000000000000000000000000000000000000..e305b16e23335a0604dfd568802fe3b3
 +# build tree is used by a build in another (CI's).
 +#   SUMMIT_PROFILE_GENERATE=DIR  instrumented engine; counters go to DIR on
 +#                                the machine that runs it
++#                                (Clang: the path of LLVM's profile runtime)
 +#   SUMMIT_PROFILE_USE=DIR       optimize with the counters in DIR; functions
 +#                                changed since the training lose their profile
 +#                                and are optimized as without one
 +set(SUMMIT_PROFILE_GENERATE "" CACHE STRING "Instrument for PGO; counter directory on the target")
 +set(SUMMIT_PROFILE_USE "" CACHE PATH "Optimize with the PGO counters in this directory")
-+if (SUMMIT_PROFILE_GENERATE)
++if (SUMMIT_PROFILE_GENERATE AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
++    # As the Linux and Android engines (OptionsWPE.cmake): every process writes
++    # its counters to $SUMMIT_PGO_DIR (WTF's ProfileCountersSummit.h), so the
++    # value only names LLVM's profile runtime, built for air/OS
++    # (libclang_rt.profile.a; docs/pgo.md).
++    add_compile_options(-fprofile-generate "SHELL:-mllvm -pgo-instr-memop=false")
++    add_compile_definitions(SUMMIT_PGO_GENERATE)
++    string(APPEND CMAKE_SHARED_LINKER_FLAGS " ${SUMMIT_PROFILE_GENERATE}")
++    string(APPEND CMAKE_EXE_LINKER_FLAGS " ${SUMMIT_PROFILE_GENERATE}")
++elseif (SUMMIT_PROFILE_GENERATE)
 +    add_compile_options(-fprofile-generate=${SUMMIT_PROFILE_GENERATE} -fprofile-update=atomic -fprofile-prefix-path=${CMAKE_BINARY_DIR})
 +    # Each library gets a dumper of its own (WTFProcess.cpp flushes them all).
 +    string(APPEND CMAKE_SHARED_LINKER_FLAGS " -fprofile-generate -Wl,-u,__gcov_dump_int")
 +    string(APPEND CMAKE_EXE_LINKER_FLAGS " -fprofile-generate -Wl,-u,__gcov_dump_int")
++elseif (SUMMIT_PROFILE_USE AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
++    # A .profdata file, as the Linux engine's (tools/pgo).
++    add_compile_options(-fprofile-use=${SUMMIT_PROFILE_USE} -Wno-profile-instr-unprofiled -Wno-profile-instr-out-of-date -Wno-backend-plugin)
 +elseif (SUMMIT_PROFILE_USE)
 +    add_compile_options(-fprofile-use=${SUMMIT_PROFILE_USE} -fprofile-prefix-path=${CMAKE_BINARY_DIR}
 +        -fprofile-partial-training -fprofile-correction -Wno-coverage-mismatch -Wno-missing-profile)
@@ -352521,7 +352598,7 @@ index 0000000000000000000000000000000000000000..e305b16e23335a0604dfd568802fe3b3
 +endif()
 +
 +# Optimize binary size for release builds by removing dead sections
-+if (CMAKE_BUILD_TYPE STREQUAL Release AND CMAKE_COMPILER_IS_GNUCC)
++if (CMAKE_BUILD_TYPE STREQUAL Release AND (CMAKE_COMPILER_IS_GNUCC OR CMAKE_CXX_COMPILER_ID MATCHES "Clang"))
 +	string(APPEND CMAKE_C_FLAGS   " -ffunction-sections -fdata-sections")
 +	string(APPEND CMAKE_CXX_FLAGS " -ffunction-sections -fdata-sections")
 +	string(APPEND CMAKE_SHARED_LINKER_FLAGS " -Wl,--gc-sections")
