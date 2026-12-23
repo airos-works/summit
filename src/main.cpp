@@ -1,5 +1,6 @@
 #include "ui/Containers.h"
 #include "ui/CaptureIndicator.h"
+#include "ui/LossAlert.h"
 #include "ui/SecretVault.h"
 #include "ui/SyncStores.h"
 #include "ui/AppNetwork.h"
@@ -6041,8 +6042,7 @@ private:
                 ? "“" + summit::ExtensionDisplayText(asking->installation.name) + "” would like to remove “"
                     + summit::ExtensionDisplayText(entry->installation.name) + "”."
                 : "Remove “" + summit::ExtensionDisplayText(entry->installation.name) + "”?";
-            auto* alert = new BAlert("Remove extension", question.c_str(), "Cancel", "Remove", nullptr, B_WIDTH_AS_USUAL, B_WARNING_ALERT);
-            alert->SetShortcut(0, B_ESCAPE);
+            auto* alert = summit::LossAlert("Remove extension", question.c_str(), "Remove");
             BMessage reply(kManagementUninstallAnswer);
             reply.AddUInt64("command", identifier);
             reply.AddString("target", id.c_str());

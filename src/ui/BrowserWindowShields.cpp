@@ -6,6 +6,7 @@
 #if SUMMIT_MODERN_WEBKIT
 #include "core/ContentBlockerService.h"
 #include "LinkPrivacyService.h"
+#include "LossAlert.h"
 #include "Messages.h"
 #include "PrivacyStatsService.h"
 #include "ProtectionEvents.h"
@@ -472,10 +473,7 @@ void BrowserWindow::AskToForgetSite(const std::string& site)
     });
     const std::string text = "Forget " + whole + "?\n\nIts cookies, stored data and cache, its pages in History, the values typed into its forms"
         + (folders ? ", its live folders" : "") + " and its permissions and protection choices are removed. Saved passwords stay.";
-    auto* alert = new BAlert("Forget This Site", text.c_str(), "Cancel", "Forget", nullptr, B_WIDTH_AS_USUAL, B_WARNING_ALERT);
-    alert->SetShortcut(0, B_ESCAPE);
-    // Nothing brings the data back: Return must not remove it.
-    alert->SetDefaultButton(alert->ButtonAt(0));
+    auto* alert = LossAlert("Forget This Site", text.c_str(), "Forget");
     BMessage* reply = new BMessage(kForgetSiteConfirmed);
     reply->AddString("site", site.c_str());
     alert->Go(new BInvoker(reply, this));

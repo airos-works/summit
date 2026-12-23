@@ -3,6 +3,7 @@
 // and the page's address (#740).
 #include "BrowserWindow.h"
 #if SUMMIT_MODERN_WEBKIT
+#include "LossAlert.h"
 #include "Messages.h"
 #include "ProtocolHandlers.h"
 #include "SharedProfile.h"
@@ -204,8 +205,7 @@ bool BrowserWindow::ReplaceResult(const BMessage& message)
     } else if (result->next == Result::Then::AskWithoutUndo) {
         const std::string question = "This text is so long that replacing with Undo would take about "
             + std::to_string(result->secondsLeft) + " seconds. Replace without Undo instead?";
-        auto* alert = new BAlert("Replace All", question.c_str(), "Cancel", "Keep Undo", "Replace Without Undo", B_WIDTH_AS_USUAL, B_WARNING_ALERT);
-        alert->SetShortcut(0, B_ESCAPE);
+        auto* alert = LossAlert("Replace All", question.c_str(), "Keep Undo", "Replace Without Undo");
         auto* reply = new BMessage(kReplaceAnswer);
         reply->AddUInt32("serial", bar.serial);
         alert->Go(new BInvoker(reply, this));

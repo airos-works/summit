@@ -1,6 +1,7 @@
 #include "ExtensionManager.h"
 #if SUMMIT_MODERN_WEBKIT
 #include "ExtensionInstaller.h"
+#include "LossAlert.h"
 #include "Messages.h"
 #include "core/ExtensionManagement.h"
 #include "core/ExtensionPackage.h"
@@ -671,10 +672,8 @@ void ExtensionManager::MessageReceived(BMessage* message)
         auto* item = dynamic_cast<Item*>(fList->ItemAt(fList->CurrentSelection()));
         if (!item || !fReady || fBusy) return;
         const auto name = ExtensionDisplayText(item->name.empty() ? item->identifier : item->name);
-        auto* alert = new BAlert("Remove extension", ("Remove \u201c" + name + "\u201d?\n\nIts settings and the data it saved "
-            "in Summit are deleted. To keep them, disable it instead.").c_str(), "Cancel", "Remove", nullptr,
-            B_WIDTH_AS_USUAL, B_WARNING_ALERT);
-        alert->SetShortcut(0, B_ESCAPE);
+        auto* alert = LossAlert("Remove extension", ("Remove \u201c" + name + "\u201d?\n\nIts settings and the data it saved "
+            "in Summit are deleted. To keep them, disable it instead.").c_str(), "Remove");
         auto* confirmed = new BMessage(removeConfirmed);
         confirmed->AddString("extension_identifier", item->identifier.c_str());
         alert->Go(new BInvoker(confirmed, this));

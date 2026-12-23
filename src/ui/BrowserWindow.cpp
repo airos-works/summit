@@ -1,5 +1,6 @@
 #include "BrowserWindow.h"
 #include "CloseQuestionWindow.h"
+#include "LossAlert.h"
 #include "MemorySaverService.h"
 #include "LinkRouter.h"
 #include "core/SiteDefaults.h"
@@ -7696,8 +7697,7 @@ void BrowserWindow::DeleteBookmark(int64 id, bool confirm)
     if (confirm && node.folder && node.bookmarks) {
         const std::string question = "Delete the folder “" + node.title + "” and the "
             + (node.bookmarks == 1 ? std::string("bookmark") : std::to_string(node.bookmarks) + " bookmarks") + " in it?";
-        auto* alert = new BAlert("Delete Folder", question.c_str(), "Cancel", "Delete", nullptr, B_WIDTH_AS_USUAL, B_WARNING_ALERT);
-        alert->SetShortcut(0, B_ESCAPE);
+        auto* alert = LossAlert("Delete Folder", question.c_str(), "Delete");
         auto* reply = new BMessage(kDeleteBookmarkReply);
         reply->AddInt64("id", id);
         alert->Go(new BInvoker(reply, this));
@@ -9547,11 +9547,10 @@ void BrowserWindow::MessageReceived(BMessage* message)
         case kExportBookmarks: ExportBookmarks(); break;
         case kExportBookmarksChosen: ExportBookmarksTo(*message); break;
         case kClearHistory: {
-            auto* alert = new BAlert("Clear History", "Remove every page from your history, what you typed in forms and "
+            auto* alert = LossAlert("Clear History", "Remove every page from your history, what you typed in forms and "
                 "the privacy statistics?\n\n"
                 "Bookmarks and open tabs are kept.",
-                "Cancel", "Clear History", nullptr, B_WIDTH_AS_USUAL, B_WARNING_ALERT);
-            alert->SetShortcut(0, B_ESCAPE);
+                "Clear History");
             alert->Go(new BInvoker(new BMessage(kClearHistoryReply), this));
             break;
         }

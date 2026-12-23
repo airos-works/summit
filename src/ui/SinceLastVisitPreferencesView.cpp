@@ -1,6 +1,7 @@
 // Preferences › Since Last Visit (SinceLastVisitPreferencesView.h).
 #if SUMMIT_MODERN_WEBKIT
 #include "SinceLastVisitPreferencesView.h"
+#include "LossAlert.h"
 #include "Messages.h"
 #include "SharedProfile.h"
 #include "core/Profile.h"
@@ -224,10 +225,9 @@ void SinceLastVisitPreferencesView::MessageReceived(BMessage* message)
         break;
     }
     case kStopAll: {
-        auto* alert = new BAlert("Stop Tracking All",
+        auto* alert = LossAlert("Stop Tracking All",
             "Stop tracking changes on every page?\n\nWhat Summit kept of them is forgotten.",
-            "Cancel", "Stop Tracking All", nullptr, B_WIDTH_AS_USUAL, B_WARNING_ALERT);
-        alert->SetShortcut(0, B_ESCAPE);
+            "Stop Tracking All");
         alert->Go(new BInvoker(new BMessage(kStopAllConfirmed), this));
         break;
     }

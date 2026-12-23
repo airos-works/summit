@@ -1,6 +1,7 @@
 #include "AutoFillPreferences.h"
 #include "AutoFillStore.h"
 #include "core/AutoFill.h"
+#include "LossAlert.h"
 #include "Messages.h"
 #include "SharedProfile.h"
 #include <Alert.h>
@@ -347,10 +348,8 @@ void AutoFillPreferences::MessageReceived(BMessage* message)
         return;
     }
     case clearFormHistory: {
-        auto* alert = new BAlert("Clear Form History", "Clear your form history?\n\nWhat you typed in search boxes and "
-            "other fields of forms is forgotten. Saved addresses and cards are kept.", "Cancel", "Clear", nullptr,
-            B_WIDTH_AS_USUAL, B_WARNING_ALERT);
-        alert->SetShortcut(0, B_ESCAPE);
+        auto* alert = LossAlert("Clear Form History", "Clear your form history?\n\nWhat you typed in search boxes and "
+            "other fields of forms is forgotten. Saved addresses and cards are kept.", "Clear");
         alert->Go(new BInvoker(new BMessage(clearFormHistoryConfirmed), this));
         return;
     }

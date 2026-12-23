@@ -3,6 +3,7 @@
 #include "ShortcutsPreferences.h"
 #include "ExtensionInstaller.h"
 #include "ExtensionShortcuts.h"
+#include "LossAlert.h"
 #include "Messages.h"
 #include "MousePreferences.h"
 #include "SharedProfile.h"
@@ -308,9 +309,7 @@ void ShortcutsPreferences::MessageReceived(BMessage* message)
         }
         return;
     case kResetAll: {
-        auto* alert = new BAlert("Reset All", "Give every command Summit's keys and choices again?", "Cancel", "Reset All",
-            nullptr, B_WIDTH_AS_USUAL, B_WARNING_ALERT);
-        alert->SetShortcut(0, B_ESCAPE);
+        auto* alert = LossAlert("Reset All", "Give every command Summit's keys and choices again?", "Reset All");
         alert->Go(new BInvoker(new BMessage(kResetAllConfirmed), this));
         return;
     }

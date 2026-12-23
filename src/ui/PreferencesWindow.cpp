@@ -6,6 +6,7 @@
 #include "AutoFillPreferences.h"
 #include "LanguagePreferences.h"
 // Preferences › Profiles (#157).
+#include "LossAlert.h"
 #include "Profiles.h"
 #include "SyncPreferences.h"
 #endif
@@ -1351,10 +1352,8 @@ void PreferencesWindow::MessageReceived(BMessage* message)
             }
             break;
         case mcpNewToken: {
-            auto* alert = new BAlert("New Access Token", "Make a new access token?\n\nClients that use the old one can "
-                "no longer connect until they are given the new one.", "Cancel", "New Token", nullptr, B_WIDTH_AS_USUAL,
-                B_WARNING_ALERT);
-            alert->SetShortcut(0, B_ESCAPE);
+            auto* alert = LossAlert("New Access Token", "Make a new access token?\n\nClients that use the old one can "
+                "no longer connect until they are given the new one.", "New Token");
             alert->Go(new BInvoker(new BMessage(mcpNewTokenConfirmed), this));
             break;
         }
@@ -1460,9 +1459,8 @@ void PreferencesWindow::MessageReceived(BMessage* message)
                 "tabs are kept." : std::string("Clear your history?\n\nEvery page you have visited is forgotten, with the icons "
                 "of sites you have not bookmarked, what you typed in forms and the privacy statistics. Bookmarks and open tabs "
                 "are kept.");
-            auto* alert = new BAlert("Clear History", text.c_str(),
-                "Cancel", "Clear History", nullptr, B_WIDTH_AS_USUAL, B_WARNING_ALERT);
-            alert->SetShortcut(0, B_ESCAPE);
+            auto* alert = LossAlert("Clear History", text.c_str(),
+                "Clear History");
             alert->Go(new BInvoker(new BMessage(clearHistoryConfirmed), this));
             break;
         }
@@ -1488,9 +1486,8 @@ void PreferencesWindow::MessageReceived(BMessage* message)
                 "out of them. Extensions keep their own data." : std::string("Clear cookies and site data?\n\nYou will be signed "
                 "out of websites, and the data they keep on this computer is deleted, with what you typed in forms. Extensions "
                 "keep their own data.");
-            auto* alert = new BAlert("Clear Cookies and Site Data", text.c_str(),
-                "Cancel", "Clear", nullptr, B_WIDTH_AS_USUAL, B_WARNING_ALERT);
-            alert->SetShortcut(0, B_ESCAPE);
+            auto* alert = LossAlert("Clear Cookies and Site Data", text.c_str(),
+                "Clear");
             alert->Go(new BInvoker(new BMessage(clearSiteDataConfirmed), this));
             break;
         }
@@ -1504,10 +1501,9 @@ void PreferencesWindow::MessageReceived(BMessage* message)
             }
             break;
         case forgetCertificates: {
-            auto* alert = new BAlert("Forget Trusted Certificates", "Forget the certificates you chose to trust?\n\n"
+            auto* alert = LossAlert("Forget Trusted Certificates", "Forget the certificates you chose to trust?\n\n"
                 "Sites whose certificate Summit cannot verify, such as a router's own, will show the warning again.",
-                "Cancel", "Forget", nullptr, B_WIDTH_AS_USUAL, B_WARNING_ALERT);
-            alert->SetShortcut(0, B_ESCAPE);
+                "Forget");
             alert->Go(new BInvoker(new BMessage(forgetCertificatesConfirmed), this));
             break;
         }

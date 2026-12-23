@@ -1,6 +1,7 @@
 #include "Profiles.h"
 #include "Chrome.h"
 #include "DefaultBrowser.h"
+#include "LossAlert.h"
 #include "McpService.h"
 #include <Alert.h>
 #include <Application.h>
@@ -548,8 +549,7 @@ void ProfilesPreferences::Delete(const std::string& id)
     }
     const std::string question = "Delete the profile “" + entry->name + "”?\n\nIts history, bookmarks, cookies, website "
         "data, extensions and settings go to the Trash.";
-    auto* alert = new BAlert("Delete Profile", question.c_str(), "Cancel", "Delete", nullptr, B_WIDTH_AS_USUAL, B_WARNING_ALERT);
-    alert->SetShortcut(0, B_ESCAPE);
+    auto* alert = LossAlert("Delete Profile", question.c_str(), "Delete");
     auto* answer = new BMessage(kDeleteAnswered);
     answer->AddString("id", id.c_str());
     alert->Go(new BInvoker(answer, BMessenger(this)));

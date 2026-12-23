@@ -16,6 +16,7 @@
 #include "Chrome.h"
 #include "FaviconCache.h"
 #include "FeatureMessages.h"
+#include "LossAlert.h"
 #include "Messages.h"
 #include "SharedProfile.h"
 #include "SyncPreferences.h"
@@ -1272,9 +1273,8 @@ bool BrowserWindow::MobileMessage(BMessage& message)
             return true;
         case kMobileEdit:
             if (ui.listSection == kHistorySection && !ui.table->IsEditing()) {
-                auto* alert = new BAlert("Clear History", "Remove every page from your history?\n\nBookmarks and open tabs are kept.",
-                    "Cancel", "Clear History", nullptr, B_WIDTH_AS_USUAL, B_WARNING_ALERT);
-                alert->SetShortcut(0, B_ESCAPE);
+                auto* alert = LossAlert("Clear History", "Remove every page from your history?\n\nBookmarks and open tabs are kept.",
+                    "Clear History");
                 alert->Go(new BInvoker(new BMessage(kMobileClearHistory), this));
                 return true;
             }
@@ -1360,14 +1360,12 @@ bool BrowserWindow::MobileMessage(BMessage& message)
                 // Typing an address on a phone belongs in All Settings.
                 be_app->PostMessage(kShowPreferences);
             } else if (key == "clear_history") {
-                auto* alert = new BAlert("Clear History", "Remove every page from your history, and what you typed in forms?\n\n"
-                    "Bookmarks and open tabs are kept.", "Cancel", "Clear History", nullptr, B_WIDTH_AS_USUAL, B_WARNING_ALERT);
-                alert->SetShortcut(0, B_ESCAPE);
+                auto* alert = LossAlert("Clear History", "Remove every page from your history, and what you typed in forms?\n\n"
+                    "Bookmarks and open tabs are kept.", "Clear History");
                 alert->Go(new BInvoker(new BMessage(kMobileClearHistory), this));
             } else if (key == "clear_data") {
-                auto* alert = new BAlert("Clear Cookies and Data", "Remove cookies, caches and the data websites keep?\n\n"
-                    "Sites you are signed in to will sign you out.", "Cancel", "Clear", nullptr, B_WIDTH_AS_USUAL, B_WARNING_ALERT);
-                alert->SetShortcut(0, B_ESCAPE);
+                auto* alert = LossAlert("Clear Cookies and Data", "Remove cookies, caches and the data websites keep?\n\n"
+                    "Sites you are signed in to will sign you out.", "Clear");
                 alert->Go(new BInvoker(new BMessage(kMobileClearDataReply), this));
             } else if (key == "sync" && !fPrivate && !fTor) {
                 ShowMobilePanel(kSyncPanel);

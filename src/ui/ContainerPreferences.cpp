@@ -1,6 +1,7 @@
 #include "ContainerPreferences.h"
 
 #include "Chrome.h"
+#include "LossAlert.h"
 #include "Messages.h"
 #include "core/ContainerRules.h"
 #include <Alert.h>
@@ -321,8 +322,7 @@ void ContainerPreferences::MessageReceived(BMessage* message)
             if (const auto* entry = Selected()) {
                 const auto text = "Delete the container “" + entry->name
                     + "”? Its tabs close, and its cookies and website data are deleted.";
-                auto* alert = new BAlert("Delete container", text.c_str(), "Cancel", "Delete", nullptr, B_WIDTH_AS_USUAL, B_WARNING_ALERT);
-                alert->SetShortcut(0, B_ESCAPE);
+                auto* alert = LossAlert("Delete container", text.c_str(), "Delete");
                 auto* answer = new BMessage(kDeleteConfirmed);
                 answer->AddUInt32("container", entry->id);
                 alert->Go(new BInvoker(answer, this));

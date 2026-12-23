@@ -5,6 +5,7 @@
 #include "BrowserWindow.h"
 #include "Chrome.h"
 #include "FeedService.h"
+#include "LossAlert.h"
 #include "SharedProfile.h"
 #include "FaviconCache.h"
 #include "core/Address.h"
@@ -451,10 +452,9 @@ bool BrowserWindow::FeedsPageRequest(Tab& tab, const std::string& source, const 
         const auto feed = store->Find(id);
         if (!feed) return true;
         const auto posts = store->Posts(id).size();
-        auto* alert = new BAlert("Unfollow", ("Stop following “" + feed->title + "”?\n\nIts " + std::to_string(posts)
+        auto* alert = LossAlert("Unfollow", ("Stop following “" + feed->title + "”?\n\nIts " + std::to_string(posts)
             + (posts == 1 ? " post is" : " posts are") + " removed from Summit, starred ones too.").c_str(),
-            "Cancel", "Unfollow", nullptr, B_WIDTH_AS_USUAL, B_WARNING_ALERT);
-        alert->SetShortcut(0, B_ESCAPE);
+            "Unfollow");
         auto* answer = new BMessage(kUnfollowAnswer);
         answer->AddString("id", id.c_str());
         alert->Go(new BInvoker(answer, this));
