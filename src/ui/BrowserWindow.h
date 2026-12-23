@@ -1261,6 +1261,11 @@ private:
     bigtime_t fCoveredSince = 0;
     bigtime_t fLastMcpRequest = 0;
     std::unique_ptr<BMessageRunner> fCoverageRunner;
+    // The same on a composited desktop (BrowserWindowCoverage.cpp), where
+    // nothing tells the window.
+    void LookForCover();
+    std::unique_ptr<BMessageRunner> fLookRunner;
+    uint64_t fFramesAtLook = 0;
 #endif
     void Navigate(const std::string& text, bool resolved = false);
     std::vector<OpenTab> SuggestibleTabs();

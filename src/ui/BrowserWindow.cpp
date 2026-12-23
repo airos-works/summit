@@ -48,6 +48,7 @@
 #include "core/ExtensionPrivacy.h"
 #include "core/ExtensionStoreDownload.h"
 #include "FrameHistory.h"
+#include "CompositedDesktop.h"
 #include "McpService.h"
 #include "RemoteControlIcon.h"
 #include "ExtensionNamespaces.h"
@@ -1475,11 +1476,17 @@ static BRect DefaultWindowFrame(const BrowserWindowOptions& options)
 #define B_DIRECT_DEVICE_PIXELS 0x00000400
 #endif
 #if SUMMIT_MODERN_WEBKIT && SUMMIT_AIROS
-// Pages go straight into the screen where app_server lets a direct window
-// draw in frame buffer pixels (air/OS). SUMMIT_DIRECT_PRESENT=0 keeps every
-// frame going through app_server.
+// Older SDKs predate the constructor hint. Older libgame versions leave
+// it in Flags(), so clear it before subsequent SetFlags() calls.
+static constexpr uint32 kNoDirectConnection = 0x00000800;
+
+// A direct WebKit target names the physical display. A composited window
+// instead needs WebKit's shared frames, whose view updates carry the page's
+// damage rectangles.
 static uint32 DirectPresentFlags()
 {
+    if (CompositedDesktop())
+        return kNoDirectConnection;
     const char* value = std::getenv("SUMMIT_DIRECT_PRESENT");
     return value && !std::strcmp(value, "0") ? 0 : B_DIRECT_DEVICE_PIXELS;
 }
@@ -1522,6 +1529,10 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
       fShared(std::move(profile)), fKey(options.key), fPrivate(options.privateBrowsing || options.tor), fTor(options.tor), fStartURL(std::move(startURL))
 {
 #if SUMMIT_MODERN_WEBKIT
+#if SUMMIT_AIROS
+    if (Flags() & kNoDirectConnection)
+        SetFlags(Flags() & ~kNoDirectConnection);
+#endif
     if (options.tor && !options.torState.empty()) fTorState = nlohmann::json::parse(options.torState, nullptr, false);
 #endif
 #if SUMMIT_MODERN_WEBKIT
@@ -2166,6 +2177,8 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
     ShowRemoteControl();
     // Opened while a client is using Summit: the indicator lapses here too.
     PostMessage(kAgentTabsChanged);
+    // A window opened behind others is never deactivated.
+    PostMessage(kLookForCover);
 #endif
     if (fPrivate) {
         BLayoutBuilder::Group<>(fToolbar).Add(new PrivateBadge(fTor));
@@ -5571,7 +5584,7 @@ void BrowserWindow::ScheduleSessionSave(uint32 what)
 {
     if (fSaveTimer || what == kSaveSession || what == B_MOUSE_MOVED || what == B_PULSE
 #if SUMMIT_MODERN_WEBKIT
-        || what == kCheckMemory || what == kCheckFreezing || what == B_WEBKIT_FREEZE_CHANGED || what == kCheckCoverage || what == kCoverageSettled || fClosingWindow
+        || what == kCheckMemory || what == kCheckFreezing || what == B_WEBKIT_FREEZE_CHANGED || what == kCheckCoverage || what == kLookForCover || what == kCoverageSettled || fClosingWindow
 #endif
         )
         return;
@@ -5779,6 +5792,8 @@ void BrowserWindow::DirectConnected(direct_buffer_info* info)
         return !value || std::strcmp(value, "flag");
     }();
     fDirectDaemon = find_thread(nullptr);
+    // An older libgame does not know kNoDirectConnection and still connects.
+    if (CompositedDesktop()) return;
     if (forward)
         BWebKitView::WindowDirectConnected(this, info);
     // An empty clip list: other windows cover this one entirely (#619).
@@ -5795,6 +5810,8 @@ void BrowserWindow::DirectConnected(direct_buffer_info* info)
 
 bool BrowserWindow::WaitForDirectConnection(bigtime_t timeout) const
 {
+    if (CompositedDesktop())
+        return false;
     const bigtime_t end = system_time() + timeout;
     while (!fDirectConnections.load() && system_time() < end)
         snooze(2000);
@@ -5869,6 +5886,7 @@ void BrowserWindow::WindowActivated(bool active)
         HideSearchButton();
     }
     if (fTabStrip && fExtensionColors.HasUInt32("frame_inactive")) fTabStrip->Invalidate();
+    LookForCover();
 #endif
     SyncBrowserWindow();
     if (!active) HideSuggestions();
@@ -8916,6 +8934,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
             fCoveredSince = system_time();
             UpdateCoverage();
             break;
+        case kLookForCover: LookForCover(); break;
         case kCoverageSettled:
             fCoverageRunner.reset();
             UpdateCoverage();

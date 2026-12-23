@@ -68,6 +68,9 @@ enable_testing()
 add_executable(summit_software_frame_damage_tests tests/SoftwareFrameDamageTests.cpp)
 target_include_directories(summit_software_frame_damage_tests PRIVATE android/wpeview/src/main/cpp/Platform)
 add_test(NAME summit_software_frame_damage COMMAND summit_software_frame_damage_tests)
+add_executable(summit_window_coverage_tests tests/WindowCoverageTests.cpp)
+target_include_directories(summit_window_coverage_tests PRIVATE src)
+add_test(NAME summit_window_coverage COMMAND summit_window_coverage_tests)
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_executable(summit_private_download_tests tests/PrivateDownloadTests.cpp linux/common/PrivateDownload.cpp)
     target_include_directories(summit_private_download_tests PRIVATE linux)
@@ -494,7 +497,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Haiku" AND NOT SUMMIT_TESTS_ONLY)
         src/ui/ForgettingPreferences.cpp src/ui/PrivateWindowLock.cpp src/ui/SecretVault.cpp
         src/ui/PrivacyStatsService.cpp src/ui/BrowserWindowPrivacy.cpp src/ui/ShieldPanel.cpp src/ui/BrowserWindowShields.cpp src/ui/ProtectionEvents.cpp
         src/ui/TorService.cpp src/ui/BrowserWindowTor.cpp src/ui/TorPreferences.cpp src/ui/BrowserWindowOffTheRecord.cpp
-        src/ui/Vpn.cpp src/ui/BrowserWindowVpn.cpp src/ui/TranslateWindow.cpp src/ui/LanguagePreferences.cpp src/ui/FeedService.cpp src/ui/BrowserWindowFeeds.cpp src/ui/BrowserWindowTiling.cpp src/ui/BrowserWindowSpaces.cpp src/ui/BrowserWindowCompact.cpp src/ui/BrowserWindowExtensionTabs.cpp src/ui/BrowserWindowExtensionUI.cpp src/ui/BrowserWindowCommands.cpp src/ui/ShortcutsPreferences.cpp src/ui/FirstRunWindow.cpp src/ui/BrowserWindowCopyLinks.cpp
+        src/ui/Vpn.cpp src/ui/BrowserWindowVpn.cpp src/ui/TranslateWindow.cpp src/ui/LanguagePreferences.cpp src/ui/FeedService.cpp src/ui/BrowserWindowFeeds.cpp src/ui/BrowserWindowTiling.cpp src/ui/BrowserWindowSpaces.cpp src/ui/BrowserWindowCompact.cpp src/ui/BrowserWindowCoverage.cpp src/ui/BrowserWindowExtensionTabs.cpp src/ui/BrowserWindowExtensionUI.cpp src/ui/BrowserWindowCommands.cpp src/ui/ShortcutsPreferences.cpp src/ui/FirstRunWindow.cpp src/ui/BrowserWindowCopyLinks.cpp
         src/ui/ContentBlockerPreferences.cpp src/ui/BlockElementWindow.cpp src/ui/BrowserWindowElementPicker.cpp
         src/ui/BrowserWindowWebsiteColors.cpp src/ui/BrowserWindowPageTweaks.cpp src/ui/PageTweaksPanel.cpp
         src/ui/BrowserWindowMediaCards.cpp src/ui/MediaPanel.cpp
