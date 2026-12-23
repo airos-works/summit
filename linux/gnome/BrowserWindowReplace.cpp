@@ -46,6 +46,9 @@ GtkWidget* BrowserWindow::buildReplaceBar()
     auto* next = BarButton(finding, nullptr, "go-down-symbolic", "Next Match");
     fReplaceCase = gtk_check_button_new_with_mnemonic("_Match Case");
     fReplaceWords = gtk_check_button_new_with_mnemonic("Whole _Words");
+    // GTK's own name for them has the underscore.
+    gtk_accessible_update_property(GTK_ACCESSIBLE(fReplaceCase), GTK_ACCESSIBLE_PROPERTY_LABEL, "Match Case", -1);
+    gtk_accessible_update_property(GTK_ACCESSIBLE(fReplaceWords), GTK_ACCESSIBLE_PROPERTY_LABEL, "Whole Words", -1);
     gtk_box_append(GTK_BOX(finding), fReplaceCase);
     gtk_box_append(GTK_BOX(finding), fReplaceWords);
     gtk_box_append(GTK_BOX(rows), finding);

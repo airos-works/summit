@@ -265,6 +265,8 @@ void BrowserWindow::showImport()
             self->job->cancel();
     }), self);
     adw_dialog_present(dialog, GTK_WIDGET(fWindow));
+    if (self->sources.empty())
+        gtk_accessible_announce(GTK_ACCESSIBLE(dialog), "No other browser of yours was found on this computer.", GTK_ACCESSIBLE_ANNOUNCEMENT_PRIORITY_MEDIUM);
 }
 
 } // namespace summit::gnome

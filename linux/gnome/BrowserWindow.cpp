@@ -5325,6 +5325,7 @@ void BrowserWindow::showAutoFill(const summit::desktop::AutoFillList& list)
         auto* item = gtk_list_box_row_new();
         gtk_list_box_row_set_child(GTK_LIST_BOX_ROW(item), box);
         gtk_widget_set_focusable(item, FALSE);
+        g_object_set_data_full(G_OBJECT(item), "summit-said", g_strdup((row.detail.empty() ? row.label : row.label + ", " + row.detail).c_str()), g_free);
         gtk_list_box_append(GTK_LIST_BOX(fAutoFillRows), item);
     }
     gtk_widget_set_size_request(fAutoFill, std::max(220, static_cast<int>(list.right - list.left)), -1);
@@ -5367,6 +5368,9 @@ bool BrowserWindow::autoFillKey(guint keyval)
             if (gtk_widget_compute_bounds(GTK_WIDGET(row), fAutoFillRows, &bounds))
                 gtk_adjustment_clamp_page(adjustment, bounds.origin.y, bounds.origin.y + bounds.size.height);
         }
+        // The focus stays in the page's field.
+        gtk_accessible_announce(GTK_ACCESSIBLE(fWindow), static_cast<const char*>(g_object_get_data(G_OBJECT(row), "summit-said")),
+            GTK_ACCESSIBLE_ANNOUNCEMENT_PRIORITY_HIGH);
         return true;
     }
     case GDK_KEY_Return:
@@ -6170,6 +6174,7 @@ void BrowserWindow::actionNotice(const std::string& text, std::vector<summit::de
         gtk_box_append(GTK_BOX(fActionNoticeButtons), button);
     }
     gtk_action_bar_set_revealed(GTK_ACTION_BAR(fActionNotice), TRUE);
+    gtk_accessible_announce(GTK_ACCESSIBLE(fWindow), text.c_str(), GTK_ACCESSIBLE_ANNOUNCEMENT_PRIORITY_MEDIUM);
 }
 
 void BrowserWindow::dismissNotice(const std::string& text)

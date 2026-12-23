@@ -3379,6 +3379,7 @@ bool BrowserWindow::eventFilter(QObject* object, QEvent* event)
         case Qt::Key_Up:
             if (count) {
                 m_autoFill->setCurrentRow(key->key() == Qt::Key_Down ? (row + 1) % count : (row <= 0 ? count - 1 : row - 1));
+                announce(m_autoFill, m_autoFill->currentItem()->text(), true);
                 return true;
             }
             break;

@@ -1,6 +1,7 @@
 // Summit for KDE: search in Preferences (#727). core/SettingsIndex knows every
 // setting and other words for it; what matches is listed in place of the
 // pages, and choosing a row goes to the setting and highlights it.
+#include "Announce.h"
 #include "BrowserWindow.h"
 
 #include "common/Browser.h"
@@ -159,6 +160,8 @@ private:
         }
         if (listed && (key == Qt::Key_Down || key == Qt::Key_Up || key == Qt::Key_PageDown || key == Qt::Key_PageUp)) {
             QCoreApplication::sendEvent(fResults, event);
+            // The focus stays in this field.
+            if (auto* item = fResults->currentItem()) announce(this, item->text().replace(QLatin1Char('\n'), QStringLiteral(", ")), true);
             return;
         }
         QLineEdit::keyPressEvent(event);
