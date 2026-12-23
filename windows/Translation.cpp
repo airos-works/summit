@@ -32,6 +32,9 @@
 #include <set>
 #include <thread>
 
+// engine/windows/tor.patch: the store gets a network process of its own.
+extern "C" __declspec(dllimport) bool WKSummitWebsiteDataStoreUseOwnNetworkProcess(WKWebsiteDataStoreRef);
+
 namespace summit::win {
 using json = nlohmann::json;
 
@@ -891,6 +894,9 @@ void Translation::startPage()
     // or settings of other pages.
     auto config = adopt(WKPageConfigurationCreate());
     auto store = adopt(WKWebsiteDataStoreCreateNonPersistentDataStore());
+    // A network process has one proxy for all its sessions: without one of its
+    // own this would be every page's.
+    WKSummitWebsiteDataStoreUseOwnNetworkProcess(store.get());
     WKWebsiteDataStoreDisableNetworkProxySettings(store.get());
     auto preferences = adopt(WKPreferencesCreate());
     WKPreferencesSetDeveloperExtrasEnabled(preferences.get(), false);
