@@ -527,21 +527,6 @@ std::string PngFromBgra(int width, int height, int stride, const uint8_t* pixels
 
 constexpr WPEModifiers kNoModifiers = static_cast<WPEModifiers>(0);
 
-// "Ctrl+Shift" -> { "Ctrl", "Shift" } (click's modifiers).
-std::vector<std::string> SplitModifiers(const std::string& text)
-{
-    std::vector<std::string> names;
-    for (size_t start = 0; start < text.size();) {
-        size_t plus = text.find('+', start);
-        if (plus == std::string::npos)
-            plus = text.size();
-        if (plus > start)
-            names.push_back(text.substr(start, plus - start));
-        start = plus + 1;
-    }
-    return names;
-}
-
 uint32_t NowTime()
 {
     return static_cast<uint32_t>(g_get_monotonic_time() / 1000);
@@ -746,6 +731,31 @@ Json Answer(const std::string& text)
 // pointer and key events at it (the page sees trusted input); in a
 // background tab, or when something covers the element, with the element's
 // own click() and value with input events.
+summit::mcp::ClickKind ClickArguments(const Json& arguments)
+{
+    std::string error;
+    const auto click = summit::mcp::ClickFrom(arguments, error);
+    if (!error.empty())
+        throw ToolError(error);
+    return click;
+}
+
+// Moves to the point (CSS pixels of the view) and clicks there.
+void Click(Tab& tab, double x, double y, const summit::mcp::ClickKind& click)
+{
+    WPEView* view = ViewOf(tab);
+    const double zoom = std::max(0.1, tab.zoom());
+    const double px = x * zoom, py = y * zoom;
+    const guint button = click.button == click.Right ? 3 : click.button == click.Middle ? 2 : 1;
+    const auto held = static_cast<WPEModifiers>((click.control ? WPE_MODIFIER_KEYBOARD_CONTROL : 0) | (click.shift ? WPE_MODIFIER_KEYBOARD_SHIFT : 0)
+        | (click.alt ? WPE_MODIFIER_KEYBOARD_ALT : 0) | (click.meta ? WPE_MODIFIER_KEYBOARD_META : 0));
+    Send(view, wpe_event_pointer_move_new(WPE_EVENT_POINTER_MOVE, view, WPE_INPUT_SOURCE_MOUSE, NowTime(), held, px, py, 0, 0));
+    for (int press = 1; press <= click.count; ++press) {
+        Send(view, wpe_event_pointer_button_new(WPE_EVENT_POINTER_DOWN, view, WPE_INPUT_SOURCE_MOUSE, NowTime(), held, button, px, py, press));
+        Send(view, wpe_event_pointer_button_new(WPE_EVENT_POINTER_UP, view, WPE_INPUT_SOURCE_MOUSE, NowTime(), held, button, px, py, press));
+    }
+}
+
 Json AgentAct(Browser& browser, const Json& arguments, const std::string& action)
 {
     const auto id = mcp::StringArgument(arguments, "tab");
@@ -758,20 +768,21 @@ Json AgentAct(Browser& browser, const Json& arguments, const std::string& action
         return Json(tab.window().onScreen(tab) && tab.view());
     }).get<bool>();
     Json result;
+    const auto how = action == "click" ? ClickArguments(arguments) : summit::mcp::ClickKind { };
     if (onScreen && action == "click")
         result = Answer(RunIsolated(browser, id, summit::mcp::ActScript(target, "locate")));
-    if (onScreen && action == "click" && !result.value("covered", false)) {
+    const bool reachable = onScreen && !result.value("covered", false);
+    // The element's own click() cannot be a right or a double one.
+    if (!reachable && !how.Plain()) {
+        throw ToolError(onScreen ? "Something covers the element: only a plain click reaches it."
+                                 : "The tab is not on screen: only a plain click works in it.");
+    }
+    if (reachable && action == "click") {
         // After scrolling into view.
         std::this_thread::sleep_for(std::chrono::milliseconds(150));
         const double x = result.value("x", 0.0), y = result.value("y", 0.0);
-        Sync([&browser, id, x, y] {
-            Tab& tab = ResolveTab(browser, id);
-            WPEView* view = ViewOf(tab);
-            const double zoom = std::max(0.1, tab.zoom());
-            const double px = x * zoom, py = y * zoom;
-            Send(view, wpe_event_pointer_move_new(WPE_EVENT_POINTER_MOVE, view, WPE_INPUT_SOURCE_MOUSE, NowTime(), kNoModifiers, px, py, 0, 0));
-            Send(view, wpe_event_pointer_button_new(WPE_EVENT_POINTER_DOWN, view, WPE_INPUT_SOURCE_MOUSE, NowTime(), kNoModifiers, 1, px, py, 1));
-            Send(view, wpe_event_pointer_button_new(WPE_EVENT_POINTER_UP, view, WPE_INPUT_SOURCE_MOUSE, NowTime(), kNoModifiers, 1, px, py, 1));
+        Sync([&browser, id, x, y, how] {
+            Click(ResolveTab(browser, id), x, y, how);
             return Json();
         });
         result["method"] = "input";
@@ -1540,22 +1551,7 @@ void McpService::registerTools()
             const auto id = mcp::StringArgument(arguments, "tab");
             const auto selector = mcp::StringArgument(arguments, "selector");
             double x = mcp::NumberArgument(arguments, "x", -1), y = mcp::NumberArgument(arguments, "y", -1);
-            const auto buttonName = mcp::StringArgument(arguments, "button", "left");
-            const guint button = buttonName == "right" ? 3 : buttonName == "middle" ? 2 : 1;
-            const int count = static_cast<int>(mcp::IntegerArgument(arguments, "count", 1, 1, 3));
-            unsigned modifiers = kNoModifiers;
-            for (const auto& name : SplitModifiers(mcp::StringArgument(arguments, "modifiers"))) {
-                if (name == "Ctrl" || name == "Control")
-                    modifiers |= WPE_MODIFIER_KEYBOARD_CONTROL;
-                else if (name == "Shift")
-                    modifiers |= WPE_MODIFIER_KEYBOARD_SHIFT;
-                else if (name == "Alt")
-                    modifiers |= WPE_MODIFIER_KEYBOARD_ALT;
-                else if (name == "Meta" || name == "Super")
-                    modifiers |= WPE_MODIFIER_KEYBOARD_META;
-                else
-                    throw ToolError("Unknown modifier " + name + ".");
-            }
+            const auto how = ClickArguments(arguments);
             Json target = { { "x", x }, { "y", y } };
             if (!selector.empty()) {
                 target = OnMain([&browser, id, selector](auto reply, auto fail) {
@@ -1568,19 +1564,8 @@ void McpService::registerTools()
             }
             if (target.value("x", -1.0) < 0 || target.value("y", -1.0) < 0)
                 throw ToolError("Give selector, or x and y.");
-            Sync([&browser, id, target, button, count, modifiers] {
-                Tab& tab = ResolveTab(browser, id);
-                WPEView* view = ViewOf(tab);
-                const double zoom = std::max(0.1, tab.zoom());
-                const double px = target["x"].get<double>() * zoom, py = target["y"].get<double>() * zoom;
-                const auto held = static_cast<WPEModifiers>(modifiers);
-                Send(view, wpe_event_pointer_move_new(WPE_EVENT_POINTER_MOVE, view, WPE_INPUT_SOURCE_MOUSE, NowTime(), held, px, py, 0, 0));
-                for (int press = 1; press <= count; ++press) {
-                    Send(view, wpe_event_pointer_button_new(WPE_EVENT_POINTER_DOWN, view, WPE_INPUT_SOURCE_MOUSE, NowTime(), held,
-                        button, px, py, press));
-                    Send(view, wpe_event_pointer_button_new(WPE_EVENT_POINTER_UP, view, WPE_INPUT_SOURCE_MOUSE, NowTime(), held,
-                        button, px, py, press));
-                }
+            Sync([&browser, id, target, how] {
+                Click(ResolveTab(browser, id), target["x"].get<double>(), target["y"].get<double>(), how);
                 return Json();
             });
             target["clicked"] = true;

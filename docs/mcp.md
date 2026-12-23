@@ -147,6 +147,9 @@ For an agent that uses sites rather than debugs them (after Ardia's
   `modifiers` for these too; anything but a plain click needs the tab on
   screen and nothing over the element. `type_text` takes `clear` (replace the text) and
   `submit` (Enter, or the form's submission in a background tab).
+  On Linux and Windows `click` also takes `button` (`right`, `middle`),
+  `count` (2 for a double click) and `modifiers` (`"Ctrl+Shift"`) for an
+  element; these need the tab on screen and nothing over the element.
 - **Refs** are kept in Summit's isolated world of the tab
   (`BWebKitView::EvaluateJavaScriptIsolated` with `keepWorld`): the page
   cannot see the script, its refs or the built-ins it uses. They last for
