@@ -332,6 +332,17 @@ static void FalkonTests(const fs::path& fixtures, const fs::path& work)
     CHECK(got.cookies.size() == 3 && FindCookie(got, ".shop.example", "wide") && FindCookie(got, ".shop.example", "wide")->value == "all");
     CHECK(got.windows.size() == 1 && got.windows[0].tabs.size() == 2 && got.windows[0].selected == 1 && got.windows[0].tabs[1].title == "news.example /second?q=1 ä");
     CHECK(got.notes.size() == 1 && got.notes[0] == "1 password from Falkon was not imported: Falkon’s master password protects it. Export it in Falkon’s password manager.");
+    // Its history is in the same database, beside the bookmarks.
+    WriteText(falkon->folder / "bookmarks.json", R"({"roots":{"bookmark_bar":{"children":[{"type":"url","name":"Shop","url":"http://shop.example/"}],"name":"bar","type":"folder"}}})");
+    summit::BookmarkImportOptions options;
+    options.sqliteLibrary = kLibrary;
+    summit::ImportedBookmarks imported;
+    std::string error;
+    CHECK(summit::ReadImport(falkon->folder / "bookmarks.json", options, imported, error) && imported.source == "Falkon" && imported.bookmarks.children.size() == 1);
+    CHECK(imported.history.size() == 2 && imported.history[0].url == "http://news.example:8099/second?q=1" && imported.history[0].title == "news.example /second?q=1 ä"
+        && imported.history[0].visited == 1797898753 && imported.history[0].visits == 1 && imported.history[0].visitTimes == std::vector<int64_t>{1797898753044000});
+    options.history = false;
+    CHECK(summit::ReadImport(falkon->folder / "bookmarks.json", options, imported, error) && imported.history.empty());
 }
 
 static void DiscoveryTests(const fs::path& work)

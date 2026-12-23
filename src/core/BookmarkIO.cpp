@@ -825,6 +825,24 @@ bool ReadChromeHistory(const std::filesystem::path& historyFile, const std::stri
     return true;
 }
 
+// Falkon counts a page's visits but keeps only the last one's time, in
+// milliseconds.
+bool ReadFalkonHistory(const std::filesystem::path& browseData, const std::string& sqliteLibrary,
+    std::vector<PageRecord>& history, std::string& error)
+{
+    ImportDatabase database(sqliteLibrary);
+    if (!database.Open(browseData, error)) return false;
+    history.clear();
+    return database.Query("SELECT url, IFNULL(title, ''), date, count FROM history WHERE count > 0 ORDER BY date DESC LIMIT 2000",
+        [&](void* row) {
+            const int64_t millis = std::max<int64_t>(database.Int(row, 2), 0);
+            history.push_back({database.Text(row, 0), database.Text(row, 1), millis / 1000, false,
+                static_cast<int>(std::clamp<int64_t>(database.Int(row, 3), 0, 1000000))});
+            if (millis) history.back().visitTimes = {millis * 1000};
+            history.back().visitCountKnown = true;
+        }, error);
+}
+
 namespace {
 bool HasTable(const std::filesystem::path& path, const std::string& library, const char* table, std::string& error)
 {
@@ -881,6 +899,14 @@ bool ReadImport(const std::filesystem::path& path, const BookmarkImportOptions& 
             std::string historyError;
             if (!ReadChromeHistory(historyFile, options.sqliteLibrary, imported.history, historyError))
                 std::fprintf(stderr, "Summit: could not import Chrome history: %s\n", historyError.c_str());
+        }
+        // Falkon writes its bookmarks as Chrome does, with a database of its own.
+        const auto browseData = path.parent_path() / "browsedata.db";
+        if (options.history && name == "bookmarks.json" && std::filesystem::is_regular_file(browseData, ignored)) {
+            imported.source = "Falkon";
+            std::string historyError;
+            if (!ReadFalkonHistory(browseData, options.sqliteLibrary, imported.history, historyError))
+                std::fprintf(stderr, "Summit: could not import Falkon history: %s\n", historyError.c_str());
         }
         return true;
     }
