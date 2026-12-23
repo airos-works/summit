@@ -50,6 +50,10 @@ int main()
     // So do the colours of fields without their own: they get the dark look, in both blocks.
     CHECK(darkSheet.find(" button { color-scheme: dark; }") != std::string::npos
         && darkSheet.rfind(" button { color-scheme: dark; }") != darkSheet.find(" button { color-scheme: dark; }"));
+    // The black beside a film does not turn white, in full screen above all.
+    CHECK(darkSheet.find(" video, ") != std::string::npos && darkSheet.find(" ::backdrop { -apple-color-filter: none !important; }") != std::string::npos);
+    // Dialogs have keyword colours as well.
+    CHECK(darkSheet.find(" dialog, ") != std::string::npos && darkSheet.find(" [popover] { background-color: white; color: black; }") != std::string::npos);
     // A huge paste is cut first, not scanned whole (quadratic before).
     std::string huge;
     for (int i = 0; i < 200000; ++i) huge += "a.image{src:x} ";
