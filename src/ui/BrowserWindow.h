@@ -777,6 +777,8 @@ private:
     BMessenger fTweaksPanel;
     BButton* fTweaksButton = nullptr;
     int64 fTweaksPanelTab = 0;
+    // What Reset Site removed, by its site, for Undo Reset.
+    std::optional<std::pair<std::string, PageTweak>> fResetTweak;
     bigtime_t fTweaksPanelClosedAt = 0;
     std::map<std::string, std::pair<std::string, std::string>> fAppliedTweaks;
     std::map<std::string, std::pair<std::string, std::string>> WantedPageTweaks() const;

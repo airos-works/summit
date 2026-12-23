@@ -137,6 +137,7 @@ void BrowserWindow::TogglePageTweaksPanel()
     else anchor = fAddress->ConvertToScreen(fAddress->Bounds());
     fTweaksPanelTab = tab->id;
     fTweakCounts.clear();
+    fResetTweak.reset();
     BMessage state(kPageTweaksState);
     auto* panel = new PageTweaksPanel(this, anchor, state);
     fTweaksPanel = BMessenger(panel);
@@ -169,6 +170,7 @@ void BrowserWindow::SendPageTweaksState()
     state.AddString("css", tweak.css.c_str());
     state.AddBool("editing", tab->editingGeneration == int64(tab->loadGeneration));
     state.AddBool("saved", !Unrecorded(*tab));
+    state.AddBool("canUndoReset", fResetTweak && fResetTweak->first == host && tweak.Empty());
     // Dark without the tweak: its background is.
     const auto& color = tab->pageBackground;
     state.AddBool("pageDark", color.alpha && 0.2126 * color.red + 0.7152 * color.green + 0.0722 * color.blue < 96);
@@ -229,8 +231,12 @@ void BrowserWindow::PageTweakChange(const BMessage& message)
         else if (field == "textSize") tweak.textSize = message.GetInt32("value", 100);
         else if (field == "css") tweak.css = message.GetString("value", "");
         else if (field == "reset") tweak = { };
+        else if (field == "undoReset" && fResetTweak && fResetTweak->first == host && tweak.Empty()) tweak = fResetTweak->second;
         tweak = SanitizedTweak(std::move(tweak));
         if (tweak == before) return 0;
+        // Undo Reset is there until the next change, or until the panel closes.
+        if (field == "reset") fResetTweak.emplace(host, before);
+        else fResetTweak.reset();
         if (tweak.Empty()) profile.pageTweaks.erase(host);
         else if (profile.pageTweaks.size() < kMaximumPageTweaks || profile.pageTweaks.contains(host)) profile.pageTweaks[host] = tweak;
         else return 0;

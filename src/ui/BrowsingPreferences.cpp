@@ -2,8 +2,10 @@
 #include "MemorySaverService.h"
 #include "Messages.h"
 #include "FeatureMessages.h"
+#include "LossAlert.h"
 #include "PasswordStore.h"
 #include "SecretVault.h"
+#include "core/Address.h"
 #include "core/OwnConnections.h"
 #include "core/NetworkSettings.h"
 #include "core/PasswordHealth.h"
@@ -41,7 +43,7 @@
 namespace summit {
 namespace {
 constexpr uint32 spellingToggled = 'bpsp', passwordsToggled = 'bppw',
-    accountSelected = 'bpas', showPassword = 'bpsh', removeAccount = 'bprm', importPasswords = 'bpim',
+    accountSelected = 'bpas', showPassword = 'bpsh', removeAccount = 'bprm', removeAccountConfirmed = 'bprc', importPasswords = 'bpim',
     exportPasswords = 'bpex', importChosen = 'bpic', exportChosen = 'bpec', accountsRead = 'bpar',
     appSelected = 'bpap', showAllowed = 'bpsa', checkPasswords = 'bpck', checkAllowed = 'bpca', checkDone = 'bpcd', exportAllowed = 'bpea', primaryPassword = 'bppp', removeApp = 'bpra', spellingLanguageChosen = 'bpsl', aidToggled = 'bpai', minimumFontChosen = 'bpmf',
     energyChosen = 'bpen', memorySaverChosen = 'bpms', unloadUnusedChosen = 'bpuu', keepAwakeEdited = 'bpka';
@@ -185,7 +187,7 @@ BrowsingPreferences::BrowsingPreferences(BMessenger owner, bool spellChecking,
     fRemoveApp = new BButton("remove-web-app", "Uninstall", new BMessage(removeApp));
     fRemoveApp->SetEnabled(false);
     fShow = new BButton("show-password", "Show Password…", new BMessage(showPassword));
-    fRemove = new BButton("remove-password", "Remove", new BMessage(removeAccount));
+    fRemove = new BButton("remove-password", "Remove…", new BMessage(removeAccount));
     BLayoutBuilder::Group<>(this)
         .SetInsets(18)
         .Add(Title("spelling-title", "Spelling"))
@@ -578,11 +580,33 @@ void BrowsingPreferences::MessageReceived(BMessage* message)
     case removeAccount: {
         // A removed passkey cannot sign in again; the site keeps its public
         // key until the account's settings remove it there too.
-        if (auto* passkey = selectedPasskey()) PasskeyStore::Remove(passkey->site, passkey->credential);
-        else if (auto account = selected()) PasswordStore::Remove(account->origin, account->username);
-        ShowAccounts();
+        auto* confirmed = new BMessage(removeAccountConfirmed);
+        BAlert* alert = nullptr;
+        const auto whose = [](const std::string& user, const std::string& site) {
+            return (user.empty() ? std::string() : " of “" + DisplayText(user, 80) + "”") + " for " + DisplayText(site, 120);
+        };
+        if (auto* passkey = selectedPasskey()) {
+            confirmed->AddString("site", passkey->site.c_str());
+            confirmed->AddString("credential", passkey->credential.c_str());
+            alert = LossAlert("Remove Passkey", ("Remove the passkey" + whose(passkey->account, passkey->site)
+                + "?\n\nYou can no longer sign in with it. The site may not let you in unless you have another way to sign in.").c_str(), "Remove");
+        } else if (auto account = selected()) {
+            confirmed->AddString("origin", account->origin.c_str());
+            confirmed->AddString("username", account->username.c_str());
+            std::fill(account->password.begin(), account->password.end(), '\0');
+            alert = LossAlert("Remove Password", ("Remove the saved password" + whose(account->username, account->origin.substr(account->origin.find("://") == std::string::npos ? 0 : account->origin.find("://") + 3))
+                + "?\n\nSummit cannot bring it back.").c_str(), "Remove");
+        }
+        if (alert) alert->Go(new BInvoker(confirmed, this));
+        else delete confirmed;
         return;
     }
+    case removeAccountConfirmed:
+        if (message->GetInt32("which", 0) != 1) return;
+        if (message->HasString("credential")) PasskeyStore::Remove(message->GetString("site", ""), message->GetString("credential", ""));
+        else PasswordStore::Remove(message->GetString("origin", ""), message->GetString("username", ""));
+        ShowAccounts();
+        return;
     case exportPasswords: {
         // Warned before anything is written, and the user confirmed (#421).
         const int32 answer = (new BAlert("Export passwords — Summit", "The file will hold your saved passwords unencrypted: "
