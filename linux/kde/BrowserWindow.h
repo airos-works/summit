@@ -627,6 +627,7 @@ private:
     std::vector<std::pair<QAction*, int>> m_aidActions;
     QAction* m_forward = nullptr;
     QAction* m_reload = nullptr;
+    QAction* m_reloadKeys = nullptr; // its keys, which never stop (#812)
     QAction* m_bookmark = nullptr;
     QAction* m_reader = nullptr; // Reader view
     QAction* m_viewSource = nullptr;

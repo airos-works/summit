@@ -1045,6 +1045,12 @@ the setting, gives it the keyboard and marks it for two seconds. `linux/gnome/Pr
 
 ## The address of a tab
 
+**Stop and Reload.** The button and Escape stop a load, F5 and Ctrl+R always
+reload (#812). A new tab that was stopped before its first page came keeps its
+address, also in the saved session, and Reload loads it (#821). A tab that a page
+opened shows no address then, because that page may write into the empty tab;
+Reload loads its address all the same.
+
 The address field follows the page that is shown. A tab has the address of the
 page last committed in it (`src/core/PageAddress.h`), and everything that asks
 for it gets that one: the field, the tab lists, the site's settings, the

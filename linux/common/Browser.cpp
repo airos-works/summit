@@ -4921,9 +4921,19 @@ void Browser::reload(Tab& tab, bool bypassCache)
         ensurePage(tab);
         return;
     }
-    // Its page ended before it had loaded: there is nothing to load again yet.
-    if (tab.fCrashed && !tab.fUrl.empty() && !webkit_back_forward_list_get_current_item(webkit_web_view_get_back_forward_list(tab.fView))) {
-        navigate(tab, std::string(tab.fUrl));
+    // The person's own load goes on from its start; a page that ended before
+    // it had loaded, or was stopped, has nothing to load again yet (#812, #821).
+    const bool noPage = !tab.fAddress.HasPage()
+        || (tab.fCrashed && !webkit_back_forward_list_get_current_item(webkit_web_view_get_back_forward_list(tab.fView)));
+    const std::string asked = tab.fLoading ? tab.fAddress.EnteredAddress() : std::string();
+    const std::string unshown = tab.fUrl.empty() ? tab.fAddress.UnshownAddress() : tab.fUrl;
+    if (const auto address = summit::AddressToLoad(asked, noPage, unshown); !address.empty()) {
+        // Where the page that opened the tab may write into it, the address
+        // shows only with its page.
+        if (noPage && tab.fOpenedByPage && tab.fUrl.empty())
+            loadIn(tab, address);
+        else
+            navigate(tab, address);
         return;
     }
     if (bypassCache)
@@ -4934,8 +4944,18 @@ void Browser::reload(Tab& tab, bool bypassCache)
 
 void Browser::stop(Tab& tab)
 {
-    if (tab.fView)
-        webkit_web_view_stop_loading(tab.fView);
+    if (!tab.fView)
+        return;
+    // A new tab without a page keeps its address, for Reload and the saved
+    // session (#821). Not one that a page opened: that page may write into it,
+    // and would do so under the other site's address.
+    const std::string kept = tab.fOpenedByPage ? std::string() : tab.fAddress.UnshownAddress();
+    tab.fStoppedUnshown = !kept.empty();
+    webkit_web_view_stop_loading(tab.fView);
+    if (tab.fStoppedUnshown && takeAddress(tab, kept)) {
+        changed(tab, AddressChanged);
+        saveSoon();
+    }
 }
 
 void Browser::goBack(Tab& tab)
@@ -6809,6 +6829,7 @@ void Browser::configurePage(Tab& tab)
             // CNAME uncloaking's hosts are looked for once a load started (#484).
             summit::ContentBlockerService::Shared().PageLoadStarted();
             tab->fLoading = true;
+            tab->fStoppedUnshown = false;
             if (const bool entered = tab->entering(); tab->fAddress.Started(), entered != tab->entering())
                 changes |= AddressChanged;
             browser.fPageTools->pageStarting(*tab);
@@ -6962,6 +6983,9 @@ void Browser::configurePage(Tab& tab)
             // Nor does a page that ended leave its tab without its address.
             if (tab->showsPage())
                 return;
+            // Stopped before its first page came: the address stays.
+            if (tab->fStoppedUnshown)
+                return;
             if (!tab->fUrl.empty())
                 tab->fUrlBefore = tab->fUrl;
         }
@@ -7077,6 +7101,7 @@ void Browser::configurePage(Tab& tab)
         Window& window = tab->window().tabHome();
         auto owned = std::unique_ptr<Tab>(new Tab(window, browser.fNextTabId++, tab->fPrivate));
         owned->fOpenerId = tab->fId;
+        owned->fOpenedByPage = true;
         // A pop-up stays in its opener's container (#528): the related view
         // shares its session.
         owned->fContainer = tab->fContainer;

@@ -744,6 +744,9 @@ void WebViewWidget::keyPressEvent(QKeyEvent* event)
         event->accept();
         return;
     }
+    // Stop's key too (#821): the page gets it all the same, as on GNOME.
+    if (event->key() == Qt::Key_Escape && !event->modifiers())
+        Q_EMIT escapePressed();
     // X keysyms (Qt gives the platform's on xcb and Wayland alike) and evdev keycodes.
     guint keyval = event->nativeVirtualKey();
     guint keycode = event->nativeScanCode();

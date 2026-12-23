@@ -1724,7 +1724,14 @@ void BrowserWindow::buildActions()
             browser().goForward(*tab);
     });
     m_reload = new QAction(navigationIcon(NavigationIcon::Reload), QStringLiteral("Reload"), this);
-    m_reload->setShortcuts({ QKeySequence(Qt::CTRL | Qt::Key_R), QKeySequence(Qt::Key_F5) });
+    // The keys always reload; only the button stops while a page loads (#812).
+    m_reloadKeys = new QAction(QStringLiteral("Reload"), this);
+    m_reloadKeys->setShortcuts({ QKeySequence(Qt::CTRL | Qt::Key_R), QKeySequence(Qt::Key_F5) });
+    connect(m_reloadKeys, &QAction::triggered, this, [this] {
+        if (auto* tab = selectedTab())
+            browser().reload(*tab);
+    });
+    addAction(m_reloadKeys);
     connect(m_reload, &QAction::triggered, this, [this] {
         if (auto* tab = selectedTab()) {
             if (tab->loading())
@@ -3738,7 +3745,7 @@ QAction* BrowserWindow::commandAction(std::string_view id) const
     if (id == "forward") return m_forward;
     // The toolbar's, whose texts change with the page.
     if (id == "reader") return m_reader;
-    if (id == "reload") return m_reload && m_reload->text() == QStringLiteral("Reload") ? m_reload : nullptr;
+    if (id == "reload") return m_reloadKeys;
     if (id == "bookmark") return m_bookmark && m_bookmark->text() == QStringLiteral("Bookmark This Page") ? m_bookmark : nullptr;
     const char* wanted = nullptr;
     for (const auto& [command, text] : texts)
@@ -4014,6 +4021,10 @@ void BrowserWindow::pageCreated(Tab& tab)
     if (m_model->tilingOf(tab))
         applyTiling();
     connect(page, &WebViewWidget::commandChosen, this, [this](const QString& id) { runCommandById(id.toStdString()); });
+    connect(page, &WebViewWidget::escapePressed, this, [this, id = tab.id()] {
+        if (auto* pressed = m_model->find(id); pressed && pressed->loading()) // #821
+            browser().stop(*pressed);
+    });
     if (&tab == selectedTab() && !tab.url().empty() && tab.url() != "about:blank" && !m_address->hasFocus())
         page->setFocus();
 }

@@ -76,6 +76,8 @@ public:
 Q_SIGNALS:
     // What a gesture or an extra mouse button runs (#717, core/Commands).
     void commandChosen(const QString& id);
+    // Escape without other keys, before the page gets it (#821).
+    void escapePressed();
 
 protected:
     void initializeGL() override;

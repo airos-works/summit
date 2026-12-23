@@ -285,6 +285,8 @@ private:
     double fProgress = 0, fZoom = 1;
     Icon fIcon;
     uint64_t fOpenerId = 0;
+    bool fOpenedByPage = false; // by window.open() or a link's target: its opener may reach it
+    bool fStoppedUnshown = false; // stopped before its first page came (#821)
     // Website rules (#635): a rule opened the tab, and whether its first
     // navigation was seen (Browser::routedNavigation).
     bool fRouted = false, fRoutedSeen = false;

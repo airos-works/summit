@@ -124,7 +124,7 @@ QAction* BrowserWindow::shortcutAction(std::string_view id) const
 {
     // The toolbar's actions whose texts change with the page.
     if (id == "reload")
-        return m_reload;
+        return m_reloadKeys;
     if (id == "bookmark")
         return m_bookmark;
     return commandAction(id);
