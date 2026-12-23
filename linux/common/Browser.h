@@ -12,6 +12,8 @@
 // GLib's), so the engine's callbacks arrive on the interface's thread.
 #pragma once
 
+#include "core/BeforeContact.h"
+#include "core/ContentBlockerService.h"
 #include "core/TabSelection.h"
 #include "core/TabFreezing.h"
 #include "core/CloudSync.h"
@@ -2198,6 +2200,9 @@ private:
     bool stopDangerousNavigation(Tab&, const char* url, bool mainFrame);
     // A page or frame the filter lists block whole (#636), the same way.
     bool stopBlockedPage(Tab&, const char* url, bool mainFrame);
+    std::optional<summit::ContentBlockerService::PageBlock> pageBlock(const Tab&, const std::string& address) const;
+    summit::ContactQuestion questionBeforeContact(const Tab&, const std::string& url) const;
+    bool askBeforeContact(Tab&, const std::string& url);
     void safetyLink(Tab&, const std::string& link);
     // A link page (the HTTPS-Only page, the certificate warning) whose links
     // carry a new token of the tab's.

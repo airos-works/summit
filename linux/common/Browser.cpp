@@ -19,6 +19,7 @@
 #include "core/OwnConnections.h"
 #include "core/SiteDefaults.h"
 #include "core/Address.h"
+#include "core/BeforeContact.h"
 #include "core/Bangs.h"
 #include "core/Commands.h"
 #include "core/PageLinks.h"
@@ -3811,6 +3812,17 @@ void Browser::loadIn(Tab& tab, const std::string& url, const std::string& entere
     const std::string target = url, shown = entered;
     const char* uri = webkit_web_view_get_uri(tab.fView);
     const std::string before = uri ? uri : "";
+    // Before the engine has the address: it connects at once.
+    if (questionBeforeContact(tab, target) != summit::ContactQuestion::None) {
+        // For the address shown, as if the engine had asked about it: what
+        // comes now is the question's page, not the last page's address.
+        tab.fAddress.AppLoads(target);
+        tab.fAddress.Decided(target, false, false);
+        if (askBeforeContact(tab, target)) {
+            tab.fBrowserNavigation.clear();
+            return;
+        }
+    }
     tab.fAddress.AppLoads(target);
     webkit_web_view_load_uri(tab.fView, target.c_str());
     // As the engine writes it, unless it holds the address back for now.
@@ -5200,6 +5212,11 @@ void Browser::reload(Tab& tab, bool bypassCache)
         ensurePage(tab);
         return;
     }
+    // The question about an off-the-record visit stands for the site it asks about.
+    if (!tab.fOtrPrompt.empty() && tab.fUrl == "about:blank#off-the-record") {
+        loadIn(tab, tab.fOtrPrompt);
+        return;
+    }
     // The person's own load goes on from its start; a page that ended before
     // it had loaded, or was stopped, has nothing to load again yet (#812, #821).
     const bool noPage = !tab.fAddress.HasPage()
@@ -6567,17 +6584,25 @@ bool Browser::applySitePolicies(Tab& tab, WebKitPolicyDecision* decision, const 
     return true;
 }
 
+std::optional<summit::ContentBlockerService::PageBlock> Browser::pageBlock(const Tab& tab, const std::string& address) const
+{
+    if (!fProtections->blockerAvailable())
+        return std::nullopt;
+    const auto choices = fProfile.ShieldChoices(summit::CrossSiteCookieSite(address));
+    if (choices.shields.off || choices.shields.compatibility || choices.blockerOff)
+        return std::nullopt;
+    auto block = summit::ContentBlockerService::Shared().PageBlockedBy(address, tab.unrecorded() || tab.isTor());
+    return block.empty() ? std::nullopt : std::optional(std::move(block));
+}
+
 bool Browser::stopBlockedPage(Tab& tab, const char* url, bool mainFrame)
 {
     if (!url)
         return false;
     const std::string address = url;
     const bool unrecorded = tab.unrecorded() || tab.isTor();
-    const auto choices = fProfile.ShieldChoices(summit::CrossSiteCookieSite(address));
-    if (choices.shields.off || choices.shields.compatibility || choices.blockerOff)
-        return false;
-    const auto block = summit::ContentBlockerService::Shared().PageBlockedBy(address, unrecorded);
-    if (block.empty())
+    const auto found = pageBlock(tab, address);
+    if (!found)
         return false;
     const auto& block = *found;
     g_message("Summit: content blocker stopped a %s (%s): %s", mainFrame ? "page" : "frame", block.list.c_str(), url);
@@ -6598,6 +6623,34 @@ bool Browser::stopBlockedPage(Tab& tab, const char* url, bool mainFrame)
     std::string html = BlockedPageWarningPage(block, address, tab.fSafetyToken, unrecorded);
     webkit_web_view_load_alternate_html(tab.fView, html.c_str(), url, nullptr);
     return true;
+}
+
+summit::ContactQuestion Browser::questionBeforeContact(const Tab& tab, const std::string& url) const
+{
+    summit::ContactFacts facts;
+    if (!tab.unrecorded() && tab.window().webApp().empty())
+        facts.asksForOffTheRecord = [this](const std::string& address) { return offTheRecordListed(address); };
+    facts.dangerous = [this](const std::string& address) { return fSafeBrowsing->check(address) != summit::safebrowsing::Threat::None; };
+    facts.blockedPage = [this, &tab](const std::string& address) { return pageBlock(tab, address).has_value(); };
+    return summit::QuestionBeforeContact(url, facts);
+}
+
+// Whether the tab shows a question or a warning instead of the page. Asked
+// where a tab loads an address, before the engine has it, and again for each
+// navigation of the page.
+bool Browser::askBeforeContact(Tab& tab, const std::string& url)
+{
+    switch (questionBeforeContact(tab, url)) {
+    case summit::ContactQuestion::None:
+        return false;
+    case summit::ContactQuestion::OffTheRecord:
+        askOffTheRecord(tab, url, "list");
+        return true;
+    case summit::ContactQuestion::Dangerous:
+    case summit::ContactQuestion::BlockedPage:
+        return stopDangerousNavigation(tab, url.c_str(), true);
+    }
+    return false;
 }
 
 bool Browser::stopDangerousNavigation(Tab& tab, const char* url, bool mainFrame)
@@ -7692,11 +7745,6 @@ void Browser::configurePage(Tab& tab)
             if (target && (!linkFrame || webkit_frame_info_is_main_frame(linkFrame))
                 && (Browser::shared().fPages->pageLink(*tab, target) || Browser::shared().fFeeds->pageLink(*tab, target))) {
                 webkit_policy_decision_ignore(decision);
-                if (!tab->unrecorded() && tab->window().webApp().empty() && browser.offTheRecordListed(target)) {
-                    webkit_policy_decision_ignore(decision);
-                    browser.askOffTheRecord(*tab, target, "list");
-                    return TRUE;
-                }
                 return TRUE;
             }
             // The Tor page's buttons (summit-tor:, #556).
@@ -7806,9 +7854,10 @@ void Browser::configurePage(Tab& tab)
                     return TRUE;
                 }
             }
-            // Safe Browsing (#483): pages and frames on the block lists,
-            // redirects included, before the request is made.
-            if (target && Browser::shared().stopDangerousNavigation(*tab, target, !frame || webkit_frame_info_is_main_frame(frame))) {
+            // The questions before a site is contacted, for links, redirects
+            // and steps in the history; frames on the block lists (#483).
+            if (target && (!frame || webkit_frame_info_is_main_frame(frame) ? Browser::shared().askBeforeContact(*tab, target)
+                                                                           : Browser::shared().stopDangerousNavigation(*tab, target, false))) {
                 webkit_policy_decision_ignore(decision);
                 return TRUE;
             }
