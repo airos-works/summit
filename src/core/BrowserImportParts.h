@@ -51,6 +51,18 @@ void ReadChromium(Job& job, uint32_t kinds);
 void ReadChromiumCookies(Job& job);
 void ReadFirefox(Job& job, uint32_t kinds);
 void ReadFalkon(Job& job, uint32_t kinds);
+// What a browser's own files say of its search engine: the address with %s,
+// or `known`, one of Summit's ids. Nothing when it has no name.
+struct EngineEntry {
+    std::string name, address, known;
+};
+// An OpenSearch template with %s for the text; what other braces hold is a
+// browser's own, and most of it stands for nothing.
+std::string PlainTemplate(std::string_view text);
+EngineEntry ReadChromiumEngine(const Source& source);
+EngineEntry ReadFirefoxEngine(const Source& source);
+// A "mozLz40" file.
+std::optional<std::string> OpenMozLz4(std::string_view data);
 // The newest session files of a profile, best first.
 std::vector<std::filesystem::path> ChromiumSessions(const std::filesystem::path& profile, bool* encrypted = nullptr);
 std::vector<std::filesystem::path> FirefoxSessions(const std::filesystem::path& profile);

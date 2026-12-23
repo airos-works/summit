@@ -582,6 +582,106 @@ static void Texts()
     CHECK(notes.size() == 2 && notes[1] == "Firefox has no cookies to import.");
 }
 
+// The default search engine (#827), in the shape Chromium 159 and Firefox 162
+// write it, with only the fields that matter.
+static void SearchEngineTests(const fs::path& work)
+{
+    int number = 0;
+    const auto chromium = [&](const std::string& data, const char* browser = "Google Chrome", const char* file = "Preferences") {
+        Source source;
+        source.browser = browser;
+        source.folder = work / ("engine-" + std::to_string(++number));
+        WriteText(source.folder / file, data);
+        return ReadSearchEngine(source);
+    };
+    const auto provider = [](const std::string& fields) { return "{\"default_search_provider_data\":{\"template_url_data\":{" + fields + "}}}"; };
+    auto found = chromium(provider(R"("short_name":"Google","keyword":"google.com","prepopulate_id":1,"url":"{google:baseURL}search?q={searchTerms}&{google:RLZ}{google:originalQueryForSuggestion}sourceid=chrome&ie={inputEncoding}")"));
+    CHECK(found.engine && found.engine->id == "google" && found.engine->name == "Google" && found.engine->address.empty() && found.note.empty());
+    found = chromium(provider(R"("short_name":"Kagi","keyword":"kagi.com","prepopulate_id":0,"url":"https://kagi.com/search?q={searchTerms}","suggestions_url":"https://kagi.com/api/autosuggest?q={searchTerms}")"));
+    CHECK(found.engine && found.engine->id.empty() && found.engine->name == "Kagi" && found.engine->address == "https://kagi.com/search?q=%s");
+    // A Google search with settings of its own is not Summit's.
+    found = chromium(provider(R"("short_name":"Google Web","prepopulate_id":0,"url":"https://www.google.com/search?udm=14&q={searchTerms}")"));
+    CHECK(found.engine && found.engine->id.empty() && found.engine->address == "https://www.google.com/search?udm=14&q=%s");
+    found = chromium(provider(R"("short_name":"DDG","prepopulate_id":0,"url":"https://duckduckgo.com/?q={searchTerms}")"));
+    CHECK(found.engine && found.engine->id == "duckduckgo" && found.engine->name == "DuckDuckGo");
+    // One that only claims to be Google's.
+    found = chromium(provider(R"("short_name":"Google","prepopulate_id":1,"url":"https://google.example/search?q={searchTerms}")"));
+    CHECK(found.engine && found.engine->id.empty() && found.engine->address == "https://google.example/search?q=%s");
+    // Not taken over, and said.
+    found = chromium(provider(R"("short_name":"Office","url":"http://search.office.test/?q={searchTerms}")"));
+    CHECK(!found.engine && found.note == "Google Chrome searches with “Office”, which was left out: its address is not secure (https).");
+    for (const char* url : {"https://a.test/", "https://{searchTerms}.test/", "https://a.test/?q={searchTerms}&p={searchTerms}", "javascript:alert({searchTerms})", "https://me@a.test/?q={searchTerms}"}) {
+        found = chromium(provider("\"short_name\":\"Odd\",\"url\":\"" + std::string(url) + "\""));
+        CHECK(!found.engine && found.note.starts_with("Google Chrome searches with “Odd”, which Summit cannot use."));
+    }
+    found = chromium(provider(R"("short_name":"Form","url":"https://a.test/?q={searchTerms}","search_url_post_params":"q={searchTerms}")"));
+    CHECK(!found.engine && !found.note.empty());
+    // Never changed; damaged; none.
+    found = chromium("{\"profile\":{}}");
+    CHECK(found.engine && found.engine->id == "google");
+    found = chromium("{}", "Microsoft Edge");
+    CHECK(found.engine && found.engine->id == "bing");
+    CHECK(!chromium("{}", "Vivaldi").engine && !chromium("{\"default_search").engine && !chromium("[1]").engine);
+    CHECK(!chromium("{}", "Google Chrome", "Other").engine);
+    for (const char* odd : {"{\"default_search_provider_data\":7}", "{\"default_search_provider_data\":{\"template_url_data\":[]}}"}) chromium(odd);
+    found = chromium(provider("\"short_name\":5,\"url\":{}"));
+    CHECK(!found.engine && found.note.empty());
+    // Windows keeps it in the other file.
+    found = chromium(provider(R"("short_name":"Kagi","url":"https://kagi.com/search?q={searchTerms}")"), "Google Chrome", "Secure Preferences");
+    CHECK(found.engine && found.engine->name == "Kagi");
+
+    const auto firefox = [&](const std::string& json, bool whole = true) {
+        std::string file("mozLz40\0", 8);
+        for (int i = 0; i < 4; ++i) file += char(json.size() >> (8 * i) & 255);
+        // One sequence of literals.
+        file += '\xF0';
+        for (auto rest = json.size() - 15;; rest -= 255) {
+            file += char(std::min<size_t>(rest, 255));
+            if (rest < 255) break;
+        }
+        file += json;
+        Source source;
+        source.browser = "Firefox";
+        source.family = Family::Firefox;
+        source.folder = work / ("engine-" + std::to_string(++number));
+        WriteText(source.folder / "search.json.mozlz4", whole ? file : file.substr(0, file.size() / 2));
+        return ReadSearchEngine(source);
+    };
+    const auto file = [](const std::string& meta) {
+        return R"({"version":13,"engines":[{"id":"google","_name":"Google","_isConfigEngine":true,"_metaData":{}},{"id":"ecosia","_name":"Ecosia","_isConfigEngine":true},)"
+            R"x({"id":"wikipedia-de","_name":"Wikipedia (de)","_isConfigEngine":true},)x"
+            R"({"id":"5a6e","_name":"Mojeek","_metaData":{"alias":"mj"},"_urls":[{"params":[],"rels":["suggestions"],"template":"https://a.test/s?q={searchTerms}","type":"application/x-suggestions+json"},)"
+            R"({"params":[{"name":"q","value":"{searchTerms}"},{"name":"enc","value":"{inputEncoding}"}],"template":"https://www.mojeek.com/search"}]},)"
+            R"({"id":"77","_name":"Form","_urls":[{"params":[{"name":"q","value":"{searchTerms}"}],"template":"https://a.test/","method":"POST"}]}],"metaData":)" + meta + "}";
+    };
+    found = firefox(file(R"({"defaultEngineId":"","appDefaultEngineId":"google"})"));
+    CHECK(found.engine && found.engine->id == "google");
+    found = firefox(file(R"({"defaultEngineId":"5a6e","appDefaultEngineId":"google"})"));
+    CHECK(found.engine && found.engine->id.empty() && found.engine->name == "Mojeek" && found.engine->address == "https://www.mojeek.com/search?q=%s&enc=UTF-8");
+    found = firefox(file(R"({"defaultEngineId":"ecosia"})"));
+    CHECK(found.engine && found.engine->address == "https://www.ecosia.org/search?q=%s");
+    found = firefox(file(R"({"defaultEngineId":"wikipedia-de"})"));
+    CHECK(!found.engine && found.note == "Firefox searches with “Wikipedia (de)”, which Summit does not know. It can be added in Preferences.");
+    found = firefox(file(R"({"current":"Google"})"));
+    CHECK(found.engine && found.engine->id == "google");
+    CHECK(!firefox(file(R"({"defaultEngineId":"77"})")).engine && !firefox(file(R"({"defaultEngineId":"none"})")).engine && !firefox(file("7")).engine);
+    CHECK(!firefox(file(R"({"defaultEngineId":"google"})"), false).engine);
+
+    // Taking it over.
+    summit::Profile profile;
+    profile.ApplySearchSettings();
+    const FoundEngine kagi{"", "Kagi", "https://kagi.com/search?q=%s"}, google{"google", "Google", ""};
+    CHECK(!UsesSearchEngine(profile, kagi) && !UsesSearchEngine(profile, google) && UsesSearchEngine(profile, {"duckduckgo", "DuckDuckGo", ""}));
+    CHECK(UseSearchEngine(profile, kagi).empty() && UsesSearchEngine(profile, kagi) && profile.customEngines.size() == 1);
+    CHECK(summit::CurrentSearchEngine().name == "Kagi" && summit::CurrentSearchEngine(true).id == "duckduckgo" && profile.privateSearchEngine == "duckduckgo");
+    CHECK(UseSearchEngine(profile, google).empty() && profile.searchEngine == "google" && profile.privateSearchEngine == "duckduckgo");
+    // The same engine again, not another one.
+    CHECK(UseSearchEngine(profile, kagi).empty() && profile.customEngines.size() == 1 && summit::CurrentSearchEngine().name == "Kagi");
+    CHECK(!UseSearchEngine(profile, {"", "Plain", "http://a.test/?q=%s"}).empty() && !UseSearchEngine(profile, {"gone", "Gone", ""}).empty());
+    CHECK(profile.customEngines.size() == 1 && summit::CurrentSearchEngine().name == "Kagi");
+    summit::Profile().ApplySearchSettings();
+}
+
 int main(int argc, char** argv)
 {
     if (argc != 2) return 2;
@@ -601,6 +701,7 @@ int main(int argc, char** argv)
     CookieJar(work / "jar");
     PasswordFile();
     Texts();
+    SearchEngineTests(work);
     // No copy of a database stays behind.
     CHECK(fs::is_empty(work / "tmp"));
     fs::remove_all(work);

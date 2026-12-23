@@ -6,6 +6,7 @@
 
 #include "common/ImportJob.h"
 
+#include <algorithm>
 #include <memory>
 
 using summit::desktop::Browser;
@@ -129,6 +130,34 @@ struct ImportWindow : std::enable_shared_from_this<ImportWindow> {
         };
         group("Imported", report.done, "object-select-symbolic");
         group("Left Out", report.notes, "dialog-information-symbolic");
+        if (report.engine) {
+            auto* box = adw_preferences_group_new();
+            adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(box), "Search Engine");
+            auto* row = adw_action_row_new();
+            adw_preferences_row_set_use_markup(ADW_PREFERENCES_ROW(row), FALSE);
+            adw_preferences_row_set_title(ADW_PREFERENCES_ROW(row), report.engineText.c_str());
+            adw_action_row_set_title_lines(ADW_ACTION_ROW(row), 0);
+            auto* use = gtk_button_new_with_label(("Use " + report.engine->name).c_str());
+            // Whole up to 20 characters: an ellipsized label gives way to the
+            // row's title otherwise.
+            auto* label = GTK_LABEL(gtk_button_get_child(GTK_BUTTON(use)));
+            gtk_label_set_ellipsize(label, PANGO_ELLIPSIZE_END);
+            gtk_label_set_width_chars(label, std::min<int>(20, g_utf8_strlen(gtk_label_get_text(label), -1)));
+            gtk_label_set_max_width_chars(label, 20);
+            gtk_widget_set_valign(use, GTK_ALIGN_CENTER);
+            adw_action_row_add_suffix(ADW_ACTION_ROW(row), use);
+            g_object_set_data(G_OBJECT(use), "summit-row", row);
+            using Engine = importing::FoundEngine;
+            g_signal_connect_data(use, "clicked", G_CALLBACK(+[](GtkWidget* use, gpointer engine) {
+                const auto said = ImportJob::useEngine(*static_cast<Engine*>(engine));
+                auto* row = GTK_WIDGET(g_object_get_data(G_OBJECT(use), "summit-row"));
+                adw_preferences_row_set_title(ADW_PREFERENCES_ROW(row), said.c_str());
+                Announce(GTK_ACCESSIBLE(row), said.c_str(), GTK_ACCESSIBLE_ANNOUNCEMENT_PRIORITY_MEDIUM);
+                gtk_widget_set_visible(use, FALSE);
+            }), new Engine(*report.engine), [](gpointer engine, GClosure*) { delete static_cast<Engine*>(engine); }, GConnectFlags(0));
+            adw_preferences_group_add(ADW_PREFERENCES_GROUP(box), row);
+            adw_preferences_page_add(ADW_PREFERENCES_PAGE(results), ADW_PREFERENCES_GROUP(box));
+        }
         auto announce = [&report](AdwDialog* shown) {
             Announce(GTK_ACCESSIBLE(shown), report.notes.empty() ? "Import finished." : "Import finished. Some things were left out.",
                 GTK_ACCESSIBLE_ANNOUNCEMENT_PRIORITY_MEDIUM);

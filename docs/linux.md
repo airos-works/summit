@@ -1164,7 +1164,9 @@ thread and stores what was read:
 - Cookies go into the ordinary windows' store; one it has already stays.
 - Open tabs open in new windows, unloaded but for the one in front.
 
-The last page says how much came along and what was left out and why. No
+The last page says how much came along and what was left out and why. When the
+other browser searches with another engine than Summit, it names it and has a
+button to use it here (#827); nothing changes without that. No
 password or cookie reaches a log or a file of Summit's own. **Import from a
 File…** reads a bookmarks file (`core/BookmarkIO`: Netscape bookmarks HTML,
 Chrome's Bookmarks or History, Firefox's places.sqlite).

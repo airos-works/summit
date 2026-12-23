@@ -1243,6 +1243,18 @@ uses it; bookmarks and history stay with `BookmarkIO`.
   are left out. Firefox's cookies that end with the session are not read.
 - **Open tabs** come from the session files: normal windows, with their order,
   the pinned tabs and the one that was shown. Only web pages.
+- **The search engine** (#827): `ReadSearchEngine` reads the default one from
+  Chromium's `Secure Preferences` or `Preferences`
+  (`default_search_provider_data`) or Firefox's `search.json.mozlz4`. Summit's
+  own engines are recognised; another one comes with its name and https
+  address, without a keyword. One without a secure address, or that sends its
+  search as a form, is named in the notes and left out. Firefox lists the
+  engines it comes with without their addresses: the usual ones are known, for
+  the others the note says so. Chrome and Edge write nothing down while their
+  default was never changed. `UseSearchEngine` makes it Summit's, only when the
+  person says so, and private windows keep the engine they had: where they had
+  "the same as in normal windows", the old engine is now set for them. GNOME and KDE offer it on
+  the import's last page.
 - A browser may be running: its databases are copied, with their logs, to a
   folder only the user can open, and the copy is removed after reading. Chrome
   on Windows keeps its cookies to itself while it runs; the import then says to

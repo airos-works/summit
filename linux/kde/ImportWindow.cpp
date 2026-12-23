@@ -1,6 +1,7 @@
 // Summit for KDE: Import from Another Browser (#726). What it finds and reads
 // is core/BrowserImport's, where it goes common/ImportJob's; nothing is read
 // before Import is pressed.
+#include "Announce.h"
 #include "BrowserWindow.h"
 
 #include "common/ImportJob.h"
@@ -106,12 +107,25 @@ public:
         auto* scroll = new QScrollArea(m_stack);
         scroll->setWidgetResizable(true);
         scroll->setFrameShape(QFrame::NoFrame);
-        m_results = new QLabel(scroll);
+        auto* page = new QWidget(scroll);
+        auto* pageLayout = new QVBoxLayout(page);
+        m_results = new QLabel(page);
         m_results->setWordWrap(true);
         m_results->setTextFormat(Qt::RichText);
         m_results->setAlignment(Qt::AlignTop | Qt::AlignLeft);
         m_results->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
-        scroll->setWidget(m_results);
+        pageLayout->addWidget(m_results);
+        m_engineText = new QLabel(page);
+        m_engineText->setWordWrap(true);
+        m_engineText->setTextFormat(Qt::PlainText);
+        m_engineText->hide();
+        pageLayout->addWidget(m_engineText);
+        m_useEngine = new QPushButton(page);
+        m_useEngine->setAutoDefault(false);
+        m_useEngine->hide();
+        pageLayout->addWidget(m_useEngine, 0, Qt::AlignLeft);
+        pageLayout->addStretch();
+        scroll->setWidget(page);
         m_stack->addWidget(scroll);
 
         m_buttons = new QDialogButtonBox(QDialogButtonBox::Cancel, this);
@@ -206,6 +220,21 @@ private:
         list("Imported", report.done);
         list("Left out", report.notes);
         m_results->setText(text);
+        if (report.engine) {
+            m_engineText->setText(qt(report.engineText));
+            m_engineText->show();
+            m_useEngine->setText(QStringLiteral("&Use %1").arg(m_useEngine->fontMetrics().elidedText(qt(report.engine->name), Qt::ElideRight, 240)
+                .replace(QLatin1Char('&'), QStringLiteral("&&"))));
+            m_useEngine->show();
+            connect(m_useEngine, &QPushButton::clicked, this, [this, engine = *report.engine] {
+                const auto said = qt(ImportJob::useEngine(engine));
+                m_engineText->setText(said);
+                announce(m_engineText, said, true);
+                if (auto* close = m_buttons->button(QDialogButtonBox::Close))
+                    close->setFocus();
+                m_useEngine->hide();
+            });
+        }
         m_stack->setCurrentIndex(2);
         m_buttons->setStandardButtons(QDialogButtonBox::Close);
         if (auto* close = m_buttons->button(QDialogButtonBox::Close))
@@ -227,7 +256,8 @@ private:
     std::shared_ptr<ImportJob> m_job;
     QStackedWidget* m_stack = nullptr;
     QComboBox* m_source = nullptr;
-    QLabel* m_results = nullptr;
+    QLabel *m_results = nullptr, *m_engineText = nullptr;
+    QPushButton* m_useEngine = nullptr;
     QDialogButtonBox* m_buttons = nullptr;
     QPushButton* m_start = nullptr;
     std::vector<std::pair<importing::Kind, QCheckBox*>> m_kinds;

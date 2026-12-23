@@ -128,6 +128,83 @@ void NoteMissing(const Source& source, uint32_t kinds, const Imported& imported,
     none(OpenTabs, imported.windows.empty(), "open tab");
 }
 
+std::string PlainTemplate(std::string_view text)
+{
+    std::string plain;
+    for (size_t at = 0; at < text.size();) {
+        const auto open = text.find('{', at), close = open == text.npos ? open : text.find('}', open);
+        plain += text.substr(at, close == text.npos ? text.npos : open - at);
+        if (close == text.npos) break;
+        const auto word = text.substr(open + 1, close - open - 1);
+        if (word == "searchTerms") plain += "%s";
+        else if (word == "google:baseURL") plain += "https://www.google.com/";
+        else if (word == "bing:baseURL") plain += "https://www.bing.com/";
+        else if (word == "inputEncoding" || word == "outputEncoding") plain += "UTF-8";
+        at = close + 1;
+    }
+    while (plain.ends_with('&') || plain.ends_with('?')) plain.pop_back();
+    return plain;
+}
+
+EngineAnswer ReadSearchEngine(const Source& source)
+{
+    auto entry = source.family == Family::Chromium ? ReadChromiumEngine(source)
+        : source.family == Family::Firefox ? ReadFirefoxEngine(source) : EngineEntry();
+    // The name comes from a file others write to (a site's own engine).
+    entry.name = DisplayText(entry.name, kMaxEngineName);
+    if (entry.name.empty()) return {};
+    const auto builtin = SearchEngines();
+    const auto leave = [&](const char* why) { return EngineAnswer{{}, source.browser + " searches with “" + entry.name + "”, which " + why}; };
+    if (entry.known.empty()) {
+        if (entry.address.empty()) return leave("Summit does not know. It can be added in Preferences.");
+        CustomEngine engine{{}, entry.name, {}, entry.address, {}};
+        if (!CheckCustomEngine(engine).empty()) return leave("Summit cannot use. Its address could not be read.");
+        if (!engine.address.starts_with("https://")) return leave("was left out: its address is not secure (https).");
+        entry.address = engine.address;
+        for (const auto& own : builtin)
+            if (!own.id.starts_with("custom:") && !own.id.starts_with("extension:") && AsSearchEngine(engine).urlTemplate == own.urlTemplate) entry.known = own.id;
+    }
+    if (entry.known.empty()) return {FoundEngine{{}, entry.name, entry.address}, {}};
+    for (const auto& own : builtin)
+        if (own.id == entry.known) return {FoundEngine{own.id, own.name, {}}, {}};
+    return {};
+}
+
+namespace {
+// The engine in the profile, or "".
+std::string OwnEngine(const Profile& profile, const FoundEngine& engine)
+{
+    if (!engine.id.empty()) return engine.id;
+    for (const auto& [id, own] : profile.customEngines)
+        if (own.address == engine.address) return id;
+    return {};
+}
+}
+
+bool UsesSearchEngine(const Profile& profile, const FoundEngine& engine)
+{
+    const auto own = OwnEngine(profile, engine);
+    return !own.empty() && own == profile.searchEngine;
+}
+
+std::string UseSearchEngine(Profile& profile, const FoundEngine& engine)
+{
+    if (UsesSearchEngine(profile, engine)) return {};
+    if (engine.id.empty() && !engine.address.starts_with("https://")) return "This search engine’s address is not secure (https).";
+    auto own = OwnEngine(profile, engine);
+    if (own.empty()) {
+        if (auto wrong = profile.SaveCustomEngine({{}, engine.name, {}, engine.address, {}}); !wrong.empty()) return wrong;
+        own = OwnEngine(profile, engine);
+    }
+    const auto before = CurrentSearchEngine(true).id;
+    if (!profile.ChooseSearchEngine(own)) return "This search engine could not be chosen.";
+    if (profile.privateSearchEngine.empty() && !before.starts_with("extension:")) {
+        profile.privateSearchEngine = before;
+        SetPrivateSearchEngine(before);
+    }
+    return {};
+}
+
 bool StoreCookies(const std::filesystem::path& jar, const std::vector<Cookie>& cookies, const std::string& sqliteLibrary, CookieCount& count, std::string& error)
 {
     ImportDatabase database(sqliteLibrary);
