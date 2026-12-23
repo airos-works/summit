@@ -1,5 +1,41 @@
 # Summit performance: Speedometer 3.1 baseline, where the time goes, stress test
 
+## 24 December 2026 — Less memory after a heavy page, less work for the content blocker (#862, #868, #873)
+
+All measured on the X399 (air/OS, Clang engine). Speedometer 3.1 stays the
+same: 18.75 and 18.88 in four alternating rounds without and with the changes.
+
+**A page that was left (#862).** The process of a heavy page kept its memory
+for as long as nothing else happened in it. Two rules now give it back:
+
+- Ten seconds after a page was left, once the process is quiet, it collects its
+  garbage and returns free memory (`SUMMIT_LEFT_PAGE_RELEASE_S`, 0 turns it off).
+- A page kept for Back holds everything it had. If its process has 400 MiB or
+  more (`SUMMIT_HEAVY_PAGE_MIB`), the page goes after two minutes instead of
+  thirty (`SUMMIT_HEAVY_PAGE_KEEP_S`), and Back loads it again. A page in which
+  somebody typed or edited keeps its thirty minutes.
+
+| After Speedometer, left for | At once | After 1 minute | After 2 minutes |
+|---|---:|---:|---|
+| another site | 804 MiB | 665 MiB | the process has ended |
+| a page of the same site | 798 MiB | 676 MiB | 613 MiB |
+
+Back takes 0.06 s while the page is kept and 0.55 s when it loads again.
+Unchanged: a process above about 1 GB counts as short of memory, and WebKit then
+drops all of its kept pages, also those with typed text. A test of this needs a
+fresh browser for each case.
+
+**Hiding rules (#868).** For each document the blocker put every rule without a
+condition in a set and removed the exceptions again. The first call for a
+document takes 1.05 instead of 1.96 ms for the hiding rules and 0.59 instead of
+1.02 ms for cookie notices; later calls gain more. 579 030 replayed cases (8 328
+real requests of 20 sites, the others generated) give identical results.
+
+**Compiling a list (#873).** Each of thousands of automatons went through a
+temporary file. They stay in memory now, as they did on Windows. On a first start
+with an empty profile the blocker is ready after 12.3 instead of 13.3 s, with
+13.9 instead of 15.9 s of CPU time (three runs each).
+
 ## 24 December 2026 — Site warning lists are read four times faster (#872)
 
 A profile of page loads showed a Summit thread that kept a core busy: it was
