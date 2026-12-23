@@ -6951,6 +6951,13 @@ void Browser::configurePage(Tab& tab)
         const char* uri = webkit_web_view_get_uri(view);
         if (auto page = tab->fAddress.Reported(tab->fUrl, uri ? uri : "", false))
             changes |= Browser::shared().takeAddress(*tab, *page);
+        // A step within the document changes the address before its place in the list.
+        const bool back = webkit_web_view_can_go_back(view);
+        const bool forward = webkit_web_view_can_go_forward(view);
+        if (tab->fCanGoBack != back || tab->fCanGoForward != forward)
+            changes |= HistoryChanged;
+        tab->fCanGoBack = back;
+        tab->fCanGoForward = forward;
         if (changes)
             Browser::shared().changed(*tab, changes);
     }));
