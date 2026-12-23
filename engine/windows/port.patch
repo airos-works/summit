@@ -60,7 +60,7 @@ index ca183f21cf..cd0fd157e9 100644
      win/WTFCRTDebug.h
      win/Win32Handle.h
 diff --git a/Source/WTF/wtf/Threading.cpp b/Source/WTF/wtf/Threading.cpp
-index d92d9548ed..990ebc8142 100644
+index f83b5d16c9..8be4598400 100644
 --- a/Source/WTF/wtf/Threading.cpp
 +++ b/Source/WTF/wtf/Threading.cpp
 @@ -26,5 +26,5 @@
@@ -68,16 +68,9 @@ index d92d9548ed..990ebc8142 100644
  #include "config.h"
 -#if defined(SUMMIT_PGO_GENERATE)
 +#if defined(SUMMIT_PGO_GENERATE) && !OS(WINDOWS) // Windows: wtf/win/SummitPGOWriter.h
- #include <chrono>
- #include <string>
-@@ -502,5 +502,5 @@ ThreadSpecificKey Thread::s_key = InvalidThreadSpecificKey;
+ #include <wtf/ProfileCountersSummit.h>
  #endif
- 
--#if defined(SUMMIT_PGO_GENERATE)
-+#if defined(SUMMIT_PGO_GENERATE) && !OS(WINDOWS) // Windows: wtf/win/SummitPGOWriter.h
- // Summit's instrumented Android engine (profile-guided optimization): Android
- // ends app processes without exit(), when LLVM's runtime would write the
-@@ -535,5 +535,5 @@ void initialize()
+@@ -501,5 +501,5 @@ void initialize()
      static std::once_flag onceKey;
      std::call_once(onceKey, [] {
 -#if defined(SUMMIT_PGO_GENERATE)
