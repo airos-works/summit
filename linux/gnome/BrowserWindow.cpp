@@ -13,6 +13,7 @@
 #include "core/Address.h"
 #include "core/Bangs.h"
 #include "core/Commands.h"
+#include "core/SettingsIndex.h"
 #include "core/PageLinks.h"
 #include "core/ReadingList.h"
 #include "core/Suggest.h"
@@ -4305,6 +4306,10 @@ std::string_view CommandAction(std::string_view id)
 bool BrowserWindow::hasCommand(std::string_view id) const
 {
     if (id.starts_with("settings:")) return true;
+    if (id.starts_with("setting:")) {
+        const auto* setting = summit::settings::Find(id.substr(8));
+        return setting && (setting->platforms & summit::settings::kGNOME);
+    }
     const auto action = commandAction(id);
     if (action.empty()) return false;
     // Only actions that take no parameter, and are enabled now.
@@ -4342,8 +4347,9 @@ void BrowserWindow::runCommand(const std::string& id, const std::string& typed)
     fEditingAddress = false;
     updateAddress(true);
     focusPage();
-    if (summit::commands::IsSettings(*command)) {
-        if (browser().preferencesOpener) browser().preferencesOpener(std::string(summit::commands::Section(*command)));
+    if (summit::commands::IsSettings(*command) || summit::commands::IsSetting(*command)) {
+        if (browser().preferencesOpener)
+            browser().preferencesOpener(summit::commands::IsSetting(*command) ? id : std::string(summit::commands::Section(*command)));
         return;
     }
     if (const auto action = commandAction(id); !action.empty())

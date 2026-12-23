@@ -224,6 +224,29 @@ void OpenSearch(AdwPreferencesDialog* dialog, const std::string& typed)
 
 } // namespace
 
+void ShowSetting(AdwPreferencesDialog* dialog, const std::string& id)
+{
+    const auto* setting = settings::Find(id);
+    if (!setting)
+        return;
+    // A dialog that was just made has no layout to scroll in: once it is on
+    // the screen with its page.
+    g_timeout_add_full(G_PRIORITY_DEFAULT, 100, [](gpointer data) -> gboolean {
+        auto* goal = static_cast<Goal*>(data);
+        auto* page = adw_preferences_dialog_get_visible_page(goal->dialog);
+        if (!gtk_widget_get_parent(GTK_WIDGET(goal->dialog)))
+            return G_SOURCE_REMOVE;
+        if (!page || !gtk_widget_get_mapped(GTK_WIDGET(page)) || gtk_widget_get_height(GTK_WIDGET(page)) <= 0)
+            return G_SOURCE_CONTINUE;
+        GoTo(goal->dialog, *goal->setting);
+        return G_SOURCE_REMOVE;
+    }, new Goal { ADW_PREFERENCES_DIALOG(g_object_ref(dialog)), setting }, [](gpointer data) {
+        auto* goal = static_cast<Goal*>(data);
+        g_object_unref(goal->dialog);
+        delete goal;
+    });
+}
+
 void AddPreferencesSearch(AdwPreferencesDialog* dialog)
 {
     // The dialog's own search only knows titles: this one takes its place,

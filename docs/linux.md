@@ -997,6 +997,9 @@ is the default, and "Don't ask again" turns the question off, as the switches
 in Preferences › General do. It never asks when the session ends: GNOME ends
 programs with a signal, which does not ask, and Plasma's log-out and logind's
 shutdown are looked for over D-Bus (200 ms at most, nothing is started).
+A group's question names Undo Tab Change, or Reopen Closed Tab when the group
+is all of its window, which closes with it. The downloads list that shows
+when a download starts leaves the keyboard with the page, and goes after 5 s.
 
 `SiteSound.cpp`: **Mute Site** in a tab's menu turns off the sound of every
 tab of the site (`mutedSites`), now and after a restart. **Block requests to
@@ -1118,6 +1121,10 @@ Address opens a message with the page's title and cleaned address.
 A window a page opens with a size of its own is a tab; "Open pop-up windows as
 tabs" in Preferences › General turns that off, and it is a small window of that
 size (`Profile::popUps`).
+
+Both switches are among the address field's commands ("wheel zoom", "pop-ups
+as tabs"): the `setting:` rows of `core/Commands` open Preferences with that
+setting in view and marked.
 
 ## Live folders (#737)
 

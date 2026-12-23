@@ -519,7 +519,8 @@ void showPreferences(QWidget* parent, const std::string& page)
     // Keyboard shortcuts (#642, Shortcuts.cpp).
     tabs->addTab(shortcutsPage(tabs), QStringLiteral("Shortcuts"));
     // A section the address field's settings rows name (#631).
-    if (!page.empty())
+    const bool one = page.starts_with("setting:");
+    if (!page.empty() && !one)
         tabs->setCurrentIndex(preferencesTab(page));
 
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close, dialog);
@@ -552,6 +553,8 @@ void showPreferences(QWidget* parent, const std::string& page)
         scroll->setMinimumWidth(std::min(scroll->widget()->minimumSizeHint().width() + scroll->verticalScrollBar()->sizeHint().width(),
             dialog->screen()->availableGeometry().width() - 80));
     dialog->show();
+    if (one)
+        showSetting(tabs, page.substr(8));
 }
 
 } // namespace summit::kde

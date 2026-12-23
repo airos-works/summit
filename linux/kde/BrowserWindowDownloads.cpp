@@ -13,6 +13,7 @@
 #include <QProgressBar>
 #include <QPushButton>
 #include <QScrollArea>
+#include <QTimer>
 #include <QToolBar>
 #include <QToolButton>
 #include <QVBoxLayout>
@@ -28,6 +29,7 @@ namespace summit::kde {
 namespace {
 
 constexpr const char* kDownload = "summitDownload";
+constexpr const char* kPanel = "downloadsPanel";
 
 Browser& browser()
 {
@@ -78,8 +80,11 @@ protected:
         if (!m_openable || event->button() != Qt::LeftButton)
             return QFrame::mouseDoubleClickEvent(event);
         browser().downloads().open(m_id);
-        if (auto* panel = window())
-            panel->close();
+        for (QWidget* panel = parentWidget(); panel; panel = panel->parentWidget())
+            if (panel->objectName() == QLatin1String(kPanel)) {
+                panel->close();
+                break;
+            }
     }
 
 private:
@@ -88,13 +93,26 @@ private:
 };
 
 // The panel. A click on the button that opened it only closes it (the
-// press is not given to the button again, which would open it again).
+// press is not given to the button again, which would open it again). One that
+// opens by itself is a part of the window: a pop-up takes every key, from the
+// page the person is typing in and from the shortcuts.
 class DownloadsPanel final : public QFrame {
 public:
-    DownloadsPanel(QWidget* opener, QWidget* parent)
-        : QFrame(parent, Qt::Popup)
+    DownloadsPanel(QWidget* opener, QWidget* parent, bool byItself)
+        : QFrame(parent, byItself ? Qt::Widget : Qt::Popup)
         , m_opener(opener)
     {
+        setObjectName(QLatin1String(kPanel));
+        setAutoFillBackground(true);
+        if (!byItself)
+            return;
+        // For a moment, longer while the pointer is on it.
+        auto* away = new QTimer(this);
+        connect(away, &QTimer::timeout, this, [this] {
+            if (!underMouse())
+                close();
+        });
+        away->start(5000);
     }
 
 protected:
@@ -125,19 +143,21 @@ QToolButton* RowButton(const char* icon, const QString& tooltip, QWidget* parent
 
 } // namespace
 
-void BrowserWindow::showDownloads()
+void BrowserWindow::showDownloads(bool byItself)
 {
     m_downloadsAction->setVisible(true);
-    if (m_downloadsPanel) {
+    if (m_downloadsPanel && (byItself || m_downloadsPanel->isWindow())) {
         m_downloadsPanel->raise();
         return;
     }
+    // Asked for: with the keyboard.
+    delete m_downloadsPanel;
     // Under its button, which Compact Mode may have hidden (#686).
     if (m_model->chromeHides() && !m_model->chromeShown().top) {
-        withChrome([this] { showDownloads(); });
+        withChrome([this, byItself] { showDownloads(byItself); });
         return;
     }
-    auto* panel = new DownloadsPanel(m_downloadsButton, this);
+    auto* panel = new DownloadsPanel(m_downloadsButton, this, byItself);
     panel->setAttribute(Qt::WA_DeleteOnClose);
     panel->setFrameShape(QFrame::StyledPanel);
     auto* layout = new QVBoxLayout(panel);
@@ -181,15 +201,17 @@ void BrowserWindow::showDownloads()
     // shown: the toolbar places it first).
     if (auto* toolbarLayout = m_downloadsButton->parentWidget()->layout())
         toolbarLayout->activate();
-    QPoint corner = m_downloadsButton->mapToGlobal(QPoint(m_downloadsButton->width(), m_downloadsButton->height()));
-    panel->move(corner.x() - panel->width(), corner.y());
+    const QPoint below(m_downloadsButton->width(), m_downloadsButton->height());
+    const QPoint corner = byItself ? m_downloadsButton->mapTo(this, below) : m_downloadsButton->mapToGlobal(below);
+    panel->move(byItself ? std::max(0, corner.x() - panel->width()) : corner.x() - panel->width(), corner.y());
     panel->show();
+    panel->raise();
 }
 
 void BrowserWindow::downloadStarted()
 {
     if (isActiveWindow())
-        showDownloads();
+        showDownloads(true);
 }
 
 void BrowserWindow::downloadsChanged()

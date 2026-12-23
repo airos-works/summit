@@ -12,6 +12,7 @@
 #include "core/Address.h"
 #include "core/Bangs.h"
 #include "core/Commands.h"
+#include "core/SettingsIndex.h"
 #include "core/PageLinks.h"
 #include "core/ReadingList.h"
 #include "core/Suggest.h"
@@ -3521,6 +3522,10 @@ std::string BrowserWindow::updateSuggestions(const QString& text, bool complete)
         int at = 1 + preferred, calculated = 0;
         auto has = [this](std::string_view id) {
             if (id.starts_with("settings:")) return true;
+            if (id.starts_with("setting:")) {
+                const auto* setting = summit::settings::Find(id.substr(8));
+                return setting && (setting->platforms & summit::settings::kKDE);
+            }
             auto* action = commandAction(id);
             return action && action->isEnabled() && action->isVisible();
         };
@@ -3692,8 +3697,9 @@ void BrowserWindow::runCommand(const std::string& id, const std::string& typed)
     updateAddress(true);
     if (auto* tab = selectedTab(); tab && pageWidget(*tab))
         pageWidget(*tab)->setFocus();
-    if (summit::commands::IsSettings(*command)) {
-        if (browser().preferencesOpener) browser().preferencesOpener(std::string(summit::commands::Section(*command)));
+    if (summit::commands::IsSettings(*command) || summit::commands::IsSetting(*command)) {
+        if (browser().preferencesOpener)
+            browser().preferencesOpener(summit::commands::IsSetting(*command) ? id : std::string(summit::commands::Section(*command)));
         return;
     }
     if (auto* action = commandAction(id))

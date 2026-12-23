@@ -89,6 +89,15 @@ GtkWidget* BrowserWindow::buildDownloadsButton()
     gtk_box_append(GTK_BOX(box), footer);
     gtk_popover_set_child(GTK_POPOVER(popover), box);
     g_signal_connect(popover, "show", G_CALLBACK(+[](GtkPopover*, BrowserWindow* self) { self->fillDownloads(); }), this);
+    auto* pointer = gtk_event_controller_motion_new();
+    gtk_widget_add_controller(popover, pointer);
+    g_object_set_data(G_OBJECT(popover), "summit-pointer", pointer);
+    // Opened with its button it is an ordinary one again.
+    g_signal_connect(popover, "closed", G_CALLBACK(+[](GtkPopover* popover, gpointer) {
+        if (const guint away = GPOINTER_TO_UINT(g_object_steal_data(G_OBJECT(popover), "summit-away")))
+            g_source_remove(away);
+        gtk_popover_set_autohide(popover, TRUE);
+    }), nullptr);
     gtk_menu_button_set_popover(GTK_MENU_BUTTON(fDownloadsButton), popover);
     // Shown once there is something to show.
     gtk_widget_set_visible(fDownloadsButton, !browser().downloads().items().empty());
@@ -98,13 +107,43 @@ GtkWidget* BrowserWindow::buildDownloadsButton()
 void BrowserWindow::showDownloads()
 {
     gtk_widget_set_visible(fDownloadsButton, TRUE);
+    // Shown by itself, it has no keyboard.
+    auto* popover = gtk_menu_button_get_popover(GTK_MENU_BUTTON(fDownloadsButton));
+    if (gtk_widget_get_visible(GTK_WIDGET(popover)) && !gtk_popover_get_autohide(popover))
+        gtk_popover_popdown(popover);
     withChrome([this] { gtk_menu_button_popup(GTK_MENU_BUTTON(fDownloadsButton)); });
 }
 
+// The list shows by itself for a moment. It leaves the keyboard with the page:
+// one that closes on a click elsewhere takes every key, shortcuts too.
 void BrowserWindow::downloadStarted()
 {
-    if (gtk_window_is_active(GTK_WINDOW(fWindow)))
-        showDownloads();
+    auto* popover = gtk_menu_button_get_popover(GTK_MENU_BUTTON(fDownloadsButton));
+    if (!gtk_window_is_active(GTK_WINDOW(fWindow)) || gtk_widget_get_visible(GTK_WIDGET(popover)))
+        return;
+    gtk_popover_set_autohide(popover, FALSE);
+    showDownloads();
+    const guint away = g_timeout_add_seconds_full(G_PRIORITY_DEFAULT, 5, [](gpointer popover) -> gboolean {
+        auto* pointer = GTK_EVENT_CONTROLLER_MOTION(g_object_get_data(G_OBJECT(popover), "summit-pointer"));
+        if (gtk_event_controller_motion_contains_pointer(pointer))
+            return G_SOURCE_CONTINUE;
+        g_object_set_data(G_OBJECT(popover), "summit-away", nullptr);
+        // The focus stays where it was: closing gives it to the button.
+        auto* window = GTK_WINDOW(gtk_widget_get_root(GTK_WIDGET(popover)));
+        auto* focus = window ? gtk_window_get_focus(window) : nullptr;
+        if (focus && !gtk_widget_is_ancestor(focus, GTK_WIDGET(popover)))
+            g_object_ref(focus);
+        else
+            focus = nullptr;
+        gtk_popover_popdown(GTK_POPOVER(popover));
+        if (focus) {
+            if (gtk_widget_get_mapped(focus))
+                gtk_widget_grab_focus(focus);
+            g_object_unref(focus);
+        }
+        return G_SOURCE_REMOVE;
+    }, g_object_ref(popover), g_object_unref);
+    g_object_set_data(G_OBJECT(popover), "summit-away", GUINT_TO_POINTER(away));
 }
 
 void BrowserWindow::downloadsChanged()

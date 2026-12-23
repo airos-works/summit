@@ -181,6 +181,12 @@ int preferencesTab(const std::string& section)
     return name == "privacy" ? 1 : name == "sites" ? 2 : name == "containers" ? 3 : name == "network" ? 4 : name == "sync" ? 5 : name == "shortcuts" ? 6 : 0;
 }
 
+void showSetting(QTabWidget* tabs, const std::string& id)
+{
+    if (const auto* setting = settings::Find(id))
+        goTo(tabs, *setting);
+}
+
 void addPreferencesSearch(QDialog* dialog, QVBoxLayout* layout, QTabWidget* tabs)
 {
     auto* stack = new QStackedWidget(dialog);

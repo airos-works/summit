@@ -851,11 +851,15 @@ void ShowPreferences(GtkApplication* application, const std::string& page)
     summit::gnome::AddShortcutsPage(ADW_PREFERENCES_DIALOG(dialog));
     summit::gnome::AddPreferencesSearch(ADW_PREFERENCES_DIALOG(dialog));
     // A section the address field's settings rows name (#631).
-    if (!page.empty())
+    const bool one = page.starts_with("setting:");
+    if (!page.empty() && !one)
         adw_preferences_dialog_set_visible_page_name(ADW_PREFERENCES_DIALOG(dialog),
             std::string(summit::desktop::preferencesPage(page)).c_str());
 
     adw_dialog_present(ADW_DIALOG(dialog), GTK_WIDGET(gtk_application_get_active_window(application)));
+    // Or one of its settings (#740).
+    if (one)
+        summit::gnome::ShowSetting(ADW_PREFERENCES_DIALOG(dialog), page.substr(8));
 }
 
 } // namespace

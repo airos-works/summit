@@ -126,7 +126,9 @@ void Browser::closeGroupAsking(Window& window, int64_t group)
     state.tabs = size_t(std::count_if(window.tabs().begin(), window.tabs().end(), [&](const auto& tab) { return window.inGroup(*tab, group); }));
     if (const auto* found = window.group(group))
         state.group = found->title;
-    state.undoesTabs = true;
+    // Its window goes with the last tabs, and their undo with it.
+    state.undoesTabs = state.tabs < window.tabs().size();
+    state.privateWindow = window.isPrivate();
     auto close = [this, id = window.id(), group] {
         for (const auto& window : fWindows) {
             if (window->id() == id) {

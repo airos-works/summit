@@ -45,12 +45,15 @@ class GroupButton;
 
 // The profile's settings (main.cpp), and their privacy, site permission,
 // network and update parts (Preferences.cpp).
-// page: a Preferences page by an air/OS section id (desktop::preferencesPage, #631).
+// page: a Preferences page by an air/OS section id (desktop::preferencesPage, #631), or
+// "setting:<id>", one setting of core/SettingsIndex (#740).
 void showPreferences(QWidget* parent, const std::string& page = {});
 // Search in Preferences (#727, PreferencesSearch.cpp): the field above the
 // pages, which it puts into the layout; and the tab a section is on.
 void addPreferencesSearch(QDialog*, QVBoxLayout*, QTabWidget*);
 int preferencesTab(const std::string& section);
+// One of core/SettingsIndex's settings, in view and marked (#740).
+void showSetting(QTabWidget*, const std::string& id);
 // Preferences › General (#721, #722, SearchEngines.cpp): the engine menus and
 // "Return goes to an open tab first" in the form; the user's own engines.
 QGroupBox* addSearchEngineRows(QWidget* dialog, QFormLayout* browsing);
@@ -514,7 +517,7 @@ private:
     void updateShield();
     void showShieldPanel();
     // Downloads (BrowserWindowDownloads.cpp).
-    void showDownloads();
+    void showDownloads(bool byItself = false); // byItself: a download started
     void fillDownloads();
     // BrowserWindowLook.cpp: the paintbrush (#637) and its panel, the
     // toolbar's media button and the sidebar's cards (#646).

@@ -53,6 +53,8 @@ void AddNetworkPage(AdwPreferencesDialog*);
 // Search in Preferences (#727, PreferencesSearch.cpp): the header's button,
 // Ctrl+F or typing. After the pages are in.
 void AddPreferencesSearch(AdwPreferencesDialog*);
+// One of core/SettingsIndex's settings, in view and marked (#740).
+void ShowSetting(AdwPreferencesDialog*, const std::string& id);
 // Ctrl+F, which is the window's: true when Preferences is open over it and
 // took it.
 bool SearchInPreferences(GtkWindow*);
