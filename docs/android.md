@@ -1392,9 +1392,13 @@ name, and says where the frame goes.
 looked up under the process the message came from, as the UI process knows
 it, never under anything the message says, so a renderer can only name
 frames of its own contexts. The size, opacity and buffer of a frame come
-from the GPU process. Rectangles, the number of canvases and the
-backdrop's size are bounded, and the view's layer is cropped to the page,
-so that no canvas can cover the browser's own interface.
+from the GPU process. The UI process takes no more than 8 canvases of a
+page, no rectangle with a side over 16384 pixels or an origin more than
+32768 pixels away, and backdrop bitmaps of 16 million pixels for a page
+together. The GPU process sends frames for at most 32 contexts of one
+renderer. The view's layer, and with it every canvas, is cropped to the
+page and to the view, whatever size the renderer gives its page. The page
+lies below the browser's own interface.
 
 **When a canvas is painted from the bitmap instead:** anything but
 source-over at full opacity into the page itself (opacity, filters, masks,
@@ -1438,8 +1442,9 @@ Rotation, other tabs, the home screen, swiping and the tab previews worked.
 
 Not checked yet: a phone's GPU and display (Aquarium with 500 fish is to
 reach 90 % of the ordinary renderer's rate there), canvases in cross-site
-frames, and a renderer that sends false names or rectangles, which the UI
-process's checks have only been read for.
+frames, and a renderer that sends false names or rectangles: the checks
+above have been read for that, not tried. That trial has to pass before
+isolation can become the default.
 
 ### Android 16 emulator checks, 21 December 2026
 

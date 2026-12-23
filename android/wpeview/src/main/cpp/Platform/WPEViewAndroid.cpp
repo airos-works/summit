@@ -562,12 +562,24 @@ static AHardwareBuffer* copySoftwareFrame(WPEBufferSHM* image, SoftwareFrameDama
 }
 
 // New frames of canvases under the page that is shown.
+// No canvas shows outside of its page: the crop of the view's layer holds for the layers below too. The buffer's size is
+// the renderer's word, so the view bounds it.
+static void wpeViewAndroidCropToPage(WPEViewAndroid* viewAndroid, WPEBuffer* buffer, ASurfaceTransaction* transaction)
+{
+    auto* view = WPE_VIEW(viewAndroid);
+    const double scale = wpe_view_get_scale(view);
+    ASurfaceTransaction_setCrop(transaction, viewAndroid->surfaceControl,
+        ARect {0, 0, std::min(wpe_buffer_get_width(buffer), static_cast<int>(std::ceil(wpe_view_get_width(view) * scale))),
+            std::min(wpe_buffer_get_height(buffer), static_cast<int>(std::ceil(wpe_view_get_height(view) * scale)))});
+}
+
 static void wpeViewAndroidRenderCanvases(WPEView* view, const SummitDirectCanvases& canvases)
 {
     auto* viewAndroid = WPE_VIEW_ANDROID(view);
     ASurfaceTransaction* transaction = ASurfaceTransaction_create();
     if (!viewAndroid->canvasLayers)
         viewAndroid->canvasLayers = new CanvasLayers;
+    wpeViewAndroidCropToPage(viewAndroid, viewAndroid->frontBuffer, transaction);
     auto replaced = viewAndroid->canvasLayers->update(&canvases, viewAndroid->surfaceControl,
         wpeViewAndroidPreferredFrameRate(wpe_view_get_screen(view)), transaction);
 
@@ -648,9 +660,7 @@ static gboolean wpeViewAndroidRenderBuffer(
     if (canvases || viewAndroid->canvasLayers) {
         if (!viewAndroid->canvasLayers)
             viewAndroid->canvasLayers = new CanvasLayers;
-        // No canvas shows outside of its page: the crop holds for the layers below too.
-        ASurfaceTransaction_setCrop(transaction, viewAndroid->surfaceControl,
-            ARect {0, 0, wpe_buffer_get_width(buffer), wpe_buffer_get_height(buffer)});
+        wpeViewAndroidCropToPage(viewAndroid, buffer, transaction);
         replacedCanvasFrames = viewAndroid->canvasLayers->update(
             canvases, viewAndroid->surfaceControl, wpeViewAndroidPreferredFrameRate(screen), transaction);
     }
