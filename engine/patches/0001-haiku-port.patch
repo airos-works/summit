@@ -162901,10 +162901,10 @@ index 3a4733c2fcabcee4f4474a21e30a4c297fb680f9..293b6cb14ac9a62ebb5d282fad05bca3
      completionHandler();
 diff --git a/Source/WebKit/NetworkProcess/soup/SummitSecureDNSSoup.cpp b/Source/WebKit/NetworkProcess/soup/SummitSecureDNSSoup.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..fb0cbbb99e7b71b73ff59b25203d1ef5f3002d72
+index 0000000000000000000000000000000000000000..e1c0e56d6309355c53a62bb3dcf54daf8960d3bb
 --- /dev/null
 +++ b/Source/WebKit/NetworkProcess/soup/SummitSecureDNSSoup.cpp
-@@ -0,0 +1,1340 @@
+@@ -0,0 +1,1370 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -162917,8 +162917,10 @@ index 0000000000000000000000000000000000000000..fb0cbbb99e7b71b73ff59b25203d1ef5
 +#include <arpa/inet.h>
 +#include <atomic>
 +#include <gio/gio.h>
++#include <ifaddrs.h>
 +#include <libsoup/soup.h>
 +#include <mutex>
++#include <net/if.h>
 +#include <netdb.h>
 +#include <netinet/in.h>
 +#include <sys/socket.h>
@@ -163701,6 +163703,33 @@ index 0000000000000000000000000000000000000000..fb0cbbb99e7b71b73ff59b25203d1ef5
 +    u.canonicalNames.set(makeString(partition, ' ', host), std::make_pair(canonicalName == host ? String(emptyString()) : WTF::move(canonicalName), now + canonicalNameLifetime));
 +}
 +
++#ifdef AI_ADDRCONFIG
++// Whether an interface has an address besides loopback and IPv6's link-local
++// ones. Without one glibc finds nothing for AI_ADDRCONFIG and one family, not
++// even the names in /etc/hosts: a local site did not open offline (#859).
++bool hasNetworkAddress()
++{
++#if OS(ANDROID)
++    return true;
++#else
++    ifaddrs* interfaces = nullptr;
++    if (getifaddrs(&interfaces))
++        return true;
++    bool found = false;
++    for (auto* interface = interfaces; interface && !found; interface = interface->ifa_next) {
++        if (!interface->ifa_addr || (interface->ifa_flags & IFF_LOOPBACK) || !(interface->ifa_flags & IFF_UP))
++            continue;
++        if (interface->ifa_addr->sa_family == AF_INET)
++            found = true;
++        else if (interface->ifa_addr->sa_family == AF_INET6)
++            found = !IN6_IS_ADDR_LINKLOCAL(&reinterpret_cast<sockaddr_in6*>(interface->ifa_addr)->sin6_addr);
++    }
++    freeifaddrs(interfaces);
++    return found;
++#endif
++}
++#endif
++
 +// The system's resolver, as GIO's GThreadedResolver asks it, but with the
 +// canonical name (AI_CANONNAME: the end of the alias chain, from the same
 +// answer; no other question goes out).
@@ -163709,7 +163738,8 @@ index 0000000000000000000000000000000000000000..fb0cbbb99e7b71b73ff59b25203d1ef5
 +    addrinfo hints { };
 +    hints.ai_flags = AI_CANONNAME;
 +#ifdef AI_ADDRCONFIG
-+    hints.ai_flags |= AI_ADDRCONFIG;
++    if (hasNetworkAddress())
++        hints.ai_flags |= AI_ADDRCONFIG;
 +#endif
 +    hints.ai_socktype = SOCK_STREAM;
 +    hints.ai_protocol = IPPROTO_TCP;
