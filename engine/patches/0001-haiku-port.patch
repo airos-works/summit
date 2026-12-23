@@ -46228,7 +46228,7 @@ index fa46b3e1915b8f5a95c0e8285a1e646ec5b73168..485c1bfd7494b37cb38baed9e0c4ddcb
  #endif
  
 diff --git a/Source/WebCore/page/EventHandler.cpp b/Source/WebCore/page/EventHandler.cpp
-index 1a305af38e2b830dc577d8b5a0fb083230643a12..54c0678cb63a5358ba872c53b858de7c5af6c070 100644
+index 1a305af38e2b830dc577d8b5a0fb083230643a12..11d7d30e7315b6e388640c06c7038a2432eb7491 100644
 --- a/Source/WebCore/page/EventHandler.cpp
 +++ b/Source/WebCore/page/EventHandler.cpp
 @@ -92,6 +92,9 @@
@@ -46600,7 +46600,19 @@ index 1a305af38e2b830dc577d8b5a0fb083230643a12..54c0678cb63a5358ba872c53b858de7c
      ASSERT(event.type() == eventNames().keydownEvent);
  
      if (event.ctrlKey() || event.metaKey() || event.altKey() || event.shiftKey())
-@@ -5819,8 +5955,13 @@ std::expected<bool, RemoteFrameGeometryTransformer> EventHandler::handleTouchEve
+@@ -5803,6 +5939,11 @@ std::expected<bool, RemoteFrameGeometryTransformer> EventHandler::handleTouchEve
+                 continue;
+ 
+             RefPtr element = result.targetElement();
++#if USE(SUMMIT)
++            // A document without an element yet, as in a tab that just opened: this touch has no target.
++            if (!element)
++                continue;
++#endif
+             ASSERT(element);
+ 
+             if (element && InspectorInstrumentation::handleTouchEvent(*element))
+@@ -5819,8 +5960,13 @@ std::expected<bool, RemoteFrameGeometryTransformer> EventHandler::handleTouchEve
                      targetEventHandler->m_touchPressElementWasRemoved = false;
                  }
              }
@@ -46614,7 +46626,7 @@ index 1a305af38e2b830dc577d8b5a0fb083230643a12..54c0678cb63a5358ba872c53b858de7c
              m_originatingTouchPointTargets.set(touchPointTargetKey, element);
              touchTarget = element;
          } else if (pointState == PlatformTouchPoint::TouchReleased || pointState == PlatformTouchPoint::TouchCancelled) {
-@@ -5842,8 +5983,19 @@ std::expected<bool, RemoteFrameGeometryTransformer> EventHandler::handleTouchEve
+@@ -5842,8 +5988,19 @@ std::expected<bool, RemoteFrameGeometryTransformer> EventHandler::handleTouchEve
          if (!touchTargetNode)
              continue;
          Ref document = touchTargetNode->document();
@@ -46634,7 +46646,7 @@ index 1a305af38e2b830dc577d8b5a0fb083230643a12..54c0678cb63a5358ba872c53b858de7c
          RefPtr targetFrame = document->frame();
          if (!targetFrame)
              continue;
-@@ -5869,6 +6021,10 @@ std::expected<bool, RemoteFrameGeometryTransformer> EventHandler::handleTouchEve
+@@ -5869,6 +6026,10 @@ std::expected<bool, RemoteFrameGeometryTransformer> EventHandler::handleTouchEve
          page->pointerCaptureController().dispatchEventForTouchAtIndex(
              *pointerTarget, event, index, !index, *document->windowProxy(), { 0, 0 });
  #endif
