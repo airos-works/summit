@@ -632,7 +632,7 @@ static void summit_wpe_clipboard_qt_init(SummitWPEClipboardQt*) { }
 static WPEClipboard* displayQtGetClipboard(WPEDisplay* wpeDisplay)
 {
     auto* clipboard = SUMMIT_WPE_CLIPBOARD_QT(g_object_new(SUMMIT_TYPE_WPE_CLIPBOARD_QT, "display", wpeDisplay, nullptr));
-    QObject::connect(QGuiApplication::clipboard(), &QClipboard::dataChanged, qGuiApp, [clipboard] {
+    auto changed = [clipboard] {
         if (clipboard->settingLocal)
             return;
         const QMimeData* data = QGuiApplication::clipboard()->mimeData();
@@ -643,9 +643,16 @@ static WPEClipboard* displayQtGetClipboard(WPEDisplay* wpeDisplay)
             if (data->hasText())
                 g_ptr_array_add(formats, const_cast<char*>(g_intern_static_string("text/plain;charset=utf-8")));
         }
+        // The engine reads the list up to a null that is not counted in it.
+        g_ptr_array_add(formats, nullptr);
+        g_ptr_array_set_size(formats, static_cast<int>(formats->len) - 1);
         WPE_CLIPBOARD_GET_CLASS(clipboard)->changed(WPE_CLIPBOARD(clipboard), formats, FALSE, nullptr);
         g_ptr_array_unref(formats);
-    });
+    };
+    QObject::connect(QGuiApplication::clipboard(), &QClipboard::dataChanged, qGuiApp, changed);
+    // The engine asks for the clipboard late, as a rule for the first paste:
+    // say what is on it already.
+    changed();
     return WPE_CLIPBOARD(clipboard);
 }
 

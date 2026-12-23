@@ -113,6 +113,7 @@ struct _SummitWPEScreenGtk {
 struct _SummitWPEClipboardGtk {
     WPEClipboard parent;
     GdkClipboard* clipboard;
+    bool settingLocal; // a page's copy is on its way to GDK
     gulong changedId;
 };
 
@@ -489,7 +490,9 @@ static void clipboardGtkChanged(WPEClipboard* wpeClipboard, GPtrArray* formats, 
             auto* union_ = gdk_content_provider_new_union(reinterpret_cast<GdkContentProvider**>(providers->pdata), providers->len);
             // The union took the providers.
             g_ptr_array_set_free_func(providers, nullptr);
+            clipboard->settingLocal = true;
             gdk_clipboard_set_content(clipboard->clipboard, union_);
+            clipboard->settingLocal = false;
             g_object_unref(union_);
         }
         g_ptr_array_unref(providers);
@@ -499,57 +502,74 @@ static void clipboardGtkChanged(WPEClipboard* wpeClipboard, GPtrArray* formats, 
 
 struct ClipboardRead {
     GMainLoop* loop;
+    GCancellable* cancellable;
     GBytes* bytes;
 };
 
 // The engine reads the clipboard synchronously (a paste happens inside the
 // page's event); GDK reads asynchronously, so wait in a nested loop, as
-// WebKitGTK does, for at most three seconds.
+// WebKitGTK does, for at most three seconds. The data must come through that
+// loop too: when Summit itself copied, this thread also writes it, and a
+// blocking read would wait for ever.
 static GBytes* clipboardGtkRead(WPEClipboard* wpeClipboard, const char* format)
 {
     auto* clipboard = SUMMIT_WPE_CLIPBOARD_GTK(wpeClipboard);
     if (!clipboard->clipboard)
         return nullptr;
-    ClipboardRead read { g_main_loop_new(nullptr, FALSE), nullptr };
+    ClipboardRead read { g_main_loop_new(nullptr, FALSE), g_cancellable_new(), nullptr };
     const char* types[] = { format, nullptr };
-    GCancellable* cancellable = g_cancellable_new();
-    gdk_clipboard_read_async(clipboard->clipboard, types, G_PRIORITY_DEFAULT, cancellable, [](GObject* source, GAsyncResult* result, gpointer data) {
+    gdk_clipboard_read_async(clipboard->clipboard, types, G_PRIORITY_DEFAULT, read.cancellable, [](GObject* source, GAsyncResult* result, gpointer data) {
         auto* read = static_cast<ClipboardRead*>(data);
         GInputStream* stream = gdk_clipboard_read_finish(GDK_CLIPBOARD(source), result, nullptr, nullptr);
-        if (stream) {
-            GOutputStream* memory = g_memory_output_stream_new_resizable();
-            if (g_output_stream_splice(memory, stream, static_cast<GOutputStreamSpliceFlags>(G_OUTPUT_STREAM_SPLICE_CLOSE_SOURCE | G_OUTPUT_STREAM_SPLICE_CLOSE_TARGET), nullptr, nullptr) >= 0)
-                read->bytes = g_memory_output_stream_steal_as_bytes(G_MEMORY_OUTPUT_STREAM(memory));
-            g_object_unref(memory);
-            g_object_unref(stream);
+        if (!stream) {
+            g_main_loop_quit(read->loop);
+            return;
         }
-        g_main_loop_quit(read->loop);
+        GOutputStream* memory = g_memory_output_stream_new_resizable();
+        g_output_stream_splice_async(memory, stream, static_cast<GOutputStreamSpliceFlags>(G_OUTPUT_STREAM_SPLICE_CLOSE_SOURCE | G_OUTPUT_STREAM_SPLICE_CLOSE_TARGET),
+            G_PRIORITY_DEFAULT, read->cancellable, [](GObject* source, GAsyncResult* result, gpointer data) {
+                auto* read = static_cast<ClipboardRead*>(data);
+                if (g_output_stream_splice_finish(G_OUTPUT_STREAM(source), result, nullptr) >= 0)
+                    read->bytes = g_memory_output_stream_steal_as_bytes(G_MEMORY_OUTPUT_STREAM(source));
+                g_main_loop_quit(read->loop);
+            }, read);
+        g_object_unref(memory);
+        g_object_unref(stream);
     }, &read);
     guint timeout = g_timeout_add_seconds(3, [](gpointer data) -> gboolean {
         g_cancellable_cancel(G_CANCELLABLE(data));
-        return G_SOURCE_REMOVE;
-    }, cancellable);
+        return G_SOURCE_CONTINUE;
+    }, read.cancellable);
     g_main_loop_run(read.loop);
     g_source_remove(timeout);
-    g_object_unref(cancellable);
+    g_object_unref(read.cancellable);
     g_main_loop_unref(read.loop);
     return read.bytes;
 }
 
 static void clipboardGtkSystemChanged(GdkClipboard* gdkClipboard, SummitWPEClipboardGtk* clipboard)
 {
-    if (gdk_clipboard_is_local(gdkClipboard))
+    if (clipboard->settingLocal)
         return;
     GPtrArray* formats = g_ptr_array_new();
     gsize count = 0;
-    const char* const* mimeTypes = gdk_content_formats_get_mime_types(gdk_clipboard_get_formats(gdkClipboard), &count);
+    // What Summit's own widgets copied (a link, a picture of a page) is known
+    // by GType only: name the types that GDK makes of it.
+    auto* available = gdk_content_formats_ref(gdk_clipboard_get_formats(gdkClipboard));
+    if (gdk_clipboard_is_local(gdkClipboard))
+        available = gdk_content_formats_union_serialize_mime_types(available);
+    const char* const* mimeTypes = gdk_content_formats_get_mime_types(available, &count);
     for (gsize i = 0; i < count; ++i)
         g_ptr_array_add(formats, const_cast<char*>(g_intern_string(mimeTypes[i])));
-    if (gdk_content_formats_contain_gtype(gdk_clipboard_get_formats(gdkClipboard), G_TYPE_STRING)
+    if (gdk_content_formats_contain_gtype(available, G_TYPE_STRING)
         && !g_ptr_array_find_with_equal_func(formats, "text/plain;charset=utf-8", g_str_equal, nullptr))
         g_ptr_array_add(formats, const_cast<char*>(g_intern_static_string("text/plain;charset=utf-8")));
+    // The engine reads the list up to a null that is not counted in it.
+    g_ptr_array_add(formats, nullptr);
+    g_ptr_array_set_size(formats, static_cast<int>(formats->len) - 1);
     WPE_CLIPBOARD_GET_CLASS(clipboard)->changed(WPE_CLIPBOARD(clipboard), formats, FALSE, nullptr);
     g_ptr_array_unref(formats);
+    gdk_content_formats_unref(available);
 }
 
 static void clipboardGtkDispose(GObject* object)
@@ -578,6 +598,9 @@ static WPEClipboard* displayGtkGetClipboard(WPEDisplay* wpeDisplay)
     if (display->gdkDisplay) {
         clipboard->clipboard = gdk_display_get_clipboard(display->gdkDisplay);
         clipboard->changedId = g_signal_connect(clipboard->clipboard, "changed", G_CALLBACK(clipboardGtkSystemChanged), clipboard);
+        // The engine asks for the clipboard late, as a rule for the first paste:
+        // say what is on it already.
+        clipboardGtkSystemChanged(clipboard->clipboard, clipboard);
     }
     return WPE_CLIPBOARD(clipboard);
 }
