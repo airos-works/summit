@@ -68,11 +68,15 @@ class Driver:
         self("POST", "/" + command, {})
 
 
+def another_host(base):
+    return base.replace("127.0.0.1", "localhost")
+
+
 def check(driver, base, name, expected):
     """The address the browser shows and the page's own, once they no longer change."""
     deadline = time.monotonic() + 4
     while True:
-        shown = driver("GET", "/url").replace(base, "")
+        shown = driver("GET", "/url").replace(base, "").replace(another_host(base), "")
         page = driver.script("return location.pathname + location.hash")
         if shown == page == expected or time.monotonic() > deadline:
             break
@@ -122,6 +126,25 @@ def cases(driver, base):
     driver.script("block = true; history.go(-1)")
     time.sleep(0.5)
     yield step("refresh", "reload after a canceled Back", "/cancel#3")
+
+    # A step that loads nothing does not lend its navigation to the page's next load. One to another host changes the
+    # web process, and was dropped (#857).
+    driver.script("block = true")
+    driver.press("back")
+    driver.script(f"location.href = '{another_host(base)}/other'")
+    yield check(driver, base, "a load after a canceled Back", "/other")
+    yield step("back", "and Back from it", "/cancel#3")
+    driver.go(base + "/frame")
+    time.sleep(1)
+    driver.script("document.querySelector('iframe').src += '#1'")
+    time.sleep(0.5)
+    driver.press("back")
+    time.sleep(0.5)
+    driver.script(f"location.href = '{another_host(base)}/other'")
+    yield check(driver, base, "a load after a Back in a frame", "/other")
+    yield step("back", "and Back from it", "/frame")
+    # With site isolation the same page opened again here would be moved by its frame's steps below (#455).
+    driver.go(base + "/a")
 
     # A frame that goes back and forward while the driver asks: with site isolation the UI process moves it.
     # Each step waits for the one before: made faster than that, they can move the page itself (#455).

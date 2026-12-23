@@ -2632,7 +2632,11 @@ outside it):
 - **Back and Forward that a page cancels** (#791): a page may cancel them
   within its own document. The address, the list and WebDriver then stay
   where the page is (`WebPageProxy::goToBackForwardItem()`; the fault and
-  the fix are the same on every platform). To test, start WPEWebDriver as
+  the fix are the same on every platform). A step that loads nothing, a
+  canceled one or one that moves only a frame, does not lend its navigation
+  to the page's next load (#857): `WebPage::goToBackForwardItem()` drops it,
+  and a load that names no history entry never continues a Back or Forward
+  (`WebPageProxy::decidePolicyForNavigationAction()`). To test, start WPEWebDriver as
   for the site isolation test above and run
   `python3 linux/tests/history.py /opt/summit/bin/summit-gnome`; it also
   checks ordinary back, forward, reload and `history.go()`.
