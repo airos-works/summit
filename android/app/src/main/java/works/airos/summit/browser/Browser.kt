@@ -1367,6 +1367,8 @@ class Browser private constructor(private val appContext: Context) {
       }
 
       override fun onReceivedError(page: WebPage, request: WPEResourceRequest, error: WPEResourceError) {
+        // Back to the Tor page: it is no address that the engine could load again.
+        if (request.isForMainFrame && tab.tor && request.url.toString() == TOR_PAGE) return showTorPage(tab)
         // Each main-frame failure shows an error page at its address (below).
         if (request.isForMainFrame) {
           tab.failedLoad = request.url.toString()
