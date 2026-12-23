@@ -640,6 +640,11 @@ profile format matches the compiler's.
   hears that it was shared when an app was chosen, and an error when the sheet
   was closed. Files stay in memory for the app that gets them
   (`browser/SharedFiles.kt`), also from private tabs.
+- **Import and Export bookmarks** (#823, `browser/BookmarkFiles.kt`): the menu
+  at the top of the Bookmarks list. Export writes `bookmarks.html` for every
+  browser where the person says; Import reads such a page or Chrome's
+  `Bookmarks` file into "Imported from …" in Other Bookmarks, as on the other
+  platforms (docs/bookmarks.md).
 - **Containers and profiles** (#548). In the page menu choose **New
   Container Tab…**, or hold a link and choose **Open in container…**.
   Personal, Work, Banking and Shopping each have their own cookies, storage,

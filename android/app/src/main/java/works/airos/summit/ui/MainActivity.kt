@@ -227,6 +227,8 @@ class MainActivity : ComponentActivity() {
     enableEdgeToEdge()
     browser = Browser.get(this)
     browser.attach(this)
+    // A picker that this window was made anew behind (another text size) has no one left to answer.
+    browser.leftForResult = false
     ScreenProjection.attach(this)
     browser.filePicker = Browser.FilePicker { mimeTypes, multiple, done ->
       filesDone?.invoke(null)

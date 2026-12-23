@@ -179,6 +179,7 @@ class Browser private constructor(private val appContext: Context) {
   val savedDetails = SavedDetails(this)
   val signIns = HttpSignIns(this)
   val externalLinks = ExternalLinks(this)
+  val bookmarkFiles by lazy { BookmarkFiles(this, appContext) }
   val pageShare by lazy { PageShare(this, appContext) }
   internal val packages get() = appContext.packageManager
   internal val ownPackage: String get() = appContext.packageName

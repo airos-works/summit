@@ -1,5 +1,7 @@
 package works.airos.summit.ui
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -14,6 +16,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -52,7 +57,7 @@ fun LibraryScreen(browser: Browser, initialSection: Int = 0, onOpen: (String) ->
   val archived = remember(section, browser.archive.version) { if (section == 2) browser.archive.pages().size else 0 }
   val syncsTabs = remember(section) { section == 2 && browser.deviceTabs.devices() != null }
   // History lists the latest 400 visits; a search looks through all of them.
-  val all = remember(section, revision, searching) {
+  val all = remember(section, revision, searching, browser.bookmarkFiles.version) {
     when (section) {
       0 -> SummitCore.bookmarkPages()
       1 -> SummitCore.readingListPages()
@@ -69,6 +74,7 @@ fun LibraryScreen(browser: Browser, initialSection: Int = 0, onOpen: (String) ->
     Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
       Text(listOf("Bookmarks", "Reading List", "History")[section], style = MaterialTheme.typography.titleLarge,
         modifier = Modifier.weight(1f).padding(12.dp))
+      if (section == 0) BookmarkFilesMenu(browser)
       if (section == 2) TextButton(onClick = { confirmClear = true }) { Text("Clear") }
       TextButton(onClick = onDone) { Text("Done") }
     }
@@ -148,6 +154,40 @@ fun LibraryScreen(browser: Browser, initialSection: Int = 0, onOpen: (String) ->
     ClearBrowsingDataDialog(browser, onDismiss = { confirmClear = false }, historyOnly = true, onCleared = { revision++ })
   }
 }
+
+/** Import and Export of the bookmarks (#823), and what came of it. */
+@Composable
+private fun BookmarkFilesMenu(browser: Browser) {
+  val files = browser.bookmarkFiles
+  var open by remember { mutableStateOf(false) }
+  // The system's file picker covers Summit: that is not leaving it (private tabs stay unlocked).
+  val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/html")) { uri ->
+    browser.leftForResult = false
+    if (uri != null) files.export(uri)
+  }
+  val import = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+    browser.leftForResult = false
+    if (uri != null) files.import(uri)
+  }
+  // A device without a file picker.
+  fun choose(launch: () -> Unit) {
+    open = false
+    browser.leftForResult = true
+    if (runCatching(launch).isFailure) browser.leftForResult = false
+  }
+  Box {
+    IconButton(onClick = { open = true }, enabled = !files.working) { Icon(SummitIcons.More, "Import and export") }
+    DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+      DropdownMenuItem(text = { Text("Import bookmarks…") }, onClick = { choose { import.launch(BOOKMARK_FILES) } })
+      DropdownMenuItem(text = { Text("Export bookmarks…") }, onClick = { choose { export.launch("bookmarks.html") } })
+    }
+  }
+  if (files.message.isNotEmpty()) AlertDialog(onDismissRequest = { files.dismiss() }, text = { Text(files.message) },
+    confirmButton = { TextButton(onClick = { files.dismiss() }) { Text("OK") } })
+}
+
+/** A page of bookmarks from any browser, or Chrome's own file, which has no type. */
+private val BOOKMARK_FILES = arrayOf("text/html", "application/xhtml+xml", "application/json", "text/plain", "application/octet-stream")
 
 /** "Today", "Yesterday", or the date of the day of a time (milliseconds). */
 private fun dayLabel(millis: Long): String {
