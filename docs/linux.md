@@ -2332,6 +2332,15 @@ complete one. Over HTTP/2 this needs Summit's libsoup
 (`tools/android/cerbero-recipes/libsoup/0008-http2-broken-body-error.patch`):
 without it a broken answer never ended, for pages and `fetch()` as well.
 
+A private or Tor window's download is in a hidden folder until it is complete
+(`.summit-private-…` in the Downloads folder, `linux/common/PrivateDownload`,
+#788), under a name that says nothing about it, and then moves to its own name,
+without the address WebKit puts on every finished file (#787). The folder is
+locked while its Summit runs. What a power cut leaves is known by the folder's
+name and removed at the next start; nothing is written down about it. A file
+saved to another disk is held beside its destination, where the next start does
+not look.
+
 As on air/OS (#436): a page's second download without a click or key press in
 between (a typed address counts as one) waits for "SITE wants to download
 multiple files" (Allow: this one and the site's next ones until Summit quits);

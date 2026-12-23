@@ -2401,17 +2401,16 @@ void Browser::watchSessionDownloads(WebKitNetworkSession* session)
             const char* address = request ? webkit_uri_request_get_uri(request) : nullptr;
             if (auto chosen = address ? browser->fSaveAsTargets.find(address) : browser->fSaveAsTargets.end(); chosen != browser->fSaveAsTargets.end()) {
                 webkit_download_set_allow_overwrite(download, TRUE);
-                webkit_download_set_destination(download, chosen->second.c_str());
+                webkit_download_set_destination(download, browser->fDownloads->destination(download, chosen->second, true).c_str());
                 browser->fSaveAsTargets.erase(chosen);
                 return TRUE;
             }
             std::string name = SafeFileName(suggested ? suggested : "");
             // Never over an existing file: "name (2).ext".
             std::filesystem::path target = dir / name;
-            std::filesystem::path stem = std::filesystem::path(name).stem(), extension = std::filesystem::path(name).extension();
             for (int n = 2; std::filesystem::exists(target) && n < 1000; ++n)
-                target = dir / (stem.string() + " (" + std::to_string(n) + ")" + extension.string());
-            webkit_download_set_destination(download, target.c_str());
+                target = NumberedFile(dir / name, n);
+            webkit_download_set_destination(download, browser->fDownloads->destination(download, target, false).c_str());
             return TRUE;
         })), browser);
         browser->fDownloads->track(download, webkit_network_session_is_ephemeral(session), session == browser->fTorSession);
