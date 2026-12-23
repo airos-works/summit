@@ -244,6 +244,7 @@ bool Window::pageCommand(unsigned id)
     case ReaderView: current->toggleReader(); return true;
     case PopVideo: app.pip->toggle(*current); return true;
     case TranslatePage: app.translation->translatePage(*current); return true;
+    case TranslateText: translateText(); return true;
     case TranslateMenu: {
         // Under its button, or the pointer when that is gone.
         POINT point {};

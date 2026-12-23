@@ -77,7 +77,7 @@ enum Command : unsigned {
     DismissNotice, StopCapture, ForgetCapture, TorWindow, TorMenu, TorNewCircuits, TorEndSession,
     // Tabs (Tabs.cpp, Strip.cpp; #743).
     UndoTabs = 180, RedoTabs, ScrollTop, ScrollBottom, CopyAddress, CopyCleanLink, CopyMarkdown, EmailPage, Preferences, AddEngine,
-    SplitView = 220, NextPane, PreviousPane, ReaderView, ReaderAlways, PopVideo, MediaMenu, TranslateMenu, TranslatePage, RenameTab, TabIcon, TidyTabs, MuteSite, MergeWindows, TabToNewWindow, JumpToSelection, FindSelection,
+    SplitView = 220, NextPane, PreviousPane, ReaderView, ReaderAlways, PopVideo, MediaMenu, TranslateMenu, TranslatePage, TranslateText, RenameTab, TabIcon, TidyTabs, MuteSite, MergeWindows, TabToNewWindow, JumpToSelection, FindSelection,
     DuplicateTab, PinTab, MuteTab, GroupTab, MoveTabBack, MoveTabForward, CloseOtherTabs, CloseDuplicateTabs, SortBySite, SortByTitle,
     UnloadOtherTabs, VerticalTabs, SidebarCollapse, ToastAction, DismissToast, TabMenu, FocusStrip,
     TorBridges = 900, CloseUnused = 950, NoticeButton = 970,
@@ -354,6 +354,9 @@ struct Window {
     void jumpToSelection();
     void findSelection();
     void searchSelection();
+    // TranslateText.cpp; text, when given, is translated at once.
+    void translateText(const std::string& text = {});
+    void translateSelection();
     // What a search in this window goes to.
     std::wstring searchEngineName() const;
     void cardHover(int64_t key);

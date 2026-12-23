@@ -41,6 +41,23 @@ public:
     // language), "always", "never", "never-site", "offer".
     void command(Tab&, const std::string& command, const std::string& code = {});
 
+    // Before Reader view reads the page: a page that is translated in part
+    // gets its own text back, so that an article is in one language.
+    void beforeReader(Tab&);
+
+    // Translate text and Translate selection: with the models and translator
+    // of pages. from: "" to detect it. done gets the translation and its
+    // languages, or an error, once; progress what is being prepared. A page
+    // translation in progress stops. cancelText(): done is not called.
+    struct TextResult {
+        std::string translation, from, to, error;
+    };
+    void translateText(const std::string& text, const std::string& from, const std::string& to,
+        std::function<void(const std::string&)> progress, std::function<void(const TextResult&)> done);
+    void cancelText();
+    // The language pages go to.
+    std::string target() const;
+
     // The languages there are models for, by name.
     static std::vector<std::string> languages();
 
@@ -59,7 +76,12 @@ private:
         int64_t probeAfter = 0;
     };
     struct Work;
-    enum class Call { Configure, Translate };
+    struct TextJob {
+        std::string text, from, to;
+        std::function<void(const std::string&)> progress;
+        std::function<void(const TextResult&)> done;
+    };
+    enum class Call { Configure, Translate, Text };
 
     State& state(const Tab& tab) { return fStates[tab.id]; }
     const State* existing(const Tab&) const;
@@ -89,6 +111,8 @@ private:
     void call(Call, const std::string& body);
     void result(uint64_t job, Call, const std::optional<std::string>& text);
     void report(const std::string& status, const std::string& text = {});
+    void runText();
+    void finishText(const std::string& translation, const std::string& error);
 
     Application& fApp;
     // Work on other threads and the engine's answers hold this weakly.
@@ -98,6 +122,8 @@ private:
     UINT_PTR fTick = 0;
 
     int64_t fTab = 0; // the tab the translator works for
+    std::unique_ptr<TextJob> fText; // or the text it does
+    std::string fRoute; // the languages it is prepared for
     uint64_t fJob = 0;
     std::shared_ptr<Work> fWork;
     std::unique_ptr<LoopbackServer> fServer;

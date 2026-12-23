@@ -94,6 +94,7 @@ void Tab::configureMenu()
                 // The engine's own goes to Google, whatever was chosen.
                 Items search { tab, {} };
                 search.add((L"Search with " + tab.window.searchEngineName()).c_str(), [](Tab& tab) { tab.window.searchSelection(); });
+                if (!tab.window.tor) search.add(L"Translate Selection", [](Tab& tab) { tab.window.translateSelection(); });
                 append(search.list);
             } else WKArrayAppendItem(menu.get(), item);
             if (i == after) append(link.list);

@@ -642,6 +642,7 @@ void Window::menu(unsigned kind)
         add(page, ReaderView, tab()->readerActive ? L"Leave &Reader view\tCtrl+Alt+R" : L"&Reader view\tCtrl+Alt+R", web && (tab()->readerAvailable || tab()->readerActive));
         add(page, ReaderAlways, L"&Always use Reader on this site", web && !privateMode, web && readerAlways());
         if (!tor) add(page, TranslatePage, L"&Translate page", web && !tab()->readerActive);
+        if (!tor) add(page, TranslateText, L"Translate te&xt…");
         separator(page);
         if (!privateMode && syncsTabs(app)) appendSendMenu(page, *this);
         add(page, PopVideo, L"&Picture in Picture\tCtrl+Shift+P", web, tab()->popped);
