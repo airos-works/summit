@@ -80,7 +80,6 @@
 #include <QScreen>
 #include <QShowEvent>
 #include <QStackedWidget>
-#include <QStatusBar>
 #include <QTabBar>
 #include <QStyleOptionTab>
 #include <QTimer>
@@ -1349,11 +1348,15 @@ BrowserWindow::BrowserWindow(bool isPrivate, bool tor)
     };
 
     m_status = new QLabel(m_stack);
+    m_status->setTextFormat(Qt::PlainText);
     m_status->setAutoFillBackground(true);
     m_status->setFrameShape(QFrame::StyledPanel);
     m_status->setMargin(2);
     m_status->setVisible(false);
     m_status->setAttribute(Qt::WA_TransparentForMouseEvents);
+    m_messageTimer = new QTimer(this);
+    m_messageTimer->setSingleShot(true);
+    connect(m_messageTimer, &QTimer::timeout, this, &BrowserWindow::updateStatus);
 
     // Suggestions under the address field.
     m_suggestions = new QListWidget(this);
@@ -3863,7 +3866,7 @@ void BrowserWindow::tabSelected(Tab& tab)
     updateAddress(true);
     updatePasswords();
     updateToolbar();
-    m_status->setVisible(false);
+    updateStatus();
     if (m_findBar->isVisible())
         showFindBar(false);
     showReplaceBar(false);
@@ -3921,11 +3924,7 @@ void BrowserWindow::tabChanged(Tab& tab, unsigned changes)
     if (changes & PasswordsChanged)
         updatePasswords();
     if (changes & HoverChanged) {
-        m_status->setText(qt(tab.hoveredLink()));
-        m_status->adjustSize();
-        m_status->move(0, m_stack->height() - m_status->height());
-        m_status->setVisible(!tab.hoveredLink().empty() && m_model->chromeShown().status);
-        m_status->raise();
+        updateStatus();
     }
     if ((changes & ZoomChanged) && !summit::IsDefaultZoom(tab.zoom()))
         showStatus(QStringLiteral("Zoom %1").arg(qt(summit::ZoomLabel(tab.zoom()))), 1500);
@@ -4144,7 +4143,9 @@ void BrowserWindow::actionNotice(const std::string& text, std::vector<summit::de
 
 void BrowserWindow::showStatus(const QString& text, int milliseconds)
 {
-    statusBar()->showMessage(text, milliseconds);
+    m_message = text;
+    m_messageTimer->start(milliseconds);
+    updateStatus();
     announce(this, text);
 }
 
@@ -4157,6 +4158,20 @@ void BrowserWindow::dismissNotice(const std::string& text)
 void BrowserWindow::showTabMenu(Tab* tab, const QPoint& global)
 {
     if (!tab)
+// Over the page's lower corner, so that the page keeps its size: the link under
+// the pointer, or the last message for as long as it lasts.
+void BrowserWindow::updateStatus()
+{
+    auto* tab = selectedTab();
+    const auto link = tab && m_model->chromeShown().status ? qt(tab->hoveredLink()) : QString();
+    const auto text = !link.isEmpty() ? link : m_messageTimer->isActive() ? m_message : QString();
+    m_status->setText(text);
+    m_status->resize(m_status->sizeHint().boundedTo(m_stack->size()));
+    m_status->move(0, m_stack->height() - m_status->height());
+    m_status->setVisible(!text.isEmpty());
+    m_status->raise();
+}
+
         return;
     uint64_t id = tab->id();
     QMenu menu(this);
@@ -4780,7 +4795,6 @@ void BrowserWindow::fullscreenChanged(Tab&, bool fullscreen)
     m_sidebar->setVisible(!fullscreen && m_sidebarView);
     if (m_model)
         updateTabLayout(); // the bars, the tab strip or the sidebar hide too
-    statusBar()->setVisible(!fullscreen && !statusBar()->currentMessage().isEmpty());
     if (fullscreen)
         setWindowState(windowState() | Qt::WindowFullScreen);
     else
@@ -5497,8 +5511,6 @@ bool BrowserWindow::showContextMenu(ContextMenuInfo& info)
         else if (browser().canGoOffTheRecord(*info.tab))
             menu->addAction(QStringLiteral("Reload Off the Record"), this, [this] {
                 if (auto* tab = selectedTab())
-                    browser().reloadOffTheRecord(*tab);
-            });
         if (info.tab->loading())
             menu->addAction(QIcon::fromTheme(QStringLiteral("process-stop")), QStringLiteral("Stop"), this, [this] {
                 if (auto* tab = selectedTab())
@@ -5508,6 +5520,8 @@ bool BrowserWindow::showContextMenu(ContextMenuInfo& info)
             menu->addAction(QIcon::fromTheme(QStringLiteral("view-refresh")), QStringLiteral("Reload"), this, [this] {
                 if (auto* tab = selectedTab())
                     browser().reload(*tab);
+            });
+                    browser().reloadOffTheRecord(*tab);
             });
         menu->addSeparator();
         // The page itself, as air/OS's menu.
