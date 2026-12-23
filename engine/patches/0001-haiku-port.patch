@@ -69699,7 +69699,7 @@ index 78a2665e718954c1011ae8630c761039fba6c35e..75843687b836376275adc348acd4071d
          GST_ERROR("No sharing GL context");
          return nullptr;
 diff --git a/Source/WebCore/platform/graphics/gstreamer/WebKitWebSourceGStreamer.cpp b/Source/WebCore/platform/graphics/gstreamer/WebKitWebSourceGStreamer.cpp
-index 5801fd37d4e8bdf225fb6ada7e2f31ca071f51cc..2d229c9db5ee237ac7b48a5b4ea325001f293870 100644
+index 5801fd37d4e8bdf225fb6ada7e2f31ca071f51cc..23c289f72b6195741dd6b2d64c61d32f38861e23 100644
 --- a/Source/WebCore/platform/graphics/gstreamer/WebKitWebSourceGStreamer.cpp
 +++ b/Source/WebCore/platform/graphics/gstreamer/WebKitWebSourceGStreamer.cpp
 @@ -1116,7 +1116,14 @@ void CachedResourceStreamingClient::responseReceived(PlatformMediaResource&, con
@@ -69717,6 +69717,25 @@ index 5801fd37d4e8bdf225fb6ada7e2f31ca071f51cc..2d229c9db5ee237ac7b48a5b4ea32500
              // A URI scheme handler has no way to advertise range request support, so one that lacks it answers
              // with the whole resource.
              GST_WARNING_OBJECT(src.get(), "R%u: Scheme handler answered the range request with 200, skipping the first %" G_GUINT64_FORMAT " bytes", m_requestNumber, members->requestedPosition);
+@@ -1331,8 +1338,17 @@ void webKitWebSrcRefreshUriProtocols()
+ {
+     // The factory's URI protocols are a snapshot from its creation, and gst_element_register()
+     // keeps an existing static factory as-is.
+-    if (GRefPtr factory = adoptGRef(gst_element_factory_find("webkitwebsrc")))
++    if (GRefPtr factory = adoptGRef(gst_element_factory_find("webkitwebsrc"))) {
+         gst_registry_remove_feature(gst_registry_get(), GST_PLUGIN_FEATURE_CAST(factory.get()));
++#if USE(SUMMIT)
++        // The element's class names the factory it was first registered with for the life of the process, and does
++        // not hold a reference: gst_element_get_factory() of every later webkitwebsrc returned freed memory, which
++        // crashed when something had used it again (#774). Main thread only, as the caller.
++        static NeverDestroyed<GRefPtr<GstElementFactory>> classFactory;
++        if (!classFactory.get())
++            classFactory.get() = factory;
++#endif
++    }
+     gst_element_register(nullptr, "webkitwebsrc", GST_RANK_PRIMARY + 100, WEBKIT_TYPE_WEB_SRC);
+ }
+ 
 diff --git a/Source/WebCore/platform/graphics/haiku/AffineTransformHaiku.cpp b/Source/WebCore/platform/graphics/haiku/AffineTransformHaiku.cpp
 new file mode 100644
 index 0000000000000000000000000000000000000000..a44519f5a93c601024b885f451e3502892c6514b
