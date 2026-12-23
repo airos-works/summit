@@ -308,7 +308,12 @@ void PreferencesWindow::place()
     rowRects.assign(list.size(), {});
     auto defer = BeginDeferWindowPos(int(controls.size()));
     auto move = [&](HWND control, int x, int y, int w, int h) {
-        if (control) defer = DeferWindowPos(defer, control, nullptr, x, y - offset, std::max(1, w), std::max(1, h), SWP_NOZORDER | SWP_NOACTIVATE);
+        if (!control) return;
+        // A label of another size wraps anew, so it does not keep its picture.
+        RECT was;
+        GetWindowRect(control, &was);
+        const bool same = was.right - was.left == std::max(1, w) && was.bottom - was.top == std::max(1, h);
+        defer = DeferWindowPos(defer, control, nullptr, x, y - offset, std::max(1, w), std::max(1, h), SWP_NOZORDER | SWP_NOACTIVATE | (same ? 0 : SWP_NOCOPYBITS));
     };
     int y = px(74);
     bool open = false;
@@ -607,7 +612,7 @@ void PreferencesWindow::refresh()
     if (before == after && !controls.empty()) {
         fill();
         place();
-        RedrawWindow(panel, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE);
+        RedrawWindow(panel, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
         return;
     }
     // Another set of rows: the focus stays on the same one.
