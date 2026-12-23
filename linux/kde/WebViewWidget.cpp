@@ -398,6 +398,10 @@ void WebViewWidget::paintGL()
     m_blitter.bind();
     const QRect page = pageRect();
     QRectF pageInPixels(page.x() * ratio, page.y() * ratio, page.width() * ratio, page.height() * ratio);
+    // The page got taller or lower and its new frame is not here yet (#732):
+    // the last one stays where it is, from the top, and is not stretched.
+    if (std::abs(wpe_buffer_get_width(m_current) - pageInPixels.width()) <= 1)
+        pageInPixels.setHeight(wpe_buffer_get_height(m_current));
     QMatrix4x4 target = QOpenGLTextureBlitter::targetTransform(pageInPixels, QRect(QPoint(0, 0), viewport));
     m_blitter.blit(texture, target, QOpenGLTextureBlitter::OriginTopLeft);
     m_blitter.release();
