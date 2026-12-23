@@ -171,15 +171,26 @@ void Window::sendGroup(int64_t id, Window& target, int index)
     for (const auto& each : fGroups)
         if (const auto path = groups::Path(coreGroups(), each.id); std::find(path.begin(), path.end(), id) != path.end())
             taken.push_back(each);
-    std::vector<std::pair<Tab*, int64_t>> tabs;
-    for (Tab* tab : tabsInGroup(id))
-        tabs.push_back({ tab, tab->fGroup });
+    struct Place {
+        Tab* tab;
+        Tab* next; // the one after it in the group
+        int64_t inside;
+    };
+    std::vector<Place> tabs;
+    for (Tab* tab : tabsInGroup(id)) {
+        if (!tabs.empty())
+            tabs.back().next = tab;
+        tabs.push_back({ tab, nullptr, tab->fGroup });
+    }
+    // The one shown last: taken earlier, this window would show, and load,
+    // the others one after the other.
+    std::stable_partition(tabs.begin(), tabs.end(), [&](const Place& place) { return place.tab != fSelected; });
     Browser& browser = *fBrowser;
     // This window may close with its last tab: only target's from here.
     target.fGroupsBusy = true;
     bool any = false;
-    for (const auto& [tab, inside] : tabs)
-        if (browser.transferTab(*tab, target, target.fTabs.size())) {
+    for (const auto& [tab, next, inside] : tabs)
+        if (browser.transferTab(*tab, target, (next ? target.indexOf(*next) : std::nullopt).value_or(target.fTabs.size()))) {
             tab->fGroup = inside;
             any = true;
         }

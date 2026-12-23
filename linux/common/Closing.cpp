@@ -126,6 +126,7 @@ void Browser::closeGroupAsking(Window& window, int64_t group)
     state.tabs = size_t(std::count_if(window.tabs().begin(), window.tabs().end(), [&](const auto& tab) { return window.inGroup(*tab, group); }));
     if (const auto* found = window.group(group))
         state.group = found->title;
+    state.undoesTabs = true;
     auto close = [this, id = window.id(), group] {
         for (const auto& window : fWindows) {
             if (window->id() == id) {

@@ -9,7 +9,7 @@ std::optional<CloseQuestion> AskBeforeClosing(Closing closing, const ClosingStat
     case Closing::Group:
         if (!profile.closeWarnings.group || state.tabs < 2) return std::nullopt;
         return CloseQuestion { state.group.empty() ? "Close this group and its " + tabs + "?" : "Close \xE2\x80\x9C" + state.group + "\xE2\x80\x9D and its " + tabs + "?",
-            "Reopen Closed Tab brings them back.", "Close Group" };
+            state.undoesTabs ? "Undo Tab Change brings it back." : "Reopen Closed Tab brings them back.", "Close Group" };
     case Closing::Window:
         if (!profile.closeWarnings.window || state.tabs < 2) return std::nullopt;
         // The last window's tabs come back at the next start.
