@@ -41399,7 +41399,7 @@ index 02b7e08be26021d346c42ff30292e1c29f587dc3..2dcee2f3143d237de0aeca8d20dcbc90
  }
  
 diff --git a/Source/WebCore/html/canvas/WebGLRenderingContextBase.cpp b/Source/WebCore/html/canvas/WebGLRenderingContextBase.cpp
-index 16ea026892e462abaca9a7f4e333d18930069c3d..c2b6636e7b64210a3e545777d47ed4c96a4d40a6 100644
+index 16ea026892e462abaca9a7f4e333d18930069c3d..39c1da1326ad3b985e455c5b2238043e61b4ad3e 100644
 --- a/Source/WebCore/html/canvas/WebGLRenderingContextBase.cpp
 +++ b/Source/WebCore/html/canvas/WebGLRenderingContextBase.cpp
 @@ -26,12 +26,23 @@
@@ -41583,7 +41583,7 @@ index 16ea026892e462abaca9a7f4e333d18930069c3d..c2b6636e7b64210a3e545777d47ed4c9
  void WebGLRenderingContextBase::readPixels(GCGLint x, GCGLint y, GCGLsizei width, GCGLsizei height, GCGLenum format, GCGLenum type, RefPtr<ArrayBufferView>&& maybePixels)
  {
      if (isContextLost())
-@@ -3209,11 +3326,79 @@ void WebGLRenderingContextBase::readPixels(GCGLint x, GCGLint y, GCGLsizei width
+@@ -3209,12 +3326,80 @@ void WebGLRenderingContextBase::readPixels(GCGLint x, GCGLint y, GCGLsizei width
              return;
          clearIfComposited(CallerTypeOther);
      }
@@ -41636,8 +41636,8 @@ index 16ea026892e462abaca9a7f4e333d18930069c3d..c2b6636e7b64210a3e545777d47ed4c9
 +        return salt;
 +    m_exemptReadbackPixels += pixels;
 +    return std::nullopt;
-+}
-+
+ }
+ 
 +ReadbackElement WebGLRenderingContextBase::readbackElementForType(GCGLenum type)
 +{
 +    switch (type) {
@@ -41658,11 +41658,12 @@ index 16ea026892e462abaca9a7f4e333d18930069c3d..c2b6636e7b64210a3e545777d47ed4c9
 +    default:
 +        return ReadbackElement::Int;
 +    }
- }
++}
 +#endif
- 
++
  void WebGLRenderingContextBase::renderbufferStorage(GCGLenum target, GCGLenum internalformat, GCGLsizei width, GCGLsizei height)
  {
+     auto functionName = "renderbufferStorage"_s;
 @@ -4652,6 +4837,16 @@ RefPtr<NativeImage> WebGLRenderingContextBase::drawImageIntoBuffer(const Drawabl
  
  RefPtr<NativeImage> WebGLRenderingContextBase::videoFrameToNativeImage(HTMLVideoElement& video, ASCIILiteral functionName)
@@ -41715,7 +41716,23 @@ index 16ea026892e462abaca9a7f4e333d18930069c3d..c2b6636e7b64210a3e545777d47ed4c9
      return protect(graphicsContextGL())->layerContentsDisplayDelegate();
  }
  
-@@ -6203,6 +6421,30 @@ Lock& WebGLRenderingContextBase::objectGraphLock()
+@@ -5802,6 +6020,15 @@ void WebGLRenderingContextBase::maybeRestoreContext()
+         return;
+ 
+     if (auto context = graphicsClient->createGraphicsContextGL(resolveGraphicsContextGLAttributes(m_creationAttributes, isWebGL2(), *scriptExecutionContext))) {
++#if USE(SUMMIT) && USE(COORDINATED_GRAPHICS) && USE(SKIA)
++        // The page may draw before the new context's contents are a layer's, and only once: without the compositor's
++        // GrContext that picture was dropped, and the canvas stayed empty (#852).
++        if (m_context) {
++            RefPtr delegate = context->layerContentsDisplayDelegate();
++            if (RefPtr oldDelegate = m_context->layerContentsDisplayDelegate(); oldDelegate && delegate)
++                delegate->setThreadSafeGrContext(oldDelegate->threadSafeGrContext());
++        }
++#endif
+         bool initialized = initializeNewContext(context.releaseNonNull());
+         updateMemoryCost();
+         if (initialized) {
+@@ -6203,6 +6430,30 @@ Lock& WebGLRenderingContextBase::objectGraphLock()
      return m_objectGraphLock;
  }
  
@@ -41746,7 +41763,7 @@ index 16ea026892e462abaca9a7f4e333d18930069c3d..c2b6636e7b64210a3e545777d47ed4c9
  void WebGLRenderingContextBase::prepareForDisplay()
  {
      if (!m_context || !m_compositingResultsNeedUpdating)
-@@ -6216,6 +6458,7 @@ void WebGLRenderingContextBase::prepareForDisplay()
+@@ -6216,6 +6467,7 @@ void WebGLRenderingContextBase::prepareForDisplay()
      m_defaultFramebuffer->markAllUnpreservedBuffersDirty();
  
      m_compositingResultsNeedUpdating = false;
@@ -58615,6 +58632,24 @@ index 8e8aaa1fce254dbf3a14bcefce9e0558c7d8e09d..a0c6087659abb9ce7e2c02df4ad37c3e
  
  namespace WTF {
  class CachedTextBreakIterator;
+diff --git a/Source/WebCore/platform/graphics/DMABufBuffer.cpp b/Source/WebCore/platform/graphics/DMABufBuffer.cpp
+index 7e9870b5676850cb5897578cc397de13879d330d..3210f3ce043c5a278ba79c0d6640093dae7e4b0c 100644
+--- a/Source/WebCore/platform/graphics/DMABufBuffer.cpp
++++ b/Source/WebCore/platform/graphics/DMABufBuffer.cpp
+@@ -326,6 +326,13 @@ Vector<uint32_t, 4> DMABufBuffer::allPlaneFormats(uint32_t fourcc)
+ 
+ bool DMABufBuffer::importIfNeeded()
+ {
++#if USE(SUMMIT) && PLATFORM(WPE)
++    // Imported with a context that is lost now: imported again with the new one (#852).
++    if (m_importedTextures.containsIf([](auto& texture) { return texture && texture->hasLostContextHaiku(); })) {
++        m_importedTextures.clear();
++        m_importedBackendTextures.clear();
++    }
++#endif
+     if (!m_importedTextures.isEmpty())
+         return true;
+ 
 diff --git a/Source/WebCore/platform/graphics/Damage.h b/Source/WebCore/platform/graphics/Damage.h
 index 9ab5f970eaa61405101fa7c605fa61a4725b72d0..963cf68ac032f857a0cf60393cbeb14e0b190cec 100644
 --- a/Source/WebCore/platform/graphics/Damage.h
@@ -61368,7 +61403,7 @@ index d1b30c341986ff4c10148a37ffce55a84219aa9e..faa4a86ba53321060d2b6a22ed055ff2
  #if PLATFORM(COCOA)
      // The EGL_PLATFORM_ANGLE_DISPLAY_KEY_ANGLE of m_displayObj.
 diff --git a/Source/WebCore/platform/graphics/angle/PlatformDisplayANGLE.cpp b/Source/WebCore/platform/graphics/angle/PlatformDisplayANGLE.cpp
-index 100e61c99fcc079ca9b363aab12482437ef928c7..66ab4a4f36f98295ce98d9c98f19184359790739 100644
+index 100e61c99fcc079ca9b363aab12482437ef928c7..81e375609c720ff5b5368222600ee9d91c648987 100644
 --- a/Source/WebCore/platform/graphics/angle/PlatformDisplayANGLE.cpp
 +++ b/Source/WebCore/platform/graphics/angle/PlatformDisplayANGLE.cpp
 @@ -52,12 +52,21 @@ EGLDisplay PlatformDisplay::angleEGLDisplay() const
@@ -61410,11 +61445,17 @@ index 100e61c99fcc079ca9b363aab12482437ef928c7..66ab4a4f36f98295ce98d9c98f191843
      if (!sharingContext)
          return EGL_NO_CONTEXT;
  
-@@ -95,13 +103,20 @@ EGLContext PlatformDisplay::angleSharingGLContext()
+@@ -95,13 +103,26 @@ EGLContext PlatformDisplay::angleSharingGLContext()
          return EGL_NO_CONTEXT;
  
      GLContext::ScopedGLContextCurrent scopedCurrent(*sharingContext);
 -    EGLint contextAttributes[] = {
++#if USE(SUMMIT)
++    // Lost, or current on another thread at this moment. ANGLE takes the current context, and with none it ends the
++    // process (a std::string of glGetString()'s null pointer, #852). WebGL tries again later.
++    if (constexpr bool ofThisContext = true; !sharingContext->resourceState().canDeleteResources(ofThisContext))
++        return EGL_NO_CONTEXT;
++#endif
 +    Vector<EGLint> contextAttributes {
          EGL_CONTEXT_CLIENT_VERSION, 2,
          EGL_EXTERNAL_CONTEXT_ANGLE, EGL_TRUE,
@@ -61677,10 +61718,21 @@ index 361f7658dcb2872e1048d43a9e945668e42b5cb4..d70868d504c1ee71c61b6e353551d8a5
      IntRect m_contentsRect;
      IntRect m_visibleRect;
 diff --git a/Source/WebCore/platform/graphics/coordinated/CoordinatedPlatformLayer.cpp b/Source/WebCore/platform/graphics/coordinated/CoordinatedPlatformLayer.cpp
-index 0b08a6cd861c45b241c7548b277298068cd4002c..7efe4e26f5542f1f2272f6dd7bb32e2da5cab7f3 100644
+index 0b08a6cd861c45b241c7548b277298068cd4002c..a5617cc5b2c0a477233e24ca78ffdefbc334859a 100644
 --- a/Source/WebCore/platform/graphics/coordinated/CoordinatedPlatformLayer.cpp
 +++ b/Source/WebCore/platform/graphics/coordinated/CoordinatedPlatformLayer.cpp
-@@ -39,6 +39,10 @@
+@@ -30,15 +30,21 @@
+ #include "CoordinatedAnimatedBackingStoreClient.h"
+ #include "CoordinatedImageBackingStore.h"
+ #include "CoordinatedPlatformLayerBuffer.h"
++#include "CoordinatedPlatformLayerBufferDMABuf.h"
+ #include "CoordinatedPlatformLayerBufferHolePunch.h"
+ #include "CoordinatedPlatformLayerBufferVideo.h"
+ #include "CoordinatedTileBuffer.h"
+ #include "CoordinatedTileManager.h"
++#include "GLContext.h"
+ #include "GraphicsContext.h"
+ #include "GraphicsLayerCoordinated.h"
  #include "NativeImage.h"
  #include "SkiaCompositingLayer.h"
  #include <wtf/MainThread.h>
@@ -61691,21 +61743,18 @@ index 0b08a6cd861c45b241c7548b277298068cd4002c..7efe4e26f5542f1f2272f6dd7bb32e2d
  
  namespace WebCore {
  
-@@ -141,6 +145,67 @@ void CoordinatedPlatformLayer::invalidateTarget()
+@@ -129,6 +135,37 @@ void CoordinatedPlatformLayer::invalidateTarget()
+         if (!m_videoContents.buffer.has_value())
+             m_videoContents.buffer = m_target->takeContentsBuffer();
      }
- }
- 
-+#if USE(SUMMIT)
-+void CoordinatedPlatformLayer::releaseTargetWhileHiddenHaiku()
-+{
-+    ASSERT(!isMainThread());
-+    if (m_target) {
++#if USE(SUMMIT) && PLATFORM(WPE) && USE(GBM)
++    // The picture of a WebGL that may not draw again: resetBackingStoreAfterContextLossHaiku() takes it over (#852).
++    if (auto state = GLContext::currentState(); m_target && state && state->isLost() && is<CoordinatedPlatformLayerBufferDMABuf>(m_target->contentsBuffer())) {
 +        Locker locker { m_videoContents.lock };
-+        if (!m_videoContents.buffer.has_value()) {
-+            if (auto buffer = m_target->takeContentsBuffer())
-+                m_videoContents.buffer = WTF::move(buffer);
-+        }
++        if (!m_videoContents.buffer.has_value())
++            m_videoContents.buffer = m_target->takeContentsBuffer();
 +    }
++#endif
 +
 +    {
 +        Locker locker { m_committedRenderingUpdatesLock };
@@ -61718,6 +61767,24 @@ index 0b08a6cd861c45b241c7548b277298068cd4002c..7efe4e26f5542f1f2272f6dd7bb32e2d
 +    }
 +}
 +
++#if USE(SUMMIT)
++void CoordinatedPlatformLayer::releaseTargetWhileHiddenHaiku()
++{
++    ASSERT(!isMainThread());
++    if (m_target) {
++        Locker locker { m_videoContents.lock };
++        if (!m_videoContents.buffer.has_value()) {
++            if (auto buffer = m_target->takeContentsBuffer())
++                m_videoContents.buffer = WTF::move(buffer);
++        }
++    }
+ 
+     {
+         Locker locker { m_committedRenderingUpdatesLock };
+@@ -141,6 +178,62 @@ void CoordinatedPlatformLayer::invalidateTarget()
+     }
+ }
+ 
 +void CoordinatedPlatformLayer::resetBackingStoreAfterContextLossHaiku()
 +{
 +    assertIsMainThread();
@@ -61734,6 +61801,24 @@ index 0b08a6cd861c45b241c7548b277298068cd4002c..7efe4e26f5542f1f2272f6dd7bb32e2d
 +        Locker locker { m_threadSafeGrContextLock };
 +        m_threadSafeGrContext = m_client ? m_client->tileManager().threadSafeGrContext() : nullptr;
 +    }
++#if USE(SUMMIT) && PLATFORM(WPE) && USE(GBM)
++    // Memory of no context, so shown again: with an image for the new one.
++    auto grContext = threadSafeGrContext();
++    if (auto* buffer = dynamicDowncast<CoordinatedPlatformLayerBufferDMABuf>(m_contentsBuffer.get()))
++        m_contentsBuffer = buffer->createForContextSummit(grContext);
++    {
++        Locker locker { m_videoContents.lock };
++        if (m_videoContents.buffer.has_value()) {
++            if (auto* buffer = dynamicDowncast<CoordinatedPlatformLayerBufferDMABuf>(m_videoContents.buffer->get())) {
++                auto newBuffer = buffer->createForContextSummit(grContext);
++                if (m_contentsBuffer || !newBuffer)
++                    m_videoContents.buffer = std::nullopt;
++                else
++                    m_videoContents.buffer = std::unique_ptr<CoordinatedPlatformLayerBuffer> { WTF::move(newBuffer) };
++            }
++        }
++    }
++#endif
 +    if (auto* owner = this->owner())
 +        owner->didReplaceGraphicsContextSummit();
 +    // An image uploaded for the lost context: setContentsImage() asks the client for one uploaded again.
@@ -61759,7 +61844,7 @@ index 0b08a6cd861c45b241c7548b277298068cd4002c..7efe4e26f5542f1f2272f6dd7bb32e2d
  void CoordinatedPlatformLayer::invalidateClient()
  {
      ASSERT(isMainThread());
-@@ -373,6 +438,19 @@ void CoordinatedPlatformLayer::setTransformedVisibleAndCoverageRects(const IntRe
+@@ -373,6 +466,19 @@ void CoordinatedPlatformLayer::setTransformedVisibleAndCoverageRects(const IntRe
      setNeedsTilesUpdate(true);
  }
  
@@ -61779,7 +61864,7 @@ index 0b08a6cd861c45b241c7548b277298068cd4002c..7efe4e26f5542f1f2272f6dd7bb32e2d
  #if ENABLE(SCROLLING_THREAD)
  void CoordinatedPlatformLayer::setScrollingNodeID(std::optional<ScrollingNodeID> nodeID)
  {
-@@ -553,8 +631,13 @@ void CoordinatedPlatformLayer::setContentsBuffer(std::unique_ptr<CoordinatedPlat
+@@ -553,8 +659,13 @@ void CoordinatedPlatformLayer::setContentsBuffer(std::unique_ptr<CoordinatedPlat
  
      if (dirtyRegion)
          addDamage(WTF::move(*dirtyRegion));
@@ -61793,7 +61878,7 @@ index 0b08a6cd861c45b241c7548b277298068cd4002c..7efe4e26f5542f1f2272f6dd7bb32e2d
  }
  
  void CoordinatedPlatformLayer::setScrollbarContentsBuffer(std::unique_ptr<CoordinatedPlatformLayerBuffer>&& buffer, const FloatRect& rect)
-@@ -610,6 +693,25 @@ void CoordinatedPlatformLayer::discardVideoContentsBuffer()
+@@ -610,6 +721,25 @@ void CoordinatedPlatformLayer::discardVideoContentsBuffer()
      m_videoContents.buffer = std::nullopt;
  }
  
@@ -61819,7 +61904,7 @@ index 0b08a6cd861c45b241c7548b277298068cd4002c..7efe4e26f5542f1f2272f6dd7bb32e2d
  void CoordinatedPlatformLayer::setOffscreenCanvasContentsBuffer(std::unique_ptr<CoordinatedPlatformLayerBuffer>&& buffer, PlaceholderFrameIdentifier frame, const std::optional<IntRect>& dirtyRect)
  {
      ASSERT(buffer);
-@@ -749,6 +851,31 @@ void CoordinatedPlatformLayer::addDamage(Damage&& damage)
+@@ -749,6 +879,31 @@ void CoordinatedPlatformLayer::addDamage(Damage&& damage)
      addPendingChange(Change::Damage);
  }
  
@@ -61851,7 +61936,7 @@ index 0b08a6cd861c45b241c7548b277298068cd4002c..7efe4e26f5542f1f2272f6dd7bb32e2d
  void CoordinatedPlatformLayer::damageWholeLayer()
  {
      // An empty Damage rejects everything added to it later, so it must never become the layer's damage.
-@@ -971,6 +1098,23 @@ void CoordinatedPlatformLayer::updateBackingStore()
+@@ -971,6 +1126,23 @@ void CoordinatedPlatformLayer::updateBackingStore()
      if (!m_owner || !m_backingStoreProxy || (m_dirtyRegion.isEmpty() && !m_needsTilesUpdate))
          return;
  
@@ -61875,7 +61960,7 @@ index 0b08a6cd861c45b241c7548b277298068cd4002c..7efe4e26f5542f1f2272f6dd7bb32e2d
      bool shouldCreateDestroyTiles = m_needsTilesUpdate;
      auto tilesUpdate = m_backingStoreProxy->updateIfNeeded(m_transformedVisibleRect, m_transformedCoverageRect, sizeOnMainThread(), m_visibleRect, m_contentsScale, m_contentsOpaque, m_scrollDirection, shouldCreateDestroyTiles, m_dirtyRegion, *this);
      m_dirtyRegion.clear();
-@@ -1310,6 +1454,10 @@ void CoordinatedPlatformLayer::flushCompositingStateProperties(const OptionSet<C
+@@ -1310,6 +1482,10 @@ void CoordinatedPlatformLayer::flushCompositingStateProperties(const OptionSet<C
      auto& layer = ensureTarget();
      for (auto& properties : propertiesList) {
          const auto& changes = properties.changes;
@@ -61886,7 +61971,7 @@ index 0b08a6cd861c45b241c7548b277298068cd4002c..7efe4e26f5542f1f2272f6dd7bb32e2d
          if (changes.contains(Change::Position)) {
              Locker locker { m_scrollingPosition.lock };
              bool scrollingIsNewer = isScrollingPositionNewer(properties.positionScrollingSequence);
-@@ -1458,9 +1606,26 @@ void CoordinatedPlatformLayer::flushCompositingStateVideoContents(const OptionSe
+@@ -1458,9 +1634,26 @@ void CoordinatedPlatformLayer::flushCompositingStateVideoContents(const OptionSe
      auto& layer = ensureTarget();
  
      auto buffer = std::exchange(m_videoContents.buffer, std::nullopt);
@@ -62203,6 +62288,55 @@ index 59bc88e664dc286b8a2c2fbb6b4cfd5d6acc9f2d..18af66c720f26d37863312fee32c2447
  };
  
  } // namespace WebCore
+diff --git a/Source/WebCore/platform/graphics/coordinated/CoordinatedPlatformLayerBufferDMABuf.cpp b/Source/WebCore/platform/graphics/coordinated/CoordinatedPlatformLayerBufferDMABuf.cpp
+index d5185568dda579b5b2e5c06ca97ef3bf7168eb37..a11277a11d0a77f75be3dff2f8b0962ad715e400 100644
+--- a/Source/WebCore/platform/graphics/coordinated/CoordinatedPlatformLayerBufferDMABuf.cpp
++++ b/Source/WebCore/platform/graphics/coordinated/CoordinatedPlatformLayerBufferDMABuf.cpp
+@@ -62,8 +62,18 @@ CoordinatedPlatformLayerBufferDMABuf::CoordinatedPlatformLayerBufferDMABuf(Ref<D
+ 
+ CoordinatedPlatformLayerBufferDMABuf::~CoordinatedPlatformLayerBufferDMABuf() = default;
+ 
++#if USE(SUMMIT) && PLATFORM(WPE)
++std::unique_ptr<CoordinatedPlatformLayerBufferDMABuf> CoordinatedPlatformLayerBufferDMABuf::createForContextSummit(const sk_sp<GrContextThreadSafeProxy>& threadSafeGrContext) const
++{
++    return create(m_dmabuf.copyRef(), m_alphaMode, m_originSummit, std::unique_ptr<GLFence> { }, threadSafeGrContext);
++}
++#endif
++
+ void CoordinatedPlatformLayerBufferDMABuf::initializeSkiaImage(const sk_sp<GrContextThreadSafeProxy>& threadSafeGrContext, Origin origin, std::unique_ptr<GLFence>&& fence, UnixFileDescriptor&& fenceFD)
+ {
++#if USE(SUMMIT) && PLATFORM(WPE)
++    m_originSummit = origin;
++#endif
+     m_image = m_dmabuf->createPromiseImage(threadSafeGrContext, kRGBA_8888_SkColorType, toSkiaAlphaType(m_alphaMode), toSkiaOrigin(origin), WTF::move(fence), WTF::move(fenceFD));
+ }
+ 
+diff --git a/Source/WebCore/platform/graphics/coordinated/CoordinatedPlatformLayerBufferDMABuf.h b/Source/WebCore/platform/graphics/coordinated/CoordinatedPlatformLayerBufferDMABuf.h
+index eb324465a8eb8cbea61ea4ee1eb75ee176b55d4c..d783a97ea78a48cadae983b3fabeb678cd74eef9 100644
+--- a/Source/WebCore/platform/graphics/coordinated/CoordinatedPlatformLayerBufferDMABuf.h
++++ b/Source/WebCore/platform/graphics/coordinated/CoordinatedPlatformLayerBufferDMABuf.h
+@@ -46,6 +46,11 @@ public:
+     CoordinatedPlatformLayerBufferDMABuf(Ref<DMABufBuffer>&&, AlphaMode, Origin, WTF::UnixFileDescriptor&&, const sk_sp<GrContextThreadSafeProxy>&);
+     virtual ~CoordinatedPlatformLayerBufferDMABuf();
+ 
++#if USE(SUMMIT) && PLATFORM(WPE)
++    // The same picture for another GL context: the memory is of none (#852).
++    std::unique_ptr<CoordinatedPlatformLayerBufferDMABuf> createForContextSummit(const sk_sp<GrContextThreadSafeProxy>&) const;
++#endif
++
+ private:
+     void initializeSkiaImage(const sk_sp<GrContextThreadSafeProxy>&, Origin, std::unique_ptr<GLFence>&&, WTF::UnixFileDescriptor&&);
+     sk_sp<SkImage> skiaImage() override { return m_image; }
+@@ -54,6 +59,9 @@ private:
+ 
+     const Ref<DMABufBuffer> m_dmabuf;
+     sk_sp<SkImage> m_image;
++#if USE(SUMMIT) && PLATFORM(WPE)
++    Origin m_originSummit { Origin::TopLeft };
++#endif
+ };
+ 
+ } // namespace WebCore
 diff --git a/Source/WebCore/platform/graphics/coordinated/CoordinatedPlatformLayerBufferProxy.cpp b/Source/WebCore/platform/graphics/coordinated/CoordinatedPlatformLayerBufferProxy.cpp
 index f4fdb67d0f05d1507e184c81c5e670e0eecd54c3..d6da9faf1d069a2818eb54aeb4de89c0fc98c35f 100644
 --- a/Source/WebCore/platform/graphics/coordinated/CoordinatedPlatformLayerBufferProxy.cpp
@@ -62380,7 +62514,7 @@ index f4fdb67d0f05d1507e184c81c5e670e0eecd54c3..d6da9faf1d069a2818eb54aeb4de89c0
  void CoordinatedPlatformLayerBufferProxy::dropCurrentBufferWhilePreservingTexture(ShouldWait shouldWait)
  {
 diff --git a/Source/WebCore/platform/graphics/coordinated/CoordinatedPlatformLayerBufferProxy.h b/Source/WebCore/platform/graphics/coordinated/CoordinatedPlatformLayerBufferProxy.h
-index 5a8ba4343656341d6d843c9053c12fe8ade4865d..cd1643a0f7a778dc67c0f9a9f32eb3767830369e 100644
+index 5a8ba4343656341d6d843c9053c12fe8ade4865d..0515c81595518b9c7ed3b42ae03bca5522560f97 100644
 --- a/Source/WebCore/platform/graphics/coordinated/CoordinatedPlatformLayerBufferProxy.h
 +++ b/Source/WebCore/platform/graphics/coordinated/CoordinatedPlatformLayerBufferProxy.h
 @@ -26,10 +26,14 @@
@@ -62398,7 +62532,7 @@ index 5a8ba4343656341d6d843c9053c12fe8ade4865d..cd1643a0f7a778dc67c0f9a9f32eb376
  
  #if !USE(TEXTURE_MAPPER)
  WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_BEGIN
-@@ -49,11 +53,40 @@ public:
+@@ -49,16 +53,50 @@ public:
      ~CoordinatedPlatformLayerBufferProxy();
  
      void invalidate();
@@ -62439,7 +62573,17 @@ index 5a8ba4343656341d6d843c9053c12fe8ade4865d..cd1643a0f7a778dc67c0f9a9f32eb376
  
  #if ENABLE(VIDEO) && USE(GSTREAMER_GL)
      enum class ShouldWait : bool { No, Yes };
-@@ -68,6 +101,15 @@ private:
+     void dropCurrentBufferWhilePreservingTexture(ShouldWait);
+ #endif
++#if USE(SUMMIT) && PLATFORM(WPE) && ENABLE(VIDEO) && USE(GSTREAMER_GL) && !OS(ANDROID)
++    // The compositor lost its GL context and the frame it showed: a paused video gives it again (#852).
++    void setContextReplacedHandlerSummit(Function<void()>&& handler) { assertIsMainThread(); m_contextReplacedHandlerSummit = WTF::move(handler); }
++    void didReplaceGraphicsContextSummit() { assertIsMainThread(); if (m_contextReplacedHandlerSummit) m_contextReplacedHandlerSummit(); }
++#endif
+ 
+ #if !USE(TEXTURE_MAPPER)
+     sk_sp<GrContextThreadSafeProxy> threadSafeGrContext() const;
+@@ -68,10 +106,22 @@ private:
      explicit CoordinatedPlatformLayerBufferProxy(Ref<CoordinatedPlatformLayer>&&);
  
      RefPtr<CoordinatedPlatformLayer> m_layer;
@@ -62455,6 +62599,13 @@ index 5a8ba4343656341d6d843c9053c12fe8ade4865d..cd1643a0f7a778dc67c0f9a9f32eb376
      std::unique_ptr<CoordinatedPlatformLayerBuffer> m_pendingBuffer WTF_GUARDED_BY_CAPABILITY(mainThread);
  #if ENABLE(VIDEO) && USE(GSTREAMER)
      RefPtr<RunLoop> m_compositingRunLoop;
+ #endif
++#if USE(SUMMIT) && PLATFORM(WPE) && ENABLE(VIDEO) && USE(GSTREAMER_GL) && !OS(ANDROID)
++    Function<void()> m_contextReplacedHandlerSummit WTF_GUARDED_BY_CAPABILITY(mainThread);
++#endif
+ };
+ 
+ } // namespace WebCore
 diff --git a/Source/WebCore/platform/graphics/coordinated/CoordinatedPlatformLayerBufferSkiaDeferredImage.cpp b/Source/WebCore/platform/graphics/coordinated/CoordinatedPlatformLayerBufferSkiaDeferredImage.cpp
 index f8a5f32c0dc82631984b877ea6c6a54453376729..1c8b15dec4b2d5c3838fd813cb5f73d9388ca537 100644
 --- a/Source/WebCore/platform/graphics/coordinated/CoordinatedPlatformLayerBufferSkiaDeferredImage.cpp
@@ -63245,13 +63396,15 @@ index 694cea06728318f308c8df8f697cba557e8f8ff9..78d7682da3fc94da6f95b5391667444d
      // Keep the worker pool as last member to ensure it's destroyed first.
      const Ref<WorkerPool> m_paintingWorkerPool;
 diff --git a/Source/WebCore/platform/graphics/coordinated/GraphicsContextGLCoordinated.cpp b/Source/WebCore/platform/graphics/coordinated/GraphicsContextGLCoordinated.cpp
-index 15e8fa0cbc2323fc1b889e81f64f7e58277c4d77..ebc10595f3201b616682f949941f706a7d41bf49 100644
+index 15e8fa0cbc2323fc1b889e81f64f7e58277c4d77..347e3db93d97a7882351b60cb645c01f36a6487c 100644
 --- a/Source/WebCore/platform/graphics/coordinated/GraphicsContextGLCoordinated.cpp
 +++ b/Source/WebCore/platform/graphics/coordinated/GraphicsContextGLCoordinated.cpp
-@@ -32,6 +32,15 @@
+@@ -32,6 +32,17 @@
  #include "GraphicsLayerContentsDisplayDelegateCoordinated.h"
  #include "PixelBuffer.h"
  #include "PlatformDisplay.h"
++#include <wtf/HashSet.h>
++#include <wtf/NeverDestroyed.h>
 +#if USE(SUMMIT) && OS(ANDROID) && ENABLE(GPU_PROCESS)
 +#include "ShareableBitmap.h"
 +#endif
@@ -63264,7 +63417,43 @@ index 15e8fa0cbc2323fc1b889e81f64f7e58277c4d77..ebc10595f3201b616682f949941f706a
  
  #if USE(TEXTURE_MAPPER)
  #include "CoordinatedPlatformLayerBufferRGB.h"
-@@ -61,6 +70,10 @@ GraphicsContextGLCoordinated::~GraphicsContextGLCoordinated()
+@@ -50,17 +61,46 @@ RefPtr<GraphicsContextGLCoordinated> GraphicsContextGLCoordinated::create(Graphi
+     return context;
+ }
+ 
++#if USE(SUMMIT) && !USE(TEXTURE_MAPPER)
++static HashSet<GraphicsContextGLCoordinated*>& mainThreadContextsSummit()
++{
++    ASSERT(isMainThread());
++    static NeverDestroyed<HashSet<GraphicsContextGLCoordinated*>> contexts;
++    return contexts;
++}
++
++void GraphicsContextGLCoordinated::noticeLostContextsSummit()
++{
++    // makeContextCurrent() tells the page, later, by a timer: nothing is destroyed here.
++    for (auto* context : copyToVector(mainThreadContextsSummit()))
++        context->makeContextCurrent();
++}
++#endif
++
+ GraphicsContextGLCoordinated::GraphicsContextGLCoordinated(GraphicsContextGLAttributes&& attributes)
+     : GraphicsContextGLEGL(WTF::move(attributes))
+ {
++#if USE(SUMMIT) && !USE(TEXTURE_MAPPER)
++    // Android's are on WebGL's thread (#405), and learn of it at the next call.
++    if (isMainThread())
++        mainThreadContextsSummit().add(this);
++#endif
+     m_layerContentsDisplayDelegate = GraphicsLayerContentsDisplayDelegateCoordinated::create();
+ }
+ 
+ GraphicsContextGLCoordinated::~GraphicsContextGLCoordinated()
+ {
++#if USE(SUMMIT) && !USE(TEXTURE_MAPPER)
++    if (isMainThread())
++        mainThreadContextsSummit().remove(this);
++#endif
      if (!makeContextCurrent())
          return;
  
@@ -63275,7 +63464,7 @@ index 15e8fa0cbc2323fc1b889e81f64f7e58277c4d77..ebc10595f3201b616682f949941f706a
      while (!m_obsoleteDrawingBuffers.isEmpty()) {
          auto buffer = m_obsoleteDrawingBuffers.takeLast();
          destroyDrawingBuffer(buffer);
-@@ -151,6 +164,10 @@ void GraphicsContextGLCoordinated::destroyDrawingBuffer(DrawingBuffer& buffer) c
+@@ -151,6 +191,10 @@ void GraphicsContextGLCoordinated::destroyDrawingBuffer(DrawingBuffer& buffer) c
  void GraphicsContextGLCoordinated::freeDrawingBuffers()
  {
      freeObsoleteDrawingBuffers();
@@ -63286,7 +63475,7 @@ index 15e8fa0cbc2323fc1b889e81f64f7e58277c4d77..ebc10595f3201b616682f949941f706a
  
      for (auto& buffer : m_drawingBuffers) {
          if (buffer.isInUse())
-@@ -217,6 +234,14 @@ void GraphicsContextGLCoordinated::prepareForDisplay()
+@@ -217,6 +261,14 @@ void GraphicsContextGLCoordinated::prepareForDisplay()
  
      attachDrawingBufferTexture();
  
@@ -63301,7 +63490,7 @@ index 15e8fa0cbc2323fc1b889e81f64f7e58277c4d77..ebc10595f3201b616682f949941f706a
      auto& displayBuffer = this->displayBuffer();
      if (!displayBuffer)
          return;
-@@ -231,11 +256,149 @@ void GraphicsContextGLCoordinated::prepareForDisplay()
+@@ -231,11 +283,149 @@ void GraphicsContextGLCoordinated::prepareForDisplay()
      buffer = CoordinatedPlatformLayerBufferRGB::create(displayBuffer.textureWrapper()->id(), fboSize, flags, WTF::move(fence));
  #else
      auto alphaMode = contextAttributes().alpha ? CoordinatedPlatformLayerBuffer::AlphaMode::Premultiplied : CoordinatedPlatformLayerBuffer::AlphaMode::Opaque;
@@ -63452,7 +63641,7 @@ index 15e8fa0cbc2323fc1b889e81f64f7e58277c4d77..ebc10595f3201b616682f949941f706a
  {
      auto& displayBuffer = this->displayBuffer();
 diff --git a/Source/WebCore/platform/graphics/coordinated/GraphicsContextGLCoordinated.h b/Source/WebCore/platform/graphics/coordinated/GraphicsContextGLCoordinated.h
-index 3e5df642e31d76e2440cdda84a7b04dafabf1674..322faa54cafaa680b30a1d02fff972dea7dfe005 100644
+index 3e5df642e31d76e2440cdda84a7b04dafabf1674..60f1e5f1cbcc103e9649c0fc3b6891fa606650ca 100644
 --- a/Source/WebCore/platform/graphics/coordinated/GraphicsContextGLCoordinated.h
 +++ b/Source/WebCore/platform/graphics/coordinated/GraphicsContextGLCoordinated.h
 @@ -28,10 +28,18 @@
@@ -63474,10 +63663,15 @@ index 3e5df642e31d76e2440cdda84a7b04dafabf1674..322faa54cafaa680b30a1d02fff972de
  
  class GraphicsContextGLCoordinated : public GraphicsContextGLEGL {
  public:
-@@ -39,6 +47,24 @@ public:
+@@ -39,6 +47,29 @@ public:
      virtual ~GraphicsContextGLCoordinated();
  
      void prepareForDisplay() override;
++#if USE(SUMMIT) && !USE(TEXTURE_MAPPER)
++    // After the compositor replaced its lost GL context, on the main thread: the contexts that shared its textures learn
++    // of the loss, also those the page does not draw with again (#852).
++    WEBCORE_EXPORT static void noticeLostContextsSummit();
++#endif
 +#if USE(SUMMIT) && OS(ANDROID) && ENABLE(GPU_PROCESS)
 +    static constexpr uint8_t androidBufferCount = 3;
 +    WEBCORE_EXPORT bool copyDisplayBufferAndroid(uint8_t, std::optional<RefPtr<AHardwareBuffer>>&, UnixFileDescriptor&);
@@ -63499,7 +63693,7 @@ index 3e5df642e31d76e2440cdda84a7b04dafabf1674..322faa54cafaa680b30a1d02fff972de
  
  protected:
      explicit GraphicsContextGLCoordinated(GraphicsContextGLAttributes&&);
-@@ -84,6 +110,26 @@ private:
+@@ -84,6 +115,26 @@ private:
      std::array<DrawingBuffer, maxReusedDrawingBuffers> m_drawingBuffers;
      size_t m_currentDrawingBufferIndex { 0 };
      Vector<DrawingBuffer> m_obsoleteDrawingBuffers;
@@ -63526,7 +63720,7 @@ index 3e5df642e31d76e2440cdda84a7b04dafabf1674..322faa54cafaa680b30a1d02fff972de
  };
  
  class CoordinatedWebGLTextureWrapper final : public ThreadSafeRefCounted<CoordinatedWebGLTextureWrapper> {
-@@ -96,6 +142,17 @@ public:
+@@ -96,6 +147,17 @@ public:
      ~CoordinatedWebGLTextureWrapper() = default;
  
      GCGLuint id() const { return m_textureID; }
@@ -63544,7 +63738,7 @@ index 3e5df642e31d76e2440cdda84a7b04dafabf1674..322faa54cafaa680b30a1d02fff972de
  
  private:
      explicit CoordinatedWebGLTextureWrapper(GCGLuint textureID)
-@@ -104,6 +161,11 @@ private:
+@@ -104,6 +166,11 @@ private:
      }
  
      GCGLuint m_textureID { 0 };
@@ -63624,7 +63818,7 @@ index 430f9bb3c96c160997148ef1fbfdf0c1302f2aed..7a7dedcdc5f6d8545396258553a5a417
  
  } // namespace WebCore
 diff --git a/Source/WebCore/platform/graphics/coordinated/GraphicsLayerCoordinated.cpp b/Source/WebCore/platform/graphics/coordinated/GraphicsLayerCoordinated.cpp
-index 32e1fac40f79edd94694bad216c41860108d4df0..83248aa0f3f87cf94ecee570029239ed4cbd3140 100644
+index 32e1fac40f79edd94694bad216c41860108d4df0..b7376da0b2308875963ee7349bf00f6948953ef7 100644
 --- a/Source/WebCore/platform/graphics/coordinated/GraphicsLayerCoordinated.cpp
 +++ b/Source/WebCore/platform/graphics/coordinated/GraphicsLayerCoordinated.cpp
 @@ -42,10 +42,16 @@
@@ -63752,7 +63946,7 @@ index 32e1fac40f79edd94694bad216c41860108d4df0..83248aa0f3f87cf94ecee570029239ed
          m_contentsDisplayDelegate->setThreadSafeGrContext(m_platformLayer->threadSafeGrContext());
  #endif
          if (m_contentsBufferProxy) {
-@@ -456,6 +525,17 @@ void GraphicsLayerCoordinated::setContentsDisplayDelegate(RefPtr<GraphicsLayerCo
+@@ -456,6 +525,21 @@ void GraphicsLayerCoordinated::setContentsDisplayDelegate(RefPtr<GraphicsLayerCo
      noteLayerPropertyChanged(change, ScheduleFlush::Yes);
  }
  
@@ -63764,13 +63958,17 @@ index 32e1fac40f79edd94694bad216c41860108d4df0..83248aa0f3f87cf94ecee570029239ed
 +        m_contentsDisplayDelegate->setThreadSafeGrContext(m_platformLayer->threadSafeGrContext());
 +    if (m_contentsImage)
 +        noteLayerPropertyChanged(Change::ContentsImage, ScheduleFlush::No);
++#if USE(SUMMIT) && PLATFORM(WPE) && ENABLE(VIDEO) && USE(GSTREAMER_GL) && !OS(ANDROID)
++    if (RefPtr proxy = m_contentsBufferProxy)
++        proxy->didReplaceGraphicsContextSummit();
++#endif
 +}
 +#endif
 +
  RefPtr<GraphicsLayerAsyncContentsDisplayDelegate> GraphicsLayerCoordinated::createAsyncContentsDisplayDelegate(GraphicsLayerAsyncContentsDisplayDelegate* existing)
  {
      if (existing) {
-@@ -463,7 +543,7 @@ RefPtr<GraphicsLayerAsyncContentsDisplayDelegate> GraphicsLayerCoordinated::crea
+@@ -463,7 +547,7 @@ RefPtr<GraphicsLayerAsyncContentsDisplayDelegate> GraphicsLayerCoordinated::crea
          return existing;
      }
      auto delegate = GraphicsLayerAsyncContentsDisplayDelegateCoordinated::create(*this);
@@ -63779,7 +63977,7 @@ index 32e1fac40f79edd94694bad216c41860108d4df0..83248aa0f3f87cf94ecee570029239ed
      delegate->setThreadSafeGrContext(m_platformLayer->threadSafeGrContext());
  #endif
      return delegate;
-@@ -484,6 +564,116 @@ void GraphicsLayerCoordinated::setContentsToNativeImage(NativeImage* image)
+@@ -484,6 +568,116 @@ void GraphicsLayerCoordinated::setContentsToNativeImage(NativeImage* image)
      noteLayerPropertyChanged(Change::ContentsImage, ScheduleFlush::Yes);
  }
  
@@ -63896,7 +64094,7 @@ index 32e1fac40f79edd94694bad216c41860108d4df0..83248aa0f3f87cf94ecee570029239ed
  void GraphicsLayerCoordinated::setContentsToSolidColor(const Color& color)
  {
      if (m_contentsColor == color)
-@@ -701,8 +891,21 @@ bool GraphicsLayerCoordinated::addAnimation(const GraphicsLayerKeyframeValueList
+@@ -701,8 +895,21 @@ bool GraphicsLayerCoordinated::addAnimation(const GraphicsLayerKeyframeValueList
          return false;
  
      switch (valueList.property()) {
@@ -63918,7 +64116,7 @@ index 32e1fac40f79edd94694bad216c41860108d4df0..83248aa0f3f87cf94ecee570029239ed
          int listIndex = validateFilterOperations(valueList);
          if (listIndex < 0)
              return false;
-@@ -877,7 +1080,7 @@ void GraphicsLayerCoordinated::flushCompositingState(const FloatRect& visibleRec
+@@ -877,7 +1084,7 @@ void GraphicsLayerCoordinated::flushCompositingState(const FloatRect& visibleRec
  
      recursiveCommitChanges(commitState);
  
@@ -63927,7 +64125,7 @@ index 32e1fac40f79edd94694bad216c41860108d4df0..83248aa0f3f87cf94ecee570029239ed
      bool hasPendingTilesCreation = updateBackingStoresIfNeeded();
      if (hasPendingTilesCreation)
          client().notifySubsequentFlushRequired(this);
-@@ -1311,6 +1514,10 @@ void GraphicsLayerCoordinated::commitLayerChanges(CommitState& commitState, floa
+@@ -1311,6 +1518,10 @@ void GraphicsLayerCoordinated::commitLayerChanges(CommitState& commitState, floa
          if (m_pendingChanges.contains(Change::EventRegion))
              m_platformLayer->setEventRegion(m_eventRegion);
  
@@ -63938,7 +64136,7 @@ index 32e1fac40f79edd94694bad216c41860108d4df0..83248aa0f3f87cf94ecee570029239ed
          if (m_pendingChanges.contains(Change::Children)) {
              m_platformLayer->setChildren(m_children.map<Vector<Ref<CoordinatedPlatformLayer>>>([](const auto& child) {
                  return Ref { downcast<GraphicsLayerCoordinated>(child).coordinatedPlatformLayer() };
-@@ -1454,7 +1661,7 @@ bool GraphicsLayerCoordinated::needsCommit(CommitState& commitState) const
+@@ -1454,7 +1665,7 @@ bool GraphicsLayerCoordinated::needsCommit(CommitState& commitState) const
      if (isRunningTransformAnimation() || m_hasDescendantsWithRunningTransformAnimations)
          return true;
  
@@ -63947,7 +64145,7 @@ index 32e1fac40f79edd94694bad216c41860108d4df0..83248aa0f3f87cf94ecee570029239ed
      if (m_platformLayer->hasPendingTilesCreation() || m_hasDescendantsWithPendingTilesCreation)
          return true;
  #endif
-@@ -1493,7 +1700,7 @@ void GraphicsLayerCoordinated::recursiveCommitChanges(CommitState& commitState,
+@@ -1493,7 +1704,7 @@ void GraphicsLayerCoordinated::recursiveCommitChanges(CommitState& commitState,
      if (RefPtr replicaLayer = downcast<GraphicsLayerCoordinated>(m_replicaLayer))
          replicaLayer->commitLayerChanges(childCommitState, pageScaleFactor, baseRelativePosition, affectedByTransformAnimation);
  
@@ -63956,7 +64154,7 @@ index 32e1fac40f79edd94694bad216c41860108d4df0..83248aa0f3f87cf94ecee570029239ed
      bool hasDescendantsWithPendingTilesCreation = false;
  #endif
      bool hasDescendantsWithRunningTransformAnimations = false;
-@@ -1501,7 +1708,7 @@ void GraphicsLayerCoordinated::recursiveCommitChanges(CommitState& commitState,
+@@ -1501,7 +1712,7 @@ void GraphicsLayerCoordinated::recursiveCommitChanges(CommitState& commitState,
          auto& child = downcast<GraphicsLayerCoordinated>(currentChild.get());
          child.recursiveCommitChanges(childCommitState, pageScaleFactor, positionRelativeToBase, affectedByPageScale);
  
@@ -63965,7 +64163,7 @@ index 32e1fac40f79edd94694bad216c41860108d4df0..83248aa0f3f87cf94ecee570029239ed
          if (child.coordinatedPlatformLayer().hasPendingTilesCreation() || child.m_hasDescendantsWithPendingTilesCreation)
              hasDescendantsWithPendingTilesCreation = true;
  #endif
-@@ -1510,13 +1717,13 @@ void GraphicsLayerCoordinated::recursiveCommitChanges(CommitState& commitState,
+@@ -1510,13 +1721,13 @@ void GraphicsLayerCoordinated::recursiveCommitChanges(CommitState& commitState,
      }
  
      m_hasDescendantsWithPendingChanges = false;
@@ -64115,7 +64313,7 @@ index 4c258a073cb9bf2ab1dee9ca309e2d5df2e75e7e..02df8c7942ffa0f685cd78d3d492f32a
  
  void RecorderImpl::strokeRect(const FloatRect& rect, float width)
 diff --git a/Source/WebCore/platform/graphics/egl/BitmapTexture.cpp b/Source/WebCore/platform/graphics/egl/BitmapTexture.cpp
-index 0753897d5cd137f0fb8079594c8f60217a055fd7..e07c85d46fea03eea6cd9d0e4f163b3717a8f56c 100644
+index 0753897d5cd137f0fb8079594c8f60217a055fd7..230fb838b896eaf1862cfdb6580e3af3ddb117a5 100644
 --- a/Source/WebCore/platform/graphics/egl/BitmapTexture.cpp
 +++ b/Source/WebCore/platform/graphics/egl/BitmapTexture.cpp
 @@ -27,8 +27,16 @@
@@ -64185,7 +64383,7 @@ index 0753897d5cd137f0fb8079594c8f60217a055fd7..e07c85d46fea03eea6cd9d0e4f163b37
 +#endif
      , m_pixelFormat(flags.contains(Flags::UseBGRALayout) ? PixelFormat::BGRA8 : PixelFormat::RGBA8)
  {
-+#if PLATFORM(HAIKU)
++#if PLATFORM(HAIKU) || (USE(SUMMIT) && PLATFORM(WPE))
 +    m_contextState = GLContext::currentState();
 +#endif
      determineRenderTargetAndBinding();
@@ -64295,7 +64493,7 @@ index 0753897d5cd137f0fb8079594c8f60217a055fd7..e07c85d46fea03eea6cd9d0e4f163b37
 +    , m_allocatedSizeHaiku(size)
 +#endif
  {
-+#if PLATFORM(HAIKU) || (USE(SUMMIT) && OS(ANDROID))
++#if PLATFORM(HAIKU) || (USE(SUMMIT) && PLATFORM(WPE))
 +    m_contextState = GLContext::currentState();
 +#endif
      determineRenderTargetAndBinding();
@@ -64316,7 +64514,7 @@ index 0753897d5cd137f0fb8079594c8f60217a055fd7..e07c85d46fea03eea6cd9d0e4f163b37
  BitmapTexture::~BitmapTexture()
  {
 -    glDeleteTextures(1, &m_id);
-+#if PLATFORM(HAIKU) || (USE(SUMMIT) && OS(ANDROID))
++#if PLATFORM(HAIKU) || (USE(SUMMIT) && PLATFORM(WPE))
 +    // Destroyed on the main thread with a context of another group current
 +    // (a canvas's or WebGL's): deleted with the sharing context, which is of
 +    // the compositor's group, rather than left with its GPU memory.
@@ -64498,11 +64696,11 @@ index 0753897d5cd137f0fb8079594c8f60217a055fd7..e07c85d46fea03eea6cd9d0e4f163b37
  #else
      UNUSED_PARAM(targetRect);
      UNUSED_PARAM(offset);
-@@ -477,6 +729,20 @@ void BitmapTexture::copyFromExternalTexture(GLuint sourceTextureID, const IntRec
+@@ -476,6 +728,20 @@ void BitmapTexture::copyFromExternalTexture(GLuint sourceTextureID, const IntRec
+     glDeleteFramebuffers(1, &copyFbo);
  }
  
- #if USE(TEXTURE_MAPPER)
-+#if PLATFORM(HAIKU)
++#if PLATFORM(HAIKU) || (USE(SUMMIT) && PLATFORM(WPE))
 +bool BitmapTexture::belongsToCurrentContextHaiku() const
 +{
 +    auto state = GLContext::currentState();
@@ -64516,9 +64714,9 @@ index 0753897d5cd137f0fb8079594c8f60217a055fd7..e07c85d46fea03eea6cd9d0e4f163b37
 +}
 +#endif
 +
+ #if USE(TEXTURE_MAPPER)
  void BitmapTexture::swapTexture(BitmapTexture& other)
  {
-     RELEASE_ASSERT(m_size == other.m_size);
 @@ -486,6 +752,9 @@ void BitmapTexture::swapTexture(BitmapTexture& other)
  #endif
      std::swap(m_flags, other.m_flags);
@@ -64557,14 +64755,14 @@ index 0753897d5cd137f0fb8079594c8f60217a055fd7..e07c85d46fea03eea6cd9d0e4f163b37
  
  void BitmapTexture::clearIfNeeded()
 diff --git a/Source/WebCore/platform/graphics/egl/BitmapTexture.h b/Source/WebCore/platform/graphics/egl/BitmapTexture.h
-index 5a713175ba1c9c0c4cfb22c63b6547c4bb49a60d..ac45a27ae9e7e603043a2cb48e7f3cefd8216730 100644
+index 5a713175ba1c9c0c4cfb22c63b6547c4bb49a60d..8fc81a6b35c5dd0eb7dcf82805413c1223c17337 100644
 --- a/Source/WebCore/platform/graphics/egl/BitmapTexture.h
 +++ b/Source/WebCore/platform/graphics/egl/BitmapTexture.h
 @@ -58,13 +58,17 @@ typedef void *EGLImage;
  
  namespace WebCore {
  
-+#if PLATFORM(HAIKU) || (USE(SUMMIT) && OS(ANDROID))
++#if PLATFORM(HAIKU) || (USE(SUMMIT) && PLATFORM(WPE))
 +class GLContextState;
 +#endif
 +
@@ -64612,7 +64810,7 @@ index 5a713175ba1c9c0c4cfb22c63b6547c4bb49a60d..ac45a27ae9e7e603043a2cb48e7f3cef
  #if !PLATFORM(PLAYSTATION)
      static Ref<BitmapTexture> create(EGLImage image, const IntSize& size, OptionSet<Flags> flags = { })
      {
-@@ -95,11 +118,27 @@ public:
+@@ -95,11 +118,29 @@ public:
      OptionSet<Flags> flags() const { return m_flags; }
      bool isOpaque() const { return !m_flags.contains(Flags::SupportsAlpha); }
  
@@ -64621,6 +64819,8 @@ index 5a713175ba1c9c0c4cfb22c63b6547c4bb49a60d..ac45a27ae9e7e603043a2cb48e7f3cef
 +    // or ES 2 with EXT_texture_rg. One driver for the process; asked once.
 +    // SUMMIT_VIDEO_RG_TEXTURES=0 says no.
 +    static bool supportsTwoChannelHaiku();
++#endif
++#if PLATFORM(HAIKU) || (USE(SUMMIT) && PLATFORM(WPE))
 +    bool belongsToCurrentContextHaiku() const;
 +    bool hasLostContextHaiku() const;
 +#endif
@@ -64640,7 +64840,7 @@ index 5a713175ba1c9c0c4cfb22c63b6547c4bb49a60d..ac45a27ae9e7e603043a2cb48e7f3cef
  
  #if USE(TEXTURE_MAPPER)
      void updateContents(NativeImage*, const IntRect&, const IntPoint& offset);
-@@ -128,12 +167,21 @@ public:
+@@ -128,12 +169,21 @@ public:
  #if USE(GBM)
      MemoryMappedGPUBuffer* memoryMappedGPUBuffer() const LIFETIME_BOUND { return m_memoryMappedGPUBuffer.get(); }
      IntSize allocatedSize() const;
@@ -64651,7 +64851,7 @@ index 5a713175ba1c9c0c4cfb22c63b6547c4bb49a60d..ac45a27ae9e7e603043a2cb48e7f3cef
  #endif
  
  private:
-+#if PLATFORM(HAIKU) || (USE(SUMMIT) && OS(ANDROID))
++#if PLATFORM(HAIKU) || (USE(SUMMIT) && PLATFORM(WPE))
 +    RefPtr<GLContextState> m_contextState;
 +#endif
 +#if PLATFORM(HAIKU)
@@ -64662,7 +64862,7 @@ index 5a713175ba1c9c0c4cfb22c63b6547c4bb49a60d..ac45a27ae9e7e603043a2cb48e7f3cef
  #if !PLATFORM(PLAYSTATION)
      BitmapTexture(EGLImage, const IntSize&, OptionSet<Flags>);
  #endif
-@@ -144,6 +192,9 @@ private:
+@@ -144,6 +194,9 @@ private:
  #endif
  
      void determineRenderTargetAndBinding();
@@ -64672,7 +64872,7 @@ index 5a713175ba1c9c0c4cfb22c63b6547c4bb49a60d..ac45a27ae9e7e603043a2cb48e7f3cef
  
      unsigned textureFormat() const;
      void createTexture();
-@@ -154,6 +205,10 @@ private:
+@@ -154,6 +207,10 @@ private:
  
      OptionSet<Flags> m_flags;
      IntSize m_size;
@@ -64684,7 +64884,7 @@ index 5a713175ba1c9c0c4cfb22c63b6547c4bb49a60d..ac45a27ae9e7e603043a2cb48e7f3cef
      unsigned m_renderTarget { 0 };
      unsigned m_binding { 0 };
 diff --git a/Source/WebCore/platform/graphics/egl/BitmapTexturePool.cpp b/Source/WebCore/platform/graphics/egl/BitmapTexturePool.cpp
-index 9841d2563d7b47723785241719505ad762c81ccc..eead4b7f18d5e676e6d7b7e5757e73cea4be3906 100644
+index 9841d2563d7b47723785241719505ad762c81ccc..547ea719f0ec7fe2c6b38a8d0349cc33085c62b1 100644
 --- a/Source/WebCore/platform/graphics/egl/BitmapTexturePool.cpp
 +++ b/Source/WebCore/platform/graphics/egl/BitmapTexturePool.cpp
 @@ -27,6 +27,24 @@
@@ -64746,7 +64946,7 @@ index 9841d2563d7b47723785241719505ad762c81ccc..eead4b7f18d5e676e6d7b7e5757e73ce
      , m_releaseUnusedTexturesTimerInterval(s_releaseUnusedTexturesTimerInterval)
  {
  #if USE(GLIB)
-@@ -68,33 +104,172 @@ BitmapTexturePool::BitmapTexturePool()
+@@ -68,33 +104,178 @@ BitmapTexturePool::BitmapTexturePool()
  #endif
  }
  
@@ -64793,7 +64993,7 @@ index 9841d2563d7b47723785241719505ad762c81ccc..eead4b7f18d5e676e6d7b7e5757e73ce
 +    return { bucket(size.width()), bucket(size.height()) };
 +}
 +
-+Ref<BitmapTexture> BitmapTexturePool::acquireTexture(const IntSize& size, OptionSet<BitmapTexture::Flags> flags)
+ Ref<BitmapTexture> BitmapTexturePool::acquireTexture(const IntSize& size, OptionSet<BitmapTexture::Flags> flags)
 +{
 +    return acquireTextureHaiku(size, size, flags, SizeMatchHaiku::Exact);
 +}
@@ -64813,19 +65013,22 @@ index 9841d2563d7b47723785241719505ad762c81ccc..eead4b7f18d5e676e6d7b7e5757e73ce
 +
 +Ref<BitmapTexture> BitmapTexturePool::acquireTextureHaiku(const IntSize& size, const IntSize& allocatedSize, OptionSet<BitmapTexture::Flags> flags, SizeMatchHaiku match)
 +#else
- Ref<BitmapTexture> BitmapTexturePool::acquireTexture(const IntSize& size, OptionSet<BitmapTexture::Flags> flags)
++Ref<BitmapTexture> BitmapTexturePool::acquireTexture(const IntSize& size, OptionSet<BitmapTexture::Flags> flags)
 +#endif
  {
      ASSERT(GLContextWrapper::currentContext());
      Locker locker { m_lock };
 -    Entry* selectedEntry = std::find_if(m_textures.begin(), m_textures.end(), [&](Entry& entry) {
-+#if PLATFORM(HAIKU)
++#if PLATFORM(HAIKU) || (USE(SUMMIT) && PLATFORM(WPE))
++    // A lost context's textures are not drawn with again: their numbers mean other textures now, or none (#852).
 +    m_textures.removeAllMatching([&](const Entry& entry) {
 +        if (!entry.texture->hasLostContextHaiku())
 +            return false;
 +        m_poolSizeInBytes -= entry.texture->sizeInBytes();
 +        return true;
 +    });
++#endif
++#if PLATFORM(HAIKU)
 +    // Bucketed: a free texture whose storage holds the size and is at most a
 +    // grid step larger than the bucket's (and at most twice its area); the
 +    // smallest such one.
@@ -64852,6 +65055,9 @@ index 9841d2563d7b47723785241719505ad762c81ccc..eead4b7f18d5e676e6d7b7e5757e73ce
 +            && sizeMatches(entry.texture->allocatedSize())
 +#else
              && entry.texture->size() == size
++#if USE(SUMMIT) && PLATFORM(WPE)
++            && entry.texture->belongsToCurrentContextHaiku()
++#endif
 +#endif
  #if USE(GBM)
              && entry.texture->flags().contains(BitmapTexture::Flags::BackedByDMABuf) == flags.contains(BitmapTexture::Flags::BackedByDMABuf)
@@ -64921,14 +65127,15 @@ index 9841d2563d7b47723785241719505ad762c81ccc..eead4b7f18d5e676e6d7b7e5757e73ce
      scheduleReleaseUnusedTextures();
  
      selectedEntry->markIsInUse();
-@@ -128,15 +303,46 @@ void BitmapTexturePool::releaseAllTextures()
+@@ -128,15 +309,46 @@ void BitmapTexturePool::releaseAllTextures()
  void BitmapTexturePool::scheduleReleaseUnusedTextures()
  {
      assertIsHeld(m_lock);
 -    if (m_releaseUnusedTexturesTimer.isActive())
 +    if (m_releaseTimerActive && !m_releaseTimerImmediate)
-+        return;
-+
+         return;
+ 
+-    m_releaseUnusedTexturesTimer.startOneShot(m_releaseUnusedTexturesTimerInterval);
 +    // A worker may hold m_lock while the timer fires on the main thread. The
 +    // timer's Haiku RunLoop operations take the main BLooper lock, so doing
 +    // them here from that worker deadlocks against the timer callback waiting
@@ -64942,10 +65149,9 @@ index 9841d2563d7b47723785241719505ad762c81ccc..eead4b7f18d5e676e6d7b7e5757e73ce
 +            m_releaseTimerSchedulePending = false;
 +            scheduleReleaseUnusedTextures();
 +        });
-         return;
++        return;
 +    }
- 
--    m_releaseUnusedTexturesTimer.startOneShot(m_releaseUnusedTexturesTimerInterval);
++
 +    bool immediate = m_releaseTimerImmediate;
 +    m_releaseTimerImmediate = false;
 +    m_releaseTimerActive = true;
@@ -64970,7 +65176,7 @@ index 9841d2563d7b47723785241719505ad762c81ccc..eead4b7f18d5e676e6d7b7e5757e73ce
  
      auto hasTextures = [this] -> bool {
          assertIsHeld(m_lock);
-@@ -150,12 +356,34 @@ void BitmapTexturePool::releaseUnusedTexturesTimerFired()
+@@ -150,12 +362,34 @@ void BitmapTexturePool::releaseUnusedTexturesTimerFired()
      if (!hasTextures())
          return;
  
@@ -65007,7 +65213,7 @@ index 9841d2563d7b47723785241719505ad762c81ccc..eead4b7f18d5e676e6d7b7e5757e73ce
              auto matchCount = m_textures.removeAllMatching([this, &minUsedTime](const Entry& entry) {
                  assertIsHeld(m_lock);
                  if (entry.canBeReleased(minUsedTime)) {
-@@ -167,24 +395,52 @@ void BitmapTexturePool::releaseUnusedTexturesTimerFired()
+@@ -167,24 +401,52 @@ void BitmapTexturePool::releaseUnusedTexturesTimerFired()
  
              if (matchCount)
                  exitLimitExceededModeIfNeeded();
@@ -65061,7 +65267,7 @@ index 9841d2563d7b47723785241719505ad762c81ccc..eead4b7f18d5e676e6d7b7e5757e73ce
      if (hasTextures())
          scheduleReleaseUnusedTextures();
  }
-@@ -203,7 +459,7 @@ void BitmapTexturePool::enterLimitExceededModeIfNeeded()
+@@ -203,7 +465,7 @@ void BitmapTexturePool::enterLimitExceededModeIfNeeded()
          m_onLimitExceededMode = true;
          m_releaseUnusedSecondsTolerance = s_releaseUnusedSecondsToleranceOnLimitExceeded;
          m_releaseUnusedTexturesTimerInterval = s_releaseUnusedTexturesTimerIntervalOnLimitExceeded;
@@ -65070,7 +65276,7 @@ index 9841d2563d7b47723785241719505ad762c81ccc..eead4b7f18d5e676e6d7b7e5757e73ce
      }
  }
  
-@@ -217,7 +473,7 @@ void BitmapTexturePool::exitLimitExceededModeIfNeeded()
+@@ -217,7 +479,7 @@ void BitmapTexturePool::exitLimitExceededModeIfNeeded()
      // exit the limit exceeded mode and set the default values for interval and tolerance again.
      if (m_poolSizeInBytes <= s_poolSizeLimitInBytes) {
          m_onLimitExceededMode = false;
@@ -65781,7 +65987,7 @@ index f2e9fcbce80505145e2639e1bb61b4662a2b57a8..6b4700e3a26fc7981a94eb5d68b7f5d2
      void serverWait() override;
  
 diff --git a/Source/WebCore/platform/graphics/egl/GraphicsContextGLEGL.cpp b/Source/WebCore/platform/graphics/egl/GraphicsContextGLEGL.cpp
-index 81fa7808e3851ecb4c1a415e66a02b2c1299324e..0374c93615e08d35f4ddd95e63d247d349a56b19 100644
+index 81fa7808e3851ecb4c1a415e66a02b2c1299324e..de2ac1ff0662c8b52aa86c17907d3d8112aa19be 100644
 --- a/Source/WebCore/platform/graphics/egl/GraphicsContextGLEGL.cpp
 +++ b/Source/WebCore/platform/graphics/egl/GraphicsContextGLEGL.cpp
 @@ -26,6 +26,10 @@
@@ -65908,18 +66114,26 @@ index 81fa7808e3851ecb4c1a415e66a02b2c1299324e..0374c93615e08d35f4ddd95e63d247d3
  #if !USE(COORDINATED_GRAPHICS)
          if (m_compositorTexture)
              GL_DeleteTextures(1, &m_compositorTexture);
-@@ -167,6 +239,10 @@ GraphicsContextGLEGL::~GraphicsContextGLEGL()
+@@ -167,6 +239,18 @@ GraphicsContextGLEGL::~GraphicsContextGLEGL()
              GL_DeleteTextures(1, &m_texture);
  
          GL_DeleteFramebuffers(1, &m_fbo);
 +#if USE(SUMMIT)
++    } else if (m_contextObj) {
++        // ANGLE deletes the context's objects as it destroys it, and believes that its native context is still the
++        // current one, though the compositor's or GStreamer's may be: their textures of the same numbers went (#852).
++        // Released here, ANGLE makes its own current for that. What was current (the context the page got in place of
++        // this one) makes itself current again at its next call; it drew into nothing before, and was lost as well.
++        if (auto* context = currentContext())
++            context->didUnmakeContextCurrent();
++        EGL_MakeCurrent(m_displayObj, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
 +    }
 +    {
 +#endif
  
          if (m_contextObj) {
              for (auto* image : m_eglImages.values()) {
-@@ -254,6 +330,14 @@ RefPtr<VideoFrame> GraphicsContextGLEGL::surfaceBufferToVideoFrame(SurfaceBuffer
+@@ -254,6 +338,14 @@ RefPtr<VideoFrame> GraphicsContextGLEGL::surfaceBufferToVideoFrame(SurfaceBuffer
      options.rotation = VideoFrameGStreamer::Rotation::UpsideDown;
      options.isMirrored = true;
      return VideoFrameGStreamer::createFromPixelBuffer(pixelBuffer.releaseNonNull(), { }, 30, options);
@@ -65934,7 +66148,7 @@ index 81fa7808e3851ecb4c1a415e66a02b2c1299324e..0374c93615e08d35f4ddd95e63d247d3
  #else
      UNUSED_PARAM(buffer);
      return nullptr;
-@@ -290,6 +374,9 @@ bool GraphicsContextGLEGL::platformInitializeContext()
+@@ -290,6 +382,9 @@ bool GraphicsContextGLEGL::platformInitializeContext()
      EGL_ChooseConfig(m_displayObj, configAttributes, &m_configObj, 1, &numberConfigsReturned);
      if (numberConfigsReturned != 1) {
          LOG(WebGL, "EGLConfig Initialization failed.");
@@ -65944,7 +66158,7 @@ index 81fa7808e3851ecb4c1a415e66a02b2c1299324e..0374c93615e08d35f4ddd95e63d247d3
          return false;
      }
      LOG(WebGL, "Got EGLConfig");
-@@ -323,6 +410,14 @@ bool GraphicsContextGLEGL::platformInitializeContext()
+@@ -323,6 +418,14 @@ bool GraphicsContextGLEGL::platformInitializeContext()
      eglContextAttributes.append(EGL_CONTEXT_WEBGL_COMPATIBILITY_ANGLE);
      eglContextAttributes.append(EGL_TRUE);
      // WebGL requires that all resources are cleared at creation.
@@ -65959,7 +66173,7 @@ index 81fa7808e3851ecb4c1a415e66a02b2c1299324e..0374c93615e08d35f4ddd95e63d247d3
      eglContextAttributes.append(EGL_ROBUST_RESOURCE_INITIALIZATION_ANGLE);
      eglContextAttributes.append(EGL_TRUE);
      // WebGL doesn't allow client arrays.
-@@ -331,9 +426,26 @@ bool GraphicsContextGLEGL::platformInitializeContext()
+@@ -331,9 +434,26 @@ bool GraphicsContextGLEGL::platformInitializeContext()
      // WebGL doesn't allow implicit creation of objects on bind.
      eglContextAttributes.append(EGL_CONTEXT_BIND_GENERATES_RESOURCE_CHROMIUM);
      eglContextAttributes.append(EGL_FALSE);
@@ -65987,7 +66201,7 @@ index 81fa7808e3851ecb4c1a415e66a02b2c1299324e..0374c93615e08d35f4ddd95e63d247d3
  #endif
  
      if (WTF::contains(unsafeSpan(displayExtensions), "EGL_ANGLE_power_preference"_span)) {
-@@ -344,23 +456,47 @@ bool GraphicsContextGLEGL::platformInitializeContext()
+@@ -344,23 +464,47 @@ bool GraphicsContextGLEGL::platformInitializeContext()
      }
      eglContextAttributes.append(EGL_NONE);
  
@@ -66037,7 +66251,7 @@ index 81fa7808e3851ecb4c1a415e66a02b2c1299324e..0374c93615e08d35f4ddd95e63d247d3
          return false;
      }
      LOG(WebGL, "Got EGLContext");
-@@ -434,6 +570,10 @@ GLContextWrapper::Type GraphicsContextGLEGL::type() const
+@@ -434,6 +578,10 @@ GLContextWrapper::Type GraphicsContextGLEGL::type() const
  
  bool GraphicsContextGLEGL::makeCurrentImpl()
  {
@@ -69205,6 +69419,101 @@ index d4763f18ecfcb1aaa2818603a9ed1b429e1a39c9..5d251d1b5ec76d27fe8eb16afbc28b19
  }
  
  RefPtr<Icon> Icon::createIconForFiles(const Vector<String>&)
+diff --git a/Source/WebCore/platform/graphics/gstreamer/GLVideoSinkGStreamer.cpp b/Source/WebCore/platform/graphics/gstreamer/GLVideoSinkGStreamer.cpp
+index f93090a4330b8385d4719db7b7e9e0c1db1f784e..cbd1cb8d1ba31222a16368ace493c100ae3cf9fe 100644
+--- a/Source/WebCore/platform/graphics/gstreamer/GLVideoSinkGStreamer.cpp
++++ b/Source/WebCore/platform/graphics/gstreamer/GLVideoSinkGStreamer.cpp
+@@ -89,6 +89,12 @@ struct _WebKitGLVideoSinkPrivate {
+     WebKitVideoSinkSignalIdentifiers signalIdentifiers;
+     RefPtr<PadProbeHandle<GLSinkHolder>> sinkPadProbe;
+     RefPtr<GLSinkHolder> sinkPadProbeData;
++#if USE(SUMMIT) && PLATFORM(WPE) && !OS(ANDROID)
++    // The two elements that hold the GL context, and the display it is of (compared only).
++    GRefPtr<GstElement> uploadSummit;
++    GRefPtr<GstElement> colorConvertSummit;
++    GstGLDisplay* displaySummit { nullptr };
++#endif
+ };
+ 
+ #define GST_GL_CAPS_FORMAT "{ A420, RGBx, RGBA, I420, Y444, YV12, Y41B, Y42B, NV12, NV21, VUYA }"
+@@ -112,6 +118,52 @@ static void initializeDMABufAvailability()
+ }
+ #endif
+ 
++#if USE(SUMMIT) && PLATFORM(WPE) && !OS(ANDROID)
++// A video that plays while the GL context is lost: what comes next, the format of a first frame or a frame not yet
++// uploaded, goes through new elements with a
++// new context (#852). Neither the pipeline nor what is before the pad notices. The queue behind has a thread of its own,
++// so nothing runs in the old elements now.
++static GstPadProbeReturn webKitGLVideoSinkReplaceLostContextSummit(GstPad* pad, GstPadProbeInfo*, gpointer userData)
++{
++    auto* sink = WEBKIT_GL_VIDEO_SINK(userData);
++    auto* priv = sink->priv;
++    auto* display = PlatformDisplay::sharedDisplay().gstGLDisplay();
++    if (display == priv->displaySummit)
++        return GST_PAD_PROBE_OK;
++    priv->displaySummit = display;
++
++    auto* context = PlatformDisplay::sharedDisplay().gstGLContext();
++    if (!display || !context)
++        return GST_PAD_PROBE_OK;
++    // First: given the new display they would try to make a context that shares with the lost one.
++    for (auto* element : { priv->uploadSummit.get(), priv->colorConvertSummit.get() }) {
++        gst_element_set_locked_state(element, TRUE);
++        gst_element_set_state(element, GST_STATE_NULL);
++        gst_bin_remove(GST_BIN_CAST(sink), element);
++    }
++    // setGstElementGLContext() leaves an element the context it has.
++    GRefPtr<GstContext> displayContext = adoptGRef(gst_context_new(GST_GL_DISPLAY_CONTEXT_TYPE, FALSE));
++    gst_context_set_gl_display(displayContext.get(), display);
++    gst_element_set_context(GST_ELEMENT_CAST(sink), displayContext.get());
++    GRefPtr<GstContext> appContext = adoptGRef(gst_context_new("gst.gl.app_context", FALSE));
++    gst_structure_set(gst_context_writable_structure(appContext.get()), "context", GST_TYPE_GL_CONTEXT, context, nullptr);
++    gst_element_set_context(GST_ELEMENT_CAST(sink), appContext.get());
++
++    priv->uploadSummit = makeGStreamerElement("glupload"_s);
++    priv->colorConvertSummit = makeGStreamerElement("glcolorconvert"_s);
++    RELEASE_ASSERT(priv->uploadSummit);
++    RELEASE_ASSERT(priv->colorConvertSummit);
++    gst_bin_add_many(GST_BIN_CAST(sink), priv->uploadSummit.get(), priv->colorConvertSummit.get(), nullptr);
++    gst_element_link_many(priv->uploadSummit.get(), priv->colorConvertSummit.get(), priv->queue.get(), nullptr);
++    GRefPtr uploadPad = adoptGRef(gst_element_get_static_pad(priv->uploadSummit.get(), "sink"));
++    gst_pad_link(pad, uploadPad.get());
++    gst_element_sync_state_with_parent(priv->colorConvertSummit.get());
++    gst_element_sync_state_with_parent(priv->uploadSummit.get());
++    WTFLogAlways("Summit video: a new GL context for a playing video");
++    return GST_PAD_PROBE_OK;
++}
++#endif
++
+ static void webKitGLVideoSinkConstructed(GObject* object)
+ {
+     G_OBJECT_CLASS(webkit_gl_video_sink_parent_class)->constructed(object);
+@@ -179,6 +231,13 @@ static void webKitGLVideoSinkConstructed(GObject* object)
+             gst_element_link(deinterlace, imxVideoConvert ? imxVideoConvert : upload);
+             sinkPad = adoptGRef(gst_element_get_static_pad(deinterlace, "sink"));
+         }
++#if USE(SUMMIT) && PLATFORM(WPE) && !OS(ANDROID)
++        if (GRefPtr uploadPad = adoptGRef(gst_element_get_static_pad(upload, "sink")); GRefPtr before = adoptGRef(gst_pad_get_peer(uploadPad.get()))) {
++            sink->priv->uploadSummit = upload;
++            sink->priv->colorConvertSummit = colorconvert;
++            gst_pad_add_probe(before.get(), static_cast<GstPadProbeType>(GST_PAD_PROBE_TYPE_BUFFER | GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM), webKitGLVideoSinkReplaceLostContextSummit, sink, nullptr);
++        }
++#endif
+     } else {
+         sink->priv->sinkPadProbeData = GLSinkHolder::create(GThreadSafeWeakPtr(GST_ELEMENT_CAST(sink)));
+         sink->priv->sinkPadProbe = PadProbeHandle<GLSinkHolder>::create(*sink->priv->sinkPadProbeData, GRefPtr(sinkPad), GST_PAD_PROBE_TYPE_QUERY_DOWNSTREAM, [](const auto& holder, const auto&, auto info) -> GstPadProbeReturn {
+@@ -255,6 +314,10 @@ static GstStateChangeReturn webKitGLVideoSinkChangeState(GstElement* element, Gs
+             return GST_STATE_CHANGE_FAILURE;
+         if (!setGstElementGLContext(element, "gst.gl.app_context"_s))
+             return GST_STATE_CHANGE_FAILURE;
++#if USE(SUMMIT) && PLATFORM(WPE) && !OS(ANDROID)
++        if (auto* priv = WEBKIT_GL_VIDEO_SINK(element)->priv; !priv->displaySummit)
++            priv->displaySummit = PlatformDisplay::sharedDisplay().gstGLDisplay();
++#endif
+         break;
+     }
+     default:
 diff --git a/Source/WebCore/platform/graphics/gstreamer/GStreamerCommon.cpp b/Source/WebCore/platform/graphics/gstreamer/GStreamerCommon.cpp
 index 5ca8dad7ec7f412787c9af9533cfa5ace651e269..b5895efa5954d3a4d1ee4461de1d5957c12b54f3 100644
 --- a/Source/WebCore/platform/graphics/gstreamer/GStreamerCommon.cpp
@@ -69310,7 +69619,7 @@ index 65c52787ad7b81e89a2c898127fa8407d529fa06..d534098e0592bac14c6f84bc132d9633
          return nullptr;
      }
 diff --git a/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp b/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp
-index 25c5744816ddb47f35a0556914e303ce64fb4013..a6dba4d775996041fcf3812c8bff0efec8283c27 100644
+index 25c5744816ddb47f35a0556914e303ce64fb4013..23a0bc319878b9b5ec3a08c8899379c85627ea69 100644
 --- a/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp
 +++ b/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp
 @@ -25,6 +25,9 @@
@@ -69692,7 +70001,47 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..a6dba4d775996041fcf3812c8bff0efe
      if (startsWith(name.span(), "v4l2"_s))
          m_videoDecoderPlatform = GstVideoDecoderPlatform::Video4Linux;
      else if (startsWith(name.span(), "imxvpudec"_s))
-@@ -4425,6 +4652,12 @@ void MediaPlayerPrivateGStreamer::triggerRepaint(GRefPtr<GstSample>&& sample)
+@@ -4160,6 +4387,15 @@ void MediaPlayerPrivateGStreamer::isLoopingChanged()
+ void MediaPlayerPrivateGStreamer::setPlatformLayerBufferProxy(Ref<CoordinatedPlatformLayerBufferProxy>&& proxy)
+ {
+     m_contentsBufferProxy = WTF::move(proxy);
++#if USE(SUMMIT) && PLATFORM(WPE) && USE(GSTREAMER_GL) && !OS(ANDROID)
++    m_contentsBufferProxy->setContextReplacedHandlerSummit([weakThis = ThreadSafeWeakPtr { *this }] {
++        // Not within the reset of the layers.
++        callOnMainThread([weakThis] {
++            if (RefPtr self = weakThis.get())
++                self->showPausedFrameAgainSummit();
++        });
++    });
++#endif
+     // Push any pending frame if needed.
+     if (isHolePunchRenderingEnabled())
+         pushNextHolePunchBuffer(IsInitialBuffer::Yes);
+@@ -4167,6 +4403,23 @@ void MediaPlayerPrivateGStreamer::setPlatformLayerBufferProxy(Ref<CoordinatedPla
+         pushTextureToCompositor(IsDuplicateSample::Yes, IsInitialBuffer::Yes);
+ }
+ 
++#if USE(SUMMIT) && PLATFORM(WPE) && USE(GSTREAMER_GL) && !OS(ANDROID)
++void MediaPlayerPrivateGStreamer::showPausedFrameAgainSummit()
++{
++    // A playing video's next frame does it, and so does the end of a seek.
++    if (!m_pipeline || isMediaStreamPlayer() || m_isUsingFallbackVideoSink || !paused() || m_isEndReached || m_isSeeking || m_isLiveStream.value_or(false))
++        return;
++    {
++        Locker sampleLocker { m_sampleMutex };
++        if (!m_sample)
++            return;
++    }
++    // The frame was in the lost context's textures: decoded again, as for a new playback rate.
++    if (!doSeek(SeekTarget { playbackPosition() }, m_playbackRate))
++        GST_WARNING_OBJECT(pipeline(), "Could not show the paused frame again after a lost GL context");
++}
++#endif
++
+ RefPtr<CoordinatedPlatformLayerBufferProxy> MediaPlayerPrivateGStreamer::platformLayerBufferProxy() const
+ {
+     return m_contentsBufferProxy;
+@@ -4425,6 +4678,12 @@ void MediaPlayerPrivateGStreamer::triggerRepaint(GRefPtr<GstSample>&& sample)
          if (caps && (!m_videoInfo || !m_sample || caps != gst_sample_get_caps(m_sample.get())))
              m_videoInfo = VideoFrameGStreamer::infoFromCaps(GRefPtr(caps));
          m_sample = WTF::move(sample);
@@ -69705,7 +70054,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..a6dba4d775996041fcf3812c8bff0efe
      }
  
      if (shouldTriggerResize) {
-@@ -4555,6 +4788,28 @@ void MediaPlayerPrivateGStreamer::setViewportVisibility(ViewportVisibility visib
+@@ -4555,6 +4814,28 @@ void MediaPlayerPrivateGStreamer::setViewportVisibility(ViewportVisibility visib
      managePlayerSuspend();
  }
  
@@ -69734,7 +70083,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..a6dba4d775996041fcf3812c8bff0efe
  void MediaPlayerPrivateGStreamer::managePlayerSuspend()
  {
      if (!m_pipeline || isMediaStreamPlayer())
-@@ -4572,6 +4827,9 @@ void MediaPlayerPrivateGStreamer::managePlayerSuspend()
+@@ -4572,6 +4853,9 @@ void MediaPlayerPrivateGStreamer::managePlayerSuspend()
  
      bool muted = isMuted();
      bool shouldBeSuspended = (player && player->isVideoPlayer()) && muted && !m_isVisibleInViewport && !allowPlaybackOfInvisibleVideos;
@@ -69744,7 +70093,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..a6dba4d775996041fcf3812c8bff0efe
      GST_INFO_OBJECT(m_pipeline.get(), "%s %s player %svisible in viewport", muted ? "Muted" : "Un-muted", (player && player->isVideoPlayer()) ? "video" : "audio", m_isVisibleInViewport ? "" : "not ");
  
      if (shouldBeSuspended && !isSuspended()) {
-@@ -4580,6 +4838,23 @@ void MediaPlayerPrivateGStreamer::managePlayerSuspend()
+@@ -4580,6 +4864,23 @@ void MediaPlayerPrivateGStreamer::managePlayerSuspend()
          GstState actualState = pendingState != GST_STATE_VOID_PENDING ? pendingState : currentState;
          m_isSuspended = true;
          auto targetState = suspendTargetState();
@@ -69768,7 +70117,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..a6dba4d775996041fcf3812c8bff0efe
          // Suspending must never raise the state: an MSE pipeline still in GST_STATE_NULL has no URI yet,
          // so setting it to GST_STATE_PAUSED fails and breaks the later preroll.
          if (actualState <= targetState) {
-@@ -4597,6 +4872,9 @@ void MediaPlayerPrivateGStreamer::managePlayerSuspend()
+@@ -4597,6 +4898,9 @@ void MediaPlayerPrivateGStreamer::managePlayerSuspend()
          m_isPipelinePlaying = false;
      } else if (!shouldBeSuspended && isSuspended()) {
          m_isSuspended = false;
@@ -69778,7 +70127,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..a6dba4d775996041fcf3812c8bff0efe
  
          if (m_stateToResume == GST_STATE_VOID_PENDING)
              return;
-@@ -4610,6 +4888,27 @@ void MediaPlayerPrivateGStreamer::managePlayerSuspend()
+@@ -4610,6 +4914,27 @@ void MediaPlayerPrivateGStreamer::managePlayerSuspend()
      }
  }
  
@@ -69807,7 +70156,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..a6dba4d775996041fcf3812c8bff0efe
  {
      m_size = size;
 diff --git a/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.h b/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.h
-index 9d820fdaf039b6e22b77e687f38b30c9205defaa..1a6c69f3aff6c0856f2518b0f0f0aceaa34753cd 100644
+index 9d820fdaf039b6e22b77e687f38b30c9205defaa..2ebc3b5336cc0111a73b1c6885a2de7e2f111923 100644
 --- a/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.h
 +++ b/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.h
 @@ -162,6 +162,10 @@ public:
@@ -69821,7 +70170,18 @@ index 9d820fdaf039b6e22b77e687f38b30c9205defaa..1a6c69f3aff6c0856f2518b0f0f0acea
      void setPresentationSize(const IntSize&) final;
      MediaTime duration() const override;
      MediaTime currentTime() const override;
-@@ -414,6 +418,10 @@ protected:
+@@ -194,6 +198,10 @@ public:
+     NODELETE PlatformLayer* platformLayer() override { return nullptr; }
+     bool supportsAcceleratedRendering() const override { return true; }
+     void setPlatformLayerBufferProxy(Ref<CoordinatedPlatformLayerBufferProxy>&&) override;
++#if USE(SUMMIT) && PLATFORM(WPE) && USE(GSTREAMER_GL) && !OS(ANDROID)
++    // After a lost GL context, when no next frame comes by itself (#852).
++    void showPausedFrameAgainSummit();
++#endif
+     RefPtr<CoordinatedPlatformLayerBufferProxy> platformLayerBufferProxy() const override;
+ #endif
+ 
+@@ -414,6 +422,10 @@ protected:
      bool m_canFallBackToLastFinishedSeekPosition { false };
      bool m_isChangingRate { false };
      bool m_didDownloadFinish { false };
@@ -69832,7 +70192,7 @@ index 9d820fdaf039b6e22b77e687f38b30c9205defaa..1a6c69f3aff6c0856f2518b0f0f0acea
      bool m_didErrorOccur { false };
      mutable bool m_isEndReached { false };
      mutable std::optional<bool> m_isLiveStream;
-@@ -608,7 +616,13 @@ private:
+@@ -608,7 +620,13 @@ private:
      void processTableOfContents(GstMessage*);
      void processTableOfContentsEntry(GstTocEntry*);
  
@@ -69846,7 +70206,7 @@ index 9d820fdaf039b6e22b77e687f38b30c9205defaa..1a6c69f3aff6c0856f2518b0f0f0acea
      bool didPassCORSAccessCheck() const override;
      bool canSaveMediaData() const override;
  
-@@ -670,6 +684,13 @@ private:
+@@ -670,6 +688,13 @@ private:
      Lock m_drawLock;
      RunLoop::Timer m_drawTimer WTF_GUARDED_BY_LOCK(m_drawLock);
      RunLoop::Timer m_eosTimerHandler;
@@ -69860,7 +70220,7 @@ index 9d820fdaf039b6e22b77e687f38b30c9205defaa..1a6c69f3aff6c0856f2518b0f0f0acea
  #if USE(COORDINATED_GRAPHICS)
      RefPtr<CoordinatedPlatformLayerBufferProxy> m_contentsBufferProxy;
  #endif
-@@ -695,6 +716,9 @@ private:
+@@ -695,6 +720,9 @@ private:
      bool m_isMuted { false };
  
      bool m_isVisibleInViewport { true };
@@ -69870,7 +70230,7 @@ index 9d820fdaf039b6e22b77e687f38b30c9205defaa..1a6c69f3aff6c0856f2518b0f0f0acea
  
      // Whether the page containing the HTMLMediaElement is visible, reflects: setPageIsVisible()
      bool m_pageIsVisible { false };
-@@ -753,6 +777,11 @@ private:
+@@ -753,6 +781,11 @@ private:
      // Specific to MediaStream playback.
      MediaTime m_startTime;
      std::optional<MediaTime> m_pausedTime;
@@ -69883,18 +70243,88 @@ index 9d820fdaf039b6e22b77e687f38b30c9205defaa..1a6c69f3aff6c0856f2518b0f0f0acea
      void setupCodecProbe(GstElement*);
      Lock m_decoderConfigurationLock;
 diff --git a/Source/WebCore/platform/graphics/gstreamer/PlatformDisplayGStreamer.cpp b/Source/WebCore/platform/graphics/gstreamer/PlatformDisplayGStreamer.cpp
-index 78a2665e718954c1011ae8630c761039fba6c35e..75843687b836376275adc348acd4071d529c43d2 100644
+index 78a2665e718954c1011ae8630c761039fba6c35e..00c5fcd0168fb46f9eb9fb260f92a50ff0187cf6 100644
 --- a/Source/WebCore/platform/graphics/gstreamer/PlatformDisplayGStreamer.cpp
 +++ b/Source/WebCore/platform/graphics/gstreamer/PlatformDisplayGStreamer.cpp
-@@ -74,7 +74,7 @@ GstGLContext* PlatformDisplay::gstGLContext() const
+@@ -30,6 +30,7 @@
+ #include <gst/gl/egl/gstgldisplay_egl.h>
+ #endif
+ #undef GST_USE_UNSTABLE_API
++#include <wtf/NeverDestroyed.h>
+ #include <wtf/glib/GUniquePtr.h>
+ 
+ GST_DEBUG_CATEGORY(webkit_display_debug);
+@@ -51,9 +52,37 @@ GstGLDisplay* PlatformDisplay::gstGLDisplay() const
+     return gstGLDisplayLocked();
+ }
+ 
++#if USE(SUMMIT) && PLATFORM(WPE) && !OS(ANDROID)
++// Of the shared context that GStreamer's was made from. Under m_gstGLStateLock.
++static RefPtr<GLContextState>& gstContextStateSummit()
++{
++    static NeverDestroyed<RefPtr<GLContextState>> state;
++    return state.get();
++}
++
++// After a loss, in place of the shared context: GStreamer's is then made on a video's thread, while the main thread
++// makes WebGL contexts with the shared one. A context can be current on one thread only, and a failure to make it
++// current counts as another loss.
++static std::shared_ptr<GLContext>& gstRootContextSummit()
++{
++    static NeverDestroyed<std::shared_ptr<GLContext>> context;
++    return context.get();
++}
++#endif
++
+ GstGLDisplay* PlatformDisplay::gstGLDisplayLocked() const
+ {
+     ensureDebugCategoryInitialized();
++#if USE(SUMMIT) && PLATFORM(WPE) && !OS(ANDROID)
++    // What a video makes with a lost context cannot be drawn by the new ones (#852). The display goes with it: it
++    // hands out the contexts it knows. Their references are kept, as callers have the bare pointers.
++    if (auto& state = gstContextStateSummit(); state && state->isLost()) {
++        [[maybe_unused]] auto* context = m_gstGLContext.leakRef();
++        [[maybe_unused]] auto* display = m_gstGLDisplay.leakRef();
++        state = nullptr;
++        gstRootContextSummit() = GLContext::createOffscreen(const_cast<PlatformDisplay&>(*this));
++    }
++#endif
+     if (!m_gstGLDisplay)
+         m_gstGLDisplay = adoptGRef(GST_GL_DISPLAY(gst_gl_display_egl_new_with_egl_display(eglDisplay())));
+     GST_TRACE("Using GL display %" GST_PTR_FORMAT, m_gstGLDisplay.get());
+@@ -65,6 +94,9 @@ GstGLContext* PlatformDisplay::gstGLContext() const
+     ensureDebugCategoryInitialized();
+ 
+     Locker locker { m_gstGLStateLock };
++#if USE(SUMMIT) && PLATFORM(WPE) && !OS(ANDROID)
++    gstGLDisplayLocked(); // Drops a lost context.
++#endif
+     if (m_gstGLContext)
+         return m_gstGLContext.get();
+ 
+@@ -74,12 +106,21 @@ GstGLContext* PlatformDisplay::gstGLContext() const
          return nullptr;
      }
  
 -    auto* context = const_cast<PlatformDisplay*>(this)->sharingGLContext();
++#if USE(SUMMIT) && PLATFORM(WPE) && !OS(ANDROID)
++    auto context = gstRootContextSummit();
++    if (!context)
++        context = const_cast<PlatformDisplay*>(this)->sharingGLContext();
++#else
 +    auto context = const_cast<PlatformDisplay*>(this)->sharingGLContext();
++#endif
      if (!context) {
          GST_ERROR("No sharing GL context");
          return nullptr;
+     }
+ 
++#if USE(SUMMIT) && PLATFORM(WPE) && !OS(ANDROID)
++    gstContextStateSummit() = &context->resourceState();
++#endif
+     m_gstGLContext = adoptGRef(gst_gl_context_new_wrapped(gstDisplay, reinterpret_cast<guintptr>(context->platformContext()), GST_GL_PLATFORM_EGL, GST_GL_API_GLES2));
+     {
+         GLContext::ScopedGLContextCurrent scopedCurrent(*context);
 diff --git a/Source/WebCore/platform/graphics/gstreamer/VideoDecoderGStreamer.cpp b/Source/WebCore/platform/graphics/gstreamer/VideoDecoderGStreamer.cpp
 index 800be5e62513409008354f25b311296885e17739..5e0e8fcd47032681f732146b2bb2d7351ebeec5a 100644
 --- a/Source/WebCore/platform/graphics/gstreamer/VideoDecoderGStreamer.cpp
@@ -324923,7 +325353,7 @@ index fd86c725ddaea2a7f6f4a16618e31efc70d8554d..89a9a4ce9e63599d39c022b7e1865293
  };
  
 diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/LayerTreeHost.cpp b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/LayerTreeHost.cpp
-index e6e5569fa2927fcbd954d01d084325c43a480074..2a92f9d42d066ce6113fb3dffc239bd19028b384 100644
+index e6e5569fa2927fcbd954d01d084325c43a480074..1024d8494736dd86ab92257284929f36cbfaa369 100644
 --- a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/LayerTreeHost.cpp
 +++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/LayerTreeHost.cpp
 @@ -28,10 +28,14 @@
@@ -324941,15 +325371,19 @@ index e6e5569fa2927fcbd954d01d084325c43a480074..2a92f9d42d066ce6113fb3dffc239bd1
  #include "RenderProcessInfo.h"
  #include "WebPageInlines.h"
  #include "WebPageProxyMessages.h"
-@@ -40,6 +44,7 @@
+@@ -40,7 +44,11 @@
  #include <WebCore/Chrome.h>
  #include <WebCore/CoordinatedTileManager.h>
  #include <WebCore/Damage.h>
 +#include <WebCore/DocumentView.h>
  #include <WebCore/GraphicsLayerCoordinated.h>
++#if ENABLE(WEBGL) && USE(SUMMIT) && !USE(TEXTURE_MAPPER)
++#include <WebCore/GraphicsContextGLCoordinated.h>
++#endif
  #include <WebCore/LocalFrame.h>
  #include <WebCore/LocalFrameView.h>
-@@ -52,18 +57,61 @@
+ #include <WebCore/NativeImage.h>
+@@ -52,18 +60,61 @@
  #include <WebCore/Settings.h>
  #include <WebCore/ThreadedScrollingTree.h>
  #include <WebCore/WindowEventLoop.h>
@@ -325011,7 +325445,7 @@ index e6e5569fa2927fcbd954d01d084325c43a480074..2a92f9d42d066ce6113fb3dffc239bd1
  static bool damageOverlayForcesPropagation()
  {
      // WEBKIT_SHOW_DAMAGE draws the damage the layers report, so it needs propagation on even when the
-@@ -84,10 +132,23 @@ std::unique_ptr<LayerTreeHost> LayerTreeHost::create(WebPage& webPage)
+@@ -84,10 +135,23 @@ std::unique_ptr<LayerTreeHost> LayerTreeHost::create(WebPage& webPage)
  LayerTreeHost::LayerTreeHost(WebPage& webPage)
      : m_webPage(webPage)
      , m_sceneState(CoordinatedSceneState::create())
@@ -325035,7 +325469,7 @@ index e6e5569fa2927fcbd954d01d084325c43a480074..2a92f9d42d066ce6113fb3dffc239bd1
  
      {
          auto& rootLayer = m_sceneState->rootLayer();
-@@ -127,6 +188,19 @@ LayerTreeHost::~LayerTreeHost()
+@@ -127,6 +191,19 @@ LayerTreeHost::~LayerTreeHost()
      // to invalidate pending layers in the compositor thread.
      m_compositor->invalidate();
      m_sceneState->invalidate();
@@ -325055,7 +325489,7 @@ index e6e5569fa2927fcbd954d01d084325c43a480074..2a92f9d42d066ce6113fb3dffc239bd1
  }
  
  uint64_t LayerTreeHost::surfaceID() const
-@@ -134,15 +208,68 @@ uint64_t LayerTreeHost::surfaceID() const
+@@ -134,15 +211,68 @@ uint64_t LayerTreeHost::surfaceID() const
      return m_compositor->surfaceID();
  }
  
@@ -325124,7 +325558,7 @@ index e6e5569fa2927fcbd954d01d084325c43a480074..2a92f9d42d066ce6113fb3dffc239bd1
          return;
      }
  
-@@ -152,6 +279,140 @@ void LayerTreeHost::scheduleRenderingUpdate()
+@@ -152,6 +282,140 @@ void LayerTreeHost::scheduleRenderingUpdate()
          m_pipelinedRenderingUpdateTimer.startOneShot(0_s);
  }
  
@@ -325265,7 +325699,7 @@ index e6e5569fa2927fcbd954d01d084325c43a480074..2a92f9d42d066ce6113fb3dffc239bd1
  void LayerTreeHost::scheduleRenderingUpdateRunLoopObserver()
  {
      m_pipelinedRenderingUpdateTimer.stop();
-@@ -166,8 +427,13 @@ void LayerTreeHost::pipelinedRenderingUpdateTimerFired()
+@@ -166,8 +430,13 @@ void LayerTreeHost::pipelinedRenderingUpdateTimerFired()
  {
      WTFEmitSignpost(this, PipelinedRenderingUpdateTimerFired, "canUpdateRendering %s", canUpdateRendering() ? "yes" : "no");
  
@@ -325279,7 +325713,7 @@ index e6e5569fa2927fcbd954d01d084325c43a480074..2a92f9d42d066ce6113fb3dffc239bd1
  
      if (canUpdateRendering())
          updateRendering();
-@@ -180,9 +446,17 @@ static unsigned maximumPendingRenderingUpdates()
+@@ -180,9 +449,17 @@ static unsigned maximumPendingRenderingUpdates()
      static unsigned maxRenderingUpdates = 2;
  
      std::call_once(onceFlag, [] {
@@ -325297,7 +325731,7 @@ index e6e5569fa2927fcbd954d01d084325c43a480074..2a92f9d42d066ce6113fb3dffc239bd1
      });
  
      return maxRenderingUpdates;
-@@ -195,15 +469,80 @@ bool LayerTreeHost::canUpdateRendering() const
+@@ -195,15 +472,80 @@ bool LayerTreeHost::canUpdateRendering() const
  
  void LayerTreeHost::updateRendering()
  {
@@ -325378,7 +325812,7 @@ index e6e5569fa2927fcbd954d01d084325c43a480074..2a92f9d42d066ce6113fb3dffc239bd1
      TraceScope traceScope(LayerTreeHostRenderingUpdateStart, LayerTreeHostRenderingUpdateEnd);
  
      m_renderingUpdateID++;
-@@ -212,8 +551,46 @@ void LayerTreeHost::updateRendering()
+@@ -212,8 +554,46 @@ void LayerTreeHost::updateRendering()
  
      Ref page = m_webPage;
      page->updateRendering();
@@ -325425,7 +325859,7 @@ index e6e5569fa2927fcbd954d01d084325c43a480074..2a92f9d42d066ce6113fb3dffc239bd1
  
      if (m_overlayCompositingLayer)
          m_overlayCompositingLayer->flushCompositingState(visibleContentsRect());
-@@ -226,9 +603,45 @@ void LayerTreeHost::updateRendering()
+@@ -226,9 +606,45 @@ void LayerTreeHost::updateRendering()
      flags.add(FinalizeRenderingUpdateFlags::ApplyScrollingTreeLayerPositions);
  #endif
      page->finalizeRenderingUpdate(flags);
@@ -325471,7 +325905,7 @@ index e6e5569fa2927fcbd954d01d084325c43a480074..2a92f9d42d066ce6113fb3dffc239bd1
  
  #if PLATFORM(GTK)
      // If we have an active transient zoom, we want the zoom to win over any changes
-@@ -242,6 +655,10 @@ void LayerTreeHost::updateRendering()
+@@ -242,6 +658,10 @@ void LayerTreeHost::updateRendering()
  
      bool sceneNeedsComposition = m_sceneState->flush(m_renderingUpdateID);
      m_tileManager->didFinishRenderingUpdate();
@@ -325482,7 +325916,7 @@ index e6e5569fa2927fcbd954d01d084325c43a480074..2a92f9d42d066ce6113fb3dffc239bd1
      if (m_compositionRequired || m_pendingResize || m_forceFrameSync || sceneNeedsComposition)
          requestCompositionForRenderingUpdate();
  
-@@ -262,6 +679,17 @@ void LayerTreeHost::updateRendering()
+@@ -262,6 +682,17 @@ void LayerTreeHost::updateRendering()
          if (m_forcedRepaintAsyncCallback)
              m_forcedRepaintRenderingUpdateID = m_renderingUpdateID;
      }
@@ -325500,7 +325934,7 @@ index e6e5569fa2927fcbd954d01d084325c43a480074..2a92f9d42d066ce6113fb3dffc239bd1
  }
  
  void LayerTreeHost::updateRootLayer()
-@@ -294,8 +722,31 @@ void LayerTreeHost::setViewOverlayRootLayer(GraphicsLayer* graphicsLayer)
+@@ -294,8 +725,31 @@ void LayerTreeHost::setViewOverlayRootLayer(GraphicsLayer* graphicsLayer)
      updateRootLayer();
  }
  
@@ -325532,7 +325966,7 @@ index e6e5569fa2927fcbd954d01d084325c43a480074..2a92f9d42d066ce6113fb3dffc239bd1
      if (m_webPage->size().isEmpty()) {
          m_pendingForceRepaint = false;
          if (m_forcedRepaintAsyncCallback)
-@@ -346,14 +797,120 @@ void LayerTreeHost::sizeDidChange()
+@@ -346,14 +800,120 @@ void LayerTreeHost::sizeDidChange()
          scheduleRenderingUpdate();
  }
  
@@ -325653,7 +326087,7 @@ index e6e5569fa2927fcbd954d01d084325c43a480074..2a92f9d42d066ce6113fb3dffc239bd1
      m_compositor->resume();
      FrameRenderer::resume();
  }
-@@ -383,11 +940,17 @@ void LayerTreeHost::attachLayer(CoordinatedPlatformLayer& layer)
+@@ -383,11 +943,17 @@ void LayerTreeHost::attachLayer(CoordinatedPlatformLayer& layer)
          layer.setDamageInGlobalCoordinateSpace(m_damageInGlobalCoordinateSpace);
  
      m_sceneState->addLayer(layer);
@@ -325671,7 +326105,7 @@ index e6e5569fa2927fcbd954d01d084325c43a480074..2a92f9d42d066ce6113fb3dffc239bd1
  }
  
  void LayerTreeHost::notifyCompositionRequired()
-@@ -426,6 +989,24 @@ void LayerTreeHost::didApplyLayerScrollingPositions()
+@@ -426,6 +992,24 @@ void LayerTreeHost::didApplyLayerScrollingPositions()
  #endif
  }
  
@@ -325696,7 +326130,7 @@ index e6e5569fa2927fcbd954d01d084325c43a480074..2a92f9d42d066ce6113fb3dffc239bd1
  void LayerTreeHost::notifyBackingStoreUpdateRequired(CoordinatedPlatformLayer& layer)
  {
      m_sceneState->layerNeedsBackingStoreUpdate(layer);
-@@ -436,6 +1017,7 @@ void LayerTreeHost::didFlushLayers()
+@@ -436,6 +1020,7 @@ void LayerTreeHost::didFlushLayers()
      if (m_isUpdatingRendering)
          m_sceneState->updatePendingBackingStores();
  }
@@ -325704,7 +326138,7 @@ index e6e5569fa2927fcbd954d01d084325c43a480074..2a92f9d42d066ce6113fb3dffc239bd1
  
  RunLoop* LayerTreeHost::compositingRunLoop() const
  {
-@@ -470,7 +1052,11 @@ Ref<CoordinatedImageBackingStore> LayerTreeHost::imageBackingStore(Ref<NativeIma
+@@ -470,7 +1055,11 @@ Ref<CoordinatedImageBackingStore> LayerTreeHost::imageBackingStore(Ref<NativeIma
  {
      auto nativeImageID = nativeImage->uniqueID();
      auto addResult = m_imageBackingStores.ensure(nativeImageID, [&] {
@@ -325716,7 +326150,7 @@ index e6e5569fa2927fcbd954d01d084325c43a480074..2a92f9d42d066ce6113fb3dffc239bd1
      });
      return addResult.iterator->value;
  }
-@@ -480,14 +1066,81 @@ Ref<GraphicsLayer> LayerTreeHost::createGraphicsLayer(GraphicsLayer::Type layerT
+@@ -480,14 +1069,84 @@ Ref<GraphicsLayer> LayerTreeHost::createGraphicsLayer(GraphicsLayer::Type layerT
      return adoptRef(*new GraphicsLayerCoordinated(layerType, client, CoordinatedPlatformLayer::create(*this)));
  }
  
@@ -325765,6 +326199,9 @@ index e6e5569fa2927fcbd954d01d084325c43a480074..2a92f9d42d066ce6113fb3dffc239bd1
 +    m_pendingResize = true;
 +    m_forceFrameSync = true;
 +    protect(m_webPage)->corePage()->forceRepaintAllFrames();
++#if ENABLE(WEBGL)
++    GraphicsContextGLCoordinated::noticeLostContextsSummit();
++#endif
 +    scheduleRenderingUpdate();
 +}
 +#endif
@@ -325798,7 +326235,7 @@ index e6e5569fa2927fcbd954d01d084325c43a480074..2a92f9d42d066ce6113fb3dffc239bd1
      Ref webPage = m_webPage;
      if (RefPtr drawingArea = webPage->drawingArea())
          drawingArea->didCompleteRenderingUpdateDisplay();
-@@ -499,15 +1152,63 @@ void LayerTreeHost::didRenderFrame()
+@@ -499,15 +1158,63 @@ void LayerTreeHost::didRenderFrame()
  
  void LayerTreeHost::requestCompositionForRenderingUpdate()
  {
@@ -325862,7 +326299,7 @@ index e6e5569fa2927fcbd954d01d084325c43a480074..2a92f9d42d066ce6113fb3dffc239bd1
  
      ASSERT(!m_pendingRenderingUpdates.isEmpty() && m_pendingRenderingUpdates.first() <= renderingUpdateID);
      m_pendingRenderingUpdates.removeAllMatching([renderingUpdateID](uint64_t id) {
-@@ -529,8 +1230,14 @@ void LayerTreeHost::didCompositeRenderingUpdate(uint64_t renderingUpdateID)
+@@ -529,8 +1236,14 @@ void LayerTreeHost::didCompositeRenderingUpdate(uint64_t renderingUpdateID)
              updateRenderingWithForcedRepaint();
          else if (m_forcedRepaintAsyncCallback)
              m_forcedRepaintAsyncCallback();
@@ -325870,15 +326307,15 @@ index e6e5569fa2927fcbd954d01d084325c43a480074..2a92f9d42d066ce6113fb3dffc239bd1
 +    }
 +#if USE(SUMMIT)
 +    else if (!m_isSuspended && (!m_layerTreeStateIsFrozen || updatesBeforeShownHaiku()) && pendingRenderingUpdateSchedule)
-         scheduleRenderingUpdateRunLoopObserver();
++        scheduleRenderingUpdateRunLoopObserver();
 +#else
 +    else if (!m_isSuspended && !m_layerTreeStateIsFrozen && pendingRenderingUpdateSchedule)
-+        scheduleRenderingUpdateRunLoopObserver();
+         scheduleRenderingUpdateRunLoopObserver();
 +#endif
  
      WTFEndSignpost(this, DidComposite);
  }
-@@ -676,6 +1383,13 @@ void LayerTreeHost::fillGLInformation(RenderProcessInfo&& info, CompletionHandle
+@@ -676,6 +1389,13 @@ void LayerTreeHost::fillGLInformation(RenderProcessInfo&& info, CompletionHandle
  
  void LayerTreeHost::releaseMemory(WTF::Critical critical)
  {
