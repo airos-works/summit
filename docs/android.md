@@ -1359,6 +1359,11 @@ Engine changes for isolated renderers, all Android only:
   image directly instead of copying it into a canvas-sized buffer
   first. Per Aquarium frame the renderer's main thread went from 39 to
   32 ms and the GPU process's GL thread from 23 to 22 ms.
+- WebCodecs. `VideoDecoder` asked for the display, which an isolated
+  renderer lacks, and the engine's assertion ended the process. Without
+  a display it now decodes in software, into memory: VP8, VP9 and H.264
+  in the bundled decoders. AV1 and HEVC have only MediaCodec's, which
+  isolated processes cannot use, and are reported as not supported.
 
 What still keeps isolation opt-in:
 
