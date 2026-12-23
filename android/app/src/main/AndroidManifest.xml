@@ -101,7 +101,7 @@
     </activity>
     <!-- Sees Summit's task removed from the recent apps, to clear what Settings says to clear on quit (#529). -->
     <!-- A captured page's picture, for the app the person shares it with (#711). -->
-    <provider android:name=".browser.CaptureProvider" android:authorities="${applicationId}.captures"
+    <provider android:name=".browser.SharedFiles" android:authorities="${applicationId}.captures"
         android:exported="false" android:grantUriPermissions="true" />
     <service android:name=".browser.QuitWatch" android:exported="false" android:stopWithTask="false" />
     <service android:name=".extensions.ScreenProjectionService" android:exported="false"

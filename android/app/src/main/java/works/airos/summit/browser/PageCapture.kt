@@ -2,22 +2,16 @@ package works.airos.summit.browser
 
 import android.content.ClipData
 import android.content.ClipboardManager
-import android.content.ContentProvider
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
-import android.database.MatrixCursor
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
-import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.provider.MediaStore
-import android.provider.OpenableColumns
-import android.system.Os
-import android.system.OsConstants
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -25,8 +19,6 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.wpewebkit.wpeview.WebPage
 import java.io.ByteArrayOutputStream
-import java.io.FileOutputStream
-import java.util.UUID
 import java.util.concurrent.Executors
 
 /** CaptureJni.cpp: the scripts and rules of core/PageCapture.h. */
@@ -177,7 +169,7 @@ class PageCapture(private val browser: Browser, private val context: Context) {
   }
 
   fun share(picture: Picture, activity: Context) = encoded(picture) { bytes ->
-    val uri = CaptureProvider.offer(context, picture.name, bytes)
+    val uri = SharedFiles.offer(context, picture.name, "image/png", bytes)
     val send = Intent(Intent.ACTION_SEND).setType("image/png").putExtra(Intent.EXTRA_STREAM, uri)
       .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     send.clipData = ClipData.newUri(context.contentResolver, picture.name, uri)
@@ -185,7 +177,7 @@ class PageCapture(private val browser: Browser, private val context: Context) {
   }
 
   fun copy(picture: Picture) = encoded(picture) { bytes ->
-    val uri = CaptureProvider.offer(context, picture.name, bytes)
+    val uri = SharedFiles.offer(context, picture.name, "image/png", bytes)
     context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newUri(context.contentResolver, "Picture", uri))
   }
 
@@ -216,59 +208,5 @@ class PageCapture(private val browser: Browser, private val context: Context) {
         'body{position:relative!important;box-sizing:border-box!important;height:%1${'$'}dpx!important;min-height:0!important;max-height:%1${'$'}dpx!important;margin-top:0!important;margin-bottom:0!important;overflow:clip!important}';
       document.documentElement.append(s); return true; })()"""
     const val UNCUT = "document.getElementById('summit-capture-cut')?.remove();\n"
-  }
-}
-
-/**
- * The picture for the app it is shared with or pasted in, from memory: a private page's picture is not written to
- * storage. The last one is kept until the next, or until Summit ends.
- */
-class CaptureProvider : ContentProvider() {
-  private class Offer(val uri: Uri, val name: String, val bytes: ByteArray)
-
-  override fun onCreate() = true
-  override fun getType(uri: Uri) = "image/png"
-  override fun insert(uri: Uri, values: ContentValues?): Uri? = null
-  override fun update(uri: Uri, values: ContentValues?, selection: String?, args: Array<String>?) = 0
-  override fun delete(uri: Uri, selection: String?, args: Array<String>?) = 0
-
-  override fun query(uri: Uri, projection: Array<String>?, selection: String?, args: Array<String>?, order: String?): MatrixCursor {
-    val columns = projection ?: arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE)
-    val cursor = MatrixCursor(columns)
-    offer?.takeIf { it.uri == uri }?.let { found ->
-      cursor.addRow(columns.map {
-        when (it) {
-          OpenableColumns.DISPLAY_NAME -> found.name
-          OpenableColumns.SIZE -> found.bytes.size.toLong()
-          else -> null
-        }
-      })
-    }
-    return cursor
-  }
-
-  override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
-    val found = offer?.takeIf { it.uri == uri && mode == "r" } ?: throw java.io.FileNotFoundException()
-    // A file without a name, in memory: some apps want to know its size, or read it twice.
-    val fd = Os.memfd_create("capture", 0)
-    try {
-      val out = FileOutputStream(fd)
-      out.write(found.bytes)
-      Os.lseek(fd, 0, OsConstants.SEEK_SET)
-      return ParcelFileDescriptor.dup(fd)
-    } finally {
-      Os.close(fd)
-    }
-  }
-
-  companion object {
-    @Volatile private var offer: Offer? = null
-
-    fun offer(context: Context, name: String, bytes: ByteArray): Uri {
-      val uri = Uri.Builder().scheme("content").authority("${context.packageName}.captures").appendPath(UUID.randomUUID().toString())
-        .appendPath(name).build()
-      offer = Offer(uri, name, bytes)
-      return uri
-    }
   }
 }

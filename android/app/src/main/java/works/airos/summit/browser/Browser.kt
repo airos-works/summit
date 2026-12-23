@@ -179,6 +179,7 @@ class Browser private constructor(private val appContext: Context) {
   val savedDetails = SavedDetails(this)
   val signIns = HttpSignIns(this)
   val externalLinks = ExternalLinks(this)
+  val pageShare by lazy { PageShare(this, appContext) }
   internal val packages get() = appContext.packageManager
   internal val ownPackage: String get() = appContext.packageName
   internal fun startApp(intent: android.content.Intent) = appContext.startActivity(intent)
@@ -1278,6 +1279,7 @@ class Browser private constructor(private val appContext: Context) {
     // Login forms go to the device's autofill service (#487); private and Tor tabs are filled but never saved.
     page.enableAutofill(!tab.private && !tab.tor)
     savedDetails.attach(tab, page)
+    pageShare.attach(tab)
     if (!tab.private && !tab.tor && !tab.extensionPage) works.airos.summit.core.SignIns.attach(page.engineHandle, deviceSecure())
     page.setScrollListener { _, y -> pageScrolled(tab, y) }
     // From its first layout the page knows what the toolbars cover.

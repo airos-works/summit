@@ -19,6 +19,7 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
 import works.airos.summit.extensions.ScreenProjection
 import works.airos.summit.browser.Browser
+import works.airos.summit.browser.PageShare
 
 class MainActivity : ComponentActivity() {
   private lateinit var browser: Browser
@@ -34,6 +35,7 @@ class MainActivity : ComponentActivity() {
     filesDone?.invoke(uris)
     filesDone = null
   }
+  private val shareSheet = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { browser.pageShare.closed() }
   private val permissionLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
     browser.leftForResult = false
     val done = permissionsDone
@@ -233,6 +235,7 @@ class MainActivity : ComponentActivity() {
       browser.leftForResult = true
       if (multiple) pickMany.launch(types) else pickOne.launch(types)
     }
+    browser.pageShare.sheet = PageShare.Sheet { shareSheet.launch(it) }
     browser.systemPermissions = Browser.SystemPermissions { permissions, done ->
       val missing = permissions.filter { checkSelfPermission(it) != android.content.pm.PackageManager.PERMISSION_GRANTED }
       if (missing.isEmpty()) {
@@ -324,6 +327,8 @@ class MainActivity : ComponentActivity() {
     browser.saveSession(wait = isFinishing)
     browser.systemPermissions = null
     browser.filePicker = null
+    browser.pageShare.sheet = null
+    if (isFinishing) browser.pageShare.closed()
     ScreenProjection.detach(this)
     browser.detach(this)
     super.onDestroy()

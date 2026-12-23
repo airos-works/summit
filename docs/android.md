@@ -479,7 +479,7 @@ profile format matches the compiler's.
   page, to share, copy or save in Pictures. The engine paints the whole
   document as one picture, so it ends at 40 million pixels or 32,000 rows;
   Summit then asks whether to take the first part. The picture goes to
-  other apps from memory (`CaptureProvider`), so a private tab's is not
+  other apps from memory (`browser/SharedFiles.kt`), so a private tab's is not
   written to storage unless saved.
 - **Pages**: permission prompts (location, notifications) remembered per
   site in the profile, Android runtime permissions asked for when a site is
@@ -634,6 +634,12 @@ profile format matches the compiler's.
   (`src/core/AndroidIntent.h`) Summit takes the address, the app's package and
   the web page to load when no app opens it, nothing else: not which part of
   an app, not an action, extras or another intent.
+- **Share buttons of websites** (#816, `browser/PageShare.kt`, `ShareJni.cpp`).
+  `navigator.share()` opens Android's share sheet with the page's title, text,
+  address and files, only after a tap in the page that is on screen. The page
+  hears that it was shared when an app was chosen, and an error when the sheet
+  was closed. Files stay in memory for the app that gets them
+  (`browser/SharedFiles.kt`), also from private tabs.
 - **Containers and profiles** (#548). In the page menu choose **New
   Container Tab…**, or hold a link and choose **Open in container…**.
   Personal, Work, Banking and Shopping each have their own cookies, storage,
