@@ -47461,7 +47461,7 @@ index d59a8b1df3459943df435e97b64f55f409faf91b..a396dd85c87ba19e7537e9521f4fe448
      // We may attempt to add the same script more than once, so ensure it's only added once per document in a world.
      if (!document->recordInjectedUserScript(world, script))
 diff --git a/Source/WebCore/page/LocalFrameView.cpp b/Source/WebCore/page/LocalFrameView.cpp
-index b2efbd5f90cb4d2c3c9b82c6f9dfe3cb34292c09..eca90d0c2b2bab279eaf5c47fc94b8029ae04c3e 100644
+index b2efbd5f90cb4d2c3c9b82c6f9dfe3cb34292c09..88438f8056925a2e6bc47210266cf1acb9fdf470 100644
 --- a/Source/WebCore/page/LocalFrameView.cpp
 +++ b/Source/WebCore/page/LocalFrameView.cpp
 @@ -171,8 +171,21 @@
@@ -47681,26 +47681,35 @@ index b2efbd5f90cb4d2c3c9b82c6f9dfe3cb34292c09..eca90d0c2b2bab279eaf5c47fc94b802
  
      protect(m_frame->document())->scheduleDeferredAXObjectCacheUpdate();
  
-@@ -5600,6 +5719,18 @@ void LocalFrameView::setPagination(const Pagination& pagination)
+@@ -5600,6 +5719,27 @@ void LocalFrameView::setPagination(const Pagination& pagination)
      protect(m_frame->document()->styleScope())->didChangeStyleSheetEnvironment();
  }
  
 +#if USE(SUMMIT)
-+IntRect paintedContentRectSummit(const ScrollView& scrollView)
++IntRect contentRectWithCoveredPartSummit(const ScrollView& scrollView)
 +{
 +    auto rect = scrollView.visibleContentRect(ScrollableArea::LegacyIOSDocumentVisibleRect);
 +#if OS(ANDROID)
-+    if (auto* view = dynamicDowncast<LocalFrameView>(scrollView); view && view->frame().isRootFrame() && view->obscuredContentInsets().bottom() > 0 && !view->frame().settings().acceleratedCompositingEnabled())
++    if (auto* view = dynamicDowncast<LocalFrameView>(scrollView); view && view->frame().isRootFrame() && view->obscuredContentInsets().bottom() > 0)
 +        rect.setHeight(std::max(rect.height(), static_cast<int>(std::ceil(view->height() / view->visibleContentScaleFactor()))));
 +#endif
 +    return rect;
++}
++
++IntRect paintedContentRectSummit(const ScrollView& scrollView)
++{
++#if OS(ANDROID)
++    if (auto* view = dynamicDowncast<LocalFrameView>(scrollView); view && !view->frame().settings().acceleratedCompositingEnabled())
++        return contentRectWithCoveredPartSummit(scrollView);
++#endif
++    return scrollView.visibleContentRect(ScrollableArea::LegacyIOSDocumentVisibleRect);
 +}
 +#endif
 +
  IntRect LocalFrameView::windowClipRect() const
  {
      ASSERT(m_frame->view() == this);
-@@ -5611,7 +5742,11 @@ IntRect LocalFrameView::windowClipRect() const
+@@ -5611,7 +5751,11 @@ IntRect LocalFrameView::windowClipRect() const
          return contentsToWindow(IntRect(IntPoint(), totalContentsSize()));
  
      // Set our clip rect to be our contents.
@@ -47712,7 +47721,7 @@ index b2efbd5f90cb4d2c3c9b82c6f9dfe3cb34292c09..eca90d0c2b2bab279eaf5c47fc94b802
  
      if (!m_frame->ownerElement()) {
          // When SI is enabled, this frame has no local owner element. Apply the visible rect that
-@@ -6327,8 +6462,31 @@ void LocalFrameView::paintOverhangAreas(GraphicsContext& context, const IntRect&
+@@ -6327,8 +6471,31 @@ void LocalFrameView::paintOverhangAreas(GraphicsContext& context, const IntRect&
      ScrollView::paintOverhangAreas(context, horizontalOverhangArea, verticalOverhangArea, dirtyRect);
  }
  
@@ -47744,7 +47753,7 @@ index b2efbd5f90cb4d2c3c9b82c6f9dfe3cb34292c09..eca90d0c2b2bab279eaf5c47fc94b802
      // Style updating, render tree creation, and layout needs to be done multiple times
      // for more than one reason. But one reason is that when an <object> element determines
      // what it needs to load a subframe, a second pass is needed. That requires update
-@@ -6375,6 +6533,23 @@ void LocalFrameView::updateLayoutAndStyleIfNeededRecursive(OptionSet<LayoutOptio
+@@ -6375,6 +6542,23 @@ void LocalFrameView::updateLayoutAndStyleIfNeededRecursive(OptionSet<LayoutOptio
              break;
      }
  
@@ -47768,7 +47777,7 @@ index b2efbd5f90cb4d2c3c9b82c6f9dfe3cb34292c09..eca90d0c2b2bab279eaf5c47fc94b802
  #if ASSERT_ENABLED
      auto needsStyleRecalc = [&] {
          DescendantsDeque deque;
-@@ -6450,6 +6625,11 @@ bool LocalFrameView::qualifiesAsSignificantRenderedText() const
+@@ -6450,6 +6634,11 @@ bool LocalFrameView::qualifiesAsSignificantRenderedText() const
      return m_hasReachedSignificantRenderedTextThreshold;
  }
  
@@ -47780,7 +47789,7 @@ index b2efbd5f90cb4d2c3c9b82c6f9dfe3cb34292c09..eca90d0c2b2bab279eaf5c47fc94b802
  void LocalFrameView::checkAndDispatchDidReachVisuallyNonEmptyState()
  {
      auto qualifiesAsVisuallyNonEmpty = [&] {
-@@ -6532,6 +6712,34 @@ void LocalFrameView::checkAndDispatchDidReachVisuallyNonEmptyState()
+@@ -6532,6 +6721,34 @@ void LocalFrameView::checkAndDispatchDidReachVisuallyNonEmptyState()
          return;
  
      m_contentQualifiesAsVisuallyNonEmpty = true;
@@ -47815,7 +47824,7 @@ index b2efbd5f90cb4d2c3c9b82c6f9dfe3cb34292c09..eca90d0c2b2bab279eaf5c47fc94b802
      if (m_frame->isRootFrame()) {
  #if ENABLE(ADAPTIVE_DARK_MODE)
          if (RefPtr page = m_frame->page())
-@@ -7483,6 +7691,12 @@ FloatSize LocalFrameView::sizeForCSSDynamicViewportUnits() const
+@@ -7483,6 +7700,12 @@ FloatSize LocalFrameView::sizeForCSSDynamicViewportUnits() const
  
      bool useFixedLayout = this->useFixedLayout();
  
@@ -48896,10 +48905,10 @@ index 5cf294c5d5d3bb19c2ecc681f2055b7e3e738d89..f2cfbc94d816a920b6c4543957ac880f
      if (features.x)
 diff --git a/Source/WebCore/page/PaintedContentRectSummit.h b/Source/WebCore/page/PaintedContentRectSummit.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..6d4e7f737498328f69172a972c961fa2f6bffdef
+index 0000000000000000000000000000000000000000..fb13d04fd602531d082bb7eeab718951f4d9f2a4
 --- /dev/null
 +++ b/Source/WebCore/page/PaintedContentRectSummit.h
-@@ -0,0 +1,44 @@
+@@ -0,0 +1,49 @@
 +/*
 + * Copyright (C) 2026 Summit contributors
 + *
@@ -48932,6 +48941,11 @@ index 0000000000000000000000000000000000000000..6d4e7f737498328f69172a972c961fa2
 +
 +class IntRect;
 +class ScrollView;
++
++// The visible part of the contents and what the browser's toolbars cover at the
++// bottom: what the view shows while they slide away. The same as the visible
++// part everywhere but on Android.
++IntRect contentRectWithCoveredPartSummit(const ScrollView&);
 +
 +// The part of the contents that is painted and repainted: the visible one,
 +// and what the browser's toolbars cover at the bottom. On Android the view
@@ -144476,10 +144490,18 @@ index 8a6cb1c3510accfc56a83d05ca3ac248498ca807..bc3c5e442161929e9701e926412decbd
      LayoutUnit translateRTLCoordinate(LayoutUnit) const;
  
 diff --git a/Source/WebCore/rendering/RenderLayer.cpp b/Source/WebCore/rendering/RenderLayer.cpp
-index 1516b6602b543a746e75a1a8d7bd3a7322bc7ce1..306e3c2214569200d192e75fa279cfeec0d866c0 100644
+index 1516b6602b543a746e75a1a8d7bd3a7322bc7ce1..b37aa957e2d48a810f006e1e893b80fde13c85cc 100644
 --- a/Source/WebCore/rendering/RenderLayer.cpp
 +++ b/Source/WebCore/rendering/RenderLayer.cpp
-@@ -192,6 +192,13 @@
+@@ -106,6 +106,7 @@
+ #include "PaintDispatcher.h"
+ #include "PaintSelectionFillTracker.h"
+ #include "PaintTransformScope.h"
++#include "PaintedContentRectSummit.h"
+ #include "PlatformMouseEvent.h"
+ #include "PositionedLayoutConstraints.h"
+ #include "ReferencedSVGResources.h"
+@@ -192,6 +193,13 @@
  #include <WebKitAdditions/AXCustomColorBackdropContext.h>
  #endif
  
@@ -144493,7 +144515,7 @@ index 1516b6602b543a746e75a1a8d7bd3a7322bc7ce1..306e3c2214569200d192e75fa279cfee
  namespace WebCore {
  
  using namespace HTMLNames;
-@@ -707,7 +714,8 @@ bool RenderLayer::computeCanBeBackdropRoot() const
+@@ -707,7 +715,8 @@ bool RenderLayer::computeCanBeBackdropRoot() const
          || renderer().hasBlendMode()
          || renderer().hasMask()
          || (renderer().requiresRenderingConsolidationForViewTransition() && !renderer().isDocumentElementRenderer())
@@ -144503,7 +144525,7 @@ index 1516b6602b543a746e75a1a8d7bd3a7322bc7ce1..306e3c2214569200d192e75fa279cfee
  }
  
  bool RenderLayer::setIsNormalFlowOnly(bool isNormalFlowOnly)
-@@ -837,6 +845,73 @@ void RenderLayer::dirtyNormalFlowList()
+@@ -837,6 +846,73 @@ void RenderLayer::dirtyNormalFlowList()
          setNeedsCompositingPaintOrderChildrenUpdate();
  }
  
@@ -144577,7 +144599,7 @@ index 1516b6602b543a746e75a1a8d7bd3a7322bc7ce1..306e3c2214569200d192e75fa279cfee
  void RenderLayer::updateNormalFlowList()
  {
      if (!m_normalFlowListDirty)
-@@ -844,7 +919,8 @@ void RenderLayer::updateNormalFlowList()
+@@ -844,7 +920,8 @@ void RenderLayer::updateNormalFlowList()
  
      ASSERT_WITH_SECURITY_IMPLICATION(layerListMutationAllowed());
  
@@ -144587,7 +144609,7 @@ index 1516b6602b543a746e75a1a8d7bd3a7322bc7ce1..306e3c2214569200d192e75fa279cfee
          // Ignore non-overflow layers and reflections.
          if (child->isNormalFlowOnly() && !isReflectionLayer(*child)) {
              if (!m_normalFlowList)
-@@ -852,7 +928,7 @@ void RenderLayer::updateNormalFlowList()
+@@ -852,7 +929,7 @@ void RenderLayer::updateNormalFlowList()
              m_normalFlowList->append(child.get());
              child->setWasIncludedInZOrderTree();
          }
@@ -144596,7 +144618,7 @@ index 1516b6602b543a746e75a1a8d7bd3a7322bc7ce1..306e3c2214569200d192e75fa279cfee
  
      if (m_normalFlowList)
          m_normalFlowList->shrinkToFit();
-@@ -892,10 +968,11 @@ void RenderLayer::rebuildZOrderLists()
+@@ -892,10 +969,11 @@ void RenderLayer::rebuildZOrderLists()
  
  void RenderLayer::rebuildZOrderLists(std::unique_ptr<Vector<RenderLayer*>>& posZOrderList, std::unique_ptr<Vector<RenderLayer*>>& negZOrderList, OptionSet<Compositing>& accumulatedDirtyFlags)
  {
@@ -144610,7 +144632,7 @@ index 1516b6602b543a746e75a1a8d7bd3a7322bc7ce1..306e3c2214569200d192e75fa279cfee
  
      auto compareZIndex = [] (const RenderLayer* first, const RenderLayer* second) -> bool {
          return first->zIndex() < second->zIndex();
-@@ -1001,11 +1078,12 @@ void RenderLayer::collectLayers(std::unique_ptr<Vector<RenderLayer*>>& positiveZ
+@@ -1001,11 +1079,12 @@ void RenderLayer::collectLayers(std::unique_ptr<Vector<RenderLayer*>>& positiveZ
      // Recur into our children to collect more layers, but only if we don't establish
      // a stacking context/container.
      if (!isStacking) {
@@ -144625,7 +144647,7 @@ index 1516b6602b543a746e75a1a8d7bd3a7322bc7ce1..306e3c2214569200d192e75fa279cfee
      }
  }
  
-@@ -1406,6 +1484,11 @@ void RenderLayer::recursiveUpdateLayerPositions(OptionSet<UpdateLayerPositionsFl
+@@ -1406,6 +1485,11 @@ void RenderLayer::recursiveUpdateLayerPositions(OptionSet<UpdateLayerPositionsFl
  
          if (checkForRepaint && shouldRepaintAfterLayout() && newRects) {
              auto needsFullRepaint = repaintStatus() == RepaintStatus::NeedsFullRepaint ? RequiresFullRepaint::Yes : RequiresFullRepaint::No;
@@ -144637,7 +144659,7 @@ index 1516b6602b543a746e75a1a8d7bd3a7322bc7ce1..306e3c2214569200d192e75fa279cfee
              auto resolvedOldRects = valueOrDefault(oldRects);
              renderer().repaintAfterLayoutIfNeeded(SingleThreadWeakPtr<const RenderLayerModelObject> { repaintContainer.get() }, needsFullRepaint, resolvedOldRects, *newRects);
          }
-@@ -3525,6 +3608,15 @@ void RenderLayer::paint(GraphicsContext& context, const LayoutRect& damageRect,
+@@ -3525,6 +3609,15 @@ void RenderLayer::paint(GraphicsContext& context, const LayoutRect& damageRect,
          widget->setOverlapTestResult(false);
  }
  
@@ -144653,7 +144675,7 @@ index 1516b6602b543a746e75a1a8d7bd3a7322bc7ce1..306e3c2214569200d192e75fa279cfee
  void RenderLayer::clipToRect(GraphicsContext& context, GraphicsContextStateSaver& stateSaver, RegionContextStateSaver& regionContextStateSaver, const LayerPaintingInfo& paintingInfo, OptionSet<PaintBehavior> paintBehavior, const ClipRect& clipRect, BorderRadiusClippingRule rule)
  {
      bool needsClipping = !clipRect.isInfinite() && clipRect.rect() != paintingInfo.paintDirtyRect;
-@@ -4320,8 +4412,12 @@ void RenderLayer::paintLayerContents(GraphicsContext& context, const LayerPainti
+@@ -4320,8 +4413,12 @@ void RenderLayer::paintLayerContents(GraphicsContext& context, const LayerPainti
          }
  
          if (applySVGClippingMask || (!(paintFlags & PaintLayerFlag::PaintingCompositingMaskPhase) && (paintFlags & PaintLayerFlag::PaintingCompositingClipPathPhase))) {
@@ -144668,7 +144690,25 @@ index 1516b6602b543a746e75a1a8d7bd3a7322bc7ce1..306e3c2214569200d192e75fa279cfee
          }
  
          if (localPaintFlags & PaintLayerFlag::PaintingChildClippingMaskPhase) {
-@@ -6860,7 +6956,10 @@ bool RenderLayer::isVisuallyNonEmpty(PaintedContentRequest* request) const
+@@ -4905,8 +5002,16 @@ bool RenderLayer::hitTest(const HitTestRequest& request, const HitTestLocation&
+             if (scaleFactor > 1)
+                 absoluteLayoutViewportRect.scale(scaleFactor);
+             hitTestArea.intersect(absoluteLayoutViewportRect);
+-        } else
++        } else {
++#if USE(SUMMIT)
++            // On Android the toolbars slide away with the finger, but the page
++            // learns that they cover less when they are still: a tap on what
++            // they had just uncovered hit nothing (summit#794).
++            hitTestArea.intersect(contentRectWithCoveredPartSummit(frameView.get()));
++#else
+             hitTestArea.intersect(frameView->visibleContentRect(ScrollableArea::LegacyIOSDocumentVisibleRect));
++#endif
++        }
+     }
+ 
+     auto insideLayer = hitTestLayer(this, nullptr, request, result, hitTestArea, hitTestLocation, false);
+@@ -6860,7 +6965,10 @@ bool RenderLayer::isVisuallyNonEmpty(PaintedContentRequest* request) const
  void RenderLayer::styleChanged(Style::Difference diff, const Style::ComputedStyle* oldStyle)
  {
      setIsNormalFlowOnly(shouldBeNormalFlowOnly());
