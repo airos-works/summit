@@ -703,6 +703,14 @@ instead of 29 to 37 s. In an Android emulator
 the first page came after a median of 2.8 s instead of 5.4 s (5 new profiles
 each), and blocking was ready after about 2 s instead of 21 to 34 s.
 
+With CI's packages themselves on air/OS (x86_64, a virtual machine, 23 December
+2026, 5 new profiles each, a page that asks an ad host every 100 ms for 30 s):
+none of the ad requests got through in any run; with the same package and its
+lists blocked a median of 212 did, until 24 s after the start, and with the
+package of the day before 200. The copies took 191 to 224 ms. The page was asked for after a
+median of 1.22 s with the lists and 1.23 s without, and painted after 1.41
+and 1.31 s.
+
 ### Updates
 
 Each list is checked when its `! Expires:` says (EasyList: 4 days; at least
