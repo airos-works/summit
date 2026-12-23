@@ -6,6 +6,7 @@
 #include "PageTools.h"
 #include "ReplaceBar.h"
 #include "PageCaptures.h"
+#include "Share.h"
 #include "SignIn.h"
 #include "core/PageAddress.h"
 #include "PictureInPicture.h"
@@ -68,6 +69,7 @@ void Tab::release()
     WKPageSetPageNavigationClient(page, nullptr);
     WKPageSetPageUIClient(page, nullptr);
     WKViewSetFullScreenCallback(view.get(), nullptr, nullptr);
+    leaveShares(*this);
     WKViewSetIsInWindow(view.get(), false);
     // The child window's procedure stores a raw WebView pointer. Destroy
     // the HWND (which closes its page) while that view is still alive.
@@ -105,6 +107,7 @@ void Tab::connect()
         auto& tab = from(info);
         return tab.window.pageFullscreen(tab, enter);
     }, this);
+    takeShares(*this);
     applyUserAgent();
     if (muted) applyMuted();
     WKPageSetCustomBackingScaleFactor(page, window.dpi / 96.);
@@ -522,7 +525,7 @@ bool Tab::toOpenTab(WKNavigationActionRef action)
     return window.app.switchToOpenTab(urlString(adopt(WKURLRequestCopyURL(request.get())).get()), this);
 }
 
-// Windows keeps its own logic here and does not use src/core/PageAddress.h:
+// Windows keeps its own logic here; of src/core/PageAddress.h it uses AddressToLoad only:
 // the engine's C API gives the committed address itself, and does not tell a
 // redirect, which PageAddress must know. The rules are the same: a tab's
 // address is that of the last committed page; only an address that a person

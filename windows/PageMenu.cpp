@@ -51,6 +51,7 @@ void linkItems(Items& items, const std::string& link, const std::string& text)
     if (!window.compact) items.add(L"Open Link in Split View", [link](Tab& tab) { tab.window.openBeside(tab, link); });
     if (!window.tor) items.add(L"Open Link in Small Window", [link](Tab& tab) { tab.window.app.openSmall(tab.window.privateMode, link); });
     items.send(link, text);
+    items.add(L"Share Link…", [link, text](Tab& tab) { tab.window.shareLink(link, text); });
     if (!window.compact) items.add(L"Preview Link", [link](Tab& tab) { tab.window.previewLink(tab, link); }, !window.preview.tab);
 }
 }
@@ -110,6 +111,7 @@ void Tab::configureMenu()
                 Items search { tab, {} };
                 search.add((L"Search with " + tab.window.searchEngineName()).c_str(), [](Tab& tab) { tab.window.searchSelection(); });
                 if (!tab.window.tor) search.add(L"Translate Selection", [](Tab& tab) { tab.window.translateSelection(); });
+                search.add(L"Share Selection…", [](Tab& tab) { tab.window.shareSelection(); });
                 append(search.list);
             } else WKArrayAppendItem(menu.get(), item);
             if (i == after) append(link.list);

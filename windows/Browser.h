@@ -101,6 +101,7 @@ enum Command : unsigned {
     NewLiveFolder = 302, // LiveFolders.cpp
     DarkPages = 310, DarkPage = 311, AutoPicture = 312, // PageTools.cpp
     StopLoading = 313,
+    SharePage = 314, // Share.cpp
     NewSmallWindow = 303, OpenInSmallWindow = 304, OpenInMainWindow = 305, // Links.cpp
     ChooseTab = 2000,
     ChoosePage = 10000
@@ -117,6 +118,7 @@ class DownloadList;
 class DownloadPanel;
 class PagePictures;
 class PageTools;
+struct Sharing;
 class TabCard;
 class GroupPanel;
 class ReplaceBar;
@@ -419,6 +421,11 @@ struct Window {
     void jumpToSelection();
     void findSelection();
     void searchSelection();
+    // The system's share dialog (Share.cpp, #816).
+    void sharePage();
+    void shareLink(const std::string& url, const std::string& title);
+    void shareSelection();
+    std::shared_ptr<Sharing> sharing;
     void searchFor(Tab& from, const std::string& terms);
     // PageTools.cpp. The bars above the page while it is scrolled down
     // (#732): lift is how far they are out of the window, slide on the way.

@@ -20,6 +20,7 @@
 #include "PictureInPicture.h"
 #include "ReplaceBar.h"
 #include "PageCaptures.h"
+#include "Share.h"
 #include "SignIn.h"
 #include "MediaPanel.h"
 #include "GroupPanel.h"
@@ -277,6 +278,10 @@ Application::Application()
     // profile's WebRTC IP handling policy (#339).
     WKPreferencesSetMediaDevicesEnabled(preferences.get(), true);
     WKPreferencesSetBoolValueForKeyForTesting(preferences.get(), true, wkString(L"ScreenCaptureEnabled").get());
+    // navigator.share() (#816), with files.
+    if (canTakeShares())
+        for (auto key : { L"WebShareEnabled", L"WebShareFileAPIEnabled" })
+            WKPreferencesSetBoolValueForKeyForTesting(preferences.get(), true, wkString(key).get());
     // Tests: the engine's own camera and microphone (a test pattern and a tone).
     if (GetEnvironmentVariableW(L"SUMMIT_TEST_MOCK_CAPTURE", nullptr, 0))
         WKPreferencesSetMockCaptureDevicesEnabled(preferences.get(), true);
@@ -396,6 +401,9 @@ Owned<WKPageConfigurationRef> Application::configuration(bool privateMode, bool 
         WKPreferencesSetPeerConnectionEnabled(torPreferences.get(), false);
         WKPreferencesSetMediaDevicesEnabled(torPreferences.get(), false);
         WKPreferencesSetBoolValueForKeyForTesting(torPreferences.get(), false, wkString(L"ScreenCaptureEnabled").get());
+        // Another program would get the page's address (#816).
+        for (auto key : { L"WebShareEnabled", L"WebShareFileAPIEnabled" })
+            WKPreferencesSetBoolValueForKeyForTesting(torPreferences.get(), false, wkString(key).get());
     }
     WKPageConfigurationSetPreferences(config.get(), torMode ? torPreferences.get() : privateMode ? privatePreferences.get() : preferences.get());
     if (sync && !privateMode) sync->configure(config.get());

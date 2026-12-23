@@ -259,6 +259,18 @@ whose programs take instructions (`search-ms:`, `ms-msdt:` and the like) are nev
 `ShellExecuteEx` as one argument with everything escaped that could end it, up to 2048 characters. Without a program a
 notice says so. No page is loaded in any of these cases, and a restored tab never starts a program.
 
+## Share
+
+**Share…** in the Summit menu under Page and in the command list, **Share Link…** and **Share Selection…** in a page's
+menu open Windows' share dialog (#816). Addresses go without tracking parameters, as with Copy clean link, and without a
+name and password.
+
+A site's Share button (`navigator.share()`) opens the same dialog after a click, for the page in the active window. The
+page learns whether something was shared or it was cancelled; for the entries that Windows opens in a browser, such as
+Gmail, Windows says cancelled. Files stay in Summit's memory until the chosen program
+reads them. In private windows `navigator.canShare()` says no for files, since Windows may write a copy; Tor windows'
+pages cannot share. The engine's part is `engine/windows/share.patch`.
+
 ## Address field
 
 The address field follows the page that is shown. Where the site's name does not fit, its end shows.

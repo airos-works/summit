@@ -911,7 +911,11 @@ void Application::applyPageTools() { tools->changed(); }
 
 void Application::applyPreferences()
 {
-    if (!privatePreferences) privatePreferences = adopt(WKPreferencesCreateCopy(preferences.get()));
+    if (!privatePreferences) {
+        privatePreferences = adopt(WKPreferencesCreateCopy(preferences.get()));
+        // Windows may keep a copy of a shared file on disk (#816).
+        WKPreferencesSetBoolValueForKeyForTesting(privatePreferences.get(), false, wkString(L"WebShareFileAPIEnabled").get());
+    }
     // Tor windows (torPreferences) follow none of these: they are all alike.
     // How the mouse works is the same in Tor windows.
     const bool autoscroll = mouse::Autoscrolls(profile.mouse, false);

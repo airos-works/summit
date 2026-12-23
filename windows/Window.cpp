@@ -1,5 +1,6 @@
 #include "SinceLastVisit.h"
 #include "Browser.h"
+#include "Share.h"
 #include "Mcp.h"
 #include "Preferences.h"
 #include "PageTools.h"
@@ -1060,6 +1061,7 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
             if (panel && !panel->focused() && reinterpret_cast<HWND>(l) != panel->hwnd()) closePanel();
         }
         else {
+            shareReturned(*this);
             app.checkProxy();
             if (app.signIns) onMain([id = id] {
                 for (const auto& window : Application::shared->windows)

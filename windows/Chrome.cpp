@@ -752,6 +752,7 @@ void Window::menu(unsigned kind)
         separator(page);
         add(page, JumpToSelection, L"&Jump to selection", tab()->page);
         add(page, FindSelection, L"&Use selection for find", tab()->page);
+        add(page, SharePage, L"S&hare…", web);
         add(page, EmailPage, L"&E-mail page address", web);
         add(root, MediaMenu, L"&Media controls…");
         add(root, Find, L"&Find on page\tCtrl+F", tab()->page);

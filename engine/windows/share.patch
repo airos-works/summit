@@ -1,0 +1,181 @@
+diff --git a/Source/WebKit/UIProcess/API/C/win/WKView.cpp b/Source/WebKit/UIProcess/API/C/win/WKView.cpp
+--- a/Source/WebKit/UIProcess/API/C/win/WKView.cpp
++++ b/Source/WebKit/UIProcess/API/C/win/WKView.cpp
+@@ -84,6 +84,16 @@
+ {
+     toImpl(viewRef)->setFullScreenCallback(callback, info);
+ }
++
++void WKViewSetShareCallback(WKViewRef viewRef, WKViewShareCallback callback, const void* info)
++{
++    toImpl(viewRef)->setShareCallback(callback, info);
++}
++
++void WKViewAnswerShare(WKViewRef viewRef, bool shared)
++{
++    toImpl(viewRef)->answerShare(shared);
++}
+ #endif
+ 
+ void WKViewSetUsesOffscreenRendering(WKViewRef viewRef, bool enabled)
+diff --git a/Source/WebKit/UIProcess/API/C/win/WKView.h b/Source/WebKit/UIProcess/API/C/win/WKView.h
+--- a/Source/WebKit/UIProcess/API/C/win/WKView.h
++++ b/Source/WebKit/UIProcess/API/C/win/WKView.h
+@@ -38,6 +38,14 @@
+ WK_EXPORT void WKViewRunMessageLoop(bool (*handleMessage)(MSG*));
+ typedef bool (*WKViewFullScreenCallback)(bool enter, const void* clientInfo);
+ WK_EXPORT void WKViewSetFullScreenCallback(WKViewRef, WKViewFullScreenCallback, const void* clientInfo);
++// A page's navigator.share() (#816), after its click: title, text and url (as
++// far as given, strings) and files (an array of dictionaries with name, type
++// and data). True when it is offered to the person: WKViewAnswerShare then
++// says once whether it was shared. Meanwhile other calls of the view fail.
++// Pages have the function only with the WebShareEnabled preference.
++typedef bool (*WKViewShareCallback)(WKDictionaryRef share, const void* clientInfo);
++WK_EXPORT void WKViewSetShareCallback(WKViewRef, WKViewShareCallback, const void* clientInfo);
++WK_EXPORT void WKViewAnswerShare(WKViewRef, bool shared);
+ // Whether the page is drawn (#619), as hiding the view's window does, while
+ // the window stays shown with its last frame: a browser window that other
+ // windows cover. Showing or hiding the window sets it again.
+diff --git a/Source/WebKit/UIProcess/win/PageClientImpl.cpp b/Source/WebKit/UIProcess/win/PageClientImpl.cpp
+--- a/Source/WebKit/UIProcess/win/PageClientImpl.cpp
++++ b/Source/WebKit/UIProcess/win/PageClientImpl.cpp
+@@ -370,6 +370,14 @@
+     notImplemented();
+ }
+ 
++#if USE(SUMMIT)
++bool PageClientImpl::showShareSheet(ShareDataWithParsedURL&& share, CompletionHandler<void(bool)>&& completionHandler)
++{
++    m_view.share(share, WTF::move(completionHandler));
++    return true;
++}
++#endif
++
+ void PageClientImpl::didFinishLoadingDataForCustomContentProvider(const String&, std::span<const uint8_t>)
+ {
+     notImplemented();
+diff --git a/Source/WebKit/UIProcess/win/PageClientImpl.h b/Source/WebKit/UIProcess/win/PageClientImpl.h
+--- a/Source/WebKit/UIProcess/win/PageClientImpl.h
++++ b/Source/WebKit/UIProcess/win/PageClientImpl.h
+@@ -133,6 +133,10 @@
+     void beganExitFullScreen(const WebCore::IntRect& initialFrame, const WebCore::IntRect& finalFrame, CompletionHandler<void()>&&) override;
+ #endif
+ 
++#if USE(SUMMIT)
++    bool showShareSheet(WebCore::ShareDataWithParsedURL&&, CompletionHandler<void(bool)>&&) override;
++#endif
++
+     void didFinishLoadingDataForCustomContentProvider(const String& suggestedFilename, std::span<const uint8_t>) override;
+ 
+     void navigationGestureDidBegin() override;
+diff --git a/Source/WebKit/UIProcess/win/WebView.cpp b/Source/WebKit/UIProcess/win/WebView.cpp
+--- a/Source/WebKit/UIProcess/win/WebView.cpp
++++ b/Source/WebKit/UIProcess/win/WebView.cpp
+@@ -31,7 +31,11 @@
+ #include "WebExtensionController.h"
+ #endif
+ 
++#include "APIArray.h"
++#include "APIData.h"
++#include "APIDictionary.h"
+ #include "APIPageConfiguration.h"
++#include "APIString.h"
+ #include "DrawingAreaProxyCoordinatedGraphics.h"
+ #include "Logging.h"
+ #include "NativeWebKeyboardEvent.h"
+@@ -54,6 +58,7 @@
+ #include <WebCore/IntRect.h>
+ #include <WebCore/NotImplemented.h>
+ #include <WebCore/Region.h>
++#include <WebCore/ShareData.h>
+ #include <WebCore/WindowMessageBroadcaster.h>
+ #include <array>
+ #include <commctrl.h>
+@@ -279,8 +284,52 @@
+     windowAncestryDidChange();
+ }
+ 
++#if USE(SUMMIT)
++void WebView::share(const ShareDataWithParsedURL& share, CompletionHandler<void(bool)>&& completionHandler)
++{
++    if (!m_shareCallback || m_shareAnswer) {
++        completionHandler(false);
++        return;
++    }
++    HashMap<String, RefPtr<API::Object>> map;
++    if (!share.shareData.title.isNull())
++        map.set("title"_s, API::String::create(share.shareData.title));
++    if (!share.shareData.text.isNull())
++        map.set("text"_s, API::String::create(share.shareData.text));
++    if (share.url)
++        map.set("url"_s, API::String::create(share.url->string()));
++    if (!share.files.isEmpty()) {
++        Vector<RefPtr<API::Object>> files;
++        for (size_t index = 0; index < share.files.size(); ++index) {
++            auto& file = share.files[index];
++            HashMap<String, RefPtr<API::Object>> entry;
++            entry.set("name"_s, API::String::create(file.fileName));
++            entry.set("type"_s, API::String::create(index < share.shareData.files.size() ? share.shareData.files[index]->type() : emptyString()));
++            Ref data = file.fileData ? file.fileData->makeContiguous() : SharedBuffer::create();
++            entry.set("data"_s, API::Data::create(data->span()));
++            files.append(API::Dictionary::create(WTF::move(entry)));
++        }
++        map.set("files"_s, API::Array::create(WTF::move(files)));
++    }
++    Ref dictionary = API::Dictionary::create(WTF::move(map));
++    // Set first: the browser may answer before it returns.
++    m_shareAnswer = WTF::move(completionHandler);
++    if (!m_shareCallback(toAPI(dictionary.ptr()), m_shareInfo))
++        answerShare(false);
++}
++
++void WebView::answerShare(bool shared)
++{
++    if (auto answer = std::exchange(m_shareAnswer, { }))
++        answer(shared);
++}
++#endif
++
+ WebView::~WebView()
+ {
++#if USE(SUMMIT)
++    answerShare(false);
++#endif
+     // Tooltip window needs to be explicitly destroyed since it isn't a WS_CHILD.
+     if (::IsWindow(m_toolTipWindow))
+         ::DestroyWindow(m_toolTipWindow);
+diff --git a/Source/WebKit/UIProcess/win/WebView.h b/Source/WebKit/UIProcess/win/WebView.h
+--- a/Source/WebKit/UIProcess/win/WebView.h
++++ b/Source/WebKit/UIProcess/win/WebView.h
+@@ -32,6 +32,7 @@
+ #include "WebPageProxy.h"
+ #include <WebCore/COMPtr.h>
+ #include <WebCore/WindowMessageListener.h>
++#include <wtf/CompletionHandler.h>
+ #include <wtf/Forward.h>
+ #include <wtf/RefPtr.h>
+ 
+@@ -74,6 +75,13 @@
+         m_fullScreenInfo = info;
+     }
+     bool isFullScreen() const { return m_fullScreen; }
++    void setShareCallback(WKViewShareCallback callback, const void* info)
++    {
++        m_shareCallback = callback;
++        m_shareInfo = info;
++    }
++    void share(const WebCore::ShareDataWithParsedURL&, CompletionHandler<void(bool)>&&);
++    void answerShare(bool shared);
+     bool setFullScreen(bool enter)
+     {
+         if (enter == m_fullScreen)
+@@ -164,6 +172,9 @@
+     HWND m_window { nullptr };
+ #if USE(SUMMIT)
+     WKViewFullScreenCallback m_fullScreenCallback { nullptr };
++    WKViewShareCallback m_shareCallback { nullptr };
++    const void* m_shareInfo { nullptr };
++    CompletionHandler<void(bool)> m_shareAnswer;
+     const void* m_fullScreenInfo { nullptr };
+     bool m_fullScreen { false };
+ #endif
