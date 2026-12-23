@@ -2138,6 +2138,8 @@ private:
         std::string origin, host, realm, scheme, user;
         int32 port = 0, failures = 0;
         bool secure = false, proxy = false, lookingUp = false, keyStoreRaised = false;
+        // Another request tries the proxy's saved account.
+        bool waiting = false;
         std::vector<std::pair<std::string, std::string>> accounts;
     };
     void AuthenticationRequested(const BMessage& message);
@@ -2145,6 +2147,9 @@ private:
     // The key store took too long: asks without its accounts.
     void AuthenticationLate(const BMessage& message);
     void AuthenticationAnswered(const BMessage& message);
+    void ProxyAuthentication(uint64 identifier);
+    void ForgetProxyCancel(int64 tab);
+    std::string SignInPage(int64 tab) const;
     void ShowAuthenticationPrompt();
     // A tab closes or moves to another window: its requests go on without
     // a name and password, and its passkey requests are declined.

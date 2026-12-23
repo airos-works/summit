@@ -9,9 +9,14 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdint>
+#include <map>
+#include <mutex>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace summit::httpsignin {
@@ -104,5 +109,97 @@ inline bool Fills(const AddressSignIn& taken, const Request& request)
 {
     return !request.proxy && !request.failed && taken.server == Server(request);
 }
+
+// A saved account signs in at a proxy by itself. A wrong one must not go out
+// with every picture of a page: a proxy that counts refusals locks the account
+// (#882). So one request tries it while the others wait, a refused one is not
+// used again until the person has typed an account, and Cancel holds for the
+// page until its tab loads anew. `proxy` and `page` are the front end's own
+// names for them; private windows have a `proxy` name of their own. In memory
+// only.
+class ProxySignIns {
+public:
+    enum class Step {
+        Try,  // sign in with the saved account
+        Wait, // another request tries it: ask again after kLook
+        Ask,  // ask the person
+        Leave // go on without an account: the person said Cancel
+    };
+    static constexpr std::int64_t kLook = 250, kTry = 2000; // milliseconds
+
+    // What a request that the proxy refused does. `refusals`: of the names and
+    // passwords sent for this request. `now`: milliseconds of a steady clock.
+    Step Next(const std::string& proxy, const std::string& page, int refusals, bool hasSaved, std::int64_t now)
+    {
+        const std::lock_guard lock(mutex_);
+        auto& saved = saved_[proxy];
+        if (refusals > 0) {
+            saved = { Saved::Refused, 0 };
+            typed_.erase(proxy);
+        }
+        if (cancelled_.contains({ page, proxy })) return Step::Leave;
+        if (!hasSaved || saved.state == Saved::Refused) return Step::Ask;
+        if (saved.state == Saved::Unknown) {
+            saved = { Saved::Trying, now };
+            return Step::Try;
+        }
+        // Nothing was refused in this time: it is right, or the proxy is slow.
+        if (saved.state == Saved::Trying && now - saved.since >= kTry) saved.state = Saved::Works;
+        return saved.state == Saved::Works ? Step::Try : Step::Wait;
+    }
+    bool Refused(const std::string& proxy) const
+    {
+        const std::lock_guard lock(mutex_);
+        const auto found = saved_.find(proxy);
+        return found != saved_.end() && found->second.state == Saved::Refused;
+    }
+    bool Cancelled(const std::string& proxy, const std::string& page) const
+    {
+        const std::lock_guard lock(mutex_);
+        return cancelled_.contains({ page, proxy });
+    }
+    // The person's answers. The account typed last is kept in memory until the
+    // proxy refuses it: the key store can be slow, or not have it. None for
+    // private windows.
+    struct Account {
+        std::string user, password;
+        bool operator==(const Account&) const = default;
+    };
+    void Typed(const std::string& proxy, const std::string& page, std::optional<Account> account)
+    {
+        const std::lock_guard lock(mutex_);
+        saved_.erase(proxy);
+        cancelled_.erase({ page, proxy });
+        if (account) typed_[proxy] = std::move(*account);
+        else typed_.erase(proxy);
+    }
+    std::optional<Account> TypedAccount(const std::string& proxy) const
+    {
+        const std::lock_guard lock(mutex_);
+        const auto found = typed_.find(proxy);
+        return found == typed_.end() ? std::nullopt : std::optional(found->second);
+    }
+    void Cancel(const std::string& proxy, const std::string& page)
+    {
+        const std::lock_guard lock(mutex_);
+        cancelled_.insert({ page, proxy });
+    }
+    // The page's tab loads anew, or closes.
+    void PageGone(const std::string& page)
+    {
+        const std::lock_guard lock(mutex_);
+        cancelled_.erase(cancelled_.lower_bound({ page, {} }), cancelled_.lower_bound({ page + '\0', {} }));
+    }
+
+private:
+    struct Saved {
+        enum State { Unknown, Trying, Works, Refused } state = Unknown;
+        std::int64_t since = 0;
+    };
+    mutable std::mutex mutex_;
+    std::map<std::string, Saved> saved_;
+    std::map<std::string, Account> typed_;
+    std::set<std::pair<std::string, std::string>> cancelled_;
+};
 
 } // namespace summit::httpsignin

@@ -9351,6 +9351,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
         case B_WEBKIT_AUTHENTICATION_REQUESTED: AuthenticationRequested(*message); break;
         case kAuthenticationAccounts: AuthenticationAccounts(*message); break;
         case kAuthenticationLate: AuthenticationLate(*message); break;
+        case kAuthenticationWaits: ProxyAuthentication(message->GetUInt64("identifier", 0)); break;
         case kAuthenticationAnswer: AuthenticationAnswered(*message); break;
         case B_WEBKIT_PASSKEY_REQUESTED: PasskeyRequested(*message); break;
         case kPasskeyAnswer: PasskeyAnswered(*message); break;
@@ -11303,6 +11304,9 @@ void BrowserWindow::WebKitStateChanged(const BMessage& message)
     // cannot restore a previous navigation's load error.
     if (message.FindUInt64("loadGeneration", &generation) == B_OK && generation >= tab->loadGeneration) {
         if (generation != tab->loadGeneration) {
+            // Not for http after an https try that the person left with Cancel.
+            if (const std::string to = message.GetString("url", ""); !to.starts_with("http://") || tab->url != "https://" + to.substr(7))
+                ForgetProxyCancel(tab->id);
             TypedLoadStarted(*tab, message.GetString("url", ""));
             CancelTranslation(*tab);
             tab->translation = {};

@@ -153,6 +153,13 @@ Node.js is installed) and `tests/PageLinksTests.cpp`.
   profile, to every container, and to Summit's own requests (update checks,
   filter lists, Safe Browsing, the extension stores, translation models,
   location). HTTP/3 is off while a request is proxied.
+- **A proxy that wants a name and password** (#800, #882) is asked about once. A
+  saved account signs in by itself; one request tries it while the others wait
+  (2 seconds at most). When the proxy refuses it, Summit asks and does not use
+  it again until a new one has been typed, as many proxies lock an account after
+  a few wrong tries. What was typed stays in memory for that proxy, as the key
+  store can be slow; not in private windows. Cancel holds for the page until it is loaded anew. The
+  rule is `httpsignin::ProxySignIns` (`src/core/HttpSignIn.h`).
 - *The proxy is controlled by the extension NAME*: an extension's
   `chrome.proxy.settings` / `browser.proxy.settings` value wins (the extension
   installed last), as in Chrome; the controls are disabled until it clears it.
