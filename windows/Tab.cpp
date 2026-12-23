@@ -1,5 +1,6 @@
 #include "Browser.h"
 #include "MainThread.h"
+#include "Downloads.h"
 #include "Extensions.h"
 #include "Menu.h"
 #include "PageTools.h"
@@ -190,19 +191,24 @@ void Tab::connect()
     nav.webProcessDidTerminate = [](WKPageRef, WKProcessTerminationReason, const void* info) {
         from(info).fail(nullptr);
     };
-    nav.navigationActionDidBecomeDownload = [](WKPageRef, WKNavigationActionRef, WKDownloadRef download, const void*) {
-        startDownload(download);
+    nav.navigationActionDidBecomeDownload = [](WKPageRef, WKNavigationActionRef, WKDownloadRef download, const void* info) {
+        const auto& window = from(info).window;
+        window.app.downloads->track(download, window.privateMode, window.tor);
     };
     nav.navigationResponseDidBecomeDownload = [](WKPageRef, WKNavigationResponseRef, WKDownloadRef download, const void* info) {
         // A new tab whose address was a file: a restart does not fetch it again.
-        if (auto& tab = from(info); tab.arrivedURL().empty()) {
+        auto& tab = from(info);
+        if (tab.arrivedURL().empty()) {
             tab.asked.clear();
             tab.record.url = "about:blank";
             tab.record.title.clear();
         }
-        startDownload(download);
+        tab.window.app.downloads->track(download, tab.window.privateMode, tab.window.tor);
     };
-    nav.contextMenuDidCreateDownload = [](WKPageRef, WKDownloadRef download, const void*) { startDownload(download); };
+    nav.contextMenuDidCreateDownload = [](WKPageRef, WKDownloadRef download, const void* info) {
+        const auto& window = from(info).window;
+        window.app.downloads->track(download, window.privateMode, window.tor);
+    };
     WKPageSetPageNavigationClient(page, &nav.base);
 
     WKPageUIClientV13 ui {};

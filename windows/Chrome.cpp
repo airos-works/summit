@@ -3,6 +3,7 @@
 #include "DeviceTabs.h"
 #include "LiveFolders.h"
 #include "PageTools.h"
+#include "Downloads.h"
 #include "Translation.h"
 #include "Menu.h"
 #include "Palette.h"
@@ -161,6 +162,11 @@ void Window::layout()
     // While a tab of this window has a player (Media Controls).
     if (hasMedia()) {
         button(MediaMenu, width - right - px(30), toolbar + px(8), L"\uE8D6", L"Media controls");
+        right += px(38);
+    }
+    // Once there is a download (DownloadPanel.cpp).
+    if (!app.downloads->items().empty()) {
+        button(Downloads, width - right - px(30), toolbar + px(8), L"\uE896", L"Downloads (Ctrl+J)");
         right += px(38);
     }
     addressRect = { px(compact ? 118 : 152), toolbar + px(6), width - right, toolbar + px(42) };
@@ -574,6 +580,10 @@ void Window::paint(HDC target, RECT dirty)
                 continue;
             }
             if (hover == b.id && b.enabled) fill(b.rect, over, 6);
+            if (b.id == Downloads) {
+                paintDownloads(painter, color, b);
+                continue;
+            }
             text(b.rect, icons, !b.enabled ? faint :
                 selected ? accent : ink, glyph);
         }
@@ -635,7 +645,7 @@ void Window::menu(unsigned kind)
         add(menu, HistoryMenu, L"Search &history…\tCtrl+H");
         add(menu, UndoClose, L"Reopen closed tab\tCtrl+Shift+T", !privateMode && !profile.closedSessions.empty());
         if (!privateMode) add(menu, OtherDevicesTabs, L"Tabs from other de&vices…");
-        add(menu, ClearHistory, L"Clear history…\tCtrl+Shift+Del", !profile.history.empty() || !profile.closedSessions.empty());
+        add(menu, ClearHistory, L"Clear history…\tCtrl+Shift+Del", !profile.history.empty() || !profile.closedSessions.empty() || !app.downloads->items().empty());
         separator(menu);
         pages(menu, profile.history, 30);
     };
@@ -714,7 +724,7 @@ void Window::menu(unsigned kind)
         separator(bookmarks);
         pages(bookmarks, profile.bookmarks.Pages(), 1000);
         history(submenu(L"&History"));
-        add(root, Downloads, downloading() ? L"&Downloads in progress…\tCtrl+J" : L"&Downloads folder\tCtrl+J");
+        add(root, Downloads, L"&Downloads\tCtrl+J");
         separator(root);
         auto zoom = submenu((L"&Zoom   " + wide(ZoomLabel(tab()->zoom))).c_str());
         add(zoom, ZoomIn, L"Zoom in\tCtrl++");

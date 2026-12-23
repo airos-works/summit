@@ -1,4 +1,5 @@
 #include "Browser.h"
+#include "Downloads.h"
 #include "Menu.h"
 #include "core/CloseQuestions.h"
 #include <sstream>
@@ -132,7 +133,7 @@ bool Window::askToClose()
     state.privateWindow = privateMode;
     state.lastWindow = !privateMode && std::ranges::none_of(app.windows, [this](auto& other) { return other.get() != this && !other->privateMode && !other->closing; });
     // The last window's closing quits, and stops the downloads.
-    if (std::ranges::none_of(app.windows, [this](auto& other) { return other.get() != this && !other->closing; })) state.downloads = runningDownloads();
+    if (std::ranges::none_of(app.windows, [this](auto& other) { return other.get() != this && !other->closing; })) state.downloads = app.downloads->running();
     return ask(state.downloads && app.profile.closeWarnings.downloads ? Closing::Quit : Closing::Window, state);
 }
 

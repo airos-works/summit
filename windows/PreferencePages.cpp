@@ -692,7 +692,7 @@ PreferencePage lastVisit(Application& app)
     auto& preferences = app.profile.sinceLastVisit;
     PreferencePage page { "since-last-visit", L"Since Last Visit", L"\uE823" };
     auto& rows = page.rows;
-    rows.push_back(toggle(app, "since-last-visit", L"Offer Track changes in the ⋯ menu", preferences.enabled, L"A tracked page shows what changed since you last read it."));
+    rows.push_back(toggle(app, "since-last-visit", L"Offer Track changes in the page menu", preferences.enabled, L"A tracked page shows what changed since you last read it."));
     std::vector<std::wstring> styles, keeps;
     int style = 0, keep = 0;
     for (size_t i = 0; i < std::size(sincelastvisit::kStyles); ++i) {
@@ -805,7 +805,7 @@ PreferencePage data(Application& app)
 {
     PreferencePage page { "data", L"History and data", L"\uE81C" };
     auto& rows = page.rows;
-    rows.push_back(action("clear-history", L"Clear history", L"The pages you visited and recently closed tabs. Bookmarks stay.", { { L"Clear history…", [&app](int) { ordinary(app)->command(ClearHistory); } } }));
+    rows.push_back(action("clear-history", L"Clear history", L"The pages you visited, recently closed tabs and the downloads list. Bookmarks and files stay.", { { L"Clear history…", [&app](int) { ordinary(app)->command(ClearHistory); } } }));
     rows.push_back(action("clear-cache", L"Clear the cache", L"Files kept from sites to show them faster.", { { L"Clear Cache", [&app](int) { app.clearSiteData(false); } } }));
     rows.push_back(action("clear-site-data", L"Clear cookies and site data", L"Signs you out of every site and deletes what sites keep here, offline pages too.", { { L"Clear…", [&app](int) {
         if (askQuestion(owner(), L"Clear cookies and site data", L"This signs you out of every site and deletes what sites keep on this computer. It cannot be undone.", L"Clear")) app.clearSiteData(true);

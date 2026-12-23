@@ -113,6 +113,8 @@ class Palette;
 class PopupMenu;
 class PictureInPicture;
 class MediaPanel;
+class DownloadList;
+class DownloadPanel;
 class PagePictures;
 class PageTools;
 class TabCard;
@@ -392,6 +394,12 @@ struct Window {
     std::unique_ptr<LiveList> liveList; // below the vertical tabs
     // Media Controls (MediaPanel.cpp): open while it is there.
     std::unique_ptr<MediaPanel> media;
+    // DownloadPanel.cpp: the downloads (Downloads.h) under the toolbar.
+    std::unique_ptr<DownloadPanel> downloadPanel;
+    void toggleDownloads(bool quiet = false);
+    void downloadStarted();
+    void downloadsChanged();
+    void paintDownloads(const Painter&, const Colors&, const Button&) const;
     // TabCards.cpp: the card of the tab under the pointer (#713) and the
     // tabs while Ctrl+Tab is held (#714).
     static constexpr UINT_PTR cardTimer = 7, cycleTimer = 8;
@@ -723,6 +731,7 @@ struct Application {
     UINT syncInterval = 0;
     std::unique_ptr<TorService> tor;
     std::unique_ptr<PictureInPicture> pip;
+    std::unique_ptr<DownloadList> downloads;
     std::unique_ptr<Translation> translation;
     std::unique_ptr<LiveFolders> live; // LiveFolders.cpp (#737)
     // Where typed addresses lead (core/AddressField.h).
@@ -871,12 +880,7 @@ void copyText(HWND owner, const std::wstring&);
 std::string builtIn(const wchar_t* name);
 // The built-in lists for links with tracking and redirectors (Commands.cpp).
 const linkprivacy::Rules& linkRules();
-void startDownload(WKDownloadRef);
-bool downloading();
-size_t runningDownloads();
 // Startup.cpp: Summit in Windows' list of start-up apps.
 bool opensAtLogin();
 bool setOpenAtLogin(bool);
-void quitAfterDownloads();
-void cleanUpDownloads();
 }

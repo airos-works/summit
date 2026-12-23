@@ -2,12 +2,18 @@
 
 #include <windows.h>
 
+// A development build beside an installed Summit has a name of its own
+// (native-build.ps1 -Instance): both run at once, each with its profile.
+#ifndef SUMMIT_INSTANCE
+#define SUMMIT_INSTANCE L""
+#endif
+
 namespace summit::win {
 
 // The per-user launcher and browser can be on different versions until
 // restart. Keep the window class and WM_COPYDATA protocol compatible.
-inline constexpr wchar_t browserMutex[] = L"Local\\SummitBrowser";
-inline constexpr wchar_t windowClass[] = L"SummitBrowserWindow";
+inline constexpr wchar_t browserMutex[] = L"Local\\SummitBrowser" SUMMIT_INSTANCE;
+inline constexpr wchar_t windowClass[] = L"SummitBrowserWindow" SUMMIT_INSTANCE;
 
 inline bool forwardLaunch(HWND window, const wchar_t* argument)
 {

@@ -23,6 +23,7 @@
 #include "SignIn.h"
 #include "MediaPanel.h"
 #include "GroupPanel.h"
+#include "DownloadPanel.h"
 #include "TabCards.h"
 #include <commctrl.h>
 #include <ctime>
@@ -253,7 +254,7 @@ Application::Application()
     PWSTR local = nullptr;
     if (FAILED(SHGetKnownFolderPath(FOLDERID_LocalAppData, KF_FLAG_CREATE, nullptr, &local)))
         throw std::runtime_error("Unable to locate your Windows profile.");
-    path = fs::path(local) / L"Summit" / L"Profile.json";
+    path = fs::path(local) / L"Summit" SUMMIT_INSTANCE / L"Profile.json";
     CoTaskMemFree(local);
     fs::create_directories(path.parent_path() / L"Data");
     auto loaded = Profile::LoadOrRestore(path);
@@ -288,6 +289,7 @@ Application::Application()
     applyPreferences();
     if (startup.entry) startup.context = startup.now();
     startIcons(path.parent_path() / L"Icons");
+    downloads = std::make_unique<DownloadList>(*this);
     startBlocker();
     // Before WinSync: its content controller carries Since Last Visit's script.
     if (writable) sinceLastVisit = std::make_unique<WinSinceLastVisit>(*this);
@@ -311,7 +313,6 @@ void Application::setSyncTimer(UINT interval)
 Application::~Application()
 {
     mcp.reset();
-    cleanUpDownloads();
     removeNotification();
     ContentBlockerService::Shared().Stop();
     stopTracking();
@@ -322,6 +323,7 @@ Application::~Application()
     if (protectionTimer) KillTimer(nullptr, protectionTimer);
     windows.clear();
     live.reset();
+    downloads.reset();
     pip.reset();
     translation.reset();
     extensions.reset();
@@ -457,7 +459,7 @@ void Application::closed(Window* window)
         privateStore.reset();
     if (wasPrivate && std::ranges::none_of(windows, [](auto& w) { return w->privateMode; }))
         ContentBlockerService::Shared().SetPrivateSessions(false);
-    if (windows.empty()) quitAfterDownloads();
+    if (windows.empty()) downloads->quit();
     else schedule();
 }
 
@@ -672,7 +674,7 @@ int Application::run(std::wstring_view argument)
         if (!message->hwnd) return false;
         if (preferencesMessage(*message)) return true;
         if (application->pip && application->pip->key(*message)) return true;
-        if (MediaPanel::key(*message) || TabCard::key(*message) || GroupPanel::key(*message)) return true;
+        if (MediaPanel::key(*message) || DownloadPanel::key(*message) || TabCard::key(*message) || GroupPanel::key(*message)) return true;
         if (ReplaceBar::owns(message->hwnd)) return ReplaceBar::key(*message);
         auto root = GetAncestor(message->hwnd, GA_ROOT);
         for (const auto& window : application->windows)

@@ -82,7 +82,7 @@ that directory. Quit Summit before uninstalling.
 * Ctrl+H opens the history search. Filter by title, address or local time.
   Each page shows up to 100 visits. Enter opens the selected result.
 * Ctrl+D toggles a bookmark, Ctrl+B opens bookmarks, Ctrl+F finds text and
-  F11 switches to full screen. Ctrl+J opens Downloads.
+  F11 switches to full screen. Ctrl+J opens the [downloads](#downloads).
 * Ctrl+Shift+N opens a private window with a separate, ephemeral data store.
   Closing the last private window discards that store. Files you download
   and bookmarks you deliberately add remain on disk.
@@ -201,6 +201,23 @@ nothing. Site icons are fetched by the page itself (so a site can keep an icon o
 
 Screen readers and other UI Automation clients see the strip as a tab list with its state (pinned, group, unread
 count, muted, not loaded) and the toolbar's buttons (`windows/Access.cpp`).
+
+### Downloads
+
+The **Downloads** button comes into the toolbar with the first download. A
+meter under its arrow, and on Summit's button in the taskbar, shows how much
+of the running downloads has come; it moves back and forth while a size is
+not known. The button and Ctrl+J open the list, which also shows by itself
+for five seconds when a download starts or fails. A row has the name, how
+much has come, the speed and the time left, and buttons to cancel, show the
+file in its folder, try again or take the row off the list. A click on a
+finished download opens it. Programs, scripts and other files that can run
+ask first, and so does every file from a Tor window.
+
+The list keeps the last 100 downloads in `downloads.json` in the profile.
+Private windows' downloads are never written there. **Clear history** also
+clears the list; the files stay. A download that Summit's end interrupted
+can only be started again from the beginning.
 
 ### Split view and link preview
 
@@ -698,6 +715,35 @@ and a blank one, 12 s a sample, pointer on the window:
 What is left while the window is shown are the tooltip controls, which look
 for the pointer about ten times a second each while it is on the window.
 
+### Memory of hidden tabs
+
+A web process that has shown no page for two minutes releases its memory: a
+full garbage collection, compiled JavaScript, caches and free heap pages. Its
+pages also give up their layers' textures in the GPU process and send them
+again when they are next shown. It does so again every ten minutes while it
+stays hidden, but not while it plays sound or captures. Set
+`SUMMIT_HIDDEN_PROCESS_RELEASE_S` to change the first delay in seconds (0
+turns this off).
+
+The GPU process then flushes Direct3D, which otherwise keeps what was let go of until something is drawn again. Six
+hidden 4K pages with a few layers each took 479 MiB of its memory before and 133 MiB after.
+
+When Windows says that memory is low, each process releases what it can once, and looks again after a minute. (WebKit
+asked Windows again at once. The answer stays the same while memory is low, so every process ran in a circle and lost
+a handle each time, millions in all.)
+
+`tests/windows/TabMemory.ps1` opens the same pages in Summit or Edge with an
+empty profile and records the memory of the whole process tree over time.
+
+### Drawing of composited pages
+
+A page with layers (video, WebGL, transforms, fixed parts) is put together in the GPU process and drawn straight into
+its window (`engine/windows/compositor.patch`). Tiles without a pixel have no texture. Opaque tiles are drawn without
+blending, and what lies wholly under them, or outside the changed part, not at all. ANGLE's surface has the
+orientation of the window, which saves a copy of the whole window. An empty layered page at 3840×2160 went from 31 to
+60 frames a second on an Intel N100 with this. Windows still copies each finished frame from the GPU process to the
+browser's window, about 10 ms there at that size.
+
 ### Media sources
 
 WebKit handles network requests and provides bounded input to the decoders.
@@ -720,9 +766,21 @@ For WebM, `MediaSource.isTypeSupported()` checks explicit codecs.
 `addSourceBuffer()` and `changeType()` can also accept a bare WebM
 type and use the codecs from the initialization segment.
 
-Hardware decoding uses D3D11VA or NVIDIA NVDEC. The video path transfers
-decoded surfaces to system memory for BGRA conversion and presentation.
-AV1 uses dav1d. XAudio2 provides audio output. At normal speed the
+Hardware decoding uses D3D11VA or NVIDIA NVDEC. AV1 uses D3D11VA where the
+adapter has it and dav1d elsewhere. `navigator.mediaCapabilities` answers
+`powerEfficient` for the formats and sizes the adapter decodes, by which
+sites choose a codec.
+
+Pictures decoded with D3D11VA stay on the GPU. The web process converts each
+to BGRA with the adapter's video processor, into one of three textures that
+it shares with the GPU process, and the compositor draws that texture as
+the video's layer (`VideoSurface`, `VideoLayerWin`). The page isn't painted
+for a new picture and no pixels are copied to system memory, except when a
+canvas, a screenshot or WebGL reads the video. NVDEC, software decoding and
+H.264 up to 640×360, which is decoded in software, go through system memory
+and are painted. So does every video after three pictures in a row that the
+GPU process could not show. Set `SUMMIT_VIDEO_COMPOSITING=0` before launch
+to compare with the painted path. XAudio2 provides audio output. At normal speed the
 audio worker sends the converted samples straight to XAudio2. When
 the speed changes and `preservesPitch` is enabled, the worker loads
 FFmpeg’s atempo filter on demand. It accounts for the samples buffered

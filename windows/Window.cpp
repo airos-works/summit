@@ -6,6 +6,7 @@
 #include "PictureInPicture.h"
 #include "MediaPanel.h"
 #include "GroupPanel.h"
+#include "DownloadPanel.h"
 #include "TabCards.h"
 #include "Palette.h"
 #include "core/Shortcuts.h"
@@ -653,22 +654,16 @@ void Window::command(unsigned id)
             else app.extensions->manage(*this);
         }
         break;
-    case Downloads: {
-        PWSTR folder = nullptr;
-        if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Downloads, 0, nullptr, &folder))) {
-            ShellExecuteW(hwnd, L"open", folder, nullptr, nullptr, SW_SHOW);
-            CoTaskMemFree(folder);
-        }
-        break;
-    }
+    case Downloads: toggleDownloads(); break;
     case ClearHistory:
-        if (MessageBoxW(hwnd, L"Clear history and recently closed tabs? Bookmarks and site data will remain.",
+        if (MessageBoxW(hwnd, L"Clear history, recently closed tabs and the downloads list? Bookmarks, site data and downloaded files will remain.",
                 L"Summit", MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION) == IDYES) {
             if (app.pictures) app.pictures->forget();
             auto clear = [](Profile& copy) { copy.ClearHistory(); };
             clear(profile);
             app.typedWatch.Clear();
             app.tools->changed();
+            app.downloads->clear();
             forgetIcons();
             if (app.sinceLastVisit) app.sinceLastVisit->forgetAll();
             for (auto& window : app.windows) window->dismiss();
@@ -1003,6 +998,7 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
             KillTimer(hwnd, noticeTimer);
             if (tab()) translationChanged(*tab());
             mediaChanged();
+            downloadsChanged();
         }
         if (w == joinTimer) {
             KillTimer(hwnd, joinTimer);
@@ -1274,6 +1270,7 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
         hideSearchButton();
         hideDropPanel();
         media.reset();
+        downloadPanel.reset();
         card.reset();
         switcher.reset();
         cycle.Cancel();

@@ -57,7 +57,10 @@ param(
     # The engine's x86-64 level (OptionsWin.cmake's SUMMIT_WINDOWS_X86_LEVEL):
     # 'v2' or 'v3', or 'none' for the plain baseline. Reconfigures the engine
     # directory.
-    [string]$X86Level = ''
+    [string]$X86Level = '',
+    # A suffix such as '-Dev' gives the shell its own profile
+    # (%LOCALAPPDATA%\Summit-Dev) and lets it run beside an installed Summit.
+    [string]$Instance = ''
 )
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -204,7 +207,7 @@ function Step-Sdk {
 }
 
 # The Windows overlays in prepare.sh's order.
-$windowsPatches = 'port', 'sync', 'extensions', 'tor', 'webrtc'
+$windowsPatches = 'port', 'sync', 'extensions', 'tor', 'webrtc', 'gpu-recovery', 'page-tools', 'first-start', 'video', 'hidden-memory', 'compositor', 'fixes'
 
 function Step-Prepare {
     $missing = @(Get-ChildItem "$repo\engine\windows\*.patch" | Where-Object { $windowsPatches -notcontains $_.BaseName })
@@ -368,6 +371,9 @@ function Step-Engine {
     if ($Lto) { $configure += "-DLTO_MODE=$(if ($Lto -eq 'none') { '' } else { $Lto })", "-DSUMMIT_LTO_JOBS=$LtoJobs" }
     if ($X86Level) { $configure += "-DSUMMIT_WINDOWS_X86_LEVEL=$(if ($X86Level -eq 'none') { '' } else { $X86Level })" }
     if ($Pgo -or $Lto -or $X86Level -or -not (Test-Path "$out\build.ninja")) { Invoke-Native cmake $configure }
+    # The generator of Web Inspector's protocol runs the C preprocessor, by
+    # default cl, and without one writes an empty file: no inspector.
+    $env:CC = "$tools\llvm\bin\clang-cl.exe"
     Invoke-Native ninja (@('-C', $out, '-j', "$Jobs") + $Targets)
 }
 
@@ -380,12 +386,13 @@ function Step-App {
         "-DCMAKE_MAKE_PROGRAM=$tools\ninja\ninja.exe",
         "-DCMAKE_TOOLCHAIN_FILE=$repo\tools\windows\toolchain-native.cmake", '-DCMAKE_BUILD_TYPE=Release',
         "-DDEPS=$($deps -replace '\\', '/')", "-DENGINE=$engine", "-DHEADERS=$engine/WebKit/Headers",
-        '-DSUMMIT_VERSION=0.1.0.1', "-DSUMMIT_COMMIT=$commit")
+        '-DSUMMIT_VERSION=0.1.0.1', "-DSUMMIT_COMMIT=$commit", "-DSUMMIT_INSTANCE=$Instance")
     Invoke-Native ninja @('-C', $app, '-j', "$Jobs", 'Summit')
 }
 
 # A runnable folder: the installed runtime with this build's engine and shell.
-# Only one Summit runs at a time (Local\SummitBrowser): quit others first.
+# Only one Summit runs at a time (Local\SummitBrowser): quit others first, or
+# build the app with -Instance.
 function Step-Stage {
     $run = if ($RunDir) { $RunDir } else { "$Root\run" }
     $runtimeDir = Get-Runtime
