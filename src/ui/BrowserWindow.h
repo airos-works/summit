@@ -833,7 +833,8 @@ private:
     // private and Tor windows.
     bool SyncsTabs() const;
     std::string SyncTabsKey() const;
-    void FillDeviceTabsMenu();
+    void FillDeviceTabsMenu(BMenu*);
+    void ShowDeviceTabs();
     void FillSendPageMenu();
     // Null while there is nothing to offer.
     BMenu* SendToDeviceMenu(const char* label, const std::string& url, const std::string& title);

@@ -39,6 +39,8 @@ struct Binding {
     // Not in a menu: the message is sent as it is (the toolbar's Reader
     // button, the tab menu's Duplicate Tab).
     bool menu = true;
+    // The message's "action", where several items share one (Tiling).
+    const char* action = nullptr;
 };
 constexpr Binding kBindings[] = {
     {"new-tab", kNewTab}, {"new-live-folder", kNewLiveFolder}, {"new-small-window", kNewSmallWindow}, {"small-window", kSmallWindow}, {"back", kBack, false}, {"forward", kForward, false},
@@ -59,7 +61,9 @@ constexpr Binding kBindings[] = {
     {"install-app", kInstallWebApp}, {"vertical-tabs", kToggleVerticalTabs}, {"bookmarks-bar", kToggleBookmarksBar},
     {"compact-mode", kToggleCompactMode}, {"focus-mode", kToggleFocusMode}, {"task-manager", kShowTaskManager},
     {"mute-site", kToggleSiteMute}, {"next-tab", kNextTab}, {"previous-tab", kPreviousTab},
-    {"merge-windows", kMergeWindows}, {"rename-tab", kRenameTab}, {"tab-icon", kChangeTabIcon}, {"tidy-tabs", kTidyTabs}, {"undo-tabs", kUndoTabChange},
+    {"merge-windows", kMergeWindows}, {"rename-tab", kRenameTab}, {"tab-icon", kChangeTabIcon}, {"tidy-tabs", kTidyTabs},
+    {"split-view", kTileCommand, false, "toggle"}, {"next-pane", kTileCommand, true, "next-tile"}, {"previous-pane", kTileCommand, true, "previous-tile"},
+    {"device-tabs", kShowDeviceTabs, false}, {"undo-tabs", kUndoTabChange},
     {"import-browser", kImportFromBrowser}, {"media-controls", kMediaMenu}, {"add-search-engine", kAddSearchEngine},
     {"redo-tabs", kRedoTabChange},
     {"lock-private-windows", kLockPrivateWindows}, {"preferences", kShowPreferences},
@@ -72,16 +76,17 @@ const Binding* FindBinding(std::string_view id)
     return nullptr;
 }
 
-BMenuItem* FindItem(BMenu* menu, uint32 what)
+BMenuItem* FindItem(BMenu* menu, uint32 what, const char* action = nullptr)
 {
     if (!menu) return nullptr;
     for (int32 i = 0; auto* item = menu->ItemAt(i); ++i) {
         if (auto* submenu = item->Submenu()) {
-            if (auto* found = FindItem(submenu, what)) return found;
+            if (auto* found = FindItem(submenu, what, action)) return found;
             continue;
         }
         // Developer Tools itself, not Select Element in Page (a panel).
-        if (item->Message() && item->Message()->what == what && !item->Message()->HasString("panel")) return item;
+        if (item->Message() && item->Message()->what == what && !item->Message()->HasString("panel")
+            && (!action || std::string_view(item->Message()->GetString("action", "")) == action)) return item;
     }
     return nullptr;
 }
@@ -187,7 +192,7 @@ void BrowserWindow::ApplyShortcutSettings()
     std::vector<std::tuple<BMenuItem*, char, uint32>> changes;
     for (const auto& binding : kBindings) {
         if (!binding.menu) continue;
-        auto* item = FindItem(bar, binding.what);
+        auto* item = FindItem(bar, binding.what, binding.action);
         if (!item) continue;
         auto [entry, added] = fMenuShortcutDefaults.try_emplace(std::string(binding.id));
         if (added) {
@@ -236,7 +241,7 @@ std::string BrowserWindow::CommandForKey(const BMessage& keyDown) const
     BMenuBar* bar = const_cast<BrowserWindow*>(this)->KeyMenuBar();
     for (const auto& binding : kBindings) {
         if (!binding.menu) continue;
-        auto* item = FindItem(bar, binding.what);
+        auto* item = FindItem(bar, binding.what, binding.action);
         uint32 modifiers = 0;
         const char key = item ? item->Shortcut(&modifiers) : 0;
         if (key && RegistryKeys(static_cast<char>(std::tolower(static_cast<unsigned char>(key))), modifiers & kShortcutModifiers)
@@ -302,7 +307,7 @@ BMenuItem* BrowserWindow::CommandMenuItem(std::string_view id) const
 {
     const auto* binding = FindBinding(id);
     if (!binding || !binding->menu) return nullptr;
-    return FindItem(const_cast<BrowserWindow*>(this)->KeyMenuBar(), binding->what);
+    return FindItem(const_cast<BrowserWindow*>(this)->KeyMenuBar(), binding->what, binding->action);
 }
 
 std::string BrowserWindow::CommandShortcut(std::string_view id) const
@@ -331,6 +336,8 @@ void BrowserWindow::AddCommandRows(const std::string& typed, std::vector<Suggest
             const auto* setting = settings::Find(id.substr(8));
             return setting && (setting->platforms & settings::kAirOS);
         }
+        if (id == "split-view" && (fMobile || (fTabs.size() < 2 && !TilingOf(fSelected)))) return false;
+        if ((id == "next-pane" || id == "previous-pane") && !ShownTiling()) return false;
         const auto* binding = FindBinding(id);
         return binding && (!binding->menu || CommandMenuItem(id));
     };
@@ -428,7 +435,9 @@ bool BrowserWindow::PerformCommand(const std::string& id)
         return true;
     }
     if (const auto* binding = FindBinding(id); binding && !binding->menu) {
-        PostMessage(binding->what);
+        BMessage message(binding->what);
+        if (binding->action) message.AddString("action", binding->action);
+        PostMessage(&message);
         return true;
     }
     return false;

@@ -711,8 +711,10 @@ void BrowserWindow::TilingCommand(BMessage* message)
         fStatus->SetText("Open the preview as a tab before tiling.");
         return;
     }
-    const std::string action = message->GetString("action", "");
+    std::string action = message->GetString("action", "");
     const int64 id = message->GetInt64("id", fSelected);
+    // Split View in the address field: on, or off again.
+    if (action == "toggle") action = TilingOf(id) ? "untile-all" : "previous";
     std::string error;
     if (action == "with") {
         const int64 anchor = message->GetInt64("anchor", 0);

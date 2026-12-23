@@ -7421,7 +7421,7 @@ void BrowserWindow::MenusBeginning()
 void BrowserWindow::RebuildDynamicMenus()
 {
 #if SUMMIT_MODERN_WEBKIT
-    FillDeviceTabsMenu();
+    FillDeviceTabsMenu(fDeviceTabsMenu);
     FillSendPageMenu();
     if (fContainerMenu) {
         while (fContainerMenu->CountItems() > 0) delete fContainerMenu->RemoveItem(int32(0));
@@ -8949,6 +8949,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
         case kToggleTabGroup: case kAddTabToGroup: case kRemoveTabFromGroup: case kTabGroupAction: TabGroupMessage(*message); break;
 #if SUMMIT_MODERN_WEBKIT
         case kTileCommand: TilingCommand(message); break;
+        case kShowDeviceTabs: ShowDeviceTabs(); break;
         case kTabDragHover: {
             BPoint where;
             message->FindPoint("where", &where);

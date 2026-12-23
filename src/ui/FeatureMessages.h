@@ -56,6 +56,7 @@ constexpr uint32 kTabDragHover = 'tdrh';
 // "arrangement" name), "follower" ("id", "on"), "next-tile",
 // "previous-tile", "link" ("url", "follower": Open Link in Tiled Tab).
 constexpr uint32 kTileCommand = 'tile';
+constexpr uint32 kShowDeviceTabs = 'shdt';
 constexpr uint32 kCloseTabsToRight = 'ctrt';
 // Tab groups. kAddTabToGroup: tab "id" into "group" (0: a new group).
 // kRemoveTabFromGroup: tab "id" out of its group. kTabGroupAction: "group"

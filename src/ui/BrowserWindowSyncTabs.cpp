@@ -8,8 +8,10 @@
 #include "core/CloudSync.h"
 #include <Menu.h>
 #include <MenuItem.h>
+#include <PopUpMenu.h>
 #include <SeparatorItem.h>
 #include <StringView.h>
+#include <TextControl.h>
 #include <ctime>
 
 namespace summit {
@@ -66,14 +68,14 @@ std::string BrowserWindow::SyncTabsKey() const
     return key + std::to_string(std::time(nullptr) / 60);
 }
 
-void BrowserWindow::FillDeviceTabsMenu()
+void BrowserWindow::FillDeviceTabsMenu(BMenu* target)
 {
-    if (!fDeviceTabsMenu) return;
-    while (fDeviceTabsMenu->CountItems() > 0) delete fDeviceTabsMenu->RemoveItem(int32(0));
-    auto note = [this](const char* text) {
+    if (!target) return;
+    while (target->CountItems() > 0) delete target->RemoveItem(int32(0));
+    auto note = [target](const char* text) {
         auto* item = new BMenuItem(text, nullptr);
         item->SetEnabled(false);
-        fDeviceTabsMenu->AddItem(item);
+        target->AddItem(item);
     };
     if (fPrivate || fTor) note("Not in private windows");
     else if (!SyncsTabs()) {
@@ -83,7 +85,7 @@ void BrowserWindow::FillDeviceTabsMenu()
         const auto status = fShared && fShared->Sync() ? fShared->Sync()->GetStatus() : sync::Status{};
         auto* item = new BMenuItem(status.connected && status.locked ? "Unlock Sync…" : "Turn On Open Tabs in Sync…", open);
         item->SetTarget(this);
-        fDeviceTabsMenu->AddItem(item);
+        target->AddItem(item);
     } else {
         const auto devices = fShared->Sync()->Devices();
         if (devices.empty()) note("No other device has synced its tabs yet");
@@ -117,9 +119,18 @@ void BrowserWindow::FillDeviceTabsMenu()
             forget->AddString("device", device.id.c_str());
             menu->AddItem(new BMenuItem("Remove from List", forget));
             menu->SetTargetForItems(this);
-            fDeviceTabsMenu->AddItem(menu);
+            target->AddItem(menu);
         }
     }
+}
+
+// From the address field: the same menu, under it.
+void BrowserWindow::ShowDeviceTabs()
+{
+    auto* menu = new BPopUpMenu("Tabs from Other Devices", false, false);
+    FillDeviceTabsMenu(menu);
+    menu->SetAsyncAutoDestruct(true);
+    menu->Go(fAddress->ConvertToScreen(fAddress->Bounds().LeftBottom()), true, true, true);
 }
 
 BMenu* BrowserWindow::SendToDeviceMenu(const char* label, const std::string& url, const std::string& title)
