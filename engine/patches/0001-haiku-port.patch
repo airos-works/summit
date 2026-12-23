@@ -348681,10 +348681,10 @@ index a738910a313831c60fd2fa245770bc28741cf64f..df4067b7a4665b1a2ffbf005ff27a651
  static inline uint64_t pas_atomic_fetch_add_uint64_relaxed(uint64_t* ptr, uint64_t addend)
  {
 diff --git a/Source/bmalloc/mimalloc/CMakeLists.txt b/Source/bmalloc/mimalloc/CMakeLists.txt
-index 7e4fbbd9ab59c079e5990b2d8a56ff28ed96df07..462e351633c25d101d620f9ff2e77a67a33544ae 100644
+index 7e4fbbd9ab59c079e5990b2d8a56ff28ed96df07..0664d2c7c1724914ed2d0d0927fce4727a91e597 100644
 --- a/Source/bmalloc/mimalloc/CMakeLists.txt
 +++ b/Source/bmalloc/mimalloc/CMakeLists.txt
-@@ -16,3 +16,13 @@ add_subdirectory(mimalloc EXCLUDE_FROM_ALL)
+@@ -16,3 +16,21 @@ add_subdirectory(mimalloc EXCLUDE_FROM_ALL)
  WEBKIT_ADD_TARGET_CXX_FLAGS(mimalloc-obj
      -Wno-undef
      -Wno-cast-align)
@@ -348697,6 +348697,14 @@ index 7e4fbbd9ab59c079e5990b2d8a56ff28ed96df07..462e351633c25d101d620f9ff2e77a67
 +endif ()
 +if (NOT SUMMIT_MIMALLOC_SECURE STREQUAL "0")
 +    target_compile_definitions(mimalloc-obj PRIVATE MI_SECURE=${SUMMIT_MIMALLOC_SECURE})
++endif ()
++
++# Summit: fetch the next free block of a size class while handing out this one.
++if (NOT DEFINED SUMMIT_MIMALLOC_PREFETCH)
++    set(SUMMIT_MIMALLOC_PREFETCH ON)
++endif ()
++if (SUMMIT_MIMALLOC_PREFETCH)
++    target_compile_definitions(mimalloc-obj PRIVATE SUMMIT_MIMALLOC_PREFETCH=1)
 +endif ()
 diff --git a/Source/bmalloc/mimalloc/mimalloc/include/mimalloc/prim.h b/Source/bmalloc/mimalloc/mimalloc/include/mimalloc/prim.h
 index 75ad758e83d93a07013280ac20632463a5b2ec30..805103060cfc6ac67a843409a6c31010536e7bdd 100644
@@ -348778,6 +348786,22 @@ index 52cb3fcc59010fe40cdafa7c456491741498d9c8..8487fccff38b1e721da494402af4d87f
    mi_arena_pages_t    pages_main;           // arena page bitmaps for the main heap are allocated up front as well
  
    // followed by the bitmaps (whose sizes depend on the arena size)
+diff --git a/Source/bmalloc/mimalloc/mimalloc/src/alloc.c b/Source/bmalloc/mimalloc/mimalloc/src/alloc.c
+index d7b34e8cb779b5ce9d31c4c23d522c29ce7c697c..2ff3ece1f22b964c14bdfa889f12c28764d216ad 100644
+--- a/Source/bmalloc/mimalloc/mimalloc/src/alloc.c
++++ b/Source/bmalloc/mimalloc/mimalloc/src/alloc.c
+@@ -47,6 +47,11 @@ static mi_decl_forceinline void* mi_page_malloc_zero(mi_theap_t* theap, mi_page_
+ 
+   // pop from the free list
+   page->free = mi_block_next(page, block);
++  #if defined(SUMMIT_MIMALLOC_PREFETCH)
++  // Summit: the next allocation of this size reads its link from this block,
++  // and its caller then writes the block. After a sweep that is a cache miss.
++  __builtin_prefetch(page->free, 1, 3);
++  #endif
+   page->used++;
+   mi_assert_internal(page->free == NULL || _mi_ptr_page(page->free) == page);
+   mi_assert_internal(page->block_size < MI_MAX_ALIGN_SIZE || _mi_is_aligned(block, MI_MAX_ALIGN_SIZE));
 diff --git a/Source/bmalloc/mimalloc/mimalloc/src/arena.c b/Source/bmalloc/mimalloc/mimalloc/src/arena.c
 index 872ea49004d8caee9ce6aa3235e93f569c6dd80c..87c4bc0e6c3cd4ed18348922e9abd22a58ff6dd0 100644
 --- a/Source/bmalloc/mimalloc/mimalloc/src/arena.c
