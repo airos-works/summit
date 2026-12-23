@@ -186261,7 +186261,7 @@ index 458c62c9b2c30c7d138650dcef847ac192b768dc..6226b437f639c990fec55d6a0e4bbf66
 +}
 +#endif
 diff --git a/Source/WebKit/UIProcess/API/glib/WebKitNavigationClient.cpp b/Source/WebKit/UIProcess/API/glib/WebKitNavigationClient.cpp
-index ff634c58c8df43437fb1f675a55fc9d4bcdbe29d..da264a58f3b46f1499adc495da432004ecf9c4d3 100644
+index ff634c58c8df43437fb1f675a55fc9d4bcdbe29d..9728f24805e4cbfa040811e70dfbd5d1ed33c3ee 100644
 --- a/Source/WebKit/UIProcess/API/glib/WebKitNavigationClient.cpp
 +++ b/Source/WebKit/UIProcess/API/glib/WebKitNavigationClient.cpp
 @@ -32,6 +32,20 @@
@@ -186312,7 +186312,30 @@ index ff634c58c8df43437fb1f675a55fc9d4bcdbe29d..da264a58f3b46f1499adc495da432004
      void didFinishNavigation(WebPageProxy&, API::Navigation*, API::Object* /* userData */) override
      {
          webkitWebViewLoadChanged(m_webView, WEBKIT_LOAD_FINISHED);
-@@ -145,10 +173,47 @@ private:
+@@ -112,6 +140,11 @@ private:
+         case ProcessTerminationReason::Crash:
+         case ProcessTerminationReason::NonMainFrameWebContentProcessCrash:
+         case ProcessTerminationReason::InvalidMessageToUIProcess:
++#if USE(SUMMIT)
++        // Nothing reloads the page after these two, so without the signal its tab was left empty, with no word why.
++        case ProcessTerminationReason::GPUProcessCrashedTooManyTimes:
++        case ProcessTerminationReason::ModelProcessCrashedTooManyTimes:
++#endif
+             webkitWebViewWebProcessTerminated(m_webView, WEBKIT_WEB_PROCESS_CRASHED);
+             return true;
+         case ProcessTerminationReason::ExceededMemoryLimit:
+@@ -128,8 +161,10 @@ private:
+         case ProcessTerminationReason::ExceededProcessCountLimit:
+         case ProcessTerminationReason::IdleExit:
+         case ProcessTerminationReason::Unresponsive:
++#if !USE(SUMMIT)
+         case ProcessTerminationReason::GPUProcessCrashedTooManyTimes:
+         case ProcessTerminationReason::ModelProcessCrashedTooManyTimes:
++#endif
+             break;
+         }
+         return false;
+@@ -145,10 +180,47 @@ private:
          webkitWebViewSetIsWebProcessResponsive(m_webView, false);
      }
  
