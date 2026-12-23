@@ -12,8 +12,10 @@ namespace summit {
 // A zero port with the option enabled means no transfer can leave yet.
 void SetAppUpdateTor(bool enabled, uint16_t port = 0, bool connecting = false);
 
-// Sets the settings that the next requests use and installs the hook. Any thread.
-void SetAppNetwork(const network::NetworkChoices&, const std::vector<std::string>& systemNameServers);
+// Sets the settings that the next requests use, those of sync's helper too, and
+// installs the hooks. Any thread. Before anything that makes requests starts.
+// paused: the network lock's reason (#419); nothing leaves until it is empty.
+void SetAppNetwork(const network::NetworkChoices&, const std::vector<std::string>& systemNameServers, const std::string& paused);
 // The system's name servers (resolv.conf), for automatic secure DNS.
 std::vector<std::string> SystemNameServers();
 

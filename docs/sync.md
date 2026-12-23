@@ -234,6 +234,9 @@ categories in the local account for the same reason. The rules are in
    (`SetHelperNetworkSource`, [network.go](../src/rclone/network.go)).
    Every request then follows them, redirects too, and one that cannot
    fails. Otherwise the helper follows its environment.
+   air/OS gives it Preferences › Network (`src/ui/AppNetwork.cpp`), or the
+   proxy of the environment when *Use the system's proxy settings* is chosen. With a
+   proxy script or while the network lock pauses loading, Sync doesn't run and says why.
    WebDAV needs the server password for future requests.
 3. **Encrypt before uploading.** Objects live in
    `Summit Sync/v1/<locator>/`. The locator is a domain-separated SHA-256

@@ -1,5 +1,7 @@
 #include "AppNetwork.h"
+#include "core/Address.h"
 #include "core/OwnConnections.h"
+#include "core/RequestRoute.h"
 #include <curl/curl.h>
 #include <OS.h>
 #if SUMMIT_MODERN_WEBKIT
@@ -20,6 +22,7 @@ namespace {
 std::mutex gMutex;
 network::NetworkChoices gChoices;
 network::ResolvedDNS gDNS;
+std::string gPaused;
 std::condition_variable gUpdateReady;
 uint16_t gUpdatePort = 0;
 std::chrono::steady_clock::time_point gBootstrapDeadline;
@@ -52,10 +55,12 @@ void Apply(void* handle, const char* url)
     auto* curl = static_cast<CURL*>(handle);
     network::ProxySettings proxy;
     network::ResolvedDNS dns;
+    bool paused = false;
     {
         std::lock_guard lock(gMutex);
         proxy = gChoices.proxy;
         dns = gDNS;
+        paused = !gPaused.empty();
     }
     // Summit's own requests (#417, #418): one user agent for all of them,
     // the same in every copy (no build, system or purpose in it), and TLS
@@ -71,9 +76,11 @@ void Apply(void* handle, const char* url)
     if (proxy.mode == "pac") {
         std::string answer;
         if (BWebKitContext::ProfileProxyForURL(url ? url : "", answer)) chosen = answer;
-        else curl_easy_setopt(curl, CURLOPT_PROTOCOLS_STR, "dict");
+        else chosen = network::kNoRoute;
     }
 #endif
+    // The network lock (#419), as for the pages.
+    if (paused) chosen = network::kNoRoute;
     if (chosen) {
         curl_easy_setopt(curl, CURLOPT_PROXY, chosen->c_str());
         // Not through the proxy is not at all: nothing goes around it.
@@ -119,14 +126,91 @@ void SetAppUpdateTor(bool enabled, uint16_t port, bool connecting)
     gUpdateReady.notify_all();
 }
 
-void SetAppNetwork(const network::NetworkChoices& choices, const std::vector<std::string>& systemNameServers)
+namespace {
+// The proxy that libcurl takes from the environment for https, which the
+// pages follow with "system". The helper knows neither all_proxy nor an
+// address without a scheme.
+struct EnvironmentProxy {
+    network::ProxySettings settings;
+    std::string user, password;
+};
+std::optional<EnvironmentProxy> ProxyOfEnvironment()
+{
+    auto variable = [](std::initializer_list<const char*> names) {
+        for (const char* name : names)
+            if (const char* value = std::getenv(name); value && *value) return std::string(value);
+        return std::string();
+    };
+    const auto address = variable({ "https_proxy", "HTTPS_PROXY", "all_proxy", "ALL_PROXY" });
+    EnvironmentProxy proxy;
+    proxy.settings.bypass = variable({ "no_proxy", "NO_PROXY" });
+    if (address.empty() || Trim(proxy.settings.bypass) == "*") return EnvironmentProxy {};
+    std::unique_ptr<CURLU, decltype(&curl_url_cleanup)> url(curl_url(), curl_url_cleanup);
+    const auto full = address.find("://") == address.npos ? "http://" + address : address;
+    if (!url || curl_url_set(url.get(), CURLUPART_URL, full.c_str(), CURLU_NON_SUPPORT_SCHEME) != CURLUE_OK) return std::nullopt;
+    auto part = [&](CURLUPart which, unsigned flags) {
+        char* text = nullptr;
+        std::string result;
+        if (curl_url_get(url.get(), which, &text, flags) == CURLUE_OK && text) result = text;
+        curl_free(text);
+        return result;
+    };
+    const auto scheme = part(CURLUPART_SCHEME, 0), host = part(CURLUPART_HOST, 0);
+    auto port = part(CURLUPART_PORT, 0);
+    // libcurl's own default.
+    if (port.empty()) port = scheme == "https" ? "443" : "1080";
+    if (host.empty()) return std::nullopt;
+    proxy.settings.mode = "manual";
+    proxy.user = part(CURLUPART_USER, CURLU_URLDECODE);
+    proxy.password = part(CURLUPART_PASSWORD, CURLU_URLDECODE);
+    const auto server = host + ":" + port;
+    if (scheme == "http" || scheme == "https") {
+        proxy.settings.https = server;
+        proxy.settings.tls = scheme == "https";
+    } else if (scheme == "socks5" || scheme == "socks5h") proxy.settings.socks = server;
+    else return std::nullopt;
+    return proxy;
+}
+
+// On the sync's thread.
+std::optional<sync::HelperNetwork> SyncNetwork(const std::vector<std::string>& hosts)
+{
+    network::ProxySettings proxy;
+    network::ResolvedDNS dns;
+    sync::HelperNetwork refused;
+    {
+        std::lock_guard lock(gMutex);
+        proxy = gChoices.proxy;
+        dns = gDNS;
+        refused.refuse = gPaused;
+    }
+    if (!refused.refuse.empty()) return refused;
+    if (proxy.mode != "system") return network::HelperNetworkFor(proxy, dns, hosts);
+    const auto environment = ProxyOfEnvironment();
+    if (!environment) {
+        refused.refuse = "Sync can’t use the proxy of the system’s environment. Choose a proxy in Preferences › Network to sync.";
+        return refused;
+    }
+    auto result = network::HelperNetworkFor(environment->settings, dns, hosts);
+    if (!result.proxy.empty()) {
+        result.proxyUser = environment->user;
+        result.proxyPassword = environment->password;
+    }
+    return result;
+}
+}
+
+void SetAppNetwork(const network::NetworkChoices& choices, const std::vector<std::string>& systemNameServers, const std::string& paused)
 {
     {
         std::lock_guard lock(gMutex);
         gChoices = choices;
         gDNS = network::ResolveSecureDNS(choices.dns, systemNameServers);
+        gPaused = paused;
     }
     network::SetCurlHook(Apply);
+    static std::once_flag once;
+    std::call_once(once, [] { sync::SetHelperNetworkSource(SyncNetwork); });
 }
 
 std::vector<std::string> SystemNameServers()

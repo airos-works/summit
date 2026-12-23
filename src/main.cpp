@@ -553,6 +553,8 @@ public:
             StartupError("Could not open the WebKit profile: " + std::string(std::strerror(fWebKitContext->InitCheck())));
             return;
         }
+        // Before sync, the lists and all else that asks for something.
+        GiveAppNetworkSettings();
         // Set up encryption before any page can request a passkey.
         summit::vault::InstallEngineSealer();
         if (fAutomation.empty()) {
@@ -4213,14 +4215,19 @@ private:
         for (int32 i = 0; BWindow* window = WindowAt(i); ++i)
             if (dynamic_cast<summit::BrowserWindow*>(window)) BMessenger(window).SendMessage(&notice);
     }
+    // Those of Summit's own requests.
+    void GiveAppNetworkSettings()
+    {
+        fNameServers = summit::SystemNameServers();
+        auto choices = fShared->Read([](const summit::Profile& profile) { return profile.network; });
+        if (fExtensionProxy) choices.proxy = *fExtensionProxy;
+        summit::SetAppNetwork(choices, fNameServers, fNetworkPaused);
+    }
     void GiveNetworkSettings()
     {
         if (!fShared) return;
         UpdateFamiliarHosts();
-        fNameServers = summit::SystemNameServers();
-        auto choices = fShared->Read([](const summit::Profile& profile) { return profile.network; });
-        if (fExtensionProxy) choices.proxy = *fExtensionProxy;
-        summit::SetAppNetwork(choices, fNameServers);
+        GiveAppNetworkSettings();
         if (fWebKitContext) GiveSessionSettings(*fWebKitContext, false, 0);
         for (const auto& context : PrivateSessionContexts()) GiveSessionSettings(*context, true, 0);
         for (const auto& info : summit::Containers::Shared().List())
