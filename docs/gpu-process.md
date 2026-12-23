@@ -329,7 +329,7 @@ layer again, such as a change of the canvas's style or a zoom.
 
 The process can be gone before the web process hears of it. The first
 replacement then went over the old connection and failed with it, and only the
-second one held (3 of 13 kills in a VM). The replacement now drops a connection
+second one held (4 of 13 kills in a VM). The replacement now drops a connection
 whose compositor has just gone (`RemoteCompositorProxyHaiku::create()`): the
 first one held in all of 18 kills, back after 0.57 to 1.24 s.
 
