@@ -62740,7 +62740,7 @@ index 8f0327103cbead448aeda3b49b465a64d72fc2f9..050d2877dd21c6c85baaa1e45216e89f
 -#endif // USE(COORDINATED_GRAPHICS) && USE(SKIA)
 +#endif // USE(COORDINATED_GRAPHICS) && USE(SKIA) && !USE(TEXTURE_MAPPER)
 diff --git a/Source/WebCore/platform/graphics/coordinated/CoordinatedPlatformLayerBufferSkiaImage.cpp b/Source/WebCore/platform/graphics/coordinated/CoordinatedPlatformLayerBufferSkiaImage.cpp
-index 9f8af97f0525ee9ee4d99ec687bf8e4c527b0a9d..0ef204ee515db79862c6bf3e2b0cac3033ef8bbb 100644
+index 9f8af97f0525ee9ee4d99ec687bf8e4c527b0a9d..04216c366599691d49d443e860f58f912c1fd9d5 100644
 --- a/Source/WebCore/platform/graphics/coordinated/CoordinatedPlatformLayerBufferSkiaImage.cpp
 +++ b/Source/WebCore/platform/graphics/coordinated/CoordinatedPlatformLayerBufferSkiaImage.cpp
 @@ -26,13 +26,21 @@
@@ -62837,7 +62837,7 @@ index 9f8af97f0525ee9ee4d99ec687bf8e4c527b0a9d..0ef204ee515db79862c6bf3e2b0cac30
 +
 +bool CoordinatedPlatformLayerBufferSkiaImage::isPendingSummit() const
 +{
-+    return m_rasterFrame && !m_rasterFrame->isCompleted();
++    return m_rasterFrame && !m_rasterFrame->drawing().isDrawn();
 +}
 +
 +bool CoordinatedPlatformLayerBufferSkiaImage::waitUntilDrawnSummit(Seconds longest)
@@ -65935,21 +65935,46 @@ index 06b199654b906c399313f5f2b11f0a14748d3ee8..0cb54077bd7958fdf90e8cc0862a3692
  #if HAVE(GL_FENCE)
      auto* context = GLContextWrapper::currentContext();
      if (!context)
+diff --git a/Source/WebCore/platform/graphics/egl/GLFence.h b/Source/WebCore/platform/graphics/egl/GLFence.h
+index d755a02894d00e9d48437f407d4f60ff9764ac4e..3425972859deb8774708c74552293fcd13a753c1 100644
+--- a/Source/WebCore/platform/graphics/egl/GLFence.h
++++ b/Source/WebCore/platform/graphics/egl/GLFence.h
+@@ -20,6 +20,7 @@
+ #pragma once
+ 
+ #include <wtf/Noncopyable.h>
++#include <wtf/Seconds.h>
+ #include <wtf/TZoneMalloc.h>
+ 
+ #if OS(UNIX)
+@@ -43,6 +44,11 @@ public:
+ 
+     virtual void clientWait() = 0;
+     virtual void serverWait() = 0;
++#if USE(SUMMIT)
++    // On any thread, with or without a context: false when the GPU is not done
++    // after this long. True also where that cannot be asked, or never comes.
++    virtual bool waitUntilSignaledSummit(Seconds) { return true; }
++#endif
+ #if OS(UNIX)
+     virtual WTF::UnixFileDescriptor exportFD() { return { }; }
+ #endif
 diff --git a/Source/WebCore/platform/graphics/egl/GLFenceEGL.cpp b/Source/WebCore/platform/graphics/egl/GLFenceEGL.cpp
-index 50c9a318c24841914dac15429a14360d27a2e6c8..22ee50ffd81db0a005b8f66ac40df384ca62727f 100644
+index 50c9a318c24841914dac15429a14360d27a2e6c8..a8b3c9939720581076439a459edb0884d91194eb 100644
 --- a/Source/WebCore/platform/graphics/egl/GLFenceEGL.cpp
 +++ b/Source/WebCore/platform/graphics/egl/GLFenceEGL.cpp
-@@ -19,6 +19,9 @@
+@@ -19,6 +19,10 @@
  
  #include "config.h"
  #include "GLFenceEGL.h"
 +#if USE(SUMMIT)
 +#include "GLContext.h"
++#include <mutex>
 +#endif
  
  #if HAVE(GL_FENCE)
  #include "GLDisplay.h"
-@@ -86,12 +89,19 @@ GLFenceEGL::GLFenceEGL(const GLDisplay& display, EGLSyncKHR sync, [[maybe_unused
+@@ -86,12 +90,19 @@ GLFenceEGL::GLFenceEGL(const GLDisplay& display, EGLSyncKHR sync, [[maybe_unused
      , m_isExportable(isExportable)
  #endif
  {
@@ -65970,7 +65995,7 @@ index 50c9a318c24841914dac15429a14360d27a2e6c8..22ee50ffd81db0a005b8f66ac40df384
          return;
  
      if (display->checkVersion(1, 5))
-@@ -102,8 +112,12 @@ GLFenceEGL::~GLFenceEGL()
+@@ -102,8 +113,12 @@ GLFenceEGL::~GLFenceEGL()
  
  void GLFenceEGL::clientWait()
  {
@@ -65984,8 +66009,45 @@ index 50c9a318c24841914dac15429a14360d27a2e6c8..22ee50ffd81db0a005b8f66ac40df384
          return;
  
      if (display->checkVersion(1, 5))
-@@ -114,10 +128,30 @@ void GLFenceEGL::clientWait()
+@@ -112,12 +127,67 @@ void GLFenceEGL::clientWait()
+         eglClientWaitSyncKHR(display->eglDisplay(), m_sync, 0, EGL_FOREVER_KHR);
+ }
  
++#if USE(SUMMIT)
++using ClientWaitFunction = EGLint (EGLAPIENTRY*)(EGLDisplay, EGLSyncKHR, EGLint, EGLTimeKHR);
++
++// Not by its name: libepoxy looks a function up when it is first called, in what the display that is
++// current on that thread offers, and ends the process on a thread without a context (#866).
++static ClientWaitFunction clientWaitFunction(const GLDisplay& display)
++{
++    static std::once_flag once;
++    static ClientWaitFunction core;
++    static ClientWaitFunction extension;
++    std::call_once(once, [] {
++        core = reinterpret_cast<ClientWaitFunction>(eglGetProcAddress("eglClientWaitSync"));
++        extension = reinterpret_cast<ClientWaitFunction>(eglGetProcAddress("eglClientWaitSyncKHR"));
++    });
++    if (core && display.checkVersion(1, 5))
++        return core;
++    return display.extensions().KHR_fence_sync ? extension : nullptr;
++}
++
++bool GLFenceEGL::waitUntilSignaledSummit(Seconds longest)
++{
++    if (m_contextState && m_contextState->isLost())
++        return true;
++    auto display = m_display.get();
++    if (!display || display->eglDisplay() == EGL_NO_DISPLAY)
++        return true;
++
++    auto clientWait = clientWaitFunction(*display);
++    if (!clientWait)
++        return true;
++    // Created with a flush: no flush here, and so no context needed. An error is no reason to wait on.
++    return clientWait(display->eglDisplay(), m_sync, 0, std::max(0_s, longest).nanosecondsAs<EGLTimeKHR>()) != EGL_TIMEOUT_EXPIRED_KHR;
++}
++#endif
++
  void GLFenceEGL::serverWait()
  {
 +#if USE(SUMMIT)
@@ -66016,7 +66078,7 @@ index 50c9a318c24841914dac15429a14360d27a2e6c8..22ee50ffd81db0a005b8f66ac40df384
      // Fences are nearly always signaled by the time they are waited on, so skip the server wait in
      // that case. Besides saving work, this avoids an NVIDIA driver leak (580.178.04): the native
      // fence fd it duplicates in eglWaitSync() is never closed when another wait is queued on the
-@@ -143,11 +177,15 @@ void GLFenceEGL::serverWait()
+@@ -143,11 +213,15 @@ void GLFenceEGL::serverWait()
  #if OS(UNIX)
  UnixFileDescriptor GLFenceEGL::exportFD()
  {
@@ -66034,7 +66096,7 @@ index 50c9a318c24841914dac15429a14360d27a2e6c8..22ee50ffd81db0a005b8f66ac40df384
  
      return UnixFileDescriptor { eglDupNativeFenceFDANDROID(display->eglDisplay(), m_sync), UnixFileDescriptor::Adopt };
 diff --git a/Source/WebCore/platform/graphics/egl/GLFenceEGL.h b/Source/WebCore/platform/graphics/egl/GLFenceEGL.h
-index dbfea2c993511821034ff52b6c4a9a804e60d7a1..7550a8b3bc5f7d71e6c5d85a4536bba3072733df 100644
+index dbfea2c993511821034ff52b6c4a9a804e60d7a1..36e066611ede7bc9795a06b2408ba8477fe49d8b 100644
 --- a/Source/WebCore/platform/graphics/egl/GLFenceEGL.h
 +++ b/Source/WebCore/platform/graphics/egl/GLFenceEGL.h
 @@ -23,11 +23,19 @@
@@ -66057,7 +66119,15 @@ index dbfea2c993511821034ff52b6c4a9a804e60d7a1..7550a8b3bc5f7d71e6c5d85a4536bba3
  class GLFenceEGL final : public GLFence {
  public:
      static std::unique_ptr<GLFence> create(const GLDisplay&);
-@@ -46,6 +54,12 @@ private:
+@@ -41,11 +49,20 @@ public:
+ private:
+     void clientWait() override;
+     void serverWait() override;
++#if USE(SUMMIT)
++    bool waitUntilSignaledSummit(Seconds) override;
++#endif
+ #if OS(UNIX)
+     WTF::UnixFileDescriptor exportFD() override;
  #endif
  
      ThreadSafeWeakPtr<GLDisplay> m_display;
@@ -96206,7 +96276,7 @@ index 60eeda8d6c095b39c87be6f15e4c35276f25dad6..69d4f07f95743b350784a81eddd9871d
      std::unique_ptr<SkiaImageAtlasLayoutBuilder> m_atlasLayoutBuilder;
      const ColorSpace m_colorSpace;
 diff --git a/Source/WebCore/platform/graphics/skia/ImageBufferSkiaAcceleratedBackend.cpp b/Source/WebCore/platform/graphics/skia/ImageBufferSkiaAcceleratedBackend.cpp
-index 16d0f2f9f3388544460d2ac4552e473cfd5b7d6c..a9049d25d13ba76ad1f7469b52f4895425f532dc 100644
+index 16d0f2f9f3388544460d2ac4552e473cfd5b7d6c..4257c203296ed07fa485876ead1ca2a22494b13a 100644
 --- a/Source/WebCore/platform/graphics/skia/ImageBufferSkiaAcceleratedBackend.cpp
 +++ b/Source/WebCore/platform/graphics/skia/ImageBufferSkiaAcceleratedBackend.cpp
 @@ -38,18 +38,34 @@
@@ -96323,8 +96393,8 @@ index 16d0f2f9f3388544460d2ac4552e473cfd5b7d6c..a9049d25d13ba76ad1f7469b52f48954
 +    if (m_rasterThreadHaiku)
 +        SkiaCanvasRasterQueue::release(WTF::move(m_surface));
 +#endif
-+}
-+
+ }
+ 
 +#if USE(SUMMIT)
 +// The raster thread replaced its lost context (summit#307): the surface was
 +// of the context before and nothing can be drawn into it any more. A new
@@ -96407,9 +96477,9 @@ index 16d0f2f9f3388544460d2ac4552e473cfd5b7d6c..a9049d25d13ba76ad1f7469b52f48954
 +    m_context = makeUnique<GraphicsContextSkia>(*m_surface->getCanvas(), RenderingMode::Accelerated, purpose());
 +    m_context->applyDeviceScaleFactor(resolutionScale());
 +    return true;
- }
++}
 +#endif
- 
++
  GraphicsContext& ImageBufferSkiaAcceleratedBackend::context()
  {
 +#if USE(SUMMIT)
@@ -96460,11 +96530,11 @@ index 16d0f2f9f3388544460d2ac4552e473cfd5b7d6c..a9049d25d13ba76ad1f7469b52f48954
 -    if (!m_canvasRecordingContext || !m_hasActiveRecording)
 +#if USE(SUMMIT)
 +    if (!ensureSurfaceAfterContextLossHaiku())
-+        return;
+         return;
 +#endif
 +    if (!m_canvasRecordingContext || !m_hasActiveRecording) {
 +        COUNT_CANVAS_EVENT_HAIKU(NoRecording);
-         return;
++        return;
 +    }
  
      auto* grContext = this->grContext();
@@ -96650,7 +96720,7 @@ index 16d0f2f9f3388544460d2ac4552e473cfd5b7d6c..a9049d25d13ba76ad1f7469b52f48954
      if (!PlatformDisplay::sharedDisplay().skiaGLContext()->makeContextCurrent())
          return;
  
-@@ -413,6 +711,159 @@ void ImageBufferSkiaAcceleratedBackend::putPixelBuffer(const PixelBufferSourceVi
+@@ -413,6 +711,157 @@ void ImageBufferSkiaAcceleratedBackend::putPixelBuffer(const PixelBufferSourceVi
      ImageBufferSkiaSurfaceBackend::putPixelBuffer(pixelBuffer, srcRect, destPoint, destFormat);
  }
  
@@ -96729,28 +96799,23 @@ index 16d0f2f9f3388544460d2ac4552e473cfd5b7d6c..a9049d25d13ba76ad1f7469b52f48954
 +    }
 +    // The compositor gets the frame now and waits for it only when it draws
 +    // it; this thread goes on.
-+    auto frame = SkiaCanvasRasterFrame::create();
 +#if USE(TEXTURE_MAPPER)
++    auto frame = SkiaCanvasRasterFrame::create();
 +    auto displayBuffer = createSkiaCanvasRasterLayerBuffer(frame.copyRef(), size(), !m_surface->imageInfo().isOpaque());
 +#else
 +    auto threadSafeGrContext = m_layerContentsDisplayDelegate->threadSafeGrContext();
 +    if (!threadSafeGrContext)
 +        return;
-+    if (!m_unfinishedFramesSummit)
-+        m_unfinishedFramesSummit = SkiaCanvasUnfinishedFrames::create();
-+    m_unfinishedFramesSummit->waitAndAdd();
++    const bool canBeLate = skiaCanvasFramesCanBeLate();
++    auto frame = SkiaCanvasRasterFrame::create(canBeLate);
++    if (canBeLate) {
++        if (!m_unfinishedFramesSummit)
++            m_unfinishedFramesSummit = SkiaCanvasUnfinishedFrames::create();
++        m_unfinishedFramesSummit->waitAndAdd(frame->drawing());
++    }
 +    auto image = createSkiaCanvasRasterPromiseImage(frame.copyRef(), m_surface->imageInfo(), threadSafeGrContext);
 +#endif
-+    SkiaCanvasRasterQueue::dispatch([surface = m_surface, recording = takeRasterRecordingHaiku(), frame = frame.copyRef()
-+#if !USE(TEXTURE_MAPPER)
-+        , unfinishedFrames = m_unfinishedFramesSummit
-+#endif
-+    ](GrDirectContext* grContext) mutable {
-+#if !USE(TEXTURE_MAPPER)
-+        auto finished = makeScopeExit([&] {
-+            unfinishedFrames->removeOne();
-+        });
-+#endif
++    SkiaCanvasRasterQueue::dispatch([surface = m_surface, recording = takeRasterRecordingHaiku(), frame = frame.copyRef()](GrDirectContext* grContext) mutable {
 +        grContext = SkiaCanvasRasterQueue::contextForSurface(*surface, grContext);
 +        replayOnRasterThreadHaiku(*surface, grContext, WTF::move(recording));
 +        if (!grContext) {
@@ -96770,7 +96835,10 @@ index 16d0f2f9f3388544460d2ac4552e473cfd5b7d6c..a9049d25d13ba76ad1f7469b52f48954
 +#else
 +    if (image) {
 +        auto alphaMode = m_surface->imageInfo().isOpaque() ? CoordinatedPlatformLayerBuffer::AlphaMode::Opaque : CoordinatedPlatformLayerBuffer::AlphaMode::Premultiplied;
-+        m_layerContentsDisplayDelegate->setDisplayBuffer(makeUnique<CoordinatedPlatformLayerBufferSkiaImage>(WTF::move(image), alphaMode, WTF::move(frame)));
++        if (canBeLate)
++            m_layerContentsDisplayDelegate->setDisplayBuffer(makeUnique<CoordinatedPlatformLayerBufferSkiaImage>(WTF::move(image), alphaMode, WTF::move(frame)));
++        else
++            m_layerContentsDisplayDelegate->setDisplayBuffer(makeUnique<CoordinatedPlatformLayerBufferSkiaImage>(WTF::move(image), alphaMode, CoordinatedPlatformLayerBuffer::Rotation::None));
 +    }
 +#endif
 +}
@@ -97359,10 +97427,10 @@ index 68e3d190b6221c8097d2a5f8f9a1f5e97560106e..64a4ae2af0ab012be7ff335b86a12293
 +#endif // USE(COORDINATED_GRAPHICS) && USE(SKIA) && !USE(TEXTURE_MAPPER)
 diff --git a/Source/WebCore/platform/graphics/skia/SkiaCanvasRasterQueue.cpp b/Source/WebCore/platform/graphics/skia/SkiaCanvasRasterQueue.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..e31c0cafae9886db2b1aeecbb21c4850a1ee7b05
+index 0000000000000000000000000000000000000000..0cdb29ca4213d6734283bf3142ec8fc6ff1403c6
 --- /dev/null
 +++ b/Source/WebCore/platform/graphics/skia/SkiaCanvasRasterQueue.cpp
-@@ -0,0 +1,513 @@
+@@ -0,0 +1,646 @@
 +/*
 + * Copyright (C) 2026 air/OS contributors.
 + *
@@ -97395,10 +97463,18 @@ index 0000000000000000000000000000000000000000..e31c0cafae9886db2b1aeecbb21c4850
 +#include "CoordinatedPlatformLayerBufferRGB.h"
 +#include "IntSize.h"
 +#endif
++#if USE(COORDINATED_GRAPHICS) && !USE(TEXTURE_MAPPER)
++#if USE(LIBEPOXY)
++#include <epoxy/gl.h>
++#else
++#include <GLES2/gl2.h>
++#endif
++#endif
 +#include <cstdlib>
 +#include <array>
 +#include <atomic>
 +#include <cstring>
++#include <mutex>
 +#include <wtf/MonotonicTime.h>
 +#include <wtf/NeverDestroyed.h>
 +#include <wtf/Vector.h>
@@ -97516,8 +97592,26 @@ index 0000000000000000000000000000000000000000..e31c0cafae9886db2b1aeecbb21c4850
 +SkiaCanvasRasterFrame::~SkiaCanvasRasterFrame()
 +{
 +    Locker locker { m_lock };
-+    if (m_image)
-+        SkiaCanvasRasterQueue::release(WTF::move(m_image));
++    if (!m_image)
++        return;
++#if USE(COORDINATED_GRAPHICS) && !USE(TEXTURE_MAPPER)
++    // The GPU may still have to run a composition that shows the texture, and the raster thread draws
++    // another frame into it, perhaps of another canvas, as soon as it has it back. On the compositor's
++    // thread the last composition is flushed by now. A frame that was never shown needs no wait: only the
++    // raster thread's context knows its texture, and does one thing after the other.
++    if (m_wasComposited) {
++        if (std::unique_ptr<GLFence> composited = GLFence::create(PlatformDisplay::sharedDisplay().glDisplay())) {
++            SkiaCanvasRasterQueue::dispatch([image = WTF::move(m_image), composited = WTF::move(composited)](GrDirectContext* grContext) mutable {
++                if (grContext)
++                    composited->serverWait();
++                image = nullptr;
++                composited = nullptr;
++            });
++            return;
++        }
++    }
++#endif
++    SkiaCanvasRasterQueue::release(WTF::move(m_image));
 +}
 +
 +void SkiaCanvasRasterFrame::complete(sk_sp<SkImage>&& image, std::unique_ptr<GLFence>&& fence)
@@ -97529,11 +97623,102 @@ index 0000000000000000000000000000000000000000..e31c0cafae9886db2b1aeecbb21c4850
 +    Locker locker { m_lock };
 +    m_image = WTF::move(image);
 +    m_texture = m_image ? texture : GrBackendTexture();
++#if USE(COORDINATED_GRAPHICS) && !USE(TEXTURE_MAPPER)
++    m_drawing->setHandedOver(WTF::move(fence));
++#else
 +    m_fence = WTF::move(fence);
 +    m_completed = true;
 +    m_condition.notifyAll();
++#endif
 +}
 +
++#if USE(COORDINATED_GRAPHICS) && !USE(TEXTURE_MAPPER)
++SkiaCanvasDrawing::~SkiaCanvasDrawing()
++{
++    if (!m_fence)
++        return;
++    // The last one to hold this can be the page's thread, which has no context to delete a fence in.
++    SkiaCanvasRasterQueue::dispatch([fence = WTF::move(m_fence)](GrDirectContext* grContext) mutable {
++        // Without a context it is left to the driver, which frees it with the display.
++        if (!grContext) {
++            [[maybe_unused]] auto* left = fence.release();
++        }
++        fence = nullptr;
++    });
++}
++
++void SkiaCanvasDrawing::setHandedOver(std::unique_ptr<GLFence>&& fence)
++{
++    Locker locker { m_lock };
++    m_fence = WTF::move(fence);
++    if (!m_fence)
++        m_isDrawn = true;
++    m_isHandedOver = true;
++    m_condition.notifyAll();
++}
++
++bool SkiaCanvasDrawing::waitUntilDrawn(Seconds longest, Seconds longestForGPU)
++{
++    if (m_isDrawn)
++        return true;
++    {
++        Locker locker { m_lock };
++        // A frame is handed over within milliseconds of being posted, but the first one also
++        // waits for a GL context and its shaders.
++        if (!m_isHandedOver && (!longest || !m_condition.waitFor(m_lock, longest, [this]() WTF_REQUIRES_LOCK(m_lock) { return m_isHandedOver; })))
++            return false;
++        if (m_isDrawn)
++            return true;
++    }
++    if (!m_fence->waitUntilSignaledSummit(longestForGPU))
++        return false;
++    m_isDrawn = true;
++    return true;
++}
++
++bool SkiaCanvasDrawing::waitUntilHandedOver(Seconds longest)
++{
++    Locker locker { m_lock };
++    return m_condition.waitFor(m_lock, longest, [this]() WTF_REQUIRES_LOCK(m_lock) { return m_isHandedOver; });
++}
++
++std::unique_ptr<GLFence> SkiaCanvasDrawing::takeFence()
++{
++    Locker locker { m_lock };
++    return WTF::move(m_fence);
++}
++
++void SkiaCanvasDrawing::serverWait()
++{
++    ASSERT(m_isDrawn);
++    if (m_fence)
++        m_fence->serverWait();
++}
++
++bool SkiaCanvasRasterFrame::hasTexture()
++{
++    Locker locker { m_lock };
++    return m_drawing->isDrawn() && m_texture.isValid();
++}
++
++GrBackendTexture SkiaCanvasRasterFrame::takeForComposition()
++{
++    if (!m_canBeLate) {
++        if (!m_drawing->waitUntilHandedOver(2_s))
++            return { };
++        if (auto fence = m_drawing->takeFence())
++            fence->serverWait();
++        Locker locker { m_lock };
++        return m_texture;
++    }
++    Locker locker { m_lock };
++    if (!m_drawing->isDrawn() || !m_texture.isValid())
++        return { };
++    m_drawing->serverWait();
++    m_wasComposited = true;
++    return m_texture;
++}
++#else
 +std::optional<GrBackendTexture> SkiaCanvasRasterFrame::waitForTexture(std::unique_ptr<GLFence>& fence, Seconds longest)
 +{
 +    Locker locker { m_lock };
@@ -97550,25 +97735,7 @@ index 0000000000000000000000000000000000000000..e31c0cafae9886db2b1aeecbb21c4850
 +    return m_texture;
 +}
 +
-+bool SkiaCanvasRasterFrame::waitUntilCompleted(Seconds longest)
-+{
-+    Locker locker { m_lock };
-+    return m_condition.waitFor(m_lock, longest, [this]() WTF_REQUIRES_LOCK(m_lock) {
-+        return m_completed;
-+    });
-+}
-+
-+bool SkiaCanvasRasterFrame::isCompleted()
-+{
-+    Locker locker { m_lock };
-+    return m_completed;
-+}
-+
-+bool SkiaCanvasRasterFrame::hasTexture()
-+{
-+    Locker locker { m_lock };
-+    return m_completed && m_texture.isValid();
-+}
++#endif
 +
 +namespace {
 +
@@ -97691,6 +97858,11 @@ index 0000000000000000000000000000000000000000..e31c0cafae9886db2b1aeecbb21c4850
 +        kTopLeft_GrSurfaceOrigin, imageInfo.colorType(), imageInfo.alphaType(), imageInfo.refColorSpace(),
 +        +[](void* userData) -> sk_sp<GrPromiseImageTexture> {
 +            auto& promise = *static_cast<SkiaCanvasRasterPromise*>(userData);
++#if USE(COORDINATED_GRAPHICS) && !USE(TEXTURE_MAPPER)
++            auto texture = promise.frame->takeForComposition();
++            if (!texture.isValid())
++                return nullptr;
++#else
 +            std::unique_ptr<GLFence> fence;
 +            auto texture = promise.frame->waitForTexture(fence).value_or(GrBackendTexture());
 +            if (!texture.isValid())
@@ -97699,6 +97871,7 @@ index 0000000000000000000000000000000000000000..e31c0cafae9886db2b1aeecbb21c4850
 +            // the raster thread's drawing, not on the CPU.
 +            if (fence)
 +                fence->serverWait();
++#endif
 +            return GrPromiseImageTexture::Make(texture);
 +        },
 +        +[](void* userData) {
@@ -97707,6 +97880,23 @@ index 0000000000000000000000000000000000000000..e31c0cafae9886db2b1aeecbb21c4850
 +}
 +
 +#if USE(COORDINATED_GRAPHICS) && !USE(TEXTURE_MAPPER)
++bool skiaCanvasFramesCanBeLate()
++{
++    // A worker's canvas asks too.
++    static std::once_flag once;
++    static bool canBeLate;
++    std::call_once(once, [] {
++        if (const char* value = std::getenv("SUMMIT_CANVAS_LATE_FRAMES")) {
++            canBeLate = !std::strcmp(value, "1");
++            return;
++        }
++        auto* context = PlatformDisplay::sharedDisplay().skiaGLContext();
++        const char* renderer = context && context->makeContextCurrent() ? reinterpret_cast<const char*>(glGetString(GL_RENDERER)) : nullptr;
++        canBeLate = renderer && (std::strstr(renderer, "llvmpipe") || std::strstr(renderer, "softpipe") || std::strstr(renderer, "swrast") || std::strstr(renderer, "SwiftShader"));
++    });
++    return canBeLate;
++}
++
 +struct LateCanvasFrame {
 +    Ref<SkiaCanvasRasterFrame> frame;
 +    MonotonicTime since;
@@ -97722,36 +97912,47 @@ index 0000000000000000000000000000000000000000..e31c0cafae9886db2b1aeecbb21c4850
 +{
 +    // The raster thread draws one after the other: behind a late frame there is nothing to wait for.
 +    auto& late = lateCanvasFrames();
-+    if (frame.waitUntilCompleted(late.isEmpty() ? longest : 0_s))
++    // The GPU gets a moment, or a canvas that keeps it busy would be a frame behind the page around it.
++    static constexpr Seconds longestForGPU = 100_ms;
++    if (late.isEmpty() ? frame.drawing().waitUntilDrawn(longest, std::min(longest, longestForGPU)) : frame.drawing().isDrawn())
 +        return true;
 +    if (!late.containsIf([&](auto& other) { return other.frame.ptr() == &frame; })) {
-+        if (late.isEmpty())
++        static unsigned timesSaid;
++        if (late.isEmpty() && timesSaid < 20) {
++            ++timesSaid;
 +            WTFLogAlways("Summit canvas: a frame is not drawn yet and is shown later");
++        }
 +        late.append({ frame, MonotonicTime::now() });
 +    }
 +    return false;
 +}
 +
-+void SkiaCanvasUnfinishedFrames::waitAndAdd()
++void SkiaCanvasUnfinishedFrames::waitAndAdd(SkiaCanvasDrawing& frame)
 +{
 +    static constexpr unsigned few = 2;
 +    static constexpr unsigned many = 8;
-+    Locker locker { m_lock };
++    static constexpr Seconds longest = 2_s;
++    // They are drawn one after the other.
++    auto dropDrawn = [&] {
++        while (!m_frames.isEmpty() && m_frames.first()->isDrawn())
++            m_frames.removeFirst();
++    };
++    dropDrawn();
 +    // Another canvas can be what takes long, so the page goes on after a while, but not for ever.
-+    m_condition.waitFor(m_lock, 2_s, [this]() WTF_REQUIRES_LOCK(m_lock) {
-+        return m_count < few;
-+    });
-+    m_condition.wait(m_lock, [this]() WTF_REQUIRES_LOCK(m_lock) {
-+        return m_count < many;
-+    });
-+    ++m_count;
-+}
-+
-+void SkiaCanvasUnfinishedFrames::removeOne()
-+{
-+    Locker locker { m_lock };
-+    --m_count;
-+    m_condition.notifyAll();
++    auto deadline = MonotonicTime::now() + longest;
++    while (m_frames.size() >= few) {
++        auto left = deadline - MonotonicTime::now();
++        if (left <= 0_s)
++            break;
++        m_frames.first()->waitUntilDrawn(left, left);
++        dropDrawn();
++    }
++    // Not in one long wait: a fence of a lost context is never signaled.
++    while (m_frames.size() >= many) {
++        m_frames.first()->waitUntilDrawn(1_s, 1_s);
++        dropDrawn();
++    }
++    m_frames.append(frame);
 +}
 +
 +SkiaCanvasRasterLateFrames takeSkiaCanvasRasterLateFrames()
@@ -97760,7 +97961,7 @@ index 0000000000000000000000000000000000000000..e31c0cafae9886db2b1aeecbb21c4850
 +    auto& late = lateCanvasFrames();
 +    if (late.isEmpty())
 +        return result;
-+    result.arrived = late.removeAllMatching([](auto& other) { return other.frame->isCompleted(); });
++    result.arrived = late.removeAllMatching([](auto& other) { return other.frame->drawing().isDrawn(); });
 +    // One that takes this long is not asked for again and again. It is shown when something else is.
 +    auto now = MonotonicTime::now();
 +    result.waiting = late.containsIf([&](auto& other) { return now - other.since < 60_s; });
@@ -97878,10 +98079,10 @@ index 0000000000000000000000000000000000000000..e31c0cafae9886db2b1aeecbb21c4850
 +#endif // USE(SKIA) && USE(SUMMIT)
 diff --git a/Source/WebCore/platform/graphics/skia/SkiaCanvasRasterQueue.h b/Source/WebCore/platform/graphics/skia/SkiaCanvasRasterQueue.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..8ffe14b4db93f971659cd92e4eb9050425325cd9
+index 0000000000000000000000000000000000000000..57dd3870f1b177765fbbbe3fee0ffd78adbaea35
 --- /dev/null
 +++ b/Source/WebCore/platform/graphics/skia/SkiaCanvasRasterQueue.h
-@@ -0,0 +1,180 @@
+@@ -0,0 +1,246 @@
 +/*
 + * Copyright (C) 2026 air/OS contributors.
 + *
@@ -97904,9 +98105,11 @@ index 0000000000000000000000000000000000000000..8ffe14b4db93f971659cd92e4eb90504
 +#if USE(SKIA) && USE(SUMMIT)
 +
 +#include "GLFence.h"
++#include <atomic>
 +#include <memory>
 +#include <optional>
 +#include <wtf/Condition.h>
++#include <wtf/Deque.h>
 +#include <wtf/Function.h>
 +#include <wtf/Lock.h>
 +#include <wtf/Ref.h>
@@ -97969,35 +98172,95 @@ index 0000000000000000000000000000000000000000..8ffe14b4db93f971659cd92e4eb90504
 +
 +} // namespace SkiaCanvasRasterQueue
 +
++#if USE(COORDINATED_GRAPHICS) && !USE(TEXTURE_MAPPER)
++// Whether a frame is drawn. That is when the GPU is done with it: the raster
++// thread hands it to the GPU, which can work on it for seconds more. A
++// composition that waits for such a frame on the GPU is late itself, or shows a
++// texture nothing is drawn in yet, and with that what was in it before (#866).
++class SkiaCanvasDrawing final : public ThreadSafeRefCounted<SkiaCanvasDrawing> {
++public:
++    static Ref<SkiaCanvasDrawing> create() { return adoptRef(*new SkiaCanvasDrawing); }
++    ~SkiaCanvasDrawing();
++
++    // Raster thread, once.
++    void setHandedOver(std::unique_ptr<GLFence>&&);
++
++    // Any thread. Waits for the raster thread, then for the GPU.
++    bool waitUntilDrawn(Seconds longest, Seconds longestForGPU);
++    bool isDrawn() { return waitUntilDrawn(0_s, 0_s); }
++
++    // For a frame that is not shown late: waits for the raster thread only, then
++    // gives the fence, once. Nothing else of this is used with it.
++    bool waitUntilHandedOver(Seconds longest);
++    std::unique_ptr<GLFence> takeFence();
++
++    // A thread with a context: what is drawn is seen there after this. A drawn
++    // frame costs no wait.
++    void serverWait();
++
++private:
++    SkiaCanvasDrawing() = default;
++
++    Lock m_lock;
++    Condition m_condition;
++    bool m_isHandedOver WTF_GUARDED_BY_LOCK(m_lock) { false };
++    std::atomic<bool> m_isDrawn { false };
++    std::unique_ptr<GLFence> m_fence; // Does not change once handed over.
++};
++#endif
++
 +// One frame of a canvas for the compositor: the raster thread completes it
 +// with an image of the canvas (in the raster thread's context) and a fence
 +// for its drawing; the compositor waits for it when it draws the frame.
 +class SkiaCanvasRasterFrame final : public ThreadSafeRefCounted<SkiaCanvasRasterFrame> {
 +public:
++#if USE(COORDINATED_GRAPHICS) && !USE(TEXTURE_MAPPER)
++    static Ref<SkiaCanvasRasterFrame> create(bool canBeLate) { return adoptRef(*new SkiaCanvasRasterFrame(canBeLate)); }
++#else
 +    static Ref<SkiaCanvasRasterFrame> create() { return adoptRef(*new SkiaCanvasRasterFrame); }
++#endif
 +    ~SkiaCanvasRasterFrame();
 +
 +    // Raster thread. A null image: the frame could not be drawn.
 +    void complete(sk_sp<SkImage>&&, std::unique_ptr<GLFence>&&);
 +
++#if USE(COORDINATED_GRAPHICS) && !USE(TEXTURE_MAPPER)
++    SkiaCanvasDrawing& drawing() { return m_drawing; }
++    // Drawn, and not a failed one.
++    bool hasTexture();
++    // Compositor thread: a texture for Skia, invalid when the frame is not drawn.
++    // One that cannot be late is waited for, on the GPU too.
++    GrBackendTexture takeForComposition();
++#else
 +    // Any thread: waits for complete(), then gives the texture (invalid when
 +    // the frame failed) and, the first time, the fence to wait for. Nothing
 +    // when the raster thread takes longer than that.
 +    std::optional<GrBackendTexture> waitForTexture(std::unique_ptr<GLFence>&, Seconds longest = 2_s);
-+    bool waitUntilCompleted(Seconds longest);
-+    bool isCompleted();
-+    // Completed, and not a failed one.
-+    bool hasTexture();
++#endif
 +
 +private:
++#if USE(COORDINATED_GRAPHICS) && !USE(TEXTURE_MAPPER)
++    explicit SkiaCanvasRasterFrame(bool canBeLate)
++        : m_canBeLate(canBeLate)
++    {
++    }
++
++    const bool m_canBeLate;
++#else
 +    SkiaCanvasRasterFrame() = default;
++#endif
 +
 +    Lock m_lock;
-+    Condition m_condition;
-+    bool m_completed WTF_GUARDED_BY_LOCK(m_lock) { false };
 +    sk_sp<SkImage> m_image WTF_GUARDED_BY_LOCK(m_lock);
 +    GrBackendTexture m_texture WTF_GUARDED_BY_LOCK(m_lock);
++#if USE(COORDINATED_GRAPHICS) && !USE(TEXTURE_MAPPER)
++    const Ref<SkiaCanvasDrawing> m_drawing { SkiaCanvasDrawing::create() };
++    bool m_wasComposited WTF_GUARDED_BY_LOCK(m_lock) { false };
++#else
++    Condition m_condition;
++    bool m_completed WTF_GUARDED_BY_LOCK(m_lock) { false };
 +    std::unique_ptr<GLFence> m_fence WTF_GUARDED_BY_LOCK(m_lock);
++#endif
 +};
 +
 +// Plays a canvas's recording into its surface on the raster thread. GPU
@@ -98015,13 +98278,21 @@ index 0000000000000000000000000000000000000000..8ffe14b4db93f971659cd92e4eb90504
 +// frame when the compositor first paints it, then paints its texture.
 +std::unique_ptr<CoordinatedPlatformLayerBuffer> createSkiaCanvasRasterLayerBuffer(Ref<SkiaCanvasRasterFrame>&&, const IntSize&, bool hasAlpha);
 +#else
++// Whether a page is composited without the canvas frames that are
++// not drawn yet. Only where the CPU draws them, which can take seconds: NVIDIA's
++// driver (580.x) says after 5 s that a fence is signaled which is not, and the
++// canvas was shown empty, or with what was in its texture before (#866). On a
++// GPU the compositor waits for them on the GPU instead, as it always did.
++// SUMMIT_CANVAS_LATE_FRAMES=1 and =0 are for tests.
++bool skiaCanvasFramesCanBeLate();
++
 +// Compositor thread, before it draws a frame: false when the raster thread
-+// takes longer than a while. The frame is then left out, for Skia drops all of
-+// a composition that has an image without a texture, and what the compositor
-+// took for drawn was never drawn again (#866).
++// takes longer than that, or the GPU longer than a moment. The frame is then
++// left out, for Skia drops all of a composition that has an image without a
++// texture, and what the compositor took for drawn was never drawn again (#866).
 +bool waitForSkiaCanvasRasterFrame(SkiaCanvasRasterFrame&, Seconds longest);
 +
-+// How many frames of a canvas are posted for display and not drawn yet. The
++// The frames of a canvas that are posted for display and not drawn yet. The
 +// compositor does not wait for late ones, so a page that draws faster than the
 +// raster thread is held back when it posts: its recordings would pile up, and
 +// what is shown would fall further and further behind.
@@ -98030,16 +98301,12 @@ index 0000000000000000000000000000000000000000..8ffe14b4db93f971659cd92e4eb90504
 +    static Ref<SkiaCanvasUnfinishedFrames> create() { return adoptRef(*new SkiaCanvasUnfinishedFrames); }
 +
 +    // The page's thread, before it posts a frame.
-+    void waitAndAdd();
-+    // The raster thread, done with one.
-+    void removeOne();
++    void waitAndAdd(SkiaCanvasDrawing&);
 +
 +private:
 +    SkiaCanvasUnfinishedFrames() = default;
 +
-+    Lock m_lock;
-+    Condition m_condition;
-+    unsigned m_count WTF_GUARDED_BY_LOCK(m_lock) { 0 };
++    Deque<Ref<SkiaCanvasDrawing>> m_frames;
 +};
 +#endif
 +
