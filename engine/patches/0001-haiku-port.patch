@@ -272253,10 +272253,10 @@ index 0000000000000000000000000000000000000000..638c14c0e12f050e1731766bb41fb0f6
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/haiku/WebView.cpp b/Source/WebKit/UIProcess/haiku/WebView.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..77aece770bcc3922da0f16811a7761d52007c15d
+index 0000000000000000000000000000000000000000..59ddbb793e2fbcd77707e8bf2149da561e431ff6
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/WebView.cpp
-@@ -0,0 +1,4554 @@
+@@ -0,0 +1,4565 @@
 +/*
 + * Copyright (C) 2013 Intel Corporation. All rights reserved.
 + *
@@ -272384,6 +272384,7 @@ index 0000000000000000000000000000000000000000..77aece770bcc3922da0f16811a7761d5
 +#include <map>
 +#endif
 +#include <WebCore/PermissionState.h>
++#include <WebCore/ProcessIdentifier.h>
 +#include <WebCore/RegistrableDomain.h>
 +#include <WebCore/DragData.h>
 +#include <WebCore/SleepDisablerClient.h>
@@ -272775,21 +272776,31 @@ index 0000000000000000000000000000000000000000..77aece770bcc3922da0f16811a7761d5
 +    clearLoadErrorHaiku(load);
 +}
 +
-+static bool trackLoadHaiku(const std::shared_ptr<WebViewStateHaiku>& state, API::Navigation* navigation)
++static bool trackLoadHaiku(const std::shared_ptr<WebViewStateHaiku>& state, API::Navigation* navigation, WebPageProxy& page)
 +{
 +    if (!navigation || state->closed)
 +        return false;
 +    auto& load = state->load;
-+    auto identifier = navigation->navigationID().object().toUInt64();
-+    // API::Navigation allocates these IDs in the UI process with the
-+    // monotonically increasing ObjectIdentifierMainThreadAccessTraits.
-+    // In particular, a delayed policy/start for A must not supersede a newer
-+    // explicit API request B, even when both use the same URL.
-+    if (identifier < load.navigationIdentifier
-+        || (identifier == load.navigationIdentifier && !load.identified))
-+        return false;
-+    if (identifier == load.navigationIdentifier)
-+        return true;
++    auto identifier = navigation->navigationID();
++    if (load.navigationIdentifier == identifier)
++        return load.identified;
++    // The numbers increase in each process that hands them out. A delayed
++    // policy/start for A must not supersede a newer explicit API request B,
++    // even when both use the same URL.
++    auto number = identifier.object().toUInt64();
++    if (identifier.processIdentifier() == WebCore::Process::identifier()) {
++        if (number <= load.newestBrowserNavigation)
++            return false;
++        load.newestBrowserNavigation = number;
++    } else {
++        if (load.newestPageNavigation && load.newestPageNavigation->processIdentifier() == identifier.processIdentifier()
++            && number <= load.newestPageNavigation->object().toUInt64())
++            return false;
++        // B was asked for and has not started: A is from before it.
++        if (load.pending && load.identified && page.pageLoadState().pendingAPIRequest().navigationID == load.navigationIdentifier)
++            return false;
++        load.newestPageNavigation = identifier;
++    }
 +    beginUnidentifiedLoadHaiku(state);
 +    load.navigationIdentifier = identifier;
 +    load.identified = true;
@@ -272826,7 +272837,7 @@ index 0000000000000000000000000000000000000000..77aece770bcc3922da0f16811a7761d5
 +static bool matchesLoadHaiku(const WebViewStateHaiku& state, API::Navigation* navigation)
 +{
 +    return !state.closed && state.load.pending && state.load.identified && navigation
-+        && state.load.navigationIdentifier == navigation->navigationID().object().toUInt64();
++        && state.load.navigationIdentifier == navigation->navigationID();
 +}
 +
 +static void finishLoadHaiku(const std::shared_ptr<WebViewStateHaiku>& state, WebPageProxy& page)
@@ -273542,7 +273553,7 @@ index 0000000000000000000000000000000000000000..77aece770bcc3922da0f16811a7761d5
 +            RefPtr navigation = action->mainFrameNavigation();
 +            if (!navigation || state->nativeNavigationIdentifier != navigation->navigationID())
 +                navigationChangedHaiku(state);
-+            trackLoadHaiku(state, navigation.get());
++            trackLoadHaiku(state, navigation.get(), page);
 +#if ENABLE(WK_WEB_EXTENSIONS)
 +            const auto& requiredBaseURL = page.configuration().requiredWebExtensionBaseURL();
 +            if (!requiredBaseURL.isEmpty() && !protocolHostAndPortAreEqual(requiredBaseURL, action->request().url())) {
@@ -273899,7 +273910,7 @@ index 0000000000000000000000000000000000000000..77aece770bcc3922da0f16811a7761d5
 +            withdrawAuthenticationsHaiku(*state);
 +            navigationChangedHaiku(state);
 +            if (navigation)
-+                trackLoadHaiku(state, navigation);
++                trackLoadHaiku(state, navigation, page);
 +            else if (!page.pageLoadState().pendingAPIRequest().navigationID) {
 +                // Some back/forward-cache loads have no Navigation object.
 +                // Invalidate older IDs; only a matching committed document
@@ -275542,7 +275553,7 @@ index 0000000000000000000000000000000000000000..77aece770bcc3922da0f16811a7761d5
 +    // in the GLib ports (webkitWebViewWillStartLoad).
 +    const bool browserLoad = !state.pendingAPIRequestURL().isNull()
 +        || (m_state->load.identified && m_state->nativeNavigationIdentifier
-+            && m_state->load.navigationIdentifier == m_state->nativeNavigationIdentifier->object().toUInt64());
++            && m_state->load.navigationIdentifier == m_state->nativeNavigationIdentifier);
 +    const URL& shownURL = state.isProvisional() && !browserLoad && state.unreachableURL().isEmpty() ? state.url() : state.activeURL();
 +    message.AddString("url", makeUTF8CString(shownURL.string()).legacyCStringPointer());
 +    message.AddString("title", makeUTF8CString(state.title()).legacyCStringPointer());
@@ -275774,7 +275785,7 @@ index 0000000000000000000000000000000000000000..77aece770bcc3922da0f16811a7761d5
 +            RefPtr navigation = m_page->loadRequest(WTF::move(request));
 +            SUMMIT_NAV_TRACE("loadRequest took %.1f ms (navigation %llu, web process %d)", (system_time() - started) / 1000.0,
 +                navigation ? static_cast<unsigned long long>(navigation->navigationID().object().toUInt64()) : 0ULL, m_page->legacyMainFrameProcess().processID());
-+            trackLoadHaiku(m_state, navigation.get());
++            trackLoadHaiku(m_state, navigation.get(), *m_page);
 +            m_state->load.sameDocumentIdentifier = fragmentDocument;
 +            m_state->load.sameDocumentURL = WTF::move(fragmentURL);
 +            rememberNativeNavigationHaiku(*m_state, WTF::move(navigation));
@@ -275809,7 +275820,7 @@ index 0000000000000000000000000000000000000000..77aece770bcc3922da0f16811a7761d5
 +                navigationChangedHaiku(m_state);
 +                beginUnidentifiedLoadHaiku(m_state);
 +                RefPtr navigation = m_page->goToBackForwardItem(*item);
-+                trackLoadHaiku(m_state, navigation.get());
++                trackLoadHaiku(m_state, navigation.get(), *m_page);
 +                rememberNativeNavigationHaiku(*m_state, WTF::move(navigation));
 +                notifyState();
 +            }
@@ -275819,7 +275830,7 @@ index 0000000000000000000000000000000000000000..77aece770bcc3922da0f16811a7761d5
 +            navigationChangedHaiku(m_state);
 +            beginUnidentifiedLoadHaiku(m_state);
 +            RefPtr navigation = m_page->goBack();
-+            trackLoadHaiku(m_state, navigation.get());
++            trackLoadHaiku(m_state, navigation.get(), *m_page);
 +            rememberNativeNavigationHaiku(*m_state, WTF::move(navigation));
 +            notifyState();
 +        }
@@ -275829,7 +275840,7 @@ index 0000000000000000000000000000000000000000..77aece770bcc3922da0f16811a7761d5
 +            navigationChangedHaiku(m_state);
 +            beginUnidentifiedLoadHaiku(m_state);
 +            RefPtr navigation = m_page->goForward();
-+            trackLoadHaiku(m_state, navigation.get());
++            trackLoadHaiku(m_state, navigation.get(), *m_page);
 +            rememberNativeNavigationHaiku(*m_state, WTF::move(navigation));
 +            notifyState();
 +        }
@@ -275841,7 +275852,7 @@ index 0000000000000000000000000000000000000000..77aece770bcc3922da0f16811a7761d5
 +        if (message.GetBool("from_origin", false))
 +            options.add(WebCore::ReloadOption::FromOrigin);
 +        RefPtr navigation = m_page->reload(options);
-+        trackLoadHaiku(m_state, navigation.get());
++        trackLoadHaiku(m_state, navigation.get(), *m_page);
 +        rememberNativeNavigationHaiku(*m_state, WTF::move(navigation));
 +        notifyState();
 +        break;
@@ -276719,7 +276730,7 @@ index 0000000000000000000000000000000000000000..77aece770bcc3922da0f16811a7761d5
 +    navigationChangedHaiku(m_state);
 +    beginUnidentifiedLoadHaiku(m_state);
 +    RefPtr navigation = m_page->restoreFromSessionState(WTF::move(sessionState), true);
-+    trackLoadHaiku(m_state, navigation.get());
++    trackLoadHaiku(m_state, navigation.get(), *m_page);
 +    rememberNativeNavigationHaiku(*m_state, WTF::move(navigation));
 +    notifyState();
 +}
@@ -278122,10 +278133,10 @@ index 0000000000000000000000000000000000000000..d8b3d80700d2f3b3ff7eba196a71052f
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/haiku/WebViewStateHaiku.h b/Source/WebKit/UIProcess/haiku/WebViewStateHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..34172347d1065e5e26f4d6de2fd0d0ae09549764
+index 0000000000000000000000000000000000000000..9c4a02d115bd00e4a96af7de064462ebdc3dc90e
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/WebViewStateHaiku.h
-@@ -0,0 +1,325 @@
+@@ -0,0 +1,330 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
@@ -278333,7 +278344,12 @@ index 0000000000000000000000000000000000000000..34172347d1065e5e26f4d6de2fd0d0ae
 +    // Main-thread load bookkeeping, separate from the close-handshake
 +    // generation: policy/start/commit can all describe the same navigation.
 +    struct LoadState {
-+        uint64_t navigationIdentifier { 0 };
++        std::optional<WebCore::NavigationIdentifier> navigationIdentifier;
++        // The newest of each kind: the browser's own loads count in this
++        // process, a page's in its web process (since bug 326415), so their
++        // numbers cannot be compared with each other.
++        uint64_t newestBrowserNavigation { 0 };
++        std::optional<WebCore::NavigationIdentifier> newestPageNavigation;
 +        uint64_t generation { 0 };
 +        bool identified { false };
 +        bool pending { false };
