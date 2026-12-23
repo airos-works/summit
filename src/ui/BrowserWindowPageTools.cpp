@@ -165,7 +165,7 @@ void BrowserWindow::SearchSelection(const std::string& text)
     if (text.empty()) return;
     const auto* tab = ActiveTab();
     const int64 openerID = tab ? tab->id : 0, before = fNextID;
-    CreateTab(fTor ? TorSearchURL(text) : SearchURL(text, fPrivate), true, nullptr, BackgroundTabIndex(), 0, 0, 0, tab ? tab->container : 0);
+    CreateTab(fTor ? TorSearchURL(text) : SearchURL(text, Unrecorded(tab)), true, nullptr, BackgroundTabIndex(), 0, 0, 0, tab ? tab->container : 0);
     NoteOpener(before, openerID);
 }
 

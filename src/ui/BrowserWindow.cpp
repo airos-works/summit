@@ -4133,8 +4133,9 @@ void BrowserWindow::Navigate(const std::string& text, bool resolved)
     if (fTor && address.search) address.url = TorSearchURL(address.terms.empty() ? text : address.terms);
     else
 #endif
-    // Private windows may search with an engine of their own (#624).
-    if (fPrivate && address.search) address.url = SearchURL(address.terms.empty() ? Trim(text) : address.terms, true);
+    // Private windows may search with an engine of their own (#624), which a
+    // tab off the record uses too (#778).
+    if (Unrecorded(ActiveTab()) && address.search) address.url = SearchURL(address.terms.empty() ? Trim(text) : address.terms, true);
     if (keyword && IsBookmarkletURL(address.url)) { RunBookmarklet(address.url); return; }
     if (IsExternalScheme(URLScheme(address.url))) {
         if (auto* tab = ActiveTab()) fProtocolHandlers->Open(address.url, tab->id, tab->url);
@@ -4407,7 +4408,7 @@ void BrowserWindow::ShowSuggestions(const std::string& typed, bool complete)
     SuggestionRow search;
     search.kind = SuggestionRow::Kind::Search;
     search.title = Trim(typed);
-    const auto provider = SuggestionSearchEngine(fTor, fPrivate);
+    const auto provider = SuggestionSearchEngine(fTor, Unrecorded(ActiveTab()));
     search.detail = std::string("Search with ") + provider.name;
     search.url = provider.URL(typed);
     search.fill = typed;
@@ -5891,6 +5892,7 @@ void BrowserWindow::RefreshChrome()
     static_cast<AddressControl*>(fAddress)->SetOffTheRecord(active && active->offTheRecord,
         active && active->offTheRecord ? "Off the record: this tab keeps no history of " + active->offTheRecord->site
             + ", and its cookies and site data are forgotten when it leaves the site or closes" : std::string());
+    ShowSearchEngine();
     static_cast<AddressControl*>(fAddress)->SetCapture({ std::pair { active && active->capturingCamera, active && active->cameraMuted },
         std::pair { active && active->capturingMicrophone, active && active->microphoneMuted },
         std::pair { active && active->capturingScreen, active && active->screenMuted } });
@@ -7056,14 +7058,18 @@ std::string BrowserWindow::NewTabAddress() const
     auto page = fShared->NewTabOverride();
     return page.empty() ? HomeAddress() : page;
 }
-// What a search in this window goes to.
-std::string BrowserWindow::SearchEngineName() const
+// What a search from the selected tab goes to.
+std::string BrowserWindow::SearchEngineName()
 {
-    return fTor ? "DuckDuckGo" : CurrentSearchEngine(fPrivate).name;
+    return fTor ? "DuckDuckGo" : CurrentSearchEngine(Unrecorded(ActiveTab())).name;
 }
 void BrowserWindow::ShowSearchEngine()
 {
-    fAddress->SetToolTip(("Search with " + SearchEngineName() + " or enter a website address").c_str());
+    // Asked with every change of the tab (RefreshChrome): seldom another one.
+    if (auto name = SearchEngineName(); name != fSearchEngineShown) {
+        fSearchEngineShown = std::move(name);
+        fAddress->SetToolTip(("Search with " + fSearchEngineShown + " or enter a website address").c_str());
+    }
 }
 void BrowserWindow::ApplySiteZoom(Tab& tab)
 {
