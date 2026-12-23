@@ -374,6 +374,28 @@ void BrowserWindow::showShieldPanel()
     fontsLayout->addWidget(fonts, 1);
     layout->addWidget(fontsRow);
     connect(fonts, &QComboBox::currentIndexChanged, panel, [fonts, change](int) { change("web-fonts", fonts->currentData().toInt()); });
+    // #730: the answer of this page's address, before Preferences' one.
+    auto* autoplayRow = new QWidget(panel);
+    auto* autoplayLayout = new QHBoxLayout(autoplayRow);
+    autoplayLayout->setContentsMargins(0, 0, 0, 0);
+    autoplayLayout->addWidget(new QLabel(QStringLiteral("Media that play by themselves:"), autoplayRow));
+    auto* autoplay = new QComboBox(autoplayRow);
+    autoplay->addItems({ profile.autoplay == "allow" ? QStringLiteral("Default (Allow)")
+            : profile.autoplay == "block" ? QStringLiteral("Default (Block)") : QStringLiteral("Default (Only without sound)"),
+        QStringLiteral("Allow"), QStringLiteral("Block") });
+    const auto autoplayAnswer = browser().siteAutoplay(*tab);
+    autoplay->setCurrentIndex(!autoplayAnswer ? 0 : *autoplayAnswer ? 1 : 2);
+    autoplayRow->setEnabled(!tab->unrecorded());
+    autoplayLayout->addWidget(autoplay, 1);
+    layout->addWidget(autoplayRow);
+    connect(autoplay, &QComboBox::currentIndexChanged, panel, [id](int index) {
+        for (auto& window : browser().windows()) {
+            if (Tab* tab = window->find(id)) {
+                browser().setSiteAutoplay(*tab, index > 0 ? std::optional(index == 1) : std::nullopt);
+                break;
+            }
+        }
+    });
     auto* reader = new QCheckBox(QStringLiteral("Always use Reader on this site"), panel);
     reader->setChecked(choices.shields.readerAlways);
     layout->addWidget(reader);

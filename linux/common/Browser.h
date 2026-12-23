@@ -1650,6 +1650,10 @@ public:
     // Turns it on or off for the site of the tab's page (normal windows only:
     // the choice is kept in the profile) and loads the page again.
     void setSiteHardened(Tab&, bool on);
+    // The page's own answer for media that play by themselves (#730), none
+    // for Preferences'. Setting it loads the site's pages again.
+    std::optional<bool> siteAutoplay(const Tab&) const;
+    void setSiteAutoplay(Tab&, std::optional<bool> allowed);
     // Zoom of a tab's page (and remembered for its site in normal windows).
     void setZoom(Tab&, double zoom);
     // The tab's zoom given to its page: times its site's Page Tweaks text

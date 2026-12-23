@@ -1001,7 +1001,10 @@ when a download starts leaves the keyboard with the page, and goes after 5 s.
 `SiteSound.cpp`: **Mute Site** in a tab's menu turns off the sound of every
 tab of the site (`mutedSites`), now and after a restart. **Block requests to
 send notifications** answers sites that were not asked about before with no.
-Both, and the autoplay choice, are in Preferences › Site Permissions.
+Both, and the autoplay choice, are in Preferences › Site Permissions. A site's
+own autoplay answer (`AutoplayFor` in core's `SiteDefaults.h`) goes before that
+choice with each navigation: it is made in the shield's panel or comes from
+sync, and is in the list of answers. Private pages keep only refusals.
 
 ## Memory Saver (#735)
 

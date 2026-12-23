@@ -86,6 +86,8 @@ void fillPermissions(QTreeWidget* tree)
         auto* item = new QTreeWidgetItem(tree, { qt(saved.origin), qt(summit::desktop::PermissionLabel(saved.permission)), state });
         item->setData(0, Qt::UserRole, qt(saved.permission));
     }
+    tree->resizeColumnToContents(0);
+    tree->resizeColumnToContents(1);
 }
 
 // Certificate exceptions (#409, #483): what the warning's Continue accepted.

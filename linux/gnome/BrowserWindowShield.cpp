@@ -422,6 +422,29 @@ GtkWidget* BrowserWindow::buildShieldPanel()
         reinterpret_cast<void (*)(GObject*, const char*, int32_t)>(data)(G_OBJECT(row), "web-fonts", int32_t(adw_combo_row_get_selected(row)) - 1);
     })), reinterpret_cast<gpointer>(+change));
 
+    // #730: the answer of this page's address, before Preferences' one.
+    auto* autoplay = adw_combo_row_new();
+    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(autoplay), "Media that play by themselves");
+    const std::string autoplayDefault = std::string("Default (") + (profile.autoplay == "allow" ? "Allow" : profile.autoplay == "block" ? "Block" : "Only without sound") + ")";
+    const char* autoplayLabels[] = { autoplayDefault.c_str(), "Allow", "Block", nullptr };
+    auto* autoplayModel = gtk_string_list_new(autoplayLabels);
+    adw_combo_row_set_model(ADW_COMBO_ROW(autoplay), G_LIST_MODEL(autoplayModel));
+    g_object_unref(autoplayModel);
+    const auto autoplayAnswer = browser().siteAutoplay(*tab);
+    adw_combo_row_set_selected(ADW_COMBO_ROW(autoplay), !autoplayAnswer ? 0 : *autoplayAnswer ? 1 : 2);
+    gtk_widget_set_sensitive(autoplay, !tab->unrecorded());
+    add(autoplay, false);
+    g_signal_connect(autoplay, "notify::selected", G_CALLBACK((+[](AdwComboRow* row, GParamSpec*, gpointer) {
+        auto* rows = static_cast<ShieldRows*>(g_object_get_data(G_OBJECT(g_object_get_data(G_OBJECT(row), "summit-popover")), "summit-shield"));
+        const guint index = adw_combo_row_get_selected(row);
+        for (auto& window : browser().windows()) {
+            if (Tab* tab = window->find(rows->tab)) {
+                browser().setSiteAutoplay(*tab, index ? std::optional(index == 1) : std::nullopt);
+                break;
+            }
+        }
+    })), nullptr);
+
     auto* reader = add(SwitchRow("Always use Reader on this site", "Its articles open in Reader view.", choices.shields.readerAlways), false);
     g_signal_connect(reader, "notify::active", G_CALLBACK(+[](AdwSwitchRow* row, GParamSpec*, gpointer data) {
         reinterpret_cast<void (*)(GObject*, const char*, int32_t)>(data)(G_OBJECT(row), "reader", adw_switch_row_get_active(row) ? 1 : -1);

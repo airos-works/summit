@@ -1,6 +1,7 @@
 #pragma once
 // Defaults for every site (#730): muted sites and requests to send
-// notifications. Autoplay's default is Profile::autoplay.
+// notifications. Autoplay's default is Profile::autoplay; a site's own answer
+// ("autoplay" in sitePermissions) goes before it.
 #include <map>
 #include <set>
 #include <string>
@@ -21,5 +22,13 @@ bool SetSiteMuted(std::set<std::string>& muted, std::string_view url, bool mute)
 enum class NotificationAnswer { Allow, Deny, Ask };
 NotificationAnswer AnswerNotificationRequest(const std::map<std::string, std::map<std::string, bool>>& sitePermissions,
     const std::string& origin, bool blockRequests);
+
+// Whether media may start by themselves on the page at url, in Profile::
+// autoplay's values: the site's saved answer ("allow" or "block"), else
+// byDefault. A private page keeps only refusals (#463); a Tor page has no
+// saved answers (#462).
+enum class SavedAnswers { All, Refusals, None };
+std::string AutoplayFor(const std::map<std::string, std::map<std::string, bool>>& sitePermissions,
+    std::string_view url, const std::string& byDefault, SavedAnswers answers);
 
 } // namespace summit

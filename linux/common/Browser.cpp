@@ -13,6 +13,7 @@
 #include "core/BookmarkQueries.h"
 #include "core/CertificateRevocations.h"
 #include "core/OwnConnections.h"
+#include "core/SiteDefaults.h"
 #include "core/Address.h"
 #include "core/Bangs.h"
 #include "core/Commands.h"
@@ -1982,7 +1983,7 @@ void GateSandboxSwitches(int& argc, char** argv)
 std::string PermissionLabel(const std::string& permission)
 {
     static const std::pair<const char*, const char*> names[] = { { "geolocation", "Location" }, { "notifications", "Notifications" },
-        { "camera", "Camera" }, { "microphone", "Microphone" }, { "popups", "Pop-up windows" }, { "storage-access", "Cookies in other sites" },
+        { "camera", "Camera" }, { "microphone", "Microphone" }, { "popups", "Pop-up windows" }, { "autoplay", "Media that play by themselves" }, { "storage-access", "Cookies in other sites" },
         { "local-network", "Local network" }, { "loopback-network", "Apps on this computer" } };
     for (const auto& [name, label] : names) {
         if (permission == name)
@@ -3767,11 +3768,15 @@ WebKitWebsitePolicies* Browser::websitePolicies(bool tor, const std::string& url
         if (auto found = fProfile.siteShields.find(summit::CrossSiteCookieSite(url)); found != fProfile.siteShields.end())
             agent = summit::SiteUserAgent(found->second.UserAgentChoice());
     }
-    // Autoplay, and Global Privacy Control (#325, #483: Sec-GPC and
-    // navigator.globalPrivacyControl, Preferences › Privacy).
+    // Autoplay (#730: the site's own answer first), and Global Privacy
+    // Control (#325, #483: Sec-GPC and navigator.globalPrivacyControl,
+    // Preferences › Privacy).
+    if (!fProfile.DropExpiredSitePermissions(NowSeconds()).empty())
+        saveSoon();
+    const auto autoplay = summit::AutoplayFor(fProfile.sitePermissions, url, fProfile.autoplay,
+        tor ? summit::SavedAnswers::None : unrecorded ? summit::SavedAnswers::Refusals : summit::SavedAnswers::All);
     return webkit_website_policies_new_with_policies("autoplay",
-        fProfile.autoplay == "allow" ? WEBKIT_AUTOPLAY_ALLOW
-            : fProfile.autoplay == "block" ? WEBKIT_AUTOPLAY_DENY : WEBKIT_AUTOPLAY_ALLOW_WITHOUT_SOUND,
+        autoplay == "allow" ? WEBKIT_AUTOPLAY_ALLOW : autoplay == "block" ? WEBKIT_AUTOPLAY_DENY : WEBKIT_AUTOPLAY_ALLOW_WITHOUT_SOUND,
         "global-privacy-control", fProfile.network.gpc || tor ? WEBKIT_GLOBAL_PRIVACY_CONTROL_POLICY_ENABLED : WEBKIT_GLOBAL_PRIVACY_CONTROL_POLICY_UNSET,
         "custom-user-agent", agent, nullptr);
 }
@@ -7462,9 +7467,6 @@ std::vector<Browser::SavedPermission> Browser::savedPermissions()
         saveSoon();
     std::vector<SavedPermission> list;
     for (const auto& [permission, origins] : fProfile.sitePermissions) {
-        // Autoplay answers are Preferences' own (the site's media policy).
-        if (permission == "autoplay")
-            continue;
         for (const auto& [origin, allowed] : origins)
             list.push_back({ permission, origin, allowed, fProfile.SitePermissionUntil(permission, origin) });
     }
@@ -7561,6 +7563,31 @@ void Browser::removeSavedPermission(const std::string& permission, const std::st
 {
     if (fProfile.SetSitePermission(permission, origin, std::nullopt))
         saveSoon();
+}
+
+std::optional<bool> Browser::siteAutoplay(const Tab& tab) const
+{
+    const auto list = fProfile.sitePermissions.find("autoplay");
+    if (list == fProfile.sitePermissions.end() || !tab.fView)
+        return std::nullopt;
+    const auto answer = list->second.find(PageOrigin(tab.fView));
+    return answer == list->second.end() ? std::nullopt : std::optional(answer->second);
+}
+
+void Browser::setSiteAutoplay(Tab& tab, std::optional<bool> allowed)
+{
+    if (!shieldEditable(tab) || !tab.fView)
+        return;
+    const std::string origin = PageOrigin(tab.fView);
+    if (!fProfile.SetSitePermission("autoplay", origin, allowed))
+        return;
+    saveSoon();
+    for (auto& window : fWindows) {
+        for (auto& other : window->tabs()) {
+            if (!other->unrecorded() && other->fView && PageOrigin(other->fView) == origin)
+                reload(*other);
+        }
+    }
 }
 
 void Browser::removeAllSavedPermissions()
