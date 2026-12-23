@@ -1,4 +1,5 @@
 #include "Browser.h"
+#include "core/LinkPrivacy.h"
 #include "MainThread.h"
 #include "Downloads.h"
 #include "Extensions.h"
@@ -28,6 +29,16 @@
 #include <curl/curl.h>
 
 namespace summit::win {
+namespace {
+bool webArchive(const std::string& url)
+{
+    if (!url.starts_with("file:")) return false;
+    const auto name = wide(linkprivacy::PercentDecode(url.substr(0, url.find_first_of("?#"))));
+    constexpr std::wstring_view ending = L".webarchive";
+    return name.size() > ending.size() && !_wcsicmp(name.c_str() + name.size() - ending.size(), ending.data());
+}
+}
+
 // HTTPS-first may load another scheme than the one asked for.
 static std::string withoutScheme(const std::string& url)
 {
@@ -117,6 +128,12 @@ void Tab::connect()
         WKFramePolicyListenerRef listener, WKTypeRef, const void* info) {
         if (WKNavigationActionShouldPerformDownload(action))
             WKFramePolicyListenerDownload(listener);
+        // A web archive cannot be shown here; the engine would first make a
+        // session of its own for it.
+        else if (webArchive(urlString(adopt(WKURLRequestCopyURL(adopt(WKNavigationActionCopyRequest(action)).get())).get()))) {
+            WKFramePolicyListenerIgnore(listener);
+            from(info).window.showToast(L"Summit can’t show web archives.");
+        }
         else if (from(info).handsOn(action))
             WKFramePolicyListenerIgnore(listener);
         else if (WKNavigationActionGetNavigationType(action) == kWKFrameNavigationTypeLinkClicked && from(info).window.previewClick()
