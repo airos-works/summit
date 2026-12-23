@@ -102,6 +102,7 @@ enum Command : unsigned {
     DarkPages = 310, DarkPage = 311, AutoPicture = 312, // PageTools.cpp
     StopLoading = 313,
     SharePage = 314, // Share.cpp
+    ExportBookmarksFile = 315, // ExportBookmarks.cpp
     NewSmallWindow = 303, OpenInSmallWindow = 304, OpenInMainWindow = 305, // Links.cpp
     ChooseTab = 2000,
     ChoosePage = 10000
@@ -426,6 +427,7 @@ struct Window {
     void sharePage();
     void shareLink(const std::string& url, const std::string& title);
     void shareSelection();
+    void exportBookmarks();
     std::shared_ptr<Sharing> sharing;
     void searchFor(Tab& from, const std::string& terms);
     // PageTools.cpp. The bars above the page while it is scrolled down

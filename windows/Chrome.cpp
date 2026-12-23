@@ -724,6 +724,7 @@ void Window::menu(unsigned kind)
         }
         auto bookmarks = submenu(L"&Bookmarks");
         add(bookmarks, ImportBrowser, L"&Import from another browser…");
+        add(bookmarks, ExportBookmarksFile, L"&Export bookmarks…", profile.bookmarks.Count());
         separator(bookmarks);
         pages(bookmarks, profile.bookmarks.Pages(), 1000);
         history(submenu(L"&History"));

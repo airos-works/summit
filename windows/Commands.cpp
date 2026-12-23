@@ -324,6 +324,7 @@ bool Window::pageCommand(unsigned id)
         return true;
     case OtherDevicesTabs: showDeviceTabs(*this); return true;
     case ImportBrowser: showImport(*this); return true;
+    case ExportBookmarksFile: exportBookmarks(); return true;
     case NewLiveFolder: editLiveFolder(*this); return true;
     case NewSmallWindow: app.openSmall(privateMode && !tor); return true;
     case OpenInSmallWindow: app.moveToSmall(*current); return true;

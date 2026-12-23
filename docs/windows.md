@@ -368,6 +368,9 @@ What is read and what is left out is in [bookmarks.md](bookmarks.md#passwords-co
 The code is `windows/Import.cpp`. WebKit's C API cannot set a cookie, so `StoreCookies` in `src/core/BrowserImportStore.cpp`
 writes them to the engine's cookie store (`Data\Cookies.sqlite`), and only in the form of it that it knows.
 
+**Export bookmarks…** in the Summit menu under Bookmarks writes all of them to a file that every browser, and the import
+above, can read (#823).
+
 ## Page features
 
 The Summit menu's **Page** has what can be done with the page shown (#745).
