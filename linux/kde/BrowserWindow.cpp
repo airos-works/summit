@@ -2683,6 +2683,9 @@ void BrowserWindow::updateTranslation()
     m_translateButton->setChecked(button.active);
     m_translateButton->setToolTip(QString::fromStdString(button.tip));
     const auto notice = tab ? browser().translation().notice(*tab) : std::nullopt;
+    // The keyboard goes back to the page with the button that had it.
+    const auto* focused = QApplication::focusWidget();
+    const bool hadFocus = focused && m_translationBar->isAncestorOf(focused);
     while (auto* item = m_translationButtons->takeAt(0)) {
         delete item->widget();
         delete item;
@@ -2702,6 +2705,8 @@ void BrowserWindow::updateTranslation()
         }
     }
     m_translationBar->setVisible(notice.has_value());
+    if (hadFocus)
+        focusPage();
 }
 
 void BrowserWindow::showTranslateMenu()

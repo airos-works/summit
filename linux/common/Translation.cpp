@@ -511,7 +511,9 @@ void Translation::scriptResult(Tab& tab, State& state, const std::string& action
             }
             prepare(tab);
             return;
-        } else if (action == "restore") {
+        } else if (action == "settle" && result.value("active", false)) {
+            // Translated as a whole: it stays so.
+        } else if (action == "restore" || action == "settle") {
             state.active = false;
             state.epoch = result.value("epoch", uint64_t(0));
             state.phase = "offered";
@@ -611,6 +613,15 @@ void Translation::restore(Tab& tab)
     cancel(tab, false);
     state(tab).dismissed = false;
     script(tab, "restore", "globalThis.__summitTranslation?.restore() || {}");
+}
+
+void Translation::beforeReader(Tab& tab)
+{
+    const auto* state = existing(tab);
+    if (!state || !state->active)
+        return;
+    cancel(tab, false);
+    script(tab, "settle", "globalThis.__summitTranslation?.settle() || {}");
 }
 
 void Translation::cancel(Tab& tab, bool invalidated)

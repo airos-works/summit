@@ -29,6 +29,13 @@ frames, open shadow trees, the document title and the `title`, `alt`,
 `placeholder` and `aria-label` attributes. Work and retained originals have
 limits; the notice identifies a partial translation when a limit is reached.
 
+**Reader view** shows an article in one language. Opened while a page is
+translated only in part, it takes the page's own text; opened on a translated
+page, it takes the translation. `settle()` in `document.js` decides by the text
+that is left, not by the notice, and gives the page its own text back first
+(Linux; Windows does so by the state of its notice). Back on the page, the
+translation is offered again.
+
 ## Automatic translation with Blend in (#521)
 
 This is **off by default**. Enable Blend in and automatic translation in
