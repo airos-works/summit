@@ -98,7 +98,7 @@ enum Command : unsigned {
     FindReplace = 306, // ReplaceBar.cpp
     CaptureVisible = 307, CapturePage = 308, CaptureArea = 309, // PageCaptures.cpp
     NewLiveFolder = 302, // LiveFolders.cpp
-    DarkPages = 307, DarkPage = 308, // PageTools.cpp
+    DarkPages = 310, DarkPage = 311, // PageTools.cpp
     NewSmallWindow = 303, OpenInSmallWindow = 304, OpenInMainWindow = 305, // Links.cpp
     ChooseTab = 2000,
     ChoosePage = 10000
