@@ -1343,13 +1343,9 @@ What still keeps isolation opt-in:
 
 - WebGL: 17 fps against 60. Most of a frame is now the driver's
   read-back of the 1024 × 1024 canvas into memory and the renderer's
-  bilinear scaling of it into the page, one after the other. The way
-  out is to put the GPU process's buffer on the screen without the
-  renderer: an `AHardwareBuffer` the UI process shows in its own
-  `SurfaceControl` under the canvas's place, as ordinary renderers'
-  compositors already use. That needs the canvas's rectangle, clip and
-  stacking from the renderer, and a hole in the page's frame for opaque
-  canvases.
+  bilinear scaling of it into the page, one after the other. Those
+  numbers are from before [direct frames](#webgl-frames-shown-without-the-renderer-708),
+  which have not been measured on this phone yet.
 - Video: isolated UIDs cannot use Android's codec service, so isolated
   renderers decode in software (CPU 217 % against 59 %). Decoding and
   showing video in the GPU process is the fix.
@@ -1413,6 +1409,37 @@ other. If the renderer's frame names a version the UI process has not got
 yet, the page waits up to 50 ms for it. If the GPU process exits, the last
 frame stays on screen (the UI process holds the buffer) until the page
 paints again, and WebGL reports a lost context as before.
+
+**What it helps, and what it does not.** Direct frames help a page with up
+to 8 visible WebGL canvases that qualify by the rules above. Every other
+canvas, the ninth one included, is painted from its bitmap, and then the
+page is repainted for each of its frames as before, which can slow the
+whole page to the bitmap's rate. A page of 14 visible canvases, some of them half transparent or rotated, ran at 13.1
+frames a second with direct frames and 13.3 without.
+
+**Measured on the Android 16 x86_64 emulator, 23 December 2026.** Software
+GL, canvases that together fill 70 % of the screen's height, one build with
+the modes switched in `summit.env`; one run of 8 seconds each, in frames a
+second:
+
+| Canvases | Ordinary | Isolated, `SUMMIT_DIRECT_CANVAS=0` | Isolated |
+|---|---|---|---|
+| 1, opaque | 60.0 | 15.7 | 51.2 |
+| 1, with alpha | 59.8 | 17.5 | 42.6 |
+| 4, opaque | 59.3 | 16.3 | 39.0 |
+| 8, opaque | 38.9 | 14.2 | 25.5 |
+
+[`webgl-direct.html`](../tests/fixtures/webgl-direct.html) looked the same
+with and without direct frames in eight cases (still, animated, resized,
+scrolled so that a canvas is cut or out of view), except for canvas edges,
+which lie on whole pixels, and the smoothing of a canvas scaled up from a
+low resolution. WebGL came back after each of two GPU process exits.
+Rotation, other tabs, the home screen, swiping and the tab previews worked.
+
+Not checked yet: a phone's GPU and display (Aquarium with 500 fish is to
+reach 90 % of the ordinary renderer's rate there), canvases in cross-site
+frames, and a renderer that sends false names or rectangles, which the UI
+process's checks have only been read for.
 
 ### Android 16 emulator checks, 21 December 2026
 
