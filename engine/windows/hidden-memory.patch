@@ -1,0 +1,237 @@
+diff --git a/Source/WebKit/WebProcess/GPU/graphics/wc/RemoteWCLayerTreeHostProxy.cpp b/Source/WebKit/WebProcess/GPU/graphics/wc/RemoteWCLayerTreeHostProxy.cpp
+index 4519608dc6..89acc96788 100644
+--- a/Source/WebKit/WebProcess/GPU/graphics/wc/RemoteWCLayerTreeHostProxy.cpp
++++ b/Source/WebKit/WebProcess/GPU/graphics/wc/RemoteWCLayerTreeHostProxy.cpp
+@@ -60,4 +60,7 @@ Ref<IPC::Connection> RemoteWCLayerTreeHostProxy::ensureConnection()
+     Ref connection = gpuProcessConnection->connection();
+     m_connection = connection.get();
++#if USE(SUMMIT)
++    m_hasLayers = true;
++#endif
+     gpuProcessConnection->addClient(*this);
+     connection->send(
+@@ -72,9 +75,23 @@ void RemoteWCLayerTreeHostProxy::gpuProcessConnectionDidClose(GPUProcessConnecti
+     m_connection = nullptr;
+ #if USE(SUMMIT)
+-    if (m_layersLostHandler)
++    if (std::exchange(m_hasLayers, false) && m_layersLostHandler)
+         m_layersLostHandler();
+ #endif
+ }
+ 
++#if USE(SUMMIT)
++bool RemoteWCLayerTreeHostProxy::release()
++{
++    RefPtr connection = m_connection;
++    if (!connection)
++        return false;
++    connection->send(Messages::GPUConnectionToWebProcess::ReleaseWCLayerTreeHost(wcLayerTreeHostIdentifier()), 0, IPC::SendOption::DispatchMessageEvenWhenWaitingForSyncReply);
++    m_connection = nullptr;
++    m_hasLayers = false;
++    m_wcLayerTreeHostIdentifier = WCLayerTreeHostIdentifier::generate();
++    return true;
++}
++#endif
++
+ #if USE(SUMMIT)
+ void RemoteWCLayerTreeHostProxy::update(WCUpdateInfo&& updateInfo, CompletionHandler<void(std::optional<WebKit::UpdateInfo>, bool needsFullUpdate, bool videoFailed)>&& completionHandler)
+diff --git a/Source/WebKit/WebProcess/GPU/graphics/wc/RemoteWCLayerTreeHostProxy.h b/Source/WebKit/WebProcess/GPU/graphics/wc/RemoteWCLayerTreeHostProxy.h
+index aae0add539..ce094f59b6 100644
+--- a/Source/WebKit/WebProcess/GPU/graphics/wc/RemoteWCLayerTreeHostProxy.h
++++ b/Source/WebKit/WebProcess/GPU/graphics/wc/RemoteWCLayerTreeHostProxy.h
+@@ -50,4 +50,7 @@ public:
+ #if USE(SUMMIT)
+     void update(WCUpdateInfo&&, CompletionHandler<void(std::optional<WebKit::UpdateInfo>, bool needsFullUpdate, bool videoFailed)>&&);
++    // Lets go of the layers in the GPU process; the next update makes them anew
++    // and has to be a full one. False if there were none.
++    bool release();
+     // Called when the GPU process that had this page's layers is gone.
+     void setLayersLostHandler(Function<void()>&& handler) { m_layersLostHandler = WTF::move(handler); }
+@@ -72,4 +75,5 @@ private:
+ #if USE(SUMMIT)
+     Function<void()> m_layersLostHandler;
++    bool m_hasLayers { false };
+ #endif
+ };
+diff --git a/Source/WebKit/WebProcess/WebPage/DrawingArea.h b/Source/WebKit/WebProcess/WebPage/DrawingArea.h
+index e5074717d3..4280e494a4 100644
+--- a/Source/WebKit/WebProcess/WebPage/DrawingArea.h
++++ b/Source/WebKit/WebProcess/WebPage/DrawingArea.h
+@@ -195,5 +195,5 @@ public:
+ #endif
+ 
+-#if USE(COORDINATED_GRAPHICS)
++#if USE(COORDINATED_GRAPHICS) || (USE(SUMMIT) && PLATFORM(WIN))
+     virtual void releaseMemory(WTF::Critical) { }
+ #endif
+diff --git a/Source/WebKit/WebProcess/WebPage/WebPage.cpp b/Source/WebKit/WebProcess/WebPage/WebPage.cpp
+index f6d475941c..5c5a5a21fa 100644
+--- a/Source/WebKit/WebProcess/WebPage/WebPage.cpp
++++ b/Source/WebKit/WebProcess/WebPage/WebPage.cpp
+@@ -6557,5 +6557,5 @@ void WebPage::releaseMemory(Critical critical)
+ #endif
+ 
+-#if USE(COORDINATED_GRAPHICS)
++#if USE(COORDINATED_GRAPHICS) || (USE(SUMMIT) && PLATFORM(WIN))
+     if (RefPtr drawingArea = m_drawingArea)
+         drawingArea->releaseMemory(critical);
+diff --git a/Source/WebKit/WebProcess/WebPage/wc/DrawingAreaWC.cpp b/Source/WebKit/WebProcess/WebPage/wc/DrawingAreaWC.cpp
+index f54c2aa992..5c64e2b646 100644
+--- a/Source/WebKit/WebProcess/WebPage/wc/DrawingAreaWC.cpp
++++ b/Source/WebKit/WebProcess/WebPage/wc/DrawingAreaWC.cpp
+@@ -258,4 +258,8 @@ void DrawingAreaWC::updateRendering()
+     ASSERT(!m_waitDidUpdate);
+     m_waitDidUpdate = true;
++#if USE(SUMMIT) && PLATFORM(WIN)
++    if (std::exchange(m_layersReleased, false))
++        collectAllLayers();
++#endif
+ 
+     Ref webPage = m_webPage.get();
+@@ -363,4 +367,10 @@ void DrawingAreaWC::sendUpdateAC()
+ // nothing (Summit #752).
+ void DrawingAreaWC::sendAllLayers()
++{
++    collectAllLayers();
++    triggerRenderingUpdate();
++}
++
++void DrawingAreaWC::collectAllLayers()
+ {
+     m_sendAllLayersTimer.stop();
+@@ -371,5 +381,24 @@ void DrawingAreaWC::sendAllLayers()
+         layer->setNeedsFullUpdate();
+     }
+-    triggerRenderingUpdate();
++}
++#endif
++
++#if USE(SUMMIT) && PLATFORM(WIN)
++// A process that shows nothing lets go of its memory
++// (WebProcess::releaseMemory). The layers' textures are in the GPU process,
++// several MiB for each hidden tab: the page's next update sends them again.
++void DrawingAreaWC::releaseMemory(WTF::Critical critical)
++{
++    if (critical == WTF::Critical::No || m_layersReleased || m_waitDidUpdate || m_inUpdateRendering || m_webPage->isVisible())
++        return;
++    // A hidden page is not in compositing mode, but its layers are still there.
++    m_layersReleased = m_remoteWCLayerTreeHostProxy->release();
++}
++
++void DrawingAreaWC::activityStateDidChange(OptionSet<WebCore::ActivityState> changed, ActivityStateChangeID, CompletionHandler<void()>&& completionHandler)
++{
++    if (changed.contains(WebCore::ActivityState::IsVisible) && m_webPage->isVisible() && m_layersReleased)
++        triggerRenderingUpdate();
++    completionHandler();
+ }
+ #endif
+diff --git a/Source/WebKit/WebProcess/WebPage/wc/DrawingAreaWC.h b/Source/WebKit/WebProcess/WebPage/wc/DrawingAreaWC.h
+index 085f194d23..499bc72690 100644
+--- a/Source/WebKit/WebProcess/WebPage/wc/DrawingAreaWC.h
++++ b/Source/WebKit/WebProcess/WebPage/wc/DrawingAreaWC.h
+@@ -71,4 +71,8 @@ private:
+     bool shouldUseTiledBackingForFrameView(const WebCore::LocalFrameView&) const override;
+     void displayDidRefresh(MonotonicTime = MonotonicTime::now()) override;
++#if USE(SUMMIT) && PLATFORM(WIN)
++    void activityStateDidChange(OptionSet<WebCore::ActivityState>, ActivityStateChangeID, CompletionHandler<void()>&&) override;
++    void releaseMemory(WTF::Critical) override;
++#endif
+     // GraphicsLayerWC::Observer
+     void graphicsLayerAdded(GraphicsLayerWC&) override;
+@@ -85,4 +89,5 @@ private:
+ #if USE(SUMMIT)
+     void sendAllLayers();
++    void collectAllLayers();
+ #endif
+ 
+@@ -108,4 +113,6 @@ private:
+     WebCore::Timer m_releaseLocalBufferTimer;
+     void releaseLocalBuffer();
++    // The GPU process let go of a hidden page's layers.
++    bool m_layersReleased { false };
+ #endif
+     bool m_isRenderingSuspended { false };
+diff --git a/Source/WebKit/WebProcess/WebProcess.cpp b/Source/WebKit/WebProcess/WebProcess.cpp
+index 2710ad9158..6df1796977 100644
+--- a/Source/WebKit/WebProcess/WebProcess.cpp
++++ b/Source/WebKit/WebProcess/WebProcess.cpp
+@@ -397,5 +397,5 @@ WTF_MAKE_TZONE_ALLOCATED_IMPL(WebProcess);
+ #endif
+ 
+-#if OS(HAIKU)
++#if OS(HAIKU) || (USE(SUMMIT) && PLATFORM(WIN))
+ // Hidden tabs stay in their window on Haiku (the browser's card layout only
+ // hides their views), so pageWillLeaveWindow() and the cleanup WebKit gives a
+@@ -405,4 +405,6 @@ WTF_MAKE_TZONE_ALLOCATED_IMPL(WebProcess);
+ // every thread's free malloc pages), and again every ten minutes while it
+ // stays hidden; not while a page plays sound or captures.
++// Windows takes a hidden tab out of its window, but WebKit's cleanup for that
++// is Cocoa's: the same applies there.
+ // SUMMIT_HIDDEN_PROCESS_RELEASE_S sets the first delay (0 turns this off);
+ // SUMMIT_HIDDEN_PROCESS_TRACE=1 logs each release.
+@@ -438,5 +440,5 @@ static bool shouldPromoteMemoryWarningHaiku()
+     last = now;
+     if (hiddenProcessTraceHaiku())
+-        fprintf(stderr, "Summit hidden process %d: memory warning released as critical\n", getpid());
++        fprintf(stderr, "Summit hidden process %d: memory warning released as critical\n", static_cast<int>(getCurrentProcessID()));
+     return true;
+ }
+@@ -496,8 +498,16 @@ static void hiddenProcessReleaseFiredHaiku()
+     const bool trace = hiddenProcessTraceHaiku();
+     lastHiddenProcessReleaseHaiku() = MonotonicTime::now();
++#if OS(HAIKU)
+     ProcessMemoryStatus before;
+     if (trace)
+         currentProcessMemoryStatus(before);
++#endif
+     auto started = MonotonicTime::now();
++#if PLATFORM(WIN)
++    WebProcess::singleton().releaseMemory([trace, started] {
++        if (trace)
++            fprintf(stderr, "Summit hidden process %d: released memory in %.0f ms\n", static_cast<int>(getCurrentProcessID()), (MonotonicTime::now() - started).milliseconds());
++    });
++#else
+     WebProcess::singleton().releaseMemory([trace, before, started] {
+         if (!trace)
+@@ -508,4 +518,5 @@ static void hiddenProcessReleaseFiredHaiku()
+             (MonotonicTime::now() - started).milliseconds(), before.resident / 1048576.0, after.resident / 1048576.0);
+     });
++#endif
+     hiddenProcessReleaseTimerHaiku().startOneShot(600_s);
+ }
+@@ -833,5 +844,5 @@ void WebProcess::initializeWebProcess(WebProcessCreationParameters&& parameters,
+     WTF::Thread::setCurrentThreadIsUserInteractive(-1);
+ 
+-#if OS(HAIKU)
++#if OS(HAIKU) || (USE(SUMMIT) && PLATFORM(WIN))
+     // No page is shown yet: a process that never shows one (a service
+     // worker's, a spare) is released like a hidden tab's.
+@@ -847,5 +858,5 @@ void WebProcess::initializeWebProcess(WebProcessCreationParameters&& parameters,
+             // amount of memory released for foreground apps to use.
+             // (On Haiku hidden tabs stay in their windows: count what is shown.)
+-#if OS(HAIKU)
++#if OS(HAIKU) || (USE(SUMMIT) && PLATFORM(WIN))
+             if (!hasVisibleWebPage() && critical == Critical::No && shouldPromoteMemoryWarningHaiku())
+ #else
+@@ -1543,4 +1554,6 @@ void WebProcess::createWebPage(PageIdentifier pageID, WebPageCreationParameters&
+         updateProcessPriorityHaiku(m_pageMap);
+         updateHiddenProcessReleaseHaiku(!hasVisibleWebPage());
++#elif USE(SUMMIT) && PLATFORM(WIN)
++        updateHiddenProcessReleaseHaiku(!hasVisibleWebPage());
+ #endif
+ #if OS(ANDROID)
+@@ -1621,4 +1634,6 @@ void WebProcess::removeWebPage(PageIdentifier pageID)
+     updateProcessPriorityHaiku(m_pageMap);
+     updateHiddenProcessReleaseHaiku(!hasVisibleWebPage());
++#elif USE(SUMMIT) && PLATFORM(WIN)
++    updateHiddenProcessReleaseHaiku(!hasVisibleWebPage());
+ #endif
+ #if OS(ANDROID)
+@@ -2398,4 +2413,7 @@ void WebProcess::pageActivityStateDidChange(PageIdentifier, OptionSet<WebCore::A
+     if (changed & WebCore::ActivityState::IsVisible)
+         updateHiddenProcessReleaseHaiku(!hasVisibleWebPage());
++#elif USE(SUMMIT) && PLATFORM(WIN)
++    if (changed & WebCore::ActivityState::IsVisible)
++        updateHiddenProcessReleaseHaiku(!hasVisibleWebPage());
+ #endif
+ }

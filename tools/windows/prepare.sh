@@ -46,6 +46,7 @@ git -C "$checkout" apply "$repo/engine/windows/gpu-recovery.patch"
 git -C "$checkout" apply "$repo/engine/windows/page-tools.patch"
 git -C "$checkout" apply "$repo/engine/windows/first-start.patch"
 git -C "$checkout" apply "$repo/engine/windows/video.patch"
+git -C "$checkout" apply "$repo/engine/windows/hidden-memory.patch"
 
 mkdir -p "$src"
 touch "$root/.summit-windows-source"
