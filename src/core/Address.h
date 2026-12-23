@@ -16,6 +16,10 @@ struct Address {
 };
 std::string Trim(std::string_view text);
 std::string PercentEncode(std::string_view text);
+// What Ctrl+Enter makes of the text (#824): www.word.com of one word, else ""
+// (the text is then what Enter makes of it): with a dot, a space, a scheme, a
+// port or anything else that is not part of a name, it is left alone.
+std::string WordAddress(std::string_view text);
 // Convert an absolute native path to a URL, preserving directory separators.
 std::string FileURL(std::string_view path);
 std::string EscapeHTML(std::string_view text);

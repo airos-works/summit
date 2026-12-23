@@ -764,6 +764,9 @@ public:
     // go() for what was typed itself, not chosen from the list: where the
     // address leads is remembered.
     void goTyped(const std::string& text);
+    // While on, go(), goTyped(), goSiteSearch() and acceptSuggestion() open
+    // in a new tab, with this one's container (#824, Alt+Enter).
+    void setGoInNewTab(bool on) { fGoInNewTab = on; }
     // Searching one site (#721, core/SiteSearch.h): what Tab would do for the
     // field's text ("" nothing), doing it, and Enter's search.
     std::string siteSearchHint(const std::string& text) const;
@@ -1174,6 +1177,7 @@ private:
     friend class StripChange;
     summit::ChangeStack<StripState> fChanges;
     summit::SiteSearchMode fSiteSearch;
+    bool fGoInNewTab = false;
     // Tabs closed in the window, by strip key, and their order (the oldest go).
     std::map<uint64_t, ClosedPlace> fGone;
     std::deque<uint64_t> fGoneOrder;

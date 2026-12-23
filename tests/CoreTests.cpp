@@ -490,6 +490,14 @@ int main()
     CHECK(ResolveAddress("").url == "summit:home");
     CHECK(ResolveAddress("  example.com  ").url == "https://example.com");
     CHECK(ResolveAddress("localhost:8080/test").url == "http://localhost:8080/test");
+    // Ctrl+Enter (#824).
+    CHECK(WordAddress("wikipedia") == "www.wikipedia.com" && WordAddress("  my-shop2 ") == "www.my-shop2.com");
+    CHECK(WordAddress("m\xc3\xbcnchen") == "www.m\xc3\xbcnchen.com");
+    CHECK(ResolveAddress(WordAddress("Wikipedia")).url == "https://www.Wikipedia.com");
+    for (const auto* text : {"", "example.org", "two words", "localhost:8080", "https://example", "summit:history", "a/b", "!w", "user@host",
+             "-x", "x-", "what?", "#tag", "C++"})
+        CHECK(WordAddress(text).empty());
+    CHECK(WordAddress(std::string(64, 'a')).empty());
     CHECK(ResolveAddress("duckduckgogg42xjoc72x3sjasowoarfbgcmvfimaftt6twagswzczad.ONION/about").url == "http://duckduckgogg42xjoc72x3sjasowoarfbgcmvfimaftt6twagswzczad.ONION/about");
     CHECK(ResolveAddress("summit:tor").url == "summit:tor");
     // #478: addresses from other apps are http(s) or a search.

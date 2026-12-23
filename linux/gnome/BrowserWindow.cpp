@@ -304,6 +304,7 @@ GtkWidget* ShortcutsWindow()
     struct Entry {
         const char* title;
         const char* action;
+        const char* keys = nullptr; // for one that is no action
     };
     struct Group {
         const char* title;
@@ -322,7 +323,9 @@ GtkWidget* ShortcutsWindow()
         { "Navigation", {
             { "Back", "win.back" }, { "Forward", "win.forward" }, { "Home", "win.home" }, { "Reload", "win.reload" },
             { "Reload Without the Cache", "win.reload-bypass-cache" }, { "Stop", "win.stop" },
-            { "Go to the Address Field", "win.focus-address" } } },
+            { "Go to the Address Field", "win.focus-address" },
+            { "In the Address Field: Open in a New Tab", nullptr, "<Alt>Return" },
+            { "In the Address Field: Add www. and .com to a Word", nullptr, "<Control>Return" } } },
         { "Page", {
             { "Find", "win.find" }, { "Find Next", "win.find-next" }, { "Find Previous", "win.find-previous" },
             { "Zoom In", "win.zoom-in" }, { "Zoom Out", "win.zoom-out" }, { "Actual Size", "win.zoom-reset" },
@@ -343,7 +346,8 @@ GtkWidget* ShortcutsWindow()
         xml += "<child><object class=\"GtkShortcutsGroup\"><property name=\"title\">" + summit::EscapeHTML(group.title) + "</property>";
         for (const auto& entry : group.entries) {
             xml += "<child><object class=\"GtkShortcutsShortcut\"><property name=\"title\">" + summit::EscapeHTML(entry.title)
-                + "</property><property name=\"action-name\">" + entry.action + "</property></object></child>";
+                + "</property><property name=\"" + (entry.action ? "action-name" : "accelerator") + "\">"
+                + (entry.action ? std::string(entry.action) : summit::EscapeHTML(entry.keys)) + "</property></object></child>";
         }
         xml += "</object></child>";
     }
@@ -1506,6 +1510,30 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
             return self->escapeAddress();
         if (self->siteSearchKey(keyval, state))
             return TRUE;
+        // Ctrl+Enter: www. and .com around one word; Alt+Enter: in a new tab
+        // (#824). The two go together.
+        if ((state & (GDK_CONTROL_MASK | GDK_ALT_MASK)) && (keyval == GDK_KEY_Return || keyval == GDK_KEY_KP_Enter || keyval == GDK_KEY_ISO_Enter)) {
+            self->fModel->setGoInNewTab(state & GDK_ALT_MASK);
+            const bool chosen = gtk_widget_get_visible(self->fSuggestions) && gtk_list_box_get_selected_row(GTK_LIST_BOX(self->fSuggestionList));
+            // Not what was filled in after the typed letters (selected).
+            int start = 0;
+            int end = 0;
+            const bool filled = gtk_editable_get_selection_bounds(GTK_EDITABLE(self->fAddress), &start, &end) && start > 0
+                && end == static_cast<int>(gtk_entry_get_text_length(GTK_ENTRY(self->fAddress)));
+            g_autofree char* typed = gtk_editable_get_chars(GTK_EDITABLE(self->fAddress), 0, filled ? start : -1);
+            const auto word = (state & GDK_CONTROL_MASK) && !chosen && !self->fModel->siteSearch().Active()
+                ? summit::WordAddress(typed) : std::string();
+            if (word.empty())
+                self->activateAddress();
+            else {
+                self->hideSuggestions();
+                self->fEditingAddress = false;
+                self->fModel->goTyped(word);
+                self->focusPage();
+            }
+            self->fModel->setGoInNewTab(false);
+            return TRUE;
+        }
         if ((keyval == GDK_KEY_Down || keyval == GDK_KEY_Up) && gtk_widget_get_visible(self->fSuggestions)) {
             auto* list = GTK_LIST_BOX(self->fSuggestionList);
             auto* row = gtk_list_box_get_selected_row(list);

@@ -1790,6 +1790,10 @@ void Window::goResolved(const std::string& url)
 {
     if (!fSelected || url.empty()) return;
     fBrowser->noteUserGesture();
+    if (fGoInNewTab) {
+        newTab(url, true, newTabAfter(), 0, fSelected->container());
+        return;
+    }
     fBrowser->navigate(*fSelected, url);
 }
 
@@ -1893,6 +1897,11 @@ void Window::go(const std::string& text, Tab* target)
         url = resolve(trimmed, target).url;
     if (url.empty())
         return;
+    if (!target && fSelected && fGoInNewTab) {
+        fBrowser->noteUserGesture();
+        newTab(url, true, newTabAfter(), 0, fSelected->container());
+        return;
+    }
     Tab& tab = target ? *target : (fSelected ? *fSelected : newTab(url));
     // A typed address is the user's: a download it starts is not the page's.
     fBrowser->noteUserGesture();

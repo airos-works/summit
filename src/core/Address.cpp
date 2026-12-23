@@ -27,6 +27,17 @@ static std::string Encode(std::string_view text, bool preserveSlashes)
     return result;
 }
 
+std::string WordAddress(std::string_view text)
+{
+    const auto word = Trim(text);
+    // A label of a host name: letters, digits and "-" inside; other letters
+    // than English ones too (the engine writes them as xn--).
+    if (word.empty() || word.size() > 63 || word.front() == '-' || word.back() == '-') return {};
+    for (const unsigned char c : word)
+        if (!(c >= 0x80 || (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '-')) return {};
+    return "www." + word + ".com";
+}
+
 std::string PercentEncode(std::string_view text)
 {
     return Encode(text, false);

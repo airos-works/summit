@@ -116,7 +116,8 @@ QWidget* shortcutsPage(QWidget* parent)
     auto* layout = new QVBoxLayout(page);
     auto* about = new QLabel(QStringLiteral("The keys of Summit's commands, in its menus and everywhere in its windows. Copy, Paste, "
                                             "Quit and switching tabs keep theirs. Summit's commands have their keys even where a "
-                                            "page uses the same ones."), page);
+                                            "page uses the same ones.\n\nIn the address field, Alt+Enter opens in a new tab, and "
+                                            "Ctrl+Enter puts www. and .com around a word."), page);
     about->setWordWrap(true);
     layout->addWidget(about);
     auto* search = new QLineEdit(page);

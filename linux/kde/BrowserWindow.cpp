@@ -3487,6 +3487,30 @@ bool BrowserWindow::eventFilter(QObject* object, QEvent* event)
             auto* key = static_cast<QKeyEvent*>(event);
             if (siteSearchKey(key))
                 return true;
+            // Ctrl+Enter: www. and .com around one word; Alt+Enter: in a new
+            // tab (#824). The two go together.
+            if (const auto held = key->modifiers() & (Qt::ControlModifier | Qt::AltModifier);
+                held && (key->key() == Qt::Key_Return || key->key() == Qt::Key_Enter)) {
+                m_model->setGoInNewTab(held & Qt::AltModifier);
+                const bool chosen = m_suggestions->isVisible() && m_suggestions->currentRow() >= 0;
+                // Not what was filled in after the typed letters (selected).
+                QString typed = m_address->text();
+                if (const int start = m_address->selectionStart(); start > 0 && m_address->selectionEnd() == typed.size())
+                    typed.truncate(start);
+                const auto word = held & Qt::ControlModifier && !chosen && !m_model->siteSearch().Active()
+                    ? summit::WordAddress(typed.toStdString()) : std::string();
+                if (word.empty())
+                    activateAddress();
+                else {
+                    hideSuggestions();
+                    m_editingAddress = false;
+                    m_model->goTyped(word);
+                    if (auto* tab = selectedTab(); tab && pageWidget(*tab))
+                        pageWidget(*tab)->setFocus();
+                }
+                m_model->setGoInNewTab(false);
+                return true;
+            }
             bool shown = m_suggestions->isVisible();
             if (key->key() == Qt::Key_Escape) {
                 if (shown) {
