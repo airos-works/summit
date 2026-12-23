@@ -197907,7 +197907,7 @@ index 786a5617c826291c059ad27ca7f230fd7239d19f..7e69bf31b46991f78ea35daf6ab7be5f
      uint64_t m_runCompletionCount { 0 };
  
 diff --git a/Source/WebKit/UIProcess/Automation/WebAutomationSession.cpp b/Source/WebKit/UIProcess/Automation/WebAutomationSession.cpp
-index bdfb5de740b55a65eafd8d8a283a2e6acf65639c..a9180eba7e69fb3fdea6511810f8bfa6ac62e848 100644
+index bdfb5de740b55a65eafd8d8a283a2e6acf65639c..eb4c470b9411b75f0b86ce24a1846ce3a6265147 100644
 --- a/Source/WebKit/UIProcess/Automation/WebAutomationSession.cpp
 +++ b/Source/WebKit/UIProcess/Automation/WebAutomationSession.cpp
 @@ -73,6 +73,7 @@
@@ -197962,7 +197962,34 @@ index bdfb5de740b55a65eafd8d8a283a2e6acf65639c..a9180eba7e69fb3fdea6511810f8bfa6
  
                  callback({ });
              });
-@@ -1794,6 +1813,19 @@ void WebAutomationSession::navigationOccurredForFrame(const WebFrameProxy& frame
+@@ -1021,6 +1040,26 @@ void WebAutomationSession::waitForNavigationToComplete(const Inspector::Protocol
+         }
+     } else {
+         if (!shouldTimeoutDueToUnexpectedAlert) {
++#if USE(SUMMIT)
++            // A page whose script traverses the history with Site Isolation loads until the traversal is over. When that
++            // changes only subframes, the main frame never reports its end, so a wait for the page would not end either.
++            // traverseHistoryByDelta() awaits the traversals of this session's commands in the same way (#455).
++            if (auto navigationID = page->pageLoadState().pendingAPIRequest().navigationID; navigationID && page->pageLoadState().isFinished() && protect(page->preferences())->shouldUseUIProcessForBackForwardItemLoading()) {
++                RefPtr navigation = page->navigationState().navigation(*navigationID);
++                RefPtr fromItem = navigation ? navigation->fromItem() : nullptr;
++                RefPtr targetItem = navigation ? navigation->targetItem() : nullptr;
++                if (fromItem && targetItem && navigation->backForwardTraversalWasDispatched()) {
++                    if (fromItem->mainFrameState().itemSequenceNumber == targetItem->mainFrameState().itemSequenceNumber) {
++                        waitForPageAndFramesToFinishLoading(*page, pageLoadStrategy, pageLoadTimeout, WTF::move(callback));
++                        return;
++                    }
++                    if (fromItem->mainFrameState().documentSequenceNumber == targetItem->mainFrameState().documentSequenceNumber) {
++                        waitForNavigationToCompleteOnPage(*page, pageLoadStrategy, pageLoadTimeout, WTF::move(callback), nullptr, SameDocumentNavigation::Yes);
++                        return;
++                    }
++                }
++            }
++#endif
+             waitForNavigationToCompleteOnPage(*page, pageLoadStrategy, pageLoadTimeout, WTF::move(callback));
+             return;
+         }
+@@ -1794,6 +1833,19 @@ void WebAutomationSession::navigationOccurredForFrame(const WebFrameProxy& frame
      schedulePageAndFramesLoadCheck();
  }
  
@@ -197982,7 +198009,7 @@ index bdfb5de740b55a65eafd8d8a283a2e6acf65639c..a9180eba7e69fb3fdea6511810f8bfa6
  void WebAutomationSession::navigationDestroyed(const WebPageProxy& page, const API::Navigation& navigation)
  {
  #if ENABLE(WEBDRIVER_BIDI)
-@@ -3658,6 +3690,14 @@ void WebAutomationSession::setStorageAccessPermissionState(const Inspector::Prot
+@@ -3658,6 +3710,14 @@ void WebAutomationSession::setStorageAccessPermissionState(const Inspector::Prot
  
      Ref store = page->websiteDataStore();
      bool granted = state == Inspector::Protocol::Automation::PermissionState::Granted;
@@ -197997,7 +198024,7 @@ index bdfb5de740b55a65eafd8d8a283a2e6acf65639c..a9180eba7e69fb3fdea6511810f8bfa6
      if (!granted)
          store->clearResourceLoadStatisticsInWebProcesses([callbackAggregator] { });
      store->setStorageAccessPermissionForTesting(granted, page->identifier(), page->currentURL(), frame->url().string(), [callbackAggregator] { });
-@@ -3953,7 +3993,9 @@ void WebAutomationSession::simulateKeyboardInteraction(WebPageProxy& page, Keybo
+@@ -3953,7 +4013,9 @@ void WebAutomationSession::simulateKeyboardInteraction(WebPageProxy& page, Keybo
  #if ENABLE(WEBDRIVER_WHEEL_INTERACTIONS)
  void WebAutomationSession::simulateWheelInteraction(WebPageProxy& page, const WebCore::IntPoint& locationInViewport, const WebCore::IntSize& delta, AutomationCompletionHandler&& completionHandler)
  {
@@ -198008,7 +198035,7 @@ index bdfb5de740b55a65eafd8d8a283a2e6acf65639c..a9180eba7e69fb3fdea6511810f8bfa6
      // The UI process scrolling tree only sends a wheel event to the web process if the event region
      // at its location has a wheel event listener. Event regions arrive with layer tree commits, so a
      // listener added since the last rendering update would miss the event. Wait for a presentation
-@@ -4517,7 +4559,9 @@ void WebAutomationSession::performInteractionSequence(const Inspector::Protocol:
+@@ -4517,7 +4579,9 @@ void WebAutomationSession::performInteractionSequence(const Inspector::Protocol:
          keyFrames.append(SimulatedInputKeyFrame(WTF::move(entries)));
      }
  
@@ -198019,7 +198046,7 @@ index bdfb5de740b55a65eafd8d8a283a2e6acf65639c..a9180eba7e69fb3fdea6511810f8bfa6
          if (error)
              callback(makeUnexpected(error.value().toProtocolString()));
          else
-@@ -4550,11 +4594,12 @@ void WebAutomationSession::cancelInteractionSequence(const Inspector::Protocol::
+@@ -4550,11 +4614,12 @@ void WebAutomationSession::cancelInteractionSequence(const Inspector::Protocol::
      auto frameID = webFrameIDForHandle(frameHandle, frameNotFound);
      ASYNC_FAIL_WITH_PREDEFINED_ERROR_IF(frameNotFound, WindowNotFound);
  
@@ -198034,7 +198061,7 @@ index bdfb5de740b55a65eafd8d8a283a2e6acf65639c..a9180eba7e69fb3fdea6511810f8bfa6
          if (error)
              callback(makeUnexpected(error.value().toProtocolString()));
          else
-@@ -4564,6 +4609,10 @@ void WebAutomationSession::cancelInteractionSequence(const Inspector::Protocol::
+@@ -4564,6 +4629,10 @@ void WebAutomationSession::cancelInteractionSequence(const Inspector::Protocol::
  #endif // ENABLE(WEBDRIVER_ACTIONS_API)
  }
  
@@ -198045,7 +198072,7 @@ index bdfb5de740b55a65eafd8d8a283a2e6acf65639c..a9180eba7e69fb3fdea6511810f8bfa6
  void WebAutomationSession::takeScreenshot(const Inspector::Protocol::Automation::BrowsingContextHandle& handle, const Inspector::Protocol::Automation::FrameHandle& frameHandle, const Inspector::Protocol::Automation::NodeHandle& nodeHandle, std::optional<bool>&& optionalScrollIntoViewIfNeeded, std::optional<bool>&& optionalClipToViewport, CommandCallback<String>&& callback)
  {
      auto page = webPageProxyForHandle(handle);
-@@ -4575,7 +4624,7 @@ void WebAutomationSession::takeScreenshot(const Inspector::Protocol::Automation:
+@@ -4575,7 +4644,7 @@ void WebAutomationSession::takeScreenshot(const Inspector::Protocol::Automation:
      bool scrollIntoViewIfNeeded = optionalScrollIntoViewIfNeeded && *optionalScrollIntoViewIfNeeded;
      bool clipToViewport = optionalClipToViewport && *optionalClipToViewport;
  
@@ -198054,7 +198081,7 @@ index bdfb5de740b55a65eafd8d8a283a2e6acf65639c..a9180eba7e69fb3fdea6511810f8bfa6
      auto ipcCompletionHandler = [] (CommandCallback<String>&& callback) mutable {
          return CompletionHandler<void(std::optional<ShareableBitmap::Handle>&&, String&&)> { [callback = WTF::move(callback)] (std::optional<ShareableBitmap::Handle>&& imageDataHandle, String&& errorType) mutable {
              if (!errorType.isEmpty())
-@@ -4589,6 +4638,36 @@ void WebAutomationSession::takeScreenshot(const Inspector::Protocol::Automation:
+@@ -4589,6 +4658,36 @@ void WebAutomationSession::takeScreenshot(const Inspector::Protocol::Automation:
          } };
      };
  #endif
@@ -198091,7 +198118,7 @@ index bdfb5de740b55a65eafd8d8a283a2e6acf65639c..a9180eba7e69fb3fdea6511810f8bfa6
  #if PLATFORM(COCOA)
      // We can only get viewport-bounded snapshots from the UIProcess (the on-screen window capture is physically clipped
      // to the visible viewport), so fall back to taking the snapshot in the WebProcess whenever we need pixels outside the
-@@ -4617,11 +4696,40 @@ void WebAutomationSession::takeScreenshot(const Inspector::Protocol::Automation:
+@@ -4617,11 +4716,40 @@ void WebAutomationSession::takeScreenshot(const Inspector::Protocol::Automation:
          return page->sendWithAsyncReplyToProcessContainingFrameWithoutDestinationIdentifier(frameID, Messages::WebAutomationSessionProxy::TakeScreenshot(page->webPageIDInProcessForFrame(frameID), frameID, nodeHandle, scrollIntoViewIfNeeded, clipToViewport), ipcCompletionHandler(WTF::move(callback)));
      }
  #endif
