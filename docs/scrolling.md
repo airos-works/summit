@@ -195,8 +195,13 @@ nothing to scroll, a cross-origin frame, a link, a text field, a page that cance
 `mousedown`, and ending by each of the three buttons, a letter, Escape and the
 wheel; also reloading the page, hiding the box, going to another tab and closing the
 tab while it scrolls. Speed 583 to 588 points a second at 100 points. It does not
-start in a `<select>` list box. The Linux and Windows code compiles, but has not
-been run yet.
+start in a `<select>` list box. The Linux code compiles, but has not been run yet.
+
+Checked in Windows 11 on 23 December 2026, in ordinary and private windows at 100 %:
+the page and a scrolling box, up and down, a link, ending by a click, a letter,
+Escape, the wheel and the release after a drag, and the setting turned off and on
+with pages open. It is on by default there, with a switch in **Preferences ›
+Shortcuts › Mouse**. Tor windows, frames and display scales were not checked.
 
 On air/OS and Haiku the switch is **Scroll by pressing the middle button on a
 page** in Preferences › Shortcuts › Mouse, on by default.

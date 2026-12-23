@@ -742,6 +742,19 @@ PreferencePage shortcutsPage(Application& app)
     auto& settings = app.profile.mouse;
     rows.push_back(toggle(app, "mouse-gestures", L"Mouse gestures", settings.gestures, L"Drawn with the right button held: left goes back, right forward, up and down scroll."));
     rows.push_back(toggle(app, "wheel-zoom", L"Zoom with Ctrl and the wheel", settings.wheelZoom));
+    // On unless turned off: the middle button does not paste on Windows (#718).
+    Row scroll;
+    scroll.kind = Kind::Toggle;
+    scroll.id = "middle-scroll";
+    scroll.title = L"Scroll by pressing the middle button on a page";
+    scroll.detail = L"Then move the pointer away from the mark. A click, a key or the wheel ends it.";
+    scroll.on = mouse::Autoscrolls(settings, false);
+    scroll.toggle = [&app](bool on) {
+        app.profile.mouse.autoscroll = on ? "default" : "off";
+        app.applyPreferences();
+        app.schedule();
+    };
+    rows.push_back(std::move(scroll));
     // Strokes, and the numbers of the two buttons Windows tells apart.
     std::vector<std::string> triggers = mouse::AllStrokes();
     triggers.insert(triggers.end(), { "4", "5" });
@@ -891,6 +904,10 @@ void Application::applyPreferences()
 {
     if (!privatePreferences) privatePreferences = adopt(WKPreferencesCreateCopy(preferences.get()));
     // Tor windows (torPreferences) follow none of these: they are all alike.
+    // How the mouse works is the same in Tor windows.
+    const bool autoscroll = mouse::Autoscrolls(profile.mouse, false);
+    for (auto* pages : { preferences.get(), privatePreferences.get(), torPreferences.get() })
+        if (pages) WKPreferencesSetBoolValueForKeyForTesting(pages, autoscroll, wkString(L"MiddleClickAutoscrollSummit").get());
     for (auto* pages : { preferences.get(), privatePreferences.get() }) {
         auto set = [pages](const wchar_t* key, bool value) { WKPreferencesSetBoolValueForKeyForTesting(pages, value, wkString(key).get()); };
         auto number = [pages](const wchar_t* key, unsigned value) { WKPreferencesSetUInt32ValueForKeyForTesting(pages, value, wkString(key).get()); };

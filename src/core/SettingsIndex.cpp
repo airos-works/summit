@@ -255,7 +255,7 @@ const std::vector<Setting> kSettings {
     {"site-autoplay", "Media that start by themselves", "sites", "autoplay, video, sound, audio, play, for all sites", A},
     {"block-notifications", "Don't let sites ask to send notifications", "sites", "notification requests, push, block, prompts, for all sites", A},
     {"site-permissions", "Site permissions", "sites", "camera, microphone, location, notifications, pop-ups, sound, allow, block, remove", All4, "Site Permissions", "Saved answers", "Site Permissions"},
-    {"middle-scroll", "Scroll by pressing the middle button on a page", "shortcuts", "autoscroll, middle click, pan scrolling, wheel button", D, "", "", "", "", "general"},
+    {"middle-scroll", "Scroll by pressing the middle button on a page", "shortcuts", "autoscroll, middle click, pan scrolling, wheel button", All4, "", "", "", "", "general"},
     {"command-wheel-zoom", "Zoom the page with Command and the mouse wheel", "shortcuts", "ctrl, scroll wheel, page zoom, zooming by accident", A},
     {"link-rules", "Where links open", "links", "link routing, rules, open links in, container for site, small window, other apps, sites to replace, rewrite, redirect, test a link", All4,
         "Where Links Open", "Link rules", "Link rules", "Link rules", "general"},

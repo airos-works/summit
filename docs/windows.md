@@ -179,8 +179,9 @@ the strip is `src/core/TabStrip`.
   Pictures of pages come from the engine's `WKSummitTakeSnapshot` when a card needs one, 480 x 300 pixels, 8 MB in all,
   in memory only; with an engine that lacks it the cards show the site's icon.
 * **Preferences → Shortcuts → Mouse** has mouse gestures (off by default), what each gesture and the two side buttons
-  do, and zooming with Ctrl and the wheel (#717, #740). While the right button is held the page gets nothing; a plain
-  click is passed on when it is released.
+  do, zooming with Ctrl and the wheel (#717, #740), and scrolling by pressing the middle button on a page (#718, on by
+  default: [scrolling.md](scrolling.md)). While the right button is held the page gets nothing; a plain click is passed
+  on when it is released.
 * **Jump to selection**, **Use selection for find** and **E-mail page address** are in the Page menu and among the
   commands of the address field, and can have keys. **Search with** the window's own search engine is in
   the menu of selected text. Typing "wheel" in the address field also finds the switch for the wheel zoom. Pop-up
