@@ -606,7 +606,10 @@ and attempt. Each build performs these steps.
    and [pages that survive the end of the GPU process](../engine/windows/gpu-recovery.patch):
    a page sends the GPU process only what changed, so after a crash or a lost
    update the page is asked for all its layers. A frame does not wait for a GPU
-   process that ended (#752). Then apply
+   process that ended, and the browser tells the page when its request for a new
+   connection went to one: Windows leaves the pipe open then, and the page stood
+   still for 15 seconds (#752). Canvases do not wait for an ended process
+   either; that part is in the shared patch. Then apply
    [a new profile's first page on a slow disk](../engine/windows/first-start.patch)
    (#797).
 2. Bootstrap the pinned Windows SDK, x64 C++ runtime, LLVM support
