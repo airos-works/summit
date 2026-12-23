@@ -7,6 +7,8 @@
 #include "core/AddressField.h"
 #include "core/ChangeStack.h"
 #include "core/CloseQuestions.h"
+#include "core/LinkPrivacy.h"
+#include "core/LinkRouting.h"
 #include "core/MouseGestures.h"
 #include "core/TabSelection.h"
 #include "core/Profile.h"
@@ -89,6 +91,7 @@ enum Command : unsigned {
     OtherDevicesTabs = 300, SendToDevice = 1900, SendToDeviceLimit = 50,
     ImportBrowser = 301, // Import.cpp
     NewLiveFolder = 302, // LiveFolders.cpp
+    NewSmallWindow = 303, OpenInSmallWindow = 304, OpenInMainWindow = 305, // Links.cpp
     ChooseTab = 2000,
     ChoosePage = 10000
 };
@@ -205,6 +208,10 @@ struct Tab {
     void resized(RECT);
     Tab* followerFor(WKNavigationActionRef) const;
     bool toOpenTab(WKNavigationActionRef);
+    bool routed(WKNavigationActionRef);
+    bool rewritten(WKNavigationActionRef);
+    // Since when the page to come is on its way, 0 when none is.
+    ULONGLONG provisional = 0;
     void noteMethod(WKNavigationActionRef);
     void setZoom(double);
     void applyUserAgent();
@@ -267,6 +274,10 @@ struct Window {
     Application& app;
     // A Tor window (#609) is private too.
     const bool privateMode, tor;
+    // One page and its address, without tabs (#716). Not in the session.
+    const bool compact;
+    // The empty tab of a window made for another, which takes its place.
+    int64_t blankTab = 0;
     HWND hwnd = nullptr, address = nullptr, find = nullptr, tip = nullptr;
     UINT dpi = 96;
     HFONT font = nullptr, smallFont = nullptr, largeFont = nullptr, icons = nullptr, tinyFont = nullptr, tinyIcons = nullptr;
@@ -330,6 +341,7 @@ struct Window {
         ULONGLONG time = 0;
         bool middle = false, ctrl = false, shift = false, alt = false;
     } lastClick;
+    ULONGLONG lastInput = 0; // a key or a button, GetTickCount64
     bool backgroundClick() const
     {
         return GetTickCount64() - lastClick.time < 1500 && (lastClick.middle || lastClick.ctrl) && !lastClick.shift;
@@ -380,7 +392,12 @@ struct Window {
     bool playPause(int command);
     std::vector<std::string> menuURLs;
     unsigned hover = 0;
-    Window(Application&, bool privateMode, bool tor = false);
+    Window(Application&, bool privateMode, bool tor = false, bool compact = false);
+    // Where what this window opens in a tab goes: itself, or for a small
+    // window the browser window used last. itself when there can be none.
+    Window& tabHome();
+    void dropBlank();
+    bool canBeSmall() const;
     ~Window();
     bool create(const WindowSession*);
     bool handle(MSG&);
@@ -609,7 +626,7 @@ struct Application {
     ~Application();
     WKWebsiteDataStoreRef dataStore(bool privateMode, bool torMode = false);
     Owned<WKPageConfigurationRef> configuration(bool privateMode, bool torMode = false);
-    Window* open(bool privateMode, const WindowSession* = nullptr, bool torMode = false);
+    Window* open(bool privateMode, const WindowSession* = nullptr, bool torMode = false, bool compact = false);
     bool torReady() const { return tor && tor->state().ready(); }
     void startTor();
     // Startup.cpp (#728).
@@ -624,6 +641,16 @@ struct Application {
     // null when none shows it.
     Window* switchToOpenTab(const std::string& url, Tab* source, const Window* here = nullptr);
     void openOutside(Window&, const std::string& url);
+    // The rules for links (#715, core/LinkRouting.h): one of another
+    // application, one followed in a tab to another site, and the address to
+    // load instead, if any. True when the link was opened.
+    bool routeOutside(const std::string& url);
+    bool routeFollowed(Tab&, const std::string& url, bool select);
+    bool openRouted(const std::string& url, const routing::Decision&, Tab* from, bool select);
+    std::optional<std::string> rewrittenAddress(const std::string& url) const;
+    Window* outsideWindow();
+    Window* openSmall(bool privateMode, const std::string& url = {}, Window* over = nullptr);
+    void moveToSmall(Tab&);
     void setSiteMuted(const std::string& url, bool);
     std::unique_ptr<PagePictures> pictures; // TabCards.cpp
     // MemorySaver.cpp (#735)
@@ -723,6 +750,8 @@ std::string pressedKeys(const MSG&);
 void copyText(HWND owner, const std::wstring&);
 // Data.rc: a file built into Summit.exe.
 std::string builtIn(const wchar_t* name);
+// The built-in lists for links with tracking and redirectors (Commands.cpp).
+const linkprivacy::Rules& linkRules();
 void startDownload(WKDownloadRef);
 bool downloading();
 size_t runningDownloads();

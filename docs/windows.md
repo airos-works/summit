@@ -229,6 +229,25 @@ is first the next time, and Enter runs it.
 line there, and its keys follow the registry and the profile (`src/core/Shortcuts.h`). The lists for !bangs and
 **Copy Clean Link** are built into `Summit.exe` (`windows/Data.rc.in`).
 
+## Link rules and small windows
+
+**Preferences › General › Links** says where links open (#715). The rules are the shared ones of `src/core/LinkRouting.h`
+([tabs-and-links.md](tabs-and-links.md)) and are synced; `windows/Links.cpp` carries them out.
+
+* A link of another application asks the rules, then the tab that shows it, then the browser window used last. **Open
+  links from other applications in** is for those no rule fits.
+* A rule marked **Also links from one site to another** is asked too when a click in an ordinary window leaves the site.
+* **Sites to replace** change an address before it loads, but not in redirects, Back, Forward, Reload and forms. WebKit's
+  C API does not tell a redirect, so one is taken for it when it comes while a page is on its way and nothing was pressed
+  since.
+* Windows does not say which application a link comes from, and Summit has no profiles, containers or spaces here. Rules
+  from another device that name one are kept, shown with the name, and leave the link where it would open anyway.
+
+A small window (#716) has one page and its address, without tabs: **New small window** (Ctrl+Alt+N) in the Summit menu
+to search from, **Open in small window** in a tab's menu, **Open Link in Small Window** in a page's. What it opens in a
+tab goes to the browser window used last. **Open in main window**, the button beside the address, moves the page there as
+it is. Small windows do not come back at the next start. The code is `Window::compact`.
+
 ## Tabs from other devices
 
 With **Open tabs** on in [Summit Sync](sync.md#open-tabs-725) and the vault unlocked (#725):

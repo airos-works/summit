@@ -47,9 +47,10 @@ void linkItems(Items& items, const std::string& link, const std::string& text)
     if (!link.starts_with("http:") && !link.starts_with("https:")) return;
     const bool inPreview = window.preview.tab.get() == &items.tab;
     if (inPreview) return;
-    items.add(L"Open Link in Split View", [link](Tab& tab) { tab.window.openBeside(tab, link); });
+    if (!window.compact) items.add(L"Open Link in Split View", [link](Tab& tab) { tab.window.openBeside(tab, link); });
+    if (!window.tor) items.add(L"Open Link in Small Window", [link](Tab& tab) { tab.window.app.openSmall(tab.window.privateMode, link); });
     items.send(link, text);
-    items.add(L"Preview Link", [link](Tab& tab) { tab.window.previewLink(tab, link); }, !window.preview.tab);
+    if (!window.compact) items.add(L"Preview Link", [link](Tab& tab) { tab.window.previewLink(tab, link); }, !window.preview.tab);
 }
 }
 

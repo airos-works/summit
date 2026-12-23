@@ -403,7 +403,7 @@ Owned<WKPageConfigurationRef> Application::configuration(bool privateMode, bool 
     return config;
 }
 
-Window* Application::open(bool privateMode, const WindowSession* session, bool torMode)
+Window* Application::open(bool privateMode, const WindowSession* session, bool torMode, bool compact)
 {
     // tor connects while the window opens.
     if (torMode) startTor();
@@ -423,7 +423,7 @@ Window* Application::open(bool privateMode, const WindowSession* session, bool t
             if (startup.entry) startup.networkProcess = startup.now();
         }
     }
-    auto window = std::make_unique<Window>(*this, privateMode, torMode);
+    auto window = std::make_unique<Window>(*this, privateMode, torMode, compact);
     auto* result = window.get();
     windows.push_back(std::move(window));
     if (result->privateMode) ContentBlockerService::Shared().SetPrivateSessions(true);
@@ -432,7 +432,7 @@ Window* Application::open(bool privateMode, const WindowSession* session, bool t
         if (torMode && tor && std::ranges::none_of(windows, [](auto& w) { return w->tor; })) tor->stop();
         return nullptr;
     }
-    if (!result->privateMode) openSentTabs(*this, result);
+    if (!result->privateMode && !compact) openSentTabs(*this, result);
     return result;
 }
 
@@ -549,7 +549,7 @@ void Application::save()
     if (!writable || restoring) return;
     std::vector<WindowSession> sessions;
     for (const auto& window : windows)
-        if (!window->privateMode && !window->closing && !window->tabs.empty())
+        if (!window->privateMode && !window->compact && !window->closing && !window->tabs.empty())
             sessions.push_back(window->session());
     if (!profile.restoreSession) profile.windows.clear();
     else if (!sessions.empty()) profile.windows = std::move(sessions);
@@ -615,6 +615,9 @@ int Application::run(std::wstring_view argument)
         }
     }
     startWith(*last, true);
+    // Where a rule or the setting sends it, once there is a window.
+    std::string outside;
+    if (!url.empty() && !profile.linkRouting.Empty()) outside = std::exchange(url, {});
     // A link a tab of another window shows already: that window comes up.
     HWND showing = nullptr;
     if (auto* window = url.empty() ? nullptr : switchToOpenTab(url, nullptr)) {
@@ -638,6 +641,7 @@ int Application::run(std::wstring_view argument)
     live = std::make_unique<LiveFolders>(*this);
     if (!open(false, last) && windows.empty()) throw std::runtime_error("Unable to open Summit.");
     if (showing) SetForegroundWindow(showing);
+    if (!outside.empty() && !routeOutside(outside)) openOutside(*windows.back(), outside);
     // The pages to open at every start load behind the shown one.
     if (!(profile.restoreSession && profile.startUnloaded))
         for (const auto& tab : windows.back()->tabs)

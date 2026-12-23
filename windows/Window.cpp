@@ -64,8 +64,8 @@ static void fitWindow(HWND hwnd, bool fullscreen = false)
             SWP_NOZORDER | SWP_NOACTIVATE);
 }
 
-Window::Window(Application& owner, bool priv, bool torMode)
-    : app(owner), privateMode(priv || torMode), tor(torMode)
+Window::Window(Application& owner, bool priv, bool torMode, bool compact)
+    : app(owner), privateMode(priv || torMode), tor(torMode), compact(compact)
 {
 }
 
@@ -78,10 +78,17 @@ Window::~Window()
 bool Window::create(const WindowSession* session)
 {
     dpi = GetDpiForSystem();
-    int width = std::min(px(1260), GetSystemMetrics(SM_CXSCREEN) * 9 / 10);
-    int height = std::min(px(860), GetSystemMetrics(SM_CYSCREEN) * 9 / 10);
+    const auto size = [this] {
+        SIZE first { std::min<LONG>(px(1260), GetSystemMetrics(SM_CXSCREEN) * 9 / 10), std::min<LONG>(px(860), GetSystemMetrics(SM_CYSCREEN) * 9 / 10) };
+        return compact ? SIZE { std::min<LONG>(px(520), first.cx), std::min<LONG>(px(720), first.cy) } : first;
+    };
+    const auto first = size();
     if (!CreateWindowExW(0, windowClass, L"Summit", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
-            CW_USEDEFAULT, 0, width, height, nullptr, nullptr, GetModuleHandleW(nullptr), this)) return false;
+            CW_USEDEFAULT, 0, first.cx, first.cy, nullptr, nullptr, GetModuleHandleW(nullptr), this)) return false;
+    // The system's scale is the one Summit started with. The window's own
+    // differs after a change of the scale, or on another screen.
+    if (const auto real = size(); real.cx != first.cx || real.cy != first.cy)
+        SetWindowPos(hwnd, nullptr, 0, 0, real.cx, real.cy, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
     // Check the saved coordinates before converting and subtracting LONGs.
     if (session && session->HasFrame() && std::ranges::all_of(session->frame,
             [](double value) { return value > LONG_MIN / 2 && value < LONG_MAX / 2; })) {
@@ -197,6 +204,16 @@ void Window::insertTab(std::unique_ptr<Tab> created, Tab* opener)
 
 void Window::open(PageRecord data, bool activate, WKPageConfigurationRef config, Tab* opener)
 {
+    if (compact && !tabs.empty()) {
+        if (auto& home = tabHome(); &home != this) {
+            home.open(std::move(data), activate, config, opener);
+            if (activate) {
+                if (IsIconic(home.hwnd)) ShowWindow(home.hwnd, SW_RESTORE);
+                SetForegroundWindow(home.hwnd);
+            }
+            return;
+        }
+    }
     auto created = std::make_unique<Tab>(*this, std::move(data));
     auto* added = created.get();
     insertTab(std::move(created), opener);
@@ -208,6 +225,7 @@ void Window::open(PageRecord data, bool activate, WKPageConfigurationRef config,
         layout();
         invalidate();
     }
+    dropBlank();
     if (!privateMode) app.schedule();
 }
 
@@ -437,6 +455,25 @@ void Window::command(unsigned id)
     if (!tab() || closing) return;
     auto page = tab()->page;
     auto& profile = app.profile;
+    if (compact)
+        switch (id) {
+        // For the tabs of the browser window.
+        case UndoClose: case TabList: case VerticalTabs: case SidebarCollapse: case TidyTabs:
+        case SortBySite: case SortByTitle: case MergeWindows: case UndoTabs: case RedoTabs: case NewLiveFolder:
+            if (auto& home = tabHome(); &home != this) {
+                SetForegroundWindow(home.hwnd);
+                home.command(id);
+            }
+            return;
+        // It has no strip for these.
+        case PinTab: case GroupTab: case MoveTabBack: case MoveTabForward: case SplitView: case RenameTab: case TabIcon:
+        case CloseDuplicateTabs: case UnloadOtherTabs: case NextTab: case PreviousTab: case OpenInSmallWindow: return;
+        case TabToNewWindow: id = OpenInMainWindow; break;
+        case FocusStrip:
+            if (tab()->child) SetFocus(tab()->keys());
+            else focusAddress();
+            return;
+        }
     switch (id) {
     case Back: if (page && WKPageCanGoBack(page)) WKPageGoBack(page); break;
     case Forward: if (page && WKPageCanGoForward(page)) WKPageGoForward(page); break;
@@ -683,6 +720,7 @@ bool Window::handle(MSG& msg)
                     selectTab(id);
                     break;
                 }
+    if (msg.message == WM_LBUTTONUP || msg.message == WM_MBUTTONUP || msg.message == WM_KEYDOWN) lastInput = GetTickCount64();
     if (cycleKey(msg) || mouseKey(msg)) return true;
     if (previewKey(msg)) return true;
     if (preview.frame && GetAncestor(msg.hwnd, GA_ROOT) == preview.frame && msg.message != WM_KEYDOWN && msg.message != WM_SYSKEYDOWN) return false;
@@ -841,7 +879,7 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
         }
         return 0;
     case WM_GETMINMAXINFO:
-        reinterpret_cast<MINMAXINFO*>(l)->ptMinTrackSize = { px(500), px(280) };
+        reinterpret_cast<MINMAXINFO*>(l)->ptMinTrackSize = { px(compact ? 360 : 500), px(280) };
         return 0;
     case WM_DPICHANGED: {
         dpi = HIWORD(w);
@@ -1073,20 +1111,18 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
     case WM_COPYDATA: {
         auto data = reinterpret_cast<COPYDATASTRUCT*>(l);
         if (!data || data->dwData != 1 || data->cbData > 65534 || data->cbData % 2 || !tab() || closing) return FALSE;
-        auto* target = this;
-        if (privateMode) {
-            auto it = std::ranges::find_if(app.windows, [](auto& item) { return !item->privateMode; });
-            target = it == app.windows.end() ? app.open(false) : it->get();
+        std::string url;
+        if (data->cbData) {
+            url = externalURL({ static_cast<const wchar_t*>(data->lpData), data->cbData / sizeof(wchar_t) });
+            if (url.empty()) return FALSE;
+            if (app.routeOutside(url)) return TRUE;
         }
+        auto* target = privateMode || compact ? app.outsideWindow() : this;
         if (!target) return FALSE;
         if (IsIconic(target->hwnd)) ShowWindow(target->hwnd, SW_RESTORE);
         SetForegroundWindow(target->hwnd);
-        if (!data->cbData) target->open();
-        else {
-            auto url = externalURL({ static_cast<const wchar_t*>(data->lpData), data->cbData / sizeof(wchar_t) });
-            if (url.empty()) return FALSE;
-            app.openOutside(*target, url);
-        }
+        if (url.empty()) target->open();
+        else app.openOutside(*target, url);
         return TRUE;
     }
     case refreshPage:

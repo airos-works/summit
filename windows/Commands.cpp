@@ -34,13 +34,16 @@ constexpr Entry entries[] = {
     { "focus-address", AddressBar }, { "find", Find }, { "developer-tools", Inspect },
     { "zoom-in", ZoomIn }, { "zoom-out", ZoomOut }, { "actual-size", ZoomReset }, { "bookmark", Star },
     { "device-tabs", OtherDevicesTabs }, { "import-browser", ImportBrowser }, { "new-live-folder", NewLiveFolder },
+    { "new-small-window", NewSmallWindow }, { "small-window", OpenInSmallWindow },
     { "show-bookmarks", BookmarksMenu }, { "show-history", HistoryMenu }, { "clear-history", ClearHistory }, { "downloads", Downloads },
     { "extensions", ManageExtensions }, { "copy-address", CopyAddress }, { "copy-clean-link", CopyCleanLink },
     { "copy-markdown", CopyMarkdown }, { "email-page", EmailPage }, { "vertical-tabs", VerticalTabs },
     { "preferences", Preferences }, { "reader", ReaderView }, { "picture-in-picture", PopVideo }, { "media-controls", MediaMenu }, { "rename-tab", RenameTab }, { "tab-icon", TabIcon }, { "tidy-tabs", TidyTabs }, { "mute-site", MuteSite }, { "merge-windows", MergeWindows }, { "jump-to-selection", JumpToSelection }, { "find-selection", FindSelection }, { "translate-page", TranslatePage }, { "split-view", SplitView }, { "next-pane", NextPane }, { "previous-pane", PreviousPane }, { "add-search-engine", AddEngine },
 };
 
-// Copy Clean Link's lists, read when it is first used.
+}
+
+// The lists for links with tracking and redirectors, read when first used.
 const linkprivacy::Rules& linkRules()
 {
     static const auto rules = [] {
@@ -48,10 +51,10 @@ const linkprivacy::Rules& linkRules()
         lists.AddQueryFilter(builtIn(L"QUERYFILTER"));
         lists.AddQueryFilter(builtIn(L"SUMMITQUERYFILTER"));
         lists.AddCleanURLs(builtIn(L"CLEANURLS"));
+        lists.AddDebounce(builtIn(L"DEBOUNCE"));
         return lists;
     }();
     return rules;
-}
 }
 
 std::string builtIn(const wchar_t* name)
@@ -166,6 +169,8 @@ bool Window::available(std::string_view id) const
 {
     const auto* command = commands::Find(id);
     if (!command || !commands::Available(*command, { webPage(), privateMode, tor })) return false;
+    if (id == "small-window") return canBeSmall();
+    if (compact && (id == "split-view" || id == "pin-tab" || id == "rename-tab" || id == "tab-icon" || id == "group-tab" || id == "next-tab" || id == "previous-tab")) return false;
     if (id == "merge-windows") return std::ranges::any_of(app.windows, [this](auto& window) { return takesTabsOf(*window); });
     if (id == "mute-site") return canMuteSite(*tab());
     if (id == "undo-tabs") return changes.CanUndo();
@@ -310,6 +315,11 @@ bool Window::pageCommand(unsigned id)
     case OtherDevicesTabs: showDeviceTabs(*this); return true;
     case ImportBrowser: showImport(*this); return true;
     case NewLiveFolder: editLiveFolder(*this); return true;
+    case NewSmallWindow: app.openSmall(privateMode && !tor); return true;
+    case OpenInSmallWindow: app.moveToSmall(*current); return true;
+    case OpenInMainWindow:
+        if (auto& home = tabHome(); &home != this) app.moveToWindow(*current, home);
+        return true;
     case EmailPage:
         if (webPage()) ShellExecuteW(hwnd, L"open", wide("mailto:?subject=" + PercentEncode(record.title) + "&body=" + PercentEncode(record.url)).c_str(),
             nullptr, nullptr, SW_SHOWNORMAL);

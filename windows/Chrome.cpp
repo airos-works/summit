@@ -60,7 +60,7 @@ void Window::layout()
     int width = client.right;
     // Vertical tabs need no row above the toolbar.
     const bool side = vertical();
-    int toolbar = side ? 0 : px(38), bottom = fullscreen ? 0 : toolbar + px(finding ? 88 : 50);
+    int toolbar = side || compact ? 0 : px(38), bottom = fullscreen ? 0 : toolbar + px(finding ? 88 : 50);
     bool noticed = !notice().empty();
     noticeButtons.clear();
     translationShown = translationLook();
@@ -114,6 +114,9 @@ void Window::layout()
             button(TabList, column - px(76), foot + px(5), L"\uE70D", L"All tabs");
             button(SidebarCollapse, column - px(41), foot + px(5), L"\uE76B", L"Show tab icons only");
         }
+    } else if (compact) {
+        stripRect = {};
+        layoutStrip();
     } else {
         stripRect = { px(9), px(5), std::max(px(60), width - px(88) - (tor ? px(120) : 0)), px(38) };
         layoutStrip();
@@ -133,9 +136,12 @@ void Window::layout()
     button(Back, px(9), toolbar + px(8), L"\uE72B", L"Back (Alt+Left)");
     button(Forward, px(43), toolbar + px(8), L"\uE72A", L"Forward (Alt+Right)");
     button(Reload, px(77), toolbar + px(8), L"\uE72C", L"Reload or stop (Ctrl+R)");
-    button(Home, px(111), toolbar + px(8), L"\uE80F", L"Home (Alt+Home)");
-    button(Star, width - px(79), toolbar + px(8), L"\uE734", L"Bookmark this page (Ctrl+D)");
-    bool extensions = !privateMode && app.extensions;
+    if (compact) button(OpenInMainWindow, width - px(79), toolbar + px(8), L"\uE8A7", L"Open in main window");
+    else {
+        button(Home, px(111), toolbar + px(8), L"\uE80F", L"Home (Alt+Home)");
+        button(Star, width - px(79), toolbar + px(8), L"\uE734", L"Bookmark this page (Ctrl+D)");
+    }
+    bool extensions = !privateMode && !compact && app.extensions;
     if (extensions)
         button(ExtensionMenu, width - px(117), toolbar + px(8), L"\uEA86", L"Extensions (Alt+X)");
     button(Menu, width - px(41), toolbar + px(8), L"\uE712", L"Summit menu (Alt+F)");
@@ -145,7 +151,7 @@ void Window::layout()
         button(MediaMenu, width - right - px(30), toolbar + px(8), L"\uE8D6", L"Media controls");
         right += px(38);
     }
-    addressRect = { px(152), toolbar + px(6), width - right, toolbar + px(42) };
+    addressRect = { px(compact ? 118 : 152), toolbar + px(6), width - right, toolbar + px(42) };
     // Buttons for the page, at the field's end.
     addressEnd = addressRect.right - px(12);
     auto pageButton = [&](unsigned id, const wchar_t* glyph, const wchar_t* help) {
@@ -427,7 +433,7 @@ void Window::paint(HDC target, RECT dirty)
     };
     if (!fullscreen) {
         fill(tabRow, bar);
-        if (!vertical()) fill({ 0, 0, tabRow.right, px(38) }, strip);
+        if (!vertical() && !compact) fill({ 0, 0, tabRow.right, px(38) }, strip);
         if (!IsRectEmpty(&noticeRect)) {
             auto message = notice();
             const bool translation = !noticeButtons.empty();
@@ -597,42 +603,50 @@ void Window::menu(unsigned kind)
         separator(root);
         add(root, VerticalTabs, L"&Vertical tabs", true, profile.verticalTabs);
     } else {
+        if (compact) {
+            add(root, OpenInMainWindow, L"Open in &main window");
+            separator(root);
+        }
         add(root, NewTab, L"New &tab\tCtrl+T");
         add(root, NewWindow, L"New &window\tCtrl+N");
         add(root, PrivateWindow, L"New &private window\tCtrl+Shift+N");
         add(root, TorWindow, L"New private window with T&or\tAlt+Shift+N");
+        add(root, NewSmallWindow, (L"New s&mall window\t" + shortcutFor("new-small-window")).c_str());
         add(root, OpenFile, L"&Open file…\tCtrl+O");
         separator(root);
-        auto tabMenu = submenu(L"T&abs");
-        const auto* current = strip.Find(tab()->id);
-        add(tabMenu, PinTab, current && current->pinned ? L"Un&pin tab" : L"&Pin tab");
-        add(tabMenu, GroupTab, L"New &group with this tab…", current && !current->pinned);
-        add(tabMenu, RenameTab, L"Re&name tab…");
-        add(tabMenu, TabIcon, L"C&hange icon…");
-        add(tabMenu, DuplicateTab, L"&Duplicate tab", !tab()->record.url.empty());
-        add(tabMenu, MuteTab, L"&Mute tab", true, tab()->muted);
-        add(tabMenu, SplitView, tilingOf(tab()->id) ? L"End sp&lit view" : L"Sp&lit view", true);
-        add(tabMenu, MoveTabBack, L"Move tab &back\tCtrl+Shift+PgUp");
-        add(tabMenu, MoveTabForward, L"Move tab &forward\tCtrl+Shift+PgDn");
-        add(tabMenu, TabToNewWindow, L"Move tab to ne&w window", tabs.size() > 1);
-        add(tabMenu, MergeWindows, L"Merge &all windows", available("merge-windows"));
-        separator(tabMenu);
-        add(tabMenu, TidyTabs, L"Tid&y tabs", tabs.size() > 1);
-        add(tabMenu, SortBySite, L"Sort by &site", tabs.size() > 1);
-        add(tabMenu, SortByTitle, L"Sort by &title", tabs.size() > 1);
-        add(tabMenu, CloseDuplicateTabs, L"&Close duplicate tabs", tabs.size() > 1);
-        add(tabMenu, UnloadOtherTabs, L"&Unload other tabs", tabs.size() > 1);
-        add(tabMenu, UndoClose, L"&Reopen closed tab\tCtrl+Shift+T", !privateMode && !profile.closedSessions.empty());
-        separator(tabMenu);
-        add(tabMenu, VerticalTabs, L"&Vertical tabs", true, profile.verticalTabs);
-        add(tabMenu, SidebarCollapse, L"Tab &icons only", profile.verticalTabs, profile.verticalTabsCollapsed);
-        if (!privateMode) add(tabMenu, NewLiveFolder, L"New &live folder…");
-        const auto hours = CloseUnusedHours(profile.tabPreferences.closeUnusedHours);
-        auto unused = CreatePopupMenu();
-        AppendMenuW(tabMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(unused), L"Close tabs not used f&or");
-        unsigned choice = CloseUnused;
-        for (int one : kCloseUnusedChoices)
-            add(unused, choice++, !one ? L"Never" : (std::to_wstring(one < 24 ? one : one / 24) + (one < 24 ? L" hours" : one == 24 ? L" day" : L" days")).c_str(), true, hours == one);
+        if (!compact) {
+            auto tabMenu = submenu(L"T&abs");
+            const auto* current = strip.Find(tab()->id);
+            add(tabMenu, PinTab, current && current->pinned ? L"Un&pin tab" : L"&Pin tab");
+            add(tabMenu, GroupTab, L"New &group with this tab…", current && !current->pinned);
+            add(tabMenu, RenameTab, L"Re&name tab…");
+            add(tabMenu, TabIcon, L"C&hange icon…");
+            add(tabMenu, DuplicateTab, L"&Duplicate tab", !tab()->record.url.empty());
+            add(tabMenu, MuteTab, L"&Mute tab", true, tab()->muted);
+            add(tabMenu, SplitView, tilingOf(tab()->id) ? L"End sp&lit view" : L"Sp&lit view", true);
+            add(tabMenu, MoveTabBack, L"Move tab &back\tCtrl+Shift+PgUp");
+            add(tabMenu, MoveTabForward, L"Move tab &forward\tCtrl+Shift+PgDn");
+            add(tabMenu, TabToNewWindow, L"Move tab to ne&w window", tabs.size() > 1);
+            add(tabMenu, OpenInSmallWindow, L"Open in small windo&w", available("small-window"));
+            add(tabMenu, MergeWindows, L"Merge &all windows", available("merge-windows"));
+            separator(tabMenu);
+            add(tabMenu, TidyTabs, L"Tid&y tabs", tabs.size() > 1);
+            add(tabMenu, SortBySite, L"Sort by &site", tabs.size() > 1);
+            add(tabMenu, SortByTitle, L"Sort by &title", tabs.size() > 1);
+            add(tabMenu, CloseDuplicateTabs, L"&Close duplicate tabs", tabs.size() > 1);
+            add(tabMenu, UnloadOtherTabs, L"&Unload other tabs", tabs.size() > 1);
+            add(tabMenu, UndoClose, L"&Reopen closed tab\tCtrl+Shift+T", !privateMode && !profile.closedSessions.empty());
+            separator(tabMenu);
+            add(tabMenu, VerticalTabs, L"&Vertical tabs", true, profile.verticalTabs);
+            add(tabMenu, SidebarCollapse, L"Tab &icons only", profile.verticalTabs, profile.verticalTabsCollapsed);
+            if (!privateMode) add(tabMenu, NewLiveFolder, L"New &live folder…");
+            const auto hours = CloseUnusedHours(profile.tabPreferences.closeUnusedHours);
+            auto unused = CreatePopupMenu();
+            AppendMenuW(tabMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(unused), L"Close tabs not used f&or");
+            unsigned choice = CloseUnused;
+            for (int one : kCloseUnusedChoices)
+                add(unused, choice++, !one ? L"Never" : (std::to_wstring(one < 24 ? one : one / 24) + (one < 24 ? L" hours" : one == 24 ? L" day" : L" days")).c_str(), true, hours == one);
+        }
         auto bookmarks = submenu(L"&Bookmarks");
         add(bookmarks, ImportBrowser, L"&Import from another browser…");
         separator(bookmarks);
@@ -675,7 +689,7 @@ void Window::menu(unsigned kind)
         add(root, About, L"&About Summit");
         add(root, Exit, L"Close window\tAlt+F4");
     }
-    POINT point { tabRow.right - px(10), fullscreen ? px(10) : px(kind == TabList || kind == TorMenu ? 38 : 82) };
+    POINT point { tabRow.right - px(10), fullscreen ? px(10) : px(compact ? 44 : kind == TabList || kind == TorMenu ? 38 : 82) };
     ClientToScreen(hwnd, &point);
     auto choice = TrackPopupMenuEx(root, TPM_RETURNCMD | TPM_RIGHTALIGN | TPM_RIGHTBUTTON,
         point.x, point.y, hwnd, nullptr);

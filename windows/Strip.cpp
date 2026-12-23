@@ -27,7 +27,7 @@ std::wstring Window::groupText(const TabStrip::Group& group) const
     return text;
 }
 
-bool Window::vertical() const { return app.profile.verticalTabs && !fullscreen; }
+bool Window::vertical() const { return app.profile.verticalTabs && !fullscreen && !compact; }
 
 int Window::sideWidth() const
 {

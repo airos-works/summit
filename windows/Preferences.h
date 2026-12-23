@@ -38,6 +38,7 @@ struct PreferenceRow {
     std::vector<Button> buttons;
     // List: "left\tright"; `empty` when there are none.
     std::vector<std::wstring> items;
+    int select = -1; // the item to choose now, for one that moved or is new
     std::wstring empty;
     // Other words to find it by, when SettingsIndex has no line for it.
     std::wstring words;

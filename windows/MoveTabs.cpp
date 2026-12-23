@@ -17,7 +17,7 @@ namespace summit::win {
 // Never between ordinary, private and Tor windows.
 bool Window::takesTabsOf(const Window& other) const
 {
-    return this != &other && !closing && !other.closing && privateMode == other.privateMode && tor == other.tor && !tabs.empty() && !other.tabs.empty();
+    return this != &other && !closing && !other.closing && (!compact || blankTab) && privateMode == other.privateMode && tor == other.tor && !tabs.empty() && !other.tabs.empty();
 }
 
 // The same tab, with its id and its page, for another window. This one is
@@ -106,6 +106,7 @@ void Application::moveToWindow(Tab& tab, Window& to)
 {
     if (auto* moved = transfer(tab, to, to.tabs.size())) {
         to.selectTab(moved->id);
+        to.dropBlank();
         if (IsIconic(to.hwnd)) ShowWindow(to.hwnd, SW_RESTORE);
         SetForegroundWindow(to.hwnd);
     }
@@ -184,6 +185,7 @@ void Window::moveMenu(PopupMenu& menu, Tab& target)
 {
     const auto id = target.id;
     menu.add(L"Move tab to new window", [this, id] { if (auto* tab = findTab(id)) app.moveToNewWindow(*tab); }, tabs.size() > 1);
+    if (canBeSmall()) menu.add(L"Open in small window", [this, id] { if (auto* tab = findTab(id)) app.moveToSmall(*tab); });
     std::vector<Window*> others;
     for (const auto& window : app.windows) if (window->takesTabsOf(*this)) others.push_back(window.get());
     if (others.empty()) return;

@@ -280,7 +280,7 @@ void PreferencesWindow::fill()
                 SendMessageW(control, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(text.c_str()));
             }
             if (!row.items.empty()) {
-                SendMessageW(control, LB_SETCURSEL, std::clamp<LRESULT>(selected, -1, LRESULT(row.items.size()) - 1), 0);
+                SendMessageW(control, LB_SETCURSEL, std::clamp<LRESULT>(row.select >= 0 ? row.select : selected, -1, LRESULT(row.items.size()) - 1), 0);
                 SendMessageW(control, LB_SETTOPINDEX, WPARAM(top), 0);
             }
             SendMessageW(control, WM_SETREDRAW, TRUE, 0);

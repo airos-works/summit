@@ -1,4 +1,5 @@
 #include "Browser.h"
+#include "MainThread.h"
 #include "Extensions.h"
 #include "Menu.h"
 #include "PictureInPicture.h"
@@ -95,6 +96,8 @@ void Tab::connect()
             && from(info).window.previewLink(from(info), urlString(adopt(WKURLRequestCopyURL(adopt(WKNavigationActionCopyRequest(action)).get())).get()))) {
             from(info).window.lastClick = {};
             WKFramePolicyListenerIgnore(listener);
+        } else if (from(info).routed(action) || from(info).rewritten(action)) {
+            WKFramePolicyListenerIgnore(listener);
         } else if (auto* follower = from(info).followerFor(action)) {
             const auto url = urlString(adopt(WKURLRequestCopyURL(adopt(WKNavigationActionCopyRequest(action)).get())).get());
             WKFramePolicyListenerIgnore(listener);
@@ -126,6 +129,7 @@ void Tab::connect()
         if (tab.window.fullscreenTab == &tab) tab.window.toggleFullscreen();
         if (tab.window.app.sync && !tab.window.privateMode) tab.window.app.sync->navigation(tab);
         tab.loading = true;
+        tab.provisional = GetTickCount64();
         tab.awaitingTitle.clear();
         tab.failed = false;
         tab.error.clear();
@@ -163,13 +167,18 @@ void Tab::connect()
     };
     ui.createNewPage = [](WKPageRef, WKPageConfigurationRef config, WKNavigationActionRef action,
         WKWindowFeaturesRef, const void* info) -> WKPageRef {
-        auto& window = from(info).window;
-        if (window.closing) return nullptr;
+        auto& source = from(info).window;
+        if (source.closing || from(info).routed(action)) return nullptr;
+        // A small window has no other tabs.
+        auto& window = source.tabHome();
         // A middle or Ctrl+click opens the link behind this tab.
-        const auto count = window.tabs.size();
-        window.open({}, !window.backgroundClick(), config, &from(info));
-        if (window.tabs.size() == count) return nullptr;
-        auto popup = std::ranges::max_element(window.tabs, {}, [](auto& item) { return item->id; })->get()->page;
+        const bool behind = source.backgroundClick();
+        const auto last = Tab::newID();
+        window.open({}, !behind, config, &from(info));
+        if (&window != &source && !behind) SetForegroundWindow(window.hwnd);
+        auto* added = std::ranges::max_element(window.tabs, {}, [](auto& item) { return item->id; })->get();
+        if (added->id < last) return nullptr;
+        auto popup = added->page;
         WKRetain(popup);
         return popup;
     };
@@ -254,6 +263,7 @@ void Tab::navigate(std::string url)
         window.invalidate();
         return;
     }
+    if (auto other = window.app.rewrittenAddress(next.url)) next.url = std::move(*other);
     record = std::move(next);
     failed = false;
     error.clear();
@@ -349,6 +359,51 @@ void Tab::noteMethod(WKNavigationActionRef action)
     posting = method && string(method.get()) == L"POST";
 }
 
+// The address of a navigation of the page itself (or a new tab) that only
+// asks for one; empty for others.
+static std::string mainAddress(WKNavigationActionRef action)
+{
+    if (const auto frame = adopt(WKNavigationActionCopyTargetFrameInfo(action)); frame && !WKFrameInfoGetIsMainFrame(frame.get())) return {};
+    const auto request = adopt(WKNavigationActionCopyRequest(action));
+    if (const auto method = adopt(WKURLRequestCopyHTTPMethod(request.get())); method && string(method.get()) != L"GET") return {};
+    return urlString(adopt(WKURLRequestCopyURL(request.get())).get());
+}
+
+// A link to another site that a rule for links takes elsewhere (#715).
+bool Tab::routed(WKNavigationActionRef action)
+{
+    // The C API does not tell a redirect: it comes while the page is on its
+    // way, without anything pressed since.
+    if (WKNavigationActionGetNavigationType(action) != kWKFrameNavigationTypeLinkClicked || !WKNavigationActionHasUnconsumedUserGesture(action)
+        || (provisional && window.lastInput < provisional) || window.preview.tab.get() == this) return false;
+    const auto url = mainAddress(action);
+    return !url.empty() && window.app.routeFollowed(*this, url, !window.backgroundClick());
+}
+
+// A site that another one replaces (#715).
+bool Tab::rewritten(WKNavigationActionRef action)
+{
+    const auto type = WKNavigationActionGetNavigationType(action);
+    if (window.app.profile.linkRouting.rewrites.empty() || type == kWKFrameNavigationTypeBackForward || type == kWKFrameNavigationTypeReload
+        || type == kWKFrameNavigationTypeFormSubmitted || type == kWKFrameNavigationTypeFormResubmitted
+        || (provisional && window.lastInput < provisional) || window.preview.tab.get() == this) return false;
+    // For a new tab this is the only question. A script's window keeps its opener.
+    const bool added = !adopt(WKNavigationActionCopyTargetFrameInfo(action));
+    if (added && type != kWKFrameNavigationTypeLinkClicked) return false;
+    const auto url = mainAddress(action);
+    auto other = url.empty() ? std::nullopt : window.app.rewrittenAddress(url);
+    if (!other || (!added && record.url.substr(0, record.url.find('#')) == url.substr(0, url.find('#')))) return false;
+    const bool behind = window.backgroundClick() && type == kWKFrameNavigationTypeLinkClicked;
+    if (behind) window.lastClick = {};
+    onMain([id = id, other = std::move(*other), behind, added] {
+        auto* tab = tabWithID(id);
+        if (!tab || tab->window.closing) return;
+        if (behind || added) tab->window.open({ other }, !behind, nullptr, tab);
+        else tab->navigate(other);
+    });
+    return true;
+}
+
 // A plain click on a link to a page another tab shows (#731).
 bool Tab::toOpenTab(WKNavigationActionRef action)
 {
@@ -367,6 +422,7 @@ bool Tab::toOpenTab(WKNavigationActionRef action)
 
 void Tab::committed()
 {
+    provisional = 0;
     auto url = urlString(adopt(WKPageCopyActiveURL(page)).get());
     if (!url.empty()) record.url = std::move(url);
     postPage = std::exchange(posting, false);
@@ -412,6 +468,7 @@ void Tab::finished()
 
 void Tab::fail(WKErrorRef reason)
 {
+    provisional = 0;
     uncover();
     if (window.fullscreenTab == this) window.pageFullscreen(*this, false);
     loading = false;

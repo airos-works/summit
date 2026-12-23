@@ -1,5 +1,6 @@
 #include "Preferences.h"
 #include "Browser.h"
+#include "LinkRules.h"
 #include "Menu.h"
 #include "SinceLastVisit.h"
 #include "Sync.h"
@@ -140,7 +141,7 @@ HWND owner() { return preferencesWindow(); }
 Window* ordinary(Application& app)
 {
     for (auto window = app.windows.rbegin(); window != app.windows.rend(); ++window)
-        if (!(*window)->privateMode && !(*window)->closing) return window->get();
+        if (!(*window)->privateMode && !(*window)->compact && !(*window)->closing) return window->get();
     return app.open(false);
 }
 
@@ -178,6 +179,83 @@ void editEngine(Application& app, CustomEngine engine, HWND over)
 }
 
 namespace {
+// Where links open (#715, core/LinkRouting.h).
+void linkRows(Application& app, std::vector<Row>& rows)
+{
+    static constexpr routing::Target places[] = { routing::Target::Default, routing::Target::Window, routing::Target::PrivateWindow, routing::Target::SmallWindow };
+    static int select = -1; // for the list after a change
+    auto& rules = app.profile.linkRouting;
+    rows.push_back(heading(L"Links"));
+    rows.push_back(choice("links-outside", L"Open links from other applications in", { L"A tab", L"A new window", L"A private window", L"A small window" },
+        int(std::max<ptrdiff_t>(0, std::ranges::find(places, rules.fallback.target) - places)) % int(std::size(places)), [&app](int index) {
+            app.profile.linkRouting.fallback.target = places[index];
+            app.schedule();
+        }, L"Unless a rule below says otherwise."));
+    std::vector<std::wstring> items;
+    for (const auto& rule : rules.rules) items.push_back(linkRuleText(rule));
+    auto move = [&app](int step) {
+        return [&app, step](int item) {
+            auto& list = app.profile.linkRouting.rules;
+            const int to = item + step;
+            if (item < 0 || to < 0 || to >= int(list.size())) return;
+            std::swap(list[size_t(item)], list[size_t(to)]);
+            select = to;
+            app.schedule();
+        };
+    };
+    auto edit = [&app](int item) {
+        const bool added = item < 0;
+        auto& list = app.profile.linkRouting.rules;
+        if (added && list.size() >= routing::kMaxRules) {
+            MessageBoxW(owner(), L"There can be 100 rules.", L"Preferences", MB_ICONINFORMATION);
+            return;
+        }
+        auto rule = added ? routing::Rule {} : list[size_t(item)];
+        if (!editLinkRule(owner(), rule, added)) return;
+        if (added) list.push_back(std::move(rule));
+        else if (size_t(item) < list.size()) list[size_t(item)] = std::move(rule);
+        if (added) select = int(list.size()) - 1;
+        app.schedule();
+    };
+    rows.push_back(list("link-rules", L"Link rules", L"The first rule that fits a link decides where it opens.", items, {
+        { L"Add…", [edit](int) { edit(-1); } },
+        { L"Edit…", edit, true },
+        { L"Remove", [&app](int item) {
+            auto& list = app.profile.linkRouting.rules;
+            if (size_t(item) < list.size()) list.erase(list.begin() + item);
+            app.schedule();
+        }, true },
+        { L"Move up", move(-1), true },
+        { L"Move down", move(1), true },
+        { L"Test…", [&app](int) { testLinkRules(owner(), app.profile.linkRouting); } } }));
+    rows.back().empty = L"No rules";
+    rows.back().select = std::exchange(select, -1);
+    std::vector<std::wstring> sites;
+    for (const auto& rewrite : rules.rewrites) sites.push_back(wide(rewrite.from) + L"\t" + wide(rewrite.to) + (rewrite.enabled ? L"" : L" (off)"));
+    rows.push_back(list("link-rewrites-list", L"Sites to replace", L"Another site opens instead, with the rest of the address.", sites, {
+        { L"Add…", [&app](int) {
+            routing::HostRewrite rewrite;
+            for (std::wstring wrong;;) {
+                const auto values = askForm(owner(), L"Add Site to Replace", { { L"Instead of", wide(rewrite.from), L"www.example.com" }, { L"Open", wide(rewrite.to), L"old.example.com" } }, L"Add", wrong);
+                if (!values) return;
+                rewrite = routing::Cleaned(routing::HostRewrite { true, utf8((*values)[0]), utf8((*values)[1]) });
+                auto problem = routing::Problem(rewrite);
+                if (problem.empty() && app.profile.linkRouting.rewrites.size() >= routing::kMaxRewrites) problem = "There can be 100 sites.";
+                if (problem.empty()) break;
+                wrong = wide(problem);
+            }
+            app.profile.linkRouting.rewrites.push_back(std::move(rewrite));
+            app.schedule();
+        } },
+        { L"Remove", [&app](int item) {
+            auto& list = app.profile.linkRouting.rewrites;
+            if (size_t(item) < list.size()) list.erase(list.begin() + item);
+            app.schedule();
+        }, true } }));
+    rows.back().empty = L"None";
+    rows.back().words = L"rewrite, redirect, replace site, old reddit, alternative front end";
+}
+
 PreferencePage general(Application& app)
 {
     auto& profile = app.profile;
@@ -216,6 +294,7 @@ PreferencePage general(Application& app)
     }, L"The Home button opens it. Leave it empty for the start page."));
     rows.push_back(action("make-default-browser", L"Default browser", L"Open links from other apps in Summit.",
         { { L"Choose default browser…", [](int) { ShellExecuteW(owner(), L"open", L"ms-settings:defaultapps", nullptr, nullptr, SW_SHOW); } } }));
+    linkRows(app, rows);
     rows.push_back(heading(L"Ask before"));
     rows.push_back(toggle(app, "ask-close-window", L"Closing a window with several tabs", profile.closeWarnings.window, L"Not for the last window when its tabs come back at the next start."));
     rows.push_back(toggle(app, "ask-close-group", L"Closing a tab group", profile.closeWarnings.group));
