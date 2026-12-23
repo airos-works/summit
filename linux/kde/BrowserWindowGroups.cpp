@@ -2,6 +2,7 @@
 // folders of pinned tabs, and the panel that lists what a closed one holds
 // (#736). The rules are core/TabGroups.h's, the window's side
 // common/TabNesting.cpp. docs/linux.md.
+#include "Announce.h"
 #include "BrowserWindow.h"
 
 #include "core/Suggest.h"
@@ -240,6 +241,8 @@ struct BrowserWindow::GroupWidgets final : QObject {
             auto* key = static_cast<QKeyEvent*>(event);
             if (key->key() == Qt::Key_Down || key->key() == Qt::Key_Up) {
                 QCoreApplication::sendEvent(list, event);
+                if (auto* item = list->currentItem())
+                    announce(filter, item->text(), true);
                 return true;
             }
         }
@@ -399,6 +402,7 @@ void BrowserWindow::placeGroupHeaders()
     std::set<int64_t> shown;
     const bool narrow = browser().profile().verticalTabsCollapsed;
     const int height = groupHeaderHeight();
+    QWidget* before = bar; // in Tab's order
     for (int i = 0; !m_sidebarRows.empty() && i < bar->count(); ++i) {
         const auto row = m_sidebarRows.find(bar->tabData(i).toULongLong());
         if (row == m_sidebarRows.end() || row->second.headers.empty() || !bar->isTabVisible(i))
@@ -413,6 +417,9 @@ void BrowserWindow::placeGroupHeaders()
             auto*& header = m_groups->headers[id];
             if (!header)
                 header = groupHeader(id);
+            if (before->nextInFocusChain() != header)
+                setTabOrder(before, header);
+            before = header;
             header->title = TitleOf(*group);
             const QString count = CountOf(m_model->tabsInGroup(id).size());
             header->count = count.section(QLatin1Char(' '), 0, 0);
@@ -449,8 +456,11 @@ GroupButton* BrowserWindow::groupHeader(int64_t id)
     auto* header = new GroupButton(m_groups->bar, id, false);
     header->toggle = [this, id] {
         closeGroupPanel();
-        if (const auto* group = m_model->group(id))
-            m_model->updateGroup(id, std::nullopt, std::nullopt, !group->collapsed);
+        if (const auto* group = m_model->group(id)) {
+            const bool close = !group->collapsed;
+            m_model->updateGroup(id, std::nullopt, std::nullopt, close);
+            announce(this, close ? QStringLiteral("closed") : QStringLiteral("open"), true);
+        }
     };
     connect(header, &QToolButton::clicked, this, [header] { header->toggle(); });
     header->menu = [this, id](QPoint global) {
@@ -627,6 +637,7 @@ void BrowserWindow::updateFolderTiles()
     m_groups->folders.clear();
     if (m_groups->bar->shape() != QTabBar::RoundedWest)
         return;
+    QWidget* before = m_groups->bar; // in Tab's order
     for (const auto& folder : m_model->pinFolders()) {
         const int64_t id = folder.id;
         const auto tabs = m_model->tabsInFolder(id);
@@ -634,6 +645,8 @@ void BrowserWindow::updateFolderTiles()
             continue;
         auto* tile = new GroupButton(m_pinnedGrid, id, true);
         m_groups->folders[id] = tile;
+        setTabOrder(before, tile);
+        before = tile;
         tile->title = TitleOf(folder);
         tile->setAccessibleName(QStringLiteral("Folder %1, %2").arg(tile->title, CountOf(tabs.size())));
         tile->setCheckable(true);
