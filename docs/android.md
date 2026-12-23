@@ -1723,8 +1723,19 @@ Done:
       remote `<video>` never played (suspended before it knew it plays a
       MediaStream). VP8 and VP9 in calls are sent with libwebrtc's own
       (software) encoders, which follow a sent picture that changes its
-      size (`GStreamerVideoEncoderFactory.cpp`, #811). H.264 calls send no
-      video for now: the MediaCodec encoders do not start (#811).
+      size (`GStreamerVideoEncoderFactory.cpp`, #811). H.264 calls and
+      WebCodecs' `VideoEncoder` (#850) use the MediaCodec encoders, or
+      openh264 and libvpx where a device has none; HEVC and AV1 are encoded
+      by MediaCodec only. The encoder element is patched too: it copies a
+      picture by the row length and plane height the codec asks for, tells
+      key frames, and starts the codec again after the end of a stream. If
+      Android's codec service dies, encoders and decoders report an error
+      (a call goes on with a new encoder); it ended the web process. The
+      codec gives frames out later than it takes them, so
+      `VideoEncoderGStreamer.cpp` finds each one's timestamp again by a
+      time of its own. Key frames come when they are asked for and else
+      once an hour at most. Tried with the software encoders on the
+      emulator; hardware encoders are not tested yet.
       WebCodecs' `VideoDecoder` tells MediaCodec's decoders a frame rate of
       0/1 (unknown): they take no stream without one, and VP8, VP9, AV1 and
       HEVC gave only "Decode error" (`VideoDecoderGStreamer.cpp`, #856).

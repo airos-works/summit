@@ -1,0 +1,502 @@
+From c0dfd5659284f286edcec7ee036499f81989fdee Mon Sep 17 00:00:00 2001
+From: Summit <summit@localhost>
+Date: Thu, 24 Dec 2026 00:00:00 +0000
+Subject: [PATCH] androidmedia: encode pictures by the codec's own layout
+
+The encoder copied each picture with rows rounded up to a multiple of 4,
+whatever the codec expected. A picture of another width was refused, or
+came out skewed. Take the row length and the height of the planes from
+the codec's input format, if they fit the picture and the buffer; without
+them, rows without padding if only those fit. A refused copy is an error.
+
+- Copy both chroma samples of the last column of an odd width (NV12).
+- Mark key frames as such: the codec says which they are.
+- Give VP9 its profile, without which it was refused.
+- A codec that was told the end of its stream is configured anew before the
+  next picture. It could lose that picture or never answer again; waiting
+  for its end takes 5 seconds at most.
+- Do not offer the flexible color format for encoding: it does not tell
+  where the planes are.
+- An error of the codec when asked for a buffer, for example because its
+  process has died, is an error of the element, for decoders too. It ended
+  the program.
+---
+ sys/androidmedia/gstamc-codec.c         |   9 ++
+ sys/androidmedia/gstamc-codec.h         |   5 +
+ sys/androidmedia/gstamc.c               |  19 +++-
+ sys/androidmedia/gstamcvideoenc.c       | 128 +++++++++++++++++++++++-
+ sys/androidmedia/gstamcvideoenc.h       |   2 +
+ sys/androidmedia/jni/gstamc-codec-jni.c |  36 +++++++
+ sys/androidmedia/ndk/gstamc-codec-ndk.c |  44 +++++++-
+ 7 files changed, 231 insertions(+), 12 deletions(-)
+
+diff --git a/sys/androidmedia/gstamc-codec.c b/sys/androidmedia/gstamc-codec.c
+index ec5b0ff..6688c5f 100644
+--- a/sys/androidmedia/gstamc-codec.c
++++ b/sys/androidmedia/gstamc-codec.c
+@@ -73,6 +73,15 @@ gst_amc_codec_get_output_format (GstAmcCodec * codec, GError ** err)
+   return gst_amc_codec_vtable->get_output_format (codec, err);
+ }
+ 
++GstAmcFormat *
++gst_amc_codec_get_input_format (GstAmcCodec * codec, GError ** err)
++{
++  g_assert (gst_amc_codec_vtable != NULL);
++  if (!gst_amc_codec_vtable->get_input_format)
++    return NULL;
++  return gst_amc_codec_vtable->get_input_format (codec, err);
++}
++
+ gboolean
+ gst_amc_codec_start (GstAmcCodec * codec, GError ** err)
+ {
+diff --git a/sys/androidmedia/gstamc-codec.h b/sys/androidmedia/gstamc-codec.h
+index 5a77d46..f2c2e8d 100644
+--- a/sys/androidmedia/gstamc-codec.h
++++ b/sys/androidmedia/gstamc-codec.h
+@@ -68,6 +68,10 @@ struct _GstAmcCodecVTable
+   GstAmcFormat * (* get_output_format)             (GstAmcCodec * codec,
+                                                     GError **err);
+ 
++  /* Optional: NULL if the codec cannot tell */
++  GstAmcFormat * (* get_input_format)              (GstAmcCodec * codec,
++                                                    GError **err);
++
+   gboolean       (* start)                         (GstAmcCodec * codec,
+                                                     GError **err);
+ 
+@@ -130,6 +134,7 @@ void gst_amc_codec_free (GstAmcCodec * codec);
+ 
+ gboolean gst_amc_codec_configure (GstAmcCodec * codec, GstAmcFormat * format, GstAmcSurfaceTexture * surface_texture, GError **err);
+ GstAmcFormat * gst_amc_codec_get_output_format (GstAmcCodec * codec, GError **err);
++GstAmcFormat * gst_amc_codec_get_input_format (GstAmcCodec * codec, GError **err);
+ 
+ gboolean gst_amc_codec_start (GstAmcCodec * codec, GError **err);
+ gboolean gst_amc_codec_stop (GstAmcCodec * codec, GError **err);
+diff --git a/sys/androidmedia/gstamc.c b/sys/androidmedia/gstamc.c
+index 8937fc5..44c5274 100644
+--- a/sys/androidmedia/gstamc.c
++++ b/sys/androidmedia/gstamc.c
+@@ -901,8 +901,14 @@ gst_amc_color_format_copy (GstAmcColorFormatInfo * cinfo,
+     dest = &cptr;
+   }
+ 
+-  /* Same video format */
+-  if (cbuffer_info->size == gst_buffer_get_size (vbuffer)) {
++  /* Same video format. A frame for an encoder may have the size of the codec's
++   * layout, but other rows or planes */
++  if (cbuffer_info->size == gst_buffer_get_size (vbuffer)
++      && (direction == COLOR_FORMAT_COPY_OUT
++          || (!gst_buffer_get_video_meta (vbuffer)
++              && GST_VIDEO_INFO_PLANE_STRIDE (vinfo, 0) == cinfo->stride
++              && GST_VIDEO_INFO_PLANE_OFFSET (vinfo, 1) ==
++              (gsize) cinfo->stride * cinfo->slice_height))) {
+     GstMapInfo minfo;
+ 
+     GST_DEBUG ("Buffer sizes equal, doing fast copy");
+@@ -1055,7 +1061,8 @@ gst_amc_color_format_copy (GstAmcColorFormatInfo * cinfo,
+           cptr += cinfo->slice_height * cinfo->stride;
+           cptr += cinfo->crop_top * cinfo->stride;
+           cptr += cinfo->crop_left;
+-          row_length = cinfo->width;
++          /* U and V of the last column of an odd width */
++          row_length = MIN (GST_ROUND_UP_2 (cinfo->width), cinfo->stride);
+         }
+ 
+         vptr = GST_VIDEO_FRAME_COMP_DATA (&vframe, i);
+@@ -2210,6 +2217,12 @@ gst_amc_codec_info_to_caps (const GstAmcCodecInfo * codec_info,
+           if (type->color_formats[j] == COLOR_FormatAndroidOpaque)
+             continue;
+ 
++          /* A flexible format does not tell the layout of the planes, which
++           * copying into an encoder has to know */
++          if (codec_info->is_encoder
++              && type->color_formats[j] == COLOR_FormatYUV420Flexible)
++            continue;
++
+           format =
+               gst_amc_color_format_to_video_format (codec_info,
+               type->mime, type->color_formats[j]);
+diff --git a/sys/androidmedia/gstamcvideoenc.c b/sys/androidmedia/gstamcvideoenc.c
+index b80d45b..c3b931e 100644
+--- a/sys/androidmedia/gstamcvideoenc.c
++++ b/sys/androidmedia/gstamcvideoenc.c
+@@ -231,6 +231,12 @@ create_amc_format (GstAmcVideoEnc * encoder, GstVideoCodecState * input_state,
+     mime = "video/x-vnd.on2.vp8";
+   } else if (strcmp (name, "video/x-vp9") == 0) {
+     mime = "video/x-vnd.on2.vp9";
++
++    /* 8 bits, 4:2:0: all that is copied into the codec */
++    if (profile_string && strcmp (profile_string, "0") == 0) {
++      amc_profile.key = "profile";
++      amc_profile.id = 1;       /* VP9Profile0 */
++    }
+   } else if (strcmp (name, "video/x-av1") == 0) {
+     mime = "video/av01";
+   } else if (strcmp (name, "video/x-wmv") == 0) {
+@@ -948,6 +954,85 @@ gst_amc_video_enc_set_src_caps (GstAmcVideoEnc * self, GstAmcFormat * format)
+   return TRUE;
+ }
+ 
++/* Copies frames by the rows and planes of LAYOUT, if a picture fits in them */
++static gboolean
++gst_amc_video_enc_set_layout (GstAmcVideoEnc * self, gint stride,
++    gint slice_height)
++{
++  GstAmcVideoEncClass *klass = GST_AMC_VIDEO_ENC_GET_CLASS (self);
++  GstAmcColorFormatInfo *cinfo = &self->color_format_info, layout;
++
++  /* Far more than any codec's padding; keeps the sizes within a gint */
++  if (stride < cinfo->width || slice_height < cinfo->height
++      || stride > 32768 || slice_height > 32768
++      || (gint64) stride * slice_height > G_MAXINT / 4)
++    return FALSE;
++
++  memset (&layout, 0, sizeof (layout));
++  if (!gst_amc_color_format_info_set (&layout, klass->codec_info, NULL,
++          cinfo->color_format, cinfo->width, cinfo->height, stride,
++          slice_height, 0, 0, 0, 0))
++    return FALSE;
++
++  *cinfo = layout;
++  return TRUE;
++}
++
++/* The codec need not take the stride and slice height it is configured with:
++ * those of its input format count */
++static void
++gst_amc_video_enc_update_layout (GstAmcVideoEnc * self)
++{
++  GstAmcFormat *format;
++  gint stride = 0, slice_height = 0;
++
++  format = gst_amc_codec_get_input_format (self->codec, NULL);
++  if (!format) {
++    GST_DEBUG_OBJECT (self, "The codec gives no input format");
++    return;
++  }
++
++  if (!gst_amc_format_get_int (format, "stride", &stride, NULL))
++    stride = 0;
++  if (!gst_amc_format_get_int (format, "slice-height", &slice_height, NULL))
++    slice_height = 0;
++  gst_amc_format_free (format);
++
++  if (!stride)
++    return;
++  if (!slice_height)
++    slice_height = self->color_format_info.height;
++
++  if (!gst_amc_video_enc_set_layout (self, stride, slice_height))
++    GST_WARNING_OBJECT (self, "Ignoring the codec's stride %d and "
++        "slice height %d for a picture of %dx%d", stride, slice_height,
++        self->color_format_info.width, self->color_format_info.height);
++  else
++    GST_DEBUG_OBJECT (self, "The codec's stride is %d, its slice height %d",
++        stride, slice_height);
++}
++
++/* Whether a frame fits in SIZE bytes, if need be without any padding */
++static gboolean
++gst_amc_video_enc_layout_fits (GstAmcVideoEnc * self, gsize size)
++{
++  GstAmcColorFormatInfo *cinfo = &self->color_format_info, old = *cinfo;
++
++  if (cinfo->frame_size > 0 && (gsize) cinfo->frame_size <= size)
++    return TRUE;
++
++  if (gst_amc_video_enc_set_layout (self, cinfo->width, cinfo->height)
++      && cinfo->frame_size > 0 && (gsize) cinfo->frame_size <= size) {
++    GST_DEBUG_OBJECT (self, "Copying without padding: stride %d and slice "
++        "height %d do not fit in %" G_GSIZE_FORMAT " bytes", old.stride,
++        old.slice_height, size);
++    return TRUE;
++  }
++
++  *cinfo = old;
++  return FALSE;
++}
++
+ /* The weird handling of cropping, alignment and everything is taken from
+  * platform/frameworks/media/libstagefright/colorconversion/ColorConversion.cpp
+  */
+@@ -994,6 +1079,10 @@ gst_amc_video_enc_handle_output_frame (GstAmcVideoEnc * self,
+         1);
+ 
+     if (frame) {
++      if (buffer_info->flags & BUFFER_FLAG_SYNC_FRAME)
++        GST_VIDEO_CODEC_FRAME_SET_SYNC_POINT (frame);
++      else
++        GST_VIDEO_CODEC_FRAME_UNSET_SYNC_POINT (frame);
+       frame->output_buffer = out_buf;
+       flow_ret = gst_video_encoder_finish_frame (encoder, frame);
+     } else {
+@@ -1475,12 +1564,15 @@ gst_amc_video_enc_set_format (GstVideoEncoder * encoder,
+     goto quit;
+   }
+ 
++  gst_amc_video_enc_update_layout (self);
++
+   self->amc_format = format;
+   format = NULL;
+ 
+   self->input_state = gst_video_codec_state_ref (state);
+ 
+   self->started = TRUE;
++  self->eos_sent = FALSE;
+ 
+   /* Start the srcpad loop again */
+   self->flushing = FALSE;
+@@ -1552,11 +1644,28 @@ gst_amc_video_enc_handle_frame (GstVideoEncoder * encoder,
+   GstClockTime timestamp, duration, timestamp_offset = 0;
+   BufferIdentification *id;
+   GError *err = NULL;
++  gsize buf_size = 0;
+ 
+   self = GST_AMC_VIDEO_ENC (encoder);
+ 
+   GST_DEBUG_OBJECT (self, "Handling frame");
+ 
++  if (self->started && self->eos_sent && self->input_state) {
++    GstVideoCodecState *state = gst_video_codec_state_ref (self->input_state);
++    gboolean restarted;
++
++    /* Encoders need not take frames again after the end of the stream, not even
++     * after a flush: configure the codec anew */
++    GST_DEBUG_OBJECT (self, "Starting the codec again");
++    self->color_format_info.width = 0;
++    restarted = gst_amc_video_enc_set_format (encoder, state);
++    gst_video_codec_state_unref (state);
++    if (!restarted) {
++      gst_video_codec_frame_unref (frame);
++      return GST_FLOW_ERROR;
++    }
++  }
++
+   if (!self->started) {
+     GST_ERROR_OBJECT (self, "Codec not started yet");
+     gst_video_codec_frame_unref (frame);
+@@ -1639,9 +1748,13 @@ again:
+   else if (!buf)
+     goto got_null_input_buffer;
+ 
++  buf_size = buf->size;
+   memset (&buffer_info, 0, sizeof (buffer_info));
+   buffer_info.offset = 0;
+-  buffer_info.size = MIN (self->color_format_info.frame_size, buf->size);
++  if (gst_amc_video_enc_layout_fits (self, buf_size))
++    buffer_info.size = self->color_format_info.frame_size;
++  else
++    buffer_info.size = MIN (self->color_format_info.frame_size, buf_size);
+   gst_amc_buffer_set_position_and_limit (buf, NULL, buffer_info.offset,
+       buffer_info.size);
+ 
+@@ -1724,7 +1837,7 @@ buffer_fill_error:
+     GST_ELEMENT_ERROR (self, RESOURCE, WRITE, (NULL),
+         ("Failed to write input into the amc buffer(write %dB to a %"
+             G_GSIZE_FORMAT "B buffer)", self->color_format_info.frame_size,
+-            buf->size));
++            buf_size));
+     gst_video_codec_frame_unref (frame);
+     return GST_FLOW_ERROR;
+   }
+@@ -1810,9 +1923,16 @@ gst_amc_video_enc_drain (GstAmcVideoEnc * self)
+ 
+       if (gst_amc_codec_queue_input_buffer (self->codec, idx, &buffer_info,
+               &err)) {
++        gint64 end = g_get_monotonic_time () + 5 * G_TIME_SPAN_SECOND;
++
+         GST_DEBUG_OBJECT (self, "Waiting until codec is drained");
+-        g_cond_wait (&self->drain_cond, &self->drain_lock);
+-        GST_DEBUG_OBJECT (self, "Drained codec");
++        self->eos_sent = TRUE;
++        while (self->draining
++            && g_cond_wait_until (&self->drain_cond, &self->drain_lock, end));
++        if (self->draining)
++          GST_WARNING_OBJECT (self, "The codec did not end its stream");
++        else
++          GST_DEBUG_OBJECT (self, "Drained codec");
+         ret = GST_FLOW_OK;
+       } else {
+         GST_ERROR_OBJECT (self, "Failed to queue input buffer");
+diff --git a/sys/androidmedia/gstamcvideoenc.h b/sys/androidmedia/gstamcvideoenc.h
+index 6965bce..b5c8bf2 100644
+--- a/sys/androidmedia/gstamcvideoenc.h
++++ b/sys/androidmedia/gstamcvideoenc.h
+@@ -83,6 +83,8 @@ struct _GstAmcVideoEnc
+   gboolean draining;
+   /* TRUE if the component is drained */
+   gboolean drained;
++  /* TRUE if the codec was told the end of the stream */
++  gboolean eos_sent;
+ 
+   GstFlowReturn downstream_flow_ret;
+ };
+diff --git a/sys/androidmedia/jni/gstamc-codec-jni.c b/sys/androidmedia/jni/gstamc-codec-jni.c
+index e255ed2..0921285 100644
+--- a/sys/androidmedia/jni/gstamc-codec-jni.c
++++ b/sys/androidmedia/jni/gstamc-codec-jni.c
+@@ -57,6 +57,7 @@ static struct
+   jmethodID get_output_buffers;
+   jmethodID get_output_buffer;
+   jmethodID get_output_format;
++  jmethodID get_input_format;
+   jmethodID queue_input_buffer;
+   jmethodID release;
+   jmethodID release_output_buffer;
+@@ -242,6 +243,9 @@ gst_amc_codec_jni_static_init (void)
+   media_codec.get_output_format =
+       (*env)->GetMethodID (env, media_codec.klass, "getOutputFormat",
+       "()Landroid/media/MediaFormat;");
++  media_codec.get_input_format =
++      (*env)->GetMethodID (env, media_codec.klass, "getInputFormat",
++      "()Landroid/media/MediaFormat;");
+   media_codec.queue_input_buffer =
+       (*env)->GetMethodID (env, media_codec.klass, "queueInputBuffer",
+       "(IIIJI)V");
+@@ -263,6 +267,7 @@ gst_amc_codec_jni_static_init (void)
+       !media_codec.get_input_buffers ||
+       !media_codec.get_output_buffers ||
+       !media_codec.get_output_format ||
++      !media_codec.get_input_format ||
+       !media_codec.queue_input_buffer ||
+       !media_codec.release ||
+       !media_codec.release_output_buffer ||
+@@ -632,6 +637,36 @@ done:
+   return ret;
+ }
+ 
++static GstAmcFormat *
++gst_amc_codec_jni_get_input_format (GstAmcCodec * codec, GError ** err)
++{
++  JNIEnv *env;
++  GstAmcFormat *ret = NULL;
++  jobject object = NULL;
++
++  g_return_val_if_fail (codec != NULL, NULL);
++
++  env = gst_amc_jni_get_env ();
++
++  if (!gst_amc_jni_call_object_method (env, err, codec->object,
++          media_codec.get_input_format, &object))
++    goto done;
++
++  ret = g_slice_new0 (GstAmcFormat);
++
++  ret->object = gst_amc_jni_object_make_global (env, object);
++  if (!ret->object) {
++    gst_amc_jni_set_error (env, err, GST_LIBRARY_ERROR,
++        GST_LIBRARY_ERROR_SETTINGS, "Failed to create global format reference");
++    g_slice_free (GstAmcFormat, ret);
++    ret = NULL;
++  }
++
++done:
++
++  return ret;
++}
++
+ static RealBuffer *
+ gst_amc_codec_jni_get_input_buffers (GstAmcCodec * codec,
+     gsize * n_buffers, GError ** err)
+@@ -1101,6 +1136,7 @@ GstAmcCodecVTable gst_amc_codec_jni_vtable = {
+ 
+   .configure = gst_amc_codec_jni_configure,
+   .get_output_format = gst_amc_codec_jni_get_output_format,
++  .get_input_format = gst_amc_codec_jni_get_input_format,
+ 
+   .start = gst_amc_codec_jni_start,
+   .stop = gst_amc_codec_jni_stop,
+diff --git a/sys/androidmedia/ndk/gstamc-codec-ndk.c b/sys/androidmedia/ndk/gstamc-codec-ndk.c
+index d8840a7..0248cd2 100644
+--- a/sys/androidmedia/ndk/gstamc-codec-ndk.c
++++ b/sys/androidmedia/ndk/gstamc-codec-ndk.c
+@@ -82,6 +82,7 @@ static struct
+       AMediaCodecBufferInfo * info, int64_t timeoutUs);
+ 
+   AMediaFormat *(*get_output_format) (AMediaCodec *);
++  AMediaFormat *(*get_input_format) (AMediaCodec *);
+ 
+     media_status_t (*release_output_buffer) (AMediaCodec *,
+       size_t idx, bool render);
+@@ -142,6 +143,8 @@ gst_amc_codec_ndk_static_init (void)
+   }
+ 
+   /* Optional. */
++  a_media_codec.get_input_format =
++      dlsym (a_media_codec.mediandk_handle, "AMediaCodec_getInputFormat");
+   a_media_codec.set_parameters =
+       dlsym (a_media_codec.mediandk_handle, "AMediaCodec_setParameters");
+ 
+@@ -281,6 +284,26 @@ gst_amc_codec_ndk_get_output_format (GstAmcCodec * codec, GError ** err)
+   return gst_amc_format_ndk_from_a_media_format (ndk_media_format);
+ }
+ 
++static GstAmcFormat *
++gst_amc_codec_ndk_get_input_format (GstAmcCodec * codec, GError ** err)
++{
++  AMediaFormat *ndk_media_format;
++
++  g_return_val_if_fail (codec != NULL, NULL);
++
++  if (!a_media_codec.get_input_format)
++    return NULL;
++
++  ndk_media_format = a_media_codec.get_input_format (codec->ndk_media_codec);
++  if (!ndk_media_format) {
++    g_set_error (err, GST_LIBRARY_ERROR, GST_LIBRARY_ERROR_FAILED,
++        "Failed to get input format");
++    return NULL;
++  }
++
++  return gst_amc_format_ndk_from_a_media_format (ndk_media_format);
++}
++
+ static gboolean
+ gst_amc_codec_ndk_start (GstAmcCodec * codec, GError ** err)
+ {
+@@ -469,8 +492,13 @@ gst_amc_codec_ndk_dequeue_input_buffer (GstAmcCodec * codec, gint64 timeoutUs,
+ 
+   ret = a_media_codec.dequeue_input_buffer (codec->ndk_media_codec, timeoutUs);
+ 
+-  /* AMediaCodec's error code is the same as Java's MediaCodec, thus no
+-   * translation is required. */
++  /* AMediaCodec's INFO_TRY_AGAIN_LATER is the same as Java's MediaCodec. All
++   * others are errors, for example when the codec's process has died */
++  if (ret < 0 && ret != INFO_TRY_AGAIN_LATER) {
++    g_set_error (err, GST_LIBRARY_ERROR, GST_LIBRARY_ERROR_FAILED,
++        "Failed to dequeue input buffer: %d", ret);
++    return G_MININT;
++  }
+ 
+   return ret;
+ }
+@@ -491,9 +519,14 @@ gst_amc_codec_ndk_dequeue_output_buffer (GstAmcCodec * codec,
+     return gst_amc_codec_ndk_dequeue_output_buffer (codec, info, timeoutUs,
+         err);
+   } else if (ret < 0) {
+-    /* AMediaCodec's error code is the same as Java's MediaCodec, thus no
+-     * translation is required. */
+-    return ret;
++    /* AMediaCodec's INFO codes are the same as Java's MediaCodec. All others
++     * are errors, for example when the codec's process has died */
++    if (ret == INFO_TRY_AGAIN_LATER || ret == INFO_OUTPUT_FORMAT_CHANGED)
++      return ret;
++
++    g_set_error (err, GST_LIBRARY_ERROR, GST_LIBRARY_ERROR_FAILED,
++        "Failed to dequeue output buffer: %d", ret);
++    return G_MININT;
+   }
+ 
+   info->flags = a_info.flags;
+@@ -560,6 +593,7 @@ GstAmcCodecVTable gst_amc_codec_ndk_vtable = {
+ 
+   .configure = gst_amc_codec_ndk_configure,
+   .get_output_format = gst_amc_codec_ndk_get_output_format,
++  .get_input_format = gst_amc_codec_ndk_get_input_format,
+ 
+   .start = gst_amc_codec_ndk_start,
+   .stop = gst_amc_codec_ndk_stop,
+-- 
+2.53.0
+
