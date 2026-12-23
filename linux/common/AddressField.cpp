@@ -57,8 +57,7 @@ void Window::goTyped(const std::string& text)
 
 void Browser::typedCommitted(Tab& tab)
 {
-    const char* uri = tab.fView ? webkit_web_view_get_uri(tab.fView) : nullptr;
-    const std::string url = uri ? uri : "";
+    const std::string url = tab.showsPage() ? tab.fUrl : std::string();
     // A warning in the page's place is not where the address led.
     if (tab.unrecorded() || url.empty() || (!tab.fSafetyToken.empty() && tab.fSafetyURL == url)) {
         fTypedRedirects.Closed(static_cast<int64_t>(tab.id()));

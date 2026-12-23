@@ -3917,8 +3917,11 @@ void BrowserWindow::updateToolbar()
     gtk_entry_set_progress_fraction(GTK_ENTRY(fAddress), loading ? std::max(0.1, tab->progress()) : 0);
     const char* security = nullptr;
     const char* securityTip = nullptr;
+    // Beside an address the person entered, nothing about the page before it.
+    if (tab && tab->entering())
+        ;
     // An onion site in a Tor window: end to end encrypted by tor, http or not.
-    if (tab && tab->isTor() && summit::tor::IsOnionURL(tab->url())) {
+    else if (tab && tab->isTor() && summit::tor::IsOnionURL(tab->url())) {
         security = "channel-secure-symbolic";
         securityTip = "Onion site: the connection is encrypted by Tor end to end";
     } else if (tab && g_str_has_prefix(tab->url().c_str(), "https:"))
@@ -3959,7 +3962,7 @@ void BrowserWindow::updateAddress(bool force)
     if (fEditingAddress && !force)
         return;
     Tab* tab = selectedTab();
-    std::string url = tab ? tab->url() : std::string();
+    std::string url = tab ? tab->addressShown() : std::string();
     if (url == "about:blank")
         url.clear();
     leaveSiteSearch();

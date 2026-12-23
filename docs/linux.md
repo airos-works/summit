@@ -1030,6 +1030,19 @@ the setting, gives it the keyboard and marks it for two seconds. `linux/gnome/Pr
 `linux/kde/PreferencesSearch.cpp` find the row by its text, so a row whose text changes needs its line in
 `src/core/SettingsIndex.cpp` changed too.
 
+## The address of a tab
+
+The address field follows the page that is shown. A tab has the address of the
+page last committed in it (`src/core/PageAddress.h`), and everything that asks
+for it gets that one: the field, the tab lists, the site's settings, the
+questions a page asks, bookmarks, sharing, the tools and `summit-cli`. Only an
+address the person entered shows in the field before its page does, without
+the lock of the page before it; when it is stopped, the page's returns. Loads
+Summit starts for a page (an https address in place of an http one, a cleaned
+link) count as the page's. In code, every load goes through
+`Browser::loadIn`, and `Tab::url()` is the address to use, not
+`webkit_web_view_get_uri`.
+
 ## The address field's memory and site search
 
 - An address that is open in the window is offered as its tab first; **Return goes to an open tab first** is in

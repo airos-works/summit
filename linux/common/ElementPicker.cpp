@@ -41,8 +41,7 @@ std::string RuleHost(const std::string& url)
 
 std::string CurrentURL(const Tab& tab)
 {
-    const char* current = tab.view() ? webkit_web_view_get_uri(tab.view()) : nullptr;
-    return current ? current : tab.url();
+    return tab.url();
 }
 
 } // namespace

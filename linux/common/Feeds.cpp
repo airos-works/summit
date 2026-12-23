@@ -85,8 +85,7 @@ std::string Host(const std::string& url)
 
 std::string CurrentURL(const Tab& tab)
 {
-    const char* current = tab.view() ? webkit_web_view_get_uri(tab.view()) : nullptr;
-    return current ? current : tab.url();
+    return tab.url();
 }
 
 bool HasScheme(const std::string& target, const char* scheme)

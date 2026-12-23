@@ -261,8 +261,7 @@ Tab& ResolveTab(Browser& browser, const std::string& id)
 
 std::string CurrentURL(const Tab& tab)
 {
-    const char* current = tab.view() ? webkit_web_view_get_uri(tab.view()) : nullptr;
-    return current ? current : tab.url();
+    return tab.url();
 }
 
 Json TabJson(const Window& window, const Tab& tab)

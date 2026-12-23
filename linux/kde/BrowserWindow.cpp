@@ -2930,7 +2930,7 @@ void BrowserWindow::updateAddress(bool force)
     if (m_editingAddress && !force)
         return;
     Tab* tab = selectedTab();
-    QString url = tab ? qt(tab->url()) : QString();
+    QString url = tab ? qt(tab->addressShown()) : QString();
     if (url == QLatin1String("about:blank"))
         url.clear();
     leaveSiteSearch();

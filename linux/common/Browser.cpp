@@ -2751,9 +2751,9 @@ void Browser::addFollowerScript(WebKitWebView* view)
                 Tab* follower = tiling.follower ? window->find(static_cast<uint64_t>(tiling.follower)) : nullptr;
                 if (!leader || !follower || !leader->view() || webkit_web_view_get_user_content_manager(leader->view()) != manager)
                     continue;
-                if (!page.empty() && webkit_web_view_get_uri(leader->view()) && page != webkit_web_view_get_uri(leader->view()))
+                if (!page.empty() && leader->showsPage() && page != leader->url())
                     continue;
-                self->navigate(*follower, url);
+                self->navigate(*follower, url, false);
                 return;
             }
         }
@@ -2761,9 +2761,9 @@ void Browser::addFollowerScript(WebKitWebView* view)
         // opens where it was clicked, as if follower mode were off.
         for (auto& window : self->windows())
             for (auto& tab : window->tabs())
-                if (tab->view() && webkit_web_view_get_user_content_manager(tab->view()) == manager && webkit_web_view_get_uri(tab->view())
-                    && page == webkit_web_view_get_uri(tab->view())) {
-                    self->navigate(*tab, url);
+                if (tab->view() && webkit_web_view_get_user_content_manager(tab->view()) == manager && tab->showsPage()
+                    && page == tab->url()) {
+                    self->navigate(*tab, url, false);
                     return;
                 }
     }), this);
@@ -2823,7 +2823,7 @@ void SeekMessage(WebKitUserContentManager* manager, JSCValue* value, Browser* br
         }
         // A popup can share its opener's manager. Only the selected watch
         // page can offer a retry, and the isolated script checks again at click.
-        if (!g_str_has_prefix(page, "https://www.youtube.com/watch?") || g_strcmp0(page, webkit_web_view_get_uri(tab->view())))
+        if (!g_str_has_prefix(page, "https://www.youtube.com/watch?") || page != tab->url())
             continue;
         delegate->actionNotice(kSeekNotice, { { "Reload at This Position", [id = tab->id()] {
             auto* current = Browser::shared().findTab(id);
@@ -3587,12 +3587,43 @@ std::string Browser::torPage(const Tab&) const
     return summit::tor::RenderTorPage(page);
 }
 
+void Browser::loadIn(Tab& tab, const std::string& url, const std::string& entered)
+{
+    const std::string target = url, shown = entered;
+    const char* uri = webkit_web_view_get_uri(tab.fView);
+    const std::string before = uri ? uri : "";
+    tab.fAddress.AppLoads(target);
+    webkit_web_view_load_uri(tab.fView, target.c_str());
+    // As the engine writes it, unless it holds the address back for now.
+    uri = webkit_web_view_get_uri(tab.fView);
+    tab.fAddress.AppLoads(uri && before != uri ? std::string(uri) : target);
+    if (!shown.empty())
+        tab.fAddress.Entered(shown);
+}
+
+// A step in the tab's back and forward list: the page's address stays until
+// the other page shows.
+template<typename Step> static void StepIn(summit::PageAddress& address, Step&& step)
+{
+    address.AppLoads();
+    step();
+}
+
+unsigned Browser::takeAddress(Tab& tab, const std::string& url)
+{
+    if (tab.fUrl == url)
+        return 0;
+    tab.fUrl = url;
+    applySiteMute(tab);
+    return AddressChanged;
+}
+
 void Browser::showTorPage(Tab& tab)
 {
     if (!tab.fView)
         return;
     tab.fUrl = kTorPageURL;
-    webkit_web_view_load_uri(tab.fView, kTorPageURL);
+    loadIn(tab, kTorPageURL);
 }
 
 void Browser::torLink(Tab& tab, const std::string& link)
@@ -3668,7 +3699,7 @@ Tab& Browser::openTab(Window& window, const std::string& url, bool select, uint6
     return tab;
 }
 
-void Browser::navigate(Tab& tab, const std::string& url)
+void Browser::navigate(Tab& tab, const std::string& url, bool entered)
 {
     if (url.empty())
         return;
@@ -3678,7 +3709,7 @@ void Browser::navigate(Tab& tab, const std::string& url)
     if (url == summit::privacytest::kPage) {
         const std::string start = privacyTestURL(tab);
         if (!start.empty()) {
-            navigate(tab, start);
+            navigate(tab, start, entered);
             return;
         }
     }
@@ -3701,14 +3732,17 @@ void Browser::navigate(Tab& tab, const std::string& url)
     bool extensionPage = !tab.isTor() && fExtensions && fExtensions->preparePage(url, false, 0, tab.fPrivate);
     if (extensionPage)
         fExtensions->preparePage(std::string());
-    tab.fUrl = url;
+    // The page's address stays the tab's until the next one shows.
+    const bool keepsPage = tab.fView && extensionPage == tab.fExtensionPage && tab.fAddress.HasPage();
+    if (!keepsPage)
+        tab.fUrl = url;
     if (tab.fState) {
         webkit_web_view_session_state_unref(tab.fState);
         tab.fState = nullptr;
     }
     tab.fBrowserNavigation = url;
     if (tab.fView && extensionPage == tab.fExtensionPage)
-        webkit_web_view_load_uri(tab.fView, url.c_str());
+        loadIn(tab, url, keepsPage && entered ? url : std::string());
     else if (tab.fView) {
         // An extension's page and a web page need pages made for them.
         destroyPage(tab, false);
@@ -4291,10 +4325,10 @@ void Browser::createPage(Tab& tab, WebKitWebView* related)
         webkit_web_view_session_state_unref(tab.fState);
         tab.fState = nullptr;
         if (auto* item = webkit_back_forward_list_get_current_item(webkit_web_view_get_back_forward_list(view)))
-            webkit_web_view_go_to_back_forward_list_item(view, item);
+            StepIn(tab.fAddress, [&] { webkit_web_view_go_to_back_forward_list_item(view, item); });
         else if (!tab.fUrl.empty()) {
             tab.fBrowserNavigation = tab.fUrl;
-            webkit_web_view_load_uri(view, tab.fUrl.c_str());
+            loadIn(tab, tab.fUrl);
         }
     } else if (tab.isTor() && !tab.fUrl.empty() && tab.fUrl != kTorPageURL && !torState().ready()
         && (!g_ascii_strncasecmp(tab.fUrl.c_str(), "http://", 7) || !g_ascii_strncasecmp(tab.fUrl.c_str(), "https://", 8))) {
@@ -4304,7 +4338,7 @@ void Browser::createPage(Tab& tab, WebKitWebView* related)
         showTorPage(tab);
     } else if (!tab.fUrl.empty() && tab.fUrl != "about:blank") {
         tab.fBrowserNavigation = tab.fUrl;
-        webkit_web_view_load_uri(view, tab.fUrl.c_str());
+        loadIn(tab, tab.fUrl);
     }
     tabsChanged();
 }
@@ -4350,6 +4384,7 @@ void Browser::destroyPage(Tab& tab, bool keepState)
     for (gulong id : tab.fSignals)
         g_signal_handler_disconnect(view, id);
     tab.fSignals.clear();
+    tab.fAddress = { };
     tab.fView = nullptr;
     tab.fLoading = false;
     webkit_web_view_try_close(view);
@@ -4860,13 +4895,13 @@ void Browser::stop(Tab& tab)
 void Browser::goBack(Tab& tab)
 {
     if (tab.fView && webkit_web_view_can_go_back(tab.fView))
-        webkit_web_view_go_back(tab.fView);
+        StepIn(tab.fAddress, [&] { webkit_web_view_go_back(tab.fView); });
 }
 
 void Browser::goForward(Tab& tab)
 {
     if (tab.fView && webkit_web_view_can_go_forward(tab.fView))
-        webkit_web_view_go_forward(tab.fView);
+        StepIn(tab.fAddress, [&] { webkit_web_view_go_forward(tab.fView); });
 }
 
 std::vector<Browser::HistoryEntry> Browser::historyEntries(const Tab& tab, bool back, int limit) const
@@ -4892,15 +4927,14 @@ void Browser::goToHistoryOffset(Tab& tab, int offset)
     if (!tab.fView || !offset)
         return;
     if (auto* item = webkit_back_forward_list_get_nth_item(webkit_web_view_get_back_forward_list(tab.fView), offset))
-        webkit_web_view_go_to_back_forward_list_item(tab.fView, item);
+        StepIn(tab.fAddress, [&] { webkit_web_view_go_to_back_forward_list_item(tab.fView, item); });
 }
 
 void Browser::applyZoom(Tab& tab)
 {
     if (!tab.fView)
         return;
-    const char* uri = webkit_web_view_get_uri(tab.fView);
-    const double text = fLook && !tab.isTor() ? fLook->textFactor(uri ? uri : tab.fUrl) : 1.0;
+    const double text = fLook && !tab.isTor() ? fLook->textFactor(tab.fUrl) : 1.0;
     // Page Tweaks' text size beside the page's zoom (#695), where the engine
     // has it; both are the text's with Zoom Text Only.
     static auto setTextZoom = reinterpret_cast<void (*)(WebKitWebView*, double)>(dlsym(RTLD_DEFAULT, "webkit_summit_web_view_set_text_zoom"));
@@ -4958,8 +4992,7 @@ void Browser::openExternal(Tab& tab, const std::string& url, bool userGesture, b
     }
     const std::string name = g_app_info_get_display_name(application) ?: scheme;
     g_object_unref(application);
-    const char* current = tab.view() ? webkit_web_view_get_uri(tab.view()) : nullptr;
-    const std::string origin = typed ? std::string() : summit::ProtocolOrigin(current ? current : "");
+    const std::string origin = typed || !tab.showsPage() ? std::string() : summit::ProtocolOrigin(tab.url());
     auto launch = [url, window = tab.window().id()] {
         g_app_info_launch_default_for_uri_async(url.c_str(), nullptr, nullptr, +[](GObject*, GAsyncResult* result, gpointer data) {
             std::unique_ptr<uint64_t> window(static_cast<uint64_t*>(data));
@@ -5040,11 +5073,12 @@ void Browser::setCapture(Tab& tab, Capture kind, WebKitMediaCaptureState state)
 }
 
 // The page's origin (scheme://host[:port]), as saved answers are keyed.
-static std::string PageOrigin(WebKitWebView* view)
+// Of the page that shows, not of one that loads.
+static std::string PageOrigin(const Tab& tab)
 {
     std::string origin;
-    if (const char* uri = webkit_web_view_get_uri(view)) {
-        if (GUri* parsed = g_uri_parse(uri, G_URI_FLAGS_NONE, nullptr)) {
+    if (tab.showsPage()) {
+        if (GUri* parsed = g_uri_parse(tab.url().c_str(), G_URI_FLAGS_NONE, nullptr)) {
             origin = std::string(g_uri_get_scheme(parsed)) + "://" + (g_uri_get_host(parsed) ? g_uri_get_host(parsed) : "");
             if (g_uri_get_port(parsed) > 0)
                 origin += ":" + std::to_string(g_uri_get_port(parsed));
@@ -5132,7 +5166,7 @@ static const char* const kCapturePermissions[] = { "camera", "microphone", "scre
 
 bool Browser::hasCaptureAnswers(const Tab& tab)
 {
-    const std::string origin = tab.fView ? PageOrigin(tab.fView) : std::string();
+    const std::string origin = tab.fView ? PageOrigin(tab) : std::string();
     if (origin.empty())
         return false;
     for (const char* permission : kCapturePermissions) {
@@ -5145,7 +5179,7 @@ bool Browser::hasCaptureAnswers(const Tab& tab)
 
 void Browser::forgetCaptureAnswers(const Tab& tab)
 {
-    const std::string origin = tab.fView ? PageOrigin(tab.fView) : std::string();
+    const std::string origin = tab.fView ? PageOrigin(tab) : std::string();
     if (origin.empty())
         return;
     for (const char* permission : kCapturePermissions)
@@ -6092,6 +6126,7 @@ bool Browser::applySitePolicies(Tab& tab, WebKitPolicyDecision* decision, const 
     // HTTPS-Only (#343): an http address of the site goes over https (a
     // redirect to one too); a form sent over http is not sent.
     if (auto secure = web ? httpsOnlyAddress(url) : std::nullopt) {
+        const std::string entered = tab.fAddress.DecidedEntered() ? tab.fAddress.EnteredAddress() : std::string();
         webkit_policy_decision_ignore(decision);
         if (method && strcmp(method, "GET")) {
             auto text = summit::DescribeLoadFailure(summit::LoadFailure::HttpsOnly, url, "");
@@ -6102,7 +6137,7 @@ bool Browser::applySitePolicies(Tab& tab, WebKitPolicyDecision* decision, const 
         tab.fHttpsOnlyURL = *secure;
         tab.fFilteredNavigation = *secure;
         tab.fFilteredUserStarted = false;
-        webkit_web_view_load_uri(tab.fView, secure->c_str());
+        loadIn(tab, *secure, entered);
         return true;
     }
     // Scripts: the page's settings before it loads (a page of Summit's own
@@ -6196,7 +6231,7 @@ void Browser::safetyLink(Tab& tab, const std::string& link)
         fHttpAllowedSites.insert(summit::CrossSiteCookieSite(url));
         g_message("Summit: https-only: http allowed for %s until quit", summit::CrossSiteCookieSite(url).c_str());
         tab.fBrowserNavigation = url;
-        webkit_web_view_load_uri(tab.fView, url.c_str());
+        loadIn(tab, url);
     } else if (action == "certificate" && certificate && !host.empty()) {
         // The certificate warning's Continue (#409): a normal window's choice
         // is kept for a week and applies to private windows too; a private
@@ -6207,7 +6242,7 @@ void Browser::safetyLink(Tab& tab, const std::string& link)
             webkit_network_session_allow_tls_certificate_for_host(session(tab), certificate.get(), host.c_str());
             fAllowedCertificates[2].insert(host + " " + sha256);
             tab.fBrowserNavigation = url;
-            webkit_web_view_load_uri(tab.fView, url.c_str());
+            loadIn(tab, url);
             return;
         }
         if (!tab.fPrivate) {
@@ -6233,17 +6268,17 @@ void Browser::safetyLink(Tab& tab, const std::string& link)
         }
         g_message("Summit: certificate accepted for %s", host.c_str());
         tab.fBrowserNavigation = url;
-        webkit_web_view_load_uri(tab.fView, url.c_str());
+        loadIn(tab, url);
     } else if (action == "vpn-continue" && !fNetworkPaused.empty()) {
         // The network lock (#419): loading goes on without the VPN.
         continueWithoutVpn();
         tab.fBrowserNavigation = url;
-        webkit_web_view_load_uri(tab.fView, url.c_str());
+        loadIn(tab, url);
     } else if (action == "tor" && !tab.fBlockedOnion.empty()) {
         // An onion site outside Tor windows (#331): it opens in a Tor window.
         openInTorWindow(std::exchange(tab.fBlockedOnion, std::string()));
         if (webkit_web_view_can_go_back(tab.fView))
-            webkit_web_view_go_back(tab.fView);
+            StepIn(tab.fAddress, [&] { webkit_web_view_go_back(tab.fView); });
     } else if (action == "otr-visit" && tab.fOtrPrompt == url) {
         // Off the record (#345): the page in a session of its own.
         startOffTheRecord(tab, url);
@@ -6254,7 +6289,7 @@ void Browser::safetyLink(Tab& tab, const std::string& link)
         if (auto host = WebHost(url); !host.empty())
             fOtrVisitedNormally.insert(host);
         tab.fBrowserNavigation = url;
-        webkit_web_view_load_uri(tab.fView, url.c_str());
+        loadIn(tab, url);
     } else if (action == "visit" && !blockedList.empty()) {
         // A page the filter lists block (#636): the site is not stopped
         // again, kept with the profile (a private window's until its
@@ -6262,17 +6297,17 @@ void Browser::safetyLink(Tab& tab, const std::string& link)
         summit::ContentBlockerService::Shared().SetPageAllowed(url, tab.unrecorded() || tab.isTor());
         g_message("Summit: content blocker: visiting %s anyway", url.c_str());
         tab.fBrowserNavigation = url;
-        webkit_web_view_load_uri(tab.fView, url.c_str());
+        loadIn(tab, url);
     } else if (action == "visit") {
         // Allowed until Summit quits, as on air/OS.
         fSafeBrowsing->allowURL(url);
         g_message("Summit: safe browsing: visiting %s anyway", url.c_str());
         tab.fBrowserNavigation = url;
-        webkit_web_view_load_uri(tab.fView, url.c_str());
+        loadIn(tab, url);
     } else if (webkit_web_view_can_go_back(tab.fView))
-        webkit_web_view_go_back(tab.fView);
+        StepIn(tab.fAddress, [&] { webkit_web_view_go_back(tab.fView); });
     else
-        webkit_web_view_load_uri(tab.fView, homeUrl().c_str());
+        loadIn(tab, homeUrl());
 }
 
 void Browser::certificateFailed(Tab& tab, const char* uri, GTlsCertificate* certificate, GTlsCertificateFlags errors)
@@ -6303,7 +6338,7 @@ void Browser::certificateFailed(Tab& tab, const char* uri, GTlsCertificate* cert
         webkit_network_session_allow_tls_certificate_for_host(session(tab), certificate, host.c_str());
         allowed.insert(host + " " + sha256);
         tab.fBrowserNavigation = url;
-        webkit_web_view_load_uri(tab.fView, url.c_str());
+        loadIn(tab, url);
         return;
     }
     auto text = summit::DescribeLoadFailure(summit::LoadFailure::Secure, url, "");
@@ -6439,7 +6474,7 @@ void Browser::handlePermission(Tab& tab, WebKitPermissionRequest* request)
     auto* network = static_cast<const char*>(g_object_get_data(G_OBJECT(request), "summit-network-permission"));
     auto* networkOrigin = static_cast<const char*>(g_object_get_data(G_OBJECT(request), "summit-network-origin"));
     if (network) {
-        if (tab.isTor() || !networkOrigin || !*networkOrigin || PageOrigin(view) != networkOrigin
+        if (tab.isTor() || !networkOrigin || !*networkOrigin || PageOrigin(tab) != networkOrigin
             || (strcmp(network, "local-network") && strcmp(network, "loopback-network"))) {
             webkit_permission_request_deny(request);
             return;
@@ -6486,7 +6521,7 @@ void Browser::handlePermission(Tab& tab, WebKitPermissionRequest* request)
         origin = std::string(webkit_website_data_access_permission_request_get_current_domain(access)) + " "
             + webkit_website_data_access_permission_request_get_requesting_domain(access);
     } else
-        origin = PageOrigin(view);
+        origin = PageOrigin(tab);
 
     // Saved answers (Profile::sitePermissions, as air/OS and Android keep
     // them); answers given for a time lapse (#344).
@@ -6552,7 +6587,7 @@ void Browser::handlePermission(Tab& tab, WebKitPermissionRequest* request)
         auto owned = std::move(*it);
         fPrompts.erase(it);
         if (g_object_get_data(G_OBJECT(owned->request), "summit-network-permission")
-            && PageOrigin(owned->tab->fView) != owned->origin) {
+            && PageOrigin(*owned->tab) != owned->origin) {
             // The page left while its question was up. Don't save an answer.
             allow = false;
             remember = false;
@@ -6723,6 +6758,8 @@ void Browser::configurePage(Tab& tab)
             // CNAME uncloaking's hosts are looked for once a load started (#484).
             summit::ContentBlockerService::Shared().PageLoadStarted();
             tab->fLoading = true;
+            if (const bool entered = tab->entering(); tab->fAddress.Started(), entered != tab->entering())
+                changes |= AddressChanged;
             browser.fPageTools->pageStarting(*tab);
             tab->fAwaitingHistoryTitle.clear();
             tab->fCrashed = false;
@@ -6740,21 +6777,28 @@ void Browser::configurePage(Tab& tab)
             changes |= CrashedChanged | ProtectionsChanged;
             break;
         case WEBKIT_LOAD_COMMITTED: {
+            // The page that shows from now on.
+            {
+                const bool entered = tab->entering();
+                const char* uri = webkit_web_view_get_uri(view);
+                changes |= browser.takeAddress(*tab, tab->fAddress.Committed(uri ? uri : ""));
+                if (entered != tab->entering())
+                    changes |= AddressChanged;
+            }
             // A form's answer (POST) is not unloaded by Energy Saver (#626):
             // loading it again would send the form again.
             tab->fPostPage = std::exchange(tab->fPostPending, false);
             // What the tab shows (website rules, #635: a tab that showed
             // nothing closes when a rule moves its page away).
-            if (const char* uri = webkit_web_view_get_uri(view))
-                tab->fCommittedPage = uri;
+            tab->fCommittedPage = tab->fUrl;
             // The last document's login form went with it.
             browser.fPasswords->pageChanged(*tab);
             browser.fAutoFill->pageChanged(*tab);
             browser.fPageTools->pageCommitted(*tab);
             // Another page than Safe Browsing's warning (or the off-the-record
             // prompt, under about:blank#off-the-record): its links are dead.
-            if (const char* uri = webkit_web_view_get_uri(view); !tab->fSafetyToken.empty()
-                && (!uri || (tab->fSafetyURL != uri && !(!tab->fOtrPrompt.empty() && !strcmp(uri, "about:blank#off-the-record"))))) {
+            if (!tab->fSafetyToken.empty() && tab->fSafetyURL != tab->fUrl
+                && !(!tab->fOtrPrompt.empty() && tab->fUrl == "about:blank#off-the-record")) {
                 tab->fSafetyToken.clear();
                 tab->fSafetyURL.clear();
                 tab->fSafetyList.clear();
@@ -6766,8 +6810,7 @@ void Browser::configurePage(Tab& tab)
             changes |= SecurityChanged;
             // The zoom remembered for the new page's site.
             if (!tab->fPrivate) {
-                const char* uri = webkit_web_view_get_uri(view);
-                auto zoom = browser.fProfile.siteZoom.find(summit::ZoomKey(uri ? uri : ""));
+                auto zoom = browser.fProfile.siteZoom.find(summit::ZoomKey(tab->fUrl));
                 double level = zoom != browser.fProfile.siteZoom.end() ? zoom->second : 1;
                 if (level != tab->fZoom) {
                     tab->fZoom = level;
@@ -6782,9 +6825,14 @@ void Browser::configurePage(Tab& tab)
         case WEBKIT_LOAD_FINISHED: {
             tab->fLoading = false;
             tab->fProgress = 1;
-            const char* uri = webkit_web_view_get_uri(view);
+            const bool entered = tab->entering();
+            // A load that ended before its page showed is no visit.
+            const bool showed = tab->fAddress.Ended();
+            if (entered != tab->entering())
+                changes |= AddressChanged;
+            const char* uri = tab->fUrl.c_str();
             // Not Safe Browsing's warning (#483) for a listed page.
-            if (!tab->unrecorded() && uri && g_str_has_prefix(uri, "http") && (tab->fSafetyToken.empty() || tab->fSafetyURL != uri)) {
+            if (showed && !tab->unrecorded() && g_str_has_prefix(uri, "http") && (tab->fSafetyToken.empty() || tab->fSafetyURL != uri)) {
                 summit::PageRecord page;
                 page.url = uri;
                 page.title = tab->fTitle;
@@ -6859,15 +6907,34 @@ void Browser::configurePage(Tab& tab)
             // A page that ended before it had loaded: web-process-terminated.
             if (tab->fCrashed && !webkit_back_forward_list_get_current_item(webkit_web_view_get_back_forward_list(view)))
                 return;
+            // Nor does a page that ended leave its tab without its address.
+            if (tab->showsPage())
+                return;
             if (!tab->fUrl.empty())
                 tab->fUrlBefore = tab->fUrl;
         }
-        tab->fUrl = uri ? uri : "";
-        Browser::shared().applySiteMute(*tab);
+        // The page's address, not that of a load that waits (PageAddress).
+        unsigned changes = HistoryChanged;
+        if (!uri || !*uri)
+            changes |= Browser::shared().takeAddress(*tab, {});
+        else if (auto page = tab->fAddress.Reported(tab->fUrl, uri, webkit_web_view_is_loading(view)))
+            changes |= Browser::shared().takeAddress(*tab, *page);
         tab->fCanGoBack = webkit_web_view_can_go_back(view);
         tab->fCanGoForward = webkit_web_view_can_go_forward(view);
-        Browser::shared().changed(*tab, AddressChanged | HistoryChanged);
+        Browser::shared().changed(*tab, changes);
         Browser::shared().saveSoon();
+    }));
+    connect("notify::is-loading", G_CALLBACK(+[](WebKitWebView* view, GParamSpec*, Tab* tab) {
+        if (webkit_web_view_is_loading(view))
+            return;
+        const bool entered = tab->entering();
+        tab->fAddress.Idle();
+        unsigned changes = entered ? AddressChanged : 0;
+        const char* uri = webkit_web_view_get_uri(view);
+        if (auto page = tab->fAddress.Reported(tab->fUrl, uri ? uri : "", false))
+            changes |= Browser::shared().takeAddress(*tab, *page);
+        if (changes)
+            Browser::shared().changed(*tab, changes);
     }));
     connect("notify::page-icons", G_CALLBACK(+[](WebKitWebView*, GParamSpec*, Tab* tab) {
         Browser::shared().updateIcon(*tab);
@@ -7141,7 +7208,7 @@ void Browser::configurePage(Tab& tab)
                     tab->fOnionPage.clear();
                     tab->fOnionAddress.clear();
                     webkit_policy_decision_ignore(decision);
-                    browser.navigate(*tab, *offer);
+                    browser.navigate(*tab, *offer, false);
                     return TRUE;
                 }
                 // Request-OTR: 1 (#345) on an https page of a normal tab: the
@@ -7170,6 +7237,9 @@ void Browser::configurePage(Tab& tab)
             const char* target = webkit_uri_request_get_uri(request);
             // Whether the page it commits is a form's answer (#626).
             if (auto* frame = webkit_navigation_action_get_target_frame_info(action); !frame || webkit_frame_info_is_main_frame(frame)) {
+                if (target)
+                    tab->fAddress.Decided(target, webkit_navigation_action_is_redirect(action),
+                        webkit_navigation_action_get_navigation_type(action) == WEBKIT_NAVIGATION_TYPE_BACK_FORWARD);
                 const char* method = webkit_uri_request_get_http_method(request);
                 tab->fPostPending = method && !g_ascii_strcasecmp(method, "POST");
             }
@@ -7267,10 +7337,11 @@ void Browser::configurePage(Tab& tab)
                     if (auto rewritten = Browser::shared().rewrittenAddress(replacement ? *replacement : std::string(target)))
                         replacement = std::move(rewritten);
                 if (replacement) {
+                    const std::string entered = tab->fAddress.DecidedEntered() ? tab->fAddress.EnteredAddress() : std::string();
                     webkit_policy_decision_ignore(decision);
                     tab->fFilteredNavigation = *replacement;
                     tab->fFilteredUserStarted = userStarted;
-                    webkit_web_view_load_uri(view, replacement->c_str());
+                    Browser::shared().loadIn(*tab, *replacement, entered);
                     return TRUE;
                 }
             }
@@ -7326,9 +7397,8 @@ void Browser::configurePage(Tab& tab)
                 // A pinned tab's plain click to another site (#632): the
                 // pinned page stays; the link in a preview, else in a tab
                 // after the pinned ones.
-                const char* current = webkit_web_view_get_uri(view);
-                if (tab->fPinned && !tab->fOtr && !Browser::keyboardModifiers(modifiers) && current
-                    && summit::LeavesPinnedSite(current, target)) {
+                if (tab->fPinned && !tab->fOtr && !Browser::keyboardModifiers(modifiers) && tab->showsPage()
+                    && summit::LeavesPinnedSite(tab->fUrl, target)) {
                     webkit_policy_decision_ignore(decision);
                     if (!window.previewLink(*tab, target)) {
                         Tab* lastPinned = nullptr;
@@ -7586,7 +7656,7 @@ std::optional<bool> Browser::siteAutoplay(const Tab& tab) const
     const auto list = fProfile.sitePermissions.find("autoplay");
     if (list == fProfile.sitePermissions.end() || !tab.fView)
         return std::nullopt;
-    const auto answer = list->second.find(PageOrigin(tab.fView));
+    const auto answer = list->second.find(PageOrigin(tab));
     return answer == list->second.end() ? std::nullopt : std::optional(answer->second);
 }
 
@@ -7594,13 +7664,13 @@ void Browser::setSiteAutoplay(Tab& tab, std::optional<bool> allowed)
 {
     if (!shieldEditable(tab) || !tab.fView)
         return;
-    const std::string origin = PageOrigin(tab.fView);
+    const std::string origin = PageOrigin(tab);
     if (!fProfile.SetSitePermission("autoplay", origin, allowed))
         return;
     saveSoon();
     for (auto& window : fWindows) {
         for (auto& other : window->tabs()) {
-            if (!other->unrecorded() && other->fView && PageOrigin(other->fView) == origin)
+            if (!other->unrecorded() && other->fView && PageOrigin(*other) == origin)
                 reload(*other);
         }
     }

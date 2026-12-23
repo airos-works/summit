@@ -98,8 +98,7 @@ bool IsBookmarksPage(const std::string& url)
 // Whether the tab shows the page (an address of it).
 bool Shows(const Tab& tab, const char* page)
 {
-    const char* current = tab.view() ? webkit_web_view_get_uri(tab.view()) : nullptr;
-    const std::string url = current ? current : tab.url();
+    const std::string& url = tab.url();
     return !strcmp(page, summit::kBookmarksPage) ? IsBookmarksPage(url) : url == page;
 }
 
@@ -347,16 +346,16 @@ bool Pages::pageLink(Tab& tab, const std::string& target)
         return false;
     // Only from the page the link belongs to (the page navigating is the
     // view's current one), with this run's token; anything else is ignored.
-    const char* source = tab.view() ? webkit_web_view_get_uri(tab.view()) : nullptr;
-    if (!source)
+    if (!tab.showsPage())
         return true;
+    const std::string& source = tab.url();
     if (bookmarks) {
         auto link = summit::ParseBookmarkPageLink(target);
         if (link && link->token == summit::BookmarkPageToken(fToken) && IsBookmarksPage(source))
             bookmarkLink(tab, *link);
     } else {
         auto link = summit::ParseReadingListPageLink(target);
-        if (link && link->token == fToken && !strcmp(source, summit::kReadingListPage))
+        if (link && link->token == fToken && !strcmp(source.c_str(), summit::kReadingListPage))
             readingListLink(tab, *link);
     }
     return true;

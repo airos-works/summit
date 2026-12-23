@@ -644,9 +644,6 @@ bool Browser::routeToContainer(Tab& tab, const std::string& url, bool redirect, 
                 window->closeTabs({ tab->fId });
             } else {
                 // The address field shows the tab's own page again.
-                if (tab->fView)
-                    if (const char* uri = webkit_web_view_get_uri(tab->fView))
-                        tab->fUrl = uri;
                 browser.changed(*tab, AddressChanged);
             }
             return;

@@ -155,8 +155,10 @@ void Downloads::track(WebKitDownload* download, bool isPrivate, bool isTor)
         item->record.url = item->record.requestURL = uri ? uri : "";
     }
     if (auto* view = webkit_download_get_web_view(download); view && !isPrivate) {
-        const char* page = webkit_web_view_get_uri(view);
-        item->referrer = page ? page : "";
+        for (auto& window : Browser::shared().windows())
+            for (auto& tab : window->tabs())
+                if (tab->view() == view && tab->showsPage())
+                    item->referrer = tab->url();
     }
     item->record.started = Now();
     item->sampleTime = NowMs();

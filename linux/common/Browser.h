@@ -54,6 +54,7 @@
 #include "common/Translation.h"
 #include "common/TorService.h"
 #include "core/EnergySaver.h"
+#include "core/PageAddress.h"
 #include "core/PageProtections.h"
 #include "core/Profile.h"
 #include "core/ProfileWriter.h"
@@ -158,7 +159,14 @@ public:
     // The page, or null while the tab has none (not yet shown, or discarded
     // to save memory: it loads again when shown).
     WebKitWebView* view() const { return fView; }
+    // The page the tab shows (the address it will load, while it has none).
     const std::string& url() const { return fUrl; }
+    // What the address field shows: that, or the address the person entered,
+    // until its page shows (core/PageAddress.h).
+    const std::string& addressShown() const { return entering() ? fAddress.EnteredAddress() : fUrl; }
+    // Whether it shows a page, whose address url() then is.
+    bool showsPage() const { return fView && fAddress.HasPage(); }
+    bool entering() const { return !fAddress.EnteredAddress().empty(); }
     const std::string& title() const { return fTitle; }
     // What lists of tabs show (#632): a pinned tab's own name (Edit Pin…),
     // else the title without its unread count (shown as a badge), else for
@@ -259,6 +267,7 @@ private:
     uint32_t fContainer = 0;
     WebKitWebView* fView = nullptr;
     std::string fUrl, fTitle, fHoveredLink;
+    summit::PageAddress fAddress;
     // Mute Site (#730): the site last looked up, and whether its sound is
     // off because of it.
     std::string fMuteSite;
@@ -334,7 +343,7 @@ private:
     // Reader" (#639) does not open it again when the tab comes back to it,
     // until another page.
     std::string fReaderAutoShown;
-    const std::string& restorableURL() const { return !fReaderURL.empty() && fUrl == fReaderURL ? fReaderSource : fUrl; }
+    const std::string& restorableURL() const { return !fReaderURL.empty() && fUrl == fReaderURL && !entering() ? fReaderSource : addressShown(); }
     bool fExtensionPage = false;
     bool fStoreOfferShown = false;
     std::string fStoreOfferDismissed;
@@ -1404,7 +1413,13 @@ public:
     void setOpener(Tab& tab, const Tab& opener) { tab.fOpenerId = opener.fId; }
     // Shows url in the tab exactly (no search, no keywords). An extension's
     // page gets a page made for that extension, a web page a normal page.
-    void navigate(Tab&, const std::string& url);
+    // entered: the person's own (typed, a bookmark, another application), which
+    // the address field shows at once; else for a page or an extension.
+    void navigate(Tab&, const std::string& url, bool entered = true);
+    // Every load of an address in a tab's page goes through this one.
+    void loadIn(Tab&, const std::string& url, const std::string& entered = {});
+    // The tab's address, once its page has another.
+    unsigned takeAddress(Tab&, const std::string& url);
     // The windows and tabs of the last session, for the interface to make
     // windows for (restoreSession setting), or an empty list.
     std::vector<summit::WindowSession> savedSession() const;

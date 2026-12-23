@@ -1278,7 +1278,7 @@ void Extensions::readerPageChanged(Tab& tab, bool finished)
         reportReader(tab, true, true);
         return;
     }
-    if (uri && (g_str_has_prefix(uri, "https://") || g_str_has_prefix(uri, "http://")))
+    if (tab.url().starts_with("https://") || tab.url().starts_with("http://"))
         evaluateReader(tab, false);
 }
 
@@ -1288,11 +1288,11 @@ void Extensions::toggleReader(Tab& tab, std::function<void(const std::string&)> 
         done("The page is not loaded.");
         return;
     }
-    const char* uri = webkit_web_view_get_uri(tab.view());
+    const char* uri = tab.showsPage() ? tab.url().c_str() : nullptr;
     if (uri && !tab.fReaderURL.empty() && tab.fReaderURL == uri) {
         // Back to the page the article came from.
         if (webkit_web_view_can_go_back(tab.view()))
-            webkit_web_view_go_back(tab.view());
+            fBrowser.goBack(tab);
         else
             fBrowser.navigate(tab, tab.fReaderSource);
         done({});
@@ -1307,8 +1307,7 @@ void Extensions::toggleReader(Tab& tab, std::function<void(const std::string&)> 
 
 void Extensions::readerAlways(Tab& tab)
 {
-    const char* uri = webkit_web_view_get_uri(tab.view());
-    const std::string url = uri ? uri : "";
+    const std::string url = tab.showsPage() ? tab.url() : std::string();
     if (tab.fReaderAutoShown != url)
         tab.fReaderAutoShown.clear();
     // Private and Tor tabs start from the defaults (#463), as air/OS.
@@ -1358,7 +1357,7 @@ void Extensions::evaluateReader(Tab& tab, bool extract, std::function<void(const
                 return;
             }
             g_autofree char* text = value && jsc_value_is_string(value) ? jsc_value_to_string(value) : nullptr;
-            const char* uri = webkit_web_view_get_uri(view);
+            const char* uri = tab->showsPage() ? tab->url().c_str() : nullptr;
             auto article = text && strlen(text) <= 4000000 ? json::parse(text, nullptr, false) : json();
             auto html = article.is_object() ? Text(article, "html") : std::string();
             if (!uri || html.empty() || html.size() > 3500000 || Text(article, "url") != uri) {
@@ -1371,7 +1370,7 @@ void Extensions::evaluateReader(Tab& tab, bool extract, std::function<void(const
             tab->fReaderAutoShown = uri;
             tab->fReaderURL = std::string("summit-reader://") + uuid + "/";
             tab->fReaderHTML = std::move(html);
-            webkit_web_view_load_uri(view, tab->fReaderURL.c_str());
+            Browser::shared().loadIn(*tab, tab->fReaderURL);
             request->done({});
         }, new Request { pageOf(tab), tab.fReaderGeneration, extract, std::move(done) });
 }
@@ -2806,7 +2805,7 @@ void Extensions::onEvent(const json& event)
                     fPopup->window->newTab(url, true);
                 closePopup();
             } else if (Tab* tab = tabForPage(page))
-                fBrowser.navigate(*tab, url);
+                fBrowser.navigate(*tab, url, false);
         }
     }
 }
@@ -2889,7 +2888,7 @@ void Extensions::browserCommand(const json& fields)
     }
     case command::NavigateTab:
         if (tab)
-            fBrowser.navigate(*tab, resolve(Text(fields, "url")));
+            fBrowser.navigate(*tab, resolve(Text(fields, "url")), false);
         respond(tab ? "B_OK" : "B_ENTRY_NOT_FOUND");
         return;
     case command::ReloadTab:
