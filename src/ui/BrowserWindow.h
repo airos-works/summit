@@ -641,6 +641,7 @@ private:
     void ProbeTranslation(Tab&, bool manual = false);
     void StartTranslation(Tab&, bool localOnly = false);
     void RestoreTranslation(Tab&);
+    void SettleTranslation(Tab&);
     void CancelTranslation(Tab&, bool invalidated = true);
     void PrepareTranslation(Tab&);
     void TranslationScript(Tab&, const char* action, const std::string& expression, bool library = false);

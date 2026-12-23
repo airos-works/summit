@@ -33,7 +33,7 @@ limits; the notice identifies a partial translation when a limit is reached.
 translated only in part, it takes the page's own text; opened on a translated
 page, it takes the translation. `settle()` in `document.js` decides by the text
 that is left, not by the notice, and gives the page its own text back first
-(Linux; Windows does so by the state of its notice). Back on the page, the
+(Linux and air/OS; Windows does so by the state of its notice). Back on the page, the
 translation is offered again.
 
 ## Automatic translation with Blend in (#521)

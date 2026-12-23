@@ -11713,6 +11713,7 @@ void BrowserWindow::ToggleReader()
     if (!tab->readerAvailable || !PrepareNavigation()) return;
     const auto& source = ReaderExtractScript();
     if (source.empty()) { fStatus->SetText("Reader mode resources are unavailable."); return; }
+    SettleTranslation(*tab);
     tab->readerRequest = ++fReaderRequest;
     tab->readerGeneration = tab->loadGeneration;
     tab->readerRequestURL = tab->url;
