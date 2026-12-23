@@ -1,6 +1,7 @@
 #include "PictureInPicture.h"
 #include "PageTools.h"
 #include "Script.h"
+#include "core/SyncVault.h"
 #include "ui/PageScripts.h"
 #include <WebKit/WKPageFullScreenClient.h>
 #include <WebKit/WKPage.h>
@@ -21,6 +22,43 @@ constexpr wchar_t kClass[] = L"SummitPictureInPicture";
 constexpr int kStrip = 34, kEdge = 4;
 constexpr UINT_PTR kPoll = 1;
 constexpr COLORREF kBack = RGB(24, 26, 28), kOver = RGB(58, 62, 66), kInk = RGB(240, 242, 243);
+
+// The window shows the page's full screen, which is no business of the page's:
+// YouTube leaves Picture in Picture when it goes full screen, and so closed
+// the window a moment after it opened. This runs in the page's own world, and
+// only while its video is out. The name of the event that ends it is a new one
+// each time; the last one ends what may be left of the time before.
+constexpr char kQuietScript[] = R"js(((name, last) => {
+    if (last) visualViewport.dispatchEvent(new Event(last, { cancelable: true }));
+    const real = Object.getOwnPropertyDescriptor(Document.prototype, 'fullscreenElement')?.get;
+    if (!real) return;
+    const old = [];
+    let leaving = false;
+    const restore = () => {
+        for (const [key, own] of old.splice(0)) Object.defineProperty(Document.prototype, key, own);
+        for (const type of types) window.removeEventListener(type, changed, true);
+        visualViewport.removeEventListener(name, leave);
+    };
+    const changed = (event) => {
+        event.stopImmediatePropagation();
+        if (leaving && !real.call(document)) setTimeout(restore);
+    };
+    const leave = (event) => {
+        if (event.cancelable) return restore();
+        leaving = true;
+        // The change may have been before.
+        setTimeout(() => { if (!real.call(document)) restore(); }, 2000);
+    };
+    const types = ['fullscreenchange', 'webkitfullscreenchange'];
+    for (const type of types) window.addEventListener(type, changed, true);
+    visualViewport.addEventListener(name, leave);
+    for (const [key, value] of Object.entries({ fullscreenElement: null, webkitFullscreenElement: null, webkitCurrentFullScreenElement: null, webkitIsFullScreen: false, fullscreen: false })) {
+        const own = Object.getOwnPropertyDescriptor(Document.prototype, key);
+        if (!own?.get || !own.configurable) continue;
+        old.push([key, own]);
+        Object.defineProperty(Document.prototype, key, { ...own, get() { return this === document ? value : own.get.call(this); } });
+    }
+}))js";
 
 bool validToken(const std::string& token)
 {
@@ -147,21 +185,43 @@ void PictureInPicture::enter(Tab& tab, const std::string& token, WKFrameInfoRef 
     // The answer to the script says the shape; the engine asks fullscreen().
     // The video itself is not the full screen element, as the engine would
     // then keep its own controls over it.
-    run(tab, "((v) => { if (!v) return '';" R"(
-        const old = v.style.cssText, had = v.getAttribute('popover');
-        const place = { position: 'fixed', display: 'block', visibility: 'visible', opacity: 1, inset: 0, width: '100vw', height: '100vh', 'min-width': 0, 'min-height': 0,
-            'max-width': 'none', 'max-height': 'none', margin: 0, padding: 0, border: 0, transform: 'none', 'object-fit': 'contain', background: 'black', 'border-radius': 0, 'z-index': 2147483647 };
+    const auto last = fQuietTab == tab.id ? fQuiet : std::string();
+    fQuietTab = tab.id;
+    fQuiet = "q" + sync::Hex(sync::RandomBytes(16));
+    const auto quiet = adopt(WKStringCreateWithUTF8CString((std::string(kQuietScript) + "('" + fQuiet + "', '" + last + "')").c_str()));
+    if (fFrame) WKPageEvaluateJavaScriptInFrame(tab.page, fFrame.get(), quiet.get(), nullptr, nullptr);
+    else WKPageEvaluateJavaScriptInMainFrame(tab.page, quiet.get(), nullptr, nullptr);
+    run(tab, "((v) => { const noisy = () => visualViewport.dispatchEvent(new Event('" + fQuiet + "')); if (!v) { noisy(); return ''; }" R"(
+        const had = v.getAttribute('popover'), root = v.getRootNode(), sheet = new CSSStyleSheet();
+        // A sheet and not the element's style: players write theirs again
+        // whenever the page changes its size, which would undo it.
+        sheet.replaceSync('video:popover-open:not(#a#b#c) { position: fixed !important; display: block !important;'
+            + 'visibility: visible !important; opacity: 1 !important; inset: 0 !important; width: 100vw !important; height: 100vh !important; min-width: 0 !important;'
+            + 'min-height: 0 !important; max-width: none !important; max-height: none !important; margin: 0 !important; padding: 0 !important; border: 0 !important;'
+            + 'transform: none !important; translate: none !important; scale: none !important; rotate: none !important; clip-path: none !important; filter: none !important;'
+            + 'transition: none !important; object-fit: contain !important; background: black !important; border-radius: 0 !important; z-index: 2147483647 !important }');
+        const page = new CSSStyleSheet();
+        page.replaceSync(':root, body { overflow: hidden !important }');
+        // Above everything, also out of a transformed or clipped player. Going
+        // full screen closes it, and so does a page that moves its player.
+        const raise = () => { try { if (!v.matches(':popover-open')) { v.setAttribute('popover', 'manual'); v.showPopover(); } } catch { } };
+        let raising = 0;
         document.documentElement.requestFullscreen().then(() => {
-            for (const [name, value] of Object.entries(place)) v.style.setProperty(name, String(value), 'important');
-            // Above everything, also out of a transformed or clipped player.
-            try { v.setAttribute('popover', 'manual'); v.showPopover(); } catch { }
+            if (globalThis.summitPicture?.video !== v) return;
+            root.adoptedStyleSheets.push(sheet);
+            document.adoptedStyleSheets.push(page);
+            raise();
+            raising = setInterval(raise, 200);
             v.dispatchEvent(new Event('enterpictureinpicture', { bubbles: true }));
-        }).catch(() => {});
+        }).catch(noisy);
         globalThis.summitPicture = { video: v, leave() {
             delete globalThis.summitPicture;
+            noisy();
+            clearInterval(raising);
             try { v.hidePopover(); } catch { }
             if (had === null) v.removeAttribute('popover'); else v.setAttribute('popover', had);
-            v.style.cssText = old;
+            root.adoptedStyleSheets = root.adoptedStyleSheets.filter((other) => other !== sheet);
+            document.adoptedStyleSheets = document.adoptedStyleSheets.filter((other) => other !== page);
             v.dispatchEvent(new Event('leavepictureinpicture', { bubbles: true }));
         } };
         return String(v.videoWidth / v.videoHeight || '');)" " })(document.querySelector('video[data-summit-pip=\"" + token + "\"]'))",

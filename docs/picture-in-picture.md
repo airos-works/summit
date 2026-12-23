@@ -162,6 +162,11 @@ a small window above all others. The tab shows a note instead, and a click on
 it brings the page back. So the rest of that page cannot be used while its
 video is out; other tabs can.
 
+The page is not told of that full screen: `fullscreenElement` stays empty and
+`fullscreenchange` does not reach it while its video is out. YouTube ends
+Picture in Picture when it goes full screen, and so closed the window at once.
+A page's script can still find this out, by the size of its window for one.
+
 The window has back and forward 10 seconds, play, mute, back to tab and
 close; Space, the arrow keys, M, Escape and Ctrl+W work in it, and Ctrl
 shortcuts of the browser go to the tab's window. It keeps the video's shape

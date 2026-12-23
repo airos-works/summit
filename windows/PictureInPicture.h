@@ -57,6 +57,9 @@ private:
     HFONT fIcons = nullptr;
     int64_t fTab = 0;
     Owned<WKFrameInfoRef> fFrame;
+    // The event that ends the page's quiet about its full screen, and its tab.
+    std::string fQuiet;
+    int64_t fQuietTab = 0;
     // Asked for; the page's answer comes as a request for full screen.
     ULONGLONG fAsked = 0;
     UINT_PTR fWait = 0;
