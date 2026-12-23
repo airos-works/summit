@@ -11,14 +11,19 @@ namespace summit::pagecapture {
 
 const char* const kMetricsScript = R"js((() => {
 const root = document.documentElement, body = document.body, page = document.scrollingElement || root;
-const width = Math.max(page.scrollWidth, root.clientWidth), height = Math.max(page.scrollHeight, root.clientHeight);
+// In a zoomed page the view is not a whole number of CSS pixels wide, and
+// clientWidth and innerHeight are: one more pixel would come out empty.
+const shown = globalThis.visualViewport, exact = (size, whole) => Math.abs(size - whole) < 1.5 ? size : whole;
+const viewWidth = exact(shown?.width * shown?.scale, root.clientWidth || innerWidth), viewHeight = exact(shown?.height * shown?.scale, innerHeight);
+const width = page.scrollWidth > Math.ceil(viewWidth) ? page.scrollWidth : viewWidth;
+const height = page.scrollHeight > Math.ceil(viewHeight) ? page.scrollHeight : Math.min(viewHeight, root.clientHeight || viewHeight);
 let inside = false;
 if (height <= innerHeight + 1 && body) {
   const middle = document.elementsFromPoint(innerWidth / 2, innerHeight / 2);
   inside = middle.some((element) => element !== root && element !== body && element.scrollHeight > element.clientHeight + 50
     && element.clientWidth * element.clientHeight > innerWidth * innerHeight * .4 && /auto|scroll/.test(getComputedStyle(element).overflowY));
 }
-return JSON.stringify({ width, height, viewWidth: root.clientWidth || innerWidth, viewHeight: innerHeight, left: scrollX, top: scrollY, inside });
+return JSON.stringify({ width, height, viewWidth, viewHeight, left: scrollX, top: scrollY, inside });
 })())js";
 
 const char* const kPrepareScript = R"js((() => {
