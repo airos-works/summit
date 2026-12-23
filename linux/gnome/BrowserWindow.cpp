@@ -5415,6 +5415,32 @@ bool BrowserWindow::showContextMenu(ContextMenuInfo& info)
         g_object_unref(part);
         return part;
     };
+    // The engine's items this menu has no match for: a misspelt word's, which
+    // come first as in other browsers, and Inspect Element at the end. The
+    // items themselves are kept: the engine empties its menu once the signal
+    // has been handled (WebKitWebView.cpp), and an emptied menu's items could
+    // not be chosen.
+    auto* chosen = g_ptr_array_new_with_free_func(g_object_unref);
+    g_object_set_data_full(G_OBJECT(fWindow), "summit-context-items", chosen, reinterpret_cast<GDestroyNotify>(g_ptr_array_unref));
+    auto engineItems = [&](WebKitContextMenuAction wanted, const char* label, guint most, GMenu* part) {
+        for (guint i = 0; info.menu && most && i < webkit_context_menu_get_n_items(info.menu); ++i) {
+            auto* item = webkit_context_menu_get_item_at_position(info.menu, i);
+            if (webkit_context_menu_item_get_stock_action(item) != wanted)
+                continue;
+            // A guess is its word (the item's title).
+            const char* title = webkit_context_menu_item_get_title(item);
+            GMenuItem* entry = g_menu_item_new(label ? label : title && *title ? title : "Spelling Suggestion", nullptr);
+            g_menu_item_set_action_and_target_value(entry, "win.context-item", g_variant_new_int32(chosen->len));
+            g_menu_append_item(part, entry);
+            g_object_unref(entry);
+            g_ptr_array_add(chosen, g_object_ref(item));
+            --most;
+        }
+    };
+    engineItems(WEBKIT_CONTEXT_MENU_ACTION_SPELLING_GUESS, nullptr, 5, section());
+    auto* spelling = section();
+    engineItems(WEBKIT_CONTEXT_MENU_ACTION_IGNORE_SPELLING, "Ignore Spelling", 1, spelling);
+    engineItems(WEBKIT_CONTEXT_MENU_ACTION_LEARN_SPELLING, "Add to Dictionary", 1, spelling);
     if (!info.linkUrl.empty()) {
         auto* part = section();
         AppendItem(part, "Open Link in New Tab", "win.open-new-tab", info.linkUrl);
@@ -5423,27 +5449,39 @@ bool BrowserWindow::showContextMenu(ContextMenuInfo& info)
             "win.open-new-window", info.linkUrl);
         if (!fModel->isPrivate())
             AppendItem(part, "Open Link in New Private Window", "win.open-private-window", info.linkUrl);
+        // The other places, one level down: windows, tiles, containers.
+        auto* places = g_menu_new();
+        auto placesSection = [places] {
+            auto* group = g_menu_new();
+            g_menu_append_section(places, nullptr, G_MENU_MODEL(group));
+            g_object_unref(group);
+            return group;
+        };
+        auto* windows = placesSection();
         if (!fModel->isTor() && fModel->webApp().empty())
-            AppendItem(part, "Open Link in Small Window", "win.open-small-window", info.linkUrl);
+            AppendItem(windows, "Small Window", "win.open-small-window", info.linkUrl);
+        if (!fModel->isTor() && (g_str_has_prefix(info.linkUrl.c_str(), "http://") || g_str_has_prefix(info.linkUrl.c_str(), "https://")))
+            AppendItem(windows, "New Tor Window", "win.open-tor-window", info.linkUrl);
+        auto* tiles = placesSection();
+        AppendItem(tiles, "Tiled Tab", "win.open-link-tiled", info.linkUrl);
+        AppendItem(tiles, "Tiled Follower Tab", "win.open-link-follower", info.linkUrl);
         // Containers (#528): not offered in private and Tor windows, which have none.
-        if (!fModel->isPrivate() && fModel->webApp().empty())
-            AppendItem(part, "Open Link in New Temporary Container", "win.open-container-tab", "t " + info.linkUrl);
-        if (!fModel->isPrivate() && !browser().containers().empty()) {
-            auto* containers = g_menu_new();
+        if (!fModel->isPrivate()) {
+            auto* containers = placesSection();
+            if (fModel->webApp().empty())
+                AppendItem(containers, "New Temporary Container", "win.open-container-tab", "t " + info.linkUrl);
             for (const auto& container : browser().containers())
                 AppendItem(containers, container.name.c_str(), "win.open-container-tab", std::to_string(container.id) + " " + info.linkUrl);
-            g_menu_append_submenu(part, "Open Link in New Container Tab", G_MENU_MODEL(containers));
-            g_object_unref(containers);
         }
-        AppendItem(part, "Open Link in Tiled Tab", "win.open-link-tiled", info.linkUrl);
-        AppendItem(part, "Open Link in Tiled Follower Tab", "win.open-link-follower", info.linkUrl);
+        g_menu_append_submenu(part, "Open Link in", G_MENU_MODEL(places));
+        g_object_unref(places);
         // Link preview (#645), for the selected tab's links.
         if (info.tab == selectedTab() && !fModel->preview() && !summit::WebActionURL(info.linkUrl).empty())
             AppendItem(part, "Preview Link", "win.preview-link", info.linkUrl);
-        if (!fModel->isTor() && (g_str_has_prefix(info.linkUrl.c_str(), "http://") || g_str_has_prefix(info.linkUrl.c_str(), "https://")))
-            AppendItem(part, "Open Link in New Tor Window", "win.open-tor-window", info.linkUrl);
+        part = section();
         AppendItem(part, "Download Linked File", "win.download", info.linkUrl);
         AppendItem(part, "Save Linked File As…", "win.save-link-as", info.linkUrl);
+        part = section();
         // As every copied address (#822), and the other one of the two where
         // they differ: with its tracking parameters, or without (#324).
         const auto copied = browser().copiedAddress(info.linkUrl, fModel->isPrivate());
@@ -5566,36 +5604,7 @@ bool BrowserWindow::showContextMenu(ContextMenuInfo& info)
         snprintf(point, sizeof(point), "%.1f,%.1f", info.x, info.y);
         AppendItem(section(), "Block Element…", "win.block-element", point);
     }
-    // The engine's items the menu above has no match for (spelling guesses,
-    // Inspect Element, ...).
-    if (info.menu) {
-        auto* part = section();
-        // The items themselves: the engine empties its menu once the signal
-        // has been handled (WebKitWebView.cpp), and an emptied menu's items
-        // could not be chosen.
-        auto* chosen = g_ptr_array_new_with_free_func(g_object_unref);
-        for (guint i = 0; i < webkit_context_menu_get_n_items(info.menu); ++i) {
-            auto* item = webkit_context_menu_get_item_at_position(info.menu, i);
-            auto action = webkit_context_menu_item_get_stock_action(item);
-            bool wanted = action == WEBKIT_CONTEXT_MENU_ACTION_INSPECT_ELEMENT || action == WEBKIT_CONTEXT_MENU_ACTION_SPELLING_GUESS
-                || action == WEBKIT_CONTEXT_MENU_ACTION_IGNORE_SPELLING || action == WEBKIT_CONTEXT_MENU_ACTION_LEARN_SPELLING;
-            if (!wanted)
-                continue;
-            // A guess is its word (the item's title); the others as air/OS
-            // names them.
-            const char* title = webkit_context_menu_item_get_title(item);
-            const char* label = action == WEBKIT_CONTEXT_MENU_ACTION_INSPECT_ELEMENT ? "Inspect Element"
-                : action == WEBKIT_CONTEXT_MENU_ACTION_IGNORE_SPELLING ? "Ignore Spelling"
-                : action == WEBKIT_CONTEXT_MENU_ACTION_LEARN_SPELLING ? "Add to Dictionary"
-                : title && *title ? title : "Spelling Suggestion";
-            GMenuItem* entry = g_menu_item_new(label, nullptr);
-            g_menu_item_set_action_and_target_value(entry, "win.context-item", g_variant_new_int32(chosen->len));
-            g_menu_append_item(part, entry);
-            g_object_unref(entry);
-            g_ptr_array_add(chosen, g_object_ref(item));
-        }
-        g_object_set_data_full(G_OBJECT(fWindow), "summit-context-items", chosen, reinterpret_cast<GDestroyNotify>(g_ptr_array_unref));
-    }
+    engineItems(WEBKIT_CONTEXT_MENU_ACTION_INSPECT_ELEMENT, "Inspect Element", 1, section());
     if (!info.extensionMenus.empty())
         AppendExtensionMenus(section(), info.extensionMenus);
     double x, y;

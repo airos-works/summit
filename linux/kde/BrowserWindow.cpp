@@ -5447,40 +5447,42 @@ bool BrowserWindow::showContextMenu(ContextMenuInfo& info)
         });
         if (open.contains(QLatin1String("Link")))
         {
-            // Containers (#528): not offered in private and Tor windows, which have none.
-            if (!m_model->isPrivate() && m_model->webApp().empty())
-                menu->addAction(QStringLiteral("Open Link in New Temporary Container"), this, [this, address] {
-                    browser().openInContainer(*m_model, summit::kNewTabsTemporary, address.toStdString(), selectedTab(), false);
-                });
-            if (!m_model->isPrivate() && !browser().containers().empty()) {
-                auto* containers = menu->addMenu(QStringLiteral("Open Link in New Container Tab"));
-                for (const auto& container : browser().containers()) {
-                    const uint32_t id = container.id;
-                    containers->addAction(qt(container.name), this, [this, address, id] {
-                        m_model->newTab(address.toStdString(), false, selectedTab(), 0, id);
-                    });
-                }
-            }
             // A private window's links open in private windows.
             menu->addAction(m_model->isTor() ? QStringLiteral("Open Link in New Tor Window")
                     : m_model->isPrivate() ? QStringLiteral("Open Link in New Private Window") : QStringLiteral("Open Link in New Window"),
                 this, [this, address] { openInNewWindow(address); });
             if (!m_model->isPrivate())
                 menu->addAction(QStringLiteral("Open Link in New Private Window"), this, [address] { browser().openInPrivateWindow(address.toStdString()); });
+            // The other places, one level down: windows, tiles, containers.
+            auto* places = menu->addMenu(QStringLiteral("Open Link in"));
             if (!m_model->isTor() && m_model->webApp().empty())
-                menu->addAction(QStringLiteral("Open Link in Small Window"), this, [this, address] {
+                places->addAction(QStringLiteral("Small Window"), this, [this, address] {
                     auto* source = selectedTab();
                     browser().openSmallWindow(address.toStdString(), m_model->isPrivate(), source ? source->container() : 0);
                 });
             if (!m_model->isTor() && (address.startsWith(QLatin1String("http://")) || address.startsWith(QLatin1String("https://"))))
-                menu->addAction(QStringLiteral("Open Link in New Tor Window"), this, [address] { browser().openInTorWindow(address.toStdString()); });
+                places->addAction(QStringLiteral("New Tor Window"), this, [address] { browser().openInTorWindow(address.toStdString()); });
+            places->addSeparator();
             // Tab tiling (#336).
             for (bool follower : { false, true }) {
-                menu->addAction(follower ? QStringLiteral("Open Link in Tiled Follower Tab") : QStringLiteral("Open Link in Tiled Tab"), this,
-                    [this, address, follower] {
-                        if (auto* tab = selectedTab())
-                            tileWithMessage(m_model->openTiled(*tab, address.toStdString(), follower));
+                places->addAction(follower ? QStringLiteral("Tiled Follower Tab") : QStringLiteral("Tiled Tab"), this, [this, address, follower] {
+                    if (auto* tab = selectedTab())
+                        tileWithMessage(m_model->openTiled(*tab, address.toStdString(), follower));
+                });
+            }
+            // Containers (#528): not offered in private and Tor windows, which have none.
+            if (!m_model->isPrivate()) {
+                places->addSeparator();
+                if (m_model->webApp().empty())
+                    places->addAction(QStringLiteral("New Temporary Container"), this, [this, address] {
+                        browser().openInContainer(*m_model, summit::kNewTabsTemporary, address.toStdString(), selectedTab(), false);
                     });
+                for (const auto& container : browser().containers()) {
+                    const uint32_t id = container.id;
+                    places->addAction(qt(container.name), this, [this, address, id] {
+                        m_model->newTab(address.toStdString(), false, selectedTab(), 0, id);
+                    });
+                }
             }
             // Link preview (#645), for the selected tab's links.
             if (info.tab == selectedTab() && !m_model->preview() && !summit::WebActionURL(address.toStdString()).empty())
@@ -5489,6 +5491,9 @@ bool BrowserWindow::showContextMenu(ContextMenuInfo& info)
                         showNotice(QStringLiteral("This link cannot be previewed here."));
                 });
         }
+        const bool link = open.contains(QLatin1String("Link"));
+        if (link)
+            menu->addSeparator();
         // As air/OS's: Save … As… asks where; the download goes to Downloads.
         if (!address.startsWith(QLatin1String("blob:")))
             menu->addAction(saveAs, this, [this, url] {
@@ -5500,9 +5505,10 @@ bool BrowserWindow::showContextMenu(ContextMenuInfo& info)
                 browser().noteUserGesture();
                 webkit_web_view_download_uri(view, address.toUtf8().constData());
             });
+        if (link)
+            menu->addSeparator();
         // A link as every copied address (#822), and the other one of the two
         // where they differ: with its tracking parameters, or without (#324).
-        const bool link = open.contains(QLatin1String("Link"));
         const QString copied = link ? qt(browser().copiedAddress(url, m_model->isPrivate())) : address;
         menu->addAction(copy, this, [copied] { QGuiApplication::clipboard()->setText(copied); });
         if (link) {
@@ -5528,6 +5534,33 @@ bool BrowserWindow::showContextMenu(ContextMenuInfo& info)
         }
         menu->addSeparator();
     };
+    // The engine's items this menu has no match for: a misspelt word's, which
+    // come first as in other browsers, and Inspect Element at the end. The
+    // items themselves are kept: the engine empties its menu (and lets go of
+    // its items) once the signal has been handled (WebKitWebView.cpp).
+    auto engineItems = [&](WebKitContextMenuAction wanted, const QString& label, int most) {
+        for (guint i = 0; info.menu && most && i < webkit_context_menu_get_n_items(info.menu); ++i) {
+            auto* item = webkit_context_menu_get_item_at_position(info.menu, i);
+            if (webkit_context_menu_item_get_stock_action(item) != wanted)
+                continue;
+            // A guess is its word (the item's title).
+            const char* title = webkit_context_menu_item_get_title(item);
+            g_object_ref(item);
+            connect(menu, &QObject::destroyed, [item] { g_object_unref(item); });
+            menu->addAction(!label.isEmpty() ? label
+                    : title && *title ? QString::fromUtf8(title).replace(QLatin1Char('&'), QStringLiteral("&&")) : QStringLiteral("Spelling Suggestion"),
+                this, [item] {
+                    if (GAction* gaction = webkit_context_menu_item_get_gaction(item))
+                        g_action_activate(gaction, webkit_context_menu_item_get_gaction_target(item));
+                });
+            --most;
+        }
+    };
+    engineItems(WEBKIT_CONTEXT_MENU_ACTION_SPELLING_GUESS, QString(), 5);
+    menu->addSeparator();
+    engineItems(WEBKIT_CONTEXT_MENU_ACTION_IGNORE_SPELLING, QStringLiteral("Ignore Spelling"), 1);
+    engineItems(WEBKIT_CONTEXT_MENU_ACTION_LEARN_SPELLING, QStringLiteral("Add to Dictionary"), 1);
+    menu->addSeparator();
     if (!info.linkUrl.empty())
         addUrlActions(info.linkUrl, QStringLiteral("Open Link in New Tab"), QStringLiteral("Download Linked File"), QStringLiteral("Copy Link"),
             QStringLiteral("Save Linked File As…"));
@@ -5663,32 +5696,7 @@ bool BrowserWindow::showContextMenu(ContextMenuInfo& info)
         });
         menu->addSeparator();
     }
-    // The engine's items without a match above (Inspect Element, spelling).
-    // The items themselves are kept: the engine empties its menu (and lets go
-    // of its items) once the signal has been handled (WebKitWebView.cpp).
-    if (info.menu) {
-        WebKitContextMenu* engineMenu = info.menu;
-        for (guint i = 0; i < webkit_context_menu_get_n_items(engineMenu); ++i) {
-            auto* item = webkit_context_menu_get_item_at_position(engineMenu, i);
-            auto action = webkit_context_menu_item_get_stock_action(item);
-            if (action != WEBKIT_CONTEXT_MENU_ACTION_INSPECT_ELEMENT && action != WEBKIT_CONTEXT_MENU_ACTION_SPELLING_GUESS
-                && action != WEBKIT_CONTEXT_MENU_ACTION_IGNORE_SPELLING && action != WEBKIT_CONTEXT_MENU_ACTION_LEARN_SPELLING)
-                continue;
-            // A guess is its word (the item's title); the others as air/OS
-            // names them.
-            const char* title = webkit_context_menu_item_get_title(item);
-            QString label = action == WEBKIT_CONTEXT_MENU_ACTION_INSPECT_ELEMENT ? QStringLiteral("Inspect Element")
-                : action == WEBKIT_CONTEXT_MENU_ACTION_IGNORE_SPELLING ? QStringLiteral("Ignore Spelling")
-                : action == WEBKIT_CONTEXT_MENU_ACTION_LEARN_SPELLING ? QStringLiteral("Add to Dictionary")
-                : title && *title ? QString::fromUtf8(title).replace(QLatin1Char('&'), QStringLiteral("&&")) : QStringLiteral("Spelling Suggestion");
-            g_object_ref(item);
-            connect(menu, &QObject::destroyed, [item] { g_object_unref(item); });
-            menu->addAction(label, this, [item] {
-                if (GAction* gaction = webkit_context_menu_item_get_gaction(item))
-                    g_action_activate(gaction, webkit_context_menu_item_get_gaction_target(item));
-            });
-        }
-    }
+    engineItems(WEBKIT_CONTEXT_MENU_ACTION_INSPECT_ELEMENT, QStringLiteral("Inspect Element"), 1);
     if (!info.extensionMenus.empty()) {
         menu->addSeparator();
         addExtensionMenus(menu, info.extensionMenus);

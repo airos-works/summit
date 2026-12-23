@@ -311,7 +311,8 @@ menu (Shift+Alt+N). It opens a Tor window with the same page, session rules
 and engine path as Android's Tor tabs. The window has a purple header and a
 "Tor" badge, and its title ends in "Private with Tor". **New Tor Connection
 for This Site** (Ctrl+Shift+U) is in the window's menu. A link's context menu
-in other windows has **Open Link in New Tor Window**, and an onion address
+in other windows has **Open Link in New Tor Window** (Linux: **Open Link in ▸
+New Tor Window**), and an onion address
 there shows **Open in a Tor Window**.
 
 - **tor is the system's.** Summit runs the distribution's tor program

@@ -40,7 +40,7 @@ entry in the strip until they are separated.
   below the left one of two side-by-side tiles, the tab goes under it and
   the right one keeps the whole height. A tile dragged onto another edge of
   its own tiling moves there.
-- **Link menu › Open Link in Tiled Tab** opens the link in a new tab to the
+- **Link menu › Open Link in Tiled Tab** (Linux: **Open Link in ▸**) opens the link in a new tab to the
   right of the page; **Open Link in Tiled Follower Tab** does too and turns
   on follower mode.
 

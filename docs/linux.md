@@ -462,8 +462,8 @@ certificate exceptions and bounce tracking protection.
   workers, caches), the HTTP cache and HSTS. A new profile has Firefox's four
   containers (Personal, Work, Banking, Shopping).
   - **Opening tabs in one.** GNOME's main menu and KDE's File menu have **New
-    Container Tab ▸**, and a link's menu has **Open Link in New Container
-    Tab ▸**.
+    Container Tab ▸**, and a link's menu has the containers under
+    **Open Link in ▸**.
   - **What stays in the container.** Links, pop-ups, Open Link in New Tab,
     Duplicate Tab and tiled tabs stay in the page's container, and the
     session restores each tab into its container.
@@ -475,7 +475,7 @@ certificate exceptions and bounce tracking protection.
   - **Temporary containers** (#634, as air/OS's): **New Temporary
     Container** in New Container Tab ▸, the + button's right-click menu
     (which also has New Tab Without Container, the containers and Manage
-    Containers…), a link's **Open Link in New Temporary Container** and the
+    Containers…), a link's **Open Link in ▸ New Temporary Container** and the
     tab menu's **Reopen in ▸**. Each gets a new container with a random name
     and colour; it and its data go a few seconds after its last tab and the
     closed tabs that remember it are gone (closed tabs keep it two minutes).
@@ -761,10 +761,13 @@ they carry the run's random token and come from the page itself.
   DOM `contextmenu` event, just before the engine's context-menu signal.
   Test: `kit/ui/steps/search-sel.txt` (GNOME) and `kde-extras.txt`.
 - **The page's context menu**, as air/OS's: a link's has Open Link in New
-  Private Window (a private window's "New Window" item already is one),
+  Private Window (a private window's "New Window" item already is one), Open
+  Link in ▸ (a small or Tor window, a tiled tab, the containers),
   Bookmark Link (titled with the link's text, in Other Bookmarks) and Add
   Link to Reading List (its offline copy is saved when it is first opened
-  from the list); a text field's has Undo and Redo; the page's own has Stop
+  from the list); a text field's has Undo and Redo, and above
+  them, on a misspelt word, up to five corrections, Ignore Spelling and Add to
+  Dictionary; the page's own has Stop
   while it loads, Bookmark This Page (or Remove Bookmark), Add to Reading
   List, Copy Page Address, Copy Clean Link (or Copy Original Address, #822), Select All, Save Page As… and
   Print…. Tests: `kit/ui/steps/ctxmenu.txt`, `ctxmenu-kde.txt`.
@@ -1404,7 +1407,7 @@ not in the GNOME and KDE strips yet.
     Previous Tab, Untile, Side by Side, Stacked, Grid, Next Tile, Previous
     Tile and Follower Mode.
   - Ctrl+Alt+] and Ctrl+Alt+[ move between tiles.
-  - The link menu has **Open Link in Tiled Tab** and **Open Link in Tiled
+  - The link menu's **Open Link in ▸** has **Tiled Tab** and **Tiled
     Follower Tab**.
 - **Focus.** The selected tab is the focused tile, with a ring in the
   accent colour, and the toolbar follows it. A press in another tile focuses
