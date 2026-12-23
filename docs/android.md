@@ -1877,7 +1877,11 @@ Measured on 30 November 2026:
   again, and repaints and commits every layer before the next frame
   (`USE(SUMMIT) && !USE(TEXTURE_MAPPER)`: WPE on Android and Linux; air/OS's
   TextureMapper compositor has its own). `SUMMIT_TEST_CONTEXT_LOSS_AFTER_FRAMES=N`
-  marks the compositor's share group lost at its Nth frame. A new context
+  marks the compositor's share group lost at its Nth frame.
+  `SUMMIT_TEST_CONTEXT_LOSS_MODE=refuse-once` beside it lets the first try for
+  a new context fail, as while a driver still resets: the next try, 200 ms
+  later, starts from the layers' whole state, without the updates the page
+  committed meanwhile. A new context
   was ready 9-31 ms after the loss was found on the emulator, 5-12 ms on
   the Find N2 (Adreno); a
   canvas animated on timers, rAF, a CSS animation, a composited and a
