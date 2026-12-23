@@ -7,6 +7,9 @@ and Haiku's look, a compact toolbar, a multiprocess engine that renders on
 the GPU, and Chrome and Firefox extensions. The same engine and browser also
 run on **Linux** (GNOME and KDE) and **Windows** (x64).
 
+Summit is free, open source software, created and maintained by
+**Justin Gasper** ([@jmgasper](https://github.com/jmgasper)).
+
 **Development preview.** Summit is used every day on air/OS desktops,
 laptops and ARM boards, and its web-platform scores are close to Safari's
 (see [Compatibility and performance](#compatibility-and-performance)), but
