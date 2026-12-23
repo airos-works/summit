@@ -59,6 +59,8 @@ public:
     void show(uint64_t id, HWND owner);
     void remove(uint64_t id);
     void clear(); // those that are not running
+    // As clear(), and those that are running are not kept for the next start.
+    void clearForQuit();
 
     // The last window closed: ends the message loop once the downloads stopped.
     void quit();

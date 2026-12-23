@@ -1,0 +1,68 @@
+#include "core/QuitClearing.h"
+#include <cstdlib>
+#include <iostream>
+
+using namespace summit;
+using quitclearing::Note;
+#define CHECK(x) do { if (!(x)) { std::cerr << __FILE__ << ':' << __LINE__ << ": " #x "\n"; std::exit(1); } } while (0)
+
+int main()
+{
+    const auto folder = std::filesystem::temp_directory_path() / ("summit-quit-" + std::to_string(std::rand()) + "-" + std::to_string(std::time(nullptr)));
+    std::filesystem::create_directories(folder);
+    const auto file = folder / "clear-on-quit.json";
+    Profile profile;
+    {
+        // Nothing chosen: nothing left over, nothing written.
+        Note note(file);
+        CHECK(!note.Begin(profile));
+        note.Keep(profile);
+        CHECK(std::filesystem::is_empty(folder));
+        note.End();
+        CHECK(std::filesystem::is_empty(folder));
+    }
+    profile.clearOnQuit = { "history", "cookies" };
+    profile.siteShields["mail.example"].keepSignedIn = true;
+    profile.siteShields["other.example"].keepSignedIn = false;
+    {
+        // Noted from the start on. Then a kill.
+        Note note(file);
+        CHECK(!note.Begin(profile) && std::filesystem::exists(file));
+    }
+    {
+        // The next start finds it, also with other settings by now, and another
+        // kill before it is done leaves it there.
+        Profile changed;
+        changed.clearOnQuit = { "cache" };
+        for (int start = 0; start < 2; ++start) {
+            Note note(file);
+            const auto left = note.Begin(changed);
+            CHECK(left && left->Has("history") && left->Has("cookies") && left->Has("cache") == (start == 1));
+            CHECK(left->kept == std::set<std::string> { "mail.example" });
+        }
+        Note note(file);
+        CHECK(note.Begin(changed));
+        note.Cleared(changed);
+        Note next(file);
+        CHECK(next.Begin(changed)->choices == std::set<std::string> { "cache" });
+        // Turned off while Summit runs: a kill clears nothing.
+        next.Cleared({});
+        CHECK(std::filesystem::is_empty(folder));
+        next.Keep(changed);
+        CHECK(std::filesystem::exists(file));
+        // Quit: gone, and the last save does not bring it back.
+        next.End();
+        next.Keep(changed);
+        CHECK(std::filesystem::is_empty(folder));
+    }
+    {
+        // A damaged file, and one of an earlier version, clear nothing.
+        for (const char* text : { "", "{\"choices\":", "[]", "{\"types\":3,\"kept\":[]}", "{\"choices\":\"history\"}", "{\"choices\":[1]}" }) {
+            std::ofstream(file, std::ios::binary) << text;
+            Note note(file);
+            CHECK(!note.Begin({}));
+            CHECK(std::filesystem::is_empty(folder));
+        }
+    }
+    std::filesystem::remove_all(folder);
+}

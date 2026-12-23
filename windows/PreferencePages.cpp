@@ -1,6 +1,7 @@
 #include "PageTools.h"
 #include "Preferences.h"
 #include "Browser.h"
+#include "Clearing.h"
 #include "LinkRules.h"
 #include "Mcp.h"
 #include "Menu.h"
@@ -811,6 +812,27 @@ PreferencePage data(Application& app)
     rows.push_back(action("clear-site-data", L"Clear cookies and site data", L"Signs you out of every site and deletes what sites keep here, offline pages too.", { { L"Clear…", [&app](int) {
         if (askQuestion(owner(), L"Clear cookies and site data", L"This signs you out of every site and deletes what sites keep on this computer. It cannot be undone.", L"Clear")) app.clearSiteData(true);
     } } }));
+    rows.push_back(heading(L"When Summit quits, clear"));
+    // After a crash or a kill at the next start (Clearing.cpp).
+    const auto quits = [&](const char* id, const wchar_t* title, const char* what, const wchar_t* detail) {
+        Row row;
+        row.kind = Kind::Toggle;
+        row.id = id;
+        row.title = title;
+        row.detail = detail;
+        row.on = app.profile.clearOnQuit.contains(what);
+        row.toggle = [&app, what](bool on) {
+            if (on) app.profile.clearOnQuit.insert(what);
+            else app.profile.clearOnQuit.erase(what);
+            // At once: a crash would lose it.
+            app.save();
+        };
+        rows.push_back(std::move(row));
+    };
+    quits("quit-history", L"History", "history", L"The pages you visited and recently closed tabs. The tabs that were open still come back when Summit restores them.");
+    quits("quit-downloads", L"Downloads list", "downloads", L"The downloaded files stay.");
+    quits("quit-cache", L"The cache", "cache", L"Files kept from sites to show them faster.");
+    quits("quit-cookies", L"Cookies and site data", "cookies", L"Signs you out of every site. When Summit could not quit, all of this is cleared at its next start.");
     return page;
 }
 
@@ -1049,18 +1071,8 @@ void Application::applyProxy()
 void Application::clearSiteData(bool everything)
 {
     if (!store) return;
-    WKWebsiteDataStoreRemoveNetworkCache(store.get(), nullptr, [](void*) { });
-    WKWebsiteDataStoreRemoveMemoryCaches(store.get(), nullptr, [](void*) { });
-    if (!everything) {
-        MessageBoxW(preferencesWindow(), L"The cache is cleared.", L"Summit", MB_ICONINFORMATION);
-        return;
-    }
-    WKWebsiteDataStoreRemoveAllServiceWorkerRegistrations(store.get(), nullptr, [](void*) { });
-    WKWebsiteDataStoreRemoveAllFetchCaches(store.get(), nullptr, [](void*) { });
-    WKWebsiteDataStoreRemoveAllIndexedDatabases(store.get(), nullptr, [](void*) { });
-    WKWebsiteDataStoreRemoveLocalStorage(store.get(), nullptr, [](void*) { });
-    WKHTTPCookieStoreDeleteAllCookies(WKWebsiteDataStoreGetHTTPCookieStore(store.get()), nullptr, [](void*) {
-        MessageBoxW(preferencesWindow(), L"Cookies and site data are deleted.", L"Summit", MB_ICONINFORMATION);
+    removeSiteData(everything, true, {}, [everything] {
+        MessageBoxW(preferencesWindow(), everything ? L"Cookies and site data are deleted." : L"The cache is cleared.", L"Summit", MB_ICONINFORMATION);
     });
 }
 }

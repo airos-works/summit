@@ -478,7 +478,7 @@ void Application::closed(Window* window)
         privateStore.reset();
     if (wasPrivate && std::ranges::none_of(windows, [](auto& w) { return w->privateMode; }))
         ContentBlockerService::Shared().SetPrivateSessions(false);
-    if (windows.empty()) downloads->quit();
+    if (windows.empty()) clearAtQuit([this] { downloads->quit(); });
     else schedule();
 }
 
@@ -573,6 +573,7 @@ void Application::save()
 {
     if (saveTimer) KillTimer(nullptr, saveTimer);
     saveTimer = 0;
+    if (quitNote) quitNote->Keep(profile);
     if (!writable || restoring) return;
     std::vector<WindowSession> sessions;
     for (const auto& window : windows)
@@ -625,6 +626,7 @@ int Application::run(std::wstring_view argument)
     type.lpszClassName = windowClass;
     if (!RegisterClassExW(&type)) throw std::runtime_error("Unable to register the Summit window.");
     allowDarkMenus();
+    clearLeftOver();
     restoring = true;
     auto url = externalURL(argument);
     // Select an incoming link before restoring views. Otherwise launching
@@ -676,6 +678,7 @@ int Application::run(std::wstring_view argument)
     startMemorySaver();
     applyBusyTabs();
     pictures = std::make_unique<PagePictures>();
+    if (std::exchange(picturesLeftOver, false)) pictures->forget();
     if (startup.entry) startup.record(path.parent_path());
     // The content blocker starts once the windows exist; their pages wait
     // for its lists (holdNavigation, #599).

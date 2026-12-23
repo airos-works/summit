@@ -1,0 +1,49 @@
+diff --git a/Source/WebKit/UIProcess/API/C/WKWebsiteDataStoreRef.cpp b/Source/WebKit/UIProcess/API/C/WKWebsiteDataStoreRef.cpp
+--- a/Source/WebKit/UIProcess/API/C/WKWebsiteDataStoreRef.cpp
++++ b/Source/WebKit/UIProcess/API/C/WKWebsiteDataStoreRef.cpp
+@@ -861,3 +861,45 @@
+     } else
+         callback(context);
+ }
++
++#if USE(SUMMIT) && PLATFORM(WIN)
++// Clears what sites keep (cookies and storage) and the caches (#819), then
++// calls done once. Nothing of extensions goes, and nothing sites keep whose
++// registrable domain is in keptSites (may be null).
++extern "C" WK_EXPORT void WKSummitRemoveWebsiteData(WKWebsiteDataStoreRef dataStoreRef, bool siteData, bool caches, WKArrayRef keptSites, void* context, void (*done)(void*))
++{
++    using WebKit::WebsiteDataType;
++    Ref store = *WebKit::toImpl(dataStoreRef);
++    auto finished = CallbackAggregator::create([context, done] {
++        done(context);
++    });
++    if (caches)
++        store->removeData({ WebsiteDataType::DiskCache, WebsiteDataType::MemoryCache }, -WallTime::infinity(), [finished] { });
++    if (!siteData)
++        return;
++    HashSet<String> kept;
++    if (RefPtr sites = WebKit::toImpl(keptSites)) {
++        for (auto&& site : sites->elementsOfType<API::String>())
++            kept.add(site->string());
++    }
++    // Of no site by itself.
++    store->removeData({ WebsiteDataType::SessionStorage, WebsiteDataType::Credentials, WebsiteDataType::PrivateClickMeasurements }, -WallTime::infinity(), [finished] { });
++    const OptionSet<WebsiteDataType> types { WebsiteDataType::Cookies, WebsiteDataType::LocalStorage, WebsiteDataType::IndexedDBDatabases,
++        WebsiteDataType::ServiceWorkerRegistrations, WebsiteDataType::DOMCache, WebsiteDataType::FileSystem, WebsiteDataType::BackgroundFetchStorage,
++        WebsiteDataType::MediaKeys, WebsiteDataType::HSTSCache, WebsiteDataType::ResourceLoadStatistics, WebsiteDataType::DeviceIdHashSalt };
++    store->fetchData(types, { }, [store, types, kept = WTF::move(kept), finished](Vector<WebKit::WebsiteDataRecord> records) {
++        Vector<WebKit::WebsiteDataRecord> removable;
++        for (auto& record : records) {
++            if (!record.displayName.isNull() && kept.contains(record.displayName))
++                continue;
++            record.origins.removeIf([](const WebCore::SecurityOriginData& origin) {
++                return origin.protocol().endsWith("-extension"_s);
++            });
++            if (!record.origins.isEmpty() || !record.cookieHostNames.isEmpty() || !record.HSTSCacheHostNames.isEmpty() || !record.resourceLoadStatisticsRegistrableDomains.isEmpty())
++                removable.append(WTF::move(record));
++        }
++        if (!removable.isEmpty())
++            store->removeData(types, removable, [finished] { });
++    });
++}
++#endif

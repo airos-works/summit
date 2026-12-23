@@ -451,6 +451,14 @@ cookies in its requests and none in `document.cookie`, except partitioned ones (
 A frame that calls `document.requestStorageAccess()` makes Summit ask (`windows/StorageAccess.cpp`). A remembered answer
 is under **Sites → Site permissions**; any other lasts until the tab is closed. Private windows remember nothing.
 
+## Clear when Summit quits
+
+Under **History and data**, **When Summit quits, clear** has History, Downloads list, The cache, and
+Cookies and site data (#819). Sites that stay signed in keep their cookies and data, and so do extensions. Summit waits
+up to two seconds for the engine when it quits. What is not finished by then, or never began because of a crash, a kill or Windows shutting down, is
+cleared at the next start before the first page loads: `clear-on-quit.json` beside the profile notes it from the start on
+(`src/core/QuitClearing.h`). With nothing chosen there is no such file. The tabs that were open come back as always.
+
 ## Debugging tools and summit-cli
 
 Preferences > Developer turns on the same MCP server as on air/OS and Linux

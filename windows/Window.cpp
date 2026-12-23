@@ -660,19 +660,11 @@ void Window::command(unsigned id)
     case ClearHistory:
         if (MessageBoxW(hwnd, L"Clear history, recently closed tabs and the downloads list? Bookmarks, site data and downloaded files will remain.",
                 L"Summit", MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION) == IDYES) {
-            if (app.pictures) app.pictures->forget();
-            auto clear = [](Profile& copy) { copy.ClearHistory(); };
-            clear(profile);
-            app.typedWatch.Clear();
-            app.tools->changed();
+            const bool saved = app.forgetHistory();
             app.downloads->clear();
-            forgetIcons();
-            if (app.sinceLastVisit) app.sinceLastVisit->forgetAll();
+            app.tools->changed();
             for (auto& window : app.windows) window->dismiss();
-            app.save();
-            auto error = app.writer.Flush();
-            if (app.writable) Profile::ScrubBackups(app.path, clear);
-            if (!app.writable || !error.empty())
+            if (!saved)
                 MessageBoxW(hwnd, L"Summit could not save the cleared history to disk.", L"Summit", MB_ICONWARNING);
         }
         break;
@@ -1249,6 +1241,10 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
             // It may have waited for another application since it was asked
             // for: what changed meanwhile. Windows ends Summit after this.
             app.save();
+            // Windows does not wait for the engine: the rest of what is to be
+            // cleared goes at the next start.
+            if (app.profile.clearOnQuit.contains("history")) app.forgetHistory();
+            if (app.profile.clearOnQuit.contains("downloads")) app.downloads->clearForQuit();
             app.writer.Flush();
         }
         return 0;

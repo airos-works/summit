@@ -232,7 +232,7 @@ void Application::startBlockerService()
 bool Application::holdNavigation(WKPageRef page, WKNavigationActionRef action, WKFramePolicyListenerRef listener)
 {
     noteNavigation();
-    if (blockerStarted && ContentBlockerService::Shared().ListsReady()) {
+    if (!clearing && blockerStarted && ContentBlockerService::Shared().ListsReady()) {
         // The ones before it first, in order.
         releaseNavigations();
         return false;
@@ -253,7 +253,7 @@ bool Application::holdNavigation(WKPageRef page, WKNavigationActionRef action, W
         heldTimer = SetTimer(nullptr, 0, 15, [](HWND, UINT, UINT_PTR, DWORD) {
             const bool late = GetTickCount64() - since > 60000;
             if (late) std::fprintf(stderr, "Summit: content blocker: lists not ready after 60 s; pages load without them\n");
-            if (late || (holding->blockerStarted && ContentBlockerService::Shared().ListsReady())) holding->releaseNavigations();
+            if (late || (!holding->clearing && holding->blockerStarted && ContentBlockerService::Shared().ListsReady())) holding->releaseNavigations();
         });
     }
     return true;

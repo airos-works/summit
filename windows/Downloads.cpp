@@ -430,6 +430,13 @@ void DownloadList::clear()
     fFailed = false;
 }
 
+void DownloadList::clearForQuit()
+{
+    clear();
+    for (auto& item : fItems) item->isPrivate = true;
+    save();
+}
+
 void DownloadList::seen()
 {
     if (!std::exchange(fFailed, false)) return;

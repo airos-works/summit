@@ -4,6 +4,7 @@
 #include "Paint.h"
 #include "TorService.h"
 #include "core/ExternalLinks.h"
+#include "core/QuitClearing.h"
 #include "core/Address.h"
 #include "core/AddressField.h"
 #include "core/ChangeStack.h"
@@ -825,6 +826,15 @@ struct Application {
     void applyTracking();
     void redrawWindows();
     void clearSiteData(bool everything);
+    // History, recently closed tabs and what goes with them; false when that
+    // is not saved.
+    bool forgetHistory();
+    // "When Summit quits, clear" (Clearing.cpp, #819). At a start: what the
+    // last end left over; pages wait (holdNavigation) until it is gone.
+    std::unique_ptr<quitclearing::Note> quitNote;
+    bool clearing = false, picturesLeftOver = false;
+    void clearLeftOver();
+    void clearAtQuit(std::function<void()> done);
     // Navigations wait until the content blocker's lists are in use (#599).
     struct HeldNavigation {
         WKPageRef page;
