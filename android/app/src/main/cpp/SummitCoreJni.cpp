@@ -4,6 +4,7 @@
 // resolution, search engines, type-ahead and user agents. Kotlin calls the
 // static natives of works.airos.summit.core.SummitCore; structured results are
 // JSON strings.
+#include "AppNetwork.h"
 #include "SinceLastVisitJni.h"
 #include "SyncJni.h"
 #include "core/OwnConnections.h"
@@ -163,6 +164,7 @@ SUMMIT_JNI(jstring, open)(JNIEnv* env, jclass, jstring directory, jstring helper
     summit::ProfileLoad load = summit::Profile::LoadOrRestore(gProfilePath);
     gProfile = std::move(load.profile);
     gWritable = load.writable;
+    summit::android::OpenAppNetwork();
     summit::android::OpenSync(env, gProfilePath, ToString(env, helper), gWritable && load.error.empty());
     gOpen = true;
     gProfile.ApplySearchSettings();
@@ -947,6 +949,23 @@ SUMMIT_JNI(jboolean, downloadAndroidUpdate)(JNIEnv* env, jclass, jstring name, j
 {
     return summit::FetchVerifiedPackage(androidReleaseBase + ToString(env, name), ToString(env, path),
         384 * 1024 * 1024, ToString(env, sha256), cancelAndroidDownload);
+}
+
+namespace {
+std::atomic<bool> cancelTranslationDownload { false };
+}
+
+SUMMIT_JNI(void, cancelTranslationDownload)(JNIEnv*, jclass, jboolean cancel)
+{
+    cancelTranslationDownload = cancel;
+}
+
+// One file of the registry that is compiled in, for a page of that kind of tab. Blocks for the network.
+SUMMIT_JNI(jboolean, downloadTranslationFile)(JNIEnv* env, jclass, jstring url, jlong size, jstring sha256, jstring path, jboolean isPrivate)
+{
+    summit::android::PrivateRequests requests(isPrivate);
+    return size > 0 && summit::FetchVerifiedPackage(ToString(env, url), ToString(env, path), static_cast<size_t>(size),
+        ToString(env, sha256), cancelTranslationDownload);
 }
 
 SUMMIT_JNI(jstring, mobileUserAgent)(JNIEnv* env, jclass)

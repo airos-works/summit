@@ -3,6 +3,7 @@
 // SummitExtensionsWPE.cpp, the WPE counterpart of BWebKitContext's extension
 // methods) and the shared catalog of installed extensions (core/ExtensionCatalog,
 // as air/OS's Summit keeps it). Kotlin: works.airos.summit.extensions.ExtensionsNative.
+#include "AppNetwork.h"
 #include "core/ExtensionCatalog.h"
 #include "core/ExtensionIdentity.h"
 #include "core/ExtensionManagement.h"
@@ -702,14 +703,8 @@ SUMMIT_EXT_JNI(jstring, applyProxy)(JNIEnv* env, jclass, jlong session, jstring 
         return ToJava(env, "the engine cannot set proxies");
     // WebKitNetworkProxyMode.
     constexpr int modeDefault = 0, modeNoProxy = 1, modeCustom = 2;
-    auto text = ToString(env, valueJson);
-    std::optional<summit::network::ProxySettings> proxy;
-    if (text.empty()) {
-        // No extension controls it: Settings › Proxy (#484), the system's unless the person chose one.
-        std::lock_guard lock(gLock);
-        proxy = gProfile.network.proxy;
-    } else
-        proxy = summit::network::ProxyFromExtension(json::parse(text, nullptr, false));
+    // Without an extension's: Settings › Proxy (#484), the system's unless the person chose one.
+    const auto proxy = summit::android::SessionProxy(ToString(env, valueJson));
     if (!proxy)
         return ToJava(env, "PAC scripts and automatic detection are not supported");
     if (proxy->mode == "none" || proxy->mode == "system" || !proxy->Manual()) {

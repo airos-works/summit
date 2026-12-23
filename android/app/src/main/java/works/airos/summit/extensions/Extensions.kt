@@ -488,6 +488,8 @@ class Extensions(private val context: Context, private val browser: Browser) {
   }
 
   private fun loadNextAtStartup() {
+    // After what the last one reported (PROXY_CHANGED), which is on its way.
+    if (startupLoading == 0 && startupQueue.isEmpty()) handler.post { extensionProxiesKnown() }
     while (startupLoading < STARTUP_LOADS_AT_ONCE && startupQueue.isNotEmpty()) {
       val extension = startupQueue.removeFirst()
       startupLoading++
@@ -952,9 +954,15 @@ class Extensions(private val context: Context, private val browser: Browser) {
   /** The private tabs' session was made (0: it ended): it gets the proxy an extension set for private browsing. */
   fun privateSessionCreated(sessionHandle: Long) {
     privateSession = sessionHandle
-    if (ready) ExtensionsNative.attachPrivateSession(sessionHandle)
     if (sessionHandle != 0L) applyProxy(sessionHandle, proxyPrivate, "")
     reapplyNetwork()
+    if (ready) ExtensionsNative.attachPrivateSession(sessionHandle)
+  }
+
+  /** A session that shows no tab, the translator's: it gets what the tabs' have now, before anything loads in it. */
+  fun quietSessionStarted(session: Long, privateTab: Boolean) {
+    applyProxy(session, if (privateTab) proxyPrivate else proxyRegular, "")
+    SummitCore.applyNetworkSettings(session, privateTab, nameServers(), "", "", "")
   }
 
   fun visitStarted(session: Long) {
@@ -977,8 +985,6 @@ class Extensions(private val context: Context, private val browser: Browser) {
   private var watchingNetwork = false
   val vpnTimeZone = VpnTimeZone(context) { reapplyNetwork() }
 
-  internal fun canDownloadTranslation(privateTab: Boolean) = direct(if (privateTab) proxyPrivate else proxyRegular)
-
   private fun direct(extension: String): Boolean {
     val mode = if (extension.isEmpty()) JSONObject(SummitCore.proxySettings()).optString("mode", "system")
       else runCatching { JSONObject(extension).optString("mode") }.getOrDefault("")
@@ -996,12 +1002,42 @@ class Extensions(private val context: Context, private val browser: Browser) {
     return JSONArray(servers.mapNotNull { it.hostAddress?.substringBefore('%') }).toString()
   }
 
+  // An installed extension can still bring its proxy (it is there when the extension has loaded).
+  private var proxyMayCome = false
+
+  /**
+   * As the profile opened, before any service of Summit's makes a request: the network settings, or that they wait for
+   * the installed extensions. Those load with the first ordinary session, which is made for them if no tab does.
+   */
+  fun profileOpened() {
+    proxyMayCome = File(Profiles.files(context), "extensions/catalog").list()?.isNotEmpty() == true
+    tellOwnRequests(nameServers())
+    if (!proxyMayCome) return
+    handler.postDelayed({ if (!ready) browser.normalWebContext() }, 3000)
+    // One that does not load is not waited for.
+    handler.postDelayed({ extensionProxiesKnown() }, 20000)
+  }
+
+  private fun extensionProxiesKnown() {
+    if (!proxyMayCome) return
+    proxyMayCome = false
+    tellOwnRequests(nameServers())
+  }
+
+  /** Summit's own requests go as the tabs' sessions do. */
+  private fun tellOwnRequests(servers: String) {
+    val system = systemProxy()
+    fun way(extension: String) = extension.ifEmpty { system.takeUnless { proxyMayCome } }
+    SummitCore.setRequestNetwork(way(proxyRegular), way(proxyPrivate), system, servers)
+  }
+
   /**
    * Settings › Secure DNS changed, or the network did (#484): both sessions get the profile's network settings; the
    * normal tabs' session's secure DNS is the engine's (Tor tabs never use it: tor resolves their names).
    */
   fun reapplyNetwork(refreshExit: Boolean = false) {
     val servers = nameServers()
+    tellOwnRequests(servers)
     val ctLogList = works.airos.summit.browser.CertificateTransparency.logListFile(context)
     val roots = works.airos.summit.browser.CertificateTransparency.rootFile(context)
     val regular = normalSession != 0L && SummitCore.flag("fingerprintingProtection")

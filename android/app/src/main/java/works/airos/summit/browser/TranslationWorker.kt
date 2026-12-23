@@ -11,8 +11,8 @@ import org.wpewebkit.wpeview.WebPageClient
 
 /** The same private Bergamot worker as desktop. Its origin is local to this view.
  * Only the service sees model buffers. Only plain text returns to the document. */
-internal class TranslationWorker(context: Context) : AutoCloseable {
-  private val session = WebContext(context, false, true)
+internal class TranslationWorker(context: Context, sessionStarted: (Long) -> Unit) : AutoCloseable {
+  private val session = WebContext(context, false, true).also { sessionStarted(it.networkSessionHandle) }
   private val page = WebPage(session)
   private val replies = Channel<String>(1)
   private val world = "summit-translation-service"

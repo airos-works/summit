@@ -281,6 +281,7 @@ class Browser private constructor(private val appContext: Context) {
     val result = JSONObject(SummitCore.open(Profiles.directory(appContext).absolutePath,
       appContext.applicationInfo.nativeLibraryDir + "/libsummit_rclone.so"))
     if (result.optString("error").isNotEmpty()) Log.w(TAG, "profile: ${result.optString("error")}")
+    extensions.profileOpened()
     SummitCore.useAssets(appContext.assets)
     // Once this object is made: the questions' own state comes later in it.
     handler.post { askAboutOwnConnections() }
@@ -1752,6 +1753,7 @@ class Browser private constructor(private val appContext: Context) {
     privateContext?.let { hardened.contextEnded(it) }
     privateContext?.destroy()
     privateContext = null
+    SummitCore.forgetPrivateProxySignIns()
     fingerprinting.privateContextEnded()
     darkPages.privateEnded()
     if (showingPrivate && selected?.private != true) showingPrivate = false

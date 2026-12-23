@@ -874,6 +874,7 @@ profile format matches the compiler's.
   PAC address is not), none, or manual HTTP/HTTPS/SOCKS 5 with exceptions
   (the profile's `network.proxy`, as Linux's Preferences). An extension's
   `proxy.settings` takes precedence; Tor tabs keep Tor.
+  Every session uses the network settings.
 - **Secure DNS** (#484): Settings › Network › Secure DNS: Off, Automatic (DNS over
   HTTPS when the network's name server is a provider Summit knows, its
   servers from `ConnectivityManager`, followed when the network changes),
