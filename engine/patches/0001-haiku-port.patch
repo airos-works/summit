@@ -53850,7 +53850,7 @@ index 69ac86f3c0a039487c2e14096f656d8143d660ff..bbc8ef074b2d96727c070b4332b18faf
      bool hasButtons(Scrollbar&) override;
      bool hasThumb(Scrollbar&) override;
 diff --git a/Source/WebCore/platform/android/SharedMemoryAndroid.cpp b/Source/WebCore/platform/android/SharedMemoryAndroid.cpp
-index 97e96715b239701df35cd0b427b47721fed24d5f..6921a7855854af8202561c949af9eec7076cb131 100644
+index 97e96715b239701df35cd0b427b47721fed24d5f..58330b273b5ab3b380c3b22fc36f78cac29d38a9 100644
 --- a/Source/WebCore/platform/android/SharedMemoryAndroid.cpp
 +++ b/Source/WebCore/platform/android/SharedMemoryAndroid.cpp
 @@ -34,6 +34,7 @@
@@ -53861,7 +53861,45 @@ index 97e96715b239701df35cd0b427b47721fed24d5f..6921a7855854af8202561c949af9eec7
  #include <stdlib.h>
  #include <sys/mman.h>
  #include <sys/stat.h>
-@@ -149,6 +150,35 @@ auto SharedMemory::createHandle([[maybe_unused]] Protection protection) -> std::
+@@ -104,12 +105,37 @@ RefPtr<SharedMemory> SharedMemory::allocate(size_t size)
+     return instance;
+ }
+ 
++#if USE(SUMMIT)
++// Memory is mapped only if it is as large as its handle says and keeps that size.
++static bool hasSize(const UnixFileDescriptor& fileDescriptor, size_t size)
++{
++    struct stat status;
++    if (fstat(fileDescriptor.value(), &status) == -1)
++        return false;
++    // ashmem: a device, whose size stays once it is mapped.
++    if (!S_ISREG(status.st_mode))
++        return ASharedMemory_getSize(fileDescriptor.value()) >= size;
++    // A memfd must not be able to shrink either. A file (wrapMap()) has no seals (EINVAL).
++    const int seals = fcntl(fileDescriptor.value(), F_GET_SEALS);
++    if (seals != -1 && !(seals & F_SEAL_SHRINK))
++        return false;
++    return status.st_size >= 0 && static_cast<uint64_t>(status.st_size) >= size;
++}
++#endif
++
+ RefPtr<SharedMemory> SharedMemory::map(Handle&& handle, Protection protection, CopyOnWrite copyOnWrite)
+ {
+     // Copy-on-write is not supported on this platform.
+     // FIXME: https://bugs.webkit.org/show_bug.cgi?id=305633
+     ASSERT_UNUSED(copyOnWrite, copyOnWrite == CopyOnWrite::No);
+ 
++#if USE(SUMMIT)
++    if (!hasSize(handle.m_handle, handle.size())) {
++        SAFE_WTFLOGALWAYS("Shared memory is smaller than its handle says: not mapped");
++        return nullptr;
++    }
++#endif
++
+     void* data = mmap(0, handle.size(), accessModeMMap(protection), MAP_SHARED, handle.m_handle.value(), 0);
+     if (data == MAP_FAILED)
+         return nullptr;
+@@ -149,6 +175,35 @@ auto SharedMemory::createHandle([[maybe_unused]] Protection protection) -> std::
          return std::nullopt;
      }
  
@@ -53897,7 +53935,7 @@ index 97e96715b239701df35cd0b427b47721fed24d5f..6921a7855854af8202561c949af9eec7
      int protectionMode;
      switch (protection) {
      case SharedMemory::Protection::ReadOnly:
-@@ -158,6 +188,7 @@ auto SharedMemory::createHandle([[maybe_unused]] Protection protection) -> std::
+@@ -158,6 +213,7 @@ auto SharedMemory::createHandle([[maybe_unused]] Protection protection) -> std::
          protectionMode = PROT_WRITE;
          break;
      }
