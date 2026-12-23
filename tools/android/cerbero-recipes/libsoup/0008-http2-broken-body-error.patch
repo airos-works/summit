@@ -19,15 +19,18 @@ Ours, not upstream as of December 2026:
   being sniffed;
 - io_read_ready (): the same when nghttp2 ends the session by itself, as
   1.68 does for a body shorter than its Content-Length;
+- report_failed_messages_later (): nghttp2 1.71 resets only that stream, and
+  does so while writing. A response still being sniffed then waited until
+  something else was read on its connection;
 - on_frame_recv_callback (): trailer fields end the body. They did not, so
   such a response never ended either;
 - create_source (): a body that is complete is ready.
 
 ---
- libsoup/http2/soup-body-input-stream-http2.c | 34 ++++++++++-
- libsoup/http2/soup-body-input-stream-http2.h |  5 ++
- libsoup/http2/soup-client-message-io-http2.c | 88 +++++++++++++++++++++++++---
- 3 files changed, 116 insertions(+), 11 deletions(-)
+ libsoup/http2/soup-body-input-stream-http2.c |  34 ++++++-
+ libsoup/http2/soup-body-input-stream-http2.h |   5 +
+ libsoup/http2/soup-client-message-io-http2.c | 131 +++++++++++++++++++++++--
+ 3 files changed, 159 insertions(+), 11 deletions(-)
 
 diff --git a/libsoup/http2/soup-body-input-stream-http2.c b/libsoup/http2/soup-body-input-stream-http2.c
 index ce3c57e..10d8356 100644
@@ -126,10 +129,18 @@ index b55cd6f..8393e58 100644
  gboolean       soup_body_input_stream_http2_is_blocked (SoupBodyInputStreamHttp2 *stream);
  
 diff --git a/libsoup/http2/soup-client-message-io-http2.c b/libsoup/http2/soup-client-message-io-http2.c
-index c1604c2..ebd0b20 100644
+index c1604c2..1b77587 100644
 --- a/libsoup/http2/soup-client-message-io-http2.c
 +++ b/libsoup/http2/soup-client-message-io-http2.c
-@@ -239,6 +239,9 @@ static void
+@@ -63,6 +63,7 @@ typedef struct {
+         gpointer read_fd;
+         GSource *write_source;
+         GSource *write_idle_source;
++        GSource *failed_idle_source;
+ 
+         GHashTable *messages;
+         GHashTable *closed_messages;
+@@ -239,6 +240,9 @@ static void
  set_io_error (SoupClientMessageIOHTTP2 *io,
                GError                   *error)
  {
@@ -139,7 +150,7 @@ index c1604c2..ebd0b20 100644
          h2_debug (io, NULL, "[SESSION] IO error: %s", error->message);
  
          if (!io->error)
-@@ -246,6 +249,13 @@ set_io_error (SoupClientMessageIOHTTP2 *io,
+@@ -246,6 +250,13 @@ set_io_error (SoupClientMessageIOHTTP2 *io,
          else
                  g_error_free (error);
  
@@ -153,7 +164,7 @@ index c1604c2..ebd0b20 100644
          if (io->close_task && !io->goaway_sent) {
                  g_task_return_boolean (io->close_task, TRUE);
                  g_clear_object (&io->close_task);
-@@ -509,6 +519,39 @@ clear_read_source (SoupClientMessageIOHTTP2 *io)
+@@ -509,6 +520,75 @@ clear_read_source (SoupClientMessageIOHTTP2 *io)
          g_clear_pointer (&io->read_source, g_source_unref);
  }
  
@@ -190,10 +201,46 @@ index c1604c2..ebd0b20 100644
 +                        NULL);
 +}
 +
++static gboolean
++io_failed_idle_cb (SoupClientMessageIOHTTP2 *io)
++{
++        /* As in io_read_ready(): the last message to finish must not
++         * disconnect the connection, and free this, on the way. */
++        SoupConnection *conn = g_weak_ref_get (&io->conn);
++
++        g_clear_pointer (&io->failed_idle_source, g_source_unref);
++        if (conn)
++                soup_connection_set_in_use (conn, TRUE);
++        g_list_foreach (io->pending_io_messages,
++                        (GFunc)soup_http2_message_data_check_status,
++                        NULL);
++        if (conn) {
++                soup_connection_set_in_use (conn, FALSE);
++                g_object_unref (conn);
++        }
++        return G_SOURCE_REMOVE;
++}
++
++/* A stream can also close while we write: nghttp2 resets the one whose
++ * response is shorter than its Content-Length (1.71 does). Only reading looks
++ * at the waiting messages afterwards, and nothing more may arrive. */
++static void
++report_failed_messages_later (SoupClientMessageIOHTTP2 *io)
++{
++        if (io->failed_idle_source)
++                return;
++
++        io->failed_idle_source = g_idle_source_new ();
++        g_source_set_static_name (io->failed_idle_source, "Soup HTTP/2 failed message idle source");
++        g_source_set_priority (io->failed_idle_source, G_PRIORITY_DEFAULT);
++        g_source_set_callback (io->failed_idle_source, (GSourceFunc)io_failed_idle_cb, io, NULL);
++        g_source_attach (io->failed_idle_source, g_main_context_get_thread_default ());
++}
++
  static gboolean
  io_read_ready (GObject                  *stream,
                 SoupClientMessageIOHTTP2 *io)
-@@ -538,6 +581,11 @@ io_read_ready (GObject                  *stream,
+@@ -538,6 +618,11 @@ io_read_ready (GObject                  *stream,
                  }
          }
  
@@ -205,7 +252,7 @@ index c1604c2..ebd0b20 100644
          if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_WOULD_BLOCK)) {
                  g_error_free (error);
                  if (conn) {
-@@ -554,7 +602,8 @@ io_read_ready (GObject                  *stream,
+@@ -554,7 +639,8 @@ io_read_ready (GObject                  *stream,
                  g_list_foreach (io->pending_io_messages,
                                  (GFunc)soup_http2_message_data_check_status,
                                  NULL);
@@ -215,7 +262,7 @@ index c1604c2..ebd0b20 100644
  
          clear_read_source (io);
          if (conn) {
-@@ -767,6 +816,17 @@ handle_goaway (SoupClientMessageIOHTTP2 *io,
+@@ -767,6 +853,17 @@ handle_goaway (SoupClientMessageIOHTTP2 *io,
          }
  }
  
@@ -233,7 +280,7 @@ index c1604c2..ebd0b20 100644
  static int
  on_frame_recv_callback (nghttp2_session     *session,
                          const nghttp2_frame *frame,
-@@ -824,6 +884,13 @@ on_frame_recv_callback (nghttp2_session     *session,
+@@ -824,6 +921,13 @@ on_frame_recv_callback (nghttp2_session     *session,
                                  io->in_callback--;
                                  return 0;
                          }
@@ -247,7 +294,7 @@ index c1604c2..ebd0b20 100644
                          break;
                  case NGHTTP2_HCAT_RESPONSE:
                          if (SOUP_STATUS_IS_INFORMATIONAL (status)) {
-@@ -868,14 +935,8 @@ on_frame_recv_callback (nghttp2_session     *session,
+@@ -868,14 +972,8 @@ on_frame_recv_callback (nghttp2_session     *session,
                          data->metrics->response_body_bytes_received += frame->data.hd.length + FRAME_HEADER_SIZE;
                  soup_message_got_body_data (data->msg, frame->data.hd.length + FRAME_HEADER_SIZE);
                  if (frame->hd.flags & NGHTTP2_FLAG_END_STREAM) {
@@ -264,7 +311,7 @@ index c1604c2..ebd0b20 100644
                  } else if (nghttp2_session_get_stream_effective_recv_data_length (session, frame->hd.stream_id) == 0) {
                          io_try_write (io, !data->item->async);
                  }
-@@ -1132,6 +1193,15 @@ on_stream_close_callback (nghttp2_session *session,
+@@ -1132,6 +1230,17 @@ on_stream_close_callback (nghttp2_session *session,
                  break;
          }
  
@@ -275,8 +322,21 @@ index c1604c2..ebd0b20 100644
 +                g_autoptr (GError) error = data->error ? g_error_copy (data->error) :
 +                        g_error_new_literal (G_IO_ERROR, G_IO_ERROR_PARTIAL_INPUT, _("Connection terminated unexpectedly"));
 +                fail_unfinished_message (data, error);
++                if (data->error && data->task)
++                        report_failed_messages_later (data->io);
 +        }
 +
          data->io->in_callback--;
          return 0;
  }
+@@ -2009,6 +2118,10 @@ soup_client_message_io_http2_destroy (SoupClientMessageIO *iface)
+                 g_source_destroy (io->write_idle_source);
+                 g_source_unref (io->write_idle_source);
+         }
++        if (io->failed_idle_source) {
++                g_source_destroy (io->failed_idle_source);
++                g_source_unref (io->failed_idle_source);
++        }
+ 
+         g_weak_ref_clear (&io->conn);
+         g_clear_object (&io->stream);
