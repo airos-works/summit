@@ -955,8 +955,30 @@ a private page is never offered to a profile.
 `linux/common/Drops.cpp`, and `BrowserWindowDrops.cpp` in each shell. Dropped on the strip, the sidebar or a pinned tile they
 open in tabs at that place (a line shows it), on the toolbar or the page next to the tab shown; the first one is selected. A
 `.crx` or `.xpi` starts the install question instead, except in private windows. The address field still takes a link as text
-and the bookmarks bar as a bookmark. A page cannot start a drag that opens files here. Pages themselves receive no drops: the
-engine's WPE platform has no drag and drop.
+and the bookmarks bar as a bookmark. A page cannot start a drag that opens files here. Over a page
+all this is for what the page does not take (below).
+
+## Drag and drop in pages (#756)
+
+`linux/common/PageDrops.cpp`, and the page widget and `BrowserWindowDrops.cpp` in each shell. The engine carries out a drag that
+stays in its page (a list sorted with the mouse), with real events; its WPE platform has no way in or out for drags. Summit adds
+both with a script in every frame, in the world of its script for selections:
+
+- **Into a page.** The script sends `dragenter`, `dragover`, `dragleave` and `drop` to the element at the pointer (through open
+  shadow trees and into frames of other sites) and tells whether the page took it. File fields and text fields take drops
+  without the page's help. While a drag is only over the page, the page learns the kinds of data, not what they are. The files
+  are the engine's own, of any size: the script opens a file field, and Summit answers that field's question for files with what
+  was dropped. The field's type has a token that is new for each drop, so no page can ask for them. What the page does not take,
+  and any drop with a folder in it (the page's process cannot read one), goes to the window.
+- **Out of a page.** When the engine starts a drag, Summit starts the desktop's with the link, picture (its address and markup)
+  or text. Over the page it came from, the pointer goes on to the engine, so that the page sees one drag. A page's own data is
+  offered as it set it, but only http and https addresses: no page can hand out the address of a file. A drag the page allows
+  only as a move stays inside. Escape ends a drag. When it ends
+  so, or in another program, the page gets no drop, and its `dragend` says "none".
+
+Limits: the events from other programs have `isTrusted` false and a `dropEffect` that stays "none", so a page that refuses with
+`dropEffect` alone still counts as taking the drop. The page is not told what another program did with what it got.
+In an app's window, what the page does not take is dropped nowhere.
 
 ## Starting, closing and site defaults (#728, #729, #730)
 

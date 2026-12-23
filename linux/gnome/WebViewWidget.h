@@ -37,6 +37,12 @@ void summit_web_view_widget_get_pointer(SummitWebViewWidget* widget, double* x, 
 // Responsive Design Mode (#155): the page at width x height (CSS pixels;
 // 0 x 0: the widget's size), at most the widget's, centred over grey.
 void summit_web_view_widget_set_page_size(SummitWebViewWidget* widget, int width, int height);
+// A drag over the widget (#756), in its coordinates: true when it is what
+// this page drags itself; the engine goes on with its own, which ends there
+// with drop.
+gboolean summit_web_view_widget_drag_goes_on(SummitWebViewWidget* widget, GdkDrop* over, double x, double y, gboolean drop);
+// A place of the widget as the page's.
+void summit_web_view_widget_page_position(SummitWebViewWidget* widget, double* x, double* y);
 // The page's size now.
 void summit_web_view_widget_get_page_area(SummitWebViewWidget* widget, int* width, int* height);
 void summit_web_view_widget_set_offload(SummitWebViewWidget* widget, gboolean enabled);

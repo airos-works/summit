@@ -3062,6 +3062,7 @@ void BrowserWindow::showLinkPreview(Tab& preview)
     }
     gtk_box_append(GTK_BOX(card), bar);
     auto* page = summit_web_view_widget_new(preview.view());
+    installPageDrops(page);
     gtk_widget_set_vexpand(page, TRUE);
     gtk_box_append(GTK_BOX(card), page);
     // Escape closes it: the window's key controller.
@@ -4586,6 +4587,7 @@ void BrowserWindow::pageCreated(Tab& tab)
     if (!container)
         return;
     auto* widget = summit_web_view_widget_new(tab.view());
+    installPageDrops(widget);
     gtk_box_append(GTK_BOX(container), widget);
     g_object_set_data(G_OBJECT(container), "summit-web-widget", widget);
     if (tab.responsive().active)

@@ -400,6 +400,7 @@ void BrowserWindow::openExtensionPopup(const Extensions::Popup& popup)
         gtk_popover_set_pointing_to(GTK_POPOVER(fPopup), &at);
     }
     auto* view = summit_web_view_widget_new(popup.view);
+    installPageDrops(view);
     gtk_widget_set_size_request(view, 360, 120);
     gtk_popover_set_child(GTK_POPOVER(fPopup), view);
     gtk_widget_add_css_class(fPopup, "menu");
@@ -568,6 +569,7 @@ void BrowserWindow::sidebarChanged(WebKitWebView* view, const std::string& title
         return;
     }
     fSidebarPage = summit_web_view_widget_new(view);
+    installPageDrops(fSidebarPage);
     gtk_widget_set_vexpand(fSidebarPage, TRUE);
     gtk_box_append(GTK_BOX(fSidebarBox), fSidebarPage);
     gtk_widget_set_visible(fSidebarBox, !fFullscreenPage);
@@ -700,6 +702,7 @@ bool BrowserWindow::showExtensionOptions(const std::string& identifier, const st
     }), this);
     gtk_box_append(GTK_BOX(fOptionsCard), back);
     auto* view = summit_web_view_widget_new(page);
+    installPageDrops(view);
     g_object_unref(page);
     gtk_widget_set_vexpand(view, TRUE);
     gtk_box_append(GTK_BOX(fOptionsCard), view);

@@ -22,6 +22,8 @@
 #include <wpe/webkit.h>
 #include <wpe/wpe-platform.h>
 
+#include <optional>
+
 #include "common/FrameFence.h"
 #include "common/FrameStats.h"
 #include "common/PageMouse.h"
@@ -49,6 +51,12 @@ public:
     bool grabFrame(summit::desktop::frames::Picture&);
     // Where the pointer was last over the widget (for the page's menus).
     QPointF lastPointer() const { return m_lastPointer; }
+
+    // A point of the widget as the page's.
+    QPointF pagePosition(QPoint point) const { return pagePoint(point); }
+    // What this page drags is over it (#756): the engine goes on with its
+    // own drag. Nullopt: elsewhere.
+    void dragGoesOn(std::optional<QPoint> point, bool drop);
 
     // From the platform: a frame to show (WPEView::render_buffer).
     void present(WPEBuffer*, const WPERectangle* damage, unsigned damageCount);
@@ -102,6 +110,9 @@ private:
     void sendButton(QMouseEvent*, bool down);
     void sendClick(const summit::desktop::PageMouse::Release&, QMouseEvent*);
     void showTrail();
+    void dragOut();
+    void sendDrag(QPointF page, bool up);
+    void endDrag(QPointF page);
     void bindToplevel();
     unsigned textureForBuffer(WPEBuffer*);
     // The page's size and place in the widget now; a point of the widget as
@@ -128,6 +139,7 @@ private:
     summit::desktop::PageMouse m_mouse; // gestures and extra buttons (#717)
     QWidget* m_trail = nullptr;
     bool m_pointerInside = false;
+    bool m_dragDropped = false; // its own drag ended here
     QSize m_pageSize;
     WPEInputMethodContext* m_imContext = nullptr;
 };

@@ -2,6 +2,7 @@
 #include "Browser.h"
 #include "UpdateCheck.h"
 #include "LiveFolders.h"
+#include "PageDrops.h"
 #include "Secrets.h"
 #include "SyncStores.h"
 #include "TabCards.h"
@@ -6703,6 +6704,7 @@ void Browser::configurePage(Tab& tab)
     fPictureInPicture->pageCreated(view);
     fPageTools->pageCreated(view, tab);
     fPageTools->pageStarting(tab);
+    PageDrops::pageCreated(view);
     fPages->installHistoryScript(view);
     addFollowerScript(view);
     addSelectionScript(view);
@@ -7002,7 +7004,9 @@ void Browser::configurePage(Tab& tab)
         auto* delegate = tab->window().delegate();
         return delegate && delegate->showScriptDialog(*tab, dialog);
     }));
-    connect("run-file-chooser", G_CALLBACK(+[](WebKitWebView*, WebKitFileChooserRequest* request, Tab* tab) -> gboolean {
+    connect("run-file-chooser", G_CALLBACK(+[](WebKitWebView* view, WebKitFileChooserRequest* request, Tab* tab) -> gboolean {
+        if (PageDrops::chooseFiles(view, request))
+            return TRUE;
         auto* delegate = tab->window().delegate();
         return delegate && delegate->showFileChooser(*tab, request);
     }));

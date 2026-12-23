@@ -5,6 +5,7 @@
 #include "common/FrameFence.h"
 #include "common/FrameStats.h"
 #include "common/Keymap.h"
+#include "common/PageDrops.h"
 #include "common/PageMouse.h"
 #include "common/PageCommands.h"
 
@@ -29,6 +30,7 @@
 #include <cmath>
 #include <cstring>
 #include <string>
+#include <utility>
 
 #ifndef EGL_DRM_RENDER_NODE_FILE_EXT
 #define EGL_DRM_RENDER_NODE_FILE_EXT 0x3377
@@ -139,6 +141,8 @@ struct _SummitWebViewWidget {
     int pageWidth, pageHeight;
     int pageX, pageY;
     summit::desktop::PageMouse* mouse; // gestures and extra buttons (#717)
+    GdkDrag* drag; // what the page drags, for the desktop (#756)
+    bool dragDropped; // it ended here
     // The page's accessibility tree, in the web process (the view's plugID).
     GtkAccessible* pageAccessible;
 };
@@ -1318,6 +1322,112 @@ static void widgetCancelGesture(SummitWebViewWidget* widget)
         gtk_widget_queue_draw(GTK_WIDGET(widget));
 }
 
+// A move or the release of the drag the engine carries out in the page (#756).
+static void widgetSendDrag(SummitWebViewWidget* widget, double x, double y, bool up)
+{
+    if (!widget->view)
+        return;
+    const auto time = static_cast<guint32>(g_get_monotonic_time() / 1000);
+    summit::desktop::PageDrops::away(widget->webView, x < 0 && y < 0);
+    sendEvent(widget, up ? wpe_event_pointer_button_new(WPE_EVENT_POINTER_UP, widget->view, WPE_INPUT_SOURCE_MOUSE, time, static_cast<WPEModifiers>(0), 1, x, y, 1)
+                         : wpe_event_pointer_move_new(WPE_EVENT_POINTER_MOVE, widget->view, WPE_INPUT_SOURCE_MOUSE, time, WPE_MODIFIER_POINTER_BUTTON1, x, y, 0, 0));
+    if (up)
+        summit::desktop::PageDrops::away(widget->webView, false);
+}
+
+// Lets go there, once the page has answered about that place: its dragend
+// says what became of the drag. At no place (-1, -1) the drag ended elsewhere,
+// or Escape ended it, and nothing is dropped.
+static void widgetEndDrag(SummitWebViewWidget* widget, double x, double y)
+{
+    widgetSendDrag(widget, x, y, false);
+    if (!widget->webView)
+        return;
+    summit::desktop::PageDrops::settled(widget->webView, [widget = GTK_WIDGET(g_object_ref(widget)), x, y] {
+        widgetSendDrag(SUMMIT_WEB_VIEW_WIDGET(widget), x, y, true);
+        g_object_unref(widget);
+    });
+}
+
+static void widgetDragEnded(GdkDrag* drag, SummitWebViewWidget* widget)
+{
+    if (widget->drag != drag)
+        return;
+    g_signal_handlers_disconnect_by_data(drag, widget);
+    widget->drag = nullptr;
+    // It ended elsewhere: so it ends for the page.
+    if (!widget->dragDropped)
+        widgetEndDrag(widget, -1, -1);
+    summit::desktop::PageDrops::pressed();
+    g_object_unref(drag);
+}
+
+// What the page drags is the desktop's drag too, for other windows and
+// Summit's own tabs. Over the page the engine goes on with its own.
+static bool widgetDragOut(SummitWebViewWidget* widget, GdkEvent* event)
+{
+    const auto& what = *summit::desktop::PageDrops::dragged(widget->webView);
+    std::vector<GdkContentProvider*> kinds;
+    const auto add = [&](const char* type, const std::string& data) {
+        g_autoptr(GBytes) bytes = g_bytes_new(data.data(), data.size());
+        kinds.push_back(gdk_content_provider_new_for_bytes(type, bytes));
+    };
+    if (!what.url.empty())
+        add("text/uri-list", what.url + "\r\n");
+    if (!what.html.empty())
+        add("text/html", what.html);
+    if (!what.text.empty()) {
+        add("text/plain;charset=utf-8", what.text);
+        add("text/plain", what.text);
+    }
+    g_autoptr(GdkContentProvider) content = gdk_content_provider_new_union(kinds.data(), kinds.size());
+    auto* drag = gdk_drag_begin(gdk_event_get_surface(event), gdk_event_get_device(event), content,
+        static_cast<GdkDragAction>((what.copy ? GDK_ACTION_COPY : 0) | (what.link ? GDK_ACTION_LINK : 0)), 0, 0);
+    if (!drag)
+        return false;
+    if (!what.label.empty()) {
+        std::string text = what.label;
+        std::replace_if(text.begin(), text.end(), [](unsigned char c) { return c < ' '; }, ' ');
+        auto* label = gtk_label_new(text.c_str());
+        gtk_label_set_ellipsize(GTK_LABEL(label), PANGO_ELLIPSIZE_END);
+        gtk_label_set_max_width_chars(GTK_LABEL(label), 32);
+        gtk_label_set_single_line_mode(GTK_LABEL(label), TRUE);
+        auto* card = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+        gtk_widget_add_css_class(card, "osd");
+        gtk_widget_add_css_class(card, "toolbar");
+        gtk_box_append(GTK_BOX(card), label);
+        gtk_drag_icon_set_child(GTK_DRAG_ICON(gtk_drag_icon_get_for_drag(drag)), card);
+        gdk_drag_set_hotspot(drag, -12, -8);
+    }
+    widget->drag = drag;
+    widget->dragDropped = false;
+    g_signal_connect_object(drag, "dnd-finished", G_CALLBACK(widgetDragEnded), widget, static_cast<GConnectFlags>(0));
+    g_signal_connect_object(drag, "cancel", G_CALLBACK(+[](GdkDrag* drag, GdkDragCancelReason, SummitWebViewWidget* widget) {
+        widgetDragEnded(drag, widget);
+    }), widget, static_cast<GConnectFlags>(0));
+    return true;
+}
+
+void summit_web_view_widget_page_position(SummitWebViewWidget* widget, double* x, double* y)
+{
+    *x -= widget->pageX;
+    *y -= widget->pageY;
+}
+
+gboolean summit_web_view_widget_drag_goes_on(SummitWebViewWidget* widget, GdkDrop* over, double x, double y, gboolean drop)
+{
+    if (!widget->drag || gdk_drop_get_drag(over) != widget->drag)
+        return FALSE;
+    x -= widget->pageX;
+    y -= widget->pageY;
+    if (drop) {
+        widgetEndDrag(widget, x, y);
+        widget->dragDropped = true;
+    } else
+        widgetSendDrag(widget, x, y, false);
+    return TRUE;
+}
+
 static gboolean widgetLegacyEvent(GtkEventControllerLegacy* controller, GdkEvent* event, SummitWebViewWidget* widget)
 {
     if (!widget->view)
@@ -1343,6 +1453,7 @@ static gboolean widgetLegacyEvent(GtkEventControllerLegacy* controller, GdkEvent
         if (button <= 7 && type == GDK_BUTTON_PRESS && !gtk_widget_has_focus(GTK_WIDGET(widget)))
             gtk_widget_grab_focus(GTK_WIDGET(widget));
         if (type == GDK_BUTTON_PRESS) {
+            summit::desktop::PageDrops::pressed();
             if (widget->mouse->pressed(widget->webView, button, x, y)) {
                 gtk_widget_queue_draw(GTK_WIDGET(widget));
                 return TRUE;
@@ -1378,6 +1489,12 @@ static gboolean widgetLegacyEvent(GtkEventControllerLegacy* controller, GdkEvent
                 gtk_widget_queue_draw(GTK_WIDGET(widget));
             return TRUE;
         }
+        // (Meanwhile the pointer is the desktop's.)
+        if (widget->drag)
+            return TRUE;
+        if ((gdk_event_get_modifier_state(event) & GDK_BUTTON1_MASK)
+            && summit::desktop::PageDrops::dragged(widget->webView) && widgetDragOut(widget, event))
+            return TRUE;
         sendEvent(widget, wpe_event_pointer_move_new(WPE_EVENT_POINTER_MOVE, widget->view, source, time, modifiers, x, y, dx, dy));
         return TRUE;
     }
@@ -1451,6 +1568,20 @@ static gboolean widgetKeyPressed(GtkEventControllerKey* controller, guint keyval
         return FALSE;
     if (keyval == GDK_KEY_Escape && widget->mouse->cancel()) {
         gtk_widget_queue_draw(GTK_WIDGET(widget));
+        return TRUE;
+    }
+#ifdef GDK_WINDOWING_X11
+    // Escape comes here while the desktop's drag goes on, and GDK leaves it to
+    // the program. A Wayland compositor ends the drag itself.
+    if (keyval == GDK_KEY_Escape && widget->drag && GDK_IS_X11_DISPLAY(gdk_drag_get_display(widget->drag))) {
+        g_signal_emit_by_name(widget->drag, "cancel", GDK_DRAG_CANCEL_USER_CANCELLED);
+        return TRUE;
+    }
+#endif
+    // Escape ends a drag inside the page, with nothing dropped.
+    if (keyval == GDK_KEY_Escape && !widget->drag && summit::desktop::PageDrops::dragging(widget->webView)) {
+        widgetEndDrag(widget, -1, -1);
+        summit::desktop::PageDrops::pressed();
         return TRUE;
     }
     GdkEvent* event = gtk_event_controller_get_current_event(GTK_EVENT_CONTROLLER(controller));
@@ -1633,6 +1764,8 @@ static void widgetUnmap(GtkWidget* gtkWidget)
 static void widgetDispose(GObject* object)
 {
     auto* widget = SUMMIT_WEB_VIEW_WIDGET(object);
+    if (auto* drag = std::exchange(widget->drag, nullptr))
+        g_object_unref(drag);
     widget->fence.cancel();
     widgetFlushRendered(widget);
     if (widgetOwnsView(widget) && widget->texture)

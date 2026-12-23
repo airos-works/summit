@@ -6,17 +6,21 @@
 #include "common/FrameStats.h"
 #include "common/Keymap.h"
 #include "common/PageCommands.h"
+#include "common/PageDrops.h"
 #include "common/PageTools.h"
 #include "core/DarkPages.h"
 
 #include <QCursor>
+#include <QDrag>
 #include <QGuiApplication>
 #include <QImage>
 #include <QInputMethodEvent>
 #include <QKeyEvent>
+#include <QMimeData>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPixmap>
+#include <QPointer>
 #include <QTouchEvent>
 #include <QWheelEvent>
 
@@ -565,8 +569,91 @@ void WebViewWidget::sendButton(QMouseEvent* event, bool down)
     event->accept();
 }
 
+// A move or the release of the drag the engine carries out in the page.
+void WebViewWidget::sendDrag(QPointF page, bool up)
+{
+    if (!m_view)
+        return;
+    const auto time = static_cast<guint32>(g_get_monotonic_time() / 1000);
+    summit::desktop::PageDrops::away(m_webView, page.x() < 0 && page.y() < 0);
+    sendEvent(m_view, up ? wpe_event_pointer_button_new(WPE_EVENT_POINTER_UP, m_view, WPE_INPUT_SOURCE_MOUSE, time, static_cast<WPEModifiers>(0), 1,
+                               page.x(), page.y(), 1)
+                         : wpe_event_pointer_move_new(WPE_EVENT_POINTER_MOVE, m_view, WPE_INPUT_SOURCE_MOUSE, time, WPE_MODIFIER_POINTER_BUTTON1,
+                               page.x(), page.y(), 0, 0));
+    if (up)
+        summit::desktop::PageDrops::away(m_webView, false);
+}
+
+// Lets go there, once the page has answered about that place: its dragend
+// says what became of the drag. At no place (-1, -1) the drag ended elsewhere,
+// or Escape ended it, and nothing is dropped.
+void WebViewWidget::endDrag(QPointF page)
+{
+    sendDrag(page, false);
+    if (m_webView)
+        summit::desktop::PageDrops::settled(m_webView, [self = QPointer(this), page] {
+            if (self)
+                self->sendDrag(page, true);
+        });
+}
+
+void WebViewWidget::dragGoesOn(std::optional<QPoint> point, bool drop)
+{
+    const QPointF place = point ? pagePoint(*point) : QPointF(-1, -1);
+    if (drop) {
+        endDrag(place);
+        m_dragDropped = true;
+    } else
+        sendDrag(place, false);
+}
+
+// What the page drags is the desktop's drag too, for other windows and
+// Summit's own tabs. Over the page the engine goes on with its own.
+void WebViewWidget::dragOut()
+{
+    const auto what = *summit::desktop::PageDrops::dragged(m_webView);
+    auto* data = new QMimeData;
+    if (!what.url.empty())
+        data->setUrls({ QUrl::fromEncoded(QByteArray::fromStdString(what.url)) });
+    if (!what.text.empty())
+        data->setText(QString::fromStdString(what.text));
+    if (!what.html.empty())
+        data->setHtml(QString::fromStdString(what.html));
+    auto* drag = new QDrag(this);
+    drag->setMimeData(data);
+    const QString label = fontMetrics().elidedText(QString::fromStdString(what.label).simplified(), Qt::ElideRight, 260);
+    if (!label.isEmpty()) {
+        const QSize size = fontMetrics().size(Qt::TextSingleLine, label) + QSize(16, 10);
+        QPixmap picture(size * devicePixelRatioF());
+        picture.setDevicePixelRatio(devicePixelRatioF());
+        picture.fill(Qt::transparent);
+        QPainter painter(&picture);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setFont(font());
+        painter.setPen(palette().color(QPalette::Mid));
+        painter.setBrush(palette().color(QPalette::ToolTipBase));
+        painter.drawRoundedRect(QRectF(QPointF(0.5, 0.5), QSizeF(size) - QSizeF(1, 1)), 5, 5);
+        painter.setPen(palette().color(QPalette::ToolTipText));
+        painter.drawText(QRect(QPoint(0, 0), size), Qt::AlignCenter, label);
+        painter.end();
+        drag->setPixmap(picture);
+        drag->setHotSpot(QPoint(-12, -8));
+    }
+    m_dragDropped = false;
+    QPointer<WebViewWidget> self(this);
+    drag->exec((what.copy ? Qt::CopyAction : Qt::IgnoreAction) | (what.link ? Qt::LinkAction : Qt::IgnoreAction),
+        what.copy ? Qt::CopyAction : Qt::LinkAction);
+    if (!self)
+        return;
+    // It ended elsewhere: so it ends for the page.
+    if (!m_dragDropped)
+        endDrag(QPointF(-1, -1));
+    summit::desktop::PageDrops::pressed();
+}
+
 void WebViewWidget::mousePressEvent(QMouseEvent* event)
 {
+    summit::desktop::PageDrops::pressed();
     if (!hasFocus())
         setFocus(Qt::MouseFocusReason);
     sendButton(event, true);
@@ -594,6 +681,11 @@ void WebViewWidget::mouseMoveEvent(QMouseEvent* event)
     if (m_mouse.moved(event->position().x(), event->position().y())) {
         showTrail();
         event->accept();
+        return;
+    }
+    if ((event->buttons() & Qt::LeftButton) && summit::desktop::PageDrops::dragged(m_webView)) {
+        event->accept();
+        dragOut();
         return;
     }
     sendEvent(m_view, wpe_event_pointer_move_new(WPE_EVENT_POINTER_MOVE, m_view, wpeSource(event), static_cast<guint32>(event->timestamp()),
@@ -638,6 +730,13 @@ void WebViewWidget::keyPressEvent(QKeyEvent* event)
         return;
     if (event->key() == Qt::Key_Escape && m_mouse.cancel()) {
         showTrail();
+        event->accept();
+        return;
+    }
+    // Escape ends a drag inside the page, with nothing dropped.
+    if (event->key() == Qt::Key_Escape && summit::desktop::PageDrops::dragging(m_webView)) {
+        endDrag(QPointF(-1, -1));
+        summit::desktop::PageDrops::pressed();
         event->accept();
         return;
     }

@@ -3073,7 +3073,8 @@ void BrowserWindow::dragEnterEvent(QDragEnterEvent* event)
 {
     // This window's own tabs are taken only to tile (tileDropEvent).
     Tab* tab = anyDraggedTab(event->mimeData());
-    if (!tab && openableDrag(event, event->position().toPoint()))
+    if (!tab && !event->mimeData()->hasFormat(QString::fromLatin1(kTabMime))
+        && (dragOverPage(event, event->position().toPoint()) || openableDrag(event, event->position().toPoint())))
         return;
     if (!tab || &tab->window() == m_model)
         return QMainWindow::dragEnterEvent(event);
@@ -3084,7 +3085,8 @@ void BrowserWindow::dragEnterEvent(QDragEnterEvent* event)
 void BrowserWindow::dragMoveEvent(QDragMoveEvent* event)
 {
     Tab* tab = anyDraggedTab(event->mimeData());
-    if (!tab && openableDrag(event, event->position().toPoint()))
+    if (!tab && !event->mimeData()->hasFormat(QString::fromLatin1(kTabMime))
+        && (dragOverPage(event, event->position().toPoint()) || openableDrag(event, event->position().toPoint())))
         return;
     if (!tab || &tab->window() == m_model)
         return QMainWindow::dragMoveEvent(event);
@@ -3095,7 +3097,8 @@ void BrowserWindow::dragMoveEvent(QDragMoveEvent* event)
 void BrowserWindow::dropEvent(QDropEvent* event)
 {
     Tab* tab = anyDraggedTab(event->mimeData());
-    if (!tab && openDrop(event, event->position().toPoint()))
+    if (!tab && !event->mimeData()->hasFormat(QString::fromLatin1(kTabMime))
+        && (dragOverPage(event, event->position().toPoint()) || openDrop(event, event->position().toPoint())))
         return;
     if (!tab || &tab->window() == m_model)
         return QMainWindow::dropEvent(event);

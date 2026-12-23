@@ -269,6 +269,7 @@ public:
     void markDrop(const QRect& place);
     bool openableDrag(QDropEvent*, QPoint point);
     bool openDrop(QDropEvent*, QPoint point);
+    bool dragOverPage(QDropEvent*, QPoint point);
     void dragLeaveEvent(QDragLeaveEvent*) override;
     QWidget* m_dropMark = nullptr;
     QTabBar* m_dropStrip = nullptr; // m_tabBar

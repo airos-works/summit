@@ -206,6 +206,8 @@ private:
     summit::desktop::Tab* tabOfWidget(GtkWidget*) const;
     // Files and links dropped on the window (#734, BrowserWindowDrops.cpp).
     void installDrops();
+    void installPageDrops(GtkWidget* page); // #756
+    static void readPageDrop(void* read, int kind);
     size_t dropIndexAt(GtkWidget* from, double x, double y, GtkWidget** widget, const char** mark);
     void markDrop(GtkWidget*, const char* mark);
     GtkWidget* fDropMarked = nullptr;
