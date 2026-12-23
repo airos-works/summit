@@ -47,6 +47,9 @@ struct InstalledBuild {
     // The Tor component (summit_tor, #330), when it is installed from its
     // package: an update installs its new version along with the others.
     std::optional<PackageVersion> tor;
+    // WebPositive's BWebView on Summit's engine (summit_webkitlegacy), when it
+    // is installed beside Summit: built with one engine, it is updated with it.
+    std::optional<PackageVersion> legacy;
     // The browser's package file (SYS:PACKAGE_FILE) and the folder it is in.
     std::string packageFile, packagesDirectory;
     // Installed in the home folder's packages (pkgman install -H).
@@ -124,12 +127,18 @@ struct ReleaseBuild {
     ReleasePackage summit, webkit;
     // The Tor component of the same build, when the release has one.
     std::optional<ReleasePackage> tor;
+    // summit_webkitlegacy of the same build, when the release has one.
+    std::optional<ReleasePackage> legacy;
     std::string commit;
     // The SHA256SUMS file of the release, if it has one (checked before installing).
     std::optional<ReleaseAsset> checksumFile;
     // Its minisign signature, SHA256SUMS.minisig (#410), if the release has one.
     std::optional<ReleaseAsset> signatureFile;
 };
+
+// The packages an update of installed downloads and installs: the browser and
+// its engine, and of the optional ones those that are installed in another version.
+std::vector<const ReleasePackage*> PackagesToInstall(const ReleaseBuild&, const InstalledBuild&);
 // The summit and summit_webkit packages of one architecture: both, from the
 // same build, at https:// addresses (plain HTTP too without requireHTTPS, for
 // a test server), or nothing with error.

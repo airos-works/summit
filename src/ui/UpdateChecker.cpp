@@ -214,6 +214,12 @@ InstalledBuild DetectBuild()
             + " is not in " + build.packagesDirectory + ").";
         return build;
     }
+    // WebPositive's BWebView, when it is installed in the same place.
+    if (BPath library; find_directory(build.home ? B_USER_LIB_DIRECTORY : B_SYSTEM_LIB_DIRECTORY, &library) == B_OK) {
+        if (auto package = ParseVersionedPackage(Attribute(Resolved(std::string(library.Path()) + "/libWebKitLegacy.so.1"), "SYS:PACKAGE"));
+            package && package->name == "summit_webkitlegacy")
+            build.legacy = package->version;
+    }
     int status = 0;
     const auto output = RunShell("package list -i "
         + ShellQuote((std::filesystem::path(build.packagesDirectory) / build.packageFile).string()), 30000000, status);
@@ -622,7 +628,7 @@ std::optional<PackageVersion> InstalledHaikuVersion()
     return package->version;
 }
 
-// Downloads, checks and installs the two packages, then tells the window
+// Downloads, checks and installs the packages, then tells the window
 // (kInstallDone: "error", or "detail" of a test run; "osTooOld" when the
 // packages need a newer OS).
 void InstallBuild(Offer offer, BMessenger window, std::shared_ptr<std::atomic<bool>> cancelled)
@@ -638,10 +644,8 @@ void InstallBuild(Offer offer, BMessenger window, std::shared_ptr<std::atomic<bo
         if (!mkdtemp(pattern.data())) throw std::runtime_error("Could not make a temporary folder: " + std::string(std::strerror(errno)));
         TemporaryDirectory temporary { pattern };
         auto& build = offer.build;
-        // The Tor component (#330) is updated with the others when it is installed.
-        if (!offer.installed.tor) build.tor.reset();
-        std::vector<const ReleasePackage*> packages { &build.webkit, &build.summit };
-        if (build.tor) packages.push_back(&*build.tor);
+        // The optional ones (Tor #330, WebPositive's BWebView) are updated with the others when they are installed.
+        const auto packages = PackagesToInstall(build, offer.installed);
         uint64_t total = 0;
         for (const auto* package : packages) total += package->asset.size;
         // The files, then pkgman's copy of them in the packages folder.
@@ -1135,11 +1139,13 @@ private:
     }
     void Ready(const std::string& note = std::string())
     {
-        const uint64_t size = fOffer.build.summit.asset.size + fOffer.build.webkit.asset.size;
+        const auto packages = PackagesToInstall(fOffer.build, fOffer.installed);
+        uint64_t size = 0;
+        for (const auto* package : packages) size += package->asset.size;
         std::string text = note;
         if (text.empty())
             text = fOffer.dryRun ? "Test mode: the packages are checked and unpacked into a scratch folder, not installed."
-                : "Installs both packages (" + FormatByteSize(size) + "), then Summit restarts with its windows and tabs.";
+                : "Installs " + (packages.size() == 2 ? std::string("both") : std::to_string(packages.size())) + " packages (" + FormatByteSize(size) + "), then Summit restarts with its windows and tabs.";
         SetPhase(Phase::Ready, text, 0);
     }
     // Opens (or brings forward) the app that updates the OS.
