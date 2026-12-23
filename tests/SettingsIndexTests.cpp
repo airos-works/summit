@@ -2,6 +2,7 @@
 // front ends' sources, and the ranking.
 #include "core/Commands.h"
 #include "core/CloudSync.h"
+#include "core/OwnConnections.h"
 #include "core/SettingsIndex.h"
 #include <algorithm>
 #include <cstdlib>
@@ -9,6 +10,8 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <map>
+#include <regex>
 #include <set>
 
 using namespace summit;
@@ -98,7 +101,12 @@ int main(int argc, char** argv)
     auto panel = Sources(root / "src/core", {"SyncPanel"});
     for (const auto& category : sync::kCategories) panel += std::string("\"") + category.label + '"';
     const std::vector<std::string> kLinux{"main", "Preferences", "Shortcuts", "SearchEngines"};
-    const std::string sources[] = {Sources(root / "src/ui", {"Preferences", "Profiles", "SafeBrowsing"}),
+    std::string airos = Sources(root / "src/ui", {"Preferences", "Profiles", "SafeBrowsing"});
+    const std::string written = airos;
+    // Its rows for Summit's own connections are made from their table.
+    for (const auto& connection : kOwnConnections)
+        airos += std::string("\"own-connection-") + connection.id + "\" \"" + connection.name + '"';
+    const std::string sources[] = {airos,
         Sources(root / "linux/gnome", kLinux), Sources(root / "linux/kde", kLinux), Sources(root / "windows", {""})};
     constexpr const char* kNames[] = {"air/OS", "GNOME", "KDE", "Windows"};
     for (const auto& setting : si::All()) {
@@ -119,6 +127,50 @@ int main(int argc, char** argv)
     }
     for (const auto& category : sync::kCategories)
         Expect(si::Find("sync:data-" + std::to_string(category.bit)), std::string("sync category ") + category.label);
+
+    // The other way round, for air/OS: every section, heading and row its
+    // Preferences show is found by the name they show.
+    for (const auto& command : commands::All()) {
+        const std::string id(command.id);
+        if (!id.starts_with("settings:")) continue;
+        const auto section = std::string_view(id).substr(9);
+        bool listed = false;
+        for (const auto& found : si::Search(si::SectionName(section), si::kAirOS, 100))
+            listed |= si::SectionOn(*found.setting, si::kAirOS) == section;
+        Expect(listed, "air/OS: the section " + id + " is found by its name");
+    }
+    for (const auto& connection : kOwnConnections)
+        Expect(connection.switchable ? Lists(connection.name, si::kAirOS, std::string("own-connection-") + connection.id)
+            : !si::Search(connection.name, si::kAirOS).empty(), std::string("air/OS: own connection ") + connection.name);
+    // Parts of a row, found with it.
+    const std::map<std::string, std::string> parts{{"filter-list-address", "content-blocking-lists"},
+        {"proxy-http", "proxy-manual"}, {"proxy-https", "proxy-manual"}, {"proxy-socks", "proxy-manual"}, {"proxy-exit", "proxy-check"}};
+    // Fields of the editors for one container, profile, link rule, site name,
+    // search engine, gesture or site; the menu of sections itself, and
+    // the search in the list of shortcuts.
+    const std::set<std::string> fields{"name", "color", "container-name", "container-colour", "container-icon", "rule-match", "rule-text",
+        "rule-source", "rule-pages", "rule-target", "rule-container", "rule-space", "rule-profile", "rule-enabled", "rewrite-from",
+        "rewrite-to", "engine-name", "engine-keyword", "engine-address", "mouse-command", "fingerprinting-site", "kept-site", "section",
+        "shortcuts-search"};
+    const std::set<std::string> texts{"Hint", "hint", "wrapped", "BStringView", "BMessage", "GetString", "AddString", "BButton", "clearButton"};
+    // Name("view-name", "Label": a control, or a helper that makes one.
+    const std::regex control(R"re((\w+)\(\s*"([a-z0-9]+(?:-[a-z0-9]+)*)",\s*"([^"]+)")re");
+    size_t rows = 0;
+    for (std::sregex_iterator it(written.begin(), written.end(), control), end; it != end; ++it) {
+        const std::string make = (*it)[1], id = (*it)[2];
+        std::string label = (*it)[3];
+        if (texts.contains(make) || fields.contains(id)) continue;
+        ++rows;
+        while (!label.empty() && label.back() == ':') label.pop_back();
+        if (make == "Title" || make == "SectionTitle") {
+            Expect(!si::Search(label, si::kAirOS).empty(), "air/OS: the heading \"" + label + "\" is found");
+            continue;
+        }
+        const auto part = parts.find(id);
+        Expect(Lists(label, si::kAirOS, part == parts.end() ? id : part->second), "air/OS: \"" + label + "\" (" + id + ") is found by its name");
+    }
+    Expect(rows > 100, "air/OS's rows are read from its sources");
+    Expect(First("live folders", si::kAirOS) == "own-connection-live-folders", "live folders: " + First("live folders", si::kAirOS));
 
     for (const auto platform : {si::kAirOS, si::kGNOME, si::kKDE}) {
         Expect(First("adblock", platform) == "content-blocking", "adblock: " + First("adblock", platform));
