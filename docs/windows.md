@@ -758,15 +758,32 @@ stays hidden, but not while it plays sound or captures. Set
 `SUMMIT_HIDDEN_PROCESS_RELEASE_S` to change the first delay in seconds (0
 turns this off).
 
+The allocator gives back whole free pages by itself. The release also returns the memory inside free blocks of 8 KiB
+and more, and takes over what ended threads left behind (mimalloc keeps a page while one block in it is used): 15 to
+20 % of what it holds for a page. `SUMMIT_MALLOC_RELEASE_LOG=1` prints this to stderr for each thread;
+`SUMMIT_MALLOC_KEEP_FREE_BLOCKS=1` turns the return of blocks off.
+
+A paused video in a hidden page gives up its decoder after five seconds (see [Media sources](#media-sources)), and with
+it 40 to 70 MB of surfaces. A silent video that a page starts again by script while it is hidden goes on playing, as on
+cnn.com.
+
+JavaScriptCore touches the whole stack of a thread when it starts, because compiled code can skip Windows' guard page.
+The pages stay committed but leave the RAM again, 7 MB for each page process and each worker.
+
 The GPU process then flushes Direct3D, which otherwise keeps what was let go of until something is drawn again. Six
 hidden 4K pages with a few layers each took 479 MiB of its memory before and 133 MiB after.
+
+WebKit's processes are console programs, and Windows gave each a hidden console: a `conhost.exe` of 6 MB for every
+tab. They start without one now.
 
 When Windows says that memory is low, each process releases what it can once, and looks again after a minute. (WebKit
 asked Windows again at once. The answer stays the same while memory is low, so every process ran in a circle and lost
 a handle each time, millions in all.)
 
 `tests/windows/TabMemory.ps1` opens the same pages in Summit or Edge with an
-empty profile and records the memory of the whole process tree over time.
+empty profile and records the memory of the whole process tree over time, in a window of the same size.
+`-Settings '{"memorySaver":"off"}'` keeps every tab loaded, and `"contentBlocking":"off"` gives Summit the same content
+as Edge.
 
 ### Drawing of composited pages
 

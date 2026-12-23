@@ -18,6 +18,8 @@
 #endif
 #include <windows.h>
 #include <d3d11.h>
+#include <dxgi1_3.h>
+#include <wrl/client.h>
 
 extern "C" {
 #include <libavutil/hwcontext_d3d11va.h>
@@ -81,6 +83,23 @@ struct VideoDevice::Creation {
     bool noCUDA { false };
     ~Creation() { av_buffer_unref(&device); }
 };
+
+void VideoDevice::release()
+{
+    // The converted pictures (VideoSurface) keep the device too. Direct3D then
+    // holds on to the closed decoder's surfaces, 40 to 70 MB of RAM for each
+    // video on an integrated GPU, until something is drawn again.
+    if (m_device && reinterpret_cast<AVHWDeviceContext*>(m_device->data)->type == AV_HWDEVICE_TYPE_D3D11VA) {
+        auto* d3d = static_cast<AVD3D11VADeviceContext*>(reinterpret_cast<AVHWDeviceContext*>(m_device->data)->hwctx);
+        d3d->lock(d3d->lock_ctx);
+        d3d->device_context->Flush();
+        Microsoft::WRL::ComPtr<IDXGIDevice3> dxgi;
+        if (SUCCEEDED(d3d->device->QueryInterface(IID_PPV_ARGS(&dxgi))))
+            dxgi->Trim();
+        d3d->unlock(d3d->lock_ctx);
+    }
+    av_buffer_unref(&m_device);
+}
 
 void VideoDevice::adopt()
 {

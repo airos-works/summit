@@ -1,0 +1,169 @@
+diff --git a/Source/JavaScriptCore/runtime/VM.cpp b/Source/JavaScriptCore/runtime/VM.cpp
+index a41a7322b4..f06246e9fe 100644
+--- a/Source/JavaScriptCore/runtime/VM.cpp
++++ b/Source/JavaScriptCore/runtime/VM.cpp
+@@ -186,4 +186,8 @@
+ #endif
+ 
++#if OS(WINDOWS) && USE(SUMMIT)
++#include <windows.h>
++#endif
++
+ #if ENABLE(WEBASSEMBLY_DEBUGGER)
+ #include "WasmDebugServerUtilities.h"
+@@ -1178,4 +1182,14 @@ static void preCommitStackMemory(Thread& thread, void* stackLimit)
+     }
+     thread.setLowestPreCommittedStackAddress(const_cast<char*>(p + pageSize));
++#if USE(SUMMIT)
++    // Touching the pages also put them into RAM: 7 MB for every page's main
++    // thread and as much for every worker, of which little is ever used. They
++    // stay committed without that. Nothing is below this function's frame and
++    // that of the call here; 64 KB stay for both.
++    char* discardEnd = reinterpret_cast<char*>(roundDownToMultipleOf<pageSize>(reinterpret_cast<uintptr_t>(start))) - 64 * KB;
++    char* discardStart = reinterpret_cast<char*>(roundUpToMultipleOf<pageSize>(reinterpret_cast<uintptr_t>(p + 1)));
++    if (discardStart < discardEnd)
++        DiscardVirtualMemory(discardStart, discardEnd - discardStart);
++#endif
+ }
+ #endif
+diff --git a/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaikuMSE.cpp b/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaikuMSE.cpp
+index 9102c50cbc..b3c256c1b1 100644
+--- a/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaikuMSE.cpp
++++ b/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaikuMSE.cpp
+@@ -3277,6 +3277,7 @@ void MediaPlayerPrivateHaikuMSE::suspendPausedVideo()
+ {
+     // Keep the displayed image, release hardware surfaces and resume
+-    // from a keyframe on demand. Never disturb a live playlist.
+-    if (!m_paused || m_pendingSeek || m_reachedEnd || !m_announcedFirstFrame
++    // from a keyframe on demand. Never disturb a live playlist. A file that
++    // has ended plays again only after a seek, which resumes it.
++    if (!m_paused || m_pendingSeek || (m_reachedEnd && !m_dash) || !m_announcedFirstFrame
+         || !m_videoRenderer || m_videoRenderer->isSuspendedHaiku())
+         return;
+@@ -3297,5 +3298,5 @@ void MediaPlayerPrivateHaikuMSE::hiddenVideoTimerFiredHaiku()
+         return;
+     }
+-#if USE(SUMMIT)
++#if USE(SUMMIT) && !PLATFORM(WIN)
+     // Paused, it has nothing to suspend until play() looks again (#684).
+     if (m_paused) {
+@@ -3307,6 +3308,10 @@ void MediaPlayerPrivateHaikuMSE::hiddenVideoTimerFiredHaiku()
+ #if USE(SUMMIT) && PLATFORM(WIN)
+     if (m_paused) {
+-        if (now - m_hiddenSinceHaiku >= 5_s && now - m_lastFrameRequestHaiku >= 3_s)
+-            suspendPausedVideo();
++        if (now - m_hiddenSinceHaiku < 5_s || now - m_lastFrameRequestHaiku < 3_s)
++            return;
++        suspendPausedVideo();
++        // One without a picture may still get it. play() looks again (#684).
++        if (m_announcedFirstFrame || now - m_hiddenSinceHaiku >= 30_s)
++            m_hiddenVideoTimerHaiku.stop();
+         return;
+     }
+diff --git a/Source/WebKit/UIProcess/Launcher/win/ProcessLauncherWin.cpp b/Source/WebKit/UIProcess/Launcher/win/ProcessLauncherWin.cpp
+index 3bd5a205b6..ada9fda428 100644
+--- a/Source/WebKit/UIProcess/Launcher/win/ProcessLauncherWin.cpp
++++ b/Source/WebKit/UIProcess/Launcher/win/ProcessLauncherWin.cpp
+@@ -101,5 +101,17 @@ void ProcessLauncher::launchProcess()
+     startupInfo.wShowWindow = SW_HIDE;
+     PROCESS_INFORMATION processInformation { };
+-    BOOL result = ::CreateProcess(0, commandLine.mutableSpan().data(), 0, 0, true, 0, 0, 0, &startupInfo, &processInformation);
++#if USE(SUMMIT)
++    // These are console programs. Started by a program without a console, each
++    // would get a hidden one of its own: a conhost.exe with 6 MB for every tab.
++    const DWORD creationFlags = ::GetConsoleWindow() ? 0 : DETACHED_PROCESS;
++    // Windows then leaves out these handles too: traces go where the browser's do.
++    startupInfo.dwFlags |= STARTF_USESTDHANDLES;
++    startupInfo.hStdInput = ::GetStdHandle(STD_INPUT_HANDLE);
++    startupInfo.hStdOutput = ::GetStdHandle(STD_OUTPUT_HANDLE);
++    startupInfo.hStdError = ::GetStdHandle(STD_ERROR_HANDLE);
++#else
++    const DWORD creationFlags = 0;
++#endif
++    BOOL result = ::CreateProcess(0, commandLine.mutableSpan().data(), 0, 0, true, creationFlags, 0, 0, &startupInfo, &processInformation);
+ 
+     // We can now close the client identifier handle.
+diff --git a/Source/bmalloc/bmalloc/bmalloc.cpp b/Source/bmalloc/bmalloc/bmalloc.cpp
+index 72dcc18219..91bed12e38 100644
+--- a/Source/bmalloc/bmalloc/bmalloc.cpp
++++ b/Source/bmalloc/bmalloc/bmalloc.cpp
+@@ -271,4 +271,13 @@ extern "C" __attribute__((visibility("default"))) size_t summitMimallocThreadsHa
+ }
+ 
++namespace bmalloc { namespace api {
++#elif BUSE(MIMALLOC) && defined(_WIN32)
++} } // namespace bmalloc::api
++
++extern "C" size_t _mi_summit_release_heap(mi_heap_t*, bool discard, size_t* held);
++extern "C" size_t _mi_summit_reclaim_abandoned(mi_heap_t*);
++extern "C" size_t _mi_summit_pages_by_thread(mi_heap_t*, size_t* out, size_t max);
++extern "C" size_t _mi_summit_thread_id(void);
++
+ namespace bmalloc { namespace api {
+ #endif
+@@ -302,4 +311,25 @@ void scavengeThisThread()
+             info.name, static_cast<int>(info.thread), held / 1024, discarded / 1024);
+     }
++#elif BUSE(MIMALLOC) && defined(_WIN32)
++    // Summit: as on Haiku, without its diagnostics.
++    static const bool keep = [] {
++        const char* value = getenv("SUMMIT_MALLOC_KEEP_FREE_BLOCKS");
++        return value && value[0] == '1';
++    }();
++    static const bool log = [] {
++        const char* value = getenv("SUMMIT_MALLOC_RELEASE_LOG");
++        return value && value[0] == '1';
++    }();
++    size_t held = 0;
++    const size_t discarded = _mi_summit_release_heap(nullptr, !keep, &held);
++    if (log) {
++        size_t threads[4 * 32];
++        size_t all[3] = { };
++        const size_t count = _mi_summit_pages_by_thread(nullptr, threads, 32);
++        for (size_t i = 0; i < 3 * count; ++i)
++            all[i % 3] += threads[4 * (i / 3) + 1 + i % 3];
++        fprintf(stderr, "Summit: process %lu thread %zu released: pages hold %zu KiB, %zu KiB discarded in free blocks; all threads' pages hold %zu KiB, %zu KiB in use, %zu KiB free in blocks of 8 KiB and more\n",
++            GetCurrentProcessId(), _mi_summit_thread_id(), held / 1024, discarded / 1024, all[0] / 1024, all[1] / 1024, all[2] / 1024);
++    }
+ #elif BUSE(MIMALLOC)
+     mi_theap_collect(mi_theap_get_default(), /* force */ true);
+@@ -312,5 +342,5 @@ void scavenge()
+     pas_scavenger_run_synchronously_now();
+ #endif
+-#if BUSE(MIMALLOC) && defined(__HAIKU__)
++#if BUSE(MIMALLOC) && (defined(__HAIKU__) || defined(_WIN32))
+     // Summit (#620): pages of threads that have ended become this thread's
+     // first, so that its release reaches them too (arena.c).
+diff --git a/Source/bmalloc/mimalloc/mimalloc/src/arena.c b/Source/bmalloc/mimalloc/mimalloc/src/arena.c
+index 87c4bc0e6c..0d318305de 100644
+--- a/Source/bmalloc/mimalloc/mimalloc/src/arena.c
++++ b/Source/bmalloc/mimalloc/mimalloc/src/arena.c
+@@ -710,5 +710,5 @@ static mi_page_t* mi_arenas_page_try_find_abandoned(mi_theap_t* theap, size_t sl
+ 
+ 
+-#if defined(__HAIKU__)
++#if defined(__HAIKU__) || defined(_WIN32)
+ #ifdef __cplusplus
+ extern "C"
+diff --git a/Source/bmalloc/mimalloc/mimalloc/src/prim/windows/prim.c b/Source/bmalloc/mimalloc/mimalloc/src/prim/windows/prim.c
+index 27d0a38ed3..a6611b82cd 100644
+--- a/Source/bmalloc/mimalloc/mimalloc/src/prim/windows/prim.c
++++ b/Source/bmalloc/mimalloc/mimalloc/src/prim/windows/prim.c
+@@ -386,5 +386,5 @@ int _mi_prim_reset(void* addr, size_t size) {
+   void* p = VirtualAlloc(addr, size, MEM_RESET, PAGE_READWRITE);
+   mi_assert_internal(p == addr);
+-  #if 0
++  #if 1  // Summit: without it Windows takes the memory back only when it runs short
+   if (p != NULL) {
+     VirtualUnlock(addr,size); // VirtualUnlock after MEM_RESET removes the memory directly from the working set
+diff --git a/Source/bmalloc/mimalloc/mimalloc/src/theap.c b/Source/bmalloc/mimalloc/mimalloc/src/theap.c
+index 5d3e1078eb..75eba1d34f 100644
+--- a/Source/bmalloc/mimalloc/mimalloc/src/theap.c
++++ b/Source/bmalloc/mimalloc/mimalloc/src/theap.c
+@@ -151,5 +151,5 @@ void mi_collect(bool force) mi_attr_noexcept {
+ }
+ 
+-#if defined(__HAIKU__)
++#if defined(__HAIKU__) || defined(_WIN32)
+ // Summit (#620): a page with one block still in use keeps all of its memory,
+ // and pages of blocks from 8 KiB up are 512 KiB or more: in the network

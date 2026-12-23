@@ -31,7 +31,7 @@ public:
     VideoDevice& operator=(const VideoDevice&) = delete;
     ~VideoDevice() { release(); }
     bool active() const { return m_device; }
-    void release() { av_buffer_unref(&m_device); }
+    void release();
     bool attach(AVCodecContext&, AVHWDeviceType);
     // Starts creating the first available device of these types, unless
     // one is attached already. True when attach() can go ahead without
