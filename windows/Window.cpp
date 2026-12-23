@@ -740,7 +740,10 @@ void Window::command(unsigned id)
             const auto chosen = noticeButtons[id - NoticeButton].second;
             if (app.captures && app.captures->notice(*tab())) app.captures->command(*tab(), chosen);
             else if (app.translation && app.translation->notice(*tab())) app.translation->command(*tab(), chosen);
-            else if (app.busyTabs) app.busyTabs->command(chosen);
+            else if (chosen == "restart") {
+                app.startAgain = true;
+                for (const auto& window : app.windows) PostMessageW(window->hwnd, WM_CLOSE, 0, 0);
+            } else if (app.busyTabs) app.busyTabs->command(chosen);
             break;
         }
         if (app.sinceLastVisit && app.sinceLastVisit->command(id, tab())) break;
@@ -1257,7 +1260,10 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
     case WM_CLOSE:
         if (closing) return 0;
         // w: closed by a command that says so itself (End Tor session).
-        if (!w && !askToClose()) return 0;
+        if (!w && !askToClose()) {
+            app.startAgain = false;
+            return 0;
+        }
         app.save();
         // Reopen Closed Tab brings a window back while another stays.
         if (!privateMode && std::ranges::any_of(app.windows, [this](auto& other) { return other.get() != this && !other->privateMode && !other->closing; })) {

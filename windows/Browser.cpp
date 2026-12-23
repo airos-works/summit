@@ -264,6 +264,15 @@ Application::Application()
     writable = loaded.writable;
     if (!loaded.error.empty())
         MessageBoxW(nullptr, wide(loaded.error).c_str(), L"Summit profile", MB_ICONWARNING);
+    if (loaded.unreadable)
+        profileTimer = SetTimer(nullptr, 0, 30000, [](HWND, UINT, UINT_PTR timer, DWORD) {
+            if (!shared || !Profile::CanRead(shared->path)) return;
+            KillTimer(nullptr, timer);
+            shared->profileTimer = 0;
+            shared->profileBack = true;
+            for (const auto& window : shared->windows)
+                if (window->tab()) window->translationChanged(*window->tab());
+        });
     bangs::SetListLoader([] { return builtIn(L"BANGS"); });
     profile.ApplySearchSettings();
     startCommands();
@@ -327,6 +336,7 @@ Application::~Application()
     if (syncTimer) KillTimer(nullptr, syncTimer);
     if (heldTimer) KillTimer(nullptr, heldTimer);
     if (protectionTimer) KillTimer(nullptr, protectionTimer);
+    if (profileTimer) KillTimer(nullptr, profileTimer);
     windows.clear();
     live.reset();
     downloads.reset();
@@ -733,7 +743,7 @@ static bool checkRuntime()
     return valid;
 }
 
-static int launch()
+static int launch(bool& again)
 {
     int count = 0;
     auto args = CommandLineToArgvW(GetCommandLineW(), &count);
@@ -758,7 +768,10 @@ static int launch()
     std::unique_ptr<void, decltype(&CloseHandle)> inUse(
         CreateMutexW(nullptr, FALSE, L"Local\\SummitUsing-app-" SUMMIT_WVERSION), CloseHandle);
     if (!inUse) return 1;
-    return Application().run(argument);
+    Application app;
+    const int status = app.run(argument);
+    again = app.startAgain;
+    return status;
 }
 }
 
@@ -773,7 +786,11 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
     InitCommonControlsEx(&controls);
     int status = 1;
     try {
-        status = summit::win::launch();
+        bool again = false;
+        status = summit::win::launch(again);
+        // Its locks are free now.
+        wchar_t path[32768];
+        if (again && GetModuleFileNameW(nullptr, path, std::size(path)) < std::size(path)) ShellExecuteW(nullptr, L"open", path, nullptr, nullptr, SW_SHOWNORMAL);
     } catch (const std::exception& error) {
         MessageBoxA(nullptr, error.what(), "Summit", MB_ICONERROR);
     }

@@ -269,6 +269,8 @@ std::optional<TranslationNotice> Window::translationNotice() const
         if (auto capture = app.captures->notice(*current)) return capture;
     if (app.translation)
         if (auto translation = app.translation->notice(*current)) return translation;
+    if (app.profileBack && !privateMode)
+        return TranslationNotice { "Summit can read your profile again. Nothing is saved until Summit restarts.", { { "Restart Summit", "restart" } } };
     return app.busyTabs ? app.busyTabs->notice(*this) : std::nullopt;
 }
 
@@ -505,7 +507,7 @@ void Window::paint(HDC target, RECT dirty)
             auto words = translation ? ink : dark ? RGB(250, 236, 200) : RGB(74, 55, 0);
             auto kinds = tab() ? tab()->captureKinds() : 0;
             text({ px(10), noticeRect.top, px(38), noticeRect.bottom }, icons, words,
-                translation ? app.captures && tab() && app.captures->notice(*tab()) ? L"\uE722" : noticeButtons.front().second == "unload" ? L"\uE945" : L"\uE8C1" : kinds & 4 ? L"\uE7F4" : kinds & 2 ? L"\uE714" : kinds ? L"\uE720" : L"\uE7BA");
+                translation ? app.captures && tab() && app.captures->notice(*tab()) ? L"\uE722" : noticeButtons.front().second == "unload" ? L"\uE945" : noticeButtons.front().second == "restart" ? L"\uE7BA" : L"\uE8C1" : kinds & 4 ? L"\uE7F4" : kinds & 2 ? L"\uE714" : kinds ? L"\uE720" : L"\uE7BA");
             LONG end = noticeRect.right - px(48);
             for (const auto& b : buttons) if (b.id == NoticeButton) end = b.rect.left - px(10);
             text({ px(42), noticeRect.top, end, noticeRect.bottom }, smallFont, words,

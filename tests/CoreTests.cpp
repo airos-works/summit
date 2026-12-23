@@ -1556,7 +1556,8 @@ int main()
         const auto free = [&] { std::filesystem::rename(folder / "ready.json", file); };
 #endif
         load = Profile::LoadOrRestore(file, monday + 7 * 86400, std::chrono::milliseconds(120));
-        CHECK(!load.error.empty() && !load.writable && load.damagedCopy.empty() && std::filesystem::exists(file));
+        CHECK(!load.error.empty() && !load.writable && load.unreadable && load.damagedCopy.empty() && std::filesystem::exists(file));
+        CHECK(!Profile::CanRead(file));
         CHECK(load.restoredFrom == folder / "profile.json.1" && load.profile.homeURL == "https://first.example/");
         // It can be read after a moment: nothing happened.
         std::thread frees([&] {
@@ -1565,7 +1566,7 @@ int main()
         });
         load = Profile::LoadOrRestore(file, monday + 7 * 86400, std::chrono::seconds(20));
         frees.join();
-        CHECK(load.writable && load.damagedCopy.empty() && std::filesystem::is_regular_file(file));
+        CHECK(load.writable && !load.unreadable && load.damagedCopy.empty() && std::filesystem::is_regular_file(file) && Profile::CanRead(file));
         CHECK(load.error.empty() && load.restoredFrom.empty() && load.profile.homeURL == "https://second.example/");
         // A first start.
         load = Profile::LoadOrRestore(folder / "new" / "profile.json", monday);

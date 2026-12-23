@@ -720,6 +720,10 @@ struct Application {
     Profile profile;
     ProfileWriter writer;
     bool writable = true, restoring = false;
+    // The profile could not be read at the start and can be now (#817): a
+    // notice offers to start again, since nothing of this run is saved.
+    bool profileBack = false, startAgain = false;
+    UINT_PTR profileTimer = 0;
     std::vector<std::unique_ptr<Window>> windows;
     Owned<WKContextRef> context;
     Owned<WKPreferencesRef> preferences, privatePreferences;

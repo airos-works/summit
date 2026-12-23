@@ -825,6 +825,8 @@ struct Profile {
     // can be read (Backups()), so that a power cut that zero-filled the
     // file costs at most the last changes (#93). The damaged file is kept
     // beside it as profile.damaged-DATE.json.
+    // Whether another program holds the file no longer.
+    static bool CanRead(const std::filesystem::path& path);
     // A file that is there and cannot be read (another program holds it, #817)
     // is tried again for as long as `wait`.
     static ProfileLoad LoadOrRestore(const std::filesystem::path& path, int64_t now = std::time(nullptr),
@@ -929,6 +931,9 @@ struct ProfileLoad {
     // Summit's (an unknown version), could not be read at all (nobody knows
     // what is in it) or could not be moved aside: it is then left as it is.
     bool writable = true;
+    // It could not be read at all: when Profile::CanRead says that it can be
+    // now, a restart has it again.
+    bool unreadable = false;
 };
 // The permissions sites can ask for, in the order the Preferences list them.
 const std::vector<std::string>& SitePermissionNames();

@@ -390,6 +390,10 @@ static bool Present(const std::filesystem::path& path)
     std::error_code error;
     return std::filesystem::exists(path, error) || error;
 }
+bool Profile::CanRead(const std::filesystem::path& path)
+{
+    return ReadProfileFile(path, 0).has_value();
+}
 Profile Profile::Load(const std::filesystem::path& path, std::string& error)
 {
     error.clear();
@@ -1890,6 +1894,7 @@ ProfileLoad Profile::LoadOrRestore(const std::filesystem::path& path, int64_t no
     if (unreadable) {
         // It may be all right. A copy to look at, and nothing is saved over it.
         result.writable = false;
+        result.unreadable = true;
         result.error += result.restoredFrom.empty() ? " Nothing is saved until Summit starts again and can read it."
                                                     : " Summit shows a copy of it, and nothing is saved until Summit starts again and can read it.";
     } else if (present) {

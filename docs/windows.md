@@ -259,6 +259,11 @@ whose programs take instructions (`search-ms:`, `ms-msdt:` and the like) are nev
 `ShellExecuteEx` as one argument with everything escaped that could end it, up to 2048 characters. Without a program a
 notice says so. No page is loaded in any of these cases, and a restored tab never starts a program.
 
+## A profile that another program holds
+
+A virus scanner or a backup can hold `Profile.json` at a start (#817). Summit then shows its latest copy, says so and
+writes nothing. It looks every 30 seconds whether the file can be read again and then offers **Restart Summit**.
+
 ## Busy tabs
 
 A tab in the background that keeps a processor core busy for two minutes brings up a notice with **Unload tab**, **Keep
