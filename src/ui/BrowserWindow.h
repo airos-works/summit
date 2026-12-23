@@ -1864,6 +1864,8 @@ private:
     size_t TabIndexForStrip(size_t stripIndex, int64 id) const;
     // Remembers a closed tab, or a closed window's tabs, for
     // sessions.getRecentlyClosed (not of private windows).
+    bool HasClosedTab() const;
+    void ReopenProfileTab();
     void RecordClosedSession(const std::vector<PageRecord>& tabs, bool window, size_t index);
     // Reopen Closed Tab took url back.
     void ForgetClosedSessionTab(const std::string& url);

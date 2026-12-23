@@ -1869,6 +1869,36 @@ void BrowserWindow::RecordClosedSession(const std::vector<PageRecord>& tabs, boo
     fWebKitContext->NotifySessionsChanged();
 }
 
+// The window's own closed tabs come first. Then those of the profile: of a
+// window that closed with its last tab, or from before Summit was started.
+bool BrowserWindow::HasClosedTab() const
+{
+    if (!fClosedTabs.empty()) return true;
+    return !fPrivate && !fPopup && fShared->Read([](const Profile& profile) {
+        return std::any_of(profile.closedSessions.begin(), profile.closedSessions.end(), [](const auto& closed) { return !closed.window; });
+    });
+}
+
+void BrowserWindow::ReopenProfileTab()
+{
+    if (fPrivate || fPopup) return;
+    std::optional<PageRecord> page;
+    fShared->Change([&](Profile& profile) -> uint32 {
+        auto& closed = profile.closedSessions;
+        const auto last = std::find_if(closed.rbegin(), closed.rend(), [](const auto& session) { return !session.window && !session.tabs.empty(); });
+        if (last == closed.rend()) return 0;
+        page = std::move(last->tabs.front());
+        closed.erase(std::next(last).base());
+        return SharedProfile::kClosedSessionsChanged;
+    });
+    if (!page) return;
+    fRestoringState = page->sessionState;
+    const int64 before = fNextID;
+    CreateTab(page->url, true);
+    NameCreatedTab(before, *page);
+    fWebKitContext->NotifySessionsChanged();
+}
+
 void BrowserWindow::ForgetClosedSessionTab(const std::string& url)
 {
     bool removed = false;
@@ -2243,6 +2273,9 @@ void BrowserWindow::CloseTabGroup(int64 group, bool ask)
         state.tabs = closing.size();
         state.privateWindow = fPrivate;
         if (const auto* found = FindTabGroup(group)) state.group = found->title;
+        // The changes go with the window, which closes when these are all its
+        // tabs and another window is open.
+        state.undoesTabs = closing.size() < fTabs.size() || CountOpenWindows() < 2;
         const auto question = fShared->Read([&](const Profile& profile) { return AskBeforeClosing(Closing::Group, state, profile); });
         if (question) {
             BMessage answer(kCloseGroupAnswer);

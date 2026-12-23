@@ -6484,7 +6484,7 @@ void BrowserWindow::ShowTabMenu(const BMessage& message, const BMessage* items)
     AddTabChangeItems(menu, false);
     menu->AddSeparatorItem();
     auto* reopen = new BMenuItem("Reopen Closed Tab", new BMessage(kReopenTab));
-    reopen->SetEnabled(!fClosedTabs.empty());
+    reopen->SetEnabled(HasClosedTab());
     menu->AddItem(reopen);
     // The extensions' items for the tab (menus context "tab", #374).
     if (items) {
@@ -9658,7 +9658,11 @@ void BrowserWindow::MessageReceived(BMessage* message)
 #else
                 CreateTab(page.url);
 #endif
-            } break;
+            }
+#if SUMMIT_MODERN_WEBKIT
+            else ReopenProfileTab();
+#endif
+            break;
         case kOpenFile:
             if (!fOpenPanel) {
                 BMessenger target(this);

@@ -318,7 +318,7 @@ void BrowserWindow::ShowStripMenu(BPoint where)
     AddTabChangeItems(menu, true);
     menu->AddSeparatorItem();
     auto* reopen = new BMenuItem("Reopen Closed Tab", new BMessage(kReopenTab));
-    reopen->SetEnabled(!fClosedTabs.empty());
+    reopen->SetEnabled(HasClosedTab());
     menu->AddItem(reopen);
     menu->SetTargetForItems(this);
     menu->SetAsyncAutoDestruct(true);
