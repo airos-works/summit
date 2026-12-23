@@ -429,9 +429,12 @@ Since Last Visit, Shortcuts, History and data, Compatibility, and Developer. A c
 * **Add Search Engine** (a command of the address field) adds the engine a page describes itself (OpenSearch, #721):
   the page fetches its own description, and the dialog shows it before anything is kept.
 * **Shortcuts → Change…** records the keys you press and says which command loses them.
-* **Network → Proxy** counts for pages, in private windows too, and for filter lists and language files. Windows' proxy
+* **Network → Proxy** counts for pages, in private windows too, and for sync, updates, filter lists, language files and
+  live folders. A proxy that fails is an error; nothing goes out without it instead. Windows' proxy
   is the server and the exceptions of Settings → Network & internet → Proxy, read again when a Summit window comes to
-  the front; a set-up script there is not followed. Tor windows always use Tor; updates and sync use Windows' proxy.
+  the front; a set-up script there is not followed, and sync refuses to go out beside one. Tor windows always use Tor.
+  A proxy from Preferences also keeps calls behind relays; Windows' own does not.
+  `SummitUpdate.exe` reads the choice from the profile and goes through WinHTTP only with **Windows' proxy**, a script too.
 
 `windows/Preferences.cpp` is the window: rows of ordinary Win32 controls, so that screen readers and high contrast
 work. `windows/PreferencePages.cpp` has the settings, one row each with the id of `src/core/SettingsIndex`. A setting

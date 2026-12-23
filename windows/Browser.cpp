@@ -305,6 +305,7 @@ Application::Application()
     if (startup.entry) startup.context = startup.now();
     startIcons(path.parent_path() / L"Icons");
     downloads = std::make_unique<DownloadList>(*this);
+    takeProxy();
     startBlocker();
     // Before WinSync: its content controller carries Since Last Visit's script.
     if (writable) sinceLastVisit = std::make_unique<WinSinceLastVisit>(*this);
