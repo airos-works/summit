@@ -28057,19 +28057,6 @@ index 0000000000000000000000000000000000000000..48e19a5957df4c1ae60378dd9a84cbe4
 @@ -0,0 +1,2 @@
 +/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
 +enum USBTransferStatus { "ok", "stall", "babble" };
-diff --git a/Source/WebCore/PlatformGTK.cmake b/Source/WebCore/PlatformGTK.cmake
-index 2808aaaba3ffd6b14e44c8d8edfa318875f78226..92a63c4651cf340d741862618a5e796247268a55 100644
---- a/Source/WebCore/PlatformGTK.cmake
-+++ b/Source/WebCore/PlatformGTK.cmake
-@@ -68,6 +68,8 @@ list(APPEND WebCore_PRIVATE_FRAMEWORK_HEADERS
-     platform/graphics/x11/XErrorTrapper.h
- 
-     platform/text/enchant/TextCheckerEnchant.h
-+
-+    platform/unix/SharedMemoryUnix.h
- )
- 
- list(APPEND WebCore_LIBRARIES
 diff --git a/Source/WebCore/PlatformHaiku.cmake b/Source/WebCore/PlatformHaiku.cmake
 index b6c24e619a3f0a8db081578e9fe7fbc8524e30b7..9f93ed0f00d0d4b198119e18cfcaa54a0e620bb9 100644
 --- a/Source/WebCore/PlatformHaiku.cmake
@@ -28793,7 +28780,7 @@ index b6c24e619a3f0a8db081578e9fe7fbc8524e30b7..9f93ed0f00d0d4b198119e18cfcaa54a
 +    )
 +endif ()
 diff --git a/Source/WebCore/PlatformWPE.cmake b/Source/WebCore/PlatformWPE.cmake
-index e93453006a316a6e85462bd71aa2b7303836de76..03819f66eece49b699eef3be1056a1e076541880 100644
+index e93453006a316a6e85462bd71aa2b7303836de76..19480b6bf65a92828339214324de00f388b6798a 100644
 --- a/Source/WebCore/PlatformWPE.cmake
 +++ b/Source/WebCore/PlatformWPE.cmake
 @@ -18,6 +18,23 @@ if (USE_EXTERNAL_HOLEPUNCH)
@@ -28820,15 +28807,6 @@ index e93453006a316a6e85462bd71aa2b7303836de76..03819f66eece49b699eef3be1056a1e0
  list(APPEND WebCore_UNIFIED_SOURCE_LIST_FILES
      "SourcesWPE.txt"
  
-@@ -73,6 +90,8 @@ list(APPEND WebCore_PRIVATE_FRAMEWORK_HEADERS
-     platform/graphics/libwpe/PlatformDisplayLibWPE.h
- 
-     platform/text/enchant/TextCheckerEnchant.h
-+
-+    platform/unix/SharedMemoryUnix.h
- )
- 
- set(WebCore_USER_AGENT_SCRIPTS_DEPENDENCIES ${WEBCORE_DIR}/platform/wpe/RenderThemeWPE.cpp)
 diff --git a/Source/WebCore/Sources.txt b/Source/WebCore/Sources.txt
 index 4b6879d20fb7d2ac4a9706d8a4a7d6c131c39029..c3397c519446058268fb0107a1473d8499cb3c61 100644
 --- a/Source/WebCore/Sources.txt
@@ -138281,22 +138259,22 @@ index 0000000000000000000000000000000000000000..61ae33855a5afa959b7eacb13a49eee2
 +
 +} // namespace WebCore
 diff --git a/Source/WebCore/platform/unix/SharedMemoryUnix.cpp b/Source/WebCore/platform/unix/SharedMemoryUnix.cpp
-index 4bea27beca3a08045670d9e955c894f50b5832f6..c5706843dc294606bd2f6028842a80c24b8261ca 100644
+index 4bea27beca3a08045670d9e955c894f50b5832f6..1be06e216632a72e3995ae56069cfd4c3a1983a6 100644
 --- a/Source/WebCore/platform/unix/SharedMemoryUnix.cpp
 +++ b/Source/WebCore/platform/unix/SharedMemoryUnix.cpp
-@@ -27,8 +27,9 @@
- 
+@@ -28,17 +28,20 @@
  #include "config.h"
  #include "SharedMemory.h"
-+#include "SharedMemoryUnix.h"
  
 -#if USE(UNIX_DOMAIN_SOCKETS) && !OS(ANDROID)
 +#if USE(UNIX_DOMAIN_SOCKETS) && !OS(ANDROID) && !OS(HAIKU)
  
  #include <errno.h>
  #include <fcntl.h>
-@@ -37,8 +38,10 @@
+ #include <stdlib.h>
+ #include <sys/mman.h>
  #include <sys/stat.h>
++#include <sys/statvfs.h>
  #include <sys/types.h>
  #include <unistd.h>
 +#include <utility>
@@ -138306,7 +138284,7 @@ index 4bea27beca3a08045670d9e955c894f50b5832f6..c5706843dc294606bd2f6028842a80c2
  #include <wtf/SafeStrerror.h>
  #include <wtf/UniStdExtras.h>
  #include <wtf/posix/POSIXExtras.h>
-@@ -49,6 +52,15 @@
+@@ -49,6 +52,18 @@
  #if HAVE(LINUX_MEMFD_H)
  #include <linux/memfd.h>
  #include <sys/syscall.h>
@@ -138319,10 +138297,13 @@ index 4bea27beca3a08045670d9e955c894f50b5832f6..c5706843dc294606bd2f6028842a80c2
 +#define F_SEAL_SHRINK 0x0002
 +#define F_SEAL_GROW 0x0004
 +#endif
++#ifndef F_SEAL_FUTURE_WRITE
++#define F_SEAL_FUTURE_WRITE 0x0010
++#endif
  #endif
  
  namespace WebCore {
-@@ -77,25 +89,61 @@ static inline int accessModeMMap(SharedMemory::Protection protection)
+@@ -77,25 +92,92 @@ static inline int accessModeMMap(SharedMemory::Protection protection)
      return PROT_READ | PROT_WRITE;
  }
  
@@ -138337,7 +138318,13 @@ index 4bea27beca3a08045670d9e955c894f50b5832f6..c5706843dc294606bd2f6028842a80c2
 +    } while (fileDescriptor == -1 && errno == EINTR);
 +    return fileDescriptor;
 +}
-+
+ 
+-#if HAVE(LINUX_MEMFD_H)
+-    static bool isMemFdAvailable = true;
+-    if (isMemFdAvailable) {
+-        do {
+-            fileDescriptor = syscall(__NR_memfd_create, "WebKitSharedMemory", MFD_CLOEXEC);
+-        } while (fileDescriptor == -1 && errno == EINTR);
 +// Every process of the browser runs on the same kernel, so what this one finds
 +// is true of the others.
 +static bool isMemFdAvailable()
@@ -138350,26 +138337,23 @@ index 4bea27beca3a08045670d9e955c894f50b5832f6..c5706843dc294606bd2f6028842a80c2
 +}
 +#endif
  
+-        if (fileDescriptor != -1)
+-            return UnixFileDescriptor { fileDescriptor, UnixFileDescriptor::Adopt };
 +// The size of the memory stays what it is, for this process and for those that
 +// get a handle.
 +static bool fixSize(const UnixFileDescriptor& fileDescriptor)
 +{
- #if HAVE(LINUX_MEMFD_H)
--    static bool isMemFdAvailable = true;
--    if (isMemFdAvailable) {
--        do {
--            fileDescriptor = syscall(__NR_memfd_create, "WebKitSharedMemory", MFD_CLOEXEC);
--        } while (fileDescriptor == -1 && errno == EINTR);
++#if HAVE(LINUX_MEMFD_H)
 +    if (isMemFdAvailable())
-+        return fcntl(fileDescriptor.value(), F_ADD_SEALS, F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_SEAL) != -1;
++        return fcntl(fileDescriptor.value(), F_ADD_SEALS, F_SEAL_SHRINK | F_SEAL_GROW) != -1;
 +#else
 +    UNUSED_PARAM(fileDescriptor);
 +#endif
 +    return true;
 +}
  
--        if (fileDescriptor != -1)
--            return UnixFileDescriptor { fileDescriptor, UnixFileDescriptor::Adopt };
+-        if (errno != ENOSYS)
+-            return { };
 +static bool hasFixedSize(const UnixFileDescriptor& fileDescriptor)
 +{
 +#if HAVE(LINUX_MEMFD_H)
@@ -138383,21 +138367,49 @@ index 4bea27beca3a08045670d9e955c894f50b5832f6..c5706843dc294606bd2f6028842a80c2
 +    return true;
 +}
  
--        if (errno != ENOSYS)
--            return { };
+-        isMemFdAvailable = false;
++// Who gets the handle can write to the memory, or can only read it. The first
++// handle decides, also for this process: it keeps the mapping it has.
++static void fixAccess(const UnixFileDescriptor& fileDescriptor, SharedMemory::Protection protection)
++{
++#if HAVE(LINUX_MEMFD_H)
++    if (!isMemFdAvailable())
++        return;
++    // Linux before 5.1 does not know the seal and refuses it (EINVAL).
++    if (protection == SharedMemory::Protection::ReadOnly)
++        fcntl(fileDescriptor.value(), F_ADD_SEALS, F_SEAL_FUTURE_WRITE);
++    if (fcntl(fileDescriptor.value(), F_ADD_SEALS, F_SEAL_SEAL) == -1 && protection == SharedMemory::Protection::ReadWrite) {
++        const int seals = fcntl(fileDescriptor.value(), F_GET_SEALS);
++        if (seals != -1 && (seals & F_SEAL_FUTURE_WRITE))
++            WTFLogAlways("Shared memory was handed out read-only before: the receiver of this handle cannot write to it");
+     }
++#else
++    UNUSED_PARAM(fileDescriptor);
++    UNUSED_PARAM(protection);
++#endif
++}
++
++// A file opened through a read-only mount cannot be opened for writing from its
++// descriptor. The network process has such mounts of its folders (BubblewrapLauncher).
++static bool isReadOnlyFile(const UnixFileDescriptor& fileDescriptor)
++{
++    struct stat status;
++    struct statvfs fileSystem;
++    return !fstat(fileDescriptor.value(), &status) && S_ISREG(status.st_mode)
++        && !fstatvfs(fileDescriptor.value(), &fileSystem) && (fileSystem.f_flag & ST_RDONLY);
++}
++
 +static UnixFileDescriptor createSharedMemory()
 +{
 +    int fileDescriptor = -1;
- 
--        isMemFdAvailable = false;
--    }
++
 +#if HAVE(LINUX_MEMFD_H)
 +    if (isMemFdAvailable())
 +        return UnixFileDescriptor { createMemFd(), UnixFileDescriptor::Adopt };
  #endif
  
  #if HAVE(SHM_ANON)
-@@ -133,6 +181,11 @@ RefPtr<SharedMemory> SharedMemory::allocate(size_t size)
+@@ -133,6 +215,11 @@ RefPtr<SharedMemory> SharedMemory::allocate(size_t size)
              return nullptr;
      }
  
@@ -138409,47 +138421,18 @@ index 4bea27beca3a08045670d9e955c894f50b5832f6..c5706843dc294606bd2f6028842a80c2
      void* data = mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_SHARED, fileDescriptor.value(), 0);
      if (data == MAP_FAILED)
          return nullptr;
-@@ -144,12 +197,47 @@ RefPtr<SharedMemory> SharedMemory::allocate(size_t size)
-     return instance;
- }
- 
-+static thread_local bool s_mapsSharedFile { false };
-+
-+MapsSharedFileScope::MapsSharedFileScope()
-+    : m_previous(std::exchange(s_mapsSharedFile, true))
-+{
-+}
-+
-+MapsSharedFileScope::~MapsSharedFileScope()
-+{
-+    s_mapsSharedFile = m_previous;
-+}
-+
- RefPtr<SharedMemory> SharedMemory::map(Handle&& handle, Protection protection, CopyOnWrite copyOnWrite)
- {
-     // Copy-on-write is not supported on this platform.
+@@ -150,6 +237,18 @@ RefPtr<SharedMemory> SharedMemory::map(Handle&& handle, Protection protection, C
      // FIXME: https://bugs.webkit.org/show_bug.cgi?id=305633
      ASSERT_UNUSED(copyOnWrite, copyOnWrite == CopyOnWrite::No);
  
-+    // All of it is there, and stays there. Memory from allocate() always passes.
-+    // The only other handles are of files (wrapMap()), and they are taken by:
-+    // - A web process: the network cache's bodies, from the network process, and
-+    //   compiled content rule lists, from the UI process. It trusts both
-+    //   already, and ends alone if a file fails it.
-+    // - The network process, inside a MapsSharedFileScope: the same rule lists,
-+    //   which only the UI process can send, and its own cache's bodies, which it
-+    //   has mapped already as the record it read.
-+    // Neither process shortens such a file: they write a new one and delete or
-+    // replace the old one, whose pages stay. A file that is already too short is refused
-+    // here. If something else shortens one later, reading past its new end
-+    // raises SIGBUS and the reader ends as after a crash, and is started again:
-+    // it never reads other memory.
++    // All of it is there, and stays there. A web process also takes the network
++    // cache's files: the network process never shortens one, it writes a new file.
 +    struct stat status;
 +    if (fstat(handle.m_handle.value(), &status) == -1 || status.st_size < 0 || static_cast<uint64_t>(status.st_size) < handle.size()) {
 +        WTFLogAlways("Shared memory is smaller than its handle says");
 +        return nullptr;
 +    }
-+    if (!s_mapsSharedFile && !isInWebProcess() && !hasFixedSize(handle.m_handle)) {
++    if (!hasFixedSize(handle.m_handle) && !(isInWebProcess() && isReadOnlyFile(handle.m_handle))) {
 +        WTFLogAlways("Shared memory without a fixed size is not mapped");
 +        return nullptr;
 +    }
@@ -138457,67 +138440,24 @@ index 4bea27beca3a08045670d9e955c894f50b5832f6..c5706843dc294606bd2f6028842a80c2
      void* data = mmap(0, handle.size(), accessModeMMap(protection), MAP_SHARED, handle.m_handle.value(), 0);
      if (data == MAP_FAILED)
          return nullptr;
-diff --git a/Source/WebCore/platform/unix/SharedMemoryUnix.h b/Source/WebCore/platform/unix/SharedMemoryUnix.h
-new file mode 100644
-index 0000000000000000000000000000000000000000..e2c6a413ad88947fb42420f5bac29f7281087934
---- /dev/null
-+++ b/Source/WebCore/platform/unix/SharedMemoryUnix.h
-@@ -0,0 +1,55 @@
-+/*
-+ * Copyright (C) 2026 AirOS contributors.
-+ *
-+ * Redistribution and use in source and binary forms, with or without
-+ * modification, are permitted provided that the following conditions
-+ * are met:
-+ * 1. Redistributions of source code must retain the above copyright
-+ *    notice, this list of conditions and the following disclaimer.
-+ * 2. Redistributions in binary form must reproduce the above copyright
-+ *    notice, this list of conditions and the following disclaimer in the
-+ *    documentation and/or other materials provided with the distribution.
-+ *
-+ * THIS SOFTWARE IS PROVIDED BY APPLE INC. AND ITS CONTRIBUTORS ``AS IS''
-+ * AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO,
-+ * THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR
-+ * PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL APPLE INC. OR ITS CONTRIBUTORS
-+ * BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
-+ * CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
-+ * SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
-+ * INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
-+ * CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
-+ * ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF
-+ * THE POSSIBILITY OF SUCH DAMAGE.
-+ */
-+
-+#pragma once
-+
-+#include <WebCore/SharedMemory.h>
-+#include <wtf/Noncopyable.h>
-+
-+#if USE(UNIX_DOMAIN_SOCKETS) && !OS(ANDROID) && !OS(HAIKU)
-+
-+namespace WebCore {
-+
-+// While one exists, SharedMemory::map() on this thread also takes a handle of a
-+// file (SharedMemory::wrapMap()), whose size is not fixed. Only for handles that
-+// no web process can have sent:
-+// - compiled content rule lists, whose messages to the network process
-+//   (AddContentRuleLists, SetTrackingPreventionContentRuleList) come from the UI
-+//   process (WebCompiledContentRuleListData.cpp);
-+// - a body of the network cache, whose handle the network process has just made
-+//   itself (NetworkCacheEntry.cpp).
-+class MapsSharedFileScope {
-+    WTF_MAKE_NONCOPYABLE(MapsSharedFileScope);
-+public:
-+    WEBCORE_EXPORT MapsSharedFileScope();
-+    WEBCORE_EXPORT ~MapsSharedFileScope();
-+
-+private:
-+    bool m_previous;
-+};
-+
-+} // namespace WebCore
-+
-+#endif // USE(UNIX_DOMAIN_SOCKETS) && !OS(ANDROID) && !OS(HAIKU)
+@@ -181,10 +280,14 @@ SharedMemory::~SharedMemory()
+     munmap(m_data, m_size);
+ }
+ 
+-auto SharedMemory::createHandle(Protection) -> std::optional<Handle>
++auto SharedMemory::createHandle(Protection protection) -> std::optional<Handle>
+ {
+-    // FIXME: Handle the case where the passed Protection is ReadOnly.
+-    // See https://bugs.webkit.org/show_bug.cgi?id=131542.
++    // Without a handle of its file, the content is sent in messages.
++    if (m_isWrappingMap) {
++        if (protection != Protection::ReadOnly || !isReadOnlyFile(m_fileDescriptor))
++            return std::nullopt;
++    } else
++        fixAccess(m_fileDescriptor, protection);
+ 
+     UnixFileDescriptor duplicate { m_fileDescriptor.value(), UnixFileDescriptor::Duplicate };
+     if (!duplicate) {
 diff --git a/Source/WebCore/platform/win/LoggingWin.cpp b/Source/WebCore/platform/win/LoggingWin.cpp
 index d769d3f0dbb34129c60a4f56bd86155398e1f186..3c673905c32267fda8ce206e60c11430ab48b816 100644
 --- a/Source/WebCore/platform/win/LoggingWin.cpp
@@ -156903,10 +156843,38 @@ index 5c3b4f4a032319e7a4faefa5a8cd60bd1132cccf..66d43c1d8bb21af436a1d2014985ed6f
      void synchronize();
  
 diff --git a/Source/WebKit/NetworkProcess/cache/NetworkCacheData.cpp b/Source/WebKit/NetworkProcess/cache/NetworkCacheData.cpp
-index 32b805a59795b80dd31a8899928ab3c65bd5447e..c9716dab3a06e22b9291b3e98acbbbaa0018c5d3 100644
+index 32b805a59795b80dd31a8899928ab3c65bd5447e..34ca57e8950f2ad704e304e11a593dfc042937ed 100644
 --- a/Source/WebKit/NetworkProcess/cache/NetworkCacheData.cpp
 +++ b/Source/WebKit/NetworkProcess/cache/NetworkCacheData.cpp
-@@ -62,6 +62,13 @@ Data Data::mapToFile(const String& path) const
+@@ -31,6 +31,7 @@
+ #include <wtf/HashMap.h>
+ #include <wtf/Lock.h>
+ #include <wtf/StdLibExtras.h>
++#include <wtf/text/MakeString.h>
+ 
+ #if !OS(WINDOWS)
+ #include <sys/mman.h>
+@@ -53,6 +54,19 @@ Data::Data(Vector<uint8_t>&& data)
+ }
+ #endif
+ 
++#if OS(LINUX) && !OS(ANDROID)
++// Through the read-only mount of the folder if there is one (BubblewrapLauncher), so that the file can be handed out.
++static FileSystem::FileHandle openFileForReading(const String& path)
++{
++    static const char* const readOnlyMounts = getenv("SUMMIT_READ_ONLY_MOUNTS");
++    if (readOnlyMounts && *readOnlyMounts) {
++        if (auto handle = FileSystem::openFile(makeString(String::fromUTF8(readOnlyMounts), path).impl(), FileSystem::FileOpenMode::Read))
++            return handle;
++    }
++    return FileSystem::openFile(path.impl(), FileSystem::FileOpenMode::Read);
++}
++#endif
++
+ Data Data::mapToFile(const String& path) const
+ {
+     FileSystem::FileHandle handle;
+@@ -62,12 +76,26 @@ Data Data::mapToFile(const String& path) const
      auto mappedFile = FileSystem::mapToFile(path.impl(), size(), WTF::move(applyData), &handle);
      if (!mappedFile)
          return { };
@@ -156916,9 +156884,22 @@ index 32b805a59795b80dd31a8899928ab3c65bd5447e..c9716dab3a06e22b9291b3e98acbbbaa
 +    // passed on as read-only: keep a read-only one, as mapFile() has.
 +    if (auto readOnly = FileSystem::openFile(path.impl(), FileSystem::FileOpenMode::Read))
 +        handle = WTF::move(readOnly);
++#elif OS(LINUX) && !OS(ANDROID)
++    if (auto readOnly = openFileForReading(path))
++        handle = WTF::move(readOnly);
 +#endif
      return Data::adoptMap(WTF::move(mappedFile), WTF::move(handle));
  }
+ 
+ Data mapFile(const String& path)
+ {
++#if OS(LINUX) && !OS(ANDROID)
++    auto handle = openFileForReading(path);
++#else
+     auto handle = FileSystem::openFile(path.impl(), FileSystem::FileOpenMode::Read);
++#endif
+     if (!handle)
+         return { };
  
 diff --git a/Source/WebKit/NetworkProcess/cache/NetworkCacheData.h b/Source/WebKit/NetworkProcess/cache/NetworkCacheData.h
 index cc7a0a0e4460d116c46638d1dd29a72d9ced2c7c..75df0e219d08a56457e889678c6ed07d61cf60c5 100644
@@ -157057,31 +157038,24 @@ index 0000000000000000000000000000000000000000..18987ccb29fc7459f934d9015ae58c5c
 +} // namespace NetworkCache
 +} // namespace WebKit
 diff --git a/Source/WebKit/NetworkProcess/cache/NetworkCacheEntry.cpp b/Source/WebKit/NetworkProcess/cache/NetworkCacheEntry.cpp
-index 6a7751dc918aa9a3ef44287eae393856610edc35..85309fe376426c1f35a1bdc9c8fc134bda3551cc 100644
+index 6a7751dc918aa9a3ef44287eae393856610edc35..069154a8b6866afff09d5fcb6648e2d9acd965ae 100644
 --- a/Source/WebKit/NetworkProcess/cache/NetworkCacheEntry.cpp
 +++ b/Source/WebKit/NetworkProcess/cache/NetworkCacheEntry.cpp
-@@ -35,6 +35,10 @@
- #include <wtf/persistence/PersistentEncoder.h>
- #include <wtf/text/StringBuilder.h>
+@@ -206,7 +206,13 @@ void Entry::capMaxAge(const Seconds seconds)
  
-+#if USE(UNIX_DOMAIN_SOCKETS) && !OS(ANDROID) && !OS(HAIKU)
-+#include <WebCore/SharedMemoryUnix.h>
-+#endif
-+
- namespace WebKit {
- namespace NetworkCache {
- 
-@@ -208,6 +212,10 @@ void Entry::initializeBufferFromStorageRecord() const
+ void Entry::initializeBufferFromStorageRecord() const
  {
- #if ENABLE(SHAREABLE_RESOURCE)
+-#if ENABLE(SHAREABLE_RESOURCE)
++#if OS(LINUX) && !OS(ANDROID)
++    // The file is mapped in this process already.
++    if (m_sourceStorageRecord.body.isMap()) {
++        m_buffer = WebCore::SharedBuffer::create(WebCore::DataSegment::Provider { [body = m_sourceStorageRecord.body] { return body.span(); } });
++        return;
++    }
++#elif ENABLE(SHAREABLE_RESOURCE)
      if (auto handle = shareableResourceHandle()) {
-+#if USE(UNIX_DOMAIN_SOCKETS) && !OS(ANDROID) && !OS(HAIKU)
-+        // The cache's file, not memory of a fixed size.
-+        WebCore::MapsSharedFileScope scope;
-+#endif
          m_buffer = WTF::move(*handle).tryWrapInSharedBuffer();
          if (m_buffer)
-             return;
 diff --git a/Source/WebKit/NetworkProcess/cache/NetworkCacheFileSystem.cpp b/Source/WebKit/NetworkProcess/cache/NetworkCacheFileSystem.cpp
 index f2f196085abf24796656a0cbf254660423271095..a5af7a4539966bcc3250548c72f3447d94c9ff9b 100644
 --- a/Source/WebKit/NetworkProcess/cache/NetworkCacheFileSystem.cpp
@@ -181340,34 +181314,10 @@ index facab49e4dc5c5611b85957b32d0f0f0548ed957..b5bf3ff566e3b20e89fca840fa588219
  
  private:
 diff --git a/Source/WebKit/Shared/WebCompiledContentRuleListData.cpp b/Source/WebKit/Shared/WebCompiledContentRuleListData.cpp
-index 2ab815fe656653bc063cbe15549cde887358c149..7fbe24029b1a29cf33a7ff1e00b7ed60dcc46c4f 100644
+index 2ab815fe656653bc063cbe15549cde887358c149..edd9593ae9aab1b8934d0d69ae1709d47a64a117 100644
 --- a/Source/WebKit/Shared/WebCompiledContentRuleListData.cpp
 +++ b/Source/WebKit/Shared/WebCompiledContentRuleListData.cpp
-@@ -29,6 +29,9 @@
- #if ENABLE(CONTENT_EXTENSIONS)
- 
- #include "ArgumentCoders.h"
-+#if USE(UNIX_DOMAIN_SOCKETS) && !OS(ANDROID) && !OS(HAIKU)
-+#include <WebCore/SharedMemoryUnix.h>
-+#endif
- 
- namespace WebKit {
- 
-@@ -37,14 +40,27 @@ NODELETE static size_t ruleListDataSize(size_t topURLFiltersBytecodeOffset, size
-     return topURLFiltersBytecodeOffset + topURLFiltersBytecodeSize;
- }
- 
-+static RefPtr<WebCore::SharedMemory> mapRuleListData(WebCore::SharedMemoryHandle&& handle)
-+{
-+#if USE(UNIX_DOMAIN_SOCKETS) && !OS(ANDROID) && !OS(HAIKU)
-+    // The UI process's file, also in the network process.
-+    WebCore::MapsSharedFileScope scope;
-+#endif
-+    return WebCore::SharedMemory::map(WTF::move(handle), WebCore::SharedMemory::Protection::ReadOnly);
-+}
-+
- std::optional<WebCore::SharedMemoryHandle> WebCompiledContentRuleListData::createDataHandle(WebCore::SharedMemory::Protection protection) const
- {
+@@ -42,7 +42,11 @@ std::optional<WebCore::SharedMemoryHandle> WebCompiledContentRuleListData::creat
      return Ref { *data }->createHandle(protection);
  }
  
@@ -181378,12 +181328,9 @@ index 2ab815fe656653bc063cbe15549cde887358c149..7fbe24029b1a29cf33a7ff1e00b7ed60
 +#endif
 +    )
      : identifier(WTF::move(identifier))
--    , data(dataHandle ? WebCore::SharedMemory::map(WTF::move(*dataHandle), WebCore::SharedMemory::Protection::ReadOnly) : nullptr)
-+    , data(dataHandle ? mapRuleListData(WTF::move(*dataHandle)) : nullptr)
+     , data(dataHandle ? WebCore::SharedMemory::map(WTF::move(*dataHandle), WebCore::SharedMemory::Protection::ReadOnly) : nullptr)
      , actionsOffset(actionsOffset)
-     , actionsSize(actionsSize)
-     , urlFiltersBytecodeOffset(urlFiltersBytecodeOffset)
-@@ -53,6 +69,9 @@ WebCompiledContentRuleListData::WebCompiledContentRuleListData(String&& identifi
+@@ -53,6 +57,9 @@ WebCompiledContentRuleListData::WebCompiledContentRuleListData(String&& identifi
      , topURLFiltersBytecodeSize(topURLFiltersBytecodeSize)
      , frameURLFiltersBytecodeOffset(frameURLFiltersBytecodeOffset)
      , frameURLFiltersBytecodeSize(frameURLFiltersBytecodeSize)
@@ -185283,7 +185230,7 @@ index 5e7b52b44030885ad32837caabb908dd942fa7ad..5db9d8aae0c7bd13ab09c096a999d156
      static std::error_code parseRuleList(const WTF::String&, WebCore::ContentExtensions::CSSSelectorsAllowed);
  
 diff --git a/Source/WebKit/UIProcess/API/APIContentRuleListStore.cpp b/Source/WebKit/UIProcess/API/APIContentRuleListStore.cpp
-index 7041da0725473afb0f2d30179e9c4df399961872..551091ae6e05c992b125f7a883302814162d63c2 100644
+index 7041da0725473afb0f2d30179e9c4df399961872..593095fad4a294aa842ee80442691c273c997632 100644
 --- a/Source/WebKit/UIProcess/API/APIContentRuleListStore.cpp
 +++ b/Source/WebKit/UIProcess/API/APIContentRuleListStore.cpp
 @@ -50,6 +50,7 @@
@@ -185294,7 +185241,55 @@ index 7041da0725473afb0f2d30179e9c4df399961872..551091ae6e05c992b125f7a883302814
  #include <wtf/StdLibExtras.h>
  #include <wtf/WeakRandom.h>
  #include <wtf/WorkQueue.h>
-@@ -337,7 +338,7 @@ static std::expected<MappedData, std::error_code> compiledToFile(WTF::String&& j
+@@ -57,6 +58,10 @@
+ #include <wtf/persistence/PersistentEncoder.h>
+ #include <wtf/text/MakeString.h>
+ 
++#if OS(LINUX) && !OS(ANDROID)
++#include <sys/mman.h>
++#endif
++
+ namespace API {
+ using namespace WebKit::NetworkCache;
+ using namespace FileSystem;
+@@ -258,6 +263,11 @@ static std::optional<ContentRuleListMetaData> decodeContentRuleListMetaData(cons
+ struct MappedData {
+     ContentRuleListMetaData metaData;
+     WebKit::NetworkCache::Data data;
++#if OS(LINUX) && !OS(ANDROID)
++    // What other processes get: a copy of the compiled part, without the header
++    // and the source, made off the main thread.
++    RefPtr<WebCore::SharedMemory> sharedMemory { };
++#endif
+ };
+ 
+ static bool validateContentRuleListActionsMatchingEverything(const WTF::String& path, const WebKit::NetworkCache::Data& fileData, const ContentRuleListMetaData& metaData)
+@@ -295,6 +305,24 @@ static std::optional<MappedData> openAndMapContentRuleList(const WTF::String& pa
+     return {{ WTF::move(*metaData), { WTF::move(fileData) }}};
+ }
+ 
++#if OS(LINUX) && !OS(ANDROID)
++static RefPtr<WebCore::SharedMemory> copyCompiledPart(const WebKit::NetworkCache::Data& fileData, const ContentRuleListMetaData& metaData)
++{
++    const size_t offset = headerSize(metaData.version) + metaData.sourceSize;
++    if (offset > fileData.size())
++        return nullptr;
++    auto compiledPart = fileData.span().subspan(offset);
++    // A list without rules has none, but memory needs a size.
++    RefPtr memory = WebCore::SharedMemory::allocate(std::max<size_t>(compiledPart.size(), 1));
++    if (memory)
++        memcpySpan(memory->mutableSpan(), compiledPart);
++    // The file stays mapped for its source, but its pages are not needed in this process now.
++    auto file = fileData.span();
++    madvise(const_cast<uint8_t*>(file.data()), file.size(), MADV_DONTNEED);
++    return memory;
++}
++#endif
++
+ static bool writeDataToFile(const WebKit::NetworkCache::Data& fileData, FileHandle& fileHandle)
+ {
+     bool success = true;
+@@ -337,7 +365,7 @@ static std::expected<MappedData, std::error_code> compiledToFile(WTF::String&& j
              writeToFile(sourceJSON.is8Bit());
              m_sourceWritten += sizeof(bool);
              if (sourceJSON.is8Bit()) {
@@ -185303,7 +185298,7 @@ index 7041da0725473afb0f2d30179e9c4df399961872..551091ae6e05c992b125f7a883302814
                  m_sourceWritten += sourceJSON.length();
              } else {
                  writeToFile(WebKit::NetworkCache::Data(asBytes(sourceJSON.span16())));
-@@ -431,6 +432,14 @@ static std::expected<MappedData, std::error_code> compiledToFile(WTF::String&& j
+@@ -431,6 +459,14 @@ static std::expected<MappedData, std::error_code> compiledToFile(WTF::String&& j
          return makeUnexpected(ContentRuleListStore::Error::CompileFailed);
      }
  
@@ -185318,7 +185313,7 @@ index 7041da0725473afb0f2d30179e9c4df399961872..551091ae6e05c992b125f7a883302814
      std::array<uint8_t, currentVersionFileHeaderSize> invalidHeader;
      invalidHeader.fill(0xFF);
  
-@@ -462,6 +471,8 @@ static std::expected<MappedData, std::error_code> compiledToFile(WTF::String&& j
+@@ -462,6 +498,8 @@ static std::expected<MappedData, std::error_code> compiledToFile(WTF::String&& j
          return makeUnexpected(ContentRuleListStore::Error::CompileFailed);
      }
  
@@ -185327,7 +185322,61 @@ index 7041da0725473afb0f2d30179e9c4df399961872..551091ae6e05c992b125f7a883302814
      if (!FileSystem::makeSafeToUseMemoryMapForPath(finalFilePath.impl())) {
          RELEASE_LOG_ERROR(ContentRuleLists, "Content Rule List compiling failed: makeSafeToUseMemoryMapForPath failed.");
          return makeUnexpected(ContentRuleListStore::Error::CompileFailed);
-@@ -622,17 +633,124 @@ void ContentRuleListStore::compileContentRuleList(WTF::String&& identifier, WTF:
+@@ -473,19 +511,36 @@ static std::expected<MappedData, std::error_code> compiledToFile(WTF::String&& j
+         return makeUnexpected(ContentRuleListStore::Error::CompileFailed);
+     }
+ 
++#if OS(LINUX) && !OS(ANDROID)
++    auto sharedMemory = copyCompiledPart(mappedData, metaData);
++    if (!sharedMemory) {
++        RELEASE_LOG_ERROR(ContentRuleLists, "Content Rule List compiling failed: No shared memory.");
++        return makeUnexpected(ContentRuleListStore::Error::CompileFailed);
++    }
++    return {{ WTF::move(metaData), WTF::move(mappedData), WTF::move(sharedMemory) }};
++#else
+     return {{ WTF::move(metaData), WTF::move(mappedData) }};
++#endif
+ }
+ 
+ static Ref<API::ContentRuleList> createExtension(WTF::String&& identifier, MappedData&& data)
+ {
++#if OS(LINUX) && !OS(ANDROID)
++    auto sharedMemory = WTF::move(data.sharedMemory);
++#else
+     auto sharedMemory = data.data.tryCreateSharedMemory();
++#endif
+ 
+     // Content extensions are always compiled to files, and at this point the file
+     // has been already mapped, therefore tryCreateSharedMemory() cannot fail.
+     RELEASE_ASSERT(sharedMemory);
+ 
++#if OS(LINUX) && !OS(ANDROID)
++    const size_t actionsOffset = 0;
++#else
+     const size_t headerAndSourceSize = headerSize(data.metaData.version) + data.metaData.sourceSize;
+     const size_t actionsOffset = headerAndSourceSize;
++#endif
+     const size_t urlFiltersOffset = actionsOffset + data.metaData.actionsSize;
+     const size_t topURLFiltersOffset = urlFiltersOffset + data.metaData.urlFiltersBytecodeSize;
+     const size_t frameURLFiltersOffset = topURLFiltersOffset + data.metaData.topURLFiltersBytecodeSize;
+@@ -593,6 +648,16 @@ void ContentRuleListStore::lookupContentRuleListFile(WTF::String&& filePath, WTF
+             return;
+         }
+ 
++#if OS(LINUX) && !OS(ANDROID)
++        contentRuleList->sharedMemory = copyCompiledPart(contentRuleList->data, contentRuleList->metaData);
++        if (!contentRuleList->sharedMemory) {
++            RunLoop::mainSingleton().dispatch([protectedThis = WTF::move(protectedThis), completionHandler = WTF::move(completionHandler)] () mutable {
++                completionHandler(nullptr, Error::LookupFailed);
++            });
++            return;
++        }
++#endif
++
+         RunLoop::mainSingleton().dispatch([protectedThis = WTF::move(protectedThis), identifier = WTF::move(identifier).isolatedCopy(), contentRuleList = WTF::move(*contentRuleList), completionHandler = WTF::move(completionHandler)] () mutable {
+             completionHandler(createExtension(WTF::move(identifier), WTF::move(contentRuleList)), { });
+         });
+@@ -622,17 +687,124 @@ void ContentRuleListStore::compileContentRuleList(WTF::String&& identifier, WTF:
      compileContentRuleListFile(WTF::move(filePath), WTF::move(identifier), WTF::move(json), WebCore::ContentExtensions::CSSSelectorsAllowed::Yes, WTF::move(completionHandler));
  }
  
@@ -247151,7 +247200,7 @@ index a083ccf142a092afe2cdf791c520c0d1411152d7..c810663596bede8b8f7a5acf5439958c
      ReadOnly,
      ReadWrite,
 diff --git a/Source/WebKit/UIProcess/Launcher/glib/BubblewrapLauncher.cpp b/Source/WebKit/UIProcess/Launcher/glib/BubblewrapLauncher.cpp
-index 30ceb2135c5554a6d9783935f2953df2c3254403..9dec52c9edbae5239383e1dd7d6968403440fbc3 100644
+index 30ceb2135c5554a6d9783935f2953df2c3254403..c5308bee64ddbb461868f10bccbb5fa8a397914a 100644
 --- a/Source/WebKit/UIProcess/Launcher/glib/BubblewrapLauncher.cpp
 +++ b/Source/WebKit/UIProcess/Launcher/glib/BubblewrapLauncher.cpp
 @@ -37,12 +37,32 @@
@@ -247470,8 +247519,8 @@ index 30ceb2135c5554a6d9783935f2953df2c3254403..9dec52c9edbae5239383e1dd7d696840
 +    if (!device.startsWith("/sys/devices/"_s))
 +        return { };
 +    return device;
- }
- 
++}
++
 +// Whether a V4L2 video node is a memory-to-memory device (a decoder or an
 +// encoder) rather than a capture device such as a camera. Asked once per node.
 +static bool isV4L2MemoryToMemoryNode(const String& path, const struct stat& node)
@@ -247540,9 +247589,9 @@ index 30ceb2135c5554a6d9783935f2953df2c3254403..9dec52c9edbae5239383e1dd7d696840
 +        args.appendList<UTF8CString>({ "--dev-bind-try"_s, nodePath, nodePath });
 +    }
 +    return devices;
-+}
+ }
 +#endif
-+
+ 
 +#if !USE(SUMMIT)
  static void bindV4l(Vector<UTF8CString>& args)
  {
@@ -247745,7 +247794,7 @@ index 30ceb2135c5554a6d9783935f2953df2c3254403..9dec52c9edbae5239383e1dd7d696840
      // Otherwise, only the network process should have network access. If we are the network
      // process, then we are not sandboxed and have already bailed out before this point.
      return true;
-@@ -778,6 +1261,230 @@ static std::optional<UTF8CString> directoryContainingDBusSocket(StringView dbusA
+@@ -778,6 +1261,241 @@ static std::optional<UTF8CString> directoryContainingDBusSocket(StringView dbusA
      return std::nullopt;
  }
  
@@ -247903,24 +247952,27 @@ index 30ceb2135c5554a6d9783935f2953df2c3254403..9dec52c9edbae5239383e1dd7d696840
 +    return { };
 +}
 +
++static constexpr auto summitReadOnlyMounts = "/run/summit-read-only"_s;
++
 +// As bindIfExists(), for a path that can lead through links of the user's (#847).
 +// The path itself then works through them. One that leads nowhere is left out, and
-+// one to the root folder, which would replace the whole sandbox.
-+static void bindFollowingLinksSummit(Vector<UTF8CString>& args, const String& path, BindFlags bindFlags, Vector<String>& mounted)
++// one to the root folder, which would replace the whole sandbox: false then.
++static bool bindFollowingLinksSummit(Vector<UTF8CString>& args, const String& path, BindFlags bindFlags, Vector<String>& mounted)
 +{
 +    auto destination = followMountedLinksSummit(path, mounted);
 +    if (destination.isEmpty() || !FileSystem::fileExists(path.impl()))
-+        return;
++        return false;
 +    auto option = bindFlags == BindFlags::ReadWrite ? "--bind-try"_s : "--ro-bind-try"_s;
 +    String realPath = FileSystem::realPath(path.impl());
 +    if (realPath == "/"_s)
-+        return;
++        return false;
 +    auto source = makeUTF8CString(realPath);
 +    args.appendList<UTF8CString>({ option, source, source });
 +    if (destination != realPath)
 +        args.appendList<UTF8CString>({ option, source, makeUTF8CString(destination) });
 +    mounted.append(realPath);
 +    mounted.append(destination);
++    return true;
 +}
 +
 +// What Summit's network process needs beyond the system's files (#486).
@@ -247940,10 +247992,18 @@ index 30ceb2135c5554a6d9783935f2953df2c3254403..9dec52c9edbae5239383e1dd7d696840
 +
 +    // The browser's folders: its data (cookies, HSTS, storage), cache and
 +    // downloads.
++    Vector<String> readOnly;
 +    for (auto path : String::fromUTF8(writablePaths).split(':')) {
-+        if (path.startsWith('/'))
-+            bindFollowingLinksSummit(args, path, BindFlags::ReadWrite, mounted);
++        if (!path.startsWith('/') || !bindFollowingLinksSummit(args, path, BindFlags::ReadWrite, mounted))
++            continue;
++        // Again read-only: files for web processes are opened there (NetworkCacheData.cpp).
++        // One inside another is there already.
++        if (readOnly.containsIf([&](auto& folder) { return path.startsWith(makeString(folder, '/')); }))
++            continue;
++        args.appendList<UTF8CString>({ "--ro-bind-try"_s, makeUTF8CString(path), makeUTF8CString(makeString(summitReadOnlyMounts, path)) });
++        readOnly.append(path);
 +    }
++    args.appendList<UTF8CString>({ "--setenv"_s, "SUMMIT_READ_ONLY_MOUNTS"_s, summitReadOnlyMounts });
 +
 +    // Name lookup beyond /etc: systemd-resolved's varlink socket and stub
 +    // resolver files, nscd, Avahi (mDNS).
@@ -247976,7 +248036,7 @@ index 30ceb2135c5554a6d9783935f2953df2c3254403..9dec52c9edbae5239383e1dd7d696840
  static void addExtraPaths(const HashMap<UTF8CString, SandboxPermission>& paths, Vector<UTF8CString>& args)
  {
      for (const auto& pathAndPermission : paths) {
-@@ -792,19 +1499,40 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
+@@ -792,19 +1510,40 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
  {
      ASSERT(launcher);
  
@@ -248017,7 +248077,7 @@ index 30ceb2135c5554a6d9783935f2953df2c3254403..9dec52c9edbae5239383e1dd7d696840
          "--dev"_s, "/dev"_s,
          "--proc"_s, "/proc"_s,
          "--tmpfs"_s, "/tmp"_s,
-@@ -813,22 +1541,32 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
+@@ -813,22 +1552,32 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
          "--setenv"_s, "XDG_RUNTIME_DIR"_s, runDir,
          "--symlink"_s, "../run"_s, "/var/run"_s,
          "--symlink"_s, "../tmp"_s, "/var/tmp"_s,
@@ -248050,7 +248110,7 @@ index 30ceb2135c5554a6d9783935f2953df2c3254403..9dec52c9edbae5239383e1dd7d696840
  #if defined(WEBKIT_SWIFT_STDLIB_LIBRARY_PATH)
          "--ro-bind-try"_s, ASCIILiteral { WEBKIT_SWIFT_STDLIB_LIBRARY_PATH }, ASCIILiteral { WEBKIT_SWIFT_STDLIB_LIBRARY_PATH },
  #endif
-@@ -842,9 +1580,41 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
+@@ -842,9 +1591,41 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
          "--ro-bind-try"_s, "/usr/local/lib32"_s, "/usr/local/lib32"_s,
  #endif
  
@@ -248092,7 +248152,7 @@ index 30ceb2135c5554a6d9783935f2953df2c3254403..9dec52c9edbae5239383e1dd7d696840
      if (enableDebugPermissions()) {
          auto rrOutputDir = makeUTF8CString(FileSystem::pathByAppendingComponent(FileSystem::stringFromFileSystemRepresentation(g_get_user_data_dir()), "rr"_s));
  
-@@ -865,7 +1635,11 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
+@@ -865,7 +1646,11 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
  
      if (launchOptions.processType == ProcessLauncher::ProcessType::DBusProxy) {
          sandboxArgs.appendList<UTF8CString>({
@@ -248104,7 +248164,7 @@ index 30ceb2135c5554a6d9783935f2953df2c3254403..9dec52c9edbae5239383e1dd7d696840
              "--bind"_s, sandboxedUserRuntimeDirectory(), sandboxedUserRuntimeDirectory(),
          });
  
-@@ -885,6 +1659,14 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
+@@ -885,6 +1670,14 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
                  "--bind"_s, *a11yBusDirectory, *a11yBusDirectory,
              });
          }
@@ -248119,7 +248179,7 @@ index 30ceb2135c5554a6d9783935f2953df2c3254403..9dec52c9edbae5239383e1dd7d696840
  #endif
      }
  
-@@ -911,7 +1693,13 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
+@@ -911,7 +1704,13 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
      // The easiest method is for us to pretend to be a flatpak and if that
      // fails just blocking portals entirely as it just becomes a sandbox escape.
      GUniquePtr<char> instanceID(g_strdup_printf("webkit-%d-%" PRIu64, getpid(), launchOptions.processIdentifier.toUInt64()));
@@ -248133,7 +248193,7 @@ index 30ceb2135c5554a6d9783935f2953df2c3254403..9dec52c9edbae5239383e1dd7d696840
      if (flatpakInfoFd != -1) {
          g_subprocess_launcher_take_fd(launcher, flatpakInfoFd, flatpakInfoFd);
          sandboxArgs.appendList<UTF8CString>({
-@@ -946,9 +1734,13 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
+@@ -946,9 +1745,13 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
          }
  
          bindDBusSession(sandboxArgs, dbusProxy, flatpakInfoFd != -1);
@@ -248147,7 +248207,7 @@ index 30ceb2135c5554a6d9783935f2953df2c3254403..9dec52c9edbae5239383e1dd7d696840
          bindFonts(sandboxArgs);
  #if USE(LIBHYPHEN)
          bindHyphenationDictionaries(sandboxArgs);
-@@ -956,8 +1748,10 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
+@@ -956,8 +1759,10 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
          bindGStreamerData(sandboxArgs);
          bindOpenGL(sandboxArgs);
  
@@ -248158,7 +248218,7 @@ index 30ceb2135c5554a6d9783935f2953df2c3254403..9dec52c9edbae5239383e1dd7d696840
  
  #if USE(ATSPI)
          auto accessibilityBusAddress = launchOptions.extraInitializationData.get("accessibilityBusAddress"_s);
-@@ -974,6 +1768,27 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
+@@ -974,6 +1779,27 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
      } else {
          // Only X11 users need this for XShm which is only the Web process.
          sandboxArgs.append("--unshare-ipc"_s);
@@ -248186,7 +248246,7 @@ index 30ceb2135c5554a6d9783935f2953df2c3254403..9dec52c9edbae5239383e1dd7d696840
      }
  
  #if ENABLE(DEVELOPER_MODE)
-@@ -991,15 +1806,37 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
+@@ -991,15 +1817,37 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
      }
  #endif
  
