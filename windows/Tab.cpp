@@ -263,11 +263,13 @@ void Tab::connect()
             && !tab.record.title.empty() && tab.record.title != tab.record.url) {
             tab.awaitingTitle.clear();
             for (auto& visit : tab.window.app.profile.history) {
-                if (visit.url != tab.record.url) continue;
+                if (visit.url != stored) continue;
                 if (visit.title.empty() || visit.title == visit.url)
                     visit.title = tab.record.title;
                 break;
             }
+            // History keeps no name and password of an address.
+            const auto stored = WithoutUserInfo(tab.record.url);
         }
         tab.window.app.schedule();
     };
