@@ -2291,9 +2291,24 @@ shown in the parent page's layer for the iframe. Since 22 December 2026:
   chaining, and it works through nested frames. A burst of notches that began on
   the page keeps scrolling the page. The page around the iframe gets no `wheel`
   events for notches over it.
-- **Touch.** A tap in a cross-site iframe clicks there, and a pan scrolls it.
-  Its page gets no touch or pointer events for them: those still go to the page
-  around the iframe. Forwarding them needs work in the queue that Android shares.
+- **Touch.** The page's process finds that a finger is over a cross-site iframe
+  and names the iframe and the position in it. The UI process checks that the
+  iframe is that process's own and sends the iframe's process its own copy of
+  the event it is waiting for (`WebPageProxy::sendTouchEventToRemoteFrameHaiku()`),
+  so a page's process can't make up a touch. The iframe's page gets touch and
+  pointer events, and its `preventDefault()` and `touch-action` count. It has
+  200 ms to answer the start of a touch. After that the gesture scrolls or
+  clicks; an iframe that still wanted the touch gets `touchcancel` and
+  `pointercancel`. In a tap that the iframe refuses too late, the click still
+  comes.
+- **Limits of touch.** The 200 ms begin when the page's own process has answered:
+  while that process is busy, the touch waits for it. With one finger in
+  the iframe and one beside it, each page gets only its own finger. A page
+  without touch listeners is asked each time: the UI process keeps no list of
+  iframes that have none.
+- **A pan that begins while the page is busy** stays with the iframe under it.
+  The scrolling thread does not wait longer than 50 ms for the main thread and
+  used to scroll the page around the iframe instead.
 - **The pointer leaving a frame** ends its hover and sends `mouseleave`, also to
   the frames around it that the pointer left with it.
 - **Drag and drop** between frames of different processes follows the rules for a
@@ -2382,9 +2397,8 @@ Thresholds for turning the switch on by default on Linux:
   addresses (at most 1.16). Eight sites with a process each take 1.48 to 1.73
   times.
 
-The switch stays off by default. Known gaps with it on: a cross-site frame gets
-no touch or pointer events for touches (see above), and the hang in going
-forward. Not tested: DMA-BUF buffers (a real GPU), fractional scales and arm64.
+The switch stays off by default. Known gaps with it on: the limits of touch (see
+above), and the hang in going forward. Not tested: DMA-BUF buffers (a real GPU), fractional scales and arm64.
 Video in a cross-site frame, downloads, file inputs, pop-ups, context menus,
 find, copy and paste, and keyboard scrolling work as with isolation off on both
 desktops. So do permission prompts on GNOME; on KDE the location prompt appears,
