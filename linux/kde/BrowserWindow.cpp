@@ -1,5 +1,6 @@
 // Summit for KDE: a browser window (BrowserWindow.h).
 #include "BrowserWindow.h"
+#include "Announce.h"
 #include "ui/RemoteControlIcon.h"
 #include "NavigationIcon.h"
 #include "TileArea.h"
@@ -2119,7 +2120,7 @@ void BrowserWindow::buildMenus()
         if (address.empty())
             return;
         QGuiApplication::clipboard()->setText(qt(address));
-        statusBar()->showMessage(QStringLiteral("Copied the page’s address"), 4000);
+        showStatus(QStringLiteral("Copied the page’s address"), 4000);
     }, "edit-copy");
     add(view, QStringLiteral("Copy as &Markdown"), { QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::ALT | Qt::Key_C) }, [this] {
         auto* tab = selectedTab();
@@ -2127,7 +2128,7 @@ void BrowserWindow::buildMenus()
         if (address.empty())
             return;
         QGuiApplication::clipboard()->setText(qt(summit::MarkdownLink(tab->title(), address)));
-        statusBar()->showMessage(QStringLiteral("Copied the page as a Markdown link"), 4000);
+        showStatus(QStringLiteral("Copied the page as a Markdown link"), 4000);
     }, "edit-copy");
     add(view, QStringLiteral("Copy Link with &Highlight"), {}, [this] { copyLinkWithHighlight(); }, "edit-copy");
     // Hardened mode for the selected page's site (#456), checked as the
@@ -2602,7 +2603,7 @@ summit::TileRect BrowserWindow::tileAreaRect() const
 void BrowserWindow::tileWithMessage(const std::string& error)
 {
     if (!error.empty())
-        statusBar()->showMessage(qt(error), 5000);
+        showStatus(qt(error), 5000);
 }
 
 void BrowserWindow::applyTiling()
@@ -3252,7 +3253,7 @@ bool BrowserWindow::barDropEvent(QEvent* event)
             url = (data->hasUrls() && !data->urls().isEmpty() ? data->urls().first().toString() : data->text().section(QLatin1Char('\n'), 0, 0)).trimmed().toStdString();
         }
         if (const auto message = browser().dropOnBookmarksBar(id, url, title, where.folder, where.index); !message.empty())
-            statusBar()->showMessage(qt(message), 4000);
+            showStatus(qt(message), 4000);
         drop->setDropAction(tab ? Qt::MoveAction : Qt::CopyAction);
         drop->accept();
         return true;
@@ -3428,6 +3429,8 @@ bool BrowserWindow::eventFilter(QObject* object, QEvent* event)
                 m_settingAddress = true;
                 m_address->setText(row >= 0 ? m_suggestions->item(row)->data(Qt::UserRole).toString() : m_typed);
                 m_settingAddress = false;
+                // The focus stays in the field, so nothing else tells a screen reader the row.
+                announce(m_address, row >= 0 ? m_suggestions->item(row)->text() : m_typed, true);
                 return true;
             }
         } else if (event->type() == QEvent::FocusOut) {
@@ -3565,7 +3568,7 @@ void BrowserWindow::acceptSuggestion()
         const QString result = item->data(Qt::UserRole + 4).toString();
         QGuiApplication::clipboard()->setText(result);
         hideSuggestions();
-        statusBar()->showMessage(QStringLiteral("Copied ") + result, 4000);
+        showStatus(QStringLiteral("Copied ") + result, 4000);
         return;
     }
     if (item && !item->data(Qt::UserRole + 3).toString().isEmpty()) {
@@ -3618,7 +3621,7 @@ void BrowserWindow::copyLinkWithHighlight()
             return;
         if (!link.empty())
             QGuiApplication::clipboard()->setText(qt(link));
-        window->statusBar()->showMessage(qt(message), 5000);
+        window->showStatus(qt(message), 5000);
     });
 }
 
@@ -3915,9 +3918,9 @@ void BrowserWindow::tabChanged(Tab& tab, unsigned changes)
         m_status->raise();
     }
     if ((changes & ZoomChanged) && !summit::IsDefaultZoom(tab.zoom()))
-        statusBar()->showMessage(QStringLiteral("Zoom %1").arg(qt(summit::ZoomLabel(tab.zoom()))), 1500);
+        showStatus(QStringLiteral("Zoom %1").arg(qt(summit::ZoomLabel(tab.zoom()))), 1500);
     if ((changes & CrashedChanged) && tab.crashed())
-        statusBar()->showMessage(QStringLiteral("This page stopped working. Reload it to try again."), 10000);
+        showStatus(QStringLiteral("This page stopped working. Reload it to try again."), 10000);
 }
 
 void BrowserWindow::pageCreated(Tab& tab)
@@ -3969,7 +3972,7 @@ void BrowserWindow::showBookmarkMenu(int64_t id, const QPoint& global)
             return;
         const auto error = browser().newBookmarkFolder(parent, name.toStdString());
         if (!error.empty())
-            statusBar()->showMessage(QString::fromStdString(error), 4000);
+            showStatus(QString::fromStdString(error), 4000);
     };
     if (node && node->separator) {
         menu.addAction(QIcon::fromTheme(QStringLiteral("edit-delete")), QStringLiteral("Delete Separator"), this, [id] { browser().deleteBookmark(id); });
@@ -3993,7 +3996,7 @@ void BrowserWindow::showBookmarkMenu(int64_t id, const QPoint& global)
         menu.addAction(QStringLiteral("Remove from Bookmarks Bar"), this, [this, id] {
             const auto message = browser().removeFromBookmarksBar(id);
             if (!message.empty())
-                statusBar()->showMessage(QString::fromStdString(message), 4000);
+                showStatus(QString::fromStdString(message), 4000);
         });
         menu.addAction(QIcon::fromTheme(QStringLiteral("edit-delete")), QStringLiteral("Delete Bookmark"), this, [id] { browser().deleteBookmark(id); });
         menu.addSeparator();
@@ -4126,6 +4129,13 @@ void BrowserWindow::actionNotice(const std::string& text, std::vector<summit::de
         m_actionNoticeButtons->addWidget(button);
     }
     m_actionNotice->show();
+    announce(this, m_actionNoticeText->text());
+}
+
+void BrowserWindow::showStatus(const QString& text, int milliseconds)
+{
+    statusBar()->showMessage(text, milliseconds);
+    announce(this, text);
 }
 
 void BrowserWindow::dismissNotice(const std::string& text)
@@ -4305,7 +4315,7 @@ void BrowserWindow::showTabMenu(Tab* tab, const QPoint& global)
     sort->addAction(QStringLiteral("By Title"), this, [this] { m_model->sortTabs(summit::TabSort::Title); });
     menu.addAction(QStringLiteral("Bookmark All Tabs"), this, [this] {
         const auto [added, folder] = browser().bookmarkTabs(*m_model);
-        statusBar()->showMessage(added ? QStringLiteral("%1 tabs bookmarked in Other Bookmarks › %2").arg(added).arg(qt(folder))
+        showStatus(added ? QStringLiteral("%1 tabs bookmarked in Other Bookmarks › %2").arg(added).arg(qt(folder))
                                        : QStringLiteral("None of these tabs can be bookmarked."), 5000);
     });
     menu.addAction(m_reopenTab);

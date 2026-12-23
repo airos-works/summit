@@ -2,6 +2,7 @@
 // docs/live-folders.md). The lists and when they are asked for are
 // common/LiveFolders.cpp's.
 #include "BrowserWindow.h"
+#include "Announce.h"
 
 #include "common/LiveFolders.h"
 
@@ -225,8 +226,7 @@ void BrowserWindow::editLiveFolder(const std::string& id)
         if (const auto wrong = folders().save(changed); !wrong.empty()) {
             problem->setText(qt(wrong));
             problem->show();
-            QAccessibleEvent alert(problem, QAccessible::Alert);
-            QAccessible::updateAccessibility(&alert);
+            announce(problem, problem->text(), true);
             return;
         }
         dialog->accept();

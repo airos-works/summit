@@ -2,6 +2,7 @@
 // of the tabs while Ctrl+Tab is held (#714). What they say is
 // common/TabCards.cpp's. docs/browser-ui.md.
 #include "BrowserWindow.h"
+#include "Announce.h"
 
 #include "common/TabCards.h"
 
@@ -466,15 +467,8 @@ void BrowserWindow::tabSwitcherChanged()
     }
     if (current < shown.size()) {
         panel->setAccessibleName(QString::fromStdString(shown[current].title));
-        if (std::exchange(cards->said, shown[current].tab) != shown[current].tab) {
-#if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
-            QAccessibleAnnouncementEvent said(this, panel->accessibleName());
-            said.setPoliteness(QAccessible::AnnouncementPoliteness::Assertive);
-#else
-            QAccessibleEvent said(panel, QAccessible::Alert);
-#endif
-            QAccessible::updateAccessibility(&said);
-        }
+        if (std::exchange(cards->said, shown[current].tab) != shown[current].tab)
+            announce(this, panel->accessibleName(), true);
     }
     cards->switcher = panel;
     panel->adjustSize();

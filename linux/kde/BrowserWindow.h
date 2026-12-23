@@ -501,6 +501,7 @@ private:
     void fillExtensionsList();
     void closeExtensionOptions();
     void showNotice(const QString&);
+    void showStatus(const QString& text, int milliseconds); // in the status bar
     // A notice with an Undo link (Window::undoClose).
     void showUndoNotice(const QString&);
     // The shield (BrowserWindowShield.cpp, #483).

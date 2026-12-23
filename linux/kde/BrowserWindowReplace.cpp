@@ -1,6 +1,7 @@
 // Summit for KDE: the Find and Replace bar (#710). What it does is in
 // common/ReplaceSession.cpp. docs/linux.md.
 #include "BrowserWindow.h"
+#include "Announce.h"
 #include "WebViewWidget.h"
 
 #include <QCheckBox>
@@ -126,6 +127,7 @@ QWidget* BrowserWindow::buildReplaceBar(QWidget* parent)
     };
     m_replace.changed = [=](const summit::desktop::ReplaceSession::Status& now) {
         status->setText(QString::fromStdString(now.text));
+        announce(bar, status->text());
         one->setEnabled(now.canReplace);
         all->setEnabled(now.canReplace);
         previous->setEnabled(now.usable && !now.working);

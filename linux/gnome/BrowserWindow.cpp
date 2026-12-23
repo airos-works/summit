@@ -1697,6 +1697,9 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
                 gtk_editable_set_text(GTK_EDITABLE(self->fAddress), url ? url : "");
                 gtk_editable_set_position(GTK_EDITABLE(self->fAddress), -1);
                 self->fSettingAddress = false;
+                // The focus stays in the field, so nothing else tells a screen reader the row.
+                gtk_accessible_announce(GTK_ACCESSIBLE(self->fAddress), static_cast<const char*>(g_object_get_data(G_OBJECT(target), "summit-said")),
+                    GTK_ACCESSIBLE_ANNOUNCEMENT_PRIORITY_HIGH);
             } else {
                 gtk_list_box_unselect_all(list);
                 self->fSettingAddress = true;
@@ -4178,6 +4181,7 @@ std::string BrowserWindow::updateSuggestions(bool complete)
         auto* row = gtk_list_box_row_new();
         gtk_list_box_row_set_child(GTK_LIST_BOX_ROW(row), box);
         g_object_set_data_full(G_OBJECT(row), "summit-url", g_strdup(url.c_str()), g_free);
+        g_object_set_data_full(G_OBJECT(row), "summit-said", g_strdup((detail.empty() ? title : title + ", " + detail).c_str()), g_free);
         gtk_list_box_insert(list, row, position);
         return row;
     };

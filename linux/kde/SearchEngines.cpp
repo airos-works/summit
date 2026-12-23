@@ -3,6 +3,7 @@
 // (#721, core/SiteSearch.h). The rules are the core's; the address field's
 // shared part is common/AddressField.cpp.
 #include "BrowserWindow.h"
+#include "Announce.h"
 
 #include "core/Address.h"
 #include "core/SiteSearch.h"
@@ -82,8 +83,7 @@ void showEngineDialog(QWidget* parent, const summit::CustomEngine& engine, std::
         if (const auto wrong = browser().profile().SaveCustomEngine(changed); !wrong.empty()) {
             problem->setText(qt(wrong));
             problem->show();
-            QAccessibleEvent alert(problem, QAccessible::Alert);
-            QAccessible::updateAccessibility(&alert);
+            announce(problem, problem->text(), true);
             return;
         }
         browser().saveSoon();

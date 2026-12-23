@@ -2,6 +2,7 @@
 // the actions' buttons in the toolbar and their popups, adding an extension
 // (from a file or a store page), and the list of extensions.
 #include "BrowserWindow.h"
+#include "Announce.h"
 
 #include "WebViewWidget.h"
 
@@ -213,6 +214,7 @@ void BrowserWindow::showNotice(const QString& text)
     m_notice->setTextFormat(Qt::PlainText);
     m_notice->setText(text);
     m_notice->show();
+    announce(this, text);
     m_noticeTimer->start(6000);
 }
 
@@ -223,6 +225,7 @@ void BrowserWindow::showUndoNotice(const QString& text)
     m_notice->setTextInteractionFlags(Qt::LinksAccessibleByMouse);
     m_notice->setText(text.toHtmlEscaped() + QStringLiteral(" &nbsp;<a href=\"summit:undo\">Undo</a>"));
     m_notice->show();
+    announce(this, text);
     m_noticeTimer->start(8000);
 }
 

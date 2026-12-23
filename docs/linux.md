@@ -1306,6 +1306,13 @@ the page's buttons with site isolation off, and both the page's and a
 cross-site iframe's with it on. On KDE the page's tree is not in the
 window's: Qt's AT-SPI bridge has no way to embed another process's objects.
 
+What appears without taking the focus is announced: the tab switcher's tab,
+the row chosen under the address field, messages, and what Find and Replace
+did. GNOME uses `gtk_accessible_announce()`. KDE uses `linux/kde/Announce.cpp`,
+which sends the AT-SPI signal over Qt's own connection: Qt has announcements
+only since 6.8 and Summit is built with 6.4, whose bridge drops
+`QAccessible::Alert`. Checked with Orca's debug log (`orca --debug-file`).
+
 ## Tab tiling
 
 Tab tiling (#336) works as it does on air/OS. It uses core `TabTiling`, and
