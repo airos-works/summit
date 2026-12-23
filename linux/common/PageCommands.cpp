@@ -153,7 +153,9 @@ void Browser::selectionForFind(Tab& tab, std::function<void(const std::string&)>
 void Browser::searchFor(Tab& tab, const std::string& text)
 {
     Window& window = tab.window().tabHome();
-    window.newTab(summit::SearchURL(text, tab.unrecorded()), true, &window == &tab.window() ? &tab : nullptr, 0, tab.container());
+    // The engine the address field uses there: a Tor window's is an onion service.
+    const auto engine = summit::SuggestionSearchEngine(tab.isTor(), tab.unrecorded());
+    window.newTab(engine.URL(text), true, &window == &tab.window() ? &tab : nullptr, 0, tab.container());
 }
 
 } // namespace summit::desktop

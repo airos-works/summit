@@ -2,6 +2,7 @@
 // flags, keyword precedence, suggestions and the private windows' engine.
 #include "core/Address.h"
 #include "core/Bangs.h"
+#include "core/Tor.h"
 #include <chrono>
 #include <fstream>
 #include <iostream>
@@ -130,6 +131,9 @@ int main(int argc, char** argv)
     Equal(SearchURL("a b", false), "https://duckduckgo.com/?q=a%20b", "normal engine");
     Equal(SuggestionSearchEngine(false, true).id, "bing", "suggestion row in a private window");
     Equal(SuggestionSearchEngine(true, true).id, "onion", "Tor windows keep their onion search");
+    // Linux's page menu and Search button (#720) search with these.
+    Equal(SuggestionSearchEngine(true, true).URL("a & b"), std::string(tor::kTorSearchPrefix) + "a%20%26%20b", "selected text in a Tor window");
+    Equal(SuggestionSearchEngine(false, true).URL("a & b"), "https://www.bing.com/search?q=a%20%26%20b", "selected text in a private window");
     bool bingOffered = false;
     for (const auto& engine : SearchChoices("a b", true)) bingOffered |= engine.id == "bing";
     Expect(!bingOffered, "private choices leave out the private engine");
