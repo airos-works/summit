@@ -583,6 +583,10 @@ from the load's start). On a cold profile it sends the hosts while WebKit
 compiles the filters. Requests made before the hosts arrive still miss
 tracker matching.
 
+On Linux the lookup leaves `AI_ADDRCONFIG` out while the computer has no network
+address besides loopback: glibc then finds nothing for one address family, not
+even names in `/etc/hosts`, and local sites did not open offline (#859).
+
 For a same-site subresource with a cross-site alias, a response cookie
 lasting more than seven days gets a seven-day Max-Age before the cookie
 jar reads it. This also covers unlisted aliases. Shorter lifetimes,
