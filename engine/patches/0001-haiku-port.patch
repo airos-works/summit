@@ -53321,6 +53321,18 @@ index dce58e968dca2966a29519b1377d192d3e4eeb0f..624c8477faaec3fcf198f0eaa7bc4e72
  #endif
  };
  
+diff --git a/Source/WebCore/platform/Skia.cmake b/Source/WebCore/platform/Skia.cmake
+index cb257136b82f393daf301f1eb3437b6dfa205605..fbc7f44da49b1b62e73737e250c801ae337030be 100644
+--- a/Source/WebCore/platform/Skia.cmake
++++ b/Source/WebCore/platform/Skia.cmake
+@@ -15,6 +15,7 @@ list(APPEND WebCore_PRIVATE_FRAMEWORK_HEADERS
+     platform/graphics/skia/ImageBufferSkiaBackend.h
+     platform/graphics/skia/PathSkia.h
+     platform/graphics/skia/SkiaBackingStore.h
++    platform/graphics/skia/SkiaCanvasRasterQueue.h
+     platform/graphics/skia/SkiaCompositingLayer.h
+     platform/graphics/skia/SkiaCompositingLayer3DRenderingContext.h
+     platform/graphics/skia/SkiaCompositingLayerFilters.h
 diff --git a/Source/WebCore/platform/SourcesSkia.txt b/Source/WebCore/platform/SourcesSkia.txt
 index 1571e3c52c79bcca240a0eeb9da2e1e9a81d96c3..f6636629cc46970904fa5339ea3a569612915164 100644
 --- a/Source/WebCore/platform/SourcesSkia.txt
@@ -95561,10 +95573,10 @@ index 68e3d190b6221c8097d2a5f8f9a1f5e97560106e..64a4ae2af0ab012be7ff335b86a12293
 +#endif // USE(COORDINATED_GRAPHICS) && USE(SKIA) && !USE(TEXTURE_MAPPER)
 diff --git a/Source/WebCore/platform/graphics/skia/SkiaCanvasRasterQueue.cpp b/Source/WebCore/platform/graphics/skia/SkiaCanvasRasterQueue.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..d8b5e32cfa0dc554c9f1f7f8a297f3c1c6d45729
+index 0000000000000000000000000000000000000000..2fa43ca155938991ac574e04c5c387a998111760
 --- /dev/null
 +++ b/Source/WebCore/platform/graphics/skia/SkiaCanvasRasterQueue.cpp
-@@ -0,0 +1,398 @@
+@@ -0,0 +1,431 @@
 +/*
 + * Copyright (C) 2026 air/OS contributors.
 + *
@@ -95601,6 +95613,7 @@ index 0000000000000000000000000000000000000000..d8b5e32cfa0dc554c9f1f7f8a297f3c1
 +#include <array>
 +#include <atomic>
 +#include <cstring>
++#include <wtf/MonotonicTime.h>
 +#include <wtf/NeverDestroyed.h>
 +#include <wtf/Vector.h>
 +#include <wtf/WorkQueue.h>
@@ -95663,6 +95676,13 @@ index 0000000000000000000000000000000000000000..d8b5e32cfa0dc554c9f1f7f8a297f3c1
 +            context->resourceState().markLost();
 +        }
 +    }
++    // SUMMIT_TEST_CANVAS_RASTER_START_MS=N (a test): the first task waits this
++    // long, as for a slow driver.
++    static const bool delayed [[maybe_unused]] = [] {
++        if (const char* value = std::getenv("SUMMIT_TEST_CANVAS_RASTER_START_MS"))
++            sleep(Seconds::fromMilliseconds(std::min(std::strtoul(value, nullptr, 10), 20000ul)));
++        return true;
++    }();
 +    // skiaGLContext() replaces a lost context with a new one.
 +    auto* glContext = display.skiaGLContext();
 +    if (!glContext || !glContext->makeContextCurrent())
@@ -95728,17 +95748,18 @@ index 0000000000000000000000000000000000000000..d8b5e32cfa0dc554c9f1f7f8a297f3c1
 +    m_condition.notifyAll();
 +}
 +
-+GrBackendTexture SkiaCanvasRasterFrame::waitForTexture(std::unique_ptr<GLFence>& fence)
++std::optional<GrBackendTexture> SkiaCanvasRasterFrame::waitForTexture(std::unique_ptr<GLFence>& fence, Seconds longest)
 +{
 +    Locker locker { m_lock };
-+    // A frame is drawn within milliseconds of being posted; a raster thread
-+    // that does not answer in two seconds gets the frame left out rather
-+    // than the compositor stopped.
-+    m_condition.waitFor(m_lock, 2_s, [this]() WTF_REQUIRES_LOCK(m_lock) {
++    // A frame is drawn within milliseconds of being posted, but the first one
++    // also waits for a GL context and its shaders. A raster thread that does
++    // not answer in time gets the frame left out rather than the compositor
++    // stopped.
++    m_condition.waitFor(m_lock, longest, [this]() WTF_REQUIRES_LOCK(m_lock) {
 +        return m_completed;
 +    });
 +    if (!m_completed)
-+        return { };
++        return std::nullopt;
 +    fence = WTF::move(m_fence);
 +    return m_texture;
 +}
@@ -95865,7 +95886,7 @@ index 0000000000000000000000000000000000000000..d8b5e32cfa0dc554c9f1f7f8a297f3c1
 +        +[](void* userData) -> sk_sp<GrPromiseImageTexture> {
 +            auto& promise = *static_cast<SkiaCanvasRasterPromise*>(userData);
 +            std::unique_ptr<GLFence> fence;
-+            auto texture = promise.frame->waitForTexture(fence);
++            auto texture = promise.frame->waitForTexture(fence).value_or(GrBackendTexture());
 +            if (!texture.isValid())
 +                return nullptr;
 +            // The compositor's context is current: it waits on the GPU for
@@ -95880,6 +95901,13 @@ index 0000000000000000000000000000000000000000..d8b5e32cfa0dc554c9f1f7f8a297f3c1
 +}
 +
 +#if USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER)
++static thread_local SkiaCanvasRasterLateFrames s_lateFrames;
++
++SkiaCanvasRasterLateFrames takeSkiaCanvasRasterLateFrames()
++{
++    return std::exchange(s_lateFrames, { });
++}
++
 +namespace {
 +
 +class CanvasRasterLayerBuffer final : public CoordinatedPlatformLayerBuffer {
@@ -95899,9 +95927,25 @@ index 0000000000000000000000000000000000000000..d8b5e32cfa0dc554c9f1f7f8a297f3c1
 +        if (m_failed)
 +            return false;
 +        std::unique_ptr<GLFence> fence;
-+        auto texture = m_frame->waitForTexture(fence);
++        auto texture = m_frame->waitForTexture(fence, m_lateSince ? 0_s : 2_s);
++        if (!texture) {
++            // Left out of this composition, and asked for again without
++            // waiting in the next ones.
++            auto now = MonotonicTime::now();
++            if (!m_lateSince) {
++                WTFLogAlways("Summit canvas: a frame is not drawn yet and is shown later");
++                m_lateSince = now;
++            }
++            if (now - m_lateSince > 60_s)
++                m_failed = true;
++            else
++                s_lateFrames.waiting = true;
++            return false;
++        }
++        if (m_lateSince)
++            s_lateFrames.arrived = true;
 +        GrGLTextureInfo textureInfo;
-+        if (!texture.isValid() || !GrBackendTextures::GetGLTextureInfo(texture, &textureInfo)) {
++        if (!texture->isValid() || !GrBackendTextures::GetGLTextureInfo(*texture, &textureInfo)) {
 +            m_failed = true;
 +            return false;
 +        }
@@ -95927,6 +95971,7 @@ index 0000000000000000000000000000000000000000..d8b5e32cfa0dc554c9f1f7f8a297f3c1
 +    Ref<SkiaCanvasRasterFrame> m_frame;
 +    std::unique_ptr<CoordinatedPlatformLayerBuffer> m_buffer;
 +    bool m_failed { false };
++    MonotonicTime m_lateSince;
 +};
 +
 +} // namespace
@@ -95965,10 +96010,10 @@ index 0000000000000000000000000000000000000000..d8b5e32cfa0dc554c9f1f7f8a297f3c1
 +#endif // USE(SKIA) && USE(SUMMIT)
 diff --git a/Source/WebCore/platform/graphics/skia/SkiaCanvasRasterQueue.h b/Source/WebCore/platform/graphics/skia/SkiaCanvasRasterQueue.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..0ee8e19e890e23f689b1cf412d4daec24d7dbe3d
+index 0000000000000000000000000000000000000000..523946e0292bfc2cf696ec982e60f158a560e261
 --- /dev/null
 +++ b/Source/WebCore/platform/graphics/skia/SkiaCanvasRasterQueue.h
-@@ -0,0 +1,132 @@
+@@ -0,0 +1,145 @@
 +/*
 + * Copyright (C) 2026 air/OS contributors.
 + *
@@ -95991,9 +96036,11 @@ index 0000000000000000000000000000000000000000..0ee8e19e890e23f689b1cf412d4daec2
 +#if USE(SKIA) && USE(SUMMIT)
 +
 +#include <memory>
++#include <optional>
 +#include <wtf/Condition.h>
 +#include <wtf/Function.h>
 +#include <wtf/Lock.h>
++#include <wtf/Seconds.h>
 +#include <wtf/ThreadSafeRefCounted.h>
 +
 +WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_BEGIN
@@ -96064,8 +96111,9 @@ index 0000000000000000000000000000000000000000..0ee8e19e890e23f689b1cf412d4daec2
 +    void complete(sk_sp<SkImage>&&, std::unique_ptr<GLFence>&&);
 +
 +    // Any thread: waits for complete(), then gives the texture (invalid when
-+    // the frame failed) and, the first time, the fence to wait for.
-+    GrBackendTexture waitForTexture(std::unique_ptr<GLFence>&);
++    // the frame failed) and, the first time, the fence to wait for. Nothing
++    // when the raster thread takes longer than that.
++    std::optional<GrBackendTexture> waitForTexture(std::unique_ptr<GLFence>&, Seconds longest = 2_s);
 +
 +private:
 +    SkiaCanvasRasterFrame() = default;
@@ -96091,6 +96139,16 @@ index 0000000000000000000000000000000000000000..0ee8e19e890e23f689b1cf412d4daec2
 +// The same for TextureMapper (air/OS): a layer buffer that waits for the
 +// frame when the compositor first paints it, then paints its texture.
 +std::unique_ptr<CoordinatedPlatformLayerBuffer> createSkiaCanvasRasterLayerBuffer(Ref<SkiaCanvasRasterFrame>&&, const IntSize&, bool hasAlpha);
++
++// What became of such buffers in the composition on this thread, once.
++struct SkiaCanvasRasterLateFrames {
++    // One was left out: its frame was not drawn yet. Another composition has
++    // to show it, for the canvas may never be drawn into again.
++    bool waiting { false };
++    // One that was left out before is there: no layer has damage for it.
++    bool arrived { false };
++};
++WEBCORE_EXPORT SkiaCanvasRasterLateFrames takeSkiaCanvasRasterLateFrames();
 +#endif
 +
 +// The main thread's image of the raster thread's image (already finished on
@@ -325357,7 +325415,7 @@ index 0000000000000000000000000000000000000000..9d631661d1c582ec9f6f75ea46ab9756
 +
 +#endif // ENABLE(GPU_PROCESS) && USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER) && USE(SUMMIT)
 diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/ThreadedCompositor.cpp b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/ThreadedCompositor.cpp
-index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..c5e0d46f46d3768c89eb08387ff0963224a26992 100644
+index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..bce7fe50d0d4d47424f3f5ecb7addb8fa2da8908 100644
 --- a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/ThreadedCompositor.cpp
 +++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/ThreadedCompositor.cpp
 @@ -26,6 +26,15 @@
@@ -325376,7 +325434,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..c5e0d46f46d3768c89eb08387ff09632
  #if USE(COORDINATED_GRAPHICS)
  #include "AcceleratedSurface.h"
  #include "CoordinatedSceneState.h"
-@@ -33,6 +42,12 @@
+@@ -33,12 +42,22 @@
  #include "RenderProcessInfo.h"
  #include "WebPage.h"
  #include "WebProcess.h"
@@ -325389,7 +325447,17 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..c5e0d46f46d3768c89eb08387ff09632
  #include <WebCore/CoordinatedPlatformLayer.h>
  #include <WebCore/Damage.h>
  #include <WebCore/FontCache.h>
-@@ -51,12 +66,34 @@ WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_END
+ #include <WebCore/Page.h>
+ #include <WebCore/PlatformDisplay.h>
+ #include <WebCore/Settings.h>
++#if PLATFORM(HAIKU)
++#include <WebCore/GLFence.h>
++#include <WebCore/SkiaCanvasRasterQueue.h>
++#endif
+ #include <WebCore/SkiaCompositingLayer.h>
+ #include <WebCore/SkiaDamageRegion.h>
+ #include <WebCore/TransformationMatrix.h>
+@@ -51,12 +70,34 @@ WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_END
  #include <wtf/SetForScope.h>
  #include <wtf/SystemTracing.h>
  #include <wtf/TZoneMallocInlines.h>
@@ -325424,7 +325492,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..c5e0d46f46d3768c89eb08387ff09632
  #if USE(LIBEPOXY)
  #include <epoxy/egl.h>
  #include <epoxy/gl.h>
-@@ -64,43 +101,180 @@ WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_END
+@@ -64,43 +105,180 @@ WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_END
  #include <GLES2/gl2.h>
  #endif
  
@@ -325606,7 +325674,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..c5e0d46f46d3768c89eb08387ff09632
  
          // GLNativeWindowType depends on the EGL implementation: reinterpret_cast works
          // for pointers (only if they are 64-bit wide and not for other cases), and static_cast for
-@@ -110,19 +284,567 @@ ThreadedCompositor::ThreadedCompositor(WebPage& webPage, LayerTreeHost& layerTre
+@@ -110,19 +288,567 @@ ThreadedCompositor::ThreadedCompositor(WebPage& webPage, LayerTreeHost& layerTre
          auto nativeSurfaceHandle = (GLNativeWindowType)m_surface->window();
          auto context = GLContext::create(PlatformDisplay::sharedDisplay(), nativeSurfaceHandle);
          if (!context || !context->makeContextCurrent()) {
@@ -325732,9 +325800,9 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..c5e0d46f46d3768c89eb08387ff09632
 +    RunLoop::mainSingleton().dispatch([this, protectedThis = Ref { *this }] {
 +        if (m_layerTreeHost)
 +            m_layerTreeHost->recoverFromContextLossSkia();
-     });
- }
- 
++    });
++}
++
 +bool ThreadedCompositor::recreateContextSkia()
 +{
 +    ASSERT(RunLoop::isMain());
@@ -325777,7 +325845,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..c5e0d46f46d3768c89eb08387ff09632
 +        m_state.isWaitingForTiles = false;
 +        m_state.state = State::Idle;
 +        ready = true;
-+    });
+     });
 +    if (!ready) {
 +        // The driver may still be resetting: again in 200 ms.
 +        m_workQueue->dispatchAfter(200_ms, [this, protectedThis = Ref { *this }] {
@@ -325790,8 +325858,8 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..c5e0d46f46d3768c89eb08387ff09632
 +    }
 +    WTFLogAlways("Summit compositor: new GL context %.1f ms after the loss was found", (MonotonicTime::now() - m_contextLostAtSkia).milliseconds());
 +    return true;
-+}
-+
+ }
+ 
 +void ThreadedCompositor::resumeAfterContextLossSkia()
 +{
 +    ASSERT(RunLoop::isMain());
@@ -326175,7 +326243,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..c5e0d46f46d3768c89eb08387ff09632
  
  uint64_t ThreadedCompositor::surfaceID() const
  {
-@@ -142,13 +864,39 @@ void ThreadedCompositor::invalidate()
+@@ -142,13 +868,39 @@ void ThreadedCompositor::invalidate()
  
      m_didCompositeRunLoopObserver->invalidate();
      m_workQueue->dispatchSync([this] {
@@ -326215,7 +326283,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..c5e0d46f46d3768c89eb08387ff09632
      });
      m_sceneState = nullptr;
      m_layerTreeHost = nullptr;
-@@ -156,6 +904,68 @@ void ThreadedCompositor::invalidate()
+@@ -156,6 +908,68 @@ void ThreadedCompositor::invalidate()
      m_surface = nullptr;
  }
  
@@ -326284,7 +326352,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..c5e0d46f46d3768c89eb08387ff09632
  void ThreadedCompositor::startRenderTimer()
  {
      assertIsHeld(m_state.lock);
-@@ -188,8 +998,37 @@ void ThreadedCompositor::updateRenderTimer()
+@@ -188,8 +1002,37 @@ void ThreadedCompositor::updateRenderTimer()
      }
  
      if (m_state.isRenderTimerActive) {
@@ -326324,7 +326392,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..c5e0d46f46d3768c89eb08387ff09632
      } else
          m_renderTimer.stop();
  }
-@@ -256,11 +1095,19 @@ void ThreadedCompositor::pendingTilesDidChange()
+@@ -256,11 +1099,19 @@ void ThreadedCompositor::pendingTilesDidChange()
          return;
  
      m_state.isWaitingForTiles = false;
@@ -326344,7 +326412,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..c5e0d46f46d3768c89eb08387ff09632
      m_workQueue->dispatch([this, protectedThis = Ref { *this }] {
          {
              Locker locker { m_state.lock };
-@@ -283,6 +1130,7 @@ void ThreadedCompositor::preRenderedTilesDidChange()
+@@ -283,6 +1134,7 @@ void ThreadedCompositor::preRenderedTilesDidChange()
          if (changedPreRenderedTiles == CoordinatedSceneState::ChangedPreRenderedTiles::Yes)
              preRenderedTilesDidChange();
      });
@@ -326352,7 +326420,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..c5e0d46f46d3768c89eb08387ff09632
  }
  
  void ThreadedCompositor::setDamagePropagationSettings(std::optional<OptionSet<DamagePropagationFlags>> flags, unsigned rectangleThreshold)
-@@ -298,7 +1146,13 @@ void ThreadedCompositor::setDamagePropagationSettings(std::optional<OptionSet<Da
+@@ -298,7 +1150,13 @@ void ThreadedCompositor::setDamagePropagationSettings(std::optional<OptionSet<Da
  
  bool ThreadedCompositor::damageUsedForCompositing() const
  {
@@ -326366,7 +326434,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..c5e0d46f46d3768c89eb08387ff09632
  }
  
  bool ThreadedCompositor::drawsOverlay() const
-@@ -307,6 +1161,7 @@ bool ThreadedCompositor::drawsOverlay() const
+@@ -307,6 +1165,7 @@ bool ThreadedCompositor::drawsOverlay() const
      // Damaging what it drew would feed its own rects back into what they show next, growing
      // until they cover the surface. So the frame repaints in full instead.
      // The FPS counter has no such loop and damages its own box.
@@ -326374,7 +326442,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..c5e0d46f46d3768c89eb08387ff09632
      return m_damage.showAccumulatedDamageOverlay;
  }
  
-@@ -326,12 +1181,22 @@ void ThreadedCompositor::recordFrameDamage(Damage&& damage)
+@@ -326,12 +1185,22 @@ void ThreadedCompositor::recordFrameDamage(Damage&& damage)
  
      // Nothing changed this frame: an empty damage contributes nothing to the targets, since Damage::add()
      // ignores empty damage. Skip it rather than replace the recorded frame damage with an empty one.
@@ -326398,7 +326466,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..c5e0d46f46d3768c89eb08387ff09632
  static void drawDamageOverlay(SkCanvas& canvas, const Damage& damage, const IntSize& size, SkColor color)
  {
      SkPaint paint;
-@@ -345,9 +1210,271 @@ static void drawDamageOverlay(SkCanvas& canvas, const Damage& damage, const IntS
+@@ -345,9 +1214,274 @@ static void drawDamageOverlay(SkCanvas& canvas, const Damage& damage, const IntS
      else
          canvas.drawPaint(paint);
  }
@@ -326437,6 +326505,9 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..c5e0d46f46d3768c89eb08387ff09632
 +
 +#if PLATFORM(HAIKU)
 +    currentRootLayer.prepareContentsHaiku();
++    const auto lateCanvasFrames = takeSkiaCanvasRasterLateFrames();
++    if (lateCanvasFrames.waiting)
++        sceneHasRunningAnimations = true;
 +#endif
 +    m_textureMapper->beginPainting(m_flipY ? TextureMapper::FlipY::Yes : TextureMapper::FlipY::No);
 +    m_textureMapper->beginClip(TransformationMatrix(), FloatRoundedRect(clipRect));
@@ -326459,7 +326530,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..c5e0d46f46d3768c89eb08387ff09632
 +        currentRootLayer.collectDamage(*m_textureMapper, frameDamage);
 +        WTFEndSignpost(this, CollectDamage);
 +#if PLATFORM(HAIKU)
-+        if (CoordinatedBackingStore::takeShowsLateUploadHaiku())
++        if (CoordinatedBackingStore::takeShowsLateUploadHaiku() || lateCanvasFrames.arrived)
 +            frameDamage = Damage(size, Damage::Mode::Full);
 +        // What changed, for what TextureMapperLayer keeps across compositions
 +        // (the backdrop cache).
@@ -326670,7 +326741,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..c5e0d46f46d3768c89eb08387ff09632
      auto* canvas = m_surface->canvas();
      if (!canvas)
          return TargetContents::Invalid;
-@@ -377,9 +1504,19 @@ TargetContents ThreadedCompositor::paintToCurrentGLContext(const OptionSet<Compo
+@@ -377,9 +1511,19 @@ TargetContents ThreadedCompositor::paintToCurrentGLContext(const OptionSet<Compo
      if (damageUsedForCompositing() && !drawsOverlay())
          priorTargetDamage = m_surface->renderTargetDamage();
  
@@ -326690,7 +326761,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..c5e0d46f46d3768c89eb08387ff09632
  
      // Record into every target, so each one repaints this frame's damage the next time it is used.
      if (frameDamage)
-@@ -405,11 +1542,19 @@ TargetContents ThreadedCompositor::paintToCurrentGLContext(const OptionSet<Compo
+@@ -405,11 +1549,19 @@ TargetContents ThreadedCompositor::paintToCurrentGLContext(const OptionSet<Compo
  
      if (auto* surface = canvas->getSurface())
          PlatformDisplay::sharedDisplay().skiaGrContext()->flushAndSubmit(surface, GrSyncCpu::kNo);
@@ -326710,7 +326781,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..c5e0d46f46d3768c89eb08387ff09632
  }
  
  #if HAVE(OS_SIGNPOST) || USE(SYSPROF_CAPTURE) || USE(ATRACE_CAPTURE)
-@@ -435,6 +1580,57 @@ void ThreadedCompositor::renderLayerTree()
+@@ -435,6 +1587,57 @@ void ThreadedCompositor::renderLayerTree()
  
      if (m_suspendedCount > 0)
          return;
@@ -326768,7 +326839,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..c5e0d46f46d3768c89eb08387ff09632
  
      OptionSet<CompositionReason> reasons;
      std::optional<uint64_t> renderingUpdateID;
-@@ -458,6 +1654,12 @@ void ThreadedCompositor::renderLayerTree()
+@@ -458,6 +1661,12 @@ void ThreadedCompositor::renderLayerTree()
                  auto index = m_state.renderingUpdates.reverseFindIf([&](const auto& item) {
                      return !m_sceneState->hasPendingTiles(item);
                  });
@@ -326781,7 +326852,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..c5e0d46f46d3768c89eb08387ff09632
                  ASSERT(index != notFound);
                  renderingUpdateID = m_state.renderingUpdates[index];
                  m_state.renderingUpdates.removeAt(0, index + 1);
-@@ -470,7 +1672,44 @@ void ThreadedCompositor::renderLayerTree()
+@@ -470,7 +1679,44 @@ void ThreadedCompositor::renderLayerTree()
  
          ASSERT(m_state.state == State::Scheduled);
          m_state.state = State::InProgress;
@@ -326826,7 +326897,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..c5e0d46f46d3768c89eb08387ff09632
  
      Vector<CoordinatedSceneState::RenderingUpdate, 2> renderingUpdates;
      if (renderingUpdateID) {
-@@ -512,28 +1751,254 @@ void ThreadedCompositor::renderLayerTree()
+@@ -512,28 +1758,254 @@ void ThreadedCompositor::renderLayerTree()
      }
  
      m_surface->willRenderFrame(m_viewportSize);
@@ -327083,7 +327154,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..c5e0d46f46d3768c89eb08387ff09632
  
      RunLoop::mainSingleton().dispatch([this, protectedThis = Ref { *this }] {
          if (m_layerTreeHost)
-@@ -549,13 +2014,32 @@ void ThreadedCompositor::requestCompositionForRenderingUpdate(uint64_t rendering
+@@ -549,13 +2021,32 @@ void ThreadedCompositor::requestCompositionForRenderingUpdate(uint64_t rendering
      ASSERT(m_state.renderingUpdates.size() < 2);
      m_state.renderingUpdates.append(renderingUpdateID);
      m_state.isWaitingForTiles = m_sceneState->hasPendingTiles(m_state.renderingUpdates.first());
@@ -327116,7 +327187,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..c5e0d46f46d3768c89eb08387ff09632
      scheduleUpdateLocked();
  }
  
-@@ -579,6 +2063,14 @@ ASCIILiteral ThreadedCompositor::stateToString(ThreadedCompositor::State state)
+@@ -579,6 +2070,14 @@ ASCIILiteral ThreadedCompositor::stateToString(ThreadedCompositor::State state)
  void ThreadedCompositor::scheduleUpdateLocked()
  {
      assertIsHeld(m_state.lock);
@@ -327131,7 +327202,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..c5e0d46f46d3768c89eb08387ff09632
      WTFEmitSignpost(this, ScheduleComposition, "reasons: %s, state: %s, waiting for tiles: %s, render timer active: %s", makeUTF8CString(reasonsToString(m_state.reasons)), stateToString(m_state.state).characters(), m_state.isWaitingForTiles ? "yes" : "no", m_state.isRenderTimerActive ? "yes" : "no");
  
      switch (m_state.state) {
-@@ -603,7 +2095,17 @@ void ThreadedCompositor::scheduleUpdateLocked()
+@@ -603,7 +2102,17 @@ void ThreadedCompositor::scheduleUpdateLocked()
  void ThreadedCompositor::frameComplete()
  {
      ASSERT(m_workQueue->runLoop().isCurrent());
@@ -327149,7 +327220,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..c5e0d46f46d3768c89eb08387ff09632
      Locker locker { m_state.lock };
      WTFEmitSignpost(this, FrameComplete, "reasons: %s, state: %s, waiting for tiles: %s", makeUTF8CString(reasonsToString(m_state.reasons)), stateToString(m_state.state).characters(), m_state.isWaitingForTiles ? "yes" : "no");
  
-@@ -626,6 +2128,112 @@ void ThreadedCompositor::frameComplete()
+@@ -626,6 +2135,112 @@ void ThreadedCompositor::frameComplete()
      }
  }
  
