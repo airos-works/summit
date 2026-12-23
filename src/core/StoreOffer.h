@@ -37,7 +37,9 @@ std::optional<StoreOfferChoice> ParseStoreOfferLink(std::string_view url);
 // A script for BWebKitView::EvaluateJavaScriptIsolated() that shows the card
 // (in place of one shown before) or, given none, takes it away. The card is
 // built in a closed shadow root from elements and a constructed style sheet:
-// store pages enforce Trusted Types and may refuse inline styles.
+// store pages enforce Trusted Types and may refuse inline styles. What it
+// remembers from one run to the next is in its world: always the same one of
+// the page, and never the page's own.
 std::string StoreOfferScript(const StoreOffer* offer);
 // The extension's name from a store page's title: "Dark Reader - Chrome Web
 // Store", "Dark Reader – Get this Extension for 🦊 Firefox (en-US)".
