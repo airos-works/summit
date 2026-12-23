@@ -620,6 +620,38 @@ loss, and in the web process after three. WebGL pages go on, and so do a kill,
 a freeze of 25 s and hidden tabs. A real reset of a GPU is not tested: the
 test marks the context as lost.
 
+**2D canvases on the GPU in the GPU process (an experiment, step 5).** The code
+is `engine/experiments/475-remote-canvas/webkit.patch`, not part of the engine.
+`SUMMIT_GPU_PROCESS_CANVAS=1`, together with
+`SUMMIT_GPU_PROCESS_COMPOSITING=1`, draws accelerated 2D canvases in the GPU
+process. The web process records the drawing commands (WebKit's remote canvas)
+and has no pixels of the canvas.
+
+- **Which canvases.** Those that are drawn on the GPU today. A canvas that is
+  drawn on the CPU stays in the web process, where a script reads it at no
+  cost: one with `willReadFrequently`, or one too small to be accelerated
+  (`WebChromeClient::createImageBuffer()`). WebKit does not count how often a
+  page reads a canvas without that attribute, so no canvas moves by itself.
+- **Drawing.** `ImageBufferSkiaAcceleratedBackend` on its raster thread, as
+  today in the web process. One thread draws the canvases of all pages.
+- **Showing.** The web process sends a canvas and a version
+  (`RemoteCanvasHaiku`), and the compositor in the GPU process takes that
+  frame's texture. No pixels are read back. A frame that has not been made
+  when it is asked for (100 ms for all canvases of a composition) is shown by a
+  later composition.
+- **Limits**, counted in the GPU process from the sizes of what it makes, with
+  the two frames a compositor may hold: 512 MB of GPU memory for a page, 768 MB
+  for a web process, 1536 MB in all. A canvas over them is drawn on the CPU
+  there, within 1024, 1536 and 3072 MB; over those there is no canvas.
+  `SUMMIT_GPU_PROCESS_CANVAS_PAGE_MB`, `_PROCESS_MB` and `_TOTAL_MB`, and the
+  same with `_CPU_` before them, set them for tests.
+- **Without a compositor in the GPU process** each frame is read back: use both
+  switches together.
+
+Not done: a canvas is empty after the GPU process was killed until the page
+draws it again (a page is not told, as for WebGL); buffers that move to
+another thread are copied to memory there, and that memory is not counted.
+
 **What stands between `=1` and the default:**
 
 - radv, Panfrost and V3D are not tested.

@@ -1,5 +1,1219 @@
+diff --git a/Source/WebCore/platform/Skia.cmake b/Source/WebCore/platform/Skia.cmake
+index fbc7f44da4..732f66bbc2 100644
+--- a/Source/WebCore/platform/Skia.cmake
++++ b/Source/WebCore/platform/Skia.cmake
+@@ -12,10 +12,13 @@ list(APPEND WebCore_PRIVATE_FRAMEWORK_HEADERS
+     platform/graphics/harfbuzz/HbUniquePtr.h
+ 
+     platform/graphics/skia/GraphicsContextSkia.h
++    platform/graphics/skia/ImageBufferSkiaAcceleratedBackend.h
+     platform/graphics/skia/ImageBufferSkiaBackend.h
++    platform/graphics/skia/ImageBufferSkiaSurfaceBackend.h
+     platform/graphics/skia/PathSkia.h
+     platform/graphics/skia/SkiaBackingStore.h
+     platform/graphics/skia/SkiaCanvasRasterQueue.h
++    platform/graphics/texmap/coordinated/CoordinatedPlatformLayerBufferRGB.h
+     platform/graphics/skia/SkiaCompositingLayer.h
+     platform/graphics/skia/SkiaCompositingLayer3DRenderingContext.h
+     platform/graphics/skia/SkiaCompositingLayerFilters.h
+diff --git a/Source/WebCore/platform/graphics/skia/ImageBufferSkiaAcceleratedBackend.cpp b/Source/WebCore/platform/graphics/skia/ImageBufferSkiaAcceleratedBackend.cpp
+index 31aab270fe..9000525d0f 100644
+--- a/Source/WebCore/platform/graphics/skia/ImageBufferSkiaAcceleratedBackend.cpp
++++ b/Source/WebCore/platform/graphics/skia/ImageBufferSkiaAcceleratedBackend.cpp
+@@ -164,6 +164,8 @@ std::unique_ptr<ImageBufferSkiaAcceleratedBackend> ImageBufferSkiaAcceleratedBac
+             return backend;
+         }
+     }
++    if (SkiaCanvasRasterQueue::isRequiredForCanvases())
++        return nullptr;
+ #endif
+ 
+     auto* glContext = PlatformDisplay::sharedDisplay().skiaGLContext();
+@@ -786,6 +788,8 @@ void ImageBufferSkiaAcceleratedBackend::prepareForDisplayOnRasterThreadHaiku()
+     // The compositor gets the frame now and waits for it only when it draws
+     // it; this thread goes on.
+     auto frame = SkiaCanvasRasterFrame::create();
++    if (SkiaCanvasRasterQueue::isRequiredForCanvases())
++        SkiaCanvasRasterQueue::setPreparedFrame(frame.copyRef());
+ #if USE(TEXTURE_MAPPER)
+     auto displayBuffer = createSkiaCanvasRasterLayerBuffer(frame.copyRef(), size(), !m_surface->imageInfo().isOpaque());
+ #else
+diff --git a/Source/WebCore/platform/graphics/skia/SkiaCanvasRasterQueue.cpp b/Source/WebCore/platform/graphics/skia/SkiaCanvasRasterQueue.cpp
+index 2fa43ca155..ff26099ab3 100644
+--- a/Source/WebCore/platform/graphics/skia/SkiaCanvasRasterQueue.cpp
++++ b/Source/WebCore/platform/graphics/skia/SkiaCanvasRasterQueue.cpp
+@@ -57,8 +57,35 @@ WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_END
+ namespace WebCore {
+ namespace SkiaCanvasRasterQueue {
+ 
++static std::atomic<bool> s_requiredForCanvases;
++
++void requireForCanvases()
++{
++    s_requiredForCanvases = true;
++}
++
++bool isRequiredForCanvases()
++{
++    return s_requiredForCanvases;
++}
++
++// Always taken before the thread ends.
++static thread_local RefPtr<SkiaCanvasRasterFrame> s_preparedFrame;
++
++void setPreparedFrame(RefPtr<SkiaCanvasRasterFrame>&& frame)
++{
++    s_preparedFrame = WTF::move(frame);
++}
++
++RefPtr<SkiaCanvasRasterFrame> takePreparedFrame()
++{
++    return std::exchange(s_preparedFrame, nullptr);
++}
++
+ bool isEnabled()
+ {
++    if (s_requiredForCanvases)
++        return true;
+     static const bool enabled = [] {
+         // On by default. Speedometer's chart suites: Find N2 12-17 % faster
+         // (Chart.js 25-35 %, the whole benchmark ~4 %); X399 (NVK through
+diff --git a/Source/WebCore/platform/graphics/skia/SkiaCanvasRasterQueue.h b/Source/WebCore/platform/graphics/skia/SkiaCanvasRasterQueue.h
+index 523946e029..f8e4360a17 100644
+--- a/Source/WebCore/platform/graphics/skia/SkiaCanvasRasterQueue.h
++++ b/Source/WebCore/platform/graphics/skia/SkiaCanvasRasterQueue.h
+@@ -53,11 +53,24 @@ class CoordinatedPlatformLayerBuffer;
+ // replaying the recording into the canvas's GPU surface and submitting it,
+ // which took 15 to 40 % of the main thread in Speedometer's chart suites,
+ // happen here while the main thread goes on.
++class SkiaCanvasRasterFrame;
++
+ namespace SkiaCanvasRasterQueue {
+ 
+ // On by default; SUMMIT_CANVAS_RASTER_THREAD=0 turns it off.
+ bool isEnabled();
+ 
++// Accelerated canvases are made on the raster thread or not at all, even with
++// SUMMIT_CANVAS_RASTER_THREAD=0: for the GPU process, where the thread that
++// makes them is not the one that lets go of what a compositor held (#475).
++void requireForCanvases();
++bool isRequiredForCanvases();
++
++// The frame that the last prepareForDisplay() of a canvas on this thread made,
++// once; only while the raster thread is required.
++void setPreparedFrame(RefPtr<SkiaCanvasRasterFrame>&&);
++RefPtr<SkiaCanvasRasterFrame> takePreparedFrame();
++
+ // The function runs on the raster thread with its Skia GL context current;
+ // it gets that context's GrDirectContext, or null when there is none.
+ void dispatch(Function<void(GrDirectContext*)>&&);
+diff --git a/Source/WebKit/GPUProcess/graphics/RemoteCanvasHaiku.cpp b/Source/WebKit/GPUProcess/graphics/RemoteCanvasHaiku.cpp
+new file mode 100644
+index 0000000000..1e6cbb36a9
+--- /dev/null
++++ b/Source/WebKit/GPUProcess/graphics/RemoteCanvasHaiku.cpp
+@@ -0,0 +1,260 @@
++/*
++ * Copyright 2026, Haiku, Inc. All rights reserved.
++ * Distributed under the terms of the MIT License.
++ */
++
++#include "config.h"
++#include "RemoteCanvasHaiku.h"
++
++#if ENABLE(GPU_PROCESS) && PLATFORM(HAIKU)
++
++#include <WebCore/CoordinatedPlatformLayerBufferNativeImage.h>
++#include <WebCore/GraphicsLayerContentsDisplayDelegate.h>
++#include <WebCore/ImageBuffer.h>
++#include <WebCore/NativeImage.h>
++#include <WebCore/GLFence.h>
++#include <WebCore/SkiaCanvasRasterQueue.h>
++#include <cstdlib>
++#include <wtf/Condition.h>
++#include <wtf/HashMap.h>
++#include <wtf/Lock.h>
++#include <wtf/MonotonicTime.h>
++#include <wtf/NeverDestroyed.h>
++#include <wtf/Vector.h>
++
++namespace WebKit {
++using namespace WebCore;
++
++namespace RemoteCanvasHaiku {
++
++struct Limits {
++    uint64_t page;
++    uint64_t webProcess;
++    uint64_t all;
++};
++
++// In MiB; the variables are for tests.
++static uint64_t limitFrom(const char* variable, uint64_t megabytes)
++{
++    if (const char* value = getenv(variable)) {
++        if (auto number = strtoull(value, nullptr, 10))
++            megabytes = std::min<uint64_t>(number, 1024 * 1024);
++    }
++    return megabytes * 1024 * 1024;
++}
++
++// Past these a canvas is drawn on the CPU.
++static const Limits& gpuLimits()
++{
++    static const Limits limits {
++        limitFrom("SUMMIT_GPU_PROCESS_CANVAS_PAGE_MB", 512),
++        limitFrom("SUMMIT_GPU_PROCESS_CANVAS_PROCESS_MB", 768),
++        limitFrom("SUMMIT_GPU_PROCESS_CANVAS_TOTAL_MB", 1536)
++    };
++    return limits;
++}
++
++// Past these there is no canvas: script draws into nothing, as when a web
++// process has no memory for one. Only for canvases that do not fit above:
++// the memory of those meant for the CPU is the web process's own.
++static const Limits& cpuLimits()
++{
++    static const Limits limits {
++        limitFrom("SUMMIT_GPU_PROCESS_CANVAS_CPU_PAGE_MB", 1024),
++        limitFrom("SUMMIT_GPU_PROCESS_CANVAS_CPU_PROCESS_MB", 1536),
++        limitFrom("SUMMIT_GPU_PROCESS_CANVAS_CPU_TOTAL_MB", 3072)
++    };
++    return limits;
++}
++
++static Memory& allMemory()
++{
++    static NeverDestroyed<Memory> memory;
++    return memory;
++}
++
++std::shared_ptr<Memory> memoryOfWebProcess(uint64_t webProcessID)
++{
++    static Lock lock;
++    static NeverDestroyed<HashMap<uint64_t, std::weak_ptr<Memory>>> memories;
++    Locker locker { lock };
++    memories->removeIf([](auto& entry) {
++        return entry.value.expired();
++    });
++    auto& entry = memories->add(webProcessID, std::weak_ptr<Memory> { }).iterator->value;
++    auto memory = entry.lock();
++    if (!memory) {
++        memory = std::make_shared<Memory>();
++        entry = memory;
++    }
++    return memory;
++}
++
++static bool tryAdd(std::atomic<uint64_t>& count, uint64_t bytes, uint64_t limit)
++{
++    auto before = count.fetch_add(bytes);
++    if (bytes <= limit && before <= limit - bytes)
++        return true;
++    count.fetch_sub(bytes);
++    return false;
++}
++
++std::unique_ptr<Claim> Claim::tryCreate(const std::shared_ptr<Memory>& page, const std::shared_ptr<Memory>& webProcess, const ImageBufferParameters& parameters, bool isGPU)
++{
++    auto size = ImageBuffer::calculateBackendSize(parameters.logicalSize, parameters.resolutionScale);
++    if (size.isEmpty())
++        return nullptr;
++    // On the GPU: the surface, and the two frames a compositor may hold while
++    // the next one is drawn (a surface is copied when a frame of it is held).
++    uint64_t bytes = static_cast<uint64_t>(size.width()) * size.height() * 4;
++    if (isGPU)
++        bytes *= 3;
++
++    auto& limits = isGPU ? gpuLimits() : cpuLimits();
++    auto count = isGPU ? &Memory::gpu : &Memory::cpu;
++    const char* passed = nullptr;
++    if (!tryAdd((*page).*count, bytes, limits.page))
++        passed = "page";
++    else if (!tryAdd((*webProcess).*count, bytes, limits.webProcess)) {
++        ((*page).*count).fetch_sub(bytes);
++        passed = "web process";
++    } else if (!tryAdd(allMemory().*count, bytes, limits.all)) {
++        ((*page).*count).fetch_sub(bytes);
++        ((*webProcess).*count).fetch_sub(bytes);
++        passed = "GPU process";
++    }
++    if (passed) {
++        static std::atomic<unsigned> logged;
++        if (logged.fetch_add(1) < 20)
++            WTFLogAlways("Summit GPU canvas: %dx%d is over the %s's limit of %s memory", size.width(), size.height(), passed, isGPU ? "GPU" : "CPU");
++        return nullptr;
++    }
++    return std::unique_ptr<Claim>(new Claim(page, webProcess, bytes, isGPU));
++}
++
++Claim::Claim(const std::shared_ptr<Memory>& page, const std::shared_ptr<Memory>& webProcess, uint64_t bytes, bool isGPU)
++    : m_page(page)
++    , m_webProcess(webProcess)
++    , m_bytes(bytes)
++    , m_isGPU(isGPU)
++{
++}
++
++Claim::~Claim()
++{
++    auto count = m_isGPU ? &Memory::gpu : &Memory::cpu;
++    ((*m_page).*count).fetch_sub(m_bytes);
++    ((*m_webProcess).*count).fetch_sub(m_bytes);
++    (allMemory().*count).fetch_sub(m_bytes);
++}
++
++namespace {
++struct Display {
++    uint64_t version { 0 };
++    IntSize size;
++    // One of the two: drawn by the raster thread, or on the CPU.
++    RefPtr<SkiaCanvasRasterFrame> frame;
++    RefPtr<NativeImage> image;
++};
++struct Displays {
++    Lock lock;
++    Condition condition;
++    HashMap<std::pair<uint64_t, uint64_t>, Vector<Display, 2>> canvases WTF_GUARDED_BY_LOCK(lock);
++};
++}
++
++static Displays& displays()
++{
++    static NeverDestroyed<Displays> displays;
++    return displays;
++}
++
++void addDisplay(uint64_t webProcessID, uint64_t canvas, uint64_t version, ImageBuffer& imageBuffer)
++{
++    // For tests: every frame is this late.
++    static const double lateMilliseconds = [] {
++        const char* value = getenv("SUMMIT_TEST_GPU_PROCESS_CANVAS_LATE_MS");
++        return value ? std::min(atof(value), 2000.) : 0;
++    }();
++    if (lateMilliseconds > 0)
++        sleep(Seconds::fromMilliseconds(lateMilliseconds));
++
++    Display display;
++    display.version = version;
++    display.size = imageBuffer.backendSize();
++    if (imageBuffer.renderingMode() == RenderingMode::Accelerated) {
++        // Its layer buffer is for a layer of this thread's, which has none.
++        RefPtr delegate = imageBuffer.layerContentsDisplayDelegate();
++        imageBuffer.prepareForDisplay();
++        if (delegate)
++            delegate->takeDisplayBuffer();
++        display.frame = SkiaCanvasRasterQueue::takePreparedFrame();
++    } else {
++        imageBuffer.flushDrawingContext();
++        display.image = imageBuffer.copyNativeImage();
++    }
++
++    // What goes out goes once the lock is free.
++    Display last;
++    auto& all = displays();
++    {
++        Locker locker { all.lock };
++        auto& frames = all.canvases.ensure({ webProcessID, canvas }, [] {
++            return Vector<Display, 2> { };
++        }).iterator->value;
++        // Two are kept, as of a WebGL canvas: the compositor may show the
++        // one before the latest.
++        if (frames.size() >= 2) {
++            last = WTF::move(frames[0]);
++            frames.removeAt(0);
++        }
++        frames.append(WTF::move(display));
++        all.condition.notifyAll();
++    }
++}
++
++void removeDisplays(uint64_t webProcessID, uint64_t canvas)
++{
++    Vector<Display, 2> last;
++    auto& all = displays();
++    Locker locker { all.lock };
++    last = all.canvases.take({ webProcessID, canvas });
++}
++
++std::unique_ptr<CoordinatedPlatformLayerBuffer> takeDisplay(uint64_t webProcessID, uint64_t canvas, uint64_t version, Seconds longest, bool& isCurrent)
++{
++    Display display;
++    auto& all = displays();
++    {
++        Locker locker { all.lock };
++        auto find = [&]() WTF_REQUIRES_LOCK(all.lock) -> const Display* {
++            auto it = all.canvases.find({ webProcessID, canvas });
++            if (it == all.canvases.end() || it->value.isEmpty())
++                return nullptr;
++            for (auto& frame : it->value) {
++                if (frame.version >= version)
++                    return &frame;
++            }
++            return nullptr;
++        };
++        all.condition.waitFor(all.lock, longest, [&]() WTF_REQUIRES_LOCK(all.lock) {
++            return !!find();
++        });
++        if (auto* frame = find()) {
++            display = *frame;
++            isCurrent = true;
++        } else if (auto it = all.canvases.find({ webProcessID, canvas }); it != all.canvases.end() && !it->value.isEmpty())
++            display = it->value.last();
++    }
++    if (display.frame)
++        return createSkiaCanvasRasterLayerBuffer(display.frame.releaseNonNull(), display.size, true);
++    if (display.image)
++        return CoordinatedPlatformLayerBufferNativeImage::create(display.image.releaseNonNull(), nullptr);
++    return nullptr;
++}
++
++} // namespace RemoteCanvasHaiku
++
++} // namespace WebKit
++
++#endif // ENABLE(GPU_PROCESS) && PLATFORM(HAIKU)
+diff --git a/Source/WebKit/GPUProcess/graphics/RemoteCanvasHaiku.h b/Source/WebKit/GPUProcess/graphics/RemoteCanvasHaiku.h
+new file mode 100644
+index 0000000000..c22fed8024
+--- /dev/null
++++ b/Source/WebKit/GPUProcess/graphics/RemoteCanvasHaiku.h
+@@ -0,0 +1,73 @@
++/*
++ * Copyright 2026, Haiku, Inc. All rights reserved.
++ * Distributed under the terms of the MIT License.
++ */
++
++#pragma once
++
++#if ENABLE(GPU_PROCESS) && PLATFORM(HAIKU)
++
++#include <atomic>
++#include <cstdint>
++#include <memory>
++#include <wtf/Noncopyable.h>
++#include <wtf/Seconds.h>
++
++namespace WebCore {
++class CoordinatedPlatformLayerBuffer;
++class ImageBuffer;
++struct ImageBufferParameters;
++}
++
++namespace WebKit {
++
++// 2D canvases drawn on the GPU in the GPU process (#475 step 5,
++// docs/gpu-process.md): what their memory may add up to, and the frames of
++// them that a compositor in this process shows.
++namespace RemoteCanvasHaiku {
++
++// Canvases of one page (a RemoteRenderingBackend: a page's or a worker's) and
++// of one web process, in bytes. Counted here, from the sizes of the buffers
++// made here: a web process can neither skip nor misreport them.
++struct Memory {
++    std::atomic<uint64_t> gpu { 0 };
++    std::atomic<uint64_t> cpu { 0 };
++};
++
++// The one that all of a web process's rendering backends share.
++std::shared_ptr<Memory> memoryOfWebProcess(uint64_t webProcessID);
++
++// A buffer's part of all three counts (the page's, the web process's, and
++// this process's), given back when it goes.
++class Claim {
++    WTF_MAKE_NONCOPYABLE(Claim);
++public:
++    // Null when one of the limits would be passed.
++    static std::unique_ptr<Claim> tryCreate(const std::shared_ptr<Memory>& page, const std::shared_ptr<Memory>& webProcess, const WebCore::ImageBufferParameters&, bool isGPU);
++    ~Claim();
++
++private:
++    Claim(const std::shared_ptr<Memory>& page, const std::shared_ptr<Memory>& webProcess, uint64_t bytes, bool isGPU);
++
++    const std::shared_ptr<Memory> m_page;
++    const std::shared_ptr<Memory> m_webProcess;
++    const uint64_t m_bytes;
++    const bool m_isGPU;
++};
++
++// The latest frames of a canvas, under the version its web process gave
++// them. Work queue of the canvas's rendering backend.
++void addDisplay(uint64_t webProcessID, uint64_t canvas, uint64_t version, WebCore::ImageBuffer&);
++void removeDisplays(uint64_t webProcessID, uint64_t canvas);
++
++// A layer's contents with that frame. The frame is asked for on another
++// connection than the one it is made on, so it may still be on its way: this
++// waits for it, but not longer than that, and takes the newest one then
++// (isCurrent: false). Null when there is none. Compositor's work queue.
++std::unique_ptr<WebCore::CoordinatedPlatformLayerBuffer> takeDisplay(uint64_t webProcessID, uint64_t canvas, uint64_t version, Seconds longest, bool& isCurrent);
++
++} // namespace RemoteCanvasHaiku
++
++} // namespace WebKit
++
++#endif // ENABLE(GPU_PROCESS) && PLATFORM(HAIKU)
+diff --git a/Source/WebKit/GPUProcess/graphics/RemoteCompositorHaiku.cpp b/Source/WebKit/GPUProcess/graphics/RemoteCompositorHaiku.cpp
+index e2d30eb308..ad776aa487 100644
+--- a/Source/WebKit/GPUProcess/graphics/RemoteCompositorHaiku.cpp
++++ b/Source/WebKit/GPUProcess/graphics/RemoteCompositorHaiku.cpp
+@@ -4,6 +4,7 @@
+ 
+ #if ENABLE(GPU_PROCESS) && USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER) && USE(SUMMIT)
+ 
++#include "RemoteCanvasHaiku.h"
+ #include "CoordinatedLayerCommitCoderHaiku.h"
+ #include "Decoder.h"
+ #include "DirectPresentHaiku.h"
+@@ -19,6 +20,8 @@
+ #include <WebCore/CoordinatedPlatformLayer.h>
+ #include <WebCore/CoordinatedPlatformLayerBufferNativeImage.h>
+ #include <WebCore/CoordinatedPlatformLayerBufferVideoPlanesHaiku.h>
++#include <WebCore/GLFence.h>
++#include <WebCore/SkiaCanvasRasterQueue.h>
+ #include <WebCore/CoordinatedTileBuffer.h>
+ #include <WebCore/Damage.h>
+ #include <WebCore/FloatRoundedRect.h>
+@@ -319,6 +322,7 @@ void RemoteCompositorHaiku::workQueueUninitialize()
+     m_layers.clear();
+     m_animatedClients.clear();
+     m_contents.clear();
++    m_lateCanvases.clear();
+     m_backingStores.clear();
+     for (auto& target : m_targets.values())
+         destroyTargetObjects(*target);
+@@ -510,6 +514,7 @@ bool RemoteCompositorHaiku::applyFrame(std::span<const uint8_t> scene, uint64_t
+     for (auto& id : *removedLayers) {
+         m_layers.remove(id);
+         m_contents.remove(id);
++        m_lateCanvases.remove(id);
+         m_backingStores.remove(id);
+         m_animatedClients.remove(id);
+     }
+@@ -579,11 +584,15 @@ bool RemoteCompositorHaiku::applyFrame(std::span<const uint8_t> scene, uint64_t
+     auto contentsCount = decoder.decode<uint64_t>();
+     if (!contentsCount)
+         REJECT_FRAME();
++    // For all canvases of this frame together: see showLateCanvases().
++    const auto latestCanvas = MonotonicTime::now() + 100_ms;
+     for (uint64_t i = 0; i < *contentsCount; ++i) {
+         auto owner = decoder.decode<PlatformLayerIdentifier>();
+         auto kind = decoder.decode<uint8_t>();
+         if (!owner || !kind || *kind > 4)
+             REJECT_FRAME();
++        if (*kind != 1)
++            m_lateCanvases.remove(*owner);
+         if (!*kind) {
+             m_contents.remove(*owner);
+             handles.contentsLayers.append(nullptr);
+@@ -595,13 +604,20 @@ bool RemoteCompositorHaiku::applyFrame(std::span<const uint8_t> scene, uint64_t
+             continue;
+         }
+         if (*kind == 3) {
+-            // A WebGL frame of this process's, by identifier (step 4).
++            // A frame of this process's, by identifier: a WebGL context's
++            // (step 4), or a 2D canvas's (step 5).
+             auto context = decoder.decode<uint64_t>();
+             auto version = decoder.decode<uint64_t>();
+             if (!context || !version)
+                 REJECT_FRAME();
+             std::unique_ptr<CoordinatedPlatformLayerBuffer> buffer;
+-            if (RefPtr bitmap = webGLDisplayHaiku(m_webProcessID, *context, *version)) {
++            if (*context & RemoteDisplayIsCanvas) {
++                bool isCurrent = false;
++                const auto canvas = *context & ~RemoteDisplayIsCanvas;
++                buffer = RemoteCanvasHaiku::takeDisplay(m_webProcessID, canvas, *version, std::max(0_s, latestCanvas - MonotonicTime::now()), isCurrent);
++                if (!isCurrent)
++                    m_lateCanvases.set(*owner, LateCanvas { canvas, *version, MonotonicTime::now() + 60_s });
++            } else if (RefPtr bitmap = webGLDisplayHaiku(m_webProcessID, *context, *version)) {
+                 if (RefPtr image = bitmap->createNativeImage())
+                     buffer = CoordinatedPlatformLayerBufferNativeImage::create(image.releaseNonNull(), nullptr);
+             }
+@@ -793,6 +809,34 @@ bool RemoteCompositorHaiku::readBack(Target& target, const std::optional<Damage>
+     return true;
+ }
+ 
++// Canvases whose frame had not been made when it was asked for (the first one
++// waits for a GL context, and a busy computer makes any late). Nothing asks for
++// it again if the canvas is not drawn into again, so it is shown from here.
++bool RemoteCompositorHaiku::showLateCanvases()
++{
++    bool shown = false;
++    const auto now = MonotonicTime::now();
++    m_lateCanvases.removeIf([&](auto& entry) {
++        bool isCurrent = false;
++        auto buffer = RemoteCanvasHaiku::takeDisplay(m_webProcessID, entry.value.canvas, entry.value.version, 0_s, isCurrent);
++        if (!isCurrent || !buffer) {
++            // The layer of a canvas that is gone goes too, which ends this.
++            if (now <= entry.value.deadline)
++                return false;
++            WTFLogAlways("Summit GPU compositor: a canvas's frame did not come");
++            return true;
++        }
++        auto it = m_layers.find(entry.key);
++        if (it == m_layers.end())
++            return true;
++        it->value->setContentsLayer(buffer.get());
++        m_contents.set(entry.key, WTF::move(buffer));
++        shown = true;
++        return true;
++    });
++    return shown;
++}
++
+ auto RemoteCompositorHaiku::takeAnimatedTransforms() -> AnimatedTransforms
+ {
+     AnimatedTransforms transforms;
+@@ -854,6 +898,7 @@ void RemoteCompositorHaiku::composite(uint64_t targetID, IntSize viewportSize, f
+     glViewport(0, 0, size.width(), size.height());
+     glDisable(GL_SCISSOR_TEST);
+ 
++    const bool showsLateCanvas = showLateCanvases();
+     bool hasRunningAnimations = false;
+     std::optional<Damage> frameDamage;
+     auto root = m_rootLayerID ? m_layers.find(*m_rootLayerID) : m_layers.end();
+@@ -863,8 +908,12 @@ void RemoteCompositorHaiku::composite(uint64_t targetID, IntSize viewportSize, f
+         matrix.scale(deviceScaleFactor);
+         if (rootLayer.transform() != matrix)
+             rootLayer.setTransform(matrix);
+-        hasRunningAnimations = rootLayer.applyAnimationsRecursively(MonotonicTime::now());
++        // While a canvas is late the web process asks for frames, as for an
++        // animation.
++        hasRunningAnimations = rootLayer.applyAnimationsRecursively(MonotonicTime::now()) || !m_lateCanvases.isEmpty();
+         rootLayer.prepareContentsHaiku();
++        const auto lateCanvasFrames = takeSkiaCanvasRasterLateFrames();
++        hasRunningAnimations |= lateCanvasFrames.waiting;
+         m_textureMapper->beginPainting(TextureMapper::FlipY::Yes);
+         const FloatRect wholeRect { { }, size };
+         m_textureMapper->beginClip(TransformationMatrix(), FloatRoundedRect(wholeRect));
+@@ -872,7 +921,7 @@ void RemoteCompositorHaiku::composite(uint64_t targetID, IntSize viewportSize, f
+         if (m_propagatesDamage) {
+             Damage damage(size, (options & RemoteCompositeUnifiedDamage) ? Damage::Mode::BoundingBox : Damage::Mode::Rectangles);
+             rootLayer.collectDamage(*m_textureMapper, damage);
+-            if (CoordinatedBackingStore::takeShowsLateUploadHaiku())
++            if (CoordinatedBackingStore::takeShowsLateUploadHaiku() || showsLateCanvas || lateCanvasFrames.arrived)
+                 damage = Damage(size, Damage::Mode::Full);
+             TextureMapperLayer::noteFrameDamageHaiku(&damage);
+             for (auto& other : m_targets.values()) {
+diff --git a/Source/WebKit/GPUProcess/graphics/RemoteCompositorHaiku.h b/Source/WebKit/GPUProcess/graphics/RemoteCompositorHaiku.h
+index 3bc23a6e52..ecb234d0d1 100644
+--- a/Source/WebKit/GPUProcess/graphics/RemoteCompositorHaiku.h
++++ b/Source/WebKit/GPUProcess/graphics/RemoteCompositorHaiku.h
+@@ -102,6 +102,7 @@ private:
+     void damageAllTargets();
+     bool readBack(Target&, const std::optional<WebCore::Damage>&);
+     AnimatedTransforms takeAnimatedTransforms();
++    bool showLateCanvases();
+ 
+     ThreadSafeWeakPtr<GPUConnectionToWebProcess> m_gpuConnectionToWebProcess;
+     const RemoteCompositorHaikuIdentifier m_identifier;
+@@ -118,6 +119,12 @@ private:
+     HashMap<WebCore::PlatformLayerIdentifier, std::unique_ptr<WebCore::TextureMapperLayer>> m_layers;
+     HashMap<WebCore::PlatformLayerIdentifier, RefPtr<WebCore::CoordinatedBackingStore>> m_backingStores;
+     HashMap<WebCore::PlatformLayerIdentifier, std::unique_ptr<WebCore::CoordinatedPlatformLayerBuffer>> m_contents;
++    struct LateCanvas {
++        uint64_t canvas;
++        uint64_t version;
++        MonotonicTime deadline;
++    };
++    HashMap<WebCore::PlatformLayerIdentifier, LateCanvas> m_lateCanvases;
+     HashMap<uint64_t, std::unique_ptr<Target>> m_targets;
+     // Where the web process puts the planes of video pictures. It writes the
+     // next ones there once a frame is answered: nothing may point into it
+diff --git a/Source/WebKit/GPUProcess/graphics/RemoteImageBuffer.cpp b/Source/WebKit/GPUProcess/graphics/RemoteImageBuffer.cpp
+index 596855e536..0a01081c31 100644
+--- a/Source/WebKit/GPUProcess/graphics/RemoteImageBuffer.cpp
++++ b/Source/WebKit/GPUProcess/graphics/RemoteImageBuffer.cpp
+@@ -66,6 +66,9 @@ RemoteImageBuffer::RemoteImageBuffer(Ref<WebCore::ImageBuffer>&& imageBuffer, We
+     , m_context(RemoteImageBufferGraphicsContext::create(m_imageBuffer, contextIdentifier, m_renderingBackend))
+ {
+     m_renderingBackend->sharedResourceCache().didCreateImageBuffer(m_imageBuffer->renderingPurpose(), m_imageBuffer->renderingMode());
++#if PLATFORM(HAIKU)
++    m_canvasClaimHaiku = m_renderingBackend->takeCanvasClaimHaiku();
++#endif
+ }
+ 
+ void RemoteImageBuffer::getEffectiveRenderingModeForTesting(CompletionHandler<void(std::optional<WebCore::RenderingMode>)>&& completionHandler)
+@@ -113,6 +116,10 @@ void RemoteImageBuffer::prepareForDisplay(IPC::Semaphore&& finishedSignal, Compl
+ RemoteImageBuffer::~RemoteImageBuffer()
+ {
+     m_renderingBackend->sharedResourceCache().didReleaseImageBuffer(m_imageBuffer->renderingPurpose(), m_imageBuffer->renderingMode());
++#if PLATFORM(HAIKU)
++    if (m_hasDisplaysHaiku)
++        RemoteCanvasHaiku::removeDisplays(m_renderingBackend->gpuConnectionToWebProcess().webProcessIdentifier().toUInt64(), m_identifier.toUInt64());
++#endif
+     // Volatile image buffers do not have contexts.
+     if (m_imageBuffer->volatilityState() == WebCore::VolatilityState::Volatile)
+         return;
+@@ -209,8 +216,19 @@ void RemoteImageBuffer::setFlushSignal(IPC::Signal&& signal)
+     m_flushSignal = WTF::move(signal);
+ }
+ 
+-void RemoteImageBuffer::flushContext()
++void RemoteImageBuffer::flushContext(uint64_t displayVersionHaiku)
+ {
++#if PLATFORM(HAIKU)
++    if (displayVersionHaiku) {
++        assertIsCurrent(workQueue());
++        MESSAGE_CHECK(m_imageBuffer->renderingPurpose() == RenderingPurpose::Canvas, "Only canvases are displayed");
++        m_hasDisplaysHaiku = true;
++        RemoteCanvasHaiku::addDisplay(m_renderingBackend->gpuConnectionToWebProcess().webProcessIdentifier().toUInt64(), m_identifier.toUInt64(), displayVersionHaiku, m_imageBuffer);
++        return;
++    }
++#else
++    UNUSED_PARAM(displayVersionHaiku);
++#endif
+     MESSAGE_CHECK(m_flushSignal, "Cannot flush context without a valid flush signal. Use FlushContextSync for synchronous flushing.");
+     assertIsCurrent(workQueue());
+     m_imageBuffer->flushDrawingContext();
+diff --git a/Source/WebKit/GPUProcess/graphics/RemoteImageBuffer.h b/Source/WebKit/GPUProcess/graphics/RemoteImageBuffer.h
+index 94f142c4b6..c311896eb8 100644
+--- a/Source/WebKit/GPUProcess/graphics/RemoteImageBuffer.h
++++ b/Source/WebKit/GPUProcess/graphics/RemoteImageBuffer.h
+@@ -30,6 +30,9 @@
+ #include "IPCEvent.h"
+ #include "IPCSemaphore.h"
+ #include "ImageBufferBackendHandle.h"
++#if PLATFORM(HAIKU)
++#include "RemoteCanvasHaiku.h"
++#endif
+ #include "RemoteGraphicsContextIdentifier.h"
+ #include "ScopedActiveMessageReceiveQueue.h"
+ #include "ScopedRenderingResourcesRequest.h"
+@@ -80,7 +83,11 @@ private:
+     void convertToLuminanceMask();
+     void transformToColorSpace(const WebCore::ColorSpace&);
+     void setFlushSignal(IPC::Signal&&);
+-    void flushContext();
++    // displayVersionHaiku: not 0, and the canvas as it is now becomes the
++    // frame of that version for this process's compositor
++    // (RemoteCanvasHaiku.h), without a signal. A parameter, not a message of
++    // its own: a new message's name has all of WebKit compiled again.
++    void flushContext(uint64_t displayVersionHaiku);
+     void flushContextSync(CompletionHandler<void()>&&);
+ 
+ #if ENABLE(RE_DYNAMIC_CONTENT_SCALING)
+@@ -96,6 +103,10 @@ private:
+     IPC::ScopedActiveMessageReceiveQueue<RemoteImageBufferGraphicsContext> m_context;
+     ScopedRenderingResourcesRequest m_renderingResourcesRequest { ScopedRenderingResourcesRequest::acquire() };
+     std::optional<IPC::Signal> m_flushSignal;
++#if PLATFORM(HAIKU)
++    std::unique_ptr<RemoteCanvasHaiku::Claim> m_canvasClaimHaiku;
++    bool m_hasDisplaysHaiku { false };
++#endif
+ };
+ 
+ } // namespace WebKit
+diff --git a/Source/WebKit/GPUProcess/graphics/RemoteImageBuffer.messages.in b/Source/WebKit/GPUProcess/graphics/RemoteImageBuffer.messages.in
+index 4024b05eaf..6a33aaa37f 100644
+--- a/Source/WebKit/GPUProcess/graphics/RemoteImageBuffer.messages.in
++++ b/Source/WebKit/GPUProcess/graphics/RemoteImageBuffer.messages.in
+@@ -36,7 +36,7 @@ messages -> RemoteImageBuffer Stream {
+     ConvertToLuminanceMask()
+     TransformToColorSpace(WebCore::ColorSpace colorSpace)
+     SetFlushSignal(IPC::Signal signal) NotStreamEncodable
+-    FlushContext()
++    FlushContext(uint64_t displayVersionHaiku)
+     FlushContextSync() -> () Synchronous
+     GetEffectiveRenderingModeForTesting() -> (std::optional<WebCore::RenderingMode> renderingMode) Synchronous
+     GetBackendHandle() -> (std::optional<WebKit::ImageBufferBackendHandle> handle) Synchronous NotStreamEncodableReply
+diff --git a/Source/WebKit/GPUProcess/graphics/RemoteRenderingBackend.cpp b/Source/WebKit/GPUProcess/graphics/RemoteRenderingBackend.cpp
+index 928c8966de..e8596ba3e7 100644
+--- a/Source/WebKit/GPUProcess/graphics/RemoteRenderingBackend.cpp
++++ b/Source/WebKit/GPUProcess/graphics/RemoteRenderingBackend.cpp
+@@ -78,6 +78,10 @@
+ #include <WebCore/IOSurfacePool.h>
+ #endif
+ 
++#if PLATFORM(HAIKU)
++#include <WebCore/ImageBufferSkiaAcceleratedBackend.h>
++#endif
++
+ #if HAVE(SHAPE_DETECTION_API_IMPLEMENTATION)
+ #import <WebCore/BarcodeDetectorImplementation.h>
+ #import <WebCore/FaceDetectorImplementation.h>
+@@ -120,6 +124,9 @@ RemoteRenderingBackend::RemoteRenderingBackend(GPUConnectionToWebProcess& gpuCon
+     , m_sharedResourceCache(gpuConnectionToWebProcess.sharedResourceCache())
+     , m_sharedPreferencesForWebProcess(gpuConnectionToWebProcess.sharedPreferencesForWebProcessValue())
+     , m_renderingBackendIdentifier(identifier)
++#if PLATFORM(HAIKU)
++    , m_webProcessCanvasMemoryHaiku(RemoteCanvasHaiku::memoryOfWebProcess(gpuConnectionToWebProcess.webProcessIdentifier().toUInt64()))
++#endif
+     , m_shapeDetectionObjectHeap(ShapeDetection::ObjectHeap::create())
+ {
+     ASSERT(RunLoop::isMain());
+@@ -182,6 +189,8 @@ void RemoteRenderingBackend::dispatch(Function<void()>&& task)
+     m_workQueue->dispatch(WTF::move(task));
+ }
+ 
++static void adjustImageBufferCreationContext(RemoteSharedResourceCache&, ImageBufferCreationContext&);
++
+ void RemoteRenderingBackend::moveToSerializedBuffer(RenderingResourceIdentifier identifier, RemoteSerializedImageBufferIdentifier serializedIdentifier)
+ {
+     assertIsCurrent(workQueue());
+@@ -190,6 +199,23 @@ void RemoteRenderingBackend::moveToSerializedBuffer(RenderingResourceIdentifier
+     MESSAGE_CHECK(remoteImageBuffer, "Missing ImageBuffer");
+     Ref imageBuffer = RemoteImageBuffer::sinkIntoImageBuffer(remoteImageBuffer.releaseNonNull());
+     MESSAGE_CHECK(imageBuffer->hasOneRef(), "ImageBuffer in use");
++#if PLATFORM(HAIKU)
++    // The images and state of a canvas on the GPU belong to this thread's GL
++    // context: another thread gets a copy in memory.
++    if (imageBuffer->renderingMode() == RenderingMode::Accelerated) {
++        ImageBufferCreationContext creationContext;
++        adjustImageBufferCreationContext(m_sharedResourceCache, creationContext);
++        RefPtr copy = ImageBuffer::create<ImageBufferShareableBitmapBackend>(imageBuffer->logicalSize(), imageBuffer->resolutionScale(), imageBuffer->colorSpace(), ImageBufferFormat { imageBuffer->pixelFormat() }, imageBuffer->renderingPurpose(), creationContext);
++        if (!copy) {
++            copy = ImageBuffer::create<NullImageBufferBackend>({ 0, 0 }, 1, ColorSpace::SRGB(), { PixelFormat::BGRA8 }, RenderingPurpose::Unspecified, { });
++            RELEASE_ASSERT(copy);
++        } else {
++            if (RefPtr image = imageBuffer->copyNativeImage())
++                copy->context().drawNativeImage(*image, FloatRect { { }, copy->logicalSize() }, FloatRect { { }, image->size() }, { CompositeOperator::Copy });
++        }
++        imageBuffer = copy.releaseNonNull();
++    }
++#endif
+     // Avoid leaking cross-RemoteRenderingBackend state through context by releasing the context.
+     imageBuffer->releaseGraphicsContext();
+     // A backend that cannot release its context still holds that state, which the adopting
+@@ -313,6 +339,12 @@ static RefPtr<ImageBuffer> allocateImageBufferInternal(const FloatSize& logicalS
+             imageBuffer = ImageBuffer::create<ImageBufferShareableMappedIOSurfaceBitmapBackend, ImageBufferType>(logicalSize, resolutionScale, colorSpace, bufferFormat, purpose, creationContext);
+         if (!imageBuffer)
+             imageBuffer = ImageBuffer::create<ImageBufferShareableMappedIOSurfaceBackend, ImageBufferType>(logicalSize, resolutionScale, colorSpace, bufferFormat, purpose, creationContext);
++#endif
++#if PLATFORM(HAIKU)
++        // Drawn by this process's canvas raster thread, whose GL context is
++        // the only one here that has canvases (#475 step 5).
++        if (purpose == RenderingPurpose::Canvas)
++            imageBuffer = ImageBuffer::create<ImageBufferSkiaAcceleratedBackend, ImageBufferType>(logicalSize, resolutionScale, colorSpace, bufferFormat, purpose, creationContext);
+ #endif
+         [[fallthrough]];
+ 
+@@ -379,6 +411,30 @@ RefPtr<ImageBuffer> RemoteRenderingBackend::allocateImageBuffer(const FloatSize&
+ 
+     RefPtr<ImageBuffer> imageBuffer;
+ 
++#if PLATFORM(HAIKU)
++    // A canvas that does not fit in what canvases may take on the GPU is
++    // drawn on the CPU, and one that does not fit there either is not made.
++    if (purpose == RenderingPurpose::Canvas) {
++        ImageBuffer::Parameters parameters { logicalSize, resolutionScale, colorSpace, bufferFormat, purpose };
++        m_canvasClaimHaiku = nullptr;
++        if (renderingMode == RenderingMode::Accelerated) {
++            m_canvasClaimHaiku = RemoteCanvasHaiku::Claim::tryCreate(m_canvasMemoryHaiku, m_webProcessCanvasMemoryHaiku, parameters, true);
++            if (m_canvasClaimHaiku) {
++                imageBuffer = allocateImageBufferInternal<ImageBuffer>(logicalSize, renderingMode, purpose, resolutionScale, colorSpace, bufferFormat, creationContext);
++                if (imageBuffer && imageBuffer->renderingMode() == RenderingMode::Accelerated)
++                    return imageBuffer;
++                // No GPU for it: on the CPU, and counted there.
++                imageBuffer = nullptr;
++                m_canvasClaimHaiku = nullptr;
++            }
++        }
++        m_canvasClaimHaiku = RemoteCanvasHaiku::Claim::tryCreate(m_canvasMemoryHaiku, m_webProcessCanvasMemoryHaiku, parameters, false);
++        if (!m_canvasClaimHaiku)
++            return nullptr;
++        renderingMode = RenderingMode::Unaccelerated;
++    }
++#endif
++
+ #if ENABLE(RE_DYNAMIC_CONTENT_SCALING)
+     if (m_sharedPreferencesForWebProcess.useCGDisplayListsForDOMRendering && creationContext.dynamicContentScalingResourceCache)
+         imageBuffer = allocateImageBufferInternal<DynamicContentScalingBifurcatedImageBuffer>(logicalSize, renderingMode, purpose, resolutionScale, colorSpace, bufferFormat, creationContext);
+diff --git a/Source/WebKit/GPUProcess/graphics/RemoteRenderingBackend.h b/Source/WebKit/GPUProcess/graphics/RemoteRenderingBackend.h
+index 285656f6d0..e505474267 100644
+--- a/Source/WebKit/GPUProcess/graphics/RemoteRenderingBackend.h
++++ b/Source/WebKit/GPUProcess/graphics/RemoteRenderingBackend.h
+@@ -27,6 +27,9 @@
+ 
+ #if ENABLE(GPU_PROCESS)
+ 
++#if PLATFORM(HAIKU)
++#include "RemoteCanvasHaiku.h"
++#endif
+ #include "BufferIdentifierSet.h"
+ #include "Connection.h"
+ #include "IPCEvent.h"
+@@ -130,6 +133,11 @@ public:
+ 
+     GPUConnectionToWebProcess& gpuConnectionToWebProcess() LIFETIME_BOUND { return m_gpuConnectionToWebProcess.get(); }
+ 
++#if PLATFORM(HAIKU)
++    // Of the canvas made last, for its RemoteImageBuffer.
++    std::unique_ptr<RemoteCanvasHaiku::Claim> takeCanvasClaimHaiku() { return std::exchange(m_canvasClaimHaiku, nullptr); }
++#endif
++
+     void setSharedMemoryForGetPixelBuffer(RefPtr<WebCore::SharedMemory> memory) { m_getPixelBufferSharedMemory = WTF::move(memory); }
+     RefPtr<WebCore::SharedMemory> sharedMemoryForGetPixelBuffer() const { return m_getPixelBufferSharedMemory; }
+ 
+@@ -230,6 +238,11 @@ private:
+     WebCore::ProcessIdentity m_resourceOwner;
+     RemoteRenderingBackendIdentifier m_renderingBackendIdentifier;
+     RefPtr<WebCore::SharedMemory> m_getPixelBufferSharedMemory;
++#if PLATFORM(HAIKU)
++    const std::shared_ptr<RemoteCanvasHaiku::Memory> m_canvasMemoryHaiku { std::make_shared<RemoteCanvasHaiku::Memory>() };
++    const std::shared_ptr<RemoteCanvasHaiku::Memory> m_webProcessCanvasMemoryHaiku;
++    std::unique_ptr<RemoteCanvasHaiku::Claim> m_canvasClaimHaiku;
++#endif
+ 
+     HashMap<WebCore::RenderingResourceIdentifier, IPC::ScopedActiveMessageReceiveQueue<RemoteImageBuffer>> m_remoteImageBuffers WTF_GUARDED_BY_CAPABILITY(workQueue());
+ 
+diff --git a/Source/WebKit/GPUProcess/haiku/GPUProcessHaiku.cpp b/Source/WebKit/GPUProcess/haiku/GPUProcessHaiku.cpp
+index ccd0bdb47b..ea93f42b0f 100644
+--- a/Source/WebKit/GPUProcess/haiku/GPUProcessHaiku.cpp
++++ b/Source/WebKit/GPUProcess/haiku/GPUProcessHaiku.cpp
+@@ -13,6 +13,8 @@
+ #endif
+ #if ENABLE(WEBGL) && USE(COORDINATED_GRAPHICS)
+ #include <WebCore/PlatformDisplayHaiku.h>
++#include <WebCore/GLFence.h>
++#include <WebCore/SkiaCanvasRasterQueue.h>
+ #endif
+ #include <wtf/WTFProcess.h>
+ 
+@@ -55,6 +57,9 @@ void GPUProcess::platformInitializeGPUProcess(GPUProcessCreationParameters&)
+         auto& sharedDisplay = WebCore::PlatformDisplay::sharedDisplay();
+         sharedDisplay.sharingGLContext();
+         sharedDisplay.angleEGLDisplay();
++        // 2D canvases (#475 step 5): drawn on the raster thread or not on
++        // the GPU, so that one GL context has all of them.
++        WebCore::SkiaCanvasRasterQueue::requireForCanvases();
+     }
+ #endif
+ }
+diff --git a/Source/WebKit/PlatformHaiku.cmake b/Source/WebKit/PlatformHaiku.cmake
+index 9d4fda7077..2a7c856d76 100644
+--- a/Source/WebKit/PlatformHaiku.cmake
++++ b/Source/WebKit/PlatformHaiku.cmake
+@@ -369,6 +369,7 @@ list(APPEND NetworkProcess_SOURCES
+ if (ENABLE_GPU_PROCESS)
+     list(APPEND WebKit_SOURCES
+         GPUProcess/haiku/GPUProcessHaiku.cpp
++        GPUProcess/graphics/RemoteCanvasHaiku.cpp
+         GPUProcess/graphics/RemoteCompositorHaiku.cpp
+         WebProcess/WebPage/CoordinatedGraphics/RemoteCompositorProxyHaiku.cpp
+         GPUProcess/media/RemoteAudioDestinationManager.cpp
+diff --git a/Source/WebKit/Shared/haiku/RemoteCompositorHaikuIdentifier.h b/Source/WebKit/Shared/haiku/RemoteCompositorHaikuIdentifier.h
+index 6523aa7660..6d81786fd9 100644
+--- a/Source/WebKit/Shared/haiku/RemoteCompositorHaikuIdentifier.h
++++ b/Source/WebKit/Shared/haiku/RemoteCompositorHaikuIdentifier.h
+@@ -10,4 +10,8 @@ namespace WebKit {
+ struct RemoteCompositorHaikuIdentifierType;
+ using RemoteCompositorHaikuIdentifier = AtomicObjectIdentifier<RemoteCompositorHaikuIdentifierType>;
+ 
++// In the context of a CoordinatedPlatformLayerBuffer::RemoteDisplaySummit:
++// the frame is of a 2D canvas (RemoteCanvasHaiku.h), not of a WebGL context.
++constexpr uint64_t RemoteDisplayIsCanvas = 1ull << 63;
++
+ } // namespace WebKit
+diff --git a/Source/WebKit/WebProcess/GPU/graphics/ImageBufferRemoteAcceleratedBackendHaiku.h b/Source/WebKit/WebProcess/GPU/graphics/ImageBufferRemoteAcceleratedBackendHaiku.h
+new file mode 100644
+index 0000000000..80d53eae11
+--- /dev/null
++++ b/Source/WebKit/WebProcess/GPU/graphics/ImageBufferRemoteAcceleratedBackendHaiku.h
+@@ -0,0 +1,52 @@
++/*
++ * Copyright 2026, Haiku, Inc. All rights reserved.
++ * Distributed under the terms of the MIT License.
++ */
++
++#pragma once
++
++#if ENABLE(GPU_PROCESS) && PLATFORM(HAIKU)
++
++#include <WebCore/ImageBufferBackend.h>
++#include <WebCore/NativeImage.h>
++#include <WebCore/PixelBuffer.h>
++#include <wtf/text/WTFString.h>
++
++namespace WebKit {
++
++// Stands in for a canvas the GPU process keeps on the GPU (#475 step 5):
++// this process has no pixels of it, and asks for them when a page reads them
++// (RemoteImageBufferProxy). As ImageBufferRemoteIOSurfaceBackend on Cocoa.
++class ImageBufferRemoteAcceleratedBackendHaiku final : public WebCore::ImageBufferBackend {
++    WTF_DEPRECATED_MAKE_FAST_ALLOCATED(ImageBufferRemoteAcceleratedBackendHaiku);
++    WTF_MAKE_NONCOPYABLE(ImageBufferRemoteAcceleratedBackendHaiku);
++public:
++    static std::unique_ptr<ImageBufferRemoteAcceleratedBackendHaiku> create(const WebCore::ImageBufferParameters& parameters)
++    {
++        return std::unique_ptr<ImageBufferRemoteAcceleratedBackendHaiku>(new ImageBufferRemoteAcceleratedBackendHaiku(parameters));
++    }
++
++    WebCore::RenderingMode renderingMode() const final { return WebCore::RenderingMode::Accelerated; }
++    bool canMapBackingStore() const final { return false; }
++
++private:
++    explicit ImageBufferRemoteAcceleratedBackendHaiku(const WebCore::ImageBufferParameters& parameters)
++        : ImageBufferBackend(parameters)
++    {
++    }
++
++    unsigned bytesPerRow() const final { return size().width() * 4; }
++
++    // The proxy answers all of these itself.
++    WebCore::GraphicsContext& context() final { RELEASE_ASSERT_NOT_REACHED(); }
++    RefPtr<WebCore::NativeImage> copyNativeImage() final { RELEASE_ASSERT_NOT_REACHED(); }
++    RefPtr<WebCore::NativeImage> createNativeImageReference() final { RELEASE_ASSERT_NOT_REACHED(); }
++    void getPixelBuffer(const WebCore::IntRect&, WebCore::PixelBuffer&) final { RELEASE_ASSERT_NOT_REACHED(); }
++    void putPixelBuffer(const WebCore::PixelBufferSourceView&, const WebCore::IntRect&, const WebCore::IntPoint&, WebCore::AlphaPremultiplication) final { RELEASE_ASSERT_NOT_REACHED(); }
++
++    String debugDescription() const final { return "ImageBufferRemoteAcceleratedBackendHaiku"_s; }
++};
++
++} // namespace WebKit
++
++#endif // ENABLE(GPU_PROCESS) && PLATFORM(HAIKU)
+diff --git a/Source/WebKit/WebProcess/GPU/graphics/RemoteImageBufferProxy.cpp b/Source/WebKit/WebProcess/GPU/graphics/RemoteImageBufferProxy.cpp
+index f76870b894..7ba2dba7e3 100644
+--- a/Source/WebKit/WebProcess/GPU/graphics/RemoteImageBufferProxy.cpp
++++ b/Source/WebKit/WebProcess/GPU/graphics/RemoteImageBufferProxy.cpp
+@@ -48,6 +48,14 @@
+ #include "ImageBufferRemoteIOSurfaceBackend.h"
+ #endif
+ 
++#if PLATFORM(HAIKU)
++#include "RemoteCompositorProxyHaiku.h"
++#include "WebProcess.h"
++#include <WebCore/CoordinatedPlatformLayerBufferNativeImage.h>
++#include <WebCore/CoordinatedPlatformLayerBufferRGB.h>
++#include <WebCore/GraphicsLayerContentsDisplayDelegateCoordinated.h>
++#endif
++
+ #if PLATFORM(COCOA)
+ #include "DisplayBufferDisplayDelegate.h"
+ #include <WebCore/GraphicsLayerCA.h>
+@@ -296,11 +304,53 @@ void RemoteImageBufferProxy::prepareForDisplay()
+     Ref displayBufferFence = DisplayBufferFence::create(WTF::move(finishedSignal));
+     m_displayBufferFence = displayBufferFence.copyRef();
+     displayDelegate->setDisplayBuffer(WTF::move(displayBuffer), WTF::move(displayBufferFence));
++#elif PLATFORM(HAIKU)
++    RefPtr delegate = m_displayDelegateHaiku;
++    RefPtr renderingBackend = m_renderingBackend.get();
++    if (!delegate || !renderingBackend || !renderingBackend->connection()) {
++        flushDrawingContextAsync();
++        return;
++    }
++    if (auto connectionID = RemoteCompositorProxyHaiku::connectionInUse()) {
++        // The compositor in the GPU process takes the frame by its name.
++        sendPendingDrawsIfNecessary();
++        if (!send(Messages::RemoteImageBuffer::FlushContext(++m_displayVersionHaiku)))
++            return;
++        // Also starts what is still in this process's batch.
++        if (RefPtr connection = this->connection())
++            connection->flushBatch();
++        // No texture: a compositor in this process, which takes over when
++        // there is none in the GPU process, shows nothing of it until the
++        // page draws again.
++        auto buffer = CoordinatedPlatformLayerBufferRGB::create(0, backendSize(), { TextureMapperFlags::ShouldBlend }, nullptr);
++        buffer->setRemoteDisplaySummit({ connectionID, renderingResourceIdentifier().toUInt64() | RemoteDisplayIsCanvas, m_displayVersionHaiku });
++        delegate->setDisplayBuffer(WTF::move(buffer));
++        return;
++    }
++    // A compositor in this process: the pixels come back. Slow; the switch
++    // is meant for use with SUMMIT_GPU_PROCESS_COMPOSITING=1.
++    if (RefPtr image = copyNativeImage(); image && image->platformImage())
++        delegate->setDisplayBuffer(CoordinatedPlatformLayerBufferNativeImage::create(image.releaseNonNull(), nullptr));
+ #else
+     flushDrawingContextAsync();
+ #endif
+ }
+ 
++#if PLATFORM(HAIKU)
++RefPtr<GraphicsLayerContentsDisplayDelegate> RemoteImageBufferProxy::layerContentsDisplayDelegate()
++{
++    auto* backend = ImageBuffer::backend();
++    if (!backend || backend->canMapBackingStore() || renderingPurpose() != RenderingPurpose::Canvas)
++        return nullptr;
++    if (!m_displayDelegateHaiku) {
++        m_displayDelegateHaiku = GraphicsLayerContentsDisplayDelegateCoordinated::create();
++        // The canvas may already have been prepared for display this frame.
++        prepareForDisplay();
++    }
++    return m_displayDelegateHaiku;
++}
++#endif
++
+ #if PLATFORM(COCOA)
+ RefPtr<GraphicsLayerContentsDisplayDelegate> RemoteImageBufferProxy::layerContentsDisplayDelegate()
+ {
+@@ -548,7 +598,7 @@ bool RemoteImageBufferProxy::flushDrawingContextAsync()
+         send(Messages::RemoteImageBuffer::SetFlushSignal(WTF::move(pair->signal)));
+     }
+ 
+-    send(Messages::RemoteImageBuffer::FlushContext());
++    send(Messages::RemoteImageBuffer::FlushContext(0));
+     m_pendingFlush = RemoteImageBufferProxyFlushFence::create(WTF::move(*event));
+     return true;
+ }
+diff --git a/Source/WebKit/WebProcess/GPU/graphics/RemoteImageBufferProxy.h b/Source/WebKit/WebProcess/GPU/graphics/RemoteImageBufferProxy.h
+index dc4aec59ec..487f11ed22 100644
+--- a/Source/WebKit/WebProcess/GPU/graphics/RemoteImageBufferProxy.h
++++ b/Source/WebKit/WebProcess/GPU/graphics/RemoteImageBufferProxy.h
+@@ -135,6 +135,9 @@ private:
+     RefPtr<WebCore::GraphicsLayerContentsDisplayDelegate> layerContentsDisplayDelegate() final;
+     void releaseLayerContentsDisplayDelegate() final;
+ #endif
++#if PLATFORM(HAIKU)
++    RefPtr<WebCore::GraphicsLayerContentsDisplayDelegate> layerContentsDisplayDelegate() final;
++#endif
+ 
+     template<typename T> bool send(T&& message) const;
+     template<typename T> auto sendSync(T&& message) const;
+@@ -149,6 +152,11 @@ private:
+ #if PLATFORM(COCOA)
+     RefPtr<DisplayBufferDisplayDelegate> m_displayDelegate;
+     RefPtr<DisplayBufferFence> m_displayBufferFence;
++#endif
++#if PLATFORM(HAIKU)
++    // Of a canvas the GPU process has on the GPU.
++    RefPtr<WebCore::GraphicsLayerContentsDisplayDelegate> m_displayDelegateHaiku;
++    uint64_t m_displayVersionHaiku { 0 };
+ #endif
+     mutable RemoteGraphicsContextProxy m_context;
+     WeakPtr<RemoteRenderingBackendProxy> m_renderingBackend;
+diff --git a/Source/WebKit/WebProcess/GPU/graphics/RemoteRenderingBackendProxy.cpp b/Source/WebKit/WebProcess/GPU/graphics/RemoteRenderingBackendProxy.cpp
+index f2049971d4..49c69407cc 100644
+--- a/Source/WebKit/WebProcess/GPU/graphics/RemoteRenderingBackendProxy.cpp
++++ b/Source/WebKit/WebProcess/GPU/graphics/RemoteRenderingBackendProxy.cpp
+@@ -58,6 +58,9 @@
+ #if HAVE(IOSURFACE)
+ #include "ImageBufferRemoteIOSurfaceBackend.h"
+ #endif
++#if PLATFORM(HAIKU)
++#include "ImageBufferRemoteAcceleratedBackendHaiku.h"
++#endif
+ 
+ namespace WebKit {
+ 
+@@ -316,6 +319,10 @@ RefPtr<RemoteImageBufferProxy> RemoteRenderingBackendProxy::createImageBuffer(co
+     case RenderingMode::Accelerated:
+ #if HAVE(IOSURFACE)
+         imageBuffer = RemoteImageBufferProxy::create<ImageBufferRemoteIOSurfaceBackend>(parameters, *this);
++#elif PLATFORM(HAIKU)
++        // The GPU process has the canvas, on the GPU while it fits there.
++        if (purpose == RenderingPurpose::Canvas)
++            imageBuffer = RemoteImageBufferProxy::create<ImageBufferRemoteAcceleratedBackendHaiku>(parameters, *this);
+ #endif
+         [[fallthrough]];
+ 
+@@ -402,6 +409,9 @@ static std::unique_ptr<ImageBufferBackend> createBackendForSerializedBuffer(cons
+ #if HAVE(IOSURFACE)
+         if (!handle)
+             return ImageBufferRemoteIOSurfaceBackend::create(parameters);
++#elif PLATFORM(HAIKU)
++        if (!handle)
++            return ImageBufferRemoteAcceleratedBackendHaiku::create(parameters);
+ #endif
+         [[fallthrough]];
+     case RenderingMode::Unaccelerated:
+diff --git a/Source/WebKit/WebProcess/WebCoreSupport/WebChromeClient.cpp b/Source/WebKit/WebProcess/WebCoreSupport/WebChromeClient.cpp
+index 83068c92d8..9ac3249697 100644
+--- a/Source/WebKit/WebProcess/WebCoreSupport/WebChromeClient.cpp
++++ b/Source/WebKit/WebProcess/WebCoreSupport/WebChromeClient.cpp
+@@ -1308,6 +1308,13 @@ bool WebChromeClient::useIOSurfaceWebKitBehavior() const
+ 
+ RefPtr<ImageBuffer> WebChromeClient::createImageBuffer(const FloatSize& size, RenderingMode renderingMode, RenderingPurpose purpose, float resolutionScale, const ColorSpace& colorSpace, ImageBufferFormat pixelFormat) const
+ {
++#if PLATFORM(HAIKU) && USE(SUMMIT)
++    // A canvas that is drawn on the CPU stays in this process, where scripts
++    // read it at no cost: one a page reads often (willReadFrequently), or a
++    // small one (SUMMIT_GPU_PROCESS_CANVAS, #475).
++    if (purpose == RenderingPurpose::Canvas && renderingMode != RenderingMode::Accelerated)
++        return nullptr;
++#endif
+     if (WebProcess::singleton().shouldUseRemoteRenderingFor(purpose)) {
+         RefPtr page = m_page.get();
+         if (!page)
+diff --git a/Source/WebKit/WebProcess/WebCoreSupport/WebWorkerClient.cpp b/Source/WebKit/WebProcess/WebCoreSupport/WebWorkerClient.cpp
+index c5aff07f7f..7ce45654bd 100644
+--- a/Source/WebKit/WebProcess/WebCoreSupport/WebWorkerClient.cpp
++++ b/Source/WebKit/WebProcess/WebCoreSupport/WebWorkerClient.cpp
+@@ -115,6 +115,13 @@ RefPtr<ImageBuffer> GPUProcessWebWorkerClient::createImageBuffer(const FloatSize
+ {
+     if (RefPtr dispatcher = this->dispatcher())
+         assertIsCurrent(*dispatcher);
++#if PLATFORM(HAIKU) && USE(SUMMIT)
++    // A canvas that is drawn on the CPU stays in this process, where scripts
++    // read it at no cost: one a page reads often (willReadFrequently), or a
++    // small one (SUMMIT_GPU_PROCESS_CANVAS, #475).
++    if (purpose == RenderingPurpose::Canvas && renderingMode != RenderingMode::Accelerated)
++        return nullptr;
++#endif
+     if (WebProcess::singleton().shouldUseRemoteRenderingFor(purpose))
+         return protect(ensureRenderingBackend())->createImageBuffer(size, renderingMode, purpose, resolutionScale, colorSpace, pixelFormat);
+ #if HAVE(IOSURFACE)
+diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/RemoteCompositorProxyHaiku.cpp b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/RemoteCompositorProxyHaiku.cpp
+index c65dae279f..d8ddca14a8 100644
+--- a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/RemoteCompositorProxyHaiku.cpp
++++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/RemoteCompositorProxyHaiku.cpp
+@@ -61,6 +61,13 @@ RemoteCompositorProxyHaiku::RemoteCompositorProxyHaiku(Ref<IPC::Connection>&& gp
+ {
+ }
+ 
++static std::atomic<uint64_t> s_connectionInUse;
++
++uint64_t RemoteCompositorProxyHaiku::connectionInUse()
++{
++    return s_connectionInUse;
++}
++
+ RemoteCompositorProxyHaiku::~RemoteCompositorProxyHaiku()
+ {
+     ASSERT(!m_isOpen);
+@@ -81,6 +88,7 @@ bool RemoteCompositorProxyHaiku::open(SerialFunctionDispatcher& dispatcher)
+     streamConnection->open(*this, dispatcher);
+     m_gpuProcessConnection->send(Messages::GPUConnectionToWebProcess::CreateRemoteCompositorHaiku(m_identifier.toUInt64(), WTF::move(serverHandle)), 0, IPC::SendOption::DispatchMessageEvenWhenWaitingForSyncReply);
+     m_isOpen = true;
++    s_connectionInUse = m_gpuProcessConnection->uniqueID().toUInt64();
+     return true;
+ }
+ 
+@@ -89,6 +97,9 @@ void RemoteCompositorProxyHaiku::close()
+     if (!m_isOpen)
+         return;
+     m_isOpen = false;
++    // Unless the next one is there already.
++    uint64_t connection = m_gpuProcessConnection->uniqueID().toUInt64();
++    s_connectionInUse.compare_exchange_strong(connection, 0);
+     m_sentContents.clear();
+     m_animatedClients.clear();
+     m_videoMemory = nullptr;
+@@ -317,8 +328,18 @@ auto RemoteCompositorProxyHaiku::composite(uint64_t targetID, const IntSize& vie
+         // sent that way, so that a compositor which replaces another one in
+         // the same GPU process has a picture of every canvas.
+         std::optional<CoordinatedPlatformLayerBuffer::RemoteDisplaySummit> display;
+-        if (layer && m_sentContents.contains(owner))
++        if (layer)
+             display = static_cast<CoordinatedPlatformLayerBuffer&>(*layer).remoteDisplaySummit();
++        // A 2D canvas the GPU process keeps (step 5) is only there: by
++        // identifier always, and nothing to show when that process is gone.
++        const bool isCanvas = display && display->context & RemoteDisplayIsCanvas;
++        if (isCanvas && display->connection != m_gpuProcessConnection->uniqueID().toUInt64()) {
++            m_sentContents.remove(owner);
++            scene << owner << static_cast<uint8_t>(0);
++            continue;
++        }
++        if (!isCanvas && !m_sentContents.contains(owner))
++            display = std::nullopt;
+         if (display && display->connection != m_gpuProcessConnection->uniqueID().toUInt64())
+             display = std::nullopt;
+         if (display) {
+diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/RemoteCompositorProxyHaiku.h b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/RemoteCompositorProxyHaiku.h
+index 9d631661d1..0b4664fabf 100644
+--- a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/RemoteCompositorProxyHaiku.h
++++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/RemoteCompositorProxyHaiku.h
+@@ -51,6 +51,10 @@ public:
+     bool open(SerialFunctionDispatcher&);
+     void close();
+     bool isUsable() const { return m_isOpen && !m_lost; }
++
++    // The GPU process connection of this process's compositors there, 0
++    // while it has none. Any thread.
++    static uint64_t connectionInUse();
+     // The GPU process went away (or sent nonsense): ThreadedCompositor
+     // recovers as after a lost GL context, with a new compositor there.
+     bool isLost() const { return m_lost; }
 diff --git a/Source/WebKit/WebProcess/WebProcess.cpp b/Source/WebKit/WebProcess/WebProcess.cpp
-index ee93aa9..2d21be3 100644
+index ee93aa90bb..2d21be33ff 100644
 --- a/Source/WebKit/WebProcess/WebProcess.cpp
 +++ b/Source/WebKit/WebProcess/WebProcess.cpp
 @@ -3178,6 +3178,15 @@ void WebProcess::setUseGPUProcessFromPreferences(const WebPreferencesStore& stor

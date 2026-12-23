@@ -1,0 +1,8 @@
+<!doctype html><title>canvaslimit</title><style>body{margin:0}canvas{width:60px;height:40px;margin:2px}</style><div id=o>-</div><script>
+// ?n,w,h: n canvases of w x h, each filled and read; how many hold what was drawn
+const [N,W,H]=(location.search.slice(1)||'20,2000,1000').split(',').map(Number),A=[];
+let good=0,none=0,wrong=0;for(let i=0;i<N;i++){const c=document.createElement('canvas');c.width=W;c.height=H;document.body.append(c);const x=c.getContext('2d');A.push(x);x.fillStyle='rgb(10,'+(i*7%256)+',200)';x.fillRect(0,0,W,H)}
+A.forEach((x,i)=>{const d=x.getImageData(W-2,H-2,1,1).data;if(d[2]==200&&d[1]==i*7%256)good++;else if(!d[3])none++;else wrong++});
+o.textContent='canvases '+N+': '+good+' right, '+none+' empty, '+wrong+' wrong';
+function drop(){A.splice(0).forEach(x=>x.canvas.remove());document.querySelectorAll('canvas').forEach(c=>c.remove());return 1}
+</script>
