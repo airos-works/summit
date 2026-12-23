@@ -6,6 +6,7 @@
 // (Browser::createContainer and the rest, common/Containers.cpp).
 #include "Preferences.h"
 
+#include "Announce.h"
 #include "ConfirmLoss.h"
 #include "common/Browser.h"
 #include "core/ContainerRules.h"
@@ -166,6 +167,7 @@ void ShowNewContainer(GtkButton* button, gpointer)
     auto* box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
     auto* name = gtk_entry_new();
     gtk_entry_set_placeholder_text(GTK_ENTRY(name), "Name");
+    NameField(name, "Name");
     gtk_entry_set_activates_default(GTK_ENTRY(name), TRUE);
     gtk_box_append(GTK_BOX(box), name);
     auto* color = gtk_drop_down_new_from_strings(kColorLabels);

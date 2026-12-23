@@ -8,6 +8,7 @@
 // (GTK takes application accelerators before the page, and WPE does not say
 // whether a page used a key), so the page's policy of air/OS's editor is not
 // offered here.
+#include "Announce.h"
 #include "BrowserWindow.h"
 #include "ConfirmLoss.h"
 #include "common/Browser.h"
@@ -369,6 +370,7 @@ void AddShortcutsPage(AdwPreferencesDialog* dialog)
     g_object_set_data_full(G_OBJECT(preferences), "summit-shortcuts", page, [](gpointer data) { delete static_cast<Page*>(data); });
     page->search = gtk_search_entry_new();
     gtk_search_entry_set_placeholder_text(GTK_SEARCH_ENTRY(page->search), "Search commands or keys");
+    NameField(page->search, "Search commands or keys");
     gtk_widget_set_valign(page->search, GTK_ALIGN_CENTER);
     adw_preferences_group_set_header_suffix(ADW_PREFERENCES_GROUP(group), page->search);
     g_signal_connect(page->search, "search-changed", G_CALLBACK(+[](GtkSearchEntry*, gpointer data) {

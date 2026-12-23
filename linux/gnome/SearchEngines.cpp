@@ -384,12 +384,9 @@ void BrowserWindow::showSiteSearch()
     gtk_label_set_width_chars(GTK_LABEL(fSiteChip), std::min<int>(g_utf8_strlen(label.c_str(), -1), 9));
     gtk_widget_set_visible(fSiteChip, !label.empty());
     gtk_entry_set_placeholder_text(GTK_ENTRY(fAddress), label.empty() ? "Search or enter an address" : "What to search for");
-    if (label.empty())
-        gtk_accessible_reset_property(GTK_ACCESSIBLE(fAddress), GTK_ACCESSIBLE_PROPERTY_LABEL);
-    else {
-        gtk_accessible_update_property(GTK_ACCESSIBLE(fAddress), GTK_ACCESSIBLE_PROPERTY_LABEL, label.c_str(), -1);
+    NameField(fAddress, label.empty() ? "Address and search" : label.c_str());
+    if (!label.empty())
         Announce(GTK_ACCESSIBLE(fAddress), label.c_str(), GTK_ACCESSIBLE_ANNOUNCEMENT_PRIORITY_MEDIUM);
-    }
 }
 
 void BrowserWindow::setAddressText(const std::string& text)

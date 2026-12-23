@@ -1240,6 +1240,7 @@ BrowserWindow::BrowserWindow(bool isPrivate, bool tor)
     findLayout->setContentsMargins(6, 3, 6, 3);
     m_findEntry = new QLineEdit(m_findBar);
     m_findEntry->setPlaceholderText(QStringLiteral("Find in page"));
+    m_findEntry->setAccessibleName(QStringLiteral("Find in page"));
     m_findEntry->setMaximumWidth(320);
     m_findEntry->installEventFilter(this);
     auto* previous = new QToolButton(m_findBar);

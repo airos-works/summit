@@ -793,6 +793,7 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     gtk_editable_set_width_chars(GTK_EDITABLE(fAddress), 8);
     gtk_editable_set_max_width_chars(GTK_EDITABLE(fAddress), 120);
     gtk_entry_set_placeholder_text(GTK_ENTRY(fAddress), "Search or enter an address");
+    NameField(fAddress, "Address and search");
     gtk_entry_set_input_purpose(GTK_ENTRY(fAddress), GTK_INPUT_PURPOSE_URL);
     // The selected tab's container (#528), before the address as Firefox
     // shows it in the address bar.
@@ -994,6 +995,7 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     fFindBar = gtk_search_bar_new();
     auto* findBox = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
     fFindEntry = gtk_search_entry_new();
+    NameField(fFindEntry, "Find in page");
     gtk_widget_set_size_request(fFindEntry, 280, -1);
     auto* previous = gtk_button_new_from_icon_name("go-up-symbolic");
     gtk_actionable_set_action_name(GTK_ACTIONABLE(previous), "win.find-previous");
@@ -2907,10 +2909,12 @@ void BrowserWindow::editPin(uint64_t id)
     // The page's title as the strip shows it, without an unread count.
     const std::string pageTitle = summit::ParseUnreadTitle(tab->title()).title;
     gtk_entry_set_placeholder_text(GTK_ENTRY(title), pageTitle.empty() ? "Title" : pageTitle.c_str());
+    NameField(title, "Title");
     gtk_editable_set_text(GTK_EDITABLE(title), tab->pinTitle().c_str());
     gtk_entry_set_activates_default(GTK_ENTRY(title), TRUE);
     auto* address = gtk_entry_new();
     gtk_entry_set_placeholder_text(GTK_ENTRY(address), "Address");
+    NameField(address, "Address");
     gtk_editable_set_text(GTK_EDITABLE(address), tab->pinTarget().c_str());
     gtk_entry_set_activates_default(GTK_ENTRY(address), TRUE);
     gtk_box_append(GTK_BOX(box), gtk_label_new("Title"));
@@ -3177,6 +3181,7 @@ void BrowserWindow::showBlockElement(const summit::desktop::ElementPicker::Reque
     gtk_box_append(GTK_BOX(box), scroller);
     auto* entry = gtk_entry_new();
     gtk_editable_set_text(GTK_EDITABLE(entry), rules->empty() ? (request.host + "##").c_str() : rules->front().c_str());
+    NameField(entry, "Rule");
     gtk_box_append(GTK_BOX(box), entry);
     auto* row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
     auto* note = gtk_label_new(ElementPicker::idleNote().c_str());
@@ -3516,6 +3521,7 @@ void BrowserWindow::showNewBookmarkFolder(int64_t parent)
     auto* dialog = adw_alert_dialog_new("New Folder", nullptr);
     auto* entry = gtk_entry_new();
     gtk_editable_set_text(GTK_EDITABLE(entry), "New Folder");
+    NameField(entry, "Name");
     gtk_entry_set_activates_default(GTK_ENTRY(entry), TRUE);
     adw_alert_dialog_set_extra_child(ADW_ALERT_DIALOG(dialog), entry);
     adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "cancel", "_Cancel", "create", "C_reate", nullptr);
@@ -3544,6 +3550,7 @@ void BrowserWindow::showNewProfile()
         "A profile has its own history, bookmarks, settings, extensions, cookies and website data, in windows of its own.");
     auto* entry = gtk_entry_new();
     gtk_entry_set_placeholder_text(GTK_ENTRY(entry), "Name, such as Work");
+    NameField(entry, "Name");
     gtk_entry_set_activates_default(GTK_ENTRY(entry), TRUE);
     adw_alert_dialog_set_extra_child(ADW_ALERT_DIALOG(dialog), entry);
     adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "cancel", "_Cancel", "create", "C_reate and Open", nullptr);
@@ -4976,6 +4983,7 @@ void BrowserWindow::showPasskeyPrompt(const summit::desktop::PasskeyPromptFields
             auto* row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
             gtk_box_append(GTK_BOX(row), gtk_label_new("Again:"));
             again = gtk_password_entry_new();
+            NameField(again, "PIN again");
             g_object_set(again, "activates-default", TRUE, nullptr);
             gtk_widget_set_hexpand(again, TRUE);
             gtk_box_append(GTK_BOX(row), again);
@@ -5285,6 +5293,7 @@ bool BrowserWindow::showScriptDialog(Tab& tab, WebKitScriptDialog* scriptDialog)
     if (type == WEBKIT_SCRIPT_DIALOG_PROMPT) {
         auto* entry = gtk_entry_new();
         gtk_editable_set_text(GTK_EDITABLE(entry), webkit_script_dialog_prompt_get_default_text(scriptDialog));
+        NameField(entry, "Answer");
         gtk_entry_set_activates_default(GTK_ENTRY(entry), TRUE);
         adw_alert_dialog_set_extra_child(ADW_ALERT_DIALOG(dialog), entry);
         g_object_set_data(G_OBJECT(dialog), "summit-entry", entry);
@@ -5737,9 +5746,11 @@ bool BrowserWindow::authenticate(Tab& tab, WebKitAuthenticationRequest* request)
     auto* box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
     auto* user = gtk_entry_new();
     gtk_entry_set_placeholder_text(GTK_ENTRY(user), "User Name");
+    NameField(user, "User Name");
     auto* password = gtk_password_entry_new();
     gtk_password_entry_set_show_peek_icon(GTK_PASSWORD_ENTRY(password), TRUE);
     g_object_set(password, "placeholder-text", "Password", "activates-default", TRUE, nullptr);
+    NameField(password, "Password");
     if (auto* proposed = webkit_authentication_request_get_proposed_credential(request)) {
         if (const char* name = webkit_credential_get_username(proposed))
             gtk_editable_set_text(GTK_EDITABLE(user), name);
@@ -6579,6 +6590,7 @@ void BrowserWindow::editBookmark(int64_t id, bool added)
         gtk_widget_set_valign(title, GTK_ALIGN_START);
         gtk_widget_set_margin_top(title, 6);
         gtk_widget_set_hexpand(widget, TRUE);
+        NameField(widget, label);
         gtk_grid_attach(GTK_GRID(grid), title, 0, row, 1, 1);
         gtk_grid_attach(GTK_GRID(grid), widget, 1, row, 1, 1);
         ++row;
@@ -6681,6 +6693,7 @@ void BrowserWindow::nameGroup(int64_t id)
     gtk_editable_set_text(GTK_EDITABLE(entry), (group->title.empty() ? fModel->suggestedGroupName(id) : group->title).c_str());
     gtk_entry_set_activates_default(GTK_ENTRY(entry), TRUE);
     gtk_entry_set_placeholder_text(GTK_ENTRY(entry), "Group name");
+    NameField(entry, "Group name");
     adw_alert_dialog_set_extra_child(ADW_ALERT_DIALOG(dialog), entry);
     adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "cancel", "Cancel", "save", "Save", nullptr);
     adw_alert_dialog_set_response_appearance(ADW_ALERT_DIALOG(dialog), "save", ADW_RESPONSE_SUGGESTED);

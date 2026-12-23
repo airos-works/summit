@@ -1399,6 +1399,16 @@ call to Qt's object. It tells the page's root its parent
 comes or goes (a new page, a new web process). A field's name comes from its
 label without the `&` of the label's shortcut (`Announce.cpp`).
 
+On GNOME a placeholder is no name: a new text field without a label of its own
+gets one with `NameField()` (`linux/gnome/Announce.h`), otherwise a screen
+reader says only "text".
+
+Checked on 23 December with Orca 50 on both shells, on X11 and on Wayland
+(GNOME's compositor, headless): Tab and the heading key go into and out of
+another site's frame, and Ctrl+L and Escape move between the page and the
+address field. Orca needs a compositor that hands it the keys
+(`org.freedesktop.a11y.Manager`).
+
 What appears without taking the focus is announced: the tab switcher's tab,
 the row chosen under the address field, messages, and what Find and Replace
 did. GNOME uses `gtk_accessible_announce()`. KDE uses `linux/kde/Announce.cpp`,
