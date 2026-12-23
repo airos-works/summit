@@ -36,6 +36,11 @@ set(SUMMIT_COMMIT "local" CACHE STRING "Source revision")
 string(REPLACE "." "," PE_VERSION "${SUMMIT_VERSION}")
 configure_file(Summit.rc.in Summit.rc @ONLY)
 configure_file(Data.rc.in Data.rc @ONLY)
+# The resource compiler names no files it reads: without these a changed page
+# script or list would not get into a build that has the last one's objects.
+file(STRINGS "${CMAKE_CURRENT_BINARY_DIR}/Data.rc" embedded REGEX "RCDATA +\"")
+list(TRANSFORM embedded REPLACE "^[^\"]*\"([^\"]*)\".*$" "\\1")
+set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/Data.rc" PROPERTIES OBJECT_DEPENDS "${embedded}")
 set(resources "${CMAKE_CURRENT_BINARY_DIR}/Summit.rc" Summit.manifest)
 add_executable(Launcher WIN32 Launcher.cpp ${resources})
 set_target_properties(Launcher PROPERTIES MSVC_RUNTIME_LIBRARY MultiThreaded)
