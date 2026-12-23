@@ -22,6 +22,13 @@
 #include <curl/curl.h>
 
 namespace summit::win {
+// HTTPS-first may load another scheme than the one asked for.
+static std::string withoutScheme(const std::string& url)
+{
+    const auto at = url.find("://");
+    return url.starts_with("http") && at != url.npos ? url.substr(at) : url;
+}
+
 static Tab& from(const void* info)
 {
     return *static_cast<Tab*>(const_cast<void*>(info));
@@ -39,6 +46,7 @@ Tab::~Tab()
 
 void Tab::release()
 {
+    asked.clear();
     waitingForExtensions = false;
     freezer.Reset();
     if (!page) return;
@@ -104,7 +112,7 @@ void Tab::connect()
         } else if (auto* follower = from(info).followerFor(action)) {
             const auto url = urlString(adopt(WKURLRequestCopyURL(adopt(WKNavigationActionCopyRequest(action)).get())).get());
             WKFramePolicyListenerIgnore(listener);
-            follower->navigate(url);
+            follower->navigate(url, true);
         } else if (WKNavigationActionGetNavigationType(action) == kWKFrameNavigationTypeLinkClicked && from(info).window.backgroundClick()) {
             // A link clicked with Ctrl or the middle button: a tab behind this one.
             auto& tab = from(info);
@@ -136,6 +144,10 @@ void Tab::connect()
         tab.awaitingTitle.clear();
         tab.failed = false;
         tab.error.clear();
+        // Not the load that was asked for.
+        if (!tab.asked.empty() && withoutScheme(urlString(adopt(WKPageCopyProvisionalURL(tab.page)).get()))
+            != withoutScheme(urlString(adopt(WKURLCreateWithUTF8CString(tab.asked.c_str())).get()))) tab.asked.clear();
+        tab.addressChanged();
         tab.window.app.tools->starting(tab);
         tab.changed();
     };
@@ -208,7 +220,7 @@ void Tab::connect()
         }
         tab.changed();
         if (tab.window.privateMode) return;
-        if (auto redirect = tab.window.app.typedWatch.Titled(tab.id, urlString(adopt(WKPageCopyActiveURL(tab.page)).get()), tab.record.title,
+        if (auto redirect = tab.window.app.typedWatch.Titled(tab.id, tab.arrivedURL(), tab.record.title,
                 int64_t(GetTickCount64())))
             tab.window.app.profile.RememberTypedRedirect(*redirect, std::time(nullptr));
         // WebKit can report a title after a short load has finished.
@@ -226,8 +238,7 @@ void Tab::connect()
     };
     state.didChangeActiveURL = [](const void* info) {
         auto& tab = from(info);
-        auto value = urlString(adopt(WKPageCopyActiveURL(tab.page)).get());
-        if (!value.empty() && !tab.failed) tab.record.url = std::move(value);
+        tab.addressChanged();
         tab.sessionChanged = true;
         tab.changed();
     };
@@ -240,7 +251,7 @@ void Tab::connect()
     WKPageSetPageStateClient(page, &state.base);
 }
 
-void Tab::navigate(std::string url)
+void Tab::navigate(std::string url, bool forPage)
 {
     // The name and icon a person gave the tab stay with it (#712).
     PageRecord next { std::move(url) };
@@ -268,10 +279,16 @@ void Tab::navigate(std::string url)
         return;
     }
     if (auto other = window.app.rewrittenAddress(next.url)) next.url = std::move(*other);
-    record = std::move(next);
+    const auto target = next.url;
+    // The record follows the page that is shown.
+    const bool stays = page && (asked.empty() || !arrivedURL().empty());
+    if (!stays) record = std::move(next);
+    else if (failed) record.title = DisplayText(utf8(string(adopt(WKPageCopyTitle(page)).get())), 512);
+    asked = stays && forPage ? std::string() : target;
     failed = false;
     error.clear();
     loading = true;
+    if (stays) addressChanged();
     progress = 0;
     create();
     show(window.onScreen(*this) && !window.minimized);
@@ -279,7 +296,7 @@ void Tab::navigate(std::string url)
     // Show the window immediately and wait for its verified context.
     waitingForExtensions = !window.privateMode && window.app.extensions && window.app.extensions->starting();
     if (waitingForExtensions) return;
-    loadURL(page, record.url);
+    loadURL(page, target);
     changed();
 }
 
@@ -404,7 +421,7 @@ bool Tab::rewritten(WKNavigationActionRef action)
         auto* tab = tabWithID(id);
         if (!tab || tab->window.closing) return;
         if (behind || added) tab->window.open({ other }, !behind, nullptr, tab);
-        else tab->navigate(other);
+        else tab->navigate(other, true);
     });
     return true;
 }
@@ -425,11 +442,29 @@ bool Tab::toOpenTab(WKNavigationActionRef action)
     return window.app.switchToOpenTab(urlString(adopt(WKURLRequestCopyURL(request.get())).get()), this);
 }
 
+std::string Tab::arrivedURL() const
+{
+    if (!page) return {};
+    const auto url = [](WKURLRef value) { return urlString(adopt(value).get()); };
+    // The active address is that of the load under way, if there is one.
+    const bool going = !url(WKPageCopyPendingAPIRequestURL(page)).empty() || !url(WKPageCopyProvisionalURL(page)).empty();
+    return url(going ? WKPageCopyCommittedURL(page) : WKPageCopyActiveURL(page));
+}
+
+// The address follows the page that is shown.
+void Tab::addressChanged()
+{
+    if (failed) return;
+    if (auto url = arrivedURL(); !url.empty()) record.url = std::move(url);
+    // A window that a page opened, before it has a page.
+    else if (asked.empty() && (loading || record.url.empty())) record.url = "about:blank";
+}
+
 void Tab::committed()
 {
     provisional = 0;
-    auto url = urlString(adopt(WKPageCopyActiveURL(page)).get());
-    if (!url.empty()) record.url = std::move(url);
+    asked.clear();
+    addressChanged();
     postPage = std::exchange(posting, false);
     if (!window.privateMode)
         if (auto redirect = window.app.typedWatch.Committed(id, record.url, {}, int64_t(GetTickCount64())))
@@ -482,6 +517,11 @@ void Tab::fail(WKErrorRef reason)
     if (reason) {
         auto code = WKErrorGetErrorCode(reason);
         if (code == kWKErrorCodeCancelled || code == kWKErrorCodeFrameLoadInterruptedByPolicyChange) {
+            // Stopped; or another address was asked for, which comes now.
+            if (urlString(adopt(WKPageCopyPendingAPIRequestURL(page)).get()).empty() && urlString(adopt(WKPageCopyProvisionalURL(page)).get()).empty()) {
+                asked.clear();
+                addressChanged();
+            }
             if (shownTitleURL == record.url && !shownTitle.empty()) record.title = shownTitle;
             changed();
             return;
@@ -495,6 +535,7 @@ void Tab::fail(WKErrorRef reason)
         if (!url.empty()) record.url = url;
     } else error = L"The web process stopped. Reload to try again.";
     if (error.empty()) error = L"Check the address and your internet connection.";
+    asked.clear();
     failed = true;
     if (window.tab() == this) {
         window.showBars();

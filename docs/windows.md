@@ -220,6 +220,8 @@ page's menu).
 
 ## Address field
 
+The address field follows the page that is shown.
+
 The list under the field has the rows of the other desktops, from the same rules
 ([browser-ui.md](browser-ui.md), #742): visited pages and bookmarks with their site icons, open tabs (**Switch to
 Tab 3**), a sum's result (Enter copies it), commands with their shortcuts, **New Google Doc** and the other quick

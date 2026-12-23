@@ -316,7 +316,8 @@ void Window::chrome()
     auto title = label(*tab()) + (tor ? L"  —  Summit Private Browsing with Tor" : privateMode ? L"  —  Summit Private" : L"  —  Summit");
     if (windowText(hwnd) != title) SetWindowTextW(hwnd, title.c_str());
     if (!editing) {
-        auto value = record.url == "summit:home" ? std::wstring() : wide(record.url);
+        const auto& shown = tab()->asked.empty() ? record.url : tab()->asked;
+        auto value = shown == "summit:home" ? std::wstring() : wide(shown);
         if (value != windowText(address)) fillAddress(value);
     }
     InvalidateRect(hwnd, &tabRow, FALSE);

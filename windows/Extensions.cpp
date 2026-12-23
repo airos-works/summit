@@ -254,7 +254,7 @@ struct WinExtensions::Impl {
             if (window->privateMode || window->closing) continue;
             sync(*window);
             for (const auto& tab : window->tabs) {
-                if (tab->waitingForExtensions) tab->navigate(tab->record.url);
+                if (tab->waitingForExtensions) tab->navigate(tab->asked.empty() ? tab->record.url : tab->asked);
             }
         }
         redraw();

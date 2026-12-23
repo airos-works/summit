@@ -213,7 +213,8 @@ struct Tab {
     // MoveTabs.cpp
     std::unique_ptr<Tab> moved(Window& to);
     void release();
-    void navigate(std::string);
+    // `forPage`: the load is a page's own, sent another way by Summit.
+    void navigate(std::string url, bool forPage = false);
     void show(bool);
     void resized(RECT);
     Tab* followerFor(WKNavigationActionRef) const;
@@ -222,6 +223,12 @@ struct Tab {
     bool rewritten(WKNavigationActionRef);
     // Since when the page to come is on its way, 0 when none is.
     ULONGLONG provisional = 0;
+    // What a person asked this tab to load, until it arrives, for the
+    // address field. The record is that of the page that is shown.
+    std::string asked;
+    // The address of the page that is shown.
+    std::string arrivedURL() const;
+    void addressChanged();
     void noteMethod(WKNavigationActionRef);
     void setZoom(double);
     void applyUserAgent();

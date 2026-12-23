@@ -29,7 +29,7 @@ Window* Application::switchToOpenTab(const std::string& url, Tab* source, const 
         // To the link's place on the page.
         const bool place = found->record.url != url && url.find('#') != std::string::npos;
         window->selectTab(id);
-        if (place) found->navigate(url);
+        if (place) found->navigate(url, source != nullptr);
         if (!source || window.get() != here) {
             if (IsIconic(window->hwnd)) ShowWindow(window->hwnd, SW_RESTORE);
             SetForegroundWindow(window->hwnd);

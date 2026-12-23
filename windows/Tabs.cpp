@@ -69,6 +69,7 @@ void Tab::load()
     create();
     show(window.onScreen(*this) && !window.minimized);
     auto data = adopt(WKDataCreate(reinterpret_cast<const unsigned char*>(saved.sessionState.data()), saved.sessionState.size()));
+    asked = saved.url;
     WKPageRestoreFromSessionState(page, data.get());
     // A state without a page, or from another version of the engine.
     // The engine would refuse a local file that it restores (loadURL).
