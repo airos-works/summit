@@ -609,7 +609,9 @@ and attempt. Each build performs these steps.
    process that ended, and the browser tells the page when its request for a new
    connection went to one: Windows leaves the pipe open then, and the page stood
    still for 15 seconds (#752). Canvases do not wait for an ended process
-   either; that part is in the shared patch. Then apply
+   either; that part is in the shared patch. A page that closed could end every
+   other tab in its web process, because the message that releases its layers can
+   overtake its last update: such an update is now skipped. Then apply
    [a new profile's first page on a slow disk](../engine/windows/first-start.patch)
    (#797).
 2. Bootstrap the pinned Windows SDK, x64 C++ runtime, LLVM support
@@ -1056,6 +1058,29 @@ is about 14; Microsoft Edge scores about 15 on the same machine.
 and C++ code assume a newer CPU. Release builds keep the plain x86-64
 baseline. On the N100, x86-64-v2 scored 13.85 against 13.77 for the
 baseline, over five interleaved runs each.
+
+## Interop on Windows
+
+[`tools/interop-live/run.py`](../tools/interop-live/run.py) runs the labelled Interop tests from wpt.live without
+WebDriver. On 23 December 2026 it ran 4866 of the 5218 tests in a development engine; the others need WebDriver. Edge 159's
+and Safari Technology Preview 259's results are the ones on wpt.fyi. Every test Summit did worse in was run again in a
+window of its own (with pop-ups allowed), and then in Edge with the same runner: 86 that Edge failed there too say
+something about this setup, not about Summit, and are left out. Summit has the best of up to three tries.
+
+| Mean of the areas, same tests | Summit | Summit, classic scroll bars | Edge 159 | Safari TP 259 |
+| --- | ---: | ---: | ---: | ---: |
+| 2024 (17 areas) | 95.4 | 97.2 | 97.8 | 98.8 |
+| 2025 (18, without WebRTC) | 98.8 | 99.1 | 99.9 | 99.4 |
+| 2026 (20) | 92.4 | 92.6 | 98.4 | 99.6 |
+
+These are not official scores: areas tested mostly through WebDriver have few tests here (pointer events 2 of 42). Classic scroll
+bars are `SUMMIT_OVERLAY_SCROLLBARS=0`, as in the runs on air/OS. Where Summit on Windows is behind:
+
+* WebTransport (0; Edge 87): not in Summit for Windows.
+* WebRTC (72; Edge 93): two connections in a page never connect before the page has a camera or microphone, as nothing
+  answers for their `.local` names, and there is no H.264 ([details](webrtc.md#windows-606)).
+* View transitions (95), backdrop filters (95), highlights (96), `font-size-adjust` (91).
+* Scrollbar styling (62; 92 with classic scroll bars): Summit's scroll bars lie over the page and take no space.
 
 ## Reproducing the Windows tests
 

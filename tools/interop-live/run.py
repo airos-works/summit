@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Interop tests in a browser without WebDriver, straight from wpt.live.
 
-  python run.py harness LIST.json OUT.json [--frames 4] [--port 18997]
+  python run.py harness LIST.json OUT.json [--frames 4] [--windows] [--port 18997]
   python run.py ref LIST.json OUT.json
 
 Serves a controller page on this computer; open the address it prints in the
@@ -9,7 +9,10 @@ browser under test and leave that tab in front. LIST.json has an array of
 objects with "test" (the WPT path), "url" and, for ref, "refs" ([kind, url]).
 
 harness: each test runs in a frame of its own; testharness.js posts its
-results to the page around it. ref: the test and then its reference are shown
+results to the page around it. With --windows each has a window of its own, as
+in WPT's own runs: tests of history and navigation need that, or they take the
+controller page away. If pop-ups are blocked, the page needs a click for each;
+on Windows the runner sends it. ref: the test and then its reference are shown
 in one 800x600 frame and compared from pictures of the window (Windows only),
 which must be larger than that and not minimized.
 
@@ -35,7 +38,7 @@ PAGE = """<!doctype html><meta charset=utf-8><title>Interop runner</title>
 #frames{position:absolute;left:8px;top:28px;display:flex;flex-wrap:wrap}iframe{width:800px;height:600px;border:0;background:#fff}</style>
 <div id=bar>starting</div><div id=mark></div><div id=frames></div>
 <script>
-const mode = MODE, frames = FRAMES, bar = document.querySelector('#bar'), box = document.querySelector('#frames');
+const mode = MODE, frames = FRAMES, windows = WINDOWS, bar = document.querySelector('#bar'), box = document.querySelector('#frames');
 const post = (path, body) => fetch(path, { method: 'POST', body: JSON.stringify(body) }).then(r => r.json());
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const paint = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
@@ -46,20 +49,27 @@ async function harness(slot) {
         const t = await post('/next', {});
         if (!t.url) break;
         bar.textContent = t.left + ' left: ' + t.test;
-        const f = frame(t.url);
+        const f = windows ? null : frame(t.url);
+        let opened = null;
         const result = await new Promise(resolve => {
             const timer = setTimeout(() => done({ status: 'TIMEOUT', subtests: [...partial.values()] }), t.long ? 65000 : 15000);
             const partial = new Map();
             const heard = e => {
-                if (e.source !== f.contentWindow || !e.data) return;
+                if (e.source !== (windows ? opened : f.contentWindow) || !e.data) return;
                 if (e.data.type === 'result' && e.data.test) partial.set(e.data.test.name, { name: e.data.test.name, status: e.data.test.status, message: e.data.test.message });
                 if (e.data.type === 'complete') done({ status: e.data.status.status, message: e.data.status.message,
                     subtests: e.data.tests.map(x => ({ name: x.name, status: x.status, message: x.message })) });
             };
             const done = r => { clearTimeout(timer); removeEventListener('message', heard); resolve(r); };
             addEventListener('message', heard);
-            slot.replaceChildren(f);
+            if (!windows) slot.replaceChildren(f);
+            else if (!(opened = open(t.url, '_blank', 'width=800,height=600'))) {
+                bar.textContent = 'Pop-ups are blocked: a click here opens the next test.';
+                addEventListener('click', () => { opened = open(t.url, '_blank', 'width=800,height=600'); bar.textContent = t.test; }, { once: true });
+                post('/click', {});
+            }
         });
+        if (opened) opened.close();
         slot.replaceChildren();
         await post('/result', { test: t.test, ...result });
     }
@@ -132,6 +142,24 @@ class Screen:
             raise RuntimeError("no window shows the controller page")
         return found[0]
 
+    def click(self):
+        """A click near the top left of the page, for a pop-up."""
+        rect = wintypes.RECT()
+        self.user.GetClientRect.argtypes = [wintypes.HWND, ctypes.c_void_p]
+        self.user.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+        largest = (0, None)
+        kind = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+        def look(hwnd, _):
+            nonlocal largest
+            self.user.GetClientRect(hwnd, ctypes.byref(rect))
+            if self.user.IsWindowVisible(hwnd):
+                largest = max(largest, (rect.right * rect.bottom, hwnd), key=lambda item: item[0])
+            return True
+        self.user.EnumChildWindows(wintypes.HWND(self.window()), kind(look), 0)
+        for message, keys in ((0x200, 0), (0x201, 1), (0x202, 0)):  # WM_MOUSEMOVE, WM_LBUTTONDOWN, WM_LBUTTONUP
+            self.user.PostMessageW(largest[1], message, keys, 60 | (10 << 16))
+
     def grab(self):
         """The whole window as (width, height, BGRA rows), also when it is covered."""
         rect = wintypes.RECT()
@@ -197,6 +225,7 @@ def main():
     parser.add_argument("list")
     parser.add_argument("out")
     parser.add_argument("--frames", type=int, default=4)
+    parser.add_argument("--windows", action="store_true", help="harness: a window for each test instead of a frame")
     parser.add_argument("--port", type=int, default=18997)
     args = parser.parse_args()
     tests = json.load(open(args.list, encoding="utf8"))
@@ -204,9 +233,9 @@ def main():
     pending = [t for t in tests if t["test"] not in results]
     by_name = {t["test"]: t for t in tests}
     lock, shots, finished = threading.Lock(), {}, threading.Event()
-    screen = Screen() if args.mode == "ref" else None
+    screen = Screen() if os.name == "nt" and (args.mode == "ref" or args.windows) else None
     names = {0: "PASS", 1: "FAIL", 2: "TIMEOUT", 3: "NOTRUN", 4: "PRECONDITION_FAILED"}
-    page = PAGE.replace("MODE", json.dumps(args.mode)).replace("FRAMES", str(args.frames)).encode()
+    page = PAGE.replace("MODE", json.dumps(args.mode)).replace("FRAMES", str(args.frames)).replace("WINDOWS", json.dumps(args.windows)).encode()
 
     def record(name, value):
         results[name] = value
@@ -241,6 +270,11 @@ def main():
                     status = body.get("status")
                     record(body["test"], {"status": {0: "OK", 1: "ERROR", 2: "TIMEOUT", 3: "PRECONDITION_FAILED"}.get(status, status),
                         "message": body.get("message"), "subtests": [dict(s, status=names.get(s["status"], s["status"])) for s in body.get("subtests", [])]})
+                elif self.path == "/click":
+                    try:
+                        screen and screen.click()
+                    except RuntimeError as error:  # a tab a test left open is in front of the page
+                        print(error, flush=True)
                 elif self.path == "/shot":
                     reply["id"] = str(time.perf_counter_ns())
                     shots[reply["id"]] = screen.picture()
