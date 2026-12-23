@@ -24,6 +24,10 @@ class Fixture(http.server.BaseHTTPRequestHandler):
         body = f"<!doctype html><title>{self.path}</title><h1>{self.path}</h1>"
         if self.path == "/cancel":
             body += CANCEL
+        elif self.path == "/frame":
+            body += f"<iframe src='http://localhost:{self.server.server_port}/inner'></iframe>"
+        elif self.path == "/inner":
+            body += "<script>onhashchange = () => parent.postMessage('moved', '*')</script>"
         body = body.encode()
         self.send_response(200)
         self.send_header("Content-Type", "text/html")
@@ -118,6 +122,21 @@ def cases(driver, base):
     driver.script("block = true; history.go(-1)")
     time.sleep(0.5)
     yield step("refresh", "reload after a canceled Back", "/cancel#3")
+
+    # A frame that goes back and forward while the driver asks: with site isolation the UI process moves it.
+    # Each step waits for the one before: made faster than that, they can move the page itself (#455).
+    driver.go(base + "/frame")
+    time.sleep(1)
+    driver.script("""window.steps = 0; window.finished = false; const frame = document.querySelector('iframe');
+        onmessage = () => { if (!finished) setTimeout(() => history.go(steps++ % 2 ? 1 : -1), 10); };
+        frame.src = frame.src + '#1';""")
+    for _ in range(150):
+        driver.script("return 1")
+    driver.script("finished = true")
+    steps = driver.script("return steps")
+    print(f"     the frame made {steps} steps", flush=True)
+    yield steps > 5
+    yield check(driver, base, "150 commands while a frame goes back and forward", "/frame")
 
 
 def main():

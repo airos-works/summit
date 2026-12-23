@@ -2236,17 +2236,20 @@ is from 19 December:
 | Busy page, eight loopback sites, PSS (GNOME) | 268-342 MiB | 1274 MiB | 461-568 MiB |
 | Busy page, eight loopback sites, PSS (KDE) | 269-354 MiB | - | 465-525 MiB |
 
-The rendering that differs is the frame rotated in 2D, and only by pixels on
-its edges: the compositor clips a rotated frame without antialiasing.
+The rendering that differs is `iframe-transform-2d-rotate`, and only by pixels
+on the rotated frame's edges: the compositor clips a rotated frame without
+antialiasing.
 
-Frames on public addresses share one process, whatever their number: WebKit
-gives a process of its own only to a site it knows to be of value to the user,
-and Summit does not record which are (`isolatedSiteStoreUserSignalsEnabled`).
-That keeps the busy page within 1.06 to 1.16 times the default. It also means
-that a site the user is signed in to shares that process with the other
-cross-site frames of the page, though never with the page itself. Sites on the
-loopback address and the local network each get a process, about 32 MiB for a
-small frame, of which 23 MiB are its own.
+**Limit: cross-site frames are isolated from the page, but not from each
+other.** The frames of a page that are on public addresses share one process,
+whatever their number and sites. A frame that takes over its process can
+therefore read the other cross-site frames of that page, including one of a
+site the user is signed in to; it cannot read the page itself. WebKit gives a
+process of its own only to a site it knows to be of value to the user, and
+Summit does not record which are (`isolatedSiteStoreUserSignalsEnabled`). In
+return the busy page stays within 1.06 to 1.16 times the default's memory.
+Sites on the loopback address and the local network each get a process, about
+32 MiB for a small frame, of which 23 MiB are its own.
 
 With isolation off, this engine and the release of 21 December both have 613
 full passes and the same 102 timeouts in total; three or so tests come and go.
