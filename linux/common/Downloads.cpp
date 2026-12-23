@@ -71,6 +71,18 @@ void Downloads::load(const std::filesystem::path& file)
             item->record.state = State::Failed;
             if (item->record.error.empty())
                 item->record.error = "Summit stopped while it downloaded";
+            // What the engine left behind: the piece that arrived, and the
+            // empty file that kept its name.
+            if (const std::filesystem::path path = item->record.path; path.is_absolute()) {
+                std::error_code error;
+                auto piece = path;
+                piece += ".wkdownload";
+                if (std::filesystem::is_regular_file(std::filesystem::symlink_status(piece, error))) {
+                    std::filesystem::remove(piece, error);
+                    if (std::filesystem::is_regular_file(std::filesystem::symlink_status(path, error)) && !std::filesystem::file_size(path, error) && !error)
+                        std::filesystem::remove(path, error);
+                }
+            }
         }
         fItems.push_back(std::move(item));
     }
@@ -189,8 +201,13 @@ void Downloads::track(WebKitDownload* download, bool isPrivate, bool isTor)
         bool cancelled = item->cancelled || g_error_matches(error, WEBKIT_DOWNLOAD_ERROR, WEBKIT_DOWNLOAD_ERROR_CANCELLED_BY_USER);
         item->record.state = cancelled ? State::Cancelled : State::Failed;
         item->record.error = cancelled ? std::string() : std::string(error && error->message ? error->message : "The download failed");
-        if (!cancelled)
+        if (!cancelled) {
             g_message("Summit: download %s failed: %s", item->record.url.c_str(), item->record.error.c_str());
+            // Once some of it has arrived only the disk or the connection can
+            // fail, and the network library's words for that are its own (#777).
+            if (item->record.received && !g_error_matches(error, WEBKIT_DOWNLOAD_ERROR, WEBKIT_DOWNLOAD_ERROR_DESTINATION))
+                item->record.error = "Connection lost";
+        }
         // The partial file is no use without a way to continue it.
         if (!item->record.path.empty()) {
             std::error_code ignored;

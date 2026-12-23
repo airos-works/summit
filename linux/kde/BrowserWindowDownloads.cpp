@@ -13,6 +13,7 @@
 #include <QProgressBar>
 #include <QPushButton>
 #include <QScrollArea>
+#include <QStyle>
 #include <QTimer>
 #include <QToolBar>
 #include <QToolButton>
@@ -48,8 +49,16 @@ std::string Shape(const Downloads& downloads)
 {
     std::string shape;
     for (auto& item : downloads.items())
-        shape += std::to_string(item->id) + ':' + std::to_string(static_cast<int>(item->record.state)) + ' ';
+        shape += std::to_string(item->id) + ':' + std::to_string(static_cast<int>(item->record.state)) + item->record.filename + '\n';
     return shape;
+}
+
+// A long reason must not push the row's buttons out of the list.
+void SetStatus(QLabel* label, const QString& text)
+{
+    const QString shown = label->fontMetrics().elidedText(text, Qt::ElideRight, 300);
+    label->setText(shown);
+    label->setToolTip(shown == text ? QString() : text);
 }
 
 void SetProgress(QProgressBar* progress, double fraction)
@@ -129,11 +138,13 @@ private:
 
 // What a row's button does runs after its click: it can change the list,
 // which makes the rows, and so the button, again.
-QToolButton* RowButton(const char* icon, const QString& tooltip, QWidget* parent, std::function<void()> run)
+// standard: its picture where the icon theme has none (a desktop without one).
+QToolButton* RowButton(const char* icon, QStyle::StandardPixmap standard, const QString& tooltip, QWidget* parent, std::function<void()> run)
 {
     auto* button = new QToolButton(parent);
-    button->setIcon(QIcon::fromTheme(QLatin1String(icon)));
+    button->setIcon(QIcon::fromTheme(QLatin1String(icon), button->style()->standardIcon(standard)));
     button->setToolTip(tooltip);
+    button->setAccessibleName(tooltip);
     button->setAutoRaise(true);
     QObject::connect(button, &QToolButton::clicked, qApp, [run = std::move(run)] {
         QMetaObject::invokeMethod(qApp, [run] { run(); }, Qt::QueuedConnection);
@@ -241,7 +252,7 @@ void BrowserWindow::fillDownloads()
             if (!item)
                 continue;
             if (auto* status = row->findChild<QLabel*>(QStringLiteral("status")))
-                status->setText(qt(downloads.statusText(*item)));
+                SetStatus(status, qt(downloads.statusText(*item)));
             if (auto* progress = row->findChild<QProgressBar*>(QStringLiteral("progress")))
                 SetProgress(progress, downloads.fraction(*item));
         }
@@ -283,24 +294,25 @@ void BrowserWindow::fillDownloads()
             SetProgress(progress, downloads.fraction(item));
             text->addWidget(progress);
         }
-        auto* status = new QLabel(qt(downloads.statusText(item)), row);
+        auto* status = new QLabel(row);
         status->setObjectName(QStringLiteral("status"));
         QFont small = status->font();
         small.setPointSizeF(small.pointSizeF() * 0.9);
         status->setFont(small);
+        SetStatus(status, qt(downloads.statusText(item)));
         status->setForegroundRole(QPalette::PlaceholderText);
         text->addWidget(status);
         line->addLayout(text, 1);
         switch (item.record.state) {
         case State::Active:
-            line->addWidget(RowButton("dialog-cancel", QStringLiteral("Cancel"), row, [id] { browser().downloads().cancel(id); }));
+            line->addWidget(RowButton("dialog-cancel", QStyle::SP_DialogCancelButton, QStringLiteral("Cancel"), row, [id] { browser().downloads().cancel(id); }));
             break;
         case State::Succeeded:
-            line->addWidget(RowButton("document-open-folder", QStringLiteral("Show in Folder"), row, [id] { browser().downloads().show(id); }));
+            line->addWidget(RowButton("document-open-folder", QStyle::SP_DirOpenIcon, QStringLiteral("Show in Folder"), row, [id] { browser().downloads().show(id); }));
             break;
         default:
-            line->addWidget(RowButton("view-refresh", QStringLiteral("Try Again"), row, [id] { browser().downloads().retry(id); }));
-            line->addWidget(RowButton("edit-clear-history", QStringLiteral("Remove from List"), row, [id] { browser().downloads().remove(id); }));
+            line->addWidget(RowButton("view-refresh", QStyle::SP_BrowserReload, QStringLiteral("Try Again"), row, [id] { browser().downloads().retry(id); }));
+            line->addWidget(RowButton("edit-clear-history", QStyle::SP_LineEditClearButton, QStringLiteral("Remove from List"), row, [id] { browser().downloads().remove(id); }));
             break;
         }
         rows->insertWidget(index++, row);

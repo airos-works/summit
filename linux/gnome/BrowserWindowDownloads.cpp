@@ -181,6 +181,9 @@ void BrowserWindow::fillDownloads()
             index = 0;
             for (auto& item : downloads.items()) {
                 auto* row = gtk_list_box_get_row_at_index(GTK_LIST_BOX(fDownloadsList), static_cast<int>(index++));
+                // Its name is known once the server has answered.
+                if (auto* title = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(row), "summit-title")); title && !item->record.filename.empty())
+                    gtk_label_set_text(GTK_LABEL(title), item->record.filename.c_str());
                 if (auto* status = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(row), "summit-status")))
                     gtk_label_set_text(GTK_LABEL(status), downloads.statusText(*item).c_str());
                 if (auto* progress = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(row), "summit-progress"))) {
@@ -221,6 +224,7 @@ void BrowserWindow::fillDownloads()
         gtk_label_set_ellipsize(GTK_LABEL(title), PANGO_ELLIPSIZE_MIDDLE);
         gtk_label_set_max_width_chars(GTK_LABEL(title), 36);
         gtk_box_append(GTK_BOX(text), title);
+        g_object_set_data(G_OBJECT(row), "summit-title", title);
         if (item.record.state == State::Active) {
             auto* progress = gtk_progress_bar_new();
             double fraction = downloads.fraction(item);

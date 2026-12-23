@@ -2285,6 +2285,14 @@ file or show it in the file manager. The list is kept in
 `~/.local/share/summit/downloads.json` in air/OS's format, without private
 windows' downloads. The engine cannot continue a download of an earlier run,
 so one that Summit's quitting cut off comes back as failed, to be tried again.
+One that breaks off by itself is failed too, with the amount that arrived and
+Try Again (#777), and leaves no file: while it runs the file's name belongs to
+an empty file beside the piece (`NAME.wkdownload`), and both go when it fails,
+when Summit quits or crashes, or at the next start if the whole computer went
+down. An answer without a length and without chunks cannot be told from a
+complete one. Over HTTP/2 this needs Summit's libsoup
+(`tools/android/cerbero-recipes/libsoup/0008-http2-broken-body-error.patch`):
+without it a broken answer never ended, for pages and `fetch()` as well.
 
 As on air/OS (#436): a page's second download without a click or key press in
 between (a typed address counts as one) waits for "SITE wants to download
