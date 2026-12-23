@@ -31,8 +31,6 @@ class MemorySaver(private val browser: Browser, private val handler: Handler, co
     var audibleUntil = 0L
     var unloaded = 0L
     var reopened = 0L
-    /** The person typed in a form of the page: asked before, until the page changes. */
-    var editedUrl: String? = null
   }
 
   fun start() {
@@ -106,9 +104,10 @@ class MemorySaver(private val browser: Browser, private val handler: Handler, co
       if (tab.playingAudio) use.audibleUntil = now
       tabs.put(JSONObject().put("id", tab.id).put("url", tab.url).put("lastUsed", tab.lastShown)
         .put("shown", tab === browser.selected || tab === browser.preview).put("audible", tab.playingAudio)
+        .put("capturing", tab.page?.let { EnergyNative.capturing(it.engineHandle) } == true).put("post", tab.postPage)
         .put("discardable", tab.autoDiscardable).put("offTheRecord", tab.visit != null)
-        .put("busy", tab.crashed || tab.loading || browser.findMatches != null && tab === browser.selected)
-        .put("editedForm", use.editedUrl != null && use.editedUrl == tab.url).put("pinned", tab.pinned)
+        .put("busy", tab.crashed || tab.loading || tab.readerActive || tab.failedLoad.isNotEmpty() || tab.extensionPage)
+        .put("editedForm", tab.formKeptUntil > now).put("pinned", tab.pinned)
         // An engine that does not say which process shows a page: they count alike, and the longest unused goes first.
         .put("memory", reading.byProcess[process]?.div(sharing[process] ?: 1) ?: even)
         .put("audibleUntil", use.audibleUntil).put("reopened", use.reopened).put("switches", use.shown.size))
@@ -120,20 +119,40 @@ class MemorySaver(private val browser: Browser, private val handler: Handler, co
     for (i in 0 until ids.length()) live.firstOrNull { it.id == ids.getLong(i) }?.let { unload(it) }
   }
 
-  /** Unless the person typed something in it. A page that does not answer stays, too. */
-  fun unload(tab: Tab) {
+  /**
+   * Unless the person typed something in it, which is asked in a world of its own. A page that does not answer stays,
+   * too, or goes after [patience] ms.
+   */
+  fun unload(tab: Tab, patience: Long = 0) {
     val page = tab.page ?: return
-    val url = tab.url
-    page.evaluateJavascript(SummitCore.editedFormScript()) { answer ->
-      handler.post {
-        if (tab.page !== page || tab === browser.selected || tab === browser.preview) return@post
-        if (answer == "true") tab.use.editedUrl = url
-        else if (browser.discard(tab)) {
-          tab.use.unloaded = SystemClock.uptimeMillis()
-          browser.pagesUnloaded()
-        }
+    if (tab.askedToUnload) return
+    tab.askedToUnload = true
+    tab.formKeptUntil = SystemClock.uptimeMillis() + EnergySaver.NO_ANSWER_MS
+    var open = true
+    fun answered(edited: Boolean) {
+      if (!open || tab.page !== page) return
+      open = false
+      tab.askedToUnload = false
+      tab.formKeptUntil = if (edited) SystemClock.uptimeMillis() + EnergySaver.FORM_KEPT_MS else 0
+      if (edited) {
+        Log.i(TAG, "kept tab ${tab.id}, which has a changed form")
+        // Another page may have to go instead.
+        browser.scheduleBudgetCheck()
+      } else if (tab !== browser.selected && tab !== browser.preview && browser.discard(tab)) {
+        tab.use.unloaded = SystemClock.uptimeMillis()
+        browser.pagesUnloaded()
       }
     }
+    page.evaluateJavascriptInWorld("summit-energy-saver", SummitCore.editedFormScript()) { answer ->
+      handler.post { answered(answer == "true") }
+    }
+    handler.postDelayed({
+      if (patience > 0) answered(false)
+      else if (open && tab.page === page) {
+        open = false
+        tab.askedToUnload = false
+      }
+    }, if (patience > 0) patience else EnergySaver.NO_ANSWER_MS)
   }
 
   companion object {

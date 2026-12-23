@@ -57,6 +57,20 @@ class TabMemoryTest {
     assertEquals(2, publications)
   }
 
+  @Test fun aChangedFormStaysAndAnotherPageGoes() {
+    val live = tabs(4)
+    val asked = mutableListOf<Long>()
+    fun check(now: Long) = enforcePageBudget(live, live.last(), 3, now, {}) { asked += it.id; it.askedToUnload = true; true }
+    assertNull(check(40000))
+    // While the oldest page is asked, no other has to go.
+    assertNull(check(40001))
+    assertEquals(listOf(0L), asked)
+    live[0].askedToUnload = false
+    live[0].formKeptUntil = 100000
+    assertNull(check(40002))
+    assertEquals(listOf(0L, 1L), asked)
+  }
+
   @Test fun fiftyPreviewsStayWithinBudgetAndDiscardKeepsTheLastPicture() {
     val visible = mutableSetOf<Int>()
     val pictures = TabPictures<Int>(4 * 1024 * 1024) { visible.remove(it) }

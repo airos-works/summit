@@ -968,8 +968,10 @@ the mode and on the device's RAM. Once a minute, while Summit is in front and
 has more than one page, `MemorySaver.kt` adds up its processes' memory off
 the main thread. Summit's own use and Android's shortage (`availMem` against
 twice the threshold) both count, and the heaviest pages go first. A page with
-a form the person typed in, or that plays sound, stays; so it does when Android
-says that memory is low while Summit is in front (`Browser.onTrimMemory`).
+a form the person typed in, or that plays sound or records, stays; so it does
+when Android says that memory is low while Summit is in front
+(`Browser.onTrimMemory`), and when more pages are open than the device keeps
+(`maxLivePages`, `enforcePageBudget`): then another page goes.
 
 ### Dark Pages (#739)
 

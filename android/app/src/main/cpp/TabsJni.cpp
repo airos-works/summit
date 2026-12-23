@@ -177,6 +177,8 @@ CORE_JNI(jstring, memorySaverTabs)(JNIEnv* env, jclass, jstring list, jlong now,
         tab.tab.lastUsed = entry.value("lastUsed", int64_t {});
         tab.tab.shown = entry.value("shown", false);
         tab.tab.audible = entry.value("audible", false);
+        tab.tab.capturing = entry.value("capturing", false);
+        tab.tab.postPage = entry.value("post", false);
         tab.tab.discardable = entry.value("discardable", true);
         tab.tab.offTheRecord = entry.value("offTheRecord", false);
         tab.tab.busy = entry.value("busy", false);

@@ -1568,7 +1568,7 @@ class Browser private constructor(private val appContext: Context) {
     val answer = address?.let { SummitCore.sitePermission("autoplay", "${it.scheme}://${it.encodedAuthority?.substringAfterLast('@')}") }.orEmpty()
     return when (answer.takeUnless { it == "allow" && (tab.private || tab.visit != null) }.orEmpty().ifEmpty { SummitCore.setting("autoplay") }) {
       "allow" -> WebSettings.AUTOPLAY_ALLOW
-      "block" -> WebSettings.AUTOPLAY_DENY
+      "block", "deny" -> WebSettings.AUTOPLAY_DENY
       else -> WebSettings.AUTOPLAY_ALLOW_WITHOUT_SOUND
     }
   }
@@ -1835,7 +1835,7 @@ class Browser private constructor(private val appContext: Context) {
   private val budgetCheck = object : Runnable {
     override fun run() {
       val next = enforcePageBudget(tabs.filter { it.live }, selected, maxLivePages, SystemClock.uptimeMillis(),
-        ::scheduleTabSync, ::discard)
+        onChanged = {}) { if (capturing(it)) false else { memorySaver.unload(it, patience = 3_000); true } }
       if (next != null) handler.postAtTime(this, next)
     }
   }
@@ -1860,9 +1860,15 @@ class Browser private constructor(private val appContext: Context) {
     discardTabs(tabs.toList(), if (keepSelected) selected else null, onChanged = ::scheduleTabSync, discard = ::discard)
   }
 
-  /** Release a silent page, keeping its history, title and picture. The caller publishes the change. */
+  /** The page uses the camera, the microphone or the screen. */
+  private fun capturing(tab: Tab) = tab.page?.let { EnergyNative.capturing(it.engineHandle) } == true
+
+  /**
+   * Release a page that neither plays sound nor records, keeping its history, title and picture. The caller publishes
+   * the change.
+   */
   fun discard(tab: Tab): Boolean {
-    if (!tab.live || tab.playingAudio || (preview != null && tab === selected)) return false
+    if (!tab.live || tab.playingAudio || capturing(tab) || (preview != null && tab === selected)) return false
     if (view?.page === tab.page) view?.setPage(null)
     destroyPage(tab, keepState = true)
     return true
@@ -1887,6 +1893,8 @@ class Browser private constructor(private val appContext: Context) {
     tab.stoppedRequests = 0
     if (keepState) tab.state = tab.pageState()
     tab.page = null
+    tab.askedToUnload = false
+    tab.formKeptUntil = 0
     tab.playingAudio = false
     tab.loading = false
     page.destroy()
