@@ -1591,7 +1591,9 @@ data.
   profile's name on its colour in the header bar or toolbar.
 - **Preferences.** Preferences › General › Profiles lists the profiles with
   Open and Delete…. Deleting moves the profile's folders to the Trash, after a
-  confirmation. A profile can't be deleted while it is running, nor can the
+  confirmation, and removes the key of its sync file from the keyring (#826):
+  a profile taken out of the Trash asks for the sync password again. Saved
+  passwords and passkeys are shared by all profiles and stay. A profile can't be deleted while it is running, nor can the
   default profile or the window's own.
 
 ## Safe Mode

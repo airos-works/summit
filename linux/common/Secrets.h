@@ -79,6 +79,9 @@ bool WriteSyncLogins(const std::vector<sync::Login>& expected, const std::vector
 // unlocked). False without a Secret Service, when the keyring stays locked
 // or the key is gone.
 bool ProtectSyncKeys(const std::string& profile, bool seal, std::string_view in, std::string& out);
+// The key goes with its profile (#826), in the background. A profile that is
+// restored from the Trash asks for the sync password again.
+void ForgetSyncKey(const std::string& profile);
 
 // Passkey records (Passkeys.h; the engine's authenticator keeps them here,
 // as air/OS's keeps them in its key store): one keyring item each, by

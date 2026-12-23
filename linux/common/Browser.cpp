@@ -3027,6 +3027,7 @@ std::string Browser::deleteProfile(const std::string& id)
     }, error);
     if (!error.empty())
         return error;
+    ForgetSyncKey(summit::BrowserProfiles::Directory(XdgDirectory(g_get_user_config_dir()), id).string());
     // Its folders to the Trash; deleted where there is no Trash.
     for (const char* base : { g_get_user_config_dir(), g_get_user_data_dir(), g_get_user_cache_dir() }) {
         const auto directory = summit::BrowserProfiles::Directory(XdgDirectory(base), id);

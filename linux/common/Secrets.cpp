@@ -384,6 +384,20 @@ bool ProtectSyncKeys(const std::string& profile, bool seal, std::string_view in,
     }
 }
 
+void ForgetSyncKey(const std::string& profile)
+{
+    if (!SecretsAvailable())
+        return;
+    std::thread([profile] {
+        g_autoptr(GHashTable) attributes = g_hash_table_new_full(g_str_hash, g_str_equal, nullptr, g_free);
+        g_hash_table_insert(attributes, const_cast<char*>("profile"), g_strdup(profile.c_str()));
+        g_autoptr(GError) error = nullptr;
+        library().clear(&kSyncSchema, attributes, nullptr, &error); // FALSE without an error: it had none
+        if (error)
+            g_message("Summit: the sync key of a deleted profile stays in the keyring: %s", error->message);
+    }).detach();
+}
+
 bool ReadSyncLogins(std::vector<sync::Login>& out)
 {
     std::lock_guard lock(gFormMutex);
