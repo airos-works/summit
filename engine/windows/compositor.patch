@@ -1,0 +1,295 @@
+diff --git a/Source/WebCore/platform/graphics/egl/GLContext.cpp b/Source/WebCore/platform/graphics/egl/GLContext.cpp
+index 391bb15895..b76bf78eb3 100644
+--- a/Source/WebCore/platform/graphics/egl/GLContext.cpp
++++ b/Source/WebCore/platform/graphics/egl/GLContext.cpp
+@@ -172,5 +172,13 @@ std::unique_ptr<GLContext> GLContext::createWindowContext(GLDisplay& display, Ta
+         // would work for pointers, and static_cast for numeric types only; so use a plain
+         // C cast expression which works in all possible cases.
++#if USE(SUMMIT) && PLATFORM(WIN)
++        // Direct3D's first row is the top one. Without this ANGLE draws each
++        // frame to a texture and then once more, turned over, to the window:
++        // the page's compositor (WCScene) draws it that way round itself.
++        static constexpr std::array<EGLint, 3> attributes { EGL_SURFACE_ORIENTATION_ANGLE, EGL_SURFACE_ORIENTATION_INVERT_Y_ANGLE, EGL_NONE };
++        surface = eglCreateWindowSurface(eglDisplay, config, (EGLNativeWindowType) window, attributes.data());
++#else
+         surface = eglCreateWindowSurface(eglDisplay, config, (EGLNativeWindowType) window, nullptr);
++#endif
+     }
+ 
+diff --git a/Source/WebCore/platform/graphics/texmap/TextureMapperSparseBackingStore.cpp b/Source/WebCore/platform/graphics/texmap/TextureMapperSparseBackingStore.cpp
+index ea858cb4d1..0e8a3a1688 100644
+--- a/Source/WebCore/platform/graphics/texmap/TextureMapperSparseBackingStore.cpp
++++ b/Source/WebCore/platform/graphics/texmap/TextureMapperSparseBackingStore.cpp
+@@ -33,7 +33,48 @@
+ #include "IntRect.h"
+ #include "TextureMapper.h"
++#if USE(SUMMIT) && USE(SKIA)
++#include "BitmapTexture.h"
++#include "NativeImage.h"
++#include "Region.h"
++#include "TextureMapperLayer.h"
++WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_BEGIN
++#include <skia/core/SkImage.h>
++#include <skia/core/SkPixmap.h>
++WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_END
++#endif
+ 
+ namespace WebCore {
+ 
++#if USE(SUMMIT) && USE(SKIA)
++// What a picture holds: nothing at all, no transparent pixel, or some of both,
++// which nearly always shows in the first rows.
++enum class TileContents : uint8_t { Blank, Opaque, Mixed };
++
++static TileContents contentsOf(const NativeImage& image)
++{
++    if (!image.hasAlpha())
++        return TileContents::Opaque;
++    SkPixmap pixels;
++    auto platformImage = image.platformImage();
++    auto colorType = platformImage ? platformImage->colorType() : kUnknown_SkColorType;
++    if ((colorType != kBGRA_8888_SkColorType && colorType != kRGBA_8888_SkColorType) || !platformImage->peekPixels(&pixels))
++        return TileContents::Mixed;
++    bool blank = true;
++    bool opaque = true;
++    for (int y = 0; y < pixels.height() && (blank || opaque); ++y) {
++        auto row = unsafeMakeSpan(static_cast<const uint32_t*>(pixels.addr(0, y)), pixels.width());
++        uint32_t any = 0;
++        uint32_t all = 0xffffffff;
++        for (auto pixel : row) {
++            any |= pixel;
++            all &= pixel;
++        }
++        blank = blank && !any;
++        opaque = opaque && (all >> 24) == 0xff;
++    }
++    return blank ? TileContents::Blank : opaque ? TileContents::Opaque : TileContents::Mixed;
++}
++#endif
++
+ WTF_MAKE_TZONE_ALLOCATED_IMPL(TextureMapperSparseBackingStore);
+ 
+@@ -44,7 +85,13 @@ void TextureMapperSparseBackingStore::setSize(const IntSize& size)
+     m_size = size;
+     m_tiles.clear();
++#if USE(SUMMIT)
++    m_opaqueTiles.clear();
++#endif
+ }
+ 
+ TransformationMatrix TextureMapperSparseBackingStore::adjustedTransformForRect(const FloatRect& targetRect)
++#if USE(SUMMIT)
++    const
++#endif
+ {
+     return TransformationMatrix::rectToRect({ { }, m_size }, targetRect);
+@@ -55,6 +102,33 @@ void TextureMapperSparseBackingStore::paintToTextureMapper(TextureMapper& textur
+     IntRect rect = { { }, m_size };
+     TransformationMatrix adjustedTransform = transform * adjustedTransformForRect(targetRect);
++#if USE(SUMMIT)
++    FloatRect clip = textureMapper.clipBounds();
++    // Where a perspective transform puts a rectangle is not a rectangle.
++    const bool cullsTiles = adjustedTransform.isAffine();
++    for (auto& [index, tile] : m_tiles) {
++        RefPtr texture = tile->texture();
++        if (!texture)
++            continue;
++        if (cullsTiles) {
++            // Outside of the window, or under something opaque that is
++            // painted later, such as a playing video.
++            auto drawn = intersection(adjustedTransform.mapRect(tile->rect()), clip);
++            if (drawn.isEmpty())
++                continue;
++            if (TextureMapperLayer::isOccludedHaiku(drawn)) {
++                TextureMapper::noteCulledHaiku(drawn);
++                continue;
++            }
++        }
++        auto edges = allTileEdgesExposed(rect, tile->rect()) ? TextureMapper::AllEdgesExposed::Yes : TextureMapper::AllEdgesExposed::No;
++        if (m_opaqueTiles.contains(index) && texture->size() == texture->allocatedSize() && !texture->filterOperation())
++            textureMapper.drawTexture(texture->id(), texture->colorConvertFlags(), tile->rect(), adjustedTransform, opacity, edges);
++        else
++            textureMapper.drawTexture(*texture, tile->rect(), adjustedTransform, opacity, edges);
++    }
++#else
+     for (auto& iterator : m_tiles)
+         iterator.value->paint(textureMapper, adjustedTransform, opacity, allTileEdgesExposed(rect, iterator.value->rect()));
++#endif
+ }
+ 
+@@ -78,4 +152,32 @@ void TextureMapperSparseBackingStore::updateContents(const TileIndex& index, Nat
+         return makeUnique<TextureMapperTile>(dirtyRect);
+     });
++#if USE(SUMMIT) && USE(SKIA)
++    // Pages lay whole-window layers over each other that hold a few buttons.
++    // A tile with nothing in it has no texture: that is 1 MB less for each,
++    // and nothing to blend. YouTube's full screen has three such layers.
++    auto& tile = *addResult.iterator->value;
++    auto tileRect = enclosingIntRect(tile.rect());
++    const bool isWholeTile = dirtyRect == tileRect;
++    if (isWholeTile || !tile.texture() || m_opaqueTiles.contains(index)) {
++        auto contents = contentsOf(image);
++        if (contents == TileContents::Blank && (isWholeTile || !tile.texture())) {
++            m_opaqueTiles.remove(index);
++            tile.setTexture(nullptr);
++            return;
++        }
++        if (contents != TileContents::Opaque)
++            m_opaqueTiles.remove(index);
++        else if (isWholeTile)
++            m_opaqueTiles.add(index);
++    }
++    if (!isWholeTile && !tile.texture()) {
++        // Only a part is painted now; the rest of the tile is still empty.
++        Ref texture = BitmapTexture::create(tileRect.size(), { BitmapTexture::Flags::SupportsAlpha });
++        auto bytesPerRow = static_cast<size_t>(tileRect.width()) * 4;
++        Vector<uint8_t> nothing(FillWith { }, bytesPerRow * tileRect.height(), 0);
++        texture->updateContents(nothing.span().data(), { { }, tileRect.size() }, { }, bytesPerRow, PixelFormat::BGRA8);
++        tile.setTexture(texture.ptr());
++    }
++#endif
+     addResult.iterator->value->updateContents(image, dirtyRect);
+ }
+@@ -84,5 +186,48 @@ void TextureMapperSparseBackingStore::removeTile(const TileIndex& index)
+ {
+     m_tiles.remove(index);
++#if USE(SUMMIT)
++    m_opaqueTiles.remove(index);
++#endif
++}
++
++#if USE(SUMMIT)
++void TextureMapperSparseBackingStore::appendOpaqueRectsHaiku(const FloatRect& targetRect, const TransformationMatrix& transform, Vector<FloatRect>& rects) const
++{
++    if (m_opaqueTiles.isEmpty() || m_size.isZero())
++        return;
++    auto adjustedTransform = transform * adjustedTransformForRect(targetRect);
++    if (!adjustedTransform.isAffine() || adjustedTransform.b() || adjustedTransform.c())
++        return;
++    for (auto& index : m_opaqueTiles) {
++        if (auto* tile = m_tiles.get(index))
++            rects.append(adjustedTransform.mapRect(tile->rect()));
++    }
++}
++
++bool TextureMapperSparseBackingStore::coversOpaquelyHaiku(TextureMapper& textureMapper, const FloatRect& targetRect, const TransformationMatrix& transform, float opacity) const
++{
++    if (opacity < 1)
++        return false;
++    Vector<FloatRect> rects;
++    appendOpaqueRectsHaiku(targetRect, transform, rects);
++    if (rects.isEmpty())
++        return false;
++    // The pixels whose centers a rectangle holds: tiles side by side share
++    // their edge.
++    auto pixels = [](const FloatRect& rect) {
++        int left = std::round(rect.x());
++        int top = std::round(rect.y());
++        return IntRect(left, top, std::max<int>(0, std::round(rect.maxX()) - left), std::max<int>(0, std::round(rect.maxY()) - top));
++    };
++    Region uncovered(pixels(intersection(FloatRect(textureMapper.clipBounds()), transform.mapRect(targetRect))));
++    for (auto& rect : rects) {
++        if (uncovered.isEmpty())
++            break;
++        if (auto tilePixels = pixels(rect); !tilePixels.isEmpty())
++            uncovered.subtract(tilePixels);
++    }
++    return uncovered.isEmpty();
+ }
++#endif
+ 
+ } // namespace WebCore
+diff --git a/Source/WebCore/platform/graphics/texmap/TextureMapperSparseBackingStore.h b/Source/WebCore/platform/graphics/texmap/TextureMapperSparseBackingStore.h
+index 561363427b..faa37b3bdd 100644
+--- a/Source/WebCore/platform/graphics/texmap/TextureMapperSparseBackingStore.h
++++ b/Source/WebCore/platform/graphics/texmap/TextureMapperSparseBackingStore.h
+@@ -34,4 +34,7 @@
+ #include "TextureMapperTile.h"
+ #include <wtf/HashMap.h>
++#if USE(SUMMIT)
++#include <wtf/HashSet.h>
++#endif
+ #include <wtf/TZoneMalloc.h>
+ 
+@@ -49,10 +52,21 @@ public:
+     WEBCORE_EXPORT void updateContents(const TileIndex&, NativeImage&, const IntRect& dirtyRect);
+     WEBCORE_EXPORT void removeTile(const TileIndex&);
++#if USE(SUMMIT)
++    bool coversOpaquelyHaiku(TextureMapper&, const FloatRect&, const TransformationMatrix&, float) const override;
++    void appendOpaqueRectsHaiku(const FloatRect&, const TransformationMatrix&, Vector<FloatRect>&) const override;
++#endif
+ 
+ private:
++#if USE(SUMMIT)
++    TransformationMatrix adjustedTransformForRect(const FloatRect&) const;
++#else
+     TransformationMatrix adjustedTransformForRect(const FloatRect&);
++#endif
+ 
+     IntSize m_size;
+     HashMap<TileIndex, std::unique_ptr<TextureMapperTile>> m_tiles;
++#if USE(SUMMIT)
++    HashSet<TileIndex> m_opaqueTiles;
++#endif
+ };
+ 
+diff --git a/Source/WebKit/GPUProcess/graphics/wc/RemoteWCLayerTreeHost.cpp b/Source/WebKit/GPUProcess/graphics/wc/RemoteWCLayerTreeHost.cpp
+index b1cf63d841..ed58e3ed23 100644
+--- a/Source/WebKit/GPUProcess/graphics/wc/RemoteWCLayerTreeHost.cpp
++++ b/Source/WebKit/GPUProcess/graphics/wc/RemoteWCLayerTreeHost.cpp
+@@ -34,4 +34,7 @@
+ #include "RemoteWCLayerTreeHostMessages.h"
+ #include "StreamConnectionWorkQueue.h"
++#if USE(SUMMIT) && PLATFORM(WIN)
++#include "VideoLayerWin.h"
++#endif
+ #include "WCScene.h"
+ #include "WCUpdateInfo.h"
+@@ -85,4 +88,8 @@ RemoteWCLayerTreeHost::~RemoteWCLayerTreeHost()
+         scene = nullptr;
+         // sceneContextHolder can be destroyed on the StreamWorkQueue thread because it hasOneRef.
++#if USE(SUMMIT) && PLATFORM(WIN)
++        sceneContextHolder = nullptr;
++        WebCore::releaseCompositorMemoryWin();
++#endif
+     });
+ }
+diff --git a/Source/WebKit/GPUProcess/graphics/wc/WCScene.cpp b/Source/WebKit/GPUProcess/graphics/wc/WCScene.cpp
+index 780cbfa68f..7e71a376aa 100644
+--- a/Source/WebKit/GPUProcess/graphics/wc/WCScene.cpp
++++ b/Source/WebKit/GPUProcess/graphics/wc/WCScene.cpp
+@@ -401,5 +401,10 @@ std::optional<UpdateInfo> WCScene::update(WCUpdateInfo&& update)
+         glViewport(0, 0, update.viewport.width(), update.viewport.height());
+ 
++#if USE(SUMMIT) && PLATFORM(WIN)
++    // The window's surface is upside down (GLContext::createWindowContext()).
++    m_textureMapper->beginPainting(surface ? WebCore::TextureMapper::FlipY::No : WebCore::TextureMapper::FlipY::Yes, surface);
++#else
+     m_textureMapper->beginPainting(WebCore::TextureMapper::FlipY::No, surface);
++#endif
+     rootLayer->paint(*m_textureMapper);
+     if (showFPS)
+diff --git a/Source/WebKit/GPUProcess/graphics/wc/WCSceneContext.cpp b/Source/WebKit/GPUProcess/graphics/wc/WCSceneContext.cpp
+index c93e34087d..2f1d5fd0b0 100644
+--- a/Source/WebKit/GPUProcess/graphics/wc/WCSceneContext.cpp
++++ b/Source/WebKit/GPUProcess/graphics/wc/WCSceneContext.cpp
+@@ -33,4 +33,7 @@
+ #include <WebCore/TextureMapper.h>
+ #include <wtf/TZoneMallocInlines.h>
++#if USE(SUMMIT) && PLATFORM(WIN)
++#include <EGL/egl.h>
++#endif
+ 
+ namespace WebKit {
+@@ -54,4 +57,11 @@ bool WCSceneContext::makeContextCurrent()
+ std::unique_ptr<WebCore::TextureMapper> WCSceneContext::createTextureMapper()
+ {
++#if USE(SUMMIT) && PLATFORM(WIN)
++    // The page already draws once per refresh, and the desktop shows whole
++    // frames. Waiting for a refresh here as well made any frame the GPU had
++    // not finished yet take two of them (30 fps on a 4K screen), and held up
++    // the thread that WebGL shares.
++    eglSwapInterval(eglGetCurrentDisplay(), 0);
++#endif
+     return WebCore::TextureMapper::create();
+ }
