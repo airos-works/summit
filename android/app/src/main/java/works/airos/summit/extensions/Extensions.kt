@@ -959,10 +959,14 @@ class Extensions(private val context: Context, private val browser: Browser) {
     if (ready) ExtensionsNative.attachPrivateSession(sessionHandle)
   }
 
-  /** A session that shows no tab, the translator's: it gets what the tabs' have now, before anything loads in it. */
+  /**
+   * A session that shows no tab, the translator's: it gets what the tabs' have now, before anything loads in it. As a
+   * private one: an ordinary session's settings are also those of the whole network process (its secure DNS), and
+   * this one soon ends.
+   */
   fun quietSessionStarted(session: Long, privateTab: Boolean) {
     applyProxy(session, if (privateTab) proxyPrivate else proxyRegular, "")
-    SummitCore.applyNetworkSettings(session, privateTab, nameServers(), "", "", "")
+    SummitCore.applyNetworkSettings(session, true, false, nameServers(), "", "", "")
   }
 
   fun visitStarted(session: Long) {
@@ -1046,14 +1050,17 @@ class Extensions(private val context: Context, private val browser: Browser) {
     val normalDirect = lookup && regular && direct(proxyRegular)
     val privateDirect = lookup && privateTabs && direct(proxyPrivate)
     val zone = vpnTimeZone.update(lookup, normalDirect || privateDirect, refreshExit)
-    fun give(session: Long, privateTab: Boolean) {
+    // Secure DNS is one for the network process: the ordinary session's, a private one's while there is no ordinary one,
+    // never a container's.
+    fun give(session: Long, privateTab: Boolean, forProcess: Boolean) {
       val useZone = if (privateTab) privateDirect else normalDirect
-      if (session != 0L) SummitCore.applyNetworkSettings(session, privateTab, servers, ctLogList, roots, if (useZone) zone else "")
+      if (session != 0L) SummitCore.applyNetworkSettings(session, privateTab, forProcess, servers, ctLogList, roots,
+        if (useZone) zone else "")
     }
-    give(normalSession, false)
-    for (container in containers) give(container, false)
-    give(privateSession, true)
-    for (visit in visits) give(visit, true)
+    give(normalSession, false, true)
+    for (container in containers) give(container, false, false)
+    give(privateSession, true, normalSession == 0L)
+    for (visit in visits) give(visit, true, normalSession == 0L)
     if (watchingNetwork) return
     watchingNetwork = true
     val main = android.os.Handler(android.os.Looper.getMainLooper())

@@ -118,9 +118,12 @@ object SummitCore {
   @JvmStatic external fun secureDnsSettings(nameServersJson: String): String
   /** "" or why the settings were refused. */
   @JvmStatic external fun setSecureDnsSettings(settings: String): String
-  /** Gives a network session (WebContext's handle) the profile's network settings (secure DNS). */
-  @JvmStatic external fun applyNetworkSettings(session: Long, isPrivate: Boolean, nameServersJson: String, ctLogList: String,
-                                              roots: String, vpnZone: String): Boolean
+  /**
+   * Gives a network session (WebContext's handle) the profile's network settings. forProcess: also as those of the
+   * network process, whose secure DNS is one for all sessions.
+   */
+  @JvmStatic external fun applyNetworkSettings(session: Long, isPrivate: Boolean, forProcess: Boolean, nameServersJson: String,
+                                              ctLogList: String, roots: String, vpnZone: String): Boolean
   /**
    * What the ordinary and the private tabs' sessions have now, for Summit's own requests: the proxies as
    * ExtensionsNative.applyProxy takes them (null: not known yet, requests wait), the one without an extension, and the
