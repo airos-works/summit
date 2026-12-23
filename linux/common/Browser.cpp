@@ -541,7 +541,9 @@ void Window::closeTabs(const std::vector<uint64_t>& ids, bool clearHighlightsOnA
         if (!tab.unrecorded() && !fClosing && !fCleaning && !fBrowser->fQuitting && !tab.fUrl.empty()) {
             // Reopened in its container (#634).
             const auto before = fBrowser->fProfile.lastClosedSessionID;
-            fBrowser->recordClosed({ fBrowser->closedPage(tab) }, false, index, { tab.fContainer }, ids.size() > 1 ? &batch : nullptr);
+            auto page = fBrowser->closedPage(tab);
+            page.closedPlace = std::make_shared<const summit::ClosedPlace>(closedPlace(tab));
+            fBrowser->recordClosed({ std::move(page) }, false, index, { tab.fContainer }, ids.size() > 1 ? &batch : nullptr);
             if (fBrowser->fProfile.lastClosedSessionID != before)
                 closedSession = fBrowser->fProfile.lastClosedSessionID;
         }
@@ -2333,6 +2335,7 @@ std::string Browser::open(WPEDisplay* display)
     fExtensions->start(session(false), fDataDir / "extensions" / "storage", fDataDir / "extensions" / "catalog");
     // Last run's temporary containers go; those the session uses are made
     // again (#634). Before the session's windows.
+    loadClosedContainers();
     prepareTemporaryContainers();
     // What the last run was to clear when it quit (#328, #819).
     clearLeftOver();
@@ -3423,6 +3426,7 @@ void Browser::closeWindow(Window& window)
         for (auto& tab : window.tabs()) {
             if (!tab->unrecorded()) {
                 pages.push_back(closedPage(*tab));
+                pages.back().closedPlace = std::make_shared<const summit::ClosedPlace>(window.closedPlace(*tab));
                 containers.push_back(tab->fContainer);
             }
         }
@@ -4779,6 +4783,8 @@ std::vector<Tab*> Browser::reopen(const ClosedSession& session, Window* window)
             // In its container again (#634), unless that is gone.
             tabs.push_back(&openTab(*made, page.url, tabs.empty(), 0, closedContainer(page.closedWindowTabID), page.sessionState));
             restoreName(*tabs.back(), page);
+            if (page.closedPlace)
+                made->restorePlace(*tabs.back(), *page.closedPlace, tabs.size() - 1);
         }
         return tabs;
     }
@@ -4798,7 +4804,10 @@ std::vector<Tab*> Browser::reopen(const ClosedSession& session, Window* window)
     Tab& tab = openTab(*window, session.tabs.front().url, true, 0, closedContainer(session.id), session.tabs.front().sessionState);
     restoreName(tab, session.tabs.front());
     StripChange quiet(*window, {});
-    window->move(tab, session.index);
+    if (const auto& place = session.tabs.front().closedPlace)
+        window->restorePlace(tab, *place, session.index);
+    else
+        window->move(tab, session.index);
     // The closed tab itself for Undo Tab Change (#724): not opened twice.
     for (auto it = window->fGone.begin(); it != window->fGone.end(); ++it)
         if (it->second.closedSession == session.id) {

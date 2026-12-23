@@ -507,6 +507,17 @@ void Browser::rememberClosedContainers(bool window, const std::vector<uint32_t>&
         expireClosedTemporaryTabs();
 }
 
+void Browser::loadClosedContainers()
+{
+    const int64_t now = MonotonicSeconds();
+    for (const auto& session : fProfile.closedSessions)
+        for (const auto& tab : session.tabs)
+            if (tab.closedPlace && tab.closedPlace->container)
+                fClosedContainers[session.window ? tab.closedWindowTabID : session.id] = { tab.closedPlace->container, now };
+    // A temporary container's are gone after a quit; a crash left them (#634).
+    dropClosedTabs([this](uint32_t container, int64_t) { return isTemporaryContainer(container); });
+}
+
 uint32_t Browser::closedContainer(uint64_t key)
 {
     auto found = fClosedContainers.find(key);

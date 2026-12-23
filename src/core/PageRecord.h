@@ -1,10 +1,36 @@
 #pragma once
 #include <cstdint>
+#include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
 
 namespace summit {
+// What a closed tab was in, for Reopen Closed Tab (#818): its place among the
+// tabs is ClosedSession::index.
+struct ClosedPlace {
+    bool pinned = false;
+    // A pin's own address and name (WindowSession::pinTargets, pinTitles) and
+    // the folder of pins it was in (WindowSession::PinFolder).
+    std::string pinTarget {}, pinTitle {};
+    struct Folder {
+        std::string title, icon, color;
+        bool operator==(const Folder&) const = default;
+    };
+    std::optional<Folder> pinFolder {};
+    // The groups around it (WindowSession::TabGroup), the outermost first and
+    // its own last; empty for none. A group has no lasting number: an open one
+    // with the same title and color in the same place is the same.
+    struct Group {
+        std::string title, color;
+        bool operator==(const Group&) const = default;
+    };
+    std::vector<Group> groups {};
+    // Its container, 0 for none.
+    uint32_t container = 0;
+    bool operator==(const ClosedPlace&) const = default;
+};
 // A page in history, a tab or a bookmark (Profile).
 struct PageRecord {
     std::string url;
@@ -44,6 +70,9 @@ struct PageRecord {
     // A tab: the name and the icon the user gave it (#712, TabOrganizer.h);
     // empty for the page's own.
     std::string tabName {}, tabIcon {};
+    // A closed tab (ClosedSession): set before Profile::RecordClosedSession,
+    // which keeps it in the profile file; null for none.
+    std::shared_ptr<const ClosedPlace> closedPlace {};
     bool operator==(const PageRecord&) const = default;
 };
 constexpr size_t kMaxEarlierVisits = 60;

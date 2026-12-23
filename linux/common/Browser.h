@@ -979,6 +979,10 @@ public:
     void removePinFolder(int64_t id);
     void sessionPinFolders(summit::WindowSession&) const;
     void restorePinFolders(const summit::WindowSession&);
+    // What a closed tab was in (#818): for the profile's list, and back there
+    // when it is reopened at index.
+    summit::ClosedPlace closedPlace(const Tab&) const;
+    void restorePlace(Tab&, const summit::ClosedPlace&, size_t index);
     // Tile Group (as air/OS's): the group's first 16 tabs in one tiling.
     // Empty, or what happened instead.
     std::string tileGroup(int64_t id);
@@ -2291,6 +2295,8 @@ private:
     std::map<uint64_t, ClosedContainer> fClosedContainers;
     // After recordClosed: the newest entry's containers.
     void rememberClosedContainers(bool window, const std::vector<uint32_t>& containers);
+    // The containers of last run's closed tabs (#818), when the profile is read.
+    void loadClosedContainers();
     // A closed tab's container (by its key), taken from the list; 0 for none or one that is gone.
     uint32_t closedContainer(uint64_t key);
     // Closed tabs whose container drop says to (with when they closed) go

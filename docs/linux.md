@@ -772,7 +772,8 @@ they carry the run's random token and come from the page itself.
 - **Reopen Closed Tab** (Ctrl+Shift+T) brings back the last closed tab or
   window. The last 25 closes are kept, across restarts; tabs closed in one
   action (Close Other Tabs, a group) count as one of them, and each comes back
-  in turn (#818, `docs/browser-windows.md`).
+  in turn, pinned, in its group and its container as it was (#818,
+  `docs/browser-windows.md`).
 - **View Page Source** (Ctrl+U, also from the address field; GNOME: menu ›
   More Tools; KDE: Tools › View Page Source; and the page's context
   menu): the document as the server sent it (the main resource, not what

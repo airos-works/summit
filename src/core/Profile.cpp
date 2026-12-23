@@ -185,6 +185,75 @@ static void LimitClosedTabStates(std::vector<ClosedSession>& sessions)
             if (!KeepTabState(tab, budget)) std::string().swap(tab.sessionState);
 }
 
+// A closed tab's place within what the profile file may hold: what is too long
+// or damaged is left out. Null when nothing is left.
+static std::shared_ptr<const ClosedPlace> CheckedPlace(ClosedPlace place)
+{
+    const auto fits = [](const std::string& text, size_t most) { return text.size() <= most && text.find('\0') == std::string::npos; };
+    if (place.pinned) {
+        // A pin is in no group.
+        place.groups.clear();
+        if (!fits(place.pinTarget, 65536) || SyncAuthorizationURL(place.pinTarget)) place.pinTarget.clear();
+        if (!fits(place.pinTitle, 1024)) place.pinTitle.clear();
+        if (place.pinFolder) {
+            place.pinFolder->title = CleanTabName(place.pinFolder->title);
+            place.pinFolder->icon = CleanTabIcon(place.pinFolder->icon);
+            if (!fits(place.pinFolder->color, 16)) place.pinFolder->color.clear();
+        }
+    } else {
+        place.pinTarget.clear();
+        place.pinTitle.clear();
+        place.pinFolder.reset();
+    }
+    if (place.groups.size() > static_cast<size_t>(groups::kMaxDepth)
+        || std::any_of(place.groups.begin(), place.groups.end(), [&](const auto& group) { return !fits(group.title, 1024) || !fits(group.color, 16); }))
+        place.groups.clear();
+    if (place == ClosedPlace {}) return nullptr;
+    return std::make_shared<const ClosedPlace>(std::move(place));
+}
+
+static size_t PlaceBytes(const PageRecord& tab)
+{
+    if (!tab.closedPlace) return 0;
+    const auto& place = *tab.closedPlace;
+    size_t bytes = place.pinTarget.size() + place.pinTitle.size();
+    if (place.pinFolder) bytes += place.pinFolder->title.size() + place.pinFolder->icon.size();
+    for (const auto& group : place.groups) bytes += group.title.size();
+    return bytes;
+}
+
+static void EncodePlace(json& item, const ClosedPlace& place)
+{
+    if (place.pinned) item["pinned"] = true;
+    if (!place.pinTarget.empty()) item["pinTarget"] = place.pinTarget;
+    if (!place.pinTitle.empty()) item["pinTitle"] = place.pinTitle;
+    if (place.pinFolder) item["pinFolder"] = {{"title", place.pinFolder->title}, {"icon", place.pinFolder->icon}, {"color", place.pinFolder->color}};
+    for (const auto& group : place.groups) item["groups"].push_back({{"title", group.title}, {"color", group.color}});
+    if (place.container) item["container"] = place.container;
+}
+
+static std::shared_ptr<const ClosedPlace> DecodePlace(const json& item)
+{
+    const auto text = [](const json& from, const char* name) {
+        const auto found = from.is_object() ? from.find(name) : from.end();
+        return from.is_object() && found != from.end() && found->is_string() ? found->get<std::string>() : std::string();
+    };
+    ClosedPlace place;
+    if (auto pinned = item.find("pinned"); pinned != item.end() && pinned->is_boolean()) place.pinned = pinned->get<bool>();
+    place.pinTarget = text(item, "pinTarget");
+    place.pinTitle = text(item, "pinTitle");
+    if (auto folder = item.find("pinFolder"); folder != item.end() && folder->is_object())
+        place.pinFolder = ClosedPlace::Folder { text(*folder, "title"), text(*folder, "icon"), text(*folder, "color") };
+    if (auto around = item.find("groups"); around != item.end() && around->is_array() && around->size() <= static_cast<size_t>(groups::kMaxDepth))
+        for (const auto& group : *around) {
+            if (!group.is_object()) { place.groups.clear(); break; }
+            place.groups.push_back({ text(group, "title"), text(group, "color") });
+        }
+    if (auto container = item.find("container"); container != item.end() && container->is_number_unsigned()
+        && container->get<uint64_t>() <= UINT32_MAX) place.container = container->get<uint32_t>();
+    return CheckedPlace(std::move(place));
+}
+
 static json EncodeTabs(const std::vector<PageRecord>& tabs, size_t& budget)
 {
     json result = json::array();
@@ -193,6 +262,7 @@ static json EncodeTabs(const std::vector<PageRecord>& tabs, size_t& budget)
         if (KeepTabState(tab, budget)) item["sessionState"] = Base64(tab.sessionState);
         if (!tab.tabName.empty()) item["name"] = tab.tabName;
         if (!tab.tabIcon.empty()) item["icon"] = tab.tabIcon;
+        if (tab.closedPlace) EncodePlace(item, *tab.closedPlace);
         result.push_back(std::move(item));
     }
     return result;
@@ -430,6 +500,7 @@ Profile Profile::FromJSON(const json& j, std::string& error)
                 session.time = item.at("time").get<int64_t>();
                 session.tabs = Decode(item.at("tabs"), 512);
                 DecodeTabStates(item.at("tabs"), session.tabs);
+                for (size_t i = 0; i < session.tabs.size(); ++i) session.tabs[i].closedPlace = DecodePlace(item.at("tabs")[i]);
                 session.index = item.at("index").get<size_t>();
                 session.window = item.at("window").get<bool>();
                 if (session.id <= previous || session.id > lastSavedID || !usedIDs.insert(session.id).second || session.tabs.empty()
@@ -2438,10 +2509,11 @@ void Profile::RecordClosedSession(std::vector<PageRecord> tabs, bool window, siz
     // of URL and title text for this optional part of the profile.
     constexpr size_t textLimit = 1024 * 1024;
     size_t bytes = 0;
-    for (const auto& page : tabs) {
+    for (auto& page : tabs) {
         if (page.url.size() > 65536 || page.title.size() > 65536 || page.url.find('\0') != std::string::npos)
             return;
-        bytes += page.url.size() + page.title.size();
+        if (page.closedPlace) page.closedPlace = CheckedPlace(*page.closedPlace);
+        bytes += page.url.size() + page.title.size() + PlaceBytes(page);
     }
     if (bytes > textLimit) return;
     uint64_t together = 0;
@@ -2460,7 +2532,7 @@ void Profile::RecordClosedSession(std::vector<PageRecord> tabs, bool window, siz
         const bool same = session.batch && session.batch == current;
         if (!same && closes == mostCloses) break;
         for (const auto& tab : session.tabs)
-            bytes += tab.url.size() + tab.title.size();
+            bytes += tab.url.size() + tab.title.size() + PlaceBytes(tab);
         if (bytes > textLimit) break;
         --firstKept;
         if (!same) ++closes;
@@ -2510,7 +2582,15 @@ size_t Profile::ForgetClosedPages(const std::function<bool(const PageRecord&, in
         removed += std::erase_if(session.tabs, [&](const PageRecord& tab) { return matches(tab, session.time); });
         // A kept tab's back/forward list (#627) can hold the forgotten
         // pages too: it goes, the tab reopens at its address alone.
-        for (auto& tab : session.tabs) std::string().swap(tab.sessionState);
+        for (auto& tab : session.tabs) {
+            std::string().swap(tab.sessionState);
+            // So can the address it was pinned with (#818).
+            if (!tab.closedPlace || tab.closedPlace->pinTarget.empty() || !matches({tab.closedPlace->pinTarget, {}}, session.time)) continue;
+            auto place = *tab.closedPlace;
+            place.pinTarget.clear();
+            place.pinTitle.clear();
+            tab.closedPlace = CheckedPlace(std::move(place));
+        }
         return session.tabs.empty();
     });
     // Recently Cleaned (#633) holds closed pages too.

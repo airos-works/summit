@@ -143,6 +143,43 @@ int main()
         CHECK(mixed.Save(path, error, 0, false));
         again = Profile::Load(path, error);
         CHECK(error.empty() && again.closedSessions.size() == 5);
+        // What each tab was in comes back too, also when it was closed alone or with its window.
+        Profile placed;
+        const auto at = [](const char* url, ClosedPlace place) {
+            PageRecord page { url, "" };
+            page.closedPlace = std::make_shared<const ClosedPlace>(std::move(place));
+            return page;
+        };
+        ClosedPlace pin { true, "https://pin.example/", "Mail", ClosedPlace::Folder { "Tools", "", "blue" }, {}, 3 };
+        ClosedPlace inner { false, "", "", {}, { { "Outer", "red" }, { "", "green" } }, 0 };
+        uint64_t together = 0;
+        placed.RecordClosedSession({ at("https://p.example/now", pin) }, false, 0, &together);
+        placed.RecordClosedSession({ at("https://g.example/", inner) }, false, 5, &together);
+        placed.RecordClosedSession({ at("https://plain.example/", {}) }, false, 6, &together);
+        placed.RecordClosedSession({ at("https://alone.example/", inner) }, false, 1);
+        placed.RecordClosedSession({ at("https://w1.example/", pin), at("https://w2.example/", inner), { "https://w3.example/", "" } }, true, 0);
+        // Too deep, too long: kept without it.
+        placed.RecordClosedSession({ at("https://deep.example/", { false, "", "", {}, { { "1", "" }, { "2", "" }, { "3", "" }, { "4", "" } }, 0 }) }, false, 0);
+        placed.RecordClosedSession({ at("https://long.example/", { false, "", "", {}, { { std::string(5000, 'x'), "red" } }, 7 }) }, false, 0);
+        CHECK(!placed.closedSessions[2].tabs.front().closedPlace);
+        CHECK(placed.Save(path, error, 0, false));
+        again = Profile::Load(path, error);
+        CHECK(error.empty() && again.closedSessions.size() == 7);
+        const auto place = [&](size_t session, size_t tab) { return again.closedSessions[session].tabs[tab].closedPlace; };
+        CHECK(place(0, 0) && *place(0, 0) == pin && place(1, 0) && *place(1, 0) == inner && !place(2, 0));
+        CHECK(place(3, 0) && *place(3, 0) == inner);
+        CHECK(place(4, 0) && *place(4, 0) == pin && place(4, 1) && *place(4, 1) == inner && !place(4, 2));
+        CHECK(!place(5, 0) && place(6, 0) && place(6, 0)->groups.empty() && place(6, 0)->container == 7);
+        // Forgetting a site forgets that a tab was pinned at it.
+        again.ForgetClosedPages([](const PageRecord& page, int64_t) { return page.url.starts_with("https://pin.example/"); });
+        CHECK(again.closedSessions.size() == 7 && place(0, 0)->pinned && place(0, 0)->pinTarget.empty() && place(0, 0)->pinTitle.empty());
+        // A damaged place costs only the place.
+        auto damaged = nlohmann::json::parse(std::ifstream(path));
+        auto& broken = damaged.at("closedSessions")[1].at("tabs")[0];
+        broken["pinned"] = "yes"; broken["groups"] = { 1, nullptr }; broken["container"] = -4; broken["pinFolder"] = { 1 };
+        std::ofstream(path) << damaged;
+        again = Profile::Load(path, error);
+        CHECK(error.empty() && again.closedSessions.size() == 7 && again.closedSessions[3].tabs.front().url == "https://alone.example/" && !place(3, 0));
         // A window with more tabs than one item holds, the first part on top.
         Profile large;
         std::vector<PageRecord> tabs700;

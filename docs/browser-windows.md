@@ -177,10 +177,19 @@ are, and Reopen Closed Tab brings them back one after another, the last closed
 first; Undo brings all of them back at once. In all at most 4,096 closed tabs
 and 1 MiB of addresses and titles are kept.
 
+Each tab comes back to what it was in: pinned (with its own address and name,
+and in its folder of pins), in its group and the groups around that, and in its
+container. An open group with the same title and color in the same place is
+taken for the same group; else the group is made again. The front end sets
+`PageRecord::closedPlace` (`ClosedPlace`) before `Profile::RecordClosedSession`
+and puts the tab there when it reopens it; GNOME and KDE do.
+
 In the profile file such a close is one item, a closed window with the places
 of its tabs in `indexes` (more than 512 tabs are several items). A version of
 Summit from before reads it as a closed window. Private and Tor windows' tabs
-are never written.
+are never written. A tab's place is in its item: `pinned`, `pinTarget`,
+`pinTitle`, `pinFolder`, `groups` (outermost first) and `container`, each only
+when it has one. Versions from before ignore them.
 
 ### Back/forward lists across restarts (#627)
 
