@@ -115,9 +115,9 @@ public:
     // Before the engine goes.
     void Stop();
     // Compiling lists ahead (#599, #747): once Stop() returned, leaves in
-    // directory only what PreparedLists() needs: the groups' keys and the
-    // compiled lists, without the copy of their JSON the engine keeps in
-    // each file and does not read. False: nothing usable there.
+    // directory only what PreparedLists() needs: the groups' keys, the files'
+    // hashes and the compiled lists, without the copy of their JSON the
+    // engine keeps in each file and does not read. False: nothing usable there.
     static bool FinishPrepared(const std::filesystem::path& directory);
     // Whether the start's lists are in use (looked up, copied from
     // PreparedLists() or compiled) or none are wanted; true when the service
@@ -339,6 +339,8 @@ private:
     // A new profile: copies the platform's PreparedLists() in; false when
     // there are none.
     bool UsePrepared(std::unique_lock<std::mutex>&);
+    // Whether one of them is damaged; its group's key is cleared then.
+    bool PreparedDamaged(std::unique_lock<std::mutex>&);
     // The text of a list: the downloaded copy, else the built-in one.
     std::string ListText(const contentblocker::FilterList&) const;
     std::vector<contentblocker::FilterList> EnabledLists() const;
@@ -377,6 +379,12 @@ private:
     };
     std::map<uint64_t, Answer> fAnswers;
     std::map<std::string, Compiled> fCompiled;
+    // A new profile's prepared lists that are still to be compared with their
+    // hashes.
+    struct Prepared {
+        std::string group, key, identifier, hash;
+    };
+    std::vector<Prepared> fPrepared;
     bool fActive = false;
     std::string fActivity, fError;
     int64_t fLastCheck = 0;

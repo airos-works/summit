@@ -16,6 +16,8 @@
 //     a new profile beside STATE starts with copies of STATE's compiled lists
 //     (Windows Setup's, #599): nothing compiled, its pages wait until they are
 //     in use (ListsReady), and a compile cut short in its store is removed.
+//   summit_content_blocker_service_tests RESOURCES STATE damaged
+//     the same with a list damaged behind its header: compiled again (#802).
 // RESOURCES is resources/content-blocker; STATE a directory the test owns.
 
 #include "core/ContentBlockerService.h"
@@ -326,6 +328,7 @@ void CheckFinishPrepared(const fs::path& folder)
     Expect(!fs::exists(folder / "Store" / "ContentRuleListab.tmp") && !fs::exists(folder / "Lists") && !fs::exists(folder / "my-filters.txt"), "finish: nothing else kept");
     const auto settings = read(folder / "settings.json");
     Expect(settings.find("groups") != std::string::npos && settings.find("choices") == std::string::npos, "finish: only the groups");
+    Expect(settings.find("ContentRuleList-one") != std::string::npos, "finish: a hash for each file");
     Expect(ContentBlockerService::FinishPrepared(folder) && read(folder / "Store" / "ContentRuleList-one") == list(0, 20, 300), "finish: twice changes nothing");
     write(folder / "settings.json", "{}");
     Expect(!ContentBlockerService::FinishPrepared(folder), "finish: nothing compiled");
@@ -401,7 +404,14 @@ void CheckPrepared(Record& record, FakePlatform& platform, const fs::path& state
     std::vector<std::string> lists;
     {
         std::lock_guard lock(record.lock);
-        Expect(!record.active.empty() && Complete(record.active.back()), "prepared: every group in use when ready");
+        // The prepared profile has click to load on. Where that is not the
+        // default, its group is left out (#802).
+        auto active = record.active.empty() ? std::vector<std::string>() : record.active.back();
+        const bool embeds = contentblocker::FindList(contentblocker::kEmbedsList)->defaultOn;
+        Expect(Has(active, "summit-annoyances-network-") == embeds, "prepared: only groups with a list that is on");
+        Expect(fs::exists(profile / "Store" / "ContentRuleList-summit-annoyances-network-1") == embeds, "prepared: no file of a group left out");
+        if (!embeds) active.push_back("summit-annoyances-network-1");
+        Expect(Complete(active), "prepared: every other group in use when ready");
         if (!record.active.empty()) lists = record.active.back();
         Expect(record.compiled.empty(), "prepared: nothing compiled");
         for (const auto& list : lists)
@@ -424,12 +434,58 @@ void CheckPrepared(Record& record, FakePlatform& platform, const fs::path& state
     Expect(!record.timedOut, "prepared: no wait timed out");
     service.Stop();
 }
+
+// Prepared lists of which one is damaged behind its header: the engine would
+// not notice (#802).
+void CheckDamagedPrepared(Record& record, FakePlatform& platform, const fs::path& state)
+{
+    const fs::path prepared = state.string() + "-damaged", profile = state.string() + "-damaged-profile";
+    std::error_code code;
+    fs::remove_all(prepared, code);
+    fs::remove_all(profile, code);
+    fs::copy(state, prepared, fs::copy_options::recursive);
+    fs::create_directories(profile / "Store");
+    Expect(ContentBlockerService::FinishPrepared(prepared), "damaged: prepared");
+    const auto list = prepared / "Store" / "ContentRuleList-summit-cookies-hiding";
+    Expect(fs::exists(list) && fs::file_size(list) > 0, "damaged: the list is there");
+    {
+        std::fstream file(list, std::ios::binary | std::ios::in | std::ios::out);
+        file.seekg(-1, std::ios::end);
+        const char last = static_cast<char>(file.get());
+        file.seekp(-1, std::ios::end);
+        file.put(static_cast<char>(last ^ 0x20));
+    }
+    platform.fPrepared = prepared;
+    auto& service = ContentBlockerService::Shared();
+    service.Start(profile, contentblocker::Level::Standard);
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+    while (!service.ListsReady() && std::chrono::steady_clock::now() < until) std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    Expect(service.ListsReady(), "damaged: lists ready");
+    {
+        // Compared once pages load, and compiled while the lists are in use.
+        std::unique_lock lock(record.lock);
+        Expect(record.compiled.empty(), "damaged: nothing holds the first page up");
+        Expect(record.changed.wait_for(lock, std::chrono::seconds(30), [&] { return Has(record.compiled, "summit-cookies-hiding"); }), "damaged: noticed");
+    }
+    std::this_thread::sleep_for(std::chrono::seconds(1));
+    {
+        std::lock_guard lock(record.lock);
+        Expect(Has(record.compiled, "summit-cookies-hiding"), "damaged: compiled again");
+        Expect(!Has(record.compiled, "summit-network-"), "damaged: only its group");
+        Expect(!record.active.empty() && Has(record.active.back(), "summit-cookies-hiding") && Has(record.active.back(), "summit-network-"), "damaged: every group in use after it");
+        for (const auto& active : record.active)
+            if (!active.empty()) Expect(Has(active, "summit-cookies-hiding"), "damaged: in use meanwhile");
+    }
+    service.Stop();
+    fs::remove_all(prepared, code);
+    fs::remove_all(profile, code);
+}
 } // namespace
 
 int main(int argc, char** argv)
 {
     if (argc < 4) {
-        std::cerr << "usage: " << argv[0] << " RESOURCES STATE first|second|start-off|race|prepared\n";
+        std::cerr << "usage: " << argv[0] << " RESOURCES STATE first|second|start-off|race|prepared|damaged\n";
         return 2;
     }
     const fs::path resources = argv[1], state = argv[2];
@@ -452,6 +508,10 @@ int main(int argc, char** argv)
         CheckFinishPrepared(state.string() + "-finish");
         CheckLinkPrepared(record);
         CheckPrepared(record, fake, state);
+        return failures ? 1 : 0;
+    }
+    if (phase == "damaged") {
+        CheckDamagedPrepared(record, fake, state);
         return failures ? 1 : 0;
     }
     if (phase == "race") {

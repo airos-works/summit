@@ -54,6 +54,11 @@ Test-Runtime 0
 $shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) 'Summit.lnk'
 $appsKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Summit'
 $entry = Get-ItemProperty $appsKey
+# The package brings the content blocker's lists compiled, or Setup made them (#802).
+if (!(Test-Path "$install\app-$Version\content-blocker\Prepared\settings.json") -or
+    !(Get-ChildItem "$install\app-$Version\content-blocker\Prepared\Store" -Filter 'ContentRuleList-*')) {
+    throw 'The content blocker has no compiled lists.'
+}
 if (!(Test-Path $shortcut) -or $entry.DisplayVersion -ne $Version -or
     $entry.InstallLocation -ne $install -or $entry.QuietUninstallString -ne ('"' + $install + '\Uninstall.exe" /S')) {
     throw 'Start menu or Installed Apps registration failed.'

@@ -37,6 +37,8 @@ constexpr int64_t kShortestDiffExpiry = 3600;
 // was not running) waits a little too, unless nothing is in use.
 constexpr int64_t kFirstCheckDelay = 10 * 60;
 constexpr int64_t kStartRebuildDelay = 15;
+// When a new profile compares its prepared lists with their hashes.
+constexpr int64_t kPreparedCheckDelay = 6;
 constexpr int64_t kRetryInterval = 60 * 60;
 // Compiling the lists takes seconds on a fast computer, longer on a board.
 constexpr auto kEngineTimeout = std::chrono::minutes(15);
@@ -1509,6 +1511,19 @@ bool ContentBlockerPlatform::InstallPrepared(const std::filesystem::path& store,
     return !code && files;
 }
 
+// The engine looks at a list's header only. With damage behind it rules are
+// missing, or every page's process crashes, so a prepared list's file has its
+// hash in the settings beside it. A new profile compares them once its pages
+// load, not before: that reads 45 MB (#797, #802).
+static std::string PreparedHash(const std::filesystem::path& list)
+{
+    std::string data;
+    if (!ReadFile(list, data)) return { };
+    uint64_t hash = 0xcbf29ce484222325ull; // FNV-1a
+    for (unsigned char byte : data) hash = (hash ^ byte) * 0x100000001b3ull;
+    return contentblocker::HostTableHex(hash);
+}
+
 bool ContentBlockerService::UsePrepared(std::unique_lock<std::mutex>& lock)
 {
     lock.unlock();
@@ -1523,10 +1538,46 @@ bool ContentBlockerService::UsePrepared(std::unique_lock<std::mutex>& lock)
     // profile's settings are its own. The lists are checked against this
     // profile's as usual after the start (kStartRebuildDelay).
     ReadGroups(*groups, fCompiled);
+    // One archive serves every platform, but not every platform has a list of
+    // every group on: Windows has no placeholders, so the embeds the group
+    // blocks for them would just be missing there (#802).
+    const auto enabled = EnabledLists();
+    std::erase_if(fCompiled, [&](const auto& group) {
+        if (std::any_of(enabled.begin(), enabled.end(), [&](const auto& list) { return group.first == contentblocker::GroupPrefix(contentblocker::GroupOf(list.category)); }))
+            return false;
+        std::error_code code;
+        for (const auto& identifier : group.second.identifiers) std::filesystem::remove(fDirectory / "Store" / ("ContentRuleList-" + identifier), code);
+        return true;
+    });
+    if (const auto files = saved.find("files"); files != saved.end() && files->is_object())
+        for (const auto& [name, group] : fCompiled)
+            for (const auto& identifier : group.identifiers)
+                if (const auto hash = files->find("ContentRuleList-" + identifier); hash != files->end() && hash->is_string())
+                    fPrepared.push_back({ name, group.key, identifier, hash->get<std::string>() });
     SaveSettings();
     std::fprintf(stderr, "Summit: content blocker: prepared lists put in a new profile in %.0f ms\n",
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
     return !fCompiled.empty();
+}
+
+bool ContentBlockerService::PreparedDamaged(std::unique_lock<std::mutex>& lock)
+{
+    bool damaged = false;
+    for (const auto& list : std::exchange(fPrepared, { })) {
+        // Compiled anew since: another file.
+        const auto group = fCompiled.find(list.group);
+        if (group == fCompiled.end() || group->second.key != list.key) continue;
+        lock.unlock();
+        const bool good = PreparedHash(fDirectory / "Store" / ("ContentRuleList-" + list.identifier)) == list.hash;
+        lock.lock();
+        if (fStopping) return false;
+        if (good) continue;
+        std::fprintf(stderr, "Summit: content blocker: the prepared %s is damaged\n", list.identifier.c_str());
+        // Not what its inputs would give, so compiled; in use until then.
+        if (const auto found = fCompiled.find(list.group); found != fCompiled.end()) found->second.key.clear();
+        damaged = true;
+    }
+    return damaged;
 }
 
 // A compiled list's file (APIContentRuleListStore.cpp) starts with 64 bytes:
@@ -1560,7 +1611,7 @@ bool ContentBlockerService::FinishPrepared(const std::filesystem::path& director
     const json saved = ReadFile(directory / "settings.json", text) ? json::parse(text, nullptr, false) : json();
     const auto groups = saved.is_object() ? saved.find("groups") : saved.end();
     if (!saved.is_object() || groups == saved.end() || !groups->is_object() || groups->empty()) return false;
-    if (!WriteFile(directory / "settings.json", json { { "groups", *groups } }.dump(1))) return false;
+    const json kept = *groups;
     std::error_code code;
     std::vector<std::filesystem::path> lists, others;
     for (auto entry = std::filesystem::directory_iterator(directory, code); !code && entry != std::filesystem::directory_iterator(); entry.increment(code))
@@ -1570,8 +1621,12 @@ bool ContentBlockerService::FinishPrepared(const std::filesystem::path& director
     if (code) return false;
     for (const auto& path : others) std::filesystem::remove_all(path, code);
     // A list of an unknown make is left as it is: the engine decides.
-    for (const auto& path : lists) DropSource(path);
-    return !lists.empty();
+    json files = json::object();
+    for (const auto& path : lists) {
+        DropSource(path);
+        files[path.filename().string()] = PreparedHash(path);
+    }
+    return !lists.empty() && WriteFile(directory / "settings.json", json { { "groups", kept }, { "files", files } }.dump(1));
 }
 
 static void RemoveCutShortCompiles(const std::filesystem::path& store)
@@ -1598,6 +1653,7 @@ void ContentBlockerService::Run()
     // Old leftovers outside the store go later, off the start's way.
     bool leftoversRemoved = false;
     const int64_t leftoversAt = Now() + 2 * kStartRebuildDelay;
+    const int64_t preparedAt = Now() + kPreparedCheckDelay;
     int64_t next = Now() + kFirstCheckDelay;
     // Nothing compiles yet: this service's own compiles go to this store.
     RemoveCutShortCompiles(fDirectory / "Store");
@@ -1624,6 +1680,14 @@ void ContentBlockerService::Run()
                 if (rebuild) fIndexedKey.clear();
                 rebuildAt = Now() + kStartRebuildDelay;
             }
+        }
+        if (fListsReady && !fPrepared.empty() && Now() >= preparedAt) {
+            if (PreparedDamaged(lock)) {
+                fIndexedKey.clear();
+                rebuild = true;
+                rebuildAt = Now();
+            }
+            if (fStopping) break;
         }
         if (rebuild && Now() >= rebuildAt) {
             rebuild = false;
@@ -1666,6 +1730,7 @@ void ContentBlockerService::Run()
         int64_t wakeAt = rebuild ? std::min(next, rebuildAt) : next;
         // Not only on a later check: that can be hours away.
         if (fListsReady && !leftoversRemoved) wakeAt = std::min(wakeAt, leftoversAt);
+        if (fListsReady && !fPrepared.empty()) wakeAt = std::min(wakeAt, preparedAt);
         // While hosts wait, PageLoadStarted() wakes this; in case it came
         // just before the wait, look again after 10 s. (Every second until
         // #621: a window left on a blank page woke this thread for good.)

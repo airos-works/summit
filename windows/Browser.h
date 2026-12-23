@@ -816,6 +816,12 @@ struct Application {
     void setSiteAutoplay(const std::string& url, std::optional<bool> allowed);
     bool dropNavigations(WKPageRef);
     void releaseNavigations();
+    // What Window::notice says while pages load without the lists the
+    // blocker should use (#802). Empty: they are in use, or not wanted.
+    std::wstring unprotected;
+    bool unprotectedClosed = false, protectionChecked = false;
+    UINT_PTR protectionTimer = 0;
+    void checkProtection();
     // Hidden tabs' pages are frozen after a while (#617, #692), and a covered
     // window's page is not drawn (#619, #692): Freezing.cpp.
     summit::FreezeTimings freezeTimings = summit::FreezeTimings::FromEnvironment();

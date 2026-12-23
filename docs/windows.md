@@ -1962,6 +1962,10 @@ delay.
 
 ##### Prepared lists and held pages (18 December)
 
+Since 23 December the package brings the lists compiled, and Setup does this
+only if they are missing (#802, see `docs/content-blocker.md`, *Lists compiled
+ahead*).
+
 Setup now compiles the lists once, after its runtime check, by running
 `Summit.exe --prepare-blocker` at below-normal priority with a three-minute
 limit. The result goes to `content-blocker\Prepared` beside the browser. A new

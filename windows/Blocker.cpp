@@ -69,7 +69,7 @@ public:
         return content;
     }
     bool LinkPrepared() const override { return true; }
-    // Setup's copy of the default lists for this version (#599).
+    // The default lists as the package brought them or Setup compiled them.
     fs::path PreparedLists() const override
     {
         std::error_code code;
@@ -282,6 +282,7 @@ void Application::releaseNavigations()
     if (heldTimer) KillTimer(nullptr, heldTimer);
     heldTimer = 0;
     noteBlockerReady();
+    if (!protectionChecked) checkProtection();
     auto navigations = std::exchange(held, { });
     for (auto& navigation : navigations) {
         letNavigationGo(navigation.page, navigation.action, navigation.listener);
@@ -291,9 +292,33 @@ void Application::releaseNavigations()
     }
 }
 
-// Setup compiles this version's default lists once (Summit.exe
-// --prepare-blocker, #599). A new profile starts with copies of them; without
-// them its first start compiles them itself while its pages wait.
+// Once when the first pages load, and then every two seconds until the lists
+// are in use: a compile that takes longer than pages wait, or that failed, is
+// not kept from the user.
+void Application::checkProtection()
+{
+    protectionChecked = true;
+    auto& service = ContentBlockerService::Shared();
+    const auto status = service.CurrentStatus();
+    std::wstring text;
+    if (status.level == contentblocker::Level::Off) { }
+    else if (!service.ListsReady()) text = L"The content blocker is still preparing its lists. Until it is done, pages load without protection.";
+    else if (!status.active) text = L"The content blocker\u2019s lists could not be prepared, so pages load without protection. Summit tries again when it starts next.";
+    if (text.empty() && protectionTimer) {
+        KillTimer(nullptr, protectionTimer);
+        protectionTimer = 0;
+    } else if (!text.empty() && !protectionTimer)
+        protectionTimer = SetTimer(nullptr, 0, 2000, [](HWND, UINT, UINT_PTR, DWORD) { if (shared) shared->checkProtection(); });
+    if (text == unprotected) return;
+    unprotected = std::move(text);
+    unprotectedClosed = false;
+    for (auto& window : windows)
+        if (auto* tab = window->tab()) window->noticeChanged(*tab);
+}
+
+// The packages bring the default lists compiled (#802). Without them Setup
+// compiles them (Summit.exe --prepare-blocker, #599), and without those the
+// first start of a new profile does while its pages wait.
 bool prepareBlocker()
 {
     wchar_t path[32768];

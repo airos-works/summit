@@ -677,10 +677,15 @@ packages carry the default lists compiled:
 - Linux: `tools/linux/prepare-lists.sh` in CI; the packages for both
   architectures have them in `/opt/summit/share/summit/content-blocker`, and the
   release carries them as `summit-content-blocker-lists.tar.xz`.
-- Android, air/OS and Haiku take that archive when they are packaged
+- Android, air/OS, Haiku and Windows take that archive when they are packaged
   (`tools/fetch-prepared-lists.sh`: checked against the release's signed
   SHA256SUMS). Without it the package is made all the same.
-- Windows: Setup compiles them for the installed version (`--prepare-blocker`).
+- Windows (#802): `tools/windows/ci-build.sh` puts them beside the browser's
+  other files. Six of the archive's seven lists are byte for byte what Setup
+  compiled on Windows with the same resources. The seventh is *Click to load
+  embeds*, which Windows does not have: a new profile leaves out a group that no
+  list of its own belongs to. Setup still compiles them itself
+  (`--prepare-blocker`) if a package came without.
 
 A new profile gets copies (`ContentBlockerPlatform::InstallPrepared`), on
 Windows hard links to Setup's files where the disk allows it: writing 44 MB held
@@ -689,7 +694,14 @@ file of its name, never written in place, and an old version's folder can go
 while a profile still uses the lists that came from it. Lists of
 an older commit are used at once and compiled again in the background ten
 seconds later, as after any change of the lists; a file the engine refuses is
-compiled as before.
+compiled as before. The engine looks at the header only, so `FinishPrepared`
+puts a hash of each file (64-bit FNV-1a) into the settings beside them. A new
+profile compares them six seconds after its start and compiles a damaged group
+again: with a zeroed body every page's process crashed, with 4 KB changed rules
+were missing without a word (#802). Before the first page the comparison would
+have read 45 MB, 1.4 s and more on Windows. On Windows pages wait for that for up to a minute, and if
+the lists are still not ready then, or could not be made, a bar in every tab
+says that pages load without protection until they are.
 
 Cost: 44 MB installed, 14 MB of download. Measured on Linux (GNOME, software
 rendering, a busy build server, 22 December 2026, 8 new profiles each, a page
@@ -697,6 +709,11 @@ that asks an ad host every 100 ms from its start): without them a median of 302
 requests got through in 30 s and none was blocked; with them none got through in
 7 runs and 12 in one. The copies took 29 to 113 ms. The time to the first page
 did not change beyond the noise: Linux never held it.
+
+On Windows (a virtual machine on the same server, 23 December 2026, three
+installations each, in turns) Setup took 41, 70 and 80 s with the lists in the
+package and 88, 100 and 140 s when it compiled them. The installer grew from 88.0
+to 102.3 MB.
 
 The same day in virtual machines, 5 new profiles each: on air/OS (x86_64) the
 blocker was ready a median of 0.8 s after the start instead of 40 s, and an ad

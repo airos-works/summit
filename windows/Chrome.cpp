@@ -242,6 +242,7 @@ std::wstring Window::notice() const
     if (auto capture = current->captureNotice(); !capture.empty()) return capture;
     if (!current->status.empty()) return current->status;
     if (const auto translation = translationNotice()) return wide(translation->text);
+    if (!app.unprotected.empty() && !app.unprotectedClosed) return app.unprotected;
     const auto& key = current->drmKeySystem;
     if (key.empty() || key == "-") return {};
     auto system = key.starts_with("com.widevine") ? std::string("Widevine")

@@ -728,6 +728,11 @@ void Window::command(unsigned id)
             invalidate();
             break;
         }
+        if (!app.unprotected.empty() && !std::exchange(app.unprotectedClosed, true)) {
+            for (auto& window : app.windows)
+                if (auto* shown = window->tab()) window->noticeChanged(*shown);
+            break;
+        }
         tab()->drmKeySystem = "-";
         layout();
         invalidate();

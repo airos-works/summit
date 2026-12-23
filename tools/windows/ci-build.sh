@@ -54,6 +54,9 @@ SUMMIT_SYNC_TESTS=1 SUMMIT_RCLONE_CACHE="${SUMMIT_RCLONE_CACHE:-$root/rclone}" \
 work=$(mktemp -d "$root/package.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
 python3 "$repo/tools/windows/stage.py" "$root" "$work/runtime" "$commit"
+# The content blocker's lists as the Linux build compiled them (#802), signed.
+# Without them Setup compiles them on the user's computer.
+"$repo/tools/fetch-prepared-lists.sh" "$work/runtime/content-blocker/Prepared"
 installer="Summit-$version-x64-Setup.exe"
 makensis -V2 -DOUTPUT="$work/$installer" -DVERSION="$version" \
     -DPAYLOAD="$work/runtime" -DLAUNCHER="$root/app/Launcher.exe" -DCLI="$root/app/summit-cli.exe" "$repo/windows/Installer.nsi"

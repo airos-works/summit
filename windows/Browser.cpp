@@ -319,6 +319,7 @@ Application::~Application()
     if (updateTimer) KillTimer(nullptr, updateTimer);
     if (syncTimer) KillTimer(nullptr, syncTimer);
     if (heldTimer) KillTimer(nullptr, heldTimer);
+    if (protectionTimer) KillTimer(nullptr, protectionTimer);
     windows.clear();
     live.reset();
     pip.reset();
