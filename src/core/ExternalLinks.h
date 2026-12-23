@@ -99,7 +99,7 @@ inline std::string Option(const Request& request)
     if (request.privateWindow || request.otherFrame || request.origin.empty() || ProtocolOrigin(request.origin) != request.origin) return {};
     return "Always allow " + DisplayText(request.origin, 120) + " to open " + request.scheme + ": links";
 }
-inline std::string NoProgram(const std::string& scheme) { return "No application on this computer opens " + scheme + ": links"; }
+inline std::string NoProgram(const std::string& scheme) { return "No application on this device opens " + scheme + ": links"; }
 inline std::string DidNotStart() { return "The application for this link did not start"; }
 
 } // namespace summit::externallinks

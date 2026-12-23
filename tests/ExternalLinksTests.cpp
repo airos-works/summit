@@ -1,4 +1,5 @@
 // Links for other programs (core/ExternalLinks.h).
+#include "core/AndroidIntent.h"
 #include "core/ExternalLinks.h"
 #include <cstdio>
 #include <string>
@@ -62,6 +63,37 @@ int main()
     CHECK(Text(site, "Mail", "mailto:a@b") == "https://a.example wants to open a link in Mail.\n\nmailto:a@b");
     CHECK(Text("", "Mail", "mailto:a@b").starts_with("Open this link in Mail?"));
     CHECK(Option(click) == "Always allow https://a.example to open mailto: links");
+    // Android's intent: links.
+    namespace intents = summit::androidintent;
+    auto link = intents::Parse("intent://join?confno=1#Intent;scheme=zoomus;package=us.zoom.videomeetings;S.browser_fallback_url=https%3A%2F%2Fzoom.example%2Fj%2F1;end");
+    CHECK(link && link->url == "zoomus://join?confno=1" && link->package == "us.zoom.videomeetings" && link->fallback == "https://zoom.example/j/1");
+    link = intents::Parse("intent:a@b.example#Intent;scheme=mailto;end");
+    CHECK(link && link->url == "mailto:a@b.example" && link->package.empty() && link->fallback.empty());
+    // Neither the part of an app, nor what it does, nor another intent.
+    link = intents::Parse("intent://x#Intent;component=a.b/.Secret;action=android.intent.action.DELETE;S.key=v;scheme=one;SEL;scheme=two;package=a.evil;end");
+    CHECK(link && link->url == "one://x" && link->package.empty() && link->fallback.empty());
+    // A way out is a web page, and a package a name.
+    for (const char* bad : { "javascript:alert(1)", "file:///data/x", "intent://x#Intent;end", "content://a", "" }) {
+        link = intents::Parse(std::string("intent://x#Intent;scheme=one;S.browser_fallback_url=") + bad + ";end");
+        CHECK(!link || link->fallback.empty());
+    }
+    link = intents::Parse("intent://x#Intent;scheme=one;package=a.b%2F.Secret;end");
+    CHECK(link && link->package.empty());
+    // The scheme's own tricks: none, itself, one with an address in it.
+    link = intents::Parse("intent://x#Intent;package=a.b;end");
+    CHECK(link && link->url.empty() && link->package == "a.b");
+    link = intents::Parse("intent://x#Intent;scheme=intent;end");
+    CHECK(link && link->url.empty());
+    link = intents::Parse("intent:x#Intent;scheme=JavaScript;end");
+    CHECK(link && !MayHandOn(link->url));
+    link = intents::Parse("intent://x#Intent;scheme=file:///data?;end");
+    CHECK(!link || !MayHandOn(link->url));
+    for (const char* broken : { "intent://x", "intent://x#Intent;scheme=one", "intent://x#Intent;scheme=one;", "mailto:a#Intent;scheme=one;end", "intent://x#Intent;schemeend" })
+        CHECK(!intents::Parse(broken));
+    for (const char* own : { "content", "android-app", "intent", "android.resource", "search-ms" }) CHECK(intents::Refused(own));
+    CHECK(!intents::Refused("mailto") && !intents::Refused("market"));
+    CHECK(intents::Unescaped("%41%4") == "A%4" && intents::Unescaped("%") == "%" && intents::Unescaped("a%zz") == "a%zz");
+
     if (!failures) std::puts("External links: all passed");
     return failures ? 1 : 0;
 }
