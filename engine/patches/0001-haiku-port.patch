@@ -69869,6 +69869,22 @@ index 78a2665e718954c1011ae8630c761039fba6c35e..75843687b836376275adc348acd4071d
      if (!context) {
          GST_ERROR("No sharing GL context");
          return nullptr;
+diff --git a/Source/WebCore/platform/graphics/gstreamer/VideoDecoderGStreamer.cpp b/Source/WebCore/platform/graphics/gstreamer/VideoDecoderGStreamer.cpp
+index 800be5e62513409008354f25b311296885e17739..92bad0e37a54873e21b6b104ae7dc74cb38be86b 100644
+--- a/Source/WebCore/platform/graphics/gstreamer/VideoDecoderGStreamer.cpp
++++ b/Source/WebCore/platform/graphics/gstreamer/VideoDecoderGStreamer.cpp
+@@ -237,6 +237,11 @@ GStreamerInternalVideoDecoder::GStreamerInternalVideoDecoder(const String& codec
+     if (config.width && config.height)
+         gst_caps_set_simple(m_inputCaps.get(), "width", G_TYPE_INT, config.width, "height", G_TYPE_INT, config.height, nullptr);
+ 
++#if USE(SUMMIT) && OS(ANDROID)
++    // MediaCodec's decoders take caps with a frame rate only; 0 stands for unknown.
++    gst_caps_set_simple(m_inputCaps.get(), "framerate", GST_TYPE_FRACTION, 0, 1, nullptr);
++#endif
++
+     m_colorSpaceFromConfig = config.colorSpace;
+ 
+     GRefPtr<GstElement> harnessedElement;
 diff --git a/Source/WebCore/platform/graphics/gstreamer/VideoEncoderGStreamer.cpp b/Source/WebCore/platform/graphics/gstreamer/VideoEncoderGStreamer.cpp
 index 1ba9ab8fb26c31e53ccd767d455079bf345afd63..2f3cce07922e659bef9c6ad0a863a0047a2fa06a 100644
 --- a/Source/WebCore/platform/graphics/gstreamer/VideoEncoderGStreamer.cpp
