@@ -466,7 +466,7 @@ void showPreferences(QWidget* parent, const std::string& page)
     auto* privacy = new QGroupBox(QStringLiteral("Privacy"), dialog);
     auto* privacyForm = new QFormLayout(privacy);
     auto* crossSite = new QCheckBox(QStringLiteral("Prevent cross-site tracking"), privacy);
-    crossSite->setToolTip(QStringLiteral("Sites' embedded third parties keep no cookies unless you allow them."));
+    crossSite->setToolTip(QStringLiteral("Sites' embedded third parties keep no cookies unless you allow them. Always on in private windows."));
     crossSite->setChecked(profile.preventCrossSiteTracking);
     QObject::connect(crossSite, &QCheckBox::toggled, dialog, [](bool on) {
         Browser::shared().profile().preventCrossSiteTracking = on;

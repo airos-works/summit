@@ -6,6 +6,7 @@
 // hardened mode, staying signed in when Summit clears data on quit, and
 // Forget This Site.
 #include "BrowserWindow.h"
+#include "core/ExtensionPrivacy.h"
 
 #include <algorithm>
 #include <string>
@@ -39,7 +40,7 @@ std::string Summary(Tab& tab, const std::string& site)
         summary = "Compatibility mode: nothing is blocked and no extension runs on this site.";
     else if (choices.shields.off)
         summary = "Shields are down: nothing is blocked on this site.";
-    else if (profile.contentBlocking == "off")
+    else if (summit::ContentBlockingInForce(profile, tab.isPrivate()) == "off")
         summary = "Blocking trackers and ads is off in Preferences.";
     else if (!browser().protections().blockerAvailable())
         summary = "The blocker is off (SUMMIT_CONTENT_BLOCKER=0).";
@@ -299,9 +300,9 @@ GtkWidget* BrowserWindow::buildShieldPanel()
     // its cookies under "Prevent cross-site tracking" (shields down do too).
     auto* cookies = adw_combo_row_new();
     adw_preferences_row_set_title(ADW_PREFERENCES_ROW(cookies), "Cross-site cookies");
-    adw_action_row_set_subtitle(ADW_ACTION_ROW(cookies), profile.preventCrossSiteTracking
+    adw_action_row_set_subtitle(ADW_ACTION_ROW(cookies), summit::PreventCrossSiteTrackingInForce(profile, tab->isPrivate())
         ? "Allow: what its pages embed keeps its cookies (some sign-ins need it)."
-        : "Allowed everywhere: Prevent cross-site tracking is off in Preferences.");
+        : "Allowed everywhere: Prevent cross-site tracking is off.");
     const char* cookieChoices[] = { "Block", "Allow", nullptr };
     auto* cookieModel = gtk_string_list_new(cookieChoices);
     adw_combo_row_set_model(ADW_COMBO_ROW(cookies), G_LIST_MODEL(cookieModel));

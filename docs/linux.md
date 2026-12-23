@@ -363,6 +363,12 @@ certificate exceptions and bounce tracking protection.
   which makes them the data store's persisted sites as air/OS does
   (`WebsiteDataStore::setPersistedSiteURLs`); private windows do not take
   them (#463). Forget This Site removes the exception.
+- **Private windows** (#463, #758): private windows, off-the-record visits and
+  Tor windows always prevent cross-site tracking and protect against
+  fingerprinting, and block trackers at least at Standard, whatever
+  Preferences says. `core/ExtensionPrivacy.h` (`...InForce`) decides what is in
+  force, as on air/OS; code that gives a session its protections asks it and
+  does not read the profile's field.
 - **Block Element…** (#320, the page's context menu; `linux/common/ElementPicker.cpp`)
   runs the blocker's picker (`resources/content-blocker/picker.js`) in the
   page's isolated world `summit-picker`: an overlay outlines what is under the

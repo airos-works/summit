@@ -6,6 +6,7 @@
 // hardened mode, staying signed in when Summit clears data on quit, and
 // Forget This Site.
 #include "BrowserWindow.h"
+#include "core/ExtensionPrivacy.h"
 #include "NavigationIcon.h"
 
 #include <QPlainTextEdit>
@@ -58,7 +59,7 @@ QString Summary(Tab& tab, const std::string& site)
         summary = QStringLiteral("Compatibility mode: nothing is blocked and no extension runs on this site.");
     else if (choices.shields.off)
         summary = QStringLiteral("Shields are down: nothing is blocked on this site.");
-    else if (profile.contentBlocking == "off")
+    else if (summit::ContentBlockingInForce(profile, tab.isPrivate()) == "off")
         summary = QStringLiteral("Blocking trackers and ads is off in Preferences.");
     else if (!browser().protections().blockerAvailable())
         summary = QStringLiteral("The blocker is off (SUMMIT_CONTENT_BLOCKER=0).");
@@ -242,9 +243,9 @@ void BrowserWindow::showShieldPanel()
     cookies->addItem(QStringLiteral("Block"), -1);
     cookies->addItem(QStringLiteral("Allow"), 1);
     cookies->setCurrentIndex(choices.crossSiteCookies ? 1 : 0);
-    cookies->setToolTip(profile.preventCrossSiteTracking
+    cookies->setToolTip(summit::PreventCrossSiteTrackingInForce(profile, tab->isPrivate())
         ? QStringLiteral("Allow: what its pages embed keeps its cookies (some sign-ins need it).")
-        : QStringLiteral("Allowed everywhere: Prevent cross-site tracking is off in Preferences."));
+        : QStringLiteral("Allowed everywhere: Prevent cross-site tracking is off."));
     cookiesLayout->addWidget(cookies, 1);
     layout->addWidget(cookiesRow);
     dependent.push_back(cookiesRow);

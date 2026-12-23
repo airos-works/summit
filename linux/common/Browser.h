@@ -2114,6 +2114,7 @@ private:
     void createPage(Tab&, WebKitWebView* related = nullptr);
     void watchSessionDownloads(WebKitNetworkSession*);
     void setUpSession(WebKitNetworkSession*);
+    void giveTrackingPrevention(WebKitNetworkSession*);
     void destroyPage(Tab&, bool keepState);
     void configurePage(Tab&);
     void removeTab(Window&, Tab&);

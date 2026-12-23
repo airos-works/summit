@@ -2422,12 +2422,7 @@ void Browser::watchSessionDownloads(WebKitNetworkSession* session)
 // the downloads.
 void Browser::setUpSession(WebKitNetworkSession* session)
 {
-    // "Prevent cross-site tracking" (as air/OS: WebKit's tracking
-    // prevention and third-party cookie blocking).
-    webkit_network_session_set_itp_enabled(session, fProfile.preventCrossSiteTracking);
-    auto* cookies = webkit_network_session_get_cookie_manager(session);
-    webkit_cookie_manager_set_accept_policy(cookies, fProfile.preventCrossSiteTracking
-        ? WEBKIT_COOKIE_POLICY_ACCEPT_NO_THIRD_PARTY : WEBKIT_COOKIE_POLICY_ACCEPT_ALWAYS);
+    giveTrackingPrevention(session);
     giveHardened(session);
     if (!webkit_network_session_is_ephemeral(session)) {
         for (const auto& host : fFamiliarHosts)
@@ -3729,7 +3724,7 @@ std::string Browser::privacyTestURL(const Tab& tab)
     settings.privateWindow = tab.isPrivate();
     settings.gpc = fProfile.network.gpc;
     settings.partition = fProfile.network.partition;
-    settings.preventCrossSiteTracking = fProfile.preventCrossSiteTracking;
+    settings.preventCrossSiteTracking = summit::PreventCrossSiteTrackingInForce(fProfile, tab.isPrivate());
     settings.removeTrackingParameters = tab.isPrivate() || fProfile.removeTrackingParameters;
     settings.fingerprinting = summit::FingerprintingProtectionInForce(fProfile, tab.isPrivate())
         && !fProfile.fingerprintingOff.contains("127.0.0.1") && !fProfile.fingerprintingOff.contains("localhost");
@@ -3981,11 +3976,8 @@ void Browser::applySettings()
         sessions.push_back(fPrivateSession);
     for (auto* visit : offTheRecordSessions())
         sessions.push_back(visit);
-    for (auto* session : sessions) {
-        webkit_network_session_set_itp_enabled(session, fProfile.preventCrossSiteTracking);
-        webkit_cookie_manager_set_accept_policy(webkit_network_session_get_cookie_manager(session),
-            fProfile.preventCrossSiteTracking ? WEBKIT_COOKIE_POLICY_ACCEPT_NO_THIRD_PARTY : WEBKIT_COOKIE_POLICY_ACCEPT_ALWAYS);
-    }
+    for (auto* session : sessions)
+        giveTrackingPrevention(session);
     webkit_web_context_set_spell_checking_enabled(fContext, fProfile.spellChecking);
     applyHardened();
     for (auto* session : sessions)
@@ -4002,6 +3994,18 @@ void Browser::applySettings()
     // Pages share fSettings (or fScriptsOffSettings), so they have the rest
     // already; the autoplay, GPC and HTTPS policies (a navigation's website
     // policies) and hardened mode apply from each page's next load.
+}
+
+void Browser::giveTrackingPrevention(WebKitNetworkSession* session)
+{
+    // "Prevent cross-site tracking" (as air/OS: WebKit's tracking prevention
+    // and third-party cookie blocking).
+    // Private windows and off-the-record visits always have it (#463, #758).
+    // The Tor session has it from the start (session()) and never comes here.
+    const bool prevent = summit::PreventCrossSiteTrackingInForce(fProfile, webkit_network_session_is_ephemeral(session));
+    webkit_network_session_set_itp_enabled(session, prevent);
+    webkit_cookie_manager_set_accept_policy(webkit_network_session_get_cookie_manager(session),
+        prevent ? WEBKIT_COOKIE_POLICY_ACCEPT_NO_THIRD_PARTY : WEBKIT_COOKIE_POLICY_ACCEPT_ALWAYS);
 }
 
 void Browser::giveHardened(WebKitNetworkSession* session, bool raiseOnly)
