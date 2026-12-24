@@ -271,7 +271,7 @@ class Privacy private constructor(private val appContext: Context, private val b
     browser.saveSession()
     saveAndScrub("site", site)
     clearIcons()
-    browser.downloads.items.removeAll { it.state != "active" && PrivacyNative.domainOf(it.url) == site }
+    browser.downloads.remove { PrivacyNative.domainOf(it.url) == site }
     val all = EnumSet.allOf(WebsiteDataType::class.java)
     val sessions = browser.persistentContexts()
     val pending = AtomicInteger(sessions.size)

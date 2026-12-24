@@ -524,9 +524,12 @@ profile format matches the compiler's.
   mode. The pane shows bytes received and, when the server supplies a
   length, the total and percentage. Cancel stops a running transfer.
   Saving copies the file to shared storage in the background. Completed,
-  cancelled and failed rows last for the browser session. Private rows are
-  visible only in unlocked private tabs and disappear when the last private
-  tab closes. Files already saved remain in **Open Android Downloads**.
+  cancelled and failed rows stay, the last 100 also after a restart, until
+  **Clear list** or the clearing of browsing data (#950, `downloads.json` as
+  on the desktops); the files stay. A file that is gone says so. One that ran
+  when Summit ended is listed as stopped: the engine cannot continue it.
+  Private rows are visible only in unlocked private tabs, disappear when the
+  last private tab closes and are never written. Files already saved remain in **Open Android Downloads**.
   Extension-initiated downloads appear once the extension publishes the file.
   A download goes on when the person leaves Summit: Android would take the
   network from it within seconds, so a foreground service (`Transfers.kt`)

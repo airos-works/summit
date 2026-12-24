@@ -58,7 +58,7 @@ class SecureFiles(private val browser: Browser) {
     when (answer?.optString("next")) {
       "http" -> ask(wanted, PrivacyNative.fileAgain(wanted.id))
       "ask" -> {
-        val row = browser.downloads.refused(download, tab.private, tab.tor, "No secure connection to ${answer.optString("host")}")
+        val row = browser.downloads.refused(download, tab.private, tab.tor, "${Downloads.NOT_SECURE} to ${answer.optString("host")}", tab.recorded)
         browser.ask(Browser.Question(answer.optString("title"), answer.optString("text"), "Download", "Cancel",
           closed = { gone -> (gone === tab).also { if (it) PrivacyNative.fileDone(wanted.id) } }) { yes ->
           if (!yes || tab.page == null) return@Question PrivacyNative.fileDone(wanted.id)

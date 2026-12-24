@@ -17,6 +17,14 @@ import kotlinx.coroutines.withContext
 import org.wpewebkit.wpeview.WPEDownload
 import java.io.File
 
+/** DownloadsJni.cpp: the list kept with the profile (core/DownloadHistory.h, as on the desktops). */
+object DownloadsNative {
+  init { System.loadLibrary("summit") }
+
+  @JvmStatic external fun load(file: String): ByteArray?
+  @JvmStatic external fun save(file: String, list: ByteArray): Boolean
+}
+
 /**
  * Downloads go to the app's cache while they run, then into the shared
  * Downloads collection (MediaStore), where the Files app and other apps find
@@ -28,6 +36,10 @@ class Downloads(private val context: Context) {
     internal fun pieces(cache: File): List<File> =
       (File(cache, "Profiles").listFiles().orEmpty().toList() + cache)
         .flatMap { File(it, "downloads").listFiles().orEmpty().toList() }
+
+    /** As many as the desktops' lists keep. */
+    private const val KEPT = 100
+    internal const val NOT_SECURE = "No secure connection"
   }
 
   class Item(val name: String, val url: String, val private: Boolean = false, val tor: Boolean = false) {
@@ -46,6 +58,7 @@ class Downloads(private val context: Context) {
     var mimeType = ""
     /** The file in the shared Downloads (where it will be, while it downloads into the cache). */
     var path = ""
+    internal var savedAs = ""
     // MediaStore may rename a file on collision, even adding a suffix after its extension.
     val displayName get() = if (state == "done" && id != 0L) File(path).name else name
     var error = ""
@@ -56,15 +69,66 @@ class Downloads(private val context: Context) {
     val mayRetry get() = state == "failed" && (url.startsWith("https://") || url.startsWith("http://"))
     /** The last tab of its kind closed while it ran: it leaves the list, without a word, when it ends. */
     internal var leaves = false
+    /** Kept with the profile until the list is cleared: nothing of private or Tor tabs or a visit off the record. */
+    internal var recorded = false
+    /** Of an earlier run of Summit. */
+    var earlier = false
+    /** The file is no longer where it was saved. */
+    var missing by mutableStateOf(false)
+    internal var started = 0L
+    internal var finished = 0L
   }
 
   val items = mutableStateListOf<Item>()
 
-  init {
-    // No download runs yet: these were left when Summit was killed (#788). No list names them, private downloads
-    // least of all, and none can be continued.
-    val left = pieces(context.cacheDir)
-    if (left.isNotEmpty()) kotlin.concurrent.thread(name = "download pieces") { left.forEach { it.delete() } }
+  private val listFile get() = File(Profiles.directory(context), "downloads.json")
+
+  /** The downloads of earlier runs (#950). One that ran when Summit ended cannot be continued by the engine. */
+  private fun load() {
+    val list = runCatching { org.json.JSONArray(String(DownloadsNative.load(listFile.path) ?: return)) }.getOrNull() ?: return
+    for (i in 0 until minOf(list.length(), KEPT)) {
+      val record = list.getJSONObject(i)
+      val item = Item(record.optString("name").ifEmpty { File(record.optString("path")).name }, record.optString("url"))
+      item.recorded = true
+      item.earlier = true
+      item.path = record.optString("path")
+      item.finalUrl = item.url
+      item.received = record.optLong("received")
+      item.started = record.optLong("started")
+      item.finished = record.optLong("finished")
+      val state = record.optString("state")
+      item.state = if (state == "done") "done" else "failed"
+      item.cancelled = state == "cancelled"
+      item.error = record.optString("error")
+      if (state == "stopped") item.why = "Summit closed while it downloaded"
+      else if (item.error.startsWith(NOT_SECURE)) item.why = item.error
+      // Its number is not chrome.downloads' (0): extensions hear of this run's.
+      items.add(item)
+      if (item.state == "done" && item.url.isNotEmpty()) origins[item.path] = item.url
+    }
+    findFiles()
+  }
+
+  /** Which of the earlier files are still there. */
+  fun findFiles() {
+    val done = items.filter { it.earlier && it.state == "done" }
+    if (done.isNotEmpty()) kotlin.concurrent.thread(name = "downloaded files") {
+      val gone = done.filter { sharedUri(it.path) == null }.toSet()
+      scope.launch { for (item in done) item.missing = item in gone }
+    }
+  }
+
+  private val writer = java.util.concurrent.Executors.newSingleThreadExecutor()
+
+  /** wait: the process may end next. */
+  private fun save(wait: Boolean = false) {
+    val list = org.json.JSONArray()
+    for (item in items.filter { it.recorded }.take(KEPT)) list.put(org.json.JSONObject()
+      .put("url", item.finalUrl.ifEmpty { item.url }).put("path", item.savedAs.ifEmpty { item.path }).put("name", item.displayName)
+      .put("state", if (item.cancelled) "cancelled" else item.state).put("received", item.received).put("error", item.error)
+      .put("started", item.started).put("finished", item.finished))
+    val written = writer.submit { DownloadsNative.save(listFile.path, list.toString().toByteArray()) }
+    if (wait) runCatching { written.get() }
   }
 
   // WPE transfers outlive their tab and the activity. Keep publication in the same process-wide owner.
@@ -103,7 +167,8 @@ class Downloads(private val context: Context) {
   /** Where a file came from (the address it was downloaded from), for the shared Downloads and the open question. */
   private val origins = HashMap<String, String>()
 
-  fun start(download: WPEDownload, private: Boolean = false, tor: Boolean = false, referrer: String = "") {
+  fun start(download: WPEDownload, private: Boolean = false, tor: Boolean = false, referrer: String = "",
+            recorded: Boolean = !private) {
     val name = safeName(download.suggestedFileName.ifBlank { download.url.lastPathSegment ?: "download" })
     val dir = File(Profiles.cache(context), "downloads").apply { mkdirs() }
     val partial = File(dir, "${System.nanoTime()}-$name")
@@ -116,9 +181,12 @@ class Downloads(private val context: Context) {
     // Where it will be: the shared Downloads (MediaStore may give it another name if this one is taken).
     val nominal = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), name).path
     item.path = nominal
+    item.recorded = recorded
+    item.started = System.currentTimeMillis() / 1000
     items.add(0, item)
     active.add(item)
     onBegan?.invoke()
+    if (recorded) save()
     // In the bar its end replaces: a toast stayed over that bar for a quick download.
     tell(item, "Downloading $name…")
     report("started", item)
@@ -138,8 +206,8 @@ class Downloads(private val context: Context) {
       override fun onFinished(download: WPEDownload) {
         item.download = null
         // Where it came from (#436), for apps that show it (the Downloads collection's DOWNLOAD_URI and REFERER_URI);
-        // never for private tabs, and not when Settings › Downloads turns it off.
-        val record = !private && works.airos.summit.core.SummitCore.flag("recordDownloadOrigin")
+        // never for private tabs or a visit off the record, and not when Settings › Downloads turns it off.
+        val record = recorded && works.airos.summit.core.SummitCore.flag("recordDownloadOrigin")
         val mime = download.mimeType
         item.received = partial.length()
         item.saving = true
@@ -163,6 +231,8 @@ class Downloads(private val context: Context) {
           tell(item, if (item.state != "done") "Could not save $name"
             else if (tor) "Downloaded ${item.displayName}. An app that opens it may connect outside Tor."
             else "Downloaded ${item.displayName}")
+          item.finished = System.currentTimeMillis() / 1000
+          if (recorded) save()
           report("finished", item)
           ended(item)
         }
@@ -177,6 +247,8 @@ class Downloads(private val context: Context) {
         partial.delete()
         Log.w("Summit", "a download failed: $description")
         if (!item.cancelled) tell(item, "Could not download $name")
+        item.finished = System.currentTimeMillis() / 1000
+        if (recorded) save()
         report("finished", item)
         ended(item)
       }
@@ -191,13 +263,17 @@ class Downloads(private val context: Context) {
   private val active = ArrayList<Item>()
 
   /** A file that did not come, as nothing may be asked for over http: a row that says why. */
-  fun refused(download: WPEDownload, private: Boolean, tor: Boolean, why: String): Item {
+  fun refused(download: WPEDownload, private: Boolean, tor: Boolean, why: String, recorded: Boolean = !private): Item {
     val name = safeName(download.suggestedFileName.ifBlank { "download" })
     val item = Item(name, download.url.toString(), private, tor)
     item.id = nextId++
     item.state = "failed"
     item.why = why
+    item.error = why
+    item.recorded = recorded
+    item.started = System.currentTimeMillis() / 1000
     items.add(0, item)
+    if (recorded) save()
     return item
   }
 
@@ -211,10 +287,21 @@ class Downloads(private val context: Context) {
     item.download = null
     active.remove(item)
     item.state = "failed"
+    item.finished = System.currentTimeMillis() / 1000
+    if (item.recorded) save()
     report("finished", item)
     ended(item)
     return true
   }
+
+  /** The entry of a file Summit saved in the shared Downloads, or null once it is gone. */
+  private fun sharedUri(path: String): android.net.Uri? = runCatching {
+    @Suppress("DEPRECATION")
+    context.contentResolver.query(MediaStore.Downloads.EXTERNAL_CONTENT_URI, arrayOf(MediaStore.MediaColumns._ID),
+      "${MediaStore.MediaColumns.DATA} = ?", arrayOf(path), null)?.use {
+      if (it.moveToFirst()) android.content.ContentUris.withAppendedId(MediaStore.Downloads.EXTERNAL_CONTENT_URI, it.getLong(0)) else null
+    }
+  }.getOrNull()
 
   /** The file's path in the shared storage (MediaStore's DATA, which the app can read for its own files), or null. */
   private fun sharedPath(uri: android.net.Uri): String? = runCatching {
@@ -224,9 +311,17 @@ class Downloads(private val context: Context) {
     }
   }.getOrNull()?.takeIf { it.isNotEmpty() }
 
-  /** Forgets the finished downloads (browsingData's "downloads"); those still running stay. */
-  fun clearFinished() {
-    items.removeAll { it.state != "active" }
+  /**
+   * Forgets the finished downloads (browsingData's "downloads"); those still running stay. The files stay too.
+   * private: only the list a private tab shows, or only the other one.
+   */
+  fun clearFinished(private: Boolean? = null) {
+    remove { private == null || it.private == private }
+  }
+
+  /** Takes finished downloads off the list. */
+  fun remove(which: (Item) -> Boolean) {
+    if (items.removeAll { it.state != "active" && which(it) }) save(wait = true)
   }
 
   /**
@@ -258,6 +353,15 @@ class Downloads(private val context: Context) {
   /** Files extensions downloaded (chrome.downloads), by path, as published to the shared Downloads. */
   private val published = HashMap<String, android.net.Uri>()
 
+  // Behind all properties: the kept list needs them.
+  init {
+    // No download runs yet: these were left when Summit was killed (#788). No list names them, private downloads
+    // least of all, and none can be continued.
+    val left = pieces(context.cacheDir)
+    if (left.isNotEmpty()) kotlin.concurrent.thread(name = "download pieces") { left.forEach { it.delete() } }
+    load()
+  }
+
   /**
    * A file an extension downloaded (into the engine's extension downloads directory): also put in the shared
    * Downloads, as pages' downloads are, and listed here. Its URI, or null if it could not be saved.
@@ -267,7 +371,18 @@ class Downloads(private val context: Context) {
     if (!file.isFile) return null
     val uri = publishUri(file, file.name, mimeTypeOf(file)) ?: return null
     published[file.path] = uri
-    items.add(0, Item(file.name, "").apply { received = file.length(); total = received; state = "done"; path = file.path })
+    items.add(0, Item(file.name, "").apply {
+      received = file.length()
+      total = received
+      state = "done"
+      // The engine's copy, which the extension names; the next start finds the shared one.
+      path = file.path
+      savedAs = sharedPath(uri).orEmpty()
+      recorded = true
+      started = System.currentTimeMillis() / 1000
+      finished = started
+    })
+    save()
     toast("Downloaded ${file.name}")
     return uri
   }
@@ -284,7 +399,13 @@ class Downloads(private val context: Context) {
   }
 
   private fun openNow(file: File, originalName: String) {
-    val uri = publishExtensionDownload(file) ?: return
+    // A file of an earlier run (#950) is found by its place; it is not put there a second time.
+    val uri = published[file.path] ?: sharedUri(file.path) ?: publishExtensionDownload(file)
+    if (uri == null) {
+      Toast.makeText(context, "${file.name} was moved or deleted", Toast.LENGTH_SHORT).show()
+      findFiles()
+      return
+    }
     val intent = android.content.Intent(android.content.Intent.ACTION_VIEW).setDataAndType(uri, mimeTypeOf(File(originalName)))
       .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
     runCatching { context.startActivity(intent) }.onFailure {

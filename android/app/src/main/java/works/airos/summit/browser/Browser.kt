@@ -2466,13 +2466,13 @@ class Browser private constructor(private val appContext: Context) {
           val waiting = heldDownloads.remove(asked).orEmpty()
           if (allow) multipleDownloadSites += asked
           for ((owner, item) in waiting) {
-            if (allow) downloads.start(item, owner.private, owner.tor, owner.url) else item.cancel()
+            if (allow) downloads.start(item, owner.private, owner.tor, owner.url, owner.recorded) else item.cancel()
           }
         })
         return
       }
     }
-    downloads.start(download, tab.private, tab.tor, tab.url)
+    downloads.start(download, tab.private, tab.tor, tab.url, tab.recorded)
   }
 
   // ---------------------------------------------------------------- permissions

@@ -21,6 +21,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -38,15 +39,17 @@ internal fun DownloadsScreen(browser: Browser, private: Boolean, onDone: () -> U
     return
   }
   val downloads = browser.downloads
-  val (active, recent) = downloads.items.filter { it.visibleIn(private, browser.privateLocked) }.partition { it.state == "active" }
+  LaunchedEffect(Unit) { downloads.findFiles() }
+  val (active, finished) = downloads.items.filter { it.visibleIn(private, browser.privateLocked) }.partition { it.state == "active" }
+  val (earlier, recent) = finished.partition { it.earlier }
   Box(Modifier.fillMaxSize().panelEntrance(), contentAlignment = Alignment.TopCenter) {
     Column(Modifier.widthIn(max = 680.dp).fillMaxSize()) {
       PanelTitle(if (private) "Private downloads" else "Downloads", onDone)
-      if (active.isEmpty() && recent.isEmpty()) {
+      if (active.isEmpty() && finished.isEmpty()) {
         Column(Modifier.weight(1f).fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally,
           verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically)) {
           Icon(SummitIcons.Download, null, Modifier.size(44.dp), tint = MaterialTheme.colorScheme.primary)
-          Text("No downloads this session", style = MaterialTheme.typography.titleMedium)
+          Text("No downloads", style = MaterialTheme.typography.titleMedium)
           Text("Files you save are available in Android’s Downloads folder.", textAlign = TextAlign.Center,
             color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
@@ -59,6 +62,13 @@ internal fun DownloadsScreen(browser: Browser, private: Boolean, onDone: () -> U
           if (recent.isNotEmpty()) {
             item { DownloadHeading("This session") }
             items(recent, key = { if (it.id == 0L) it.path else it.id }) { DownloadRow(downloads, it, browser::retryDownload) }
+          }
+          if (earlier.isNotEmpty()) {
+            item { DownloadHeading("Earlier") }
+            items(earlier) { DownloadRow(downloads, it, browser::retryDownload) }
+          }
+          if (finished.isNotEmpty()) item {
+            TextButton(onClick = { downloads.clearFinished(private) }, modifier = Modifier.fillMaxWidth()) { Text("Clear list") }
           }
         }
       }
@@ -86,6 +96,7 @@ private fun DownloadRow(downloads: Downloads, item: Downloads.Item, onRetry: (Do
     item.cancelled -> "Cancelled"
     item.error == "FILE_FAILED" -> "Could not save file"
     failed -> item.why.ifEmpty { "Download failed" }
+    item.missing -> "Moved or deleted"
     item.state == "done" -> "Saved · $size"
     item.saving -> "Saving · $size"
     progress == null -> "$size received"
@@ -107,7 +118,7 @@ private fun DownloadRow(downloads: Downloads, item: Downloads.Item, onRetry: (Do
         }
         if (item.state == "active" && !item.saving) {
           IconButton(onClick = { downloads.cancel(item.id) }) { Icon(SummitIcons.Close, "Cancel ${item.name}") }
-        } else if (item.state == "done") {
+        } else if (item.state == "done" && !item.missing) {
           TextButton(onClick = { downloads.open(File(item.path), item.name) }) { Text("Open") }
         } else if (item.mayRetry) {
           TextButton(onClick = { onRetry(item) }) { Text("Try Again") }
