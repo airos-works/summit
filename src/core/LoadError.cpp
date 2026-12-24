@@ -33,6 +33,8 @@ LoadFailure ClassifyLoadFailure(const std::string& domain, int code)
         default: return LoadFailure::Other;
         }
     }
+    // The proxy answered (the code is its HTTP status) and opened no tunnel.
+    if (domain == "SummitProxyRefusal") return LoadFailure::ByProxy;
     if (domain == "SummitSecureDNS") return LoadFailure::SecureDNS;
     if (domain == "SummitOnion") return LoadFailure::Onion;
     if (domain == "SummitNetworkLock") return LoadFailure::NetworkLock;

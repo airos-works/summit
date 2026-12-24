@@ -2050,6 +2050,8 @@ int main()
     CHECK(ClassifyLoadFailure("CurlErrorDomain", 5) == LoadFailure::Proxy);
     CHECK(DescribeLoadFailure(LoadFailure::Proxy, "https://www.example.com/a", "").title == "Can't connect to the proxy");
     CHECK(ClassifyLoadFailure("CurlErrorDomain", 97) == LoadFailure::ByProxy);
+    CHECK(ClassifyLoadFailure("SummitProxyRefusal", 502) == LoadFailure::ByProxy);
+    CHECK(IsConnectionFailure("SummitProxyRefusal", 502) && !IsConnectionFailure("SummitProxyRefusal", 407));
     CHECK(DescribeLoadFailure(LoadFailure::ByProxy, "https://www.example.com/a", "").title == "Can't connect to www.example.com");
     // #923: through a proxy, what refused or was not found is the proxy.
     CHECK(LoadFailureThrough("", LoadFailure::Refused) == LoadFailure::Refused);
