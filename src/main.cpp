@@ -246,6 +246,9 @@ public:
 #endif
         BApplication::DispatchMessage(message, handler);
     }
+#if SUMMIT_MODERN_WEBKIT
+    void AppActivated(bool) override { summit::KeptAboveWindowsLook(); }
+#endif
     void ArgvReceived(int32 argc, char** argv) override
     {
 #if SUMMIT_MODERN_WEBKIT

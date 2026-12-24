@@ -2161,6 +2161,9 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
     if (fSmall) {
         homeButton->Hide();
         fToolbar->GroupLayout()->AddView(new BButton("open-in-main-window", "Open in Main Window", new BMessage(kSmallWindow)));
+        fKeepAboveButton = new ToolButton("keep-above", "Keep Above Other Windows", Icon::Pin, kKeepAbove);
+        fToolbar->GroupLayout()->AddView(fKeepAboveButton);
+        if (fShared->Read([](const Profile& profile) { return profile.smallWindowsAbove; })) SetKeptAbove(true);
     }
 #endif
 #if SUMMIT_MODERN_WEBKIT
@@ -5952,6 +5955,7 @@ void BrowserWindow::WindowActivated(bool active)
     if (fTabStrip && fExtensionColors.HasUInt32("frame_inactive")) fTabStrip->Invalidate();
 #if SUMMIT_AIROS
     LookForCover();
+    KeptAboveWindowsLook();
 #endif
 #endif
     SyncBrowserWindow();
@@ -9429,6 +9433,8 @@ void BrowserWindow::MessageReceived(BMessage* message)
                 BMessenger(), 0, tab->loadGeneration);
             break;
         case kNewSmallWindow: OpenSmallWindow({}); break;
+        case kKeepAbove: SetKeptAbove(!fKeptAbove); break;
+        case kLookAbove: LookAbove(); break;
         case kSmallWindow:
             if (const char* link = message->GetString("url", nullptr); link && *link) OpenSmallWindow(link);
             else SmallWindowCommand();

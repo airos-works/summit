@@ -28,7 +28,10 @@ enum class Icon { Back, Forward, Reload, Stop, Plus, Bookmark, BookmarkFilled, D
     OffTheRecord,
     // Drawn too: a music note (the media control of a tab row, #646) and a
     // paintbrush (Page Tweaks, #637).
-    Media, Tweaks };
+    Media, Tweaks,
+    // A small window kept above the others (#841), off and on.
+    Pin, PinFilled };
+static_assert(int(Icon::Pin) == 25, "resources/Summit.rdef: 201 and on");
 // The look of the browser's own controls, for every window: true draws them
 // like other Haiku applications (BControlLook buttons and tabs), false keeps
 // the flat, Safari-like look.

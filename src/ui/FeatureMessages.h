@@ -91,6 +91,10 @@ constexpr uint32 kDetachTab = 'tdet';
 // application: "url", "private", "tor", "background", "container".
 constexpr uint32 kSmallWindow = 'tsmw';
 constexpr uint32 kNewSmallWindow = 'tnsm'; // empty, to type in
+// Keep Above Other Windows (#841): the button, and a look at which window is
+// in front (KeptAboveWindowsLook).
+constexpr uint32 kKeepAbove = 'tkab';
+constexpr uint32 kLookAbove = 'tlab';
 constexpr uint32 kOpenInMainWindow = 'tomw';
 // To the application: a link followed in a page, "url", that a rule sends
 // elsewhere (#715).

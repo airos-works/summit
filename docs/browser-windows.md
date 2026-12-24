@@ -368,6 +368,13 @@ has the same keys and moves the page as it is into a tab of the frontmost ordina
 in that window too; a link that opens a page of its own gets another small window. Small windows are not part of the
 session, and links from other applications never open in one unless a rule says so.
 
+Its pin, **Keep Above Other Windows** (#841), keeps this window above the others, Summit's own ones too; Preferences ›
+General › Tabs has "Keep small windows above other windows" for new ones (`Profile::smallWindowsAbove`, off). Such a
+window floats above all (`B_FLOATING_ALL_WINDOW_FEEL`), and is then on every workspace. The system would also put it in
+front of Summit's alerts, file panels and lists, so it is an ordinary window while it, or a window of Summit's that shows
+no pages of its own, is the active one (`BrowserWindow::LookAbove`, asked again whenever a browser window or the
+application becomes active or stops being so).
+
 ## Where links open (#715, air/OS)
 
 Preferences › Link Handlers has the rules of [tabs-and-links.md](tabs-and-links.md#link-routing), the place for other

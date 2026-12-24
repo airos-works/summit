@@ -401,6 +401,8 @@ void ToolButton::Draw(BRect update)
             FillPolygon(bristles, 5);
             break;
         }
+        // Vectors only.
+        case Icon::Pin: case Icon::PinFilled: break;
         case Icon::Microphone:
             StrokeRoundRect(BRect(c.x - 3, c.y - 8, c.x + 3, c.y + 2), 3, 3);
             StrokeArc(BRect(c.x - 6, c.y - 4, c.x + 6, c.y + 5), 180, 180);

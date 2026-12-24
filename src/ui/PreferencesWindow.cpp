@@ -379,6 +379,9 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
             .Add(new ProfileCheckBox("pop-ups-tabs", "Open pop-up windows as tabs", state.profile,
                 [](const Profile& profile) { return profile.PopUpsAsTabs(false); },
                 [](Profile& profile, bool on) { profile.popUps = on ? "tabs" : "windows"; }))
+            .Add(new ProfileCheckBox("small-windows-above", "Keep small windows above other windows", state.profile,
+                [](const Profile& profile) { return profile.smallWindowsAbove; },
+                [](Profile& profile, bool on) { profile.smallWindowsAbove = on; }))
 #endif
             .AddGroup(B_HORIZONTAL, 0)
                 .Add(switchToOpenField)

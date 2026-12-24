@@ -103,6 +103,9 @@ struct ExtensionStoreItem;
 // How a new window starts.
 // Where a new small window (#716) goes.
 BRect SmallWindowFrame();
+// Another window of Summit's, or another program's, came to the front: the
+// small windows kept above the others (#841) take their place. Any thread.
+void KeptAboveWindowsLook();
 
 struct BrowserWindowOptions {
     // The window's place in the saved session (windows are saved in key order).
@@ -1129,6 +1132,8 @@ private:
     // The small window (#716). OpenInMainWindow: false when this is no small
     // window and the page may open here.
     void SmallWindowCommand();
+    void SetKeptAbove(bool above);
+    void LookAbove();
     void OpenSmallWindow(const std::string& url);
     bool OpenInMainWindow(const std::string& url, bool background, uint32 container);
     // Dark Pages (#739) and automatic Picture in Picture (#719).
@@ -2095,7 +2100,9 @@ private:
     bool fPopup = false;
     // An extension's pop-up window: no tab strip while it has one tab.
     bool fExtensionPopup = false;
-    bool fSmall = false;
+    bool fSmall = false, fKeptAbove = false;
+    int fLooksAgain = 0;
+    ToolButton* fKeepAboveButton = nullptr;
     // The frame the zoom button (or windows.update({state: "maximized"}))
     // gave the window; invalid when it was zoomed back.
     BRect fMaximizedFrame;
