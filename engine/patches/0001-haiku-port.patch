@@ -132036,18 +132036,21 @@ index 0000000000000000000000000000000000000000..da71c185bfa5f93bf68ba7a513f48393
 +
 +#endif
 diff --git a/Source/WebCore/platform/network/curl/CurlFormDataStream.cpp b/Source/WebCore/platform/network/curl/CurlFormDataStream.cpp
-index bac92a680415d034e8c8866f9fc5835efc5f9571..713cab049ce90a14267a3e0e65fba8c519424e66 100644
+index bac92a680415d034e8c8866f9fc5835efc5f9571..93e10aa730bac8f38f55392830af711a7c901445 100644
 --- a/Source/WebCore/platform/network/curl/CurlFormDataStream.cpp
 +++ b/Source/WebCore/platform/network/curl/CurlFormDataStream.cpp
-@@ -38,6 +38,7 @@
+@@ -36,8 +36,10 @@
  
+ #if USE(CURL)
+ 
++#include "BlobData.h"
  #include "BlobRegistry.h"
  #include "Logging.h"
 +#include "PendingStreamState.h"
  #include <wtf/MainThread.h>
  
  namespace WebCore {
-@@ -63,6 +64,18 @@ void CurlFormDataStream::clean()
+@@ -63,6 +65,18 @@ void CurlFormDataStream::clean()
      m_fileHandle = { };
  }
  
@@ -132066,7 +132069,7 @@ index bac92a680415d034e8c8866f9fc5835efc5f9571..713cab049ce90a14267a3e0e65fba8c5
  const Vector<uint8_t>* CurlFormDataStream::getPostData()
  {
      if (!m_formData)
-@@ -90,8 +103,14 @@ unsigned long long CurlFormDataStream::totalSize()
+@@ -90,8 +104,14 @@ unsigned long long CurlFormDataStream::totalSize()
      return m_totalSize;
  }
  
@@ -132081,7 +132084,7 @@ index bac92a680415d034e8c8866f9fc5835efc5f9571..713cab049ce90a14267a3e0e65fba8c5
      if (!m_formData)
          return std::nullopt;
  
-@@ -115,9 +134,21 @@ std::optional<size_t> CurlFormDataStream::read(char* buffer, size_t size)
+@@ -115,9 +135,21 @@ std::optional<size_t> CurlFormDataStream::read(char* buffer, size_t size)
              }, [] (const FormDataElement::EncodedBlobData&) -> std::optional<size_t> {
                  ASSERT_NOT_REACHED();
                  return std::nullopt;
@@ -132106,7 +132109,7 @@ index bac92a680415d034e8c8866f9fc5835efc5f9571..713cab049ce90a14267a3e0e65fba8c5
              }
          );
  
-@@ -125,6 +156,9 @@ std::optional<size_t> CurlFormDataStream::read(char* buffer, size_t size)
+@@ -125,6 +157,9 @@ std::optional<size_t> CurlFormDataStream::read(char* buffer, size_t size)
              return std::nullopt;
  
          totalReadBytes += *readBytes;
@@ -132116,6 +132119,57 @@ index bac92a680415d034e8c8866f9fc5835efc5f9571..713cab049ce90a14267a3e0e65fba8c5
      }
  
      m_totalReadSize += totalReadBytes;
+@@ -134,23 +169,47 @@ std::optional<size_t> CurlFormDataStream::read(char* buffer, size_t size)
+ 
+ std::optional<size_t> CurlFormDataStream::readFromFile(const FormDataElement::EncodedFileData& fileData, char* buffer, size_t size)
+ {
+-    if (!m_fileHandle)
++    // Of a part of a file (Blob.slice(), as uploads in pieces send it) only
++    // that part. m_dataOffset counts what was read of it.
++    if (!m_fileHandle) {
++        // Changed after the page got it: the page's File is no longer this one.
++        if (!fileData.fileModificationTimeMatchesExpectation()) {
++            LOG_WITH_STREAM(Network, stream << "Curl - "_s << fileData.filename << " changed before the upload"_s);
++            return std::nullopt;
++        }
+         m_fileHandle = FileSystem::openFile(fileData.filename.impl(), FileSystem::FileOpenMode::Read);
++        m_dataOffset = 0;
++        if (m_fileHandle && fileData.fileStart > 0 && !m_fileHandle.seek(fileData.fileStart, FileSystem::FileSeekOrigin::Beginning)) {
++            m_fileHandle = { };
++            return std::nullopt;
++        }
++    }
+ 
+     if (!m_fileHandle) {
+         LOG_WITH_STREAM(Network, stream << "Curl - Failed while trying to open "_s << fileData.filename << " for upload"_s);
+         return std::nullopt;
+     }
+ 
+-    auto readBytes = m_fileHandle.read({ byteCast<uint8_t>(buffer), size });
+-    if (!readBytes) {
++    const bool hasLength = fileData.fileLength != BlobDataItem::toEndOfFile;
++    if (hasLength) {
++        uint64_t length = std::max<int64_t>(fileData.fileLength, 0);
++        size = std::min<uint64_t>(size, length - std::min<uint64_t>(m_dataOffset, length));
++    }
++
++    std::optional<uint64_t> readBytes = 0;
++    if (size)
++        readBytes = m_fileHandle.read({ byteCast<uint8_t>(buffer), size });
++    // A file that is shorter by now: the server was promised more.
++    if (!readBytes || (size && !*readBytes && hasLength)) {
+         LOG_WITH_STREAM(Network, stream << "Curl - Failed while trying to read "_s << fileData.filename << " for upload"_s);
+         m_fileHandle = { };
+         return std::nullopt;
+     }
+ 
++    m_dataOffset += *readBytes;
+     if (!*readBytes) {
+         m_fileHandle = { };
++        m_dataOffset = 0;
+         ++m_elementPosition;
+     }
+ 
 diff --git a/Source/WebCore/platform/network/curl/CurlFormDataStream.h b/Source/WebCore/platform/network/curl/CurlFormDataStream.h
 index 2290fd7b85a5bdb4e711c36dc8a61d5f55073f75..25dc3eab1d1e74ef42a7b35bdfb8b27d1bdc4cd7 100644
 --- a/Source/WebCore/platform/network/curl/CurlFormDataStream.h
