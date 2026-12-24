@@ -7473,6 +7473,19 @@ void Browser::certificateFailed(Tab& tab, const char* uri, GTlsCertificate* cert
         return;
     }
     const std::string sha256 = certificate ? CertificateSha256(certificate) : std::string();
+    // A host that asks for secure connections only (HSTS) has no way past the
+    // warning, and an exception accepted before does not count (RFC 6797, 12.1).
+    constexpr unsigned secureOnly = 1u << 26; // SoupNetworkSession::hostRequiresSecureTransportErrorSummit
+    if (!certificate || host.empty() || sha256.empty() || (errors & secureOnly)) {
+        auto text = summit::DescribeLoadFailure(summit::LoadFailure::Secure, url, "");
+        const std::string problem = CertificateProblem(errors);
+        if (errors & secureOnly)
+            text.explanation = "Summit could not verify the certificate of " + host + (problem.empty() ? std::string(".") : ": " + problem + ".")
+                + " " + host + " asks browsers to use only secure connections, so Summit can't open it until this is fixed.";
+        std::string html = ErrorPageHtml(text.title, text.explanation);
+        loadErrorPage(tab, html, uri);
+        return;
+    }
     // Tor windows (#513, #556) use none of the profile's exceptions: only
     // those of the Tor session, in memory.
     const auto saved = tab.isTor() ? std::vector<summit::TrustedCertificate>() : trustedCertificates();
@@ -7486,12 +7499,6 @@ void Browser::certificateFailed(Tab& tab, const char* uri, GTlsCertificate* cert
         allowed.insert(host + " " + sha256);
         tab.fBrowserNavigation = url;
         loadIn(tab, url);
-        return;
-    }
-    auto text = summit::DescribeLoadFailure(summit::LoadFailure::Secure, url, "");
-    if (!certificate || host.empty() || sha256.empty()) {
-        std::string html = ErrorPageHtml(text.title, text.explanation);
-        loadErrorPage(tab, html, uri);
         return;
     }
     // As air/OS's certificate alert (BrowserWindow.cpp): a host the person

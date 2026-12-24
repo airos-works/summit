@@ -140989,10 +140989,10 @@ index 445f08d97f887e47f3b95da068279574fc4a27da..8083bdebac42b2ca2247462908fc7a22
      return sanitizeFilename(filename);
  }
 diff --git a/Source/WebCore/platform/network/soup/SoupNetworkSession.cpp b/Source/WebCore/platform/network/soup/SoupNetworkSession.cpp
-index 8f49c13ae943b8aeacb0b5c0fb3c08060961097d..da3ed98a9c6a787f05afcc84ffa97a851ab6924c 100644
+index 8f49c13ae943b8aeacb0b5c0fb3c08060961097d..9f6152a63a01b86849afe22ee635f0b7caba22ce 100644
 --- a/Source/WebCore/platform/network/soup/SoupNetworkSession.cpp
 +++ b/Source/WebCore/platform/network/soup/SoupNetworkSession.cpp
-@@ -38,6 +38,8 @@
+@@ -38,12 +38,27 @@
  #include <pal/crypto/CryptoDigest.h>
  #include <wtf/FileSystem.h>
  #include <wtf/HashSet.h>
@@ -141001,10 +141001,11 @@ index 8f49c13ae943b8aeacb0b5c0fb3c08060961097d..da3ed98a9c6a787f05afcc84ffa97a85
  #include <wtf/NeverDestroyed.h>
  #include <wtf/TZoneMallocInlines.h>
  #include <wtf/glib/GLibExtras.h>
-@@ -45,6 +47,18 @@
+ #include <wtf/glib/GSpanExtras.h>
  #include <wtf/text/Base64.h>
  #include <wtf/text/CString.h>
- 
++#include <wtf/text/MakeString.h>
++
 +#if USE(SUMMIT) && USE(OPENSSL)
 +#include "SummitCertificateTransparency.h"
 +#include <atomic>
@@ -141016,11 +141017,10 @@ index 8f49c13ae943b8aeacb0b5c0fb3c08060961097d..da3ed98a9c6a787f05afcc84ffa97a85
 +#include <wtf/glib/RunLoopSourcePriority.h>
 +#include <openssl/x509.h>
 +#endif
-+
+ 
  namespace WebCore {
  
- WTF_MAKE_TZONE_ALLOCATED_IMPL(SoupNetworkSession);
-@@ -123,6 +137,10 @@ SoupNetworkSession::SoupNetworkSession(PAL::SessionID sessionID)
+@@ -123,6 +138,10 @@ SoupNetworkSession::SoupNetworkSession(PAL::SessionID sessionID)
      soup_session_add_feature_by_type(m_soupSession.get(), SOUP_TYPE_AUTH_NTLM);
      soup_session_add_feature_by_type(m_soupSession.get(), SOUP_TYPE_HSTS_ENFORCER);
      soup_session_add_feature_by_type(m_soupSession.get(), SOUP_TYPE_WEBSOCKET_EXTENSION_MANAGER);
@@ -141031,7 +141031,7 @@ index 8f49c13ae943b8aeacb0b5c0fb3c08060961097d..da3ed98a9c6a787f05afcc84ffa97a85
  
      if (!initialAcceptLanguages().isNull())
          setAcceptLanguages(initialAcceptLanguages());
-@@ -148,6 +166,518 @@ SoupNetworkSession::SoupNetworkSession(PAL::SessionID sessionID)
+@@ -148,6 +167,518 @@ SoupNetworkSession::SoupNetworkSession(PAL::SessionID sessionID)
      setupLogger();
  }
  
@@ -141550,8 +141550,53 @@ index 8f49c13ae943b8aeacb0b5c0fb3c08060961097d..da3ed98a9c6a787f05afcc84ffa97a85
  SoupNetworkSession::~SoupNetworkSession()
  {
      soup_session_abort(m_soupSession.get());
+@@ -332,11 +863,44 @@ static StringView hostForComparison(const URL& requestURL)
+     return host;
+ }
+ 
++#if USE(SUMMIT)
++// By the session's own HSTS enforcer: a policy of the host itself, or one of a
++// parent domain with includeSubDomains.
++static bool hostRequiresSecureTransportSummit(SoupSession* session, const URL& url)
++{
++    auto* enforcer = soup_session_get_feature(session, SOUP_TYPE_HSTS_ENFORCER);
++    if (!enforcer || url.host().isEmpty())
++        return false;
++    auto host = url.host().convertToASCIILowercase();
++    if (host.endsWith('.'))
++        host = host.left(host.length() - 1);
++    bool required = false;
++    GUniquePtr<GList> policies(soup_hsts_enforcer_get_policies(SOUP_HSTS_ENFORCER(enforcer), TRUE));
++    for (GList* iter = policies.get(); iter; iter = iter->next) {
++        GUniquePtr<SoupHSTSPolicy> policy(static_cast<SoupHSTSPolicy*>(iter->data));
++        if (required || soup_hsts_policy_is_expired(policy.get()))
++            continue;
++        // The enforcer keeps international names in Unicode.
++        GUniquePtr<char> ascii(g_hostname_to_ascii(soup_hsts_policy_get_domain(policy.get())));
++        auto domain = String::fromUTF8(ascii.get());
++        if (domain.isEmpty())
++            continue;
++        required = host == domain || (soup_hsts_policy_includes_subdomains(policy.get()) && host.endsWith(makeString('.', domain)));
++    }
++    return required;
++}
++#endif
++
+ std::optional<ResourceError> SoupNetworkSession::checkTLSErrors(const URL& requestURL, GTlsCertificate* certificate, GTlsCertificateFlags tlsErrors)
+ {
+     if (m_ignoreTLSErrors || !tlsErrors)
+         return std::nullopt;
+ 
++#if USE(SUMMIT)
++    if (hostRequiresSecureTransportSummit(m_soupSession.get(), requestURL))
++        return ResourceError::tlsError(requestURL, tlsErrors | hostRequiresSecureTransportErrorSummit, certificate);
++#endif
++
+     auto it = m_allowedCertificates.find<ASCIICaseInsensitiveStringViewHashTranslator>(hostForComparison(requestURL));
+     if (it != m_allowedCertificates.end() && it->value.contains(certificate))
+         return std::nullopt;
 diff --git a/Source/WebCore/platform/network/soup/SoupNetworkSession.h b/Source/WebCore/platform/network/soup/SoupNetworkSession.h
-index e80851eec48b53019340b533b8e82d25c020c70c..96d75f13122a3392edc89377f92544bc9fbd3878 100644
+index e80851eec48b53019340b533b8e82d25c020c70c..2a79d0f40c0e2c19994f1bb37497f6c4a41f6667 100644
 --- a/Source/WebCore/platform/network/soup/SoupNetworkSession.h
 +++ b/Source/WebCore/platform/network/soup/SoupNetworkSession.h
 @@ -65,6 +65,9 @@ public:
@@ -141564,7 +141609,7 @@ index e80851eec48b53019340b533b8e82d25c020c70c..96d75f13122a3392edc89377f92544bc
  
      static void setInitialAcceptLanguages(const UTF8CString&);
      void setAcceptLanguages(const UTF8CString&);
-@@ -77,6 +80,28 @@ public:
+@@ -77,6 +80,31 @@ public:
      void deleteHSTSCacheForHostNames(const Vector<String>&);
      void clearHSTSCache(WallTime);
  
@@ -141578,6 +141623,9 @@ index e80851eec48b53019340b533b8e82d25c020c70c..96d75f13122a3392edc89377f92544bc
 +    // for it, and the interfaces name the reason (linux/common/Browser.cpp).
 +    static constexpr unsigned certificateNotLoggedErrorSummit = 1u << 24;
 +    static constexpr unsigned certificateDistrustedErrorSummit = 1u << 25;
++    // Beside the other errors for a host that asks for secure connections
++    // only (HSTS): the interfaces offer no exception for it.
++    static constexpr unsigned hostRequiresSecureTransportErrorSummit = 1u << 26;
 +    // The errors a certificate was accepted with although its connection
 +    // reported none (Certificate Transparency's), else 0: its responses carry
 +    // them, so its pages show as not secure.
