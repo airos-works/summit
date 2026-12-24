@@ -54,25 +54,25 @@ object PrivacyNative {
   @JvmStatic external fun filterNavigation(url: String, source: String, isPrivate: Boolean): String
   @JvmStatic external fun cleanForSharing(url: String): String
   @JvmStatic external fun copiedAddress(url: String, remove: Boolean, privateOrTor: Boolean): String
-  @JvmStatic external fun httpsOnlyAddress(url: String, isPrivate: Boolean, isTor: Boolean): String
+  @JvmStatic external fun httpsOnlyAddress(url: String, isPrivate: Boolean, kind: Int): String
   /** False: the site keeps sending the page back to http. */
   @JvmStatic external fun httpsOnlyAnother(tab: Long, https: String): Boolean
   /** A page arrived (an error page too), the person started a load, or the tab closed. */
   @JvmStatic external fun httpsOnlyReset(tab: Long)
   /** SecureFiles.kt. */
-  @JvmStatic external fun fileStart(file: Long, url: String, isPrivate: Boolean, isTor: Boolean): String
+  @JvmStatic external fun fileStart(file: Long, url: String, isPrivate: Boolean, kind: Int): String
   @JvmStatic external fun fileAgain(file: Long): String
   @JvmStatic external fun fileMayFallBack(file: Long): Boolean
   @JvmStatic external fun fileFailed(file: Long, stopped: Boolean): String
   @JvmStatic external fun fileRedirect(file: Long, url: String): Boolean
   @JvmStatic external fun fileAllow(file: Long)
   @JvmStatic external fun fileDone(file: Long)
-  @JvmStatic external fun allowHttp(url: String, isTor: Boolean)
+  @JvmStatic external fun allowHttp(url: String, kind: Int)
   /** The last Tor tab closed: what its HTTPS-Only pages allowed is forgotten. */
-  @JvmStatic external fun torTabsClosed()
+  @JvmStatic external fun tabsClosed(kind: Int)
   @JvmStatic external fun scriptsOff(url: String): Boolean
   @JvmStatic external fun describeHttpsOnly(url: String): String
-  @JvmStatic external fun siteChoices(url: String, isTor: Boolean): String
+  @JvmStatic external fun siteChoices(url: String, kind: Int): String
 }
 
 /**
@@ -673,7 +673,7 @@ class Privacy private constructor(private val appContext: Context, private val b
    * the http address url goes to instead, or null. The tab remembers it: if it fails, the HTTPS-Only page offers the http page.
    */
   fun httpsOnlyAddress(tab: Tab, url: String): String? {
-    val secure = PrivacyNative.httpsOnlyAddress(url, tab.private, tab.tor).ifEmpty { return null }
+    val secure = PrivacyNative.httpsOnlyAddress(url, tab.private, tab.kind).ifEmpty { return null }
     tab.httpsOnlyUrl = secure
     return secure
   }
@@ -701,11 +701,11 @@ class Privacy private constructor(private val appContext: Context, private val b
     tab.loading = false
   }
 
-  /** The HTTPS-Only page's button: the http page loads, until Summit closes; in a Tor tab, until the last one closes. */
+  /** The HTTPS-Only page's button: the http page loads, until Summit closes; in a private or Tor tab, until the last one closes. */
   fun httpsPageAction(tab: Tab) {
     val http = tab.httpsOnlyHttpUrl.ifEmpty { return }
     tab.httpsOnlyHttpUrl = ""
-    PrivacyNative.allowHttp(http, tab.tor)
+    PrivacyNative.allowHttp(http, tab.kind)
     // After this navigation is turned down: a load started inside its decision was cancelled with it.
     handler.post { tab.page?.loadUrl(http) }
   }

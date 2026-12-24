@@ -444,7 +444,7 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
               color = MaterialTheme.colorScheme.error) },
             text = {
               Text(if (block != null) block.text + "\n\nSummit recommends that you go back. If you visit it anyway, Summit will not " +
-                "stop this site's pages again" + (if (tab.private || tab.tor) " until your private tabs close." else ".")
+                "stop this site's pages again" + when (tab.kind) { 0 -> "."; 2 -> " until your Tor tabs close."; else -> " until your private tabs close." }
                 else if (warning.malware) "This address on $host may install software that steals your information."
                 else "This page on $host may impersonate a trusted site to steal your passwords or payment details.")
             },

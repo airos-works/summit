@@ -140,9 +140,10 @@ std::string WebSite(const std::string& url)
     return WebHost(url).empty() ? std::string() : summit::CrossSiteCookieSite(url);
 }
 
-summit::HttpsOnly::Window HttpsWindow(bool tor)
+// Tab.kind.
+summit::BrowsingKind Kind(jint kind)
 {
-    return tor ? summit::HttpsOnly::Window::Tor : summit::HttpsOnly::Window::Ordinary;
+    return static_cast<summit::BrowsingKind>(kind);
 }
 
 json SettingsJson()
@@ -756,12 +757,12 @@ static bool HttpsOnlyChosen(const std::string& url, bool isPrivate)
 // https address a main-frame navigation to url goes to instead, or "" to let
 // it go (core/HttpsOnly.h). In private tabs a site's choice to turn it off
 // does not count (#463).
-SUMMIT_PRIVACY_JNI(jstring, httpsOnlyAddress)(JNIEnv* env, jclass, jstring urlString, jboolean isPrivate, jboolean isTor)
+SUMMIT_PRIVACY_JNI(jstring, httpsOnlyAddress)(JNIEnv* env, jclass, jstring urlString, jboolean isPrivate, jint kind)
 {
     const std::string url = ToString(env, urlString);
-    const bool chosen = !isTor && HttpsOnlyChosen(url, isPrivate);
+    const bool chosen = Kind(kind) != summit::BrowsingKind::Tor && HttpsOnlyChosen(url, isPrivate);
     std::lock_guard lock(gPrivacyLock);
-    return ToJava(env, gHttpsOnly.AddressInstead(url, HttpsWindow(isTor), chosen).value_or(""));
+    return ToJava(env, gHttpsOnly.AddressInstead(url, Kind(kind), chosen).value_or(""));
 }
 
 // Whether tab loads that https address: not when the site keeps redirecting it back to http.
@@ -779,26 +780,28 @@ SUMMIT_PRIVACY_JNI(void, httpsOnlyReset)(JNIEnv*, jclass, jlong tab)
 }
 
 // The HTTPS-Only page's "Continue to the http Page".
-SUMMIT_PRIVACY_JNI(void, allowHttp)(JNIEnv* env, jclass, jstring url, jboolean isTor)
+SUMMIT_PRIVACY_JNI(void, allowHttp)(JNIEnv* env, jclass, jstring url, jint kind)
 {
     std::lock_guard lock(gPrivacyLock);
-    gHttpsOnly.Allow(ToString(env, url), HttpsWindow(isTor));
+    gHttpsOnly.Allow(ToString(env, url), Kind(kind));
 }
 
-SUMMIT_PRIVACY_JNI(void, torTabsClosed)(JNIEnv*, jclass)
+// The last private or Tor tab closed: what was answered in them is forgotten.
+SUMMIT_PRIVACY_JNI(void, tabsClosed)(JNIEnv*, jclass, jint kind)
 {
+    summit::ContentBlockerService::Shared().WindowsClosed(Kind(kind));
     std::lock_guard lock(gPrivacyLock);
-    gHttpsOnly.TorWindowsClosed();
+    gHttpsOnly.WindowsClosed(Kind(kind));
 }
 
 // A file that the interface asks for, by the rule of pages (summit::SecureFile):
 // file is the app's number for it, until fileDone. The address to ask for now.
-SUMMIT_PRIVACY_JNI(jstring, fileStart)(JNIEnv* env, jclass, jlong file, jstring urlString, jboolean isPrivate, jboolean isTor)
+SUMMIT_PRIVACY_JNI(jstring, fileStart)(JNIEnv* env, jclass, jlong file, jstring urlString, jboolean isPrivate, jint kind)
 {
     const std::string url = ToString(env, urlString);
     const bool chosen = HttpsOnlyChosen(url, isPrivate);
     std::lock_guard lock(gPrivacyLock);
-    auto& wanted = gFiles[file] = summit::SecureFile(url, HttpsWindow(isTor), chosen);
+    auto& wanted = gFiles[file] = summit::SecureFile(url, Kind(kind), chosen);
     return ToJava(env, wanted.Start(gHttpsOnly));
 }
 
@@ -876,15 +879,16 @@ SUMMIT_PRIVACY_JNI(jstring, describeHttpsOnly)(JNIEnv* env, jclass, jstring url)
 // "scriptsOff", "httpsOnly" (on for the site, its own choice or Settings'),
 // "httpsOnlyEverywhere" (Settings'), "httpAllowed" (until the app closes),
 // "linkTrackingKept", "keepSignedIn"}; {} for an address without a site.
-SUMMIT_PRIVACY_JNI(jstring, siteChoices)(JNIEnv* env, jclass, jstring url, jboolean isTor)
+SUMMIT_PRIVACY_JNI(jstring, siteChoices)(JNIEnv* env, jclass, jstring url, jint kind)
 {
+    const bool isTor = Kind(kind) == summit::BrowsingKind::Tor;
     const std::string site = WebSite(ToString(env, url));
     if (site.empty())
         return ToJava(env, "{}");
     bool httpAllowed;
     {
         std::lock_guard lock(gPrivacyLock);
-        httpAllowed = gHttpsOnly.Allowed(ToString(env, url), HttpsWindow(isTor));
+        httpAllowed = gHttpsOnly.Allowed(ToString(env, url), Kind(kind));
     }
     std::lock_guard lock(gLock);
     const auto shields = gProfile.ShieldChoices(site).shields;

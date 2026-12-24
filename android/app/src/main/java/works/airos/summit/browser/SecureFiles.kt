@@ -23,7 +23,7 @@ class SecureFiles(private val browser: Browser) {
 
   fun download(tab: Tab, url: String) {
     val wanted = Wanted(nextId++, tab)
-    ask(wanted, PrivacyNative.fileStart(wanted.id, url, tab.private, tab.tor))
+    ask(wanted, PrivacyNative.fileStart(wanted.id, url, tab.private, tab.kind))
   }
 
   private fun ask(wanted: Wanted, address: String) {

@@ -1126,8 +1126,11 @@ class Browser private constructor(private val appContext: Context) {
       showBarMessage(message)
       undoMessage = message
     } else if (undoable || recorded.isNotEmpty()) forgetClosedTabs()
-    if (tabs.none { it.tor }) multipleDownloadSites.removeAll { it.startsWith("tor ") }
-    if (tabs.none { it.private && !it.tor }) multipleDownloadSites.removeAll { it.startsWith("private ") }
+    // What was answered in private and Tor tabs ends with the last of the kind.
+    for (kind in closing.map { it.kind }.toSet()) if (kind != 0 && tabs.none { it.kind == kind }) {
+      multipleDownloadSites.removeAll { it.first == kind }
+      PrivacyNative.tabsClosed(kind)
+    }
     if (tabs.none { it.private }) {
       privateLocked = false
       siteSound.endPrivate()
@@ -2126,7 +2129,6 @@ class Browser private constructor(private val appContext: Context) {
   }
 
   private fun endTorBrowsing() {
-    PrivacyNative.torTabsClosed()
     torContext ?: return
     // The session's pages are gone: its network settings go with the context.
     torContext?.let { contentBlocker.contextEnded(it) }
@@ -2490,9 +2492,9 @@ class Browser private constructor(private val appContext: Context) {
   }
 
   // Sites allowed to download several files by themselves, until Summit quits, and the downloads waiting for an answer:
-  // private and Tor tabs have answers of their own.
-  private val multipleDownloadSites = HashSet<String>()
-  private val heldDownloads = HashMap<String, MutableList<Pair<Tab, WPEDownload>>>()
+  // each for tabs of one kind (Tab.kind).
+  private val multipleDownloadSites = HashSet<Pair<Int, String>>()
+  private val heldDownloads = HashMap<Pair<Int, String>, MutableList<Pair<Tab, WPEDownload>>>()
 
   /**
    * A page's download (#436), as air/OS and Linux: a page's second download without a tap in between waits behind
@@ -2515,7 +2517,7 @@ class Browser private constructor(private val appContext: Context) {
         tab.autoDownloads = 0
       }
       tab.autoDownloads++
-      val asked = (if (tab.tor) "tor " else if (tab.private) "private " else "") + site
+      val asked = tab.kind to site
       if (tab.autoDownloads > 1 && asked !in multipleDownloadSites) {
         val held = heldDownloads.getOrPut(asked) { mutableListOf() }
         held += tab to download
