@@ -352,6 +352,9 @@ private:
     const std::string& restorableURL() const { return !fReaderURL.empty() && fUrl == fReaderURL && !entering() ? fReaderSource : entering() ? fAddress.EnteredAddress() : fUrl; }
     bool fExtensionPage = false;
     bool fStoreOfferShown = false;
+    // The page is Summit's own about a load that failed, or the next one is.
+    bool fErrorPage = false;
+    std::string fErrorPageComes; // its address
     std::string fStoreOfferDismissed;
     summit::PageProtections fProtections;
     // Safe Browsing's warning shown in the tab (#483): the listed address

@@ -1737,8 +1737,9 @@ void Extensions::updateStoreOffer(Tab& tab)
 {
     if (!fReady || tab.isPrivate() || !tab.view())
         return;
-    // Not over Summit's own warning in the store's place (its certificate).
-    if (!tab.fSafetyToken.empty() && tab.fSafetyURL == tab.url())
+    // Not over Summit's own page in the store's place: a warning (its
+    // certificate), or that it could not be loaded.
+    if (tab.fErrorPage || (!tab.fSafetyToken.empty() && tab.fSafetyURL == tab.url()))
         return;
     auto evaluate = [&](const std::string& script) {
         webkit_web_view_evaluate_javascript(tab.view(), script.c_str(), script.size(), HeldWorld("summit-store-offer"), nullptr, nullptr, nullptr, nullptr);

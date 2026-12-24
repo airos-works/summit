@@ -6623,6 +6623,7 @@ void Browser::showLoadError(Tab& tab, const char* uri, GError* error, bool scrip
         return;
     }
     std::string html = ErrorPageHtml(text.title, text.explanation);
+    tab.fErrorPageComes = uri ? uri : "";
     webkit_web_view_load_alternate_html(tab.fView, html.c_str(), uri, uri);
 }
 
@@ -6963,6 +6964,7 @@ void Browser::certificateFailed(Tab& tab, const char* uri, GTlsCertificate* cert
             : "The issuer is no longer trusted for this certificate.";
         auto html = ErrorPageHtml("Summit stopped the connection", reason);
         if (tab.fView)
+            tab.fErrorPageComes = uri ? uri : "";
             webkit_web_view_load_alternate_html(tab.fView, html.c_str(), uri, uri);
         return;
     }
@@ -6986,6 +6988,7 @@ void Browser::certificateFailed(Tab& tab, const char* uri, GTlsCertificate* cert
     if (!certificate || host.empty() || sha256.empty()) {
         std::string html = ErrorPageHtml(text.title, text.explanation);
         if (tab.fView)
+            tab.fErrorPageComes = uri ? uri : "";
             webkit_web_view_load_alternate_html(tab.fView, html.c_str(), uri, uri);
         return;
     }
@@ -7435,6 +7438,7 @@ void Browser::configurePage(Tab& tab)
             // What the tab shows (website rules, #635: a tab that showed
             // nothing closes when a rule moves its page away).
             tab->fCommittedPage = tab->fUrl;
+            tab->fErrorPage = !tab->fUrl.empty() && std::exchange(tab->fErrorPageComes, {}) == tab->fUrl;
             // The link under the pointer was the last page's; the pointer
             // may stay where it is.
             if (!std::exchange(tab->fHoveredLink, { }).empty())
@@ -7493,7 +7497,8 @@ void Browser::configurePage(Tab& tab)
                 browser.fExtensions->historyVisited(uri);
             }
             browser.fExtensions->readerPageChanged(*tab, true);
-            browser.fExtensions->updateStoreOffer(*tab);
+            if (showed)
+                browser.fExtensions->updateStoreOffer(*tab);
             // A page added to the Reading List while it loaded: its offline copy.
             browser.fPages->tabLoaded(*tab);
             // The feeds the page lists: the feed button (Feeds.h).
