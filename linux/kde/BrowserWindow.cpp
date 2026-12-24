@@ -1669,6 +1669,9 @@ void BrowserWindow::tintIcons()
 
 BrowserWindow::~BrowserWindow()
 {
+    // While the members still are: ~QWidget deletes the children after them,
+    // and this panel clears m_downloadsShape as it goes.
+    delete m_downloadsPanel;
     if (m_model) {
         auto* model = m_model;
         m_model = nullptr;
