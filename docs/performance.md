@@ -258,6 +258,93 @@ large pages than with small ones.
 76 had the same pattern: the Complex-DOM suites take 45 to 128 % longer, nearly
 all of it in their asynchronous part.
 
+## 22 December 2026 — Summit and Ardia on the same Linux desktop (#748)
+
+[`tools/bench/desktop-compare`](../tools/bench/desktop-compare/run.py) starts both browsers in one container and times
+them from outside: a small Wayland client copies every frame the compositor shows and types the keys. Nothing runs
+inside the browsers. Its header says how to build the image and run it.
+
+Measured on 22 December 2026. Versions: Ardia 0.2.53-nightly.3 (Chromium 159) and Summit's GNOME interface on WPE WebKit. The engine is the package
+0.1.0.git20261221.2310; the interface and the launcher were built from 1090fd4b. That is before Memory Saver came to
+Linux (#735), and without the compiled blocking lists of #747. **The current
+version is still to be measured.**
+
+Conditions: Debian 13, headless sway 1.10.1 at 1280x800 and scale 1, both browsers drawing with the same NVIDIA Tesla P4,
+eight of the 56 logical CPUs of a shared server (Intel Xeon E5-2680 v4), the profile on a tmpfs, no network but the page server in the container. Both
+kept their sandboxes. A new profile holds only what turns the first-run windows off: Summit's `profile.json`; Ardia's
+`onboarding.json`, `telemetry.json`, `release-notes.json`, and the setting that opens other programs' links as tabs.
+Without a network the update checks end at once.
+
+Medians [quartiles] in ms; the order of the browsers alternated. Other people's jobs ran on the machine. In the quiet
+series (10 rounds) they used 13 % of these CPUs (median; at most 59 %), in the busy series (11 rounds) 43 % (at most
+69 %). The interface of the quiet series also had the change of 514b74bd, which these measurements
+don't use. Bold: the smaller figure, where Summit's is the larger one.
+
+| | Summit, quiet | Ardia, quiet | Summit, busy | Ardia, busy |
+|---|---:|---:|---:|---:|
+| Start with a used profile: window | 791 [737-991] | 1002 [985-1015] | 902 [865-1052] | 1371 [1078-1408] |
+| ... its page painted | 1127 [1077-1397] | 1780 [1746-1823] | 1290 [1231-1447] | 2067 [1770-2222] |
+| Start with a new profile: window | 2138 [2047-2466] | 2229 [2195-2343] | 2512 [2264-3182] | 3253 [2726-4486] |
+| ... its page painted | 2536 [2439-2792] | 10189 [10088-10452] | 2924 [2694-3619] | 12731 [11563-14384] |
+| Link from another program, painted | 551 [540-635] | **280** [276-289] | 633 [621-690] | **295** [284-327] |
+| ... after a tab has changed sites once | 385 [368-399] | **281** [278-285] | 454 [429-506] | **293** [286-337] |
+| Tab switch | 23.1 [22.1-23.7] | **20.5** [18.2-20.8] | 22.6 [22.1-23.1] | **18.0** [16.7-19.8] |
+| New tab: first frame | 27.5 [26.6-28.3] | 36.2 [35.3-36.5] | 29.0 [28.2-30.0] | 35.4 [34.8-36.4] |
+| ... last frame of its animation | 212 [210-215] | **185** [183-188] | 214 [212-216] | **184** [182-188] |
+| New window | 119 [107-135] | 226 [223-235] | 122 [116-137] | 254 [231-286] |
+| SIGTERM until every process has ended | 526 [518-591] | **168** [157-181] | 593 [559-728] | **187** [169-221] |
+
+For the window of a new profile the 95 % intervals of the difference include zero in both series. In Ardia's page of a
+new profile about 10 s are a wait for its content blocker (its log: "navigation hold ... timed out after 10000 ms").
+With a network, four starts each: painted after 14.7 to 16.4 s (Ardia) and 3.7 to 4.8 s (Summit).
+
+Memory is the sum of the proportional set sizes (Pss) of all processes. Three rounds, busy (other work 36 to 66 %):
+
+| | Summit | Ardia |
+|---|---:|---:|
+| 1 tab, MiB | 386 [360-409] | 440 [414-453] |
+| 20 tabs, MiB | 2962 [2929-2973] | **917** [899-962] |
+| 20 tabs after 10 minutes out of view, MiB | 2969 [2932-2977] | **927** [912-929] |
+| CPU use, 1 static page, % of one CPU | 0.42 | 0.51 |
+| CPU use, 20 tabs | 0.55 | 2.22 |
+| CPU use, 20 tabs out of view | 0.49 | 0.73 |
+| Wakeups a second, 1 page / 20 tabs / out of view | 115 / 122 / 119 | 123 / 142 / 133 |
+| Installed size, MiB (one count) | 283.8 | 570.2 |
+
+About 114 of the wakeups are the NVIDIA driver's own threads in both browsers. The compiled lists of #747 add 44 MiB to
+Summit's installed size in later packages.
+
+**Speedometer 3.1.** Over all 19 pairs of runs Summit had the higher score in 10;
+the medians are 8.9 [7.7-10.4] for Summit and 9.3 [8.5-9.7] for Ardia. The score follows the other work on the CPUs,
+Summit's more steeply. The first series allowed up to 70 % other work: 8.37 against 9.30 (5 pairs kept). Because of that
+spread the second series allowed 35 %: 10.6 [10.4-10.9] against 9.81 [9.71-9.92] (6 pairs kept of 13). The limit was
+changed after the first result was known, so neither series settles which score is higher. The
+pages also differ in size: Ardia's side bar leaves 1081x736, Summit's window 1280x707.
+
+### Where Summit is slower or larger, and why
+
+- **Links from another program.** Three causes. The `summit` command loaded the engine and GTK only to pass the address
+  on (about 100 ms). Fixed in ba45842e: `summit-open` passes it on with GIO alone. In one running browser, ten links
+  each: 778 to 672 ms on GNOME, 1028 to 934 ms on KDE. A start with no Summit running takes 10 to 15 ms longer for it.
+  The second is in the engine (#754): there was no spare web process until a tab has gone from one site to another, and
+  starting one takes about 170 ms. The table's second link row shows the gain once there is one. The third is what a
+  new page does before it asks for its address (the `WebPage` constructor took 145 ms in a trace).
+- **20 tabs (#753).** Each site had a web process of 124 to 145 MiB, and nothing in it was given back when its tab was hidden.
+  air/OS lets go of caches and graphics memory in hidden pages; that code was not built for Linux.
+- **Tab switch.** The difference is a third of a display frame or less; GTK draws at its next frame clock tick.
+- **The end of the new-tab animation** is its length (libadwaita's 200 ms). The first frame comes after 27.5 ms
+  (Ardia: 36.2 ms).
+- **Quitting.** The window's process ends after about 100 ms. The rest is sandboxed web processes ending one by one.
+- **The first start of a new profile** compiles GTK's shaders (1.8 s with the NVIDIA driver, 2.5 s with software
+  GL), which later starts take from `~/.cache`. `GSK_RENDERER=cairo` avoids it (window after 1.1 to 1.3 s, once 4.1 s,
+  instead of 2.6 to 3.2 s); it is not the default because its effect on scrolling was not measured. Nothing on the start's path waits for a D-Bus service.
+
+With NVIDIA's driver a new web process sometimes crashed in the compositor's first `glClear`: 5 times in about 60 links
+on KDE, once on GNOME, which ended an earlier series, and never in the 264 links of the rounds above. The tab then lost its address;
+since 514b74bd it keeps it, and Reload loads it.
+
+Not measured: KDE beyond its links, Windows, other graphics drivers, real sites, X11, scrolling, and energy.
+
 ## 22 December 2026 — Pages nobody reads leave the accessibility mirror (#698)
 
 While air/OS's `accessibility_server` runs, a page that an assistive program
