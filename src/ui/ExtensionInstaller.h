@@ -1,6 +1,7 @@
 #pragma once
 #if SUMMIT_MODERN_WEBKIT
 #include "core/ExtensionCatalog.h"
+#include "core/ExtensionShortcut.h" // ExtensionDisplayText
 #include "core/ExtensionStore.h"
 #include <Handler.h>
 #include <Message.h>
