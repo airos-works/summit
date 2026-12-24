@@ -5791,10 +5791,26 @@ bool BrowserWindow::authenticate(Tab& tab, WebKitAuthenticationRequest* request)
 {
     auto* dialog = new QDialog(this);
     dialog->setAttribute(Qt::WA_DeleteOnClose);
-    dialog->setWindowTitle(QStringLiteral("Sign in to %1").arg(QString::fromUtf8(webkit_authentication_request_get_host(request))));
+    const auto asked = Browser::signInRequest(request);
+    dialog->setWindowTitle(QStringLiteral("Sign In"));
     auto* form = new QFormLayout(dialog);
-    if (const char* realm = webkit_authentication_request_get_realm(request); realm && *realm)
-        form->addRow(new QLabel(QString::fromUtf8(realm), dialog));
+    // Plain text: the realm is the server's.
+    auto addText = [&](const std::string& text, bool bold) {
+        auto* label = new QLabel(dialog);
+        label->setTextFormat(Qt::PlainText);
+        label->setText(qt(text));
+        label->setWordWrap(true);
+        label->setMinimumWidth(380);
+        if (bold) {
+            auto font = label->font();
+            font.setBold(true);
+            label->setFont(font);
+        }
+        form->addRow(label);
+    };
+    addText(summit::httpsignin::Heading(asked), true);
+    for (const auto& line : summit::httpsignin::Lines(asked))
+        addText(line, false);
     auto* user = new QLineEdit(dialog);
     auto* password = new QLineEdit(dialog);
     password->setEchoMode(QLineEdit::Password);
@@ -5814,12 +5830,14 @@ bool BrowserWindow::authenticate(Tab& tab, WebKitAuthenticationRequest* request)
     if (!tab.isPrivate() && summit::desktop::SecretsAvailable()) {
         remember = new QCheckBox(QStringLiteral("Remember in the keyring"), dialog);
         form->addRow(remember);
-        summit::desktop::LookUpSignIn(signIn, [dialog = QPointer<QDialog>(dialog), user, password, remember, saved](const std::string& name,
+        summit::desktop::LookUpSignIn(signIn, [dialog = QPointer<QDialog>(dialog), user, password, remember, saved, failed = asked.failed](const std::string& name,
                                                   const std::string& secret) {
             if (!dialog || name.empty() || !password->text().isEmpty())
                 return;
             user->setText(QString::fromStdString(name));
-            password->setText(QString::fromStdString(secret));
+            // Not a password that was just refused.
+            if (!failed)
+                password->setText(QString::fromStdString(secret));
             remember->setChecked(true);
             *saved = true;
         });

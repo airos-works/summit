@@ -4410,6 +4410,31 @@ void Browser::giveOwnRequestWay()
     }).detach();
 }
 
+summit::httpsignin::Request Browser::signInRequest(WebKitAuthenticationRequest* request)
+{
+    summit::httpsignin::Request asked;
+    const char* host = webkit_authentication_request_get_host(request);
+    const char* realm = webkit_authentication_request_get_realm(request);
+    asked.host = host ? host : "";
+    asked.port = static_cast<int>(webkit_authentication_request_get_port(request));
+    asked.realm = realm ? realm : "";
+    asked.proxy = webkit_authentication_request_is_for_proxy(request);
+    g_autoptr(WebKitSecurityOrigin) origin = webkit_authentication_request_get_security_origin(request);
+    asked.secure = origin && !g_strcmp0(webkit_security_origin_get_protocol(origin), "https");
+    if (asked.proxy) {
+        // The engine tells the page's scheme, not the proxy's.
+        auto* session = static_cast<WebKitNetworkSession*>(g_object_get_data(G_OBJECT(request), kAskingSession));
+        const auto choice = shared().proxyChoice(session);
+        const auto address = "https://" + asked.host;
+        asked.secure = choice.fallback.starts_with(address)
+            || std::ranges::any_of(choice.schemes, [&](const auto& scheme) { return scheme.second.starts_with(address); });
+    }
+    const auto scheme = webkit_authentication_request_get_scheme(request);
+    asked.basic = scheme == WEBKIT_AUTHENTICATION_SCHEME_DEFAULT || scheme == WEBKIT_AUTHENTICATION_SCHEME_HTTP_BASIC;
+    asked.failed = webkit_authentication_request_is_retry(request);
+    return asked;
+}
+
 void Browser::signIn(WebKitAuthenticationRequest* request, const std::string& user, const std::string& password)
 {
     auto* session = static_cast<WebKitNetworkSession*>(g_object_get_data(G_OBJECT(request), kAskingSession));
@@ -4433,10 +4458,7 @@ void Browser::cancelSignIn(WebKitAuthenticationRequest* request)
     const char* uri = webkit_web_view_get_uri(tab->fView);
     if (!uri || !*uri)
         return;
-    summit::httpsignin::Request asked;
-    asked.host = webkit_authentication_request_get_host(request);
-    asked.port = static_cast<int>(webkit_authentication_request_get_port(request));
-    asked.proxy = true;
+    const auto asked = signInRequest(request);
     const std::string url = uri;
     webkit_web_view_stop_loading(tab->fView);
     showWarningPage(*tab, url, summit::httpsignin::CancelledTitle(), { summit::httpsignin::CancelledText(asked) }, "load-again", "Try Again");
@@ -7768,6 +7790,11 @@ void Browser::configurePage(Tab& tab)
             return TRUE;
         default:
             break;
+        }
+        // Another site's picture or frame: the server's own answer shows.
+        if (const char* page = webkit_web_view_get_uri(tab->view()); !summit::httpsignin::Asks(Browser::signInRequest(request), page ? page : "")) {
+            webkit_authentication_request_authenticate(request, nullptr);
+            return TRUE;
         }
         auto* delegate = tab->window().delegate();
         g_object_set_data_full(G_OBJECT(request), kAskingSession, g_object_ref(Browser::shared().session(*tab)), g_object_unref);

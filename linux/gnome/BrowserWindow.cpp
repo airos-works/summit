@@ -5805,8 +5805,11 @@ bool BrowserWindow::authenticate(Tab& tab, WebKitAuthenticationRequest* request)
 {
     std::string host = webkit_authentication_request_get_host(request);
     const char* realm = webkit_authentication_request_get_realm(request);
-    std::string heading = "Sign in to " + host;
-    auto* dialog = adw_alert_dialog_new(heading.c_str(), realm && *realm ? realm : nullptr);
+    const auto asked = Browser::signInRequest(request);
+    std::string text;
+    for (const auto& line : summit::httpsignin::Lines(asked))
+        text += (text.empty() ? "" : "\n\n") + line;
+    auto* dialog = adw_alert_dialog_new(summit::httpsignin::Heading(asked).c_str(), text.empty() ? nullptr : text.c_str());
     adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "cancel", "Cancel", "sign-in", "Sign In", nullptr);
     adw_alert_dialog_set_response_appearance(ADW_ALERT_DIALOG(dialog), "sign-in", ADW_RESPONSE_SUGGESTED);
     adw_alert_dialog_set_default_response(ADW_ALERT_DIALOG(dialog), "sign-in");
@@ -5836,10 +5839,12 @@ bool BrowserWindow::authenticate(Tab& tab, WebKitAuthenticationRequest* request)
         // Kept until the keyring answers, however the dialog went.
         for (GObject* object : { G_OBJECT(dialog), G_OBJECT(user), G_OBJECT(password), G_OBJECT(remember) })
             g_object_ref(object);
-        summit::desktop::LookUpSignIn(*signIn, [dialog, user, password, remember](const std::string& name, const std::string& secret) {
+        summit::desktop::LookUpSignIn(*signIn, [dialog, user, password, remember, failed = asked.failed](const std::string& name, const std::string& secret) {
             if (!name.empty() && !*gtk_editable_get_text(GTK_EDITABLE(password))) {
                 gtk_editable_set_text(GTK_EDITABLE(user), name.c_str());
-                gtk_editable_set_text(GTK_EDITABLE(password), secret.c_str());
+                // Not a password that was just refused.
+                if (!failed)
+                    gtk_editable_set_text(GTK_EDITABLE(password), secret.c_str());
                 gtk_check_button_set_active(GTK_CHECK_BUTTON(remember), TRUE);
                 g_object_set_data(G_OBJECT(dialog), "summit-saved", GINT_TO_POINTER(1));
             }

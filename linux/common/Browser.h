@@ -18,6 +18,7 @@
 #include "core/TabFreezing.h"
 #include "core/CloudSync.h"
 #include "core/AddressField.h"
+#include "core/HttpSignIn.h"
 #include "core/SearchSuggest.h"
 #include "core/SiteSearch.h"
 #include "core/Suggest.h"
@@ -1597,6 +1598,8 @@ public:
     // The answer of a sign-in dialog. One for a proxy also serves the
     // session's requests that Summit makes itself.
     void signIn(WebKitAuthenticationRequest*, const std::string& user, const std::string& password);
+    // Who asks, for the question's words (core/HttpSignIn.h).
+    static summit::httpsignin::Request signInRequest(WebKitAuthenticationRequest*);
     // Its Cancel. A page that a proxy does not let through says so (#882).
     void cancelSignIn(WebKitAuthenticationRequest*);
     // Summit's privacy protections (#483).
