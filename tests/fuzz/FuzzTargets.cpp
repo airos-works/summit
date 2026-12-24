@@ -1,4 +1,5 @@
 #include "FuzzTargets.h"
+#include "core/Address.h"
 #include "core/BookmarkIO.h"
 #include "core/BrowserImport.h"
 #include "core/CertificateRevocations.h"
@@ -171,6 +172,7 @@ void WebApp(std::string_view input)
 void URLs(std::string_view input)
 {
     std::string text(input);
+    ResolveAddress(input);
     ResolveURL(kBase, text);
     ResolveURL(text, "../x?y#z");
     InWebAppScope(kBase, text);

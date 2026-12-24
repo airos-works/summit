@@ -34,6 +34,20 @@ std::string Names(const std::vector<Suggestion>& rows)
     return names;
 }
 
+void LiteralAddresses()
+{
+    Equal(ResolveAddress(" ::1 ").url, "http://[::1]", "loopback literal");
+    Equal(ResolveAddress("2001:db8::1").url, "http://[2001:db8::1]", "IPv6 without brackets");
+    Equal(ResolveAddress("::ffff:192.0.2.1").url, "http://[::ffff:192.0.2.1]", "IPv4-mapped address");
+    Equal(ResolveAddress("2001:db8::1:8080").url, "http://[2001:db8::1:8080]", "last group is not a port");
+    Equal(ResolveAddress("[::1]:8080/test").url, "http://[::1]:8080/test", "bracketed port");
+    Equal(ResolveAddress("LOCALHOST:8080/").url, "http://LOCALHOST:8080/", "case-insensitive localhost");
+    Expect(!ResolveAddress("1::2::3").error.empty(), "two compressions remain invalid");
+    Expect(!ResolveAddress("2001:db8::12345").error.empty(), "oversized group remains invalid");
+    Equal(ResolveAddress("mailto:a@example.org").url, "mailto:a@example.org", "external scheme");
+    Expect(ResolveAddress("IPv6 loopback").search, "ordinary search");
+}
+
 void Watch()
 {
     TypedRedirectWatch watch;
@@ -232,6 +246,7 @@ void Undo()
 
 int main()
 {
+    LiteralAddresses();
     Undo();
     Watch();
     Memory();

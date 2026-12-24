@@ -2,6 +2,12 @@
 #include "Bangs.h"
 #include "Protocol.h"
 #include "Tor.h"
+#ifdef _WIN32
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#else
+#include <arpa/inet.h>
+#endif
 #include <algorithm>
 #include <mutex>
 #include <cctype>
@@ -227,7 +233,16 @@ Address ResolveAddress(std::string_view input, const std::function<bool(std::str
     const auto colon = text.find(':');
     const auto slash = text.find_first_of("/?#");
     auto host = text.substr(0, slash);
-    const bool local = host == "localhost" || host.rfind("localhost:", 0) == 0 || (!host.empty() && host.front() == '[');
+    // A pasted IPv6 literal has no brackets. Parse the entire input so
+    // the last group cannot be mistaken for a port or the first for a scheme.
+    if (slash == text.npos && colon != text.npos && text.find(':', colon + 1) != text.npos) {
+        in6_addr address {};
+        if (inet_pton(AF_INET6, text.c_str(), &address) == 1)
+            return {"http://[" + text + "]", {}, false};
+    }
+    std::string bareHost(host.substr(0, host.find(':')));
+    std::transform(bareHost.begin(), bareHost.end(), bareHost.begin(), [](unsigned char c) { return std::tolower(c); });
+    const bool local = bareHost == "localhost" || (!host.empty() && host.front() == '[');
     // A numeric port after a hostname must not be mistaken for a URI scheme.
     bool port = false;
     if (colon != std::string::npos && colon < host.size() && colon + 1 < host.size()
@@ -258,8 +273,6 @@ Address ResolveAddress(std::string_view input, const std::function<bool(std::str
         && host.back() != '.' && host.find('@') == std::string::npos;
     // Onion services (#331) are mostly plain http, which is a secure context
     // there: the connection is end-to-end encrypted by Tor. Not https first.
-    std::string bareHost(host.substr(0, host.find(':')));
-    std::transform(bareHost.begin(), bareHost.end(), bareHost.begin(), [](unsigned char c) { return std::tolower(c); });
     const bool onion = bareHost.size() > 6 && bareHost.ends_with(".onion");
     // As Chrome, an address on the local network is not https first: an IP address or a name no public registry
     // gives out (a router, a NAS, a development server), which mostly have no https and no other way in (there is no
