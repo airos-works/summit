@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <memory>
 #include <string>
+#include <utility>
 
 namespace summit {
 class SharedProfile;
@@ -39,9 +40,10 @@ struct ImportOutcome {
 // copies it into the profile and announces the change. Any thread.
 // source: the browser's name, when it is known better than the file says.
 ImportOutcome ImportBookmarksFrom(SharedProfile& shared, const std::filesystem::path& path, bool history, const std::string& source = {});
-// Writes every bookmark to path as Netscape bookmarks HTML (text/html);
-// returns how many, with error set when it could not.
-size_t ExportBookmarksFile(SharedProfile& shared, const char* path, std::string& error);
+// Every bookmark as Netscape bookmarks HTML, and how many there are.
+std::pair<std::string, size_t> BookmarksFile(SharedProfile& shared);
+// Writes it (text/html); the reason when it could not. Any thread.
+std::string WriteBookmarksFile(const std::string& path, const std::string& html);
 // File › Import Bookmarks and History…: one window for the application,
 // brought forward when it is already open.
 void ShowBookmarkImportWindow(std::shared_ptr<SharedProfile> shared, BRect owner);

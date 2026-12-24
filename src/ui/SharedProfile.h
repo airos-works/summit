@@ -315,8 +315,14 @@ public:
         return fSaveError;
     }
 
+    // Called on the profile's thread, with the reason when saving failed
+    // (once however often it is tried again) and with nothing when it
+    // succeeded after that (#837). Set before the first change.
+    void OnTrouble(std::function<void(const std::string& error)> trouble) { fTrouble = std::move(trouble); }
+
 private:
     void SaveLoop();
+    bool Write(std::string& error);
     // After a clearing has been saved: the same removal in the backup copies
     // of profile.json (#425).
     void ScrubCopies(const std::function<void(Profile&)>& removal);
@@ -365,6 +371,11 @@ private:
     bool fSaveLazily = false;
     std::chrono::steady_clock::time_point fLazyDeadline;
     std::string fSaveError;
+    // A save that failed is tried again by itself after 1, 2, 4 ... at most 30
+    // seconds, as ProfileWriter does; the next change tries it at once.
+    std::chrono::seconds fRetryWait { 0 };
+    bool fRetryFolder = false; // the profile's folder was there then
+    std::function<void(const std::string&)> fTrouble;
     std::function<void(bool, const std::vector<std::string>&)> fHistoryRemovedHook;
     std::function<void(bool)> fBookmarkImportHook;
 };

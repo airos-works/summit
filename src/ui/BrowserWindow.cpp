@@ -38,6 +38,7 @@
 #include "LinkPrivacyService.h"
 #include "BookmarkEditor.h"
 #include "BookmarkImport.h"
+#include "FileWork.h"
 #include "BrowserImportWindow.h"
 #if SUMMIT_MODERN_WEBKIT
 #include "DevToolsWindow.h"
@@ -7872,10 +7873,15 @@ void BrowserWindow::ExportBookmarksTo(const BMessage& message)
     if (message.FindRef("directory", &directory) != B_OK || message.FindString("name", &name) != B_OK || !name) return;
     BPath path(&directory);
     if (path.InitCheck() != B_OK || path.Append(name) != B_OK) return;
-    std::string error;
-    const size_t count = ExportBookmarksFile(*fShared, path.Path(), error);
-    if (!error.empty()) ShowError("Could not export the bookmarks: " + error);
-    else fStatus->SetText(("Exported " + std::to_string(count) + (count == 1 ? " bookmark to " : " bookmarks to ") + name).c_str());
+    auto [html, count] = BookmarksFile(*fShared);
+    fStatus->SetText((std::string("Exporting the bookmarks to ") + name + "…").c_str());
+    WorkOnFile(BMessenger(this), [html = std::move(html), count, path = std::string(path.Path()), name = std::string(name)] {
+        const auto error = WriteBookmarksFile(path, html);
+        BMessage done(kFileWorkDone);
+        if (!error.empty()) done.AddString("error", ("Could not export the bookmarks: " + error).c_str());
+        else done.AddString("text", ("Exported " + std::to_string(count) + (count == 1 ? " bookmark to " : " bookmarks to ") + name).c_str());
+        return done;
+    });
 }
 void BrowserWindow::IconLoaded(const BMessage& message)
 {
@@ -8092,8 +8098,6 @@ void BrowserWindow::SaveSession()
     // for the session check every 5 s.
     if (fShared->SetWindowSession(fKey, session)) fShared->SaveSoon();
     else fShared->SaveLater();
-    if (const auto error = fShared->SaveError(); !error.empty())
-        fStatus->SetText(("Could not save session: " + error).c_str());
 }
 void BrowserWindow::ShowError(const std::string& error)
 {
@@ -8802,7 +8806,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
         case kTranslationStatus: TranslationStatus(*message); break;
         case kTranslationTick: TranslationTick(); break;
         case kTranslateButton: ShowTranslateMenu(); break;
-        case kFeedButton: case kFeedMenuCommand: case kShowFeeds: case kFeedsImportChosen: case kFeedsExportChosen:
+        case kFeedButton: case kFeedMenuCommand: case kShowFeeds: case kFeedsImportChosen: case kFeedsExportChosen: case kFeedsFileRead:
         case FeedService::kFeedsChanged: case FeedService::kPreviewFetched: case 'fdun':
             FeedsCommand(*message);
             break;
@@ -9635,6 +9639,24 @@ void BrowserWindow::MessageReceived(BMessage* message)
 #endif
         case kExportBookmarks: ExportBookmarks(); break;
         case kExportBookmarksChosen: ExportBookmarksTo(*message); break;
+        case kFileWorkDone:
+            if (const char* error = message->GetString("error", nullptr)) {
+#if SUMMIT_MODERN_WEBKIT
+                if (auto* tab = ActiveTab()) ShowTabStatus(*tab); // no longer "Exporting…"
+#endif
+                ShowError(error);
+            } else {
+                fStatus->SetText(message->GetString("text", ""));
+#if SUMMIT_MODERN_WEBKIT
+                // The page's own status does not cover it at once.
+                if (auto* tab = ActiveTab(); tab && (tab->notice.empty() || tab->noticeUntil < system_time())) {
+                    tab->notice = message->GetString("text", "");
+                    tab->noticeUntil = system_time() + 10 * 1000000LL;
+                    ShowTabStatus(*tab);
+                }
+#endif
+            }
+            break;
         case kClearHistory: {
             auto* alert = LossAlert("Clear History", "Remove every page from your history, what you typed in forms and "
                 "the privacy statistics?\n\n"

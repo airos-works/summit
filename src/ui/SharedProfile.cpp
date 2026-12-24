@@ -161,7 +161,10 @@ void SharedProfile::SaveLoop()
     rename_thread(find_thread(nullptr), "profile saver");
     std::unique_lock lock(fMutex);
     while (true) {
-        fSaveWanted.wait(lock, [this] { return fSaveRequested || fStopping; });
+        const auto woken = [this] { return fSaveRequested || fStopping; };
+        bool again = false;
+        if (fRetryWait.count()) again = !fSaveWanted.wait_for(lock, fRetryWait, woken);
+        else fSaveWanted.wait(lock, woken);
         if (fStopping) return;
         if (fSaveLazily) {
             fSaveWanted.wait_until(lock, fLazyDeadline, [this] { return fStopping || !fSaveLazily; });
@@ -170,11 +173,11 @@ void SharedProfile::SaveLoop()
         }
         // A page load changes history twice or more within a moment, and a
         // window's session with it: one write takes them all.
-        fSaveWanted.wait_for(lock, std::chrono::milliseconds(250), [this] { return fStopping; });
+        if (!again) fSaveWanted.wait_for(lock, std::chrono::milliseconds(250), [this] { return fStopping; });
         if (fStopping) return;
         // Only tabs' titles changed since the last save: written a minute
         // after it, or sooner with any other change (quitting saves all).
-        if (!fUnsavedOtherChanges) {
+        if (!fUnsavedOtherChanges && !again) {
             fSaveWanted.wait_until(lock, fLastSave + std::chrono::seconds(60), [this] { return fStopping || fUnsavedOtherChanges; });
             if (fStopping) return;
         }
@@ -182,12 +185,26 @@ void SharedProfile::SaveLoop()
         const auto pending = fSyncRevision;
         lock.unlock();
         std::string error;
-        const bool ok = Save(error);
+        // A profile deleted since then does not come back.
+        std::error_code ignored;
+        const auto folder = [&] { return std::filesystem::exists(fPath.parent_path(), ignored); };
+        const bool gone = again && fRetryFolder && !folder();
+        const bool ok = !gone && Write(error);
+        if (!ok && !gone && error.empty()) error = "unknown error";
+        fRetryFolder = !ok && folder();
         lock.lock();
         fSaveError = error;
+        const bool told = fRetryWait.count();
+        fRetryWait = ok || gone ? std::chrono::seconds(0) : std::min(std::chrono::seconds(30), std::max(std::chrono::seconds(1), fRetryWait * 2));
         if (pending && pending == fSyncRevision) {
             fSyncRevision = 0;
             fSync->Saved(ok && fSavedRevision >= pending);
+        }
+        if (ok == told && !gone) {
+            if (!ok) std::fprintf(stderr, "Summit: could not save the profile: %s\n", error.c_str());
+            lock.unlock();
+            if (fTrouble) fTrouble(error);
+            lock.lock();
         }
     }
 }
@@ -648,6 +665,14 @@ std::vector<WindowSession> SharedProfile::TakeWindowSessions()
 }
 
 bool SharedProfile::Save(std::string& error)
+{
+    if (Write(error)) return true;
+    // The profile's thread goes on trying, and tells of it.
+    SaveSoon();
+    return false;
+}
+
+bool SharedProfile::Write(std::string& error)
 {
     summit::StallScope scope("profile save", 'save');
     error.clear();

@@ -354,6 +354,12 @@ constexpr uint32 kOpenLinkInNewWindow = 'olnw';
 constexpr uint32 kOpenLinkInNewPrivateWindow = 'olnp';
 constexpr uint32 kOpenLinkInNewTorWindow = 'oltw';
 constexpr uint32 kCopyText = 'cptx';
+// A file was read or written in a thread (FileWork.h): "text" for the status
+// line, or "error".
+constexpr uint32 kFileWorkDone = 'fwdn';
+// To the application: the profile could not be saved ("error"), or it was
+// after that ("").
+constexpr uint32 kSavingTrouble = 'svtr';
 constexpr uint32 kDownloadLink = 'dlnk';
 constexpr uint32 kSaveLinkAs = 'slas';
 constexpr uint32 kSaveLinkAsChosen = 'slac';

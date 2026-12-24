@@ -5,7 +5,9 @@
 #include "BrowserWindow.h"
 #include "Chrome.h"
 #include "FeedService.h"
+#include "FileWork.h"
 #include "LossAlert.h"
+#include "Messages.h"
 #include "SharedProfile.h"
 #include "FaviconCache.h"
 #include "core/Address.h"
@@ -32,6 +34,7 @@ constexpr uint64 kFeedProbeQuery = 0x66656564'00000001ULL;
 // The answer of the alert that asks before a feed is unfollowed: "which"
 // (1: Unfollow), "id".
 constexpr uint32 kUnfollowAnswer = 'fdun';
+constexpr size_t kMaxFeedListBytes = 8 * 1024 * 1024;
 
 // What the pages' links must carry: random, made once per run.
 const std::string& FeedsSecret()
@@ -352,10 +355,28 @@ void BrowserWindow::FeedsCommand(const BMessage& message)
         entry_ref ref;
         if (message.FindRef("refs", &ref) != B_OK) break;
         BPath path(&ref);
-        std::ifstream file(path.Path(), std::ios::binary);
-        std::ostringstream text;
-        text << file.rdbuf();
-        const auto feeds = ParseOPML(text.str());
+        fStatus->SetText((std::string("Reading ") + ref.name + "…").c_str());
+        WorkOnFile(BMessenger(this), [path = std::string(path.Path())] {
+            BMessage read(kFeedsFileRead);
+            std::ifstream file(path, std::ios::binary);
+            std::string text(kMaxFeedListBytes, 0);
+            file.read(text.data(), text.size());
+            if (file.bad() || (!file.gcount() && !file.eof())) read.AddString("error", std::strerror(errno ? errno : B_IO_ERROR));
+            else read.AddData("text", B_RAW_TYPE, text.data(), file.gcount());
+            return read;
+        });
+        break;
+    }
+    case kFeedsFileRead: {
+        if (auto* tab = ActiveTab()) ShowTabStatus(*tab); // no longer "Reading…"
+        if (const char* error = message.GetString("error", nullptr)) {
+            ShowError(std::string("Could not read the file: ") + error);
+            break;
+        }
+        const void* text = nullptr;
+        ssize_t size = 0;
+        message.FindData("text", B_RAW_TYPE, &text, &size);
+        const auto feeds = ParseOPML(std::string(static_cast<const char*>(text), text ? size : 0));
         if (feeds.empty()) {
             ShowError("The file lists no feeds Summit can follow.");
             break;
@@ -379,8 +400,14 @@ void BrowserWindow::FeedsCommand(const BMessage& message)
         BPath path(&directory);
         if (path.InitCheck() != B_OK || path.Append(name) != B_OK) break;
         const auto feeds = Feeds().Store()->Feeds();
-        if (!WriteText(path.Path(), ExportOPML(feeds))) ShowError(std::string("Could not write ") + path.Path() + ".");
-        else fStatus->SetText(("Exported " + std::to_string(feeds.size()) + (feeds.size() == 1 ? " feed to " : " feeds to ") + name).c_str());
+        fStatus->SetText((std::string("Exporting the feeds to ") + name + "…").c_str());
+        WorkOnFile(BMessenger(this), [text = ExportOPML(feeds), count = feeds.size(), path = std::string(path.Path()), name = std::string(name)] {
+            const auto error = WriteWholeFile(path, text);
+            BMessage done(kFileWorkDone);
+            if (!error.empty()) done.AddString("error", ("Could not export the feeds: " + error).c_str());
+            else done.AddString("text", ("Exported " + std::to_string(count) + (count == 1 ? " feed to " : " feeds to ") + name).c_str());
+            return done;
+        });
         break;
     }
     }

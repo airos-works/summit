@@ -1,4 +1,5 @@
 #include "BookmarkImport.h"
+#include "FileWork.h"
 #include "Messages.h"
 #include "SharedProfile.h"
 #include "core/Address.h"
@@ -80,23 +81,21 @@ bool WriteDroppedBookmarkFile(const BMessage& reply, const std::string& url, con
     return true;
 }
 
-size_t ExportBookmarksFile(SharedProfile& shared, const char* path, std::string& error)
+std::pair<std::string, size_t> BookmarksFile(SharedProfile& shared)
 {
-    error.clear();
-    const auto [html, count] = shared.Read([](const Profile& profile) {
+    return shared.Read([](const Profile& profile) {
         return std::make_pair(WriteNetscapeBookmarks(profile.bookmarks), profile.bookmarks.Count());
     });
-    {
-        std::ofstream file(path, std::ios::binary | std::ios::trunc);
-        file << html;
-        if (!file.flush()) {
-            error = std::strerror(errno);
-            return 0;
-        }
+}
+
+std::string WriteBookmarksFile(const std::string& path, const std::string& html)
+{
+    auto error = WriteWholeFile(path, html);
+    if (error.empty()) {
+        BNode node(path.c_str());
+        BNodeInfo(&node).SetType("text/html");
     }
-    BNode node(path);
-    BNodeInfo(&node).SetType("text/html");
-    return count;
+    return error;
 }
 
 std::filesystem::path WebPositiveBookmarksFolder()

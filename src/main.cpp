@@ -46,6 +46,7 @@
 #include "ui/McpApproval.h"
 #include "ui/SitePermissions.h"
 #include "ui/BookmarkImport.h"
+#include "ui/FileWork.h"
 #include "ui/BrowserImportWindow.h"
 #include "ui/UpdateChecker.h"
 #include "ui/PageTranslation.h"
@@ -521,6 +522,11 @@ public:
 #endif
         fShared = std::make_shared<summit::SharedProfile>(fProfile / "profile.json");
         fShared->AddListener(BMessenger(this));
+        fShared->OnTrouble([app = BMessenger(this)](const std::string& error) {
+            BMessage trouble(summit::kSavingTrouble);
+            trouble.AddString("error", error.c_str());
+            app.SendMessage(&trouble);
+        });
         // Summit's own connections (#625): the user's switches, before any
         // of them can run.
         summit::SetOwnConnectionChoices(fShared->Read([](const summit::Profile& profile) { return profile.services; }));
@@ -929,6 +935,10 @@ public:
             if (fWebKitContext && which >= 0 && which <= buttons)
                 fWebKitContext->ExtensionNotificationClicked(message->GetString("extension", ""), message->GetString("notification", ""),
                     which < buttons ? which : -1);
+            return;
+        }
+        if (message->what == summit::kSavingTrouble) {
+            TellSavingTrouble(message->GetString("error", ""));
             return;
         }
 #if SUMMIT_MODERN_WEBKIT
@@ -2533,6 +2543,7 @@ public:
             PostMessage(B_QUIT_REQUESTED);
             return false;
         }
+        SaveForQuit();
         // What the profile's thread has still to write is written once the
         // application has left the registrar (RunApplication), so that a new
         // start does not wait on a slow disk.
@@ -2849,6 +2860,8 @@ private:
     };
     // Most recently active first.
     std::vector<WindowRecord> fWindows;
+    // What the window says about a profile that cannot be saved, while it can't.
+    std::string fSavingNotice;
     uint64 fNextWindowKey = 1;
     std::shared_ptr<summit::SharedProfile> fShared;
     std::string fStartURL;
@@ -5854,8 +5867,8 @@ private:
                 return;
             }
             if (what == "export") {
-                std::string error;
-                const size_t count = summit::ExportBookmarksFile(*fShared, path.c_str(), error);
+                const auto [html, count] = summit::BookmarksFile(*fShared);
+                const auto error = summit::WriteBookmarksFile(path, html);
                 if (!error.empty()) { summit::McpReplyError(message, error); return; }
                 summit::McpReply(message, {{"exported", count}, {"path", path}});
                 return;
@@ -6677,6 +6690,40 @@ private:
         be_roster->ActivateApp(team);
         return B_OK;
     }
+    // Once when the profile cannot be saved (a full disk), however often it is
+    // tried again, and once more when it is saved after all (#837).
+    void TellSavingTrouble(const std::string& error)
+    {
+        if (fQuitting) return;
+        const std::string before = fSavingNotice;
+        fSavingNotice = error.empty() ? std::string() : "Summit cannot save your changes: " + error + ". It keeps trying.";
+        BMessage show(error.empty() ? summit::kDismissWindowNotice : summit::kWindowNotice);
+        if (error.empty()) show.AddString("if_text", before.c_str());
+        else show.AddString("text", fSavingNotice.c_str());
+        if (error.empty())
+            for (const auto& window : fWindows) window.messenger.SendMessage(&show);
+        auto window = FrontNormalWindow();
+        if (!window.IsValid()) window = FrontWindow();
+        if (!error.empty()) window.SendMessage(&show);
+        else {
+            BMessage status(summit::kFileWorkDone);
+            status.AddString("text", "Your changes are saved again.");
+            window.SendMessage(&status);
+        }
+    }
+    // Quitting while the profile could not be saved: once more, else the
+    // person decides.
+    void SaveForQuit()
+    {
+        while (fShared && !fShutdownRequest && !fSavingNotice.empty()) {
+            std::string error;
+            if (fShared->Save(error)) break;
+            auto* alert = new BAlert("Summit", ("Summit could not save your latest changes: " + error
+                + ".\n\nIf you quit now, they are lost.").c_str(), "Quit", "Try Again", nullptr, B_WIDTH_AS_USUAL, B_WARNING_ALERT);
+            if (alert->Go() == 0) break;
+        }
+        fSavingNotice.clear();
+    }
     // What the window says about a profile that could not be read.
     std::string ProfileNotice() const
     {
@@ -7046,6 +7093,8 @@ static int RunApplication()
     // saver thread's, then its own) happens with the last reference.
     SUMMIT_QUIT_TRACE("application destroyed");
     profile = nullptr;
+    // An export to a slow drive.
+    summit::FinishFileWork(std::chrono::seconds(10));
     SUMMIT_QUIT_TRACE("profile saved");
     lock.reset();
     if (exiting >= 0) delete_port(exiting);
