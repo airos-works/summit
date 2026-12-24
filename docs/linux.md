@@ -2727,6 +2727,23 @@ another agent has WebKitSettings of its own (`Browser::pageSettings`).
 devicePixelRatio stays the display's, as on air/OS. Test:
 `kit/ui/steps/responsive.txt` (`responsive-kde.txt`) on `www/responsive.html`.
 
+## After a crash
+
+When Summit itself crashes, a copy of the crashed process writes a note to
+`~/.local/share/summit/crashes` (`linux/common/StartGuard.cpp`): the signal,
+the code addresses of the crashed thread and the list of files in memory. The
+system's own core dump is written as before. The next start turns the note
+into a report (`src/core/CrashReport`), removes it, and says in a bar that
+Summit ended unexpectedly. "See Report…" shows the whole report; "Open the
+Form…" there opens GitHub's form for a new issue with it filled in: GitHub gets
+the report with that address, and it is public once the person submits the
+form. Nothing is sent before that button. The report has the versions, the
+signal and each code address as a program file's name and distance; no
+memory, addresses or titles of pages, and no folders of the computer. It is
+asked about once, never in a private window, and "Ask to send a report after a
+crash" in Preferences › General switches it off. A page that crashes has its
+own page in the tab and leaves no note yet.
+
 ## Downloads
 
 Downloads go to the desktop's Downloads folder (`XDG_DOWNLOAD_DIR`) or the

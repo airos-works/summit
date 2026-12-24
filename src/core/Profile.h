@@ -822,6 +822,9 @@ struct Profile {
     // Check for Updates… looks at once), and when GitHub last answered that
     // question, in seconds since the epoch (0: never).
     bool checkForUpdates = true;
+    // After a crash the next start asks whether to send a report (#956). Not
+    // synced.
+    bool askAfterCrash = true;
     int64_t lastUpdateCheck = 0;
     // Summit's own connections (#625, OwnConnections.h): the master switch,
     // the connections switched off and the schema the user answered, in

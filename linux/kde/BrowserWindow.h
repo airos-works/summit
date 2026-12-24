@@ -91,6 +91,7 @@ QWidget* networkPage(QWidget* parent);
 // Preferences › Containers (#634, #635, ContainerPreferences.cpp).
 QWidget* containersPage(QWidget* parent);
 QCheckBox* updateCheckBox(QWidget* parent);
+QCheckBox* crashReportBox(QWidget* parent); // (#956)
 QCheckBox* developerModeBox(QWidget* parent);
 QCheckBox* automationBox(QWidget* parent);
 // Preferences › General › Web Apps: the installed apps, each removable (#75).
@@ -181,6 +182,7 @@ public:
     void extensionActionsChanged() override;
     void extensionStatus(const std::string&) override;
     void updateAvailable(const std::string& version, const std::string& page) override;
+    void showCrashReport(const std::string& report, const std::string& form) override;
     void showExtensionPopup(const summit::desktop::Extensions::Popup&) override;
     void sidebarChanged(WebKitWebView*, const std::string& title) override;
     void containersChanged() override;

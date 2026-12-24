@@ -16,6 +16,7 @@
 #include "TileArea.h"
 #include "WebViewWidget.h"
 #include "core/Address.h"
+#include "core/CrashReport.h"
 #include "core/Bangs.h"
 #include "core/Commands.h"
 #include "core/SettingsIndex.h"
@@ -4272,6 +4273,40 @@ bool BrowserWindow::addressHasFocus() const
     auto* root = gtk_widget_get_root(fAddress);
     auto* focus = root ? gtk_root_get_focus(root) : nullptr;
     return focus && (focus == fAddress || gtk_widget_is_ancestor(focus, fAddress));
+}
+
+void BrowserWindow::showCrashReport(const std::string& report, const std::string& form)
+{
+    auto* dialog = adw_alert_dialog_new(summit::crash::kTitle, summit::crash::kQuestion);
+    auto* box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
+    auto* text = gtk_text_view_new();
+    gtk_text_buffer_set_text(gtk_text_view_get_buffer(GTK_TEXT_VIEW(text)), report.c_str(), -1);
+    gtk_text_view_set_editable(GTK_TEXT_VIEW(text), FALSE);
+    gtk_text_view_set_monospace(GTK_TEXT_VIEW(text), TRUE);
+    gtk_text_view_set_accepts_tab(GTK_TEXT_VIEW(text), FALSE);
+    NameField(text, "Report");
+    auto* scrolled = gtk_scrolled_window_new();
+    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scrolled), text);
+    gtk_scrolled_window_set_min_content_height(GTK_SCROLLED_WINDOW(scrolled), 180);
+    gtk_widget_set_size_request(scrolled, 420, -1);
+    gtk_widget_add_css_class(scrolled, "card");
+    gtk_box_append(GTK_BOX(box), scrolled);
+    auto* never = gtk_check_button_new_with_label(summit::crash::kNeverAsk);
+    gtk_box_append(GTK_BOX(box), never);
+    adw_alert_dialog_set_extra_child(ADW_ALERT_DIALOG(dialog), box);
+    adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "no", summit::crash::kDontSend, "form", summit::crash::kSend, nullptr);
+    adw_alert_dialog_set_default_response(ADW_ALERT_DIALOG(dialog), "no");
+    adw_alert_dialog_set_close_response(ADW_ALERT_DIALOG(dialog), "no");
+    g_object_set_data(G_OBJECT(dialog), "summit-never", never);
+    g_object_set_data_full(G_OBJECT(dialog), "summit-form", g_strdup(form.c_str()), g_free);
+    g_signal_connect(dialog, "response", G_CALLBACK(+[](AdwAlertDialog* dialog, const char* response, gpointer window) {
+        if (gtk_check_button_get_active(GTK_CHECK_BUTTON(g_object_get_data(G_OBJECT(dialog), "summit-never"))))
+            browser().neverAskAfterCrash();
+        auto* self = BrowserWindow::fromWindowId(GPOINTER_TO_SIZE(window));
+        if (self && !strcmp(response, "form"))
+            self->fModel->newTab(static_cast<const char*>(g_object_get_data(G_OBJECT(dialog), "summit-form")));
+    }), GSIZE_TO_POINTER(static_cast<gsize>(fModel->id())));
+    adw_dialog_present(ADW_DIALOG(dialog), GTK_WIDGET(fWindow));
 }
 
 void BrowserWindow::searchSuggestionsArrived(const std::vector<summit::Suggestion>& rows)

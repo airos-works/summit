@@ -626,6 +626,9 @@ public:
     // A newer Summit is out (#481): offer its release page (page), where the
     // packages are.
     virtual void updateAvailable(const std::string& version, const std::string& page) { }
+    // The report of the last run's crash (#956): shows all of it and asks
+    // whether to send it. A yes opens form in a new tab.
+    virtual void showCrashReport(const std::string& report, const std::string& form) { }
     // Rows for the end of the address field's list, for the text it is for.
     virtual void searchSuggestionsArrived(const std::vector<summit::Suggestion>&) { }
     // A short message for the person (a toast, a line over the page).
@@ -2293,6 +2296,9 @@ public:
     const std::filesystem::path& cacheDirectory() const { return fCacheDir; }
     // The folder of Preferences, or the usual one with the reason why (#954).
     summit::downloads::Place downloadPlace() const;
+    // Whether the last run crashed, asked once, in an ordinary window (#956).
+    void offerCrashReport();
+    void neverAskAfterCrash();
     // Preferences: empty for the usual folder. The reason when files cannot be
     // saved there (nothing changes then), else empty.
     std::string setDownloadFolder(const std::string& folder);

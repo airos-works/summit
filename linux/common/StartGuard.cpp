@@ -5,6 +5,7 @@
 #include <epoxy/egl.h>
 #include <epoxy/gl.h>
 #include <glib.h>
+#include <wpe/webkit.h>
 
 #include <atomic>
 #include <barrier>
@@ -14,7 +15,10 @@
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <execinfo.h>
 #include <fcntl.h>
+#include <filesystem>
+#include <iterator>
 #include <linux/close_range.h>
 #include <pthread.h>
 #include <string>
@@ -24,6 +28,7 @@
 #include <sys/syscall.h>
 #include <sys/wait.h>
 #include <thread>
+#include <ucontext.h>
 #include <unistd.h>
 #include <vector>
 
@@ -72,12 +77,158 @@ void WaitForCoreDumpOf(pid_t parent)
     }
 }
 
+// The note of a crash (core/CrashReport.h), which the next start asks about: made here, in a copy of the crashed process,
+// with nothing that allocates or locks. An unwinder that stands still after all ends with the alarm.
+char sNotePath[4096]; // "…/crash-", completed below; empty: no notes
+size_t sNoteLength = 0;
+char sNoteVersion[96];
+
+struct NoteWriter {
+    int file;
+    char buffer[4096];
+    size_t used = 0;
+    void flush()
+    {
+        for (size_t written = 0; written < used;) {
+            const auto count = write(file, buffer + written, used - written);
+            if (count <= 0)
+                break;
+            written += count;
+        }
+        used = 0;
+    }
+    void add(const char* text, size_t length)
+    {
+        for (size_t i = 0; i < length; ++i) {
+            if (used == sizeof(buffer))
+                flush();
+            buffer[used++] = text[i];
+        }
+    }
+    void add(const char* text) { add(text, strlen(text)); }
+    void number(uint64_t value, unsigned base)
+    {
+        char digits[24];
+        size_t count = 0;
+        do
+            digits[count++] = "0123456789abcdef"[value % base];
+        while (value /= base);
+        while (count)
+            add(&digits[--count], 1);
+    }
+};
+
+void WriteCrashNote(int signal, siginfo_t* info, void* context, pid_t crashed)
+{
+    // Its handlers are this process's too: a second fault here just ends the copy.
+    for (int each : kCrashes)
+        ::signal(each, SIG_DFL);
+    prctl(PR_SET_DUMPABLE, 0);
+    ::signal(SIGALRM, SIG_DFL);
+    sigset_t none;
+    sigemptyset(&none);
+    sigprocmask(SIG_SETMASK, &none, nullptr);
+    alarm(5);
+
+    char path[sizeof(sNotePath) + 32];
+    memcpy(path, sNotePath, sNoteLength);
+    size_t length = sNoteLength, count = 0;
+    char digits[12];
+    for (auto number = crashed; number; number /= 10)
+        digits[count++] = '0' + number % 10;
+    while (count)
+        path[length++] = digits[--count];
+    memcpy(path + length, ".note", 6);
+    const int file = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+    if (file < 0)
+        return;
+    NoteWriter note { file, { } };
+    note.add("summit-crash 1\nversion ");
+    note.add(sNoteVersion);
+    note.add("\nsignal ");
+    note.number(signal, 10);
+    if (info && info->si_code > 0 && (signal == SIGSEGV || signal == SIGBUS)) {
+        note.add("\naddress ");
+        note.number(reinterpret_cast<uintptr_t>(info->si_addr), 16);
+    }
+    note.add("\n");
+    uintptr_t at = 0;
+    if (auto* state = static_cast<ucontext_t*>(context)) {
+#if defined(__x86_64__)
+        at = state->uc_mcontext.gregs[REG_RIP];
+#elif defined(__aarch64__)
+        at = state->uc_mcontext.pc;
+#endif
+    }
+    // The list of files first: without it the frames say nothing.
+    if (const int maps = open("/proc/self/maps", O_RDONLY | O_CLOEXEC); maps >= 0) {
+        char part[4096];
+        bool lineStart = true;
+        for (ssize_t size; (size = read(maps, part, sizeof(part))) > 0;) {
+            for (ssize_t i = 0; i < size; ++i) {
+                if (lineStart)
+                    note.add("map ");
+                lineStart = part[i] == '\n';
+                note.add(&part[i], 1);
+            }
+        }
+        close(maps);
+    }
+    void* frames[80];
+    const int found = backtrace(frames, std::size(frames));
+    // The crashed function, then its callers: what comes before it is this handler.
+    int first = 0;
+    while (first < found && reinterpret_cast<uintptr_t>(frames[first]) != at)
+        ++first;
+    if (at) {
+        note.add("frame ");
+        note.number(at, 16);
+        note.add("\n");
+    }
+    for (int i = first == found ? 0 : first + 1; i < found; ++i) {
+        note.add("frame ");
+        note.number(reinterpret_cast<uintptr_t>(frames[i]), 16);
+        note.add("\n");
+    }
+    note.add("end\n");
+    note.flush();
+    close(file);
+}
+
+void PrepareCrashNotes()
+{
+    const auto folder = CrashNoteFolder();
+    std::error_code error;
+    std::filesystem::create_directories(folder, error);
+    if (error)
+        return;
+    const auto beginning = (folder / "crash-").string();
+    if (beginning.size() >= sizeof(sNotePath))
+        return;
+    memcpy(sNotePath, beginning.data(), beginning.size());
+    sNoteLength = beginning.size();
+    snprintf(sNoteVersion, sizeof(sNoteVersion), "%s, WebKit %u.%u.%u", SUMMIT_VERSION, webkit_get_major_version(), webkit_get_minor_version(), webkit_get_micro_version());
+    // Its first call loads the unwinder, which a crashed process should not.
+    void* frame[1];
+    backtrace(frame, 1);
+    // The main thread's stack may be what ran out.
+    static char stack[64 * 1024];
+    stack_t alternate { };
+    alternate.ss_sp = stack;
+    alternate.ss_size = sizeof(stack);
+    sigaltstack(&alternate, nullptr);
+}
+
 // The kernel closes a crashed process's connections when its core dump is written, which takes systemd-coredump seconds:
 // the window stood still for as long (#845). A copy of this process ends them as soon as the dump has begun. Not
 // earlier: Qt's and GTK's threads end a process without the dump when the desktop closes its connection.
-void Crash(int signal, siginfo_t* info, void*)
+void Crash(int signal, siginfo_t* info, void* context)
 {
     auto parent = getpid();
+    if (sNoteLength && !_Fork()) {
+        WriteCrashNote(signal, info, context, parent);
+        _exit(0);
+    }
     if (!_Fork()) {
         WaitForCoreDumpOf(parent);
         for (int descriptor = STDERR_FILENO + 1; descriptor < kFiles; ++descriptor)
@@ -209,6 +360,11 @@ void AllowManyFiles()
     pthread_atfork(nullptr, nullptr, [] { setrlimit(RLIMIT_NOFILE, &sFilesBefore); });
 }
 
+std::filesystem::path CrashNoteFolder()
+{
+    return std::filesystem::path(g_get_user_data_dir()) / "summit" / "crashes";
+}
+
 void GuardStart(int argc, char** argv)
 {
     // Before the engine's handlers, which pass on what is not theirs.
@@ -218,6 +374,7 @@ void GuardStart(int argc, char** argv)
     sigfillset(&crash.sa_mask);
     for (int signal : kCrashes)
         sigaction(signal, &crash, nullptr);
+    PrepareCrashNotes();
 
     if (getenv(kSecondStart)) {
         // The only second start: a crash of this one ends it.

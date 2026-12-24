@@ -7,6 +7,7 @@
 #include "LiveFolders.h"
 #include "SiteForgetting.h"
 #include "PageDrops.h"
+#include "StartGuard.h"
 #include "DesktopProxy.h"
 #include "core/HttpSignIn.h"
 #include "Secrets.h"
@@ -30,6 +31,7 @@
 #include "core/Commands.h"
 #include "core/PageLinks.h"
 #include "core/ContentBlockerService.h"
+#include "core/CrashReport.h"
 #include "core/LoadError.h"
 #include "core/PrivacyTest.h"
 #include "core/ExtensionPrivacy.h"
@@ -56,6 +58,7 @@
 #include <netinet/in.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/utsname.h>
 #include <unistd.h>
 
 #include <nlohmann/json.hpp>
@@ -2526,6 +2529,12 @@ std::string Browser::open(WPEDisplay* display)
                 break;
             }
     }, nullptr);
+    // Not over a test's or a script's pages.
+    if (!fAutomation)
+        g_timeout_add_seconds_once(4, [](gpointer) {
+            if (sShared)
+                sShared->offerCrashReport();
+        }, nullptr);
     // Reading the filter lists and starting leave free memory behind, some 10 MB,
     // which glibc keeps: given back once, when that is over.
     g_timeout_add_seconds_once(5, [](gpointer) {
@@ -3042,6 +3051,39 @@ std::string Browser::usualDownloadDirectory() const
 summit::downloads::Place Browser::downloadPlace() const
 {
     return summit::downloads::PlaceFor(fProfile.downloadFolder, usualDownloadDirectory());
+}
+
+void Browser::neverAskAfterCrash()
+{
+    fProfile.askAfterCrash = false;
+    saveSoon();
+}
+
+void Browser::offerCrashReport()
+{
+    namespace crash = summit::crash;
+    if (!fProfile.askAfterCrash) {
+        crash::Take(CrashNoteFolder()); // the notes go all the same
+        return;
+    }
+    auto* window = noticeWindow();
+    if (!window || fFirstRunPending)
+        return; // a private window's start: another one asks
+    const auto report = crash::Take(CrashNoteFolder());
+    if (!report)
+        return;
+    g_autofree char* system = g_get_os_info(G_OS_INFO_KEY_PRETTY_NAME);
+    utsname machine { };
+    uname(&machine);
+    const crash::About about { SUMMIT_VERSION, std::string(system ? system : "Linux") + ", " + machine.machine + ", " + program_invocation_short_name };
+    const auto text = crash::Text(*report, about), form = crash::IssueURL(*report, about);
+    window->actionNotice("Summit ended unexpectedly the last time.", { { "See Report…", [text, form] {
+        if (auto* delegate = sShared ? sShared->noticeWindow() : nullptr)
+            delegate->showCrashReport(text, form);
+    } }, { "Don't Ask Again", [] {
+        if (sShared)
+            sShared->neverAskAfterCrash();
+    } } });
 }
 
 std::string Browser::setDownloadFolder(const std::string& folder)

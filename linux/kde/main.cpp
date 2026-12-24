@@ -313,6 +313,7 @@ void showPreferences(QWidget* parent, const std::string& page)
     });
     startingForm->addRow(QStringLiteral("Home page:"), home);
     startingForm->addRow(updateCheckBox(starting));
+    startingForm->addRow(crashReportBox(starting));
     layout->addWidget(starting);
     // Tabs (#632, #633, #645): profile.tabPreferences, as air/OS's.
     {

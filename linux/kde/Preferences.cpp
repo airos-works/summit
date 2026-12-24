@@ -1650,6 +1650,12 @@ QCheckBox* updateCheckBox(QWidget* parent)
         &summit::Profile::checkForUpdates);
 }
 
+QCheckBox* crashReportBox(QWidget* parent)
+{
+    return flagBox(parent, "Ask to send a report after a crash", "The next start shows the report and asks. Nothing is sent without you.",
+        &summit::Profile::askAfterCrash);
+}
+
 void showClearDataDialog(QWidget* parent)
 {
     auto* dialog = new QDialog(parent);

@@ -5,6 +5,7 @@
 #include "ui/RemoteControlIcon.h"
 #include "NavigationIcon.h"
 #include "TileArea.h"
+#include "core/CrashReport.h"
 #include "core/LogText.h"
 #include "core/WebAppManifest.h"
 #include "common/Secrets.h"
@@ -48,6 +49,7 @@
 #include <QDesktopServices>
 #include <QDialog>
 #include <QDialogButtonBox>
+#include <QFontDatabase>
 #include <QDir>
 #include <QDrag>
 #include <QDragEnterEvent>
@@ -5248,6 +5250,40 @@ void BrowserWindow::updateAvailable(const std::string& version, const std::strin
             m_model->newTab(page);
     });
     box->open();
+}
+
+void BrowserWindow::showCrashReport(const std::string& report, const std::string& form)
+{
+    auto* dialog = new QDialog(this);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->setWindowTitle(QString::fromUtf8(summit::crash::kTitle));
+    auto* layout = new QVBoxLayout(dialog);
+    auto* question = new QLabel(QString::fromUtf8(summit::crash::kQuestion), dialog);
+    question->setWordWrap(true);
+    layout->addWidget(question);
+    auto* text = new QPlainTextEdit(qt(report), dialog);
+    text->setReadOnly(true);
+    text->setAccessibleName(QStringLiteral("Report"));
+    text->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+    text->setMinimumSize(480, 200);
+    question->setBuddy(text);
+    layout->addWidget(text, 1);
+    auto* never = new QCheckBox(QString::fromUtf8(summit::crash::kNeverAsk), dialog);
+    layout->addWidget(never);
+    auto* buttons = new QDialogButtonBox(dialog);
+    buttons->addButton(QString::fromUtf8(summit::crash::kSend), QDialogButtonBox::AcceptRole);
+    auto* dont = buttons->addButton(QString::fromUtf8(summit::crash::kDontSend), QDialogButtonBox::RejectRole);
+    dont->setDefault(true);
+    layout->addWidget(buttons);
+    connect(buttons, &QDialogButtonBox::accepted, dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
+    connect(dialog, &QDialog::finished, this, [this, never, form](int result) {
+        if (never->isChecked())
+            browser().neverAskAfterCrash();
+        if (result == QDialog::Accepted)
+            m_model->newTab(form);
+    });
+    dialog->open();
 }
 
 void BrowserWindow::permissionPromptCancelled(PermissionPrompt& prompt)
