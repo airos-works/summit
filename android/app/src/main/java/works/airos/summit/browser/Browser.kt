@@ -141,6 +141,7 @@ class Browser private constructor(private val appContext: Context) {
   val engines by lazy { OwnEngines(this) }
   val addressFocus by lazy { AddressFocus({ host }, { view }) }
   val searchSuggestions by lazy { SearchSuggestions() }
+  private val secureFiles by lazy { SecureFiles(this) }
   val deviceTabs by lazy { DeviceTabs(this) }
   val pictureInPicture by lazy { PictureInPicture(this) }
   /** The part of the window that the floating picture covers: touches there are its own. */
@@ -1687,8 +1688,11 @@ class Browser private constructor(private val appContext: Context) {
           tab.awaitingResponse = false
           sessionChanged(tab)
         }
-        pageDownload(tab, download)
+        if (!secureFiles.arrived(tab, download)) pageDownload(tab, download)
       }
+
+      override fun onDownloadRedirect(page: WebPage, requestedUrl: String, url: String) =
+        secureFiles.mayFollow(tab, requestedUrl, url)
 
       override fun onReceivedHttpAuthRequest(page: WebPage, handler: WebPageClient.HttpAuthHandler, host: String, realm: String) =
         signIns.asked(tab, handler, host, realm)
@@ -2242,6 +2246,7 @@ class Browser private constructor(private val appContext: Context) {
     works.airos.summit.core.SignIns.cancel(page.engineHandle)
     permissionPrompts.removeAll { it.tab === tab }
     signIns.closed(tab)
+    secureFiles.closed(tab)
     externalLinks.closed(tab)
     contentBlocker.pageClosed(extensions.pageIdOf(tab))
     tab.stoppedRequests = 0
@@ -2369,7 +2374,7 @@ class Browser private constructor(private val appContext: Context) {
 
   /** Downloads an address from the context menu, as the page would (its cookies, its referrer). */
   fun downloadFromPage(tab: Tab, url: String) {
-    tab.page?.downloadUrl(url)
+    secureFiles.download(tab, url)
   }
 
   /** Downloads a file again that broke off or was cancelled: from its start, in the session it was in. */

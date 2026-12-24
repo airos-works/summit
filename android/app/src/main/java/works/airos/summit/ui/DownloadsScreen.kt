@@ -85,7 +85,7 @@ private fun DownloadRow(downloads: Downloads, item: Downloads.Item, onRetry: (Do
   val status = when {
     item.cancelled -> "Cancelled"
     item.error == "FILE_FAILED" -> "Could not save file"
-    failed -> "Download failed"
+    failed -> item.why.ifEmpty { "Download failed" }
     item.state == "done" -> "Saved · $size"
     item.saving -> "Saving · $size"
     progress == null -> "$size received"

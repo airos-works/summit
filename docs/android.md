@@ -895,7 +895,11 @@ profile format matches the compiler's.
   redirecting to http is not followed: the page asks. The rule is shared
   (core/HttpsOnly.h). In Tor tabs HTTPS-Only is always on, as on air/OS, and
   only onion sites are left alone; *Continue* there counts in Tor tabs alone,
-  until the last one closes ([tor-windows.md](tor-windows.md)).
+  until the last one closes ([tor-windows.md](tor-windows.md)). Files asked for
+  with *Download link* and the like go over https first too (SecureFile, there):
+  where HTTPS-Only counts, a question names the host before anything goes over
+  http, also when the server sends the file on to an http address; elsewhere
+  http follows after three seconds without an answer.
 - **Block scripts** (#319): the shield's *Block scripts* turns JavaScript
   off for a site's pages (`WebSettings.setJavaScriptEnabled`, wpeview's
   `enable-javascript`, set as each navigation is decided and on back,

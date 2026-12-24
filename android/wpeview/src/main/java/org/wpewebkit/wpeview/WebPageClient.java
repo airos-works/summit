@@ -117,6 +117,16 @@ public class WebPageClient {
      */
     public void onDownloadStart(@NonNull WebPage page, @NonNull WPEDownload download) { download.cancel(); }
 
+    /**
+     * Whether a download that the app asked for with {@link WebPage#downloadUrl} may go on to {@code url}, where its
+     * server sends it. When it may not, nothing is asked from there, and the download comes as failed.
+     *
+     * @param requestedUrl The address the app asked for, as it gave it.
+     */
+    public boolean onDownloadRedirect(@NonNull WebPage page, @NonNull String requestedUrl, @NonNull String url) {
+        return true;
+    }
+
     /** Tells the app that a page has started loading. */
     public void onPageStarted(@NonNull WebPage page, @NonNull String url) {}
 

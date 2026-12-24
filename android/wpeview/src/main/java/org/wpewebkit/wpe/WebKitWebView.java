@@ -155,6 +155,12 @@ public final class WebKitWebView {
                                        "Only http, https, data and blob addresses can be downloaded");
     }
 
+    /** Ends a download asked for with {@link #downloadUri} that the listener was not told of yet: it comes as failed. */
+    public void cancelDownloadUri(@NonNull String uri) {
+        if (mNativePtr != 0)
+            nativeCancelDownloadUri(mNativePtr, uri);
+    }
+
     // Whether the address has the scheme, given in lower case with its colon. WebKit reads the scheme up to the first
     // colon, with ASCII letters in either case, so only those are compared without regard to case.
     private static boolean startsWithScheme(@NonNull String uri, @NonNull String scheme) {
@@ -482,6 +488,8 @@ public final class WebKitWebView {
         boolean shouldOverrideUrlLoading(@NonNull String uri, @NonNull String method, boolean isMainFrame,
                                          boolean hasGesture, boolean isRedirect, boolean isLinkClick);
         void onDownloadStarted(@NonNull WebKitDownload download);
+        /** Whether a download that the app asked for may go on to the address its server sends it to. */
+        default boolean onDownloadRedirect(@NonNull String requestedUri, @NonNull String uri) { return true; }
 
         /**
          * A file field of the page asks for files, on the main thread. Returns whether the request is taken, to be
@@ -686,6 +694,12 @@ public final class WebKitWebView {
         undecidedDownloads.add(download);
         download.setDecidedCallback(() -> undecidedDownloads.remove(download));
         MainLooperDispatcher.post(() -> currentListener.onDownloadStarted(download));
+    }
+
+    @Keep
+    private boolean onDownloadRedirect(String requestedUri, String uri) {
+        Listener currentListener = listener;
+        return currentListener == null || currentListener.onDownloadRedirect(requestedUri, uri);
     }
 
     // A download that the app asked for (downloadUri) failed before its response. The listener is told of it as of one
@@ -1096,6 +1110,7 @@ public final class WebKitWebView {
     private native void nativeDestroy(long nativePtr);
     private native void nativeLoadUrl(long nativePtr, String url);
     private native void nativeDownloadUri(long nativePtr, String uri);
+    private native void nativeCancelDownloadUri(long nativePtr, String uri);
     private native void nativeLoadHtml(long nativePtr, String content, String baseUri);
     private native void nativeLoadAlternateHtml(long nativePtr, String content, String contentUri,
                                                 @Nullable String baseUri);

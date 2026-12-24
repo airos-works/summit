@@ -59,6 +59,14 @@ object PrivacyNative {
   @JvmStatic external fun httpsOnlyAnother(tab: Long, https: String): Boolean
   /** A page arrived (an error page too), the person started a load, or the tab closed. */
   @JvmStatic external fun httpsOnlyReset(tab: Long)
+  /** SecureFiles.kt. */
+  @JvmStatic external fun fileStart(file: Long, url: String, isPrivate: Boolean, isTor: Boolean): String
+  @JvmStatic external fun fileAgain(file: Long): String
+  @JvmStatic external fun fileMayFallBack(file: Long): Boolean
+  @JvmStatic external fun fileFailed(file: Long, stopped: Boolean): String
+  @JvmStatic external fun fileRedirect(file: Long, url: String): Boolean
+  @JvmStatic external fun fileAllow(file: Long)
+  @JvmStatic external fun fileDone(file: Long)
   @JvmStatic external fun allowHttp(url: String, isTor: Boolean)
   /** The last Tor tab closed: what its HTTPS-Only pages allowed is forgotten. */
   @JvmStatic external fun torTabsClosed()

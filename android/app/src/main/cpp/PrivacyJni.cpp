@@ -73,6 +73,8 @@ bool gBouncesDirty = false;
 summit::HttpsOnly gHttpsOnly;
 // By tab.
 std::map<jlong, summit::HttpsOnlyRounds> gHttpsOnlyRounds;
+// By the app's number: files on their way to an answer (SecureFiles.kt).
+std::map<jlong, summit::SecureFile> gFiles;
 
 std::string ToString(JNIEnv* env, jstring value)
 {
@@ -739,6 +741,17 @@ SUMMIT_PRIVACY_JNI(jstring, cleanForSharing)(JNIEnv* env, jclass, jstring urlStr
 
 // ---------------------------------------------------------------- HTTPS-Only and Block scripts
 
+// Whether Settings or the site's shield ask for https only.
+static bool HttpsOnlyChosen(const std::string& url, bool isPrivate)
+{
+    const std::string site = WebSite(url);
+    if (site.empty())
+        return false;
+    std::lock_guard lock(gLock);
+    const auto shields = gProfile.ShieldChoices(site).shields;
+    return shields.httpsOnly || (gProfile.httpsOnly && (isPrivate || !shields.httpsOnlyOff));
+}
+
 // HTTPS-Only (#343, Settings or the site's shield, always in Tor tabs): the
 // https address a main-frame navigation to url goes to instead, or "" to let
 // it go (core/HttpsOnly.h). In private tabs a site's choice to turn it off
@@ -746,12 +759,7 @@ SUMMIT_PRIVACY_JNI(jstring, cleanForSharing)(JNIEnv* env, jclass, jstring urlStr
 SUMMIT_PRIVACY_JNI(jstring, httpsOnlyAddress)(JNIEnv* env, jclass, jstring urlString, jboolean isPrivate, jboolean isTor)
 {
     const std::string url = ToString(env, urlString);
-    bool chosen = false;
-    if (const std::string site = WebSite(url); !isTor && !site.empty()) {
-        std::lock_guard lock(gLock);
-        const auto shields = gProfile.ShieldChoices(site).shields;
-        chosen = shields.httpsOnly || (gProfile.httpsOnly && (isPrivate || !shields.httpsOnlyOff));
-    }
+    const bool chosen = !isTor && HttpsOnlyChosen(url, isPrivate);
     std::lock_guard lock(gPrivacyLock);
     return ToJava(env, gHttpsOnly.AddressInstead(url, HttpsWindow(isTor), chosen).value_or(""));
 }
@@ -781,6 +789,68 @@ SUMMIT_PRIVACY_JNI(void, torTabsClosed)(JNIEnv*, jclass)
 {
     std::lock_guard lock(gPrivacyLock);
     gHttpsOnly.TorWindowsClosed();
+}
+
+// A file that the interface asks for, by the rule of pages (summit::SecureFile):
+// file is the app's number for it, until fileDone. The address to ask for now.
+SUMMIT_PRIVACY_JNI(jstring, fileStart)(JNIEnv* env, jclass, jlong file, jstring urlString, jboolean isPrivate, jboolean isTor)
+{
+    const std::string url = ToString(env, urlString);
+    const bool chosen = HttpsOnlyChosen(url, isPrivate);
+    std::lock_guard lock(gPrivacyLock);
+    auto& wanted = gFiles[file] = summit::SecureFile(url, HttpsWindow(isTor), chosen);
+    return ToJava(env, wanted.Start(gHttpsOnly));
+}
+
+// The same again after "http" or the person's yes.
+SUMMIT_PRIVACY_JNI(jstring, fileAgain)(JNIEnv* env, jclass, jlong file)
+{
+    std::lock_guard lock(gPrivacyLock);
+    auto wanted = gFiles.find(file);
+    return ToJava(env, wanted != gFiles.end() ? wanted->second.Start(gHttpsOnly) : std::string());
+}
+
+// Whether http may be tried without a question when https gives no answer.
+SUMMIT_PRIVACY_JNI(jboolean, fileMayFallBack)(JNIEnv*, jclass, jlong file)
+{
+    std::lock_guard lock(gPrivacyLock);
+    auto wanted = gFiles.find(file);
+    return wanted != gFiles.end() && wanted->second.Upgraded() && !wanted->second.Strict();
+}
+
+// It failed before the server answered (stopped: at a redirect, below):
+// {"next": "" nothing more, "http" fileAgain, "ask", "host", "title", "text"}.
+SUMMIT_PRIVACY_JNI(jstring, fileFailed)(JNIEnv* env, jclass, jlong file, jboolean stopped)
+{
+    using Next = summit::SecureFile::Next;
+    std::lock_guard lock(gPrivacyLock);
+    auto wanted = gFiles.find(file);
+    const Next next = wanted == gFiles.end() ? Next::Nothing : stopped ? Next::Ask : wanted->second.Failed(false);
+    if (next != Next::Ask)
+        return ToJava(env, json({ { "next", next == Next::LoadHttp ? "http" : "" } }).dump());
+    const auto& asked = wanted->second;
+    return ToJava(env, json({ { "next", "ask" }, { "host", asked.AskedHost() }, { "title", asked.Title() }, { "text", asked.Text() } }).dump());
+}
+
+SUMMIT_PRIVACY_JNI(jboolean, fileRedirect)(JNIEnv* env, jclass, jlong file, jstring url)
+{
+    std::lock_guard lock(gPrivacyLock);
+    auto wanted = gFiles.find(file);
+    return wanted == gFiles.end() || wanted->second.Redirect(gHttpsOnly, ToString(env, url));
+}
+
+// The person's yes to the question of fileFailed.
+SUMMIT_PRIVACY_JNI(void, fileAllow)(JNIEnv*, jclass, jlong file)
+{
+    std::lock_guard lock(gPrivacyLock);
+    if (auto wanted = gFiles.find(file); wanted != gFiles.end())
+        wanted->second.Allow();
+}
+
+SUMMIT_PRIVACY_JNI(void, fileDone)(JNIEnv*, jclass, jlong file)
+{
+    std::lock_guard lock(gPrivacyLock);
+    gFiles.erase(file);
 }
 
 // Block scripts (the site's shield, SiteShields::scriptsOff): no JavaScript in

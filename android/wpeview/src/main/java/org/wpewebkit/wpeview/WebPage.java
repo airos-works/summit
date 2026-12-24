@@ -658,6 +658,16 @@ public final class WebPage {
             webKitWebView.downloadUri(url);
     }
 
+    /**
+     * Ends a download asked for with {@link #downloadUrl} that the app was not told of yet. It comes to
+     * {@link WebPageClient#onDownloadStart} as {@link WPEDownload#hasFailed() failed}.
+     */
+    public void cancelDownload(@NonNull String url) {
+        checkThread();
+        if (!destroyed)
+            webKitWebView.cancelDownloadUri(url);
+    }
+
     /** Loads HTML content, with {@code baseUri} as its address, or about:blank if it is null. */
     public void loadHtml(@NonNull String content, @Nullable String baseUri) {
         checkThread();
@@ -1345,6 +1355,11 @@ public final class WebPage {
         @Override
         public void onDownloadStarted(@NonNull WebKitDownload download) {
             client.onDownloadStart(WebPage.this, new WPEDownload(download));
+        }
+
+        @Override
+        public boolean onDownloadRedirect(@NonNull String requestedUri, @NonNull String uri) {
+            return client.onDownloadRedirect(WebPage.this, requestedUri, uri);
         }
 
         @Override

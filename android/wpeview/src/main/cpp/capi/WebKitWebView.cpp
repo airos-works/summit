@@ -113,11 +113,23 @@ extern "C" __attribute__((weak)) void webkit_summit_web_view_enter_picture_in_pi
 extern "C" __attribute__((weak)) void webkit_summit_web_view_picture_in_picture_command(WebKitWebView*, const char*);
 extern "C" __attribute__((weak)) void webkit_summit_web_view_exit_picture_in_picture(WebKitWebView*);
 extern "C" __attribute__((weak)) gint webkit_summit_find_controller_get_match_index(WebKitFindController*);
+extern "C" __attribute__((weak)) void webkit_summit_download_set_redirect_handler(
+    WebKitDownload*, char* (*)(const char* uri, gpointer), gpointer);
 
 static GQuark webViewBridgeQuark()
 {
     static GQuark quark = g_quark_from_static_string("wpe-android-web-view-bridge");
     return quark;
+}
+
+// Cancels a download that the app asked for, once: its end comes later, and the engine takes no second one.
+static void cancelAppDownload(WebKitDownload* download)
+{
+    static constexpr const char* key = "wpeview-app-download-cancelled";
+    if (g_object_get_data(G_OBJECT(download), key))
+        return;
+    g_object_set_data(G_OBJECT(download), key, GINT_TO_POINTER(TRUE));
+    webkit_download_cancel(download);
 }
 
 struct WebKitWebViewBridge {
@@ -190,7 +202,7 @@ struct WebKitWebViewBridge {
             g_signal_handler_disconnect(webkit_web_view_get_network_session(m_webView), m_downloadStartedId);
         // The app was not told of these downloads yet, and no one would be.
         for (auto* download : m_appDownloads) {
-            webkit_download_cancel(download);
+            cancelAppDownload(download);
             g_object_unref(download);
         }
         m_appDownloads.clear();
@@ -429,6 +441,7 @@ public:
         , m_onDownloadStarted(
               getMethod<void(jlong, jstring, jstring, jstring, jlong, jboolean, jstring)>("onDownloadStarted"))
         , m_onDownloadFailedBeforeResponse(getMethod<void(jstring, jint, jstring)>("onDownloadFailedBeforeResponse"))
+        , m_onDownloadRedirect(getMethod<jboolean(jstring, jstring)>("onDownloadRedirect"))
         , m_onRunFileChooser(getMethod<void(jlong, jstringArray, jboolean)>("onRunFileChooser"))
         , m_onRunColorChooser(getMethod<void(jlong, jint, jboolean)>("onRunColorChooser"))
         , m_onColorChooserFinished(getMethod<void(jlong)>("onColorChooserFinished"))
@@ -458,6 +471,7 @@ public:
             JNI::NativeMethod<void(jlong)>("nativeDestroy", nativeDestroy),
             JNI::NativeMethod<void(jlong, jstring)>("nativeLoadUrl", nativeLoadUrl),
             JNI::NativeMethod<void(jlong, jstring)>("nativeDownloadUri", nativeDownloadUri),
+            JNI::NativeMethod<void(jlong, jstring)>("nativeCancelDownloadUri", nativeCancelDownloadUri),
             JNI::NativeMethod<void(jlong, jstring, jstring)>("nativeLoadHtml", nativeLoadHtml),
             JNI::NativeMethod<void(jlong, jstring, jstring, jstring)>(
                 "nativeLoadAlternateHtml", nativeLoadAlternateHtml),
@@ -545,6 +559,7 @@ public:
     const JNI::Method<jboolean(jstring, jstring, jboolean, jboolean, jboolean, jboolean)> m_shouldOverrideUrlLoading;
     const JNI::Method<void(jlong, jstring, jstring, jstring, jlong, jboolean, jstring)> m_onDownloadStarted;
     const JNI::Method<void(jstring, jint, jstring)> m_onDownloadFailedBeforeResponse;
+    const JNI::Method<jboolean(jstring, jstring)> m_onDownloadRedirect;
     const JNI::Method<void(jlong, jstringArray, jboolean)> m_onRunFileChooser;
     const JNI::Method<void(jlong, jint, jboolean)> m_onRunColorChooser;
     const JNI::Method<void(jlong)> m_onColorChooserFinished;
@@ -600,6 +615,7 @@ private:
     static gboolean onDecideDownloadDestination(
         WebKitDownload* download, const char* suggestedFilename, gpointer hasGesture);
     static void onAppDownloadFailed(WebKitDownload* download, GError* error, gpointer);
+    static char* onAppDownloadRedirect(const char* uri, gpointer download);
     static gboolean onRunFileChooser(WebKitWebView*, WebKitFileChooserRequest* request, WebKitWebViewBridge* bridge);
     static gboolean onRunColorChooser(WebKitWebView*, WebKitColorChooserRequest* request, WebKitWebViewBridge* bridge);
     static void onColorChooserFinished(WebKitColorChooserRequest* request, WebKitWebViewBridge* bridge);
@@ -640,6 +656,7 @@ private:
     static void nativeDestroy(JNIEnv*, jobject, jlong nativePtr);
     static void nativeLoadUrl(JNIEnv*, jobject, jlong nativePtr, jstring url);
     static void nativeDownloadUri(JNIEnv*, jobject, jlong nativePtr, jstring uri);
+    static void nativeCancelDownloadUri(JNIEnv*, jobject, jlong nativePtr, jstring uri);
     static void nativeLoadHtml(JNIEnv*, jobject, jlong nativePtr, jstring content, jstring baseUri);
     static void nativeLoadAlternateHtml(
         JNIEnv*, jobject, jlong nativePtr, jstring content, jstring contentUri, jstring baseUri);
@@ -1785,6 +1802,25 @@ void JNIWebKitWebViewCache::onAppDownloadFailed(WebKitDownload* download, GError
         Logging::logError("cannot deliver WebKitWebView onDownloadFailedBeforeResponse callback");
 }
 
+// The server sends a download that the app asked for on to another address, and the app says whether it may go there.
+// When it may not, no request goes out, and the download fails as before its response. It is cancelled at once: with
+// no address to go to, the engine would end it by itself, and cancelling it after its end is a crash.
+char* JNIWebKitWebViewCache::onAppDownloadRedirect(const char* uri, gpointer data)
+{
+    auto* download = WEBKIT_DOWNLOAD(data);
+    auto* webView = webkit_download_get_web_view(download);
+    auto* bridge = webView ? webViewBridge(webView) : nullptr;
+    if (bridge) {
+        auto jRequestedUri = JNI::String(static_cast<const char*>(g_object_get_data(G_OBJECT(download), appDownloadKey)));
+        auto jUri = JNI::String(uri ? uri : "");
+        if (getJNIWebKitWebViewCache().m_onDownloadRedirect.invoke(
+                bridge->m_javaRef.get(), static_cast<jstring>(jRequestedUri), static_cast<jstring>(jUri)))
+            return nullptr;
+    }
+    cancelAppDownload(download);
+    return g_strdup("");
+}
+
 // Marks a file chooser request that Java answered, which released the reference taken for it.
 static constexpr const char* fileChooserAnsweredKey = "wpeview-file-chooser-answered";
 
@@ -2273,6 +2309,24 @@ void JNIWebKitWebViewCache::nativeDownloadUri(JNIEnv*, jobject, jlong nativePtr,
     g_object_set_data_full(G_OBJECT(download), appDownloadKey, g_strdup(content.get()), g_free);
     g_signal_connect(download, "decide-destination", G_CALLBACK(onDecideDownloadDestination), GINT_TO_POINTER(TRUE));
     g_signal_connect(download, "failed", G_CALLBACK(onAppDownloadFailed), nullptr);
+    if (webkit_summit_download_set_redirect_handler)
+        webkit_summit_download_set_redirect_handler(download, onAppDownloadRedirect, download);
+}
+
+// Ends a download that the app asked for with this address and was not told of yet. It fails as before its response.
+void JNIWebKitWebViewCache::nativeCancelDownloadUri(JNIEnv*, jobject, jlong nativePtr, jstring uri)
+{
+    auto* bridge = JNI::from_jlong<WebKitWebViewBridge>(nativePtr);
+    JNI::String jUri(uri);
+    auto content = jUri.getContent();
+    for (auto* download : bridge->m_appDownloads) {
+        if (g_strcmp0(static_cast<const char*>(g_object_get_data(G_OBJECT(download), appDownloadKey)), content.get()))
+            continue;
+        // Its end takes it off the list.
+        g_autoptr(WebKitDownload) ending = WEBKIT_DOWNLOAD(g_object_ref(download));
+        cancelAppDownload(ending);
+        return;
+    }
 }
 
 void JNIWebKitWebViewCache::nativeLoadHtml(JNIEnv*, jobject, jlong nativePtr, jstring content, jstring baseUri)

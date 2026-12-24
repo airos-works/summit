@@ -49,6 +49,8 @@ class Downloads(private val context: Context) {
     // MediaStore may rename a file on collision, even adding a suffix after its extension.
     val displayName get() = if (state == "done" && id != 0L) File(path).name else name
     var error = ""
+    /** Why it failed, for the person, where Summit knows. */
+    var why = ""
     var cancelled = false
     /** Broken off or cancelled, and its address can be asked for again. */
     val mayRetry get() = state == "failed" && id != 0L && (url.startsWith("https://") || url.startsWith("http://"))
@@ -183,6 +185,17 @@ class Downloads(private val context: Context) {
   fun running(): List<Item> = active
 
   private val active = ArrayList<Item>()
+
+  /** A file that did not come, as nothing may be asked for over http: a row that says why. */
+  fun refused(download: WPEDownload, private: Boolean, tor: Boolean, why: String): Item {
+    val name = safeName(download.suggestedFileName.ifBlank { "download" })
+    val item = Item(name, download.url.toString(), private, tor)
+    item.id = nextId++
+    item.state = "failed"
+    item.why = why
+    items.add(0, item)
+    return item
+  }
 
   /** Cancel from the pane or downloads.cancel(). A transfer already being published cannot be stopped. */
   fun cancel(id: Long): Boolean {
