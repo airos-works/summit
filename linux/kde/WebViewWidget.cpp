@@ -225,10 +225,6 @@ void WebViewWidget::setInputMethodContext(WPEInputMethodContext* context)
 void WebViewWidget::present(WPEBuffer* buffer, const WPERectangle*, unsigned)
 {
     flushPending();
-    if (!isVisible()) {
-        summit::desktop::frames::SkipFrame(m_view, buffer);
-        return;
-    }
     if (m_fence.ready(m_view, buffer, this, [](void* data, WPEBuffer* ready) {
         static_cast<WebViewWidget*>(data)->queueFrame(ready);
     }))
@@ -249,20 +245,21 @@ void WebViewWidget::flushPending()
 
 void WebViewWidget::queueFrame(WPEBuffer* buffer)
 {
-    if (!isVisible() || attachedWidget(m_view) != this) {
+    if (attachedWidget(m_view) != this) {
         summit::desktop::frames::SkipFrame(m_view, buffer);
         return;
     }
     m_pending = WPE_BUFFER(g_object_ref(buffer));
     summit::desktop::frames::Delivered(m_view);
-    if (window()->property("summitPagesOccluded").toBool())
+    if (!isVisible() || window()->property("summitPagesOccluded").toBool())
         keepPending();
     updateCanvas();
 }
 
-// The window is out of view and does not paint: the frame counts as shown, and
-// is what it shows first when it is back. Dropped, the engine would think it
-// is on screen and the window show the one before, stretched if it was resized.
+// The window or its tab is out of view and does not paint: the frame counts as
+// shown, and is what it shows first when it is back. Dropped, the engine would
+// think it is on screen and the widget show the one before: stretched if it was
+// resized, or a tab that was left while it loaded without what it loaded.
 void WebViewWidget::keepPending()
 {
     flushRendered();
@@ -871,7 +868,8 @@ void WebViewWidget::hideEvent(QHideEvent* event)
 {
     if (m_view)
         wpe_view_unmap(m_view);
-    flushPending();
+    // A frame whose fence is still waited for is kept once it is ready.
+    keepPending();
     // Minimised: it is back at once, with the same picture.
     if (!event->spontaneous())
         dropCanvas();

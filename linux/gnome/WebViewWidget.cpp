@@ -1213,15 +1213,12 @@ static void summitWebViewWidgetPresentBuffer(SummitWebViewWidget* widget, WPEBuf
 {
     // A frame still waiting for its paint was replaced: it counts as shown.
     widgetFlushRendered(widget);
-    if (!gtk_widget_get_mapped(GTK_WIDGET(widget)) && wpe_buffer_get_rendering_fence(buffer) >= 0) {
-        widget->fence.cancel();
-        summit::desktop::frames::SkipFrame(widget->view, buffer);
-        return;
-    }
+    // Out of view too, it is kept for when the page is back: the engine draws
+    // no other one for a page that does not change.
     if (widget->fence.ready(widget->view, buffer, widget, [](void* data, WPEBuffer* ready) {
         auto* widget = SUMMIT_WEB_VIEW_WIDGET(data);
         // The damage rectangles were borrowed for render_buffer only.
-        if (SUMMIT_WPE_VIEW_GTK(widget->view)->widget == widget && gtk_widget_get_mapped(GTK_WIDGET(widget)))
+        if (SUMMIT_WPE_VIEW_GTK(widget->view)->widget == widget)
             widgetShowBuffer(widget, ready, nullptr, 0);
         else
             summit::desktop::frames::SkipFrame(widget->view, ready);
@@ -1778,7 +1775,6 @@ static void widgetMap(GtkWidget* gtkWidget)
 static void widgetUnmap(GtkWidget* gtkWidget)
 {
     auto* widget = SUMMIT_WEB_VIEW_WIDGET(gtkWidget);
-    widget->fence.cancel();
     widgetFlushRendered(widget);
     if (widgetOwnsView(widget))
         wpe_view_unmap(widget->view);
@@ -2049,9 +2045,8 @@ static void setOccludedBelow(GtkWidget* parent, bool occluded)
             if (!widgetOwnsView(widget) || !gtk_widget_get_mapped(child))
                 continue;
             if (occluded) {
-                // As an unmap: the frame on the way is let go; the picture
-                // keeps the last one.
-                widget->fence.cancel();
+                // As an unmap: the picture keeps the last frame, also one
+                // that is still on the way.
                 widgetFlushRendered(widget);
                 wpe_view_unmap(widget->view);
             } else
