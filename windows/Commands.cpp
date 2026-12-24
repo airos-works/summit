@@ -309,8 +309,7 @@ bool Window::pageCommand(unsigned id)
     case ScrollBottom: runScript("window.scrollTo({top: (document.scrollingElement || document.documentElement).scrollHeight})"); return true;
     case CopyAddress:
         if (!webPage()) return true;
-        copyText(hwnd, wide(record.url));
-        showToast(L"Copied the address.");
+        copyAddress(*current);
         return true;
     case CopyCleanLink:
         if (!webPage()) return true;
@@ -319,7 +318,7 @@ bool Window::pageCommand(unsigned id)
         return true;
     case CopyMarkdown:
         if (!webPage()) return true;
-        copyText(hwnd, wide(MarkdownLink(record.title, record.url)));
+        copyText(hwnd, wide(MarkdownLink(record.title, copied(record.url))));
         showToast(L"Copied the page as a Markdown link.");
         return true;
     case OtherDevicesTabs: showDeviceTabs(*this); return true;
@@ -333,7 +332,7 @@ bool Window::pageCommand(unsigned id)
         return true;
     case SharePage: sharePage(); return true;
     case EmailPage:
-        if (webPage()) ShellExecuteW(hwnd, L"open", wide("mailto:?subject=" + PercentEncode(record.title) + "&body=" + PercentEncode(record.url)).c_str(),
+        if (webPage()) ShellExecuteW(hwnd, L"open", wide("mailto:?subject=" + PercentEncode(record.title) + "&body=" + PercentEncode(copied(record.url))).c_str(),
             nullptr, nullptr, SW_SHOWNORMAL);
         return true;
     }

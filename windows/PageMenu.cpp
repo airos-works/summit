@@ -106,7 +106,21 @@ void Tab::configureMenu()
                     append(changes.list);
                 }
             }
-            if (tag == kWKContextMenuItemTagSearchWeb) {
+            // The engine's Copy Link gives the address as it is (#822).
+            if (tag == kWKContextMenuItemTagCopyLinkToClipboard && (address.starts_with("http:") || address.starts_with("https:"))) {
+                Items copies { tab, {} };
+                const auto text = tab.window.copied(address);
+                auto copy = [&](const wchar_t* name, const std::string& what) {
+                    copies.add(name, [what = wide(what)](Tab& tab) { copyText(tab.window.hwnd, what); });
+                };
+                if (text == address) WKArrayAppendItem(menu.get(), item);
+                else {
+                    copy(L"Copy Link", text);
+                    copy(L"Copy Original Link", address);
+                }
+                if (const auto clean = linkRules().CleanForSharing(address); clean != text) copy(L"Copy Clean Link", clean);
+                append(copies.list);
+            } else if (tag == kWKContextMenuItemTagSearchWeb) {
                 // The engine's own goes to Google, whatever was chosen.
                 Items search { tab, {} };
                 search.add((L"Search with " + tab.window.searchEngineName()).c_str(), [](Tab& tab) { tab.window.searchSelection(); });

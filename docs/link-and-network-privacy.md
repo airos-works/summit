@@ -99,7 +99,7 @@ always in private windows); the highlight link always does.
 `src/core/LinkPrivacy.h` decides it: clean while that setting is on and always
 in private and Tor windows, and never with a user name and password; an address
 with nothing to take away comes back character for character. With the setting off
-only Copy Clean Link cleans. GNOME, KDE and air/OS use it for Copy Address (page, tab,
+only Copy Clean Link cleans. GNOME, KDE, air/OS and Windows use it for Copy Address (page, tab,
 bookmark), Copy as Markdown, a link's Copy Link, E-mail Page and Share. Where the
 copy differs from the address, the page's and the link's context menu has **Copy
 Original Address** or **Copy Original Link** as well, and Copy Clean Link only

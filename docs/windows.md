@@ -272,8 +272,11 @@ running** (quiet for two hours) and **Always for this site** (#820). The setting
 ## Share
 
 **Share…** in the Summit menu under Page and in the command list, **Share Link…** and **Share Selection…** in a page's
-menu open Windows' share dialog (#816). Addresses go without tracking parameters, as with Copy clean link, and without a
-name and password.
+menu open Windows' share dialog (#816). Addresses go as they are copied.
+
+Every address that is copied, mailed or shared goes without tracking parameters and without a name and password (#822,
+[the rule](link-and-network-privacy.md)). Where that differs from the address, the menus of a tab and of a link also have
+**Copy original address** and **Copy Original Link**, and the message after copying has a **Copy original** button.
 
 A site's Share button (`navigator.share()`) opens the same dialog after a click, for the page in the active window. The
 page learns whether something was shared or it was cancelled; for the entries that Windows opens in a browser, such as

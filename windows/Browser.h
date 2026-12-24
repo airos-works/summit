@@ -618,6 +618,7 @@ struct Window {
     void moveBy(Tab&, int by);
     void mute(Tab&, bool);
     void copyAddress(Tab&);
+    std::string copied(const std::string& url) const;
     // Names and icons of tabs (#712), and Tidy Tabs (#723): core/TabOrganizer.h.
     void renameTab(Tab&);
     void chooseTabIcon(Tab&);

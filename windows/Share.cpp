@@ -359,7 +359,7 @@ void Window::sharePage()
 // name and password.
 void Window::shareLink(const std::string& url, const std::string& title)
 {
-    if (!share(*this, { title, "", linkRules().CleanForSharing(url), {} })) showToast(L"Windows can’t share from here.");
+    if (!share(*this, { title, "", copied(url), {} })) showToast(L"Windows can’t share from here.");
 }
 
 void Window::shareSelection()

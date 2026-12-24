@@ -687,7 +687,20 @@ void Tab::applySiteMute()
     } else if (!on && std::exchange(mutedBySite, false)) window.mute(*this, false);
 }
 
-void Window::copyAddress(Tab& target) { copyText(hwnd, wide(target.record.url)); }
+// One rule for every address that is copied or sent (#822).
+std::string Window::copied(const std::string& url) const
+{
+    return linkprivacy::CopiedAddress(&linkRules(), url, app.profile.removeTrackingParameters, privateMode);
+}
+
+void Window::copyAddress(Tab& target)
+{
+    const auto& url = target.record.url;
+    const auto text = copied(url);
+    copyText(hwnd, wide(text));
+    if (text == url) return showToast(L"Copied the address.");
+    showToast(L"Copied the address without tracking.", L"Copy original", [this, url] { copyText(hwnd, wide(url)); });
+}
 
 // ---- Messages ----
 
@@ -737,6 +750,8 @@ void Window::tabMenu(Tab& target, POINT screen)
     menu.add(L"&Reload\tCtrl+R", on([](Tab& t) { t.reload(); }), target.page);
     menu.add(L"&Duplicate", on([this](Tab& t) { duplicate(t); }), address);
     menu.add(L"Cop&y address", on([this](Tab& t) { copyAddress(t); }), address);
+    if (address && copied(target.record.url) != target.record.url)
+        menu.add(L"Copy original address", on([this](Tab& t) { copyText(hwnd, wide(t.record.url)); }));
     sendMenu(menu, *this, "Send to device", target.record.url, target.record.title);
     menu.add(target.muted ? L"Un&mute tab" : L"&Mute tab", on([this](Tab& t) { mute(t, !t.muted); }));
     if (canMuteSite(target)) menu.add(SiteMuted(profile.mutedSites, target.record.url) ? L"Unmute site" : L"Mute site", on([this](Tab& t) { muteSite(t); }));
