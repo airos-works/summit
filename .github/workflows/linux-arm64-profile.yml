@@ -10,6 +10,8 @@
 name: Linux arm64 profile
 
 on:
+  push:
+    branches: [perf-arm64-profile]
   workflow_dispatch:
     inputs:
       mode:
@@ -37,7 +39,7 @@ jobs:
     steps:
       - id: list
         env:
-          SEGMENTS: ${{ inputs.segments }}
+          SEGMENTS: ${{ inputs.segments || 'speedometer pageload' }}
         run: echo "list=$(jq -cn '$ENV.SEGMENTS | split(" ") | map(select(. != ""))')" >> "$GITHUB_OUTPUT"
 
   run:
@@ -76,7 +78,7 @@ jobs:
       - name: Engines
         env:
           GH_TOKEN: ${{ github.token }}
-          ENGINES: ${{ inputs.engines }}
+          ENGINES: ${{ inputs.engines || 'engine-linux-arm64-ci1224' }}
         run: |
           for engine in $ENGINES; do
             gh release download pgo-profiles -R "$GITHUB_REPOSITORY" -p "$engine.tar.zst" -D /tmp
@@ -85,15 +87,15 @@ jobs:
           done
       - name: Run
         env:
-          MODE: ${{ inputs.mode }}
-          ENGINES: ${{ inputs.engines }}
-          ROUNDS: ${{ inputs.rounds }}
+          MODE: ${{ inputs.mode || 'measure' }}
+          ENGINES: ${{ inputs.engines || 'engine-linux-arm64-ci1224' }}
+          ROUNDS: ${{ inputs.rounds || '2' }}
           SEGMENT: ${{ matrix.segment }}
         run: tools/pgo/linux-arm64-run.sh "$MODE" "$SEGMENT" "$ROUNDS" $ENGINES
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
-          name: ${{ inputs.mode }}-${{ matrix.segment }}
+          name: ${{ inputs.mode || 'measure' }}-${{ matrix.segment }}
           path: /out
           if-no-files-found: warn
 
