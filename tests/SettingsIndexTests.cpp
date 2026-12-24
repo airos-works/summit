@@ -2,7 +2,6 @@
 // front ends' sources, and the ranking.
 #include "core/Commands.h"
 #include "core/CloudSync.h"
-#include "core/FilterListText.h"
 #include "core/OwnConnections.h"
 #include "core/SettingsIndex.h"
 #include <algorithm>
@@ -101,20 +100,14 @@ int main(int argc, char** argv)
     // The sync categories' names are in CloudSync.h (sync::kCategories).
     auto panel = Sources(root / "src/core", {"SyncPanel"});
     for (const auto& category : sync::kCategories) panel += std::string("\"") + category.label + '"';
-    const std::vector<std::string> kLinux{"main", "Preferences", "Shortcuts", "SearchEngines", "FilterLists"};
+    const std::vector<std::string> kLinux{"main", "Preferences", "Shortcuts", "SearchEngines"};
     std::string airos = Sources(root / "src/ui", {"Preferences", "Profiles", "SafeBrowsing"});
     const std::string written = airos;
     // Its rows for Summit's own connections are made from their table.
     for (const auto& connection : kOwnConnections)
         airos += std::string("\"own-connection-") + connection.id + "\" \"" + connection.name + '"';
-    // The switches core/FilterListText lists, where they are shown.
-    const auto withSwitches = [](std::string all) {
-        if (all.find("HidingSwitches()") != std::string::npos)
-            for (const auto& entry : filterlists::HidingSwitches()) all += '"' + std::string(entry.name) + "\" \"" + entry.label + '"';
-        return all;
-    };
-    const std::string sources[] = {withSwitches(airos),
-        withSwitches(Sources(root / "linux/gnome", kLinux)), withSwitches(Sources(root / "linux/kde", kLinux)), Sources(root / "windows", {""})};
+    const std::string sources[] = {airos,
+        Sources(root / "linux/gnome", kLinux), Sources(root / "linux/kde", kLinux), Sources(root / "windows", {""})};
     constexpr const char* kNames[] = {"air/OS", "GNOME", "KDE", "Windows"};
     for (const auto& setting : si::All()) {
         const std::string id(setting.id);
@@ -151,7 +144,6 @@ int main(int argc, char** argv)
             : !si::Search(connection.name, si::kAirOS).empty(), std::string("air/OS: own connection ") + connection.name);
     // Parts of a row, found with it.
     const std::map<std::string, std::string> parts{{"filter-list-address", "content-blocking-lists"},
-        {"embeds", "content-blocking-embeds"},
         {"proxy-http", "proxy-manual"}, {"proxy-https", "proxy-manual"}, {"proxy-socks", "proxy-manual"}, {"proxy-exit", "proxy-check"}};
     // Fields of the editors for one container, profile, link rule, site name,
     // search engine, gesture or site; the menu of sections itself, and
@@ -178,81 +170,6 @@ int main(int argc, char** argv)
         Expect(Lists(label, si::kAirOS, part == parts.end() ? id : part->second), "air/OS: \"" + label + "\" (" + id + ") is found by its name");
     }
     Expect(rows > 100, "air/OS's rows are read from its sources");
-
-    // And for the others: a row they show is in the index with their letter,
-    // or named here. What the index lacks, the address field does not find.
-    struct FrontEnd {
-        size_t at;
-        std::vector<std::regex> rows;
-        // Parts of a list, an editor or another row, empty lists, and headings.
-        std::set<std::string> parts;
-    };
-    // Sources() leaves "_" and "&" out.
-    const FrontEnd frontEnds[] = {
-        {1, {std::regex(R"re(adwpreferencesrowsettitle\(ADWPREFERENCESROW\(\w+\), "([^"]+)")re"),
-                std::regex(R"re(\b(?:Add\w*(?:Switch|Row)|\w+Row)\((?:ADWPREFERENCESGROUP\()?[A-Za-z]\w*\)?, "([^"]+)")re")}, {
-                "Name", "Colour", "Icon", "Website data", "Delete this container", "No containers", "Rules",
-                "Address of another list", "Add from a File…", "Also links from one site to another",
-                "The first rule that applies decides", "No site has a saved answer", "No certificate accepted",
-                "No website is installed as an app", "No address is saved", "Expiry month (0: none)", "Expiry year (0: none)",
-                "tor", "Status", "Check the exit time zone", "None", "HTTP proxy (host:port)", "HTTPS proxy (host:port)",
-                "SOCKS 5 proxy (host:port)", "None yet", "No site is muted"
-            }},
-        {2, {std::regex(R"re(new Q(?:CheckBox|PushButton|RadioButton)\(QStringLiteral\("([^"]+)")re"),
-                std::regex(R"re((?:addRow|Toggle)\(QStringLiteral\("([^"]+)")re"), std::regex(R"re(flagBox\(\w+, "([^"]+)")re")}, {
-                "Save", "Clear Website Data", "Delete…", "Remove", "Name:", "Colour:", "Icon:",
-                "Also links from one site to another", "Test a link:", "Links to:", "Address:", "Open in:", "Container:",
-                "Space:", "Profile:", "Install…", "Help", "Edit My Filters…", "Copy Client Configuration", "Stop Tracking",
-                "Open", "Remove Card", "Remove All", "Check with Proton", "Status:", "tor:", "Name on card:", "Card number:",
-                "Expiry month:", "Expiry year:", "In use:", "Clear:", "Add Search Engine…", "Edit…", "Keyword:", "Set", "No Keys",
-                "Reset", "Unmute", "Make Summit the Default Browser", "Add", "Remove…", "Close",
-                "Always translate:", "Never translate:"
-            }},
-    };
-    for (const auto& frontEnd : frontEnds) {
-        const auto platform = kPlatforms[frontEnd.at];
-        size_t count = 0;
-        std::set<std::string> unused = frontEnd.parts;
-        for (const auto& row : frontEnd.rows)
-            for (std::sregex_iterator it(sources[frontEnd.at].begin(), sources[frontEnd.at].end(), row), end; it != end; ++it) {
-                const std::string title = (*it)[1];
-                ++count;
-                if (frontEnd.parts.contains(title)) {
-                    unused.erase(title);
-                    continue;
-                }
-                const bool listed = std::any_of(si::All().begin(), si::All().end(), [&](const auto& setting) {
-                    return (setting.platforms & platform) && si::RowMatch(title, si::RowOn(setting, platform));
-                });
-                Expect(listed, std::string(kNames[frontEnd.at]) + ": the row \"" + title + "\" has no line with this platform in SettingsIndex.cpp");
-            }
-        Expect(count > 80, std::string(kNames[frontEnd.at]) + "'s rows are read from its sources");
-        for (const auto& title : unused) Expect(false, std::string(kNames[frontEnd.at]) + " has no \"" + title + "\" any more: take it out of this test");
-    }
-    // Windows names its rows by the index's ids; Preferences goes to them by that.
-    {
-        const std::set<std::string> parts{"check-now", "mcp-status", "proxy-script", "proxy-server", "sync-settings", "translation-never", "translation-never-sites"};
-        const auto rowsSource = Sources(root / "windows", {"PreferencePages"});
-        std::set<std::string> made;
-        const std::regex row(R"re(\b(?:toggle|choice|text|action|list|names|rules|quits|option)\((?:app, )?"([a-z0-9-]+)", L"([^"]+)")re");
-        for (std::sregex_iterator it(rowsSource.begin(), rowsSource.end(), row), end; it != end; ++it) {
-            const std::string id = (*it)[1];
-            made.insert(id);
-            const auto* setting = si::Find(id);
-            Expect(parts.contains(id) || (setting && (setting->platforms & si::kWindows)), "Windows: the row " + id + " \"" + std::string((*it)[2])
-                + "\" has no line with this platform in SettingsIndex.cpp");
-        }
-        const std::regex byID(R"re(\w\.id = "([a-z0-9-]+)")re");
-        for (std::sregex_iterator it(rowsSource.begin(), rowsSource.end(), byID), end; it != end; ++it) made.insert((*it)[1]);
-        Expect(made.size() > 60, "Windows' rows are read from its sources");
-        // Shown by another row (rowOf in windows/Preferences.cpp).
-        const std::set<std::string_view> others{"shortcuts-reset-all", "proxy-none", "proxy-system"};
-        for (const auto& setting : si::All()) {
-            const std::string id(setting.id);
-            Expect(!(setting.platforms & si::kWindows) || id.starts_with("sync:") || others.contains(setting.id) || made.contains(id),
-                "Windows: no row has the id " + id);
-        }
-    }
     Expect(First("live folders", si::kAirOS) == "own-connection-live-folders", "live folders: " + First("live folders", si::kAirOS));
 
     for (const auto platform : {si::kAirOS, si::kGNOME, si::kKDE}) {
@@ -273,7 +190,7 @@ int main(int argc, char** argv)
         Expect(si::Search("e", platform, 4).size() == 4, "limit");
     }
     Expect(First("adblock", si::kWindows) == "content-blocking", "Windows: adblock");
-    Expect(Lists("filter lists", si::kGNOME, "content-blocking-lists") && !Lists("chat widgets", si::kWindows, "content-blocking-chat"), "only the platform's own settings");
+    Expect(!Lists("filter lists", si::kGNOME, "content-blocking-lists"), "only the platform's own settings");
     Expect(si::Search("proxy", si::kGNOME, 20, [](const si::Setting& setting) { return setting.id != "proxy-manual"; }).front().setting->id
         != "proxy-manual", "a hidden row is left out");
     const auto* passwords = si::Find("save-passwords");

@@ -5,7 +5,6 @@
 #include "FileWork.h"
 #include "UpdateCheck.h"
 #include "LiveFolders.h"
-#include "SiteForgetting.h"
 #include "PageDrops.h"
 #include "DesktopProxy.h"
 #include "core/HttpSignIn.h"
@@ -1650,32 +1649,6 @@ bool Window::endTiling(Tab& tab)
     return true;
 }
 
-std::string Window::toggleSplit()
-{
-    if (!fSelected)
-        return {};
-    if (tilingOf(*fSelected)) {
-        endTiling(*fSelected);
-        return {};
-    }
-    const auto strip = stripTabs();
-    const auto at = std::find(strip.begin(), strip.end(), fSelected);
-    if (at != strip.end() && at != strip.begin())
-        return tile(*fSelected, **(at - 1));
-    if (at != strip.end() && at + 1 != strip.end())
-        return tile(*fSelected, **(at + 1), summit::TileSide::Left);
-    return "There is no other tab to put beside this one.";
-}
-
-void Window::stepTile(int by)
-{
-    const auto* tiling = shownTiling();
-    if (!tiling || !fSelected)
-        return;
-    if (Tab* next = find(static_cast<uint64_t>(summit::NextTile(*tiling, static_cast<int64_t>(fSelected->id()), by))))
-        select(*next);
-}
-
 bool Window::arrangeTiling(Tab& tab, summit::TileArrangement arrangement)
 {
     auto* tiling = tilingOf(tab.id());
@@ -1871,20 +1844,7 @@ std::vector<summit::Suggestion> Window::commandRows(const std::string& typed, co
     const auto& url = fSelected ? fSelected->url() : std::string();
     const summit::commands::Where where{url.starts_with("http://") || url.starts_with("https://") || url.starts_with("file:"),
         fPrivate, fTor};
-    // Those that would do nothing now are not offered.
-    auto useful = [&](std::string_view id) {
-        if (id == "duplicate-tab")
-            return !url.empty();
-        if (id == "split-view")
-            return shownTiling() || stripTabs().size() > 1;
-        if (id == "next-pane" || id == "previous-pane")
-            return shownTiling() != nullptr;
-        if (id == "media-controls")
-            return !fBrowser->look().mediaCards(*this).empty();
-        return true;
-    };
-    return summit::commands::Suggest(typed, where, fBrowser->fProfile.commandPicks, std::time(nullptr), 5,
-        [&](std::string_view id) { return useful(id) && supported(id); }, shortcut);
+    return summit::commands::Suggest(typed, where, fBrowser->fProfile.commandPicks, std::time(nullptr), 5, supported, shortcut);
 }
 
 void Window::commandChosen(const std::string& typed, std::string_view id)
@@ -2437,8 +2397,6 @@ std::string Browser::open(WPEDisplay* display)
     prepareTemporaryContainers();
     // What the last run was to clear when it quit (#328, #819).
     clearLeftOver();
-    // Sites that were to be forgotten when their tabs closed (#952).
-    fSiteForgetting = std::make_unique<SiteForgetting>(*this, fProfileWritable ? fConfigDir / "sites-to-forget.json" : std::filesystem::path());
     // Profiles whose deletion was cut short (#826).
     finishDeletions();
     scheduleUpdateCheck(true);
@@ -3412,17 +3370,15 @@ void Browser::wakeSync()
 void Browser::textFieldFocused()
 {
     fTextFieldFocused = true;
-    if (fSpellingLoaded == fProfile.spellingLanguage || !fProfile.spellChecking || fQuitting)
+    if (fSpellingLoaded || !fProfile.spellChecking || fQuitting)
         return;
-    fSpellingLoaded = fProfile.spellingLanguage;
-    if (!fProfile.spellingLanguage.empty()) {
-        const char* spelling[] = { fProfile.spellingLanguage.c_str(), nullptr };
-        webkit_web_context_set_spell_checking_languages(fContext, spelling);
-        // One that is not installed here (sync brought it) checks nothing.
-        if (const char* const* loaded = webkit_web_context_get_spell_checking_languages(fContext); loaded && *loaded)
-            return;
+    fSpellingLoaded = true;
+    if (fProfile.spellingLanguage.empty()) {
+        webkit_web_context_set_spell_checking_languages(fContext, systemLanguages().data());
+        return;
     }
-    webkit_web_context_set_spell_checking_languages(fContext, systemLanguages().data());
+    const char* spelling[] = { fProfile.spellingLanguage.c_str(), nullptr };
+    webkit_web_context_set_spell_checking_languages(fContext, spelling);
 }
 
 void Browser::scheduleFreeMemoryRelease()
@@ -3576,8 +3532,6 @@ void Browser::tabsChanged()
     // The clean-up's timers follow the tabs (#633).
     for (auto& window : fWindows)
         window->scheduleCleanUp();
-    if (fSiteForgetting && !fQuitting)
-        fSiteForgetting->look();
 }
 
 void Browser::closeWindow(Window& window)
@@ -3632,8 +3586,6 @@ void Browser::closeWindow(Window& window)
         stopEnergyChecks();
     if (!lastNormal && !fQuitting)
         saveSoon();
-    if (fWindows.empty() && fSiteForgetting && !fQuitting)
-        fSiteForgetting->look();
 }
 
 void Browser::endPrivateBrowsing()
@@ -6768,7 +6720,7 @@ void Browser::showWarningPage(Tab& tab, const std::string& url, const std::strin
 
 std::string Browser::webSite(const std::string& url)
 {
-    return WebHost(url).empty() ? std::string() : summit::RegistrableDomain(url);
+    return WebHost(url).empty() ? std::string() : summit::CrossSiteCookieSite(url);
 }
 
 void Browser::noteUserGesture(WPEView* view)
@@ -7554,8 +7506,6 @@ void Browser::configurePage(Tab& tab)
             // What the tab shows (website rules, #635: a tab that showed
             // nothing closes when a rule moves its page away).
             tab->fCommittedPage = tab->fUrl;
-            if (browser.fSiteForgetting)
-                browser.fSiteForgetting->look();
             tab->fErrorPage = !tab->fUrl.empty() && std::exchange(tab->fErrorPageComes, {}) == tab->fUrl;
             // The link under the pointer was the last page's; the pointer
             // may stay where it is.
@@ -8621,10 +8571,6 @@ void Browser::changeShield(Tab& tab, const std::string& permission, int32_t stat
     applyHardened();
     applyCrossSiteCookies();
     saveSoon();
-    fSiteForgetting->look();
-    // When its tabs close is nothing its pages show.
-    if (permission == "forget-on-close")
-        return;
     // Its pages load again with the change (the blocker's lists, hardened
     // mode and fingerprinting are decided as a page loads).
     for (auto& window : fWindows) {
@@ -8642,15 +8588,8 @@ void Browser::clearWebsiteData(unsigned types, std::set<std::string> kept, std::
     for (const auto& host : kept)
         keptSites.insert(summit::RegistrableDomain(host));
     kept = std::move(keptSites);
-    const bool chosen = !sites.empty();
     for (auto& host : sites)
         host = summit::RegistrableDomain(host);
-    std::erase(sites, "");
-    if (chosen && sites.empty()) { // None of them is a site: that is not all of them.
-        if (done)
-            done();
-        return;
-    }
     // Since Last Visit's pages go with the sites' cookies.
     if ((types & WEBKIT_WEBSITE_DATA_COOKIES) && fSinceLastVisit)
         fSinceLastVisit->forgetSiteData(sites, 0, { kept.begin(), kept.end() });
@@ -8837,36 +8776,25 @@ void Browser::clearOnQuit()
     if (std::exchange(fQuitCleared, true))
         return;
     const auto work = summit::quitclearing::WorkOf(fProfile);
-    const auto closed = fSiteForgetting ? fSiteForgetting->closing() : std::vector<std::string>();
-    if (work.choices.empty() && closed.empty())
+    if (work.choices.empty())
         return;
     // What the engine has not finished when Summit is gone is cleared at the
     // next start, and so is what this start still clears.
     if (fQuitNote)
         fQuitNote->Keep(fProfile);
-    auto left = std::make_shared<int>(0);
-    if (!work.choices.empty()) {
-        ++*left;
-        clearChosen(work, [this, left, whole = !fLeftOver] {
-            --*left;
-            if (fQuitNote && whole)
-                fQuitNote->End();
-        });
-    }
-    if (!closed.empty()) {
-        ++*left;
-        fSiteForgetting->remove(closed, [this, left, closed] {
-            --*left;
-            fSiteForgetting->forgotten(closed);
-        });
-    }
+    auto finished = std::make_shared<bool>(false);
+    clearChosen(work, [this, finished, whole = !fLeftOver] {
+        *finished = true;
+        if (fQuitNote && whole)
+            fQuitNote->End();
+    });
     // Up to two seconds for the network process.
     const int64_t deadline = NowMs() + 2000;
-    while (*left && NowMs() < deadline) {
+    while (!*finished && NowMs() < deadline) {
         if (!g_main_context_iteration(nullptr, FALSE))
             g_usleep(5000);
     }
-    if (*left)
+    if (!*finished)
         g_message("Summit: website data is cleared at the next start");
 }
 

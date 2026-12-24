@@ -677,26 +677,13 @@ void Protections::start(const std::filesystem::path& directory)
         if (file) {
             std::stringstream text;
             text << file.rdbuf();
-            auto saved = nlohmann::json::parse(text.str(), nullptr, false);
-            // By host until #952; a site's data is its whole domain's.
-            for (const char* key : { "waiting", "interacted" }) {
-                if (!saved.is_object() || !saved.contains(key) || !saved[key].is_object())
-                    continue;
-                auto sites = nlohmann::json::object();
-                for (const auto& [host, time] : saved[key].items()) {
-                    const auto site = summit::RegistrableDomain(host);
-                    if (time.is_number_integer() && !site.empty())
-                        sites[site] = std::max(sites.value(site, int64_t(0)), time.get<int64_t>());
-                }
-                saved[key] = std::move(sites);
-            }
-            fBounces = summit::forgetting::Bounces::FromJSON(saved);
+            fBounces = summit::forgetting::Bounces::FromJSON(nlohmann::json::parse(text.str(), nullptr, false));
         } else {
             const int64_t now = Now();
             for (const auto& page : fBrowser.profile().history) {
                 if (page.visited > 0 && now - page.visited < summit::forgetting::Bounces::kInteractionSeconds
                     && !page.url.rfind("http", 0))
-                    fBounces.Interacted(summit::RegistrableDomain(page.url), page.visited);
+                    fBounces.Interacted(summit::CrossSiteCookieSite(page.url), page.visited);
             }
             fBouncesDirty = true;
         }
@@ -806,12 +793,10 @@ void Protections::sweepBounces()
     fBouncesDirty = true;
     auto& profile = fBrowser.profile();
     if (profile.forgetBounceTrackers) {
-        std::set<std::string> exempt;
-        for (const auto& site : profile.crossSiteCookieSites)
-            exempt.insert(summit::RegistrableDomain(site));
+        std::set<std::string> exempt(profile.crossSiteCookieSites.begin(), profile.crossSiteCookieSites.end());
         for (const auto& [site, entry] : profile.siteShields) {
             if (entry.keepSignedIn)
-                exempt.insert(summit::RegistrableDomain(site));
+                exempt.insert(site);
         }
         for (const auto& window : fBrowser.windows()) {
             for (const auto& tab : window->tabs())

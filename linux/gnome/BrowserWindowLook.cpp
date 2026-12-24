@@ -537,17 +537,6 @@ GtkWidget* BrowserWindow::buildMediaButton()
     return fMediaButton;
 }
 
-// The command: the button's menu, or the first control of the cards at the
-// sidebar's foot.
-void BrowserWindow::showMediaControls()
-{
-    mediaCardsChanged();
-    if (fMediaButton && gtk_widget_get_visible(fMediaButton))
-        gtk_menu_button_popup(GTK_MENU_BUTTON(fMediaButton));
-    else if (!fMediaCards || !gtk_widget_get_visible(fMediaCards) || !gtk_widget_child_focus(fMediaCards, GTK_DIR_TAB_FORWARD))
-        toast("Nothing is playing in this window's tabs.");
-}
-
 void BrowserWindow::mediaCardsChanged()
 {
     if (!fModel || !fMediaCards)

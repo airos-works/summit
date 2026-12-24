@@ -2164,17 +2164,20 @@ void BrowserWindow::installActions()
             if (auto* tab = self->selectedTab(); tab && arrangement)
                 self->fModel->arrangeTiling(*tab, *arrangement);
         }, "s" },
-        { "next-tile", [](BrowserWindow* self, GVariant*) { self->fModel->stepTile(1); } },
-        { "previous-tile", [](BrowserWindow* self, GVariant*) { self->fModel->stepTile(-1); } },
-        { "split-view", [](BrowserWindow* self, GVariant*) {
-            if (auto error = self->fModel->toggleSplit(); !error.empty())
-                self->toast(error);
+        { "next-tile", [](BrowserWindow* self, GVariant*) {
+            auto* tab = self->selectedTab();
+            const auto* tiling = tab ? self->fModel->tilingOf(*tab) : nullptr;
+            if (tiling)
+                if (auto* next = self->fModel->find(static_cast<uint64_t>(summit::NextTile(*tiling, static_cast<int64_t>(tab->id())))))
+                    self->fModel->select(*next);
         } },
-        { "duplicate-tab", [](BrowserWindow* self, GVariant*) {
-            if (auto* tab = self->selectedTab(); tab && !tab->url().empty())
-                self->fModel->newTab(tab->url(), true, tab, 0, tab->container());
+        { "previous-tile", [](BrowserWindow* self, GVariant*) {
+            auto* tab = self->selectedTab();
+            const auto* tiling = tab ? self->fModel->tilingOf(*tab) : nullptr;
+            if (tiling)
+                if (auto* next = self->fModel->find(static_cast<uint64_t>(summit::NextTile(*tiling, static_cast<int64_t>(tab->id()), -1))))
+                    self->fModel->select(*next);
         } },
-        { "media-controls", [](BrowserWindow* self, GVariant*) { self->showMediaControls(); } },
         { "open-profile", [](BrowserWindow* self, GVariant* parameter) {
             if (auto error = browser().openProfile(g_variant_get_string(parameter, nullptr)); !error.empty())
                 self->toast(error);
@@ -4102,8 +4105,8 @@ std::string BrowserWindow::updateSuggestions(bool complete)
                 addRow(found.title, summit::ShortAddress(found.url), found.url, "document-new-symbolic", at++);
             } else {
                 const auto* command = summit::commands::Find(found.command);
-                auto* row = addRow(found.title, command && summit::commands::OpensPreferences(*command) ? "Preferences" : found.label, trimmed,
-                    command && summit::commands::OpensPreferences(*command) ? "preferences-system-symbolic" : "system-run-symbolic",
+                auto* row = addRow(found.title, command && summit::commands::IsSettings(*command) ? "Preferences" : found.label, trimmed,
+                    command && summit::commands::IsSettings(*command) ? "preferences-system-symbolic" : "system-run-symbolic",
                     found.preferred ? calculated : at);
                 ++at;
                 g_object_set_data_full(G_OBJECT(row), "summit-command", g_strdup(found.command.c_str()), g_free);
@@ -4154,8 +4157,6 @@ std::string_view CommandAction(std::string_view id)
         {"add-search-engine", "win.add-search-engine"},
         {"device-tabs", "win.device-tabs"}, {"import-browser", "win.import-browser"},
         {"new-live-folder", "win.new-live-folder"},
-        {"duplicate-tab", "win.duplicate-tab"}, {"split-view", "win.split-view"},
-        {"next-pane", "win.next-tile"}, {"previous-pane", "win.previous-tile"}, {"media-controls", "win.media-controls"},
     };
     for (const auto& [command, action] : actions)
         if (command == id) return action;

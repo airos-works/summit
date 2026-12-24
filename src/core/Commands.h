@@ -39,16 +39,11 @@ struct Command {
 // Every command, browser commands first, then Preferences sections and some
 // single settings.
 const std::vector<Command>& All();
-// The other settings of core/SettingsIndex, each a row that goes to it (#952).
-// Suggest and Find know them; they are no commands for keys and gestures.
-const std::vector<Command>& Settings();
 const Command* Find(std::string_view id);
 inline bool IsSettings(const Command& command) { return command.id.starts_with("settings:"); }
 // A row that goes to one setting in Preferences (#740): a front end offers
 // those its Preferences show (SettingsIndex's Setting::platforms).
 inline bool IsSetting(const Command& command) { return command.id.starts_with("setting:"); }
-// Either: a row that opens Preferences.
-inline bool OpensPreferences(const Command& command) { return IsSettings(command) || IsSetting(command); }
 // "setting:pop-ups-tabs" -> "pop-ups-tabs".
 inline std::string_view SettingID(const Command& command) { return IsSetting(command) ? command.id.substr(8) : std::string_view(); }
 // "settings:privacy" -> "privacy".
@@ -85,8 +80,6 @@ const std::vector<QuickCreate>& QuickCreates();
 // (Suggestion::command: the id; title its label, label its shortcut as the
 // front end gives it), at most `limit` of the latter two. `supported` says
 // whether the front end has a command; `shortcut` gives its live shortcut.
-// Settings (SettingsIndex) come behind commands that match as well, three at
-// most; `supported` says which ones the front end has, without it none come.
 // A command chosen for this text within the last 30 days is `preferred`:
 // front ends show it first, so Enter runs it.
 std::vector<Suggestion> Suggest(std::string_view typed, const Where&, const Picks&, int64_t now, size_t limit,

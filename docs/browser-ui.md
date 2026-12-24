@@ -364,11 +364,9 @@ command bars), on air/OS, GNOME and KDE:
   in them: "adblock", "trackers" or "fingerprinting" offer Privacy Settings,
   "proxy" or "doh" Network Settings, "camera" Site Permissions. Choosing one
   opens Preferences at that section (on Linux, at the page that has it).
-  Single settings are rows too (#952), found by the start of a word in their
-  name or in another word for them: "filter lists", "spelling language". They
-  are those of `src/core/SettingsIndex.cpp` that the platform has, three at
-  most, behind the commands that match as well, and Preferences opens with the
-  setting in view and marked (#740).
+  Two settings that are looked for like commands have rows of their own on
+  air/OS, "Zoom with Command and the Mouse Wheel" and "Open Pop-up Windows as
+  Tabs" (#740): Preferences opens with that setting in view and marked.
 - **Learning.** The command chosen for a text is remembered with that text
   (lower case, at most 24 characters, 16 texts per command), weighing half as
   much after 30 days. A command chosen for exactly this text within the last
@@ -844,10 +842,6 @@ dragging a tab with the bars hidden.
   one video. Clicking the card selects its tab. A tab on a call (camera or
   microphone in use) that is not selected gets a call card with Mute
   Microphone, Turn Off Camera and Show Tab.
-
-  On GNOME and KDE the note in the toolbar has the controls while the tabs
-  are above the page; the command **Media Controls** in the address field
-  opens it, or goes to the sidebar's cards.
 
   On air/OS, click the music note in the tab row or choose **View › Media
   Controls**. In mobile mode, choose **Media Controls** in the actions menu.

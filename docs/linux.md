@@ -430,7 +430,8 @@ certificate exceptions and bounce tracking protection.
   blocker's level, cross-site cookies (Block or Allow), fingerprinting
   protection, hiding cookie notices, removing tracking parameters, Block
   scripts, Only HTTPS (with what the page's connection is under it), hardened
-  mode, what happens when its tabs close (below) and **Forget This Site**
+  mode, "Stay signed in" (the site keeps its
+  cookies when Summit clears data as it quits) and **Forget This Site**
   (its cookies, storage and cache, history, downloads list entries and every
   choice the profile keeps for it; saved passwords stay). That is the whole site
   with every host under it, as its data is kept: from mail.example.com the
@@ -481,31 +482,6 @@ certificate exceptions and bounce tracking protection.
   engine drops a named script world nothing refers to between evaluations,
   so each page's content manager registers a handler in the picker's (and
   translation's) world to keep it.
-- **Forgetting sites** (#328, #952, Preferences › Privacy › History and Data;
-  `linux/common/SiteForgetting.cpp`, `linux/gnome/SiteDataPreferences.cpp`,
-  `linux/kde/SiteDataPreferences.cpp`): with "Forget sites when their last tab
-  closes" on, or "Forget this site" chosen in a site's shield, its cookies,
-  storage and cache go 30 seconds after its last tab closed (or went to
-  another site). Pinned tabs count as open, and so do those of the session
-  that the next start opens again. Quitting forgets the others at once;
-  `sites-to-forget.json` beside the profile notes them while they are open, so
-  that the next start forgets them after a crash. "Sites to keep" (the
-  shield's "Keep it") are never forgotten and keep their cookies when Summit
-  clears data as it quits. A choice counts for the site's whole data, which
-  is one registrable domain's. "Site data" lists the sites that have
-  something stored, containers' included, with a button to remove it; sizes
-  are the cache's, as the engine measures no others.
-- **Filter lists** (#939, Preferences › Privacy; `linux/gnome/FilterLists.cpp`,
-  `linux/kde/FilterLists.cpp`, their texts from `core/FilterListText`): every
-  list Summit offers with its number of rules, its last update and a switch,
-  Update for one or all of them, and lists of your own from an address or a
-  file, which can be removed again. A list that cannot be fetched says why,
-  and the copy from before stays in use. Above it are the switches for cookie
-  notices, chat widgets, social buttons and newsletter pop-ups, which turn the
-  lists for these on and off. A change is converted and compiled in the
-  background; open pages have it after Reload. Downloads are Summit's own
-  connections: they go through the proxy, and none is made while Filter list
-  updates are off there.
 - **HTTPS-First** (#160) is the engine's, always on as on air/OS
   (`SummitWebPagePreferences`; `SUMMIT_HTTPS_FIRST=0` turns it off). http
   addresses are tried over HTTPS first and loaded over http when that fails.
@@ -938,11 +914,6 @@ they carry the run's random token and come from the page itself.
   while it loads, Bookmark This Page (or Remove Bookmark), Add to Reading
   List, Copy Page Address, Copy Clean Link (or Copy Original Address, #822), Select All, Save Page As… and
   Print…. Tests: `kit/ui/steps/ctxmenu.txt`, `ctxmenu-kde.txt`.
-- **Spelling language** (#952, Preferences › General, under Check spelling
-  while typing; `linux/common/SpellingLanguages.cpp`): the system's languages
-  or one of the installed dictionaries (Enchant's: Hunspell and others). It
-  changes pages that are open; a language that sync brought from another
-  computer and that has no dictionary here is not used.
 - **Tabs and navigation**. Both interfaces place horizontal tabs above
   the address field. The shield to its left opens site protections and
   the star to its right bookmarks the page. The empty bookmarks bar takes
@@ -1668,10 +1639,6 @@ not in the GNOME and KDE strips yet.
     Previous Tab, Untile, Side by Side, Stacked, Grid, Next Tile, Previous
     Tile and Follower Mode.
   - Ctrl+Alt+] and Ctrl+Alt+[ move between tiles.
-  - The address field knows **Split View**, **Next Pane** and **Previous
-    Pane** (#952), and **Duplicate Tab** and **Media Controls** as well; each
-    is offered when it can do something, and can be given keys in
-    Preferences › Shortcuts.
   - The link menu's **Open Link in ▸** has **Tiled Tab** and **Tiled
     Follower Tab**.
 - **Focus.** The selected tab is the focused tile, with a ring in the
@@ -1903,13 +1870,6 @@ Pages are translated on the computer (#334), with air/OS's translator
   (`DecideTranslation`: never for the site, never or always for the language,
   whether to offer at all). *Translate Page…* (GNOME menu, KDE Tools) asks
   whatever the rules say, or says why it cannot.
-- **Translation rules** and **Language packs** (#952, Preferences › General ›
-  Translation; `linux/gnome/LanguagePreferences.cpp`,
-  `linux/kde/LanguagePreferences.cpp`): the rules in a list, to add and to
-  remove; each language's files with their size, downloaded ahead of time or
-  removed. A download goes on when Preferences close, and it is one of
-  Summit's own connections ("Translation models", which can be off) through the
-  profile's network settings. What packs and rules are is `core/TranslationModels`.
 - **Translate automatically when Blend in is on** uses downloaded language
   files on the selected page. It is off by default. The site and language
   rules still apply. See [automatic translation](page-translation.md#automatic-translation-with-blend-in-521).

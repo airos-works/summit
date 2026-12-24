@@ -264,7 +264,7 @@ are ready; it then gets no warning.
 | A page's protections (the shield's counts) | `src/core/PageProtections.{h,cpp}` (shared) |
 | Lists built into Summit, scriptlets, stand-ins, Summit's scripts | `resources/content-blocker/` (README.md there), resources 1001-1014 in `Summit.rdef` |
 | Updater, compile/apply, lists, My filters, switches | `src/core/ContentBlockerService.{h,cpp}` (shared with Android, #346); what is platform-specific (the engine calls, built-in texts, downloads, languages) is a `ContentBlockerPlatform`: `src/ui/ContentBlockerPlatformHaiku.{h,cpp}` on air/OS, `android/app/src/main/cpp/ContentBlockerJni.cpp` on Android |
-| Preferences, Filter Lists window, licences | `src/ui/ContentBlockerPreferences.{h,cpp}`; Windows `windows/FilterLists.cpp`; Linux `linux/gnome/FilterLists.cpp` and `linux/kde/FilterLists.cpp`; the last three with the texts of `src/core/FilterListText.{h,cpp}` |
+| Preferences, Filter Lists window, licences | `src/ui/ContentBlockerPreferences.{h,cpp}`; Windows `windows/FilterLists.cpp`, with the texts of `src/core/FilterListText.{h,cpp}` |
 | Shield button and panel | `src/ui/ShieldPanel.{h,cpp}`, `src/ui/BrowserWindowShields.cpp` |
 | Block Element… | `src/ui/BlockElementWindow.{h,cpp}`, `src/ui/BrowserWindowElementPicker.cpp`, `resources/content-blocker/picker.js` |
 | Engine events | `src/ui/ProtectionEvents.{h,cpp}` |

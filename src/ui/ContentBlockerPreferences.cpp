@@ -4,7 +4,6 @@
 #include "FeatureMessages.h"
 #include "Messages.h"
 #include "core/ContentBlocker.h"
-#include "core/FilterListText.h"
 #include "core/Profile.h"
 #include <Alert.h>
 #include <Button.h>
@@ -52,8 +51,45 @@ constexpr uint32 kListToggled = 'cblt', kListSelected = 'cbls', kListInvoked = '
     kFiltersEdited = 'cbme', kApplyFilters = 'cbma', kRevertFilters = 'cbmr', kProblemSelected = 'cbmp', kTick = 'cbtk',
     kShowFilterLists = 'cbsm';
 
-using filterlists::Count;
-using filterlists::When;
+// The annoyance switches (#337), as ContentBlockerService::SetSwitch names
+// them: cookie notices are hidden unless turned off, as in Brave.
+struct Switch {
+    const char* name;
+    const char* label;
+    const char* tip;
+};
+constexpr Switch kSwitches[] = {
+    { "cookie-notices", "Hide cookie notices", "Cookie notices are hidden, never answered: a site then treats you as not "
+        "having agreed. The shield button shows them again on a site." },
+    { "chat", "Hide chat widgets", "Support and sales chat bubbles." },
+    { "social", "Hide social media buttons and sign-in prompts", "Like and share buttons, embedded posts, and "
+        "“Sign in with Google” or Facebook prompts. Sign-in pages still work." },
+    { "notices", "Hide newsletter and open-in-app pop-ups", "Newsletter sign-up pop-ups, “Open in the app” banners and "
+        "requests to show notifications." },
+    { "embeds", "Click to load embedded videos and posts", "YouTube, Vimeo, X, Facebook, Instagram and TikTok players and posts "
+        "in other sites wait for a click, so those sites do not learn what you read (#469)." },
+};
+
+// "152,158".
+std::string Count(size_t value)
+{
+    std::string text = std::to_string(value);
+    for (int i = int(text.size()) - 3; i > 0; i -= 3) text.insert(size_t(i), ",");
+    return text;
+}
+
+// "2 Dec 2026, 10:04" (local time).
+std::string When(int64 when)
+{
+    static const char* const months[] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+    const time_t time = static_cast<time_t>(when);
+    struct tm local {};
+    if (when <= 0 || !localtime_r(&time, &local)) return "";
+    char text[64];
+    std::snprintf(text, sizeof(text), "%d %s %d, %02d:%02d", local.tm_mday, months[local.tm_mon], local.tm_year + 1900,
+        local.tm_hour, local.tm_min);
+    return text;
+}
 
 const char* LevelHint(Level level)
 {
@@ -815,16 +851,13 @@ ContentBlockerPreferences::ContentBlockerPreferences(BMessenger owner)
     fWebFonts->SetToolTip("Blocked fonts save data on font-heavy sites; icons drawn with a font may show as boxes. "
         "The shield button chooses for one site.");
     fHint = Hint("content-blocking-hint", "");
-    auto addSwitch = [this](const char* name, const char* label, const char* tip) {
+    for (const auto& entry : kSwitches) {
         auto* message = new BMessage(kSwitchToggled);
-        message->AddString("name", name);
-        auto* box = new BCheckBox((std::string("content-blocking-") + name).c_str(), label, message);
-        box->SetToolTip(tip);
-        fSwitches[name] = box;
-    };
-    for (const auto& entry : filterlists::HidingSwitches()) addSwitch(entry.name, entry.label, entry.text);
-    addSwitch("embeds", "Click to load embedded videos and posts", "YouTube, Vimeo, X, Facebook, Instagram and TikTok players and posts "
-        "in other sites wait for a click, so those sites do not learn what you read (#469).");
+        message->AddString("name", entry.name);
+        auto* box = new BCheckBox((std::string("content-blocking-") + entry.name).c_str(), entry.label, message);
+        box->SetToolTip(entry.tip);
+        fSwitches[entry.name] = box;
+    }
     fStatus = new BStringView("content-blocking-status", "");
     fStatus->SetTruncation(B_TRUNCATE_END);
     fStatus->SetExplicitMinSize(BSize(100, B_SIZE_UNSET));
@@ -925,7 +958,19 @@ void ContentBlockerPreferences::ShowStatus()
     if (!status.error.empty()) {
         details = status.error;
     } else {
-        details = filterlists::Summary(service.Lists());
+        size_t on = 0, failed = 0;
+        int64 updated = 0;
+        for (const auto& state : service.Lists()) {
+            if (!state.enabled) continue;
+            ++on;
+            failed += !state.error.empty();
+            if (state.source == "downloaded") updated = std::max(updated, state.updated);
+        }
+        details = std::to_string(on) + (on == 1 ? " list on" : " lists on");
+        details += updated ? ", updated " + When(updated) : ", as built into Summit";
+        if (failed) details += failed == 1 ? "; 1 failed to update (see Filter Lists…)" : "; " + std::to_string(failed)
+            + " failed to update (see Filter Lists…)";
+        details += ".";
     }
     if (text != fStatus->Text()) fStatus->SetText(text.c_str());
     if (details != fDetails->Text()) fDetails->SetText(details.c_str());

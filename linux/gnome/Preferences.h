@@ -11,12 +11,6 @@ namespace summit::gnome {
 
 // Protections and History and Data groups, on the Privacy page.
 void AddProtectionPreferences(AdwPreferencesPage* privacy);
-// Its switches for notices and widgets, and Filter lists (#939, FilterLists.cpp).
-void AddFilterListRows(AdwPreferencesGroup*);
-// Forgetting sites, those that are kept and those with data (#952, SiteDataPreferences.cpp).
-void AddSiteDataRows(AdwPreferencesGroup*);
-// Translation's rules and language packs (LanguagePreferences.cpp).
-void AddTranslationRows(AdwPreferencesGroup*);
 // Preferences › General › Developer: extension developer mode (#443).
 void AddDeveloperPreferences(AdwPreferencesPage*);
 // Preferences › General › Web Apps: the installed apps, each removable (#75).
@@ -49,8 +43,6 @@ void AddLinksGroup(AdwPreferencesPage*);
 void AddMouseGroup(AdwPreferencesPage*);
 // The page's tools (#719, #720, #739; PagePreferences.cpp).
 void AddPageToolRows(AdwPreferencesGroup*);
-// Which dictionary "Check spelling while typing" uses (#952); the row works while its switch is on.
-void AddSpellingLanguageRow(AdwPreferencesGroup*, GtkWidget* spelling);
 void AddSiteDefaultsGroups(AdwPreferencesPage*);
 void AddMemorySaverRow(AdwPreferencesGroup*);
 void AddSitePermissionsPage(AdwPreferencesDialog*);

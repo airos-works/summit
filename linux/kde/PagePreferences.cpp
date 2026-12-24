@@ -1,10 +1,8 @@
 // Preferences › General › Browsing: the tools of common/PageTools.cpp (#719,
 // #720, #732, #739), and the video codecs (common/VideoCodecs.h). docs/linux.md.
 #include "BrowserWindow.h"
-#include "common/SpellingLanguages.h"
 
 #include <QCheckBox>
-#include <QComboBox>
 #include <QDialog>
 #include <QFormLayout>
 #include <QHBoxLayout>
@@ -74,27 +72,6 @@ void addPageToolRows(QWidget* parent, QFormLayout* form)
     add(QStringLiteral("Show help on videos that cannot be played"), QStringLiteral("When this computer has no codec for them."),
         [](Profile& profile) -> bool& { return profile.videoHelp; });
     addVideoCodecRow(parent, form);
-}
-
-void addSpellingLanguageRow(QFormLayout* form, QCheckBox* spelling)
-{
-    const auto& chosen = Browser::shared().profile().spellingLanguage;
-    auto* languages = new QComboBox(spelling->parentWidget());
-    for (const auto& [id, name] : desktop::SpellingChoices(chosen)) {
-        languages->addItem(QString::fromStdString(name), QString::fromStdString(id));
-        if (id == chosen)
-            languages->setCurrentIndex(languages->count() - 1);
-    }
-    if (languages->count() == 1)
-        languages->setToolTip(QStringLiteral("No dictionary is installed. Your system’s software has them, as Hunspell dictionaries."));
-    languages->setEnabled(spelling->isChecked());
-    QObject::connect(spelling, &QCheckBox::toggled, languages, &QWidget::setEnabled);
-    QObject::connect(languages, &QComboBox::currentIndexChanged, languages, [languages] {
-        Browser::shared().profile().spellingLanguage = languages->currentData().toString().toStdString();
-        Browser::shared().applySettings();
-        Browser::shared().saveSoon();
-    });
-    form->addRow(QStringLiteral("Spelling language:"), languages);
 }
 
 } // namespace summit::kde

@@ -30,6 +30,18 @@ std::string TranslationTarget(const SharedProfile&);
 std::filesystem::path TranslationCache(const SharedProfile&);
 // Every language of the models, English included, by name.
 std::vector<std::string> TranslationLanguages();
+// A language's pack (#334): its models to and from English, their size,
+// and whether all their files are downloaded.
+struct LanguagePack {
+    std::string code;
+    std::vector<TranslationModel> models;
+    uint64_t size = 0;
+    bool downloaded = false;
+};
+std::vector<LanguagePack> LanguagePacks(const std::filesystem::path& cache);
+// Removes a pack's files (those no other downloaded pack uses); the bytes
+// freed.
+uint64_t RemoveLanguagePack(const std::string& code, const std::filesystem::path& cache);
 // Sent to a window by the translate button, the menu and the windows.
 constexpr uint32 kTranslateButton = 'ptbn';
 constexpr uint32 kTranslateMenuCommand = 'ptmc';

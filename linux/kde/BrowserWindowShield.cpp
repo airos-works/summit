@@ -403,21 +403,10 @@ void BrowserWindow::showShieldPanel()
     layout->addWidget(reader);
     connect(reader, &QCheckBox::toggled, panel, [change](bool on) { change("reader", on ? 1 : -1); });
 
-    // #328, #952: kept also when Summit clears data as it quits.
-    auto* closingRow = new QWidget(panel);
-    auto* closingLayout = new QHBoxLayout(closingRow);
-    closingLayout->setContentsMargins(0, 0, 0, 0);
-    auto* closingLabel = new QLabel(QStringLiteral("When its tabs close:"), closingRow);
-    closingLayout->addWidget(closingLabel);
-    auto* closing = new QComboBox(closingRow);
-    closingLabel->setBuddy(closing);
-    closing->addItem(profile.forgetSitesOnClose ? QStringLiteral("Default (forget it)") : QStringLiteral("Default (keep it)"), -1);
-    closing->addItem(QStringLiteral("Forget this site"), 1);
-    closing->addItem(QStringLiteral("Keep it (stay signed in)"), 0);
-    closing->setCurrentIndex(choices.shields.keepSignedIn ? 2 : choices.shields.forgetOnClose ? 1 : 0);
-    closingLayout->addWidget(closing, 1);
-    layout->addWidget(closingRow);
-    connect(closing, &QComboBox::currentIndexChanged, panel, [closing, change](int) { change("forget-on-close", closing->currentData().toInt()); });
+    auto* signedIn = new QCheckBox(QStringLiteral("Stay signed in (keep its cookies when Summit clears data as it quits)"), panel);
+    signedIn->setChecked(choices.shields.keepSignedIn);
+    layout->addWidget(signedIn);
+    connect(signedIn, &QCheckBox::toggled, panel, [change](bool on) { change("forget-on-close", on ? 0 : -1); });
 
     auto* forget = new QPushButton(QIcon::fromTheme(QStringLiteral("edit-clear-history")), QStringLiteral("Forget This Site…"), panel);
     layout->addWidget(forget, 0, Qt::AlignLeft);

@@ -37,6 +37,12 @@ BStringView* Hint(const char* name, const char* text)
     hint->SetHighUIColor(B_PANEL_TEXT_COLOR, B_DARKEN_2_TINT);
     return hint;
 }
+std::string Megabytes(uint64_t bytes)
+{
+    char text[32];
+    std::snprintf(text, sizeof text, "%.0f MB", bytes / 1e6);
+    return text;
+}
 // Adds a rule from a menu of the languages.
 class AddRuleButton final : public BButton {
 public:
@@ -168,11 +174,19 @@ void LanguagePreferences::ShowSettings()
     }
     fOffer->SetValue(preferences.offer ? B_CONTROL_ON : B_CONTROL_OFF);
     fAutoBlendIn->SetValue(preferences.autoBlendIn ? B_CONTROL_ON : B_CONTROL_OFF);
+    std::vector<Rule> rules;
+    for (const auto& code : preferences.always) rules.push_back({"always", code});
+    for (const auto& code : preferences.never) rules.push_back({"never", code});
+    for (const auto& site : preferences.neverSites) rules.push_back({"site", site});
     const auto selected = fRules->CurrentSelection();
-    fRuleRows = TranslationRules(preferences);
+    fRuleRows = rules;
     for (int32 i = fRules->CountItems() - 1; i >= 0; --i) delete fRules->RemoveItem(i);
-    for (const auto& rule : fRuleRows)
-        fRules->AddItem(new BStringItem(TranslationRuleText(rule).c_str()));
+    for (const auto& rule : fRuleRows) {
+        const auto text = rule.kind == "always" ? "Always translate " + TranslationLanguageName(rule.value)
+            : rule.kind == "never" ? "Never translate " + TranslationLanguageName(rule.value)
+            : "Never translate pages of " + rule.value;
+        fRules->AddItem(new BStringItem(text.c_str()));
+    }
     if (selected >= 0 && selected < fRules->CountItems()) fRules->Select(selected);
     UpdateButtons();
 }
@@ -180,19 +194,21 @@ void LanguagePreferences::ShowSettings()
 void LanguagePreferences::ShowPacks()
 {
     if (!fProfile) return;
-    const auto packs = LanguagePacks(AvailableTranslationModels(), TranslationCache(*fProfile));
+    const auto packs = LanguagePacks(TranslationCache(*fProfile));
     const auto selected = fPacks->CurrentSelection();
     for (int32 i = fPacks->CountItems() - 1; i >= 0; --i) delete fPacks->RemoveItem(i);
     fPackCodes.clear();
+    uint64_t downloaded = 0;
     for (const auto& pack : packs) {
+        if (pack.downloaded) downloaded += pack.size;
         fPackCodes.push_back(pack.code);
-        const auto text = TranslationLanguageName(pack.code) + "  —  " + LanguagePackText(pack)
-            + (pack.code == fDownloading ? "  —  downloading…" : "");
+        const auto text = TranslationLanguageName(pack.code) + "  —  " + Megabytes(pack.size)
+            + (pack.code == fDownloading ? "  —  downloading…" : pack.downloaded ? "  —  downloaded" : "");
         fPacks->AddItem(new BStringItem(text.c_str()));
     }
     if (selected >= 0 && selected < fPacks->CountItems()) fPacks->Select(selected);
     if (fDownloading.empty())
-        fPackStatus->SetText(LanguagePacksText(packs).c_str());
+        fPackStatus->SetText((std::to_string(packs.size()) + " languages; " + Megabytes(downloaded) + " downloaded").c_str());
     UpdateButtons();
 }
 
@@ -202,7 +218,7 @@ void LanguagePreferences::UpdateButtons()
     const auto index = fPacks->CurrentSelection();
     bool downloaded = false;
     if (index >= 0 && static_cast<size_t>(index) < fPackCodes.size() && fProfile) {
-        for (const auto& pack : LanguagePacks(AvailableTranslationModels(), TranslationCache(*fProfile)))
+        for (const auto& pack : LanguagePacks(TranslationCache(*fProfile)))
             if (pack.code == fPackCodes[index]) downloaded = pack.downloaded;
     }
     fDownload->SetEnabled(index >= 0 && !downloaded && fDownloading.empty());
@@ -235,23 +251,30 @@ void LanguagePreferences::MessageReceived(BMessage* message)
         break;
     }
     case kAddRule: {
-        const TranslationRule rule { std::string(message->GetString("kind", "")) == "always" ? TranslationRule::Kind::Always : TranslationRule::Kind::Never,
-            message->GetString("code", "") };
-        change([&](TranslationPreferences& preferences) { return AddTranslationRule(preferences, rule); });
+        const std::string kind = message->GetString("kind", ""), code = message->GetString("code", "");
+        change([&](TranslationPreferences& preferences) {
+            // A language is either always or never translated.
+            if (kind == "always") { preferences.never.erase(code); return preferences.always.insert(code).second; }
+            preferences.always.erase(code);
+            return preferences.never.insert(code).second;
+        });
         break;
     }
     case kRemoveRule: {
         const auto index = fRules->CurrentSelection();
         if (index < 0 || static_cast<size_t>(index) >= fRuleRows.size()) break;
         const auto rule = fRuleRows[index];
-        change([&](TranslationPreferences& preferences) { return RemoveTranslationRule(preferences, rule); });
+        change([&](TranslationPreferences& preferences) {
+            auto& set = rule.kind == "always" ? preferences.always : rule.kind == "never" ? preferences.never : preferences.neverSites;
+            return set.erase(rule.value) > 0;
+        });
         break;
     }
     case kRuleSelected: case kPackSelected: UpdateButtons(); break;
     case kDownloadPack: {
         const auto index = fPacks->CurrentSelection();
         if (index < 0 || static_cast<size_t>(index) >= fPackCodes.size() || !fDownloading.empty() || !fTranslator) break;
-        for (const auto& pack : LanguagePacks(AvailableTranslationModels(), TranslationCache(*fProfile))) {
+        for (const auto& pack : LanguagePacks(TranslationCache(*fProfile))) {
             if (pack.code != fPackCodes[index] || pack.downloaded) continue;
             fDownloading = pack.code;
             fTranslator->Download(pack.models, TranslationCache(*fProfile));
@@ -262,9 +285,9 @@ void LanguagePreferences::MessageReceived(BMessage* message)
     case kRemovePack: {
         const auto index = fPacks->CurrentSelection();
         if (index < 0 || static_cast<size_t>(index) >= fPackCodes.size() || !fDownloading.empty()) break;
-        const auto freed = RemoveLanguagePack(AvailableTranslationModels(), fPackCodes[index], TranslationCache(*fProfile));
+        const auto freed = RemoveLanguagePack(fPackCodes[index], TranslationCache(*fProfile));
         ShowPacks();
-        fPackStatus->SetText((TranslationLanguageName(fPackCodes[index]) + " removed, " + std::to_string((freed + 500000) / 1000000) + " MB freed").c_str());
+        fPackStatus->SetText((TranslationLanguageName(fPackCodes[index]) + " removed, " + Megabytes(freed) + " freed").c_str());
         break;
     }
     case kTranslationStatus: {

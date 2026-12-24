@@ -152,35 +152,6 @@ int main(int argc, char** argv)
     commands::RecordPick(picks, std::string(40, 'x'), "reader", now);
     Expect(commands::PickWeight(picks, std::string(30, 'x'), "reader", now) > 0, "prefixes cut to 24 characters");
 
-    // The address field finds every setting its platform has by name (#952).
-    for (const auto platform : {settings::kAirOS, settings::kGNOME, settings::kKDE, settings::kWindows}) {
-        const auto has = [&](std::string_view id) {
-            if (!id.starts_with("setting:")) return true;
-            const auto* setting = settings::Find(id.substr(8));
-            return setting && (setting->platforms & platform);
-        };
-        for (const auto& setting : settings::All()) {
-            if (setting.label.find_first_of("/:.?#@") != std::string_view::npos) continue; // Taken for an address.
-            const auto* command = commands::Find("setting:" + std::string(setting.id));
-            Expect(command, std::string(setting.id) + " can be run");
-            if (!command || command->label != setting.label) continue; // Among the commands, by another name.
-            bool found = false;
-            for (const auto& row : commands::Suggest(setting.label, {}, {}, 0, 5, has))
-                found |= row.command == "setting:" + std::string(setting.id);
-            Expect(found == bool(setting.platforms & platform), "the address field and \"" + std::string(setting.label) + "\" on platform "
-                + std::to_string(platform));
-        }
-        size_t single = 0;
-        rows = commands::Suggest("sites", {}, {}, 0, 5, has);
-        for (const auto& row : rows) single += row.command.starts_with("setting:");
-        Expect(rows.size() <= 5 && single <= 3, "three settings at most");
-    }
-    rows = commands::Suggest("filter lists", {}, {}, 0, 5, [](std::string_view) { return true; });
-    Expect(!rows.empty() && rows.front().command == "setting:content-blocking-lists", "filter lists");
-    Expect(commands::Find("setting:content-blocking-lists") && !commands::Find("setting:nothing"), "a setting's row by its id");
-    for (const auto& row : commands::Suggest("filter lists", {}, {}, 0, 5, {}))
-        Expect(!row.command.starts_with("setting:content"), "no setting without knowing whether it is there");
-
     // Clearing history from a time on forgets the picks made since (#631).
     Profile profile;
     commands::RecordPick(profile.commandPicks, "pip", "picture-in-picture", 100);

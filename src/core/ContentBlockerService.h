@@ -325,7 +325,7 @@ private:
     void Run();
     // Brings the enabled lists that ask for it up to date (all of them, or
     // the one named); true when one changed.
-    bool UpdateLists(bool all, const std::set<std::string>& only);
+    bool UpdateLists(bool all, const std::string& only);
     // On a warm start, check the keys while reading the lists for the
     // index. Defer actual conversion and compilation if any key changed.
     using ListTexts = std::map<std::string, std::string>;
@@ -379,9 +379,7 @@ private:
     mutable std::mutex fMutex;
     std::condition_variable fWake;
     bool fUpdateRequested = false, fListsChanged = false;
-    // The lists asked for by name since the last round; every list with fUpdateAll.
-    std::set<std::string> fUpdateOnly;
-    bool fUpdateAll = false;
+    std::string fUpdateOnly;
     uint64_t fNextRequest = 1;
     struct Answer {
         std::string error;

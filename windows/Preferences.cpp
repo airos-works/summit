@@ -493,20 +493,9 @@ void PreferencesWindow::show(std::string_view page, std::string_view row)
     else if (GetFocus() == nullptr || !IsChild(hwnd, GetFocus())) SetFocus(searchField);
 }
 
-// The row that has a setting of core/SettingsIndex, where it is not one of its own.
-static std::string_view rowOf(std::string_view id)
-{
-    // "sync:provider": Sync has its own dialog.
-    if (id.starts_with("sync:")) return "sync-settings";
-    if (id == "shortcuts-reset-all") return "shortcuts-search";
-    if (id == "proxy-none" || id == "proxy-system") return "proxy-manual";
-    return id;
-}
-
 // Shows a page, and one of its rows marked for a moment.
 void PreferencesWindow::go(std::string_view page, std::string_view row)
 {
-    row = rowOf(row);
     if (!row.empty() && page.empty())
         for (const auto& one : pages)
             for (const auto& item : one.rows) if (item.id == row) page = one.id;
@@ -576,7 +565,9 @@ void PreferencesWindow::search()
         };
         std::vector<std::pair<double, std::pair<size_t, size_t>>> found;
         for (const auto& hit : settings::Search(typed, settings::kWindows, 30)) {
-            const auto id = rowOf(hit.setting->id);
+            // "sync:provider": the sync page, which has its own dialog.
+            const auto id = hit.setting->id.starts_with("sync:") ? std::string_view("sync-settings")
+                : hit.setting->id == "shortcuts-reset-all" ? std::string_view("shortcuts-search") : hit.setting->id;
             for (size_t p = 0; p < pages.size(); ++p)
                 for (size_t r = 0; r < pages[p].rows.size(); ++r)
                     if (pages[p].rows[r].id == id) found.push_back({ hit.score, { p, r } });

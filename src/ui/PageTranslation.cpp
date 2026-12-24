@@ -200,7 +200,55 @@ std::filesystem::path TranslationCache(const SharedProfile& profile)
 {
     return profile.Path().parent_path() / "TranslationModels";
 }
-std::vector<std::string> TranslationLanguages() { return TranslationLanguages(AvailableTranslationModels()); }
+std::vector<std::string> TranslationLanguages()
+{
+    std::set<std::string> codes;
+    for (const auto& model : AvailableTranslationModels()) { codes.insert(model.from); codes.insert(model.to); }
+    std::vector<std::string> result(codes.begin(), codes.end());
+    std::sort(result.begin(), result.end(), [](const auto& a, const auto& b) {
+        return TranslationLanguageName(a) < TranslationLanguageName(b);
+    });
+    return result;
+}
+std::vector<LanguagePack> LanguagePacks(const std::filesystem::path& cache)
+{
+    std::vector<LanguagePack> packs;
+    for (const auto& code : TranslationLanguages()) {
+        if (code == "en") continue;
+        LanguagePack pack {code, {}, 0, true};
+        for (const auto& model : AvailableTranslationModels()) {
+            if (!((model.from == code && model.to == "en") || (model.from == "en" && model.to == code))) continue;
+            pack.models.push_back(model);
+            for (const auto& file : model.files) {
+                pack.size += file.size;
+                std::error_code error;
+                // The size says it is there; the hash is checked before use.
+                if (std::filesystem::file_size(cache / file.sha256, error) != file.size || error) pack.downloaded = false;
+            }
+        }
+        if (pack.models.empty()) pack.downloaded = false;
+        packs.push_back(std::move(pack));
+    }
+    return packs;
+}
+uint64_t RemoveLanguagePack(const std::string& code, const std::filesystem::path& cache)
+{
+    std::set<std::string> others;
+    for (const auto& model : AvailableTranslationModels())
+        if (model.from != code && model.to != code)
+            for (const auto& file : model.files) others.insert(file.sha256);
+    uint64_t freed = 0;
+    for (const auto& model : AvailableTranslationModels()) {
+        if (model.from != code && model.to != code) continue;
+        for (const auto& file : model.files) {
+            if (others.contains(file.sha256)) continue;
+            std::error_code error;
+            const auto size = std::filesystem::file_size(cache / file.sha256, error);
+            if (!error && std::filesystem::remove(cache / file.sha256, error)) freed += size;
+        }
+    }
+    return freed;
+}
 
 struct PageTranslator::Work {
     std::atomic<bool> cancelled {false};

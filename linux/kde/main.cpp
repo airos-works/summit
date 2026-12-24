@@ -426,7 +426,6 @@ void showPreferences(QWidget* parent, const std::string& page)
         Browser::shared().saveSoon();
     });
     browsingForm->addRow(spelling);
-    summit::kde::addSpellingLanguageRow(browsingForm, spelling);
     // Freezing hidden tabs (#617), as air/OS's Preferences › Browsing › Memory.
     auto* freeze = new QCheckBox(QStringLiteral("Freeze tabs left in the background for 5 minutes"), browsing);
     freeze->setToolTip(QStringLiteral("A frozen tab's scripts pause until you select it; tabs with sound or calls stay awake."));

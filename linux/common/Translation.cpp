@@ -211,51 +211,6 @@ void FetchModel(const summit::TranslationModelFile& model, const std::filesystem
 
 } // namespace
 
-// On a thread of its own: the work's files are there and right, downloaded
-// where they are not. What went wrong, or "".
-std::string Translation::Prepare(Work& work, bool localOnly, const std::function<void(uint64_t bytes, uint64_t total)>& progress)
-{
-    try {
-        std::filesystem::create_directories(work.cache);
-        uint64_t total = 0, preceding = 0;
-        for (const auto& [hash, model] : work.files)
-            total += model.size;
-        for (const auto& [hash, model] : work.files) {
-            if (work.cancelled)
-                return {};
-            const auto path = work.cache / hash;
-            if (!VerifiedFile(path, model, work.cancelled)) {
-                if (localOnly)
-                    throw std::runtime_error("The language files need to be downloaded again. Choose Translate to continue.");
-                auto temporary = (work.cache / (hash + ".part-XXXXXX")).string();
-                const int fd = mkstemp(temporary.data());
-                if (fd < 0)
-                    throw std::runtime_error("Could not create the language cache file.");
-                struct Remove {
-                    const std::string& path;
-                    ~Remove() { unlink(path.c_str()); }
-                } remove { temporary };
-                std::unique_ptr<FILE, decltype(&std::fclose)> file(fdopen(fd, "w+b"), std::fclose);
-                if (!file) {
-                    close(fd);
-                    throw std::runtime_error("Could not write the language cache file.");
-                }
-                Transfer transfer { file.get(), work.cancelled, 0, model.size, preceding, total, progress };
-                FetchModel(model, temporary, transfer);
-                file.reset();
-                if (work.cancelled)
-                    return {};
-                std::filesystem::rename(temporary, path);
-            }
-            preceding += model.size;
-            progress(preceding, total);
-        }
-    } catch (const std::exception& exception) {
-        return exception.what();
-    }
-    return {};
-}
-
 // ---------------------------------------------------------------- the browser's side
 
 Translation::Translation(Browser& browser)
@@ -277,69 +232,21 @@ Translation::~Translation()
     *fAlive = false;
     if (fTick)
         g_source_remove(fTick);
-    cancelPack();
     cancelTranslator();
 }
 
 std::vector<std::string> Translation::languages()
 {
-    return summit::TranslationLanguages(Models());
-}
-
-std::vector<summit::LanguagePack> Translation::packs() const
-{
-    return summit::LanguagePacks(Models(), Cache(fBrowser));
-}
-
-void Translation::downloadPack(const std::string& code)
-{
-    if (fPackWork)
-        return;
-    const auto packs = this->packs();
-    const auto pack = std::find_if(packs.begin(), packs.end(), [&](const auto& pack) { return pack.code == code; });
-    if (pack == packs.end() || pack->downloaded || pack->models.empty())
-        return;
-    fPackWork = std::make_shared<Work>();
-    fPackWork->cache = Cache(fBrowser);
-    for (const auto& model : pack->models)
-        for (const auto& file : model.files)
-            fPackWork->files.emplace(file.sha256, file);
-    fPack = { code, 0, pack->size, {} };
-    std::weak_ptr<bool> alive = fAlive;
-    std::thread([this, work = fPackWork, alive] {
-        const auto error = Prepare(*work, false, [this, alive, work](uint64_t bytes, uint64_t total) {
-            OnMain(alive, [this, work, bytes, total] {
-                if (fPackWork == work)
-                    fPack.bytes = bytes, fPack.total = total;
-            });
-        });
-        OnMain(alive, [this, work, error] {
-            if (fPackWork != work)
-                return;
-            fPackWork.reset();
-            fPack = { {}, 0, 0, error };
-        });
-    }).detach();
-}
-
-void Translation::cancelPack()
-{
-    if (fPackWork)
-        fPackWork->cancelled = true;
-    fPackWork.reset();
-    fPack = {};
-}
-
-std::string Translation::removePack(const std::string& code)
-{
-    // Not under a download, nor under a translator that may still read them.
-    if (fPackWork)
-        return "A language is still downloading.";
-    if (fBusy)
-        return "A page is being translated. Try again when it is done.";
-    fPack.error.clear();
-    const auto freed = summit::RemoveLanguagePack(Models(), code, Cache(fBrowser));
-    return languageName(code) + " removed, " + std::to_string((freed + 500000) / 1000000) + " MB freed";
+    std::set<std::string> codes;
+    for (const auto& model : Models()) {
+        codes.insert(model.from);
+        codes.insert(model.to);
+    }
+    std::vector<std::string> result(codes.begin(), codes.end());
+    std::sort(result.begin(), result.end(), [](const auto& a, const auto& b) {
+        return summit::TranslationLanguageName(a) < summit::TranslationLanguageName(b);
+    });
+    return result;
 }
 
 std::string Translation::languageName(const std::string& code)
@@ -1076,9 +983,48 @@ uint64_t Translation::prepareModels(const std::vector<summit::TranslationModel>&
     const uint64_t job = fJob;
     std::weak_ptr<bool> alive = fAlive;
     std::thread([this, work = fWork, alive, job, localOnly] {
-        const auto error = Prepare(*work, localOnly, [this, alive, job](uint64_t bytes, uint64_t total) {
-            OnMain(alive, [this, job, bytes, total] { modelsProgress(job, bytes, total); });
-        });
+        std::string error;
+        try {
+            std::filesystem::create_directories(work->cache);
+            uint64_t total = 0, preceding = 0;
+            for (const auto& [hash, model] : work->files)
+                total += model.size;
+            for (const auto& [hash, model] : work->files) {
+                if (work->cancelled)
+                    return;
+                const auto path = work->cache / hash;
+                if (!VerifiedFile(path, model, work->cancelled)) {
+                    if (localOnly)
+                        throw std::runtime_error("The language files need to be downloaded again. Choose Translate to continue.");
+                    auto temporary = (work->cache / (hash + ".part-XXXXXX")).string();
+                    const int fd = mkstemp(temporary.data());
+                    if (fd < 0)
+                        throw std::runtime_error("Could not create the language cache file.");
+                    struct Remove {
+                        const std::string& path;
+                        ~Remove() { unlink(path.c_str()); }
+                    } remove { temporary };
+                    std::unique_ptr<FILE, decltype(&std::fclose)> file(fdopen(fd, "w+b"), std::fclose);
+                    if (!file) {
+                        close(fd);
+                        throw std::runtime_error("Could not write the language cache file.");
+                    }
+                    Transfer transfer { file.get(), work->cancelled, 0, model.size, preceding, total,
+                        [this, alive, job](uint64_t bytes, uint64_t total) {
+                            OnMain(alive, [this, job, bytes, total] { modelsProgress(job, bytes, total); });
+                        } };
+                    FetchModel(model, temporary, transfer);
+                    file.reset();
+                    if (work->cancelled)
+                        return;
+                    std::filesystem::rename(temporary, path);
+                }
+                preceding += model.size;
+                OnMain(alive, [this, job, preceding, total] { modelsProgress(job, preceding, total); });
+            }
+        } catch (const std::exception& exception) {
+            error = exception.what();
+        }
         if (!work->cancelled)
             OnMain(alive, [this, job, error] { modelsReady(job, error); });
     }).detach();
