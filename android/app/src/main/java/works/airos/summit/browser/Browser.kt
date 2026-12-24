@@ -649,7 +649,11 @@ class Browser private constructor(private val appContext: Context) {
 
   fun saveSession(wait: Boolean = false) {
     handler.removeCallbacks(saveChangedSession)
-    val normal = tabs.filter { !it.private && !offTheRecord.asking(it) && (!it.awaitingResponse || it.lastCommittedUrl.isNotEmpty()) }
+    // A site may still answer that it wants no record (Request-OTR). A new tab that waits for one is written only when
+    // Summit is left, which is when Android ends it (#918).
+    val normal = tabs.filter {
+      !it.private && !offTheRecord.asking(it) && (!it.awaitingResponse || it.lastCommittedUrl.isNotEmpty() || !syncForeground)
+    }
     val session = JSONObject()
     val grouped = normal.mapNotNull { it.group }.distinct()
     session.put("groups", JSONArray(grouped.map {
@@ -657,7 +661,7 @@ class Browser private constructor(private val appContext: Context) {
     }))
     session.put("tabs", JSONArray().apply {
       for (tab in normal) {
-        val url = if (tab.awaitingResponse) tab.lastCommittedUrl else tab.url
+        val url = if (tab.awaitingResponse) tab.lastCommittedUrl.ifEmpty { tab.url } else tab.url
         put(JSONObject().put("url", url).put("title", if (tab.awaitingResponse) "" else tab.title)
           .put("name", tab.name).put("icon", tab.emblem).put("group", grouped.indexOf(tab.group) + 1)
           .put("lastUsed", tab.lastUsed)
@@ -666,7 +670,8 @@ class Browser private constructor(private val appContext: Context) {
           .put("pinned", tab.pinned).put("pinTarget", if (tab.awaitingResponse && tab.pinTarget == tab.url) url else tab.pinTarget))
       }
     })
-    session.put("selected", normal.indexOf(selected).coerceAtLeast(0))
+    // Behind a private tab, the one that was in front before it.
+    session.put("selected", normal.indices.maxByOrNull { normal[it].selectionOrder } ?: 0)
     SummitCore.setSession(session.toString())
     val error = SummitCore.save(wait)
     if (error.isNotEmpty()) Log.w(TAG, "saving the profile: $error")

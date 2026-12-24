@@ -146,8 +146,9 @@ the original normal visit in history.
 A visit owns an ephemeral `WebContext` and network session. Same-site
 tabs, including popups, share it across page discards. Its tabs appear in
 the private tab switcher and stay out of session restore and extension
-tab lists. Leaving the site by link, typed address or redirect opens the
-destination normally. Summit stops cross-site form submissions in a visit
+tab lists. A new tab whose site has not answered yet is in the saved session
+only while Summit is in the background (#918). Leaving the site by link,
+typed address or redirect opens the destination normally. Summit stops cross-site form submissions in a visit
 and asks the user to end the visit first. The page menu starts or ends
 the visit for this tab. The address field identifies the visit.
 
