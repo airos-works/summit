@@ -43,7 +43,7 @@ public:
     void tryAgain();
     void loadWithout(bool isPrivate, bool noAnswer = false);
     void privateClosed() { fPrivate.Forget(); }
-    // Calls changed when GNOME's setting is another.
+    // Calls changed when GNOME's setting is another. Once.
     void watch(std::function<void()> changed);
     // For every signal of the system's; only another route counts.
     void networkChanged();

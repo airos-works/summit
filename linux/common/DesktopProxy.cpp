@@ -166,6 +166,46 @@ std::optional<DesktopProxy> KdeProxy(const std::vector<std::string>& files, cons
     return proxy;
 }
 
+DesktopProxySetting GnomeProxySetting(const GnomeServers& servers)
+{
+    DesktopProxySetting setting;
+    auto& proxy = setting.servers;
+    const auto address = [&](const GnomeServers::Server& server, const std::string& start) {
+        if (server.host.empty())
+            return std::string();
+        if (server.port <= 0 || server.port > 65535)
+            proxy.unusable = true; // half filled in is not no proxy
+        const bool number = server.host.find(':') != std::string::npos && server.host.front() != '[';
+        return start + (number ? "[" + server.host + "]" : server.host) + ":" + std::to_string(server.port);
+    };
+    proxy.http = address(servers.http, "http://" + servers.account);
+    proxy.https = address(servers.https, "http://");
+    proxy.socks = address(servers.socks, "socks://");
+    if (proxy.https.empty())
+        proxy.https = proxy.http;
+    if (proxy.socks.empty() && servers.same)
+        proxy.socks = proxy.http;
+    proxy.ignore = servers.ignore;
+    setting.kind = proxy.http.empty() && proxy.https.empty() && proxy.socks.empty() ? DesktopProxySetting::Kind::None : DesktopProxySetting::Kind::Servers;
+    return setting;
+}
+
+DesktopProxyWay WayFor(DesktopProxySetting::Kind kind, bool scriptsCopy, bool gnome, bool libraryIsGnomes)
+{
+    using Kind = DesktopProxySetting::Kind;
+    // The network process has no session bus, so GNOME's setting goes over
+    // from here, each time it is another one.
+    const bool own = scriptsCopy || (gnome && libraryIsGnomes);
+    switch (kind) {
+    case Kind::Servers:
+        return own || !gnome ? DesktopProxyWay::Servers : DesktopProxyWay::Library;
+    case Kind::None:
+        return own ? DesktopProxyWay::None : DesktopProxyWay::Library;
+    default:
+        return scriptsCopy ? DesktopProxyWay::Closed : DesktopProxyWay::Library;
+    }
+}
+
 std::vector<std::string> KdeProxyFiles()
 {
     const auto variable = [](const char* name) {

@@ -100,6 +100,18 @@ static GSettings* GnomeProxy()
     return settings;
 }
 
+// Whether GLib's library here is the one that reads that setting.
+static bool LibraryReadsGnome()
+{
+    static const bool reads = [] {
+        if (!GnomeProxy())
+            return false;
+        g_network_monitor_get_default(); // first, as in prepare()
+        return !g_strcmp0(G_OBJECT_TYPE_NAME(g_proxy_resolver_get_default()), "GProxyResolverGnome");
+    }();
+    return reads;
+}
+
 static std::string GnomeText(GSettings* settings, const char* key)
 {
     g_autofree char* text = g_settings_get_string(settings, key);
@@ -116,35 +128,28 @@ static DesktopProxySetting GnomeProxySetting(GSettings* settings)
         setting.kind = setting.script.empty() ? Kind::Find : Kind::Script;
         return setting;
     }
-    setting.kind = Kind::None;
-    if (mode != "manual")
+    if (mode != "manual") {
+        setting.kind = Kind::None;
         return setting;
-    const auto server = [&](const char* name, const char* scheme) {
+    }
+    GnomeServers servers;
+    const auto read = [&](const char* name, GnomeServers::Server& server) {
         g_autoptr(GSettings) child = g_settings_get_child(settings, name);
-        auto host = GnomeText(child, "host");
-        const int port = g_settings_get_int(child, "port");
-        if (host.empty() || port <= 0)
-            return std::string();
-        if (host.find(':') != std::string::npos && host.front() != '[')
-            host = "[" + host + "]";
-        std::string user;
-        if (!g_strcmp0(name, "http") && g_settings_get_boolean(child, "use-authentication")) {
-            g_autofree char* known = g_uri_escape_string(GnomeText(child, "authentication-user").c_str(), nullptr, FALSE);
-            g_autofree char* password = g_uri_escape_string(GnomeText(child, "authentication-password").c_str(), nullptr, FALSE);
-            user = std::string(known) + ":" + password + "@";
-        }
-        return std::string(scheme) + "://" + user + host + ":" + std::to_string(port);
+        server = { GnomeText(child, "host"), g_settings_get_int(child, "port") };
+        if (g_strcmp0(name, "http") || !g_settings_get_boolean(child, "use-authentication"))
+            return;
+        g_autofree char* user = g_uri_escape_string(GnomeText(child, "authentication-user").c_str(), nullptr, FALSE);
+        g_autofree char* password = g_uri_escape_string(GnomeText(child, "authentication-password").c_str(), nullptr, FALSE);
+        servers.account = std::string(user) + ":" + password + "@";
     };
-    setting.servers.http = server("http", "http");
-    setting.servers.https = server("https", "http");
-    setting.servers.socks = server("socks", "socks5");
-    if (setting.servers.http.empty() && setting.servers.https.empty() && setting.servers.socks.empty())
-        return setting;
-    setting.kind = Kind::Servers;
+    read("http", servers.http);
+    read("https", servers.https);
+    read("socks", servers.socks);
+    servers.same = g_settings_get_boolean(settings, "use-same-proxy");
     g_auto(GStrv) ignore = g_settings_get_strv(settings, "ignore-hosts");
     for (char** host = ignore; host && *host; ++host)
-        setting.servers.ignore.emplace_back(*host);
-    return setting;
+        servers.ignore.emplace_back(*host);
+    return GnomeProxySetting(servers);
 }
 
 static DesktopProxySetting ReadDesktopProxy()
@@ -259,16 +264,17 @@ ProxyChoice DesktopScript::choice(bool isPrivate)
         return state(isPrivate).Without() ? none : ProxyChoice();
     }
     use({});
-    switch (setting.kind) {
-    case Kind::Servers:
-        // GNOME's own library follows its servers.
-        return !fPrepared && GnomeProxy() ? ProxyChoice() : ProxyChoice::Of(setting.servers);
-    case Kind::None:
-        // The library has the script's copy for everything.
-        return fPrepared ? none : ProxyChoice();
-    default:
-        return fPrepared ? ProxyChoice::Paused() : ProxyChoice();
+    switch (WayFor(setting.kind, fPrepared, GnomeProxy(), !fPrepared && LibraryReadsGnome())) {
+    case DesktopProxyWay::Servers:
+        return ProxyChoice::Of(setting.servers);
+    case DesktopProxyWay::None:
+        return none;
+    case DesktopProxyWay::Closed:
+        return ProxyChoice::Paused();
+    case DesktopProxyWay::Library:
+        break;
     }
+    return ProxyChoice();
 }
 
 summit::network::ProxyScriptPage DesktopScript::page(bool noAnswer) const
@@ -309,9 +315,31 @@ void DesktopScript::loadWithout(bool isPrivate, bool noAnswer)
 
 void DesktopScript::watch(std::function<void()> changed)
 {
-    if (auto* settings = GnomeProxy())
-        g_signal_connect_data(settings, "changed", G_CALLBACK(+[](GSettings*, const char*, gpointer data) { (*static_cast<std::function<void()>*>(data))(); }),
-            new std::function<void()>(std::move(changed)), nullptr, GConnectFlags(0));
+    auto* settings = GnomeProxy();
+    if (!settings)
+        return;
+    static std::function<void()> tell;
+    static guint waiting = 0;
+    static bool atOnce = false;
+    tell = std::move(changed);
+    // An address comes letter by letter as it is typed in GNOME's Settings, and
+    // each other proxy ends what is loading; switched on or off counts at once.
+    const auto heard = +[](GSettings*, const char* key, gpointer) {
+        const bool mode = !g_strcmp0(key, "mode");
+        if (atOnce)
+            return;
+        atOnce = mode;
+        g_clear_handle_id(&waiting, g_source_remove);
+        waiting = g_timeout_add_once(mode ? 0 : 300, [](gpointer) {
+            waiting = 0;
+            atOnce = false;
+            tell();
+        }, nullptr);
+    };
+    g_signal_connect(settings, "changed", G_CALLBACK(heard), nullptr);
+    // The servers have settings of their own, which say it themselves.
+    for (const char* name : { "http", "https", "socks" })
+        g_signal_connect(g_settings_get_child(settings, name), "changed", G_CALLBACK(heard), nullptr); // kept as long as Summit runs
 }
 
 void DesktopScript::networkChanged()

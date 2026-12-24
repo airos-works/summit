@@ -45,6 +45,32 @@ int main()
     Expect(whole("ProxyType=3\n").kind == Kind::Find, "a script is looked for");
     Expect(whole("ProxyType=1\nsocksProxy=socks://a.example 1\n").kind == Kind::Servers, "servers");
     Expect(whole("ProxyType=1\nhttpProxy=http://a.example 1\nhttpsProxy=http://a.example 1\nNoProxyFor=b.example\nReversedException=true\n").kind == Kind::Unknown, "only for the listed sites");
+    // GNOME's, as its own library has them.
+    GnomeServers gnome;
+    Expect(GnomeProxySetting(gnome).kind == Kind::None, "GNOME: no servers");
+    gnome.http = { "a.example", 8080 }, gnome.account = "u:p%40@", gnome.ignore = { "localhost", "*.b.example" };
+    auto servers = GnomeProxySetting(gnome).servers;
+    Expect(servers.http == "http://u:p%40@a.example:8080" && servers.https == servers.http && servers.socks == servers.http && servers.ignore == gnome.ignore, "GNOME: the HTTP one alone is for everything, with its password and the exceptions");
+    gnome.same = false;
+    Expect(GnomeProxySetting(gnome).servers.https == servers.http && GnomeProxySetting(gnome).servers.socks.empty(), "GNOME: the HTTP one for https too");
+    gnome.https = { "::1", 81 }, gnome.socks = { "c.example", 1080 };
+    servers = GnomeProxySetting(gnome).servers;
+    Expect(servers.https == "http://[::1]:81" && servers.socks == "socks://c.example:1080" && !servers.unusable, "GNOME: each its own");
+    gnome = {}, gnome.socks = { "c.example", 1080 };
+    servers = GnomeProxySetting(gnome).servers;
+    Expect(GnomeProxySetting(gnome).kind == Kind::Servers && servers.http.empty() && servers.https.empty() && servers.socks == "socks://c.example:1080", "GNOME: SOCKS alone");
+    gnome.socks.port = 0;
+    Expect(GnomeProxySetting(gnome).kind == Kind::Servers && GnomeProxySetting(gnome).servers.unusable, "GNOME: a server without a port is not no proxy");
+    // What is given for a setting. KDE's servers go over, and none is the library's to say; of GNOME's both go over.
+    using Way = DesktopProxyWay;
+    Expect(WayFor(Kind::Servers, false, false, false) == Way::Servers && WayFor(Kind::None, false, false, false) == Way::Library, "KDE");
+    Expect(WayFor(Kind::Servers, false, true, true) == Way::Servers && WayFor(Kind::None, false, true, true) == Way::None, "GNOME: the servers, and none once they are gone");
+    Expect(WayFor(Kind::Servers, false, true, false) == Way::Library && WayFor(Kind::None, false, true, false) == Way::Library, "GNOME in a sandbox: the portal's");
+    for (const bool gnome : { false, true }) {
+        Expect(WayFor(Kind::Servers, true, gnome, false) == Way::Servers && WayFor(Kind::None, true, gnome, false) == Way::None, "after a script");
+        Expect(WayFor(Kind::Unknown, true, gnome, false) == Way::Closed, "after a script, what cannot be read is not no proxy");
+    }
+    Expect(WayFor(Kind::Unknown, false, false, false) == Way::Library, "another desktop, or only for the listed sites");
     if (!gFailures) std::cout << "passed\n";
     return gFailures;
 }

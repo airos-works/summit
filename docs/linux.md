@@ -702,10 +702,15 @@ certificate exceptions and bounce tracking protection.
   proxy). Tests: `kit/ui/steps/vpn.txt` with `steps/fake-nm` (a
   NetworkManager on the session bus, `SUMMIT_VPN_SESSION_BUS=1`; source
   `kit/fake-nm.c`), GNOME and KDE.
-- **The desktop's proxy** (Preferences › Network, "System"): GLib gives it for
-  GNOME's servers. Summit reads KDE's own file, as libproxy uses a SOCKS
-  proxy there for neither http nor https; what cannot be read there closes
-  the way instead of counting as "no proxy".
+- **The desktop's proxy** (Preferences › Network, "System"): Summit reads
+  GNOME's setting and gives the network process its servers, again whenever
+  they change (`WayFor()`, `linux/common/DesktopProxy.h`), and what is loading
+  then ends. As with GNOME's own library, the HTTP server alone is also for
+  https and, unless "use-same-proxy" is off, for everything else. In a sandbox
+  the portal's answer counts, and in other desktops GLib's (libproxy: the
+  variables that Summit started with). Summit reads KDE's own file, as
+  libproxy uses a SOCKS proxy there for neither http nor https; what cannot
+  be read in either closes the way instead of counting as "no proxy".
   A **script** (PAC, #892) that the desktop names, Summit loads itself
   (`linux/common/DesktopScript.cpp`) and hands libproxy a checked copy:
   libproxy says "no proxy" when a script does not load or has an error, and
