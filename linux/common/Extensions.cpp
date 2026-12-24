@@ -2915,17 +2915,17 @@ void Extensions::browserCommand(const json& fields)
         return;
     case command::ReloadTab:
         if (tab)
-            fBrowser.reload(*tab, Bool(fields, "bypass_cache"));
+            fBrowser.reload(*tab, Bool(fields, "bypass_cache"), summit::LoadStart::Page);
         respond("B_OK");
         return;
     case command::GoBack:
         if (tab)
-            fBrowser.goBack(*tab);
+            fBrowser.goBack(*tab, summit::LoadStart::Page);
         respond("B_OK");
         return;
     case command::GoForward:
         if (tab)
-            fBrowser.goForward(*tab);
+            fBrowser.goForward(*tab, summit::LoadStart::Page);
         respond("B_OK");
         return;
     // chrome.history and chrome.bookmarks, answered by the shared core as on air/OS.

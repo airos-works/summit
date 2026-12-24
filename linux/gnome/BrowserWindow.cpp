@@ -2,6 +2,7 @@
 #include "BrowserWindow.h"
 #include "KeepAbove.h"
 #include "Announce.h"
+#include "Closer.h"
 #include "SlidePane.h"
 #include "ui/RemoteControlIcon.h"
 #include "Preferences.h"
@@ -5392,6 +5393,22 @@ bool BrowserWindow::showScriptDialog(Tab& tab, WebKitScriptDialog* scriptDialog)
     }), nullptr);
     adw_dialog_present(ADW_DIALOG(dialog), fWindow);
     return true;
+}
+
+std::function<void()> BrowserWindow::askToSendFormAgain(const summit::FormResendQuestion& words, std::function<void(bool)> answer)
+{
+    auto* dialog = adw_alert_dialog_new(words.title.c_str(), words.text.c_str());
+    adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "cancel", words.cancel.c_str(), "send", words.confirm.c_str(), nullptr);
+    adw_alert_dialog_set_response_appearance(ADW_ALERT_DIALOG(dialog), "send", ADW_RESPONSE_DESTRUCTIVE);
+    adw_alert_dialog_set_default_response(ADW_ALERT_DIALOG(dialog), "cancel");
+    adw_alert_dialog_set_close_response(ADW_ALERT_DIALOG(dialog), "cancel");
+    g_signal_connect_data(dialog, "response", G_CALLBACK(+[](AdwAlertDialog*, const char* response, gpointer data) {
+        (*static_cast<std::function<void(bool)>*>(data))(!g_strcmp0(response, "send"));
+    }), new std::function<void(bool)>(std::move(answer)), [](gpointer data, GClosure*) {
+        delete static_cast<std::function<void(bool)>*>(data);
+    }, GConnectFlags(0));
+    adw_dialog_present(ADW_DIALOG(dialog), fWindow);
+    return CloserOf(ADW_DIALOG(dialog));
 }
 
 bool BrowserWindow::showFileChooser(Tab&, WebKitFileChooserRequest* request)

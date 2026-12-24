@@ -5295,6 +5295,22 @@ bool BrowserWindow::showScriptDialog(Tab& tab, WebKitScriptDialog* scriptDialog)
     return true;
 }
 
+std::function<void()> BrowserWindow::askToSendFormAgain(const summit::FormResendQuestion& words, std::function<void(bool)> answer)
+{
+    auto* box = new QMessageBox(QMessageBox::Question, qt(words.title), qt(words.text), QMessageBox::NoButton, this);
+    box->setAttribute(Qt::WA_DeleteOnClose);
+    auto* send = box->addButton(qt(words.confirm), QMessageBox::AcceptRole);
+    auto* cancel = box->addButton(qt(words.cancel), QMessageBox::RejectRole);
+    box->setDefaultButton(cancel);
+    box->setEscapeButton(cancel);
+    connect(box, &QDialog::finished, this, [box, send, answer = std::move(answer)] { answer(box->clickedButton() == send); });
+    box->open();
+    return [box = QPointer<QMessageBox>(box)] {
+        if (box)
+            box->reject();
+    };
+}
+
 bool BrowserWindow::showFileChooser(Tab&, WebKitFileChooserRequest* request)
 {
     QStringList filters;

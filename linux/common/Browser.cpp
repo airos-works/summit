@@ -495,6 +495,10 @@ void Window::select(Tab& tab, const std::set<Tab*>& highlighted)
             stripChanged();
         if (fDelegate)
             fDelegate->tabSelected(tab);
+        // The question about a form (#912) is about a tab on screen.
+        for (const auto& other : fTabs)
+            if (other->fFormQuestion && !onScreen(*other))
+                fBrowser->dropFormQuestion(*other);
         // The unresponsive page notice is the shown tab's (#640).
         fBrowser->unresponsiveChanged(tab);
         fBrowser->busyNoticesChanged();
@@ -4288,8 +4292,10 @@ void Browser::setResponsive(Tab& tab, ResponsiveState state)
         }
         const char* after = ResponsiveUserAgent(state);
         // As in Safari: the page loads again with the agent it now has.
-        if (agentBefore != (after ? after : "") && !tab.fUrl.empty() && tab.fUrl != "about:blank")
+        if (agentBefore != (after ? after : "") && !tab.fUrl.empty() && tab.fUrl != "about:blank") {
+            tab.fLoadStart = summit::LoadStart::Person;
             webkit_web_view_reload(view);
+        }
     }
     if (auto* delegate = tab.window().delegate())
         delegate->responsiveChanged(tab);
@@ -4875,6 +4881,8 @@ void Browser::createPage(Tab& tab, WebKitWebView* related)
         webkit_web_view_restore_session_state(view, tab.fState);
         webkit_web_view_session_state_unref(tab.fState);
         tab.fState = nullptr;
+        // Not by the person: a form is not sent again (#912).
+        tab.fLoadStart = summit::LoadStart::Summit;
         if (auto* item = webkit_back_forward_list_get_current_item(webkit_web_view_get_back_forward_list(view)))
             StepIn(tab.fAddress, [&] { webkit_web_view_go_to_back_forward_list_item(view, item); });
         else if (!tab.fUrl.empty()) {
@@ -4911,8 +4919,11 @@ void Browser::destroyPage(Tab& tab, bool keepState)
     WebKitWebView* view = tab.fView;
     if (!view)
         return;
+    dropFormQuestion(tab);
     if (keepState)
-        tab.fState = webkit_web_view_get_session_state(view);
+        tab.fState = tab.fUnsentForm ? webkit_web_view_session_state_ref(tab.fUnsentForm.get()) : webkit_web_view_get_session_state(view);
+    tab.fUnsentForm = nullptr;
+    tab.fFormRefused = tab.fUnsentFormComes = false;
     // Its sound and capture end with it; the view says so no more.
     const bool captured = tab.capturing();
     const bool active = std::exchange(tab.fPlayingAudio, false) || captured;
@@ -4957,7 +4968,8 @@ std::string Tab::sessionState() const
 {
     if (unrecorded())
         return {};
-    WebKitWebViewSessionState* state = fView ? webkit_web_view_get_session_state(fView)
+    WebKitWebViewSessionState* state = fView && fUnsentForm ? webkit_web_view_session_state_ref(fUnsentForm.get())
+        : fView ? webkit_web_view_get_session_state(fView)
         : fState ? webkit_web_view_session_state_ref(fState) : nullptr;
     if (!state)
         return {};
@@ -5432,10 +5444,16 @@ void Browser::updateCoverage(Window& window)
     }
 }
 
-void Browser::reload(Tab& tab, bool bypassCache)
+void Browser::reload(Tab& tab, bool bypassCache, summit::LoadStart start)
 {
     if (!tab.fView) {
         ensurePage(tab);
+        return;
+    }
+    tab.fLoadStart = start;
+    // A tab that shows that its form was not sent again (#912).
+    if (tab.fUnsentForm) {
+        resendForm(tab);
         return;
     }
     // The question about an off-the-record visit stands for the site it asks about.
@@ -5469,6 +5487,7 @@ void Browser::stop(Tab& tab)
     if (!tab.fView)
         return;
     dropHeld(tab.fId);
+    dropFormQuestion(tab);
     // A new tab without a page keeps its address, for Reload and the saved
     // session (#821). Not one that a page opened: that page may write into it,
     // and would do so under the other site's address.
@@ -5481,14 +5500,16 @@ void Browser::stop(Tab& tab)
     }
 }
 
-void Browser::goBack(Tab& tab)
+void Browser::goBack(Tab& tab, summit::LoadStart start)
 {
+    tab.fLoadStart = start;
     if (tab.fView && webkit_web_view_can_go_back(tab.fView))
         StepIn(tab.fAddress, [&] { webkit_web_view_go_back(tab.fView); });
 }
 
-void Browser::goForward(Tab& tab)
+void Browser::goForward(Tab& tab, summit::LoadStart start)
 {
+    tab.fLoadStart = start;
     if (tab.fView && webkit_web_view_can_go_forward(tab.fView))
         StepIn(tab.fAddress, [&] { webkit_web_view_go_forward(tab.fView); });
 }
@@ -5515,6 +5536,7 @@ void Browser::goToHistoryOffset(Tab& tab, int offset)
 {
     if (!tab.fView || !offset)
         return;
+    tab.fLoadStart = summit::LoadStart::Person;
     if (auto* item = webkit_back_forward_list_get_nth_item(webkit_web_view_get_back_forward_list(tab.fView), offset))
         StepIn(tab.fAddress, [&] { webkit_web_view_go_to_back_forward_list_item(tab.fView, item); });
 }
@@ -7061,10 +7083,116 @@ void Browser::safetyLink(Tab& tab, const std::string& link)
         g_message("Summit: safe browsing: visiting %s anyway", log::Address(url));
         tab.fBrowserNavigation = url;
         loadIn(tab, url);
+    } else if (action == "form") {
+        // The form of a tab that returned without its page (#912): asks first.
+        tab.fSafetyURL = url;
+        tab.fSafetyToken = link.substr(query + 7);
+        tab.fLoadStart = summit::LoadStart::Person;
+        resendForm(tab);
     } else if (webkit_web_view_can_go_back(tab.fView))
-        StepIn(tab.fAddress, [&] { webkit_web_view_go_back(tab.fView); });
+        goBack(tab);
     else
         loadIn(tab, homeUrl());
+}
+
+bool Browser::holdFormResend(Tab& tab, WebKitPolicyDecision* decision, const std::string& url, bool mainFrame, const char* method)
+{
+    // The same step once more, while the question about it is open: it takes
+    // the place of the one the engine has given up.
+    if (tab.fFormQuestion && tab.fFormQuestion->mainFrame == mainFrame && tab.fFormQuestion->url == url) {
+        auto* old = std::exchange(tab.fFormQuestion->decision, WEBKIT_POLICY_DECISION(g_object_ref(decision)));
+        webkit_policy_decision_ignore(old);
+        g_object_unref(old);
+        return true;
+    }
+    Window& window = tab.window();
+    summit::FormResendFacts facts;
+    facts.start = tab.fLoadStart;
+    facts.onScreen = window.onScreen(tab);
+    facts.refused = tab.fFormRefused;
+    facts.driven = fAutomation;
+    for (const auto& other : window.tabs())
+        facts.questionOpen |= other->fFormQuestion != nullptr;
+    auto what = summit::BeforeFormIsSentAgain(facts);
+    if (what == summit::FormResend::Send)
+        return false;
+    if (what == summit::FormResend::ShowTabAndAsk) {
+        window.select(tab);
+        if (!window.onScreen(tab))
+            what = summit::FormResend::Refuse;
+    }
+    if (what == summit::FormResend::Refuse || !window.delegate()) {
+        g_message("Summit: a form is not sent again: %s", summit::log::Address(url));
+        const bool page = tab.fAddress.HasPage();
+        // A tab that returned: its list, with the form, for the person's Reload.
+        if (mainFrame && !page && !tab.fUnsentForm)
+            tab.fUnsentForm = std::shared_ptr<WebKitWebViewSessionState>(webkit_web_view_get_session_state(tab.fView), webkit_web_view_session_state_unref);
+        webkit_policy_decision_ignore(decision);
+        if (!mainFrame)
+            return true;
+        tab.fLoadStart = summit::LoadStart::Page;
+        if (page) {
+            tab.fAddress.Idle();
+            return true;
+        }
+        const auto text = summit::FormNotSent(url);
+        tab.fUnsentFormComes = true;
+        showWarningPage(tab, url, text.title, { text.text }, "form", text.confirm);
+        return true;
+    }
+    auto question = std::make_shared<Tab::FormQuestion>();
+    question->url = url;
+    question->mainFrame = mainFrame;
+    question->decision = WEBKIT_POLICY_DECISION(g_object_ref(decision));
+    question->method = method ? method : "";
+    tab.fFormQuestion = question;
+    std::weak_ptr<Tab::FormQuestion> asked = question;
+    auto close = window.delegate()->askToSendFormAgain(summit::AskToSendFormAgain(url), [this, id = tab.fId, asked](bool send) {
+        Tab* tab = findTab(id);
+        if (auto question = asked.lock(); question && tab && tab->fFormQuestion == question)
+            answerFormQuestion(*tab, send);
+    });
+    question->close = std::move(close);
+    return true;
+}
+
+void Browser::answerFormQuestion(Tab& tab, bool send)
+{
+    auto question = std::exchange(tab.fFormQuestion, nullptr);
+    if (!question)
+        return;
+    const bool person = tab.fLoadStart == summit::LoadStart::Person;
+    tab.fFormRefused = !send;
+    if (!send || !tab.fView || !tab.window().onScreen(tab)) {
+        tab.fLoadStart = summit::LoadStart::Page;
+        webkit_policy_decision_ignore(question->decision);
+        if (question->mainFrame && tab.fView)
+            tab.fAddress.Idle();
+        g_message("Summit: a form is not sent again: %s", person ? "cancelled" : "cancelled, the page wanted it");
+    } else if (!question->mainFrame || !applySitePolicies(tab, question->decision, question->url.c_str(), question->method.c_str()))
+        webkit_policy_decision_use(question->decision);
+    g_object_unref(question->decision);
+}
+
+void Browser::dropFormQuestion(Tab& tab)
+{
+    auto question = std::exchange(tab.fFormQuestion, nullptr);
+    if (!question)
+        return;
+    tab.fFormRefused = true;
+    webkit_policy_decision_ignore(question->decision);
+    g_object_unref(question->decision);
+    if (question->close)
+        question->close();
+}
+
+void Browser::resendForm(Tab& tab)
+{
+    if (!tab.fView || !tab.fUnsentForm)
+        return;
+    webkit_web_view_restore_session_state(tab.fView, tab.fUnsentForm.get());
+    if (auto* item = webkit_back_forward_list_get_current_item(webkit_web_view_get_back_forward_list(tab.fView)))
+        StepIn(tab.fAddress, [&] { webkit_web_view_go_to_back_forward_list_item(tab.fView, item); });
 }
 
 void Browser::certificateFailed(Tab& tab, const char* uri, GTlsCertificate* certificate, GTlsCertificateFlags errors)
@@ -7546,6 +7674,10 @@ void Browser::configurePage(Tab& tab)
             // A form's answer (POST) is not unloaded by Energy Saver (#626):
             // loading it again would send the form again.
             tab->fPostPage = std::exchange(tab->fPostPending, false);
+            // Another document shows (#912).
+            tab->fFormRefused = false;
+            if (!std::exchange(tab->fUnsentFormComes, false))
+                tab->fUnsentForm = nullptr;
             // What the tab shows (website rules, #635: a tab that showed
             // nothing closes when a rule moves its page away).
             tab->fCommittedPage = tab->fUrl;
@@ -7589,6 +7721,7 @@ void Browser::configurePage(Tab& tab)
         }
         case WEBKIT_LOAD_FINISHED: {
             tab->fLoading = false;
+            tab->fLoadStart = summit::LoadStart::Page;
             tab->fProgress = 1;
             const bool entered = tab->entering();
             // A load that ended before its page showed is no visit.
@@ -7756,6 +7889,7 @@ void Browser::configurePage(Tab& tab)
         tab->fLoading = false;
         tab->fCrashed = true;
         tab->fSafetyComes = tab->fSafetyShown = false;
+        Browser::shared().dropFormQuestion(*tab);
         Browser::shared().fPageTools->pageGone(*tab);
         tab->window().showScrolledChrome();
         if (std::exchange(tab->fUnresponsive, false))
@@ -8041,6 +8175,17 @@ void Browser::configurePage(Tab& tab)
                         webkit_navigation_action_get_navigation_type(action) == WEBKIT_NAVIGATION_TYPE_BACK_FORWARD);
                 const char* method = webkit_uri_request_get_http_method(request);
                 tab->fPostPending = method && !g_ascii_strcasecmp(method, "POST");
+                // The tab goes on: the question about its form goes (#912),
+                // unless this is the same step again. A step back first looks
+                // for a kept copy, with a POST that is not sent.
+                const auto kind = webkit_navigation_action_get_navigation_type(action);
+                const bool again = tab->fPostPending && (kind == WEBKIT_NAVIGATION_TYPE_BACK_FORWARD || kind == WEBKIT_NAVIGATION_TYPE_FORM_RESUBMITTED);
+                if (tab->fFormQuestion && !(again && target && tab->fFormQuestion->mainFrame && tab->fFormQuestion->url == target))
+                    Browser::shared().dropFormQuestion(*tab);
+                if (tab->fLoadStart == summit::LoadStart::Person || webkit_navigation_action_is_user_gesture(action))
+                    tab->fFormRefused = false;
+                if (!again && kind != WEBKIT_NAVIGATION_TYPE_BACK_FORWARD && kind != WEBKIT_NAVIGATION_TYPE_RELOAD && !webkit_navigation_action_is_redirect(action))
+                    tab->fLoadStart = summit::LoadStart::Page;
             }
             // Started by the user (typed, a bookmark, another application, a
             // click or key press) or by the browser: before the bounce
@@ -8232,6 +8377,11 @@ void Browser::configurePage(Tab& tab)
                     return TRUE;
                 }
             }
+            // A form would be sent again (#912): asked last, so that nothing
+            // else asks after the yes.
+            if (target && type == WEBKIT_NAVIGATION_TYPE_FORM_RESUBMITTED && !webkit_navigation_action_is_redirect(action)
+                && Browser::shared().holdFormResend(*tab, decision, target, !frame || webkit_frame_info_is_main_frame(frame), method))
+                return TRUE;
             // The site's scripts and HTTPS choices, for the page's own navigations.
             if (target && (!frame || webkit_frame_info_is_main_frame(frame)))
                 return Browser::shared().applySitePolicies(*tab, decision, target, method);
@@ -8486,7 +8636,7 @@ void Browser::setSiteAutoplay(Tab& tab, std::optional<bool> allowed)
     for (auto& window : fWindows) {
         for (auto& other : window->tabs()) {
             if (!other->unrecorded() && other->fView && PageOrigin(*other) == origin)
-                reload(*other);
+                reload(*other, false, other.get() == &tab ? summit::LoadStart::Person : summit::LoadStart::Summit);
         }
     }
 }
@@ -8630,7 +8780,7 @@ void Browser::changeShield(Tab& tab, const std::string& permission, int32_t stat
     for (auto& window : fWindows) {
         for (auto& other : window->tabs()) {
             if (!other->fPrivate && shieldSite(*other) == site && other->fView)
-                reload(*other);
+                reload(*other, false, other.get() == &tab ? summit::LoadStart::Person : summit::LoadStart::Summit);
         }
     }
 }
@@ -8747,7 +8897,7 @@ void Browser::forgetSite(const std::string& site)
         for (auto& window : fWindows) {
             for (auto& tab : window->tabs()) {
                 if (!tab->fPrivate && siteToForget(*tab) == site && tab->fView)
-                    reload(*tab);
+                    reload(*tab, false, summit::LoadStart::Summit);
             }
         }
     });

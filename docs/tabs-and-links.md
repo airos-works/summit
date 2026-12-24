@@ -1,6 +1,6 @@
 # Tabs, links and questions: the shared rules
 
-What every front end shares for #712, #715, #717, #718, #723, #724, #728, #729, #730, #731 and #735. The rules are
+What every front end shares for #712, #715, #717, #718, #723, #724, #728, #729, #730, #731, #735 and #912. The rules are
 in `src/core`, without toolkit types, with tests on the host; each front end shows them and owns its tabs. Which
 platform has what is in each issue.
 
@@ -15,6 +15,7 @@ platform has what is in each issue.
 | Gestures, mouse buttons, autoscroll, wheel zoom (#717, #718, #740) | `MouseGestures.h` | `mouse` | yes |
 | Startup (#728) | - | `restoreSession`, `startUnloaded`, `startPages` | yes |
 | Questions before closing (#729) | `CloseQuestions.h` | `closeWarnings` | yes |
+| A form that would be sent again (#912) | `FormResend.h`: `BeforeFormIsSentAgain`, `AskToSendFormAgain`, `FormNotSent` | - | - |
 | Muted sites, notification requests (#730) | `SiteDefaults.h` | `mutedSites`, `blockNotificationRequests` | yes |
 | Memory Saver (#735) | `MemorySaver.h` | `memorySaver` | no |
 
@@ -64,6 +65,21 @@ script in an isolated world; the command's name is in a small window over the
 page's lower edge. Escape, the wheel, another button or leaving the window
 cancels. Buttons four and five go back and forward; Preferences › Shortcuts ›
 Mouse changes what each gesture and button does.
+
+## A form that would be sent again
+
+A page can be the answer to a form (POST). When Summit has not kept it, Back, Forward and Reload would send the form a
+second time, and an order or a payment could happen twice. Summit asks "Send the form again?" first and names the site
+the form goes to. Cancel is the default; it sends nothing and leaves the page and the address as they were.
+
+`BeforeFormIsSentAgain` decides from who wanted the load. The person is asked each time. A page's script, an extension
+or a connected program gets the same question while the tab is on screen, one at a time in a window; after a no it is
+refused without a question until another document shows, so a page cannot ask in a loop. Summit itself never sends a
+form: a tab that returns after a restart, is woken or reopened shows "The form was not sent again" with a button that
+asks, and a reload Summit does on its own (a changed setting in another tab, a crash, the network) leaves the page as
+it is. The same goes for a form in a frame, which then stays empty. WebDriver is not asked, as nobody would answer.
+
+The question goes with its tab, and when the tab is unloaded, stopped, left for another one or goes to another address.
 
 ## Memory Saver
 

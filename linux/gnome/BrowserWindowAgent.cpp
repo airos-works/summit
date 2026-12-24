@@ -3,6 +3,7 @@
 // selected tab, with Stop; tabs a client controls have an orange dot
 // (updateTabPage); a new client is asked about before it acts.
 #include "BrowserWindow.h"
+#include "Closer.h"
 
 #include <string>
 
@@ -86,17 +87,7 @@ std::function<void()> BrowserWindow::askMcpClient(const std::string& client, con
     }, GConnectFlags(0));
     present();
     adw_dialog_present(ADW_DIALOG(dialog), fWindow);
-    std::shared_ptr<GWeakRef> weak(g_new0(GWeakRef, 1), [](GWeakRef* weak) {
-        g_weak_ref_clear(weak);
-        g_free(weak);
-    });
-    g_weak_ref_init(weak.get(), dialog);
-    return [weak] {
-        if (auto* dialog = g_weak_ref_get(weak.get())) {
-            adw_dialog_force_close(ADW_DIALOG(dialog));
-            g_object_unref(dialog);
-        }
-    };
+    return CloserOf(ADW_DIALOG(dialog));
 }
 
 void BrowserWindow::showFirstRun(bool first)

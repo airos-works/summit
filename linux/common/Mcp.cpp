@@ -1295,11 +1295,11 @@ void McpService::registerTools()
                 if (!url.empty())
                     tab.window().go(url, &tab);
                 else if (action == "back")
-                    browser.goBack(tab);
+                    browser.goBack(tab, summit::LoadStart::Page);
                 else if (action == "forward")
-                    browser.goForward(tab);
+                    browser.goForward(tab, summit::LoadStart::Page);
                 else if (action == "reload" || action == "reload_bypassing_cache")
-                    browser.reload(tab, action == "reload_bypassing_cache");
+                    browser.reload(tab, action == "reload_bypassing_cache", summit::LoadStart::Page);
                 else if (action == "stop")
                     browser.stop(tab);
                 return Json(tab.id());

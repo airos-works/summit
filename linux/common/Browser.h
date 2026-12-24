@@ -38,6 +38,7 @@
 #include "core/Spaces.h"
 #include "core/SpaceSwipe.h"
 #include "core/FirstRun.h"
+#include "core/FormResend.h"
 #include "core/McpClients.h"
 #include "core/TabTiling.h"
 #include "core/ChangeStack.h"
@@ -320,6 +321,22 @@ private:
     // answer, and whether the person chose to wait for it.
     int64_t fLastOnScreen = 0;
     bool fPostPending = false, fPostPage = false;
+    // A form that would be sent again (#912, core/FormResend.h): who wanted
+    // the load that is under way, whether the person said no, the question
+    // while it is open, and, while the tab shows that its form was not sent
+    // again, the list with that form.
+    summit::LoadStart fLoadStart = summit::LoadStart::Page;
+    bool fFormRefused = false;
+    struct FormQuestion {
+        std::string url;
+        bool mainFrame = true;
+        WebKitPolicyDecision* decision = nullptr;
+        std::string method;
+        std::function<void()> close;
+    };
+    std::shared_ptr<FormQuestion> fFormQuestion;
+    std::shared_ptr<WebKitWebViewSessionState> fUnsentForm;
+    bool fUnsentFormComes = false;
     int64_t fEditedFormUntil = 0;
     bool fUnresponsive = false, fWaitedForPage = false;
     uint64_t fSelectionOrder = 0;
@@ -661,6 +678,10 @@ public:
     // client is gone or nobody answers (#838), and takes no answer after it.
     virtual std::function<void()> askMcpClient(const std::string& client, const std::string& address,
         std::function<void(summit::mcp::Approval)> answer) { answer(summit::mcp::Approval::None); return {}; }
+    // A form that would be sent again (#912): the question, with Cancel as the
+    // default, answered once (false when it is closed). Returns what closes it.
+    virtual std::function<void()> askToSendFormAgain(const summit::FormResendQuestion&, std::function<void(bool)> answer)
+    { answer(false); return {}; }
     // First-run setup (#647, core/FirstRun.h): show it over this window.
     // first: Summit's own connections wait for it (it cannot be closed
     // without choosing); else Run Setup Again.
@@ -1811,10 +1832,11 @@ public:
     bool hasCaptureAnswers(const Tab&);
     void forgetCaptureAnswers(const Tab&);
 
-    void reload(Tab&, bool bypassCache = false);
+    // start: who wants it, for a page that would send a form again (#912).
+    void reload(Tab&, bool bypassCache = false, summit::LoadStart start = summit::LoadStart::Person);
     void stop(Tab&);
-    void goBack(Tab&);
-    void goForward(Tab&);
+    void goBack(Tab&, summit::LoadStart start = summit::LoadStart::Person);
+    void goForward(Tab&, summit::LoadStart start = summit::LoadStart::Person);
     // The pages behind (back) or ahead of the tab's current one, nearest
     // first, for the Back and Forward buttons' lists (as air/OS's): each
     // with its offset for goToHistoryOffset (-1 the previous page).
@@ -2276,6 +2298,13 @@ private:
     // Loads a page of Summit's own with such links (fSafetyToken), for url's
     // address, unless the tab shows that very page.
     void loadSafetyPage(Tab&, const std::string& html, const char* url);
+    // A form that would be sent again (#912): true when the decision is held,
+    // refused or used here. The rest: the question goes, without an answer;
+    // the form of a tab that shows it was not sent.
+    bool holdFormResend(Tab&, WebKitPolicyDecision*, const std::string& url, bool mainFrame, const char* method);
+    void dropFormQuestion(Tab&);
+    void answerFormQuestion(Tab&, bool send);
+    void resendForm(Tab&);
     // A link page (the HTTPS-Only page, the certificate warning) whose links
     // carry a new token of the tab's.
     void showWarningPage(Tab&, const std::string& url, const std::string& title, const std::vector<std::string>& paragraphs,
