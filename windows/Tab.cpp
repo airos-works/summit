@@ -1,5 +1,6 @@
 #include "Browser.h"
 #include "core/LinkPrivacy.h"
+#include "core/LoadError.h"
 #include "MainThread.h"
 #include "Downloads.h"
 #include "Extensions.h"
@@ -710,6 +711,8 @@ void Tab::finished()
 
 void Tab::fail(WKErrorRef reason)
 {
+    // A video or sound file opened in the tab: its player took the load over.
+    if (reason && IsMediaTakeover(utf8(string(adopt(WKErrorCopyDomain(reason)).get())), WKErrorGetErrorCode(reason))) return finished();
     provisional = 0;
     if (window.app.signIns) window.app.signIns->ended(id);
     uncover();

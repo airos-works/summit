@@ -1,6 +1,7 @@
 #include "MainThread.h"
 #include "MediaPanel.h"
 #include "Script.h"
+#include "core/LinkPrivacy.h"
 #include "core/Address.h"
 #include "core/MediaControls.h"
 #include <WebKit/WKData.h>
@@ -228,6 +229,11 @@ void SystemMedia::show(const Tab& tab, const nlohmann::json& data)
     else {
         now.title = wide(text("title"));
         if (now.title.empty()) now.title = wide(DisplayText(tab.record.title, 200));
+        if (now.title.empty()) {
+            // A sound file opened by its address.
+            const auto path = tab.record.url.substr(0, tab.record.url.find_first_of("?#"));
+            now.title = wide(DisplayText(linkprivacy::PercentDecode(path.substr(path.rfind('/') + 1)), 200));
+        }
         now.artist = wide(text("artist"));
         if (now.artist.empty()) now.artist = wide(AddressHost(tab.record.url));
         now.next = flag("next");
