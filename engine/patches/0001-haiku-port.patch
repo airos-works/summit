@@ -119616,10 +119616,76 @@ index cb0faac6841dbb16dcbcd00587e08febc34c49c7..685a9d4e39cea9ac4b06f4eb82f1da25
  }
  
 diff --git a/Source/WebCore/platform/mediastream/gstreamer/GStreamerMediaStreamSource.cpp b/Source/WebCore/platform/mediastream/gstreamer/GStreamerMediaStreamSource.cpp
-index 205a281fbb6f6a857f79404db47600657f19fcc8..22b47e3cf8597386ee74962060bffe0039fad2c0 100644
+index 205a281fbb6f6a857f79404db47600657f19fcc8..d8d34689afb7b10a7e4b8611818ebe8a1ea764ec 100644
 --- a/Source/WebCore/platform/mediastream/gstreamer/GStreamerMediaStreamSource.cpp
 +++ b/Source/WebCore/platform/mediastream/gstreamer/GStreamerMediaStreamSource.cpp
-@@ -362,6 +362,8 @@ public:
+@@ -289,9 +289,65 @@ public:
+         }
+ 
+         m_hasPushedInitialSample = true;
++#if USE(SUMMIT)
++        startAgainIfStuckSummit(gst_app_src_push_sample(GST_APP_SRC(m_src.get()), sample.get()));
++#else
+         gst_app_src_push_sample(GST_APP_SRC(m_src.get()), sample.get());
++#endif
++    }
++
++#if USE(SUMMIT)
++    // A player that is paused and played again at once can be back in PLAYING before the source's thread has seen the
++    // pause. GStreamer's base source then ends that thread and leaves appsrc in its flushing state: it refuses every
++    // later sample, and a live video stands still while it says that it plays (summit#975). A flush starts it again.
++    // Not at the first refusal: for a moment that is right.
++    void startAgainIfStuckSummit(GstFlowReturn result)
++    {
++        if (result != GST_FLOW_FLUSHING) {
++            m_refusedSinceSummit = { };
++            return;
++        }
++        if (!isPlayingSummit()) {
++            m_refusedSinceSummit = { };
++            return;
++        }
++        auto now = MonotonicTime::now();
++        if (!m_refusedSinceSummit) {
++            m_refusedSinceSummit = now;
++            return;
++        }
++        if (now - m_refusedSinceSummit < 100_ms)
++            return;
++        m_refusedSinceSummit = { };
++        // Sound comes from a thread of its own. The page pauses on the main thread, so the flush cannot meet a pause there.
++        if (isMainThread()) {
++            startAgainSummit();
++            return;
++        }
++        callOnMainThread([weakThis = ThreadSafeWeakPtr { *this }] {
++            if (RefPtr protectedThis = weakThis.get())
++                protectedThis->startAgainSummit();
++        });
++    }
++
++    void startAgainSummit()
++    {
++        ASSERT(isMainThread());
++        if (!m_src || !m_isObserving || !isPlayingSummit())
++            return;
++        WTFLogAlways("Summit media: a live source refused its samples while playing and is started again");
++        m_enoughData = false;
++        m_needsDiscont = true;
++        flush();
+     }
+ 
++    bool isPlayingSummit()
++    {
++        auto locker = GstObjectLocker(m_src.get());
++        return GST_STATE(m_src.get()) == GST_STATE_PLAYING && GST_STATE_PENDING(m_src.get()) == GST_STATE_VOID_PENDING;
++    }
++#endif
++
+     void trackStarted(MediaStreamTrackPrivate&) final { };
+     void trackMutedChanged(MediaStreamTrackPrivate&) final { };
+     void trackSettingsChanged(MediaStreamTrackPrivate&) final { };
+@@ -362,6 +418,8 @@ public:
              captureSize.setWidth(roundUpToMultipleOf(2, captureSize.width()));
              captureSize.setHeight(roundUpToMultipleOf(2, captureSize.height()));
              sample = gstVideoFrame->resizedSample(captureSize);
@@ -119628,6 +119694,16 @@ index 205a281fbb6f6a857f79404db47600657f19fcc8..22b47e3cf8597386ee74962060bffe00
          }
  
          if (!m_track)
+@@ -653,6 +711,9 @@ private:
+     bool m_hasPushedInitialSample { false };
+     bool m_enoughData { false };
+     bool m_needsDiscont { false };
++#if USE(SUMMIT)
++    MonotonicTime m_refusedSinceSummit;
++#endif
+     String m_padName;
+     bool m_isObserving { false };
+     const RefPtr<AudioTrackPrivateMediaStream> m_audioTrack;
 diff --git a/Source/WebCore/platform/mediastream/gstreamer/GStreamerVideoCaptureSource.cpp b/Source/WebCore/platform/mediastream/gstreamer/GStreamerVideoCaptureSource.cpp
 index 0599a2ee52c15e6b382d4677e2931d361eb9eb54..8ad3b92c6795fda72a7f383f965add45462ed0ff 100644
 --- a/Source/WebCore/platform/mediastream/gstreamer/GStreamerVideoCaptureSource.cpp
