@@ -810,7 +810,11 @@ profile format matches the compiler's.
   *Clear Browsing Data…* (also History's *Clear*) clears the last hour, 24
   hours, 7 days, 4 weeks or all of history, cookies and site data, the cache
   and the downloads list. The profile's backup copies are scrubbed after it
-  is saved (`Profile::ScrubBackups`). A time range removes cookies set or
+  is saved (`Profile::ScrubBackups`) and get the tabs open now. The engine's
+  icon database keeps each page's address beside its icon and no time, so it is
+  emptied whole with any range, *Forget This Site…* and a page removed from the
+  history, as on Linux; the icons come back with their pages. The cache goes
+  whole too. A time range removes cookies set or
   replaced in that period, including third-party cookies (#541). Reading a
   cookie leaves its date alone. Older profiles have undated cookies, which
   a time range keeps and clearing all time removes. Rebuild the dependencies

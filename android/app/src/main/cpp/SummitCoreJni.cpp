@@ -568,12 +568,17 @@ SUMMIT_JNI(jstring, history)(JNIEnv* env, jclass, jint limit)
     return ToJava(env, result.dump());
 }
 
+void RemovePage(summit::Profile& profile, const std::string& url)
+{
+    const auto isIt = [&](const summit::PageRecord& page) { return page.url == url; };
+    std::erase_if(profile.history, isIt);
+    profile.ForgetClosedPages([&](const summit::PageRecord& page, int64_t) { return isIt(page); });
+}
+
 SUMMIT_JNI(void, removeHistory)(JNIEnv* env, jclass, jstring url)
 {
     std::lock_guard lock(gLock);
-    std::string target = ToString(env, url);
-    std::erase_if(gProfile.history, [&](const summit::PageRecord& page) { return page.url == target; });
-    gProfile.ForgetClosedPages([&](const summit::PageRecord& page, int64_t) { return page.url == target; });
+    RemovePage(gProfile, ToString(env, url));
 }
 
 // Forgets visits since `since` (seconds since the epoch; 0 clears everything).

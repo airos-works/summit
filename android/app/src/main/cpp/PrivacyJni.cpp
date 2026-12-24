@@ -44,6 +44,7 @@ using nlohmann::json;
 extern summit::ProfileWriter gProfileWriter;
 extern std::mutex gLock;
 extern summit::Profile gProfile;
+void RemovePage(summit::Profile&, const std::string& url); // SummitCoreJni.cpp
 // ContentBlockerJni.cpp: a list fetched as Summit's own request (no cookies).
 summit::ContentBlockerPlatform::Download SummitFetchSafeList(const std::string&, const std::string&,
     const std::string&, bool, const std::atomic<bool>&, std::string&);
@@ -254,13 +255,23 @@ SUMMIT_PRIVACY_JNI(jstring, forgetSite)(JNIEnv* env, jclass, jstring url)
 // With gLock held, and nothing left to write: no save may rotate a backup meanwhile.
 static void Scrub(const std::filesystem::path& path, const std::string& kind, const std::string& argument)
 {
+    // The copies also list tabs that were open when they were made and are closed since: they get the tabs open now.
     if (kind == "history") {
         const int64_t since = std::max<int64_t>(0, std::atoll(argument.c_str()));
-        summit::Profile::ScrubBackups(path, [since](summit::Profile& profile) { profile.ForgetVisitsSince(since); });
+        summit::Profile::ScrubBackups(path, [since](summit::Profile& profile) {
+            profile.ForgetVisitsSince(since);
+            profile.windows = gProfile.windows;
+        });
     } else if (kind == "site" && !argument.empty()) {
         summit::Profile::ScrubBackups(path, [argument](summit::Profile& profile) {
             profile.ForgetSiteHistory(argument);
             profile.ForgetSite(argument);
+            profile.windows = gProfile.windows;
+        });
+    } else if (kind == "page" && !argument.empty()) {
+        summit::Profile::ScrubBackups(path, [argument](summit::Profile& profile) {
+            RemovePage(profile, argument);
+            profile.windows = gProfile.windows;
         });
     }
 }
@@ -268,7 +279,7 @@ static void Scrub(const std::filesystem::path& path, const std::string& kind, co
 // What was forgotten while saving failed: the save that works at last keeps the file it replaces as a copy (#837).
 static std::vector<std::pair<std::string, std::string>> gScrubWhenSaved;
 
-// "history" (argument: since, as seconds) or "site" (argument: the site).
+// "history" (argument: since, as seconds), "site" (argument: the site) or "page" (argument: its address).
 SUMMIT_PRIVACY_JNI(void, scrubBackups)(JNIEnv* env, jclass, jstring profileJson, jstring kindString, jstring argumentString)
 {
     std::lock_guard lock(gLock);

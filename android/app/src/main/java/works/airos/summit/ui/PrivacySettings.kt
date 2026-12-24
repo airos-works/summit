@@ -133,6 +133,8 @@ fun ClearBrowsingDataDialog(browser: Browser, onDismiss: () -> Unit, historyOnly
             Text(label)
           }
         }
+        Text("Cached pages and images are always removed entirely.", style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
       }
     },
     confirmButton = {

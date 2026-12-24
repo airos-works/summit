@@ -130,6 +130,10 @@ class Privacy private constructor(private val appContext: Context, private val b
     handler.postDelayed({ updateLinkLists() }, 180_000)
     PrivacyNative.loadBounces(bouncesFile)
     handler.postDelayed(bounceSweep, BOUNCE_SWEEP_MS)
+    if (!AndroidSettings.flag(appContext, AndroidSettings.ICONS_CLEARED)) handler.post {
+      clearIcons()
+      AndroidSettings.setFlag(appContext, AndroidSettings.ICONS_CLEARED, true)
+    }
     // Before the restored tabs load, which wait for it (Browser.loadWaiting).
     clearLeftOver()
   }
@@ -164,9 +168,10 @@ class Privacy private constructor(private val appContext: Context, private val b
 
   /**
    * Clear Browsing Data (#529): what changed in the last [seconds] (0: all time). History takes the recently closed
-   * tabs of that time with it, and for all time the pages' icons and tracking prevention's records of the sites
-   * visited (as air/OS's clearing of history). The downloads list is cleared whole, as on Linux. done: on the main
-   * thread once the engine finished.
+   * tabs of that time with it, and for all time tracking prevention's records of the sites visited (as air/OS's
+   * clearing of history). The pages' icons go whole with any range, as on Linux: the engine keeps each page's address
+   * beside its icon and no time. The cache and the downloads list go whole too. done: on the main thread once the
+   * engine finished.
    */
   fun clearBrowsingData(seconds: Long, choices: Choices, done: () -> Unit = {}) {
     val sinceMillis = if (seconds > 0) System.currentTimeMillis() - seconds * 1000 else 0
@@ -176,6 +181,7 @@ class Privacy private constructor(private val appContext: Context, private val b
       browser.hardened.refreshFamiliarHosts()
       // The privacy statistics go with the history, for the days the range touches (#342).
       PrivacyReport.get(appContext).forgetSince(since)
+      browser.saveSession()
       saveAndScrub("history", since.toString())
     }
     if (choices.downloads) browser.downloads.clearFinished()
@@ -183,16 +189,17 @@ class Privacy private constructor(private val appContext: Context, private val b
     if (choices.cookies) SinceLastVisit.forgetSiteData(since = since)
     val pending = AtomicInteger(1)
     val finished = { if (pending.decrementAndGet() == 0) done() }
-    val types = dataTypes(choices.cookies, choices.cache)
+    val kinds = listOf(dataTypes(choices.cookies, false) to sinceMillis, dataTypes(false, choices.cache) to 0L)
+      .filter { it.first.isNotEmpty() }
     for (context in browser.persistentContexts()) {
+      if (choices.history) context.clearFavicons()
       if (choices.history && since == 0L) {
-        context.clearFavicons()
         pending.incrementAndGet()
         context.clearTrackingPreventionData { finished() }
       }
-      if (types.isNotEmpty()) {
+      for ((types, from) in kinds) {
         pending.incrementAndGet()
-        context.clearWebsiteData(types, sinceMillis) { cleared ->
+        context.clearWebsiteData(types, from) { cleared ->
           if (!cleared) Log.w(TAG, "clearing website data did not finish")
           finished()
         }
@@ -200,6 +207,27 @@ class Privacy private constructor(private val appContext: Context, private val b
     }
     finished()
   }
+
+  /** One page of the history. */
+  fun removeHistory(url: String) {
+    SummitCore.removeHistory(url)
+    browser.hardened.refreshFamiliarHosts()
+    browser.saveSession()
+    saveAndScrub("page", url)
+    clearIcons()
+  }
+
+  /** An extension removed pages from the history. */
+  fun historyRemoved(all: Boolean) {
+    if (all) {
+      browser.saveSession()
+      saveAndScrub("history", "0")
+    }
+    clearIcons()
+  }
+
+  /** They come back with their pages. */
+  private fun clearIcons() = browser.persistentContexts().forEach { it.clearFavicons() }
 
   /** Saving works again: what was forgotten meanwhile goes from the backup copies too (#837). */
   internal fun savedAgain() = PrivacyNative.scrubWhenSaved(profileJson)
@@ -226,7 +254,9 @@ class Privacy private constructor(private val appContext: Context, private val b
     PrivacyNative.forgetSite("https://$site/")
     browser.hardened.refreshFamiliarHosts()
     PrivacyReport.get(appContext).forgetSite(site)
+    browser.saveSession()
     saveAndScrub("site", site)
+    clearIcons()
     browser.downloads.items.removeAll { it.state != "active" && PrivacyNative.domainOf(it.url) == site }
     val all = EnumSet.allOf(WebsiteDataType::class.java)
     val sessions = browser.persistentContexts()

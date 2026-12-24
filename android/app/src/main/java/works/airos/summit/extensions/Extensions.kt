@@ -1658,6 +1658,7 @@ class Extensions(private val context: Context, private val browser: Browser) {
       if (since > 0) range.put("startTime", sinceMillis).put("endTime", System.currentTimeMillis() + 86_400_000.0)
       val answer = JSONObject(SummitCore.browserData("history", if (since > 0) "deleteRange" else "deleteAll", range.toString()))
       browser.hardened.refreshFamiliarHosts()
+      browser.privacy.historyRemoved(all = since <= 0)
       val events = answer.optJSONArray("historyEvents") ?: JSONArray()
       for (i in 0 until events.length()) {
         val event = events.getJSONObject(i)
@@ -1983,6 +1984,8 @@ class Extensions(private val context: Context, private val browser: Browser) {
         if (bookmarkEvents > 0) browser.bookmarksVersion++
         if (history.length() > 0 || bookmarkEvents > 0)
           browser.hardened.refreshFamiliarHosts()
+        if (history.length() > 0 && fields.string("method").startsWith("delete"))
+          browser.privacy.historyRemoved(all = fields.string("method") == "deleteAll")
         for (i in 0 until history.length()) {
           val event = history.getJSONObject(i)
           call(JSONObject().put("op", "historyChanged").put("event", event.optString("event")).put("json", event.optString("json")))
