@@ -340,6 +340,9 @@ A saved window keeps its frame and whether it was maximized (`WindowSession::max
 then, also while a page is full screen. It opens maximized again and the zoom button leads back to the normal size. A start
 that does not bring the last session back takes the place and size of the last window from it.
 
+A start for a web app alone opens just the app. The last session waits meanwhile (#978): it
+stays saved, and opens with the first ordinary window (`LetSessionWait()` in `src/main.cpp`).
+
 ## Tabs between windows, and drops (#733, #734)
 
 air/OS and Haiku, `src/ui/BrowserWindowTabMoves.cpp`.

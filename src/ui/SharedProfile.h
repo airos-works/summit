@@ -81,8 +81,10 @@ public:
     bool Writable() const { return fWritable; }
     // The windows saved when Summit last quit.
     std::vector<WindowSession> SavedWindows() const;
-    // Safe Mode (#628): while kept, the profile is written with the saved
-    // windows as they were, not the open windows' sessions.
+    void SetSavedWindows(std::vector<WindowSession> windows);
+    // Safe Mode (#628), or a start for a web app alone (#978): while kept,
+    // the profile is written with the saved windows as they were, not the
+    // open windows' sessions.
     void SetKeepSavedWindows(bool keep);
     bool KeepingSavedWindows() const;
     // Temporary containers made again at start (#634): the saved windows'

@@ -215,6 +215,12 @@ std::vector<WindowSession> SharedProfile::SavedWindows() const
     return fSavedWindows;
 }
 
+void SharedProfile::SetSavedWindows(std::vector<WindowSession> windows)
+{
+    std::lock_guard lock(fMutex);
+    fSavedWindows = std::move(windows);
+}
+
 void SharedProfile::SetKeepSavedWindows(bool keep)
 {
     std::lock_guard lock(fMutex);

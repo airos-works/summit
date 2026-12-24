@@ -2721,6 +2721,7 @@ private:
             // Safari's do; a Start Page beside them could take focus (#187).
         } else if (!fPendingWebApps.empty() && fURLs.empty() && !fRestoreAfterUpdate) {
             // Started from a web app's launcher: just the app.
+            if (restore) LetSessionWait(saved);
             for (const auto& app : std::exchange(fPendingWebApps, {})) OpenWebApp(app);
             if (fWindows.empty()) {
                 summit::BrowserWindowOptions options;
@@ -5430,6 +5431,15 @@ private:
 #endif
     summit::BrowserWindow* OpenWindow(summit::BrowserWindowOptions options)
     {
+        if (fSessionWaits && !options.privateBrowsing && !options.tor && options.webApp.empty() && !options.popup
+            && !options.extensionPopup && !options.smallWindow) {
+            auto* front = OpenWaitingSession();
+            // Its windows do for an empty one, and take the pages as tabs.
+            if (front && !options.newPage && !options.container && !options.empty && options.session.tabs.empty()) {
+                for (const auto& url : options.urls) OpenInNormalWindow(url);
+                return front;
+            }
+        }
 #if SUMMIT_MODERN_WEBKIT
         if (options.tor) options.privateBrowsing = true;
         auto context = options.tor ? TorContext() : options.privateBrowsing ? PrivateContext() : fWebKitContext;
@@ -6973,6 +6983,7 @@ private:
     // A start that only asked for a new window (kNewWindowArgument), and
     // notification clicks, for the Summit that has the profile.
     bool fNewWindowRequested = false;
+    bool fSessionWaits = false; // LetSessionWait
     std::vector<std::vector<std::string>> fForwardedStarts;
     bool ProfilesMessage(BMessage* message)
     {
@@ -7054,8 +7065,14 @@ private:
         fBackground = false;
         SUMMIT_QUIT_TRACE("windows again");
         auto sessions = fShared->TakeWindowSessions();
+        if (std::exchange(fSessionWaits, false)) {
+            sessions = fShared->SavedWindows();
+            fShared->SetKeepSavedWindows(false);
+            summit::Containers::Shared().SetHeld(kSavedSessionHolder, {});
+        }
         const bool restore = fShared->Read([](const summit::Profile& profile) { return profile.restoreSession; });
         if (!fPendingWebApps.empty() && fURLs.empty()) {
+            if (restore) LetSessionWait(sessions);
             for (const auto& app : std::exchange(fPendingWebApps, {})) OpenWebApp(app);
         } else if (restore && !sessions.empty()) {
             for (auto& session : sessions) {
@@ -7075,6 +7092,42 @@ private:
         fNewWindowRequested = false;
     }
 #endif
+    // Only a web app opens (#978): the last session stays saved as it is, and
+    // opens with the first window that is not an app's or a private one.
+    void LetSessionWait(const std::vector<summit::WindowSession>& saved)
+    {
+        if (saved.empty()) return;
+        fSessionWaits = true;
+        fShared->SetSavedWindows(saved);
+        fShared->SetKeepSavedWindows(true);
+#if SUMMIT_MODERN_WEBKIT
+        std::set<uint32> held;
+        for (const auto& session : saved) held.insert(session.containers.begin(), session.containers.end());
+        held.erase(0);
+        summit::Containers::Shared().SetHeld(kSavedSessionHolder, std::move(held));
+#endif
+    }
+    // Its front window, null when none waits.
+    summit::BrowserWindow* OpenWaitingSession()
+    {
+        if (!std::exchange(fSessionWaits, false)) return nullptr;
+        summit::BrowserWindow* front = nullptr;
+        if (fShared->Read([](const summit::Profile& profile) { return profile.restoreSession; })) {
+            const bool loadNone = fShared->Read([](const summit::Profile& profile) { return profile.startUnloaded; });
+            for (const auto& session : fShared->SavedWindows()) {
+                summit::BrowserWindowOptions options;
+                options.session = session;
+                options.loadNone = loadNone;
+                front = OpenWindow(options);
+            }
+        }
+        // Not before: a save in between would have neither.
+        fShared->SetKeepSavedWindows(false);
+#if SUMMIT_MODERN_WEBKIT
+        summit::Containers::Shared().SetHeld(kSavedSessionHolder, {});
+#endif
+        return front;
+    }
     // A start that does not bring the last session back: its window has the
     // place and size of the last one all the same (#916).
     static void TakeLastPlace(summit::BrowserWindowOptions& options, const std::vector<summit::WindowSession>& saved)
