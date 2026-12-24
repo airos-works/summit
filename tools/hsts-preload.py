@@ -3,7 +3,7 @@
 Chromium's net/http/transport_security_state_static.json (the list Chrome,
 Firefox, Safari and Edge ship).
 
-Format (read by the engine's CurlHSTSHaiku): the 8 bytes "SHSTS1\\0\\0", a
+Format (read by the engine's CurlHSTSHaiku and SoupNetworkSession): the 8 bytes "SHSTS1\\0\\0", a
 little-endian uint64 count, then that many little-endian uint64 sorted: the
 64-bit FNV-1a hash of the lower-case host name with its lowest bit replaced
 by include_subdomains. Only "force-https" entries; pins are not used.

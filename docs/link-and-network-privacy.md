@@ -336,6 +336,10 @@ processes launched later). The network process applies it per request
   request to an HSTS host gets a 307 internal redirect to https, a ws stream
   goes over TLS, and a certificate error there is final (no question, no
   stored exception). Cleared with cookies (HSTSCache).
+  On Linux libsoup keeps the hosts that sent the header, and the same preload
+  list counts in every session, private and Tor windows too: the package has it
+  at `libexec/wpe-webkit-2.0/hsts/preload.bin`, and the network process maps it
+  (`SoupNetworkSession.cpp`), so only the parts that a search touches are read.
 - **TLS** (#418, #408, `CurlSSLVerifier::hardenContextHaiku`, every TLS
   context: requests, streams, the engine's own handles): TLS 1.2 at least;
   the ClientHello keeps Chrome's cipher list (its JA4 cipher hash, see the
