@@ -182437,7 +182437,7 @@ index 0000000000000000000000000000000000000000..1bdbfd2efdb174eb1e559269af6583c9
 +    set_source_files_properties(NetworkProcess/webtransport/haiku/WebTransportQuicConnectionHaiku.cpp PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
 +endif ()
 diff --git a/Source/WebKit/PlatformWPE.cmake b/Source/WebKit/PlatformWPE.cmake
-index 6ea2ea1999ac27cadef881b9a3be8605fd55e272..0b4551c76f50aa7ebc4892e363506db3de5f1f59 100644
+index 6ea2ea1999ac27cadef881b9a3be8605fd55e272..4e6d5073dc92cbf42b6a09a05f2e903e179bfe12 100644
 --- a/Source/WebKit/PlatformWPE.cmake
 +++ b/Source/WebKit/PlatformWPE.cmake
 @@ -8,6 +8,11 @@ include(InspectorGResources.cmake)
@@ -182452,7 +182452,7 @@ index 6ea2ea1999ac27cadef881b9a3be8605fd55e272..0b4551c76f50aa7ebc4892e363506db3
  if (ENABLE_PDFJS)
      include(PdfJSGResources.cmake)
  endif ()
-@@ -447,6 +452,142 @@ endif ()
+@@ -447,6 +452,143 @@ endif ()
  
  if (ANDROID)
      list(APPEND WebKit_PRIVATE_LIBRARIES Intl::Intl)
@@ -182507,6 +182507,7 @@ index 6ea2ea1999ac27cadef881b9a3be8605fd55e272..0b4551c76f50aa7ebc4892e363506db3
 +            Shared/wpe/ProcessDiagnosticsReceiver.cpp
 +            UIProcess/API/wpe/SummitDiagnosticsWPE.cpp
 +            UIProcess/API/wpe/SummitFreezingWPE.cpp
++            UIProcess/API/wpe/SummitNetworkProcessWPE.cpp
 +            WebProcess/haiku/WebProcessDiagnosticsHaiku.cpp
 +        )
 +        list(APPEND WebKit_MESSAGES_IN_FILES Shared/wpe/ProcessDiagnosticsReceiver)
@@ -206611,6 +206612,56 @@ index 0000000000000000000000000000000000000000..31008e05014af523ab1e2cf0f25bfc49
 +}
 +
 +} // extern "C"
+diff --git a/Source/WebKit/UIProcess/API/wpe/SummitNetworkProcessWPE.cpp b/Source/WebKit/UIProcess/API/wpe/SummitNetworkProcessWPE.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..f46edcf2157a8fdf6955bad1752472abe75ccb38
+--- /dev/null
++++ b/Source/WebKit/UIProcess/API/wpe/SummitNetworkProcessWPE.cpp
+@@ -0,0 +1,44 @@
++/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
++
++// Summit for Linux: the browser hears that the network process cannot start,
++// and why, instead of showing empty pages (summit#848). Main thread only.
++
++#include "config.h"
++
++#if USE(SUMMIT) && ENABLE(BUBBLEWRAP_SANDBOX)
++
++#include "NetworkProcessProxy.h"
++#include "WebKitPrivate.h"
++#include <glib.h>
++#include <wtf/text/CString.h>
++
++using namespace WebKit;
++
++// cannotStart TRUE: several starts in a row failed, and reason is what the
++// process or its sandbox wrote, or NULL. FALSE: it is up again.
++typedef void (*WebKitSummitNetworkProcessFunc)(gboolean cannotStart, const char* reason, gpointer userData);
++
++extern "C" {
++
++// One for the whole browser; it is told at once when it comes too late.
++WK_EXPORT void webkit_summit_set_network_process_handler(WebKitSummitNetworkProcessFunc function, gpointer userData)
++{
++    if (!function) {
++        NetworkProcessProxy::setStartObserver({ });
++        return;
++    }
++    NetworkProcessProxy::setStartObserver([function, userData](bool cannotStart, const String& reason) {
++        auto text = makeUTF8CString(reason);
++        function(cannotStart, reason.isEmpty() ? nullptr : text.legacyCStringPointer(), userData);
++    });
++}
++
++// Starts it now instead of at the end of the wait between two tries.
++WK_EXPORT void webkit_summit_start_network_process_again()
++{
++    NetworkProcessProxy::startAgainNow();
++}
++
++} // extern "C"
++
++#endif // USE(SUMMIT) && ENABLE(BUBBLEWRAP_SANDBOX)
 diff --git a/Source/WebKit/UIProcess/API/wpe/WPEWebView.cpp b/Source/WebKit/UIProcess/API/wpe/WPEWebView.cpp
 index e664c4a2d97eb93f01f31bb1eb9ddd06388e4e32..6bfbbc9a7bcc59c160f42cdd79e738d0adba40ac 100644
 --- a/Source/WebKit/UIProcess/API/wpe/WPEWebView.cpp
@@ -256103,7 +256154,7 @@ index baae00eb3e76b28e6039f6924fc7dbd5b6d9c4aa..1dfa7d243a053974d48d8d6b15c8d3a3
  
  void WebInspectorUIProxy::platformSetForcedAppearance(WebCore::InspectorFrontendClient::Appearance)
 diff --git a/Source/WebKit/UIProcess/Launcher/ProcessLauncher.h b/Source/WebKit/UIProcess/Launcher/ProcessLauncher.h
-index a083ccf142a092afe2cdf791c520c0d1411152d7..c810663596bede8b8f7a5acf5439958c718c05bc 100644
+index a083ccf142a092afe2cdf791c520c0d1411152d7..48c529f1ac85f7b891e939d0639061c5560e283e 100644
 --- a/Source/WebKit/UIProcess/Launcher/ProcessLauncher.h
 +++ b/Source/WebKit/UIProcess/Launcher/ProcessLauncher.h
 @@ -64,7 +64,7 @@ OBJC_CLASS BERenderingProcess;
@@ -256115,6 +256166,43 @@ index a083ccf142a092afe2cdf791c520c0d1411152d7..c810663596bede8b8f7a5acf5439958c
  enum class SandboxPermission {
      ReadOnly,
      ReadWrite,
+@@ -99,6 +99,13 @@ struct ProcessLaunchOptions {
+ #endif
+ #endif
+ 
++#if USE(SUMMIT) && ENABLE(BUBBLEWRAP_SANDBOX)
++    // A network process that failed to start before (summit#848): how long to
++    // wait first, and whether to keep what it and its sandbox write as errors.
++    Seconds launchDelay { };
++    bool keepErrorOutput { false };
++#endif
++
+ #if PLATFORM(PLAYSTATION)
+     String processPath { };
+     int32_t userId { -1 };
+@@ -150,6 +157,12 @@ public:
+     ProcessID processID() const { return m_processID; }
+ 
+     void terminateProcess(const String& reason = { });
++#if USE(SUMMIT) && ENABLE(BUBBLEWRAP_SANDBOX)
++    // The launches that wait for their launchDelay start now.
++    static void launchDelayedNow();
++    // What the last launch with keepErrorOutput wrote, or why it failed.
++    static String errorOutput();
++#endif
+     void invalidate();
+ 
+ #if USE(EXTENSIONKIT)
+@@ -203,6 +216,9 @@ private:
+ 
+     const LaunchOptions m_launchOptions;
+     bool m_isLaunching { true };
++#if USE(SUMMIT) && ENABLE(BUBBLEWRAP_SANDBOX)
++    bool m_hasWaited { false };
++#endif
+     ProcessID m_processID { 0 };
+ 
+ #if ENABLE(BUBBLEWRAP_SANDBOX)
 diff --git a/Source/WebKit/UIProcess/Launcher/glib/BubblewrapLauncher.cpp b/Source/WebKit/UIProcess/Launcher/glib/BubblewrapLauncher.cpp
 index 30ceb2135c5554a6d9783935f2953df2c3254403..e3688990aef256d7c5692987a256ed9cb1674324 100644
 --- a/Source/WebKit/UIProcess/Launcher/glib/BubblewrapLauncher.cpp
@@ -257298,10 +257386,133 @@ index fcf58c1010da8d53d7f9d436e65849d073c10a02..440fa785112e14d8aa51407dd03591b5
          flags.add({ FlatpakSpawnFlags::Sandbox, FlatpakSpawnFlags::NoNetwork });
          // The current working directory might not be visible in the sub-sandbox.
 diff --git a/Source/WebKit/UIProcess/Launcher/glib/ProcessLauncherGLib.cpp b/Source/WebKit/UIProcess/Launcher/glib/ProcessLauncherGLib.cpp
-index 561f000249ceb54e4629342d9943239b0e47e3b3..f4034847f00c26e9410be7ecfb8854a7e0f23ab2 100644
+index 561f000249ceb54e4629342d9943239b0e47e3b3..aaa8fe7ee254142cded81eeae2efeac0b1657eea 100644
 --- a/Source/WebKit/UIProcess/Launcher/glib/ProcessLauncherGLib.cpp
 +++ b/Source/WebKit/UIProcess/Launcher/glib/ProcessLauncherGLib.cpp
-@@ -111,6 +111,13 @@ void ProcessLauncher::launchProcess()
+@@ -36,8 +36,13 @@
+ #include <errno.h>
+ #include <fcntl.h>
+ #include <glib.h>
++#include <glib-unix.h>
++#include <string>
++#include <string_view>
+ #include <sys/socket.h>
++#include <unistd.h>
+ #include <wtf/FileSystem.h>
++#include <wtf/NeverDestroyed.h>
+ #include <wtf/RunLoop.h>
+ #include <wtf/UniStdExtras.h>
+ #include <wtf/glib/GUniquePtr.h>
+@@ -77,8 +82,108 @@ static int connectionOptions()
+     return IPC::PlatformConnectionOptions::SetCloexecOnClient | IPC::PlatformConnectionOptions::SetCloexecOnServer;
+ }
+ 
++#if USE(SUMMIT) && ENABLE(BUBBLEWRAP_SANDBOX)
++// What a network process that could not start before writes as errors
++// (summit#848): the end of it is kept for the browser's message, and it still
++// goes to the browser's own error output. A process that does start keeps the
++// pipe, so it is read as long as that process lives. Main thread only.
++static constexpr size_t maximumKeptErrorOutput = 4000;
++
++static std::string& keptErrorOutput()
++{
++    static NeverDestroyed<std::string> output;
++    return output;
++}
++
++static int& keptErrorOutputDescriptor()
++{
++    static int descriptor = -1;
++    return descriptor;
++}
++
++static void keepErrorText(std::string_view text)
++{
++    auto& kept = keptErrorOutput();
++    kept.append(text);
++    if (kept.size() > maximumKeptErrorOutput)
++        kept.erase(0, kept.size() - maximumKeptErrorOutput);
++}
++
++// False when the pipe is closed on the other side.
++static bool readErrorOutput(int descriptor)
++{
++    std::array<char, 4096> buffer;
++    while (true) {
++        auto count = read(descriptor, buffer.data(), buffer.size());
++        if (count < 0 && errno == EINTR)
++            continue;
++        if (count <= 0)
++            return count < 0 && errno == EAGAIN;
++        [[maybe_unused]] auto written = write(STDERR_FILENO, buffer.data(), count);
++        if (descriptor == keptErrorOutputDescriptor())
++            keepErrorText({ buffer.data(), static_cast<size_t>(count) });
++    }
++}
++
++static gboolean errorOutputReady(gint descriptor, GIOCondition, gpointer)
++{
++    if (readErrorOutput(descriptor))
++        return G_SOURCE_CONTINUE;
++    if (descriptor == keptErrorOutputDescriptor())
++        keptErrorOutputDescriptor() = -1;
++    close(descriptor);
++    return G_SOURCE_REMOVE;
++}
++
++static void keepErrorOutput(GSubprocessLauncher* launcher)
++{
++    std::array<int, 2> descriptors;
++    if (!g_unix_open_pipe(descriptors.data(), O_CLOEXEC, nullptr))
++        return;
++    g_unix_set_fd_nonblocking(descriptors[0], TRUE, nullptr);
++    keptErrorOutput().clear();
++    keptErrorOutputDescriptor() = descriptors[0];
++    g_unix_fd_add(descriptors[0], static_cast<GIOCondition>(G_IO_IN | G_IO_HUP | G_IO_ERR), errorOutputReady, nullptr);
++    g_subprocess_launcher_take_stderr_fd(launcher, descriptors[1]);
++}
++
++String ProcessLauncher::errorOutput()
++{
++    // The process may have ended before its last words were read.
++    if (keptErrorOutputDescriptor() != -1)
++        readErrorOutput(keptErrorOutputDescriptor());
++    const auto& kept = keptErrorOutput();
++    return String::fromUTF8WithLatin1Fallback(std::span { kept.data(), kept.size() }).trim(isASCIIWhitespace<char16_t>);
++}
++
++static Vector<Function<void()>>& delayedLaunches()
++{
++    static NeverDestroyed<Vector<Function<void()>>> launches;
++    return launches;
++}
++
++void ProcessLauncher::launchDelayedNow()
++{
++    for (auto& launch : std::exchange(delayedLaunches(), { }))
++        launch();
++}
++
++#endif
+ void ProcessLauncher::launchProcess()
+ {
++#if USE(SUMMIT) && ENABLE(BUBBLEWRAP_SANDBOX)
++    if (m_launchOptions.launchDelay && !m_hasWaited) {
++        m_hasWaited = true;
++        delayedLaunches().append([protectedThis = protect(*this), this] {
++            // Nobody waits for it any more when the client is gone.
++            if (m_client)
++                launchProcess();
++        });
++        RunLoop::mainSingleton().dispatchAfter(m_launchOptions.launchDelay, [] { launchDelayedNow(); });
++        return;
++    }
++#endif
++
+ #if ENABLE(BUBBLEWRAP_SANDBOX)
+     RELEASE_ASSERT(m_launchOptions.processType != ProcessLauncher::ProcessType::DBusProxy);
+ #endif
+@@ -111,6 +216,13 @@ void ProcessLauncher::launchProcess()
  
          WPEProcessLaunchOptions* options = wpe_process_launch_options_new(processType,
              static_cast<guint64>(m_launchOptions.processIdentifier.toUInt64()), webkitSocketPair.client.value());
@@ -257315,7 +257526,7 @@ index 561f000249ceb54e4629342d9943239b0e47e3b3..f4034847f00c26e9410be7ecfb8854a7
          GUniqueOutPtr<GError> error;
          m_processID = wpe_process_manager_launch(processManager, options, &error.outPtr());
          wpe_process_launch_options_free(options);
-@@ -167,6 +174,16 @@ void ProcessLauncher::launchProcess()
+@@ -167,6 +279,16 @@ void ProcessLauncher::launchProcess()
      realExecutablePath = FileSystem::fileSystemRepresentation(executablePath.impl());
      unsigned nargs = 4; // size of the argv array for g_spawn_async()
  
@@ -257332,7 +257543,7 @@ index 561f000249ceb54e4629342d9943239b0e47e3b3..f4034847f00c26e9410be7ecfb8854a7
  #if ENABLE(DEVELOPER_MODE)
      Vector<UTF8CString> prefixArgs;
      if (!m_launchOptions.processCmdPrefix.isNull()) {
-@@ -192,6 +209,10 @@ void ProcessLauncher::launchProcess()
+@@ -192,6 +314,10 @@ void ProcessLauncher::launchProcess()
      argv[i++] = const_cast<char*>(realExecutablePath.legacyCStringPointer());
      argv[i++] = processIdentifier.get();
      argv[i++] = webkitSocket.get();
@@ -257343,6 +257554,28 @@ index 561f000249ceb54e4629342d9943239b0e47e3b3..f4034847f00c26e9410be7ecfb8854a7
  #if ENABLE(DEVELOPER_MODE)
      if (configureJSCForTesting)
          argv[i++] = const_cast<char*>("--configure-jsc-for-testing");
+@@ -211,6 +337,10 @@ void ProcessLauncher::launchProcess()
+     auto environment = ConfigFile::singleton().environment();
+     if (environment)
+         g_subprocess_launcher_set_environ(launcher.get(), environment.get());
++#if USE(SUMMIT) && ENABLE(BUBBLEWRAP_SANDBOX)
++    if (m_launchOptions.keepErrorOutput)
++        keepErrorOutput(launcher.get());
++#endif
+     int webkitClientSocketValue = webkitSocketPair.client.release();
+     g_subprocess_launcher_take_fd(launcher.get(), webkitClientSocketValue, webkitClientSocketValue);
+ #if OS(LINUX)
+@@ -263,6 +393,10 @@ void ProcessLauncher::launchProcess()
+ 
+     if (error) {
+         g_warning("Unable to spawn a new child process: %s", error->message);
++#if USE(SUMMIT) && ENABLE(BUBBLEWRAP_SANDBOX)
++        if (m_launchOptions.keepErrorOutput)
++            keepErrorText(error->message);
++#endif
+         failLaunch();
+         return;
+     }
 diff --git a/Source/WebKit/UIProcess/Launcher/glib/XDGDBusProxy.cpp b/Source/WebKit/UIProcess/Launcher/glib/XDGDBusProxy.cpp
 index 66434623ff39216c6fe217dde3162b22c6babeec..d36ebd6aac4e2f89faedd9439199b3528dccf2d3 100644
 --- a/Source/WebKit/UIProcess/Launcher/glib/XDGDBusProxy.cpp
@@ -257863,7 +258096,7 @@ index 0000000000000000000000000000000000000000..f86705df809dfecee57ec59b18ecc5f0
 +
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/Network/NetworkProcessProxy.cpp b/Source/WebKit/UIProcess/Network/NetworkProcessProxy.cpp
-index fc192fcc76ddd6531a12cb7e3cffeb905ffb152f..8ed3dba2ab5131e25d564111277052e8068f5cd8 100644
+index fc192fcc76ddd6531a12cb7e3cffeb905ffb152f..5e459c3203f8b4344ff07a7abca6f1a896fe9875 100644
 --- a/Source/WebKit/UIProcess/Network/NetworkProcessProxy.cpp
 +++ b/Source/WebKit/UIProcess/Network/NetworkProcessProxy.cpp
 @@ -25,12 +25,25 @@
@@ -258187,7 +258420,40 @@ index fc192fcc76ddd6531a12cb7e3cffeb905ffb152f..8ed3dba2ab5131e25d564111277052e8
  #if PLATFORM(IOS_FAMILY)
      addBackgroundStateObservers();
  #endif
-@@ -335,6 +606,16 @@ void NetworkProcessProxy::getLaunchOptions(ProcessLauncher::LaunchOptions& launc
+@@ -331,10 +602,57 @@ NetworkProcessProxy::~NetworkProcessProxy()
+ #endif
+ }
+ 
++#if USE(SUMMIT) && ENABLE(BUBBLEWRAP_SANDBOX)
++static constexpr unsigned failedStartsToReport = 3;
++static constexpr Seconds longestStartDelay = 30_s;
++// A process that is lost sooner than this did not start either.
++static constexpr Seconds timeToCountAsStarted = 2_s;
++
++struct NetworkProcessStarts {
++    unsigned failures { 0 };
++    bool reported { false };
++    String reason;
++    NetworkProcessProxy::StartObserver observer;
++};
++
++static NetworkProcessStarts& networkProcessStarts()
++{
++    static NeverDestroyed<NetworkProcessStarts> starts;
++    return starts;
++}
++
++static void reportNetworkProcessStarts(bool cannotStart, const String& reason)
++{
++    // Not from inside the failure: the observer may use the engine.
++    RunLoop::mainSingleton().dispatch([cannotStart, reason] {
++        if (auto& observer = networkProcessStarts().observer)
++            observer(cannotStart, reason);
++    });
++}
++
++#endif
+ void NetworkProcessProxy::getLaunchOptions(ProcessLauncher::LaunchOptions& launchOptions)
  {
      launchOptions.processType = ProcessLauncher::ProcessType::Network;
      AuxiliaryProcessProxy::getLaunchOptions(launchOptions);
@@ -258201,10 +258467,29 @@ index fc192fcc76ddd6531a12cb7e3cffeb905ffb152f..8ed3dba2ab5131e25d564111277052e8
 +        sandboxed = sandboxed || pool->sandboxEnabled();
 +    launchOptions.extraInitializationData.set("enable-sandbox"_s, sandboxed && writablePaths && *writablePaths ? "true"_s : "false"_s);
 +#endif
++
++#if USE(SUMMIT) && ENABLE(BUBBLEWRAP_SANDBOX)
++    if (auto failures = networkProcessStarts().failures) {
++        launchOptions.keepErrorOutput = true;
++        if (failures >= failedStartsToReport)
++            launchOptions.launchDelay = std::min(longestStartDelay, Seconds(1 << std::min(failures - failedStartsToReport, 5u)));
++    }
++#endif
  
      if (WebsiteDataStore::shouldMakeNextNetworkProcessLaunchFailForTesting())
          launchOptions.shouldMakeProcessLaunchFailForTesting = true;
-@@ -645,6 +926,41 @@ void NetworkProcessProxy::didReceiveAuthenticationChallenge(PAL::SessionID sessi
+@@ -572,6 +890,10 @@ void NetworkProcessProxy::didClose(IPC::Connection& connection)
+     RELEASE_LOG_ERROR(Process, "%p - NetworkProcessProxy::didClose (Network Process crash)", this);
+ #endif
+ 
++#if USE(SUMMIT) && ENABLE(BUBBLEWRAP_SANDBOX)
++    if (m_isStarting)
++        didFailToStart();
++#endif
+     // This will cause us to be deleted.
+     networkProcessDidTerminate(ProcessTerminationReason::Crash);
+ }
+@@ -645,6 +967,41 @@ void NetworkProcessProxy::didReceiveAuthenticationChallenge(PAL::SessionID sessi
      });
  }
  
@@ -258246,7 +258531,68 @@ index fc192fcc76ddd6531a12cb7e3cffeb905ffb152f..8ed3dba2ab5131e25d564111277052e8
  void NetworkProcessProxy::requestLocalNetworkAccessPermission(PAL::SessionID sessionID, WebPageProxyIdentifier pageID, WebCore::ClientOrigin&& origin, WebCore::IPAddressSpace addressSpace, CompletionHandler<void(WebCore::PermissionState)>&& completionHandler)
  {
      RefPtr store = websiteDataStoreFromSessionID(sessionID);
-@@ -725,8 +1041,15 @@ void NetworkProcessProxy::logDiagnosticMessage(WebPageProxyIdentifier pageID, co
+@@ -703,6 +1060,36 @@ void NetworkProcessProxy::considerProcessSwapForNavigationResponse(WebPageProxyI
+     }
+ }
+ 
++#if USE(SUMMIT) && ENABLE(BUBBLEWRAP_SANDBOX)
++void NetworkProcessProxy::setStartObserver(StartObserver&& observer)
++{
++    auto& starts = networkProcessStarts();
++    starts.observer = WTF::move(observer);
++    if (starts.reported)
++        reportNetworkProcessStarts(true, starts.reason);
++}
++
++void NetworkProcessProxy::startAgainNow()
++{
++    // The next failures count from one short of the message, so that a try
++    // that fails is answered at once.
++    auto& starts = networkProcessStarts();
++    starts.failures = std::min(starts.failures, failedStartsToReport - 1);
++    ProcessLauncher::launchDelayedNow();
++}
++
++void NetworkProcessProxy::didFailToStart()
++{
++    m_isStarting = false;
++    auto& starts = networkProcessStarts();
++    if (++starts.failures < failedStartsToReport)
++        return;
++    starts.reported = true;
++    starts.reason = ProcessLauncher::errorOutput();
++    reportNetworkProcessStarts(true, starts.reason);
++}
++
++#endif
+ void NetworkProcessProxy::didFinishLaunching(ProcessLauncher* launcher, IPC::Connection::Identifier&& connectionIdentifier)
+ {
+     RELEASE_LOG(Process, "%p - NetworkProcessProxy::didFinishLaunching", this);
+@@ -711,6 +1098,23 @@ void NetworkProcessProxy::didFinishLaunching(ProcessLauncher* launcher, IPC::Con
+ 
+     AuxiliaryProcessProxy::didFinishLaunching(launcher, WTF::move(connectionIdentifier));
+ 
++#if USE(SUMMIT) && ENABLE(BUBBLEWRAP_SANDBOX)
++    if (didTerminate)
++        didFailToStart();
++    else {
++        m_isStarting = true;
++        RunLoop::mainSingleton().dispatchAfter(timeToCountAsStarted, [weakThis = WeakPtr { *this }] {
++            RefPtr protectedThis = weakThis.get();
++            if (!protectedThis || !std::exchange(protectedThis->m_isStarting, false))
++                return;
++            auto& starts = networkProcessStarts();
++            starts.failures = 0;
++            starts.reason = { };
++            if (std::exchange(starts.reported, false))
++                reportNetworkProcessStarts(false, { });
++        });
++    }
++#endif
+     if (didTerminate)
+         networkProcessDidTerminate(ProcessTerminationReason::Crash);
+ }
+@@ -725,8 +1129,15 @@ void NetworkProcessProxy::logDiagnosticMessage(WebPageProxyIdentifier pageID, co
  
  void NetworkProcessProxy::terminateWebProcess(WebCore::ProcessIdentifier webProcessIdentifier, IPC::MessageName invalidMessageName)
  {
@@ -258263,7 +258609,7 @@ index fc192fcc76ddd6531a12cb7e3cffeb905ffb152f..8ed3dba2ab5131e25d564111277052e8
  }
  
  void NetworkProcessProxy::processHasUnresponseServiceWorker(WebCore::ProcessIdentifier processIdentifier)
-@@ -808,6 +1131,16 @@ void NetworkProcessProxy::resourceLoadDidCompleteWithError(WebPageProxyIdentifie
+@@ -808,6 +1219,16 @@ void NetworkProcessProxy::resourceLoadDidCompleteWithError(WebPageProxyIdentifie
      page->resourceLoadDidCompleteWithError(WTF::move(loadInfo), WTF::move(response), WTF::move(error));
  }
  
@@ -258280,7 +258626,7 @@ index fc192fcc76ddd6531a12cb7e3cffeb905ffb152f..8ed3dba2ab5131e25d564111277052e8
  void NetworkProcessProxy::didAllowPrivateTokenUsageByThirdPartyForTesting(PAL::SessionID sessionID, bool wasAllowed, URL&& resourceURL)
  {
      if (RefPtr store = websiteDataStoreFromSessionID(sessionID))
-@@ -1589,6 +1922,12 @@ void NetworkProcessProxy::addSession(WebsiteDataStore& store, SendParametersToNe
+@@ -1589,6 +2010,12 @@ void NetworkProcessProxy::addSession(WebsiteDataStore& store, SendParametersToNe
      // DispatchMessageEvenWhenWaitingForSyncReply flag.
      if (canSendMessage() && sendParametersToNetworkProcess == SendParametersToNetworkProcess::Yes)
          send(Messages::NetworkProcess::AddWebsiteDataStore { store.parameters() }, 0, IPC::SendOption::DispatchMessageEvenWhenWaitingForSyncReply);
@@ -258293,7 +258639,7 @@ index fc192fcc76ddd6531a12cb7e3cffeb905ffb152f..8ed3dba2ab5131e25d564111277052e8
  }
  
  void NetworkProcessProxy::removeSession(WebsiteDataStore& websiteDataStore, CompletionHandler<void(String&&)>&& completionHandler)
-@@ -1605,7 +1944,13 @@ void NetworkProcessProxy::removeSession(WebsiteDataStore& websiteDataStore, Comp
+@@ -1605,7 +2032,13 @@ void NetworkProcessProxy::removeSession(WebsiteDataStore& websiteDataStore, Comp
      if (completionHandler)
          completionHandler({ });
  
@@ -258307,7 +258653,7 @@ index fc192fcc76ddd6531a12cb7e3cffeb905ffb152f..8ed3dba2ab5131e25d564111277052e8
          defaultNetworkProcess() = nullptr;
  }
  
-@@ -2153,6 +2498,88 @@ void NetworkProcessProxy::cookiesDidChange(PAL::SessionID sessionID)
+@@ -2153,6 +2586,88 @@ void NetworkProcessProxy::cookiesDidChange(PAL::SessionID sessionID)
          protect(websiteDataStore->cookieStore())->cookiesDidChange();
  }
  
@@ -258396,7 +258742,7 @@ index fc192fcc76ddd6531a12cb7e3cffeb905ffb152f..8ed3dba2ab5131e25d564111277052e8
  void NetworkProcessProxy::notifyMediaStreamingActivity(bool activity)
  {
      if (!canSendMessage())
-@@ -2272,6 +2699,87 @@ void NetworkProcessProxy::authorizeDownloadForWebProcess(WebProcessProxy& webPro
+@@ -2272,6 +2787,87 @@ void NetworkProcessProxy::authorizeDownloadForWebProcess(WebProcessProxy& webPro
      sendWithAsyncReply(Messages::NetworkProcess::AuthorizeDownloadForWebProcess(webProcessProxy.coreProcessIdentifier(), downloadID), WTF::move(completionHandler));
  }
  
@@ -258485,7 +258831,7 @@ index fc192fcc76ddd6531a12cb7e3cffeb905ffb152f..8ed3dba2ab5131e25d564111277052e8
  {
      auto& pathSet = m_allowedFilePathsByProcess.ensure(webProcessProxy, [] {
 diff --git a/Source/WebKit/UIProcess/Network/NetworkProcessProxy.h b/Source/WebKit/UIProcess/Network/NetworkProcessProxy.h
-index fb7eb9e90cf22087ef8065f7e0fc943265483a2e..bf7119644339bd3d6fa9afb5b93195d63098f442 100644
+index fb7eb9e90cf22087ef8065f7e0fc943265483a2e..ca3e050f687fe0fe1d7bfe6664ce198ced89646d 100644
 --- a/Source/WebKit/UIProcess/Network/NetworkProcessProxy.h
 +++ b/Source/WebKit/UIProcess/Network/NetworkProcessProxy.h
 @@ -39,6 +39,9 @@
@@ -258516,7 +258862,24 @@ index fb7eb9e90cf22087ef8065f7e0fc943265483a2e..bf7119644339bd3d6fa9afb5b93195d6
  
  enum class BackgroundFetchChange : uint8_t;
  enum class LoadedWebArchive : bool;
-@@ -172,6 +179,11 @@ public:
+@@ -138,6 +145,16 @@ class NetworkProcessProxy final : public AuxiliaryProcessProxy {
+     WTF_MAKE_TZONE_ALLOCATED(NetworkProcessProxy);
+     WTF_OVERRIDE_DELETE_FOR_CHECKED_PTR(NetworkProcessProxy);
+ public:
++#if USE(SUMMIT) && ENABLE(BUBBLEWRAP_SANDBOX)
++    // The network process cannot start (summit#848). After three failures in a
++    // row the observer hears it with the reason, again when the reason
++    // changes, and once with false when a process is up again. The launches
++    // wait longer each time, half a minute at most.
++    using StartObserver = Function<void(bool cannotStart, const String& reason)>;
++    static void setStartObserver(StartObserver&&);
++    static void startAgainNow();
++
++#endif
+     using RegistrableDomain = WebCore::RegistrableDomain;
+     using TopFrameDomain = WebCore::RegistrableDomain;
+     using SubFrameDomain = WebCore::RegistrableDomain;
+@@ -172,6 +189,11 @@ public:
      void addAllowedFirstPartyForCookies(WebProcessProxy&, const WebCore::Site& firstPartyForCookies, LoadedWebArchive, CompletionHandler<void()>&&);
      void addAllowedWebPageProxyIdentifier(WebProcessProxy&, WebPageProxyIdentifier, CompletionHandler<void()>&&);
      void authorizeDownloadForWebProcess(WebProcessProxy&, DownloadID, CompletionHandler<void()>&&);
@@ -258528,7 +258891,7 @@ index fb7eb9e90cf22087ef8065f7e0fc943265483a2e..bf7119644339bd3d6fa9afb5b93195d6
      void addAllowedFilePaths(WebProcessProxy&, const Vector<String>& paths);
  
      void fetchWebsiteData(PAL::SessionID, OptionSet<WebsiteDataType>, OptionSet<WebsiteDataFetchOption>, CompletionHandler<void(WebsiteData)>&&);
-@@ -322,7 +334,22 @@ public:
+@@ -322,7 +344,22 @@ public:
      void resourceLoadDidReceiveChallenge(WebPageProxyIdentifier, ResourceLoadInfo&&, WebCore::AuthenticationChallenge&&);
      void resourceLoadDidReceiveResponse(WebPageProxyIdentifier, ResourceLoadInfo&&, WebCore::ResourceResponse&&);
      void resourceLoadDidCompleteWithError(WebPageProxyIdentifier, ResourceLoadInfo&&, WebCore::ResourceResponse&&, WebCore::ResourceError&&);
@@ -258551,7 +258914,7 @@ index fb7eb9e90cf22087ef8065f7e0fc943265483a2e..bf7119644339bd3d6fa9afb5b93195d6
      void didAllowPrivateTokenUsageByThirdPartyForTesting(PAL::SessionID, bool wasAllowed, URL&&);
  
  #if ENABLE(APP_BOUND_DOMAINS)
-@@ -391,6 +418,43 @@ public:
+@@ -391,6 +428,43 @@ public:
      void navigateServiceWorkerClient(WebCore::FrameIdentifier, WebCore::ScriptExecutionContextIdentifier, const URL&, CompletionHandler<void(std::optional<WebCore::PageIdentifier>, std::optional<WebCore::FrameIdentifier>)>&&);
  
      void cookiesDidChange(PAL::SessionID);
@@ -258595,7 +258958,17 @@ index fb7eb9e90cf22087ef8065f7e0fc943265483a2e..bf7119644339bd3d6fa9afb5b93195d6
  
  #if ENABLE(INSPECTOR_NETWORK_THROTTLING)
      void setEmulatedConditions(PAL::SessionID, std::optional<uint64_t> bandwidthBytesPerSecond, Seconds latency);
-@@ -442,6 +506,9 @@ private:
+@@ -433,6 +507,9 @@ private:
+     void didReceiveMessage(IPC::Connection&, IPC::Decoder&) override;
+     void didReceiveSyncMessage(IPC::Connection&, IPC::Decoder&, UniqueRef<IPC::Encoder>&) override;
+     void didClose(IPC::Connection&) override;
++#if USE(SUMMIT) && ENABLE(BUBBLEWRAP_SANDBOX)
++    void didFailToStart();
++#endif
+     void didReceiveInvalidMessage(IPC::Connection&, IPC::MessageName, const Vector<uint32_t>& indicesOfObjectsFailingDecoding) override;
+     // Note: uses dispatchSyncMessage from superclass.
+     bool dispatchMessage(IPC::Connection&, IPC::Decoder&);
+@@ -442,6 +519,9 @@ private:
  
      // Message handlers
      void didReceiveAuthenticationChallenge(PAL::SessionID, WebPageProxyIdentifier, const std::optional<WebCore::SecurityOriginData>&, WebCore::AuthenticationChallenge&&, bool, AuthenticationChallengeIdentifier);
@@ -258605,7 +258978,7 @@ index fb7eb9e90cf22087ef8065f7e0fc943265483a2e..bf7119644339bd3d6fa9afb5b93195d6
      void requestLocalNetworkAccessPermission(PAL::SessionID, WebPageProxyIdentifier, WebCore::ClientOrigin&&, WebCore::IPAddressSpace, CompletionHandler<void(WebCore::PermissionState)>&&);
      void queryLocalNetworkAccessPermission(PAL::SessionID, std::optional<WebPageProxyIdentifier>, WebCore::ClientOrigin&&, WebCore::IPAddressSpace, CompletionHandler<void(std::optional<WebCore::PermissionState>)>&&);
      void negotiatedLegacyTLS(WebPageProxyIdentifier);
-@@ -544,6 +611,11 @@ private:
+@@ -544,6 +624,11 @@ private:
      WeakHashMap<WebProcessProxy, HashSet<WebPageProxyIdentifier>> m_allowedWebPageProxyIdentifiers;
      unsigned m_pendingAddAllowedWebPageProxyIdentifierReplies { 0 };
      WeakHashMap<WebProcessProxy, HashSet<String>> m_allowedFilePathsByProcess;
@@ -258617,6 +258990,17 @@ index fb7eb9e90cf22087ef8065f7e0fc943265483a2e..bf7119644339bd3d6fa9afb5b93195d6
      HashMap<DataTaskIdentifier, Ref<API::DataTask>> m_dataTasks;
  #if PLATFORM(MAC)
      // On macOS, we prevent suspension of the NetworkProcess to avoid kills when holding
+@@ -562,6 +647,10 @@ private:
+ #if HAVE(SECURITY_OVERRIDES)
+     bool m_isSecurityOverridesEnabled { false };
+ #endif
++#if USE(SUMMIT) && ENABLE(BUBBLEWRAP_SANDBOX)
++    // Launched, and not up for long enough yet to count as started.
++    bool m_isStarting { false };
++#endif
+ };
+ 
+ } // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/Network/NetworkProcessProxy.messages.in b/Source/WebKit/UIProcess/Network/NetworkProcessProxy.messages.in
 index 316b6364182e66eb2dc8fd845334bd3ae7c62194..62dd0356aaae87949c643b768599271132c65dbd 100644
 --- a/Source/WebKit/UIProcess/Network/NetworkProcessProxy.messages.in
