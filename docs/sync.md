@@ -214,6 +214,9 @@ categories in the local account for the same reason. The rules are in
   history and the sign-in store of Windows remember themselves that they
   began without a file. Another store of sign-ins tells Sync with
   `Stores::startedAgain`.
+- The same address saved on two devices before they knew of each other
+  becomes one entry, if every field is equal. An equal one that you add
+  later stays.
 - A profile folder that was copied to another computer asks for the sync
   password there, as the kept keys are protected for the first one. It then
   goes on as a device of its own (#961): two with one identifier could

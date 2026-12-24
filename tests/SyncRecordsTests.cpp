@@ -673,9 +673,108 @@ static void LinkRules()
     CHECK(ra.Empty() && ra.fallback.target == Target::Default);
 }
 
+// The same address saved on two devices, whose ids are random.
+static void EqualAddresses()
+{
+    const auto address = [](const char* id, int64_t added, const char* city = "City") {
+        return summit::AutoFillAddress {id, "User", "Example", "", "One Street", city, "", "1000", "NZ", "", "", added};
+    };
+    const auto ids = [](const Client& client) {
+        std::vector<std::string> all;
+        for (const auto& item : client.data.profile.autoFillAddresses) all.push_back(item.id);
+        std::sort(all.begin(), all.end());
+        return all;
+    };
+    using IDs = std::vector<std::string>;
+    // Connected one after the other: the vault's stays, on both devices.
+    for (const char* other : {"a1", "a9"}) {
+        Archive archive;
+        Client a, b;
+        a.groups = b.groups = Forms;
+        a.data.profile.autoFillAddresses = {address("a5", 10)};
+        b.data.profile.autoFillAddresses = {address(other, 20), address("b1", 30, "Elsewhere")};
+        a.run(archive);
+        b.run(archive);
+        CHECK(ids(b) == IDs({"a5", "b1"}));
+        CHECK(a.run(archive).sent == 0 && ids(a) == IDs({"a5", "b1"}) && b.run(archive).sent == 0);
+        // A second one that a person adds later stays, also on the other side.
+        b.data.profile.autoFillAddresses.push_back(address("c1", 40));
+        for (int i = 0; i < 2; ++i) {
+            b.run(archive);
+            a.run(archive);
+            CHECK(ids(a) == IDs({"a5", "b1", "c1"}) && ids(b) == ids(a));
+        }
+        // So does one saved again after both were removed.
+        a.data.profile.autoFillAddresses.clear();
+        a.run(archive);
+        b.run(archive);
+        CHECK(ids(b).empty());
+        b.data.profile.autoFillAddresses = {address("d1", 50)};
+        b.run(archive);
+        a.run(archive);
+        CHECK(ids(a) == IDs({"d1"}));
+        // Saved on both while connected, before they hear of each other.
+        a.data.profile.autoFillAddresses.push_back(address("e1", 60, "New"));
+        b.data.profile.autoFillAddresses.push_back(address("e2", 61, "New"));
+        a.run(archive);
+        b.run(archive);
+        a.run(archive);
+        CHECK(ids(a) == IDs({"d1", "e1"}) && ids(b) == ids(a));
+    }
+    // Connected at the same moment: both files are there, and each device
+    // joins them without the other's answer.
+    for (int scenario = 0; scenario < 3; ++scenario) {
+        Archive first, second;
+        Client a, b;
+        a.groups = b.groups = Forms;
+        a.data.profile.autoFillAddresses = {address("a5", 10), address("a6", 11)};
+        b.data.profile.autoFillAddresses = {address("a2", 20)};
+        a.run(first);
+        b.run(second);
+        // Changed here in the meantime: not the same any more.
+        const auto changed = [&]() -> std::string& {
+            return std::ranges::find(a.data.profile.autoFillAddresses, "a5", &summit::AutoFillAddress::id)->tel;
+        };
+        if (scenario == 1) changed() = "123";
+        const auto both = [&] {
+            Archive all;
+            all.Include(first.Encode(), first.Name(a.id));
+            all.Include(second.Encode(), second.Name(b.id));
+            return all;
+        };
+        auto mine = both(), theirs = both();
+        a.run(mine);
+        if (scenario == 1) {
+            CHECK(ids(a) == IDs({"a2", "a5"}) && changed() == "123");
+            continue;
+        }
+        CHECK(ids(a) == IDs({"a2"}));
+        if (scenario == 2) theirs = mine;
+        b.run(theirs);
+        CHECK(ids(b) == ids(a));
+        Archive end;
+        end.Include(mine.Encode(), mine.Name(a.id));
+        if (scenario == 0) end.Include(theirs.Encode(), theirs.Name(b.id));
+        a.run(end);
+        CHECK(ids(a) == IDs({"a2"}));
+        b.run(end);
+        CHECK(ids(b) == ids(a) && a.run(end).sent == 0);
+    }
+    // A device that syncs other things only leaves them alone.
+    Archive archive;
+    Client a, b;
+    a.groups = Forms;
+    b.groups = History;
+    a.data.profile.autoFillAddresses = {address("a5", 10)};
+    b.data.profile.autoFillAddresses = {address("a1", 20)};
+    a.run(archive);
+    b.run(archive);
+    CHECK(ids(a) == IDs({"a5"}) && ids(b) == IDs({"a1"}));
+}
 int main()
 {
     LinkRules();
+    EqualAddresses();
     ContainerRules();
     MultipleHeads();
     CompetingPasswords();

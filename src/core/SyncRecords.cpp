@@ -746,6 +746,50 @@ void StartAgain(Checkpoint& state, const Archive& archive, const Snapshot& input
     for (const auto* root : {"bar", "other"}) match(match, data.at("bookmarkTree").at(root), root);
 }
 
+namespace {
+// Addresses have random ids, so the same one saved on two devices becomes two.
+// Join them only while neither device can have known of the other's: an equal
+// one that a person adds later stays.
+void JoinEqualAddresses(const Archive& archive, const Checkpoint& checkpoint, Rows& local, size_t& received,
+    const std::function<void(const std::string& id, const Json& value)>& publish)
+{
+    const auto content = [](Json address) {
+        address.erase("id");
+        address.erase("added");
+        return address.dump();
+    };
+    // Written at the same clock by different devices: whoever knows a record
+    // writes a later one. Every device finds these pairs, and must come to
+    // the same result: the smaller id stays.
+    struct Same { std::set<std::string> ids, devices; };
+    std::map<std::pair<uint64_t, std::string>, Same> written;
+    for (const auto& [id, row] : archive.rows) {
+        if (id[0] != 'a' || row.value.is_null()) continue;
+        auto what = content(row.value);
+        // One that was changed here since is not the same any more.
+        if (const auto here = local.find(id); here != local.end() && content(here->second) != what) continue;
+        auto& same = written[{row.clock, std::move(what)}];
+        same.ids.insert(id);
+        same.devices.insert(row.device);
+    }
+    for (const auto& [what, same] : written) {
+        if (same.devices.size() < 2) continue;
+        for (auto id = std::next(same.ids.begin()); id != same.ids.end(); ++id) {
+            publish(*id, nullptr);
+            received += local.erase(*id);
+        }
+    }
+    // New here, and the vault has it from a device that this one had not heard
+    // of: the one in the vault stays, so that nothing is deleted elsewhere.
+    std::set<std::string> known;
+    for (const auto& [id, row] : archive.rows)
+        if (id[0] == 'a' && !row.value.is_null() && !local.contains(id)) known.insert(content(row.value));
+    std::erase_if(local, [&](const auto& row) {
+        return row.first[0] == 'a' && !archive.rows.contains(row.first) && !checkpoint.baseline.contains(row.first) && known.contains(content(row.second));
+    });
+}
+}
+
 MergeResult Merge(Archive& archive, const Checkpoint& checkpoint, const Snapshot& input, uint32_t categories,
     const std::string& device, const PasswordChoices& choices)
 {
@@ -817,6 +861,7 @@ MergeResult Merge(Archive& archive, const Checkpoint& checkpoint, const Snapshot
         if (!local.contains(id) && archive.rows.contains(id) && !archive.rows.at(id).value.is_null())
             publish(id, nullptr);
     }
+    if (categories & Forms) JoinEqualAddresses(archive, checkpoint, local, result.received, publish);
     for (const auto& [id, value] : local) {
         const auto group = Group(id);
         const auto before = checkpoint.baseline.find(id);
