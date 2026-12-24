@@ -138,7 +138,7 @@ SandboxProblem CheckSandbox()
 bool WaitForSandbox(const std::function<bool(const SandboxProblem&)>& show)
 {
     while (auto problem = CheckSandbox()) {
-        g_printerr("%s: %s\n%s\n", kSandboxProblemTitle, log::Plain(problem.reason), log::Plain(problem.advice));
+        g_printerr("%s: %s\n%s\n", log::Plain(kSandboxProblemTitle), log::Plain(problem.reason), log::Plain(problem.advice));
         if (!show(problem))
             return false;
     }
