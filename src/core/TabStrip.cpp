@@ -592,7 +592,14 @@ TabStrip TabStrip::Merged(const TabStrip& target, const std::vector<int64_t>& go
         if (tab.folder && !result.FindFolder(tab.folder))
             if (const auto* folder = FindFolder(tab.folder)) result.folders.push_back(*folder);
         const auto pinned = result.PinnedCount();
-        const auto at = tab.pinned ? std::min(i, pinned) : std::clamp(i, pinned, result.tabs.size());
+        auto at = tab.pinned ? std::min(i, pinned) : std::clamp(i, pinned, result.tabs.size());
+        // Behind the tabs of a group that are back, not between them: it would
+        // belong to the group.
+        while (!tab.pinned && at && at < result.tabs.size()) {
+            const auto around = result.Common(result.tabs[at - 1].group, result.tabs[at].group);
+            if (!around || result.Inside(tab.group, around)) break;
+            ++at;
+        }
         result.tabs.insert(result.tabs.begin() + static_cast<std::ptrdiff_t>(at), tab);
     }
     result.Normalize();

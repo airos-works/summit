@@ -162,6 +162,15 @@ void Window::changing(const char* what, const std::vector<int64_t>& closing)
     changes.Changed(snapshot(closing), what, int64_t(GetTickCount64()));
 }
 
+bool Window::standInUnused() const
+{
+    const auto* item = findTab(standIn);
+    if (!item || item->page || item->loading || item->failed || !item->record.tabName.empty() || !item->record.tabIcon.empty() || tilingOf(standIn)) return false;
+    if (!item->record.url.empty() && item->record.url != "summit:home") return false;
+    if (const auto* entry = strip.Find(standIn); !entry || entry->pinned || entry->group) return false;
+    return !standInTyped;
+}
+
 void Window::undoTabs(bool redo)
 {
     // A tab that Redo closes again comes back with its back list.
@@ -170,10 +179,18 @@ void Window::undoTabs(bool redo)
     auto state = redo ? changes.Redo(now) : changes.Undo(now);
     if (!state) return;
     hideToast();
+    // Asked before the tabs come back: between those of a group it would
+    // belong to the group.
+    const auto blank = !redo && standInUnused() && !findTab(standsFor) ? standIn : 0;
     apply(*state, redo);
+    if (blank && findTab(standsFor) && tabs.size() > 1) {
+        // Redo opens it again and does not count it among the closed tabs.
+        remove({ blank }, false);
+        if (tab()) tab()->changed();
+    }
 }
 
-void Window::apply(const StripState& state, bool)
+void Window::apply(const StripState& state, bool redo)
 {
     // Tabs this strip lacks were closed by the change: they come back.
     std::vector<int64_t> back;
@@ -203,7 +220,7 @@ void Window::apply(const StripState& state, bool)
     std::vector<int64_t> gone;
     for (auto id : state.gone) if (findTab(id)) gone.push_back(id);
     auto merged = strip.Merged(state.strip, gone);
-    if (!back.empty()) changes.MarkReturned(back);
+    if (!back.empty() && !redo) changes.MarkReturned(back);
     if (!gone.empty()) remove(gone);
     strip = std::move(merged);
     tilings = state.tilings;
@@ -300,7 +317,12 @@ void Window::closeTogether(const std::vector<int64_t>& ids, const std::wstring& 
     std::vector<int64_t> closing;
     for (auto id : ids) if (findTab(id)) closing.push_back(id);
     if (closing.empty()) return;
-    if (closing.size() == tabs.size()) open();
+    if (closing.size() == tabs.size()) {
+        open();
+        standIn = tab()->id;
+        standsFor = closing.front();
+        standInTyped = false;
+    }
     changing(cleaned ? "Clean up tabs" : change, closing);
     remove(closing, !cleaned);
     const auto count = closing.size() == 1 ? std::wstring(L"1 tab") : std::to_wstring(closing.size()) + L" tabs";

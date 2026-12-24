@@ -311,7 +311,8 @@ air/OS and Haiku, `src/ui/BrowserWindowTabChanges.cpp`; the rules are in [tabs-a
   fields has the focus (a focused frame counts as one).
 - Closing every tab of the only window opens an empty one. Undo closes it again, unless something was opened or typed in
   it (`CloseStandInTab`, #920); it does not count as a closed tab.
-  Undo in its untouched address field means the tabs. If it was used, it goes behind the tabs that are back.
+  Undo in its untouched address field means the tabs. If it was used, it goes behind the tabs that are back. Windows:
+  `Window::standInUnused()`.
 - Preferences › General › **A link to a page that is open**: opens it again (as before), or switches to its tab in this
   window or in any window, for links from other applications and links that open a new tab. Middle clicks, Open Link in New
   Tab and `window.open()` always open one. Private and Tor windows and web apps are left out.

@@ -841,9 +841,12 @@ bool Window::handle(MSG& msg)
             return true;
         }
     if (ctrl && alt) return false;
-    if (ctrl && (key == 'Z' || (key == 'Y' && !shift)) && msg.hwnd != address && msg.hwnd != find) {
+    // Undo in the untouched address field of the empty tab that has the focus
+    // after all others were closed means the tabs.
+    const bool standsIn = msg.hwnd == address && key == 'Z' && !shift && tab() && tab()->id == standIn && !findTab(standsFor) && standInUnused();
+    if (ctrl && (key == 'Z' || (key == 'Y' && !shift)) && (msg.hwnd != address || standsIn) && msg.hwnd != find) {
         const bool redo = shift || key == 'Y';
-        if (msg.hwnd == hwnd) {
+        if (msg.hwnd == hwnd || standsIn) {
             undoTabs(redo);
             return true;
         }
@@ -1180,6 +1183,8 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
                 if (tab() && !closing) chrome();
                 break;
             case EN_CHANGE:
+                // Leaving the field for the notice's button drops the text.
+                if (standIn && editing && tab() && tab()->id == standIn) standInTyped = windowText(address) != addressShown;
                 palette->typed();
                 connectionChanged();
                 break;

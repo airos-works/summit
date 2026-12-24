@@ -99,6 +99,16 @@ int main()
     const auto undone = strip.Merged(before);
     Same(undone, "p1 a2 8 3 c6 b5 b4", "undone");
     Same(undone.Merged(strip, { 4, 5 }), "p1 a2 8 3 b6", "redone");
+    // Not between the tabs of a group that comes back.
+    TabStrip all;
+    for (int64_t id : { 1, 2, 3 }) all.Insert(id, size_t(id));
+    Expect(all.AddToGroup({ 1, 2, 3 }, 0) != 0, "a group of all tabs");
+    all.Insert(9, 3); // opened by closing all of them, and used since
+    auto others = all;
+    for (int64_t id : { 1, 2, 3 }) others.Remove(id);
+    others.Insert(8, 1);
+    Same(others, "9 8", "closed all three, opened one");
+    Same(others.Merged(all), "a1 a2 a3 8 9", "the new one is outside of the group");
 
     // The session.
     WindowSession session;

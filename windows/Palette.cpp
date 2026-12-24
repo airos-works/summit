@@ -445,6 +445,7 @@ void Palette::run(const std::string& id)
     hide();
     window.editing = false;
     window.leaveAddress();
+    window.standInTyped = false;
     window.runCommand(id);
 }
 

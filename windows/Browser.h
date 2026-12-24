@@ -357,6 +357,11 @@ struct Window {
     const bool compact;
     // The empty tab of a window made for another, which takes its place.
     int64_t blankTab = 0;
+    // The empty tab opened because all others were closed together, and one of
+    // those: Undo closes it again unless it was used (#920).
+    int64_t standIn = 0, standsFor = 0;
+    bool standInTyped = false; // in the address field, and no command
+    bool standInUnused() const;
     // A small window above other programs' windows (#841; Links.cpp).
     bool above = false;
     void setAbove(bool);
