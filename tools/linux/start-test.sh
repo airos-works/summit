@@ -10,8 +10,9 @@
 # installed there (packages-start-test.sh).
 #
 # Each must bring its window and the tab back (the test's server is asked for
-# the tab's page), still run some seconds later, let the processes of closed
-# tabs go, and end by itself when asked.
+# the tab's page), still run some seconds later, let an extension's script run
+# in a page and in its frames, but not where it has no permission (#1070), let
+# the processes of closed tabs go, and end by itself when asked.
 # The limits are long: a busy build server took 17 seconds. A crash ends the wait.
 # GNOME draws with GTK's broadway, from an AppImage on X11. KDE needs an X
 # server: Qt 6.4's offscreen platform cannot show the pages' OpenGL widget. The
@@ -33,6 +34,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         with open(sys.argv[1] + '/asked', 'a') as asked: asked.write(self.headers.get('Host', '') + self.path + '\n')
         body = b'<!DOCTYPE html><title>Came back</title><p>The tab came back.'
+        if self.path.endswith('-extension'):
+            port = self.server.server_port
+            body = ''.join(f'<iframe src="{site}/frame"></iframe>' for site in ('', f'http://another-site.localhost:{port}', f'http://no-permission.localhost:{port}'))
+            body = ('<!DOCTYPE html><title>Extension</title>' + body).encode()
         self.send_response(200); self.send_header('Content-Type', 'text/html'); self.send_header('Content-Length', str(len(body)))
         self.end_headers(); self.wfile.write(body)
     def log_message(self, *arguments): pass
@@ -43,7 +48,7 @@ P
 # Opens tabs of one site through Summit's tool server and closes them. Of one
 # site the engine keeps one web process for later, so nearly all must end.
 cat > "$WORK/tabs.py" <<'P'
-import json, os, sys, time, urllib.request
+import json, os, sys, time, urllib.parse, urllib.request
 work, shell, site, pid = sys.argv[1:]
 TABS = 12
 def call(tool, **arguments):
@@ -67,6 +72,15 @@ def wait(done, seconds):
 soft, hard = [line for line in open(f'/proc/{pid}/limits') if line.startswith('Max open files')][0].split()[3:5]
 if soft != 'unlimited' and int(soft) < (8192 if hard == 'unlimited' else min(8192, int(hard))): sys.exit(f'only {soft} open files of {hard}')
 first = tabs()
+# The extension answers with the addresses its script saw (extension.py).
+page, mark = f'{site}/{shell}-extension', f'/{shell}-said?'
+said = lambda: [line.strip().split(mark)[1] for line in open(work + '/asked') if mark in line]
+call('open_tab', url=page)
+if not wait(said, 120): sys.exit('the extension did not answer')
+seen = json.loads(urllib.parse.unquote(said()[0]))
+wanted = sorted([page, f'{site}/frame', 'http://another-site.localhost:' + site.rsplit(':', 1)[1] + '/frame'])
+if sorted(map(str, seen)) != wanted: sys.exit(f"an extension's script ran in {seen} instead of {wanted}")
+print('an extension\'s script ran in the page and its frames')
 for number in range(TABS): call('open_tab', url=f'{site}/{shell}-tab-{number}')
 asked = lambda: sum(f'/{shell}-tab-' in line for line in open(work + '/asked'))
 if not wait(lambda: asked() >= TABS, 120): sys.exit(f'only {asked()} of {TABS} new tabs loaded')
@@ -76,6 +90,32 @@ for tab in tabs():
     if tab not in first: call('tab_control', tab=tab, action='close')
 if not wait(lambda: len(processes()) <= 4, 60): sys.exit(f'{len(processes())} web processes (of {most}) still run after {TABS} tabs were closed')
 print(f'web processes: {most} with {TABS} more tabs, {len(processes())} after they were closed')
+P
+# Puts the extension into a profile as if it had been installed. The
+# fingerprint is the engine's (WebExtensionPackageSnapshotHaiku.cpp).
+cat > "$WORK/extension.py" <<'P'
+import hashlib, json, os, sys
+catalog, shell, host, port = sys.argv[1:]
+hosts = [f'http://{host}/*', 'http://another-site.localhost/*']
+script = '''chrome.tabs.onUpdated.addListener((id, change, tab) => {
+    if (change.status !== "complete" || !tab.url || !tab.url.endsWith("-extension")) return;
+    chrome.scripting.executeScript({ target: { tabId: id, allFrames: true }, func: () => location.href })
+        .then(results => results.map(one => one.error ? "refused: " + (one.error.message || one.error) : one.result), error => ["refused: " + error.message])
+        .then(seen => chrome.tabs.update(id, { url: "SAID?" + encodeURIComponent(JSON.stringify(seen)) }));
+});'''.replace('SAID', f'http://{host}:{port}/{shell}-said')
+manifest = {'manifest_version': 3, 'name': 'Start test', 'version': '1', 'permissions': ['scripting', 'tabs'], 'host_permissions': hosts, 'background': {'service_worker': 'background.js'}}
+files = {'background.js': script.encode(), 'manifest.json': json.dumps(manifest).encode()}
+digest = hashlib.sha256(b'Kunanyi-WebExtension-Package-v1')
+def frame(kind, name, size): digest.update(kind + len(name).to_bytes(8, 'big') + name.encode() + size.to_bytes(8, 'big'))
+frame(b'D', '', 0)
+package = catalog + '/packages/pkg-start1/package'
+os.makedirs(package, mode=0o700)
+for name, data in sorted(files.items()):
+    frame(b'F', name, len(data)); digest.update(data)
+    with open(f'{package}/{name}', 'wb') as file: file.write(data)
+entry = {'identifier': 'start-test', 'name': 'Start test', 'version': '1', 'fingerprint': digest.hexdigest().upper(), 'package': 'pkg-start1', 'enabled': True, 'allow_file_urls': False,
+    'allow_private_browsing': False, 'excludes_private_browsing': False, 'installation_order': 1, 'permissions': manifest['permissions'], 'origins': hosts}
+with open(catalog + '/catalog.json', 'w') as file: json.dump({'format': 1, 'extensions': [entry]}, file)
 P
 python3 -I "$WORK/server.py" "$WORK" & SERVER=$!
 for _ in $(seq 50); do [ -s "$WORK/port" ] && break; sleep 0.1; done
@@ -102,6 +142,7 @@ for shell in gnome kde; do
     cat > "$XDG_CONFIG_HOME/summit/profile.json" <<J
 {"version": 1, "bookmarks": [], "history": [], "tabs": [], "mcp": {"enabled": true, "port": 7791, "network": false, "askClients": false, "token": "start-test"}, "windows": [{"selected": 0, "tabs": [{"title": "Came back", "url": "http://$HOST:$PORT/$shell"}]}]}
 J
+    python3 -I "$WORK/extension.py" "$XDG_DATA_HOME/summit/extensions/catalog" $shell $HOST "$PORT"
     program="${INSTALLED:+$INSTALLED/bin/}"
     program="${program:-$SUMMIT_APP_BUILD/}summit-$shell"
     [ -z "$APPIMAGE" ] || { program="$WORK/squashfs-root/AppRun"; export SUMMIT_SHELL=$shell; }
@@ -134,7 +175,7 @@ J
     # With NVIDIA's driver Summit starts once more after a crash (StartGuard.cpp).
     if grep -q "crashed while starting" "$WORK/$shell.log"; then status=1; fi
     if [ $status = 0 ]; then
-        echo "summit-$shell: starts, brings its tab back and ends ($(grep "came back after" "$WORK/$shell.log"); $(grep "^web processes" "$WORK/$shell.log"))"
+        echo "summit-$shell: starts, brings its tab back and ends ($(grep "came back after" "$WORK/$shell.log"); $(grep "^an extension" "$WORK/$shell.log"); $(grep "^web processes" "$WORK/$shell.log"))"
     else
         echo "summit-$shell: FAILED"
         tail -40 "$WORK/$shell.log"
