@@ -47408,7 +47408,7 @@ index e815eceeffbbd45cc57f362214d081e26b32e3c6..6676d67d09170a0c05d10cbd7ae85dc7
          mutableResponse().setTainting(m_responseTainting);
  }
 diff --git a/Source/WebCore/loader/cache/CachedResourceLoader.cpp b/Source/WebCore/loader/cache/CachedResourceLoader.cpp
-index ce76ecbad8c09e8ce80ab55e077ee7c60dbea096..98bd928d960a4f8f7b1b20ef09469409ed93e404 100644
+index ce76ecbad8c09e8ce80ab55e077ee7c60dbea096..d44a3870d1bfb642115a6c839de01509d0626a17 100644
 --- a/Source/WebCore/loader/cache/CachedResourceLoader.cpp
 +++ b/Source/WebCore/loader/cache/CachedResourceLoader.cpp
 @@ -107,6 +107,11 @@
@@ -47449,13 +47449,12 @@ index ce76ecbad8c09e8ce80ab55e077ee7c60dbea096..98bd928d960a4f8f7b1b20ef09469409
              CACHEDRESOURCELOADER_RELEASE_LOG("canRequestAfterRedirection: URL was not allowed by SecurityOrigin::canRequest");
              printAccessDeniedMessage(url);
              return false;
-@@ -816,7 +829,13 @@ static bool shouldPerformHTTPSUpgrade(const URL& originalURL, const URL& newURL,
+@@ -816,7 +829,12 @@ static bool shouldPerformHTTPSUpgrade(const URL& originalURL, const URL& newURL,
      if (!frame.isMainFrame() || type != CachedResource::Type::MainResource)
          return false;
  
-+#if USE(SUMMIT) && USE(SOUP)
++#if USE(SUMMIT)
 +    // By host: one host of a site without https says nothing about the others.
-+    // Not on curl yet: going back to http there still loses a form's data.
 +    bool isSameSiteNavigation = originalURL.isEmpty() || newURL.host() == originalURL.host();
 +#else
      bool isSameSiteNavigation = (originalURL.isEmpty() || RegistrableDomain(newURL) == RegistrableDomain(originalURL));
@@ -47463,7 +47462,7 @@ index ce76ecbad8c09e8ce80ab55e077ee7c60dbea096..98bd928d960a4f8f7b1b20ef09469409
      const bool isSameSiteBypassEnabled =
          isSameSiteNavigation
          && (advancedPrivacyProtections.contains(AdvancedPrivacyProtections::HTTPSOnlyExplicitlyBypassedForDomain) || frame.loader().shouldNavigateWithHTTP(isSameSiteNavigation) || originalURL.protocolIs("http"_s));
-@@ -830,12 +849,31 @@ static bool shouldPerformHTTPSUpgrade(const URL& originalURL, const URL& newURL,
+@@ -830,12 +848,31 @@ static bool shouldPerformHTTPSUpgrade(const URL& originalURL, const URL& newURL,
          && !frame.loader().isHTTPFallbackInProgressOrUpgradeDisabled();
  }
  
@@ -47495,7 +47494,7 @@ index ce76ecbad8c09e8ce80ab55e077ee7c60dbea096..98bd928d960a4f8f7b1b20ef09469409
      if (RefPtr document = m_documentLoader->cachedResourceLoader().document()) {
          bool alwaysUpgradeMixedContent = document->frame() ? MixedContentChecker::shouldUpgradeInsecureContent(Ref { *document->frame() }, isUpgradableTypeFromResourceType(type), request.url(), options.destination, options.initiator, request.targetAddressSpace()) : false;
          upgradeInsecureResourceRequestIfNeeded(request, *document, alwaysUpgradeMixedContent ? ContentSecurityPolicy::AlwaysUpgradeRequest::Yes : ContentSecurityPolicy::AlwaysUpgradeRequest::No);
-@@ -845,7 +883,8 @@ bool CachedResourceLoader::updateRequestAfterRedirection(CachedResource::Type ty
+@@ -845,7 +882,8 @@ bool CachedResourceLoader::updateRequestAfterRedirection(CachedResource::Type ty
      if (frame) {
          RefPtr page = frame->page();
          bool isHTTPSByDefaultEnabled = page ? page->settings().httpsByDefault() : false;
@@ -47505,7 +47504,7 @@ index ce76ecbad8c09e8ce80ab55e077ee7c60dbea096..98bd928d960a4f8f7b1b20ef09469409
              auto portsForUpgradingInsecureScheme = page ? std::optional { page->portsForUpgradingInsecureSchemeForTesting() } : std::nullopt;
              auto upgradePort = (portsForUpgradingInsecureScheme && request.url().port() == portsForUpgradingInsecureScheme->first) ? std::optional { portsForUpgradingInsecureScheme->second } : std::nullopt;
              request.upgradeInsecureRequestIfNeeded(ShouldUpgradeLocalhostAndIPAddress::No, upgradePort);
-@@ -1380,6 +1419,10 @@ ResourceErrorOr<Ref<CachedResource>> CachedResourceLoader::requestResource(Cache
+@@ -1380,6 +1418,10 @@ ResourceErrorOr<Ref<CachedResource>> CachedResourceLoader::requestResource(Cache
      }
  
      if (!ResourceLoader::isPortAllowed(url)) {
@@ -47516,7 +47515,7 @@ index ce76ecbad8c09e8ce80ab55e077ee7c60dbea096..98bd928d960a4f8f7b1b20ef09469409
          if (forPreload == ForPreload::No)
              FrameLoader::reportBlockedLoadFailed(frame, url);
          CACHEDRESOURCELOADER_RELEASE_LOG_WITH_FRAME("CachedResourceLoader::requestResource URL has a blocked port", frame.get());
-@@ -1412,7 +1455,7 @@ ResourceErrorOr<Ref<CachedResource>> CachedResourceLoader::requestResource(Cache
+@@ -1412,7 +1454,7 @@ ResourceErrorOr<Ref<CachedResource>> CachedResourceLoader::requestResource(Cache
              if (request.hasFragmentIdentifier())
                  urlToMatch.setFragmentIdentifier(request.fragmentIdentifier());
  
@@ -47525,7 +47524,7 @@ index ce76ecbad8c09e8ce80ab55e077ee7c60dbea096..98bd928d960a4f8f7b1b20ef09469409
              madeHTTPS = results.summary.madeHTTPS;
              bool shouldBlock = results.shouldBlock();
              Vector<String> blockingIdentifiers = shouldBlock ? blockingContentRuleListIdentifiers(results) : Vector<String> { };
-@@ -1744,6 +1787,27 @@ CachedResourceLoader::RevalidationPolicy CachedResourceLoader::determineRevalida
+@@ -1744,6 +1786,27 @@ CachedResourceLoader::RevalidationPolicy CachedResourceLoader::determineRevalida
          return Reload;
      }
  
