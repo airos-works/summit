@@ -1,5 +1,6 @@
 #include "SinceLastVisit.h"
 #include "Browser.h"
+#include "WebsiteColors.h"
 #include "CrashNotes.h"
 #include "core/BookmarkQueries.h"
 #include "FilterLists.h"
@@ -398,6 +399,13 @@ Colors Window::colors() const
     return color;
 }
 
+Colors Window::barColors() const
+{
+    const auto usual = colors();
+    const auto* shown = tab();
+    return shown && shown->siteColor && shown->page && !shown->failed && app.profile.useWebsiteColors && !privateMode ? websitecolors::on(*shown->siteColor, usual) : usual;
+}
+
 unsigned Window::hit(POINT point) const
 {
     if (fullscreen) return 0;
@@ -537,7 +545,8 @@ void Window::paint(HDC target, RECT dirty)
         painter.text(r, face, shade, caption, alignment);
     };
     if (!fullscreen) {
-        fill(tabRow, bar);
+        const auto own = barColors();
+        fill(tabRow, own.bar);
         if (!vertical() && !compact) fill({ 0, tabRow.top, tabRow.right, tabRow.top + px(38) }, strip);
         if (!IsRectEmpty(&noticeRect)) {
             auto message = notice();
@@ -578,7 +587,15 @@ void Window::paint(HDC target, RECT dirty)
             text({ cap.right + px(8), hintRect.top, hintRect.right, hintRect.bottom }, smallFont, soft, palette->hint.c_str(), DT_LEFT);
         }
         if (const int down = addressRect.bottom + bookmarksRow(); finding) fill({ tabRow.right - px(382), down + px(10), tabRow.right - px(124), down + px(42) }, input, 7);
+        // The buttons of the row itself, not those of the tabs above it, the
+        // address field and the messages under it.
+        const auto onBar = [&, row = RECT { 0, addressRect.top, tabRow.right, addressRect.bottom + bookmarksRow() }](const RECT& r) {
+            RECT both;
+            return r.top >= row.top - px(4) && r.bottom <= row.bottom + px(4) && !IntersectRect(&both, &r, &addressRect);
+        };
         for (auto& b : buttons) {
+            const auto color = onBar(b.rect) ? own : colors();
+            const auto [ink, soft, faint, bar, input, strip, over, accent, page_] = color;
             auto* glyph = b.glyph;
             bool selected = false;
             auto page = tab()->page;
@@ -640,12 +657,12 @@ void Window::paint(HDC target, RECT dirty)
             text(b.rect, icons, !b.enabled ? faint :
                 selected ? accent : ink, glyph);
         }
-        paintBarMark(painter, color);
-        paintFocus(painter, color);
-        fill({ 0, tabRow.bottom - 1, tabRow.right, tabRow.bottom }, strip);
+        paintBarMark(painter, own);
+        paintFocus(painter, focusInStrip ? color : own);
+        fill({ 0, tabRow.bottom - 1, tabRow.right, tabRow.bottom }, own.strip);
         if (tab()->loading) {
             LONG end = LONG(tabRow.right * std::clamp(tab()->progress, .03, 1.));
-            fill({ 0, tabRow.bottom - px(2), end, tabRow.bottom }, accent);
+            fill({ 0, tabRow.bottom - px(2), end, tabRow.bottom }, own.accent);
         }
     }
     if (start && dirty.bottom > pageRect.top) {

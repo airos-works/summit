@@ -231,8 +231,9 @@ void Window::paintFolder(const Painter& paint, const Colors& color, const StripI
     if (joins) paint.frame(area, color.accent, px(2));
 }
 
-void Window::paintTab(const Painter& paint, const Colors& color, const StripItem& item, Tab& shown)
+void Window::paintTab(const Painter& paint, const Colors& usual, const StripItem& item, Tab& shown)
 {
+    const auto color = tab() == &shown ? barColors() : usual;
     const auto* entry = strip.Find(shown.id);
     if (!entry) return;
     const bool here = tab() == &shown, side = vertical(), narrow = side && app.profile.verticalTabsCollapsed;

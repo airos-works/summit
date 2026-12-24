@@ -438,6 +438,7 @@ PreferencePage tabs(Application& app)
         app.schedule();
     };
     rows.push_back(toggle(app, "show-bookmarks-bar", L"Show the bookmarks bar under the toolbar", profile.showBookmarksBar, L"The folder Bookmarks Bar, once there is something in it."));
+    rows.push_back(toggle(app, "website-colors", L"Use website colours for the toolbar and the selected tab", profile.useWebsiteColors, L"The page’s theme colour, else its background. Not in private windows.", &Application::applyPageTools));
     rows.back().words = L"favorites bar, bookmark toolbar";
     rows.back().toggle = [&app](bool on) { app.showBookmarksBar(on); };
     rows.push_back(heading(L"Opening and closing"));

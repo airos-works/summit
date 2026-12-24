@@ -19,6 +19,7 @@
 #include <WebKit/WKUserScriptRef.h>
 #include <ctime>
 #include <commctrl.h>
+#include "WebsiteColors.h"
 #include <dwmapi.h>
 #include <nlohmann/json.hpp>
 #include <windowsx.h>
@@ -43,7 +44,7 @@ Owned<WKStringRef> text(const char* value) { return adopt(WKStringCreateWithUTF8
 
 // The dark style of Page Tweaks, for sites turned dark by hand.
 constexpr const char* kTweakWorld = "summit-dark-tweaks";
-enum Tool : size_t { Scrolling, Selecting, Darkening, Pictures };
+enum Tool : size_t { Scrolling, Selecting, Darkening, Pictures, Colouring };
 }
 
 const PageTools::Script PageTools::scripts[] = {
@@ -51,6 +52,7 @@ const PageTools::Script PageTools::scripts[] = {
     { selectionsearch::kWorldName, selectionsearch::kHandlerName, selectionsearch::kScript, selectionsearch::kStopScript, true, &PageTools::selected },
     { darkpages::kWorldName, darkpages::kHandlerName, darkpages::kScript, darkpages::kStopScript, true, &PageTools::looked },
     { autopip::kWorldName, autopip::kHandlerName, autopip::kScript, autopip::kStopScript, true, &PageTools::video },
+    { websitecolors::kWorldName, websitecolors::kHandlerName, websitecolors::kScript, websitecolors::kStopScript, false, &PageTools::coloured },
 };
 
 PageKind pageKind(const Tab& tab)
@@ -93,6 +95,7 @@ bool PageTools::on(size_t script, PageKind kind) const
     case Scrolling: return profile.hideToolbarWhileScrolling;
     case Selecting: return profile.selectionSearchButton;
     case Darkening: return darkpages::Active(profile.darkPages, fDark, kind == PageKind::Tor);
+    case Colouring: return profile.useWebsiteColors && kind == PageKind::Ordinary;
     default: return profile.autoPictureInPicture.enabled;
     }
 }
@@ -152,6 +155,7 @@ void PageTools::changed()
     eachPage([this](Tab& tab) { applyBackground(tab); });
     for (const auto& window : fApp.windows) {
         if (!fApp.profile.hideToolbarWhileScrolling) window->showBars();
+        window->invalidate();
         if (!fApp.profile.selectionSearchButton) window->hideSearchButton();
     }
 }
@@ -195,6 +199,17 @@ void PageTools::committed(Tab& tab)
     fPictures.PageGone(uint64_t(tab.id));
     fFrames.erase(tab.id);
     applyBackground(tab);
+    // The next page of a site mostly has the same; another site's has not.
+    if (auto host = AddressHost(tab.record.url); host != tab.colorHost) {
+        tab.colorHost = std::move(host);
+        coloured(tab, {}, nullptr);
+    }
+}
+
+void PageTools::coloured(Tab& tab, const std::string& said, WKFrameInfoRef)
+{
+    const auto color = websitecolors::parse(said);
+    if (std::exchange(tab.siteColor, color) != color && tab.window.tab() == &tab) tab.window.invalidate();
 }
 
 void PageTools::gone(Tab& tab)

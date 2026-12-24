@@ -70,13 +70,13 @@ private:
         bool allFrames;
         void (PageTools::*said)(Tab&, const std::string&, WKFrameInfoRef);
     };
-    static const Script scripts[4];
+    static const Script scripts[5];
     static void message(WKScriptMessageRef, WKCompletionListenerRef, const void*);
     bool on(size_t script, PageKind) const;
     struct Controller {
         WKUserContentControllerRef ref;
         PageKind kind;
-        bool on[4] {}; // which scripts its pages get
+        bool on[5] {}; // which scripts its pages get
         std::string channel; // of the stand-ins for page APIs
     };
     void update(Controller&, bool again = false);
@@ -88,6 +88,7 @@ private:
     template<typename Call> void eachPage(Call);
 
     void scrolled(Tab&, const std::string&, WKFrameInfoRef);
+    void coloured(Tab&, const std::string&, WKFrameInfoRef);
     void selected(Tab&, const std::string&, WKFrameInfoRef);
     void looked(Tab&, const std::string&, WKFrameInfoRef);
     void video(Tab&, const std::string&, WKFrameInfoRef);

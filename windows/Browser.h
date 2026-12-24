@@ -167,6 +167,8 @@ struct Tab {
     // unloaded and then loaded again, and was selected. postPage: the page
     // answered a form.
     int64_t audibleUntil = 0, unloadedAt = 0, reopened = 0;
+    std::optional<COLORREF> siteColor; // its page's own (WebsiteColors.h), of colorHost
+    std::string colorHost;
     int64_t editedUntil = 0; // its page has a changed form, asked again then (EnergySaver.cpp)
     std::vector<int64_t> selections;
     // Counts up over all tabs with each selection: the order of last use.
@@ -692,6 +694,7 @@ struct Window {
     WindowSession session() const;
     unsigned hit(POINT) const;
     Colors colors() const;
+    Colors barColors() const; // of the toolbar and the selected tab
 
     // Tabs.cpp
     size_t indexOf(int64_t id) const; // tabs.size() when missing
