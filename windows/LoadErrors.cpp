@@ -79,8 +79,10 @@ void Tab::explainFailure(const std::string& domain, int code, const std::string&
         failure = LoadFailure::Offline;
         networkWasUp = false;
         if (!networkTimer) networkTimer = SetTimer(nullptr, 0, 1500, lookAtNetwork);
-    } else if (failure == LoadFailure::Refused && !window.tor && network::ProxyFor(window.app.proxyApplied, url).value_or("").size())
-        failure = LoadFailure::Proxy;
+    } else if (window.tor) {
+        // Not a proxy the person set.
+        if (failure == LoadFailure::ByProxy) failure = LoadFailure::Refused;
+    } else failure = LoadFailureThrough(network::ProxyFor(window.app.proxyApplied, url).value_or(""), failure);
     const auto text = DescribeLoadFailure(failure, url, {});
     errorTitle = wide(text.title);
     error = wide(text.explanation);
