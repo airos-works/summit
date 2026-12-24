@@ -1,15 +1,14 @@
 // Windows adapter for the same list service and WebKit rule compiler as
 // Android. All list I/O and conversion run on the service's worker thread.
 #include "Browser.h"
-#include "WindowsTrust.h"
 #include "core/ContentBlockerService.h"
 #include "core/NetworkSettings.h"
+#include "core/OwnRequest.h"
 #include <WebKit/WKContext.h>
 #include <WebKit/WKContextConfigurationRef.h>
 #include <WebKit/WKFramePolicyListener.h>
 #include <chrono>
 #include <cstdio>
-#include <curl/curl.h>
 #include <fstream>
 
 extern "C" {
@@ -127,14 +126,16 @@ public:
     Download Fetch(const std::string& url, const std::string& etag, const std::string& modified, bool plainHTTP,
         const std::atomic<bool>& stopping, std::string& error) override
     {
-        Download result;
-        std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> handle(curl_easy_init(), curl_easy_cleanup);
-        std::unique_ptr<CURLM, decltype(&curl_multi_cleanup)> multi(curl_multi_init(), curl_multi_cleanup);
-        if (!multi || !handle) {
+        struct Transfer {
+            const std::atomic<bool>& stopping;
+            Download result {};
+        } transfer { stopping };
+        auto request = summit::network::OwnRequest::Update(url);
+        auto* easy = request.Handle();
+        if (!easy) {
             error = "Could not create the list downloader.";
-            return result;
+            return {};
         }
-        auto* easy = handle.get();
         curl_slist* headers = nullptr;
         auto conditional = [&](std::string key, const std::string& value) {
             if (value.empty() || value.find_first_of("\r\n") != std::string::npos) return;
@@ -143,55 +144,36 @@ public:
         conditional("If-None-Match", etag);
         conditional("If-Modified-Since", modified);
         std::unique_ptr<curl_slist, decltype(&curl_slist_free_all)> owner(headers, curl_slist_free_all);
-        // Dedicated easy handle, no browser cookies, credentials or referrer.
         const char* protocols = plainHTTP ? "http,https" : "https";
-        curl_easy_setopt(easy, CURLOPT_PROTOCOLS_STR, protocols);
-        curl_easy_setopt(easy, CURLOPT_REDIR_PROTOCOLS_STR, protocols);
-        curl_easy_setopt(easy, CURLOPT_SSL_OPTIONS, CURLSSLOPT_NATIVE_CA);
-        curl_easy_setopt(easy, CURLOPT_SSL_CTX_FUNCTION, +[](CURL*, void* context, void*) {
-            Summit::enableWindowsRootUpdates(static_cast<ssl_ctx_st*>(context));
-            return CURLE_OK;
-        });
-        curl_easy_setopt(easy, CURLOPT_URL, url.c_str());
-        summit::network::ApplyToCurl(easy, url);
-        curl_easy_setopt(easy, CURLOPT_USERAGENT, summit::network::kBackgroundUserAgent);
-        curl_easy_setopt(easy, CURLOPT_SSLVERSION, static_cast<long>(CURL_SSLVERSION_TLSv1_2));
-        curl_easy_setopt(easy, CURLOPT_HTTPHEADER, headers);
-        curl_easy_setopt(easy, CURLOPT_FOLLOWLOCATION, 1L);
-        curl_easy_setopt(easy, CURLOPT_MAXREDIRS, 5L);
-        curl_easy_setopt(easy, CURLOPT_ACCEPT_ENCODING, "");
-        curl_easy_setopt(easy, CURLOPT_CONNECTTIMEOUT, 10L);
-        curl_easy_setopt(easy, CURLOPT_TIMEOUT, 45L);
-        curl_easy_setopt(easy, CURLOPT_WRITEDATA, &result.body);
-        curl_easy_setopt(easy, CURLOPT_WRITEFUNCTION, +[](char* bytes, size_t width, size_t n, void* context) -> size_t {
-            auto& body = *static_cast<std::string*>(context);
+        request.Protocols(protocols, protocols, 5);
+        request.TimeLimit(std::chrono::seconds(45));
+        request.Body(+[](char* bytes, size_t width, size_t n, void* context) -> size_t {
+            auto& body = static_cast<Transfer*>(context)->result.body;
             size_t length = width * n;
             if (length > 32 * 1024 * 1024 - body.size()) return 0;
             body.append(bytes, length);
             return length;
+        }, &transfer);
+        curl_easy_setopt(easy, CURLOPT_HTTPHEADER, headers);
+        curl_easy_setopt(easy, CURLOPT_ACCEPT_ENCODING, "");
+        curl_easy_setopt(easy, CURLOPT_CONNECTTIMEOUT, 10L);
+        curl_easy_setopt(easy, CURLOPT_NOPROGRESS, 0L);
+        curl_easy_setopt(easy, CURLOPT_XFERINFODATA, &transfer);
+        curl_easy_setopt(easy, CURLOPT_XFERINFOFUNCTION, +[](void* context, curl_off_t, curl_off_t, curl_off_t, curl_off_t) {
+            return static_cast<Transfer*>(context)->stopping ? 1 : 0;
         });
-        if (curl_multi_add_handle(multi.get(), easy) != CURLM_OK) {
-            error = "Could not start the list downloader.";
+        if (request.Perform() != CURLE_OK) {
+            error = stopping ? "List download interrupted." : request.Error();
             return {};
         }
-        int pending = 1;
-        while (pending && !stopping) {
-            if (curl_multi_perform(multi.get(), &pending) != CURLM_OK) break;
-            if (pending && curl_multi_poll(multi.get(), nullptr, 0, 100, nullptr) != CURLM_OK) break;
-        }
-        int remaining = 0;
-        auto* message = curl_multi_info_read(multi.get(), &remaining);
-        if (message && message->msg == CURLMSG_DONE && message->data.result == CURLE_OK) {
-            curl_easy_getinfo(easy, CURLINFO_RESPONSE_CODE, &result.status);
-            curl_header* header = nullptr;
-            if (curl_easy_header(easy, "ETag", 0, CURLH_HEADER, -1, &header) == CURLHE_OK)
-                result.etag = header->value;
-            if (curl_easy_header(easy, "Last-Modified", 0, CURLH_HEADER, -1, &header) == CURLHE_OK)
-                result.lastModified = header->value;
-        } else
-            error = message ? curl_easy_strerror(message->data.result) : "List download interrupted.";
-        curl_multi_remove_handle(multi.get(), easy);
-        return result;
+        auto& result = transfer.result;
+        result.status = request.Status();
+        curl_header* header = nullptr;
+        if (curl_easy_header(easy, "ETag", 0, CURLH_HEADER, -1, &header) == CURLHE_OK)
+            result.etag = header->value;
+        if (curl_easy_header(easy, "Last-Modified", 0, CURLH_HEADER, -1, &header) == CURLHE_OK)
+            result.lastModified = header->value;
+        return std::move(result);
     }
 
 private:

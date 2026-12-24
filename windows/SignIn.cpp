@@ -16,6 +16,15 @@ void refuse(WKAuthenticationChallengeRef challenge)
     WKAuthenticationDecisionListenerRejectProtectionSpaceAndContinue(WKAuthenticationChallengeGetDecisionListener(challenge));
 }
 
+// As network::ProxyServer has it.
+std::string proxyServer(const httpsignin::Request& request)
+{
+    auto host = request.host;
+    std::ranges::transform(host, host.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+    if (host.find(':') != host.npos && !host.starts_with('[')) host = "[" + host + "]";
+    return host + ":" + std::to_string(request.port);
+}
+
 std::optional<httpsignin::Request> requestOf(WKAuthenticationChallengeRef challenge)
 {
     const auto space = WKAuthenticationChallengeGetProtectionSpace(challenge);
@@ -43,6 +52,7 @@ void SignIns::asked(Tab& tab, WKAuthenticationChallengeRef challenge)
     if (!request) return refuse(challenge);
     // The engine does not count a proxy's refusals.
     if (const auto tried = fTried.find(tab.id); tried != fTried.end() && SameSpace(tried->second.first, *request)) request->failed = true;
+    if (request->proxy && request->failed && !tab.window.privateMode) tab.window.app.signedInAtProxy(proxyServer(*request), std::nullopt);
     const auto refused = std::ranges::any_of(fRefused, [&](const auto& item) { return item.tab == tab.id && SameSpace(item.request, *request); });
     const auto going = urlString(adopt(WKPageCopyProvisionalURL(tab.page)).get());
     // A link preview has no place for a question.
@@ -78,6 +88,7 @@ void SignIns::ask(Window& window, int64_t tab, httpsignin::Request request)
     }
     auto text = wide(httpsignin::Heading(request));
     for (const auto& line : httpsignin::Lines(request)) text += L"\n\n" + wide(line);
+    const bool ordinary = !window.privateMode && !window.tor;
     fShown = tab;
     const auto answer = askForm(window.hwnd, L"Sign in", fields, L"Sign in", text, &fDialog);
     fShown = 0;
@@ -90,6 +101,8 @@ void SignIns::ask(Window& window, int64_t tab, httpsignin::Request request)
     });
     if (!answer && !same.empty()) fRefused.push_back({ tab, request, GetTickCount64() });
     if (answer && !same.empty()) fTried[tab] = { request, (*answer)[0] };
+    if (answer && !same.empty() && request.proxy && ordinary && Application::shared)
+        Application::shared->signedInAtProxy(proxyServer(request), std::pair { utf8((*answer)[0]), utf8((*answer)[1]) });
     for (const auto& item : same) {
         if (!answer) {
             refuse(item.challenge.get());

@@ -142,8 +142,11 @@ target_link_libraries(ScaleTests PRIVATE "${ENGINE}/lib/Skia.lib" summit_decoder
 add_library(summit_trust STATIC "${platform}/WindowsTrust.cpp")
 target_include_directories(summit_trust PUBLIC "${platform}" "${DEPS}/include")
 target_link_libraries(summit_trust PUBLIC crypt32 "${DEPS}/lib/libcrypto.lib" "${DEPS}/lib/libssl.lib" "${DEPS}/lib/libcurl.lib")
-target_link_libraries(Summit PRIVATE summit_trust)
-target_link_libraries(SummitUpdate PRIVATE summit_trust)
+# The requests Summit makes itself.
+add_library(summit_requests STATIC "${core}/OwnRequest.cpp")
+target_link_libraries(summit_requests PUBLIC summit_core summit_trust)
+target_link_libraries(Summit PRIVATE summit_requests)
+target_link_libraries(SummitUpdate PRIVATE summit_requests)
 add_executable(TrustTests "${root}/tests/windows/TrustTests.cpp")
 target_link_libraries(TrustTests PRIVATE summit_trust)
 target_sources(Summit PRIVATE Autoplay.cpp)

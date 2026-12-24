@@ -832,6 +832,9 @@ struct Application {
     void setBlockerOff(const std::string& site, bool off);
     void applyProxy();
     void takeProxy();
+    // What a person typed for a proxy ("host:port") serves Summit's own
+    // requests too, until it is refused (none). In memory only.
+    void signedInAtProxy(const std::string& server, std::optional<std::pair<std::string, std::string>> account);
     std::optional<TranslationNotice> scriptNotice() const;
     void scriptCommand(Window&, const std::string& command);
     // Windows’ proxy may have changed while Summit follows it.

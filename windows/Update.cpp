@@ -2,14 +2,13 @@
 // off the UI thread and lets a check finish if the last window closes.
 #include "core/ReleaseSignature.h"
 #include "Instance.h"
-#include "WindowsTrust.h"
+#include "core/OwnRequest.h"
 #include "core/RequestRoute.h"
 #include "core/UpdateCheck.h"
 #include <windows.h>
 #include <commctrl.h>
 #include <winhttp.h>
 #include <shlobj.h>
-#include <curl/curl.h>
 #include <openssl/evp.h>
 #include <array>
 #include <atomic>
@@ -152,10 +151,7 @@ public:
         , session(nullptr, WinHttpCloseHandle)
         , connection(nullptr, WinHttpCloseHandle)
     {
-        if (proxy.mode != "system") {
-            Require(!curl_global_init(CURL_GLOBAL_DEFAULT), "Could not start the download.");
-            return;
-        }
+        if (proxy.mode != "system") return;
         constexpr std::string_view agent = summit::network::kBackgroundUserAgent;
         const std::wstring userAgent(agent.begin(), agent.end());
         session.reset(WinHttpOpen(userAgent.c_str(), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
@@ -190,30 +186,20 @@ void Source::ThroughProxy(const std::wstring& name, size_t limit, const Sink& wr
     std::string url = "https://github.com";
     for (const auto* part : { release, name.c_str() })
         for (; *part; ++part) url += static_cast<char>(*part);
-    std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> handle(curl_easy_init(), curl_easy_cleanup);
-    Require(!!handle, "Could not start the download.");
-    auto* easy = handle.get();
-    const auto route = summit::network::RouteFor(proxy, {}, url);
-    curl_easy_setopt(easy, CURLOPT_URL, url.c_str());
-    curl_easy_setopt(easy, CURLOPT_PROXY, route.proxy.c_str());
-    curl_easy_setopt(easy, CURLOPT_NOPROXY, route.noProxy.c_str());
-    curl_easy_setopt(easy, CURLOPT_USERAGENT, summit::network::kBackgroundUserAgent);
-    curl_easy_setopt(easy, CURLOPT_PROTOCOLS_STR, "https");
-    curl_easy_setopt(easy, CURLOPT_REDIR_PROTOCOLS_STR, "https");
-    curl_easy_setopt(easy, CURLOPT_FOLLOWLOCATION, 1L);
-    curl_easy_setopt(easy, CURLOPT_MAXREDIRS, 5L);
-    curl_easy_setopt(easy, CURLOPT_FAILONERROR, 1L);
-    curl_easy_setopt(easy, CURLOPT_SSLVERSION, static_cast<long>(CURL_SSLVERSION_TLSv1_2));
-    curl_easy_setopt(easy, CURLOPT_SSL_OPTIONS, CURLSSLOPT_NATIVE_CA);
-    curl_easy_setopt(easy, CURLOPT_SSL_CTX_FUNCTION, +[](CURL*, void* context, void*) {
-        Summit::enableWindowsRootUpdates(static_cast<ssl_ctx_st*>(context));
-        return CURLE_OK;
+    summit::network::OwnRequest request(url, [this](CURL* easy, const std::string& address, bool& proxied) {
+        const auto route = summit::network::RouteFor(proxy, {}, address);
+        proxied = !route.proxy.empty();
+        return curl_easy_setopt(easy, CURLOPT_PROXY, route.proxy.c_str()) == CURLE_OK
+            && curl_easy_setopt(easy, CURLOPT_NOPROXY, route.noProxy.c_str()) == CURLE_OK;
     });
+    auto* easy = request.Handle();
+    Require(easy, "Could not start the download.");
+    request.Protocols("https", "https", 5);
+    curl_easy_setopt(easy, CURLOPT_FAILONERROR, 1L);
     curl_easy_setopt(easy, CURLOPT_CONNECTTIMEOUT, 30L);
     curl_easy_setopt(easy, CURLOPT_LOW_SPEED_LIMIT, 1L);
     curl_easy_setopt(easy, CURLOPT_LOW_SPEED_TIME, 60L);
-    curl_easy_setopt(easy, CURLOPT_WRITEDATA, &transfer);
-    curl_easy_setopt(easy, CURLOPT_WRITEFUNCTION, +[](char* bytes, size_t width, size_t count, void* context) -> size_t {
+    request.Body(+[](char* bytes, size_t width, size_t count, void* context) -> size_t {
         auto& transfer = *static_cast<Transfer*>(context);
         const size_t n = width * count;
         try {
@@ -225,7 +211,7 @@ void Source::ThroughProxy(const std::wstring& name, size_t limit, const Sink& wr
             return CURL_WRITEFUNC_ERROR;
         }
         return n;
-    });
+    }, &transfer);
     curl_easy_setopt(easy, CURLOPT_NOPROGRESS, 0L);
     curl_easy_setopt(easy, CURLOPT_XFERINFODATA, &transfer);
     curl_easy_setopt(easy, CURLOPT_XFERINFOFUNCTION, +[](void* context, curl_off_t total, curl_off_t received, curl_off_t, curl_off_t) {
@@ -233,13 +219,11 @@ void Source::ThroughProxy(const std::wstring& name, size_t limit, const Sink& wr
         if (progress) progress->percent = total > 0 && received <= total ? static_cast<int>(100 * received / total) : -1;
         return 0;
     });
-    const auto result = curl_easy_perform(easy);
+    const auto result = request.Perform();
     if (transfer.failure) std::rethrow_exception(transfer.failure);
     Require(result != CURLE_HTTP_RETURNED_ERROR, unavailable);
-    curl_off_t received = 0;
-    curl_easy_getinfo(easy, CURLINFO_SIZE_DOWNLOAD_T, &received);
-    Require(result == CURLE_OK, received ? "The update download was interrupted."
-        : route.proxy.empty() ? "Could not connect to the Summit release on GitHub."
+    Require(result == CURLE_OK, transfer.limit < limit ? "The update download was interrupted."
+        : summit::network::RouteFor(proxy, {}, url).proxy.empty() ? "Could not connect to the Summit release on GitHub."
         : "Could not connect to the Summit release on GitHub through the proxy of Preferences › Network.");
 }
 

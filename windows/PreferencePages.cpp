@@ -12,6 +12,7 @@
 #include "core/ContentBlockerService.h"
 #include "core/EnergySaver.h"
 #include "core/ExtensionPrivacy.h"
+#include "core/OwnRequest.h"
 #include "core/RequestRoute.h"
 #include "core/SettingsIndex.h"
 #include "core/Shortcuts.h"
@@ -19,10 +20,11 @@
 #include "core/SiteSearch.h"
 #include "core/UserAgent.h"
 #include "core/Zoom.h"
-#include <curl/curl.h>
+#include <map>
 #include <mutex>
 #include <shellapi.h>
 #include <sstream>
+#include <tuple>
 #include <WebKit/WKArray.h>
 #include <WebKit/WKHTTPCookieStoreRef.h>
 #include <WebKit/WKPreferencesRef.h>
@@ -1006,9 +1008,29 @@ void Application::setBlockerOff(const std::string& site, bool off)
 }
 
 namespace {
-// What Summit's own downloads go through: read on their threads.
+// What Summit's own requests go through: read on their threads.
 std::mutex ownProxyLock;
 network::ProxySettings ownProxy;
+// The names and passwords typed for proxies in ordinary windows, by "host:port".
+std::map<std::string, std::pair<std::string, std::string>> ownProxySignIns;
+
+bool ownWay(CURL* curl, const std::string& url, bool& proxied)
+{
+    std::lock_guard lock(ownProxyLock);
+    // Of the environment, which null gives back to a handle that had another.
+    if (ownProxy.mode == "system")
+        return curl_easy_setopt(curl, CURLOPT_PROXY, nullptr) == CURLE_OK && curl_easy_setopt(curl, CURLOPT_NOPROXY, nullptr) == CURLE_OK;
+    const auto route = network::RouteFor(ownProxy, {}, url);
+    proxied = !route.proxy.empty();
+    if (curl_easy_setopt(curl, CURLOPT_PROXY, route.proxy.c_str()) != CURLE_OK
+        || curl_easy_setopt(curl, CURLOPT_NOPROXY, route.noProxy.c_str()) != CURLE_OK) return false;
+    if (const auto known = ownProxySignIns.find(network::ProxyServer(route.proxy)); known != ownProxySignIns.end()) {
+        curl_easy_setopt(curl, CURLOPT_PROXYAUTH, static_cast<long>(CURLAUTH_ANY));
+        curl_easy_setopt(curl, CURLOPT_PROXYUSERNAME, known->second.first.c_str());
+        curl_easy_setopt(curl, CURLOPT_PROXYPASSWORD, known->second.second.c_str());
+    }
+    return true;
+}
 
 }
 
@@ -1020,11 +1042,18 @@ network::ProxySettings Application::proxyInForce() const
     auto chosen = profile.network.proxy;
     // "This server" without one yet: still Windows'.
     if (chosen.mode == "manual" && !chosen.Manual()) chosen.mode = "system";
-    if (chosen.mode != "system") return chosen;
+    // One field stands for http and https here, as in the engine: with only an
+    // HTTP proxy, Summit's own requests go through it as the pages do (#875).
+    // The saved settings stay as they are.
+    auto forBoth = [](network::ProxySettings proxy) {
+        if (auto only = network::ProxyToOfferForHttps(proxy); !only.empty()) proxy.https = std::move(only);
+        return proxy;
+    };
+    if (chosen.mode != "system") return forBoth(std::move(chosen));
     DWORD on = 0, size = sizeof(on);
     if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings", L"ProxyEnable", RRF_RT_REG_DWORD, nullptr, &on, &size)) on = 0;
     if (on)
-        if (auto proxy = network::ProxyFromWindows(internetSetting(L"ProxyServer"), internetSetting(L"ProxyOverride")); proxy.Manual()) return proxy;
+        if (auto proxy = network::ProxyFromWindows(internetSetting(L"ProxyServer"), internetSetting(L"ProxyOverride")); proxy.Manual()) return forBoth(std::move(proxy));
     if (auto script = internetSetting(L"AutoConfigURL"); !script.empty() && script != chosen.withoutScript) {
         chosen.mode = "pac";
         chosen.pacURL = std::move(script);
@@ -1032,7 +1061,7 @@ network::ProxySettings Application::proxyInForce() const
     return chosen;
 }
 
-// Before anything can send: Summit's own downloads, and sync's helper. Where
+// Before anything can send: Summit's own requests, and sync's helper. Where
 // the person follows Windows and it has none, the environment's counts, as in
 // the engine. Windows has no secure DNS of Summit's own: names go to the
 // proxy or to the system.
@@ -1043,18 +1072,26 @@ void Application::takeProxy()
         std::lock_guard lock(ownProxyLock);
         ownProxy = proxyApplied;
     }
-    network::SetCurlHook([](void* curl, const char* url) {
+    network::SetProxyRefused([] {
         std::lock_guard lock(ownProxyLock);
-        if (ownProxy.mode == "system") return;
-        const auto route = network::RouteFor(ownProxy, {}, url);
-        curl_easy_setopt(static_cast<CURL*>(curl), CURLOPT_PROXY, route.proxy.c_str());
-        curl_easy_setopt(static_cast<CURL*>(curl), CURLOPT_NOPROXY, route.noProxy.c_str());
+        ownProxySignIns.clear();
     });
+    network::SetOwnRequestWay(ownWay);
     sync::SetHelperNetworkSource([](const std::vector<std::string>& hosts) -> std::optional<sync::HelperNetwork> {
         std::lock_guard lock(ownProxyLock);
         if (ownProxy.mode == "system") return std::nullopt;
-        return network::HelperNetworkFor(ownProxy, {}, hosts);
+        auto helper = network::HelperNetworkFor(ownProxy, {}, hosts);
+        if (const auto known = ownProxySignIns.find(network::ProxyServer(helper.proxy)); known != ownProxySignIns.end())
+            std::tie(helper.proxyUser, helper.proxyPassword) = known->second;
+        return helper;
     });
+}
+
+void Application::signedInAtProxy(const std::string& server, std::optional<std::pair<std::string, std::string>> account)
+{
+    std::lock_guard lock(ownProxyLock);
+    if (account) ownProxySignIns[server] = std::move(*account);
+    else ownProxySignIns.erase(server);
 }
 
 void Application::checkProxy()

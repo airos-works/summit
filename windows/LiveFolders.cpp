@@ -3,15 +3,14 @@
 #include "Menu.h"
 #include "Paint.h"
 #include "PanelDialog.h"
-#include "WindowsTrust.h"
 #include "core/EngineCookies.h"
 #include "core/NetworkSettings.h"
+#include "core/OwnRequest.h"
 #include "core/OwnConnections.h"
 #include "core/SyncVault.h"
 #include "core/TabOrganizer.h"
 #include "core/UserAgent.h"
 #include <WebKit/WKPage.h>
-#include <curl/curl.h>
 #include <objbase.h>
 #include <thread>
 #include <windowsx.h>
@@ -33,36 +32,23 @@ Answer ask(const fs::path& jar, const std::string& url, const std::string& agent
     // Without its cookies the site answers as to anyone: say "no answer".
     if (!CookieHeader(jar, url, {}, cookies, error)) return {};
     Answer answer;
-    std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> handle(curl_easy_init(), curl_easy_cleanup);
+    network::OwnRequest request(url);
     std::unique_ptr<curl_slist, decltype(&curl_slist_free_all)> headers(curl_slist_append(nullptr, "Accept: application/json"), curl_slist_free_all);
-    if (handle) {
-        auto* easy = handle.get();
-        curl_easy_setopt(easy, CURLOPT_URL, url.c_str());
-        network::ApplyToCurl(easy, url);
+    if (auto* easy = request.Handle()) {
         curl_easy_setopt(easy, CURLOPT_USERAGENT, agent.c_str());
         curl_easy_setopt(easy, CURLOPT_HTTPHEADER, headers.get());
         if (!cookies.empty()) curl_easy_setopt(easy, CURLOPT_COOKIE, cookies.c_str());
-        curl_easy_setopt(easy, CURLOPT_PROTOCOLS_STR, "http,https");
-        curl_easy_setopt(easy, CURLOPT_FOLLOWLOCATION, 0L);
-        curl_easy_setopt(easy, CURLOPT_SSLVERSION, static_cast<long>(CURL_SSLVERSION_TLSv1_2));
-        curl_easy_setopt(easy, CURLOPT_SSL_OPTIONS, CURLSSLOPT_NATIVE_CA);
-        curl_easy_setopt(easy, CURLOPT_SSL_CTX_FUNCTION, +[](CURL*, void* context, void*) {
-            Summit::enableWindowsRootUpdates(static_cast<ssl_ctx_st*>(context));
-            return CURLE_OK;
-        });
-        curl_easy_setopt(easy, CURLOPT_ACCEPT_ENCODING, "");
-        curl_easy_setopt(easy, CURLOPT_CONNECTTIMEOUT, 15L);
-        curl_easy_setopt(easy, CURLOPT_TIMEOUT, 30L);
-        curl_easy_setopt(easy, CURLOPT_WRITEDATA, &answer.body);
-        curl_easy_setopt(easy, CURLOPT_WRITEFUNCTION, +[](char* data, size_t size, size_t count, void* context) -> size_t {
+        request.Protocols("http,https", "https", 0);
+        request.TimeLimit(std::chrono::seconds(30));
+        request.Body(+[](char* data, size_t size, size_t count, void* context) -> size_t {
             auto& body = *static_cast<std::string*>(context);
             if (body.size() + size * count > kMostBytes) return 0;
             body.append(data, size * count);
             return size * count;
-        });
-        long status = 0;
-        if (curl_easy_perform(easy) == CURLE_OK) curl_easy_getinfo(easy, CURLINFO_RESPONSE_CODE, &status);
-        answer.status = int(status);
+        }, &answer.body);
+        curl_easy_setopt(easy, CURLOPT_ACCEPT_ENCODING, "");
+        curl_easy_setopt(easy, CURLOPT_CONNECTTIMEOUT, 15L);
+        if (request.Perform() == CURLE_OK) answer.status = int(request.Status());
     }
     sync::Erase(cookies);
     return answer;

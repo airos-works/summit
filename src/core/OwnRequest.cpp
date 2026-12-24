@@ -5,7 +5,10 @@
 #include <condition_variable>
 #include <mutex>
 #include <utility>
-#ifndef _WIN32
+#ifdef _WIN32
+#include "WindowsTrust.h"
+#include <windows.h>
+#else
 #include <unistd.h>
 #endif
 
@@ -15,6 +18,14 @@ std::mutex gLock;
 std::condition_variable gGiven;
 RequestWay gWay;
 std::function<void()> gRefused;
+
+#if defined(SUMMIT_LINUX_DESKTOP)
+bool OnMainThread() { return gettid() == getpid(); }
+#elif defined(_WIN32)
+// The one that starts the program.
+const DWORD gMainThread = GetCurrentThreadId();
+bool OnMainThread() { return GetCurrentThreadId() == gMainThread; }
+#endif
 
 // Whether the proxy said no to a name and password that it was sent.
 bool ProxyRefused(CURL* curl, long status, bool proxied)
@@ -41,11 +52,11 @@ bool ByTheHook(CURL* curl, const std::string& url, bool& proxied)
 RequestWay OwnWay()
 {
     std::unique_lock lock(gLock);
-#ifdef SUMMIT_LINUX_DESKTOP
+#if defined(SUMMIT_LINUX_DESKTOP) || defined(_WIN32)
     // A request at the start waits for the settings: failing, it would be
     // tried again only after half an hour or more.
     // Never the main thread, which gives them.
-    if (!gWay && gettid() != getpid()) gGiven.wait_for(lock, std::chrono::minutes(1), [] { return gWay != nullptr; });
+    if (!gWay && !OnMainThread()) gGiven.wait_for(lock, std::chrono::minutes(1), [] { return gWay != nullptr; });
     if (!gWay) return [](CURL*, const std::string&, bool&) { return false; };
 #endif
     return gWay ? gWay : ByTheHook;
@@ -109,6 +120,13 @@ OwnRequest::OwnRequest(std::string url, RequestWay way)
             break;
         }
     }
+#elif defined(_WIN32)
+    // Windows' trusted roots, and those it fetches when they are first needed.
+    curl_easy_setopt(curl, CURLOPT_SSL_OPTIONS, static_cast<long>(CURLSSLOPT_NATIVE_CA));
+    curl_easy_setopt(curl, CURLOPT_SSL_CTX_FUNCTION, +[](CURL*, void* context, void*) {
+        Summit::enableWindowsRootUpdates(static_cast<ssl_ctx_st*>(context));
+        return CURLE_OK;
+    });
 #endif
 }
 

@@ -14,7 +14,6 @@ NOT_YET = {
     'src/ui/AppNetwork.cpp', 'src/ui/BrowsingPreferences.cpp', 'src/ui/FeedService.cpp', 'src/ui/Location.cpp',
     'src/ui/PageTranslation.cpp', 'src/ui/SafeBrowsingService.cpp', 'src/ui/SessionRequest.cpp', 'src/ui/UpdateChecker.cpp',
     'src/ui/WebApps.cpp',
-    'windows/Blocker.cpp', 'windows/LiveFolders.cpp', 'windows/Translation.cpp', 'windows/Update.cpp',
 }
 MAKES = re.compile(r'\bcurl_easy_(?:init|duphandle)\s*\(|\bsoup_session_new\w*\s*\(|\bQNetworkAccessManager\s*[({]')
 failures = []
