@@ -144,9 +144,10 @@ std::string Response(int status, const std::string& type, const std::string& bod
 
 // A connection that ends without an answer although its client did not close
 // it: to the log, or nobody can tell why.
-void NoteDropped(const char* when, int error, int events)
+void NoteDropped(const char* when, int error, int events, long long waited)
 {
-    std::fprintf(stderr, "Summit MCP: connection lost while %s: %s (events 0x%x)\n", when, error ? ErrorText(error).c_str() : "no data", unsigned(events));
+    std::fprintf(stderr, "Summit MCP: connection lost while %s: %s (events 0x%x, after %lld ms)\n", when,
+        error ? ErrorText(error).c_str() : "no data", unsigned(events), waited);
 }
 
 bool SendAll(Socket socket, const std::string& data)
@@ -454,17 +455,22 @@ std::string HttpServer::Start()
                         pollfd waits[] { { connection, POLLIN, 0 }, { state->stop[0], POLLIN, 0 } };
                         // Stop() wakes it; an idle connection closes after kIdleMilliseconds.
                         int ready = 0;
+                        const auto since = std::chrono::steady_clock::now();
                         do ready = Poll(waits, 2, kIdleMilliseconds);
                         while (ready < 0 && Interrupted());
                         if (ready <= 0 || !state->running || !(waits[0].revents & (POLLIN | POLLHUP | POLLERR))) {
-                            if (ready && state->running) NoteDropped("waiting", ready < 0 ? LastError() : 0, waits[0].revents);
+                            const int error = ready < 0 ? LastError() : 0;
+                            const auto waited = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - since).count();
+                            // An idle one closes; long before its time it was no idle one.
+                            if (state->running && (ready || waited + 1000 < kIdleMilliseconds))
+                                NoteDropped("waiting", error, waits[0].revents, waited);
                             parsed = -1;
                             break;
                         }
                         char chunk[65536];
                         const auto got = recv(connection, chunk, sizeof(chunk), 0);
                         if (got < 0 && Interrupted()) continue; // a signal, not the end
-                        if (got < 0) NoteDropped("reading", LastError(), waits[0].revents);
+                        if (got < 0) NoteDropped("reading", LastError(), waits[0].revents, 0);
                         if (got <= 0) { parsed = -1; break; }
                         buffer.append(chunk, static_cast<size_t>(got));
                         parsed = ParseHttpRequest(buffer, request);
@@ -486,7 +492,10 @@ std::string HttpServer::Start()
                     const std::string answer = options.handler ? options.handler(request, keepAlive)
                         : RespondHttp(*server, options, request, keepAlive);
                     waiting->answered();
-                    if (!SendAll(connection, answer)) break;
+                    if (!SendAll(connection, answer)) {
+                        NoteDropped("answering", LastError(), 0, 0);
+                        break;
+                    }
                 }
                 Close(connection);
             }).detach();
