@@ -446,6 +446,7 @@ Owned<WKPageConfigurationRef> Application::configuration(bool privateMode, bool 
 
 Window* Application::open(bool privateMode, const WindowSession* session, bool torMode, bool compact)
 {
+    if (sessionWaits && !privateMode && !torMode && !compact) return openLastSession(session);
     // tor connects while the window opens.
     if (torMode) startTor();
     // Start the selected page's processes while Win32 creates the first
@@ -646,7 +647,33 @@ void Application::noteBlockerReady()
     if (!startup.directory.empty()) startup.record(startup.directory);
 }
 
-int Application::run(std::wstring_view argument)
+Window* Application::openLastSession(const WindowSession* beside)
+{
+    sessionWaits = false;
+    // Nothing saves the first of them in place of all.
+    restoring = true;
+    Window* last = nullptr;
+    for (auto& session : profile.windows) {
+        if (session.tabs.empty()) continue;
+        startWith(session, &session == &profile.windows.back());
+        if (auto* window = open(false, &session)) last = window;
+    }
+    restoring = false;
+    if (beside || !last) last = open(false, beside);
+    schedule();
+    return last;
+}
+
+Window* Application::openAsked(bool privateMode, const std::string& url)
+{
+    WindowSession session;
+    if (!url.empty()) session.tabs.push_back({ url });
+    auto* window = open(privateMode, url.empty() ? nullptr : &session);
+    if (window) SetForegroundWindow(window->hwnd);
+    return window;
+}
+
+int Application::run(const LaunchRequest& request)
 {
     WNDCLASSEXW type { sizeof(type) };
     type.hInstance = GetModuleHandleW(nullptr);
@@ -659,12 +686,17 @@ int Application::run(std::wstring_view argument)
     allowDarkMenus();
     clearLeftOver();
     restoring = true;
-    auto url = externalURL(argument);
+    auto url = externalURL(request.address);
+    const bool privateOnly = request.kind == Launch::PrivateWindow;
+    // The page of a window of its own opens there, after the others.
+    std::string asked;
+    if (request.kind != Launch::Ordinary) asked = std::exchange(url, {});
     // Select an incoming link before restoring views. Otherwise launching
     // from another app starts the old page and immediately hides it.
     WindowSession initial;
     WindowSession* last = &initial;
-    if (profile.restoreSession) {
+    if (privateOnly) sessionWaits = profile.restoreSession && std::ranges::any_of(profile.windows, [](const auto& session) { return !session.tabs.empty(); });
+    else if (profile.restoreSession) {
         for (auto& session : profile.windows) {
             if (session.tabs.empty()) continue;
             if (last != &initial) {
@@ -674,7 +706,10 @@ int Application::run(std::wstring_view argument)
             last = &session;
         }
     }
-    startWith(*last, true);
+    // Without windows of last time, the new window is the only one.
+    const bool another = request.kind == Launch::NewWindow && last != &initial;
+    if (request.kind == Launch::NewWindow && !another) url = std::exchange(asked, {});
+    if (!privateOnly) startWith(*last, true);
     // Where a rule or the setting sends it, once there is a window.
     std::string outside;
     if (!url.empty() && !profile.linkRouting.Empty()) outside = std::exchange(url, {});
@@ -699,13 +734,14 @@ int Application::run(std::wstring_view argument)
     pip = std::make_unique<PictureInPicture>(*this);
     translation = std::make_unique<Translation>(*this);
     live = std::make_unique<LiveFolders>(*this);
-    if (!open(false, last) && windows.empty()) throw std::runtime_error("Unable to open Summit.");
+    if (privateOnly ? !openAsked(true, asked) : !open(false, last) && windows.empty()) throw std::runtime_error("Unable to open Summit.");
     if (showing) SetForegroundWindow(showing);
     if (!outside.empty() && !routeOutside(outside)) openOutside(*windows.back(), outside);
     // The pages to open at every start load behind the shown one.
     if (!(profile.restoreSession && profile.startUnloaded))
         for (const auto& tab : windows.back()->tabs)
-            if (tab->unloaded() && std::ranges::find(profile.startPages, tab->record.url) != profile.startPages.end()) tab->load();
+            if (!privateOnly && tab->unloaded() && std::ranges::find(profile.startPages, tab->record.url) != profile.startPages.end()) tab->load();
+    if (another) openAsked(false, asked);
     startMemorySaver();
     applyBusyTabs();
     pictures = std::make_unique<PagePictures>();
@@ -721,6 +757,11 @@ int Application::run(std::wstring_view argument)
     schedule();
     mcp = std::make_unique<McpService>(*this);
     if (profile.mcpEnabled) mcp->apply();
+    // Not while the first page loads.
+    SetTimer(nullptr, 0, 5000, [](HWND, UINT, UINT_PTR id, DWORD) {
+        KillTimer(nullptr, id);
+        writeJumpList();
+    });
     updateTimer = SetTimer(nullptr, 0, UpdateCheckDelaySeconds(true) * 1000, [](HWND, UINT, UINT_PTR, DWORD) {
         if (application) application->check();
     });
@@ -781,8 +822,10 @@ static int launch(bool& again)
 {
     int count = 0;
     auto args = CommandLineToArgvW(GetCommandLineW(), &count);
-    std::wstring argument = count == 2 ? args[1] : L"";
-    LocalFree(args);
+    const auto request = launchRequest(count, args);
+    // The request points into it.
+    std::unique_ptr<wchar_t*, decltype(&LocalFree)> kept(args, LocalFree);
+    const std::wstring argument = request.kind == Launch::Ordinary ? request.address : L"";
     // Setup invokes the versioned executable directly. Check the loader
     // and a WebKit call before opening the profile, taking the instance
     // mutex or forwarding a launch to an older, still-running browser.
@@ -797,13 +840,13 @@ static int launch(bool& again)
             existing = FindWindowW(windowClass, nullptr);
             if (!existing) Sleep(30);
         }
-        return existing && forwardLaunch(existing, argument.c_str()) ? 0 : 1;
+        return existing && forwardLaunch(existing, request) ? 0 : 1;
     }
     std::unique_ptr<void, decltype(&CloseHandle)> inUse(
         CreateMutexW(nullptr, FALSE, L"Local\\SummitUsing-app-" SUMMIT_WVERSION), CloseHandle);
     if (!inUse) return 1;
     Application app;
-    const int status = app.run(argument);
+    const int status = app.run(request);
     again = app.startAgain;
     return status;
 }

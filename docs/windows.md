@@ -69,6 +69,11 @@ that directory. Quit Summit before uninstalling.
 * Opening a link from another Windows application sends it to the running
   browser. The launcher can do this without loading WebKit again. If the
   front window is private, the link opens in a regular window.
+* `Summit.exe --new-window` and `Summit.exe --private-window` open such a window,
+  with an address or an HTML file beside the option in it. The taskbar button's
+  menu has both. If Summit was closed, `--new-window` opens the tabs from last time
+  too; `--private-window` opens the private window alone, and the tabs from
+  last time open with the first regular window.
 * Ctrl+T opens a tab, Ctrl+W closes it and Ctrl+Shift+T reopens it. Turn
   on **Preferences → General → Restore tabs on startup** to remember windows between runs.
   Restored background tabs wait until you select them to create a WebKit view.

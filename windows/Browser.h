@@ -927,7 +927,13 @@ struct Application {
     // SUMMIT_STARTUP_TRACE: the first navigation's policy, and when it went ahead.
     void noteNavigation();
     void noteBlockerReady();
-    int run(std::wstring_view);
+    int run(const LaunchRequest&);
+    // A window a start asked for, with the page beside --private-window or --new-window.
+    Window* openAsked(bool privateMode, const std::string& url);
+    // Summit started with a private window only: the windows of last time are
+    // still saved and open before the first ordinary one (#981).
+    bool sessionWaits = false;
+    Window* openLastSession(const WindowSession* beside);
 };
 // MemorySaver.cpp: a process's own memory in bytes, 0: unknown.
 uint64_t processMemory(DWORD pid);
@@ -961,6 +967,9 @@ std::string builtIn(const wchar_t* name);
 // The built-in lists for links with tracking and redirectors (Commands.cpp).
 const linkprivacy::Rules& linkRules();
 // Startup.cpp: Summit in Windows' list of start-up apps.
+// What shortcuts and the person's start-up list start; it stays over updates.
+fs::path launcher();
+void writeJumpList();
 bool opensAtLogin();
 bool setOpenAtLogin(bool);
 }

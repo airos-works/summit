@@ -1233,19 +1233,23 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
     }
     case WM_COPYDATA: {
         auto data = reinterpret_cast<COPYDATASTRUCT*>(l);
-        if (!data || data->dwData != 1 || data->cbData > 65534 || data->cbData % 2 || !tab() || closing) return FALSE;
+        if (!data || !data->dwData || data->dwData > ULONG_PTR(Launch::PrivateWindow) || data->cbData > 65534 || data->cbData % 2 || !tab() || closing) return FALSE;
         std::string url;
         if (data->cbData) {
             url = externalURL({ static_cast<const wchar_t*>(data->lpData), data->cbData / sizeof(wchar_t) });
-            if (url.empty()) return FALSE;
-            if (app.routeOutside(url)) return TRUE;
+            if (url.empty() && data->dwData == ULONG_PTR(Launch::Ordinary)) return FALSE;
         }
+        if (data->dwData != ULONG_PTR(Launch::Ordinary)) return app.openAsked(data->dwData == ULONG_PTR(Launch::PrivateWindow), url) != nullptr;
+        if (!url.empty() && app.routeOutside(url)) return TRUE;
+        const auto before = app.windows.size();
         auto* target = privateMode || compact ? app.outsideWindow() : this;
         if (!target) return FALSE;
         if (IsIconic(target->hwnd)) ShowWindow(target->hwnd, SW_RESTORE);
         SetForegroundWindow(target->hwnd);
-        if (url.empty()) target->open();
-        else app.openOutside(*target, url);
+        // A window that came for this start is enough.
+        if (url.empty()) {
+            if (app.windows.size() == before) target->open();
+        } else app.openOutside(*target, url);
         return TRUE;
     }
     case refreshPage:

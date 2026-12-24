@@ -60,7 +60,7 @@ extern "C" __declspec(noreturn) void WINAPI SummitLaunch()
         if (HWND window = FindWindowW(windowClass, nullptr)) {
             int count = 0;
             if (auto args = CommandLineToArgvW(GetCommandLineW(), &count)) {
-                bool sent = forwardLaunch(window, count == 2 ? args[1] : L"");
+                bool sent = forwardLaunch(window, launchRequest(count, args));
                 LocalFree(args);
                 ExitProcess(sent ? 0 : 1);
             }

@@ -13,6 +13,7 @@ constexpr wchar_t runKey[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run
 // Where Settings and Task Manager note that the person turned one off.
 constexpr wchar_t approvedKey[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run";
 constexpr wchar_t runName[] = L"Summit";
+}
 
 // The launcher beside the versions Setup keeps, which stays over updates.
 fs::path launcher()
@@ -23,7 +24,6 @@ fs::path launcher()
     std::error_code error;
     if (folder.filename().wstring().starts_with(L"app-") && fs::exists(folder.parent_path() / L"Summit.exe", error)) return folder.parent_path() / L"Summit.exe";
     return here;
-}
 }
 
 bool opensAtLogin()
