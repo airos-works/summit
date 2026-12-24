@@ -329,6 +329,7 @@ void BrowserWindow::CloseTabsWithUndo(const std::vector<int64>& ids, const std::
 {
     if (ids.empty()) return;
     fBulkClose = { std::set<int64>(ids.begin(), ids.end()), {}, what, cleaned, false };
+    fBulkClose.selected = fSelected;
     fUndoGroups = fTabGroups;
     for (const auto id : ids) CloseTab(id);
 }
@@ -355,6 +356,7 @@ void BrowserWindow::BulkCloseSettled(int64 id)
     }
     const size_t count = done.closed.size();
     fUndoTabs = std::move(done.closed);
+    fUndoSelected = done.selected;
     fUndoIsChange = false;
     fUndoText = (count == 1 ? std::string("Closed 1 tab") : "Closed " + std::to_string(count) + " tabs") + done.what + ".";
     BMessage expire(kTabHygiene);
@@ -366,11 +368,18 @@ void BrowserWindow::BulkCloseSettled(int64 id)
 
 void BrowserWindow::UndoTabClose()
 {
-    // After Tidy Tabs: back to the strip before it (#723, #724).
-    if (std::exchange(fUndoIsChange, false)) {
+    // After Tidy Tabs: back to the strip before it (#723, #724). The same after
+    // closing tabs when that is still the last change, so that Redo closes them.
+    const auto* last = fTabChanges.NextUndo();
+    const bool closeIsLast = last && !fUndoTabs.empty() && std::all_of(fUndoTabs.begin(), fUndoTabs.end(), [&](const ClosedForUndo& closed) {
+        return std::any_of(last->tabs.begin(), last->tabs.end(), [&](const auto& entry) { return CurrentTabID(entry.id) == closed.id; })
+            && std::any_of(fClosedDetails.begin(), fClosedDetails.end(), [&](const ClosedForUndo& kept) { return kept.id == closed.id; });
+    });
+    if (std::exchange(fUndoIsChange, false) || closeIsLast) {
         StepTabChange(false);
         return;
     }
+    const int64 standIn = UnusedStandInTab();
     auto tabs = std::exchange(fUndoTabs, {});
     fUndoText.clear();
     fUndoRunner.reset();
@@ -384,6 +393,7 @@ void BrowserWindow::UndoTabClose()
     for (const auto& [id, group] : grouped) if (auto* tab = FindTabByID(id)) tab->group = group;
     RefreshNoticeBar();
     TabGroupsChanged();
+    CloseStandInTab(standIn, CurrentTabID(std::exchange(fUndoSelected, 0)));
 }
 
 void BrowserWindow::ScheduleTabCleanUp()

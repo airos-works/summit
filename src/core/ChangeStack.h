@@ -61,6 +61,8 @@ public:
     {
         if (!fRedo.empty()) fRedo.back().state.gone.assign(ids.begin(), ids.end());
     }
+    // The state the next Undo() gives, or null.
+    const State* NextUndo() const { return fUndo.empty() ? nullptr : &fUndo.back().state; }
     // The state the next Redo() gives, or null.
     const State* NextRedo() const { return fRedo.empty() ? nullptr : &fRedo.back().state; }
     // Forget This Site, Clear History, turning the feature off.

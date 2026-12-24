@@ -336,6 +336,32 @@ int64 BrowserWindow::ReopenForUndo(const ClosedForUndo& closed)
     return tab->id;
 }
 
+// The empty tab that was opened when the last one closed, unless something was
+// opened or typed in it; or 0. Asked before Undo brings tabs back: between the
+// tabs of a group it would belong to the group.
+int64 BrowserWindow::UnusedStandInTab() const
+{
+    const auto tab = std::find_if(fTabs.begin(), fTabs.end(), [&](const Tab& tab) { return tab.id == fStandInTab; });
+    if (!fStandInTab || tab == fTabs.end()) return 0;
+    const bool typed = tab->id == fSelected && fAddress->Text() != fAddressOfPage;
+    // Another page on its way there, or one that failed.
+    const bool another = tab->url != fStandInURL && (tab->loading || tab->errorView);
+    const bool used = typed || another || tab->back || tab->forward || tab->pinned || tab->group || TilingOf(tab->id)
+        || !tab->name.empty() || !tab->icon.empty();
+    return used ? 0 : tab->id;
+}
+
+// After Undo: that tab goes, and is not one of the closed tabs.
+void BrowserWindow::CloseStandInTab(int64 id, int64 select)
+{
+    fStandInTab = 0;
+    if (!FindTabByID(id) || fTabs.size() < 2) return;
+    if (id == fSelected && select && FindTabByID(select)) SelectTab(select);
+    fRedoneCloses.insert(id);
+    fForgottenCloses.insert(id);
+    CloseTab(id);
+}
+
 void BrowserWindow::StepTabChange(bool redo)
 {
     if (IsClosing()) return;
@@ -349,6 +375,7 @@ void BrowserWindow::StepTabChange(bool redo)
     const auto reopened = now.reopened = std::make_shared<std::vector<int64>>();
     const auto state = redo ? fTabChanges.Redo(std::move(now)) : fTabChanges.Undo(std::move(now));
     if (!state) return;
+    const int64 standIn = UnusedStandInTab();
     int64 select = 0;
     std::vector<int64> closing;
     {
@@ -401,7 +428,11 @@ void BrowserWindow::StepTabChange(bool redo)
         for (const auto& tab : fTabs) open.push_back(tab.id);
         std::vector<int64> moved;
         std::vector<Tab> strip;
-        const auto order = OrderAfterUndo(open, saved);
+        auto order = OrderAfterUndo(open, saved);
+        // The empty tab, used since: behind the tabs that are back, not
+        // between those of a group.
+        if (!standIn && !reopened->empty())
+            std::stable_partition(order.begin(), order.end(), [&](int64 id) { return id != fStandInTab; });
         for (size_t i = 0; i < order.size(); ++i) if (order[i] != open[i]) moved.push_back(order[i]);
         for (const int64 id : order)
             strip.push_back(std::move(*std::find_if(fTabs.begin(), fTabs.end(), [&](const Tab& tab) { return tab.id == id; })));
@@ -431,6 +462,7 @@ void BrowserWindow::StepTabChange(bool redo)
         else ApplyTiling();
         --fTabChangeDepth;
     }
+    if (!reopened->empty()) CloseStandInTab(standIn, select);
     for (const int64 id : closing) {
         fRedoneCloses.insert(id);
         CloseTab(id);

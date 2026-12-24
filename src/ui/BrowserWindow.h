@@ -1594,9 +1594,18 @@ private:
         bool noted = false;
         // Its closed tabs are one close of the 25 that are kept (#818).
         uint64_t batch = 0;
+        // The tab on show before the close.
+        int64 selected = 0;
     } fBulkClose;
+    // The empty tab put in place of the last one closed (#920). Undo closes
+    // it again unless it was used; select is the tab to show then.
+    int64 fStandInTab = 0;
+    std::string fStandInURL;
+    int64 UnusedStandInTab() const;
+    void CloseStandInTab(int64 id, int64 select);
     std::vector<ClosedForUndo> fUndoTabs;
     std::string fUndoText;
+    int64 fUndoSelected = 0;
     // The notice is about a change (Tidy Tabs), not closed tabs.
     bool fUndoIsChange = false;
     uint64 fUndoGeneration = 0;
@@ -1782,6 +1791,8 @@ private:
     std::map<int64, int64> fReopenedTabs;
     // Closed by Redo: no change of its own.
     std::set<int64> fRedoneCloses;
+    // Closed without a trace: not for Reopen Closed Tab.
+    std::set<int64> fForgottenCloses;
     StripState CaptureStrip() const;
     // Before a change of the user's: what names it in the menu ("Move Tab").
     void NoteTabChange(const char* what);

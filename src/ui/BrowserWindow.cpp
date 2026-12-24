@@ -4090,7 +4090,12 @@ void BrowserWindow::FinishCloseTab(int64 id)
         fOpenerReturn.Forget(id);
 #endif
         // An off-the-record visit's tab cannot be reopened (#345).
-        if (!fTabs[i].offTheRecord) {
+#if SUMMIT_MODERN_WEBKIT
+        const bool forgotten = fForgottenCloses.erase(id);
+#else
+        const bool forgotten = false;
+#endif
+        if (!fTabs[i].offTheRecord && !forgotten) {
 #if SUMMIT_MODERN_WEBKIT
             UpdateSessionState(fTabs[i]);
             fClosedTabs.push_back({{fTabs[i].url, fTabs[i].title}, fTabs[i].container, system_time(), id, i});
@@ -4140,7 +4145,13 @@ void BrowserWindow::FinishCloseTab(int64 id)
             if (!fClosingWindow && CountOpenWindows() > 1) PostMessage(B_QUIT_REQUESTED);
             else if (!fClosingWindow)
 #endif
+            {
                 CreateTab(fPrivate ? NewTabAddress() : HomeAddress());
+#if SUMMIT_MODERN_WEBKIT
+                fStandInTab = fTabs.empty() ? 0 : fTabs.back().id;
+                fStandInURL = fTabs.empty() ? "" : fTabs.back().url;
+#endif
+            }
         }
 #if SUMMIT_MODERN_WEBKIT
         else if (selected && nextTile && FindTabByID(nextTile)) SelectAfterRemoval(nextTile);
@@ -4381,6 +4392,12 @@ void BrowserWindow::StepAddress(bool redo)
 {
 #if SUMMIT_MODERN_WEBKIT
     if (fSiteSearch.Active() || !fOmniboxExtension.empty()) return;
+    // All tabs were just closed: the empty tab's address has the focus, and
+    // nothing to take back but that (#920).
+    if (!redo && !AddressCanUndo() && fTabChanges.CanUndo() && fSelected && UnusedStandInTab() == fSelected) {
+        StepTabChange(false);
+        return;
+    }
 #endif
     const auto text = redo ? fAddressUndo.Redo() : fAddressUndo.Undo();
     if (!text) return;

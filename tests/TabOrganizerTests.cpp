@@ -82,10 +82,12 @@ int main()
     // Undo and redo.
     ChangeStack<int> stack;
     Expect(!stack.Undo(9) && !stack.CanRedo(), "nothing to undo");
+    Expect(!stack.NextUndo(), "no next undo");
     stack.Changed(0, "Close Tab", 1000);
     stack.Changed(1, "Close Tab", 1050); // joins
     stack.Changed(2, "Pin Tab", 1300);
     Expect(stack.Size() == 2 && stack.UndoName() == "Pin Tab", "joined");
+    Expect(stack.NextUndo() && *stack.NextUndo() == 2, "the state the next undo gives");
     Expect(stack.Undo(3) == 2 && stack.UndoName() == "Close Tab" && stack.RedoName() == "Pin Tab", "undo");
     Expect(stack.Undo(2) == 0 && !stack.CanUndo(), "undo the joined change");
     Expect(stack.Redo(0) == 2 && stack.Redo(2) == 3 && !stack.CanRedo(), "redo");
