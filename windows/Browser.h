@@ -114,6 +114,7 @@ enum Command : unsigned {
     ViewSource = 327, // PageSource.cpp
     CopyHighlightLink = 328, ReadAloud = 329, // SmallCommands.cpp
     ShowTasks = 330, // TaskManager.cpp
+    ShowPageTweaks = 334, // PageTweaks.cpp
     CompactModeOn = 331, FocusModeOn = 332, // FocusMode.cpp
     LockPrivate = 333, // PrivateLock.cpp
     ExportBookmarksFile = 315, // ExportBookmarks.cpp
@@ -204,7 +205,7 @@ struct Tab {
     bool waitingForExtensions = false;
     bool failed = false;
     double progress = 0;
-    double zoom = 1;
+    double zoom = 1, textFactor = 1; // the text's: its site's Page Tweaks
     // What the page's place says after a failed load (LoadErrors.cpp), and
     // that it is loaded again once there is a network.
     std::wstring errorTitle, error, errorDetail;

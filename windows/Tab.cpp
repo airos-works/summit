@@ -1,4 +1,5 @@
 #include "Browser.h"
+#include "PageTweaks.h"
 #include "Bookmarks.h"
 #include "SiteWarnings.h"
 #include "SiteQuestions.h"
@@ -488,8 +489,9 @@ void Tab::setZoom(double value)
     if (!page) return;
     zoom = std::clamp(value, kMinimumZoom, kMaximumZoom);
     if (window.tab() == this) window.hideSearchButton();
-    if (window.app.profile.zoomTextOnly) WKPageSetPageAndTextZoomFactors(page, 1, zoom);
-    else WKPageSetPageAndTextZoomFactors(page, zoom, 1);
+    textFactor = tweakTextFactor(*this);
+    if (window.app.profile.zoomTextOnly) WKPageSetPageAndTextZoomFactors(page, 1, zoom * textFactor);
+    else WKPageSetPageAndTextZoomFactors(page, zoom, textFactor);
 }
 
 void Tab::changed()

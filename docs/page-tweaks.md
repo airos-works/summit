@@ -2,7 +2,8 @@
 
 A site's own look, chosen by the user and kept for that site: the
 paintbrush button after the address field (air/OS; next to Shields on GNOME
-and KDE) or **View › Page Tweaks…** opens a panel for the current site.
+and KDE) or **View › Page Tweaks…** (Windows: **Page › Page tweaks…** in the menu)
+opens a panel for the current site.
 The ideas come from Orion's Page Tweaks and Arc's Boosts; the code is
 Summit's own.
 
@@ -74,6 +75,8 @@ page's next load.
   gives the root plain black text and links plain link colours, which the
   page's own colours override.
 - air/OS: `src/ui/BrowserWindowPageTweaks.cpp` and `src/ui/PageTweaksPanel.cpp`.
+- Windows: `windows/PageTweaks.cpp`; the menu's Page part or the address field
+  opens the panel in a window of its own. The scripts run when a page arrives.
 - GNOME and KDE (`linux/common/Look.cpp`, `linux/*/BrowserWindowLook.cpp`):
   `WebKitUserStyleSheet` and `WebKitUserScript` with an allow list, in the
   page's world. The text size is the page's text zoom beside its page zoom

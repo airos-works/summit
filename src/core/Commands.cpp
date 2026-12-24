@@ -86,6 +86,7 @@ const std::vector<Command> kCommands {
     {"compact-mode", "Compact Mode", "hide toolbar, hide tabs, zen mode, auto-hide", "Mod+Option+S", 0},
     {"focus-mode", "Focus Mode", "distraction free, hide everything, frameless", "Mod+Shift+F", 0},
     {"task-manager", "Task Manager", "processes, memory, cpu, activity monitor", "", 0},
+    {"page-tweaks", "Page Tweaks", "site look, custom css, font, dark, sticky header, allow copy, boosts", "", kPage | kNotTor},
     {"lock-private-windows", "Lock Private Windows", "lock private", "", 0},
     {"preferences", "Preferences", "settings, options", "Mod+,", 0},
     // Preferences sections (settings search), with what is in them.

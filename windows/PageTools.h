@@ -78,10 +78,11 @@ private:
         PageKind kind;
         bool on[5] {}; // which scripts its pages get
         std::string channel; // of the stand-ins for page APIs
+        std::map<std::string, std::string> tweaked; // the sheets of Page Tweaks, by host
     };
     void update(Controller&, bool again = false);
     void standIns(const Controller&);
-    void sheets(const Controller&);
+    void sheets(Controller&);
     void applySheets(PageKind);
     void applyBackground(Tab&);
     darkpages::Verdicts& verdicts(PageKind);

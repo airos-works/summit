@@ -869,6 +869,7 @@ void Window::menu(unsigned kind)
             separator(page);
             add(page, DarkPages, L"&Dark pages", true, profile.darkPages.enabled);
             if (!privateMode) add(page, DarkPage, L"Dar&k page on this site", web && app.tools->darkPages(*tab()), web && app.tools->darkens(*tab()));
+            add(page, ShowPageTweaks, L"Page t&weaks…", web && !PageTweakHost(tab()->record.url).empty());
         }
         separator(page);
         add(page, CaptureVisible, L"Capture &visible page", web);

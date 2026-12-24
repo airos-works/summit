@@ -1,5 +1,6 @@
 #include "PageTools.h"
 #include "PageSource.h"
+#include "PageTweaks.h"
 #include "ReplaceBar.h"
 #include "GroupPanel.h"
 #include "MainThread.h"
@@ -42,8 +43,8 @@ const auto evaluateInFrame = engineCall<void (*)(WKPageRef, WKFrameInfoRef, WKSt
 
 Owned<WKStringRef> text(const char* value) { return adopt(WKStringCreateWithUTF8CString(value)); }
 
-// The dark style of Page Tweaks, for sites turned dark by hand.
-constexpr const char* kTweakWorld = "summit-dark-tweaks";
+// Page Tweaks: each site its own style sheet, so its own world.
+constexpr const char* kTweakWorld = "summit-page-tweaks-";
 enum Tool : size_t { Scrolling, Selecting, Darkening, Pictures, Colouring };
 }
 
@@ -107,7 +108,10 @@ void PageTools::install(WKUserContentControllerRef ref, PageKind kind)
     if (!again) {
         known = fControllers.insert(known, { ref, kind });
         known->channel = "c" + sync::Hex(sync::RandomBytes(16));
-    } else std::ranges::fill(known->on, false);
+    } else {
+        std::ranges::fill(known->on, false);
+        known->tweaked.clear();
+    }
     const auto page = StandInsForPages(false, true, true, known->channel).page;
     WKUserContentControllerAddUserScript(ref, adopt(WKUserScriptCreateWithSource(text(page.c_str()).get(), kWKInjectAtDocumentStart, false)).get());
     setWorldScript(ref, kPageWorld, "summitPip", {}, PictureInPicture::message);
@@ -199,6 +203,7 @@ void PageTools::committed(Tab& tab)
     fPictures.PageGone(uint64_t(tab.id));
     fFrames.erase(tab.id);
     applyBackground(tab);
+    pageTweaksArrived(tab);
     // The next page of a site mostly has the same; another site's has not.
     if (auto host = AddressHost(tab.record.url); host != tab.colorHost) {
         tab.colorHost = std::move(host);
@@ -216,6 +221,7 @@ void PageTools::gone(Tab& tab)
 {
     fPictures.PageGone(uint64_t(tab.id));
     fFrames.erase(tab.id);
+    pageTweaksGone(tab);
     if (tab.window.tab() == &tab) tab.window.hideSearchButton();
     // The last private page takes what was found out about its sites along.
     const auto kind = pageKind(tab);
@@ -465,7 +471,7 @@ bool PageTools::darkPages(const Tab& tab) const
     return on(Darkening, pageKind(tab));
 }
 
-void PageTools::sheets(const Controller& controller)
+void PageTools::sheets(Controller& controller)
 {
     if (!setSheet) return;
     const auto kind = controller.kind;
@@ -477,18 +483,21 @@ void PageTools::sheets(const Controller& controller)
         setSheet(controller.ref, text(world).get(), patterns.empty() ? nullptr : text(sheet.c_str()).get(), list.get());
     };
     set(darkpages::kWorldName, darkpages::StyleSheet(), active ? darkpages::Patterns(settings, verdicts(kind)) : std::vector<std::string>());
-    std::vector<std::string> byHand;
-    if (active && kind == PageKind::Ordinary)
+    std::map<std::string, std::string> tweaked;
+    if (kind != PageKind::Tor)
         for (const auto& [host, tweak] : fApp.profile.pageTweaks)
-            if (tweak.dark) byHand.push_back(PageTweakPatterns(host));
-    PageTweak dark;
-    dark.dark = true;
-    set(kTweakWorld, PageTweakStyleSheet(dark), byHand);
+            if (auto sheet = PageTweakStyleSheet(tweak); !sheet.empty()) tweaked.emplace(host, std::move(sheet));
+    for (const auto& [host, sheet] : controller.tweaked)
+        if (!tweaked.contains(host)) set((kTweakWorld + host).c_str(), {}, {});
+    for (const auto& [host, sheet] : tweaked)
+        if (const auto known = controller.tweaked.find(host); known == controller.tweaked.end() || known->second != sheet)
+            set((kTweakWorld + host).c_str(), sheet, { PageTweakPatterns(host) });
+    controller.tweaked = std::move(tweaked);
 }
 
 void PageTools::applySheets(PageKind kind)
 {
-    for (const auto& controller : fControllers)
+    for (auto& controller : fControllers)
         if (controller.kind == kind) sheets(controller);
 }
 

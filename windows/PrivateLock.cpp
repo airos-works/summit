@@ -1,6 +1,7 @@
 #include "Browser.h"
 #include "IdentityCheck.h"
 #include "MainThread.h"
+#include "PageTweaks.h"
 #include "PanelDialog.h"
 #include "PictureInPicture.h"
 #include "TabCards.h"
@@ -105,6 +106,7 @@ void Application::lockPrivateWindows()
         return;
     }
     stopReadingPrivate();
+    closePageTweaksOfPrivate();
     for (const auto& window : windows) {
         if (!window->privateMode || window->closing) continue;
         // Nothing plays on while nobody can see the window.
