@@ -745,7 +745,14 @@ certificate exceptions and bounce tracking protection.
   focused and accounts saved for its origin, a key appears at the end of the
   address field; choosing an account fills that form's frame only. Private
   windows fill but never save. Without a keyring (no Secret Service) nothing
-  is saved or offered. The offer also has **Never for This Site** (the
+  is saved or offered. In a field for a new password (marked
+  `autocomplete="new-password"`, or a password and its repetition) the same
+  key offers **Use a Strong Password** (#953, `src/core/PasswordSuggestion`):
+  20 characters, or what the site's `passwordrules`, `minlength` and
+  `maxlength` allow. It fills the field and its repetition and is saved
+  without a question when the form is sent; not in private windows, without a
+  keyring, or where saving is off. Preferences switches it off (**Suggest
+  strong passwords**). The offer also has **Never for This Site** (the
   profile's `passwordNever`, as air/OS's). Preferences › Privacy ›
   Passwords, as air/OS's Preferences › Browsing › Passwords: "Offer to save
   passwords", the saved accounts with Show Password and Remove, the sites

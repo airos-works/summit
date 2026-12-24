@@ -102,7 +102,8 @@
             fields: list.map((el, i) => ({
                 i, type: el.type, name: (el.name || '').slice(0, 100), id: (el.id || '').slice(0, 100),
                 ac: autocompleteOf(el), label: labelOf(el), ph: (el.placeholder || '').slice(0, 100),
-                max: el.maxLength > 0 ? el.maxLength : 0, value: el.value.slice(0, 1000), focused: el === focused,
+                max: el.maxLength > 0 ? el.maxLength : 0, min: el.minLength > 0 ? el.minLength : 0,
+                rules: el.type === 'password' ? (el.getAttribute('passwordrules') || '').slice(0, 500) : '', value: el.value.slice(0, 1000), focused: el === focused,
                 rect: rectOf(el),
             })),
         }).then(answer => fill(answer, gen), () => {});

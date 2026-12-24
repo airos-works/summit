@@ -3024,7 +3024,9 @@ void BrowserWindow::updateAddress(bool force)
 void BrowserWindow::updatePasswords()
 {
     Tab* tab = selectedTab();
-    const bool show = tab && !browser().passwords().accounts(*tab).empty();
+    const bool saved = tab && !browser().passwords().accounts(*tab).empty();
+    const bool show = saved || (tab && !browser().passwords().suggestion(*tab).empty());
+    m_passwords->setToolTip(saved ? QStringLiteral("Fill a Saved Password") : QStringLiteral("Use a Strong Password"));
     if (show == m_passwords->isVisible())
         return;
     m_passwords->setVisible(show);
@@ -3041,13 +3043,27 @@ void BrowserWindow::showPasswordMenu()
     if (!tab)
         return;
     const auto& accounts = browser().passwords().accounts(*tab);
-    if (accounts.empty())
+    const QString suggestion = qt(browser().passwords().suggestion(*tab));
+    if (accounts.empty() && suggestion.isEmpty())
         return;
     auto* menu = new QMenu(this);
     menu->setAttribute(Qt::WA_DeleteOnClose);
-    menu->addAction(QStringLiteral("Saved passwords for %1").arg(qt(browser().passwords().site(*tab))))->setEnabled(false);
-    menu->addSeparator();
     const uint64_t id = tab->id();
+    if (!suggestion.isEmpty()) {
+        // It goes to the field and its repetition, and is saved when the form
+        // is sent (#953).
+        connect(menu->addAction(QStringLiteral("Use a Strong Password")), &QAction::triggered, this, [this, id] {
+            if (Tab* tab = m_model->find(id))
+                browser().passwords().fillSuggestion(*tab);
+        });
+        menu->addAction(suggestion)->setEnabled(false);
+        if (!accounts.empty())
+            menu->addSeparator();
+    }
+    if (!accounts.empty()) {
+        menu->addAction(QStringLiteral("Saved passwords for %1").arg(qt(browser().passwords().site(*tab))))->setEnabled(false);
+        menu->addSeparator();
+    }
     for (const auto& user : accounts) {
         auto* item = menu->addAction(user.empty() ? QStringLiteral("(no user name)") : qt(user));
         connect(item, &QAction::triggered, this, [this, id, user] {

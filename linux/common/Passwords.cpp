@@ -11,6 +11,7 @@
 #include "core/NetworkSettings.h"
 #include "core/OwnRequest.h"
 #include "core/PasswordHealth.h"
+#include "core/PasswordSuggestion.h"
 
 #include <curl/curl.h>
 #include <fcntl.h>
@@ -224,6 +225,7 @@ void Passwords::focused(Tab& tab, const FocusMessage& focus)
     form.host = host;
     form.generation = focus.generation;
     std::vector<Field> fields;
+    int focusedField = -1;
     for (const auto& item : focus.fields) {
         if (!item.is_object())
             continue;
@@ -234,18 +236,33 @@ void Passwords::focused(Tab& tab, const FocusMessage& focus)
         // A private window's values are never kept (nothing is saved there),
         // nor an off-the-record tab's (#345).
         field.value = tab.unrecorded() ? std::string() : item.value("value", "");
+        field.name = item.value("name", "");
+        field.id = item.value("id", "");
+        field.rules = item.value("rules", "");
+        field.minLength = item.value("min", 0);
+        field.maxLength = item.value("max", 0);
+        if (item.value("focused", false))
+            focusedField = field.index;
         fields.push_back(std::move(field));
     }
     form.fields = std::move(fields);
-    if (sameForm || !focus.entered)
+    if (!sameForm) {
+        form.suggestion.clear();
+        form.taken = form.keyring = false;
+    }
+    const bool offerChanged = suggest(tab, form, focusedField);
+    if (sameForm || !focus.entered) {
+        if (offerChanged)
+            changed(tab);
         return;
+    }
     const bool hadAccounts = !form.accounts.empty();
     form.accounts.clear();
-    if (hadAccounts)
+    if (hadAccounts || offerChanged)
         changed(tab);
     const uint64_t tabId = tab.id();
     const std::string token = form.token, origin = form.origin;
-    LookUpFormLogins(origin, [this, tabId, token, origin](std::vector<FormLogin> logins, bool) {
+    LookUpFormLogins(origin, [this, tabId, token, origin](std::vector<FormLogin> logins, bool available) {
         for (auto& window : fBrowser.windows()) {
             Tab* tab = window->find(tabId);
             auto it = tab ? fForms.find(tab) : fForms.end();
@@ -254,10 +271,60 @@ void Passwords::focused(Tab& tab, const FocusMessage& focus)
             it->second.accounts.clear();
             for (auto& login : logins)
                 it->second.accounts.push_back(login.user);
-            if (!it->second.accounts.empty())
+            it->second.keyring = available;
+            if (!it->second.accounts.empty() || !it->second.newFields.empty())
                 changed(*tab);
         }
     });
+}
+
+bool Passwords::suggest(const Tab& tab, Form& form, int focusedField)
+{
+    const bool had = !form.newFields.empty();
+    form.newFields.clear();
+    const auto& profile = fBrowser.profile();
+    // Not where it could not be kept: the person would never see it again.
+    if (!tab.unrecorded() && profile.suggestPasswords && summit::SavePasswordsInForce(profile, false) && !profile.passwordNever.contains(form.origin)) {
+        std::vector<summit::passwords::FormField> fields;
+        for (const auto& field : form.fields)
+            fields.push_back({ field.index, field.type, field.autocomplete, field.name, field.id, field.rules, field.minLength, field.maxLength });
+        form.newFields = summit::passwords::NewPasswordFields(fields, focusedField);
+        // The same one in the field for the repetition.
+        if (!form.newFields.empty() && form.suggestion.empty())
+            form.suggestion = summit::passwords::SuggestPassword(fields, form.newFields);
+        if (form.suggestion.empty())
+            form.newFields.clear();
+    }
+    return had != !form.newFields.empty();
+}
+
+std::string Passwords::suggestion(const Tab& tab) const
+{
+    auto it = fForms.find(&tab);
+    return it == fForms.end() || !it->second.keyring || it->second.newFields.empty() ? std::string() : it->second.suggestion;
+}
+
+void Passwords::send(Form& form, const nlohmann::json& values)
+{
+    const std::string text = nlohmann::json { { "gen", form.generation }, { "fill", values } }.dump();
+    answer(form.pending, form.pendingValue, text.c_str());
+    webkit_script_message_reply_unref(form.pending);
+    g_object_unref(form.pendingValue);
+    form.pending = nullptr;
+    form.pendingValue = nullptr;
+}
+
+void Passwords::fillSuggestion(Tab& tab)
+{
+    auto it = fForms.find(&tab);
+    if (it == fForms.end() || !it->second.pending || it->second.newFields.empty())
+        return;
+    auto& form = it->second;
+    nlohmann::json values = nlohmann::json::object();
+    for (int index : form.newFields)
+        values[std::to_string(index)] = form.suggestion;
+    form.taken = true;
+    send(form, values);
 }
 
 void Passwords::submitted(Tab& tab)
@@ -282,6 +349,10 @@ void Passwords::submitted(Tab& tab)
         if (field.type == "password" && HasToken(field.autocomplete, "new-password") && !field.value.empty())
             password = field.value;
     }
+    // The suggested password was taken: it is the one, wherever it stands.
+    const bool taken = form.taken && std::any_of(form.fields.begin(), form.fields.end(), [&](const Field& field) { return field.value == form.suggestion; });
+    if (taken)
+        password = form.suggestion;
     if (password.empty())
         return;
     // Preferences' "Offer to save passwords" (or an extension's
@@ -291,7 +362,7 @@ void Passwords::submitted(Tab& tab)
         return;
     const uint64_t tabId = tab.id();
     const std::string origin = form.origin, host = form.host;
-    LookUpFormLogins(origin, [this, tabId, origin, host, user, password](std::vector<FormLogin> logins, bool available) {
+    LookUpFormLogins(origin, [this, tabId, origin, host, user, password, taken](std::vector<FormLogin> logins, bool available) {
         // Nowhere to keep it: no offer.
         if (!available)
             return;
@@ -306,6 +377,12 @@ void Passwords::submitted(Tab& tab)
                 }
                 update = true;
             }
+        }
+        // Nobody knows a suggested password by heart: it is saved without a
+        // question.
+        if (taken) {
+            SaveFormLogin(origin, { user, password });
+            return;
         }
         for (auto& window : fBrowser.windows()) {
             Tab* tab = window->find(tabId);
@@ -365,12 +442,7 @@ void Passwords::fill(Tab& tab, const std::string& user)
                 values[std::to_string(fields.user)] = login->user;
             if (fields.password >= 0)
                 values[std::to_string(fields.password)] = login->password;
-            const std::string text = nlohmann::json { { "gen", form.generation }, { "fill", values } }.dump();
-            answer(form.pending, form.pendingValue, text.c_str());
-            webkit_script_message_reply_unref(form.pending);
-            g_object_unref(form.pendingValue);
-            form.pending = nullptr;
-            form.pendingValue = nullptr;
+            send(form, values);
             return;
         }
     });

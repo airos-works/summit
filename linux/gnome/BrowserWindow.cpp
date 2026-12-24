@@ -3821,10 +3821,11 @@ void BrowserWindow::showAddressHost()
 void BrowserWindow::updatePasswords()
 {
     Tab* tab = selectedTab();
-    const bool show = tab && !browser().passwords().accounts(*tab).empty();
+    const bool saved = tab && !browser().passwords().accounts(*tab).empty();
+    const bool show = saved || (tab && !browser().passwords().suggestion(*tab).empty());
     gtk_entry_set_icon_from_icon_name(GTK_ENTRY(fAddress), GTK_ENTRY_ICON_SECONDARY, show ? "dialog-password-symbolic" : nullptr);
     if (show) {
-        gtk_entry_set_icon_tooltip_text(GTK_ENTRY(fAddress), GTK_ENTRY_ICON_SECONDARY, "Fill a Saved Password");
+        gtk_entry_set_icon_tooltip_text(GTK_ENTRY(fAddress), GTK_ENTRY_ICON_SECONDARY, saved ? "Fill a Saved Password" : "Use a Strong Password");
         gtk_entry_set_icon_activatable(GTK_ENTRY(fAddress), GTK_ENTRY_ICON_SECONDARY, TRUE);
     }
 }
@@ -3837,13 +3838,37 @@ void BrowserWindow::showPasswordMenu()
     if (!tab)
         return;
     const auto& accounts = browser().passwords().accounts(*tab);
-    if (accounts.empty())
+    const std::string suggestion = browser().passwords().suggestion(*tab);
+    if (accounts.empty() && suggestion.empty())
         return;
     auto* popover = gtk_popover_new();
     auto* box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
+    if (!suggestion.empty()) {
+        // It goes to the field and its repetition, and is saved when the
+        // form is sent (#953).
+        auto* text = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+        gtk_box_append(GTK_BOX(text), gtk_label_new("Use a Strong Password"));
+        auto* value = gtk_label_new(suggestion.c_str());
+        gtk_widget_add_css_class(value, "monospace");
+        gtk_widget_add_css_class(value, "dim-label");
+        gtk_box_append(GTK_BOX(text), value);
+        auto* button = gtk_button_new();
+        gtk_button_set_child(GTK_BUTTON(button), text);
+        gtk_button_set_has_frame(GTK_BUTTON(button), FALSE);
+        gtk_accessible_update_property(GTK_ACCESSIBLE(button), GTK_ACCESSIBLE_PROPERTY_LABEL, "Use a Strong Password", -1);
+        g_object_set_data(G_OBJECT(button), "summit-popover", popover);
+        g_object_set_data(G_OBJECT(button), kTabIdKey, GSIZE_TO_POINTER(tab->id()));
+        g_signal_connect(button, "clicked", G_CALLBACK(+[](GtkButton* button, BrowserWindow* self) {
+            if (Tab* tab = self->window().find(static_cast<uint64_t>(GPOINTER_TO_SIZE(g_object_get_data(G_OBJECT(button), kTabIdKey)))))
+                browser().passwords().fillSuggestion(*tab);
+            gtk_popover_popdown(GTK_POPOVER(g_object_get_data(G_OBJECT(button), "summit-popover")));
+        }), this);
+        gtk_box_append(GTK_BOX(box), button);
+    }
     auto* title = gtk_label_new(("Saved passwords for " + browser().passwords().site(*tab)).c_str());
     gtk_widget_add_css_class(title, "dim-label");
     gtk_widget_set_margin_bottom(title, 4);
+    gtk_widget_set_visible(title, !accounts.empty());
     gtk_box_append(GTK_BOX(box), title);
     for (const auto& user : accounts) {
         auto* button = gtk_button_new_with_label(user.empty() ? "(no user name)" : user.c_str());

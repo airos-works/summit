@@ -997,6 +997,7 @@ void AddPasswordsGroup(AdwPreferencesPage* page)
         "Saved in the desktop's keyring (GNOME Keyring, KWallet), encrypted and unlocked with your login. Private windows "
         "fill in but never save.");
     AddSwitch(ADW_PREFERENCES_GROUP(group), "Offer to save passwords", "After you sign in to a site.", &Profile::savePasswords);
+    AddSwitch(ADW_PREFERENCES_GROUP(group), "Suggest strong passwords", "At the key in the address field, when you make an account or change a password; saved when you send the form.", &Profile::suggestPasswords);
     auto* buttons = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
     gtk_widget_set_margin_top(buttons, 8);
     auto* importButton = gtk_button_new_with_mnemonic("_Import…");

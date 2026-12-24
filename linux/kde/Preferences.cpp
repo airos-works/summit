@@ -996,6 +996,14 @@ QGroupBox* passwordsGroup(QWidget* parent)
         Browser::shared().saveSoon();
     });
     layout->addWidget(offer);
+    auto* suggest = new QCheckBox(QStringLiteral("Suggest strong passwords for new accounts"), group);
+    suggest->setToolTip(QStringLiteral("At the key in the address field, when you make an account or change a password; saved when you send the form."));
+    suggest->setChecked(profile.suggestPasswords);
+    QObject::connect(suggest, &QCheckBox::toggled, group, [](bool on) {
+        Browser::shared().profile().suggestPasswords = on;
+        Browser::shared().saveSoon();
+    });
+    layout->addWidget(suggest);
     auto* tree = new QTreeWidget(group);
     tree->setObjectName(QStringLiteral("savedPasswords"));
     tree->setHeaderLabels({ QStringLiteral("Site"), QStringLiteral("Account") });

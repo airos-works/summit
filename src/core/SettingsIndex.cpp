@@ -121,6 +121,7 @@ const std::vector<Setting> kSettings {
         "Record where downloaded files came from (Tracker shows it; Summit asks before opening risky ones)"},
     {"save-passwords", "Offer to save passwords", "browsing", "password manager, sign-ins, logins, accounts", All4,
         "Offer to save passwords when you sign in", "", "", "", "autofill"},
+    {"suggest-passwords", "Suggest strong passwords", "browsing", "password generator, generate password, new password, sign up, register", L, "", "", "Suggest strong passwords for new accounts", "", "autofill"},
     {"saved-passwords", "Saved passwords", "browsing", "password list, sign-ins, logins, accounts, show password, passkeys", All4,
         "Show Password", "", "Show Password", "Saved sign-ins", "autofill"},
     {"import-passwords", "Import passwords", "browsing", "csv, move passwords", All4, "Import", "Import", "Import", "", "autofill"},

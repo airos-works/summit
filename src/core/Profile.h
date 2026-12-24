@@ -794,6 +794,9 @@ struct Profile {
     // Summit offers to save them, and sites it never offers for.
     bool savePasswords = true;
     std::set<std::string> passwordNever;
+    // Whether a field for a new password offers a strong one (#953,
+    // PasswordSuggestion.h). Synced, as savePasswords.
+    bool suggestPasswords = true;
     // AutoFill (#149): whether forms are filled from, and offer to save to,
     // the addresses here and the payment cards in the key store.
     bool autoFill = true;

@@ -936,6 +936,7 @@ Profile Profile::FromJSON(const json& j, std::string& error)
         if (auto cleaned = j.find("recentlyCleaned"); cleaned != j.end() && cleaned->is_array() && cleaned->size() <= kMaxRecentlyCleaned)
             profile.recentlyCleaned = Decode(*cleaned, kMaxRecentlyCleaned);
         if (auto save = j.find("savePasswords"); save != j.end() && save->is_boolean()) profile.savePasswords = *save;
+        if (auto suggest = j.find("suggestPasswords"); suggest != j.end() && suggest->is_boolean()) profile.suggestPasswords = *suggest;
         if (auto never = j.find("passwordNever"); never != j.end() && never->is_array() && never->size() <= 10000)
             for (const auto& origin : *never) if (origin.is_string()) profile.passwordNever.insert(origin.get<std::string>());
         if (auto fill = j.find("autoFill"); fill != j.end() && fill->is_boolean()) profile.autoFill = *fill;
@@ -2395,7 +2396,7 @@ std::string Profile::Serialize(uint64_t count) const
             {"sentTabs", {{"waiting", sentTabs}, {"done", doneSentTabs}}}, {"mouse", mouse::ToJson(mouse)}, {"memorySaver", memorySaver},
             {"recentlyCleaned", Encode(recentlyCleaned)},
             {"backgroundNotifications", backgroundNotifications},
-            {"savePasswords", savePasswords}, {"passwordNever", passwordNever}, {"spellChecking", spellChecking},
+            {"savePasswords", savePasswords}, {"suggestPasswords", suggestPasswords}, {"passwordNever", passwordNever}, {"spellChecking", spellChecking},
             {"preventCrossSiteTracking", preventCrossSiteTracking}, {"crossSiteCookieSites", crossSiteCookieSites},
             {"httpsFirst", httpsFirst}, {"httpsOnly", httpsOnly}, {"hardenedEverywhere", hardenedEverywhere}, {"hardenUnfamiliar", hardenUnfamiliar}, {"preloadPages", preloadPages}, {"deviceAccess", deviceAccess}, {"webrtcIPPolicy", webrtcIPPolicy}, {"vpnNetworkLock", vpnNetworkLock},
             {"contentBlocking", contentBlocking}, {"contentBlockingOff", contentBlockingOff},

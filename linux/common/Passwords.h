@@ -9,6 +9,7 @@
 // Summit asks before it saves a password, never in private windows.
 #pragma once
 
+#include <nlohmann/json.hpp>
 #include <wpe/webkit.h>
 
 #include <functional>
@@ -72,16 +73,33 @@ public:
     // The person picked an account: its password goes to the form.
     void fill(Tab&, const std::string& user);
 
+    // A strong password for the field for a new one that has the focus
+    // (#953, core/PasswordSuggestion), in the same menu; empty in sign-in
+    // forms and private windows, and where the password would not be kept.
+    std::string suggestion(const Tab&) const;
+    // The person takes it: it goes to the field and its repetition, and is
+    // saved when the form is sent.
+    void fillSuggestion(Tab&);
+
 private:
     struct Field {
         int index = 0;
         std::string type, autocomplete, value;
+        // For a new password: what the site says of it.
+        std::string name, id, rules;
+        int minLength = 0, maxLength = 0;
     };
     struct Form {
         std::string token, origin, host;
         int generation = 0;
         std::vector<Field> fields;
         std::vector<std::string> accounts;
+        // The fields for a new password while one has the focus, and the
+        // password offered for this form; taken: the person filled it in.
+        std::vector<int> newFields;
+        std::string suggestion;
+        bool taken = false;
+        bool keyring = false; // there is one to keep it in
         // The frame's message about the form, which a fill answers.
         WebKitScriptMessageReply* pending = nullptr;
         JSCValue* pendingValue = nullptr;
@@ -91,6 +109,9 @@ private:
     Tab* tabFor(WebKitUserContentManager*) const;
     void focused(Tab&, const FocusMessage&);
     void submitted(Tab&);
+    // Whether something about the offer changed.
+    bool suggest(const Tab&, Form&, int focusedField);
+    static void send(Form&, const nlohmann::json& values);
     static void answer(WebKitScriptMessageReply*, JSCValue*, const char* text);
     void dropPending(Form&);
     void changed(Tab&);
