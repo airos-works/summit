@@ -1075,6 +1075,7 @@ class Browser private constructor(private val appContext: Context) {
       if (tab === visible) selected = null
       notifications.closeFor(tab.id)
       Uploads.release(appContext, tab.id)
+      questionsWithout(tab)
     }
     if (tabs.size == before.size) return
 
@@ -1102,6 +1103,8 @@ class Browser private constructor(private val appContext: Context) {
       showBarMessage(message)
       undoMessage = message
     } else if (undoable || recorded.isNotEmpty()) forgetClosedTabs()
+    if (tabs.none { it.tor }) multipleDownloadSites.removeAll { it.startsWith("tor ") }
+    if (tabs.none { it.private && !it.tor }) multipleDownloadSites.removeAll { it.startsWith("private ") }
     if (tabs.none { it.private }) {
       privateLocked = false
       siteSound.endPrivate()
@@ -2327,8 +2330,12 @@ class Browser private constructor(private val appContext: Context) {
     tab.page?.downloadUrl(item.url) ?: navigateResolved(tab, item.url)
   }
 
-  /** A question with two answers for the person (repeated downloads, risky files), one at a time. */
-  class Question(val title: String, val text: String, val yes: String, val no: String, val answer: (Boolean) -> Unit)
+  /**
+   * A question with two answers for the person (repeated downloads, risky files), one at a time. [closed]: a tab
+   * closed; true when no one is left who wants the answer, and the question goes.
+   */
+  class Question(val title: String, val text: String, val yes: String, val no: String, val closed: ((Tab) -> Boolean)? = null,
+    val answer: (Boolean) -> Unit)
 
   var question by mutableStateOf<Question?>(null)
     private set
@@ -2338,6 +2345,12 @@ class Browser private constructor(private val appContext: Context) {
     if (question == null) question = next else questions.addLast(next)
   }
 
+  /** The questions that a closed tab's pages asked go with it. */
+  private fun questionsWithout(tab: Tab) {
+    questions.removeAll { it.closed?.invoke(tab) == true }
+    if (question?.closed?.invoke(tab) == true) question = questions.removeFirstOrNull()
+  }
+
   /** The interface answered [question]. */
   fun answerQuestion(yes: Boolean) {
     val current = question ?: return
@@ -2345,7 +2358,8 @@ class Browser private constructor(private val appContext: Context) {
     current.answer(yes)
   }
 
-  // Sites allowed to download several files by themselves, until Summit quits, and the downloads waiting for an answer.
+  // Sites allowed to download several files by themselves, until Summit quits, and the downloads waiting for an answer:
+  // private and Tor tabs have answers of their own.
   private val multipleDownloadSites = HashSet<String>()
   private val heldDownloads = HashMap<String, MutableList<Pair<Tab, WPEDownload>>>()
 
@@ -2370,14 +2384,19 @@ class Browser private constructor(private val appContext: Context) {
         tab.autoDownloads = 0
       }
       tab.autoDownloads++
-      if (tab.autoDownloads > 1 && site !in multipleDownloadSites) {
-        val held = heldDownloads.getOrPut(site) { mutableListOf() }
+      val asked = (if (tab.tor) "tor " else if (tab.private) "private " else "") + site
+      if (tab.autoDownloads > 1 && asked !in multipleDownloadSites) {
+        val held = heldDownloads.getOrPut(asked) { mutableListOf() }
         held += tab to download
         Log.i(TAG, "download held: $site wants to download multiple files")
         if (held.size == 1) ask(Question("$site wants to download multiple files",
-          "It started another download by itself, without a tap.", "Allow", "Block") { allow ->
-          val waiting = heldDownloads.remove(site).orEmpty()
-          if (allow) multipleDownloadSites += site
+          "It started another download by itself, without a tap.", "Allow", "Block", closed = { gone ->
+          held.filter { it.first === gone }.forEach { it.second.cancel() }
+          held.removeAll { it.first === gone }
+          held.isEmpty().also { if (it) heldDownloads.remove(asked) }
+        }) { allow ->
+          val waiting = heldDownloads.remove(asked).orEmpty()
+          if (allow) multipleDownloadSites += asked
           for ((owner, item) in waiting) {
             if (allow) downloads.start(item, owner.private, owner.tor, owner.url) else item.cancel()
           }
