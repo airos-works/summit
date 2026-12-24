@@ -1620,7 +1620,14 @@ public:
     // (a link of another program, --new-window): the last session's windows,
     // when Preferences reopen them and no normal window is open. Without this
     // the new window would become the session and those tabs be lost (#978).
-    void openLastSessionFirst();
+    // True when they opened.
+    bool openLastSessionFirst();
+    // As that, for a new window asked for while only private windows or web
+    // apps' are open: not when this run had normal windows already (they were
+    // closed on purpose and are in Recently Closed).
+    bool openWaitingSession() { return !fSessionTaken && openLastSessionFirst(); }
+    // A new normal window, after the waiting session's; null without one.
+    Window* newNormalWindow();
     bool safeMode() const { return fSafeMode; }
     // What Safe Mode still keeps off, with a button for each ("Restore Last
     // Session", "Turn Extensions Back On"), in window's notice bar.
@@ -2465,6 +2472,8 @@ private:
     bool routeToContainer(Tab&, const std::string& url, bool redirect, bool formSubmission, bool userStarted);
     bool routedNavigation(Tab&, bool userStarted, bool redirect);
     bool fSafeMode = false, fSafeModeTaken = false, fKeepSavedSession = false;
+    // The saved session is this run's: its windows opened, or others were saved.
+    bool fSessionTaken = false;
     // The windows' tabs changed (extensions learn of it soon).
     void tabsChanged();
     // The keys held with a click (Control, Shift, Alt and Meta of its

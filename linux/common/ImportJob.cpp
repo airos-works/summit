@@ -294,7 +294,7 @@ void ImportJob::openWindows()
     auto& browser = Browser::shared();
     size_t opened = 0, windows = 0;
     for (const auto& from : fImported->windows) {
-        auto* window = !from.tabs.empty() && browser.windowFactory ? browser.windowFactory(false) : nullptr;
+        auto* window = from.tabs.empty() ? nullptr : browser.newNormalWindow();
         if (!window)
             continue;
         ++windows;

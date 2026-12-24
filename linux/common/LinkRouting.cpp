@@ -131,7 +131,7 @@ bool Browser::openRouted(const std::string& url, const routing::Decision& decisi
     case routing::Target::PrivateWindow:
         return false; // above
     case routing::Target::Window:
-        window = windowFactory ? windowFactory(false) : nullptr;
+        window = newNormalWindow();
         break;
     case routing::Target::Tab:
         // Where a followed link would load is right already.
@@ -297,7 +297,7 @@ Window& Window::tabHome()
             && (!home || (window->selected() && (!home->selected() || window->selected()->fSelectionOrder > home->selected()->fSelectionOrder))))
             home = window.get();
     if (!home && !fTor && fBrowser->windowFactory)
-        home = fBrowser->windowFactory(fPrivate);
+        home = fPrivate ? fBrowser->windowFactory(true) : fBrowser->newNormalWindow();
     return home ? *home : *this;
 }
 

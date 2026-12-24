@@ -154,6 +154,8 @@ void openWebApp(const std::string& id)
             open->delegate()->presentWindow();
         return;
     }
+    if (!Browser::shared().profile().FindWebApp(id))
+        Browser::shared().openWaitingSession(); // (the notice below is in a normal window)
     auto* window = new BrowserWindow(false);
     if (!Browser::shared().makeWebApp(window->window(), id)) {
         window->window().newTab();
@@ -706,7 +708,10 @@ int main(int argc, char** argv)
     for (const char* name : { "new-window", "new-private-window" }) {
         auto* action = g_simple_action_new(name, nullptr);
         g_signal_connect(action, "activate", G_CALLBACK(+[](GSimpleAction* action, GVariant*, gpointer) {
-            newWindow(!strcmp(g_action_get_name(G_ACTION(action)), "new-private-window"));
+            const bool isPrivate = !strcmp(g_action_get_name(G_ACTION(action)), "new-private-window");
+            if (!isPrivate)
+                Browser::shared().openWaitingSession(); // (#978)
+            newWindow(isPrivate);
         }), nullptr);
         g_action_map_add_action(G_ACTION_MAP(application), G_ACTION(action));
         g_object_unref(action);
@@ -903,7 +908,7 @@ int main(int argc, char** argv)
             // (for notifications), the windows as a start opens them.
             if (gBackground || !activeWindow())
                 openFirstWindows();
-            else
+            else if (!Browser::shared().openWaitingSession()) // (#978: only an app's or private windows)
                 newWindow(false);
         }), nullptr);
         g_signal_connect(application, "open", G_CALLBACK(+[](GApplication*, GFile** files, int count, const char*, gpointer) {

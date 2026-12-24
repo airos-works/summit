@@ -118,6 +118,8 @@ void OpenWebApp(GApplication* application, const std::string& id)
             open->delegate()->presentWindow();
         return;
     }
+    if (!Browser::shared().profile().FindWebApp(id))
+        Browser::shared().openWaitingSession(); // (the notice below is in a normal window)
     auto* window = BrowserWindow::create(ADW_APPLICATION(application), false);
     if (!Browser::shared().makeWebApp(window->window(), id)) {
         window->window().newTab("");
@@ -271,7 +273,10 @@ void Startup(GApplication* application, gpointer)
         void (*run)(GApplication*);
     };
     static const AppAction actions[] = {
-        { "new-window", [](GApplication* app) { NewWindow(app, false); } },
+        { "new-window", [](GApplication* app) {
+            Browser::shared().openWaitingSession(); // (only an app's or private window is open, #978)
+            NewWindow(app, false);
+        } },
         { "new-private-window", [](GApplication* app) { NewWindow(app, true); } },
         { "new-tor-window", [](GApplication* app) { NewWindow(app, true, nullptr, true); } },
         { "quit", [](GApplication* app) {
@@ -491,8 +496,11 @@ void Activate(GApplication* application, gpointer)
     }
     if (auto* window = ActiveWindow(GTK_APPLICATION(application))) {
         // Launched again: a new window, as other browsers do.
+        // While only an app's or private windows are open, the last session's
+        // as an ordinary start opens them (#978).
         (void)window;
-        NewWindow(application, false);
+        if (!Browser::shared().openWaitingSession())
+            NewWindow(application, false);
         return;
     }
     static bool awaitingFirstWindow = false;

@@ -1266,7 +1266,7 @@ void McpService::registerTools()
                 throw ToolError("Private windows are left to the person (Preferences › Developer › also in private windows).");
             return ToolResult::Data(Sync([&browser, url, isPrivate, tor] {
                 Window* window = tor ? (browser.torWindowFactory ? browser.torWindowFactory() : nullptr)
-                                     : browser.windowFactory ? browser.windowFactory(isPrivate) : nullptr;
+                                     : !isPrivate ? browser.newNormalWindow() : browser.windowFactory ? browser.windowFactory(true) : nullptr;
                 if (!window)
                     throw ToolError("Could not open a window.");
                 Tab& tab = window->tabs().empty() ? window->newTab({}) : *window->tabs().front();

@@ -3197,7 +3197,7 @@ std::string Browser::openProfile(const std::string& id, const std::string& url, 
 {
     if (id == sProfileID) {
         if (windowFactory) {
-            if (Window* window = windowFactory(false); window && window->delegate())
+            if (Window* window = newNormalWindow(); window && window->delegate())
                 window->delegate()->presentWindow();
         }
         return {};
@@ -3389,6 +3389,7 @@ void Browser::saveSession()
         windows.push_back(std::move(session));
     }
     fProfile.windows = std::move(windows);
+    fSessionTaken = true;
     saveProfile();
 }
 
@@ -5258,7 +5259,7 @@ std::optional<ClosedSession> Browser::takeClosed(uint64_t id)
 std::vector<Tab*> Browser::reopen(const ClosedSession& session, Window* window)
 {
     if (session.window) {
-        Window* made = windowFactory ? windowFactory(false) : nullptr;
+        Window* made = newNormalWindow();
         if (!made)
             return { };
         std::vector<Tab*> tabs;
@@ -5280,8 +5281,8 @@ std::vector<Tab*> Browser::reopen(const ClosedSession& session, Window* window)
                 window = candidate.get();
         }
     }
-    if (!window && windowFactory)
-        window = windowFactory(false);
+    if (!window)
+        window = newNormalWindow();
     if (!window || session.tabs.empty())
         return { };
     Tab& tab = openTab(*window, session.tabs.front().url, true, 0, closedContainer(session.id), session.tabs.front().sessionState);
@@ -8795,7 +8796,7 @@ WebKitWebView* Browser::openWindowForServiceWorker(WebKitNetworkSession* session
             target = it->get();
     }
     if (!target && browser.windowFactory)
-        target = browser.windowFactory(false);
+        target = browser.newNormalWindow();
     if (!target)
         return nullptr;
     Tab& tab = browser.openTab(*target, url, true, 0, container);

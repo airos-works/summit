@@ -1832,6 +1832,7 @@ void BrowserWindow::buildMenus()
         containersChanged();
     }
     add(file, QStringLiteral("&New Window"), { QKeySequence(Qt::CTRL | Qt::Key_N) }, [] {
+        Browser::shared().openWaitingSession(); // (only an app's or private windows are open, #978)
         auto* window = new BrowserWindow(false);
         window->window().newTab();
         window->show();
@@ -5532,6 +5533,8 @@ void BrowserWindow::chooseFile(const std::string& title, bool save, const std::s
 
 void BrowserWindow::openInNewWindow(const QString& url)
 {
+    if (!m_model->isPrivate())
+        Browser::shared().openWaitingSession();
     auto* window = new BrowserWindow(m_model->isPrivate(), m_model->isTor());
     window->window().newTab(url.toStdString());
     window->show();

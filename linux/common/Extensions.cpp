@@ -2871,7 +2871,7 @@ void Extensions::browserCommand(const json& fields)
         if (!window)
             window = currentWindow();
         if (!window && fBrowser.windowFactory)
-            window = fBrowser.windowFactory(false);
+            window = fBrowser.newNormalWindow();
         if (!window) {
             respond("B_ERROR", { }, "There is no browser window.");
             return;
@@ -3108,7 +3108,7 @@ void Extensions::browserCommand(const json& fields)
         }
         Window* window = tab ? &tab->window() : currentWindow();
         if (search.disposition == "NEW_WINDOW" && fBrowser.windowFactory) {
-            if (Window* made = fBrowser.windowFactory(false))
+            if (Window* made = fBrowser.newNormalWindow())
                 fBrowser.openTab(*made, search.url, true);
         } else if (search.disposition == "NEW_TAB" && window)
             fBrowser.openTab(*window, search.url, true);

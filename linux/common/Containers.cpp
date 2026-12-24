@@ -674,16 +674,29 @@ bool Browser::takeSafeModeStart()
     return true;
 }
 
-void Browser::openLastSessionFirst()
+bool Browser::openLastSessionFirst()
 {
     // Safe Mode keeps the session until it is asked for.
     if (fAutomation || fKeepSavedSession || !sessionWindowsOpener)
-        return;
+        return false;
     // The windows saveSession() saves.
-    if (std::any_of(fWindows.begin(), fWindows.end(), [](auto& w) { return !w->isPrivate() && w->webApp().empty() && !w->fSmall; }))
-        return;
-    if (const auto session = savedSession(); !session.empty())
-        sessionWindowsOpener(session);
+    auto anyNormal = [this] {
+        return std::any_of(fWindows.begin(), fWindows.end(), [](auto& w) { return !w->isPrivate() && w->webApp().empty() && !w->fSmall; });
+    };
+    if (anyNormal())
+        return false;
+    const auto session = savedSession();
+    if (session.empty())
+        return false;
+    fSessionTaken = true;
+    sessionWindowsOpener(session);
+    return anyNormal();
+}
+
+Window* Browser::newNormalWindow()
+{
+    openWaitingSession();
+    return windowFactory ? windowFactory(false) : nullptr;
 }
 
 void Browser::savedSessionOpened()

@@ -77,7 +77,7 @@ void Browser::takeSentTabs()
     desktopNotification(sync::ArrivalText(fProfile.sentTabs), {}, "Open", [this] {
         if (fProfile.sentTabs.empty())
             return;
-        Window* window = windowFactory ? windowFactory(false) : nullptr;
+        Window* window = newNormalWindow();
         if (openSentTabs(window) && window->delegate())
             window->delegate()->presentWindow();
     });

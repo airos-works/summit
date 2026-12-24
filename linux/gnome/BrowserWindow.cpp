@@ -2282,6 +2282,8 @@ void BrowserWindow::installActions()
                 browser().newTorConnection(*tab);
         } },
         { "open-new-window", [](BrowserWindow* self, GVariant* parameter) {
+            if (!self->fModel->isPrivate())
+                browser().openWaitingSession(); // (from an app's window, #978)
             auto* application = ADW_APPLICATION(gtk_window_get_application(GTK_WINDOW(self->fWindow)));
             auto* window = BrowserWindow::create(application, self->fModel->isPrivate(), self->fModel->isTor());
             window->window().newTab(g_variant_get_string(parameter, nullptr));
