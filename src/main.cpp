@@ -5722,11 +5722,11 @@ private:
                 });
             }
         if (auto pending = fMcpApprovals.find(session); pending != fMcpApprovals.end()) {
-            summit::McpReply(pending->second.get(), {{"allowed", allowed}});
+            for (const auto& request : pending->second) summit::McpReply(request.get(), {{"allowed", allowed}});
             fMcpApprovals.erase(pending);
         }
     }
-    std::map<std::string, std::unique_ptr<BMessage>> fMcpApprovals;
+    std::map<std::string, std::vector<std::unique_ptr<BMessage>>> fMcpApprovals;
     static constexpr uint32 kMcpExpireSessions = 'mcex';
     std::unique_ptr<BMessageRunner> fMcpExpiry;
     // The MCP server's questions for the application thread (McpService.h).
@@ -5739,11 +5739,13 @@ private:
             // A new MCP client (#648): asked in a window; the answer comes as
             // kMcpApprovalAnswer and replies to this request.
             const std::string session = request.value("session", "");
-            if (session.empty() || fMcpApprovals.size() >= 8) {
+            if (session.empty() || fMcpApprovals.size() >= 8 || summit::McpWaiting::Gone(session)) {
                 summit::McpReply(message, {{"allowed", false}});
                 return;
             }
-            fMcpApprovals[session].reset(DetachCurrentMessage());
+            auto& waiting = fMcpApprovals[session];
+            waiting.emplace_back(DetachCurrentMessage());
+            if (waiting.size() > 1) return; // asked already
             (new summit::McpApprovalWindow(session, request.value("client", ""), request.value("address", ""), BMessenger(this)))->Show();
             return;
         }

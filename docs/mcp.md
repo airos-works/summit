@@ -85,7 +85,9 @@ test profiles and existing setups keep working) shows, at a new client's
 from this address, new sessions included) and **Always Allow** (kept in the
 profile as `mcp.approvedClients`, "name@address"; **Forget Allowed Clients**
 empties it). Clients from another computer are asked whatever the setting
-(unless always allowed). Denied or unanswered (2 minutes): 403. Requests
+(unless always allowed). Denied or unanswered (2 minutes): 403. The
+question closes within a second when the client ends its connection, and an
+answer after that allows nothing and is not remembered (#838). Requests
 without a session are still answered from this computer, for older
 clients; from another computer they must initialize first when asking is on.
 A copy started with its token in `SUMMIT_MCP_TOKEN` (a test script drives
