@@ -5599,15 +5599,16 @@ bool BrowserWindow::showContextMenu(ContextMenuInfo& info)
         if (link)
             menu->addSeparator();
         // As air/OS's: Save … As… asks where; the download goes to Downloads.
-        if (!address.startsWith(QLatin1String("blob:")))
+        // Streamed media has a blob: address without data.
+        if (!save.isEmpty() || !address.startsWith(QLatin1String("blob:")))
             menu->addAction(saveAs, this, [this, url] {
                 if (auto* tab = selectedTab())
                     browser().saveLinkAs(*tab, url);
             });
         if (!save.isEmpty())
-            menu->addAction(save, this, [view, address] {
-                browser().noteUserGesture();
-                webkit_web_view_download_uri(view, address.toUtf8().constData());
+            menu->addAction(save, this, [this, url] {
+                if (auto* tab = selectedTab())
+                    browser().downloadAddress(*tab, url);
             });
         if (link)
             menu->addSeparator();

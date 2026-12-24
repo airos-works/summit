@@ -1995,6 +1995,9 @@ public:
     // where to save it (the window's save dialog, the address's file name
     // suggested), then a download that goes there.
     void saveLinkAs(Tab&, const std::string& url);
+    // Download Image and Download Linked File: to the downloads folder, or
+    // where the person says.
+    void downloadAddress(Tab&, const std::string& url, bool ask = false);
     // Open Link in New Private Window (as air/OS's).
     Window* openInPrivateWindow(const std::string& url);
     Window* openInPrivateWindow(const std::vector<std::string>& urls); // one window, the first in front
@@ -2348,6 +2351,9 @@ private:
     // Save As destinations (saveLinkAs) by address, taken by the download's
     // decide-destination.
     std::map<std::string, std::string> fSaveAsTargets;
+    // Parts of a page (data: and blob:) about to be downloaded; true: ask where.
+    std::map<std::string, bool> fPagePartDownloads;
+    void askWhereToSave(WebKitDownload*, const std::filesystem::path& suggested);
     std::set<std::string> fOtrHosts, fOtrVisitedNormally;
     std::vector<std::weak_ptr<OffTheRecordVisit>> fOtrVisits;
     // Certificates given to the engine this run, by session (normal,

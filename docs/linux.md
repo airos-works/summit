@@ -2668,6 +2668,13 @@ complete one. Over HTTP/2 this needs Summit's libsoup
 (`tools/android/cerbero-recipes/libsoup/0008-http2-broken-body-error.patch`):
 without it a broken answer never ended, for pages and `fetch()` as well.
 
+Save Image As… and its likes ask for the place first and load the file then. A
+picture that is part of its page (a `data:` or `blob:` address) has no name of
+its own, so the download begins first and the question comes with a name from
+the picture's type (`Browser::askWhereToSave`, #963); it is in the list once a
+place is chosen. A page may give the data of a `blob:` picture back while it
+still shows the picture: then a notice says that it cannot be saved.
+
 Show in Folder (#840, `linux/common/ShowInFolder.cpp`) asks the file manager
 (`org.freedesktop.FileManager1`) to select the file, then the desktop portal
 (`OpenURI.OpenDirectory`), then opens the folder with the desktop's program for

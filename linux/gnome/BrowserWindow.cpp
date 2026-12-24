@@ -2291,10 +2291,8 @@ void BrowserWindow::installActions()
             gdk_clipboard_set_text(gtk_widget_get_clipboard(self->fWindow), g_variant_get_string(parameter, nullptr));
         }, "s" },
         { "download", [](BrowserWindow* self, GVariant* parameter) {
-            if (auto* tab = self->selectedTab(); tab && tab->view()) {
-                browser().noteUserGesture();
-                webkit_web_view_download_uri(tab->view(), g_variant_get_string(parameter, nullptr));
-            }
+            if (auto* tab = self->selectedTab())
+                browser().downloadAddress(*tab, g_variant_get_string(parameter, nullptr));
         }, "s" },
         { "lock-private-windows", [](BrowserWindow*, GVariant*) { browser().lockPrivateWindows(); } },
         { "save-link-as", [](BrowserWindow* self, GVariant* parameter) {

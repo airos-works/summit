@@ -155,6 +155,37 @@ std::string SafeFileName(const std::string& suggested)
     return name.empty() ? std::string("download") : name;
 }
 
+// On a WebKitDownload: a part of a page, and that its place was asked for.
+constexpr const char* kPagePart = "summit-page-part";
+constexpr const char* kAskedWhere = "summit-asked-where";
+
+// A file that is part of a page (a data: or blob: address) has no name of its
+// own: one from its type, "image.png".
+bool PartOfPage(const std::string& url)
+{
+    return url.starts_with("data:") || url.starts_with("blob:");
+}
+
+std::string NameForType(const std::string& type)
+{
+    static const std::map<std::string, const char*> endings {
+        { "image/jpeg", "jpg" }, { "image/svg+xml", "svg" }, { "image/x-icon", "ico" }, { "image/vnd.microsoft.icon", "ico" },
+        { "text/plain", "txt" }, { "text/javascript", "js" }, { "audio/mpeg", "mp3" }, { "audio/mp4", "m4a" }, { "video/quicktime", "mov" },
+        { "application/octet-stream", "" },
+    };
+    const std::string kind = type.substr(0, type.find('/'));
+    std::string ending;
+    if (auto known = endings.find(type); known != endings.end())
+        ending = known->second;
+    else if (kind == "image" || kind == "audio" || kind == "video" || type == "application/pdf" || type == "application/json" || type == "application/zip"
+        || type == "text/html" || type == "text/css" || type == "text/csv") {
+        ending = type.substr(kind.size() + 1);
+        if (ending.empty() || ending.size() > 5 || !std::all_of(ending.begin(), ending.end(), [](unsigned char c) { return std::isalnum(c); }))
+            ending.clear();
+    }
+    return (kind == "image" || kind == "audio" || kind == "video" ? kind : std::string("download")) + (ending.empty() ? "" : "." + ending);
+}
+
 std::filesystem::path XdgDirectory(const char* base)
 {
     return std::filesystem::path(base) / "summit";
@@ -2506,6 +2537,13 @@ void Browser::watchSessionDownloads(WebKitNetworkSession* session)
             webkit_download_cancel(download);
             return;
         }
+        // Asked for in a menu of Summit's (downloadAddress, saveLinkAs).
+        bool ask = false;
+        if (auto part = source ? browser->fPagePartDownloads.find(source) : browser->fPagePartDownloads.end(); part != browser->fPagePartDownloads.end()) {
+            ask = part->second;
+            browser->fPagePartDownloads.erase(part);
+            g_object_set_data(G_OBJECT(download), kPagePart, GINT_TO_POINTER(ask ? 2 : 1));
+        }
         g_signal_connect(download, "decide-destination", G_CALLBACK((+[](WebKitDownload* download, const char* suggested, Browser* browser) -> gboolean {
             std::filesystem::path dir = browser->downloadDirectory();
             // A new account may have no Downloads folder yet: WebKit
@@ -2523,6 +2561,15 @@ void Browser::watchSessionDownloads(WebKitNetworkSession* session)
                 return TRUE;
             }
             std::string name = SafeFileName(suggested ? suggested : "");
+            if (const int part = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(download), kPagePart))) {
+                auto* response = webkit_download_get_response(download);
+                const char* type = response ? webkit_uri_response_get_mime_type(response) : nullptr;
+                name = NameForType(type ? type : "");
+                if (part == 2) {
+                    browser->askWhereToSave(download, dir / name);
+                    return TRUE;
+                }
+            }
             // Never over an existing file: "name (2).ext".
             std::filesystem::path target = dir / name;
             for (int n = 2; std::filesystem::exists(target, ignored) && n < 1000; ++n)
@@ -2530,8 +2577,57 @@ void Browser::watchSessionDownloads(WebKitNetworkSession* session)
             webkit_download_set_destination(download, browser->fDownloads->destination(download, target, false).c_str());
             return TRUE;
         })), browser);
-        browser->fDownloads->track(download, webkit_network_session_is_ephemeral(session), session == browser->fTorSession);
+        if (!ask) {
+            browser->fDownloads->track(download, webkit_network_session_is_ephemeral(session), session == browser->fTorSession);
+            return;
+        }
+        // Not in the list before a place is chosen. The page may have given
+        // the picture's data back, which ends it before the question.
+        g_signal_connect(download, "failed", G_CALLBACK((+[](WebKitDownload* download, GError*, Browser* browser) {
+            if (g_object_get_data(G_OBJECT(download), kAskedWhere))
+                return;
+            if (auto* window = browser->focusedWindow(); window && window->delegate())
+                window->delegate()->notice("This could not be saved: the page no longer has its data.");
+        })), browser);
     })), this);
+}
+
+// Save … As of a part of the page: its type, and with it a name, is known only
+// once the download has begun.
+void Browser::askWhereToSave(WebKitDownload* started, const std::filesystem::path& suggested)
+{
+    g_object_set_data(G_OBJECT(started), kAskedWhere, GINT_TO_POINTER(1));
+    // Without an answer (its window went) it ends too.
+    std::shared_ptr<WebKitDownload> download(WEBKIT_DOWNLOAD(g_object_ref(started)), [](WebKitDownload* download) {
+        if (!webkit_download_get_destination(download))
+            webkit_download_cancel(download);
+        g_object_unref(download);
+    });
+    // Not inside the engine's question: KDE's file dialog runs its own loop.
+    g_idle_add_full(G_PRIORITY_DEFAULT, [](gpointer data) -> gboolean {
+        (*static_cast<std::function<void()>*>(data))();
+        return G_SOURCE_REMOVE;
+    }, new std::function<void()>([this, download, suggested] {
+        Window* window = nullptr;
+        auto* view = webkit_download_get_web_view(download.get());
+        for (auto& candidate : windows())
+            for (auto& tab : candidate->tabs())
+                if (view && tab->view() == view)
+                    window = candidate.get();
+        if (!window || !window->delegate())
+            return;
+        window->delegate()->chooseFile("Save As", true, suggested.string(), [this, download](const std::string& path) {
+            if (path.empty())
+                return;
+            auto* view = webkit_download_get_web_view(download.get());
+            auto* session = view ? webkit_web_view_get_network_session(view) : nullptr;
+            if (!session) // its tab was closed meanwhile
+                return;
+            fDownloads->track(download.get(), webkit_network_session_is_ephemeral(session), session == fTorSession);
+            webkit_download_set_allow_overwrite(download.get(), TRUE);
+            webkit_download_set_destination(download.get(), fDownloads->destination(download.get(), path, true).c_str());
+        });
+    }), [](gpointer data) { delete static_cast<std::function<void()>*>(data); });
 }
 
 // The only place that makes a session (tools/test_linux_sessions.py): each
@@ -6034,11 +6130,25 @@ bool Browser::toggleBookmark(const Tab& tab)
     return bookmarked;
 }
 
+void Browser::downloadAddress(Tab& tab, const std::string& url, bool ask)
+{
+    if (!tab.view() || url.empty())
+        return;
+    if (PartOfPage(url))
+        fPagePartDownloads[url] = ask;
+    noteUserGesture();
+    g_autoptr(WebKitDownload) download = webkit_web_view_download_uri(tab.view(), url.c_str());
+}
+
 void Browser::saveLinkAs(Tab& tab, const std::string& url)
 {
     auto* delegate = tab.window().delegate();
-    if (!delegate || !tab.view() || url.empty() || url.starts_with("blob:") || url.starts_with("data:"))
+    if (!delegate || !tab.view() || url.empty())
         return;
+    if (PartOfPage(url)) {
+        downloadAddress(tab, url, true);
+        return;
+    }
     // The address's last path part, unescaped, as the name to suggest.
     std::string name;
     if (g_autoptr(GUri) uri = g_uri_parse(url.c_str(), G_URI_FLAGS_NONE, nullptr)) {
@@ -6061,8 +6171,7 @@ void Browser::saveLinkAs(Tab& tab, const std::string& url)
         for (auto& window : windows())
             if (Tab* tab = window->find(tabId); tab && tab->view()) {
                 fSaveAsTargets[url] = path;
-                noteUserGesture();
-                webkit_web_view_download_uri(tab->view(), url.c_str());
+                downloadAddress(*tab, url);
                 return;
             }
     });
