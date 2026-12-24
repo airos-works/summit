@@ -345258,10 +345258,10 @@ index 0000000000000000000000000000000000000000..cbe8a07cfccacaac1c69b5dda685ab3e
 +} // namespace WebKit
 diff --git a/Source/WebKit/WebProcess/WebPage/haiku/WebPageHaiku.cpp b/Source/WebKit/WebProcess/WebPage/haiku/WebPageHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..6eadab5085fc94d4c34d3fa75011e1abe7ba88f9
+index 0000000000000000000000000000000000000000..61f6a53ab224c2c6f9ab2839044c843b44cad182
 --- /dev/null
 +++ b/Source/WebKit/WebProcess/WebPage/haiku/WebPageHaiku.cpp
-@@ -0,0 +1,621 @@
+@@ -0,0 +1,629 @@
 +/*
 + * Copyright (C) 2014 Haiku, inc.
 + *
@@ -345332,6 +345332,7 @@ index 0000000000000000000000000000000000000000..6eadab5085fc94d4c34d3fa75011e1ab
 +#include <Message.h>
 +#include <Messenger.h>
 +#include <skia/core/SkImage.h>
++#include <wtf/MonotonicTime.h>
 +#include <wtf/RunLoop.h>
 +#include <wtf/WeakPtr.h>
 +#include <wtf/NeverDestroyed.h>
@@ -345546,10 +345547,17 @@ index 0000000000000000000000000000000000000000..6eadab5085fc94d4c34d3fa75011e1ab
 +    picture->video = *video;
 +    picture->target = messenger;
 +    picture->size = size;
++    // At most 30 a second, and never more than half of this thread's time: a
++    // repeating timer is always due where a frame takes longer than that, and
++    // the page's own work, and the window's buttons, would wait until the end.
 +    picture->timer = std::make_unique<RunLoop::Timer>(RunLoop::mainSingleton(), "PictureInPictureHaiku"_s, [pageID] {
++        const auto began = MonotonicTime::now();
 +        sendPictureInPictureFrameHaiku(pageID);
++        const auto took = MonotonicTime::now() - began;
++        if (auto found = pictureInPicturesHaiku().find(pageID); found != pictureInPicturesHaiku().end())
++            found->value->timer->startOneShot(std::max(33_ms - took, took));
 +    });
-+    picture->timer->startRepeating(33_ms);
++    picture->timer->startOneShot(33_ms);
 +    pictureInPicturesHaiku().set(pageID, WTF::move(picture));
 +    video->setShownInPictureInPictureSummit(true);
 +    forgetRequestedPictureInPictureSummit(*video);
