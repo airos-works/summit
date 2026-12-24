@@ -80,7 +80,7 @@ cp "$config" "$stamp"
 # its patches changes; make sure that it did. check-hardening.py looks for the
 # same text in the finished packages.
 plugin="$SUMMIT_DIST/lib/gstreamer-1.0/libgstandroidmedia.so"
-if ! grep -qaF "Even decoder size for pictures of %dx%d" "$plugin"; then
+if ! grep -qaF "gst_gl_display_egl_set_foreign" "$plugin"; then
     echo "$plugin was built without Summit's patches (#811)" >&2
     exit 1
 fi

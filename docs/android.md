@@ -1794,6 +1794,8 @@ Done:
       encoder's level up by its profile and gave no output caps.
       Its decoders get an even size: MediaCodec refuses others, and a VP9
       call that changed to 322 x 181 went blank for good (#836).
+      A decoder without a GL display from WebKit, as in `decodeAudioData()`,
+      no longer ends the process's EGL display (#1003).
       `SUMMIT_ANDROID_SOFTWARE_ENCODERS=1` also takes MediaCodec's software
       encoders, to try the path on an emulator. Two GStreamer bugs fixed on the way: the
       encoder stopped at the first frame-rate change of a call, and a muted

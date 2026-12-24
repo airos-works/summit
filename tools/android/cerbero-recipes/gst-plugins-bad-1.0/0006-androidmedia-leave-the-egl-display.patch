@@ -1,0 +1,37 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Summit <summit@localhost>
+Date: Thu, 24 Dec 2026 00:00:00 +0000
+Subject: [PATCH] androidmedia: do not end the process's EGL display
+
+Without a GL display from the application the decoder makes one of its own.
+GStreamer ends such a display's EGLDisplay with it, but Android has only one
+for the whole process: WebKit's contexts were gone after a few
+decodeAudioData() calls for files with a picture.
+---
+--- a/sys/androidmedia/gstamcvideodec.c
++++ b/sys/androidmedia/gstamcvideodec.c
+@@ -41,6 +41,9 @@
+ 
+ #include <gst/gst.h>
+ #include <gst/gl/gl.h>
++#if GST_GL_HAVE_PLATFORM_EGL
++#include <gst/gl/egl/gstgldisplay_egl.h>
++#endif
+ #include <gst/video/gstvideometa.h>
+ #include <gst/video/gstvideoaffinetransformationmeta.h>
+ #include <gst/video/gstvideopool.h>
+@@ -2498,6 +2501,14 @@
+             &self->other_gl_context))
+       return FALSE;
+ 
++#if GST_GL_HAVE_PLATFORM_EGL
++    /* Without a display from the application this is one of our own, but its
++     * EGLDisplay is the one of the whole process: it is not ours to end. */
++    if (GST_IS_GL_DISPLAY_EGL (self->gl_display))
++      gst_gl_display_egl_set_foreign (GST_GL_DISPLAY_EGL (self->gl_display),
++          TRUE);
++#endif
++
+     if (!_find_local_gl_context (self))
+       goto out;
+ #if 0
