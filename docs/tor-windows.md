@@ -276,7 +276,10 @@ protection, and the common user agent (Chrome's reduced Android one, or the
 desktop one with Request Desktop Site). Settings › Tor has the bridges, the
 onion auto-open switch and tor's state. A finished download's notice says
 that an app that opens it may connect outside Tor. Onion-Location is read
-from the header only (not from `<meta http-equiv>`).
+from the header only (not from `<meta http-equiv>`). The engine tells the app
+of the load of the main frame's document for that and of no other load, which
+would cost the app's thread time (`WebLocalFrameLoaderClient`,
+`m_mainResourceIdentifier`).
 
 - **tor comes with the app.** `tools/android/build-tor.sh <abi>` builds tor
   (static OpenSSL and libevent) and lyrebird (Go, cgo) for the NDK at the
