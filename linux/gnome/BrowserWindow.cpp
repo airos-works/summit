@@ -597,7 +597,7 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     fModel = &browser().newWindow(isPrivate, this, tor);
     isPrivate = fModel->isPrivate();
     fWindow = adw_application_window_new(GTK_APPLICATION(application));
-    gtk_window_set_default_size(GTK_WINDOW(fWindow), 1280, 860);
+    setFrame(fModel->frame());
     gtk_window_set_title(GTK_WINDOW(fWindow), "Summit");
     gtk_window_set_icon_name(GTK_WINDOW(fWindow), "works.airos.Summit");
     {
@@ -1753,6 +1753,16 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     auto stateChanged = +[](GObject*, GParamSpec*, BrowserWindow* self) { self->reportWindowState(); };
     g_signal_connect(fWindow, "notify::maximized", G_CALLBACK(stateChanged), this);
     g_signal_connect(fWindow, "notify::fullscreened", G_CALLBACK(stateChanged), this);
+    // Its normal size (#916): GTK leaves this one alone while the window is
+    // maximized, full screen or tiled.
+    auto sizeChanged = +[](GObject*, GParamSpec*, BrowserWindow* self) {
+        int width = 0, height = 0;
+        gtk_window_get_default_size(GTK_WINDOW(self->fWindow), &width, &height);
+        if (self->fModel && !self->fSettingFrame)
+            self->fModel->frameChanged(0, 0, width, height);
+    };
+    g_signal_connect(fWindow, "notify::default-width", G_CALLBACK(sizeChanged), this);
+    g_signal_connect(fWindow, "notify::default-height", G_CALLBACK(sizeChanged), this);
     g_signal_connect(fWindow, "realize", G_CALLBACK(+[](GtkWidget* widget, BrowserWindow* self) {
         if (GdkSurface* surface = gtk_native_get_surface(GTK_NATIVE(widget)))
             g_signal_connect(surface, "notify::state", G_CALLBACK(+[](GObject*, GParamSpec*, BrowserWindow* self) { self->reportWindowState(); }), self);

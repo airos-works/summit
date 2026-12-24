@@ -83,6 +83,8 @@ public:
     }
     void setWindowState(const std::string&) override;
     void setWindowSize(double width, double height) override;
+    void setFrame(const summit::desktop::WindowFrame&) override;
+    bool fSettingFrame = false;
     void setKeepAbove(bool) override;
     void bookmarksChanged() override { updateToolbar(); updateBookmarksBar(); }
     void closedTabsKept() override

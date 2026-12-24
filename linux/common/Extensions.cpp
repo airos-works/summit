@@ -3000,7 +3000,7 @@ void Extensions::browserCommand(const json& fields)
         double width = Double(fields, "width", NAN), height = Double(fields, "height", NAN);
         if (window->delegate()) {
             if (!std::isnan(width) || !std::isnan(height))
-                window->delegate()->setWindowSize(width, height);
+                window->askSize(width, height);
             if (auto state = Text(fields, "state"); !state.empty() && state != "normal")
                 window->delegate()->setWindowState(state);
         }
@@ -3034,7 +3034,7 @@ void Extensions::browserCommand(const json& fields)
     case command::SetWindowFrame:
         // Wayland lets no program place its windows: only the size changes.
         if (Window* window = windowNamed(fields, "window"); window && window->delegate())
-            window->delegate()->setWindowSize(Double(fields, "width", NAN), Double(fields, "height", NAN));
+            window->askSize(Double(fields, "width", NAN), Double(fields, "height", NAN));
         respond("B_OK");
         return;
     case command::MoveTab: {

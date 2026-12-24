@@ -103,6 +103,7 @@ std::string FileIcon(const std::string& path, int size)
 BrowserWindow* NewWindow(GApplication* application, bool isPrivate, const char* url = nullptr, bool tor = false)
 {
     auto* window = BrowserWindow::create(ADW_APPLICATION(application), isPrivate, tor);
+    Browser::shared().takeLastFrame(window->window());
     window->window().newTab(url ? url : "");
     window->present();
     return window;
@@ -213,6 +214,8 @@ void Startup(GApplication* application, gpointer)
     Browser::shared().canKeepAbove = summit::gnome::CanKeepAbove();
     Browser::shared().windowFactory = [application](bool isPrivate) -> summit::desktop::Window* {
         auto* window = BrowserWindow::create(ADW_APPLICATION(application), isPrivate);
+        if (Browser::shared().openingOrdinary())
+            Browser::shared().takeLastFrame(window->window());
         if (auto* over = Browser::shared().openingOver())
             gtk_window_set_transient_for(window->gtkWindow(), static_cast<BrowserWindow*>(over->delegate())->gtkWindow());
         window->present();
@@ -481,6 +484,7 @@ bool OpenSessionWindows(GApplication* application, const std::vector<summit::Win
         }
         model.restoreSpaces(saved);
         model.restoreChrome(saved);
+        model.restoreFrame(saved);
         model.restoreTilings(saved.tilings);
         model.restoreGroups(saved.groups, saved.tabGroups);
         model.restorePinFolders(saved);

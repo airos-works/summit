@@ -340,6 +340,14 @@ A saved window keeps its frame and whether it was maximized (`WindowSession::max
 then, also while a page is full screen. It opens maximized again and the zoom button leads back to the normal size. A start
 that does not bring the last session back takes the place and size of the last window from it.
 
+GNOME and KDE, `linux/common/WindowSize.cpp`: the same, and a new window is as large as the ordinary one used last. Small and
+private windows, web apps, pop-ups and a size that an extension or a page asked for change nothing that is kept; a Tor window
+always opens with the same size. No window opens larger than the largest screen. Wayland tells no program where its windows
+are, so the place is kept on X11 only, and by KDE's Summit only (GTK has no way to place a window). GTK says when a window is
+tiled. Qt does not: there a size counts once the window got it in three steps or more, as a drag makes them, or when it is
+nearly the one before, and not a jump in one or two steps, as tiling makes it. GNOME itself maximizes a new window that would
+cover more than 80 % of the screen.
+
 A start for a web app alone opens just the app. The last session waits meanwhile (#978): it
 stays saved, and opens with the first ordinary window (`LetSessionWait()` in `src/main.cpp`).
 

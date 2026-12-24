@@ -8,6 +8,7 @@
 #include <QAction>
 #include <QApplication>
 #include <QDragMoveEvent>
+#include <QGuiApplication>
 #include <QLabel>
 #include <QLayout>
 #include <QLineEdit>
@@ -16,12 +17,14 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QProgressBar>
+#include <QScreen>
 #include <QStyle>
 #include <QTimer>
 #include <QToolBar>
 #include <QVariantAnimation>
 
 #include <cmath>
+#include <utility>
 
 using summit::desktop::Browser;
 
@@ -284,6 +287,69 @@ void BrowserWindow::resizeEvent(QResizeEvent* event)
     QMainWindow::resizeEvent(event);
     if (m_revealStrip)
         m_revealStrip->setGeometry(0, 0, width(), 3);
+    frameStep(m_sizeSteps);
+}
+
+void BrowserWindow::moveEvent(QMoveEvent* event)
+{
+    QMainWindow::moveEvent(event);
+    frameStep(m_moveSteps);
+}
+
+// Qt does not say that a window is tiled. The desktop tiles, maximizes and
+// restores in a step or two; a person who drags an edge makes many. Only the
+// size after those is the window's normal one, or one that is nearly the same
+// (#916).
+void BrowserWindow::frameStep(int& steps)
+{
+    if (!m_model || !isVisible())
+        return;
+    ++steps;
+    if (!m_frameTimer) {
+        m_frameTimer = new QTimer(this);
+        m_frameTimer->setSingleShot(true);
+        connect(m_frameTimer, &QTimer::timeout, this, [this] { frameSettled(); });
+    }
+    m_frameTimer->start(400);
+}
+
+void BrowserWindow::frameSettled()
+{
+    constexpr int kDrag = 3;
+    if (m_frameTimer)
+        m_frameTimer->stop();
+    const int sized = std::exchange(m_sizeSteps, 0), moved = std::exchange(m_moveSteps, 0);
+    if (!m_model || (windowState() & (Qt::WindowMaximized | Qt::WindowFullScreen | Qt::WindowMinimized)))
+        return;
+    const auto& old = m_model->frame();
+    // Wayland tells no program where its windows are.
+    static const bool placed = QGuiApplication::platformName() == QLatin1String("xcb");
+    const bool nearly = std::abs(width() - old.width) <= 100 && std::abs(height() - old.height) <= 100;
+    if (sized >= kDrag || (sized && nearly))
+        m_model->frameChanged(placed ? x() : 0, placed ? y() : 0, width(), height());
+    else if (placed && !sized && moved >= kDrag)
+        m_model->frameChanged(x(), y(), old.width, old.height);
+}
+
+void BrowserWindow::setFrame(const summit::desktop::WindowFrame& frame)
+{
+    // A screen the window's title bar is on, where the desktop lets a program
+    // place its windows (X11).
+    const bool placed = QGuiApplication::platformName() == QLatin1String("xcb") && (frame.left || frame.top);
+    const QScreen* on = placed ? QGuiApplication::screenAt(QPoint(frame.left + frame.width / 2, frame.top + 8)) : nullptr;
+    QSize most;
+    if (on)
+        most = on->availableGeometry().size();
+    else {
+        for (const QScreen* screen : QGuiApplication::screens())
+            most = most.expandedTo(screen->availableGeometry().size());
+    }
+    const QSize size(frame.width, frame.height);
+    resize(most.isEmpty() ? size : size.boundedTo(most));
+    if (on)
+        move(frame.left, frame.top);
+    if (frame.maximized)
+        QWidget::setWindowState(windowState() | Qt::WindowMaximized);
 }
 
 } // namespace summit::kde

@@ -200,6 +200,7 @@ public:
     // Qt's own, which the delegate's would hide.
     using QMainWindow::setWindowState;
     void setWindowSize(double width, double height) override;
+    void setFrame(const summit::desktop::WindowFrame&) override;
     void setKeepAbove(bool) override;
     // Transient for front (null: for none). Before it is shown: Qt tells the
     // window manager then.
@@ -368,6 +369,12 @@ protected:
     void keyPressEvent(QKeyEvent*) override;
     void showEvent(QShowEvent*) override;
     void resizeEvent(QResizeEvent*) override;
+    void moveEvent(QMoveEvent*) override;
+    // The normal size and place (#916): kept once a drag of the person's ends.
+    void frameStep(int& steps);
+    void frameSettled();
+    QTimer* m_frameTimer = nullptr;
+    int m_sizeSteps = 0, m_moveSteps = 0;
     void roundTorSize();
     bool m_torSized = false;
     void reportCoverage();

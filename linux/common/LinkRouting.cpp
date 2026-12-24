@@ -203,7 +203,7 @@ Window* Browser::outsideWindow()
     openLastSessionFirst();
     if (auto* window = open())
         return window;
-    return windowFactory ? windowFactory(false) : nullptr;
+    return newNormalWindow();
 }
 
 // ---------------------------------------------------------------- small windows (#716)
@@ -219,8 +219,7 @@ Window* Browser::makeSmallWindow(bool isPrivate)
     window->fSmall = true;
     // For extensions, too, a window without tabs.
     window->setType("popup");
-    if (window->delegate())
-        window->delegate()->setWindowSize(520, 720);
+    window->askSize(520, 720);
     window->setKeepAbove(above);
     return window;
 }

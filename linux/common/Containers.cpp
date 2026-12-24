@@ -712,7 +712,12 @@ bool Browser::openLastSessionWith(const std::string& startPage)
 Window* Browser::newNormalWindow()
 {
     openWaitingSession();
-    return windowFactory ? windowFactory(false) : nullptr;
+    if (!windowFactory)
+        return nullptr;
+    fOpeningOrdinary = true;
+    Window* window = windowFactory(false);
+    fOpeningOrdinary = false;
+    return window;
 }
 
 void Browser::savedSessionOpened()

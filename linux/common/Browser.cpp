@@ -1068,6 +1068,12 @@ void Window::setState(const std::string& state)
     if (state == fState)
         return;
     fState = state;
+    // A window that is minimized or full screen is still maximized behind it.
+    if ((state == "maximized" || state == "normal") && fFrame.maximized != (state == "maximized")) {
+        fFrame.maximized = !fFrame.maximized;
+        if (keepsSize())
+            fBrowser->saveSoon();
+    }
     fBrowser->tabsChanged();
 }
 
@@ -3588,6 +3594,7 @@ void Browser::saveSession()
         window->sessionSpaces(session);
         session.compact = window->fCompact;
         session.focus = window->fFocus;
+        window->sessionFrame(session);
         session.sidebar = fExtensions ? fExtensions->sessionSidebar(*window) : std::string();
         window->sessionGroups(session.groups, session.tabGroups);
         window->sessionPinFolders(session);
@@ -3779,6 +3786,7 @@ Window& Browser::newWindow(bool isPrivate, WindowDelegate* delegate, bool tor)
     // quit (#725).
     if (!fProfile.sentTabs.empty())
         g_idle_add_once([](gpointer) { Browser::shared().openSentTabs(nullptr); }, nullptr);
+    giveFirstSize(*fWindows.back());
     // Compact Mode as last chosen (#686); the interface is made after this.
     fWindows.back()->fCompact = fProfile.compactMode;
     fWindows.back()->fReveal.setModes({ fProfile.compactMode, false, fProfile.verticalTabs, false });
@@ -8517,9 +8525,8 @@ void Browser::configurePage(Tab& tab)
             if (size.width > 0 || size.height > 0) {
                 Browser::shared().moveToSmallWindow(*tab);
                 if (tab->window().fSmall) {
-                    if (tab->window().delegate())
-                        tab->window().delegate()->setWindowSize(std::clamp(size.width > 0 ? size.width : 520, 320, 2000),
-                            std::clamp(size.height > 0 ? size.height : 720, 240, 1600) + 48);
+                    tab->window().askSize(std::clamp(size.width > 0 ? size.width : 520, 320, 2000),
+                        std::clamp(size.height > 0 ? size.height : 720, 240, 1600) + 48);
                     return;
                 }
             }

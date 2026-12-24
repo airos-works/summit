@@ -85,6 +85,7 @@ BrowserWindow* activeWindow()
 BrowserWindow* newWindow(bool isPrivate, const std::string& url = {})
 {
     auto* window = new BrowserWindow(isPrivate);
+    Browser::shared().takeLastFrame(window->window());
     window->window().newTab(url);
     window->show();
     return window;
@@ -109,6 +110,7 @@ bool openSessionWindows(const std::vector<summit::WindowSession>& session)
         }
         model.restoreSpaces(saved);
         model.restoreChrome(saved);
+        model.restoreFrame(saved);
         model.restoreTilings(saved.tilings);
         model.restoreGroups(saved.groups, saved.tabGroups);
         model.restorePinFolders(saved);
@@ -839,6 +841,8 @@ int main(int argc, char** argv)
     Browser::shared().canKeepAbove = QGuiApplication::platformName() == QLatin1String("xcb");
     Browser::shared().windowFactory = [](bool isPrivate) -> summit::desktop::Window* {
         auto* window = new BrowserWindow(isPrivate);
+        if (Browser::shared().openingOrdinary())
+            Browser::shared().takeLastFrame(window->window());
         if (auto* over = Browser::shared().openingOver())
             BrowserWindow::stayOver(window, static_cast<BrowserWindow*>(over->delegate()));
         window->show();

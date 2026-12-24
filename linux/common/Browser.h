@@ -480,6 +480,13 @@ struct ContextMenuInfo {
     std::vector<Extensions::ExtensionMenu> extensionMenus;
 };
 
+// A window's normal size, that of its content without shadows, and its place
+// where the system tells it (X11; else 0, 0) (#916, WindowSize.cpp).
+struct WindowFrame {
+    int left = 0, top = 0, width = 1280, height = 860;
+    bool maximized = false;
+};
+
 class WindowDelegate {
 public:
     virtual ~WindowDelegate() = default;
@@ -585,6 +592,9 @@ public:
     virtual void setLocked(bool) { }
     virtual void setWindowState(const std::string&) { }
     virtual void setWindowSize(double width, double height) { }
+    // Before the window shows: as it was last time, no larger than the screen
+    // is now (#916).
+    virtual void setFrame(const WindowFrame&) { }
     // Above other programs' windows, or no longer (#841; asked only where
     // Browser::canKeepAbove).
     virtual void setKeepAbove(bool) { }
@@ -1074,6 +1084,14 @@ public:
     void setCompactMode(bool);
     void setFocusMode(bool);
     void restoreChrome(const summit::WindowSession&);
+    // The window's size (#916, WindowSize.cpp): what it opens with, what the
+    // person made it since (never a maximized, tiled or full-screen window's),
+    // and what an extension or a page asks for, which is not kept.
+    const WindowFrame& frame() const { return fFrame; }
+    void frameChanged(int left, int top, int width, int height);
+    void askSize(double width, double height); // NaN: keep
+    void sessionFrame(summit::WindowSession&) const;
+    void restoreFrame(const summit::WindowSession&);
     bool chromeHides() const { return fReveal.hides() || fScrolled.Hidden(); }
     // The toolbar went while the page was scrolled down (#732); the pointer
     // is of interest while it may.
@@ -1183,6 +1201,9 @@ private:
     bool fAskingToClose = false, fCloseAnswered = false;
     bool fRestoring = false; // no page is made (beginRestoring)
     bool fSmall = false, fKeepAbove = false;
+    WindowFrame fFrame;
+    int fAskedWidth = 0, fAskedHeight = 0;
+    bool keepsSize() const;
     bool fAttention = false;
     // Compact Mode and Focus Mode (WindowChrome.cpp).
     bool fCompact = false, fFocus = false, fPageFullscreen = false;
@@ -1629,6 +1650,12 @@ public:
     // The saved session's windows open (the first windows after Safe Mode's
     // start was used elsewhere): it is the open windows' from now on.
     void savedSessionOpened();
+    // The start's first window, where the last session does not come back (#916).
+    void takeLastFrame(Window&);
+    void giveFirstSize(Window&);
+    // The window being made is an ordinary one, not an extension's or a small one.
+    bool openingOrdinary() const { return fOpeningOrdinary; }
+    bool fOpeningOrdinary = false;
     // Before a page or window that something else than an ordinary start opens
     // (a link of another program, --new-window): the last session's windows,
     // when Preferences reopen them and no normal window is open. Without this

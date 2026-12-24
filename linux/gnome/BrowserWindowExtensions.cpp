@@ -892,6 +892,27 @@ void BrowserWindow::setWindowState(const std::string& state)
     }
 }
 
+void BrowserWindow::setFrame(const summit::desktop::WindowFrame& frame)
+{
+    // No larger than the largest screen: which one it opens on is the
+    // compositor's choice, as is its place.
+    int mostWidth = 0, mostHeight = 0;
+    GListModel* monitors = gdk_display_get_monitors(gtk_widget_get_display(fWindow));
+    for (guint i = 0; i < g_list_model_get_n_items(monitors); ++i) {
+        g_autoptr(GdkMonitor) monitor = GDK_MONITOR(g_list_model_get_item(monitors, i));
+        GdkRectangle area {};
+        gdk_monitor_get_geometry(monitor, &area);
+        mostWidth = std::max(mostWidth, area.width);
+        mostHeight = std::max(mostHeight, area.height);
+    }
+    fSettingFrame = true;
+    gtk_window_set_default_size(GTK_WINDOW(fWindow), mostWidth > 0 ? std::min(frame.width, mostWidth) : frame.width,
+        mostHeight > 0 ? std::min(frame.height, mostHeight) : frame.height);
+    fSettingFrame = false;
+    if (frame.maximized)
+        gtk_window_maximize(GTK_WINDOW(fWindow));
+}
+
 void BrowserWindow::setWindowSize(double width, double height)
 {
     auto* window = GTK_WINDOW(fWindow);

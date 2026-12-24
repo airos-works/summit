@@ -747,7 +747,7 @@ BrowserWindow::BrowserWindow(bool isPrivate, bool tor)
         return filter;
     }();
     (void)shortcuts;
-    resize(1280, 860);
+    setFrame(m_model->frame());
     setWindowIcon(QIcon::fromTheme(QStringLiteral("works.airos.Summit")));
 
     // Keep the strip above navigation, including when the bookmarks bar
@@ -1735,6 +1735,7 @@ void BrowserWindow::closeEvent(QCloseEvent* event)
     }
     hideSuggestions();
     if (m_model) {
+        frameSettled();
         auto* model = m_model;
         m_model = nullptr;
         browser().closeWindow(*model);
