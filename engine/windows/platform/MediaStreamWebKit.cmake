@@ -21,6 +21,7 @@ if (USE_LIBWEBRTC)
         NetworkProcess/webrtc/LibWebRTCSocketClient.cpp
         NetworkProcess/webrtc/NetworkRTCMonitor.cpp
         NetworkProcess/webrtc/NetworkRTCProvider.cpp
+        NetworkProcess/webrtc/RTCRouteSummit.cpp
         NetworkProcess/webrtc/NetworkRTCSharedMonitor.cpp
     )
     list(APPEND WebKit_SYSTEM_INCLUDE_DIRECTORIES
