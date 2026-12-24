@@ -53,6 +53,7 @@ public:
     void forgetFrame();
 
 protected:
+    bool event(QEvent*) override;
     void initializeGL() override;
     void resizeGL(int width, int height) override;
     void paintGL() override;

@@ -225,7 +225,8 @@ hardware where the machine can:
   a window keeps one unused canvas for the next tab. Before, each tab that had
   been shown kept its own: with software drawing (Mesa's llvmpipe, Fedora 45,
   1280 × 800) the browser process had 546 MB with nine tabs and has 257 MB now,
-  as with one. With a GPU most of it was graphics memory (not measured).
+  as with one. With a GPU most of it is graphics memory: 117 MB with nine tabs
+  before and 50 MB now, as with one (Tesla P4, NVIDIA 580, `nvidia-smi`).
   GTK has one context for a window.
 - **A new web process's empty first frame (KDE)**: when a tab moves to another
   site, the first frame of the new process can be all transparent. The canvas

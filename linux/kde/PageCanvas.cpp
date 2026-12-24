@@ -1,6 +1,7 @@
 // Summit for KDE: the OpenGL surface a page is shown with (PageCanvas.h).
 #include "PageCanvas.h"
 
+#include <QEvent>
 #include <QOpenGLContext>
 
 #include <cmath>
@@ -76,6 +77,23 @@ void PageCanvas::initializeGL()
 {
     initializeOpenGLFunctions();
     m_blitter.create();
+    m_hasPicture = false;
+}
+
+bool PageCanvas::event(QEvent* event)
+{
+    // Qt may give it a new, empty picture then.
+    switch (event->type()) {
+    case QEvent::Show:
+    case QEvent::ParentChange:
+    case QEvent::WindowChangeInternal:
+    case QEvent::ScreenChangeInternal:
+        m_hasPicture = false;
+        break;
+    default:
+        break;
+    }
+    return QOpenGLWidget::event(event);
 }
 
 void PageCanvas::resizeGL(int, int)
@@ -173,7 +191,13 @@ unsigned PageCanvas::textureFor(WPEBuffer* buffer)
             glTexImage2D(GL_TEXTURE_2D, 0, internalFormat, wpe_buffer_get_width(buffer), wpe_buffer_get_height(buffer), 0, format,
                 GL_UNSIGNED_BYTE, g_bytes_get_data(pixels, nullptr));
             glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+            done = true;
         }
+    }
+    if (!done) {
+        // Nothing to draw: an empty texture is black, over the frame before.
+        m_textureBuffer = nullptr;
+        return 0;
     }
     m_textureBuffer = buffer;
     return m_texture;
