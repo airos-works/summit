@@ -35,6 +35,8 @@ LoadFailure ClassifyLoadFailure(const std::string& domain, int code)
     }
     // The proxy answered (the code is its HTTP status) and opened no tunnel.
     if (domain == "SummitProxyRefusal") return LoadFailure::ByProxy;
+    // A SOCKS proxy answered that the site refused the connection (#971).
+    if (domain == "SummitProxy") return LoadFailure::ByProxy;
     if (domain == "SummitSecureDNS") return LoadFailure::SecureDNS;
     if (domain == "SummitOnion") return LoadFailure::Onion;
     if (domain == "SummitNetworkLock") return LoadFailure::NetworkLock;
