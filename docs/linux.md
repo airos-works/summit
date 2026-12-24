@@ -93,9 +93,12 @@ The system provides (the script's `HOST_LIBS`) glibc 2.39 or later and GCC
 (Mesa's or NVIDIA's GL, EGL, GBM, Vulkan, VA-API), X11's and Wayland's client
 libraries, fontconfig, FreeType, HarfBuzz, D-Bus, the sound servers' client
 libraries and GnuTLS: what must match the system's drivers, servers and
-configuration. Nettle and libglvnd's libOpenGL come from the system where it
-has them (Debian's GnuTLS needs its own Nettle 3.10) and from the AppImage
-otherwise (`lib/compat/SONAME`, which AppRun adds to `LD_LIBRARY_PATH`).
+configuration. libxkbcommon comes with Summit, because the libxkbcommon-x11 it
+carries reads that library's private structures: beside a newer one from the
+system the KDE interface ended at once on X11 (#926). Nettle and libglvnd's
+libOpenGL come from the system where it has them (Debian's GnuTLS needs its own
+Nettle 3.10) and from the AppImage otherwise (`lib/compat/SONAME`, which AppRun
+adds to `LD_LIBRARY_PATH`).
 Mounting needs FUSE 3 (`fusermount3`); without it,
 `--appimage-extract-and-run`.
 

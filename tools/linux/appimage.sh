@@ -24,7 +24,9 @@
 # servers and configuration, or that the system's own modules loaded beside
 # Summit's link too. Not the small libraries a system may lack, without
 # other versions loaded beside them (X11's extension libraries,
-# libxkbcommon-x11, libwayland-egl and -cursor, Brotli's).
+# libwayland-egl and -cursor, Brotli's), nor libxkbcommon: libxkbcommon-x11,
+# which a system may lack, reads its private structures, so the two are of
+# one version (the KDE interface crashed on X11 with a newer one).
 #
 # Carried for a system without its own only (COMPAT_LIBS, in
 # lib/compat/SONAME, which AppRun puts on LD_LIBRARY_PATH when the system
@@ -118,7 +120,7 @@ QT_PLUGINS=(
 HOST_LIBS='^(ld-linux[-a-z0-9_.]*|lib(c|m|dl|pthread|rt|resolv|util|anl|mvec|nsl|BrokenLocale|thread_db|nss_[a-z0-9_]+)'
 HOST_LIBS+='|lib(stdc\+\+|gcc_s)'
 HOST_LIBS+='|lib(EGL|GL|GLESv1_CM|GLESv2|GLX|GLdispatch|gbm|drm|drm_[a-z0-9]+|vulkan|va|va-drm|va-x11|va-wayland|vdpau)'
-HOST_LIBS+='|lib(X11|X11-xcb|Xau|Xdmcp|xshmfence|xkbcommon)'
+HOST_LIBS+='|lib(X11|X11-xcb|Xau|Xdmcp|xshmfence)'
 # libxcb and the extensions Mesa's GLX loads; the others (openSUSE has each
 # in a package of its own) come with Summit.
 HOST_LIBS+='|libxcb(-(dri2|dri3|glx|present|randr|shm|sync|xfixes))?'
@@ -323,6 +325,11 @@ while [ $i -lt ${#QUEUE[@]} ]; do
     done
 done
 echo "added: ${#BUNDLED[@]} libraries"
+# (HOST_LIBS, above.)
+if [ -e "$OPT/lib/libxkbcommon-x11.so.0" ] && [ ! -e "$OPT/lib/libxkbcommon.so.0" ]; then
+    echo "libxkbcommon-x11 is carried without its libxkbcommon: the KDE interface would crash on X11 (#926)" >&2
+    exit 1
+fi
 
 # Every binary finds the libraries in the engine's lib/ relative to itself
 # (the interfaces were linked with /opt/summit/lib).
@@ -360,7 +367,7 @@ install -Dm644 "$APPDIR/works.airos.Summit.desktop" "$SHARE/applications/works.a
 cp "$STAGE/common/usr/share/icons/hicolor/256x256/apps/works.airos.Summit.png" "$APPDIR/works.airos.Summit.png"
 ln -s works.airos.Summit.png "$APPDIR/.DirIcon"
 install -m755 "$SUMMIT_REPO/linux/data/AppRun" "$APPDIR/AppRun"
-sed -i "s|@ARCH@|$SUMMIT_ARCH|; s|@TRIPLE@|$SUMMIT_TRIPLE|; s|@VERSION@|$PKG_VERSION|" "$APPDIR/AppRun"
+sed -i "s|@ARCH@|$SUMMIT_ARCH|; s|@TRIPLE@|$SUMMIT_TRIPLE|g; s|@VERSION@|$PKG_VERSION|" "$APPDIR/AppRun"
 
 # The modes users' systems get (package.sh's reason: CI's tree is set-group-ID).
 find "$APPDIR" \( -type d -exec chmod 00755 {} + \) -o \( -type f -perm /022 -exec chmod go-w {} + \)
