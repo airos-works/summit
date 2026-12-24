@@ -59,6 +59,8 @@ struct Browser {
     bool locked = false;
     // A stand-in for Android Keystore: unavailable while the phone is locked.
     bool phoneLocked = false;
+    // What the key store of this computer puts in front of what it seals.
+    std::string computer;
     unsigned reads = 0;
     // The sign-in store's file was lost, or could not be opened any more.
     bool startedAgain = false;
@@ -97,10 +99,10 @@ struct Browser {
         }
         if (keyStore) {
             // No integrity check, so a damaged record yields wrong keys.
-            stores.protect = [this](bool, std::string_view in, std::string& out) {
-                if (phoneLocked) return false;
-                out.assign(in);
-                for (auto& c : out) c ^= 0x5a;
+            stores.protect = [this](bool seal, std::string_view in, std::string& out) {
+                if (phoneLocked || (!seal && !in.starts_with(computer))) return false;
+                out = seal ? computer + std::string(in) : std::string(in.substr(computer.size()));
+                for (size_t i = seal ? computer.size() : 0; i < out.size(); ++i) out[i] ^= 0x5a;
                 return true;
             };
         }
@@ -641,6 +643,64 @@ static void NewStore(const fs::path& helper, const fs::path& root, const std::st
     CHECK(a.secrets == b.secrets && a.secrets.logins.size() == 3);
 }
 
+// A profile's folder copied to another computer, where the kept keys cannot
+// be opened, goes on as a device of its own once it is unlocked (#961).
+static void CopiedProfile(const fs::path& helper, const fs::path& root, const std::string& url)
+{
+    fs::create_directories(root);
+    auto setup = Options(url, "copied", true);
+    setup.categories = Bookmarks | Tabs;
+    setup.deviceName = "Desk";
+    {
+        Browser a(root / "a", helper, true, "Desk");
+        a.profile.bookmarks.Add({"https://example.org/first", "First"}, 1);
+        a.service->Connect(setup);
+        CHECK(a.Wait().connected);
+        std::string error;
+        CHECK(a.profile.Save(root / "a" / "profile.json", error));
+    }
+    fs::copy(root / "a", root / "c", fs::copy_options::recursive);
+    Browser a(root / "a", helper, true, "Desk"), c(root / "c", helper, true, "Copy");
+    a.service->Resume();
+    a.Wait();
+    c.computer = "other";
+    c.service->Resume();
+    CHECK(c.Wait(false).locked);
+    c.service->Unlock("copied", setup.passphrase);
+    CHECK(!c.Wait().locked);
+    CHECK(c.service->Devices().size() == 1 && c.service->Devices()[0].name == "Desk");
+    a.profile.bookmarks.Add({"https://example.org/a", "From a"}, 2);
+    c.profile.bookmarks.Add({"https://example.org/c", "From c"}, 2);
+    for (auto* browser : {&a, &c, &a}) {
+        browser->service->SyncNow();
+        browser->Wait();
+    }
+    CHECK(a.service->Devices().size() == 1 && a.profile.bookmarks.Count() == 3 && c.profile.bookmarks.Count() == 3);
+    // An ordinary Lock and unlock keeps the identifier.
+    a.service->Lock();
+    a.Wait();
+    a.service->Unlock("copied", setup.passphrase);
+    a.Wait();
+    c.service->SyncNow();
+    c.Wait();
+    CHECK(c.service->Devices().size() == 1);
+    // So does one whose key store is locked while the password is given.
+    {
+        std::string error;
+        CHECK(c.profile.Save(root / "c" / "profile.json", error));
+    }
+    Browser again(root / "c", helper, true, "Copy");
+    again.computer = "other";
+    again.phoneLocked = true;
+    again.service->Resume();
+    CHECK(again.Wait(false).locked);
+    again.service->Unlock("copied", setup.passphrase);
+    CHECK(!again.Wait().locked);
+    a.service->SyncNow();
+    a.Wait();
+    CHECK(again.service->Devices().size() == 1 && a.service->Devices().size() == 1);
+}
+
 // A device whose files were lost, damaged or put back from an older copy
 // takes the vault's data again. Nothing is deleted there.
 static void LostFiles(const fs::path& helper, const fs::path& root, const std::string& url)
@@ -950,6 +1010,7 @@ int main(int argc, char** argv)
     Conflicts(helper, root / "conflicts", url);
     NewStore(helper, root / "new-store", url);
     LostFiles(helper, root / "lost-files", url);
+    CopiedProfile(helper, root / "copied", url);
     ConcurrentWriters(helper, root / "parallel", url);
     Nextcloud(helper, root / "nextcloud", drive, url);
     Intervals(helper, root / "intervals", url);

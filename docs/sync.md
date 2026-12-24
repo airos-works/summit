@@ -214,6 +214,10 @@ categories in the local account for the same reason. The rules are in
   history and the sign-in store of Windows remember themselves that they
   began without a file. Another store of sign-ins tells Sync with
   `Stores::startedAgain`.
+- A profile folder that was copied to another computer asks for the sync
+  password there, as the kept keys are protected for the first one. It then
+  goes on as a device of its own (#961): two with one identifier could
+  replace each other's file in the vault.
 - Deleting a synced item propagates its deletion. Turning off a category
   leaves existing data on the drive. Keep independent backups. If the
   vault goes missing or appears older than this device remembers, restore

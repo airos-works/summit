@@ -263,6 +263,22 @@ struct Service::Impl {
         std::filesystem::remove(unlockPath, error);
     }
 
+    // The system's key store works, but does not open the keys it once kept
+    // here: the profile's folder was copied to this computer (or the system's
+    // password was reset). Two devices with one identifier would overwrite
+    // each other's file in the vault, so this one gets its own (#961). A key
+    // store that is only locked or away says nothing. Nothing about the
+    // computer itself is read or kept.
+    bool ForeignKeys() const
+    {
+        std::ifstream file(unlockPath, std::ios::binary);
+        std::string sealed{std::istreambuf_iterator<char>(file), {}}, record;
+        if (!stores.protect || !sealed.starts_with("SSU1") || sealed.size() > 4096) return false;
+        const bool open = stores.protect(false, std::string_view(sealed).substr(4), record);
+        Erase(record);
+        return !open && stores.protect(true, "Summit", record) && stores.protect(false, std::string(record), record) && record == "Summit";
+    }
+
     // The account must still be the one the record was made for. Only
     // a record that cannot open it is forgotten. An unavailable key
     // store (a locked phone) leaves it for the next attempt.
@@ -545,6 +561,11 @@ std::string Service::Impl::Run(Action action, Setup& setup)
         }
         if (action != Action::Connect) {
             if (action == Action::Unlock) joining->Load(path, Keys{setup.passphrase});
+            if (action == Action::Unlock && ForeignKeys()) {
+                joining->device = Hex(RandomBytes(16));
+                joining->Save(path);
+                Forget(); // once, also if the new keys cannot be kept
+            }
             Validate(joining->categories, joining->interval);
             account = std::move(joining);
             setup.Clear();
