@@ -294,7 +294,8 @@ Tab 3**), a sum's result (Enter copies it), commands with their shortcuts, **New
 create rows, [!bangs](bangs.md), and last a search with another engine for once. A command chosen for some text before
 is first the next time, and Enter runs it.
 
-* The up and down arrow keys choose a row, Enter opens it, Alt+Enter opens it in a new tab. Click opens a page here;
+* The up and down arrow keys choose a row, Enter opens it, Alt+Enter opens it in a new tab. Ctrl+Enter opens
+  `www.word.com` for one word; with Alt too, in a new tab (#824). Click opens a page here;
   Ctrl+click or the middle button behind this tab. Escape closes the list, and a second time restores the address.
 * F5 and Ctrl+R reload also while the tab loads: the address in the field. The button is Stop then, as is Escape, also
   while a page waits for the blocking lists. A new tab stopped before its first page came keeps the address, and

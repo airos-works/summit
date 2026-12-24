@@ -805,6 +805,11 @@ bool Window::handle(MSG& msg)
     if (ctrl && GetKeyState(VK_RMENU) < 0) return false; // AltGr
     if (msg.hwnd == hwnd && focusKey && !ctrl && chromeKey(key, shift)) return true;
     if (liveList && liveList->key(msg)) return true;
+    // In a new tab, and with www. and .com around one word (#824).
+    if (key == VK_RETURN && (ctrl || alt) && msg.hwnd == address) {
+        palette->accept(alt ? Palette::Where::NewTab : Palette::Where::Here, ctrl);
+        return true;
+    }
     // The registry's commands, with the keys the profile gives them.
     if (ctrl)
         if (auto number = commandNumber(shortcuts::CommandWith(app.profile.shortcuts, pressedKeys(msg)))) {
@@ -859,10 +864,6 @@ bool Window::handle(MSG& msg)
         case VK_SPACE:
             if (shift) break;
             PostMessageW(hwnd, WM_SYSCOMMAND, SC_KEYMENU, ' ');
-            return true;
-        case VK_RETURN:
-            if (msg.hwnd != address) break;
-            palette->accept(Palette::Where::NewTab);
             return true;
         }
     } else {

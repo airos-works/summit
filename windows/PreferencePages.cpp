@@ -750,7 +750,7 @@ PreferencePage shortcutsPage(Application& app)
         const auto keys = shortcutFor(command->id);
         items.push_back(wide(std::string(command->label)) + L"\t" + (keys.empty() ? L"None" : keys) + (shortcuts::Customized(app.profile.shortcuts, command->id) ? L" (changed)" : L""));
     }
-    rows.push_back(list("shortcuts-search", L"Keyboard shortcuts", L"Choose a command and press Change, then the new keys.", items, {
+    rows.push_back(list("shortcuts-search", L"Keyboard shortcuts", L"Choose a command and press Change, then the new keys. In the address field, Alt+Enter opens in a new tab, and Ctrl+Enter puts www. and .com around a word.", items, {
         { L"Change…", [&app, ids](int item) {
             const auto& id = ids[size_t(item)];
             const auto* command = commands::Find(id);

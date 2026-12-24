@@ -40,7 +40,8 @@ public:
     // Escape: whether the list was there to be closed.
     bool escape();
     // Enter in the field.
-    void accept(Where);
+    // word: www. and .com around one word (Ctrl+Enter).
+    void accept(Where, bool word = false);
     void draw(const DRAWITEMSTRUCT&);
     int rowHeight() const;
 

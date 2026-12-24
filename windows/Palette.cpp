@@ -348,13 +348,19 @@ bool Palette::escape()
     return true;
 }
 
-void Palette::accept(Where where)
+void Palette::accept(Where where, bool word)
 {
     if (visible() && selected >= 0) {
         choose(selected, where);
         return;
     }
     const auto now = utf8(windowText(window.address));
+    // Not what was filled in after the typed letters.
+    if (word && !site.Active())
+        if (const auto url = WordAddress(!fill.Empty() && now == fill.text ? text : now); !url.empty()) {
+            go(url, where);
+            return;
+        }
     if (site.Active()) {
         const auto url = site.URL(now);
         open(url, where, false);
