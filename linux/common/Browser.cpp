@@ -2195,6 +2195,8 @@ std::string Browser::open(WPEDisplay* display)
         std::filesystem::create_directories(downloads, ignored);
         std::string paths = fDataDir.string() + ":" + fCacheDir.string() + ":" + downloads.string();
         g_setenv("SUMMIT_NETWORK_PROCESS_PATHS", paths.c_str(), TRUE);
+        // It reads the compiled content rule lists there, and cannot change them.
+        g_setenv("SUMMIT_NETWORK_PROCESS_READ_ONLY_PATHS", (fDataDir / "content-blocker" / "Compiled").c_str(), TRUE);
     }
     if (const char* disabled = g_getenv("WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS"); disabled && strcmp(disabled, "0"))
         g_warning("Summit: the sandbox is off (WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS): web pages run with your rights");
@@ -8439,8 +8441,12 @@ bool Browser::holdForLists(Tab& tab, WebKitWebView* view, WebKitPolicyDecision* 
     // One page a tab: the navigation this one replaces is over.
     dropHeld(tab.fId);
     fHeld.push_back({ tab.fId, view, WEBKIT_POLICY_DECISION(g_object_ref(decision)), decide });
-    if (!fListsWaitSince)
+    if (!fListsWaitSince) {
         fListsWaitSince = NowMs();
+        // The tracker hosts are looked for from now on too, and what waits for
+        // them waits no longer than from now on (#865).
+        summit::ContentBlockerService::Shared().PageLoadStarted();
+    }
     if (!fHeldTimer) {
         fHeldTimer = g_timeout_add(5, [](gpointer) -> gboolean {
             auto& browser = Browser::shared();

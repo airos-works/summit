@@ -56,6 +56,7 @@ struct Engine {
     void (*setEventHandler)(EventFunction, void*) = nullptr;
     // CNAME uncloaking (#484); engines before it have none.
     void (*setCloakedTrackerHosts)(const char* const*, size_t) = nullptr;
+    void (*cloakedTrackerHostsFollow)() = nullptr;
     bool complete() const { return compile && lookUp && remove && setLists && setSessionSitePolicy && setEventHandler; }
 };
 
@@ -72,6 +73,7 @@ const Engine& engine()
             e.setSessionSitePolicy = reinterpret_cast<decltype(e.setSessionSitePolicy)>(dlsym(webkit, "webkit_summit_content_blocker_set_session_site_policy"));
             e.setEventHandler = reinterpret_cast<decltype(e.setEventHandler)>(dlsym(webkit, "webkit_summit_content_blocker_set_event_handler"));
             e.setCloakedTrackerHosts = reinterpret_cast<decltype(e.setCloakedTrackerHosts)>(dlsym(webkit, "webkit_summit_content_blocker_set_cloaked_tracker_hosts"));
+            e.cloakedTrackerHostsFollow = reinterpret_cast<decltype(e.cloakedTrackerHostsFollow)>(dlsym(webkit, "webkit_summit_content_blocker_cloaked_tracker_hosts_follow"));
         }
         if (!e.complete())
             __android_log_print(ANDROID_LOG_WARN, "Summit", "the engine has no Summit content blocker");
@@ -210,6 +212,11 @@ public:
     bool UncloaksTrackers() const override { return engine().setCloakedTrackerHosts; }
     // Looked for once the first page's load started (pageStarted), off the start's path.
     bool TrackerHostsAfterFirstLoad() const override { return true; }
+    void TrackerHostsFollow() override
+    {
+        if (engine().cloakedTrackerHostsFollow)
+            engine().cloakedTrackerHostsFollow();
+    }
     void SetCloakedTrackerHosts(const std::vector<std::string>& hosts) override
     {
         std::vector<const char*> names;
