@@ -1,5 +1,44 @@
 # Summit performance: Speedometer 3.1 baseline, where the time goes, stress test
 
+## 24 December 2026 — Pages on the composited air/OS desktop
+
+air/OS can now composite its desktop (off by default). Summit kept a direct
+connection to the screen there, so app_server compared the window's whole
+buffer at every blank, and with a GPU Summit wrote its frames into the screen
+past the compositor. On a composited desktop Summit now has no direct
+connection and gives its frames to the window; docs/hidpi.md, "Composited
+air/OS desktops", has the rules. Nothing changes on an uncomposited desktop.
+
+app_server's CPU time in percent of one core, 60 frames/s in all cases:
+
+| | Page | Before | After |
+|---|---|---:|---:|
+| QEMU, CPU compositor | still | 7-9 | below 0.3 |
+| | small animation | 13 | 3-5 |
+| | scrolling | 26-29 | 24-29 |
+| X399, GTX 1070, Vulkan compositor, view 1121 x 538 | still | 0.9 | below 0.3 |
+| | small animation | 2.8-3.0 | 1.2 |
+| | scrolling | 3.8 | 15 |
+| the same, view 1906 x 898 | small animation | 6.3-6.5 | 1.3 |
+| | scrolling | 7.9 | 28-31 |
+
+Scrolling costs more on the X399 because the frame now takes the way through
+the compositor: before, screen captures of a scrolling page showed parts of
+several frames at once, and now they show one. app_server copies such a frame
+with the CPU there and uploads about 6.7 MB. Its GPU copy of a program's
+bitmap is limited to integrated Intel and AMD graphics; Summit's frames meet
+its other conditions (an area of their own, one to one), but the copy has not
+been measured with Summit.
+
+A window that others cover entirely stops drawing: a scrolling page in QEMU
+went from about 145 % of a core for all processes to under 2 %.
+
+The frame clock follows the display's refresh. In a simulation of two minutes
+at 59.94 Hz, Summit's own clock made 535 uneven steps and the display's one.
+In QEMU with a simulated 59.94 Hz scan all frames started within 1.7 ms of
+each other in the refresh. It has not run on a real display yet: the X399
+found no display at the time of the test, and so had no blanks to follow.
+
 ## 24 December 2026 — Site warning lists are read four times faster (#872)
 
 A profile of page loads showed a Summit thread that kept a core busy: it was

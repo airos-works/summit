@@ -95,7 +95,7 @@ was still. An older Game Kit may still create a connection; Summit then
 ignores it. Without the desktop query or with compositing off, the existing
 presentation rules apply.
 
-Three more things differ on a composited desktop:
+Two more things differ on a composited desktop:
 
 - **The frame clock.** Summit's compositing thread asks app_server where the
   display is in its refresh (`BScreen::GetScanTiming()`, once a second while
@@ -104,14 +104,13 @@ Three more things differ on a composited desktop:
   drifts across the blank on a display that is not exactly 60 Hz, and each
   time it does a frame is repeated or skipped. Displays whose driver reports
   no blanks keep the old clock. `SUMMIT_FRAME_SCAN=0` turns this off.
-- **Bitmaps at 100%.** The view draws the frame with `B_DEVICE_PIXEL_BITMAP`
-  at 100% as well. app_server's GPU copies a frame into the window's buffer
-  only when it is drawn that way (and the changed part is large).
 - **Covered windows.** app_server lets a composited window draw all of its
   buffer whatever lies over it, so nothing tells Summit that a window is
-  covered (#619). It looks at the windows in front itself while its window
-  is not the active one: once a second while the page draws, twice a second
-  while it is covered. A see-through window (`B_TRANSPARENT_WINDOW`) does
+  covered (#619). It looks at the windows in front itself: once a second
+  while its window is not the active one and the page draws, every four
+  seconds otherwise, twice a second while it is covered. As elsewhere, a
+  page used through the MCP server in the last minute keeps drawing. A
+  see-through window (`B_TRANSPARENT_WINDOW`) does
   not count as a cover.
 
 The MCP server's `graphics` tool says which case a page is in:

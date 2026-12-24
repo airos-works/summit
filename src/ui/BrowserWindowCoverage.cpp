@@ -4,7 +4,8 @@
 // has no direct connection, and app_server lets it draw all of its buffer
 // whatever lies over it, so Summit looks at the windows itself: once a second
 // while the window is not the active one and its pages draw, less often while
-// they do not, and twice a second while it is covered.
+// they do not or it is the active one (a window that does not take the focus
+// can cover that too), and twice a second while it is covered.
 #include "BrowserWindow.h"
 #if SUMMIT_MODERN_WEBKIT
 #include "CompositedDesktop.h"
@@ -66,27 +67,20 @@ void BrowserWindow::LookForCover()
 #if SUMMIT_AIROS
     if (!CompositedDesktop()) return;
     fLookRunner.reset();
-    bool covered = false;
-    bigtime_t next = 0;
-    if (!IsActive()) {
-        uint64_t frames = 0;
-        for (const auto& tab : fTabs)
-            if (tab.view && tab.frames) frames += tab.frames->Total();
-        const bool drew = frames != fFramesAtLook;
-        fFramesAtLook = frames;
-        if ((drew || fCoveredByOthers.load()) && !IsHidden() && !IsMinimized())
-            covered = CoveredByOtherWindows(_get_object_token_(this), Frame(), BScreen(this).Frame());
-        next = covered ? kLookIntervalCovered : drew ? kLookInterval : kLookIntervalQuiet;
-    }
+    uint64_t frames = 0;
+    for (const auto& tab : fTabs)
+        if (tab.view && tab.frames) frames += tab.frames->Total();
+    const bool drew = frames != fFramesAtLook;
+    fFramesAtLook = frames;
+    const bool covered = (drew || fCoveredByOthers.load()) && !IsHidden() && !IsMinimized()
+        && CoveredByOtherWindows(_get_object_token_(this), Frame(), BScreen(this).Frame());
+    const bigtime_t next = covered ? kLookIntervalCovered : drew && !IsActive() ? kLookInterval : kLookIntervalQuiet;
     if (fCoveredByOthers.exchange(covered) != covered) {
         fCoveredSince = system_time();
         UpdateCoverage();
     }
-    // An active window is seen: the next look is when another one is.
-    if (next) {
-        BMessage look(kLookForCover);
-        fLookRunner = std::make_unique<BMessageRunner>(BMessenger(this), &look, next, 1);
-    }
+    BMessage look(kLookForCover);
+    fLookRunner = std::make_unique<BMessageRunner>(BMessenger(this), &look, next, 1);
 #endif
 }
 }
