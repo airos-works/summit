@@ -152,6 +152,18 @@ of `gst-plugins-bad-1.0` (#811), so `build-deps.sh` and `check-hardening.py`
 stop a build whose MediaCodec plugin lacks it. They look for a text that only
 this patch has; when a later patch becomes necessary, change it in both.
 
+### Buttons of Summit's own pages
+
+`ANDROID_SERIAL=emulator-5554 tools/android/test-own-pages.py APK` presses
+every button and link on the pages that Summit makes itself (off-the-record
+question, error pages, HTTPS-Only, blocked page, Reader view, extension
+stores' offer, onion and Tor pages, start page) and checks that something
+behind each happened. It works with release packages too. It installs the APK
+anew, which deletes the app's data, so it accepts only emulators; see its head
+for what it needs. Run it before a package is published: a rule for links that
+comes before Summit's own addresses stops such buttons without any error
+(#815).
+
 ### Android networking tests
 
 After building the x86_64 dependencies, start an x86_64 emulator and run
