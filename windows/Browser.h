@@ -184,7 +184,12 @@ struct Tab {
     bool failed = false;
     double progress = 0;
     double zoom = 1;
-    std::wstring error;
+    // What the page's place says after a failed load (LoadErrors.cpp), and
+    // that it is loaded again once there is a network.
+    std::wstring errorTitle, error, errorDetail;
+    bool offline = false;
+    void explainFailure(const std::string& domain, int code, const std::string& url, const std::wstring& description);
+    std::wstring failureText() const;
     std::string awaitingTitle;
     // The title of the page that is shown, and its address: the engine forgets
     // it for a load that then becomes a download or is stopped.
@@ -366,7 +371,7 @@ struct Window {
     int stripScroll = 0, stripLength = 0;
     bool revealSelected = true;
     int64_t hoverItem = 0;
-    RECT toastRect {};
+    RECT toastRect {}, failureRect {};
     struct Drag {
         int64_t key = 0;
         POINT start {}, now {};
@@ -516,6 +521,7 @@ struct Window {
     void layoutAddress();
     void paint(HDC, RECT);
     void paintStart(HDC, const Colors&, Tab&, RECT area, POINT origin);
+    RECT paintFailure(HDC, const Colors&, const Tab&, int top, int bottom, int width);
     void chrome();
     std::wstring notice() const;
     // The notice's own buttons (label, command), while it is a translation's.

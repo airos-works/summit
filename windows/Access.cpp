@@ -368,6 +368,7 @@ private:
         for (const auto& button : window.buttons) list.push_back({ Command, button.id });
         if (!IsRectEmpty(&window.noticeRect)) list.push_back({ Message, 1 });
         if (!IsRectEmpty(&window.toastRect)) list.push_back({ Message, 2 });
+        if (window.tab() && window.tab()->failed) list.push_back({ Message, 3 });
         return list;
     }
     bool available() const
@@ -385,7 +386,7 @@ private:
     std::wstring name(Window& window) const
     {
         if (fKind == Strip) return L"Tabs";
-        if (fKind == Message) return fKey == 1 ? window.notice() : window.toast;
+        if (fKind == Message) return fKey == 1 ? window.notice() : fKey == 2 ? window.toast : window.tab()->failed ? window.tab()->failureText() : std::wstring();
         if (const auto* button = this->button(window)) {
             std::wstring help = button->help;
             if (const auto at = help.rfind(L" ("); at != help.npos && help.ends_with(L')')) help.resize(at);
@@ -421,7 +422,7 @@ private:
     RECT area(Window& window) const
     {
         if (fKind == Strip) return window.stripRect;
-        if (fKind == Message) return fKey == 1 ? window.noticeRect : window.toastRect;
+        if (fKind == Message) return fKey == 1 ? window.noticeRect : fKey == 2 ? window.toastRect : window.failureRect;
         if (const auto* button = this->button(window)) return button->rect;
         RECT visible {};
         for (const auto& item : window.stripItems)

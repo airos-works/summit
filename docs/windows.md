@@ -129,6 +129,21 @@ guests and in Summit and Edge on a separate Linux workstation.
 See the [playback comparison](#youtube-playback-comparison) for
 measurements and a local test that works offline.
 
+### When a page cannot be loaded
+
+The page's place says what went wrong and what may help, in the words every
+Summit uses (`src/core/LoadError.h`, drawn by `windows/LoadErrors.cpp`, #911):
+no such host, a refused or lost connection, a server that does not answer, a
+failed secure connection, a proxy that cannot be reached. What the network
+library says is shown only as a detail below, for a failed secure connection
+and for failures without words of their own. Ctrl+R or F5 tries again. A
+screen reader is told the title and the text, and finds both in the window.
+
+Without a network the page is loaded again by itself once a network adapter
+has an address: Summit looks every 1.5 seconds while such a tab is open, and
+asks nothing outside. A link that becomes a download leaves the page that was
+there, or a new tab.
+
 ## Tabs
 
 Right-click a tab, a group or the empty part of the strip for their menus. The toolbar menu's **Tabs** has the same

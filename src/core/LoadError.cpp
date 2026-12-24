@@ -18,7 +18,8 @@ LoadFailure ClassifyLoadFailure(const std::string& domain, int code)
 {
     if (domain == "CurlErrorDomain") {
         switch (code) {
-        case ResolveHost: case ResolveProxy: return LoadFailure::HostNotFound;
+        case ResolveHost: return LoadFailure::HostNotFound;
+        case ResolveProxy: return LoadFailure::Proxy;
         case Connect: return LoadFailure::Refused;
         case GotNothing: case Send: case Receive: case HTTP2: case HTTP2Stream: case PartialFile: case WeirdReply:
             return LoadFailure::Reset;
@@ -88,6 +89,9 @@ LoadFailureText DescribeLoadFailure(LoadFailure failure, const std::string& url,
     case LoadFailure::Offline:
         return {"You're offline", "This device isn't connected to a network. Summit loads the page again by "
             "itself when the connection comes back."};
+    case LoadFailure::Proxy:
+        return {"Can't connect to the proxy", "Summit couldn't reach the proxy that is set for " + host + ", so nothing was "
+            "sent. The proxy may be down, or its address may be wrong: see Preferences › Network."};
     case LoadFailure::Secure:
         return {"Secure connection failed", "Summit couldn't set up a secure connection to " + host + ". The "
             "site's security settings may be out of date or wrong, or something on the network may be "

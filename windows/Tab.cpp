@@ -276,6 +276,7 @@ void Tab::connect()
     state.base = { 0, this };
     state.didChangeTitle = [](const void* info) {
         auto& tab = from(info);
+        if (tab.failed) return; // the page is gone, and its title with it
         tab.record.title = DisplayText(utf8(string(adopt(WKPageCopyTitle(tab.page)).get())), 512);
         if (!tab.record.title.empty() && tab.record.title != tab.record.url) {
             tab.shownTitle = tab.record.title;
@@ -733,24 +734,31 @@ void Tab::fail(WKErrorRef reason)
             changed();
             return;
         }
-        if (code == CURLE_PEER_FAILED_VERIFICATION
-            && string(adopt(WKErrorCopyDomain(reason)).get()) == L"CurlErrorDomain")
-            error = L"Summit couldn’t verify the website’s certificate. Check your clock and the address.";
-        else
-            error = string(adopt(WKErrorCopyLocalizedDescription(reason)).get());
+        const auto domain = utf8(string(adopt(WKErrorCopyDomain(reason)).get()));
+        if (ClassifyLoadFailure(domain, code) == LoadFailure::None) return changed();
         auto url = urlString(adopt(WKErrorCopyFailingURL(reason)).get());
         if (!url.empty()) record.url = url;
-        if (!window.tor && window.app.proxyApplied.mode == "pac") error = L"Nothing was sent: Windows uses a proxy script.";
-    } else error = L"The web process stopped. Reload to try again.";
-    if (error.empty()) error = L"Check the address and your internet connection.";
+        explainFailure(domain, code, record.url, string(adopt(WKErrorCopyLocalizedDescription(reason)).get()));
+        if (!window.tor && window.app.proxyApplied.mode == "pac") {
+            error = L"Nothing was sent: Windows uses a proxy script.";
+            errorDetail.clear();
+            offline = false;
+        }
+    } else {
+        errorTitle = L"The page stopped working";
+        error = L"The process that showed it has ended. What was typed on it may be lost.";
+        errorDetail.clear();
+        offline = false;
+    }
     asked.clear();
     failed = true;
     if (window.tab() == this) {
         window.showBars();
         window.hideSearchButton();
     }
-    record.title = "Page unavailable";
+    record.title = utf8(errorTitle);
     show(false);
+    if (window.tab() == this) window.announce(failureText());
     if (window.onScreen(*this)) window.invalidate();
     changed();
 }

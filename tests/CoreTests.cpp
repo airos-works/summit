@@ -1784,6 +1784,8 @@ int main()
     }
     // #89, #95: what the error page says, and what is no error.
     CHECK(ClassifyLoadFailure("CurlErrorDomain", 6) == LoadFailure::HostNotFound);
+    CHECK(ClassifyLoadFailure("CurlErrorDomain", 5) == LoadFailure::Proxy);
+    CHECK(DescribeLoadFailure(LoadFailure::Proxy, "https://www.example.com/a", "").title == "Can't connect to the proxy");
     CHECK(ClassifyLoadFailure("CurlErrorDomain", 7) == LoadFailure::Refused);
     CHECK(ClassifyLoadFailure("CurlErrorDomain", 56) == LoadFailure::Reset);
     CHECK(ClassifyLoadFailure("CurlErrorDomain", 28) == LoadFailure::TimedOut);

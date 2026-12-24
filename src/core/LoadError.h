@@ -12,6 +12,8 @@ enum class LoadFailure {
     Reset,
     TimedOut,
     Offline,
+    // The proxy itself could not be reached or found: nothing went out.
+    Proxy,
     Secure,
     // The secure DNS provider chosen in Preferences › Network did not answer
     // (SummitSecureDNS, #338): no fallback to the system's name server.

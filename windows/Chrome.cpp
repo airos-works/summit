@@ -434,9 +434,9 @@ void Window::paintStart(HDC buffer, const Colors& color, Tab& shown, RECT area, 
         text({ px(22), y + px(156), width - px(22), y + px(186) }, smallFont, soft,
             L"Summit isn’t Tor Browser: sites can tell it apart from Tor Browser users. Use Tor Browser when your safety depends on it.");
     } else if (shown.failed) {
-        text({ px(22), y - px(68), width - px(22), y }, largeFont, ink, L"Page unavailable");
-        text({ px(22), y, width - px(22), y + px(40) }, font, soft, shown.error.c_str());
-        text({ 0, y + px(48), width, y + px(78) }, smallFont, accent, L"Press Ctrl+R to try again");
+        auto taken = paintFailure(buffer, color, shown, area.top, area.bottom, width);
+        OffsetRect(&taken, area.left, 0);
+        if (&shown == tab()) failureRect = taken;
     } else {
         int side = px(80);
         auto icon = static_cast<HICON>(LoadImageW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(1),

@@ -45,7 +45,7 @@ Json describe(const Tab& tab)
     Json info { { "id", tabName(tab) }, { "url", tab.record.url }, { "title", utf8(label(tab)) }, { "selected", window.tab() == &tab },
         { "loading", tab.loading }, { "pinned", entry && entry->pinned }, { "audio", tab.audible }, { "muted", tab.muted },
         { "zoom", tab.zoom }, { "reader", tab.readerActive }, { "has_page", tab.page != nullptr }, { "on_screen", window.onScreen(tab) && !window.minimized } };
-    if (tab.failed) info["error"] = utf8(tab.error);
+    if (tab.failed) info["error"] = utf8(tab.failureText());
     if (tab.page) info["web_process"] = WKPageGetProcessIdentifier(tab.page);
     if (tab.loading) info["progress"] = tab.progress;
     if (entry && entry->pinned) info["pin_target"] = tab.pinTarget;
