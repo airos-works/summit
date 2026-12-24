@@ -779,7 +779,12 @@ supported (the network process there has no PAC evaluator).
 ### HTTPS, HSTS and the address field (#343, #407, #415, #434, air/OS)
 
 - **HTTPS-First** (#160, `docs/web-apis.md`) tries `http://` addresses over
-  https first. **Always use HTTPS** in Preferences › Privacy (HTTPS-Only,
+  https first. When that fails they open over http without a question, after a
+  certificate error too, as in Chrome: on shared servers port 443 often answers
+  with another site's certificate. Only an address asked for as `https://` and
+  an HSTS host show the certificate error. When an error page comes all the
+  same (the proxy did not answer), its **Try Again** loads the address that was
+  asked for, not the https one (#1016). **Always use HTTPS** in Preferences › Privacy (HTTPS-Only,
   #343; always on in Tor windows) goes further: a failed upgrade stops at
   "This site doesn't offer a secure connection" with **Go Back** and
   **Continue to http Site** (that host, for the session). Local addresses

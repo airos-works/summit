@@ -275,6 +275,23 @@ Address ResolveAddress(std::string_view input, const std::function<bool(std::str
     return {SearchURL(text), {}, true, text};
 }
 
+std::string AddressToTryAgain(std::string_view asked, std::string_view failed)
+{
+    const auto plain = [](std::string_view url, std::string_view scheme, std::string_view port) {
+        // The engine writes neither the port of the scheme nor an empty path.
+        std::string rest(url.substr(scheme.size()));
+        rest.resize(std::min(rest.size(), rest.find('#')));
+        const auto end = std::min(rest.size(), rest.find_first_of("/?"));
+        if (end == rest.size() || rest[end] == '?') rest.insert(end, "/");
+        if (end >= port.size() && rest.compare(end - port.size(), port.size(), port) == 0) rest.erase(end - port.size(), port.size());
+        return rest;
+    };
+    if (asked.starts_with("http://") && failed.starts_with("https://")
+        && plain(asked, "http://", ":80") == plain(failed, "https://", ":443"))
+        return std::string(asked);
+    return std::string(failed);
+}
+
 std::string WebActionURL(std::string_view input)
 {
     auto url = Trim(input);

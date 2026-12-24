@@ -27,6 +27,10 @@ std::string EscapeHTML(std::string_view text);
 // a private, Tor or container tab (hidden), whose addresses stay out of
 // logs (the MCP server's logs tool keeps the last lines).
 std::string LogAddress(std::string_view address, bool hidden);
+// The address "Try Again" loads after a page failed: what was asked for
+// (http), if that failed as the https address the engine tried in its place.
+// Else the address that failed.
+std::string AddressToTryAgain(std::string_view asked, std::string_view failed);
 // Text that is not an address is searched for with the chosen engine.
 struct SearchEngine {
     std::string id, name, urlTemplate, keyword;

@@ -418,6 +418,9 @@ private:
     // The https address HTTPS-Only sent the page to in place of an http one:
     // when it fails, the HTTPS-Only page offers the http one.
     std::string fHttpsOnlyURL;
+    // The page's address as it was asked for, before the engine tried it over
+    // https (Try Again, #1016).
+    std::string fAskedUrl;
     summit::HttpsOnlyRounds fHttpsOnlyRounds;
     // The question whether the failed page's proxy can be reached (#923).
     std::shared_ptr<void> fProxyAttempt;

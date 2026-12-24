@@ -7279,15 +7279,17 @@ void Browser::showLoadError(Tab& tab, const char* uri, GError* error, bool scrip
         failure = summit::ClassifyLoadFailure(domain, error->code);
     if (failure == summit::LoadFailure::None)
         return;
+    // What the page's buttons load. The checks below are about the address that failed.
+    const std::string again = uri ? summit::AddressToTryAgain(tab.fAskedUrl, uri) : std::string();
     // The network lock (#419) stopped it: say so, and offer to go on.
     if (!fNetworkPaused.empty() && !tab.isTor() && uri) {
-        showWarningPage(tab, uri, "Loading is paused", { fNetworkPaused,
+        showWarningPage(tab, again, "Loading is paused", { fNetworkPaused,
             "Connect the VPN again and reload, or load pages without it until it is back." }, "vpn-continue", "Load Without VPN");
         return;
     }
     // The desktop's proxy script is not there, so nothing goes out.
     if (uri && Online() && stoppedByScript(session(tab))) {
-        showScriptPage(tab, uri);
+        showScriptPage(tab, again);
         return;
     }
     // Or it is there and has an error for this address. Only the library knows.
@@ -7308,7 +7310,7 @@ void Browser::showLoadError(Tab& tab, const char* uri, GError* error, bool scrip
             if (!tab || !tab->fView || tab->fLoading)
                 return;
             if (proxies && proxies[0] && !std::strcmp(proxies[0], summit::network::kProxyScriptError))
-                browser.showScriptPage(*tab, asked->uri, true);
+                browser.showScriptPage(*tab, summit::AddressToTryAgain(tab->fAskedUrl, asked->uri), true);
             else
                 browser.showLoadError(*tab, asked->uri.c_str(), asked->error, true);
         }, new Asked { tab.id(), uri, g_error_copy(error) });
@@ -7330,7 +7332,7 @@ void Browser::showLoadError(Tab& tab, const char* uri, GError* error, bool scrip
         return;
     }
     if (proxy == RequestRoute::ProxyReach::Down) {
-        showProxyPage(tab, uri);
+        showProxyPage(tab, again);
         return;
     }
     if (proxy == RequestRoute::ProxyReach::Answers && (failure == summit::LoadFailure::Refused || failure == summit::LoadFailure::Offline))
@@ -7364,7 +7366,7 @@ void Browser::showLoadError(Tab& tab, const char* uri, GError* error, bool scrip
         return;
     }
     std::string html = ErrorPageHtml(text.title, text.explanation);
-    loadErrorPage(tab, html, uri);
+    loadErrorPage(tab, html, uri ? again.c_str() : nullptr);
 }
 
 void Browser::loadErrorPage(Tab& tab, const std::string& html, const char* uri)
@@ -7463,6 +7465,7 @@ bool Browser::applySitePolicies(Tab& tab, WebKitPolicyDecision* decision, const 
     if (!tab.fView)
         return false;
     const bool web = !WebHost(url).empty();
+    tab.fAskedUrl = web ? url : "";
     if (tab.fHttpsOnlyURL != url)
         tab.fHttpsOnlyURL.clear();
     // HTTPS-Only (#343): an http address of the site goes over https (a

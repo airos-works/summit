@@ -1,4 +1,5 @@
 // Which http addresses go over https instead, in ordinary and Tor windows.
+#include "core/Address.h"
 #include "core/HttpsOnly.h"
 #include <iostream>
 
@@ -132,6 +133,22 @@ int main()
         rule.Allow("http://example.com/", Window::Tor);
         Expect(SecureFile("http://example.com/f", Window::Tor, false).Start(rule) == "http://example.com/f", "a host with a Continue, as its pages");
         Expect(SecureFile("http://dl.example.com/f", Window::Tor, false).Start(rule) == "https://dl.example.com/f", "not another host of the site");
+    }
+
+    // Try Again loads what was asked for (#1016).
+    {
+        using summit::AddressToTryAgain;
+        Expect(AddressToTryAgain("http://example.com/a?b", "https://example.com/a?b") == "http://example.com/a?b", "what was asked for");
+        Expect(AddressToTryAgain("http://example.com", "https://example.com/") == "http://example.com", "an empty path");
+        Expect(AddressToTryAgain("http://example.com:80/", "https://example.com/") == "http://example.com:80/", "the port of the scheme");
+        Expect(AddressToTryAgain("http://example.com/#x", "https://example.com/") == "http://example.com/#x", "a place in the page");
+        Expect(AddressToTryAgain("https://example.com/", "https://example.com/") == "https://example.com/", "asked for as https");
+        Expect(AddressToTryAgain("http://example.com/", "https://example.com/login") == "https://example.com/login", "led to another page");
+        Expect(AddressToTryAgain("http://example.com/", "https://www.example.com/") == "https://www.example.com/", "led to another host");
+        Expect(AddressToTryAgain("http://example.com/", "https://example.com:8443/") == "https://example.com:8443/", "led to another port");
+        Expect(AddressToTryAgain("http://example.com/", "http://example.com/") == "http://example.com/", "failed as http");
+        Expect(AddressToTryAgain("", "https://example.com/") == "https://example.com/", "nothing known");
+        Expect(AddressToTryAgain("http://", "https://") == "http://", "no host");
     }
 
     return failures ? 1 : 0;
