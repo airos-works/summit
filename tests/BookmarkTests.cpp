@@ -55,6 +55,33 @@ int main()
     const auto directory = std::filesystem::temp_directory_path() / ("summit-bookmark-tests-" + std::to_string(getpid()));
     std::filesystem::create_directories(directory);
 
+    // Root appends and ordinary insertions must agree with rebuilding the index.
+    {
+        Bookmarks marks;
+        auto checkIndex = [&] {
+            Bookmarks rebuilt;
+            rebuilt.Assign(marks.Bar(), marks.Other());
+            CHECK(marks.Pages() == rebuilt.Pages());
+            CHECK(marks.FolderCount() == rebuilt.FolderCount() && marks.SeparatorCount() == rebuilt.SeparatorCount());
+        };
+        CHECK(marks.Add({"https://a.example/", "A", 123}, kBookmarksBarFolder, 0, 1700000000));
+        CHECK(marks.Bar().modified == 1700000000000000);
+        checkIndex();
+        const auto folder = marks.AddFolder(kBookmarksBarFolder, "Nested");
+        CHECK(marks.Add({"https://b.example/", "B"}, folder));
+        CHECK(marks.AddSeparator(kOtherBookmarksFolder));
+        CHECK(marks.Add({"https://c.example/", std::string(5000, 'x'), 123, true}, kOtherBookmarksFolder, kBookmarkEnd, 1700000001));
+        CHECK(marks.Other().modified == 1700000001000000 && marks.Pages().back().title.size() == 4096);
+        checkIndex();
+        CHECK(marks.Add({"https://d.example/", "D"}, kBookmarksBarFolder));
+        CHECK(marks.Add({"https://e.example/", "E"}, kOtherBookmarksFolder, 0));
+        checkIndex();
+        std::vector<PageRecord> pages(kMaxBookmarks + 2, {"https://a.example/", "A"});
+        pages.back().bar = true;
+        marks.AssignPages(pages);
+        CHECK(marks.Count() == kMaxBookmarks && marks.Bar().children.empty());
+    }
+
     // The tree: adding, folders, moving, editing and removing.
     {
         Bookmarks marks;
