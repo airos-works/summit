@@ -1968,6 +1968,23 @@ void Extensions::showPopup(const json& fields)
         g_object_unref(view);
         return;
     }
+    // Escape closes the popup, unless its page uses the key or an input method does.
+    static const WorldScript escape { "SummitPopup", "summitPopup", R"(addEventListener('keydown', event => {
+            if (event.key !== 'Escape' || event.isComposing || event.keyCode === 229 || !event.isTrusted
+                || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey)
+                return;
+            setTimeout(() => { // when the page has had it
+                if (!event.defaultPrevented)
+                    webkit.messageHandlers.summitPopup.postMessage('escape');
+            }, 0);
+        }, true);)", nullptr, true, +[](WebKitUserContentManager* manager, const std::string&) {
+            // Not from inside the message of the page that goes with it.
+            g_idle_add_once([](gpointer manager) {
+                if (sInstance && sInstance->fPopup && webkit_web_view_get_user_content_manager(sInstance->fPopup->view) == manager)
+                    sInstance->closePopup();
+            }, manager);
+        } };
+    SetWorldScript(view, escape, true);
     // window.close() in the popup, as extensions do after an action.
     g_signal_connect(view, "close", G_CALLBACK(+[](WebKitWebView* view, Extensions* self) {
         g_idle_add_once([](gpointer data) {

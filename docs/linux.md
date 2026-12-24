@@ -2704,7 +2704,9 @@ app's). An extension is added from its page on the Chrome Web Store or Firefox
 Add-ons (the Add to Summit card), or from a `.crx`, `.xpi` or `.zip` file
 (Extensions in the main menu, or Tools › Extensions on KDE), after the person
 approves what it asks for. Its toolbar button sits left of the bookmark star,
-and its popup opens under it. Notifications from extensions go through the
+and its popup opens under it. Escape closes the popup when its page does not
+use the key (a script in a world of Summit's own tells, `Extensions::showPopup`),
+and the keys go back to where they went before. Notifications from extensions go through the
 desktop's notification service, and `chrome.idle` follows the desktop's screen
 lock; a notification the person dismisses fires `onClosed` with `byUser`.
 Private windows use a session of their own: the extensions switched to "Run in

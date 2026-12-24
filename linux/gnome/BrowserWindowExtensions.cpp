@@ -390,6 +390,11 @@ void BrowserWindow::openExtensionPopup(const Extensions::Popup& popup)
         }
         if (anchor != fActionButtons) break;
     }
+    // Where the keys go again when it closes: not to a button of these bars.
+    auto* focus = gtk_window_get_focus(GTK_WINDOW(fWindow));
+    for (auto* box : { fActionButtons, fTabActions, fBookmarkActions, fMenuActions, fActionMenuButton })
+        if (focus && (focus == box || gtk_widget_is_ancestor(focus, box))) focus = nullptr;
+    g_set_weak_pointer(&fPopupFocus, focus);
     fPopup = gtk_popover_new();
     gtk_overlay_add_overlay(GTK_OVERLAY(fActionOverlay), fPopup);
     gtk_popover_set_position(GTK_POPOVER(fPopup), GTK_POS_BOTTOM);
@@ -409,6 +414,7 @@ void BrowserWindow::openExtensionPopup(const Extensions::Popup& popup)
         // (Extensions then asks this window to take its widget away).
         if (self->fPopup != GTK_WIDGET(popover))
             return;
+        self->fPopupLeft = true; // GTK has already given the keys to some other widget
         g_idle_add_once([](gpointer) { browser().extensions().closePopup(); }, nullptr);
     }), this);
     gtk_popover_popup(GTK_POPOVER(fPopup));
@@ -430,7 +436,15 @@ void BrowserWindow::closeExtensionPopup(const Extensions::Popup&)
         return;
     auto* popover = fPopup;
     fPopup = nullptr;
+    auto* focus = gtk_window_get_focus(GTK_WINDOW(fWindow));
+    const bool had = std::exchange(fPopupLeft, false) || !focus || gtk_widget_is_ancestor(focus, popover);
     gtk_popover_popdown(GTK_POPOVER(popover));
+    if (had) {
+        gtk_window_set_focus(GTK_WINDOW(fWindow), nullptr);
+        if (!fPopupFocus || !gtk_widget_get_mapped(fPopupFocus) || !gtk_widget_grab_focus(fPopupFocus))
+            focusPage();
+    }
+    g_clear_weak_pointer(&fPopupFocus);
     g_idle_add_once([](gpointer data) {
         if (gtk_widget_get_parent(GTK_WIDGET(data)))
             gtk_widget_unparent(GTK_WIDGET(data));

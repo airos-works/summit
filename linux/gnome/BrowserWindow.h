@@ -142,7 +142,7 @@ public:
 
 private:
     BrowserWindow() = default;
-    ~BrowserWindow() override = default;
+    ~BrowserWindow() override { g_clear_weak_pointer(&fPopupFocus); }
     void build(AdwApplication*, bool isPrivate, bool tor);
     void installActions();
     summit::desktop::Tab* selectedTab() const;
@@ -578,6 +578,8 @@ private:
     GtkWidget* fActionMenuButton = nullptr;
     GtkWidget* fActionButtons = nullptr; // GtkBox: the extensions' actions
     GtkWidget* fPopup = nullptr; // GtkPopover: an action's popup
+    GtkWidget* fPopupFocus = nullptr; // weak: what had the keys before it
+    bool fPopupLeft = false; // closed by a click beside it
     GtkWidget* fExtensionsDialog = nullptr; // AdwDialog
     GtkWidget* fExtensionsStack = nullptr;
     GtkWidget* fOptionsCard = nullptr;
