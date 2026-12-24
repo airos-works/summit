@@ -488,7 +488,7 @@ def main():
                    # Live folders (#737) and import from other browsers (#726).
                    'src/ui/BrowserWindowLiveFolders.cpp', 'src/ui/LiveFoldersView.cpp', 'src/ui/BrowserImportWindow.cpp',
                    # Link privacy, network settings and forgetting sites (#324-#329, #338).
-                   'src/core/LinkPrivacy.cpp', 'src/core/BeforeContact.cpp', 'src/core/NetworkSettings.cpp', 'src/core/SiteForgetting.cpp',
+                   'src/core/LinkPrivacy.cpp', 'src/core/BeforeContact.cpp', 'src/core/ProxyScript.cpp', 'src/core/NetworkSettings.cpp', 'src/core/SiteForgetting.cpp',
                    'src/core/Tor.cpp', 'src/ui/TorService.cpp', 'src/ui/BrowserWindowTor.cpp', 'src/ui/TorPreferences.cpp',
                    'src/core/RequestOtr.cpp', 'src/ui/BrowserWindowOffTheRecord.cpp',
                    'src/ui/LinkPrivacyService.cpp', 'src/ui/AppNetwork.cpp', 'src/ui/LinkPrivacyPreferences.cpp',

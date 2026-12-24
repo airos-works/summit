@@ -13,7 +13,7 @@ set(sources CloudSync SyncPanel SyncRecords SyncTabs SyncTransport SyncVault Sav
     ExtensionUpdate ExtensionUpdateCheck WebAppManifest
     FindReplace AutoPictureInPicture DarkPages PageCapture PageSelection ScrollChrome SelectionSearch
     Address AddressField Bangs BeforeContact BookmarkIO BookmarkKeywords BookmarkQueries Bookmarks BrowserImport BrowserImportChromium BrowserImportFirefox BrowserImportStore EngineCookies ContentBlocker ContentBlockerService DownloadHistory DownloadText EnergySaver
-    Favicon HistoryVisits ImportDatabase InternalPages LinkPrivacy ListsManifest LoadError NetworkSettings RequestRoute PrivacyStats Profile ProfileWriter Protocol
+    Favicon HistoryVisits ImportDatabase InternalPages LinkPrivacy ListsManifest LoadError NetworkSettings RequestRoute PrivacyStats Profile ProfileWriter ProxyScript Protocol
     PageTweaks ReadingList ReleaseSignature SinceLastVisit SinceLastVisitScript Suggest Tor UpdateCheck UserAgent Zoom
     Calculator Commands PageLinks ContainerRules SettingsIndex Shortcuts SiteSearch Spaces
     TabHygiene TabOrganizer TabStrip TabTiling LinkRouting MouseGestures MemorySaver CloseQuestions SiteDefaults TabGroups LiveFolders
