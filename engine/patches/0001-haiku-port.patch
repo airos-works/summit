@@ -164671,10 +164671,34 @@ index 4b22e2662316689b935303ec0e3ea4b4d2ce225c..ac6a0e57f0133a2279533fd87ce712f3
 -#endif // ENABLE(SERVER_PRECONNECT)
 +#endif // ENABLE(SERVER_PRECONNECT) || PLATFORM(HAIKU)
 diff --git a/Source/WebKit/NetworkProcess/ServiceWorker/ServiceWorkerFetchTask.cpp b/Source/WebKit/NetworkProcess/ServiceWorker/ServiceWorkerFetchTask.cpp
-index 9583a453a10427aa733e1cd7c5eb4d48b12b30de..f34c6dca32373e64cb28351d013f7f2e8da7d053 100644
+index 9583a453a10427aa733e1cd7c5eb4d48b12b30de..c93e622ea2c26f2fd15883cd9de81af75068fe3d 100644
 --- a/Source/WebKit/NetworkProcess/ServiceWorker/ServiceWorkerFetchTask.cpp
 +++ b/Source/WebKit/NetworkProcess/ServiceWorker/ServiceWorkerFetchTask.cpp
-@@ -342,6 +342,9 @@ void ServiceWorkerFetchTask::processResponse(ResourceResponse&& response, const
+@@ -44,6 +44,9 @@
+ #include "WebSWServerConnection.h"
+ #include "WebSWServerToContextConnection.h"
+ #include <WebCore/CrossOriginAccessControl.h>
++#if USE(SUMMIT)
++#include <WebCore/HTTPStatusCodes.h>
++#endif
+ #include <WebCore/RetrieveRecordsOptions.h>
+ #include <WebCore/SWServerRegistration.h>
+ #include <WebCore/ServiceWorkerFetch.h>
+@@ -286,6 +289,13 @@ void ServiceWorkerFetchTask::processRedirectResponse(ResourceResponse&& response
+ 
+ void ServiceWorkerFetchTask::didReceiveResponse(WebCore::ResourceResponse&& response, const URL& firstResponseURL, bool needsContinueDidReceiveResponseMessage)
+ {
++#if USE(SUMMIT)
++    // What the worker made up itself stays as it is.
++    if (response.httpStatusCode() == httpStatus401Unauthorized && response.source() == ResourceResponse::Source::Network
++        && !response.httpHeaderField("WWW-Authenticate"_s).isEmpty()
++        && equalIgnoringFragmentIdentifier(response.url(), m_currentRequest.url()) && loadWithoutWorkerForSignInSummit())
++        return;
++#endif
+     if (m_preloader && !m_preloader->isServiceWorkerNavigationPreloadEnabled())
+         cancelPreloadIfNecessary();
+ 
+@@ -342,6 +352,9 @@ void ServiceWorkerFetchTask::processResponse(ResourceResponse&& response, const
      if (loader->isMainResource()) {
          if (RefPtr swServerConnection = m_swServerConnection.get())
              swServerConnection->fetchTaskReceivedMainResourceResponse(m_serviceWorkerIdentifier, response, loader->frameID());
@@ -164684,6 +164708,92 @@ index 9583a453a10427aa733e1cd7c5eb4d48b12b30de..f34c6dca32373e64cb28351d013f7f2e
      }
  
      if (shouldSetSource == ShouldSetSource::Yes)
+@@ -602,8 +615,36 @@ void ServiceWorkerFetchTask::preloadResponseIsReady()
+     processPreloadResponse();
+ }
+ 
++#if USE(SUMMIT)
++// Neither a preload nor a worker's fetch() can ask for the name and password
++// that a server wants. The page's own load can, so it takes over (Summit #1022).
++bool ServiceWorkerFetchTask::loadWithoutWorkerForSignInSummit()
++{
++    RefPtr loader = m_loader.get();
++    if (m_isDone || !loader || m_currentRequest.isNull() || m_currentRequest.httpMethod() != "GET"_s
++        || !isNavigationRequest(loader->parameters().options.destination)
++        || loader->parameters().clientCredentialPolicy != ClientCredentialPolicy::MayAskClientForCredentials)
++        return false;
++
++    SWFETCH_RELEASE_LOG("loadWithoutWorkerForSignInSummit:");
++    m_isDone = true;
++    if (m_timeoutTimer)
++        m_timeoutTimer->stop();
++    softUpdateIfNeeded();
++    cancelPreloadIfNecessary();
++    if (RefPtr connection = serviceWorkerConnection())
++        connection->send(Messages::WebSWContextManagerConnection::CancelFetch { *m_serverConnectionIdentifier, *m_serviceWorkerIdentifier, m_fetchIdentifier }, 0);
++    loader->serviceWorkerDidNotHandle(this);
++    return true;
++}
++#endif
++
+ void ServiceWorkerFetchTask::processPreloadResponse()
+ {
++#if USE(SUMMIT)
++    if (m_preloader->wasSignInQuestionBlockedSummit() && loadWithoutWorkerForSignInSummit())
++        return;
++#endif
+     if (!m_preloader->error().isNull()) {
+         // Let's copy the error as calling didFail might destroy m_preloader.
+         didFail(ResourceError { m_preloader->error() });
+diff --git a/Source/WebKit/NetworkProcess/ServiceWorker/ServiceWorkerFetchTask.h b/Source/WebKit/NetworkProcess/ServiceWorker/ServiceWorkerFetchTask.h
+index fbb193175fcabcef6a57cbc3f124ea0887b857a8..813027b8f05ff4db05be363a8c903a1f0c94b191 100644
+--- a/Source/WebKit/NetworkProcess/ServiceWorker/ServiceWorkerFetchTask.h
++++ b/Source/WebKit/NetworkProcess/ServiceWorker/ServiceWorkerFetchTask.h
+@@ -142,6 +142,9 @@ private:
+ 
+     void sendNavigationPreloadUpdate();
+     void processPreloadResponse();
++#if USE(SUMMIT)
++    bool loadWithoutWorkerForSignInSummit();
++#endif
+ 
+     WeakPtr<WebSWServerConnection> m_swServerConnection;
+     WeakPtr<NetworkResourceLoader> m_loader;
+diff --git a/Source/WebKit/NetworkProcess/ServiceWorker/ServiceWorkerNavigationPreloader.h b/Source/WebKit/NetworkProcess/ServiceWorker/ServiceWorkerNavigationPreloader.h
+index bd5765fb193e51526ed0ab2026a853fe2c352afa..4c6c1dc24205f27677aad241f18607ab71dd6506 100644
+--- a/Source/WebKit/NetworkProcess/ServiceWorker/ServiceWorkerNavigationPreloader.h
++++ b/Source/WebKit/NetworkProcess/ServiceWorker/ServiceWorkerNavigationPreloader.h
+@@ -67,6 +67,10 @@ public:
+     const WebCore::NetworkLoadMetrics& networkLoadMetrics() const LIFETIME_BOUND { return m_networkLoadMetrics; }
+     bool isServiceWorkerNavigationPreloadEnabled() const { return m_state.enabled; }
+     bool didReceiveResponseOrError() const { return m_didReceiveResponseOrError; }
++#if USE(SUMMIT)
++    // The server asked for a name and password, which a preload has nobody to ask for.
++    bool wasSignInQuestionBlockedSummit() const { return m_wasSignInQuestionBlockedSummit; }
++#endif
+ 
+     bool convertToDownload(DownloadManager&, DownloadID, const WebCore::ResourceRequest&, const WebCore::ResourceResponse&);
+ 
+@@ -79,6 +83,9 @@ private:
+     void didSendData(uint64_t bytesSent, uint64_t totalBytesToBeSent) final { }
+     bool isSynchronous() const final { return false; }
+     bool isAllowedToAskUserForCredentials() const final { return false; }
++#if USE(SUMMIT)
++    void didBlockAuthenticationChallenge() final { m_wasSignInQuestionBlockedSummit = true; }
++#endif
+     void willSendRedirectedRequest(WebCore::ResourceRequest&&, WebCore::ResourceRequest&& redirectRequest, WebCore::ResourceResponse&& redirectResponse, CompletionHandler<void(WebCore::ResourceRequest&&)>&&) final;
+     void didReceiveResponse(WebCore::ResourceResponse&&, PrivateRelayed, ResponseCompletionHandler&&) final;
+     void didReceiveBuffer(const WebCore::FragmentedSharedBuffer&) final;
+@@ -111,6 +118,9 @@ private:
+     bool m_isCancelled { false };
+     bool m_shouldCaptureExtraNetworkLoadMetrics { false };
+     bool m_didReceiveResponseOrError { false };
++#if USE(SUMMIT)
++    bool m_wasSignInQuestionBlockedSummit { false };
++#endif
+     MonotonicTime m_startTime;
+ };
+ 
 diff --git a/Source/WebKit/NetworkProcess/ServiceWorker/WebSWServerConnection.cpp b/Source/WebKit/NetworkProcess/ServiceWorker/WebSWServerConnection.cpp
 index b70dada291775d37a6e188f6051715c0e2b36da3..f9c200fee9ff459b0cab3bcd1ab2086a189cf578 100644
 --- a/Source/WebKit/NetworkProcess/ServiceWorker/WebSWServerConnection.cpp
