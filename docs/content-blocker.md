@@ -744,8 +744,10 @@ change beyond the noise, with warm and with cold files.
 A profile none of whose compiled lists can be used, as after an update that
 changes their format or folder, gets the copies too, without the groups whose
 lists the user has turned off. The user's own filters and added lists are not
-in them: the profile's lists are compiled from their sources at once, and the
-copies block until then. On Linux the compiled lists are in the profile's
+in them. They are compiled first, by themselves (`summit-own`), before pages
+load, and block beside the copies while the profile's lists are compiled from
+their sources; then that list goes (#903). Until then an exception among them
+does not reach the copies: a compiled list's exceptions are its own. On Linux the compiled lists are in the profile's
 `content-blocker/Compiled` (`ContentBlockerPlatform::StoreName`), and an older
 version's `Store` is removed 30 seconds after the start; going back to that
 version compiles the lists again.

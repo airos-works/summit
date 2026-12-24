@@ -329,6 +329,8 @@ private:
     // On a warm start, check the keys while reading the lists for the
     // index. Defer actual conversion and compilation if any key changed.
     using ListTexts = std::map<std::string, std::string>;
+    void CompileOwnFirst(std::unique_lock<std::mutex>&);
+    void DropOwnFirst();
     bool Rebuild(std::unique_lock<std::mutex>&, ListTexts* checkOnly = nullptr);
     // The main group (myFilters) sets pageExceptions to its lists' page-wide
     // exceptions; the other groups convert them as one more list of theirs

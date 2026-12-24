@@ -540,6 +540,21 @@ void CheckUpdated(Record& record, FakePlatform& platform, const fs::path& state)
     platform.fStore = "Compiled";
     record.holdCompile = true;
     service.Start(profile, contentblocker::Level::Standard);
+    const auto own = [&] { return !record.active.empty() && Has(record.active.back(), "summit-own-"); };
+    {
+        std::unique_lock lock(record.lock);
+        Expect(record.changed.wait_for(lock, std::chrono::seconds(30), [&] { return !record.compiled.empty(); }), "updated: something compiled");
+        Expect(Has(record.compiled, "summit-own-") && !record.active.empty() && Has(record.active.back(), "summit-network-"), "updated: the user's filters and added list first, the package's lists in use meanwhile");
+        Expect(!service.ListsReady(), "updated: pages wait for the user's filters");
+        record.holdCompile = false;
+        record.changed.notify_all();
+        Expect(record.changed.wait_for(lock, std::chrono::seconds(30), own), "updated: the user's filters in use");
+        Expect(record.ownFilter && record.addedList && Has(record.active.back(), "summit-network-"), "updated: with the added list, beside the package's lists");
+        // What is compiled next is the profile's own lists.
+        record.holdCompile = true;
+        record.ownFilter = record.addedList = false;
+        record.compiled.clear();
+    }
     const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(30);
     while (!service.ListsReady() && std::chrono::steady_clock::now() < until)
         std::this_thread::sleep_for(std::chrono::milliseconds(2));
@@ -567,7 +582,7 @@ void CheckUpdated(Record& record, FakePlatform& platform, const fs::path& state)
     {
         std::unique_lock lock(record.lock);
         Expect(record.changed.wait_for(lock, std::chrono::seconds(60), [&] { return !record.compiled.empty(); }), "updated: the profile's own lists compiled");
-        Expect(Has(record.active.back(), "summit-network-"), "updated: the package's lists in use during the compile");
+        Expect(Has(record.active.back(), "summit-network-") && own(), "updated: the package's lists and the user's filters in use during the compile");
         record.holdCompile = false;
         record.changed.notify_all();
     }
@@ -577,8 +592,13 @@ void CheckUpdated(Record& record, FakePlatform& platform, const fs::path& state)
         Expect(record.changed.wait_for(lock, std::chrono::seconds(30), [&] { return record.ownFilter && record.addedList && Has(record.compiled, "summit-csp"); }), "updated: the user's filters and added list compiled");
         const size_t sets = record.active.size();
         Expect(record.changed.wait_for(lock, std::chrono::seconds(30), [&] { return record.active.size() > sets || !Has(record.lookedUp, "summit-csp"); }), "updated: then in use");
+        Expect(record.changed.wait_for(lock, std::chrono::seconds(60), [&] { return !own(); }), "updated: the user's filters by themselves dropped once all is compiled");
+        Expect(Has(record.active.back(), "summit-network-") && Has(record.active.back(), "summit-csp"), "updated: the profile's own lists in use after it");
     }
     service.Stop();
+    for (const auto& entry : fs::directory_iterator(profile / "Compiled"))
+        Expect(entry.path().filename().string().rfind("ContentRuleList-summit-own-", 0) != 0, "updated: no file of theirs left");
+    Expect(read(profile / "settings.json").find("summit-own") == std::string::npos, "updated: not in the settings either");
     const auto settings = read(profile / "settings.json");
     Expect(settings.find("custom-1") != std::string::npos && settings.find(": false") != std::string::npos, "updated: the added list and the choices kept");
     Expect(read(profile / "my-filters.txt") == "/zqownfilter-banner.js\n" && read(profile / "Lists" / "custom-1.txt").find("zqaddedlist") != std::string::npos, "updated: the user's files untouched");

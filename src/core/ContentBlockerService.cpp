@@ -51,6 +51,8 @@ struct GroupSpec {
     // Generic hiding by rule alone: lists whose point it is.
     bool genericHiding;
 };
+// Not a group of lists: see CompileOwnFirst().
+constexpr const char* kOwnFirst = "summit-own";
 constexpr GroupSpec kGroups[] = {
     { Group::Main, false },
     { Group::Cname, false },
@@ -999,6 +1001,8 @@ void ContentBlockerService::Apply()
             if (compiled != fCompiled.end())
                 identifiers.insert(identifiers.end(), compiled->second.identifiers.begin(), compiled->second.identifiers.end());
         }
+        if (const auto own = fCompiled.find(kOwnFirst); own != fCompiled.end())
+            identifiers.insert(identifiers.end(), own->second.identifiers.begin(), own->second.identifiers.end());
     }
     fPlatform->SetActive(identifiers);
     fActive = !identifiers.empty();
@@ -1163,6 +1167,31 @@ bool ContentBlockerService::RebuildGroup(std::unique_lock<std::mutex>& lock, con
     return true;
 }
 
+// The user's filters and added lists by themselves, beside the package's lists
+// until all is compiled again (#903). An exception in them reaches the other
+// lists only then: a list's exceptions are its own.
+void ContentBlockerService::CompileOwnFirst(std::unique_lock<std::mutex>& lock)
+{
+    std::vector<FilterList> added;
+    for (const auto& list : EnabledLists())
+        if (list.category == contentblocker::Category::Custom) added.push_back(list);
+    fListsChanged = false; // The whole rebuild follows.
+    std::string pageExceptions;
+    RebuildGroup(lock, kOwnFirst, added, true, contentblocker::OptionsForLevel(Level::Standard), pageExceptions, nullptr);
+    // Saved, so that a start after a quit in between finds and drops it.
+    if (fCompiled.count(kOwnFirst)) SaveSettings();
+}
+
+void ContentBlockerService::DropOwnFirst()
+{
+    const auto own = fCompiled.find(kOwnFirst);
+    if (own == fCompiled.end()) return;
+    const auto identifiers = own->second.identifiers;
+    fCompiled.erase(own);
+    Apply();
+    for (const auto& identifier : identifiers) fPlatform->Remove(Store().string(), identifier);
+}
+
 bool ContentBlockerService::Rebuild(std::unique_lock<std::mutex>& lock, ListTexts* checkOnly)
 {
     if (fStopping || (checkOnly && fListsChanged)) return false;
@@ -1197,6 +1226,10 @@ bool ContentBlockerService::Rebuild(std::unique_lock<std::mutex>& lock, ListText
             if (!list.bundled && !list.urls.empty() && checkOnly->at(list.name).empty()) return false;
         }
         if (succeeded) {
+            if (fCompiled.count(kOwnFirst)) {
+                DropOwnFirst();
+                SaveSettings();
+            }
             fEmbedApplied = embedChanges;
             fWake.notify_all();
         }
@@ -1209,7 +1242,10 @@ bool ContentBlockerService::Rebuild(std::unique_lock<std::mutex>& lock, ListText
     // placeholder's Load may go ahead now.
     fEmbedApplied = std::max(fEmbedApplied, embedChanges);
     fWake.notify_all();
-    if (succeeded) fError.clear();
+    if (succeeded) {
+        fError.clear();
+        DropOwnFirst();
+    }
     SaveSettings();
     IndexLists(lock, enabled, nullptr, cold && !fTrackerHostsPending);
     return succeeded;
@@ -1690,10 +1726,16 @@ void ContentBlockerService::Run()
             restorePending = false;
             bool complete = UseCompiled(lock);
             // After an update none of the profile's lists may be usable. The
-            // package's block until its own are compiled again, at once then:
-            // the user's filters and added lists are only in those.
+            // package's block until its own are compiled again, at once then,
+            // and beside them the user's filters and added lists.
             const bool updated = !complete && !fStopping && fCompiled.empty() && UsePrepared(lock);
-            if (updated) complete = UseCompiled(lock);
+            if (updated) {
+                complete = UseCompiled(lock);
+                // Before the first page: a page takes its site's level for the
+                // lists there are when it loads.
+                if (complete) CompileOwnFirst(lock);
+                if (fStopping) break;
+            }
             if (complete) {
                 // Pages held for the lists (ListsReady) may load now.
                 fListsReady = true;
