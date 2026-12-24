@@ -263,6 +263,11 @@ HBITMAP chosenIcon(const std::string& icon, int side)
 HBITMAP icon(Tab& tab, int side)
 {
     if (!tab.record.tabIcon.empty()) return chosenIcon(tab.record.tabIcon, side);
+    return pageIcon(tab.record.url, side, tab.window.privateMode);
+}
+
+HBITMAP pageIcon(const std::string& url, int side, bool privateMode)
+{
     static std::map<std::string, HBITMAP> letters;
     if (letters.size() > 300) {
         for (auto& [text, bitmap] : letters) DeleteObject(bitmap);
@@ -273,12 +278,12 @@ HBITMAP icon(Tab& tab, int side)
         if (!bitmap) bitmap = drawn(wide(text), back, plain, side);
         return bitmap;
     };
-    const auto key = FaviconKey(tab.record.url);
+    const auto key = FaviconKey(url);
     if (key.empty()) return nullptr;
-    if (auto kept = siteIcon(tab.record.url, side, tab.window.privateMode)) return kept;
+    if (auto kept = siteIcon(url, side, privateMode)) return kept;
     static constexpr COLORREF palette[] = { RGB(32, 110, 160), RGB(150, 70, 120), RGB(40, 125, 90), RGB(170, 90, 40),
         RGB(95, 85, 170), RGB(160, 60, 60), RGB(70, 105, 115), RGB(115, 100, 40) };
-    const auto name = SiteName(tab.record.url);
+    const auto name = SiteName(url);
     unsigned hash = 0;
     for (unsigned char c : name) hash = hash * 31 + c;
     std::string letter = name.empty() ? "?" : name.substr(0, 1);

@@ -16,6 +16,8 @@
 #include <tuple>
 #include <commctrl.h>
 #include <dwmapi.h>
+#include <WebKit/WKBackForwardListItemRef.h>
+#include <WebKit/WKBackForwardListRef.h>
 
 namespace summit::win {
 void Window::controls()
@@ -626,6 +628,41 @@ void Window::paint(HDC target, RECT dirty)
     DeleteObject(bitmap);
     DeleteDC(buffer);
 }
+void Window::stepsMenu(unsigned button)
+{
+    KillTimer(hwnd, holdTimer);
+    heldButton = 0;
+    const auto place = std::ranges::find(buttons, button, &Button::id);
+    if (!tab() || !tab()->page || place == buttons.end()) return;
+    const auto list = WKPageGetBackForwardList(tab()->page);
+    const int count = int(button == Back ? WKBackForwardListGetBackListCount(list) : WKBackForwardListGetForwardListCount(list));
+    PopupMenu items;
+    for (int step = 1; step <= count; ++step) {
+        const auto item = WKBackForwardListGetItemAtIndex(list, button == Back ? -step : step);
+        if (!item) break;
+        PageRecord record;
+        record.url = urlString(adopt(WKBackForwardListItemCopyURL(item)).get());
+        record.title = utf8(string(adopt(WKBackForwardListItemCopyTitle(item)).get()));
+        std::shared_ptr<const void> wanted(WKRetain(item), WKRelease);
+        items.add(PopupMenu::plain(label(record)), [id = tab()->id, wanted] {
+            // The page may have gone on while the menu was open.
+            auto* tab = tabWithID(id);
+            if (!tab || !tab->page) return;
+            const auto list = WKPageGetBackForwardList(tab->page);
+            for (int at = -int(WKBackForwardListGetBackListCount(list)); at <= int(WKBackForwardListGetForwardListCount(list)); ++at)
+                if (at && WKBackForwardListGetItemAtIndex(list, at) == wanted.get()) {
+                    WKPageGoToBackForwardListItem(tab->page, static_cast<WKBackForwardListItemRef>(wanted.get()));
+                    return;
+                }
+        });
+        items.icon(pageIcon(record.url, px(16), privateMode));
+    }
+    if (!count) return;
+    POINT point { place->rect.left, place->rect.bottom };
+    ClientToScreen(hwnd, &point);
+    items.show(hwnd, point);
+}
+
 void Window::menu(unsigned kind)
 {
     dismiss();

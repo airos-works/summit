@@ -125,6 +125,7 @@ public:
             break;
         case UIA_HelpTextPropertyId:
             if (fKind == Item && fKey > 0) text(wide(window->findTab(fKey)->record.url));
+            else if (fKind == Command && (fKey == Back || fKey == Forward)) text(L"The menu key lists the pages.");
             break;
         case UIA_IsEnabledPropertyId: {
             const auto* button = this->button(*window);

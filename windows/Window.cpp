@@ -999,6 +999,7 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
     case WM_TIMER:
         if (w == fullscreenHintTimer) hideFullscreenHint();
         if (w == toastTimer) hideToast();
+        if (w == holdTimer) stepsMenu(heldButton);
         if (w == noticeTimer) {
             KillTimer(hwnd, noticeTimer);
             if (tab()) translationChanged(*tab());
@@ -1101,6 +1102,10 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
             }
             return 0;
         }
+        if ((focusKey == Back || focusKey == Forward) && !focusInStrip && reinterpret_cast<HWND>(w) == hwnd) {
+            stepsMenu(unsigned(focusKey));
+            return 0;
+        }
         break;
     case WM_SETFOCUS:
         if (const auto key = std::exchange(leftKey, 0); key && !fullscreen
@@ -1164,6 +1169,7 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
             return 0;
         }
         auto id = hit({ GET_X_LPARAM(l), GET_Y_LPARAM(l) });
+        if (id != heldButton) KillTimer(hwnd, holdTimer);
         if (id != hover) {
             hover = id;
             InvalidateRect(hwnd, &tabRow, FALSE);
@@ -1184,11 +1190,14 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
     case WM_LBUTTONDBLCLK:
         if (splitMouse(msg, { GET_X_LPARAM(l), GET_Y_LPARAM(l) })) return 0;
         stripMouse(msg, { GET_X_LPARAM(l), GET_Y_LPARAM(l) });
+        heldButton = hit({ GET_X_LPARAM(l), GET_Y_LPARAM(l) });
+        if (heldButton == Back || heldButton == Forward) SetTimer(hwnd, holdTimer, 500, nullptr);
         return 0;
     case WM_LBUTTONUP:
     case WM_MBUTTONUP:
     case WM_RBUTTONUP: {
         POINT point { GET_X_LPARAM(l), GET_Y_LPARAM(l) };
+        KillTimer(hwnd, holdTimer);
         if (msg == WM_LBUTTONUP && splitMouse(msg, point)) return 0;
         if (stripMouse(msg, point)) return 0;
         // A pane without a page has no window of its own.
@@ -1204,11 +1213,14 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
             return 0;
         }
         auto id = hit(point);
+        // The list of pages was shown for this press.
+        if (const auto held = std::exchange(heldButton, 0); msg == WM_LBUTTONUP && (id == Back || id == Forward) && held != id) return 0;
         if (msg == WM_LBUTTONUP && id) command(commandOf(id));
         else if (id == ReaderView) {
             ClientToScreen(hwnd, &point);
             readerMenu(point);
-        } else if (id == TranslateMenu) command(id);
+        } else if (msg == WM_RBUTTONUP && (id == Back || id == Forward)) stepsMenu(id);
+        else if (id == TranslateMenu) command(id);
         return 0;
     }
     case WM_COPYDATA: {

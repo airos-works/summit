@@ -15,6 +15,14 @@ void PopupMenu::add(const std::wstring& label, std::function<void()> action, boo
     if (checked && radio) CheckMenuRadioItem(fMenu, id, id, id, MF_BYCOMMAND);
 }
 
+void PopupMenu::icon(HBITMAP bitmap)
+{
+    MENUITEMINFOW item { sizeof(item) };
+    item.fMask = MIIM_BITMAP;
+    item.hbmpItem = bitmap;
+    if (bitmap) SetMenuItemInfoW(fMenu, UINT(fActions->size()), FALSE, &item);
+}
+
 PopupMenu PopupMenu::sub(const std::wstring& label, bool enabled)
 {
     auto menu = CreatePopupMenu();

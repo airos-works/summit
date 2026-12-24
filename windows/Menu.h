@@ -22,6 +22,8 @@ public:
     // through plain() first.
     void add(const std::wstring& label, std::function<void()> action, bool enabled = true, bool checked = false, bool radio = false);
     PopupMenu sub(const std::wstring& label, bool enabled = true);
+    // For the item added last; the bitmap stays the caller's.
+    void icon(HBITMAP);
     void separator();
     static std::wstring plain(std::wstring, size_t limit = 60);
     // point: screen coordinates. False when nothing was chosen.

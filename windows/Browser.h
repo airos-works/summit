@@ -548,6 +548,11 @@ struct Window {
     // and its keys always reload (#812).
     unsigned commandOf(unsigned button) { return button == Reload && tab() && tab()->loading ? unsigned(StopLoading) : button; }
     void menu(unsigned);
+    // The pages before or after this one (#829): while Back or Forward is
+    // held, or on a right click or the menu key. held: the button that is down.
+    void stepsMenu(unsigned button);
+    unsigned heldButton = 0;
+    static constexpr UINT_PTR holdTimer = 11;
     void toggleFullscreen();
     bool pageFullscreen(Tab&, bool enter);
     void hideFullscreenHint();
@@ -907,6 +912,8 @@ void requestIcon(Tab&);
 HBITMAP icon(Tab&, int side);
 // A tab icon a person chose: an emoji in its colours, or letters on a square.
 HBITMAP chosenIcon(const std::string&, int side);
+// The site's icon of an address, or its first letter.
+HBITMAP pageIcon(const std::string& url, int side, bool privateMode);
 // The icon kept for an address's site, or none.
 HBITMAP siteIcon(const std::string& url, int side, bool privateMode);
 void startIcons(const fs::path& directory);
