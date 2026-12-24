@@ -108,6 +108,19 @@
     <!-- A captured page's picture, for the app the person shares it with (#711). -->
     <provider android:name=".browser.SharedFiles" android:authorities="${applicationId}.captures"
         android:exported="false" android:grantUriPermissions="true" />
+    <!-- The search field for the Home screen and the Quick Settings tile (#951). -->
+    <receiver android:name=".browser.SearchWidget" android:exported="false" android:label="@string/widget_name">
+      <intent-filter>
+        <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+      </intent-filter>
+      <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_search" />
+    </receiver>
+    <service android:name=".browser.SearchTile" android:exported="true" android:icon="@drawable/ic_glyph_search"
+        android:label="@string/widget_name" android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+      <intent-filter>
+        <action android:name="android.service.quicksettings.action.QS_TILE" />
+      </intent-filter>
+    </service>
     <service android:name=".browser.QuitWatch" android:exported="false" android:stopWithTask="false" />
     <!-- Downloads and uploads go on after Summit was left. -->
     <service android:name=".browser.TransferService" android:exported="false" android:foregroundServiceType="dataSync" />

@@ -1,4 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
   <string name="app_name">Summit</string>
+  <!-- What Android's launcher and Quick Settings show (#951). -->
+  <string name="new_private_tab">New Private Tab</string>
+  <string name="widget_hint">Search or type an address</string>
+  <string name="widget_name">Summit search</string>
+  <string name="widget_description">Opens a new tab to search or to type an address</string>
 </resources>

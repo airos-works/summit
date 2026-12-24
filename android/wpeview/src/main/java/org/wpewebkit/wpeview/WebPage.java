@@ -857,6 +857,15 @@ public final class WebPage {
         return new ArrayList<>(autofillServed);
     }
 
+    /** Summit: gives {@code callback} the page's document as the server sent it, or null, on the main thread. */
+    public void getSource(@NonNull java.util.function.Consumer<String> callback) {
+        checkThread();
+        if (destroyed)
+            callback.accept(null);
+        else
+            webKitWebView.getSource(callback::accept);
+    }
+
     /** Run in a named isolated world retained by addWorldScript. */
     public void evaluateJavascriptInWorld(@NonNull String world, @NonNull String script, @Nullable JavascriptCallback callback) {
         checkThread();

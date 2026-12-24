@@ -479,6 +479,7 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
           )
         }
         browser.labelEdit?.let { TabLabelDialog(browser, it) }
+        if (panel == Panel.Page) PageDialogs(browser)
         browser.bookmarkEdit.edit?.let { BookmarkDialog(browser.bookmarkEdit, it) }
         browser.connectionInfo?.let { ConnectionSheet(browser, it) }
         browser.contextMenu?.let { PageContextMenu(browser, it) }

@@ -443,6 +443,15 @@ profile format matches the compiler's.
   key, Shift+F10 or Alt+Down on them, or Alt+Shift+Left and Right anywhere)
   list the pages there, the nearest first
   (#829). Icons are the ones the tab has shown since Summit started.
+- **Home screen** (#951, `HomeScreen.kt`). A long press on Summit's icon
+  offers New Tab, New Private Tab and Search; there are a search field for the
+  Home screen and a Quick Settings tile, too. **Add to Home Screen…**, in the
+  page menu under More, keeps the page there under the name the person gives
+  it, with the site's icon; not from private and Tor tabs. It opens as a tab.
+- **Selected text** (#951) can be translated, on the device and with the
+  language files of pages (`PageTranslation.translateSelected`, not in Tor
+  tabs), and read aloud with the voice of Android's settings. Private and Tor
+  tabs use only a voice that needs no connection.
 - **Bookmarks and folders** (#941, `BookmarkEdit.kt`, `BookmarkViews.kt`).
   The star, or Ctrl+D, keeps a page in Other Bookmarks; on a page that is
   kept it opens the bookmark: name, address, folder, Delete. The Library

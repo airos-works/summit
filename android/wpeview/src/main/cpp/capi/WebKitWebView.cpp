@@ -499,6 +499,7 @@ public:
                 "nativeSetBackgroundColor", nativeSetBackgroundColor),
             JNI::NativeMethod<void(jlong, jstring, jstring, JNIWebKitWebViewEvalCallbackHolder)>(
                 "nativeEvaluateJavascript", nativeEvaluateJavascript),
+            JNI::NativeMethod<void(jlong, JNIWebKitWebViewEvalCallbackHolder)>("nativeGetSource", nativeGetSource),
             JNI::NativeMethod<void(jlong, jint, jint, jint, JNIWebKitWebViewSnapshotCallbackHolder)>(
                 "nativeCaptureSnapshot", nativeCaptureSnapshot),
             JNI::NativeMethod<void(jlong, jlong, jboolean, jstring)>(
@@ -640,6 +641,7 @@ private:
     static void endDocumentNotifications(WebKitWebViewBridge* bridge);
     static void dropNotifications(WebKitWebViewBridge* bridge);
     static void onEvalJavascriptReady(GObject* object, GAsyncResult* result, gpointer userData);
+    static void onSourceReady(GObject* object, GAsyncResult* result, gpointer userData);
     static void onCaptureSnapshotReady(GObject* object, GAsyncResult* result, gpointer userData);
     static void rememberPageIcons(WebKitWebViewBridge* bridge, const char* uri, WebKitImageList* icons);
     static bool clearPageIcons(WebKitWebViewBridge* bridge);
@@ -688,6 +690,7 @@ private:
         JNIEnv*, jobject, jlong nativePtr, jfloat red, jfloat green, jfloat blue, jfloat alpha);
     static void nativeEvaluateJavascript(JNIEnv* env, jobject, jlong nativePtr, jstring script, jstring worldName,
         JNIWebKitWebViewEvalCallbackHolder callbackHolder);
+    static void nativeGetSource(JNIEnv* env, jobject, jlong nativePtr, JNIWebKitWebViewEvalCallbackHolder callbackHolder);
     static void nativeCaptureSnapshot(JNIEnv* env, jobject, jlong nativePtr, jint region, jint maxWidth, jint maxHeight,
         JNIWebKitWebViewSnapshotCallbackHolder callbackHolder);
     static void nativeScriptDialogAnswer(
@@ -2559,6 +2562,50 @@ static void keepWorld(const char* name)
 }
 
 // A script with a world name runs in that isolated world, apart from the scripts of the page.
+// Summit (#951): the page's document as the server sent it, or null when there is none.
+void JNIWebKitWebViewCache::nativeGetSource(
+    JNIEnv* env, jobject, jlong nativePtr, JNIWebKitWebViewEvalCallbackHolder callbackHolder)
+{
+    auto* holder = new JNI::GlobalRef<JNIWebKitWebViewEvalCallbackHolder>(env, callbackHolder);
+    auto* resource = webkit_web_view_get_main_resource(JNI::from_jlong<WebKitWebViewBridge>(nativePtr)->m_webView);
+    if (resource)
+        webkit_web_resource_get_data(resource, nullptr, onSourceReady, holder);
+    else
+        onSourceReady(nullptr, nullptr, holder);
+}
+
+void JNIWebKitWebViewCache::onSourceReady(GObject* object, GAsyncResult* result, gpointer userData)
+{
+    std::unique_ptr<JNI::GlobalRef<JNIWebKitWebViewEvalCallbackHolder>> holder(
+        static_cast<JNI::GlobalRef<JNIWebKitWebViewEvalCallbackHolder>*>(userData));
+    gsize length = 0;
+    g_autofree guchar* bytes
+        = object ? webkit_web_resource_get_data_finish(WEBKIT_WEB_RESOURCE(object), result, &length, nullptr) : nullptr;
+    if (!bytes) {
+        getJNIWebKitWebViewEvalCallbackHolderCache().onResult(holder->get(), nullptr);
+        return;
+    }
+    // Java's strings end at a zero.
+    std::replace(bytes, bytes + length, static_cast<guchar>(0), static_cast<guchar>(' '));
+    std::string text;
+    if (g_utf8_validate(reinterpret_cast<const char*>(bytes), static_cast<gssize>(length), nullptr))
+        text.assign(reinterpret_cast<const char*>(bytes), length);
+    else {
+        // Another encoding is read as Latin-1, so that nothing is lost.
+        text.reserve(length + length / 4);
+        for (gsize i = 0; i < length; ++i) {
+            if (bytes[i] < 0x80)
+                text += static_cast<char>(bytes[i]);
+            else {
+                text += static_cast<char>(0xC0 | (bytes[i] >> 6));
+                text += static_cast<char>(0x80 | (bytes[i] & 0x3F));
+            }
+        }
+    }
+    JNI::String source(text.c_str());
+    getJNIWebKitWebViewEvalCallbackHolderCache().onResult(holder->get(), static_cast<jstring>(source));
+}
+
 void JNIWebKitWebViewCache::nativeEvaluateJavascript(JNIEnv* env, jobject, jlong nativePtr, jstring script,
     jstring worldName, JNIWebKitWebViewEvalCallbackHolder callbackHolder)
 {

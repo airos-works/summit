@@ -22,6 +22,7 @@ import kotlinx.coroutines.flow.takeWhile
 import kotlinx.coroutines.launch
 import works.airos.summit.extensions.ScreenProjection
 import works.airos.summit.browser.Browser
+import works.airos.summit.browser.HomeScreen
 import works.airos.summit.browser.PageShare
 
 class MainActivity : ComponentActivity() {
@@ -259,9 +260,10 @@ class MainActivity : ComponentActivity() {
       }
     }
     val opensPage = savedInstanceState == null && intent?.action in
-      setOf(Intent.ACTION_VIEW, Intent.ACTION_WEB_SEARCH, Intent.ACTION_SEND)
+      setOf(Intent.ACTION_VIEW, Intent.ACTION_WEB_SEARCH, Intent.ACTION_SEND) + HomeScreen.actions
     browser.restoreSession(openHome = !opensPage)
     if (savedInstanceState == null) handleIntent(intent)
+    HomeScreen.setShortcuts(applicationContext)
     // Debug builds: install an extension package from the app's files (tests).
     if (works.airos.summit.BuildConfig.DEBUG) intent?.getStringExtra("summit.installExtension")?.let { path ->
       window.decorView.postDelayed({ browser.extensions.install(java.io.File(filesDir, path)) }, 3000)
@@ -427,6 +429,7 @@ class MainActivity : ComponentActivity() {
    */
   private fun handleIntent(intent: Intent?) {
     intent ?: return
+    if (intent.action in HomeScreen.actions) return browser.openEmptyTab(private = intent.action == HomeScreen.NEW_PRIVATE_TAB)
     val text = when (intent.action) {
       Intent.ACTION_VIEW -> intent.dataString
       Intent.ACTION_WEB_SEARCH -> intent.getStringExtra(SearchManager.QUERY)

@@ -41,6 +41,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 import works.airos.summit.browser.Browser
+import works.airos.summit.browser.PageTranslation
 import works.airos.summit.browser.Tab
 import works.airos.summit.browser.TextSelection
 
@@ -168,6 +169,17 @@ internal fun TextSelectionLayer(browser: Browser, tab: Tab) {
             browser.searchInNewTab(tab, text)
           }) { Text("Web search") }
         }
+        if (!tab.tor && geometry.text.length <= PageTranslation.MAX_SELECTED) TextButton(onClick = {
+          val text = geometry.text
+          selection.end()
+          browser.translation.translateSelected(tab, text)
+        }) { Text("Translate") }
+        TextButton(onClick = {
+          if (browser.speech.speaking) browser.speech.stop()
+          else browser.speech.read(geometry.text, offline = tab.private || tab.tor || tab.visit != null) {
+            Toast.makeText(context, it, Toast.LENGTH_LONG).show()
+          }
+        }) { Text(if (browser.speech.speaking) "Stop reading" else "Read aloud") }
         if (tab.url.startsWith("https://") || tab.url.startsWith("http://")) {
           TextButton(onClick = {
             selection.highlightLink(browser.privacy.copiedAddress(tab, tab.url)) { link, message ->

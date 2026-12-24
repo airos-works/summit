@@ -223,6 +223,7 @@ private fun PageItems(browser: Browser, tab: Tab, context: Context, onDismiss: (
         val on = browser.pictureInPicture.allowedOn(tab)
         add(Triple(SummitIcons.Play, if (on) "No Automatic Picture in Picture Here" else "Automatic Picture in Picture Here") { browser.pictureInPicture.allow(tab, !on) })
       }
+      if (works.airos.summit.browser.HomeScreen.offered(context, tab)) add(Triple(SummitIcons.Home, "Add to Home Screen…") { browser.homeScreenPage = tab })
       if (browser.darkPages.offered(tab)) {
         val dark = browser.darkPages.darkens(tab)
         add(Triple(SummitIcons.DarkMode, if (dark) "Don’t Darken This Site" else "Darken This Site") { browser.darkPages.setSite(tab, !dark) })

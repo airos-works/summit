@@ -46,6 +46,9 @@ internal class TranslationWorker(context: Context, sessionStarted: (Long) -> Uni
     return result.getJSONArray("values")
   }
 
+  /** Plain text, line by line (#951). */
+  suspend fun translateText(text: String): String = call("summitTranslator.translateText(${JSONObject.quote(text)})").getString("text")
+
   override fun close() {
     replies.close()
     page.destroy()

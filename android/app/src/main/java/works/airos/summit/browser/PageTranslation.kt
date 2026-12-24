@@ -29,6 +29,11 @@ import works.airos.summit.core.SummitCore
 /** One selected page can run a translator. Translation state belongs to its
  * current document, and is never included in a saved tab or sent to a site. */
 internal class PageTranslation(private val context: Context, private val browser: Browser) {
+  companion object {
+    /** As much selected text as the translator takes at once. */
+    const val MAX_SELECTED = 20000
+  }
+
   enum class Phase { Checking, Offer, Working, Translated, Error, Original }
   class State {
     var phase by mutableStateOf(Phase.Checking)
@@ -44,6 +49,61 @@ internal class PageTranslation(private val context: Context, private val browser
     fun show(next: Phase, text: String) {
       phase = next
       message = text
+    }
+  }
+
+  /** Selected text and its translation (#951), in a dialog over the page (SelectionTranslationDialog). */
+  class Selected(val tab: Tab, val text: String) {
+    var phase by mutableStateOf(Phase.Working)
+    var message by mutableStateOf("")
+    var languages by mutableStateOf("")
+    var bytes by mutableStateOf(0L)
+  }
+  var selected by mutableStateOf<Selected?>(null)
+    private set
+  private var selectedJob: Job? = null
+
+  fun closeSelected() {
+    selectedJob?.cancel()
+    selected = null
+  }
+
+  /** On the device, as pages are. approved: the size of the language files the person agreed to download. */
+  fun translateSelected(tab: Tab, text: String, approved: Long = 0L) {
+    closeSelected()
+    val state = Selected(tab, text.trim().take(MAX_SELECTED))
+    selected = state
+    selectedJob = scope.launch {
+      try {
+        val plan = withContext(Dispatchers.Default) {
+          JSONObject(SummitCore.pageTranslation(state.text.toByteArray(), tab.url, target(tab, true), files.registry))
+        }
+        if (!plan.has("files")) {
+          state.message = "No translation available for this text."
+          state.phase = Phase.Error
+          return@launch
+        }
+        state.languages = plan.optString("fromName") + " \u2192 " + plan.optString("toName")
+        if (approved > 0) SummitCore.ownConnectionOff("translation-models").takeIf { it.isNotEmpty() }?.let {
+          state.message = it
+          state.phase = Phase.Error
+          return@launch
+        }
+        val models = files.files(plan)
+        files.prepare(models, privately(tab), approved)
+        TranslationWorker(context) { browser.extensions.quietSessionStarted(it, privately(tab)) }.use { worker ->
+          worker.start(files, models, plan.getString("specification"))
+          state.message = worker.translateText(state.text)
+        }
+        state.phase = Phase.Translated
+      } catch (missing: TranslationFiles.NeedsDownload) {
+        state.bytes = missing.bytes
+        state.phase = Phase.Offer
+      } catch (error: Exception) {
+        if (error is CancellationException && error !is TimeoutCancellationException) throw error
+        state.message = "Could not translate this text."
+        state.phase = Phase.Error
+      }
     }
   }
 

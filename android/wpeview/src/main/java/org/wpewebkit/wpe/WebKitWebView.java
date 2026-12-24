@@ -402,6 +402,14 @@ public final class WebKitWebView {
         nativeCaptureSnapshot(mNativePtr, region, maxWidth, maxHeight, new SnapshotCallbackHolder(callback));
     }
 
+    /** Summit: the page's document as the server sent it; null when there is none. */
+    public void getSource(@NonNull EvalCallback callback) {
+        if (mNativePtr != 0)
+            nativeGetSource(mNativePtr, new EvalCallbackHolder(callback));
+        else
+            callback.onResult(null);
+    }
+
     public void evaluateJavascript(@NonNull String script, @Nullable EvalCallback callback) {
         evaluateJavascriptInWorld(null, script, callback);
     }
@@ -450,7 +458,7 @@ public final class WebKitWebView {
     }
 
     public interface EvalCallback {
-        void onResult(@NonNull String result);
+        void onResult(@Nullable String result);
     }
 
     public interface Listener {
@@ -1137,6 +1145,7 @@ public final class WebKitWebView {
     private native void nativeSetBackgroundColor(long nativePtr, float red, float green, float blue, float alpha);
     private native void nativeCaptureSnapshot(long nativePtr, int region, int maxWidth, int maxHeight,
                                               @NonNull SnapshotCallbackHolder callbackHolder);
+    private native void nativeGetSource(long nativePtr, EvalCallbackHolder callback);
     private native void nativeEvaluateJavascript(long nativePtr, String script, @Nullable String worldName,
                                                  @Nullable EvalCallbackHolder callbackHolder);
     private native void nativeScriptDialogAnswer(long nativePtr, long dialogId, boolean confirm, @Nullable String text);

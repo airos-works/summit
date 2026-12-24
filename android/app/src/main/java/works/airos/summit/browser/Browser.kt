@@ -1279,6 +1279,15 @@ class Browser private constructor(private val appContext: Context) {
     } else if (target === visibleTab) show(target)
   }
 
+  /** A new tab with the keyboard up, for the shortcuts of the Home screen (#951). */
+  fun openEmptyTab(private: Boolean) {
+    // An empty one in front already will do.
+    val empty = selected?.takeIf { it.private == private && !it.tor && it.recorded != private && !it.hasPage && (it.url.isEmpty() || it.url == "about:blank") }
+    val tab = empty ?: newTab(private = private)
+    tab.focusAddress = true
+    showPageRequests++
+  }
+
   /** An address or text another app sent (#478): a new tab with the http(s) address or a search, nothing else. */
   fun openFromOtherApp(text: String, app: String = "") {
     val url = SummitCore.resolveExternal(text).url
@@ -1334,6 +1343,25 @@ class Browser private constructor(private val appContext: Context) {
   }
 
   val bookmarkEdit = BookmarkEdit(this)
+
+  /** The page's source, on the screen while its tab is (#951). Kept nowhere. */
+  class Source(val tab: Tab, val url: String, val lines: List<String>)
+  var source by mutableStateOf<Source?>(null)
+
+  fun viewSource(tab: Tab) {
+    val url = tab.url
+    tab.page?.getSource { text ->
+      if (tab !in tabs || tab !== selected) return@getSource
+      if (text == null) showBarMessage(BarMessage("This page has no source to show"))
+      // A line of a megabyte, as minified pages have, would take the screen seconds to lay out.
+      else source = Source(tab, url, text.lineSequence().flatMap { if (it.length <= 2000) sequenceOf(it) else it.chunkedSequence(2000) }.toList())
+    }
+  }
+
+  /** The page the person puts on the Home screen: its name is asked for first (AddToHomeScreenDialog). */
+  var homeScreenPage by mutableStateOf<Tab?>(null)
+
+  val speech = Speech(appContext)
 
   /** The tab whose name or icon the person changes (TabLabelDialog), and which of the two. */
   class LabelEdit(val tab: Tab, val icon: Boolean)
