@@ -62,7 +62,8 @@ BEGIN
     LISTBOX 510, 11, 25, 169, 142, LBS_NOTIFY | LBS_NOINTEGRALHEIGHT | WS_TABSTOP | WS_VSCROLL | WS_HSCROLL
     LTEXT "Package and &access", -1, 189, 11, 242, 11
     EDITTEXT 511, 189, 25, 242, 142, ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | WS_VSCROLL | WS_TABSTOP
-    PUSHBUTTON "&Install from file...", 512, 11, 174, 95, 17
+    PUSHBUTTON "&Install from file...", 512, 11, 174, 84, 17
+    PUSHBUTTON "From a store &link...", 518, 99, 174, 81, 17
     PUSHBUTTON "&Disable", 513, 189, 174, 69, 17
     PUSHBUTTON "&Update from file...", 514, 263, 174, 94, 17
     PUSHBUTTON "&Remove...", 515, 362, 174, 69, 17

@@ -2,11 +2,20 @@
 #include "ExtensionsWin.h"
 #include "core/ExtensionArchiveInstall.h"
 #include "core/ExtensionManagement.h"
+#include "core/ExtensionStoreDownload.h"
+#include "core/StoreOffer.h"
+#include "MainThread.h"
+#include "Menu.h"
+#include "Script.h"
+#include <WebKit/WKNavigationActionRef.h>
+#include <WebKit/WKURLRequest.h>
 #include <WebKit/WKURL.h>
 #include <commdlg.h>
 #include <future>
 #include <map>
+#include <openssl/rand.h>
 #include <set>
+#include <thread>
 #include <utility>
 
 namespace summit::win {
@@ -14,7 +23,7 @@ using nlohmann::json;
 
 namespace {
 constexpr unsigned managerID = 106, reviewID = 107, listID = 510, detailsID = 511,
-    installID = 512, enableID = 513, updateID = 514, removeID = 515, statusID = 516, developerID = 517;
+    installID = 512, enableID = 513, updateID = 514, removeID = 515, statusID = 516, developerID = 517, linkID = 518;
 constexpr UINT_PTR stageTimer = 1;
 
 // The browser-command bridge uses four-character message codes on each port.
@@ -145,10 +154,22 @@ struct WinExtensions::Impl {
     std::optional<InstalledExtension> updating;
     struct Import {
         std::unique_ptr<StagedExtensionPackage> staged;
-        std::string error;
+        std::string error, identity;
     };
     std::future<Import> future;
     std::unique_ptr<StagedExtensionPackage> staged;
+    // From a store: the extension that its page is about. The package has to
+    // be that one and to carry the store's signature.
+    std::string storeIdentity;
+    // While a package is on its way from a store.
+    std::shared_ptr<std::atomic<bool>> download;
+    // The offer on a store's page: the secret in its links, and what Mozilla
+    // says of an add-on that its page names only by a short name.
+    std::string offerToken;
+    struct FirefoxItem { std::string identifier, name; bool extension = true; };
+    std::map<std::string, std::optional<FirefoxItem>> firefoxItems; // Empty: asked, or no answer.
+    std::set<std::string> firefoxFailed;
+    std::shared_ptr<bool> alive = std::make_shared<bool>(true);
 
     struct Action {
         std::string extension, load, page;
@@ -180,6 +201,7 @@ struct WinExtensions::Impl {
 
     ~Impl()
     {
+        if (download) *download = true;
         WKSummitExtensionsDisconnect();
         closePopup(false);
     }
@@ -307,10 +329,12 @@ struct WinExtensions::Impl {
         EnableWindow(GetDlgItem(manager, enableID), available && entry);
         EnableWindow(GetDlgItem(manager, updateID), available && enabled);
         EnableWindow(GetDlgItem(manager, removeID), available && entry);
-        EnableWindow(GetDlgItem(manager, IDCANCEL), !busy);
+        EnableWindow(GetDlgItem(manager, linkID), available);
+        EnableWindow(GetDlgItem(manager, IDCANCEL), !busy || (download && !*download));
+        SetDlgItemTextW(manager, IDCANCEL, download ? L"Cancel" : L"Close");
         SetDlgItemTextW(manager, enableID, entry && entry->enabled ? L"&Disable" : L"&Enable");
         SetDlgItemTextW(manager, detailsID, entry ? access(*entry).c_str() :
-            L"Choose an XPI, CRX3 or ZIP file. Summit checks its signature and shows the access it requests before you decide whether to install it.");
+            L"Open an extension’s page in the Chrome Web Store or on Firefox Add-ons and choose Install Extension, or choose an XPI, CRX3 or ZIP file here. Summit checks its signature and shows the access it requests before you decide whether to install it.");
         auto note = status;
         if (starting) note = L"Checking installed packages…";
         if (note.empty() && entry && failures.contains(entry->identifier))
@@ -354,6 +378,7 @@ struct WinExtensions::Impl {
         busy = false;
         staged.reset();
         updating.reset();
+        storeIdentity.clear();
         std::string error;
         if (!catalog.Load(entries, error)) {
             ready = false;
@@ -361,7 +386,10 @@ struct WinExtensions::Impl {
         }
         status = std::move(message);
         redraw(id);
-        for (const auto& window : app.windows) sync(*window);
+        for (const auto& window : app.windows) {
+            sync(*window);
+            for (const auto& tab : window->tabs) if (tab->storeOffer) offer(*tab);
+        }
         if (manager && IsWindowEnabled(GetDlgItem(manager, listID)))
             SetFocus(GetDlgItem(manager, entries.empty() ? installID : listID));
     }
@@ -414,8 +442,10 @@ struct WinExtensions::Impl {
     {
         ExtensionArchiveReview review;
         try {
-            review = ReviewExtensionArchive(prepared, staged->Path(), root, app.profile.extensionDeveloperMode,
+            review = ReviewExtensionArchive(prepared, staged->Path(), root, app.profile.extensionDeveloperMode && storeIdentity.empty(),
                 entries, updating ? &*updating : nullptr);
+            if (!storeIdentity.empty() && review.entry.identifier != storeIdentity)
+                throw std::runtime_error("The store sent a package of another extension.");
             for (const auto& permission : review.entry.permissions) {
                 static const std::set<std::string> supported {
                     "activeTab", "alarms", "cookies", "declarativeNetRequest", "declarativeNetRequestFeedback",
@@ -423,7 +453,7 @@ struct WinExtensions::Impl {
                     "unlimitedStorage", "webNavigation", "webRequest", "webRequestBlocking"
                 };
                 if (!supported.contains(permission) && !permission.starts_with("data_collection:"))
-                    throw std::runtime_error("This Windows build does not support a required permission. " + permission);
+                    throw std::runtime_error("This extension needs something that Summit for Windows does not have yet (" + permission + "). It was not installed.");
             }
         } catch (const std::exception& problem) {
             discard(prepared);
@@ -483,11 +513,50 @@ struct WinExtensions::Impl {
         });
     }
 
+    void fetch(const ExtensionStoreItem& item)
+    {
+        busy = true;
+        download = std::make_shared<std::atomic<bool>>(false);
+        status = L"Downloading the extension…";
+        details();
+        if (!SetTimer(manager, stageTimer, 50, nullptr)) {
+            download.reset();
+            return fail("Could not start the download.");
+        }
+        future = std::async(std::launch::async, [catalog = catalog, folder = root / "Downloads", item, cancelled = download] {
+            Import result;
+            result.staged = DownloadStoreExtension(item, folder, catalog, *cancelled, result.identity, result.error);
+            return result;
+        });
+    }
+
+    void fromLink()
+    {
+        std::optional<ExtensionStoreItem> item;
+        const auto done = askForm(manager, L"Install from a store", {
+            { L"Address of the extension’s page in the Chrome Web Store or on Firefox Add-ons", L"", L"https://chromewebstore.google.com/detail/…" } }, L"Download", {}, nullptr,
+            [&item](const std::vector<std::wstring>& values) -> FormProblem {
+                auto address = Trim(utf8(values[0]));
+                if (address.find("://") == address.npos) address = "https://" + address;
+                item = ParseExtensionStoreURL(address);
+                if (item) return {};
+                return { 0, L"This is not the page of an extension in one of the two stores." };
+            });
+        if (done && item && manager) fetch(*item);
+    }
+
     void stagedPackage()
     {
         if (!future.valid() || future.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
         KillTimer(manager, stageTimer);
         auto result = future.get();
+        if (const auto cancelled = std::exchange(download, nullptr); cancelled && *cancelled)
+            return finish(L"Cancelled. No changes were made.");
+        storeIdentity = std::move(result.identity);
+        if (busy) {
+            status = L"Checking the extension package…";
+            details();
+        }
         if (!result.staged) return fail(result.error);
         staged = std::move(result.staged);
         call({ { "op", "prepare" }, { "path", utf8(staged->Path().wstring()) } },
@@ -563,9 +632,12 @@ struct WinExtensions::Impl {
             SetWindowLongPtrW(hwnd, DWLP_USER, l);
             self->manager = hwnd;
             self->redraw();
-            if (auto package = std::exchange(self->given, {}); !package.empty()) {
-                if (self->ready && !self->busy && !self->starting) self->stage(package);
-                else self->fail("Extensions are still starting. Try again in a moment.");
+            const auto package = std::exchange(self->given, {});
+            const auto item = std::exchange(self->wanted, std::nullopt);
+            if (!package.empty() || item) {
+                if (!self->ready || self->busy || self->starting) self->fail("Extensions are still starting. Try again in a moment.");
+                else if (item) self->fetch(*item);
+                else self->stage(package);
             }
             return TRUE;
         }
@@ -577,7 +649,11 @@ struct WinExtensions::Impl {
                 return TRUE;
             }
             if (msg == WM_CLOSE || (msg == WM_COMMAND && LOWORD(w) == IDCANCEL)) {
-                if (!self->busy) EndDialog(hwnd, 0);
+                if (self->download) {
+                    *self->download = true;
+                    self->status = L"Cancelling…";
+                    self->details();
+                } else if (!self->busy) EndDialog(hwnd, 0);
                 return TRUE;
             }
             if (msg != WM_COMMAND || !self->ready || self->busy || self->starting) return FALSE;
@@ -589,6 +665,7 @@ struct WinExtensions::Impl {
                 self->details();
                 break;
             case installID: self->choose(false); break;
+            case linkID: self->fromLink(); break;
             case enableID: if (entry) self->toggle(*entry); break;
             case updateID: self->choose(true); break;
             case removeID: if (entry) self->remove(*entry); break;
@@ -676,6 +753,105 @@ struct WinExtensions::Impl {
 
     // A package dropped on a window: for the manager when it opens.
     fs::path given;
+    std::optional<ExtensionStoreItem> wanted;
+
+    void installFromStore(Window& window, const ExtensionStoreItem& item)
+    {
+        if (window.privateMode) return;
+        if (manager) {
+            // Another window's page: this one's question comes first.
+            SetForegroundWindow(manager);
+            if (ready && !busy && !starting) fetch(item);
+            return;
+        }
+        wanted = item;
+        manage(window);
+        wanted.reset();
+    }
+
+    void offer(Tab& tab)
+    {
+        // Never in the page's own world, where a page could read the secret.
+        if (!ready || tab.window.privateMode || tab.window.closing || !tab.page || tab.failed || !ownWorlds()) return;
+        const auto show = [&tab](const StoreOffer* offer) {
+            tab.storeOffer = offer;
+            askWorld(tab, L"summit-store-offer", StoreOfferScript(offer), {});
+        };
+        const auto url = tab.arrivedURL();
+        const auto item = ParseExtensionStoreURL(url);
+        if (!item || tab.storeOfferDismissed == url) {
+            if (tab.storeOffer) show(nullptr);
+            return;
+        }
+        // The page's own title: the tab's can still be that of the page before,
+        // or of Summit's "Page unavailable".
+        const auto title = utf8(string(adopt(WKPageCopyTitle(tab.page)).get()));
+        if (title.empty()) return; // didChangeTitle comes back here.
+        auto name = StoreItemNameFromTitle(title);
+        auto identity = item->identifier;
+        const bool firefox = item->store == ExtensionStoreItem::Store::Firefox;
+        if (firefox) {
+            const auto known = firefoxItems.find(identity);
+            if (known == firefoxItems.end()) askMozilla(*item);
+            if (known != firefoxItems.end() && known->second) {
+                if (!known->second->extension) return;
+                identity = known->second->identifier;
+                if (!known->second->name.empty()) name = known->second->name;
+            } else {
+                // Until Mozilla answers, the title tells an extension from a
+                // theme; an installed one of this name waits for the answer.
+                const bool sameName = std::ranges::any_of(entries, [&](const auto& entry) { return !name.empty() && entry.name == name; });
+                if (!StoreTitleShowsExtension(title) || (sameName && !firefoxFailed.contains(item->identifier))) return;
+                identity.clear();
+            }
+        }
+        const auto installed = std::ranges::find_if(entries, [&](const auto& entry) { return !identity.empty() && entry.identifier == identity; });
+        StoreOffer offer;
+        offer.item = item->identifier;
+        offer.store = firefox ? kFirefoxStoreName : kChromeStoreName;
+        offer.installed = installed != entries.end();
+        offer.disabled = offer.installed && !installed->enabled;
+        offer.name = name.empty() && offer.installed ? installed->name : name;
+        if (offerToken.empty()) {
+            unsigned char secret[16];
+            if (RAND_bytes(secret, sizeof(secret)) != 1) return;
+            for (auto byte : secret) {
+                offerToken += "0123456789abcdef"[byte >> 4];
+                offerToken += "0123456789abcdef"[byte & 15];
+            }
+        }
+        offer.token = offerToken;
+        show(&offer);
+    }
+
+    void askMozilla(const ExtensionStoreItem& item)
+    {
+        firefoxItems[item.identifier] = std::nullopt;
+        std::thread([this, item, alive = std::weak_ptr<bool>(alive)] {
+            FirefoxItem found;
+            std::string error;
+            const bool known = ResolveFirefoxStoreItem(item, found.identifier, found.name, found.extension, error);
+            onMain([this, alive, slug = item.identifier, known, found] {
+                if (alive.expired()) return;
+                if (known) firefoxItems[slug] = found;
+                else firefoxFailed.insert(slug);
+                for (const auto& window : app.windows)
+                    for (const auto& tab : window->tabs)
+                        if (const auto item = ParseExtensionStoreURL(tab->arrivedURL()); item && item->identifier == slug) offer(*tab);
+            });
+        }).detach();
+    }
+
+    void offerChosen(Tab& tab, const std::string& link)
+    {
+        const auto choice = ParseStoreOfferLink(link);
+        if (!choice || offerToken.empty() || choice->token != offerToken || !tab.storeOffer || tab.window.privateMode) return;
+        if (choice->action == "dismiss") {
+            tab.storeOfferDismissed = tab.arrivedURL();
+            offer(tab);
+        } else if (choice->action == "manage") manage(tab.window);
+        else if (const auto item = ParseExtensionStoreURL(tab.arrivedURL())) installFromStore(tab.window, *item);
+    }
 
     void manage(Window& window)
     {
@@ -705,12 +881,15 @@ struct WinExtensions::Impl {
         }
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
         AppendMenuW(menu, MF_STRING, list.size() + 1, L"&Manage extensions…\tCtrl+Shift+X");
+        AppendMenuW(menu, MF_STRING, list.size() + 2, L"&Chrome Web Store");
+        AppendMenuW(menu, MF_STRING, list.size() + 3, L"&Firefox Add-ons");
         POINT point { window.tabRow.right - window.px(85), window.px(82) };
         ClientToScreen(owner, &point);
         size_t choice = TrackPopupMenuEx(menu, TPM_RETURNCMD | TPM_RIGHTALIGN | TPM_RIGHTBUTTON, point.x, point.y, owner, nullptr);
         DestroyMenu(menu);
         if (!choice || !find(owner)) return;
         if (choice == list.size() + 1) return manage(window);
+        if (choice > list.size() + 1) return window.open({ choice == list.size() + 2 ? kChromeExtensionStore : kFirefoxExtensionStore });
         if (choice > list.size()) return;
         const auto& action = list[choice - 1];
         if (action.page != page(window) || !running.contains(action.extension)) return;
@@ -844,6 +1023,21 @@ void WinExtensions::closed(Window& window)
 
 void WinExtensions::menu(Window& window) { m_impl->menu(window); }
 void WinExtensions::manage(Window& window) { m_impl->manage(window); }
+void WinExtensions::offer(Tab& tab) { m_impl->offer(tab); }
+void WinExtensions::offerChosen(Tab& tab, const std::string& link) { m_impl->offerChosen(tab, link); }
+
+bool Tab::storeOfferChosen(WKNavigationActionRef action)
+{
+    auto url = urlString(adopt(WKURLRequestCopyURL(adopt(WKNavigationActionCopyRequest(action)).get())).get());
+    if (!url.starts_with(std::string(kStoreOfferScheme) + ":")) return false;
+    // Not from inside the engine's call: a dialog follows.
+    onMain([id = id, url = std::move(url)] {
+        auto* tab = Application::shared ? Application::shared->findTab(id) : nullptr;
+        if (tab && tab->window.app.extensions) tab->window.app.extensions->offerChosen(*tab, url);
+    });
+    return true;
+}
+
 void WinExtensions::install(Window& window, const fs::path& package)
 {
     if (m_impl->manager) return;

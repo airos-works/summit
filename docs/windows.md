@@ -693,10 +693,14 @@ window shows), `windows/McpTools.cpp` (the tools), and the shared
 
 ## Extensions
 
-1. In a regular window, select **Extensions → Manage extensions**.
-   Choose **Install** and open a package from disk. By default Summit
-   requires a Chrome Web Store signature on a CRX3 package or a Mozilla
-   signature on an XPI.
+1. Open an extension's page in the Chrome Web Store or on Firefox Add-ons
+   (both are in the **Extensions** menu) and choose **Install Extension**,
+   which Summit shows on the page (#900). In **Extensions → Manage
+   extensions**, **From a store link** takes the address of such a page and
+   **Install from file** a package from disk. By default Summit requires a
+   Chrome Web Store signature on a CRX3 package or a Mozilla signature on an
+   XPI; for a package from a store always, and it has to be the extension of
+   that page. Private and Tor windows offer nothing.
 2. Check the publisher verification, extension name, identifier, version,
    requested permissions and websites. A site grant covers the whole site,
    even when the extension automatically runs a script on only some

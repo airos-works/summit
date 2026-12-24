@@ -292,6 +292,10 @@ struct Tab {
     bool signsInByAddress(WKNavigationActionRef);
     // A link for another program (ExternalLinks.cpp): no page loads for it.
     bool handsOn(WKNavigationActionRef);
+    // The buttons of what Summit shows on a store's page (Extensions.cpp).
+    bool storeOfferChosen(WKNavigationActionRef);
+    bool storeOffer = false; // It is on this page.
+    std::string storeOfferDismissed; // Closed on this address.
     void handOn(const std::string& url, externallinks::Request);
     // Its open question goes with the page that asked.
     void dropQuestion();

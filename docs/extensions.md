@@ -553,8 +553,11 @@ and the [reading light test](windows.md#testing-extensions).
   `webRequestBlocking`. It also displays Firefox data collection
   declarations. It rejects other required permissions before installation.
   Permission approval alone doesn't implement every method in a namespace.
-* There is no store-page install button, folder import, automatic extension
-  update, optional access prompt, private access switch or local file access.
+* The offer on a store's page is `core/StoreOffer` in a script world of its
+  own, the download `core/ExtensionStoreDownload`; both end in the review of
+  `core/ExtensionArchiveInstall` (`windows/Extensions.cpp`, #900).
+* There is no automatic extension update, folder import, optional access prompt, private access switch or
+  local file access.
   Windows has no extension integration for native messaging, downloads,
   bookmarks, history, sidebars, keyboard commands or context menus.
   Browser commands without a Windows implementation return an error.

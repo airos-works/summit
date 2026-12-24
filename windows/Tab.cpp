@@ -146,7 +146,7 @@ void Tab::connect()
             from(info).refuse(action, listener);
             from(info).window.showToast(L"Summit can’t show web archives.");
         }
-        else if (from(info).handsOn(action))
+        else if (from(info).storeOfferChosen(action) || from(info).handsOn(action))
             from(info).refuse(action, listener);
         else if (WKNavigationActionGetNavigationType(action) == kWKFrameNavigationTypeLinkClicked && from(info).window.previewClick()
             && from(info).window.previewLink(from(info), urlString(adopt(WKURLRequestCopyURL(adopt(WKNavigationActionCopyRequest(action)).get())).get()))) {
@@ -254,7 +254,7 @@ void Tab::connect()
     ui.createNewPage = [](WKPageRef, WKPageConfigurationRef config, WKNavigationActionRef action,
         WKWindowFeaturesRef, const void* info) -> WKPageRef {
         auto& source = from(info).window;
-        if (source.closing || from(info).handsOn(action) || from(info).routed(action)) return nullptr;
+        if (source.closing || from(info).storeOfferChosen(action) || from(info).handsOn(action) || from(info).routed(action)) return nullptr;
         // A small window has no other tabs.
         auto& window = source.tabHome();
         // A middle or Ctrl+click opens the link behind this tab.
@@ -300,6 +300,7 @@ void Tab::connect()
         }
         tab.changed();
         if (tab.window.privateMode) return;
+        if (tab.window.app.extensions) tab.window.app.extensions->offer(tab);
         if (auto redirect = tab.window.app.typedWatch.Titled(tab.id, tab.arrivedURL(), tab.record.title,
                 int64_t(GetTickCount64())))
             tab.window.app.profile.RememberTypedRedirect(*redirect, std::time(nullptr));
@@ -323,6 +324,7 @@ void Tab::connect()
         tab.addressChanged();
         tab.sessionChanged = true;
         tab.changed();
+        if (tab.window.app.extensions) tab.window.app.extensions->offer(tab);
     };
     state.didChangeEstimatedProgress = [](const void* info) {
         auto& tab = from(info);
@@ -697,6 +699,7 @@ void Tab::committed()
     httpsRounds.Reset();
     httpsSent.clear();
     asked.clear();
+    storeOffer = false;
     if (window.app.signIns) window.app.signIns->arrived(id);
     dropQuestion();
     if (askedProgram < window.lastInput) askedProgram = 0;
@@ -745,6 +748,7 @@ void Tab::finished()
     }
     changed();
     window.app.bookmarkPages->finished(*this);
+    if (window.app.extensions) window.app.extensions->offer(*this);
 }
 
 void Tab::fail(WKErrorRef reason)

@@ -19,6 +19,10 @@ public:
     void manage(Window&);
     // The manager with the question about this package.
     void install(Window&, const fs::path& package);
+    // On an extension's page in one of the stores, in an ordinary window:
+    // Install Extension, or Manage Extension (core/StoreOffer.h).
+    void offer(Tab&);
+    void offerChosen(Tab&, const std::string& link);
 private:
     struct Impl;
     std::unique_ptr<Impl> m_impl;

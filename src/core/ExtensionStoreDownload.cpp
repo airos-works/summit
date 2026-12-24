@@ -15,7 +15,11 @@
 #include <cstring>
 #include <mutex>
 #include <stdexcept>
+#ifdef _WIN32
+#include <random>
+#else
 #include <unistd.h>
+#endif
 
 namespace summit {
 namespace {
@@ -75,6 +79,31 @@ struct TemporaryDirectory {
     std::filesystem::path path;
     ~TemporaryDirectory() { if (!path.empty()) { std::error_code ignored; std::filesystem::remove_all(path, ignored); } }
 };
+// A new folder under root, which only this download uses.
+std::filesystem::path NewDirectory(const std::filesystem::path& root)
+{
+#ifdef _WIN32
+    // The profile's folder is the user's alone, and this one inherits that.
+    std::random_device random;
+    for (int attempt = 0; attempt < 16; ++attempt) {
+        auto path = root / ("store-" + std::to_string(random()) + std::to_string(random()));
+        if (std::filesystem::create_directory(path)) return path;
+    }
+    throw std::runtime_error("Could not make a folder for the download.");
+#else
+    auto pattern = (root / "store-XXXXXX").string();
+    if (!mkdtemp(pattern.data())) throw std::runtime_error(std::strerror(errno));
+    return pattern;
+#endif
+}
+FILE* OpenNew(const std::filesystem::path& path)
+{
+#ifdef _WIN32
+    return _wfopen(path.c_str(), L"w+b");
+#else
+    return std::fopen(path.c_str(), "w+b");
+#endif
+}
 std::string SHA256(FILE* file)
 {
     std::rewind(file);
@@ -125,11 +154,9 @@ std::unique_ptr<StagedExtensionPackage> DownloadStoreExtension(const ExtensionSt
                 throw std::runtime_error("Mozilla returned invalid package verification data.");
         } else expectedIdentity = item.identifier;
         std::filesystem::create_directories(temporaryRoot);
-        auto pattern = (temporaryRoot / "store-XXXXXX").string();
-        if (!mkdtemp(pattern.data())) throw std::runtime_error(std::strerror(errno));
-        TemporaryDirectory temporary { pattern };
+        TemporaryDirectory temporary { NewDirectory(temporaryRoot) };
         const auto archive = temporary.path / (item.store == ExtensionStoreItem::Store::Chrome ? "extension.crx" : "extension.xpi");
-        std::unique_ptr<FILE, decltype(&std::fclose)> file(std::fopen(archive.c_str(), "w+b"), std::fclose);
+        std::unique_ptr<FILE, decltype(&std::fclose)> file(OpenNew(archive), std::fclose);
         if (!file) throw std::runtime_error(std::strerror(errno));
         Transfer package { cancelled, file.get(), {}, 0, 128 * 1024 * 1024 };
         Get(packageURL, package);
@@ -211,7 +238,7 @@ bool FetchVerifiedPackage(const std::string& url, const std::filesystem::path& t
     if (cancelled || expectedSHA256.size() != 64)
         return false;
     try {
-        std::unique_ptr<FILE, decltype(&std::fclose)> file(std::fopen(temporary.c_str(), "w+b"), std::fclose);
+        std::unique_ptr<FILE, decltype(&std::fclose)> file(OpenNew(temporary), std::fclose);
         if (!file)
             return false;
         Transfer transfer { cancelled, file.get(), {}, 0, limit };

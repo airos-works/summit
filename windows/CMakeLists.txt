@@ -10,7 +10,7 @@ set(root "${CMAKE_CURRENT_SOURCE_DIR}/..")
 set(core "${root}/src/core")
 set(sources CloudSync SyncPanel SyncRecords SyncTabs SyncTransport SyncVault SavedDetails LocalSignIns LocalCards PaymentCards PasswordHealth PasswordReport PasswordSuggestion AutoFill FormHistory ExtensionPrivacy
     ExtensionArchiveInstall ExtensionBlocklist ExtensionCatalog ExtensionIdentity ExtensionManagement ExtensionPackage
-    ExtensionUpdate ExtensionUpdateCheck WebAppManifest
+    ExtensionStore ExtensionUpdate ExtensionUpdateCheck StoreOffer WebAppManifest
     FindReplace AutoPictureInPicture DarkPages PageCapture PageSelection ScrollChrome SelectionSearch
     Address AddressField Bangs BeforeContact BookmarkIO BookmarkKeywords BookmarkQueries Bookmarks BrowserImport BrowserImportChromium BrowserImportFirefox BrowserImportArc BrowserImportStore EngineCookies ContentBlocker ContentBlockerService FilterListText BlockElement Connection DownloadHistory DownloadText CrashReport EnergySaver
     Favicon HistoryVisits ImportDatabase InternalPages LinkPrivacy ListsManifest LoadError LogText NetworkSettings RequestRoute PrivacyStats Profile ProfileWriter ProxyScript Protocol
@@ -143,7 +143,7 @@ add_library(summit_trust STATIC "${platform}/WindowsTrust.cpp")
 target_include_directories(summit_trust PUBLIC "${platform}" "${DEPS}/include")
 target_link_libraries(summit_trust PUBLIC crypt32 "${DEPS}/lib/libcrypto.lib" "${DEPS}/lib/libssl.lib" "${DEPS}/lib/libcurl.lib")
 # The requests Summit makes itself.
-add_library(summit_requests STATIC "${core}/OwnRequest.cpp")
+add_library(summit_requests STATIC "${core}/OwnRequest.cpp" "${core}/ExtensionStoreDownload.cpp")
 target_link_libraries(summit_requests PUBLIC summit_core summit_trust)
 target_link_libraries(Summit PRIVATE summit_requests)
 target_link_libraries(SummitUpdate PRIVATE summit_requests)
