@@ -66,6 +66,13 @@ inline std::string Heading(const Request& request)
     return (request.proxy ? "The proxy " : "") + Server(request) + " asks you to sign in";
 }
 
+// The page after Cancel, for a proxy: without the sign-in no page comes.
+inline std::string CancelledTitle() { return "The proxy wants a sign-in"; }
+inline std::string CancelledText(const Request& request)
+{
+    return "The proxy " + Server(request) + " lets pages through only after you sign in. This page was not loaded.";
+}
+
 // The lines below the heading.
 inline std::vector<std::string> Lines(const Request& request)
 {

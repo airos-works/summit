@@ -5832,7 +5832,7 @@ bool BrowserWindow::authenticate(Tab& tab, WebKitAuthenticationRequest* request)
     g_signal_connect(dialog, "response", G_CALLBACK(+[](AdwAlertDialog* dialog, const char* response, gpointer) {
         auto* request = WEBKIT_AUTHENTICATION_REQUEST(g_object_get_data(G_OBJECT(dialog), "summit-request"));
         if (g_strcmp0(response, "sign-in")) {
-            webkit_authentication_request_cancel(request);
+            Browser::shared().cancelSignIn(request);
             return;
         }
         auto* user = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(dialog), "summit-user"));

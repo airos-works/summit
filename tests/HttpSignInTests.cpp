@@ -13,6 +13,7 @@ int main()
     CHECK(Server(plain) == "router.example.com");
     CHECK(Heading(plain) == "router.example.com asks you to sign in");
     CHECK(Lines(plain).size() == 2 && Lines(plain)[0] == "It says: “Router”" && Lines(plain)[1].find("not encrypted") != std::string::npos);
+    CHECK(CancelledText({ "proxy.example.com", 3128, "", true }) == "The proxy proxy.example.com:3128 lets pages through only after you sign in. This page was not loaded.");
     Request secure { "nas.example.com", 8443, "", false, true, true, true };
     CHECK(Server(secure) == "nas.example.com:8443");
     CHECK(Lines(secure).size() == 1 && Lines(secure)[0].find("not accepted") != std::string::npos);

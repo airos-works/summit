@@ -7,6 +7,7 @@
 #include "LiveFolders.h"
 #include "PageDrops.h"
 #include "DesktopProxy.h"
+#include "core/HttpSignIn.h"
 #include "Secrets.h"
 #include "ShowInFolder.h"
 #include "SyncStores.h"
@@ -4353,6 +4354,7 @@ void Browser::refreshNetworkSettings()
 
 // The session whose page a sign-in dialog is for.
 static constexpr const char* kAskingSession = "summit-session";
+static constexpr const char* kAskingTab = "summit-tab";
 
 // Summit's own requests go the way of the profile's pages.
 void Browser::giveOwnRequestWay()
@@ -4416,6 +4418,25 @@ void Browser::signIn(WebKitAuthenticationRequest* request, const std::string& us
     auto* credential = webkit_credential_new(user.c_str(), password.c_str(), WEBKIT_CREDENTIAL_PERSISTENCE_FOR_SESSION);
     webkit_authentication_request_authenticate(request, credential);
     webkit_credential_free(credential);
+}
+
+void Browser::cancelSignIn(WebKitAuthenticationRequest* request)
+{
+    webkit_authentication_request_cancel(request);
+    const auto* id = static_cast<const uint64_t*>(g_object_get_data(G_OBJECT(request), kAskingTab));
+    auto* tab = id ? findTab(*id) : nullptr;
+    if (!tab || !tab->fView || tab->fCommitted || !tab->fLoading || !webkit_authentication_request_is_for_proxy(request))
+        return;
+    const char* uri = webkit_web_view_get_uri(tab->fView);
+    if (!uri || !*uri)
+        return;
+    summit::httpsignin::Request asked;
+    asked.host = webkit_authentication_request_get_host(request);
+    asked.port = static_cast<int>(webkit_authentication_request_get_port(request));
+    asked.proxy = true;
+    const std::string url = uri;
+    webkit_web_view_stop_loading(tab->fView);
+    showWarningPage(*tab, url, summit::httpsignin::CancelledTitle(), { summit::httpsignin::CancelledText(asked) }, "load-again", "Try Again");
 }
 
 void Browser::giveNetwork(WebKitNetworkSession* session)
@@ -6881,6 +6902,9 @@ void Browser::safetyLink(Tab& tab, const std::string& link)
         continueWithoutVpn();
         tab.fBrowserNavigation = url;
         loadIn(tab, url);
+    } else if (action == "load-again") {
+        tab.fBrowserNavigation = url;
+        loadIn(tab, url);
     } else if (action == "script-again" || action == "script-without") {
         // The tab loads when the script has answered (proxyScriptAnswered).
         // Until then the page and its buttons stay.
@@ -7374,6 +7398,7 @@ void Browser::configurePage(Tab& tab)
             // CNAME uncloaking's hosts are looked for once a load started (#484).
             summit::ContentBlockerService::Shared().PageLoadStarted();
             tab->fLoading = true;
+            tab->fCommitted = false;
             tab->fStoppedUnshown = false;
             if (const bool entered = tab->entering(); tab->fAddress.Started(), entered != tab->entering())
                 changes |= AddressChanged;
@@ -7395,6 +7420,7 @@ void Browser::configurePage(Tab& tab)
             break;
         case WEBKIT_LOAD_COMMITTED: {
             // The page that shows from now on.
+            tab->fCommitted = true;
             {
                 const bool entered = tab->entering();
                 const char* uri = webkit_web_view_get_uri(view);
@@ -7735,6 +7761,7 @@ void Browser::configurePage(Tab& tab)
         }
         auto* delegate = tab->window().delegate();
         g_object_set_data_full(G_OBJECT(request), kAskingSession, g_object_ref(Browser::shared().session(*tab)), g_object_unref);
+        g_object_set_data_full(G_OBJECT(request), kAskingTab, new uint64_t(tab->id()), [](gpointer data) { delete static_cast<uint64_t*>(data); });
         return delegate && delegate->authenticate(*tab, request);
     }));
     connect("context-menu", G_CALLBACK(+[](WebKitWebView*, WebKitContextMenu* menu, WebKitHitTestResult* hit, Tab* tab) -> gboolean {

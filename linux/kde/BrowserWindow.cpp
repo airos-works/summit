@@ -5817,7 +5817,7 @@ bool BrowserWindow::authenticate(Tab& tab, WebKitAuthenticationRequest* request)
                 summit::desktop::SaveSignIn(signIn, { }, { });
             Browser::shared().signIn(request, user->text().toStdString(), password->text().toStdString());
         } else
-            webkit_authentication_request_cancel(request);
+            Browser::shared().cancelSignIn(request);
         g_object_unref(request);
     });
     dialog->open();

@@ -362,6 +362,8 @@ private:
     // The address of the page that waits for the desktop's proxy script.
     std::string fWaitsForScript, fScriptPage; // its text
     bool fScriptNoAnswer = false; // the page is for an error of the script in use
+    // The load that runs has its page already (WEBKIT_LOAD_COMMITTED).
+    bool fCommitted = false;
     // A page the filter lists block whole (#636): the list whose warning
     // shows (empty for Safe Browsing's).
     std::string fSafetyList;
@@ -1579,6 +1581,8 @@ public:
     // The answer of a sign-in dialog. One for a proxy also serves the
     // session's requests that Summit makes itself.
     void signIn(WebKitAuthenticationRequest*, const std::string& user, const std::string& password);
+    // Its Cancel. A page that a proxy does not let through says so (#882).
+    void cancelSignIn(WebKitAuthenticationRequest*);
     // Summit's privacy protections (#483).
     Protections& protections() { return *fProtections; }
     // Saved passwords of web forms (#487).
