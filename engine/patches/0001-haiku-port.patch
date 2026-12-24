@@ -25877,10 +25877,18 @@ index 0000000000000000000000000000000000000000..147669b6884f69aaa4a09022221ff1e9
 +    any value = null;
 +};
 diff --git a/Source/WebCore/Modules/webcodecs/WebCodecsVideoFrame.cpp b/Source/WebCore/Modules/webcodecs/WebCodecsVideoFrame.cpp
-index cd275dc2ca154a8bc22d95883e31e7003a78dfbc..30479c01f4c84b56db297b86f70a9bd9642f35b7 100644
+index cd275dc2ca154a8bc22d95883e31e7003a78dfbc..3fdbd397c50484de7f5726bb0465745e52b02d7d 100644
 --- a/Source/WebCore/Modules/webcodecs/WebCodecsVideoFrame.cpp
 +++ b/Source/WebCore/Modules/webcodecs/WebCodecsVideoFrame.cpp
-@@ -79,7 +79,12 @@ NODELETE static MediaTime timestampToMediaTime(int64_t timestamp)
+@@ -67,6 +67,7 @@
+ #endif
+ 
+ #if USE(GSTREAMER)
++#include "GStreamerCommon.h"
+ #include "VideoFrameGStreamer.h"
+ #endif
+ 
+@@ -79,7 +80,12 @@ NODELETE static MediaTime timestampToMediaTime(int64_t timestamp)
  
  NODELETE static int64_t mediaTimeToTimestamp(MediaTime mediaTime)
  {
@@ -25893,6 +25901,70 @@ index cd275dc2ca154a8bc22d95883e31e7003a78dfbc..30479c01f4c84b56db297b86f70a9bd9
  }
  
  WebCodecsVideoFrame::WebCodecsVideoFrame(ScriptExecutionContext& context)
+@@ -396,6 +402,27 @@ ExceptionOr<Ref<WebCodecsVideoFrame>> WebCodecsVideoFrame::create(ScriptExecutio
+     return initializeFrameWithResourceAndSize(context, WTF::move(image), WTF::move(init));
+ }
+ 
++static IntSize codedSizeOfFrame(const VideoFrame& frame)
++{
++#if USE(SUMMIT) && USE(GSTREAMER)
++    if (auto* gstFrame = dynamicDowncast<VideoFrameGStreamer>(frame))
++        return gstFrame->codedSize();
++#endif
++    return frame.presentationSize();
++}
++
++// As HTMLVideoElement's videoWidth and videoHeight, when the pixels are not square.
++static IntSize displaySizeOfFrame(const VideoFrame& frame)
++{
++#if USE(SUMMIT) && USE(GSTREAMER)
++    if (auto* gstFrame = dynamicDowncast<VideoFrameGStreamer>(frame); gstFrame && gstFrame->codedSize() != gstFrame->presentationSize()) {
++        if (auto size = getDisplaySize(gstFrame->codedSize(), GST_VIDEO_INFO_PAR_N(&gstFrame->info()), GST_VIDEO_INFO_PAR_D(&gstFrame->info())))
++            return *size;
++    }
++#endif
++    return frame.presentationSize();
++}
++
+ Ref<WebCodecsVideoFrame> WebCodecsVideoFrame::create(ScriptExecutionContext& context, Ref<VideoFrame>&& videoFrame, BufferInit&& init)
+ {
+     ASSERT(isValidVideoFrameBufferInit(init));
+@@ -404,8 +431,9 @@ Ref<WebCodecsVideoFrame> WebCodecsVideoFrame::create(ScriptExecutionContext& con
+     result->m_data.internalFrame = WTF::move(videoFrame);
+     result->m_data.format = init.format;
+ 
+-    result->m_data.codedWidth = protect(result->m_data.internalFrame)->presentationSize().width();
+-    result->m_data.codedHeight = protect(result->m_data.internalFrame)->presentationSize().height();
++    auto codedSize = codedSizeOfFrame(*protect(result->m_data.internalFrame));
++    result->m_data.codedWidth = codedSize.width();
++    result->m_data.codedHeight = codedSize.height();
+ 
+     result->m_data.visibleLeft = 0;
+     result->m_data.visibleTop = 0;
+@@ -480,8 +508,10 @@ ExceptionOr<Ref<WebCodecsVideoFrame>> WebCodecsVideoFrame::initializeFrameFromOt
+ ExceptionOr<Ref<WebCodecsVideoFrame>> WebCodecsVideoFrame::initializeFrameFromOtherFrame(ScriptExecutionContext& context, Ref<VideoFrame>&& internalVideoFrameMoveIn, Init&& init, VideoFrame::ShouldClone shouldCloneIfUpdating)
+ {
+     Ref internalVideoFrame = WTF::move(internalVideoFrameMoveIn);
+-    auto codedWidth = internalVideoFrame->presentationSize().width();
+-    auto codedHeight = internalVideoFrame->presentationSize().height();
++    auto displaySize = displaySizeOfFrame(internalVideoFrame);
++    auto codedSize = codedSizeOfFrame(internalVideoFrame);
++    auto codedWidth = codedSize.width();
++    auto codedHeight = codedSize.height();
+     auto initialFormat = videoPixelFormatForContext(context, internalVideoFrame);
+     auto format = initialFormat ? std::make_optional(computeVideoPixelFormat(*initialFormat, init.alpha == WebCodecsAlphaOption::Discard)) : std::nullopt;
+     if (!validateVideoFrameInit(init, codedWidth, codedHeight, format.value_or(VideoPixelFormat::I420)))
+@@ -495,8 +525,8 @@ ExceptionOr<Ref<WebCodecsVideoFrame>> WebCodecsVideoFrame::initializeFrameFromOt
+ 
+     auto baseRotation = context.settingsValues().webCodecsVideoFrameRotationEnabled ? result->m_data.internalFrame->rotation() : VideoFrameRotation::None;
+     auto finalRotation = context.settingsValues().webCodecsVideoFrameRotationEnabled ? combineVideoFrameRotations(*protect(result->m_data.internalFrame), init.rotation) : VideoFrameRotation::None;
+-    // We use a base rotation of none as we use coded width & height to compute the display size.
+-    initializeVisibleRectAndDisplaySize(result, init, VideoFrameRotation::None, finalRotation, DOMRectInit { 0, 0 , static_cast<double>(codedWidth), static_cast<double>(codedHeight) }, codedWidth, codedHeight);
++    // We use a base rotation of none as we use the size before rotation to compute the display size.
++    initializeVisibleRectAndDisplaySize(result, init, VideoFrameRotation::None, finalRotation, DOMRectInit { 0, 0 , static_cast<double>(codedWidth), static_cast<double>(codedHeight) }, displaySize.width(), displaySize.height());
+ 
+     result->m_data.duration = init.duration;
+     if (init.timestamp)
 diff --git a/Source/WebCore/Modules/webhid/HID.cpp b/Source/WebCore/Modules/webhid/HID.cpp
 new file mode 100644
 index 0000000000000000000000000000000000000000..f51a1fa631ca6cee9bb6e435ffbefc45c7f38b8f
@@ -72561,7 +72633,7 @@ index ac12acb7c880110cfd8a69d675a4e9a2d61f0491..1500e76110fd27fa877a4729efa061dd
  #endif
      bool m_isReleaseUnusedPipelinesTimerScheduled WTF_GUARDED_BY_LOCK(m_lock) { false };
 diff --git a/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp b/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp
-index 25c5744816ddb47f35a0556914e303ce64fb4013..06530e9840687c68d318a8f070edd07dfeb7aaa6 100644
+index 25c5744816ddb47f35a0556914e303ce64fb4013..83c692cf927becf6f327b7475d54278fba2eb8d2 100644
 --- a/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp
 +++ b/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp
 @@ -25,6 +25,9 @@
@@ -73406,7 +73478,19 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..06530e9840687c68d318a8f070edd07d
  ColorSpace MediaPlayerPrivateGStreamer::colorSpace()
  {
      return ColorSpace::SRGB();
-@@ -4687,6 +5194,12 @@ bool MediaPlayerPrivateGStreamer::setVideoSourceOrientation(ImageOrientation ori
+@@ -4671,7 +5178,11 @@ RefPtr<VideoFrame> MediaPlayerPrivateGStreamer::videoFrameForCurrentTime()
+     GRefPtr<GstSample> convertedSample;
+     if (contentHint == VideoFrameContentHint::WebRTC) {
+         auto colorSpace = frame->nativeColorSpace();
++#if USE(SUMMIT)
++        convertedSample = frame->convert(GST_VIDEO_FORMAT_I420, frame->codedSize(), colorSpace);
++#else
+         convertedSample = frame->convert(GST_VIDEO_FORMAT_I420, frame->presentationSize(), colorSpace);
++#endif
+     } else
+         convertedSample = frame->downloadSample(GST_VIDEO_FORMAT_BGRA);
+ 
+@@ -4687,6 +5198,12 @@ bool MediaPlayerPrivateGStreamer::setVideoSourceOrientation(ImageOrientation ori
      if (m_videoSourceOrientation == orientation)
          return false;
  
@@ -73419,7 +73503,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..06530e9840687c68d318a8f070edd07d
      m_videoSourceOrientation = orientation;
      return true;
  }
-@@ -4725,8 +5238,19 @@ GstElement* MediaPlayerPrivateGStreamer::createVideoSinkGL()
+@@ -4725,8 +5242,19 @@ GstElement* MediaPlayerPrivateGStreamer::createVideoSinkGL()
          return nullptr;
      }
  
@@ -74147,10 +74231,57 @@ index 1ba9ab8fb26c31e53ccd767d455079bf345afd63..253e1940d6541830617060eb982b5f9b
  
  #undef GST_CAT_DEFAULT
 diff --git a/Source/WebCore/platform/graphics/gstreamer/VideoFrameGStreamer.cpp b/Source/WebCore/platform/graphics/gstreamer/VideoFrameGStreamer.cpp
-index 8ba95db09d94f7177bc0e19f5786832d1de6017c..78cb8ea3afcfb866e156165a57e1b3fd74dec0c9 100644
+index 8ba95db09d94f7177bc0e19f5786832d1de6017c..0c8f44cb5e22d31577ffdc3f7de7fc1e1b678fde 100644
 --- a/Source/WebCore/platform/graphics/gstreamer/VideoFrameGStreamer.cpp
 +++ b/Source/WebCore/platform/graphics/gstreamer/VideoFrameGStreamer.cpp
-@@ -978,7 +978,10 @@ RefPtr<VideoFrameGStreamer> VideoFrameGStreamer::resizeTo(const IntSize& destina
+@@ -934,6 +934,21 @@ bool VideoFrame::is10bits() const
+     return GST_VIDEO_FORMAT_INFO_DEPTH(gstFrame.info().finfo, 0) == 10;
+ }
+ 
++#if USE(SUMMIT)
++static bool hasSquarePixels(const GstVideoInfo& info)
++{
++    return GST_VIDEO_INFO_PAR_N(&info) <= 0 || GST_VIDEO_INFO_PAR_D(&info) <= 0 || GST_VIDEO_INFO_PAR_N(&info) == GST_VIDEO_INFO_PAR_D(&info);
++}
++
++IntSize VideoFrameGStreamer::codedSize() const
++{
++    IntSize size { GST_VIDEO_INFO_WIDTH(&m_info.info), GST_VIDEO_INFO_HEIGHT(&m_info.info) };
++    if (hasSquarePixels(m_info.info) || size.isEmpty())
++        return m_presentationSize;
++    return size;
++}
++#endif
++
+ GRefPtr<GstSample> VideoFrameGStreamer::resizedSample(const IntSize& destinationSize)
+ {
+     return convert(static_cast<GstVideoFormat>(pixelFormat()), destinationSize);
+@@ -954,6 +969,12 @@ GRefPtr<GstSample> VideoFrameGStreamer::convert(GstVideoFormat format, const Int
+     auto formatName = UTF8CStringView::unsafeFromUTF8(gst_video_format_to_string(format));
+     GRefPtr outputCaps = adoptGRef(gst_caps_new_simple("video/x-raw", "format", G_TYPE_STRING, formatName.utf8(), "width", G_TYPE_INT, width, "height", G_TYPE_INT, height, "framerate", GST_TYPE_FRACTION, frameRateNumerator, frameRateDenominator, nullptr));
+ 
++#if USE(SUMMIT)
++    // The converter for GL memory can't scale, so pixels that are not square stay so (summit#809).
++    if (!hasSquarePixels(m_info.info) && destinationSize == codedSize())
++        gst_caps_set_simple(outputCaps.get(), "pixel-aspect-ratio", GST_TYPE_FRACTION, GST_VIDEO_INFO_PAR_N(&m_info.info), GST_VIDEO_INFO_PAR_D(&m_info.info), nullptr);
++#endif
++
+     if (colorSpace) {
+         auto gstColorimetry = colorimetryFromColorSpace(*colorSpace);
+         auto colorimetry = GMallocString::unsafeAdoptFromUTF8(gst_video_colorimetry_to_string(&gstColorimetry));
+@@ -968,7 +989,11 @@ GRefPtr<GstSample> VideoFrameGStreamer::convert(GstVideoFormat format, const Int
+ 
+ GRefPtr<GstSample> VideoFrameGStreamer::downloadSample(std::optional<GstVideoFormat> destinationFormat)
+ {
++#if USE(SUMMIT)
++    return convert(destinationFormat.value_or(static_cast<GstVideoFormat>(pixelFormat())), codedSize());
++#else
+     return convert(destinationFormat.value_or(static_cast<GstVideoFormat>(pixelFormat())), presentationSize());
++#endif
+ }
+ 
+ RefPtr<VideoFrameGStreamer> VideoFrameGStreamer::resizeTo(const IntSize& destinationSize)
+@@ -978,7 +1003,10 @@ RefPtr<VideoFrameGStreamer> VideoFrameGStreamer::resizeTo(const IntSize& destina
      options.rotation = rotation();
      options.isMirrored = isMirrored();
      auto colorSpace = this->colorSpace();
@@ -74162,6 +74293,21 @@ index 8ba95db09d94f7177bc0e19f5786832d1de6017c..78cb8ea3afcfb866e156165a57e1b3fd
  }
  
  RefPtr<ImageGStreamer> VideoFrameGStreamer::convertToImage()
+diff --git a/Source/WebCore/platform/graphics/gstreamer/VideoFrameGStreamer.h b/Source/WebCore/platform/graphics/gstreamer/VideoFrameGStreamer.h
+index 6d57ea0262f47952551407b11cb1c3f7895cee5f..8ea7381244ae8681b2f4e8d3a04ce52adc208384 100644
+--- a/Source/WebCore/platform/graphics/gstreamer/VideoFrameGStreamer.h
++++ b/Source/WebCore/platform/graphics/gstreamer/VideoFrameGStreamer.h
+@@ -90,6 +90,10 @@ public:
+ 
+     IntSize presentationSize() const final { return m_presentationSize; }
+     uint32_t pixelFormat() const final { return GST_VIDEO_INFO_FORMAT(&m_info.info); }
++#if USE(SUMMIT)
++    // The size of the planes. It differs from presentationSize() when the pixels are not square.
++    IntSize codedSize() const;
++#endif
+ 
+     enum class MemoryType : uint8_t {
+         Unsupported,
 diff --git a/Source/WebCore/platform/graphics/gstreamer/WebKitWebSourceGStreamer.cpp b/Source/WebCore/platform/graphics/gstreamer/WebKitWebSourceGStreamer.cpp
 index 5801fd37d4e8bdf225fb6ada7e2f31ca071f51cc..23c289f72b6195741dd6b2d64c61d32f38861e23 100644
 --- a/Source/WebCore/platform/graphics/gstreamer/WebKitWebSourceGStreamer.cpp
@@ -109483,7 +109629,7 @@ index a7040996a67e027e938709b0cbab4603837ca1ef..c5d9f53a0eeb93939ecdbc98f4438972
          RELEASE_LOG_DEBUG(Vulkan, "deviceForDisplay: GL_EXT_memory_object = %s", context->glExtensions().EXT_memory_object ? "yes" : "no");
          if (context->glExtensions().EXT_memory_object) {
 diff --git a/Source/WebCore/platform/gstreamer/VideoEncoderPrivateGStreamer.cpp b/Source/WebCore/platform/gstreamer/VideoEncoderPrivateGStreamer.cpp
-index 2fb800c363782dba63b421d1488478d931781a3b..fe60d55a3311bd170cc9730e570631a2d0dfe022 100644
+index 2fb800c363782dba63b421d1488478d931781a3b..56acc407b248200678b18ce8ec37a61fc9ef6f91 100644
 --- a/Source/WebCore/platform/gstreamer/VideoEncoderPrivateGStreamer.cpp
 +++ b/Source/WebCore/platform/gstreamer/VideoEncoderPrivateGStreamer.cpp
 @@ -149,6 +149,13 @@ enum EncoderId {
@@ -109500,7 +109646,86 @@ index 2fb800c363782dba63b421d1488478d931781a3b..fe60d55a3311bd170cc9730e570631a2
  };
  
  class Encoders {
-@@ -625,6 +632,34 @@ void videoEncoderSetFrameRate(WebKitVideoEncoder* self, double frameRate)
+@@ -233,6 +240,12 @@ struct _WebKitVideoEncoderPrivate {
+     LatencyMode latencyMode;
+     RefPtr<WebKitVideoEncoderBitRateAllocation> bitRateAllocation;
+     bool enableVideoFlip;
++#if USE(SUMMIT)
++    // The filters' caps from before a frame was too large for the H.264 level. Streaming thread only.
++    GRefPtr<GstCaps> inputCapsBeforeAdjustment;
++    GRefPtr<GstCaps> outputCapsBeforeAdjustment;
++    IntSize inputSize;
++#endif
+ };
+ 
+ WEBKIT_DEFINE_TYPE_WITH_CODE(WebKitVideoEncoder, webkit_video_encoder, GST_TYPE_BIN,
+@@ -344,12 +357,20 @@ static void adjustH264EncodedSizeForLevel(WebKitVideoEncoder* self, const GRefPt
+     if (adjustedWidth != *width || adjustedHeight != *height) {
+         GST_DEBUG_OBJECT(self, "Updating capsfilters to %dx%d for H.264 level %s", adjustedWidth, adjustedHeight, level.utf8());
+         if (GRefPtr inputCapsFilter = adoptGRef(gst_bin_get_by_name(GST_BIN_CAST(self), "input-capsfilter"))) {
++#if USE(SUMMIT)
++            if (!self->priv->inputCapsBeforeAdjustment)
++                g_object_get(inputCapsFilter.get(), "caps", &self->priv->inputCapsBeforeAdjustment.outPtr(), nullptr);
++#endif
+             GRefPtr newCaps = adoptGRef(gst_caps_new_simple("video/x-raw", "width", G_TYPE_INT, adjustedWidth, "height", G_TYPE_INT, adjustedHeight, nullptr));
+             g_object_set(inputCapsFilter.get(), "caps", newCaps.get(), nullptr);
+         }
+         if (self->priv->outputCapsFilter) {
+             GRefPtr<GstCaps> currentCaps, writableCaps;
+             g_object_get(self->priv->outputCapsFilter.get(), "caps", &currentCaps.outPtr(), nullptr);
++#if USE(SUMMIT)
++            if (!self->priv->outputCapsBeforeAdjustment)
++                self->priv->outputCapsBeforeAdjustment = currentCaps;
++#endif
+             writableCaps = adoptGRef(gst_caps_make_writable(currentCaps.leakRef()));
+             gst_caps_set_simple(writableCaps.get(), "width", G_TYPE_INT, adjustedWidth, "height", G_TYPE_INT, adjustedHeight, "level", G_TYPE_STRING, level.utf8(), nullptr);
+             if (auto profile = gstStructureGetString(encodedStructure, "profile"_s))
+@@ -365,6 +386,25 @@ static void adjustH264EncodedSizeForLevel(WebKitVideoEncoder* self, const GRefPt
+         self->priv->bitrate, level.utf8(), requirements.maxBitrate);
+ }
+ 
++#if USE(SUMMIT)
++// A frame that was too large for the level fixed the size in the filters: smaller frames after it were
++// scaled up to that size, with pixels that are not square (summit#809). The next size starts anew.
++static void forgetH264SizeAdjustment(WebKitVideoEncoder* self, GstCaps* caps)
++{
++    auto* priv = self->priv;
++    auto* structure = gst_caps_get_structure(caps, 0);
++    IntSize size { gstStructureGet<int>(structure, "width"_s).value_or(0), gstStructureGet<int>(structure, "height"_s).value_or(0) };
++    if (size == std::exchange(priv->inputSize, size))
++        return;
++
++    if (GRefPtr inputCaps = std::exchange(priv->inputCapsBeforeAdjustment, nullptr)) {
++        if (GRefPtr inputCapsFilter = adoptGRef(gst_bin_get_by_name(GST_BIN_CAST(self), "input-capsfilter")))
++            g_object_set(inputCapsFilter.get(), "caps", inputCaps.get(), nullptr);
++    }
++    if (GRefPtr outputCaps = std::exchange(priv->outputCapsBeforeAdjustment, nullptr); outputCaps && priv->outputCapsFilter)
++        g_object_set(priv->outputCapsFilter.get(), "caps", outputCaps.get(), nullptr);
++}
++#endif
+ 
+ static bool videoEncoderSetEncoder(WebKitVideoEncoder* self, EncoderId encoderId, GRefPtr<GstCaps>&& inputCaps, GRefPtr<GstCaps>&& encodedCaps, bool useAnnexB)
+ {
+@@ -439,6 +479,18 @@ static bool videoEncoderSetEncoder(WebKitVideoEncoder* self, EncoderId encoderId
+     }), self);
+ 
+     GRefPtr sinkPadTarget = adoptGRef(gst_element_get_static_pad(videoConvert.get(), "sink"));
++#if USE(SUMMIT)
++    gst_pad_add_probe(sinkPadTarget.get(), GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM, [](GstPad*, GstPadProbeInfo* info, gpointer userData) -> GstPadProbeReturn {
++        auto* event = GST_PAD_PROBE_INFO_EVENT(info);
++        if (GST_EVENT_TYPE(event) == GST_EVENT_CAPS) {
++            GstCaps* caps;
++            gst_event_parse_caps(event, &caps);
++            if (caps)
++                forgetH264SizeAdjustment(WEBKIT_VIDEO_ENCODER(userData), caps);
++        }
++        return GST_PAD_PROBE_OK;
++    }, self, nullptr);
++#endif
+     GRefPtr sinkPad = adoptGRef(gst_element_get_static_pad(GST_ELEMENT_CAST(self), "sink"));
+     gst_ghost_pad_set_target(GST_GHOST_PAD(sinkPad.get()), sinkPadTarget.get());
+ 
+@@ -625,6 +677,34 @@ void videoEncoderSetFrameRate(WebKitVideoEncoder* self, double frameRate)
      auto priv = self->priv;
  
      GST_DEBUG_OBJECT(self, "Setting framerate to %f FPS", frameRate);
@@ -109535,7 +109760,7 @@ index 2fb800c363782dba63b421d1488478d931781a3b..fe60d55a3311bd170cc9730e570631a2
      int framerateNumerator, framerateDenominator;
      gst_util_double_to_fraction(frameRate, &framerateNumerator, &framerateDenominator);
  
-@@ -646,6 +681,7 @@ void videoEncoderSetFrameRate(WebKitVideoEncoder* self, double frameRate)
+@@ -646,6 +726,7 @@ void videoEncoderSetFrameRate(WebKitVideoEncoder* self, double frameRate)
      writableCaps = adoptGRef(gst_caps_make_writable(caps.leakRef()));
      gst_caps_set_simple(writableCaps.get(), "framerate", GST_TYPE_FRACTION, framerateNumerator, framerateDenominator, nullptr);
      g_object_set(priv->outputCapsFilter.get(), "caps", writableCaps.get(), nullptr);
@@ -109543,7 +109768,7 @@ index 2fb800c363782dba63b421d1488478d931781a3b..fe60d55a3311bd170cc9730e570631a2
  }
  
  static void videoEncoderSetProperty(GObject* object, guint propertyId, const GValue* value, GParamSpec* pspec)
-@@ -771,6 +807,66 @@ static void setVaLatencyMode(GstElement* encoder, LatencyMode mode)
+@@ -771,6 +852,66 @@ static void setVaLatencyMode(GstElement* encoder, LatencyMode mode)
      };
  }
  
@@ -109610,7 +109835,7 @@ index 2fb800c363782dba63b421d1488478d931781a3b..fe60d55a3311bd170cc9730e570631a2
  static void webkit_video_encoder_class_init(WebKitVideoEncoderClass* klass)
  {
      GObjectClass* objectClass = G_OBJECT_CLASS(klass);
-@@ -1158,6 +1254,10 @@ static void webkit_video_encoder_class_init(WebKitVideoEncoderClass* klass)
+@@ -1158,6 +1299,10 @@ static void webkit_video_encoder_class_init(WebKitVideoEncoderClass* klass)
          gst_util_set_object_arg(G_OBJECT(element), "control-rate", controlRate.characters());
      }, [](GstElement*, LatencyMode) { });
  
