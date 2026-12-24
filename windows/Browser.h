@@ -117,6 +117,7 @@ enum Command : unsigned {
     ShowTasks = 330, // TaskManager.cpp
     ShowPageTweaks = 334, // PageTweaks.cpp
     ResponsiveMode = 335, // ResponsiveDesign.cpp
+    TorNewConnection = 336,
     CompactModeOn = 331, FocusModeOn = 332, // FocusMode.cpp
     LockPrivate = 333, // PrivateLock.cpp
     ExportBookmarksFile = 315, // ExportBookmarks.cpp
@@ -912,6 +913,8 @@ struct Application {
     Owned<WKWebsiteDataStoreRef> torStore;
     Owned<WKPreferencesRef> torPreferences;
     std::string torSecret;
+    std::map<std::string, int> torSites; // by site: how often it was given new circuits
+    void newTorConnection(Tab&);
     HttpsOnly httpsOnly;
     std::unique_ptr<WinSinceLastVisit> sinceLastVisit;
     std::unique_ptr<WinSync> sync;

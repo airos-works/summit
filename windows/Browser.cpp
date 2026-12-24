@@ -8,6 +8,7 @@
 #include "PanelDialog.h"
 #include "Palette.h"
 #include "Preferences.h"
+#include "core/PrivacyStats.h"
 #include "core/Bangs.h"
 #include "Extensions.h"
 #include "Menu.h"
@@ -391,6 +392,7 @@ WKWebsiteDataStoreRef Application::dataStore(bool privateMode, bool torMode)
             torStore = adopt(WKWebsiteDataStoreCreateNonPersistentDataStore());
             WKSummitWebsiteDataStoreUseOwnNetworkProcess(torStore.get());
             torSecret = summit::tor::NewSecret();
+            torSites.clear();
             setTorProxy();
             applyTracking();
         }
@@ -572,7 +574,10 @@ void Application::setTorProxy()
 {
     if (!torStore) return;
     uint16_t port = torReady() ? tor->state().socksPort : 1;
-    auto proxy = "socks5h://summit-tor:" + torSecret + "@127.0.0.1:" + std::to_string(port);
+    // engine/windows/tor-circuits.patch reads the sites after the secret.
+    auto secret = torSecret;
+    for (const auto& [site, times] : torSites) secret += "," + site + "=" + std::to_string(times);
+    auto proxy = "socks5h://summit-tor:" + secret + "@127.0.0.1:" + std::to_string(port);
     auto url = adopt(WKURLCreateWithUTF8CString(proxy.c_str()));
     WKWebsiteDataStoreEnableCustomNetworkProxySettings(torStore.get(), url.get(), wkString(L"").get());
 }
@@ -598,10 +603,30 @@ void Application::newTorCircuits()
 {
     if (!torStore) return;
     torSecret = summit::tor::NewSecret();
+    torSites.clear();
     setTorProxy();
     for (auto& window : windows)
         if (window->tor && !window->closing && window->tab() && window->tab()->page)
             WKPageReload(window->tab()->page);
+}
+
+// The same for one site; the others keep their circuits.
+void Application::newTorConnection(Tab& tab)
+{
+    if (!torStore || !tab.window.tor || !tab.page) return;
+    const auto host = AddressHost(tab.record.url);
+    auto site = RegistrableDomain(host);
+    if (site.empty()) site = host;
+    if (site.empty()) return;
+    // An engine without tor-circuits.patch, which came with this function,
+    // would take the sites for a part of the secret: all get new circuits.
+    HMODULE engine = nullptr;
+    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, reinterpret_cast<LPCWSTR>(&WKPageGetTypeID), &engine);
+    if (!engine || !GetProcAddress(engine, "WKSummitSetLowPowerMode")) return newTorCircuits();
+    static int times = 0;
+    torSites[site] = ++times;
+    setTorProxy();
+    WKPageReload(tab.page);
 }
 
 static constexpr const wchar_t* settingsKey = L"Software\\airOS\\Summit";

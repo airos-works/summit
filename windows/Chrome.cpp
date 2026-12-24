@@ -772,6 +772,7 @@ void Window::menu(unsigned kind)
         auto status = torStatus();
         add(root, 0, status.c_str(), false);
         separator(root);
+        add(root, TorNewConnection, (L"New Tor connection for this &site\t" + shortcutFor("new-tor-circuit")).c_str(), app.torReady() && tab()->page);
         add(root, TorNewCircuits, L"New Tor &circuits for this session", app.torReady());
         add(root, TorEndSession, L"&End Tor session (close Tor windows)");
         separator(root);
