@@ -17,6 +17,33 @@ int main()
     check(ResolveURL("https://a.example/app/", "//cdn.example/i.png") == "https://cdn.example/i.png", "scheme relative");
     check(ResolveURL("https://a.example/app/", "https://b.example/x") == "https://b.example/x", "absolute");
     check(ResolveURL("https://a.example", "icon.png") == "https://a.example/icon.png", "origin base");
+    const std::string story = "https://a.example/a/b/post?id=42#intro";
+    check(ResolveURL(story, "#comments") == "https://a.example/a/b/post?id=42#comments", "fragment keeps query");
+    check(ResolveURL(story, "") == "https://a.example/a/b/post?id=42", "empty link drops fragment");
+    check(ResolveURL(story, "?new") == "https://a.example/a/b/post?new", "replace query");
+    check(ResolveURL("https://a.example?q=/other/file", "icon") == "https://a.example/icon", "slash in query");
+    check(ResolveURL(story, ".") == "https://a.example/a/b/", "current directory");
+    check(ResolveURL(story, "..?q=/../#x") == "https://a.example/a/?q=/../#x", "parent keeps slash and suffix");
+    check(ResolveURL(story, "/one/%2e%2E/two/.") == "https://a.example/two/", "root and encoded dots");
+    check(ResolveURL(story, "%2e./.%2E/../x//%2f") == "https://a.example/x//%2f", "root limit and empty segment");
+    check(ResolveURL(story, "//cdn.example/a/../i") == "https://cdn.example/i", "scheme relative path");
+    check(ResolveURL(story, "data:text/plain,a/../b") == "data:text/plain,a/../b", "opaque URL");
+    check(ResolveURL(story, "café x?q='a'#β") == "https://a.example/a/b/caf%C3%A9%20x?q=%27a%27#%CE%B2", "web escapes");
+    check(ResolveURL(story, R"(\\cdn.example\i.png)") == "https://cdn.example/i.png", "web slashes");
+    check(ResolveURL(story, "https:next") == "https://a.example/a/b/next", "same scheme relative");
+    check(ResolveURL(story, "//CDN.example:443/a") == "https://cdn.example/a", "canonical host and port");
+    check(ResolveURL(story, "HTTP://b.example") == "http://b.example/", "absolute host");
+    check(ResolveURL(story, "webkit-extension://id/file") == "webkit-extension://id/file", "extension URL");
+    check(ResolveURL(story, "///") == "", "no host");
+    check(PlanWebApp(R"({"url":"https://a.example/app/nested/home","manifest":{"scope":"/app/?x#y"}})").scope
+        == "https://a.example/app/", "scope excludes query and fragment");
+    auto root = PlanWebApp(R"({"url":"https://a.example?next=/app"})");
+    check(root.scope == "https://a.example/" && root.name == "a.example", "origin with no path");
+    check(InWebAppScope(root.scope, root.startURL), "root page belongs to app");
+    check(!InWebAppScope(root.scope, "https://b.example/"), "default scope stays on site");
+    check(!InWebAppScope("https://a.example", "https://a.example.org/"), "authority boundary");
+    auto scoped = PlanWebApp(R"({"url":"https://a.example/app/","manifest":{"start_url":"https://a.example/app/../home","scope":"/app/"}})");
+    check(scoped.startURL == "https://a.example/home" && scoped.scope == "https://a.example/", "compare normalized paths");
 
     // A manifest with a name, start address, scope and icons.
     auto plan = PlanWebApp(R"({"url":"https://ha.example/lovelace/0","manifestURL":"https://ha.example/manifest.json",

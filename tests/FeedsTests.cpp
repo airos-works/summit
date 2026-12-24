@@ -124,6 +124,8 @@ Next</media:description></media:group></entry>
     Check(SanitizeFeedHTML("<p><b>unclosed", "https://e/") == "<p><b>unclosed</b></p>", "unclosed tags closed");
     Check(SanitizeFeedHTML("</div>text", "https://e/") == "text", "stray end tag");
     Check(SanitizeFeedHTML("<a href=\"data:text/html,x\" onmouseover=\"y\">l</a>", "https://e/") == "<a>l</a>", "data: link");
+    Check(Has(SanitizeFeedHTML("<a href='#comments'>Read</a>", "https://e/story?id=42#intro"),
+        "href=\"https://e/story?id=42#comments\""), "fragment link stays on the post");
     Check(SanitizeFeedHTML("<img src=\"https://e/i.png\" alt=\"I\">", "https://e/", false)
         == "<a href=\"https://e/i.png\" target=\"_blank\" rel=\"noopener noreferrer\">[Image: I]</a>", "images off");
     Check(SanitizeFeedHTML("<p style=\"color:red\" class=\"x\" id=\"y\">t</p>", "https://e/") == "<p>t</p>", "attributes dropped");
