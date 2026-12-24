@@ -308,6 +308,8 @@ PreferencePage general(Application& app)
     rows.push_back(toggle(app, "check-for-updates", L"Automatically install updates", profile.checkForUpdates, L"Checked once a day while a window is open. Every update is signed."));
     rows.push_back(action("check-now", L"This version", L"Summit " SUMMIT_WVERSION, { { L"Check for updates…", [](int) { update(owner(), false); } } }));
     rows.back().words = L"about summit, version, upgrade";
+    rows.push_back(heading(L"After a crash"));
+    rows.push_back(toggle(app, "ask-after-crash", L"Ask to send a report after a crash", profile.askAfterCrash, L"The next start shows the report and asks. Nothing is sent without you."));
     return page;
 }
 

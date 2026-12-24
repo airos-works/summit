@@ -37,7 +37,7 @@ const std::vector<Setting> kSettings {
         "Quitting while files download", "Quitting while files download", "Quitting while files download"},
     {"download-folder", "Folder for downloads", "general", "download location, downloads folder, save files to, save to, directory", L},
     {"ask-download-place", "Ask where to save each file", "general", "download location, always ask, save as, choose folder, downloads", L},
-    {"ask-after-crash", "Ask to send a report after a crash", "general", "crash report, crashed, quit unexpectedly, bug report, developers, problem", L},
+    {"ask-after-crash", "Ask to send a report after a crash", "general", "crash report, crashed, quit unexpectedly, bug report, developers, problem", L | W},
     {"background-run", "Keep running after the last window closes", "general", "background, notifications, quit", L},
     {"background-notifications", "Keep running after the last window closes", "general", "background, notifications, quit, deskbar", A,
         "Keep running after the last window closes, for notifications from sites"},

@@ -1,4 +1,5 @@
 #include "Browser.h"
+#include "CrashNotes.h"
 #include "DeviceTabs.h"
 #include "LiveFolders.h"
 #include "PageTools.h"
@@ -268,6 +269,7 @@ Application::Application()
     path = fs::path(local) / L"Summit" SUMMIT_INSTANCE / L"Profile.json";
     CoTaskMemFree(local);
     fs::create_directories(path.parent_path() / L"Data");
+    keepCrashNotes(path.parent_path() / L"Crashes");
     auto loaded = Profile::LoadOrRestore(path);
     profile = std::move(loaded.profile);
     writable = loaded.writable;
@@ -484,6 +486,7 @@ Window* Application::open(bool privateMode, const WindowSession* session, bool t
         return nullptr;
     }
     if (!result->privateMode && !compact) openSentTabs(*this, result);
+    if (!restoring) offerCrashReport(*result);
     return result;
 }
 
@@ -681,6 +684,7 @@ Window* Application::openLastSession(const WindowSession* beside)
     }
     restoring = false;
     if (beside || !last) last = open(false, beside);
+    if (last) offerCrashReport(*last);
     schedule();
     return last;
 }
@@ -772,6 +776,7 @@ int Application::run(const LaunchRequest& request)
     // for its lists (holdNavigation, #599).
     startBlockerService();
     restoring = false;
+    for (const auto& window : windows | std::views::reverse) offerCrashReport(*window);
     // Sync stays unlocked across restarts: its first tick asks when to sync.
     if (sync) setSyncTimer(USER_TIMER_MINIMUM);
     openSentTabs(*this);

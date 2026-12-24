@@ -207,7 +207,7 @@ the strip is `src/core/TabStrip`.
 * Files and links dropped on the window open in new tabs, in the strip where they are dropped. A `.crx` or `.xpi`
   package starts the extension manager's install question (#734). Pages do not get files dropped on them yet: the
   engine's Windows port has no drag and drop.
-- A page that asks for a folder (`webkitdirectory`) gets one from the dialog, after
+* A page that asks for a folder (`webkitdirectory`) gets one from the dialog, after
   Summit said how many files it holds and which site gets them. Links are left out.
 * Ctrl+click or the middle button opens a link in a tab behind the current one, in the same group. A speaker shows
   a tab that plays sound; click it to mute.
@@ -288,6 +288,18 @@ notice says so. No page is loaded in any of these cases, and a restored tab neve
 
 A virus scanner or a backup can hold `Profile.json` at a start (#817). Summit then shows its latest copy, says so and
 writes nothing. It looks every 30 seconds whether the file can be read again and then offers **Restart Summit**.
+
+## After a crash
+
+When Summit itself crashes, it leaves a note in `%LOCALAPPDATA%\Summit\Crashes` (`windows/CrashNotes.cpp`): the exception's
+code, the code addresses of the crashed thread, and the names of the program files these are in. Windows' own error report and
+dump go on as before. The next start makes a report of the note (`src/core/CrashReport`), removes the note, and says in the bar
+under the address field that Summit ended unexpectedly. **See Report…** shows the whole report; **Open the Form…** there opens
+GitHub's form for a new issue with it filled in. GitHub gets the report with that address, and it is public once the form is
+submitted. Nothing is sent before that button. The report has no memory, no addresses or titles of pages and no folders of the
+computer. It is asked about once, never in a private or Tor window, and **Ask to send a report after a crash** in Preferences →
+General switches it off. There is no note when Windows ends the program at once (a failed stack or call check), and none of a
+page that crashes: that one says so in its tab.
 
 ## Busy tabs
 

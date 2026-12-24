@@ -1,5 +1,6 @@
 #include "SinceLastVisit.h"
 #include "Browser.h"
+#include "CrashNotes.h"
 #include "FilterLists.h"
 #include "Share.h"
 #include "BusyTabs.h"
@@ -742,6 +743,7 @@ void Window::command(unsigned id)
             if (!tor && app.scriptNotice()) app.scriptCommand(*this, chosen);
             else if (app.captures && app.captures->notice(*tab())) app.captures->command(*tab(), chosen);
             else if (app.translation && app.translation->notice(*tab())) app.translation->command(*tab(), chosen);
+            else if (chosen == kCrashReport || chosen == kNoCrashReports) crashReportAnswer(*this, chosen == kCrashReport);
             else if (chosen == "restart") {
                 app.startAgain = true;
                 for (const auto& window : app.windows) PostMessageW(window->hwnd, WM_CLOSE, 0, 0);
