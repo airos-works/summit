@@ -107,4 +107,8 @@ std::optional<ReadingListPageLink> ParseReadingListPageLink(std::string_view url
 // What a private window's new tabs show: what private browsing keeps and
 // forgets, and a search field for the chosen engine (SearchEngines()).
 std::string RenderPrivateStartPage(const std::string& searchEngineName, const std::string& searchTemplate);
+
+// View Page Source: the source of the page at url (UTF-8) with line numbers.
+// Null: it is no longer kept, and the page says how to get it again.
+std::string RenderSourcePage(const std::string& url, const std::string* source);
 }

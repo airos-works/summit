@@ -4,6 +4,7 @@
 #include "Clearing.h"
 #include "CrashNotes.h"
 #include "FilterLists.h"
+#include "PageSource.h"
 #include "Share.h"
 #include "BusyTabs.h"
 #include "Mcp.h"
@@ -340,7 +341,7 @@ void Window::navigate(std::string url)
     dismiss();
     closeFind();
     if (url == "summit:history") { showHistory(); return; }
-    if (url.starts_with("summit:") && url != "summit:home" && !BookmarkPages::is(url)) {
+    if (url.starts_with("summit:") && url != "summit:home" && !BookmarkPages::is(url) && !pagesource::is(url)) {
         MessageBoxW(hwnd, L"This Summit page is unavailable on Windows.", L"Summit", MB_ICONINFORMATION);
         return;
     }
@@ -658,6 +659,7 @@ void Window::command(unsigned id)
         break;
     }
     case SavePage: savePage(); break;
+    case ViewSource: viewSource(); break;
     case ZoomReset:
     case ZoomIn:
     case ZoomOut:

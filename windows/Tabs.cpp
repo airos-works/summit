@@ -4,6 +4,7 @@
 #include "DeviceTabs.h"
 #include "Extensions.h"
 #include "GroupPanel.h"
+#include "PageSource.h"
 #include "Menu.h"
 #include "core/SiteDefaults.h"
 #include "core/TabOrganizer.h"
@@ -59,7 +60,7 @@ void Tab::load()
     if (const auto at = std::exchange(unloadedAt, 0); at && TabUseNow() - at < 30 * 60) reopened = TabUseNow();
     // Tor windows wait for tor, and pages for their extensions, with the
     // address alone.
-    if (saved.sessionState.empty() || window.tor || (window.app.extensions && !window.privateMode && window.app.extensions->starting())) {
+    if (saved.sessionState.empty() || pagesource::is(saved.url) || window.tor || (window.app.extensions && !window.privateMode && window.app.extensions->starting())) {
         navigate(saved.url);
         // A warning has its own.
         if (!failed) record.title = saved.title;

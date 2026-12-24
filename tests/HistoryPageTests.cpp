@@ -38,6 +38,13 @@ int main()
     });
     Check(calls == kHistoryPageSize && html.size() < 50000 && html.find("site100.example") == std::string::npos,
         "first document and icon work are bounded");
+
+    const std::string text = "<p title=\"a\">\r\nx & y\n";
+    const auto source = RenderSourcePage("https://a.example/?a&b", &text);
+    Check(source.find("<li>&lt;p title=&quot;a&quot;&gt;</li>\n<li>x &amp; y</li>\n</ol>") != std::string::npos
+        && source.find("2 lines") != std::string::npos && source.find("https://a.example/?a&amp;b") != std::string::npos,
+        "a page's source is shown as text, by line");
+    Check(RenderSourcePage({}, nullptr).find("no longer kept") != std::string::npos, "a source that is gone says so");
     Check(html.find("data-total=\"122000\"") != std::string::npos && html.find("data-start=\"100\"") != std::string::npos
         && html.find("Today") != std::string::npos, "full count and next page");
     Check(html.find("default-src 'none'") != std::string::npos && html.find("script-src 'nonce-") != std::string::npos

@@ -1,4 +1,5 @@
 #include "PageTools.h"
+#include "PageSource.h"
 #include "ReplaceBar.h"
 #include "GroupPanel.h"
 #include "MainThread.h"
@@ -202,10 +203,13 @@ void PageTools::gone(Tab& tab)
     fFrames.erase(tab.id);
     if (tab.window.tab() == &tab) tab.window.hideSearchButton();
     // The last private page takes what was found out about its sites along.
-    if (pageKind(tab) != PageKind::Private || !fPrivate.Size()) return;
+    const auto kind = pageKind(tab);
+    if (kind == PageKind::Ordinary) return;
     bool others = false;
-    eachPage([&](Tab& other) { others |= &other != &tab && pageKind(other) == PageKind::Private; });
+    eachPage([&](Tab& other) { others |= &other != &tab && pageKind(other) == kind; });
     if (others) return;
+    pagesource::forget(kind);
+    if (kind != PageKind::Private || !fPrivate.Size()) return;
     fPrivate.Clear();
     applySheets(PageKind::Private);
 }

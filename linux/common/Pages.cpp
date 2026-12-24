@@ -26,11 +26,6 @@ std::string NoIcon(const std::string&)
     return {};
 }
 
-std::string Count(size_t count, const char* one, const char* many)
-{
-    return std::to_string(count) + " " + (count == 1 ? one : many);
-}
-
 // "summit:bookmarks?query=12&section=1": the smart folder's id and section.
 std::optional<std::pair<int64_t, unsigned>> BookmarkQuery(const std::string& url)
 {
@@ -242,52 +237,7 @@ void Pages::addSource(uint64_t windowId, uint64_t tabId, const std::string& url,
 std::string Pages::sourcePage(const std::string& id) const
 {
     auto found = std::find_if(fSources.begin(), fSources.end(), [&](const Source& source) { return source.id == id; });
-    std::string html = "<!DOCTYPE html>\n<html><head><meta charset=\"utf-8\">\n<title>";
-    html += found == fSources.end() ? std::string("Page Source") : "Source of " + summit::EscapeHTML(found->url);
-    html += "</title>\n<style>\n"
-        ":root{color-scheme:light dark}\n"
-        "body{margin:0;font:13px/1.5 ui-monospace,\"DejaVu Sans Mono\",monospace;background:#fff;color:#1d2420}\n"
-        "header{position:sticky;top:0;display:flex;gap:16px;align-items:center;padding:7px 14px;"
-        "font:13px system-ui,sans-serif;background:#f3f6f4;border-bottom:1px solid #d9e0dc;z-index:1}\n"
-        "header .url{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#4a5a52}\n"
-        "header a{color:inherit}\n"
-        "ol{margin:0;padding:8px 0;list-style:none;counter-reset:line}\n"
-        "li{counter-increment:line;white-space:pre;padding:0 14px 0 6em;position:relative;min-height:1.5em}\n"
-        "li::before{content:counter(line);position:absolute;left:0;width:4.6em;text-align:right;color:#8a968f;user-select:none}\n"
-        "body:has(#wrap:checked) li{white-space:pre-wrap;overflow-wrap:anywhere}\n"
-        ".note{font:15px system-ui,sans-serif;padding:40px;max-width:40em;margin:auto;color:#4a5a52}\n"
-        "@media (prefers-color-scheme:dark){body{background:#17201c;color:#dfe7e2}"
-        "header{background:#1f2a25;border-color:#2e3a34}header .url{color:#a8b5ae}li::before{color:#66756d}.note{color:#a8b5ae}}\n"
-        "</style></head><body>\n";
-    if (found == fSources.end()) {
-        html += "<p class=\"note\">This page's source is no longer kept. Open the page and choose View Page Source "
-            "again.</p>\n</body></html>\n";
-        return summit::WithPagePolicy(std::move(html));
-    }
-    const bool web = found->url.rfind("http://", 0) == 0 || found->url.rfind("https://", 0) == 0;
-    html += "<header><span class=\"url\">";
-    html += web ? "<a href=\"" + summit::EscapeHTML(found->url) + "\">" + summit::EscapeHTML(found->url) + "</a>" : summit::EscapeHTML(found->url);
-    size_t lines = found->text.empty() ? 0 : 1 + std::count(found->text.begin(), found->text.end(), '\n');
-    if (lines && found->text.back() == '\n')
-        --lines;
-    html += "</span><span>" + Count(lines, "line", "lines") + "</span>"
-        "<label><input type=\"checkbox\" id=\"wrap\"> Wrap Lines</label></header>\n<ol>";
-    html.reserve(html.size() + found->text.size() * 11 / 10 + lines * 10);
-    size_t start = 0;
-    for (size_t line = 0; line < lines; ++line) {
-        size_t end = found->text.find('\n', start);
-        if (end == std::string::npos)
-            end = found->text.size();
-        std::string_view text(found->text.data() + start, end - start);
-        if (!text.empty() && text.back() == '\r')
-            text.remove_suffix(1);
-        html += "<li>";
-        html += summit::EscapeHTML(text);
-        html += "</li>\n";
-        start = end + 1;
-    }
-    html += "</ol>\n</body></html>\n";
-    return summit::WithPagePolicy(std::move(html));
+    return found == fSources.end() ? summit::RenderSourcePage({}, nullptr) : summit::RenderSourcePage(found->url, &found->text);
 }
 
 bool Pages::pageLink(Tab& tab, const std::string& target)

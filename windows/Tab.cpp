@@ -4,6 +4,7 @@
 #include "core/LinkPrivacy.h"
 #include "core/LoadError.h"
 #include "MainThread.h"
+#include "PageSource.h"
 #include "Downloads.h"
 #include "Extensions.h"
 #include "Menu.h"
@@ -130,6 +131,7 @@ void Tab::connect()
     nav.base = { 3, this };
     nav.decidePolicyForNavigationAction = [](WKPageRef sender, WKNavigationActionRef action,
         WKFramePolicyListenerRef listener, WKTypeRef, const void* info) {
+        if (pagesource::navigation(from(info), action, listener)) return;
         if (from(info).warned(action, listener)) return;
         if (from(info).window.app.bookmarkPages->navigation(from(info), action, listener)) return;
         if (WKNavigationActionShouldPerformDownload(action)) {
@@ -410,7 +412,8 @@ void Tab::navigate(std::string url, bool forPage)
     // Show the window immediately and wait for its verified context.
     waitingForExtensions = !window.privateMode && window.app.extensions && window.app.extensions->starting();
     if (waitingForExtensions) return;
-    loadURL(page, target);
+    if (pagesource::is(target)) pagesource::show(*this, target);
+    else loadURL(page, target);
     changed();
 }
 
@@ -601,6 +604,7 @@ void Tab::reload(bool fromOrigin)
     if (const auto address = AddressToLoad(loading ? asked : std::string(), failed || waitingForExtensions || arrivedURL().empty(), record.url); !address.empty())
         return navigate(address);
     if (!page) return;
+    if (pagesource::is(record.url)) return navigate(record.url);
     if (fromOrigin) WKPageReloadFromOrigin(page);
     else WKPageReload(page);
 }

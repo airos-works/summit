@@ -89,6 +89,9 @@ that directory. Quit Summit before uninstalling.
 * Ctrl+D toggles a bookmark, Ctrl+B shows all of them and Ctrl+Shift+B the
   [bookmarks bar](#bookmarks-936-931). Ctrl+F finds text and
   F11 switches to full screen. Ctrl+J opens the [downloads](#downloads).
+* Ctrl+S saves the page: its source, or its text alone. A picture or a PDF is saved as the file it is. Ctrl+U shows
+  the page's source with line numbers in a tab of its own (#944); it stays in memory, so after a restart the tab
+  says that it is no longer kept.
 * Ctrl+Shift+N opens a private window with a separate, ephemeral data store.
   Closing the last private window discards that store. Files you download
   and bookmarks you deliberately add remain on disk.

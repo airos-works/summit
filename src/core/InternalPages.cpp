@@ -1111,4 +1111,54 @@ Translation runs on this computer: no page text leaves it, and the Translate win
     }
     return WithPagePolicy(std::move(page));
 }
+
+std::string RenderSourcePage(const std::string& url, const std::string* source)
+{
+    std::string html = "<!DOCTYPE html>\n<html><head><meta charset=\"utf-8\">\n<title>";
+    html += !source ? std::string("Page Source") : "Source of " + EscapeHTML(url);
+    html += "</title>\n<style>\n"
+        ":root{color-scheme:light dark}\n"
+        "body{margin:0;font:13px/1.5 ui-monospace,\"DejaVu Sans Mono\",\"Cascadia Mono\",Consolas,monospace;background:#fff;color:#1d2420}\n"
+        "header{position:sticky;top:0;display:flex;gap:16px;align-items:center;padding:7px 14px;"
+        "font:13px system-ui,sans-serif;background:#f3f6f4;border-bottom:1px solid #d9e0dc;z-index:1}\n"
+        "header .url{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#4a5a52}\n"
+        "header a{color:inherit}\n"
+        "ol{margin:0;padding:8px 0;list-style:none;counter-reset:line}\n"
+        "li{counter-increment:line;white-space:pre;padding:0 14px 0 6em;position:relative;min-height:1.5em}\n"
+        "li::before{content:counter(line);position:absolute;left:0;width:4.6em;text-align:right;color:#8a968f;user-select:none}\n"
+        "body:has(#wrap:checked) li{white-space:pre-wrap;overflow-wrap:anywhere}\n"
+        ".note{font:15px system-ui,sans-serif;padding:40px;max-width:40em;margin:auto;color:#4a5a52}\n"
+        "@media (prefers-color-scheme:dark){body{background:#17201c;color:#dfe7e2}"
+        "header{background:#1f2a25;border-color:#2e3a34}header .url{color:#a8b5ae}li::before{color:#66756d}.note{color:#a8b5ae}}\n"
+        "</style></head><body>\n";
+    if (!source) {
+        html += "<p class=\"note\">This page's source is no longer kept. Open the page and choose View Page Source "
+            "again.</p>\n</body></html>\n";
+        return WithPagePolicy(std::move(html));
+    }
+    const bool web = url.rfind("http://", 0) == 0 || url.rfind("https://", 0) == 0;
+    html += "<header><span class=\"url\">";
+    html += web ? "<a href=\"" + EscapeHTML(url) + "\">" + EscapeHTML(url) + "</a>" : EscapeHTML(url);
+    size_t lines = source->empty() ? 0 : 1 + std::count(source->begin(), source->end(), '\n');
+    if (lines && source->back() == '\n')
+        --lines;
+    html += "</span><span>" + std::to_string(lines) + (lines == 1 ? " line" : " lines") + "</span>"
+        "<label><input type=\"checkbox\" id=\"wrap\"> Wrap Lines</label></header>\n<ol>";
+    html.reserve(html.size() + source->size() * 11 / 10 + lines * 10);
+    size_t start = 0;
+    for (size_t line = 0; line < lines; ++line) {
+        size_t end = source->find('\n', start);
+        if (end == std::string::npos)
+            end = source->size();
+        std::string_view text(source->data() + start, end - start);
+        if (!text.empty() && text.back() == '\r')
+            text.remove_suffix(1);
+        html += "<li>";
+        html += EscapeHTML(text);
+        html += "</li>\n";
+        start = end + 1;
+    }
+    html += "</ol>\n</body></html>\n";
+    return WithPagePolicy(std::move(html));
+}
 }

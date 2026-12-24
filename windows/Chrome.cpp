@@ -861,6 +861,7 @@ void Window::menu(unsigned kind)
         add(root, Find, L"&Find on page\tCtrl+F", tab()->page);
         add(root, FindReplace, L"Fin&d and replace…", tab()->page && !tab()->popped);
         add(root, Fullscreen, L"Full screen\tF11", true, fullscreen);
+        add(root, ViewSource, (L"&View page source\t" + shortcutFor("view-source")).c_str(), tab()->page && !tab()->failed);
         add(root, Inspect, L"Web &Inspector\tF12", tab()->page);
         // Since Last Visit: the next visit shows what changed since now.
         if (!privateMode && app.sinceLastVisit) app.sinceLastVisit->pageItem(root, *tab());
