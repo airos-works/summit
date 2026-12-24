@@ -911,7 +911,8 @@ profile format matches the compiler's.
   Downloads › *Record where downloads came from*); `downloads.open()` of a program,
   package, script or HTML file asks first, naming its site
   (`core::RiskyToOpen`). The Open button in the pane uses the same check.
-- **Proxy** (#484): Settings › Network › Proxy: the network's proxy (Android's Wi-Fi
+- **Proxy** (#484; one that refuses https: [as on Linux](linux.md), #853): Settings ›
+  Network › Proxy: the network's proxy (Android's Wi-Fi
   proxy, `ConnectivityManager.getDefaultProxy`, followed when it changes; a
   PAC address is not), none, or manual HTTP/HTTPS/SOCKS 5 with exceptions
   (the profile's `network.proxy`, as Linux's Preferences). An extension's

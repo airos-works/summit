@@ -856,6 +856,14 @@ certificate exceptions and bounce tracking protection.
   the page says that the proxy opened no connection to the site. Not in Tor
   windows, whose proxy is Tor's. An HTTP proxy's own refusal of an https site
   comes as an answer without headers (`Browser::refusedByProxy()`).
+- **A proxy that cannot reach a site by https** (#853): when it refuses the
+  tunnel (`CONNECT`), the load fails with "The proxy server could not connect
+  to the site" and its status; the proxy's own answer is never shown as the
+  site's page. An http address Summit tried by https first is then loaded by
+  http, as without a proxy, but never with HTTPS-Only, and never where the
+  proxy asked for a sign-in that was not given. While its question is open,
+  the attempt by https does not run out of time (`NetworkDataTaskSoup.cpp`,
+  the codes in `SoupNetworkSession.h`). The same on Android.
 - **Secure DNS** (#484, Preferences › Network beside the proxy): Off,
   Automatic (when the system's name server is a provider Summit knows;
   systemd-resolved's upstream servers count, not its 127.0.0.53 stub), a
