@@ -73812,10 +73812,14 @@ index 800be5e62513409008354f25b311296885e17739..2522a53a51580cb5f435943e499fd6b2
  }
  
 diff --git a/Source/WebCore/platform/graphics/gstreamer/VideoEncoderGStreamer.cpp b/Source/WebCore/platform/graphics/gstreamer/VideoEncoderGStreamer.cpp
-index 1ba9ab8fb26c31e53ccd767d455079bf345afd63..39ad8863bbcb388442bdff0572c09d8157acfc59 100644
+index 1ba9ab8fb26c31e53ccd767d455079bf345afd63..253e1940d6541830617060eb982b5f9b376167d5 100644
 --- a/Source/WebCore/platform/graphics/gstreamer/VideoEncoderGStreamer.cpp
 +++ b/Source/WebCore/platform/graphics/gstreamer/VideoEncoderGStreamer.cpp
-@@ -25,10 +25,13 @@
+@@ -22,13 +22,17 @@
+ 
+ #if ENABLE(VIDEO) && USE(GSTREAMER)
+ 
++#include "GStreamerCodecUtilities.h"
  #include "GStreamerCommon.h"
  #include "GStreamerElementHarness.h"
  #include "GStreamerRegistryScanner.h"
@@ -73829,7 +73833,7 @@ index 1ba9ab8fb26c31e53ccd767d455079bf345afd63..39ad8863bbcb388442bdff0572c09d81
  #include <wtf/NeverDestroyed.h>
  #include <wtf/TZoneMallocInlines.h>
  #include <wtf/ThreadSafeRefCounted.h>
-@@ -65,7 +68,8 @@ public:
+@@ -65,7 +69,8 @@ public:
      ~GStreamerInternalVideoEncoder();
  
      String initialize(const String& codecName);
@@ -73839,7 +73843,7 @@ index 1ba9ab8fb26c31e53ccd767d455079bf345afd63..39ad8863bbcb388442bdff0572c09d81
      void setRates(uint64_t bitRate, double frameRate);
      void setBitRateAllocation(RefPtr<WebKitVideoEncoderBitRateAllocation>&&, double frameRate);
      void applyRates();
-@@ -94,6 +98,25 @@ private:
+@@ -94,6 +99,28 @@ private:
      GRefPtr<GstCaps> m_colorConvertOutputCaps;
      bool m_hasMultipleTemporalLayers { false };
      String m_orientation;
@@ -73857,15 +73861,18 @@ index 1ba9ab8fb26c31e53ccd767d455079bf345afd63..39ad8863bbcb388442bdff0572c09d81
 +    };
 +    GRefPtr<GstSample> sampleWithOwnTime(GRefPtr<GstSample>&&, GstClockTime timestampUnit);
 +    PendingFrame takePendingFrame(GstClockTime);
++    GRefPtr<GstSample> sampleInEncoderRange(GRefPtr<GstSample>&&);
 +
 +    Deque<PendingFrame> m_pendingFrames;
 +    std::optional<int64_t> m_previousTimestamp;
 +    GstClockTime m_presentationTime { 0 };
++    // What the codec string asks for: VP9's and AV1's always name colours.
++    std::optional<GstVideoColorimetry> m_encoderColorimetry;
 +#endif
  };
  
  void GStreamerVideoEncoder::create(const String& codecName, const VideoEncoder::Config& config, CreateCallback&& callback, DescriptionCallback&& descriptionCallback, OutputCallback&& outputCallback)
-@@ -160,7 +183,8 @@ Ref<VideoEncoder::EncodePromise> GStreamerVideoEncoder::encode(RawFrame&& frame,
+@@ -160,7 +187,8 @@ Ref<VideoEncoder::EncodePromise> GStreamerVideoEncoder::encode(RawFrame&& frame,
  
  bool GStreamerVideoEncoder::encodeSync(RawFrame&& frame, bool shouldGenerateKeyFrame)
  {
@@ -73875,7 +73882,7 @@ index 1ba9ab8fb26c31e53ccd767d455079bf345afd63..39ad8863bbcb388442bdff0572c09d81
      if (result)
          m_internalEncoder->harness()->processOutputSamples();
      return result;
-@@ -290,7 +314,18 @@ GStreamerInternalVideoEncoder::GStreamerInternalVideoEncoder(const VideoEncoder:
+@@ -290,7 +318,18 @@ GStreamerInternalVideoEncoder::GStreamerInternalVideoEncoder(const VideoEncoder:
          GST_TRACE_OBJECT(m_harness->element(), "Notifying encoded%s frame", isKeyFrame ? " key" : "");
          GstMappedBuffer encodedImage(outputBuffer, GST_MAP_READ);
  
@@ -73894,7 +73901,22 @@ index 1ba9ab8fb26c31e53ccd767d455079bf345afd63..39ad8863bbcb388442bdff0572c09d81
          m_outputCallback({ WTF::move(encodedFrame) });
      }));
  }
-@@ -323,7 +358,96 @@ String GStreamerInternalVideoEncoder::initialize(const String& codecName)
+@@ -317,13 +356,192 @@ String GStreamerInternalVideoEncoder::initialize(const String& codecName)
+     if (!videoEncoderSetCodec(WEBKIT_VIDEO_ENCODER(m_harness->element()), { codecName, m_config.useAnnexB }, size, { }, true))
+         return "Unable to set encoder format"_s;
+ 
++#if USE(SUMMIT)
++    auto inputCaps = GStreamerCodecUtilities::capsFromCodecString(codecName, { }).first;
++    if (inputCaps && !gst_caps_is_any(inputCaps.get()) && !gst_caps_is_empty(inputCaps.get())) {
++        GstVideoColorimetry colorimetry;
++        if (auto* string = gst_structure_get_string(gst_caps_get_structure(inputCaps.get(), 0), "colorimetry"); string && gst_video_colorimetry_from_string(&colorimetry, string))
++            m_encoderColorimetry = colorimetry;
++    }
++#endif
++
+     applyRates();
+ 
+     m_isInitialized = true;
      return emptyString();
  }
  
@@ -73943,6 +73965,87 @@ index 1ba9ab8fb26c31e53ccd767d455079bf345afd63..39ad8863bbcb388442bdff0572c09d81
 +#endif
 +
 +#if USE(SUMMIT)
++// videoconvert (GStreamer 1.28) copies the values when only the range differs and the matrix stays,
++// which gave a wrong contrast. All other conversions stay with it (summit#843).
++GRefPtr<GstSample> GStreamerInternalVideoEncoder::sampleInEncoderRange(GRefPtr<GstSample>&& sample)
++{
++    GstVideoInfo info;
++    if (!m_encoderColorimetry || !gst_video_info_from_caps(&info, gst_sample_get_caps(sample.get())) || !GST_VIDEO_INFO_IS_YUV(&info))
++        return WTF::move(sample);
++
++    auto range = m_encoderColorimetry->range;
++    if (info.colorimetry.matrix != m_encoderColorimetry->matrix || info.colorimetry.range == range
++        || info.colorimetry.range == GST_VIDEO_COLOR_RANGE_UNKNOWN || range == GST_VIDEO_COLOR_RANGE_UNKNOWN)
++        return WTF::move(sample);
++
++    // One or two bytes for each value, as in I420, NV12 and P010. Packed formats go on as they are.
++    auto* format = info.finfo;
++    unsigned depth = GST_VIDEO_FORMAT_INFO_DEPTH(format, 0);
++    if (GST_VIDEO_FORMAT_INFO_IS_COMPLEX(format) || GST_VIDEO_FORMAT_INFO_N_COMPONENTS(format) < 3 || depth < 8 || depth > 12
++        || (depth > 8 && GST_VIDEO_FORMAT_INFO_IS_LE(format) != (G_BYTE_ORDER == G_LITTLE_ENDIAN)))
++        return WTF::move(sample);
++
++    std::array<int, GST_VIDEO_MAX_COMPONENTS> inputOffset, inputScale, outputOffset, outputScale;
++    gst_video_color_range_offsets(info.colorimetry.range, format, inputOffset.data(), inputScale.data());
++    gst_video_color_range_offsets(range, format, outputOffset.data(), outputScale.data());
++
++    GstVideoInfo outputInfo = info;
++    outputInfo.colorimetry.range = range;
++    GRefPtr buffer = adoptGRef(gst_buffer_new_allocate(nullptr, GST_VIDEO_INFO_SIZE(&info), nullptr));
++    if (!buffer)
++        return nullptr;
++    auto* inputBuffer = gst_sample_get_buffer(sample.get());
++    GstVideoFrame input, output;
++    if (!gst_video_frame_map(&input, &info, inputBuffer, GST_MAP_READ))
++        return nullptr;
++    if (!gst_video_frame_map(&output, &outputInfo, buffer.get(), GST_MAP_READWRITE)) {
++        gst_video_frame_unmap(&input);
++        return nullptr;
++    }
++    bool isCopied = gst_video_frame_copy(&output, &input);
++    gst_video_frame_unmap(&input);
++
++    for (unsigned component = 0; isCopied && component < 3; ++component) {
++        Vector<uint16_t> values(1 << depth);
++        int64_t last = values.size() - 1;
++        for (int64_t value = 0; value <= last; ++value) {
++            double mapped = static_cast<double>(value - inputOffset[component]) * outputScale[component] / inputScale[component] + outputOffset[component];
++            values[value] = std::clamp<int64_t>(std::llround(mapped), 0, last);
++        }
++
++        auto width = GST_VIDEO_FRAME_COMP_WIDTH(&output, component);
++        auto height = GST_VIDEO_FRAME_COMP_HEIGHT(&output, component);
++        auto pixelStride = GST_VIDEO_FRAME_COMP_PSTRIDE(&output, component);
++        auto shift = GST_VIDEO_FORMAT_INFO_SHIFT(format, component);
++WTF_ALLOW_UNSAFE_BUFFER_USAGE_BEGIN
++        for (int y = 0; y < height; ++y) {
++            auto* row = static_cast<uint8_t*>(GST_VIDEO_FRAME_COMP_DATA(&output, component)) + static_cast<ptrdiff_t>(y) * GST_VIDEO_FRAME_COMP_STRIDE(&output, component);
++            if (depth == 8) {
++                for (int x = 0; x < width; ++x)
++                    row[x * pixelStride] = values[row[x * pixelStride]];
++            } else {
++                for (int x = 0; x < width; ++x) {
++                    uint16_t value;
++                    memcpy(&value, row + x * pixelStride, sizeof(value));
++                    value = values[(value >> shift) & last] << shift;
++                    memcpy(row + x * pixelStride, &value, sizeof(value));
++                }
++            }
++        }
++WTF_ALLOW_UNSAFE_BUFFER_USAGE_END
++    }
++    gst_video_frame_unmap(&output);
++    if (!isCopied)
++        return nullptr;
++
++    gst_buffer_copy_into(buffer.get(), inputBuffer, static_cast<GstBufferCopyFlags>(GST_BUFFER_COPY_FLAGS | GST_BUFFER_COPY_TIMESTAMPS), 0, -1);
++    gst_buffer_add_video_meta(buffer.get(), GST_VIDEO_FRAME_FLAG_NONE, GST_VIDEO_INFO_FORMAT(&info), GST_VIDEO_INFO_WIDTH(&info), GST_VIDEO_INFO_HEIGHT(&info));
++    GRefPtr caps = adoptGRef(gst_caps_copy(gst_sample_get_caps(sample.get())));
++    GUniquePtr<char> colorimetry(gst_video_colorimetry_to_string(&outputInfo.colorimetry));
++    gst_caps_set_simple(caps.get(), "colorimetry", G_TYPE_STRING, colorimetry.get(), nullptr);
++    return adoptGRef(gst_sample_new(buffer.get(), caps.get(), gst_sample_get_segment(sample.get()), nullptr));
++}
++
 +GRefPtr<GstSample> GStreamerInternalVideoEncoder::sampleWithOwnTime(GRefPtr<GstSample>&& sample, GstClockTime timestampUnit)
 +{
 +    // The distances between the frames count for the bit rate. One that makes no sense, as when
@@ -73992,13 +74095,15 @@ index 1ba9ab8fb26c31e53ccd767d455079bf345afd63..39ad8863bbcb388442bdff0572c09d81
  {
      if (!m_isInitialized) {
          GST_WARNING_OBJECT(m_harness->element(), "Encoder not initialized");
-@@ -343,6 +467,15 @@ bool GStreamerInternalVideoEncoder::encode(VideoEncoder::RawFrame&& rawFrame, bo
+@@ -343,6 +561,17 @@ bool GStreamerInternalVideoEncoder::encode(VideoEncoder::RawFrame&& rawFrame, bo
      auto& gstVideoFrame = downcast<VideoFrameGStreamer>(rawFrame.frame.get());
      GRefPtr sample = gstVideoFrame.sample();
  
 +#if USE(SUMMIT)
 +    // Pictures outside ordinary memory are converted first; a frame that has no picture is not encoded.
 +    sample = sampleInSystemMemory(WTF::move(sample));
++    if (sample)
++        sample = sampleInEncoderRange(WTF::move(sample));
 +    if (!sample) {
 +        GST_WARNING_OBJECT(m_harness->element(), "The frame has no picture");
 +        return false;
@@ -74008,7 +74113,7 @@ index 1ba9ab8fb26c31e53ccd767d455079bf345afd63..39ad8863bbcb388442bdff0572c09d81
      auto orientation = webkitGstImageOrientationTag(gstVideoFrame.rotation(), gstVideoFrame.isMirrored());
      if (orientation != m_orientation) {
          auto orientationCString = makeUTF8CString(orientation);
-@@ -363,7 +496,16 @@ bool GStreamerInternalVideoEncoder::encode(VideoEncoder::RawFrame&& rawFrame, bo
+@@ -363,7 +592,16 @@ bool GStreamerInternalVideoEncoder::encode(VideoEncoder::RawFrame&& rawFrame, bo
          gst_caps_set_simple(caps.get(), "framerate", GST_TYPE_FRACTION, framerateNumerator, framerateDenominator, nullptr);
          gst_sample_set_caps(sample.get(), caps.get());
      }
@@ -74025,7 +74130,7 @@ index 1ba9ab8fb26c31e53ccd767d455079bf345afd63..39ad8863bbcb388442bdff0572c09d81
  }
  
  void GStreamerInternalVideoEncoder::setRates(uint64_t bitRate, double frameRate)
-@@ -408,7 +550,15 @@ void GStreamerInternalVideoEncoder::applyRates()
+@@ -408,7 +646,15 @@ void GStreamerInternalVideoEncoder::applyRates()
  
  void GStreamerInternalVideoEncoder::flush()
  {
@@ -74033,10 +74138,10 @@ index 1ba9ab8fb26c31e53ccd767d455079bf345afd63..39ad8863bbcb388442bdff0572c09d81
 +    // If the encoder still holds frames (MediaCodec does), it gives them all out at the end of a stream.
 +    if (!m_pendingFrames.isEmpty())
 +        m_harness->pushEvent(adoptGRef(gst_event_new_eos()));
-+    m_harness->flush();
+     m_harness->flush();
 +    m_pendingFrames.clear();
 +#else
-     m_harness->flush();
++    m_harness->flush();
 +#endif
  }
  
