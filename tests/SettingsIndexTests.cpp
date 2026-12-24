@@ -195,7 +195,7 @@ int main(int argc, char** argv)
                 "Address of another list", "Add from a File…", "Also links from one site to another",
                 "The first rule that applies decides", "No site has a saved answer", "No certificate accepted",
                 "No website is installed as an app", "No address is saved", "Expiry month (0: none)", "Expiry year (0: none)",
-                "tor", "Status", "Check the exit time zone", "None", "HTTP proxy (host:port)", "HTTPS proxy (host:port)",
+                "tor", "Status", "Check the exit time zone", "None", "HTTP proxy (host:port)", "HTTP proxy for all pages (host:port)", "HTTPS proxy (host:port)",
                 "SOCKS 5 proxy (host:port)", "None yet", "No site is muted"
             }},
         {2, {std::regex(R"re(new Q(?:CheckBox|PushButton|RadioButton)\(QStringLiteral\("([^"]+)")re"),

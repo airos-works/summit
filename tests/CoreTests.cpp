@@ -1751,6 +1751,11 @@ int main()
         profile.network.proxy = { .mode = "manual", .socks = "127.0.0.1:9050", .bypass = "localhost" };
         profile.network.dns.mode = "provider";
         profile.containerProxies[7] = { .mode = "manual", .http = "p.example:3128", .bypass = "" };
+        CHECK(!profile.OwnPrivateProxy() && profile.WebRTCIPPolicyValue(true) == 3);
+        profile.privateProxy = { .mode = "manual", .socks = "127.0.0.1:9150", .bypass = "" };
+        profile.network.proxy.mode = "none";
+        CHECK(profile.OwnPrivateProxy() && profile.WebRTCIPPolicyValue(true) == 3 && profile.WebRTCIPPolicyValue() == 1);
+        profile.network.proxy.mode = "manual";
         const auto path = std::filesystem::temp_directory_path() / ("summit-link-privacy-" + std::to_string(getpid()) + ".json");
         std::string error;
         CHECK(profile.Save(path, error));
@@ -1759,7 +1764,7 @@ int main()
         std::filesystem::remove(path, ignored);
         CHECK(error.empty() && copy.siteShields.at("kept.example").keepSignedIn && copy.siteShields.at("gone.example").forgetOnClose
             && !copy.removeTrackingParameters && copy.clearOnQuit == profile.clearOnQuit && copy.network == profile.network
-            && copy.containerProxies == profile.containerProxies);
+            && copy.containerProxies == profile.containerProxies && copy.privateProxy == profile.privateProxy);
     }
     // What a page's shield panel lists (#319): counts by kind, requests by site.
     {

@@ -129,9 +129,9 @@ int WebRTCIPPolicyInForce(const Profile& profile, bool privateWindow)
         const auto& names = gNames[privateWindow ? 1 : 0];
         if (const auto found = names.find("network.webRTCIPHandlingPolicy"); found != names.end()) name = found->second;
     }
-    if (name.empty() || name == profile.webrtcIPPolicy) return profile.WebRTCIPPolicyValue();
+    if (name.empty() || name == profile.webrtcIPPolicy) return profile.WebRTCIPPolicyValue(privateWindow);
     // A manual proxy keeps WebRTC to relays whatever an extension says.
-    if (profile.network.proxy.Manual() || name == "disable_non_proxied_udp" || name == "proxy_only") return 3;
+    if (profile.network.proxy.Manual() || (privateWindow && profile.OwnPrivateProxy()) || name == "disable_non_proxied_udp" || name == "proxy_only") return 3;
     if (name == "default") return 0;
     if (name == "default_public_interface_only") return 2;
     return 1;

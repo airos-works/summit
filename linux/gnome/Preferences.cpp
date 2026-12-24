@@ -191,11 +191,19 @@ void UpdateHttpsOffer(GtkWidget* inGroup, bool say = true)
     gtk_widget_set_visible(row, offer);
 }
 
-GtkWidget* AddProxyRow(AdwPreferencesGroup* group, const char* title, std::string summit::network::ProxySettings::*field)
+// The proxy of all windows, or the private windows' own (#952).
+summit::network::ProxySettings& ProxyOf(bool privateWindows)
+{
+    auto& profile = Browser::shared().profile();
+    return privateWindows ? profile.privateProxy : profile.network.proxy;
+}
+
+GtkWidget* AddProxyRow(AdwPreferencesGroup* group, const char* title, std::string summit::network::ProxySettings::*field, bool privateWindows = false)
 {
     auto* row = adw_entry_row_new();
     adw_preferences_row_set_title(ADW_PREFERENCES_ROW(row), title);
-    gtk_editable_set_text(GTK_EDITABLE(row), (Browser::shared().profile().network.proxy.*field).c_str());
+    gtk_editable_set_text(GTK_EDITABLE(row), (ProxyOf(privateWindows).*field).c_str());
+    g_object_set_data(G_OBJECT(row), "summit-private", GINT_TO_POINTER(privateWindows));
     adw_entry_row_set_show_apply_button(ADW_ENTRY_ROW(row), TRUE);
     auto* member = new (std::string summit::network::ProxySettings::*)(field);
     g_object_set_data_full(G_OBJECT(row), "summit-field", member,
@@ -205,7 +213,7 @@ GtkWidget* AddProxyRow(AdwPreferencesGroup* group, const char* title, std::strin
         std::string text = summit::Trim(gtk_editable_get_text(GTK_EDITABLE(row)));
         if (Refuse(row, summit::desktop::ProxyProblem(field, text)))
             return;
-        Browser::shared().profile().network.proxy.*field = text;
+        ProxyOf(g_object_get_data(G_OBJECT(row), "summit-private")).*field = text;
         Browser::shared().applySettings();
         Browser::shared().saveSoon();
         UpdateHttpsOffer(GTK_WIDGET(row));
@@ -1776,6 +1784,32 @@ void AddSecureDNSGroup(AdwPreferencesPage* page)
     adw_preferences_page_add(page, ADW_PREFERENCES_GROUP(group));
 }
 
+// Another proxy for private windows (#952).
+void AddPrivateProxyGroup(AdwPreferencesPage* page)
+{
+    auto* group = ADW_PREFERENCES_GROUP(adw_preferences_group_new());
+    adw_preferences_group_set_title(group, "Proxy of Private Windows");
+    adw_preferences_group_set_description(group, summit::desktop::kPrivateProxyNote);
+    auto* mode = adw_combo_row_new();
+    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(mode), "Private windows connect");
+    const char* modes[] = { "As the other windows do", "Only through this proxy", nullptr };
+    auto* model = gtk_string_list_new(modes);
+    adw_combo_row_set_model(ADW_COMBO_ROW(mode), G_LIST_MODEL(model));
+    g_object_unref(model);
+    adw_combo_row_set_selected(ADW_COMBO_ROW(mode), Browser::shared().profile().OwnPrivateProxy());
+    g_signal_connect(mode, "notify::selected", G_CALLBACK((+[](AdwComboRow* row, GParamSpec*, gpointer) {
+        ProxyOf(true).mode = adw_combo_row_get_selected(row) == 1 ? "manual" : "system";
+        Browser::shared().applySettings();
+        Browser::shared().saveSoon();
+    })), nullptr);
+    adw_preferences_group_add(group, mode);
+    AddProxyRow(group, "HTTP proxy for all pages (host:port)", &summit::network::ProxySettings::http, true);
+    AddProxyRow(group, "SOCKS 5 proxy (host:port)", &summit::network::ProxySettings::socks, true);
+    AddProxyRow(group, "No proxy for", &summit::network::ProxySettings::bypass, true);
+    AddProxyRow(group, "Exit country or zone for Blend in (NL or America/Chicago)", &summit::network::ProxySettings::exitLocation, true);
+    adw_preferences_page_add(page, group);
+}
+
 void AddNetworkPage(AdwPreferencesDialog* dialog)
 {
     auto* page = adw_preferences_page_new();
@@ -1788,15 +1822,15 @@ void AddNetworkPage(AdwPreferencesDialog* dialog)
         "An extension that sets a proxy (proxy.settings) takes precedence while it is installed.");
     auto* mode = adw_combo_row_new();
     adw_preferences_row_set_title(ADW_PREFERENCES_ROW(mode), "Connect");
-    const char* modes[] = { "With the system's proxy settings", "Directly, without a proxy", "Through the proxy below", nullptr };
+    const char* modes[] = { "With the system's proxy settings", "Directly, without a proxy", "Through the proxy below", "With a proxy script", nullptr };
     auto* model = gtk_string_list_new(modes);
     adw_combo_row_set_model(ADW_COMBO_ROW(mode), G_LIST_MODEL(model));
     g_object_unref(model);
     const auto& proxy = Browser::shared().profile().network.proxy;
-    adw_combo_row_set_selected(ADW_COMBO_ROW(mode), proxy.mode == "none" ? 1 : proxy.mode == "manual" ? 2 : 0);
+    adw_combo_row_set_selected(ADW_COMBO_ROW(mode), proxy.mode == "none" ? 1 : proxy.mode == "manual" ? 2 : proxy.mode == "pac" ? 3 : 0);
     g_signal_connect(mode, "notify::selected", G_CALLBACK((+[](AdwComboRow* row, GParamSpec*, gpointer) {
-        static const char* values[] = { "system", "none", "manual" };
-        Browser::shared().profile().network.proxy.mode = values[std::min<guint>(adw_combo_row_get_selected(row), 2)];
+        static const char* values[] = { "system", "none", "manual", "pac" };
+        Browser::shared().profile().network.proxy.mode = values[std::min<guint>(adw_combo_row_get_selected(row), 3)];
         Browser::shared().applySettings();
         Browser::shared().saveSoon();
         UpdateHttpsOffer(GTK_WIDGET(row));
@@ -1858,7 +1892,13 @@ void AddNetworkPage(AdwPreferencesDialog* dialog)
             g_object_unref(row);
         });
     })), location, G_CONNECT_DEFAULT);
+    AddProxyRow(ADW_PREFERENCES_GROUP(group), "Address of a proxy script (PAC)", &summit::network::ProxySettings::pacURL);
+    auto* script = adw_action_row_new();
+    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(script), summit::desktop::kProxyScriptNote);
+    adw_action_row_set_title_lines(ADW_ACTION_ROW(script), 0);
+    adw_preferences_group_add(ADW_PREFERENCES_GROUP(group), script);
     adw_preferences_page_add(ADW_PREFERENCES_PAGE(page), ADW_PREFERENCES_GROUP(group));
+    AddPrivateProxyGroup(ADW_PREFERENCES_PAGE(page));
     AddSecureDNSGroup(ADW_PREFERENCES_PAGE(page));
     // Proton VPN (#333, #419), as air/OS's.
     auto* vpn = adw_preferences_group_new();

@@ -1021,6 +1021,8 @@ Profile Profile::FromJSON(const json& j, std::string& error)
                 if (!identifier || !item.is_object()) continue;
                 profile.containerProxies[static_cast<uint32_t>(identifier)] = network::FromJSON(nlohmann::json { { "proxy", item } }).proxy;
             }
+        if (auto proxy = j.find("privateProxy"); proxy != j.end() && proxy->is_object())
+            profile.privateProxy = network::FromJSON(nlohmann::json { { "proxy", *proxy } }).proxy;
         // Containers the browser manages (#634, #635).
         if (auto rules = j.find("containerRules"); rules != j.end() && rules->is_array() && rules->size() <= 10000)
             for (const auto& item : *rules) {
@@ -2420,6 +2422,7 @@ std::string Profile::Serialize(uint64_t count) const
                     proxies[std::to_string(identifier)] = network::ToJSON(network::NetworkChoices { proxy, {}, true, true })["proxy"];
                 return proxies;
             }()},
+            {"privateProxy", network::ToJSON(network::NetworkChoices { privateProxy, {}, true, true })["proxy"]},
             {"containerRules", [&] {
                 json rules = json::array();
                 for (const auto& rule : containerRules) {

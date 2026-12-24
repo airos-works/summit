@@ -454,6 +454,23 @@ settings above reach them differently:
   set the sessions' GIO proxy (`webkit_network_session_set_proxy_settings`);
   an extension's `proxy.settings` wins. GIO hands HTTP and SOCKS 5 proxies the
   host name, so a proxied request never looks its name up.
+- **A proxy script** (#952): GNOME and KDE also take its address in Preferences
+  (`network.proxy.pacURL`). It goes the way of a script that the desktop's
+  settings name (`linux/common/DesktopScript.cpp`): Summit loads it, libproxy
+  runs a copy, and while it is not there nothing goes out, until "Load Without
+  the Proxy". libproxy reads where the copy is once in each process, so an
+  address set while Summit runs counts after the next start; until then the
+  pages say so.
+- **Another proxy for private windows** (#952, GNOME and KDE;
+  `Profile::privateProxy`): an HTTP or a SOCKS 5 proxy, no script. It goes before
+  Preferences' other proxy, the desktop's and an extension's
+  (`ProxyChoice::OnlyThrough`). An address without a proxy of its own kind takes
+  the other one, and with none filled in, or one that does not answer, nothing
+  loads, and the page names the proxy. Only the hosts in *No proxy for* go
+  directly. WebRTC uses relays only. Its password can be kept in the keyring, as
+  the other proxy's. The setting does not sync.
+  Off-the-record visits belong to the other windows, Tor windows always use Tor.
+  What Summit loads for itself (lists, translation models) has the ordinary way.
 - **Secure DNS**: Preferences › Network › Secure DNS (GNOME and KDE) and
   Settings › Secure DNS (Android), the same choices as air/OS's (the
   profile's `network.dns`). The application gives each session
@@ -731,7 +748,8 @@ proxy. Summit's own requests (updates, lists, feeds, the store) take the
 script's answer from the engine (`BWebKitContext::ProfileProxyForURL`, the
 profile session's evaluator in the application's process; until it has
 settings they wait); they went straight out before (#473, found with the
-proxy-leak probes, `tests/privacy-proxy`). Linux and Android: not
+proxy-leak probes, `tests/privacy-proxy`). GNOME and KDE have scripts in
+another way ("A proxy script" above). Android: not
 supported (the network process there has no PAC evaluator).
 
 ### HTTPS, HSTS and the address field (#343, #407, #415, #434, air/OS)

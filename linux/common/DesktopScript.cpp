@@ -212,13 +212,15 @@ DesktopScript& DesktopScript::shared()
     return *script;
 }
 
-void DesktopScript::prepare(const std::filesystem::path& folder, std::function<void()> answered)
+void DesktopScript::prepare(const std::filesystem::path& folder, const std::string& own, std::function<void()> answered)
 {
     fAnswered = std::move(answered);
     fPlace = NetworkPlace();
-    const auto setting = ReadDesktopProxy();
-    if (setting.kind != DesktopProxySetting::Kind::Script && setting.kind != DesktopProxySetting::Kind::Find)
-        return;
+    if (own.empty()) {
+        const auto setting = ReadDesktopProxy();
+        if (setting.kind != DesktopProxySetting::Kind::Script && setting.kind != DesktopProxySetting::Kind::Find)
+            return;
+    }
     fCopy = folder / "proxy-script.pac";
     g_autofree char* address = g_filename_to_uri(fCopy.c_str(), nullptr, nullptr);
     if (!address)
@@ -247,6 +249,27 @@ void DesktopScript::use(const std::string& script)
     fLate = !script.empty() && !fPrepared;
 }
 
+ProxyChoice DesktopScript::ownChoice(const std::string& script, bool isPrivate)
+{
+    fDetect = false;
+    fOwn = true;
+    return follow(script, isPrivate);
+}
+
+ProxyChoice DesktopScript::follow(const std::string& script, bool isPrivate)
+{
+    use(script);
+    if (state(isPrivate).Stops()) {
+        fetch(false);
+        return ProxyChoice::Paused();
+    }
+    ProxyChoice choice;
+    // Without it: as the person said, or none was found.
+    if (state(isPrivate).Without())
+        choice.mode = ProxyChoice::Mode::None;
+    return choice;
+}
+
 ProxyChoice DesktopScript::choice(bool isPrivate)
 {
     using Kind = DesktopProxySetting::Kind;
@@ -254,15 +277,9 @@ ProxyChoice DesktopScript::choice(bool isPrivate)
     ProxyChoice none;
     none.mode = ProxyChoice::Mode::None;
     fDetect = setting.kind == Kind::Find;
-    if (setting.kind == Kind::Script || (fDetect && fPrepared)) {
-        use(fDetect ? kFind : setting.script);
-        if (state(isPrivate).Stops()) {
-            fetch(false);
-            return ProxyChoice::Paused();
-        }
-        // Without it: as the person said, or none was found.
-        return state(isPrivate).Without() ? none : ProxyChoice();
-    }
+    fOwn = false;
+    if (setting.kind == Kind::Script || (fDetect && fPrepared))
+        return follow(fDetect ? kFind : setting.script, isPrivate);
     use({});
     switch (WayFor(setting.kind, fPrepared, GnomeProxy(), !fPrepared && LibraryReadsGnome())) {
     case DesktopProxyWay::Servers:
@@ -279,17 +296,20 @@ ProxyChoice DesktopScript::choice(bool isPrivate)
 
 summit::network::ProxyScriptPage DesktopScript::page(bool noAnswer) const
 {
+    using summit::network::ProxyScriptFrom;
+    auto page = summit::network::ProxyScriptProblem(fOwn ? ProxyScriptFrom::Preferences : ProxyScriptFrom::System,
+        noAnswer ? ProxyScriptFault::NoAnswer : fFault, "your desktop’s settings", fScript);
     if (noAnswer)
-        return summit::network::ProxyScriptProblem(summit::network::ProxyScriptFrom::System, ProxyScriptFault::NoAnswer, "your desktop’s settings", fScript);
-    auto page = summit::network::ProxyScriptProblem(summit::network::ProxyScriptFrom::System, fFault, "your desktop’s settings", fScript);
+        return page;
     if (fLate) {
         page.title = "Summit has to start again for the proxy script";
-        page.paragraphs.front() = "Your desktop’s settings changed while Summit was running. They name this proxy script now: " + fScript + ". Nothing was sent.";
+        page.paragraphs.front() = (fOwn ? "This proxy script was set in Preferences while Summit was running: "
+                                        : "Your desktop’s settings changed while Summit was running. They name this proxy script now: ") + fScript + ". Nothing was sent.";
         page.paragraphs.back() = "Quit Summit and start it again to use the script. “" + page.without
             + "” goes to the sites directly, until the network changes or Summit quits.";
     } else if (fNormal.Waiting() || fPrivate.Waiting()) {
         page.title = "Loading the proxy script";
-        page.paragraphs.front() = "Summit is loading the proxy script of your desktop’s settings: " + fScript + ". The page follows.";
+        page.paragraphs.front() = std::string("Summit is loading the proxy script ") + (fOwn ? "set in Preferences: " : "of your desktop’s settings: ") + fScript + ". The page follows.";
     }
     return page;
 }
@@ -441,7 +461,7 @@ void DesktopScript::fetch(bool byPerson)
             // will do until the network changes or Summit starts again.
             if (answer->late && self.fInUse == answer->script) {
                 answer->fault.reset();
-                g_message("Summit: the desktop's proxy script has changed; the new one counts later");
+                g_message("Summit: the proxy script has changed; the new one counts later");
             }
             if (self.fScript != answer->script || self.fPlace != answer->place) {
                 self.fetch(false);
@@ -449,7 +469,7 @@ void DesktopScript::fetch(bool byPerson)
             }
             self.fFault = answer->fault.value_or(ProxyScriptFault::NotLoaded);
             self.fLate = answer->fault && answer->late;
-            g_message("Summit: the desktop's proxy script %s", !answer->fault ? "is loaded" : self.fDetect && !answer->found ? "was not found"
+            g_message("Summit: the proxy script %s", !answer->fault ? "is loaded" : self.fDetect && !answer->found ? "was not found"
                 : *answer->fault == ProxyScriptFault::NotAScript ? "is none" : "could not be loaded");
             for (auto* state : { &self.fNormal, &self.fPrivate }) {
                 state->Loaded(!answer->fault);

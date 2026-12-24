@@ -5941,11 +5941,12 @@ bool BrowserWindow::authenticate(Tab& tab, WebKitAuthenticationRequest* request)
     }
     gtk_box_append(GTK_BOX(box), user);
     gtk_box_append(GTK_BOX(box), password);
-    // Sign-ins kept in the desktop's keyring (#487), never from private windows.
+    // Sign-ins kept in the desktop's keyring (#487), never from private windows,
+    // but for the proxy that Preferences give them (#952).
     GtkWidget* remember = nullptr;
     auto* signIn = new summit::desktop::HttpSignIn { host, webkit_authentication_request_get_port(request), realm ? realm : "" };
     g_object_set_data_full(G_OBJECT(dialog), "summit-sign-in", signIn, [](gpointer data) { delete static_cast<summit::desktop::HttpSignIn*>(data); });
-    if (!tab.isPrivate() && summit::desktop::SecretsAvailable()) {
+    if ((!tab.isPrivate() || (asked.proxy && browser().profile().OwnPrivateProxy())) && summit::desktop::SecretsAvailable()) {
         remember = gtk_check_button_new_with_label("Remember in the keyring");
         gtk_box_append(GTK_BOX(box), remember);
         // Kept until the keyring answers, however the dialog went.

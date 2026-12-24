@@ -662,9 +662,9 @@ struct Profile {
         return true;
     }
     // The engine's value of it (0-3) for a window.
-    int WebRTCIPPolicyValue() const
+    int WebRTCIPPolicyValue(bool privateWindow = false) const
     {
-        if (network.proxy.Manual() || webrtcIPPolicy == "disable_non_proxied_udp") return 3;
+        if (network.proxy.Manual() || (privateWindow && OwnPrivateProxy()) || webrtcIPPolicy == "disable_non_proxied_udp") return 3;
         if (webrtcIPPolicy == "default") return 0;
         if (webrtcIPPolicy == "default_public_interface_only") return 2;
         return 1;
@@ -760,6 +760,11 @@ struct Profile {
     // A proxy per container (#329, as Firefox's Multi-Account Containers),
     // by the container's identifier; containers not listed use network.proxy.
     std::map<uint32_t, network::ProxySettings> containerProxies;
+    // The private windows' own proxy (#952, GNOME and KDE): in force with mode
+    // "manual", else they use network.proxy. What was typed stays with the
+    // mode "system".
+    network::ProxySettings privateProxy;
+    bool OwnPrivateProxy() const { return privateProxy.mode == "manual"; }
     std::map<std::string, ProtocolHandler> protocolHandlers;
     // A declined site registration is not prompted again until removed in Preferences.
     std::map<std::string, std::set<std::string>> declinedProtocolHandlers;

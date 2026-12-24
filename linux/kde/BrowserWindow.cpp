@@ -5928,13 +5928,14 @@ bool BrowserWindow::authenticate(Tab& tab, WebKitAuthenticationRequest* request)
     }
     form->addRow(QStringLiteral("User name:"), user);
     form->addRow(QStringLiteral("Password:"), password);
-    // Sign-ins kept in the desktop's keyring (#487), never from private windows.
+    // Sign-ins kept in the desktop's keyring (#487), never from private windows,
+    // but for the proxy that Preferences give them (#952).
     const char* realm = webkit_authentication_request_get_realm(request);
     summit::desktop::HttpSignIn signIn { webkit_authentication_request_get_host(request), webkit_authentication_request_get_port(request),
         realm ? realm : "" };
     QCheckBox* remember = nullptr;
     auto saved = std::make_shared<bool>(false);
-    if (!tab.isPrivate() && summit::desktop::SecretsAvailable()) {
+    if ((!tab.isPrivate() || (asked.proxy && browser().profile().OwnPrivateProxy())) && summit::desktop::SecretsAvailable()) {
         remember = new QCheckBox(QStringLiteral("Remember in the keyring"), dialog);
         form->addRow(remember);
         summit::desktop::LookUpSignIn(signIn, [dialog = QPointer<QDialog>(dialog), user, password, remember, saved, failed = asked.failed](const std::string& name,

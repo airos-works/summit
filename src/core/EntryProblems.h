@@ -19,8 +19,16 @@ inline std::string ProxyProblem(std::string summit::network::ProxySettings::*fie
         return {};
     if (field == &Settings::exitLocation)
         return summit::network::ProxyTimeZone(text).empty() ? "This is neither a country's two letters, such as NL, nor a time zone, such as America/Chicago." : "";
+    if (field == &Settings::pacURL)
+        return summit::network::ProxyFromExtension({ { "mode", "pac_script" }, { "pacScript", { { "url", text } } } })
+            && !text.starts_with("data:") ? "" : "Write the script's whole address, such as http://proxy.example.com/proxy.pac.";
     return summit::network::ValidHostPort(text) ? "" : "Write the proxy's name and port, such as proxy.example.com:8080.";
 }
+
+// Beside the script's address, and the private windows' own proxy (#952).
+inline constexpr const char* kProxyScriptNote = "If Summit can't load the script, pages don't load either. A new address takes effect when Summit is started again.";
+inline constexpr const char* kPrivateProxyNote = "With a proxy of their own, private windows use only that one, also instead of an extension's proxy. "
+    "If it doesn't answer, their pages don't load. Tor windows always use Tor.";
 
 inline std::string NextDNSProblem(const std::string& text)
 {

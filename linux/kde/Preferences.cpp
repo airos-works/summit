@@ -1537,8 +1537,8 @@ QWidget* networkPage(QWidget* parent)
     const auto& proxy = Browser::shared().profile().network.proxy;
     auto* mode = new QComboBox(group);
     mode->addItems({ QStringLiteral("With the system's proxy settings"), QStringLiteral("Directly, without a proxy"),
-        QStringLiteral("Through the proxy below") });
-    mode->setCurrentIndex(proxy.mode == "none" ? 1 : proxy.mode == "manual" ? 2 : 0);
+        QStringLiteral("Through the proxy below"), QStringLiteral("With a proxy script") });
+    mode->setCurrentIndex(proxy.mode == "none" ? 1 : proxy.mode == "manual" ? 2 : proxy.mode == "pac" ? 3 : 0);
     // "Pages with https go directly" (#875), under the HTTPS field while the
     // core has a proxy to offer for them.
     auto* offer = new QLabel(QString::fromUtf8(summit::network::kHttpsGoesDirectly), group);
@@ -1553,24 +1553,31 @@ QWidget* networkPage(QWidget* parent)
         form->setRowVisible(take, shown);
     };
     QObject::connect(mode, &QComboBox::currentIndexChanged, group, [updateOffer](int index) {
-        static const char* values[] = { "system", "none", "manual" };
-        Browser::shared().profile().network.proxy.mode = values[std::clamp(index, 0, 2)];
+        static const char* values[] = { "system", "none", "manual", "pac" };
+        Browser::shared().profile().network.proxy.mode = values[std::clamp(index, 0, 3)];
         Browser::shared().applySettings();
         Browser::shared().saveSoon();
         updateOffer(true);
     });
     form->addRow(QStringLiteral("Connect:"), mode);
-    auto field = [&](const char* label, std::string summit::network::ProxySettings::*member) {
-        auto* edit = new QLineEdit(qt(proxy.*member), group);
+    // Of all windows, or in the group of the private windows' own (#952).
+    auto fieldIn = [updateOffer](QGroupBox* group, QFormLayout* form, bool privateWindows, const char* label, std::string summit::network::ProxySettings::*member) {
+        auto of = [privateWindows]() -> summit::network::ProxySettings& {
+            auto& profile = Browser::shared().profile();
+            return privateWindows ? profile.privateProxy : profile.network.proxy;
+        };
+        auto* edit = new QLineEdit(qt(of().*member), group);
         if (member == &summit::network::ProxySettings::exitLocation)
             edit->setPlaceholderText(QStringLiteral("NL or America/Chicago"));
+        else if (member == &summit::network::ProxySettings::pacURL)
+            edit->setPlaceholderText(QStringLiteral("http://proxy.example.com/proxy.pac"));
         else if (member != &summit::network::ProxySettings::bypass)
             edit->setPlaceholderText(QStringLiteral("host:port"));
-        QObject::connect(edit, &QLineEdit::editingFinished, group, [edit, member, updateOffer] {
+        QObject::connect(edit, &QLineEdit::editingFinished, group, [edit, member, of, updateOffer] {
             std::string text = summit::Trim(edit->text().toStdString());
             if (refuse(edit, summit::desktop::ProxyProblem(member, text)))
                 return;
-            Browser::shared().profile().network.proxy.*member = text;
+            of().*member = text;
             Browser::shared().applySettings();
             Browser::shared().saveSoon();
             updateOffer(true);
@@ -1578,6 +1585,7 @@ QWidget* networkPage(QWidget* parent)
         form->addRow(QString::fromUtf8(label), edit);
         return edit;
     };
+    auto field = [&](const char* label, std::string summit::network::ProxySettings::*member) { return fieldIn(group, form, false, label, member); };
     field("HTTP proxy:", &summit::network::ProxySettings::http);
     auto* https = field("HTTPS proxy:", &summit::network::ProxySettings::https);
     form->addRow(QString(), offer);
@@ -1616,10 +1624,34 @@ QWidget* networkPage(QWidget* parent)
                 status->setText(QStringLiteral("Location changed. Check again."));
         });
     });
+    field("Proxy script (PAC):", &summit::network::ProxySettings::pacURL);
+    auto* scriptNote = new QLabel(QString::fromUtf8(summit::desktop::kProxyScriptNote), group);
+    scriptNote->setWordWrap(true);
+    form->addRow(QString(), scriptNote);
     layout->addWidget(group);
     auto* note = new QLabel(QStringLiteral("An extension that sets a proxy (proxy.settings) takes precedence while it is installed."), page);
     note->setWordWrap(true);
     layout->addWidget(note);
+    // Another proxy for private windows (#952).
+    auto* own = new QGroupBox(QStringLiteral("Proxy of Private Windows"), page);
+    auto* ownForm = new QFormLayout(own);
+    auto* ownMode = new QComboBox(own);
+    ownMode->addItems({ QStringLiteral("As the other windows do"), QStringLiteral("Only through this proxy") });
+    ownMode->setCurrentIndex(Browser::shared().profile().OwnPrivateProxy());
+    QObject::connect(ownMode, &QComboBox::currentIndexChanged, own, [](int index) {
+        Browser::shared().profile().privateProxy.mode = index == 1 ? "manual" : "system";
+        Browser::shared().applySettings();
+        Browser::shared().saveSoon();
+    });
+    ownForm->addRow(QStringLiteral("Private windows connect:"), ownMode);
+    fieldIn(own, ownForm, true, "HTTP proxy for all pages:", &summit::network::ProxySettings::http);
+    fieldIn(own, ownForm, true, "SOCKS 5 proxy:", &summit::network::ProxySettings::socks);
+    fieldIn(own, ownForm, true, "No proxy for:", &summit::network::ProxySettings::bypass);
+    fieldIn(own, ownForm, true, "Exit country or zone for Blend in:", &summit::network::ProxySettings::exitLocation);
+    auto* ownNote = new QLabel(QString::fromUtf8(summit::desktop::kPrivateProxyNote), own);
+    ownNote->setWordWrap(true);
+    ownForm->addRow(ownNote);
+    layout->addWidget(own);
     layout->addWidget(secureDNSGroup(page));
     // Proton VPN (#333, #419), as air/OS's.
     auto* vpn = new QGroupBox(QStringLiteral("VPN"), page);

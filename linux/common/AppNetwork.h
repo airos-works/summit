@@ -32,6 +32,9 @@ struct ProxyChoice {
     // desktop's proxy script cannot be loaded.
     static ProxyChoice Of(const summit::network::ProxySettings&, bool isPrivate = false);
     static ProxyChoice Of(const DesktopProxy&);
+    // The private windows' own (#952): every address has a proxy, but for the
+    // person's exceptions. Without a usable one nothing goes out.
+    static ProxyChoice OnlyThrough(const summit::network::ProxySettings&);
     // The network lock's pause (#419): a proxy that nobody listens on.
     static ProxyChoice Paused();
     bool operator==(const ProxyChoice&) const = default;

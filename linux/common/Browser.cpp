@@ -2306,7 +2306,7 @@ std::string Browser::open(WPEDisplay* display)
         g_warning("Summit: the sandbox is off (WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS): web pages run with your rights");
     // The desktop's proxy script: before the network process starts, whose
     // environment names it, and before anything asks for a proxy.
-    DesktopScript::shared().prepare(fDataDir, [this] { proxyScriptAnswered(); });
+    DesktopScript::shared().prepare(fDataDir, fProfile.network.proxy.mode == "pac" ? fProfile.network.proxy.pacURL : std::string(), [this] { proxyScriptAnswered(); });
     fContext = webkit_web_context_new();
     // The notification permissions each new web process and service worker
     // starts with (#148); changes reach the running ones (syncNotificationPermissions).
@@ -4377,7 +4377,7 @@ std::string Browser::privacyTestURL(const Tab& tab)
     settings.removeTrackingParameters = tab.isPrivate() || fProfile.removeTrackingParameters;
     settings.fingerprinting = summit::FingerprintingProtectionInForce(fProfile, tab.isPrivate())
         && !fProfile.fingerprintingOff.contains("127.0.0.1") && !fProfile.fingerprintingOff.contains("localhost");
-    settings.webrtcPolicy = fProfile.network.proxy.Manual() ? "disable_non_proxied_udp" : fProfile.webrtcIPPolicy;
+    settings.webrtcPolicy = fProfile.network.proxy.Manual() || (tab.isPrivate() && fProfile.OwnPrivateProxy()) ? "disable_non_proxied_udp" : fProfile.webrtcIPPolicy;
     // Tor windows reach no server on this computer (tor refuses it).
     if (tab.isTor()) {
         fPrivacyTestError = "The privacy test cannot run in a Tor window: its test server is on this computer, which Tor "
@@ -4867,6 +4867,10 @@ ProxyChoice Browser::proxyChoice(WebKitNetworkSession* session) const
         return ProxyChoice::Paused();
     // Off-the-record visits (#345) have no extensions.
     const bool isPrivate = session && session == fPrivateSession;
+    // The private windows' own (#952): nothing else counts for them, no
+    // extension's either.
+    if (isPrivate && fProfile.OwnPrivateProxy())
+        return ProxyChoice::OnlyThrough(fProfile.privateProxy);
     if (fExtensions && fExtensions->controlsProxy(isPrivate) && (isPrivate || !session || !webkit_network_session_is_ephemeral(session))) {
         const auto proxy = summit::network::ProxyFromExtension(nlohmann::json::parse(fExtensions->proxyValue(isPrivate), nullptr, false));
         if (proxy && proxy->mode != "pac")
@@ -4881,6 +4885,8 @@ bool Browser::stoppedByScript(WebKitNetworkSession* session) const
         return false;
     // proxyChoice() has asked for the desktop's setting only when it counts.
     const bool isPrivate = session && session == fPrivateSession;
+    if (isPrivate && fProfile.OwnPrivateProxy())
+        return false;
     return DesktopScript::shared().stops(isPrivate) && proxyChoice(session) == ProxyChoice::Paused();
 }
 
@@ -4980,7 +4986,17 @@ void Browser::applyNetworkSettings(WebKitNetworkSession* session)
     // server, so it is applied again when the network changes.
     // Off-the-record visits' sessions (#345) are private ones too.
     const bool isPrivate = session == fPrivateSession || (session != fTorSession && webkit_network_session_is_ephemeral(session));
-    auto json = summit::network::EngineSettingsJSON(fProfile.network, systemNameServers(), isPrivate, false);
+    auto network = fProfile.network;
+    const bool ownProxy = session == fPrivateSession && session && fProfile.OwnPrivateProxy();
+    if (ownProxy) {
+        network.proxy = fProfile.privateProxy;
+        // As ProxyChoice::OnlyThrough() has it.
+        if (network.proxy.https.empty() && network.proxy.socks.empty())
+            network.proxy.https = network.proxy.http;
+        if (network.proxy.http.empty() && network.proxy.socks.empty())
+            network.proxy.http = network.proxy.https;
+    }
+    auto json = summit::network::EngineSettingsJSON(network, systemNameServers(), isPrivate, false);
     // Certificate policy applies to all sessions, including private ones.
     if (auto settings = nlohmann::json::parse(json, nullptr, false); settings.is_object()) {
         // The network process has one DNS setting for all of them: that of
@@ -5004,10 +5020,10 @@ void Browser::applyNetworkSettings(WebKitNetworkSession* session)
             settings["blendIn"] = true;
             // An extension's proxy supersedes Preferences. Off-the-record
             // visits use the profile's proxy and have no extensions.
-            const bool extension = fExtensions && (!isPrivate || session == fPrivateSession) && fExtensions->controlsProxy(isPrivate);
-            const auto& proxy = fProfile.network.proxy;
+            const bool extension = !ownProxy && fExtensions && (!isPrivate || session == fPrivateSession) && fExtensions->controlsProxy(isPrivate);
+            const auto& proxy = network.proxy;
             if (!extension) {
-                auto zone = proxy.Manual() ? summit::network::ProxyTimeZone(proxy.exitLocation) : fVpnTimeZone;
+                auto zone = proxy.Manual() || ownProxy ? summit::network::ProxyTimeZone(proxy.exitLocation) : fVpnTimeZone;
                 if (!zone.empty())
                     settings["timeZone"] = zone;
             }
@@ -7153,7 +7169,14 @@ bool Browser::refusedByProxy(Tab& tab, WebKitPolicyDecision* decision)
 void Browser::showProxyPage(Tab& tab, const std::string& url)
 {
     const auto text = summit::DescribeLoadFailure(summit::LoadFailure::Proxy, url, "");
-    showWarningPage(tab, url, text.title, { text.explanation }, "network-settings", "Network Settings", "load-again", "Try Again");
+    std::vector<std::string> paragraphs { text.explanation };
+    if (session(tab) == fPrivateSession && fProfile.OwnPrivateProxy()) {
+        const auto& proxy = fProfile.privateProxy;
+        const auto& used = !proxy.http.empty() ? proxy.http : proxy.socks;
+        paragraphs.push_back(used.empty() ? "Private windows have a proxy of their own, but none is filled in."
+                                          : "Private windows have a proxy of their own: " + used + ".");
+    }
+    showWarningPage(tab, url, text.title, paragraphs, "network-settings", "Network Settings", "load-again", "Try Again");
 }
 
 void Browser::showLoadError(Tab& tab, const char* uri, GError* error, bool scriptAsked, std::optional<RequestRoute::ProxyReach> proxy)

@@ -5,11 +5,30 @@
 #include "core/Address.h"
 #include "core/RequestRoute.h"
 
+#include <initializer_list>
+
 namespace summit::desktop {
+
+static std::vector<std::string> Exceptions(const std::string& list)
+{
+    std::vector<std::string> entries;
+    for (size_t start = 0; start <= list.size();) {
+        const size_t end = list.find(',', start);
+        auto entry = summit::Trim(list.substr(start, end == std::string::npos ? std::string::npos : end - start));
+        if (!entry.empty())
+            entries.push_back(std::move(entry));
+        if (end == std::string::npos)
+            break;
+        start = end + 1;
+    }
+    return entries;
+}
 
 ProxyChoice ProxyChoice::Of(const summit::network::ProxySettings& proxy, bool isPrivate)
 {
     ProxyChoice choice;
+    if (proxy.mode == "pac" && !proxy.pacURL.empty())
+        return DesktopScript::shared().ownChoice(proxy.pacURL, isPrivate);
     if (proxy.mode != "none" && !(proxy.mode == "manual" && proxy.Manual()))
         return DesktopScript::shared().choice(isPrivate);
     if (proxy.mode == "none") {
@@ -17,16 +36,7 @@ ProxyChoice ProxyChoice::Of(const summit::network::ProxySettings& proxy, bool is
         return choice;
     }
     choice.mode = Mode::Custom;
-    const std::string& list = proxy.bypass;
-    for (size_t start = 0; start <= list.size();) {
-        const size_t end = list.find(',', start);
-        auto entry = summit::Trim(list.substr(start, end == std::string::npos ? std::string::npos : end - start));
-        if (!entry.empty())
-            choice.ignore.push_back(std::move(entry));
-        if (end == std::string::npos)
-            break;
-        start = end + 1;
-    }
+    choice.ignore = Exceptions(proxy.bypass);
     // A SOCKS proxy carries what the HTTP proxies do not (GIO's socks5://
     // sends host names to it, as Chrome's SOCKS5 does).
     if (!proxy.socks.empty())
@@ -36,6 +46,28 @@ ProxyChoice ProxyChoice::Of(const summit::network::ProxySettings& proxy, bool is
         choice.schemes.emplace_back("http", scheme + proxy.http);
     if (!proxy.https.empty())
         choice.schemes.emplace_back("https", scheme + proxy.https);
+    return choice;
+}
+
+ProxyChoice ProxyChoice::OnlyThrough(const summit::network::ProxySettings& proxy)
+{
+    const std::string scheme = proxy.tls ? "https://" : "http://";
+    const std::string socks = proxy.socks.empty() ? "" : "socks5://" + proxy.socks;
+    const std::string http = proxy.http.empty() ? "" : scheme + proxy.http;
+    const std::string https = proxy.https.empty() ? "" : scheme + proxy.https;
+    const auto first = [](std::initializer_list<const std::string*> some) {
+        for (const auto* one : some)
+            if (!one->empty())
+                return *one;
+        return std::string();
+    };
+    ProxyChoice choice;
+    choice.mode = Mode::Custom;
+    choice.fallback = first({ &socks, &https, &http });
+    if (choice.fallback.empty())
+        return Paused();
+    choice.ignore = Exceptions(proxy.bypass);
+    choice.schemes = { { "http", first({ &http, &socks, &https }) }, { "https", first({ &https, &socks, &http }) } };
     return choice;
 }
 
