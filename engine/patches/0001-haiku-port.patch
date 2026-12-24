@@ -25876,6 +25876,23 @@ index 0000000000000000000000000000000000000000..147669b6884f69aaa4a09022221ff1e9
 +dictionary ValueEventInit : EventInit {
 +    any value = null;
 +};
+diff --git a/Source/WebCore/Modules/webcodecs/WebCodecsVideoFrame.cpp b/Source/WebCore/Modules/webcodecs/WebCodecsVideoFrame.cpp
+index cd275dc2ca154a8bc22d95883e31e7003a78dfbc..30479c01f4c84b56db297b86f70a9bd9642f35b7 100644
+--- a/Source/WebCore/Modules/webcodecs/WebCodecsVideoFrame.cpp
++++ b/Source/WebCore/Modules/webcodecs/WebCodecsVideoFrame.cpp
+@@ -79,7 +79,12 @@ NODELETE static MediaTime timestampToMediaTime(int64_t timestamp)
+ 
+ NODELETE static int64_t mediaTimeToTimestamp(MediaTime mediaTime)
+ {
++#if USE(SUMMIT)
++    // The time comes from a page's microseconds, which a double in seconds only has nearly.
++    return std::llround(Seconds(mediaTime.toDouble()).microseconds());
++#else
+     return Seconds(mediaTime.toDouble()).microseconds();
++#endif
+ }
+ 
+ WebCodecsVideoFrame::WebCodecsVideoFrame(ScriptExecutionContext& context)
 diff --git a/Source/WebCore/Modules/webhid/HID.cpp b/Source/WebCore/Modules/webhid/HID.cpp
 new file mode 100644
 index 0000000000000000000000000000000000000000..f51a1fa631ca6cee9bb6e435ffbefc45c7f38b8f
@@ -73795,7 +73812,7 @@ index 800be5e62513409008354f25b311296885e17739..2522a53a51580cb5f435943e499fd6b2
  }
  
 diff --git a/Source/WebCore/platform/graphics/gstreamer/VideoEncoderGStreamer.cpp b/Source/WebCore/platform/graphics/gstreamer/VideoEncoderGStreamer.cpp
-index 1ba9ab8fb26c31e53ccd767d455079bf345afd63..694426b58ad229e4f2fb9283f6d9bb0d050442e2 100644
+index 1ba9ab8fb26c31e53ccd767d455079bf345afd63..39ad8863bbcb388442bdff0572c09d8157acfc59 100644
 --- a/Source/WebCore/platform/graphics/gstreamer/VideoEncoderGStreamer.cpp
 +++ b/Source/WebCore/platform/graphics/gstreamer/VideoEncoderGStreamer.cpp
 @@ -25,10 +25,13 @@
@@ -73822,14 +73839,15 @@ index 1ba9ab8fb26c31e53ccd767d455079bf345afd63..694426b58ad229e4f2fb9283f6d9bb0d
      void setRates(uint64_t bitRate, double frameRate);
      void setBitRateAllocation(RefPtr<WebKitVideoEncoderBitRateAllocation>&&, double frameRate);
      void applyRates();
-@@ -94,6 +98,24 @@ private:
+@@ -94,6 +98,25 @@ private:
      GRefPtr<GstCaps> m_colorConvertOutputCaps;
      bool m_hasMultipleTemporalLayers { false };
      String m_orientation;
-+#if USE(SUMMIT) && OS(ANDROID)
++#if USE(SUMMIT)
 +
-+    // MediaCodec gives a frame out later than it takes it, so each is found again by a time
-+    // of our own, which always rises.
++    // Each frame is found again by a time of our own, which always rises: MediaCodec gives a frame
++    // out later than it takes it, and libvpx drops one whose time has not risen, such as the second
++    // of two frames of one picture of a video (summit#835).
 +    struct PendingFrame {
 +        GstClockTime presentationTime;
 +        int64_t timestamp;
@@ -73847,7 +73865,7 @@ index 1ba9ab8fb26c31e53ccd767d455079bf345afd63..694426b58ad229e4f2fb9283f6d9bb0d
  };
  
  void GStreamerVideoEncoder::create(const String& codecName, const VideoEncoder::Config& config, CreateCallback&& callback, DescriptionCallback&& descriptionCallback, OutputCallback&& outputCallback)
-@@ -160,7 +182,8 @@ Ref<VideoEncoder::EncodePromise> GStreamerVideoEncoder::encode(RawFrame&& frame,
+@@ -160,7 +183,8 @@ Ref<VideoEncoder::EncodePromise> GStreamerVideoEncoder::encode(RawFrame&& frame,
  
  bool GStreamerVideoEncoder::encodeSync(RawFrame&& frame, bool shouldGenerateKeyFrame)
  {
@@ -73857,12 +73875,18 @@ index 1ba9ab8fb26c31e53ccd767d455079bf345afd63..694426b58ad229e4f2fb9283f6d9bb0d
      if (result)
          m_internalEncoder->harness()->processOutputSamples();
      return result;
-@@ -290,7 +313,12 @@ GStreamerInternalVideoEncoder::GStreamerInternalVideoEncoder(const VideoEncoder:
+@@ -290,7 +314,18 @@ GStreamerInternalVideoEncoder::GStreamerInternalVideoEncoder(const VideoEncoder:
          GST_TRACE_OBJECT(m_harness->element(), "Notifying encoded%s frame", isKeyFrame ? " key" : "");
          GstMappedBuffer encodedImage(outputBuffer, GST_MAP_READ);
  
-+#if USE(SUMMIT) && OS(ANDROID)
-+        auto frame = takePendingFrame(GST_BUFFER_PTS(outputBuffer));
++#if USE(SUMMIT)
++        // x264enc adds 1000 hours to the times, and to the start of the segment.
++        GstClockTime presentationTime = GST_BUFFER_PTS(outputBuffer);
++        if (auto* segment = gst_sample_get_segment(outputSample.get()); segment && segment->format == GST_FORMAT_TIME) {
++            if (auto runningTime = gst_segment_to_running_time(segment, GST_FORMAT_TIME, presentationTime); GST_CLOCK_TIME_IS_VALID(runningTime))
++                presentationTime = runningTime;
++        }
++        auto frame = takePendingFrame(presentationTime);
 +        VideoEncoder::EncodedFrame encodedFrame { encodedImage.createVector(), isKeyFrame, frame.timestamp, frame.duration, temporalIndex, frame.rotation, frame.isMirrored };
 +#else
          VideoEncoder::EncodedFrame encodedFrame { encodedImage.createVector(), isKeyFrame, m_timestamp, m_duration, temporalIndex, m_rotation, m_isMirrored };
@@ -73870,7 +73894,7 @@ index 1ba9ab8fb26c31e53ccd767d455079bf345afd63..694426b58ad229e4f2fb9283f6d9bb0d
          m_outputCallback({ WTF::move(encodedFrame) });
      }));
  }
-@@ -323,7 +351,95 @@ String GStreamerInternalVideoEncoder::initialize(const String& codecName)
+@@ -323,7 +358,96 @@ String GStreamerInternalVideoEncoder::initialize(const String& codecName)
      return emptyString();
  }
  
@@ -73918,7 +73942,7 @@ index 1ba9ab8fb26c31e53ccd767d455079bf345afd63..694426b58ad229e4f2fb9283f6d9bb0d
 +}
 +#endif
 +
-+#if USE(SUMMIT) && OS(ANDROID)
++#if USE(SUMMIT)
 +GRefPtr<GstSample> GStreamerInternalVideoEncoder::sampleWithOwnTime(GRefPtr<GstSample>&& sample, GstClockTime timestampUnit)
 +{
 +    // The distances between the frames count for the bit rate. One that makes no sense, as when
@@ -73959,6 +73983,7 @@ index 1ba9ab8fb26c31e53ccd767d455079bf345afd63..694426b58ad229e4f2fb9283f6d9bb0d
 +    // Frames that the encoder has left out.
 +    while (!m_pendingFrames.isEmpty() && m_pendingFrames.first().presentationTime + 10 * GST_SECOND < presentationTime)
 +        m_pendingFrames.removeFirst();
++    GST_TRACE_OBJECT(m_harness->element(), "%zu frames wait for the encoder", m_pendingFrames.size());
 +    return frame;
 +}
 +#endif
@@ -73967,7 +73992,7 @@ index 1ba9ab8fb26c31e53ccd767d455079bf345afd63..694426b58ad229e4f2fb9283f6d9bb0d
  {
      if (!m_isInitialized) {
          GST_WARNING_OBJECT(m_harness->element(), "Encoder not initialized");
-@@ -343,6 +459,15 @@ bool GStreamerInternalVideoEncoder::encode(VideoEncoder::RawFrame&& rawFrame, bo
+@@ -343,6 +467,15 @@ bool GStreamerInternalVideoEncoder::encode(VideoEncoder::RawFrame&& rawFrame, bo
      auto& gstVideoFrame = downcast<VideoFrameGStreamer>(rawFrame.frame.get());
      GRefPtr sample = gstVideoFrame.sample();
  
@@ -73983,11 +74008,11 @@ index 1ba9ab8fb26c31e53ccd767d455079bf345afd63..694426b58ad229e4f2fb9283f6d9bb0d
      auto orientation = webkitGstImageOrientationTag(gstVideoFrame.rotation(), gstVideoFrame.isMirrored());
      if (orientation != m_orientation) {
          auto orientationCString = makeUTF8CString(orientation);
-@@ -363,7 +488,16 @@ bool GStreamerInternalVideoEncoder::encode(VideoEncoder::RawFrame&& rawFrame, bo
+@@ -363,7 +496,16 @@ bool GStreamerInternalVideoEncoder::encode(VideoEncoder::RawFrame&& rawFrame, bo
          gst_caps_set_simple(caps.get(), "framerate", GST_TYPE_FRACTION, framerateNumerator, framerateDenominator, nullptr);
          gst_sample_set_caps(sample.get(), caps.get());
      }
-+#if USE(SUMMIT) && OS(ANDROID)
++#if USE(SUMMIT)
 +    if (!gst_sample_get_buffer(sample.get()))
 +        return false;
 +    bool isPushed = m_harness->pushSample(sampleWithOwnTime(WTF::move(sample), timestampUnit));
@@ -74000,12 +74025,12 @@ index 1ba9ab8fb26c31e53ccd767d455079bf345afd63..694426b58ad229e4f2fb9283f6d9bb0d
  }
  
  void GStreamerInternalVideoEncoder::setRates(uint64_t bitRate, double frameRate)
-@@ -408,7 +542,15 @@ void GStreamerInternalVideoEncoder::applyRates()
+@@ -408,7 +550,15 @@ void GStreamerInternalVideoEncoder::applyRates()
  
  void GStreamerInternalVideoEncoder::flush()
  {
-+#if USE(SUMMIT) && OS(ANDROID)
-+    // MediaCodec still holds frames: at the end of a stream it gives them all out.
++#if USE(SUMMIT)
++    // If the encoder still holds frames (MediaCodec does), it gives them all out at the end of a stream.
 +    if (!m_pendingFrames.isEmpty())
 +        m_harness->pushEvent(adoptGRef(gst_event_new_eos()));
 +    m_harness->flush();
