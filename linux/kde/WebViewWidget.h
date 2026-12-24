@@ -13,6 +13,7 @@
 #include <QPointF>
 #include <QRect>
 #include <QSize>
+#include <QTimer>
 #include <QWidget>
 
 #include <wpe/webkit.h>
@@ -109,6 +110,7 @@ private:
     void sendButton(QMouseEvent*, bool down);
     void sendClick(const summit::desktop::PageMouse::Release&, QMouseEvent*);
     void showTrail();
+    void endScroll();
     void dragOut();
     void sendDrag(QPointF page, bool up);
     void endDrag(QPointF page);
@@ -132,6 +134,9 @@ private:
     WPEBuffer* m_renderedPending = nullptr;
     WPEBuffer* m_previous = nullptr;
     QPointF m_lastPointer; // the widget's coordinates
+    // Ends the scroll of a touchpad that does not say when the fingers leave it.
+    QTimer m_scrollEnd;
+    guint32 m_scrollTime = 0; // its last event's
     summit::desktop::PageMouse m_mouse; // gestures and extra buttons (#717)
     QWidget* m_trail = nullptr;
     bool m_pointerInside = false;

@@ -35,6 +35,9 @@ namespace summit::kde {
 
 namespace {
 
+// A touchpad that brings nothing for so long has ended its scroll (X11).
+constexpr int kScrollPauseMs = 150;
+
 WPEModifiers wpeModifiers(Qt::KeyboardModifiers keys, Qt::MouseButtons buttons = Qt::NoButton)
 {
     unsigned modifiers = 0;
@@ -148,6 +151,8 @@ void WebViewWidget::setUp()
 {
     setFocusPolicy(Qt::StrongFocus);
     setMouseTracking(true);
+    m_scrollEnd.setSingleShot(true);
+    connect(&m_scrollEnd, &QTimer::timeout, this, &WebViewWidget::endScroll);
     setAttribute(Qt::WA_AcceptTouchEvents);
     setAttribute(Qt::WA_InputMethodEnabled);
     setAttribute(Qt::WA_OpaquePaintEvent);
@@ -671,11 +676,23 @@ void WebViewWidget::wheelEvent(QWheelEvent* event)
     QPointF position = pagePoint(event->position());
     double dx, dy;
     gboolean precise;
-    if (!event->pixelDelta().isNull()) {
+    // Its first and last events may bring no pixels: they are still the
+    // touchpad's. The engine lets the page glide only when it sees the end.
+    // A mouse's wheel turned meanwhile is still a wheel, though Qt counts it
+    // to the touchpad's scroll.
+    const bool phased = event->phase() != Qt::NoScrollPhase;
+    const bool notches = event->pixelDelta().isNull()
+        && (!phased || (event->source() == Qt::MouseEventNotSynthesized && !event->angleDelta().isNull()));
+    m_scrollEnd.stop();
+    if (!notches) {
         // Touchpads: pixels, in WPE's direction (as its Wayland platform gives them).
         dx = event->pixelDelta().x();
         dy = event->pixelDelta().y();
         precise = TRUE;
+        // On X11 nothing says that the fingers left it: a pause does.
+        m_scrollTime = static_cast<guint32>(event->timestamp());
+        if (!phased)
+            m_scrollEnd.start(kScrollPauseMs);
     } else {
         // Wheels: notches (120 per notch; high-resolution wheels give parts of one).
         dx = event->angleDelta().x() / 120.0;
@@ -691,6 +708,14 @@ void WebViewWidget::wheelEvent(QWheelEvent* event)
     else
         sendEvent(m_view, wheel);
     event->accept();
+}
+
+void WebViewWidget::endScroll()
+{
+    if (!m_view)
+        return;
+    const QPointF position = pagePoint(m_lastPointer);
+    sendEvent(m_view, wpe_event_scroll_new(m_view, WPE_INPUT_SOURCE_TOUCHPAD, m_scrollTime + kScrollPauseMs, static_cast<WPEModifiers>(0), 0, 0, TRUE, TRUE, position.x(), position.y()));
 }
 
 void WebViewWidget::keyPressEvent(QKeyEvent* event)
