@@ -1299,7 +1299,7 @@ both with a script in every frame, in the world of its script for selections:
 
 - **Into a page.** The script sends `dragenter`, `dragover`, `dragleave` and `drop` to the element at the pointer (through open
   shadow trees and into frames of other sites) and tells whether the page took it. File fields and text fields take drops
-  without the page's help. While a drag is only over the page, the page learns the kinds of data, not what they are. The files
+  without the page's help; a file field that is disabled takes nothing, and the files don't open in tabs. While a drag is only over the page, the page learns the kinds of data, not what they are. The files
   are the engine's own, of any size: the script opens a file field, and Summit answers that field's question for files with what
   was dropped. The field's type has a token that is new for each drop, so no page can ask for them. What the page does not take,
   and any drop with a folder in it (the page's process cannot read one), goes to the window.

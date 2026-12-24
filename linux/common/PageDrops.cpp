@@ -119,11 +119,12 @@ const elementAt = (x, y) => {
         element = inner;
     return element;
 };
-// What an element does with a drop when the page says nothing.
+// What an element does with a drop when the page says nothing. A disabled file
+// field keeps the files from opening in tabs: they were meant for it.
 const kTexts = ['text', 'search', 'url', 'email', 'tel', 'password', 'number'];
 const own = (element, offer) => {
     if (element instanceof HTMLInputElement && element.type === 'file')
-        return offer.files && !element.disabled ? 'files' : '';
+        return !offer.files ? '' : element.matches(':disabled') ? 'nothing' : 'files';
     if (!offer.text && !offer.uris)
         return '';
     if (element instanceof HTMLTextAreaElement || (element instanceof HTMLInputElement && kTexts.includes(element.type)))
@@ -131,6 +132,8 @@ const own = (element, offer) => {
     return element.isContentEditable ? 'text' : '';
 };
 const put = (element, what, offer, files) => {
+    if (what === 'nothing')
+        return;
     if (what === 'files') {
         const list = new DataTransfer();
         (element.multiple ? files : files.slice(0, 1)).forEach(file => list.items.add(file));
