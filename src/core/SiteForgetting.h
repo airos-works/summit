@@ -9,6 +9,8 @@
 #include <string>
 #include <vector>
 
+namespace summit { struct PageRecord; }
+
 namespace summit::forgetting {
 
 // Forget when closed (#328). Told the sites open in tabs (pinned and restored
@@ -92,5 +94,26 @@ uint32_t QuitDataTypes(const std::set<std::string>& choices);
 // The sites to remove from those that keep data: all but the kept ones
 // (SiteShields::keepSignedIn), compared by registrable domain.
 std::vector<std::string> SitesToClear(const std::vector<std::string>& sitesWithData, const std::set<std::string>& kept);
+
+// Clearing the cookies and data of a time range (#1007) goes by site, so that
+// nobody ends up signed in with half of a site's data: a site first used within
+// the range loses all of it, one used before keeps its cookies and its storage.
+// When a site was used is known from the history and from when its cookies were
+// set. Where neither says anything, it counts as used before.
+struct SiteUse {
+    // Seconds since the epoch; 0: no known time.
+    int64_t first = 0, last = 0;
+    // Also used at an unknown time, which may be long ago.
+    bool unknown = false;
+    // A use at that time; 0 or less: at an unknown one.
+    void At(int64_t time);
+};
+using SiteUses = std::map<std::string, SiteUse>; // by registrable domain
+// The visits of the history. Take them before the history is cleared.
+SiteUses UsesOf(const std::vector<PageRecord>& history);
+// The sites to clear for the range from since (above 0) on. usedBeforeToo: also
+// those used before it that were used within it, and those of which nothing is
+// known. kept: the sites kept signed in (hosts or sites), which stay in any case.
+std::vector<std::string> SitesToClearSince(const SiteUses&, int64_t since, bool usedBeforeToo, const std::set<std::string>& kept);
 
 } // namespace summit::forgetting

@@ -1,4 +1,5 @@
 #include "SiteForgetting.h"
+#include "HistoryVisits.h"
 #include "PrivacyStats.h"
 #include <algorithm>
 #include <limits>
@@ -142,6 +143,49 @@ std::vector<std::string> SitesToClear(const std::vector<std::string>& sitesWithD
         std::string domain = RegistrableDomain(site);
         if (domain.empty()) domain = site;
         if (!kept.count(domain) && !kept.count(site)) sites.push_back(site);
+    }
+    return sites;
+}
+
+void SiteUse::At(int64_t time)
+{
+    if (time <= 0) {
+        unknown = true;
+        return;
+    }
+    first = first ? std::min(first, time) : time;
+    last = std::max(last, time);
+}
+
+SiteUses UsesOf(const std::vector<PageRecord>& history)
+{
+    SiteUses uses;
+    for (const auto& page : history) {
+        const auto site = RegistrableDomain(page.url);
+        if (site.empty()) continue;
+        auto& use = uses[site];
+        const auto times = HistoryVisitTimes(page);
+        for (const auto time : times) use.At(time / 1000000);
+        // Saved before visits were timed; or visited so often that not every
+        // visit's time was kept.
+        if (times.empty() || (times.size() >= kRecentHistoryVisits && HistoryVisitCount(page) > int(times.size()))) use.At(0);
+    }
+    return uses;
+}
+
+std::vector<std::string> SitesToClearSince(const SiteUses& uses, int64_t since, bool usedBeforeToo, const std::set<std::string>& kept)
+{
+    std::set<std::string> stay;
+    for (const auto& host : kept) {
+        const auto site = RegistrableDomain(host);
+        stay.insert(site.empty() ? host : site);
+    }
+    std::vector<std::string> sites;
+    for (const auto& [site, use] : uses) {
+        if (site.empty() || stay.contains(site)) continue;
+        const bool firstWithin = !use.unknown && use.first >= since && use.first > 0;
+        const bool nothingKnown = !use.unknown && !use.last;
+        if (firstWithin || (usedBeforeToo && (use.last >= since || nothingKnown))) sites.push_back(site);
     }
     return sites;
 }

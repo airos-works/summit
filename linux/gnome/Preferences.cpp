@@ -1922,9 +1922,8 @@ void AddUpdateCheckRow(AdwPreferencesGroup* group)
 
 void ShowClearDataDialog(GtkWidget* parent)
 {
-    // What a ranged cookie clear means (Browser::clearBrowsingData, #530).
     auto* dialog = adw_alert_dialog_new("Clear History and Website Data",
-        "For a time range, Summit removes cookies set or updated during that time, except on sites you keep signed in. Cached pages and images are always removed entirely.");
+        summit::desktop::kClearRangeText);
     adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "cancel", "Cancel", "clear", "Clear", nullptr);
     adw_alert_dialog_set_response_appearance(ADW_ALERT_DIALOG(dialog), "clear", ADW_RESPONSE_DESTRUCTIVE);
     adw_alert_dialog_set_default_response(ADW_ALERT_DIALOG(dialog), "cancel");
@@ -1945,6 +1944,8 @@ void ShowClearDataDialog(GtkWidget* parent)
     };
     auto* history = check("Browsing history", true);
     auto* cookies = check("Cookies and website data (signs you out)", true);
+    auto* usedBefore = check(summit::desktop::kClearUsedBeforeLabel, false);
+    gtk_widget_set_margin_start(usedBefore, 24);
     auto* cache = check("Cached pages and images", true);
     auto* downloads = check("The downloads list", false);
     adw_alert_dialog_set_extra_child(ADW_ALERT_DIALOG(dialog), box);
@@ -1952,6 +1953,17 @@ void ShowClearDataDialog(GtkWidget* parent)
     g_object_set_data(G_OBJECT(dialog), "summit-history", history);
     g_object_set_data(G_OBJECT(dialog), "summit-cookies", cookies);
     g_object_set_data(G_OBJECT(dialog), "summit-cache", cache);
+    g_object_set_data(G_OBJECT(dialog), "summit-used-before", usedBefore);
+    // Only a time range spares them.
+    auto offer = +[](GObject*, GParamSpec*, gpointer dialog) {
+        auto of = [dialog](const char* name) { return g_object_get_data(G_OBJECT(dialog), name); };
+        const auto& ranges = summit::desktop::ClearRanges();
+        const guint selected = gtk_drop_down_get_selected(GTK_DROP_DOWN(of("summit-range")));
+        gtk_widget_set_sensitive(GTK_WIDGET(of("summit-used-before")), gtk_check_button_get_active(GTK_CHECK_BUTTON(of("summit-cookies")))
+            && ranges[std::min<size_t>(selected, ranges.size() - 1)].seconds);
+    };
+    g_signal_connect(range, "notify::selected", G_CALLBACK(offer), dialog);
+    g_signal_connect(cookies, "notify::active", G_CALLBACK(offer), dialog);
     g_object_set_data(G_OBJECT(dialog), "summit-downloads", downloads);
     g_signal_connect(dialog, "response", G_CALLBACK(+[](AdwAlertDialog* dialog, const char* response, gpointer) {
         if (g_strcmp0(response, "clear"))
@@ -1963,6 +1975,7 @@ void ShowClearDataDialog(GtkWidget* parent)
         choices.history = active("summit-history");
         choices.cookies = active("summit-cookies");
         choices.cache = active("summit-cache");
+        choices.usedBefore = active("summit-used-before");
         choices.downloads = active("summit-downloads");
         const auto& ranges = summit::desktop::ClearRanges();
         guint selected = gtk_drop_down_get_selected(GTK_DROP_DOWN(g_object_get_data(G_OBJECT(dialog), "summit-range")));

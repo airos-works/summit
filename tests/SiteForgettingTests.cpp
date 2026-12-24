@@ -1,4 +1,5 @@
 #include "core/SiteForgetting.h"
+#include "core/PageRecord.h"
 #include "core/PrivacyStats.h"
 #include "core/Profile.h"
 #include "TestPosix.h"
@@ -226,6 +227,49 @@ int main()
         Expect(stats.ForgetSite("example.com") && !stats.ForgetSite("example.com"), "privacy statistics forget a site");
         const auto report = stats.MakeReport(1700000000, 10);
         Expect(report.trackers.size() == 1 && report.trackers[0].sites == 1, "tracker seen on the other site only");
+    }
+
+    // Clearing a time range goes by site (#1007).
+    {
+        const int64_t since = 1700000000, before = since - 100, within = since + 100;
+        auto page = [](const std::string& url, std::vector<int64_t> times) {
+            summit::PageRecord record { url, "" };
+            record.visits = int(times.size());
+            if (!times.empty()) record.visited = times.front();
+            for (auto time : times) record.visitTimes.push_back(time * 1000000);
+            return record;
+        };
+        std::vector<summit::PageRecord> history {
+            page("https://new.example.com/a", { within + 5, within }), page("https://old.example.net/", { within, before }),
+            page("https://split.example.org/now", { within }), page("https://www.example.org/then", { before }),
+            page("https://untouched.test/", { before }), page("https://keep.test/", { within }), page("https://untimed.test/", {}),
+            page("https://edge.test/", { since }), page("file:///tmp/a.html", { within }),
+        };
+        auto uses = UsesOf(history);
+        using Sites = std::vector<std::string>;
+        const std::set<std::string> kept { "www.keep.test" };
+        Expect(SitesToClearSince(uses, since, false, kept) == Sites { "edge.test", "example.com" }, "range: only sites first used within it");
+        Expect(SitesToClearSince(uses, since, true, kept) == Sites { "edge.test", "example.com", "example.net", "example.org" },
+            "range with the sites used before: those used within it, not the kept, untouched and untimed ones");
+        // A cookie set before the range shows an earlier use after the history
+        // was cleared; one of an unknown date may be as old.
+        uses["example.com"].At(before);
+        uses["edge.test"].At(0);
+        Expect(SitesToClearSince(uses, since, false, kept).empty(), "range: an older cookie, or one without a date, keeps the site");
+        // Another site's content: cookies, but no visit. And data only.
+        uses["frame.test"].At(within);
+        uses["data.test"];
+        Expect(SitesToClearSince(uses, since, false, kept) == Sites { "frame.test" }, "range: a site known by its cookies; of data alone nothing is known");
+        Expect(SitesToClearSince(uses, since, true, { })
+                == Sites { "data.test", "edge.test", "example.com", "example.net", "example.org", "frame.test", "keep.test" },
+            "range with the sites used before: data of which nothing is known goes too");
+        // More visits than times are kept for: the first one's is not known.
+        std::vector<int64_t> many;
+        for (int64_t i = 0; i < 128; ++i) many.push_back(within + 200 - i);
+        history = { page("https://often.test/", many) };
+        Expect(SitesToClearSince(UsesOf(history), since, false, { }) == Sites { "often.test" }, "range: all visits known");
+        history[0].visits = 300;
+        Expect(SitesToClearSince(UsesOf(history), since, false, { }).empty(), "range: visits whose times are gone");
     }
 
     if (failures) {

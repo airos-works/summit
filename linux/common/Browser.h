@@ -1437,6 +1437,10 @@ struct ClearRange {
     int64_t seconds;
 };
 const std::vector<ClearRange>& ClearRanges();
+// What a time range means for cookies and data (#1007), and the choice beside it.
+inline constexpr const char* kClearRangeText = "For a time range, sites you already used before stay signed in and keep their data, "
+    "as do sites you keep signed in. Cached pages and images are always removed entirely.";
+inline constexpr const char* kClearUsedBeforeLabel = "Also for sites you already used before";
 
 class Browser {
 public:
@@ -1763,10 +1767,12 @@ public:
     // Preferences › Privacy › Clear History and Website Data (#483): what was
     // recorded since (seconds since the epoch; 0: everything) in the normal
     // session. done(error) on the main loop ("" when it went).
-    // Ranges use cookie write dates, except on sites kept signed in.
+    // For a range, cookies and data go by site: core's SiteForgetting.h says which.
     // History goes from the profile's backup copies too.
     struct ClearChoices {
         bool history = true, cookies = true, cache = true, downloads = false;
+        // For a time range: the data of sites used before it too (#1007).
+        bool usedBefore = false;
     };
     void clearBrowsingData(int64_t since, const ClearChoices&, std::function<void(const std::string& error)> done);
 
@@ -2677,6 +2683,7 @@ private:
     void clearChosen(const summit::quitclearing::Work&, std::function<void()> done);
     std::unique_ptr<summit::quitclearing::Note> fQuitNote;
     bool fLeftOver = false, fHoldForClearing = false; // under way; pages wait for it
+    void clearSitesSince(int64_t since, bool usedBefore, summit::forgetting::SiteUses, std::function<void(const std::string& error)> done);
     void clearWebsiteData(unsigned types, std::set<std::string> kept, std::vector<std::string> sites, std::function<void()> done);
     void clearWebsiteDataOf(WebKitNetworkSession*, unsigned types, std::set<std::string> kept, std::vector<std::string> sites, std::function<void()> done);
     bool fQuitCleared = false;

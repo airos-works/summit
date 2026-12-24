@@ -617,13 +617,17 @@ certificate exceptions and bounce tracking protection.
 - **Clear History and Website Data** (Preferences › Privacy, Ctrl+Shift+Delete)
   clears the browsing history, cookies and website data, the cache
   and the downloads list of a time range or of all time, in normal windows;
-  Preferences can also clear them when Summit quits. A time range removes
-  cookies set or replaced during that period, including third-party cookies,
-  except on sites kept signed in (#530, #541). Undated cookies from older
-  versions survive a range clear. Clearing all time removes those too and
-  signs out even sites kept signed in. With the cookies, whatever the time
-  range, go the names and passwords typed for websites' and proxies' sign-in
-  questions, except those remembered in the keyring. Forget This Site and
+  Preferences can also clear them when Summit quits. A time range goes by site
+  (#1007, `src/core/SiteForgetting.h`): a site first used within it loses its
+  cookies, its data, its sign-ins and its permissions; a site used before keeps
+  all of them, so nobody stays signed in with half of a site's data. The history
+  and the dates of the cookies say when a site was first used, third parties'
+  sites included; where nothing is known, the site counts as used before. "Also
+  for sites you already used before" clears the cookies and data of those used
+  within the range too, except on sites kept signed in. Clearing all time
+  signs out even those. The names and passwords typed for a site's sign-in
+  questions go with its cookies, those typed for proxies whatever the range,
+  except those remembered in the keyring. Forget This Site and
   clearing one site's data forget those of that site's hosts. The cache is always cleared whole:
   the engine cannot tell the age of all its files and would keep those. What is cleared from the
   history, Forget This Site and a removed certificate exception also leave

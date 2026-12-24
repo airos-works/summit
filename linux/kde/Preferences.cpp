@@ -42,6 +42,7 @@
 #include <QPlainTextEdit>
 #include <QListWidget>
 #include <QHBoxLayout>
+#include <QStyle>
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
@@ -1700,8 +1701,7 @@ void showClearDataDialog(QWidget* parent)
         range->addItem(QString::fromUtf8(entry.label));
     form->addRow(QStringLiteral("Clear:"), range);
     layout->addLayout(form);
-    // What a ranged cookie clear means (Browser::clearBrowsingData, #530).
-    auto* note = new QLabel(QStringLiteral("For a time range, Summit removes cookies set or updated during that time, except on sites you keep signed in. Cached pages and images are always removed entirely."), dialog);
+    auto* note = new QLabel(QString::fromUtf8(summit::desktop::kClearRangeText), dialog);
     note->setWordWrap(true);
     layout->addWidget(note);
     auto check = [&](const char* label, bool on) {
@@ -1712,6 +1712,19 @@ void showClearDataDialog(QWidget* parent)
     };
     auto* history = check("Browsing history", true);
     auto* cookies = check("Cookies and website data (signs you out)", true);
+    auto* usedBefore = new QCheckBox(QString::fromUtf8(summit::desktop::kClearUsedBeforeLabel), dialog);
+    auto* below = new QHBoxLayout;
+    below->addSpacing(dialog->style()->pixelMetric(QStyle::PM_IndicatorWidth) + dialog->style()->pixelMetric(QStyle::PM_CheckBoxLabelSpacing));
+    below->addWidget(usedBefore);
+    layout->addLayout(below);
+    // Only a time range spares them.
+    auto offer = [=] {
+        const auto& ranges = summit::desktop::ClearRanges();
+        usedBefore->setEnabled(cookies->isChecked() && ranges[std::clamp<size_t>(range->currentIndex(), 0, ranges.size() - 1)].seconds);
+    };
+    QObject::connect(range, &QComboBox::currentIndexChanged, dialog, offer);
+    QObject::connect(cookies, &QCheckBox::toggled, dialog, offer);
+    offer();
     auto* cache = check("Cached pages and images", true);
     auto* downloads = check("The downloads list", false);
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Cancel, dialog);
@@ -1724,6 +1737,7 @@ void showClearDataDialog(QWidget* parent)
         choices.history = history->isChecked();
         choices.cookies = cookies->isChecked();
         choices.cache = cache->isChecked();
+        choices.usedBefore = usedBefore->isChecked();
         choices.downloads = downloads->isChecked();
         const auto& ranges = summit::desktop::ClearRanges();
         int64_t seconds = ranges[std::clamp<size_t>(range->currentIndex(), 0, ranges.size() - 1)].seconds;
