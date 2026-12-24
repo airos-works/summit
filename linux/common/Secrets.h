@@ -26,6 +26,9 @@ bool SecretsAvailable();
 // loop (empty when none, or the keyring is locked and the user did not
 // unlock it).
 void LookUpSignIn(const HttpSignIn&, std::function<void(const std::string& user, const std::string& password)>);
+// The same for a host and port whatever the realm, and only when the keyring
+// is open: nobody is asked to unlock it. Blocks; on a thread of its own.
+bool FindSignIn(const std::string& host, unsigned port, std::string& user, std::string& password);
 // Saves (or with an empty user, forgets) the sign-in, in the background.
 void SaveSignIn(const HttpSignIn&, const std::string& user, const std::string& password);
 

@@ -820,6 +820,8 @@ struct Application {
     void setBlockerOff(const std::string& site, bool off);
     void applyProxy();
     void takeProxy();
+    std::optional<TranslationNotice> scriptNotice() const;
+    void scriptCommand(Window&, const std::string& command);
     // Windows’ proxy may have changed while Summit follows it.
     void checkProxy();
     network::ProxySettings proxyInForce() const;

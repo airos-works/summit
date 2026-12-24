@@ -1,6 +1,7 @@
 #include "common/SiteRequest.h"
 
 #include "core/NetworkSettings.h"
+#include "core/OwnRequest.h"
 
 #include <curl/curl.h>
 #include <libsoup/soup.h>
@@ -37,45 +38,28 @@ size_t Append(char* data, size_t size, size_t count, void* context)
 
 SiteAnswer Get(const Request& request)
 {
-    static std::once_flag initialized;
-    std::call_once(initialized, [] { curl_global_init(CURL_GLOBAL_DEFAULT); });
     SiteAnswer answer;
-    std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> curl(curl_easy_init(), curl_easy_cleanup);
-    if (!curl)
-        return answer;
-    auto* handle = curl.get();
     const auto& question = request.question;
-    curl_easy_setopt(handle, CURLOPT_URL, question.url.c_str());
-    summit::network::ApplyToCurl(handle, question.url);
-    curl_easy_setopt(handle, CURLOPT_USERAGENT, question.userAgent.empty() ? summit::network::kBackgroundUserAgent : question.userAgent.c_str());
-    curl_easy_setopt(handle, CURLOPT_SSLVERSION, static_cast<long>(CURL_SSLVERSION_TLSv1_2));
-    curl_easy_setopt(handle, CURLOPT_PROTOCOLS_STR, "http,https");
-    curl_easy_setopt(handle, CURLOPT_FOLLOWLOCATION, 0L);
+    summit::network::OwnRequest get(question.url);
+    auto* handle = get.Handle();
+    if (!handle)
+        return answer;
+    get.Protocols("http,https", "", 0);
+    get.TimeLimit(std::chrono::seconds(question.seconds));
+    if (!question.userAgent.empty())
+        curl_easy_setopt(handle, CURLOPT_USERAGENT, question.userAgent.c_str());
     curl_easy_setopt(handle, CURLOPT_ACCEPT_ENCODING, "");
     curl_easy_setopt(handle, CURLOPT_CONNECTTIMEOUT, 15L);
-    curl_easy_setopt(handle, CURLOPT_TIMEOUT, question.seconds);
-    curl_easy_setopt(handle, CURLOPT_NOSIGNAL, 1L);
-    // Summit's libcurl has no bundle path: the distribution's roots.
-    for (const char* bundle : { "/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt", "/etc/ssl/ca-bundle.pem",
-             "/etc/ssl/cert.pem" }) {
-        if (access(bundle, R_OK) == 0) {
-            curl_easy_setopt(handle, CURLOPT_CAINFO, bundle);
-            break;
-        }
-    }
     if (!request.cookies.empty())
         curl_easy_setopt(handle, CURLOPT_COOKIE, request.cookies.c_str());
     curl_slist* list = curl_slist_append(nullptr, ("Accept: " + (question.accept.empty() ? "*/*" : question.accept)).c_str());
     std::unique_ptr<curl_slist, decltype(&curl_slist_free_all)> headers(list, curl_slist_free_all);
     curl_easy_setopt(handle, CURLOPT_HTTPHEADER, list);
     Body body { &answer.body, question.most };
-    curl_easy_setopt(handle, CURLOPT_WRITEFUNCTION, Append);
-    curl_easy_setopt(handle, CURLOPT_WRITEDATA, &body);
-    if (curl_easy_perform(handle) != CURLE_OK)
+    get.Body(Append, &body);
+    if (get.Perform() != CURLE_OK)
         return {};
-    long status = 0;
-    curl_easy_getinfo(handle, CURLINFO_RESPONSE_CODE, &status);
-    answer.status = static_cast<int>(status);
+    answer.status = static_cast<int>(get.Status());
     return answer;
 }
 

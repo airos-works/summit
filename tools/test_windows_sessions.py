@@ -1,0 +1,50 @@
+#!/usr/bin/env python3
+"""On Windows a network process has one proxy for all its sessions: the last
+one a session sets. So a data store may be made, and a proxy set, only where
+this list says; a new place has to give its store the proxy of Preferences
+(Application::applyProxy) or a network process of its own. Fails with the file
+and line of one elsewhere."""
+import pathlib
+import re
+import sys
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+MAKES = re.compile(r'WKWebsiteDataStore(?:Create\w*DataStore|CreateWithConfiguration|GetDefaultDataStore)\s*\(')
+SETS = re.compile(r'WKWebsiteDataStore(?:Enable(?:Custom|Default)|Disable)NetworkProxySettings\s*\(')
+PAGES = re.compile(r'WKPageConfigurationCreate\s*\(')
+# The function, how often it makes a store, sets a proxy, and makes a page's
+# configuration (which has the engine's own store until it is given one).
+KNOWN = {
+    'WKWebsiteDataStoreRef Application::dataStore(': (3, 0, 0),
+    'Owned<WKPageConfigurationRef> Application::configuration(': (0, 0, 1),
+    'void Application::setTorProxy(': (0, 1, 0),
+    'void Application::applyProxy(': (0, 3, 0),
+    'void Translation::startPage(': (1, 1, 1),
+}
+OWN = 'WKSummitWebsiteDataStoreUseOwnNetworkProcess('
+found = {name: [0, 0, 0] for name in KNOWN}
+own = 0
+failures = []
+for path in sorted((ROOT / 'windows').rglob('*')):
+    if path.suffix not in ('.cpp', '.h'):
+        continue
+    function = ''
+    for number, line in enumerate(path.read_text(encoding='utf-8').splitlines(), 1):
+        if line[:1].isalpha() and '(' in line and not line.endswith(';'):
+            function = next((name for name in KNOWN if line.startswith(name)), '')
+        elif line == '}':
+            function = ''
+        own += OWN in line and 'extern' not in line
+        for kind, pattern in enumerate((MAKES, SETS, PAGES)):
+            if pattern.search(line):
+                if function:
+                    found[function][kind] += 1
+                else:
+                    failures.append(f'{path.relative_to(ROOT)}:{number}: {line.strip()}')
+for name, counts in KNOWN.items():
+    if tuple(found[name]) != counts:
+        failures.append(f'{name}...): makes a store, sets a proxy, makes a page {tuple(found[name])} times, expected {counts}')
+if own != 2:
+    failures.append(f'{own} stores with a network process of their own, expected 2 (Tor, the translator)')
+print('\n'.join(failures) or f'{sum(map(sum, found.values()))} calls, all in the known places')
+sys.exit(bool(failures))

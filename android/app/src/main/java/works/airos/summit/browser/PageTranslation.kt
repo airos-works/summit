@@ -58,6 +58,8 @@ internal class PageTranslation(private val context: Context, private val browser
     tab.progress == 100 && !(tab.private && browser.privateLocked) && !tab.awaitingResponse && !browser.askingOffTheRecord(tab) &&
     (tab.url.startsWith("http://") || tab.url.startsWith("https://"))
 
+  private fun privately(tab: Tab) = tab.private || tab.visit != null
+
   private fun target(tab: Tab, manual: Boolean) = SummitCore.translationTarget(
     context.resources.configuration.locales[0].toLanguageTag(), tab.private, manual)
 
@@ -92,7 +94,7 @@ internal class PageTranslation(private val context: Context, private val browser
     if (background || browser.selected !== tab || !eligible(tab) || job?.isActive == true) return
     val state = tab.translation
     if (state == null) probe(tab, false)
-    else if (state.phase == Phase.Translated) run(tab, state) { page -> translate(page, state, resume = true) }
+    else if (state.phase == Phase.Translated) run(tab, state) { page -> translate(tab, page, state, resume = true) }
   }
 
   private fun run(tab: Tab, state: State, action: suspend (WebPage) -> Unit) {
@@ -163,7 +165,7 @@ internal class PageTranslation(private val context: Context, private val browser
       state.plan = plan
       state.never = plan.optBoolean("never")
       try {
-        files.prepare(files.files(plan))
+        files.prepare(files.files(plan), privately(tab))
       } catch (missing: TranslationFiles.NeedsDownload) {
         state.bytes = missing.bytes
         if (manual || plan.optBoolean("offer")) {
@@ -176,7 +178,7 @@ internal class PageTranslation(private val context: Context, private val browser
         state.phase = Phase.Original
         return@run
       }
-      translate(page, state)
+      translate(tab, page, state)
     }
   }
 
@@ -184,14 +186,10 @@ internal class PageTranslation(private val context: Context, private val browser
     val state = tab.translation ?: return
     state.confirm = false
     if (state.phase != Phase.Offer || !eligible(tab) || browser.selected !== tab) return
-    if (!browser.extensions.canDownloadTranslation(tab.private)) {
-      state.show(Phase.Error, "Language downloads are unavailable with this proxy.")
-      return
-    }
-    run(tab, state) { page -> translate(page, state, download = true) }
+    run(tab, state) { page -> translate(tab, page, state, download = true) }
   }
 
-  private suspend fun translate(page: WebPage, state: State, download: Boolean = false, resume: Boolean = false) {
+  private suspend fun translate(tab: Tab, page: WebPage, state: State, download: Boolean = false, resume: Boolean = false) {
     val plan = checkNotNull(state.plan)
     val models = files.files(plan)
     if (download) SummitCore.ownConnectionOff("translation-models").takeIf { it.isNotEmpty() }?.let { off ->
@@ -200,7 +198,7 @@ internal class PageTranslation(private val context: Context, private val browser
     }
     if (!resume) {
       state.show(Phase.Working, if (download) "Downloading language files…" else "Preparing translation…")
-      if (download) files.prepare(models, state.bytes)
+      if (download) files.prepare(models, privately(tab), state.bytes)
     }
     var worker: TranslationWorker? = null
     var lastWork = 0L
@@ -231,8 +229,8 @@ internal class PageTranslation(private val context: Context, private val browser
         }
         state.show(Phase.Working, "Translating…")
         if (worker == null) {
-          if (resume || lastWork != 0L) files.prepare(models)
-          worker = TranslationWorker(context)
+          if (resume || lastWork != 0L) files.prepare(models, privately(tab))
+          worker = TranslationWorker(context) { browser.extensions.quietSessionStarted(it, privately(tab)) }
           worker.start(files, models, plan.getString("specification"))
         }
         val translator = checkNotNull(worker)

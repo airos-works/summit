@@ -5,6 +5,7 @@
 #include "UpdateCheck.h"
 #include "LiveFolders.h"
 #include "PageDrops.h"
+#include "DesktopProxy.h"
 #include "Secrets.h"
 #include "ShowInFolder.h"
 #include "SyncStores.h"
@@ -18,6 +19,7 @@
 #include "core/OwnConnections.h"
 #include "core/SiteDefaults.h"
 #include "core/Address.h"
+#include "core/BeforeContact.h"
 #include "core/Bangs.h"
 #include "core/Commands.h"
 #include "core/PageLinks.h"
@@ -2043,6 +2045,14 @@ std::string Browser::start(WPEDisplay* display)
     return sShared->open(display);
 }
 
+// The way of the profile's pages for the sync helper, asked on the sync's thread.
+static struct {
+    std::mutex lock;
+    RequestRoute route;
+    std::string paused; // the network lock's reason
+    bool refused = false; // the keyring's password for the proxy
+} gSyncRoute;
+
 std::string Browser::open(WPEDisplay* display)
 {
     fDisplay = display;
@@ -2104,6 +2114,23 @@ std::string Browser::open(WPEDisplay* display)
             std::unique_ptr<std::string> reason(static_cast<std::string*>(data));
             Browser::shared().savingTrouble(*reason);
         }, new std::string(reason));
+    });
+    // Before the first of Summit's own requests.
+    giveOwnRequestWay();
+    summit::network::SetProxyRefused([] {
+        g_idle_add_once([](gpointer) {
+            auto& browser = Browser::shared();
+            if (browser.fSavedProxySignIns.empty() && ProxySignInsOf(browser.fSession).empty())
+                return;
+            g_message("Summit: a proxy refused its name and password: not sent again until they are typed");
+            browser.fSavedProxySignIns.clear();
+            {
+                std::lock_guard lock(gSyncRoute.lock);
+                gSyncRoute.refused = true;
+            }
+            ForgetProxySignIns(browser.fSession);
+            browser.giveOwnRequestWay();
+        }, nullptr);
     });
     fProfile.ApplySearchSettings();
     // !bangs (#624): Kagi's list, built in, indexed when first typed.
@@ -2224,6 +2251,25 @@ std::string Browser::open(WPEDisplay* display)
         stores.openTabs = [this] { return tabsForSync(); };
         stores.deviceName = "Linux computer";
         stores.platform = "linux";
+        summit::sync::SetHelperNetworkSource([](const std::vector<std::string>& hosts) -> std::optional<summit::sync::HelperNetwork> {
+            std::unique_lock lock(gSyncRoute.lock);
+            if (!gSyncRoute.paused.empty()) {
+                summit::sync::HelperNetwork paused;
+                paused.refuse = gSyncRoute.paused;
+                return paused;
+            }
+            // The desktop's setting can take its time to answer.
+            const auto route = gSyncRoute.route;
+            const bool ask = !gSyncRoute.refused;
+            lock.unlock();
+            auto network = route.helperNetwork(hosts);
+            // At a start the sync can come before the keyring's answer.
+            std::string host;
+            unsigned port = 0;
+            if (ask && network.proxyUser.empty() && ProxyPlace(network.proxy, host, port))
+                FindSignIn(host, port, network.proxyUser, network.proxyPassword);
+            return network;
+        });
         fSync = std::make_unique<sync::Service>(fConfigDir, helper, std::move(stores));
         // Tabs sent here that wait since the last run (#725) open with the
         // first window, without a notification before it is there.
@@ -2465,7 +2511,12 @@ WebKitNetworkSession* Browser::makeSession(SessionKind kind, uint32_t container)
         auto* session = kind == SessionKind::Container
             ? webkit_summit_network_session_new_for_container((data / "website-data").c_str(), (fCacheDir / folder).c_str(), container)
             : webkit_network_session_new((data / "website-data").c_str(), (fCacheDir / "website-data").c_str());
+        if (kind == SessionKind::Profile)
+            fSession = session;
         giveNetwork(session);
+        // It leads the network process's name lookups now (applyNetworkSettings).
+        if (kind == SessionKind::Profile && fPrivateSession)
+            applyNetworkSettings(fPrivateSession);
         webkit_website_data_manager_set_favicons_enabled(webkit_network_session_get_website_data_manager(session), TRUE);
         webkit_cookie_manager_set_persistent_storage(webkit_network_session_get_cookie_manager(session),
             (data / "cookies.sqlite").c_str(), WEBKIT_COOKIE_PERSISTENT_STORAGE_SQLITE);
@@ -2571,7 +2622,7 @@ WebKitNetworkSession* Browser::session(bool isPrivate, bool tor, uint32_t contai
         return made;
     }
     if (!fSession) {
-        fSession = makeSession(SessionKind::Profile);
+        makeSession(SessionKind::Profile);
         applyCommon(fSession);
         applyCrossSiteCookies();
     }
@@ -3763,6 +3814,17 @@ void Browser::loadIn(Tab& tab, const std::string& url, const std::string& entere
     const std::string target = url, shown = entered;
     const char* uri = webkit_web_view_get_uri(tab.fView);
     const std::string before = uri ? uri : "";
+    // Before the engine has the address: it connects at once.
+    if (questionBeforeContact(tab, target) != summit::ContactQuestion::None) {
+        // For the address shown, as if the engine had asked about it: what
+        // comes now is the question's page, not the last page's address.
+        tab.fAddress.AppLoads(target);
+        tab.fAddress.Decided(target, false, false);
+        if (askBeforeContact(tab, target)) {
+            tab.fBrowserNavigation.clear();
+            return;
+        }
+    }
     tab.fAddress.AppLoads(target);
     webkit_web_view_load_uri(tab.fView, target.c_str());
     // As the engine writes it, unless it holds the address back for now.
@@ -4279,6 +4341,59 @@ void Browser::refreshNetworkSettings()
         sessions.push_back(visit);
     for (auto* session : sessions)
         giveNetwork(session);
+    giveOwnRequestWay();
+}
+
+// The session whose page a sign-in dialog is for.
+static constexpr const char* kAskingSession = "summit-session";
+
+// Summit's own requests go the way of the profile's pages.
+void Browser::giveOwnRequestWay()
+{
+    RequestRoute route { proxyChoice(fSession), summit::network::ResolveSecureDNS(fProfile.network.dns, systemNameServers()),
+        fSavedProxySignIns };
+    // What was typed since goes before what the keyring has.
+    for (const auto& [proxy, signIn] : ProxySignInsOf(fSession))
+        route.keep(proxy, signIn);
+    summit::network::SetOwnRequestWay(route.way());
+    {
+        std::lock_guard lock(gSyncRoute.lock);
+        gSyncRoute.route = route;
+        gSyncRoute.paused = fNetworkPaused;
+    }
+    // The keyring's, once for each proxy and in the background: finding the
+    // proxy can take as long as the desktop's setting takes to answer.
+    std::thread([route, asked = fAskedProxySignIns, saved = SecretsAvailable()] {
+        for (const char* url : { "https://www.example.com/", "http://www.example.com/" }) {
+            std::string host, user, password;
+            unsigned port = 0;
+            const auto proxy = saved ? route.proxy(url) : std::nullopt;
+            if (!proxy || !ProxyPlace(*proxy, host, port) || !asked->first(ProxySignInKey(host, port)) || !FindSignIn(host, port, user, password))
+                continue;
+            struct Found {
+                std::string key;
+                ProxySignIn signIn;
+            };
+            g_idle_add_once([](gpointer data) {
+                std::unique_ptr<Found> found(static_cast<Found*>(data));
+                shared().fSavedProxySignIns[found->key] = std::move(found->signIn);
+                shared().giveOwnRequestWay();
+            }, new Found { ProxySignInKey(host, port), { user, password } });
+        }
+    }).detach();
+}
+
+void Browser::signIn(WebKitAuthenticationRequest* request, const std::string& user, const std::string& password)
+{
+    auto* session = static_cast<WebKitNetworkSession*>(g_object_get_data(G_OBJECT(request), kAskingSession));
+    if (session && webkit_authentication_request_is_for_proxy(request)) {
+        KeepProxySignIn(session, webkit_authentication_request_get_host(request), webkit_authentication_request_get_port(request), { user, password });
+        if (session == fSession)
+            giveOwnRequestWay();
+    }
+    auto* credential = webkit_credential_new(user.c_str(), password.c_str(), WEBKIT_CREDENTIAL_PERSISTENCE_FOR_SESSION);
+    webkit_authentication_request_authenticate(request, credential);
+    webkit_credential_free(credential);
 }
 
 void Browser::giveNetwork(WebKitNetworkSession* session)
@@ -4298,8 +4413,8 @@ ProxyChoice Browser::proxyChoice(WebKitNetworkSession* session) const
     if (!fNetworkPaused.empty())
         return ProxyChoice::Paused();
     // Off-the-record visits (#345) have no extensions.
-    const bool isPrivate = session == fPrivateSession;
-    if (fExtensions && fExtensions->controlsProxy(isPrivate) && (isPrivate || !webkit_network_session_is_ephemeral(session))) {
+    const bool isPrivate = session && session == fPrivateSession;
+    if (fExtensions && fExtensions->controlsProxy(isPrivate) && (isPrivate || !session || !webkit_network_session_is_ephemeral(session))) {
         const auto proxy = summit::network::ProxyFromExtension(nlohmann::json::parse(fExtensions->proxyValue(isPrivate), nullptr, false));
         if (proxy && proxy->mode != "pac")
             return ProxyChoice::Of(*proxy);
@@ -4311,7 +4426,8 @@ RequestRoute Browser::requestRoute(WebKitNetworkSession* session)
 {
     if (!session || session == fTorSession)
         return {};
-    return { proxyChoice(session), summit::network::ResolveSecureDNS(fProfile.network.dns, systemNameServers()) };
+    return { proxyChoice(session), summit::network::ResolveSecureDNS(fProfile.network.dns, systemNameServers()),
+        ProxySignInsOf(session) };
 }
 
 void Browser::applyNetworkSettings(WebKitNetworkSession* session)
@@ -4322,9 +4438,14 @@ void Browser::applyNetworkSettings(WebKitNetworkSession* session)
     // server, so it is applied again when the network changes.
     // Off-the-record visits' sessions (#345) are private ones too.
     const bool isPrivate = session == fPrivateSession || (session != fTorSession && webkit_network_session_is_ephemeral(session));
-    auto json = summit::network::EngineSettingsJSON(fProfile.network, systemNameServers(), isPrivate, !isPrivate);
+    auto json = summit::network::EngineSettingsJSON(fProfile.network, systemNameServers(), isPrivate, false);
     // Certificate policy applies to all sessions, including private ones.
     if (auto settings = nlohmann::json::parse(json, nullptr, false); settings.is_object()) {
+        // The network process has one DNS setting for all of them: that of
+        // the profile's session, or of the private windows' while no ordinary
+        // window has been opened. Never a container's.
+        if (session == fSession || (!fSession && session == fPrivateSession))
+            settings["processDefault"] = true;
         prepareCertificateFiles();
         settings["ct"] = { { "logs", fCTLogList }, { "roots", fTLSRoots },
             { "revocations", (fDataDir / "safe-browsing" / summit::revocations::kFile).string() } };
@@ -4357,6 +4478,15 @@ void Browser::applyNetworkSettings(WebKitNetworkSession* session)
         g_signal_connect(g_network_monitor_get_default(), "network-changed", G_CALLBACK(+[](GNetworkMonitor*, gboolean, Browser* browser) {
             browser->refreshNetworkSettings();
         }), this);
+        // KDE's proxy, whose file Summit reads itself.
+        if (const auto files = KdeProxyFiles(); !files.empty()) {
+            g_autoptr(GFile) file = g_file_new_for_path(files.back().c_str());
+            if (auto* monitor = g_file_monitor_file(file, G_FILE_MONITOR_WATCH_MOVES, nullptr, nullptr)) // for as long as Summit runs
+                g_signal_connect(monitor, "changed", G_CALLBACK(+[](GFileMonitor*, GFile*, GFile*, GFileMonitorEvent event, Browser* browser) {
+                    if (event != G_FILE_MONITOR_EVENT_CHANGED && event != G_FILE_MONITOR_EVENT_ATTRIBUTE_CHANGED)
+                        browser->refreshNetworkSettings();
+                }), this);
+        }
     }
 }
 
@@ -5082,6 +5212,11 @@ void Browser::reload(Tab& tab, bool bypassCache)
 {
     if (!tab.fView) {
         ensurePage(tab);
+        return;
+    }
+    // The question about an off-the-record visit stands for the site it asks about.
+    if (!tab.fOtrPrompt.empty() && tab.fUrl == "about:blank#off-the-record") {
+        loadIn(tab, tab.fOtrPrompt);
         return;
     }
     // The person's own load goes on from its start; a page that ended before
@@ -6451,18 +6586,27 @@ bool Browser::applySitePolicies(Tab& tab, WebKitPolicyDecision* decision, const 
     return true;
 }
 
+std::optional<summit::ContentBlockerService::PageBlock> Browser::pageBlock(const Tab& tab, const std::string& address) const
+{
+    if (!fProtections->blockerAvailable())
+        return std::nullopt;
+    const auto choices = fProfile.ShieldChoices(summit::CrossSiteCookieSite(address));
+    if (choices.shields.off || choices.shields.compatibility || choices.blockerOff)
+        return std::nullopt;
+    auto block = summit::ContentBlockerService::Shared().PageBlockedBy(address, tab.unrecorded() || tab.isTor());
+    return block.empty() ? std::nullopt : std::optional(std::move(block));
+}
+
 bool Browser::stopBlockedPage(Tab& tab, const char* url, bool mainFrame)
 {
-    if (!fProtections->blockerAvailable() || !url)
+    if (!url)
         return false;
     const std::string address = url;
     const bool unrecorded = tab.unrecorded() || tab.isTor();
-    const auto choices = fProfile.ShieldChoices(summit::CrossSiteCookieSite(address));
-    if (choices.shields.off || choices.shields.compatibility || choices.blockerOff)
+    const auto found = pageBlock(tab, address);
+    if (!found)
         return false;
-    const auto block = summit::ContentBlockerService::Shared().PageBlockedBy(address, unrecorded);
-    if (block.empty())
-        return false;
+    const auto& block = *found;
     g_message("Summit: content blocker stopped a %s (%s): %s", mainFrame ? "page" : "frame", block.list.c_str(), url);
     if (!tab.unrecorded() && block.dangerous)
         fProtections->recordDangerousBlocked();
@@ -6481,6 +6625,34 @@ bool Browser::stopBlockedPage(Tab& tab, const char* url, bool mainFrame)
     std::string html = BlockedPageWarningPage(block, address, tab.fSafetyToken, unrecorded);
     webkit_web_view_load_alternate_html(tab.fView, html.c_str(), url, nullptr);
     return true;
+}
+
+summit::ContactQuestion Browser::questionBeforeContact(const Tab& tab, const std::string& url) const
+{
+    summit::ContactFacts facts;
+    if (!tab.unrecorded() && tab.window().webApp().empty())
+        facts.asksForOffTheRecord = [this](const std::string& address) { return offTheRecordListed(address); };
+    facts.dangerous = [this](const std::string& address) { return fSafeBrowsing->check(address) != summit::safebrowsing::Threat::None; };
+    facts.blockedPage = [this, &tab](const std::string& address) { return pageBlock(tab, address).has_value(); };
+    return summit::QuestionBeforeContact(url, facts);
+}
+
+// Whether the tab shows a question or a warning instead of the page. Asked
+// where a tab loads an address, before the engine has it, and again for each
+// navigation of the page.
+bool Browser::askBeforeContact(Tab& tab, const std::string& url)
+{
+    switch (questionBeforeContact(tab, url)) {
+    case summit::ContactQuestion::None:
+        return false;
+    case summit::ContactQuestion::OffTheRecord:
+        askOffTheRecord(tab, url, "list");
+        return true;
+    case summit::ContactQuestion::Dangerous:
+    case summit::ContactQuestion::BlockedPage:
+        return stopDangerousNavigation(tab, url.c_str(), true);
+    }
+    return false;
 }
 
 bool Browser::stopDangerousNavigation(Tab& tab, const char* url, bool mainFrame)
@@ -7411,6 +7583,7 @@ void Browser::configurePage(Tab& tab)
             break;
         }
         auto* delegate = tab->window().delegate();
+        g_object_set_data_full(G_OBJECT(request), kAskingSession, g_object_ref(Browser::shared().session(*tab)), g_object_unref);
         return delegate && delegate->authenticate(*tab, request);
     }));
     connect("context-menu", G_CALLBACK(+[](WebKitWebView*, WebKitContextMenu* menu, WebKitHitTestResult* hit, Tab* tab) -> gboolean {
@@ -7682,15 +7855,11 @@ void Browser::configurePage(Tab& tab)
                     }, new std::pair<uint64_t, std::string>(tab->fId, leaving));
                     return TRUE;
                 }
-                if (!tab->unrecorded() && tab->window().webApp().empty() && browser.offTheRecordListed(target)) {
-                    webkit_policy_decision_ignore(decision);
-                    browser.askOffTheRecord(*tab, target, "list");
-                    return TRUE;
-                }
             }
-            // Safe Browsing (#483): pages and frames on the block lists,
-            // redirects included, before the request is made.
-            if (target && Browser::shared().stopDangerousNavigation(*tab, target, !frame || webkit_frame_info_is_main_frame(frame))) {
+            // The questions before a site is contacted, for links, redirects
+            // and steps in the history; frames on the block lists (#483).
+            if (target && (!frame || webkit_frame_info_is_main_frame(frame) ? Browser::shared().askBeforeContact(*tab, target)
+                                                                           : Browser::shared().stopDangerousNavigation(*tab, target, false))) {
                 webkit_policy_decision_ignore(decision);
                 return TRUE;
             }
@@ -8569,6 +8738,18 @@ void Browser::setNetworkPaused(const std::string& reason)
     // Every session but Tor's: the profile's and containers', private and
     // off-the-record visits'.
     refreshNetworkSettings();
+    if (!fSync)
+        return;
+    if (!reason.empty()) {
+        // One that runs has its way from before. The next is told why not.
+        if (fSync->GetStatus().busy) {
+            fSyncStopped = true;
+            fSync->Cancel();
+        }
+    } else if (std::exchange(fSyncStopped, false)) {
+        fSync->SyncNow();
+        wakeSync();
+    }
 }
 
 void Browser::continueWithoutVpn()

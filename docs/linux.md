@@ -1164,7 +1164,9 @@ thread and stores what was read:
 - Cookies go into the ordinary windows' store; one it has already stays.
 - Open tabs open in new windows, unloaded but for the one in front.
 
-The last page says how much came along and what was left out and why. No
+The last page says how much came along and what was left out and why. When the
+other browser searches with another engine than Summit, it names it and has a
+button to use it here (#827); nothing changes without that. No
 password or cookie reaches a log or a file of Summit's own. **Import from a
 File…** reads a bookmarks file (`core/BookmarkIO`: Netscape bookmarks HTML,
 Chrome's Bookmarks or History, Firefox's places.sqlite).
@@ -1197,6 +1199,17 @@ tab or a link) is a `Window` with `fSmall`: one page and its address, no tabs,
 not in the saved session. What it opens in a tab goes to
 `Window::tabHome()`, the browser window used last. **Open in Main Window** in
 its bar moves the tab with its page.
+
+**Keep Above Other Windows** in its bar keeps this small window above the
+windows of other programs; "Keep small windows above other windows" in
+Preferences › General (`Profile::smallWindowsAbove`, off) does it for new ones.
+Only an X11 session has them (`Browser::canKeepAbove`): under Wayland a program
+cannot ask for this, so neither the button nor the setting is shown. The window
+menu of the desktop often can (Plasma: More Actions › Keep Above Others; GNOME:
+Always on Top). Small windows and extensions' pop-up windows that are opened
+from such a window are transient for it (`Browser::openWindowOver`), and so is
+the Task Manager; else they would open behind it. A normal browser window
+opens below it, as every other program's does.
 
 ## Mouse gestures and buttons (#717)
 

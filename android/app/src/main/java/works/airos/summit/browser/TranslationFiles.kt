@@ -2,12 +2,12 @@ package works.airos.summit.browser
 
 import android.content.Context
 import java.io.File
-import java.net.URL
 import java.security.MessageDigest
-import javax.net.ssl.HttpsURLConnection
+import kotlin.coroutines.resume
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -50,38 +50,22 @@ internal class TranslationFiles(private val context: Context) {
     return digest.digest().joinToString("") { "%02x".format(it) } == model.hash
   }
 
-  private suspend fun download(model: Model, target: File) {
+  private suspend fun download(model: Model, target: File, private: Boolean) {
     val temporary = File.createTempFile("download-", ".part", cache)
-    val connection = URL(model.url).openConnection(java.net.Proxy.NO_PROXY) as HttpsURLConnection
     try {
-      connection.instanceFollowRedirects = false
-      connection.connectTimeout = 15000
-      connection.readTimeout = 30000
-      connection.useCaches = false
-      connection.setRequestProperty("User-Agent", SummitCore.backgroundUserAgent())
-      check(connection.responseCode == 200)
-      connection.inputStream.use { input ->
-        temporary.outputStream().use { output ->
-          var written = 0L
-          val buffer = ByteArray(65536)
-          while (true) {
-            currentCoroutineContext().ensureActive()
-            val count = input.read(buffer)
-            if (count < 0) break
-            written += count
-            check(written <= model.size)
-            output.write(buffer, 0, count)
-          }
-        }
+      // As a page of that kind of tab leaves: its proxy and its DNS.
+      val complete = suspendCancellableCoroutine { waiting ->
+        SummitCore.cancelTranslationDownload(false)
+        waiting.invokeOnCancellation { SummitCore.cancelTranslationDownload(true) }
+        waiting.resume(SummitCore.downloadTranslationFile(model.url, model.size, model.hash, temporary.path, private))
       }
-      check(verified(model, temporary) && temporary.renameTo(target))
+      check(complete && verified(model, temporary) && temporary.renameTo(target))
     } finally {
-      connection.disconnect()
       temporary.delete()
     }
   }
 
-  suspend fun prepare(models: List<Model>, approvedBytes: Long = 0L) = withContext(Dispatchers.IO) {
+  suspend fun prepare(models: List<Model>, private: Boolean, approvedBytes: Long = 0L) = withContext(Dispatchers.IO) {
     writing.withLock {
       val missing = models.filterNot { verified(it, cache.resolve(it.hash)) }
       val required = missing.sumOf { it.size }
@@ -101,7 +85,7 @@ internal class TranslationFiles(private val context: Context) {
       }
       for (model in missing) {
         currentCoroutineContext().ensureActive()
-        download(model, cache.resolve(model.hash))
+        download(model, cache.resolve(model.hash), private)
       }
       service
     }

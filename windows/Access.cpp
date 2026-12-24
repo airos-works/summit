@@ -4,6 +4,7 @@
 #include "MainThread.h"
 #include <oleacc.h>
 #include <uiautomation.h>
+#include <atomic>
 
 // What screen readers and other assistive tools see of the painted chrome
 // (UI Automation), and the keyboard focus in it. The address field, the page
@@ -490,6 +491,67 @@ void Window::announce(const std::wstring& text)
     SysFreeString(words);
     SysFreeString(id);
     root->Release();
+}
+
+// A sentence that appeared beside a field, on the control that shows it
+// (#839). Its plain text has no provider of its own, whose notifications a
+// screen reader would say, and its alert is passed over.
+namespace {
+class Sentence final : public IRawElementProviderSimple {
+public:
+    Sentence(HWND control, const std::wstring& text) : fControl(control), fText(text) { }
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id, void** out) override
+    {
+        if (id != __uuidof(IUnknown) && id != __uuidof(IRawElementProviderSimple)) return *out = nullptr, E_NOINTERFACE;
+        *out = static_cast<IRawElementProviderSimple*>(this);
+        AddRef();
+        return S_OK;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override { return ++fReferences; }
+    ULONG STDMETHODCALLTYPE Release() override
+    {
+        const auto left = --fReferences;
+        if (!left) delete this;
+        return left;
+    }
+    HRESULT STDMETHODCALLTYPE get_ProviderOptions(ProviderOptions* out) override
+    {
+        *out = ProviderOptions(ProviderOptions_ServerSideProvider | ProviderOptions_UseComThreading);
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE GetPatternProvider(PATTERNID, IUnknown** out) override { return *out = nullptr, S_OK; }
+    HRESULT STDMETHODCALLTYPE GetPropertyValue(PROPERTYID id, VARIANT* out) override
+    {
+        VariantInit(out);
+        if (id == UIA_ControlTypePropertyId) out->vt = VT_I4, out->lVal = UIA_TextControlTypeId;
+        else if (id == UIA_NamePropertyId) out->vt = VT_BSTR, out->bstrVal = SysAllocString(fText.c_str());
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE get_HostRawElementProvider(IRawElementProviderSimple** out) override { return automation.hostProvider(fControl, out); }
+
+private:
+    std::atomic<ULONG> fReferences = 1;
+    HWND fControl;
+    std::wstring fText;
+};
+}
+
+void sayProblem(HWND control, const std::wstring& text)
+{
+    if (!control) return;
+    if (!automation.load() || !automation.raiseNotification) return NotifyWinEvent(EVENT_SYSTEM_ALERT, control, OBJID_CLIENT, CHILDID_SELF);
+    // Once the focus is where it stays: what is said about it cuts this off.
+    static std::wstring next;
+    next = text;
+    SetTimer(control, 839, 300, [](HWND shown, UINT, UINT_PTR timer, DWORD) {
+        KillTimer(shown, timer);
+        auto* sentence = new Sentence(shown, next);
+        auto words = SysAllocString(next.c_str()), id = SysAllocString(L"SummitProblem");
+        automation.raiseNotification(sentence, NotificationKind_ActionAborted, NotificationProcessing_ImportantMostRecent, words, id);
+        SysFreeString(words);
+        SysFreeString(id);
+        sentence->Release();
+    });
 }
 
 // ---- The keyboard in the chrome ----

@@ -338,13 +338,68 @@ std::optional<std::string> DecodeLz4(std::string_view block, size_t size)
     return out;
 }
 
-bool ParseFirefoxSession(std::string_view data, std::vector<Window>& windows)
+std::optional<std::string> OpenMozLz4(std::string_view data)
 {
     constexpr std::string_view magic("mozLz40\0", 8);
-    if (!data.starts_with(magic) || data.size() < 12) return false;
+    if (!data.starts_with(magic) || data.size() < 12) return std::nullopt;
     size_t size = 0;
     for (size_t i = 4; i--;) size = size << 8 | static_cast<unsigned char>(data[8 + i]);
-    const auto text = DecodeLz4(data.substr(12), size);
+    return DecodeLz4(data.substr(12), size);
+}
+
+// search.json.mozlz4. The engines Firefox comes with are listed without their
+// addresses, so the usual ones are known here.
+EngineEntry ReadFirefoxEngine(const Source& source)
+{
+    std::string data;
+    if (!ReadWhole(source.folder / "search.json.mozlz4", data)) return {};
+    const auto text = OpenMozLz4(data);
+    const auto json = text ? Json::parse(*text, nullptr, false) : Json();
+    if (!json.is_object()) return {};
+    const auto meta = json.value("metaData", Json());
+    auto chosen = Text(meta, "defaultEngineId");
+    if (chosen.empty()) chosen = Text(meta, "appDefaultEngineId");
+    // Before Firefox 113 or so, by name.
+    const auto named = chosen.empty() ? Text(meta, "current") : std::string();
+    if (chosen.empty() && named.empty()) return {};
+    for (const auto& engine : List(json, "engines")) {
+        if (!engine.is_object()) continue;
+        const auto id = Text(engine, "id"), name = Text(engine, "_name");
+        if (chosen.empty() ? name != named : id != chosen) continue;
+        EngineEntry found{name, {}, {}};
+        for (const auto& url : List(engine, "_urls")) {
+            const auto type = Text(url, "type");
+            if (!type.empty() && type != "text/html") continue;
+            // A search that is sent as a form has no address.
+            if (const auto method = Text(url, "method"); !method.empty() && method != "GET") break;
+            found.address = Text(url, "template");
+            char joint = found.address.find('?') == std::string::npos ? '?' : '&';
+            for (const auto& item : List(url, "params")) {
+                const auto key = Text(item, "name"), value = Text(item, "value");
+                if (key.empty() || found.address.empty()) continue;
+                found.address += joint + key + "=" + value;
+                joint = '&';
+            }
+            break;
+        }
+        found.address = PlainTemplate(found.address);
+        if (!found.address.empty()) return found;
+        // "google", "google@search.mozilla.orgdefault", "wikipedia-de".
+        const auto kind = id.substr(0, id.find_first_of("@"));
+        for (const auto& [prefix, known] : {std::pair{"google", "google"}, {"bing", "bing"}, {"ddg", "duckduckgo"}})
+            if (kind == prefix || kind.starts_with(std::string(prefix) + "-")) found.known = known;
+        if (kind == "ecosia") found.address = "https://www.ecosia.org/search?q=%s";
+        else if (kind == "qwant") found.address = "https://www.qwant.com/?q=%s";
+        else if (kind == "startpage") found.address = "https://www.startpage.com/sp/search?q=%s";
+        else if (kind == "perplexity") found.address = "https://www.perplexity.ai/search?q=%s";
+        return found;
+    }
+    return {};
+}
+
+bool ParseFirefoxSession(std::string_view data, std::vector<Window>& windows)
+{
+    const auto text = OpenMozLz4(data);
     const auto json = text ? Json::parse(*text, nullptr, false) : Json();
     if (!json.is_object()) return false;
     for (const auto& from : List(json, "windows")) {

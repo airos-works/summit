@@ -174,7 +174,12 @@ struct Transport::Process {
         // Only the descriptor number is passed on the command line.
         int error = 0;
         const int channel = fcntl(fds[1], F_DUPFD, 3);
-        if (channel < 0) error = errno;
+        // R1/beta6 can leave the copy the close-on-exec mark of a descriptor
+        // that had this number before Summit was started.
+        if (channel < 0 || fcntl(channel, F_SETFD, 0) < 0) {
+            error = errno;
+            if (channel >= 0) close(channel);
+        }
         else {
             char number[16];
             std::snprintf(number, sizeof(number), "%d", channel);

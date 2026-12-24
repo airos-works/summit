@@ -139,6 +139,7 @@ NetworkPreferences::NetworkPreferences(BMessenger owner)
             .Add(fNextDNS)
             .Add(fCustom)
             .Add(fDNSStatus)
+            .Add(Hint("secure-dns-note", "Automatic uses the system's DNS when the provider doesn't answer."))
             .Add(Hint("secure-dns-hint", "Names are looked up over HTTPS. Local names (single words, .local, the hosts "
                 "file) use the system's resolver,"))
             .Add(Hint("secure-dns-hint2", "and a proxy that resolves names gets them instead. A chosen provider has no "

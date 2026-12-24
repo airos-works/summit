@@ -2,6 +2,11 @@
 #include "core/AndroidIntent.h"
 #include "core/ExternalLinks.h"
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <regex>
+#include <set>
 #include <string>
 static int failures = 0;
 #define CHECK(x) do { if (!(x)) { std::fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #x); ++failures; } } while (0)
@@ -17,6 +22,21 @@ int main()
     CHECK(!MayHandOn("mailto:" + std::string(3000, 'x'), 2048));
     // Not a page's address either: it is refused, not loaded.
     CHECK(Is("search-ms:query=x") && !Is("https://a.example/"));
+
+    // Every scheme of Summit's own pages and cards, as the sources have them:
+    // the application acts on it before it looks for another program.
+    std::set<std::string> own;
+    const std::regex pattern("summit-[a-z]+:");
+    for (const char* folder : { "/src/core", "/android/app/src/main/java" })
+        for (const auto& file : std::filesystem::recursive_directory_iterator(std::string(SUMMIT_SOURCE_DIR) + folder)) {
+            if (!file.is_regular_file()) continue;
+            std::ifstream stream(file.path(), std::ios::binary);
+            const std::string text { std::istreambuf_iterator<char>(stream), {} };
+            for (std::sregex_iterator found(text.begin(), text.end(), pattern), end; found != end; ++found) own.insert(found->str());
+        }
+    CHECK(own.contains("summit-otr:") && own.contains("summit-extension:") && own.contains("summit-https:") && own.contains("summit-tor:"));
+    for (const auto& scheme : own) CHECK(Own(scheme + "x?token=1") && !MayHandOn(scheme + "x?token=1"));
+    for (const char* url : { "mailto:a@b.example", "summitapp:x", "https://summit-a.example/", "web+summit-a:x", "" }) CHECK(!Own(url));
 
     summit::Profile profile;
     const std::string site = "https://a.example";

@@ -11,7 +11,7 @@ namespace summit::kde {
 // The Qt shell can run without a desktop icon theme, or with only part of
 // one. Keep the navigation controls legible and at the same optical size.
 enum class NavigationIcon { Back, Forward, Reload, Stop, Star, Saved, Shield, ShieldOff, NewTab, Menu,
-    Download, Tweaks, Vpn, Reader, Tabs };
+    Download, Tweaks, Vpn, Reader, Tabs, Pin, MainWindow };
 
 inline QIcon navigationIcon(NavigationIcon glyph, QColor ink = QApplication::palette().color(QPalette::WindowText))
 {
@@ -100,6 +100,15 @@ inline QIcon navigationIcon(NavigationIcon glyph, QColor ink = QApplication::pal
         break;
     case NavigationIcon::Tabs:
         p.drawPolyline(QPolygonF{{5, 8}, {10, 13}, {15, 8}});
+        break;
+    case NavigationIcon::Pin:
+        line(6, 2, 14, 2);
+        p.drawPolygon(QPolygonF{{7.5, 2}, {12.5, 2}, {12.5, 8}, {15.5, 12}, {4.5, 12}, {7.5, 8}});
+        line(10, 12, 10, 18);
+        break;
+    case NavigationIcon::MainWindow:
+        p.drawRoundedRect(QRectF(2, 3, 16, 14), 2, 2);
+        line(2, 7, 18, 7);
         break;
     }
     p.end();

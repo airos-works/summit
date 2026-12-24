@@ -5,6 +5,7 @@
 #include "core/ExtensionUpdate.h"
 #include "core/ExtensionUpdateCheck.h"
 #include "core/NetworkSettings.h"
+#include "core/OwnRequest.h"
 #include <curl/curl.h>
 #include <nlohmann/json.hpp>
 #include <openssl/evp.h>
@@ -47,55 +48,27 @@ int Progress(void* context, curl_off_t, curl_off_t, curl_off_t, curl_off_t)
 }
 void Get(const std::string& url, Transfer& transfer)
 {
-    static std::once_flag initialized;
-    std::call_once(initialized, [] { curl_global_init(CURL_GLOBAL_DEFAULT); });
-    std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> curl(curl_easy_init(), curl_easy_cleanup);
-    if (!curl) throw std::runtime_error("Could not start the extension download.");
-    auto* handle = curl.get();
-    curl_easy_setopt(handle, CURLOPT_URL, url.c_str());
     // Store downloads and update checks are Summit's own requests (#417).
-    curl_easy_setopt(handle, CURLOPT_USERAGENT, summit::network::kBackgroundUserAgent);
-    curl_easy_setopt(handle, CURLOPT_SSLVERSION, static_cast<long>(CURL_SSLVERSION_TLSv1_2));
-    curl_easy_setopt(handle, CURLOPT_FOLLOWLOCATION, 1L);
-    curl_easy_setopt(handle, CURLOPT_MAXREDIRS, 8L);
-    curl_easy_setopt(handle, CURLOPT_PROTOCOLS_STR, "https");
-    curl_easy_setopt(handle, CURLOPT_REDIR_PROTOCOLS_STR, "https");
-    if (!summit::network::ApplyToUpdateCurl(handle, url))
-        throw std::runtime_error("Waiting for Tor to connect.");
+    auto request = network::OwnRequest::Update(url);
+    auto* handle = request.Handle();
+    if (!handle) throw std::runtime_error("Could not start the extension download.");
+    request.Protocols("https", "https", 8);
+    request.Body(Write, &transfer);
+    request.TimeLimit(std::chrono::seconds(180));
     curl_easy_setopt(handle, CURLOPT_CONNECTTIMEOUT, 15L);
-    curl_easy_setopt(handle, CURLOPT_TIMEOUT, 180L);
     curl_easy_setopt(handle, CURLOPT_LOW_SPEED_LIMIT, 1024L);
     curl_easy_setopt(handle, CURLOPT_LOW_SPEED_TIME, 30L);
-    curl_easy_setopt(handle, CURLOPT_NOSIGNAL, 1L);
     curl_easy_setopt(handle, CURLOPT_FAILONERROR, 1L);
-#ifdef __ANDROID__
-    // Android's trusted roots (libcurl has no default there): the updatable
-    // Conscrypt copy (Android 14 and later), else the system's.
-    curl_easy_setopt(handle, CURLOPT_CAPATH, access("/apex/com.android.conscrypt/cacerts", R_OK) == 0
-        ? "/apex/com.android.conscrypt/cacerts" : "/system/etc/security/cacerts");
-#elif defined(SUMMIT_LINUX_DESKTOP)
-    // Summit for Linux links its own libcurl, built without a bundle path:
-    // the distribution's trusted roots (Debian and Ubuntu, Fedora, openSUSE).
-    for (const char* bundle : {"/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt",
-             "/etc/ssl/ca-bundle.pem", "/etc/ssl/cert.pem"}) {
-        if (access(bundle, R_OK) == 0) {
-            curl_easy_setopt(handle, CURLOPT_CAINFO, bundle);
-            break;
-        }
-    }
-#endif
-    curl_easy_setopt(handle, CURLOPT_WRITEFUNCTION, Write);
-    curl_easy_setopt(handle, CURLOPT_WRITEDATA, &transfer);
     curl_easy_setopt(handle, CURLOPT_XFERINFOFUNCTION, Progress);
     curl_easy_setopt(handle, CURLOPT_XFERINFODATA, &transfer);
     curl_easy_setopt(handle, CURLOPT_NOPROGRESS, 0L);
-    const auto result = curl_easy_perform(handle);
-    long status = 0;
-    curl_easy_getinfo(handle, CURLINFO_RESPONSE_CODE, &status);
+    const auto result = request.Perform();
+    const long status = request.Status();
     transfer.status = status;
     if (transfer.cancelled) throw std::runtime_error("Installation cancelled.");
     if (transfer.tooLarge) throw std::runtime_error("The store response exceeds the extension size limit.");
-    if (result != CURLE_OK) throw std::runtime_error(std::string("The extension could not be downloaded: ") + curl_easy_strerror(result));
+    if (result == CURLE_COULDNT_RESOLVE_PROXY && network::HasUpdateCurlHook()) throw std::runtime_error("Waiting for Tor to connect.");
+    if (result != CURLE_OK) throw std::runtime_error(std::string("The extension could not be downloaded: ") + request.Error());
     if (status != 200 || !transfer.count) throw std::runtime_error("The store did not provide an extension package.");
 }
 struct TemporaryDirectory {

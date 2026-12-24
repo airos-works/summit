@@ -709,7 +709,7 @@ private:
         if (const auto wrong = live.save(next); wrong.empty()) finish(IDOK);
         else {
             SetWindowTextW(item(Problem), wide(wrong).c_str());
-            NotifyWinEvent(EVENT_SYSTEM_ALERT, item(Problem), OBJID_CLIENT, CHILDID_SELF);
+            sayProblem(item(Problem), wide(wrong));
             MessageBeep(MB_ICONWARNING);
         }
     }

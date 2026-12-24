@@ -29,6 +29,8 @@ struct PreferenceRow {
     // Text: commit returns what is wrong, or "".
     std::wstring text, hint;
     std::function<std::wstring(const std::wstring&)> commit;
+    // The window has what was typed as `text`, and what is wrong as `detail`.
+    bool wrong = false;
     // Action, and List's buttons: they get the selected item or -1.
     struct Button {
         std::wstring label;

@@ -14,6 +14,7 @@ import works.airos.summit.core.SummitCore
 
 /** The shared rules and words (ExternalLinksJni.cpp, core/ExternalLinks.h, core/AndroidIntent.h). */
 internal object ExternalLinksNative {
+  @JvmStatic external fun own(url: ByteArray): Boolean
   @JvmStatic external fun link(url: ByteArray): String?
   @JvmStatic external fun decide(request: ByteArray): String
   @JvmStatic external fun allow(scheme: ByteArray, page: ByteArray, allowed: Boolean): Boolean
@@ -40,8 +41,12 @@ class ExternalLinks(private val browser: Browser) {
   /** When a page had its question. One that loads itself again without a key or touch is the same page still. */
   private val asked = HashMap<Tab, Long>()
 
+  /** A button of Summit's own pages and cards, which is no other app's. */
+  fun own(url: String): Boolean = ExternalLinksNative.own(url.encodeToByteArray())
+
   /** A page goes to [url]. True when that is another app's: then no page loads for it. */
   fun handsOn(tab: Tab, url: String, mainFrame: Boolean, gesture: Boolean): Boolean {
+    if (own(url)) return false
     val link = JSONObject(ExternalLinksNative.link(url.encodeToByteArray()) ?: return false)
     // Not from inside the engine's question about the link. A preview has no place for one of Summit's.
     if (tab !== browser.preview) browser.later { handOn(tab, link, mainFrame, gesture) }

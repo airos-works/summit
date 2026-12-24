@@ -14,6 +14,7 @@
 #include "SecretVault.h"
 #include "SharedProfile.h"
 #include "core/ExtensionPrivacy.h"
+#include "core/HttpSignIn.h"
 #include "core/Profile.h"
 #include <MessageRunner.h>
 #include <Roster.h>
@@ -43,6 +44,14 @@ template<typename Request> std::string AuthenticationSpace(const Request& reques
 {
     return std::string(request.proxy ? "proxy " : "") + request.host + ":" + std::to_string(request.port) + " "
         + request.scheme + " " + request.realm;
+}
+
+// A proxy's saved account goes out once, not with every picture of a page
+// (#882, core/HttpSignIn.h): for all windows.
+httpsignin::ProxySignIns gProxySignIns;
+template<typename Request> std::string ProxySpace(const Request& request, bool unrecorded)
+{
+    return (unrecorded ? "private " : "") + AuthenticationSpace(request);
 }
 
 // How long the key store may take before the sheet is shown without it.
@@ -105,6 +114,20 @@ void BrowserWindow::AuthenticationRequested(const BMessage& message)
     std::fprintf(stderr, "Summit: %s asks for a name and password (%s, realm \"%s\", %d refused)\n",
         LogAddress(DisplayHost(request), Unrecorded(tab)).c_str(), request.scheme.c_str(), LogAddress(request.realm, Unrecorded(tab)).c_str(),
         static_cast<int>(request.failures));
+    if (request.proxy) {
+        const auto space = ProxySpace(request, Unrecorded(tab));
+        if (gProxySignIns.Cancelled(space, SignInPage(tab->id))) {
+            BWebKitView::AnswerAuthentication(identifier, nullptr, nullptr);
+            return;
+        }
+        if (request.failures) gProxySignIns.Next(space, SignInPage(tab->id), request.failures, false, 0);
+        // Typed a moment ago for another request: no need of the key store.
+        if (gProxySignIns.TypedAccount(space)) {
+            fAuthentications.push_back(std::move(request));
+            ProxyAuthentication(identifier);
+            return;
+        }
+    }
     // Private windows neither fill in nor save passwords. The key store may
     // wait for the user (to allow Summit, or unlock the keyring): it is asked
     // on a thread of its own, never the window's.
@@ -166,6 +189,10 @@ void BrowserWindow::AuthenticationAccounts(const BMessage& message)
     const char* password = nullptr;
     for (int32 i = 0; message.FindString("user", i, &user) == B_OK && message.FindString("password", i, &password) == B_OK; ++i)
         found->accounts.emplace_back(user, password);
+    if (found->proxy) {
+        ProxyAuthentication(identifier);
+        return;
+    }
     // One saved account signs in by itself, the first time only: one the
     // server refused is asked about. Not while the sheet asks for the same
     // server: its answer is this one's too.
@@ -189,12 +216,54 @@ void BrowserWindow::AuthenticationAccounts(const BMessage& message)
     ShowAuthenticationPrompt();
 }
 
+// A proxy's request once its saved accounts are known (httpsignin::ProxySignIns).
+void BrowserWindow::ProxyAuthentication(uint64 identifier)
+{
+    auto found = std::find_if(fAuthentications.begin(), fAuthentications.end(),
+        [&](const AuthenticationRequest& request) { return request.identifier == identifier; });
+    if (found == fAuthentications.end() || fAuthenticationShown == identifier) return;
+    using Step = httpsignin::ProxySignIns::Step;
+    const auto space = AuthenticationSpace(*found);
+    const auto proxy = ProxySpace(*found, Unrecorded(FindTabByID(found->tab)));
+    if (const auto typed = gProxySignIns.TypedAccount(proxy)) found->accounts = { { typed->user, typed->password } };
+    const auto step = gProxySignIns.Next(proxy, SignInPage(found->tab),
+        found->failures, found->accounts.size() == 1, system_time() / 1000);
+    found->waiting = step == Step::Wait;
+    if (step == Step::Wait) {
+        BMessage look(kAuthenticationWaits);
+        look.AddUInt64("identifier", identifier);
+        BMessageRunner::StartSending(BMessenger(this), &look, httpsignin::ProxySignIns::kLook * 1000, 1);
+        return;
+    }
+    if (step == Step::Try) {
+        const auto [user, password] = found->accounts.front();
+        fAuthenticationUsers[space] = user;
+        std::fprintf(stderr, "Summit: signing in to the proxy with the saved account\n");
+        BWebKitView::AnswerAuthentication(identifier, user.c_str(), password.c_str(), B_WEBKIT_CREDENTIAL_FOR_SESSION);
+    } else if (step == Step::Leave)
+        BWebKitView::AnswerAuthentication(identifier, nullptr, nullptr);
+    if (step != Step::Ask) {
+        fAuthentications.erase(found);
+        return;
+    }
+    if (found->user.empty() && !found->accounts.empty()) found->user = found->accounts.front().first;
+    ShowAuthenticationPrompt();
+}
+
+// Cancel holds until the tab loads anew.
+void BrowserWindow::ForgetProxyCancel(int64 tab) { gProxySignIns.PageGone(SignInPage(tab)); }
+
+std::string BrowserWindow::SignInPage(int64 tab) const
+{
+    return std::to_string(reinterpret_cast<uintptr_t>(this)) + "." + std::to_string(tab);
+}
+
 void BrowserWindow::ShowAuthenticationPrompt()
 {
     if (fAuthenticationPrompt.IsValid()) return;
     fAuthenticationShown = 0;
     auto found = std::find_if(fAuthentications.begin(), fAuthentications.end(),
-        [&](const AuthenticationRequest& request) { return request.tab == fSelected && !request.lookingUp; });
+        [&](const AuthenticationRequest& request) { return request.tab == fSelected && !request.lookingUp && !request.waiting; });
     if (found == fAuthentications.end()) return;
     AuthenticationPrompt::Fields fields;
     fields.identifier = found->identifier;
@@ -203,7 +272,8 @@ void BrowserWindow::ShowAuthenticationPrompt()
     fields.proxy = found->proxy;
     fields.secure = found->secure;
     fields.basic = found->scheme == "basic";
-    fields.failed = found->failures > 0;
+    fields.failed = found->failures > 0
+        || (found->proxy && gProxySignIns.Refused(ProxySpace(*found, Unrecorded(FindTabByID(found->tab)))));
     fields.canRemember = !Unrecorded(FindTabByID(found->tab)) && !found->origin.empty();
     fields.remember = fields.canRemember && fShared->Read([&](const Profile& profile) {
         return SavePasswordsInForce(profile, Unrecorded(FindTabByID(found->tab))) && !profile.passwordNever.contains(found->origin);
@@ -244,6 +314,13 @@ void BrowserWindow::AuthenticationAnswered(const BMessage& message)
     const bool cancel = message.GetBool("cancel", false);
     const std::string user = message.GetString("user", "");
     const std::string password = message.GetString("password", "");
+    if (answered.proxy) {
+        const bool unrecorded = Unrecorded(FindTabByID(answered.tab));
+        const auto proxy = ProxySpace(answered, unrecorded);
+        if (cancel) gProxySignIns.Cancel(proxy, SignInPage(answered.tab));
+        else gProxySignIns.Typed(proxy, SignInPage(answered.tab),
+            unrecorded ? std::nullopt : std::optional(httpsignin::ProxySignIns::Account { user, password }));
+    }
     // The others waiting for the same server and realm get the same answer;
     // Cancel shows the server's own page, as other browsers do.
     std::erase_if(fAuthentications, [&](const AuthenticationRequest& request) {
@@ -267,6 +344,7 @@ void BrowserWindow::AuthenticationAnswered(const BMessage& message)
 
 void BrowserWindow::DropTabAuthentications(int64 tab)
 {
+    ForgetProxyCancel(tab);
     std::erase_if(fAuthentications, [&](const AuthenticationRequest& request) {
         if (request.tab != tab) return false;
         if (request.identifier == fAuthenticationShown && fAuthenticationPrompt.IsValid()) {

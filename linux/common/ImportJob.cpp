@@ -113,6 +113,8 @@ void ImportJob::read()
         if (fBookmarks->ok)
             fBookmarks->read.source = fSource.browser;
     }
+    if (!fCancelled)
+        fEngine = ReadSearchEngine(fSource);
     const uint32_t kinds = fKinds & (importing::Passwords | importing::Cookies | importing::OpenTabs);
     if (!kinds || fCancelled)
         return;
@@ -220,6 +222,12 @@ void ImportJob::store()
         NoteMissing(fSource, fKinds, *fImported, fReport.notes);
     // Wipes its passwords and cookies.
     fImported.reset();
+    if (!fEngine.note.empty())
+        fReport.notes.push_back(fEngine.note);
+    if (fEngine.engine && !UsesSearchEngine(Browser::shared().profile(), *fEngine.engine)) {
+        fReport.engine = fEngine.engine;
+        fReport.engineText = fSource.browser + " searches with " + fEngine.engine->name + ", Summit with " + summit::CurrentSearchEngine().name + ".";
+    }
     step();
 }
 
@@ -313,6 +321,15 @@ void ImportJob::openWindows()
     }
     if (opened)
         fReport.done.push_back("Opened " + importing::CountText(opened, "tab", "tabs") + " in " + importing::CountText(windows, "new window", "new windows") + ". Each loads when you go to it.");
+}
+
+std::string ImportJob::useEngine(const summit::importing::FoundEngine& engine)
+{
+    auto& browser = Browser::shared();
+    if (auto wrong = importing::UseSearchEngine(browser.profile(), engine); !wrong.empty())
+        return wrong;
+    browser.saveSoon();
+    return "Summit searches with " + engine.name + " now. Private windows keep their search engine.";
 }
 
 void ImportJob::step()

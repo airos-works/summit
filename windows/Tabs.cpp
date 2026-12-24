@@ -407,7 +407,12 @@ void Window::pin(Tab& target, bool on)
 void Window::editPin(Tab& target)
 {
     auto name = target.pinTitle.empty() ? label(target) : wide(target.pinTitle);
-    auto answer = askForm(hwnd, L"Edit pin", { { L"Name", name, L"The page’s title", kMaxTabName }, { L"Address", wide(target.pinTarget) } }, L"Save");
+    auto answer = askForm(hwnd, L"Edit pin", { { L"Name", name, L"The page’s title", kMaxTabName }, { L"Address", wide(target.pinTarget) } }, L"Save", {}, nullptr,
+        [target = wide(target.pinTarget)](const std::vector<std::wstring>& values) -> FormProblem {
+            if (values[1] == target) return {};
+            const auto address = ResolveAddress(utf8(values[1]));
+            return { 1, address.error.empty() && !address.search && !address.url.empty() ? L"" : L"Enter an address, such as https://example.com." };
+        });
     if (!answer) return;
     changing("Edit pin");
     auto typed = CleanTabName(utf8((*answer)[0]));

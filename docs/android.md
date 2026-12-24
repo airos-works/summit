@@ -873,7 +873,9 @@ profile format matches the compiler's.
   proxy, `ConnectivityManager.getDefaultProxy`, followed when it changes; a
   PAC address is not), none, or manual HTTP/HTTPS/SOCKS 5 with exceptions
   (the profile's `network.proxy`, as Linux's Preferences). An extension's
-  `proxy.settings` takes precedence; Tor tabs keep Tor.
+  `proxy.settings` takes precedence; where it names no proxy that can be followed,
+  the tabs keep the one of Settings. Tor tabs keep Tor.
+  Every session uses the network settings.
 - **Secure DNS** (#484): Settings › Network › Secure DNS: Off, Automatic (DNS over
   HTTPS when the network's name server is a provider Summit knows, its
   servers from `ConnectivityManager`, followed when the network changes),
@@ -1771,6 +1773,9 @@ Done:
       that MediaCodec decodes through a converter of its own
       (`GStreamerVideoFrameConverter.cpp`, #763). Each of the last eight
       videos keeps its running pipeline until it is unused for a while.
+      When a video ends, its decoder closes and takes its last picture with
+      it, so the page and the canvas get a copy in a texture of the player's
+      own first (`keepLastPicture()`, #876).
 - [x] WebTransport over HTTP/3, air/OS's implementation
       (`NetworkProcess/webtransport/haiku`, `USE(SUMMIT_WEBTRANSPORT)`):
       ngtcp2 on OpenSSL 3.5's QUIC TLS interface and nghttp3, built by

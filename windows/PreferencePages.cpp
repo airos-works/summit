@@ -164,20 +164,19 @@ void layoutWindows(Application& app)
 void editEngine(Application& app, CustomEngine engine, HWND over)
 {
     const bool added = engine.id.empty();
-    std::wstring wrong;
-    for (;;) {
-        auto values = askForm(over ? over : owner(), added ? L"Add search engine" : L"Edit search engine", {
-            { L"Name", wide(engine.name), L"Wikipedia" },
-            { L"Keyword (typed before the text to search for)", wide(engine.keyword), L"w" },
-            { L"Address, with %s where the text goes", wide(engine.address), L"https://en.wikipedia.org/w/index.php?search=%s" } }, added ? L"Add" : L"Save", wrong);
-        if (!values) return;
-        engine.name = utf8((*values)[0]);
-        engine.keyword = utf8((*values)[1]);
-        engine.address = utf8((*values)[2]);
-        const auto reason = app.profile.SaveCustomEngine(engine);
-        if (reason.empty()) break;
-        wrong = wide(reason);
-    }
+    const auto saved = askForm(over ? over : owner(), added ? L"Add search engine" : L"Edit search engine", {
+        { L"Name", wide(engine.name), L"Wikipedia" },
+        { L"Keyword (typed before the text to search for)", wide(engine.keyword), L"w" },
+        { L"Address, with %s where the text goes", wide(engine.address), L"https://en.wikipedia.org/w/index.php?search=%s" } }, added ? L"Add" : L"Save", {}, nullptr,
+        [&](const std::vector<std::wstring>& values) -> FormProblem {
+            engine.name = utf8(values[0]);
+            engine.keyword = utf8(values[1]);
+            engine.address = utf8(values[2]);
+            const auto reason = app.profile.SaveCustomEngine(engine);
+            if (reason.empty()) return {};
+            return { DisplayText(engine.name, kMaxEngineName).empty() ? size_t(0) : reason.find("keyword") != reason.npos ? 1 : 2, wide(reason) };
+        });
+    if (!saved) return;
     app.schedule();
     refreshPreferences();
 }
@@ -239,15 +238,13 @@ void linkRows(Application& app, std::vector<Row>& rows)
     rows.push_back(list("link-rewrites-list", L"Sites to replace", L"Another site opens instead, with the rest of the address.", sites, {
         { L"Add…", [&app](int) {
             routing::HostRewrite rewrite;
-            for (std::wstring wrong;;) {
-                const auto values = askForm(owner(), L"Add Site to Replace", { { L"Instead of", wide(rewrite.from), L"www.example.com" }, { L"Open", wide(rewrite.to), L"old.example.com" } }, L"Add", wrong);
-                if (!values) return;
-                rewrite = routing::Cleaned(routing::HostRewrite { true, utf8((*values)[0]), utf8((*values)[1]) });
-                auto problem = routing::Problem(rewrite);
-                if (problem.empty() && app.profile.linkRouting.rewrites.size() >= routing::kMaxRewrites) problem = "There can be 100 sites.";
-                if (problem.empty()) break;
-                wrong = wide(problem);
-            }
+            if (!askForm(owner(), L"Add Site to Replace", { { L"Instead of", {}, L"www.example.com" }, { L"Open", {}, L"old.example.com" } }, L"Add", {}, nullptr,
+                    [&](const std::vector<std::wstring>& values) -> FormProblem {
+                        rewrite = routing::Cleaned(routing::HostRewrite { true, utf8(values[0]), utf8(values[1]) });
+                        if (const auto problem = routing::Problem(rewrite); !problem.empty())
+                            return { routing::Problem(routing::HostRewrite { true, rewrite.from, "a.example" }).empty() ? size_t(1) : 0, wide(problem) };
+                        return { 0, app.profile.linkRouting.rewrites.size() >= routing::kMaxRewrites ? L"There can be 100 sites." : L"" };
+                    })) return;
             app.profile.linkRouting.rewrites.push_back(std::move(rewrite));
             app.schedule();
         } },
@@ -460,6 +457,17 @@ PreferencePage browsing(Application& app)
     return page;
 }
 
+// A site's name for a list, or "" when cancelled.
+std::string askSite(const wchar_t* title)
+{
+    std::string site;
+    askForm(owner(), title, { { L"Site", L"", L"example.com" } }, L"Add", {}, nullptr, [&](const std::vector<std::wstring>& values) -> FormProblem {
+        site = CrossSiteCookieSite(utf8(values.front()));
+        return { 0, site.empty() ? L"Enter a site’s name, such as example.com." : L"" };
+    });
+    return site;
+}
+
 PreferencePage privacy(Application& app)
 {
     auto& profile = app.profile;
@@ -473,11 +481,7 @@ PreferencePage privacy(Application& app)
     for (const auto& site : sites) items.push_back(wide(site));
     rows.push_back(list("blocker-sites-off", L"Do not block on these sites", L"A site includes its subdomains.", items, {
         { L"Add…", [&app](int) {
-            auto values = askForm(owner(), L"Do not block on a site", { { L"Site", L"", L"example.com" } }, L"Add");
-            if (!values) return;
-            const auto site = CrossSiteCookieSite(utf8(values->front()));
-            if (site.empty()) MessageBoxW(owner(), L"Enter a site’s name, such as example.com.", L"Preferences", MB_ICONWARNING);
-            else app.setBlockerOff(site, true);
+            if (const auto site = askSite(L"Do not block on a site"); !site.empty()) app.setBlockerOff(site, true);
         } },
         { L"Remove", [&app, sites](int item) { app.setBlockerOff(sites[size_t(item)], false); }, true } }));
     rows.back().words = L"allow ads, blocking exceptions, whitelist, ad blocker off";
@@ -488,11 +492,8 @@ PreferencePage privacy(Application& app)
     for (const auto& site : cookieSites) items.push_back(wide(site));
     rows.push_back(list("cross-site-cookie-site", L"Sites allowed cross-site cookies", L"For sites that do not work otherwise: what their pages embed keeps its cookies.", items, {
         { L"Add…", [&app](int) {
-            auto values = askForm(owner(), L"Allow cross-site cookies on a site", { { L"Site", L"", L"example.com" } }, L"Add");
-            if (!values) return;
-            const auto site = CrossSiteCookieSite(utf8(values->front()));
-            if (site.empty()) MessageBoxW(owner(), L"Enter a site’s name, such as example.com.", L"Preferences", MB_ICONWARNING);
-            else if (app.profile.crossSiteCookieSites.insert(site).second) {
+            const auto site = askSite(L"Allow cross-site cookies on a site");
+            if (!site.empty() && app.profile.crossSiteCookieSites.insert(site).second) {
                 app.applyTracking();
                 app.schedule();
             }
@@ -518,7 +519,8 @@ PreferencePage network(Application& app)
     PreferencePage page { "network", L"Network", L"\uE839" };
     auto& rows = page.rows;
     rows.push_back(names(app, "proxy-manual", L"Proxy", proxy.mode, { { "system", L"Windows’ proxy" }, { "none", L"No proxy" }, { "manual", L"This server" } },
-        L"For pages, sync, updates, filter lists and language files. Tor windows always use Tor.", &Application::applyProxy));
+        app.proxyApplied.mode == "pac" ? L"Windows uses a proxy script, which Summit can’t follow: nothing loads until you choose “No proxy” or a server. Tor windows always use Tor."
+            : L"For pages, sync, updates, filter lists and language files. Tor windows always use Tor.", &Application::applyProxy));
     const auto server = !proxy.socks.empty() ? "socks5://" + proxy.socks : !proxy.https.empty() ? proxy.https : proxy.http;
     rows.push_back(text("proxy-server", L"Proxy server", server, L"proxy.example:8080", [&app](const std::wstring& typed) -> std::wstring {
         auto value = Trim(utf8(typed));
@@ -1002,18 +1004,20 @@ std::string internetSetting(const wchar_t* name)
 }
 
 // The person's proxy, or Windows' when they follow that. The engine by itself
-// knows only the environment's; a set-up script (PAC) is not followed, and
-// named beside the mode "system".
+// knows only the environment's. A set-up script (PAC) cannot be followed yet
+// (#879): mode "pac", with which nothing goes out until the person chooses.
 network::ProxySettings Application::proxyInForce() const
 {
     auto chosen = profile.network.proxy;
+    // "This server" without one yet: still Windows'.
+    if (chosen.mode == "manual" && !chosen.Manual()) chosen.mode = "system";
     if (chosen.mode != "system") return chosen;
-    chosen.pacURL = internetSetting(L"AutoConfigURL");
     DWORD on = 0, size = sizeof(on);
-    if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings", L"ProxyEnable", RRF_RT_REG_DWORD, nullptr, &on, &size) || !on)
-        return chosen;
-    auto proxy = network::ProxyFromWindows(internetSetting(L"ProxyServer"), internetSetting(L"ProxyOverride"));
-    return proxy.Manual() ? proxy : chosen;
+    if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings", L"ProxyEnable", RRF_RT_REG_DWORD, nullptr, &on, &size)) on = 0;
+    if (on)
+        if (auto proxy = network::ProxyFromWindows(internetSetting(L"ProxyServer"), internetSetting(L"ProxyOverride")); proxy.Manual()) return proxy;
+    if (chosen.pacURL = internetSetting(L"AutoConfigURL"); !chosen.pacURL.empty()) chosen.mode = "pac";
+    return chosen;
 }
 
 // Before anything can send: Summit's own downloads, and sync's helper. Where
@@ -1036,12 +1040,7 @@ void Application::takeProxy()
     });
     sync::SetHelperNetworkSource([](const std::vector<std::string>& hosts) -> std::optional<sync::HelperNetwork> {
         std::lock_guard lock(ownProxyLock);
-        if (ownProxy.mode == "system") {
-            if (ownProxy.pacURL.empty()) return std::nullopt;
-            sync::HelperNetwork network;
-            network.refuse = "Windows uses a proxy script, which sync can’t follow. Choose a proxy server in Preferences › Network.";
-            return network;
-        }
+        if (ownProxy.mode == "system") return std::nullopt;
         return network::HelperNetworkFor(ownProxy, {}, hosts);
     });
 }
@@ -1049,6 +1048,25 @@ void Application::takeProxy()
 void Application::checkProxy()
 {
     if (proxyInForce() != proxyApplied) applyProxy();
+}
+
+// The notice of a script in Windows' settings, and its buttons (#879).
+std::optional<TranslationNotice> Application::scriptNotice() const
+{
+    if (proxyApplied.mode != "pac") return std::nullopt;
+    return TranslationNotice { "Windows uses a proxy script, which Summit can’t follow. Nothing loads until you choose.",
+        { { "Go on without a proxy", "proxy-none" }, { "Network settings…", "proxy-settings" } } };
+}
+
+void Application::scriptCommand(Window& window, const std::string& command)
+{
+    if (command == "proxy-settings") return showPreferences("network", "proxy-manual");
+    if (command != "proxy-none") return;
+    profile.network.proxy.mode = "none";
+    applyProxy();
+    schedule();
+    refreshPreferences();
+    if (window.tab() && window.tab()->failed) window.command(Reload);
 }
 
 // Third-party cookies (#758), as air/OS: blocked unless the person allowed the
@@ -1073,7 +1091,13 @@ void Application::applyTracking()
 void Application::applyProxy()
 {
     applyPreferences(); // a proxy keeps WebRTC to relays
+    const bool script = proxyApplied.mode == "pac";
     takeProxy();
+    if (script != (proxyApplied.mode == "pac")) {
+        for (const auto& window : windows)
+            if (auto* shown = window->tab()) window->translationChanged(*shown);
+        refreshPreferences();
+    }
     const auto& proxy = proxyApplied;
     // The engine has one for http and https.
     auto route = network::RouteFor(proxy, {}, "https:");

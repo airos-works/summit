@@ -1,8 +1,11 @@
 #include "AppNetwork.h"
 
+#include "DesktopProxy.h"
 #include "core/Address.h"
+#include "core/RequestRoute.h"
 
-#include <curl/curl.h>
+#include <fstream>
+#include <sstream>
 
 namespace summit::desktop {
 
@@ -10,7 +13,7 @@ ProxyChoice ProxyChoice::Of(const summit::network::ProxySettings& proxy)
 {
     ProxyChoice choice;
     if (proxy.mode != "none" && !(proxy.mode == "manual" && proxy.Manual()))
-        return choice;
+        return Desktop();
     if (proxy.mode == "none") {
         choice.mode = Mode::None;
         return choice;
@@ -35,6 +38,35 @@ ProxyChoice ProxyChoice::Of(const summit::network::ProxySettings& proxy)
         choice.schemes.emplace_back("http", scheme + proxy.http);
     if (!proxy.https.empty())
         choice.schemes.emplace_back("https", scheme + proxy.https);
+    return choice;
+}
+
+ProxyChoice ProxyChoice::Desktop()
+{
+    std::vector<std::string> texts;
+    for (const auto& path : KdeProxyFiles()) {
+        std::ifstream file(path);
+        std::ostringstream text;
+        if (file)
+            text << file.rdbuf();
+        texts.push_back(text.str());
+    }
+    const auto proxy = KdeProxy(texts, [](const std::string& name) {
+        const char* value = g_getenv(name.c_str());
+        return std::string(value ? value : "");
+    });
+    ProxyChoice choice;
+    if (!proxy)
+        return choice;
+    if (proxy->unusable)
+        return Paused();
+    choice.mode = Mode::Custom;
+    choice.fallback = proxy->socks;
+    choice.ignore = proxy->ignore;
+    if (!proxy->http.empty())
+        choice.schemes.emplace_back("http", proxy->http);
+    if (!proxy->https.empty())
+        choice.schemes.emplace_back("https", proxy->https);
     return choice;
 }
 
@@ -68,8 +100,54 @@ void GiveProxy(WebKitNetworkSession* session, const ProxyChoice& choice)
     webkit_network_proxy_settings_free(settings);
 }
 
-RequestRoute::RequestRoute(const ProxyChoice& choice, summit::network::ResolvedDNS dns)
+std::string ProxySignInKey(const std::string& host, unsigned port)
+{
+    g_autofree char* lower = g_ascii_strdown(host.c_str(), -1);
+    std::string name = lower;
+    if (name.size() > 1 && name.front() == '[' && name.back() == ']')
+        name = name.substr(1, name.size() - 2);
+    return name + ":" + std::to_string(port);
+}
+
+bool ProxyPlace(const std::string& proxy, std::string& host, unsigned& port)
+{
+    g_autoptr(GUri) uri = proxy.empty() ? nullptr : g_uri_parse(proxy.c_str(), G_URI_FLAGS_NONE, nullptr);
+    if (!uri || !g_uri_get_host(uri))
+        return false;
+    host = g_uri_get_host(uri);
+    port = g_uri_get_port(uri) > 0 ? g_uri_get_port(uri) : 0;
+    return true;
+}
+
+static constexpr const char* kSignIns = "summit-proxy-sign-ins";
+
+void KeepProxySignIn(WebKitNetworkSession* session, const std::string& host, unsigned port, ProxySignIn signIn)
+{
+    auto* kept = static_cast<ProxySignIns*>(g_object_get_data(G_OBJECT(session), kSignIns));
+    if (!kept) {
+        kept = new ProxySignIns;
+        g_object_set_data_full(G_OBJECT(session), kSignIns, kept, [](gpointer data) { delete static_cast<ProxySignIns*>(data); });
+    }
+    (*kept)[ProxySignInKey(host, port)] = std::move(signIn);
+}
+
+void ForgetProxySignIns(WebKitNetworkSession* session)
+{
+    if (session)
+        g_object_set_data(G_OBJECT(session), kSignIns, nullptr);
+}
+
+const ProxySignIns& ProxySignInsOf(WebKitNetworkSession* session)
+{
+    static const ProxySignIns none;
+    auto* kept = session ? static_cast<const ProxySignIns*>(g_object_get_data(G_OBJECT(session), kSignIns)) : nullptr;
+    return kept ? *kept : none;
+}
+
+RequestRoute::RequestRoute(const ProxyChoice& choice, summit::network::ResolvedDNS dns, ProxySignIns signIns)
     : fDNS(std::move(dns))
+    , fSignIns(std::move(signIns))
+    , fIgnore(choice.ignore)
 {
     // As WebKit's SoupNetworkSession::setProxySettings makes them.
     if (choice.mode == ProxyChoice::Mode::System) {
@@ -85,26 +163,112 @@ RequestRoute::RequestRoute(const ProxyChoice& choice, summit::network::ResolvedD
         g_simple_proxy_resolver_set_uri_proxy(G_SIMPLE_PROXY_RESOLVER(fResolver.get()), scheme.c_str(), address.c_str());
 }
 
-bool RequestRoute::apply(void* curl, const std::string& url)
+std::optional<std::string> RequestRoute::proxy(const std::string& url) const
 {
-    fThroughProxy = false;
     if (!fResolver)
-        return false;
+        return std::nullopt;
     // The first answer only: "direct://" further down a list is for a proxy
     // that fails, and these requests fail with it.
     g_autoptr(GError) error = nullptr;
     g_auto(GStrv) proxies = g_proxy_resolver_lookup(fResolver.get(), url.c_str(), nullptr, &error);
-    const auto proxy = summit::network::CurlProxy(proxies && proxies[0] ? proxies[0] : "");
-    if (!proxy)
-        return false;
+    return summit::network::CurlProxy(proxies && proxies[0] ? proxies[0] : "");
+}
+
+const ProxySignIn* RequestRoute::signIn(const std::string& proxy) const
+{
+    if (fSignIns.empty() || proxy.empty())
+        return nullptr;
+    std::string host;
+    unsigned port = 0;
+    if (!ProxyPlace(proxy, host, port))
+        return nullptr;
+    const auto found = fSignIns.find(ProxySignInKey(host, port));
+    return found == fSignIns.end() ? nullptr : &found->second;
+}
+
+summit::network::RequestWay RequestRoute::way() const
+{
+    return [route = *this, addresses = std::shared_ptr<curl_slist>()](CURL* curl, const std::string& url, bool& proxied) mutable {
+        return route.apply(curl, url, proxied, addresses);
+    };
+}
+
+summit::sync::HelperNetwork RequestRoute::helperNetwork(const std::vector<std::string>& hosts) const
+{
+    summit::sync::HelperNetwork refused;
+    refused.refuse = "Sync can’t follow the proxy setting. Choose another proxy to sync.";
+    // Also for a host that no exception names: a storage can answer with more
+    // hosts than it is known to have.
+    const auto general = proxy("https://www.example.com/");
+    if (!general)
+        return refused;
+    std::string chosen;
+    std::vector<std::string> direct = fIgnore;
+    for (const auto& host : hosts) {
+        const auto used = proxy("https://" + (host.find(':') != std::string::npos ? "[" + host + "]" : host) + "/");
+        if (!used || (!used->empty() && !chosen.empty() && *used != chosen))
+            return refused;
+        if (used->empty())
+            direct.push_back(host);
+        else
+            chosen = *used;
+    }
+    if (chosen.empty())
+        chosen = *general;
+    // In the words of Preferences' setting, which the shared rules read.
+    summit::network::ProxySettings settings;
+    settings.mode = "none";
+    settings.bypass.clear();
+    std::string userinfo;
+    if (!chosen.empty()) {
+        settings.mode = "manual";
+        const auto slashes = chosen.find("://");
+        const std::string scheme = chosen.substr(0, slashes);
+        std::string server = chosen.substr(slashes + 3);
+        if (const auto at = server.rfind('@'); at != std::string::npos) {
+            userinfo = server.substr(0, at);
+            server.erase(0, at + 1);
+        }
+        if (scheme == "http" || scheme == "https") {
+            settings.https = server;
+            settings.tls = scheme == "https";
+        } else {
+            settings.socks = server;
+            settings.socksResolves = scheme == "socks5h";
+        }
+        for (const auto& entry : direct)
+            settings.bypass += (settings.bypass.empty() ? "" : ",") + entry;
+    }
+    auto network = summit::network::HelperNetworkFor(settings, fDNS, hosts);
+    if (const auto* known = signIn(chosen)) {
+        network.proxyUser = known->user;
+        network.proxyPassword = known->password;
+    } else if (!userinfo.empty()) {
+        const auto colon = userinfo.find(':');
+        const auto text = [](const std::string& part) {
+            g_autofree char* plain = g_uri_unescape_string(part.c_str(), nullptr);
+            return std::string(plain ? plain : part.c_str());
+        };
+        network.proxyUser = text(userinfo.substr(0, colon));
+        if (colon != std::string::npos)
+            network.proxyPassword = text(userinfo.substr(colon + 1));
+    }
+    return network;
+}
+
+bool RequestRoute::apply(CURL* curl, const std::string& url, bool& proxied, std::shared_ptr<curl_slist>& addresses) const
+{
+    const auto chosen = proxy(url);
     // Set in every case, so that libcurl takes none from the environment.
-    if (curl_easy_setopt(curl, CURLOPT_PROXY, proxy->c_str()) != CURLE_OK || curl_easy_setopt(curl, CURLOPT_NOPROXY, "") != CURLE_OK)
+    if (!chosen || curl_easy_setopt(curl, CURLOPT_PROXY, chosen->c_str()) != CURLE_OK || curl_easy_setopt(curl, CURLOPT_NOPROXY, "") != CURLE_OK)
         return false;
-    fThroughProxy = !proxy->empty();
-    curl_easy_setopt(curl, CURLOPT_DOH_URL, nullptr);
-    curl_easy_setopt(curl, CURLOPT_RESOLVE, nullptr);
-    fAddresses.reset();
-    if (fThroughProxy || fDNS.mode == "system" || fDNS.url.empty())
+    proxied = !chosen->empty();
+    if (const auto* known = signIn(*chosen)) {
+        curl_easy_setopt(curl, CURLOPT_PROXYUSERNAME, known->user.c_str());
+        curl_easy_setopt(curl, CURLOPT_PROXYPASSWORD, known->password.c_str());
+        curl_easy_setopt(curl, CURLOPT_PROXYAUTH, static_cast<long>(CURLAUTH_ANY));
+    }
+    if (proxied || fDNS.mode == "system" || fDNS.url.empty())
         return true;
     // Secure DNS as the pages have it, but without automatic mode's fallback
     // to the system's resolver.
@@ -112,8 +276,8 @@ bool RequestRoute::apply(void* curl, const std::string& url)
         return false;
     if (const auto entry = summit::network::CurlResolveEntry(fDNS); !entry.empty()) {
         // The provider's own name from its known addresses.
-        fAddresses.reset(curl_slist_append(nullptr, entry.c_str()), curl_slist_free_all);
-        curl_easy_setopt(curl, CURLOPT_RESOLVE, fAddresses.get());
+        addresses.reset(curl_slist_append(nullptr, entry.c_str()), curl_slist_free_all);
+        curl_easy_setopt(curl, CURLOPT_RESOLVE, addresses.get());
     }
     return true;
 }

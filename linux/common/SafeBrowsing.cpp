@@ -110,6 +110,16 @@ Threat SafeBrowsing::check(std::string_view url) const
 {
     if (!fEnabled || fStopping)
         return Threat::None;
+    // The first pages of a start: the lists on disk are still being read. A
+    // page is not contacted before they were asked, within reason.
+    if (!fRead) {
+        const auto since = std::chrono::steady_clock::now();
+        std::unique_lock lock(fReadMutex);
+        const bool read = fReadDone.wait_for(lock, std::chrono::milliseconds(500), [this] { return fRead || !fThread.joinable(); });
+        const auto waited = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - since).count();
+        if (!read || waited >= 20)
+            g_message("Summit: safe browsing: a page waited %lld ms for the lists%s", static_cast<long long>(waited), read ? "" : ", which are not read yet");
+    }
     return fDatabase.Check(url);
 }
 
@@ -217,6 +227,11 @@ void SafeBrowsing::run()
         if (auto list = summit::safebrowsing::HashList::Load(safebrowsing::ListPath(fDirectory, feed), error))
             fDatabase.SetList(feed.list, std::move(*list));
     }
+    {
+        std::lock_guard ready(fReadMutex);
+        fRead = true;
+    }
+    fReadDone.notify_all();
     const bool complete = std::all_of(fFeeds.begin(), fFeeds.end(), [this](const Feed& feed) {
         return fDatabase.Count(feed.list) != 0;
     });

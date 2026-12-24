@@ -45,8 +45,18 @@ struct FormField {
     // A password; and the field to start in, when it is not the first.
     bool secret = false, start = false;
 };
+// What is wrong with an entry, and in which field; no text: nothing.
+struct FormProblem {
+    size_t field = 0;
+    std::wstring text;
+};
+// `check` looks at the values before the dialog closes. What it finds wrong is
+// shown under the field, spoken, and the dialog stays with what was typed.
 std::optional<std::vector<std::wstring>> askForm(HWND owner, const std::wstring& title, const std::vector<FormField>&,
-    const std::wstring& accept = L"OK", const std::wstring& text = {}, HWND* shown = nullptr);
+    const std::wstring& accept = L"OK", const std::wstring& text = {}, HWND* shown = nullptr,
+    std::function<FormProblem(const std::vector<std::wstring>&)> check = {});
+// Has a screen reader say a sentence that appeared beside a field (#839).
+void sayProblem(HWND control, const std::wstring& text);
 // A question with a button that goes on, Cancel (the default) and,
 // when `option` is not null, a check box ("Don’t ask again").
 // `guarded`: a key or click meant for the page does not accept it, for half a
