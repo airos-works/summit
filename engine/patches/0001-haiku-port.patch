@@ -135525,7 +135525,7 @@ index 0000000000000000000000000000000000000000..71c814f769e44e6d35dade5c478e44fc
 +
 +#endif // PLATFORM(HAIKU) && USE(SUMMIT)
 diff --git a/Source/WebCore/platform/network/curl/CurlRequest.cpp b/Source/WebCore/platform/network/curl/CurlRequest.cpp
-index 6f34cfb3d6ed016a19258a41816e11aa0f952187..82a68fa4d299d1e5ae51edbdf07c32578b458f98 100644
+index 6f34cfb3d6ed016a19258a41816e11aa0f952187..547b139ebf4c3cbad80e5bfca6cf0c101b08ff6b 100644
 --- a/Source/WebCore/platform/network/curl/CurlRequest.cpp
 +++ b/Source/WebCore/platform/network/curl/CurlRequest.cpp
 @@ -25,30 +25,479 @@
@@ -136732,7 +136732,7 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..82a68fa4d299d1e5ae51edbdf07c3257
  
          finalizeTransfer();
          callClient([networkLoadMetrics = WTF::move(metrics)](CurlRequest& request, CurlRequestClient& client) mutable {
-@@ -486,8 +1461,47 @@ void CurlRequest::didCompleteTransfer(CURLcode result)
+@@ -486,8 +1461,56 @@ void CurlRequest::didCompleteTransfer(CURLcode result)
              client.curlDidComplete(request, WTF::move(networkLoadMetrics));
          });
      } else {
@@ -136765,6 +136765,15 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..82a68fa4d299d1e5ae51edbdf07c3257
 +            if (auto status = m_curlHandle->getHttpConnectCode(); status && *status >= 400)
 +                resourceError = ResourceError::tunnelRefusedByProxy(static_cast<int>(*status), m_request.url());
 +        }
++#if USE(SUMMIT)
++        // A SOCKS proxy says that the site refused the connection: as a refused
++        // connection without a proxy, a load that was upgraded from http may go
++        // back to http (ResourceError::errorRecoveryMethod). Only this answer:
++        // the others say nothing about the site's port.
++        long proxyError = CURLPX_OK;
++        if (result == CURLE_PROXY && curl_easy_getinfo(m_curlHandle->handle(), CURLINFO_PROXY_ERROR, &proxyError) == CURLE_OK && proxyError == CURLPX_REPLY_CONNECTION_REFUSED)
++            resourceError = ResourceError("SummitProxy"_s, proxyError, m_request.url(), String::fromLatin1(curl_easy_strerror(result)), type);
++#endif
 +#if PLATFORM(HAIKU) && USE(SUMMIT)
 +        // A provider the user chose does not fall back to the system
 +        // resolver (#338): the page says secure DNS is unavailable.
@@ -136780,7 +136789,7 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..82a68fa4d299d1e5ae51edbdf07c3257
  
          CertificateInfo certificateInfo;
          if (auto info = m_curlHandle->certificateInfo())
-@@ -505,13 +1519,131 @@ void CurlRequest::didCompleteTransfer(CURLcode result)
+@@ -505,13 +1528,131 @@ void CurlRequest::didCompleteTransfer(CURLcode result)
      }
  }
  
@@ -136912,7 +136921,7 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..82a68fa4d299d1e5ae51edbdf07c3257
      m_formDataStream.clean();
      m_multipartHandle = nullptr;
      m_curlHandle = nullptr;
-@@ -555,10 +1687,13 @@ void CurlRequest::appendAcceptLanguageHeaderIfNeeded(HTTPHeaderMap& header)
+@@ -555,10 +1696,13 @@ void CurlRequest::appendAcceptLanguageHeaderIfNeeded(HTTPHeaderMap& header)
  
  void CurlRequest::setupPUT()
  {
@@ -136927,7 +136936,7 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..82a68fa4d299d1e5ae51edbdf07c3257
  
      // Disable a "Expect: 100-continue" header
      m_curlHandle->removeRequestHeader("Expect"_s);
-@@ -566,10 +1701,11 @@ void CurlRequest::setupPUT()
+@@ -566,10 +1710,11 @@ void CurlRequest::setupPUT()
  
  void CurlRequest::setupPOST()
  {
@@ -136940,7 +136949,7 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..82a68fa4d299d1e5ae51edbdf07c3257
  
      // Override the default POST Content-Type: header
      if (!m_request.hasHTTPHeader(HTTPHeaderName::ContentType) && !totalSize)
-@@ -634,6 +1770,88 @@ void CurlRequest::completeDidReceiveResponse()
+@@ -634,6 +1779,88 @@ void CurlRequest::completeDidReceiveResponse()
          responseCompletionHandler();
  }
  
@@ -137029,7 +137038,7 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..82a68fa4d299d1e5ae51edbdf07c3257
  NetworkLoadMetrics CurlRequest::networkLoadMetrics()
  {
      ASSERT(m_curlHandle);
-@@ -655,6 +1873,57 @@ NetworkLoadMetrics CurlRequest::networkLoadMetrics()
+@@ -655,6 +1882,57 @@ NetworkLoadMetrics CurlRequest::networkLoadMetrics()
      return WTF::move(*networkLoadMetrics);
  }
  
@@ -137087,7 +137096,7 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..82a68fa4d299d1e5ae51edbdf07c3257
  std::optional<long long> CurlRequest::getContentLength()
  {
      for (const auto& header : m_response.headers) {
-@@ -670,6 +1939,17 @@ std::optional<long long> CurlRequest::getContentLength()
+@@ -670,6 +1948,17 @@ std::optional<long long> CurlRequest::getContentLength()
      return std::nullopt;
  }
  
@@ -139539,7 +139548,7 @@ index ace8e48724354162cc202326ce1e8ea301e5d3db..712194a8f9640a4dfdb8a5ba1ca7f572
      static bool platformCompare(const ResourceError& a, const ResourceError& b);
  
 diff --git a/Source/WebCore/platform/network/curl/ResourceErrorCurl.cpp b/Source/WebCore/platform/network/curl/ResourceErrorCurl.cpp
-index 58ed88ac89507470c94ade2ef6bfd87e3074940e..3b78c20bd450f6013e7c6df0ee4d8c78c5ea3dac 100644
+index 58ed88ac89507470c94ade2ef6bfd87e3074940e..5fea3b279877e49535d4e4331debac2ab6872436 100644
 --- a/Source/WebCore/platform/network/curl/ResourceErrorCurl.cpp
 +++ b/Source/WebCore/platform/network/curl/ResourceErrorCurl.cpp
 @@ -29,6 +29,7 @@
@@ -139564,7 +139573,7 @@ index 58ed88ac89507470c94ade2ef6bfd87e3074940e..3b78c20bd450f6013e7c6df0ee4d8c78
  ResourceError ResourceError::fromIPCData(std::optional<IPCData>&& ipcData)
  {
      if (!ipcData)
-@@ -78,6 +86,40 @@ bool ResourceError::isCertificationVerificationError() const
+@@ -78,6 +86,41 @@ bool ResourceError::isCertificationVerificationError() const
      return domain() == curlErrorDomain() && errorCode() == CURLE_PEER_FAILED_VERIFICATION;
  }
  
@@ -139596,7 +139605,8 @@ index 58ed88ac89507470c94ade2ef6bfd87e3074940e..3b78c20bd450f6013e7c6df0ee4d8c78
 +        // It looks like this when a site behind the proxy has no https. A
 +        // proxy that wants a name and password would want them for http too.
 +        recoverable = errorCode() != 407;
-+    }
++    } else if (domain() == "SummitProxy"_s) // CurlRequest: the site refused the proxy's connection
++        recoverable = true;
 +    if (type() == Type::Timeout)
 +        recoverable = true;
 +    return recoverable ? ErrorRecoveryMethod::HTTPFallback : ErrorRecoveryMethod::NoRecovery;
