@@ -8,7 +8,7 @@
 #include "core/LoadError.h"
 #include "core/ContentBlockerService.h"
 #include "core/Profile.h"
-#include "core/NetworkSettings.h"
+#include "core/OwnRequest.h"
 #include "core/PageProtections.h"
 #include "ui/PageScripts.h"
 
@@ -276,36 +276,22 @@ public:
     Download Fetch(const std::string& url, const std::string& etag, const std::string& lastModified, bool plainHTTP,
         const std::atomic<bool>& stopping, std::string& error) override
     {
-        static std::once_flag initialized;
-        std::call_once(initialized, [] { curl_global_init(CURL_GLOBAL_DEFAULT); });
         Transfer transfer { stopping };
-        std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> curl(curl_easy_init(), curl_easy_cleanup);
-        if (!curl) {
+        auto request = summit::network::OwnRequest::Update(url);
+        auto* handle = request.Handle();
+        if (!handle) {
             error = "libcurl did not start";
             return transfer.download;
         }
-        auto* handle = curl.get();
         const char* protocols = plainHTTP ? "http,https" : "https";
-        curl_easy_setopt(handle, CURLOPT_URL, url.c_str());
-        // The generic user agent and TLS 1.2 or later of all Summit's own requests (#417).
-        curl_easy_setopt(handle, CURLOPT_USERAGENT, summit::network::kBackgroundUserAgent);
-        curl_easy_setopt(handle, CURLOPT_SSLVERSION, static_cast<long>(CURL_SSLVERSION_TLSv1_2));
-        curl_easy_setopt(handle, CURLOPT_FOLLOWLOCATION, 1L);
-        curl_easy_setopt(handle, CURLOPT_MAXREDIRS, 5L);
-        curl_easy_setopt(handle, CURLOPT_PROTOCOLS_STR, protocols);
-        curl_easy_setopt(handle, CURLOPT_REDIR_PROTOCOLS_STR, protocols);
+        request.Protocols(protocols, protocols, 5);
+        request.Body(WriteBody, &transfer);
+        request.TimeLimit(std::chrono::seconds(600));
         curl_easy_setopt(handle, CURLOPT_CONNECTTIMEOUT, 20L);
         curl_easy_setopt(handle, CURLOPT_LOW_SPEED_LIMIT, 256L);
         curl_easy_setopt(handle, CURLOPT_LOW_SPEED_TIME, 60L);
-        curl_easy_setopt(handle, CURLOPT_TIMEOUT, 600L);
-        curl_easy_setopt(handle, CURLOPT_NOSIGNAL, 1L);
-        // Android's trusted roots (libcurl has no default there).
-        curl_easy_setopt(handle, CURLOPT_CAPATH, access("/apex/com.android.conscrypt/cacerts", R_OK) == 0
-            ? "/apex/com.android.conscrypt/cacerts" : "/system/etc/security/cacerts");
         // The lists compress about tenfold.
         curl_easy_setopt(handle, CURLOPT_ACCEPT_ENCODING, "");
-        curl_easy_setopt(handle, CURLOPT_WRITEFUNCTION, WriteBody);
-        curl_easy_setopt(handle, CURLOPT_WRITEDATA, &transfer);
         curl_easy_setopt(handle, CURLOPT_HEADERFUNCTION, WriteHeader);
         curl_easy_setopt(handle, CURLOPT_HEADERDATA, &transfer);
         curl_easy_setopt(handle, CURLOPT_XFERINFOFUNCTION, Progress);
@@ -319,16 +305,14 @@ public:
         std::unique_ptr<curl_slist, decltype(&curl_slist_free_all)> headers(list, curl_slist_free_all);
         if (list)
             curl_easy_setopt(handle, CURLOPT_HTTPHEADER, list);
-        // Last: it may narrow what a redirect can lead to.
-        summit::network::ApplyToCurl(handle, url);
-        const CURLcode result = curl_easy_perform(handle);
-        curl_easy_getinfo(handle, CURLINFO_RESPONSE_CODE, &transfer.download.status);
+        const CURLcode result = request.Perform();
+        transfer.download.status = request.Status();
         if (stopping.load())
             error = "stopped";
         else if (transfer.tooLarge)
             error = "the list was larger than expected";
         else if (result != CURLE_OK)
-            error = curl_easy_strerror(result);
+            error = request.Error();
         return std::move(transfer.download);
     }
 

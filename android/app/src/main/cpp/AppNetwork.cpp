@@ -1,9 +1,10 @@
 // The network settings of Summit's own requests: the proxy and the secure DNS
-// of the tabs' sessions (core/RequestRoute), for libcurl through
-// network::SetCurlHook and for the sync helper. Kotlin:
+// of the tabs' sessions (core/RequestRoute), for core/OwnRequest and for the
+// sync helper. Kotlin:
 // works.airos.summit.core.SummitCore.
 #include "AppNetwork.h"
 
+#include "core/OwnRequest.h"
 #include "core/Profile.h"
 #include "core/RequestRoute.h"
 
@@ -18,7 +19,6 @@
 #include <map>
 #include <memory>
 #include <mutex>
-#include <string_view>
 #include <tuple>
 
 // Of SummitCoreJni.cpp.
@@ -59,7 +59,7 @@ std::string Lower(std::string text)
     return text;
 }
 
-bool Give(CURL* curl, const Way& way, const char* url)
+bool Give(CURL* curl, const Way& way, const std::string& url, bool& proxied)
 {
     if (!way.proxy) return false;
     auto route = net::RouteFor(*way.proxy, way.dns, url);
@@ -76,12 +76,8 @@ bool Give(CURL* curl, const Way& way, const char* url)
         route.dnsAddresses.empty() ? nullptr : curl_slist_append(nullptr, route.dnsAddresses.c_str()), curl_slist_free_all);
     if (curl_easy_setopt(curl, CURLOPT_RESOLVE, next.get()) != CURLE_OK) return false;
     addresses = std::move(next);
-    // http and https can have a proxy each, and libcurl keeps the first one
-    // for its redirects: a plain address may then lead to plain ones only.
-    if (const std::string_view address(url); address.starts_with("http://")
-        && net::RouteFor(*way.proxy, way.dns, "https" + std::string(address.substr(4))).proxy != route.proxy)
-        curl_easy_setopt(curl, CURLOPT_REDIR_PROTOCOLS_STR, "http");
-    if (route.proxy.empty()) return true;
+    proxied = !route.proxy.empty();
+    if (!proxied) return true;
     // Android's trusted roots, for a proxy that is reached over TLS.
     curl_easy_setopt(curl, CURLOPT_PROXY_CAPATH, access("/apex/com.android.conscrypt/cacerts", R_OK) == 0
         ? "/apex/com.android.conscrypt/cacerts" : "/system/etc/security/cacerts");
@@ -93,15 +89,18 @@ bool Give(CURL* curl, const Way& way, const char* url)
     return true;
 }
 
-void Apply(void* handle, const char* url)
+// False when the settings cannot be followed: then nothing leaves.
+bool Follow(CURL* curl, const std::string& url, bool& proxied)
 {
-    auto* curl = static_cast<CURL*>(handle);
-    if (Give(curl, CurrentWay(), url ? url : "")) return;
-    // No way to send it: it fails, and nothing leaves.
-    curl_easy_setopt(curl, CURLOPT_PROXY, net::kNoRoute);
-    curl_easy_setopt(curl, CURLOPT_NOPROXY, "");
-    curl_easy_setopt(curl, CURLOPT_DOH_URL, nullptr);
-    curl_easy_setopt(curl, CURLOPT_RESOLVE, nullptr);
+    return Give(curl, CurrentWay(), url, proxied);
+}
+
+// A proxy that refused a name and password gets them no more: many requests
+// would each send them, and a proxy can lock an account.
+void Refused()
+{
+    std::lock_guard lock(gWayLock);
+    (tPrivate ? gPrivate : gOrdinary).signIns.clear();
 }
 
 std::optional<summit::sync::HelperNetwork> ForSync(const std::vector<std::string>& hosts)
@@ -146,7 +145,8 @@ std::optional<net::ProxySettings> SessionProxy(const std::string& value)
 
 void OpenAppNetwork()
 {
-    net::SetCurlHook(Apply);
+    net::SetOwnRequestWay(Follow);
+    net::SetProxyRefused(Refused);
     summit::sync::SetHelperNetworkSource(ForSync);
 }
 

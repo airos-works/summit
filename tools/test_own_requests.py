@@ -1,17 +1,13 @@
 #!/usr/bin/env python3
 """Every libcurl handle is made by summit::network::OwnRequest, which gives it
 the user's proxy and secure DNS and sends nothing without them. Fails with the
-file and line of one made elsewhere. The files below still make their own and
-ask ApplyToCurl; none may be added, and one that no longer does goes."""
+file and line of one made elsewhere."""
 import pathlib
 import re
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 MAKER = 'src/core/OwnRequest.cpp'
-NOT_YET = {
-    'android/app/src/main/cpp/ContentBlockerJni.cpp',
-}
 MAKES = re.compile(r'\bcurl_easy_(?:init|duphandle)\s*\(|\bsoup_session_new\w*\s*\(|\bQNetworkAccessManager\s*[({]')
 failures = []
 found = set()
@@ -23,10 +19,9 @@ for folder in ('src', 'linux', 'windows', 'android/app/src/main/cpp'):
         for number, line in enumerate(path.read_text(encoding='utf-8').splitlines(), 1):
             if MAKES.search(line):
                 found.add(name)
-                if name != MAKER and name not in NOT_YET:
+                if name != MAKER:
                     failures.append(f'{name}:{number}: {line.strip()}')
 if MAKER not in found:
     failures.append(f'{MAKER} makes no handle')
-failures += [f'{name} makes none any more: take it off the list' for name in sorted(NOT_YET - found)]
-print('\n'.join(failures) or f'{MAKER}, and {len(NOT_YET)} files that still make their own')
+print('\n'.join(failures) or f'{MAKER} alone')
 sys.exit(bool(failures))
