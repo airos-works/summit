@@ -4229,10 +4229,24 @@ index d400c0ecee9ca40f314f867e1e33b5b6048d6bb1..d3f037c195d133fb82bda43b3f557c12
    bool filter_prflx_related_address = MdnsObfuscationEnabled();
    bool filter_related_address =
 diff --git a/Source/ThirdParty/libwebrtc/Source/webrtc/p2p/base/stun_port.cc b/Source/ThirdParty/libwebrtc/Source/webrtc/p2p/base/stun_port.cc
-index 843c2121b6b65bf0532573ff7b1ad54cb799ccd6..edc93ab0f83a29e41cead915a9cba68cd3c7aba6 100644
+index 843c2121b6b65bf0532573ff7b1ad54cb799ccd6..5228e4cedc6635ebf78462e5c8a48443ac4c40d1 100644
 --- a/Source/ThirdParty/libwebrtc/Source/webrtc/p2p/base/stun_port.cc
 +++ b/Source/ThirdParty/libwebrtc/Source/webrtc/p2p/base/stun_port.cc
-@@ -450,6 +450,11 @@ void UDPPort::OnSocketClose(AsyncPacketSocket* socket, int error) {
+@@ -262,6 +262,13 @@ void UDPPort::PrepareAddress() {
+   if (socket_->GetState() == AsyncPacketSocket::STATE_BOUND) {
+     OnLocalAddressReady(socket_, socket_->GetLocalAddress());
+   }
++#if WEBRTC_WEBKIT_BUILD
++  // A shared socket may have been closed before this port listened to it. The
++  // port would never hear of it, and gathering would never end.
++  if (socket_->GetState() == AsyncPacketSocket::STATE_CLOSED) {
++    OnSocketClose(socket_, socket_->GetError());
++  }
++#endif
+ }
+ 
+ void UDPPort::MaybePrepareStunCandidate() {
+@@ -450,6 +457,11 @@ void UDPPort::OnSocketClose(AsyncPacketSocket* socket, int error) {
            server, STUN_ERROR_SERVER_NOT_REACHABLE, "UDP socket was closed.");
      }
    }
