@@ -2676,11 +2676,14 @@ void Browser::askWhereToSave(WebKitDownload* started, const std::filesystem::pat
         return G_SOURCE_REMOVE;
     }, new std::function<void()>([this, download, suggested] {
         Window* window = nullptr;
+        bool unrecorded = false;
         auto* view = webkit_download_get_web_view(download.get());
         for (auto& candidate : windows())
             for (auto& tab : candidate->tabs())
-                if (view && tab->view() == view)
+                if (view && tab->view() == view) {
                     window = candidate.get();
+                    unrecorded = tab->unrecorded();
+                }
         if (!window || !window->delegate())
             return;
         window->delegate()->chooseFile("Save As", true, suggested.string(), [this, download](const std::string& path) {
@@ -2693,7 +2696,7 @@ void Browser::askWhereToSave(WebKitDownload* started, const std::filesystem::pat
             fDownloads->track(download.get(), session);
             webkit_download_set_allow_overwrite(download.get(), TRUE);
             webkit_download_set_destination(download.get(), fDownloads->destination(download.get(), path, true).c_str());
-        });
+        }, unrecorded);
     }), [](gpointer data) { delete static_cast<std::function<void()>*>(data); });
 }
 
@@ -5975,7 +5978,7 @@ static void ChooseClientCertificate(Tab& tab, WebKitAuthenticationRequest* reque
     };
     delegate->confirmWithOption("Use a client certificate?",
         std::string(origin) + " wants to identify you with a client certificate. Choose a PEM file containing your certificate and private key. "
-        "Cancel to continue without a certificate.", "Choose File…", {}, [current, request, site = std::string(origin)](bool choose, bool) {
+        "Cancel to continue without a certificate.", "Choose File…", {}, [current, request, site = std::string(origin), unrecorded = tab.unrecorded()](bool choose, bool) {
             auto* delegate = current();
             if (!delegate)
                 return;
@@ -5993,7 +5996,7 @@ static void ChooseClientCertificate(Tab& tab, WebKitAuthenticationRequest* reque
                 g_autoptr(WebKitCredential) credential = certificate
                     ? webkit_credential_new_for_certificate(certificate, WEBKIT_CREDENTIAL_PERSISTENCE_NONE) : nullptr;
                 webkit_authentication_request_authenticate(request, credential);
-            });
+            }, unrecorded);
         });
 }
 
@@ -6436,7 +6439,7 @@ void Browser::saveLinkAs(Tab& tab, const std::string& url)
                 startFile(std::move(wanted));
                 return;
             }
-    });
+    }, tab.unrecorded());
 }
 
 std::string Browser::sharingAddress(const Tab& tab, bool clean) const
@@ -6707,7 +6710,7 @@ void Browser::savePageAsPDF(Window& window)
             if (window && window->fDelegate)
                 window->fDelegate->notice(message);
         });
-    });
+    }, tab->unrecorded());
 }
 
 void Browser::savePageIn(Window& window)
@@ -6802,7 +6805,7 @@ void Browser::savePageIn(Window& window)
                 }, saving);
                 g_object_unref(file);
             }
-        });
+        }, tab->unrecorded());
 }
 
 void Browser::openFileIn(Window& window)

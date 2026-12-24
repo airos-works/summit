@@ -720,8 +720,9 @@ public:
     virtual void printTab(Tab&, uint64_t frame) { }
     // Asks for a file: one to open, or (save) where to save one named
     // suggestedName (or at a suggested path). answer gets its path, "" when the person cancelled.
+    // unrecorded: for a tab that keeps none (Tab::unrecorded), in any window.
     virtual void chooseFile(const std::string& title, bool save, const std::string& suggestedName,
-        std::function<void(const std::string& path)> answer)
+        std::function<void(const std::string& path)> answer, bool unrecorded = false)
     {
         answer({});
     }

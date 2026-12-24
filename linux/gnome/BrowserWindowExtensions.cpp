@@ -2,6 +2,7 @@
 // the actions' buttons in the header bar and their popups, adding an
 // extension (from a file or a store page), and the list of extensions.
 #include "BrowserWindow.h"
+#include "PrivateDialogs.h"
 
 #include "WebViewWidget.h"
 
@@ -631,11 +632,16 @@ void BrowserWindow::showExtensions()
         gtk_file_dialog_set_default_filter(chooser, filter);
         g_object_unref(filters);
         g_object_unref(filter);
+        if (auto quiet = PrivateDialogs::For(self->fModel->isPrivate()))
+            g_object_set_data_full(G_OBJECT(chooser), "summit-private", new std::shared_ptr<PrivateDialogs>(quiet),
+                [](gpointer data) { delete static_cast<std::shared_ptr<PrivateDialogs>*>(data); });
         gtk_file_dialog_open(chooser, GTK_WINDOW(self->fWindow), nullptr, [](GObject* source, GAsyncResult* result, gpointer data) {
             auto* self = static_cast<BrowserWindow*>(data);
             GFile* file = gtk_file_dialog_open_finish(GTK_FILE_DIALOG(source), result, nullptr);
             if (!file)
                 return;
+            if (auto* quiet = static_cast<std::shared_ptr<PrivateDialogs>*>(g_object_get_data(source, "summit-private")))
+                (*quiet)->chose(file);
             if (char* path = g_file_get_path(file)) {
                 browser().extensions().install(path, self->fModel);
                 g_free(path);

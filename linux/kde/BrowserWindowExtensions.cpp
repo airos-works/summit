@@ -2,6 +2,7 @@
 // the actions' buttons in the toolbar and their popups, adding an extension
 // (from a file or a store page), and the list of extensions.
 #include "BrowserWindow.h"
+#include "PrivateDialogs.h"
 #include "Announce.h"
 
 #include "WebViewWidget.h"
@@ -13,7 +14,6 @@
 #include <QGroupBox>
 #include <QGuiApplication>
 #include <QLineEdit>
-#include <QFileDialog>
 #include <QFontMetrics>
 #include <QFrame>
 #include <QHBoxLayout>
@@ -593,7 +593,7 @@ void BrowserWindow::showExtensions()
         QTimer::singleShot(0, this, [identifier, allowed] { browser().extensions().setAllowedInPrivate(identifier, allowed); });
     });
     connect(add, &QPushButton::clicked, this, [this, dialog] {
-        QString path = QFileDialog::getOpenFileName(dialog, QStringLiteral("Add Extension"), QString(),
+        QString path = AskForFile(dialog, m_model->isPrivate(), false, QStringLiteral("Add Extension"), QString(),
             QStringLiteral("Extensions (*.xpi *.crx *.zip)"));
         if (!path.isEmpty())
             browser().extensions().install(path.toStdString(), m_model);

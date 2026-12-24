@@ -134,7 +134,7 @@ public:
     void spacesChanged() override;
     void liveFoldersChanged() override;
     void chooseFile(const std::string& title, bool save, const std::string& suggestedName,
-        std::function<void(const std::string&)> answer) override;
+        std::function<void(const std::string&)> answer, bool unrecorded = false) override;
     // The window of a model window's id, while it is open.
     static BrowserWindow* fromWindowId(uint64_t);
     // Import from Another Browser (#726, ImportWindow.cpp).

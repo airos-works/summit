@@ -70,6 +70,14 @@ public:
 
     // Newest first.
     const std::vector<std::unique_ptr<Item>>& items() const { return fItems; }
+    // A private or Tor window's, by its file.
+    bool isPrivateFile(const std::string& path) const
+    {
+        for (const auto& item : fItems)
+            if (item->isPrivate && item->record.path == path)
+                return true;
+        return false;
+    }
     const Item* find(uint64_t id) const;
     // The second line of its row (core/DownloadText).
     std::string statusText(const Item&) const;

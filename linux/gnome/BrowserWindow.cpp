@@ -6,6 +6,7 @@
 #include "SlidePane.h"
 #include "ui/RemoteControlIcon.h"
 #include "Preferences.h"
+#include "PrivateDialogs.h"
 #include "core/BookmarkQueries.h"
 #include "core/LogText.h"
 #include "core/WebAppManifest.h"
@@ -2965,7 +2966,7 @@ void BrowserWindow::editPin(uint64_t id)
 }
 
 void BrowserWindow::chooseFile(const std::string& title, bool save, const std::string& suggestedName,
-    std::function<void(const std::string&)> answer)
+    std::function<void(const std::string&)> answer, bool unrecorded)
 {
     auto* dialog = gtk_file_dialog_new();
     gtk_file_dialog_set_title(dialog, title.c_str());
@@ -2987,6 +2988,12 @@ void BrowserWindow::chooseFile(const std::string& title, bool save, const std::s
             gtk_file_dialog_set_initial_name(dialog, suggestedName.c_str());
     }
     auto* callback = new std::function<void(const std::string&)>(std::move(answer));
+    if (auto quiet = PrivateDialogs::For(fModel->isPrivate() || unrecorded))
+        *callback = [quiet, answer = std::move(*callback)](const std::string& path) {
+            g_autoptr(GFile) file = path.empty() ? nullptr : g_file_new_for_path(path.c_str());
+            quiet->chose(file);
+            answer(path);
+        };
     GAsyncReadyCallback done = [](GObject* source, GAsyncResult* result, gpointer data) {
         std::unique_ptr<std::function<void(const std::string&)>> answer(static_cast<std::function<void(const std::string&)>*>(data));
         auto* dialog = GTK_FILE_DIALOG(source);
@@ -5410,7 +5417,7 @@ std::function<void()> BrowserWindow::askToSendFormAgain(const summit::FormResend
     return CloserOf(ADW_DIALOG(dialog));
 }
 
-bool BrowserWindow::showFileChooser(Tab&, WebKitFileChooserRequest* request)
+bool BrowserWindow::showFileChooser(Tab& tab, WebKitFileChooserRequest* request)
 {
     auto* dialog = gtk_file_dialog_new();
     gtk_file_dialog_set_modal(dialog, TRUE);
@@ -5437,6 +5444,13 @@ bool BrowserWindow::showFileChooser(Tab&, WebKitFileChooserRequest* request)
         g_object_unref(filter);
     }
     g_object_ref(request);
+    if (auto quiet = PrivateDialogs::For(tab.unrecorded()))
+        g_object_set_data_full(G_OBJECT(dialog), "summit-private", new std::shared_ptr<PrivateDialogs>(quiet),
+            [](gpointer data) { delete static_cast<std::shared_ptr<PrivateDialogs>*>(data); });
+    static const auto chose = [](GObject* dialog, GFile* file) {
+        if (auto* quiet = static_cast<std::shared_ptr<PrivateDialogs>*>(g_object_get_data(dialog, "summit-private")))
+            (*quiet)->chose(file);
+    };
     if (webkit_file_chooser_request_get_select_multiple(request)) {
         gtk_file_dialog_open_multiple(dialog, GTK_WINDOW(fWindow), nullptr, [](GObject* source, GAsyncResult* result, gpointer data) {
             auto* request = WEBKIT_FILE_CHOOSER_REQUEST(data);
@@ -5445,6 +5459,7 @@ bool BrowserWindow::showFileChooser(Tab&, WebKitFileChooserRequest* request)
                 GPtrArray* paths = g_ptr_array_new_with_free_func(g_free);
                 for (guint i = 0; i < g_list_model_get_n_items(files); ++i) {
                     GFile* file = G_FILE(g_list_model_get_item(files, i));
+                    chose(source, file);
                     if (char* path = g_file_get_path(file))
                         g_ptr_array_add(paths, path);
                     g_object_unref(file);
@@ -5462,6 +5477,7 @@ bool BrowserWindow::showFileChooser(Tab&, WebKitFileChooserRequest* request)
             auto* request = WEBKIT_FILE_CHOOSER_REQUEST(data);
             GFile* file = gtk_file_dialog_open_finish(GTK_FILE_DIALOG(source), result, nullptr);
             char* path = file ? g_file_get_path(file) : nullptr;
+            chose(source, file);
             if (path) {
                 const char* paths[] = { path, nullptr };
                 webkit_file_chooser_request_select_files(request, paths);
@@ -6566,10 +6582,30 @@ void BrowserWindow::printTab(Tab& tab, uint64_t frame)
         BrowserWindow* window;
         uint64_t tab, frame;
         std::string title;
+        // Print to File: a private window's file stays out of the lists too.
+        std::shared_ptr<PrivateDialogs> quiet;
+        guint looks = 0;
+        ~Request() { g_clear_handle_id(&looks, g_source_remove); }
     };
-    auto* request = new Request { this, tab.id(), frame, tab.title() };
+    auto* request = new Request { this, tab.id(), frame, tab.title(), PrivateDialogs::For(tab.unrecorded()) };
+    static const auto chose = [](Request& request, GtkPrintUnixDialog* dialog) {
+        g_autoptr(GtkPrintSettings) settings = gtk_print_unix_dialog_get_settings(dialog);
+        const char* uri = settings ? gtk_print_settings_get(settings, GTK_PRINT_SETTINGS_OUTPUT_URI) : nullptr;
+        g_autoptr(GFile) file = uri ? g_file_new_for_uri(uri) : nullptr;
+        request.quiet->chose(file);
+    };
+    // Its file is chosen in a dialog of its own, more than once if one likes.
+    if (request->quiet) {
+        g_object_set_data(G_OBJECT(dialog), "summit-request", request);
+        request->looks = g_timeout_add(50, [](gpointer dialog) -> gboolean {
+            chose(*static_cast<Request*>(g_object_get_data(G_OBJECT(dialog), "summit-request")), GTK_PRINT_UNIX_DIALOG(dialog));
+            return G_SOURCE_CONTINUE;
+        }, dialog);
+    }
     g_signal_connect(dialog, "response", G_CALLBACK(+[](GtkDialog* dialog, int response, Request* request) {
         std::unique_ptr<Request> owned(request);
+        if (request->quiet)
+            chose(*request, GTK_PRINT_UNIX_DIALOG(dialog));
         GtkPrinter* printer = gtk_print_unix_dialog_get_selected_printer(GTK_PRINT_UNIX_DIALOG(dialog));
         g_autoptr(GtkPrintSettings) settings = gtk_print_unix_dialog_get_settings(GTK_PRINT_UNIX_DIALOG(dialog));
         GtkPageSetup* setup = gtk_print_unix_dialog_get_page_setup(GTK_PRINT_UNIX_DIALOG(dialog));

@@ -1,6 +1,7 @@
 // Summit for Linux: the downloads list (Downloads.h).
 #include "common/Downloads.h"
 #include "OtherPrograms.h"
+#include "RecentFiles.h"
 
 #include "common/Browser.h"
 #include "core/DownloadText.h"
@@ -494,7 +495,9 @@ void Downloads::open(uint64_t id)
     auto* item = findItem(id);
     if (!item || item->record.state != State::Succeeded || item->record.path.empty())
         return;
-    auto launch = [path = item->record.path] {
+    auto launch = [path = item->record.path, isPrivate = item->isPrivate] {
+        if (isPrivate)
+            RecentFiles().keepOut(path, 60);
         g_autofree gchar* uri = g_filename_to_uri(path.c_str(), nullptr, nullptr);
         g_autoptr(GAppLaunchContext) context = LaunchContext();
         if (uri)
@@ -537,6 +540,8 @@ void Downloads::show(uint64_t id)
 {
     auto* item = findItem(id);
     std::string path = item && !item->record.path.empty() ? item->record.path : fBrowser.downloadDirectory();
+    if (item && item->isPrivate)
+        RecentFiles().keepOut(item->record.path);
     fBrowser.showInFolder(path);
 }
 

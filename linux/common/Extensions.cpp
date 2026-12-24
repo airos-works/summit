@@ -4,6 +4,7 @@
 // several windows instead of one.
 #include "common/Extensions.h"
 #include "OtherPrograms.h"
+#include "RecentFiles.h"
 
 #include "common/Browser.h"
 #include "WorldScripts.h"
@@ -2778,6 +2779,8 @@ void Extensions::openDownload(const json& fields)
     auto path = Text(fields, "path");
     if (path.empty())
         return;
+    if (fBrowser.downloads().isPrivateFile(path))
+        RecentFiles().keepOut(path, 60);
     if (Text(fields, "operation") != "open") {
         fBrowser.showInFolder(path);
         return;
@@ -4114,7 +4117,7 @@ void Extensions::tabsCommand(const json& fields, Respond respond)
                     const char* status = saved ? (replaces ? "replaced" : "saved") : (replaces ? "not_replaced" : "not_saved");
                     respond("B_OK", std::string(R"({"status":")") + status + "\"}", { });
                 });
-            });
+            }, tab->unrecorded());
         return;
     }
     if (method == "split" || method == "unsplit") {

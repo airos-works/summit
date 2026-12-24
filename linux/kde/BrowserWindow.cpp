@@ -1,6 +1,7 @@
 // Summit for KDE: a browser window (BrowserWindow.h).
 #include "BrowserWindow.h"
 #include "Announce.h"
+#include "PrivateDialogs.h"
 #include "ui/RemoteControlIcon.h"
 #include "NavigationIcon.h"
 #include "TileArea.h"
@@ -5305,7 +5306,7 @@ std::function<void()> BrowserWindow::askToSendFormAgain(const summit::FormResend
     };
 }
 
-bool BrowserWindow::showFileChooser(Tab&, WebKitFileChooserRequest* request)
+bool BrowserWindow::showFileChooser(Tab& tab, WebKitFileChooserRequest* request)
 {
     QStringList filters;
     if (const char* const* types = webkit_file_chooser_request_get_mime_types(request); types && *types) {
@@ -5318,8 +5319,13 @@ bool BrowserWindow::showFileChooser(Tab&, WebKitFileChooserRequest* request)
             filters << QStringLiteral("Accepted Files (%1)").arg(patterns.join(QLatin1Char(' ')));
     }
     filters << QStringLiteral("All Files (*)");
+    const auto quiet = PrivateDialogs::For(tab.unrecorded());
     auto* dialog = new QFileDialog(this);
     dialog->setAttribute(Qt::WA_DeleteOnClose);
+    if (quiet) {
+        dialog->setOption(QFileDialog::DontUseNativeDialog);
+        quiet->prepare(*dialog);
+    }
     dialog->setFileMode(webkit_file_chooser_request_get_select_multiple(request) ? QFileDialog::ExistingFiles : QFileDialog::ExistingFile);
     dialog->setNameFilters(filters);
     if (const char* const* types = webkit_file_chooser_request_get_mime_types(request); types && *types) {
@@ -5334,13 +5340,15 @@ bool BrowserWindow::showFileChooser(Tab&, WebKitFileChooserRequest* request)
         }
     }
     g_object_ref(request);
-    connect(dialog, &QFileDialog::finished, this, [dialog, request](int result) {
+    connect(dialog, &QFileDialog::finished, this, [dialog, request, quiet](int result) {
         std::vector<std::string> files;
         if (result == QDialog::Accepted) {
             for (const QUrl& url : dialog->selectedUrls())
                 if (url.isLocalFile())
                     files.push_back(LocalPath(url));
         }
+        if (quiet)
+            quiet->forget(*dialog);
         if (!files.empty()) {
             std::vector<const char*> paths;
             for (auto& file : files)
@@ -5517,10 +5525,9 @@ void BrowserWindow::editPin(uint64_t id)
 }
 
 void BrowserWindow::chooseFile(const std::string& title, bool save, const std::string& suggestedName,
-    std::function<void(const std::string&)> answer)
+    std::function<void(const std::string&)> answer, bool unrecorded)
 {
-    QString path = save ? QFileDialog::getSaveFileName(this, qt(title), QDir::home().filePath(qt(suggestedName)))
-                        : QFileDialog::getOpenFileName(this, qt(title), QDir::homePath());
+    const QString path = AskForFile(this, m_model->isPrivate() || unrecorded, save, qt(title), save ? QDir::home().filePath(qt(suggestedName)) : QDir::homePath());
     answer(path.toStdString());
 }
 
@@ -6050,13 +6057,16 @@ void BrowserWindow::printTab(Tab& tab, uint64_t frame)
     // As air/OS's Print…: Qt's print dialog (printer, paper, copies, pages),
     // then the engine's PDF of the page on that paper, given to CUPS (lp) or
     // written where "Print to File" says.
+    auto quiet = PrivateDialogs::For(tab.unrecorded()); // (Print to File)
     auto printer = std::make_shared<QPrinter>(QPrinter::HighResolution);
     printer->setDocName(QString::fromStdString(tab.title()));
     QPrintDialog dialog(printer.get(), this);
     dialog.setWindowTitle(QStringLiteral("Print"));
     dialog.setOptions(QAbstractPrintDialog::PrintToFile | QAbstractPrintDialog::PrintPageRange | QAbstractPrintDialog::PrintCollateCopies
         | QAbstractPrintDialog::PrintShowPageSize);
-    if (dialog.exec() != QDialog::Accepted)
+    const bool accepted = dialog.exec() == QDialog::Accepted;
+    quiet.reset();
+    if (!accepted)
         return;
     const QPageLayout layout = printer->pageLayout();
     const QRectF full = layout.fullRectPoints();

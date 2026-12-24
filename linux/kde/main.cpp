@@ -8,6 +8,7 @@
 #include "../common/SessionEnd.h"
 #include "../common/DefaultBrowser.h"
 #include "../common/Extensions.h"
+#include "../common/RecentFiles.h"
 #include "Announce.h"
 #include "BrowserWindow.h"
 #include "PageAccessible.h"
@@ -1021,6 +1022,8 @@ int main(int argc, char** argv)
     });
     int status = app.exec();
     g_object_unref(application);
+    QGuiApplication::sync(); // the windows go now, not at the end
+    summit::desktop::RecentFiles::Finish();
     return status;
 }
 

@@ -7,6 +7,7 @@
 #include "../common/SessionEnd.h"
 #include "../common/DefaultBrowser.h"
 #include "../common/Extensions.h"
+#include "../common/RecentFiles.h"
 #include "BrowserWindow.h"
 #include "KeepAbove.h"
 #include "PictureInPictureWindow.h"
@@ -1073,5 +1074,8 @@ int main(int argc, char** argv)
     summit::desktop::BeginSandboxCheck();
     int status = g_application_run(G_APPLICATION(application), argc, argv);
     g_object_unref(application);
+    if (auto* display = gdk_display_get_default(); display && !gdk_display_is_closed(display))
+        gdk_display_sync(display); // the windows go now, not at the end
+    summit::desktop::RecentFiles::Finish();
     return status;
 }

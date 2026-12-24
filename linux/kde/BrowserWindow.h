@@ -358,7 +358,7 @@ public:
     void hideAutoFill() override;
     void offerToSaveAddress(const summit::desktop::AddressSaveOffer&) override;
     void chooseFile(const std::string& title, bool save, const std::string& suggestedName,
-        std::function<void(const std::string&)> answer) override;
+        std::function<void(const std::string&)> answer, bool unrecorded = false) override;
 
 protected:
     void closeEvent(QCloseEvent*) override;
