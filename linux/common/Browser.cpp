@@ -95,6 +95,8 @@ extern "C" gboolean webkit_summit_network_session_use_own_network_process(WebKit
 extern "C" WebKitNetworkSession* webkit_summit_network_session_new_for_container(const char* dataDirectory, const char* cacheDirectory, guint32 container);
 extern "C" void webkit_summit_extensions_attach_container_session(WebKitNetworkSession*, gboolean attach);
 extern "C" void webkit_summit_fingerprinting_set_site_policy(WebKitNetworkSession*, const char* site, gint32 value);
+// What a page of a site gets in the session, for its service worker when that starts without one.
+extern "C" void webkit_summit_set_website_policies_function(WebKitNetworkSession*, WebKitWebsitePolicies* (*)(const char* uri, void*), void*);
 // The sites whose third parties keep their cookies (#483, UIProcess/API/glib/WebKitNetworkSession.cpp).
 extern "C" void webkit_summit_network_session_set_cross_site_cookie_sites(WebKitNetworkSession*, const char* const* sites);
 extern "C" void webkit_summit_settings_set_network_prediction(WebKitSettings*, gboolean);
@@ -2787,6 +2789,9 @@ WebKitNetworkSession* Browser::makeSession(SessionKind kind, uint32_t container)
         webkit_website_data_manager_set_favicons_enabled(webkit_network_session_get_website_data_manager(session), TRUE);
         webkit_cookie_manager_set_persistent_storage(webkit_network_session_get_cookie_manager(session),
             (data / "cookies.sqlite").c_str(), WEBKIT_COOKIE_PERSISTENT_STORAGE_SQLITE);
+        webkit_summit_set_website_policies_function(session, [](const char* uri, void* browser) {
+            return static_cast<Browser*>(browser)->websitePolicies(false, uri, false);
+        }, this);
         return session;
     }
     auto* session = webkit_network_session_new_ephemeral();
@@ -2812,6 +2817,9 @@ WebKitNetworkSession* Browser::makeSession(SessionKind kind, uint32_t container)
         giveNetwork(session);
         break;
     }
+    webkit_summit_set_website_policies_function(session, kind == SessionKind::Tor
+        ? +[](const char* uri, void* browser) { return static_cast<Browser*>(browser)->websitePolicies(true, uri, true); }
+        : +[](const char* uri, void* browser) { return static_cast<Browser*>(browser)->websitePolicies(false, uri, true); }, this);
     return session;
 }
 
