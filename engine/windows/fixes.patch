@@ -61,6 +61,111 @@ index d9a40ddb1a..27c6878d8b 100644
 +#endif
      auto blob = buildTextBlob(glyphs, advances, smoothingMode);
      if (!blob)
+diff --git a/Source/WebCore/rendering/GlyphDisplayListCache.cpp b/Source/WebCore/rendering/GlyphDisplayListCache.cpp
+index 9721722946..c7ba590465 100644
+--- a/Source/WebCore/rendering/GlyphDisplayListCache.cpp
++++ b/Source/WebCore/rendering/GlyphDisplayListCache.cpp
+@@ -44,6 +44,9 @@ struct GlyphDisplayListCacheKey {
+         , scaleFactor(context.scaleFactor())
+         , fontCascadeGeneration(font.generation())
+         , shouldSubpixelQuantizeFonts(context.shouldSubpixelQuantizeFonts())
++#if USE(SUMMIT)
++        , hasPlatformContext(context.hasPlatformContext())
++#endif
+     {
+     }
+ 
+@@ -51,6 +54,9 @@ struct GlyphDisplayListCacheKey {
+     const FloatSize scaleFactor;
+     const unsigned fontCascadeGeneration;
+     const bool shouldSubpixelQuantizeFonts;
++#if USE(SUMMIT)
++    const bool hasPlatformContext;
++#endif
+ };
+ 
+ NODELETE static void add(Hasher& hasher, const GlyphDisplayListCacheKey& key)
+@@ -72,7 +78,11 @@ struct GlyphDisplayListCacheKeyTranslator {
+         return entry.m_textRun == key.textRun
+             && entry.m_scaleFactor == key.scaleFactor
+             && entry.m_fontCascadeGeneration == key.fontCascadeGeneration
+-            && entry.m_shouldSubpixelQuantizeFont == key.shouldSubpixelQuantizeFonts;
++            && entry.m_shouldSubpixelQuantizeFont == key.shouldSubpixelQuantizeFonts
++#if USE(SUMMIT)
++            && entry.m_hasPlatformContext == key.hasPlatformContext
++#endif
++            ;
+     }
+ };
+ 
+@@ -106,8 +116,20 @@ RefPtr<const DisplayList::DisplayList> GlyphDisplayListCache::get(const InlineDi
+     if (font.isLoadingCustomFonts() || !font.fonts())
+         return nullptr;
+ 
++#if USE(SUMMIT)
++    // The same text can be painted for the page, in the GPU process, and to a canvas of this
++    // process: an SVG image as a canvas pattern, a cursor or an icon.
++    if (box.isInGlyphDisplayListCache()) {
++        if (RefPtr entry = m_entriesForBox.get(&box)) {
++            if (entry->isFor(context))
++                return &entry->displayList();
++            m_entriesForBox.remove(&box);
++        }
++    }
++#else
+     if (RefPtr result = getIfExists(box))
+         return result;
++#endif
+ 
+     bool isFrequentlyPainted = paintInfo.enclosingSelfPaintingLayer()->paintingFrequently();
+     if (!isFrequentlyPainted && !m_forceUseGlyphDisplayListForTesting) {
+diff --git a/Source/WebCore/rendering/GlyphDisplayListCache.h b/Source/WebCore/rendering/GlyphDisplayListCache.h
+index d7e7081893..eef7ac09c9 100644
+--- a/Source/WebCore/rendering/GlyphDisplayListCache.h
++++ b/Source/WebCore/rendering/GlyphDisplayListCache.h
+@@ -61,11 +61,21 @@ public:
+         return m_textRun == other.m_textRun
+             && m_scaleFactor == other.m_scaleFactor
+             && m_fontCascadeGeneration == other.m_fontCascadeGeneration
+-            && m_shouldSubpixelQuantizeFont == other.m_shouldSubpixelQuantizeFont;
++            && m_shouldSubpixelQuantizeFont == other.m_shouldSubpixelQuantizeFont
++#if USE(SUMMIT)
++            && m_hasPlatformContext == other.m_hasPlatformContext
++#endif
++            ;
+     }
+ 
+     const DisplayList::DisplayList& displayList() const LIFETIME_BOUND { return m_displayList.get(); }
+ 
++#if USE(SUMMIT)
++    // A list made for a canvas holds text blobs. Only a canvas can draw them, not a recorder
++    // that sends its items to the GPU process.
++    bool isFor(const GraphicsContext& context) const { return m_hasPlatformContext == context.hasPlatformContext(); }
++#endif
++
+ private:
+     GlyphDisplayListCacheEntry(Ref<const DisplayList::DisplayList>&& displayList, const TextRun& textRun, const FontCascade& font, GraphicsContext& context)
+         : m_displayList(WTF::move(displayList))
+@@ -73,6 +83,9 @@ private:
+         , m_scaleFactor(context.scaleFactor())
+         , m_fontCascadeGeneration(font.generation())
+         , m_shouldSubpixelQuantizeFont(context.shouldSubpixelQuantizeFonts())
++#if USE(SUMMIT)
++        , m_hasPlatformContext(context.hasPlatformContext())
++#endif
+     {
+     }
+ 
+@@ -82,6 +95,9 @@ private:
+     FloatSize m_scaleFactor;
+     unsigned m_fontCascadeGeneration;
+     bool m_shouldSubpixelQuantizeFont;
++#if USE(SUMMIT)
++    bool m_hasPlatformContext;
++#endif
+ };
+ 
+ NODELETE inline void add(Hasher& hasher, const GlyphDisplayListCacheEntry& entry)
 diff --git a/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.cpp b/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.cpp
 index 3905cfbe41..8cfcc18bf2 100644
 --- a/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.cpp

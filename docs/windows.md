@@ -1327,6 +1327,11 @@ five seconds for the seek to finish before reading the image.
 python3 tests/windows/results.py /tmp/summit-results.jsonl canvas --capture
 ```
 
+Open `/svg-text.html` on the test server to check text that is painted
+both to a canvas in the web process and for the page in the GPU process.
+Both boxes must show two lines; before the text cache kept the two apart,
+the web process ended.
+
 To check the pixels on screen, use the same clips and open
 `/alignment.html?fit=fill` on the test server. Reset page zoom, press F11
 and wait for the ready message. Capture a lossless screenshot of the
