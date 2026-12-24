@@ -68,7 +68,7 @@ void Get(const std::string& url, Transfer& transfer)
     if (transfer.cancelled) throw std::runtime_error("Installation cancelled.");
     if (transfer.tooLarge) throw std::runtime_error("The store response exceeds the extension size limit.");
     if (result == CURLE_COULDNT_RESOLVE_PROXY && network::HasUpdateCurlHook()) throw std::runtime_error("Waiting for Tor to connect.");
-    if (result != CURLE_OK) throw std::runtime_error(std::string("The extension could not be downloaded: ") + request.Error());
+    if (result != CURLE_OK) throw std::runtime_error(std::string("The download failed: ") + request.Error());
     if (status != 200 || !transfer.count) throw std::runtime_error("The store did not provide an extension package.");
 }
 struct TemporaryDirectory {
