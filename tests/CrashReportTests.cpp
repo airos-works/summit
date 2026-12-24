@@ -41,7 +41,7 @@ int main()
     Expect(Parse("summit-crash 1\nsignal 11\nframe 1\nend\nframe 2\n")->frames.size() == 2, "callers after the end, which a page's process adds when it can");
     Expect(!Parse(kNote.substr(0, kNote.size() - 4)), "a note that was cut short");
     Expect(!Parse("") && !Parse("end\n") && !Parse("summit-crash 2\nsignal 11\nend\n") && !Parse("summit-crash 1\nend\n"), "not a note");
-    Report deep { "", 11, 0, std::vector<std::string>(64, std::string(90, 'x') + "+0x123456") };
+    Report deep { "", 11, 0, "", std::vector<std::string>(64, std::string(90, 'x') + "+0x123456") };
     Expect(IssueURL(deep, about).size() <= 6000 && IssueURL(deep, about).find("more") != std::string::npos, "a deep stack fits the form");
     Expect(Fault({ "", 0, 0xc0000005, { } }) == "Exception 0xc0000005 (bad memory access)", "Windows");
     Expect(Text(*Parse("summit-crash 1\nversion 0.0.9, WebKit 2.51.1\nsignal 6\nend\n"), about).starts_with("Summit 0.0.9, WebKit 2.51.1\n"), "the crashed run's own version, not today's");
