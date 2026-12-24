@@ -542,6 +542,11 @@ struct Profile {
     // Return goes to a tab that has the typed address open instead of loading
     // it again (#722, AddressField.h). Synced.
     bool openTabFirst = false;
+    // Where downloads go (#954, DownloadPlace.h): a folder's whole path, empty
+    // for the system's Downloads, and whether each one asks. Not synced: the
+    // folders of each device are its own.
+    std::string downloadFolder;
+    bool askDownloadPlace = false;
     // Suggestions from the search engine in the address field (#825,
     // SearchSuggest.h): what is typed goes to it. Not synced: each device is
     // asked by itself.

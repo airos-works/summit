@@ -13,6 +13,7 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QEvent>
+#include <QFileDialog>
 #include <QFormLayout>
 #include <QGroupBox>
 #include <QHBoxLayout>
@@ -119,6 +120,57 @@ void addStartRows(QFormLayout* form, QWidget* parent)
     });
     form->addRow(login);
     form->addRow(loginProblem);
+}
+
+QGroupBox* downloadsGroup(QWidget* parent)
+{
+    auto* group = new QGroupBox(QStringLiteral("Downloads"), parent);
+    auto* form = new QFormLayout(group);
+    auto* folder = new QLabel(group);
+    folder->setTextFormat(Qt::PlainText);
+    folder->setWordWrap(true);
+    folder->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
+    folder->setAccessibleName(QStringLiteral("Folder for downloads"));
+    auto* choose = new QPushButton(QStringLiteral("Choose…"), group);
+    choose->setAccessibleName(QStringLiteral("Choose a folder for downloads"));
+    auto* usual = new QPushButton(QStringLiteral("Use Downloads"), group);
+    usual->setAccessibleName(QStringLiteral("Use the Downloads folder again"));
+    const auto show = [folder, usual](const std::string& problem = { }) {
+        auto& browser = Browser::shared();
+        const auto& chosen = browser.profile().downloadFolder;
+        std::string text = problem;
+        if (text.empty()) {
+            text = chosen.empty() ? browser.usualDownloadDirectory() : chosen;
+            if (!chosen.empty()) {
+                if (const auto now = summit::downloads::FolderProblem(chosen); !now.empty())
+                    text += " (" + now + "; files go to " + browser.usualDownloadDirectory() + ")";
+            }
+        }
+        folder->setText(QString::fromStdString(text));
+        folder->setAccessibleDescription(folder->text());
+        usual->setVisible(!chosen.empty());
+        if (!problem.empty())
+            announce(folder, folder->text(), true);
+    };
+    QObject::connect(choose, &QPushButton::clicked, group, [group, show] {
+        const auto path = QFileDialog::getExistingDirectory(group->window(), QStringLiteral("Folder for Downloads"),
+            QString::fromStdString(Browser::shared().downloadDirectory()));
+        if (!path.isEmpty())
+            show(Browser::shared().setDownloadFolder(path.toStdString()));
+    });
+    QObject::connect(usual, &QPushButton::clicked, group, [show] {
+        Browser::shared().setDownloadFolder({ });
+        show();
+    });
+    show();
+    auto* row = new QHBoxLayout;
+    row->addWidget(folder, 1);
+    row->addWidget(usual);
+    row->addWidget(choose);
+    form->addRow(QStringLiteral("Folder for downloads:"), row);
+    form->addRow(Toggle(QStringLiteral("Ask where to save each file"), Browser::shared().profile().askDownloadPlace,
+        [](bool on) { Browser::shared().profile().askDownloadPlace = on; }, group));
+    return group;
 }
 
 QGroupBox* closingGroup(QWidget* parent)

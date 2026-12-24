@@ -729,6 +729,7 @@ void ShowPreferences(GtkApplication* application, const std::string& page)
             });
         adw_preferences_page_add(ADW_PREFERENCES_PAGE(general), ADW_PREFERENCES_GROUP(tabs));
     }
+    summit::gnome::AddDownloadsGroup(ADW_PREFERENCES_PAGE(general));
     summit::gnome::AddClosingGroup(ADW_PREFERENCES_PAGE(general));
     summit::gnome::AddLinksGroup(ADW_PREFERENCES_PAGE(general));
     summit::gnome::AddMouseGroup(ADW_PREFERENCES_PAGE(general));

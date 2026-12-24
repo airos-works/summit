@@ -385,6 +385,7 @@ void showPreferences(QWidget* parent, const std::string& page)
             });
         layout->addWidget(tabs);
     }
+    layout->addWidget(summit::kde::downloadsGroup(dialog));
     layout->addWidget(summit::kde::closingGroup(dialog));
     layout->addWidget(summit::kde::linksGroup(dialog));
     layout->addWidget(summit::kde::mouseGroup(dialog));

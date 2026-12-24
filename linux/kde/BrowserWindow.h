@@ -76,6 +76,7 @@ void addStartRows(QFormLayout*, QWidget* parent);
 // was not clicked or tabbed to.
 void keepFromWheel(QWidget* page);
 QGroupBox* closingGroup(QWidget* parent);
+QGroupBox* downloadsGroup(QWidget* parent); // (#954)
 // Links and Mouse (#715, #717; LinkPreferences.cpp, MousePreferences.cpp).
 QGroupBox* linksGroup(QWidget* parent);
 QGroupBox* mouseGroup(QWidget* parent);

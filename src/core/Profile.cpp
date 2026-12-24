@@ -1123,6 +1123,9 @@ Profile Profile::FromJSON(const json& j, std::string& error)
             if (usable(id)) profile.privateSearchEngine = id;
         }
         if (auto first = j.find("openTabFirst"); first != j.end() && first->is_boolean()) profile.openTabFirst = first->get<bool>();
+        if (auto folder = j.find("downloadFolder"); folder != j.end() && folder->is_string() && folder->get_ref<const std::string&>().size() <= 4096)
+            profile.downloadFolder = folder->get<std::string>();
+        if (auto ask = j.find("askDownloadPlace"); ask != j.end() && ask->is_boolean()) profile.askDownloadPlace = ask->get<bool>();
         if (auto ask = j.find("searchSuggestions"); ask != j.end() && ask->is_boolean()) profile.searchSuggestions = ask->get<bool>();
         if (auto led = j.find("typedRedirects"); led != j.end() && led->is_array())
             for (const auto& item : *led) {
@@ -2478,7 +2481,7 @@ std::string Profile::Serialize(uint64_t count) const
                 }
                 return list;
             }()},
-            {"openTabFirst", openTabFirst}, {"searchSuggestions", searchSuggestions}, {"typedRedirects", [&] {
+            {"openTabFirst", openTabFirst}, {"searchSuggestions", searchSuggestions}, {"downloadFolder", downloadFolder}, {"askDownloadPlace", askDownloadPlace}, {"typedRedirects", [&] {
                 json list = json::array();
                 for (const auto& redirect : typedRedirects)
                     list.push_back({{"url", redirect.url}, {"target", redirect.target}, {"title", redirect.title},

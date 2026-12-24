@@ -163,6 +163,7 @@ std::string SafeFileName(const std::string& suggested)
 constexpr const char* kPagePart = "summit-page-part";
 constexpr const char* kAskedWhere = "summit-asked-where";
 constexpr const char* kFile = "summit-file"; // Browser::FileDownload
+constexpr const char* kAskWhere = "summit-ask-where"; // its session, not in the list yet
 
 // A file that is part of a page (a data: or blob: address) has no name of its
 // own: one from its type, "image.png".
@@ -2611,12 +2612,21 @@ void Browser::watchSessionDownloads(WebKitNetworkSession* session)
             browser->fPagePartDownloads.erase(part);
             g_object_set_data(G_OBJECT(download), kPagePart, GINT_TO_POINTER(ask ? 2 : 1));
         }
+        // Preferences' "Ask where to save each file" (#954), but for one whose
+        // place was just chosen.
+        else if (auto* file = Browser::fileOf(download);
+            browser->fProfile.askDownloadPlace && !(file && !file->saveAs.empty()) && !browser->fDownloads->tracks(download))
+            ask = true;
+        if (ask)
+            g_object_set_data_full(G_OBJECT(download), kAskWhere, g_object_ref(session), g_object_unref);
         g_signal_connect(download, "decide-destination", G_CALLBACK((+[](WebKitDownload* download, const char* suggested, Browser* browser) -> gboolean {
-            std::filesystem::path dir = browser->downloadDirectory();
-            // A new account may have no Downloads folder yet: WebKit
-            // fails the download rather than make it.
+            const auto place = browser->downloadPlace();
+            const std::filesystem::path& dir = place.folder;
+            if (!place.problem.empty()) {
+                if (auto* window = browser->focusedWindow(); window && window->delegate())
+                    window->delegate()->notice(place.problem);
+            }
             std::error_code ignored;
-            std::filesystem::create_directories(dir, ignored);
             // Save … As (saveLinkAs): where the user chose, overwriting
             // what the save dialog asked about.
             if (auto* file = Browser::fileOf(download); file && !file->saveAs.empty()) {
@@ -2625,14 +2635,14 @@ void Browser::watchSessionDownloads(WebKitNetworkSession* session)
                 return TRUE;
             }
             std::string name = SafeFileName(suggested ? suggested : "");
-            if (const int part = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(download), kPagePart))) {
+            if (g_object_get_data(G_OBJECT(download), kPagePart)) {
                 auto* response = webkit_download_get_response(download);
                 const char* type = response ? webkit_uri_response_get_mime_type(response) : nullptr;
                 name = NameForType(type ? type : "");
-                if (part == 2) {
-                    browser->askWhereToSave(download, dir / name);
-                    return TRUE;
-                }
+            }
+            if (g_object_get_data(G_OBJECT(download), kAskWhere)) {
+                browser->askWhereToSave(download, dir / name);
+                return TRUE;
             }
             // Never over an existing file: "name (2).ext".
             std::filesystem::path target = dir / name;
@@ -2651,10 +2661,11 @@ void Browser::watchSessionDownloads(WebKitNetworkSession* session)
         // Not in the list before a place is chosen. The page may have given
         // the picture's data back, which ends it before the question.
         g_signal_connect(download, "failed", G_CALLBACK((+[](WebKitDownload* download, GError*, Browser* browser) {
-            if (g_object_get_data(G_OBJECT(download), kAskedWhere))
+            if (auto* file = Browser::fileOf(download); g_object_get_data(G_OBJECT(download), kAskedWhere) || (file && file->goesOn))
                 return;
             if (auto* window = browser->focusedWindow(); window && window->delegate())
-                window->delegate()->notice("This could not be saved: the page no longer has its data.");
+                window->delegate()->notice(g_object_get_data(G_OBJECT(download), kPagePart)
+                        ? "This could not be saved: the page no longer has its data." : "The file could not be downloaded.");
         })), browser);
     })), this);
 }
@@ -2684,16 +2695,26 @@ void Browser::askWhereToSave(WebKitDownload* started, const std::filesystem::pat
                     window = candidate.get();
                     unrecorded = tab->unrecorded();
                 }
+        // One that no page began, or whose tab closed as it began: in a window
+        // of its kind.
+        if (!window && !g_object_get_data(G_OBJECT(download.get()), kPagePart)) {
+            auto* session = WEBKIT_NETWORK_SESSION(g_object_get_data(G_OBJECT(download.get()), kAskWhere));
+            const bool tor = session == fTorSession, isPrivate = tor || session == fPrivateSession;
+            for (auto& candidate : windows())
+                if (candidate->isTor() == tor && candidate->isPrivate() == isPrivate && (!window || candidate.get() == focusedWindow()))
+                    window = candidate.get();
+            unrecorded = webkit_network_session_is_ephemeral(session);
+        }
         if (!window || !window->delegate())
             return;
         window->delegate()->chooseFile("Save As", true, suggested.string(), [this, download](const std::string& path) {
             if (path.empty())
                 return;
-            auto* view = webkit_download_get_web_view(download.get());
-            auto* session = view ? webkit_web_view_get_network_session(view) : nullptr;
-            if (!session) // its tab was closed meanwhile
-                return;
-            fDownloads->track(download.get(), session);
+            if (g_object_get_data(G_OBJECT(download.get()), kPagePart) && !webkit_download_get_web_view(download.get()))
+                return; // its tab was closed meanwhile
+            if (auto* file = Browser::fileOf(download.get()))
+                file->saveAs = path; // (not asked for again when it starts once more)
+            fDownloads->track(download.get(), WEBKIT_NETWORK_SESSION(g_object_get_data(G_OBJECT(download.get()), kAskWhere)));
             webkit_download_set_allow_overwrite(download.get(), TRUE);
             webkit_download_set_destination(download.get(), fDownloads->destination(download.get(), path, true).c_str());
         }, unrecorded);
@@ -3010,12 +3031,35 @@ std::filesystem::path Browser::networkFolder() const
     return folder;
 }
 
-std::string Browser::downloadDirectory() const
+std::string Browser::usualDownloadDirectory() const
 {
     const char* dir = g_get_user_special_dir(G_USER_DIRECTORY_DOWNLOAD);
     if (dir && *dir)
         return dir;
     return (std::filesystem::path(g_get_home_dir()) / "Downloads").string();
+}
+
+summit::downloads::Place Browser::downloadPlace() const
+{
+    return summit::downloads::PlaceFor(fProfile.downloadFolder, usualDownloadDirectory());
+}
+
+std::string Browser::setDownloadFolder(const std::string& folder)
+{
+    std::error_code ignored;
+    const bool usual = folder.empty() || std::filesystem::equivalent(folder, usualDownloadDirectory(), ignored);
+    if (!usual) {
+        if (const auto problem = summit::downloads::FolderProblem(folder); !problem.empty())
+            return "Files cannot be saved there: the folder " + problem + ".";
+    }
+    fProfile.downloadFolder = usual ? std::string() : folder;
+    saveSoon();
+    return { };
+}
+
+std::string Browser::downloadDirectory() const
+{
+    return downloadPlace().folder.string();
 }
 
 std::string Browser::homeUrl() const
@@ -6358,6 +6402,7 @@ void Browser::fileFailed(WebKitDownload* download, FileDownload& file, bool byPe
     if (byPerson && !file.late && !file.stopped)
         return;
     const Next next = file.stopped ? Next::Ask : file.file.Failed(webkit_download_get_response(download));
+    file.goesOn = next == Next::LoadHttp || next == Next::Ask;
     if (next == Next::LoadHttp) {
         if (auto* fresh = startFile(file.following()))
             fDownloads->replace(download, fresh);

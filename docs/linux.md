@@ -2729,8 +2729,15 @@ devicePixelRatio stays the display's, as on air/OS. Test:
 
 ## Downloads
 
-Downloads go to the desktop's Downloads folder (`XDG_DOWNLOAD_DIR`). The
-downloads button in the toolbar (shown once there is a download; Ctrl+Shift+Y)
+Downloads go to the desktop's Downloads folder (`XDG_DOWNLOAD_DIR`) or the
+one chosen in Preferences › General, "Folder for downloads". Preferences take
+only a folder a file can be written to. When a chosen folder is gone later or
+cannot be written to, a notice says so and the file goes to the usual one
+(`src/core/DownloadPlace`). "Ask where to save each file" opens the save
+dialog for each download; the choice of folder and this switch stay on the
+device, sync leaves them out.
+
+The downloads button in the toolbar (shown once there is a download; Ctrl+Shift+Y)
 opens a list of them with their progress, as Firefox's panel words it
 (`src/core/DownloadText`): cancel one, try a failed one again, open a finished
 file or show it in the file manager. The list is kept in

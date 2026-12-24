@@ -205,7 +205,7 @@ int main(int argc, char** argv)
                 "Space:", "Profile:", "Install…", "Help", "Edit My Filters…", "Copy Client Configuration", "Stop Tracking",
                 "Open", "Remove Card", "Remove All", "Check with Proton", "Status:", "tor:", "Name on card:", "Card number:",
                 "Expiry month:", "Expiry year:", "In use:", "Clear:", "Add Search Engine…", "Edit…", "Keyword:", "Set", "No Keys",
-                "Reset", "Unmute", "Make Summit the Default Browser", "Add", "Remove…", "Close",
+                "Reset", "Unmute", "Make Summit the Default Browser", "Add", "Remove…", "Close", "Choose…", "Use Downloads",
                 "Always translate:", "Never translate:"
             }},
     };

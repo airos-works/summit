@@ -35,6 +35,8 @@ const std::vector<Setting> kSettings {
     {"ask-close-group", "Ask before closing a tab group", "general", "confirm, warn, question, don't ask again", All4, "", "Closing a tab group", "Closing a tab group", "Closing a tab group"},
     {"ask-quit-downloads", "Ask before quitting while files download", "general", "confirm, warn, quit, question, downloads, don't ask again", All4, "",
         "Quitting while files download", "Quitting while files download", "Quitting while files download"},
+    {"download-folder", "Folder for downloads", "general", "download location, downloads folder, save files to, save to, directory", L},
+    {"ask-download-place", "Ask where to save each file", "general", "download location, always ask, save as, choose folder, downloads", L},
     {"background-run", "Keep running after the last window closes", "general", "background, notifications, quit", L},
     {"background-notifications", "Keep running after the last window closes", "general", "background, notifications, quit, deskbar", A,
         "Keep running after the last window closes, for notifications from sites"},

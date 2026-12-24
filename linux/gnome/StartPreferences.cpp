@@ -126,6 +126,74 @@ void AddStartRows(AdwPreferencesGroup* group)
     adw_preferences_group_add(group, login);
 }
 
+namespace {
+
+void ShowDownloadFolder(GtkWidget* row, const std::string& problem = { })
+{
+    auto& browser = Browser::shared();
+    const auto& chosen = browser.profile().downloadFolder;
+    std::string text = problem;
+    if (text.empty()) {
+        text = chosen.empty() ? browser.usualDownloadDirectory() : chosen;
+        if (!chosen.empty()) {
+            if (const auto now = summit::downloads::FolderProblem(chosen); !now.empty())
+                text += " (" + now + "; files go to " + browser.usualDownloadDirectory() + ")";
+        }
+    }
+    g_autofree char* shown = g_markup_escape_text(text.c_str(), -1);
+    adw_action_row_set_subtitle(ADW_ACTION_ROW(row), shown);
+    gtk_widget_set_visible(GTK_WIDGET(g_object_get_data(G_OBJECT(row), "summit-usual")), !chosen.empty());
+}
+
+} // namespace
+
+void AddDownloadsGroup(AdwPreferencesPage* page)
+{
+    auto* group = adw_preferences_group_new();
+    adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(group), "Downloads");
+    auto* row = adw_action_row_new();
+    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(row), "Folder for downloads");
+    adw_action_row_set_subtitle_selectable(ADW_ACTION_ROW(row), TRUE);
+    auto* usual = gtk_button_new_with_label("Use Downloads");
+    auto* choose = gtk_button_new_with_label("Choose…");
+    for (auto* button : { usual, choose }) {
+        gtk_widget_set_valign(button, GTK_ALIGN_CENTER);
+        adw_action_row_add_suffix(ADW_ACTION_ROW(row), button);
+    }
+    adw_action_row_set_activatable_widget(ADW_ACTION_ROW(row), choose);
+    gtk_accessible_update_property(GTK_ACCESSIBLE(choose), GTK_ACCESSIBLE_PROPERTY_LABEL, "Choose a folder for downloads", -1);
+    gtk_accessible_update_property(GTK_ACCESSIBLE(usual), GTK_ACCESSIBLE_PROPERTY_LABEL, "Use the Downloads folder again", -1);
+    g_object_set_data(G_OBJECT(row), "summit-usual", usual);
+    g_signal_connect(usual, "clicked", G_CALLBACK(+[](GtkButton*, GtkWidget* row) {
+        Browser::shared().setDownloadFolder({ });
+        ShowDownloadFolder(row);
+    }), row);
+    g_signal_connect(choose, "clicked", G_CALLBACK(+[](GtkButton* button, GtkWidget* row) {
+        g_autoptr(GtkFileDialog) dialog = gtk_file_dialog_new();
+        gtk_file_dialog_set_title(dialog, "Folder for Downloads");
+        gtk_file_dialog_set_accept_label(dialog, "Choose");
+        g_autoptr(GFile) now = g_file_new_for_path(Browser::shared().downloadDirectory().c_str());
+        gtk_file_dialog_set_initial_folder(dialog, now);
+        auto* root = gtk_widget_get_root(GTK_WIDGET(button));
+        // The row is kept until the answer: Preferences may close before.
+        gtk_file_dialog_select_folder(dialog, GTK_IS_WINDOW(root) ? GTK_WINDOW(root) : nullptr, nullptr, +[](GObject* source, GAsyncResult* result, gpointer data) {
+            auto* row = GTK_WIDGET(data);
+            g_autoptr(GFile) file = gtk_file_dialog_select_folder_finish(GTK_FILE_DIALOG(source), result, nullptr);
+            g_autofree char* path = file ? g_file_get_path(file) : nullptr;
+            if (path)
+                ShowDownloadFolder(row, Browser::shared().setDownloadFolder(path));
+            else if (file)
+                ShowDownloadFolder(row, "Files can only be saved in a folder of this computer.");
+            g_object_unref(row);
+        }, g_object_ref(row));
+    }), row);
+    ShowDownloadFolder(row);
+    adw_preferences_group_add(ADW_PREFERENCES_GROUP(group), row);
+    adw_preferences_group_add(ADW_PREFERENCES_GROUP(group), Toggle("Ask where to save each file", nullptr,
+        Browser::shared().profile().askDownloadPlace, [](bool on) { Browser::shared().profile().askDownloadPlace = on; }));
+    adw_preferences_page_add(page, ADW_PREFERENCES_GROUP(group));
+}
+
 void AddClosingGroup(AdwPreferencesPage* page)
 {
     const auto& ask = Browser::shared().profile().closeWarnings;

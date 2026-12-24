@@ -63,7 +63,8 @@ void Downloads::load(const std::filesystem::path& file)
     fFile = file;
     // What private downloads left when everything stopped at once (#788).
     // Not here: the folder may be large, or on a slow disk.
-    std::thread([folders = std::vector { std::filesystem::path(fBrowser.downloadDirectory()), fBrowser.networkFolder() }] {
+    std::thread([folders = std::vector { std::filesystem::path(fBrowser.downloadDirectory()),
+        std::filesystem::path(fBrowser.usualDownloadDirectory()), fBrowser.networkFolder() }] {
         for (const auto& folder : folders)
             PrivateDownload::RemoveLeftovers(folder);
     }).detach();

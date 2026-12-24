@@ -19,6 +19,7 @@
 #include "core/CloudSync.h"
 #include "core/AddressField.h"
 #include "core/HttpSignIn.h"
+#include "core/DownloadPlace.h"
 #include "core/HttpsOnly.h"
 #include "core/SearchSuggest.h"
 #include "core/SiteSearch.h"
@@ -2047,6 +2048,8 @@ public:
         bool again = false;
         // Ended by Summit: no answer in time, or on the way to http.
         bool late = false, stopped = false;
+        // It failed, and another follows or Summit asks about it.
+        bool goesOn = false;
         guint timer = 0;
         FileDownload() = default;
         FileDownload(const FileDownload&) = delete;
@@ -2288,7 +2291,13 @@ public:
     const std::filesystem::path& configDirectory() const { return fConfigDir; }
     const std::filesystem::path& dataDirectory() const { return fDataDir; }
     const std::filesystem::path& cacheDirectory() const { return fCacheDir; }
+    // The folder of Preferences, or the usual one with the reason why (#954).
+    summit::downloads::Place downloadPlace() const;
+    // Preferences: empty for the usual folder. The reason when files cannot be
+    // saved there (nothing changes then), else empty.
+    std::string setDownloadFolder(const std::string& folder);
     std::string downloadDirectory() const;
+    std::string usualDownloadDirectory() const;
     // The address of the engine's Web Inspector server ("" when off): with
     // SUMMIT_INSPECTOR=1 in the environment the engine also serves the
     // inspector over HTTP on a local port (for another browser or computer).
