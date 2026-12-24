@@ -2426,6 +2426,7 @@ std::string Browser::open(WPEDisplay* display)
     fElementPicker = std::make_unique<ElementPicker>(*this);
     fPictureInPicture = std::make_unique<PictureInPicture>(*this);
     fPageNotices = std::make_unique<PageNotices>(*this);
+    fNetworkStart = std::make_unique<NetworkStart>(*this);
     fVideoCodecs = std::make_unique<VideoCodecs>(*this);
     fPageTools = std::make_unique<PageTools>(*this);
     if (fAutomation)

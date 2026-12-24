@@ -405,6 +405,7 @@ private:
     void placeSidebar();
     void focusPage() override;
     void copyPicture(const std::string& png) override;
+    void copyText(const std::string& text) override;
     void withChrome(std::function<void()>);
     void openExtensionPopup(const summit::desktop::Extensions::Popup&);
     bool chromeKey(guint keyval, GdkModifierType);

@@ -30,6 +30,7 @@
 #include "common/ElementPicker.h"
 #include "common/PageNotices.h"
 #include "common/PageTools.h"
+#include "common/NetworkStart.h"
 #include "common/PictureInPicture.h"
 #include "common/Extensions.h"
 #include "common/Feeds.h"
@@ -561,8 +562,9 @@ public:
     virtual void focusAddressField() = 0;
     // The page takes it (Capture Area's keys, #711).
     virtual void focusPage() { }
-    // A PNG picture for the clipboard (#711).
+    // A PNG picture for the clipboard (#711); a text.
     virtual void copyPicture(const std::string& png) { }
+    virtual void copyText(const std::string& text) { }
     virtual bool windowIsActive() const = 0;
 
     // Extensions (Extensions.h). The installed extensions changed (added,
@@ -2764,6 +2766,7 @@ private:
     std::unique_ptr<ElementPicker> fElementPicker;
     std::unique_ptr<PictureInPicture> fPictureInPicture;
     std::unique_ptr<PageNotices> fPageNotices;
+    std::unique_ptr<NetworkStart> fNetworkStart;
     std::unique_ptr<PageTools> fPageTools;
     std::unique_ptr<VideoCodecs> fVideoCodecs;
     // Notification permissions: what the engine's processes know, and this

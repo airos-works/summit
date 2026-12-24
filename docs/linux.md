@@ -2974,6 +2974,13 @@ Use `SUMMIT_PREF_OFF=UseGPUProcessForWebGL` to compare the two paths.
 On installed builds this override and `WEBKIT_WEBGL_DISABLE_GBM` require
 `--testing`. Other entries in `SUMMIT_PREF_OFF` keep their usual effect.
 
+When the network process cannot start, as with a bubblewrap that is broken or
+may not make namespaces, every window says so after the third failure in a row
+(#848), with **Try Again** and **Copy Details**: what the process or bubblewrap
+wrote last. The engine then waits between its tries, from one second up to
+thirty, and the bar goes once the process is up for two seconds
+(`linux/common/NetworkStart.cpp`).
+
 The GPU helper follows the process pool’s sandbox setting. With bubblewrap
 it gets graphics nodes, the restricted system files and the web process
 seccomp rules, with its own network and IPC namespaces. It has no session

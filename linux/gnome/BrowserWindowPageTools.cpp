@@ -139,6 +139,11 @@ void BrowserWindow::copyPicture(const std::string& png)
         gdk_clipboard_set_texture(gtk_widget_get_clipboard(fWindow), texture);
 }
 
+void BrowserWindow::copyText(const std::string& text)
+{
+    gdk_clipboard_set_text(gtk_widget_get_clipboard(fWindow), text.c_str());
+}
+
 void BrowserWindow::updatePageTools()
 {
     auto* tab = fModel ? selectedTab() : nullptr;

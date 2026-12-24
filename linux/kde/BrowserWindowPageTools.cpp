@@ -124,6 +124,11 @@ void BrowserWindow::copyPicture(const std::string& png)
     QGuiApplication::clipboard()->setMimeData(data);
 }
 
+void BrowserWindow::copyText(const std::string& text)
+{
+    QGuiApplication::clipboard()->setText(QString::fromStdString(text));
+}
+
 void BrowserWindow::installPageTools(QMenu* view, QMenu* siteMenu)
 {
     m_selectionSearch = new SelectionSearchButton(m_stack);
