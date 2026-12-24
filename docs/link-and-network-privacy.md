@@ -458,9 +458,11 @@ settings above reach them differently:
   port is an address), nor do names a proxy resolves.
   `NetworkProcess/soup/SummitSecureDNSSoup.cpp` is a `GResolver` installed
   under WebKit's cache (`WebKitCachedResolver`): RFC 8484 POSTs (padded to
-  128 bytes, RFC 8467) from a thread of its own, through one `SoupSession`
-  that keeps its HTTP/2 connection to the provider, with the profile
-  session's proxy and TLS database; the provider's name from its known
+  128 bytes, RFC 8467) from a thread of its own, through a `SoupSession` for
+  each of Summit's sessions (ordinary, private, each container). It keeps its
+  HTTP/2 connection to the provider until about five seconds pass without a
+  question, or the provider, the proxy or the network changes. It uses the
+  profile session's proxy and TLS database; the provider's name from its known
   addresses (the custom address's from the system). Answers are kept for
   their TTL (one minute to one hour; names that do not exist a minute),
   simultaneous lookups within one connection pool share one query, and A
