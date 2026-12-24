@@ -48502,10 +48502,22 @@ index da16607874d08d4b1b4b53bdd53f68ff8ba851e7..71038d7253b7abe49776e1e37f528a4e
  
      // Checks if there is an opened popup, called by RenderMenuList::showPopup().
 diff --git a/Source/WebCore/page/DragController.cpp b/Source/WebCore/page/DragController.cpp
-index fa46b3e1915b8f5a95c0e8285a1e646ec5b73168..485c1bfd7494b37cb38baed9e0c4ddcb1a27d12e 100644
+index fa46b3e1915b8f5a95c0e8285a1e646ec5b73168..e149df157a2ce0d3709cbd9fe6126f7fdab78732 100644
 --- a/Source/WebCore/page/DragController.cpp
 +++ b/Source/WebCore/page/DragController.cpp
-@@ -552,6 +552,11 @@ std::optional<DragOperation> DragController::operationForLoad(const DragData& dr
+@@ -429,6 +429,11 @@ static RefPtr<Element> elementUnderMouse(Document& documentUnderMouse, const Int
+     RefPtr element = dynamicDowncast<Element>(*node);
+     if (!element)
+         element = node->parentElement();
++#if USE(SUMMIT)
++    // A text right in a shadow tree, such as the label of a file field's button, has no parent element.
++    if (!element)
++        return node->shadowHost();
++#endif
+     RefPtr host = element->shadowHost();
+     return host ? host : element;
+ }
+@@ -552,6 +557,11 @@ std::optional<DragOperation> DragController::operationForLoad(const DragData& dr
      RefPtr localMainFrame = m_page->localMainFrame();
      if (!localMainFrame)
          return std::nullopt;
@@ -48517,7 +48529,7 @@ index fa46b3e1915b8f5a95c0e8285a1e646ec5b73168..485c1bfd7494b37cb38baed9e0c4ddcb
      RefPtr document = localMainFrame->documentAtPoint(dragData.clientPosition());
  
      bool pluginDocumentAcceptsDrags = false;
-@@ -1816,10 +1821,20 @@ std::pair<DragImage, RefPtr<TextIndicator>> DragController::dragImageAndTextIndi
+@@ -1816,10 +1826,20 @@ std::pair<DragImage, RefPtr<TextIndicator>> DragController::dragImageAndTextIndi
  
  #if !PLATFORM(COCOA) && !(PLATFORM(WIN) && USE(CAIRO))
  
