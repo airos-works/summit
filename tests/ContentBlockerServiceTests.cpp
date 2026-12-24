@@ -26,6 +26,7 @@
 
 #include "core/ContentBlockerService.h"
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstdio>
@@ -58,6 +59,7 @@ struct Record {
     std::map<std::string, size_t> reads;
     std::vector<std::string> hosts;
     size_t publications = 0, leftoverChecks = 0;
+    std::atomic<size_t> announced = 0;
     bool holdCompile = false, holdLookUp = false;
     bool ownFilter = false, addedList = false;
     bool defer = false, stallRead = false, reading = false, downloading = false, timedOut = false;
@@ -136,6 +138,7 @@ public:
 
     bool UncloaksTrackers() const override { return true; }
     bool TrackerHostsAfterFirstLoad() const override { return fRecord.defer; }
+    void TrackerHostsFollow() override { ++fRecord.announced; }
     void SetCloakedTrackerHosts(const std::vector<std::string>& hosts) override
     {
         std::lock_guard lock(fRecord.lock);
@@ -250,6 +253,7 @@ void CheckHosts(Record& record, const fs::path& resources, bool deferred)
     }
     std::vector<std::string> texts;
     std::unique_lock lock(record.lock);
+    Expect(record.announced == (deferred ? 1u : 0u), "the engine is told once that the tracker hosts follow");
     Expect(record.changed.wait_for(lock, std::chrono::seconds(30), [&] { return record.publications != 0; }), "tracker hosts sent");
     for (const auto& list : contentblocker::Catalogue()) {
         if (!list.defaultOn || !list.bundled) continue;
@@ -632,6 +636,7 @@ int main(int argc, char** argv)
         Expect(!record.publications, "defer the cold tracker list until a page starts");
         service.PageLoadStarted();
         Expect(record.changed.wait_for(lock, std::chrono::seconds(15), [&] { return record.publications; }), "publish during the first compile");
+        Expect(record.announced == 1, "the engine is told once that the first hosts follow");
         Expect(!record.timedOut && std::binary_search(record.hosts.begin(), record.hosts.end(), "2o7.net"), "cold list includes CNAME targets");
         record.holdCompile = false;
         record.changed.notify_all();

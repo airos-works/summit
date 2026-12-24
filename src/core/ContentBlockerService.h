@@ -44,6 +44,10 @@ public:
     // finding them (about 70 ms on a desktop, more on a phone) stays out of
     // the start's way.
     virtual bool TrackerHostsAfterFirstLoad() const { return false; }
+    // The first page wants to load and the hosts are on their way: its
+    // requests to other hosts may wait for them, for a moment (#865). On the
+    // thread that calls PageLoadStarted.
+    virtual void TrackerHostsFollow() { }
     // A text built into the application (resources/content-blocker):
     // "picker", "procedural", "scriptlets", "redirects", "generic", or a
     // bundled list by name; empty when missing. Any thread.

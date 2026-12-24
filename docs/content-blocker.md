@@ -563,10 +563,11 @@ The same rule and the same tracker hosts (the platform's
 sent to every network process). The aliases come from the network process's
 own resolver (`NetworkProcess/soup/SummitSecureDNSSoup.cpp`), so they cost no
 question of their own: with secure DNS the provider's CNAME chain, which it
-keeps anyway; with the system's resolver, while uncloaking is on, the
+keeps anyway; with the system's resolver, the
 resolver asks `getaddrinfo` with `AI_CANONNAME` in place of GIO's own lookup
 (the same A/AAAA question; the canonical name comes with the answer),
-kept ten minutes. `NetworkDataTaskSoup` checks aliases in the request's
+kept ten minutes. It does so before it has the tracker hosts too: libsoup keeps
+an address for a minute, and the alias would stay unknown as long (#865). `NetworkDataTaskSoup` checks aliases in the request's
 DNS partition when the request starts and again when its name resolves
 (`G_SOCKET_CLIENT_RESOLVED`). The certificate transparency preconnection
 can receive the only resolution event. It checks the alias before TLS,
@@ -583,8 +584,12 @@ names, 6.5 MB). The app finds the hosts in the lists' texts (BlockedHosts,
 thread, and on these ports only once the first page's load has started
 (`TrackerHostsAfterFirstLoad`, `ContentBlockerService::PageLoadStarted`
 from the load's start). On a cold profile it sends the hosts while WebKit
-compiles the filters. Requests made before the hosts arrive still miss
-tracker matching.
+compiles the filters. The first page's requests to other hosts than its own
+wait for them in the network process (#865, `TrackerHostsFollow`,
+`webkit_summit_content_blocker_cloaked_tracker_hosts_follow`), until two seconds
+after the page wanted to load at most: on Linux the same two seconds in which it
+waits for the lists (#858). After that they are sent, and the check applies to
+the next ones once the hosts arrive.
 
 On Linux the lookup leaves `AI_ADDRCONFIG` out while the computer has no network
 address besides loopback: glibc then finds nothing for one address family, not
@@ -735,6 +740,13 @@ copies block until then. On Linux the compiled lists are in the profile's
 `content-blocker/Compiled` (`ContentBlockerPlatform::StoreName`), and an older
 version's `Store` is removed 30 seconds after the start; going back to that
 version compiles the lists again.
+
+On Linux pages use the compiled lists' files themselves, not a copy in shared
+memory. The network process opens them, because its sandbox has their folder
+read-only (`SUMMIT_NETWORK_PROCESS_READ_ONLY_PATHS`), and the browser checks what
+it gets. Pages get a copy as before when there is no answer within a second or
+the sandbox is off. `SUMMIT_TRACE_CONTENT_RULE_LISTS=1` says which it was for
+each list.
 
 Cost: 44 MB installed, 14 MB of download. Measured on Linux (GNOME, software
 rendering, a busy build server, 22 December 2026, 8 new profiles each, a page

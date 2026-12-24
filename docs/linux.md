@@ -226,11 +226,37 @@ hardware where the machine can:
   again on the same EGL fence. GPU painting waited on an image atlas once for
   each tile drawn from it, so after 1024 descriptors the web process hung
   (MotionMark Images, #687). The engine now waits once per context.
-- **A start that crashes with NVIDIA's driver** (#755): the driver has a limited
-  number of channels for the whole card (about 400 on a Tesla P4 with the 580
-  driver), and each thread that draws takes three. When other programs or tabs
-  have used them up, Summit crashed in GTK or Qt, before its first window. A
-  crash in the first ten seconds, only with NVIDIA's driver, now starts Summit
+- **When NVIDIA's driver runs out of contexts** (#755): the driver has a
+  limited number of channels for the whole card (about 400 on a Tesla P4 with
+  the 580 driver) and gives three to every thread that draws. A page's process
+  takes six, so 60 to 70 pages with some other programs use them up. After
+  that it still makes contexts, without an error, and crashes at the first
+  larger drawing, fence or pixel buffer. So each process asks a new context
+  before it uses it (`GLContext::currentContextDrawsSummit()`: a 16-byte buffer
+  and one pixel, on NVIDIA's driver only). If the answer is no, the process
+  keeps what it has and makes no more contexts on the card:
+  - a page draws in software, with Mesa's `EGL_MESA_device_software`, when its
+    compositor got such a context, at the start or when it makes a new one;
+  - WebGL is refused (`webglcontextcreationerror`, or `webglcontextlost` when
+    the GPU process refuses it), video frames go through memory, and canvases
+    are painted on the CPU.
+
+  An open page changes to software only when it loses its context (below) and
+  gets no other one on the card. A playing video then gets new elements, and it
+  asks for the change itself when it is the video that gets no context. The
+  software renderer cannot read every picture in the card's memory. Such a
+  layer, a WebGL canvas or a paused video, is left out: Skia would drop the
+  whole frame. A WebGL canvas stays empty then, also when it draws again, the
+  page is not always told, and after a reload it is refused WebGL. A page stays
+  in software until its process ends. The log says "Summit GL: the graphics driver made a
+  context that does not draw" once for each process. Tests:
+  `SUMMIT_TEST_GL_BROKEN=N` treats a process's Nth context as such a one, on any
+  driver; `SUMMIT_TEST_GL_BROKEN_GPU_PROCESS=N` sets another N for the GPU
+  process.
+
+  A Summit that is *started* when nothing is left crashed in GTK or Qt, before
+  its first window. A crash in the first ten seconds, only with NVIDIA's
+  driver, now starts Summit
   once more, with the same command line (`linux/common/StartGuard.cpp`). That
   start first asks the driver for six contexts, in a process of its own. If they
   do not work, everything draws in software until Summit is started again; if
@@ -256,10 +282,22 @@ hardware where the machine can:
     once, in its `webglcontextrestored` handler, is shown; that first picture
     could be dropped before.
 
+  A context that is lost while a frame is being drawn (a canvas's raster thread
+  shares its objects) starts the repair right after that frame (#867). Before,
+  the frame was never finished, and the page stood still for good. The
+  compositor alone replaces its context: `skiaGLContext()` gives a new one to
+  every other thread whose context is lost. When it did so here too, tiles
+  could show a canvas's picture, and a 2D canvas could stand still until
+  something else on the page changed.
+  Tiles that are painted ahead, just out of sight, wait until there is a new
+  context: without that the page's process ended when the driver refused the
+  first new one.
+
   Not repaired: a video that has ended stays empty until it is played again.
 
   Test: `SUMMIT_TEST_CONTEXT_LOSS_AFTER_FRAMES=N`, with
-  `SUMMIT_TEST_CONTEXT_LOSS_MODE=refuse-once` to let the first new context fail.
+  `SUMMIT_TEST_CONTEXT_LOSS_MODE=refuse-once` to let the first new context fail,
+  or `after-paint` for a loss after the Nth frame is painted, before it is shown.
 - **Painting without a GPU**: OpenGL then runs on the CPU as well. Skia paints
   the pages itself; only compositing goes through OpenGL. Each web process
   has one GL context fewer and compiles fewer shaders (#753).
@@ -2326,9 +2364,24 @@ shown in the parent page's layer for the iframe. Since 22 December 2026:
   chaining, and it works through nested frames. A burst of notches that began on
   the page keeps scrolling the page. The page around the iframe gets no `wheel`
   events for notches over it.
-- **Touch.** A tap in a cross-site iframe clicks there, and a pan scrolls it.
-  Its page gets no touch or pointer events for them: those still go to the page
-  around the iframe. Forwarding them needs work in the queue that Android shares.
+- **Touch.** The page's process finds that a finger is over a cross-site iframe
+  and names the iframe and the position in it. The UI process checks that the
+  iframe is that process's own and sends the iframe's process its own copy of
+  the event it is waiting for (`WebPageProxy::sendTouchEventToRemoteFrameHaiku()`),
+  so a page's process can't make up a touch. The iframe's page gets touch and
+  pointer events, and its `preventDefault()` and `touch-action` count. It has
+  200 ms to answer the start of a touch. After that the gesture scrolls or
+  clicks; an iframe that still wanted the touch gets `touchcancel` and
+  `pointercancel`. In a tap that the iframe refuses too late, the click still
+  comes.
+- **Limits of touch.** The 200 ms begin when the page's own process has answered:
+  while that process is busy, the touch waits for it. With one finger in
+  the iframe and one beside it, each page gets only its own finger. A page
+  without touch listeners is asked each time: the UI process keeps no list of
+  iframes that have none.
+- **A pan that begins while the page is busy** stays with the iframe under it.
+  The scrolling thread does not wait longer than 50 ms for the main thread and
+  used to scroll the page around the iframe instead.
 - **The pointer leaving a frame** ends its hover and sends `mouseleave`, also to
   the frames around it that the pointer left with it.
 - **Drag and drop** between frames of different processes follows the rules for a
@@ -2417,9 +2470,8 @@ Thresholds for turning the switch on by default on Linux:
   addresses (at most 1.16). Eight sites with a process each take 1.48 to 1.73
   times.
 
-The switch stays off by default. Known gaps with it on: a cross-site frame gets
-no touch or pointer events for touches (see above), and the hang in going
-forward. Not tested: DMA-BUF buffers (a real GPU), fractional scales and arm64.
+The switch stays off by default. Known gaps with it on: the limits of touch (see
+above), and the hang in going forward. Not tested: DMA-BUF buffers (a real GPU), fractional scales and arm64.
 Video in a cross-site frame, downloads, file inputs, pop-ups, context menus,
 find, copy and paste, and keyboard scrolling work as with isolation off on both
 desktops. So do permission prompts on GNOME; on KDE the location prompt appears,

@@ -49,6 +49,7 @@ typedef void (*WebKitSummitProtectionEventFunc)(guint64 page, const char* kind, 
     const char* cname, const char* pageURL, gpointer userData);
 void webkit_summit_content_blocker_set_event_handler(WebKitSummitProtectionEventFunc, gpointer userData);
 void webkit_summit_content_blocker_set_cloaked_tracker_hosts(const char* const* hosts, gsize count);
+void webkit_summit_content_blocker_cloaked_tracker_hosts_follow(void);
 void webkit_summit_fingerprinting_set_site_policy(WebKitNetworkSession*, const char* site, gint32 value);
 void webkit_summit_fingerprinting_set_script_hosts(const char* const* sites);
 void webkit_summit_fingerprinting_set_blend_in_user_agent(WebKitNetworkSession*, const char* userAgent);
@@ -154,6 +155,7 @@ public:
     // against the hosts of the tracker rules.
     bool UncloaksTrackers() const override { return true; }
     bool TrackerHostsAfterFirstLoad() const override { return true; }
+    void TrackerHostsFollow() override { webkit_summit_content_blocker_cloaked_tracker_hosts_follow(); }
     void SetCloakedTrackerHosts(const std::vector<std::string>& hosts) override
     {
         std::vector<const char*> names;
