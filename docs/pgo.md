@@ -291,5 +291,31 @@ LLVM_PROFDATA=llvm-profdata-20 tools/pgo/remap-profdata.sh OUT/summit.profdata w
     "$ROOT/webkit=$CI_ROOT/webkit" "$ROOT/engine=$CI_ROOT/engine" "$ROOT/port=$CI_ROOT/port"
 ```
 
+Then publish it under a new name and enter its address, SHA-256 and how it
+was trained as `windows-x86_64` in `engine/pgo.json`:
+
+```sh
+zstd -19 windows-x86_64.profdata -o summit-pgo-windows-x86_64-DATE.profdata.zst
+sha256sum summit-pgo-windows-x86_64-DATE.profdata.zst
+gh release upload pgo-profiles summit-pgo-windows-x86_64-DATE.profdata.zst
+```
+
+The next CI run compiles the whole engine again. Before the entry changes,
+compare the old and the new profile with Speedometer in alternating runs
+([windows.md](windows.md#optimization-of-the-engine-611)).
+
+**When a new profile is due.** An old one never breaks the build. Clang drops
+the counts of a function whose control flow has changed and compiles new
+functions without counts, and the engine's options silence the warnings about
+both. Speed is lost bit by bit instead, and nothing in the build log says so:
+CI's check looks only at the profile, not at how well it fits the source.
+Train again
+
+- after a merge of upstream WebKit or another change of many engine files,
+- after a change of Clang's major version, whose profile format or function
+  hashes can differ,
+- when a change moves hot code (parser, style, layout, painting, JIT), or
+- when Speedometer falls against an older package in alternating runs.
+
 A profile for a native build (`native-build.ps1`, `pgo-train.ps1`) has that
 machine's paths and compiler version; it does not fit the cross-build.
