@@ -1,3 +1,4 @@
+#include "DamagedFile.h"
 #include "EnergySaver.h"
 #include "Feeds.h"
 #include "WebAppManifest.h"
@@ -386,6 +387,13 @@ std::optional<ParsedFeed> ParseJSONFeed(std::string_view body, const std::string
     return feed;
 }
 
+// At most limit bytes, never half a letter: JSON refuses that when it is saved.
+std::string Shorter(const std::string& text, size_t limit)
+{
+    if (text.size() <= limit) return text;
+    while (limit && (static_cast<unsigned char>(text[limit]) & 0xC0) == 0x80) --limit;
+    return text.substr(0, limit);
+}
 std::string ReadFile(const std::filesystem::path& path)
 {
     std::ifstream file(path, std::ios::binary);
@@ -418,21 +426,21 @@ json PostJSON(const FeedPost& post)
 FeedPost PostFromJSON(const json& value)
 {
     FeedPost post;
-    post.id = value.value("id", "");
-    post.title = value.value("title", "");
-    post.link = value.value("link", "");
-    post.author = value.value("author", "");
-    post.content = value.value("content", "");
-    post.published = value.value("published", int64_t(0));
-    post.youtube = value.value("youtube", "");
+    post.id = damaged::Value(value, "id", "");
+    post.title = damaged::Value(value, "title", "");
+    post.link = damaged::Value(value, "link", "");
+    post.author = damaged::Value(value, "author", "");
+    post.content = damaged::Value(value, "content", "");
+    post.published = damaged::Value(value, "published", int64_t(0));
+    post.youtube = damaged::Value(value, "youtube", "");
     if (!ValidYouTubeID(post.youtube)) post.youtube = YouTubeVideoID(post.link);
-    post.read = value.value("read", false);
-    post.starred = value.value("starred", false);
-    post.received = value.value("received", int64_t(0));
+    post.read = damaged::Value(value, "read", false);
+    post.starred = damaged::Value(value, "starred", false);
+    post.received = damaged::Value(value, "received", int64_t(0));
     if (value.contains("enclosures") && value["enclosures"].is_array())
         for (const auto& enclosure : value["enclosures"])
             if (enclosure.is_object())
-                post.enclosures.push_back({enclosure.value("url", ""), enclosure.value("type", ""), enclosure.value("length", uint64_t(0))});
+                post.enclosures.push_back({damaged::Value(enclosure, "url", ""), damaged::Value(enclosure, "type", ""), damaged::Value(enclosure, "length", uint64_t(0))});
     return post;
 }
 }
@@ -845,28 +853,30 @@ FeedStore::FeedStore(std::filesystem::path directory) : fDirectory(std::move(dir
 
 void FeedStore::Load()
 {
-    const auto data = json::parse(ReadFile(fDirectory / "feeds.json"), nullptr, false);
+    const auto read = damaged::Read(fDirectory / "feeds.json");
+    fUnreadable = read.unreadable;
+    const auto& data = read.value;
     if (!data.is_object() || !data.contains("feeds") || !data["feeds"].is_array()) return;
     for (const auto& item : data["feeds"]) {
         if (!item.is_object()) continue;
         FeedSubscription feed;
-        feed.id = item.value("id", "");
-        feed.url = item.value("url", "");
+        feed.id = damaged::Value(item, "id", "");
+        feed.url = damaged::Value(item, "url", "");
         if (feed.id.empty() || !(feed.url.starts_with("http://") || feed.url.starts_with("https://"))) continue;
-        feed.title = item.value("title", "");
-        feed.siteURL = item.value("siteURL", "");
-        feed.folder = item.value("folder", "");
-        feed.interval = std::clamp(item.value("interval", 60), 0, 7 * 24 * 60);
-        feed.notify = item.value("notify", false);
-        feed.etag = item.value("etag", "");
-        feed.lastModified = item.value("lastModified", "");
-        feed.error = item.value("error", "");
-        feed.lastChecked = item.value("lastChecked", int64_t(0));
-        feed.lastSuccess = item.value("lastSuccess", int64_t(0));
-        feed.nextCheck = item.value("nextCheck", int64_t(0));
-        feed.failures = item.value("failures", 0);
-        feed.ttl = item.value("ttl", 0);
-        feed.maxAge = item.value("maxAge", 0);
+        feed.title = damaged::Value(item, "title", "");
+        feed.siteURL = damaged::Value(item, "siteURL", "");
+        feed.folder = damaged::Value(item, "folder", "");
+        feed.interval = std::clamp(damaged::Value(item, "interval", 60), 0, 7 * 24 * 60);
+        feed.notify = damaged::Value(item, "notify", false);
+        feed.etag = damaged::Value(item, "etag", "");
+        feed.lastModified = damaged::Value(item, "lastModified", "");
+        feed.error = damaged::Value(item, "error", "");
+        feed.lastChecked = damaged::Value(item, "lastChecked", int64_t(0));
+        feed.lastSuccess = damaged::Value(item, "lastSuccess", int64_t(0));
+        feed.nextCheck = damaged::Value(item, "nextCheck", int64_t(0));
+        feed.failures = damaged::Value(item, "failures", 0);
+        feed.ttl = damaged::Value(item, "ttl", 0);
+        feed.maxAge = damaged::Value(item, "maxAge", 0);
         fFeeds.push_back(std::move(feed));
     }
 }
@@ -885,6 +895,7 @@ std::vector<FeedPost>& FeedStore::PostsOf(const std::string& id) const
 
 bool FeedStore::SaveFeeds() const
 {
+    if (fUnreadable) return false;
     json feeds = json::array();
     for (const auto& feed : fFeeds)
         feeds.push_back({{"id", feed.id}, {"url", feed.url}, {"title", feed.title}, {"siteURL", feed.siteURL},
@@ -892,7 +903,7 @@ bool FeedStore::SaveFeeds() const
             {"lastModified", feed.lastModified}, {"error", feed.error}, {"lastChecked", feed.lastChecked},
             {"lastSuccess", feed.lastSuccess}, {"nextCheck", feed.nextCheck}, {"failures", feed.failures},
             {"ttl", feed.ttl}, {"maxAge", feed.maxAge}});
-    return WriteFile(fDirectory / "feeds.json", json({{"version", 1}, {"feeds", feeds}}).dump(1));
+    return WriteFile(fDirectory / "feeds.json", json({{"version", 1}, {"feeds", feeds}}).dump(1, ' ', false, json::error_handler_t::replace));
 }
 
 bool FeedStore::SavePosts(const std::string& id) const
@@ -929,9 +940,9 @@ std::string FeedStore::Follow(const std::string& url, const std::string& title, 
     FeedSubscription feed;
     feed.id = FeedID(url);
     feed.url = url;
-    feed.title = title.empty() ? url : title.substr(0, 300);
+    feed.title = title.empty() ? url : Shorter(title, 300);
     feed.siteURL = siteURL;
-    feed.folder = folder.substr(0, 200);
+    feed.folder = Shorter(folder, 200);
     feed.interval = std::clamp(interval, 0, 7 * 24 * 60);
     fFeeds.push_back(feed);
     SaveFeeds();

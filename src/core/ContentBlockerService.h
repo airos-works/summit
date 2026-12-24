@@ -393,6 +393,7 @@ private:
     bool fActive = false;
     std::string fActivity, fError;
     int64_t fLastCheck = 0;
+    bool fSettingsUnreadable = false; // they are there: not written over
     double fConvertSeconds = 0, fCompileSeconds = 0;
     std::map<std::string, Source> fSources;
     std::map<std::string, contentblocker::ListInfo> fInfo;

@@ -6,7 +6,9 @@
 #include "TestPosix.h"
 #include <algorithm>
 #include <cstdlib>
+#include <chrono>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 
 using namespace summit;
@@ -208,6 +210,37 @@ Next</media:description></media:group></entry>
         Check(again.Posts(feeds[0].id).size() == FeedStore::kPostLimit + 1 && again.Unread(feeds[0].id) == 0, "posts saved");
         Check(again.Unfollow(feeds[0].id) && again.Feeds().empty(), "unfollow");
         Check(!std::filesystem::exists(std::filesystem::path(directory) / ("posts-" + feeds[0].id + ".json")), "posts removed");
+    }
+    // One odd entry costs only itself, a cut title is saved, and a damaged
+    // list is not written over without a copy (#896).
+    {
+        const auto folder = std::filesystem::path(directory) / "odd";
+        const auto write = [&](const char* text) { std::ofstream(folder / "feeds.json", std::ios::binary | std::ios::trunc) << text; };
+        std::filesystem::create_directories(folder);
+        write(R"({"version":1,"feeds":[{"id":"a","url":"https://a.example/f","title":5,"interval":"x","notify":1},{"id":7,"url":"https://b.example/f"},{"id":"c","url":"https://c.example/f","title":"C","failures":null}]})");
+        std::ofstream(folder / "posts-a.json") << R"([{"id":"p","title":["x"],"read":"no"},5])";
+        {
+            FeedStore store{folder};
+            Check(store.Feeds().size() == 2 && store.Feeds()[0].title.empty() && store.Feeds()[0].interval == 60 && store.Feeds()[1].title == "C", "odd feeds");
+            Check(store.Posts("a").size() == 1, "odd post");
+            std::string longTitle(299, 'x');
+            for (int i = 0; i < 10; ++i) longTitle += "\u00e4";
+            const auto id = store.Follow("https://d.example/f", longTitle, "", "", 60);
+            Check(!id.empty() && store.Find(id)->title == std::string(299, 'x'), "a title is not cut within a letter");
+            Check(!store.Follow("https://e.example/f", "\xc3", "", "", 60).empty(), "a title that is no text");
+            Check(FeedStore{folder}.Feeds().size() == 4, "and is saved");
+            Check(!std::filesystem::exists(folder / "feeds.damaged.json"), "nothing was damaged");
+        }
+        write(R"({"version":1,"feeds":[{"id":"a")");
+        {
+            FeedStore store{folder};
+            Check(store.Feeds().empty() && std::filesystem::exists(folder / "feeds.damaged.json"), "a damaged list is kept");
+            store.Follow("https://a.example/f", "A", "", "", 60);
+            Check(FeedStore{folder}.Feeds().size() == 1 && std::filesystem::file_size(folder / "feeds.damaged.json") == 31, "and stays while the new one is saved");
+            std::filesystem::last_write_time(folder / "feeds.damaged.json", std::filesystem::file_time_type::clock::now() - std::chrono::hours(8 * 24));
+            FeedStore later{folder};
+            Check(!std::filesystem::exists(folder / "feeds.damaged.json"), "for a week");
+        }
     }
     // The pages.
     Check(ResolveAddress("summit:feeds").url == "summit:feeds", "summit:feeds is an address");

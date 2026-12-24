@@ -160,7 +160,10 @@ state) and one `posts-ID.json` per feed, written atomically. Opening the
 store reads only `feeds.json`; a feed's posts are read the first time they
 are needed. Each feed keeps at most 200 posts: the oldest go first, starred
 posts never. Read, starred and the time a post arrived survive later fetches
-of the same post. Unfollowing deletes the feed's posts.
+of the same post. Unfollowing deletes the feed's posts. A `feeds.json` that cannot be
+read is copied to `feeds.damaged.json` for a week before a new one is written, and
+one odd entry costs only itself (`src/core/DamagedFile.h`, #896; the content
+blocker's `settings.json` is read the same way).
 
 Windows and the fetcher share one store per profile. Every change is
 announced to the windows (`kFeedsChanged`), which update their Feeds pages,

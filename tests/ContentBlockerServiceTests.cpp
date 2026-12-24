@@ -517,7 +517,7 @@ void CheckUpdated(Record& record, FakePlatform& platform, const fs::path& state)
     std::string choices;
     for (const auto& list : contentblocker::Catalogue())
         if (contentblocker::GroupOf(list.category) == contentblocker::Group::CookieNotices) choices += (choices.empty() ? "\"" : ",\"") + list.name + "\":false";
-    std::ofstream(profile / "settings.json") << R"({"version":2,"groups":{"summit":{"key":"old","identifiers":["summit-network-1","summit-hiding"]},"summit-cname":{"key":"old","identifiers":["summit-cname-network-1"]},"summit-cookies":{"key":"old","identifiers":["summit-cookies-network-1","summit-cookies-hiding"]}},"custom":[{"name":"custom-1","title":"Added","url":"","enabled":true,"file":true}],"choices":{)" << choices << "}}";
+    std::ofstream(profile / "settings.json") << R"({"version":2,"lastCheck":"x","lists":{"x":{"etag":5}},"groups":{"summit":{"key":"old","networkRules":"many","identifiers":["summit-network-1","summit-hiding"]},"summit-cname":{"key":"old","identifiers":["summit-cname-network-1"]},"summit-cookies":{"key":"old","identifiers":["summit-cookies-network-1","summit-cookies-hiding"]}},"custom":[{"name":"custom-1","title":"Added","url":5,"enabled":"yes","file":true}],"choices":{)" << choices << "}}";
     platform.fPrepared = state;
     platform.fStore = "Compiled";
     record.holdCompile = true;

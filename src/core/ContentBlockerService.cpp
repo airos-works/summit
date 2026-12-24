@@ -1,6 +1,7 @@
 #include "EnergySaver.h"
 #include "core/ContentBlockerService.h"
 #include "OwnConnections.h"
+#include "core/DamagedFile.h"
 #include "core/ListsManifest.h"
 #include "core/PrivacyStats.h"
 #include "core/Profile.h"
@@ -831,30 +832,30 @@ template<typename Groups> static void ReadGroups(const json& groups, Groups& int
     for (const auto& [prefix, saved] : groups.items()) {
         if (!saved.is_object()) continue;
         typename Groups::mapped_type compiled;
-        compiled.key = saved.value("key", std::string());
+        compiled.key = damaged::Value(saved, "key", std::string());
         if (const auto identifiers = saved.find("identifiers"); identifiers != saved.end() && identifiers->is_array())
             for (const auto& identifier : *identifiers)
                 if (identifier.is_string() && identifier.get<std::string>().rfind(prefix + "-", 0) == 0)
                     compiled.identifiers.push_back(identifier);
-        compiled.networkRules = saved.value("networkRules", size_t(0));
-        compiled.hidingRules = saved.value("hidingRules", size_t(0));
-        compiled.scriptlets = saved.value("scriptlets", size_t(0));
-        compiled.bytes = saved.value("bytes", int64_t(0));
+        compiled.networkRules = damaged::Value(saved, "networkRules", size_t(0));
+        compiled.hidingRules = damaged::Value(saved, "hidingRules", size_t(0));
+        compiled.scriptlets = damaged::Value(saved, "scriptlets", size_t(0));
+        compiled.bytes = damaged::Value(saved, "bytes", int64_t(0));
         into[prefix] = std::move(compiled);
     }
 }
 
 void ContentBlockerService::LoadSettings()
 {
-    std::ifstream in(fDirectory / "settings.json");
-    if (!in) return;
-    const json settings = json::parse(in, nullptr, false);
+    const auto read = damaged::Read(fDirectory / "settings.json");
+    fSettingsUnreadable = read.unreadable;
+    const json& settings = read.value;
     if (!settings.is_object()) return;
-    fLastCheck = settings.value("lastCheck", int64_t(0));
-    fError = settings.value("lastError", std::string());
-    fRegionalAnswered = settings.value("regionalAnswered", false);
-    fConvertSeconds = settings.value("convertSeconds", 0.0);
-    fCompileSeconds = settings.value("compileSeconds", 0.0);
+    fLastCheck = damaged::Value(settings, "lastCheck", int64_t(0));
+    fError = damaged::Value(settings, "lastError", std::string());
+    fRegionalAnswered = damaged::Value(settings, "regionalAnswered", false);
+    fConvertSeconds = damaged::Value(settings, "convertSeconds", 0.0);
+    fCompileSeconds = damaged::Value(settings, "compileSeconds", 0.0);
     if (const auto groups = settings.find("groups"); groups != settings.end())
         ReadGroups(*groups, fCompiled);
     if (const auto choices = settings.find("choices"); choices != settings.end() && choices->is_object())
@@ -871,8 +872,8 @@ void ContentBlockerService::LoadSettings()
     if (const auto custom = settings.find("custom"); custom != settings.end() && custom->is_array()) {
         for (const auto& item : *custom) {
             if (!item.is_object()) continue;
-            Custom list { item.value("name", std::string()), item.value("title", std::string()), item.value("url", std::string()),
-                item.value("enabled", true), item.value("file", false) };
+            Custom list { damaged::Value(item, "name", std::string()), damaged::Value(item, "title", std::string()), damaged::Value(item, "url", std::string()),
+                damaged::Value(item, "enabled", true), damaged::Value(item, "file", false) };
             if (list.name.rfind("custom-", 0) == 0) fCustom.push_back(std::move(list));
         }
     }
@@ -880,11 +881,11 @@ void ContentBlockerService::LoadSettings()
         for (const auto& [name, saved] : lists->items()) {
             if (!saved.is_object()) continue;
             Source source;
-            source.etag = saved.value("etag", std::string());
-            source.lastModified = saved.value("lastModified", std::string());
-            source.updated = saved.value("updated", int64_t(0));
-            source.expires = saved.value("expires", int64_t(0));
-            source.error = saved.value("error", std::string());
+            source.etag = damaged::Value(saved, "etag", std::string());
+            source.lastModified = damaged::Value(saved, "lastModified", std::string());
+            source.updated = damaged::Value(saved, "updated", int64_t(0));
+            source.expires = damaged::Value(saved, "expires", int64_t(0));
+            source.error = damaged::Value(saved, "error", std::string());
             fSources[name] = source;
         }
     }
@@ -893,6 +894,7 @@ void ContentBlockerService::LoadSettings()
 void ContentBlockerService::SaveSettings()
 {
     // Called with fMutex held.
+    if (fSettingsUnreadable) return;
     json lists = json::object();
     for (const auto& [name, source] : fSources)
         lists[name] = { { "etag", source.etag }, { "lastModified", source.lastModified }, { "updated", source.updated },
@@ -913,7 +915,7 @@ void ContentBlockerService::SaveSettings()
         std::lock_guard pageLock(fPageMutex);
         settings["pagesAllowed"] = fPagesAllowed;
     }
-    WriteFile(fDirectory / "settings.json", settings.dump(2) + "\n");
+    WriteFile(fDirectory / "settings.json", settings.dump(2, ' ', false, json::error_handler_t::replace) + "\n");
 }
 
 std::string ContentBlockerService::ListText(const FilterList& list) const
