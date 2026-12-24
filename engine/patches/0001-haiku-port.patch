@@ -144500,10 +144500,10 @@ index 445f08d97f887e47f3b95da068279574fc4a27da..8083bdebac42b2ca2247462908fc7a22
      return sanitizeFilename(filename);
  }
 diff --git a/Source/WebCore/platform/network/soup/SoupNetworkSession.cpp b/Source/WebCore/platform/network/soup/SoupNetworkSession.cpp
-index 8f49c13ae943b8aeacb0b5c0fb3c08060961097d..7dc80aab87b1563bc666afe85ed66cf461bc262c 100644
+index 8f49c13ae943b8aeacb0b5c0fb3c08060961097d..b682ac9ff737552cb0f96d9ebe5b23f87bcd9f01 100644
 --- a/Source/WebCore/platform/network/soup/SoupNetworkSession.cpp
 +++ b/Source/WebCore/platform/network/soup/SoupNetworkSession.cpp
-@@ -38,12 +38,27 @@
+@@ -38,12 +38,31 @@
  #include <pal/crypto/CryptoDigest.h>
  #include <wtf/FileSystem.h>
  #include <wtf/HashSet.h>
@@ -144516,6 +144516,10 @@ index 8f49c13ae943b8aeacb0b5c0fb3c08060961097d..7dc80aab87b1563bc666afe85ed66cf4
  #include <wtf/text/Base64.h>
  #include <wtf/text/CString.h>
 +#include <wtf/text/MakeString.h>
++
++#if USE(SUMMIT)
++#include <wtf/MappedFileData.h>
++#endif
 +
 +#if USE(SUMMIT) && USE(OPENSSL)
 +#include "SummitCertificateTransparency.h"
@@ -144531,7 +144535,7 @@ index 8f49c13ae943b8aeacb0b5c0fb3c08060961097d..7dc80aab87b1563bc666afe85ed66cf4
  
  namespace WebCore {
  
-@@ -97,6 +112,84 @@ private:
+@@ -97,6 +116,84 @@ private:
      HashSet<String> m_certificates;
  };
  
@@ -144616,7 +144620,7 @@ index 8f49c13ae943b8aeacb0b5c0fb3c08060961097d..7dc80aab87b1563bc666afe85ed66cf4
  SoupNetworkSession::SoupNetworkSession(PAL::SessionID sessionID)
      : m_sessionID(sessionID)
  {
-@@ -112,6 +205,15 @@ SoupNetworkSession::SoupNetworkSession(PAL::SessionID sessionID)
+@@ -112,6 +209,15 @@ SoupNetworkSession::SoupNetworkSession(PAL::SessionID sessionID)
      // when the packet is lost or delayed on the route.
      static const int idleTimeout = 115;
  
@@ -144632,7 +144636,7 @@ index 8f49c13ae943b8aeacb0b5c0fb3c08060961097d..7dc80aab87b1563bc666afe85ed66cf4
      m_soupSession = adoptGRef(soup_session_new_with_options(
          "max-conns", maxConnections,
          "max-conns-per-host", maxConnectionsPerHost,
-@@ -123,6 +225,10 @@ SoupNetworkSession::SoupNetworkSession(PAL::SessionID sessionID)
+@@ -123,6 +229,10 @@ SoupNetworkSession::SoupNetworkSession(PAL::SessionID sessionID)
      soup_session_add_feature_by_type(m_soupSession.get(), SOUP_TYPE_AUTH_NTLM);
      soup_session_add_feature_by_type(m_soupSession.get(), SOUP_TYPE_HSTS_ENFORCER);
      soup_session_add_feature_by_type(m_soupSession.get(), SOUP_TYPE_WEBSOCKET_EXTENSION_MANAGER);
@@ -144643,7 +144647,7 @@ index 8f49c13ae943b8aeacb0b5c0fb3c08060961097d..7dc80aab87b1563bc666afe85ed66cf4
  
      if (!initialAcceptLanguages().isNull())
          setAcceptLanguages(initialAcceptLanguages());
-@@ -148,6 +254,564 @@ SoupNetworkSession::SoupNetworkSession(PAL::SessionID sessionID)
+@@ -148,6 +258,564 @@ SoupNetworkSession::SoupNetworkSession(PAL::SessionID sessionID)
      setupLogger();
  }
  
@@ -145208,7 +145212,7 @@ index 8f49c13ae943b8aeacb0b5c0fb3c08060961097d..7dc80aab87b1563bc666afe85ed66cf4
  SoupNetworkSession::~SoupNetworkSession()
  {
      soup_session_abort(m_soupSession.get());
-@@ -332,11 +996,44 @@ static StringView hostForComparison(const URL& requestURL)
+@@ -332,11 +1000,44 @@ static StringView hostForComparison(const URL& requestURL)
      return host;
  }
  
