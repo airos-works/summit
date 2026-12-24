@@ -1335,7 +1335,8 @@ bool ContentBlockerService::UpdateLists(bool all, const std::string& only)
         const bool have = ReadFile(path, current) && contentblocker::LooksLikeFilterList(current, !list.bundled);
         if (!have) current.clear();
         const auto info = have ? contentblocker::ParseListInfo(current) : contentblocker::ListInfo();
-        bool due = (!have && !list.bundled) || all || Now() >= source.updated + Expiry(source.expires);
+        // A list asked for by name is fetched now, not when it is due.
+        bool due = (!have && !list.bundled) || all || !only.empty() || Now() >= source.updated + Expiry(source.expires);
         // Keep the publisher's shorter check interval for lists offering
         // differential updates. For signed lists compare the local bytes to
         // the signed digest and fetch changes in full. Only custom

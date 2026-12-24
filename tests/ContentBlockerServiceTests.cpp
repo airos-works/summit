@@ -310,6 +310,17 @@ void CheckRace(Record& record, const fs::path& state)
     Expect(service.WhyBlocked("https://download.example/a", "summit-network-1").list == custom, "downloaded list identified");
     Expect(service.WhyBlocked("https://google-analytics.com/a", "summit-network-1").list != "easyprivacy", "disabled list removed");
     Expect(service.MyFilters() == "||mine.example^\n@@||except.example^$document\n", "both edits preserved");
+    // Update for one list: fetched at once, though it is not due, and alone.
+    lock.lock();
+    record.fetched.clear();
+    lock.unlock();
+    service.UpdateNow(custom);
+    lock.lock();
+    Expect(record.changed.wait_for(lock, std::chrono::seconds(30), [&] { return record.downloading; }), "a list updated by hand before it is due");
+    record.downloading = false;
+    record.changed.notify_all();
+    Expect(record.fetched == std::vector<std::string> { "https://lists.example/custom" }, "only the list that was asked for");
+    lock.unlock();
     service.Stop();
 }
 // What a compile ahead leaves (#747): the groups' keys, and the lists without
