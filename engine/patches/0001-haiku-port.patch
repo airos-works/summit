@@ -130997,7 +130997,7 @@ index 0000000000000000000000000000000000000000..90da2ec9320e827bcf0740c7125e0d6e
 +
 +#endif // PLATFORM(HAIKU) && USE(SUMMIT)
 diff --git a/Source/WebCore/platform/network/curl/CurlContext.cpp b/Source/WebCore/platform/network/curl/CurlContext.cpp
-index 620638ca58cc96db9f51bbc0a17f443f6bda0776..cf34bcf1080362eb89e31a0116fcc6b813c6ebe8 100644
+index 620638ca58cc96db9f51bbc0a17f443f6bda0776..1cf1aa8f9ace87eb30a99037c1f4984ccb6513fa 100644
 --- a/Source/WebCore/platform/network/curl/CurlContext.cpp
 +++ b/Source/WebCore/platform/network/curl/CurlContext.cpp
 @@ -27,6 +27,24 @@
@@ -131033,7 +131033,7 @@ index 620638ca58cc96db9f51bbc0a17f443f6bda0776..cf34bcf1080362eb89e31a0116fcc6b8
 +void CurlMultiHandle::closeIdleConnectionsHaiku()
 +{
 +    // As after a network change: libcurl closes the pool's idle connections
-+    // (and would not reuse one in use, of which there is none when called).
++    // and does not reuse one in use.
 +    curl_multi_setopt(m_multiHandle, CURLMOPT_NETWORK_CHANGED, CURLMNWC_CLEAR_CONNS);
 +}
 +#endif
@@ -132480,10 +132480,10 @@ index 0000000000000000000000000000000000000000..d625abe118f86f78fcf71cd8cc714e8b
 +#endif // PLATFORM(HAIKU) && USE(SUMMIT)
 diff --git a/Source/WebCore/platform/network/curl/CurlNetworkSettingsHaiku.cpp b/Source/WebCore/platform/network/curl/CurlNetworkSettingsHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..959e7691c8da3ba52ee79e844e7c47e826b4d98f
+index 0000000000000000000000000000000000000000..3d6d32e8eb316ad6412d6056cc63ccb4d5dcde13
 --- /dev/null
 +++ b/Source/WebCore/platform/network/curl/CurlNetworkSettingsHaiku.cpp
-@@ -0,0 +1,1060 @@
+@@ -0,0 +1,1103 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -132589,6 +132589,7 @@ index 0000000000000000000000000000000000000000..959e7691c8da3ba52ee79e844e7c47e8
 +            String script = proxy->getString("script"_s);
 +            if (!url.isEmpty() || !script.isEmpty()) {
 +                settings->m_proxyMode = ProxyMode::PAC;
++                settings->m_pacSource = makeString(url, '\n', script);
 +                // Not while the network lock holds (#419): the script is
 +                // loaded without a proxy, and nothing else goes out either.
 +                if (String { object->getString("paused"_s) }.isEmpty())
@@ -132962,6 +132963,48 @@ index 0000000000000000000000000000000000000000..959e7691c8da3ba52ee79e844e7c47e8
 +    if (reason.startsWith(proxyScriptReason))
 +        return ResourceError { "SummitProxyScript"_s, parseInteger<int>(StringView(reason).substring(proxyScriptReason.length())).value_or(1), url, "The proxy script could not be loaded"_s };
 +    return ResourceError { "SummitNetworkLock"_s, 1, url, reason };
++}
++
++bool CurlNetworkSettingsHaiku::changesWayOutHaiku(const CurlNetworkSettingsHaiku& before, const CurlNetworkSettingsHaiku& after)
++{
++    if (before.m_pausedReason.isEmpty() != after.m_pausedReason.isEmpty())
++        return true;
++    if (before.m_proxyMode != after.m_proxyMode || before.m_tor != after.m_tor || before.m_proxyTLS != after.m_proxyTLS
++        || before.m_httpProxy != after.m_httpProxy || before.m_httpsProxy != after.m_httpsProxy || before.m_socksProxy != after.m_socksProxy
++        || before.m_bypass != after.m_bypass || before.m_pacSource != after.m_pacSource)
++        return true;
++    // An account of the proxy can stand for a place it goes out at. One that
++    // was asked for or forgotten meanwhile is the same way.
++    auto user = before.proxyCredential().user();
++    auto nextUser = after.proxyCredential().user();
++    return !user.isEmpty() && !nextUser.isEmpty() && user != nextUser;
++}
++
++bool CurlNetworkSettingsHaiku::endsConnectionHaiku(const CurlNetworkSettingsHaiku& before, const CurlNetworkSettingsHaiku& after, const URL& url, const String& proxyUsed, bool ownProxy)
++{
++    ASSERT(!isMainThread());
++    if (isPausedFor(&after, url))
++        return true;
++    if (ownProxy)
++        return false;
++    // Who looks the names up is no other way for what is connected.
++    auto way = [](const String& proxy) {
++        return proxy.startsWith("socks5h://"_s) ? makeString("socks5://"_s, StringView(proxy).substring(10)) : proxy.isEmpty() ? emptyString() : proxy;
++    };
++    if (way(proxyUsed) != way(after.proxyFor(url)))
++        return true;
++    if (proxyUsed.isEmpty())
++        return false;
++    auto user = before.proxyCredential().user();
++    auto nextUser = after.proxyCredential().user();
++    return !user.isEmpty() && !nextUser.isEmpty() && user != nextUser;
++}
++
++ResourceError CurlNetworkSettingsHaiku::connectionEndedErrorHaiku(const URL& url) const
++{
++    if (isPausedFor(this, url))
++        return pausedError(url, pausedReasonHaiku());
++    return ResourceError { "SummitNetwork"_s, 3, url, "The connection ended because the proxy settings changed"_s };
 +}
 +
 +bool CurlNetworkSettingsHaiku::allowsHost(const CurlNetworkSettingsHaiku* settings, const URL& url)
@@ -133546,10 +133589,10 @@ index 0000000000000000000000000000000000000000..959e7691c8da3ba52ee79e844e7c47e8
 +#endif // PLATFORM(HAIKU) && USE(SUMMIT)
 diff --git a/Source/WebCore/platform/network/curl/CurlNetworkSettingsHaiku.h b/Source/WebCore/platform/network/curl/CurlNetworkSettingsHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..34f707e6ff9616044820a33eb189d245757b68bb
+index 0000000000000000000000000000000000000000..402d3a0c7551dd590ff0cb81e29f91fa828a2258
 --- /dev/null
 +++ b/Source/WebCore/platform/network/curl/CurlNetworkSettingsHaiku.h
-@@ -0,0 +1,276 @@
+@@ -0,0 +1,289 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
@@ -133642,6 +133685,17 @@ index 0000000000000000000000000000000000000000..34f707e6ff9616044820a33eb189d245
 +    // Also for a proxy script that gives no answer (domain
 +    // "SummitProxyScript", code CurlProxyAutoConfigHaiku::Fault).
 +    String pausedReasonHaiku() const;
++    // What is open when a session's settings are replaced: whether the way
++    // out is another one (the pause above, or the proxy), and if so, whether
++    // a connection to url, made under before through proxyUsed (null:
++    // directly), ends. ownProxy: an extension chose the proxy for that
++    // request alone. endsConnectionHaiku may wait for a proxy script: never
++    // on the main thread.
++    WEBCORE_EXPORT static bool changesWayOutHaiku(const CurlNetworkSettingsHaiku& before, const CurlNetworkSettingsHaiku& after);
++    static bool endsConnectionHaiku(const CurlNetworkSettingsHaiku& before, const CurlNetworkSettingsHaiku& after, const URL&, const String& proxyUsed, bool ownProxy = false);
++    // The error it ends with: the pause's, else that the proxy changed.
++    ResourceError connectionEndedErrorHaiku(const URL&) const;
++    bool isDefaultSessionHaiku() const { return m_isDefaultSession; }
 +    // HSTS (#407, CurlHSTSHaiku): "hsts": {"store": file of the session's
 +    // hosts (absent: memory only), "preload": the preload list's file}.
 +    const String& hstsStoreHaiku() const { return m_hstsStore; }
@@ -133759,6 +133813,8 @@ index 0000000000000000000000000000000000000000..34f707e6ff9616044820a33eb189d245
 +    bool m_proxyTLS { false };
 +    Vector<String> m_bypass;
 +    RefPtr<CurlProxyAutoConfigHaiku> m_pac;
++    // The script's address and text as given (m_pac is null while paused).
++    String m_pacSource;
 +    mutable Lock m_credentialLock;
 +    String m_proxyUser WTF_GUARDED_BY_LOCK(m_credentialLock);
 +    String m_proxyPassword WTF_GUARDED_BY_LOCK(m_credentialLock);
@@ -134387,7 +134443,7 @@ index 0000000000000000000000000000000000000000..71c814f769e44e6d35dade5c478e44fc
 +
 +#endif // PLATFORM(HAIKU) && USE(SUMMIT)
 diff --git a/Source/WebCore/platform/network/curl/CurlRequest.cpp b/Source/WebCore/platform/network/curl/CurlRequest.cpp
-index 6f34cfb3d6ed016a19258a41816e11aa0f952187..4c5ec76abb1b7a9c8020467b2da48137b2b250ab 100644
+index 6f34cfb3d6ed016a19258a41816e11aa0f952187..b9486a35a8d98fb89bd909230f2c416135e1a6af 100644
 --- a/Source/WebCore/platform/network/curl/CurlRequest.cpp
 +++ b/Source/WebCore/platform/network/curl/CurlRequest.cpp
 @@ -25,30 +25,479 @@
@@ -135008,14 +135064,45 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..4c5ec76abb1b7a9c8020467b2da48137
  /* `this` is protected inside this method. */
  void CurlRequest::callClient(Function<void(CurlRequest&, CurlRequestClient&)>&& task)
  {
-@@ -173,25 +702,162 @@ void CurlRequest::callClient(Function<void(CurlRequest&, CurlRequestClient&)>&&
+@@ -173,25 +702,193 @@ void CurlRequest::callClient(Function<void(CurlRequest&, CurlRequestClient&)>&&
  
  void CurlRequest::runOnMainThread(Function<void()>&& task)
  {
 -    ensureOnMainThread(WTF::move(task));
 +    ensureOnMainThread(std::move(task));
- }
- 
++}
++
++#if PLATFORM(HAIKU) && USE(SUMMIT)
++void CurlRequest::networkSettingsChangedHaiku(const CurlNetworkSettingsHaiku& settings)
++{
++    ASSERT(isMainThread());
++    if (!m_client || !m_networkSettingsHaiku || !m_request.url().protocolIsInHTTPFamily()
++        || !CurlNetworkSettingsHaiku::changesWayOutHaiku(*m_networkSettingsHaiku, settings))
++        return;
++    if (m_startState != StartState::DidStart) {
++        // It has yet to connect, and does so under the new ones.
++        m_networkSettingsHaiku = &settings;
++        return;
++    }
++    if (isCompletedOrCancelled())
++        return;
++    runOnWorkerThreadIfRequired([this, protectedThis = Ref { *this }, settings = Ref { settings }]() mutable {
++        if (isCompletedOrCancelled() || !m_curlHandle)
++            return;
++        auto proxyUsed = m_curlHandle->getProxyUrl().value_or(String { });
++        if (!CurlNetworkSettingsHaiku::endsConnectionHaiku(*m_networkSettingsHaiku, settings, m_request.url(), proxyUsed, !!m_proxyOverrideHaiku))
++            return;
++        runOnMainThread([this, protectedThis = WTF::move(protectedThis), error = settings->connectionEndedErrorHaiku(m_request.url()).isolatedCopy()]() mutable {
++            if (!m_client || isCompletedOrCancelled())
++                return;
++            Ref client = *m_client;
++            cancel();
++            client->curlDidFailWithError(*this, WTF::move(error), CertificateInfo { });
++        });
++    });
++}
++#endif
++
 +#if PLATFORM(HAIKU)
 +void CurlRequest::watchDownloadStallsHaiku(Seconds stallTimeout)
 +{
@@ -135028,9 +135115,9 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..4c5ec76abb1b7a9c8020467b2da48137
 +        if (!isCompletedOrCancelled() && m_curlHandle)
 +            m_curlHandle->setTimeout(stallTimeout);
 +    });
-+}
+ }
 +#endif
-+
+ 
  void CurlRequest::runOnWorkerThreadIfRequired(Function<void()>&& task)
  {
      if (isMainThread())
@@ -135173,7 +135260,7 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..4c5ec76abb1b7a9c8020467b2da48137
  
      m_curlHandle->appendRequestHeaders(httpHeaderFields);
  
-@@ -211,18 +877,95 @@ CURL* CurlRequest::setupTransfer()
+@@ -211,18 +908,95 @@ CURL* CurlRequest::setupTransfer()
          setupPUT();
      }
  
@@ -135270,7 +135357,7 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..4c5ec76abb1b7a9c8020467b2da48137
      m_performStartTime = MonotonicTime::now();
  
      return m_curlHandle->handle();
-@@ -264,6 +1007,10 @@ size_t CurlRequest::willSendData(char* buffer, size_t blockSize, size_t numberOf
+@@ -264,6 +1038,10 @@ size_t CurlRequest::willSendData(char* buffer, size_t blockSize, size_t numberOf
          // Something went wrong so error the job.
          return CURL_READFUNC_ABORT;
      }
@@ -135281,7 +135368,7 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..4c5ec76abb1b7a9c8020467b2da48137
  
      callClient([totalReadSize = m_formDataStream.totalReadSize(), totalSize = m_formDataStream.totalSize()](CurlRequest& request, CurlRequestClient& client) {
          client.curlDidSendData(request, totalReadSize, totalSize);
-@@ -272,6 +1019,27 @@ size_t CurlRequest::willSendData(char* buffer, size_t blockSize, size_t numberOf
+@@ -272,6 +1050,27 @@ size_t CurlRequest::willSendData(char* buffer, size_t blockSize, size_t numberOf
      return *sendBytes;
  }
  
@@ -135309,7 +135396,7 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..4c5ec76abb1b7a9c8020467b2da48137
  // This is being called for each HTTP header in the response. This includes '\r\n'
  // for the last line of the header.
  
-@@ -296,12 +1064,24 @@ size_t CurlRequest::didReceiveHeader(String&& header)
+@@ -296,12 +1095,24 @@ size_t CurlRequest::didReceiveHeader(String&& header)
          m_didReceiveResponse = false;
          m_response = CurlResponse { };
          m_multipartHandle = nullptr;
@@ -135334,7 +135421,7 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..4c5ec76abb1b7a9c8020467b2da48137
          m_response.headers.append(WTF::move(header));
          return receiveBytes;
      }
-@@ -335,6 +1115,12 @@ size_t CurlRequest::didReceiveHeader(String&& header)
+@@ -335,6 +1146,12 @@ size_t CurlRequest::didReceiveHeader(String&& header)
      if (auto version = m_curlHandle->getHttpVersion())
          m_response.httpVersion = *version;
  
@@ -135347,7 +135434,7 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..4c5ec76abb1b7a9c8020467b2da48137
      if (m_response.availableProxyAuth)
          CurlContext::singleton().setProxyAuthMethod(m_response.availableProxyAuth);
  
-@@ -345,6 +1131,40 @@ size_t CurlRequest::didReceiveHeader(String&& header)
+@@ -345,6 +1162,40 @@ size_t CurlRequest::didReceiveHeader(String&& header)
  
      m_multipartHandle = CurlMultipartHandle::createIfNeeded(*this, m_response);
  
@@ -135388,7 +135475,7 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..4c5ec76abb1b7a9c8020467b2da48137
      // Response will send at didReceiveData() or didCompleteTransfer()
      // to receive continueDidRceiveResponse() for asynchronously.
  
-@@ -370,15 +1190,33 @@ size_t CurlRequest::didReceiveData(std::span<const uint8_t> receivedData)
+@@ -370,15 +1221,33 @@ size_t CurlRequest::didReceiveData(std::span<const uint8_t> receivedData)
                      return;
  
                  // Unpause a connection
@@ -135422,7 +135509,7 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..4c5ec76abb1b7a9c8020467b2da48137
      if (receivedData.size()) {
          if (m_multipartHandle) {
              m_multipartHandle->didReceiveMessage(receivedData);
-@@ -395,7 +1233,7 @@ size_t CurlRequest::didReceiveData(std::span<const uint8_t> receivedData)
+@@ -395,7 +1264,7 @@ size_t CurlRequest::didReceiveData(std::span<const uint8_t> receivedData)
          }
      }
  
@@ -135431,7 +135518,7 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..4c5ec76abb1b7a9c8020467b2da48137
  }
  
  void CurlRequest::didReceiveHeaderFromMultipart(Vector<String>&& headers)
-@@ -448,16 +1286,89 @@ void CurlRequest::didCompleteTransfer(CURLcode result)
+@@ -448,16 +1317,89 @@ void CurlRequest::didCompleteTransfer(CURLcode result)
          return;
      }
  
@@ -135523,7 +135610,7 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..4c5ec76abb1b7a9c8020467b2da48137
      if (needToInvokeDidReceiveResponse() && (result == CURLE_OK || isProxyAuthenticationRequired || isConnectionCloseEndOfBody)) {
          // Processing of didReceiveResponse() has not been completed. (For example, HEAD Method, Proxy authentication, etc.)
          m_mustInvokeCancelTransfer = true;
-@@ -477,6 +1388,19 @@ void CurlRequest::didCompleteTransfer(CURLcode result)
+@@ -477,6 +1419,19 @@ void CurlRequest::didCompleteTransfer(CURLcode result)
          }
  
          auto metrics = networkLoadMetrics();
@@ -135543,7 +135630,7 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..4c5ec76abb1b7a9c8020467b2da48137
  
          finalizeTransfer();
          callClient([networkLoadMetrics = WTF::move(metrics)](CurlRequest& request, CurlRequestClient& client) mutable {
-@@ -486,8 +1410,35 @@ void CurlRequest::didCompleteTransfer(CURLcode result)
+@@ -486,8 +1441,35 @@ void CurlRequest::didCompleteTransfer(CURLcode result)
              client.curlDidComplete(request, WTF::move(networkLoadMetrics));
          });
      } else {
@@ -135579,7 +135666,7 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..4c5ec76abb1b7a9c8020467b2da48137
  
          CertificateInfo certificateInfo;
          if (auto info = m_curlHandle->certificateInfo())
-@@ -505,13 +1456,131 @@ void CurlRequest::didCompleteTransfer(CURLcode result)
+@@ -505,13 +1487,131 @@ void CurlRequest::didCompleteTransfer(CURLcode result)
      }
  }
  
@@ -135711,7 +135798,7 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..4c5ec76abb1b7a9c8020467b2da48137
      m_formDataStream.clean();
      m_multipartHandle = nullptr;
      m_curlHandle = nullptr;
-@@ -555,10 +1624,13 @@ void CurlRequest::appendAcceptLanguageHeaderIfNeeded(HTTPHeaderMap& header)
+@@ -555,10 +1655,13 @@ void CurlRequest::appendAcceptLanguageHeaderIfNeeded(HTTPHeaderMap& header)
  
  void CurlRequest::setupPUT()
  {
@@ -135726,7 +135813,7 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..4c5ec76abb1b7a9c8020467b2da48137
  
      // Disable a "Expect: 100-continue" header
      m_curlHandle->removeRequestHeader("Expect"_s);
-@@ -566,10 +1638,11 @@ void CurlRequest::setupPUT()
+@@ -566,10 +1669,11 @@ void CurlRequest::setupPUT()
  
  void CurlRequest::setupPOST()
  {
@@ -135739,7 +135826,7 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..4c5ec76abb1b7a9c8020467b2da48137
  
      // Override the default POST Content-Type: header
      if (!m_request.hasHTTPHeader(HTTPHeaderName::ContentType) && !totalSize)
-@@ -634,6 +1707,88 @@ void CurlRequest::completeDidReceiveResponse()
+@@ -634,6 +1738,88 @@ void CurlRequest::completeDidReceiveResponse()
          responseCompletionHandler();
  }
  
@@ -135828,7 +135915,7 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..4c5ec76abb1b7a9c8020467b2da48137
  NetworkLoadMetrics CurlRequest::networkLoadMetrics()
  {
      ASSERT(m_curlHandle);
-@@ -655,6 +1810,57 @@ NetworkLoadMetrics CurlRequest::networkLoadMetrics()
+@@ -655,6 +1841,57 @@ NetworkLoadMetrics CurlRequest::networkLoadMetrics()
      return WTF::move(*networkLoadMetrics);
  }
  
@@ -135886,7 +135973,7 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..4c5ec76abb1b7a9c8020467b2da48137
  std::optional<long long> CurlRequest::getContentLength()
  {
      for (const auto& header : m_response.headers) {
-@@ -670,6 +1876,17 @@ std::optional<long long> CurlRequest::getContentLength()
+@@ -670,6 +1907,17 @@ std::optional<long long> CurlRequest::getContentLength()
      return std::nullopt;
  }
  
@@ -135905,7 +135992,7 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..4c5ec76abb1b7a9c8020467b2da48137
  {
      return static_cast<CurlRequest*>(userData)->willSendData(ptr, blockSize, numberOfBlocks);
 diff --git a/Source/WebCore/platform/network/curl/CurlRequest.h b/Source/WebCore/platform/network/curl/CurlRequest.h
-index 3b060605bbff32f845804a848610eca23dea834c..c3d8f572d9c106841073eff231189d83da76be01 100644
+index 3b060605bbff32f845804a848610eca23dea834c..9eec9116ae108b5f492451234f1660f061c375ce 100644
 --- a/Source/WebCore/platform/network/curl/CurlRequest.h
 +++ b/Source/WebCore/platform/network/curl/CurlRequest.h
 @@ -28,20 +28,35 @@
@@ -135971,7 +136058,7 @@ index 3b060605bbff32f845804a848610eca23dea834c..c3d8f572d9c106841073eff231189d83
  
      const ResourceRequest& resourceRequest() const LIFETIME_BOUND { return m_request; }
      bool isCancelled();
-@@ -81,6 +102,58 @@ public:
+@@ -81,6 +102,62 @@ public:
      // Processing for DidReceiveResponse
      WEBCORE_EXPORT void completeDidReceiveResponse();
  
@@ -135991,6 +136078,10 @@ index 3b060605bbff32f845804a848610eca23dea834c..c3d8f572d9c106841073eff231189d83
 +        m_networkSettingsHaiku = WTF::move(settings);
 +        m_partitionHaiku = partition.isolatedCopy();
 +    }
++    // The session's settings were replaced (main thread): the request fails
++    // when it does not go the way that is right now (the network lock,
++    // another proxy).
++    WEBCORE_EXPORT void networkSettingsChangedHaiku(const CurlNetworkSettingsHaiku&);
 +    // A session that should have settings has none (#413): nothing loads.
 +    void refuseWithoutNetworkSettingsHaiku() { m_noNetworkSettingsHaiku = true; }
 +    // An extension's proxy.onRequest choice for this request (#352): a
@@ -136030,7 +136121,7 @@ index 3b060605bbff32f845804a848610eca23dea834c..c3d8f572d9c106841073eff231189d83
  private:
      WEBCORE_EXPORT CurlRequest(const ResourceRequest&, CurlRequestClient*, CaptureNetworkLoadMetrics);
  
-@@ -113,6 +186,7 @@ private:
+@@ -113,6 +190,7 @@ private:
      void didCompleteTransfer(CURLcode) override;
      void didCancelTransfer() override;
      void finalizeTransfer();
@@ -136038,7 +136129,7 @@ index 3b060605bbff32f845804a848610eca23dea834c..c3d8f572d9c106841073eff231189d83
  
      int didReceiveDebugInfo(curl_infotype, std::span<const char>);
  
-@@ -126,15 +200,38 @@ private:
+@@ -126,15 +204,38 @@ private:
      bool needToInvokeDidCancelTransfer() const { return m_didNotifyResponse && !m_didReturnFromNotify && m_mustInvokeCancelTransfer; }
      void invokeDidReceiveResponseForFile(const URL&);
      void invokeDidReceiveResponse(const CurlResponse&, Function<void()>&& completionHandler = { });
@@ -136077,7 +136168,7 @@ index 3b060605bbff32f845804a848610eca23dea834c..c3d8f572d9c106841073eff231189d83
  
  
      CurlRequestClient* m_client { };
-@@ -147,25 +244,95 @@ private:
+@@ -147,25 +248,95 @@ private:
      String m_password;
      unsigned long m_authType { CURLAUTH_ANY };
      bool m_shouldDisableServerTrustEvaluation { false };
@@ -136190,7 +136281,7 @@ index 64dbc254d60ad4fb87da4d1c829e1d5ae7146544..9e5b8a12357ab534c66e33e17116db5d
  
  } // namespace WebCore
 diff --git a/Source/WebCore/platform/network/curl/CurlRequestScheduler.cpp b/Source/WebCore/platform/network/curl/CurlRequestScheduler.cpp
-index 393535b29c7ea90e6c7cb83d261a93963e09b5d7..d033d0a99847196ec47b7a98994d67821e6058cb 100644
+index 393535b29c7ea90e6c7cb83d261a93963e09b5d7..6330655d341f10a5d68a67d5eba7e6d53a4f6b39 100644
 --- a/Source/WebCore/platform/network/curl/CurlRequestScheduler.cpp
 +++ b/Source/WebCore/platform/network/curl/CurlRequestScheduler.cpp
 @@ -27,8 +27,14 @@
@@ -136208,7 +136299,7 @@ index 393535b29c7ea90e6c7cb83d261a93963e09b5d7..d033d0a99847196ec47b7a98994d6782
  
  #if USE(CURL)
  
-@@ -38,28 +44,152 @@ namespace WebCore {
+@@ -38,28 +44,172 @@ namespace WebCore {
  
  WTF_MAKE_TZONE_ALLOCATED_IMPL(CurlRequestScheduler);
  
@@ -136238,8 +136329,9 @@ index 393535b29c7ea90e6c7cb83d261a93963e09b5d7..d033d0a99847196ec47b7a98994d6782
  {
 -    stopThread();
 +    m_workers.clear();
-+}
-+
+ }
+ 
+-bool CurlRequestScheduler::add(CurlRequestSchedulerClient* client)
 +#if PLATFORM(HAIKU)
 +Vector<CurlRequestScheduler::WorkerStateHaiku> CurlRequestScheduler::workerStatesHaiku()
 +{
@@ -136272,6 +136364,26 @@ index 393535b29c7ea90e6c7cb83d261a93963e09b5d7..d033d0a99847196ec47b7a98994d6782
 +    }
 +    wakeUpThreadIfPossible();
 +}
++
++#if USE(SUMMIT)
++void CurlRequestScheduler::forgetConnectionsHaiku()
++{
++    ASSERT(isMainThread());
++    for (auto& worker : m_workers)
++        worker->forgetConnectionsHaiku();
++}
++
++void CurlRequestScheduler::Worker::forgetConnectionsHaiku()
++{
++    {
++        Locker locker { m_mutex };
++        if (!m_runThread)
++            return;
++        m_taskQueue.append([this] { m_curlMultiHandle->closeIdleConnectionsHaiku(); });
++    }
++    wakeUpThreadIfPossible();
++}
++#endif
 +
 +CurlRequestScheduler::WorkerStateHaiku CurlRequestScheduler::Worker::stateHaiku()
 +{
@@ -136347,9 +136459,8 @@ index 393535b29c7ea90e6c7cb83d261a93963e09b5d7..d033d0a99847196ec47b7a98994d6782
 +{
 +    Locker locker { m_assignmentLock };
 +    m_assignments.remove(client);
- }
- 
--bool CurlRequestScheduler::add(CurlRequestSchedulerClient* client)
++}
++
 +bool CurlRequestScheduler::add(CurlRequestSchedulerClient* client, const String& host)
  {
      ASSERT(isMainThread());
@@ -136369,7 +136480,7 @@ index 393535b29c7ea90e6c7cb83d261a93963e09b5d7..d033d0a99847196ec47b7a98994d6782
      return true;
  }
  
-@@ -70,10 +200,47 @@ void CurlRequestScheduler::cancel(CurlRequestSchedulerClient* client)
+@@ -70,10 +220,47 @@ void CurlRequestScheduler::cancel(CurlRequestSchedulerClient* client)
      if (!client)
          return;
  
@@ -136418,7 +136529,7 @@ index 393535b29c7ea90e6c7cb83d261a93963e09b5d7..d033d0a99847196ec47b7a98994d6782
  {
      {
          Locker locker { m_mutex };
-@@ -83,7 +250,7 @@ void CurlRequestScheduler::callOnWorkerThread(Function<void()>&& task)
+@@ -83,7 +270,7 @@ void CurlRequestScheduler::callOnWorkerThread(Function<void()>&& task)
      startOrWakeUpThread();
  }
  
@@ -136427,7 +136538,7 @@ index 393535b29c7ea90e6c7cb83d261a93963e09b5d7..d033d0a99847196ec47b7a98994d6782
  {
      ASSERT(isMainThread());
  
-@@ -108,7 +275,7 @@ void CurlRequestScheduler::startOrWakeUpThread()
+@@ -108,7 +295,7 @@ void CurlRequestScheduler::startOrWakeUpThread()
      }, ThreadType::Network);
  }
  
@@ -136436,7 +136547,7 @@ index 393535b29c7ea90e6c7cb83d261a93963e09b5d7..d033d0a99847196ec47b7a98994d6782
  {
      Locker locker { m_multiHandleMutex };
      if (!m_curlMultiHandle)
-@@ -117,7 +284,7 @@ void CurlRequestScheduler::wakeUpThreadIfPossible()
+@@ -117,7 +304,7 @@ void CurlRequestScheduler::wakeUpThreadIfPossible()
      m_curlMultiHandle->wakeUp();
  }
  
@@ -136445,7 +136556,7 @@ index 393535b29c7ea90e6c7cb83d261a93963e09b5d7..d033d0a99847196ec47b7a98994d6782
  {
      ASSERT(!isMainThread());
  
-@@ -128,7 +295,7 @@ void CurlRequestScheduler::stopThreadIfNoMoreJobRunning()
+@@ -128,7 +315,7 @@ void CurlRequestScheduler::stopThreadIfNoMoreJobRunning()
      m_runThread = false;
  }
  
@@ -136454,7 +136565,7 @@ index 393535b29c7ea90e6c7cb83d261a93963e09b5d7..d033d0a99847196ec47b7a98994d6782
  {
      {
          Locker locker { m_mutex };
-@@ -142,7 +309,7 @@ void CurlRequestScheduler::stopThread()
+@@ -142,7 +329,7 @@ void CurlRequestScheduler::stopThread()
      }
  }
  
@@ -136463,7 +136574,7 @@ index 393535b29c7ea90e6c7cb83d261a93963e09b5d7..d033d0a99847196ec47b7a98994d6782
  {
      ASSERT(!isMainThread());
  
-@@ -157,7 +324,7 @@ void CurlRequestScheduler::executeTasks()
+@@ -157,7 +344,7 @@ void CurlRequestScheduler::executeTasks()
          task();
  }
  
@@ -136472,7 +136583,7 @@ index 393535b29c7ea90e6c7cb83d261a93963e09b5d7..d033d0a99847196ec47b7a98994d6782
  {
      ASSERT(!isMainThread());
  
-@@ -169,6 +336,13 @@ void CurlRequestScheduler::workerThread()
+@@ -169,6 +356,13 @@ void CurlRequestScheduler::workerThread()
          m_curlMultiHandle->setMaxHostConnections(m_maxHostConnections);
      }
  
@@ -136486,7 +136597,7 @@ index 393535b29c7ea90e6c7cb83d261a93963e09b5d7..d033d0a99847196ec47b7a98994d6782
      while (true) {
          {
              Locker locker { m_mutex };
-@@ -176,16 +350,31 @@ void CurlRequestScheduler::workerThread()
+@@ -176,16 +370,31 @@ void CurlRequestScheduler::workerThread()
                  break;
          }
  
@@ -136518,7 +136629,7 @@ index 393535b29c7ea90e6c7cb83d261a93963e09b5d7..d033d0a99847196ec47b7a98994d6782
          while (true) {
              int messagesInQueue = 0;
              CURLMsg* msg = m_curlMultiHandle->readInfo(messagesInQueue);
-@@ -193,10 +382,21 @@ void CurlRequestScheduler::workerThread()
+@@ -193,10 +402,21 @@ void CurlRequestScheduler::workerThread()
                  break;
  
              ASSERT(msg->msg == CURLMSG_DONE);
@@ -136540,7 +136651,7 @@ index 393535b29c7ea90e6c7cb83d261a93963e09b5d7..d033d0a99847196ec47b7a98994d6782
  //        stopThreadIfNoMoreJobRunning();
      }
  
-@@ -206,7 +406,7 @@ void CurlRequestScheduler::workerThread()
+@@ -206,7 +426,7 @@ void CurlRequestScheduler::workerThread()
      }
  }
  
@@ -136549,7 +136660,7 @@ index 393535b29c7ea90e6c7cb83d261a93963e09b5d7..d033d0a99847196ec47b7a98994d6782
  {
      client->retain();
  
-@@ -214,10 +414,16 @@ void CurlRequestScheduler::startTransfer(CurlRequestSchedulerClient* client)
+@@ -214,10 +434,16 @@ void CurlRequestScheduler::startTransfer(CurlRequestSchedulerClient* client)
          CURL* handle = client->setupTransfer();
          if (!handle) {
              completeTransfer(client, CURLE_FAILED_INIT);
@@ -136566,7 +136677,7 @@ index 393535b29c7ea90e6c7cb83d261a93963e09b5d7..d033d0a99847196ec47b7a98994d6782
  
          ASSERT(!m_clientMaps.contains(handle));
          m_clientMaps.set(handle, client);
-@@ -228,44 +434,51 @@ void CurlRequestScheduler::startTransfer(CurlRequestSchedulerClient* client)
+@@ -228,44 +454,51 @@ void CurlRequestScheduler::startTransfer(CurlRequestSchedulerClient* client)
      m_taskQueue.append(WTF::move(task));
  }
  
@@ -136638,7 +136749,7 @@ index 393535b29c7ea90e6c7cb83d261a93963e09b5d7..d033d0a99847196ec47b7a98994d6782
  
  }
 diff --git a/Source/WebCore/platform/network/curl/CurlRequestScheduler.h b/Source/WebCore/platform/network/curl/CurlRequestScheduler.h
-index 8f554b37e49dee04ddd702866d9efd764ed5d2a6..91de1f5ece640fdc9020b623a188fc2da5979583 100644
+index 8f554b37e49dee04ddd702866d9efd764ed5d2a6..1039fad4a97b7cd633fad67b5198bb69cc6e29b5 100644
 --- a/Source/WebCore/platform/network/curl/CurlRequestScheduler.h
 +++ b/Source/WebCore/platform/network/curl/CurlRequestScheduler.h
 @@ -29,10 +29,14 @@
@@ -136669,7 +136780,7 @@ index 8f554b37e49dee04ddd702866d9efd764ed5d2a6..91de1f5ece640fdc9020b623a188fc2d
  class CurlRequestScheduler {
      WTF_MAKE_TZONE_ALLOCATED(CurlRequestScheduler);
      WTF_MAKE_NONCOPYABLE(CurlRequestScheduler);
-@@ -50,40 +60,99 @@ public:
+@@ -50,40 +60,107 @@ public:
      CurlRequestScheduler(long maxConnects, long maxTotalConnections, long maxHostConnections);
      ~CurlRequestScheduler();
  
@@ -136699,6 +136810,11 @@ index 8f554b37e49dee04ddd702866d9efd764ed5d2a6..91de1f5ece640fdc9020b623a188fc2d
 +    // system (Summit #620: what it allocated for transfers is held by its
 +    // thread's heap until that thread collects). Main thread.
 +    WEBCORE_EXPORT void releaseFreeMemoryOnWorkersHaiku();
++#if USE(SUMMIT)
++    // The profile's way out is another one: its kept connections close, and
++    // one in use is not used again. Main thread.
++    WEBCORE_EXPORT void forgetConnectionsHaiku();
++#endif
 +#endif
  
  private:
@@ -136744,6 +136860,9 @@ index 8f554b37e49dee04ddd702866d9efd764ed5d2a6..91de1f5ece640fdc9020b623a188fc2d
 +        WorkerStateHaiku stateHaiku();
 +        void wakeUpHaiku() { wakeUpThreadIfPossible(); }
 +        void releaseFreeMemoryHaiku();
++#if USE(SUMMIT)
++        void forgetConnectionsHaiku();
++#endif
 +#endif
 +
 +    private:
@@ -137427,7 +137546,7 @@ index 0dc0ea7f528e6c82a7cb16a0429ea8b1ac495043..9878cce0b2dcd5d260ce51a73dbda8f4
  
  } // namespace WebCore
 diff --git a/Source/WebCore/platform/network/curl/CurlStream.cpp b/Source/WebCore/platform/network/curl/CurlStream.cpp
-index e7708fd8bf2a6a759976953050c4ac007c36f06f..bd27888d20342464a1bad2cfd11f152bf573f0b3 100644
+index e7708fd8bf2a6a759976953050c4ac007c36f06f..d131a4d90db930abcbc47027e8ad83f8a7d09ca2 100644
 --- a/Source/WebCore/platform/network/curl/CurlStream.cpp
 +++ b/Source/WebCore/platform/network/curl/CurlStream.cpp
 @@ -27,6 +27,10 @@
@@ -137450,7 +137569,7 @@ index e7708fd8bf2a6a759976953050c4ac007c36f06f..bd27888d20342464a1bad2cfd11f152b
      : m_scheduler(scheduler)
      , m_streamID(streamID)
  {
-@@ -45,9 +49,32 @@ CurlStream::CurlStream(CurlStreamScheduler& scheduler, CurlStreamID streamID, UR
+@@ -45,9 +49,34 @@ CurlStream::CurlStream(CurlStreamScheduler& scheduler, CurlStreamID streamID, UR
  
      m_curlHandle = makeUnique<CurlHandle>();
  
@@ -137461,6 +137580,8 @@ index e7708fd8bf2a6a759976953050c4ac007c36f06f..bd27888d20342464a1bad2cfd11f152b
 +    if (url.protocolIs("ws"_s) && network.settings && CurlHSTSHaiku::isHSTSHost(network.settings->sessionKeyHaiku(), url))
 +        url = CurlHSTSHaiku::upgradedURL(url);
 +    URL originalURL = url;
++    m_networkSettingsHaiku = network.settings;
++    m_urlHaiku = originalURL;
 +#endif
      url.setProtocol(url.protocolIs("wss"_s) ? "https"_s : "http"_s);
      m_curlHandle->setURL(WTF::move(url), localhostAlias);
@@ -137483,7 +137604,7 @@ index e7708fd8bf2a6a759976953050c4ac007c36f06f..bd27888d20342464a1bad2cfd11f152b
      if (serverTrustEvaluation == ServerTrustEvaluation::Disable)
          m_curlHandle->disableServerTrustEvaluation();
  
-@@ -59,9 +86,21 @@ CurlStream::CurlStream(CurlStreamScheduler& scheduler, CurlStreamID streamID, UR
+@@ -59,9 +88,21 @@ CurlStream::CurlStream(CurlStreamScheduler& scheduler, CurlStreamID streamID, UR
          return;
      }
  
@@ -137505,7 +137626,27 @@ index e7708fd8bf2a6a759976953050c4ac007c36f06f..bd27888d20342464a1bad2cfd11f152b
  }
  
  CurlStream::~CurlStream()
-@@ -88,6 +127,7 @@ void CurlStream::send(UniqueArray<uint8_t>&& buffer, size_t length)
+@@ -70,6 +111,19 @@ CurlStream::~CurlStream()
+     destroyHandle();
+ }
+ 
++#if PLATFORM(HAIKU) && USE(SUMMIT)
++void CurlStream::networkSettingsChangedHaiku(const CurlNetworkSettingsHaiku& settings)
++{
++    ASSERT(!isMainThread());
++
++    if (!m_curlHandle || !m_networkSettingsHaiku || m_networkSettingsHaiku->sessionKeyHaiku() != settings.sessionKeyHaiku()
++        || !CurlNetworkSettingsHaiku::changesWayOutHaiku(*m_networkSettingsHaiku, settings))
++        return;
++    if (CurlNetworkSettingsHaiku::endsConnectionHaiku(*m_networkSettingsHaiku, settings, m_urlHaiku, m_curlHandle->getProxyUrl().value_or(String { })))
++        notifyFailure(CURLE_ABORTED_BY_CALLBACK);
++}
++#endif
++
+ void CurlStream::destroyHandle()
+ {
+     if (!m_curlHandle)
+@@ -88,6 +142,7 @@ void CurlStream::send(UniqueArray<uint8_t>&& buffer, size_t length)
      m_sendBuffers.append(std::make_pair(WTF::move(buffer), length));
  }
  
@@ -137513,7 +137654,7 @@ index e7708fd8bf2a6a759976953050c4ac007c36f06f..bd27888d20342464a1bad2cfd11f152b
  void CurlStream::appendMonitoringFd(fd_set& readfds, fd_set& writefds, fd_set& exceptfds, int& maxfd)
  {
      ASSERT(!isMainThread());
-@@ -124,36 +164,83 @@ void CurlStream::tryToTransfer(const fd_set& readfds, const fd_set& writefds, co
+@@ -124,36 +179,83 @@ void CurlStream::tryToTransfer(const fd_set& readfds, const fd_set& writefds, co
          return;
      }
  
@@ -137616,7 +137757,7 @@ index e7708fd8bf2a6a759976953050c4ac007c36f06f..bd27888d20342464a1bad2cfd11f152b
  
  void CurlStream::tryToSend()
 diff --git a/Source/WebCore/platform/network/curl/CurlStream.h b/Source/WebCore/platform/network/curl/CurlStream.h
-index af04c9f7ac0333ffdb5c6638eb6b1ae20ab8104e..4bd879e6d3e47849cd10f06927e59f918bf8b112 100644
+index af04c9f7ac0333ffdb5c6638eb6b1ae20ab8104e..9010226e4d894e42c6d6d11fccf6fc93eb399935 100644
 --- a/Source/WebCore/platform/network/curl/CurlStream.h
 +++ b/Source/WebCore/platform/network/curl/CurlStream.h
 @@ -26,13 +26,23 @@
@@ -137643,7 +137784,7 @@ index af04c9f7ac0333ffdb5c6638eb6b1ae20ab8104e..4bd879e6d3e47849cd10f06927e59f91
  class CurlStreamScheduler;
  class SharedBuffer;
  class SocketStreamError;
-@@ -54,20 +64,51 @@ public:
+@@ -54,20 +64,56 @@ public:
          virtual void didSendData(CurlStreamID, size_t) = 0;
          virtual void didReceiveData(CurlStreamID, const SharedBuffer&) = 0;
          virtual void didFail(CurlStreamID, CURLcode, CertificateInfo&&) = 0;
@@ -137682,6 +137823,11 @@ index af04c9f7ac0333ffdb5c6638eb6b1ae20ab8104e..4bd879e6d3e47849cd10f06927e59f91
      virtual ~CurlStream();
  
      void send(UniqueArray<uint8_t>&&, size_t);
++#if PLATFORM(HAIKU) && USE(SUMMIT)
++    // The session's settings were replaced: fails when the stream does not
++    // go the way that is right now (the network lock, another proxy).
++    void networkSettingsChangedHaiku(const CurlNetworkSettingsHaiku&);
++#endif
  
 +#if OS(WINDOWS)
      void appendMonitoringFd(fd_set&, fd_set&, fd_set&, int&);
@@ -137698,7 +137844,7 @@ index af04c9f7ac0333ffdb5c6638eb6b1ae20ab8104e..4bd879e6d3e47849cd10f06927e59f91
  
  private:
      void destroyHandle();
-@@ -78,6 +119,8 @@ private:
+@@ -78,14 +124,23 @@ private:
      void notifyFailure(CURLcode);
  
      static const size_t kReceiveBufferSize = 16 * 1024;
@@ -137707,7 +137853,12 @@ index af04c9f7ac0333ffdb5c6638eb6b1ae20ab8104e..4bd879e6d3e47849cd10f06927e59f91
  
      CurlStreamScheduler& m_scheduler;
      CurlStreamID m_streamID;
-@@ -86,6 +129,9 @@ private:
+ 
+     std::unique_ptr<CurlHandle> m_curlHandle;
++#if PLATFORM(HAIKU) && USE(SUMMIT)
++    RefPtr<const CurlNetworkSettingsHaiku> m_networkSettingsHaiku;
++    URL m_urlHaiku;
++#endif
  
      Vector<std::pair<UniqueArray<uint8_t>, size_t>> m_sendBuffers;
      size_t m_sendBufferOffset { 0 };
@@ -137718,7 +137869,7 @@ index af04c9f7ac0333ffdb5c6638eb6b1ae20ab8104e..4bd879e6d3e47849cd10f06927e59f91
  
  } // namespace WebCore
 diff --git a/Source/WebCore/platform/network/curl/CurlStreamScheduler.cpp b/Source/WebCore/platform/network/curl/CurlStreamScheduler.cpp
-index 22cdd90d4f9707c73c06a1f50d6d3aec1f74f767..db612fdf43bdd354325c447c36729ad188a72d19 100644
+index 22cdd90d4f9707c73c06a1f50d6d3aec1f74f767..0aa89a75170b59fd1a7119ade0c60f9028485265 100644
 --- a/Source/WebCore/platform/network/curl/CurlStreamScheduler.cpp
 +++ b/Source/WebCore/platform/network/curl/CurlStreamScheduler.cpp
 @@ -25,6 +25,9 @@
@@ -137754,7 +137905,28 @@ index 22cdd90d4f9707c73c06a1f50d6d3aec1f74f767..db612fdf43bdd354325c447c36729ad1
      });
  
      return streamID;
-@@ -158,11 +164,14 @@ void CurlStreamScheduler::workerThread()
+@@ -85,6 +91,20 @@ void CurlStreamScheduler::send(CurlStreamID streamID, UniqueArray<uint8_t>&& dat
+     });
+ }
+ 
++#if PLATFORM(HAIKU) && USE(SUMMIT)
++void CurlStreamScheduler::networkSettingsChangedHaiku(const CurlNetworkSettingsHaiku& settings)
++{
++    ASSERT(isMainThread());
++
++    if (m_clientList.isEmpty())
++        return;
++    callOnWorkerThread([this, settings = Ref { settings }] {
++        for (auto& stream : m_streamList.values())
++            stream->networkSettingsChangedHaiku(settings);
++    });
++}
++#endif
++
+ void CurlStreamScheduler::callOnWorkerThread(Function<void()>&& task)
+ {
+     ASSERT(isMainThread());
+@@ -158,11 +178,14 @@ void CurlStreamScheduler::workerThread()
  {
      ASSERT(!isMainThread());
      static const int selectTimeoutMS = 20;
@@ -137769,7 +137941,7 @@ index 22cdd90d4f9707c73c06a1f50d6d3aec1f74f767..db612fdf43bdd354325c447c36729ad1
          int rc = 0;
          fd_set readfds;
          fd_set writefds;
-@@ -184,6 +193,27 @@ void CurlStreamScheduler::workerThread()
+@@ -184,6 +207,27 @@ void CurlStreamScheduler::workerThread()
  
          for (auto& stream : m_streamList.values())
              stream->tryToTransfer(readfds, writefds, exceptfds);
@@ -137798,10 +137970,10 @@ index 22cdd90d4f9707c73c06a1f50d6d3aec1f74f767..db612fdf43bdd354325c447c36729ad1
          stopThreadIfNoMoreJobRunning();
      }
 diff --git a/Source/WebCore/platform/network/curl/CurlStreamScheduler.h b/Source/WebCore/platform/network/curl/CurlStreamScheduler.h
-index 4aa8f5e2ad82c59e7dfa4f66e56a83bec94581f6..c3b28d745ad1eee5fca0bd85817086b242ad844e 100644
+index 4aa8f5e2ad82c59e7dfa4f66e56a83bec94581f6..2c0f6e05f746c725f3c1d37a46b2a27452f68f8a 100644
 --- a/Source/WebCore/platform/network/curl/CurlStreamScheduler.h
 +++ b/Source/WebCore/platform/network/curl/CurlStreamScheduler.h
-@@ -44,7 +44,7 @@ public:
+@@ -44,10 +44,15 @@ public:
      CurlStreamScheduler();
      virtual ~CurlStreamScheduler();
  
@@ -137809,6 +137981,14 @@ index 4aa8f5e2ad82c59e7dfa4f66e56a83bec94581f6..c3b28d745ad1eee5fca0bd85817086b2
 +    WEBCORE_EXPORT CurlStreamID createStream(const URL&, CurlStream::Client&, CurlStream::ServerTrustEvaluation, CurlStream::LocalhostAlias, CurlStream::NetworkHaiku&& = { });
      WEBCORE_EXPORT void destroyStream(CurlStreamID);
      WEBCORE_EXPORT void send(CurlStreamID, UniqueArray<uint8_t>&&, size_t);
+ 
++#if PLATFORM(HAIKU) && USE(SUMMIT)
++    // A session's settings were replaced (CurlStream::networkSettingsChangedHaiku).
++    WEBCORE_EXPORT void networkSettingsChangedHaiku(const CurlNetworkSettingsHaiku&);
++#endif
++
+     void callOnWorkerThread(Function<void()>&&);
+     void callClientOnMainThread(CurlStreamID, Function<void(CurlStream::Client&)>&&);
  
 diff --git a/Source/WebCore/platform/network/curl/DNSResolveQueueCurl.cpp b/Source/WebCore/platform/network/curl/DNSResolveQueueCurl.cpp
 index 0a21c097975d267a561b77b3f750872b987bd98f..7b088161065ccf740c3e3266b2297f1d71a2ff6e 100644
@@ -158056,10 +158236,20 @@ index 539858a327c1b2eca3e965d291979e581f2a671b..6a6e30f048aacb12f2d733ededb0f4e4
  
  String NetworkDataTask::attributedBundleIdentifier(WebPageProxyIdentifier pageID)
 diff --git a/Source/WebKit/NetworkProcess/NetworkDataTask.h b/Source/WebKit/NetworkProcess/NetworkDataTask.h
-index 64bdbbc7498fd23fcf92acf138c4ddcf4243f3f6..b14b57da30c0f428dac438e44081c3d784c9575c 100644
+index 64bdbbc7498fd23fcf92acf138c4ddcf4243f3f6..85a1f63b5db18f835839d4a03cbef9ddd118788b 100644
 --- a/Source/WebKit/NetworkProcess/NetworkDataTask.h
 +++ b/Source/WebKit/NetworkProcess/NetworkDataTask.h
-@@ -83,6 +83,10 @@ public:
+@@ -45,6 +45,9 @@
+ 
+ namespace WebCore {
+ class AuthenticationChallenge;
++#if PLATFORM(HAIKU) && USE(SUMMIT)
++class CurlNetworkSettingsHaiku;
++#endif
+ class IPAddress;
+ class ResourceError;
+ class ResourceResponse;
+@@ -83,6 +86,10 @@ public:
      virtual bool shouldCaptureExtraNetworkLoadMetrics() const { return false; }
  
      virtual void didNegotiateModernTLS(const URL&) { }
@@ -158070,7 +158260,19 @@ index 64bdbbc7498fd23fcf92acf138c4ddcf4243f3f6..b14b57da30c0f428dac438e44081c3d7
  
  #if ENABLE(INSPECTOR_NETWORK_THROTTLING)
      virtual void emulatedConditionsDidChange() { }
-@@ -146,6 +150,10 @@ public:
+@@ -106,6 +113,11 @@ public:
+     virtual void cancel() = 0;
+     virtual void resume() = 0;
+     virtual void invalidateAndCancel() = 0;
++#if PLATFORM(HAIKU) && USE(SUMMIT)
++    // The session's settings were replaced: ends when it does not go the way
++    // that is right now (the network lock, another proxy).
++    virtual void networkSettingsChangedHaiku(const WebCore::CurlNetworkSettingsHaiku&) { }
++#endif
+ 
+     void didReceiveInformationalResponse(WebCore::ResourceResponse&&);
+     void didReceiveResponse(WebCore::ResourceResponse&&, NegotiatedLegacyTLS, PrivateRelayed, std::optional<WebCore::IPAddress>, ResponseCompletionHandler&&);
+@@ -146,6 +158,10 @@ public:
  
      virtual String description() const;
      virtual Vector<String> resolvedCNAMEChain() const { return { }; }
@@ -161415,7 +161617,7 @@ index 0000000000000000000000000000000000000000..946467899244c474c799b24fb0d97651
 +
 +#endif
 diff --git a/Source/WebKit/NetworkProcess/NetworkSession.cpp b/Source/WebKit/NetworkProcess/NetworkSession.cpp
-index 2fa35eaa9aa4006df9e84e3173942e1ee34d9994..e4aeb0580225534fec556d83b806428520a2115b 100644
+index 2fa35eaa9aa4006df9e84e3173942e1ee34d9994..1b0b9760a6b3efd3aa605b08b7d585a1a03e30c0 100644
 --- a/Source/WebKit/NetworkProcess/NetworkSession.cpp
 +++ b/Source/WebKit/NetworkProcess/NetworkSession.cpp
 @@ -86,6 +86,10 @@
@@ -161511,7 +161713,23 @@ index 2fa35eaa9aa4006df9e84e3173942e1ee34d9994..e4aeb0580225534fec556d83b8064285
      if (!enabled) {
          destroyResourceLoadStatistics([] { });
          return;
-@@ -1228,6 +1276,9 @@ void NetworkSession::setInspectionForServiceWorkersAllowed(bool inspectable)
+@@ -978,6 +1026,15 @@ void NetworkSession::registerNetworkDataTask(NetworkDataTask& task)
+     m_dataTaskSet.add(task);
+ }
+ 
++#if PLATFORM(HAIKU) && USE(SUMMIT)
++void NetworkSession::networkSettingsChangedHaiku(const WebCore::CurlNetworkSettingsHaiku& settings)
++{
++    m_dataTaskSet.forEach([&] (auto& task) {
++        task.networkSettingsChangedHaiku(settings);
++    });
++}
++#endif
++
+ void NetworkSession::unregisterNetworkDataTask(NetworkDataTask& task)
+ {
+     m_dataTaskSet.remove(task);
+@@ -1228,6 +1285,9 @@ void NetworkSession::setInspectionForServiceWorkersAllowed(bool inspectable)
  void NetworkSession::setPersistedDomains(HashSet<WebCore::RegistrableDomain>&& domains)
  {
      m_persistedDomains = WTF::move(domains);
@@ -161521,6 +161739,30 @@ index 2fa35eaa9aa4006df9e84e3173942e1ee34d9994..e4aeb0580225534fec556d83b8064285
  
      if (RefPtr resourceLoadStatistics = m_resourceLoadStatistics)
          resourceLoadStatistics->setPersistedDomains(m_persistedDomains);
+diff --git a/Source/WebKit/NetworkProcess/NetworkSession.h b/Source/WebKit/NetworkProcess/NetworkSession.h
+index 7530328af8692091f4c1cc74ecf4c1207ea5702f..1ee9d1093fbe1a4ca55ac3ccca5949cd7485b980 100644
+--- a/Source/WebKit/NetworkProcess/NetworkSession.h
++++ b/Source/WebKit/NetworkProcess/NetworkSession.h
+@@ -62,6 +62,9 @@
+ 
+ namespace WebCore {
+ class CertificateInfo;
++#if PLATFORM(HAIKU) && USE(SUMMIT)
++class CurlNetworkSettingsHaiku;
++#endif
+ enum class IPAddressSpace : uint8_t;
+ class ResourceMonitorThrottlerHolder;
+ class ResourceRequest;
+@@ -141,6 +144,9 @@ public:
+ 
+     void registerNetworkDataTask(NetworkDataTask&);
+     void unregisterNetworkDataTask(NetworkDataTask&);
++#if PLATFORM(HAIKU) && USE(SUMMIT)
++    void networkSettingsChangedHaiku(const WebCore::CurlNetworkSettingsHaiku&);
++#endif
+ 
+     void destroyPrivateClickMeasurementStore(CompletionHandler<void()>&&);
+ 
 diff --git a/Source/WebKit/NetworkProcess/NetworkSocketChannel.cpp b/Source/WebKit/NetworkProcess/NetworkSocketChannel.cpp
 index 880fcbbdddc3dc1af3581f0b2467d50b70eafb31..c20d530184794c052ee8c516481a02a937ff2803 100644
 --- a/Source/WebKit/NetworkProcess/NetworkSocketChannel.cpp
@@ -162753,7 +162995,7 @@ index 3669a3571a0efe7a23e10880ab82c18c66bcced9..76e5e4cc20551b1ff5465f204453eee9
      if (metaData.headerHash != computeSHA1(headerData, salt)) {
          LOG(NetworkCacheStorage, "(NetworkProcess) header checksum mismatch");
 diff --git a/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.cpp b/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.cpp
-index 691ab383bf1f6e6341bbb2e6f38c1be6a969dd85..cb4ebce3bb72ff36d2c583c141e3548a1f27fae7 100644
+index 691ab383bf1f6e6341bbb2e6f38c1be6a969dd85..fdc7a999d0e64d927d23a058c260b0207868fbea 100644
 --- a/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.cpp
 +++ b/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.cpp
 @@ -35,12 +35,34 @@
@@ -162909,7 +163151,22 @@ index 691ab383bf1f6e6341bbb2e6f38c1be6a969dd85..cb4ebce3bb72ff36d2c583c141e3548a
  }
  
  void NetworkDataTaskCurl::invalidateAndCancel()
-@@ -132,8 +227,25 @@ NetworkDataTask::State NetworkDataTaskCurl::state() const
+@@ -125,6 +220,14 @@ void NetworkDataTaskCurl::invalidateAndCancel()
+         m_curlRequest->invalidateClient();
+ }
+ 
++#if PLATFORM(HAIKU) && USE(SUMMIT)
++void NetworkDataTaskCurl::networkSettingsChangedHaiku(const WebCore::CurlNetworkSettingsHaiku& settings)
++{
++    if (m_curlRequest && m_state != State::Canceling && m_state != State::Completed)
++        m_curlRequest->networkSettingsChangedHaiku(settings);
++}
++#endif
++
+ NetworkDataTask::State NetworkDataTaskCurl::state() const
+ {
+     return m_state;
+@@ -132,8 +235,25 @@ NetworkDataTask::State NetworkDataTaskCurl::state() const
  
  Ref<CurlRequest> NetworkDataTaskCurl::createCurlRequest(ResourceRequest&& request, RequestStatus status)
  {
@@ -162936,7 +163193,7 @@ index 691ab383bf1f6e6341bbb2e6f38c1be6a969dd85..cb4ebce3bb72ff36d2c583c141e3548a
  
      // Creates a CurlRequest in suspended state.
      // Then, NetworkDataTaskCurl::resume() will be called and communication resumes.
-@@ -142,10 +254,70 @@ Ref<CurlRequest> NetworkDataTaskCurl::createCurlRequest(ResourceRequest&& reques
+@@ -142,10 +262,70 @@ Ref<CurlRequest> NetworkDataTaskCurl::createCurlRequest(ResourceRequest&& reques
  
      if (protect(NetworkProcess::singleton())->localhostAliasesForTesting().contains<StringViewHashTranslator>(curlRequest->resourceRequest().url().host()))
          curlRequest->enableLocalhostAlias();
@@ -163007,7 +163264,7 @@ index 691ab383bf1f6e6341bbb2e6f38c1be6a969dd85..cb4ebce3bb72ff36d2c583c141e3548a
  void NetworkDataTaskCurl::curlDidSendData(CurlRequest&, unsigned long long totalBytesSent, unsigned long long totalBytesExpectedToSend)
  {
      Ref protectedThis { *this };
-@@ -155,6 +327,16 @@ void NetworkDataTaskCurl::curlDidSendData(CurlRequest&, unsigned long long total
+@@ -155,6 +335,16 @@ void NetworkDataTaskCurl::curlDidSendData(CurlRequest&, unsigned long long total
      m_client->didSendData(totalBytesSent, totalBytesExpectedToSend);
  }
  
@@ -163024,7 +163281,7 @@ index 691ab383bf1f6e6341bbb2e6f38c1be6a969dd85..cb4ebce3bb72ff36d2c583c141e3548a
  void NetworkDataTaskCurl::curlDidReceiveResponse(CurlRequest& request, CurlResponse&& receivedResponse)
  {
      Ref protectedThis { *this };
-@@ -162,17 +344,69 @@ void NetworkDataTaskCurl::curlDidReceiveResponse(CurlRequest& request, CurlRespo
+@@ -162,17 +352,69 @@ void NetworkDataTaskCurl::curlDidReceiveResponse(CurlRequest& request, CurlRespo
          return;
  
      m_response = ResourceResponse(receivedResponse);
@@ -163095,7 +163352,7 @@ index 691ab383bf1f6e6341bbb2e6f38c1be6a969dd85..cb4ebce3bb72ff36d2c583c141e3548a
      if (m_response.isUnauthorized() && receivedResponse.availableHttpAuth) {
          tryHttpAuthentication(AuthenticationChallenge(receivedResponse, m_authFailureCount, m_response));
          m_authFailureCount++;
-@@ -180,10 +414,20 @@ void NetworkDataTaskCurl::curlDidReceiveResponse(CurlRequest& request, CurlRespo
+@@ -180,10 +422,20 @@ void NetworkDataTaskCurl::curlDidReceiveResponse(CurlRequest& request, CurlRespo
      }
  
      if (m_response.isProxyAuthenticationRequired() && receivedResponse.availableProxyAuth) {
@@ -163117,7 +163374,7 @@ index 691ab383bf1f6e6341bbb2e6f38c1be6a969dd85..cb4ebce3bb72ff36d2c583c141e3548a
      invokeDidReceiveResponse();
  }
  
-@@ -193,6 +437,15 @@ void NetworkDataTaskCurl::curlDidReceiveData(CurlRequest&, Ref<SharedBuffer>&& b
+@@ -193,6 +445,15 @@ void NetworkDataTaskCurl::curlDidReceiveData(CurlRequest&, Ref<SharedBuffer>&& b
      if (state() == State::Canceling || state() == State::Completed || (!m_client && !isDownload()))
          return;
  
@@ -163133,7 +163390,7 @@ index 691ab383bf1f6e6341bbb2e6f38c1be6a969dd85..cb4ebce3bb72ff36d2c583c141e3548a
      if (isDownload()) {
          auto* download = protect(NetworkProcess::singleton())->downloadManager().download(*m_pendingDownloadID);
          RELEASE_ASSERT(download);
-@@ -218,6 +471,15 @@ void NetworkDataTaskCurl::curlDidComplete(CurlRequest&, NetworkLoadMetrics&& net
+@@ -218,6 +479,15 @@ void NetworkDataTaskCurl::curlDidComplete(CurlRequest&, NetworkLoadMetrics&& net
      if (state() == State::Canceling || state() == State::Completed || (!m_client && !isDownload()))
          return;
  
@@ -163149,7 +163406,7 @@ index 691ab383bf1f6e6341bbb2e6f38c1be6a969dd85..cb4ebce3bb72ff36d2c583c141e3548a
      if (isDownload()) {
          auto* download = protect(NetworkProcess::singleton())->downloadManager().download(*m_pendingDownloadID);
          RELEASE_ASSERT(download);
-@@ -236,13 +498,51 @@ void NetworkDataTaskCurl::curlDidFailWithError(CurlRequest& request, ResourceErr
+@@ -236,13 +506,51 @@ void NetworkDataTaskCurl::curlDidFailWithError(CurlRequest& request, ResourceErr
      if (state() == State::Canceling || state() == State::Completed || (!m_client && !isDownload()))
          return;
  
@@ -163202,7 +163459,7 @@ index 691ab383bf1f6e6341bbb2e6f38c1be6a969dd85..cb4ebce3bb72ff36d2c583c141e3548a
          if (m_client)
              m_client->didCompleteWithError(resourceError);
          else {
-@@ -256,22 +556,6 @@ void NetworkDataTaskCurl::curlDidFailWithError(CurlRequest& request, ResourceErr
+@@ -256,22 +564,6 @@ void NetworkDataTaskCurl::curlDidFailWithError(CurlRequest& request, ResourceErr
      m_client->didCompleteWithError(resourceError);
  }
  
@@ -163225,7 +163482,7 @@ index 691ab383bf1f6e6341bbb2e6f38c1be6a969dd85..cb4ebce3bb72ff36d2c583c141e3548a
  bool NetworkDataTaskCurl::shouldRedirectAsGET(const ResourceRequest& request, bool crossOrigin)
  {
      if (request.httpMethod() == "GET"_s || request.httpMethod() == "HEAD"_s)
-@@ -295,11 +579,23 @@ bool NetworkDataTaskCurl::shouldRedirectAsGET(const ResourceRequest& request, bo
+@@ -295,11 +587,23 @@ bool NetworkDataTaskCurl::shouldRedirectAsGET(const ResourceRequest& request, bo
  void NetworkDataTaskCurl::invokeDidReceiveResponse()
  {
      didReceiveResponse(ResourceResponse(m_response), NegotiatedLegacyTLS::No, PrivateRelayed::No, std::nullopt, [this, protectedThis = Ref { *this }](PolicyAction policyAction) {
@@ -163249,7 +163506,7 @@ index 691ab383bf1f6e6341bbb2e6f38c1be6a969dd85..cb4ebce3bb72ff36d2c583c141e3548a
              if (m_curlRequest)
                  m_curlRequest->completeDidReceiveResponse();
              break;
-@@ -307,6 +603,30 @@ void NetworkDataTaskCurl::invokeDidReceiveResponse()
+@@ -307,6 +611,30 @@ void NetworkDataTaskCurl::invokeDidReceiveResponse()
              invalidateAndCancel();
              break;
          case PolicyAction::Download: {
@@ -163280,7 +163537,7 @@ index 691ab383bf1f6e6341bbb2e6f38c1be6a969dd85..cb4ebce3bb72ff36d2c583c141e3548a
              m_downloadDestinationFile = FileSystem::openFile(m_pendingDownloadLocation.impl(), FileSystem::FileOpenMode::Truncate, FileSystem::FileAccessPermission::All, { }, !m_allowOverwriteDownload);
              if (!m_downloadDestinationFile) {
                  if (m_client)
-@@ -319,6 +639,23 @@ void NetworkDataTaskCurl::invokeDidReceiveResponse()
+@@ -319,6 +647,23 @@ void NetworkDataTaskCurl::invokeDidReceiveResponse()
              Ref download = Download::create(downloadManager, *m_pendingDownloadID, *this, *m_session, suggestedFilename());
              downloadManager->dataTaskBecameDownloadTask(*m_pendingDownloadID, download.copyRef());
              download->didCreateDestination(m_pendingDownloadLocation);
@@ -163304,7 +163561,7 @@ index 691ab383bf1f6e6341bbb2e6f38c1be6a969dd85..cb4ebce3bb72ff36d2c583c141e3548a
              if (m_curlRequest)
                  m_curlRequest->completeDidReceiveResponse();
              break;
-@@ -330,6 +667,118 @@ void NetworkDataTaskCurl::invokeDidReceiveResponse()
+@@ -330,6 +675,118 @@ void NetworkDataTaskCurl::invokeDidReceiveResponse()
      });
  }
  
@@ -163423,7 +163680,7 @@ index 691ab383bf1f6e6341bbb2e6f38c1be6a969dd85..cb4ebce3bb72ff36d2c583c141e3548a
  void NetworkDataTaskCurl::willPerformHTTPRedirection()
  {
      static const int maxRedirects = 20;
-@@ -346,6 +795,12 @@ void NetworkDataTaskCurl::willPerformHTTPRedirection()
+@@ -346,6 +803,12 @@ void NetworkDataTaskCurl::willPerformHTTPRedirection()
      }
  
      ResourceRequest request = m_firstRequest;
@@ -163436,7 +163693,7 @@ index 691ab383bf1f6e6341bbb2e6f38c1be6a969dd85..cb4ebce3bb72ff36d2c583c141e3548a
      if (!redirectedURL.hasFragmentIdentifier() && request.url().hasFragmentIdentifier())
          redirectedURL.setFragmentIdentifier(request.url().fragmentIdentifier());
      request.setURL(WTF::move(redirectedURL));
-@@ -402,6 +857,14 @@ void NetworkDataTaskCurl::willPerformHTTPRedirection()
+@@ -402,6 +865,14 @@ void NetworkDataTaskCurl::willPerformHTTPRedirection()
          if (m_curlRequest)
              m_curlRequest->cancel();
  
@@ -163451,7 +163708,7 @@ index 691ab383bf1f6e6341bbb2e6f38c1be6a969dd85..cb4ebce3bb72ff36d2c583c141e3548a
          auto requestCopy = newRequest;
          restrictRequestReferrerToOriginIfNeeded(requestCopy);
          m_curlRequest = createCurlRequest(WTF::move(requestCopy));
-@@ -409,6 +872,7 @@ void NetworkDataTaskCurl::willPerformHTTPRedirection()
+@@ -409,6 +880,7 @@ void NetworkDataTaskCurl::willPerformHTTPRedirection()
              m_curlRequest->setUserPass(m_initialCredential.user(), m_initialCredential.password());
              m_curlRequest->setAuthenticationScheme(ProtectionSpace::AuthenticationScheme::HTTPBasic);
          }
@@ -163459,7 +163716,7 @@ index 691ab383bf1f6e6341bbb2e6f38c1be6a969dd85..cb4ebce3bb72ff36d2c583c141e3548a
  
          if (m_state != State::Suspended) {
              m_state = State::Suspended;
-@@ -476,9 +940,100 @@ void NetworkDataTaskCurl::tryHttpAuthentication(AuthenticationChallenge&& challe
+@@ -476,9 +948,100 @@ void NetworkDataTaskCurl::tryHttpAuthentication(AuthenticationChallenge&& challe
      });
  }
  
@@ -163562,7 +163819,7 @@ index 691ab383bf1f6e6341bbb2e6f38c1be6a969dd85..cb4ebce3bb72ff36d2c583c141e3548a
          if (m_state == State::Canceling || m_state == State::Completed)
              return;
  
-@@ -489,11 +1044,20 @@ void NetworkDataTaskCurl::tryProxyAuthentication(WebCore::AuthenticationChalleng
+@@ -489,11 +1052,20 @@ void NetworkDataTaskCurl::tryProxyAuthentication(WebCore::AuthenticationChalleng
          }
  
          if (disposition == AuthenticationChallengeDisposition::UseCredential && !credential.isEmpty()) {
@@ -163587,7 +163844,7 @@ index 691ab383bf1f6e6341bbb2e6f38c1be6a969dd85..cb4ebce3bb72ff36d2c583c141e3548a
              return;
          }
  
-@@ -501,6 +1065,39 @@ void NetworkDataTaskCurl::tryProxyAuthentication(WebCore::AuthenticationChalleng
+@@ -501,6 +1073,39 @@ void NetworkDataTaskCurl::tryProxyAuthentication(WebCore::AuthenticationChalleng
      });
  }
  
@@ -163627,7 +163884,7 @@ index 691ab383bf1f6e6341bbb2e6f38c1be6a969dd85..cb4ebce3bb72ff36d2c583c141e3548a
  void NetworkDataTaskCurl::tryServerTrustEvaluation(AuthenticationChallenge&& challenge)
  {
      m_client->didReceiveChallenge(AuthenticationChallenge(challenge), NegotiatedLegacyTLS::No, [this, protectedThis = Ref { *this }, challenge](AuthenticationChallengeDisposition disposition, const Credential& credential) {
-@@ -523,14 +1120,40 @@ void NetworkDataTaskCurl::restartWithCredential(const ProtectionSpace& protectio
+@@ -523,14 +1128,40 @@ void NetworkDataTaskCurl::restartWithCredential(const ProtectionSpace& protectio
      ASSERT(m_curlRequest);
  
      auto previousRequest = m_curlRequest->resourceRequest();
@@ -163668,7 +163925,7 @@ index 691ab383bf1f6e6341bbb2e6f38c1be6a969dd85..cb4ebce3bb72ff36d2c583c141e3548a
  
      if (m_state != State::Suspended) {
          m_state = State::Suspended;
-@@ -538,11 +1161,72 @@ void NetworkDataTaskCurl::restartWithCredential(const ProtectionSpace& protectio
+@@ -538,11 +1169,72 @@ void NetworkDataTaskCurl::restartWithCredential(const ProtectionSpace& protectio
      }
  }
  
@@ -163742,7 +163999,7 @@ index 691ab383bf1f6e6341bbb2e6f38c1be6a969dd85..cb4ebce3bb72ff36d2c583c141e3548a
          if (!cookieHeaderField.isEmpty())
              request.addHTTPHeaderField(HTTPHeaderName::Cookie, cookieHeaderField);
      }
-@@ -552,14 +1236,79 @@ void NetworkDataTaskCurl::handleCookieHeaders(const WebCore::ResourceRequest& re
+@@ -552,14 +1244,79 @@ void NetworkDataTaskCurl::handleCookieHeaders(const WebCore::ResourceRequest& re
  {
      static constexpr auto setCookieHeader = "set-cookie: "_s;
  
@@ -163822,7 +164079,7 @@ index 691ab383bf1f6e6341bbb2e6f38c1be6a969dd85..cb4ebce3bb72ff36d2c583c141e3548a
  }
  
  void NetworkDataTaskCurl::blockCookies()
-@@ -572,12 +1321,22 @@ void NetworkDataTaskCurl::unblockCookies()
+@@ -572,12 +1329,22 @@ void NetworkDataTaskCurl::unblockCookies()
      m_blockingCookies = false;
  }
  
@@ -163847,7 +164104,7 @@ index 691ab383bf1f6e6341bbb2e6f38c1be6a969dd85..cb4ebce3bb72ff36d2c583c141e3548a
      if (shouldBlockCookies)
          return true;
 diff --git a/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.h b/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.h
-index 34a4d1cd69624e0f86025f8ee86667dffd0646dc..e25064639426f426043335c86fb8582a0ae97bd4 100644
+index 34a4d1cd69624e0f86025f8ee86667dffd0646dc..feee18efb8b7c81fa3ffcd15d861da1bba406942 100644
 --- a/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.h
 +++ b/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.h
 @@ -32,6 +32,11 @@
@@ -163877,7 +164134,16 @@ index 34a4d1cd69624e0f86025f8ee86667dffd0646dc..e25064639426f426043335c86fb8582a
  class NetworkDataTaskCurl final : public NetworkDataTask, public WebCore::CurlRequestClient {
  public:
      static Ref<NetworkDataTask> create(NetworkSession& session, NetworkDataTaskClient& client, const NetworkLoadParameters& parameters)
-@@ -71,18 +84,42 @@ private:
+@@ -65,24 +78,51 @@ private:
+     void cancel() override;
+     void resume() override;
+     void invalidateAndCancel() override;
++#if PLATFORM(HAIKU) && USE(SUMMIT)
++    void networkSettingsChangedHaiku(const WebCore::CurlNetworkSettingsHaiku&) final;
++#endif
+     NetworkDataTask::State state() const override;
+     void setTimingAllowFailedFlag() final;
+ 
      Ref<WebCore::CurlRequest> createCurlRequest(WebCore::ResourceRequest&&, RequestStatus = RequestStatus::NewRequest);
      void curlDidSendData(WebCore::CurlRequest&, unsigned long long, unsigned long long) override;
      void curlDidReceiveResponse(WebCore::CurlRequest&, WebCore::CurlResponse&&) override;
@@ -163922,7 +164188,7 @@ index 34a4d1cd69624e0f86025f8ee86667dffd0646dc..e25064639426f426043335c86fb8582a
      void tryServerTrustEvaluation(WebCore::AuthenticationChallenge&&);
      void restartWithCredential(const WebCore::ProtectionSpace&, const WebCore::Credential&);
  
-@@ -91,6 +128,7 @@ private:
+@@ -91,6 +131,7 @@ private:
  
      bool isThirdPartyRequest(const WebCore::ResourceRequest&);
      bool shouldBlockCookies(const WebCore::ResourceRequest&);
@@ -163930,7 +164196,7 @@ index 34a4d1cd69624e0f86025f8ee86667dffd0646dc..e25064639426f426043335c86fb8582a
      void blockCookies();
      void unblockCookies();
  
-@@ -102,6 +140,10 @@ private:
+@@ -102,6 +143,10 @@ private:
  
      Markable<WebCore::FrameIdentifier> m_frameID;
      Markable<WebPageProxyIdentifier> m_webPageProxyID;
@@ -163941,7 +164207,7 @@ index 34a4d1cd69624e0f86025f8ee86667dffd0646dc..e25064639426f426043335c86fb8582a
      const RefPtr<WebCore::SecurityOrigin> m_sourceOrigin;
  
      State m_state { State::Suspended };
-@@ -110,11 +152,32 @@ private:
+@@ -110,11 +155,32 @@ private:
      WebCore::ResourceResponse m_response;
      unsigned m_redirectCount { 0 };
      unsigned m_authFailureCount { 0 };
@@ -163975,13 +164241,21 @@ index 34a4d1cd69624e0f86025f8ee86667dffd0646dc..e25064639426f426043335c86fb8582a
      MonotonicTime m_startTime;
      bool m_failsTAOCheck { false };
 diff --git a/Source/WebKit/NetworkProcess/curl/NetworkProcessCurl.cpp b/Source/WebKit/NetworkProcess/curl/NetworkProcessCurl.cpp
-index f26cceb7f62501e8e1f3a81b6a2ce2d3cb1eace9..cca08b1e4e35d00b580ed69898512c5e23315198 100644
+index f26cceb7f62501e8e1f3a81b6a2ce2d3cb1eace9..746a8b7848f5231c516c4b1347846fd9658c87d2 100644
 --- a/Source/WebKit/NetworkProcess/curl/NetworkProcessCurl.cpp
 +++ b/Source/WebKit/NetworkProcess/curl/NetworkProcessCurl.cpp
-@@ -31,6 +31,11 @@
+@@ -30,7 +30,19 @@
+ #include "NetworkProcessCreationParameters.h"
  #include "NetworkSessionCurl.h"
  #include "NetworkStorageSession.h"
++#if PLATFORM(HAIKU) && USE(SUMMIT)
++#include "haiku/WebPushServiceHaiku.h"
++#endif
  #include <WebCore/CurlContext.h>
++#if PLATFORM(HAIKU) && USE(SUMMIT)
++#include <WebCore/CurlRequestScheduler.h>
++#include <WebCore/CurlStreamScheduler.h>
++#endif
 +#if PLATFORM(HAIKU) && USE(SUMMIT)
 +#include <WebCore/CurlCertificateTransparencyHaiku.h>
 +#include <WebCore/CurlCloakedTrackersHaiku.h>
@@ -163990,7 +164264,7 @@ index f26cceb7f62501e8e1f3a81b6a2ce2d3cb1eace9..cca08b1e4e35d00b580ed69898512c5e
  #include <WebCore/NotImplemented.h>
  #include <wtf/CallbackAggregator.h>
  
-@@ -63,10 +68,68 @@ void NetworkProcess::platformTerminate()
+@@ -63,10 +75,80 @@ void NetworkProcess::platformTerminate()
  
  void NetworkProcess::setNetworkProxySettings(PAL::SessionID sessionID, WebCore::CurlProxySettings&& settings)
  {
@@ -164032,6 +164306,7 @@ index f26cceb7f62501e8e1f3a81b6a2ce2d3cb1eace9..cca08b1e4e35d00b580ed69898512c5e
 +
 +void NetworkProcess::setNetworkSettingsHaiku(PAL::SessionID sessionID, String&& json)
 +{
++    RefPtr previous = networkSettingsHaiku(sessionID);
 +    if (json.isEmpty())
 +        m_networkSettingsHaiku.remove(sessionID);
 +    else
@@ -164050,6 +164325,17 @@ index f26cceb7f62501e8e1f3a81b6a2ce2d3cb1eace9..cca08b1e4e35d00b580ed69898512c5e
 +    // proxy, the system resolver) are not reused under the new ones.
 +    WebCore::CurlPartitionShareHaiku::forgetSession(sessionID.toUInt64());
 +    WebCore::CurlContext::singleton().forgetHttp3OriginsHaiku(sessionID.toUInt64());
++    // What is open and does not go the way that is right now ends: the
++    // network lock closed, or the proxy is another one.
++    if (RefPtr settings = networkSettingsHaiku(sessionID); settings && previous && WebCore::CurlNetworkSettingsHaiku::changesWayOutHaiku(*previous, *settings)) {
++        if (CheckedPtr session = networkSession(sessionID))
++            session->networkSettingsChangedHaiku(*settings);
++        WebCore::CurlContext::singleton().streamScheduler().networkSettingsChangedHaiku(*settings);
++        if (settings->isDefaultSessionHaiku())
++            WebCore::CurlContext::singleton().scheduler().forgetConnectionsHaiku();
++        if (RefPtr push = WebPushServiceHaiku::forSession(sessionID))
++            push->proxyChangedSummit();
++    }
 +    bool partitions = false;
 +    for (auto& settings : m_networkSettingsHaiku.values())
 +        partitions |= settings && settings->partitionsNetworkState();
@@ -165323,10 +165609,10 @@ index 0000000000000000000000000000000000000000..3382baa3a9773022fcf15d40877521e0
 +} // namespace WebKit
 diff --git a/Source/WebKit/NetworkProcess/haiku/WebPushServiceHaiku.cpp b/Source/WebKit/NetworkProcess/haiku/WebPushServiceHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..11c51aae79059640f8ff3363c7715d0546744332
+index 0000000000000000000000000000000000000000..ee1fedf5e4ba71f819d3ca903373501126571fe2
 --- /dev/null
 +++ b/Source/WebKit/NetworkProcess/haiku/WebPushServiceHaiku.cpp
-@@ -0,0 +1,1423 @@
+@@ -0,0 +1,1429 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -165648,6 +165934,12 @@ index 0000000000000000000000000000000000000000..11c51aae79059640f8ff3363c7715d05
 +            curl_slist_free_all(resolve);
 +        });
 +        curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
++        // Cancelled while it connects: it stops there.
++        curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
++        curl_easy_setopt(curl, CURLOPT_XFERINFODATA, this);
++        curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, +[](void* socket, curl_off_t, curl_off_t, curl_off_t, curl_off_t) -> int {
++            return static_cast<WebPushSocketHaiku*>(socket)->stopping();
++        });
 +
 +        auto result = curl_easy_perform(curl);
 +        if (result != CURLE_OK) {
