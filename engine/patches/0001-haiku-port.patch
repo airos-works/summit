@@ -197161,10 +197161,10 @@ index c31803950d4d66cc02796e2cd192d50bb31994e5..640849f11ec62305d51527982cce3b9f
  RefPtr<WebKit::WebExtension> webkitWebExtensionToImpl(WebKitWebExtension*);
  
 diff --git a/Source/WebKit/UIProcess/API/glib/WebKitWebView.cpp b/Source/WebKit/UIProcess/API/glib/WebKitWebView.cpp
-index 50cd6b7c4d09a91e325928b320296d9bc1f4fb1d..6ea7d87cb8d41352bf5790d308fccfb68de56054 100644
+index 50cd6b7c4d09a91e325928b320296d9bc1f4fb1d..46bd36787b3143281908cccdf70d5be708bd004b 100644
 --- a/Source/WebKit/UIProcess/API/glib/WebKitWebView.cpp
 +++ b/Source/WebKit/UIProcess/API/glib/WebKitWebView.cpp
-@@ -71,9 +71,26 @@
+@@ -71,9 +71,28 @@
  #include "WebKitWebResourcePrivate.h"
  #include "WebKitWebViewInternal.h"
  #include "WebKitWebViewPrivate.h"
@@ -197172,8 +197172,10 @@ index 50cd6b7c4d09a91e325928b320296d9bc1f4fb1d..6ea7d87cb8d41352bf5790d308fccfb6
 +#include "SummitWebPagePreferences.h"
 +#endif
 +#if OS(ANDROID) && USE(SUMMIT)
++#include "NetworkProcessProxy.h"
 +#include "SummitSpareProcess.h"
 +#include "WebProcessPool.h"
++#include "WebsiteDataStore.h"
 +#include <wtf/MemoryPressureHandler.h>
 +#endif
 +#if USE(SUMMIT)
@@ -197191,7 +197193,7 @@ index 50cd6b7c4d09a91e325928b320296d9bc1f4fb1d..6ea7d87cb8d41352bf5790d308fccfb6
  #include "WebKitWindowPropertiesPrivate.h"
  #include "WebPageMessages.h"
  #include <JavaScriptCore/APICast.h>
-@@ -82,12 +99,14 @@
+@@ -82,12 +101,14 @@
  #include <WebCore/FloatSize.h>
  #include <WebCore/JSDOMExceptionHandling.h>
  #include <WebCore/RunJavaScriptParameters.h>
@@ -197206,7 +197208,7 @@ index 50cd6b7c4d09a91e325928b320296d9bc1f4fb1d..6ea7d87cb8d41352bf5790d308fccfb6
  #include <wtf/SetForScope.h>
  #include <wtf/StdLibExtras.h>
  #include <wtf/TZoneMallocInlines.h>
-@@ -140,9 +159,13 @@
+@@ -140,9 +161,13 @@
  #include "WebKitJavascriptResultPrivate.h"
  #endif
  
@@ -197221,7 +197223,7 @@ index 50cd6b7c4d09a91e325928b320296d9bc1f4fb1d..6ea7d87cb8d41352bf5790d308fccfb6
  
  using namespace WebKit;
  using namespace WebCore;
-@@ -273,7 +296,7 @@ enum {
+@@ -273,7 +298,7 @@ enum {
      PROP_PAGE_ICONS,
  #endif
  
@@ -197230,7 +197232,7 @@ index 50cd6b7c4d09a91e325928b320296d9bc1f4fb1d..6ea7d87cb8d41352bf5790d308fccfb6
      PROP_WEB_EXTENSION_CONTEXT,
  #endif
  
-@@ -467,7 +490,7 @@ struct _WebKitWebViewPrivate {
+@@ -467,7 +492,7 @@ struct _WebKitWebViewPrivate {
  #if ENABLE(WEBXR) && USE(OPENXR)
      bool isImmersiveModeEnabled;
  #endif
@@ -197239,7 +197241,7 @@ index 50cd6b7c4d09a91e325928b320296d9bc1f4fb1d..6ea7d87cb8d41352bf5790d308fccfb6
      GWeakPtr<WebKitWebExtensionContext> webExtensionContext;
  #endif
  };
-@@ -744,7 +767,7 @@ static WebKitFaviconDatabase* webkitWebViewGetFaviconDatabase(WebKitWebView* web
+@@ -744,7 +769,7 @@ static WebKitFaviconDatabase* webkitWebViewGetFaviconDatabase(WebKitWebView* web
  }
  #endif // PLATFORM(GTK) || ENABLE(2021_GLIB_API)
  
@@ -197248,7 +197250,7 @@ index 50cd6b7c4d09a91e325928b320296d9bc1f4fb1d..6ea7d87cb8d41352bf5790d308fccfb6
  WebKitWebExtensionContext* webkitWebViewGetWebExtensionContext(WebKitWebView *webView)
  {
      return webView->priv->webExtensionContext.get();
-@@ -847,6 +870,41 @@ static bool webkitWebViewIsConstructed(WebKitWebView* webView)
+@@ -847,6 +872,41 @@ static bool webkitWebViewIsConstructed(WebKitWebView* webView)
      return !!webView->priv->loadObserver;
  }
  
@@ -197290,7 +197292,7 @@ index 50cd6b7c4d09a91e325928b320296d9bc1f4fb1d..6ea7d87cb8d41352bf5790d308fccfb6
  static void webkitWebViewUpdateSettings(WebKitWebView* webView)
  {
      // The "settings" property is set on construction, and in that
-@@ -857,6 +915,10 @@ static void webkitWebViewUpdateSettings(WebKitWebView* webView)
+@@ -857,6 +917,10 @@ static void webkitWebViewUpdateSettings(WebKitWebView* webView)
  
      Ref page = getPage(webView);
      WebKitSettings* settings = webView->priv->settings.get();
@@ -197301,7 +197303,7 @@ index 50cd6b7c4d09a91e325928b320296d9bc1f4fb1d..6ea7d87cb8d41352bf5790d308fccfb6
      page->setPreferences(*webkitSettingsGetPreferences(settings));
      page->setCanRunModal(webkit_settings_get_allow_modal_dialogs(settings));
      page->setCustomUserAgent(String::fromUTF8(webkit_settings_get_user_agent(settings)));
-@@ -907,6 +969,11 @@ static Ref<API::PageConfiguration> webkitWebViewCreatePageConfiguration(WebKitWe
+@@ -907,6 +971,11 @@ static Ref<API::PageConfiguration> webkitWebViewCreatePageConfiguration(WebKitWe
      auto pageConfiguration = API::PageConfiguration::create();
      pageConfiguration->setProcessPool(&webkitWebContextGetProcessPool(priv->context.get()));
      pageConfiguration->setPreferences(webkitSettingsGetPreferences(priv->settings.get()));
@@ -197313,7 +197315,7 @@ index 50cd6b7c4d09a91e325928b320296d9bc1f4fb1d..6ea7d87cb8d41352bf5790d308fccfb6
      pageConfiguration->preferences().setAllowTestOnlyIPC(pageConfiguration->allowTestOnlyIPC());
      pageConfiguration->preferences().setUsesSingleWebProcess(pageConfiguration->processPool().usesSingleWebProcess());
      pageConfiguration->setRelatedPage(priv->relatedView ? &webkitWebViewGetPage(priv->relatedView) : nullptr);
-@@ -924,7 +991,7 @@ static Ref<API::PageConfiguration> webkitWebViewCreatePageConfiguration(WebKitWe
+@@ -924,7 +993,7 @@ static Ref<API::PageConfiguration> webkitWebViewCreatePageConfiguration(WebKitWe
          break;
      }
  
@@ -197322,7 +197324,7 @@ index 50cd6b7c4d09a91e325928b320296d9bc1f4fb1d..6ea7d87cb8d41352bf5790d308fccfb6
      if (WebKitWebExtensionContext *ctx = webkitWebViewGetWebExtensionContext(webView); priv->webExtensionMode != WEBKIT_WEB_EXTENSION_MODE_NONE && ctx) {
          RefPtr<WebExtensionContext> context = webkitWebExtensionContextToImpl(ctx);
          pageConfiguration->setCrossOriginAccessControlCheckEnabled(false);
-@@ -950,6 +1017,20 @@ static Ref<API::PageConfiguration> webkitWebViewCreatePageConfiguration(WebKitWe
+@@ -950,6 +1019,20 @@ static Ref<API::PageConfiguration> webkitWebViewCreatePageConfiguration(WebKitWe
  
      pageConfiguration->setDefaultWebsitePolicies(webkitWebsitePoliciesGetWebsitePolicies(priv->websitePolicies.get()));
  
@@ -197343,7 +197345,7 @@ index 50cd6b7c4d09a91e325928b320296d9bc1f4fb1d..6ea7d87cb8d41352bf5790d308fccfb6
      return pageConfiguration;
  }
  
-@@ -965,6 +1046,14 @@ static void webkitWebViewCreatePage(WebKitWebView* webView, Ref<API::PageConfigu
+@@ -965,6 +1048,14 @@ static void webkitWebViewCreatePage(WebKitWebView* webView, Ref<API::PageConfigu
          webView->priv->view = WKWPE::ViewPlatform::create(webkit_web_view_get_display(webView), configuration.get());
          if (auto* wpeView = webView->priv->view->wpeView())
              g_signal_connect_object(wpeView, "closed", G_CALLBACK(webkitWebViewClosePage), webView, G_CONNECT_SWAPPED);
@@ -197358,7 +197360,7 @@ index 50cd6b7c4d09a91e325928b320296d9bc1f4fb1d..6ea7d87cb8d41352bf5790d308fccfb6
          return;
  #if USE(LIBWPE)
      }
-@@ -1061,7 +1150,7 @@ static void webkitWebViewConstructed(GObject* object)
+@@ -1061,7 +1152,7 @@ static void webkitWebViewConstructed(GObject* object)
      }
  #endif
  
@@ -197367,7 +197369,7 @@ index 50cd6b7c4d09a91e325928b320296d9bc1f4fb1d..6ea7d87cb8d41352bf5790d308fccfb6
      if (!priv->websitePolicies && priv->webExtensionMode != WEBKIT_WEB_EXTENSION_MODE_NONE)
          priv->websitePolicies = adoptGRef(webkit_website_policies_new_with_policies("autoplay", WEBKIT_AUTOPLAY_ALLOW, nullptr));
  #endif
-@@ -1070,6 +1159,10 @@ static void webkitWebViewConstructed(GObject* object)
+@@ -1070,6 +1161,10 @@ static void webkitWebViewConstructed(GObject* object)
  
      Ref configuration = priv->relatedView && priv->relatedView->priv->configurationForNextRelatedView ? priv->relatedView->priv->configurationForNextRelatedView.releaseNonNull() : webkitWebViewCreatePageConfiguration(webView);
      webkitWebViewCreatePage(webView, WTF::move(configuration));
@@ -197378,7 +197380,7 @@ index 50cd6b7c4d09a91e325928b320296d9bc1f4fb1d..6ea7d87cb8d41352bf5790d308fccfb6
      webkitWebContextWebViewCreated(priv->context.get(), webView);
  
      priv->loadObserver = PageLoadStateObserver::create(webView);
-@@ -1205,7 +1298,7 @@ static void webkitWebViewSetProperty(GObject* object, guint propId, const GValue
+@@ -1205,7 +1300,7 @@ static void webkitWebViewSetProperty(GObject* object, guint propId, const GValue
      case PROP_DEFAULT_CONTENT_SECURITY_POLICY:
          webView->priv->defaultContentSecurityPolicy = UTF8CString::unsafeFromUTF8(g_value_get_string(value));
          break;
@@ -197387,7 +197389,7 @@ index 50cd6b7c4d09a91e325928b320296d9bc1f4fb1d..6ea7d87cb8d41352bf5790d308fccfb6
      case PROP_WEB_EXTENSION_CONTEXT:
          webView->priv->webExtensionContext.reset(static_cast<WebKitWebExtensionContext*>(g_value_get_object(value)));
          break;
-@@ -1340,7 +1433,7 @@ static void webkitWebViewGetProperty(GObject* object, guint propId, GValue* valu
+@@ -1340,7 +1435,7 @@ static void webkitWebViewGetProperty(GObject* object, guint propId, GValue* valu
          g_value_set_boxed(value, webkit_web_view_get_page_icons(webView));
          break;
  #endif
@@ -197396,7 +197398,7 @@ index 50cd6b7c4d09a91e325928b320296d9bc1f4fb1d..6ea7d87cb8d41352bf5790d308fccfb6
      case PROP_WEB_EXTENSION_CONTEXT:
          g_value_set_object(value, webkitWebViewGetWebExtensionContext(webView));
          break;
-@@ -1962,7 +2055,7 @@ static void webkit_web_view_class_init(WebKitWebViewClass* webViewClass)
+@@ -1962,7 +2057,7 @@ static void webkit_web_view_class_init(WebKitWebViewClass* webViewClass)
          FALSE,
          WEBKIT_PARAM_READABLE);
  
@@ -197405,7 +197407,7 @@ index 50cd6b7c4d09a91e325928b320296d9bc1f4fb1d..6ea7d87cb8d41352bf5790d308fccfb6
      /**
       * WebKitWebView:web-extension-context:
       *
-@@ -2808,8 +2901,64 @@ void webkitWebViewWillStartLoad(WebKitWebView* webView)
+@@ -2808,8 +2903,64 @@ void webkitWebViewWillStartLoad(WebKitWebView* webView)
          error.get());
  }
  
@@ -197470,7 +197472,7 @@ index 50cd6b7c4d09a91e325928b320296d9bc1f4fb1d..6ea7d87cb8d41352bf5790d308fccfb6
      WebKitWebViewPrivate* priv = webView->priv;
      switch (loadEvent) {
      case WEBKIT_LOAD_STARTED:
-@@ -3003,49 +3152,67 @@ void webkitWebViewClosePage(WebKitWebView* webView)
+@@ -3003,49 +3154,67 @@ void webkitWebViewClosePage(WebKitWebView* webView)
      g_signal_emit(webView, signals[CLOSE], 0, NULL);
  }
  
@@ -197542,7 +197544,7 @@ index 50cd6b7c4d09a91e325928b320296d9bc1f4fb1d..6ea7d87cb8d41352bf5790d308fccfb6
      gboolean returnValue;
      g_signal_emit(webView, signals[SCRIPT_DIALOG], 0, webView->priv->currentScriptDialog, &returnValue);
      webkit_script_dialog_unref(webView->priv->currentScriptDialog);
-@@ -3243,6 +3410,12 @@ void webkitWebViewPopulateContextMenu(WebKitWebView* webView, const Vector<WebCo
+@@ -3243,6 +3412,12 @@ void webkitWebViewPopulateContextMenu(WebKitWebView* webView, const Vector<WebCo
          webkit_context_menu_set_user_data(WEBKIT_CONTEXT_MENU(contextMenu.get()), userData);
      if (auto* contextMenuProxy = getPage(webView).activeContextMenu())
          webkitContextMenuSetPosition(contextMenu.get(), contextMenuProxy->menuLocation());
@@ -197555,7 +197557,7 @@ index 50cd6b7c4d09a91e325928b320296d9bc1f4fb1d..6ea7d87cb8d41352bf5790d308fccfb6
  
      GRefPtr<WebKitHitTestResult> hitTestResult = adoptGRef(webkitHitTestResultCreate(hitTestResultData));
      gboolean returnValue;
-@@ -3785,6 +3958,164 @@ void webkit_web_view_load_request(WebKitWebView* webView, WebKitURIRequest* requ
+@@ -3785,6 +3960,181 @@ void webkit_web_view_load_request(WebKitWebView* webView, WebKitURIRequest* requ
      getPage(webView).loadRequest(WTF::move(resourceRequest));
  }
  
@@ -197568,6 +197570,23 @@ index 50cd6b7c4d09a91e325928b320296d9bc1f4fb1d..6ea7d87cb8d41352bf5790d308fccfb6
 +{
 +    g_return_if_fail(WEBKIT_IS_WEB_VIEW(webView));
 +    getPage(webView).setTextZoomFactor(zoom > 0 ? zoom : 1);
++}
++#endif
++
++#if OS(ANDROID) && USE(SUMMIT)
++// Whether a file or a blob is on its way from the view's page to a server
++// (its web process: another page in it counts as well). Android ends the
++// connections of an app that is left, unless the app says what it still does.
++extern "C" WEBKIT_API gboolean webkit_summit_web_view_is_sending(WebKitWebView*);
++
++gboolean webkit_summit_web_view_is_sending(WebKitWebView* webView)
++{
++    g_return_val_if_fail(WEBKIT_IS_WEB_VIEW(webView), FALSE);
++    auto& page = getPage(webView);
++    if (!page.hasRunningProcess())
++        return FALSE;
++    RefPtr network = page.websiteDataStore().networkProcessIfExists();
++    return network && network->webProcessHasUploads(page.legacyMainFrameProcess().coreProcessIdentifier());
 +}
 +#endif
 +
@@ -197720,7 +197739,7 @@ index 50cd6b7c4d09a91e325928b320296d9bc1f4fb1d..6ea7d87cb8d41352bf5790d308fccfb6
  /**
   * webkit_web_view_get_page_id:
   * @web_view: a #WebKitWebView
-@@ -6327,3 +6658,222 @@ void webkitWebViewLoadServiceWorker(WebKitWebView* webView, const URL& url, bool
+@@ -6327,3 +6677,222 @@ void webkitWebViewLoadServiceWorker(WebKitWebView* webView, const URL& url, bool
          completionHandler(success);
      });
  }
@@ -260138,7 +260157,7 @@ index fc192fcc76ddd6531a12cb7e3cffeb905ffb152f..5e459c3203f8b4344ff07a7abca6f1a8
  {
      auto& pathSet = m_allowedFilePathsByProcess.ensure(webProcessProxy, [] {
 diff --git a/Source/WebKit/UIProcess/Network/NetworkProcessProxy.h b/Source/WebKit/UIProcess/Network/NetworkProcessProxy.h
-index fb7eb9e90cf22087ef8065f7e0fc943265483a2e..ca3e050f687fe0fe1d7bfe6664ce198ced89646d 100644
+index fb7eb9e90cf22087ef8065f7e0fc943265483a2e..3a49d5eebdea4e75827dc5217960173efd2471e5 100644
 --- a/Source/WebKit/UIProcess/Network/NetworkProcessProxy.h
 +++ b/Source/WebKit/UIProcess/Network/NetworkProcessProxy.h
 @@ -39,6 +39,9 @@
@@ -260265,7 +260284,19 @@ index fb7eb9e90cf22087ef8065f7e0fc943265483a2e..ca3e050f687fe0fe1d7bfe6664ce198c
  
  #if ENABLE(INSPECTOR_NETWORK_THROTTLING)
      void setEmulatedConditions(PAL::SessionID, std::optional<uint64_t> bandwidthBytesPerSecond, Seconds latency);
-@@ -433,6 +507,9 @@ private:
+@@ -414,6 +488,11 @@ public:
+ 
+     void flushNetworkProcessIPC(CompletionHandler<void()>&&);
+ 
++#if OS(ANDROID) && USE(SUMMIT)
++    // Whether a page of this process sends a file or a blob now.
++    bool webProcessHasUploads(WebCore::ProcessIdentifier process) const { return m_uploadActivity && m_uploadActivity->webProcessAssertions.contains(process); }
++#endif
++
+ private:
+     explicit NetworkProcessProxy();
+ 
+@@ -433,6 +512,9 @@ private:
      void didReceiveMessage(IPC::Connection&, IPC::Decoder&) override;
      void didReceiveSyncMessage(IPC::Connection&, IPC::Decoder&, UniqueRef<IPC::Encoder>&) override;
      void didClose(IPC::Connection&) override;
@@ -260275,7 +260306,7 @@ index fb7eb9e90cf22087ef8065f7e0fc943265483a2e..ca3e050f687fe0fe1d7bfe6664ce198c
      void didReceiveInvalidMessage(IPC::Connection&, IPC::MessageName, const Vector<uint32_t>& indicesOfObjectsFailingDecoding) override;
      // Note: uses dispatchSyncMessage from superclass.
      bool dispatchMessage(IPC::Connection&, IPC::Decoder&);
-@@ -442,6 +519,9 @@ private:
+@@ -442,6 +524,9 @@ private:
  
      // Message handlers
      void didReceiveAuthenticationChallenge(PAL::SessionID, WebPageProxyIdentifier, const std::optional<WebCore::SecurityOriginData>&, WebCore::AuthenticationChallenge&&, bool, AuthenticationChallengeIdentifier);
@@ -260285,7 +260316,7 @@ index fb7eb9e90cf22087ef8065f7e0fc943265483a2e..ca3e050f687fe0fe1d7bfe6664ce198c
      void requestLocalNetworkAccessPermission(PAL::SessionID, WebPageProxyIdentifier, WebCore::ClientOrigin&&, WebCore::IPAddressSpace, CompletionHandler<void(WebCore::PermissionState)>&&);
      void queryLocalNetworkAccessPermission(PAL::SessionID, std::optional<WebPageProxyIdentifier>, WebCore::ClientOrigin&&, WebCore::IPAddressSpace, CompletionHandler<void(std::optional<WebCore::PermissionState>)>&&);
      void negotiatedLegacyTLS(WebPageProxyIdentifier);
-@@ -544,6 +624,11 @@ private:
+@@ -544,6 +629,11 @@ private:
      WeakHashMap<WebProcessProxy, HashSet<WebPageProxyIdentifier>> m_allowedWebPageProxyIdentifiers;
      unsigned m_pendingAddAllowedWebPageProxyIdentifierReplies { 0 };
      WeakHashMap<WebProcessProxy, HashSet<String>> m_allowedFilePathsByProcess;
@@ -260297,7 +260328,7 @@ index fb7eb9e90cf22087ef8065f7e0fc943265483a2e..ca3e050f687fe0fe1d7bfe6664ce198c
      HashMap<DataTaskIdentifier, Ref<API::DataTask>> m_dataTasks;
  #if PLATFORM(MAC)
      // On macOS, we prevent suspension of the NetworkProcess to avoid kills when holding
-@@ -562,6 +647,10 @@ private:
+@@ -562,6 +652,10 @@ private:
  #if HAVE(SECURITY_OVERRIDES)
      bool m_isSecurityOverridesEnabled { false };
  #endif
