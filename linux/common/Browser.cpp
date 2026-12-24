@@ -6738,7 +6738,9 @@ void Browser::noteUserGesture(WPEView* view)
 
 void Browser::forgetSiteData(const std::string& site)
 {
-    if (!site.empty())
+    // Bounces are noted by host, but data goes by site: a host's bounce must
+    // not remove the data of the whole site.
+    if (!site.empty() && summit::RegistrableDomain(site) == site)
         clearWebsiteData(WEBKIT_WEBSITE_DATA_ALL, { }, { site }, nullptr);
 }
 
