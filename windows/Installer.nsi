@@ -201,6 +201,7 @@ Section "Uninstall"
     DeleteRegKey HKCU "Software\Classes\SummitHTML"
     DeleteRegKey HKCU "Software\Classes\SummitSVG"
     DeleteRegKey HKCU "Software\Classes\SummitPDF"
+    DeleteRegKey HKCU "Software\Classes\AppUserModelId\airOS.Summit"
     DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "Summit"
     DeleteRegValue HKCU "Software\RegisteredApplications" "Summit"
 SectionEnd

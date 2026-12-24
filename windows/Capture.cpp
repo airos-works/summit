@@ -5,6 +5,7 @@
 // are asked for every time.
 #include "Browser.h"
 #include "MediaPanel.h"
+#include "SiteQuestions.h"
 #include <commctrl.h>
 #include <shellapi.h>
 #include <WebKit/WKArray.h>
@@ -45,20 +46,6 @@ std::vector<std::wstring> strings(WKArrayRef array)
     for (size_t i = 0, count = array ? WKArrayGetSize(array) : 0; i < count; ++i)
         result.push_back(string(static_cast<WKStringRef>(WKArrayGetItemAtIndex(array, i))));
     return result;
-}
-
-// Settings › Privacy & security › Camera (webcam) or Microphone: off for
-// the device, for this account, or for desktop apps.
-bool windowsAllows(const wchar_t* capability)
-{
-    const std::wstring store = std::wstring(L"Software\\Microsoft\\Windows\\CurrentVersion\\CapabilityAccessManager\\ConsentStore\\") + capability;
-    auto denied = [](HKEY root, const std::wstring& key) {
-        wchar_t value[16] {};
-        DWORD size = sizeof(value);
-        return RegGetValueW(root, key.c_str(), L"Value", RRF_RT_REG_SZ, nullptr, value, &size) == ERROR_SUCCESS
-            && !_wcsicmp(value, L"Deny");
-    };
-    return !denied(HKEY_LOCAL_MACHINE, store) && !denied(HKEY_CURRENT_USER, store) && !denied(HKEY_CURRENT_USER, store + L"\\NonPackaged");
 }
 
 // The screens and windows the web process offers, named as the person sees them.
@@ -255,6 +242,20 @@ void decide(Tab& tab, WKSecurityOriginRef topOrigin, WKUserMediaPermissionReques
     if (allowed) allow();
     else WKUserMediaPermissionRequestDeny(request, kWKPermissionDenied);
 }
+}
+
+// Settings › Privacy & security › Camera (webcam) or Microphone: off for
+// the device, for this account, or for desktop apps.
+bool windowsAllows(const wchar_t* capability)
+{
+    const std::wstring store = std::wstring(L"Software\\Microsoft\\Windows\\CurrentVersion\\CapabilityAccessManager\\ConsentStore\\") + capability;
+    auto denied = [](HKEY root, const std::wstring& key) {
+        wchar_t value[16] {};
+        DWORD size = sizeof(value);
+        return RegGetValueW(root, key.c_str(), L"Value", RRF_RT_REG_SZ, nullptr, value, &size) == ERROR_SUCCESS
+            && !_wcsicmp(value, L"Deny");
+    };
+    return !denied(HKEY_LOCAL_MACHINE, store) && !denied(HKEY_CURRENT_USER, store) && !denied(HKEY_CURRENT_USER, store + L"\\NonPackaged");
 }
 
 void Tab::configureCapture(WKPageUIClientV13& ui)

@@ -185,8 +185,7 @@ the strip is `src/core/TabStrip`.
 * **Mute site** in a tab's menu turns a site's sound off in every tab; Preferences → Sites has the list, and the
   default for media that play by themselves (#730). **Media that play by themselves** in the same menu is the site's own
   answer, which goes before the default, holds for the frames in its pages and is listed under **Site permissions**
-  (`windows/Autoplay.cpp`). Private tabs keep only a site's refusal, Tor tabs no answer. Pages cannot send
-  notifications on Windows, so there is no setting for their requests.
+  (`windows/Autoplay.cpp`). Private tabs keep only a site's refusal, Tor tabs no answer.
 * **Preferences → Tabs → Go to the tab that already shows a link** (off, this window, all windows) counts for plain
   clicks and for links from other apps, never for private windows (#731).
 * **Move tab to new window**, **Move tab to window** (by the page each shows) and **Merge all windows** take tabs along
@@ -590,6 +589,20 @@ cookies in its requests and none in `document.cookie`, except partitioned ones (
 
 A frame that calls `document.requestStorageAccess()` makes Summit ask (`windows/StorageAccess.cpp`). A remembered answer
 is under **Sites → Site permissions**; any other lasts until the tab is closed. Private windows remember nothing.
+
+### Notifications (#942)
+
+A site may show notifications once you allow it; the question comes when its tab is looked at
+(`windows/SiteQuestions.cpp`), and **Allow** can be pressed after 0.7 seconds, so that no click meant for the page
+lands on it. The answers are under **Sites → Site permissions**, are those of the other platforms
+([site permissions](site-permissions.md)) and reach open pages at once. **Block requests to send notifications** refuses
+sites that were not allowed before.
+
+* **Notifications** (`windows/WebNotifications.cpp`) appear as Windows notifications with the site's name and icon,
+  also those of a service worker. A click opens the tab; one with the tag of an earlier one replaces it. They go when
+  Summit quits: there is no push, so nothing arrives while Summit does not run. The name, the icon and the switch in
+  Windows Settings belong to `HKCU\Software\Classes\AppUserModelId\airOS.Summit`, which Summit writes with the first
+  notification and Setup takes away. Private and Tor windows show none and do not ask.
 
 ## Clear when Summit quits
 

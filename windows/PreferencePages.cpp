@@ -663,6 +663,7 @@ PreferencePage sites(Application& app)
     rows.push_back(heading(L"Every site"));
     rows.push_back(names(app, "autoplay", L"Media that play by themselves", profile.autoplay,
         { { "allow", L"Allow" }, { "block-audio", L"Only without sound" }, { "block", L"Block" } }, L"For pages opened from now on. A site’s own answer, in its tab’s menu, goes first.", &Application::applyPreferences));
+    rows.push_back(toggle(app, "block-notification-requests", L"Block requests to send notifications", profile.blockNotificationRequests, L"Sites that you allowed already may go on."));
     struct Answer { std::string permission, origin; bool allowed; };
     std::vector<Answer> answers;
     std::vector<std::wstring> items;

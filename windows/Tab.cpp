@@ -1,6 +1,7 @@
 #include "Browser.h"
 #include "Bookmarks.h"
 #include "SiteWarnings.h"
+#include "SiteQuestions.h"
 #include "core/LinkPrivacy.h"
 #include "core/LoadError.h"
 #include "MainThread.h"
@@ -287,6 +288,7 @@ void Tab::connect()
     configureDialogs(ui);
     configureCapture(ui);
     configureStorageAccess(ui);
+    configureSiteQuestions(ui);
     WKPageSetPageUIClient(page, &ui.base);
     configureMenu();
 
@@ -706,6 +708,7 @@ void Tab::committed()
     storeOffer = false;
     if (window.app.signIns) window.app.signIns->arrived(id);
     dropQuestion();
+    dropSiteQuestions(*this, ProtocolOrigin(arrivedURL()));
     if (askedProgram < window.lastInput) askedProgram = 0;
     addressChanged();
     noteConnection();

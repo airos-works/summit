@@ -2,6 +2,7 @@
 #include "Browser.h"
 #include "Bookmarks.h"
 #include "Clearing.h"
+#include "SiteQuestions.h"
 #include "CrashNotes.h"
 #include "FilterLists.h"
 #include "PageSource.h"
@@ -318,6 +319,7 @@ void Window::select(size_t index)
         for (const auto& window : Application::shared->windows)
             if (window->hwnd == GetForegroundWindow()) return Application::shared->signIns->show(*window);
     });
+    showSiteQuestions();
     scheduleCleanUp();
     if (!privateMode) app.schedule();
 }
@@ -1114,6 +1116,7 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
         else {
             shareReturned(*this);
             app.checkProxy();
+            showSiteQuestions();
             if (app.signIns) onMain([id = id] {
                 for (const auto& window : Application::shared->windows)
                     if (window->id == id) return Application::shared->signIns->show(*window);

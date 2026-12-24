@@ -224,6 +224,11 @@ struct Tab {
     // Answers to frames that asked for their cookies here (#758), by site
     // pair, that were not to be remembered: they last while the tab is open.
     std::map<std::string, bool> cookieAnswers;
+    // Answers to the site's questions (SiteQuestions.h) that were not to be
+    // remembered, by permission and origin, while the tab is open; and
+    // questions that were only closed, until the next page.
+    std::map<std::string, bool> siteAnswers;
+    std::set<std::string> siteDismissed;
     // Freezing the page while the tab is hidden (#617, #692; Freezing.cpp).
     summit::TabFreezer freezer;
     explicit Tab(Window&, PageRecord, int64_t id = newID());
@@ -319,6 +324,7 @@ struct Tab {
     // Capture.cpp (#606).
     void configureCapture(WKPageUIClientV13&);
     void configureStorageAccess(WKPageUIClientV13&);
+    void configureSiteQuestions(WKPageUIClientV13&); // notifications (#942)
     uint32_t captureKinds() const;
     std::wstring captureNotice() const;
     void stopCapture();
@@ -580,6 +586,8 @@ struct Window {
     static constexpr std::string_view kBookmarkFolderScheme = "summit-folder:";
     unsigned hover = 0;
     Window(Application&, bool privateMode, bool tor = false, bool compact = false);
+    // A private window's answers to its sites' questions (SiteQuestions.h).
+    std::map<std::string, bool> siteAnswers;
     // Where what this window opens in a tab goes: itself, or for a small
     // window the browser window used last. itself when there can be none.
     Window& tabHome();
@@ -852,6 +860,9 @@ struct Application {
     std::unique_ptr<BookmarkPages> bookmarkPages;
     void showBookmarksBar(bool);
     void bookmarksChanged(); // by a person, an import or Sync
+    // Notifications for websites (#942).
+    void startWebNotifications();
+    void syncNotificationSites();
     // The Tor session (#609): its own store, network process and preferences
     // while a Tor window is open, and the tor that Summit runs for it.
     Owned<WKWebsiteDataStoreRef> torStore;
@@ -1036,6 +1047,11 @@ HBITMAP chosenIcon(const std::string&, int side);
 HBITMAP pageIcon(const std::string& url, int side, bool privateMode);
 // The icon kept for an address's site, or none.
 HBITMAP siteIcon(const std::string& url, int side, bool privateMode);
+// The site's icon as a PNG file beside the others, for Windows; empty when
+// there is none.
+std::wstring siteIconFile(const std::string& url);
+bool savePicture(HICON, HBITMAP, const std::wstring& path);
+void endWebNotifications();
 void startIcons(const fs::path& directory);
 void forgetIcons();
 // Commands.cpp

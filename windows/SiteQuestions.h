@@ -1,0 +1,31 @@
+#pragma once
+#include "Browser.h"
+#include <functional>
+#include <optional>
+#include <string>
+
+namespace summit::win {
+// Something a site may do only with the person's yes. The answer is kept in
+// Profile::sitePermissions, by permission and origin.
+struct SiteQuestion {
+    std::string permission, origin;
+    std::wstring instruction, content;
+    // Remembered unless the box is cleared; `always`: there is no box, an
+    // answer is kept.
+    bool remember = true, always = false;
+    std::function<void(bool)> reply; // once, later or at once
+};
+// A hidden tab's question waits until the tab is looked at, and goes with its
+// page. Main thread; not from inside the engine's call when it would ask.
+void askSite(int64_t tab, SiteQuestion);
+// What is known without a question.
+std::optional<bool> siteAnswer(Tab&, const std::string& permission, const std::string& origin);
+// The site as a question names it.
+std::wstring siteInQuestion(const std::string& origin);
+void showSiteQuestions();
+// Windows' own switch (Privacy & security) for "location", "webcam" or
+// "microphone": for the device, this account or desktop apps (Capture.cpp).
+bool windowsAllows(const wchar_t* capability);
+// The page of another origin is there (Tab::committed).
+void dropSiteQuestions(Tab&, const std::string& origin);
+}

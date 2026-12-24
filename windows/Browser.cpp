@@ -325,6 +325,7 @@ Application::Application()
     applyPreferences();
     if (startup.entry) startup.context = startup.now();
     startIcons(path.parent_path() / L"Icons");
+    startWebNotifications();
     downloads = std::make_unique<DownloadList>(*this);
     bookmarkPages = std::make_unique<BookmarkPages>(*this);
     takeProxy();
@@ -354,6 +355,7 @@ Application::~Application()
 {
     mcp.reset();
     endSystemMedia();
+    endWebNotifications();
     removeNotification();
     ContentBlockerService::Shared().Stop();
     siteWarnings.reset();
@@ -621,6 +623,7 @@ void Application::setTorBridges(const std::string& bridges)
 // The writer serializes and atomically replaces it on a separate thread.
 void Application::schedule()
 {
+    syncNotificationSites();
     if (!writable || restoring || saveTimer) return;
     saveTimer = SetTimer(nullptr, 0, 900, [](HWND, UINT, UINT_PTR timer, DWORD) {
         if (application && application->saveTimer == timer) application->save();

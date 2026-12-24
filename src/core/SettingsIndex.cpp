@@ -97,7 +97,7 @@ const std::vector<Setting> kSettings {
 
     // Browsing.
     {"autoplay", "Media that play by themselves", "sites", "autoplay, video, sound, audio", L | W},
-    {"block-notification-requests", "Block requests to send notifications", "sites", "notification prompts, stop asking, push", L},
+    {"block-notification-requests", "Block requests to send notifications", "sites", "notification prompts, stop asking, push", L | W},
     {"muted-sites", "Muted sites", "sites", "mute site, sound, silence, audio", L | W},
     {"spell-checking", "Check spelling while typing", "browsing", "spell check, spelling, dictionary, typos", D},
     {"spelling-language", "Spelling language", "browsing", "dictionary, spell check language, language of the spelling check", D, "Language"},

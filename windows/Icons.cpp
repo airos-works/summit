@@ -3,7 +3,9 @@
 #include "core/TabOrganizer.h"
 #include <fstream>
 #include <set>
+#include <wincodec.h>
 #include <wincrypt.h>
+#include <wrl/client.h>
 #include <d2d1.h>
 #include <d2d1helper.h>
 #include <dwrite.h>
@@ -242,6 +244,28 @@ HBITMAP siteIcon(const std::string& url, int side, bool privateMode)
     auto& bitmap = it->second.bitmaps[side];
     if (!bitmap) bitmap = bitmapFrom(ScaleImage({ kSide, kSide, it->second.pixels }, side));
     return bitmap;
+}
+
+bool savePicture(HICON icon, HBITMAP bitmap, const std::wstring& path)
+{
+    Microsoft::WRL::ComPtr<IWICImagingFactory> factory;
+    Microsoft::WRL::ComPtr<IWICBitmap> source;
+    Microsoft::WRL::ComPtr<IWICStream> stream;
+    Microsoft::WRL::ComPtr<IWICBitmapEncoder> encoder;
+    Microsoft::WRL::ComPtr<IWICBitmapFrameEncode> frame;
+    return SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&factory)))
+        && SUCCEEDED(icon ? factory->CreateBitmapFromHICON(icon, &source) : factory->CreateBitmapFromHBITMAP(bitmap, nullptr, WICBitmapUsePremultipliedAlpha, &source))
+        && SUCCEEDED(factory->CreateStream(&stream)) && SUCCEEDED(stream->InitializeFromFilename(path.c_str(), GENERIC_WRITE))
+        && SUCCEEDED(factory->CreateEncoder(GUID_ContainerFormatPng, nullptr, &encoder)) && SUCCEEDED(encoder->Initialize(stream.Get(), WICBitmapEncoderNoCache))
+        && SUCCEEDED(encoder->CreateNewFrame(&frame, nullptr)) && SUCCEEDED(frame->Initialize(nullptr)) && SUCCEEDED(frame->WriteSource(source.Get(), nullptr))
+        && SUCCEEDED(frame->Commit()) && SUCCEEDED(encoder->Commit());
+}
+
+std::wstring siteIconFile(const std::string& url)
+{
+    const auto icon = folder.empty() ? nullptr : siteIcon(url, kSide, false);
+    const auto path = (folder / (wide(FaviconKey(url)) + L".png")).wstring();
+    return icon && savePicture(nullptr, icon, path) ? path : std::wstring();
 }
 
 HBITMAP chosenIcon(const std::string& icon, int side)
