@@ -5,6 +5,7 @@
 #include "core/AutoPictureInPicture.h"
 #include "core/DarkPages.h"
 #include "core/Profile.h"
+#include "ui/PageScripts.h"
 
 #include <jni.h>
 #include <nlohmann/json.hpp>
@@ -52,7 +53,9 @@ summit::darkpages::Verdicts& Sites(bool privateTab) { return privateTab ? gPriva
 
 PAGES_JNI(jstring, pictureScripts)(JNIEnv* env, jclass)
 {
-    return ToJava(env, json::array({ summit::autopip::kWorldName, summit::autopip::kHandlerName, summit::autopip::kScript, summit::autopip::kStopScript }));
+    // With the marks first, the engine finds the video by what the page cannot see.
+    return ToJava(env, json::array({ summit::autopip::kWorldName, summit::autopip::kHandlerName,
+        std::string(summit::kVideoMarks) + "\n" + summit::autopip::kScript, summit::autopip::kStopScript }));
 }
 
 PAGES_JNI(void, pictureMessage)(JNIEnv* env, jclass, jlong tab, jstring text) { gPicture.PageMessage(tab, ToString(env, text)); }
