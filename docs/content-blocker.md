@@ -358,6 +358,15 @@ summit-cookies has `##body.fides-no-scroll:style(overflow-y: auto
   compiled without it: with the profiled interpreter of the build before,
   the network list took 78-80 µs a request, so the profile is to be
   retrained (`performance.md`, PGO).
+- **How many rules one filter may have**: WebKit's compiler counts the rules
+  one address filter leads to in 16 bits and ends the program beyond that
+  (`addUniversalActionsToDFA`). A hiding rule for a site has the filter `.*`
+  and its site as a condition; every list on makes 100 000 of them (the
+  default lists 15 700). From 32 500 on (`kMaxEverywhereRules`), such a rule
+  goes by `summit-h:` and its site's hash instead, as those for site entities
+  do: for the documents of that site, in frames too. What is still above
+  65 000, or above the 150 000 rules of a list, is left out and counted as
+  "too-many": hiding rules only, never an exception.
 - **P-hiding**: element hiding (`css-display-none`) for sites, `$generichide`
   and `$elemhide` page exceptions; and as `notify` actions on document loads:
   scriptlets (`##+js(...)`), procedural filters (`:has-text()`, `:upward()`,

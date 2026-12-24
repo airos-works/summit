@@ -587,6 +587,43 @@ int main(int argc, char** argv)
         }
         Expect(Convert({ list }, Standard()).hiding.json.find("css-display-none\",\"selector\":\".ad\"") == std::string::npos,
             "the hiding list has no class rule by rule alone");
+        // WebKit ends the browser for 65 535 rules of one list that match
+        // every address (#970): the sites of the later ones are the filter.
+        {
+            std::string many = "@@||calm.example^$elemhide\n";
+            for (int i = 0; i < 70000; ++i) many += "s" + std::to_string(i) + ".example,t.example##.x" + std::to_string(i) + "\n";
+            const auto count = [](const Converted& converted) {
+                size_t everywhere = 0, routed = 0;
+                for (const auto& rule : json::parse(converted.hiding.json)) {
+                    const std::string filter = rule["trigger"]["url-filter"];
+                    if (rule["action"]["type"] == "css-display-none") ++(filter == ".*" ? everywhere : routed);
+                }
+                return std::make_pair(everywhere, routed);
+            };
+            const Converted large = Convert({ many }, WithHostTable(Standard()));
+            const auto [everywhere, routed] = count(large);
+            Expect(everywhere <= 65000 && routed > 5000 && everywhere + routed == 70000 && !large.stats.unsupportedKinds.count("too-many"),
+                "70 000 hiding rules: " + std::to_string(everywhere) + " everywhere, " + std::to_string(routed) + " by site");
+            const json rules = json::parse(large.hiding.json);
+            Expect(rules.back()["action"]["type"] == "ignore-previous-rules", "the exceptions stay last");
+            const json& last = rules.at(rules.size() - 2);
+            Expect(last["action"]["selector"] == ".x69999" && std::string(last["trigger"]["url-filter"]).rfind("^summit-h:", 0) == 0
+                    && last["trigger"]["url-filter-alternatives"].size() == 1 && !last["trigger"].contains("if-domain") && last["trigger"]["resource-type"] == json::array({ "document" }),
+                "a later rule goes by its sites " + last.dump());
+            // Without the table (or for generic rules) what is too many is left out, never an exception.
+            Options noTable = Standard();
+            noTable.hostTable = false;
+            const Converted capped = Convert({ many }, noTable);
+            Expect(count(capped).first <= 65000 && capped.stats.unsupportedKinds.at("too-many") > 4000
+                    && json::parse(capped.hiding.json).back()["action"]["type"] == "ignore-previous-rules",
+                "without the table some are left out");
+            // One site with that many rules of its own.
+            std::string oneSite;
+            for (int i = 0; i < 150000; ++i) oneSite += "t.example##.x" + std::to_string(i) + "\n";
+            const auto [siteEverywhere, siteRouted] = count(Convert({ oneSite }, WithHostTable(Standard())));
+            Expect(siteEverywhere <= 65000 && siteRouted <= 65000 && siteRouted > 30000,
+                "150 000 for one site: " + std::to_string(siteEverywhere) + " everywhere, " + std::to_string(siteRouted) + " by site");
+        }
         // Lists whose point is generic hiding (cookie notices): class and
         // id selectors looked up and always hidden, at every level; the
         // others by rule.

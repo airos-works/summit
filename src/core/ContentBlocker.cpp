@@ -37,6 +37,10 @@ constexpr uint32_t kRaw = Fetch | WebSocket | Other | Ping;
 
 // The rule limit of one WebKit content rule list (ContentExtensionParser).
 constexpr size_t kMaxRules = 150000;
+// The rules of one list that one address filter such as ".*" leads to: WebKit's
+// compiler keeps their number in 16 bits and ends the whole browser when there
+// are more. With every list on, 100 000 hiding rules had ".*" (#970).
+constexpr size_t kMaxEverywhereRules = 65000;
 // Longer patterns are not filters people write; they would only make the
 // compiled automaton large.
 constexpr size_t kMaxPattern = 1024;
@@ -1943,6 +1947,10 @@ Converted Converter::Finish(bool keepAlone)
     std::vector<std::string> universal, genericExcept, specific, keyedUniversal, keyedExcept;
     // The sites of the hiding list's rules through its host table (SiteFilter).
     std::vector<uint64_t> routedSites;
+    // Rules for sites with ".*"; past half the room the sites themselves are
+    // the filter, as for entities, which costs a page of another site nothing.
+    size_t siteRulesEverywhere = 0;
+    std::unordered_map<std::string, size_t> routedRules; // by site
     std::string keyed;
     size_t keyedCount = 0;
     for (const auto& selector : fSelectors) {
@@ -2029,8 +2037,29 @@ Converted Converter::Finish(bool keepAlone)
         }
         if (include.empty())
             continue;
-        std::string trigger = "{\"trigger\":{\"url-filter\":\".*\",\"resource-type\":[\"document\"],\"if-domain\":";
-        AppendJSONList(trigger, include);
+        std::string trigger = "{\"trigger\":{\"url-filter\":";
+        const bool route = fOptions.hostTable && siteRulesEverywhere >= kMaxEverywhereRules / 2
+            && std::none_of(include.begin(), include.end(), [&](const std::string& entry) {
+                   const auto found = routedRules.find(entry);
+                   return found != routedRules.end() && found->second >= kMaxEverywhereRules;
+               });
+        if (!route) {
+            ++siteRulesEverywhere;
+            trigger += "\".*\",\"resource-type\":[\"document\"],\"if-domain\":";
+            AppendJSONList(trigger, include);
+        } else {
+            std::vector<std::string> filters;
+            for (const auto& entry : include) {
+                filters.push_back(SiteFilter({ entry.substr(1), false }, routedSites));
+                ++routedRules[entry];
+            }
+            AppendJSONString(trigger, filters.front());
+            if (filters.size() > 1) {
+                trigger += ",\"url-filter-alternatives\":";
+                AppendJSONList(trigger, std::vector<std::string>(filters.begin() + 1, filters.end()));
+            }
+            trigger += ",\"resource-type\":[\"document\"]";
+        }
         specific.push_back(trigger + "}" + action);
         ++fStats.hiding;
     }
@@ -2053,8 +2082,20 @@ Converted Converter::Finish(bool keepAlone)
         const std::vector<std::string>* rules;
         size_t begin = 0, end = std::string::npos;
     };
-    auto assemble = [](RuleList& list, std::initializer_list<Run> runs) {
-        size_t size = 2;
+    auto assemble = [this](RuleList& list, std::initializer_list<Run> runs) {
+        size_t size = 2, total = 0, everywhere = 0, drop = 0, dropEverywhere = 0;
+        const auto isEverywhere = [](const std::string& rule) { return StartsWith(rule, "{\"trigger\":{\"url-filter\":\".*\""); };
+        const auto hides = [](const std::string& rule) { return rule.find("\"type\":\"css-display-none\"") != std::string::npos; };
+        for (const auto& run : runs) {
+            for (size_t i = run.begin; i < std::min(run.end, run.rules->size()); ++i) {
+                ++total;
+                everywhere += isEverywhere((*run.rules)[i]);
+            }
+        }
+        // Too many: hiding rules are left out, never the exceptions, which are
+        // the last.
+        dropEverywhere = everywhere > kMaxEverywhereRules ? everywhere - kMaxEverywhereRules : 0;
+        drop = total > kMaxRules + dropEverywhere ? total - kMaxRules - dropEverywhere : 0;
         for (const auto& run : runs) {
             for (size_t i = run.begin; i < std::min(run.end, run.rules->size()); ++i)
                 size += (*run.rules)[i].size() + 2;
@@ -2065,6 +2106,14 @@ Converted Converter::Finish(bool keepAlone)
             for (size_t i = run.begin; i < std::min(run.end, run.rules->size()); ++i) {
                 if (list.rules == kMaxRules)
                     break;
+                if ((drop || dropEverywhere) && hides((*run.rules)[i])) {
+                    if (size_t& left = dropEverywhere && isEverywhere((*run.rules)[i]) ? dropEverywhere : drop) {
+                        --left;
+                        ++fStats.unsupported;
+                        ++fStats.unsupportedKinds["too-many"];
+                        continue;
+                    }
+                }
                 if (list.rules)
                     list.json += ",\n";
                 list.json += (*run.rules)[i];
@@ -2828,7 +2877,7 @@ bool LooksLikeFilterList(std::string_view text, bool small)
 std::string ConversionKey(const std::vector<std::string_view>& lists)
 {
     // Bump when the converter's output changes for the same input.
-    constexpr std::string_view converterVersion = "summit-content-blocker-12"; // 5: host table (Options::hostTable); 6: cosmetic lines FindCosmetic refuses are no network rules, and lists compiled again with the engine's ^summit- DFAs apart; 7: the host table on air/OS too; 8: Aggressive's class and id selectors looked up (Options::aggressiveByLookup); 9: the same on air/OS; 10: the sites of scriptlets, procedural filters, styles and site entities through the hiding list's host table; 11: lists compiled again with the engine's main DFAs combined up to 2000 nodes; 12: rules routed by a word of the address (Options::tokenTable)
+    constexpr std::string_view converterVersion = "summit-content-blocker-13"; // 5: host table (Options::hostTable); 6: cosmetic lines FindCosmetic refuses are no network rules, and lists compiled again with the engine's ^summit- DFAs apart; 7: the host table on air/OS too; 8: Aggressive's class and id selectors looked up (Options::aggressiveByLookup); 9: the same on air/OS; 10: the sites of scriptlets, procedural filters, styles and site entities through the hiding list's host table; 11: lists compiled again with the engine's main DFAs combined up to 2000 nodes; 12: rules routed by a word of the address (Options::tokenTable); 13: hiding rules by their site past kMaxEverywhereRules
     std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)> context(EVP_MD_CTX_new(), EVP_MD_CTX_free);
     if (!context || !EVP_DigestInit_ex(context.get(), EVP_sha256(), nullptr))
         return { };
