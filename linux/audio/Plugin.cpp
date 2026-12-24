@@ -26,6 +26,7 @@ using namespace summit::audio;
 // request with its reply. Never block a streaming thread on another
 // stream's audio data.
 std::mutex channelLock;
+unsigned lateReplies = 0;
 
 int channel()
 {
@@ -42,17 +43,47 @@ int channel()
     return fd;
 }
 
+// Replies come in the order of the requests. One that came too late for
+// its caller must never be consumed by the next one.
+bool dropLateReplies(int fd)
+{
+    for (; lateReplies; --lateReplies) {
+        uint8_t byte;
+        iovec part { &byte, sizeof(byte) };
+        alignas(cmsghdr) char control[CMSG_SPACE(sizeof(int))] { };
+        msghdr msg { };
+        msg.msg_iov = &part;
+        msg.msg_iovlen = 1;
+        msg.msg_control = control;
+        msg.msg_controllen = sizeof(control);
+        if (recvmsg(fd, &msg, MSG_CMSG_CLOEXEC | MSG_DONTWAIT) <= 0)
+            return false;
+        auto* header = CMSG_FIRSTHDR(&msg);
+        if (header && header->cmsg_level == SOL_SOCKET && header->cmsg_type == SCM_RIGHTS && header->cmsg_len == CMSG_LEN(sizeof(int))) {
+            int stream;
+            memcpy(&stream, CMSG_DATA(header), sizeof(stream));
+            close(stream);
+        }
+    }
+    return true;
+}
+
 bool request(Operation operation, uint32_t device = 0)
 {
     int fd = channel();
     Request req { operation, device };
-    if (fd < 0 || send(fd, &req, sizeof(req), MSG_NOSIGNAL | MSG_DONTWAIT) != sizeof(req))
+    if (fd < 0 || !dropLateReplies(fd) || send(fd, &req, sizeof(req), MSG_NOSIGNAL | MSG_DONTWAIT) != sizeof(req))
         return false;
     pollfd p { fd, POLLIN, 0 };
-    if (poll(&p, 1, 3000) > 0 && (p.revents & POLLIN))
-        return true;
-    // A late reply must never be consumed by the next caller.
-    shutdown(fd, SHUT_RDWR);
+    int ready;
+    do {
+        ready = poll(&p, 1, 3000);
+    } while (ready < 0 && errno == EINTR);
+    if (ready > 0)
+        return p.revents & POLLIN;
+    // A busy computer, such as one that has just started. Closing the
+    // channel here would end the sound of every stream for good.
+    ++lateReplies;
     return false;
 }
 
@@ -93,9 +124,19 @@ struct SummitSink {
     GMutex lock;
     uint32_t device;
     int fd;
+    bool playing;
+    gint64 nextOpening;
 };
 using SummitSinkClass = GstBaseSinkClass;
 G_DEFINE_TYPE(SummitSink, summit_sink, GST_TYPE_BASE_SINK)
+
+// The lock is held. A page's video plays on without sound, as it does
+// without a sound card, so a failure is no error of the element.
+void openOutput(SummitSink& sink)
+{
+    sink.fd = openStream(Operation::Play, sink.device);
+    sink.nextOpening = g_get_monotonic_time() + G_USEC_PER_SEC;
+}
 
 void summit_sink_init(SummitSink* sink)
 {
@@ -121,15 +162,15 @@ void summit_sink_class_init(SummitSinkClass* klass)
             // Flushing seeks (including looping a clip) can preroll and
             // return to PLAYING without a matching transition down.
             g_autoptr(GMutexLocker) locker = g_mutex_locker_new(&sink.lock);
+            sink.playing = true;
             if (sink.fd < 0)
-                sink.fd = openStream(Operation::Play, sink.device);
-            if (sink.fd < 0)
-                return GST_STATE_CHANGE_FAILURE;
+                openOutput(sink);
         }
         auto result = GST_ELEMENT_CLASS(summit_sink_parent_class)->change_state(element, change);
         if (change == GST_STATE_CHANGE_PLAYING_TO_PAUSED || change == GST_STATE_CHANGE_PAUSED_TO_READY
             || result == GST_STATE_CHANGE_FAILURE) {
             g_autoptr(GMutexLocker) locker = g_mutex_locker_new(&sink.lock);
+            sink.playing = false;
             if (sink.fd >= 0)
                 close(std::exchange(sink.fd, -1));
         }
@@ -138,21 +179,28 @@ void summit_sink_class_init(SummitSinkClass* klass)
     klass->render = [](GstBaseSink* base, GstBuffer* buffer) {
         auto& sink = *reinterpret_cast<SummitSink*>(base);
         g_autoptr(GMutexLocker) locker = g_mutex_locker_new(&sink.lock);
+        // The helper closes a stream when its sound server or device goes.
+        if (sink.fd < 0 && sink.playing && g_get_monotonic_time() >= sink.nextOpening)
+            openOutput(sink);
+        // A pause may have closed it while this buffer waited for the lock.
+        if (sink.fd < 0)
+            return GST_FLOW_OK;
         GstMapInfo map;
         if (!gst_buffer_map(buffer, &map, GST_MAP_READ))
             return GST_FLOW_ERROR;
-        GstFlowReturn result = GST_FLOW_OK;
         for (size_t offset = 0; offset < map.size; ) {
             size_t bytes = std::min<size_t>(map.size - offset, kFrames * kOutputFrame);
             if (send(sink.fd, map.data + offset, bytes, MSG_DONTWAIT | MSG_NOSIGNAL) < 0) {
-                if (errno != EAGAIN && errno != EINTR)
-                    result = GST_FLOW_ERROR;
+                if (errno != EAGAIN && errno != EINTR) {
+                    close(std::exchange(sink.fd, -1));
+                    sink.nextOpening = g_get_monotonic_time() + G_USEC_PER_SEC;
+                }
                 break;
             }
             offset += bytes;
         }
         gst_buffer_unmap(buffer, &map);
-        return result;
+        return GST_FLOW_OK;
     };
 }
 
@@ -256,8 +304,10 @@ void summit_device_class_init(SummitDeviceClass* klass)
             } else
                 switched = false;
         }
-        if (switched)
+        if (switched) {
             sink.device = device.number;
+            sink.nextOpening = 0;
+        }
         return switched;
     };
 }

@@ -70,7 +70,7 @@ def check_channel(ui, renderer):
     print("Input requires a grant, respects mute, resumes and closes on revocation")
 
 
-def check_elements(directory, ui, renderer):
+def check_elements(directory, ui, renderer, helper):
     # GStreamer in this process has no direct connection to the server.
     server = os.environ["PULSE_SERVER"]
     os.environ.update(SUMMIT_AUDIO_FD=str(renderer.fileno()), PULSE_SERVER="unix:/nonexistent",
@@ -111,6 +111,43 @@ def check_elements(directory, ui, renderer):
         playback.set_state(Gst.State.PAUSED)
         wait_for(lambda: not pactl("list", "short", "sink-inputs"))
         playback.set_state(Gst.State.PLAYING)
+
+        # Nothing that happens to the sound may stop the video (#927).
+        def no_error():
+            message = playback.get_bus().pop_filtered(Gst.MessageType.ERROR)
+            assert not message, message.parse_error()
+
+        # The start of a pause closes the stream under a waiting buffer.
+        for n in range(300):
+            playback.set_state(Gst.State.PAUSED)
+            playback.set_state(Gst.State.PLAYING)
+            time.sleep(n % 7 / 1000)
+        assert playback.get_state(5 * Gst.SECOND).state == Gst.State.PLAYING
+        no_error()
+        # The sound server drops the stream: a new one follows.
+        def inputs():
+            return [line.split()[0] for line in pactl("list", "short", "sink-inputs").splitlines()]
+
+        time.sleep(1)
+        wait_for(lambda: len(inputs()) == 1)
+        first = inputs()
+        with socket.socket(socket.AF_UNIX) as commands:
+            commands.connect(server.removeprefix("unix:") + "-commands")
+            commands.sendall(f"kill-sink-input {first[0]}\n".encode())
+            wait_for(lambda: inputs() != first)
+        wait_for(lambda: len(inputs()) == 1)
+        no_error()
+        # A helper that answers too late gives silence, then sound again.
+        playback.set_state(Gst.State.PAUSED)
+        os.kill(helper, signal.SIGSTOP)
+        try:
+            assert playback.set_state(Gst.State.PLAYING) != Gst.StateChangeReturn.FAILURE
+            time.sleep(0.5)
+        finally:
+            os.kill(helper, signal.SIGCONT)
+        wait_for(lambda: len(inputs()) == 1)
+        no_error()
+        print("Playback goes on through 300 pauses, a lost stream and a late reply")
         assert monitor.start()
         mic, = monitor.get_devices()
         module = pactl("load-module", "module-sine-source", "source_name=second")
@@ -150,7 +187,7 @@ def run(directory):
     streams.close()
     try:
         check_channel(ui, renderer)
-        check_elements(directory, ui, renderer)
+        check_elements(directory, ui, renderer, pid)
     finally:
         ui.close()
         # UI exit must also stop the helper with a web process still open.
@@ -175,6 +212,7 @@ if __name__ == "__main__":
         os.environ.update(HOME=scratch, XDG_RUNTIME_DIR=scratch, PULSE_SERVER="unix:" + str(path))
         pulse = subprocess.Popen(["pulseaudio", "-n", "--exit-idle-time=-1",
                                   "-L", f"module-native-protocol-unix socket={path}",
+                                  "-L", f"module-cli-protocol-unix socket={path}-commands",
                                   "-L", "module-null-sink sink_name=dummy",
                                   "-L", "module-sine-source source_name=sine"])
         try:
