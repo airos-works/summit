@@ -212,3 +212,16 @@ index 62f7545..1b2f324 100644
          storageSession->setProxySettings(parameters.proxySettings);
      }
  
+diff --git a/Source/WebKit/PlatformWin.cmake b/Source/WebKit/PlatformWin.cmake
+--- a/Source/WebKit/PlatformWin.cmake
++++ b/Source/WebKit/PlatformWin.cmake
+@@ -196,6 +196,9 @@
+     # optional codecs and ANGLE off their startup path. The package step
+     # checks delayed imports as well. Leave libpng on the normal path,
+     # since delaying it can break decoding the first PNG in a web process.
++    # DelayLoadWin.cpp stands in for the C runtime's helper, with which the
++    # first call into such a DLL can lose its floating point arguments.
++    list(APPEND WebKit_SOURCES "${SUMMIT_WINDOWS_PORT}/DelayLoadWin.cpp")
+     list(APPEND WebKit_PRIVATE_LIBRARIES delayimp)
+     foreach (dll avcodec-63 avfilter-12 avformat-63 avutil-61 swresample-7 swscale-10 opus xaudio2_9
+         avif jxl libwebp libwebpdemux libwebpmux libEGL libGLESv2)

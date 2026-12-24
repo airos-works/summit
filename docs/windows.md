@@ -1125,6 +1125,13 @@ the graphics process. The browser and network processes can avoid both.
 All these files ship with Setup. The staging step verifies the imports of
 delay-loaded DLLs along with the ordinary imports.
 
+`engine/windows/platform/DelayLoadWin.cpp` loads them, in place of the C
+runtime's helper. With that helper, the first call of a function in one of
+these DLLs could get wrong numbers. lld 20.1.8 saves the call's first two
+floating point arguments where the helper may write. WebGL models came out
+black (#958). `tests/webgl-first-calls.html`, opened as the first page after
+a start, checks these calls. Every line must end in "right".
+
 ### Code signing policy
 
 **The Windows preview has a signed update manifest and an unsigned
