@@ -3039,6 +3039,7 @@ SUMMIT_LINUX_NETWORK=none tools/linux/run.sh tools/linux/start-test.sh   # both 
 tools/linux/build-sync.sh x86_64                         # private rclone helper, host Go 1.26+
 tools/linux/run.sh tools/linux/package.sh x86_64         # .deb and .rpm into $SUMMIT_LINUX_ROOT/packages
 tools/linux/run.sh tools/linux/appimage.sh x86_64        # the AppImage, from package.sh's staged tree
+tools/linux/appimage-start-test.sh $SUMMIT_LINUX_ROOT/packages/Summit-*-x86_64.AppImage   # it starts on a newer system, on X11
 ```
 
 or all of it with `tools/linux/ci-build.sh OUT_DIR [x86_64] [arm64]`, which CI
@@ -3047,7 +3048,10 @@ at airos-summit.local; it publishes the `latest-linux` release).
 
 CI runs the start test after it has built the interfaces (`ci-build.sh`), so a
 package whose GNOME or KDE interface does not start is not published. It needs
-the build image with Xvfb (tag 4 or later).
+the build image with Xvfb (tag 4 or later). The x86_64 AppImage gets the same
+test on Ubuntu 26.04, unpacked and on X11 (`tools/linux/appimage-start-test.sh`,
+`Dockerfile.start`): on the build's own Ubuntu 24.04 a library that does not
+match the system's cannot show (#926).
 
 - Libraries whose versions or sonames differ between the distributions are
   built from source (`tools/linux/build-deps.sh`): ICU 78 and libzip ship in

@@ -99,6 +99,11 @@ for arch in "${ARCHES[@]}"; do
     tools/linux/run.sh tools/linux/package.sh "$arch" "$PACKAGES"
     echo "== $arch: AppImage"
     tools/linux/run.sh tools/linux/appimage.sh "$arch" "$PACKAGES"
+    # What the AppImage leaves to the system is newer there than here (#926).
+    if [ "$arch" = x86_64 ]; then
+        echo "== starting the AppImage's interfaces on a newer system"
+        tools/linux/appimage-start-test.sh "$PACKAGES"/Summit-*-x86_64.AppImage
+    fi
 done
 mv "$PACKAGES"/* "$OUT"/
 rmdir "$PACKAGES"

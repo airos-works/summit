@@ -4,16 +4,21 @@
 #
 #   SUMMIT_LINUX_NETWORK=none tools/linux/run.sh tools/linux/start-test.sh
 #
+# With an AppImage it starts that one's two interfaces instead, unpacked, as a
+# distribution without Summit's packages has them; appimage-start-test.sh runs
+# this in a system newer than the build's.
+#
 # Each must bring its window and the tab back (the test's server is asked for
 # the tab's page), still run some seconds later, and end by itself when asked.
 # The limits are long: a busy build server took 17 seconds. A crash ends the wait.
-# GNOME draws with GTK's broadway. KDE needs an X server: Qt 6.4's offscreen
-# platform cannot show the pages' OpenGL widget. The image needs xvfb for it
-# (SUMMIT_LINUX_IMAGE names another image than env.sh's).
+# GNOME draws with GTK's broadway, from an AppImage on X11. KDE needs an X
+# server: Qt 6.4's offscreen platform cannot show the pages' OpenGL widget. The
+# image needs xvfb for it (SUMMIT_LINUX_IMAGE names another image than env.sh's).
 set -euo pipefail
 . "$(dirname "$0")/env.sh"
 summit_require_container "$@"
 summit_linux_arch x86_64
+APPIMAGE="${1:+$(realpath "$1")}"
 WORK="$(mktemp -d)"
 SERVER= DISPLAY_PID=
 command -v Xvfb >/dev/null || { echo "start-test.sh: this image has no Xvfb, which KDE's interface needs here" >&2; exit 2; }
@@ -36,7 +41,13 @@ python3 -I "$WORK/server.py" "$WORK" & SERVER=$!
 for _ in $(seq 50); do [ -s "$WORK/port" ] && break; sleep 0.1; done
 PORT="$(cat "$WORK/port")"
 
-export LD_LIBRARY_PATH="$SUMMIT_PREFIX/lib:$SUMMIT_DEPS_PREFIX/lib" LC_ALL=C.UTF-8 LIBGL_ALWAYS_SOFTWARE=1 GSETTINGS_BACKEND=memory
+export LC_ALL=C.UTF-8 LIBGL_ALWAYS_SOFTWARE=1 GSETTINGS_BACKEND=memory
+if [ -n "$APPIMAGE" ]; then
+    install -m 755 "$APPIMAGE" "$WORK/Summit.AppImage"
+    (cd "$WORK" && ./Summit.AppImage --appimage-extract >/dev/null)
+else
+    export LD_LIBRARY_PATH="$SUMMIT_PREFIX/lib:$SUMMIT_DEPS_PREFIX/lib"
+fi
 export GTK_A11Y=none NO_AT_BRIDGE=1
 unset DISPLAY WAYLAND_DISPLAY
 # The build container gives no namespaces for the web process's sandbox; what it
@@ -51,12 +62,14 @@ for shell in gnome kde; do
     cat > "$XDG_CONFIG_HOME/summit/profile.json" <<J
 {"version": 1, "bookmarks": [], "history": [], "tabs": [], "windows": [{"selected": 0, "tabs": [{"title": "Came back", "url": "http://$HOST:$PORT/$shell"}]}]}
 J
-    if [ $shell = gnome ]; then
+    program="$SUMMIT_APP_BUILD/summit-$shell"
+    [ -z "$APPIMAGE" ] || { program="$WORK/squashfs-root/AppRun"; export SUMMIT_SHELL=$shell; }
+    if [ $shell = gnome ] && [ -z "$APPIMAGE" ]; then
         export GDK_BACKEND=broadway BROADWAY_DISPLAY=:7
         gtk4-broadwayd :7 >"$WORK/broadway.log" 2>&1 & DISPLAY_PID=$!
         sleep 1
     else
-        export QT_QPA_PLATFORM=xcb DISPLAY=:7
+        export GDK_BACKEND=x11 QT_QPA_PLATFORM=xcb DISPLAY=:7
         Xvfb :7 -screen 0 1280x800x24 -nolisten tcp >"$WORK/xvfb.log" 2>&1 & DISPLAY_PID=$!
         sleep 1
     fi
@@ -75,7 +88,7 @@ J
         for ((i = 0; i < 120; i++)); do kill -0 $pid 2>/dev/null || break; sleep 0.5; done
         kill -0 $pid 2>/dev/null && { echo "does not end"; kill -9 $pid; exit 1; }
         wait $pid || { echo "ended with status $?"; exit 1; }
-    ' "$SUMMIT_APP_BUILD/summit-$shell" "$WORK" $shell >"$WORK/$shell.log" 2>&1 || status=$?
+    ' "$program" "$WORK" $shell >"$WORK/$shell.log" 2>&1 || status=$?
     # With NVIDIA's driver Summit starts once more after a crash (StartGuard.cpp).
     if grep -q "crashed while starting" "$WORK/$shell.log"; then status=1; fi
     if [ $status = 0 ]; then
