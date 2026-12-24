@@ -12,7 +12,8 @@ revision is explicitly identified.
 How often the pin moves and how security fixes are back-ported between moves:
 [engine updates](../docs/engine-updates.md).
 
-The Haiku release builds select GCC profiles by SDK in [pgo.json](pgo.json).
+The Haiku release builds select their profile, and with it GCC or Clang, by SDK
+in [pgo.json](pgo.json).
 See [training and comparing the profiles](../docs/pgo.md) for the workloads,
 coverage checks and package metadata.
 

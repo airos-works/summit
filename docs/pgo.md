@@ -9,7 +9,7 @@ and its SHA-256). A missing key gives CI an unprofiled build.
 | Key | Compiler | Target used for training | Renderer |
 | --- | --- | --- | --- |
 | `x86_64-r1beta6` | GCC | Haiku R1/beta6 x86_64 under KVM | llvmpipe |
-| `x86_64` | GCC | air/OS on the X399 | GTX 1070, NVK |
+| `x86_64` | Clang | air/OS on the X399 | GTX 1070, NVK |
 | `arm64` | GCC | air/OS on the ROCK 5 ITX | Mali-G610, Panfrost |
 | `linux-x86_64` | Clang | the Linux build container on the build server, headless | llvmpipe |
 | `windows-x86_64` | clang-cl | Windows 11 in a virtual machine | WARP |
@@ -86,7 +86,60 @@ times and reports its Navigation Timing and first paint
 (`OUT/serve/reports.jsonl`), and one run of `speedometer`, `jetstream` and
 `motionmark` each gives their scores (`OUT/serve/NAME-1.json`).
 
-## Haiku and air/OS (GCC)
+## air/OS x86_64 (Clang)
+
+An entry of the manifest with `"compiler": "clang"` makes CI build that SDK's
+engine with Clang 20, lld and ThinLTO (airos-ci's `summit/build-engine.sh`,
+#776); the others stay with GCC. The compiler belongs to the profile: neither
+reads the other's counters. Train on air/OS itself: with the Linux engine's
+profile Clang was 6 % faster than GCC in Speedometer 3.1, with one trained on
+the X399 26 % ([performance.md](performance.md)).
+
+Debian's Clang has no profile runtime for Haiku. Build it from the
+`compiler-rt` source of the same LLVM version, with the SDK's sysroot:
+
+```sh
+flags="--target=x86_64-unknown-haiku --sysroot=$SYSROOT --gcc-toolchain=$cross_tools -O2 -fPIC
+    -fvisibility=hidden -Iinclude -Ilib/profile -D_GNU_SOURCE -DCOMPILER_RT_HAS_ATOMICS=1
+    -DCOMPILER_RT_HAS_FCNTL_LCK=1 -DCOMPILER_RT_HAS_UNAME=1"
+for file in lib/profile/InstrProfiling*.c; do
+    clang-20 $flags -c "$file" -o "objects/$(basename "$file" .c).o"
+done
+clang++-20 $flags -fno-exceptions -c lib/profile/InstrProfilingRuntime.cpp -o objects/runtime.o
+llvm-ar-20 rcs libclang_rt.profile.a objects/*.o
+```
+
+Configure the instrumented engine as CI does, without ThinLTO, with
+`-DSUMMIT_PROFILE_GENERATE=/path/to/libclang_rt.profile.a -DSUMMIT_PROFILE_USE=`.
+Every process writes its counters to `$SUMMIT_PGO_DIR` every 10 seconds, not
+when it ends (`wtf/ProfileCountersSummit.h`), so wait at least that long before
+quitting. **That folder must be in
+`/boot/system/cache/tmp` with mode 1777:** page processes run under an account
+of their own (#522) and may write only in the temporary folder. Anywhere else
+their counters are missing without a message; `check-capture.py` then reports a
+web process without counts.
+
+Start a fresh instance per segment of [the shared workload](#the-shared-workload)
+with `SUMMIT_PGO_DIR` and the `SUMMIT_MCP` variables below, and drive it with
+`tools/bench/pgo-haiku.py train OUT --segment NAME`. Then, with LLVM 20's
+`llvm-profdata`:
+
+```sh
+for name in speedometer jetstream motionmark pages sites; do
+    llvm-profdata merge -o "$captures/$name.profdata" "$captures/raw-$name"/*.profraw
+    python3 tools/pgo/check-capture.py clang "$captures/$name.profdata"
+done
+python3 tools/pgo/merge.py clang merged.profdata "$captures"
+python3 tools/pgo/check-capture.py clang merged.profdata --merged
+tools/pgo/remap-profdata.sh merged.profdata engine.profdata \
+    "$training_source=$ci_source" "$training_build=$ci_build"
+zstd -19 engine.profdata -o "summit-pgo-x86_64-$date.profdata.zst"
+```
+
+The last step matters: a profile names functions local to a file by its path,
+so those of CI's source and build folders must be in it.
+
+## Haiku R1/beta6 and arm64 (GCC)
 
 ### Build and train
 

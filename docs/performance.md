@@ -337,8 +337,8 @@ The entry below used the Linux engine's profile, because Clang had none from
 air/OS. Now it has: an instrumented Clang engine ran the shared training
 (docs/pgo.md) on the X399, and the engine was built again with that profile,
 ThinLTO, functions split into hot and cold parts, and frame pointers. This
-build also has the change for #764 below. CI still builds the air/OS engine
-with GCC; #776 says what the switch waits for.
+build also has the change for #764 below. CI builds the x86_64 air/OS engine
+this way too, since `engine/pgo.json` names this profile.
 
 X399, air/OS, builds alternating within each round:
 
@@ -394,8 +394,8 @@ ES6-Webpack-Complex-DOM (-16 %) and jQuery (-15 %). `libWebKit.so` is 14 MB
 smaller, and the code used most lies together in 5 MB. The profile was not
 trained on air/OS, so one of its own may add to this.
 
-The engine's source now builds with either compiler. CI still uses GCC:
-#776 has what is left to do. For training with Clang, `SUMMIT_PROFILE_GENERATE`
+The engine's source now builds with either compiler; `engine/pgo.json` says
+which one CI uses. For training with Clang, `SUMMIT_PROFILE_GENERATE`
 is the path of LLVM's profile runtime built for air/OS, and every process
 writes its counters to `$SUMMIT_PGO_DIR` every 10 seconds, those of
 JavaScriptCore and of WebKit apart (`wtf/ProfileCountersSummit.h`).
