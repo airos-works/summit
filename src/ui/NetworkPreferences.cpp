@@ -131,7 +131,7 @@ NetworkPreferences::NetworkPreferences(BMessenger owner)
                 .Add(fPacURL)
                 .Add(fPacProblem = new EntryProblem("proxy-pac-problem"))
                 .Add(Hint("proxy-pac-hint", "Fetched without a proxy. http://wpad/wpad.dat: the network's own (WPAD). "
-                    "Summit's own downloads ignore it."))
+                    "Sync can't follow a script."))
             .End()
             .AddGroup(B_HORIZONTAL, 8).SetInsets(20, 0, 0, 0)
                 .Add(fProxyNote)
