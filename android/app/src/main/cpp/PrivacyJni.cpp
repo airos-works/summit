@@ -35,6 +35,8 @@
 #include <set>
 #include <sstream>
 #include <string>
+#include <utility>
+#include <vector>
 
 using nlohmann::json;
 
@@ -249,14 +251,9 @@ SUMMIT_PRIVACY_JNI(jstring, forgetSite)(JNIEnv* env, jclass, jstring url)
 
 // After a clearing was saved: the same removal in the copies the profile
 // keeps beside profileJson (#425), so that they cannot give it back. kind
-// "history" (argument: since, as seconds) or "site" (argument: the site).
-SUMMIT_PRIVACY_JNI(void, scrubBackups)(JNIEnv* env, jclass, jstring profileJson, jstring kindString, jstring argumentString)
+// With gLock held, and nothing left to write: no save may rotate a backup meanwhile.
+static void Scrub(const std::filesystem::path& path, const std::string& kind, const std::string& argument)
 {
-    // No concurrent save may rotate a backup while we scrub it.
-    std::lock_guard lock(gLock);
-    gProfileWriter.Flush();
-    const std::filesystem::path path = ToString(env, profileJson);
-    const std::string kind = ToString(env, kindString), argument = ToString(env, argumentString);
     if (kind == "history") {
         const int64_t since = std::max<int64_t>(0, std::atoll(argument.c_str()));
         summit::Profile::ScrubBackups(path, [since](summit::Profile& profile) { profile.ForgetVisitsSince(since); });
@@ -266,6 +263,29 @@ SUMMIT_PRIVACY_JNI(void, scrubBackups)(JNIEnv* env, jclass, jstring profileJson,
             profile.ForgetSite(argument);
         });
     }
+}
+
+// What was forgotten while saving failed: the save that works at last keeps the file it replaces as a copy (#837).
+static std::vector<std::pair<std::string, std::string>> gScrubWhenSaved;
+
+// "history" (argument: since, as seconds) or "site" (argument: the site).
+SUMMIT_PRIVACY_JNI(void, scrubBackups)(JNIEnv* env, jclass, jstring profileJson, jstring kindString, jstring argumentString)
+{
+    std::lock_guard lock(gLock);
+    const std::string kind = ToString(env, kindString), argument = ToString(env, argumentString);
+    if (!gProfileWriter.Flush().empty())
+        gScrubWhenSaved.emplace_back(kind, argument);
+    Scrub(ToString(env, profileJson), kind, argument);
+}
+
+// Saving works again.
+SUMMIT_PRIVACY_JNI(void, scrubWhenSaved)(JNIEnv* env, jclass, jstring profileJson)
+{
+    std::lock_guard lock(gLock);
+    if (gScrubWhenSaved.empty() || !gProfileWriter.Flush().empty())
+        return;
+    for (const auto& [kind, argument] : std::exchange(gScrubWhenSaved, {}))
+        Scrub(ToString(env, profileJson), kind, argument);
 }
 
 // "When Summit quits, clear" (#819, core/QuitClearing.h): what is to be cleared is noted while Summit runs.

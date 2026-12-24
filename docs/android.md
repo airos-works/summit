@@ -445,6 +445,9 @@ profile format matches the compiler's.
   (#829). Icons are the ones the tab has shown since Summit started.
 - **Ctrl+Enter and Alt+Enter** in the address field (#824): see
   [the browser's interface](browser-ui.md).
+- **Saving fails** (#837), for example as the storage is full: the shared
+  `ProfileWriter` tries again by itself, and a short message says so once, and
+  once more when the changes are saved.
 - **Recently closed** (#818), at the top of History and in the tab list's menu:
   the last 25 closes, with their pin, group and container. Tabs closed in one
   go are one entry, which comes back whole or one tab at a time. A group with

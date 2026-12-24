@@ -57,6 +57,10 @@ object SummitCore {
   @JvmStatic external fun history(limit: Int): String
   @JvmStatic external fun removeHistory(url: String)
   @JvmStatic external fun clearHistory(since: Long): Int
+  /** Called by the profile's writer, on its thread: why saving fails, once, and "" when it works again (#837). */
+  @JvmStatic fun savingTrouble(reason: String) {
+    android.os.Handler(android.os.Looper.getMainLooper()).post { works.airos.summit.browser.Browser.instanceOrNull()?.savingTrouble(reason) }
+  }
   @JvmStatic external fun isBookmarked(url: String): Boolean
   @JvmStatic external fun toggleBookmark(url: String, title: String): Boolean
 

@@ -189,6 +189,27 @@ class Browser private constructor(private val appContext: Context) {
   internal val ownPackage: String get() = appContext.packageName
   internal fun startApp(intent: android.content.Intent) = appContext.startActivity(intent)
   internal fun toast(text: String, length: Int) = android.widget.Toast.makeText(appContext, text, length).show()
+
+  /** What the person is told once Summit is in front again. */
+  private var savingNotice = ""
+
+  /** The profile cannot be saved, for example as the storage is full; its writer keeps trying. "": it is saved again (#837). */
+  internal fun savingTrouble(reason: String) {
+    if (reason.isEmpty()) privacy.savedAgain()
+    // Nobody was told, and nobody needs to be.
+    if (reason.isEmpty() && savingNotice.isNotEmpty()) {
+      savingNotice = ""
+      return
+    }
+    savingNotice = if (reason.isEmpty()) "Your changes are saved again." else "Summit cannot save your changes: $reason. It keeps trying."
+    if (syncForeground) tellSaving()
+  }
+
+  private fun tellSaving() {
+    if (savingNotice.isNotEmpty()) toast(savingNotice, android.widget.Toast.LENGTH_LONG)
+    savingNotice = ""
+  }
+
   /** When the person last touched the window or pressed a key (uptime). */
   internal var lastInput = 0L
   val downloads = Downloads(appContext)
@@ -524,6 +545,7 @@ class Browser private constructor(private val appContext: Context) {
   fun onForeground() {
     translation.background(false)
     syncForeground = true
+    tellSaving()
     // After Android ended the process, pick up where the last unlock left off.
     deviceTabs
     SummitCore.syncResume()

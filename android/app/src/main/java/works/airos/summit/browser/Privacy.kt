@@ -32,6 +32,7 @@ object PrivacyNative {
   @JvmStatic external fun forgetHistorySince(since: Long): Int
   @JvmStatic external fun forgetSite(url: String): String
   @JvmStatic external fun scrubBackups(profileJson: String, kind: String, argument: String)
+  @JvmStatic external fun scrubWhenSaved(profileJson: String)
   @JvmStatic external fun quitWork(): String
   @JvmStatic external fun quitNoteBegin(path: String): String
   @JvmStatic external fun quitNoteCleared()
@@ -200,6 +201,9 @@ class Privacy private constructor(private val appContext: Context, private val b
     }
     finished()
   }
+
+  /** Saving works again: what was forgotten meanwhile goes from the backup copies too (#837). */
+  internal fun savedAgain() = PrivacyNative.scrubWhenSaved(profileJson)
 
   /** Saves the profile, then makes its backup copies forget the same (#425): a copy made by this save is scrubbed too. */
   private fun saveAndScrub(kind: String, argument: String) {

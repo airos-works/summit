@@ -181,6 +181,38 @@ SUMMIT_JNI(jboolean, eraseProfile)(JNIEnv* env, jclass, jstring directory, jstri
     return gone && error.empty();
 }
 
+// Saving fails, or works again (#837): SummitCore.savingTrouble, from the writer's thread.
+static void TellSavingTrouble(JNIEnv* env)
+{
+    static JavaVM* vm = nullptr;
+    static jclass core = nullptr;
+    static jmethodID told = nullptr;
+    if (vm)
+        return;
+    jclass found = env->FindClass("works/airos/summit/core/SummitCore");
+    told = found ? env->GetStaticMethodID(found, "savingTrouble", "(Ljava/lang/String;)V") : nullptr;
+    if (!told) {
+        env->ExceptionClear();
+        return;
+    }
+    core = static_cast<jclass>(env->NewGlobalRef(found));
+    env->GetJavaVM(&vm);
+    gProfileWriter.OnTrouble([](const std::string& reason) {
+        JNIEnv* env = nullptr;
+        const bool attach = vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) == JNI_EDETACHED;
+        if (attach && vm->AttachCurrentThread(&env, nullptr) != JNI_OK)
+            return;
+        if (jstring text = ToJava(env, reason)) {
+            env->CallStaticVoidMethod(core, told, text);
+            env->DeleteLocalRef(text);
+        }
+        if (env->ExceptionCheck())
+            env->ExceptionClear();
+        if (attach)
+            vm->DetachCurrentThread();
+    });
+}
+
 // Opens (or restores from its backups) <dir>/profile.json. Returns JSON
 // {"error": "...", "restoredFrom": "...", "writable": bool}.
 SUMMIT_JNI(jstring, open)(JNIEnv* env, jclass, jstring directory, jstring helper)
@@ -190,6 +222,7 @@ SUMMIT_JNI(jstring, open)(JNIEnv* env, jclass, jstring directory, jstring helper
     std::error_code ignored;
     std::filesystem::create_directories(dir, ignored);
     gProfileWriter.Flush();
+    TellSavingTrouble(env);
     gProfilePath = dir / "profile.json";
     summit::ProfileLoad load = summit::Profile::LoadOrRestore(gProfilePath);
     gProfile = std::move(load.profile);
