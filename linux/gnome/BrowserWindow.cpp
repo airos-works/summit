@@ -4932,6 +4932,13 @@ void BrowserWindow::requestClose()
         fModel->closeWithoutAsking();
     // A tab removal can request this from inside a GTK signal.
     g_idle_add_full(G_PRIORITY_DEFAULT_IDLE, [](gpointer data) -> gboolean {
+        // An open question would take the close for itself, and a window
+        // without tabs would stay.
+        while (auto* dialog = adw_application_window_get_visible_dialog(ADW_APPLICATION_WINDOW(data))) {
+            adw_dialog_force_close(dialog);
+            if (adw_application_window_get_visible_dialog(ADW_APPLICATION_WINDOW(data)) == dialog)
+                break;
+        }
         gtk_window_close(GTK_WINDOW(data));
         return G_SOURCE_REMOVE;
     }, g_object_ref(fWindow), g_object_unref);
