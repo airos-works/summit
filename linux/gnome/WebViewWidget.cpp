@@ -42,6 +42,9 @@
 
 G_BEGIN_DECLS
 
+// The engine's: the desktop's primary selection, as a clipboard (#804).
+void webkit_summit_set_primary_selection(WPEClipboard*);
+
 #define SUMMIT_TYPE_WPE_DISPLAY_GTK (summit_wpe_display_gtk_get_type())
 G_DECLARE_FINAL_TYPE(SummitWPEDisplayGtk, summit_wpe_display_gtk, SUMMIT, WPE_DISPLAY_GTK, WPEDisplay)
 
@@ -429,6 +432,7 @@ static WPEScreen* displayGtkGetScreen(WPEDisplay* wpeDisplay, guint index)
 }
 
 static WPEClipboard* displayGtkGetClipboard(WPEDisplay* wpeDisplay);
+static WPEClipboard* clipboardGtkNew(WPEDisplay*, GdkClipboard*);
 static WPEInputMethodContext* displayGtkCreateInputMethodContext(WPEDisplay*, WPEView*);
 
 static void displayGtkDispose(GObject* object)
@@ -476,6 +480,12 @@ WPEDisplay* summit_wpe_display_gtk_get(void)
             g_error_free(error);
         }
         wpe_display_set_primary(display);
+        // What the middle button pastes, and selected text of pages (#804).
+        if (auto* gdkDisplay = SUMMIT_WPE_DISPLAY_GTK(display)->gdkDisplay) {
+            WPEClipboard* selection = clipboardGtkNew(display, gdk_display_get_primary_clipboard(gdkDisplay));
+            webkit_summit_set_primary_selection(selection);
+            g_object_unref(selection);
+        }
     }
     return display;
 }
@@ -603,18 +613,23 @@ static void summit_wpe_clipboard_gtk_class_init(SummitWPEClipboardGtkClass* klas
 
 static void summit_wpe_clipboard_gtk_init(SummitWPEClipboardGtk*) { }
 
-static WPEClipboard* displayGtkGetClipboard(WPEDisplay* wpeDisplay)
+static WPEClipboard* clipboardGtkNew(WPEDisplay* wpeDisplay, GdkClipboard* gdkClipboard)
 {
-    auto* display = SUMMIT_WPE_DISPLAY_GTK(wpeDisplay);
     auto* clipboard = SUMMIT_WPE_CLIPBOARD_GTK(g_object_new(SUMMIT_TYPE_WPE_CLIPBOARD_GTK, "display", wpeDisplay, nullptr));
-    if (display->gdkDisplay) {
-        clipboard->clipboard = gdk_display_get_clipboard(display->gdkDisplay);
+    if (gdkClipboard) {
+        clipboard->clipboard = gdkClipboard;
         clipboard->changedId = g_signal_connect(clipboard->clipboard, "changed", G_CALLBACK(clipboardGtkSystemChanged), clipboard);
         // The engine asks for the clipboard late, as a rule for the first paste:
         // say what is on it already.
         clipboardGtkSystemChanged(clipboard->clipboard, clipboard);
     }
     return WPE_CLIPBOARD(clipboard);
+}
+
+static WPEClipboard* displayGtkGetClipboard(WPEDisplay* wpeDisplay)
+{
+    auto* gdkDisplay = SUMMIT_WPE_DISPLAY_GTK(wpeDisplay)->gdkDisplay;
+    return clipboardGtkNew(wpeDisplay, gdkDisplay ? gdk_display_get_clipboard(gdkDisplay) : nullptr);
 }
 
 // ---------------------------------------------------------------- input methods

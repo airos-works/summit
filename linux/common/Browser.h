@@ -28,6 +28,7 @@
 #include "common/AppNetwork.h"
 #include "common/Downloads.h"
 #include "common/ElementPicker.h"
+#include "common/PageNotices.h"
 #include "common/PageTools.h"
 #include "common/PictureInPicture.h"
 #include "common/Extensions.h"
@@ -657,6 +658,8 @@ public:
     // move, #628/#635): a bar over the page until a button or its close
     // button is used, or another such message replaces it. A button closes
     // the bar, then runs its action. Without one, notice(text).
+    // An action without a label has no button: it runs when the bar's close
+    // button is used.
     struct NoticeAction {
         std::string label;
         std::function<void()> run;
@@ -2249,6 +2252,7 @@ public:
     // Picture in Picture (PictureInPicture.h).
     PictureInPicture& pictureInPicture() { return *fPictureInPicture; }
     PageTools& pageTools() { return *fPageTools; }
+    PageNotices& pageNotices() { return *fPageNotices; }
     // Web Push and service workers' notifications (#148), as air/OS's: the
     // engine's notification permissions follow the profile's saved answers
     // (and this run's unsaved ones). A site that may no longer notify loses
@@ -2759,6 +2763,7 @@ private:
     std::unique_ptr<Look> fLook;
     std::unique_ptr<ElementPicker> fElementPicker;
     std::unique_ptr<PictureInPicture> fPictureInPicture;
+    std::unique_ptr<PageNotices> fPageNotices;
     std::unique_ptr<PageTools> fPageTools;
     std::unique_ptr<VideoCodecs> fVideoCodecs;
     // Notification permissions: what the engine's processes know, and this

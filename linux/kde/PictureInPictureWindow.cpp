@@ -154,10 +154,14 @@ public:
     }
 
     bool m_closing = false;
+    std::function<void()> painted;
+    std::function<void(bool)> minimized;
 
 protected:
     void paintEvent(QPaintEvent*) override
     {
+        if (painted)
+            painted();
         QPainter painter(this);
         painter.fillRect(rect(), Qt::black);
         if (m_image.isNull())
@@ -192,6 +196,13 @@ protected:
             Run(QStringLiteral("close"));
         else
             QWidget::keyPressEvent(event);
+    }
+
+    void changeEvent(QEvent* event) override
+    {
+        if (event->type() == QEvent::WindowStateChange && minimized)
+            minimized(isMinimized());
+        QWidget::changeEvent(event);
     }
 
     void closeEvent(QCloseEvent* event) override
@@ -246,6 +257,8 @@ public:
     {
         m_widget->setWindowTitle(title.empty() ? QStringLiteral("Picture in Picture") : QString::fromStdString(title));
         m_widget->setAttribute(Qt::WA_DeleteOnClose, false);
+        m_widget->painted = [this] { painted(); };
+        m_widget->minimized = [this](bool now) { minimized(now); };
         m_widget->show();
     }
 
@@ -253,6 +266,8 @@ public:
     {
         if (m_widget) {
             m_widget->m_closing = true;
+            m_widget->painted = nullptr;
+            m_widget->minimized = nullptr;
             m_widget->hide();
             m_widget->deleteLater();
         }
@@ -267,6 +282,7 @@ public:
         QImage copy = image.copy();
         copy.setDevicePixelRatio(m_widget->devicePixelRatioF());
         m_widget->showFrame(std::move(copy), state);
+        given();
     }
 
     void pictureSize(int& width, int& height) const override

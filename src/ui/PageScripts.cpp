@@ -293,7 +293,7 @@ const channel = '$CHANNEL$';
 const { apply, defineProperty, ownKeys, getOwnPropertyDescriptor } = Reflect;
 const Message = MessageEvent, Pointer = MouseEvent, Outcome = Promise, Failure = DOMException, Mistake = TypeError, Text = String;
 const { dispatchEvent, addEventListener: listen, removeEventListener: unlisten } = EventTarget.prototype;
-const later = setTimeout, never = clearTimeout, write = JSON.stringify;
+const later = setTimeout, never = clearTimeout, write = JSON.stringify, bind = Function.prototype.bind;
 // The events go to visualViewport: it is not in the page's tree, and unlike the
 // window it keeps its listeners when the page calls document.open(). Summit's
 // world takes what it accepts by cancelling the event.
@@ -301,12 +301,24 @@ const meeting = getOwnPropertyDescriptor(window, 'visualViewport').get;
 const send = (event) => !apply(dispatchEvent, apply(meeting, window, []), [event]);
 const tell = (type, text) => send(new Message(channel, { __proto__: null, cancelable: true, data: type + ' ' + text }));
 const refuse = (error) => new Outcome((done, failed) => failed(error));
-const put = (object, members) => {
+// free: functions that use no this. They are bound, and their text is the one
+// the engine's own function would have.
+const put = (object, members, free) => {
   const keys = ownKeys(members);
   for (let i = 0; i < keys.length; ++i) {
     const slot = getOwnPropertyDescriptor(members, keys[i]);
     slot.__proto__ = null;
     slot.enumerable = slot.configurable = true;
+    // A proxy, whose text is that of a native function (called ProxyObject);
+    // the handler has no prototype, or the page could put traps into
+    // Object.prototype.
+    if (slot.value && !free) slot.value = new Proxy(slot.value, { __proto__: null });
+    if (slot.get) slot.get = new Proxy(slot.get, { __proto__: null });
+    if (slot.set) slot.set = new Proxy(slot.set, { __proto__: null });
+    if (free) {
+      slot.value = apply(bind, slot.value, [undefined]);
+      defineProperty(slot.value, 'name', { __proto__: null, value: keys[i], configurable: true });
+    }
     defineProperty(object, keys[i], slot);
   }
 };
@@ -399,7 +411,7 @@ if (!navigator.requestMediaKeySystemAccess && window.isSecureContext) {
     if (!supportedConfigurations || !supportedConfigurations.length) return refuse(new Mistake('The supportedConfigurations parameter is empty.'));
     name(wanted);
     return refuse(new Failure('Unsupported keySystem or supportedConfigurations.', 'NotSupportedError'));
-  } });
+  } }, true);
   const capabilities = window.MediaCapabilities && MediaCapabilities.prototype, original = capabilities && capabilities.decodingInfo;
   if (original) put(capabilities, { decodingInfo(configuration) {
     const answer = apply(original, this, arguments);

@@ -739,6 +739,7 @@ private:
     QFrame* m_actionNotice = nullptr;
     QLabel* m_actionNoticeText = nullptr;
     QHBoxLayout* m_actionNoticeButtons = nullptr;
+    std::function<void()> m_actionNoticeClosed;
     QAction* m_downloadsAction = nullptr; // the button's place in the toolbar
     QPointer<QWidget> m_downloadsPanel;
     // Block Element's rule (#320).

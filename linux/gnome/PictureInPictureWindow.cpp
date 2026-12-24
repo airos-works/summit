@@ -127,7 +127,14 @@ public:
             Browser::shared().pictureInPicture().closed();
             return TRUE;
         }), this);
+        g_signal_connect(fWindow, "notify::suspended", G_CALLBACK(+[](GtkWindow* window, GParamSpec*, PictureInPictureWindow* self) {
+            self->minimized(gtk_window_is_suspended(window));
+        }), this);
         gtk_window_present(GTK_WINDOW(fWindow));
+        if ((fClock = gtk_widget_get_frame_clock(fWindow))) {
+            g_object_ref(fClock);
+            g_signal_connect(fClock, "paint", G_CALLBACK(+[](GdkFrameClock*, PictureInPictureWindow* self) { self->painted(); }), this);
+        }
         KeepAbove(fWindow, true);
     }
 
@@ -136,6 +143,10 @@ public:
         for (guint* source : { &fHideTimer, &fSizeTimer }) {
             if (*source)
                 g_source_remove(*source);
+        }
+        if (fClock) {
+            g_signal_handlers_disconnect_by_data(fClock, this);
+            g_object_unref(fClock);
         }
         g_signal_handlers_disconnect_by_data(fWindow, this);
         g_signal_handlers_disconnect_by_data(fSizer, this);
@@ -149,6 +160,7 @@ public:
         g_bytes_unref(bytes);
         gtk_picture_set_paintable(GTK_PICTURE(fPicture), GDK_PAINTABLE(texture));
         g_object_unref(texture);
+        given();
         if (state.paused != fPaused || !fStateShown) {
             gtk_button_set_icon_name(GTK_BUTTON(fPlay), state.paused ? "media-playback-start-symbolic" : "media-playback-pause-symbolic");
             gtk_widget_set_tooltip_text(fPlay, state.paused ? "Play" : "Pause");
@@ -230,6 +242,7 @@ private:
     }
 
     GtkWidget* fWindow = nullptr;
+    GdkFrameClock* fClock = nullptr;
     GtkWidget* fPicture = nullptr;
     GtkWidget* fSizer = nullptr;
     GtkWidget* fControls = nullptr;

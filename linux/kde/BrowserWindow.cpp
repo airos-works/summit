@@ -1211,7 +1211,11 @@ BrowserWindow::BrowserWindow(bool isPrivate, bool tor)
         close->setAutoRaise(true);
         close->setToolTip(QStringLiteral("Close"));
         close->setAccessibleName(QStringLiteral("Close"));
-        connect(close, &QToolButton::clicked, m_actionNotice, &QWidget::hide);
+        connect(close, &QToolButton::clicked, this, [this] {
+            m_actionNotice->hide();
+            if (auto closed = std::exchange(m_actionNoticeClosed, {}))
+                closed();
+        });
         barLayout->addWidget(close);
     }
     m_actionNotice->setVisible(false);
@@ -4296,8 +4300,13 @@ void BrowserWindow::actionNotice(const std::string& text, std::vector<summit::de
         delete item;
     }
     m_actionNoticeText->setText(qt(text));
+    m_actionNoticeClosed = {};
     bool first = true;
     for (auto& action : actions) {
+        if (action.label.empty()) {
+            m_actionNoticeClosed = std::move(action.run);
+            continue;
+        }
         auto* button = new QPushButton(qt(action.label), m_actionNotice);
         if (std::exchange(first, false))
             button->setDefault(true);

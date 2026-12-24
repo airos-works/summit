@@ -1150,7 +1150,15 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     auto* noticeClose = gtk_button_new_from_icon_name("window-close-symbolic");
     gtk_widget_add_css_class(noticeClose, "flat");
     gtk_widget_set_tooltip_text(noticeClose, "Close");
-    g_signal_connect(noticeClose, "clicked", G_CALLBACK(+[](GtkButton*, BrowserWindow* self) { self->closeActionNotice(); }), this);
+    g_signal_connect(noticeClose, "clicked", G_CALLBACK(+[](GtkButton*, BrowserWindow* self) {
+        std::function<void()> closed;
+        for (auto& action : self->fNoticeActions)
+            if (action.label.empty())
+                closed = std::move(action.run);
+        self->closeActionNotice();
+        if (closed)
+            closed();
+    }), this);
     gtk_action_bar_pack_end(GTK_ACTION_BAR(fActionNotice), noticeClose);
     gtk_action_bar_pack_end(GTK_ACTION_BAR(fActionNotice), fActionNoticeButtons);
     gtk_action_bar_set_revealed(GTK_ACTION_BAR(fActionNotice), FALSE);
@@ -6196,6 +6204,8 @@ void BrowserWindow::actionNotice(const std::string& text, std::vector<summit::de
     fNoticeActions = std::move(actions);
     gtk_label_set_text(GTK_LABEL(fActionNoticeLabel), text.c_str());
     for (size_t i = 0; i < fNoticeActions.size(); ++i) {
+        if (fNoticeActions[i].label.empty())
+            continue;
         auto* button = gtk_button_new_with_label(fNoticeActions[i].label.c_str());
         if (i == 0)
             gtk_widget_add_css_class(button, "suggested-action");

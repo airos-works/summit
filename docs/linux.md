@@ -1467,8 +1467,19 @@ site's frame, which cannot be asked, the event goes to the frame as before.
 
 **Scroll by pressing the middle button on a page** (#718, the same group) is the
 engine's autoscroll ([scrolling.md](scrolling.md)). It is off until it is turned
-on, as other Linux browsers have it. A press in a text field does not scroll (Summit
-does not paste the selection there yet). The switch is grey with an engine that does not have the feature `MiddleClickAutoscrollSummit`.
+on, as other Linux browsers have it. A press in a text field does not scroll: it pastes.
+The press that ends a scroll does not paste. The switch is grey with an engine that does not have the feature `MiddleClickAutoscrollSummit`.
+
+**The middle button pastes selected text** (#804): the desktop's primary selection, in
+the text field or the editable part it is pressed in, and not on a link there. The
+front ends give the engine the primary selection as a second clipboard
+(`webkit_summit_set_primary_selection`; `gnome/WebViewWidget.cpp`,
+`kde/WPEDisplayQt.cpp`). Text a person selects in a page is offered there, as plain
+text, once the selection rests. Text selected in a private or Tor window is not, nor
+in a password field: every program can read it, and clipboard histories keep it. A
+page gets the text only with the `paste` event of such a press. Where the desktop has
+no primary selection (a Wayland compositor without that protocol), text selected in a
+page still pastes in Summit's own pages on KDE.
 
 ## Find and Replace, and the selection (#710, #740)
 
@@ -2338,16 +2349,21 @@ range before using the button. Run the offline checks with
 
 ## Picture in Picture
 
-As on air/OS: pages get `requestPictureInPicture`, `exitPictureInPicture`
-and the events (air/OS's page script, `src/ui/PageScripts.cpp`), the
-engine's video controls get their button, and a button shows over the video
-under the pointer (players such as YouTube cover theirs). The page context
+As on air/OS: pages have the engine's `requestPictureInPicture` and
+`exitPictureInPicture`, the engine's video controls have their button, and
+a button shows over the video under the pointer (players such as YouTube
+cover theirs; `src/ui/PageScripts.cpp`, in Summit's own world). A page's request
+comes as a page notice (`common/PageNotices.cpp`), and only the tab that is
+shown gets it; the others' are refused. How the engine finds a video of
+Summit's own button or menu: a mark the page cannot see (`kVideoMarks`). The page context
 menu's **Picture in Picture** takes the video under the pointer, and the
 one in menu › Page Tools (KDE: View) the page's largest. One video at a time.
 
 The engine (`WebPagePictureInPictureSummitWPE.cpp`, as `WebPageHaiku.cpp`)
-fits the video's frames into the window and sends them, at most 30 a second
-and only when something changed, to the browser
+fits the video's frames into the window and sends them, at most 30 a second,
+never for more than half of the page's thread time, and only when something
+changed (for a live picture, whose time stands still, the player's count of
+frames says so), to the browser
 (`webkit_summit_web_view_set_picture_in_picture_handler`), with the time,
 duration, paused, volume and muted state. The window (GNOME:
 `gnome/PictureInPictureWindow.cpp`, KDE: `kde/PictureInPictureWindow.cpp`,
@@ -2355,9 +2371,23 @@ above other windows in an X11 session, and where the compositor allows it) shows
 the pointer is over it, back and forward 10 seconds, play and pause, the
 timeline (none for live streams), mute, Back to Tab and Close; Space plays
 and pauses, Escape closes. Resizing the window asks for frames of the new
-size. The window closes when the video leaves the page, the page leaves
+size; a window out of sight (minimized, or 30 frames given and none painted, as on
+another workspace in a Wayland session) asks for none (commands `hidden` and
+`shown`). The window closes when the video leaves the page, the page leaves
 Picture in Picture, or its tab closes. Test: `kit/ui/steps/pip.txt`
 (`www/pip.html`).
+
+## Notices about a page
+
+A bar over the page says when the engine refused a window the page opened
+without a click (with **Open Pop-up** when it has a web address: it opens as a
+link of that page, by its rules, in its container and without an opener), and
+when the page asked for protected video, which Summit cannot play
+(`common/PageNotices.cpp`, `webkit_summit_web_view_set_page_notice_handler`,
+#789, #796). The engine for Linux has no `requestMediaKeySystemAccess`; pages get one
+from `StandInsForPages` that refuses and tells the browser. The bar shows with its tab, until the page goes or the bar is closed.
+A frame of another site gets no notice for its windows. There is no "always
+allow" for a site yet: the engine's setting is one for all pages.
 
 ## Web Push and notifications from service workers
 

@@ -35,6 +35,9 @@
 
 G_BEGIN_DECLS
 
+// The engine's: the desktop's primary selection, as a clipboard (#804).
+void webkit_summit_set_primary_selection(WPEClipboard*);
+
 #define SUMMIT_TYPE_WPE_DISPLAY_QT (summit_wpe_display_qt_get_type())
 G_DECLARE_FINAL_TYPE(SummitWPEDisplayQt, summit_wpe_display_qt, SUMMIT, WPE_DISPLAY_QT, WPEDisplay)
 #define SUMMIT_TYPE_WPE_VIEW_QT (summit_wpe_view_qt_get_type())
@@ -124,6 +127,7 @@ struct _SummitWPEScreenQt {
 struct _SummitWPEClipboardQt {
     WPEClipboard parent;
     bool settingLocal;
+    QClipboard::Mode mode;
 };
 
 struct _SummitWPEIMContextQt {
@@ -340,6 +344,7 @@ static WPEScreen* displayQtGetScreen(WPEDisplay* wpeDisplay, guint index)
 }
 
 static WPEClipboard* displayQtGetClipboard(WPEDisplay*);
+static WPEClipboard* clipboardQtNew(WPEDisplay*, QClipboard::Mode);
 static WPEInputMethodContext* displayQtCreateInputMethodContext(WPEDisplay*, WPEView*);
 
 static void summit_wpe_display_qt_class_init(SummitWPEDisplayQtClass* klass)
@@ -378,6 +383,13 @@ WPEDisplay* wpeDisplayQt()
             g_error_free(error);
         }
         wpe_display_set_primary(display);
+        // What the middle button pastes, and selected text of pages (#804).
+        // Without one of the desktop's it stays inside Summit.
+        if (QGuiApplication::clipboard()->supportsSelection()) {
+            WPEClipboard* selection = clipboardQtNew(display, QClipboard::Selection);
+            webkit_summit_set_primary_selection(selection);
+            g_object_unref(selection);
+        }
     }
     return display;
 }
@@ -765,13 +777,13 @@ static void summit_wpe_clipboard_qt_class_init(SummitWPEClipboardQtClass* klass)
                 }
             }
             clipboard->settingLocal = true;
-            QGuiApplication::clipboard()->setMimeData(data);
+            QGuiApplication::clipboard()->setMimeData(data, clipboard->mode);
             clipboard->settingLocal = false;
         }
         WPE_CLIPBOARD_CLASS(summit_wpe_clipboard_qt_parent_class)->changed(wpeClipboard, formats, isLocal, content);
     };
-    clipboardClass->read = [](WPEClipboard*, const char* format) -> GBytes* {
-        const QMimeData* data = QGuiApplication::clipboard()->mimeData();
+    clipboardClass->read = [](WPEClipboard* wpeClipboard, const char* format) -> GBytes* {
+        const QMimeData* data = QGuiApplication::clipboard()->mimeData(SUMMIT_WPE_CLIPBOARD_QT(wpeClipboard)->mode);
         if (!data)
             return nullptr;
         QByteArray bytes;
@@ -787,13 +799,14 @@ static void summit_wpe_clipboard_qt_class_init(SummitWPEClipboardQtClass* klass)
 
 static void summit_wpe_clipboard_qt_init(SummitWPEClipboardQt*) { }
 
-static WPEClipboard* displayQtGetClipboard(WPEDisplay* wpeDisplay)
+static WPEClipboard* clipboardQtNew(WPEDisplay* wpeDisplay, QClipboard::Mode mode)
 {
     auto* clipboard = SUMMIT_WPE_CLIPBOARD_QT(g_object_new(SUMMIT_TYPE_WPE_CLIPBOARD_QT, "display", wpeDisplay, nullptr));
+    clipboard->mode = mode;
     auto changed = [clipboard] {
         if (clipboard->settingLocal)
             return;
-        const QMimeData* data = QGuiApplication::clipboard()->mimeData();
+        const QMimeData* data = QGuiApplication::clipboard()->mimeData(clipboard->mode);
         GPtrArray* formats = g_ptr_array_new();
         if (data) {
             for (const QString& format : data->formats())
@@ -807,11 +820,19 @@ static WPEClipboard* displayQtGetClipboard(WPEDisplay* wpeDisplay)
         WPE_CLIPBOARD_GET_CLASS(clipboard)->changed(WPE_CLIPBOARD(clipboard), formats, FALSE, nullptr);
         g_ptr_array_unref(formats);
     };
-    QObject::connect(QGuiApplication::clipboard(), &QClipboard::dataChanged, qGuiApp, changed);
+    QObject::connect(QGuiApplication::clipboard(), &QClipboard::changed, qGuiApp, [changed, mode](QClipboard::Mode which) {
+        if (which == mode)
+            changed();
+    });
     // The engine asks for the clipboard late, as a rule for the first paste:
     // say what is on it already.
     changed();
     return WPE_CLIPBOARD(clipboard);
+}
+
+static WPEClipboard* displayQtGetClipboard(WPEDisplay* wpeDisplay)
+{
+    return clipboardQtNew(wpeDisplay, QClipboard::Clipboard);
 }
 
 // ---------------------------------------------------------------- input methods

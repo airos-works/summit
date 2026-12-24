@@ -532,6 +532,8 @@ void Window::select(Tab& tab, const std::set<Tab*>& highlighted)
         fBrowser->passkeys().tabSelected(*this);
         if (fBrowser->fPageTools)
             fBrowser->fPageTools->tabShown(tab);
+        if (fBrowser->fPageNotices)
+            fBrowser->fPageNotices->tabShown(tab);
         if (fDelegate && (before || shownTiling()))
             fDelegate->tilingChanged();
         fBrowser->tabsChanged();
@@ -601,6 +603,8 @@ void Window::closeTabs(const std::vector<uint64_t>& ids, bool clearHighlightsOnA
             fBrowser->fElementPicker->tabRemoved(tab);
         if (fBrowser->fPictureInPicture)
             fBrowser->fPictureInPicture->tabRemoved(tab);
+        if (fBrowser->fPageNotices)
+            fBrowser->fPageNotices->tabRemoved(tab);
         fBrowser->fTypedRedirects.Closed(static_cast<int64_t>(tab.id()));
         fBrowser->destroyPage(tab, false);
         if (fSelected == &tab) {
@@ -2421,6 +2425,7 @@ std::string Browser::open(WPEDisplay* display)
     fTranslation = std::make_unique<Translation>(*this);
     fElementPicker = std::make_unique<ElementPicker>(*this);
     fPictureInPicture = std::make_unique<PictureInPicture>(*this);
+    fPageNotices = std::make_unique<PageNotices>(*this);
     fVideoCodecs = std::make_unique<VideoCodecs>(*this);
     fPageTools = std::make_unique<PageTools>(*this);
     if (fAutomation)
@@ -8244,6 +8249,7 @@ void Browser::configurePage(Tab& tab)
     fTranslation->pageCreated(view);
     fElementPicker->pageCreated(view);
     fPictureInPicture->pageCreated(view);
+    fPageNotices->pageCreated(view);
     fPageTools->pageCreated(view, tab);
     fPageTools->pageStarting(tab);
     PageDrops::pageCreated(view);
@@ -8324,6 +8330,7 @@ void Browser::configurePage(Tab& tab)
             browser.fPasswords->pageChanged(*tab);
             browser.fAutoFill->pageChanged(*tab);
             browser.fPageTools->pageCommitted(*tab);
+            browser.fPageNotices->pageCommitted(*tab);
             // Another page than Safe Browsing's warning (or the off-the-record
             // prompt, under about:blank#off-the-record): its links are dead.
             // So are they when the address's real page came.

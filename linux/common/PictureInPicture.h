@@ -1,9 +1,10 @@
 // Summit for Linux: Picture in Picture, as air/OS's (#74, #80).
 //
-// The page script air/OS uses (src/ui/PageScripts.cpp kPictureInPictureScript)
-// gives pages requestPictureInPicture, the engine's video controls their
-// button, and offers a button over videos; it posts "enter", "exit" and
-// "context" (the video under a right click) to the summitPip handler. The
+// The engine has the pages' API and its controls' button; a page's request
+// comes as a page notice (requested()). The script air/OS uses
+// (src/ui/PageScripts.cpp, StandInsForPages) offers a button over videos, in
+// Summit's own world; it posts "enter", "exit" and "context" (the video under
+// a right click) to the summitPip handler. The
 // engine (webkit_summit_web_view_enter_picture_in_picture) sends the video's
 // frames, fitted into the window, and the state its controls show; the
 // interface's floating window (PictureInPictureView) shows them and sends the
@@ -38,6 +39,20 @@ public:
     virtual void frame(int width, int height, const uint8_t* pixels, const PictureInPictureState&) = 0;
     // The picture's size in device pixels, which frames are fitted into.
     virtual void pictureSize(int& width, int& height) const = 0;
+
+protected:
+    // No frames are made for a window out of sight. The desktop says that it
+    // is minimized; where a Wayland compositor does not say so (another
+    // workspace), frames that are given and never painted do.
+    void minimized(bool);
+    void given();
+    void painted();
+
+private:
+    void tell();
+
+    int fUnpainted = 0;
+    bool fMinimized = false, fUnseen = false, fHidden = false;
 };
 
 class PictureInPicture {
@@ -53,6 +68,9 @@ public:
     // The tab's video (the page script's token) in the window.
     // automatic: because the tab was left (#719), not asked for.
     void start(Tab&, const std::string& token, bool automatic = false);
+    // A page's own request (PageNotices), in tab, or in none: answered or
+    // refused.
+    void requested(WebKitWebView*, Tab* tab, const std::string& token);
     // The tab is shown again: the video goes on in it, and the window closes.
     void putBack() { end(true); }
     // The tab a page's message is from: of a page and those it opened, which
@@ -66,7 +84,8 @@ public:
     bool active() const { return fView != nullptr; }
 
     // From the window: "toggle", "play", "pause", "mute", "unmute",
-    // "seek:<s>", "skip:<s>", "volume:<0-1>".
+    // "seek:<s>", "skip:<s>", "volume:<0-1>"; and "hidden" and "shown", as
+    // it goes out of sight and comes back.
     void command(const std::string&);
     // The window's picture changed size (device pixels).
     void resized(int width, int height);
@@ -82,6 +101,7 @@ public:
 
 private:
     static void message(WebKitUserContentManager*, JSCValue*, PictureInPicture*);
+    static void protectedMedia(WebKitUserContentManager*, JSCValue*, PictureInPicture*);
     static void frameArrived(WebKitWebView*, int width, int height, const guint8* pixels, gboolean paused, double time, double duration,
         double volume, gboolean muted, gpointer self);
     Tab* current() const;
