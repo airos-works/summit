@@ -11870,7 +11870,7 @@ void BrowserWindow::UpdateStoreOffer(Tab& tab)
     if (wanted == tab.storeOffer) return;
     tab.storeOffer = wanted;
     const auto script = StoreOfferScript(offer ? &*offer : nullptr);
-    tab.view->EvaluateJavaScriptIsolated(script.c_str(), BMessenger(this), ++fReaderRequest, tab.loadGeneration);
+    tab.view->EvaluateJavaScriptIsolated(script.c_str(), BMessenger(this), ++fReaderRequest, tab.loadGeneration, true);
 }
 
 void BrowserWindow::StoreItemResolved(const BMessage& message)
