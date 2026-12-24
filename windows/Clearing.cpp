@@ -91,8 +91,12 @@ bool Application::forgetHistory(int64_t since)
     if (windows.empty()) writer.Schedule(profile, path);
     else save();
     const auto error = writer.Flush();
-    if (!error.empty()) scrubWhenSaved.push_back(clear);
-    Profile::ScrubBackups(path, clear);
+    const std::function<void(Profile&)> clearCopy = [clear, since, open = profile.windows](Profile& copy) {
+        clear(copy);
+        copy.ReplaceTabsUsedSince(since, open);
+    };
+    if (!error.empty()) scrubWhenSaved.push_back(clearCopy);
+    Profile::ScrubBackups(path, clearCopy);
     return error.empty();
 }
 

@@ -2106,6 +2106,15 @@ std::vector<std::filesystem::path> Profile::DamagedCopies(const std::filesystem:
     }
     return result;
 }
+void Profile::ReplaceTabsUsedSince(int64_t since, const std::vector<WindowSession>& open)
+{
+    const bool used = since <= 0 || std::any_of(windows.begin(), windows.end(), [&](const auto& window) {
+        for (size_t i = 0; i < window.tabs.size(); ++i)
+            if (const auto time = i < window.lastUsed.size() ? window.lastUsed[i] : 0; !time || time >= since) return true;
+        return false;
+    });
+    if (used) windows = open;
+}
 void Profile::ScrubBackups(const std::filesystem::path& path, const std::function<void(Profile&)>& removal)
 {
     std::error_code ignored;

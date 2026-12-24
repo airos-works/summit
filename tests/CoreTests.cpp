@@ -1997,6 +1997,24 @@ int main()
             && std::filesystem::file_size(Profile::DamagedCopies(file).front()) < std::filesystem::file_size(file));
         Profile::ScrubBackups(file, [](Profile& copy) { copy.ClearHistory(); });
         CHECK(Profile::DamagedCopies(file).empty());
+        // A copy of another day: its tabs go with the history, for a range
+        // only when one was used in it or its time is not known.
+        {
+            WindowSession then, now;
+            then.tabs = { { "https://then.example/" }, { "https://then-too.example/" } };
+            then.lastUsed = { 1000, 2000 };
+            now.tabs = { { "https://now.example/" } };
+            const auto after = [&](int64_t since, std::vector<int64_t> used) {
+                Profile copy;
+                copy.windows = { then };
+                copy.windows[0].lastUsed = std::move(used);
+                copy.ReplaceTabsUsedSince(since, { now });
+                return copy.windows.size() == 1 ? copy.windows[0].tabs[0].url : std::string();
+            };
+            CHECK(after(0, { 1000, 2000 }) == "https://now.example/" && after(2000, { 1000, 2000 }) == "https://now.example/");
+            CHECK(after(2001, { 1000, 2000 }) == "https://then.example/");
+            CHECK(after(2001, { 1000 }) == "https://now.example/" && after(2001, { 1000, 0 }) == "https://now.example/");
+        }
         // A newer Summit's profile is left as it is, and not written.
         { std::ofstream out(file); out << R"({"version":2,"tabs":[],"selected":0,"bookmarks":[],"history":[]})"; }
         load = Profile::LoadOrRestore(file, monday + 7 * 86400);
