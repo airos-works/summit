@@ -2,7 +2,8 @@
 // RecorderEncodersTest OUT [WIDTH HEIGHT PROFILE]: ten seconds of a moving
 // picture and of a tone with a click each second through Windows' H.264 and
 // AAC encoders (#878), into OUT.h264 and OUT.aac (with ADTS headers).
-#include "../../engine/windows/platform/RecorderEncodersWin.h"
+#include "RecorderEncodersWin.h"
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
