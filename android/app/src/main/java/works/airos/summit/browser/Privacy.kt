@@ -118,7 +118,6 @@ class Privacy private constructor(private val appContext: Context, private val b
     }
   }
   private var started = false
-  /** The token of HTTPS-Only's page: its link acts only for the page Summit made. */
 
   /** Once, after the profile is open and before pages load: link rules, bounce records, an unfinished quit clearing. */
   private fun start() {

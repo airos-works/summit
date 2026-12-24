@@ -1984,7 +1984,6 @@ class Browser private constructor(private val appContext: Context) {
   /** tor's state, for the Tor page, the menu and Settings › Tor. */
   var torState by mutableStateOf(TorState())
     private set
-  /** The tokens of the Tor and onion pages' buttons: only Summit's pages know them. */
   /** The Tor session's isolation secret and each host's "New Tor Connection for This Site" count. */
   private var torSecret = ""
   private val torGenerations = mutableMapOf<String, Int>()
