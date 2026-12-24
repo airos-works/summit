@@ -539,6 +539,11 @@ nobody watches keeps its holes after upstream fixed them.
 - To review local pins, run `python3 tools/security/library-watch.py --offline
   --airos-ci ../airos-ci --cerbero ../cerbero`. This mode skips network
   checks and cannot publish results or close issues.
+- `tools/security/library-reviews.json` holds reports that were looked at for
+  the exact sources Summit builds (tag, pins, file digests). A changed pin or
+  report comes back for review. The pin of Summit's own OpenSSL 4 is its
+  tarball together with airos-ci's patches on it, so a fix taken from upstream
+  ahead of a release counts from the airos-ci commit that has it (#506).
 - `.github/workflows/library-watch.yml` runs it every night at 04:41 UTC and
   on demand (Actions › Library watch › Run workflow), on a GitHub-hosted
   runner, with only `issues: write`.

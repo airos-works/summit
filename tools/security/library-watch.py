@@ -99,6 +99,18 @@ def version_key(text):
     return tuple(int(part) for part in re.findall(r"\d+", text))
 
 
+def openssl4_pin(airos_ci, script):
+    """What Summit's OpenSSL 4 is built from: the tarball and the patches on it.
+    None (no review holds) if the script no longer says it this way."""
+    tarball = re.search(r"^OPENSSL4_SHA256=([0-9a-f]{64})$", script, re.M)
+    patches = re.search(r"^OPENSSL4_PATCHES=\$AIROS_CI/(\S+)$", script, re.M)
+    try:
+        digest = hashlib.sha256((Path(airos_ci) / patches.group(1)).read_bytes()).hexdigest()
+        return f"sha256:{tarball.group(1)} patches sha256:{digest}"
+    except (AttributeError, OSError):
+        return None
+
+
 def collect(airos_ci, cerbero):
     """[{name, version, tag, repo, where}]"""
     libraries = {}
@@ -151,9 +163,11 @@ def collect(airos_ci, cerbero):
     # Summit's own OpenSSL 4 (ECH, #353): summit/build-deps.sh's OPENSSL4_URL.
     path = os.path.join(airos_ci, "summit/build-deps.sh")
     if os.path.exists(path):
-        match = re.search(r"^OPENSSL4_URL=\S*/openssl-(\d[\w.]*)\.tar", open(path).read(), re.M)
+        script = open(path).read()
+        match = re.search(r"^OPENSSL4_URL=\S*/openssl-(\d[\w.]*)\.tar", script, re.M)
         if match:
-            add("openssl", match.group(1), "airos-ci summit/build-deps.sh (Summit's own OpenSSL, libssl.so.4)")
+            add("openssl", match.group(1), "airos-ci summit/build-deps.sh (Summit's own OpenSSL, libssl.so.4)",
+                pin=openssl4_pin(airos_ci, script))
     engine = os.path.join(ROOT, "engine")
     for name in ("icu", "libzip"):
         data = json.load(open(os.path.join(engine, name + ".lock.json")))

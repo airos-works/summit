@@ -45,6 +45,29 @@ class LibraryInventoryTests(unittest.TestCase):
             self.assertEqual(result.stdout.count("not checked (offline)"), len(items))
             self.assertNotIn("none known", result.stdout)
 
+    def test_openssl4_pin_covers_tarball_and_patches(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "forks").mkdir()
+            (root / "forks/forks.json").write_text('{"components": []}')
+            (root / "forks/forks.lock.json").write_text("{}")
+            patches = root / "summit/patches/openssl.patchset"
+            patches.parent.mkdir(parents=True)
+            script = root / "summit/build-deps.sh"
+
+            def pins(sha256="a" * 64, name="openssl.patchset"):
+                script.write_text(f"OPENSSL4_URL=https://example.org/openssl-4.0.4.tar.gz\nOPENSSL4_SHA256={sha256}\n"
+                                  f"OPENSSL4_PATCHES=$AIROS_CI/summit/patches/{name}\n")
+                return [row["pins"] for row in watch.collect(root, None) if row["tag"] == "openssl-4.0.4"]
+
+            patches.write_bytes(b"one")
+            first = pins()
+            self.assertEqual(first, [[f"sha256:{'a' * 64} patches sha256:{hashlib.sha256(b'one').hexdigest()}"]])
+            self.assertNotEqual(pins(sha256="b" * 64), first)
+            patches.write_bytes(b"two")
+            self.assertNotEqual(pins(), first)
+            self.assertEqual(pins(name="missing.patchset"), [[None]])
+
     def test_offline_inventory_cannot_change_issues(self):
         result = subprocess.run(
             [sys.executable, WATCH, "--offline", "--airos-ci", "unused", "--issues", "example/unused"],

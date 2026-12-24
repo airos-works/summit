@@ -88,5 +88,20 @@
         "content": "d79366fe9e0cfcce2b4b97c3338b7960562390f7bec078743fe4980cfae04963"
       }
     }
+  },
+  "openssl": {
+    "tag": "openssl-4.0.4",
+    "pins": [
+      "sha256:88224ea8adb1e1802465e2c9095decc7ab8b44b55b9bcf734745bfc2acfa4cd2 patches sha256:69ca35368a8c2efae6cd06464679eedf3a65161cf3a7ec70d7a66487a2fab897"
+    ],
+    "files": {},
+    "reason": "airos-ci's patchset has upstream's fix from the openssl-4.0 branch, ahead of 4.0.5 (due 26 January 2027).",
+    "reports": {
+      "CVE-2026-121481": {
+        "modified": "2026-12-24T01:02:38.094836886Z",
+        "url": "https://github.com/openssl/openssl/commit/14ee9c797209474697061f0dc3018660ebac0ce2",
+        "content": "86ef0f5e3dbbdf67e82e7e9004e205020381905afdedd86a00fe82862836c834"
+      }
+    }
   }
 }
