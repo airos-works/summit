@@ -300,6 +300,8 @@ Application::Application()
     // profile's WebRTC IP handling policy (#339).
     WKPreferencesSetMediaDevicesEnabled(preferences.get(), true);
     WKPreferencesSetBoolValueForKeyForTesting(preferences.get(), true, wkString(L"ScreenCaptureEnabled").get());
+    // A whole folder for a page that asks for one (#887); off on Windows in the engine.
+    WKPreferencesSetBoolValueForKeyForTesting(preferences.get(), true, wkString(L"DirectoryUploadEnabled").get());
     // navigator.share() (#816), with files.
     if (canTakeShares())
         for (auto key : { L"WebShareEnabled", L"WebShareFileAPIEnabled" })

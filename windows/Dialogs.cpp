@@ -1,6 +1,9 @@
 #include "Browser.h"
 #include "FileDialogs.h"
+#include "Menu.h"
+#include "core/LoadError.h"
 #include <WebKit/WKArray.h>
+#include <WebKit/WKFrame.h>
 #include <WebKit/WKOpenPanelParametersRef.h>
 #include <WebKit/WKOpenPanelResultListener.h>
 #include <WebKit/WKSecurityOriginRef.h>
@@ -41,8 +44,46 @@ std::wstring title(WKSecurityOriginRef origin)
     return L"Summit  •  " + string(adopt(WKSecurityOriginCopyToString(origin)).get());
 }
 
-void openPanel(HWND parent, bool ownLists, WKOpenPanelParametersRef parameters, WKOpenPanelResultListenerRef listener)
+// The files a page gets with this folder, as the engine goes through it: links
+// are left out. Stops after two seconds; the second value says whether it did.
+std::pair<size_t, bool> filesIn(const fs::path& folder)
 {
+    const auto end = GetTickCount64() + 2000;
+    size_t files = 0;
+    std::vector<fs::path> folders { folder };
+    while (!folders.empty()) {
+        std::error_code error;
+        fs::directory_iterator entry(folders.back(), error);
+        folders.pop_back();
+        for (; !error && entry != fs::directory_iterator(); entry.increment(error)) {
+            std::error_code ignored;
+            const auto type = entry->symlink_status(ignored).type();
+            if (type == fs::file_type::directory) folders.push_back(entry->path());
+            else if (type != fs::file_type::symlink && type != fs::file_type::junction) ++files;
+            if (GetTickCount64() > end) return { files, true };
+        }
+    }
+    return { files, false };
+}
+
+// A page gets all of a folder at once, so the person sees how much that is (#887).
+bool agreed(HWND parent, const fs::path& folder, const std::string& url)
+{
+    const auto [files, more] = filesIn(folder);
+    if (!files && !more) return true;
+    const auto host = LoadFailureHost(url);
+    auto name = folder.filename().wstring();
+    if (name.empty()) name = folder.wstring(); // a drive
+    return askQuestion(parent, L"Upload this folder?", L"“" + name + L"” holds " + (more ? L"more than " : L"") + std::to_wstring(files)
+        + (files == 1 && !more ? L" file. " : L" files. ") + (host.empty() ? std::wstring(L"This page") : wide(host))
+        + L" gets everything in it, with the names of the files and folders.", L"Upload");
+}
+
+void openPanel(HWND parent, bool ownLists, const std::string& url, WKOpenPanelParametersRef parameters, WKOpenPanelResultListenerRef listener)
+{
+    // The tab can close behind the dialogs.
+    WKRetain(listener);
+    const auto held = adopt(listener);
     std::vector<wchar_t> paths(65536);
     OPENFILENAMEW panel { sizeof(panel) };
     panel.hwndOwner = parent;
@@ -52,8 +93,9 @@ void openPanel(HWND parent, bool ownLists, WKOpenPanelParametersRef parameters, 
     panel.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_EXPLORER | OFN_NOCHANGEDIR;
     auto multi = WKOpenPanelParametersGetAllowsMultipleFiles(parameters);
     if (multi) panel.Flags |= OFN_ALLOWMULTISELECT;
-    const auto files = parent ? chooseFiles(panel, false, ownLists) : std::vector<fs::path>();
-    if (files.empty()) {
+    const bool folder = WKOpenPanelParametersGetAllowsDirectories(parameters);
+    const auto files = parent ? chooseFiles(panel, folder ? Choose::Folder : Choose::Open, ownLists) : std::vector<fs::path>();
+    if (files.empty() || (folder && !agreed(IsWindow(parent) ? parent : nullptr, files.front(), url))) {
         WKOpenPanelResultListenerCancel(listener);
         return;
     }
@@ -96,9 +138,9 @@ void Tab::configureDialogs(WKPageUIClientV13& ui)
             L"Summit", MB_OKCANCEL | MB_ICONWARNING) == IDOK;
         WKPageRunBeforeUnloadConfirmPanelResultListenerCall(listener, ok);
     };
-    ui.runOpenPanel = [](WKPageRef, WKFrameRef, WKOpenPanelParametersRef parameters,
+    ui.runOpenPanel = [](WKPageRef, WKFrameRef frame, WKOpenPanelParametersRef parameters,
         WKOpenPanelResultListenerRef listener, const void* info) {
-        openPanel(owner(info), static_cast<const Tab*>(info)->window.privateMode, parameters, listener);
+        openPanel(owner(info), static_cast<const Tab*>(info)->window.privateMode, frame ? urlString(adopt(WKFrameCopyURL(frame)).get()) : std::string(), parameters, listener);
     };
 }
 }

@@ -391,7 +391,7 @@ void PageCaptures::save(const JobPointer& job)
     panel.lpstrFilter = L"PNG picture\0*.png\0";
     panel.lpstrDefExt = L"png";
     panel.Flags = OFN_PATHMUSTEXIST | OFN_OVERWRITEPROMPT | OFN_EXPLORER | OFN_NOCHANGEDIR;
-    const auto chosen = chooseFiles(panel, true, tab->window.privateMode);
+    const auto chosen = chooseFiles(panel, Choose::Save, tab->window.privateMode);
     CoTaskMemFree(folder);
     tab = tabOf(job); // the dialog ran the message loop
     if (chosen.empty() || !tab) return;

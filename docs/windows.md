@@ -207,6 +207,8 @@ the strip is `src/core/TabStrip`.
 * Files and links dropped on the window open in new tabs, in the strip where they are dropped. A `.crx` or `.xpi`
   package starts the extension manager's install question (#734). Pages do not get files dropped on them yet: the
   engine's Windows port has no drag and drop.
+- A page that asks for a folder (`webkitdirectory`) gets one from the dialog, after
+  Summit said how many files it holds and which site gets them. Links are left out.
 * Ctrl+click or the middle button opens a link in a tab behind the current one, in the same group. A speaker shows
   a tab that plays sound; click it to mute.
 * **Keyboard**: F6 goes from the address field to the tabs and the page. In the tabs, the arrow keys move, Enter

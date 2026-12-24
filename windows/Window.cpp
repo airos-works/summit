@@ -628,7 +628,7 @@ void Window::command(unsigned id)
         panel.lpstrFile = path;
         panel.nMaxFile = std::size(path);
         panel.Flags = OFN_EXPLORER | OFN_NOCHANGEDIR | OFN_FILEMUSTEXIST;
-        if (const auto files = chooseFiles(panel, false, privateMode); !files.empty()) navigate(fileURL(files.front()));
+        if (const auto files = chooseFiles(panel, Choose::Open, privateMode); !files.empty()) navigate(fileURL(files.front()));
         break;
     }
     case ZoomReset:

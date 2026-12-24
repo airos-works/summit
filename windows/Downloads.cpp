@@ -261,7 +261,7 @@ WKStringRef DownloadList::destination(WKDownloadRef key, WKURLResponseRef respon
         WKRetain(key);
         const auto held = adopt(key);
         const bool ownLists = item ? item->isPrivate || item->isTor : asked.mapped().first || asked.mapped().second;
-        const auto chosen = chooseFiles(panel, true, ownLists);
+        const auto chosen = chooseFiles(panel, Choose::Save, ownLists);
         if (!shared || fQuitting) return nullptr;
         item = id ? find(id) : nullptr;
         if (chosen.empty() || (id && !item)) {

@@ -48,34 +48,37 @@ std::vector<fs::path> chosen(IFileDialog& dialog, bool many)
     return files;
 }
 
-std::vector<fs::path> chooseUnlisted(const OPENFILENAMEW& panel, bool save)
+std::vector<fs::path> chooseWithDialog(const OPENFILENAMEW& panel, Choose what, bool ownLists)
 {
+    const bool save = what == Choose::Save;
     ComPtr<IFileDialog> dialog;
     if (FAILED(CoCreateInstance(save ? CLSID_FileSaveDialog : CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dialog)))
-        || FAILED(dialog->SetClientGuid(kDialog))) return {};
-    dialog->ClearClientData();
-    const bool many = panel.Flags & OFN_ALLOWMULTISELECT;
+        || (ownLists && FAILED(dialog->SetClientGuid(kDialog)))) return {};
+    if (ownLists) dialog->ClearClientData();
+    const bool many = what == Choose::Open && panel.Flags & OFN_ALLOWMULTISELECT;
     FILEOPENDIALOGOPTIONS options = 0;
     dialog->GetOptions(&options);
-    options |= FOS_FORCEFILESYSTEM | FOS_NOCHANGEDIR | FOS_PATHMUSTEXIST | FOS_DONTADDTORECENT;
+    options |= FOS_FORCEFILESYSTEM | FOS_NOCHANGEDIR | FOS_PATHMUSTEXIST;
+    if (ownLists) options |= FOS_DONTADDTORECENT;
+    if (what == Choose::Folder) options |= FOS_PICKFOLDERS;
     options |= save ? FOS_OVERWRITEPROMPT | FOS_NOREADONLYRETURN : FOS_FILEMUSTEXIST | (many ? FOS_ALLOWMULTISELECT : 0);
     if (FAILED(dialog->SetOptions(options))) return {};
-    if (const auto list = filters(panel.lpstrFilter); !list.empty()) dialog->SetFileTypes(UINT(list.size()), list.data());
+    if (const auto list = filters(panel.lpstrFilter); !list.empty() && what != Choose::Folder) dialog->SetFileTypes(UINT(list.size()), list.data());
     if (panel.lpstrDefExt) dialog->SetDefaultExtension(panel.lpstrDefExt);
     if (panel.lpstrFile && *panel.lpstrFile) dialog->SetFileName(panel.lpstrFile);
     ComPtr<IShellItem> folder;
     if (panel.lpstrInitialDir && SUCCEEDED(SHCreateItemFromParsingName(panel.lpstrInitialDir, nullptr, IID_PPV_ARGS(&folder)))) dialog->SetFolder(folder.Get());
     std::vector<fs::path> files;
     if (SUCCEEDED(dialog->Show(panel.hwndOwner))) files = chosen(*dialog.Get(), many);
-    dialog->ClearClientData();
+    if (ownLists) dialog->ClearClientData();
     return files;
 }
 }
 
-std::vector<fs::path> chooseFiles(OPENFILENAMEW& panel, bool save, bool ownLists)
+std::vector<fs::path> chooseFiles(OPENFILENAMEW& panel, Choose what, bool ownLists)
 {
-    if (ownLists) return chooseUnlisted(panel, save);
-    if (!(save ? GetSaveFileNameW(&panel) : GetOpenFileNameW(&panel))) return {};
+    if (ownLists || what == Choose::Folder) return chooseWithDialog(panel, what, ownLists);
+    if (!(what == Choose::Save ? GetSaveFileNameW(&panel) : GetOpenFileNameW(&panel))) return {};
     const fs::path first(panel.lpstrFile);
     // Several: their folder, then each name.
     const auto* next = panel.lpstrFile + wcslen(panel.lpstrFile) + 1;
