@@ -1026,6 +1026,48 @@ account with the previous version, save a bookmark, run **Check for updates…**
 restart and verify the new version and saved bookmark. Keep the results
 for both systems on [#602](https://github.com/airos-works/summit/issues/602).
 
+### Optimization of the engine (#611)
+
+CI links the engine with ThinLTO (`SUMMIT_WINDOWS_LTO=thin`; set it to
+nothing for a plain link) and compiles it with the Clang profile that
+[pgo.json](../engine/pgo.json) names as `windows-x86_64`. The profile is
+fetched by its SHA-256; a download that fails or does not match ends the
+build. A manifest without that key gives an engine without a profile. A
+`build-engine.sh` run by hand uses neither unless `SUMMIT_WINDOWS_LTO` and
+`SUMMIT_WINDOWS_PGO` are set. [pgo.md](pgo.md#windows-clang-cl-611) says how
+to train a new profile.
+
+Speedometer 3.1 on 24 December 2026, twelve rounds with the three builds in
+rotating order, in a Windows 11 virtual machine with software drawing on a
+busy build server. The scores are far below those of a real computer; only
+the comparison counts.
+
+| Engine | Mean score | Against the plain engine, per round (95 % interval) |
+| --- | ---: | --- |
+| Plain (CI, 0.1.373.1) | 3.03 | |
+| ThinLTO | 3.17 | +8.4 % (-6.1 to +29.8), median -2.8 %: not proven |
+| ThinLTO and the profile | 4.18 | +43.0 % (+25.1 to +65.0), faster in all twelve |
+
+The profile without ThinLTO was not measured, and none of the three on a
+physical computer with this cross-build.
+
+The first launch with a new profile isn't slower: over 30 more alternating
+rounds the page's title showed after a median of 1.33 s, against 1.56 s for
+the plain engine (paired median -7.8 %, 95 % interval -20.4 to +1.1). An
+earlier test of 40 rounds closed the browser 9 seconds after its start. Three
+first launches of the optimized engine, within two minutes, had not reported
+by then; counted as slow, the paired median was -3.1 %.
+
+The PDBs beside the engine's DLLs name the functions of a stack as well as
+those of a plain build, inlined ones included. Use `llvm-symbolizer` (it
+looks for the PDB beside the DLL); lldb showed only export names, which are
+wrong for functions that are not exported.
+
+The installer grows from 103.0 to 107.0 MB. The two large DLLs take about
+22 minutes to link with an empty ThinLTO cache on the busy server (plain:
+about one), and about 7 after a change of one file in `WebKit2.dll`. The
+cache is `thinlto-cache` in the engine's build folder, at most 20 GB.
+
 ## Building on Windows
 
 Release builds come from the Linux cross-build above.

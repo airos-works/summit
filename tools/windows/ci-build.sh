@@ -41,7 +41,13 @@ configure() {
 "$repo/tools/windows/build-media.sh"
 "$repo/tools/windows/build-zip.sh"
 "$repo/tools/windows/build-tor.sh"
-"$repo/tools/windows/build-engine.sh"
+# The profile engine/pgo.json pins for this engine, fetched by its SHA-256
+# (none: an engine without PGO), and ThinLTO (docs/pgo.md, #611).
+profile=$(python3 "$repo/tools/pgo/fetch-profile.py" windows-x86_64 "$root/profiles")
+echo "PGO profile: ${profile:-none}"
+[[ -z $profile ]] || python3 "$repo/tools/pgo/check-capture.py" clang "$profile" --merged --names msvc --llvm-profdata llvm-profdata-20 ||
+    echo 'Warning: the pinned profile does not pass its check (above).'
+SUMMIT_WINDOWS_PGO=$profile SUMMIT_WINDOWS_LTO=${SUMMIT_WINDOWS_LTO-thin} "$repo/tools/windows/build-engine.sh"
 
 configure "$repo/windows" "$root/app" \
     -DCMAKE_TOOLCHAIN_FILE="$repo/tools/windows/toolchain.cmake" -DCMAKE_BUILD_TYPE=Release \
