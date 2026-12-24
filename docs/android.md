@@ -888,10 +888,14 @@ profile format matches the compiler's.
   for the local network (single-label, `.local` and similar names,
   addresses) and onion sites; when that fails (not a bad certificate: its
   own page), *This site doesn't offer a secure connection* offers
-  *Continue to the http Page*, which allows http on the registrable domain
+  *Continue to the http Page*, which allows http on that host
   until Summit's process ends. In private tabs Settings' HTTPS-Only applies
   even where a site turned it off; a site's *Only HTTPS* applies there too.
-  Tor tabs are left to Tor.
+  A form is not sent over http, and a site whose https address keeps
+  redirecting to http is not followed: the page asks. The rule is shared
+  (core/HttpsOnly.h). In Tor tabs HTTPS-Only is always on, as on air/OS, and
+  only onion sites are left alone; *Continue* there counts in Tor tabs alone,
+  until the last one closes ([tor-windows.md](tor-windows.md)).
 - **Block scripts** (#319): the shield's *Block scripts* turns JavaScript
   off for a site's pages (`WebSettings.setJavaScriptEnabled`, wpeview's
   `enable-javascript`, set as each navigation is decided and on back,

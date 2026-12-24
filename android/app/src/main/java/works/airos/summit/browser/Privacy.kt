@@ -54,11 +54,17 @@ object PrivacyNative {
   @JvmStatic external fun filterNavigation(url: String, source: String, isPrivate: Boolean): String
   @JvmStatic external fun cleanForSharing(url: String): String
   @JvmStatic external fun copiedAddress(url: String, remove: Boolean, privateOrTor: Boolean): String
-  @JvmStatic external fun httpsOnlyAddress(url: String, isPrivate: Boolean): String
-  @JvmStatic external fun allowHttp(url: String)
+  @JvmStatic external fun httpsOnlyAddress(url: String, isPrivate: Boolean, isTor: Boolean): String
+  /** False: the site keeps sending the page back to http. */
+  @JvmStatic external fun httpsOnlyAnother(tab: Long, https: String): Boolean
+  /** A page arrived (an error page too), the person started a load, or the tab closed. */
+  @JvmStatic external fun httpsOnlyReset(tab: Long)
+  @JvmStatic external fun allowHttp(url: String, isTor: Boolean)
+  /** The last Tor tab closed: what its HTTPS-Only pages allowed is forgotten. */
+  @JvmStatic external fun torTabsClosed()
   @JvmStatic external fun scriptsOff(url: String): Boolean
   @JvmStatic external fun describeHttpsOnly(url: String): String
-  @JvmStatic external fun siteChoices(url: String): String
+  @JvmStatic external fun siteChoices(url: String, isTor: Boolean): String
 }
 
 /**
@@ -534,7 +540,17 @@ class Privacy private constructor(private val appContext: Context, private val b
       // Not where a server sends the page: two sites that each send to the other would never end.
       if (!redirect) browser.linkRules.rewrite(target)?.let { target = it }
     }
-    httpsOnlyAddress(tab, target)?.let { target = it }
+    httpsOnlyAddress(tab, target)?.let {
+      // A form is not sent over http, and not to another address either: the page asks. So it does where https leads back
+      // to http again and again.
+      if (method != "GET" || !PrivacyNative.httpsOnlyAnother(tab.id, it)) {
+        tab.httpsOnlyUrl = ""
+        // After this navigation is turned down, as below.
+        handler.post { if (tab.page === page) offerHttp(tab, url, url) }
+        return true
+      }
+      target = it
+    }
     tab.lastNavigationTarget = target
     if (target == url) {
       applyScripts(tab, page, url)
@@ -556,7 +572,11 @@ class Privacy private constructor(private val appContext: Context, private val b
     var target = url
     filterNavigation(tab, url, "")?.let { target = it }
     browser.linkRules.rewrite(target)?.let { target = it }
-    httpsOnlyAddress(tab, target)?.let { target = it }
+    PrivacyNative.httpsOnlyReset(tab.id)
+    httpsOnlyAddress(tab, target)?.let {
+      PrivacyNative.httpsOnlyAnother(tab.id, it)
+      target = it
+    }
     navigationDecided(tab, tab.url, target, redirect = false, userGesture = false, browserInitiated = true)
     tab.lastNavigationTarget = target
     return target
@@ -639,12 +659,11 @@ class Privacy private constructor(private val appContext: Context, private val b
   // ---------------------------------------------------------------- HTTPS-Only and Block scripts
 
   /**
-   * HTTPS-Only (#343, Settings or the site's shield): the https address a main-frame navigation to the http address url
-   * goes to instead, or null. The tab remembers it: if it fails, the HTTPS-Only page offers the http page.
+   * HTTPS-Only (#343, Settings or the site's shield, always in Tor tabs): the https address a main-frame navigation to
+   * the http address url goes to instead, or null. The tab remembers it: if it fails, the HTTPS-Only page offers the http page.
    */
   fun httpsOnlyAddress(tab: Tab, url: String): String? {
-    if (tab.tor) return null
-    val secure = PrivacyNative.httpsOnlyAddress(url, tab.private).ifEmpty { return null }
+    val secure = PrivacyNative.httpsOnlyAddress(url, tab.private, tab.tor).ifEmpty { return null }
     tab.httpsOnlyUrl = secure
     return secure
   }
@@ -657,21 +676,26 @@ class Privacy private constructor(private val appContext: Context, private val b
     if (tab.httpsOnlyUrl.isEmpty() || tab.httpsOnlyUrl != url) return false
     tab.httpsOnlyUrl = ""
     if (certificateError) return false
-    val http = "http://" + url.removePrefix("https://")
-    val text = JSONObject(PrivacyNative.describeHttpsOnly(http))
-    tab.httpsOnlyHttpUrl = http
-    tab.page?.let {
-      ErrorPage.show(tab, it, url, text.optString("title"), text.optString("explanation"), "Continue to the http Page" to "summit-https:continue")
-    }
-    tab.loading = false
+    offerHttp(tab, url, "http://" + url.removePrefix("https://"))
     return true
   }
 
-  /** The HTTPS-Only page's button: the http page loads, until Summit closes. */
+  /** The HTTPS-Only page at [address], which offers the page at [http]. */
+  private fun offerHttp(tab: Tab, address: String, http: String) {
+    val text = JSONObject(PrivacyNative.describeHttpsOnly(http))
+    PrivacyNative.httpsOnlyReset(tab.id)
+    tab.httpsOnlyHttpUrl = http
+    tab.page?.let {
+      ErrorPage.show(tab, it, address, text.optString("title"), text.optString("explanation"), "Continue to the http Page" to "summit-https:continue")
+    }
+    tab.loading = false
+  }
+
+  /** The HTTPS-Only page's button: the http page loads, until Summit closes; in a Tor tab, until the last one closes. */
   fun httpsPageAction(tab: Tab) {
     val http = tab.httpsOnlyHttpUrl.ifEmpty { return }
     tab.httpsOnlyHttpUrl = ""
-    PrivacyNative.allowHttp(http)
+    PrivacyNative.allowHttp(http, tab.tor)
     // After this navigation is turned down: a load started inside its decision was cancelled with it.
     handler.post { tab.page?.loadUrl(http) }
   }

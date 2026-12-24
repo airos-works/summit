@@ -1244,6 +1244,7 @@ class Browser private constructor(private val appContext: Context) {
     // #529: link tracking protection and HTTPS-Only for the addresses Summit loads itself.
     val url = signIns.take(target, privacy.appNavigation(target, resolved))
     AddressNative.forgetTyped(target.id)
+    PrivacyNative.httpsOnlyReset(target.id)
     target.focusAddress = false
     // A Tor tab waits on the Tor page until tor is connected.
     if (target.tor && !torState.ready) return waitForTor(target, url)
@@ -1610,6 +1611,7 @@ class Browser private constructor(private val appContext: Context) {
         if (externalLinks.handsOn(tab, url, request.isForMainFrame, request.hasGesture())) return true
         if (request.isForMainFrame && request.isLinkClick && !request.isRedirect
           && (linkRules.openFromPage(tab, url) || switchToOpenTab(url, tab))) return true
+        if (request.isForMainFrame && request.isLinkClick && !request.isRedirect) PrivacyNative.httpsOnlyReset(tab.id)
         // #529: the HTTPS-Only page's link, bounce tracking, link tracking protection, HTTPS-Only, Block scripts.
         if (privacy.pageNavigation(tab, page, url, request.method, request.isForMainFrame, request.hasGesture(),
             request.isRedirect)) return true
@@ -1618,6 +1620,7 @@ class Browser private constructor(private val appContext: Context) {
       }
 
       override fun doUpdateVisitedHistory(page: WebPage, url: String, isReload: Boolean) {
+        PrivacyNative.httpsOnlyReset(tab.id)
         tab.awaitingResponse = false
         // Not for a navigation within the page.
         if (tab.arriving.isNotEmpty()) {
@@ -1809,6 +1812,7 @@ class Browser private constructor(private val appContext: Context) {
 
   /** The error page, with the words air/OS's Summit uses (core/LoadError). */
   private fun showLoadError(tab: Tab, page: WebPage, url: String, error: WPEResourceError) {
+    PrivacyNative.httpsOnlyReset(tab.id)
     if (error.errorCode == WPEResourceError.ERROR_ONION_BLOCKED) {
       // An onion site outside Tor tabs (the engine refused it before any lookup): it opens in a Tor tab.
       val text = JSONObject(SummitCore.describeLoadFailure("onion", url, error.description))
@@ -2055,6 +2059,7 @@ class Browser private constructor(private val appContext: Context) {
   }
 
   private fun endTorBrowsing() {
+    PrivacyNative.torTabsClosed()
     torContext ?: return
     // The session's pages are gone: its network settings go with the context.
     torContext?.let { contentBlocker.contextEnded(it) }

@@ -218,7 +218,7 @@ fun ShieldSheet(browser: Browser, tab: Tab, onDismiss: () -> Unit, onSettings: (
 @Composable
 private fun SiteProtections(browser: Browser, tab: Tab, choices: JSONObject, generation: Int, onChange: (String, Int) -> Unit,
   onForget: () -> Unit) {
-  val own = remember(tab.url, generation) { JSONObject(works.airos.summit.browser.PrivacyNative.siteChoices(tab.url)) }
+  val own = remember(tab.url, generation) { JSONObject(works.airos.summit.browser.PrivacyNative.siteChoices(tab.url, tab.tor)) }
   val everywhere = own.optBoolean("httpsOnlyEverywhere")
   FingerprintingSiteSwitch(browser, tab, onChanged = {})
   SiteSwitch("Remove tracking parameters from links", null, !own.optBoolean("linkTrackingKept")) {
@@ -238,11 +238,14 @@ private fun SiteProtections(browser: Browser, tab: Tab, choices: JSONObject, gen
     }
   }
   val httpsState = when {
+    own.optBoolean("httpAllowed") && tab.tor -> "Not secure: http allowed for this site until the Tor tabs close."
     own.optBoolean("httpAllowed") -> "Not secure: http allowed for this site until Summit closes."
     tab.url.startsWith("https://") -> "This page came over a secure connection (HTTPS)."
     else -> "Not secure: this page came over http."
   }
-  SiteSwitch("Only HTTPS", httpsState, own.optBoolean("httpsOnly") && !own.optBoolean("httpAllowed")) {
+  // Tor tabs load over https whatever is chosen here.
+  if (tab.tor) SiteSwitch("Only HTTPS", "$httpsState Always on in Tor tabs.", !own.optBoolean("httpAllowed")) {}
+  else SiteSwitch("Only HTTPS", httpsState, own.optBoolean("httpsOnly") && !own.optBoolean("httpAllowed")) {
     // Back to Settings' choice where that is what was asked for.
     onChange("https-only", if (it) (if (everywhere) -1 else 1) else (if (everywhere) 0 else -1))
   }

@@ -10,6 +10,7 @@
 #include "SinceLastVisitJni.h"
 #include "core/OwnConnections.h"
 #include "core/ContentBlockerService.h"
+#include "core/HttpsOnly.h"
 #include "core/LinkPrivacy.h"
 #include "core/SafeBrowsingUpdate.h"
 #include "core/LoadError.h"
@@ -31,6 +32,7 @@
 #include <fstream>
 #include <iterator>
 #include <memory>
+#include <map>
 #include <mutex>
 #include <set>
 #include <sstream>
@@ -67,8 +69,10 @@ std::mutex gPrivacyLock;
 std::shared_ptr<const summit::linkprivacy::Rules> gRules;
 summit::forgetting::Bounces gBounces;
 bool gBouncesDirty = false;
-// HTTPS-Only's "Continue to the http Page" (#343): until the app's process ends.
-std::set<std::string> gHttpAllowedSites;
+// HTTPS-Only (#343), with the page's "Continue to the http Page": until the app's process ends, or the Tor tabs close.
+summit::HttpsOnly gHttpsOnly;
+// By tab.
+std::map<jlong, summit::HttpsOnlyRounds> gHttpsOnlyRounds;
 
 std::string ToString(JNIEnv* env, jstring value)
 {
@@ -134,32 +138,9 @@ std::string WebSite(const std::string& url)
     return WebHost(url).empty() ? std::string() : summit::CrossSiteCookieSite(url);
 }
 
-// What "Continue to the http Page" allows: the whole registrable domain, so
-// a site that sends its http pages to another of its hosts (neverssl.com's
-// random subdomains, www.) loads after one answer.
-std::string HttpAllowance(const std::string& url)
+summit::HttpsOnly::Window HttpsWindow(bool tor)
 {
-    if (WebHost(url).empty())
-        return {};
-    std::string domain = summit::RegistrableDomain(url);
-    return domain.empty() ? WebSite(url) : domain;
-}
-
-// Hosts HTTPS-Only leaves alone, as Linux's LocalNetworkHost and air/OS's
-// engine (isLocalNetworkHostHaiku): this device, the local network
-// (single-label names, .local and the other home suffixes, addresses) and
-// onion sites.
-bool LocalNetworkHost(const std::string& host)
-{
-    if (host.empty() || host.find('.') == std::string::npos || host.find(':') != std::string::npos || host.front() == '[')
-        return true;
-    if (host.find_first_not_of("0123456789.") == std::string::npos)
-        return true;
-    for (const char* suffix : { ".localhost", ".local", ".lan", ".home", ".home.arpa", ".internal", ".intranet", ".onion" }) {
-        if (host.ends_with(suffix))
-            return true;
-    }
-    return false;
+    return tor ? summit::HttpsOnly::Window::Tor : summit::HttpsOnly::Window::Ordinary;
 }
 
 json SettingsJson()
@@ -246,7 +227,7 @@ SUMMIT_PRIVACY_JNI(jstring, forgetSite)(JNIEnv* env, jclass, jstring url)
     std::lock_guard lock(gPrivacyLock);
     gBounces.Forgotten(site);
     gBouncesDirty = true;
-    gHttpAllowedSites.erase(HttpAllowance(ToString(env, url)));
+    gHttpsOnly.Forget(ToString(env, url));
     return ToJava(env, site);
 }
 
@@ -758,49 +739,48 @@ SUMMIT_PRIVACY_JNI(jstring, cleanForSharing)(JNIEnv* env, jclass, jstring urlStr
 
 // ---------------------------------------------------------------- HTTPS-Only and Block scripts
 
-// HTTPS-Only (#343, Settings or the site's shield): the https address a
-// main-frame navigation to the http address url goes to instead, as the
-// engine writes it (an empty path is "/"), or "" to let it go: not an http
-// address, the local network, a site whose http pages the user allowed until
-// the app closes, or HTTPS-Only off for it. In private tabs a site's choice
-// to turn it off does not count (#463).
-SUMMIT_PRIVACY_JNI(jstring, httpsOnlyAddress)(JNIEnv* env, jclass, jstring urlString, jboolean isPrivate)
+// HTTPS-Only (#343, Settings or the site's shield, always in Tor tabs): the
+// https address a main-frame navigation to url goes to instead, or "" to let
+// it go (core/HttpsOnly.h). In private tabs a site's choice to turn it off
+// does not count (#463).
+SUMMIT_PRIVACY_JNI(jstring, httpsOnlyAddress)(JNIEnv* env, jclass, jstring urlString, jboolean isPrivate, jboolean isTor)
 {
     const std::string url = ToString(env, urlString);
-    if (url.size() < 8 || url.compare(0, 7, "http://"))
-        return ToJava(env, "");
-    const std::string host = WebHost(url);
-    const std::string site = WebSite(url);
-    if (LocalNetworkHost(host) || site.empty())
-        return ToJava(env, "");
-    {
-        std::lock_guard lock(gPrivacyLock);
-        if (gHttpAllowedSites.contains(HttpAllowance(url)))
-            return ToJava(env, "");
-    }
-    {
+    bool chosen = false;
+    if (const std::string site = WebSite(url); !isTor && !site.empty()) {
         std::lock_guard lock(gLock);
         const auto shields = gProfile.ShieldChoices(site).shields;
-        const bool on = shields.httpsOnly || (gProfile.httpsOnly && (isPrivate || !shields.httpsOnlyOff));
-        if (!on)
-            return ToJava(env, "");
+        chosen = shields.httpsOnly || (gProfile.httpsOnly && (isPrivate || !shields.httpsOnlyOff));
     }
-    std::string secure = "https://" + url.substr(7);
-    size_t end = secure.find_first_of("/?#", 8);
-    if (end == std::string::npos || secure[end] != '/')
-        secure.insert(end == std::string::npos ? secure.size() : end, "/");
-    return ToJava(env, secure);
+    std::lock_guard lock(gPrivacyLock);
+    return ToJava(env, gHttpsOnly.AddressInstead(url, HttpsWindow(isTor), chosen).value_or(""));
 }
 
-// The HTTPS-Only page's "Continue to the http Page": the site's http pages
-// load until the app's process ends.
-SUMMIT_PRIVACY_JNI(void, allowHttp)(JNIEnv* env, jclass, jstring url)
+// Whether tab loads that https address: not when the site keeps redirecting it back to http.
+SUMMIT_PRIVACY_JNI(jboolean, httpsOnlyAnother)(JNIEnv* env, jclass, jlong tab, jstring https)
 {
-    const std::string allowance = HttpAllowance(ToString(env, url));
-    if (allowance.empty())
-        return;
     std::lock_guard lock(gPrivacyLock);
-    gHttpAllowedSites.insert(allowance);
+    return gHttpsOnlyRounds[tab].Another(ToString(env, https));
+}
+
+// A page arrived in the tab, the person started a load there, or the tab closed.
+SUMMIT_PRIVACY_JNI(void, httpsOnlyReset)(JNIEnv*, jclass, jlong tab)
+{
+    std::lock_guard lock(gPrivacyLock);
+    gHttpsOnlyRounds.erase(tab);
+}
+
+// The HTTPS-Only page's "Continue to the http Page".
+SUMMIT_PRIVACY_JNI(void, allowHttp)(JNIEnv* env, jclass, jstring url, jboolean isTor)
+{
+    std::lock_guard lock(gPrivacyLock);
+    gHttpsOnly.Allow(ToString(env, url), HttpsWindow(isTor));
+}
+
+SUMMIT_PRIVACY_JNI(void, torTabsClosed)(JNIEnv*, jclass)
+{
+    std::lock_guard lock(gPrivacyLock);
+    gHttpsOnly.TorWindowsClosed();
 }
 
 // Block scripts (the site's shield, SiteShields::scriptsOff): no JavaScript in
@@ -826,7 +806,7 @@ SUMMIT_PRIVACY_JNI(jstring, describeHttpsOnly)(JNIEnv* env, jclass, jstring url)
 // "scriptsOff", "httpsOnly" (on for the site, its own choice or Settings'),
 // "httpsOnlyEverywhere" (Settings'), "httpAllowed" (until the app closes),
 // "linkTrackingKept", "keepSignedIn"}; {} for an address without a site.
-SUMMIT_PRIVACY_JNI(jstring, siteChoices)(JNIEnv* env, jclass, jstring url)
+SUMMIT_PRIVACY_JNI(jstring, siteChoices)(JNIEnv* env, jclass, jstring url, jboolean isTor)
 {
     const std::string site = WebSite(ToString(env, url));
     if (site.empty())
@@ -834,11 +814,11 @@ SUMMIT_PRIVACY_JNI(jstring, siteChoices)(JNIEnv* env, jclass, jstring url)
     bool httpAllowed;
     {
         std::lock_guard lock(gPrivacyLock);
-        httpAllowed = gHttpAllowedSites.contains(HttpAllowance(ToString(env, url)));
+        httpAllowed = gHttpsOnly.Allowed(ToString(env, url), HttpsWindow(isTor));
     }
     std::lock_guard lock(gLock);
     const auto shields = gProfile.ShieldChoices(site).shields;
     return ToJava(env, json({ { "site", site }, { "scriptsOff", shields.scriptsOff },
-        { "httpsOnly", shields.httpsOnly || (gProfile.httpsOnly && !shields.httpsOnlyOff) }, { "httpsOnlyEverywhere", gProfile.httpsOnly },
+        { "httpsOnly", isTor || shields.httpsOnly || (gProfile.httpsOnly && !shields.httpsOnlyOff) }, { "httpsOnlyEverywhere", gProfile.httpsOnly },
         { "httpAllowed", httpAllowed }, { "linkTrackingKept", shields.linkTrackingKept }, { "keepSignedIn", shields.keepSignedIn } }).dump());
 }
