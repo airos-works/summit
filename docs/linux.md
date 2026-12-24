@@ -808,6 +808,11 @@ certificate exceptions and bounce tracking protection.
   then or from the next start. Automatic detection (WPAD) that finds nothing
   means no proxy. A network's sign-in page is reached with Load Without the
   Proxy.
+- **A proxy's name and password** (#882, #924): the question comes again after
+  Cancel and after one that the engine withdrew. For this Summit's libsoup
+  replaces a cancelled sign-in of the proxy, as libsoup itself does for those
+  of websites
+  (`tools/android/cerbero-recipes/libsoup/0009-proxy-asks-again.patch`).
 - **Secure DNS** (#484, Preferences › Network beside the proxy): Off,
   Automatic (when the system's name server is a provider Summit knows;
   systemd-resolved's upstream servers count, not its 127.0.0.53 stub), a

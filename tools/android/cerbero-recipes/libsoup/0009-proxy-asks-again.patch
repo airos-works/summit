@@ -1,0 +1,31 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Summit <summit@localhost>
+Date: Thu, 24 Dec 2026 00:00:00 +0000
+Subject: [PATCH] auth: a proxy asks again after a cancelled question
+
+The auth manager keeps one SoupAuth for the proxy. Once that was cancelled,
+soup_auth_can_authenticate () said no for the rest of the session: every later
+request got its 407 and nobody was asked (summit#924). The auths of servers
+are replaced when they are cancelled (record_auth_for_uri ()); do the same for
+the proxy's.
+
+Ours, not upstream as of December 2026.
+
+---
+--- a/libsoup/auth/soup-auth-manager.c
++++ b/libsoup/auth/soup-auth-manager.c
+@@ -695,8 +695,13 @@
+ 			prior_auth_failed = TRUE;
+ 	}
+ 
+-	if (!soup_message_query_flags (msg, SOUP_MESSAGE_DO_NOT_USE_AUTH_CACHE))
++	if (!soup_message_query_flags (msg, SOUP_MESSAGE_DO_NOT_USE_AUTH_CACHE)) {
++		/* A cancelled auth cannot ask any more: this message gets a new
++		 * one, as record_auth_for_uri() does for servers. */
++		if (priv->proxy_auth && soup_auth_is_cancelled (priv->proxy_auth))
++			g_clear_object (&priv->proxy_auth);
+ 		auth = priv->proxy_auth ? g_object_ref (priv->proxy_auth) : NULL;
++	}
+ 
+ 	if (!auth) {
+ 		auth = create_auth (priv, msg);
