@@ -53254,7 +53254,7 @@ index 580e1e64256bbac7c2a9f10c56f5bdc03cd5b913..e860233cf13ed9b3bda93451c8f453d5
 -#endif // ENABLE(RESOURCE_USAGE) && OS(LINUX)
 +#endif // ENABLE(RESOURCE_USAGE) && (OS(LINUX) || OS(HAIKU))
 diff --git a/Source/WebCore/page/scrolling/AsyncScrollingCoordinator.cpp b/Source/WebCore/page/scrolling/AsyncScrollingCoordinator.cpp
-index aae1095923efe67ed6e792ce204be74912e46eb0..e47d99f708cf7f58e683ea18bf38e35930407c4f 100644
+index aae1095923efe67ed6e792ce204be74912e46eb0..5f9ea373f11989944ffcdbf63ec7aa44e25be67e 100644
 --- a/Source/WebCore/page/scrolling/AsyncScrollingCoordinator.cpp
 +++ b/Source/WebCore/page/scrolling/AsyncScrollingCoordinator.cpp
 @@ -64,6 +64,10 @@
@@ -53283,7 +53283,45 @@ index aae1095923efe67ed6e792ce204be74912e46eb0..e47d99f708cf7f58e683ea18bf38e359
      scheduleRenderingUpdate();
  }
  
-@@ -764,6 +776,15 @@ void AsyncScrollingCoordinator::animatedScrollWillStartForNode(ScrollingNodeID s
+@@ -748,10 +760,36 @@ void AsyncScrollingCoordinator::applyScrollPositionUpdate(ScrollUpdate&& update,
+         }
+     }
+ 
+-    if (update.shouldFireScrollEnd == ShouldFireScrollEnd::Yes)
++    if (update.shouldFireScrollEnd == ShouldFireScrollEnd::Yes) {
++#if USE(SUMMIT)
++        // An animation of the main thread (Page Down) sends each of its steps
++        // to the scrolling thread as a scroll of its own. The page got a
++        // scrollend event for every step. The animation reports its end itself.
++        if (isAnimatingScrollOnMainThreadSummit(update.nodeID))
++            return;
++#endif
+         notifyScrollableAreasForScrollEnd(update.nodeID);
++    }
+ }
+ 
++#if USE(SUMMIT)
++bool AsyncScrollingCoordinator::isAnimatingScrollOnMainThreadSummit(ScrollingNodeID scrollingNodeID) const
++{
++    RefPtr frameView = frameViewForScrollingNode(scrollingNodeID);
++    if (!frameView)
++        return false;
++
++    auto isAnimating = [](const ScrollableArea& scrollableArea) {
++        auto* animator = scrollableArea.existingScrollAnimator();
++        return animator && animator->isAnimatingScrollSummit();
++    };
++    if (scrollingNodeID == frameView->scrollingNodeID())
++        return isAnimating(*frameView);
++    CheckedPtr scrollableArea = frameView->scrollableAreaForScrollingNodeID(scrollingNodeID);
++    return scrollableArea && isAnimating(*scrollableArea);
++}
++#endif
++
+ void AsyncScrollingCoordinator::animatedScrollWillStartForNode(ScrollingNodeID scrollingNodeID)
+ {
+     RELEASE_ASSERT(isMainThread());
+@@ -764,6 +802,15 @@ void AsyncScrollingCoordinator::animatedScrollWillStartForNode(ScrollingNodeID s
      if (!frameView)
          return;
  
@@ -53299,6 +53337,20 @@ index aae1095923efe67ed6e792ce204be74912e46eb0..e47d99f708cf7f58e683ea18bf38e359
      m_hysterisisActivity.start();
      page->willBeginScrolling();
  }
+diff --git a/Source/WebCore/page/scrolling/AsyncScrollingCoordinator.h b/Source/WebCore/page/scrolling/AsyncScrollingCoordinator.h
+index 1ce6b7fc6161f628cfbad870073a8227a4636443..330bb7e0bf10227046477bb49f76912f287106f6 100644
+--- a/Source/WebCore/page/scrolling/AsyncScrollingCoordinator.h
++++ b/Source/WebCore/page/scrolling/AsyncScrollingCoordinator.h
+@@ -192,6 +192,9 @@ private:
+     void updateScrollPositionAfterAsyncScroll(ScrollingNodeID, FloatPoint, const std::optional<LayoutViewportOriginOrOverrideRect>&, ScrollingLayerPositionAction, ScrollType, ViewportRectStability, std::optional<ScrollRelativity>);
+     void animatedScrollWillStartForNode(ScrollingNodeID);
+     void animatedScrollDidEndForNode(ScrollingNodeID);
++#if USE(SUMMIT)
++    bool isAnimatingScrollOnMainThreadSummit(ScrollingNodeID) const;
++#endif
+     void wheelEventScrollWillStartForNode(ScrollingNodeID);
+     void wheelEventScrollDidEndForNode(ScrollingNodeID);
+     void notifyScrollableAreasForScrollEnd(ScrollingNodeID);
 diff --git a/Source/WebCore/page/scrolling/ScrollSnapOffsetsInfo.cpp b/Source/WebCore/page/scrolling/ScrollSnapOffsetsInfo.cpp
 index aab3c52a7283232a6dc370810925203a469254c9..ff10d02ff52483748a4cdbb537188301ffe1f78f 100644
 --- a/Source/WebCore/page/scrolling/ScrollSnapOffsetsInfo.cpp
@@ -55943,10 +55995,19 @@ index 3c4cf28809f3f0830b994b93c4849bef4e998dd7..a7537182ada4cd5e898748306f06fb67
  {
      m_scrollController.stopKeyboardScrolling();
 diff --git a/Source/WebCore/platform/ScrollAnimator.h b/Source/WebCore/platform/ScrollAnimator.h
-index 2ac82308320e7de2013e4b33be018ebe427a5f15..c98068ed8c42800c7ca9360c9a9e18b3041a3d45 100644
+index 2ac82308320e7de2013e4b33be018ebe427a5f15..db1f8113a411b3895718339cecf4205843204bf0 100644
 --- a/Source/WebCore/platform/ScrollAnimator.h
 +++ b/Source/WebCore/platform/ScrollAnimator.h
-@@ -89,6 +89,12 @@ public:
+@@ -84,11 +84,21 @@ public:
+     WEBCORE_EXPORT bool scrollToPositionWithAnimation(const FloatPoint&, ScrollClamping = ScrollClamping::Clamped, ScrollAnimationCurve = ScrollAnimationCurve::Default);
+ 
+     bool retargetRunningAnimation(const FloatPoint& newPosition, ScrollAnimationCurve);
++#if USE(SUMMIT)
++    // This animator runs a smooth scroll now (not the scrolling thread).
++    bool isAnimatingScrollSummit() const { return m_scrollController.animatedScrollDestinationOffset().has_value(); }
++#endif
+ 
+     virtual bool handleWheelEvent(const PlatformWheelEvent&);
      virtual bool processWheelEventForScrollSnap(const PlatformWheelEvent&) { return false; }
  
      void stopKeyboardScrollAnimation();
