@@ -368,6 +368,53 @@ int64_t TabStrip::PutInFolder(int64_t id, int64_t folder, const std::string& tit
     return folder;
 }
 
+ClosedPlace TabStrip::PlaceOf(int64_t id) const
+{
+    ClosedPlace place;
+    const auto* tab = Find(id);
+    if (!tab) return place;
+    place.pinned = tab->pinned;
+    if (const auto* folder = tab->pinned ? FindFolder(tab->folder) : nullptr) place.pinFolder = ClosedPlace::Folder { folder->title, {}, {} };
+    if (!tab->pinned && tab->group)
+        for (auto id : Path(tab->group))
+            if (const auto* group = FindGroup(id)) place.groups.push_back({ group->title, group->color });
+    return place;
+}
+
+void TabStrip::PutBack(int64_t id, const ClosedPlace& place, size_t index)
+{
+    if (!Find(id)) return;
+    SetPinned(id, place.pinned);
+    Move(id, index);
+    // To its old place in the group or folder, where that is still in it.
+    auto within = [&] {
+        const auto there = *Find(id);
+        const auto before = *this;
+        if (Move(id, index) && *Find(id) != there) *this = before;
+    };
+    if (place.pinned) {
+        if (!place.pinFolder) {
+            if (Find(id)->folder) TakeFromFolder(id);
+            return;
+        }
+        const auto same = std::find_if(folders.begin(), folders.end(), [&](const Folder& folder) { return folder.title == place.pinFolder->title; });
+        if (same == folders.end()) PutInFolder(id, 0, place.pinFolder->title);
+        else if (PutInFolder(id, same->id)) within();
+        return;
+    }
+    // Not in a group that is around its place only now.
+    while (Find(id)->group && Ungroup({ id })) { }
+    int64_t inside = 0;
+    for (const auto& wanted : place.groups) {
+        const auto same = std::find_if(groups.begin(), groups.end(), [&](const Group& group) {
+            return group.parent == inside && group.title == wanted.title && group.color == wanted.color;
+        });
+        inside = AddToGroup({ id }, same == groups.end() ? 0 : same->id, wanted.title, wanted.color, inside);
+        if (!inside) return;
+    }
+    if (inside) within();
+}
+
 bool TabStrip::TakeFromFolder(int64_t id)
 {
     const auto from = Index(id);

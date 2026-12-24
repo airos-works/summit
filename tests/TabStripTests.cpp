@@ -226,6 +226,59 @@ int main()
     strip.SetPinned(4, false);
     strip.SetPinned(3, false);
     Expect(strip.folders.empty(), "a folder goes with its last pin");
+    // Reopen Closed Tab (#818): back into the pins, folders and groups.
+    {
+        auto now = Six();
+        now.SetPinned(1, true);
+        now.SetPinned(2, true);
+        now.SetPinned(3, true);
+        const auto mail = now.PutInFolder(1, 0, "Mail");
+        now.PutInFolder(2, mail);
+        const auto outer = now.AddToGroup({ 4, 5, 6 }, 0, "Work", "blue");
+        const auto inner = now.AddToGroup({ 5 }, 0, "Bugs", "red", outer);
+        const auto full = now;
+        auto reopen = [&](int64_t id) {
+            const auto place = now.PlaceOf(id);
+            const auto index = now.Index(id);
+            now.Remove(id);
+            now.Insert(id, now.tabs.size());
+            now.PutBack(id, place, index);
+        };
+        const auto bugs = now.PlaceOf(5);
+        Expect(!bugs.pinned && bugs.groups == std::vector<ClosedPlace::Group> { { "Work", "blue" }, { "Bugs", "red" } }, "the groups, outermost first");
+        const auto pin = now.PlaceOf(1);
+        Expect(pin.pinned && pin.pinFolder && pin.pinFolder->title == "Mail" && pin.groups.empty(), "a pin's folder");
+        for (int64_t id : { 1, 2, 3, 4, 6 }) {
+            reopen(id);
+            Expect(now == full, "back where it was");
+        }
+        reopen(5);
+        Expect(now.tabs[4].id == 5 && now.Path(now.Find(5)->group).size() == 2 && now.FindGroup(now.Find(5)->group)->title == "Bugs" && now.groups.size() == 2, "its group went with it and is made again, in the other");
+        (void)inner;
+        // All of a group closed, one after another, and back in reverse.
+        now = full;
+        std::vector<std::pair<int64_t, std::pair<ClosedPlace, size_t>>> closed;
+        for (int64_t id : { 6, 5, 4, 2, 1 }) {
+            closed.push_back({ id, { now.PlaceOf(id), now.Index(id) } });
+            now.Remove(id);
+        }
+        Expect(now.groups.empty() && now.folders.empty(), "groups and folder are gone");
+        for (auto each = closed.rbegin(); each != closed.rend(); ++each) {
+            now.Insert(each->first, now.tabs.size());
+            now.PutBack(each->first, each->second.first, each->second.second);
+        }
+        
+        Expect(now.groups.size() == 2 && now.folders.size() == 1 && now.Pins(now.folders[0].id) == std::vector<int64_t> { 1, 2 }
+            && now.PlaceOf(5) == bugs && now.PlaceOf(6).groups.size() == 1 && now.PlaceOf(4).groups.size() == 1, "one group, its inner one and one folder");
+        // A tab of no group stays out of one that is around its place now.
+        auto loose = Six();
+        const auto place = loose.PlaceOf(3);
+        loose.Remove(3);
+        loose.AddToGroup({ 1, 2, 4, 5 }, 0, "New", "green");
+        loose.Insert(3, 5);
+        loose.PutBack(3, place, 2);
+        Expect(!loose.Find(3)->group && loose.groups.size() == 1 && loose.Members(loose.groups[0].id).size() == 4, "not into another group");
+    }
     if (!failures) std::cout << "TabStrip tests passed\n";
     return failures != 0;
 }

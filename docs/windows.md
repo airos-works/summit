@@ -422,7 +422,10 @@ Since Last Visit, Shortcuts, History and data, Compatibility, and Developer. A c
   selected, or one new window), pages to open at every start, and Summit in Windows' list of startup apps (#728).
 * **Ask before** (#729): closing a window or a group with several tabs, and quitting while files download. Cancel is the
   default answer; nothing is asked when Windows shuts down. Reopen closed tab brings back a window closed while
-  another stayed open, and a group that was closed whole.
+  another stayed open, and a group that was closed whole. A tab comes back pinned, in its folder of pins and in its
+  groups, also after a restart (#818): `TabStrip::PlaceOf()` and `PutBack()`.
+* A profile that cannot be saved (a full disk) is told once in the window, and once more when saving works again; when
+  Summit quits, in a dialog. Summit goes on trying by itself (#837).
 * The field at the top searches titles and the other names people use for a setting ("adblock"). Enter goes to the
   first result and marks it.
 * Ctrl+F goes to that field, Ctrl+Tab to the next section, Tab through the settings; Escape or Ctrl+W closes.

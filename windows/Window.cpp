@@ -562,10 +562,15 @@ void Window::command(unsigned id)
             if (closed && closed->window) {
                 WindowSession session;
                 session.tabs = std::move(closed->tabs);
-                app.open(false, &session);
+                if (auto* opened = app.open(false, &session)) {
+                    std::vector<int64_t> ids;
+                    for (const auto& item : opened->tabs) ids.push_back(item->id);
+                    for (size_t i = 0; i < ids.size(); ++i)
+                        if (auto* back = opened->findTab(ids[i])) opened->putBack(*back, i);
+                }
             } else if (closed) for (auto& entry : closed->tabs) {
                 open(std::move(entry));
-                if (strip.Move(tab()->id, closed->index)) follow();
+                putBack(*tab(), closed->index);
             }
         }
         break;
@@ -1024,7 +1029,7 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
         if (minimized != (w == SIZE_MINIMIZED)) {
             minimized = w == SIZE_MINIMIZED;
             showPages();
-        }
+        } else revealSelected = true; // it may be outside of a smaller strip now
         if (!minimized) { layout(); invalidate(); }
         return 0;
     case WM_MOVE:
@@ -1265,6 +1270,7 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
         // Reopen Closed Tab brings a window back while another stays.
         if (!privateMode && std::ranges::any_of(app.windows, [this](auto& other) { return other.get() != this && !other->privateMode && !other->closing; })) {
             auto closed = session().tabs;
+            for (size_t i = 0; i < closed.size() && i < tabs.size(); ++i) closed[i].closedPlace = closedPlace(*tabs[i]);
             std::erase_if(closed, [](const auto& page) { return page.url.empty() || page.url == "summit:home"; });
             const bool several = closed.size() > 1;
             app.profile.RecordClosedSession(std::move(closed), several, several ? 0 : 512);

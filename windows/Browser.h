@@ -575,6 +575,8 @@ struct Window {
     void closeByUser(Tab*);
     void unloadPinned(Tab&, bool reset);
     void remove(const std::vector<int64_t>&, bool record = true);
+    std::shared_ptr<const ClosedPlace> closedPlace(const Tab&) const;
+    void putBack(Tab&, size_t index);
     void closeTogether(const std::vector<int64_t>&, const std::wstring& message, bool cleaned = false, const char* change = "Close tabs");
     std::vector<HygieneTab> hygieneTabs() const;
     void closeDuplicates();

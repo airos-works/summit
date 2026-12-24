@@ -247,7 +247,9 @@ void Window::remove(const std::vector<int64_t>& ids, bool record)
         if (fullscreenTab == target) toggleFullscreen();
         if (record && !privateMode && !target->record.url.empty() && target->record.url != "summit:home") {
             target->keepSession();
-            app.profile.RecordClosedSession({ target->record }, false, index, ids.size() > 1 ? &batch : nullptr);
+            auto page = target->record;
+            page.closedPlace = closedPlace(*target);
+            app.profile.RecordClosedSession({ std::move(page) }, false, index, ids.size() > 1 ? &batch : nullptr);
         }
         openerReturn.Forget(id);
         strip.Remove(id);
@@ -264,6 +266,33 @@ void Window::remove(const std::vector<int64_t>& ids, bool record)
         selectTab(next);
     } else follow();
     if (tiled) tilingsChanged();
+}
+
+// What a closed tab was in, for Reopen Closed Tab, and back there (#818).
+std::shared_ptr<const ClosedPlace> Window::closedPlace(const Tab& target) const
+{
+    auto place = strip.PlaceOf(target.id);
+    if (place.pinned) {
+        place.pinTarget = target.pinTarget;
+        place.pinTitle = target.pinTitle;
+    }
+    return std::make_shared<const ClosedPlace>(std::move(place));
+}
+
+void Window::putBack(Tab& target, size_t index)
+{
+    if (!target.record.closedPlace) {
+        if (strip.Move(target.id, index)) follow();
+        return;
+    }
+    const auto place = std::exchange(target.record.closedPlace, nullptr);
+    target.pinTarget = place->pinTarget;
+    target.pinTitle = place->pinTitle;
+    strip.PutBack(target.id, *place, index);
+    // Not hidden in a collapsed group.
+    if (&target == tab() && strip.Hidden(target.id))
+        for (auto group : strip.Path(strip.Find(target.id)->group)) strip.SetCollapsed(group, false);
+    follow();
 }
 
 void Window::closeTogether(const std::vector<int64_t>& ids, const std::wstring& message, bool cleaned, const char* change)

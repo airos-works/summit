@@ -133,6 +133,12 @@ public:
     void Save(WindowSession&) const;
     void Load(const WindowSession&, const std::vector<int64_t>& ids);
 
+    // What a tab is in, for Reopen Closed Tab (#818; the front end adds a
+    // pin's address and name), and a new tab back there at `index`: into the
+    // group or folder of that name where there is one, else into a new one.
+    ClosedPlace PlaceOf(int64_t id) const;
+    void PutBack(int64_t id, const ClosedPlace&, size_t index);
+
     static int64_t NewGroupID();
     bool operator==(const TabStrip&) const = default;
 
