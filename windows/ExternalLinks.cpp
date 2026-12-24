@@ -90,6 +90,7 @@ void Tab::handOn(const std::string& url, externallinks::Request request)
     auto* tab = Application::shared ? Application::shared->findTab(tabID) : nullptr;
     if (!tab) return;
     tab->askedProgram = GetTickCount64();
+    tab->startOver(); // when it had nothing else to show
     if (!open) return;
     if (always && app.profile.AllowExternalApplication(request.scheme, request.origin, true)) app.schedule();
     start(url, windowID);
@@ -99,6 +100,8 @@ void Tab::dropQuestion()
 {
     if (askingTab == id && dialog) PostMessageW(dialog, WM_COMMAND, IDCANCEL, 0);
 }
+
+bool Tab::asksProgram() const { return asking && askingTab == id; }
 
 bool Tab::handsOn(WKNavigationActionRef action)
 {

@@ -247,6 +247,11 @@ struct Tab {
     // Stop, also of a load the engine does not have yet.
     void stop();
     void stopped();
+    // Answers a navigation with no, and ends the load that was for it.
+    void refuse(WKNavigationActionRef, WKFramePolicyListenerRef);
+    void showNothing();
+    void startOver();
+    bool startsOver = false;
     // A name and password in an address are for the question of its server.
     bool signsInByAddress(WKNavigationActionRef);
     // A link for another program (ExternalLinks.cpp): no page loads for it.
@@ -254,6 +259,7 @@ struct Tab {
     void handOn(const std::string& url, externallinks::Request);
     // Its open question goes with the page that asked.
     void dropQuestion();
+    bool asksProgram() const;
     ULONGLONG askedProgram = 0; // when this page asked, GetTickCount64
     void takeSignIn(std::string& url);
     void noteMethod(WKNavigationActionRef);

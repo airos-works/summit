@@ -2,8 +2,10 @@
 """On Windows a network process has one proxy for all its sessions: the last
 one a session sets. So a data store may be made, and a proxy set, only where
 this list says; a new place has to give its store the proxy of Preferences
-(Application::applyProxy) or a network process of its own. Fails with the file
-and line of one elsewhere."""
+(Application::applyProxy) or a network process of its own.
+And a navigation is refused only where the load that was for it ends too
+(Tab::refuse): the engine does not say so, and the tab would load for good.
+Fails with the file and line of one elsewhere."""
 import pathlib
 import re
 import sys
@@ -22,18 +24,29 @@ KNOWN = {
     'void Translation::startPage(': (1, 1, 1),
 }
 OWN = 'WKSummitWebsiteDataStoreUseOwnNetworkProcess('
+REFUSES = 'WKFramePolicyListenerIgnore('
+# Tab::refuse, Stop's own, the translator's page, and the two in Tab::connect
+# after which another address comes in the same tab.
+REFUSALS = {'void Tab::refuse(': 1, 'bool Application::dropNavigations(': 1, 'void Translation::startPage(': 1, 'void Tab::connect(': 2}
+refused = {name: 0 for name in REFUSALS}
 found = {name: [0, 0, 0] for name in KNOWN}
 own = 0
 failures = []
 for path in sorted((ROOT / 'windows').rglob('*')):
     if path.suffix not in ('.cpp', '.h'):
         continue
-    function = ''
+    function = place = ''
     for number, line in enumerate(path.read_text(encoding='utf-8').splitlines(), 1):
         if line[:1].isalpha() and '(' in line and not line.endswith(';'):
             function = next((name for name in KNOWN if line.startswith(name)), '')
+            place = next((name for name in REFUSALS if line.startswith(name)), '')
         elif line == '}':
-            function = ''
+            function = place = ''
+        if REFUSES in line:
+            if place:
+                refused[place] += 1
+            else:
+                failures.append(f'{path.relative_to(ROOT)}:{number}: {line.strip()}')
         own += OWN in line and 'extern' not in line
         for kind, pattern in enumerate((MAKES, SETS, PAGES)):
             if pattern.search(line):
@@ -44,6 +57,9 @@ for path in sorted((ROOT / 'windows').rglob('*')):
 for name, counts in KNOWN.items():
     if tuple(found[name]) != counts:
         failures.append(f'{name}...): makes a store, sets a proxy, makes a page {tuple(found[name])} times, expected {counts}')
+for name, count in REFUSALS.items():
+    if refused[name] != count:
+        failures.append(f'{name}...): refuses {refused[name]} navigations, expected {count} (use Tab::refuse)')
 if own != 2:
     failures.append(f'{own} stores with a network process of their own, expected 2 (Tor, the translator)')
 print('\n'.join(failures) or f'{sum(map(sum, found.values()))} calls, all in the known places')

@@ -69,6 +69,7 @@ void Tab::release()
     if (window.app.signIns) window.app.signIns->closed(id);
     dropQuestion();
     asked.clear();
+    startsOver = false;
     waitingForExtensions = false;
     freezer.Reset();
     if (!page) return;
@@ -131,32 +132,34 @@ void Tab::connect()
         // A web archive cannot be shown here; the engine would first make a
         // session of its own for it.
         else if (webArchive(urlString(adopt(WKURLRequestCopyURL(adopt(WKNavigationActionCopyRequest(action)).get())).get()))) {
-            WKFramePolicyListenerIgnore(listener);
+            from(info).refuse(action, listener);
             from(info).window.showToast(L"Summit can’t show web archives.");
         }
         else if (from(info).handsOn(action))
-            WKFramePolicyListenerIgnore(listener);
+            from(info).refuse(action, listener);
         else if (WKNavigationActionGetNavigationType(action) == kWKFrameNavigationTypeLinkClicked && from(info).window.previewClick()
             && from(info).window.previewLink(from(info), urlString(adopt(WKURLRequestCopyURL(adopt(WKNavigationActionCopyRequest(action)).get())).get()))) {
             from(info).window.lastClick = {};
-            WKFramePolicyListenerIgnore(listener);
-        } else if (from(info).routed(action) || from(info).rewritten(action)) {
-            WKFramePolicyListenerIgnore(listener);
+            from(info).refuse(action, listener);
+        } else if (from(info).routed(action)) {
+            from(info).refuse(action, listener);
+        } else if (from(info).rewritten(action)) {
+            WKFramePolicyListenerIgnore(listener); // the other address comes
         } else if (auto* follower = from(info).followerFor(action)) {
             const auto url = urlString(adopt(WKURLRequestCopyURL(adopt(WKNavigationActionCopyRequest(action)).get())).get());
-            WKFramePolicyListenerIgnore(listener);
+            from(info).refuse(action, listener);
             follower->navigate(url, true);
         } else if (WKNavigationActionGetNavigationType(action) == kWKFrameNavigationTypeLinkClicked && from(info).window.backgroundClick()) {
             // A link clicked with Ctrl or the middle button: a tab behind this one.
             auto& tab = from(info);
             tab.window.lastClick = {};
             auto request = adopt(WKNavigationActionCopyRequest(action));
-            WKFramePolicyListenerIgnore(listener);
+            from(info).refuse(action, listener);
             tab.window.open({ urlString(adopt(WKURLRequestCopyURL(request.get())).get()) }, false, nullptr, &tab);
         } else if (from(info).signsInByAddress(action)) {
-            WKFramePolicyListenerIgnore(listener);
+            WKFramePolicyListenerIgnore(listener); // the same address comes without them
         } else if (from(info).noteMethod(action), from(info).toOpenTab(action)) {
-            WKFramePolicyListenerIgnore(listener);
+            from(info).refuse(action, listener);
         } else if (!from(info).window.app.holdNavigation(sender, action, listener))
             from(info).window.app.letNavigationGo(sender, action, listener);
     };
@@ -216,13 +219,8 @@ void Tab::connect()
         window.app.downloads->track(download, window.privateMode, window.tor);
     };
     nav.navigationResponseDidBecomeDownload = [](WKPageRef, WKNavigationResponseRef, WKDownloadRef download, const void* info) {
-        // A new tab whose address was a file: a restart does not fetch it again.
         auto& tab = from(info);
-        if (tab.arrivedURL().empty()) {
-            tab.asked.clear();
-            tab.record.url = "about:blank";
-            tab.record.title.clear();
-        }
+        if (tab.arrivedURL().empty()) tab.showNothing();
         tab.window.app.downloads->track(download, tab.window.privateMode, tab.window.tor);
     };
     nav.contextMenuDidCreateDownload = [](WKPageRef, WKDownloadRef download, const void* info) {
@@ -326,7 +324,9 @@ void Tab::navigate(std::string url, bool forPage)
             externallinks::Request request { URLScheme(url), {}, true };
             if (auto* tab = tabWithID(id)) tab->handOn(url, request);
         });
-        addressChanged();
+        // The address field shows the page that is there, or a new tab's.
+        if (page) addressChanged();
+        changed();
         return;
     }
     // The name and icon a person gave the tab stay with it (#712).
@@ -577,6 +577,63 @@ void Tab::stop()
     if (waits || held) stopped();
 }
 
+// The page's navigation is not made, nor another in its place. The engine says
+// nothing of a load that it never began: it ends here, as with Stop.
+void Tab::refuse(WKNavigationActionRef action, WKFramePolicyListenerRef listener)
+{
+    const auto frame = adopt(WKNavigationActionCopyTargetFrameInfo(action));
+    const bool main = frame && WKFrameInfoGetIsMainFrame(frame.get());
+    const auto url = urlString(adopt(WKURLRequestCopyURL(adopt(WKNavigationActionCopyRequest(action)).get())).get());
+    // Asked for by a person or by Summit, not by the page. Another load can
+    // be on its way still; a redirect is of that one.
+    const bool ours = withoutScheme(url) == withoutScheme(urlString(adopt(WKPageCopyPendingAPIRequestURL(page)).get()));
+    const bool other = ours && provisional;
+    const bool empty = arrivedURL().empty();
+    WKFramePolicyListenerIgnore(listener);
+    if (!main || (!ours && !empty)) return;
+    if (other) {
+        asked.clear();
+        addressChanged();
+        return changed();
+    }
+    if (empty) showNothing();
+    stopped();
+}
+
+// A new tab whose address did not become a page: a restart does not ask for it
+// again. It is a new tab once more, unless the page that opened it can write
+// into it (ui.createNewPage gives an address only when it cannot).
+void Tab::showNothing()
+{
+    if (!asked.empty()) startsOver = true;
+    asked.clear();
+    record.url = "about:blank";
+    record.title.clear();
+    changed();
+    // Not from inside the engine's call.
+    if (startsOver) onMain([id = id] {
+        if (auto* tab = tabWithID(id)) tab->startOver();
+    });
+}
+
+void Tab::startOver()
+{
+    // A question about its address comes first (handOn), and so does another
+    // address.
+    if (!startsOver || window.closing || !page || asksProgram() || !asked.empty() || record.url != "about:blank" || !arrivedURL().empty()
+        || !urlString(adopt(WKPageCopyPendingAPIRequestURL(page)).get()).empty()) return;
+    const bool front = window.tab() == this && GetForegroundWindow() == window.hwnd && !window.editing;
+    release();
+    record.url.clear();
+    provisional = 0;
+    loading = failed = false;
+    error.clear();
+    window.invalidate();
+    if (window.tab() == this) window.chrome(); // before the field is the person's
+    changed();
+    if (front) window.focusAddress();
+}
+
 void Tab::stopped()
 {
     provisional = 0;
@@ -664,6 +721,8 @@ void Tab::fail(WKErrorRef reason)
         if (code == kWKErrorCodeCancelled || code == kWKErrorCodeFrameLoadInterruptedByPolicyChange) {
             // Stopped; or another address was asked for, which comes now.
             if (urlString(adopt(WKPageCopyPendingAPIRequestURL(page)).get()).empty() && urlString(adopt(WKPageCopyProvisionalURL(page)).get()).empty()) {
+                // Of a file it is told before the download (showNothing).
+                if (!asked.empty()) startsOver = true;
                 asked.clear();
                 addressChanged();
             }
