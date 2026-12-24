@@ -1,5 +1,8 @@
 #pragma once
+#include <windows.h>
+#include <cstdint>
 #include <functional>
+#include <optional>
 #include <set>
 #include <string>
 
@@ -8,4 +11,12 @@ namespace summit::win {
 // nothing of the sites in `kept`) and the caches. False with an engine that
 // cannot; otherwise `done` is called once.
 bool removeSiteData(bool siteData, bool caches, const std::set<std::string>& kept, std::function<void()> done);
+
+// Clear History's question: from when on (seconds since 1970; 0 for
+// everything), and whether the downloads list goes too. None when cancelled.
+struct ClearQuestion {
+    int64_t since;
+    bool downloads;
+};
+std::optional<ClearQuestion> askWhatToClear(HWND owner);
 }

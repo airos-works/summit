@@ -1,6 +1,7 @@
 #include "SinceLastVisit.h"
 #include "Browser.h"
 #include "Bookmarks.h"
+#include "Clearing.h"
 #include "CrashNotes.h"
 #include "FilterLists.h"
 #include "Share.h"
@@ -690,10 +691,9 @@ void Window::command(unsigned id)
         break;
     case Downloads: toggleDownloads(); break;
     case ClearHistory:
-        if (MessageBoxW(hwnd, L"Clear history, recently closed tabs and the downloads list? Bookmarks, site data and downloaded files will remain.",
-                L"Summit", MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION) == IDYES) {
-            const bool saved = app.forgetHistory();
-            app.downloads->clear();
+        if (const auto chosen = askWhatToClear(hwnd)) {
+            const bool saved = app.forgetHistory(chosen->since);
+            if (chosen->downloads) app.downloads->clear();
             app.tools->changed();
             for (auto& window : app.windows) window->dismiss();
             if (!saved)

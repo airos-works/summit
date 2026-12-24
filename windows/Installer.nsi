@@ -142,10 +142,17 @@ Section "Summit"
     WriteRegStr HKCU "${UNINSTALL}" "QuietUninstallString" '"$INSTDIR\Uninstall.exe" /S'
     WriteRegDWORD HKCU "${UNINSTALL}" "NoModify" 1
     WriteRegDWORD HKCU "${UNINSTALL}" "NoRepair" 1
-    ; Offer HTTP(S) and HTML in Default apps. Windows keeps the user's choice.
+    ; Offer HTTP(S), HTML, SVG and PDF in Default apps (externalURL() in
+    ; Browser.cpp opens them). Windows keeps the user's choice.
     WriteRegStr HKCU "Software\Classes\SummitHTML" "" "Summit HTML Document"
     WriteRegStr HKCU "Software\Classes\SummitHTML\DefaultIcon" "" '"$INSTDIR\Summit.exe",0'
     WriteRegStr HKCU "Software\Classes\SummitHTML\shell\open\command" "" '${COMMAND}'
+    WriteRegStr HKCU "Software\Classes\SummitSVG" "" "SVG Image"
+    WriteRegStr HKCU "Software\Classes\SummitSVG\DefaultIcon" "" '"$INSTDIR\Summit.exe",0'
+    WriteRegStr HKCU "Software\Classes\SummitSVG\shell\open\command" "" '${COMMAND}'
+    WriteRegStr HKCU "Software\Classes\SummitPDF" "" "PDF Document"
+    WriteRegStr HKCU "Software\Classes\SummitPDF\DefaultIcon" "" '"$INSTDIR\Summit.exe",0'
+    WriteRegStr HKCU "Software\Classes\SummitPDF\shell\open\command" "" '${COMMAND}'
     WriteRegStr HKCU "${CLIENT}" "" "Summit"
     WriteRegStr HKCU "${CLIENT}\DefaultIcon" "" '"$INSTDIR\Summit.exe",0'
     WriteRegStr HKCU "${CLIENT}\shell\open\command" "" '"$INSTDIR\Summit.exe"'
@@ -155,6 +162,9 @@ Section "Summit"
     WriteRegStr HKCU "${CLIENT}\Capabilities\URLAssociations" "https" "SummitHTML"
     WriteRegStr HKCU "${CLIENT}\Capabilities\FileAssociations" ".html" "SummitHTML"
     WriteRegStr HKCU "${CLIENT}\Capabilities\FileAssociations" ".htm" "SummitHTML"
+    WriteRegStr HKCU "${CLIENT}\Capabilities\FileAssociations" ".xhtml" "SummitHTML"
+    WriteRegStr HKCU "${CLIENT}\Capabilities\FileAssociations" ".svg" "SummitSVG"
+    WriteRegStr HKCU "${CLIENT}\Capabilities\FileAssociations" ".pdf" "SummitPDF"
     WriteRegStr HKCU "Software\RegisteredApplications" "Summit" "${CLIENT}\Capabilities"
     CreateShortcut "$SMPROGRAMS\Summit.lnk" "$INSTDIR\Summit.exe"
     ${IfNot} ${Silent}
@@ -189,6 +199,8 @@ Section "Uninstall"
     DeleteRegKey HKCU "${UNINSTALL}"
     DeleteRegKey HKCU "${CLIENT}"
     DeleteRegKey HKCU "Software\Classes\SummitHTML"
+    DeleteRegKey HKCU "Software\Classes\SummitSVG"
+    DeleteRegKey HKCU "Software\Classes\SummitPDF"
     DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "Summit"
     DeleteRegValue HKCU "Software\RegisteredApplications" "Summit"
 SectionEnd

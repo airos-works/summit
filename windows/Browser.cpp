@@ -162,8 +162,9 @@ std::string externalURL(std::wstring_view input)
     fs::path path(input);
     if (path.is_absolute() && path.root_name().wstring().size() == 2) {
         auto suffix = path.extension().wstring();
-        if (!_wcsicmp(suffix.c_str(), L".htm") || !_wcsicmp(suffix.c_str(), L".html"))
-            return fileURL(path);
+        // The kinds the installer offers Summit for (Installer.nsi).
+        for (const auto* kind : { L".htm", L".html", L".xhtml", L".svg", L".pdf" })
+            if (!_wcsicmp(suffix.c_str(), kind)) return fileURL(path);
         return {};
     }
     auto link = ResolveExternalAddress(utf8(input));

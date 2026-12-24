@@ -951,9 +951,9 @@ struct Application {
     void applyTracking();
     void redrawWindows();
     void clearSiteData(bool everything);
-    // History, recently closed tabs and what goes with them; false when that
-    // is not saved.
-    bool forgetHistory();
+    // History, recently closed tabs and what goes with them, all or since a
+    // time (seconds since 1970); false when that is not saved.
+    bool forgetHistory(int64_t since = 0);
     // "When Summit quits, clear" (Clearing.cpp, #819). At a start: what the
     // last end left over; pages wait (holdNavigation) until it is gone.
     std::unique_ptr<quitclearing::Note> quitNote;

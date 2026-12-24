@@ -8,6 +8,9 @@
 #include <WebKit/WKMutableArray.h>
 #include <WebKit/WKString.h>
 #include <WebKit/WKWebsiteDataStoreRef.h>
+#include <commctrl.h>
+#include <algorithm>
+#include <ctime>
 
 namespace summit::win {
 namespace {
@@ -36,15 +39,54 @@ bool removeSiteData(bool siteData, bool caches, const std::set<std::string>& kep
     return true;
 }
 
-bool Application::forgetHistory()
+std::optional<ClearQuestion> askWhatToClear(HWND owner)
+{
+    // As on the other platforms (ClearRanges in linux/common).
+    static constexpr std::pair<const wchar_t*, int64_t> ranges[] = { { L"The last hour", 3600 }, { L"The last 24 hours", 86400 },
+        { L"The last 7 days", 7 * 86400 }, { L"The last 4 weeks", 28 * 86400 }, { L"Everything", 0 } };
+    constexpr int firstRange = 100;
+    std::vector<TASKDIALOG_BUTTON> choices;
+    for (const auto& [label, seconds] : ranges) choices.push_back({ firstRange + int(choices.size()), label });
+    const TASKDIALOG_BUTTON clear { IDOK, L"Clear History" };
+    TASKDIALOGCONFIG config { sizeof(config) };
+    config.hwndParent = owner;
+    config.dwFlags = TDF_ALLOW_DIALOG_CANCELLATION | TDF_POSITION_RELATIVE_TO_WINDOW;
+    config.dwCommonButtons = TDCBF_CANCEL_BUTTON;
+    config.pButtons = &clear;
+    config.cButtons = 1;
+    config.nDefaultButton = IDCANCEL;
+    config.pszWindowTitle = L"Summit";
+    config.pszMainInstruction = L"Clear history";
+    config.pszContent = L"The pages you visited and the tabs you closed in this time are forgotten. Bookmarks, site data and downloaded files stay.";
+    config.pRadioButtons = choices.data();
+    config.cRadioButtons = UINT(choices.size());
+    config.nDefaultRadioButton = firstRange;
+    config.pszVerificationText = L"Also clear the whole downloads list";
+    int button = 0, range = 0;
+    BOOL downloads = FALSE;
+    if (FAILED(TaskDialogIndirect(&config, &button, &range, &downloads)) || button != IDOK) return std::nullopt;
+    const auto seconds = ranges[std::clamp(range - firstRange, 0, int(std::size(ranges)) - 1)].second;
+    return ClearQuestion { seconds ? int64_t(std::time(nullptr)) - seconds : 0, downloads != FALSE };
+}
+
+bool Application::forgetHistory(int64_t since)
 {
     if (pictures) pictures->forget();
-    for (auto& window : windows) if (window->palette) window->palette->forgetSearches();
-    const auto clear = [](Profile& copy) { copy.ClearHistory(); };
+    for (auto& window : windows) {
+        if (window->palette) window->palette->forgetSearches();
+        if (window->privateMode) continue;
+        // Undo would bring back tabs with the pages they had.
+        window->changes.Clear();
+        window->hideToast();
+    }
+    const std::function<void(Profile&)> clear = [since](Profile& copy) {
+        if (since > 0) copy.ForgetVisitsSince(since);
+        else copy.ClearHistory();
+    };
     clear(profile);
     typedWatch.Clear();
     forgetIcons();
-    if (sinceLastVisit) sinceLastVisit->forgetAll();
+    if (sinceLastVisit) sinceLastVisit->forgetSince(since);
     if (!writable) return false;
     if (windows.empty()) writer.Schedule(profile, path);
     else save();

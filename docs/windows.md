@@ -241,8 +241,8 @@ the last private window closes, those of Tor windows with the last Tor window;
 the files stay. One that still runs goes on in the session it began in, tor
 with it, and leaves when it ends. A Tor window's files come over https first,
 and a question names the host before one comes over http
-(`windows/SecureFiles.cpp`). **Clear history** also
-clears the list; the files stay. A download that Summit's end interrupted
+(`windows/SecureFiles.cpp`). **Clear history**
+clears the list as well if you say so; the files stay. A download that Summit's end interrupted
 can only be started again from the beginning.
 
 ### Split view and link preview

@@ -4,6 +4,7 @@
 #include <WebKit/WKScriptMessageRef.h>
 #include <WebKit/WKString.h>
 #include <WebKit/WKURL.h>
+#include <limits>
 #include <thread>
 
 namespace summit::win {
@@ -137,6 +138,12 @@ void WinSinceLastVisit::untrack(Tab& tab)
 void WinSinceLastVisit::forgetAll()
 {
     std::thread([store = store] { store->ForgetAll(); }).detach();
+}
+
+void WinSinceLastVisit::forgetSince(int64_t since)
+{
+    if (since <= 0) return forgetAll();
+    std::thread([store = store, since] { store->ForgetVisitedBetween(since * 1000, std::numeric_limits<int64_t>::max()); }).detach();
 }
 
 void WinSinceLastVisit::prune(int days)
