@@ -21,10 +21,12 @@ object KeyboardShortcuts {
     add(Shortcut("New tab", KeyEvent.KEYCODE_T, CTRL) { b ->
       b.newTab(private = b.selected?.private == true && b.selected?.tor != true)
       b.showPageRequests++
+      addressComes(b)
     })
     add(Shortcut("New private tab", KeyEvent.KEYCODE_N, CTRL or SHIFT) { b ->
       b.newTab(private = true)
       b.showPageRequests++
+      addressComes(b)
     })
     add(Shortcut("Close tab", KeyEvent.KEYCODE_W, CTRL) { b -> b.selected?.let { b.close(it) } })
     add(Shortcut("Close tab", KeyEvent.KEYCODE_F4, CTRL) { b -> b.selected?.let { b.close(it) } })
@@ -55,6 +57,12 @@ object KeyboardShortcuts {
     val tab = browser.selected ?: return
     browser.showPageRequests++
     tab.focusAddress = true
+    addressComes(browser)
+  }
+
+  /** What is typed next is for the address field of the selected tab. */
+  private fun addressComes(browser: Browser) {
+    if (browser.selected?.focusAddress == true) browser.addressFocus.coming()
   }
 
   private fun selectTab(browser: Browser, index: Int) {

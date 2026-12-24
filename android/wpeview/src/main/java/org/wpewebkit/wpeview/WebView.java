@@ -1981,6 +1981,28 @@ public class WebView extends FrameLayout {
     // Package-private: called by WPEInputConnection.
     boolean isInputConnectionCurrent(int generation) { return generation == pageGeneration && platformView != null; }
 
+    // Whether text of the input method is for the page: not once another view took the focus, as the address field of
+    // a browser does, although the input method can still send some to the connection it had.
+    boolean takesInput(int generation) { return isInputConnectionCurrent(generation) && hasFocus(); }
+
+    /** Gets what the input method sends for the page, instead of the page. */
+    public interface InputHolder {
+        /** Text to be added; the composing text so far, which each call replaces, when it may still change. */
+        void onText(@NonNull String text, boolean composing);
+        void onKeyEvent(@NonNull KeyEvent event);
+    }
+
+    /**
+     * Holds the input method's text and keys back from the page while another view is about to take the focus: the
+     * input method also gets the keys of a hardware keyboard first, and sends on to the page until it has the other
+     * view. null: the page gets them again.
+     */
+    public void setInputHolder(@Nullable InputHolder holder) { inputHolder = holder; }
+
+    // Package-private: called by WPEInputConnection.
+    @Nullable
+    InputHolder getInputHolder() { return inputHolder; }
+
     int getPageGeneration() { return pageGeneration; }
 
     // The page tells when its field gains or loses the focus. Package-private: called by the page.
@@ -2006,7 +2028,17 @@ public class WebView extends FrameLayout {
             imeRestartPending = false;
         } else if (getWindowToken() != null && (keyboardRequested || isKeyboardShown())) {
             keyboardRequested = false;
-            inputMethodManager.hideSoftInputFromWindow(getWindowToken(), 0);
+            if (hasFocus()) {
+                inputMethodManager.hideSoftInputFromWindow(getWindowToken(), 0);
+                return;
+            }
+            // Another view took the focus. The keyboard is that one's when it is for text, which it may tell a little
+            // later; else no one needs it.
+            postDelayed(() -> {
+                View owner = getRootView().findFocus();
+                if (getWindowToken() != null && !hasFocus() && (owner == null || !owner.onCheckIsTextEditor()))
+                    inputMethodManager.hideSoftInputFromWindow(getWindowToken(), 0);
+            }, KEYBOARD_OWNER_DELAY_MS);
         }
     }
 
@@ -2165,6 +2197,11 @@ public class WebView extends FrameLayout {
     // screen held Summit at 60 Hz (Chrome got 90). ColorOS only takes the request of a window that already made one
     // when it was added, which the app does (MainActivity.onCreate).
     private static final long RELAX_REFRESH_RATE_MS = 1000;
+
+    // How long another view that took the focus may need to say that it is for text.
+    private static final long KEYBOARD_OWNER_DELAY_MS = 300;
+
+    private @Nullable InputHolder inputHolder;
     private final Runnable relaxRefreshRate = () -> setWindowRefreshRateFast(false);
     private final WPEScreen.SyncActivityListener syncActivityListener = active -> {
         removeCallbacks(relaxRefreshRate);

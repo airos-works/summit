@@ -215,6 +215,7 @@ class MainActivity : ComponentActivity() {
 
   override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
     if (::browser.isInitialized) browser.extensions.noteUserActivity()
+    if (::browser.isInitialized && browser.addressFocus.holds(event)) return true
     if (::browser.isInitialized && cycleTabs(event)) return true
     if (::browser.isInitialized && KeyboardShortcuts.handle(browser, event)) return true
     if (::browser.isInitialized && event.keyCode == KeyEvent.KEYCODE_ESCAPE && !browser.fullscreen) {

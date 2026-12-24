@@ -124,6 +124,9 @@ working like Firefox's address bar:
 - **Rows hold still (#722).** Suggestions that arrive late are put around the
   row under the pointer and the selected one. On air/OS an extension's rows
   arrive late, and the search engine's, which only come at the end.
+- On Android, what is typed right after Ctrl+L, Alt+D, F6, Ctrl+T or
+  Ctrl+Shift+N waits until the address field has the focus
+  (`browser/AddressFocus.kt`).
 - `src/core/AddressField.{h,cpp}` has these four, with
   `tests/AddressFieldTests.cpp`; its header says how a front end uses them.
 - **Suggestions from the search engine (#825; air/OS, GNOME, KDE and Windows so far).** Off

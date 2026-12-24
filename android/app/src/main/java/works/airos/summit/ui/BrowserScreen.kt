@@ -77,6 +77,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
@@ -242,10 +243,15 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
     endEditing()
   }
   val imeVisible = WindowInsets.isImeVisible
-  var imeWasVisible by remember { mutableStateOf(false) }
-  LaunchedEffect(imeVisible) {
-    if (imeWasVisible && !imeVisible && editing) endEditing()
-    imeWasVisible = imeVisible
+  // The keyboard that was up for the page's field can go and come again for the address: only one that has been up
+  // for the address is put away.
+  var addressKeyboard by remember { mutableStateOf(false) }
+  LaunchedEffect(imeVisible, editing) {
+    if (!editing) addressKeyboard = false
+    else if (imeVisible) {
+      delay(ADDRESS_KEYBOARD_MS)
+      addressKeyboard = true
+    } else if (addressKeyboard) endEditing()
   }
   // The page's field the keyboard came up for comes into view once the keyboard is up, as in Chrome: it stayed
   // under the keyboard until something was typed in it.
@@ -838,14 +844,24 @@ private fun AddressField(browser: Browser, tab: Tab?, input: AddressInput, modif
   val onion = tab?.tor == true && runCatching { works.airos.summit.browser.TorNative.isOnionHost(android.net.Uri.parse(url).host.orEmpty()) }
     .getOrDefault(false)
 
-  LaunchedEffect(tab?.id, tab?.focusAddress) {
+  DisposableEffect(browser) {
+    val take = { runCatching { requester.requestFocus() }; Unit }
+    browser.addressFocus.take = take
+    onDispose { if (browser.addressFocus.take === take) browser.addressFocus.take = null }
+  }
+  LaunchedEffect(tab?.id, tab?.focusAddress, focused) {
     // A blank tab the person opened starts with the keyboard up. Ctrl+L while editing selects the address again, as
     // in Chrome: typing replaces it (it was added to what had been typed).
     if (tab != null && tab.focusAddress) {
-      tab.focusAddress = false
+      if (browser.addressFocus.testDelay > 0) delay(browser.addressFocus.testDelay)
       if (focused) value = value.copy(selection = TextRange(0, value.text.length))
       else runCatching { requester.requestFocus() }
-    }
+      tab.focusAddress = false
+    } else if (focused) {
+      // The keys that were typed meanwhile, once the field shows the address that they replace.
+      withFrameNanos { }
+      browser.addressFocus.arrived()
+    } else browser.addressFocus.left()
   }
 
   val fieldColors = browser.extensions.themeFor(tab).colors
@@ -1611,3 +1627,4 @@ private fun ConnectionSheet(browser: Browser, tab: Tab) {
 
 /** How often the keyboard's height is checked until it settles, before the page's field is brought into view. */
 private const val REVEAL_FIELD_DELAY_MS = 100L
+private const val ADDRESS_KEYBOARD_MS = 600L

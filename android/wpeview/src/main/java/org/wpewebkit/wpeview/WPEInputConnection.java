@@ -50,9 +50,22 @@ public class WPEInputConnection extends BaseInputConnection {
     // Whether the page that the connection was made for is still the one the WebView shows.
     private boolean isCurrent() { return webView.isInputConnectionCurrent(pageGeneration); }
 
+    // The same, and the page still has the focus: nothing new goes into its field without.
+    private boolean takesInput() { return webView.takesInput(pageGeneration); }
+
+    private boolean holds(@Nullable CharSequence text, boolean composing) {
+        WebView.InputHolder holder = webView.getInputHolder();
+        if (holder == null)
+            return false;
+        holder.onText(text != null ? text.toString() : "", composing);
+        return true;
+    }
+
     @Override
     public boolean commitText(@Nullable CharSequence text, int newCursorPosition) {
-        if (!isCurrent())
+        if (holds(text, false))
+            return true;
+        if (!takesInput())
             return false;
         // Empty text still matters while composing: it replaces the composing text with nothing.
         imContext.commitText(text != null ? text.toString() : "");
@@ -61,7 +74,7 @@ public class WPEInputConnection extends BaseInputConnection {
 
     @Override
     public boolean deleteSurroundingText(int beforeLength, int afterLength) {
-        if (!isCurrent())
+        if (!takesInput())
             return false;
         // Java char units per BaseInputConnection contract: supplementary chars count as 2.
         if (beforeLength > 0)
@@ -80,7 +93,9 @@ public class WPEInputConnection extends BaseInputConnection {
 
     @Override
     public boolean setComposingText(@Nullable CharSequence text, int newCursorPosition) {
-        if (!isCurrent())
+        if (holds(text, true))
+            return true;
+        if (!takesInput())
             return false;
         String composing = text != null ? text.toString() : "";
         imContext.setPreedit(composing, preeditCursorOffset(composing.length(), newCursorPosition));
@@ -106,6 +121,11 @@ public class WPEInputConnection extends BaseInputConnection {
 
     @Override
     public boolean sendKeyEvent(@NonNull KeyEvent event) {
-        return isCurrent() && webView.dispatchKeyEvent(event);
+        WebView.InputHolder holder = webView.getInputHolder();
+        if (holder != null) {
+            holder.onKeyEvent(event);
+            return true;
+        }
+        return takesInput() && webView.dispatchKeyEvent(event);
     }
 }

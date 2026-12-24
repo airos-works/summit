@@ -136,6 +136,7 @@ class Browser private constructor(private val appContext: Context) {
   val siteSound = SiteSound(this)
   val linkRules = LinkRules(this, appContext)
   val engines by lazy { OwnEngines(this) }
+  val addressFocus by lazy { AddressFocus({ host }, { view }) }
   val deviceTabs by lazy { DeviceTabs(this) }
   val pictureInPicture by lazy { PictureInPicture(this) }
   /** The part of the window that the floating picture covers: touches there are its own. */
