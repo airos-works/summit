@@ -4149,6 +4149,21 @@ index e6f6dfb0a6930b59dd362bfefb21f0cc42ec3632..a2e3a679399363b622cd007047b9ad71
  
  #ifdef WEBRTC_WEBKIT_BUILD
  #if defined(WEBKIT_LIBWEBRTC_OPENH264_ENCODER) && WEBKIT_LIBWEBRTC_OPENH264_ENCODER
+diff --git a/Source/ThirdParty/libwebrtc/Source/webrtc/modules/video_coding/codecs/vp9/libvpx_vp9_encoder.cc b/Source/ThirdParty/libwebrtc/Source/webrtc/modules/video_coding/codecs/vp9/libvpx_vp9_encoder.cc
+index 47c7288af439c2e44c7eff6cf7ee417d46f38bc3..c355c79eae9084be44b2962c01015ed64afbf35f 100644
+--- a/Source/ThirdParty/libwebrtc/Source/webrtc/modules/video_coding/codecs/vp9/libvpx_vp9_encoder.cc
++++ b/Source/ThirdParty/libwebrtc/Source/webrtc/modules/video_coding/codecs/vp9/libvpx_vp9_encoder.cc
+@@ -330,6 +330,10 @@ int LibvpxVp9Encoder::Release() {
+     raw_ = nullptr;
+   }
+   inited_ = false;
++#if WEBRTC_WEBKIT_BUILD
++  // The next encoder has to be told the colour space again.
++  current_color_space_ = std::nullopt;
++#endif
+   return ret_val;
+ }
+ 
 diff --git a/Source/ThirdParty/libwebrtc/Source/webrtc/p2p/base/ice_transport_internal.h b/Source/ThirdParty/libwebrtc/Source/webrtc/p2p/base/ice_transport_internal.h
 index 38094ef211f1deee818f4dd34057c9ec73214caf..6de0ac3cb44edf05ef21e96dcb408ad511412ef4 100644
 --- a/Source/ThirdParty/libwebrtc/Source/webrtc/p2p/base/ice_transport_internal.h
