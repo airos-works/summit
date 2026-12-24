@@ -1,5 +1,7 @@
 #include "StartGuard.h"
 
+#include "core/LogText.h"
+
 #include <epoxy/egl.h>
 #include <epoxy/gl.h>
 #include <glib.h>
@@ -200,7 +202,7 @@ void AllowManyFiles()
     sFilesBefore = limit;
     limit.rlim_cur = limit.rlim_max == RLIM_INFINITY || limit.rlim_max > kFiles ? kFiles : limit.rlim_max;
     if (setrlimit(RLIMIT_NOFILE, &limit)) {
-        fprintf(stderr, "Summit: the limit of open files stays as it is: %s\n", strerror(errno));
+        fprintf(stderr, "Summit: the limit of open files stays as it is: %s\n", log::Plain(strerror(errno)));
         return;
     }
     // GLib forks for other programs. The engine's processes and tor come from posix_spawn(), which leaves this out.
