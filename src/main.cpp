@@ -1349,7 +1349,7 @@ public:
                 auto& closed = profile.closedSessions;
                 auto last = std::find_if(closed.rbegin(), closed.rend(), [](const auto& session) { return session.window; });
                 if (last == closed.rend()) return 0;
-                options.session.tabs = std::move(last->tabs);
+                options.session = summit::ReopenedWindow(std::move(last->tabs));
                 closed.erase(std::next(last).base());
                 return summit::SharedProfile::kClosedSessionsChanged;
             });

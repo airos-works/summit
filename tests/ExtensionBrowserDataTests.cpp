@@ -158,6 +158,18 @@ int main()
         placed.RecordClosedSession({ at("https://plain.example/", {}) }, false, 6, &together);
         placed.RecordClosedSession({ at("https://alone.example/", inner) }, false, 1);
         placed.RecordClosedSession({ at("https://w1.example/", pin), at("https://w2.example/", inner), { "https://w3.example/", "" } }, true, 0);
+        // As a window that can be opened.
+        {
+            ClosedPlace outer { false, "", "", {}, { { "Outer", "red" } }, 0 }, other { false, "", "", {}, { { "Other", "red" }, { "", "green" } }, 0 };
+            const auto window = ReopenedWindow({ at("https://1.example/", pin), at("https://2.example/", { true, "https://2.example/", "", {}, {}, 0 }), at("https://3.example/", pin),
+                at("https://4.example/", outer), at("https://5.example/", inner), at("https://6.example/", inner), at("https://7.example/", other), { "https://8.example/", "" },
+                at("https://9.example/", outer) });
+            CHECK(window.tabs.size() == 9 && window.pinned == 3 && window.PinTarget(0) == "https://pin.example/" && window.PinTitle(2) == "Mail");
+            CHECK(window.pinFolders.size() == 1 && window.pinFolderOf == (std::vector<uint32_t> { 1, 0, 1 }));
+            CHECK(window.containers == (std::vector<uint32_t> { 3, 0, 3, 0, 0, 0, 0, 0, 0 }));
+            CHECK(window.groups.size() == 5 && window.tabGroups == (std::vector<uint32_t> { 0, 0, 0, 1, 2, 2, 4, 0, 5 }));
+            CHECK(window.groups[0].parent == 0 && window.groups[1].parent == 1 && window.groups[2].title == "Other" && window.groups[3].parent == 3);
+        }
         // Too deep, too long: kept without it.
         placed.RecordClosedSession({ at("https://deep.example/", { false, "", "", {}, { { "1", "" }, { "2", "" }, { "3", "" }, { "4", "" } }, 0 }) }, false, 0);
         placed.RecordClosedSession({ at("https://long.example/", { false, "", "", {}, { { std::string(5000, 'x'), "red" } }, 7 }) }, false, 0);

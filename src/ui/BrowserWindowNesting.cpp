@@ -4,6 +4,7 @@
 #if SUMMIT_MODERN_WEBKIT
 #include "BrowserWindow.h"
 #include "Chrome.h"
+#include "Containers.h"
 #include "FeatureMessages.h"
 #include "GroupPanel.h"
 #include "core/Address.h"
@@ -234,6 +235,88 @@ void BrowserWindow::PutInPinFolder(int64 id, int64 folder)
     FindTabByID(id)->pinFolder = folder;
     SyncBrowserWindow({ id });
     PinFoldersChanged();
+}
+
+// ---- Reopen Closed Tab (#818) ------------------------------------------------
+
+ClosedPlace BrowserWindow::PlaceOf(const Tab& tab) const
+{
+    ClosedPlace place;
+    place.pinned = tab.pinned;
+    // A temporary container ends with its tabs.
+    if (tab.container && !Containers::Shared().IsTemporary(tab.container)) place.container = tab.container;
+    if (tab.pinned) {
+        place.pinTarget = tab.pinTarget;
+        place.pinTitle = tab.pinTitle;
+        for (const auto& folder : fPinFolders)
+            if (folder.id == tab.pinFolder) place.pinFolder = ClosedPlace::Folder { folder.title, folder.icon, folder.color };
+    } else if (tab.group)
+        for (const int64 id : groups::Path(CoreGroups(), tab.group))
+            for (const auto& group : fTabGroups)
+                if (group.id == id) place.groups.push_back({ group.title, group.color });
+    return place;
+}
+
+void BrowserWindow::RestoreCreatedTab(int64 before, const PageRecord& page, size_t index)
+{
+    if (fNextID == before) return;
+    NameCreatedTab(before, page);
+    const int64 id = fNextID - 1;
+    auto* tab = FindTabByID(id);
+    if (!tab) return;
+    // Part of opening the tab, not a change of its own to undo.
+    ++fTabChangeDepth;
+    const ClosedPlace place = page.closedPlace ? *page.closedPlace : ClosedPlace {};
+    if (place.pinned) {
+        tab->pinned = true;
+        tab->pinTarget = place.pinTarget;
+        tab->pinTitle = place.pinTitle;
+        tab->group = 0;
+        fWebKitContext->SetBrowserTabPinned(tab->view, true);
+        if (place.pinFolder) {
+            const auto same = std::find_if(fPinFolders.begin(), fPinFolders.end(), [&](const PinFolder& folder) {
+                return folder.title == place.pinFolder->title && folder.icon == place.pinFolder->icon && folder.color == place.pinFolder->color;
+            });
+            const bool open = same != fPinFolders.end();
+            PutInPinFolder(id, open ? same->id : 0);
+            if (!open)
+                if (auto* folder = FindPinFolder(FindTabByID(id)->pinFolder)) {
+                    folder->title = place.pinFolder->title;
+                    folder->icon = place.pinFolder->icon;
+                    folder->color = place.pinFolder->color;
+                }
+        }
+        MoveTabTo(id, index);
+    } else if (place.groups.empty()) MoveTabTo(id, index);
+    else {
+        // Not into a group that is around its place only now.
+        MoveTabTo(id, index, 0);
+        int64 inside = 0;
+        for (const auto& wanted : place.groups) {
+            const auto same = std::find_if(fTabGroups.begin(), fTabGroups.end(), [&](const TabGroup& group) {
+                return group.parent == inside && group.title == wanted.title && group.color == wanted.color
+                    // One of the space on show (#629).
+                    && std::any_of(fTabs.begin(), fTabs.end(), [&](const Tab& each) { return each.id != id && InGroup(each, group.id) && InStrip(each); });
+            });
+            if (same == fTabGroups.end()) {
+                inside = GroupTabs({ id }, 0, wanted.title, wanted.color, inside);
+                if (!inside) break;
+                continue;
+            }
+            inside = same->id;
+            // At the group's end; then at its old place, when the group is there.
+            GroupTabs({ id }, inside);
+            std::vector<const Tab*> others;
+            for (const auto& other : fTabs) if (other.id != id) others.push_back(&other);
+            if ((index && index <= others.size() && InGroup(*others[index - 1], inside)) || (index < others.size() && InGroup(*others[index], inside)))
+                MoveTabTo(id, index, inside);
+        }
+        // Not hidden in a collapsed group.
+        if (const auto* opened = FindTabByID(id))
+            for (const int64 group : groups::Path(CoreGroups(), opened->group)) FindTabGroup(group)->collapsed = false;
+        TabGroupsChanged({ id });
+    }
+    --fTabChangeDepth;
 }
 
 void BrowserWindow::SavePinFolders(WindowSession& session) const

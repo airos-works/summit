@@ -314,6 +314,10 @@ struct ClosedSession {
     uint64_t batch = 0;
 };
 
+// A closed window (or its tabs) as one that can be opened: its pins, groups,
+// folders and containers from each tab's place (#818).
+WindowSession ReopenedWindow(std::vector<PageRecord> tabs);
+
 // Flush an owner-only temporary file before replacing an existing file.
 void WriteProfileFile(const std::filesystem::path&, const std::string& bytes);
 // A write that was cut off (Summit was killed, the computer went off) leaves

@@ -1782,6 +1782,10 @@ private:
     std::string SuggestedGroupName(const std::vector<int64>& tabs) const;
     // The tab CreateTab just made takes the name and icon it had.
     void NameCreatedTab(int64 nextIDBefore, const PageRecord& page);
+    // Reopen Closed Tab (#818, BrowserWindowNesting.cpp): what a tab is in,
+    // and back into it, for the tab made since then.
+    ClosedPlace PlaceOf(const Tab& tab) const;
+    void RestoreCreatedTab(int64 nextIDBefore, const PageRecord& page, size_t index);
     // Reads the list again; true when it changed (the strip is redrawn).
     bool RefreshSpaces();
     // The tab is in the strip: not hidden by an extension, and in the
@@ -2523,8 +2527,11 @@ private:
         bigtime_t closed = 0;
         // The tab it was (Undo Tab Change, #724).
         int64 id = 0;
+        size_t index = 0;
     };
     std::vector<ClosedTab> fClosedTabs;
+    // The tabs an extension closes with one call are one close.
+    std::map<int64, std::shared_ptr<uint64_t>> fCommandCloses;
     // Temporary containers (#634): a closed tab of one stays in Reopen
     // Closed Tab this long; then it goes, and with it the container when no
     // tab holds it.

@@ -3940,6 +3940,9 @@ void BrowserWindow::WebKitCloseCommitted(const BMessage& message)
             for (const auto& tab : fTabs) if (!tab.offTheRecord) {
                 closed.push_back({tab.url, tab.title});
                 closed.back().sessionState = tab.sessionState;
+                closed.back().tabName = tab.name;
+                closed.back().tabIcon = tab.icon;
+                closed.back().closedPlace = std::make_shared<const ClosedPlace>(PlaceOf(tab));
             }
             if (!fQuittingApp) RecordClosedSession(closed, closed.size() > 1, 0);
         }
@@ -4077,10 +4080,11 @@ void BrowserWindow::FinishCloseTab(int64 id)
         if (!fTabs[i].offTheRecord) {
 #if SUMMIT_MODERN_WEBKIT
             UpdateSessionState(fTabs[i]);
-            fClosedTabs.push_back({{fTabs[i].url, fTabs[i].title}, fTabs[i].container, system_time(), id});
+            fClosedTabs.push_back({{fTabs[i].url, fTabs[i].title}, fTabs[i].container, system_time(), id, i});
             fClosedTabs.back().page.sessionState = fTabs[i].sessionState;
             fClosedTabs.back().page.tabName = fTabs[i].name;
             fClosedTabs.back().page.tabIcon = fTabs[i].icon;
+            fClosedTabs.back().page.closedPlace = std::make_shared<const ClosedPlace>(PlaceOf(fTabs[i]));
             fClosedDetails.push_back({i, fTabs[i].url, fTabs[i].title, fTabs[i].sessionState, fTabs[i].group, fTabs[i].container, id,
                 fTabs[i].name, fTabs[i].icon, fTabs[i].space});
             LimitClosed(fClosedDetails, [](ClosedForUndo& closed) -> std::string& { return closed.sessionState; });
@@ -4093,7 +4097,9 @@ void BrowserWindow::FinishCloseTab(int64 id)
             if (fClosedTabs.size() > 25) fClosedTabs.erase(fClosedTabs.begin());
 #endif
 #if SUMMIT_MODERN_WEBKIT
-            RecordClosedSession({fClosedTabs.back().page}, false, i, fBulkClose.pending.contains(id) ? &fBulkClose.batch : nullptr);
+            const auto called = fCommandCloses.extract(id);
+            RecordClosedSession({fClosedTabs.back().page}, false, i,
+                fBulkClose.pending.contains(id) ? &fBulkClose.batch : called ? called.mapped().get() : nullptr);
             // A temporary container's closed tab holds it a short while (#634).
             if (fClosedTabs.back().container && summit::Containers::Shared().IsTemporary(fClosedTabs.back().container)
                 && !fClosedTemporaryTimer) {
@@ -4840,6 +4846,10 @@ void BrowserWindow::CloseTabsForCommand(uint64 identifier, const std::vector<int
     if (command.tabs.empty()) { RespondToCommand(identifier, B_OK); return; }
     const auto pending = command.tabs;
     fCloseCommands.push_back(std::move(command));
+    if (pending.size() > 1) {
+        const auto together = std::make_shared<uint64_t>(0);
+        for (auto id : pending) fCommandCloses[id] = together;
+    }
     // The usual asynchronous handshake runs beforeunload one tab at a time and
     // never blocks this looper; its outcome arrives through TabCloseSettled.
     for (auto id : pending) CloseTab(id);
@@ -9757,7 +9767,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
                 const uint32 container = closed.container && ContainerContext(closed.container) ? closed.container : 0;
                 const int64 before = fNextID;
                 CreateTab(page.url, true, nullptr, -1, 0, 0, 0, container);
-                NameCreatedTab(before, page);
+                RestoreCreatedTab(before, page, closed.index);
                 // Undo Tab Change knows it as the tab it was.
                 if (closed.id && fNextID != before) fReopenedTabs[closed.id] = fNextID - 1;
 #else

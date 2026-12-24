@@ -1892,19 +1892,23 @@ void BrowserWindow::ReopenProfileTab()
 {
     if (fPrivate || fPopup) return;
     std::optional<PageRecord> page;
+    size_t index = 0;
     fShared->Change([&](Profile& profile) -> uint32 {
         auto& closed = profile.closedSessions;
         const auto last = std::find_if(closed.rbegin(), closed.rend(), [](const auto& session) { return !session.window && !session.tabs.empty(); });
         if (last == closed.rend()) return 0;
         page = std::move(last->tabs.front());
+        index = last->index;
         closed.erase(std::next(last).base());
         return SharedProfile::kClosedSessionsChanged;
     });
     if (!page) return;
     fRestoringState = page->sessionState;
     const int64 before = fNextID;
-    CreateTab(page->url, true);
-    NameCreatedTab(before, *page);
+    // In its container again, unless that is gone.
+    const uint32 container = page->closedPlace && ContainerContext(page->closedPlace->container) ? page->closedPlace->container : 0;
+    CreateTab(page->url, true, nullptr, -1, 0, 0, 0, container);
+    RestoreCreatedTab(before, *page, index);
     fWebKitContext->NotifySessionsChanged();
 }
 
@@ -1970,8 +1974,12 @@ void BrowserWindow::SessionsCommand(const BMessage& message, uint64 identifier)
     const auto& url = taken->tabs.front().url;
     auto reopen = std::find_if(fClosedTabs.rbegin(), fClosedTabs.rend(), [&](const ClosedTab& closed) { return closed.page.url == url; });
     if (reopen != fClosedTabs.rend()) fClosedTabs.erase(std::next(reopen).base());
-    open.AddInt32("index", static_cast<int32>(std::min(taken->index, fTabs.size())));
+    const auto& page = taken->tabs.front();
+    if (page.closedPlace && ContainerContext(page.closedPlace->container)) open.AddUInt32("container", page.closedPlace->container);
+    fRestoringState = page.sessionState;
+    const int64 before = fNextID;
     OpenTabsForCommand(open, identifier, false);
+    RestoreCreatedTab(before, page, taken->index);
 }
 
 // The changes are worked out once for all windows (core/ExtensionBrowserData).

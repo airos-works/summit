@@ -2542,6 +2542,44 @@ void Profile::RecordCleanedTabs(std::vector<PageRecord> tabs, int64_t now)
         recentlyCleaned.erase(recentlyCleaned.begin(), recentlyCleaned.end() - kMaxRecentlyCleaned);
 }
 
+WindowSession ReopenedWindow(std::vector<PageRecord> tabs)
+{
+    WindowSession session;
+    // Of the tab before: a group's tabs are side by side.
+    std::vector<ClosedPlace::Group> before;
+    std::vector<uint32_t> numbers;
+    for (size_t i = 0; i < tabs.size(); ++i) {
+        const ClosedPlace place = tabs[i].closedPlace ? *tabs[i].closedPlace : ClosedPlace {};
+        session.containers.push_back(place.container);
+        // Pinned tabs come first, as everywhere.
+        if (place.pinned && session.pinned == i) {
+            ++session.pinned;
+            session.pinTargets.push_back(place.pinTarget);
+            session.pinTitles.push_back(place.pinTitle);
+            uint32_t folder = 0;
+            if (place.pinFolder) {
+                const WindowSession::PinFolder wanted { place.pinFolder->title, place.pinFolder->icon, place.pinFolder->color };
+                const auto same = std::find(session.pinFolders.begin(), session.pinFolders.end(), wanted);
+                folder = static_cast<uint32_t>(same - session.pinFolders.begin()) + 1;
+                if (same == session.pinFolders.end()) session.pinFolders.push_back(wanted);
+            }
+            session.pinFolderOf.push_back(folder);
+        }
+        const auto groups = place.pinned ? std::vector<ClosedPlace::Group> {} : place.groups;
+        size_t shared = 0;
+        while (shared < groups.size() && shared < before.size() && groups[shared] == before[shared]) ++shared;
+        numbers.resize(shared);
+        for (size_t depth = shared; depth < groups.size(); ++depth) {
+            session.groups.push_back({ groups[depth].title, groups[depth].color, false, numbers.empty() ? 0 : numbers.back() });
+            numbers.push_back(static_cast<uint32_t>(session.groups.size()));
+        }
+        session.tabGroups.push_back(numbers.empty() ? 0 : numbers.back());
+        before = groups;
+    }
+    session.tabs = std::move(tabs);
+    return session;
+}
+
 void Profile::RecordClosedSession(std::vector<PageRecord> tabs, bool window, size_t index, uint64_t* batch)
 {
     // Use the same limits as the on-disk tab decoder. A large page title
