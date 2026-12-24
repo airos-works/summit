@@ -42,6 +42,7 @@ object ExtensionsNative {
   @JvmStatic external fun packageOf(identifier: String): String
   @JvmStatic external fun removePackage(pkg: String): String
   @JvmStatic external fun startupURL(manifest: String): String
+  @JvmStatic external fun isStartupPage(url: String, startupURL: String): Boolean
   @JvmStatic external fun mayOverrideStartup(): Boolean
   @JvmStatic external fun updateSearchProvider(identifier: String, manifest: String, baseURL: String): String
   @JvmStatic external fun identity(manifest: String, localIdentity: String, verifiedCRX: String): String

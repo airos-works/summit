@@ -13,6 +13,7 @@
 #include "core/ExtensionStoreDownload.h"
 #include "core/ExtensionUpdate.h"
 #include "core/ExtensionUpdateCheck.h"
+#include "core/LinkPrivacy.h"
 #include <ctime>
 #include <map>
 #include "core/StoreOffer.h"
@@ -166,6 +167,13 @@ void* EngineSymbol(const char* name)
 SUMMIT_EXT_JNI(jstring, startupURL)(JNIEnv* env, jclass, jstring manifest)
 {
     return ToJava(env, summit::ExtensionStartupURL(json::parse(ToString(env, manifest), nullptr, false)));
+}
+
+// Whether a tab at url shows the page an extension sets for the start: it, or another one of its site.
+SUMMIT_EXT_JNI(jboolean, isStartupPage)(JNIEnv* env, jclass, jstring url, jstring startupURL)
+{
+    const auto shown = ToString(env, url), page = ToString(env, startupURL);
+    return shown == page || summit::linkprivacy::SameSite(shown, page);
 }
 
 SUMMIT_EXT_JNI(jboolean, mayOverrideStartup)(JNIEnv* env, jclass)

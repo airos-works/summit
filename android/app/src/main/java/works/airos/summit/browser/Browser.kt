@@ -29,6 +29,7 @@ import org.wpewebkit.wpeview.WebPageClient
 import org.wpewebkit.wpeview.WebSettings
 import org.wpewebkit.wpeview.WebView
 import works.airos.summit.core.SummitCore
+import works.airos.summit.extensions.ExtensionsNative
 
 /**
  * The browser: tabs, the engine contexts their pages run in, and how much of
@@ -580,24 +581,29 @@ class Browser private constructor(private val appContext: Context) {
   var awaitingStartupPage = false
     private set
 
-  /** Opens the extension startup page on a normal launch, or reopens the saved tabs. */
+  /**
+   * Reopens the saved tabs. On a normal launch the page an extension sets for the start opens beside them, not in
+   * their place, or they would be gone from the session (#978); alone, or the home page, when there are none.
+   */
   fun restoreSession(openHome: Boolean = true) {
     if (tabs.isNotEmpty() || awaitingStartupPage) return
-    if (!openHome) {
-      restoreSavedTabs(false)
-      return
-    }
-    awaitingStartupPage = true
+    restoreSavedTabs()
+    if (!openHome) return
+    awaitingStartupPage = tabs.isEmpty()
     contextFor(false)
     extensions.withStartupPage { url ->
+      val alone = awaitingStartupPage
       awaitingStartupPage = false
-      if (tabs.isEmpty()) {
-        if (url.isNotEmpty()) newTab(url) else restoreSavedTabs(true)
+      when {
+        tabs.isEmpty() -> newTab(url.ifEmpty { homeUrl() })
+        // Saved with the session the last time, perhaps under the address it leads to.
+        !alone && url.isNotEmpty() && tabs.none { !it.private && ExtensionsNative.isStartupPage(it.url, url) } ->
+          newTab(url, select = false)
       }
     }
   }
 
-  private fun restoreSavedTabs(openHome: Boolean) {
+  private fun restoreSavedTabs() {
     val session = JSONObject(SummitCore.session())
     if (session.optBoolean("restore", true)) {
       val list = session.optJSONArray("tabs") ?: JSONArray()
@@ -627,7 +633,6 @@ class Browser private constructor(private val appContext: Context) {
       // Once the first page is on its way.
       handler.postDelayed({ archive.run() }, 5000)
     }
-    if (tabs.isEmpty() && openHome) newTab(homeUrl())
   }
 
   fun saveSession(wait: Boolean = false) {

@@ -328,8 +328,9 @@ record says more):
   The install prompt names the page, and an update that adds or changes it needs
   approval. Opening a link directly keeps the usual link-opening behavior.
   Disabling all startup-page extensions restores the usual startup behavior.
-  On air/OS, GNOME and KDE the page opens beside the last session's windows
-  when Preferences reopen them (#978), unless one of their tabs is on its site.
+  On air/OS, GNOME, KDE and Android the page opens beside the last session's
+  windows or tabs when Preferences reopen them (#978), unless one of the tabs
+  is on its site.
 - **Private browsing.** A Chrome package declaring `"incognito": "split"`
   starts in regular windows. With **Allow in private tabs** turned on, it
   gets a separate background in the private session. On Android, GNOME and
