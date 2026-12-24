@@ -1708,6 +1708,10 @@ public class WebView extends FrameLayout {
         private long lastMotion;
         private boolean trackingPress;
         private int pendingPressId = MotionEvent.INVALID_POINTER_ID;
+        // As in Chrome and Safari, a page that cancels the touch down gets no long press, and one that is still busy
+        // with it is waited for (summit#960).
+        private long pressDownTime = -1;
+        private boolean pressAnswered, pressCancelled;
         private final Runnable confirmPress = new Runnable() {
             @Override
             public void run() {
@@ -1718,12 +1722,26 @@ public class WebView extends FrameLayout {
                     postDelayed(this, remaining);
                     return;
                 }
+                if (!pressAnswered)
+                    return; // onTouchDownAnswered() goes on.
                 int id = pendingPressId;
                 pendingPressId = MotionEvent.INVALID_POINTER_ID;
                 trackingPress = false;
-                dispatchLongPress(id);
+                if (!pressCancelled)
+                    dispatchLongPress(id);
             }
         };
+
+        void onTouchDownAnswered(long downTime, boolean cancelled) {
+            if (downTime != pressDownTime || pressAnswered)
+                return;
+            pressAnswered = true;
+            pressCancelled = cancelled;
+            if (pendingPressId != MotionEvent.INVALID_POINTER_ID) {
+                removeCallbacks(confirmPress);
+                confirmPress.run();
+            }
+        }
 
         private void trackPress(MotionEvent event) {
             int action = event.getActionMasked();
@@ -1733,6 +1751,8 @@ public class WebView extends FrameLayout {
                 downY = anchorY = event.getY();
                 lastMotion = 0;
                 trackingPress = true;
+                pressDownTime = toTouchTime(event.getEventTime());
+                pressAnswered = pressCancelled = false;
             } else if (trackingPress && action == MotionEvent.ACTION_MOVE
                        && Math.hypot(event.getX() - downX, event.getY() - downY) <= touchSlop) {
                 if (Math.hypot(event.getX() - anchorX, event.getY() - anchorY) >= touchSlop / 8) {
@@ -1974,8 +1994,14 @@ public class WebView extends FrameLayout {
             showSoftInput();
     }
 
-    // WPE has the times of touch events in 32 bits.
-    private static long toTouchTime(long time) { return time & 0xffffffffL; }
+    // Package-private: called by the page.
+    void onTouchDownAnswered(long downTime, boolean cancelled) {
+        if (surfaceView != null)
+            surfaceView.onTouchDownAnswered(downTime, cancelled);
+    }
+
+    // WPE has the times of touch events in 32 bits. Package-private: called by the surface inner class.
+    static long toTouchTime(long time) { return time & 0xffffffffL; }
 
     // Whether an input connection made while the view showed its page of that generation still goes to it.
     // Package-private: called by WPEInputConnection.

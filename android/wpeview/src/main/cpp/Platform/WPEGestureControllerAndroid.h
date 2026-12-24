@@ -57,4 +57,14 @@ typedef void (*WPEGestureControllerAndroidTapCancelledCallback)(guint32 downTime
 void wpe_gesture_controller_android_set_tap_cancelled_callback(WPEGestureControllerAndroid* controller,
     WPEGestureControllerAndroidTapCancelledCallback callback, gpointer userData);
 
+/**
+ * Summit: called with the page's answer to each touch down: whether it cancelled it. The time is that of the touch
+ * down. A long press waits for it.
+ */
+typedef void (*WPEGestureControllerAndroidTouchDownAnsweredCallback)(
+    guint32 downTime, gboolean cancelled, gpointer userData);
+
+void wpe_gesture_controller_android_set_touch_down_answered_callback(WPEGestureControllerAndroid* controller,
+    WPEGestureControllerAndroidTouchDownAnsweredCallback callback, gpointer userData);
+
 G_END_DECLS

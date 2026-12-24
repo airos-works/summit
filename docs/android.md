@@ -2112,6 +2112,10 @@ Measured on 30 November 2026:
   `tests/fixtures/android-touch.html` because Summit reports `scrollY` in
   whole CSS pixels. Run `WebViewTouchTest` to check the distance from a
   slow drag and the tap and cancellation cases.
+- A long press waits for the page's answer to `touchstart` (#960). A page
+  that prevents it gets no menu, no selected text and no `touchcancel`, as
+  in Chrome. A slow handler delays the menu until it is done, since only
+  then is it known whether the page prevented the touch.
 - With the toolbars hidden, tap the top 24 dp of the page below the status
   bar to show the address bar and tab controls. `MainActivity` cancels that
   tap on the page before showing the bars. Drags, long presses, multi-touch

@@ -33,6 +33,9 @@ public final class WPEView {
          * from it. The time is that of the touch down, cut to 32 bits as in the touch events.
          */
         void onPageCancelledTap(long downTime);
+
+        /** Summit: the page has answered a touch down: whether it cancelled it. The time as above. */
+        void onTouchDownAnswered(long downTime, boolean cancelled);
     }
 
     private long mNativePtr = 0;
@@ -130,6 +133,11 @@ public final class WPEView {
         @Keep
         public void onPageCancelledTap(long downTime) {
             MainLooperDispatcher.postLater(() -> delegate.onPageCancelledTap(downTime));
+        }
+
+        @Keep
+        public void onTouchDownAnswered(long downTime, boolean cancelled) {
+            MainLooperDispatcher.postLater(() -> delegate.onTouchDownAnswered(downTime, cancelled));
         }
     }
 

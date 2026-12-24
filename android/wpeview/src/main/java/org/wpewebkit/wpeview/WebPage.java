@@ -1778,6 +1778,12 @@ public final class WebPage {
             if (!destroyed && view != null)
                 view.onPageCancelledTap(downTime);
         }
+
+        @Override
+        public void onTouchDownAnswered(long downTime, boolean cancelled) {
+            if (!destroyed && view != null)
+                view.onTouchDownAnswered(downTime, cancelled);
+        }
     }
 
     class InputMethodListener implements WPEInputMethodContext.Listener {
