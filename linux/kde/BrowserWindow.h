@@ -61,6 +61,8 @@ QGroupBox* addSearchEngineRows(QWidget* dialog, QFormLayout* browsing);
 // one ("Touch the fingerprint reader to WHAT."), then done(allowed).
 void RunWhenAllowed(QWidget* anchor, const std::string& what, std::function<void(bool allowed)> done);
 QWidget* protectionPreferences(QWidget* parent);
+// Its switches for notices and widgets, and Filter lists (#939, FilterLists.cpp).
+void addFilterListRows(QFormLayout*);
 QWidget* sitePermissionsPage(QWidget* parent);
 // Starting (#728), the questions before closing (#729), the defaults for
 // every site (#730) and Memory Saver (#735): StartPreferences.cpp.

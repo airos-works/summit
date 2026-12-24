@@ -2,6 +2,7 @@
 // front ends' sources, and the ranking.
 #include "core/Commands.h"
 #include "core/CloudSync.h"
+#include "core/FilterListText.h"
 #include "core/OwnConnections.h"
 #include "core/SettingsIndex.h"
 #include <algorithm>
@@ -100,14 +101,20 @@ int main(int argc, char** argv)
     // The sync categories' names are in CloudSync.h (sync::kCategories).
     auto panel = Sources(root / "src/core", {"SyncPanel"});
     for (const auto& category : sync::kCategories) panel += std::string("\"") + category.label + '"';
-    const std::vector<std::string> kLinux{"main", "Preferences", "Shortcuts", "SearchEngines"};
+    const std::vector<std::string> kLinux{"main", "Preferences", "Shortcuts", "SearchEngines", "FilterLists"};
     std::string airos = Sources(root / "src/ui", {"Preferences", "Profiles", "SafeBrowsing"});
     const std::string written = airos;
     // Its rows for Summit's own connections are made from their table.
     for (const auto& connection : kOwnConnections)
         airos += std::string("\"own-connection-") + connection.id + "\" \"" + connection.name + '"';
-    const std::string sources[] = {airos,
-        Sources(root / "linux/gnome", kLinux), Sources(root / "linux/kde", kLinux), Sources(root / "windows", {""})};
+    // The switches core/FilterListText lists, where they are shown.
+    const auto withSwitches = [](std::string all) {
+        if (all.find("HidingSwitches()") != std::string::npos)
+            for (const auto& entry : filterlists::HidingSwitches()) all += '"' + std::string(entry.name) + "\" \"" + entry.label + '"';
+        return all;
+    };
+    const std::string sources[] = {withSwitches(airos),
+        withSwitches(Sources(root / "linux/gnome", kLinux)), withSwitches(Sources(root / "linux/kde", kLinux)), Sources(root / "windows", {""})};
     constexpr const char* kNames[] = {"air/OS", "GNOME", "KDE", "Windows"};
     for (const auto& setting : si::All()) {
         const std::string id(setting.id);
@@ -144,6 +151,7 @@ int main(int argc, char** argv)
             : !si::Search(connection.name, si::kAirOS).empty(), std::string("air/OS: own connection ") + connection.name);
     // Parts of a row, found with it.
     const std::map<std::string, std::string> parts{{"filter-list-address", "content-blocking-lists"},
+        {"embeds", "content-blocking-embeds"},
         {"proxy-http", "proxy-manual"}, {"proxy-https", "proxy-manual"}, {"proxy-socks", "proxy-manual"}, {"proxy-exit", "proxy-check"}};
     // Fields of the editors for one container, profile, link rule, site name,
     // search engine, gesture or site; the menu of sections itself, and
@@ -190,7 +198,7 @@ int main(int argc, char** argv)
         Expect(si::Search("e", platform, 4).size() == 4, "limit");
     }
     Expect(First("adblock", si::kWindows) == "content-blocking", "Windows: adblock");
-    Expect(!Lists("filter lists", si::kGNOME, "content-blocking-lists"), "only the platform's own settings");
+    Expect(Lists("filter lists", si::kGNOME, "content-blocking-lists") && !Lists("chat widgets", si::kWindows, "content-blocking-chat"), "only the platform's own settings");
     Expect(si::Search("proxy", si::kGNOME, 20, [](const si::Setting& setting) { return setting.id != "proxy-manual"; }).front().setting->id
         != "proxy-manual", "a hidden row is left out");
     const auto* passwords = si::Find("save-passwords");

@@ -117,7 +117,7 @@ if (SUMMIT_GNOME)
     gnome/PictureInPictureWindow.cpp gnome/KeepAbove.cpp gnome/Preferences.cpp gnome/SyncPreferences.cpp gnome/BrowserWindowLook.cpp gnome/BrowserWindowChrome.cpp gnome/TaskManagerWindow.cpp gnome/TileArea.cpp gnome/WebViewWidget.cpp
     gnome/BrowserWindowMenus.cpp gnome/BrowserWindowTabs.cpp gnome/BrowserWindowSpaces.cpp gnome/BrowserWindowTabCards.cpp gnome/BrowserWindowDrops.cpp gnome/StartPreferences.cpp
     gnome/PreferencesSearch.cpp
-    gnome/SearchEngines.cpp
+    gnome/SearchEngines.cpp gnome/FilterLists.cpp
     gnome/DeviceTabs.cpp gnome/ImportWindow.cpp
     gnome/BrowserWindowLinks.cpp gnome/LinkPreferences.cpp gnome/MousePreferences.cpp
     gnome/BrowserWindowReplace.cpp
@@ -165,7 +165,7 @@ if (SUMMIT_KDE)
     kde/PictureInPictureWindow.cpp kde/Preferences.cpp kde/SyncPreferences.cpp kde/BrowserWindowLook.cpp kde/BrowserWindowChrome.cpp kde/TaskManagerWindow.cpp kde/TileArea.cpp kde/PageCanvas.cpp kde/WebViewWidget.cpp kde/WPEDisplayQt.cpp
     kde/BrowserWindowTabs.cpp kde/BrowserWindowSpaces.cpp kde/BrowserWindowTabCards.cpp kde/BrowserWindowDrops.cpp kde/StartPreferences.cpp
     kde/PreferencesSearch.cpp
-    kde/SearchEngines.cpp
+    kde/SearchEngines.cpp kde/FilterLists.cpp
     kde/DeviceTabs.cpp kde/ImportWindow.cpp
     kde/BrowserWindowLinks.cpp kde/LinkPreferences.cpp kde/MousePreferences.cpp
     kde/BrowserWindowReplace.cpp

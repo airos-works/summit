@@ -319,6 +319,7 @@ void AddProtectionPreferences(AdwPreferencesPage* privacy)
     })), nullptr);
     adw_preferences_group_add(ADW_PREFERENCES_GROUP(group), fonts);
 
+    AddFilterListRows(ADW_PREFERENCES_GROUP(group));
     // Click to load (#469): the blocker stops embedded players and posts
     // and the page shows a placeholder.
     auto* embeds = adw_switch_row_new();

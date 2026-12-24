@@ -209,7 +209,8 @@ void ContentBlockerService::UpdateNow(const std::string& name)
     {
         std::lock_guard lock(fMutex);
         fUpdateRequested = true;
-        fUpdateOnly = name;
+        if (name.empty()) fUpdateAll = true;
+        else fUpdateOnly.insert(name);
     }
     fWake.notify_all();
 }
@@ -355,7 +356,7 @@ std::string ContentBlockerService::AddList(const std::string& url, std::string& 
         SaveSettings();
         // Downloaded now; converted when it arrives.
         fUpdateRequested = true;
-        fUpdateOnly = name;
+        fUpdateOnly.insert(name);
     }
     fWake.notify_all();
     return name;
@@ -1310,7 +1311,7 @@ void ContentBlockerService::PageLoadStarted()
     }
 }
 
-bool ContentBlockerService::UpdateLists(bool all, const std::string& only)
+bool ContentBlockerService::UpdateLists(bool all, const std::set<std::string>& only)
 {
     // Summit's own connections (#625): the lists Summit has stay in use;
     // the Filter Lists status says why nothing is downloaded.
@@ -1330,7 +1331,7 @@ bool ContentBlockerService::UpdateLists(bool all, const std::string& only)
     bool changed = false;
     std::string errors;
     for (const auto& list : lists) {
-        if (list.urls.empty() || (!only.empty() && list.name != only)) continue;
+        if (list.urls.empty() || (!all && !only.empty() && !only.contains(list.name))) continue;
         Source source = sources[list.name];
         const auto path = fDirectory / "Lists" / (list.name + ".txt");
         std::string current;
@@ -1771,7 +1772,8 @@ void ContentBlockerService::Run()
         if (waiting && fPageLoadStarted.load()) continue;
         if (!fUpdateRequested && Now() < next) continue;
         const bool requested = std::exchange(fUpdateRequested, false);
-        const std::string only = std::exchange(fUpdateOnly, std::string());
+        const auto only = std::exchange(fUpdateOnly, { });
+        const bool all = std::exchange(fUpdateAll, false);
         if (!ListsWanted() && !requested) {
             next = Now() + 3600;
             continue;
@@ -1782,7 +1784,7 @@ void ContentBlockerService::Run()
         }
         fActivity = "Updating the lists…";
         lock.unlock();
-        const bool changed = UpdateLists(requested && only.empty(), only);
+        const bool changed = UpdateLists(all, only);
         lock.lock();
         fActivity.clear();
         // The next list to expire (diff updates come in between).

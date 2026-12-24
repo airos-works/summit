@@ -482,6 +482,17 @@ certificate exceptions and bounce tracking protection.
   engine drops a named script world nothing refers to between evaluations,
   so each page's content manager registers a handler in the picker's (and
   translation's) world to keep it.
+- **Filter lists** (#939, Preferences › Privacy; `linux/gnome/FilterLists.cpp`,
+  `linux/kde/FilterLists.cpp`, their texts from `core/FilterListText`): every
+  list Summit offers with its number of rules, its last update and a switch,
+  Update for one or all of them, and lists of your own from an address or a
+  file, which can be removed again. A list that cannot be fetched says why,
+  and the copy from before stays in use. Above it are the switches for cookie
+  notices, chat widgets, social buttons and newsletter pop-ups, which turn the
+  lists for these on and off. A change is converted and compiled in the
+  background; open pages have it after Reload. Downloads are Summit's own
+  connections: they go through the proxy, and none is made while Filter list
+  updates are off there.
 - **HTTPS-First** (#160) is the engine's, always on as on air/OS
   (`SummitWebPagePreferences`; `SUMMIT_HTTPS_FIRST=0` turns it off). http
   addresses are tried over HTTPS first and loaded over http when that fails.

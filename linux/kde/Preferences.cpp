@@ -206,6 +206,7 @@ QWidget* protectionPreferences(QWidget* parent)
         Browser::shared().saveSoon();
     });
     form->addRow(QStringLiteral("Web fonts:"), fonts);
+    addFilterListRows(form);
     // Click to load (#469): the blocker stops embedded players and posts
     // and the page shows a placeholder.
     auto* embeds = new QCheckBox(QStringLiteral("Click to load embedded videos and posts"), group);
