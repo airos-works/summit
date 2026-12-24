@@ -3648,8 +3648,10 @@ void BrowserWindow::SelectTab(int64 id, bool forClose, const std::set<int64>& hi
         fTabs[i].view->WebPage()->ResendNotifications();
 #else
         ShowTabStatus(fTabs[i]);
-        // Not under a question about another address: Go Back loads it.
-        if (!fRestoringSession && !fTabs[i].safetyView && !fTabs[i].deferredURL.empty() && !HoldPage(fTabs[i])) {
+        // Not under a question about another address: Go Back loads it. Nor a
+        // tab that closes with the others: its first load would count as a
+        // page that went on, and the tab would stay.
+        if (!fRestoringSession && !fTabs[i].safetyView && !fTabs[i].closeQueued && !fTabs[i].deferredURL.empty() && !HoldPage(fTabs[i])) {
             LoadDeferredTab(fTabs[i]);
             fWebKitContext->SetBrowserTabDiscarded(fTabs[i].view, false);
         }
@@ -4043,6 +4045,11 @@ void BrowserWindow::WebKitCloseResult(const BMessage& message)
             auto focus = std::exchange(tab->closeFocus, std::nullopt);
             if (focus && tab->id == fSelected && focus->generation == fSelectionGeneration)
                 RestoreCloseFocus(*focus);
+            // Not loaded because it was to close.
+            if (tab = FindTab(sender); tab && tab->id == fSelected && !tab->safetyView && !tab->deferredURL.empty() && !HoldPage(*tab)) {
+                LoadDeferredTab(*tab);
+                fWebKitContext->SetBrowserTabDiscarded(tab->view, false);
+            }
             SaveSession();
             ContinueTabCloses();
         }
