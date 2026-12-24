@@ -31,6 +31,15 @@ int main()
     CHECK(lists.size() == 4 && lists[0].list.name == "easylist" && lists[1].list.name == "b" && lists[2].list.name == "a" && lists[3].list.name == "mine");
     CHECK(GroupTitle(Category::Custom) == std::string("Added by you") && GroupTitle(Category::Ads) == std::string("Ads"));
 
+    CHECK(Summary(lists) == "4 lists on, as built into Summit." && Summary({}) == "0 lists on.");
+    auto fresh = lists;
+    fresh[0].enabled = false;
+    fresh[1].source = "downloaded";
+    fresh[1].updated = 1764669840;
+    fresh[2].error = "404";
+    CHECK(Summary(fresh) == "3 lists on, updated 2 Dec 2025, 10:04; 1 failed to update (see Filter Lists…).");
+    for (const auto& entry : HidingSwitches()) CHECK(!contentblocker::ListsForSwitch(entry.name).empty());
+
     auto state = Made("custom-1", Category::Custom);
     CHECK(Title(state) == "custom-1" && RulesText(state) == "–" && UpdatedText(state) == "Not downloaded yet" && CanUpdate(state) && CanRemove(state));
     state.list.urls = { "https://example.com/list.txt" };
@@ -62,8 +71,11 @@ int main()
     status.hidingRules = 1;
     CHECK(StatusText(status) == "1,001 rules in use.");
     status.activity = "Preparing…";
-    CHECK(StatusText(status) == "Preparing…");
+    status.error = "EasyList could not be downloaded.";
+    CHECK(StatusText(status) == "Preparing…"); // What it does now, then what went wrong.
     status.activity.clear();
+    CHECK(StatusText(status) == status.error);
+    status.error.clear();
     status.level = contentblocker::Level::Off;
     CHECK(StatusText(status).starts_with("Blocking is off"));
 

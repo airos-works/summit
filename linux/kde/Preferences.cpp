@@ -207,6 +207,7 @@ QWidget* protectionPreferences(QWidget* parent)
         Browser::shared().saveSoon();
     });
     form->addRow(QStringLiteral("Web fonts:"), fonts);
+    addFilterListRows(form);
     // Click to load (#469): the blocker stops embedded players and posts
     // and the page shows a placeholder.
     auto* embeds = new QCheckBox(QStringLiteral("Click to load embedded videos and posts"), group);
@@ -332,13 +333,13 @@ QWidget* protectionPreferences(QWidget* parent)
     auto* clear = new QPushButton(QStringLiteral("Clear History and Website Data…"), group);
     QObject::connect(clear, &QPushButton::clicked, group, [group] { showClearDataDialog(group->window()); });
     form->addRow(clear);
-    // When Summit quits, clear (#328): sites kept signed in (the shield's
-    // "Stay signed in") keep their cookies and data.
+    // When Summit quits, clear (#328): the sites to keep (addSiteDataRows)
+    // do not lose their cookies and data.
     auto* quit = new QWidget(group);
     auto* quitLayout = new QVBoxLayout(quit);
     quitLayout->setContentsMargins(0, 0, 0, 0);
     static const std::pair<const char*, const char*> kinds[] = { { "history", "Browsing history" },
-        { "cookies", "Cookies and website data (sites you stay signed in to keep theirs)" }, { "cache", "Cached pages and images" },
+        { "cookies", "Cookies and website data (not of the sites to keep)" }, { "cache", "Cached pages and images" },
         { "downloads", "The downloads list" } };
     for (const auto& [kind, title] : kinds) {
         auto* box = new QCheckBox(QString::fromUtf8(title), quit);
@@ -355,6 +356,7 @@ QWidget* protectionPreferences(QWidget* parent)
         quitLayout->addWidget(box);
     }
     form->addRow(QStringLiteral("When Summit quits, clear:"), quit);
+    addSiteDataRows(form);
     // Private and Tor windows (#430), as air/OS's: locked or closed after
     // minutes without input.
     auto minutesBox = [group](std::vector<int> choices, int summit::Profile::*field) {
@@ -541,6 +543,7 @@ QGroupBox* translationGroup(QWidget* parent)
     auto* hint = new QLabel(QStringLiteral("Uses downloaded languages only. Use the Translate button to show the original or exclude a site."), group);
     hint->setWordWrap(true);
     form->addRow(hint);
+    addTranslationRows(form);
     return group;
 }
 

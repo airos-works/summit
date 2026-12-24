@@ -62,6 +62,12 @@ QGroupBox* addSearchEngineRows(QWidget* dialog, QFormLayout* browsing);
 // one ("Touch the fingerprint reader to WHAT."), then done(allowed).
 void RunWhenAllowed(QWidget* anchor, const std::string& what, std::function<void(bool allowed)> done);
 QWidget* protectionPreferences(QWidget* parent);
+// Its switches for notices and widgets, and Filter lists (#939, FilterLists.cpp).
+void addFilterListRows(QFormLayout*);
+// Forgetting sites, those that are kept and those with data (#952, SiteDataPreferences.cpp).
+void addSiteDataRows(QFormLayout*);
+// Translation's rules and language packs (LanguagePreferences.cpp).
+void addTranslationRows(QFormLayout*);
 QWidget* sitePermissionsPage(QWidget* parent);
 // Starting (#728), the questions before closing (#729), the defaults for
 // every site (#730) and Memory Saver (#735): StartPreferences.cpp.
@@ -75,6 +81,8 @@ QGroupBox* linksGroup(QWidget* parent);
 QGroupBox* mouseGroup(QWidget* parent);
 QGroupBox* siteDefaultsGroup(QWidget* parent);
 void addMemorySaverRow(QFormLayout*, QWidget* parent);
+// Which dictionary "Check spelling while typing" uses (#952, PagePreferences.cpp); it works while its box is ticked.
+void addSpellingLanguageRow(QFormLayout*, QCheckBox* spelling);
 // The page's tools (#719, #720, #739; PagePreferences.cpp).
 void addPageToolRows(QWidget* parent, QFormLayout*);
 QWidget* syncPage(QWidget* parent);
@@ -537,6 +545,7 @@ private:
     void showTweaksPanel();
     void refreshTweaksPanel();
     void buildMediaButton();
+    void showMediaControls();
     QWidget* newMediaCard(const summit::desktop::MediaCard&);
     void updateMediaCard(QWidget*, const summit::desktop::MediaCard&);
     QToolButton* m_tweaksButton = nullptr;

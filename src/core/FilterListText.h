@@ -2,6 +2,7 @@
 
 #include "core/ContentBlockerService.h"
 
+#include <array>
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -11,6 +12,16 @@
 // the same on every platform that has the window.
 namespace summit::filterlists {
 using ListState = ContentBlockerService::ListState;
+
+// The switches for what gets in the way of a page (#337), as
+// ContentBlockerService::SetSwitch names them. Cookie notices are hidden
+// unless turned off.
+struct HidingSwitch {
+    const char* name;
+    const char* label;
+    const char* text;
+};
+const std::array<HidingSwitch, 4>& HidingSwitches();
 
 // "152,158".
 std::string Count(size_t);
@@ -41,6 +52,9 @@ std::string StatusText(const ContentBlockerService::Status&);
 std::string RegionalOfferText(const std::vector<contentblocker::FilterList>&, const std::string& language);
 inline constexpr const char* kRegionalYes = "Turn On";
 inline constexpr const char* kRegionalNo = "No Thanks";
+
+// How many lists are on, when the newest of them arrived, and how many could not be updated.
+std::string Summary(const std::vector<ListState>&);
 
 // Above the lines of My filters that are not applied, and one of them.
 std::string ProblemsTitle(std::string_view text, size_t problems);

@@ -1,5 +1,6 @@
 #include "Commands.h"
 #include "Calculator.h"
+#include "SettingsIndex.h"
 #include <algorithm>
 #include <cmath>
 
@@ -145,6 +146,9 @@ constexpr size_t kPrefixesPerCommand = 16;
 constexpr double kMinimumScore = 92;
 // A match at a word's start (Score), a synonym's counting 0.9 of it.
 constexpr double kWordStartScore = 4e4;
+// Single settings among the commands: what their match counts, and how many.
+constexpr double kSettingShare = 0.5;
+constexpr size_t kSettingRows = 3;
 // A pick within the last half-life: the command becomes Enter's.
 constexpr double kPreferredWeight = 0.5;
 
@@ -197,10 +201,30 @@ double Best(std::string_view typed, std::string_view label, std::string_view syn
 const std::vector<Command>& All() { return kCommands; }
 const std::vector<QuickCreate>& QuickCreates() { return kQuickCreates; }
 
+const std::vector<Command>& Settings()
+{
+    // The ids live as long as the program, as the registry's literals.
+    static const std::vector<std::string> ids = [] {
+        std::vector<std::string> made;
+        for (const auto& setting : settings::All()) made.push_back("setting:" + std::string(setting.id));
+        return made;
+    }();
+    static const std::vector<Command> rows = [] {
+        std::vector<Command> made;
+        for (size_t i = 0; i < ids.size(); ++i)
+            if (std::none_of(kCommands.begin(), kCommands.end(), [&](const auto& command) { return command.id == ids[i]; }))
+                made.push_back({ids[i], settings::All()[i].label, settings::All()[i].synonyms, "", 0});
+        return made;
+    }();
+    return rows;
+}
+
 const Command* Find(std::string_view id)
 {
-    for (const auto& command : kCommands)
-        if (command.id == id) return &command;
+    for (const auto* list : {&kCommands, id.starts_with("setting:") ? &Settings() : nullptr})
+        if (list)
+            for (const auto& command : *list)
+                if (command.id == id) return &command;
     return nullptr;
 }
 
@@ -304,6 +328,22 @@ std::vector<Suggestion> Suggest(std::string_view typedText, const Where& where, 
         row.command = command.id;
         row.label = shortcut ? shortcut(command.id) : std::string();
         found.push_back(std::move(row));
+    }
+    // Every other setting this front end has, by the start of its name or of
+    // a word in it; behind the commands that match as well, and a few only.
+    if (supported && typed.size() >= 3) {
+        std::vector<Suggestion> settings;
+        for (const auto& setting : Settings()) {
+            const double match = Best(typed, setting.label, setting.synonyms);
+            if (match < kWordStartScore || !supported(setting.id)) continue;
+            Suggestion row{{}, std::string(setting.label), Suggestion::Kind::Command,
+                match * kSettingShare * (1 + PickWeight(picks, typed, setting.id, now))};
+            row.command = setting.id;
+            settings.push_back(std::move(row));
+        }
+        std::stable_sort(settings.begin(), settings.end(), [](const auto& a, const auto& b) { return a.score > b.score; });
+        if (settings.size() > kSettingRows) settings.resize(kSettingRows);
+        for (auto& row : settings) found.push_back(std::move(row));
     }
     std::stable_sort(found.begin(), found.end(), [](const auto& a, const auto& b) { return a.score > b.score; });
     if (found.size() > limit) found.resize(limit);

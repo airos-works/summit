@@ -175,7 +175,7 @@ void Palette::build(bool complete)
     auto command = [&](const Suggestion& item) {
         PaletteRow row;
         const auto* known = commands::Find(item.command);
-        const bool settings = known && commands::IsSettings(*known);
+        const bool settings = known && commands::OpensPreferences(*known);
         row.kind = settings ? PaletteRow::Kind::Settings : PaletteRow::Kind::Command;
         row.title = wide(item.title);
         row.detail = settings ? L"Preferences" : L"";

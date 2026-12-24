@@ -322,9 +322,20 @@ void CheckRace(Record& record, const fs::path& state)
     service.UpdateNow(custom);
     lock.lock();
     Expect(record.changed.wait_for(lock, std::chrono::seconds(30), [&] { return record.downloading; }), "a list updated by hand before it is due");
+    Expect(record.fetched == std::vector<std::string> { "https://lists.example/custom" }, "only the list that was asked for");
+    // Two more asked for meanwhile: both are fetched next, not the last alone.
+    record.fetched.clear();
+    lock.unlock();
+    service.UpdateNow("easylist");
+    service.UpdateNow(custom);
+    lock.lock();
     record.downloading = false;
     record.changed.notify_all();
-    Expect(record.fetched == std::vector<std::string> { "https://lists.example/custom" }, "only the list that was asked for");
+    Expect(record.changed.wait_for(lock, std::chrono::seconds(60), [&] { return record.downloading; }), "the last list asked for meanwhile");
+    Expect(record.fetched.size() > 1 && record.fetched.back() == "https://lists.example/custom"
+        && std::count(record.fetched.begin(), record.fetched.end(), record.fetched.back()) == 1, "the first list asked for meanwhile");
+    record.downloading = false;
+    record.changed.notify_all();
     lock.unlock();
     service.Stop();
 }

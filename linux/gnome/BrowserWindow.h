@@ -367,6 +367,7 @@ private:
     GtkWidget* buildTweaksPanel();
     void refreshTweaksPanel();
     GtkWidget* buildMediaButton();
+    void showMediaControls();
     GtkWidget* fTweaks = nullptr; // GtkMenuButton
     uint64_t fTweaksTab = 0;
     GtkWidget* fMediaButton = nullptr; // GtkMenuButton

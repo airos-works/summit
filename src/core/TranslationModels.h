@@ -31,4 +31,36 @@ bool TranslationRouteCached(const std::vector<TranslationModel>& route, const st
 // remote addresses stay on the browser side.
 std::string TranslationSpecification(const std::vector<TranslationModel>&);
 std::string TranslationLanguageName(const std::string& code);
+
+// Every language of the models, English included, by name.
+std::vector<std::string> TranslationLanguages(const std::vector<TranslationModel>&);
+// A language's pack (#334): its models to and from English, their size,
+// and whether all their files are downloaded.
+struct LanguagePack {
+    std::string code;
+    std::vector<TranslationModel> models;
+    uint64_t size = 0;
+    bool downloaded = false;
+};
+std::vector<LanguagePack> LanguagePacks(const std::vector<TranslationModel>&, const std::filesystem::path& cache);
+// Removes a pack's files (those no other pack uses); the bytes freed.
+uint64_t RemoveLanguagePack(const std::vector<TranslationModel>&, const std::string& code, const std::filesystem::path& cache);
+// "34 MB"; "34 MB, downloaded"; of all of them: "42 languages; 68 MB downloaded".
+std::string LanguagePackText(const LanguagePack&);
+std::string LanguagePacksText(const std::vector<LanguagePack>&);
+
+// The rules of what is translated without asking or never offered, as
+// Preferences list them (TranslationPreferences::always, never, neverSites).
+struct TranslationPreferences;
+struct TranslationRule {
+    enum class Kind { Always, Never, NeverSite } kind;
+    std::string value; // a language's code, or a site
+    bool operator==(const TranslationRule&) const = default;
+};
+std::vector<TranslationRule> TranslationRules(const TranslationPreferences&);
+// "Always translate German", "Never translate pages of example.com".
+std::string TranslationRuleText(const TranslationRule&);
+// False when nothing changed. A language is either always or never translated.
+bool AddTranslationRule(TranslationPreferences&, const TranslationRule&);
+bool RemoveTranslationRule(TranslationPreferences&, const TranslationRule&);
 }

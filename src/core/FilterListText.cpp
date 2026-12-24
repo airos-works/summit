@@ -22,6 +22,20 @@ std::string Bare(std::string url)
 }
 }
 
+const std::array<HidingSwitch, 4>& HidingSwitches()
+{
+    static constexpr std::array<HidingSwitch, 4> switches { {
+        { "cookie-notices", "Hide cookie notices", "Cookie notices are hidden, never answered: a site then treats you as not "
+            "having agreed. The shield button shows them again on a site." },
+        { "chat", "Hide chat widgets", "Support and sales chat bubbles." },
+        { "social", "Hide social media buttons and sign-in prompts", "Like and share buttons, embedded posts, and "
+            "“Sign in with Google” or Facebook prompts. Sign-in pages still work." },
+        { "notices", "Hide newsletter and open-in-app pop-ups", "Newsletter sign-up pop-ups, “Open in the app” banners and "
+            "requests to show notifications." },
+    } };
+    return switches;
+}
+
 std::string Count(size_t value)
 {
     auto text = std::to_string(value);
@@ -97,8 +111,9 @@ bool CanRemove(const ListState& state) { return state.list.category == Category:
 
 std::string StatusText(const ContentBlockerService::Status& status)
 {
-    if (!status.error.empty()) return status.error;
+    // What it does now before what went wrong: compiling many lists takes minutes.
     if (!status.activity.empty()) return status.activity;
+    if (!status.error.empty()) return status.error;
     if (status.level == contentblocker::Level::Off)
         return "Blocking is off in normal windows (Preferences › Privacy); private and Tor windows block at Standard.";
     if (status.active) return Count(status.networkRules + status.hidingRules) + " rules in use.";
@@ -112,6 +127,22 @@ std::string RegionalOfferText(const std::vector<contentblocker::FilterList>& lis
     for (size_t i = 0; i < lists.size(); ++i)
         titles += (!i ? "" : i + 1 == lists.size() ? " and " : ", ") + (lists[i].title.empty() ? lists[i].name : lists[i].title);
     return "Summit can also block ads on " + (language.empty() ? std::string("local") : language) + " sites with " + titles + ".";
+}
+
+std::string Summary(const std::vector<ListState>& lists)
+{
+    size_t on = 0, failed = 0;
+    int64_t updated = 0;
+    for (const auto& state : lists) {
+        if (!state.enabled) continue;
+        ++on;
+        failed += !state.error.empty();
+        if (state.source == "downloaded") updated = std::max(updated, state.updated);
+    }
+    auto text = std::to_string(on) + (on == 1 ? " list on" : " lists on");
+    if (on) text += updated ? ", updated " + When(updated) : ", as built into Summit";
+    if (failed) text += "; " + std::to_string(failed) + " failed to update (see Filter Lists…)";
+    return text + ".";
 }
 
 std::string ProblemsTitle(std::string_view text, size_t problems)

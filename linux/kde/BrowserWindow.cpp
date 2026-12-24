@@ -2148,15 +2148,8 @@ void BrowserWindow::buildMenus()
             });
         }
         tiling->addSeparator();
-        auto step = [this](int direction) {
-            auto* tab = selectedTab();
-            const auto* tiled = tab ? m_model->tilingOf(*tab) : nullptr;
-            if (tiled)
-                if (auto* next = m_model->find(static_cast<uint64_t>(summit::NextTile(*tiled, static_cast<int64_t>(tab->id()), direction))))
-                    m_model->select(*next);
-        };
-        add(tiling, QStringLiteral("&Next Tile"), { QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_BracketRight) }, [step] { step(1); });
-        add(tiling, QStringLiteral("P&revious Tile"), { QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_BracketLeft) }, [step] { step(-1); });
+        add(tiling, QStringLiteral("&Next Tile"), { QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_BracketRight) }, [this] { m_model->stepTile(1); });
+        add(tiling, QStringLiteral("P&revious Tile"), { QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_BracketLeft) }, [this] { m_model->stepTile(-1); });
         add(tiling, QStringLiteral("&Follower Mode"), {}, [this] {
             // Links clicked in this tile load in the next one; again: off.
             auto* tab = selectedTab();
@@ -3678,7 +3671,7 @@ std::string BrowserWindow::updateSuggestions(const QString& text, bool complete)
                 addItem(qt(found.title), qt(summit::ShortAddress(found.url)), qt(found.url), "document-new", at++);
             } else {
                 const auto* command = summit::commands::Find(found.command);
-                const bool settings = command && summit::commands::IsSettings(*command);
+                const bool settings = command && summit::commands::OpensPreferences(*command);
                 auto* item = addItem(qt(found.title), settings ? QStringLiteral("Preferences") : qt(found.label), trimmed,
                     settings ? "configure" : "system-run", found.preferred ? calculated : at);
                 ++at;
@@ -3811,7 +3804,7 @@ QAction* BrowserWindow::commandAction(std::string_view id) const
         {"next-tab", "Next Tab"}, {"previous-tab", "Previous Tab"}, {"rename-tab", "Rename Tab"}, {"tab-icon", "Change Tab Icon"},
         {"tidy-tabs", "Tidy Tabs"}, {"add-search-engine", "Add Search Engine"},
         {"device-tabs", "Tabs from Other Devices"}, {"import-browser", "Import from Another Browser"},
-        {"new-live-folder", "New Live Folder"},
+        {"new-live-folder", "New Live Folder"}, {"next-pane", "Next Tile"}, {"previous-pane", "Previous Tile"},
     };
     // Whose texts say what they undo.
     if (id == "undo-tabs") return m_undoTabs;

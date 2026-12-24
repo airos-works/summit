@@ -22,6 +22,7 @@ void BrowserWindow::installLinkCommands()
             if (m_model)
                 run();
         });
+        addAction(action); // Its keys work (Preferences › Shortcuts).
         m_commands[id] = action;
         return action;
     };
@@ -29,6 +30,12 @@ void BrowserWindow::installLinkCommands()
         if (auto* tab = selectedTab(); tab && Browser::shared().canBeSmall(*tab))
             Browser::shared().moveToSmallWindow(*tab);
     });
+    add("duplicate-tab", QStringLiteral("Duplicate Tab"), [this] {
+        if (auto* tab = selectedTab(); tab && !tab->url().empty())
+            m_model->newTab(tab->url(), true, tab, 0, tab->container());
+    });
+    add("split-view", QStringLiteral("Split View"), [this] { tileWithMessage(m_model->toggleSplit()); });
+    add("media-controls", QStringLiteral("Media Controls"), [this] { showMediaControls(); });
     add("scroll-top", QStringLiteral("Scroll to Top"), [this] {
         if (auto* tab = selectedTab())
             Browser::shared().scrollToEnd(*tab, false);
