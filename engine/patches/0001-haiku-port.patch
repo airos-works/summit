@@ -345969,10 +345969,10 @@ index 0000000000000000000000000000000000000000..61f6a53ab224c2c6f9ab2839044c843b
 +} // namespace WebKit
 diff --git a/Source/WebKit/WebProcess/WebPage/summit/WebPagePictureInPictureSummitWPE.cpp b/Source/WebKit/WebProcess/WebPage/summit/WebPagePictureInPictureSummitWPE.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..af8ebbe46faf6626aedb2aaffcf7f802d4929631
+index 0000000000000000000000000000000000000000..2c4c34c4696fcd35ffb03b8253c551e729f41aa6
 --- /dev/null
 +++ b/Source/WebKit/WebProcess/WebPage/summit/WebPagePictureInPictureSummitWPE.cpp
-@@ -0,0 +1,287 @@
+@@ -0,0 +1,313 @@
 +/*
 + * Copyright (C) 2026 air/OS contributors.
 + *
@@ -346012,11 +346012,13 @@ index 0000000000000000000000000000000000000000..af8ebbe46faf6626aedb2aaffcf7f802
 +#include <WebCore/HTMLVideoElementPictureInPicture.h>
 +#include <WebCore/LocalFrame.h>
 +#include <WebCore/LocalFrameInlines.h>
++#include <WebCore/MediaPlayer.h>
 +#include <WebCore/Page.h>
 +#include <WebCore/TimeRanges.h>
 +#include <WebCore/UserGestureIndicator.h>
 +#include <skia/core/SkCanvas.h>
 +#include <skia/core/SkSurface.h>
++#include <wtf/MonotonicTime.h>
 +#include <wtf/NeverDestroyed.h>
 +#include <wtf/RunLoop.h>
 +#include <wtf/WeakPtr.h>
@@ -346047,6 +346049,9 @@ index 0000000000000000000000000000000000000000..af8ebbe46faf6626aedb2aaffcf7f802
 +    // Frames sent whatever changed: after a seek the picture at the new time
 +    // can come a little after the time does, also while paused.
 +    uint32_t forcedTicks { 0 };
++    unsigned lastFrameCount { 0 };
++    // The window is minimized or covered: nothing is painted for it.
++    bool hidden { false };
 +};
 +
 +HashMap<uint64_t, std::unique_ptr<PictureInPictureSummit>>& pictureInPicturesSummit()
@@ -346084,6 +346089,8 @@ index 0000000000000000000000000000000000000000..af8ebbe46faf6626aedb2aaffcf7f802
 +        endPictureInPictureSummit(pageID, true);
 +        return;
 +    }
++    if (picture.hidden)
++        return;
 +    const double time = video->currentTime();
 +    const bool paused = video->paused();
 +    const double volume = video->volume();
@@ -346095,7 +346102,12 @@ index 0000000000000000000000000000000000000000..af8ebbe46faf6626aedb2aaffcf7f802
 +    const bool forced = picture.forcedTicks || seekEnded;
 +    if (picture.forcedTicks)
 +        --picture.forcedTicks;
-+    const bool same = time == picture.lastTime && paused == picture.lastPaused && volume == picture.lastVolume && muted == picture.lastMuted;
++    // A live picture (a call, a camera, a canvas) has new frames without a new
++    // time, and so has a video that starts again where the server cannot seek:
++    // the player's count of them says when.
++    const unsigned frameCount = !paused && video->player() ? protect(video->player())->decodedFrameCount() : 0;
++    const bool same = time == picture.lastTime && paused == picture.lastPaused && volume == picture.lastVolume && muted == picture.lastMuted
++        && (!frameCount || frameCount == picture.lastFrameCount);
 +    // A paused picture that was sent stays; check once a second for a seek.
 +    if (same && !forced && ++picture.idleTicks < 30)
 +        return;
@@ -346122,6 +346134,7 @@ index 0000000000000000000000000000000000000000..af8ebbe46faf6626aedb2aaffcf7f802
 +    }
 +    page->send(Messages::WebPageProxy::PictureInPictureFrameSummit(width, height, WTF::move(pixels), paused, time, video->duration(), volume, muted));
 +    picture.lastTime = time;
++    picture.lastFrameCount = frameCount;
 +    picture.lastPaused = paused;
 +    picture.lastVolume = volume;
 +    picture.lastMuted = muted;
@@ -346171,10 +346184,17 @@ index 0000000000000000000000000000000000000000..af8ebbe46faf6626aedb2aaffcf7f802
 +    picture->page = *this;
 +    picture->video = *video;
 +    picture->size = size;
++    // At most 30 a second, and never more than half of this thread's time: a
++    // repeating timer is always due where a frame takes longer than that, and
++    // the page's own work, and the window's buttons, would wait until the end.
 +    picture->timer = std::make_unique<RunLoop::Timer>(RunLoop::mainSingleton(), "PictureInPictureSummit"_s, [pageID] {
++        const auto began = MonotonicTime::now();
 +        sendPictureInPictureFrameSummit(pageID);
++        const auto took = MonotonicTime::now() - began;
++        if (auto found = pictureInPicturesSummit().find(pageID); found != pictureInPicturesSummit().end())
++            found->value->timer->startOneShot(std::max(33_ms - took, took));
 +    });
-+    picture->timer->startRepeating(33_ms);
++    picture->timer->startOneShot(33_ms);
 +    pictureInPicturesSummit().set(pageID, WTF::move(picture));
 +    video->setShownInPictureInPictureSummit(true);
 +    forgetRequestedPictureInPictureSummit(*video);
@@ -346201,6 +346221,12 @@ index 0000000000000000000000000000000000000000..af8ebbe46faf6626aedb2aaffcf7f802
 +    RefPtr video = found->value->video.get();
 +    if (!video)
 +        return;
++    // The window's own state, not the person's wish for the video.
++    if (command == "hidden"_s || command == "shown"_s) {
++        found->value->hidden = command == "hidden"_s;
++        found->value->forcedTicks = found->value->hidden ? 0 : 15;
++        return;
++    }
 +    // The window's buttons are the user's own action.
 +    UserGestureIndicator gesture(IsProcessingUserGesture::Yes, protect(video->document()).ptr());
 +    // The argument of "name:<number>": a finite number, else nothing.
