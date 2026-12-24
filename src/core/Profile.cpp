@@ -169,19 +169,42 @@ static json EncodePage(const PageRecord& page)
     if (page.bar) item["bar"] = true;
     return item;
 }
-static json Encode(const std::vector<PageRecord>& pages)
+// A tab that is open or was closed: without the user name and password of its address. The site asks again when the
+// tab comes back.
+static json EncodeTab(const PageRecord& tab)
+{
+    auto item = EncodePage(tab);
+    if (tab.url.find('@') != std::string::npos) item["url"] = WithoutUserInfo(item["url"].get_ref<const std::string&>());
+    return item;
+}
+static json Encode(const std::vector<PageRecord>& pages, json (*encode)(const PageRecord&) = EncodePage)
 {
     json result = json::array();
-    for (const auto& page : pages) result.push_back(EncodePage(page));
+    for (const auto& page : pages) result.push_back(encode(page));
     return result;
 }
 // Tabs (#627): each with its back/forward list ("sessionState", base64),
 // within kMaxTabSessionState a tab and budget for the profile file's tabs
 // together; a tab beyond either keeps its address only.
+// Whether an address in an engine's session state has a user name or a password (https://name:password@host/). The
+// state is the engine's own format, with each address as it is.
+static bool StateHasUserInfo(std::string_view state)
+{
+    constexpr std::string_view ends("/?#\"'<> \0", 9);
+    for (size_t at = 0; (at = state.find("://", at)) != std::string_view::npos;) {
+        at += 3;
+        const auto host = state.substr(at, state.substr(at, 1024).find_first_of(ends));
+        if (host.size() < 1024 && host.find('@') != std::string_view::npos) return true;
+    }
+    return false;
+}
+
 static bool KeepTabState(const PageRecord& tab, size_t& budget)
 {
     const size_t size = tab.sessionState.size();
     if (!size || size > kMaxTabSessionState || size > budget || SyncAuthorizationURL(tab.url)) return false;
+    // A tab whose list names a password comes back with its page only.
+    if (StateHasUserInfo(tab.sessionState)) return false;
     budget -= size;
     return true;
 }
@@ -280,7 +303,7 @@ static json EncodeTabs(const std::vector<PageRecord>& tabs, size_t& budget)
             result.push_back({{"url", "summit:home"}, {"title", ""}});
             continue;
         }
-        auto item = EncodePage(tab);
+        auto item = EncodeTab(tab);
         if (KeepTabState(tab, budget)) item["sessionState"] = Base64(tab.sessionState);
         if (!tab.tabName.empty()) item["name"] = tab.tabName;
         if (!tab.tabIcon.empty()) item["icon"] = tab.tabIcon;
@@ -2349,7 +2372,7 @@ std::string Profile::Serialize(uint64_t count) const
         // The legacy fields need no copy of the window's back/forward lists.
         const WindowSession empty;
         const auto& first = windows.empty() ? empty : windows.front();
-        data = json{{"version", 1}, {"tabs", Encode(first.tabs)}, {"selected", first.selected},
+        data = json{{"version", 1}, {"tabs", Encode(first.tabs, EncodeTab)}, {"selected", first.selected},
             {"windows", std::move(sessions)}, {"closedSessions", std::move(closed)}, {"lastClosedSessionID", lastClosedSessionID},
             {"bookmarks", Encode(bookmarks.Pages())},
             {"bookmarkTree", {{"bar", EncodeBookmarks(bookmarks.Bar().children)}, {"other", EncodeBookmarks(bookmarks.Other().children)},
@@ -2400,7 +2423,7 @@ std::string Profile::Serialize(uint64_t count) const
             {"blockNotificationRequests", blockNotificationRequests}, {"mutedSites", mutedSites},
             {"linkRouting", routing::ToJson(linkRouting)}, {"liveFolders", live::ToJson(liveFolders)},
             {"sentTabs", {{"waiting", sentTabs}, {"done", doneSentTabs}}}, {"mouse", mouse::ToJson(mouse)}, {"memorySaver", memorySaver},
-            {"recentlyCleaned", Encode(recentlyCleaned)},
+            {"recentlyCleaned", Encode(recentlyCleaned, EncodeTab)},
             {"backgroundNotifications", backgroundNotifications},
             {"savePasswords", savePasswords}, {"suggestPasswords", suggestPasswords}, {"passwordNever", passwordNever}, {"spellChecking", spellChecking},
             {"preventCrossSiteTracking", preventCrossSiteTracking}, {"crossSiteCookieSites", crossSiteCookieSites},

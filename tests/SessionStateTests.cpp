@@ -162,6 +162,30 @@ int main()
         MoveSessionAddress(state, from, to);
         CHECK(state == once);
     }
+    {
+        // No user name and password of an address in the file (#800).
+        Profile profile;
+        WindowSession window;
+        PageRecord signedIn { "https://name:secret@example.test/a?b=1", "A" };
+        signedIn.sessionState = "state" + std::string(1, '\0') + signedIn.url + std::string(1, '\0') + "more";
+        PageRecord later { "https://example.test/later", "B" };
+        later.sessionState = "state" + std::string(1, '\0') + "https://name:secret@example.test/a" + std::string(1, '\0') + later.url;
+        PageRecord plain { "https://example.test/@name/x@y", "C" };
+        plain.sessionState = "state https://example.test/@name/x@y http://[::1]:80/a@b";
+        window.tabs = { signedIn, later, plain };
+        profile.windows = { window };
+        profile.RecordClosedSession({ signedIn }, false, 0);
+        const auto text = profile.Serialize();
+        CHECK(text.find("secret") == std::string::npos);
+        auto loaded = Profile::FromJSON(nlohmann::json::parse(text), error);
+        CHECK(error.empty() && loaded.windows.size() == 1 && loaded.windows[0].tabs.size() == 3);
+        CHECK(loaded.windows[0].tabs[0].url == "https://example.test/a?b=1" && loaded.windows[0].tabs[0].sessionState.empty());
+        CHECK(loaded.windows[0].tabs[1].url == later.url && loaded.windows[0].tabs[1].sessionState.empty());
+        CHECK(loaded.windows[0].tabs[2].url == plain.url && loaded.windows[0].tabs[2].sessionState == plain.sessionState);
+        CHECK(loaded.closedSessions.size() == 1 && loaded.closedSessions[0].tabs[0].url == "https://example.test/a?b=1");
+        // The open tab keeps it.
+        CHECK(profile.windows[0].tabs[0].url == signedIn.url);
+    }
     std::filesystem::remove_all(directory);
     std::cout << checks << " checks, " << failures << " failures\n";
     return failures ? 1 : 0;
