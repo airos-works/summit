@@ -73,7 +73,7 @@ internal fun HistoryButton(browser: Browser, tab: Tab?, forward: Boolean) {
       }
       .combinedClickable(enabled = enabled, role = Role.Button, onLongClickLabel = if (forward) "List of later pages" else "List of earlier pages",
         onLongClick = ::list) {
-        if (forward) tab?.page?.goForward() else tab?.let(browser::goBack)
+        if (forward) tab?.let { PageHistory.step(it, forward = true) } else tab?.let(browser::goBack)
       }, contentAlignment = Alignment.Center) {
       Icon(if (forward) SummitIcons.Forward else SummitIcons.Back, if (forward) "Forward" else "Back", Modifier.size(22.dp),
         tint = LocalContentColor.current.let { if (enabled) it else it.copy(alpha = 0.38f) })

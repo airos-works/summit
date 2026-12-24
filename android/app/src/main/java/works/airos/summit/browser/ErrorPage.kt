@@ -1,11 +1,17 @@
 package works.airos.summit.browser
 
 import android.text.Html
+import org.wpewebkit.wpeview.WebPage
 
 /** The page a tab shows when its page cannot load; the words come from the shared core. */
 object ErrorPage {
-  /** action: a button's words and the link it follows (instead of Try Again); a link, so it works where scripts are blocked. again: false for no button. */
-  fun html(title: String, explanation: String, action: Pair<String, String>? = null, again: Boolean = true): String {
+  /** action: a button's words and what it is for (instead of Try Again); a link, so it works where scripts are blocked. again: false for no button. */
+  internal fun show(tab: Tab, page: WebPage, address: String, title: String, explanation: String, action: Pair<String, String>? = null,
+    again: Boolean = true) = OwnPages.show(tab, page, address) { token ->
+    html(title, explanation, (action ?: ("Try Again" to OwnPages.RELOAD).takeIf { again })?.let { (words, link) -> words to "$link?token=$token" })
+  }
+
+  private fun html(title: String, explanation: String, action: Pair<String, String>?): String {
     val t = Html.escapeHtml(title)
     val e = Html.escapeHtml(explanation)
     return """<!doctype html><html><head><meta charset="utf-8">
@@ -16,9 +22,8 @@ body{font:16px/1.5 system-ui,sans-serif;margin:0;padding:15vh 24px;max-width:36e
 h1{font-size:22px;font-weight:600;margin:0 0 12px}
 p{color:#666;overflow-wrap:anywhere}
 @media (prefers-color-scheme:dark){p{color:#aaa}}
-button,a.button{display:inline-block;font:inherit;padding:10px 20px;border-radius:20px;border:0;background:#2f6fb5;color:#fff;margin-top:12px;text-decoration:none}
+a.button{display:inline-block;font:inherit;padding:10px 20px;border-radius:20px;border:0;background:#2f6fb5;color:#fff;margin-top:12px;text-decoration:none}
 </style></head><body><h1>$t</h1><p>$e</p>
-${if (action == null && !again) "" else if (action == null) "<button onclick=\"location.reload()\">Try Again</button>"
-  else "<a class=\"button\" href=\"${Html.escapeHtml(action.second)}\">${Html.escapeHtml(action.first)}</a>"}</body></html>"""
+${if (action == null) "" else "<a class=\"button\" href=\"${Html.escapeHtml(action.second)}\">${Html.escapeHtml(action.first)}</a>"}</body></html>"""
   }
 }

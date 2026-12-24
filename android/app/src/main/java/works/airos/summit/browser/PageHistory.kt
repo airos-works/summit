@@ -1,6 +1,7 @@
 package works.airos.summit.browser
 
 import org.json.JSONArray
+import org.wpewebkit.wpeview.WebPage
 
 internal object PageHistoryNative {
   @JvmStatic external fun pages(view: Long, forward: Boolean): String
@@ -13,13 +14,27 @@ object PageHistory {
   class Entry(val title: String, val url: String, val offset: Int)
 
   /** The nearest first. */
-  fun pages(browser: Browser, tab: Tab, forward: Boolean): List<Entry> {
-    if (tab.private && browser.privateLocked) return emptyList()
+  fun pages(browser: Browser, tab: Tab, forward: Boolean): List<Entry> =
+    if (tab.private && browser.privateLocked) emptyList() else list(tab, forward)
+
+  private fun list(tab: Tab, forward: Boolean): List<Entry> {
     val pages = JSONArray(PageHistoryNative.pages(tab.page?.engineHandle ?: return emptyList(), forward))
-    return (0 until pages.length()).map { i ->
+    val entries = (0 until pages.length()).map { i ->
       val page = pages.getJSONObject(i)
       Entry(page.optString("title"), page.optString("url"), if (forward) i + 1 else -i - 1)
     }
+    // The engine counts each try to load a page that fails as one more page.
+    return if (OwnPages.shown(tab)) entries.dropWhile { it.url == tab.url } else entries
+  }
+
+  /** Whether the tab has a page before (or after) the one shown. */
+  fun has(tab: Tab, page: WebPage, forward: Boolean) =
+    (if (forward) page.canGoForward() else page.canGoBack()) && (!OwnPages.shown(tab) || list(tab, forward).isNotEmpty())
+
+  fun step(tab: Tab, forward: Boolean) {
+    val page = tab.page ?: return
+    if (OwnPages.shown(tab)) list(tab, forward).firstOrNull()?.let { go(tab, it) }
+    else if (forward) page.goForward() else page.goBack()
   }
 
   fun go(tab: Tab, entry: Entry) = PageHistoryNative.go(tab.page?.engineHandle ?: 0, entry.offset)

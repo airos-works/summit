@@ -173,15 +173,6 @@ SUMMIT_TOR_JNI(jstring, page)(JNIEnv* env, jclass, jstring state, jstring token)
     return ToJava(env, summit::tor::RenderTorPage(page));
 }
 
-// A link of the page ("summit-tor:retry?token=…"): {"action", "token"}, or "".
-SUMMIT_TOR_JNI(jstring, pageLink)(JNIEnv* env, jclass, jstring url)
-{
-    auto link = summit::tor::ParseTorPageLink(ToString(env, url));
-    if (!link)
-        return ToJava(env, "");
-    return ToJava(env, nlohmann::json { { "action", link->action }, { "token", link->token } }.dump());
-}
-
 SUMMIT_TOR_JNI(jboolean, isOnionHost)(JNIEnv* env, jclass, jstring host)
 {
     return summit::tor::IsOnionHost(ToString(env, host));

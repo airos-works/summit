@@ -139,6 +139,12 @@ class Tab(val id: Long, val private: Boolean, url: String, title: String = "", v
   internal var offline = false
   /** The error page's own load (loadAlternateHtml) has yet to start. */
   var errorPageComing = false
+  /** What the buttons of Summit's own page in the tab are known by (OwnPages), or "". */
+  internal var ownPageToken = ""
+  /** The address in whose place it is. */
+  internal var ownPageAddress = ""
+  /** It is not there yet. */
+  internal var ownPageComing = false
   /** HTTPS-Only (#529): the https address it sent the tab to instead of an http one, until that loads or fails. */
   var httpsOnlyUrl = ""
   /** The http address the HTTPS-Only page shown in the tab offers. */

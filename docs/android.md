@@ -881,7 +881,9 @@ profile format matches the compiler's.
   `enable-javascript`, set as each navigation is decided and on back,
   forward and reload), as Linux. It raises protection, so private tabs keep
   it. Extension pages keep their scripts. Error pages use links, not
-  scripts, so they work on such sites.
+  scripts, so they work on such sites. Summit's own pages in a tab have an
+  address of their own under the site's (`browser/OwnPages.kt`); their buttons
+  count only on the page that is shown.
 - **The shield's site switches** (normal tabs): Fingerprinting protection,
   Remove tracking parameters from links, Block scripts, Only HTTPS, Stay
   signed in, and Forget This Site…; each applies as the page loads again.

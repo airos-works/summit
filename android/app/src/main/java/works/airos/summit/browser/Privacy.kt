@@ -119,7 +119,6 @@ class Privacy private constructor(private val appContext: Context, private val b
   }
   private var started = false
   /** The token of HTTPS-Only's page: its link acts only for the page Summit made. */
-  private val httpsPageToken = java.util.UUID.randomUUID().toString().replace("-", "")
 
   /** Once, after the profile is open and before pages load: link rules, bounce records, an unfinished quit clearing. */
   private fun start() {
@@ -492,9 +491,7 @@ class Privacy private constructor(private val appContext: Context, private val b
    */
   fun pageNavigation(tab: Tab, page: org.wpewebkit.wpeview.WebPage, url: String, method: String, mainFrame: Boolean,
     gesture: Boolean, redirect: Boolean): Boolean {
-    if (httpsPageAction(tab, url)) return true
     val offTheRecord = OffTheRecord.get(browser, appContext)
-    if (mainFrame && offTheRecord.pageAction(tab, page, url)) return true
     if (!mainFrame || !url.startsWith("http")) return false
     // A site on the Request-OTR list asks first (#345).
     if (offTheRecord.intercept(tab, page, url)) return true
@@ -629,23 +626,20 @@ class Privacy private constructor(private val appContext: Context, private val b
     val http = "http://" + url.removePrefix("https://")
     val text = JSONObject(PrivacyNative.describeHttpsOnly(http))
     tab.httpsOnlyHttpUrl = http
-    tab.page?.loadAlternateHtml(ErrorPage.html(text.optString("title"), text.optString("explanation"),
-      "Continue to the http Page" to "summit-https:continue?token=$httpsPageToken"), url, url)
+    tab.page?.let {
+      ErrorPage.show(tab, it, url, text.optString("title"), text.optString("explanation"), "Continue to the http Page" to "summit-https:continue")
+    }
     tab.loading = false
     return true
   }
 
-  /** The HTTPS-Only page's link: true when it was this one's (the http page then loads, until Summit closes). */
-  fun httpsPageAction(tab: Tab, url: String): Boolean {
-    if (!url.startsWith("summit-https:")) return false
-    val http = tab.httpsOnlyHttpUrl
-    if (url == "summit-https:continue?token=$httpsPageToken" && http.isNotEmpty()) {
-      tab.httpsOnlyHttpUrl = ""
-      PrivacyNative.allowHttp(http)
-      // After this navigation is turned down: a load started inside its decision was cancelled with it.
-      handler.post { tab.page?.loadUrl(http) }
-    }
-    return true
+  /** The HTTPS-Only page's button: the http page loads, until Summit closes. */
+  fun httpsPageAction(tab: Tab) {
+    val http = tab.httpsOnlyHttpUrl.ifEmpty { return }
+    tab.httpsOnlyHttpUrl = ""
+    PrivacyNative.allowHttp(http)
+    // After this navigation is turned down: a load started inside its decision was cancelled with it.
+    handler.post { tab.page?.loadUrl(http) }
   }
 
   /** Block scripts (the site's shield): whether url's site runs no JavaScript. */

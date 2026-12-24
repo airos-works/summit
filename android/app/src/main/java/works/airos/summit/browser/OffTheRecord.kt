@@ -34,9 +34,7 @@ class OffTheRecord private constructor(private val appContext: Context, private 
   }
 
   private val handler = Handler(Looper.getMainLooper())
-  private class Question(val target: String, val site: String) {
-    val token = java.util.UUID.randomUUID().toString().replace("-", "")
-  }
+  private class Question(val target: String, val site: String)
 
   private val declined = HashSet<String>()
   private val pending = HashMap<Long, Question>()
@@ -73,7 +71,7 @@ class OffTheRecord private constructor(private val appContext: Context, private 
     // or a closed tab can already have superseded this question by then.
     handler.post {
       if (pending[tab.id] === request && (page == null || page === tab.page))
-        tab.page?.loadAlternateHtml(question(request), QUESTION_URL, null)
+        tab.page?.let { show(tab, it, request) }
     }
     return true
   }
@@ -95,16 +93,16 @@ class OffTheRecord private constructor(private val appContext: Context, private 
 
   fun restoreQuestion(tab: Tab, page: WebPage): Boolean {
     val request = pending[tab.id] ?: return false
-    page.loadAlternateHtml(question(request), QUESTION_URL, null)
+    show(tab, page, request)
     return true
   }
 
-  /** Only a link in this tab's current prompt can settle it. */
-  fun pageAction(tab: Tab, page: WebPage, url: String): Boolean {
-    if (!url.startsWith("summit-otr:")) return false
-    val request = pending[tab.id] ?: return true
-    val normal = url == "summit-otr:normal?token=${request.token}"
-    if (!normal && url != "summit-otr:private?token=${request.token}") return true
+  private fun show(tab: Tab, page: WebPage, request: Question) = OwnPages.show(tab, page, QUESTION_URL) { question(request, it) }
+
+  /** A button of the question (OwnPages). */
+  internal fun pageAction(tab: Tab, page: WebPage, button: String) {
+    val request = pending[tab.id] ?: return
+    val normal = button == "summit-otr:normal"
     handler.post {
       if (tab.page !== page || tab.url != QUESTION_URL || pending[tab.id] !== request) return@post
       if (normal) {
@@ -113,11 +111,9 @@ class OffTheRecord private constructor(private val appContext: Context, private 
         browser.navigateResolved(tab, request.target)
       } else browser.visitOffTheRecord(tab, request.target)
     }
-    return true
   }
 
-  private fun question(request: Question): String {
-    val token = request.token
+  private fun question(request: Question, token: String): String {
     val s = Html.escapeHtml(request.site)
     return """<!doctype html><html><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>Visit Off the Record?</title>

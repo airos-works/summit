@@ -1110,7 +1110,7 @@ class Browser private constructor(private val appContext: Context) {
   fun canGoBack(tab: Tab) = tab.canGoBack || tab.readerActive
 
   fun goBack(tab: Tab) {
-    if (tab.readerActive) reader.leave(tab) else if (tab.canGoBack) tab.page?.goBack()
+    if (tab.readerActive) reader.leave(tab) else if (tab.canGoBack) PageHistory.step(tab, forward = false)
   }
 
   /** The visit owns its network session independently of the private tab group. */
@@ -1180,6 +1180,7 @@ class Browser private constructor(private val appContext: Context) {
   /** Loads the page anew, or the address the person asked for while no page of it shows yet (#812, #821). */
   fun reload(tab: Tab) {
     if (tab in waiting) return
+    if (tab.page?.let { offTheRecord.restoreQuestion(tab, it) } == true) return
     val asked = if (tab.loading && tab.url != tab.committedUrl) tab.url else ""
     if (AddressNative.reloadLoads(asked, !tab.hasPage, tab.url)) navigateResolved(tab, tab.url) else tab.page?.reload()
   }
@@ -1380,10 +1381,9 @@ class Browser private constructor(private val appContext: Context) {
     if (!tab.url.startsWith("http")) return
     tab.failedLoad = tab.url
     tab.errorPageComing = true
-    page.loadAlternateHtml(ErrorPage.html("Clearing is not done yet",
+    ErrorPage.show(tab, page, tab.url, "Clearing is not done yet",
       "You chose to clear cookies and website data when Summit quits. Summit does that now, before a site can see them, " +
-        "and this page opens when it is done. If that takes long, quit Summit and start it again, or open the page in a private tab.", again = false),
-      tab.url, tab.url)
+        "and this page opens when it is done. If that takes long, quit Summit and start it again, or open the page in a private tab.", again = false)
     tab.loading = false
   }
 
@@ -1540,8 +1540,8 @@ class Browser private constructor(private val appContext: Context) {
         val url = request.url.toString()
         // Whatever asks for it: a site would get the cookies that are to go (#819).
         if (tab in waiting && url.startsWith("http")) return true
-        if (url.startsWith("summit-tor:") || url.startsWith("summit-onion:")) {
-          torPageAction(tab, url)
+        if (OwnPages.isButton(url)) {
+          OwnPages.pressed(tab, page, url, request.isForMainFrame)?.let { ownPageAction(tab, page, it) }
           return true
         }
         if (externalLinks.handsOn(tab, url, request.isForMainFrame, request.hasGesture())) return true
@@ -1557,7 +1557,10 @@ class Browser private constructor(private val appContext: Context) {
       override fun doUpdateVisitedHistory(page: WebPage, url: String, isReload: Boolean) {
         tab.awaitingResponse = false
         // Not for a navigation within the page.
-        if (tab.arriving.isNotEmpty()) signIns.arrived(tab)
+        if (tab.arriving.isNotEmpty()) {
+          signIns.arrived(tab)
+          OwnPages.committed(tab, url)
+        }
         tab.postPage = tab.postPending
         tab.postPending = false
         if (!tab.private && !offTheRecord.asking(tab)) tab.lastCommittedUrl = url
@@ -1581,8 +1584,8 @@ class Browser private constructor(private val appContext: Context) {
           pictureInPicture.pageGone(tab)
         }
         if (!tab.private && AddressNative.committed(tab.id, url, tab.title)) SummitCore.save()
-        tab.canGoBack = page.canGoBack()
-        tab.canGoForward = page.canGoForward()
+        tab.canGoBack = PageHistory.has(tab, page, forward = false)
+        tab.canGoForward = PageHistory.has(tab, page, forward = true)
         sessionChanged(tab)
       }
 
@@ -1668,8 +1671,8 @@ class Browser private constructor(private val appContext: Context) {
         if (tab.connection == null && tab.arriving.isEmpty() && !tab.appLoad) tab.connection = Connection.parse(page.getTLSInfo())
         // The card names the extension from the store page's title.
         if (!tab.loading) extensions.updateStoreOffer(tab)
-        tab.canGoBack = page.canGoBack()
-        tab.canGoForward = page.canGoForward()
+        tab.canGoBack = PageHistory.has(tab, page, forward = false)
+        tab.canGoForward = PageHistory.has(tab, page, forward = true)
       }
 
       override fun onFaviconChanged(page: WebPage) {
@@ -1733,9 +1736,9 @@ class Browser private constructor(private val appContext: Context) {
       val text = JSONObject(SummitCore.describeLoadFailure("onion", url, error.description))
       val explanation = text.optString("explanation").replace("private windows with Tor", "Tor tabs")
         .replace("other windows", "other tabs")
-      val action = if (torAvailable) "Open in a Tor Tab" to "summit-onion:open?token=$torPageToken" else null
+      val action = if (torAvailable) "Open in a Tor Tab" to "summit-onion:open" else null
       tab.blockedOnion = url
-      page.loadAlternateHtml(ErrorPage.html(text.optString("title"), explanation, action), url, url)
+      ErrorPage.show(tab, page, url, text.optString("title"), explanation, action)
       tab.loading = false
       return
     }
@@ -1752,7 +1755,7 @@ class Browser private constructor(private val appContext: Context) {
       }
     }
     val text = JSONObject(SummitCore.describeLoadFailure(kind, url, error.description))
-    page.loadAlternateHtml(ErrorPage.html(text.optString("title"), text.optString("explanation")), url, url)
+    ErrorPage.show(tab, page, url, text.optString("title"), text.optString("explanation"))
     tab.loading = false
     // A form is not sent again by itself.
     tab.offline = kind == "offline" && !tab.postPending
@@ -1896,7 +1899,6 @@ class Browser private constructor(private val appContext: Context) {
   var torState by mutableStateOf(TorState())
     private set
   /** The tokens of the Tor and onion pages' buttons: only Summit's pages know them. */
-  private val torPageToken by lazy { TorNative.newSecret() }
   /** The Tor session's isolation secret and each host's "New Tor Connection for This Site" count. */
   private var torSecret = ""
   private val torGenerations = mutableMapOf<String, Int>()
@@ -2012,26 +2014,27 @@ class Browser private constructor(private val appContext: Context) {
   /** The Tor page in a Tor tab: what tor does, its search once it is connected. */
   private fun showTorPage(tab: Tab) {
     val page = tab.page ?: return
-    val html = TorNative.page(torState.json(), torPageToken)
     tab.url = TOR_PAGE
     tab.title = "Tor Tab"
-    page.loadAlternateHtml(html, TOR_PAGE, TOR_PAGE)
+    OwnPages.show(tab, page, TOR_PAGE) { TorNative.page(torState.json(), it) }
   }
 
-  /** A button of the Tor page (Try Again, Tor Settings) or of the onion error page (Open in a Tor Tab). */
-  private fun torPageAction(tab: Tab, url: String) {
-    if (url.startsWith("summit-onion:")) {
-      if (url != "summit-onion:open?token=$torPageToken") return
-      val onion = tab.blockedOnion.ifEmpty { return }
-      newTorTab(onion, after = tab)
-      return
-    }
-    val link = TorNative.pageLink(url).ifEmpty { return }
-    val parsed = JSONObject(link)
-    if (parsed.optString("token") != torPageToken) return
-    when (parsed.optString("action")) {
-      "retry" -> restartTor()
-      "settings" -> showTorSettings?.invoke()
+  /** A button of a page of Summit's own. Those that leave the page count once. */
+  private fun ownPageAction(tab: Tab, page: WebPage, button: String) {
+    when (button) {
+      // After this navigation is turned down: a load started inside its decision was cancelled with it.
+      OwnPages.RELOAD -> handler.post { if (tab.page === page) reload(tab) }
+      "summit-onion:open" -> tab.blockedOnion.takeIf { it.isNotEmpty() }?.let { newTorTab(it, after = tab) }
+      "summit-tor:retry" -> restartTor()
+      "summit-tor:settings" -> showTorSettings?.invoke()
+      "summit-https:continue" -> {
+        OwnPages.used(tab)
+        privacy.httpsPageAction(tab)
+      }
+      "summit-otr:private", "summit-otr:normal" -> {
+        OwnPages.used(tab)
+        offTheRecord.pageAction(tab, page, button)
+      }
     }
   }
 

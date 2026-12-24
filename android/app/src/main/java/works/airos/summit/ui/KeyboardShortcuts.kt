@@ -3,6 +3,7 @@ package works.airos.summit.ui
 import android.view.KeyEvent
 import android.view.KeyboardShortcutGroup
 import android.view.KeyboardShortcutInfo
+import works.airos.summit.browser.PageHistory
 import works.airos.summit.browser.Browser
 
 /**
@@ -44,7 +45,7 @@ object KeyboardShortcuts {
     add(Shortcut("Reload", KeyEvent.KEYCODE_F5, 0) { b -> b.selected?.let(b::reload) })
     add(Shortcut("Reload without the cache", KeyEvent.KEYCODE_R, CTRL or SHIFT) { b -> b.selected?.page?.reloadBypassingCache() })
     add(Shortcut("Back", KeyEvent.KEYCODE_DPAD_LEFT, ALT) { b -> b.selected?.let(b::goBack) })
-    add(Shortcut("Forward", KeyEvent.KEYCODE_DPAD_RIGHT, ALT) { b -> b.selected?.page?.takeIf { b.selected?.canGoForward == true }?.goForward() })
+    add(Shortcut("Forward", KeyEvent.KEYCODE_DPAD_RIGHT, ALT) { b -> b.selected?.takeIf { it.canGoForward }?.let { PageHistory.step(it, forward = true) } })
     // Tab stays within a page, so a key opens the buttons' lists (#829).
     add(Shortcut("List of earlier pages", KeyEvent.KEYCODE_DPAD_LEFT, ALT or SHIFT) { b -> b.showPageRequests++; b.pagesAsked = false })
     add(Shortcut("List of later pages", KeyEvent.KEYCODE_DPAD_RIGHT, ALT or SHIFT) { b -> b.showPageRequests++; b.pagesAsked = true })
