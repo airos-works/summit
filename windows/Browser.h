@@ -529,6 +529,7 @@ struct Window {
     // Scrolls the address, while nobody types in it, so that the end of the
     // site's name shows: it says whose site it is.
     void showSite();
+    std::wstring addressShown; // what the field shows of the page, not what is typed
     std::pair<std::wstring, int> siteShown;
     void focusAddress();
     // The focus goes back to the page and the field shows its address.

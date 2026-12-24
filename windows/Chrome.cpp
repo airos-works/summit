@@ -333,10 +333,17 @@ void Window::chrome()
     auto& record = tab()->record;
     auto title = label(*tab()) + (tor ? L"  —  Summit Private Browsing with Tor" : privateMode ? L"  —  Summit Private" : L"  —  Summit");
     if (windowText(hwnd) != title) SetWindowTextW(hwnd, title.c_str());
-    if (!editing) {
+    // With the focus in the field too, as long as nothing was typed: it is the
+    // address of the page below.
+    const auto now = windowText(address);
+    if (!editing || (now == addressShown && !palette->site.Active())) {
         const auto& shown = tab()->asked.empty() ? record.url : tab()->asked;
         auto value = shown == "summit:home" ? std::wstring() : wide(shown);
-        if (value != windowText(address)) fillAddress(value);
+        if (value != now) {
+            fillAddress(value);
+            if (editing) SendMessageW(address, EM_SETSEL, 0, -1);
+        }
+        addressShown = std::move(value);
         showSite();
     }
     InvalidateRect(hwnd, &tabRow, FALSE);
