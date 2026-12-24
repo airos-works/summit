@@ -776,7 +776,7 @@ void Window::command(unsigned id)
         if (pageCommand(id)) break;
         if (id >= NoticeButton && id - NoticeButton < noticeButtons.size()) {
             const auto chosen = noticeButtons[id - NoticeButton].second;
-            if (httpCommand(chosen) || warningCommand(chosen)) break;
+            if (httpCommand(chosen) || warningCommand(chosen) || app.safeCommand(chosen)) break;
             if (!tor && app.scriptNotice()) app.scriptCommand(*this, chosen);
             else if (app.captures && app.captures->notice(*tab())) app.captures->command(*tab(), chosen);
             else if (app.translation && app.translation->notice(*tab())) app.translation->command(*tab(), chosen);
@@ -1307,7 +1307,8 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
             url = externalURL({ static_cast<const wchar_t*>(data->lpData), data->cbData / sizeof(wchar_t) });
             if (url.empty() && data->dwData == ULONG_PTR(Launch::Ordinary)) return FALSE;
         }
-        if (data->dwData != ULONG_PTR(Launch::Ordinary)) return app.openAsked(data->dwData == ULONG_PTR(Launch::PrivateWindow), url) != nullptr;
+        if (const bool alone = data->dwData == ULONG_PTR(Launch::PrivateWindow); data->dwData != ULONG_PTR(Launch::Ordinary))
+            return app.openAsked(alone, url) || (alone && app.unlockFirst());
         if (!url.empty() && app.routeOutside(url)) return TRUE;
         const auto before = app.windows.size();
         auto* target = privateMode || compact ? app.outsideWindow() : this;

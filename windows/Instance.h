@@ -21,18 +21,20 @@ enum class Launch : ULONG_PTR { Ordinary = 1, NewWindow = 2, PrivateWindow = 3 }
 struct LaunchRequest {
     Launch kind = Launch::Ordinary;
     const wchar_t* address = L"";
+    bool safe = false; // --safe-mode; a running Summit takes no notice of it
 };
 
 inline LaunchRequest launchRequest(int count, wchar_t** arguments)
 {
     LaunchRequest request;
     for (int i = 1; i < count; ++i) {
-        if (!lstrcmpW(arguments[i], L"--private-window")) request.kind = Launch::PrivateWindow;
+        if (!lstrcmpW(arguments[i], L"--safe-mode")) request.safe = true;
+        else if (!lstrcmpW(arguments[i], L"--private-window")) request.kind = Launch::PrivateWindow;
         else if (!lstrcmpW(arguments[i], L"--new-window")) {
             if (request.kind == Launch::Ordinary) request.kind = Launch::NewWindow;
         } else if (!*request.address) request.address = arguments[i];
     }
-    if (request.kind == Launch::Ordinary && count != 2) request.address = L"";
+    if (request.kind == Launch::Ordinary && count != (request.safe ? 3 : 2)) request.address = L"";
     return request;
 }
 

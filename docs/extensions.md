@@ -95,8 +95,8 @@ frame inside the site keeps its own site's rules (exclusion goes by the
 frame's address, as Firefox's quarantined domains do).
 
 **Safe Mode** (#628) starts Summit with every extension off for that run:
-hold Shift while Summit starts (air/OS), or start it with `--safe-mode`
-(air/OS, Linux GNOME and KDE). It opens one new window and does not restore
+hold Shift while Summit starts (air/OS, Windows), or start it with
+`--safe-mode` (air/OS, Linux GNOME and KDE, Windows). It opens one new window and does not restore
 the last session; that session stays saved as it was. A notice in the window
 offers **Restore Last Session** (the saved windows and tabs open beside the
 new one) and **Turn Extensions Back On** (they load as at a normal start).

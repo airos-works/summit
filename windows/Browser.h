@@ -1068,6 +1068,12 @@ struct Application {
     // Summit started with a private window only: the windows of last time are
     // still saved and open before the first ordinary one (#981).
     bool sessionWaits = false;
+    // Safe Mode (Startup.cpp, #948): this run starts without extensions and
+    // the last session, which stays saved until it is asked for.
+    static inline bool safeMode = false;
+    bool keepSession = false, safeNoticeClosed = false;
+    std::optional<TranslationNotice> safeNotice() const;
+    bool safeCommand(const std::string& chosen);
     Window* openLastSession(const WindowSession* beside);
 };
 // MemorySaver.cpp: a process's own memory in bytes, 0: unknown.

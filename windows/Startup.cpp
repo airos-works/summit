@@ -1,4 +1,5 @@
 #include "Browser.h"
+#include "Extensions.h"
 #include "Downloads.h"
 #include "Menu.h"
 #include "core/CloseQuestions.h"
@@ -123,6 +124,34 @@ bool Window::ask(Closing closing, const ClosingState& state)
         app.schedule();
     }
     return on;
+}
+
+// ---- Safe Mode ----
+
+std::optional<TranslationNotice> Application::safeNotice() const
+{
+    const bool session = keepSession && profile.restoreSession && std::ranges::any_of(profile.windows, [](const auto& saved) { return !saved.tabs.empty(); });
+    const bool off = extensions && extensions->offForSafeMode();
+    if (!safeMode || safeNoticeClosed || (!session && !off)) return {};
+    TranslationNotice notice { "Summit started in Safe Mode: " + std::string(!off ? "the last session was not restored."
+        : session ? "extensions are off and the last session was not restored." : "extensions are off."), {} };
+    if (session) notice.buttons.push_back({ "Restore Last Session", "safe-session" });
+    if (off) notice.buttons.push_back({ "Turn Extensions Back On", "safe-extensions" });
+    notice.buttons.push_back({ "OK", "safe-ok" });
+    return notice;
+}
+
+bool Application::safeCommand(const std::string& chosen)
+{
+    if (!chosen.starts_with("safe-")) return false;
+    if (chosen == "safe-session" && std::exchange(keepSession, false)) openLastSession(nullptr);
+    else if (chosen == "safe-extensions" && extensions) extensions->turnOnAfterSafeMode();
+    else safeNoticeClosed = true;
+    for (const auto& window : windows) {
+        window->layout();
+        window->invalidate();
+    }
+    return true;
 }
 
 bool Window::askToClose()

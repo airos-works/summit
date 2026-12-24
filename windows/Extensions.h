@@ -10,6 +10,9 @@ public:
     explicit WinExtensions(Application&);
     ~WinExtensions();
     bool starting() const;
+    // None was loaded in Safe Mode; turning them on loads them as a start does.
+    bool offForSafeMode() const;
+    void turnOnAfterSafeMode();
     // The installed ones, as a JSON list for the debugging tools.
     std::string describe() const;
     void changed(Window&);

@@ -667,7 +667,9 @@ void Application::save()
     for (const auto& window : windows)
         if (!window->privateMode && !window->compact && !window->closing && !window->tabs.empty())
             sessions.push_back(window->session());
-    if (!profile.restoreSession) {
+    if (keepSession) {
+        // As it was before Safe Mode.
+    } else if (!profile.restoreSession) {
         // Where the next window opens (#916), and nothing of what it showed.
         const auto& known = sessions.empty() ? profile.windows : sessions;
         WindowSession place;
@@ -764,6 +766,7 @@ int Application::run(const LaunchRequest& request)
     WindowSession initial;
     WindowSession* last = &initial;
     if (privateOnly) sessionWaits = profile.restoreSession && std::ranges::any_of(profile.windows, [](const auto& session) { return !session.tabs.empty(); });
+    else if (safeMode) keepSession = true;
     else if (profile.restoreSession) {
         for (auto& session : profile.windows) {
             if (session.tabs.empty()) continue;
@@ -780,7 +783,7 @@ int Application::run(const LaunchRequest& request)
     // Without windows of last time, the new window is the only one.
     const bool another = request.kind == Launch::NewWindow && last != &initial;
     if (request.kind == Launch::NewWindow && !another) url = std::exchange(asked, {});
-    if (!privateOnly) startWith(*last, true);
+    if (!privateOnly && !safeMode) startWith(*last, true);
     // Where a rule or the setting sends it, once there is a window.
     std::string outside;
     if (!url.empty() && !profile.linkRouting.Empty()) outside = std::exchange(url, {});
@@ -918,6 +921,8 @@ static int launch(bool& again)
     std::unique_ptr<void, decltype(&CloseHandle)> inUse(
         CreateMutexW(nullptr, FALSE, L"Local\\SummitUsing-app-" SUMMIT_WVERSION), CloseHandle);
     if (!inUse) return 1;
+    // Also with Shift held down, as on air/OS.
+    Application::safeMode = request.safe || (request.kind == Launch::Ordinary && !*request.address && GetAsyncKeyState(VK_SHIFT) < 0);
     Application app;
     const int status = app.run(request);
     again = app.startAgain;

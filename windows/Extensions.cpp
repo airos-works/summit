@@ -152,7 +152,7 @@ struct WinExtensions::Impl {
     std::map<std::string, std::string> failures;
     std::map<std::string, Reply> replies;
     uint64_t nextRequest = 0;
-    bool ready = false, starting = false, busy = false;
+    bool ready = false, starting = false, busy = false, turnedOn = false; // after Safe Mode
     std::wstring status;
     HWND manager = nullptr;
     std::optional<InstalledExtension> updating;
@@ -209,6 +209,16 @@ struct WinExtensions::Impl {
             return;
         }
         starting = true;
+        startNext(Application::safeMode ? entries.size() : 0);
+        if (off()) status = L"Summit started in Safe Mode: no extension runs until you turn them back on or start Summit again.";
+    }
+
+    bool off() const { return Application::safeMode && !turnedOn && std::ranges::any_of(entries, &InstalledExtension::enabled); }
+    void turnOn()
+    {
+        if (!ready || !off() || starting) return;
+        turnedOn = starting = true;
+        status.clear();
         startNext(0);
     }
 
@@ -1222,6 +1232,8 @@ struct WinExtensions::Impl {
 WinExtensions::WinExtensions(Application& app) : m_impl(std::make_unique<Impl>(app)) { }
 WinExtensions::~WinExtensions() = default;
 bool WinExtensions::starting() const { return m_impl->starting; }
+bool WinExtensions::offForSafeMode() const { return m_impl->off(); }
+void WinExtensions::turnOnAfterSafeMode() { m_impl->turnOn(); }
 std::string WinExtensions::describe() const
 {
     auto list = json::array();
@@ -1253,7 +1265,7 @@ void WinExtensions::closed(Window& window)
 
 void WinExtensions::menu(Window& window) { m_impl->menu(window); }
 void WinExtensions::manage(Window& window) { m_impl->manage(window); }
-void WinExtensions::update() { m_impl->round(false); }
+void WinExtensions::update() { if (!m_impl->off()) m_impl->round(false); }
 void WinExtensions::offer(Tab& tab) { m_impl->offer(tab); }
 void WinExtensions::offerChosen(Tab& tab, const std::string& link) { m_impl->offerChosen(tab, link); }
 
