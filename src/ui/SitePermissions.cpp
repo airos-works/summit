@@ -1,4 +1,5 @@
 #include "SitePermissions.h"
+#include "AppNetwork.h"
 #include "core/Address.h"
 #include "core/Profile.h"
 #include "FaviconCache.h"
@@ -521,7 +522,8 @@ void SitePermissionService::Ask(const BMessage& request)
               "Pages also use such connections to find out which programs you run.";
     if (permission == "geolocation" && HasSystemLocationService())
         text += "\n\nSummit asks the system's location service where you are: the place set in its settings, or one "
-            "found from the Wi-Fi networks nearby and your network address.";
+            "found from the Wi-Fi networks nearby and your network address."
+            + std::string(AppNetworkHasProxy() ? " The service does not use the proxy set in Summit." : "");
     else if (permission == "geolocation")
         text += "\n\nSummit asks BeaconDB (beacondb.net) where you are, from the Wi-Fi networks nearby and your "
             "network address.";

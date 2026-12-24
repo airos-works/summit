@@ -285,6 +285,12 @@ void SetAppNetwork(const network::NetworkChoices& choices, const std::vector<std
     });
 }
 
+bool AppNetworkHasProxy()
+{
+    std::lock_guard lock(gMutex);
+    return gChoices.proxy.mode == "pac" || gChoices.proxy.Manual();
+}
+
 std::vector<std::string> SystemNameServers()
 {
     for (const char* path : { "/boot/system/settings/network/resolv.conf", "/etc/resolv.conf" }) {
@@ -317,10 +323,7 @@ void CheckForCaptivePortal(BMessenger target, bool force)
     if (const char* off = std::getenv("SUMMIT_CAPTIVE_PORTAL"); off && !std::strcmp(off, "0")) return;
     // Summit's own connections (#625).
     if (!OwnConnectionAllowed("captive-portal")) return;
-    {
-        std::lock_guard lock(gMutex);
-        if (gChoices.proxy.mode == "pac" || gChoices.proxy.Manual()) return;
-    }
+    if (AppNetworkHasProxy()) return;
     const bigtime_t now = system_time();
     if (!force && now - gLastProbe.load() < 20000000) return;
     if (gProbing.exchange(true)) return;

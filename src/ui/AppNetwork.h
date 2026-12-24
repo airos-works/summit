@@ -15,6 +15,9 @@ void SetAppUpdateTor(bool enabled, uint16_t port = 0, bool connecting = false);
 // installs the hooks. Any thread. Before anything that makes requests starts.
 // paused: the network lock's reason (#419); nothing leaves until it is empty.
 void SetAppNetwork(const network::NetworkChoices&, const std::vector<std::string>& systemNameServers, const std::string& paused);
+// Whether these settings have a proxy of Summit's: the user's or an
+// extension's, also as a script. Any thread.
+bool AppNetworkHasProxy();
 // The name and password that the person typed for a proxy ("host:port") on a
 // page: Summit's own requests and sync use them too. Any thread.
 void SetProxyAccount(const std::string& server, const std::string& user, const std::string& password);
