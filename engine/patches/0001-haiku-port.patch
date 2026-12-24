@@ -154510,10 +154510,43 @@ index 6b09eee4e99496318b8be7c5b7e158a2b6fac553..3b7026f89995b4fc1ded27f680690825
          registrations.append(WTF::move(contextData));
      }
 diff --git a/Source/WebCore/workers/service/server/SWServer.cpp b/Source/WebCore/workers/service/server/SWServer.cpp
-index 867f3f4e8509184be499ab5efde5ae591803dc7e..d9dde7ef3e62d29f5beb920dda5ba7cb6320edf6 100644
+index 867f3f4e8509184be499ab5efde5ae591803dc7e..7c6dc4e9aeea7b6f9b7e78674082d1ed15583f9e 100644
 --- a/Source/WebCore/workers/service/server/SWServer.cpp
 +++ b/Source/WebCore/workers/service/server/SWServer.cpp
-@@ -712,7 +712,12 @@ void SWServer::scheduleJob(ServiceWorkerJobData&& jobData)
+@@ -181,11 +181,32 @@ std::optional<ServiceWorkerClientData> SWServer::topLevelServiceWorkerClientFrom
+ String SWServer::serviceWorkerClientUserAgent(const ClientOrigin& clientOrigin) const
+ {
+     auto iterator = m_clientIdentifiersPerOrigin.find(clientOrigin);
++#if USE(SUMMIT)
++    if (iterator == m_clientIdentifiersPerOrigin.end() || iterator->value.userAgent.isNull()) {
++        auto* lastClient = lastClientIfNoneIsLeftSummit(clientOrigin);
++        return lastClient ? lastClient->userAgent : String();
++    }
++#else
+     if (iterator == m_clientIdentifiersPerOrigin.end())
+         return String();
++#endif
+     return iterator->value.userAgent;
+ }
+ 
++#if USE(SUMMIT)
++auto SWServer::lastClientIfNoneIsLeftSummit(const ClientOrigin& origin) const -> const LastClientSummit*
++{
++    bool hasClient = false;
++    forEachClientForOrigin(origin, [&hasClient](auto&) {
++        hasClient = true;
++    });
++    if (hasClient)
++        return nullptr;
++    auto iterator = m_lastClientsSummit.find(origin.topOrigin);
++    return iterator == m_lastClientsSummit.end() ? nullptr : &iterator->value;
++}
++#endif
++
+ SWServerWorker* SWServer::activeWorkerFromRegistrationID(ServiceWorkerRegistrationIdentifier identifier)
+ {
+     RefPtr registration = m_registrations.get(identifier);
+@@ -712,7 +733,12 @@ void SWServer::scheduleJob(ServiceWorkerJobData&& jobData)
          ASSERT(protectedThis->m_connections.contains(jobData.connectionIdentifier()) || jobData.connectionIdentifier() == Process::identifier());
  
          auto registrationKey = jobData.registrationKey();
@@ -154527,7 +154560,7 @@ index 867f3f4e8509184be499ab5efde5ae591803dc7e..d9dde7ef3e62d29f5beb920dda5ba7cb
              RefPtr protectedThis = weakThis.get();
              if (!protectedThis)
                  return;
-@@ -1117,7 +1122,11 @@ void SWServer::unregisterServiceWorkerConnection(Connection& connection, Service
+@@ -1117,7 +1143,11 @@ void SWServer::unregisterServiceWorkerConnection(Connection& connection, Service
  
  void SWServer::updateWorker(const ServiceWorkerJobDataIdentifier& jobDataIdentifier, const std::optional<ProcessIdentifier>& requestingProcessIdentifier, SWServerRegistration& registration, const URL& url, const ScriptBuffer& script, const CertificateInfo& certificateInfo, const ContentSecurityPolicyResponseHeaders& contentSecurityPolicy, const CrossOriginEmbedderPolicy& coep, IPAddressSpace ipAddressSpace, const String& referrerPolicy, WorkerType type, MemoryCompactRobinHoodHashMap<URL, ServiceWorkerContextData::ImportedScript>&& scriptResourceMap, std::optional<ScriptExecutionContextIdentifier> serviceWorkerPageIdentifier)
  {
@@ -154540,7 +154573,7 @@ index 867f3f4e8509184be499ab5efde5ae591803dc7e..d9dde7ef3e62d29f5beb920dda5ba7cb
  }
  
  LastNavigationWasAppInitiated SWServer::clientIsAppInitiatedForRegistrableDomain(const RegistrableDomain& domain)
-@@ -1236,6 +1245,31 @@ std::optional<bool> SWServer::globalPrivacyControlEnabledFromClient(const Client
+@@ -1236,6 +1266,31 @@ std::optional<bool> SWServer::globalPrivacyControlEnabledFromClient(const Client
      return result;
  }
  
@@ -154572,27 +154605,45 @@ index 867f3f4e8509184be499ab5efde5ae591803dc7e..d9dde7ef3e62d29f5beb920dda5ba7cb
  void SWServer::addRoutes(ServiceWorkerRegistrationIdentifier identifier, Vector<ServiceWorkerRoute>&& routes, CompletionHandler<void(std::expected<void, ExceptionData>&&)>&& callback)
  {
      RefPtr registration = getRegistration(identifier);
-@@ -1288,6 +1322,9 @@ void SWServer::installContextData(const ServiceWorkerContextData& data)
+@@ -1288,7 +1343,17 @@ void SWServer::installContextData(const ServiceWorkerContextData& data)
  
      auto contextData = data.copy();
      contextData.globalPrivacyControlEnabled = globalPrivacyControlEnabledFromClient(worker->registrationKey().clientOrigin());
+-    connection->installServiceWorkerContext(contextData, worker->data(), userAgent, worker->workerThreadMode(), advancedPrivacyProtectionsFromClient(worker->registrationKey().clientOrigin()));
 +#if USE(SUMMIT)
 +    contextData.noiseInjectionHashSalt = noiseInjectionHashSaltFromClient(worker->registrationKey().clientOrigin());
++    auto protections = advancedPrivacyProtectionsFromClient(worker->registrationKey().clientOrigin());
++    if (auto* lastClient = lastClientIfNoneIsLeftSummit(worker->registrationKey().clientOrigin())) {
++        protections = lastClient->advancedPrivacyProtections;
++        contextData.globalPrivacyControlEnabled = lastClient->globalPrivacyControlEnabled;
++    }
++#else
++    auto protections = advancedPrivacyProtectionsFromClient(worker->registrationKey().clientOrigin());
 +#endif
-     connection->installServiceWorkerContext(contextData, worker->data(), userAgent, worker->workerThreadMode(), advancedPrivacyProtectionsFromClient(worker->registrationKey().clientOrigin()));
++    connection->installServiceWorkerContext(contextData, worker->data(), userAgent, worker->workerThreadMode(), protections);
  }
  
-@@ -1386,6 +1423,9 @@ bool SWServer::runServiceWorker(SWServerWorker& worker)
+ void SWServer::runServiceWorkerIfNecessary(ServiceWorkerIdentifier identifier, RunServiceWorkerCallback&& callback)
+@@ -1386,7 +1451,17 @@ bool SWServer::runServiceWorker(SWServerWorker& worker)
  
      auto contextData = worker.contextData();
      contextData.globalPrivacyControlEnabled = globalPrivacyControlEnabledFromClient(worker.registrationKey().clientOrigin());
+-    contextConnection->installServiceWorkerContext(contextData, worker.data(), worker.userAgent(), worker.workerThreadMode(), advancedPrivacyProtectionsFromClient(worker.registrationKey().clientOrigin()));
 +#if USE(SUMMIT)
 +    contextData.noiseInjectionHashSalt = noiseInjectionHashSaltFromClient(worker.registrationKey().clientOrigin());
++    auto protections = advancedPrivacyProtectionsFromClient(worker.registrationKey().clientOrigin());
++    if (auto* lastClient = lastClientIfNoneIsLeftSummit(worker.registrationKey().clientOrigin())) {
++        protections = lastClient->advancedPrivacyProtections;
++        contextData.globalPrivacyControlEnabled = lastClient->globalPrivacyControlEnabled;
++    }
++#else
++    auto protections = advancedPrivacyProtectionsFromClient(worker.registrationKey().clientOrigin());
 +#endif
-     contextConnection->installServiceWorkerContext(contextData, worker.data(), worker.userAgent(), worker.workerThreadMode(), advancedPrivacyProtectionsFromClient(worker.registrationKey().clientOrigin()));
++    contextConnection->installServiceWorkerContext(contextData, worker.data(), worker.userAgent(), worker.workerThreadMode(), protections);
  
      return true;
-@@ -1514,6 +1554,13 @@ void SWServer::registerServiceWorkerClient(ClientOrigin&& clientOrigin, ServiceW
+ }
+@@ -1514,6 +1589,14 @@ void SWServer::registerServiceWorkerClient(ClientOrigin&& clientOrigin, ServiceW
  {
      auto clientIdentifier = data.identifier;
  
@@ -154601,12 +154652,13 @@ index 867f3f4e8509184be499ab5efde5ae591803dc7e..d9dde7ef3e62d29f5beb920dda5ba7cb
 +    // for a worker started when no client of its site is left.
 +    if (data.noiseInjectionHashSalt)
 +        m_noiseInjectionHashSalts.set(clientOrigin.topOrigin, *data.noiseInjectionHashSalt);
++    m_lastClientsSummit.set(clientOrigin.topOrigin, LastClientSummit { data.advancedPrivacyProtections, data.globalPrivacyControlEnabled, userAgent });
 +#endif
 +
      // Update the app-bound value if the new client is app-bound and the current clients for the origin are not marked app-bound.
      if (data.lastNavigationWasAppInitiated == LastNavigationWasAppInitiated::Yes) {
          if (clientIsAppInitiatedForRegistrableDomain(clientOrigin.clientRegistrableDomain()) == LastNavigationWasAppInitiated::No)
-@@ -2016,8 +2063,20 @@ void SWServer::softUpdate(SWServerRegistration& registration)
+@@ -2016,8 +2099,20 @@ void SWServer::softUpdate(SWServerRegistration& registration)
  
  void SWServer::processPushMessage(std::optional<Vector<uint8_t>>&& data, std::optional<NotificationPayload>&& notificationPayload, URL&& registrationURL, CompletionHandler<void(bool, std::optional<NotificationPayload>&&)>&& callback)
  {
@@ -154629,7 +154681,7 @@ index 867f3f4e8509184be499ab5efde5ae591803dc7e..d9dde7ef3e62d29f5beb920dda5ba7cb
          LOG(Push, "ServiceWorker import is complete for origin, can handle push message now");
          RefPtr protectedThis = weakThis;
          if (!protectedThis) {
-@@ -2025,8 +2084,6 @@ void SWServer::processPushMessage(std::optional<Vector<uint8_t>>&& data, std::op
+@@ -2025,8 +2120,6 @@ void SWServer::processPushMessage(std::optional<Vector<uint8_t>>&& data, std::op
              return;
          }
  
@@ -154639,7 +154691,7 @@ index 867f3f4e8509184be499ab5efde5ae591803dc7e..d9dde7ef3e62d29f5beb920dda5ba7cb
          if (!registration) {
              RELEASE_LOG_ERROR(Push, "Cannot process push message: Failed to find SW registration for scope %" SENSITIVE_LOG_STRING, registrationKey.scope());
 diff --git a/Source/WebCore/workers/service/server/SWServer.h b/Source/WebCore/workers/service/server/SWServer.h
-index 6110940091a9ebf48a8648abab31ab6cf2e6bb83..88fd9f80768170c8789327b56d31eb3a27941915 100644
+index 6110940091a9ebf48a8648abab31ab6cf2e6bb83..95539775fa00af221539b479ba94aa0046d92164 100644
 --- a/Source/WebCore/workers/service/server/SWServer.h
 +++ b/Source/WebCore/workers/service/server/SWServer.h
 @@ -270,6 +270,9 @@ public:
@@ -154671,12 +154723,20 @@ index 6110940091a9ebf48a8648abab31ab6cf2e6bb83..88fd9f80768170c8789327b56d31eb3a
      SWServer(SWServerDelegate&, UniqueRef<SWOriginStore>&&, bool processTerminationDelayEnabled, String&& registrationDatabaseDirectory, PAL::SessionID, bool shouldRunServiceWorkersOnMainThreadForTesting, bool hasServiceWorkerEntitlement, std::optional<unsigned> overrideServiceWorkerRegistrationCountTestingValue, ServiceWorkerIsInspectable);
  
      NODELETE unsigned maxRegistrationCount();
-@@ -389,6 +397,9 @@ private:
+@@ -389,6 +397,17 @@ private:
      HashMap<ClientOrigin, Clients> m_clientIdentifiersPerOrigin;
      HashMap<ScriptExecutionContextIdentifier, WeakRef<SWServerRegistration>> m_serviceWorkerPageIdentifierToRegistrationMap;
      HashMap<ScriptExecutionContextIdentifier, UniqueRef<ServiceWorkerClientData>> m_clientsById;
 +#if USE(SUMMIT)
 +    HashMap<SecurityOriginData, uint64_t> m_noiseInjectionHashSalts;
++    // What the last client of a top-level site had, for a worker that starts when none is left.
++    struct LastClientSummit {
++        OptionSet<AdvancedPrivacyProtections> advancedPrivacyProtections;
++        std::optional<bool> globalPrivacyControlEnabled;
++        String userAgent;
++    };
++    const LastClientSummit* lastClientIfNoneIsLeftSummit(const ClientOrigin&) const;
++    HashMap<SecurityOriginData, LastClientSummit> m_lastClientsSummit;
 +#endif
      HashMap<ScriptExecutionContextIdentifier, Vector<ServiceWorkerClientPendingMessage>> m_clientsToBeCreatedById;
      HashMap<ScriptExecutionContextIdentifier, ServiceWorkerRegistrationIdentifier> m_clientToControllingRegistration;
