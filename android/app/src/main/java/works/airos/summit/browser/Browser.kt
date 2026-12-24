@@ -262,6 +262,8 @@ class Browser private constructor(private val appContext: Context) {
   private val containers = mutableMapOf<Container, WebContext>()
   private var privateContext: WebContext? = null
   private var torContext: WebContext? = null
+  /** Tor sessions whose tabs are closed, while their downloads run. */
+  private val leftTorContexts = mutableListOf<WebContext>()
   private var nextId = 1L
   private var selectionOrder = 0L
   private val handler = Handler(Looper.getMainLooper())
@@ -292,6 +294,7 @@ class Browser private constructor(private val appContext: Context) {
 
   init {
     // A finished download offers to open the file, as Chrome's bar does; a failed one says so (it was silent).
+    downloads.onLeftEnded = { tor -> if (tor) leftTorDownloadsEnded() }
     downloads.onMessage = { item, text ->
       if (item.visibleIn(selected?.private == true, privateLocked)) {
         showBarMessage(when (item.state) {
@@ -1124,7 +1127,6 @@ class Browser private constructor(private val appContext: Context) {
     if (tabs.none { it.private }) {
       privateLocked = false
       siteSound.endPrivate()
-      if (closing.any { it.private }) downloads.forgetPrivate()
       barMessage?.takeIf { it.download?.private == true }?.let { dismissBarMessage(it) }
     }
     for (visit in visits) {
@@ -1134,6 +1136,8 @@ class Browser private constructor(private val appContext: Context) {
       hardened.contextEnded(visit.context)
       visit.context.destroy()
     }
+    if (closing.any { it.private && !it.tor } && tabs.none { it.private && !it.tor }) downloads.kindClosed(tor = false)
+    if (closing.any { it.tor } && tabs.none { it.tor }) downloads.kindClosed(tor = true)
     if (tabs.none { it.private && !it.isolated }) endPrivateBrowsing()
     if (tabs.none { it.tor }) endTorBrowsing()
     tellOnlyTor()
@@ -2069,11 +2073,18 @@ class Browser private constructor(private val appContext: Context) {
     torContext ?: return
     // The session's pages are gone: its network settings go with the context.
     torContext?.let { contentBlocker.contextEnded(it) }
-    torContext?.destroy()
+    if (downloads.leftRunning(tor = true)) torContext?.let { leftTorContexts += it } else torContext?.destroy()
     torContext = null
     torGenerations.clear()
     torSecret = ""
-    torService.stop()
+    if (leftTorContexts.isEmpty()) torService.stop()
+  }
+
+  /** The last download of closed Tor tabs ended: their sessions end too, and tor unless there are new Tor tabs. */
+  private fun leftTorDownloadsEnded() {
+    leftTorContexts.forEach { it.destroy() }
+    leftTorContexts.clear()
+    if (torContext == null) torService.stop()
   }
 
   private fun torStateChanged(state: TorState) {

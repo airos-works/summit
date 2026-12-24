@@ -53,7 +53,9 @@ class Downloads(private val context: Context) {
     var why = ""
     var cancelled = false
     /** Broken off or cancelled, and its address can be asked for again. */
-    val mayRetry get() = state == "failed" && id != 0L && (url.startsWith("https://") || url.startsWith("http://"))
+    val mayRetry get() = state == "failed" && (url.startsWith("https://") || url.startsWith("http://"))
+    /** The last tab of its kind closed while it ran: it leaves the list, without a word, when it ends. */
+    internal var leaves = false
   }
 
   val items = mutableStateListOf<Item>()
@@ -85,7 +87,7 @@ class Downloads(private val context: Context) {
   var onMessage: ((item: Item, text: String) -> Unit)? = null
 
   private fun tell(item: Item, text: String) {
-    if (!showToasts() || (item.private && item !in items)) return
+    if (!showToasts() || item.leaves || (item.private && item !in items)) return
     onMessage?.invoke(item, text) ?: toast(text)
   }
 
@@ -162,6 +164,7 @@ class Downloads(private val context: Context) {
             else if (tor) "Downloaded ${item.displayName}. An app that opens it may connect outside Tor."
             else "Downloaded ${item.displayName}")
           report("finished", item)
+          ended(item)
         }
       }
 
@@ -175,6 +178,7 @@ class Downloads(private val context: Context) {
         Log.w("Summit", "a download failed: $description")
         if (!item.cancelled) tell(item, "Could not download $name")
         report("finished", item)
+        ended(item)
       }
     })
   }
@@ -208,6 +212,7 @@ class Downloads(private val context: Context) {
     active.remove(item)
     item.state = "failed"
     report("finished", item)
+    ended(item)
     return true
   }
 
@@ -224,12 +229,30 @@ class Downloads(private val context: Context) {
     items.removeAll { it.state != "active" }
   }
 
-  /** Forget even active rows on leaving private browsing. WPE still saves the requested files. */
-  fun forgetPrivate() {
-    items.removeAll { item ->
-      if (item.private && item.state == "done") published.remove(item.path)
-      item.private
-    }
+  /**
+   * The last private tab closed, or the last Tor tab ([tor]): the downloads of that kind leave the list, and the files
+   * stay. One that still runs goes on in the session it began in, and leaves when it ends.
+   */
+  fun kindClosed(tor: Boolean) {
+    for (item in items.filter { it.private && it.tor == tor }) if (item.state == "active") item.leaves = true else forget(item)
+  }
+
+  /** Whether downloads of closed private tabs, or Tor tabs, still run. */
+  fun leftRunning(tor: Boolean) = items.any { it.leaves && it.tor == tor }
+
+  /** The last of them ended (its kind: Tor). */
+  var onLeftEnded: ((tor: Boolean) -> Unit)? = null
+
+  private fun ended(item: Item) {
+    if (!item.leaves) return
+    forget(item)
+    // Not within the engine's report: the session may end with it.
+    if (!leftRunning(item.tor)) scope.launch(Dispatchers.Main) { if (!leftRunning(item.tor)) onLeftEnded?.invoke(item.tor) }
+  }
+
+  private fun forget(item: Item) {
+    items.remove(item)
+    if (item.state == "done") published.remove(item.path)
   }
 
   /** Files extensions downloaded (chrome.downloads), by path, as published to the shared Downloads. */
