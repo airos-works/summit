@@ -250,7 +250,9 @@ void TorService::Run(tor::Settings settings, uint64_t generation)
         return;
     }
     const auto torrcPath = fDirectory / "torrc", defaultsPath = fDirectory / "torrc-defaults";
+    // Both are left behind by a tor that was killed.
     std::filesystem::remove(paths.controlPortFile, error);
+    std::filesystem::remove(paths.cookieFile, error);
     std::filesystem::remove(paths.logFile, error);
     if (!WriteFile(torrcPath, torrc) || !WriteFile(defaultsPath, "")) {
         fail("Summit could not write tor's configuration in " + fDirectory.string() + ".");
@@ -299,8 +301,10 @@ void TorService::Run(tor::Settings settings, uint64_t generation)
     std::fprintf(stderr, "Summit: started tor (team %d) for Tor windows\n", int(process));
     state.summary = "Starting Tor";
     Publish(state);
-    // The control port, once tor has written where it is.
+    // The control port, once tor has written where it is, and then the cookie
+    // to use it with: tor makes a new one at every start.
     std::optional<uint16_t> controlPort;
+    std::string cookie;
     for (auto until = Clock::now() + std::chrono::seconds(30); Clock::now() < until && !fStopping;) {
         int status;
         if (waitpid(process, &status, WNOHANG) == process) {
@@ -311,15 +315,17 @@ void TorService::Run(tor::Settings settings, uint64_t generation)
             fail("tor stopped as it started" + how + (tail.empty() ? std::string(".") : ":\n" + tail));
             return;
         }
-        if (auto text = ReadFile(paths.controlPortFile, 4096); !text.empty()) {
-            controlPort = tor::ParseListenerPort(text);
-            if (controlPort) break;
-        }
-        usleep(100000);
+        if (!controlPort) controlPort = tor::ParseListenerPort(ReadFile(paths.controlPortFile, 4096));
+        if (controlPort && (cookie = ReadFile(paths.cookieFile, 64)).size() == 32) break;
+        usleep(controlPort ? 20000 : 100000);
     }
     if (fStopping) return;
     if (!controlPort) {
         fail("tor did not open its control port in time.");
+        return;
+    }
+    if (cookie.size() != 32) {
+        fail("tor did not write its control port cookie in time.");
         return;
     }
     const int socket = ::socket(AF_INET, SOCK_STREAM, 0);
@@ -335,9 +341,8 @@ void TorService::Run(tor::Settings settings, uint64_t generation)
     fcntl(socket, F_SETFD, FD_CLOEXEC);
     fSocket = socket;
     fBuffer.clear();
-    const auto cookie = ReadFile(paths.cookieFile, 64);
     tor::Reply reply;
-    if (cookie.size() != 32 || !Command("AUTHENTICATE " + tor::HexEncode(cookie), &reply) || !reply.ok()) {
+    if (!Command("AUTHENTICATE " + tor::HexEncode(cookie), &reply) || !reply.ok()) {
         fail("tor did not accept Summit's control port cookie.");
         return;
     }
