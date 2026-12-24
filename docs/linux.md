@@ -983,7 +983,8 @@ they carry the run's random token and come from the page itself.
   tabs. Tests: `kit/ui/steps/groups.txt`, `groups-kde.txt`.
 - **The tab menu** (a right click on a tab), as air/OS's: Reload, Duplicate,
   Pin, Mute, Unload Tab (a tab not on screen lets go of its page and loads it
-  again when shown), Forget This Site… (not in private windows), Tile with
+  again when shown; when sound, a call or typed text would end
+  with it, Summit says so and asks, #919), Forget This Site… (not in private windows), Tile with
   and Untile, Move Tab to New Window, Close Tab, Close Other Tabs, Close Tabs
   to the Right, Bookmark All Tabs (a folder named after the time, in Other
   Bookmarks) and Reopen Closed Tab. Test: `kit/ui/steps/tabmenu.txt`

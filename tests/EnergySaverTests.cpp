@@ -85,6 +85,29 @@ int main()
     CHECK(vetoed([](Tab& t) { t.busy = true; }) == Veto::Busy);
     CHECK(vetoed([](Tab& t) { t.url = "https://www.example.com/x"; }) == Veto::KeepAwake);
     CHECK(vetoed([](Tab& t) { t.lastUsed = now - minute; }) == Veto::Recent);
+    // Unloading by hand (#919): what ends with the page, the gravest first.
+    auto loses = [&](auto change) {
+        Tab t = tab(9, 0);
+        change(t);
+        return UnloadLoss(t);
+    };
+    CHECK(loses([](Tab&) { }) == Loss::None);
+    CHECK(loses([](Tab& t) { t.capturing = t.audible = true; }) == Loss::Capture);
+    CHECK(loses([](Tab& t) { t.audible = t.editedForm = true; }) == Loss::Sound);
+    CHECK(loses([](Tab& t) { t.editedForm = true; }) == Loss::Form);
+    CHECK(loses([](Tab& t) { t.unloaded = t.audible = true; }) == Loss::None);
+    // What only the automatic rules look at does not hold the menu up.
+    CHECK(loses([](Tab& t) { t.discardable = false; t.downloading = t.postPage = t.busy = true; t.url = "https://www.example.com/x"; }) == Loss::None);
+    CHECK(UnloadQuestion("") == "Unload this tab?");
+    CHECK(UnloadQuestion("A page") == "Unload “A page”?");
+    CHECK(UnloadQuestion(std::string(59, 'a') + "é and more") == "Unload “" + std::string(59, 'a') + "é…”?");
+    for (auto loss : { Loss::Capture, Loss::Sound, Loss::Form, Loss::Unknown })
+        CHECK(UnloadWarning(loss).size() > UnloadWarning(Loss::None).size());
+    CHECK(UnloadedText(0, {}) == "There was no tab to unload.");
+    CHECK(UnloadedText(1, {}) == "Unloaded 1 tab; it loads again when selected.");
+    CHECK(UnloadedText(3, { Loss::Form, Loss::Sound, Loss::Form })
+        == "Unloaded 3 tabs; they load again when selected. 3 tabs stay awake (sound, typed text).");
+    CHECK(UnloadedText(0, { Loss::Capture }) == "1 tab stays awake (camera, microphone or screen in use).");
     for (auto veto : { Veto::Post, Veto::Form, Veto::Download, Veto::Media, Veto::KeepAwake })
         CHECK(std::string(VetoText(veto)).size() > 5);
     {

@@ -772,9 +772,11 @@ void Window::sortTabs(summit::TabSort by)
 
 void Window::unloadOtherTabs(Tab& keep)
 {
+    std::vector<uint64_t> others;
     for (const auto& tab : fTabs)
-        if (tab.get() != &keep && !onScreen(*tab))
-            fBrowser->discard(*tab);
+        if (tab.get() != &keep)
+            others.push_back(tab->id());
+    fBrowser->unloadTabs(*this, others);
 }
 
 std::string Window::addresses(const Tab& clicked) const
@@ -4859,6 +4861,9 @@ void Browser::destroyPage(Tab& tab, bool keepState)
         return;
     if (keepState)
         tab.fState = webkit_web_view_get_session_state(view);
+    // Its sound and capture end with it; the view says so no more.
+    const bool captured = tab.capturing();
+    const bool active = std::exchange(tab.fPlayingAudio, false) || captured;
     for (auto& prompt : fPrompts) {
         if (prompt->tab == &tab && tab.window().delegate())
             tab.window().delegate()->permissionPromptCancelled(*prompt);
@@ -4889,8 +4894,11 @@ void Browser::destroyPage(Tab& tab, bool keepState)
     scheduleFreeMemoryRelease();
     // Drawn faded now (#632), unless it is going.
     Window& window = tab.window();
-    if (window.fDelegate && &tab != window.fRemoving && window.indexOf(tab))
+    if (window.fDelegate && &tab != window.fRemoving && window.indexOf(tab)) {
         window.fDelegate->tabChanged(tab, UnloadedChanged);
+        if (active)
+            changed(tab, AudioChanged | CaptureChanged);
+    }
 }
 
 std::string Tab::sessionState() const
@@ -4916,9 +4924,9 @@ bool Tab::canDiscard() const
     return fView && !(fPlayingAudio && !fMuted) && !capturing();
 }
 
-void Browser::discard(Tab& tab)
+void Browser::discard(Tab& tab, bool anyway)
 {
-    if (!tab.canDiscard())
+    if (anyway ? !tab.fView : !tab.canDiscard())
         return;
     destroyPage(tab, true);
     tab.fUnloadedAt = NowMs();

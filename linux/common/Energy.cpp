@@ -442,6 +442,103 @@ void Browser::editedFormAnswer(uint64_t id, WebKitWebView* view, std::optional<b
             int(idle / 60000));
 }
 
+void Browser::askUnloadLoss(Tab& tab, std::function<void(energy::Loss)> answer)
+{
+    auto state = energyTab(tab, MonotonicMs());
+    // Asked now: what the automatic rules remember can be minutes old.
+    state.editedForm = false;
+    if (const auto loss = energy::UnloadLoss(state); loss != energy::Loss::None || !tab.view() || tab.crashed())
+        return answer(loss);
+    struct Query {
+        std::function<void(energy::Loss)> answer;
+        guint timeout = 0;
+        void finish(energy::Loss loss)
+        {
+            if (timeout)
+                g_source_remove(std::exchange(timeout, 0));
+            if (auto call = std::exchange(answer, nullptr))
+                call(loss);
+        }
+    };
+    using Held = std::shared_ptr<Query>;
+    auto query = std::make_shared<Query>();
+    query->answer = std::move(answer);
+    // A page that hangs never answers.
+    query->timeout = g_timeout_add_full(G_PRIORITY_DEFAULT, 2000, +[](gpointer data) -> gboolean {
+        Held query = *static_cast<Held*>(data);
+        query->timeout = 0;
+        query->finish(energy::Loss::Unknown);
+        return G_SOURCE_REMOVE;
+    }, new Held(query), +[](gpointer data) { delete static_cast<Held*>(data); });
+    // In a world of its own: the page's scripts don't see the question.
+    webkit_web_view_evaluate_javascript(tab.view(), energy::kEditedFormScript, -1, HeldWorld("summit-energy-saver"), nullptr, nullptr,
+        +[](GObject* object, GAsyncResult* result, gpointer data) {
+            std::unique_ptr<Held> query(static_cast<Held*>(data));
+            g_autoptr(GError) error = nullptr;
+            g_autoptr(JSCValue) value = webkit_web_view_evaluate_javascript_finish(WEBKIT_WEB_VIEW(object), result, &error);
+            (*query)->finish(!value || !jsc_value_is_boolean(value) ? energy::Loss::Unknown
+                    : jsc_value_to_boolean(value) ? energy::Loss::Form : energy::Loss::None);
+        }, new Held(query));
+}
+
+void Browser::unloadByUser(Tab& tab)
+{
+    if (!tab.view() || tab.window().onScreen(tab))
+        return;
+    askUnloadLoss(tab, [this, id = tab.id(), view = tab.view()](energy::Loss loss) {
+        // The tab can be shown, unloaded or closed by the time of an answer.
+        auto still = [this, id, view]() -> Tab* {
+            Tab* tab = findTab(id);
+            return tab && tab->view() == view && !tab->window().onScreen(*tab) ? tab : nullptr;
+        };
+        Tab* tab = still();
+        if (!tab)
+            return;
+        if (loss == energy::Loss::None)
+            return discard(*tab);
+        if (auto* delegate = tab->window().delegate())
+            delegate->confirm(energy::UnloadQuestion(tab->title()), energy::UnloadWarning(loss), energy::kUnloadAnyway, [this, still](bool unload) {
+                if (Tab* tab = unload ? still() : nullptr)
+                    discard(*tab, true);
+            });
+    });
+}
+
+void Browser::unloadTabs(Window& window, const std::vector<uint64_t>& tabs)
+{
+    struct Work {
+        size_t waiting = 1, unloaded = 0;
+        std::vector<energy::Loss> kept;
+    };
+    auto work = std::make_shared<Work>();
+    auto done = [this, work, windowId = window.id()] {
+        if (--work->waiting)
+            return;
+        for (const auto& window : fWindows)
+            if (window->id() == windowId && window->delegate())
+                window->delegate()->notice(energy::UnloadedText(work->unloaded, work->kept));
+    };
+    for (uint64_t id : tabs) {
+        Tab* tab = findTab(id);
+        if (!tab || !tab->view() || tab->window().onScreen(*tab))
+            continue;
+        ++work->waiting;
+        askUnloadLoss(*tab, [this, work, done, id, view = tab->view()](energy::Loss loss) {
+            Tab* tab = findTab(id);
+            if (tab && tab->view() == view && !tab->window().onScreen(*tab)) {
+                if (loss == energy::Loss::None)
+                    discard(*tab);
+                if (tab->view())
+                    work->kept.push_back(loss == energy::Loss::None ? energy::Loss::Sound : loss);
+                else
+                    ++work->unloaded;
+            }
+            done();
+        });
+    }
+    done();
+}
+
 void Browser::unresponsiveChanged(Tab& tab)
 {
     auto* delegate = tab.window().delegate();

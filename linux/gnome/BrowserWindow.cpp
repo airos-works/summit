@@ -2607,8 +2607,8 @@ void BrowserWindow::installActions()
                 self->fModel->closeTabsToRight(*tab);
         } },
         { "tab-unload", [](BrowserWindow* self, GVariant*) {
-            if (auto* tab = self->menuTab(); tab && !self->fModel->onScreen(*tab))
-                browser().discard(*tab);
+            if (auto* tab = self->menuTab())
+                browser().unloadByUser(*tab);
         } },
         { "tab-forget-site", [](BrowserWindow* self, GVariant*) {
             auto* tab = self->menuTab();

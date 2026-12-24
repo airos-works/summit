@@ -1813,8 +1813,15 @@ public:
     void goToHistoryOffset(Tab&, int offset);
     // Makes the tab's page (again) when it has none, as for showing it.
     void ensurePage(Tab&);
-    // Lets go of the tab's page, keeping its history (it loads again when shown).
-    void discard(Tab&);
+    // Lets go of the tab's page, keeping its history (it loads again when
+    // shown). Not one that plays or captures, unless the person said so (anyway).
+    void discard(Tab&, bool anyway = false);
+    // Unload Tab (#919): when something would end with the page (sound, a
+    // call, typed text), the window names it and asks first.
+    void unloadByUser(Tab&);
+    // Several at once: such tabs and those on screen stay, and the window
+    // says how many were unloaded and how many stay awake.
+    void unloadTabs(Window&, const std::vector<uint64_t>& tabs);
     // Pins or unpins the tab: pinned tabs come first in their window.
     void setPinned(Tab&, bool pinned, std::optional<std::string> restoredTarget = {});
     // A tab of the saved session (window's index'th) as it was: pinned,
@@ -2591,6 +2598,8 @@ private:
     void unloadUnlessEdited(Tab&, int64_t idle, UnloadReason);
     void editedFormAnswer(uint64_t tab, WebKitWebView*, std::optional<bool> edited, int64_t idle, UnloadReason);
     summit::energy::Tab energyTab(const Tab&, int64_t now);
+    // What would end with the tab's page (#919), its forms asked now.
+    void askUnloadLoss(Tab&, std::function<void(summit::energy::Loss)>);
     // Memory Saver (#735, MemorySaver.cpp).
     void checkMemory(int64_t now);
     void saveMemory(const std::map<int, int64_t>& bytes);

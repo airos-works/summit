@@ -4437,8 +4437,8 @@ void BrowserWindow::showTabMenu(Tab* tab, const QPoint& global)
     // As air/OS's tab menu: frees what the page holds (it loads again
     // when selected).
     auto* unload = more->addAction(QStringLiteral("Unload Tab"), this, [this, id] {
-        if (auto* tab = m_model->find(id); tab && !m_model->onScreen(*tab))
-            browser().discard(*tab);
+        if (auto* tab = m_model->find(id))
+            browser().unloadByUser(*tab);
     });
     unload->setEnabled(tab->view() && !m_model->onScreen(*tab));
     more->addSeparator();

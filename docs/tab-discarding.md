@@ -85,7 +85,13 @@ performance.md, 17 December 2026).
 
 Unloading by hand: **Unload Tab** and **Unload Other Tabs** (#633, the
 tabs on screen, pinned to the window's tiles, playing, capturing or hidden
-by an extension stay) in the tab menu. Closing a pinned tab unloads it and
+by an extension stay) in the tab menu. On Linux (#919) Unload Tab names what
+would end with the page (sound, the camera, microphone or screen, typed
+text; a running download goes on without it) and asks, with **Unload Anyway**; Unload Other Tabs and
+a group's Unload Tabs leave such tabs awake and say how many, and why. A page
+that does not answer within two seconds counts as one that may hold typed
+text. The reasons and words are shared (`energy::UnloadLoss`,
+`UnloadWarning`, `UnloadedText` in `src/core/EnergySaver.h`). Closing a pinned tab unloads it and
 takes it back to its pinned page (#632, `BrowserWindow::ResetPinnedTab`,
 which calls `DiscardTab(id, true)`: the user's close also stops a pinned
 tab's sound or capture). Unloaded tabs are drawn faded, their icons greyed

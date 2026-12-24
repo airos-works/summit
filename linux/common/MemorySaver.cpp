@@ -127,19 +127,9 @@ void Browser::unloadGroup(Window& window, int64_t group)
 {
     std::vector<uint64_t> ids;
     for (const auto& tab : window.tabs())
-        if (window.inGroup(*tab, group) && tab->view() && !window.onScreen(*tab))
+        if (window.inGroup(*tab, group))
             ids.push_back(tab->id());
-    size_t unloaded = 0;
-    for (uint64_t id : ids) {
-        if (Tab* tab = window.find(id)) {
-            discard(*tab);
-            unloaded += !tab->view();
-        }
-    }
-    if (window.delegate())
-        window.delegate()->notice(!unloaded ? "No tab of the group could be unloaded"
-                : "Unloaded " + std::to_string(unloaded) + (unloaded == 1 ? " tab" : " tabs") + "; "
-                    + (unloaded == 1 ? "it loads" : "they load") + " again when selected");
+    unloadTabs(window, ids);
 }
 
 } // namespace summit::desktop
