@@ -41,6 +41,15 @@
 namespace summit {
 using nlohmann::json;
 
+// One value of an object; what is missing or of another kind is the default.
+template<typename T> static T Value(const json& object, const char* name, T otherwise)
+{
+    const auto found = object.find(name);
+    if (found == object.end()) return otherwise;
+    try { return found->get<T>(); } catch (const json::exception&) { return otherwise; }
+}
+static std::string Value(const json& object, const char* name, const char* otherwise) { return Value(object, name, std::string(otherwise)); }
+
 // Translation choices (#334).
 static bool TranslationLanguage(const std::string& code)
 {
@@ -69,8 +78,8 @@ static TranslationPreferences TranslationFromJSON(const json& value)
         for (const auto& item : *history) {
             if (preferences.history.size() >= TranslationPreferences::kHistoryLimit) break;
             if (!item.is_object()) continue;
-            TranslationHistoryItem entry {item.value("from", ""), item.value("to", ""), item.value("text", ""),
-                item.value("result", ""), item.value("time", int64_t(0))};
+            TranslationHistoryItem entry {Value(item, "from", ""), Value(item, "to", ""), Value(item, "text", ""),
+                Value(item, "result", ""), Value(item, "time", int64_t(0))};
             if (!TranslationLanguage(entry.from) || !TranslationLanguage(entry.to) || entry.text.empty()
                 || entry.text.size() > TranslationPreferences::kHistoryTextLimit
                 || entry.result.size() > 4 * TranslationPreferences::kHistoryTextLimit) continue;
@@ -254,10 +263,21 @@ static std::shared_ptr<const ClosedPlace> DecodePlace(const json& item)
     return CheckedPlace(std::move(place));
 }
 
+// Whether Decode() takes a page. A tab may show an address that is longer (a
+// picture in a data: address): it is kept as a new tab, since the lists beside
+// the tabs count them.
+static bool Storable(const std::string& url, const std::string& title)
+{
+    return url.size() <= 65536 && title.size() <= 65536 && url.find('\0') == std::string::npos;
+}
 static json EncodeTabs(const std::vector<PageRecord>& tabs, size_t& budget)
 {
     json result = json::array();
     for (const auto& tab : tabs) {
+        if (!Storable(tab.url, tab.title)) {
+            result.push_back({{"url", "summit:home"}, {"title", ""}});
+            continue;
+        }
         auto item = EncodePage(tab);
         if (KeepTabState(tab, budget)) item["sessionState"] = Base64(tab.sessionState);
         if (!tab.tabName.empty()) item["name"] = tab.tabName;
@@ -288,56 +308,74 @@ static void DecodeTabStates(const json& value, std::vector<PageRecord>& tabs)
             tabs[i].sessionState = std::move(*decoded);
     }
 }
-static std::vector<PageRecord> Decode(const json& value, size_t limit)
+static PageRecord DecodePage(const json& item)
 {
-    if (!value.is_array() || value.size() > limit) throw std::runtime_error("Invalid profile list");
+    auto url = item.at("url").get<std::string>();
+    auto title = item.at("title").get<std::string>();
+    if (!Storable(url, title)) throw std::runtime_error("Invalid profile text");
+    PageRecord page{url, title};
+    if (auto visited = item.find("visited"); visited != item.end()) page.visited = visited->get<int64_t>();
+    if (auto bar = item.find("bar"); bar != item.end()) page.bar = bar->get<bool>();
+    if (auto visits = item.find("visits"); visits != item.end()) page.visits = std::clamp(visits->get<int>(), 0, 1000000);
+    if (auto known = item.find("visitCountKnown"); known != item.end()) page.visitCountKnown = known->get<bool>();
+    if (auto earlier = item.find("earlier"); earlier != item.end() && earlier->is_array()) {
+        for (const auto& time : *earlier) {
+            if (page.earlier.size() >= kMaxEarlierVisits) break;
+            if (time.is_number_integer() && time.get<int64_t>() > 0) page.earlier.push_back(time.get<int64_t>());
+        }
+    }
+    if (auto times = item.find("visitTimes"); times != item.end()) {
+        if (!times->is_array() || times->size() > kMaxHistoryVisitTimes)
+            throw std::runtime_error("Invalid history visit list");
+        for (const auto& time : *times) {
+            if (!time.is_number_integer() || (time.is_number_unsigned() && time.get<uint64_t>() > uint64_t(INT64_MAX)))
+                throw std::runtime_error("Invalid history visit time");
+            page.visitTimes.push_back(time.get<int64_t>());
+        }
+    }
+    if (auto transitions = item.find("visitTransitions"); transitions != item.end()) {
+        if (!transitions->is_array() || transitions->size() > kMaxHistoryVisitTimes * 9)
+            throw std::runtime_error("Invalid history visit transitions");
+        for (const auto& visit : *transitions) {
+            if (!visit.is_array() || visit.size() != 2 || !visit[0].is_number_integer() || !visit[1].is_number_integer()
+                || (visit[0].is_number_unsigned() && visit[0].get<uint64_t>() > uint64_t(INT64_MAX))
+                || (!visit[1].is_number_unsigned() && visit[1].get<int64_t>() < 0) || visit[1].get<uint64_t>() > UINT32_MAX)
+                throw std::runtime_error("Invalid history visit transition");
+            page.visitTransitions.emplace_back(visit[0].get<int64_t>(), visit[1].get<uint32_t>());
+        }
+    }
+    if (auto referrers = item.find("visitReferrers"); referrers != item.end() && referrers->is_array()
+        && referrers->size() <= kMaxHistoryVisitTimes) {
+        for (const auto& visit : *referrers)
+            if (visit.is_array() && visit.size() == 2 && visit[0].is_number_integer() && visit[1].is_number_integer())
+                page.visitReferrers.emplace_back(visit[0].get<int64_t>(), visit[1].get<int64_t>());
+    }
+    if (item.contains("visitTimes") || item.contains("visitTransitions")) SetHistoryVisitTimes(page, HistoryVisitTimes(page));
+    return page;
+}
+// One entry that is too long or odd, or too many of them, never costs the
+// file: it is left out, and the others stay. Tabs: a new tab in its place.
+static std::vector<PageRecord> Decode(const json& value, size_t limit, bool tabs = false)
+{
+    if (!value.is_array()) throw std::runtime_error("Invalid profile list");
     std::vector<PageRecord> pages;
     for (const auto& item : value) {
-        auto url = item.at("url").get<std::string>();
-        auto title = item.at("title").get<std::string>();
-        if (url.size() > 65536 || title.size() > 65536 || url.find('\0') != std::string::npos)
-            throw std::runtime_error("Invalid profile text");
-        PageRecord page{url, title};
-        if (auto visited = item.find("visited"); visited != item.end()) page.visited = visited->get<int64_t>();
-        if (auto bar = item.find("bar"); bar != item.end()) page.bar = bar->get<bool>();
-        if (auto visits = item.find("visits"); visits != item.end()) page.visits = std::clamp(visits->get<int>(), 0, 1000000);
-        if (auto known = item.find("visitCountKnown"); known != item.end()) page.visitCountKnown = known->get<bool>();
-        if (auto earlier = item.find("earlier"); earlier != item.end() && earlier->is_array()) {
-            for (const auto& time : *earlier) {
-                if (page.earlier.size() >= kMaxEarlierVisits) break;
-                if (time.is_number_integer() && time.get<int64_t>() > 0) page.earlier.push_back(time.get<int64_t>());
-            }
+        if (pages.size() >= limit) break;
+        try {
+            pages.push_back(DecodePage(item));
+        } catch (const std::exception&) {
+            if (tabs) pages.push_back({"summit:home", ""});
         }
-        if (auto times = item.find("visitTimes"); times != item.end()) {
-            if (!times->is_array() || times->size() > kMaxHistoryVisitTimes)
-                throw std::runtime_error("Invalid history visit list");
-            for (const auto& time : *times) {
-                if (!time.is_number_integer() || (time.is_number_unsigned() && time.get<uint64_t>() > uint64_t(INT64_MAX)))
-                    throw std::runtime_error("Invalid history visit time");
-                page.visitTimes.push_back(time.get<int64_t>());
-            }
-        }
-        if (auto transitions = item.find("visitTransitions"); transitions != item.end()) {
-            if (!transitions->is_array() || transitions->size() > kMaxHistoryVisitTimes * 9)
-                throw std::runtime_error("Invalid history visit transitions");
-            for (const auto& visit : *transitions) {
-                if (!visit.is_array() || visit.size() != 2 || !visit[0].is_number_integer() || !visit[1].is_number_integer()
-                    || (visit[0].is_number_unsigned() && visit[0].get<uint64_t>() > uint64_t(INT64_MAX))
-                    || (!visit[1].is_number_unsigned() && visit[1].get<int64_t>() < 0) || visit[1].get<uint64_t>() > UINT32_MAX)
-                    throw std::runtime_error("Invalid history visit transition");
-                page.visitTransitions.emplace_back(visit[0].get<int64_t>(), visit[1].get<uint32_t>());
-            }
-        }
-        if (auto referrers = item.find("visitReferrers"); referrers != item.end() && referrers->is_array()
-            && referrers->size() <= kMaxHistoryVisitTimes) {
-            for (const auto& visit : *referrers)
-                if (visit.is_array() && visit.size() == 2 && visit[0].is_number_integer() && visit[1].is_number_integer())
-                    page.visitReferrers.emplace_back(visit[0].get<int64_t>(), visit[1].get<int64_t>());
-        }
-        if (item.contains("visitTimes") || item.contains("visitTransitions")) SetHistoryVisitTimes(page, HistoryVisitTimes(page));
-        pages.push_back(std::move(page));
     }
     return pages;
+}
+// Of a window; one with more is kept with the first of them.
+static constexpr size_t kMaxWindowTabs = 20000;
+// Reads one part of the file; what is odd in it is left out.
+template<typename Part> static bool Odd(Part part)
+{
+    try { part(); } catch (const std::exception&) { return true; }
+    return false;
 }
 // Folders have "children", bookmarks "url", separators "separator": true.
 static json EncodeBookmarks(const std::vector<BookmarkNode>& nodes)
@@ -454,6 +492,8 @@ static std::optional<std::string> ReadProfileFile(const std::filesystem::path& p
 #endif
     return data;
 }
+// Neither written nor read beyond this.
+static constexpr size_t kMaxProfileFile = 64 * 1024 * 1024;
 // Whether something has this name, also when nobody may say what.
 static bool Present(const std::filesystem::path& path)
 {
@@ -469,7 +509,7 @@ Profile Profile::Load(const std::filesystem::path& path, std::string& error)
     error.clear();
     try {
         if (!Present(path)) return {};
-        constexpr size_t limit = 16 * 1024 * 1024;
+        constexpr size_t limit = kMaxProfileFile;
         const auto data = ReadProfileFile(path, limit);
         if (!data) throw std::runtime_error(kUnreadable);
         if (data->size() > limit) throw std::runtime_error("Profile is too large");
@@ -488,199 +528,205 @@ Profile Profile::FromJSON(const json& j, std::string& error)
             if (text.size() == 32 && text.find_first_not_of("0123456789abcdef") == text.npos)
                 profile.syncReceipt = text;
         }
-        profile.lastClosedSessionID = j.value("lastClosedSessionID", uint64_t { 0 });
-        if (auto closed = j.find("closedSessions"); closed != j.end()) {
-            if (!closed->is_array() || closed->size() > 25) throw std::runtime_error("Invalid closed session list");
+        profile.lastClosedSessionID = Value(j, "lastClosedSessionID", uint64_t { 0 });
+        if (auto closed = j.find("closedSessions"); closed != j.end() && closed->is_array()) {
+            size_t before = closed->size() > 25 ? closed->size() - 25 : 0; // the newest are last
             const uint64_t lastSavedID = profile.lastClosedSessionID;
             std::set<uint64_t> usedIDs;
             uint64_t previous = 0;
             for (const auto& item : *closed) {
-                ClosedSession session;
-                session.id = item.at("id").get<uint64_t>();
-                session.time = item.at("time").get<int64_t>();
-                session.tabs = Decode(item.at("tabs"), 512);
-                DecodeTabStates(item.at("tabs"), session.tabs);
-                for (size_t i = 0; i < session.tabs.size(); ++i) session.tabs[i].closedPlace = DecodePlace(item.at("tabs")[i]);
-                session.index = item.at("index").get<size_t>();
-                session.window = item.at("window").get<bool>();
-                if (session.id <= previous || session.id > lastSavedID || !usedIDs.insert(session.id).second || session.tabs.empty()
-                    || (!session.window && session.tabs.size() != 1))
-                    throw std::runtime_error("Invalid closed session");
-                if (session.window) {
-                    for (size_t i = 0; i < session.tabs.size(); ++i) {
-                        const auto& tab = item.at("tabs")[i];
-                        if (auto saved = tab.find("closedWindowTabID"); saved != tab.end()) {
-                            if (!saved->is_number_unsigned()) throw std::runtime_error("Invalid closed tab identifier");
-                            const auto id = saved->get<uint64_t>();
-                            if (!id || id > lastSavedID || !usedIDs.insert(id).second)
-                                throw std::runtime_error("Invalid closed tab identifier");
-                            session.tabs[i].closedWindowTabID = id;
-                        } else if (profile.lastClosedSessionID < UINT64_MAX) {
-                            // Older profiles stored the window and its tabs, with one ID for the window.
-                            session.tabs[i].closedWindowTabID = ++profile.lastClosedSessionID;
+                if (before && before--) continue;
+                Odd([&] {
+                    ClosedSession session;
+                    session.id = item.at("id").get<uint64_t>();
+                    session.time = item.at("time").get<int64_t>();
+                    session.tabs = Decode(item.at("tabs"), kMaxWindowTabs, true);
+                    DecodeTabStates(item.at("tabs"), session.tabs);
+                    for (size_t i = 0; i < session.tabs.size(); ++i) session.tabs[i].closedPlace = DecodePlace(item.at("tabs")[i]);
+                    session.index = item.at("index").get<size_t>();
+                    session.window = item.at("window").get<bool>();
+                    if (session.id <= previous || session.id > lastSavedID || !usedIDs.insert(session.id).second || session.tabs.empty()
+                        || (!session.window && session.tabs.size() != 1))
+                        throw std::runtime_error("Invalid closed session");
+                    if (session.window) {
+                        for (size_t i = 0; i < session.tabs.size(); ++i) {
+                            const auto& tab = item.at("tabs")[i];
+                            if (auto saved = tab.find("closedWindowTabID"); saved != tab.end()) {
+                                if (!saved->is_number_unsigned()) throw std::runtime_error("Invalid closed tab identifier");
+                                const auto id = saved->get<uint64_t>();
+                                if (!id || id > lastSavedID || !usedIDs.insert(id).second)
+                                    throw std::runtime_error("Invalid closed tab identifier");
+                                session.tabs[i].closedWindowTabID = id;
+                            } else if (profile.lastClosedSessionID < UINT64_MAX) {
+                                // Older profiles stored the window and its tabs, with one ID for the window.
+                                session.tabs[i].closedWindowTabID = ++profile.lastClosedSessionID;
+                            }
                         }
                     }
-                }
-                previous = session.id;
-                // Tabs closed in one action (#818), stored as a window for the
-                // versions before, which allow 25 sessions.
-                const auto places = item.find("indexes");
-                if (session.window && places != item.end() && places->is_array() && places->size() == session.tabs.size()
-                    && std::all_of(item.at("tabs").begin(), item.at("tabs").end(), [](const json& tab) { return tab.contains("closedWindowTabID"); })) {
-                    for (size_t i = 0; i < session.tabs.size(); ++i) {
-                        ClosedSession one { std::exchange(session.tabs[i].closedWindowTabID, 0), session.time, {}, false,
-                            (*places)[i].get<size_t>(), session.id };
-                        one.tabs.push_back(std::move(session.tabs[i]));
-                        profile.closedSessions.push_back(std::move(one));
+                    previous = session.id;
+                    // Tabs closed in one action (#818), stored as a window for the
+                    // versions before, which allow 25 sessions.
+                    const auto places = item.find("indexes");
+                    if (session.window && places != item.end() && places->is_array() && places->size() == session.tabs.size()
+                        && std::all_of(item.at("tabs").begin(), item.at("tabs").end(), [](const json& tab) { return tab.contains("closedWindowTabID"); })) {
+                        for (size_t i = 0; i < session.tabs.size(); ++i) {
+                            ClosedSession one { std::exchange(session.tabs[i].closedWindowTabID, 0), session.time, {}, false,
+                                (*places)[i].get<size_t>(), session.id };
+                            one.tabs.push_back(std::move(session.tabs[i]));
+                            profile.closedSessions.push_back(std::move(one));
+                        }
+                        return;
                     }
-                    continue;
-                }
-                profile.closedSessions.push_back(std::move(session));
+                    profile.closedSessions.push_back(std::move(session));
+                });
             }
             LimitClosedTabStates(profile.closedSessions);
         }
         if (auto windows = j.find("windows"); windows != j.end()) {
-            if (!windows->is_array() || windows->size() > 64) throw std::runtime_error("Invalid window list");
-            for (const auto& item : *windows) {
+            if (windows->is_array()) for (const auto& item : *windows) {
                 WindowSession window;
-                window.tabs = Decode(item.at("tabs"), 512);
-                DecodeTabStates(item.at("tabs"), window.tabs);
-                window.selected = item.at("selected").get<size_t>();
-                if (window.selected >= window.tabs.size()) window.selected = 0;
-                if (auto pinned = item.find("pinned"); pinned != item.end() && pinned->is_number_unsigned())
-                    window.pinned = std::min(pinned->get<size_t>(), window.tabs.size());
-                if (auto pins = item.find("pinTargets"); pins != item.end() && pins->is_array())
-                    for (const auto& target : *pins) {
-                        if (window.pinTargets.size() == window.pinned) break;
-                        window.pinTargets.push_back(target.is_string() ? WebActionURL(target.get_ref<const std::string&>()) : "");
-                    }
-                // #632, #633: pins' own names and the tabs' last use.
-                if (auto titles = item.find("pinTitles"); titles != item.end() && titles->is_array())
-                    for (const auto& title : *titles) {
-                        if (window.pinTitles.size() == window.pinned) break;
-                        window.pinTitles.push_back(title.is_string() ? title.get<std::string>().substr(0, 1024) : "");
-                    }
-                if (auto used = item.find("lastUsed"); used != item.end() && used->is_array())
-                    for (const auto& time : *used) {
-                        if (window.lastUsed.size() >= window.tabs.size()) break;
-                        window.lastUsed.push_back(time.is_number_integer() ? std::max<int64_t>(0, time.get<int64_t>()) : 0);
-                    }
-                if (auto containers = item.find("containers"); containers != item.end() && containers->is_array())
-                    for (const auto& container : *containers) {
-                        if (window.containers.size() >= window.tabs.size()) break;
-                        window.containers.push_back(container.is_number_unsigned() ? container.get<uint32_t>() : 0);
-                    }
-                if (auto groups = item.find("groups"); groups != item.end() && groups->is_array() && groups->size() <= 512)
-                    for (const auto& group : *groups) {
-                        WindowSession::TabGroup entry;
-                        if (group.is_object()) {
-                            if (auto title = group.find("title"); title != group.end() && title->is_string()) entry.title = title->get<std::string>().substr(0, 1024);
-                            if (auto color = group.find("color"); color != group.end() && color->is_string()) entry.color = color->get<std::string>().substr(0, 16);
-                            if (auto collapsed = group.find("collapsed"); collapsed != group.end() && collapsed->is_boolean()) entry.collapsed = collapsed->get<bool>();
-                            if (auto parent = group.find("parent"); parent != group.end() && parent->is_number_unsigned() && *parent <= groups->size()) entry.parent = parent->get<uint32_t>();
+                Odd([&] {
+                    window.tabs = Decode(item.at("tabs"), kMaxWindowTabs, true);
+                    DecodeTabStates(item.at("tabs"), window.tabs);
+                    Odd([&] { window.selected = item.at("selected").get<size_t>(); });
+                    if (window.selected >= window.tabs.size()) window.selected = 0;
+                    if (auto pinned = item.find("pinned"); pinned != item.end() && pinned->is_number_unsigned())
+                        window.pinned = std::min(pinned->get<size_t>(), window.tabs.size());
+                    if (auto pins = item.find("pinTargets"); pins != item.end() && pins->is_array())
+                        for (const auto& target : *pins) {
+                            if (window.pinTargets.size() == window.pinned) break;
+                            window.pinTargets.push_back(target.is_string() ? WebActionURL(target.get_ref<const std::string&>()) : "");
                         }
-                        window.groups.push_back(std::move(entry));
-                    }
-                {
-                    // Parents that go round in circles or too deep are dropped.
-                    std::vector<groups::Group> nested;
-                    for (size_t i = 0; i < window.groups.size(); ++i) nested.push_back({ int64_t(i + 1), window.groups[i].parent, {}, false });
-                    if (groups::Repair(nested))
-                        for (size_t i = 0; i < nested.size(); ++i) window.groups[i].parent = uint32_t(nested[i].parent);
-                }
-                if (auto folders = item.find("pinFolders"); folders != item.end() && folders->is_array() && folders->size() <= 512)
-                    for (const auto& folder : *folders) {
-                        WindowSession::PinFolder entry;
-                        const auto text = [&](const char* name) {
-                            const auto found = folder.is_object() ? folder.find(name) : folder.end();
-                            return folder.is_object() && found != folder.end() && found->is_string() ? found->get<std::string>() : std::string();
-                        };
-                        entry.title = CleanTabName(text("title"));
-                        entry.icon = CleanTabIcon(text("icon"));
-                        entry.color = text("color").substr(0, 16);
-                        window.pinFolders.push_back(std::move(entry));
-                    }
-                if (auto folders = item.find("pinFolderOf"); folders != item.end() && folders->is_array())
-                    for (const auto& folder : *folders) {
-                        if (window.pinFolderOf.size() >= window.pinned) break;
-                        const uint32_t index = folder.is_number_unsigned() ? folder.get<uint32_t>() : 0;
-                        window.pinFolderOf.push_back(index <= window.pinFolders.size() ? index : 0);
-                    }
-                if (auto tabGroups = item.find("tabGroups"); tabGroups != item.end() && tabGroups->is_array())
-                    for (const auto& group : *tabGroups) {
-                        if (window.tabGroups.size() >= window.tabs.size()) break;
-                        const uint32_t index = group.is_number_unsigned() ? group.get<uint32_t>() : 0;
-                        window.tabGroups.push_back(index <= window.groups.size() ? index : 0);
-                    }
-                if (auto sidebar = item.find("sidebar"); sidebar != item.end() && sidebar->is_string())
-                    window.sidebar = sidebar->get<std::string>().substr(0, 256);
-                if (auto spaces = item.find("tabSpaces"); spaces != item.end() && spaces->is_array())
-                    for (const auto& space : *spaces) {
-                        if (window.tabSpaces.size() >= window.tabs.size()) break;
-                        window.tabSpaces.push_back(space.is_string() ? space.get<std::string>().substr(0, 32) : "");
-                    }
-                if (auto space = item.find("space"); space != item.end() && space->is_string()) window.space = space->get<std::string>().substr(0, 32);
-                if (auto compact = item.find("compact"); compact != item.end() && compact->is_boolean()) window.compact = compact->get<bool>();
-                if (auto focus = item.find("focus"); focus != item.end() && focus->is_boolean()) window.focus = focus->get<bool>();
-                if (auto tilings = item.find("tilings"); tilings != item.end() && tilings->is_array() && tilings->size() <= 256)
-                    for (const auto& entry : *tilings) {
-                        if (!entry.is_object()) continue;
-                        WindowSession::Tiling tiling;
-                        auto shares = [](const json& list, std::vector<double>& into) {
-                            if (!list.is_array() || list.size() > 16) return;
-                            for (const auto& share : list) if (share.is_number()) into.push_back(share.get<double>());
-                        };
-                        std::vector<uint32_t> seen;
-                        if (auto lines = entry.find("lines"); lines != entry.end() && lines->is_array() && lines->size() <= 16)
-                            for (const auto& line : *lines) {
-                                if (!line.is_array()) continue;
-                                std::vector<uint32_t> tiles;
-                                for (const auto& tab : line) {
-                                    if (!tab.is_number_unsigned() || tab.get<size_t>() >= window.tabs.size() || seen.size() >= 16) continue;
-                                    const auto index = tab.get<uint32_t>();
-                                    if (std::find(seen.begin(), seen.end(), index) != seen.end()) continue;
-                                    seen.push_back(index);
-                                    tiles.push_back(index);
-                                }
-                                if (!tiles.empty()) tiling.lines.push_back(std::move(tiles));
+                    // #632, #633: pins' own names and the tabs' last use.
+                    if (auto titles = item.find("pinTitles"); titles != item.end() && titles->is_array())
+                        for (const auto& title : *titles) {
+                            if (window.pinTitles.size() == window.pinned) break;
+                            window.pinTitles.push_back(title.is_string() ? title.get<std::string>().substr(0, 1024) : "");
+                        }
+                    if (auto used = item.find("lastUsed"); used != item.end() && used->is_array())
+                        for (const auto& time : *used) {
+                            if (window.lastUsed.size() >= window.tabs.size()) break;
+                            window.lastUsed.push_back(time.is_number_integer() ? std::max<int64_t>(0, time.get<int64_t>()) : 0);
+                        }
+                    if (auto containers = item.find("containers"); containers != item.end() && containers->is_array())
+                        for (const auto& container : *containers) {
+                            if (window.containers.size() >= window.tabs.size()) break;
+                            window.containers.push_back(container.is_number_unsigned() ? container.get<uint32_t>() : 0);
+                        }
+                    if (auto groups = item.find("groups"); groups != item.end() && groups->is_array() && groups->size() <= 512)
+                        for (const auto& group : *groups) {
+                            WindowSession::TabGroup entry;
+                            if (group.is_object()) {
+                                if (auto title = group.find("title"); title != group.end() && title->is_string()) entry.title = title->get<std::string>().substr(0, 1024);
+                                if (auto color = group.find("color"); color != group.end() && color->is_string()) entry.color = color->get<std::string>().substr(0, 16);
+                                if (auto collapsed = group.find("collapsed"); collapsed != group.end() && collapsed->is_boolean()) entry.collapsed = collapsed->get<bool>();
+                                if (auto parent = group.find("parent"); parent != group.end() && parent->is_number_unsigned() && *parent <= groups->size()) entry.parent = parent->get<uint32_t>();
                             }
-                        if (auto columns = entry.find("columns"); columns != entry.end() && columns->is_boolean()) tiling.columns = columns->get<bool>();
-                        if (auto arrangement = entry.find("arrangement"); arrangement != entry.end() && arrangement->is_string())
-                            tiling.arrangement = arrangement->get<std::string>().substr(0, 32);
-                        if (auto lineShares = entry.find("lineShares"); lineShares != entry.end()) shares(*lineShares, tiling.lineShares);
-                        if (auto tileShares = entry.find("tileShares"); tileShares != entry.end() && tileShares->is_array() && tileShares->size() <= 16)
-                            for (const auto& line : *tileShares) shares(line, tiling.tileShares.emplace_back());
-                        auto index = [&](const char* name) {
-                            auto found = entry.find(name);
-                            if (found == entry.end() || !found->is_number_integer()) return int32_t(-1);
-                            const auto value = found->get<int64_t>();
-                            return value >= 0 && std::find(seen.begin(), seen.end(), uint32_t(value)) != seen.end() ? int32_t(value) : int32_t(-1);
-                        };
-                        tiling.leader = index("leader");
-                        tiling.follower = index("follower");
-                        if (seen.size() >= 2) window.tilings.push_back(std::move(tiling));
+                            window.groups.push_back(std::move(entry));
+                        }
+                    {
+                        // Parents that go round in circles or too deep are dropped.
+                        std::vector<groups::Group> nested;
+                        for (size_t i = 0; i < window.groups.size(); ++i) nested.push_back({ int64_t(i + 1), window.groups[i].parent, {}, false });
+                        if (groups::Repair(nested))
+                            for (size_t i = 0; i < nested.size(); ++i) window.groups[i].parent = uint32_t(nested[i].parent);
                     }
-                if (auto hidden = item.find("hiddenTabs"); hidden != item.end() && hidden->is_array())
-                    for (const auto& index : *hidden)
-                        if (index.is_number_unsigned() && index.get<size_t>() < window.tabs.size() && window.hiddenTabs.size() < window.tabs.size())
-                            window.hiddenTabs.push_back(index.get<uint32_t>());
-                // Extensions' values: at most 1 MiB a tab or window, as the engine allows.
-                if (auto values = item.find("tabValues"); values != item.end() && values->is_array())
-                    for (const auto& value : *values) {
-                        if (window.tabValues.size() >= window.tabs.size()) break;
-                        window.tabValues.push_back(value.is_string() && value.get_ref<const std::string&>().size() <= (1 << 20) ? value.get<std::string>() : std::string());
+                    if (auto folders = item.find("pinFolders"); folders != item.end() && folders->is_array() && folders->size() <= 512)
+                        for (const auto& folder : *folders) {
+                            WindowSession::PinFolder entry;
+                            const auto text = [&](const char* name) {
+                                const auto found = folder.is_object() ? folder.find(name) : folder.end();
+                                return folder.is_object() && found != folder.end() && found->is_string() ? found->get<std::string>() : std::string();
+                            };
+                            entry.title = CleanTabName(text("title"));
+                            entry.icon = CleanTabIcon(text("icon"));
+                            entry.color = text("color").substr(0, 16);
+                            window.pinFolders.push_back(std::move(entry));
+                        }
+                    if (auto folders = item.find("pinFolderOf"); folders != item.end() && folders->is_array())
+                        for (const auto& folder : *folders) {
+                            if (window.pinFolderOf.size() >= window.pinned) break;
+                            const uint32_t index = folder.is_number_unsigned() ? folder.get<uint32_t>() : 0;
+                            window.pinFolderOf.push_back(index <= window.pinFolders.size() ? index : 0);
+                        }
+                    if (auto tabGroups = item.find("tabGroups"); tabGroups != item.end() && tabGroups->is_array())
+                        for (const auto& group : *tabGroups) {
+                            if (window.tabGroups.size() >= window.tabs.size()) break;
+                            const uint32_t index = group.is_number_unsigned() ? group.get<uint32_t>() : 0;
+                            window.tabGroups.push_back(index <= window.groups.size() ? index : 0);
+                        }
+                    if (auto sidebar = item.find("sidebar"); sidebar != item.end() && sidebar->is_string())
+                        window.sidebar = sidebar->get<std::string>().substr(0, 256);
+                    if (auto spaces = item.find("tabSpaces"); spaces != item.end() && spaces->is_array())
+                        for (const auto& space : *spaces) {
+                            if (window.tabSpaces.size() >= window.tabs.size()) break;
+                            window.tabSpaces.push_back(space.is_string() ? space.get<std::string>().substr(0, 32) : "");
+                        }
+                    if (auto space = item.find("space"); space != item.end() && space->is_string()) window.space = space->get<std::string>().substr(0, 32);
+                    if (auto compact = item.find("compact"); compact != item.end() && compact->is_boolean()) window.compact = compact->get<bool>();
+                    if (auto focus = item.find("focus"); focus != item.end() && focus->is_boolean()) window.focus = focus->get<bool>();
+                    if (auto tilings = item.find("tilings"); tilings != item.end() && tilings->is_array() && tilings->size() <= 256)
+                        for (const auto& entry : *tilings) {
+                            if (!entry.is_object()) continue;
+                            WindowSession::Tiling tiling;
+                            auto shares = [](const json& list, std::vector<double>& into) {
+                                if (!list.is_array() || list.size() > 16) return;
+                                for (const auto& share : list) if (share.is_number()) into.push_back(share.get<double>());
+                            };
+                            std::vector<uint32_t> seen;
+                            if (auto lines = entry.find("lines"); lines != entry.end() && lines->is_array() && lines->size() <= 16)
+                                for (const auto& line : *lines) {
+                                    if (!line.is_array()) continue;
+                                    std::vector<uint32_t> tiles;
+                                    for (const auto& tab : line) {
+                                        if (!tab.is_number_unsigned() || tab.get<size_t>() >= window.tabs.size() || seen.size() >= 16) continue;
+                                        const auto index = tab.get<uint32_t>();
+                                        if (std::find(seen.begin(), seen.end(), index) != seen.end()) continue;
+                                        seen.push_back(index);
+                                        tiles.push_back(index);
+                                    }
+                                    if (!tiles.empty()) tiling.lines.push_back(std::move(tiles));
+                                }
+                            if (auto columns = entry.find("columns"); columns != entry.end() && columns->is_boolean()) tiling.columns = columns->get<bool>();
+                            if (auto arrangement = entry.find("arrangement"); arrangement != entry.end() && arrangement->is_string())
+                                tiling.arrangement = arrangement->get<std::string>().substr(0, 32);
+                            if (auto lineShares = entry.find("lineShares"); lineShares != entry.end()) shares(*lineShares, tiling.lineShares);
+                            if (auto tileShares = entry.find("tileShares"); tileShares != entry.end() && tileShares->is_array() && tileShares->size() <= 16)
+                                for (const auto& line : *tileShares) shares(line, tiling.tileShares.emplace_back());
+                            auto index = [&](const char* name) {
+                                auto found = entry.find(name);
+                                if (found == entry.end() || !found->is_number_integer()) return int32_t(-1);
+                                const auto value = found->get<int64_t>();
+                                return value >= 0 && std::find(seen.begin(), seen.end(), uint32_t(value)) != seen.end() ? int32_t(value) : int32_t(-1);
+                            };
+                            tiling.leader = index("leader");
+                            tiling.follower = index("follower");
+                            if (seen.size() >= 2) window.tilings.push_back(std::move(tiling));
+                        }
+                    if (auto hidden = item.find("hiddenTabs"); hidden != item.end() && hidden->is_array())
+                        for (const auto& index : *hidden)
+                            if (index.is_number_unsigned() && index.get<size_t>() < window.tabs.size() && window.hiddenTabs.size() < window.tabs.size())
+                                window.hiddenTabs.push_back(index.get<uint32_t>());
+                    // Extensions' values: at most 1 MiB a tab or window, as the engine allows.
+                    if (auto values = item.find("tabValues"); values != item.end() && values->is_array())
+                        for (const auto& value : *values) {
+                            if (window.tabValues.size() >= window.tabs.size()) break;
+                            window.tabValues.push_back(value.is_string() && value.get_ref<const std::string&>().size() <= (1 << 20) ? value.get<std::string>() : std::string());
+                        }
+                    if (auto values = item.find("windowValues"); values != item.end() && values->is_string() && values->get_ref<const std::string&>().size() <= (1 << 20))
+                        window.windowValues = values->get<std::string>();
+                    if (auto frame = item.find("frame"); frame != item.end()) {
+                        float read[4];
+                        if (!frame->is_array() || frame->size() != 4) throw std::runtime_error("Invalid window frame");
+                        for (size_t i = 0; i < 4; ++i) read[i] = (*frame)[i].get<float>();
+                        std::copy(read, read + 4, window.frame);
                     }
-                if (auto values = item.find("windowValues"); values != item.end() && values->is_string() && values->get_ref<const std::string&>().size() <= (1 << 20))
-                    window.windowValues = values->get<std::string>();
-                if (auto frame = item.find("frame"); frame != item.end()) {
-                    if (!frame->is_array() || frame->size() != 4) throw std::runtime_error("Invalid window frame");
-                    for (size_t i = 0; i < 4; ++i) window.frame[i] = (*frame)[i].get<float>();
-                }
+                });
                 if (!window.tabs.empty()) profile.windows.push_back(std::move(window));
             }
         } else {
             WindowSession window;
-            window.tabs = Decode(j.at("tabs"), 512);
+            window.tabs = Decode(j.at("tabs"), kMaxWindowTabs, true);
             window.selected = j.at("selected").get<size_t>();
             if (window.selected >= window.tabs.size()) window.selected = 0;
             if (!window.tabs.empty()) profile.windows.push_back(std::move(window));
@@ -733,11 +779,8 @@ Profile Profile::FromJSON(const json& j, std::string& error)
                     profile.readingList.push_back(std::move(item));
             }
         }
-        if (auto home = j.find("homeURL"); home != j.end()) {
+        if (auto home = j.find("homeURL"); home != j.end() && home->is_string() && Storable(home->get_ref<const std::string&>(), {}))
             profile.homeURL = home->get<std::string>();
-            if (profile.homeURL.size() > 65536 || profile.homeURL.find('\0') != std::string::npos)
-                throw std::runtime_error("Invalid home page");
-        }
         if (auto tabs = j.find("verticalTabs"); tabs != j.end() && tabs->is_boolean()) profile.verticalTabs = tabs->get<bool>();
         if (auto collapsed = j.find("verticalTabsCollapsed"); collapsed != j.end() && collapsed->is_boolean())
             profile.verticalTabsCollapsed = collapsed->get<bool>();
@@ -761,7 +804,7 @@ Profile Profile::FromJSON(const json& j, std::string& error)
                 if (profile.spaces.contains(id) && container.is_number_unsigned() && container.get<uint64_t>() <= UINT32_MAX)
                     profile.spaceContainers[id] = container.get<uint32_t>();
         if (auto compact = j.find("compactMode"); compact != j.end() && compact->is_boolean()) profile.compactMode = compact->get<bool>();
-        if (auto bar = j.find("showBookmarksBar"); bar != j.end()) profile.showBookmarksBar = bar->get<bool>();
+        if (auto bar = j.find("showBookmarksBar"); bar != j.end() && bar->is_boolean()) profile.showBookmarksBar = bar->get<bool>();
         if (auto vpn = j.find("showVpnButton"); vpn != j.end() && vpn->is_boolean()) profile.showVpnButton = vpn->get<bool>();
         if (auto translation = j.find("translation"); translation != j.end() && translation->is_object())
             profile.translation = TranslationFromJSON(*translation);
@@ -814,7 +857,7 @@ Profile Profile::FromJSON(const json& j, std::string& error)
             profile.minimumFontSize = std::clamp(size->get<int>(), 0, 72);
         if (auto language = j.find("spellingLanguage"); language != j.end() && language->is_string() && language->get<std::string>().size() < 64)
             profile.spellingLanguage = language->get<std::string>();
-        if (auto restore = j.find("restoreSession"); restore != j.end()) profile.restoreSession = restore->get<bool>();
+        if (auto restore = j.find("restoreSession"); restore != j.end() && restore->is_boolean()) profile.restoreSession = restore->get<bool>();
         if (auto order = j.find("recentTabOrder"); order != j.end() && order->is_boolean()) profile.recentTabOrder = order->get<bool>();
         if (auto unloaded = j.find("startUnloaded"); unloaded != j.end() && unloaded->is_boolean()) profile.startUnloaded = unloaded->get<bool>();
         if (auto pages = j.find("startPages"); pages != j.end() && pages->is_array())
@@ -1012,8 +1055,8 @@ Profile Profile::FromJSON(const json& j, std::string& error)
         if (auto apps = j.find("webApps"); apps != j.end() && apps->is_array() && apps->size() <= 500) {
             for (const auto& item : *apps) {
                 if (!item.is_object()) continue;
-                WebApp app { item.value("id", ""), item.value("name", ""), item.value("startURL", ""),
-                    item.value("scope", ""), item.value("launcher", "") };
+                WebApp app { Value(item, "id", ""), Value(item, "name", ""), Value(item, "startURL", ""),
+                    Value(item, "scope", ""), Value(item, "launcher", "") };
                 if (auto focus = item.find("focusMode"); focus != item.end() && focus->is_boolean()) app.focusMode = focus->get<bool>();
                 const bool valid = !app.id.empty() && app.id.size() <= 64
                     && std::all_of(app.id.begin(), app.id.end(), [](char c) { return std::isalnum(static_cast<unsigned char>(c)); })
@@ -1025,7 +1068,7 @@ Profile Profile::FromJSON(const json& j, std::string& error)
             const auto value = autoplay->get<std::string>();
             if (value == "allow" || value == "block-audio" || value == "block") profile.autoplay = value;
         }
-        if (auto style = j.find("interfaceStyle"); style != j.end()) {
+        if (auto style = j.find("interfaceStyle"); style != j.end() && style->is_string()) {
             profile.interfaceStyle = style->get<std::string>();
             if (profile.interfaceStyle != "haiku" && profile.interfaceStyle != "safari") profile.interfaceStyle = "haiku";
         }
@@ -1049,9 +1092,9 @@ Profile Profile::FromJSON(const json& j, std::string& error)
             const auto known = SearchEngines();
             return !id.starts_with("extension:") && std::any_of(known.begin(), known.end(), [&](const auto& engine) { return engine.id == id; });
         };
-        const auto fallback = j.value("searchEngineFallback", std::string("duckduckgo"));
+        const auto fallback = Value(j, "searchEngineFallback", std::string("duckduckgo"));
         if (usable(fallback)) profile.searchEngineFallback = fallback;
-        if (auto engine = j.find("searchEngine"); engine != j.end()) {
+        if (auto engine = j.find("searchEngine"); engine != j.end() && engine->is_string()) {
             const auto id = engine->get<std::string>();
             if ((id.starts_with("extension:") && id.size() <= 512) || usable(id)) profile.searchEngine = id;
             // One of the user's own that is gone (removed on another device).
@@ -1082,8 +1125,8 @@ Profile Profile::FromJSON(const json& j, std::string& error)
                 if (redirect.url.size() <= 8192 && redirect.target.size() <= 8192 && LeavesSite(redirect.url, redirect.target))
                     profile.typedRedirects.push_back(std::move(redirect));
             }
-        profile.bangs = j.value("bangs", true);
-        profile.bangsAI = j.value("bangsAI", true);
+        profile.bangs = Value(j, "bangs", true);
+        profile.bangsAI = Value(j, "bangsAI", true);
         if (auto picks = j.find("commandPicks"); picks != j.end() && picks->is_object() && picks->size() <= 512)
             for (const auto& [command, prefixes] : picks->items()) {
                 if (command.empty() || command.size() > 64 || !prefixes.is_object()) continue;
@@ -1103,9 +1146,10 @@ Profile Profile::FromJSON(const json& j, std::string& error)
             }
             shortcuts::Sanitize(profile.shortcuts);
         }
-        if (auto zoom = j.find("siteZoom"); zoom != j.end()) {
-            if (!zoom->is_object() || zoom->size() > 5000) throw std::runtime_error("Invalid site zoom list");
+        if (auto zoom = j.find("siteZoom"); zoom != j.end() && zoom->is_object()) {
             for (const auto& [site, value] : zoom->items()) {
+                if (profile.siteZoom.size() >= 5000) break;
+                if (!value.is_number()) continue;
                 const double factor = value.get<double>();
                 // Unusable entries are dropped rather than failing the profile.
                 if (site.empty() || site.size() > 255 || !(factor >= kMinimumZoom && factor <= kMaximumZoom)) continue;
@@ -1115,19 +1159,21 @@ Profile Profile::FromJSON(const json& j, std::string& error)
         if (auto areas = j.find("extensionActionAreas"); areas != j.end() && areas->is_object())
             for (const auto& [id, area] : areas->items())
                 if (area.is_string()) profile.RememberExtensionActionArea(id, area.get_ref<const std::string&>());
-        if (auto unpinned = j.find("unpinnedExtensions"); unpinned != j.end()) {
-            if (!unpinned->is_array() || unpinned->size() > 1000) throw std::runtime_error("Invalid unpinned extension list");
+        if (auto unpinned = j.find("unpinnedExtensions"); unpinned != j.end() && unpinned->is_array()) {
             for (const auto& identifier : *unpinned) {
+                if (profile.unpinnedExtensions.size() >= 1000) break;
+                if (!identifier.is_string()) continue;
                 const auto text = identifier.get<std::string>();
                 if (!text.empty() && text.size() <= 255) profile.unpinnedExtensions.insert(text);
             }
         }
-        if (auto permissions = j.find("sitePermissions"); permissions != j.end()) {
-            if (!permissions->is_object()) throw std::runtime_error("Invalid site permissions");
+        if (auto permissions = j.find("sitePermissions"); permissions != j.end() && permissions->is_object()) {
             for (const auto& [permission, origins] : permissions->items()) {
-                if (!origins.is_object() || origins.size() > 10000) throw std::runtime_error("Invalid site permissions");
+                if (!origins.is_object()) continue;
+                size_t count = 0;
                 // Unusable entries are dropped rather than failing the profile.
                 for (const auto& [origin, allowed] : origins.items()) {
+                    if (++count > 10000) break;
                     if (allowed.is_boolean()) profile.SetSitePermission(permission, origin, allowed.get<bool>());
                     // A timed answer (#344): dropped once its time is up,
                     // also when that was while Summit was not running.
@@ -1211,20 +1257,22 @@ Profile Profile::FromJSON(const json& j, std::string& error)
                     if (origin.is_string()) profile.AllowExternalApplication(scheme, origin.get<std::string>(), true);
             }
         }
-        if (auto trusted = j.find("trustedCertificates"); trusted != j.end()) {
-            if (!trusted->is_array() || trusted->size() > 1000) throw std::runtime_error("Invalid trusted certificate list");
+        if (auto trusted = j.find("trustedCertificates"); trusted != j.end() && trusted->is_array()) {
             for (const auto& item : *trusted) {
-                TrustedCertificate certificate;
-                certificate.host = item.at("host").get<std::string>();
-                certificate.sha256 = item.at("sha256").get<std::string>();
-                if (auto subject = item.find("subject"); subject != item.end()) certificate.subject = subject->get<std::string>();
-                if (auto added = item.find("added"); added != item.end()) certificate.added = added->get<int64_t>();
-                // Unusable entries are dropped rather than failing the profile.
-                const bool hex = certificate.sha256.size() == 64
-                    && certificate.sha256.find_first_not_of("0123456789abcdef") == std::string::npos;
-                if (certificate.host.empty() || certificate.host.size() > 255 || !hex || certificate.subject.size() > 1024)
-                    continue;
-                profile.TrustCertificate(certificate);
+                if (profile.trustedCertificates.size() >= 1000) break;
+                Odd([&] {
+                    TrustedCertificate certificate;
+                    certificate.host = item.at("host").get<std::string>();
+                    certificate.sha256 = item.at("sha256").get<std::string>();
+                    if (auto subject = item.find("subject"); subject != item.end()) certificate.subject = subject->get<std::string>();
+                    if (auto added = item.find("added"); added != item.end()) certificate.added = added->get<int64_t>();
+                    // Unusable entries are dropped rather than failing the profile.
+                    const bool hex = certificate.sha256.size() == 64
+                        && certificate.sha256.find_first_not_of("0123456789abcdef") == std::string::npos;
+                    if (certificate.host.empty() || certificate.host.size() > 255 || !hex || certificate.subject.size() > 1024)
+                        return;
+                    profile.TrustCertificate(certificate);
+                });
             }
         }
     } catch (const std::exception& e) { error = e.what(); return {}; }
@@ -2245,7 +2293,7 @@ std::string Profile::Serialize() const
             // written in full on every save (#218).
             {"setupDone", setupDone}, {"h264NoticeOff", h264NoticeOff}, {"videoHelp", videoHelp},
             {"services", {{"enabled", services.enabled}, {"acceptedSchema", services.acceptedSchema}, {"off", services.off}}},
-            {"updates", {{"check", checkForUpdates}, {"lastCheck", lastUpdateCheck}}}}.dump();
+            {"updates", {{"check", checkForUpdates}, {"lastCheck", lastUpdateCheck}}}}.dump(-1, ' ', false, json::error_handler_t::replace);
     }
     // Keep just one history row in the JSON tree at a time. The rest
     // of the object is already encoded, including its closing brace.
@@ -2253,12 +2301,15 @@ std::string Profile::Serialize() const
     if (!syncReceipt.empty()) data += R"(,"syncReceipt":)" + json(syncReceipt).dump();
     data += R"(,"history":[)";
     for (const auto& page : history) {
-        if (&page != &history.front()) data += ',';
-        data += EncodePage(page).dump();
-        if (data.size() > 16 * 1024 * 1024) throw std::runtime_error("Profile is too large");
+        // Text that was cut within a letter does not stop the saving.
+        const auto entry = EncodePage(page).dump(-1, ' ', false, json::error_handler_t::replace);
+        // The oldest visits go before the profile could not be saved at all.
+        if (data.size() + entry.size() + 3 > kMaxProfileFile) break;
+        if (data.back() != '[') data += ',';
+        data += entry;
     }
     data += "]}";
-    if (data.size() > 16 * 1024 * 1024) throw std::runtime_error("Profile is too large");
+    if (data.size() > kMaxProfileFile) throw std::runtime_error("Profile is too large");
     return data;
 }
 
@@ -2296,7 +2347,7 @@ static void CleanCopy(const std::filesystem::path& copy)
         clean("history", {"title", "url"});
         clean("typedRedirects", {"url", "target"});
         if (!changed) return;
-        WriteFileAtomically(copy, document.dump());
+        WriteFileAtomically(copy, document.dump(-1, ' ', false, json::error_handler_t::replace));
         std::filesystem::last_write_time(copy, time);
     } catch (const std::exception&) { }
 }
@@ -2505,14 +2556,13 @@ void Profile::RecordClosedSession(std::vector<PageRecord> tabs, bool window, siz
             if (!start) return;
         }
     }
+    std::erase_if(tabs, [](const auto& page) { return !Storable(page.url, page.title); });
     if (tabs.empty() || tabs.size() > mostTabs || UINT64_MAX - lastClosedSessionID < 2 + (window ? tabs.size() : 0)) return;
     // Closed windows can contain hundreds of tabs. Reserve at most 1 MiB
     // of URL and title text for this optional part of the profile.
     constexpr size_t textLimit = 1024 * 1024;
     size_t bytes = 0;
     for (auto& page : tabs) {
-        if (page.url.size() > 65536 || page.title.size() > 65536 || page.url.find('\0') != std::string::npos)
-            return;
         if (page.closedPlace) page.closedPlace = CheckedPlace(*page.closedPlace);
         bytes += page.url.size() + page.title.size() + PlaceBytes(page);
     }
