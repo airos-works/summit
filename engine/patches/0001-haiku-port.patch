@@ -285416,10 +285416,10 @@ index 0000000000000000000000000000000000000000..638c14c0e12f050e1731766bb41fb0f6
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/haiku/WebView.cpp b/Source/WebKit/UIProcess/haiku/WebView.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..eaa2da517ece704366b6da5f736eadd1bb30317f
+index 0000000000000000000000000000000000000000..144a88ccc56394f04eab1a72497ee654fc9ab160
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/WebView.cpp
-@@ -0,0 +1,4668 @@
+@@ -0,0 +1,4670 @@
 +/*
 + * Copyright (C) 2013 Intel Corporation. All rights reserved.
 + *
@@ -287679,6 +287679,8 @@ index 0000000000000000000000000000000000000000..eaa2da517ece704366b6da5f736eadd1
 +        message.AddBool("popup", features && features->wantsPopup());
 +        message.AddBool("user_gesture", action->isProcessingUserGesture());
 +        message.AddBool("opener", action->hasOpener());
++        // Only this page will do, not one that the host makes itself.
++        message.AddBool("limited", !configuration->initialSandboxFlags().isEmpty());
 +        message.AddInt32("modifiers", nativeModifiersHaiku(action->modifiers()));
 +        message.AddInt32("button", nativeButtonHaiku(action->mouseButton()));
 +#if ENABLE(WK_WEB_EXTENSIONS)
@@ -290088,23 +290090,6 @@ index 0000000000000000000000000000000000000000..eaa2da517ece704366b6da5f736eadd1
 +    holder.check = check;
 +    holder.cookie = cookie;
 +}
-diff --git a/Source/WebKit/UIProcess/haiku/WebView.cpp.rej b/Source/WebKit/UIProcess/haiku/WebView.cpp.rej
-new file mode 100644
-index 0000000000000000000000000000000000000000..2092af3206f0e472ae34cbcb3ff9ca10d94044bd
---- /dev/null
-+++ b/Source/WebKit/UIProcess/haiku/WebView.cpp.rej
-@@ -0,0 +1,11 @@
-+--- Source/WebKit/UIProcess/haiku/WebView.cpp
-++++ Source/WebKit/UIProcess/haiku/WebView.cpp
-+@@ -2254,6 +2254,8 @@ public:
-+         message.AddBool("popup", features && features->wantsPopup());
-+         message.AddBool("user_gesture", action->isProcessingUserGesture());
-+         message.AddBool("opener", action->hasOpener());
-++        // Only this page will do, not one that the host makes itself.
-++        message.AddBool("limited", !configuration->initialSandboxFlags().isEmpty());
-+         message.AddInt32("modifiers", nativeModifiersHaiku(action->modifiers()));
-+         message.AddInt32("button", nativeButtonHaiku(action->mouseButton()));
-+ #if ENABLE(WK_WEB_EXTENSIONS)
 diff --git a/Source/WebKit/UIProcess/haiku/WebViewContextHaiku.cpp b/Source/WebKit/UIProcess/haiku/WebViewContextHaiku.cpp
 new file mode 100644
 index 0000000000000000000000000000000000000000..97f031a1f93b38fb079cd145dc86e64e7dbfa056
