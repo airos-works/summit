@@ -461,7 +461,7 @@ Ctrl+comma, **Preferences…** in the toolbar menu or a settings row of the addr
 has the sections of the other desktops for what Windows has: General, Search (default and private engine, !bangs, your
 own engines), Tabs, Browsing (the toolbar that hides while scrolling, the
 Search button at selected text, dark pages, automatic Picture in Picture, text size, text cursor, reduced motion, more contrast), Privacy (blocker and
-its exceptions, WebRTC), Network (proxy, Tor bridges), Sites (autoplay, permission answers, muted sites and zoom levels), Languages, Sign-ins and sync,
+its exceptions, WebRTC), Network (proxy, Tor bridges), Sites (autoplay, permission answers, muted sites and zoom levels), Languages, Autofill and sync,
 Since Last Visit, Shortcuts, History and data, Compatibility, and Developer. A change counts at once.
 
 * **General** has what a start opens (the windows and tabs of last time, the same with no page loaded until its tab is
@@ -536,7 +536,7 @@ before that, and a frame of another site or a page without https never does. Pri
 Tor windows neither save nor fill. All of this works without Summit Sync. If Sync is connected and locked, passwords
 wait until you unlock it.
 
-**Preferences → Sign-ins and sync** has the switch, the sites you never want to be asked about, and:
+**Preferences → Autofill and sync** has the switch, the sites you never want to be asked about, and:
 
 * **Saved sign-ins**, also in the toolbar menu: search, show, copy, edit and remove passwords, and remove passkeys.
 * **Check passwords** finds weak and reused ones. If you tick it, it also asks Have I Been Pwned which are known from
@@ -556,6 +556,20 @@ command for saved passwords.
 computer, or a Windows password that was reset from outside, leaves a file that nobody can open. Summit never
 overwrites it. Preferences says so and offers **Start a new list**, which keeps the old file as `sign-ins-old-1.bin`.
 With Sync the passwords come back, and nothing is deleted on your other devices (#961).
+
+### Addresses and cards
+
+The same page has **Fill in addresses and cards**, **Saved addresses** and **Saved cards**. Sending a form offers to save
+what is new, and choosing a field of a form offers the saved entries. Private and Tor windows do neither.
+
+* Addresses are in `Profile.json`, as on the other platforms, and Windows does not encrypt them. They sync with
+  **Addresses and form history**.
+* Cards are in `cards.bin`, encrypted as passwords are (`src/core/LocalCards.h`). They never sync, and the security code
+  is never saved. A page gets a card only over https, after you chose it and, where Windows Hello is set up, after Hello. The
+  lists show the last four digits only. If Windows cannot open the file any more, **Saved cards** offers a new list and
+  keeps the old file as `cards-old-1.bin`.
+* What you type into other fields is remembered only while Sync is connected with **Addresses and form history**, because
+  Windows asks in a window that takes the keyboard. **Clear form history** forgets it.
 
 ## Debugging tools and summit-cli
 

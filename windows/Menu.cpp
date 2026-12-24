@@ -229,15 +229,18 @@ void layoutForm(HWND dialog, Form& form)
         form.textControl = add(0, L"STATIC", form.text, SS_NOPREFIX, margin, y, width - 2 * margin, h, -1);
         y += h + px(14);
     }
+    const int whole = width - 2 * margin, half = (whole - px(12)) / 2;
     for (size_t i = 0; i < form.fields.size(); ++i) {
-        add(0, L"STATIC", form.fields[i].label, 0, margin, y, width - 2 * margin, px(20), -1);
-        y += px(21);
+        const bool beside = i && form.fields[i].beside, more = i + 1 < form.fields.size() && form.fields[i + 1].beside;
+        const int left = beside ? margin + whole - half : margin, wide = beside || more ? half : whole;
+        add(0, L"STATIC", form.fields[i].label, 0, left, y, wide, px(20), -1);
         auto edit = add(WS_EX_CLIENTEDGE, L"EDIT", form.fields[i].value, WS_TABSTOP | ES_AUTOHSCROLL | (form.fields[i].secret ? ES_PASSWORD : 0),
-            margin, y, width - 2 * margin, px(26), firstField + int(i));
+            left, y + px(21), wide, px(26), firstField + int(i));
         SendMessageW(edit, EM_SETLIMITTEXT, form.fields[i].limit, 0);
         setCue(edit, form.fields[i].hint);
-        y += px(36);
-        if (i == form.problem.field && !form.problem.text.empty()) {
+        if (more) continue;
+        y += px(57);
+        if ((i == form.problem.field || (beside && i == form.problem.field + 1)) && !form.problem.text.empty()) {
             const auto normal = std::exchange(form.font, form.bold);
             const int h = height(form.problem.text);
             form.problemControl = add(0, L"STATIC", form.problem.text, SS_NOPREFIX, margin, y - px(4), width - 2 * margin, h, -1);

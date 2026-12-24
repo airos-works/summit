@@ -101,7 +101,8 @@ std::string WhenUserStarts(std::initializer_list<std::string_view> scripts);
 // For hosts without frame metadata on isolated-world messages. Only a
 // top-frame, trustworthy site may offer synced details. Require direct
 // edits to save passwords alongside an OS autofill service.
-std::string SavedDetailsScript(bool passwords);
+// cards: the host can keep payment cards; without it no card leaves the page.
+std::string SavedDetailsScript(bool passwords, bool cards = false);
 // Click to load (#469), in the top document, in the browser's world, through
 // summitEmbeds: {type: "state"} answers "on" when the blocker stops this
 // page's embedded players and posts (contentblocker::EmbedRules); the script

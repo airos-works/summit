@@ -1541,9 +1541,9 @@ for (const name of types)
     return stub;
 }
 
-std::string SavedDetailsScript(bool passwords)
+std::string SavedDetailsScript(bool passwords, bool cards)
 {
-    std::string script = R"js((() => {
+    std::string script = std::string("(() => {\nconst summitKeepsCards = ") + (cards ? "true" : "false") + R"js(;
 if (window !== window.top || !window.isSecureContext || self.origin === 'null') return;
 // Returning from a native dialog focuses the field again. Consume the
 // gesture once, so neither Fill nor Cancel opens another dialog or
@@ -1562,7 +1562,7 @@ const summitBeginOffer = (field, typing) => {
   return !tabbing || (!field.value && !typing);
 };
 const summitTopFrameChooser = (handler, message) => {
-  delete message.card;
+  if (!summitKeepsCards) delete message.card;
   return handler.postMessage(JSON.stringify({ ...message, frameOrigin: self.origin, topFrame: true }));
 };
 )js";

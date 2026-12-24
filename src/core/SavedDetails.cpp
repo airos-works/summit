@@ -26,7 +26,7 @@ bool DetailOffer::Matches(const std::string& url, bool secure) const
 }
 
 DetailOffer Details(Profile& profile, FormHistory& forms, uint32_t enabled, const std::string& url,
-    bool secure, bool passwords, const Json& message)
+    bool secure, bool passwords, const Json& message, bool remember, LocalCards* cards)
 {
     using namespace autofill;
     DetailOffer offer;
@@ -49,7 +49,7 @@ DetailOffer Details(Profile& profile, FormHistory& forms, uint32_t enabled, cons
     const auto host = HostOf(offer.origin);
     if (type == "submit") {
         auto history = message.find("history");
-        if (profile.formHistory && history != message.end() && history->is_array()) {
+        if (remember && profile.formHistory && history != message.end() && history->is_array()) {
             std::vector<std::pair<std::string, std::string>> fields;
             for (const auto& row : *history) {
                 if (row.is_array() && row.size() == 2 && row[0].is_string() && row[1].is_string())
@@ -57,6 +57,29 @@ DetailOffer Details(Profile& profile, FormHistory& forms, uint32_t enabled, cons
                 if (fields.size() >= 50) break;
             }
             if (!fields.empty()) forms.Remember(host, fields, std::time(nullptr));
+        }
+        if (const auto sent = message.find("card"); cards && AutoFillInForce(profile, false) && sent != message.end() && sent->is_object()) {
+            auto number = [&](const char* key) {
+                const auto it = sent->find(key);
+                return it != sent->end() && it->is_number_integer() ? it->get<int>() : 0;
+            };
+            AutoFillCard card;
+            card.name = Field(*sent, "name", 200);
+            card.number = CardNumberDigits(Field(*sent, "number", 64));
+            if (const int month = number("month"); month >= 1 && month <= 12) card.month = month;
+            if (const int year = number("year"); year >= 2000 && year < 2100) card.year = year;
+            std::vector<AutoFillCard> saved;
+            const auto news = !card.number.empty() && cards->List(saved) ? CompareCard(saved, card) : CardNews::None;
+            WipeCards(saved);
+            if (news != CardNews::None) {
+                offer.kind = DetailOffer::SaveCard;
+                offer.update = news == CardNews::Update;
+                offer.summary = MaskedCard(card);
+                for (const auto& more : {card.name, CardExpiry(card)}) if (!more.empty()) offer.summary += ", " + more;
+                offer.card = std::move(card);
+                return offer;
+            }
+            Erase(card.number);
         }
         const auto address = message.find("address");
         if (!AutoFillInForce(profile, false) || address == message.end() || !address->is_object()) return {};
@@ -70,18 +93,34 @@ DetailOffer Details(Profile& profile, FormHistory& forms, uint32_t enabled, cons
     }
     if (type != "field") return {};
     const auto kind = Field(message, "kind");
-    if (kind != "history" && kind != "address") return {};
+    if (kind != "history" && kind != "address" && !(kind == "card" && cards)) return {};
     std::vector<std::string> keys;
     if (auto list = message.find("keys"); list != message.end() && list->is_array())
         for (auto& key : *list)
             if (keys.size() < 40 && key.is_string()) keys.push_back(key.get<std::string>());
+    if (kind == "card") {
+        std::vector<AutoFillCard> saved;
+        if (!AutoFillInForce(profile, false) || !cards->List(saved)) return {};
+        for (const auto& card : saved) {
+            Json values{{"cardId", card.id}, {"ccName", card.name}, {"ccMonth", card.month ? CardExpiry(card).substr(0, 2) : std::string()},
+                {"ccYear", card.year ? std::to_string(card.year) : std::string()}};
+            auto detail = card.name;
+            if (const auto expiry = CardExpiry(card); !expiry.empty()) detail += (detail.empty() ? "" : ", ") + expiry;
+            offer.entries.push_back({MaskedCard(card), detail, {}, values.dump(-1, ' ', true)});
+        }
+        WipeCards(saved);
+        if (offer.entries.empty()) return {};
+        offer.kind = DetailOffer::Card;
+        offer.keys = std::move(keys);
+        return offer;
+    }
     if (kind == "address" && AutoFillInForce(profile, false)) {
         offer.kind = DetailOffer::Address;
         offer.entries = AddressEntries(profile.autoFillAddresses, keys, Field(message, "field"));
         for (auto& item : offer.entries) item.values = ValuesForKeys(item.values, kind, keys);
     }
     const auto name = Field(message, "history");
-    if (offer.entries.empty() && profile.formHistory && !name.empty()) {
+    if (offer.entries.empty() && remember && profile.formHistory && !name.empty()) {
         offer.entries = HistoryEntries(forms.Values(name, host));
         offer.kind = DetailOffer::HistoryValue;
     }
@@ -124,10 +163,27 @@ bool SaveAddress(const DetailOffer& offer, Profile& profile)
     return true;
 }
 
-std::string FillDetail(const DetailOffer& offer, size_t choice, LocalSignIns& store)
+std::string FillDetail(const DetailOffer& offer, size_t choice, LocalSignIns& store, LocalCards* cards)
 {
     if (offer.Saving() || choice >= offer.entries.size()) return {};
     const auto& entry = offer.entries[choice];
+    if (offer.kind == DetailOffer::Card) {
+        std::vector<AutoFillCard> saved;
+        auto values = Json::parse(entry.values, nullptr, false);
+        if (!cards || !values.is_object() || !cards->List(saved)) return {};
+        std::string result;
+        const auto id = Field(values, "cardId");
+        values.erase("cardId");
+        for (const auto& card : saved) {
+            if (card.id != id) continue;
+            values["ccNumber"] = card.number;
+            auto all = values.dump(-1, ' ', true);
+            result = autofill::ValuesForKeys(all, "card", offer.keys);
+            Erase(all);
+        }
+        WipeCards(saved);
+        return result;
+    }
     if (offer.kind != DetailOffer::Password) return entry.values;
     std::vector<Login> logins;
     if (!store.LoginsFor(offer.origin, logins)) return {};

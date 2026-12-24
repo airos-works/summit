@@ -8,7 +8,7 @@ add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:/utf-8;/W3;/Gy;/Gw;/guard:cf;/Z7;
 add_link_options(/guard:cf /debug:full /dynamicbase /highentropyva /nxcompat /opt:ref /opt:icf /incremental:no)
 set(root "${CMAKE_CURRENT_SOURCE_DIR}/..")
 set(core "${root}/src/core")
-set(sources CloudSync SyncPanel SyncRecords SyncTabs SyncTransport SyncVault SavedDetails LocalSignIns PasswordHealth PasswordReport AutoFill FormHistory ExtensionPrivacy
+set(sources CloudSync SyncPanel SyncRecords SyncTabs SyncTransport SyncVault SavedDetails LocalSignIns LocalCards PaymentCards PasswordHealth PasswordReport AutoFill FormHistory ExtensionPrivacy
     ExtensionArchiveInstall ExtensionBlocklist ExtensionCatalog ExtensionIdentity ExtensionManagement ExtensionPackage
     ExtensionUpdate ExtensionUpdateCheck WebAppManifest
     FindReplace AutoPictureInPicture DarkPages PageCapture PageSelection ScrollChrome SelectionSearch
@@ -162,5 +162,5 @@ target_sources(Summit PRIVATE Clearing.cpp)
 target_sources(Summit PRIVATE ExportBookmarks.cpp SearchSuggestions.cpp LoadErrors.cpp FilterLists.cpp BlockElement.cpp Connection.cpp)
 target_link_libraries(Summit PRIVATE iphlpapi)
 # Saved passwords (#935); credui and secur32 ask for the Windows password.
-target_sources(Summit PRIVATE Passwords.cpp IdentityCheck.cpp)
+target_sources(Summit PRIVATE Passwords.cpp IdentityCheck.cpp AutoFillLists.cpp)
 target_link_libraries(Summit PRIVATE credui secur32)

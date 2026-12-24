@@ -1,6 +1,8 @@
 #pragma once
 
 #include "Browser.h"
+#include "core/FormHistory.h"
+#include "core/LocalCards.h"
 #include "core/LocalSignIns.h"
 
 namespace summit::win {
@@ -23,6 +25,9 @@ public:
     // Where saved passwords and passkeys are.
     sync::LocalSignIns& store();
     WindowsHello& hello();
+    // Payment cards: only here, never synced.
+    LocalCards& cards();
+    FormHistory& forms();
 
 private:
     struct Impl;

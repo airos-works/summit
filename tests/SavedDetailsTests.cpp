@@ -98,6 +98,46 @@ int main(int argc, char** argv)
     CHECK(reply["givenName"] == "Sam" && reply["email"] == "sample@example.org" && !reply.contains("tel"));
     field["kind"] = "card";
     CHECK(form(field).kind == DetailOffer::None);
+    // Payment cards: only with a store, never the number in the list.
+    bool canOpen = true;
+    LocalCards cards(path / "cards.bin", [&](bool seal, std::string_view input, std::string& out) {
+        if (!seal && !canOpen) return false;
+        out = seal ? local.Seal("cards", input) : local.Open("cards", input);
+        return true;
+    });
+    auto pay = [&](const Json& message) { return Details(profile, forms, Forms, url, true, false, message, false, &cards); };
+    Json bought {{"topFrame", true}, {"frameOrigin", origin}, {"type", "submit"}, {"history", Json::array({{"city", "Oslo"}})},
+        {"card", {{"number", "4111 1111 1111 1111"}, {"name", "Sam Sample"}, {"month", 4}, {"year", 2031}}}};
+    CHECK(form(bought).kind == DetailOffer::None);
+    const auto remembered = forms.Count();
+    auto card = pay(bought);
+    CHECK(card.kind == DetailOffer::SaveCard && card.Saving() && card.OfCard() && !card.SignIn() && !card.update);
+    CHECK(card.summary == "Visa •••• 1111, Sam Sample, 04/2031" && forms.Count() == remembered);
+    CHECK(cards.Save(card.card) && pay(bought).kind == DetailOffer::None);
+    bought["card"]["year"] = 2033;
+    card = pay(bought);
+    CHECK(card.update && cards.Save(card.card));
+    std::vector<AutoFillCard> kept;
+    CHECK(cards.List(kept) && kept.size() == 1 && kept[0].year == 2033 && kept[0].name == "Sam Sample");
+    field["keys"] = {"ccNumber", "ccExp"};
+    card = pay(field);
+    CHECK(card.kind == DetailOffer::Card && card.entries.size() == 1 && card.entries[0].label == "Visa •••• 1111");
+    CHECK(card.entries[0].detail == "Sam Sample, 04/2033" && card.entries[0].values.find("4111") == std::string::npos);
+    CHECK(FillDetail(card, 0, store).empty());
+    reply = Json::parse(FillDetail(card, 0, store, &cards));
+    CHECK(reply["ccNumber"] == "4111111111111111" && !reply.contains("ccName") && !reply.contains("cardId"));
+    CHECK(Details(profile, forms, Forms, "http://example.org/", false, false, field, false, &cards).kind == DetailOffer::None);
+    auto wrong = kept[0];
+    wrong.number = "4111111111111112";
+    CHECK(!cards.Save(wrong));
+    // A file this system account cannot open is kept, and never written over.
+    canOpen = false;
+    CHECK(cards.Unopenable() && !cards.List(kept) && !cards.Save(card.card) && !cards.Remove(wrong.id) && pay(field).kind == DetailOffer::None);
+    CHECK(cards.SetAside().filename() == "cards-old-1.bin" && !cards.Unopenable() && cards.List(kept) && kept.empty());
+    canOpen = true;
+    CHECK(pay(field).kind == DetailOffer::None && cards.SetAside().empty());
+    CHECK(SavedDetailsScript(false, true).find("summitKeepsCards = true") != std::string::npos);
+    CHECK(SavedDetailsScript(false).find("summitKeepsCards = false") != std::string::npos);
     field["kind"] = "history";
     field["history"] = "q";
     CHECK(Json::parse(FillDetail(form(field), 0, store))["historyValue"] == "summit");

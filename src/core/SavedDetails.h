@@ -2,6 +2,7 @@
 
 #include "AutoFill.h"
 #include "FormHistory.h"
+#include "LocalCards.h"
 #include "LocalSignIns.h"
 
 namespace summit::sync {
@@ -10,22 +11,27 @@ namespace summit::sync {
 // the live URL and transport security independently of the script. It must
 // cancel on navigation, suppress private pages and show its own chooser.
 struct DetailOffer {
-    enum Kind { None, Address, HistoryValue, Password, SaveAddress, SavePassword } kind = None;
+    enum Kind { None, Address, HistoryValue, Password, Card, SaveAddress, SavePassword, SaveCard } kind = None;
     std::string origin, summary;
     std::vector<autofill::Entry> entries;
     AutoFillAddress address;
+    AutoFillCard card;
+    std::vector<std::string> keys; // the form's, for a card
     Login login;
     bool update = false;
-    bool Saving() const { return kind == SaveAddress || kind == SavePassword; }
+    bool Saving() const { return kind == SaveAddress || kind == SavePassword || kind == SaveCard; }
     bool SignIn() const { return kind == Password || kind == SavePassword; }
+    bool OfCard() const { return kind == Card || kind == SaveCard; }
     bool Matches(const std::string& url, bool secure) const;
 };
 
 // Call on the profile thread. The password store is queried separately,
 // without holding any profile lock. Call only for explicitly chosen types.
+// history false: addresses only. cards: also payment cards, which are
+// listed without their numbers.
 DetailOffer Details(Profile&, FormHistory&, uint32_t enabled, const std::string& topURL, bool secure,
-    bool passwords, const nlohmann::json& message);
+    bool passwords, const nlohmann::json& message, bool history = true, LocalCards* cards = nullptr);
 bool PopulateSignIns(DetailOffer&, LocalSignIns&);
 bool SaveAddress(const DetailOffer&, Profile&);
-std::string FillDetail(const DetailOffer&, size_t choice, LocalSignIns&);
+std::string FillDetail(const DetailOffer&, size_t choice, LocalSignIns&, LocalCards* = nullptr);
 }

@@ -1,4 +1,5 @@
 #include "PageTools.h"
+#include "AutoFillLists.h"
 #include "Passwords.h"
 #include "Preferences.h"
 #include "SystemProxy.h"
@@ -136,13 +137,6 @@ Row list(const char* id, const wchar_t* title, const wchar_t* detail, std::vecto
     row.detail = detail;
     row.items = std::move(items);
     row.buttons = std::move(buttons);
-    return row;
-}
-
-Row note(const std::wstring& detail)
-{
-    Row row;
-    row.detail = detail;
     return row;
 }
 
@@ -704,7 +698,7 @@ PreferencePage languagesPage(Application& app)
 
 PreferencePage passwords(Application& app)
 {
-    PreferencePage page { "autofill", L"Sign-ins and sync", L"\uE8D7" };
+    PreferencePage page { "autofill", L"Autofill and sync", L"\uE8D7" };
     auto& rows = page.rows;
     const auto status = app.sync ? app.sync->service().GetStatus() : sync::Status {};
     const bool closed = app.sync && app.sync->store().Unopenable();
@@ -732,6 +726,22 @@ PreferencePage passwords(Application& app)
         app.schedule();
     }, true } }));
     rows.back().empty = L"None";
+    rows.push_back(toggle(app, "autofill-enabled", L"Fill in addresses and cards", app.profile.autoFill, status.connected && status.locked
+        ? L"Not while Summit Sync is locked." : L"Offers the saved ones in forms, and to save new ones. Never in private or Tor windows."));
+    rows.push_back(action("add-address", L"Saved addresses", L"Kept in the profile, as bookmarks and settings are. Windows does not encrypt them.",
+        { { L"Open…", [&app](int) { showAddresses(owner(), app); } } }));
+    rows.push_back(action("add-card", L"Saved cards", app.sync && app.sync->cards().Unopenable() ? L"Windows cannot open them any more. They were saved for another Windows account, or its password was reset."
+            : L"Protected by Windows for your account, only on this computer, and filled in on secure pages only. The security code is never saved.",
+        { { L"Open…", [&app](int) { showCards(owner(), app); } } }));
+    rows.back().enabled = !!app.sync;
+    rows.push_back(toggle(app, "form-history-enabled", L"Remember what you type into forms", app.profile.formHistory, L"Names, searches and other text. Without Summit Sync only passwords, addresses and cards are saved, not these."));
+    const auto typed = app.sync ? app.sync->forms().Count() : 0;
+    rows.push_back(action("clear-form-history", L"Clear form history", typed ? (typed == 1 ? L"1 value is remembered." : std::to_wstring(typed) + L" values are remembered.") : std::wstring(L"Nothing is remembered."),
+        { { L"Clear", [&app](int) {
+            app.sync->forms().Clear(0);
+            refreshPreferences();
+        } } }));
+    rows.back().enabled = typed > 0;
     rows.push_back(action("sync-settings", L"Summit Sync", L"Bookmarks, settings, open tabs and sign-ins on your devices, encrypted in cloud storage you choose.",
         { { L"Open…", [&app](int) { app.sync->settings(owner()); } } }));
     rows.back().enabled = !!app.sync;

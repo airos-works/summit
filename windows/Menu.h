@@ -46,6 +46,8 @@ struct FormField {
     std::vector<std::pair<std::wstring, std::wstring>> choices {};
     // A password; and the field to start in, when it is not the first.
     bool secret = false, start = false;
+    // Beside the field before it, for a form with many short ones.
+    bool beside = false;
 };
 // What is wrong with an entry, and in which field; no text: nothing.
 struct FormProblem {

@@ -32,6 +32,21 @@ std::string Bytes(const Json& value)
 }
 }
 
+std::filesystem::path KeepAside(const std::filesystem::path& path)
+{
+    for (int number = 1; number < 1000; ++number) {
+        auto name = path.stem();
+        name += "-old-" + std::to_string(number);
+        name += path.extension();
+        const auto kept = path.parent_path() / name;
+        std::error_code error;
+        if (std::filesystem::exists(kept, error) || error) continue;
+        std::filesystem::rename(path, kept, error);
+        return error ? std::filesystem::path() : kept;
+    }
+    return {};
+}
+
 LocalSignIns::LocalSignIns(std::filesystem::path path, Protect protect)
     : fPath(std::move(path)), fProtect(std::move(protect)) { }
 
@@ -323,19 +338,9 @@ std::filesystem::path LocalSignIns::SetAside()
     Data data;
     Problem problem = Problem::None;
     if (Load(data, &problem) || problem != Problem::Opening) return {};
-    for (int number = 1; number < 1000; ++number) {
-        auto name = fPath.stem();
-        name += "-old-" + std::to_string(number);
-        name += fPath.extension();
-        const auto kept = fPath.parent_path() / name;
-        std::error_code error;
-        if (std::filesystem::exists(kept, error) || error) continue;
-        std::filesystem::rename(fPath, kept, error);
-        if (error) return {};
-        fOpened = false;
-        return kept;
-    }
-    return {};
+    const auto kept = KeepAside(fPath);
+    if (!kept.empty()) fOpened = false;
+    return kept;
 }
 
 bool LocalSignIns::StartedAgain()

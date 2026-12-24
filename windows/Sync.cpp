@@ -120,6 +120,7 @@ struct Pending {
     {
         if (listener) reply(listener.get());
         sync::Erase(offer.login.password);
+        sync::Erase(offer.card.number);
     }
 };
 }
@@ -129,6 +130,7 @@ struct WinSync::Impl {
     Engine engine;
     WindowsHello hello;
     sync::LocalSignIns store;
+    LocalCards cards;
     FormHistory forms;
     Owned<WKUserContentControllerRef> scripts;
     std::unique_ptr<sync::Service> service;
@@ -141,6 +143,7 @@ struct WinSync::Impl {
     explicit Impl(Application& application)
         : app(application)
         , store(app.path.parent_path() / L"sign-ins.bin", protect)
+        , cards(app.path.parent_path() / L"cards.bin", protect)
         , forms(app.path.parent_path() / L"form-history.json", true)
         , scripts(adopt(WKUserContentControllerCreate()))
     {
@@ -200,10 +203,18 @@ struct WinSync::Impl {
 
     uint32_t enabled() const
     {
-        // Passwords need no Sync (#935). Lock takes them away with it.
+        // Passwords, addresses and cards need no Sync (#935). Lock takes
+        // them away with it.
         auto state = service->GetStatus();
-        if (state.connected && state.locked) return 0;
-        return sync::Logins | (state.connected ? state.categories & sync::Forms : 0);
+        return state.connected && state.locked ? 0 : sync::Logins | sync::Forms;
+    }
+
+    // What is typed into other fields is only kept with Sync: the question
+    // which value to fill is a dialog, too much for every search box.
+    bool remembers() const
+    {
+        auto state = service->GetStatus();
+        return state.connected && !state.locked && state.categories & sync::Forms;
     }
 
     void refreshScripts()
@@ -217,7 +228,7 @@ struct WinSync::Impl {
         // Since Last Visit's, which is not Sync's, goes back.
         if (app.sinceLastVisit) app.sinceLastVisit->install(scripts.get(), engine.install);
         auto install = [&](bool passwords, WKScriptMessageHandlerCallback callback) {
-            auto script = adopt(WKStringCreateWithUTF8CString(SavedDetailsScript(passwords).c_str()));
+            auto script = adopt(WKStringCreateWithUTF8CString(SavedDetailsScript(passwords, true).c_str()));
             auto name = wkString(passwords ? L"summitPasswords" : L"summitAutoFill");
             engine.install(scripts.get(), name.get(), script.get(), callback, this);
         };
@@ -240,7 +251,7 @@ struct WinSync::Impl {
         if (!json.is_object()) return reply(listener);
         auto task = std::make_shared<Pending>();
         task->page = page;
-        task->offer = sync::Details(self.app.profile, self.forms, groups, committed(page), self.engine.secure(page), passwords, json);
+        task->offer = sync::Details(self.app.profile, self.forms, groups, committed(page), self.engine.secure(page), passwords, json, self.remembers(), &self.cards);
         if (task->offer.kind == sync::DetailOffer::None) return reply(listener);
         if (!task->offer.Saving()) {
             WKRetain(listener);
@@ -310,12 +321,13 @@ struct WinSync::Impl {
         if (!current() || (offer.SignIn() && !sync::PopulateSignIns(offer, store))) return;
         dialog.site = wide(offer.origin);
         if (offer.Saving()) {
-            dialog.title = offer.SignIn() ? (offer.update ? L"Update saved password?" : L"Save password?") : L"Save address?";
+            dialog.title = offer.SignIn() ? (offer.update ? L"Update saved password?" : L"Save password?")
+                : offer.OfCard() ? (offer.update ? L"Update saved card?" : L"Save card? The security code is never saved.") : L"Save address?";
             dialog.action = offer.update ? L"Update" : L"Save";
             if (offer.SignIn()) dialog.other = L"Never for this site";
             dialog.rows.push_back(offer.summary.empty() ? L"Account without a username" : wide(DisplayText(offer.summary, 240)));
         } else {
-            dialog.title = offer.SignIn() ? L"Choose a saved sign-in" : L"Choose saved details";
+            dialog.title = offer.SignIn() ? L"Choose a saved sign-in" : offer.OfCard() ? L"Choose a saved card" : L"Choose saved details";
             dialog.action = L"Fill";
             for (const auto& entry : offer.entries)
                 dialog.rows.push_back(wide(DisplayText(entry.label + (entry.detail.empty() ? "" : "  ·  " + entry.detail), 240)));
@@ -329,14 +341,15 @@ struct WinSync::Impl {
         }
         if (choice < 0 || !current()) return;
         // The password to save was typed just now.
-        if (offer.SignIn() && !offer.Saving() && hello.available() && !hello.verify(owner, L"Use saved Summit sign-ins")) return;
+        if ((offer.SignIn() || offer.OfCard()) && !offer.Saving() && hello.available()
+            && !hello.verify(owner, offer.OfCard() ? L"Fill in a saved payment card" : L"Use saved Summit sign-ins")) return;
         if (!current()) return;
         if (offer.Saving()) {
-            bool ok = offer.SignIn() ? store.Save(offer.login) : sync::SaveAddress(offer, app.profile);
-            if (ok && !offer.SignIn()) app.schedule();
+            bool ok = offer.SignIn() ? store.Save(offer.login) : offer.OfCard() ? cards.Save(offer.card) : sync::SaveAddress(offer, app.profile);
+            if (ok && offer.kind == sync::DetailOffer::SaveAddress) app.schedule();
             if (!ok) MessageBoxW(owner, L"Couldn’t save these details.", L"Summit", MB_ICONWARNING);
         } else {
-            auto answer = sync::FillDetail(offer, choice, store);
+            auto answer = sync::FillDetail(offer, choice, store, &cards);
             if (current()) {
                 reply(task.listener.get(), answer);
                 task.listener.reset();
@@ -392,6 +405,8 @@ void WinSync::settings(HWND owner)
 sync::Service& WinSync::service() { return *impl->service; }
 sync::LocalSignIns& WinSync::store() { return impl->store; }
 WindowsHello& WinSync::hello() { return impl->hello; }
+LocalCards& WinSync::cards() { return impl->cards; }
+FormHistory& WinSync::forms() { return impl->forms; }
 
 void WinSync::tick()
 {

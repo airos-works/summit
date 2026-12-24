@@ -127,12 +127,12 @@ const std::vector<Setting> kSettings {
     {"web-apps", "Web apps", "browsing", "installed apps, pwa, remove app, uninstall", D, "Web Apps", "Web Apps", "Web Apps"},
 
     // AutoFill.
-    {"autofill-enabled", "Fill in addresses", "autofill", "autofill, auto fill, forms, address, e-mail, telephone, cards", D,
+    {"autofill-enabled", "Fill in addresses", "autofill", "autofill, auto fill, forms, address, e-mail, telephone, cards", All4,
         "Fill in forms with saved addresses and cards, and offer to save new ones"},
-    {"add-address", "Saved addresses", "autofill", "contact information, autofill, forms", D, "Contact information and addresses", "Saved Addresses", "Remove Address"},
-    {"add-card", "Saved cards", "autofill", "credit cards, payment cards, debit card, add card, wallet", D, "Payment cards", "Saved Cards", "Add Card"},
-    {"form-history-enabled", "Remember what you type into forms", "autofill", "form history, form suggestions", D, "Remember what I type in forms"},
-    {"clear-form-history", "Clear form history", "autofill", "delete form history, forget forms", D, "Clear Form History", "Form history", "Clear Form History"},
+    {"add-address", "Saved addresses", "autofill", "contact information, autofill, forms", All4, "Contact information and addresses", "Saved Addresses", "Remove Address"},
+    {"add-card", "Saved cards", "autofill", "credit cards, payment cards, debit card, add card, wallet", All4, "Payment cards", "Saved Cards", "Add Card"},
+    {"form-history-enabled", "Remember what you type into forms", "autofill", "form history, form suggestions", All4, "Remember what I type in forms"},
+    {"clear-form-history", "Clear form history", "autofill", "delete form history, forget forms", All4, "Clear Form History", "Form history", "Clear Form History"},
 
     // Languages.
     {"translation-target", "Translate pages to", "languages", "translation, translate, language", All4, "Translate pages and text into"},

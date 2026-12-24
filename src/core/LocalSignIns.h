@@ -23,6 +23,10 @@ struct SignInSummary {
     int64_t created = 0; // microseconds since the epoch
 };
 
+// Gives a file that cannot be opened any more another name beside it
+// ("sign-ins-old-1.bin"): its path, or empty.
+std::filesystem::path KeepAside(const std::filesystem::path&);
+
 class LocalSignIns final {
 public:
     // false on any failure, including a missing key or a locked device.
