@@ -4484,6 +4484,176 @@ index 9c5818a1e82f1609424b2700d6e9581639607b12..46ea3105daa72fb469eabddb865495c1
        RTC_LOG(LS_INFO) << "Skip interface because of not IFF_RUNNING: "
                         << ip.ToSensitiveString();
        continue;
+diff --git a/Source/ThirdParty/libwebrtc/Source/webrtc/rtc_base/openssl_adapter.cc b/Source/ThirdParty/libwebrtc/Source/webrtc/rtc_base/openssl_adapter.cc
+index f648e977a112e8d60d4a59223c01defeca7fcd96..c97f663fb9347c3fd9b8ffdb0ad3397002490fe6 100644
+--- a/Source/ThirdParty/libwebrtc/Source/webrtc/rtc_base/openssl_adapter.cc
++++ b/Source/ThirdParty/libwebrtc/Source/webrtc/rtc_base/openssl_adapter.cc
+@@ -873,6 +873,17 @@ int OpenSSLAdapter::SSLVerifyCallback(int status, X509_STORE_CTX* store) {
+     stream->custom_cert_verifier_status_ = false;
+     status = 0;
+   }
++#if WEBRTC_WEBKIT_BUILD
++  // Revoked, or from an authority that is not trusted for so new a certificate.
++  // The last call for a chain is the one for the server's own certificate.
++  if (status && !X509_STORE_CTX_get_error_depth(store) &&
++      !openssl::AllowsChain(X509_STORE_CTX_get0_chain(store))) {
++    RTC_LOG(LS_WARNING) << "Certificate chain is not allowed.";
++    X509_STORE_CTX_set_error(store, X509_V_ERR_CERT_REJECTED);
++    stream->custom_cert_verifier_status_ = false;
++    status = 0;
++  }
++#endif
+ 
+   // Should only be used for debugging and development.
+   if (!status && stream->ignore_bad_cert_) {
+@@ -983,7 +994,12 @@ SSL_CTX* OpenSSLAdapter::CreateContext(SSLMode mode, bool enable_cache) {
+   }
+ 
+ #ifndef WEBRTC_EXCLUDE_BUILT_IN_SSL_ROOT_CERTS
++#if WEBRTC_WEBKIT_BUILD
++  if (!openssl::UseTrustedAuthorities(ctx) &&
++      !openssl::LoadBuiltinSSLRootCertificates(ctx)) {
++#else
+   if (!openssl::LoadBuiltinSSLRootCertificates(ctx)) {
++#endif
+     RTC_LOG(LS_ERROR) << "SSL_CTX creation failed: Failed to load any trusted "
+                          "ssl root certificates.";
+     SSL_CTX_free(ctx);
+diff --git a/Source/ThirdParty/libwebrtc/Source/webrtc/rtc_base/openssl_utility.cc b/Source/ThirdParty/libwebrtc/Source/webrtc/rtc_base/openssl_utility.cc
+index 2b01a114378deaf90a86a0674e46f30b0eee0f21..801c813c7d453ff33d7cbc802ba2ed75cfd7f83b 100644
+--- a/Source/ThirdParty/libwebrtc/Source/webrtc/rtc_base/openssl_utility.cc
++++ b/Source/ThirdParty/libwebrtc/Source/webrtc/rtc_base/openssl_utility.cc
+@@ -13,23 +13,29 @@
+ #include <openssl/crypto.h>
+ #include <openssl/err.h>
+ #include <openssl/evp.h>
++#include <openssl/pem.h>
+ #include <openssl/ssl.h>
+ #include <openssl/ssl3.h>
+ #include <openssl/x509.h>
+ #include <openssl/x509v3.h>
+ 
++#include <atomic>
+ #include <cstddef>
+ #include <cstdint>
+ #include <iterator>
+ #include <optional>
+ #include <span>
+ #include <string>
++#include <string_view>
++#include <utility>
++#include <vector>
+ 
+ #include "absl/algorithm/container.h"
+ #include "absl/strings/string_view.h"
+ #include "rtc_base/logging.h"
+ #include "rtc_base/numerics/safe_conversions.h"
+ #include "rtc_base/openssl.h"
++#include "rtc_base/ssl_adapter.h"
+ #include "rtc_base/ssl_identity.h"
+ #include "rtc_base/string_encode.h"
+ #include "rtc_base/strings/string_builder.h"
+@@ -433,6 +439,47 @@ bool LoadBuiltinSSLRootCertificates(SSL_CTX* ctx) {
+ }
+ #endif  // WEBRTC_EXCLUDE_BUILT_IN_SSL_ROOT_CERTS
+ 
++#if WEBRTC_WEBKIT_BUILD
++// Written once, before the first connection that may use them.
++static std::atomic<X509_STORE*> trusted_authorities { nullptr };
++static bool (*allows_chain_callback)(
++    const std::vector<std::vector<uint8_t>>&) = nullptr;
++
++bool UseTrustedAuthorities(SSL_CTX* ctx) {
++  X509_STORE* store = trusted_authorities.load();
++  if (!store) {
++    return false;
++  }
++  X509_STORE_up_ref(store);
++  SSL_CTX_set_cert_store(ctx, store);
++  return true;
++}
++
++bool AllowsChain(const STACK_OF(X509) * chain) {
++  if (!trusted_authorities.load() || !allows_chain_callback) {
++    return true;
++  }
++  if (!chain) {
++    return false;
++  }
++  std::vector<std::vector<uint8_t>> certificates;
++  for (int i = 0; i < static_cast<int>(sk_X509_num(chain)); ++i) {
++    X509* cert = sk_X509_value(chain, i);
++    int size = i2d_X509(cert, nullptr);
++    if (size <= 0) {
++      return false;
++    }
++    std::vector<uint8_t> der(size);
++    uint8_t* out = der.data();
++    if (i2d_X509(cert, &out) != size) {
++      return false;
++    }
++    certificates.push_back(std::move(der));
++  }
++  return allows_chain_callback(certificates);
++}
++#endif
++
+ #ifdef OPENSSL_IS_BORINGSSL
+ CRYPTO_BUFFER_POOL* GetBufferPool() {
+   static CRYPTO_BUFFER_POOL* instance = CRYPTO_BUFFER_POOL_new();
+@@ -441,4 +488,34 @@ CRYPTO_BUFFER_POOL* GetBufferPool() {
+ #endif
+ 
+ }  // namespace openssl
++
++#if WEBRTC_WEBKIT_BUILD
++bool SetTrustedAuthorities(
++    std::string_view pem,
++    bool (*allows_chain)(const std::vector<std::vector<uint8_t>>&)) {
++  if (openssl::trusted_authorities.load()) {
++    return true;
++  }
++  BIO* bio = BIO_new_mem_buf(pem.data(), checked_cast<int>(pem.size()));
++  X509_STORE* store = X509_STORE_new();
++  int count = 0;
++  if (bio && store) {
++    while (X509* cert = PEM_read_bio_X509(bio, nullptr, nullptr, nullptr)) {
++      count += X509_STORE_add_cert(store, cert) ? 1 : 0;
++      X509_free(cert);
++    }
++  }
++  // The end of the text is an error to the reader.
++  ERR_clear_error();
++  BIO_free(bio);
++  if (!count) {
++    X509_STORE_free(store);
++    return false;
++  }
++  openssl::allows_chain_callback = allows_chain;
++  openssl::trusted_authorities.store(store);
++  return true;
++}
++
++#endif
+ }  // namespace webrtc
+diff --git a/Source/ThirdParty/libwebrtc/Source/webrtc/rtc_base/openssl_utility.h b/Source/ThirdParty/libwebrtc/Source/webrtc/rtc_base/openssl_utility.h
+index 8387e6afd7b7960646a367d93df760f854f4b4b5..417dca51cef0201b398927ce1f0b90ed0afdaaab 100644
+--- a/Source/ThirdParty/libwebrtc/Source/webrtc/rtc_base/openssl_utility.h
++++ b/Source/ThirdParty/libwebrtc/Source/webrtc/rtc_base/openssl_utility.h
+@@ -77,6 +77,13 @@ void SSLInfoCallback(const SSL* ssl, int where, int ret);
+ bool LoadBuiltinSSLRootCertificates(SSL_CTX* ssl_ctx);
+ #endif  // WEBRTC_EXCLUDE_BUILT_IN_SSL_ROOT_CERTS
+ 
++#if WEBRTC_WEBKIT_BUILD
++// What SetTrustedAuthorities() (ssl_adapter.h) was given takes the place of the
++// built-in certificates. False when it was given none.
++bool UseTrustedAuthorities(SSL_CTX* ssl_ctx);
++bool AllowsChain(const STACK_OF(X509) * chain);
++#endif
++
+ #ifdef OPENSSL_IS_BORINGSSL
+ CRYPTO_BUFFER_POOL* GetBufferPool();
+ #endif
 diff --git a/Source/ThirdParty/libwebrtc/Source/webrtc/rtc_base/physical_socket_server.cc b/Source/ThirdParty/libwebrtc/Source/webrtc/rtc_base/physical_socket_server.cc
 index 7986af4ea5ebee1cd9f3b6910a0b6abe3cb2ecb6..06ceae54d6847291b0b31b4db7a026b87fb9b434 100644
 --- a/Source/ThirdParty/libwebrtc/Source/webrtc/rtc_base/physical_socket_server.cc
@@ -4627,6 +4797,26 @@ index 20bf4afc44c82cfa659ee14666984f92f9c713ed..8dace82d7c2c8a9dc25ddb1441eabfaa
  #elif defined(WEBRTC_FUCHSIA)
    zx_status_t status = zx_object_set_property(zx_thread_self(), ZX_PROP_NAME,
                                                name, strlen(name));
+diff --git a/Source/ThirdParty/libwebrtc/Source/webrtc/rtc_base/ssl_adapter.h b/Source/ThirdParty/libwebrtc/Source/webrtc/rtc_base/ssl_adapter.h
+index 4f5950d60c58c74b280c3fc52e960d83b7433e38..43add4c1372f3a926f2b3acbd4bc659228814882 100644
+--- a/Source/ThirdParty/libwebrtc/Source/webrtc/rtc_base/ssl_adapter.h
++++ b/Source/ThirdParty/libwebrtc/Source/webrtc/rtc_base/ssl_adapter.h
+@@ -125,6 +125,15 @@ RTC_EXPORT bool InitializeSSL();
+ // Call to cleanup additional threads, and also the main thread.
+ RTC_EXPORT bool CleanupSSL();
+ 
++// WebKit: the authorities that pages trust, as PEM, take the place of the
++// built-in ones for every SSLAdapter made from now on (summit#1057).
++// `allows_chain` has the last word on a chain that was found good; it gets the
++// certificates as DER, the server's own first. The first call counts. Returns
++// false, and changes nothing, when `pem` has no certificate.
++bool SetTrustedAuthorities(
++    std::string_view pem,
++    bool (*allows_chain)(const std::vector<std::vector<uint8_t>>&));
++
+ }  //  namespace webrtc
+ 
+ 
 diff --git a/Source/ThirdParty/skia/CMakeLists.txt b/Source/ThirdParty/skia/CMakeLists.txt
 index b4f35b912549d05814aeba0ef9b46de06f625a02..c1016b58b68d7d08472e2b04525464517364b58a 100644
 --- a/Source/ThirdParty/skia/CMakeLists.txt
@@ -129782,10 +129972,10 @@ index 0000000000000000000000000000000000000000..4419b2a18c5433ebd753c4952e992e66
 +#endif
 diff --git a/Source/WebCore/platform/network/SummitCertificateTransparency.cpp b/Source/WebCore/platform/network/SummitCertificateTransparency.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..4a4c14f3e1b73c3eb6d2d2f6e6b775307e1461e2
+index 0000000000000000000000000000000000000000..c7f13fd7517caba03e643c0f39d85f04c30c088c
 --- /dev/null
 +++ b/Source/WebCore/platform/network/SummitCertificateTransparency.cpp
-@@ -0,0 +1,562 @@
+@@ -0,0 +1,585 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -129867,6 +130057,7 @@ index 0000000000000000000000000000000000000000..4a4c14f3e1b73c3eb6d2d2f6e6b77530
 +    Lock revocationLock;
 +    String revocations WTF_GUARDED_BY_LOCK(revocationLock);
 +    bool configuredRoots WTF_GUARDED_BY_LOCK(revocationLock) { false };
++    String rootsFile WTF_GUARDED_BY_LOCK(revocationLock);
 +    bool usableRoots WTF_GUARDED_BY_LOCK(revocationLock) { true };
 +    Vector<SummitCertificatePolicy::Distrust> cutoffs WTF_GUARDED_BY_LOCK(revocationLock);
 +    std::optional<FileSystem::MappedFileData> index WTF_GUARDED_BY_LOCK(revocationLock);
@@ -130154,6 +130345,27 @@ index 0000000000000000000000000000000000000000..4a4c14f3e1b73c3eb6d2d2f6e6b77530
 +    return state.index && SummitCertificatePolicy::revoked(state.index->span(), chain) ? ChainError::Revoked : ChainError::None;
 +}
 +
++bool SummitCertificateTransparency::allowsChain(const std::vector<std::vector<uint8_t>>& certificates)
++{
++    Vector<X509*> chain;
++    for (auto& der : certificates) {
++        const unsigned char* data = der.data();
++        if (auto* certificate = d2i_X509(nullptr, &data, der.size()))
++            chain.append(certificate);
++    }
++    bool allows = !chain.isEmpty() && chain.size() == certificates.size() && checkChain(chain.span()) == ChainError::None;
++    for (auto* certificate : chain)
++        X509_free(certificate);
++    return allows;
++}
++
++String SummitCertificateTransparency::trustedRootsFile()
++{
++    auto& state = WebCore::state();
++    Locker locker { state.revocationLock };
++    return state.usableRoots ? state.rootsFile.isolatedCopy() : String();
++}
++
 +void SummitCertificateTransparency::setLogListFile(const String& file, const String& revocations, const String& roots, bool storeInstalled)
 +{
 +    auto& state = WebCore::state();
@@ -130162,6 +130374,7 @@ index 0000000000000000000000000000000000000000..4a4c14f3e1b73c3eb6d2d2f6e6b77530
 +        if (!roots.isNull() && !state.configuredRoots) {
 +            state.usableRoots = storeInstalled && readCutoffs(roots, state.cutoffs);
 +            state.configuredRoots = true;
++            state.rootsFile = roots.isolatedCopy();
 +            if (tracing() || !state.usableRoots)
 +                fprintf(stderr, "Summit TLS: browser trust store %s, %zu distrust dates\n", state.usableRoots ? "loaded" : "unavailable", state.cutoffs.size());
 +        }
@@ -130350,10 +130563,10 @@ index 0000000000000000000000000000000000000000..4a4c14f3e1b73c3eb6d2d2f6e6b77530
 +#endif
 diff --git a/Source/WebCore/platform/network/SummitCertificateTransparency.h b/Source/WebCore/platform/network/SummitCertificateTransparency.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..8f86a36be6c7e9f6085993af9d618fc8512b9995
+index 0000000000000000000000000000000000000000..558ce8fd85607ce780227541192caf54dd5350fe
 --- /dev/null
 +++ b/Source/WebCore/platform/network/SummitCertificateTransparency.h
-@@ -0,0 +1,78 @@
+@@ -0,0 +1,84 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
@@ -130362,6 +130575,7 @@ index 0000000000000000000000000000000000000000..8f86a36be6c7e9f6085993af9d618fc8
 +
 +#include <optional>
 +#include <span>
++#include <vector>
 +#include <wtf/Forward.h>
 +
 +typedef struct x509_st X509;
@@ -130396,6 +130610,11 @@ index 0000000000000000000000000000000000000000..8f86a36be6c7e9f6085993af9d618fc8
 +    // Independent of SCTs and any cached CT decision. Pass the leaf first.
 +    enum class ChainError : uint8_t { None, Revoked, Distrusted };
 +    static ChainError checkChain(std::span<X509* const>);
++    // The same for the certificates as DER, for whoever checks with a TLS
++    // library of its own (calls, summit#1057).
++    WEBCORE_EXPORT static bool allowsChain(const std::vector<std::vector<uint8_t>>&);
++    // The PEM file with the authorities pages trust. Null while none is in use.
++    WEBCORE_EXPORT static String trustedRootsFile();
 +    // Reads the list set on a thread of its own now (once), so that the
 +    // first connection does not wait for it (libsoup ports: about 20 ms on
 +    // a phone). A check meanwhile waits for it, as it would have read it.
@@ -175751,10 +175970,10 @@ index 5857430d3a2431e7f88187c0ce81a0f8c244bcbd..e13dff81cd0644cc96583dab8031826f
  
  
 diff --git a/Source/WebKit/NetworkProcess/webrtc/NetworkRTCProvider.cpp b/Source/WebKit/NetworkProcess/webrtc/NetworkRTCProvider.cpp
-index d2b0c92f157f060b814cb614386771179c9311fa..5d48aad1f8c64b5eddeaaeea32f65ecdc964b8ac 100644
+index d2b0c92f157f060b814cb614386771179c9311fa..d96ae84ba905094d1590a8d803482fac88125f29 100644
 --- a/Source/WebKit/NetworkProcess/webrtc/NetworkRTCProvider.cpp
 +++ b/Source/WebKit/NetworkProcess/webrtc/NetworkRTCProvider.cpp
-@@ -32,16 +32,29 @@
+@@ -32,16 +32,36 @@
  #include "LibWebRTCSocketClient.h"
  #include "Logging.h"
  #include "NetworkConnectionToWebProcess.h"
@@ -175773,6 +175992,13 @@ index d2b0c92f157f060b814cb614386771179c9311fa..5d48aad1f8c64b5eddeaaeea32f65ecd
  #include "WebRTCResolverMessages.h"
  #include <WebCore/LibWebRTCMacros.h>
  #include <WebCore/LibWebRTCProvider.h>
++#if USE(SUMMIT) && (USE(CURL) || (USE(SOUP) && USE(OPENSSL)))
++#if USE(CURL)
++#include <WebCore/CurlContext.h>
++#endif
++#include <WebCore/SummitCertificateTransparency.h>
++#include <wtf/FileSystem.h>
++#endif
  #include <wtf/MainThread.h>
  #include <wtf/text/WTFString.h>
 +#if PLATFORM(HAIKU) && USE(SUMMIT)
@@ -175784,17 +176010,18 @@ index d2b0c92f157f060b814cb614386771179c9311fa..5d48aad1f8c64b5eddeaaeea32f65ecd
  
  #if PLATFORM(COCOA)
  #include "NetworkRTCTCPSocketCocoa.h"
-@@ -52,6 +65,9 @@
+@@ -52,6 +72,10 @@
  WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_BEGIN
  #include <webrtc/api/environment/environment_factory.h>
  #include <webrtc/rtc_base/async_packet_socket.h>
 +#if USE(SUMMIT)
 +#include <webrtc/rtc_base/socket_server.h>
++#include <webrtc/rtc_base/ssl_adapter.h>
 +#endif
  WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_END
  #endif // !PLATFORM(COCOA)
  
-@@ -74,6 +90,9 @@ NetworkRTCProvider::NetworkRTCProvider(NetworkConnectionToWebProcess& connection
+@@ -74,6 +98,9 @@ NetworkRTCProvider::NetworkRTCProvider(NetworkConnectionToWebProcess& connection
  #else
      , m_packetSocketFactory(makeUniqueRefWithoutFastMallocCheck<webrtc::BasicPacketSocketFactory>(rtcNetworkThread().socketserver()))
  #endif
@@ -175804,7 +176031,7 @@ index d2b0c92f157f060b814cb614386771179c9311fa..5d48aad1f8c64b5eddeaaeea32f65ecd
  {
  #if PLATFORM(COCOA)
      if (CheckedPtr session = downcast<NetworkSessionCocoa>(connection.networkSession()))
-@@ -103,11 +122,21 @@ void NetworkRTCProvider::close()
+@@ -103,11 +130,21 @@ void NetworkRTCProvider::close()
      protect(connection())->removeMessageReceiver(Messages::NetworkRTCProvider::messageReceiverName());
      m_connection = nullptr;
      protect(m_rtcMonitor)->stopUpdating();
@@ -175826,7 +176053,7 @@ index d2b0c92f157f060b814cb614386771179c9311fa..5d48aad1f8c64b5eddeaaeea32f65ecd
          ASSERT(m_sockets.empty());
  #if PLATFORM(COCOA)
          m_attributedBundleIdentifiers.clear();
-@@ -140,6 +169,10 @@ void NetworkRTCProvider::sendToSocket(LibWebRTCSocketIdentifier identifier, std:
+@@ -140,6 +177,10 @@ void NetworkRTCProvider::sendToSocket(LibWebRTCSocketIdentifier identifier, std:
          RELEASE_LOG_ERROR(WebRTC, "NetworkRTCProvider::sendToSocket invalid address");
          return;
      }
@@ -175837,7 +176064,7 @@ index d2b0c92f157f060b814cb614386771179c9311fa..5d48aad1f8c64b5eddeaaeea32f65ecd
      iterator->second->sendTo(data, rtcAddress, options.options);
  }
  
-@@ -216,6 +249,62 @@ void NetworkRTCProvider::createResolver(LibWebRTCResolverIdentifier identifier,
+@@ -216,6 +257,62 @@ void NetworkRTCProvider::createResolver(LibWebRTCResolverIdentifier identifier,
          return;
      }
  
@@ -175900,7 +176127,7 @@ index d2b0c92f157f060b814cb614386771179c9311fa..5d48aad1f8c64b5eddeaaeea32f65ecd
      RefPtr connection = m_connection.get();
      auto registeredAddress = connection ? protect(connection->mdnsRegister())->registeredAddress(address) : String { };
      if (!registeredAddress.isNull()) {
-@@ -231,6 +320,7 @@ void NetworkRTCProvider::createResolver(LibWebRTCResolverIdentifier identifier,
+@@ -231,6 +328,7 @@ void NetworkRTCProvider::createResolver(LibWebRTCResolverIdentifier identifier,
          return;
      }
  
@@ -175908,7 +176135,7 @@ index d2b0c92f157f060b814cb614386771179c9311fa..5d48aad1f8c64b5eddeaaeea32f65ecd
      WebCore::DNSCompletionHandler completionHandler = [connection = m_connection, identifier](auto&& result) {
          RELEASE_ASSERT(isMainRunLoop());
          if (!connection)
-@@ -248,6 +338,35 @@ void NetworkRTCProvider::createResolver(LibWebRTCResolverIdentifier identifier,
+@@ -248,6 +346,35 @@ void NetworkRTCProvider::createResolver(LibWebRTCResolverIdentifier identifier,
          protectedConnection->connection().send(Messages::WebRTCResolver::SetResolvedAddress(ipAddresses), identifier);
      };
  
@@ -175944,7 +176171,7 @@ index d2b0c92f157f060b814cb614386771179c9311fa..5d48aad1f8c64b5eddeaaeea32f65ecd
      WebCore::resolveDNS(address, identifier.toUInt64(), WTF::move(completionHandler));
  }
  
-@@ -379,8 +498,32 @@ void NetworkRTCProvider::createUDPSocket(LibWebRTCSocketIdentifier identifier, c
+@@ -379,8 +506,32 @@ void NetworkRTCProvider::createUDPSocket(LibWebRTCSocketIdentifier identifier, c
  {
      assertIsRTCNetworkThread();
  
@@ -175977,7 +176204,7 @@ index d2b0c92f157f060b814cb614386771179c9311fa..5d48aad1f8c64b5eddeaaeea32f65ecd
  }
  
  void NetworkRTCProvider::createClientTCPSocket(LibWebRTCSocketIdentifier identifier, const RTCNetwork::SocketAddress& localAddress, const RTCNetwork::SocketAddress& remoteAddress, String&& userAgent, int options, WebPageProxyIdentifier pageIdentifier, RTCSocketCreationFlags, IPC::Untrusted<WebCore::RegistrableDomain>&&)
-@@ -392,7 +535,7 @@ void NetworkRTCProvider::createClientTCPSocket(LibWebRTCSocketIdentifier identif
+@@ -392,7 +543,7 @@ void NetworkRTCProvider::createClientTCPSocket(LibWebRTCSocketIdentifier identif
          return;
      }
  
@@ -175986,7 +176213,7 @@ index d2b0c92f157f060b814cb614386771179c9311fa..5d48aad1f8c64b5eddeaaeea32f65ecd
          if (!m_connection)
              return;
  
-@@ -400,6 +543,46 @@ void NetworkRTCProvider::createClientTCPSocket(LibWebRTCSocketIdentifier identif
+@@ -400,6 +551,46 @@ void NetworkRTCProvider::createClientTCPSocket(LibWebRTCSocketIdentifier identif
              signalSocketIsClosed(identifier);
              return;
          }
@@ -176033,7 +176260,7 @@ index d2b0c92f157f060b814cb614386771179c9311fa..5d48aad1f8c64b5eddeaaeea32f65ecd
          callOnRTCNetworkThread([this, protectedThis = Ref { *this }, identifier, localAddress = localAddress.rtcAddress(), remoteAddress = remoteAddress.rtcAddress(), options]() mutable {
  
              if (m_sockets.contains(identifier)) {
-@@ -412,9 +595,285 @@ void NetworkRTCProvider::createClientTCPSocket(LibWebRTCSocketIdentifier identif
+@@ -412,9 +603,316 @@ void NetworkRTCProvider::createClientTCPSocket(LibWebRTCSocketIdentifier identif
              std::unique_ptr<webrtc::AsyncPacketSocket> socket(m_packetSocketFactory->CreateClientTcpSocket(webrtc::CreateEnvironment(), localAddress, remoteAddress, tcpOptions));
              createSocket(identifier, WTF::move(socket), Socket::Type::ClientTCP, m_ipcConnection.copyRef());
          });
@@ -176042,6 +176269,36 @@ index d2b0c92f157f060b814cb614386771179c9311fa..5d48aad1f8c64b5eddeaaeea32f65ecd
 +}
 +
 +#if USE(SUMMIT)
++// Calls trust whom pages trust: a TURN server's certificate, and that of a
++// proxy reached over TLS (summit#1057). Without this, libwebrtc has the few
++// authorities that Google's servers need.
++static void trustPagesAuthoritiesSummit()
++{
++#if USE(CURL) || (USE(SOUP) && USE(OPENSSL))
++    // On the RTC network thread only.
++    static bool isDone;
++    if (isDone)
++        return;
++    auto file = SummitCertificateTransparency::trustedRootsFile();
++    auto use = [](const std::optional<Vector<uint8_t>>& pem) {
++        return pem && webrtc::SetTrustedAuthorities(std::string_view { byteCast<char>(pem->span()).data(), pem->size() }, SummitCertificateTransparency::allowsChain);
++    };
++    if (!file.isEmpty())
++        isDone = use(FileSystem::readEntireFile(file.impl()));
++#if USE(CURL)
++    else {
++        auto& authorities = CurlContext::singleton().sslHandle().getCACertInfo();
++        if (auto* path = std::get_if<String>(&authorities))
++            isDone = use(FileSystem::readEntireFile(path->impl()));
++        else if (auto* data = std::get_if<CertificateInfo::Certificate>(&authorities))
++            isDone = use(*data);
++    }
++#endif
++    if (!isDone)
++        RELEASE_LOG_ERROR(WebRTC, "the authorities pages trust are not known: calls use libwebrtc's own");
++#endif
++}
++
 +void NetworkRTCProvider::openTCPSocketSummit(LibWebRTCSocketIdentifier identifier, webrtc::SocketAddress&& localAddress, webrtc::SocketAddress&& remoteAddress, int options, RTCRouteSummit&& route)
 +{
 +    callOnRTCNetworkThread([this, protectedThis = Ref { *this }, identifier, localAddress = WTF::move(localAddress), remoteAddress = WTF::move(remoteAddress), options, route = WTF::move(route)]() mutable {
@@ -176057,6 +176314,7 @@ index d2b0c92f157f060b814cb614386771179c9311fa..5d48aad1f8c64b5eddeaaeea32f65ecd
 +                outcome(RTCProxySignInSummit::Outcome::Unknown);
 +            return;
 +        }
++        trustPagesAuthoritiesSummit();
 +        std::unique_ptr<webrtc::AsyncPacketSocket> socket;
 +        if (isTunnelled) {
 +            RTC_RELEASE_LOG("createClientTCPSocket through the session's proxy");
