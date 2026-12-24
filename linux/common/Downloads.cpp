@@ -151,19 +151,25 @@ bool Downloads::running() const
     return std::any_of(fItems.begin(), fItems.end(), [](auto& item) { return item->record.state == State::Active; });
 }
 
-void Downloads::track(WebKitDownload* download, bool isPrivate, bool isTor)
+void Downloads::track(WebKitDownload* download, WebKitNetworkSession* session)
 {
+    const auto* file = Browser::fileOf(download);
+    const bool isPrivate = webkit_network_session_is_ephemeral(session);
+    const bool isTor = session == fBrowser.fTorSession || (file && file->file.From() == summit::HttpsOnly::Window::Tor);
     auto item = std::make_unique<Item>();
     item->id = fNextId++;
     item->isPrivate = isPrivate;
     item->isTor = isTor;
+    // (Not an off-the-record visit's: that is in an ordinary window.)
+    item->ofWindows = isTor || session == fBrowser.fPrivateSession || (file && file->isPrivate);
+    item->leaves = item->ofWindows && session != (isTor ? fBrowser.fTorSession : fBrowser.fPrivateSession);
     item->download = WEBKIT_DOWNLOAD(g_object_ref(download));
     if (auto* request = webkit_download_get_request(download)) {
         const char* uri = webkit_uri_request_get_uri(request);
         item->record.url = item->record.requestURL = uri ? uri : "";
     }
     // The address asked for, which trying again starts from.
-    if (auto* file = Browser::fileOf(download); file && !file->file.URL().empty()) {
+    if (file && !file->file.URL().empty()) {
         item->record.requestURL = file->file.URL();
         item->record.httpsOnly = file->file.Strict();
     }
@@ -413,6 +419,13 @@ void Downloads::finish(Item& item)
     g_signal_handlers_disconnect_by_data(item.download, this);
     g_object_unref(item.download);
     item.download = nullptr;
+    if (item.leaves && !fBrowser.fQuitting) {
+        const bool tor = item.isTor;
+        remove(item.id);
+        if (tor)
+            fBrowser.stopTorUnlessUsed();
+        return;
+    }
     save();
     notify();
 }
@@ -535,6 +548,25 @@ void Downloads::remove(uint64_t id)
     fItems.erase(it);
     save();
     notify();
+}
+
+void Downloads::windowsClosed(bool tor)
+{
+    bool changed = false;
+    std::erase_if(fItems, [&](auto& item) {
+        if (!item->ofWindows || item->isTor != tor)
+            return false;
+        item->leaves = true;
+        changed = changed || !item->download;
+        return !item->download;
+    });
+    if (changed)
+        notify();
+}
+
+bool Downloads::leaving(bool tor) const
+{
+    return std::any_of(fItems.begin(), fItems.end(), [&](auto& item) { return item->leaves && item->download && item->isTor == tor; });
 }
 
 void Downloads::clear()

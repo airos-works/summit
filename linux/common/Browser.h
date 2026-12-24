@@ -2038,6 +2038,8 @@ public:
         std::string saveAs;
         uint64_t tab = 0;
         bool isPrivate = false;
+        // Its session, which it keeps when the last window of its kind closes.
+        WebKitNetworkSession* session = nullptr;
         // It follows from one the person or the page began: not another one.
         bool again = false;
         // Ended by Summit: no answer in time, or on the way to http.
@@ -2045,7 +2047,12 @@ public:
         guint timer = 0;
         FileDownload() = default;
         FileDownload(const FileDownload&) = delete;
-        ~FileDownload() { if (timer) g_source_remove(timer); }
+        ~FileDownload()
+        {
+            if (timer)
+                g_source_remove(timer);
+            g_clear_object(&session);
+        }
         // The same file, to be asked for once more.
         std::unique_ptr<FileDownload> following() const;
     };
@@ -2442,6 +2449,8 @@ private:
     void giveTorSettings();
     void torStateChanged(const TorState&);
     void endTorBrowsing();
+    // tor stops once no Tor window is open and no download of theirs runs.
+    void stopTorUnlessUsed();
     WebKitSettings* torPageSettings();
     void enforceTorPageSettings();
     // The Tor page (summit:tor) of a Tor tab: tor's progress, then its search;
@@ -2577,7 +2586,7 @@ private:
     std::map<std::string, bool> fDownloadSites; // site: allowed
     std::map<uint64_t, uint64_t> fLastDownloadGesture; // tab id: fGestures then
     std::map<std::string, std::vector<std::shared_ptr<FileDownload>>> fHeldDownloads; // by site
-    void guardFile(WebKitDownload*, std::unique_ptr<FileDownload>);
+    void guardFile(WebKitDownload*, WebKitNetworkSession*, std::unique_ptr<FileDownload>);
     void fileFailed(WebKitDownload*, FileDownload&, bool byPerson);
     void askAboutFile(uint64_t item, std::shared_ptr<FileDownload>);
 

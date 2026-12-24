@@ -2759,6 +2759,11 @@ name and removed at the next start; nothing is written down about it. A file
 saved to another disk is held beside its destination, where the next start does
 not look.
 
+The downloads of private windows leave the list when the last private window
+closes, those of Tor windows with the last Tor window; the files stay. One
+that still runs goes on in the session it began in and leaves when it ends
+(`Downloads::windowsClosed`).
+
 As on air/OS (#436): a page's second download without a click or key press in
 between (a typed address counts as one) waits for "SITE wants to download
 multiple files" (Allow: this one and the site's next ones until Summit quits);

@@ -2586,7 +2586,7 @@ void Browser::watchSessionDownloads(WebKitNetworkSession* session)
             for (auto& window : browser->fWindows)
                 for (auto& tab : window->tabs())
                     if (view && address && tab->view() == view)
-                        browser->guardFile(download, browser->fileIn(*tab, address));
+                        browser->guardFile(download, session, browser->fileIn(*tab, address));
         }
         // Safe Browsing (#435, #483): nothing from a listed address.
         auto* request = webkit_download_get_request(download);
@@ -2640,7 +2640,7 @@ void Browser::watchSessionDownloads(WebKitNetworkSession* session)
         if (browser->fDownloads->tracks(download))
             return;
         if (!ask) {
-            browser->fDownloads->track(download, webkit_network_session_is_ephemeral(session), session == browser->fTorSession);
+            browser->fDownloads->track(download, session);
             return;
         }
         // Not in the list before a place is chosen. The page may have given
@@ -2685,7 +2685,7 @@ void Browser::askWhereToSave(WebKitDownload* started, const std::filesystem::pat
             auto* session = view ? webkit_web_view_get_network_session(view) : nullptr;
             if (!session) // its tab was closed meanwhile
                 return;
-            fDownloads->track(download.get(), webkit_network_session_is_ephemeral(session), session == fTorSession);
+            fDownloads->track(download.get(), session);
             webkit_download_set_allow_overwrite(download.get(), TRUE);
             webkit_download_set_destination(download.get(), fDownloads->destination(download.get(), path, true).c_str());
         });
@@ -3797,10 +3797,13 @@ void Browser::closeWindow(Window& window)
     updateScheduledConnections();
     if (!fFocused && !fWindows.empty())
         fFocused = fWindows.back().get();
-    if (std::none_of(fWindows.begin(), fWindows.end(), [](auto& w) { return w->isPrivate() && !w->isTor(); }))
-        endPrivateBrowsing();
-    if (std::none_of(fWindows.begin(), fWindows.end(), [](auto& w) { return w->isTor(); }))
-        endTorBrowsing();
+    for (const bool tor : { false, true }) {
+        if (std::any_of(fWindows.begin(), fWindows.end(), [&](auto& w) { return w->isPrivate() && w->isTor() == tor; }))
+            continue;
+        if (fDownloads)
+            fDownloads->windowsClosed(tor);
+        tor ? endTorBrowsing() : endPrivateBrowsing();
+    }
     if (!fWindows.empty() && !fQuitting)
         tabsChanged();
     // Energy Saver's checks run while there are windows.
@@ -3928,7 +3931,12 @@ void Browser::endTorBrowsing()
     fHttpsOnly.TorWindowsClosed();
     fTorGenerations.clear();
     fTorSecret.clear();
-    if (fTor && fTor->running())
+    stopTorUnlessUsed();
+}
+
+void Browser::stopTorUnlessUsed()
+{
+    if (fTor && fTor->running() && !fTorSession && !(fDownloads && fDownloads->leaving(true)))
         fTor->stop();
 }
 
@@ -6266,6 +6274,7 @@ std::unique_ptr<Browser::FileDownload> Browser::FileDownload::following() const
     next->saveAs = saveAs;
     next->tab = tab;
     next->isPrivate = isPrivate;
+    g_set_object(&next->session, session);
     next->again = true;
     return next;
 }
@@ -6287,9 +6296,11 @@ WebKitDownload* Browser::startFile(std::unique_ptr<FileDownload> wanted)
     for (auto& window : fWindows)
         if (Tab* tab = window->find(wanted->tab); tab && tab->isTor() == tor)
             view = tab->view();
-    // A Tor window's goes through tor only, while Tor windows are open.
-    WebKitNetworkSession* files = tor ? fTorSession : session(wanted->isPrivate);
-    if (!view && !files)
+    // Its own session, or that of the open windows of its kind: a Tor window's
+    // goes through tor only, and none is made for a private window that has gone.
+    WebKitNetworkSession* files = view ? webkit_web_view_get_network_session(view)
+        : wanted->session ? wanted->session : tor ? fTorSession : wanted->isPrivate ? fPrivateSession : session(false);
+    if (!files)
         return nullptr;
     g_autoptr(WebKitDownload) download = view ? webkit_web_view_download_uri(view, address.c_str()) : webkit_network_session_download_uri(files, address.c_str());
     if (wanted->file.Upgraded()) {
@@ -6307,13 +6318,14 @@ WebKitDownload* Browser::startFile(std::unique_ptr<FileDownload> wanted)
             return G_SOURCE_REMOVE;
         }, download);
     }
-    guardFile(download, std::move(wanted));
+    guardFile(download, files, std::move(wanted));
     // The engine keeps it while it runs.
     return download;
 }
 
-void Browser::guardFile(WebKitDownload* download, std::unique_ptr<FileDownload> wanted)
+void Browser::guardFile(WebKitDownload* download, WebKitNetworkSession* session, std::unique_ptr<FileDownload> wanted)
 {
+    g_set_object(&wanted->session, session);
     g_object_set_data_full(G_OBJECT(download), kFile, wanted.release(), [](gpointer data) { delete static_cast<FileDownload*>(data); });
     webkit_summit_download_set_redirect_handler(download, [](const char* url, gpointer data) -> char* {
         auto* download = WEBKIT_DOWNLOAD(data);
@@ -6354,14 +6366,16 @@ void Browser::fileFailed(WebKitDownload* download, FileDownload& file, bool byPe
     }, ask, [](gpointer data) { delete static_cast<std::function<void()>*>(data); });
 }
 
-// In its window, or another of the same kind. Without one it stays in the list
-// as failed; Try Again asks again.
+// In its window, or another of the same kind. Without an answer it stays in the
+// list as failed, while there are such windows; Try Again asks again.
 void Browser::askAboutFile(uint64_t item, std::shared_ptr<FileDownload> file)
 {
+    if (item && !fDownloads->find(item))
+        return;
     const bool tor = file->file.From() == summit::HttpsOnly::Window::Tor;
     Window* asker = nullptr;
     for (auto& window : fWindows) {
-        if (window->isTor() != tor || !window->delegate())
+        if (window->isTor() != tor || window->isPrivate() != file->isPrivate || !window->delegate())
             continue;
         if (window->find(file->tab)) {
             asker = window.get();

@@ -369,7 +369,9 @@ there shows **Open in a Tor Window**.
   always sent. Location is refused. Certificate exceptions last only for
   the Tor session (slot 2), and the profile's exceptions don't apply.
   Downloads are retried only through tor, and opening one asks first,
-  because another program opens it outside Tor.
+  because another program opens it outside Tor. They leave the list with the
+  last Tor window; one that still runs goes on, tor with it, and leaves when
+  it ends. The files stay.
 - **Rounded size.** When a Tor window is shown, its page is rounded down
   to steps of 200 x 100 (core `RoundedContentSize`, as air/OS), unless the
   window is maximized, full screen or tiled. Wayland gives windows no

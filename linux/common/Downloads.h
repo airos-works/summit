@@ -28,6 +28,9 @@ public:
         bool isPrivate = false;
         // From a Tor window (#556): it is made again only through tor.
         bool isTor = false;
+        // A private or Tor window's: it leaves the list with the last window of
+        // its kind. leaves: that one has closed, and it goes when it ends.
+        bool ofWindows = false, leaves = false;
         // While it runs: the engine's download, and its recent speed.
         WebKitDownload* download = nullptr;
         double rate = 0;
@@ -54,8 +57,8 @@ public:
 
     // The list of earlier runs (newest first).
     void load(const std::filesystem::path& file);
-    // A download the engine started (in a private window's session or not).
-    void track(WebKitDownload*, bool isPrivate, bool isTor = false);
+    // A download the engine started in that session.
+    void track(WebKitDownload*, WebKitNetworkSession*);
     bool tracks(WebKitDownload* download) { return itemFor(download); }
     // Its row goes on with another download of the same file.
     void replace(WebKitDownload*, WebKitDownload* next);
@@ -85,6 +88,11 @@ public:
     void open(uint64_t id);
     void show(uint64_t id);
     void remove(uint64_t id);
+    // The last private or Tor window closed: their downloads leave the list,
+    // the ones that run when they end. The files stay.
+    void windowsClosed(bool tor);
+    // Whether one of those runs still.
+    bool leaving(bool tor) const;
     // Forgets the downloads that are not running.
     void clear();
 
