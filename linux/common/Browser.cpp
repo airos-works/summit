@@ -1650,6 +1650,32 @@ bool Window::endTiling(Tab& tab)
     return true;
 }
 
+std::string Window::toggleSplit()
+{
+    if (!fSelected)
+        return {};
+    if (tilingOf(*fSelected)) {
+        endTiling(*fSelected);
+        return {};
+    }
+    const auto strip = stripTabs();
+    const auto at = std::find(strip.begin(), strip.end(), fSelected);
+    if (at != strip.end() && at != strip.begin())
+        return tile(*fSelected, **(at - 1));
+    if (at != strip.end() && at + 1 != strip.end())
+        return tile(*fSelected, **(at + 1), summit::TileSide::Left);
+    return "There is no other tab to put beside this one.";
+}
+
+void Window::stepTile(int by)
+{
+    const auto* tiling = shownTiling();
+    if (!tiling || !fSelected)
+        return;
+    if (Tab* next = find(static_cast<uint64_t>(summit::NextTile(*tiling, static_cast<int64_t>(fSelected->id()), by))))
+        select(*next);
+}
+
 bool Window::arrangeTiling(Tab& tab, summit::TileArrangement arrangement)
 {
     auto* tiling = tilingOf(tab.id());
@@ -1845,7 +1871,20 @@ std::vector<summit::Suggestion> Window::commandRows(const std::string& typed, co
     const auto& url = fSelected ? fSelected->url() : std::string();
     const summit::commands::Where where{url.starts_with("http://") || url.starts_with("https://") || url.starts_with("file:"),
         fPrivate, fTor};
-    return summit::commands::Suggest(typed, where, fBrowser->fProfile.commandPicks, std::time(nullptr), 5, supported, shortcut);
+    // Those that would do nothing now are not offered.
+    auto useful = [&](std::string_view id) {
+        if (id == "duplicate-tab")
+            return !url.empty();
+        if (id == "split-view")
+            return shownTiling() || stripTabs().size() > 1;
+        if (id == "next-pane" || id == "previous-pane")
+            return shownTiling() != nullptr;
+        if (id == "media-controls")
+            return !fBrowser->look().mediaCards(*this).empty();
+        return true;
+    };
+    return summit::commands::Suggest(typed, where, fBrowser->fProfile.commandPicks, std::time(nullptr), 5,
+        [&](std::string_view id) { return useful(id) && supported(id); }, shortcut);
 }
 
 void Window::commandChosen(const std::string& typed, std::string_view id)

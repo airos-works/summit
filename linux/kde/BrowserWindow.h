@@ -541,6 +541,7 @@ private:
     void showTweaksPanel();
     void refreshTweaksPanel();
     void buildMediaButton();
+    void showMediaControls();
     QWidget* newMediaCard(const summit::desktop::MediaCard&);
     void updateMediaCard(QWidget*, const summit::desktop::MediaCard&);
     QToolButton* m_tweaksButton = nullptr;

@@ -442,6 +442,22 @@ void BrowserWindow::updateMediaCard(QWidget* frame, const MediaCard& card)
     set("camera", card.cameraMuted ? "camera-off" : "camera-web", card.cameraMuted ? QStringLiteral("Turn On Camera") : QStringLiteral("Turn Off Camera"));
 }
 
+// The command: the button's menu, or the first control of the cards at the
+// sidebar's foot.
+void BrowserWindow::showMediaControls()
+{
+    mediaCardsChanged();
+    if (m_mediaAction && m_mediaAction->isVisible()) {
+        m_mediaButton->showMenu();
+        return;
+    }
+    if (m_mediaCards && m_mediaCards->isVisible())
+        for (auto* control : m_mediaCards->findChildren<QAbstractButton*>())
+            if (control->isVisible() && control->isEnabled())
+                return control->setFocus(Qt::ShortcutFocusReason);
+    showStatus(QStringLiteral("Nothing is playing in this window's tabs."), 5000);
+}
+
 void BrowserWindow::mediaCardsChanged()
 {
     if (!m_model || !m_mediaCards)

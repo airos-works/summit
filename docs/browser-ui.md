@@ -845,6 +845,10 @@ dragging a tab with the bars hidden.
   microphone in use) that is not selected gets a call card with Mute
   Microphone, Turn Off Camera and Show Tab.
 
+  On GNOME and KDE the note in the toolbar has the controls while the tabs
+  are above the page; the command **Media Controls** in the address field
+  opens it, or goes to the sidebar's cards.
+
   On air/OS, click the music note in the tab row or choose **View › Media
   Controls**. In mobile mode, choose **Media Controls** in the actions menu.
   The panel lists playing and paused tabs in this window, including the

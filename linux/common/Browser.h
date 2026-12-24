@@ -921,6 +921,11 @@ public:
     std::optional<TileDrop> tileDropAt(const Tab& dragged, float x, float y) const;
     bool untile(Tab&);
     bool endTiling(Tab&);
+    // Split View (as air/OS's and Windows'): the selected tab beside the one
+    // before it (after it, for the first), or an end to its tiling. Empty or
+    // why not. And the next tile, or with -1 the previous one.
+    std::string toggleSplit();
+    void stepTile(int by);
     bool arrangeTiling(Tab&, summit::TileArrangement);
     // Moves splitter index of TileSplitters(tiling, area, kTileGap).
     bool moveTileSplitter(Tab&, size_t index, float position, const summit::TileRect& area);

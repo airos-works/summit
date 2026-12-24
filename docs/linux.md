@@ -1668,6 +1668,10 @@ not in the GNOME and KDE strips yet.
     Previous Tab, Untile, Side by Side, Stacked, Grid, Next Tile, Previous
     Tile and Follower Mode.
   - Ctrl+Alt+] and Ctrl+Alt+[ move between tiles.
+  - The address field knows **Split View**, **Next Pane** and **Previous
+    Pane** (#952), and **Duplicate Tab** and **Media Controls** as well; each
+    is offered when it can do something, and can be given keys in
+    Preferences › Shortcuts.
   - The link menu's **Open Link in ▸** has **Tiled Tab** and **Tiled
     Follower Tab**.
 - **Focus.** The selected tab is the focused tile, with a ring in the
