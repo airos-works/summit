@@ -472,7 +472,9 @@ certificate exceptions and bounce tracking protection.
   scripts, Only HTTPS (with what the page's connection is under it), hardened
   mode, what happens when its tabs close (below) and **Forget This Site**
   (its cookies, storage and cache, history, downloads list entries and every
-  choice the profile keeps for it; saved passwords stay). That is the whole site
+  choice the profile keeps for it; saved passwords stay; its open tabs start
+  anew, and so do its frames in other pages, as far as the page they are in
+  can reach them). That is the whole site
   with every host under it, as its data is kept: from mail.example.com the
   question names example.com. **Compatibility
   mode for this site** (#628, at the top) turns the site's protections and

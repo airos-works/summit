@@ -346,6 +346,9 @@ private:
     bool fUnsentFormComes = false;
     int64_t fEditedFormUntil = 0;
     bool fUnresponsive = false, fWaitedForPage = false;
+    // Its page was ended, or replaced by an empty one, while its site is
+    // forgotten (SiteStopping.cpp).
+    bool fEndedForSite = false, fEmptiedForSite = false;
     uint64_t fSelectionOrder = 0;
     // Freezing while hidden (#617).
     summit::TabFreezer fFreezer;
@@ -2476,6 +2479,12 @@ private:
     void retryOwnRequests();
     // Summit's page about a load that failed, in place of the page at uri.
     void loadErrorPage(Tab&, const std::string& html, const char* uri);
+    // Forget This Site (SiteStopping.cpp): the site's pages end, its data
+    // goes, its tabs load again.
+    void forgetSitePages(const std::string& site);
+    void stopSite(const std::string& site, std::function<void(std::vector<uint64_t> frames)> done);
+    void startSite(const std::string& site, const std::vector<uint64_t>& frames);
+    void endPageOf(Tab&);
     // A page's certificate failed verification: the warning, or the
     // certificate trusted already given to the engine and the page loaded again.
     void certificateFailed(Tab&, const char* uri, GTlsCertificate*, GTlsCertificateFlags);

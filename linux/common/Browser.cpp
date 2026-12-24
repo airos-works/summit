@@ -8407,7 +8407,7 @@ void Browser::configurePage(Tab& tab)
                 changes |= AddressChanged;
             browser.fPageTools->pageStarting(*tab);
             tab->fAwaitingHistoryTitle.clear();
-            tab->fCrashed = false;
+            tab->fCrashed = tab->fEndedForSite = false;
             browser.fExtensions->readerPageChanged(*tab, false);
             tab->fProtections.Clear();
             // The blocked page warning (#636) counts on its own page.
@@ -8653,7 +8653,8 @@ void Browser::configurePage(Tab& tab)
     connect("web-process-terminated", G_CALLBACK(+[](WebKitWebView* view, WebKitWebProcessTerminationReason reason, Tab* tab) {
         g_warning("Summit: the web process of tab %" G_GUINT64_FORMAT " ended (%d)", tab->fId, reason);
         tab->fLoading = false;
-        tab->fCrashed = true;
+        // Not one that Summit ended to load it again (Forget This Site).
+        tab->fCrashed = !tab->fEndedForSite;
         tab->fSafetyComes = tab->fSafetyShown = false;
         Browser::shared().dropFormQuestion(*tab);
         Browser::shared().fPageTools->pageGone(*tab);
@@ -8749,6 +8750,11 @@ void Browser::configurePage(Tab& tab)
         return TRUE;
     }));
     connect("script-dialog", G_CALLBACK(+[](WebKitWebView*, WebKitScriptDialog* dialog, Tab* tab) -> gboolean {
+        // The site is forgotten: its page goes without a question.
+        if (tab->fEmptiedForSite && webkit_script_dialog_get_dialog_type(dialog) == WEBKIT_SCRIPT_DIALOG_BEFORE_UNLOAD_CONFIRM) {
+            webkit_script_dialog_confirm_set_confirmed(dialog, TRUE);
+            return TRUE;
+        }
         auto* delegate = tab->window().delegate();
         return delegate && delegate->showScriptDialog(*tab, dialog);
     }));
@@ -9677,17 +9683,9 @@ void Browser::forgetSite(const std::string& site)
     if (site.empty())
         return;
     clearSiteIcons();
-    // The site's pages load again once its data is gone: sooner, they read
-    // the old cookies and storage, and a page that writes as it loads
-    // stores them again.
-    clearWebsiteData(WEBKIT_WEBSITE_DATA_ALL, { }, { site }, [this, site] {
-        for (auto& window : fWindows) {
-            for (auto& tab : window->tabs()) {
-                if (!tab->fPrivate && siteToForget(*tab) == site && tab->fView)
-                    reload(*tab, false, summit::LoadStart::Summit);
-            }
-        }
-    });
+    // Its data goes, and its tabs load again once that is done
+    // (SiteStopping.cpp).
+    forgetSitePages(site);
     // Its history and everything the profile keeps about it, also in the
     // profile's backup copies; certificate exceptions too.
     // Shields and the like are kept by host: those of all its hosts go.
