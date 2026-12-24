@@ -11,8 +11,12 @@
 #include <unistd.h>
 static int closesocket(int socket) { return close(socket); }
 #endif
+#include <chrono>
+#include <condition_variable>
 #include <iostream>
+#include <mutex>
 #include <string>
+#include <thread>
 
 static int checks = 0, failures = 0;
 #define CHECK(x) do { ++checks; if (!(x)) { ++failures; std::cerr << __FILE__ << ':' << __LINE__ << ": " #x "\n"; } } while (0)
@@ -170,14 +174,20 @@ static void TestHttpResponses()
     CHECK(RespondHttp(*server, options, health, keepAlive).find("\"tools\":3") != std::string::npos);
 }
 
-static std::string Exchange(uint16_t port, const std::string& text)
+static auto Connected(uint16_t port)
 {
     const auto fd = socket(AF_INET, SOCK_STREAM, 0);
     sockaddr_in address {};
     address.sin_family = AF_INET;
     address.sin_port = htons(port);
     inet_pton(AF_INET, "127.0.0.1", &address.sin_addr);
-    if (connect(fd, reinterpret_cast<sockaddr*>(&address), sizeof(address)) != 0) { closesocket(fd); return { }; }
+    CHECK(connect(fd, reinterpret_cast<sockaddr*>(&address), sizeof(address)) == 0);
+    return fd;
+}
+
+static std::string Exchange(uint16_t port, const std::string& text)
+{
+    const auto fd = Connected(port);
     send(fd, text.data(), static_cast<int>(text.size()), 0);
     std::string reply;
     char chunk[4096];
@@ -219,6 +229,65 @@ static void TestHttpServer()
     other.Stop();
 }
 
+
+// The question about a client goes away with it (#838).
+static void TestQuestionWithoutClient()
+{
+    Clients::Shared().Reset();
+    HttpOptions options;
+    options.address = "127.0.0.1";
+    options.port = 0;
+    options.token = "abc";
+    options.askLocalClients = true;
+    std::mutex lock;
+    std::condition_variable changed;
+    std::function<bool()> gone;
+    int asked = 0, waitedMilliseconds = -1;
+    options.approve = [&](const Caller& caller) {
+        const auto start = std::chrono::steady_clock::now();
+        {
+            std::lock_guard guard(lock);
+            ++asked;
+            gone = caller.gone;
+        }
+        changed.notify_all();
+        // "stays" is not answered, as when the question is closed.
+        while (caller.client != "stays" && !caller.gone() && std::chrono::steady_clock::now() - start < std::chrono::seconds(5))
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        if (caller.client == "stays") CHECK(!caller.gone());
+        std::lock_guard guard(lock);
+        waitedMilliseconds = int(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count());
+        changed.notify_all();
+        return false;
+    };
+    HttpServer http(MakeServer(), options);
+    CHECK(http.Start().empty());
+    const auto hello = [](const std::string& name) {
+        const std::string body = R"({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"clientInfo":{"name":")" + name + R"("}}})";
+        return "POST /mcp HTTP/1.1\r\nConnection: close\r\nAuthorization: Bearer abc\r\nContent-Length: " + std::to_string(body.size()) + "\r\n\r\n" + body;
+    };
+    const std::string reply = Exchange(http.BoundPort(), hello("stays"));
+    CHECK(reply.rfind("HTTP/1.1 403", 0) == 0 && reply.find("closed without an answer") != std::string::npos);
+    {
+        std::lock_guard guard(lock);
+        CHECK(asked == 1 && gone && gone()); // answered: nobody waits
+        waitedMilliseconds = -1;
+    }
+    const auto fd = Connected(http.BoundPort());
+    const auto text = hello("leaves");
+    send(fd, text.data(), static_cast<int>(text.size()), 0);
+    std::unique_lock guard(lock);
+    CHECK(changed.wait_for(guard, std::chrono::seconds(5), [&] { return asked == 2; }));
+    guard.unlock();
+    CHECK(!gone());
+    closesocket(fd);
+    guard.lock();
+    CHECK(changed.wait_for(guard, std::chrono::seconds(10), [&] { return waitedMilliseconds >= 0; }));
+    CHECK(waitedMilliseconds < 1000);
+    guard.unlock();
+    http.Stop();
+    Clients::Shared().Reset();
+}
 
 static std::string FromTarget(const std::string& target, const Json& inner)
 {
@@ -329,6 +398,7 @@ int main()
     TestHttpParsing();
     TestHttpResponses();
     TestHttpServer();
+    TestQuestionWithoutClient();
     TestInspectorChannel();
     TestSummaries();
     std::cout << checks - failures << '/' << checks << " MCP checks passed\n";

@@ -128,14 +128,27 @@ Approval question(HWND parent, const mcp::Caller& caller)
     config.cButtons = UINT(std::size(buttons));
     config.pButtons = buttons;
     config.nDefaultButton = kDeny;
-    // The request gives up after two minutes: the question goes before that,
-    // so that a late answer cannot allow a client that was refused.
-    config.pfCallback = [](HWND dialog, UINT message, WPARAM elapsed, LPARAM, LONG_PTR) -> HRESULT {
-        if (message == TDN_TIMER && elapsed > 115000) SendMessageW(dialog, TDM_CLICK_BUTTON, kDeny, 0);
+    // The question goes when its client does (#838), and before the request
+    // gives up after two minutes. That is no answer: nobody refused.
+    struct Asked {
+        const mcp::Caller& caller;
+        bool unanswered = false;
+        bool gone() const { return caller.gone && caller.gone(); }
+    } asked { caller };
+    config.lpCallbackData = reinterpret_cast<LONG_PTR>(&asked);
+    config.pfCallback = [](HWND dialog, UINT message, WPARAM elapsed, LPARAM, LONG_PTR data) -> HRESULT {
+        auto& asked = *reinterpret_cast<Asked*>(data);
+        if (message == TDN_TIMER && !asked.unanswered && (elapsed > 115000 || asked.gone())) {
+            asked.unanswered = true;
+            SendMessageW(dialog, TDM_CLICK_BUTTON, kDeny, 0);
+        }
         return S_OK;
     };
+    if (asked.gone()) return Approval::None; // while another question was open
     int button = 0;
     if (FAILED(TaskDialogIndirect(&config, &button, nullptr, nullptr))) return Approval::Denied;
+    // An answer that comes too late for the client.
+    if (asked.unanswered || asked.gone()) return Approval::None;
     return button == kOnce ? Approval::Once : button == kMinutes ? Approval::ThirtyMinutes : button == kAlways ? Approval::Always : Approval::Denied;
 }
 }
@@ -197,6 +210,7 @@ bool McpService::ask(const mcp::Caller& caller)
 {
     try {
         const auto answer = mcpx::onMainWait([caller](auto reply, auto fail) {
+            if (caller.gone && caller.gone()) return fail("The client is gone.");
             auto* window = mcpx::frontWindow();
             if (!window) return fail("There is no window to ask in.");
             if (IsIconic(window->hwnd)) ShowWindow(window->hwnd, SW_RESTORE);

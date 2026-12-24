@@ -271,7 +271,7 @@ std::string RespondHttp(Server& server, const HttpOptions& options, const HttpRe
         return Response(200, { }, { }, keepAlive);
     }
     if (request.method != "POST") return Response(405, "text/plain", "Summit: use POST\n", keepAlive, "Allow: POST\r\n");
-    Caller caller { {}, {}, request.peer };
+    Caller caller { {}, {}, request.peer, {} };
     const Json body = Json::parse(request.body, nullptr, false);
     if (body.is_object() && body.value("method", "") == "initialize") {
         std::string name;
@@ -292,8 +292,13 @@ std::string RespondHttp(Server& server, const HttpOptions& options, const HttpRe
     if (!caller.session.empty() && clients.Denied(caller.session))
         return Response(403, "application/json", "{\"error\":\"the user stopped this client (Summit)\"}\n", keepAlive);
     if (options.approve && !caller.session.empty() && clients.NeedsApproval(caller.session, options.askLocalClients, now)) {
-        if (!options.approve(caller))
-            return Response(403, "application/json", "{\"error\":\"the user did not allow this client (Summit)\"}\n", keepAlive);
+        caller.gone = request.gone;
+        const bool allowed = options.approve(caller);
+        caller.gone = {};
+        if (!allowed)
+            return Response(403, "application/json", clients.Denied(caller.session)
+                    ? "{\"error\":\"the user did not allow this client (Summit)\"}\n"
+                    : "{\"error\":\"Summit's question about this client closed without an answer: connect again to be asked again\"}\n", keepAlive);
     }
     // Requests without a session (older clients): only from this computer
     // when clients are asked about.
@@ -305,6 +310,30 @@ std::string RespondHttp(Server& server, const HttpOptions& options, const HttpRe
     const std::string header = "Mcp-Session-Id: " + (caller.session.empty() ? std::string("summit") : caller.session) + "\r\n";
     if (answer.empty()) return Response(202, { }, { }, keepAlive, header);
     return Response(200, "application/json", answer, keepAlive, header);
+}
+
+namespace {
+// A connection whose request is being answered. The question about its client
+// can outlive the request, and looks from another thread.
+struct Waiting {
+    std::mutex lock;
+    Socket socket = kNoSocket; // none once it is answered
+    bool gone()
+    {
+        std::lock_guard guard(lock);
+        if (socket == kNoSocket) return true;
+        pollfd wait { socket, POLLIN, 0 };
+        if (Poll(&wait, 1, 0) <= 0) return false;
+        // Closed or broken; a next request that is there already is neither.
+        char next;
+        return recv(socket, &next, 1, MSG_PEEK) <= 0;
+    }
+    void answered()
+    {
+        std::lock_guard guard(lock);
+        socket = kNoSocket;
+    }
+};
 }
 
 struct HttpServer::State {
@@ -425,8 +454,12 @@ std::string HttpServer::Start()
                     }
                     request.peer = peerAddress;
                     ++state->requests;
+                    auto waiting = std::make_shared<Waiting>();
+                    waiting->socket = connection;
+                    request.gone = [waiting] { return waiting->gone(); };
                     const std::string answer = options.handler ? options.handler(request, keepAlive)
                         : RespondHttp(*server, options, request, keepAlive);
+                    waiting->answered();
                     if (!SendAll(connection, answer)) break;
                 }
                 Close(connection);
