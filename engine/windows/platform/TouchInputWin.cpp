@@ -192,7 +192,7 @@ void TouchInput::move(Gesture& gesture, Contact& contact, FloatPoint point)
         break;
     case Mode::Page:
         send(Moved, contact, primary);
-        if (primary && !(contact.target.value_or(0) & Prevented))
+        if (primary && gesture.draggingMouse)
             mouse(WebEventType::MouseMove, false, contact.now, contact.id, 1, true);
         break;
     case Mode::Scroll:
@@ -229,8 +229,12 @@ void TouchInput::decide(Gesture& gesture)
             return;
         }
         auto& second = gesture.contacts[1];
-        bool zooms = target & Zoom && *second.target & Zoom;
+        bool zooms = first.down && second.down && target & Zoom && *second.target & Zoom;
         bool pans = (target & (PanX | PanY)) && (*second.target & (PanX | PanY));
+        if (!zooms && !pans) {
+            pageHasBoth(gesture);
+            return;
+        }
         bool apart = std::abs(spread(gesture) - gesture.spread) > kZoomSlop;
         bool moved = (middle(gesture) - gesture.last).diagonalLength() > kSlop;
         if ((zooms && apart) || ((pans || zooms) && moved)) {
@@ -385,6 +389,7 @@ void TouchInput::beginPage(Gesture& gesture, bool atOnce)
     auto& first = gesture.contacts.first();
     gesture.mode = Mode::Page;
     if (!(*first.target & Prevented)) {
+        gesture.draggingMouse = true;
         mouse(WebEventType::MouseMove, false, first.start, first.id, 0, true);
         mouse(WebEventType::MouseDown, false, first.start, first.id, 1, true);
         if (!atOnce || first.now != first.start)
@@ -392,10 +397,25 @@ void TouchInput::beginPage(Gesture& gesture, bool atOnce)
     }
     if (!first.down) {
         send(Ended, first, true);
-        if (!(*first.target & Prevented))
+        if (std::exchange(gesture.draggingMouse, false))
             mouse(WebEventType::MouseUp, false, first.now, first.id, 1, true);
         gesture.mode = Mode::Done;
     }
+}
+
+// A map zooms with two fingers by itself. Fingers that went before the page
+// had answered are reported now.
+void TouchInput::pageHasBoth(Gesture& gesture)
+{
+    gesture.mode = Mode::Page;
+    bool any = false;
+    for (auto& contact : gesture.contacts) {
+        any = any || contact.down;
+        if (!contact.down)
+            send(Ended, contact, &contact == &gesture.contacts.first());
+    }
+    if (!any)
+        gesture.mode = Mode::Done;
 }
 
 void TouchInput::up(Gesture& gesture, Contact& contact)
@@ -412,11 +432,15 @@ void TouchInput::up(Gesture& gesture, Contact& contact)
     case Mode::Held:
         // The release of a finger the page has not answered waits for the
         // answer: a flick can be over before, and must end in pointercancel.
+        if (gesture.contacts.size() > 1 && contact.target) {
+            send(Ended, contact, primary);
+            contact.announced = false;
+        }
         decide(gesture);
         break;
     case Mode::Page:
         send(Ended, contact, primary);
-        if (primary && !(contact.target.value_or(0) & Prevented))
+        if (primary && std::exchange(gesture.draggingMouse, false))
             mouse(WebEventType::MouseUp, false, contact.now, contact.id, 1, true);
         if (last)
             gesture.mode = Mode::Done;
@@ -451,7 +475,7 @@ void TouchInput::cancel(Gesture& gesture)
     auto& first = gesture.contacts.first();
     if (mode == Mode::Scroll)
         flush(gesture, Cancelled);
-    else if (mode == Mode::Page && !(first.target.value_or(0) & Prevented))
+    else if (std::exchange(gesture.draggingMouse, false))
         mouse(WebEventType::MouseUp, false, first.now, first.id, 1, true);
     cancelPointers(gesture);
 }

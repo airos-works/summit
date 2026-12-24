@@ -68,6 +68,7 @@ private:
         bool vertical { true };
         bool pressedLong { false };
         bool stoppedFling { false };
+        bool draggingMouse { false }; // the page also has a mouse button down
         WebCore::FloatSize waiting;
         double waitingZoom { 1 };
         bool asked { false };
@@ -82,6 +83,7 @@ private:
     void decide(Gesture&);
     void beginScroll(Gesture&);
     void beginPage(Gesture&, bool atOnce);
+    void pageHasBoth(Gesture&);
     void follow(Gesture&);
     void flush(Gesture&, uint8_t phase, WebCore::FloatSize velocity = { });
     void tap(Gesture&);
