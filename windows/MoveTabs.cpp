@@ -48,6 +48,8 @@ std::unique_ptr<Tab> Tab::moved(Window& to)
     next->loading = loading;
     next->waitingForExtensions = waitingForExtensions;
     next->failed = failed;
+    next->secure = secure;
+    next->unverified = unverified;
     next->progress = progress;
     next->zoom = zoom;
     next->error = error;

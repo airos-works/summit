@@ -301,6 +301,13 @@ pages cannot share. The engine's part is `engine/windows/share.patch`.
 
 The address field follows the page that is shown. Where the site's name does not fit, its end shows.
 
+At its start is the connection of that page (#937): a lock when it is encrypted and its certificate was verified, an open
+lock and **Not secure** for plain http, and a red sign with **Not secure** when the certificate could not be verified. An
+onion site in a Tor window has the lock too; a page of this computer, a file and an empty page have none of them. It is
+always about the page that is there, not about one that is on its way, and it is gone while an address is typed. The
+icon is a button with a name for screen readers, which opens what it means. The rules and words are
+`src/core/Connection.h`.
+
 The list under the field has the rows of the other desktops, from the same rules
 ([browser-ui.md](browser-ui.md), #742): visited pages and bookmarks with their site icons, open tabs (**Switch to
 Tab 3**), a sum's result (Enter copies it), commands with their shortcuts, **New Google Doc** and the other quick

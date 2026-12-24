@@ -8,6 +8,7 @@
 #include "core/Address.h"
 #include "core/AddressField.h"
 #include "core/ChangeStack.h"
+#include "core/Connection.h"
 #include "core/CloseQuestions.h"
 #include "core/LinkPrivacy.h"
 #include "core/LinkRouting.h"
@@ -104,6 +105,7 @@ enum Command : unsigned {
     StopLoading = 313,
     SharePage = 314, // Share.cpp
     KeepAbove = 316, // Links.cpp
+    SiteInfo = 317, // Connection.cpp
     ExportBookmarksFile = 315, // ExportBookmarks.cpp
     NewSmallWindow = 303, OpenInSmallWindow = 304, OpenInMainWindow = 305, // Links.cpp
     ChooseTab = 2000,
@@ -247,6 +249,11 @@ struct Tab {
     std::string asked;
     // The address of the page that is shown.
     std::string arrivedURL() const;
+    // Connection.cpp (#937). secure: the engine's word for the page that is
+    // shown; unverified: the load failed over the site's certificate.
+    bool secure = false, unverified = false;
+    void noteConnection();
+    Connection connection() const;
     void addressChanged();
     // Reload, also of an address whose load ended before the tab had a page.
     void reload(bool fromOrigin = false);
@@ -519,6 +526,14 @@ struct Window {
     void theme();
     void layout();
     void layoutAddress();
+    // Connection.cpp: the connection's icon in the address field.
+    Connection connectionShown = Connection::None;
+    std::wstring connectionLabel, connectionName;
+    Connection connectionNow() const;
+    void connectionChanged();
+    int placeConnection(const Painter&, int left, int right);
+    void paintConnection(const Painter&, const Colors&, const Button&) const;
+    void showSiteInfo();
     void paint(HDC, RECT);
     void paintStart(HDC, const Colors&, Tab&, RECT area, POINT origin);
     RECT paintFailure(HDC, const Colors&, const Tab&, int top, int bottom, int width);

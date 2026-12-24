@@ -230,7 +230,8 @@ void Window::layoutAddress()
     if (IsRectEmpty(&addressRect)) return;
     auto dc = GetDC(hwnd);
     const Painter painter { dc };
-    int left = addressRect.left + px(34), right = addressEnd - (addressEnd < addressRect.right - px(12) ? px(4) : 0);
+    int left = addressRect.left + px(remoteTip.empty() ? 2 : 34), right = addressEnd - (addressEnd < addressRect.right - px(12) ? px(4) : 0);
+    left = placeConnection(painter, left, right);
     siteRect = hintRect = {};
     if (palette->site.Active()) {
         const int wide = std::min<int>(painter.width(smallFont, summit::win::wide(palette->site.Label())) + px(18), (right - left) / 2);
@@ -356,6 +357,7 @@ void Window::chrome()
         addressShown = std::move(value);
         showSite();
     }
+    connectionChanged();
     InvalidateRect(hwnd, &tabRow, FALSE);
     if (!IsRectEmpty(&sideRect)) InvalidateRect(hwnd, &sideRect, FALSE);
 }
@@ -543,7 +545,7 @@ void Window::paint(HDC target, RECT dirty)
         fill(inside, input, 8);
         if (!remoteTip.empty()) stripes(buffer, { inside.left + px(3), inside.top + px(1), inside.right - px(3), inside.bottom - px(1) },
             mix(input, RGB(240, 150, 40), dark ? 34 : 26), px(7));
-        else text({ inside.left + px(4), inside.top, inside.left + px(33), inside.bottom }, icons,
+        else if (connectionShown == Connection::None) text({ inside.left + px(4), inside.top, inside.left + px(33), inside.bottom }, icons,
             tab()->failed ? RGB(216, 98, 58) : soft,
             tab()->failed ? L"\uE7BA" : tab()->page && !editing ? L"\uE774" : L"\uE721");
         if (!IsRectEmpty(&siteRect)) {
@@ -583,6 +585,10 @@ void Window::paint(HDC target, RECT dirty)
                 const bool main = b.id == NoticeButton && noticeButtons.size() > 1;
                 fill(b.rect, main ? hover == b.id ? mix(accent, ink, 20) : accent : mix(strip, ink, hover == b.id ? 22 : 12), 5);
                 text(b.rect, smallFont, main ? dark ? RGB(16, 24, 26) : RGB(255, 255, 255) : ink, b.help);
+                continue;
+            }
+            if (b.id == SiteInfo) {
+                paintConnection(painter, color, b);
                 continue;
             }
             if (b.id == TorMenu) {

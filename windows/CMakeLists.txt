@@ -12,7 +12,7 @@ set(sources CloudSync SyncPanel SyncRecords SyncTabs SyncTransport SyncVault Sav
     ExtensionArchiveInstall ExtensionBlocklist ExtensionCatalog ExtensionIdentity ExtensionManagement ExtensionPackage
     ExtensionUpdate ExtensionUpdateCheck WebAppManifest
     FindReplace AutoPictureInPicture DarkPages PageCapture PageSelection ScrollChrome SelectionSearch
-    Address AddressField Bangs BeforeContact BookmarkIO BookmarkKeywords BookmarkQueries Bookmarks BrowserImport BrowserImportChromium BrowserImportFirefox BrowserImportArc BrowserImportStore EngineCookies ContentBlocker ContentBlockerService FilterListText BlockElement DownloadHistory DownloadText EnergySaver
+    Address AddressField Bangs BeforeContact BookmarkIO BookmarkKeywords BookmarkQueries Bookmarks BrowserImport BrowserImportChromium BrowserImportFirefox BrowserImportArc BrowserImportStore EngineCookies ContentBlocker ContentBlockerService FilterListText BlockElement Connection DownloadHistory DownloadText EnergySaver
     Favicon HistoryVisits ImportDatabase InternalPages LinkPrivacy ListsManifest LoadError LogText NetworkSettings RequestRoute PrivacyStats Profile ProfileWriter ProxyScript Protocol
     PageTweaks ReadingList ReleaseSignature SinceLastVisit SinceLastVisitScript Suggest Tor UpdateCheck UserAgent Zoom
     Calculator Commands PageLinks ContainerRules SettingsIndex Shortcuts SiteSearch SearchSuggest Spaces
@@ -159,7 +159,7 @@ target_sources(Summit PRIVATE ExternalLinks.cpp)
 target_sources(Summit PRIVATE Share.cpp)
 target_sources(Summit PRIVATE BusyTabs.cpp)
 target_sources(Summit PRIVATE Clearing.cpp)
-target_sources(Summit PRIVATE ExportBookmarks.cpp SearchSuggestions.cpp LoadErrors.cpp FilterLists.cpp BlockElement.cpp)
+target_sources(Summit PRIVATE ExportBookmarks.cpp SearchSuggestions.cpp LoadErrors.cpp FilterLists.cpp BlockElement.cpp Connection.cpp)
 target_link_libraries(Summit PRIVATE iphlpapi)
 # Saved passwords (#935); credui and secur32 ask for the Windows password.
 target_sources(Summit PRIVATE Passwords.cpp IdentityCheck.cpp)

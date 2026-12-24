@@ -80,7 +80,8 @@ void Tab::explainFailure(const std::string& domain, int code, const std::string&
     const auto text = DescribeLoadFailure(failure, url, {});
     errorTitle = wide(text.title);
     error = wide(text.explanation);
-    if (domain == "CurlErrorDomain" && code == CURLE_PEER_FAILED_VERIFICATION) errorDetail = L"The certificate could not be verified. Is this computer’s clock right?";
+    unverified = domain == "CurlErrorDomain" && code == CURLE_PEER_FAILED_VERIFICATION;
+    if (unverified) errorDetail = L"The certificate could not be verified. Is this computer’s clock right?";
     else if (failure == LoadFailure::Secure || failure == LoadFailure::Other) errorDetail = description;
     else errorDetail.clear();
 }

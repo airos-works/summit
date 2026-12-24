@@ -1155,7 +1155,10 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
                 if (!closing) palette->leaveSite();
                 if (tab() && !closing) chrome();
                 break;
-            case EN_CHANGE: palette->typed(); break;
+            case EN_CHANGE:
+                palette->typed();
+                connectionChanged();
+                break;
             }
         } else if (reinterpret_cast<HWND>(l) == find && HIWORD(w) == EN_CHANGE) {
             if (!fillingFind) findText(false);

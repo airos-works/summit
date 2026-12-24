@@ -253,6 +253,7 @@ bool Window::pageCommand(unsigned id)
     switch (id) {
     case Preferences: showPreferences(); return true;
     case SplitView: toggleSplit(); return true;
+    case SiteInfo: showSiteInfo(); return true;
     case ReaderView: current->toggleReader(); return true;
     case PopVideo: app.pip->toggle(*current); return true;
     case AutoPicture: app.tools->allowPicture(*current, !app.tools->pictureAllowed(*current)); return true;

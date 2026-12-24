@@ -313,6 +313,10 @@ void Tab::connect()
         tab.progress = WKPageGetEstimatedProgress(tab.page);
         tab.changed();
     };
+    state.didChangeHasOnlySecureContent = [](const void* info) {
+        from(info).noteConnection();
+        from(info).changed();
+    };
     state.didChangeCanGoBack = state.didChangeCanGoForward = [](const void* info) { from(info).changed(); };
     WKPageSetPageStateClient(page, &state.base);
 }
@@ -666,6 +670,7 @@ void Tab::committed()
     dropQuestion();
     if (askedProgram < window.lastInput) askedProgram = 0;
     addressChanged();
+    noteConnection();
     postPage = std::exchange(posting, false);
     if (!window.privateMode)
         if (auto redirect = window.app.typedWatch.Committed(id, record.url, {}, int64_t(GetTickCount64())))
@@ -745,6 +750,7 @@ void Tab::fail(WKErrorRef reason)
             offline = false;
         }
     } else {
+        unverified = false;
         errorTitle = L"The page stopped working";
         error = L"The process that showed it has ended. What was typed on it may be lost.";
         errorDetail.clear();
