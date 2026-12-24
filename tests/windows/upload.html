@@ -1,0 +1,15 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Summit upload</title>
+<style>input{position:fixed;inset:0;width:100%;height:100%}</style>
+<input type="file">
+<script>
+// Upload.ps1 clicks the field and answers the dialog. The page reports what it got.
+const run = new URLSearchParams(location.search).get('run');
+const report = (test, value) => fetch('/result', {method: 'POST', body: JSON.stringify({run, test, value})});
+document.querySelector('input').onchange = async event => {
+    const [file] = event.target.files;
+    await report('upload', {name: file.name, text: await file.text()});
+};
+requestAnimationFrame(() => requestAnimationFrame(() => report('upload-ready', {})));
+</script>
