@@ -50,8 +50,8 @@ async function check(source, login, nativeList = false) {
         HTMLInputElement: Input, HTMLSelectElement: class {}, HTMLTextAreaElement: class {},
         getComputedStyle: () => ({visibility: 'visible', opacity: 1}), Event: class {}
     });
-    const send = (type, key, isTrusted = true) => {
-        for (const listener of events[type] || []) listener({type, key, isTrusted, target: field});
+    const send = (type, key, isTrusted = true, target = field) => {
+        for (const listener of events[type] || []) listener({type, key, isTrusted, target});
     };
     const refocus = () => { send('focusout'); send('focusin'); };
     send('mousedown', null, false);
@@ -107,6 +107,27 @@ async function check(source, login, nativeList = false) {
     answers.shift()(JSON.stringify({username: 'other', password: 'unused', historyValue: 'other'}));
     await settle();
     assert.equal(field.value, 'sample', 'never fill an abandoned field');
+    if (!login) return;
+    // A typed name and Tab: the password is typed next, so nothing may ask.
+    password.value = '';
+    field.value = 'typed';
+    send('input');
+    send('keydown', 'Tab');
+    send('focusin', null, true, password);
+    await settle();
+    assert.equal(answers.length, 0, 'typing on with Tab must not show a dialog');
+    send('keydown', 'ArrowDown', true, password);
+    await settle();
+    assert.equal(answers.length, 1);
+    // A name the page itself put there (a filled one) was not typed.
+    answers.shift()('');
+    await settle();
+    send('input', null, false);
+    send('focusout', null, true, password);
+    send('keydown', 'Tab');
+    send('focusin', null, true, password);
+    await settle();
+    assert.equal(answers.length, 1);
 }
 
 const [login, form, list] = JSON.parse(execFileSync(process.argv[2], ['--scripts'], {encoding: 'utf8'}));

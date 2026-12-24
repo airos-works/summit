@@ -716,7 +716,12 @@ const offer = (field) => {
   }
   const password = passwords.find((input) => !fresh.includes(input));
   if (!password || window !== window.top || field === offered) return;
-  if (separateChooser && !summitBeginOffer(field)) return;
+  if (separateChooser) {
+    // Whoever types the name and goes on with Tab is typing the password
+    // too: a question now would take those keys.
+    const name = isPassword(field) ? usernameFor(password, false) : null;
+    if (!summitBeginOffer(field, !!(name && name.value && edited.has(name)))) return;
+  }
   const serial = ++offers;
   offered = field;
   const rect = field.getBoundingClientRect();
@@ -1551,10 +1556,10 @@ const armOffer = (event) => {
   offerUntil = performance.now() + 1000;
 };
 for (const type of ['pointerdown', 'mousedown', 'keydown']) document.addEventListener(type, armOffer, true);
-const summitBeginOffer = (field) => {
+const summitBeginOffer = (field, typing) => {
   if (!offerUntil || performance.now() > offerUntil) return false;
   offerUntil = 0;
-  return !tabbing || !field.value;
+  return !tabbing || (!field.value && !typing);
 };
 const summitTopFrameChooser = (handler, message) => {
   delete message.card;
