@@ -1110,6 +1110,43 @@ its page and its history. Another profile is another process: it opens the addre
 Change takes back. Ordinary, private and Tor windows only ever trade tabs with their own kind; web apps' windows with none, and
 a private page is never offered to a profile.
 
+## Accents and input methods in pages (#932)
+
+Dead keys, the Compose key and input methods (IBus, Fcitx, a Wayland
+desktop's own) work in a page's text fields as in any other program: the text
+being composed stands in the field, and the list of candidates beside the
+caret. The engine makes one input method context for each view, before the view
+has a widget; the view keeps it, and each widget that shows the view, one after
+another when the tab moves to another window, is connected to it
+(`linux/gnome/WebViewWidget.cpp`, `linux/kde/WPEDisplayQt.cpp`).
+
+- Only a text field with the focus has an input method. Elsewhere every key is
+  the page's, dead keys too.
+- A key that the input method passes on reaches the page as `keydown`,
+  `keypress` and `keyup` as ever. While it composes, the page sees
+  composition events and `keydown` 229, or for a dead key that shows nothing
+  yet only its `keyup`, as the engine sends them. On GNOME Summit's own
+  shortcuts without Ctrl, Alt or Super (Escape, the keys of AutoFill's list)
+  wait until the text is composed; Qt gives the input method each key first.
+- A password field is announced as one, and the text around the caret stays
+  here. A field that ever was a password field, and everything in a private or
+  Tor window, the address field included, is announced as private, so that the
+  input method does not learn it.
+- The engine gives the caret's place in its document, without the scrolling
+  and without the place of the frame around the field. Summit asks the page
+  for these while something is composed (`linux/common/CaretPlace.cpp`). How
+  far a frame of another site is scrolled stays unknown.
+- What is being composed when the focus goes to another page or window stays in
+  the field on GNOME; on KDE with IBus Qt drops it, as in every Qt program.
+- The engine does not say when a script moves the focus to another field while
+  something is composed. If the other field has another purpose (a password, an
+  address, a number), composing ends and the text stays as it is, so that a
+  password's letters do not go on in the field that was left. Between two
+  fields for plain text it goes on in the first until it is committed.
+- The Web Inspector has no input method: the engine gives none to its view.
+- With IBus on GNOME, GTK waits for the input method's answer to a key; one
+  that hangs holds up the window, as in every GTK program.
+
 ## Files and links dropped on a window (#734)
 
 `linux/common/Drops.cpp`, and `BrowserWindowDrops.cpp` in each shell. Dropped on the strip, the sidebar or a pinned tile they

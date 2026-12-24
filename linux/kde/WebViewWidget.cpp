@@ -217,7 +217,8 @@ WebViewWidget::~WebViewWidget()
 
 void WebViewWidget::setInputMethodContext(WPEInputMethodContext* context)
 {
-    g_set_object(&m_imContext, context);
+    if (g_set_object(&m_imContext, context) && QGuiApplication::focusObject() == this)
+        QGuiApplication::inputMethod()->update(Qt::ImQueryAll);
 }
 
 // ---------------------------------------------------------------- frames
@@ -884,20 +885,15 @@ void WebViewWidget::contextMenuEvent(QContextMenuEvent* event)
 
 void WebViewWidget::inputMethodEvent(QInputMethodEvent* event)
 {
-    int cursor = event->preeditString().size();
-    for (const auto& attribute : event->attributes()) {
-        if (attribute.type == QInputMethodEvent::Cursor)
-            cursor = attribute.start;
-    }
-    inputMethodCommit(m_imContext, event->commitString(), event->preeditString(), cursor);
+    summit::kde::inputMethodEvent(m_imContext, *event);
     event->accept();
 }
 
 QVariant WebViewWidget::inputMethodQuery(Qt::InputMethodQuery query) const
 {
-    if (query == Qt::ImEnabled)
-        return m_imContext != nullptr;
     QVariant value = summit::kde::inputMethodQuery(m_imContext, query);
+    if (query == Qt::ImEnabled)
+        return value.toBool();
     // The page's coordinates; the widget's are offset in Responsive Design Mode.
     if (query == Qt::ImCursorRectangle && value.isValid())
         value = value.toRect().translated(pageRect().topLeft());

@@ -2,6 +2,7 @@
 #include "WebViewWidget.h"
 
 #include "common/Browser.h"
+#include "common/CaretPlace.h"
 #include "common/FrameFence.h"
 #include "common/FrameStats.h"
 #include "common/Keymap.h"
@@ -85,6 +86,9 @@ struct _SummitWPEViewGtk {
     // view embeds as its accessible child.
     char* plugID;
     GObject* accessible; // SummitWPEViewAccessibleGtk
+    // The input method context the engine made with the view, before it had a
+    // widget, and keeps with it through every later one (weak).
+    SummitWPEIMContextGtk* imContext;
 };
 
 struct _SummitWPEViewAccessibleGtk {
@@ -120,6 +124,13 @@ struct _SummitWPEClipboardGtk {
 struct _SummitWPEIMContextGtk {
     WPEInputMethodContext parent;
     GtkIMContext* context;
+    bool focused; // a text field of the page has the focus, and the page too
+    bool composing; // it has text that is not committed yet
+    GdkRectangle caret; // as the engine says it (CaretPlace.h)
+    int caretOffsetX, caretOffsetY;
+    // The text around the caret, for input methods that ask (byte offsets).
+    char* surrounding;
+    guint surroundingLength, surroundingCursor, surroundingSelection;
 };
 
 struct _SummitWebViewWidget {
@@ -134,7 +145,7 @@ struct _SummitWebViewWidget {
     gulong afterPaintId;
     GdkFrameClock* frameClock;
     summit::desktop::frames::FrameFence fence;
-    GtkIMContext* imContext; // the view's input method (SummitWPEIMContextGtk's)
+    GdkEvent* keyEvent; // the key being given to the engine, which asks the input method first
     double lastX, lastY;
     bool pointerInside;
     // Responsive Design Mode (#155): the page's size (0: the widget's), and
@@ -617,13 +628,81 @@ static void imContextGtkPreeditStart(GtkIMContext*, SummitWPEIMContextGtk* conte
     g_signal_emit_by_name(context, "preedit-started");
 }
 
-static void imContextGtkPreeditChanged(GtkIMContext*, SummitWPEIMContextGtk* context)
+static SummitWebViewWidget* imContextGtkWidget(WPEInputMethodContext* wpeContext)
 {
+    auto* view = wpe_input_method_context_get_view(wpeContext);
+    return view && SUMMIT_IS_WPE_VIEW_GTK(view) ? SUMMIT_WPE_VIEW_GTK(view)->widget : nullptr;
+}
+
+// The engine calls focus_in when a text field gets the focus while the view
+// has it, and misses it when the view loses and gets the focus in the same
+// moment. It speaks of the caret and of keys for a text field with the focus
+// alone, so any of these says the same.
+static void imContextGtkInField(WPEInputMethodContext* wpeContext)
+{
+    auto* widget = imContextGtkWidget(wpeContext);
+    if (!SUMMIT_WPE_IM_CONTEXT_GTK(wpeContext)->focused && widget && gtk_widget_has_focus(GTK_WIDGET(widget)) && wpe_view_get_has_focus(widget->view))
+        WPE_INPUT_METHOD_CONTEXT_GET_CLASS(wpeContext)->focus_in(wpeContext);
+}
+
+static void imContextGtkPlaceCaret(SummitWPEIMContextGtk* context)
+{
+    auto* widget = imContextGtkWidget(WPE_INPUT_METHOD_CONTEXT(context));
+    if (!widget || !context->context)
+        return;
+    // The page's coordinates; the widget's are offset in Responsive Design
+    // Mode. Never outside the page.
+    GdkRectangle area = context->caret;
+    area.x = std::clamp(area.x + context->caretOffsetX, 0, std::max(wpe_view_get_width(widget->view) - area.width, 0)) + widget->pageX;
+    area.y = std::clamp(area.y + context->caretOffsetY, 0, std::max(wpe_view_get_height(widget->view) - area.height, 0)) + widget->pageY;
+    gtk_im_context_set_cursor_location(context->context, &area);
+}
+
+// Only while something is composed: nobody else needs the caret's place, and
+// plain typing costs nothing.
+static void imContextGtkAskCaret(SummitWPEIMContextGtk* context)
+{
+    auto* widget = imContextGtkWidget(WPE_INPUT_METHOD_CONTEXT(context));
+    summit::desktop::AskCaretOffset(widget ? widget->webView : nullptr, G_OBJECT(context), [](GObject* object, int x, int y) {
+        auto* context = SUMMIT_WPE_IM_CONTEXT_GTK(object);
+        if (context->caretOffsetX == x && context->caretOffsetY == y)
+            return;
+        context->caretOffsetX = x;
+        context->caretOffsetY = y;
+        imContextGtkPlaceCaret(context);
+    });
+}
+
+static void imContextGtkSetCursorArea(WPEInputMethodContext* wpeContext, int x, int y, int width, int height)
+{
+    auto* context = SUMMIT_WPE_IM_CONTEXT_GTK(wpeContext);
+    context->caret = { x, y, width, height };
+    imContextGtkInField(wpeContext);
+    imContextGtkPlaceCaret(context);
+    if (context->composing)
+        imContextGtkAskCaret(context);
+}
+
+static void imContextGtkPreeditChanged(GtkIMContext* gtkContext, SummitWPEIMContextGtk* context)
+{
+    g_autofree char* text = nullptr;
+    gtk_im_context_get_preedit_string(gtkContext, &text, nullptr, nullptr);
+    const bool composing = text && *text;
+    // Nothing was composed and nothing is: an input method says so late, after
+    // the text was given up.
+    if (!composing && !context->composing)
+        return;
+    if (composing != context->composing) {
+        context->composing = composing;
+        if (composing)
+            imContextGtkAskCaret(context);
+    }
     g_signal_emit_by_name(context, "preedit-changed");
 }
 
 static void imContextGtkPreeditEnd(GtkIMContext*, SummitWPEIMContextGtk* context)
 {
+    context->composing = false;
     g_signal_emit_by_name(context, "preedit-finished");
 }
 
@@ -668,41 +747,96 @@ static void imContextGtkGetPreeditString(WPEInputMethodContext* wpeContext, gcha
         g_free(preedit);
 }
 
-static gboolean imContextGtkFilterKeyEvent(WPEInputMethodContext*, WPEEvent*)
+static gboolean imContextGtkRetrieveSurrounding(GtkIMContext* gtkContext, SummitWPEIMContextGtk* context)
 {
-    // GTK's key controller ran the input method on the key already
-    // (gtk_event_controller_key_set_im_context): what reaches the page was
-    // not taken by it.
-    return FALSE;
+    if (!context->surrounding)
+        return FALSE;
+    gtk_im_context_set_surrounding_with_selection(gtkContext, context->surrounding, static_cast<int>(context->surroundingLength),
+        static_cast<int>(context->surroundingCursor), static_cast<int>(context->surroundingSelection));
+    return TRUE;
+}
+
+// The engine asks for each key while a text field has the focus, and only
+// then. A letter the input method merely passes on is a key of the page as
+// ever (the engine sees it from the "committed" that comes with it), so the
+// widget's key controller has no input method of its own: it would keep every
+// letter from the page's key handlers.
+static gboolean imContextGtkFilterKeyEvent(WPEInputMethodContext* wpeContext, WPEEvent*)
+{
+    imContextGtkInField(wpeContext);
+    auto* widget = imContextGtkWidget(wpeContext);
+    return widget && widget->keyEvent && gtk_im_context_filter_keypress(SUMMIT_WPE_IM_CONTEXT_GTK(wpeContext)->context, widget->keyEvent);
+}
+
+// A password: the input method gets no text around the caret.
+static bool imContextGtkSecret(WPEInputMethodContext* wpeContext)
+{
+    const auto purpose = wpe_input_method_context_get_input_purpose(wpeContext);
+    return purpose == WPE_INPUT_PURPOSE_PASSWORD || purpose == WPE_INPUT_PURPOSE_PIN
+        || (wpe_input_method_context_get_input_hints(wpeContext) & WPE_INPUT_HINT_PRIVATE);
+}
+
+static void imContextGtkContentType(SummitWPEIMContextGtk* context)
+{
+    static_assert(static_cast<int>(GTK_INPUT_PURPOSE_TERMINAL) == static_cast<int>(WPE_INPUT_PURPOSE_TERMINAL)
+        && static_cast<int>(GTK_INPUT_PURPOSE_PASSWORD) == static_cast<int>(WPE_INPUT_PURPOSE_PASSWORD)
+        && static_cast<int>(GTK_INPUT_HINT_INHIBIT_OSK) == static_cast<int>(WPE_INPUT_HINT_INHIBIT_OSK)
+        && static_cast<int>(GTK_INPUT_HINT_PRIVATE) == static_cast<int>(WPE_INPUT_HINT_PRIVATE), "WPE has GTK's values");
+    auto* wpeContext = WPE_INPUT_METHOD_CONTEXT(context);
+    const auto purpose = wpe_input_method_context_get_input_purpose(wpeContext);
+    int hints = wpe_input_method_context_get_input_hints(wpeContext);
+    // The input method is not to learn from what is typed in a private or Tor window.
+    auto* widget = imContextGtkWidget(wpeContext);
+    if (auto* webView = widget ? widget->webView : nullptr) {
+        if (auto* session = webkit_web_view_get_network_session(webView); session && webkit_network_session_is_ephemeral(session))
+            hints |= GTK_INPUT_HINT_PRIVATE;
+    }
+    if (!(hints & GTK_INPUT_HINT_SPELLCHECK))
+        hints |= GTK_INPUT_HINT_NO_SPELLCHECK;
+    g_object_set(context->context, "input-purpose", purpose == WPE_INPUT_PURPOSE_SEARCH ? GTK_INPUT_PURPOSE_FREE_FORM : static_cast<GtkInputPurpose>(purpose),
+        "input-hints", static_cast<GtkInputHints>(hints), nullptr);
+    if (imContextGtkSecret(wpeContext))
+        g_clear_pointer(&context->surrounding, g_free);
+}
+
+// The widget that shows the view now, or none.
+static void viewGtkConnectInputMethod(SummitWPEViewGtk* view)
+{
+    if (!view->imContext)
+        return;
+    gtk_im_context_set_client_widget(view->imContext->context, view->widget ? GTK_WIDGET(view->widget) : nullptr);
+    if (view->widget)
+        imContextGtkContentType(view->imContext);
 }
 
 static void imContextGtkFocusIn(WPEInputMethodContext* wpeContext)
 {
-    gtk_im_context_focus_in(SUMMIT_WPE_IM_CONTEXT_GTK(wpeContext)->context);
+    SUMMIT_WPE_IM_CONTEXT_GTK(wpeContext)->focused = true;
+    auto* context = SUMMIT_WPE_IM_CONTEXT_GTK(wpeContext)->context;
+    gtk_im_context_focus_in(context);
+    // GTK leaves the on-screen keyboard to the program; the desktop decides.
+    if (!(wpe_input_method_context_get_input_hints(wpeContext) & WPE_INPUT_HINT_INHIBIT_OSK))
+        gtk_im_context_activate_osk(context, nullptr);
     summit::desktop::Browser::shared().textFieldFocused();
 }
 
 static void imContextGtkFocusOut(WPEInputMethodContext* wpeContext)
 {
+    SUMMIT_WPE_IM_CONTEXT_GTK(wpeContext)->focused = false;
     gtk_im_context_focus_out(SUMMIT_WPE_IM_CONTEXT_GTK(wpeContext)->context);
-}
-
-static void imContextGtkSetCursorArea(WPEInputMethodContext* wpeContext, int x, int y, int width, int height)
-{
-    // The page's coordinates; the widget's are offset in Responsive Design Mode.
-    if (auto* view = wpe_input_method_context_get_view(wpeContext); view && SUMMIT_IS_WPE_VIEW_GTK(view)) {
-        if (auto* widget = SUMMIT_WPE_VIEW_GTK(view)->widget) {
-            x += widget->pageX;
-            y += widget->pageY;
-        }
-    }
-    GdkRectangle area { x, y, width, height };
-    gtk_im_context_set_cursor_location(SUMMIT_WPE_IM_CONTEXT_GTK(wpeContext)->context, &area);
 }
 
 static void imContextGtkSetSurrounding(WPEInputMethodContext* wpeContext, const char* text, guint length, guint cursorIndex, guint selectionIndex)
 {
-    gtk_im_context_set_surrounding_with_selection(SUMMIT_WPE_IM_CONTEXT_GTK(wpeContext)->context, text, length, cursorIndex, selectionIndex);
+    if (imContextGtkSecret(wpeContext))
+        return;
+    auto* context = SUMMIT_WPE_IM_CONTEXT_GTK(wpeContext);
+    g_free(context->surrounding);
+    context->surrounding = g_strndup(text, length);
+    context->surroundingLength = length;
+    context->surroundingCursor = cursorIndex;
+    context->surroundingSelection = selectionIndex;
+    imContextGtkRetrieveSurrounding(context->context, context);
 }
 
 static void imContextGtkReset(WPEInputMethodContext* wpeContext)
@@ -715,8 +849,10 @@ static void imContextGtkDispose(GObject* object)
     auto* context = SUMMIT_WPE_IM_CONTEXT_GTK(object);
     if (context->context) {
         g_signal_handlers_disconnect_by_data(context->context, context);
+        gtk_im_context_set_client_widget(context->context, nullptr);
         g_clear_object(&context->context);
     }
+    g_clear_pointer(&context->surrounding, g_free);
     G_OBJECT_CLASS(summit_wpe_im_context_gtk_parent_class)->dispose(object);
 }
 
@@ -741,23 +877,35 @@ static void summit_wpe_im_context_gtk_init(SummitWPEIMContextGtk* context)
     g_signal_connect(context->context, "preedit-changed", G_CALLBACK(imContextGtkPreeditChanged), context);
     g_signal_connect(context->context, "preedit-end", G_CALLBACK(imContextGtkPreeditEnd), context);
     g_signal_connect(context->context, "delete-surrounding", G_CALLBACK(imContextGtkDeleteSurrounding), context);
+    g_signal_connect(context->context, "retrieve-surrounding", G_CALLBACK(imContextGtkRetrieveSurrounding), context);
+    g_signal_connect(context, "notify::input-purpose", G_CALLBACK(+[](SummitWPEIMContextGtk* self, GParamSpec*, gpointer) {
+        // Another purpose is another field, and a script moved the focus: the
+        // engine says nothing else. Composing ends here; it would go on in the
+        // field that was left, with a password's letters. The engine must not
+        // change or end the text there, which would bring the focus back to
+        // it, so it only forgets the text ("preedit-started"), and the text
+        // stays.
+        if (self->focused) {
+            g_signal_handlers_block_matched(self->context, G_SIGNAL_MATCH_DATA, 0, 0, nullptr, nullptr, self);
+            gtk_im_context_reset(self->context);
+            g_signal_handlers_unblock_matched(self->context, G_SIGNAL_MATCH_DATA, 0, 0, nullptr, nullptr, self);
+            if (self->composing) {
+                self->composing = false;
+                g_signal_emit_by_name(self, "preedit-started");
+            }
+        }
+        imContextGtkContentType(self);
+    }), nullptr);
+    g_signal_connect(context, "notify::input-hints", G_CALLBACK(+[](SummitWPEIMContextGtk* self, GParamSpec*, gpointer) { imContextGtkContentType(self); }), nullptr);
 }
 
 static WPEInputMethodContext* displayGtkCreateInputMethodContext(WPEDisplay*, WPEView* view)
 {
     auto* context = SUMMIT_WPE_IM_CONTEXT_GTK(g_object_new(SUMMIT_TYPE_WPE_IM_CONTEXT_GTK, "view", view, nullptr));
-    if (auto* widget = SUMMIT_WPE_VIEW_GTK(view)->widget) {
-        widget->imContext = context->context;
-        gtk_im_context_set_client_widget(context->context, GTK_WIDGET(widget));
-        for (auto* controllers = gtk_widget_observe_controllers(GTK_WIDGET(widget)); controllers; controllers = nullptr) {
-            for (guint i = 0; i < g_list_model_get_n_items(controllers); ++i) {
-                auto* controller = GTK_EVENT_CONTROLLER(g_list_model_get_item(controllers, i));
-                if (GTK_IS_EVENT_CONTROLLER_KEY(controller))
-                    gtk_event_controller_key_set_im_context(GTK_EVENT_CONTROLLER_KEY(controller), context->context);
-                g_object_unref(controller);
-            }
-            g_object_unref(controllers);
-        }
+    if (SUMMIT_IS_WPE_VIEW_GTK(view)) {
+        auto* gtkView = SUMMIT_WPE_VIEW_GTK(view);
+        g_set_weak_pointer(&gtkView->imContext, context);
+        viewGtkConnectInputMethod(gtkView);
     }
     return WPE_INPUT_METHOD_CONTEXT(context);
 }
@@ -1039,6 +1187,7 @@ static void viewGtkDispose(GObject* object)
     auto* view = SUMMIT_WPE_VIEW_GTK(object);
     summit::desktop::frames::Forget(WPE_VIEW(object));
     g_clear_object(&view->lastFrame);
+    g_clear_weak_pointer(&view->imContext);
     if (view->accessible) {
         SUMMIT_WPE_VIEW_ACCESSIBLE_GTK(view->accessible)->view = nullptr;
         g_clear_object(&view->accessible);
@@ -1583,6 +1732,25 @@ static gboolean widgetLegacyEvent(GtkEventControllerLegacy* controller, GdkEvent
     (void)controller;
 }
 
+static void sendKeyEvent(SummitWebViewWidget* widget, WPEEventType type, GdkEvent* event, guint keyval, guint keycode, GdkModifierType state)
+{
+    // The engine asks the input method while it takes the key.
+    g_object_ref(widget);
+    widget->keyEvent = event;
+    sendEvent(widget, wpe_event_keyboard_new(type, widget->view, WPE_INPUT_SOURCE_KEYBOARD, event ? gdk_event_get_time(event) : GDK_CURRENT_TIME,
+        wpeModifiers(state), keycode, keyval));
+    widget->keyEvent = nullptr;
+    g_object_unref(widget);
+}
+
+gboolean summit_web_view_widget_is_composing(SummitWebViewWidget* widget)
+{
+    if (!widget->view || !SUMMIT_IS_WPE_VIEW_GTK(widget->view))
+        return FALSE;
+    auto* context = SUMMIT_WPE_VIEW_GTK(widget->view)->imContext;
+    return context && context->composing;
+}
+
 static gboolean widgetKeyPressed(GtkEventControllerKey* controller, guint keyval, guint keycode, GdkModifierType state, SummitWebViewWidget* widget)
 {
     if (!widget->view)
@@ -1606,8 +1774,7 @@ static gboolean widgetKeyPressed(GtkEventControllerKey* controller, guint keyval
         return TRUE;
     }
     GdkEvent* event = gtk_event_controller_get_current_event(GTK_EVENT_CONTROLLER(controller));
-    guint32 time = event ? gdk_event_get_time(event) : GDK_CURRENT_TIME;
-    sendEvent(widget, wpe_event_keyboard_new(WPE_EVENT_KEYBOARD_KEY_DOWN, widget->view, WPE_INPUT_SOURCE_KEYBOARD, time, wpeModifiers(state), keycode, keyval));
+    sendKeyEvent(widget, WPE_EVENT_KEYBOARD_KEY_DOWN, event, keyval, keycode, state);
     return TRUE;
 }
 
@@ -1616,8 +1783,7 @@ static void widgetKeyReleased(GtkEventControllerKey* controller, guint keyval, g
     if (!widget->view)
         return;
     GdkEvent* event = gtk_event_controller_get_current_event(GTK_EVENT_CONTROLLER(controller));
-    guint32 time = event ? gdk_event_get_time(event) : GDK_CURRENT_TIME;
-    sendEvent(widget, wpe_event_keyboard_new(WPE_EVENT_KEYBOARD_KEY_UP, widget->view, WPE_INPUT_SOURCE_KEYBOARD, time, wpeModifiers(state), keycode, keyval));
+    sendKeyEvent(widget, WPE_EVENT_KEYBOARD_KEY_UP, event, keyval, keycode, state);
 }
 
 static void widgetFocusEnter(GtkEventControllerFocus*, SummitWebViewWidget* widget)
@@ -1802,8 +1968,10 @@ static void widgetDispose(GObject* object)
     while (auto* child = gtk_widget_get_first_child(GTK_WIDGET(widget)))
         gtk_widget_unparent(child);
     if (widget->view) {
-        if (widgetOwnsView(widget))
+        if (widgetOwnsView(widget)) {
             SUMMIT_WPE_VIEW_GTK(widget->view)->widget = nullptr;
+            viewGtkConnectInputMethod(SUMMIT_WPE_VIEW_GTK(widget->view));
+        }
         if (widget->holdsView)
             g_object_unref(widget->view);
         widget->view = nullptr;
@@ -1981,7 +2149,7 @@ GtkWidget* summit_web_view_widget_new(WebKitWebView* webView)
         view->widget = widget;
         if (view->plugID)
             summitWebViewWidgetSetPageAccessible(widget, view->plugID);
-        // An input method context made before the widget existed.
+        viewGtkConnectInputMethod(view);
     } else {
         g_warning("Summit: the web view was not created on the GTK display");
         widget->view = nullptr;
@@ -1998,6 +2166,7 @@ GtkWidget* summit_web_view_widget_new_for_view(WPEView* wpeView)
     auto* view = SUMMIT_WPE_VIEW_GTK(wpeView);
     g_clear_object(&view->lastFrame);
     view->widget = widget;
+    viewGtkConnectInputMethod(view);
     if (view->plugID)
         summitWebViewWidgetSetPageAccessible(widget, view->plugID);
     if (auto* toplevel = wpe_view_get_toplevel(wpeView); toplevel && SUMMIT_IS_WPE_TOPLEVEL_GTK(toplevel))

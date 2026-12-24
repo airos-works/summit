@@ -30,6 +30,9 @@ GtkWidget* summit_web_view_widget_new(WebKitWebView* web_view);
 GtkWidget* summit_web_view_widget_new_for_view(WPEView* view);
 // The widget's web view (null for one made from a view).
 WebKitWebView* summit_web_view_widget_get_web_view(SummitWebViewWidget* widget);
+// Whether an input method (a dead key too) has begun a text in the page that
+// is not committed yet: the next keys are its own.
+gboolean summit_web_view_widget_is_composing(SummitWebViewWidget* widget);
 // Where the pointer was last over the widget (for menus the page opens).
 void summit_web_view_widget_get_pointer(SummitWebViewWidget* widget, double* x, double* y);
 // Whether frames may go to the compositor as a subsurface (on by default).

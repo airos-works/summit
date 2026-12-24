@@ -6,10 +6,13 @@
 #include "PageAccessible.h"
 #include "WebViewWidget.h"
 #include "common/Browser.h"
+#include "common/CaretPlace.h"
 #include "common/FrameStats.h"
 
 #include <QClipboard>
 #include <QGuiApplication>
+#include <QInputMethod>
+#include <QInputMethodEvent>
 #include <QMimeData>
 #include <QOpenGLContext>
 #include <QPointer>
@@ -20,7 +23,9 @@
 #include <epoxy/egl.h>
 #include <gio/gio.h>
 
+#include <algorithm>
 #include <cstring>
+#include <utility>
 #include <vector>
 
 #ifndef EGL_DRM_RENDER_NODE_FILE_EXT
@@ -95,6 +100,9 @@ struct _SummitWPEViewQt {
     // The page's accessibility tree (PageAccessible.h): "bus name:path".
     char* pageRoot;
     SummitWPEViewAccessibleQt* accessible;
+    // The input method context the engine made with the view, before it had a
+    // widget, and keeps with it through every later one (weak).
+    WPEInputMethodContext* imContext;
 };
 
 struct _SummitWPEViewAccessibleQt {
@@ -119,9 +127,13 @@ struct _SummitWPEClipboardQt {
 
 struct _SummitWPEIMContextQt {
     WPEInputMethodContext parent;
+    bool focused; // a text field of the page has the focus, and the page too
     char* preedit;
     int cursor;
-    QRect* cursorArea;
+    std::vector<std::pair<int, int>>* underlines; // of preedit: start and end
+    bool dropping; // what Qt's input method says now is not for the engine
+    QRect* cursorArea; // as the engine says it (CaretPlace.h)
+    int caretOffsetX, caretOffsetY;
     char* surrounding;
     int surroundingCursor;
     int surroundingAnchor;
@@ -348,6 +360,10 @@ static void summit_wpe_display_qt_init(SummitWPEDisplayQt* display)
     display->eglDisplay = EGL_NO_DISPLAY;
 }
 
+static void imContextQtAskCaret(WPEInputMethodContext*);
+
+static void imContextQtAskCaret(WPEInputMethodContext*);
+
 namespace summit::kde {
 
 WPEDisplay* wpeDisplayQt()
@@ -372,7 +388,11 @@ void attachWidget(WPEView* view, WebViewWidget* widget)
     auto* qt = SUMMIT_WPE_VIEW_QT(view);
     if (qt->pageRoot && qt->widget && qt->widget != widget)
         setPageAccessible(qt->widget, {});
+    if (qt->widget && qt->widget != widget)
+        qt->widget->setInputMethodContext(nullptr);
     qt->widget = widget;
+    if (widget)
+        widget->setInputMethodContext(qt->imContext);
     if (qt->pageRoot && widget)
         setPageAccessible(widget, QString::fromUtf8(qt->pageRoot));
 }
@@ -396,25 +416,89 @@ void bindToplevel(WPEView* view, QWidget* window)
         SUMMIT_WPE_TOPLEVEL_QT(toplevel)->watcher->bind(window);
 }
 
-void inputMethodCommit(WPEInputMethodContext* context, const QString& commit, const QString& preedit, int cursor)
+// A password: the input method gets no text around the caret.
+static bool inputMethodSecret(WPEInputMethodContext* context)
+{
+    const auto purpose = wpe_input_method_context_get_input_purpose(context);
+    return purpose == WPE_INPUT_PURPOSE_PASSWORD || purpose == WPE_INPUT_PURPOSE_PIN
+        || (wpe_input_method_context_get_input_hints(context) & WPE_INPUT_HINT_PRIVATE);
+}
+
+static Qt::InputMethodHints inputMethodHints(WPEInputMethodContext* context)
+{
+    Qt::InputMethodHints hints;
+    switch (wpe_input_method_context_get_input_purpose(context)) {
+    case WPE_INPUT_PURPOSE_DIGITS:
+        hints |= Qt::ImhDigitsOnly;
+        break;
+    case WPE_INPUT_PURPOSE_NUMBER:
+        hints |= Qt::ImhPreferNumbers;
+        break;
+    case WPE_INPUT_PURPOSE_PHONE:
+        hints |= Qt::ImhDialableCharactersOnly;
+        break;
+    case WPE_INPUT_PURPOSE_URL:
+    case WPE_INPUT_PURPOSE_EMAIL:
+        hints |= Qt::ImhNoAutoUppercase;
+        break;
+    case WPE_INPUT_PURPOSE_PASSWORD:
+    case WPE_INPUT_PURPOSE_PIN:
+        hints |= Qt::ImhHiddenText | Qt::ImhNoAutoUppercase;
+        break;
+    default:
+        break;
+    }
+    bool learn = !inputMethodSecret(context);
+    // The input method is not to learn from what is typed in a private or Tor window.
+    auto* widget = attachedWidget(wpe_input_method_context_get_view(context));
+    if (auto* webView = widget ? widget->webView() : nullptr) {
+        if (auto* session = webkit_web_view_get_network_session(webView); session && webkit_network_session_is_ephemeral(session))
+            learn = false;
+    }
+    if (!learn)
+        hints |= Qt::ImhSensitiveData | Qt::ImhNoPredictiveText;
+    return hints;
+}
+
+void inputMethodEvent(WPEInputMethodContext* context, const QInputMethodEvent& event)
 {
     if (!context || !SUMMIT_IS_WPE_IM_CONTEXT_QT(context))
         return;
     auto* qt = SUMMIT_WPE_IM_CONTEXT_QT(context);
-    bool hadPreedit = qt->preedit && *qt->preedit;
-    if (!commit.isEmpty()) {
-        QByteArray text = commit.toUtf8();
+    if (qt->dropping)
+        return;
+    g_object_ref(context);
+    if (event.replacementLength() > 0)
+        g_signal_emit_by_name(context, "delete-surrounding", event.replacementStart(), static_cast<guint>(event.replacementLength()));
+    const bool hadPreedit = qt->preedit && *qt->preedit;
+    const QString preedit = event.preeditString();
+    if (!event.commitString().isEmpty()) {
+        const QByteArray text = event.commitString().toUtf8();
         g_signal_emit_by_name(context, "committed", text.constData());
     }
     g_free(qt->preedit);
     qt->preedit = g_strdup(preedit.toUtf8().constData());
-    qt->cursor = cursor;
-    if (!hadPreedit && !preedit.isEmpty())
+    qt->cursor = preedit.size();
+    qt->underlines->clear();
+    for (const auto& attribute : event.attributes()) {
+        if (attribute.type == QInputMethodEvent::Cursor)
+            qt->cursor = std::clamp<int>(attribute.start, 0, preedit.size());
+        else if (attribute.type == QInputMethodEvent::TextFormat && attribute.length > 0) {
+            const int start = std::clamp<int>(attribute.start, 0, preedit.size());
+            const int end = std::clamp<int>(attribute.start + attribute.length, start, preedit.size());
+            if (end > start)
+                qt->underlines->emplace_back(start, end);
+        }
+    }
+    if (!hadPreedit && !preedit.isEmpty()) {
+        imContextQtAskCaret(context);
         g_signal_emit_by_name(context, "preedit-started");
+    }
     if (hadPreedit || !preedit.isEmpty())
         g_signal_emit_by_name(context, "preedit-changed");
     if (hadPreedit && preedit.isEmpty())
         g_signal_emit_by_name(context, "preedit-finished");
+    g_object_unref(context);
 }
 
 QVariant inputMethodQuery(WPEInputMethodContext* context, Qt::InputMethodQuery query)
@@ -422,15 +506,34 @@ QVariant inputMethodQuery(WPEInputMethodContext* context, Qt::InputMethodQuery q
     if (!context || !SUMMIT_IS_WPE_IM_CONTEXT_QT(context))
         return {};
     auto* qt = SUMMIT_WPE_IM_CONTEXT_QT(context);
+    const auto before = [qt](int bytes) { return QString::fromUtf8(qt->surrounding ? qt->surrounding : "", qt->surrounding ? bytes : 0); };
     switch (query) {
+    case Qt::ImEnabled:
+        // Outside a text field the keys are the page's alone.
+        return qt->focused;
+    case Qt::ImHints:
+        return static_cast<int>(inputMethodHints(context));
     case Qt::ImCursorRectangle:
-        return qt->cursorArea ? QVariant(*qt->cursorArea) : QVariant();
+        if (!qt->cursorArea)
+            return {};
+        else {
+            // Never outside the page.
+            auto* view = wpe_input_method_context_get_view(context);
+            QRect area = *qt->cursorArea;
+            area.moveTo(std::clamp(area.x() + qt->caretOffsetX, 0, std::max(wpe_view_get_width(view) - area.width(), 0)),
+                std::clamp(area.y() + qt->caretOffsetY, 0, std::max(wpe_view_get_height(view) - area.height(), 0)));
+            return area;
+        }
     case Qt::ImSurroundingText:
         return QString::fromUtf8(qt->surrounding ? qt->surrounding : "");
     case Qt::ImCursorPosition:
-        return QString::fromUtf8(qt->surrounding ? qt->surrounding : "").left(qt->surroundingCursor).size();
+        return before(qt->surroundingCursor).size();
     case Qt::ImAnchorPosition:
-        return QString::fromUtf8(qt->surrounding ? qt->surrounding : "").left(qt->surroundingAnchor).size();
+        return before(qt->surroundingAnchor).size();
+    case Qt::ImCurrentSelection: {
+        const int cursor = before(qt->surroundingCursor).size(), anchor = before(qt->surroundingAnchor).size();
+        return QString::fromUtf8(qt->surrounding ? qt->surrounding : "").mid(std::min(cursor, anchor), std::abs(cursor - anchor));
+    }
     default:
         return {};
     }
@@ -467,6 +570,7 @@ static void summit_wpe_view_qt_class_init(SummitWPEViewQtClass* klass)
             view->accessible->view = nullptr;
         g_clear_object(&view->accessible);
         g_clear_pointer(&view->pageRoot, g_free);
+        g_clear_weak_pointer(&view->imContext);
         G_OBJECT_CLASS(summit_wpe_view_qt_parent_class)->dispose(object);
     };
     auto* viewClass = WPE_VIEW_CLASS(klass);
@@ -711,6 +815,60 @@ static WPEClipboard* displayQtGetClipboard(WPEDisplay* wpeDisplay)
 
 // ---------------------------------------------------------------- input methods
 
+// Qt has one input method for the whole program: a page speaks for it only
+// while its own widget has the focus (another tile, or a page that loses the
+// focus late, must not end what is being typed elsewhere).
+static bool imContextQtHasFocus(WPEInputMethodContext* context)
+{
+    auto* widget = summit::kde::attachedWidget(wpe_input_method_context_get_view(context));
+    return widget && QGuiApplication::focusObject() == widget;
+}
+
+static void imContextQtUpdate(WPEInputMethodContext* context, Qt::InputMethodQueries queries)
+{
+    if (imContextQtHasFocus(context))
+        QGuiApplication::inputMethod()->update(queries);
+}
+
+// The widget begins or ends to take an input method. Told to Qt as a widget
+// that takes the focus anew: update(ImEnabled) alone does not reach IBus's
+// plugin, which then gets the keys without a focus and composes nothing.
+static void imContextQtFocusChanged(WPEInputMethodContext* context)
+{
+    if (!imContextQtHasFocus(context))
+        return;
+    if (auto* window = QGuiApplication::focusWindow())
+        Q_EMIT window->focusObjectChanged(QGuiApplication::focusObject());
+    QGuiApplication::inputMethod()->update(Qt::ImQueryAll);
+}
+
+// The engine calls focus_in when a text field gets the focus while the view
+// has it, and misses it when the view loses and gets the focus in the same
+// moment, as a tile does that is clicked. It speaks of the caret and of keys
+// for a text field with the focus alone, so any of these says the same.
+static void imContextQtInField(WPEInputMethodContext* wpeContext)
+{
+    auto* context = SUMMIT_WPE_IM_CONTEXT_QT(wpeContext);
+    if (context->focused || !imContextQtHasFocus(wpeContext) || !wpe_view_get_has_focus(wpe_input_method_context_get_view(wpeContext)))
+        return;
+    WPE_INPUT_METHOD_CONTEXT_GET_CLASS(wpeContext)->focus_in(wpeContext);
+}
+
+// Only while something is composed: nobody else needs the caret's place, and
+// plain typing costs nothing.
+static void imContextQtAskCaret(WPEInputMethodContext* wpeContext)
+{
+    auto* widget = summit::kde::attachedWidget(wpe_input_method_context_get_view(wpeContext));
+    summit::desktop::AskCaretOffset(widget ? widget->webView() : nullptr, G_OBJECT(wpeContext), [](GObject* object, int x, int y) {
+        auto* context = SUMMIT_WPE_IM_CONTEXT_QT(object);
+        if (context->caretOffsetX == x && context->caretOffsetY == y)
+            return;
+        context->caretOffsetX = x;
+        context->caretOffsetY = y;
+        imContextQtUpdate(WPE_INPUT_METHOD_CONTEXT(context), Qt::ImCursorRectangle);
+    });
+}
+
 static void summit_wpe_im_context_qt_class_init(SummitWPEIMContextQtClass* klass)
 {
     G_OBJECT_CLASS(klass)->finalize = [](GObject* object) {
@@ -718,6 +876,7 @@ static void summit_wpe_im_context_qt_class_init(SummitWPEIMContextQtClass* klass
         g_free(context->preedit);
         g_free(context->surrounding);
         delete context->cursorArea;
+        delete context->underlines;
         G_OBJECT_CLASS(summit_wpe_im_context_qt_parent_class)->finalize(object);
     };
     auto* contextClass = WPE_INPUT_METHOD_CONTEXT_CLASS(klass);
@@ -727,42 +886,100 @@ static void summit_wpe_im_context_qt_class_init(SummitWPEIMContextQtClass* klass
             *text = g_strdup(context->preedit ? context->preedit : "");
         if (underlines) {
             *underlines = nullptr;
-            if (context->preedit && *context->preedit)
+            for (const auto& [start, end] : *context->underlines)
+                *underlines = g_list_append(*underlines, wpe_input_method_underline_new(start, end));
+            if (!*underlines && context->preedit && *context->preedit)
                 *underlines = g_list_append(nullptr, wpe_input_method_underline_new(0, g_utf8_strlen(context->preedit, -1)));
         }
         if (cursorOffset)
             *cursorOffset = context->cursor;
     };
     // Qt runs the input method before the widget sees a key (inputMethodEvent).
-    contextClass->filter_key_event = [](WPEInputMethodContext*, WPEEvent*) -> gboolean { return FALSE; };
-    contextClass->focus_in = [](WPEInputMethodContext*) {
-        QGuiApplication::inputMethod()->update(Qt::ImQueryAll);
+    contextClass->filter_key_event = [](WPEInputMethodContext* wpeContext, WPEEvent*) -> gboolean {
+        imContextQtInField(wpeContext);
+        return FALSE;
+    };
+    contextClass->focus_in = [](WPEInputMethodContext* wpeContext) {
+        SUMMIT_WPE_IM_CONTEXT_QT(wpeContext)->focused = true;
+        imContextQtFocusChanged(wpeContext);
         summit::desktop::Browser::shared().textFieldFocused();
     };
-    contextClass->focus_out = [](WPEInputMethodContext*) { QGuiApplication::inputMethod()->commit(); };
+    contextClass->focus_out = [](WPEInputMethodContext* wpeContext) {
+        auto* context = SUMMIT_WPE_IM_CONTEXT_QT(wpeContext);
+        if (imContextQtHasFocus(wpeContext))
+            QGuiApplication::inputMethod()->commit();
+        context->focused = false;
+        g_clear_pointer(&context->preedit, g_free);
+        context->underlines->clear();
+        imContextQtFocusChanged(wpeContext);
+    };
     contextClass->set_cursor_area = [](WPEInputMethodContext* wpeContext, int x, int y, int width, int height) {
         auto* context = SUMMIT_WPE_IM_CONTEXT_QT(wpeContext);
         delete context->cursorArea;
         context->cursorArea = new QRect(x, y, width, height);
-        QGuiApplication::inputMethod()->update(Qt::ImCursorRectangle);
+        imContextQtInField(wpeContext);
+        imContextQtUpdate(wpeContext, Qt::ImCursorRectangle);
+        if (context->preedit && *context->preedit)
+            imContextQtAskCaret(wpeContext);
     };
     contextClass->set_surrounding = [](WPEInputMethodContext* wpeContext, const char* text, guint length, guint cursor, guint anchor) {
         auto* context = SUMMIT_WPE_IM_CONTEXT_QT(wpeContext);
+        imContextQtInField(wpeContext);
+        if (summit::kde::inputMethodSecret(wpeContext))
+            return;
         g_free(context->surrounding);
         context->surrounding = g_strndup(text, length);
         context->surroundingCursor = cursor;
         context->surroundingAnchor = anchor;
-        QGuiApplication::inputMethod()->update(Qt::ImSurroundingText | Qt::ImCursorPosition | Qt::ImAnchorPosition);
+        imContextQtUpdate(wpeContext, Qt::ImSurroundingText | Qt::ImCursorPosition | Qt::ImAnchorPosition | Qt::ImCurrentSelection);
     };
-    contextClass->reset = [](WPEInputMethodContext*) { QGuiApplication::inputMethod()->reset(); };
+    contextClass->reset = [](WPEInputMethodContext* wpeContext) {
+        if (imContextQtHasFocus(wpeContext))
+            QGuiApplication::inputMethod()->reset();
+    };
 }
 
-static void summit_wpe_im_context_qt_init(SummitWPEIMContextQt*) { }
+static void imContextQtContentType(WPEInputMethodContext* wpeContext, GParamSpec* property, gpointer)
+{
+    auto* context = SUMMIT_WPE_IM_CONTEXT_QT(wpeContext);
+    if (summit::kde::inputMethodSecret(wpeContext))
+        g_clear_pointer(&context->surrounding, g_free);
+    if (!context->focused || !imContextQtHasFocus(wpeContext))
+        return;
+    // Another purpose is another field, and a script moved the focus: the
+    // engine says nothing else. Composing ends here; it would go on in the
+    // field that was left, with a password's letters. The engine must not
+    // change or end the text there, which would bring the focus back to it, so
+    // it only forgets the text ("preedit-started"), and the text stays. IBus's
+    // plugin reads the hints of a new focus only.
+    if (!std::strcmp(property->name, "input-purpose")) {
+        const bool composing = context->preedit && *context->preedit;
+        context->dropping = true;
+        QGuiApplication::inputMethod()->reset();
+        context->dropping = false;
+        g_clear_pointer(&context->preedit, g_free);
+        context->underlines->clear();
+        if (composing)
+            g_signal_emit_by_name(context, "preedit-started");
+    }
+    imContextQtFocusChanged(wpeContext);
+}
+
+static void summit_wpe_im_context_qt_init(SummitWPEIMContextQt* context)
+{
+    context->underlines = new std::vector<std::pair<int, int>>;
+    g_signal_connect(context, "notify::input-purpose", G_CALLBACK(imContextQtContentType), nullptr);
+    g_signal_connect(context, "notify::input-hints", G_CALLBACK(imContextQtContentType), nullptr);
+}
 
 static WPEInputMethodContext* displayQtCreateInputMethodContext(WPEDisplay*, WPEView* view)
 {
     auto* context = WPE_INPUT_METHOD_CONTEXT(g_object_new(SUMMIT_TYPE_WPE_IM_CONTEXT_QT, "view", view, nullptr));
-    if (auto* widget = SUMMIT_WPE_VIEW_QT(view)->widget)
-        widget->setInputMethodContext(context);
+    if (SUMMIT_IS_WPE_VIEW_QT(view)) {
+        auto* qt = SUMMIT_WPE_VIEW_QT(view);
+        g_set_weak_pointer(&qt->imContext, context);
+        if (qt->widget)
+            qt->widget->setInputMethodContext(context);
+    }
     return context;
 }

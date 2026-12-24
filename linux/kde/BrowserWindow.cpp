@@ -784,6 +784,9 @@ BrowserWindow::BrowserWindow(bool isPrivate, bool tor)
     m_address = field;
     m_remoteControl = field->robot;
     m_address->setPlaceholderText(QStringLiteral("Search or enter an address"));
+    // An input method is not to learn from a private window.
+    if (m_model->isPrivate())
+        m_address->setInputMethodHints(Qt::ImhSensitiveData | Qt::ImhNoPredictiveText | Qt::ImhNoAutoUppercase);
     m_address->setAccessibleName(QStringLiteral("Address and search"));
     m_address->setMinimumWidth(110);
     m_address->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);

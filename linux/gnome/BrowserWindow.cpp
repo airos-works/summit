@@ -658,6 +658,11 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     auto* keys = gtk_event_controller_key_new();
     gtk_event_controller_set_propagation_phase(keys, GTK_PHASE_CAPTURE);
     g_signal_connect(keys, "key-pressed", G_CALLBACK(+[](GtkEventControllerKey*, guint keyval, guint, GdkModifierType state, BrowserWindow* self) -> gboolean {
+        // While an input method composes in the page, every key is its own:
+        // Escape gives the text up, Up, Down and Enter choose in its list.
+        if (auto* focus = gtk_root_get_focus(GTK_ROOT(self->fWindow)); focus && SUMMIT_IS_WEB_VIEW_WIDGET(focus)
+            && !(state & (GDK_CONTROL_MASK | GDK_ALT_MASK | GDK_SUPER_MASK)) && summit_web_view_widget_is_composing(SUMMIT_WEB_VIEW_WIDGET(focus)))
+            return FALSE;
         // Slash is text in the address bar and in Preferences (including
         // storage URLs and passwords), and the page's own key: its text
         // fields need it.
@@ -796,6 +801,9 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     gtk_entry_set_placeholder_text(GTK_ENTRY(fAddress), "Search or enter an address");
     NameField(fAddress, "Address and search");
     gtk_entry_set_input_purpose(GTK_ENTRY(fAddress), GTK_INPUT_PURPOSE_URL);
+    // An input method is not to learn from a private window.
+    if (fModel->isPrivate())
+        gtk_entry_set_input_hints(GTK_ENTRY(fAddress), GTK_INPUT_HINT_PRIVATE);
     // The selected tab's container (#528), before the address as Firefox
     // shows it in the address bar.
     fContainerChip = gtk_label_new(nullptr);
