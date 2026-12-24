@@ -276,10 +276,13 @@ void Tab::connect()
         auto* added = std::ranges::max_element(window.tabs, {}, [](auto& item) { return item->id; })->get();
         if (added->id < last) return nullptr;
         added->asked = target;
+        added->sizeWaits = !behind;
         auto popup = added->page;
         WKRetain(popup);
         return popup;
     };
+    // window.open() with a size asks for it here; later ones are not heard.
+    ui.setWindowFrame = [](WKPageRef, WKRect frame, const void* info) { from(info).popUpSized(frame); };
     ui.getWindowFrame = [](WKPageRef, const void* info) {
         RECT rect {};
         GetWindowRect(from(info).window.hwnd, &rect);

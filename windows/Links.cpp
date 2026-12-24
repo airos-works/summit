@@ -171,6 +171,45 @@ void Application::moveToSmall(Tab& tab)
     to->blankTab = 0;
 }
 
+// The engine adds to the size of the page what getWindowFrame has more than
+// the page has.
+void Tab::popUpSized(WKRect frame)
+{
+    if (!std::exchange(sizeWaits, false) || window.app.profile.PopUpsAsTabs(true) || !child) return;
+    RECT outer {}, inner {};
+    GetWindowRect(window.hwnd, &outer);
+    GetClientRect(child, &inner);
+    const double scale = window.dpi / 96.;
+    const auto asked = [scale](double wanted, LONG whole, LONG page) { return std::abs(wanted - whole) < 1 ? 0 : int(wanted - whole + page / scale); };
+    const int width = asked(frame.size.width, outer.right - outer.left, inner.right), height = asked(frame.size.height, outer.bottom - outer.top, inner.bottom);
+    if (width <= 0 && height <= 0) return;
+    // Not inside the page's own message.
+    onMain([id = id, width, height] {
+        auto* tab = Application::shared ? summit::win::tabWithID(id) : nullptr;
+        if (!tab || !tab->window.canBeSmall()) return;
+        Application::shared->moveToSmall(*tab);
+        // Another object stands for it in its new window.
+        tab = summit::win::tabWithID(id);
+        if (tab && tab->window.compact) tab->window.askSize(width, height);
+    });
+}
+
+// Of the page, in CSS pixels; 0: as it is.
+void Window::askSize(int width, int height)
+{
+    RECT outer {}, page {};
+    GetWindowRect(hwnd, &outer);
+    if (!tab() || !tab()->child || !GetClientRect(tab()->child, &page)) return;
+    MONITORINFO monitor { sizeof(monitor) };
+    GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &monitor);
+    const auto& work = monitor.rcWork;
+    const auto size = [&](int wanted, int least, LONG now, LONG inside, LONG most) {
+        return std::min<LONG>(most, wanted > 0 ? now - inside + px(std::clamp(wanted, least, 4000)) : now);
+    };
+    const LONG w = size(width, 320, outer.right - outer.left, page.right, work.right - work.left), h = size(height, 240, outer.bottom - outer.top, page.bottom, work.bottom - work.top);
+    SetWindowPos(hwnd, nullptr, std::clamp(outer.left, work.left, work.right - w), std::clamp(outer.top, work.top, work.bottom - h), w, h, SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
 Window& Window::tabHome()
 {
     if (!compact || closing) return *this;

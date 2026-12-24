@@ -352,6 +352,13 @@ PreferencePage general(Application& app)
     rows.push_back(action("make-default-browser", L"Default browser", L"Open links from other apps in Summit.",
         { { L"Choose default browser…", [](int) { ShellExecuteW(owner(), L"open", L"ms-settings:defaultapps", nullptr, nullptr, SW_SHOW); } } }));
     linkRows(app, rows);
+    bool tabs = app.profile.PopUpsAsTabs(true);
+    auto popUps = toggle(app, "pop-ups-tabs", L"Open pop-up windows as tabs", tabs, L"Otherwise a window that a page opens with a size of its own is a small window. In Tor windows they are always tabs.");
+    popUps.toggle = [&app](bool on) {
+        app.profile.popUps = on ? "tabs" : "windows";
+        app.schedule();
+    };
+    rows.push_back(std::move(popUps));
     rows.push_back(toggle(app, "small-windows-above", L"Keep small windows above other windows", app.profile.smallWindowsAbove, L"For new ones. The pin in a small window’s bar does it for that window."));
     rows.push_back(heading(L"Downloads"));
     rows.push_back(downloadFolder(app));

@@ -283,6 +283,9 @@ struct Tab {
     // What a person asked this tab to load, until it arrives, for the
     // address field. The record is that of the page that is shown.
     std::string asked;
+    // A page opened it and may still say its size (Links.cpp).
+    bool sizeWaits = false;
+    void popUpSized(WKRect frame);
     // The address of the page that is shown.
     std::string arrivedURL() const;
     // Connection.cpp (#937). secure: the engine's word for the page that is
@@ -398,6 +401,7 @@ struct Window {
     // A small window above other programs' windows (#841; Links.cpp).
     bool above = false;
     void setAbove(bool);
+    void askSize(int width, int height); // of a small window's page
     const int64_t id = Tab::newID();
     HWND hwnd = nullptr, address = nullptr, find = nullptr, tip = nullptr;
     UINT dpi = 96;
