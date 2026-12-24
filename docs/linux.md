@@ -226,11 +226,37 @@ hardware where the machine can:
   again on the same EGL fence. GPU painting waited on an image atlas once for
   each tile drawn from it, so after 1024 descriptors the web process hung
   (MotionMark Images, #687). The engine now waits once per context.
-- **A start that crashes with NVIDIA's driver** (#755): the driver has a limited
-  number of channels for the whole card (about 400 on a Tesla P4 with the 580
-  driver), and each thread that draws takes three. When other programs or tabs
-  have used them up, Summit crashed in GTK or Qt, before its first window. A
-  crash in the first ten seconds, only with NVIDIA's driver, now starts Summit
+- **When NVIDIA's driver runs out of contexts** (#755): the driver has a
+  limited number of channels for the whole card (about 400 on a Tesla P4 with
+  the 580 driver) and gives three to every thread that draws. A page's process
+  takes six, so 60 to 70 pages with some other programs use them up. After
+  that it still makes contexts, without an error, and crashes at the first
+  larger drawing, fence or pixel buffer. So each process asks a new context
+  before it uses it (`GLContext::currentContextDrawsSummit()`: a 16-byte buffer
+  and one pixel, on NVIDIA's driver only). If the answer is no, the process
+  keeps what it has and makes no more contexts on the card:
+  - a page draws in software, with Mesa's `EGL_MESA_device_software`, when its
+    compositor got such a context, at the start or when it makes a new one;
+  - WebGL is refused (`webglcontextcreationerror`, or `webglcontextlost` when
+    the GPU process refuses it), video frames go through memory, and canvases
+    are painted on the CPU.
+
+  An open page changes to software only when it loses its context (below) and
+  gets no other one on the card. A playing video then gets new elements, and it
+  asks for the change itself when it is the video that gets no context. The
+  software renderer cannot read every picture in the card's memory. Such a
+  layer, a WebGL canvas or a paused video, is left out: Skia would drop the
+  whole frame. A WebGL canvas stays empty then, also when it draws again, the
+  page is not always told, and after a reload it is refused WebGL. A page stays
+  in software until its process ends. The log says "Summit GL: the graphics driver made a
+  context that does not draw" once for each process. Tests:
+  `SUMMIT_TEST_GL_BROKEN=N` treats a process's Nth context as such a one, on any
+  driver; `SUMMIT_TEST_GL_BROKEN_GPU_PROCESS=N` sets another N for the GPU
+  process.
+
+  A Summit that is *started* when nothing is left crashed in GTK or Qt, before
+  its first window. A crash in the first ten seconds, only with NVIDIA's
+  driver, now starts Summit
   once more, with the same command line (`linux/common/StartGuard.cpp`). That
   start first asks the driver for six contexts, in a process of its own. If they
   do not work, everything draws in software until Summit is started again; if
