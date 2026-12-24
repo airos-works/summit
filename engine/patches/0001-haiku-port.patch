@@ -140989,7 +140989,7 @@ index 445f08d97f887e47f3b95da068279574fc4a27da..8083bdebac42b2ca2247462908fc7a22
      return sanitizeFilename(filename);
  }
 diff --git a/Source/WebCore/platform/network/soup/SoupNetworkSession.cpp b/Source/WebCore/platform/network/soup/SoupNetworkSession.cpp
-index 8f49c13ae943b8aeacb0b5c0fb3c08060961097d..9f6152a63a01b86849afe22ee635f0b7caba22ce 100644
+index 8f49c13ae943b8aeacb0b5c0fb3c08060961097d..aebfea853c21b137bdb94186b9d748ffe1ca33c5 100644
 --- a/Source/WebCore/platform/network/soup/SoupNetworkSession.cpp
 +++ b/Source/WebCore/platform/network/soup/SoupNetworkSession.cpp
 @@ -38,12 +38,27 @@
@@ -141031,7 +141031,7 @@ index 8f49c13ae943b8aeacb0b5c0fb3c08060961097d..9f6152a63a01b86849afe22ee635f0b7
  
      if (!initialAcceptLanguages().isNull())
          setAcceptLanguages(initialAcceptLanguages());
-@@ -148,6 +167,518 @@ SoupNetworkSession::SoupNetworkSession(PAL::SessionID sessionID)
+@@ -148,6 +167,571 @@ SoupNetworkSession::SoupNetworkSession(PAL::SessionID sessionID)
      setupLogger();
  }
  
@@ -141184,8 +141184,10 @@ index 8f49c13ae943b8aeacb0b5c0fb3c08060961097d..9f6152a63a01b86849afe22ee635f0b7
 +    GRefPtr<SoupSession> session;
 +    String host;
 +    Vector<Function<void()>> waiting;
++    // Those requests' own cancellables.
++    Vector<GRefPtr<GCancellable>> waitingCancellables;
 +    SoupNetworkSession::BlockResolvedHost blockResolvedHost { nullptr };
-+    GRefPtr<GCancellable> cancellable;
++    GRefPtr<GCancellable> cancellable { adoptGRef(g_cancellable_new()) };
 +    GRefPtr<GIOStream> connection;
 +    bool connected { false };
 +    bool checking { false };
@@ -141272,7 +141274,47 @@ index 8f49c13ae943b8aeacb0b5c0fb3c08060961097d..9f6152a63a01b86849afe22ee635f0b7
 +        send();
 +}
 +
-+void SoupNetworkSession::sendWhenCertificateCheckedSummit(SoupSession* session, SoupMessage* message, BlockResolvedHost blockResolvedHost, Function<void()>&& send)
++// Whether libsoup may send this http:// message as https://: the session has an
++// HSTS policy for the host or for a domain above it (one that does not include
++// subdomains counts too; the message then only waits without need).
++static bool mayBecomeHTTPSSummit(SoupSession* session, SoupMessage* message, const char* host)
++{
++    auto* enforcer = soup_session_get_feature(session, SOUP_TYPE_HSTS_ENFORCER);
++    if (!enforcer || soup_message_is_feature_disabled(message, SOUP_TYPE_HSTS_ENFORCER))
++        return false;
++    for (const char* domain = host; domain && *domain; ) {
++        if (soup_hsts_enforcer_has_valid_policy(SOUP_HSTS_ENFORCER(enforcer), domain))
++            return true;
++        domain = strchr(domain, '.');
++        if (domain)
++            ++domain;
++    }
++    return false;
++}
++
++// A gate whose requests have all been given up: its preconnection may wait for
++// a server that never answers, and no new request is to wait for that. False
++// while it is wanted, or while its certificate is being checked.
++static bool dropAbandonedCertificateGateSummit(CertificateGateSummit& gate)
++{
++    if (!gate.session || gate.checking)
++        return false;
++    for (auto& cancellable : gate.waitingCancellables) {
++        if (!cancellable || !g_cancellable_is_cancelled(cancellable.get()))
++            return false;
++    }
++    Ref protectedGate = gate;
++    auto session = std::exchange(gate.session, nullptr);
++    certificateGatesSummit(session.get()).pending.remove(gate.host);
++    g_cancellable_cancel(gate.cancellable.get());
++    gate.waitingCancellables.clear();
++    // Sent, they end at once by their cancellables.
++    for (auto& send : std::exchange(gate.waiting, { }))
++        send();
++    return true;
++}
++
++void SoupNetworkSession::sendWhenCertificateCheckedSummit(SoupSession* session, SoupMessage* message, GCancellable* cancellable, BlockResolvedHost blockResolvedHost, Function<void()>&& send)
 +{
 +    GUri* uri = soup_message_get_uri(message);
 +    const char* hostName = uri ? g_uri_get_host(uri) : nullptr;
@@ -141288,12 +141330,23 @@ index 8f49c13ae943b8aeacb0b5c0fb3c08060961097d..9f6152a63a01b86849afe22ee635f0b7
 +        return;
 +    }
 +    // Requests to a host whose first connection is being opened wait for it,
-+    // http:// ones too (HSTS may make them https:// and use it).
-+    if (auto it = gates.pending.find(host); it != gates.pending.end()) {
-+        it->value->waiting.append(WTF::move(send));
++    // http:// ones too if HSTS may make them https:// (they could use it).
++    // Not the others: the http:// load after an https:// try that got no
++    // answer would wait for that same server (#971).
++    bool isHTTPS = !g_ascii_strcasecmp(g_uri_get_scheme(uri), "https");
++    if (!isHTTPS && !mayBecomeHTTPSSummit(session, message, hostName)) {
++        send();
 +        return;
 +    }
-+    if (g_ascii_strcasecmp(g_uri_get_scheme(uri), "https")) {
++    if (auto it = gates.pending.find(host); it != gates.pending.end()) {
++        Ref gate = it->value;
++        if (!dropAbandonedCertificateGateSummit(gate)) {
++            gate->waiting.append(WTF::move(send));
++            gate->waitingCancellables.append(cancellable);
++            return;
++        }
++    }
++    if (!isHTTPS) {
 +        send();
 +        return;
 +    }
@@ -141316,6 +141369,7 @@ index 8f49c13ae943b8aeacb0b5c0fb3c08060961097d..9f6152a63a01b86849afe22ee635f0b7
 +
 +    auto gate = CertificateGateSummit::create(session, host);
 +    gate->waiting.append(WTF::move(send));
++    gate->waitingCancellables.append(cancellable);
 +    gates.pending.add(host, gate.copyRef());
 +
 +    GRefPtr<SoupMessage> preconnect = adoptGRef(soup_message_new_from_uri(SOUP_METHOD_HEAD, uri));
@@ -141332,14 +141386,13 @@ index 8f49c13ae943b8aeacb0b5c0fb3c08060961097d..9f6152a63a01b86849afe22ee635f0b7
 +    // request checks the result against its own page's policy on release.
 +    if (blockResolvedHost) {
 +        gate->blockResolvedHost = blockResolvedHost;
-+        gate->cancellable = adoptGRef(g_cancellable_new());
 +        g_signal_connect(preconnect.get(), "network-event", G_CALLBACK(+[](SoupMessage*, GSocketClientEvent event, GIOStream*, CertificateGateSummit* gate) {
 +            if (event == G_SOCKET_CLIENT_RESOLVED && gate->session && gate->blockResolvedHost(gate->session.get(), gate->host))
 +                g_cancellable_cancel(gate->cancellable.get());
 +        }), gate.ptr());
 +    }
-+    auto* cancellable = gate->cancellable.get();
-+    soup_session_preconnect_async(session, preconnect.get(), RunLoopSourcePriority::AsyncIONetwork, cancellable, [](GObject* session, GAsyncResult* result, gpointer data) {
++    auto* gateCancellable = gate->cancellable.get();
++    soup_session_preconnect_async(session, preconnect.get(), RunLoopSourcePriority::AsyncIONetwork, gateCancellable, [](GObject* session, GAsyncResult* result, gpointer data) {
 +        Ref gate = adoptRef(*static_cast<CertificateGateSummit*>(data));
 +        // An error (no connection) is the requests' to report, on their own.
 +        soup_session_preconnect_finish(SOUP_SESSION(session), result, nullptr);
@@ -141535,7 +141588,7 @@ index 8f49c13ae943b8aeacb0b5c0fb3c08060961097d..9f6152a63a01b86849afe22ee635f0b7
 +{
 +}
 +
-+void SoupNetworkSession::sendWhenCertificateCheckedSummit(SoupSession*, SoupMessage*, BlockResolvedHost, Function<void()>&& send)
++void SoupNetworkSession::sendWhenCertificateCheckedSummit(SoupSession*, SoupMessage*, GCancellable*, BlockResolvedHost, Function<void()>&& send)
 +{
 +    send();
 +}
@@ -141550,7 +141603,7 @@ index 8f49c13ae943b8aeacb0b5c0fb3c08060961097d..9f6152a63a01b86849afe22ee635f0b7
  SoupNetworkSession::~SoupNetworkSession()
  {
      soup_session_abort(m_soupSession.get());
-@@ -332,11 +863,44 @@ static StringView hostForComparison(const URL& requestURL)
+@@ -332,11 +916,44 @@ static StringView hostForComparison(const URL& requestURL)
      return host;
  }
  
@@ -141596,7 +141649,7 @@ index 8f49c13ae943b8aeacb0b5c0fb3c08060961097d..9f6152a63a01b86849afe22ee635f0b7
      if (it != m_allowedCertificates.end() && it->value.contains(certificate))
          return std::nullopt;
 diff --git a/Source/WebCore/platform/network/soup/SoupNetworkSession.h b/Source/WebCore/platform/network/soup/SoupNetworkSession.h
-index e80851eec48b53019340b533b8e82d25c020c70c..2a79d0f40c0e2c19994f1bb37497f6c4a41f6667 100644
+index e80851eec48b53019340b533b8e82d25c020c70c..52699c711e23cc4511381ba9567865b4944db879 100644
 --- a/Source/WebCore/platform/network/soup/SoupNetworkSession.h
 +++ b/Source/WebCore/platform/network/soup/SoupNetworkSession.h
 @@ -65,6 +65,9 @@ public:
@@ -141609,7 +141662,7 @@ index e80851eec48b53019340b533b8e82d25c020c70c..2a79d0f40c0e2c19994f1bb37497f6c4
  
      static void setInitialAcceptLanguages(const UTF8CString&);
      void setAcceptLanguages(const UTF8CString&);
-@@ -77,6 +80,31 @@ public:
+@@ -77,6 +80,33 @@ public:
      void deleteHSTSCacheForHostNames(const Vector<String>&);
      void clearHSTSCache(WallTime);
  
@@ -141634,8 +141687,10 @@ index e80851eec48b53019340b533b8e82d25c020c70c..2a79d0f40c0e2c19994f1bb37497f6c4
 +    // a host, once a connection to it is open and its certificate has been
 +    // checked on a worker thread, so that a page's cold connections are
 +    // checked in parallel and the network thread does not wait for them.
++    // The cancellable is the request's own: a connection that no request waits
++    // for any more is given up when the next one comes.
 +    using BlockResolvedHost = bool (*)(SoupSession*, const String&);
-+    WEBCORE_EXPORT static void sendWhenCertificateCheckedSummit(SoupSession*, SoupMessage*, BlockResolvedHost, Function<void()>&& send);
++    WEBCORE_EXPORT static void sendWhenCertificateCheckedSummit(SoupSession*, SoupMessage*, GCancellable*, BlockResolvedHost, Function<void()>&& send);
 +#endif
 +
  private:
@@ -165502,7 +165557,7 @@ index 0000000000000000000000000000000000000000..36f2d13505b55cf6abb5af24c339adfe
 +
 +} // namespace WebKit
 diff --git a/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.cpp b/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.cpp
-index 51eba53bd94d83d4ce210d46f3224f5a2af06823..bc12243f855c47c43f0d8ea19b7078546dd9a49d 100644
+index 51eba53bd94d83d4ce210d46f3224f5a2af06823..fe9ba180fc955cd10b29fe263170defbb9bdca45 100644
 --- a/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.cpp
 +++ b/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.cpp
 @@ -29,13 +29,18 @@
@@ -165722,7 +165777,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..bc12243f855c47c43f0d8ea19b707854
 +            auto send = [this, protectedThis = WTF::move(protectedThis), blockResolvedHost, heldMessage = m_soupMessage]() mutable {
 +            if (!m_soupMessage || m_soupMessage != heldMessage)
 +                return;
-+            SoupNetworkSession::sendWhenCertificateCheckedSummit(soupSession(), m_soupMessage.get(), blockResolvedHost, [this, protectedThis = WTF::move(protectedThis), message = m_soupMessage]() mutable {
++            SoupNetworkSession::sendWhenCertificateCheckedSummit(soupSession(), m_soupMessage.get(), m_cancellable.get(), blockResolvedHost, [this, protectedThis = WTF::move(protectedThis), message = m_soupMessage]() mutable {
 +                // Cleared (or another request) meanwhile. A request cancelled
 +                // meanwhile is still sent, at once ended by its cancellable,
 +                // so that its callback clears it as usual.
