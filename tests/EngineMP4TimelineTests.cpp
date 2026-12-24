@@ -99,6 +99,79 @@ static void checkWideEdit(Bytes bytes)
     checkTiming(bytes, 8550 - (int64_t { 1 } << 32), 0);
 }
 
+static uint32_t be32(const Bytes& bytes, size_t at)
+{
+    return uint32_t(bytes.at(at)) << 24 | uint32_t(bytes.at(at + 1)) << 16 | uint32_t(bytes.at(at + 2)) << 8 | bytes.at(at + 3);
+}
+
+static void setBE32(Bytes& bytes, size_t at, uint32_t value)
+{
+    for (unsigned i = 0; i < 4; ++i)
+        bytes.at(at + i) = value >> (24 - 8 * i);
+}
+
+// Make the first fragment's first box NAME longer (or shorter, from its end)
+// by CHANGE bytes, with everything around it still consistent.
+static Bytes resizeBox(Bytes bytes, const char (&name)[5], int change)
+{
+    size_t moof = box(bytes, "moof");
+    size_t traf = box(bytes, "traf", moof);
+    size_t end = moof + be32(bytes, moof);
+    size_t target = box(bytes, name, traf);
+    assert(target < end);
+    for (size_t run = traf; ; run += 8) {
+        auto it = std::search(bytes.begin() + run, bytes.begin() + end, "trun", "trun" + 4);
+        if (it == bytes.begin() + end)
+            break;
+        run = it - bytes.begin() - 4;
+        assert(be32(bytes, run + 8) & 1); // It has a data offset, from the moof.
+        setBE32(bytes, run + 16, be32(bytes, run + 16) + change);
+    }
+    size_t targetEnd = target + be32(bytes, target);
+    for (size_t at : { moof, traf, target })
+        setBE32(bytes, at, be32(bytes, at) + change);
+    if (change > 0)
+        bytes.insert(bytes.begin() + targetEnd, change, 0x55);
+    else
+        bytes.erase(bytes.begin() + targetEnd + change, bytes.begin() + targetEnd);
+    return bytes;
+}
+
+static bool accepts(const Bytes& bytes)
+{
+    Parser parser;
+    return parser.append(bytes.data(), bytes.size());
+}
+
+// Twitch's fragments have four bytes more in tfdt than its version calls for.
+static void checkFragmentTimeSize(const Bytes& bytes)
+{
+    size_t tfdt = box(bytes, "tfdt", box(bytes, "moof"));
+    int needed = bytes.at(tfdt + 8) ? 20 : 16;
+    assert(be32(bytes, tfdt) == uint32_t(needed));
+    for (int extra : { 1, 4, 8, 100 })
+        checkTiming(resizeBox(bytes, "tfdt", extra), 8550, 0);
+
+    // Too short for its version, down to a bare header.
+    for (int missing = 1; missing <= needed - 8; ++missing)
+        assert(!accepts(resizeBox(bytes, "tfdt", -missing)));
+
+    // A size that reaches over the end of the track fragment, or is smaller
+    // than a header. (1 announces a 64-bit size, which is not there.)
+    size_t traf = box(bytes, "traf", box(bytes, "moof"));
+    uint32_t rest = uint32_t(traf + be32(bytes, traf) - tfdt);
+    for (uint32_t size : { rest + 1, rest + 8, 0x7fffffffu, 0xffffffffu, 1u, 7u }) {
+        Bytes wrong = bytes;
+        setBE32(wrong, tfdt, size);
+        assert(!accepts(wrong));
+    }
+
+    // One that swallows the start of the next box.
+    Bytes wrong = bytes;
+    setBE32(wrong, tfdt, needed + 4);
+    assert(!accepts(wrong));
+}
+
 int main(int argc, char** argv)
 {
     if (argc != 2)
@@ -110,6 +183,7 @@ int main(int argc, char** argv)
     // 95 movie ticks of leading silence in the video edit list.
     checkTiming(bytes, 8550, 0);
     checkWideEdit(bytes);
+    checkFragmentTimeSize(bytes);
     size_t video = box(bytes, "elst");
     size_t audio = box(bytes, "elst", video + 8);
     // An edit can also skip the first track ticks. Decode timestamps
@@ -122,5 +196,5 @@ int main(int argc, char** argv)
     bytes.at(audio + 15) = 2;
     Parser parser;
     assert(!parser.append(bytes.data(), bytes.size()));
-    std::cout << "PASS MP4 track timing, language and partial appends\n";
+    std::cout << "PASS MP4 track timing, language, partial appends and fragment time sizes\n";
 }
