@@ -98,8 +98,7 @@ DRM-protected video, so it won't play here." Widevine, PlayReady and FairPlay
 are named; anything else is shown as the page wrote it, shortened. The notice
 belongs to the tab, closes with its button, and goes with the next page.
 
-**Routes to protected video, assessed.** None of these is planned; they are
-what each would take.
+**Routes to protected video, assessed.** What each would take:
 
 - **Clear Key.** The engine code is portable (the parsers and decrypter are
   tested on the host) and works on air/OS. Windows would need
@@ -118,19 +117,39 @@ what each would take.
   software-only, and services commonly cap its resolution. None of it can
   be done without Google.
 - **PlayReady.** Windows 10 and 11 include PlayReady in Media Foundation,
-  which Edge uses through Media Foundation's content decryption module
-  interfaces (Chromium's Media Foundation CDM and renderer). Hardware
-  PlayReady decodes in a protected path whose frames cannot be read back,
-  and Summit's media path reads frames back for the compositor. It would
-  take a separate Media Foundation player presenting through
-  DirectComposition, outside WebKit's compositing, and services choose
-  which browsers they serve PlayReady content to.
+  and Edge and some other browsers use it through its content decryption
+  module interfaces (Chromium's Media Foundation CDM and renderer). An
+  unsigned program outside Summit was tried on a Windows 11 guest on
+  25 December 2026, with Microsoft's public test licence server:
+
+  | Step | Result |
+  | --- | --- |
+  | Key system `com.microsoft.playready.recommendation`, robustness 2000 (software) | Offered |
+  | Robustness 3000 and `com.microsoft.playready.hardware` | Not offered on this guest |
+  | `com.widevine.alpha` through the same interface | Not offered on this guest |
+  | Licence request, server's answer, key status | Accepted, then usable |
+  | Encrypted AAC (`cenc`), 11 s | Played to its end at normal speed; the sound itself was not captured |
+  | Encrypted H.264 (`cenc`) | Error 0xC0262500: the guest's emulated display can't protect its output |
+
+  So Windows does give its PlayReady to a program like Summit. Whether the
+  picture appears has to be tried on a PC with a real display driver. The
+  frames can't be read back, and Summit's media path composes what it
+  decodes itself, so it takes a separate Media Foundation player whose
+  DirectComposition surface lies under a hole in the page, besides EME in the
+  Windows engine and the question to the user per site. Services choose which
+  browsers they serve PlayReady content to.
+
+  Linux, Haiku and air/OS have no PlayReady of their own. Microsoft's
+  [Device Porting Kit](https://www.microsoft.com/playready/sampleAgreements)
+  is source code for such systems, but only for companies that sign its
+  Intermediate Product License, with a Final Product License to give the
+  result to users, and its source may not be passed on to others.
 - **FairPlay** exists only in Safari on Apple's platforms.
 
-So the honest answer stays: Summit for Windows does not play DRM-protected
-video, and says so. If the owner wants any of it, Clear Key is the only
-route Summit can take on its own; PlayReady is a large engine project with
-an uncertain outcome; Widevine depends on Google.
+So the honest answer stays, for now: Summit for Windows does not play
+DRM-protected video, and says so. Clear Key and PlayReady are routes Summit
+can take on its own; PlayReady is a large engine project that waits for the
+test on a real PC. Widevine depends on Google.
 
 ## Supported encryption
 
