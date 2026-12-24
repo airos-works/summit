@@ -1260,7 +1260,7 @@ uses it; bookmarks and history stay with `BookmarkIO`.
   default was never changed. `UseSearchEngine` makes it Summit's, only when the
   person says so, and private windows keep the engine they had: where they had
   "the same as in normal windows", the old engine is now set for them. GNOME, KDE and Windows
-  offer it on the import's last page.
+  offer it on the import's last page, air/OS below what the import says.
 - A browser may be running: its databases are copied, with their logs, to a
   folder only the user can open, and the copy is removed after reading. Chrome
   on Windows keeps its cookies to itself while it runs; the import then says to

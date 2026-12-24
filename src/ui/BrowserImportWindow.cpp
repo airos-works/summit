@@ -3,8 +3,10 @@
 #if SUMMIT_MODERN_WEBKIT
 #include "BrowserImportWindow.h"
 #include "BookmarkImport.h"
+#include "EntryProblem.h"
 #include "PasswordStore.h"
 #include "SharedProfile.h"
+#include "core/Address.h"
 #include "core/BrowserImport.h"
 #include <Application.h>
 #include <Button.h>
@@ -30,7 +32,7 @@
 
 namespace summit {
 namespace {
-constexpr uint32 kSourceChosen = 'bisc', kKindChanged = 'bikc', kImport = 'biim', kDone = 'bidn', kSecretGiven = 'bisg';
+constexpr uint32 kSourceChosen = 'bisc', kKindChanged = 'bikc', kImport = 'biim', kDone = 'bidn', kSecretGiven = 'bisg', kUseEngine = 'bise';
 constexpr importing::Kind kKinds[] = {importing::Passwords, importing::Cookies, importing::OpenTabs, importing::BookmarksAndHistory};
 
 std::string Counted(size_t count, const char* singular, const char* plural)
@@ -255,6 +257,10 @@ public:
         fResult->SetInsets(5, 5, 5, 5);
         fResultScroll = new BScrollView("import-result-scroll", fResult, 0, false, true);
         fResult->SetExplicitMinSize(BSize(28 * be_plain_font->Size(), 7 * be_plain_font->Size()));
+        // The search engine of the browser that was read (#827).
+        fEngineText = new BStringView("import-engine-text", "");
+        fEngineText->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNSET));
+        fUseEngine = new BButton("import-engine-use", "Use", new BMessage(kUseEngine));
         fClose = new BButton("import-close", "Close", new BMessage(B_QUIT_REQUESTED));
         fImport = new BButton("import-start", "Import", new BMessage(kImport));
         BLayoutBuilder::Group<>(this, B_VERTICAL, B_USE_DEFAULT_SPACING)
@@ -270,10 +276,16 @@ public:
             .End()
             .Add(fResultScroll, 2)
             .AddGroup(B_HORIZONTAL)
+                .Add(fEngineText)
+                .Add(fUseEngine)
+            .End()
+            .AddGroup(B_HORIZONTAL)
                 .AddGlue()
                 .Add(fClose)
                 .Add(fImport)
             .End();
+        fEngineText->Hide();
+        fUseEngine->Hide();
         fImport->MakeDefault(true);
         if (!fSources.empty()) fList->Select(first);
         fList->MakeFocus();
@@ -292,7 +304,10 @@ public:
         switch (message->what) {
         case kSourceChosen:
             // What the last import said is not about this one.
-            if (!fBusy) Say(kIntroduction);
+            if (!fBusy) {
+                Say(kIntroduction);
+                OfferEngine({}, {});
+            }
             ShowKinds(true);
             break;
         case kOpenImportedWindow: Activate(); break;
@@ -302,8 +317,11 @@ public:
             if (fWorker.joinable()) fWorker.join();
             fBusy = false;
             Say(message->GetString("text", ""));
+            if (const char* name = nullptr; message->FindString("engine", &name) == B_OK)
+                OfferEngine({ message->GetString("engine_id", ""), name, message->GetString("engine_address", "") }, message->GetString("engine_text", ""));
             ShowKinds(false);
             break;
+        case kUseEngine: UseEngine(); break;
         default: BWindow::MessageReceived(message);
         }
     }
@@ -330,6 +348,36 @@ private:
         fImport->SetEnabled(any && !fBusy);
         fImport->SetLabel(fBusy ? "Importing…" : "Import");
     }
+    static void ShowView(BView* view, bool show)
+    {
+        if (show != view->IsHidden(view)) return;
+        if (show) view->Show();
+        else view->Hide();
+    }
+    // By name, and nothing changes without the button.
+    void OfferEngine(importing::FoundEngine engine, const std::string& text)
+    {
+        fEngine = std::move(engine);
+        fEngineText->SetText(text.c_str());
+        // A name of any length: the window stays as wide as it is.
+        BString label(("Use " + fEngine.name).c_str());
+        be_plain_font->TruncateString(&label, B_TRUNCATE_END, 14 * be_plain_font->Size());
+        fUseEngine->SetLabel(label.String());
+        ShowView(fEngineText, !text.empty());
+        ShowView(fUseEngine, !fEngine.name.empty());
+    }
+    void UseEngine()
+    {
+        std::string wrong;
+        fShared->Change([&](Profile& profile) -> uint32 {
+            wrong = importing::UseSearchEngine(profile, fEngine);
+            return wrong.empty() ? SharedProfile::kSettingsChanged : 0;
+        });
+        const auto said = !wrong.empty() ? wrong : "Summit searches with " + fEngine.name + " now. Private windows keep their search engine.";
+        AnnounceText(said);
+        OfferEngine({}, said);
+        fClose->MakeFocus();
+    }
     void Say(const std::string& text) { fResult->SetText(text.c_str()); }
     void Start()
     {
@@ -342,6 +390,7 @@ private:
         fBusy = true;
         ShowKinds(false);
         Say("Reading " + source->Label() + "…");
+        OfferEngine({}, {});
         const bool replace = fReplace->Value() == B_CONTROL_ON;
         fWorker = std::thread([source = *source, kinds, replace, shared = fShared, withStore = fWithStore, cancelled = fCancelled,
                                   target = BMessenger(this)] {
@@ -376,8 +425,19 @@ private:
                     }
                 }
             }
-            if (text.empty()) text = "There was nothing new to bring over.";
             BMessage done(kDone);
+            if (!*cancelled) {
+                const auto answer = importing::ReadSearchEngine(source);
+                line(answer.note);
+                if (answer.engine && !shared->Read([&](const Profile& profile) { return importing::UsesSearchEngine(profile, *answer.engine); })) {
+                    done.AddString("engine", answer.engine->name.c_str());
+                    done.AddString("engine_id", answer.engine->id.c_str());
+                    done.AddString("engine_address", answer.engine->address.c_str());
+                    done.AddString("engine_text", (source.browser + " searches with " + answer.engine->name + ", Summit with "
+                        + CurrentSearchEngine().name + ".").c_str());
+                }
+            }
+            if (text.empty()) text = "There was nothing new to bring over.";
             done.AddString("text", text.c_str());
             target.SendMessage(&done);
         });
@@ -391,7 +451,9 @@ private:
     BCheckBox* fReplace;
     BTextView* fResult;
     BScrollView* fResultScroll;
-    BButton *fClose, *fImport;
+    BButton *fClose, *fImport, *fUseEngine;
+    BStringView* fEngineText;
+    importing::FoundEngine fEngine;
     std::thread fWorker;
     std::shared_ptr<std::atomic<bool>> fCancelled = std::make_shared<std::atomic<bool>>(false);
     bool fBusy = false;
