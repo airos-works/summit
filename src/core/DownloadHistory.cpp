@@ -70,6 +70,7 @@ std::string EncodeDownloads(const std::vector<DownloadRecord>& records)
         if (record.partial || (record.state == DownloadStatus::State::Active && !record.path.empty())) item["partial"] = true;
         if (record.interrupted) item["interrupted"] = true;
         if (record.httpsOnly) item["httpsOnly"] = true;
+        if (record.container) item["container"] = record.container;
         if (record.started) item["started"] = record.started;
         if (record.finished) item["finished"] = record.finished;
         list.push_back(std::move(item));
@@ -103,6 +104,7 @@ std::vector<DownloadRecord> DecodeDownloads(const std::string& text)
         record.partial = Flag(item, "partial") && !record.path.empty();
         record.interrupted = Flag(item, "interrupted");
         record.httpsOnly = Flag(item, "httpsOnly");
+        record.container = Integer<uint32_t>(item, "container", 0);
         record.started = Integer<int64_t>(item, "started", 0);
         record.finished = Integer<int64_t>(item, "finished", 0);
         if (record.state == DownloadStatus::State::Active) {

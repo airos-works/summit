@@ -29,6 +29,8 @@ struct DownloadRecord {
     bool interrupted = false;
     // Asked for with HTTPS-Only on: trying again keeps to it (SecureFile).
     bool httpsOnly = false;
+    // The container (air/OS) it began in, 0 for none: it goes on in that one.
+    uint32_t container = 0;
     // When it started and ended, in seconds since the epoch.
     int64_t started = 0, finished = 0;
     // Whether resuming continues from where it stopped (otherwise it starts

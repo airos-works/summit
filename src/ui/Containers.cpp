@@ -164,6 +164,18 @@ bool Containers::RoutedNavigation(const BMessenger& view, bool userStarted, bool
     }
     return true;
 }
+void Containers::NoteView(const BMessenger& view, uint32 container)
+{
+    std::lock_guard lock(fLock);
+    if (container) fViews[view] = container;
+    else fViews.erase(view);
+}
+uint32 Containers::ContainerOf(const BMessenger& view) const
+{
+    std::lock_guard lock(fLock);
+    const auto found = fViews.find(view);
+    return found == fViews.end() ? 0 : found->second;
+}
 void Containers::ForgetRouted(const BMessenger& view)
 {
     std::lock_guard lock(fLock);

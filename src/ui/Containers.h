@@ -70,6 +70,10 @@ public:
     void MarkRouted(const BMessenger& view);
     bool RoutedNavigation(const BMessenger& view, bool userStarted, bool redirect);
     void ForgetRouted(const BMessenger& view);
+    // The container each tab's view was made in, kept after the tab closed:
+    // a link's new tab may be gone before its download is reported.
+    void NoteView(const BMessenger& view, uint32 container);
+    uint32 ContainerOf(const BMessenger& view) const;
     // A page that keeps trying to go to a site a rule sends elsewhere opens
     // one tab for it, not one per try: false within a few seconds of the
     // last move from the same view, unless the user started this one.
@@ -85,6 +89,7 @@ private:
     std::vector<ContainerRule> fRules;
     // Routed views, and whether their first navigation was seen.
     std::map<BMessenger, bool> fRouted;
+    std::map<BMessenger, uint32> fViews;
     // When a view's navigation last moved to another container.
     std::map<BMessenger, bigtime_t> fLastRoute;
 };

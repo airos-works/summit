@@ -3054,6 +3054,7 @@ void BrowserWindow::AttachPageView(Tab& tab, BWebKitView* webView, bool extensio
     if (fOccluded) webView->SetOccluded(true);
     tab.extensionViewOrigin = extensionPage ? extensionOrigin(tab.url) : std::string_view { };
     tab.messenger = BMessenger(webView);
+    Containers::Shared().NoteView(tab.messenger, fPrivate || extensionPage || tab.offTheRecord ? 0 : tab.container);
     tab.frames = new FrameHistory();
     webView->AddFilter(tab.frames);
     webView->SetURLSchemeHandler("summit-reader", BMessenger(this));
@@ -10003,11 +10004,23 @@ void BrowserWindow::MessageReceived(BMessage* message)
             auto* active = ActiveTab();
             if (message->FindString("url", &url) != B_OK || !url || !*url || !active || !active->view) break;
             const uint64 before = message->GetUInt64("identifier", 0);
-            // A private one only in the session it began in.
-            if (const auto entry = DownloadList::Default().Find(before); entry && (fPrivate || entry->privateBrowsing)
-                && (entry->tor != fTor || !TabContext(*active) || entry->session.lock() != TabContext(*active))) {
-                fStatus->SetText(entry->tor ? "The download was not started: its Tor session has ended" : "The download was not started: its private session has ended");
-                break;
+            // Only in the session it began in: a tab's page that is in
+            // another one is not asked for it.
+            if (const auto entry = DownloadList::Default().Find(before)) {
+                const auto session = entry->privateBrowsing || entry->tor ? entry->session.lock() : fPrivate ? nullptr : ContainerContext(entry->container);
+                if (!session) {
+                    fStatus->SetText(entry->tor ? "The download was not started: its Tor session has ended"
+                        : entry->privateBrowsing || fPrivate ? "The download was not started: its private session has ended"
+                        : "The download was not started: its container has been removed");
+                    break;
+                }
+                if (session != TabContext(*active)) {
+                    BMessage again(kDownloadResume);
+                    again.AddUInt64("identifier", before);
+                    again.AddMessenger("window", BMessenger(this));
+                    be_app->PostMessage(&again);
+                    break;
+                }
             }
             active->releasedDownloads.insert(url); // The person's own: not held as an automatic one.
             active->view->DownloadURL(url);

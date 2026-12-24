@@ -105,7 +105,7 @@ void DownloadList::Open(const std::filesystem::path& file)
 }
 
 std::optional<DownloadList::HistoryChange> DownloadList::Update(const BMessage& message, bool privateBrowsing, bool tor,
-    const std::weak_ptr<BWebKitContext>& session, bool active)
+    const std::weak_ptr<BWebKitContext>& session, bool active, uint32 container)
 {
     const uint64 engine = message.GetUInt64("identifier", 0);
     if (!engine) return {};
@@ -140,6 +140,7 @@ std::optional<DownloadList::HistoryChange> DownloadList::Update(const BMessage& 
             item.privateBrowsing = privateBrowsing;
             item.tor = tor;
             item.session = session;
+            item.container = privateBrowsing ? 0 : container;
             item.started = std::time(nullptr);
             fEntries.insert(fEntries.begin(), item);
             entry = fEntries.begin();
@@ -391,14 +392,17 @@ void DownloadList::ClearFinished(bool privateBrowsing, bool tor, const std::func
     Announce();
 }
 
-std::vector<uint64> DownloadList::WindowsClosed(bool tor)
+std::vector<uint64> DownloadList::SessionEnded(const std::shared_ptr<BWebKitContext>& session)
 {
     std::vector<uint64> running;
     {
         std::lock_guard lock(fMutex);
         std::erase_if(fEntries, [&](Entry& entry) {
-            if (!entry.privateBrowsing || entry.tor != tor) return false;
-            if (entry.state == DownloadStatus::State::Active || (entry.state == DownloadStatus::State::Failed && entry.reconnecting)) {
+            if (!entry.privateBrowsing) return false;
+            // Those of a session that is gone altogether leave too.
+            const auto own = entry.session.lock();
+            if (own && own != session) return false;
+            if (own && (entry.state == DownloadStatus::State::Active || (entry.state == DownloadStatus::State::Failed && entry.reconnecting))) {
                 entry.leaving = true;
                 running.push_back(entry.identifier);
                 return false;
@@ -409,6 +413,15 @@ std::vector<uint64> DownloadList::WindowsClosed(bool tor)
     }
     Announce();
     return running;
+}
+
+std::set<uint32> DownloadList::HeldContainers() const
+{
+    std::lock_guard lock(fMutex);
+    std::set<uint32> held;
+    for (const auto& entry : fEntries)
+        if (entry.container && (InProgress(entry) || entry.reconnecting)) held.insert(entry.container);
+    return held;
 }
 
 bool DownloadList::RemoveEnded(uint64 identifier)

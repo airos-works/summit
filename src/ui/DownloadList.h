@@ -8,6 +8,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -82,9 +83,9 @@ public:
     // A public download may add a visit or fill its initially missing title.
     // Private windows (and off-the-record visits) and Tor windows (both
     // arguments true) each have a list of their own. A session that has ended
-    // (active false) adds nothing to it.
+    // (active false) adds nothing to it. container: of the tab it began in.
     std::optional<HistoryChange> Update(const BMessage& notification, bool privateBrowsing, bool tor = false,
-        const std::weak_ptr<BWebKitContext>& session = {}, bool active = true);
+        const std::weak_ptr<BWebKitContext>& session = {}, bool active = true, uint32 container = 0);
     std::vector<Entry> Entries(bool privateBrowsing, bool tor = false) const;
     // Every list's.
     std::vector<Entry> AllEntries() const;
@@ -107,10 +108,13 @@ public:
     void ClearFinished(bool privateBrowsing, bool tor = false);
     // Only those selected says so, started since then (seconds) (browsingData).
     void ClearFinished(bool privateBrowsing, bool tor, const std::function<bool(const Entry&)>& selected);
-    // The last private (or Tor) window closed: its downloads leave the list.
+    // The last private (or Tor) window closed, or the last tab of an
+    // off-the-record visit: the session's downloads leave the list.
     // Finished files stay. Those still running are returned; they leave when
     // they end (RemoveEnded).
-    std::vector<uint64> WindowsClosed(bool tor);
+    std::vector<uint64> SessionEnded(const std::shared_ptr<BWebKitContext>&);
+    // The containers whose downloads run or can go on.
+    std::set<uint32> HeldContainers() const;
     // Whether a leaving download is gone from the list, now or before.
     bool RemoveEnded(uint64 identifier);
     void MarkSeen(bool privateBrowsing, bool tor = false);

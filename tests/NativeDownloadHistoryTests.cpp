@@ -27,9 +27,14 @@ int main()
     list.Open(root / "downloads.json");
     Profile profile;
     int visits = 0, titles = 0, retired = 0;
+    // Sessions are only compared here.
+    int places[3];
+    auto session = [&](int index) { return std::shared_ptr<BWebKitContext>(reinterpret_cast<BWebKitContext*>(&places[index]), [](BWebKitContext*) {}); };
+    auto privateContext = session(0);
+    const auto visitContext = session(1), torContext = session(2);
     auto receive = [&](const BMessage& message, bool privateBrowsing, bool active) {
         if (!active) ++retired;
-        if (auto change = list.Update(message, privateBrowsing, false, {}, active)) {
+        if (auto change = list.Update(message, privateBrowsing, false, privateContext, active)) {
             if (change->newVisit) { ++visits; profile.VisitDownload({change->url, change->title}, change->started); }
             else { ++titles; profile.SetDownloadTitle(change->url, change->started, change->title); }
         }
@@ -86,7 +91,7 @@ int main()
     CHECK(list.Entries(true).size() == 1 && visits == 1);
     privateSession.Deactivate();
     // It is still running: it stays until it ends.
-    const auto running = list.WindowsClosed(false);
+    const auto running = list.SessionEnded(privateContext);
     CHECK(running.size() == 1 && list.Entries(true).size() == 1 && list.Entries(true)[0].leaving);
     CHECK(running.size() == 1 && !list.RemoveEnded(running[0]));
     auto ended = start;
@@ -106,22 +111,22 @@ int main()
     // Tor windows' downloads have a list of their own, each cleared alone.
     auto other = start;
     other.ReplaceUInt64("identifier", 20);
-    list.Update(other, true, true);
+    list.Update(other, true, true, torContext);
     CHECK(list.Entries(true, true).size() == 1 && list.Entries(true).size() == 1 && list.Entries(true, true)[0].tor);
     CHECK(list.Summarize(true, true).active == 1 && list.Summarize(true).active == 1 && list.AllEntries().size() == 3);
     other.what = B_WEBKIT_DOWNLOAD_FINISHED;
     other.AddUInt32("result", B_WEBKIT_DOWNLOAD_PAUSED);
-    list.Update(other, true, true);
+    list.Update(other, true, true, torContext);
     CHECK(list.Entries(true, true)[0].tor && !list.Entries(true, true)[0].engine);
     // Another list's download is not what continues a paused one.
     auto continued = start;
     continued.ReplaceUInt64("identifier", 21);
     continued.AddUInt64("continues", 20);
-    list.Update(continued, true, false);
+    list.Update(continued, true, false, visitContext);
     CHECK(list.Entries(true, true)[0].state == DownloadStatus::State::Paused && list.Entries(true).size() == 2);
     list.ClearFinished(true);
     CHECK(list.Entries(true, true).size() == 1);
-    CHECK(list.WindowsClosed(true).empty() && list.Entries(true, true).empty() && list.Entries(true).size() == 2);
+    CHECK(list.SessionEnded(torContext).empty() && list.Entries(true, true).empty() && list.Entries(true).size() == 2);
     continued.what = B_WEBKIT_DOWNLOAD_FINISHED;
     continued.AddUInt32("result", B_WEBKIT_DOWNLOAD_CANCELLED);
     list.Update(continued, true, false);
@@ -144,7 +149,34 @@ int main()
     start.AddUInt32("result", B_WEBKIT_DOWNLOAD_SUCCEEDED);
     normal.MessageReceived(&start);
     CHECK(titles == 2 && profile.history.empty());
-    list.WindowsClosed(false);
+    // An off-the-record visit's end takes only its own; those of a session
+    // that is gone altogether leave with the next.
+    start.what = B_WEBKIT_DOWNLOAD_STARTED;
+    start.ReplaceUInt64("identifier", 9);
+    list.Update(start, true, false, visitContext);
+    start.what = B_WEBKIT_DOWNLOAD_FINISHED;
+    list.Update(start, true, false, visitContext);
+    const auto privates = list.Entries(true).size();
+    CHECK(list.SessionEnded(visitContext).empty() && list.Entries(true).size() == privates - 1);
+    privateContext.reset();
+    CHECK(list.SessionEnded({}).empty() && list.Entries(true).empty());
+    // A container's download holds the container until it has ended, and is
+    // still that container's after a restart.
+    BMessage inContainer(B_WEBKIT_DOWNLOAD_STARTED);
+    inContainer.AddUInt64("identifier", 10);
+    inContainer.AddString("url", "https://downloads.test/container");
+    list.Update(inContainer, false, false, {}, true, 7);
+    CHECK(list.HeldContainers() == std::set<uint32> { 7 } && list.Entries(false)[0].container == 7);
+    inContainer.what = B_WEBKIT_DOWNLOAD_FINISHED;
+    inContainer.AddUInt32("result", B_WEBKIT_DOWNLOAD_PAUSED);
+    list.Update(inContainer, false);
+    CHECK(list.HeldContainers() == std::set<uint32> { 7 });
+    DownloadList restarted;
+    restarted.Open(root / "downloads.json");
+    CHECK(restarted.Entries(false)[0].container == 7 && !restarted.Entries(false)[1].container);
+    list.Discard(list.Entries(false)[0].identifier);
+    CHECK(list.HeldContainers().empty());
+    list.Remove(list.Entries(false)[0].identifier);
     DownloadList saved;
     saved.Open(root / "downloads.json");
     CHECK(saved.Entries(true).empty() && saved.Entries(true, true).empty() && saved.Entries(false).size() == 2);
