@@ -635,8 +635,18 @@ void Application::save()
     for (const auto& window : windows)
         if (!window->privateMode && !window->compact && !window->closing && !window->tabs.empty())
             sessions.push_back(window->session());
-    if (!profile.restoreSession) profile.windows.clear();
-    else if (!sessions.empty()) profile.windows = std::move(sessions);
+    if (!profile.restoreSession) {
+        // Where the next window opens (#916), and nothing of what it showed.
+        const auto& known = sessions.empty() ? profile.windows : sessions;
+        WindowSession place;
+        if (!known.empty()) {
+            place.tabs.push_back({ "summit:home" });
+            std::ranges::copy(known.back().frame, place.frame);
+            place.maximized = known.back().maximized;
+        }
+        profile.windows.clear();
+        if (place.HasFrame()) profile.windows.push_back(std::move(place));
+    } else if (!sessions.empty()) profile.windows = std::move(sessions);
     writer.Schedule(profile, path);
 }
 
@@ -730,6 +740,9 @@ int Application::run(const LaunchRequest& request)
             }
             last = &session;
         }
+    } else if (!profile.windows.empty()) {
+        std::ranges::copy(profile.windows.back().frame, initial.frame);
+        initial.maximized = profile.windows.back().maximized;
     }
     // Without windows of last time, the new window is the only one.
     const bool another = request.kind == Launch::NewWindow && last != &initial;

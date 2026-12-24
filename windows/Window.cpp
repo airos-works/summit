@@ -117,6 +117,19 @@ bool Window::create(const WindowSession* session)
             saved.rcNormalPosition = rect;
             SetWindowPlacement(hwnd, &saved);
         }
+    } else if (!compact && !tor) {
+        // As large as the ordinary window used last. Not a Tor window: its size
+        // would tell sites something of the others.
+        for (HWND other = GetTopWindow(nullptr); other; other = GetWindow(other, GW_HWNDNEXT)) {
+            const auto like = std::ranges::find_if(app.windows, [&](const auto& each) { return each->hwnd == other; });
+            WINDOWPLACEMENT placed { sizeof(placed) };
+            if (like == app.windows.end() || like->get() == this || (*like)->privateMode || (*like)->compact || (*like)->closing) continue;
+            if ((*like)->fullscreen) placed = (*like)->placement;
+            else if (!GetWindowPlacement(other, &placed)) break;
+            const auto& normal = placed.rcNormalPosition;
+            SetWindowPos(hwnd, nullptr, 0, 0, normal.right - normal.left, normal.bottom - normal.top, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+            break;
+        }
     }
     fitWindow(hwnd);
     if (compact && (app.profile.smallWindowsAbove || app.frontIsAbove())) setAbove(true);
@@ -156,7 +169,7 @@ bool Window::create(const WindowSession* session)
         strip.Insert(tabs.front()->id, 0);
     }
     select(session ? std::min(session->selected, tabs.size() - 1) : 0);
-    ShowWindow(hwnd, SW_SHOWNORMAL);
+    ShowWindow(hwnd, session && session->maximized && !compact ? SW_SHOWMAXIMIZED : SW_SHOWNORMAL);
     UpdateWindow(hwnd);
     if (!tab()->page) focusAddress();
     else SetFocus(tab()->keys());
@@ -182,7 +195,10 @@ WindowSession Window::session() const
     result.selected = active;
     WINDOWPLACEMENT position { sizeof(position) };
     if (GetWindowPlacement(hwnd, &position)) {
-        auto& frame = fullscreen ? placement.rcNormalPosition : position.rcNormalPosition;
+        const auto& kept = fullscreen ? placement : position;
+        const auto& frame = kept.rcNormalPosition;
+        // A minimized window knows what it goes back to.
+        result.maximized = kept.showCmd == SW_SHOWMAXIMIZED || (kept.showCmd == SW_SHOWMINIMIZED && kept.flags & WPF_RESTORETOMAXIMIZED);
         result.frame[0] = float(frame.left);
         result.frame[1] = float(frame.top);
         result.frame[2] = float(frame.right);
@@ -1041,6 +1057,10 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
             showPages();
         } else revealSelected = true; // it may be outside of a smaller strip now
         if (!minimized) { layout(); invalidate(); }
+        if (w != SIZE_MINIMIZED && maximized != (w == SIZE_MAXIMIZED)) {
+            maximized = w == SIZE_MAXIMIZED;
+            if (!privateMode) app.schedule();
+        }
         return 0;
     case WM_MOVE:
         dismiss();

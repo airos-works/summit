@@ -348,6 +348,10 @@ tiled. Qt does not: there a size counts once the window got it in three steps or
 nearly the one before, and not a jump in one or two steps, as tiling makes it. GNOME itself maximizes a new window that would
 cover more than 80 % of the screen.
 
+Windows, `Window::session()` and `Window::create()` in `windows/Window.cpp`: the same with the system's own window placement,
+which knows the normal size also of a maximized, snapped or minimized window, and brings back the place on a screen that is
+still there. With "Open one new window" the profile keeps the place of the last window and none of its tabs.
+
 A start for a web app alone opens just the app. The last session waits meanwhile (#978): it
 stays saved, and opens with the first ordinary window (`LetSessionWait()` in `src/main.cpp`).
 

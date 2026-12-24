@@ -370,7 +370,7 @@ struct Window {
     Tab* fullscreenTab = nullptr;
     HWND fullscreenHint = nullptr;
     bool extensionRefresh = false;
-    bool minimized = false, closing = false, pendingRefresh = false, filling = false;
+    bool minimized = false, maximized = false, closing = false, pendingRefresh = false, filling = false;
     WINDOWPLACEMENT placement { sizeof(WINDOWPLACEMENT) };
     RECT siteRect {}, hintRect {}; // in the address field
     // Other windows cover all of this one (since coveredSince, GetTickCount64),
