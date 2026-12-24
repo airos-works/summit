@@ -16,7 +16,7 @@ const std::vector<Setting> kSettings {
     {"search-engine", "Search engine", "general", "default search, google, duckduckgo, bing, kagi", All4},
     {"private-search-engine", "Search engine in private windows", "general", "private search, incognito search", All4, "Private windows", "", "Private windows", "Private windows"},
     {"open-tab-first", "Return goes to an open tab first", "general", "switch to tab, address field, enter key, already open", All4},
-    {"search-suggestions", "Show suggestions from the search engine", "general", "search suggestions, autocomplete, address field, typed text", L},
+    {"search-suggestions", "Show suggestions from the search engine", "general", "search suggestions, autocomplete, address field, typed text", L | W},
     {"own-search-engines", "Your own search engines and site searches", "general",
         "custom search engine, add search engine, keyword search, site search, opensearch, tab to search", A | L, "", "Your Search Engines", "Your search engines"},
     {"bangs", "Go straight to sites with !bangs", "general", "bang, search shortcuts, site search, duckduckgo bangs", All4,

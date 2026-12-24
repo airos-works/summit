@@ -83,6 +83,7 @@ void Palette::hide()
     selected = hovered = -1;
     rows.clear();
     fill = {};
+    stopSearches();
 }
 
 void Palette::typed()
@@ -122,6 +123,7 @@ void Palette::build(bool complete)
     rows.clear();
     selected = hovered = -1;
     fill = {};
+    stopSearches();
     const auto trimmed = Trim(text);
     if (trimmed.empty() || text.size() > 512) {
         hide();
@@ -163,6 +165,7 @@ void Palette::build(bool complete)
         if (profile.openTabFirst) PreferOpenTab(matches, tabs, trimmed, kPages);
     }
     fill = matches.fill;
+    suggestSearches(matches);
 
     std::vector<Suggestion> commands;
     if (!keyword && !trimmed.starts_with("!"))
@@ -266,7 +269,8 @@ void Palette::build(bool complete)
             rows.push_back(std::move(row));
         }
     for (const auto& item : matches.pages) {
-        if (!item.tabID) page(item);
+        if (item.kind == Suggestion::Kind::Search) rows.push_back(searchRow(item));
+        else if (!item.tabID) page(item);
         else if (!item.preferred) tabRow(item);
     }
     show();
@@ -280,14 +284,23 @@ void Palette::show()
     }
     SendMessageW(list, WM_SETREDRAW, FALSE, 0);
     SendMessageW(list, LB_RESETCONTENT, 0, 0);
-    // The strings are what a screen reader says.
-    for (const auto& row : rows) {
-        auto name = row.title;
-        if (!row.detail.empty()) name += L", " + row.detail;
-        if (!row.shortcut.empty()) name += L", " + row.shortcut;
-        SendMessageW(list, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(name.c_str()));
-    }
+    for (const auto& row : rows) addToList(row);
     SendMessageW(list, WM_SETREDRAW, TRUE, 0);
+    GetCursorPos(&pointer);
+    place();
+}
+
+// The strings are what a screen reader says.
+void Palette::addToList(const PaletteRow& row)
+{
+    auto name = row.title;
+    if (!row.detail.empty()) name += L", " + row.detail;
+    if (!row.shortcut.empty()) name += L", " + row.shortcut;
+    SendMessageW(list, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(name.c_str()));
+}
+
+void Palette::place()
+{
     const auto& field = window.addressRect;
     POINT at { field.left, field.bottom + window.px(3) };
     ClientToScreen(window.hwnd, &at);
@@ -296,7 +309,6 @@ void Palette::show()
     const int border = GetSystemMetricsForDpi(SM_CYBORDER, window.dpi) * 2;
     const int room = std::max<int>(1, (int(monitor.rcWork.bottom) - int(at.y) - border) / rowHeight());
     const int count = std::min<int>({ int(rows.size()), kVisibleRows, room });
-    GetCursorPos(&pointer);
     SetWindowPos(list, HWND_TOP, at.x, at.y, std::max<int>(window.px(320), field.right - field.left), count * rowHeight() + border,
         SWP_SHOWWINDOW | SWP_NOACTIVATE);
     InvalidateRect(list, nullptr, FALSE);
@@ -584,6 +596,9 @@ LRESULT CALLBACK Palette::listProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l, UINT
     switch (msg) {
     case WM_MOUSEACTIVATE: return MA_NOACTIVATE;
     case WM_ERASEBKGND: return 1;
+    case WM_TIMER:
+        if (self.askSearches(w)) return 0;
+        break;
     case WM_MOUSEMOVE: {
         // A list that opens under a resting pointer chooses nothing.
         POINT now {};

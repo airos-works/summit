@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Browser.h"
+#include "core/SearchSuggest.h"
 #include "core/SiteSearch.h"
 
 // The list under the address field: pages, open tabs, searches, !bangs,
@@ -52,6 +53,10 @@ public:
     bool backspace();
     void leaveSite();
 
+    // The search engine's suggestions (SearchSuggestions.cpp): what is known
+    // of them goes, as with the history.
+    void forgetSearches();
+
     HWND list = nullptr;
     std::vector<PaletteRow> rows;
     bool composing = false;
@@ -62,6 +67,13 @@ private:
     bool enterSite(const std::string& typed);
     void build(bool complete);
     void show();
+    void place();
+    void addToList(const PaletteRow&);
+    void suggestSearches(AddressMatches&);
+    void stopSearches();
+    bool askSearches(UINT_PTR timer);
+    void searchesArrived(uint64_t request, int status, const std::string& body, int64_t retryAfter);
+    PaletteRow searchRow(const Suggestion&) const;
     void select(int);
     void choose(int, Where);
     void go(const std::string& text, Where);
@@ -73,5 +85,10 @@ private:
     Autofill fill;
     int selected = -1, hovered = -1;
     POINT pointer { -1, -1 };
+    SearchSuggestions searches;
+    SearchEngine askedEngine;
+    std::vector<Suggestion> ownMatches;
+    uint64_t question = 0;
+    std::shared_ptr<Palette*> alive = std::make_shared<Palette*>(this);
 };
 }

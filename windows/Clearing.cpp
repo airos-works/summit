@@ -2,6 +2,7 @@
 #include "Clearing.h"
 #include "Downloads.h"
 #include "MainThread.h"
+#include "Palette.h"
 #include "SinceLastVisit.h"
 #include "TabCards.h"
 #include <WebKit/WKMutableArray.h>
@@ -38,6 +39,7 @@ bool removeSiteData(bool siteData, bool caches, const std::set<std::string>& kep
 bool Application::forgetHistory()
 {
     if (pictures) pictures->forget();
+    for (auto& window : windows) if (window->palette) window->palette->forgetSearches();
     const auto clear = [](Profile& copy) { copy.ClearHistory(); };
     clear(profile);
     typedWatch.Clear();

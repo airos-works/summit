@@ -8,6 +8,7 @@
 #include "SinceLastVisit.h"
 #include "Sync.h"
 #include "Translation.h"
+#include "Palette.h"
 #include "core/Commands.h"
 #include "core/ContentBlockerService.h"
 #include "core/EnergySaver.h"
@@ -169,14 +170,16 @@ void editEngine(Application& app, CustomEngine engine, HWND over)
     const auto saved = askForm(over ? over : owner(), added ? L"Add search engine" : L"Edit search engine", {
         { L"Name", wide(engine.name), L"Wikipedia" },
         { L"Keyword (typed before the text to search for)", wide(engine.keyword), L"w" },
-        { L"Address, with %s where the text goes", wide(engine.address), L"https://en.wikipedia.org/w/index.php?search=%s" } }, added ? L"Add" : L"Save", {}, nullptr,
+        { L"Address, with %s where the text goes", wide(engine.address), L"https://en.wikipedia.org/w/index.php?search=%s" },
+        { L"Address for suggestions, with %s (optional)", wide(engine.suggestions), L"https://en.wikipedia.org/w/api.php?action=opensearch&search=%s" } }, added ? L"Add" : L"Save", {}, nullptr,
         [&](const std::vector<std::wstring>& values) -> FormProblem {
             engine.name = utf8(values[0]);
             engine.keyword = utf8(values[1]);
             engine.address = utf8(values[2]);
+            engine.suggestions = utf8(values[3]);
             const auto reason = app.profile.SaveCustomEngine(engine);
             if (reason.empty()) return {};
-            return { DisplayText(engine.name, kMaxEngineName).empty() ? size_t(0) : reason.find("keyword") != reason.npos ? 1 : 2, wide(reason) };
+            return { DisplayText(engine.name, kMaxEngineName).empty() ? size_t(0) : reason.find("keyword") != reason.npos ? 1 : reason.find("suggestions") != reason.npos ? 3 : 2, wide(reason) };
         });
     if (!saved) return;
     app.schedule();
@@ -339,6 +342,8 @@ PreferencePage searchPage(Application& app)
     }, L"Tor windows always use DuckDuckGo’s onion service."));
     rows.push_back(toggle(app, "open-tab-first", L"Return goes to an open tab first", profile.openTabFirst, L"When the typed address is open in this window, Enter shows that tab instead of loading it again."));
     rows.back().words = L"switch to tab, open tab first";
+    rows.push_back(toggle(app, "search-suggestions", L"Show suggestions from the search engine", profile.searchSuggestions, wide(SearchSuggestionsNote(SuggestionSearchEngine(false, false))).c_str()));
+    rows.back().words = L"search suggestions, autocomplete, typed text";
     rows.push_back(heading(L"!Bangs"));
     rows.push_back(toggle(app, "bangs", L"Go straight to sites with !bangs", profile.bangs, L"“!w summit” searches Wikipedia. The list is part of Summit: nothing is sent to look one up.", &Application::applySearch));
     rows.push_back(toggle(app, "bangs-ai", L"Include AI answer services, such as !chatgpt", profile.bangsAI, L"", &Application::applySearch));

@@ -292,7 +292,9 @@ The list under the field has the rows of the other desktops, from the same rules
 ([browser-ui.md](browser-ui.md), #742): visited pages and bookmarks with their site icons, open tabs (**Switch to
 Tab 3**), a sum's result (Enter copies it), commands with their shortcuts, **New Google Doc** and the other quick
 create rows, [!bangs](bangs.md), and last a search with another engine for once. A command chosen for some text before
-is first the next time, and Enter runs it.
+is first the next time, and Enter runs it. With **Show suggestions from the search engine** on (Preferences, Search; off
+at first), the engine's own suggestions come at the end ([the rules](browser-ui.md), #825;
+`windows/SearchSuggestions.cpp`).
 
 * The up and down arrow keys choose a row, Enter opens it, Alt+Enter opens it in a new tab. Ctrl+Enter opens
   `www.word.com` for one word; with Alt too, in a new tab (#824). Click opens a page here;

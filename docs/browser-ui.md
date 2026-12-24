@@ -126,9 +126,9 @@ working like Firefox's address bar:
   rows arrive late.
 - `src/core/AddressField.{h,cpp}` has these four, with
   `tests/AddressFieldTests.cpp`; its header says how a front end uses them.
-- **Suggestions from the search engine (#825; GNOME and KDE so far).** Off
-  until the person turns it on (Preferences › General, *Show suggestions from
-  the search engine*), as what is typed then goes to the chosen engine; the
+- **Suggestions from the search engine (#825; GNOME, KDE and Windows so far).** Off
+  until the person turns it on (Preferences › General, on Windows Search, *Show
+  suggestions from the search engine*), as what is typed then goes to the chosen engine; the
   line under the switch names it. Never in private or Tor windows or in a tab
   off the record, and not synced. `src/core/SearchSuggest.{h,cpp}` decides:
   nothing is sent for addresses and what may become one, paths, names of the
