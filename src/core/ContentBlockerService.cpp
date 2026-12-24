@@ -1,6 +1,7 @@
 #include "EnergySaver.h"
 #include "LogText.h"
 #include "core/ContentBlockerService.h"
+#include "NetworkSettings.h"
 #include "OwnConnections.h"
 #include "core/DamagedFile.h"
 #include "core/ListsManifest.h"
@@ -1770,7 +1771,7 @@ void ContentBlockerService::Run()
                     if (!list.bundled && !list.urls.empty() && !std::filesystem::exists(fDirectory / "Lists" / (list.name + ".txt"), code))
                         missing = true;
                 }
-                if (missing && ScheduledConnectionsWait()) {
+                if (missing && network::ScheduledUpdatesWait()) {
                     // Only Tor windows (#831): with the lists there are.
                     next = std::min(next, Now() + kScheduledConnectionWait);
                 } else if (missing) {
@@ -1828,7 +1829,7 @@ void ContentBlockerService::Run()
             next = Now() + 3600;
             continue;
         }
-        if (ScheduledConnectionsWait() && !requested) {
+        if (network::ScheduledUpdatesWait() && !requested) {
             next = Now() + kScheduledConnectionWait;
             continue;
         }

@@ -184,6 +184,7 @@ void FeedService::Tick()
     BMessage* current = CurrentMessage();
     const bool force = current && current->GetBool("now", false);
     const std::string only = current ? current->GetString("id", "") : "";
+    if (!force && ScheduledConnectionsWait()) return; // only Tor windows (#831)
     std::vector<FeedSubscription> feeds = force ? fStore->Feeds() : fStore->Due(now);
     if (force && !only.empty())
         std::erase_if(feeds, [&](const FeedSubscription& feed) { return feed.id != only; });

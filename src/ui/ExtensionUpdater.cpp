@@ -1,6 +1,7 @@
 #include "ExtensionUpdater.h"
 #if SUMMIT_MODERN_WEBKIT
 #include "ExtensionInstaller.h"
+#include "core/NetworkSettings.h"
 #include "core/OwnConnections.h"
 #include "core/ExtensionStoreDownload.h"
 #include "ExtensionTiming.h"
@@ -122,7 +123,8 @@ void ExtensionUpdater::Tick()
     if (!fController.IsReady()) return;
     EnforceBlocks();
     if (IsChecking() || !fController.IsReady()) return;
-    if (system_time() >= fNextCheck) {
+    // Not while there are only Tor windows (#831); asked again every minute.
+    if (system_time() >= fNextCheck && !network::ScheduledUpdatesWait()) {
         fNextCheck = system_time() + UpdateCheckDelaySeconds(false) * 1000000LL;
         Round(false);
     }

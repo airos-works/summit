@@ -1,4 +1,5 @@
 #include "core/OwnConnections.h"
+#include "core/NetworkSettings.h"
 #include "core/ListsManifest.h"
 #include "LinkPrivacyService.h"
 #include "LinkRouter.h"
@@ -402,6 +403,11 @@ void LinkPrivacyService::Run()
         }
         if (fStopping) break;
         if (!fUpdateNow && std::chrono::system_clock::now() < next) continue;
+        // Only Tor windows (#831).
+        if (!fUpdateNow && network::ScheduledUpdatesWait()) {
+            next = std::chrono::system_clock::now() + std::chrono::seconds(kScheduledConnectionWait);
+            continue;
+        }
         fUpdateNow = false;
         std::string error;
         if (Update(error)) next = std::chrono::system_clock::now() + kUpdateInterval;

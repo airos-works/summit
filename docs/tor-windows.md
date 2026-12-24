@@ -158,16 +158,17 @@ network process ignores prefetch requests from the session. In the engine
   leaves Summit. Its list downloads and the update checks are the
   application's own requests: they go over the ordinary network and never
   use the session.
-- **While only Tor windows are open** (Linux, #831), what Summit asks for by
-  a schedule waits: the filter, link privacy and site warning lists,
-  certificate revocations, the checks for updates of Summit and of
+- **While only Tor windows are open** (Linux and air/OS, #831), what Summit
+  asks for by a schedule waits: the filter, link privacy and site warning
+  lists, certificate revocations, the checks for updates of Summit and of
   extensions, the list of malicious extensions, and feeds. It goes out within
   about five minutes after another window opens; the lists Summit has stay in
   use meanwhile. Update Now and Check for Updates work at once, over the
   ordinary network. A connected Sync does not wait. Opening only Tor windows
-  for weeks therefore means old lists. On the other platforms these requests
-  are made with or without Tor windows
-  (`ScheduledConnectionsWait` in `core/OwnConnections.h`).
+  for weeks therefore means old lists. With *Tor for lists, updates and
+  extension downloads* on air/OS only feeds and live folders wait. Windows and
+  Android do the same (`ScheduledConnectionsWait` in `core/OwnConnections.h`);
+  the update check and live folders of Windows need an ordinary window anyway.
 
 ### Onion names
 

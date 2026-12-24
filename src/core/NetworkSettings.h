@@ -168,6 +168,10 @@ using UpdateCurlHook = bool (*)(void* curl);
 void SetUpdateCurlHook(UpdateCurlHook);
 bool HasUpdateCurlHook();
 bool ApplyToUpdateCurl(void* curl, const std::string& url);
+// Whether scheduled lists, store requests and update checks wait for a window
+// that is not Tor's (#831, ScheduledConnectionsWait()): not when they go
+// through Tor themselves. Feeds and live folders never do.
+bool ScheduledUpdatesWait();
 
 // Where Summit's own requests may be sent on to (CURLOPT_REDIR_PROTOCOLS_STR):
 // an https address only to https ones.

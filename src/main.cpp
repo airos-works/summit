@@ -1255,6 +1255,7 @@ public:
             const bool privateWindow = record->privateBrowsing && !record->tor;
             const bool torWindow = record->tor;
             fWindows.erase(record);
+            UpdateScheduledConnections();
 #if SUMMIT_MODERN_WEBKIT
             fCaptureIndicator.WindowClosed(sender);
 #endif
@@ -3325,6 +3326,14 @@ private:
         if (const auto preload = HSTSPreloadFile(); !preload.empty()) json["hsts"] = {{"preload", preload}};
         json["ct"] = CertificateSettings();
         fTorContext->SetNetworkSettings(json.dump().c_str());
+    }
+    // While only Tor windows are open, what Summit asks for by a schedule waits
+    // (#831). Without a window it stays as it was: the last one may have been
+    // Tor's.
+    void UpdateScheduledConnections() const
+    {
+        if (!fWindows.empty())
+            summit::SetOnlyTorWindows(std::all_of(fWindows.begin(), fWindows.end(), [](const WindowRecord& window) { return window.tor; }));
     }
     bool HasTorWindows() const
     {
@@ -5543,6 +5552,7 @@ private:
                 if (other.window && other.window->IsActive()) { behind = other.window; break; }
         fWindows.insert(fWindows.begin(), {BMessenger(window), window, options.key, options.privateBrowsing, options.tor, options.webApp,
             options.popup || options.extensionPopup || options.smallWindow});
+        UpdateScheduledConnections();
 #if SUMMIT_MODERN_WEBKIT
         if (!fExtensionTheme.IsEmpty()) window->PostMessage(&fExtensionTheme);
 #endif

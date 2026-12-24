@@ -1,5 +1,6 @@
 #include "NetworkSettings.h"
 #include "LinkPrivacy.h"
+#include "OwnConnections.h"
 #include <nlohmann/json.hpp>
 #include <algorithm>
 #include <atomic>
@@ -339,6 +340,11 @@ void SetUpdateCurlHook(UpdateCurlHook hook)
 bool HasUpdateCurlHook()
 {
     return gUpdateCurlHook.load();
+}
+
+bool ScheduledUpdatesWait()
+{
+    return ScheduledConnectionsWait() && !HasUpdateCurlHook();
 }
 
 bool ApplyToUpdateCurl(void* curl, const std::string& url)

@@ -362,6 +362,7 @@ void LiveFoldersView::FitHeight()
 void LiveFoldersView::Ask(bool manual, const std::string& only)
 {
     if (!fProfile || !Window() || !OwnConnectionAllowed("live-folders")) return;
+    if (!manual && ScheduledConnectionsWait()) return; // only Tor windows (#831)
     const bool visible = fPlace && !Window()->IsHidden() && !Window()->IsMinimized();
     const int64_t now = std::time(nullptr);
     auto& all = All();

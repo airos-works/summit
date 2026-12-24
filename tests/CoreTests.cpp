@@ -214,6 +214,11 @@ int main()
         CHECK(!ScheduledConnectionsWait());
         SetOnlyTorWindows(true);
         CHECK(ScheduledConnectionsWait() && OwnConnectionAllowed("filter-lists"));
+        // Lists and update checks need not wait when they go through Tor.
+        CHECK(network::ScheduledUpdatesWait());
+        network::SetUpdateCurlHook([](void*) { return true; });
+        CHECK(ScheduledConnectionsWait() && !network::ScheduledUpdatesWait());
+        network::SetUpdateCurlHook(nullptr);
         SetOnlyTorWindows(false);
         CHECK(!ScheduledConnectionsWait());
         OwnConnectionChoices fresh;

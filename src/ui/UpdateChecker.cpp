@@ -1376,8 +1376,11 @@ void UpdateChecker::MessageReceived(BMessage* message)
             break;
         case kTick: {
             const auto settings = fSettings();
-            if (settings.enabled && OwnConnectionAllowed("updates") && UpdateCheckDue(settings.lastCheck, std::time(nullptr)))
-                Check(false);
+            if (!settings.enabled || !OwnConnectionAllowed("updates") || !UpdateCheckDue(settings.lastCheck, std::time(nullptr))) break;
+            // Only Tor windows (#831): look again soon.
+            if (network::ScheduledUpdatesWait())
+                fFirst = std::make_unique<BMessageRunner>(BMessenger(this), BMessage(kTick), kScheduledConnectionWait * 1000000LL, 1);
+            else Check(false);
             break;
         }
         case kOpenRelease:
