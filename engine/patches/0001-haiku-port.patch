@@ -4455,17 +4455,19 @@ index 7986af4ea5ebee1cd9f3b6910a0b6abe3cb2ecb6..06ceae54d6847291b0b31b4db7a026b8
      RTC_LOG_ERR(LS_ERROR) << "SocketDispatcher::Initialize, file descriptor is invalid";
      return false;
 diff --git a/Source/ThirdParty/libwebrtc/Source/webrtc/rtc_base/physical_socket_server.h b/Source/ThirdParty/libwebrtc/Source/webrtc/rtc_base/physical_socket_server.h
-index 311ffde4b83c0e246c25d63818ac6fbb1bb36c47..5a4cba3503cbf9117d734541da7133c2f884917f 100644
+index 311ffde4b83c0e246c25d63818ac6fbb1bb36c47..704ad2f1634e9189a90e77e69adb03b8a6d144ad 100644
 --- a/Source/ThirdParty/libwebrtc/Source/webrtc/rtc_base/physical_socket_server.h
 +++ b/Source/ThirdParty/libwebrtc/Source/webrtc/rtc_base/physical_socket_server.h
-@@ -27,7 +27,9 @@
+@@ -27,7 +27,11 @@
  #include <sys/epoll.h>
  
  #define WEBRTC_USE_EPOLL 1
 -#elif defined(WEBRTC_FUCHSIA) || (defined(WEBRTC_MAC) && !defined(WEBRTC_WEBKIT_BUILD))
-+#elif defined(WEBRTC_FUCHSIA) || (defined(WEBRTC_MAC) && !defined(WEBRTC_WEBKIT_BUILD)) || defined(__HAIKU__)
++#elif defined(WEBRTC_FUCHSIA) || (defined(WEBRTC_MAC) && !defined(WEBRTC_WEBKIT_BUILD)) || defined(__HAIKU__) || (defined(__linux__) && !defined(__ANDROID__))
 +// WEBRTC_WEBKIT_BUILD change: Haiku uses poll(), select() is limited to
-+// descriptors below FD_SETSIZE and WebKit processes have more.
++// descriptors below FD_SETSIZE and WebKit processes have more. So does
++// Summit on Linux, which builds without WEBRTC_LINUX: its network process
++// holds the files a person chose for a page (summit#803).
  // Fuchsia implements select and poll but not epoll, and testing shows that poll
  // is faster than select.
  #include <poll.h>
@@ -155125,6 +155127,93 @@ index 6982fc84c89236c4649db98e8f8cb29c932aa6c0..fe35327fd98278df2b97c5d3eed48c11
      case WebCore::CaptureDevice::DeviceType::SystemAudio:
      case WebCore::CaptureDevice::DeviceType::Speaker:
      case WebCore::CaptureDevice::DeviceType::Unknown:
+diff --git a/Source/WebKit/NetworkProcess/ChosenFileSummit.h b/Source/WebKit/NetworkProcess/ChosenFileSummit.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..5584c888d8d7f99d94c2e3cdf07aca27fafe6948
+--- /dev/null
++++ b/Source/WebKit/NetworkProcess/ChosenFileSummit.h
+@@ -0,0 +1,81 @@
++/*
++ * Copyright (C) 2026 air/OS works.
++ *
++ * Redistribution and use in source and binary forms, with or without
++ * modification, are permitted provided that the following conditions
++ * are met:
++ * 1. Redistributions of source code must retain the above copyright
++ *    notice, this list of conditions and the following disclaimer.
++ * 2. Redistributions in binary form must reproduce the above copyright
++ *    notice, this list of conditions and the following disclaimer in the
++ *    documentation and/or other materials provided with the distribution.
++ *
++ * THIS SOFTWARE IS PROVIDED BY APPLE INC. AND ITS CONTRIBUTORS ``AS IS''
++ * AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO,
++ * THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR
++ * PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL APPLE INC. OR ITS CONTRIBUTORS
++ * BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
++ * CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
++ * SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
++ * INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
++ * CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
++ * ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF
++ * THE POSSIBILITY OF SUCH DAMAGE.
++ */
++
++#pragma once
++
++#if USE(SUMMIT) && ENABLE(BUBBLEWRAP_SANDBOX)
++
++#include <WebCore/BlobDataFileReference.h>
++#include <sys/stat.h>
++#include <wtf/ThreadSafeRefCounted.h>
++#include <wtf/text/MakeString.h>
++#include <wtf/unix/UnixFileDescriptor.h>
++
++namespace WebKit {
++
++// A file the person chose for a page (an upload, a drop) that is outside what
++// the sandboxed network process sees, such as one in /tmp: the UI process
++// hands it over opened for reading (summit#803).
++class ChosenFileSummit : public ThreadSafeRefCounted<ChosenFileSummit> {
++public:
++    static Ref<ChosenFileSummit> create(UnixFileDescriptor&& file) { return adoptRef(*new ChosenFileSummit(WTF::move(file))); }
++
++    // Opening this path gives the same file with a position of its own.
++    String path() const { return makeString("/proc/self/fd/"_s, m_file.value()); }
++
++    // Deleted, or replaced by another file of its name: only this descriptor keeps its contents.
++    bool isUnlinked() const
++    {
++        struct stat status;
++        return !fstat(m_file.value(), &status) && !status.st_nlink;
++    }
++
++private:
++    explicit ChosenFileSummit(UnixFileDescriptor&& file)
++        : m_file(WTF::move(file))
++    {
++    }
++
++    const UnixFileDescriptor m_file;
++};
++
++// Keeps the descriptor open as long as a blob names it.
++class ChosenFileReferenceSummit final : public WebCore::BlobDataFileReference {
++public:
++    static Ref<WebCore::BlobDataFileReference> create(Ref<ChosenFileSummit>&& file) { return adoptRef(*new ChosenFileReferenceSummit(WTF::move(file))); }
++
++private:
++    explicit ChosenFileReferenceSummit(Ref<ChosenFileSummit>&& file)
++        : BlobDataFileReference(file->path(), { })
++        , m_file(WTF::move(file))
++    {
++    }
++
++    const Ref<ChosenFileSummit> m_file;
++};
++
++} // namespace WebKit
++
++#endif // USE(SUMMIT) && ENABLE(BUBBLEWRAP_SANDBOX)
 diff --git a/Source/WebKit/NetworkProcess/Classifier/ResourceLoadStatisticsStore.cpp b/Source/WebKit/NetworkProcess/Classifier/ResourceLoadStatisticsStore.cpp
 index 7ffbf430fe8e5a52beba57cdf96ce29f25fae73a..58e5f139812594efdd3672295c60ff85ee98d90e 100644
 --- a/Source/WebKit/NetworkProcess/Classifier/ResourceLoadStatisticsStore.cpp
@@ -155390,7 +155479,7 @@ index be2cb0af1a848dc5be4b412dacb0a22533da318e..a78dcb7808edce40d10c2125848afc46
  
  } // namespace WebKit
 diff --git a/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.cpp b/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.cpp
-index 5991e1079177cde6c2a15e9a770e9c155a976d7b..3ee53f435943fc89f5b2a6150c31856cdeef43ba 100644
+index 5991e1079177cde6c2a15e9a770e9c155a976d7b..e2215f9fc2d8ce3f6253ceebc1fd36dc8fda8f10 100644
 --- a/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.cpp
 +++ b/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.cpp
 @@ -26,9 +26,21 @@
@@ -155466,7 +155555,17 @@ index 5991e1079177cde6c2a15e9a770e9c155a976d7b..3ee53f435943fc89f5b2a6150c31856c
  #include <wtf/LogInitialization.h>
  
  #if PLATFORM(COCOA)
-@@ -341,6 +375,10 @@ bool NetworkConnectionToWebProcess::dispatchMessage(IPC::Connection& connection,
+@@ -182,6 +216,9 @@ NetworkConnectionToWebProcess::NetworkConnectionToWebProcess(WebCore::ProcessIde
+     , m_sharedPreferencesForWebProcess(parameters.sharedPreferencesForWebProcess)
+     , m_hostedDomains(WTF::move(parameters.hostedDomains))
+     , m_crossOriginIsolation(parameters.crossOriginIsolation)
++#if USE(SUMMIT) && ENABLE(BUBBLEWRAP_SANDBOX)
++    , m_deletedChosenFilesTimerSummit(RunLoop::mainSingleton(), "NetworkConnectionToWebProcess::DeletedChosenFiles"_s, this, &NetworkConnectionToWebProcess::forgetDeletedChosenFilesSummit)
++#endif
+ #if PLATFORM(COCOA)
+     , m_webProcessAuditToken(parameters.webProcessAuditToken.transform([](auto& token) { return token.auditToken(); }))
+ #endif
+@@ -341,6 +378,10 @@ bool NetworkConnectionToWebProcess::dispatchMessage(IPC::Connection& connection,
          MESSAGE_CHECK_WITH_RETURN_VALUE(AtomicObjectIdentifier<WebSocketIdentifierType>::isValidIdentifier(decoder.destinationID()), false);
          if (RefPtr channel = m_networkSocketChannels.get(AtomicObjectIdentifier<WebSocketIdentifierType>(decoder.destinationID())))
              channel->didReceiveMessage(connection, decoder);
@@ -155477,7 +155576,7 @@ index 5991e1079177cde6c2a15e9a770e9c155a976d7b..3ee53f435943fc89f5b2a6150c31856c
          return true;
      }
  
-@@ -511,6 +549,10 @@ void NetworkConnectionToWebProcess::didClose(IPC::Connection& connection)
+@@ -511,6 +552,10 @@ void NetworkConnectionToWebProcess::didClose(IPC::Connection& connection)
      m_isClosed = true;
  
      closeAllEntangledMessagePorts();
@@ -155488,7 +155587,7 @@ index 5991e1079177cde6c2a15e9a770e9c155a976d7b..3ee53f435943fc89f5b2a6150c31856c
  
      // Stop the ServiceWorker context connection before unregistering clients so unloading clients
      // do not target the closing connection, then recreate it only if other processes still need it.
-@@ -583,7 +625,7 @@ void NetworkConnectionToWebProcess::queryLocalNetworkAccessPermission(std::optio
+@@ -583,7 +628,7 @@ void NetworkConnectionToWebProcess::queryLocalNetworkAccessPermission(std::optio
      protect(NetworkProcess::singleton().parentProcessConnection())->sendWithAsyncReply(Messages::NetworkProcessProxy::QueryLocalNetworkAccessPermission(sessionID(), webPageProxyID, origin, addressSpace), WTF::move(completion));
  }
  
@@ -155497,7 +155596,7 @@ index 5991e1079177cde6c2a15e9a770e9c155a976d7b..3ee53f435943fc89f5b2a6150c31856c
  {
      auto clientOrigin = WTF::move(untrustedClientOrigin).unsafeExtractWithoutValidation(IPC::UnvalidatedReason::NeedsReview);
  
-@@ -600,10 +642,138 @@ void NetworkConnectionToWebProcess::createSocketChannel(const ResourceRequest& r
+@@ -600,9 +645,137 @@ void NetworkConnectionToWebProcess::createSocketChannel(const ResourceRequest& r
      }
  
      ASSERT(!m_networkSocketChannels.contains(identifier));
@@ -155599,7 +155698,7 @@ index 5991e1079177cde6c2a15e9a770e9c155a976d7b..3ee53f435943fc89f5b2a6150c31856c
 +#endif
          m_networkSocketChannels.add(identifier, channel.releaseNonNull());
 +    }
-+}
+ }
 +#endif
 +
 +#if USE(SUMMIT)
@@ -155620,8 +155719,8 @@ index 5991e1079177cde6c2a15e9a770e9c155a976d7b..3ee53f435943fc89f5b2a6150c31856c
 +        return;
 +    }
 +    completion(SummitBytecodeCache::open(m_sessionID, site, name));
- }
- 
++}
++
 +void NetworkConnectionToWebProcess::writeBytecodeCacheSummit(IPC::Untrusted<RegistrableDomain>&& untrustedSite, const String& name, uint64_t replacing, WebCore::SharedMemory::Handle&& data)
 +{
 +    // Checked right below against the sites this web process has loaded.
@@ -155633,11 +155732,10 @@ index 5991e1079177cde6c2a15e9a770e9c155a976d7b..3ee53f435943fc89f5b2a6150c31856c
 +    SummitBytecodeCache::write(m_sessionID, site, name, replacing, WTF::move(data));
 +}
 +#endif
-+
+ 
  void NetworkConnectionToWebProcess::removeSocketChannel(WebSocketIdentifier identifier)
  {
-     ASSERT(m_networkSocketChannels.contains(identifier));
-@@ -664,6 +834,9 @@ void NetworkConnectionToWebProcess::scheduleResourceLoad(NetworkResourceLoadPara
+@@ -664,6 +837,9 @@ void NetworkConnectionToWebProcess::scheduleResourceLoad(NetworkResourceLoadPara
          RELEASE_LOG_ERROR(Loading, "scheduleResourceLoad: dropping load from process %" PRIu64 " for pageID not in allow-list", m_webProcessIdentifier.toUInt64());
          return;
      }
@@ -155647,7 +155745,7 @@ index 5991e1079177cde6c2a15e9a770e9c155a976d7b..3ee53f435943fc89f5b2a6150c31856c
  
      CONNECTION_RELEASE_LOG(Loading, "scheduleResourceLoad: (parentPID=%d, pageProxyID=%" PRIu64 ", webPageID=%" PRIu64 ", frameID=%" PRIu64 ", resourceID=%" PRIu64 ", existingLoaderToResume=%" PRIu64 ")", loadParameters.parentPID, loadParameters.webPageProxyID.toUInt64(), loadParameters.webPageID.toUInt64(), loadParameters.webFrameID.toUInt64(), loadParameters.identifier ? loadParameters.identifier->toUInt64() : 0, existingLoaderToResume ? existingLoaderToResume->toUInt64() : 0);
  
-@@ -958,10 +1131,252 @@ auto NetworkConnectionToWebProcess::localNetworkAccessFrameRecord(FrameIdentifie
+@@ -958,10 +1134,252 @@ auto NetworkConnectionToWebProcess::localNetworkAccessFrameRecord(FrameIdentifie
      return m_localNetworkAccessFrameRecords.getOptional(*parentFrameID);
  }
  
@@ -155753,10 +155851,8 @@ index 5991e1079177cde6c2a15e9a770e9c155a976d7b..3ee53f435943fc89f5b2a6150c31856c
 +    prefetchDNSForHeldRequestSummit(url, firstPartyForCookies);
 +}
 +
- void NetworkConnectionToWebProcess::prefetchDNS(const String& hostname)
- {
--    if (CheckedPtr networkSession = this->networkSession(); networkSession && networkSession->canPrefetchDNS())
--        WebCore::prefetchDNS(hostname);
++void NetworkConnectionToWebProcess::prefetchDNS(const String& hostname)
++{
 +    prefetchDNSSummit(hostname, { });
 +}
 +
@@ -155871,9 +155967,11 @@ index 5991e1079177cde6c2a15e9a770e9c155a976d7b..3ee53f435943fc89f5b2a6150c31856c
 +
 +bool NetworkConnectionToWebProcess::mayPrefetchDNSSummit(const String& hostname)
 +#else
-+void NetworkConnectionToWebProcess::prefetchDNS(const String& hostname)
+ void NetworkConnectionToWebProcess::prefetchDNS(const String& hostname)
 +#endif
-+{
+ {
+-    if (CheckedPtr networkSession = this->networkSession(); networkSession && networkSession->canPrefetchDNS())
+-        WebCore::prefetchDNS(hostname);
 +#if PLATFORM(HAIKU) && USE(SUMMIT)
 +    // Prefetching looks names up as the profile's session does: only its
 +    // pages prefetch. A Tor session's names go only to tor (#330); a private
@@ -155902,7 +156000,7 @@ index 5991e1079177cde6c2a15e9a770e9c155a976d7b..3ee53f435943fc89f5b2a6150c31856c
  }
  
  void NetworkConnectionToWebProcess::sendH2Ping(URL&& url, WebPageProxyIdentifier webPageProxyID, WebCore::PageIdentifier webPageID, WebCore::FrameIdentifier webFrameID, std::optional<NavigatingToAppBoundDomain> isNavigatingToAppBoundDomain, OptionSet<WebCore::AdvancedPrivacyProtections> advancedPrivacyProtections, CompletionHandler<void(std::expected<Seconds, ResourceError>&&)>&& completionHandler)
-@@ -1009,7 +1424,7 @@ void NetworkConnectionToWebProcess::preconnectTo(PreconnectRequest&& preconnectR
+@@ -1009,7 +1427,7 @@ void NetworkConnectionToWebProcess::preconnectTo(PreconnectRequest&& preconnectR
      }
  #endif
  
@@ -155911,7 +156009,7 @@ index 5991e1079177cde6c2a15e9a770e9c155a976d7b..3ee53f435943fc89f5b2a6150c31856c
      CheckedPtr session = networkSession();
      if (session && session->allowsServerPreconnect()) {
          NetworkLoadParameters parameters;
-@@ -1354,8 +1769,19 @@ void NetworkConnectionToWebProcess::setRawCookie(const URL& firstParty, const UR
+@@ -1354,8 +1772,19 @@ void NetworkConnectionToWebProcess::setRawCookie(const URL& firstParty, const UR
  {
      auto access = validateCookieAccess("setRawCookie"_s, firstParty, url, nullptr, std::nullopt);
      MESSAGE_CHECK(access != CookieAccess::Terminate);
@@ -155933,7 +156031,7 @@ index 5991e1079177cde6c2a15e9a770e9c155a976d7b..3ee53f435943fc89f5b2a6150c31856c
      if (access != CookieAccess::Allow)
          return;
  
-@@ -1538,7 +1964,13 @@ bool NetworkConnectionToWebProcess::isFilePathAllowed(const String& inputPath)
+@@ -1538,7 +1967,13 @@ bool NetworkConnectionToWebProcess::isFilePathAllowed(const String& inputPath)
          path = parentPath;
          parentPath = FileSystem::parentPath(path.impl());
      }
@@ -155947,11 +156045,85 @@ index 5991e1079177cde6c2a15e9a770e9c155a976d7b..3ee53f435943fc89f5b2a6150c31856c
  }
  
  static bool shouldCheckBlobFileAccess()
+@@ -1572,6 +2007,12 @@ void NetworkConnectionToWebProcess::registerInternalFileBlobURL(const URL& url,
+ #endif
+ 
+     m_blobURLs.add({ url, std::nullopt });
++#if USE(SUMMIT) && ENABLE(BUBBLEWRAP_SANDBOX)
++    if (auto file = replacementPath.isEmpty() ? chosenFileReferenceSummit(path) : nullptr) {
++        session->blobRegistry().registerInternalFileBlobURL(url, file.releaseNonNull(), contentType);
++        return;
++    }
++#endif
+     session->blobRegistry().registerInternalFileBlobURL(url, BlobDataFileReferenceWithSandboxExtension::create(path, replacementPath, SandboxExtension::create(WTF::move(extensionHandle))), contentType);
+ }
+ 
+@@ -1615,7 +2056,15 @@ void NetworkConnectionToWebProcess::registerInternalBlobURLOptionallyFileBacked(
+ 
+     RefPtr<BlobDataFileReference> file;
+     if (!blobFileAccessEnforcementEnabled() || !shouldCheckBlobFileAccess() || isFilePathAllowed(fileBackedPath))
++#if USE(SUMMIT) && ENABLE(BUBBLEWRAP_SANDBOX)
++    {
++        file = chosenFileReferenceSummit(fileBackedPath);
++        if (!file)
++            file = BlobDataFileReferenceWithSandboxExtension::create(fileBackedPath);
++    }
++#else
+         file = BlobDataFileReferenceWithSandboxExtension::create(fileBackedPath);
++#endif
+     else if (!session->blobRegistry().blobDataFromURL(srcURL)) {
+         CONNECTION_RELEASE_LOG_ERROR(Loading, "registerInternalBlobURLOptionallyFileBacked: refusing to back a blob with a file path this process is not allowed, and srcURL is not registered");
+         return;
+@@ -1781,6 +2230,36 @@ void NetworkConnectionToWebProcess::allowAccessToFile(const String& path)
+     m_allowedFilePaths.add(FileSystem::lexicallyNormal(path.impl()));
+ }
+ 
++#if USE(SUMMIT) && ENABLE(BUBBLEWRAP_SANDBOX)
++void NetworkConnectionToWebProcess::keepChosenFileSummit(const String& path, UnixFileDescriptor&& file)
++{
++    // Choosing the path again replaces the file for new blobs; those there are keep theirs.
++    m_chosenFilesSummit.set(FileSystem::lexicallyNormal(path.impl()), ChosenFileSummit::create(WTF::move(file)));
++    if (!m_deletedChosenFilesTimerSummit.isActive())
++        m_deletedChosenFilesTimerSummit.startOneShot(60_s);
++}
++
++// A deleted file takes its space (in /tmp often memory) until nobody has it open: only the page's blobs keep one.
++void NetworkConnectionToWebProcess::forgetDeletedChosenFilesSummit()
++{
++    m_chosenFilesSummit.removeIf([](auto& entry) {
++        return entry.value->hasOneRef() && entry.value->isUnlinked();
++    });
++    if (!m_chosenFilesSummit.isEmpty())
++        m_deletedChosenFilesTimerSummit.startOneShot(60_s);
++}
++
++RefPtr<BlobDataFileReference> NetworkConnectionToWebProcess::chosenFileReferenceSummit(const String& path)
++{
++    if (m_chosenFilesSummit.isEmpty())
++        return nullptr;
++    auto entry = m_chosenFilesSummit.find(FileSystem::lexicallyNormal(path.impl()));
++    if (entry == m_chosenFilesSummit.end())
++        return nullptr;
++    return ChosenFileReferenceSummit::create(entry->value.copyRef());
++}
++#endif
++
+ void NetworkConnectionToWebProcess::setCaptureExtraNetworkLoadMetricsEnabled(bool enabled)
+ {
+     m_captureExtraNetworkLoadMetricsEnabled = enabled;
 diff --git a/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.h b/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.h
-index 86dfeddd555338b7979b9b22096a8d4f836f598a..abe9ca6a952b29f847d6f0464cafaf948678209c 100644
+index 86dfeddd555338b7979b9b22096a8d4f836f598a..d4c9c698446ef0d0116eecdf1b0068b426b9ee4b 100644
 --- a/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.h
 +++ b/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.h
-@@ -46,6 +46,7 @@
+@@ -25,6 +25,7 @@
+ 
+ #pragma once
+ 
++#include "ChosenFileSummit.h"
+ #include "Connection.h"
+ #include "DownloadID.h"
+ #include "NetworkActivityTracker.h"
+@@ -46,6 +47,7 @@
  #include <JavaScriptCore/ConsoleTypes.h>
  #include <WebCore/DeferredFetchIdentifier.h>
  #include <WebCore/ExceptionData.h>
@@ -155959,7 +156131,7 @@ index 86dfeddd555338b7979b9b22096a8d4f836f598a..abe9ca6a952b29f847d6f0464cafaf94
  #include <WebCore/FrameIdentifier.h>
  #include <WebCore/IPAddressSpace.h>
  #include <WebCore/LayoutMilestone.h>
-@@ -121,11 +122,14 @@ enum class IsInitiatedByWorker : bool;
+@@ -121,11 +123,14 @@ enum class IsInitiatedByWorker : bool;
  }
  
  namespace IPC {
@@ -155974,7 +156146,7 @@ index 86dfeddd555338b7979b9b22096a8d4f836f598a..abe9ca6a952b29f847d6f0464cafaf94
  class NetworkOriginAccessPatterns;
  class NetworkSchemeRegistry;
  class NetworkResourceLoader;
-@@ -212,6 +216,18 @@ public:
+@@ -212,6 +217,18 @@ public:
  
      bool usesSingleWebProcess() const { return m_sharedPreferencesForWebProcess.usesSingleWebProcess; }
      bool blobFileAccessEnforcementEnabled() const { return m_sharedPreferencesForWebProcess.blobFileAccessEnforcementEnabled; }
@@ -155993,7 +156165,7 @@ index 86dfeddd555338b7979b9b22096a8d4f836f598a..abe9ca6a952b29f847d6f0464cafaf94
      bool compressionDictionaryEnabled();
      bool localNetworkAccessEnabled() const { return m_sharedPreferencesForWebProcess.localNetworkAccessEnabled; }
      NODELETE WebCore::CredentiallessSupport credentiallessSupport() const;
-@@ -222,6 +238,17 @@ public:
+@@ -222,6 +239,17 @@ public:
      };
      void recordLocalNetworkAccessFrame(WebCore::FrameIdentifier, LocalNetworkAccessFrameRecord&&);
      std::optional<LocalNetworkAccessFrameRecord> localNetworkAccessFrameRecord(WebCore::FrameIdentifier, std::optional<WebCore::FrameIdentifier> parentFrameID) const;
@@ -156011,7 +156183,17 @@ index 86dfeddd555338b7979b9b22096a8d4f836f598a..abe9ca6a952b29f847d6f0464cafaf94
  
      void didCleanupResourceLoader(NetworkResourceLoader&);
      void transferKeptAliveLoad(NetworkResourceLoader&);
-@@ -355,6 +382,23 @@ private:
+@@ -317,6 +345,9 @@ public:
+     WebSWServerToContextConnection* swContextConnection() LIFETIME_BOUND { return m_swContextConnection.get(); }
+     void clearFrameLoadRecordsForStorageAccess(WebCore::FrameIdentifier);
+     void allowAccessToFile(const String& path);
++#if USE(SUMMIT) && ENABLE(BUBBLEWRAP_SANDBOX)
++    void keepChosenFileSummit(const String& path, UnixFileDescriptor&&);
++#endif
+     void loadCancelledDownloadRedirectRequestInFrame(const WebCore::ResourceRequest&, const WebCore::FrameIdentifier&, const WebCore::PageIdentifier&);
+ 
+     NODELETE bool isAlwaysOnLoggingAllowed() const;
+@@ -355,6 +386,23 @@ private:
      void removeDeferredFetch(WebCore::DeferredFetchIdentifier);
      void sendAllDeferredFetches();
      void prefetchDNS(const String&);
@@ -156035,7 +156217,7 @@ index 86dfeddd555338b7979b9b22096a8d4f836f598a..abe9ca6a952b29f847d6f0464cafaf94
      void sendH2Ping(URL&&, WebPageProxyIdentifier, WebCore::PageIdentifier, WebCore::FrameIdentifier, std::optional<NavigatingToAppBoundDomain>, OptionSet<WebCore::AdvancedPrivacyProtections>, CompletionHandler<void(std::expected<WTF::Seconds, WebCore::ResourceError>&&)>&&);
      void preconnectTo(PreconnectRequest&&);
      void isResourceLoadFinished(WebCore::ResourceLoaderIdentifier, CompletionHandler<void(bool)>&&);
-@@ -416,7 +460,19 @@ private:
+@@ -416,7 +464,19 @@ private:
  
      void setCaptureExtraNetworkLoadMetricsEnabled(bool);
  
@@ -156056,7 +156238,7 @@ index 86dfeddd555338b7979b9b22096a8d4f836f598a..abe9ca6a952b29f847d6f0464cafaf94
      void queryLocalNetworkAccessPermission(std::optional<WebPageProxyIdentifier>, IPC::Untrusted<WebCore::ClientOrigin>&&, WebCore::IPAddressSpace, CompletionHandler<void(std::optional<WebCore::PermissionState>)>&&);
      void countWebSocketChannelsForTesting(CompletionHandler<void(uint32_t)>&&);
  
-@@ -600,6 +656,10 @@ private:
+@@ -600,6 +660,10 @@ private:
      const PAL::SessionID m_sessionID;
  
      HashMap<WebCore::WebSocketIdentifier, Ref<NetworkSocketChannel>> m_networkSocketChannels;
@@ -156067,6 +156249,20 @@ index 86dfeddd555338b7979b9b22096a8d4f836f598a..abe9ca6a952b29f847d6f0464cafaf94
      NetworkResourceLoadMap m_networkResourceLoaders;
      HashSet<WebCore::ResourceLoaderIdentifier> m_loadsWaitingForServiceWorkerImport;
      Vector<ResourceNetworkActivityTracker> m_networkActivityTrackers;
+@@ -660,6 +724,13 @@ private:
+     const std::optional<audit_token_t> m_webProcessAuditToken;
+ #endif
+     HashSet<String> m_allowedFilePaths;
++#if USE(SUMMIT) && ENABLE(BUBBLEWRAP_SANDBOX)
++    RefPtr<WebCore::BlobDataFileReference> chosenFileReferenceSummit(const String& path);
++    void forgetDeletedChosenFilesSummit();
++    // As long as the web process runs, like its right to read the path: a form that comes back with Back names it again.
++    HashMap<String, Ref<ChosenFileSummit>> m_chosenFilesSummit;
++    RunLoop::Timer m_deletedChosenFilesTimerSummit;
++#endif
+ #if ENABLE(IPC_TESTING_API)
+     const Ref<IPCTester> m_ipcTester;
+ #endif
 diff --git a/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.messages.in b/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.messages.in
 index 5f1ecad7f184d40bb18a091c75652ddcf1aba0ae..84917bbfc4d5d507e47409d61f8281c623fba43a 100644
 --- a/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.messages.in
@@ -156516,7 +156712,7 @@ index 1245abb96b4e91c7003e2bd6edbc4d02a13d39bc..589e016d19781e20a27957a8f6cb9167
  
  } // namespace WebKit
 diff --git a/Source/WebKit/NetworkProcess/NetworkProcess.cpp b/Source/WebKit/NetworkProcess/NetworkProcess.cpp
-index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..216cad7c70c4b42d11738aff24eca63016f676a2 100644
+index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..464c655467795e9093696cf793fb31622e8ebd67 100644
 --- a/Source/WebKit/NetworkProcess/NetworkProcess.cpp
 +++ b/Source/WebKit/NetworkProcess/NetworkProcess.cpp
 @@ -27,6 +27,27 @@
@@ -156547,15 +156743,19 @@ index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..216cad7c70c4b42d11738aff24eca630
  #include "ArgumentCoders.h"
  #include "Attachment.h"
  #include "AuthenticationManager.h"
-@@ -100,6 +121,7 @@
+@@ -99,7 +120,11 @@
+ #include <WebCore/StorageAccessQuirks.h>
  #include <WebCore/UserContentURLPattern.h>
  #include <algorithm>
++#if USE(SUMMIT) && ENABLE(BUBBLEWRAP_SANDBOX)
++#include <sys/resource.h>
++#endif
  #include <wtf/Borrow.h>
 +#include <wtf/Box.h>
  #include <wtf/CallbackAggregator.h>
  #include <wtf/CryptographicallyRandomNumber.h>
  #include <wtf/NeverDestroyed.h>
-@@ -136,12 +158,19 @@
+@@ -136,12 +161,19 @@
  #if USE(SOUP)
  #include "NetworkSessionSoup.h"
  #include <WebCore/SoupNetworkSession.h>
@@ -156575,7 +156775,7 @@ index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..216cad7c70c4b42d11738aff24eca630
  #if HAVE(WEBCONTENTRESTRICTIONS)
  #include <WebCore/MockParentalControlsURLFilter.h>
  #include <WebCore/ParentalControlsURLFilter.h>
-@@ -535,6 +564,42 @@ void NetworkProcess::initializeNetworkProcess(NetworkProcessCreationParameters&&
+@@ -535,6 +567,42 @@ void NetworkProcess::initializeNetworkProcess(NetworkProcessCreationParameters&&
      RELEASE_LOG(Process, "%p - NetworkProcess::initializeNetworkProcess: Presenting processPID=%d", this, legacyPresentingApplicationPID());
  }
  
@@ -156618,7 +156818,7 @@ index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..216cad7c70c4b42d11738aff24eca630
  const IPC::MessageTable& NetworkProcess::messageTable() const
  {
      return IPC::networkProcessMessageTable();
-@@ -548,6 +613,14 @@ void NetworkProcess::initializeConnection(IPC::Connection* connection)
+@@ -548,6 +616,14 @@ void NetworkProcess::initializeConnection(IPC::Connection* connection)
      // in case the main thread is unresponsive or didClose() takes too long.
      connection->setDidCloseOnConnectionWorkQueueCallback(callExitSoon);
  
@@ -156633,7 +156833,18 @@ index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..216cad7c70c4b42d11738aff24eca630
      for (auto& supplement : borrow(m_supplements).values())
          supplement->initializeConnection(connection);
  
-@@ -981,6 +1054,10 @@ void NetworkProcess::setSession(PAL::SessionID sessionID, std::unique_ptr<Networ
+@@ -583,6 +659,10 @@ void NetworkProcess::createNetworkConnectionToWebProcess(ProcessIdentifier ident
+ 
+     for (auto& path : m_pendingAllowedFilePathsByProcess.take(identifier))
+         connection->allowAccessToFile(path);
++#if USE(SUMMIT) && ENABLE(BUBBLEWRAP_SANDBOX)
++    for (auto& [path, file] : m_pendingChosenFilesSummit.take(identifier))
++        connection->keepChosenFileSummit(path, WTF::move(file));
++#endif
+ 
+     CheckedPtr storage = storageSession(sessionID);
+ 
+@@ -981,6 +1061,10 @@ void NetworkProcess::setSession(PAL::SessionID sessionID, std::unique_ptr<Networ
  void NetworkProcess::destroySession(PAL::SessionID sessionID, CompletionHandler<void()>&& completionHandler)
  {
      RELEASE_ASSERT(RunLoop::isMain());
@@ -156644,7 +156855,7 @@ index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..216cad7c70c4b42d11738aff24eca630
  
      if (auto session = m_networkSessions.take(sessionID)) {
          auto dataStoreIdentifier = session->dataStoreIdentifier();
-@@ -1047,6 +1124,11 @@ void NetworkProcess::getAllPushSubscriptionOrigins(PAL::SessionID sessionID, Com
+@@ -1047,6 +1131,11 @@ void NetworkProcess::getAllPushSubscriptionOrigins(PAL::SessionID sessionID, Com
          session->notificationManager().getAllPushSubscriptionOrigins(WTF::move(completionHandler));
          return;
      }
@@ -156656,7 +156867,7 @@ index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..216cad7c70c4b42d11738aff24eca630
  #endif
      completionHandler({ });
  }
-@@ -2032,7 +2114,7 @@ void NetworkProcess::preconnectTo(PAL::SessionID sessionID, WebPageProxyIdentifi
+@@ -2032,7 +2121,7 @@ void NetworkProcess::preconnectTo(PAL::SessionID sessionID, WebPageProxyIdentifi
  
      LOG_WITH_STREAM(Network, stream << "(NetworkProcess) Preconnecting to URL "_s << url.string() << " (storedCredentialsPolicy "_s << (int)storedCredentialsPolicy << ")"_s);
  
@@ -156665,7 +156876,7 @@ index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..216cad7c70c4b42d11738aff24eca630
  #if ENABLE(LEGACY_CUSTOM_PROTOCOL_MANAGER)
      if (RefPtr { supplement<LegacyCustomProtocolManager>() }->supportsScheme(url.protocol().toString()))
          return;
-@@ -2144,7 +2226,7 @@ void NetworkProcess::fetchWebsiteData(PAL::SessionID sessionID, OptionSet<Websit
+@@ -2144,7 +2233,7 @@ void NetworkProcess::fetchWebsiteData(PAL::SessionID sessionID, OptionSet<Websit
          }
      }
  
@@ -156674,7 +156885,7 @@ index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..216cad7c70c4b42d11738aff24eca630
      if (websiteDataTypes.contains(WebsiteDataType::HSTSCache))
          callbackAggregator->m_websiteData.hostNamesWithHSTSCache = hostNamesWithHSTSCache(sessionID);
  #endif
-@@ -2212,6 +2294,10 @@ void NetworkProcess::performDeleteWebsiteDataTask(TaskIdentifier taskIdentifier,
+@@ -2212,6 +2301,10 @@ void NetworkProcess::performDeleteWebsiteDataTask(TaskIdentifier taskIdentifier,
  
  void NetworkProcess::deleteWebsiteData(PAL::SessionID sessionID, OptionSet<WebsiteDataType> websiteDataTypes, WallTime modifiedSince, const HashSet<WebCore::ProcessIdentifier>& activeWebProcesses, CompletionHandler<void()>&& completionHandler)
  {
@@ -156685,7 +156896,7 @@ index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..216cad7c70c4b42d11738aff24eca630
      auto taskIdentifier = TaskIdentifier::generate();
      bool willWait = false;
      m_deleteWebsiteDataTasks.add(taskIdentifier, DeleteWebsiteDataTask { sessionID, websiteDataTypes, modifiedSince, WTF::move(completionHandler) });
-@@ -2266,7 +2352,7 @@ void NetworkProcess::deleteWebsiteDataImpl(PAL::SessionID sessionID, OptionSet<W
+@@ -2266,7 +2359,7 @@ void NetworkProcess::deleteWebsiteDataImpl(PAL::SessionID sessionID, OptionSet<W
      RELEASE_LOG(Storage, "NetworkProcess::deleteWebsiteDataImpl starts deleting data modified since %f for session %" PRIu64, modifiedSince.secondsSinceEpoch().value(), sessionID.toUInt64());
      CheckedPtr session = networkSession(sessionID);
  
@@ -156694,7 +156905,7 @@ index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..216cad7c70c4b42d11738aff24eca630
      if (websiteDataTypes.contains(WebsiteDataType::HSTSCache))
          clearHSTSCache(sessionID, modifiedSince);
  #endif
-@@ -2274,6 +2360,13 @@ void NetworkProcess::deleteWebsiteDataImpl(PAL::SessionID sessionID, OptionSet<W
+@@ -2274,6 +2367,13 @@ void NetworkProcess::deleteWebsiteDataImpl(PAL::SessionID sessionID, OptionSet<W
      if (websiteDataTypes.contains(WebsiteDataType::Cookies)) {
          if (CheckedPtr networkStorageSession = storageSession(sessionID))
              networkStorageSession->deleteAllCookiesModifiedSince(modifiedSince, [clearTasksHandler] { });
@@ -156708,7 +156919,7 @@ index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..216cad7c70c4b42d11738aff24eca630
      }
  
      if (websiteDataTypes.contains(WebsiteDataType::Credentials)) {
-@@ -2289,6 +2382,9 @@ void NetworkProcess::deleteWebsiteDataImpl(PAL::SessionID sessionID, OptionSet<W
+@@ -2289,6 +2389,9 @@ void NetworkProcess::deleteWebsiteDataImpl(PAL::SessionID sessionID, OptionSet<W
  
  #if ENABLE(WEB_PUSH_NOTIFICATIONS)
          session->notificationManager().removeAllPushSubscriptions([clearTasksHandler](auto&&) { });
@@ -156718,7 +156929,7 @@ index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..216cad7c70c4b42d11738aff24eca630
  #endif
      }
  
-@@ -2378,6 +2474,10 @@ static void deleteCacheRecordsForOrigin(NetworkCache::Cache& cache, const Client
+@@ -2378,6 +2481,10 @@ static void deleteCacheRecordsForOrigin(NetworkCache::Cache& cache, const Client
  
  void NetworkProcess::deleteWebsiteDataForOrigin(PAL::SessionID sessionID, OptionSet<WebsiteDataType> websiteDataTypes, const ClientOrigin& origin, CompletionHandler<void()>&& completionHandler)
  {
@@ -156729,7 +156940,7 @@ index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..216cad7c70c4b42d11738aff24eca630
      auto clearTasksHandler = WTF::CallbackAggregator::create([completionHandler = WTF::move(completionHandler)]() mutable {
          completionHandler();
          RELEASE_LOG(Storage, "NetworkProcess::deleteWebsiteDataForOrigin finished deleting data");
-@@ -2410,6 +2510,10 @@ void NetworkProcess::deleteWebsiteDataForOrigin(PAL::SessionID sessionID, Option
+@@ -2410,6 +2517,10 @@ void NetworkProcess::deleteWebsiteDataForOrigin(PAL::SessionID sessionID, Option
  
  void NetworkProcess::deleteWebsiteDataForOrigins(PAL::SessionID sessionID, OptionSet<WebsiteDataType> websiteDataTypes, const Vector<SecurityOriginData>& originDatas, const Vector<String>& cookieHostNames, const Vector<String>& HSTSCacheHostNames, const Vector<RegistrableDomain>& registrableDomains, CompletionHandler<void()>&& completionHandler)
  {
@@ -156740,7 +156951,7 @@ index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..216cad7c70c4b42d11738aff24eca630
      auto clearTasksHandler = WTF::CallbackAggregator::create([completionHandler = WTF::move(completionHandler)]() mutable {
          completionHandler();
          RELEASE_LOG(Storage, "NetworkProcess::deleteWebsiteDataForOrigins finished deleting data");
-@@ -2422,9 +2526,15 @@ void NetworkProcess::deleteWebsiteDataForOrigins(PAL::SessionID sessionID, Optio
+@@ -2422,9 +2533,15 @@ void NetworkProcess::deleteWebsiteDataForOrigins(PAL::SessionID sessionID, Optio
      if (websiteDataTypes.contains(WebsiteDataType::Cookies)) {
          if (CheckedPtr networkStorageSession = storageSession(sessionID))
              networkStorageSession->deleteCookiesForHostnames(borrowedCookieHostNames->span(), [clearTasksHandler] { });
@@ -156757,7 +156968,7 @@ index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..216cad7c70c4b42d11738aff24eca630
      if (websiteDataTypes.contains(WebsiteDataType::HSTSCache))
          deleteHSTSCacheForHostNames(sessionID, HSTSCacheHostNames);
  #endif
-@@ -2452,6 +2562,9 @@ void NetworkProcess::deleteWebsiteDataForOrigins(PAL::SessionID sessionID, Optio
+@@ -2452,6 +2569,9 @@ void NetworkProcess::deleteWebsiteDataForOrigins(PAL::SessionID sessionID, Optio
  
  #if ENABLE(WEB_PUSH_NOTIFICATIONS)
              session->notificationManager().removePushSubscriptionsForOrigin(SecurityOriginData { originData }, [clearTasksHandler](auto&&) { });
@@ -156767,7 +156978,7 @@ index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..216cad7c70c4b42d11738aff24eca630
  #endif
          }
      }
-@@ -2526,6 +2639,10 @@ static Vector<WebCore::SecurityOriginData> filterForRegistrableDomains(const Has
+@@ -2526,6 +2646,10 @@ static Vector<WebCore::SecurityOriginData> filterForRegistrableDomains(const Has
  
  void NetworkProcess::deleteAndRestrictWebsiteDataForRegistrableDomains(PAL::SessionID sessionID, OptionSet<WebsiteDataType> websiteDataTypes, RegistrableDomainsToDeleteOrRestrictWebsiteDataFor&& domains, CompletionHandler<void(HashSet<RegistrableDomain>&&)>&& completionHandler)
  {
@@ -156778,7 +156989,7 @@ index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..216cad7c70c4b42d11738aff24eca630
      RELEASE_LOG(Storage, "NetworkProcess::deleteAndRestrictWebsiteDataForRegistrableDomains started to delete and restrict data for session %" PRIu64 " with candidate domains - %zu domainsToDeleteAllCookiesFor, %zu domainsToDeleteAllButHttpOnlyCookiesFor, %zu domainsToDeleteAllScriptWrittenStorageFor", sessionID.toUInt64(), domains.domainsToDeleteAllCookiesFor.size(), domains.domainsToDeleteAllButHttpOnlyCookiesFor.size(), domains.domainsToDeleteAllScriptWrittenStorageFor.size());
      CheckedPtr session = networkSession(sessionID);
  
-@@ -2635,6 +2752,9 @@ void NetworkProcess::deleteAndRestrictWebsiteDataForRegistrableDomains(PAL::Sess
+@@ -2635,6 +2759,9 @@ void NetworkProcess::deleteAndRestrictWebsiteDataForRegistrableDomains(PAL::Sess
                          continue;
  #endif
                      session->notificationManager().removePushSubscriptionsForOrigin(SecurityOriginData { securityOrigin }, [callbackAggregator](auto&&) { });
@@ -156788,7 +156999,7 @@ index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..216cad7c70c4b42d11738aff24eca630
  #endif
                  }
              }
-@@ -3082,6 +3202,11 @@ void NetworkProcess::systemDidWake()
+@@ -3082,6 +3209,11 @@ void NetworkProcess::systemDidWake()
  #if USE(SOUP)
  void NetworkProcess::prefetchDNS(const String& hostname)
  {
@@ -156800,7 +157011,7 @@ index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..216cad7c70c4b42d11738aff24eca630
      WebCore::prefetchDNS(hostname);
  }
  #endif
-@@ -3162,6 +3287,68 @@ void NetworkProcess::didIncreaseQuota(PAL::SessionID sessionID, ClientOrigin&& o
+@@ -3162,6 +3294,68 @@ void NetworkProcess::didIncreaseQuota(PAL::SessionID sessionID, ClientOrigin&& o
          session->storageManager().didIncreaseQuota(WTF::move(origin), identifier, newQuota);
  }
  
@@ -156869,7 +157080,7 @@ index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..216cad7c70c4b42d11738aff24eca630
  void NetworkProcess::renameOriginInWebsiteData(PAL::SessionID sessionID, SecurityOriginData&& oldOrigin, SecurityOriginData&& newOrigin, OptionSet<WebsiteDataType> dataTypes, CompletionHandler<void()>&& completionHandler)
  {
      auto aggregator = CallbackAggregator::create(WTF::move(completionHandler));
-@@ -3390,6 +3577,15 @@ void NetworkProcess::setPushAndNotificationsEnabledForOrigin(PAL::SessionID sess
+@@ -3390,6 +3584,15 @@ void NetworkProcess::setPushAndNotificationsEnabledForOrigin(PAL::SessionID sess
          session->notificationManager().setPushAndNotificationsEnabledForOrigin(origin, enabled, WTF::move(callback));
          return;
      }
@@ -156885,7 +157096,7 @@ index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..216cad7c70c4b42d11738aff24eca630
  #endif
      callback();
  }
-@@ -3401,6 +3597,11 @@ void NetworkProcess::removePushSubscriptionsForOrigin(PAL::SessionID sessionID,
+@@ -3401,6 +3604,11 @@ void NetworkProcess::removePushSubscriptionsForOrigin(PAL::SessionID sessionID,
          session->notificationManager().removePushSubscriptionsForOrigin(SecurityOriginData { origin }, WTF::move(callback));
          return;
      }
@@ -156897,7 +157108,7 @@ index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..216cad7c70c4b42d11738aff24eca630
  #endif
      callback(0);
  }
-@@ -3841,6 +4042,9 @@ void NetworkProcess::addWebPageNetworkParameters(PAL::SessionID sessionID, WebPa
+@@ -3841,6 +4049,9 @@ void NetworkProcess::addWebPageNetworkParameters(PAL::SessionID sessionID, WebPa
  
  void NetworkProcess::removeWebPageNetworkParameters(PAL::SessionID sessionID, WebPageProxyIdentifier pageID)
  {
@@ -156907,7 +157118,59 @@ index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..216cad7c70c4b42d11738aff24eca630
      if (CheckedPtr storageSession = this->storageSession(sessionID))
          storageSession->clearPageSpecificDataForResourceLoadStatistics(pageID);
  
-@@ -3894,6 +4098,12 @@ void NetworkProcess::allowFileAccessFromWebProcess(WebCore::ProcessIdentifier pr
+@@ -3887,6 +4098,51 @@ void NetworkProcess::allowFilesAccessFromWebProcess(WebCore::ProcessIdentifier p
+     completionHandler();
+ }
+ 
++#if USE(SUMMIT) && ENABLE(BUBBLEWRAP_SANDBOX)
++// How many more descriptors this process can take. A message whose descriptors do not fit ends the connection to the
++// browser, and with it this process: the browser asks before it sends any. A desktop session's soft limit is 1024.
++static uint32_t roomForChosenFilesSummit(uint32_t filesToCome)
++{
++    if (!filesToCome)
++        return 0;
++    static constexpr uint64_t reserve = 256;
++    static constexpr uint64_t most = 65536;
++    struct rlimit limit;
++    if (getrlimit(RLIMIT_NOFILE, &limit))
++        return 0;
++    uint64_t needed = FileSystem::listDirectory(String { "/proc/self/fd"_s }.impl()).size() + reserve;
++    if (limit.rlim_cur < needed + filesToCome) {
++        auto raised = limit;
++        raised.rlim_cur = std::min<rlim_t>(limit.rlim_max, std::min<uint64_t>(needed + filesToCome, most));
++        if (raised.rlim_cur > limit.rlim_cur && !setrlimit(RLIMIT_NOFILE, &raised))
++            limit = raised;
++    }
++    return limit.rlim_cur > needed ? std::min<uint64_t>(limit.rlim_cur - needed, filesToCome) : 0;
++}
++
++void NetworkProcess::keepChosenFilesSummit(WebCore::ProcessIdentifier processID, Vector<String>&& paths, Vector<UnixFileDescriptor>&& files, uint32_t filesToCome, CompletionHandler<void(uint32_t)>&& completionHandler)
++{
++    RefPtr connection = webProcessConnection(processID);
++    for (size_t i = 0; i < std::min(paths.size(), files.size()); ++i) {
++        if (!files[i] || paths[i].isEmpty())
++            continue;
++        if (connection)
++            connection->keepChosenFileSummit(paths[i], WTF::move(files[i]));
++        else {
++            m_pendingChosenFilesSummit.ensure(processID, [] {
++                return HashMap<String, UnixFileDescriptor> { };
++            }).iterator->value.set(paths[i], WTF::move(files[i]));
++        }
++    }
++    completionHandler(roomForChosenFilesSummit(filesToCome));
++}
++
++void NetworkProcess::forgetChosenFilesSummit(WebCore::ProcessIdentifier processID)
++{
++    m_pendingChosenFilesSummit.remove(processID);
++}
++#endif
++
+ void NetworkProcess::allowFileAccessFromWebProcess(WebCore::ProcessIdentifier processID, const String& path, std::optional<WebKit::SandboxExtensionHandle> handle, CompletionHandler<void()>&& completionHandler)
+ {
+     if (RefPtr connection = webProcessConnection(processID)) {
+@@ -3894,6 +4150,12 @@ void NetworkProcess::allowFileAccessFromWebProcess(WebCore::ProcessIdentifier pr
              SandboxExtension::consumePermanently(*handle);
          connection->allowAccessToFile(path);
      }
@@ -156921,7 +157184,7 @@ index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..216cad7c70c4b42d11738aff24eca630
  }
  
 diff --git a/Source/WebKit/NetworkProcess/NetworkProcess.h b/Source/WebKit/NetworkProcess/NetworkProcess.h
-index 686504d0c6c8eddd994e3f582d0415b0c3deff10..8d81569ccf570e96d192cf39d83ce58ea202bb84 100644
+index 686504d0c6c8eddd994e3f582d0415b0c3deff10..2f946c4d3b130b4786d24b10afedc6ddc0157283 100644
 --- a/Source/WebKit/NetworkProcess/NetworkProcess.h
 +++ b/Source/WebKit/NetworkProcess/NetworkProcess.h
 @@ -43,6 +43,9 @@
@@ -156964,7 +157227,18 @@ index 686504d0c6c8eddd994e3f582d0415b0c3deff10..8d81569ccf570e96d192cf39d83ce58e
      void renameOriginInWebsiteData(PAL::SessionID, WebCore::SecurityOriginData&&, WebCore::SecurityOriginData&&, OptionSet<WebsiteDataType>, CompletionHandler<void()>&&);
      void websiteDataOriginDirectoryForTesting(PAL::SessionID, WebCore::ClientOrigin&&, OptionSet<WebsiteDataType>, CompletionHandler<void(const String&)>&&);
  
-@@ -554,6 +564,68 @@ public:
+@@ -525,6 +535,10 @@ public:
+     void getAppBadgeForTesting(PAL::SessionID, CompletionHandler<void(std::optional<uint64_t>)>&&);
+ 
+     void allowFilesAccessFromWebProcess(WebCore::ProcessIdentifier, const Vector<String>&, CompletionHandler<void()>&&);
++#if USE(SUMMIT) && ENABLE(BUBBLEWRAP_SANDBOX)
++    void keepChosenFilesSummit(WebCore::ProcessIdentifier, Vector<String>&& paths, Vector<UnixFileDescriptor>&&, uint32_t filesToCome, CompletionHandler<void(uint32_t)>&&);
++    void forgetChosenFilesSummit(WebCore::ProcessIdentifier);
++#endif
+     void allowFileAccessFromWebProcess(WebCore::ProcessIdentifier, const String&, std::optional<WebKit::SandboxExtensionHandle>, CompletionHandler<void()>&&);
+ 
+     bool enableModernDownloadProgress() const { return m_enableModernDownloadProgress; }
+@@ -554,6 +568,68 @@ public:
      void setScriptSourceProfilingAlwaysProfileForTesting(bool, CompletionHandler<void(bool)>&&);
  #endif
  #endif
@@ -157033,7 +157307,18 @@ index 686504d0c6c8eddd994e3f582d0415b0c3deff10..8d81569ccf570e96d192cf39d83ce58e
  
  private:
      NetworkProcess();
-@@ -804,6 +876,22 @@ private:
+@@ -741,6 +817,10 @@ private:
+     HashMap<WebPageProxyIdentifier, DeferredFetchPageQuota> m_deferredFetchQuotas;
+     HashMap<WebCore::DeferredFetchIdentifier, DeferredFetchQuotaReservation> m_deferredFetchQuotaReservations;
+     HashMap<WebCore::ProcessIdentifier, HashSet<String>> m_pendingAllowedFilePathsByProcess;
++#if USE(SUMMIT) && ENABLE(BUBBLEWRAP_SANDBOX)
++    // For web processes that have not connected yet; the browser says when one is gone.
++    HashMap<WebCore::ProcessIdentifier, HashMap<String, UnixFileDescriptor>> m_pendingChosenFilesSummit;
++#endif
+     const uint64_t m_cookieHeaderDigestSalt { cryptographicallyRandomNumber<uint64_t>() };
+     HashMap<WebCore::ProcessIdentifier, HashSet<WebPageProxyIdentifier>> m_allowedWebPageProxyIdentifiers;
+     HashMap<DownloadID, WebCore::ProcessIdentifier> m_authorizedDownloads;
+@@ -804,6 +884,22 @@ private:
  #if HAVE(SECURITY_OVERRIDES)
      std::unique_ptr<SecurityOverridesObserver> m_securityOverridesObserver;
  #endif
@@ -157057,7 +157342,7 @@ index 686504d0c6c8eddd994e3f582d0415b0c3deff10..8d81569ccf570e96d192cf39d83ce58e
      struct DeleteWebsiteDataTask {
          std::optional<PAL::SessionID> sessionID;
 diff --git a/Source/WebKit/NetworkProcess/NetworkProcess.messages.in b/Source/WebKit/NetworkProcess/NetworkProcess.messages.in
-index 3e127ceccb274b58a1cbea771d4877337aae8ce2..fe18071ba170e0933aeb53c577e25719d7830e44 100644
+index 3e127ceccb274b58a1cbea771d4877337aae8ce2..f8b01299351fdeb6a0a96597df8f9afed05e1fac 100644
 --- a/Source/WebKit/NetworkProcess/NetworkProcess.messages.in
 +++ b/Source/WebKit/NetworkProcess/NetworkProcess.messages.in
 @@ -48,6 +48,21 @@ messages -> NetworkProcess : AuxiliaryProcess WantsAsyncDispatchMessage {
@@ -157093,7 +157378,18 @@ index 3e127ceccb274b58a1cbea771d4877337aae8ce2..fe18071ba170e0933aeb53c577e25719
      RenameOriginInWebsiteData(PAL::SessionID sessionID, WebCore::SecurityOriginData oldOrigin, WebCore::SecurityOriginData newOrigin, OptionSet<WebKit::WebsiteDataType> websiteDataTypes) -> ()
      WebsiteDataOriginDirectoryForTesting(PAL::SessionID sessionID, struct WebCore::ClientOrigin origin, OptionSet<WebKit::WebsiteDataType> websiteDataType) -> (String directory)
      LastPageLoadNetworkActivityCompletionCodeForTesting(PAL::SessionID sessionID, WebCore::PageIdentifier pageID) -> (enum:uint8_t std::optional<WebKit::NetworkActivityTracker::CompletionCode> completionCode)
-@@ -336,4 +355,23 @@ messages -> NetworkProcess : AuxiliaryProcess WantsAsyncDispatchMessage {
+@@ -269,6 +288,10 @@ messages -> NetworkProcess : AuxiliaryProcess WantsAsyncDispatchMessage {
+ 
+     AllowFileAccessFromWebProcess(WebCore::ProcessIdentifier processIdentifier, String url, std::optional<WebKit::SandboxExtensionHandle> sandboxExtensionHandle) -> ()
+     AllowFilesAccessFromWebProcess(WebCore::ProcessIdentifier processIdentifier, Vector<String> urls) -> () ReplyCanDispatchOutOfOrder
++#if USE(SUMMIT) && ENABLE(BUBBLEWRAP_SANDBOX)
++    KeepChosenFilesSummit(WebCore::ProcessIdentifier processIdentifier, Vector<String> paths, Vector<UnixFileDescriptor> files, uint32_t filesToCome) -> (uint32_t room)
++    ForgetChosenFilesSummit(WebCore::ProcessIdentifier processIdentifier)
++#endif
+ 
+     TerminateRemoteWorkerContextConnectionWhenPossible(enum:uint8_t WebKit::RemoteWorkerType workerType, PAL::SessionID sessionID,  WebCore::RegistrableDomain registrableDomain, WebCore::ProcessIdentifier processIdentifier);
+     RunningOrTerminatingServiceWorkerCountForTesting(PAL::SessionID sessionID) -> (unsigned count)
+@@ -336,4 +359,23 @@ messages -> NetworkProcess : AuxiliaryProcess WantsAsyncDispatchMessage {
      SetScriptSourceProfilingAlwaysProfileForTesting(bool alwaysProfile) -> (bool wantsScripts)
  #endif
  #endif
@@ -190444,6 +190740,54 @@ index cfd60b91989f00d7f8d306a58465b4711e286efd..13f3d2496b797c98e038f665f7d36008
 +    session->priv->summitSwitchData = userData;
 +}
 +#endif
+diff --git a/Source/WebKit/UIProcess/API/glib/WebKitFileChooserRequest.cpp b/Source/WebKit/UIProcess/API/glib/WebKitFileChooserRequest.cpp
+index 7d509824dcf55e53b9aa07761d3891940876e190..6ae5df4e2e627d7a5735af6f0db0aaf11543b0c0 100644
+--- a/Source/WebKit/UIProcess/API/glib/WebKitFileChooserRequest.cpp
++++ b/Source/WebKit/UIProcess/API/glib/WebKitFileChooserRequest.cpp
+@@ -33,6 +33,9 @@
+ #include <wtf/glib/GSpanExtras.h>
+ #include <wtf/glib/WTFGType.h>
+ #include <wtf/text/CString.h>
++#if USE(SUMMIT) && ENABLE(BUBBLEWRAP_SANDBOX)
++#include <wtf/text/MakeString.h>
++#endif
+ 
+ using namespace WebKit;
+ using namespace WebCore;
+@@ -317,13 +320,33 @@ void webkit_file_chooser_request_select_files(WebKitFileChooserRequest* request,
+     GRefPtr<GPtrArray> selectedFiles = adoptGRef(g_ptr_array_new_with_free_func(g_free));
+     Vector<String> chosenFiles;
+ 
++#if USE(SUMMIT) && ENABLE(BUBBLEWRAP_SANDBOX)
++    // These are paths, as documented, not addresses: a "%20" in one is part of the name. Android's app escapes the
++    // percent signs of the paths it gives.
++    HashMap<String, UTF8CString> namesOnDisk;
++    for (const auto* filePath : span(files)) {
++        auto path = String::fromUTF8(filePath);
++        if (path.isNull()) {
++            // A name that is not UTF-8. The page gets it with replacement characters, in a folder of its own that is
++            // not on the disk: two such names can look the same.
++            static uint64_t lastFolder;
++            auto shown = String::fromUTF8ReplacingInvalidSequences(byteCast<char8_t>(unsafeSpan(filePath)));
++            path = makeString("/not-utf-8/"_s, ++lastFolder, '/', StringView { shown }.substring(shown.reverseFind('/') + 1));
++            namesOnDisk.add(path, UTF8CString::unsafeFromUTF8(filePath));
++        }
++        chosenFiles.append(WTF::move(path));
++#else
+     for (const auto* filePath : span(files)) {
+         chosenFiles.append(decodeURLEscapeSequences(String::fromUTF8(filePath)));
++#endif
+         g_ptr_array_add(selectedFiles.get(), g_strdup(filePath));
+     }
+ 
+     g_ptr_array_add(selectedFiles.get(), nullptr);
+ 
++#if USE(SUMMIT) && ENABLE(BUBBLEWRAP_SANDBOX)
++    request->priv->listener->setNamesOnDiskSummit(WTF::move(namesOnDisk));
++#endif
+     // Select the files in WebCore and update local private attributes.
+     request->priv->listener->chooseFiles(chosenFiles);
+     request->priv->selectedFiles = WTF::move(selectedFiles);
 diff --git a/Source/WebKit/UIProcess/API/glib/WebKitFindController.cpp b/Source/WebKit/UIProcess/API/glib/WebKitFindController.cpp
 index 458c62c9b2c30c7d138650dcef847ac192b768dc..6226b437f639c990fec55d6a0e4bbf66a635d972 100644
 --- a/Source/WebKit/UIProcess/API/glib/WebKitFindController.cpp
@@ -253142,7 +253486,7 @@ index 0000000000000000000000000000000000000000..f86705df809dfecee57ec59b18ecc5f0
 +
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/Network/NetworkProcessProxy.cpp b/Source/WebKit/UIProcess/Network/NetworkProcessProxy.cpp
-index fc192fcc76ddd6531a12cb7e3cffeb905ffb152f..7259acfe43928da64a2442a3698fcd7f8c7e75cd 100644
+index fc192fcc76ddd6531a12cb7e3cffeb905ffb152f..8ed3dba2ab5131e25d564111277052e8068f5cd8 100644
 --- a/Source/WebKit/UIProcess/Network/NetworkProcessProxy.cpp
 +++ b/Source/WebKit/UIProcess/Network/NetworkProcessProxy.cpp
 @@ -25,12 +25,25 @@
@@ -253675,8 +254019,96 @@ index fc192fcc76ddd6531a12cb7e3cffeb905ffb152f..7259acfe43928da64a2442a3698fcd7f
  void NetworkProcessProxy::notifyMediaStreamingActivity(bool activity)
  {
      if (!canSendMessage())
+@@ -2272,6 +2699,87 @@ void NetworkProcessProxy::authorizeDownloadForWebProcess(WebProcessProxy& webPro
+     sendWithAsyncReply(Messages::NetworkProcess::AuthorizeDownloadForWebProcess(webProcessProxy.coreProcessIdentifier(), downloadID), WTF::move(completionHandler));
+ }
+ 
++#if USE(SUMMIT) && ENABLE(BUBBLEWRAP_SANDBOX)
++// The person chose these files for a page. The sandboxed network process, which
++// reads them, sees the home folder and removable drives, but not /tmp and
++// other places (BubblewrapLauncher.cpp): it gets each such file opened, as it is now, and
++// nothing else from there (summit#803).
++void NetworkProcessProxy::handOverChosenFilesSummit(WebCore::ProcessIdentifier processID, const Vector<String>& paths, const HashMap<String, UTF8CString>& names, CompletionHandler<void()>&& completionHandler)
++{
++    const char* writablePaths = getenv("SUMMIT_NETWORK_PROCESS_PATHS");
++    if (!writablePaths || !*writablePaths)
++        return completionHandler();
++
++    auto home = String::fromUTF8(g_get_home_dir());
++    // The home folder itself can be a link (/home to /var/home).
++    std::array<String, 5> visibleFolders { home, FileSystem::realPath(home.impl()), "/media"_s, "/mnt"_s, "/run/media"_s };
++    auto isVisible = [&](const String& path) {
++        return std::ranges::any_of(visibleFolders, [&](auto& folder) {
++            return !folder.isEmpty() && path.startsWith(makeString(folder, '/'));
++        });
++    };
++    ChosenFilesSummit files;
++    for (auto& path : borrow(paths)) {
++        if (auto name = names.find(path); name != names.end()) {
++            files.append({ path, name->value });
++            continue;
++        }
++        if (!path.startsWith('/') || path.contains('\0'))
++            continue;
++        // A link in the home folder can lead out of it.
++        if (isVisible(FileSystem::lexicallyNormal(path.impl())) && isVisible(FileSystem::realPath(path.impl())))
++            continue;
++        files.append({ path, FileSystem::fileSystemRepresentation(path.impl()) });
++    }
++    if (files.isEmpty())
++        return completionHandler();
++
++    m_processesWithChosenFilesSummit.add(processID);
++    auto count = files.size();
++    sendWithAsyncReply(Messages::NetworkProcess::KeepChosenFilesSummit(processID, { }, { }, count), [weakThis = WeakPtr { *this }, processID, files = WTF::move(files), completionHandler = WTF::move(completionHandler)](uint32_t room) mutable {
++        if (RefPtr protectedThis = weakThis.get())
++            protectedThis->handOverNextChosenFilesSummit(processID, WTF::move(files), 0, room, WTF::move(completionHandler));
++        else
++            completionHandler();
++    });
++}
++
++// A few at a time, so that neither process runs out of descriptors however many files there are.
++void NetworkProcessProxy::handOverNextChosenFilesSummit(WebCore::ProcessIdentifier processID, ChosenFilesSummit&& files, size_t next, uint32_t room, CompletionHandler<void()>&& completionHandler)
++{
++    static constexpr size_t filesInMessage = 64;
++    Vector<String> paths;
++    Vector<UnixFileDescriptor> descriptors;
++    if (m_processesWithChosenFilesSummit.contains(processID)) {
++        for (; next < files.size() && descriptors.size() < std::min<size_t>(room, filesInMessage); ++next) {
++            // O_NONBLOCK: a pipe with no writer must not stop the browser.
++            UnixFileDescriptor file { open(files[next].second.legacyCStringPointer(), O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOCTTY), UnixFileDescriptor::Adopt };
++            struct stat status;
++            if (!file || fstat(file.value(), &status) || !S_ISREG(status.st_mode))
++                continue;
++            paths.append(files[next].first);
++            descriptors.append(WTF::move(file));
++        }
++    }
++    if (descriptors.isEmpty())
++        return completionHandler();
++
++    uint32_t filesToCome = files.size() - next;
++    sendWithAsyncReply(Messages::NetworkProcess::KeepChosenFilesSummit(processID, WTF::move(paths), WTF::move(descriptors), filesToCome), [weakThis = WeakPtr { *this }, processID, files = WTF::move(files), next, completionHandler = WTF::move(completionHandler)](uint32_t room) mutable {
++        if (RefPtr protectedThis = weakThis.get())
++            protectedThis->handOverNextChosenFilesSummit(processID, WTF::move(files), next, room, WTF::move(completionHandler));
++        else
++            completionHandler();
++    });
++}
++
++void NetworkProcessProxy::forgetChosenFilesSummit(WebCore::ProcessIdentifier processID)
++{
++    if (m_processesWithChosenFilesSummit.remove(processID))
++        send(Messages::NetworkProcess::ForgetChosenFilesSummit(processID), 0);
++}
++#endif
++
+ void NetworkProcessProxy::addAllowedFilePaths(WebProcessProxy& webProcessProxy, const Vector<String>& paths)
+ {
+     auto& pathSet = m_allowedFilePathsByProcess.ensure(webProcessProxy, [] {
 diff --git a/Source/WebKit/UIProcess/Network/NetworkProcessProxy.h b/Source/WebKit/UIProcess/Network/NetworkProcessProxy.h
-index fb7eb9e90cf22087ef8065f7e0fc943265483a2e..f357c57fac9676ee192cc49a799360649da1081e 100644
+index fb7eb9e90cf22087ef8065f7e0fc943265483a2e..bf7119644339bd3d6fa9afb5b93195d63098f442 100644
 --- a/Source/WebKit/UIProcess/Network/NetworkProcessProxy.h
 +++ b/Source/WebKit/UIProcess/Network/NetworkProcessProxy.h
 @@ -39,6 +39,9 @@
@@ -253707,7 +254139,19 @@ index fb7eb9e90cf22087ef8065f7e0fc943265483a2e..f357c57fac9676ee192cc49a79936064
  
  enum class BackgroundFetchChange : uint8_t;
  enum class LoadedWebArchive : bool;
-@@ -322,7 +329,22 @@ public:
+@@ -172,6 +179,11 @@ public:
+     void addAllowedFirstPartyForCookies(WebProcessProxy&, const WebCore::Site& firstPartyForCookies, LoadedWebArchive, CompletionHandler<void()>&&);
+     void addAllowedWebPageProxyIdentifier(WebProcessProxy&, WebPageProxyIdentifier, CompletionHandler<void()>&&);
+     void authorizeDownloadForWebProcess(WebProcessProxy&, DownloadID, CompletionHandler<void()>&&);
++#if USE(SUMMIT) && ENABLE(BUBBLEWRAP_SANDBOX)
++    // names: the names on disk of the paths that stand for a file whose own name is not UTF-8.
++    void handOverChosenFilesSummit(WebCore::ProcessIdentifier, const Vector<String>& paths, const HashMap<String, UTF8CString>& names, CompletionHandler<void()>&&);
++    void forgetChosenFilesSummit(WebCore::ProcessIdentifier);
++#endif
+     void addAllowedFilePaths(WebProcessProxy&, const Vector<String>& paths);
+ 
+     void fetchWebsiteData(PAL::SessionID, OptionSet<WebsiteDataType>, OptionSet<WebsiteDataFetchOption>, CompletionHandler<void(WebsiteData)>&&);
+@@ -322,7 +334,22 @@ public:
      void resourceLoadDidReceiveChallenge(WebPageProxyIdentifier, ResourceLoadInfo&&, WebCore::AuthenticationChallenge&&);
      void resourceLoadDidReceiveResponse(WebPageProxyIdentifier, ResourceLoadInfo&&, WebCore::ResourceResponse&&);
      void resourceLoadDidCompleteWithError(WebPageProxyIdentifier, ResourceLoadInfo&&, WebCore::ResourceResponse&&, WebCore::ResourceError&&);
@@ -253730,7 +254174,7 @@ index fb7eb9e90cf22087ef8065f7e0fc943265483a2e..f357c57fac9676ee192cc49a79936064
      void didAllowPrivateTokenUsageByThirdPartyForTesting(PAL::SessionID, bool wasAllowed, URL&&);
  
  #if ENABLE(APP_BOUND_DOMAINS)
-@@ -391,6 +413,43 @@ public:
+@@ -391,6 +418,43 @@ public:
      void navigateServiceWorkerClient(WebCore::FrameIdentifier, WebCore::ScriptExecutionContextIdentifier, const URL&, CompletionHandler<void(std::optional<WebCore::PageIdentifier>, std::optional<WebCore::FrameIdentifier>)>&&);
  
      void cookiesDidChange(PAL::SessionID);
@@ -253774,7 +254218,7 @@ index fb7eb9e90cf22087ef8065f7e0fc943265483a2e..f357c57fac9676ee192cc49a79936064
  
  #if ENABLE(INSPECTOR_NETWORK_THROTTLING)
      void setEmulatedConditions(PAL::SessionID, std::optional<uint64_t> bandwidthBytesPerSecond, Seconds latency);
-@@ -442,6 +501,9 @@ private:
+@@ -442,6 +506,9 @@ private:
  
      // Message handlers
      void didReceiveAuthenticationChallenge(PAL::SessionID, WebPageProxyIdentifier, const std::optional<WebCore::SecurityOriginData>&, WebCore::AuthenticationChallenge&&, bool, AuthenticationChallengeIdentifier);
@@ -253784,6 +254228,18 @@ index fb7eb9e90cf22087ef8065f7e0fc943265483a2e..f357c57fac9676ee192cc49a79936064
      void requestLocalNetworkAccessPermission(PAL::SessionID, WebPageProxyIdentifier, WebCore::ClientOrigin&&, WebCore::IPAddressSpace, CompletionHandler<void(WebCore::PermissionState)>&&);
      void queryLocalNetworkAccessPermission(PAL::SessionID, std::optional<WebPageProxyIdentifier>, WebCore::ClientOrigin&&, WebCore::IPAddressSpace, CompletionHandler<void(std::optional<WebCore::PermissionState>)>&&);
      void negotiatedLegacyTLS(WebPageProxyIdentifier);
+@@ -544,6 +611,11 @@ private:
+     WeakHashMap<WebProcessProxy, HashSet<WebPageProxyIdentifier>> m_allowedWebPageProxyIdentifiers;
+     unsigned m_pendingAddAllowedWebPageProxyIdentifierReplies { 0 };
+     WeakHashMap<WebProcessProxy, HashSet<String>> m_allowedFilePathsByProcess;
++#if USE(SUMMIT) && ENABLE(BUBBLEWRAP_SANDBOX)
++    using ChosenFilesSummit = Vector<std::pair<String, UTF8CString>>;
++    void handOverNextChosenFilesSummit(WebCore::ProcessIdentifier, ChosenFilesSummit&&, size_t next, uint32_t room, CompletionHandler<void()>&&);
++    HashSet<WebCore::ProcessIdentifier> m_processesWithChosenFilesSummit;
++#endif
+     HashMap<DataTaskIdentifier, Ref<API::DataTask>> m_dataTasks;
+ #if PLATFORM(MAC)
+     // On macOS, we prevent suspension of the NetworkProcess to avoid kills when holding
 diff --git a/Source/WebKit/UIProcess/Network/NetworkProcessProxy.messages.in b/Source/WebKit/UIProcess/Network/NetworkProcessProxy.messages.in
 index 316b6364182e66eb2dc8fd845334bd3ae7c62194..62dd0356aaae87949c643b768599271132c65dbd 100644
 --- a/Source/WebKit/UIProcess/Network/NetworkProcessProxy.messages.in
@@ -261136,6 +261592,77 @@ index f44c759288a69f8e265c7debe1c4f2bee4fb0cd6..b347626558fa08ea2f21ed5a5f1fb161
  };
  
  } // namespace WebKit
+diff --git a/Source/WebKit/UIProcess/WebOpenPanelResultListenerProxy.cpp b/Source/WebKit/UIProcess/WebOpenPanelResultListenerProxy.cpp
+index 0470ef64c9b1d8e6a9ddf4bf4e38ef7e5c04ee54..2cc1ef100a9bab009fc2d0bbb504199099771424 100644
+--- a/Source/WebKit/UIProcess/WebOpenPanelResultListenerProxy.cpp
++++ b/Source/WebKit/UIProcess/WebOpenPanelResultListenerProxy.cpp
+@@ -28,8 +28,10 @@
+ 
+ #include "APIArray.h"
+ #include "APIString.h"
++#include "NetworkProcessProxy.h"
+ #include "WebPageProxy.h"
+ #include "WebProcessProxy.h"
++#include "WebsiteDataStore.h"
+ #include <wtf/URL.h>
+ #include <wtf/Vector.h>
+ 
+@@ -55,6 +57,17 @@ void WebOpenPanelResultListenerProxy::chooseFiles(const Vector<WTF::String>& fil
+ 
+ void WebOpenPanelResultListenerProxy::chooseFiles(const Vector<String>& filenames, const Vector<String>& allowedMIMETypes)
+ {
++#if USE(SUMMIT) && ENABLE(BUBBLEWRAP_SANDBOX)
++    // Only here: these are what the person chose or dropped, never names from a page's process.
++    if (RefPtr page = m_page; page && m_process) {
++        protect(protect(page->websiteDataStore())->networkProcess())->handOverChosenFilesSummit(m_process->coreProcessIdentifier(), filenames, m_namesOnDiskSummit, [protectedThis = Ref { *this }, filenames, allowedMIMETypes] {
++            // Without a process the panel is no longer the page's: another one may be open by now.
++            if (RefPtr page = protectedThis->m_page; page && protectedThis->m_process)
++                page->didChooseFilesForOpenPanel(filenames, allowedMIMETypes);
++        });
++        return;
++    }
++#endif
+     if (RefPtr page = m_page)
+         page->didChooseFilesForOpenPanel(filenames, allowedMIMETypes);
+ }
+diff --git a/Source/WebKit/UIProcess/WebOpenPanelResultListenerProxy.h b/Source/WebKit/UIProcess/WebOpenPanelResultListenerProxy.h
+index dd07c602672a525dd49b891791c3d61d21ff11b8..1056afcbb958b27f9ccc5836e304e9a68d0bad77 100644
+--- a/Source/WebKit/UIProcess/WebOpenPanelResultListenerProxy.h
++++ b/Source/WebKit/UIProcess/WebOpenPanelResultListenerProxy.h
+@@ -28,9 +28,12 @@
+ #include "APIObject.h"
+ #include <WebCore/FrameIdentifier.h>
+ #include <wtf/Forward.h>
++#include <wtf/HashMap.h>
+ #include <wtf/RefPtr.h>
+ #include <wtf/Vector.h>
+ #include <wtf/WeakPtr.h>
++#include <wtf/text/CString.h>
++#include <wtf/text/StringHash.h>
+ 
+ namespace API {
+ class Array;
+@@ -56,6 +59,10 @@ public:
+ #endif
+     void chooseFiles(const Vector<String>& filenames, const Vector<String>& allowedMIMETypes = { });
+     void cancel();
++#if USE(SUMMIT) && ENABLE(BUBBLEWRAP_SANDBOX)
++    // Before chooseFiles(): the names on disk of paths that stand for a file whose name is not UTF-8.
++    void setNamesOnDiskSummit(HashMap<String, UTF8CString>&& names) { m_namesOnDiskSummit = WTF::move(names); }
++#endif
+ 
+     void invalidate();
+ 
+@@ -68,6 +75,9 @@ private:
+     RefPtr<WebPageProxy> m_page;
+     WeakPtr<WebProcessProxy> m_process;
+     const WebCore::FrameIdentifier m_frameID;
++#if USE(SUMMIT) && ENABLE(BUBBLEWRAP_SANDBOX)
++    HashMap<String, UTF8CString> m_namesOnDiskSummit;
++#endif
+ };
+ 
+ } // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/WebPageProxy.cpp b/Source/WebKit/UIProcess/WebPageProxy.cpp
 index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..4a8b18fda64e42b9873b2319ecbe6bf4fa5109dc 100644
 --- a/Source/WebKit/UIProcess/WebPageProxy.cpp
@@ -263741,7 +264268,7 @@ index 16dea50af344758cc3831e2df403e7a01414685d..883e10c8ad3d058adcf27cc741975c4e
  #endif
      void textCheckerStateChanged();
 diff --git a/Source/WebKit/UIProcess/WebProcessProxy.cpp b/Source/WebKit/UIProcess/WebProcessProxy.cpp
-index bb69a050b35b61a8f1feadb8b37d7d120441a894..d6c2236572f18b5b98e4dce1f7dd40e47f744f07 100644
+index bb69a050b35b61a8f1feadb8b37d7d120441a894..1b26933f195f305c82d52f7d283d39cc3d11728a 100644
 --- a/Source/WebKit/UIProcess/WebProcessProxy.cpp
 +++ b/Source/WebKit/UIProcess/WebProcessProxy.cpp
 @@ -30,7 +30,10 @@
@@ -263860,7 +264387,19 @@ index bb69a050b35b61a8f1feadb8b37d7d120441a894..d6c2236572f18b5b98e4dce1f7dd40e4
      shutDownProcess();
  
  #if ENABLE(LOGD_BLOCKING_IN_WEBCONTENT)
-@@ -1618,6 +1684,9 @@ void WebProcessProxy::createGPUProcessConnection(GPUProcessConnectionIdentifier
+@@ -1067,6 +1133,11 @@ void WebProcessProxy::shutDown()
+ 
+     m_userInitiatedActionMap.clear();
+ 
++#if USE(SUMMIT) && ENABLE(BUBBLEWRAP_SANDBOX)
++    for (Ref networkProcess : NetworkProcessProxy::allNetworkProcesses())
++        networkProcess->forgetChosenFilesSummit(coreProcessIdentifier());
++#endif
++
+     if (RefPtr webLockRegistry = m_webLockRegistry.get())
+         webLockRegistry->processDidExit();
+ 
+@@ -1618,6 +1689,9 @@ void WebProcessProxy::createGPUProcessConnection(GPUProcessConnectionIdentifier
      parameters.isLockdownModeEnabled = lockdownMode() == WebProcessProxy::LockdownMode::Enabled;
  #if HAVE(AUDIT_TOKEN)
      parameters.presentingApplicationAuditTokens = presentingApplicationAuditTokens();
@@ -263870,7 +264409,7 @@ index bb69a050b35b61a8f1feadb8b37d7d120441a894..d6c2236572f18b5b98e4dce1f7dd40e4
  #endif
      ASSERT(!m_gpuProcessConnectionIdentifier);
      m_gpuProcessConnectionIdentifier = identifier;
-@@ -2084,6 +2153,10 @@ bool WebProcessProxy::detectAndHandleTermination()
+@@ -2084,6 +2158,10 @@ bool WebProcessProxy::detectAndHandleTermination()
  void WebProcessProxy::didReceiveInvalidMessage(IPC::Connection& connection, IPC::MessageName messageName, const Vector<uint32_t>& indexOfObjectFailingDecoding)
  {
      logInvalidMessage(connection, messageName);
@@ -263881,7 +264420,7 @@ index bb69a050b35b61a8f1feadb8b37d7d120441a894..d6c2236572f18b5b98e4dce1f7dd40e4
  
      WebProcessPool::didReceiveInvalidMessage(messageName);
  
-@@ -2097,6 +2170,9 @@ void WebProcessProxy::didBecomeUnresponsive()
+@@ -2097,6 +2175,9 @@ void WebProcessProxy::didBecomeUnresponsive()
      Ref protectedThis { *this };
  
      m_isResponsive = NoOrMaybe::No;
@@ -263891,7 +264430,7 @@ index bb69a050b35b61a8f1feadb8b37d7d120441a894..d6c2236572f18b5b98e4dce1f7dd40e4
  
      auto isResponsiveCallbacks = WTF::move(m_isResponsiveCallbacks);
  
-@@ -2119,6 +2195,9 @@ void WebProcessProxy::didBecomeResponsive()
+@@ -2119,6 +2200,9 @@ void WebProcessProxy::didBecomeResponsive()
  {
      WEBPROCESSPROXY_RELEASE_LOG(Process, "didBecomeResponsive:");
      m_isResponsive = NoOrMaybe::Maybe;
@@ -263901,7 +264440,7 @@ index bb69a050b35b61a8f1feadb8b37d7d120441a894..d6c2236572f18b5b98e4dce1f7dd40e4
  
      for (Ref page : pages())
          page->processDidBecomeResponsive(*this);
-@@ -2181,6 +2260,17 @@ void WebProcessProxy::didFinishLaunching(ProcessLauncher* launcher, IPC::Connect
+@@ -2181,6 +2265,17 @@ void WebProcessProxy::didFinishLaunching(ProcessLauncher* launcher, IPC::Connect
  
      protect(processPool())->processDidFinishLaunching(*this);
      m_backgroundResponsivenessTimer->updateState();
@@ -263919,7 +264458,7 @@ index bb69a050b35b61a8f1feadb8b37d7d120441a894..d6c2236572f18b5b98e4dce1f7dd40e4
  
  #if ENABLE(IPC_TESTING_API)
      if (m_ignoreInvalidMessageForTesting)
-@@ -2350,6 +2440,12 @@ bool WebProcessProxy::canBeAddedToWebProcessCache() const
+@@ -2350,6 +2445,12 @@ bool WebProcessProxy::canBeAddedToWebProcessCache() const
      if (WebKit::isInspectorProcessPool(processPool()))
          return false;
  
@@ -263932,7 +264471,7 @@ index bb69a050b35b61a8f1feadb8b37d7d120441a894..d6c2236572f18b5b98e4dce1f7dd40e4
      return true;
  }
  
-@@ -2372,6 +2468,20 @@ void WebProcessProxy::maybeShutDown()
+@@ -2372,6 +2473,20 @@ void WebProcessProxy::maybeShutDown()
          return;
      }
  

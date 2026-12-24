@@ -2949,6 +2949,24 @@ outside it):
   refused file looks like one that isn't there, and a listing of `/tmp` does
   not show the real one. Checked on GNOME and KDE on 23 December 2026,
   including reload, back and forward.
+- **Chosen and dropped files outside the home folder** (#803): the network
+  process also reads the files a page uploads or opens as a blob, and of the
+  person's files it sees only the home folder and removable drives. When
+  somebody chooses or drops a file from elsewhere, such as `/tmp`, `/var/tmp`
+  or a folder that a link in the home folder leads to, the browser opens it
+  and hands over the descriptor
+  (`NetworkProcessProxy::handOverChosenFilesSummit()`), before the page hears
+  of its files. Only the file chooser's answer does this, never a name from a
+  page's process. The page gets the file as it was when chosen: another file
+  or a link put in its place later is not read. The descriptors stay open as
+  long as the page's process runs, also when the process is kept after its tab
+  was closed: another page of the same site in it cannot name a path. A
+  deleted file is let go within a minute once no blob uses it. They travel 64 at a time, and the network process says
+  first how many more it can take. It raises its own soft limit of open files
+  when it has to; WebRTC's sockets there wait with `poll()`, as `select()`
+  takes no descriptor above 1023. `/proc/<pid>/fd` of `WPENetworkProcess` shows them. A file
+  whose name is not UTF-8 goes the same way, wherever it is, and the page sees
+  the name with replacement characters.
 - **GPU access remains**. Web processes still paint and composite with the
   GPU, and decode video in GStreamer. Their GPU nodes can only go when
   compositing and decoding move to the GPU process (#475). `/dev/nvidia-uvm`

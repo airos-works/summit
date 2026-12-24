@@ -58,7 +58,7 @@ PageDrop ForPage(const QMimeData* data, bool own)
     for (const QUrl& url : data->urls()) {
         if (url.isLocalFile()) {
             if (!own)
-                drop.files.push_back(QFile::encodeName(url.toLocalFile()).toStdString());
+                drop.files.push_back(LocalPath(url));
         } else if (const std::string address = summit::WebActionURL(url.toEncoded().toStdString()); !address.empty())
             drop.uris += address + "\r\n";
     }
@@ -71,6 +71,14 @@ PageDrop ForPage(const QMimeData* data, bool own)
 }
 
 } // namespace
+
+std::string LocalPath(const QUrl& url)
+{
+    // toLocalFile() replaces what is not UTF-8 in a name, and then there is no such file.
+    if (url.host().isEmpty())
+        return QByteArray::fromPercentEncoding(url.path(QUrl::FullyEncoded).toLatin1()).toStdString();
+    return QFile::encodeName(url.toLocalFile()).toStdString();
+}
 
 // The page has the first word about what is over it (#756). What it does not
 // take is the window's.

@@ -9,6 +9,7 @@
 #include <QMainWindow>
 #include <QPointer>
 
+class QUrl;
 class QVariantAnimation;
 class QAction;
 class QCheckBox;
@@ -730,5 +731,8 @@ private:
 
 // The extensions' items of a context menu, added to menu.
 void addExtensionMenus(QMenu* menu, const std::vector<summit::desktop::Extensions::ExtensionMenu>&);
+
+// A chosen or dropped file's path as it is on the disk, also when its name is not UTF-8 (#803).
+std::string LocalPath(const QUrl&);
 
 } // namespace summit::kde

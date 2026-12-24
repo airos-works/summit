@@ -5341,13 +5341,16 @@ bool BrowserWindow::showFileChooser(Tab&, WebKitFileChooserRequest* request)
     }
     g_object_ref(request);
     connect(dialog, &QFileDialog::finished, this, [dialog, request](int result) {
-        if (result == QDialog::Accepted && !dialog->selectedFiles().isEmpty()) {
-            std::vector<QByteArray> files;
-            for (const QString& file : dialog->selectedFiles())
-                files.push_back(file.toUtf8());
+        std::vector<std::string> files;
+        if (result == QDialog::Accepted) {
+            for (const QUrl& url : dialog->selectedUrls())
+                if (url.isLocalFile())
+                    files.push_back(LocalPath(url));
+        }
+        if (!files.empty()) {
             std::vector<const char*> paths;
             for (auto& file : files)
-                paths.push_back(file.constData());
+                paths.push_back(file.c_str());
             paths.push_back(nullptr);
             webkit_file_chooser_request_select_files(request, paths.data());
         } else
