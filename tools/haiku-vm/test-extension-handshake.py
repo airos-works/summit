@@ -63,13 +63,48 @@ def refusals(said):
     return os.pread(said.fileno(), 1 << 20, 0).count(b'open failed')
 
 
-def wait_for_summit(url, said):
+def summits_part(env):
+    # Why a connection closed without an answer is Summit's fault, or None. It
+    # notes each connection that it loses itself (McpHttp.cpp, NoteDropped).
+    look = subprocess.run([HERE / 'ssh.sh', 'ps | grep -q "[a]pps/Summit --testing" || echo "Summit does not run"; '
+                           'grep "connection lost while\\|server stopped" /Data/handshake.log; '
+                           'test -s /Data/handshake.log && echo complete'],
+                          stdin=subprocess.DEVNULL, capture_output=True, text=True, env=env, timeout=60)
+    lines = look.stdout.splitlines()
+    if lines == ['complete']:
+        return None
+    return '; '.join(line for line in lines if line != 'complete') or "Summit's log cannot be read"
+
+
+class Repeats:
+    # Haiku's local TCP sometimes loses a new connection before the server's
+    # accept() sees it: a small server and client in the VM show it too, without
+    # Summit and without ssh. Only such a connection is tried again, each is
+    # printed, and never more than LIMIT in a row.
+    LIMIT = 5
+
+    def __init__(self, env):
+        self.env = env
+        self.count = 0
+
+    def lost(self, what):
+        self.count += 1
+        fault = summits_part(self.env)
+        print(f'{what} got no answer ({time.strftime("%H:%M:%S", time.gmtime())} UTC, {self.count} in a row): '
+              f'{fault or "Summit runs and noted no lost connection"}', flush=True)
+        if fault:
+            raise SystemExit('Summit took a connection and did not answer: ' + fault)
+        if self.count > self.LIMIT:
+            raise SystemExit(f'{self.count} connections in a row got no answer')
+
+
+def wait_for_summit(url, said, env):
     # ssh takes a connection also while nothing listens in the VM yet, and then
     # closes it. Any answer over HTTP, a refusal too, is Summit's own. Each try
-    # without one is printed. A connection that Summit took and closed without
-    # an answer is a fault, not a reason to ask again.
+    # without one is printed.
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     start = time.monotonic()
+    repeats = Repeats(env)
     while True:
         refused = refusals(said)
         try:
@@ -85,8 +120,11 @@ def wait_for_summit(url, said):
             print(f'No answer from Summit after {waited:.1f} s ({time.strftime("%H:%M:%S", time.gmtime())} UTC, '
                   f'{"connection taken" if listening else "not listening"}): {type(error).__name__}: {error}', flush=True)
             if listening:
-                raise SystemExit('Summit took a connection and did not answer')
-            if waited >= 90:
+                # A URLError has the fault of the sending half in its reason.
+                if not isinstance(getattr(error, 'reason', error), ConnectionError):
+                    raise SystemExit('Summit took a connection and did not answer in time')
+                repeats.lost('A new connection')
+            elif waited >= 90:
                 raise SystemExit('Summit does not listen in the test VM')
         time.sleep(0.5)
 
@@ -105,15 +143,27 @@ def show_state(env):
 def privacy(env, token):
     try:
         with mcp_forward(env) as (url, said):
-            wait_for_summit(url, said)
+            wait_for_summit(url, said, env)
             for kind in ('normal', 'private'):
                 print(f'Testing privacy defaults in a {kind} window', flush=True)
                 command = [sys.executable, HERE.parent / 'privacy-selftest.py', '--require-all',
                            '--url', url, '--token', '-']
                 if kind == 'private':
                     command.append('--private')
-                subprocess.run(command, input=token, env=dict(env, no_proxy='127.0.0.1'),
-                               timeout=150, check=True)
+                repeats = Repeats(env)
+                while True:
+                    refused = refusals(said)
+                    done = subprocess.run(command, input=token, env=env, timeout=150)
+                    # 3: its first request got no answer, so nothing has started.
+                    if done.returncode != 3:
+                        done.check_returncode()
+                        break
+                    if refusals(said) != refused:
+                        raise SystemExit('Summit does not listen in the test VM any more')
+                    repeats.lost('The first request')
+                    time.sleep(0.5)
+            if fault := summits_part(env):
+                raise SystemExit('Summit lost a connection: ' + fault)
     except (SystemExit, subprocess.SubprocessError):
         show_state(env)
         raise

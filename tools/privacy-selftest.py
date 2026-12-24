@@ -8,10 +8,12 @@ SUMMIT_MCP_PORT/SUMMIT_MCP_TOKEN); --private also needs private windows
 allowed to MCP clients. The test runs inside Summit against its own server on
 127.0.0.1 and localhost (summit:privacy-test); nothing leaves the machine.
 Exit status: 0 when every protection the settings turn on held, 1 when one
-did not (listed), 2 when the test could not run. The stock Haiku VM uses
+did not (listed), 2 when the test could not run, 3 when the first request got
+no answer because its new connection was closed (nothing was started then, and
+the caller may know whose fault it was). The stock Haiku VM uses
 --require-all to also reject a missing, disabled or untested protection.
 """
-import argparse, json, sys, urllib.request
+import argparse, http.client, json, sys, urllib.error, urllib.parse
 
 
 REQUIRED = frozenset({
@@ -45,7 +47,23 @@ def verify(results, private, require_all):
     return sorted(failures)
 
 
+class NotTaken(ConnectionError):
+    """The first request on a new connection got no answer."""
+
+
 def call(url, token, tool, arguments, timeout):
+    # One connection for the whole call. Nothing is sent twice: a request that
+    # gets no answer may have been carried out.
+    address = urllib.parse.urlsplit(url)
+    kind = http.client.HTTPSConnection if address.scheme == "https" else http.client.HTTPConnection
+    connection = kind(address.hostname, address.port, timeout=timeout)
+    try:
+        return converse(connection, url, address.path or "/", token, tool, arguments)
+    finally:
+        connection.close()
+
+
+def converse(connection, url, path, token, tool, arguments):
     headers = {"Content-Type": "application/json", "Accept": "application/json", "Authorization": "Bearer " + token}
     session = None
     def rpc(method, params, ident):
@@ -54,10 +72,16 @@ def call(url, token, tool, arguments, timeout):
         if ident is not None: body["id"] = ident
         request_headers = dict(headers)
         if session: request_headers["Mcp-Session-Id"] = session
-        request = urllib.request.Request(url, json.dumps(body).encode(), request_headers)
-        with urllib.request.urlopen(request, timeout=timeout) as response:
-            session = response.headers.get("Mcp-Session-Id") or session
-            data = response.read().decode()
+        try:
+            connection.request("POST", path, json.dumps(body).encode(), request_headers)
+            response = connection.getresponse()
+        except (ConnectionResetError, BrokenPipeError) as error:
+            if method == "initialize": raise NotTaken(str(error)) from error
+            raise
+        data = response.read().decode()
+        if response.status >= 400:
+            raise urllib.error.HTTPError(url, response.status, response.reason, response.headers, None)
+        session = response.headers.get("Mcp-Session-Id") or session
         return json.loads(data) if data.strip() else None
     rpc("initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "privacy-selftest", "version": "1"}}, 1)
     rpc("notifications/initialized", {}, None)
@@ -83,6 +107,9 @@ def main():
             raise ValueError("no MCP token")
         results = call(options.url, token, "privacy_test", {"kind": "private" if options.private else "normal", "timeout": 90}, 120)
         failures = verify(results, options.private, options.require_all)
+    except NotTaken as error:
+        print("the first request got no answer:", error, file=sys.stderr)
+        return 3
     except Exception as error:  # noqa: BLE001 - any failure to run is status 2
         print("privacy test could not run:", error, file=sys.stderr)
         return 2
