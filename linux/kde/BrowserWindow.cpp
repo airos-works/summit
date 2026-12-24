@@ -2976,20 +2976,18 @@ bool BrowserWindow::windowIsActive() const
 
 void BrowserWindow::updateAddress(bool force)
 {
-    if (m_editingAddress && !force)
-        return;
     Tab* tab = selectedTab();
     QString url = tab ? qt(tab->addressShown()) : QString();
     if (url == QLatin1String("about:blank"))
         url.clear();
-    // Entered, and nothing typed yet: what is typed next replaces the address.
-    const bool ready = !force && m_address->hasFocus();
-    if (ready && url == m_address->text())
+    const auto step = force ? summit::AddressFieldStep::Show
+        : summit::NextAddressFieldStep(url.toStdString(), m_address->text().toStdString(), m_address->hasFocus(), m_editingAddress);
+    if (step == summit::AddressFieldStep::Keep)
         return;
     leaveSiteSearch();
     m_settingAddress = true;
     m_address->setText(url);
-    if (ready)
+    if (step == summit::AddressFieldStep::ShowSelected)
         m_address->selectAll();
     else
         static_cast<AddressField*>(m_address)->showHost();

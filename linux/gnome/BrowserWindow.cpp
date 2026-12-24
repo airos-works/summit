@@ -1,5 +1,6 @@
 // Summit for GNOME: a browser window (BrowserWindow.h).
 #include "BrowserWindow.h"
+#include "KeepAbove.h"
 #include "Announce.h"
 #include "SlidePane.h"
 #include "ui/RemoteControlIcon.h"
@@ -1499,7 +1500,7 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
                 && static_cast<long>(g_utf8_strlen(self->fTypedAddress.c_str(), -1)) == fill->typed) {
                 self->fSettingAddress = true;
                 gtk_editable_set_text(GTK_EDITABLE(self->fAddress), fill->text.c_str());
-                gtk_editable_select_region(GTK_EDITABLE(self->fAddress), fill->typed, -1);
+                self->selectAddressFrom(int(fill->typed));
                 self->fSettingAddress = false;
             }
             delete fill;
@@ -1879,6 +1880,8 @@ void BrowserWindow::closed()
     disconnectHandlers(fWindow, this);
     if (fBarsBack)
         g_source_remove(std::exchange(fBarsBack, 0));
+    if (fSelectAddressAgain)
+        g_source_remove(std::exchange(fSelectAddressAgain, 0));
     if (GdkFrameClock* clock = gtk_widget_get_frame_clock(fWindow))
         g_signal_handlers_disconnect_by_data(clock, this);
     // And the window's actions (a shortcut while it goes).
@@ -3747,25 +3750,48 @@ bool BrowserWindow::windowIsActive() const
 
 void BrowserWindow::updateAddress(bool force)
 {
-    if (fEditingAddress && !force)
-        return;
     Tab* tab = selectedTab();
     std::string url = tab ? tab->addressShown() : std::string();
     if (url == "about:blank")
         url.clear();
-    // Entered, and nothing typed yet: what is typed next replaces the address.
-    const bool ready = !force && addressHasFocus();
-    if (ready && url == gtk_editable_get_text(GTK_EDITABLE(fAddress)))
+    const auto step = force ? summit::AddressFieldStep::Show
+        : summit::NextAddressFieldStep(url, gtk_editable_get_text(GTK_EDITABLE(fAddress)), addressHasFocus(), fEditingAddress);
+    if (step == summit::AddressFieldStep::Keep)
         return;
     leaveSiteSearch();
     fSettingAddress = true;
     gtk_editable_set_text(GTK_EDITABLE(fAddress), url.c_str());
-    if (ready)
-        gtk_editable_select_region(GTK_EDITABLE(fAddress), 0, -1);
+    if (step == summit::AddressFieldStep::ShowSelected)
+        selectAddressFrom(0);
     else
         showAddressHost();
     fSettingAddress = false;
     fTypedAddress = url;
+}
+
+// Selects the end of a text that was just set. A new text gives up the X11
+// selection the old one had, and the server's word on that comes after the
+// new text has taken it: GtkText then drops the new selection, and the next
+// letter goes before the address instead of replacing it. So look again once
+// that word is in.
+void BrowserWindow::selectAddressFrom(int start)
+{
+    auto* field = GTK_EDITABLE(fAddress);
+    gtk_editable_select_region(field, start, -1);
+    if (!CanKeepAbove()) // not X11
+        return;
+    gdk_display_sync(gtk_widget_get_display(fAddress));
+    fSelectedAddress = gtk_editable_get_text(field);
+    fSelectedAddressFrom = start;
+    if (fSelectAddressAgain)
+        return;
+    fSelectAddressAgain = g_idle_add_once([](gpointer data) {
+        auto* self = static_cast<BrowserWindow*>(data);
+        auto* field = GTK_EDITABLE(self->fAddress);
+        self->fSelectAddressAgain = 0;
+        if (self->addressHasFocus() && self->fSelectedAddress == gtk_editable_get_text(field) && !gtk_editable_get_selection_bounds(field, nullptr, nullptr))
+            gtk_editable_select_region(field, self->fSelectedAddressFrom, -1);
+    }, this);
 }
 
 // From its start; when the host does not fit, up to the host's end.

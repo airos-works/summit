@@ -34,6 +34,19 @@ inline size_t AddressHostEnd(std::string_view address)
     return hostEnd > host ? start + hostEnd : 0;
 }
 
+// What a field does when its tab's address changes: typed words stay; entered
+// but untouched it shows the new address with all of it selected, so what is
+// typed next replaces it.
+enum class AddressFieldStep { Keep, Show, ShowSelected };
+inline AddressFieldStep NextAddressFieldStep(std::string_view shown, std::string_view inField, bool focused, bool typed)
+{
+    if (typed)
+        return AddressFieldStep::Keep;
+    if (!focused)
+        return AddressFieldStep::Show;
+    return shown == inField ? AddressFieldStep::Keep : AddressFieldStep::ShowSelected;
+}
+
 // What Reload loads anew (#812, #821); empty: the engine reloads the page the
 // tab shows. `asked` is the address of the person's own load that is under
 // way, `noPage` whether the tab shows none (the load failed, or was stopped

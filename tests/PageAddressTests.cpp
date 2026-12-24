@@ -282,6 +282,13 @@ int main()
     CHECK(upToHost("https://xn--bcher-kva.example/") == "https://xn--bcher-kva.example");
     CHECK(upToHost("https://b\xC3\xBC" "cher.example:81/\xC3\xBC") == "https://b\xC3\xBC" "cher.example");
     CHECK(upToHost("https://\xD7\x90\xD7\x91.\xD7\xA7\xD7\x95\xD7\x9D/a") == "https://\xD7\x90\xD7\x91.\xD7\xA7\xD7\x95\xD7\x9D");
+    // The page goes elsewhere while the field has the focus.
+    using Step = summit::AddressFieldStep;
+    CHECK(summit::NextAddressFieldStep(B, A, false, false) == Step::Show);
+    CHECK(summit::NextAddressFieldStep(B, A, true, false) == Step::ShowSelected);
+    CHECK(summit::NextAddressFieldStep(B, "my words", true, true) == Step::Keep);
+    CHECK(summit::NextAddressFieldStep(B, B, true, false) == Step::Keep); // a selection made there stays
+    CHECK(summit::NextAddressFieldStep("", A, true, false) == Step::ShowSelected);
     if (!failures)
         std::puts("page address: all checks passed");
     return failures ? 1 : 0;
