@@ -57,6 +57,13 @@ class AddressFocus(private val window: () -> Activity?, private val view: () -> 
     if (testDelay == 0L) take?.invoke()
   }
 
+  /** The same before the input method sees the key: until it has the address field, all of them go to the field. */
+  fun holdsFirst(event: KeyEvent): Boolean {
+    if (!coming || passing || event.isSystem) return false
+    hold(event)
+    return true
+  }
+
   /** Whether the key waits for the address field. */
   fun holds(event: KeyEvent): Boolean {
     if (!coming || passing || event.isSystem || (there && keys.isEmpty())) return false
@@ -113,7 +120,7 @@ class AddressFocus(private val window: () -> Activity?, private val view: () -> 
 
   private companion object {
     // Longer than a field needs on a busy device. Without one, as on a page that fills the screen, the keys are dropped.
-    const val FIELD_MS = 3000L
+    const val FIELD_MS = 2000L
     // The input method has the address field by then.
     const val INPUT_METHOD_MS = 1000L
   }

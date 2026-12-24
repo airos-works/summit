@@ -8,9 +8,9 @@ import android.app.SearchManager
 import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.ui.platform.ComposeView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -278,7 +278,11 @@ class MainActivity : ComponentActivity() {
         ?.let { fastest -> window.attributes = window.attributes.also { it.preferredDisplayModeId = fastest.modeId } }
     }
     ProcessLifecycleOwner.get().lifecycle.addObserver(appLifecycle)
-    setContent {
+    // Android asks the views before the input method, which would lose the keys while it changes over to the address field.
+    setContentView(object : android.widget.FrameLayout(this) {
+      override fun dispatchKeyEventPreIme(event: android.view.KeyEvent) =
+        browser.addressFocus.holdsFirst(event) || super.dispatchKeyEventPreIme(event)
+    }.apply { addView(ComposeView(context).apply { setContent {
       // The window handles density changes itself (Display size, another screen): measured layouts such as
       // BrowserScreen's wide/narrow choice kept the old density, one change behind (a phone at 420 dpi showed the
       // tablet's toolbars after a change from 240 dpi). The screen is made again for the new density; what it shows
@@ -290,7 +294,7 @@ class MainActivity : ComponentActivity() {
           }
         }
       }
-    }
+    } }) })
   }
 
   /** Home, or the last Back: a playing video goes on in Android's Picture in Picture window (#719). */
