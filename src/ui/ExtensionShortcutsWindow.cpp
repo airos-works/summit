@@ -21,13 +21,6 @@ public:
     explicit CommandRow(size_t index) : index(index) { }
     size_t index;
 };
-std::string CommandLabel(const ExtensionCommandBinding& binding)
-{
-    const bool action = binding.command == "_execute_action" || binding.command == "_execute_browser_action"
-        || binding.command == "_execute_page_action";
-    if (action) return "Open " + ExtensionDisplayText(binding.extensionName) + " (its toolbar button)";
-    return ExtensionDisplayText(binding.description.empty() ? binding.command : binding.description);
-}
 }
 
 ExtensionShortcutsWindow::ExtensionShortcutsWindow(BMessenger owner, std::shared_ptr<std::atomic<unsigned>> windows)
@@ -96,13 +89,9 @@ void ExtensionShortcutsWindow::Refresh()
         const auto& binding = fBindings[i];
         auto* row = new CommandRow(i);
         row->SetField(new BStringField(ExtensionDisplayText(binding.extensionName).c_str()), kExtensionColumn);
-        row->SetField(new BStringField(CommandLabel(binding).c_str()), kCommandColumn);
+        row->SetField(new BStringField(ExtensionCommandLabel(binding).c_str()), kCommandColumn);
         row->SetField(new BStringField(binding.keys ? ExtensionShortcuts::Label(*binding.keys).c_str() : "None"), kKeysColumn);
-        std::string note = binding.conflict;
-        if (note.empty() && binding.shortcut != binding.suggested)
-            note = binding.suggested.empty() ? "Set in Summit" : "Its own: " + (ParseExtensionShortcut(binding.suggested)
-                ? ExtensionShortcuts::Label(*ParseExtensionShortcut(binding.suggested)) : binding.suggested);
-        row->SetField(new BStringField(note.c_str()), kNoteColumn);
+        row->SetField(new BStringField(ExtensionKeysNote(binding, ExtensionShortcuts::Label).c_str()), kNoteColumn);
         fList->AddRow(row);
         if (binding.extension == extension && binding.command == command) select = row;
     }
@@ -136,16 +125,10 @@ void ExtensionShortcutsWindow::Capture(const BMessage& keyDown)
             + ", and Shift if you like, with a letter, a digit, an arrow, Comma, Period or Space, or a function key.").c_str());
         return;
     }
-    if (const auto browser = ExtensionShortcuts::Default().BrowserUses(*keys); !browser.empty()) {
-        fStatus->SetText(("Summit uses " + ExtensionShortcuts::Label(*keys) + " for " + browser + ". Press other keys.").c_str());
+    if (const auto problem = ExtensionKeysProblem(fBindings, *binding, *keys,
+            [](const auto& keys) { return ExtensionShortcuts::Default().BrowserUses(keys); }, ExtensionShortcuts::Label); !problem.empty()) {
+        fStatus->SetText(problem.c_str());
         return;
-    }
-    for (const auto& other : fBindings) {
-        if (&other != binding && other.keys && other.conflict.empty() && *other.keys == *keys) {
-            fStatus->SetText((ExtensionDisplayText(other.extensionName) + " uses " + ExtensionShortcuts::Label(*keys)
-                + " for " + CommandLabel(other) + ". Press other keys.").c_str());
-            return;
-        }
     }
     fCapturing = false;
     BMessage request(kExtensionSetShortcut);
@@ -182,7 +165,7 @@ void ExtensionShortcutsWindow::MessageReceived(BMessage* message)
         case change:
             if (const auto* binding = Selected()) {
                 fCapturing = true;
-                fStatus->SetText(("Press the new keys for " + CommandLabel(*binding) + ", or Escape to keep them.").c_str());
+                fStatus->SetText(("Press the new keys for " + ExtensionCommandLabel(*binding) + ", or Escape to keep them.").c_str());
                 Render();
             }
             return;

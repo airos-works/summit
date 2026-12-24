@@ -47,6 +47,27 @@ int main()
     CHECK(found && found->extension == "a" && found->command == "_execute_action");
     CHECK(!FindExtensionShortcut(bindings, Keys { 't', Keys::Command }));
 
+    // The editors' texts.
+    const auto label = [](const Keys& keys) { return ExtensionShortcutText(keys); };
+    const auto uses = [](const Keys& keys) { return keys == Keys { 't', Keys::Command } ? std::string("New Tab") : std::string(); };
+    CHECK(ExtensionCommandLabel(bindings[0]) == "Open Alpha (its toolbar button)");
+    ExtensionCommandBinding named { "c", "Gamma", "go", "Go\nthere", "Ctrl+Shift+K", "Alt+K", {}, {} };
+    CHECK(ExtensionCommandLabel(named) == "Go there");
+    named.description.clear();
+    CHECK(ExtensionCommandLabel(named) == "go");
+    CHECK(ExtensionKeysNote(named, label) == "Its own: Alt+K");
+    named.suggested.clear();
+    CHECK(ExtensionKeysNote(named, label) == "Set in Summit");
+    named.shortcut.clear();
+    CHECK(ExtensionKeysNote(named, label).empty());
+    CHECK(ExtensionKeysNote(bindings[1], label) == "Summit uses these keys for New Tab.");
+    CHECK(ExtensionKeysProblem(bindings, named, Keys { 't', Keys::Command }, uses, label) == "Summit uses Ctrl+T for New Tab. Press other keys.");
+    CHECK(ExtensionKeysProblem(bindings, named, Keys { 'y', Keys::Command | Keys::Shift }, uses, label)
+        == "Alpha uses Ctrl+Shift+Y for Open Alpha (its toolbar button). Press other keys.");
+    CHECK(ExtensionKeysProblem(bindings, bindings[0], Keys { 'y', Keys::Command | Keys::Shift }, uses, label).empty());
+    CHECK(ExtensionKeysProblem(bindings, named, Keys { 'k', Keys::Command | Keys::Shift }, uses, label).empty());
+    CHECK(ExtensionDisplayText("a\u202eb\tc") == "a b c");
+
     // Update sources and versions.
     const std::string chrome = "eimadpbcbfnmbkopoojfekhnkhdbieeh";
     nlohmann::json manifest = {{"update_url", "https://clients2.google.com/service/update2/crx"}};

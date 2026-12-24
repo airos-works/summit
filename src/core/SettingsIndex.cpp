@@ -160,7 +160,7 @@ const std::vector<Setting> kSettings {
 
     {"shortcuts-search", "Keyboard shortcuts", "shortcuts", "keys, hotkeys, key bindings, record keys", All4, "", "Keyboard Shortcuts", "Reset All"},
     {"shortcuts-policy", "When a page uses the keys", "shortcuts", "shortcut conflict, press again", A},
-    {"shortcuts-extensions", "Extension shortcuts", "shortcuts", "add-on keys", A, "Extension Shortcuts"},
+    {"shortcuts-extensions", "Extension shortcuts", "shortcuts", "add-on keys, extension keys, commands of extensions", A | L, "Extension Shortcuts", "Extension Shortcuts", "Extension Shortcuts"},
     {"shortcuts-reset-all", "Reset all shortcuts", "shortcuts", "default keys", All4, "Reset All", "Reset All", "Reset All", "Reset All"},
 
     {"user-agent", "Browser identity (user agent)", "compatibility", "identify as, website compatibility, chrome, safari, firefox", All4,

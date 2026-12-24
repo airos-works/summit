@@ -430,6 +430,7 @@ void AddShortcutsPage(AdwPreferencesDialog* dialog)
     gtk_box_append(GTK_BOX(footer), page->resetAll);
     adw_preferences_group_add(ADW_PREFERENCES_GROUP(group), footer);
     adw_preferences_page_add(ADW_PREFERENCES_PAGE(preferences), ADW_PREFERENCES_GROUP(group));
+    AddExtensionKeys(ADW_PREFERENCES_PAGE(preferences));
     adw_preferences_dialog_add(dialog, ADW_PREFERENCES_PAGE(preferences));
     Refresh(page);
 }

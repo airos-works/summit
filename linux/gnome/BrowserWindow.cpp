@@ -263,8 +263,6 @@ AdwTabPage* BrowserWindow::pageForTab(const Tab& tab) const
 
 // ---------------------------------------------------------------- building
 
-namespace {
-
 // A key press as an extension command's keys (Ctrl is Command, Alt is
 // Control, as Linux browsers read the commands API's "Ctrl" and "Alt").
 std::optional<summit::ExtensionShortcutKeys> ExtensionKeys(guint keyval, GdkModifierType state)
@@ -301,6 +299,8 @@ std::optional<summit::ExtensionShortcutKeys> ExtensionKeys(guint keyval, GdkModi
         return std::nullopt;
     return Keys { key, modifiers };
 }
+
+namespace {
 
 // Menu › Keyboard Shortcuts (win.show-help-overlay): the shortcuts window.
 // Each entry names its action, whose keys GTK reads from the application.

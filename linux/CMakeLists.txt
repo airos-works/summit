@@ -59,7 +59,7 @@ target_link_libraries(summit_core PUBLIC "${SUMMIT_CURL_LIBRARY}" OpenSSL::SSL O
 
 # Which video decoders GStreamer has (common/VideoDrivers.cpp); the engine links it too.
 pkg_check_modules(SUMMIT_GST REQUIRED IMPORTED_TARGET gstreamer-1.0)
-add_library(summit_desktop STATIC common/Browser.cpp common/BuiltInResources.cpp common/Containers.cpp common/Downloads.cpp common/PrivateDownload.cpp common/RecentFiles.cpp common/RecentFilesWatch.cpp common/ElementPicker.cpp common/Extensions.cpp
+add_library(summit_desktop STATIC common/Browser.cpp common/BuiltInResources.cpp common/Containers.cpp common/Downloads.cpp common/PrivateDownload.cpp common/RecentFiles.cpp common/RecentFilesWatch.cpp common/ElementPicker.cpp common/Extensions.cpp common/ExtensionKeys.cpp
     common/AutoFill.cpp common/Feeds.cpp common/Keymap.cpp common/Mcp.cpp common/McpBrowserTools.cpp common/McpPageTools.cpp common/Pages.cpp common/Passkeys.cpp common/Fingerprint.cpp common/Passwords.cpp common/PictureInPicture.cpp common/Protections.cpp common/SafeBrowsing.cpp common/SinceLastVisit.cpp common/SiteIconStore.cpp common/Secrets.cpp common/SyncStores.cpp common/DefaultBrowser.cpp common/OffTheRecord.cpp common/PrivateLock.cpp common/Automation.cpp common/Share.cpp common/Responsive.cpp common/TorService.cpp common/Translation.cpp common/UpdateCheck.cpp common/VideoCodecs.cpp common/VideoDrivers.cpp common/Vpn.cpp
     common/FrameFence.cpp common/FrameStats.cpp common/Profiler.cpp common/Setup.cpp common/WebApps.cpp common/WindowChrome.cpp common/WindowSize.cpp common/Energy.cpp common/TaskManager.cpp common/Look.cpp
     common/TabChanges.cpp common/Spaces.cpp common/TabCards.cpp common/MoveTabs.cpp common/Drops.cpp common/Startup.cpp common/StartGuard.cpp common/SessionEnd.cpp common/ShowInFolder.cpp common/FileWork.cpp common/Closing.cpp common/SiteSound.cpp common/MemorySaver.cpp common/SpellingLanguages.cpp common/SiteForgetting.cpp
@@ -113,7 +113,7 @@ if (SUMMIT_GNOME)
     # others in an X11 session.
     pkg_check_modules(SUMMIT_X11 IMPORTED_TARGET x11)
     add_executable(summit-gnome gnome/main.cpp gnome/BrowserWindow.cpp gnome/BrowserWindowDownloads.cpp gnome/PrivateDialogs.cpp gnome/ContainerPreferences.cpp gnome/BrowserWindowExtensions.cpp gnome/BrowserWindowShield.cpp gnome/BrowserWindowTranslate.cpp
-    gnome/BrowserWindowAgent.cpp gnome/FirstRun.cpp gnome/Shortcuts.cpp
+    gnome/BrowserWindowAgent.cpp gnome/FirstRun.cpp gnome/Shortcuts.cpp gnome/ExtensionKeys.cpp
     gnome/PictureInPictureWindow.cpp gnome/KeepAbove.cpp gnome/Preferences.cpp gnome/SyncPreferences.cpp gnome/BrowserWindowLook.cpp gnome/BrowserWindowChrome.cpp gnome/TaskManagerWindow.cpp gnome/TileArea.cpp gnome/WebViewWidget.cpp
     gnome/BrowserWindowMenus.cpp gnome/BrowserWindowTabs.cpp gnome/BrowserWindowSpaces.cpp gnome/BrowserWindowTabCards.cpp gnome/BrowserWindowDrops.cpp gnome/StartPreferences.cpp
     gnome/PreferencesSearch.cpp
@@ -161,7 +161,7 @@ if (SUMMIT_KDE)
     set(CMAKE_AUTOMOC ON)
     add_executable(summit-kde kde/main.cpp kde/BrowserWindow.cpp kde/BrowserWindowDownloads.cpp kde/PrivateDialogs.cpp kde/ContainerPreferences.cpp kde/EntryProblem.cpp kde/BrowserWindowExtensions.cpp kde/BrowserWindowShield.cpp kde/BrowserWindowTranslate.cpp
     kde/Announce.cpp kde/PageAccessible.cpp
-    kde/BrowserWindowAgent.cpp kde/FirstRun.cpp kde/Shortcuts.cpp
+    kde/BrowserWindowAgent.cpp kde/FirstRun.cpp kde/Shortcuts.cpp kde/ExtensionKeys.cpp
     kde/PictureInPictureWindow.cpp kde/Preferences.cpp kde/SyncPreferences.cpp kde/BrowserWindowLook.cpp kde/BrowserWindowChrome.cpp kde/TaskManagerWindow.cpp kde/TileArea.cpp kde/PageCanvas.cpp kde/WebViewWidget.cpp kde/WPEDisplayQt.cpp
     kde/BrowserWindowTabs.cpp kde/BrowserWindowSpaces.cpp kde/BrowserWindowTabCards.cpp kde/BrowserWindowDrops.cpp kde/StartPreferences.cpp
     kde/PreferencesSearch.cpp

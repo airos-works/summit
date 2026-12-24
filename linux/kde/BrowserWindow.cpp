@@ -656,8 +656,6 @@ private:
 
 } // namespace
 
-namespace {
-
 // A key press as an extension command's keys (Ctrl is Command, Alt is
 // Control, as Linux browsers read the commands API's "Ctrl" and "Alt").
 std::optional<summit::ExtensionShortcutKeys> ExtensionKeys(const QKeyEvent& event)
@@ -699,6 +697,8 @@ std::optional<summit::ExtensionShortcutKeys> ExtensionKeys(const QKeyEvent& even
         return std::nullopt;
     return Keys { key, modifiers };
 }
+
+namespace {
 
 // Extensions' keyboard commands (commands API), for every window: key presses
 // no menu action took (their keys are never Summit's own), before the page or

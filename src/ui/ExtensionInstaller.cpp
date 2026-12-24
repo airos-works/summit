@@ -45,26 +45,6 @@ std::vector<std::string> values(const BMessage& message, const char* name)
     return result;
 }
 }
-std::string ExtensionDisplayText(std::string text)
-{
-    // Keep untrusted extension text from adding headings or directional controls.
-    std::string result;
-    for (size_t i = 0; i < text.size();) {
-        const auto c = static_cast<unsigned char>(text[i]);
-        if (c < 0x20 || c == 0x7f) { result += ' '; ++i; }
-        else if (i + 1 < text.size() && ((c == 0xc2 && static_cast<unsigned char>(text[i + 1]) >= 0x80
-            && static_cast<unsigned char>(text[i + 1]) <= 0x9f) || (c == 0xd8 && text[i + 1] == '\x9c'))) {
-            result += ' '; i += 2;
-        } else if (i + 2 < text.size() && c == 0xe2 && ((text[i + 1] == '\x80'
-            && ((static_cast<unsigned char>(text[i + 2]) >= 0x8b && static_cast<unsigned char>(text[i + 2]) <= 0x8f)
-                || (static_cast<unsigned char>(text[i + 2]) >= 0xa8 && static_cast<unsigned char>(text[i + 2]) <= 0xae)))
-            || (text[i + 1] == '\x81' && static_cast<unsigned char>(text[i + 2]) >= 0xa6
-                && static_cast<unsigned char>(text[i + 2]) <= 0xa9))) {
-            result += ' '; i += 3;
-        } else result += text[i++];
-    }
-    return result;
-}
 struct ExtensionInstaller::ImportWork {
     std::atomic<bool> finished { false }, cancelled { false };
     std::unique_ptr<StagedExtensionPackage> package;

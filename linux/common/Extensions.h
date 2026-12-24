@@ -255,6 +255,20 @@ public:
     // The loaded extensions' commands and the keys each ended up with (none
     // when Summit or an earlier command has them).
     const std::vector<summit::ExtensionCommandBinding>& commands() const { return fCommands; }
+    // Asks the engine for the commands again (after loading or unloading, and
+    // when the keys of Summit's commands changed).
+    void refreshCommands(std::function<void()> done = {});
+    // Preferences › Shortcuts › Extensions (#952, ExtensionKeys.cpp). What of
+    // Summit has the keys, or "".
+    std::string keysUsedBy(const summit::ExtensionShortcutKeys&) const;
+    static std::string keysLabel(const summit::ExtensionShortcutKeys&);
+    // Whether this engine can keep other keys for a command: one from before
+    // setCommandShortcut only lists them.
+    bool canSetCommandKeys();
+    // New keys for a command ("" for none, nullopt for the extension's own).
+    // done once commands() has them, or with what went wrong.
+    void setCommandKeys(const std::string& extension, const std::string& command, const std::optional<std::string>& shortcut,
+        std::function<void(const std::string& error)> done);
     // A key press in a window (Ctrl is ExtensionShortcutKeys::Command, Alt is
     // Control): runs the command it is the shortcut of; false for none.
     bool handleShortcut(const summit::ExtensionShortcutKeys&, Window&);
@@ -337,8 +351,6 @@ private:
     void notifyDesktop(const std::string& title, const std::string& body);
     void forwardBookmarkEvents(const nlohmann::json& events);
     void evaluateReader(Tab&, bool extract, std::function<void(const std::string&)> done = {});
-    // Asks the engine for the commands again (after loading or unloading).
-    void refreshCommands();
     std::vector<summit::ExtensionCommandBinding> fCommands;
     void reportReader(Tab&, bool available, bool active);
     // An article found on a page whose site is always shown in Reader view

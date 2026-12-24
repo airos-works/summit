@@ -125,6 +125,10 @@ void showClearDataDialog(QWidget* parent);
 // Preferences › Shortcuts (#642, Shortcuts.cpp), and the conversions
 // between the registry's keys ("Mod+Shift+T") and Qt's.
 QWidget* shortcutsPage(QWidget* parent);
+// The keys of extensions' commands (#952, ExtensionKeys.cpp), and a key press
+// as such a command's keys.
+void openExtensionKeys(QWidget* parent);
+std::optional<summit::ExtensionShortcutKeys> ExtensionKeys(const QKeyEvent&);
 QKeySequence ShortcutSequence(std::string_view shortcut);
 std::string SequenceShortcut(const QKeySequence&);
 // First-run setup (#647, FirstRun.cpp) over parent.

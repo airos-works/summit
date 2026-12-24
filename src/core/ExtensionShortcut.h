@@ -48,6 +48,20 @@ struct ExtensionCommandBinding {
 // then the commands earlier in the list.
 void ResolveExtensionShortcuts(std::vector<ExtensionCommandBinding>&,
     const std::function<std::string(const ExtensionShortcutKeys&)>& browserUses);
+// An extension's own text, without characters that could add lines or turn
+// the writing direction.
+std::string ExtensionDisplayText(std::string);
+// The editors of these keys (air/OS's Keyboard Shortcuts window, Preferences ›
+// Shortcuts on Linux). A command by its description, and the toolbar button's
+// as what it does.
+std::string ExtensionCommandLabel(const ExtensionCommandBinding&);
+using ExtensionKeysLabel = std::function<std::string(const ExtensionShortcutKeys&)>;
+// Beside its keys: why they do nothing, or that they are not its own.
+std::string ExtensionKeysNote(const ExtensionCommandBinding&, const ExtensionKeysLabel&);
+// Why the command cannot get these keys (Summit or another command has them),
+// or "".
+std::string ExtensionKeysProblem(const std::vector<ExtensionCommandBinding>&, const ExtensionCommandBinding&, const ExtensionShortcutKeys&,
+    const std::function<std::string(const ExtensionShortcutKeys&)>& browserUses, const ExtensionKeysLabel&);
 // The command those keys run, or nullptr.
 const ExtensionCommandBinding* FindExtensionShortcut(const std::vector<ExtensionCommandBinding>&, const ExtensionShortcutKeys&);
 }

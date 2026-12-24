@@ -155,6 +155,9 @@ QWidget* shortcutsPage(QWidget* parent)
     // Room for two lines, so the row above does not move as it changes.
     status->setMinimumHeight(status->fontMetrics().lineSpacing() * 2);
     layout->addWidget(status);
+    auto* extensions = new QPushButton(QStringLiteral("Extension Shortcuts…"), page);
+    layout->addWidget(extensions, 0, Qt::AlignLeft);
+    QObject::connect(extensions, &QPushButton::clicked, page, [page] { openExtensionKeys(page); });
 
     // The commands this interface has.
     BrowserWindow* window = nullptr;

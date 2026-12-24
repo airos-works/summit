@@ -14,7 +14,6 @@
 class BWebKitContext;
 class BMessageRunner;
 namespace summit {
-std::string ExtensionDisplayText(std::string);
 class ExtensionInstaller final : public BHandler {
 public:
     // entry, base URL, error, installed, new-tab override URL

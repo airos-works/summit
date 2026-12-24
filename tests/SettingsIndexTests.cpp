@@ -101,7 +101,7 @@ int main(int argc, char** argv)
     // The sync categories' names are in CloudSync.h (sync::kCategories).
     auto panel = Sources(root / "src/core", {"SyncPanel"});
     for (const auto& category : sync::kCategories) panel += std::string("\"") + category.label + '"';
-    const std::vector<std::string> kLinux{"main", "Preferences", "Shortcuts", "SearchEngines", "FilterLists"};
+    const std::vector<std::string> kLinux{"ExtensionKeys", "main", "Preferences", "Shortcuts", "SearchEngines", "FilterLists"};
     std::string airos = Sources(root / "src/ui", {"Preferences", "Profiles", "SafeBrowsing"});
     const std::string written = airos;
     // Its rows for Summit's own connections are made from their table.

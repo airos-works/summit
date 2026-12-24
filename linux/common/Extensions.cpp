@@ -595,46 +595,11 @@ void Extensions::notifyChanged()
     }
 }
 
-namespace {
-
-// Summit's own shortcuts in both interfaces (gnome/main.cpp, kde/BrowserWindow.cpp
-// buildMenus), which extensions' commands cannot take: Ctrl is Command, Alt Control.
-std::string BrowserShortcut(const summit::ExtensionShortcutKeys& keys)
-{
-    using Keys = summit::ExtensionShortcutKeys;
-    const unsigned command = Keys::Command, shift = Keys::Command | Keys::Shift, alt = Keys::Control;
-    struct Use {
-        unsigned modifiers;
-        const char* keys;
-    };
-    // Letters, digits and , . in each modifier set.
-    static const Use uses[] = {
-        { command, "tnwqrldfgpshu0123456789,=-" },
-        { shift, "nprtoyagid" },
-        { command | alt, "dr" },
-        { alt, "d123456789" },
-    };
-    for (const auto& use : uses) {
-        if (keys.modifiers == use.modifiers && keys.key < 0x100 && strchr(use.keys, static_cast<int>(keys.key)))
-            return "one of its own commands";
-    }
-    // Tabs, history and the rest with special keys.
-    if ((keys.modifiers == command || keys.modifiers == shift) && (keys.key == Keys::PageUp || keys.key == Keys::PageDown))
-        return "one of its own commands";
-    if (keys.modifiers == alt && (keys.key == Keys::Left || keys.key == Keys::Right || keys.key == Keys::Home))
-        return "one of its own commands";
-    if (keys.modifiers == shift && keys.key == Keys::Delete)
-        return "one of its own commands";
-    return {};
-}
-
-} // namespace
-
-void Extensions::refreshCommands()
+void Extensions::refreshCommands(std::function<void()> done)
 {
     if (!fReady)
         return;
-    call({ { "op", "commands" } }, [this](const json& reply) {
+    call({ { "op", "commands" } }, [this, done = std::move(done)](const json& reply) {
         std::vector<summit::ExtensionCommandBinding> list;
         for (auto& item : Messages(reply, "command")) {
             summit::ExtensionCommandBinding binding;
@@ -646,8 +611,10 @@ void Extensions::refreshCommands()
             binding.suggested = Text(item, "suggested_shortcut");
             list.push_back(std::move(binding));
         }
-        summit::ResolveExtensionShortcuts(list, BrowserShortcut);
+        summit::ResolveExtensionShortcuts(list, [this](const auto& keys) { return keysUsedBy(keys); });
         fCommands = std::move(list);
+        if (done)
+            done();
     });
 }
 
@@ -3316,10 +3283,13 @@ void Extensions::browserCommand(const json& fields)
             respond("B_OK", { }, { }, "null");
             return;
         }
-        if (method.rfind("omnibox.", 0) == 0)
-            respond("B_OK", { }, { }, "null");
-        else
-            respond("B_NOT_SUPPORTED", { }, "Summit for Linux has no extension keyboard shortcut settings yet.");
+        // commands.openShortcutSettings: Preferences › Shortcuts has them.
+        if (method.rfind("omnibox.", 0) != 0) {
+            if (!fBrowser.preferencesOpener)
+                return respond("B_NOT_SUPPORTED", { }, "Preferences cannot open here.");
+            fBrowser.preferencesOpener("setting:shortcuts-extensions");
+        }
+        respond("B_OK", { }, { }, "null");
         return;
     }
     default:

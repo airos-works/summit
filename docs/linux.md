@@ -2929,7 +2929,15 @@ windows; the others do not. `SUMMIT_EXTENSIONS_DEBUG=1` with
   every window, read from the engine's `commands` list after each change:
   `core/ExtensionShortcut` matches the keys, Ctrl on Linux standing for
   Command, and Alt for Control. A key Summit itself uses is not given to an
-  extension.
+  extension, nor one the user chose for a command of Summit.
+- *Preferences › Shortcuts › Extension Shortcuts* (#952) lists the running
+  extensions' commands with their keys, and gives a command other keys, none,
+  or its own again (`common/ExtensionKeys.cpp`, `gnome|kde/ExtensionKeys.cpp`;
+  the texts and checks are air/OS's, `core/ExtensionShortcut`). The engine
+  keeps the keys with the extension (`setCommandShortcut`; with an engine
+  that does not know it the page only lists the keys), and the extension
+  hears of a change (`commands.onChanged`). `commands.openShortcutSettings`
+  opens this page.
 - Extension sidebars (Firefox's `sidebar_action`, Chrome's `side_panel`),
   as on air/OS: *View › Extension Sidebar* (GNOME) or *View › Sidebar* (KDE)
   lists them, and the panel opens left of the pages with its title and a
