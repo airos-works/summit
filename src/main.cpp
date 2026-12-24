@@ -3422,6 +3422,7 @@ private:
         if (auto found = fDownloadListeners.find(fTorContext.get()); found != fDownloadListeners.end()) found->second->Deactivate();
         fEndedTorSessions[fTorContext.get()] = { fTorSecret, fTorGenerations };
         fRetiredPrivateContexts.push_back(std::move(fTorContext));
+        GivePrivateSessionsToBlocker();
         ReleaseRetiredPrivateContexts();
         StopUnusedTor();
         fTorGenerations.clear();

@@ -283,6 +283,9 @@ void SafeBrowsingService::AllowURL(std::string_view url, BrowsingKind kind)
 void SafeBrowsingService::WindowsClosed(BrowsingKind kind)
 {
     fDatabase.WindowsClosed(kind);
+    if (kind == BrowsingKind::Ordinary) return;
+    std::lock_guard lock(fPassedMutex);
+    fPassed.clear();
 }
 
 void SafeBrowsingService::SetEnabled(bool enabled)
