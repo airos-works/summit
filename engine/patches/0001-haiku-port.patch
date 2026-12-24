@@ -60518,17 +60518,86 @@ index 2dc7ac6c1adec909e215bb81effaf53c56ae1a63..e4bf78f052962a7cdae2d944e4e74d63
  WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_BEGIN
  #include <skia/core/SkShader.h>
 diff --git a/Source/WebCore/platform/graphics/PlatformDisplay.cpp b/Source/WebCore/platform/graphics/PlatformDisplay.cpp
-index bf03282f0698d741d5ef0b4385f24b583a936583..cd38242cb7b8acd4461158421cadb7ae2f5c654d 100644
+index bf03282f0698d741d5ef0b4385f24b583a936583..cfae15a18ff37fdb87dacaf697190d2ee82c4803 100644
 --- a/Source/WebCore/platform/graphics/PlatformDisplay.cpp
 +++ b/Source/WebCore/platform/graphics/PlatformDisplay.cpp
-@@ -110,11 +110,19 @@ void PlatformDisplay::terminateEGLDisplay()
+@@ -35,6 +35,12 @@
+ #include "PlatformDisplayWin.h"
+ #endif
+ 
++#if USE(SUMMIT) && PLATFORM(WPE) && !OS(ANDROID)
++#include "PlatformDisplaySurfaceless.h"
++#include "ProcessCapabilities.h"
++#include <atomic>
++#endif
++
+ #if USE(LIBEPOXY)
+ #include <epoxy/egl.h>
+ #else
+@@ -56,7 +62,12 @@ PlatformDisplay& PlatformDisplay::sharedDisplay()
+ #else
+ // The shared display is destroyed by destroySharedDisplay() and never at exit: EGL frees its
+ // displays in its own atexit handler, and threads that are still running can use them.
++#if USE(SUMMIT) && PLATFORM(WPE) && !OS(ANDROID)
++// switchToSoftwareSummit() replaces it while other threads run.
++static std::atomic<PlatformDisplay*> s_sharedDisplay;
++#else
+ static PlatformDisplay* s_sharedDisplay;
++#endif
+ 
+ void PlatformDisplay::setSharedDisplay(std::unique_ptr<PlatformDisplay>&& display)
+ {
+@@ -81,16 +92,39 @@ void PlatformDisplay::destroySharedDisplay()
+     if (!s_sharedDisplay)
+         return;
+ 
+-    if (auto* context = s_sharedDisplay->m_sharingGLContext.get()) {
++    PlatformDisplay* sharedDisplay = s_sharedDisplay;
++    if (auto* context = sharedDisplay->m_sharingGLContext.get()) {
+         GLContext::ScopedGLContextCurrent scopedCurrent(*context);
+         BitmapTexturePool::singleton().releaseAllTextures();
+     }
+ 
+-    s_sharedDisplay->clearGLContexts();
+-    s_sharedDisplay->terminateEGLDisplay();
+-    delete std::exchange(s_sharedDisplay, nullptr);
++    sharedDisplay->clearGLContexts();
++    sharedDisplay->terminateEGLDisplay();
++    s_sharedDisplay = nullptr;
++    delete sharedDisplay;
++}
++
++#if USE(SUMMIT) && PLATFORM(WPE) && !OS(ANDROID)
++bool PlatformDisplay::switchToSoftwareSummit()
++{
++    RELEASE_ASSERT(isMainThread());
++    PlatformDisplay* old = s_sharedDisplay;
++    if (old && old->m_isSoftwareSummit)
++        return true;
++    std::unique_ptr<PlatformDisplay> display = PlatformDisplaySurfaceless::createSoftwareSummit();
++    if (!display)
++        return false;
++    s_sharedDisplay = display.release();
++    ProcessCapabilities::setCanUseAcceleratedBuffers(false);
++    if (old) {
++        Locker locker { old->m_sharingGLContextLock };
++        if (old->m_sharingGLContext)
++            old->m_sharingGLContext->resourceState().markLost();
++    }
++    return true;
+ }
+ #endif
++#endif
+ 
+ PlatformDisplay::PlatformDisplay(Ref<GLDisplay>&& glDisplay)
+     : m_eglDisplay(WTF::move(glDisplay))
+@@ -110,11 +144,19 @@ void PlatformDisplay::terminateEGLDisplay()
      m_eglDisplay->terminate();
  }
  
 -GLContext* PlatformDisplay::sharingGLContext()
--{
 +std::shared_ptr<GLContext> PlatformDisplay::sharingGLContext()
-+{
+ {
 +    Locker locker { m_sharingGLContextLock };
 +#if USE(SUMMIT)
 +    // Callers keep a lease while constructing a context or temporarily binding
@@ -60544,8 +60613,14 @@ index bf03282f0698d741d5ef0b4385f24b583a936583..cd38242cb7b8acd4461158421cadb7ae
  }
  
  void PlatformDisplay::clearGLContexts()
-@@ -128,6 +136,7 @@ void PlatformDisplay::clearGLContexts()
+@@ -126,8 +168,13 @@ void PlatformDisplay::clearGLContexts()
+     {
+         Locker locker { m_gstGLStateLock };
          m_gstGLContext = nullptr;
++#if USE(SUMMIT) && PLATFORM(WPE) && !OS(ANDROID)
++        m_gstRootContextSummit = nullptr;
++        m_gstContextStateSummit = nullptr;
++#endif
      }
  #endif
 +    Locker locker { m_sharingGLContextLock };
@@ -60553,7 +60628,7 @@ index bf03282f0698d741d5ef0b4385f24b583a936583..cd38242cb7b8acd4461158421cadb7ae
  }
  
 diff --git a/Source/WebCore/platform/graphics/PlatformDisplay.h b/Source/WebCore/platform/graphics/PlatformDisplay.h
-index 43d952c214c96af217102d7b9823c8275015f4f4..65e0c1c97037d2b61f8480138b41a55f118f15a7 100644
+index 43d952c214c96af217102d7b9823c8275015f4f4..37af9abc809fb70bd13cbe5e01e976b3bb72c397 100644
 --- a/Source/WebCore/platform/graphics/PlatformDisplay.h
 +++ b/Source/WebCore/platform/graphics/PlatformDisplay.h
 @@ -26,6 +26,7 @@
@@ -60564,7 +60639,17 @@ index 43d952c214c96af217102d7b9823c8275015f4f4..65e0c1c97037d2b61f8480138b41a55f
  #include <wtf/Noncopyable.h>
  #include <wtf/TZoneMalloc.h>
  #include <wtf/TypeCasts.h>
-@@ -73,6 +74,9 @@ public:
+@@ -53,6 +54,9 @@ enum class Critical : bool;
+ namespace WebCore {
+ 
+ class GLContext;
++#if USE(SUMMIT) && PLATFORM(WPE) && !OS(ANDROID)
++class GLContextState;
++#endif
+ #if USE(SKIA)
+ class SkiaGLContext;
+ #endif
+@@ -73,6 +77,9 @@ public:
  #if PLATFORM(WIN)
          Windows,
  #endif
@@ -60574,16 +60659,24 @@ index 43d952c214c96af217102d7b9823c8275015f4f4..65e0c1c97037d2b61f8480138b41a55f
  #if USE(WPE_RENDERER)
          WPE,
  #endif
-@@ -90,7 +94,7 @@ public:
+@@ -90,7 +97,15 @@ public:
  
      virtual Type type() const = 0;
  
 -    WEBCORE_EXPORT GLContext* sharingGLContext();
++#if USE(SUMMIT) && PLATFORM(WPE) && !OS(ANDROID)
++    // The shared display becomes one of Mesa's software renderer, for a process whose driver makes contexts that do
++    // not draw (GLContext::currentContextDrawsSummit()). The old one's contexts count as lost, so that compositors
++    // recover on the new one; it stays allocated, as other threads can still hold it. False without such a renderer.
++    WEBCORE_EXPORT static bool switchToSoftwareSummit();
++    bool isSoftwareSummit() const { return m_isSoftwareSummit; }
++#endif
++
 +    WEBCORE_EXPORT std::shared_ptr<GLContext> sharingGLContext();
      void clearGLContexts();
      EGLDisplay eglDisplay() const;
      GLDisplay& glDisplay() const { return m_eglDisplay.get(); }
-@@ -108,8 +112,8 @@ public:
+@@ -108,8 +123,8 @@ public:
  #endif
  
  #if ENABLE(WEBGL)
@@ -60594,7 +60687,7 @@ index 43d952c214c96af217102d7b9823c8275015f4f4..65e0c1c97037d2b61f8480138b41a55f
  #endif
  
  #if ENABLE(VIDEO) && USE(GSTREAMER_GL)
-@@ -120,6 +124,11 @@ public:
+@@ -120,6 +135,11 @@ public:
  
  #if USE(SKIA)
      GLContext* skiaGLContext();
@@ -60606,16 +60699,35 @@ index 43d952c214c96af217102d7b9823c8275015f4f4..65e0c1c97037d2b61f8480138b41a55f
      static void makeSkiaGLContextCurrentIfExists();
      void setSkiaGLContextForCurrentThread(std::unique_ptr<GLContext>&&);
      GrDirectContext* skiaGrContext() const;
-@@ -132,7 +141,8 @@ protected:
+@@ -132,7 +152,11 @@ protected:
      explicit PlatformDisplay(Ref<GLDisplay>&&);
  
      const Ref<GLDisplay> m_eglDisplay;
 -    std::unique_ptr<GLContext> m_sharingGLContext;
++#if USE(SUMMIT) && PLATFORM(WPE) && !OS(ANDROID)
++    bool m_isSoftwareSummit { false };
++#endif
 +    Lock m_sharingGLContextLock;
 +    std::shared_ptr<GLContext> m_sharingGLContext WTF_GUARDED_BY_LOCK(m_sharingGLContextLock);
  
  #if ENABLE(WEBGL) && !PLATFORM(WIN)
      std::optional<int> m_anglePlatform;
+@@ -158,6 +182,15 @@ private:
+     mutable Lock m_gstGLStateLock;
+     mutable GRefPtr<GstGLDisplay> m_gstGLDisplay WTF_GUARDED_BY_LOCK(m_gstGLStateLock);
+     mutable GRefPtr<GstGLContext> m_gstGLContext WTF_GUARDED_BY_LOCK(m_gstGLStateLock);
++#if USE(SUMMIT) && PLATFORM(WPE) && !OS(ANDROID)
++    // Of each display: beside the lost one there can be the software renderer's (#755).
++    // The state of the shared context that GStreamer's was made from.
++    mutable RefPtr<GLContextState> m_gstContextStateSummit WTF_GUARDED_BY_LOCK(m_gstGLStateLock);
++    // In place of the shared context, once that was lost: GStreamer's is then made on a video's thread, while the main
++    // thread makes WebGL contexts with the shared one. A context can be current on one thread only, and a failure to
++    // make it current counts as another loss.
++    mutable std::shared_ptr<GLContext> m_gstRootContextSummit WTF_GUARDED_BY_LOCK(m_gstGLStateLock);
++#endif
+ #endif
+ 
+ #if USE(SKIA)
 diff --git a/Source/WebCore/platform/graphics/PlatformGraphicsContext.h b/Source/WebCore/platform/graphics/PlatformGraphicsContext.h
 index 9b23f5286f8abb8b1aa42e98f2e934778432bd79..8c9b225ebe3d77ef9575ac138c0c40b137f9b101 100644
 --- a/Source/WebCore/platform/graphics/PlatformGraphicsContext.h
@@ -62876,13 +62988,39 @@ index 59bc88e664dc286b8a2c2fbb6b4cfd5d6acc9f2d..feda2cb52ee17685d017af20331dadb8
  
  } // namespace WebCore
 diff --git a/Source/WebCore/platform/graphics/coordinated/CoordinatedPlatformLayerBufferDMABuf.cpp b/Source/WebCore/platform/graphics/coordinated/CoordinatedPlatformLayerBufferDMABuf.cpp
-index d5185568dda579b5b2e5c06ca97ef3bf7168eb37..a11277a11d0a77f75be3dff2f8b0962ad715e400 100644
+index d5185568dda579b5b2e5c06ca97ef3bf7168eb37..29282f6a02de3ccf5f9c31cbcbb7018c39398b0d 100644
 --- a/Source/WebCore/platform/graphics/coordinated/CoordinatedPlatformLayerBufferDMABuf.cpp
 +++ b/Source/WebCore/platform/graphics/coordinated/CoordinatedPlatformLayerBufferDMABuf.cpp
-@@ -62,8 +62,18 @@ CoordinatedPlatformLayerBufferDMABuf::CoordinatedPlatformLayerBufferDMABuf(Ref<D
+@@ -29,6 +29,10 @@
+ #if USE(COORDINATED_GRAPHICS) && USE(GBM)
+ #include "DMABufBuffer.h"
+ #include "GLFence.h"
++#if USE(SUMMIT)
++#include "GLContext.h"
++#include "PlatformDisplay.h"
++#endif
+ 
+ namespace WebCore {
+ 
+@@ -62,8 +66,33 @@ CoordinatedPlatformLayerBufferDMABuf::CoordinatedPlatformLayerBufferDMABuf(Ref<D
  
  CoordinatedPlatformLayerBufferDMABuf::~CoordinatedPlatformLayerBufferDMABuf() = default;
  
++#if USE(SUMMIT) && PLATFORM(WPE) && !OS(ANDROID)
++sk_sp<SkImage> CoordinatedPlatformLayerBufferDMABuf::skiaImage()
++{
++    // The software renderer cannot read every memory of the card (#755). Skia drops the whole frame when a promised
++    // image has no texture, and the page stayed empty: this layer is left out then, as a canvas without a texture is.
++    auto& display = PlatformDisplay::sharedDisplay();
++    if (display.isSoftwareSummit()) {
++        auto* context = display.skiaGLContext();
++        if (!context || !context->makeContextCurrent() || !m_dmabuf->importIfNeeded())
++            return nullptr;
++    }
++    return m_image;
++}
++#endif
++
 +#if USE(SUMMIT) && PLATFORM(WPE)
 +std::unique_ptr<CoordinatedPlatformLayerBufferDMABuf> CoordinatedPlatformLayerBufferDMABuf::createForContextSummit(const sk_sp<GrContextThreadSafeProxy>& threadSafeGrContext) const
 +{
@@ -62899,10 +63037,10 @@ index d5185568dda579b5b2e5c06ca97ef3bf7168eb37..a11277a11d0a77f75be3dff2f8b0962a
  }
  
 diff --git a/Source/WebCore/platform/graphics/coordinated/CoordinatedPlatformLayerBufferDMABuf.h b/Source/WebCore/platform/graphics/coordinated/CoordinatedPlatformLayerBufferDMABuf.h
-index eb324465a8eb8cbea61ea4ee1eb75ee176b55d4c..d783a97ea78a48cadae983b3fabeb678cd74eef9 100644
+index eb324465a8eb8cbea61ea4ee1eb75ee176b55d4c..f0d30153c4c7eb62294c2a5529ccebe1d1863f87 100644
 --- a/Source/WebCore/platform/graphics/coordinated/CoordinatedPlatformLayerBufferDMABuf.h
 +++ b/Source/WebCore/platform/graphics/coordinated/CoordinatedPlatformLayerBufferDMABuf.h
-@@ -46,6 +46,11 @@ public:
+@@ -46,14 +46,26 @@ public:
      CoordinatedPlatformLayerBufferDMABuf(Ref<DMABufBuffer>&&, AlphaMode, Origin, WTF::UnixFileDescriptor&&, const sk_sp<GrContextThreadSafeProxy>&);
      virtual ~CoordinatedPlatformLayerBufferDMABuf();
  
@@ -62913,8 +63051,13 @@ index eb324465a8eb8cbea61ea4ee1eb75ee176b55d4c..d783a97ea78a48cadae983b3fabeb678
 +
  private:
      void initializeSkiaImage(const sk_sp<GrContextThreadSafeProxy>&, Origin, std::unique_ptr<GLFence>&&, WTF::UnixFileDescriptor&&);
++#if USE(SUMMIT) && PLATFORM(WPE) && !OS(ANDROID)
++    sk_sp<SkImage> skiaImage() override;
++#else
      sk_sp<SkImage> skiaImage() override { return m_image; }
-@@ -54,6 +59,9 @@ private:
++#endif
+ 
+     std::unique_ptr<CoordinatedPlatformLayerBuffer> importDMABuf() const;
  
      const Ref<DMABufBuffer> m_dmabuf;
      sk_sp<SkImage> m_image;
@@ -65992,10 +66135,18 @@ index c905b73fca0cd33b7fb715d8b67c27aeff0b31a1..0e9634e73cccef11d87ca07ff3978c62
      Seconds m_releaseUnusedTexturesTimerInterval WTF_GUARDED_BY_LOCK(m_lock);
  };
 diff --git a/Source/WebCore/platform/graphics/egl/GLContext.cpp b/Source/WebCore/platform/graphics/egl/GLContext.cpp
-index e55ca0d419733aeb017e6f9ce59e5bed0df78633..35182579f4b313d9cb9d94fe70267a7b64fe72d5 100644
+index e55ca0d419733aeb017e6f9ce59e5bed0df78633..9b86162118b45623e867b179ef473d65e6791e53 100644
 --- a/Source/WebCore/platform/graphics/egl/GLContext.cpp
 +++ b/Source/WebCore/platform/graphics/egl/GLContext.cpp
-@@ -45,6 +45,9 @@ WTF_MAKE_TZONE_ALLOCATED_IMPL(GLContext);
+@@ -23,6 +23,7 @@
+ #include "GraphicsContextGL.h"
+ #include "Logging.h"
+ #include "PlatformDisplay.h"
++#include <wtf/RuntimeApplicationChecks.h>
+ #include <wtf/StringPrintStream.h>
+ #include <wtf/TZoneMallocInlines.h>
+ #include <wtf/Vector.h>
+@@ -45,6 +46,9 @@ WTF_MAKE_TZONE_ALLOCATED_IMPL(GLContext);
  const char* GLContext::errorString(int statusCode)
  {
      static_assert(sizeof(int) >= sizeof(EGLint), "EGLint must not be wider than int");
@@ -66005,7 +66156,7 @@ index e55ca0d419733aeb017e6f9ce59e5bed0df78633..35182579f4b313d9cb9d94fe70267a7b
      switch (statusCode) {
  #define CASE_RETURN_STRING(name) case name: return #name
          // https://www.khronos.org/registry/EGL/sdk/docs/man/html/eglGetError.xhtml
-@@ -232,6 +235,14 @@ std::unique_ptr<GLContext> GLContext::createPbufferContext(GLDisplay& display, E
+@@ -232,6 +236,14 @@ std::unique_ptr<GLContext> GLContext::createPbufferContext(GLDisplay& display, E
  
  std::unique_ptr<GLContext> GLContext::createOffscreenContext(GLDisplay& display, Target target, EGLContext sharingContext)
  {
@@ -66020,7 +66171,7 @@ index e55ca0d419733aeb017e6f9ce59e5bed0df78633..35182579f4b313d9cb9d94fe70267a7b
      if (auto context = createSurfacelessContext(display, target, sharingContext))
          return context;
  
-@@ -264,6 +275,10 @@ std::unique_ptr<GLContext> GLContext::createOffscreenContext(GLDisplay& display,
+@@ -264,6 +276,10 @@ std::unique_ptr<GLContext> GLContext::createOffscreenContext(GLDisplay& display,
  std::unique_ptr<GLContext> GLContext::create(GLDisplay& display, Target target, GLContext* sharingGLContext, GLNativeWindowType window)
  {
      RELEASE_ASSERT(display.eglDisplay() != EGL_NO_DISPLAY);
@@ -66031,7 +66182,7 @@ index e55ca0d419733aeb017e6f9ce59e5bed0df78633..35182579f4b313d9cb9d94fe70267a7b
  
      if (eglBindAPI(EGL_OPENGL_ES_API) == EGL_FALSE) {
          RELEASE_LOG_INFO(Compositing, "Cannot create EGL context: error binding OpenGL ES API (%s)\n", lastErrorString());
-@@ -274,6 +289,10 @@ std::unique_ptr<GLContext> GLContext::create(GLDisplay& display, Target target,
+@@ -274,6 +290,10 @@ std::unique_ptr<GLContext> GLContext::create(GLDisplay& display, Target target,
      auto context = window ? createWindowContext(display, target, window, eglSharingContext) : createOffscreenContext(display, target, eglSharingContext);
      if (!context)
          RELEASE_LOG_INFO(Compositing, "Could not create EGL context.");
@@ -66042,7 +66193,7 @@ index e55ca0d419733aeb017e6f9ce59e5bed0df78633..35182579f4b313d9cb9d94fe70267a7b
      return context;
  }
  
-@@ -298,12 +317,18 @@ static GLContext::Target targetForPlatformDisplay(PlatformDisplay& platformDispl
+@@ -298,12 +318,18 @@ static GLContext::Target targetForPlatformDisplay(PlatformDisplay& platformDispl
  
  std::unique_ptr<GLContext> GLContext::create(PlatformDisplay& platformDisplay, GLNativeWindowType window)
  {
@@ -66063,7 +66214,7 @@ index e55ca0d419733aeb017e6f9ce59e5bed0df78633..35182579f4b313d9cb9d94fe70267a7b
  }
  
  std::unique_ptr<GLContext> GLContext::createSharing(PlatformDisplay& platformDisplay)
-@@ -451,11 +476,24 @@ GLContext::GLContext(GLDisplay& display, EGLContext context, EGLSurface surface,
+@@ -451,11 +477,24 @@ GLContext::GLContext(GLDisplay& display, EGLContext context, EGLSurface surface,
  
  GLContext::~GLContext()
  {
@@ -66088,7 +66239,7 @@ index e55ca0d419733aeb017e6f9ce59e5bed0df78633..35182579f4b313d9cb9d94fe70267a7b
                  eglDestroyContext(eglDisplay, m_context);
              }
  
-@@ -487,6 +525,27 @@ EGLContext GLContext::createEGLContext(GLDisplay& display, EGLConfig config, EGL
+@@ -487,6 +526,27 @@ EGLContext GLContext::createEGLContext(GLDisplay& display, EGLConfig config, EGL
          EGL_CONTEXT_CLIENT_VERSION, 2,
      };
  
@@ -66116,7 +66267,7 @@ index e55ca0d419733aeb017e6f9ce59e5bed0df78633..35182579f4b313d9cb9d94fe70267a7b
  #if !RELEASE_LOG_DISABLED
      if (shouldEnableDebugLogging()) {
          if (display.checkVersion(1, 5)) {
-@@ -506,8 +565,20 @@ EGLContext GLContext::createEGLContext(GLDisplay& display, EGLConfig config, EGL
+@@ -506,8 +566,20 @@ EGLContext GLContext::createEGLContext(GLDisplay& display, EGLConfig config, EGL
  bool GLContext::makeCurrentImpl()
  {
      ASSERT(m_context);
@@ -66137,7 +66288,7 @@ index e55ca0d419733aeb017e6f9ce59e5bed0df78633..35182579f4b313d9cb9d94fe70267a7b
  }
  
  bool GLContext::unmakeCurrentImpl()
-@@ -523,8 +594,15 @@ unsigned GLContext::glVersion() const
+@@ -523,8 +595,15 @@ unsigned GLContext::glVersion() const
  
  bool GLContext::makeContextCurrent()
  {
@@ -66153,7 +66304,7 @@ index e55ca0d419733aeb017e6f9ce59e5bed0df78633..35182579f4b313d9cb9d94fe70267a7b
  
      // ANGLE doesn't know anything about non-ANGLE contexts, and does
      // nothing in MakeCurrent if what it thinks is current hasn't changed.
-@@ -538,9 +616,20 @@ bool GLContext::makeContextCurrent()
+@@ -538,9 +617,20 @@ bool GLContext::makeContextCurrent()
      auto display = m_display.get();
      if (display && eglMakeCurrent(display->eglDisplay(), m_surface, m_surface, m_context)) {
          didMakeContextCurrent();
@@ -66174,7 +66325,7 @@ index e55ca0d419733aeb017e6f9ce59e5bed0df78633..35182579f4b313d9cb9d94fe70267a7b
      // If we failed to make the native context current, restore the previous ANGLE one.
      if (isSwitchingFromANGLE)
          context->makeCurrentImpl();
-@@ -572,13 +661,93 @@ GLContext* GLContext::current()
+@@ -572,13 +662,195 @@ GLContext* GLContext::current()
  
  void GLContext::swapBuffers()
  {
@@ -66196,13 +66347,115 @@ index e55ca0d419733aeb017e6f9ce59e5bed0df78633..35182579f4b313d9cb9d94fe70267a7b
          eglSwapBuffers(display->eglDisplay(), m_surface);
 +#endif
 +    }
-+}
-+
+ }
+ 
 +#if USE(SUMMIT)
 +RefPtr<GLContextState> GLContext::currentState()
 +{
 +    auto* context = current();
 +    return context ? RefPtr { context->resourceState() } : nullptr;
++}
++
++static std::atomic<bool> s_cardIsUnusableSummit { false };
++
++bool GLContext::cardIsUnusableSummit()
++{
++    return s_cardIsUnusableSummit;
++}
++
++// SUMMIT_TEST_GL_BROKEN=N (a test): the process's Nth context counts as one that does not draw, on any driver.
++// SUMMIT_TEST_GL_BROKEN_GPU_PROCESS=N: the same for the GPU process alone, which otherwise takes the first.
++static unsigned contextToBreakSummit()
++{
++    static const unsigned number = [] {
++        const char* value = isInGPUProcess() ? getenv("SUMMIT_TEST_GL_BROKEN_GPU_PROCESS") : nullptr;
++        if (!value)
++            value = getenv("SUMMIT_TEST_GL_BROKEN");
++        return value ? parseInteger<unsigned>(StringView::fromLatin1(value)).value_or(0) : 0;
++    }();
++    return number;
++}
++
++bool GLContext::threadDrawsSummit(PlatformDisplay& platformDisplay, std::unique_ptr<GLContext>& context)
++{
++    const char* vendor = eglQueryString(platformDisplay.eglDisplay(), EGL_VENDOR);
++    if (!contextToBreakSummit() && (!vendor || !StringView::fromLatin1(vendor).startsWith("NVIDIA"_s)))
++        return true;
++    context = createSharing(platformDisplay);
++    if (!context)
++        return false;
++    ScopedGLContextCurrent scopedCurrent(*context);
++    return currentContextDrawsSummit();
++}
++
++bool GLContext::currentContextDrawsSummit()
++{
++    const unsigned brokenAt = contextToBreakSummit();
++    static std::atomic<unsigned> contexts;
++    const bool injected = brokenAt && ++contexts == brokenAt;
++
++    // Only NVIDIA's own driver is known to do this. Others are not asked to draw, and so never fail here.
++    auto* vendor = reinterpret_cast<const char*>(glGetString(GL_VENDOR));
++    if (!injected && (!vendor || !StringView::fromLatin1(vendor).startsWith("NVIDIA"_s)))
++        return true;
++    if (s_cardIsUnusableSummit)
++        return false;
++
++    std::array<uint8_t, 4> pixel { };
++    if (!injected) {
++        GLint framebuffer = 0;
++        GLint texture = 0;
++        std::array<GLfloat, 4> clearColor { };
++        const bool scissor = glIsEnabled(GL_SCISSOR_TEST);
++        glGetIntegerv(GL_FRAMEBUFFER_BINDING, &framebuffer);
++        glGetIntegerv(GL_TEXTURE_BINDING_2D, &texture);
++        glGetFloatv(GL_COLOR_CLEAR_VALUE, clearColor.data());
++
++        // Drawing alone does not tell. In a process whose earlier contexts are sound, one that got no channel still
++        // clears and draws correctly, at any size; it crashes in the driver at the first fence or pixel buffer. But it
++        // has no memory for buffers, and says so here without a crash (GL_OUT_OF_MEMORY from glBufferData).
++        GLint arrayBuffer = 0;
++        glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &arrayBuffer);
++        for (unsigned i = 0; i < 8 && glGetError() != GL_NO_ERROR; ++i) { }
++        const std::array<uint8_t, 16> data { };
++        GLuint testBuffer = 0;
++        glGenBuffers(1, &testBuffer);
++        glBindBuffer(GL_ARRAY_BUFFER, testBuffer);
++        glBufferData(GL_ARRAY_BUFFER, data.size(), data.data(), GL_STATIC_DRAW);
++        const bool hasBuffers = glGetError() != GL_OUT_OF_MEMORY;
++        glBindBuffer(GL_ARRAY_BUFFER, arrayBuffer);
++        glDeleteBuffers(1, &testBuffer);
++
++        GLuint testTexture = 0;
++        GLuint testFramebuffer = 0;
++        glGenTextures(1, &testTexture);
++        glBindTexture(GL_TEXTURE_2D, testTexture);
++        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 1, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
++        glGenFramebuffers(1, &testFramebuffer);
++        glBindFramebuffer(GL_FRAMEBUFFER, testFramebuffer);
++        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, testTexture, 0);
++        if (scissor)
++            glDisable(GL_SCISSOR_TEST);
++        glClearColor(1, 0, 1, 1);
++        glClear(GL_COLOR_BUFFER_BIT);
++        glReadPixels(0, 0, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, pixel.data());
++        if (!hasBuffers)
++            pixel = { };
++
++        if (scissor)
++            glEnable(GL_SCISSOR_TEST);
++        glClearColor(clearColor[0], clearColor[1], clearColor[2], clearColor[3]);
++        glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
++        glBindTexture(GL_TEXTURE_2D, texture);
++        glDeleteFramebuffers(1, &testFramebuffer);
++        glDeleteTextures(1, &testTexture);
++    }
++    if (pixel == std::array<uint8_t, 4> { 255, 0, 255, 255 })
++        return true;
++
++    if (!s_cardIsUnusableSummit.exchange(true))
++        WTFLogAlways("Summit GL: the graphics driver made a context that does not draw (%s%s). It has probably run out of channels: too many tabs or programs draw with this card. This process makes no more contexts on it and draws in software where it needs one (#755)", vendor ? vendor : "?", injected ? ", SUMMIT_TEST_GL_BROKEN" : "");
++    return false;
 +}
 +
 +void GLContext::initializeResetStatusFunction()
@@ -66249,8 +66502,8 @@ index e55ca0d419733aeb017e6f9ce59e5bed0df78633..35182579f4b313d9cb9d94fe70267a7b
 +        }
 +    }
 +    return false;
- }
- 
++}
++
 +bool GLContextState::canDeleteResources(bool contextLocal) const
 +{
 +    if (isLost() || (contextLocal && m_destroyed.load()))
@@ -66269,7 +66522,7 @@ index e55ca0d419733aeb017e6f9ce59e5bed0df78633..35182579f4b313d9cb9d94fe70267a7b
  GCGLContext GLContext::platformContext() const
  {
      return m_context;
-@@ -606,8 +775,19 @@ IGNORE_CLANG_WARNINGS_END
+@@ -606,8 +878,19 @@ IGNORE_CLANG_WARNINGS_END
  
  unsigned GLContext::versionFromString(const char* versionStringAsChar)
  {
@@ -66289,7 +66542,7 @@ index e55ca0d419733aeb017e6f9ce59e5bed0df78633..35182579f4b313d9cb9d94fe70267a7b
  
      Vector<String> versionDigits;
      if (versionStringComponents[0] == "OpenGL"_s) {
-@@ -621,6 +801,10 @@ unsigned GLContext::versionFromString(const char* versionStringAsChar)
+@@ -621,6 +904,10 @@ unsigned GLContext::versionFromString(const char* versionStringAsChar)
          versionDigits = versionStringComponents[0].split('.');
      }
  
@@ -66301,7 +66554,7 @@ index e55ca0d419733aeb017e6f9ce59e5bed0df78633..35182579f4b313d9cb9d94fe70267a7b
  }
  
 diff --git a/Source/WebCore/platform/graphics/egl/GLContext.h b/Source/WebCore/platform/graphics/egl/GLContext.h
-index 16995f8a0957b2e9b86cfee3c4124e0d83ad6a22..9eb49be9627e4b1e0647a9786d49469b2593bb6e 100644
+index 16995f8a0957b2e9b86cfee3c4124e0d83ad6a22..7424525e0bbeaaba1c56b71977b4655afbb3490f 100644
 --- a/Source/WebCore/platform/graphics/egl/GLContext.h
 +++ b/Source/WebCore/platform/graphics/egl/GLContext.h
 @@ -23,10 +23,23 @@
@@ -66359,7 +66612,7 @@ index 16995f8a0957b2e9b86cfee3c4124e0d83ad6a22..9eb49be9627e4b1e0647a9786d49469b
  class GLContext final : public GLContextWrapper
  #if ENABLE(MEDIA_TELEMETRY)
      , public MediaTelemetryWaylandInfoGetter
-@@ -95,6 +131,11 @@ public:
+@@ -95,6 +131,22 @@ public:
      bool unmakeContextCurrent();
      WEBCORE_EXPORT void swapBuffers();
      GCGLContext platformContext() const;
@@ -66367,11 +66620,22 @@ index 16995f8a0957b2e9b86cfee3c4124e0d83ad6a22..9eb49be9627e4b1e0647a9786d49469b
 +    static RefPtr<GLContextState> currentState();
 +    GLContextState& resourceState() const { return m_resourceState.get(); }
 +    bool checkForContextLoss();
++
++    // Whether the native context current on this thread really draws. NVIDIA's driver has a limited number of
++    // channels for the whole card (about 400, three for every thread with a context). Once they are used up it still
++    // makes contexts, without an error, that draw nothing and crash in the driver at the first larger drawing (#755).
++    // Ask for every new context, before anything is drawn with it. After the first one that does not draw,
++    // cardIsUnusableSummit() stays true for the life of the process: a second context there passes this test and
++    // crashes all the same, so the process may only draw in software (PlatformDisplay::switchToSoftwareSummit()).
++    WEBCORE_EXPORT static bool currentContextDrawsSummit();
++    // The same for a thread that has no context yet, with one made for it. The caller keeps that until it has its own.
++    WEBCORE_EXPORT static bool threadDrawsSummit(PlatformDisplay&, std::unique_ptr<GLContext>&);
++    WEBCORE_EXPORT static bool cardIsUnusableSummit();
 +#endif
  
      struct GLExtensions {
          bool OES_texture_npot { false };
-@@ -155,6 +196,9 @@ private:
+@@ -155,6 +207,9 @@ private:
  #endif
  
      static bool getEGLConfig(EGLDisplay, EGLConfig*, int);
@@ -66381,7 +66645,7 @@ index 16995f8a0957b2e9b86cfee3c4124e0d83ad6a22..9eb49be9627e4b1e0647a9786d49469b
  
  #if !LOG_DISABLED || !RELEASE_LOG_DISABLED
      bool enableDebugLogging();
-@@ -176,6 +220,12 @@ private:
+@@ -176,6 +231,12 @@ private:
  #endif
  
      ThreadSafeWeakPtr<GLDisplay> m_display;
@@ -66714,7 +66978,7 @@ index f2e9fcbce80505145e2639e1bb61b4662a2b57a8..6b4700e3a26fc7981a94eb5d68b7f5d2
      void serverWait() override;
  
 diff --git a/Source/WebCore/platform/graphics/egl/GraphicsContextGLEGL.cpp b/Source/WebCore/platform/graphics/egl/GraphicsContextGLEGL.cpp
-index 81fa7808e3851ecb4c1a415e66a02b2c1299324e..de2ac1ff0662c8b52aa86c17907d3d8112aa19be 100644
+index 81fa7808e3851ecb4c1a415e66a02b2c1299324e..b1fc0c5fb666acfa910f3c1d0b6f15422eea528e 100644
 --- a/Source/WebCore/platform/graphics/egl/GraphicsContextGLEGL.cpp
 +++ b/Source/WebCore/platform/graphics/egl/GraphicsContextGLEGL.cpp
 @@ -26,6 +26,10 @@
@@ -66728,7 +66992,11 @@ index 81fa7808e3851ecb4c1a415e66a02b2c1299324e..de2ac1ff0662c8b52aa86c17907d3d81
  
  #if ENABLE(WEBGL) && (USE(GRAPHICS_LAYER_WC) || USE(COORDINATED_GRAPHICS))
  
-@@ -38,8 +42,15 @@
+@@ -35,11 +39,19 @@
+ #include "Logging.h"
+ #include "PixelBuffer.h"
+ #include "PlatformDisplay.h"
++#include <atomic>
  #include <wtf/StdLibExtras.h>
  #include <wtf/TZoneMallocInlines.h>
  
@@ -66744,7 +67012,7 @@ index 81fa7808e3851ecb4c1a415e66a02b2c1299324e..de2ac1ff0662c8b52aa86c17907d3d81
  #if USE(GSTREAMER)
  #include "PixelBufferConversion.h"
  #include "TypedArrayPixelBuffer.h"
-@@ -64,12 +75,23 @@
+@@ -64,12 +76,23 @@
  #include "GraphicsLayerContentsDisplayDelegateCoordinated.h"
  #endif
  
@@ -66768,7 +67036,7 @@ index 81fa7808e3851ecb4c1a415e66a02b2c1299324e..de2ac1ff0662c8b52aa86c17907d3d81
      auto* texmapContext = static_cast<GraphicsContextGLEGL*>(this);
      if (texmapContext->isCurrent())
          return true;
-@@ -84,6 +106,38 @@ bool GraphicsContextGLANGLE::makeContextCurrent()
+@@ -84,6 +107,38 @@ bool GraphicsContextGLANGLE::makeContextCurrent()
  
  void GraphicsContextGLANGLE::checkGPUStatus()
  {
@@ -66807,7 +67075,7 @@ index 81fa7808e3851ecb4c1a415e66a02b2c1299324e..de2ac1ff0662c8b52aa86c17907d3d81
      if (m_failNextStatusCheck) {
          m_failNextStatusCheck = false;
          forceContextLost();
-@@ -112,6 +166,17 @@ RefPtr<PixelBuffer> GraphicsContextGLEGL::readCompositedResults()
+@@ -112,6 +167,17 @@ RefPtr<PixelBuffer> GraphicsContextGLEGL::readCompositedResults()
  
  RefPtr<GraphicsContextGL> createWebProcessGraphicsContextGL(const GraphicsContextGLAttributes& attributes)
  {
@@ -66825,7 +67093,7 @@ index 81fa7808e3851ecb4c1a415e66a02b2c1299324e..de2ac1ff0662c8b52aa86c17907d3d81
  #if OS(ANDROID) && ENABLE(WEBXR)
      const auto& eglExtensions = PlatformDisplay::sharedDisplay().eglExtensions();
      if (eglExtensions.ANDROID_get_native_client_buffer && eglExtensions.ANDROID_image_native_buffer) {
-@@ -154,8 +219,15 @@ GraphicsContextGLEGL::GraphicsContextGLEGL(GraphicsContextGLAttributes&& attribu
+@@ -154,8 +220,15 @@ GraphicsContextGLEGL::GraphicsContextGLEGL(GraphicsContextGLAttributes&& attribu
  
  GraphicsContextGLEGL::~GraphicsContextGLEGL()
  {
@@ -66841,7 +67109,7 @@ index 81fa7808e3851ecb4c1a415e66a02b2c1299324e..de2ac1ff0662c8b52aa86c17907d3d81
  #if !USE(COORDINATED_GRAPHICS)
          if (m_compositorTexture)
              GL_DeleteTextures(1, &m_compositorTexture);
-@@ -167,6 +239,18 @@ GraphicsContextGLEGL::~GraphicsContextGLEGL()
+@@ -167,6 +240,18 @@ GraphicsContextGLEGL::~GraphicsContextGLEGL()
              GL_DeleteTextures(1, &m_texture);
  
          GL_DeleteFramebuffers(1, &m_fbo);
@@ -66860,7 +67128,7 @@ index 81fa7808e3851ecb4c1a415e66a02b2c1299324e..de2ac1ff0662c8b52aa86c17907d3d81
  
          if (m_contextObj) {
              for (auto* image : m_eglImages.values()) {
-@@ -254,6 +338,14 @@ RefPtr<VideoFrame> GraphicsContextGLEGL::surfaceBufferToVideoFrame(SurfaceBuffer
+@@ -254,6 +339,14 @@ RefPtr<VideoFrame> GraphicsContextGLEGL::surfaceBufferToVideoFrame(SurfaceBuffer
      options.rotation = VideoFrameGStreamer::Rotation::UpsideDown;
      options.isMirrored = true;
      return VideoFrameGStreamer::createFromPixelBuffer(pixelBuffer.releaseNonNull(), { }, 30, options);
@@ -66875,7 +67143,40 @@ index 81fa7808e3851ecb4c1a415e66a02b2c1299324e..de2ac1ff0662c8b52aa86c17907d3d81
  #else
      UNUSED_PARAM(buffer);
      return nullptr;
-@@ -290,6 +382,9 @@ bool GraphicsContextGLEGL::platformInitializeContext()
+@@ -261,9 +354,32 @@ RefPtr<VideoFrame> GraphicsContextGLEGL::surfaceBufferToVideoFrame(SurfaceBuffer
+ }
+ #endif
+ 
++#if USE(SUMMIT) && PLATFORM(WPE) && !OS(ANDROID)
++static void sayRefusedSummit()
++{
++    // Once: a page that lost its context asks again and again.
++    static std::atomic<bool> said;
++    if (!said.exchange(true))
++        WTFLogAlways("WebGL: refused, the graphics driver has no more contexts for this process");
++}
++#endif
++
+ bool GraphicsContextGLEGL::platformInitializeContext()
+ {
+     auto& sharedDisplay = PlatformDisplay::sharedDisplay();
++#if USE(SUMMIT) && PLATFORM(WPE) && !OS(ANDROID)
++    // The driver ran out of contexts, or does with the ones this thread gets now (#755): no WebGL, which pages
++    // handle, instead of a crash in the driver. A thread's first time is asked before ANGLE does anything, with a
++    // context of our own: ANGLE already draws with its contexts while it makes them, and crashed there, in the GPU
++    // process, whose third crash ends every page. The context stays until ANGLE has its own.
++    static thread_local bool threadDraws;
++    std::unique_ptr<GLContext> testContext;
++    if (GLContext::cardIsUnusableSummit() || sharedDisplay.isSoftwareSummit() || (!threadDraws && !GLContext::threadDrawsSummit(sharedDisplay, testContext))) {
++        sayRefusedSummit();
++        return false;
++    }
++    threadDraws = true;
++#endif
+     m_displayObj = sharedDisplay.angleEGLDisplay();
+     if (m_displayObj == EGL_NO_DISPLAY)
+         return false;
+@@ -290,6 +406,9 @@ bool GraphicsContextGLEGL::platformInitializeContext()
      EGL_ChooseConfig(m_displayObj, configAttributes, &m_configObj, 1, &numberConfigsReturned);
      if (numberConfigsReturned != 1) {
          LOG(WebGL, "EGLConfig Initialization failed.");
@@ -66885,7 +67186,7 @@ index 81fa7808e3851ecb4c1a415e66a02b2c1299324e..de2ac1ff0662c8b52aa86c17907d3d81
          return false;
      }
      LOG(WebGL, "Got EGLConfig");
-@@ -323,6 +418,14 @@ bool GraphicsContextGLEGL::platformInitializeContext()
+@@ -323,6 +442,14 @@ bool GraphicsContextGLEGL::platformInitializeContext()
      eglContextAttributes.append(EGL_CONTEXT_WEBGL_COMPATIBILITY_ANGLE);
      eglContextAttributes.append(EGL_TRUE);
      // WebGL requires that all resources are cleared at creation.
@@ -66900,7 +67201,7 @@ index 81fa7808e3851ecb4c1a415e66a02b2c1299324e..de2ac1ff0662c8b52aa86c17907d3d81
      eglContextAttributes.append(EGL_ROBUST_RESOURCE_INITIALIZATION_ANGLE);
      eglContextAttributes.append(EGL_TRUE);
      // WebGL doesn't allow client arrays.
-@@ -331,9 +434,26 @@ bool GraphicsContextGLEGL::platformInitializeContext()
+@@ -331,9 +458,26 @@ bool GraphicsContextGLEGL::platformInitializeContext()
      // WebGL doesn't allow implicit creation of objects on bind.
      eglContextAttributes.append(EGL_CONTEXT_BIND_GENERATES_RESOURCE_CHROMIUM);
      eglContextAttributes.append(EGL_FALSE);
@@ -66928,7 +67229,7 @@ index 81fa7808e3851ecb4c1a415e66a02b2c1299324e..de2ac1ff0662c8b52aa86c17907d3d81
  #endif
  
      if (WTF::contains(unsafeSpan(displayExtensions), "EGL_ANGLE_power_preference"_span)) {
-@@ -344,23 +464,47 @@ bool GraphicsContextGLEGL::platformInitializeContext()
+@@ -344,26 +488,57 @@ bool GraphicsContextGLEGL::platformInitializeContext()
      }
      eglContextAttributes.append(EGL_NONE);
  
@@ -66978,7 +67279,17 @@ index 81fa7808e3851ecb4c1a415e66a02b2c1299324e..de2ac1ff0662c8b52aa86c17907d3d81
          return false;
      }
      LOG(WebGL, "Got EGLContext");
-@@ -434,6 +578,10 @@ GLContextWrapper::Type GraphicsContextGLEGL::type() const
++#if USE(SUMMIT) && PLATFORM(WPE) && !OS(ANDROID)
++    // ANGLE's native context is current now.
++    if (!GLContext::currentContextDrawsSummit()) {
++        sayRefusedSummit();
++        return false;
++    }
++#endif
+     return true;
+ }
+ 
+@@ -434,6 +609,10 @@ GLContextWrapper::Type GraphicsContextGLEGL::type() const
  
  bool GraphicsContextGLEGL::makeCurrentImpl()
  {
@@ -70105,6 +70416,63 @@ index 0000000000000000000000000000000000000000..c0b0e1b3232298dfd84300cf1707bcaa
 +void disableFoveation() final;
 +void framebufferResolveRenderbuffer(GCGLenum target, GCGLenum attachment, GCGLenum renderbuffertarget, PlatformGLObject arg3) final;
 +#endif
+diff --git a/Source/WebCore/platform/graphics/egl/PlatformDisplaySurfaceless.cpp b/Source/WebCore/platform/graphics/egl/PlatformDisplaySurfaceless.cpp
+index f7ad5f605dba46806ef8b017b8803fbf05a247c3..cf97a141ded30d42ac848bf264873b16c614dd90 100644
+--- a/Source/WebCore/platform/graphics/egl/PlatformDisplaySurfaceless.cpp
++++ b/Source/WebCore/platform/graphics/egl/PlatformDisplaySurfaceless.cpp
+@@ -51,6 +51,37 @@ std::unique_ptr<PlatformDisplaySurfaceless> PlatformDisplaySurfaceless::create()
+     return std::unique_ptr<PlatformDisplaySurfaceless>(new PlatformDisplaySurfaceless(glDisplay.releaseNonNull()));
+ }
+ 
++#if USE(SUMMIT) && PLATFORM(WPE) && !OS(ANDROID)
++std::unique_ptr<PlatformDisplaySurfaceless> PlatformDisplaySurfaceless::createSoftwareSummit()
++{
++    // The surfaceless platform chooses the card again: Mesa's software device is asked for by name.
++    const char* extensions = eglQueryString(nullptr, EGL_EXTENSIONS);
++    if (!GLContext::isExtensionSupported(extensions, "EGL_EXT_platform_device") || !GLContext::isExtensionSupported(extensions, "EGL_EXT_device_enumeration"))
++        return nullptr;
++
++    std::array<EGLDeviceEXT, 32> devices { };
++    EGLint count = 0;
++    if (!eglQueryDevicesEXT(devices.size(), devices.data(), &count))
++        return nullptr;
++    for (EGLint i = 0; i < count; ++i) {
++        const char* deviceExtensions = eglQueryDeviceStringEXT(devices[i], EGL_EXTENSIONS);
++        if (!deviceExtensions || !GLContext::isExtensionSupported(deviceExtensions, "EGL_MESA_device_software"))
++            continue;
++        RefPtr glDisplay = GLDisplay::create(eglGetPlatformDisplayEXT(EGL_PLATFORM_DEVICE_EXT, devices[i], nullptr));
++        if (!glDisplay)
++            continue;
++        auto display = std::unique_ptr<PlatformDisplaySurfaceless>(new PlatformDisplaySurfaceless(glDisplay.releaseNonNull()));
++        display->m_isSoftwareSummit = true;
++#if ENABLE(WEBGL)
++        // ANGLE would open the surfaceless platform, which is the card's driver: no WebGL here.
++        display->m_anglePlatform = std::nullopt;
++#endif
++        return display;
++    }
++    return nullptr;
++}
++#endif
++
+ PlatformDisplaySurfaceless::PlatformDisplaySurfaceless(Ref<GLDisplay>&& glDisplay)
+     : PlatformDisplay(WTF::move(glDisplay))
+ {
+diff --git a/Source/WebCore/platform/graphics/egl/PlatformDisplaySurfaceless.h b/Source/WebCore/platform/graphics/egl/PlatformDisplaySurfaceless.h
+index cca6166f72a4d59ca4587d57852e8fc40b0c3a59..080e8c12ae201468f6e36ea0aea073e3feca4c0c 100644
+--- a/Source/WebCore/platform/graphics/egl/PlatformDisplaySurfaceless.h
++++ b/Source/WebCore/platform/graphics/egl/PlatformDisplaySurfaceless.h
+@@ -32,6 +32,10 @@ namespace WebCore {
+ class PlatformDisplaySurfaceless final : public PlatformDisplay {
+ public:
+     static std::unique_ptr<PlatformDisplaySurfaceless> create();
++#if USE(SUMMIT) && PLATFORM(WPE) && !OS(ANDROID)
++    // Mesa's software renderer, whatever graphics card there is; null without it.
++    static std::unique_ptr<PlatformDisplaySurfaceless> createSoftwareSummit();
++#endif
+ 
+     virtual ~PlatformDisplaySurfaceless();
+ private:
 diff --git a/Source/WebCore/platform/graphics/glib/IconGLib.cpp b/Source/WebCore/platform/graphics/glib/IconGLib.cpp
 index d4763f18ecfcb1aaa2818603a9ed1b429e1a39c9..5d251d1b5ec76d27fe8eb16afbc28b19b745865d 100644
 --- a/Source/WebCore/platform/graphics/glib/IconGLib.cpp
@@ -70147,10 +70515,18 @@ index d4763f18ecfcb1aaa2818603a9ed1b429e1a39c9..5d251d1b5ec76d27fe8eb16afbc28b19
  
  RefPtr<Icon> Icon::createIconForFiles(const Vector<String>&)
 diff --git a/Source/WebCore/platform/graphics/gstreamer/GLVideoSinkGStreamer.cpp b/Source/WebCore/platform/graphics/gstreamer/GLVideoSinkGStreamer.cpp
-index f93090a4330b8385d4719db7b7e9e0c1db1f784e..cbd1cb8d1ba31222a16368ace493c100ae3cf9fe 100644
+index f93090a4330b8385d4719db7b7e9e0c1db1f784e..a113603f583b299ed5ef0453a342ddd3506e6ca6 100644
 --- a/Source/WebCore/platform/graphics/gstreamer/GLVideoSinkGStreamer.cpp
 +++ b/Source/WebCore/platform/graphics/gstreamer/GLVideoSinkGStreamer.cpp
-@@ -89,6 +89,12 @@ struct _WebKitGLVideoSinkPrivate {
+@@ -22,6 +22,7 @@
+ 
+ #if ENABLE(VIDEO) && USE(GSTREAMER_GL)
+ 
++#include "GLContext.h"
+ #include "GStreamerCommon.h"
+ #include "GStreamerQuirks.h"
+ #include "GStreamerVideoSinkCommon.h"
+@@ -89,6 +90,13 @@ struct _WebKitGLVideoSinkPrivate {
      WebKitVideoSinkSignalIdentifiers signalIdentifiers;
      RefPtr<PadProbeHandle<GLSinkHolder>> sinkPadProbe;
      RefPtr<GLSinkHolder> sinkPadProbeData;
@@ -70159,11 +70535,12 @@ index f93090a4330b8385d4719db7b7e9e0c1db1f784e..cbd1cb8d1ba31222a16368ace493c100
 +    GRefPtr<GstElement> uploadSummit;
 +    GRefPtr<GstElement> colorConvertSummit;
 +    GstGLDisplay* displaySummit { nullptr };
++    GRefPtr<GstGLContext> contextSummit;
 +#endif
  };
  
  #define GST_GL_CAPS_FORMAT "{ A420, RGBx, RGBA, I420, Y444, YV12, Y41B, Y42B, NV12, NV21, VUYA }"
-@@ -112,6 +118,52 @@ static void initializeDMABufAvailability()
+@@ -112,6 +120,72 @@ static void initializeDMABufAvailability()
  }
  #endif
  
@@ -70176,20 +70553,40 @@ index f93090a4330b8385d4719db7b7e9e0c1db1f784e..cbd1cb8d1ba31222a16368ace493c100
 +{
 +    auto* sink = WEBKIT_GL_VIDEO_SINK(userData);
 +    auto* priv = sink->priv;
-+    auto* display = PlatformDisplay::sharedDisplay().gstGLDisplay();
++    // One display throughout: the main thread can put the software renderer's in its place meanwhile (#755), and
++    // elements made half for each got no context. It stays allocated.
++    auto& platformDisplay = PlatformDisplay::sharedDisplay();
++    auto* display = platformDisplay.gstGLDisplay();
 +    if (display == priv->displaySummit)
 +        return GST_PAD_PROBE_OK;
-+    priv->displaySummit = display;
 +
-+    auto* context = PlatformDisplay::sharedDisplay().gstGLContext();
++    auto* context = platformDisplay.gstGLContext();
 +    if (!display || !context)
 +        return GST_PAD_PROBE_OK;
++    // Not the first context that the elements get on their own: it may not draw (#755). The elements would go on with
++    // the lost one, and the video was green. The page's context counts as lost then: its compositor finds no other one
++    // on this card, draws in software from there on, with one more display, and the elements are replaced for that.
++    GRefPtr<GstGLContext> drawingContext;
++    if (!platformDisplay.isSoftwareSummit()) {
++        drawingContext = webKitGLVideoSinkCreateContextSummit();
++        if (!drawingContext) {
++            // Once: without a software renderer the page stays on the card.
++            static std::atomic<bool> gaveUpCard { false };
++            if (GLContext::cardIsUnusableSummit() && !gaveUpCard.exchange(true)) {
++                if (auto sharingContext = platformDisplay.sharingGLContext())
++                    sharingContext->resourceState().markLost();
++            }
++            return GST_PAD_PROBE_OK;
++        }
++    }
++    priv->displaySummit = display;
 +    // First: given the new display they would try to make a context that shares with the lost one.
 +    for (auto* element : { priv->uploadSummit.get(), priv->colorConvertSummit.get() }) {
 +        gst_element_set_locked_state(element, TRUE);
 +        gst_element_set_state(element, GST_STATE_NULL);
 +        gst_bin_remove(GST_BIN_CAST(sink), element);
 +    }
++    priv->contextSummit = WTF::move(drawingContext);
 +    // setGstElementGLContext() leaves an element the context it has.
 +    GRefPtr<GstContext> displayContext = adoptGRef(gst_context_new(GST_GL_DISPLAY_CONTEXT_TYPE, FALSE));
 +    gst_context_set_gl_display(displayContext.get(), display);
@@ -70216,7 +70613,7 @@ index f93090a4330b8385d4719db7b7e9e0c1db1f784e..cbd1cb8d1ba31222a16368ace493c100
  static void webKitGLVideoSinkConstructed(GObject* object)
  {
      G_OBJECT_CLASS(webkit_gl_video_sink_parent_class)->constructed(object);
-@@ -179,6 +231,13 @@ static void webKitGLVideoSinkConstructed(GObject* object)
+@@ -179,6 +253,13 @@ static void webKitGLVideoSinkConstructed(GObject* object)
              gst_element_link(deinterlace, imxVideoConvert ? imxVideoConvert : upload);
              sinkPad = adoptGRef(gst_element_get_static_pad(deinterlace, "sink"));
          }
@@ -70230,7 +70627,7 @@ index f93090a4330b8385d4719db7b7e9e0c1db1f784e..cbd1cb8d1ba31222a16368ace493c100
      } else {
          sink->priv->sinkPadProbeData = GLSinkHolder::create(GThreadSafeWeakPtr(GST_ELEMENT_CAST(sink)));
          sink->priv->sinkPadProbe = PadProbeHandle<GLSinkHolder>::create(*sink->priv->sinkPadProbeData, GRefPtr(sinkPad), GST_PAD_PROBE_TYPE_QUERY_DOWNSTREAM, [](const auto& holder, const auto&, auto info) -> GstPadProbeReturn {
-@@ -255,6 +314,10 @@ static GstStateChangeReturn webKitGLVideoSinkChangeState(GstElement* element, Gs
+@@ -255,6 +336,10 @@ static GstStateChangeReturn webKitGLVideoSinkChangeState(GstElement* element, Gs
              return GST_STATE_CHANGE_FAILURE;
          if (!setGstElementGLContext(element, "gst.gl.app_context"_s))
              return GST_STATE_CHANGE_FAILURE;
@@ -70241,6 +70638,81 @@ index f93090a4330b8385d4719db7b7e9e0c1db1f784e..cbd1cb8d1ba31222a16368ace493c100
          break;
      }
      default:
+@@ -306,6 +391,48 @@ void webKitGLVideoSinkSetMediaPlayerPrivate(WebKitGLVideoSink* sink, const Threa
+     priv->signalIdentifiers = webKitVideoSinkSetMediaPlayerPrivate(priv->appSink.get(), player);
+ }
+ 
++#if USE(SUMMIT) && PLATFORM(WPE) && !OS(ANDROID)
++GRefPtr<GstGLContext> webKitGLVideoSinkCreateContextSummit()
++{
++    auto& display = PlatformDisplay::sharedDisplay();
++    if (GLContext::cardIsUnusableSummit() || display.isSoftwareSummit())
++        return nullptr;
++    auto* gstDisplay = display.gstGLDisplay();
++    auto* sharingContext = display.gstGLContext();
++    if (!gstDisplay || !sharingContext)
++        return nullptr;
++
++    // glupload would make this context at its first frame; it takes the display's when there is one. The display
++    // itself holds no reference: the sink does, so that the context ends with it.
++    GRefPtr<GstGLContext> context;
++    GST_OBJECT_LOCK(gstDisplay);
++    context = adoptGRef(gst_gl_display_get_gl_context_for_thread(gstDisplay, nullptr));
++    if (!context) {
++        GUniqueOutPtr<GError> error;
++        GstGLContext* newContext = nullptr;
++        if (gst_gl_display_create_context(gstDisplay, sharingContext, &newContext, &error.outPtr())) {
++            context = adoptGRef(newContext);
++            gst_gl_display_add_context(gstDisplay, newContext);
++        } else
++            GST_WARNING("No GL context for video: %s", error ? error->message : "unknown error");
++    }
++    GST_OBJECT_UNLOCK(gstDisplay);
++    if (!context)
++        return nullptr;
++
++    bool draws = false;
++    gst_gl_context_thread_add(context.get(), [](GstGLContext*, gpointer data) {
++        *static_cast<bool*>(data) = GLContext::currentContextDrawsSummit();
++    }, &draws);
++    return draws ? context : nullptr;
++}
++
++void webKitGLVideoSinkHoldContextSummit(WebKitGLVideoSink* sink, GRefPtr<GstGLContext>&& context)
++{
++    sink->priv->contextSummit = WTF::move(context);
++}
++#endif
++
+ bool webKitGLVideoSinkProbePlatform()
+ {
+     if (!PlatformDisplay::sharedDisplay().gstGLContext()) {
+diff --git a/Source/WebCore/platform/graphics/gstreamer/GLVideoSinkGStreamer.h b/Source/WebCore/platform/graphics/gstreamer/GLVideoSinkGStreamer.h
+index 04616d885b50598555af4c8d42fca48488b8a51d..0e9398b70cfc60f2a30d2062af95151e67279ef1 100644
+--- a/Source/WebCore/platform/graphics/gstreamer/GLVideoSinkGStreamer.h
++++ b/Source/WebCore/platform/graphics/gstreamer/GLVideoSinkGStreamer.h
+@@ -21,6 +21,9 @@
+ #if ENABLE(VIDEO) && USE(GSTREAMER_GL)
+ 
+ #include <gst/gst.h>
++#if USE(SUMMIT) && PLATFORM(WPE) && !OS(ANDROID)
++#include "GRefPtrGStreamer.h"
++#endif
+ #include <wtf/ThreadSafeWeakPtr.h>
+ 
+ namespace WebCore {
+@@ -54,6 +57,11 @@ GType webkit_gl_video_sink_get_type(void);
+ G_END_DECLS
+ 
+ bool webKitGLVideoSinkProbePlatform();
++#if USE(SUMMIT) && PLATFORM(WPE) && !OS(ANDROID)
++// The GL context, with its own thread, that the sink's elements draw with; null if the driver's does not draw (#755).
++GRefPtr<GstGLContext> webKitGLVideoSinkCreateContextSummit();
++void webKitGLVideoSinkHoldContextSummit(WebKitGLVideoSink*, GRefPtr<GstGLContext>&&);
++#endif
+ void webKitGLVideoSinkSetMediaPlayerPrivate(WebKitGLVideoSink*, const ThreadSafeWeakPtr<WebCore::MediaPlayerPrivateGStreamer>&);
+ 
+ #endif // ENABLE(VIDEO) && USE(GSTREAMER_GL)
 diff --git a/Source/WebCore/platform/graphics/gstreamer/GStreamerCommon.cpp b/Source/WebCore/platform/graphics/gstreamer/GStreamerCommon.cpp
 index 5ca8dad7ec7f412787c9af9533cfa5ace651e269..b5895efa5954d3a4d1ee4461de1d5957c12b54f3 100644
 --- a/Source/WebCore/platform/graphics/gstreamer/GStreamerCommon.cpp
@@ -70794,7 +71266,7 @@ index ac12acb7c880110cfd8a69d675a4e9a2d61f0491..1500e76110fd27fa877a4729efa061dd
  #endif
      bool m_isReleaseUnusedPipelinesTimerScheduled WTF_GUARDED_BY_LOCK(m_lock) { false };
 diff --git a/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp b/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp
-index 25c5744816ddb47f35a0556914e303ce64fb4013..064dd573d21bae91bcefc82b30d14866175bcbe7 100644
+index 25c5744816ddb47f35a0556914e303ce64fb4013..c598131ba0bb57ac8ac550c592617ec87a8a0194 100644
 --- a/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp
 +++ b/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp
 @@ -25,6 +25,9 @@
@@ -71526,6 +71998,26 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..064dd573d21bae91bcefc82b30d14866
      m_videoSourceOrientation = orientation;
      return true;
  }
+@@ -4725,8 +5177,19 @@ GstElement* MediaPlayerPrivateGStreamer::createVideoSinkGL()
+         return nullptr;
+     }
+ 
++#if USE(SUMMIT) && PLATFORM(WPE) && !OS(ANDROID)
++    auto context = webKitGLVideoSinkCreateContextSummit();
++    if (!context) {
++        GST_WARNING("No GL context that draws: video frames go through memory");
++        return nullptr;
++    }
++#endif
++
+     GstElement* sink = gst_element_factory_make("webkitglvideosink", nullptr);
+     ASSERT(sink);
++#if USE(SUMMIT) && PLATFORM(WPE) && !OS(ANDROID)
++    webKitGLVideoSinkHoldContextSummit(WEBKIT_GL_VIDEO_SINK(sink), WTF::move(context));
++#endif
+     webKitGLVideoSinkSetMediaPlayerPrivate(WEBKIT_GL_VIDEO_SINK(sink), this);
+ 
+     return sink;
 diff --git a/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.h b/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.h
 index 9d820fdaf039b6e22b77e687f38b30c9205defaa..d9954719fdf1eb3bd36d171f1cf2fecf2489adb2 100644
 --- a/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.h
@@ -71636,7 +72128,7 @@ index 9d820fdaf039b6e22b77e687f38b30c9205defaa..d9954719fdf1eb3bd36d171f1cf2fecf
      void setupCodecProbe(GstElement*);
      Lock m_decoderConfigurationLock;
 diff --git a/Source/WebCore/platform/graphics/gstreamer/PlatformDisplayGStreamer.cpp b/Source/WebCore/platform/graphics/gstreamer/PlatformDisplayGStreamer.cpp
-index 78a2665e718954c1011ae8630c761039fba6c35e..00c5fcd0168fb46f9eb9fb260f92a50ff0187cf6 100644
+index 78a2665e718954c1011ae8630c761039fba6c35e..db4ec447588a3da6a7a803928c8bfbff86051b42 100644
 --- a/Source/WebCore/platform/graphics/gstreamer/PlatformDisplayGStreamer.cpp
 +++ b/Source/WebCore/platform/graphics/gstreamer/PlatformDisplayGStreamer.cpp
 @@ -30,6 +30,7 @@
@@ -71647,45 +72139,24 @@ index 78a2665e718954c1011ae8630c761039fba6c35e..00c5fcd0168fb46f9eb9fb260f92a50f
  #include <wtf/glib/GUniquePtr.h>
  
  GST_DEBUG_CATEGORY(webkit_display_debug);
-@@ -51,9 +52,37 @@ GstGLDisplay* PlatformDisplay::gstGLDisplay() const
-     return gstGLDisplayLocked();
- }
- 
-+#if USE(SUMMIT) && PLATFORM(WPE) && !OS(ANDROID)
-+// Of the shared context that GStreamer's was made from. Under m_gstGLStateLock.
-+static RefPtr<GLContextState>& gstContextStateSummit()
-+{
-+    static NeverDestroyed<RefPtr<GLContextState>> state;
-+    return state.get();
-+}
-+
-+// After a loss, in place of the shared context: GStreamer's is then made on a video's thread, while the main thread
-+// makes WebGL contexts with the shared one. A context can be current on one thread only, and a failure to make it
-+// current counts as another loss.
-+static std::shared_ptr<GLContext>& gstRootContextSummit()
-+{
-+    static NeverDestroyed<std::shared_ptr<GLContext>> context;
-+    return context.get();
-+}
-+#endif
-+
+@@ -54,6 +55,16 @@ GstGLDisplay* PlatformDisplay::gstGLDisplay() const
  GstGLDisplay* PlatformDisplay::gstGLDisplayLocked() const
  {
      ensureDebugCategoryInitialized();
 +#if USE(SUMMIT) && PLATFORM(WPE) && !OS(ANDROID)
 +    // What a video makes with a lost context cannot be drawn by the new ones (#852). The display goes with it: it
 +    // hands out the contexts it knows. Their references are kept, as callers have the bare pointers.
-+    if (auto& state = gstContextStateSummit(); state && state->isLost()) {
++    if (m_gstContextStateSummit && m_gstContextStateSummit->isLost()) {
 +        [[maybe_unused]] auto* context = m_gstGLContext.leakRef();
 +        [[maybe_unused]] auto* display = m_gstGLDisplay.leakRef();
-+        state = nullptr;
-+        gstRootContextSummit() = GLContext::createOffscreen(const_cast<PlatformDisplay&>(*this));
++        m_gstContextStateSummit = nullptr;
++        m_gstRootContextSummit = GLContext::createOffscreen(const_cast<PlatformDisplay&>(*this));
 +    }
 +#endif
      if (!m_gstGLDisplay)
          m_gstGLDisplay = adoptGRef(GST_GL_DISPLAY(gst_gl_display_egl_new_with_egl_display(eglDisplay())));
      GST_TRACE("Using GL display %" GST_PTR_FORMAT, m_gstGLDisplay.get());
-@@ -65,6 +94,9 @@ GstGLContext* PlatformDisplay::gstGLContext() const
+@@ -65,6 +76,9 @@ GstGLContext* PlatformDisplay::gstGLContext() const
      ensureDebugCategoryInitialized();
  
      Locker locker { m_gstGLStateLock };
@@ -71695,13 +72166,16 @@ index 78a2665e718954c1011ae8630c761039fba6c35e..00c5fcd0168fb46f9eb9fb260f92a50f
      if (m_gstGLContext)
          return m_gstGLContext.get();
  
-@@ -74,12 +106,21 @@ GstGLContext* PlatformDisplay::gstGLContext() const
+@@ -74,12 +88,24 @@ GstGLContext* PlatformDisplay::gstGLContext() const
          return nullptr;
      }
  
 -    auto* context = const_cast<PlatformDisplay*>(this)->sharingGLContext();
 +#if USE(SUMMIT) && PLATFORM(WPE) && !OS(ANDROID)
-+    auto context = gstRootContextSummit();
++    // The software renderer's display is there only since a loss.
++    if (!m_gstRootContextSummit && isSoftwareSummit())
++        m_gstRootContextSummit = GLContext::createOffscreen(const_cast<PlatformDisplay&>(*this));
++    auto context = m_gstRootContextSummit;
 +    if (!context)
 +        context = const_cast<PlatformDisplay*>(this)->sharingGLContext();
 +#else
@@ -71713,7 +72187,7 @@ index 78a2665e718954c1011ae8630c761039fba6c35e..00c5fcd0168fb46f9eb9fb260f92a50f
      }
  
 +#if USE(SUMMIT) && PLATFORM(WPE) && !OS(ANDROID)
-+    gstContextStateSummit() = &context->resourceState();
++    m_gstContextStateSummit = &context->resourceState();
 +#endif
      m_gstGLContext = adoptGRef(gst_gl_context_new_wrapped(gstDisplay, reinterpret_cast<guintptr>(context->platformContext()), GST_GL_PLATFORM_EGL, GST_GL_API_GLES2));
      {
@@ -97666,7 +98140,7 @@ index d8f80861a34eb65f6b4879a4d9f5ac39cb464424..94386e0686771d21ffa3b69391a345f5
      return platformImage->makeShader(repeatX() ? SkTileMode::kRepeat : SkTileMode::kDecal, repeatY() ? SkTileMode::kRepeat : SkTileMode::kDecal, samplingOptions, patternSpaceTransform());
  }
 diff --git a/Source/WebCore/platform/graphics/skia/PlatformDisplaySkia.cpp b/Source/WebCore/platform/graphics/skia/PlatformDisplaySkia.cpp
-index 43a4a379912a279e28daf0873255e33d436926b7..cca876cc06c76134959da4d6260b1342175e038e 100644
+index 43a4a379912a279e28daf0873255e33d436926b7..8d532dd2652ffe0f0f6bffdf7827578c097142e7 100644
 --- a/Source/WebCore/platform/graphics/skia/PlatformDisplaySkia.cpp
 +++ b/Source/WebCore/platform/graphics/skia/PlatformDisplaySkia.cpp
 @@ -29,6 +29,9 @@
@@ -97715,7 +98189,21 @@ index 43a4a379912a279e28daf0873255e33d436926b7..cca876cc06c76134959da4d6260b1342
  #if USE(LIBDRM)
  #include <fcntl.h>
  #include <unistd.h>
-@@ -95,6 +116,31 @@ static sk_sp<const GrGLInterface> skiaGLInterface()
+@@ -82,6 +103,13 @@ static const unsigned s_defaultSampleCount = 0;
+ #if !(PLATFORM(PLAYSTATION) && USE(COORDINATED_GRAPHICS))
+ static sk_sp<const GrGLInterface> skiaGLInterface()
+ {
++#if USE(SUMMIT) && PLATFORM(WPE) && !OS(ANDROID)
++    // An interface is made for the driver whose context is current: the software renderer has its own.
++    if (PlatformDisplay::sharedDisplay().isSoftwareSummit()) {
++        static NeverDestroyed<sk_sp<const GrGLInterface>> softwareInterface { GrGLInterfaces::MakeEpoxyEGL() };
++        return softwareInterface.get();
++    }
++#endif
+     static NeverDestroyed<sk_sp<const GrGLInterface>> grGLInterface {
+ #if USE(LIBEPOXY)
+         GrGLInterfaces::MakeEpoxyEGL()
+@@ -95,6 +123,31 @@ static sk_sp<const GrGLInterface> skiaGLInterface()
  
  static thread_local RefPtr<SkiaGLContext> s_skiaGLContext;
  
@@ -97747,7 +98235,19 @@ index 43a4a379912a279e28daf0873255e33d436926b7..cca876cc06c76134959da4d6260b1342
  #if USE(LIBDRM)
  static inline bool isNewIntelDevice()
  {
-@@ -263,6 +309,122 @@ static size_t initializeMaxResourceCacheBytes(GrDirectContext* grContext)
+@@ -201,6 +254,11 @@ static bool shouldAllowMSAAOnNewIntel()
+ 
+ static unsigned initializeMSAASampleCount(GrDirectContext* grContext)
+ {
++#if USE(SUMMIT) && PLATFORM(WPE) && !OS(ANDROID)
++    // Too slow on the CPU, and the count below can be the card's.
++    if (PlatformDisplay::sharedDisplay().isSoftwareSummit())
++        return 0;
++#endif
+     static std::once_flag onceFlag;
+     static int sampleCount = s_defaultSampleCount;
+ 
+@@ -263,6 +321,122 @@ static size_t initializeMaxResourceCacheBytes(GrDirectContext* grContext)
      return grContext->getResourceCacheLimit();
  }
  
@@ -97870,7 +98370,7 @@ index 43a4a379912a279e28daf0873255e33d436926b7..cca876cc06c76134959da4d6260b1342
  class SkiaGLContext : public ThreadSafeRefCountedAndCanMakeThreadSafeWeakPtr<SkiaGLContext> {
  public:
      static Ref<SkiaGLContext> create(PlatformDisplay& display)
-@@ -272,9 +434,20 @@ public:
+@@ -272,9 +446,20 @@ public:
  
      static Ref<SkiaGLContext> create(std::unique_ptr<GLContext>&& glContext)
      {
@@ -97891,7 +98391,7 @@ index 43a4a379912a279e28daf0873255e33d436926b7..cca876cc06c76134959da4d6260b1342
      ~SkiaGLContext()
      {
          auto glContext = WTF::move(m_skiaGLContext);
-@@ -286,8 +459,13 @@ public:
+@@ -286,8 +471,13 @@ public:
          // terminates the display. Once it is terminated, drop the Skia resources without calling into GL.
          RefPtr display = glContext->display();
          bool didRelease = display && display->runIfNotTerminated([&](EGLDisplay) {
@@ -97907,7 +98407,7 @@ index 43a4a379912a279e28daf0873255e33d436926b7..cca876cc06c76134959da4d6260b1342
              grContext = nullptr;
          });
          if (!didRelease)
-@@ -333,6 +511,10 @@ public:
+@@ -333,6 +523,10 @@ public:
          ASSERT(skiaGrContext);
  
          GLContext::ScopedGLContextCurrent scopedCurrent(*skiaGLContext);
@@ -97918,7 +98418,19 @@ index 43a4a379912a279e28daf0873255e33d436926b7..cca876cc06c76134959da4d6260b1342
          switch (critical) {
          case Critical::No:
              skiaGrContext->purgeUnlockedResources(GrPurgeResourceOptions::kScratchResourcesOnly);
-@@ -366,6 +548,12 @@ private:
+@@ -354,6 +548,11 @@ private:
+         if (!glContext || !glContext->makeContextCurrent())
+             return;
+ 
++#if USE(SUMMIT)
++        if (!GLContext::currentContextDrawsSummit())
++            return;
++#endif
++
+         // FIXME: Add shader cache.
+         GrContextOptions options;
+         options.fAllowMSAAOnNewIntel = shouldAllowMSAAOnNewIntel();
+@@ -366,6 +565,12 @@ private:
          options.fExecutor = s_executor.get();
          if (auto bytes = glyphCacheTextureMaximumBytes())
              options.fGlyphCacheTextureMaximumBytes = *bytes;
@@ -97931,7 +98443,7 @@ index 43a4a379912a279e28daf0873255e33d436926b7..cca876cc06c76134959da4d6260b1342
  
          if (auto grContext = GrDirectContexts::MakeGL(skiaGLInterface(), options)) {
              m_skiaGLContext = WTF::move(glContext);
-@@ -378,6 +566,9 @@ private:
+@@ -378,6 +583,9 @@ private:
      std::unique_ptr<GLContext> m_skiaGLContext WTF_GUARDED_BY_LOCK(m_lock);
      sk_sp<GrDirectContext> m_skiaGrContext WTF_GUARDED_BY_LOCK(m_lock);
      mutable Lock m_lock;
@@ -97941,7 +98453,7 @@ index 43a4a379912a279e28daf0873255e33d436926b7..cca876cc06c76134959da4d6260b1342
      unsigned m_sampleCount { 0 };
      size_t m_maxResourceCacheBytes { 0 };
  };
-@@ -385,10 +576,85 @@ private:
+@@ -385,10 +593,96 @@ private:
  
  GLContext* PlatformDisplay::skiaGLContext()
  {
@@ -97978,9 +98490,20 @@ index 43a4a379912a279e28daf0873255e33d436926b7..cca876cc06c76134959da4d6260b1342
 +        // for, so that no frame was asked for that could find the loss (#867).
 +        if (context && s_skiaGLContext->isReplacedByOwnerSummit())
 +            return context;
++#if PLATFORM(WPE) && !OS(ANDROID)
++        // Until the process draws in software (#755) a thread keeps the context it lost, which cannot be made
++        // current: many callers do not expect a thread that had one to have none.
++        if (context && context->resourceState().isLost() && GLContext::cardIsUnusableSummit() && !isSoftwareSummit())
++            return context;
++#endif
 +        if (!context || context->resourceState().isLost())
 +            s_skiaGLContext = nullptr;
 +    }
++#if PLATFORM(WPE) && !OS(ANDROID)
++    // No second try on a driver that ran out of contexts (#755). Canvases stay on the CPU then.
++    if (!s_skiaGLContext && GLContext::cardIsUnusableSummit() && !isSoftwareSummit())
++        return nullptr;
++#endif
 +#endif
      if (!s_skiaGLContext) {
 +#if PLATFORM(HAIKU)
@@ -98028,7 +98551,7 @@ index 43a4a379912a279e28daf0873255e33d436926b7..cca876cc06c76134959da4d6260b1342
      }
      return s_skiaGLContext->skiaGLContext();
  #else
-@@ -418,6 +684,9 @@ void PlatformDisplay::setSkiaGLContextForCurrentThread(std::unique_ptr<GLContext
+@@ -418,6 +712,9 @@ void PlatformDisplay::setSkiaGLContextForCurrentThread(std::unique_ptr<GLContext
          return;
      }
      ASSERT(!s_skiaGLContext);
@@ -326194,7 +326717,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..296a0aa86bd5d6e02044ff87b23befc6
  
  void AcceleratedSurface::discardBuffer(RendererBufferIdentifier targetID)
 diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/AcceleratedSurface.h b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/AcceleratedSurface.h
-index 6ba572ec632bf3d18660cbbbb81d9d2ca88cffa1..6428431fa699a9960f529bf666f501596f3b57a4 100644
+index 6ba572ec632bf3d18660cbbbb81d9d2ca88cffa1..1627fe711c18d00f509fd3b8b7a43bb0c24b0696 100644
 --- a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/AcceleratedSurface.h
 +++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/AcceleratedSurface.h
 @@ -27,11 +27,16 @@
@@ -326317,7 +326840,7 @@ index 6ba572ec632bf3d18660cbbbb81d9d2ca88cffa1..6428431fa699a9960f529bf666f50159
  
      void didCreateCompositingRunLoop(WTF::RunLoop&);
      void willDestroyCompositingRunLoop();
-@@ -153,22 +197,77 @@ public:
+@@ -153,22 +197,83 @@ public:
      void visibilityDidChange(bool);
      void backgroundColorDidChange();
  
@@ -326352,6 +326875,12 @@ index 6ba572ec632bf3d18660cbbbb81d9d2ca88cffa1..6428431fa699a9960f529bf666f50159
 +        m_remotePresentedDirectlyHaiku = presented;
 +        m_remotePresentSequenceHaiku = sequence;
 +    }
++#endif
++
++#if USE(SUMMIT) && PLATFORM(WPE) && !OS(ANDROID)
++    // Frames go to the UI process in shared memory from now on: the process draws in software (#755). Only between
++    // frames, with no buffers left (willDestroyGLContext()).
++    void useSharedMemorySummit() { m_swapChain.useSharedMemorySummit(); }
 +#endif
 +
  private:
@@ -326397,7 +326926,7 @@ index 6ba572ec632bf3d18660cbbbb81d9d2ca88cffa1..6428431fa699a9960f529bf666f50159
  #endif
      void frameDone();
      void releaseUnusedBuffersTimerFired();
-@@ -192,6 +291,23 @@ private:
+@@ -192,6 +297,23 @@ private:
  
          virtual void sync(bool) { }
          virtual void setReleaseFenceFD(UnixFileDescriptor&&) { }
@@ -326421,7 +326950,7 @@ index 6ba572ec632bf3d18660cbbbb81d9d2ca88cffa1..6428431fa699a9960f529bf666f50159
  
          SkSurface* skiaSurface() const { return m_skiaSurface.get(); }
  
-@@ -219,9 +335,21 @@ private:
+@@ -219,9 +341,21 @@ private:
          const CheckedRef<AcceleratedSurface> m_surface;
          WebCore::IntSize m_size;
          sk_sp<SkSurface> m_skiaSurface;
@@ -326444,7 +326973,7 @@ index 6ba572ec632bf3d18660cbbbb81d9d2ca88cffa1..6428431fa699a9960f529bf666f50159
      class RenderTargetShareableBuffer : public RenderTarget {
          WTF_MAKE_TZONE_ALLOCATED(RenderTargetShareableBuffer);
      public:
-@@ -312,15 +440,52 @@ private:
+@@ -312,15 +446,52 @@ private:
      public:
          static std::unique_ptr<RenderTarget> create(AcceleratedSurface&, const WebCore::IntSize&);
          RenderTargetSHMImage(AcceleratedSurface&, const WebCore::IntSize&, Ref<WebCore::ShareableBitmap>&&, WebCore::ShareableBitmapHandle&&);
@@ -326498,7 +327027,7 @@ index 6ba572ec632bf3d18660cbbbb81d9d2ca88cffa1..6428431fa699a9960f529bf666f50159
      class RenderTargetTexture final : public RenderTargetShareableBuffer {
      public:
          static std::unique_ptr<RenderTarget> create(AcceleratedSurface&, const WebCore::IntSize&);
-@@ -332,7 +497,8 @@ private:
+@@ -332,7 +503,8 @@ private:
  
          const Ref<WebCore::BitmapTexture> m_texture;
      };
@@ -326508,7 +327037,7 @@ index 6ba572ec632bf3d18660cbbbb81d9d2ca88cffa1..6428431fa699a9960f529bf666f50159
  
  #if USE(WPE_RENDERER)
      class RenderTargetWPEBackend final : public RenderTarget {
-@@ -352,6 +518,28 @@ private:
+@@ -352,6 +524,28 @@ private:
      };
  #endif
  
@@ -326537,7 +327066,7 @@ index 6ba572ec632bf3d18660cbbbb81d9d2ca88cffa1..6428431fa699a9960f529bf666f50159
      class SwapChain {
          WTF_MAKE_NONCOPYABLE(SwapChain);
      public:
-@@ -359,7 +547,7 @@ private:
+@@ -359,7 +553,7 @@ private:
  
          enum class Type {
              Invalid,
@@ -326546,7 +327075,16 @@ index 6ba572ec632bf3d18660cbbbb81d9d2ca88cffa1..6428431fa699a9960f529bf666f50159
  #if USE(GBM) || OS(ANDROID)
              EGLImage,
  #endif
-@@ -378,6 +566,14 @@ private:
+@@ -372,12 +566,23 @@ private:
+         };
+ 
+         Type type() const { return m_type; }
++#if USE(SUMMIT) && PLATFORM(WPE) && !OS(ANDROID)
++        void useSharedMemorySummit() { m_type = Type::SharedMemory; }
++#endif
+         bool resize(const WebCore::IntSize&);
+         bool handleBufferFormatChangeIfNeeded();
+         const WebCore::IntSize& size() const LIFETIME_BOUND { return m_size; }
          bool isEmpty() const { return m_freeTargets.isEmpty() && m_lockedTargets.isEmpty(); }
          RenderTarget* nextTarget();
          void releaseTarget(RendererBufferIdentifier, UnixFileDescriptor&& releaseFence);
@@ -326561,7 +327099,7 @@ index 6ba572ec632bf3d18660cbbbb81d9d2ca88cffa1..6428431fa699a9960f529bf666f50159
          void reset();
          void releaseUnusedBuffers();
  
-@@ -389,7 +585,7 @@ private:
+@@ -389,7 +594,7 @@ private:
                  functor(*target);
          }
  
@@ -326570,7 +327108,7 @@ index 6ba572ec632bf3d18660cbbbb81d9d2ca88cffa1..6428431fa699a9960f529bf666f50159
          void setupBufferFormat();
  #endif
  
-@@ -410,7 +606,7 @@ private:
+@@ -410,7 +615,7 @@ private:
          Vector<std::unique_ptr<RenderTarget>, s_maximumBuffers> m_freeTargets;
          Vector<std::unique_ptr<RenderTarget>, s_maximumBuffers> m_lockedTargets;
          bool m_initialTargetsCreated { false };
@@ -326579,7 +327117,7 @@ index 6ba572ec632bf3d18660cbbbb81d9d2ca88cffa1..6428431fa699a9960f529bf666f50159
          mutable Lock m_bufferFormatLock;
          BufferFormat m_bufferFormat WTF_GUARDED_BY_LOCK(m_bufferFormatLock);
          bool m_bufferFormatChanged WTF_GUARDED_BY_LOCK(m_bufferFormatLock) { false };
-@@ -443,6 +639,10 @@ private:
+@@ -443,6 +648,10 @@ private:
  
          void didPresent(RenderTarget&, TargetContents);
          const std::optional<WebCore::Damage>& damageSinceTargetWasLastCurrent(RenderTarget& target LIFETIME_BOUND) { return target.damage(); }
@@ -326590,7 +327128,7 @@ index 6ba572ec632bf3d18660cbbbb81d9d2ca88cffa1..6428431fa699a9960f529bf666f50159
  
          // Discards the pending frame damage and every target's record, e.g. when the swap chain is
          // resized, which leaves the targets holding contents no record can describe.
-@@ -470,21 +670,64 @@ private:
+@@ -470,21 +679,64 @@ private:
  
      const WeakRef<WebPage> m_webPage;
      Function<void()> m_frameCompleteHandler;
@@ -328565,7 +329103,7 @@ index fd86c725ddaea2a7f6f4a16618e31efc70d8554d..89a9a4ce9e63599d39c022b7e1865293
  };
  
 diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/LayerTreeHost.cpp b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/LayerTreeHost.cpp
-index e6e5569fa2927fcbd954d01d084325c43a480074..058ed6bb7013bb35abbe10b2d3fedf0faf11d997 100644
+index e6e5569fa2927fcbd954d01d084325c43a480074..6942b9a50104a39df6bbb0a856df220c19380f10 100644
 --- a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/LayerTreeHost.cpp
 +++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/LayerTreeHost.cpp
 @@ -28,10 +28,14 @@
@@ -329117,7 +329655,7 @@ index e6e5569fa2927fcbd954d01d084325c43a480074..058ed6bb7013bb35abbe10b2d3fedf0f
  
  #if PLATFORM(GTK)
      // If we have an active transient zoom, we want the zoom to win over any changes
-@@ -242,6 +658,17 @@ void LayerTreeHost::updateRendering()
+@@ -242,6 +658,16 @@ void LayerTreeHost::updateRendering()
  
      bool sceneNeedsComposition = m_sceneState->flush(m_renderingUpdateID);
      m_tileManager->didFinishRenderingUpdate();
@@ -329126,16 +329664,15 @@ index e6e5569fa2927fcbd954d01d084325c43a480074..058ed6bb7013bb35abbe10b2d3fedf0f
 +        afterSceneFlush = MonotonicTime::now();
 +#endif
 +#if USE(SUMMIT) && !USE(TEXTURE_MAPPER)
-+    // A loss is found in a frame. One that came after the last frame was painted can stop the page from asking for the
-+    // next: a canvas makes no image for a Skia context that is gone, so nothing changes for the compositor while the
-+    // canvas draws on (#867).
++    // A loss is found in a frame, so ask for one even when this update changed nothing for the compositor. A canvas that
++    // draws on is such an update once the Skia context is abandoned: it makes no more images for it (#867).
 +    if (m_compositor->hasLostContextSkia())
 +        sceneNeedsComposition = true;
 +#endif
      if (m_compositionRequired || m_pendingResize || m_forceFrameSync || sceneNeedsComposition)
          requestCompositionForRenderingUpdate();
  
-@@ -262,6 +689,17 @@ void LayerTreeHost::updateRendering()
+@@ -262,6 +688,17 @@ void LayerTreeHost::updateRendering()
          if (m_forcedRepaintAsyncCallback)
              m_forcedRepaintRenderingUpdateID = m_renderingUpdateID;
      }
@@ -329153,7 +329690,7 @@ index e6e5569fa2927fcbd954d01d084325c43a480074..058ed6bb7013bb35abbe10b2d3fedf0f
  }
  
  void LayerTreeHost::updateRootLayer()
-@@ -294,8 +732,31 @@ void LayerTreeHost::setViewOverlayRootLayer(GraphicsLayer* graphicsLayer)
+@@ -294,8 +731,31 @@ void LayerTreeHost::setViewOverlayRootLayer(GraphicsLayer* graphicsLayer)
      updateRootLayer();
  }
  
@@ -329185,7 +329722,7 @@ index e6e5569fa2927fcbd954d01d084325c43a480074..058ed6bb7013bb35abbe10b2d3fedf0f
      if (m_webPage->size().isEmpty()) {
          m_pendingForceRepaint = false;
          if (m_forcedRepaintAsyncCallback)
-@@ -346,14 +807,120 @@ void LayerTreeHost::sizeDidChange()
+@@ -346,14 +806,120 @@ void LayerTreeHost::sizeDidChange()
          scheduleRenderingUpdate();
  }
  
@@ -329306,7 +329843,7 @@ index e6e5569fa2927fcbd954d01d084325c43a480074..058ed6bb7013bb35abbe10b2d3fedf0f
      m_compositor->resume();
      FrameRenderer::resume();
  }
-@@ -383,11 +950,17 @@ void LayerTreeHost::attachLayer(CoordinatedPlatformLayer& layer)
+@@ -383,11 +949,17 @@ void LayerTreeHost::attachLayer(CoordinatedPlatformLayer& layer)
          layer.setDamageInGlobalCoordinateSpace(m_damageInGlobalCoordinateSpace);
  
      m_sceneState->addLayer(layer);
@@ -329324,7 +329861,7 @@ index e6e5569fa2927fcbd954d01d084325c43a480074..058ed6bb7013bb35abbe10b2d3fedf0f
  }
  
  void LayerTreeHost::notifyCompositionRequired()
-@@ -426,6 +999,24 @@ void LayerTreeHost::didApplyLayerScrollingPositions()
+@@ -426,6 +998,24 @@ void LayerTreeHost::didApplyLayerScrollingPositions()
  #endif
  }
  
@@ -329349,7 +329886,7 @@ index e6e5569fa2927fcbd954d01d084325c43a480074..058ed6bb7013bb35abbe10b2d3fedf0f
  void LayerTreeHost::notifyBackingStoreUpdateRequired(CoordinatedPlatformLayer& layer)
  {
      m_sceneState->layerNeedsBackingStoreUpdate(layer);
-@@ -436,6 +1027,7 @@ void LayerTreeHost::didFlushLayers()
+@@ -436,6 +1026,7 @@ void LayerTreeHost::didFlushLayers()
      if (m_isUpdatingRendering)
          m_sceneState->updatePendingBackingStores();
  }
@@ -329357,7 +329894,7 @@ index e6e5569fa2927fcbd954d01d084325c43a480074..058ed6bb7013bb35abbe10b2d3fedf0f
  
  RunLoop* LayerTreeHost::compositingRunLoop() const
  {
-@@ -470,7 +1062,11 @@ Ref<CoordinatedImageBackingStore> LayerTreeHost::imageBackingStore(Ref<NativeIma
+@@ -470,7 +1061,11 @@ Ref<CoordinatedImageBackingStore> LayerTreeHost::imageBackingStore(Ref<NativeIma
  {
      auto nativeImageID = nativeImage->uniqueID();
      auto addResult = m_imageBackingStores.ensure(nativeImageID, [&] {
@@ -329369,7 +329906,7 @@ index e6e5569fa2927fcbd954d01d084325c43a480074..058ed6bb7013bb35abbe10b2d3fedf0f
      });
      return addResult.iterator->value;
  }
-@@ -480,14 +1076,84 @@ Ref<GraphicsLayer> LayerTreeHost::createGraphicsLayer(GraphicsLayer::Type layerT
+@@ -480,14 +1075,84 @@ Ref<GraphicsLayer> LayerTreeHost::createGraphicsLayer(GraphicsLayer::Type layerT
      return adoptRef(*new GraphicsLayerCoordinated(layerType, client, CoordinatedPlatformLayer::create(*this)));
  }
  
@@ -329454,7 +329991,7 @@ index e6e5569fa2927fcbd954d01d084325c43a480074..058ed6bb7013bb35abbe10b2d3fedf0f
      Ref webPage = m_webPage;
      if (RefPtr drawingArea = webPage->drawingArea())
          drawingArea->didCompleteRenderingUpdateDisplay();
-@@ -499,15 +1165,63 @@ void LayerTreeHost::didRenderFrame()
+@@ -499,15 +1164,63 @@ void LayerTreeHost::didRenderFrame()
  
  void LayerTreeHost::requestCompositionForRenderingUpdate()
  {
@@ -329518,7 +330055,7 @@ index e6e5569fa2927fcbd954d01d084325c43a480074..058ed6bb7013bb35abbe10b2d3fedf0f
  
      ASSERT(!m_pendingRenderingUpdates.isEmpty() && m_pendingRenderingUpdates.first() <= renderingUpdateID);
      m_pendingRenderingUpdates.removeAllMatching([renderingUpdateID](uint64_t id) {
-@@ -529,8 +1243,14 @@ void LayerTreeHost::didCompositeRenderingUpdate(uint64_t renderingUpdateID)
+@@ -529,8 +1242,14 @@ void LayerTreeHost::didCompositeRenderingUpdate(uint64_t renderingUpdateID)
              updateRenderingWithForcedRepaint();
          else if (m_forcedRepaintAsyncCallback)
              m_forcedRepaintAsyncCallback();
@@ -329534,7 +330071,7 @@ index e6e5569fa2927fcbd954d01d084325c43a480074..058ed6bb7013bb35abbe10b2d3fedf0f
  
      WTFEndSignpost(this, DidComposite);
  }
-@@ -676,6 +1396,13 @@ void LayerTreeHost::fillGLInformation(RenderProcessInfo&& info, CompletionHandle
+@@ -676,6 +1395,13 @@ void LayerTreeHost::fillGLInformation(RenderProcessInfo&& info, CompletionHandle
  
  void LayerTreeHost::releaseMemory(WTF::Critical critical)
  {
@@ -330818,7 +331355,7 @@ index 0000000000000000000000000000000000000000..9d631661d1c582ec9f6f75ea46ab9756
 +
 +#endif // ENABLE(GPU_PROCESS) && USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER) && USE(SUMMIT)
 diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/ThreadedCompositor.cpp b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/ThreadedCompositor.cpp
-index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..f8e9fab437669662e07729dd368d35fd8f044e21 100644
+index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..084a40fa1b512e68cd2c7f12c148e7f96eda3605 100644
 --- a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/ThreadedCompositor.cpp
 +++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/ThreadedCompositor.cpp
 @@ -26,6 +26,15 @@
@@ -331081,11 +331618,13 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..f8e9fab437669662e07729dd368d35fd
  
          // GLNativeWindowType depends on the EGL implementation: reinterpret_cast works
          // for pointers (only if they are 64-bit wide and not for other cases), and static_cast for
-@@ -110,51 +292,741 @@ ThreadedCompositor::ThreadedCompositor(WebPage& webPage, LayerTreeHost& layerTre
+@@ -110,51 +292,792 @@ ThreadedCompositor::ThreadedCompositor(WebPage& webPage, LayerTreeHost& layerTre
          auto nativeSurfaceHandle = (GLNativeWindowType)m_surface->window();
          auto context = GLContext::create(PlatformDisplay::sharedDisplay(), nativeSurfaceHandle);
          if (!context || !context->makeContextCurrent()) {
-+#if PLATFORM(HAIKU) && USE(TEXTURE_MAPPER)
++#if USE(SUMMIT) && PLATFORM(WPE) && !OS(ANDROID)
++            // Once more in software, or not at all (below).
++#elif PLATFORM(HAIKU) && USE(TEXTURE_MAPPER)
 +            // A spare can have opened this EGL display before the GPU was lost.
 +            contextLostHaiku();
 +#else
@@ -331128,9 +331667,19 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..f8e9fab437669662e07729dd368d35fd
 +#endif
 +#else
 +#if USE(SUMMIT)
-+        m_contextStateSkia = RefPtr { context->resourceState() };
++        auto contextState = RefPtr { context->resourceState() };
 +#endif
          PlatformDisplay::sharedDisplay().setSkiaGLContextForCurrentThread(WTF::move(context));
++#if USE(SUMMIT) && PLATFORM(WPE) && !OS(ANDROID)
++        if (!PlatformDisplay::sharedDisplay().skiaGrContext()) {
++            // The driver's context does not draw: the main thread, which waits, switches to software (below).
++            PlatformDisplay::sharedDisplay().setSkiaGLContextForCurrentThread(nullptr);
++            return;
++        }
++#endif
++#if USE(SUMMIT)
++        m_contextStateSkia = WTF::move(contextState);
++#endif
          m_threadSafeGrContext = PlatformDisplay::sharedDisplay().skiaGrContext()->threadSafeProxy();
 +#endif
 +    };
@@ -331146,6 +331695,17 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..f8e9fab437669662e07729dd368d35fd
 +            noteMaxTextureSizeHaiku(m_maxTextureSize);
 +        // The page's creation waits for this (SUMMIT_NAV_TRACE=1).
 +        SUMMIT_NAV_TRACE("compositor GL context made in %.1f ms", (MonotonicTime::now() - contextStart).milliseconds());
++    }
++#elif USE(SUMMIT) && PLATFORM(WPE) && !OS(ANDROID)
++    // An earlier page of this process can have found the driver out of contexts (#755).
++    if (GLContext::cardIsUnusableSummit() || PlatformDisplay::sharedDisplay().isSoftwareSummit())
++        useSoftwareSummit();
++    m_workQueue->dispatchSync([&] { createContext(); });
++    if (!m_contextStateSkia && useSoftwareSummit())
++        m_workQueue->dispatchSync([&] { createContext(); });
++    if (!m_contextStateSkia) {
++        Locker locker { m_state.lock };
++        m_state.state = State::Invalidated;
 +    }
 +#else
 +    m_workQueue->dispatchSync(WTF::move(createContext));
@@ -331218,6 +331778,21 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..f8e9fab437669662e07729dd368d35fd
 +    });
 +}
 +
++#if PLATFORM(WPE) && !OS(ANDROID)
++// Main thread, while the compositor's thread draws nothing. False when the process has no software renderer or drew
++// in software already.
++bool ThreadedCompositor::useSoftwareSummit()
++{
++    ASSERT(RunLoop::isMain());
++    const bool wasSoftware = m_drawsInSoftwareSummit;
++    if (!WebProcess::singleton().switchToSoftwareRenderingSummit())
++        return false;
++    m_surface->useSharedMemorySummit();
++    m_drawsInSoftwareSummit = true;
++    return !wasSoftware;
++}
++#endif
++
 +bool ThreadedCompositor::recreateContextSkia()
 +{
 +    ASSERT(RunLoop::isMain());
@@ -331241,6 +331816,18 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..f8e9fab437669662e07729dd368d35fd
 +            m_contextStateSkia = nullptr;
 +            m_threadSafeGrContext = nullptr;
 +        }
++#if PLATFORM(WPE) && !OS(ANDROID)
++    });
++    // The driver ran out of contexts, in this compositor or in another one of the process (#755).
++    if ((GLContext::cardIsUnusableSummit() || PlatformDisplay::sharedDisplay().isSoftwareSummit()) && !m_drawsInSoftwareSummit)
++        useSoftwareSummit();
++    m_workQueue->dispatchSync([&] {
++        {
++            Locker locker { m_state.lock };
++            if (m_state.state == State::Invalidated)
++                return;
++        }
++#endif
 +        // SUMMIT_TEST_CONTEXT_LOSS_MODE=refuse-once: the first try fails, as while the driver still resets.
 +        static bool refuseOnce = [] {
 +            const char* mode = getenv("SUMMIT_TEST_CONTEXT_LOSS_MODE");
@@ -331254,6 +331841,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..f8e9fab437669662e07729dd368d35fd
 +        auto context = GLContext::create(PlatformDisplay::sharedDisplay(), (GLNativeWindowType)m_surface->window());
 +        if (!context || !context->makeContextCurrent())
 +            return;
++        glGetIntegerv(GL_MAX_TEXTURE_SIZE, &m_maxTextureSize);
 +        auto contextState = RefPtr { context->resourceState() };
 +        PlatformDisplay::sharedDisplay().setSkiaGLContextForCurrentThread(WTF::move(context));
 +        auto* grContext = PlatformDisplay::sharedDisplay().skiaGrContext();
@@ -331366,9 +331954,10 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..f8e9fab437669662e07729dd368d35fd
 +    RunLoop::mainSingleton().dispatchAfter(delay, [this, protectedThis = Ref { *this }, restart] {
 +        if (m_layerTreeHost)
 +            m_layerTreeHost->recoverFromContextLossHaiku(restart);
-+    });
-+}
-+
+     });
+ }
+ 
+-ThreadedCompositor::~ThreadedCompositor() = default;
 +bool ThreadedCompositor::recreateContextHaiku()
 +{
 +    ASSERT(RunLoop::isMain());
@@ -331620,7 +332209,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..f8e9fab437669662e07729dd368d35fd
 +        restored = true;
 +        if (traceHiddenGraphicsInCompositorHaiku())
 +            std::fprintf(stderr, "Summit hidden graphics: pid=%d compositor ready in %.1f ms\n", static_cast<int>(getpid()), (MonotonicTime::now() - started).milliseconds());
-     });
++    });
 +    return restored;
 +}
 +
@@ -331775,9 +332364,8 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..f8e9fab437669662e07729dd368d35fd
 +    if (!flushedDue || !interval)
 +        return std::nullopt;
 +    return std::make_pair(MonotonicTime::fromRawSeconds(flushedDue), interval);
- }
- 
--ThreadedCompositor::~ThreadedCompositor() = default;
++}
++
 +Seconds ThreadedCompositor::frameIntervalHaiku() const
 +{
 +    return m_displayScanHaiku ? Seconds { m_displayScanHaiku->frameInterval(m_minimumFrameInterval.seconds()) } : m_minimumFrameInterval;
@@ -331849,7 +332437,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..f8e9fab437669662e07729dd368d35fd
  
  void ThreadedCompositor::startRenderTimer()
  {
-@@ -188,8 +1060,39 @@ void ThreadedCompositor::updateRenderTimer()
+@@ -188,8 +1111,39 @@ void ThreadedCompositor::updateRenderTimer()
      }
  
      if (m_state.isRenderTimerActive) {
@@ -331891,7 +332479,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..f8e9fab437669662e07729dd368d35fd
      } else
          m_renderTimer.stop();
  }
-@@ -256,11 +1159,19 @@ void ThreadedCompositor::pendingTilesDidChange()
+@@ -256,11 +1210,19 @@ void ThreadedCompositor::pendingTilesDidChange()
          return;
  
      m_state.isWaitingForTiles = false;
@@ -331911,7 +332499,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..f8e9fab437669662e07729dd368d35fd
      m_workQueue->dispatch([this, protectedThis = Ref { *this }] {
          {
              Locker locker { m_state.lock };
-@@ -268,6 +1179,13 @@ void ThreadedCompositor::preRenderedTilesDidChange()
+@@ -268,6 +1230,13 @@ void ThreadedCompositor::preRenderedTilesDidChange()
                  return;
          }
  
@@ -331925,7 +332513,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..f8e9fab437669662e07729dd368d35fd
          // Keep processing pending tile updates for at most 2ms while no other composition is requested.
          auto deadline = MonotonicTime::now() + 2_ms;
          Function<bool()> shouldStopProcessingTiles = [&] -> bool {
-@@ -283,6 +1201,7 @@ void ThreadedCompositor::preRenderedTilesDidChange()
+@@ -283,6 +1252,7 @@ void ThreadedCompositor::preRenderedTilesDidChange()
          if (changedPreRenderedTiles == CoordinatedSceneState::ChangedPreRenderedTiles::Yes)
              preRenderedTilesDidChange();
      });
@@ -331933,7 +332521,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..f8e9fab437669662e07729dd368d35fd
  }
  
  void ThreadedCompositor::setDamagePropagationSettings(std::optional<OptionSet<DamagePropagationFlags>> flags, unsigned rectangleThreshold)
-@@ -298,7 +1217,13 @@ void ThreadedCompositor::setDamagePropagationSettings(std::optional<OptionSet<Da
+@@ -298,7 +1268,13 @@ void ThreadedCompositor::setDamagePropagationSettings(std::optional<OptionSet<Da
  
  bool ThreadedCompositor::damageUsedForCompositing() const
  {
@@ -331947,7 +332535,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..f8e9fab437669662e07729dd368d35fd
  }
  
  bool ThreadedCompositor::drawsOverlay() const
-@@ -307,6 +1232,7 @@ bool ThreadedCompositor::drawsOverlay() const
+@@ -307,6 +1283,7 @@ bool ThreadedCompositor::drawsOverlay() const
      // Damaging what it drew would feed its own rects back into what they show next, growing
      // until they cover the surface. So the frame repaints in full instead.
      // The FPS counter has no such loop and damages its own box.
@@ -331955,7 +332543,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..f8e9fab437669662e07729dd368d35fd
      return m_damage.showAccumulatedDamageOverlay;
  }
  
-@@ -326,12 +1252,22 @@ void ThreadedCompositor::recordFrameDamage(Damage&& damage)
+@@ -326,12 +1303,22 @@ void ThreadedCompositor::recordFrameDamage(Damage&& damage)
  
      // Nothing changed this frame: an empty damage contributes nothing to the targets, since Damage::add()
      // ignores empty damage. Skip it rather than replace the recorded frame damage with an empty one.
@@ -331979,7 +332567,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..f8e9fab437669662e07729dd368d35fd
  static void drawDamageOverlay(SkCanvas& canvas, const Damage& damage, const IntSize& size, SkColor color)
  {
      SkPaint paint;
-@@ -345,9 +1281,274 @@ static void drawDamageOverlay(SkCanvas& canvas, const Damage& damage, const IntS
+@@ -345,9 +1332,274 @@ static void drawDamageOverlay(SkCanvas& canvas, const Damage& damage, const IntS
      else
          canvas.drawPaint(paint);
  }
@@ -332254,7 +332842,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..f8e9fab437669662e07729dd368d35fd
      auto* canvas = m_surface->canvas();
      if (!canvas)
          return TargetContents::Invalid;
-@@ -377,9 +1578,35 @@ TargetContents ThreadedCompositor::paintToCurrentGLContext(const OptionSet<Compo
+@@ -377,9 +1629,35 @@ TargetContents ThreadedCompositor::paintToCurrentGLContext(const OptionSet<Compo
      if (damageUsedForCompositing() && !drawsOverlay())
          priorTargetDamage = m_surface->renderTargetDamage();
  
@@ -332290,7 +332878,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..f8e9fab437669662e07729dd368d35fd
  
      // Record into every target, so each one repaints this frame's damage the next time it is used.
      if (frameDamage)
-@@ -405,11 +1632,19 @@ TargetContents ThreadedCompositor::paintToCurrentGLContext(const OptionSet<Compo
+@@ -405,11 +1683,19 @@ TargetContents ThreadedCompositor::paintToCurrentGLContext(const OptionSet<Compo
  
      if (auto* surface = canvas->getSurface())
          PlatformDisplay::sharedDisplay().skiaGrContext()->flushAndSubmit(surface, GrSyncCpu::kNo);
@@ -332310,7 +332898,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..f8e9fab437669662e07729dd368d35fd
  }
  
  #if HAVE(OS_SIGNPOST) || USE(SYSPROF_CAPTURE) || USE(ATRACE_CAPTURE)
-@@ -435,6 +1670,57 @@ void ThreadedCompositor::renderLayerTree()
+@@ -435,6 +1721,57 @@ void ThreadedCompositor::renderLayerTree()
  
      if (m_suspendedCount > 0)
          return;
@@ -332368,7 +332956,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..f8e9fab437669662e07729dd368d35fd
  
      OptionSet<CompositionReason> reasons;
      std::optional<uint64_t> renderingUpdateID;
-@@ -458,6 +1744,12 @@ void ThreadedCompositor::renderLayerTree()
+@@ -458,6 +1795,12 @@ void ThreadedCompositor::renderLayerTree()
                  auto index = m_state.renderingUpdates.reverseFindIf([&](const auto& item) {
                      return !m_sceneState->hasPendingTiles(item);
                  });
@@ -332381,7 +332969,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..f8e9fab437669662e07729dd368d35fd
                  ASSERT(index != notFound);
                  renderingUpdateID = m_state.renderingUpdates[index];
                  m_state.renderingUpdates.removeAt(0, index + 1);
-@@ -470,7 +1762,47 @@ void ThreadedCompositor::renderLayerTree()
+@@ -470,7 +1813,47 @@ void ThreadedCompositor::renderLayerTree()
  
          ASSERT(m_state.state == State::Scheduled);
          m_state.state = State::InProgress;
@@ -332429,7 +333017,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..f8e9fab437669662e07729dd368d35fd
  
      Vector<CoordinatedSceneState::RenderingUpdate, 2> renderingUpdates;
      if (renderingUpdateID) {
-@@ -512,28 +1844,267 @@ void ThreadedCompositor::renderLayerTree()
+@@ -512,28 +1895,267 @@ void ThreadedCompositor::renderLayerTree()
      }
  
      m_surface->willRenderFrame(m_viewportSize);
@@ -332699,7 +333287,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..f8e9fab437669662e07729dd368d35fd
  
      RunLoop::mainSingleton().dispatch([this, protectedThis = Ref { *this }] {
          if (m_layerTreeHost)
-@@ -549,13 +2120,32 @@ void ThreadedCompositor::requestCompositionForRenderingUpdate(uint64_t rendering
+@@ -549,13 +2171,32 @@ void ThreadedCompositor::requestCompositionForRenderingUpdate(uint64_t rendering
      ASSERT(m_state.renderingUpdates.size() < 2);
      m_state.renderingUpdates.append(renderingUpdateID);
      m_state.isWaitingForTiles = m_sceneState->hasPendingTiles(m_state.renderingUpdates.first());
@@ -332732,7 +333320,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..f8e9fab437669662e07729dd368d35fd
      scheduleUpdateLocked();
  }
  
-@@ -579,6 +2169,14 @@ ASCIILiteral ThreadedCompositor::stateToString(ThreadedCompositor::State state)
+@@ -579,6 +2220,14 @@ ASCIILiteral ThreadedCompositor::stateToString(ThreadedCompositor::State state)
  void ThreadedCompositor::scheduleUpdateLocked()
  {
      assertIsHeld(m_state.lock);
@@ -332747,7 +333335,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..f8e9fab437669662e07729dd368d35fd
      WTFEmitSignpost(this, ScheduleComposition, "reasons: %s, state: %s, waiting for tiles: %s, render timer active: %s", makeUTF8CString(reasonsToString(m_state.reasons)), stateToString(m_state.state).characters(), m_state.isWaitingForTiles ? "yes" : "no", m_state.isRenderTimerActive ? "yes" : "no");
  
      switch (m_state.state) {
-@@ -603,7 +2201,17 @@ void ThreadedCompositor::scheduleUpdateLocked()
+@@ -603,7 +2252,17 @@ void ThreadedCompositor::scheduleUpdateLocked()
  void ThreadedCompositor::frameComplete()
  {
      ASSERT(m_workQueue->runLoop().isCurrent());
@@ -332765,7 +333353,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..f8e9fab437669662e07729dd368d35fd
      Locker locker { m_state.lock };
      WTFEmitSignpost(this, FrameComplete, "reasons: %s, state: %s, waiting for tiles: %s", makeUTF8CString(reasonsToString(m_state.reasons)), stateToString(m_state.state).characters(), m_state.isWaitingForTiles ? "yes" : "no");
  
-@@ -626,6 +2234,112 @@ void ThreadedCompositor::frameComplete()
+@@ -626,6 +2285,112 @@ void ThreadedCompositor::frameComplete()
      }
  }
  
@@ -332879,7 +333467,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..f8e9fab437669662e07729dd368d35fd
  {
      return m_surface ? &m_workQueue->runLoop() : nullptr;
 diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/ThreadedCompositor.h b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/ThreadedCompositor.h
-index b7218fd1ffc66381d51828396d73b58eacdb6233..f4f88147f81adfd3532c8abc988cafee4659710f 100644
+index b7218fd1ffc66381d51828396d73b58eacdb6233..c6c0e7ca0a28a153c75fcd671d8194e935cdc93f 100644
 --- a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/ThreadedCompositor.h
 +++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/ThreadedCompositor.h
 @@ -48,10 +48,17 @@ WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_END
@@ -333032,7 +333620,7 @@ index b7218fd1ffc66381d51828396d73b58eacdb6233..f4f88147f81adfd3532c8abc988cafee
      std::atomic<unsigned> m_suspendedCount { 0 };
      std::atomic<uint64_t> m_lastCompositedRenderingUpdateID { 0 };
      WebCore::IntSize m_viewportSize;
-@@ -167,6 +259,78 @@ private:
+@@ -167,6 +259,82 @@ private:
      } m_state;
  
      RunLoop::Timer m_renderTimer;
@@ -333103,6 +333691,10 @@ index b7218fd1ffc66381d51828396d73b58eacdb6233..f4f88147f81adfd3532c8abc988cafee
 +#if USE(SUMMIT) && !USE(TEXTURE_MAPPER)
 +    bool checkContextLossSkia();
 +    void contextLostSkia();
++#if PLATFORM(WPE) && !OS(ANDROID)
++    bool useSoftwareSummit();
++    bool m_drawsInSoftwareSummit { false };
++#endif
 +    // The share group of the compositor's GL context (PlatformDisplay holds the context for this thread).
 +    RefPtr<WebCore::GLContextState> m_contextStateSkia;
 +    bool m_recoveringContextSkia WTF_GUARDED_BY_LOCK(m_state.lock) { false };
@@ -341011,7 +341603,7 @@ index ed68aa2b250744a3dbf63fea2e1e9193396c2958..760082047809c535214674d9d4485de0
      return false;
  #endif
 diff --git a/Source/WebKit/WebProcess/WebProcess.h b/Source/WebKit/WebProcess/WebProcess.h
-index 8c8e78fc1d36175c58c5e26ea7da03124db1507d..206d7afc66f4e678fc7312a6a80c067ece225a8a 100644
+index 8c8e78fc1d36175c58c5e26ea7da03124db1507d..e7c1d655baa5ad10a0ffccfa8ce824ba069c3add 100644
 --- a/Source/WebKit/WebProcess/WebProcess.h
 +++ b/Source/WebKit/WebProcess/WebProcess.h
 @@ -252,6 +252,11 @@ public:
@@ -341057,7 +341649,18 @@ index 8c8e78fc1d36175c58c5e26ea7da03124db1507d..206d7afc66f4e678fc7312a6a80c067e
  
      WebAutomationSessionProxy* automationSessionProxy() LIFETIME_BOUND { return m_automationSessionProxy.get(); }
  #if ENABLE(MODEL_PROCESS)
-@@ -590,6 +612,10 @@ public:
+@@ -554,6 +576,10 @@ public:
+ 
+ #if PLATFORM(GTK) || PLATFORM(WPE)
+     const OptionSet<RendererBufferTransportMode>& rendererBufferTransportMode() const LIFETIME_BOUND { return m_rendererBufferTransportMode; }
++#if USE(SUMMIT) && PLATFORM(WPE) && !OS(ANDROID)
++    // Mesa's software renderer from now on, and frames in shared memory (PlatformDisplay::switchToSoftwareSummit()).
++    bool switchToSoftwareRenderingSummit();
++#endif
+     void initializePlatformDisplayIfNeeded() const;
+     const OptionSet<AvailableInputDevices>& availableInputDevices() const LIFETIME_BOUND { return m_availableInputDevices; }
+     std::optional<AvailableInputDevices> primaryPointingDevice() const;
+@@ -590,6 +616,10 @@ public:
  #endif
  
  private:
@@ -341068,7 +341671,7 @@ index 8c8e78fc1d36175c58c5e26ea7da03124db1507d..206d7afc66f4e678fc7312a6a80c067e
      WebProcess();
      ~WebProcess();
  
-@@ -620,6 +646,10 @@ private:
+@@ -620,6 +650,10 @@ private:
      NODELETE void setHasSuspendedPageProxy(bool);
      void setIsInProcessCache(bool, CompletionHandler<void()>&&);
      void markIsNoLongerPrewarmed();
@@ -341079,7 +341682,7 @@ index 8c8e78fc1d36175c58c5e26ea7da03124db1507d..206d7afc66f4e678fc7312a6a80c067e
  
      void registerURLSchemeAsEmptyDocument(const String&);
      void registerURLSchemeAsSecure(const String&) const;
-@@ -841,6 +871,9 @@ private:
+@@ -841,6 +875,9 @@ private:
      HashMap<WebCore::PageIdentifier, Ref<WebPage>> m_pageMap;
  #if ENABLE(WEBDRIVER_BIDI)
      HashMap<WebCore::PageIdentifier, BidiPreloadScripts> m_pendingBidiPreloadScripts;
@@ -341155,7 +341758,7 @@ index c7e53bf36faaf4121df38c2229109d29d3a49f47..121cd989c3e82b7d11ded4867a76de6f
  #include "MessageReceiver.h"
  #include "WebProcessSupplement.h"
 diff --git a/Source/WebKit/WebProcess/glib/WebProcessGLib.cpp b/Source/WebKit/WebProcess/glib/WebProcessGLib.cpp
-index 917397644b5ff1b3ee6a193c4d90d090b0fc4bb0..6f5585843df4d10f6290b6c79fbb4713e4e07ebd 100644
+index 917397644b5ff1b3ee6a193c4d90d090b0fc4bb0..bd3630fdad997053e1e5c901db4c9bc5ee61006c 100644
 --- a/Source/WebKit/WebProcess/glib/WebProcessGLib.cpp
 +++ b/Source/WebKit/WebProcess/glib/WebProcessGLib.cpp
 @@ -32,8 +32,17 @@
@@ -341176,7 +341779,26 @@ index 917397644b5ff1b3ee6a193c4d90d090b0fc4bb0..6f5585843df4d10f6290b6c79fbb4713
  #include <WebCore/PlatformRenderTheme.h>
  #include <WebCore/PlatformScreen.h>
  #include <WebCore/ProcessCapabilities.h>
-@@ -206,6 +215,9 @@ void WebProcess::initializeVulkanIfNeeded()
+@@ -190,6 +199,18 @@ void WebProcess::initializePlatformDisplayIfNeeded() const
+     CRASH();
+ }
+ 
++#if USE(SUMMIT) && PLATFORM(WPE) && !OS(ANDROID)
++bool WebProcess::switchToSoftwareRenderingSummit()
++{
++    if (!PlatformDisplay::switchToSoftwareSummit()) {
++        WTFLogAlways("Summit GL: Mesa's software renderer is not installed; pages of this process stay empty");
++        return false;
++    }
++    m_rendererBufferTransportMode = { RendererBufferTransportMode::SharedMemory };
++    return true;
++}
++#endif
++
+ void WebProcess::initializeVulkanIfNeeded()
+ {
+ #if USE(VULKAN)
+@@ -206,6 +227,9 @@ void WebProcess::initializeVulkanIfNeeded()
  
  void WebProcess::platformInitializeWebProcess(WebProcessCreationParameters& parameters)
  {
@@ -341186,7 +341808,7 @@ index 917397644b5ff1b3ee6a193c4d90d090b0fc4bb0..6f5585843df4d10f6290b6c79fbb4713
      if (!parameters.applicationID.isEmpty())
          WebCore::setApplicationID(parameters.applicationID);
  
-@@ -281,6 +293,42 @@ void WebProcess::platformSetWebsiteDataStoreParameters(WebProcessDataStoreParame
+@@ -281,6 +305,42 @@ void WebProcess::platformSetWebsiteDataStoreParameters(WebProcessDataStoreParame
  {
  }
  
