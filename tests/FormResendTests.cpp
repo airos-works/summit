@@ -37,6 +37,9 @@ int main()
     Expect(question.title == "Send the form again?" && question.text.find(" shop.example.") != std::string::npos, "the question names the site");
     Expect(question.cancel == "Cancel" && question.confirm == "Send Again", "its buttons");
     Expect(FormNotSent("https://shop.example/pay").text.find("shop.example") != std::string::npos, "the page names the site");
+    const auto plain = AskToSendFormOverHttp("http://ann@shop.example/pay?card=1");
+    Expect(plain.text.find("http address of shop.example.") != std::string::npos && plain.text.find("card") == std::string::npos, "over http: names the site only");
+    Expect(plain.confirm == "Send" && plain.cancel == "Cancel", "over http: its buttons");
     if (!gFailures) std::cout << "form resend tests passed\n";
     return gFailures ? 1 : 0;
 }

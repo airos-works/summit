@@ -80,6 +80,17 @@ inline FormResendQuestion AskToSendFormAgain(std::string_view url)
         "Send Again", "Cancel" };
 }
 
+// With HTTPS-Only, and always in a Tor window: a form to an http address. Asked
+// before anything is sent, with the engine's decision held in the same way, as
+// the form's data is only in it. After the yes https is still tried first.
+inline FormResendQuestion AskToSendFormOverHttp(std::string_view url)
+{
+    return { "Send this form without a secure connection?",
+        "The page sends this form to an http address of " + FormSite(url) + ". Summit tries a secure connection first. If "
+            + FormSite(url) + " has none, others on the network can read and change what you entered.",
+        "Send", "Cancel" };
+}
+
 // What a tab shows that returned without its page. `confirm` opens the question.
 struct FormNotSentPage {
     std::string title, text, confirm;

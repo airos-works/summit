@@ -7493,10 +7493,13 @@ bool Browser::applySitePolicies(Tab& tab, WebKitPolicyDecision* decision, const 
     if (tab.fHttpsOnlyURL != url)
         tab.fHttpsOnlyURL.clear();
     // HTTPS-Only (#343): an http address of the site goes over https (a
-    // redirect to one too); a form sent over http is not sent, and a site
-    // whose https address leads back to http ends at the same page.
+    // redirect to one too). A form is asked about while it is held, as its
+    // data is lost otherwise (#1018); where nobody can be asked it is not sent.
+    // A site whose https address leads back to http ends at the same page.
     if (auto secure = web ? httpsOnlyAddress(tab, url) : std::nullopt) {
         const std::string entered = tab.fAddress.DecidedEntered() ? tab.fAddress.EnteredAddress() : std::string();
+        if (method && strcmp(method, "GET") && askToSendFormOverHttp(tab, decision, url, method))
+            return true;
         webkit_policy_decision_ignore(decision);
         if ((method && strcmp(method, "GET")) || !tab.fHttpsOnlyRounds.Another(*secure)) {
             auto text = summit::DescribeLoadFailure(summit::LoadFailure::HttpsOnly, url, "");
@@ -7827,6 +7830,36 @@ bool Browser::holdFormResend(Tab& tab, WebKitPolicyDecision* decision, const std
     return true;
 }
 
+bool Browser::askToSendFormOverHttp(Tab& tab, WebKitPolicyDecision* decision, const std::string& url, const char* method)
+{
+    auto& window = tab.window();
+    if (!window.delegate() || !window.onScreen(tab) || fAutomation)
+        return false;
+    for (const auto& other : window.tabs())
+        if (other->fFormQuestion)
+            return false;
+    // After a no, a page that sends its form again by itself is not asked about.
+    if (WEBKIT_IS_NAVIGATION_POLICY_DECISION(decision) && tab.fFormRefused
+        && !webkit_navigation_action_is_user_gesture(webkit_navigation_policy_decision_get_navigation_action(WEBKIT_NAVIGATION_POLICY_DECISION(decision)))) {
+        webkit_policy_decision_ignore(decision);
+        tab.fAddress.Idle();
+        return true;
+    }
+    auto question = std::make_shared<Tab::FormQuestion>();
+    question->url = url;
+    question->decision = WEBKIT_POLICY_DECISION(g_object_ref(decision));
+    question->method = method;
+    question->overHttp = true;
+    tab.fFormQuestion = question;
+    std::weak_ptr<Tab::FormQuestion> asked = question;
+    question->close = window.delegate()->askToSendFormAgain(summit::AskToSendFormOverHttp(url), [this, id = tab.fId, asked](bool send) {
+        Tab* tab = findTab(id);
+        if (auto question = asked.lock(); question && tab && tab->fFormQuestion == question)
+            answerFormQuestion(*tab, send);
+    });
+    return true;
+}
+
 void Browser::answerFormQuestion(Tab& tab, bool send)
 {
     auto question = std::exchange(tab.fFormQuestion, nullptr);
@@ -7834,12 +7867,14 @@ void Browser::answerFormQuestion(Tab& tab, bool send)
         return;
     const bool person = tab.fLoadStart == summit::LoadStart::Person;
     tab.fFormRefused = !send;
+    if (send && question->overHttp)
+        fHttpsOnly.Allow(question->url, httpsWindow(tab));
     if (!send || !tab.fView || !tab.window().onScreen(tab)) {
         tab.fLoadStart = summit::LoadStart::Page;
         webkit_policy_decision_ignore(question->decision);
         if (question->mainFrame && tab.fView)
             tab.fAddress.Idle();
-        g_message("Summit: a form is not sent again: %s", person ? "cancelled" : "cancelled, the page wanted it");
+        g_message("Summit: a form is not sent%s: %s", question->overHttp ? " over http" : " again", person ? "cancelled" : "cancelled, the page wanted it");
     } else if (!question->mainFrame || !applySitePolicies(tab, question->decision, question->url.c_str(), question->method.c_str()))
         webkit_policy_decision_use(question->decision);
     g_object_unref(question->decision);

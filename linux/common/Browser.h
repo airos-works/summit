@@ -337,6 +337,8 @@ private:
         bool mainFrame = true;
         WebKitPolicyDecision* decision = nullptr;
         std::string method;
+        // Not whether to send it again, but whether to send it over http.
+        bool overHttp = false;
         std::function<void()> close;
     };
     std::shared_ptr<FormQuestion> fFormQuestion;
@@ -2447,6 +2449,7 @@ private:
     // A form that would be sent again (#912): true when the decision is held,
     // refused or used here. The rest: the question goes, without an answer;
     // the form of a tab that shows it was not sent.
+    bool askToSendFormOverHttp(Tab&, WebKitPolicyDecision*, const std::string& url, const char* method);
     bool holdFormResend(Tab&, WebKitPolicyDecision*, const std::string& url, bool mainFrame, const char* method);
     void dropFormQuestion(Tab&);
     void answerFormQuestion(Tab&, bool send);

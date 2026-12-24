@@ -795,7 +795,9 @@ supported (the network process there has no PAC evaluator).
   **Continue to http Site** (that host, for the session). Local addresses
   are exempt. The shield panel says whether the page came over HTTPS and
   offers **Only HTTPS** for the site; turning it back on ends an earlier
-  Continue choice.
+  Continue choice. On Linux a form that goes to an http address is held and
+  asked about (**Send** or **Cancel**), so that a yes sends what was entered;
+  https is still tried first, and the form is never sent twice (#1018).
   On Linux downloads follow both rules (`SecureFile`, `src/core/HttpsOnly.h`):
   https first, then http without a question, or with HTTPS-Only a question
   for that one file. On Windows the files of Tor windows follow the rule of
