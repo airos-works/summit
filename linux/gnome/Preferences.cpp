@@ -176,6 +176,20 @@ void FillCertificates(AdwPreferencesGroup* group)
     }
 }
 
+// "Pages with https go directly" (#875), under the proxy fields: the group's
+// row, shown while the core has a proxy to offer.
+void UpdateHttpsOffer(GtkWidget* inGroup, bool say = true)
+{
+    auto* group = gtk_widget_get_ancestor(inGroup, ADW_TYPE_PREFERENCES_GROUP);
+    auto* row = group ? GTK_WIDGET(g_object_get_data(G_OBJECT(group), "summit-https-offer")) : nullptr;
+    if (!row)
+        return;
+    const bool offer = !summit::network::ProxyToOfferForHttps(Browser::shared().profile().network.proxy).empty();
+    if (offer && say && !gtk_widget_get_visible(row))
+        Announce(GTK_ACCESSIBLE(group), summit::network::kHttpsGoesDirectly, GTK_ACCESSIBLE_ANNOUNCEMENT_PRIORITY_MEDIUM);
+    gtk_widget_set_visible(row, offer);
+}
+
 GtkWidget* AddProxyRow(AdwPreferencesGroup* group, const char* title, std::string summit::network::ProxySettings::*field)
 {
     auto* row = adw_entry_row_new();
@@ -193,6 +207,7 @@ GtkWidget* AddProxyRow(AdwPreferencesGroup* group, const char* title, std::strin
         Browser::shared().profile().network.proxy.*field = text;
         Browser::shared().applySettings();
         Browser::shared().saveSoon();
+        UpdateHttpsOffer(GTK_WIDGET(row));
     }), nullptr);
     adw_preferences_group_add(group, row);
     return row;
@@ -1779,10 +1794,30 @@ void AddNetworkPage(AdwPreferencesDialog* dialog)
         Browser::shared().profile().network.proxy.mode = values[std::min<guint>(adw_combo_row_get_selected(row), 2)];
         Browser::shared().applySettings();
         Browser::shared().saveSoon();
+        UpdateHttpsOffer(GTK_WIDGET(row));
     })), nullptr);
     adw_preferences_group_add(ADW_PREFERENCES_GROUP(group), mode);
     AddProxyRow(ADW_PREFERENCES_GROUP(group), "HTTP proxy (host:port)", &summit::network::ProxySettings::http);
-    AddProxyRow(ADW_PREFERENCES_GROUP(group), "HTTPS proxy (host:port)", &summit::network::ProxySettings::https);
+    auto* https = AddProxyRow(ADW_PREFERENCES_GROUP(group), "HTTPS proxy (host:port)", &summit::network::ProxySettings::https);
+    auto* offer = adw_action_row_new();
+    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(offer), summit::network::kHttpsGoesDirectly);
+    adw_action_row_set_title_lines(ADW_ACTION_ROW(offer), 0);
+    auto* take = gtk_button_new_with_label(summit::network::kUseProxyForHttps);
+    gtk_widget_set_valign(take, GTK_ALIGN_CENTER);
+    adw_action_row_add_suffix(ADW_ACTION_ROW(offer), take);
+    g_signal_connect_object(take, "clicked", G_CALLBACK((+[](GtkWidget*, GtkWidget* https) {
+        auto& proxy = Browser::shared().profile().network.proxy;
+        const auto offered = summit::network::ProxyToOfferForHttps(proxy);
+        if (offered.empty())
+            return;
+        // The field's own way in: checked, saved and applied as if typed.
+        gtk_editable_set_text(GTK_EDITABLE(https), offered.c_str());
+        gtk_widget_grab_focus(https);
+        g_signal_emit_by_name(https, "apply");
+    })), https, GConnectFlags(0));
+    adw_preferences_group_add(ADW_PREFERENCES_GROUP(group), offer);
+    g_object_set_data(G_OBJECT(group), "summit-https-offer", offer);
+    UpdateHttpsOffer(offer, false);
     AddProxyRow(ADW_PREFERENCES_GROUP(group), "SOCKS 5 proxy (host:port)", &summit::network::ProxySettings::socks);
     AddProxyRow(ADW_PREFERENCES_GROUP(group), "No proxy for", &summit::network::ProxySettings::bypass);
     auto* location = AddProxyRow(ADW_PREFERENCES_GROUP(group), "Exit country or zone for Blend in (NL or America/Chicago)",

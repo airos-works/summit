@@ -196,6 +196,11 @@ std::optional<std::string> ProxyFor(const ProxySettings& proxy, std::string_view
     return std::string();
 }
 
+std::string ProxyToOfferForHttps(const ProxySettings& proxy)
+{
+    return proxy.mode == "manual" && Trim(proxy.https).empty() && Trim(proxy.socks).empty() ? Trim(proxy.http) : std::string();
+}
+
 std::optional<std::string> CurlProxy(std::string_view address)
 {
     const size_t slashes = address.find("://");

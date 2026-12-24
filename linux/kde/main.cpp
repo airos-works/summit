@@ -539,7 +539,11 @@ void showPreferences(QWidget* parent, const std::string& page)
     tabs->addTab(sitePermissionsPage(tabs), QStringLiteral("Site Permissions"));
     // Containers (#634, #635, ContainerPreferences.cpp).
     tabs->addTab(containersPage(tabs), QStringLiteral("Containers"));
-    tabs->addTab(networkPage(tabs), QStringLiteral("Network"));
+    auto* networkScroll = new QScrollArea(tabs);
+    networkScroll->setWidget(networkPage(networkScroll));
+    networkScroll->setWidgetResizable(true);
+    networkScroll->setFrameShape(QFrame::NoFrame);
+    tabs->addTab(networkScroll, QStringLiteral("Network"));
     tabs->addTab(syncPage(tabs), QStringLiteral("Sync"));
     // Keyboard shortcuts (#642, Shortcuts.cpp).
     tabs->addTab(shortcutsPage(tabs), QStringLiteral("Shortcuts"));

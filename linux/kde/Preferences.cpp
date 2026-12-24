@@ -1,6 +1,7 @@
 // Summit for KDE: the parts of Preferences for Summit's privacy protections
 // (#483), saved site permissions (#485), the proxy (#484), update checks
 // (#481) and Clear History and Website Data.
+#include "Announce.h"
 #include "BrowserWindow.h"
 #include "EntryProblem.h"
 #include "common/EntryProblems.h"
@@ -1526,11 +1527,25 @@ QWidget* networkPage(QWidget* parent)
     mode->addItems({ QStringLiteral("With the system's proxy settings"), QStringLiteral("Directly, without a proxy"),
         QStringLiteral("Through the proxy below") });
     mode->setCurrentIndex(proxy.mode == "none" ? 1 : proxy.mode == "manual" ? 2 : 0);
-    QObject::connect(mode, &QComboBox::currentIndexChanged, group, [](int index) {
+    // "Pages with https go directly" (#875), under the HTTPS field while the
+    // core has a proxy to offer for them.
+    auto* offer = new QLabel(QString::fromUtf8(summit::network::kHttpsGoesDirectly), group);
+    offer->setWordWrap(true);
+    auto* take = new QPushButton(QString::fromUtf8(summit::network::kUseProxyForHttps), group);
+    take->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+    auto updateOffer = [form, offer, take](bool say) {
+        const bool shown = !summit::network::ProxyToOfferForHttps(Browser::shared().profile().network.proxy).empty();
+        if (shown && say && !form->isRowVisible(offer))
+            announce(offer->parentWidget(), QString::fromUtf8(summit::network::kHttpsGoesDirectly));
+        form->setRowVisible(offer, shown);
+        form->setRowVisible(take, shown);
+    };
+    QObject::connect(mode, &QComboBox::currentIndexChanged, group, [updateOffer](int index) {
         static const char* values[] = { "system", "none", "manual" };
         Browser::shared().profile().network.proxy.mode = values[std::clamp(index, 0, 2)];
         Browser::shared().applySettings();
         Browser::shared().saveSoon();
+        updateOffer(true);
     });
     form->addRow(QStringLiteral("Connect:"), mode);
     auto field = [&](const char* label, std::string summit::network::ProxySettings::*member) {
@@ -1539,19 +1554,32 @@ QWidget* networkPage(QWidget* parent)
             edit->setPlaceholderText(QStringLiteral("NL or America/Chicago"));
         else if (member != &summit::network::ProxySettings::bypass)
             edit->setPlaceholderText(QStringLiteral("host:port"));
-        QObject::connect(edit, &QLineEdit::editingFinished, group, [edit, member] {
+        QObject::connect(edit, &QLineEdit::editingFinished, group, [edit, member, updateOffer] {
             std::string text = summit::Trim(edit->text().toStdString());
             if (refuse(edit, summit::desktop::ProxyProblem(member, text)))
                 return;
             Browser::shared().profile().network.proxy.*member = text;
             Browser::shared().applySettings();
             Browser::shared().saveSoon();
+            updateOffer(true);
         });
         form->addRow(QString::fromUtf8(label), edit);
         return edit;
     };
     field("HTTP proxy:", &summit::network::ProxySettings::http);
-    field("HTTPS proxy:", &summit::network::ProxySettings::https);
+    auto* https = field("HTTPS proxy:", &summit::network::ProxySettings::https);
+    form->addRow(QString(), offer);
+    form->addRow(QString(), take);
+    updateOffer(false);
+    QObject::connect(take, &QPushButton::clicked, group, [https] {
+        const auto offered = summit::network::ProxyToOfferForHttps(Browser::shared().profile().network.proxy);
+        if (offered.empty())
+            return;
+        // The field's own way in: checked, saved and applied as if typed.
+        https->setText(qt(offered));
+        https->setFocus();
+        https->editingFinished();
+    });
     field("SOCKS 5 proxy:", &summit::network::ProxySettings::socks);
     field("No proxy for:", &summit::network::ProxySettings::bypass);
     auto* location = field("Exit country or zone for Blend in:", &summit::network::ProxySettings::exitLocation);

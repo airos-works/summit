@@ -114,6 +114,15 @@ std::string EngineSettingsJSON(const NetworkChoices&, const std::vector<std::str
 // system default (also under a PAC script, which only the engine runs).
 std::optional<std::string> ProxyFor(const ProxySettings&, std::string_view url);
 
+// A manual proxy for http pages alone (#875): pages with https, nearly all, go
+// directly then. The proxy to offer for them too, or "" when they have one
+// (HTTPS or SOCKS) or the settings are not "manual". Preferences says the text
+// beside the fields, with a button that puts the proxy into the HTTPS field;
+// nothing changes without it.
+std::string ProxyToOfferForHttps(const ProxySettings&);
+inline constexpr const char* kHttpsGoesDirectly = "Only the HTTP proxy is filled in: pages with https, nearly all, go directly.";
+inline constexpr const char* kUseProxyForHttps = "Use It for https Too";
+
 // GIO's address of a proxy ("direct://", "http://name:password@host:port",
 // "socks5://host:port", "socks://...") as libcurl's: "" for none, nullopt for
 // one that libcurl cannot use. A SOCKS proxy always looks the names up itself,

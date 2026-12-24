@@ -86,7 +86,22 @@ int main()
     Expect(ProxyFor(proxy, "https://a.example/") == std::optional<std::string>("socks5://127.0.0.1:9050"), "local DNS");
     proxy = { .mode = "manual", .http = "proxy.example:3128", .bypass = "" };
     Expect(ProxyFor(proxy, "https://a.example/") == std::optional<std::string>("http://proxy.example:3128"), "HTTP proxy for https");
+    Expect(ProxyToOfferForHttps(proxy) == "proxy.example:3128", "the HTTP proxy is offered for https");
+    Expect(proxy.https.empty(), "and not taken by itself");
+    proxy.mode = "none";
+    Expect(ProxyToOfferForHttps(proxy).empty(), "nothing to say while the fields are not used");
+    proxy.mode = "system";
+    Expect(ProxyToOfferForHttps(proxy).empty(), "nor with the system's settings");
+    proxy.mode = "manual";
+    proxy.socks = "127.0.0.1:9050";
+    Expect(ProxyToOfferForHttps(proxy).empty(), "SOCKS carries https already");
+    proxy.socks = " ";
+    Expect(!ProxyToOfferForHttps(proxy).empty(), "a blank is no proxy");
+    proxy.socks.clear();
+    Expect(ProxyToOfferForHttps({ .mode = "manual", .https = "secure.example:8443" }).empty(), "only HTTPS filled");
+    Expect(ProxyToOfferForHttps({ .mode = "manual" }).empty(), "nothing filled");
     proxy.https = "secure.example:8443";
+    Expect(ProxyToOfferForHttps(proxy).empty(), "https has its own");
     Expect(ProxyFor(proxy, "https://a.example/") == std::optional<std::string>("http://secure.example:8443"), "HTTPS proxy");
 
     NetworkChoices choices;

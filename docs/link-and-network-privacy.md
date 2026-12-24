@@ -161,6 +161,10 @@ Node.js is installed) and `tests/PageLinksTests.cpp`.
   a few wrong tries. What was typed stays in memory for that proxy, as the key
   store can be slow; not in private windows. Cancel holds for the page until it is loaded anew. The
   rule is `httpsignin::ProxySignIns` (`src/core/HttpSignIn.h`).
+- With only the HTTP proxy filled in, pages with https go directly
+  (`ProxyToOfferForHttps`, #875). GNOME and KDE say so below the HTTPS field;
+  **Use It for https Too** puts the same proxy there. Nothing changes without
+  it.
 - *The proxy is controlled by the extension NAME*: an extension's
   `chrome.proxy.settings` / `browser.proxy.settings` value wins (the extension
   installed last), as in Chrome; the controls are disabled until it clears it.
