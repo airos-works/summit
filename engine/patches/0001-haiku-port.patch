@@ -39053,6 +39053,26 @@ index 2725e6ebd391784d55b1e5c3461014fcea7e85ed..eafa5ead2ffb49cf3cab30a36b0e5464
          { "PasteGlobalSelection"_s, { executePasteGlobalSelection, supportedFromMenuOrKeyBinding, enabledPaste, stateNone, valueNull, notTextInsertion, allowExecutionWhenDisabled } },
  #endif
  
+diff --git a/Source/WebCore/editing/FrameSelection.cpp b/Source/WebCore/editing/FrameSelection.cpp
+index b76a9e72847e17ea42626f9031a530e7c2740b44..8ecf758446a374f9cbe99d9e3dfd7cd8e4e7cf7a 100644
+--- a/Source/WebCore/editing/FrameSelection.cpp
++++ b/Source/WebCore/editing/FrameSelection.cpp
+@@ -384,6 +384,15 @@ void FrameSelection::setSelectionByMouseIfDifferent(const VisibleSelection& pass
+     else
+         intent = AXTextStateChangeIntent();
+     setSelection(newSelection, defaultSetSelectionOptions() | SetSelectionOption::FireSelectEvent, intent, CursorAlignOnScroll::IfNeeded, granularity);
++#if PLATFORM(WPE) && USE(SUMMIT) && !OS(ANDROID)
++    // The mouse's selections do not count as IsUserTriggered (summit#804).
++    if (RefPtr document = m_document.get()) {
++        if (RefPtr frame = document->frame()) {
++            if (CheckedPtr client = protect(document->editor())->client())
++                client->userChangedSelectionSummit(*frame);
++        }
++    }
++#endif
+ }
+ 
+ bool FrameSelection::setSelectionWithoutUpdatingAppearance(const VisibleSelection& newSelectionPossiblyWithoutDirection, OptionSet<SetSelectionOption> options, CursorAlignOnScroll align, TextGranularity granularity)
 diff --git a/Source/WebCore/editing/TextCheckingHelper.cpp b/Source/WebCore/editing/TextCheckingHelper.cpp
 index 0395dbbf821032eb2b0e450cf737fb2182cafbf6..6740758164659467012df1929e6a83539f0555e4 100644
 --- a/Source/WebCore/editing/TextCheckingHelper.cpp
@@ -329572,10 +329592,10 @@ index 6afc232954c5f3d9e3a49990ca10654026f0cfe9..57e3ef33932c27652bdb5953e823d0c1
  
  }; // namespace WebKit.
 diff --git a/Source/WebKit/WebProcess/WebCoreSupport/wpe/WebEditorClientWPE.cpp b/Source/WebKit/WebProcess/WebCoreSupport/wpe/WebEditorClientWPE.cpp
-index ed7d052722789575e24cdf72389295ea54db8f6b..0d4e49d1cfbd22241df18264138726890abd6589 100644
+index ed7d052722789575e24cdf72389295ea54db8f6b..f38954faee22fdc3d6056486da44fb3e0897900f 100644
 --- a/Source/WebKit/WebProcess/WebCoreSupport/wpe/WebEditorClientWPE.cpp
 +++ b/Source/WebKit/WebProcess/WebCoreSupport/wpe/WebEditorClientWPE.cpp
-@@ -41,6 +41,17 @@
+@@ -41,6 +41,18 @@
  #include <WebCore/WindowsKeyboardCodes.h>
  #include <array>
  #include <wtf/NeverDestroyed.h>
@@ -329586,6 +329606,7 @@ index ed7d052722789575e24cdf72389295ea54db8f6b..0d4e49d1cfbd22241df1826413872689
 +#include <WebCore/Pasteboard.h>
 +#include <WebCore/TextIterator.h>
 +#include <WebCore/Timer.h>
++#include <WebCore/VisibleSelection.h>
 +#endif
 +#if USE(SUMMIT) && !OS(ANDROID)
 +#include "SummitMacModifiersWPE.h"
@@ -329593,7 +329614,7 @@ index ed7d052722789575e24cdf72389295ea54db8f6b..0d4e49d1cfbd22241df1826413872689
  
  namespace WebKit {
  using namespace WebCore;
-@@ -157,9 +168,17 @@ static const char* interpretKeyEvent(const KeyboardEvent& event)
+@@ -157,9 +169,17 @@ static const char* interpretKeyEvent(const KeyboardEvent& event)
          modifiers |= ShiftKey;
      if (event.altKey())
          modifiers |= AltKey;
@@ -329613,7 +329634,7 @@ index ed7d052722789575e24cdf72389295ea54db8f6b..0d4e49d1cfbd22241df1826413872689
          modifiers |= MetaKey;
  
      if (event.type() == eventNames().keydownEvent) {
-@@ -193,6 +212,12 @@ static void handleKeyPress(LocalFrame& frame, KeyboardEvent& event, const Platfo
+@@ -193,6 +213,12 @@ static void handleKeyPress(LocalFrame& frame, KeyboardEvent& event, const Platfo
      // Don't insert anything if a modifier is pressed and it has not been handled yet
      if (platformEvent.controlKey() || platformEvent.altKey())
          return;
@@ -329626,7 +329647,7 @@ index ed7d052722789575e24cdf72389295ea54db8f6b..0d4e49d1cfbd22241df1826413872689
  
      if (frame.editor().insertText(platformEvent.text(), &event))
          event.setDefaultHandled();
-@@ -242,4 +267,60 @@ void WebEditorClient::handleKeyboardEvent(WebCore::KeyboardEvent& event)
+@@ -242,4 +268,65 @@ void WebEditorClient::handleKeyboardEvent(WebCore::KeyboardEvent& event)
          return handleKeyDown(*frame, event, *platformEvent);
  }
  
@@ -329651,6 +329672,7 @@ index ed7d052722789575e24cdf72389295ea54db8f6b..0d4e49d1cfbd22241df1826413872689
 +    void schedule(LocalFrame& frame)
 +    {
 +        m_frame = frame;
++        m_selected = frame.selection().selection();
 +        m_timer.startOneShot(100_ms);
 +    }
 +
@@ -329661,6 +329683,9 @@ index ed7d052722789575e24cdf72389295ea54db8f6b..0d4e49d1cfbd22241df1826413872689
 +        if (!frame || !frame->page())
 +            return;
 +        auto& selection = frame->selection().selection();
++        // A script changed it since: that one is not the person's.
++        if (selection != std::exchange(m_selected, { }))
++            return;
 +        if (!selection.isRange() || selection.isInPasswordField())
 +            return;
 +        auto range = selection.toNormalizedRange();
@@ -329674,6 +329699,7 @@ index ed7d052722789575e24cdf72389295ea54db8f6b..0d4e49d1cfbd22241df1826413872689
 +    }
 +
 +    WeakPtr<LocalFrame> m_frame;
++    VisibleSelection m_selected;
 +    Timer m_timer;
 +};
 +
