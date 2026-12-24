@@ -146,9 +146,39 @@ SUMMIT_JNI(jstring, browserProfiles)(JNIEnv* env, jclass, jstring directory, jby
         }, error);
     }
     json entries = json::object();
-    for (const auto& profile : BrowserProfiles::Load(base).entries)
+    const auto list = BrowserProfiles::Load(base);
+    for (const auto& profile : list.entries)
         entries[profile.id] = profile.name;
-    return ToJava(env, json({{"profiles", entries}, {"error", error}}).dump());
+    return ToJava(env, json({{"profiles", entries}, {"deleting", list.deleting}, {"error", error}}).dump());
+}
+
+// A profile's deletion (#826): noted first, and "" or what went wrong.
+SUMMIT_JNI(jstring, beginDeletingProfile)(JNIEnv* env, jclass, jstring directory, jstring id)
+{
+    using summit::BrowserProfiles;
+    std::string error;
+    bool begun = false;
+    BrowserProfiles::Update(ToString(env, directory), [&](auto& profiles) { return begun = profiles.BeginDeleting(ToString(env, id)); }, error);
+    return ToJava(env, begun || !error.empty() ? error : "This profile cannot be deleted.");
+}
+
+// The folders of a profile being deleted. The note goes once nothing of it is left.
+SUMMIT_JNI(jboolean, eraseProfile)(JNIEnv* env, jclass, jstring directory, jstring id, jobjectArray folders, jboolean keysGone)
+{
+    using summit::BrowserProfiles;
+    bool gone = keysGone;
+    for (jsize i = 0; i < env->GetArrayLength(folders); ++i) {
+        const auto name = static_cast<jstring>(env->GetObjectArrayElement(folders, i));
+        const std::filesystem::path folder = ToString(env, name);
+        env->DeleteLocalRef(name);
+        std::error_code failure;
+        std::filesystem::remove_all(folder, failure);
+        gone = gone && !failure && !std::filesystem::exists(std::filesystem::symlink_status(folder, failure));
+    }
+    std::string error;
+    if (gone)
+        BrowserProfiles::Update(ToString(env, directory), [&](auto& profiles) { return profiles.FinishDeleting(ToString(env, id)); }, error);
+    return gone && error.empty();
 }
 
 // Opens (or restores from its backups) <dir>/profile.json. Returns JSON

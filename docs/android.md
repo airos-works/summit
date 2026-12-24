@@ -690,6 +690,11 @@ profile format matches the compiler's.
     The same key keeps the profile's Sync vault unlocked after Android
     ends Summit, until Lock or Disconnect ([Sync](sync.md#manage-the-vault)).
     Container tabs share their profile's sync choices and sign-ins.
+    The cross beside a profile deletes it (#826), but not the default one or the
+    one in use: its folders, its preferences and its key in Android Keystore.
+    What it kept on a sync storage stays. `profiles.json` notes it under
+    `deleting` until nothing is left, so the next start finishes a deletion
+    that was cut short.
     The shared `BrowserProfiles` registry
     supplies the identifiers. Android downloads published to the system's
     Downloads folder and device permissions remain shared.

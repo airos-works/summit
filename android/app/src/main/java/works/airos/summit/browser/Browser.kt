@@ -286,6 +286,7 @@ class Browser private constructor(private val appContext: Context) {
     SummitCore.useAssets(appContext.assets)
     // Once this object is made: the questions' own state comes later in it.
     handler.post { askAboutOwnConnections() }
+    Profiles.finishDeletions(appContext)
     // Before the network process starts: it reads the file once (#480).
     UserCertificates.update(appContext)
     Uploads.clear(appContext)

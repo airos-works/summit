@@ -14,6 +14,8 @@ object SummitCore {
   }
 
   @JvmStatic external fun browserProfiles(directory: String, add: ByteArray): String
+  @JvmStatic external fun beginDeletingProfile(directory: String, id: String): String
+  @JvmStatic external fun eraseProfile(directory: String, id: String, folders: Array<String>, keysGone: Boolean): Boolean
   /** Opens <directory>/profile.json, restoring a backup when it is damaged. */
   @JvmStatic external fun open(directory: String, syncHelper: String): String
   @JvmStatic external fun syncTick(): Int
