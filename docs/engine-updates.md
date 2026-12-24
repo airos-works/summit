@@ -119,7 +119,16 @@ in `/data3/airos/summit-upstream`):
 6. Before landing, run the Linux, Android and Windows workflows on the branch
    (they publish only from `main`): they compile code that the Haiku build
    never does. Do not run `airos.yml` on a branch, because it publishes.
-7. Land; CI builds air/OS, Linux, Android and Windows from it. Note the move
+7. If the new WebKit reads compiled content rule lists in another format
+   (`CurrentContentRuleListFileVersion` in
+   `Source/WebKit/UIProcess/API/APIContentRuleListStore.h` differs), the engine
+   part of #903 has to be on `main` before the move lands. Without it the
+   engine compiles Summit's old lists again at the first start after the
+   update, and no list blocks meanwhile: in the test every request went through
+   for more than a minute. It is there when `APIContentRuleListStore.cpp` in the
+   patched tree leaves lists named `summit-` out of that step. Try it with a
+   used profile, not a new one.
+8. Land; CI builds air/OS, Linux, Android and Windows from it. Note the move
    in the table above.
 
 ## Do the patches still apply?
