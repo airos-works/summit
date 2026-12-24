@@ -925,6 +925,11 @@ they carry the run's random token and come from the page itself.
   while it loads, Bookmark This Page (or Remove Bookmark), Add to Reading
   List, Copy Page Address, Copy Clean Link (or Copy Original Address, #822), Select All, Save Page As… and
   Print…. Tests: `kit/ui/steps/ctxmenu.txt`, `ctxmenu-kde.txt`.
+- **Spelling language** (#952, Preferences › General, under Check spelling
+  while typing; `linux/common/SpellingLanguages.cpp`): the system's languages
+  or one of the installed dictionaries (Enchant's: Hunspell and others). It
+  changes pages that are open; a language that sync brought from another
+  computer and that has no dictionary here is not used.
 - **Tabs and navigation**. Both interfaces place horizontal tabs above
   the address field. The shield to its left opens site protections and
   the star to its right bookmarks the page. The empty bookmarks bar takes

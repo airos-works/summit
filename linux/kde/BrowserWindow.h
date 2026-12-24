@@ -76,6 +76,8 @@ QGroupBox* linksGroup(QWidget* parent);
 QGroupBox* mouseGroup(QWidget* parent);
 QGroupBox* siteDefaultsGroup(QWidget* parent);
 void addMemorySaverRow(QFormLayout*, QWidget* parent);
+// Which dictionary "Check spelling while typing" uses (#952, PagePreferences.cpp); it works while its box is ticked.
+void addSpellingLanguageRow(QFormLayout*, QCheckBox* spelling);
 // The page's tools (#719, #720, #739; PagePreferences.cpp).
 void addPageToolRows(QWidget* parent, QFormLayout*);
 QWidget* syncPage(QWidget* parent);

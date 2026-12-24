@@ -702,6 +702,7 @@ void ShowPreferences(GtkApplication* application, const std::string& page)
         Browser::shared().saveSoon();
     }), nullptr);
     adw_preferences_group_add(ADW_PREFERENCES_GROUP(searching), spelling);
+    summit::gnome::AddSpellingLanguageRow(ADW_PREFERENCES_GROUP(searching), spelling);
     // Freezing hidden tabs (#617), as air/OS's Preferences › Browsing › Memory.
     auto* freeze = adw_switch_row_new();
     adw_preferences_row_set_title(ADW_PREFERENCES_ROW(freeze), "Freeze tabs left in the background for 5 minutes");

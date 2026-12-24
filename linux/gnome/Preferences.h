@@ -45,6 +45,8 @@ void AddLinksGroup(AdwPreferencesPage*);
 void AddMouseGroup(AdwPreferencesPage*);
 // The page's tools (#719, #720, #739; PagePreferences.cpp).
 void AddPageToolRows(AdwPreferencesGroup*);
+// Which dictionary "Check spelling while typing" uses (#952); the row works while its switch is on.
+void AddSpellingLanguageRow(AdwPreferencesGroup*, GtkWidget* spelling);
 void AddSiteDefaultsGroups(AdwPreferencesPage*);
 void AddMemorySaverRow(AdwPreferencesGroup*);
 void AddSitePermissionsPage(AdwPreferencesDialog*);

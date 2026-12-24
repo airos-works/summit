@@ -2567,7 +2567,7 @@ private:
     // burst goes, at most every 30 s (#620).
     void scheduleFreeMemoryRelease();
     bool fTextFieldFocused = false;
-    bool fSpellingLoaded = false;
+    std::optional<std::string> fSpellingLoaded; // Profile::spellingLanguage as the engine has it.
     guint fFreeMemorySource = 0;
     gint64 fLastFreeMemoryRelease = 0;
     void stopSync();

@@ -3370,15 +3370,17 @@ void Browser::wakeSync()
 void Browser::textFieldFocused()
 {
     fTextFieldFocused = true;
-    if (fSpellingLoaded || !fProfile.spellChecking || fQuitting)
+    if (fSpellingLoaded == fProfile.spellingLanguage || !fProfile.spellChecking || fQuitting)
         return;
-    fSpellingLoaded = true;
-    if (fProfile.spellingLanguage.empty()) {
-        webkit_web_context_set_spell_checking_languages(fContext, systemLanguages().data());
-        return;
+    fSpellingLoaded = fProfile.spellingLanguage;
+    if (!fProfile.spellingLanguage.empty()) {
+        const char* spelling[] = { fProfile.spellingLanguage.c_str(), nullptr };
+        webkit_web_context_set_spell_checking_languages(fContext, spelling);
+        // One that is not installed here (sync brought it) checks nothing.
+        if (const char* const* loaded = webkit_web_context_get_spell_checking_languages(fContext); loaded && *loaded)
+            return;
     }
-    const char* spelling[] = { fProfile.spellingLanguage.c_str(), nullptr };
-    webkit_web_context_set_spell_checking_languages(fContext, spelling);
+    webkit_web_context_set_spell_checking_languages(fContext, systemLanguages().data());
 }
 
 void Browser::scheduleFreeMemoryRelease()

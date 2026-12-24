@@ -97,7 +97,7 @@ const std::vector<Setting> kSettings {
     {"block-notification-requests", "Block requests to send notifications", "sites", "notification prompts, stop asking, push", L},
     {"muted-sites", "Muted sites", "sites", "mute site, sound, silence, audio", L | W},
     {"spell-checking", "Check spelling while typing", "browsing", "spell check, spelling, dictionary, typos", D},
-    {"spelling-language", "Spelling language", "browsing", "dictionary, spell check language", A, "Language"},
+    {"spelling-language", "Spelling language", "browsing", "dictionary, spell check language, language of the spelling check", D, "Language"},
     {"caret-browsing", "Move through pages with a text cursor", "browsing", "caret browsing, f7, keyboard, accessibility", All4,
         "Move through pages with a text cursor (caret browsing, F7)"},
     {"reduce-motion", "Ask sites to reduce motion and animation", "browsing", "animations, prefers-reduced-motion, accessibility", All4},
