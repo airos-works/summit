@@ -81,7 +81,7 @@ void Window::savePage()
 
     auto name = pageFileName(current->record.title, current->record.url, L".html");
     name.resize(32768);
-    const auto folder = downloadsFolder();
+    const auto folder = downloadsPlace();
     OPENFILENAMEW panel { sizeof(panel) };
     panel.hwndOwner = hwnd;
     panel.lpstrInitialDir = folder.c_str();

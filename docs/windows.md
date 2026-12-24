@@ -225,6 +225,17 @@ count, muted, not loaded) and the toolbar's buttons (`windows/Access.cpp`).
 
 ### Downloads
 
+Files go to the Downloads folder of Windows, or the one chosen in **Preferences
+→ General → Downloads** (#954); a second file of a name becomes "name (2)". With
+**Ask where to save each file** a dialog comes first. A chosen folder that is
+gone or cannot be written to is said, and the usual one is taken. Names that
+Windows reserves, and shortcuts that a folder would read by itself (`.lnk`,
+`.url`, `desktop.ini`), are saved under a name that does nothing.
+The first download says once where files go. A page's second download without a
+click or a key in between waits for "SITE wants to download multiple files", as
+on Linux (#436). Every file keeps Windows' mark of where it came from before it
+can be opened; from a private or Tor window the mark has no address.
+
 The **Downloads** button comes into the toolbar with the first download. A
 meter under its arrow, and on Summit's button in the taskbar, shows how much
 of the running downloads has come; it moves back and forth while a size is

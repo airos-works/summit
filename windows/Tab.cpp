@@ -232,13 +232,13 @@ void Tab::connect()
         from(info).fail(nullptr);
     };
     nav.navigationActionDidBecomeDownload = [](WKPageRef, WKNavigationActionRef, WKDownloadRef download, const void* info) {
-        const auto& window = from(info).window;
-        window.app.downloads->track(download, window.privateMode, window.tor);
+        auto& tab = from(info);
+        tab.window.app.downloads->track(download, tab.window.privateMode, tab.window.tor, nullptr, &tab);
     };
     nav.navigationResponseDidBecomeDownload = [](WKPageRef, WKNavigationResponseRef, WKDownloadRef download, const void* info) {
         auto& tab = from(info);
         if (tab.arrivedURL().empty()) tab.showNothing();
-        tab.window.app.downloads->track(download, tab.window.privateMode, tab.window.tor);
+        tab.window.app.downloads->track(download, tab.window.privateMode, tab.window.tor, nullptr, &tab);
     };
     nav.contextMenuDidCreateDownload = [](WKPageRef, WKDownloadRef download, const void* info) {
         const auto& window = from(info).window;

@@ -5,6 +5,8 @@
 #include "SystemProxy.h"
 #include "Browser.h"
 #include "Clearing.h"
+#include "Downloads.h"
+#include "FileDialogs.h"
 #include "LinkRules.h"
 #include "MainThread.h"
 #include "Mcp.h"
@@ -18,6 +20,7 @@
 #include "core/Commands.h"
 #include "core/ContentBlockerService.h"
 #include "core/EnergySaver.h"
+#include "core/DownloadPlace.h"
 #include "core/ExtensionPrivacy.h"
 #include "core/OwnRequest.h"
 #include "core/RequestRoute.h"
@@ -274,6 +277,42 @@ void linkRows(Application& app, std::vector<Row>& rows)
     rows.back().words = L"rewrite, redirect, replace site, old reddit, alternative front end";
 }
 
+Row downloadFolder(Application& app)
+{
+    const auto usual = downloadsFolder();
+    const auto& chosen = app.profile.downloadFolder;
+    std::string problem;
+    downloadsPlace(&problem);
+    auto detail = chosen.empty() ? usual.wstring() : wide(chosen);
+    if (!problem.empty()) detail += L" (it cannot be used now; files go to " + usual.wstring() + L")";
+    std::vector<Row::Button> buttons { { L"Choose…", [&app](int) {
+        std::vector<wchar_t> path(32768);
+        const auto now = downloadsPlace();
+        OPENFILENAMEW panel { sizeof(panel) };
+        panel.hwndOwner = owner();
+        panel.lpstrFile = path.data();
+        panel.nMaxFile = DWORD(path.size());
+        panel.lpstrInitialDir = now.c_str();
+        panel.lpstrTitle = L"Folder for downloads";
+        const auto folder = chooseFiles(panel, Choose::Folder, false);
+        if (folder.empty() || !Application::shared) return;
+        std::error_code ignored;
+        const auto usual = downloadsFolder();
+        if (fs::equivalent(folder.front(), usual, ignored)) app.profile.downloadFolder.clear();
+        else if (const auto problem = downloads::FolderProblem(folder.front()); !problem.empty())
+            MessageBoxW(owner(), (L"Files cannot be saved there: the folder " + wide(problem) + L".").c_str(), L"Summit", MB_OK | MB_ICONWARNING);
+        else app.profile.downloadFolder = utf8(folder.front().wstring());
+        app.schedule();
+        refreshPreferences();
+    } } };
+    if (!chosen.empty()) buttons.push_back({ L"Use Downloads", [&app](int) {
+        app.profile.downloadFolder.clear();
+        app.schedule();
+        refreshPreferences();
+    } });
+    return action("download-folder", L"Folder for downloads", detail, std::move(buttons));
+}
+
 PreferencePage general(Application& app)
 {
     auto& profile = app.profile;
@@ -314,6 +353,9 @@ PreferencePage general(Application& app)
         { { L"Choose default browser…", [](int) { ShellExecuteW(owner(), L"open", L"ms-settings:defaultapps", nullptr, nullptr, SW_SHOW); } } }));
     linkRows(app, rows);
     rows.push_back(toggle(app, "small-windows-above", L"Keep small windows above other windows", app.profile.smallWindowsAbove, L"For new ones. The pin in a small window’s bar does it for that window."));
+    rows.push_back(heading(L"Downloads"));
+    rows.push_back(downloadFolder(app));
+    rows.push_back(toggle(app, "ask-download-place", L"Ask where to save each file", profile.askDownloadPlace));
     rows.push_back(heading(L"Ask before"));
     rows.push_back(toggle(app, "ask-close-window", L"Closing a window with several tabs", profile.closeWarnings.window, L"Not for the last window when its tabs come back at the next start."));
     rows.push_back(toggle(app, "ask-close-group", L"Closing a tab group", profile.closeWarnings.group));

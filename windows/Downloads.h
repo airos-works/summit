@@ -13,6 +13,7 @@ extern "C" __declspec(dllimport) WKDownloadRef WKSummitStartDownload(WKContextRe
 struct ITaskbarList3;
 
 namespace summit::win {
+struct Tab;
 
 // The downloads of all windows, as the downloads panel (DownloadPanel.h)
 // lists them: the engine's as they go, and the finished ones of earlier runs
@@ -37,6 +38,8 @@ public:
         bool saving = false;
         // The last window of its kind closed: it leaves the list when it ends.
         bool leaves = false;
+        // Summit named it, so it never replaces a file.
+        bool ownName = false;
         double rate = 0; // bytes a second lately
         ULONGLONG sampled = 0;
         uint64_t sampledBytes = 0;
@@ -46,8 +49,10 @@ public:
     explicit DownloadList(Application&);
     ~DownloadList();
 
-    // A download of a page in this window (or one made again).
-    void track(WKDownloadRef, bool isPrivate, bool isTor, std::shared_ptr<SecureFile> = nullptr);
+    // A download of a page in this window (or one made again). from: the page
+    // began it; a second one without a click or key in between waits for the
+    // question about multiple files (#436).
+    void track(WKDownloadRef, bool isPrivate, bool isTor, std::shared_ptr<SecureFile> = nullptr, Tab* from = nullptr);
     // A file nobody has asked for yet, not of a Tor window (startSecure).
     bool start(const std::string& url, bool isPrivate);
     // A file of a Tor window, over https first (#343).
@@ -87,6 +92,7 @@ private:
     struct Client;
     struct Check;
     Item* find(WKDownloadRef) const;
+    fs::path freePlace(const fs::path& folder, const std::wstring& name, const Item* own) const;
     WKStringRef destination(WKDownloadRef, WKURLResponseRef, WKStringRef suggested); // where it is written
     void started(Item&);
     void fail(Item&, const std::string& error);
@@ -111,7 +117,13 @@ private:
         bool isPrivate = false, isTor = false;
         std::shared_ptr<SecureFile> secure;
         Owned<WKDownloadRef> handle; // of one that no page holds
+        std::string site; // a page's second download by itself: its site
+        HWND owner = nullptr;
     };
+    bool mayFollow(WKDownloadRef); // asks
+    // Until Summit ends; private and Tor windows' sites apart.
+    std::map<std::string, bool> fSites;
+    std::map<std::string, std::vector<std::string>> fHeld; // while the question shows
     std::map<WKDownloadRef, Asking> fAsking;
     uint64_t fNext = 1;
     std::unique_ptr<Check> fCheck;
@@ -122,7 +134,11 @@ private:
     ITaskbarList3* fTaskbar = nullptr;
 };
 
-std::filesystem::path downloadsFolder();
+std::filesystem::path downloadsFolder(); // Windows' own
+// The folder of Preferences (#954), or Windows' own when that one cannot be used: `problem` says so.
+std::filesystem::path downloadsPlace(std::string* problem = nullptr);
+// A name that Windows takes and that does nothing by itself in a folder.
+std::wstring safeFileName(std::wstring);
 // Puts a finished file in its place, with Windows' mark for files from the
 // internet (source: the address, or about:internet). Not on the main thread; COM is started there.
 bool saveFile(const std::filesystem::path& partial, const std::filesystem::path& target, const std::wstring& source, const std::stop_token&);

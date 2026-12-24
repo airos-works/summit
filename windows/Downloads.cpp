@@ -3,7 +3,10 @@
 #include "MainThread.h"
 #include "Menu.h"
 #include "SiteWarnings.h"
+#include "Preferences.h"
+#include "core/DownloadPlace.h"
 #include "core/LoadError.h"
+#include "core/PrivacyStats.h"
 #include "FileDialogs.h"
 #include <shellapi.h>
 #include <shlobj.h>
@@ -29,6 +32,43 @@ fs::path downloadsFolder()
     fs::path path = folder ? folder : L"";
     CoTaskMemFree(folder);
     return path;
+}
+
+fs::path downloadsPlace(std::string* problem)
+{
+    auto place = downloads::PlaceFor(Application::shared ? Application::shared->profile.downloadFolder : std::string(), downloadsFolder());
+    if (problem) *problem = std::move(place.problem);
+    return std::move(place.folder);
+}
+
+std::wstring safeFileName(std::wstring name)
+{
+    for (auto& c : name)
+        if (c < 32 || wcschr(L"\\/:*?\"<>|", c) || (c >= 0x202a && c <= 0x202e) || (c >= 0x2066 && c <= 0x2069)) c = L'_';
+    // Windows drops spaces and dots at the end; the name before the first dot
+    // must not be a device's.
+    const auto trim = [&name] { while (!name.empty() && (name.back() == L'.' || name.back() == L' ')) name.pop_back(); };
+    trim();
+    name.erase(0, name.find_first_not_of(L' ') == name.npos ? name.size() : name.find_first_not_of(L' '));
+    if (name.size() > 180) {
+        auto suffix = fs::path(name).extension().wstring();
+        if (suffix.size() > 20) suffix.clear();
+        name = name.substr(0, 180 - suffix.size()) + suffix;
+        trim();
+    }
+    if (name.empty()) return L"Download";
+    auto device = name.substr(0, name.find(L'.'));
+    while (!device.empty() && device.back() == L' ') device.pop_back();
+    for (const auto* reserved : { L"CON", L"PRN", L"AUX", L"NUL", L"CONIN$", L"CONOUT$" })
+        if (!_wcsicmp(device.c_str(), reserved)) return L"_" + name;
+    if (device.size() == 4 && (!_wcsnicmp(device.c_str(), L"COM", 3) || !_wcsnicmp(device.c_str(), L"LPT", 3))
+        && (iswdigit(device[3]) || device[3] == 0xb9 || device[3] == 0xb2 || device[3] == 0xb3)) return L"_" + name;
+    // Explorer reads these as soon as their folder is shown, and may contact a server they name.
+    const auto suffix = fs::path(name).extension().wstring();
+    for (const auto* read : { L".lnk", L".url", L".scf", L".local", L".library-ms", L".searchconnector-ms", L".search-ms", L".pif" })
+        if (!_wcsicmp(suffix.c_str(), read)) return name + L".download";
+    if (!_wcsicmp(name.c_str(), L"desktop.ini")) return name + L".download";
+    return name;
 }
 
 // Uses Windows Attachment Services before the finished file gets its name.
@@ -153,7 +193,7 @@ DownloadList::DownloadList(Application& app) : fApp(app), fFile(app.path.parent_
     std::ifstream in(fFile, std::ios::binary);
     std::stringstream text;
     if (in) text << in.rdbuf();
-    std::set<fs::path> folders { downloadsFolder() };
+    std::set<fs::path> folders { downloadsFolder(), downloads::PlaceFor(fApp.profile.downloadFolder, downloadsFolder()).folder };
     for (auto& record : DecodeDownloads(text.str())) {
         if (fItems.size() >= kKept) break;
         auto item = std::make_unique<Item>();
@@ -238,13 +278,23 @@ std::wstring DownloadList::statusText(const Item& item) const
     return wide(DownloadStatusText(status));
 }
 
-void DownloadList::track(WKDownloadRef download, bool isPrivate, bool isTor, std::shared_ptr<SecureFile> secure)
+void DownloadList::track(WKDownloadRef download, bool isPrivate, bool isTor, std::shared_ptr<SecureFile> secure, Tab* from)
 {
     if (!download) return;
     // One that a page or its menu began: it has gone out as it is (over http
     // only where the person let the site's page through), and keeps the rule.
     if (isTor && !secure) secure = std::make_shared<SecureFile>(urlString(adopt(WKURLRequestCopyURL(adopt(WKDownloadCopyRequest(download)).get())).get()), HttpsOnly::Window::Tor, true);
-    fAsking[download] = { isPrivate, isTor, std::move(secure) };
+    auto& asking = fAsking[download];
+    asking = { isPrivate, isTor, std::move(secure) };
+    if (from) {
+        const auto last = std::exchange(from->downloadInput, from->window.lastInput);
+        if (last == from->window.lastInput) {
+            auto site = RegistrableDomain(from->record.url);
+            if (site.empty()) site = AddressHost(from->record.url);
+            asking.site = std::move(site);
+            asking.owner = from->window.hwnd;
+        }
+    }
     WKDownloadClientV0 client {};
     client.willPerformHTTPRedirection = Client::redirect;
     client.decideDestinationWithResponse = Client::destination;
@@ -254,19 +304,69 @@ void DownloadList::track(WKDownloadRef download, bool isPrivate, bool isTor, std
     WKDownloadSetClient(download, &client.base);
 }
 
+bool DownloadList::mayFollow(WKDownloadRef key)
+{
+    const auto found = fAsking.find(key);
+    if (found == fAsking.end() || found->second.site.empty()) return true;
+    const auto asking = std::pair(found->second.isPrivate, found->second.isTor);
+    const auto site = found->second.site, about = (asking.second ? "tor " : asking.first ? "private " : "") + site;
+    if (const auto known = fSites.find(about); known != fSites.end()) {
+        if (!known->second) fAsking.erase(found);
+        return known->second;
+    }
+    if (const auto held = fHeld.find(about); held != fHeld.end()) {
+        const auto url = urlString(adopt(WKURLRequestCopyURL(adopt(WKDownloadCopyRequest(key)).get())).get());
+        if (held->second.size() < 20 && (url.starts_with("https://") || url.starts_with("http://"))) held->second.push_back(url);
+        fAsking.erase(found);
+        return false;
+    }
+    fHeld[about];
+    WKRetain(key);
+    const auto kept = adopt(key);
+    const auto owner = IsWindow(found->second.owner) ? found->second.owner : GetActiveWindow();
+    const bool allow = askQuestion(owner, wide(DisplayText(site, 100)) + L" wants to download multiple files",
+        L"The page started another download without you clicking or pressing a key. Allow this site to download multiple files until Summit is closed?",
+        L"Allow", nullptr, nullptr, nullptr, true);
+    if (!shared || fQuitting) return false;
+    fSites[about] = allow;
+    const auto held = fHeld.extract(about);
+    if (!allow) fAsking.erase(key);
+    else if (!held.empty() && ((!asking.first && !asking.second) || windowOpen(asking.second)))
+        for (const auto& url : held.mapped()) {
+            if (asking.second) startSecure(std::make_shared<SecureFile>(url, HttpsOnly::Window::Tor, true));
+            else start(url, asking.first);
+        }
+    return allow;
+}
+
+// Never over a file, nor over one that is on its way: "name (2).ext".
+fs::path DownloadList::freePlace(const fs::path& folder, const std::wstring& name, const Item* own) const
+{
+    const auto taken = [&](const fs::path& path) {
+        std::error_code ignored;
+        return fs::exists(fs::symlink_status(path, ignored))
+            || std::ranges::any_of(fItems, [&](const auto& item) { return item.get() != own && item->active() && !_wcsicmp(item->target().c_str(), path.c_str()); });
+    };
+    auto path = folder / name;
+    const auto stem = path.stem().wstring(), suffix = path.extension().wstring();
+    for (int number = 2; taken(path) && number < 10000; ++number) path = folder / (stem + L" (" + std::to_wstring(number) + L")" + suffix);
+    return path;
+}
+
 WKStringRef DownloadList::destination(WKDownloadRef key, WKURLResponseRef response, WKStringRef suggested)
 {
     if (fQuitting) return nullptr;
-    auto* item = find(key);
-    std::error_code ignored;
     // From an address that is known for malware or deception (#901).
     if (const auto source = urlString(adopt(WKURLResponseCopyURL(response)).get()); fApp.siteWarnings->Check(source) != safebrowsing::Threat::None) {
-        if (item) fail(*item, "Summit stopped it: the address is on a list of dangerous sites");
+        if (auto* item = find(key)) fail(*item, "Summit stopped it: the address is on a list of dangerous sites");
         fAsking.erase(key);
         for (auto& window : fApp.windows)
             if (GetActiveWindow() == window->hwnd) window->showToast(L"Summit stopped a download from a dangerous site.");
         return nullptr;
     }
+    if (!mayFollow(key)) return nullptr;
+    auto* item = find(key);
+    std::error_code ignored;
     // One made again goes where it would have gone, unless a file is there now.
     fs::path target = item ? item->target() : fs::path();
     // One that ended without https never had a place.
@@ -275,13 +375,15 @@ WKStringRef DownloadList::destination(WKDownloadRef key, WKURLResponseRef respon
         const auto asked = fAsking.extract(key);
         if (!item && asked.empty()) return nullptr;
         const auto id = item ? item->id : 0;
-        std::wstring name = placed ? target.filename().wstring() : string(suggested).substr(0, 200);
-        for (auto& c : name)
-            if (c < 32 || wcschr(L"\\/:*?\"<>|", c) || (c >= 0x202a && c <= 0x202e)
-                || (c >= 0x2066 && c <= 0x2069)) c = L'_';
-        if (name.empty() || name == L"." || name == L"..") name = L"Download";
+        std::wstring name = placed ? target.filename().wstring() : safeFileName(string(suggested));
+        std::string problem;
+        const auto folder = placed && fs::is_directory(target.parent_path(), ignored) ? target.parent_path() : downloadsPlace(&problem);
+        if (!problem.empty())
+            for (auto& window : fApp.windows)
+                if (!window->closing && GetActiveWindow() == window->hwnd) window->showToast(wide(problem).c_str());
+        const bool ask = fApp.profile.askDownloadPlace;
+        if (!ask) target = freePlace(folder, name, item);
         name.resize(32768);
-        const auto folder = placed ? target.parent_path() : downloadsFolder();
         OPENFILENAMEW panel { sizeof(panel) };
         panel.hwndOwner = GetActiveWindow();
         panel.lpstrInitialDir = folder.c_str();
@@ -293,7 +395,7 @@ WKStringRef DownloadList::destination(WKDownloadRef key, WKURLResponseRef respon
         WKRetain(key);
         const auto held = adopt(key);
         const bool ownLists = item ? item->isPrivate || item->isTor : asked.mapped().isPrivate || asked.mapped().isTor;
-        const auto chosen = chooseFiles(panel, Choose::Save, ownLists);
+        const auto chosen = ask ? chooseFiles(panel, Choose::Save, ownLists) : std::vector { target };
         if (!shared || fQuitting) return nullptr;
         item = id ? find(id) : nullptr;
         if (chosen.empty() || (id && !item)) {
@@ -319,6 +421,7 @@ WKStringRef DownloadList::destination(WKDownloadRef key, WKURLResponseRef respon
             while (fItems.size() > kKept && !fItems.back()->active()) fItems.pop_back();
             item->record.requestURL = urlString(adopt(WKURLRequestCopyURL(adopt(WKDownloadCopyRequest(key)).get())).get());
         }
+        item->ownName = !ask;
     }
     item->record.url = urlString(adopt(WKURLResponseCopyURL(response)).get());
     item->record.path = utf8(target.wstring());
@@ -335,6 +438,21 @@ WKStringRef DownloadList::destination(WKDownloadRef key, WKURLResponseRef respon
     return wkString(item->partial.wstring()).release();
 }
 
+namespace {
+// Once: a dialog asked for each file before #954.
+void sayPlace(Window& window, const fs::path& folder)
+{
+    constexpr const wchar_t* key = L"Software\\airOS\\Summit", *name = L"DownloadPlaceShown";
+    if (RegGetValueW(HKEY_CURRENT_USER, key, name, RRF_RT_REG_DWORD, nullptr, nullptr, nullptr) == ERROR_SUCCESS) return;
+    const DWORD shown = 1;
+    if (RegSetKeyValueW(HKEY_CURRENT_USER, key, name, REG_DWORD, &shown, sizeof(shown)) != ERROR_SUCCESS) return;
+    window.showToast(L"Downloads go straight to the folder “" + folder.filename().wstring() + L"”", L"Change…", [hwnd = window.hwnd] {
+        for (auto& window : Application::shared->windows)
+            if (window->hwnd == hwnd) return showPreferences({}, "download-folder");
+    });
+}
+}
+
 void DownloadList::started(Item& item)
 {
     item.record.started = int64_t(std::time(nullptr));
@@ -345,6 +463,7 @@ void DownloadList::started(Item& item)
     for (auto& window : fApp.windows)
         if (!window->closing && GetActiveWindow() == window->hwnd) {
             window->downloadStarted();
+            if (item.ownName && !window->privateMode) sayPlace(*window, item.target().parent_path());
             window->announce(L"Downloading " + wide(item.record.filename));
         }
 }
@@ -399,6 +518,12 @@ void DownloadList::check()
         return;
     }
     if (!fCheckTimer) fCheckTimer = SetTimer(nullptr, 0, 200, [](HWND, UINT, UINT_PTR, DWORD) { if (shared) shared->check(); });
+    // A file of this name may have come while it loaded: only a person's word replaces one.
+    if (std::error_code ignored; (*next)->ownName && fs::exists((*next)->target(), ignored)) {
+        const auto place = freePlace((*next)->target().parent_path(), (*next)->target().filename().wstring(), next->get());
+        (*next)->record.path = utf8(place.wstring());
+        (*next)->record.filename = utf8(place.filename().wstring());
+    }
     fCheck = std::make_unique<Check>();
     fCheck->id = (*next)->id;
     // The file keeps the address it came from, but not one of a private window.
@@ -514,7 +639,7 @@ void DownloadList::show(uint64_t id, HWND owner)
             if (shown) return;
         }
     }
-    auto folder = item && fs::exists(target.parent_path(), ignored) ? target.parent_path() : downloadsFolder();
+    auto folder = item && fs::exists(target.parent_path(), ignored) ? target.parent_path() : downloadsPlace();
     ShellExecuteW(owner, L"open", folder.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
 }
 

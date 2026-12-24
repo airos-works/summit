@@ -344,6 +344,7 @@ void Window::navigate(std::string url)
         MessageBoxW(hwnd, L"This Summit page is unavailable on Windows.", L"Summit", MB_ICONINFORMATION);
         return;
     }
+    if (tab()) tab()->downloadInput.reset(); // a typed address counts as input
     editing = false;
     siteShown = {};
     showSite();

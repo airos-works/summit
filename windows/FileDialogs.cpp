@@ -64,6 +64,7 @@ std::vector<fs::path> chooseWithDialog(const OPENFILENAMEW& panel, Choose what, 
     options |= save ? FOS_OVERWRITEPROMPT | FOS_NOREADONLYRETURN : FOS_FILEMUSTEXIST | (many ? FOS_ALLOWMULTISELECT : 0);
     if (FAILED(dialog->SetOptions(options))) return {};
     if (const auto list = filters(panel.lpstrFilter); !list.empty() && what != Choose::Folder) dialog->SetFileTypes(UINT(list.size()), list.data());
+    if (panel.lpstrTitle) dialog->SetTitle(panel.lpstrTitle);
     if (panel.lpstrDefExt) dialog->SetDefaultExtension(panel.lpstrDefExt);
     if (panel.lpstrFile && *panel.lpstrFile) dialog->SetFileName(panel.lpstrFile);
     ComPtr<IShellItem> folder;

@@ -183,6 +183,8 @@ struct Tab {
     unsigned visit = 0;
     // Reader view (Reader.cpp). readerShown: the page it was opened for.
     bool readerAvailable = false, readerActive = false, readerLoading = false;
+    // The window's lastInput at the page's last download (Downloads.cpp).
+    std::optional<ULONGLONG> downloadInput;
     std::string readerShown;
     void probeReader();
     void toggleReader();
