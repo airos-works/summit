@@ -260853,7 +260853,7 @@ index 561f000249ceb54e4629342d9943239b0e47e3b3..583eafe6cf083564687d81d21d6396b5
          return;
      }
 diff --git a/Source/WebKit/UIProcess/Launcher/glib/XDGDBusProxy.cpp b/Source/WebKit/UIProcess/Launcher/glib/XDGDBusProxy.cpp
-index 66434623ff39216c6fe217dde3162b22c6babeec..d36ebd6aac4e2f89faedd9439199b3528dccf2d3 100644
+index 66434623ff39216c6fe217dde3162b22c6babeec..f76c19572e5b41549229af009682c66f4cbc778f 100644
 --- a/Source/WebKit/UIProcess/Launcher/glib/XDGDBusProxy.cpp
 +++ b/Source/WebKit/UIProcess/Launcher/glib/XDGDBusProxy.cpp
 @@ -126,6 +126,36 @@ std::optional<UTF8CString> XDGDBusProxy::accessibilityProxy(const char* baseDire
@@ -260893,7 +260893,23 @@ index 66434623ff39216c6fe217dde3162b22c6babeec..d36ebd6aac4e2f89faedd9439199b352
  static void waitUntilSyncedOrDie(GSubprocess* subprocess, int syncFd)
  {
      GRefPtr<GMainContext> context = adoptGRef(g_main_context_new());
-@@ -193,7 +223,11 @@ void XDGDBusProxy::launch(const ProcessLaunchOptions& webProcessLaunchOptions)
+@@ -171,8 +201,15 @@ static void waitUntilSyncedOrDie(GSubprocess* subprocess, int syncFd)
+     }
+     g_main_context_pop_thread_default(context.get());
+ 
++#if USE(SUMMIT)
++    // Not the end of the browser with all its pages: where bubblewrap cannot make this sandbox, it cannot make that of
++    // the process the proxy is for either, which then fails to start. Where only the proxy fails, that process has no bus.
++    if (data.error)
++        g_warning("Failed to fully launch dbus-proxy: %s", data.error->message);
++#else
+     if (data.error)
+         g_error("Failed to fully launch dbus-proxy: %s", data.error->message);
++#endif
+ }
+ 
+ void XDGDBusProxy::launch(const ProcessLaunchOptions& webProcessLaunchOptions)
+@@ -193,7 +230,11 @@ void XDGDBusProxy::launch(const ProcessLaunchOptions& webProcessLaunchOptions)
      // sandboxed process's application ID, and will break if it's missing.
      int proxyFd = argumentsToFileDescriptor(proxyArgs, "dbus-proxy");
      Vector<UTF8CString> args = {
@@ -260905,7 +260921,7 @@ index 66434623ff39216c6fe217dde3162b22c6babeec..d36ebd6aac4e2f89faedd9439199b352
          makeUTF8CString(makeString("--args="_s, proxyFd)),
      };
      auto argv = args.map([](auto& arg) {
-@@ -227,6 +261,10 @@ void XDGDBusProxy::launch(const ProcessLaunchOptions& webProcessLaunchOptions)
+@@ -227,11 +268,22 @@ void XDGDBusProxy::launch(const ProcessLaunchOptions& webProcessLaunchOptions)
  #else
      UNUSED_PARAM(webProcessLaunchOptions);
  #endif
@@ -260916,6 +260932,18 @@ index 66434623ff39216c6fe217dde3162b22c6babeec..d36ebd6aac4e2f89faedd9439199b352
  
      GUniqueOutPtr<GError> error;
      GRefPtr<GSubprocess> subprocess = bubblewrapSpawn(launcher.get(), launchOptions, *this, argv, &error.outPtr());
++#if USE(SUMMIT)
++    if (!subprocess) {
++        g_warning("Failed to start dbus proxy: %s", error->message);
++        return;
++    }
++#else
+     if (!subprocess)
+         g_error("Failed to start dbus proxy: %s", error->message);
++#endif
+ 
+     waitUntilSyncedOrDie(subprocess.get(), syncFds[0]);
+ }
 diff --git a/Source/WebKit/UIProcess/Launcher/glib/XDGDBusProxy.h b/Source/WebKit/UIProcess/Launcher/glib/XDGDBusProxy.h
 index bdc5ff8f68bbcfe7a5715c20ba23b28bd6602ec7..c2cb80df0632c2a09cd2b42de2e8da0de3056ef0 100644
 --- a/Source/WebKit/UIProcess/Launcher/glib/XDGDBusProxy.h
