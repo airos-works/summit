@@ -150352,7 +150352,7 @@ index f6997e71c7e6b675d2e926e16af8bf55a6dce8e0..7250b50d8a5f6178f9b020453d5b1491
          if (offset < start)
              return false;
 diff --git a/Source/WebCore/rendering/RenderView.cpp b/Source/WebCore/rendering/RenderView.cpp
-index 44dd6a3b5158f4fc2355b53159c0f673b9338793..453f7637c4c5dbefbbed65f52748cf8b55a625d0 100644
+index 44dd6a3b5158f4fc2355b53159c0f673b9338793..c50ab78ab3eb50fa4bdacbac857ee33313c6e136 100644
 --- a/Source/WebCore/rendering/RenderView.cpp
 +++ b/Source/WebCore/rendering/RenderView.cpp
 @@ -48,6 +48,7 @@
@@ -150379,7 +150379,39 @@ index 44dd6a3b5158f4fc2355b53159c0f673b9338793..453f7637c4c5dbefbbed65f52748cf8b
  
      m_pageLogicalHeightChanged = false;
  
-@@ -381,8 +390,24 @@ bool RenderView::shouldRepaint(const LayoutRect& rect) const
+@@ -255,10 +264,21 @@ LayoutUnit RenderView::pageOrViewLogicalHeight() const
+     return viewLogicalHeight();
+ }
+ 
++// With a visual viewport, fixed boxes stand in the layout viewport. The visible part is smaller on a page zoomed with two
++// fingers: as the size of their containing block it put a box with bottom: 0 in the middle of the page (summit#871).
++static bool laysOutFixedBoxesRelativeToFrame(const LocalFrameView& frameView)
++{
++#if USE(SUMMIT) && OS(ANDROID)
++    if (frameView.renderView() && frameView.renderView()->settings().visualViewportEnabled())
++        return false;
++#endif
++    return frameView.fixedElementsLayoutRelativeToFrame();
++}
++
+ LayoutUnit RenderView::clientLogicalWidthForFixedPosition() const
+ {
+     Ref frameView = this->frameView();
+-    if (frameView->fixedElementsLayoutRelativeToFrame())
++    if (laysOutFixedBoxesRelativeToFrame(frameView))
+         return LayoutUnit((isHorizontalWritingMode() ? frameView->visibleWidth() : frameView->visibleHeight()) / protect(frameView->frame())->frameScaleFactor());
+ 
+ #if PLATFORM(IOS_FAMILY)
+@@ -275,7 +295,7 @@ LayoutUnit RenderView::clientLogicalWidthForFixedPosition() const
+ LayoutUnit RenderView::clientLogicalHeightForFixedPosition() const
+ {
+     Ref frameView = this->frameView();
+-    if (frameView->fixedElementsLayoutRelativeToFrame())
++    if (laysOutFixedBoxesRelativeToFrame(frameView))
+         return LayoutUnit((isHorizontalWritingMode() ? frameView->visibleHeight() : frameView->visibleWidth()) / protect(frameView->frame())->frameScaleFactor());
+ 
+ #if PLATFORM(IOS_FAMILY)
+@@ -381,8 +401,24 @@ bool RenderView::shouldRepaint(const LayoutRect& rect) const
      return !m_documentState.printing && !rect.isEmpty();
  }
  
@@ -150404,7 +150436,7 @@ index 44dd6a3b5158f4fc2355b53159c0f673b9338793..453f7637c4c5dbefbbed65f52748cf8b
      // The contents background could come from the root (document element) renderer.
      // If the root is not composited, repainting this RenderView should repaint it and
      // its background. But if it's composited, then the background doesn't get repainted
-@@ -465,7 +490,11 @@ void RenderView::repaintViewRectangle(const LayoutRect& repaintRect)
+@@ -465,7 +501,11 @@ void RenderView::repaintViewRectangle(const LayoutRect& repaintRect)
      frameView().addTrackedRepaintRect(snapRectToDevicePixels(repaintRect, m_documentState.deviceScaleFactor));
  
      if (m_accumulatedRepaintRegion)
@@ -197052,7 +197084,7 @@ index c31803950d4d66cc02796e2cd192d50bb31994e5..640849f11ec62305d51527982cce3b9f
  RefPtr<WebKit::WebExtension> webkitWebExtensionToImpl(WebKitWebExtension*);
  
 diff --git a/Source/WebKit/UIProcess/API/glib/WebKitWebView.cpp b/Source/WebKit/UIProcess/API/glib/WebKitWebView.cpp
-index 50cd6b7c4d09a91e325928b320296d9bc1f4fb1d..b51ea4793955fcc6c7262661bf3fc026dc3c59a7 100644
+index 50cd6b7c4d09a91e325928b320296d9bc1f4fb1d..6ea7d87cb8d41352bf5790d308fccfb68de56054 100644
 --- a/Source/WebKit/UIProcess/API/glib/WebKitWebView.cpp
 +++ b/Source/WebKit/UIProcess/API/glib/WebKitWebView.cpp
 @@ -71,9 +71,26 @@
@@ -197446,7 +197478,7 @@ index 50cd6b7c4d09a91e325928b320296d9bc1f4fb1d..b51ea4793955fcc6c7262661bf3fc026
  
      GRefPtr<WebKitHitTestResult> hitTestResult = adoptGRef(webkitHitTestResultCreate(hitTestResultData));
      gboolean returnValue;
-@@ -3785,6 +3958,154 @@ void webkit_web_view_load_request(WebKitWebView* webView, WebKitURIRequest* requ
+@@ -3785,6 +3958,164 @@ void webkit_web_view_load_request(WebKitWebView* webView, WebKitURIRequest* requ
      getPage(webView).loadRequest(WTF::move(resourceRequest));
  }
  
@@ -197539,6 +197571,16 @@ index 50cd6b7c4d09a91e325928b320296d9bc1f4fb1d..b51ea4793955fcc6c7262661bf3fc026
 +    getPage(webView).setObscuredContentInsets({ 0, 0, static_cast<float>(std::max(0.0, bottom)), 0 });
 +}
 +
++// The uncovered part of the view while the toolbars are shown, also when they are hidden now: the size for svh and svw
++// (summit#785).
++extern "C" WEBKIT_API void webkit_summit_web_view_set_small_viewport(WebKitWebView*, double width, double height);
++
++void webkit_summit_web_view_set_small_viewport(WebKitWebView* webView, double width, double height)
++{
++    g_return_if_fail(WEBKIT_IS_WEB_VIEW(webView));
++    getPage(webView).setMinimumUnobscuredSize({ static_cast<float>(std::max(0.0, width)), static_cast<float>(std::max(0.0, height)) });
++}
++
 +#if USE(ATSPI)
 +// Android's screen readers (wpeview's AccessibilityNodeProvider, summit#315):
 +// the page's accessibility tree as air/OS's screen reader gets it
@@ -197601,7 +197643,7 @@ index 50cd6b7c4d09a91e325928b320296d9bc1f4fb1d..b51ea4793955fcc6c7262661bf3fc026
  /**
   * webkit_web_view_get_page_id:
   * @web_view: a #WebKitWebView
-@@ -6327,3 +6648,222 @@ void webkitWebViewLoadServiceWorker(WebKitWebView* webView, const URL& url, bool
+@@ -6327,3 +6658,222 @@ void webkitWebViewLoadServiceWorker(WebKitWebView* webView, const URL& url, bool
          completionHandler(success);
      });
  }
@@ -343322,7 +343364,7 @@ index b7411c6e56ce7f9eddc0fc4fdd7b22d4729a38c1..305dd0ef4ce337311208fb23fb812c06
  
  bool WebCookieJar::isEligibleForCache(WebFrame& frame, const URL& firstPartyForCookies, const URL& resourceURL) const
 diff --git a/Source/WebKit/WebProcess/WebPage/WebPage.cpp b/Source/WebKit/WebProcess/WebPage/WebPage.cpp
-index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..bd97006cffb88493455a4705c7ed371fdc96f93a 100644
+index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..907879f0e9f2cb94c5266333f06f37a9a1d94238 100644
 --- a/Source/WebKit/WebProcess/WebPage/WebPage.cpp
 +++ b/Source/WebKit/WebProcess/WebPage/WebPage.cpp
 @@ -27,6 +27,9 @@
@@ -343655,11 +343697,31 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..bd97006cffb88493455a4705c7ed371f
  
      send(Messages::WebPageProxy::UseFixedLayoutDidChange(fixed));
  }
-@@ -3738,7 +3914,14 @@ void WebPage::viewportPropertiesDidChange(const ViewportArguments& viewportArgum
+@@ -3679,6 +3855,18 @@ void WebPage::updateSizeForCSSSmallViewportUnits()
+         return;
+ 
+     auto minimumUnobscuredSize = m_minimumUnobscuredSize;
++#if USE(SUMMIT) && OS(ANDROID)
++    // The view while the toolbars are shown, in its own pixels (webkit_summit_web_view_set_small_viewport). A page wider
++    // than the screen has a layout size in other pixels, so the height is a share of it, as for dvh (summit#785).
++    if (mainFrameView->useFixedLayout() && !m_viewSize.isEmpty()) {
++        FloatSize layoutSize { mainFrameView->fixedLayoutSize() };
++        if (minimumUnobscuredSize.isEmpty() || minimumUnobscuredSize.height() >= m_viewSize.height())
++            mainFrameView->clearSizeOverrideForCSSSmallViewportUnits();
++        else
++            mainFrameView->setSizeForCSSSmallViewportUnits({ layoutSize.width(), layoutSize.height() * minimumUnobscuredSize.height() / m_viewSize.height() });
++        return;
++    }
++#endif
+ #if ENABLE(META_VIEWPORT)
+     if (minimumUnobscuredSize.isEmpty())
+         minimumUnobscuredSize = m_viewportConfiguration.viewLayoutSize();
+@@ -3738,7 +3926,15 @@ void WebPage::viewportPropertiesDidChange(const ViewportArguments& viewportArgum
          int minimumLayoutFallbackWidth = std::max<int>(settings.layoutFallbackWidth(), m_viewSize.width());
          ViewportAttributes attr = computeViewportAttributes(viewportArguments, minimumLayoutFallbackWidth, deviceWidth, deviceHeight, 1, m_viewSize);
          setFixedLayoutSize(roundedIntSize(attr.layoutSize));
 +#if OS(ANDROID) && USE(SUMMIT)
++        updateSizeForCSSSmallViewportUnits();
 +        // With the page's scale, as pinch zoom, rather than the view's, which
 +        // would lower devicePixelRatio (and with it the images srcset picks
 +        // and canvases' resolution), as Chrome and Safari do not.
@@ -343670,7 +343732,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..bd97006cffb88493455a4705c7ed371f
      }
  #else
      UNUSED_PARAM(viewportArguments);
-@@ -3749,9 +3932,20 @@ void WebPage::viewportPropertiesDidChange(const ViewportArguments& viewportArgum
+@@ -3749,9 +3945,20 @@ void WebPage::viewportPropertiesDidChange(const ViewportArguments& viewportArgum
  
  FloatSize WebPage::screenSizeForFingerprintingProtections(const LocalFrame& frame, FloatSize defaultSize) const
  {
@@ -343691,7 +343753,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..bd97006cffb88493455a4705c7ed371f
  
      // The view size including scrollbars, not the zoomed unobscuredContentRectIncludingScrollbars(), since
      // letting the zoom through would leak the value we're hiding here.
-@@ -4265,9 +4459,23 @@ void WebPage::pageDidScroll()
+@@ -4265,9 +4472,23 @@ void WebPage::pageDidScroll()
  
  void WebPage::pageStoppedScrolling()
  {
@@ -343715,7 +343777,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..bd97006cffb88493455a4705c7ed371f
  }
  
  void WebPage::setHasActiveAnimatedScrolls(bool hasActiveAnimatedScrolls)
-@@ -4335,6 +4543,18 @@ void WebPage::unfreezeLayerTree(LayerTreeFreezeReason reason)
+@@ -4335,6 +4556,18 @@ void WebPage::unfreezeLayerTree(LayerTreeFreezeReason reason)
      m_layerTreeFreezeReasons.remove(reason);
      WEBPAGE_RELEASE_LOG_FORWARDABLE(ProcessSuspension, WebPageUnfreezeLayerTree, static_cast<unsigned>(reason), m_layerTreeFreezeReasons.toRaw(), oldReasons);
      updateDrawingAreaLayerTreeFreezeState();
@@ -343734,7 +343796,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..bd97006cffb88493455a4705c7ed371f
  }
  
  void WebPage::updateDrawingAreaLayerTreeFreezeState()
-@@ -4622,11 +4842,11 @@ void WebPage::mouseEvent(FrameIdentifier frameID, Ref<WebMouseEvent>&& mouseEven
+@@ -4622,11 +4855,11 @@ void WebPage::mouseEvent(FrameIdentifier frameID, Ref<WebMouseEvent>&& mouseEven
  #endif
  }
  
@@ -343748,7 +343810,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..bd97006cffb88493455a4705c7ed371f
  }
  
  void WebPage::setLastKnownMousePosition(WebCore::FrameIdentifier frameID, const DoublePoint& eventPoint, const DoublePoint& globalPoint, std::optional<WebCore::LastKnownMousePositionSource>&& source)
-@@ -4767,6 +4987,18 @@ std::pair<HandleUserInputEventResult, OptionSet<EventHandling>> WebPage::wheelEv
+@@ -4767,6 +5000,18 @@ std::pair<HandleUserInputEventResult, OptionSet<EventHandling>> WebPage::wheelEv
      return { result, handling };
  }
  
@@ -343767,7 +343829,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..bd97006cffb88493455a4705c7ed371f
  #if PLATFORM(IOS_FAMILY)
  void WebPage::dispatchWheelEventWithoutScrolling(FrameIdentifier frameID, Ref<WebWheelEvent>&& wheelEventRef, CompletionHandler<void(bool, std::optional<RemoteUserInputEventData>)>&& completionHandler)
  {
-@@ -4787,6 +5019,42 @@ void WebPage::dispatchWheelEventWithoutScrolling(FrameIdentifier frameID, Ref<We
+@@ -4787,6 +5032,42 @@ void WebPage::dispatchWheelEventWithoutScrolling(FrameIdentifier frameID, Ref<We
  
  void WebPage::keyEvent(FrameIdentifier frameID, Ref<WebKeyboardEvent>&& keyboardEventRefMoveIn, CompletionHandler<void(bool)>&& completionHandler)
  {
@@ -343810,7 +343872,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..bd97006cffb88493455a4705c7ed371f
      const Ref keyboardEvent = WTF::move(keyboardEventRefMoveIn);
      SetForScope userIsInteractingChange { m_userIsInteracting, true };
  
-@@ -5004,14 +5272,44 @@ void WebPage::touchEvent(Ref<WebTouchEvent>&& touchEventRef, CompletionHandler<v
+@@ -5004,14 +5285,44 @@ void WebPage::touchEvent(Ref<WebTouchEvent>&& touchEventRef, CompletionHandler<v
  #endif
  
  #if ENABLE(COORDINATED_TOUCH_EVENTS)
@@ -343860,7 +343922,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..bd97006cffb88493455a4705c7ed371f
  #endif
  
  void WebPage::cancelPointer(WebCore::PointerID pointerId, const WebCore::IntPoint& documentPoint)
-@@ -5148,6 +5446,9 @@ void WebPage::connectInspector(Inspector::FrontendChannel::ConnectionType connec
+@@ -5148,6 +5459,9 @@ void WebPage::connectInspector(Inspector::FrontendChannel::ConnectionType connec
  void WebPage::disconnectInspector()
  {
      ensureInspectorTarget()->disconnect();
@@ -343870,7 +343932,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..bd97006cffb88493455a4705c7ed371f
  }
  
  void WebPage::sendMessageToTargetBackend(const String& message)
-@@ -5353,6 +5654,11 @@ void WebPage::setActivityState(OptionSet<ActivityState> activityState, ActivityS
+@@ -5353,6 +5667,11 @@ void WebPage::setActivityState(OptionSet<ActivityState> activityState, ActivityS
  
      ASSERT_WITH_MESSAGE(m_page, "setActivityState called on %" PRIu64 " but WebCore page was null", identifier().toUInt64());
      if (RefPtr page = m_page) {
@@ -343882,7 +343944,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..bd97006cffb88493455a4705c7ed371f
          SetForScope currentlyChangingActivityState { m_lastActivityStateChanges, changed };
          page->setActivityState(activityState);
      }
-@@ -5465,7 +5771,17 @@ void WebPage::setUserAgent(String&& userAgent)
+@@ -5465,7 +5784,17 @@ void WebPage::setUserAgent(String&& userAgent)
  
  void WebPage::setHasCustomUserAgent(bool hasCustomUserAgent)
  {
@@ -343900,7 +343962,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..bd97006cffb88493455a4705c7ed371f
  }
  
  void WebPage::suspendActiveDOMObjectsAndAnimations()
-@@ -5478,6 +5794,21 @@ void WebPage::resumeActiveDOMObjectsAndAnimations()
+@@ -5478,6 +5807,21 @@ void WebPage::resumeActiveDOMObjectsAndAnimations()
      protect(corePage())->resumeActiveDOMObjectsAndAnimations();
  }
  
@@ -343922,7 +343984,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..bd97006cffb88493455a4705c7ed371f
  void WebPage::suspend(CompletionHandler<void(bool)>&& completionHandler)
  {
      RefPtr page = m_page;
-@@ -5575,6 +5906,11 @@ void WebPage::runJavaScript(WebFrame* frame, RunJavaScriptParameters&& parameter
+@@ -5575,6 +5919,11 @@ void WebPage::runJavaScript(WebFrame* frame, RunJavaScriptParameters&& parameter
          completionHandler(makeUnexpected(ExceptionDetails { "Unable to execute JavaScript: Target frame could not be found in the page"_s, 0, 0, ExceptionDetails::Type::InvalidTargetFrame }));
          return;
      }
@@ -343934,7 +343996,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..bd97006cffb88493455a4705c7ed371f
  
      RefPtr world = m_userContentController->worldForIdentifier(worldIdentifier);
      if (!world) {
-@@ -5886,6 +6222,17 @@ void WebPage::adjustSettingsForLockdownMode(Settings& settings, const WebPrefere
+@@ -5886,6 +6235,17 @@ void WebPage::adjustSettingsForLockdownMode(Settings& settings, const WebPrefere
      settings.disableUnstableFeaturesForModernWebKit();
      Settings::disableGlobalUnstableFeaturesForModernWebKit();
      settings.disableFeaturesForLockdownMode();
@@ -343952,7 +344014,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..bd97006cffb88493455a4705c7ed371f
  
      // Though these settings are still unstable, the web process must stay in sync with the UI process to avoid state mismatches.
      if (originalSiteIsolationEnabled)
-@@ -5893,7 +6240,9 @@ void WebPage::adjustSettingsForLockdownMode(Settings& settings, const WebPrefere
+@@ -5893,7 +6253,9 @@ void WebPage::adjustSettingsForLockdownMode(Settings& settings, const WebPrefere
      if (originalUseUIProcessForBackForwardItemLoading)
          settings.setUseUIProcessForBackForwardItemLoading(true);
  
@@ -343963,7 +344025,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..bd97006cffb88493455a4705c7ed371f
      if (settings.downloadableBinaryFontTrustedTypes() != DownloadableBinaryFontTrustedTypes::None) {
          auto downloadableBinaryFontTrustedTypes = DownloadableBinaryFontTrustedTypes::Restricted;
  #if HAVE(CTFONTMANAGER_CREATEMEMORYSAFEFONTDESCRIPTORFROMDATA)
-@@ -5922,7 +6271,7 @@ void WebPage::updateSettings(const WebPreferencesStore& store, Settings& setting
+@@ -5922,7 +6284,7 @@ void WebPage::updateSettings(const WebPreferencesStore& store, Settings& setting
  {
      updateSettingsGenerated(store, settings);
  
@@ -343972,7 +344034,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..bd97006cffb88493455a4705c7ed371f
      if (!settings.acceleratedCompositingEnabled()) {
          RELEASE_LOG(Layers, "updateSettings: acceleratedCompositingEnabled setting was false. WebKit cannot function in this mode; changing setting to true");
          settings.setAcceleratedCompositingEnabled(true);
-@@ -6160,15 +6509,25 @@ void WebPage::didUpdateRendering(OptionSet<DidUpdateRenderingFlags> flags)
+@@ -6160,15 +6522,25 @@ void WebPage::didUpdateRendering(OptionSet<DidUpdateRenderingFlags> flags)
  #endif
      }
  
@@ -344002,7 +344064,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..bd97006cffb88493455a4705c7ed371f
  }
  
  bool WebPage::shouldTriggerRenderingUpdate(unsigned rescheduledRenderingUpdateCount) const
-@@ -6530,14 +6889,16 @@ NotificationPermissionRequestManager* WebPage::notificationPermissionRequestMana
+@@ -6530,14 +6902,16 @@ NotificationPermissionRequestManager* WebPage::notificationPermissionRequestMana
  #if ENABLE(DRAG_SUPPORT)
  
  #if PLATFORM(GTK) || PLATFORM(WPE)
@@ -344022,7 +344084,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..bd97006cffb88493455a4705c7ed371f
  
      DragData dragData(&selectionData, clientPosition, globalPosition, draggingSourceOperationMask, flags, anyDragDestinationAction(), m_identifier);
      switch (action) {
-@@ -6554,7 +6915,9 @@ void WebPage::performDragControllerAction(DragControllerAction action, const Int
+@@ -6554,7 +6928,9 @@ void WebPage::performDragControllerAction(DragControllerAction action, const Int
          return completionHandler(std::nullopt, DragHandlingMethod::None, false, 0, { }, { }, std::nullopt);
  
      case DragControllerAction::PerformDragOperation: {
@@ -344033,7 +344095,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..bd97006cffb88493455a4705c7ed371f
          return completionHandler(std::nullopt, DragHandlingMethod::None, false, 0, { }, { }, std::nullopt);
      }
      }
-@@ -7116,6 +7479,40 @@ void WebPage::didReceiveGeolocationPermissionDecision(GeolocationIdentifier geol
+@@ -7116,6 +7492,40 @@ void WebPage::didReceiveGeolocationPermissionDecision(GeolocationIdentifier geol
  
  #if ENABLE(MEDIA_STREAM)
  
@@ -344074,7 +344136,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..bd97006cffb88493455a4705c7ed371f
  void WebPage::userMediaAccessWasGranted(UserMediaRequestIdentifier userMediaID, WebCore::CaptureDevice&& audioDevice, WebCore::CaptureDevice&& videoDevice, WebCore::MediaDeviceHashSalts&& mediaDeviceIdentifierHashSalts, Vector<SandboxExtension::Handle>&& handles, CompletionHandler<void()>&& completionHandler)
  {
      SandboxExtension::consumePermanently(handles);
-@@ -7910,8 +8307,12 @@ void WebPage::paintRemoteFrameContents(FrameIdentifier frameID, const IntRect& r
+@@ -7910,8 +8320,12 @@ void WebPage::paintRemoteFrameContents(FrameIdentifier frameID, const IntRect& r
  {
  #if ENABLE(GPU_PROCESS)
      // Painting remote frames supported only for snapshot purposes.
@@ -344088,7 +344150,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..bd97006cffb88493455a4705c7ed371f
      // A frame can be painted more than once, as one straddling a page break is when printing. Each
      // placeholder draws the frame where it was painted, under the clip it was painted with, so the
      // frame records once, covering every part that was painted, at the largest scale it was painted at.
-@@ -8458,6 +8859,13 @@ void WebPage::didChangeOrMoveSelection(LocalFrame& frame)
+@@ -8458,6 +8872,13 @@ void WebPage::didChangeOrMoveSelection(LocalFrame& frame)
  {
      didChangeSelectionOrOverflowScrollPosition();
  
@@ -344102,7 +344164,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..bd97006cffb88493455a4705c7ed371f
      if (m_userIsInteracting && frame.selection().isRange())
          m_userInteractionsSincePageTransition.add(UserInteractionFlag::SelectedRange);
  
-@@ -9060,6 +9468,12 @@ static void setUseDynamicViewportUnitsAsDefaultIfNeeded(LocalFrame* frame)
+@@ -9060,6 +9481,12 @@ static void setUseDynamicViewportUnitsAsDefaultIfNeeded(LocalFrame* frame)
  
  void WebPage::didCommitLoad(WebFrame* frame)
  {
@@ -344115,7 +344177,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..bd97006cffb88493455a4705c7ed371f
  #if ENABLE(UI_SIDE_COMPOSITING)
      // Lets updateVisibleContentRects() throw away visible rect updates the UI process queued before this
      // navigation. With UI-side compositing off at runtime there are no transactions, but there are no visible
-@@ -9077,6 +9491,13 @@ void WebPage::didCommitLoad(WebFrame* frame)
+@@ -9077,6 +9504,13 @@ void WebPage::didCommitLoad(WebFrame* frame)
      dismissVolumetricScenesForDetachedElements();
  #endif
  
@@ -344129,7 +344191,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..bd97006cffb88493455a4705c7ed371f
      if (frame->isMainFrame())
          m_textManipulationIncludesSubframes = false;
      else if (m_textManipulationIncludesSubframes)
-@@ -9140,6 +9561,15 @@ void WebPage::didCommitLoad(WebFrame* frame)
+@@ -9140,6 +9574,15 @@ void WebPage::didCommitLoad(WebFrame* frame)
              scalePage(1, IntPoint());
      }
  
@@ -344145,7 +344207,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..bd97006cffb88493455a4705c7ed371f
      // This timer can race with loading and clobber the scroll position saved on the current history item.
      m_pageScrolledHysteresis.cancel();
  
-@@ -9408,7 +9838,7 @@ void WebPage::loadAndDecodeImage(WebCore::ResourceRequest&& request, std::option
+@@ -9408,7 +9851,7 @@ void WebPage::loadAndDecodeImage(WebCore::ResourceRequest&& request, std::option
      });
  }
  
@@ -344154,7 +344216,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..bd97006cffb88493455a4705c7ed371f
  void WebPage::flushPendingThemeColorChange()
  {
      if (!m_pendingThemeColorChange)
-@@ -9678,6 +10108,17 @@ void WebPage::didChangeScrollOffsetForFrame(LocalFrame& frame)
+@@ -9678,6 +10121,17 @@ void WebPage::didChangeScrollOffsetForFrame(LocalFrame& frame)
          return;
  
      updateMainFrameScrollOffsetPinning();
