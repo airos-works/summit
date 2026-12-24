@@ -2729,6 +2729,7 @@ private:
         } else if (!startupURL.empty() && fURLs.empty() && !fRestoreAfterUpdate) {
             summit::BrowserWindowOptions options;
             options.urls = {startupURL};
+            TakeLastPlace(options, saved);
             OpenWindow(options);
         } else if (saved.empty() || !restore) {
             summit::BrowserWindowOptions options;
@@ -2739,6 +2740,7 @@ private:
             // Only a link that opens in a window of its own, a small one say.
             elsewhere = options.urls.empty() && !routed.empty() && summit::PlaceOfLink(routed.front(), fURLSource, true)->profile.empty();
 #endif
+            TakeLastPlace(options, saved);
             if (!elsewhere) OpenWindow(options);
         } else {
             // Tabs come back without loading (#728), but not after an
@@ -7065,12 +7067,23 @@ private:
         } else {
             summit::BrowserWindowOptions options;
             options.urls = fURLs;
+            TakeLastPlace(options, sessions);
             OpenWindow(options);
         }
         if (fWindows.empty()) OpenWindow(summit::BrowserWindowOptions());
         fURLs.clear();
         fNewWindowRequested = false;
     }
+#endif
+    // A start that does not bring the last session back: its window has the
+    // place and size of the last one all the same (#916).
+    static void TakeLastPlace(summit::BrowserWindowOptions& options, const std::vector<summit::WindowSession>& saved)
+    {
+        if (saved.empty()) return;
+        std::copy(std::begin(saved.back().frame), std::end(saved.back().frame), options.session.frame);
+        options.session.maximized = saved.back().maximized;
+    }
+#if SUMMIT_MODERN_WEBKIT
     // As the quit starts, with windows open.
     void ProfilesQuit()
     {

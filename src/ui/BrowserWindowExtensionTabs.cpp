@@ -223,14 +223,20 @@ void BrowserWindow::Zoom(BPoint origin, float width, float height)
     const BRect before = Frame();
     BrowserWindowBase::Zoom(origin, width, height);
     const BRect after = Frame();
-    fMaximizedFrame = after.Width() * after.Height() > before.Width() * before.Height() ? after : BRect();
+    const bool larger = after.Width() * after.Height() > before.Width() * before.Height();
+    fMaximizedFrame = larger ? after : BRect();
+    fNormalFrame = larger ? before : BRect();
     ReportExtensionTabProperties();
 }
 
 bool BrowserWindow::IsMaximized() const
 {
-    if (IsMinimized() || fFullScreenTab || !fMaximizedFrame.IsValid()) return false;
-    const BRect frame = Frame();
+    return !IsMinimized() && !fFullScreenTab && FillsScreen(Frame());
+}
+
+bool BrowserWindow::FillsScreen(const BRect& frame) const
+{
+    if (!fMaximizedFrame.IsValid()) return false;
     return std::fabs(frame.left - fMaximizedFrame.left) < 2 && std::fabs(frame.top - fMaximizedFrame.top) < 2
         && std::fabs(frame.Width() - fMaximizedFrame.Width()) < 2 && std::fabs(frame.Height() - fMaximizedFrame.Height()) < 2;
 }

@@ -2386,6 +2386,10 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
         if (fTabs.empty()) CreateTab("summit:home");
     }
     RefreshBookmarks();
+#if SUMMIT_MODERN_WEBKIT
+    // Before it is shown: its pages are laid out once.
+    if (options.session.maximized && !options.frame.IsValid() && !fMobile && !fSmall && !fPopup) BWindow::Zoom();
+#endif
     // Saved again shortly after whatever changes it (ScheduleSessionSave).
     SaveSession();
     BMobileKit::PrepareWindow(this, [this](bool mobile) { SetMobileView(mobile); });
@@ -8166,7 +8170,9 @@ void BrowserWindow::SaveSession()
     session.sidebar = fSidebarExtension.empty() ? fRestoreSidebar : fSidebarExtension;
 #endif
 #if SUMMIT_MODERN_WEBKIT
-    const BRect frame = fMobile ? fDesktopFrame : fFullScreenTab ? fBeforeFullScreen : Frame();
+    BRect frame = fMobile ? fDesktopFrame : fFullScreenTab ? fBeforeFullScreen : Frame();
+    session.maximized = FillsScreen(frame);
+    if (session.maximized) frame = fNormalFrame;
 #else
     const BRect frame = fMobile ? fDesktopFrame : Frame();
 #endif

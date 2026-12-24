@@ -2133,6 +2133,9 @@ private:
     // The frame the zoom button (or windows.update({state: "maximized"}))
     // gave the window; invalid when it was zoomed back.
     BRect fMaximizedFrame;
+    // The frame before that, which the session keeps (#916).
+    BRect fNormalFrame;
+    bool FillsScreen(const BRect& frame) const;
     // Extensions: Firefox's titlePreface, the values they keep with the
     // window (JSON as Tab::sessionValues), the state they were last told,
     // a tab to open unloaded (tabs.create({discarded})) with its title, and

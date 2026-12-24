@@ -334,6 +334,12 @@ air/OS and Haiku, `src/ui/BrowserWindowTabCards.cpp` and `TabCards.h`.
   8 MB a window (the oldest go first), go with the history, and are never taken of private or Tor windows (the engine
   refuses as well) or off-the-record visits.
 
+## Where a window opens (#916)
+
+A saved window keeps its frame and whether it was maximized (`WindowSession::maximized`); the frame is its normal size
+then, also while a page is full screen. It opens maximized again and the zoom button leads back to the normal size. A start
+that does not bring the last session back takes the place and size of the last window from it.
+
 ## Tabs between windows, and drops (#733, #734)
 
 air/OS and Haiku, `src/ui/BrowserWindowTabMoves.cpp`.
