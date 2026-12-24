@@ -49566,7 +49566,7 @@ index 4f0457bab5765eba9fbbc7ff526d397bf945d21d..45c34f15d2fb3e4a893b9a257c3399da
      bool m_isTypeObserver { false };
      bool m_hasNavigationTiming { false };
 diff --git a/Source/WebCore/page/PointerCaptureController.cpp b/Source/WebCore/page/PointerCaptureController.cpp
-index b14585807934f0acc736baf1b12b346cc69375b9..4c32504829ff50451bfe12936724dc4317c84e03 100644
+index b14585807934f0acc736baf1b12b346cc69375b9..c7635a2695623b7fd85021a968eed3a29cabae1a 100644
 --- a/Source/WebCore/page/PointerCaptureController.cpp
 +++ b/Source/WebCore/page/PointerCaptureController.cpp
 @@ -32,6 +32,7 @@
@@ -49624,20 +49624,22 @@ index b14585807934f0acc736baf1b12b346cc69375b9..4c32504829ff50451bfe12936724dc43
  }
  
  void PointerCaptureController::reset()
-@@ -326,6 +334,12 @@ void PointerCaptureController::dispatchEventForTouchAtIndex(EventTarget& target,
+@@ -326,6 +334,14 @@ void PointerCaptureController::dispatchEventForTouchAtIndex(EventTarget& target,
  
      Ref capturingData = ensureCapturingDataForPointerEvent(pointerEvent);
  
 +#if USE(SUMMIT)
 +    // The same finger comes back with the same id. Without this, a touch after a cancelled one never got its pointercancel.
++    // Finished, as after a tap, and not Ready: pointerEventForMouseEvent() drops mouse events while a touch is Ready, and the
++    // right click of a long press can get here before the touch is cancelled. Its contextmenu would be lost.
 +    if (pointerEvent->type() == eventNames().pointerdownEvent && capturingData->state == CapturingData::State::Cancelled)
-+        capturingData->state = CapturingData::State::Ready;
++        capturingData->state = CapturingData::State::Finished;
 +#endif
 +
      // Check if the target changed, which would require dispatching boundary events.
      RefPtr<Element> previousTarget = capturingData->previousTarget;
      RefPtr<Element> currentTarget = downcast<Element>(&target);
-@@ -353,6 +367,11 @@ void PointerCaptureController::dispatchEventForTouchAtIndex(EventTarget& target,
+@@ -353,6 +369,11 @@ void PointerCaptureController::dispatchEventForTouchAtIndex(EventTarget& target,
          cancelPointer(pointerEvent->pointerId(), IntPoint(platformTouchEvent.touchLocationInRootViewAtIndex(index)), pointerEvent.ptr());
          return;
      }
@@ -49649,7 +49651,7 @@ index b14585807934f0acc736baf1b12b346cc69375b9..4c32504829ff50451bfe12936724dc43
  #endif
  
      dispatchEvent(pointerEvent, &target);
-@@ -531,6 +550,50 @@ void PointerCaptureController::clearUnmatchedMouseDown(PointerID pointerID)
+@@ -531,6 +552,50 @@ void PointerCaptureController::clearUnmatchedMouseDown(PointerID pointerID)
          capturingData->pointerIsPressed = false;
  }
  
@@ -49700,7 +49702,7 @@ index b14585807934f0acc736baf1b12b346cc69375b9..4c32504829ff50451bfe12936724dc43
  RefPtr<PointerEvent> PointerCaptureController::pointerEventForMouseEvent(const MouseEvent& mouseEvent, PointerID pointerId, const String& pointerType)
  {
      // If we already have known touches then we cannot dispatch a mouse event,
-@@ -548,14 +611,7 @@ RefPtr<PointerEvent> PointerCaptureController::pointerEventForMouseEvent(const M
+@@ -548,14 +613,7 @@ RefPtr<PointerEvent> PointerCaptureController::pointerEventForMouseEvent(const M
  
      auto newButton = mouseEvent.button();
      std::expected<MouseButton, MouseButtonState> previousMouseButton = capturingData ? capturingData->previousMouseButton : std::unexpected { MouseButtonState::PointerHasNotChanged };
@@ -49716,7 +49718,7 @@ index b14585807934f0acc736baf1b12b346cc69375b9..4c32504829ff50451bfe12936724dc43
  
      // https://w3c.github.io/pointerevents/#chorded-button-interactions
      // Some pointer devices, such as mouse or pen, support multiple buttons. In the Mouse Event model, each button
-@@ -771,28 +827,27 @@ void PointerCaptureController::processPendingPointerCapture(PointerID pointerId)
+@@ -771,28 +829,27 @@ void PointerCaptureController::processPendingPointerCapture(PointerID pointerId)
      // 1. If the pointer capture target override for this pointer is set and is not equal to the pending pointer capture target override,
      // then fire a pointer event named lostpointercapture at the pointer capture target override node.
      if (auto targetOverride = capturingData->targetOverride; targetOverride && targetOverride != pendingTargetOverride) {
