@@ -12,8 +12,11 @@
 #include <sys/xattr.h>
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <ctime>
 #include <fstream>
+#include <future>
 #include <sstream>
 #include <thread>
 
@@ -59,7 +62,10 @@ void Downloads::load(const std::filesystem::path& file)
     fFile = file;
     // What private downloads left when everything stopped at once (#788).
     // Not here: the folder may be large, or on a slow disk.
-    std::thread(PrivateDownload::RemoveLeftovers, std::filesystem::path(fBrowser.downloadDirectory())).detach();
+    std::thread([folders = std::vector { std::filesystem::path(fBrowser.downloadDirectory()), fBrowser.networkFolder() }] {
+        for (const auto& folder : folders)
+            PrivateDownload::RemoveLeftovers(folder);
+    }).detach();
     std::ifstream in(file, std::ios::binary);
     if (!in)
         return;
@@ -277,9 +283,11 @@ uint64_t Downloads::stopped(WebKitDownload* download, const std::string& why)
 std::string Downloads::destination(WebKitDownload* download, const std::filesystem::path& target, bool overwrite)
 {
     auto* item = itemFor(download);
-    if (!item || !item->isPrivate)
+    const bool direct = fBrowser.networkWrites(target);
+    if (!item || (!item->isPrivate && direct))
         return target.string();
-    item->held = PrivateDownload::Create(PrivateDownload::FolderFor(target, fBrowser.downloadDirectory()));
+    const auto folder = fBrowser.networkFolder();
+    item->held = PrivateDownload::Create(direct ? PrivateDownload::FolderFor(target, folder) : folder);
     if (!item->held)
         return target.string();
     item->overwrite = overwrite;
@@ -288,8 +296,81 @@ std::string Downloads::destination(WebKitDownload* download, const std::filesyst
     return item->held->file().string();
 }
 
+struct Downloads::Move {
+    uint64_t id = 0;
+    std::filesystem::path from, folder;
+    std::atomic<bool> stop { false };
+    std::unique_ptr<PrivateDownload> there;
+    std::string error;
+    std::promise<void> ending;
+    std::future<void> end = ending.get_future();
+};
+
+void Downloads::moveToDisk(Item& item)
+{
+    // On a thread: the file may be large and the disk slow.
+    auto move = std::make_shared<Move>();
+    move->id = item.id;
+    move->from = item.held->file();
+    move->folder = std::filesystem::path(item.record.path).parent_path();
+    item.move = move;
+    std::thread([move] {
+        move->there = PrivateDownload::Copy(move->from, move->folder, move->stop, move->error);
+        move->ending.set_value();
+        g_idle_add_once([](gpointer data) {
+            const std::unique_ptr<std::shared_ptr<Move>> move(static_cast<std::shared_ptr<Move>*>(data));
+            if (auto* item = Browser::shared().downloads().findItem((*move)->id); item && item->move == *move)
+                Browser::shared().downloads().moved(*item);
+        }, new std::shared_ptr<Move>(move));
+    }).detach();
+    notify();
+}
+
+void Downloads::moved(Item& item)
+{
+    if (!item.download)
+        return;
+    if (item.move->there)
+        item.held = std::move(item.move->there);
+    else if (item.cancelled)
+        item.record.state = State::Cancelled;
+    else {
+        item.record.state = State::Failed;
+        item.record.error = "The file could not be saved in " + item.move->folder.string() + ": " + item.move->error;
+    }
+    finish(item);
+}
+
+void Downloads::quit()
+{
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    for (size_t i = 0; i < fItems.size(); ++i) {
+        auto& item = *fItems[i];
+        if (!item.move || !item.download)
+            continue;
+        if (item.move->end.wait_until(until) != std::future_status::ready) {
+            item.move->stop = true;
+            // (A disk that answers no more does not keep Summit from ending.)
+            if (item.move->end.wait_for(std::chrono::seconds(2)) != std::future_status::ready)
+                continue;
+        }
+        if (!item.move->there && !item.cancelled && !item.isPrivate) {
+            // The file is complete: into the folder for downloads rather than lost.
+            item.record.path = (std::filesystem::path(fBrowser.downloadDirectory()) / item.record.filename).string();
+            item.overwrite = false;
+            finish(item);
+        } else
+            moved(item);
+    }
+}
+
 void Downloads::finish(Item& item)
 {
+    if (item.record.state == State::Active && item.held && !item.move
+        && PrivateDownload::FolderFor(item.record.path, item.held->file().parent_path()) != item.held->file().parent_path()) {
+        moveToDisk(item);
+        return;
+    }
     // "failed" comes before "finished" for a download that failed.
     if (item.record.state == State::Active) {
         item.record.state = State::Succeeded;
@@ -367,7 +448,10 @@ void Downloads::cancel(uint64_t id)
 {
     if (auto* item = findItem(id); item && item->download) {
         item->cancelled = true;
-        webkit_download_cancel(item->download);
+        if (item->move)
+            item->move->stop = true;
+        else
+            webkit_download_cancel(item->download);
     }
 }
 

@@ -2277,6 +2277,11 @@ std::string Browser::open(WPEDisplay* display)
         std::filesystem::path downloads = downloadDirectory();
         std::error_code ignored;
         std::filesystem::create_directories(downloads, ignored);
+        if (struct stat info; !stat(downloads.c_str(), &info)) {
+            fNetworkDownloads = downloads;
+            fNetworkDownloadsID = { info.st_dev, info.st_ino };
+        } else
+            fNetworkDownloads = fCacheDir / "downloads"; // networkFolder() makes it
         std::string paths = fDataDir.string() + ":" + fCacheDir.string() + ":" + downloads.string();
         g_setenv("SUMMIT_NETWORK_PROCESS_PATHS", paths.c_str(), TRUE);
         // It reads the compiled content rule lists there, and cannot change them.
@@ -2965,6 +2970,38 @@ void Browser::containersChanged(const std::string& event, uint32_t container)
     }
 }
 
+bool Browser::networkWrites(const std::filesystem::path& target) const
+{
+    if (fNetworkDownloads.empty())
+        return true;
+    // Another folder of the same name is not the one in the sandbox.
+    struct stat info;
+    if (stat(fNetworkDownloads.c_str(), &info) || fNetworkDownloadsID != std::pair<uint64_t, uint64_t>(info.st_dev, info.st_ino))
+        return false;
+    std::error_code error;
+    const auto folder = std::filesystem::canonical(target.parent_path(), error);
+    if (error)
+        return true; // no such folder: the download says so
+    const auto open = std::filesystem::canonical(fNetworkDownloads, error);
+    if (error || std::mismatch(open.begin(), open.end(), folder.begin(), folder.end()).first != open.end())
+        return false;
+    // Below it, but a disk of its own that may have been mounted since.
+    struct stat there;
+    return !stat(folder.c_str(), &there) && there.st_dev == info.st_dev;
+}
+
+std::filesystem::path Browser::networkFolder() const
+{
+    if (!fNetworkDownloads.empty() && networkWrites(fNetworkDownloads / "file"))
+        return fNetworkDownloads;
+    if (fNetworkDownloads.empty())
+        return downloadDirectory();
+    auto folder = fCacheDir / "downloads";
+    std::error_code ignored;
+    std::filesystem::create_directories(folder, ignored);
+    return folder;
+}
+
 std::string Browser::downloadDirectory() const
 {
     const char* dir = g_get_user_special_dir(G_USER_DIRECTORY_DOWNLOAD);
@@ -3629,6 +3666,8 @@ void Browser::quit()
         if (g_autoptr(GDBusConnection) bus = g_bus_get_sync(G_BUS_TYPE_SESSION, nullptr, nullptr))
             g_dbus_connection_flush_sync(bus, nullptr, nullptr);
     }
+    if (fDownloads)
+        fDownloads->quit();
     // A file on a slow drive: an export is not cut short.
     FinishFileWork(10000);
     fProtections->saveStatistics();

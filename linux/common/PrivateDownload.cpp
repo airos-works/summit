@@ -2,6 +2,7 @@
 // (PrivateDownload.h).
 #include "common/PrivateDownload.h"
 
+#include <atomic>
 #include <cerrno>
 #include <cstdint>
 #include <cstdio>
@@ -141,6 +142,55 @@ std::filesystem::path PrivateDownload::keep(const std::filesystem::path& target,
     }
     error = std::strerror(EEXIST);
     return {};
+}
+
+std::unique_ptr<PrivateDownload> PrivateDownload::Copy(const std::filesystem::path& from, const std::filesystem::path& folder,
+    const std::atomic<bool>& stop, std::string& error)
+{
+    // One of a Summit that ended while it copied there.
+    RemoveLeftovers(folder);
+    errno = 0;
+    auto copy = Create(folder);
+    if (!copy) {
+        error = std::strerror(errno ? errno : EACCES);
+        return nullptr;
+    }
+    const int source = open(from.c_str(), O_RDONLY | O_CLOEXEC);
+    const int target = source < 0 ? -1 : open(copy->file().c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+    int failed = target < 0 ? errno : 0;
+    struct stat info;
+    if (!failed && !fstat(source, &info))
+        (void)!fchmod(target, info.st_mode & 0777); // (a USB stick's file system may have no rights)
+    std::vector<char> part(1 << 20);
+    while (!failed && !stop) {
+        const auto size = read(source, part.data(), part.size());
+        if (size < 0 && errno == EINTR)
+            continue;
+        if (size <= 0) {
+            failed = size < 0 ? errno : 0;
+            break;
+        }
+        for (ssize_t done = 0; !failed && done < size;) {
+            const auto count = write(target, part.data() + done, static_cast<size_t>(size - done));
+            if (count > 0)
+                done += count;
+            else if (count < 0 && errno != EINTR)
+                failed = errno;
+        }
+    }
+    // The first copy goes only when this one is on the disk; a network folder
+    // says as late as this that it is full.
+    if (!failed && !stop && fsync(target) && errno != EINVAL && errno != ENOTSUP)
+        failed = errno;
+    if (target >= 0 && close(target) && !failed)
+        failed = errno;
+    if (source >= 0)
+        close(source);
+    if (!failed && !stop)
+        return copy;
+    if (failed)
+        error = std::strerror(failed);
+    return nullptr;
 }
 
 void PrivateDownload::RemoveLeftovers(const std::filesystem::path& folder)

@@ -21,6 +21,7 @@ class Browser;
 
 class Downloads {
 public:
+    struct Move;
     struct Item {
         uint64_t id = 0;
         summit::DownloadRecord record;
@@ -39,10 +40,13 @@ public:
         int64_t reported = 0;
         // The page it was downloaded from (normal windows; #436).
         std::string referrer;
-        // A private window's, while it runs: where its data is (#788), and
-        // whether it may replace the file it is saved as.
+        // Where its data is while it runs, and whether it may replace the
+        // file it is saved as: a private window's (#788), and one that goes
+        // to a folder the network process cannot write to.
         std::unique_ptr<PrivateDownload> held;
         bool overwrite = false;
+        // Complete, and on its way to another disk (or there).
+        std::shared_ptr<Move> move;
     };
 
     explicit Downloads(Browser&);
@@ -69,6 +73,9 @@ public:
     // How much has arrived, 0 to 1; -1 when the size is unknown.
     double fraction(const Item&) const;
     bool running() const;
+    // Before Summit ends: files on their way to another disk arrive, or stay
+    // in the folder for downloads when that takes too long.
+    void quit();
 
     void cancel(uint64_t id);
     // Starts a failed or cancelled download again.
@@ -86,6 +93,9 @@ private:
     Item* itemFor(WebKitDownload*);
     void finish(Item&);
     void watch(WebKitDownload*);
+    // Copies a complete file to the disk it goes to, then finishes it.
+    void moveToDisk(Item&);
+    void moved(Item&);
     // Tells extensions (chrome.downloads) of a normal window's download.
     void report(Item&, const char* event);
     void changedSoon();

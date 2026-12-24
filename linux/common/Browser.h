@@ -1632,6 +1632,11 @@ public:
     // beside the last session, not in place of it, and not again when one of
     // the session's tabs is on its site. False without a session.
     bool openLastSessionWith(const std::string& startPage);
+    // Whether the network process may write a file there: its sandbox lets it
+    // into the folder that was the one for downloads at the start.
+    bool networkWrites(const std::filesystem::path& target) const;
+    // A folder it can write to, for a file that is moved to its place after.
+    std::filesystem::path networkFolder() const;
     // As that, for a new window asked for while only private windows or web
     // apps' are open: not when this run had normal windows already (they were
     // closed on purpose and are in Recently Closed).
@@ -2507,6 +2512,10 @@ private:
     bool fSafeMode = false, fSafeModeTaken = false, fKeepSavedSession = false;
     // The saved session is this run's: its windows opened, or others were saved.
     bool fSessionTaken = false;
+    // The folder for downloads in the network process's sandbox, as it was
+    // at the start; empty without the sandbox.
+    std::filesystem::path fNetworkDownloads;
+    std::pair<uint64_t, uint64_t> fNetworkDownloadsID;
     // The windows' tabs changed (extensions learn of it soon).
     void tabsChanged();
     // The keys held with a click (Control, Shift, Alt and Meta of its

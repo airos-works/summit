@@ -3101,7 +3101,11 @@ Summit as the packages install it (`/opt/summit`) unless it is started with
 keeps them. Package tests: `summit --testing ...`.
 
 The network process may write only to the profile's data and cache folders and
-to the download folder. Any of them, or a folder above them, can be a symbolic
+to the folder that was the one for downloads when Summit started. A download
+that goes elsewhere (Save Linked File As…) is written there or, when that
+folder is gone, in the cache folder, and Summit itself moves it to its place
+when it is complete (`Downloads::destination`), on a thread when that is
+another disk (`Downloads::moveToDisk`). Any of those folders, or a folder above them, can be a symbolic
 link (#847): the sandbox gets the real folder, and the link leads to it there
 too. A link that leads nowhere, in a circle or to `/` is left out, which costs
 that folder and not the network process.

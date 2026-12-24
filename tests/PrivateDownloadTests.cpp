@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <sstream>
+#include <sys/resource.h>
 #include <sys/wait.h>
 #include <sys/xattr.h>
 #include <unistd.h>
@@ -86,6 +87,37 @@ int main()
     Check(PrivateDownload::FolderFor(other / "file", downloads) == downloads, "on the same disk: where the next start looks");
     Check(PrivateDownload::FolderFor("/proc/file", downloads) == "/proc", "on another disk: beside the file");
     Check(!PrivateDownload::Create(root / "missing"), "no folder, no download there");
+
+    // A complete file on its way to another disk (#985).
+    {
+        const fs::path stick = root / "Stick";
+        fs::create_directories(stick / ".summit-private-00000000000000aa"); // of one that ended
+        const std::string text(3 << 20, 'x');
+        Write(other / "whole", text);
+        std::atomic<bool> stop { false };
+        error.clear();
+        auto copy = PrivateDownload::Copy(other / "whole", stick, stop, error);
+        Check(copy && error.empty() && Read(copy->file()) == text, "the file is copied");
+        Check(Count(stick) == 1 && fs::exists(other / "whole"), "beside nothing left from before, and the first is still there");
+        Write(stick / "name.bin", "mine");
+        const auto kept = copy ? copy->keep(stick / "name.bin", false, error) : fs::path();
+        copy.reset();
+        Check(kept == stick / "name (2).bin" && Read(stick / "name.bin") == "mine" && Count(stick) == 2, "a file with its name stays");
+        stop = true;
+        Check(!PrivateDownload::Copy(other / "whole", stick, stop, error) && error.empty() && Count(stick) == 2, "stopped: no error, nothing left");
+        stop = false;
+        // As on a full disk.
+        signal(SIGXFSZ, SIG_IGN);
+        rlimit before { }, small { };
+        getrlimit(RLIMIT_FSIZE, &before);
+        small = { 1 << 20, before.rlim_max };
+        setrlimit(RLIMIT_FSIZE, &small);
+        Check(!PrivateDownload::Copy(other / "whole", stick, stop, error) && !error.empty() && Count(stick) == 2, "no room: an error, nothing left");
+        setrlimit(RLIMIT_FSIZE, &before);
+        error.clear();
+        Check(!PrivateDownload::Copy(other / "whole", root / "missing", stop, error) && !error.empty(), "no folder: an error");
+        fs::remove(other / "whole");
+    }
 
     // Another Summit that runs keeps its own; once it is killed they go.
     int ready[2];
