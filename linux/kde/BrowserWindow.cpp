@@ -5900,7 +5900,7 @@ bool BrowserWindow::authenticate(Tab& tab, WebKitAuthenticationRequest* request)
         g_signal_handler_disconnect(request, cancelledId);
         if (result == QDialog::Accepted) {
             if (remember && remember->isChecked())
-                summit::desktop::SaveSignIn(signIn, user->text().toStdString(), password->text().toStdString());
+                summit::desktop::SaveSignInWhenAccepted(request, signIn, user->text().toStdString(), password->text().toStdString());
             else if (remember && *saved)
                 summit::desktop::SaveSignIn(signIn, { }, { });
             Browser::shared().signIn(request, user->text().toStdString(), password->text().toStdString());

@@ -7,6 +7,7 @@
 #include "core/PaymentCards.h"
 #include "core/CloudSync.h"
 
+#include <wpe/webkit.h>
 #include <cstdint>
 #include <functional>
 #include <string>
@@ -31,6 +32,9 @@ void LookUpSignIn(const HttpSignIn&, std::function<void(const std::string& user,
 bool FindSignIn(const std::string& host, unsigned port, std::string& user, std::string& password);
 // Saves (or with an empty user, forgets) the sign-in, in the background.
 void SaveSignIn(const HttpSignIn&, const std::string& user, const std::string& password);
+// Once the page has come with it (#882): one that is refused, which brings
+// the question again, does not replace what was saved.
+void SaveSignInWhenAccepted(WebKitAuthenticationRequest*, const HttpSignIn&, const std::string& user, const std::string& password);
 
 // Sign-ins of web forms (Passwords.h), one keyring item per origin
 // ("https://example.com", with a port when it is not the scheme's): its

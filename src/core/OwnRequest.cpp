@@ -1,5 +1,6 @@
 #include "OwnRequest.h"
 #include "NetworkSettings.h"
+#include "ProxyTries.h"
 #include <algorithm>
 #include <cctype>
 #include <condition_variable>
@@ -18,6 +19,12 @@ std::mutex gLock;
 std::condition_variable gGiven;
 RequestWay gWay;
 std::function<void()> gRefused;
+ProxyTries gTries;
+
+std::string Account(const std::string& proxy, const std::string& user, const std::string& password)
+{
+    return proxy + '\n' + user + '\n' + password;
+}
 
 #if defined(SUMMIT_LINUX_DESKTOP)
 bool OnMainThread() { return gettid() == getpid(); }
@@ -28,8 +35,13 @@ bool OnMainThread() { return GetCurrentThreadId() == gMainThread; }
 #endif
 
 // Whether the proxy said no to a name and password that it was sent.
-bool ProxyRefused(CURL* curl, long status, bool proxied)
+bool ProxyRefused(CURL* curl, long status, bool proxied, bool signedIn)
 {
+    if (signedIn) {
+        long connect = 0;
+        curl_easy_getinfo(curl, CURLINFO_HTTP_CONNECTCODE, &connect);
+        return proxied && (connect == 407 || status == 407);
+    }
 #if LIBCURL_VERSION_NUM >= 0x080c00
     long connect = 0, sent = 0;
     curl_easy_getinfo(curl, CURLINFO_HTTP_CONNECTCODE, &connect);
@@ -76,6 +88,29 @@ void SetProxyRefused(std::function<void()> refused)
 {
     std::lock_guard lock(gLock);
     gRefused = std::move(refused);
+}
+
+void UseProxySignIn(CURL* curl, const std::string& proxy, const std::string& user, const std::string& password)
+{
+    auto account = Account(proxy, user, password);
+    if (!gTries.Enter(account)) return;
+    curl_easy_setopt(curl, CURLOPT_PROXYUSERNAME, user.c_str());
+    curl_easy_setopt(curl, CURLOPT_PROXYPASSWORD, password.c_str());
+    curl_easy_setopt(curl, CURLOPT_PROXYAUTH, static_cast<long>(CURLAUTH_ANY));
+    char* request = nullptr;
+    curl_easy_getinfo(curl, CURLINFO_PRIVATE, &request);
+    if (request) reinterpret_cast<OwnRequest*>(request)->fSignIn = std::move(account);
+    else gTries.Done(account, ProxyTries::Outcome::Unclear);
+}
+
+bool ProxySignInWorks(const std::string& proxy, const std::string& user, const std::string& password)
+{
+    return gTries.Works(Account(proxy, user, password));
+}
+
+void ForgetProxyTries()
+{
+    gTries.Forget();
 }
 
 OwnRequest::OwnRequest(std::string url)
@@ -179,6 +214,9 @@ size_t OwnRequest::Write(char* data, size_t size, size_t count, void* context)
 int OwnRequest::Connected(void* context, char* address, char*, int, int)
 {
     auto& request = *static_cast<OwnRequest*>(context);
+    // The proxy has opened the way to an https address: the others need not
+    // wait for the whole answer.
+    if (!request.fSignIn.empty() && request.fURL.starts_with("https:")) gTries.Done(request.fSignIn, ProxyTries::Outcome::Works);
     if (!request.fOnlyIf || request.fOnlyIf(request.fURL, request.fProxied || !address ? "" : address)) return CURL_PREREQFUNC_OK;
     return CURL_PREREQFUNC_ABORT;
 }
@@ -214,14 +252,27 @@ CURLcode OwnRequest::Perform()
         for (auto option : {CURLOPT_PROXYUSERNAME, CURLOPT_PROXYPASSWORD, CURLOPT_DOH_URL}) curl_easy_setopt(curl, option, nullptr);
         curl_easy_setopt(curl, CURLOPT_RESOLVE, nullptr);
         fProxied = false;
+        fSignIn.clear();
+        curl_easy_setopt(curl, CURLOPT_PRIVATE, this);
         // The settings of this moment: they can change during the redirects.
-        if (!(fWay ? fWay : OwnWay())(curl, fURL, fProxied)) return Fail(CURLE_COULDNT_RESOLVE_PROXY, "The proxy or DNS setting cannot be followed.");
+        if (!(fWay ? fWay : OwnWay())(curl, fURL, fProxied)) {
+            if (!fSignIn.empty()) gTries.Done(fSignIn, ProxyTries::Outcome::Unclear);
+            return Fail(CURLE_COULDNT_RESOLVE_PROXY, "The proxy or DNS setting cannot be followed.");
+        }
         curl_easy_setopt(curl, CURLOPT_URL, fURL.c_str());
         error[0] = 0;
         const CURLcode code = curl_easy_perform(curl);
         if (code != CURLE_OK) Fail(code, *error ? error : curl_easy_strerror(code));
         curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &fStatus);
-        if (ProxyRefused(curl, fStatus, fProxied)) {
+        const bool refusedSignIn = ProxyRefused(curl, fStatus, fProxied, !fSignIn.empty());
+        if (!fSignIn.empty()) {
+            // Open, the proxy took it, whatever the server beyond did.
+            long opened = 0;
+            curl_easy_getinfo(curl, CURLINFO_HTTP_CONNECTCODE, &opened);
+            gTries.Done(fSignIn, refusedSignIn ? ProxyTries::Outcome::Refused
+                : code == CURLE_OK || opened / 100 == 2 ? ProxyTries::Outcome::Works : ProxyTries::Outcome::Unclear);
+        }
+        if (refusedSignIn) {
             std::unique_lock lock(gLock);
             const auto refused = gRefused;
             lock.unlock();

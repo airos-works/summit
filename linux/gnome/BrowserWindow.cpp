@@ -5894,7 +5894,7 @@ bool BrowserWindow::authenticate(Tab& tab, WebKitAuthenticationRequest* request)
         auto* remember = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(dialog), "summit-remember"));
         auto* signIn = static_cast<summit::desktop::HttpSignIn*>(g_object_get_data(G_OBJECT(dialog), "summit-sign-in"));
         if (remember && gtk_check_button_get_active(GTK_CHECK_BUTTON(remember)))
-            summit::desktop::SaveSignIn(*signIn, gtk_editable_get_text(GTK_EDITABLE(user)), gtk_editable_get_text(GTK_EDITABLE(password)));
+            summit::desktop::SaveSignInWhenAccepted(request, *signIn, gtk_editable_get_text(GTK_EDITABLE(user)), gtk_editable_get_text(GTK_EDITABLE(password)));
         else if (remember && g_object_get_data(G_OBJECT(dialog), "summit-saved"))
             summit::desktop::SaveSignIn(*signIn, { }, { });
         Browser::shared().signIn(request, gtk_editable_get_text(GTK_EDITABLE(user)), gtk_editable_get_text(GTK_EDITABLE(password)));

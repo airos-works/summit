@@ -185,6 +185,17 @@ void SaveSignIn(const HttpSignIn& signIn, const std::string& user, const std::st
     }).detach();
 }
 
+void SaveSignInWhenAccepted(WebKitAuthenticationRequest* request, const HttpSignIn& signIn, const std::string& user, const std::string& password)
+{
+    struct Answer {
+        HttpSignIn signIn;
+        std::string user, password;
+    };
+    g_signal_connect_data(request, "authenticated", G_CALLBACK(+[](WebKitAuthenticationRequest*, WebKitCredential*, Answer* answer) {
+        SaveSignIn(answer->signIn, answer->user, answer->password);
+    }), new Answer { signIn, user, password }, [](gpointer data, GClosure*) { delete static_cast<Answer*>(data); }, G_CONNECT_DEFAULT);
+}
+
 } // namespace summit::desktop
 
 namespace summit::desktop {

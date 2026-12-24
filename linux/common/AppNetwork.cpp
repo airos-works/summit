@@ -328,9 +328,10 @@ bool RequestRoute::apply(CURL* curl, const std::string& url, bool& proxied, std:
         return false;
     proxied = !chosen->empty();
     if (const auto* known = signIn(*chosen)) {
-        curl_easy_setopt(curl, CURLOPT_PROXYUSERNAME, known->user.c_str());
-        curl_easy_setopt(curl, CURLOPT_PROXYPASSWORD, known->password.c_str());
-        curl_easy_setopt(curl, CURLOPT_PROXYAUTH, static_cast<long>(CURLAUTH_ANY));
+        std::string host;
+        unsigned port = 0;
+        ProxyPlace(*chosen, host, port);
+        summit::network::UseProxySignIn(curl, ProxySignInKey(host, port), known->user, known->password);
     }
     if (proxied || fDNS.mode == "system" || fDNS.url.empty())
         return true;

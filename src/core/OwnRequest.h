@@ -19,6 +19,13 @@ void SetOwnRequestWay(RequestWay);
 // request's thread: each request sends them once, but there are many requests,
 // and a proxy can lock an account. Give a way without them then.
 void SetProxyRefused(std::function<void()>);
+// For a way: gives the handle a name and password for its proxy, unless they
+// were refused. One request tries them while the others wait (ProxyTries.h).
+void UseProxySignIn(CURL*, const std::string& proxy, const std::string& user, const std::string& password);
+// Whether the proxy took them from a request already.
+bool ProxySignInWorks(const std::string& proxy, const std::string& user, const std::string& password);
+// The person has typed a name and password: refused ones may be tried again.
+void ForgetProxyTries();
 
 // A request that Summit itself makes: the only place that makes a libcurl
 // handle (tools/test_own_requests.py), so that none goes around the user's
@@ -59,6 +66,7 @@ public:
     const std::string& Error() const { return fError; }
 
 private:
+    friend void UseProxySignIn(CURL*, const std::string&, const std::string&, const std::string&);
     static size_t Write(char*, size_t, size_t, void*);
     static int Connected(void*, char*, char*, int, int);
     bool Allowed(const char* protocols) const;
@@ -75,5 +83,6 @@ private:
     std::chrono::milliseconds fLimit { 0 };
     long fStatus = 0;
     bool fProxied = false;
+    std::string fSignIn; // the account it sends to the proxy; empty for none
 };
 }

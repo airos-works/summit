@@ -2357,6 +2357,24 @@ std::string Browser::open(WPEDisplay* display)
             unsigned port = 0;
             if (ask && network.proxyUser.empty() && ProxyPlace(network.proxy, host, port))
                 FindSignIn(host, port, network.proxyUser, network.proxyPassword);
+            // The helper does not say whether the proxy took them: a request
+            // to the storage finds out, or waits for the one that does (#882).
+            if (!network.proxyUser.empty() && !hosts.empty() && ProxyPlace(network.proxy, host, port)) {
+                const auto key = ProxySignInKey(host, port);
+                if (!summit::network::ProxySignInWorks(key, network.proxyUser, network.proxyPassword)) {
+                    auto tried = route;
+                    tried.keep(key, { network.proxyUser, network.proxyPassword });
+                    const auto& storage = hosts.front();
+                    summit::network::OwnRequest probe("https://" + (storage.find(':') == storage.npos ? storage : "[" + storage + "]") + "/", tried.way());
+                    curl_easy_setopt(probe.Handle(), CURLOPT_CONNECT_ONLY, 1L);
+                    probe.TimeLimit(std::chrono::seconds(20));
+                    probe.Perform();
+                }
+                if (!summit::network::ProxySignInWorks(key, network.proxyUser, network.proxyPassword)) {
+                    network.proxyUser.clear();
+                    network.proxyPassword.clear();
+                }
+            }
             return network;
         });
         fSync = std::make_unique<sync::Service>(fConfigDir, helper, std::move(stores));
@@ -4632,9 +4650,16 @@ void Browser::signIn(WebKitAuthenticationRequest* request, const std::string& us
 {
     auto* session = static_cast<WebKitNetworkSession*>(g_object_get_data(G_OBJECT(request), kAskingSession));
     if (session && webkit_authentication_request_is_for_proxy(request)) {
-        KeepProxySignIn(session, webkit_authentication_request_get_host(request), webkit_authentication_request_get_port(request), { user, password });
-        if (session == fSession)
-            giveOwnRequestWay();
+        // Summit's own requests get it once the page has come with it: a wrong
+        // one goes out with one request only (#882).
+        g_signal_connect_data(request, "authenticated", G_CALLBACK(+[](WebKitAuthenticationRequest* request, WebKitCredential*, ProxySignIn* typed) {
+            auto* session = static_cast<WebKitNetworkSession*>(g_object_get_data(G_OBJECT(request), kAskingSession));
+            KeepProxySignIn(session, webkit_authentication_request_get_host(request), webkit_authentication_request_get_port(request), *typed);
+            summit::network::ForgetProxyTries();
+            auto& browser = Browser::shared();
+            if (session == browser.fSession)
+                browser.giveOwnRequestWay();
+        }), new ProxySignIn { user, password }, [](gpointer data, GClosure*) { delete static_cast<ProxySignIn*>(data); }, G_CONNECT_DEFAULT);
     }
     auto* credential = webkit_credential_new(user.c_str(), password.c_str(), WEBKIT_CREDENTIAL_PERSISTENCE_FOR_SESSION);
     webkit_authentication_request_authenticate(request, credential);
