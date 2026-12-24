@@ -18,6 +18,7 @@
 #include <deque>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -99,22 +100,24 @@ std::optional<int64_t> NextUnloadDue(const std::vector<Tab>&, int64_t now, int64
 // list of the page differs from what the page loaded with.
 extern const char* const kEditedFormScript;
 
-// Unloading by hand (#919): what would end with the tab's page. The menu names
-// it and asks before it unloads one tab; several at once (Unload Other Tabs, a
-// group's) leave such tabs awake and say how many. The automatic rules above
-// are not used for it, nor it by them.
-// Not a running download: it goes on without its page.
-enum class Loss { None, Capture, Sound, Form, Unknown };
-// Form: Tab::editedForm, asked of the page just now. Unknown is the front
-// end's, for a page that did not answer.
-Loss UnloadLoss(const Tab&);
-// The question for one tab: its title, its text and its button.
-std::string UnloadQuestion(std::string_view title);
-std::string UnloadWarning(Loss);
+// Unloading by hand (#919): everything that would end with the tab's page,
+// what cannot be made good first. The menu names it all and asks before it
+// unloads; several tabs at once (Unload Other Tabs, a group's) leave such tabs
+// awake and say how many. The automatic rules above are not used for it, nor
+// it by them. Not a running download: it goes on without its page.
+enum class Loss { Form, Unknown, Capture, Sound };
+using Losses = std::set<Loss>;
+// Form: Tab::editedForm, asked of the page just now, whatever else the tab
+// does. Unknown is the front end's, for a page that did not answer.
+Losses UnloadLosses(const Tab&);
+// The question for one or more tabs (with one entry for each, empty where
+// nothing is lost): its title, its text and its button.
+std::string UnloadQuestion(const std::vector<std::string>& titles);
+std::string UnloadWarning(const std::vector<Losses>& tabs);
 extern const char* const kUnloadAnyway;
 // The message after several: how many were unloaded, and why the others
 // stay awake (kept: one for each).
-std::string UnloadedText(size_t unloaded, const std::vector<Loss>& kept);
+std::string UnloadedText(size_t unloaded, const std::vector<Losses>& kept);
 
 // Busy background tabs (#640).
 class BusyMonitor {

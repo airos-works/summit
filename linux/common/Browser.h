@@ -1816,11 +1816,16 @@ public:
     // Lets go of the tab's page, keeping its history (it loads again when
     // shown). Not one that plays or captures, unless the person said so (anyway).
     void discard(Tab&, bool anyway = false);
-    // Unload Tab (#919): when something would end with the page (sound, a
-    // call, typed text), the window names it and asks first.
-    void unloadByUser(Tab&);
-    // Several at once: such tabs and those on screen stay, and the window
-    // says how many were unloaded and how many stay awake.
+    // Unload Tab (#919), in the tab menu, Task Manager and the notice about a
+    // busy tab: when something would end with a page (typed text, a call,
+    // sound), a window names it and asks once for all of tabs (ask: another
+    // than the first tab's, as WindowDelegate::confirm). done: how many were
+    // unloaded, not called after Cancel.
+    using AskUser = std::function<void(const std::string& title, const std::string& message, const std::string& accept,
+        std::function<void(bool)> answer)>;
+    void unloadByUser(const std::vector<uint64_t>& tabs, std::function<void(size_t unloaded)> done = { }, AskUser ask = { });
+    // Unload Other Tabs, a group's: such tabs and those on screen stay, and
+    // the window says how many were unloaded and how many stay awake.
     void unloadTabs(Window&, const std::vector<uint64_t>& tabs);
     // Pins or unpins the tab: pinned tabs come first in their window.
     void setPinned(Tab&, bool pinned, std::optional<std::string> restoredTarget = {});
@@ -2599,7 +2604,10 @@ private:
     void editedFormAnswer(uint64_t tab, WebKitWebView*, std::optional<bool> edited, int64_t idle, UnloadReason);
     summit::energy::Tab energyTab(const Tab&, int64_t now);
     // What would end with the tab's page (#919), its forms asked now.
-    void askUnloadLoss(Tab&, std::function<void(summit::energy::Loss)>);
+    void askUnloadLosses(Tab&, std::function<void(summit::energy::Losses)>);
+    struct UnloadWork;
+    void askBeforeUnloading(const std::vector<uint64_t>& tabs, std::function<void(std::shared_ptr<UnloadWork>)>);
+    Tab* stillUnloadable(uint64_t tab, WebKitWebView*);
     // Memory Saver (#735, MemorySaver.cpp).
     void checkMemory(int64_t now);
     void saveMemory(const std::map<int, int64_t>& bytes);

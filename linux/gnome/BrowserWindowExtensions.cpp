@@ -464,7 +464,7 @@ void BrowserWindow::showExtensionApproval(const Extensions::Pending& pending)
     adw_dialog_present(ADW_DIALOG(dialog), fWindow);
 }
 
-void BrowserWindow::confirm(const std::string& title, const std::string& message, const std::string& accept, std::function<void(bool)> answer)
+void ConfirmOver(GtkWidget* parent, const std::string& title, const std::string& message, const std::string& accept, std::function<void(bool)> answer)
 {
     auto* dialog = adw_alert_dialog_new(title.c_str(), message.c_str());
     adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "cancel", "_Cancel", "accept", accept.c_str(), nullptr);
@@ -480,8 +480,13 @@ void BrowserWindow::confirm(const std::string& title, const std::string& message
             once(!g_strcmp0(response, "accept"));
         }
     }), callback, [](gpointer data, GClosure*) { delete static_cast<std::function<void(bool)>*>(data); }, GConnectFlags(0));
+    adw_dialog_present(ADW_DIALOG(dialog), parent);
+}
+
+void BrowserWindow::confirm(const std::string& title, const std::string& message, const std::string& accept, std::function<void(bool)> answer)
+{
     present();
-    adw_dialog_present(ADW_DIALOG(dialog), fWindow);
+    ConfirmOver(fWindow, title, message, accept, std::move(answer));
 }
 
 void BrowserWindow::confirmWithOption(const std::string& title, const std::string& message, const std::string& accept,

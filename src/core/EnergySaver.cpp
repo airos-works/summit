@@ -198,36 +198,49 @@ const char* const kEditedFormScript = R"JS((() => {
     return false;
 })())JS";
 
-Loss UnloadLoss(const Tab& tab)
+Losses UnloadLosses(const Tab& tab)
 {
-    if (tab.unloaded) return Loss::None;
-    if (tab.capturing) return Loss::Capture;
-    if (tab.audible) return Loss::Sound;
-    if (tab.editedForm) return Loss::Form;
-    return Loss::None;
+    Losses losses;
+    if (tab.unloaded) return losses;
+    if (tab.editedForm) losses.insert(Loss::Form);
+    if (tab.capturing) losses.insert(Loss::Capture);
+    if (tab.audible) losses.insert(Loss::Sound);
+    return losses;
 }
 
-std::string UnloadQuestion(std::string_view title)
+std::string UnloadQuestion(const std::vector<std::string>& titles)
 {
-    return title.empty() ? "Unload this tab?" : "Unload “" + selectionsearch::Shortened(title, 60) + "”?";
+    if (titles.size() > 1) return "Unload " + std::to_string(titles.size()) + " tabs?";
+    if (titles.empty() || titles.front().empty()) return "Unload this tab?";
+    return "Unload “" + selectionsearch::Shortened(titles.front(), 60) + "”?";
 }
 
-std::string UnloadWarning(Loss loss)
+std::string UnloadWarning(const std::vector<Losses>& tabs)
 {
-    const std::string again = " The page loads again when you select the tab.";
-    switch (loss) {
-    case Loss::None: return "The page loads again when you select the tab.";
-    case Loss::Capture: return "The page is using the camera or the microphone, or shares the screen, which ends." + again;
-    case Loss::Sound: return "The page is playing sound, which stops." + again;
-    case Loss::Form: return "The page has typed text or changed choices that were not sent. They would be lost." + again;
-    case Loss::Unknown: return "The page does not answer, so Summit cannot tell whether typed text would be lost." + again;
+    struct Words { Loss loss; const char *one, *some, *rest; };
+    static constexpr Words all[] = {
+        {Loss::Form, "has", "have", " typed text or changed choices that were not sent, which would be lost."},
+        {Loss::Unknown, "does", "do", " not answer, so Summit cannot tell whether typed text would be lost."},
+        {Loss::Capture, "is", "are", " using the camera or the microphone, or sharing the screen, which ends."},
+        {Loss::Sound, "is", "are", " playing sound, which stops."},
+    };
+    const bool several = tabs.size() > 1;
+    std::string text;
+    for (const auto& words : all) {
+        const auto count = std::count_if(tabs.begin(), tabs.end(), [&](const Losses& losses) { return losses.count(words.loss) > 0; });
+        if (!count) continue;
+        if (several)
+            text += std::to_string(count) + (count == 1 ? " tab " : " tabs ") + (count == 1 ? words.one : words.some);
+        else
+            text += std::string(text.empty() ? "The page " : "It ") + words.one + (text.empty() ? "" : " also");
+        text += std::string(words.rest) + " ";
     }
-    return again;
+    return text + (several ? "The pages load again when you select the tabs." : "The page loads again when you select the tab.");
 }
 
 const char* const kUnloadAnyway = "Unload Anyway";
 
-std::string UnloadedText(size_t unloaded, const std::vector<Loss>& kept)
+std::string UnloadedText(size_t unloaded, const std::vector<Losses>& kept)
 {
     std::string text;
     if (unloaded)
@@ -237,12 +250,18 @@ std::string UnloadedText(size_t unloaded, const std::vector<Loss>& kept)
     if (kept.empty()) return text;
     if (!text.empty()) text += " ";
     text += std::to_string(kept.size()) + (kept.size() == 1 ? " tab stays awake (" : " tabs stay awake (");
+    Losses all;
+    for (const auto& losses : kept) all.insert(losses.begin(), losses.end());
     bool first = true;
-    for (auto [loss, reason] : { std::pair { Loss::Capture, "camera, microphone or screen in use" }, { Loss::Sound, "sound" },
-             { Loss::Form, "typed text" }, { Loss::Unknown, "no answer" } }) {
-        if (std::find(kept.begin(), kept.end(), loss) == kept.end()) continue;
-        text += (first ? "" : ", ") + std::string(reason);
+    for (Loss loss : all) {
+        text += first ? "" : ", ";
         first = false;
+        switch (loss) {
+        case Loss::Form: text += "typed text"; break;
+        case Loss::Unknown: text += "no answer"; break;
+        case Loss::Capture: text += "camera, microphone or screen in use"; break;
+        case Loss::Sound: text += "sound"; break;
+        }
     }
     return text + ").";
 }

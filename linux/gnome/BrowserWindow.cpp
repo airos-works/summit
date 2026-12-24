@@ -2608,7 +2608,7 @@ void BrowserWindow::installActions()
         } },
         { "tab-unload", [](BrowserWindow* self, GVariant*) {
             if (auto* tab = self->menuTab())
-                browser().unloadByUser(*tab);
+                browser().unloadByUser({ tab->id() });
         } },
         { "tab-forget-site", [](BrowserWindow* self, GVariant*) {
             auto* tab = self->menuTab();

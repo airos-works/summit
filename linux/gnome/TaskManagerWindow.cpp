@@ -128,7 +128,12 @@ void Act(TaskManager* manager, const char* action)
     if (!row)
         return;
     const auto item = *row;
-    const std::string error = taskmanager::Act(Browser::shared(), item, action);
+    const std::string error = taskmanager::Act(Browser::shared(), item, action,
+        [](const std::string& title, const std::string& message, const std::string& accept, std::function<void(bool)> answer) {
+            // Over this window, which stays above the browser's.
+            if (sOpen)
+                ConfirmOver(sOpen->window, title, message, accept, std::move(answer));
+        });
     if (!error.empty())
         adw_toast_overlay_add_toast(ADW_TOAST_OVERLAY(manager->toasts), adw_toast_new(error.c_str()));
     else if (!strcmp(action, "show") && !item.tabs.empty()) {

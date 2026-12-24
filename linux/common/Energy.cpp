@@ -336,21 +336,13 @@ void Browser::answerBusyTabs(const std::string& site, const std::vector<uint64_t
         return;
     }
     if (action == "unload") {
-        int unloaded = 0;
-        Window* window = nullptr;
-        for (uint64_t id : tabs) {
-            Tab* tab = findTab(id);
-            if (!tab || !tab->view() || tab->window().onScreen(*tab))
-                continue;
-            discard(*tab);
-            if (!tab->view()) {
-                ++unloaded;
-                window = &tab->window();
-            }
-        }
-        if (unloaded && window && window->delegate())
-            window->delegate()->notice("Unloaded " + std::to_string(unloaded) + (unloaded == 1 ? " tab" : " tabs") + " of " + site + "; "
-                + (unloaded == 1 ? "it loads" : "they load") + " again when selected.");
+        const uint64_t first = tabs.empty() ? 0 : tabs.front();
+        unloadByUser(tabs, [this, site, first](size_t unloaded) {
+            Tab* tab = findTab(first);
+            if (unloaded && tab && tab->window().delegate())
+                tab->window().delegate()->notice("Unloaded " + std::to_string(unloaded) + (unloaded == 1 ? " tab" : " tabs") + " of " + site
+                    + "; " + (unloaded == 1 ? "it loads" : "they load") + " again when selected.");
+        });
         return;
     }
     // Keep Running: not asked about again for two hours.
@@ -442,27 +434,32 @@ void Browser::editedFormAnswer(uint64_t id, WebKitWebView* view, std::optional<b
             int(idle / 60000));
 }
 
-void Browser::askUnloadLoss(Tab& tab, std::function<void(energy::Loss)> answer)
+void Browser::askUnloadLosses(Tab& tab, std::function<void(energy::Losses)> answer)
 {
     auto state = energyTab(tab, MonotonicMs());
     // Asked now: what the automatic rules remember can be minutes old.
     state.editedForm = false;
-    if (const auto loss = energy::UnloadLoss(state); loss != energy::Loss::None || !tab.view() || tab.crashed())
-        return answer(loss);
+    auto losses = energy::UnloadLosses(state);
+    if (!tab.view() || tab.crashed())
+        return answer(std::move(losses));
     struct Query {
-        std::function<void(energy::Loss)> answer;
+        std::function<void(energy::Losses)> answer;
+        energy::Losses losses;
         guint timeout = 0;
-        void finish(energy::Loss loss)
+        void finish(std::optional<energy::Loss> loss)
         {
             if (timeout)
                 g_source_remove(std::exchange(timeout, 0));
+            if (loss)
+                losses.insert(*loss);
             if (auto call = std::exchange(answer, nullptr))
-                call(loss);
+                call(std::move(losses));
         }
     };
     using Held = std::shared_ptr<Query>;
     auto query = std::make_shared<Query>();
     query->answer = std::move(answer);
+    query->losses = std::move(losses);
     // A page that hangs never answers.
     query->timeout = g_timeout_add_full(G_PRIORITY_DEFAULT, 2000, +[](gpointer data) -> gboolean {
         Held query = *static_cast<Held*>(data);
@@ -476,67 +473,113 @@ void Browser::askUnloadLoss(Tab& tab, std::function<void(energy::Loss)> answer)
             std::unique_ptr<Held> query(static_cast<Held*>(data));
             g_autoptr(GError) error = nullptr;
             g_autoptr(JSCValue) value = webkit_web_view_evaluate_javascript_finish(WEBKIT_WEB_VIEW(object), result, &error);
-            (*query)->finish(!value || !jsc_value_is_boolean(value) ? energy::Loss::Unknown
-                    : jsc_value_to_boolean(value) ? energy::Loss::Form : energy::Loss::None);
+            if (!value || !jsc_value_is_boolean(value))
+                (*query)->finish(energy::Loss::Unknown);
+            else
+                (*query)->finish(jsc_value_to_boolean(value) ? std::optional(energy::Loss::Form) : std::nullopt);
         }, new Held(query));
 }
 
-void Browser::unloadByUser(Tab& tab)
+struct Browser::UnloadWork {
+    struct Item {
+        uint64_t tab;
+        WebKitWebView* view; // only compared
+        energy::Losses losses;
+    };
+    std::vector<Item> items;
+    size_t waiting = 1;
+};
+
+void Browser::askBeforeUnloading(const std::vector<uint64_t>& tabs, std::function<void(std::shared_ptr<UnloadWork>)> then)
 {
-    if (!tab.view() || tab.window().onScreen(tab))
-        return;
-    askUnloadLoss(tab, [this, id = tab.id(), view = tab.view()](energy::Loss loss) {
-        // The tab can be shown, unloaded or closed by the time of an answer.
-        auto still = [this, id, view]() -> Tab* {
-            Tab* tab = findTab(id);
-            return tab && tab->view() == view && !tab->window().onScreen(*tab) ? tab : nullptr;
-        };
-        Tab* tab = still();
-        if (!tab)
-            return;
-        if (loss == energy::Loss::None)
-            return discard(*tab);
-        if (auto* delegate = tab->window().delegate())
-            delegate->confirm(energy::UnloadQuestion(tab->title()), energy::UnloadWarning(loss), energy::kUnloadAnyway, [this, still](bool unload) {
-                if (Tab* tab = unload ? still() : nullptr)
+    auto work = std::make_shared<UnloadWork>();
+    for (uint64_t id : tabs)
+        if (Tab* tab = findTab(id); tab && tab->view() && !tab->window().onScreen(*tab))
+            work->items.push_back({ id, tab->view(), { } });
+    auto answered = [work, then = std::move(then)] {
+        if (!--work->waiting)
+            then(work);
+    };
+    for (size_t i = 0; i < work->items.size(); ++i) {
+        ++work->waiting;
+        askUnloadLosses(*findTab(work->items[i].tab), [work, answered, i](energy::Losses losses) {
+            work->items[i].losses = std::move(losses);
+            answered();
+        });
+    }
+    answered();
+}
+
+// The tab as it was asked about: it can be shown, unloaded or closed by the
+// time of an answer.
+Tab* Browser::stillUnloadable(uint64_t id, WebKitWebView* view)
+{
+    Tab* tab = findTab(id);
+    return tab && tab->view() == view && !tab->window().onScreen(*tab) ? tab : nullptr;
+}
+
+void Browser::unloadByUser(const std::vector<uint64_t>& tabs, std::function<void(size_t unloaded)> done, AskUser ask)
+{
+    askBeforeUnloading(tabs, [this, done = std::move(done), ask = std::move(ask)](std::shared_ptr<UnloadWork> work) {
+        auto unload = [this, work, done] {
+            size_t unloaded = 0;
+            for (const auto& item : work->items) {
+                if (Tab* tab = stillUnloadable(item.tab, item.view)) {
                     discard(*tab, true);
-            });
+                    ++unloaded;
+                }
+            }
+            if (done)
+                done(unloaded);
+        };
+        std::vector<std::string> titles;
+        std::vector<energy::Losses> losses;
+        WindowDelegate* delegate = nullptr;
+        bool loses = false;
+        for (const auto& item : work->items) {
+            Tab* tab = stillUnloadable(item.tab, item.view);
+            if (!tab)
+                continue;
+            titles.push_back(tab->title());
+            losses.push_back(item.losses);
+            loses = loses || !item.losses.empty();
+            if (!delegate)
+                delegate = tab->window().delegate();
+        }
+        if (!loses)
+            return unload();
+        const auto question = energy::UnloadQuestion(titles), warning = energy::UnloadWarning(losses);
+        auto answer = [unload](bool anyway) {
+            if (anyway)
+                unload();
+        };
+        if (ask)
+            ask(question, warning, energy::kUnloadAnyway, answer);
+        else if (delegate)
+            delegate->confirm(question, warning, energy::kUnloadAnyway, answer);
     });
 }
 
 void Browser::unloadTabs(Window& window, const std::vector<uint64_t>& tabs)
 {
-    struct Work {
-        size_t waiting = 1, unloaded = 0;
-        std::vector<energy::Loss> kept;
-    };
-    auto work = std::make_shared<Work>();
-    auto done = [this, work, windowId = window.id()] {
-        if (--work->waiting)
-            return;
+    askBeforeUnloading(tabs, [this, windowId = window.id()](std::shared_ptr<UnloadWork> work) {
+        size_t unloaded = 0;
+        std::vector<energy::Losses> kept;
+        for (const auto& item : work->items) {
+            Tab* tab = stillUnloadable(item.tab, item.view);
+            if (!tab)
+                continue;
+            if (item.losses.empty())
+                discard(*tab);
+            if (!tab->view())
+                ++unloaded;
+            else
+                kept.push_back(!item.losses.empty() ? item.losses : energy::Losses { energy::Loss::Sound });
+        }
         for (const auto& window : fWindows)
             if (window->id() == windowId && window->delegate())
-                window->delegate()->notice(energy::UnloadedText(work->unloaded, work->kept));
-    };
-    for (uint64_t id : tabs) {
-        Tab* tab = findTab(id);
-        if (!tab || !tab->view() || tab->window().onScreen(*tab))
-            continue;
-        ++work->waiting;
-        askUnloadLoss(*tab, [this, work, done, id, view = tab->view()](energy::Loss loss) {
-            Tab* tab = findTab(id);
-            if (tab && tab->view() == view && !tab->window().onScreen(*tab)) {
-                if (loss == energy::Loss::None)
-                    discard(*tab);
-                if (tab->view())
-                    work->kept.push_back(loss == energy::Loss::None ? energy::Loss::Sound : loss);
-                else
-                    ++work->unloaded;
-            }
-            done();
-        });
-    }
-    done();
+                window->delegate()->notice(energy::UnloadedText(unloaded, kept));
+    });
 }
 
 void Browser::unresponsiveChanged(Tab& tab)

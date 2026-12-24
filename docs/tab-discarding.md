@@ -83,19 +83,21 @@ memory their allocators hold back to the system (`BWebKitReleaseFreeMemory()`
 on air/OS, `webkit_summit_release_free_memory()` on Linux; see
 performance.md, 17 December 2026).
 
-Unloading by hand: **Unload Tab** and **Unload Other Tabs** (#633, the
-tabs on screen, pinned to the window's tiles, playing, capturing or hidden
-by an extension stay) in the tab menu. On Linux (#919) Unload Tab names what
-would end with the page (sound, the camera, microphone or screen, typed
-text; a running download goes on without it) and asks, with **Unload Anyway**; Unload Other Tabs and
-a group's Unload Tabs leave such tabs awake and say how many, and why. A page
-that does not answer within two seconds counts as one that may hold typed
-text. The reasons and words are shared (`energy::UnloadLoss`,
-`UnloadWarning`, `UnloadedText` in `src/core/EnergySaver.h`). Closing a pinned tab unloads it and
-takes it back to its pinned page (#632, `BrowserWindow::ResetPinnedTab`,
-which calls `DiscardTab(id, true)`: the user's close also stops a pinned
-tab's sound or capture). Unloaded tabs are drawn faded, their icons greyed
-(`MakeFadedIcon` in `Chrome.cpp`).
+Unloading by hand: **Unload Tab** and **Unload Other Tabs** (#633, the tabs on
+screen, pinned to the window's tiles, playing, capturing or hidden by an
+extension stay) in the tab menu. On Linux (#919) Unload Tab names what would
+end with the page (sound, the camera, microphone or screen, typed text; a
+running download goes on without it) and asks, with **Unload Anyway**; Unload
+Other Tabs and a group's Unload Tabs leave such tabs awake and say how many,
+and why. All that applies is named, typed text first: it alone cannot be made
+good. Task Manager and the notice about a busy tab ask too, once for all their
+tabs. A page that does not answer within two seconds counts as one that may
+hold typed text. The reasons and words are shared (`energy::UnloadLosses`,
+`UnloadWarning`, `UnloadedText` in `src/core/EnergySaver.h`). Closing a pinned
+tab unloads it and takes it back to its pinned page (#632,
+`BrowserWindow::ResetPinnedTab`, which calls `DiscardTab(id, true)`: the
+user's close also stops a pinned tab's sound or capture). Unloaded tabs are
+drawn faded, their icons greyed (`MakeFadedIcon` in `Chrome.cpp`).
 
 **Close tabs not used for** (#633, browser-ui.md) closes tabs, unlike
 unloading: they go to History › Recently Cleaned. Each tab's last use is

@@ -612,6 +612,9 @@ void AddShortcutsPage(AdwPreferencesDialog*);
 // "Ctrl+Shift+T" for a registry shortcut ("Mod+Shift+T").
 std::string ShortcutLabel(std::string_view shortcut);
 // First-run setup (#647, FirstRun.cpp) over parent.
+// WindowDelegate::confirm's question, over the window parent.
+void ConfirmOver(GtkWidget* parent, const std::string& title, const std::string& message, const std::string& accept,
+    std::function<void(bool)> answer);
 void ShowFirstRun(GtkWindow* parent, summit::desktop::Window* window, bool first);
 
 } // namespace summit::gnome

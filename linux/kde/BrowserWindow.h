@@ -96,6 +96,9 @@ QGroupBox* energyGroup(QWidget* parent);
 // Tools › Task Manager (#640, TaskManagerWindow.cpp): Summit's processes
 // with their CPU and memory, as air/OS's; one for all windows.
 void showTaskManager(QWidget* parent);
+// WindowDelegate::confirm's question, over the window parent.
+void confirmOver(QWidget* parent, const std::string& title, const std::string& message, const std::string& accept,
+    std::function<void(bool)> answer);
 // Preferences › General › Debugging Tools: the built-in MCP server (Mcp.h).
 QGroupBox* mcpGroup(QWidget* parent);
 // Preferences › Privacy › AutoFill: addresses and form history (#149).

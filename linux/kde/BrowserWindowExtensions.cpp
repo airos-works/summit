@@ -735,23 +735,28 @@ void BrowserWindow::fillExtensionsList()
     }
 }
 
-void BrowserWindow::confirm(const std::string& title, const std::string& message, const std::string& accept, std::function<void(bool)> answer)
+void confirmOver(QWidget* parent, const std::string& title, const std::string& message, const std::string& accept, std::function<void(bool)> answer)
 {
-    auto* box = new QMessageBox(QMessageBox::Question, qt(title), qt(message), QMessageBox::NoButton, this);
+    auto* box = new QMessageBox(QMessageBox::Question, qt(title), qt(message), QMessageBox::NoButton, parent);
     box->setAttribute(Qt::WA_DeleteOnClose);
     auto* yes = box->addButton(qt(accept), QMessageBox::DestructiveRole);
     box->addButton(QMessageBox::Cancel);
     box->setDefaultButton(QMessageBox::Cancel);
     auto shared = std::make_shared<std::function<void(bool)>>(std::move(answer));
-    connect(box, &QMessageBox::finished, this, [box, yes, shared](int) {
+    QObject::connect(box, &QMessageBox::finished, parent, [box, yes, shared](int) {
         if (*shared) {
             auto once = std::move(*shared);
             *shared = nullptr;
             once(box->clickedButton() == yes);
         }
     });
-    presentWindow();
     box->open();
+}
+
+void BrowserWindow::confirm(const std::string& title, const std::string& message, const std::string& accept, std::function<void(bool)> answer)
+{
+    presentWindow();
+    confirmOver(this, title, message, accept, std::move(answer));
 }
 
 void BrowserWindow::confirmWithOption(const std::string& title, const std::string& message, const std::string& accept,

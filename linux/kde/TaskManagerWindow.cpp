@@ -144,7 +144,12 @@ private:
         if (!row)
             return;
         const auto item = *row;
-        const std::string error = taskmanager::Act(Browser::shared(), item, action);
+        const std::string error = taskmanager::Act(Browser::shared(), item, action,
+            [dialog = QPointer<QWidget>(this)](const std::string& title, const std::string& message, const std::string& accept,
+                std::function<void(bool)> answer) {
+                if (dialog)
+                    confirmOver(dialog, title, message, accept, std::move(answer));
+            });
         if (!error.empty())
             QToolTip::showText(m_summary->mapToGlobal(QPoint(0, 0)), Text(error), m_summary);
         if (std::string_view(action) == "show")

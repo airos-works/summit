@@ -4438,7 +4438,7 @@ void BrowserWindow::showTabMenu(Tab* tab, const QPoint& global)
     // when selected).
     auto* unload = more->addAction(QStringLiteral("Unload Tab"), this, [this, id] {
         if (auto* tab = m_model->find(id))
-            browser().unloadByUser(*tab);
+            browser().unloadByUser({ tab->id() });
     });
     unload->setEnabled(tab->view() && !m_model->onScreen(*tab));
     more->addSeparator();

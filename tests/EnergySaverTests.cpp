@@ -85,29 +85,50 @@ int main()
     CHECK(vetoed([](Tab& t) { t.busy = true; }) == Veto::Busy);
     CHECK(vetoed([](Tab& t) { t.url = "https://www.example.com/x"; }) == Veto::KeepAwake);
     CHECK(vetoed([](Tab& t) { t.lastUsed = now - minute; }) == Veto::Recent);
-    // Unloading by hand (#919): what ends with the page, the gravest first.
+    // Unloading by hand (#919): everything that ends with the page, typed
+    // text first.
     auto loses = [&](auto change) {
         Tab t = tab(9, 0);
         change(t);
-        return UnloadLoss(t);
+        return UnloadLosses(t);
     };
-    CHECK(loses([](Tab&) { }) == Loss::None);
-    CHECK(loses([](Tab& t) { t.capturing = t.audible = true; }) == Loss::Capture);
-    CHECK(loses([](Tab& t) { t.audible = t.editedForm = true; }) == Loss::Sound);
-    CHECK(loses([](Tab& t) { t.editedForm = true; }) == Loss::Form);
-    CHECK(loses([](Tab& t) { t.unloaded = t.audible = true; }) == Loss::None);
+    CHECK(loses([](Tab&) { }).empty());
+    CHECK((loses([](Tab& t) { t.audible = true; }) == Losses { Loss::Sound }));
+    CHECK((loses([](Tab& t) { t.capturing = true; }) == Losses { Loss::Capture }));
+    CHECK((loses([](Tab& t) { t.editedForm = true; }) == Losses { Loss::Form }));
+    CHECK((loses([](Tab& t) { t.audible = t.editedForm = true; }) == Losses { Loss::Form, Loss::Sound }));
+    CHECK((loses([](Tab& t) { t.capturing = t.editedForm = true; }) == Losses { Loss::Form, Loss::Capture }));
+    CHECK((loses([](Tab& t) { t.capturing = t.audible = true; }) == Losses { Loss::Capture, Loss::Sound }));
+    CHECK((loses([](Tab& t) { t.capturing = t.audible = t.editedForm = true; }) == Losses { Loss::Form, Loss::Capture, Loss::Sound }));
+    CHECK(loses([](Tab& t) { t.unloaded = t.audible = t.editedForm = true; }).empty());
     // What only the automatic rules look at does not hold the menu up.
-    CHECK(loses([](Tab& t) { t.discardable = false; t.downloading = t.postPage = t.busy = true; t.url = "https://www.example.com/x"; }) == Loss::None);
-    CHECK(UnloadQuestion("") == "Unload this tab?");
-    CHECK(UnloadQuestion("A page") == "Unload “A page”?");
-    CHECK(UnloadQuestion(std::string(59, 'a') + "é and more") == "Unload “" + std::string(59, 'a') + "é…”?");
-    for (auto loss : { Loss::Capture, Loss::Sound, Loss::Form, Loss::Unknown })
-        CHECK(UnloadWarning(loss).size() > UnloadWarning(Loss::None).size());
+    CHECK(loses([](Tab& t) { t.discardable = false; t.downloading = t.postPage = t.busy = true; t.url = "https://www.example.com/x"; }).empty());
+
+    CHECK(UnloadQuestion({}) == "Unload this tab?" && UnloadQuestion({ "" }) == "Unload this tab?");
+    CHECK(UnloadQuestion({ "A page" }) == "Unload “A page”?");
+    CHECK(UnloadQuestion({ std::string(59, 'a') + "é and more" }) == "Unload “" + std::string(59, 'a') + "é…”?");
+    CHECK(UnloadQuestion({ "A", "B", "C" }) == "Unload 3 tabs?");
+
+    const std::string typed = "The page has typed text or changed choices that were not sent, which would be lost. ";
+    const std::string again = "The page loads again when you select the tab.";
+    CHECK(UnloadWarning({ {} }) == again);
+    CHECK(UnloadWarning({ { Loss::Form } }) == typed + again);
+    CHECK(UnloadWarning({ { Loss::Sound, Loss::Form } }) == typed + "It is also playing sound, which stops. " + again);
+    CHECK(UnloadWarning({ { Loss::Capture, Loss::Form } })
+        == typed + "It is also using the camera or the microphone, or sharing the screen, which ends. " + again);
+    CHECK(UnloadWarning({ { Loss::Sound, Loss::Capture } })
+        == "The page is using the camera or the microphone, or sharing the screen, which ends. It is also playing sound, which stops. " + again);
+    CHECK(UnloadWarning({ { Loss::Unknown, Loss::Sound } })
+        == "The page does not answer, so Summit cannot tell whether typed text would be lost. It is also playing sound, which stops. " + again);
+    CHECK(UnloadWarning({ { Loss::Form, Loss::Sound }, {}, { Loss::Form } })
+        == "2 tabs have typed text or changed choices that were not sent, which would be lost. 1 tab is playing sound, which stops. "
+           "The pages load again when you select the tabs.");
+
     CHECK(UnloadedText(0, {}) == "There was no tab to unload.");
     CHECK(UnloadedText(1, {}) == "Unloaded 1 tab; it loads again when selected.");
-    CHECK(UnloadedText(3, { Loss::Form, Loss::Sound, Loss::Form })
-        == "Unloaded 3 tabs; they load again when selected. 3 tabs stay awake (sound, typed text).");
-    CHECK(UnloadedText(0, { Loss::Capture }) == "1 tab stays awake (camera, microphone or screen in use).");
+    CHECK(UnloadedText(3, { { Loss::Form }, { Loss::Sound, Loss::Form }, { Loss::Form } })
+        == "Unloaded 3 tabs; they load again when selected. 3 tabs stay awake (typed text, sound).");
+    CHECK(UnloadedText(0, { { Loss::Capture } }) == "1 tab stays awake (camera, microphone or screen in use).");
     for (auto veto : { Veto::Post, Veto::Form, Veto::Download, Veto::Media, Veto::KeepAwake })
         CHECK(std::string(VetoText(veto)).size() > 5);
     {

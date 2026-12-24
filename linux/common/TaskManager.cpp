@@ -194,7 +194,7 @@ bool CanReload(const energy::TaskRow& row)
     return !row.tabs.empty();
 }
 
-std::string Act(Browser& browser, const energy::TaskRow& row, const std::string& action)
+std::string Act(Browser& browser, const energy::TaskRow& row, const std::string& action, Ask ask)
 {
     if (action == "end") {
         if (!CanEnd(row))
@@ -206,19 +206,16 @@ std::string Act(Browser& browser, const energy::TaskRow& row, const std::string&
         g_message("Summit: Task Manager ended process %d (%s)", row.pid, row.role.c_str());
         return kill(row.pid, SIGKILL) ? "The process could not be ended." : "";
     }
-    int done = 0;
+    std::vector<uint64_t> unload;
     for (const auto& name : row.tabs) {
         Tab* tab = TabNamed(browser, name);
         if (!tab)
             continue;
         if (action == "unload") {
-            if (!tab->view() || tab->window().onScreen(*tab))
-                continue;
-            browser.discard(*tab);
-            done += !tab->view();
+            if (tab->view() && !tab->window().onScreen(*tab))
+                unload.push_back(tab->id());
         } else if (action == "reload") {
             browser.reload(*tab);
-            ++done;
         } else if (action == "show") {
             tab->window().select(*tab);
             if (auto* delegate = tab->window().delegate())
@@ -226,8 +223,12 @@ std::string Act(Browser& browser, const energy::TaskRow& row, const std::string&
             return "";
         }
     }
-    if (action == "unload" && !done)
-        return "Tabs on screen, playing sound or using the camera, microphone or screen are not unloaded.";
+    if (action != "unload")
+        return "";
+    if (unload.empty())
+        return "Tabs on screen are not unloaded.";
+    // Asks first when something would be lost (#919).
+    browser.unloadByUser(unload, { }, std::move(ask));
     return "";
 }
 
