@@ -61,6 +61,7 @@ void Window::mediaChanged()
     }
     invalidate();
     if (media) media->refresh();
+    systemMediaChanged();
 }
 
 bool Window::playPause(int command)

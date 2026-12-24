@@ -409,7 +409,13 @@ The Summit menu's **Page** has what can be done with the page shown (#745).
 * **Media controls** (the note in the toolbar while something plays, or the Summit menu): play and pause, ten seconds
   back and forward, a timeline, the player's volume, Mute tab, Picture in Picture and Show tab for each tab of the
   window that plays or was paused. It finds a page's player as air/OS does (`src/core/MediaControls.h`), so players in
-  frames and Web Audio have only Mute tab. A keyboard's Play/Pause key works while a Summit window is active.
+  frames and Web Audio have only Mute tab.
+* **Windows' media controls** (#828, `windows/SystemMedia.cpp`): the panel beside the volume, the lock screen and the media
+  keys show and steer the tab that began to play last, also with Summit in the background or minimized. They show the page's
+  title and site, with play, pause and the position. For private and Tor windows Windows is told only "Summit is playing",
+  with play and pause. They go when the tab closes, leaves the page or its player ends; the short sound of a message shows
+  nothing. A player in a frame of another site and Web Audio cannot be steered, so they are left out. The page's own title,
+  artist and picture, and next and previous, need the Media Session in the engine, which Windows' build does not have yet.
 * **Translate page** (or the button in the address field when a page is in another language) translates it on this
   computer: [page-translation.md](page-translation.md#on-windows-745).
 * **Dark pages** shows sites without a dark version dark while Windows' app mode is dark:

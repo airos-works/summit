@@ -34,4 +34,27 @@ inline constexpr char kMediaControls[] = R"JS(((command, value, artwork) => {
   return result;
 }))JS";
 
+// The system's media controls (#828): the player above, with what the page
+// handles itself (its Media Session). Summit's own worlds, and no page, see
+// summitActions and the picture that the engine loaded for the page; without
+// them next and previous are not offered. fresh: send the picture again, also
+// when it is the one of the last call.
+inline constexpr char kSystemMediaControls[] = R"JS(((controls, command, value, fresh) => {
+  const session = navigator.mediaSession, actions = Array.from(session?.summitActions || []);
+  const names = { play: ['play'], pause: ['pause'], next: ['nexttrack', 'nextslide'], previous: ['previoustrack', 'previousslide'] };
+  const own = name => names[name].find(action => actions.includes(action));
+  if (names[command] && own(command)) {
+    session.callActionHandler({ action: own(command) }).catch(() => {});
+    command = '';
+  }
+  const result = controls(command, value), player = 'volume' in result;
+  Object.assign(result, { player, play: player || !!own('play'), pause: player || !!own('pause'), next: !!own('next'), previous: !!own('previous') });
+  const source = session?.summitArtworkSource || '';
+  if (fresh || source !== globalThis.summitSentArtwork) {
+    globalThis.summitSentArtwork = source;
+    result.picture = source ? session.summitArtwork(256) : '';
+  }
+  return result;
+}))JS";
+
 } // namespace summit

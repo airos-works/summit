@@ -340,6 +340,7 @@ void Application::setSyncTimer(UINT interval)
 Application::~Application()
 {
     mcp.reset();
+    endSystemMedia();
     removeNotification();
     ContentBlockerService::Shared().Stop();
     stopTracking();

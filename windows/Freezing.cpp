@@ -16,6 +16,7 @@
 // soon as any of it can be seen.
 #include "Browser.h"
 #include "LiveFolders.h"
+#include "MediaPanel.h"
 #include "Mcp.h"
 #include "core/Protocol.h"
 #include <WebKit/WKPagePrivate.h>
@@ -65,7 +66,7 @@ Tab* Application::findTab(int64_t id) const
 // without a word.
 bool Application::freezeExempt(const Tab& tab) const
 {
-    if (!tab.page || tab.failed || tab.loading || tab.readerActive || tab.popped || tab.playingAudio() || tab.capturing() || tab.window.fullscreenTab == &tab)
+    if (!tab.page || tab.failed || tab.loading || tab.readerActive || tab.popped || tab.playingAudio() || systemMediaAwake(tab) || tab.capturing() || tab.window.fullscreenTab == &tab)
         return true;
     // A debugging client acts in it, or opened it for itself (#738).
     if (mcp && mcp->control(tab))
