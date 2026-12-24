@@ -102,7 +102,9 @@ std::string WhenUserStarts(std::initializer_list<std::string_view> scripts);
 // top-frame, trustworthy site may offer synced details. Require direct
 // edits to save passwords alongside an OS autofill service.
 // cards: the host can keep payment cards; without it no card leaves the page.
-std::string SavedDetailsScript(bool passwords, bool cards = false);
+// list: the host lists the entries under the field and leaves it the keyboard,
+// so typing filters them; else it asks in a dialog.
+std::string SavedDetailsScript(bool passwords, bool cards = false, bool list = false);
 // Click to load (#469), in the top document, in the browser's world, through
 // summitEmbeds: {type: "state"} answers "on" when the blocker stops this
 // page's embedded players and posts (contentblocker::EmbedRules); the script

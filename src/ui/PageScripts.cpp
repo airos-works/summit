@@ -585,6 +585,8 @@ const handlers = window.webkit && window.webkit.messageHandlers;
 const handler = handlers && handlers.summitPasswords;
 if (!handler) return;
 const separateChooser = typeof summitTopFrameChooser === 'function';
+// A dialog of the platform's asks; else a list under the field does.
+const dialogAsks = separateChooser && summitDialogAsks;
 const post = (message) => separateChooser ? summitTopFrameChooser(handler, message) : handler.postMessage(JSON.stringify(message));
 const textTypes = ['text', 'email', 'tel', ''];
 const isPassword = (input) => input instanceof HTMLInputElement && input.type === 'password';
@@ -692,7 +694,7 @@ let offered = null, offers = 0;
 const leave = () => {
   if (!offered) return;
   offered = null;
-  if (!separateChooser && document.hasFocus()) ++offers;
+  if (!dialogAsks && document.hasFocus()) ++offers;
   post({ type: 'leave' }).catch(() => {});
 };
 document.addEventListener('focusout', (event) => {
@@ -700,7 +702,7 @@ document.addEventListener('focusout', (event) => {
   if (event.target === offered) leave();
 }, true);
 document.addEventListener('scroll', closeMenu, true);
-if (!separateChooser) window.addEventListener('resize', leave, { passive: true });
+if (!dialogAsks) window.addEventListener('resize', leave, { passive: true });
 window.addEventListener('pagehide', leave);
 // The saved accounts are offered when the user starts on a sign-in form,
 // never when the page loads, and in the top document only.
@@ -716,7 +718,7 @@ const offer = (field) => {
   }
   const password = passwords.find((input) => !fresh.includes(input));
   if (!password || window !== window.top || field === offered) return;
-  if (separateChooser) {
+  if (dialogAsks) {
     // Whoever types the name and goes on with Tab is typing the password
     // too: a question now would take those keys.
     const name = isPassword(field) ? usernameFor(password, false) : null;
@@ -897,6 +899,8 @@ const handlers = window.webkit && window.webkit.messageHandlers;
 const handler = handlers && handlers.summitAutoFill;
 if (!handler) return;
 const separateChooser = typeof summitTopFrameChooser === 'function';
+// A dialog of the platform's asks; else a list under the field does.
+const dialogAsks = separateChooser && summitDialogAsks;
 // WPE's script handler gets no separate frame metadata. Include it from
 // the isolated world on every message, including submissions from frames.
 const post = (message) => separateChooser ? summitTopFrameChooser(handler, message) :
@@ -1189,7 +1193,7 @@ let offered = null, offers = 0, offeredAt = 0;
 const leave = () => {
   if (!offered) return;
   offered = null;
-  if (!separateChooser && document.hasFocus()) ++offers;
+  if (!dialogAsks && document.hasFocus()) ++offers;
   post({ type: 'leave' }).catch(() => {});
 };
 const offer = (field) => {
@@ -1214,7 +1218,7 @@ const offer = (field) => {
   }
   const history = card ? null : historyName(field, null);
   if (!kind && !history) return;
-  if (separateChooser && !summitBeginOffer(field)) return;
+  if (dialogAsks && !summitBeginOffer(field)) return;
   const serial = ++offers;
   offered = field;
   offeredAt = Date.now();
@@ -1261,7 +1265,7 @@ document.addEventListener('input', (event) => {
 }, true);
 // A field the page scrolls into view as it gets the focus keeps its list.
 window.addEventListener('scroll', () => { if (Date.now() - offeredAt > 400) leave(); }, { capture: true, passive: true });
-if (!separateChooser) window.addEventListener('resize', leave, { passive: true });
+if (!dialogAsks) window.addEventListener('resize', leave, { passive: true });
 window.addEventListener('pagehide', leave);
 window.addEventListener('blur', (event) => { if (event.target === window) leave(); });
 // A submitted form with an address or a card the browser may offer to save.
@@ -1541,9 +1545,9 @@ for (const name of types)
     return stub;
 }
 
-std::string SavedDetailsScript(bool passwords, bool cards)
+std::string SavedDetailsScript(bool passwords, bool cards, bool list)
 {
-    std::string script = std::string("(() => {\nconst summitKeepsCards = ") + (cards ? "true" : "false") + R"js(;
+    std::string script = std::string("(() => {\nconst summitDialogAsks = ") + (list ? "false" : "true") + ";\nconst summitKeepsCards = " + (cards ? "true" : "false") + R"js(;
 if (window !== window.top || !window.isSecureContext || self.origin === 'null') return;
 // Returning from a native dialog focuses the field again. Consume the
 // gesture once, so neither Fill nor Cancel opens another dialog or

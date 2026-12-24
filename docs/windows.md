@@ -568,8 +568,15 @@ what is new, and choosing a field of a form offers the saved entries. Private an
   is never saved. A page gets a card only over https, after you chose it and, where Windows Hello is set up, after Hello. The
   lists show the last four digits only. If Windows cannot open the file any more, **Saved cards** offers a new list and
   keeps the old file as `cards-old-1.bin`.
-* What you type into other fields is remembered only while Sync is connected with **Addresses and form history**, because
-  Windows asks in a window that takes the keyboard. **Clear form history** forgets it.
+* What you type into other fields is remembered unless **Remember what you type into forms** is off. **Clear form history**
+  forgets all of it, and Shift+Delete on one value forgets that one.
+
+### The list under a field
+
+Saved sign-ins, addresses, cards and what was typed before are listed right under the field (`windows/FieldList.cpp`,
+#968). The keyboard stays in the field. Typing goes on there and narrows the list, Down and Up choose, Enter fills what they
+chose, and Escape closes the list. Enter without a choice is the page's. A page can neither read nor click the list, and
+clicks in its first 0.4 seconds do nothing, as a page could put a field under a click meant for something else.
 
 ## Debugging tools and summit-cli
 

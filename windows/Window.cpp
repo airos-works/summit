@@ -773,6 +773,7 @@ void Window::command(unsigned id)
 bool Window::handle(MSG& msg)
 {
     if (!tab() || closing) return false;
+    if (app.sync && app.sync->handle(msg)) return true;
     if (lift) barsPointer(msg);
     if (searchButton && msg.hwnd != searchButton) {
         const bool pressed = msg.message == WM_LBUTTONDOWN || msg.message == WM_RBUTTONDOWN || msg.message == WM_MBUTTONDOWN || msg.message == WM_NCLBUTTONDOWN || msg.message == WM_POINTERDOWN;

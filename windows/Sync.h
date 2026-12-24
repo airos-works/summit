@@ -21,6 +21,8 @@ public:
     void detach(Tab&);
     void navigation(Tab&);
     void settings(HWND);
+    // The keys and clicks for the list under a field (FieldList.h).
+    bool handle(const MSG&);
     sync::Service& service();
     // Where saved passwords and passkeys are.
     sync::LocalSignIns& store();

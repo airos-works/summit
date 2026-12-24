@@ -734,7 +734,7 @@ PreferencePage passwords(Application& app)
             : L"Protected by Windows for your account, only on this computer, and filled in on secure pages only. The security code is never saved.",
         { { L"Open…", [&app](int) { showCards(owner(), app); } } }));
     rows.back().enabled = !!app.sync;
-    rows.push_back(toggle(app, "form-history-enabled", L"Remember what you type into forms", app.profile.formHistory, L"Names, searches and other text. Without Summit Sync only passwords, addresses and cards are saved, not these."));
+    rows.push_back(toggle(app, "form-history-enabled", L"Remember what you type into forms", app.profile.formHistory, L"Names, searches and other text, offered under the same field again. Never in private or Tor windows."));
     const auto typed = app.sync ? app.sync->forms().Count() : 0;
     rows.push_back(action("clear-form-history", L"Clear form history", typed ? (typed == 1 ? L"1 value is remembered." : std::to_wstring(typed) + L" values are remembered.") : std::wstring(L"Nothing is remembered."),
         { { L"Clear", [&app](int) {

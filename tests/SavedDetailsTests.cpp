@@ -138,6 +138,8 @@ int main(int argc, char** argv)
     CHECK(pay(field).kind == DetailOffer::None && cards.SetAside().empty());
     CHECK(SavedDetailsScript(false, true).find("summitKeepsCards = true") != std::string::npos);
     CHECK(SavedDetailsScript(false).find("summitKeepsCards = false") != std::string::npos);
+    CHECK(SavedDetailsScript(false).find("summitDialogAsks = true") != std::string::npos);
+    CHECK(SavedDetailsScript(true, true, true).find("summitDialogAsks = false") != std::string::npos);
     field["kind"] = "history";
     field["history"] = "q";
     CHECK(Json::parse(FillDetail(form(field), 0, store))["historyValue"] == "summit");
