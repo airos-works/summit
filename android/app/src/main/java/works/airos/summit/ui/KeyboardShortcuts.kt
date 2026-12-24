@@ -90,12 +90,24 @@ object KeyboardShortcuts {
     browser.focusPage()
   }
 
+  /**
+   * The key code of a press. A digit key has the digit's, whatever it types, so Ctrl+1 is right on a keyboard whose
+   * digits need Shift (#1012); one that types a minus or a plus there, as the 6 of a French one, is for the page's zoom.
+   */
+  private fun placed(event: KeyEvent) = if (event.keyCode !in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9) event.keyCode
+    else when (event.getUnicodeChar(0).toChar()) {
+      '-' -> KeyEvent.KEYCODE_MINUS
+      '+' -> KeyEvent.KEYCODE_PLUS
+      else -> event.keyCode
+    }
+
   /** Runs the shortcut of a key press, if it is one; its release is taken too. */
   fun handle(browser: Browser, event: KeyEvent): Boolean {
     val modifiers = (if (event.isCtrlPressed) CTRL else 0) or (if (event.isShiftPressed) SHIFT else 0) or
       (if (event.isAltPressed) ALT else 0)
     if (event.isMetaPressed || event.isFunctionPressed) return false
-    val shortcut = shortcuts.firstOrNull { it.keyCode == event.keyCode && it.modifiers == modifiers } ?: return false
+    val key = placed(event)
+    val shortcut = shortcuts.firstOrNull { it.keyCode == key && it.modifiers == modifiers } ?: return false
     val current = browser.selected
     if (current != null && current.private && browser.privateLocked) return false
     if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) shortcut.run(browser)
