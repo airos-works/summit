@@ -307,9 +307,9 @@ void BrowserWindow::showShieldPanel()
     connect(scripts, &QCheckBox::toggled, panel, [change](bool on) { change("javascript", on ? 0 : -1); });
     // HTTPS-Only (#343): the site's choice, else Preferences'; under it what
     // this page's connection is.
-    const bool continued = browser().siteHttpContinued(tab->url());
+    const bool continued = browser().siteHttpContinued(*tab);
     auto* https = new QCheckBox(QStringLiteral("Only HTTPS"), panel);
-    https->setChecked(!continued && browser().siteHttpsOnly(tab->url()));
+    https->setChecked(!continued && browser().siteHttpsOnly(*tab));
     layout->addWidget(https);
     const bool everywhere = profile.httpsOnly;
     connect(https, &QCheckBox::toggled, panel, [change, everywhere](bool on) {
@@ -317,7 +317,7 @@ void BrowserWindow::showShieldPanel()
         change("https-only", on ? (everywhere ? -1 : 1) : (everywhere ? 0 : -1));
     });
     auto* httpsState = label(tab->secure() ? QStringLiteral("This page came over a secure connection (HTTPS).")
-            : continued ? QStringLiteral("Not secure: http allowed for this site until Summit quits.")
+            : continued ? tab->isTor() ? QStringLiteral("Not secure: http allowed for this site until the Tor windows close.") : QStringLiteral("Not secure: http allowed for this site until Summit quits.")
             : tab->url().rfind("https://", 0) == 0 ? QStringLiteral("This page's certificate is not one Summit trusts.")
                                                     : QStringLiteral("Not secure: this page came over http."));
     httpsState->setEnabled(false);

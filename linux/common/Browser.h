@@ -19,6 +19,7 @@
 #include "core/CloudSync.h"
 #include "core/AddressField.h"
 #include "core/HttpSignIn.h"
+#include "core/HttpsOnly.h"
 #include "core/SearchSuggest.h"
 #include "core/SiteSearch.h"
 #include "core/Suggest.h"
@@ -403,6 +404,7 @@ private:
     // The https address HTTPS-Only sent the page to in place of an http one:
     // when it fails, the HTTPS-Only page offers the http one.
     std::string fHttpsOnlyURL;
+    summit::HttpsOnlyRounds fHttpsOnlyRounds;
     // The question whether the failed page's proxy can be reached (#923).
     std::shared_ptr<void> fProxyAttempt;
     // A Tor tab's address that waits for tor to connect (the Tor page shows).
@@ -1515,7 +1517,7 @@ public:
     // the address field shows at once; else for a page or an extension.
     void navigate(Tab&, const std::string& url, bool entered = true);
     // Every load of an address in a tab's page goes through this one.
-    void loadIn(Tab&, const std::string& url, const std::string& entered = {});
+    void loadIn(Tab&, const std::string& url, const std::string& entered = {}, bool onward = false);
     // The tab's address, once its page has another.
     unsigned takeAddress(Tab&, const std::string& url);
     // The windows and tabs of the last session, for the interface to make
@@ -1692,17 +1694,18 @@ public:
 
     // Per-site scripts and HTTPS-Only (the shield, #319, #343, #483), as the
     // profile's choices say for url's site: whether its pages run no
-    // JavaScript, and the https address a main-frame navigation to an http
-    // one goes to instead (Preferences' HTTPS-Only and the site's own Only
-    // HTTPS switch, unless the HTTPS-Only page's Continue let the site's http
-    // pages through until Summit quits), or nullopt.
+    // JavaScript, and the https address a main-frame navigation of the tab to
+    // an http one goes to instead (core/HttpsOnly.h: Preferences' HTTPS-Only
+    // and the site's own Only HTTPS switch, always in a Tor window), or nullopt.
     bool siteScriptsOff(const std::string& url) const;
-    std::optional<std::string> httpsOnlyAddress(const std::string& url) const;
+    std::optional<std::string> httpsOnlyAddress(const Tab&, const std::string& url) const;
     // Whether HTTPS-Only applies to url's site: the shield's choice for it,
-    // else Preferences'.
+    // else Preferences'; and to the tab's page, a Tor window's always.
     bool siteHttpsOnly(const std::string& url) const;
-    // Whether the HTTPS-Only page's Continue let url's site's http pages through.
-    bool siteHttpContinued(const std::string& url) const;
+    bool siteHttpsOnly(const Tab&) const;
+    // Whether the HTTPS-Only page's Continue let the http pages of the tab's site through.
+    bool siteHttpContinued(const Tab&) const;
+    static summit::HttpsOnly::Window httpsWindow(const Tab&);
 
     // Certificate exceptions (#409, #483): certificates the person chose to
     // trust for a host although they failed verification ("Continue" on the
@@ -2335,7 +2338,7 @@ private:
     // for none.
     bool applySitePolicies(Tab&, WebKitPolicyDecision*, const char* url, const char* method);
     // Sites whose http pages the HTTPS-Only page's Continue let through.
-    std::set<std::string> fHttpAllowedSites;
+    summit::HttpsOnly fHttpsOnly;
     // Off the record (OffTheRecord.cpp): the hosts that ask for it (Brave's
     // list and the profile's request-otr.json; their subdomains too), those
     // visited normally since Summit started, and the visits there are.

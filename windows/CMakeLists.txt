@@ -18,7 +18,7 @@ set(sources CloudSync SyncPanel SyncRecords SyncTabs SyncTransport SyncVault Sav
     Calculator Commands PageLinks ContainerRules SettingsIndex Shortcuts SiteSearch SearchSuggest Spaces
     TabHygiene TabOrganizer TabStrip TabTiling LinkRouting MouseGestures MemorySaver CloseQuestions SiteDefaults TabGroups LiveFolders
     PageLanguage TranslationModels
-    Mcp McpAgent McpClients McpHttp)
+    Mcp McpAgent McpClients McpHttp HttpsOnly)
 list(TRANSFORM sources PREPEND "${core}/")
 list(TRANSFORM sources APPEND ".cpp")
 add_library(summit_core STATIC ${sources})

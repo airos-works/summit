@@ -273,23 +273,6 @@ std::string WebHost(const std::string& url)
     return host;
 }
 
-// Hosts HTTPS-First and HTTPS-Only leave alone, as air/OS's engine
-// (isLocalNetworkHostHaiku): this computer, the local network (single-label
-// names, .local and the other home suffixes, addresses) and onion sites,
-// which have no certificates a browser trusts.
-bool LocalNetworkHost(const std::string& host)
-{
-    if (host.empty() || host.find('.') == std::string::npos || host.find(':') != std::string::npos || host.front() == '[')
-        return true;
-    if (host.find_first_not_of("0123456789.") == std::string::npos)
-        return true;
-    for (const char* suffix : { ".localhost", ".local", ".lan", ".home", ".home.arpa", ".internal", ".intranet", ".onion" }) {
-        if (host.ends_with(suffix))
-            return true;
-    }
-    return false;
-}
-
 // The lower-case hex SHA-256 of a certificate's DER form, as
 // Profile::trustedCertificates keeps it.
 std::string CertificateSha256(GTlsCertificate* certificate)
@@ -3822,6 +3805,7 @@ void Browser::endTorBrowsing()
     if (fProtections)
         fProtections->privateSessionsChanged();
     fAllowedCertificates[2].clear();
+    fHttpsOnly.TorWindowsClosed();
     fTorGenerations.clear();
     fTorSecret.clear();
     if (fTor && fTor->running())
@@ -3973,8 +3957,11 @@ std::string Tab::addressShown() const
     return shown;
 }
 
-void Browser::loadIn(Tab& tab, const std::string& url, const std::string& entered)
+void Browser::loadIn(Tab& tab, const std::string& url, const std::string& entered, bool onward)
 {
+    // onward: HTTPS-Only sends a load on, which is no new start.
+    if (!onward)
+        tab.fHttpsOnlyRounds.Reset();
     const std::string target = url, shown = entered;
     const char* uri = webkit_web_view_get_uri(tab.fView);
     const std::string before = uri ? uri : "";
@@ -6918,7 +6905,8 @@ void Browser::showLoadError(Tab& tab, const char* uri, GError* error, bool scrip
     }
     if (failure == summit::LoadFailure::HttpsOnly && uri) {
         // HTTPS-Only (#343): the page offers the http address, which then
-        // loads on the site until Summit quits (as air/OS's Continue).
+        // loads on the site until Summit quits (as air/OS's Continue), in a
+        // Tor window until the last one closes.
         std::string http = uri;
         if (!g_ascii_strncasecmp(http.c_str(), "https://", 8))
             http = "http://" + http.substr(8);
@@ -6996,29 +6984,28 @@ bool Browser::siteHttpsOnly(const std::string& url) const
     return shields.httpsOnly || (fProfile.httpsOnly && !shields.httpsOnlyOff);
 }
 
-bool Browser::siteHttpContinued(const std::string& url) const
+summit::HttpsOnly::Window Browser::httpsWindow(const Tab& tab)
 {
-    return !WebHost(url).empty() && fHttpAllowedSites.contains(summit::CrossSiteCookieSite(url));
+    return tab.isTor() ? summit::HttpsOnly::Window::Tor : summit::HttpsOnly::Window::Ordinary;
 }
 
-std::optional<std::string> Browser::httpsOnlyAddress(const std::string& url) const
+bool Browser::siteHttpsOnly(const Tab& tab) const
+{
+    return tab.isTor() || siteHttpsOnly(tab.fUrl);
+}
+
+bool Browser::siteHttpContinued(const Tab& tab) const
+{
+    return !WebHost(tab.fUrl).empty() && fHttpsOnly.Allowed(tab.fUrl, httpsWindow(tab));
+}
+
+std::optional<std::string> Browser::httpsOnlyAddress(const Tab& tab, const std::string& url) const
 {
     // HTTPS-First is the engine's (SummitWebPagePreferences: every http
     // address is tried over https first, http when that fails). HTTPS-Only
     // sends the page to the https address itself, which has no fallback:
-    // when it fails, the HTTPS-Only page offers the http one. Never for the
-    // local network.
-    if (g_ascii_strncasecmp(url.c_str(), "http://", 7))
-        return std::nullopt;
-    if (LocalNetworkHost(WebHost(url)) || fHttpAllowedSites.contains(summit::CrossSiteCookieSite(url)) || !siteHttpsOnly(url))
-        return std::nullopt;
-    // As the engine writes it (an empty path is "/"), so that the load's
-    // own decision and its failure are known as this one's.
-    std::string secure = "https://" + url.substr(7);
-    size_t end = secure.find_first_of("/?#", 8);
-    if (end == std::string::npos || secure[end] != '/')
-        secure.insert(end == std::string::npos ? secure.size() : end, "/");
-    return secure;
+    // when it fails, the HTTPS-Only page offers the http one.
+    return fHttpsOnly.AddressInstead(url, httpsWindow(tab), !tab.isTor() && siteHttpsOnly(url));
 }
 
 bool Browser::applySitePolicies(Tab& tab, WebKitPolicyDecision* decision, const char* url, const char* method)
@@ -7029,20 +7016,22 @@ bool Browser::applySitePolicies(Tab& tab, WebKitPolicyDecision* decision, const 
     if (tab.fHttpsOnlyURL != url)
         tab.fHttpsOnlyURL.clear();
     // HTTPS-Only (#343): an http address of the site goes over https (a
-    // redirect to one too); a form sent over http is not sent.
-    if (auto secure = web ? httpsOnlyAddress(url) : std::nullopt) {
+    // redirect to one too); a form sent over http is not sent, and a site
+    // whose https address leads back to http ends at the same page.
+    if (auto secure = web ? httpsOnlyAddress(tab, url) : std::nullopt) {
         const std::string entered = tab.fAddress.DecidedEntered() ? tab.fAddress.EnteredAddress() : std::string();
         webkit_policy_decision_ignore(decision);
-        if (method && strcmp(method, "GET")) {
+        if ((method && strcmp(method, "GET")) || !tab.fHttpsOnlyRounds.Another(*secure)) {
             auto text = summit::DescribeLoadFailure(summit::LoadFailure::HttpsOnly, url, "");
             showWarningPage(tab, url, text.title, { text.explanation }, "http", "Continue to the http Page");
             return true;
         }
-        g_message("Summit: https-only: %s goes over https", log::Site(summit::CrossSiteCookieSite(url)));
+        if (!tab.isTor() || log::Names())
+            g_message("Summit: https-only: %s goes over https", log::Site(summit::CrossSiteCookieSite(url)));
         tab.fHttpsOnlyURL = *secure;
         tab.fFilteredNavigation = *secure;
         tab.fFilteredUserStarted = false;
-        loadIn(tab, *secure, entered);
+        loadIn(tab, *secure, entered, true);
         return true;
     }
     // Scripts: the page's settings before it loads (a page of Summit's own
@@ -7186,9 +7175,11 @@ void Browser::safetyLink(Tab& tab, const std::string& link)
     tab.fSafetyToken.clear();
     tab.fSafetyURL.clear();
     if (action == "http") {
-        // HTTPS-Only's Continue: the site's http pages until Summit quits.
-        fHttpAllowedSites.insert(summit::CrossSiteCookieSite(url));
-        g_message("Summit: https-only: http allowed for %s until quit", log::Site(summit::CrossSiteCookieSite(url)));
+        // HTTPS-Only's Continue: the site's http pages until Summit quits, or
+        // in a Tor window until the last one closes.
+        fHttpsOnly.Allow(url, httpsWindow(tab));
+        if (!tab.isTor() || log::Names())
+            g_message("Summit: https-only: http allowed for %s until quit", log::Site(summit::CrossSiteCookieSite(url)));
         tab.fBrowserNavigation = url;
         loadIn(tab, url);
     } else if (action == "certificate" && certificate && !host.empty()) {
@@ -7863,6 +7854,7 @@ void Browser::configurePage(Tab& tab)
         case WEBKIT_LOAD_COMMITTED: {
             // The page that shows from now on.
             tab->fCommitted = true;
+            tab->fHttpsOnlyRounds.Reset();
             {
                 const bool entered = tab->entering();
                 const char* uri = webkit_web_view_get_uri(view);
@@ -8455,8 +8447,10 @@ void Browser::configurePage(Tab& tab)
             auto type = webkit_navigation_action_get_navigation_type(action);
             const char* method = webkit_uri_request_get_http_method(request);
             // A link, a form, Back or Reload: no longer what was typed (#722).
-            if ((!frame || webkit_frame_info_is_main_frame(frame)) && !webkit_navigation_action_is_redirect(action) && type != WEBKIT_NAVIGATION_TYPE_OTHER)
+            if ((!frame || webkit_frame_info_is_main_frame(frame)) && !webkit_navigation_action_is_redirect(action) && type != WEBKIT_NAVIGATION_TYPE_OTHER) {
                 Browser::shared().fTypedRedirects.Closed(static_cast<int64_t>(tab->fId));
+                tab->fHttpsOnlyRounds.Reset();
+            }
             // Bounce tracking (#326): what the user acted on, and the sites
             // a navigation went through on its way elsewhere. A redirect
             // comes from the address the last navigation went to.
@@ -8969,7 +8963,7 @@ void Browser::changeShield(Tab& tab, const std::string& permission, int32_t stat
         return;
     // Only HTTPS chosen again takes back the HTTPS-Only page's Continue.
     if (permission == "https-only" || permission == "forget")
-        fHttpAllowedSites.erase(site);
+        fHttpsOnly.Forget(site);
     // Forget takes back a visit despite the blocked page warning (#636).
     if (permission == "forget")
         summit::ContentBlockerService::Shared().SetPageAllowed(site, false, false);
@@ -9128,7 +9122,7 @@ void Browser::forgetSite(const std::string& site)
     fSinceLastVisit->forgetSite(site);
     // "Always for this site" of its embeds, and a visit despite the blocked page warning (#636).
     summit::ContentBlockerService::Shared().ForgetSite(site);
-    std::erase_if(fHttpAllowedSites, ofSite);
+    fHttpsOnly.Forget(site);
     fProtections->forgetBouncesSite(site);
     fProtections->forgetStatisticsSite(site);
     std::vector<uint64_t> downloads;

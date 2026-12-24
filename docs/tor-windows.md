@@ -125,6 +125,12 @@ network process ignores prefetch requests from the session. In the engine
   prevention, fingerprinting protection and the content blocker (at least
   Standard) on for every site, with no exceptions; the shield panel cannot
   turn them off. Location is refused outright.
+- **HTTPS-Only** (#343): an http address, typed, followed or redirected to,
+  loads over https, whatever Preferences and the site's shield say. On Linux
+  the page that says that a site has no secure connection offers to go on
+  over http; that counts for the site in Tor windows only, in memory, until
+  the last one closes, and a normal window's Continue does not count here.
+  air/OS offers no way on. Onion sites load over http as they are.
 - **certificate exceptions** (#513): "Continue to HOST" on a certificate
   warning trusts that certificate for that host in the Tor session only, in
   memory, until the last Tor window closes, as Tor Browser's temporary

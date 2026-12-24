@@ -522,10 +522,12 @@ certificate exceptions and bounce tracking protection.
   **HTTPS-Only** (#343; Preferences › Privacy › Security "Always use HTTPS",
   or for one site with the shield's Only HTTPS, which can also turn it off
   for one site) sends a main-frame navigation to an http address (a redirect
-  to one too) to its https address instead (`Browser::httpsOnlyAddress`).
+  to one too) to its https address instead (`Browser::httpsOnlyAddress`, core/HttpsOnly.h).
   That load has no fallback. When it fails, a page explains it and offers
   **Continue to the http Page**, which lets the site's http pages through
-  until Summit quits. A form sent over http is stopped at that page. The
+  until Summit quits. A form sent over http is stopped at that page, and so
+  is a site whose https address keeps redirecting to http. Tor
+  windows are always HTTPS-Only ([tor-windows.md](tor-windows.md)). The
   engine's own `upgrade-to-https-policy` is not used: with HTTPS-First on,
   WebKit falls back to http even under its error-on-failure mode. HTTPS-Only
   leaves this computer, the local network (single-label names, `.local`,
