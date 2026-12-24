@@ -43,6 +43,9 @@ object KeyboardShortcuts {
     add(Shortcut("Reload without the cache", KeyEvent.KEYCODE_R, CTRL or SHIFT) { b -> b.selected?.page?.reloadBypassingCache() })
     add(Shortcut("Back", KeyEvent.KEYCODE_DPAD_LEFT, ALT) { b -> b.selected?.let(b::goBack) })
     add(Shortcut("Forward", KeyEvent.KEYCODE_DPAD_RIGHT, ALT) { b -> b.selected?.page?.takeIf { b.selected?.canGoForward == true }?.goForward() })
+    // Tab stays within a page, so a key opens the buttons' lists (#829).
+    add(Shortcut("List of earlier pages", KeyEvent.KEYCODE_DPAD_LEFT, ALT or SHIFT) { b -> b.showPageRequests++; b.pagesAsked = false })
+    add(Shortcut("List of later pages", KeyEvent.KEYCODE_DPAD_RIGHT, ALT or SHIFT) { b -> b.showPageRequests++; b.pagesAsked = true })
     for (n in 1..8)
       add(Shortcut("Tab $n", KeyEvent.KEYCODE_1 + n - 1, CTRL) { b -> selectTab(b, n - 1) })
     add(Shortcut("Last tab", KeyEvent.KEYCODE_9, CTRL) { b -> selectTab(b, -1) })

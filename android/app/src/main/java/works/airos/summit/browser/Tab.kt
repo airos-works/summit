@@ -57,6 +57,15 @@ class Tab(val id: Long, val private: Boolean, url: String, title: String = "", v
   /** The page as it was last seen, for the tab switcher. */
   var picture by mutableStateOf<ImageBitmap?>(null)
   var icon by mutableStateOf<ImageBitmap?>(null)
+  /** The icons of the sites it was on, for its Back and Forward lists (#829); the latest [ICONS]. */
+  private val icons = object : LinkedHashMap<String, ImageBitmap>() {
+    override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ImageBitmap>?) = size > ICONS
+  }
+  internal fun iconOf(url: String): ImageBitmap? = icons[android.net.Uri.parse(url).host.orEmpty()]
+  internal fun keepIcon(url: String) {
+    val host = android.net.Uri.parse(url).host.orEmpty()
+    icon?.takeIf { host.isNotEmpty() }?.let { icons[host] = it }
+  }
   internal var mediaDocument by mutableIntStateOf(0)
   /** The mediaDocument of the page that is shown: a load that has only started has its own already. */
   internal var committedDocument = 0
@@ -193,6 +202,7 @@ class Tab(val id: Long, val private: Boolean, url: String, title: String = "", v
   }
 
   companion object {
+    private const val ICONS = 40
     /** A back/forward list as the profile's JSON has it; null for none. */
     internal fun textOf(state: ByteArray?): String? = state?.let { Base64.encodeToString(it, Base64.NO_WRAP) }
     /** The "state" of a saved tab (SummitCore.session, takeClosedSession). */

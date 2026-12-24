@@ -682,8 +682,8 @@ private fun Toolbar(
       verticalAlignment = Alignment.CenterVertically,
     ) {
       if (wide && !focused) {
-        ToolIcon(SummitIcons.Back, "Back", enabled = tab != null && browser.canGoBack(tab)) { tab?.let(browser::goBack) }
-        ToolIcon(SummitIcons.Forward, "Forward", enabled = tab?.canGoForward == true) { tab?.page?.goForward() }
+        HistoryButton(browser, tab, forward = false)
+        HistoryButton(browser, tab, forward = true)
         ReloadStop(browser, tab)
       }
       AddressField(browser, tab, input, Modifier.weight(1f), onFocus = {
@@ -1185,8 +1185,8 @@ private fun BottomBar(browser: Browser, tab: Tab?, onTabs: () -> Unit, onLibrary
     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
     Row(Modifier.fillMaxWidth().height(52.dp), horizontalArrangement = Arrangement.SpaceEvenly,
       verticalAlignment = Alignment.CenterVertically) {
-      ToolIcon(SummitIcons.Back, "Back", enabled = tab != null && browser.canGoBack(tab)) { tab?.let(browser::goBack) }
-      ToolIcon(SummitIcons.Forward, "Forward", enabled = tab?.canGoForward == true) { tab?.page?.goForward() }
+      HistoryButton(browser, tab, forward = false)
+      HistoryButton(browser, tab, forward = true)
       ShareButton(browser, tab)
       ToolIcon(SummitIcons.Bookmarks, "Bookmarks and history", onClick = onLibrary)
       TabCountButton(browser.tabs.count { it.private == (tab?.private == true) }, onTabs)

@@ -439,6 +439,12 @@ profile format matches the compiler's.
   The rules are the shared ones ([tabs and links](tabs-and-links.md)).
   Typing the name in the address field finds the tab. Undo and Ctrl+Shift+T
   bring the name back; private tabs' names are never saved.
+- **Back and Forward** held (or a mouse's other button, or the keyboard's menu
+  key, Shift+F10 or Alt+Down on them, or Alt+Shift+Left and Right anywhere)
+  list the pages there, the nearest first
+  (#829). Icons are the ones the tab has shown since Summit started.
+- **Ctrl+Enter and Alt+Enter** in the address field (#824): see
+  [the browser's interface](browser-ui.md).
 - **Recently closed** (#818), at the top of History and in the tab list's menu:
   the last 25 closes, with their pin, group and container. Tabs closed in one
   go are one entry, which comes back whole or one tab at a time. A group with

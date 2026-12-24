@@ -1221,6 +1221,9 @@ class Browser private constructor(private val appContext: Context) {
   /** Gives the page view the keyboard focus (from the address field); false when it could not take it. */
   fun focusPage(): Boolean = view?.requestFocus() == true
 
+  /** A key asks for the list of the pages after this one (true) or before it (false), at its button (#829). */
+  var pagesAsked by mutableStateOf<Boolean?>(null)
+
   /** Moves a tab to index (-1 or past the end: the end), as tabs.move does; pinned tabs stay before the others. */
   fun moveTab(tab: Tab, index: Int) {
     if (!tabs.remove(tab)) return
@@ -1586,6 +1589,7 @@ class Browser private constructor(private val appContext: Context) {
 
       override fun onFaviconChanged(page: WebPage) {
         tab.icon = page.getFavicon(64)?.asImageBitmap()
+        tab.keepIcon(tab.committedUrl)
       }
 
       override fun onPlayingAudioChanged(page: WebPage, isPlayingAudio: Boolean) {
