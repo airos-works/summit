@@ -132480,10 +132480,10 @@ index 0000000000000000000000000000000000000000..d625abe118f86f78fcf71cd8cc714e8b
 +#endif // PLATFORM(HAIKU) && USE(SUMMIT)
 diff --git a/Source/WebCore/platform/network/curl/CurlNetworkSettingsHaiku.cpp b/Source/WebCore/platform/network/curl/CurlNetworkSettingsHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..9c278cd44992d231bad34ebb12c89a78bf581dc3
+index 0000000000000000000000000000000000000000..959e7691c8da3ba52ee79e844e7c47e826b4d98f
 --- /dev/null
 +++ b/Source/WebCore/platform/network/curl/CurlNetworkSettingsHaiku.cpp
-@@ -0,0 +1,1034 @@
+@@ -0,0 +1,1060 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -132589,7 +132589,10 @@ index 0000000000000000000000000000000000000000..9c278cd44992d231bad34ebb12c89a78
 +            String script = proxy->getString("script"_s);
 +            if (!url.isEmpty() || !script.isEmpty()) {
 +                settings->m_proxyMode = ProxyMode::PAC;
-+                settings->m_pac = CurlProxyAutoConfigHaiku::create(url, script);
++                // Not while the network lock holds (#419): the script is
++                // loaded without a proxy, and nothing else goes out either.
++                if (String { object->getString("paused"_s) }.isEmpty())
++                    settings->m_pac = CurlProxyAutoConfigHaiku::create(url, script);
 +            }
 +        }
 +    }
@@ -132760,11 +132763,11 @@ index 0000000000000000000000000000000000000000..9c278cd44992d231bad34ebb12c89a78
 +            return { };
 +        return environmentProxyFor(url);
 +    }
-+    if (m_proxyMode == ProxyMode::PAC && m_pac && !m_tor) {
++    if (m_proxyMode == ProxyMode::PAC && !m_tor) {
 +        auto host = url.host().convertToASCIILowercase();
 +        if (host == "localhost"_s || host == "127.0.0.1"_s || host == "[::1]"_s)
 +            return { };
-+        return m_pac->proxyFor(url);
++        return m_pac ? m_pac->proxyFor(url) : CurlProxyAutoConfigHaiku::blockedProxy();
 +    }
 +    if (m_proxyMode != ProxyMode::Manual || bypassesProxy(url))
 +        return { };
@@ -132925,16 +132928,39 @@ index 0000000000000000000000000000000000000000..9c278cd44992d231bad34ebb12c89a78
 +
 +bool CurlNetworkSettingsHaiku::isPausedFor(const CurlNetworkSettingsHaiku* settings, const URL& url)
 +{
-+    if (!settings || settings->m_pausedReason.isEmpty())
++    if (!settings || (settings->m_pausedReason.isEmpty() && !settings->m_pac))
 +        return false;
 +    // The computer itself is never reached through the VPN.
 +    auto host = url.host();
-+    return !(equalLettersIgnoringASCIICase(host, "localhost"_s) || host.endsWithIgnoringASCIICase(".localhost"_s)
-+        || host.startsWith("127."_s) || host == "[::1]"_s);
++    if (equalLettersIgnoringASCIICase(host, "localhost"_s) || host.endsWithIgnoringASCIICase(".localhost"_s)
++        || host.startsWith("127."_s) || host == "[::1]"_s)
++        return false;
++    if (!settings->m_pausedReason.isEmpty())
++        return true;
++    if (settings->m_tor)
++        return false;
++    // The main thread asks for names to look up ahead: with a proxy script
++    // there is none of that. It would run there for each name, and a name
++    // that the script sends to a proxy is the proxy's to look up.
++    if (isMainThread())
++        return true;
++    // A proxy script that is not there: nothing goes around it.
++    return settings->m_pac->stops(url);
++}
++
++static constexpr auto proxyScriptReason = "proxy-script "_s;
++
++String CurlNetworkSettingsHaiku::pausedReasonHaiku() const
++{
++    if (!m_pausedReason.isEmpty() || !m_pac)
++        return m_pausedReason;
++    return makeString(proxyScriptReason, static_cast<int>(m_pac->fault()));
 +}
 +
 +ResourceError CurlNetworkSettingsHaiku::pausedError(const URL& url, const String& reason)
 +{
++    if (reason.startsWith(proxyScriptReason))
++        return ResourceError { "SummitProxyScript"_s, parseInteger<int>(StringView(reason).substring(proxyScriptReason.length())).value_or(1), url, "The proxy script could not be loaded"_s };
 +    return ResourceError { "SummitNetworkLock"_s, 1, url, reason };
 +}
 +
@@ -133520,10 +133546,10 @@ index 0000000000000000000000000000000000000000..9c278cd44992d231bad34ebb12c89a78
 +#endif // PLATFORM(HAIKU) && USE(SUMMIT)
 diff --git a/Source/WebCore/platform/network/curl/CurlNetworkSettingsHaiku.h b/Source/WebCore/platform/network/curl/CurlNetworkSettingsHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..c3a8347989d69f94614f31b1568cdc84ac29c7db
+index 0000000000000000000000000000000000000000..34f707e6ff9616044820a33eb189d245757b68bb
 --- /dev/null
 +++ b/Source/WebCore/platform/network/curl/CurlNetworkSettingsHaiku.h
-@@ -0,0 +1,274 @@
+@@ -0,0 +1,276 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
@@ -133613,7 +133639,9 @@ index 0000000000000000000000000000000000000000..c3a8347989d69f94614f31b1568cdc84
 +    // "SummitNetworkLock"), streams and WebRTC/WebTransport lookups too.
 +    WEBCORE_EXPORT static bool isPausedFor(const CurlNetworkSettingsHaiku*, const URL&);
 +    WEBCORE_EXPORT static ResourceError pausedError(const URL&, const String& reason);
-+    const String& pausedReasonHaiku() const { return m_pausedReason; }
++    // Also for a proxy script that gives no answer (domain
++    // "SummitProxyScript", code CurlProxyAutoConfigHaiku::Fault).
++    String pausedReasonHaiku() const;
 +    // HSTS (#407, CurlHSTSHaiku): "hsts": {"store": file of the session's
 +    // hosts (absent: memory only), "preload": the preload list's file}.
 +    const String& hstsStoreHaiku() const { return m_hstsStore; }
@@ -133800,10 +133828,10 @@ index 0000000000000000000000000000000000000000..c3a8347989d69f94614f31b1568cdc84
 +#endif // PLATFORM(HAIKU) && USE(SUMMIT)
 diff --git a/Source/WebCore/platform/network/curl/CurlProxyAutoConfigHaiku.cpp b/Source/WebCore/platform/network/curl/CurlProxyAutoConfigHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..cfe584684263b70efee25abaf9e46c697326a37a
+index 0000000000000000000000000000000000000000..39051ae95c8b7764e233f3c97002ce35ffa923ae
 --- /dev/null
 +++ b/Source/WebCore/platform/network/curl/CurlProxyAutoConfigHaiku.cpp
-@@ -0,0 +1,369 @@
+@@ -0,0 +1,467 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -133819,16 +133847,21 @@ index 0000000000000000000000000000000000000000..cfe584684263b70efee25abaf9e46c69
 +#include <JavaScriptCore/JSStringRef.h>
 +#include <JavaScriptCore/JSValueRef.h>
 +#include <arpa/inet.h>
++#include <atomic>
 +#include <curl/curl.h>
 +#include <netdb.h>
 +#include <netinet/in.h>
 +#include <sys/socket.h>
 +#include <unistd.h>
++#include <wtf/MainThread.h>
 +#include <wtf/Threading.h>
 +#include <wtf/text/MakeString.h>
 +#include <wtf/text/StringBuilder.h>
 +
 +namespace WebCore {
++
++// When the network last changed, 0: not yet (NetworkStateNotifierHaiku.cpp).
++extern std::atomic<double> networkChangedAtHaiku;
 +
 +// The standard PAC helpers, written for this file. dnsResolve and
 +// myIpAddress are native (below).
@@ -133968,9 +134001,20 @@ index 0000000000000000000000000000000000000000..cfe584684263b70efee25abaf9e46c69
 +    return length;
 +}
 +
++// Automatic detection (WPAD), as the browser asks for it.
++static bool isAutomaticDetection(const String& url)
++{
++    return equalLettersIgnoringASCIICase(url, "http://wpad/wpad.dat"_s);
++}
++
++struct FetchedScript {
++    String text; // null when it could not be loaded
++    bool noneFound { false }; // automatic detection: this network has none
++};
++
 +// The script, fetched without any proxy (it would be asked for its own
 +// address otherwise) and without the session's cookies.
-+static String fetchScript(const String& url)
++static FetchedScript fetchScript(const String& url)
 +{
 +    CURL* handle = curl_easy_init();
 +    if (!handle)
@@ -133997,12 +134041,24 @@ index 0000000000000000000000000000000000000000..cfe584684263b70efee25abaf9e46c69
 +        curl_easy_setopt(handle, CURLOPT_CAINFO_BLOB, &blob);
 +    }
 +    auto result = curl_easy_perform(handle);
++    long status = 0;
++    curl_easy_getinfo(handle, CURLINFO_RESPONSE_CODE, &status);
 +    curl_easy_cleanup(handle);
 +    if (result != CURLE_OK) {
-+        WTFLogAlways("Summit: proxy auto-configuration script not loaded (%s)", curl_easy_strerror(result));
-+        return { };
++        bool noneFound = isAutomaticDetection(url)
++            && (result == CURLE_COULDNT_RESOLVE_HOST || (result == CURLE_HTTP_RETURNED_ERROR && (status == 404 || status == 410 || status == 511)));
++        WTFLogAlways("Summit: %s (%s, status %ld)", noneFound ? "no proxy auto-configuration script in this network"
++            : "proxy auto-configuration script not loaded, nothing goes out", curl_easy_strerror(result), status);
++        return { { }, noneFound };
 +    }
-+    return String::fromUTF8WithLatin1Fallback(byteCast<char8_t>(body.span()));
++    auto text = String::fromUTF8WithLatin1Fallback(byteCast<char8_t>(body.span()));
++    // A network that wants a sign-in, and a provider that answers for every
++    // name, send a page of their own: nobody named that one.
++    if (isAutomaticDetection(url) && !text.contains("FindProxyForURL"_s)) {
++        WTFLogAlways("Summit: no proxy auto-configuration script in this network (the answer is none)");
++        return { { }, true };
++    }
++    return { text.isNull() ? emptyString() : text, false };
 +}
 +
 +Ref<CurlProxyAutoConfigHaiku> CurlProxyAutoConfigHaiku::create(const String& url, const String& script)
@@ -134029,26 +134085,49 @@ index 0000000000000000000000000000000000000000..cfe584684263b70efee25abaf9e46c69
 +CurlProxyAutoConfigHaiku::~CurlProxyAutoConfigHaiku()
 +{
 +    Locker locker { m_lock };
++    releaseContext();
++}
++
++void CurlProxyAutoConfigHaiku::releaseContext()
++{
 +    if (m_context)
-+        JSGlobalContextRelease(m_context);
++        JSGlobalContextRelease(std::exchange(m_context, nullptr));
 +    if (m_group)
-+        JSContextGroupRelease(m_group);
++        JSContextGroupRelease(std::exchange(m_group, nullptr));
++}
++
++void CurlProxyAutoConfigHaiku::failed(Fault fault)
++{
++    m_state = State::Failed;
++    m_fault = fault;
++    m_failedAt = MonotonicTime::now();
++    m_cache.clear();
++    releaseContext();
 +}
 +
 +void CurlProxyAutoConfigHaiku::startFetch()
 +{
-+    m_state = State::Loading;
++    // Given as text: it is there, and may run this time.
 +    if (m_url.isEmpty()) {
-+        m_state = State::Failed;
-+        m_failedAt = MonotonicTime::now();
++        m_state = State::Ready;
++        m_fault = Fault::None;
 +        return;
 +    }
++    m_state = State::Loading;
 +    Thread::create("PAC fetch"_s, [protectedThis = Ref { *this }] {
 +        auto script = fetchScript(protectedThis->m_url);
 +        Locker locker { protectedThis->m_lock };
-+        protectedThis->m_script = WTF::move(script);
-+        protectedThis->m_state = protectedThis->m_script.isEmpty() ? State::Failed : State::Ready;
 +        protectedThis->m_failedAt = MonotonicTime::now();
++        if (script.noneFound) {
++            protectedThis->m_state = State::NoneFound;
++            protectedThis->m_fault = Fault::None;
++        } else if (script.text.isNull())
++            protectedThis->failed(Fault::NotLoaded);
++        else {
++            protectedThis->m_script = WTF::move(script.text);
++            protectedThis->m_state = State::Ready;
++            protectedThis->m_fault = Fault::None;
++        }
 +        protectedThis->m_condition.notifyAll();
 +    })->detach();
 +}
@@ -134057,8 +134136,6 @@ index 0000000000000000000000000000000000000000..cfe584684263b70efee25abaf9e46c69
 +{
 +    if (m_context)
 +        return true;
-+    if (m_scriptFailed)
-+        return false;
 +    m_group = JSContextGroupCreate();
 +    JSContextGroupSetExecutionTimeLimit(m_group, 2, terminateCallback, nullptr);
 +    m_context = JSGlobalContextCreateInGroup(m_group, nullptr);
@@ -134077,18 +134154,28 @@ index 0000000000000000000000000000000000000000..cfe584684263b70efee25abaf9e46c69
 +        JSStringRelease(string);
 +        if (exception) {
 +            WTFLogAlways("Summit: proxy auto-configuration script failed: %s", makeUTF8CString(jsString(m_context, exception)).legacyCStringPointer());
-+            m_scriptFailed = true;
-+            JSGlobalContextRelease(m_context);
-+            m_context = nullptr;
++            failed(Fault::NotAScript);
 +            return false;
 +        }
++    }
++    JSStringRef name = JSStringCreateWithUTF8CString("FindProxyForURL");
++    JSValueRef function = JSObjectGetProperty(m_context, global, name, nullptr);
++    JSStringRelease(name);
++    if (!JSValueIsObject(m_context, function) || !JSObjectIsFunction(m_context, JSValueToObject(m_context, function, nullptr))) {
++        WTFLogAlways("Summit: proxy auto-configuration script has no FindProxyForURL");
++        failed(Fault::NotAScript);
++        return false;
 +    }
 +    return true;
 +}
 +
 +// The first entry of a PAC answer that libcurl can use ("PROXY h:p; DIRECT").
++// An empty answer is DIRECT, as in other browsers; null for one that names
++// nothing usable.
 +static String proxyFromAnswer(const String& answer)
 +{
++    if (answer.containsOnly<isASCIIWhitespace>())
++        return emptyString();
 +    for (auto entry : StringView(answer).split(';')) {
 +        auto trimmed = entry.trim(isASCIIWhitespace<char16_t>);
 +        auto space = trimmed.find(isASCIIWhitespace<char16_t>);
@@ -134116,7 +134203,7 @@ index 0000000000000000000000000000000000000000..cfe584684263b70efee25abaf9e46c69
 +String CurlProxyAutoConfigHaiku::evaluate(const URL& url)
 +{
 +    if (!prepareContext())
-+        return emptyString();
++        return { };
 +    auto host = url.host().toString();
 +    if (host.startsWith('[') && host.endsWith(']'))
 +        host = host.substring(1, host.length() - 2);
@@ -134134,16 +134221,14 @@ index 0000000000000000000000000000000000000000..cfe584684263b70efee25abaf9e46c69
 +    JSStringRef name = JSStringCreateWithUTF8CString("FindProxyForURL");
 +    JSValueRef function = JSObjectGetProperty(m_context, global, name, nullptr);
 +    JSStringRelease(name);
-+    if (!JSValueIsObject(m_context, function) || !JSObjectIsFunction(m_context, JSValueToObject(m_context, function, nullptr))) {
-+        WTFLogAlways("Summit: proxy auto-configuration script has no FindProxyForURL");
-+        return emptyString();
-+    }
++    if (!JSValueIsObject(m_context, function))
++        return { };
 +    JSValueRef arguments[] = { jsValue(m_context, address), jsValue(m_context, host) };
 +    JSValueRef exception = nullptr;
 +    JSValueRef answer = JSObjectCallAsFunction(m_context, JSValueToObject(m_context, function, nullptr), nullptr, 2, arguments, &exception);
-+    if (exception || !answer) {
-+        WTFLogAlways("Summit: FindProxyForURL failed for %s", makeUTF8CString(host).legacyCStringPointer());
-+        return emptyString();
++    if (exception || !answer || !JSValueIsString(m_context, answer)) {
++        WTFLogAlways("Summit: the proxy auto-configuration script fails for an address, nothing goes to it");
++        return { };
 +    }
 +    return proxyFromAnswer(jsString(m_context, answer));
 +}
@@ -134151,19 +134236,60 @@ index 0000000000000000000000000000000000000000..cfe584684263b70efee25abaf9e46c69
 +String CurlProxyAutoConfigHaiku::proxyFor(const URL& url)
 +{
 +    Locker locker { m_lock };
-+    if (m_state == State::Loading)
-+        m_condition.waitFor(m_lock, 20_s, [&] { assertIsHeld(m_lock); return m_state != State::Loading; });
-+    if (m_state != State::Ready) {
-+        // As Firefox and Chrome: no script, no proxy. Asked again later.
-+        if (m_state == State::Failed && MonotonicTime::now() - m_failedAt > 30_s)
-+            startFetch();
-+        return { };
++    return answerFor(url);
++}
++
++bool CurlProxyAutoConfigHaiku::stops(const URL& url)
++{
++    Locker locker { m_lock };
++    return answerFor(url) == blockedProxy();
++}
++
++auto CurlProxyAutoConfigHaiku::fault() -> Fault
++{
++    Locker locker { m_lock };
++    if (m_state == State::Ready)
++        return Fault::FailsForAddress;
++    // Still loading: it did not come in time.
++    return m_fault == Fault::None ? Fault::NotLoaded : m_fault;
++}
++
++// Another network: what a script said there says nothing here (it may look
++// names up), and automatic detection looks for this network's script.
++void CurlProxyAutoConfigHaiku::noteNetworkChange()
++{
++    double change = networkChangedAtHaiku.load(std::memory_order_relaxed);
++    if (change == m_networkChange || m_state == State::Loading)
++        return;
++    m_networkChange = change;
++    m_cache.clear();
++    if (m_state != State::Ready || isAutomaticDetection(m_url)) {
++        releaseContext();
++        startFetch();
 +    }
++}
++
++String CurlProxyAutoConfigHaiku::answerFor(const URL& url)
++{
++    noteNetworkChange();
++    // Asked again later, by whoever wants to load something then.
++    if ((m_state == State::Failed || m_state == State::NoneFound) && MonotonicTime::now() - m_failedAt > 30_s)
++        startFetch();
++    if (m_state == State::Loading && !isMainThread())
++        m_condition.waitFor(m_lock, 20_s, [&] { assertIsHeld(m_lock); return m_state != State::Loading; });
++    if (m_state == State::NoneFound)
++        return emptyString();
++    if (m_state != State::Ready)
++        return blockedProxy();
 +    auto key = makeString(url.protocol().convertToASCIILowercase(), "://"_s, url.host().convertToASCIILowercase(), ':', url.port().value_or(0));
 +    auto now = MonotonicTime::now();
 +    if (auto cached = m_cache.find(key); cached != m_cache.end() && now - cached->value.time < 60_s)
 +        return cached->value.proxy;
 +    auto proxy = evaluate(url);
++    if (m_state != State::Ready)
++        return blockedProxy();
++    if (proxy.isNull())
++        proxy = blockedProxy();
 +    if (m_cache.size() > 1000)
 +        m_cache.clear();
 +    m_cache.set(key, CachedAnswer { proxy.isolatedCopy(), now });
@@ -134175,10 +134301,10 @@ index 0000000000000000000000000000000000000000..cfe584684263b70efee25abaf9e46c69
 +#endif // PLATFORM(HAIKU) && USE(SUMMIT)
 diff --git a/Source/WebCore/platform/network/curl/CurlProxyAutoConfigHaiku.h b/Source/WebCore/platform/network/curl/CurlProxyAutoConfigHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..25440214ccb2489d434a896d0aaf6a37a5b9fbf0
+index 0000000000000000000000000000000000000000..71c814f769e44e6d35dade5c478e44fc07a17c03
 --- /dev/null
 +++ b/Source/WebCore/platform/network/curl/CurlProxyAutoConfigHaiku.h
-@@ -0,0 +1,61 @@
+@@ -0,0 +1,81 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
@@ -134204,6 +134330,11 @@ index 0000000000000000000000000000000000000000..25440214ccb2489d434a896d0aaf6a37
 +// own that has no DOM and no network (the PAC helpers only, dnsResolve and
 +// myIpAddress through the system's resolver), with a time limit. Answers are
 +// cached per scheme, host and port for a minute.
++// Who names a script wants a proxy: while it cannot be loaded, is no script
++// or fails for an address, nothing goes out to it. Only automatic detection
++// (WPAD) that finds no script at all means no proxy.
++// Whatever failed is asked again after 30 seconds, or once the network has
++// changed. The main thread does not wait for a script that is being loaded.
 +class CurlProxyAutoConfigHaiku : public ThreadSafeRefCounted<CurlProxyAutoConfigHaiku> {
 +public:
 +    static Ref<CurlProxyAutoConfigHaiku> create(const String& url, const String& script);
@@ -134211,15 +134342,28 @@ index 0000000000000000000000000000000000000000..25440214ccb2489d434a896d0aaf6a37
 +
 +    // The libcurl proxy for url ("http://h:p", "https://h:p", "socks5h://h:p",
 +    // "socks4://h:p"), empty for DIRECT. Waits for the script on first use.
++    // blockedProxy() when the script gives no answer.
 +    String proxyFor(const URL&);
++    // A proxy that nothing answers at, for whoever does not ask stops() first.
++    static String blockedProxy() { return "http://127.0.0.1:9"_s; }
++
++    enum class Fault : uint8_t { None, NotLoaded, NotAScript, FailsForAddress };
++    // Whether nothing may go to url.
++    bool stops(const URL&);
++    Fault fault();
 +
 +private:
 +    CurlProxyAutoConfigHaiku(const String& url, const String& script);
 +    void startFetch() WTF_REQUIRES_LOCK(m_lock);
++    void noteNetworkChange() WTF_REQUIRES_LOCK(m_lock);
++    String answerFor(const URL&) WTF_REQUIRES_LOCK(m_lock);
++    // Null when the script has no usable answer.
 +    String evaluate(const URL&) WTF_REQUIRES_LOCK(m_lock);
 +    bool prepareContext() WTF_REQUIRES_LOCK(m_lock);
++    void releaseContext() WTF_REQUIRES_LOCK(m_lock);
++    void failed(Fault) WTF_REQUIRES_LOCK(m_lock);
 +
-+    enum class State : uint8_t { Loading, Ready, Failed };
++    enum class State : uint8_t { Loading, Ready, Failed, NoneFound };
 +    struct CachedAnswer {
 +        String proxy;
 +        MonotonicTime time;
@@ -134229,11 +134373,13 @@ index 0000000000000000000000000000000000000000..25440214ccb2489d434a896d0aaf6a37
 +    Lock m_lock;
 +    Condition m_condition;
 +    State m_state WTF_GUARDED_BY_LOCK(m_lock) { State::Loading };
++    Fault m_fault WTF_GUARDED_BY_LOCK(m_lock) { Fault::None };
 +    MonotonicTime m_failedAt WTF_GUARDED_BY_LOCK(m_lock);
++    // The network change (in seconds) that was seen last.
++    double m_networkChange WTF_GUARDED_BY_LOCK(m_lock) { 0 };
 +    String m_script WTF_GUARDED_BY_LOCK(m_lock);
 +    JSContextGroupRef m_group WTF_GUARDED_BY_LOCK(m_lock) { nullptr };
 +    JSGlobalContextRef m_context WTF_GUARDED_BY_LOCK(m_lock) { nullptr };
-+    bool m_scriptFailed WTF_GUARDED_BY_LOCK(m_lock) { false };
 +    HashMap<String, CachedAnswer> m_cache WTF_GUARDED_BY_LOCK(m_lock);
 +};
 +
@@ -233544,10 +233690,10 @@ index 0000000000000000000000000000000000000000..6ed02e6d09356582d9edce672fc19dd1
 +#endif
 diff --git a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextAPIProxyHaiku.cpp b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextAPIProxyHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..5c3c3e28bcec5303ef2d42018175979942308c08
+index 0000000000000000000000000000000000000000..8a3972020185217c05fb50d314efebe8286c1ce7
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextAPIProxyHaiku.cpp
-@@ -0,0 +1,238 @@
+@@ -0,0 +1,246 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +// chrome.proxy.settings / browser.proxy.settings (Summit #329). The value is
 +// kept with the extension's state ("ProxySettings") and given to the browser
@@ -233676,6 +233822,14 @@ index 0000000000000000000000000000000000000000..5c3c3e28bcec5303ef2d420181759799
 +            completion(false, "An autoConfig proxy setting needs autoConfigUrl."_s);
 +            return;
 +        }
++#if !PLATFORM(HAIKU)
++        // The network process runs no script here. The extension must hear
++        // it, or it says that it is connected.
++        if (mode == "pac_script"_s || mode == "auto_detect"_s || type == "autoConfig"_s || type == "autoDetect"_s) {
++            completion(false, "Summit cannot follow a proxy script or detect a proxy on this system. The proxy setting was not changed."_s);
++            return;
++        }
++#endif
 +    }
 +    auto proposedState = stateWithWebExtensionPermissions(m_state.get(), nativePermissionState());
 +    if (!proposedState) {
