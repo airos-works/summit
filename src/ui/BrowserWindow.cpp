@@ -11327,9 +11327,11 @@ void BrowserWindow::NewPageRequested(const BMessage& message)
         CreateTab(shown, true, nullptr, index, 0, 0, identifier, 0);
         return;
     }
+    // The engine says when only the page that it made will do.
+    const bool limited = message.GetBool("limited", false);
     // A link with a target clicked with the preview modifiers (#645): a
     // preview of it instead of the new page.
-    if (const uint32 preview = PreviewModifiers(); preview && !message.GetBool("popup", false) && message.GetBool("user_gesture", false)
+    if (const uint32 preview = PreviewModifiers(); preview && !limited && !message.GetBool("popup", false) && message.GetBool("user_gesture", false)
         && button == B_PRIMARY_MOUSE_BUTTON && uint32(modifiers & (B_SHIFT_KEY | B_COMMAND_KEY | B_CONTROL_KEY | B_OPTION_KEY)) == preview)
         if (const auto target = PreviewTarget(*opener, url); !target.empty()) {
             BWebKitView::DeclineNewPage(identifier);
@@ -11337,7 +11339,7 @@ void BrowserWindow::NewPageRequested(const BMessage& message)
             return;
         }
     // A clicked link that a rule sends elsewhere (#715).
-    if (!fPrivate && !opener->offTheRecord && button == B_PRIMARY_MOUSE_BUTTON && !message.GetBool("popup", false)
+    if (!limited && !fPrivate && !opener->offTheRecord && button == B_PRIMARY_MOUSE_BUTTON && !message.GetBool("popup", false)
         && message.GetBool("user_gesture", false) && RegistrableDomain(url) != RegistrableDomain(opener->url)
         && RoutesPageLink(url.c_str(), opener->url.c_str())) {
         BWebKitView::DeclineNewPage(identifier);
