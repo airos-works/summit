@@ -41881,7 +41881,7 @@ index 8ff191742b76ebcf8ba82da106a1e989ab5101a2..1bced4d17e710220e0fd962ab9cceaa8
      undefined setStrokeColor(DOMString color, optional unrestricted float alpha);
      undefined setStrokeColor(unrestricted float grayLevel, optional unrestricted float alpha = 1);
 diff --git a/Source/WebCore/html/canvas/CanvasRenderingContext2DBase.cpp b/Source/WebCore/html/canvas/CanvasRenderingContext2DBase.cpp
-index 6af38af0e55bd9bab6f5043525c371f79b3396e5..0a5d6c36adf412f33b3ad6a07b6ae5d542e0f9c8 100644
+index 6af38af0e55bd9bab6f5043525c371f79b3396e5..b5bfe8385f93ef2764a3fbd3b72f8470e1e48d4b 100644
 --- a/Source/WebCore/html/canvas/CanvasRenderingContext2DBase.cpp
 +++ b/Source/WebCore/html/canvas/CanvasRenderingContext2DBase.cpp
 @@ -32,6 +32,10 @@
@@ -42008,7 +42008,21 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..0a5d6c36adf412f33b3ad6a07b6ae5d5
      context->clearRect(rect);
      if (saved)
          context->restore();
-@@ -3141,10 +3226,30 @@ void CanvasRenderingContext2DBase::willUpdateContents(GraphicsContext& context,
+@@ -3102,6 +3187,13 @@ void CanvasRenderingContext2DBase::willUpdateContents(GraphicsContext& context,
+ {
+     ASSERT(&context == effectiveDrawingContext());
+     invalidateCachedContents(options);
++#if USE(SUMMIT)
++    if (m_readBacks.counting && !m_readBacks.moved) {
++        ++m_readBacks.draws;
++        double area = canvasBase().size().unclampedArea();
++        m_readBacks.area += rect ? std::min<double>(area, options.contains(WillUpdateContentsOption::ApplyTransform) ? state().transform.mapRect(*rect).area() : rect->area()) : area;
++    }
++#endif
+ 
+     m_hasDeferredOperations = true;
+ 
+@@ -3141,10 +3233,30 @@ void CanvasRenderingContext2DBase::willUpdateContents(GraphicsContext& context,
          if (context.shouldAntialias())
              dirtyRect.inflate(1);
  #if USE(COORDINATED_GRAPHICS)
@@ -42040,7 +42054,17 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..0a5d6c36adf412f33b3ad6a07b6ae5d5
  #else
          m_dirtyRect.unite(dirtyRect);
  #endif
-@@ -3849,6 +3954,33 @@ Ref<TextMetrics> CanvasRenderingContext2DBase::measureTextInternal(const TextRun
+@@ -3387,6 +3499,9 @@ ExceptionOr<Ref<ImageData>> CanvasRenderingContext2DBase::getImageData(int sx, i
+             return imageData.releaseNonNull();
+     }
+ 
++#if USE(SUMMIT)
++    const_cast<CanvasRenderingContext2DBase&>(*this).willReadBack();
++#endif
+     RefPtr<ImageBuffer> buffer = protect(canvasBase())->makeRenderingResultsAvailable();
+     if (!buffer)
+         return ImageData::create(imageDataRect.width(), imageDataRect.height(), m_settings.colorSpace, settings);
+@@ -3849,6 +3964,33 @@ Ref<TextMetrics> CanvasRenderingContext2DBase::measureTextInternal(const TextRun
      metrics->setActualBoundingBoxLeft(glyphOverflow.left - offset.x());
      metrics->setActualBoundingBoxRight(fontWidth + glyphOverflow.right + offset.x());
  
@@ -42074,8 +42098,115 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..0a5d6c36adf412f33b3ad6a07b6ae5d5
      return metrics;
  }
  
+@@ -4267,6 +4409,95 @@ ImageBuffer* CanvasRenderingContext2DBase::buffer() const
+     return nullptr;
+ }
+ 
++#if USE(SUMMIT)
++// Each read of a canvas on the GPU waits for the GPU, about a quarter of a
++// millisecond, however small it is. A canvas that is read many times a frame and
++// not drawn much is faster on the CPU, as with willReadFrequently. The rule
++// counts, it does not take the time: a page gets the same canvas every time.
++void CanvasRenderingContext2DBase::willReadBack()
++{
++    static const bool enabled = [] {
++        const char* value = std::getenv("SUMMIT_CANVAS_READ_RULE");
++        return !value || std::strcmp(value, "0");
++    }();
++    auto& counts = m_readBacks;
++    if (!enabled || counts.moved || !isAccelerated())
++        return;
++
++    uint64_t frame = 0;
++    if (RefPtr document = dynamicDowncast<Document>(protect(canvasBase())->scriptExecutionContext()); document && document->page())
++        frame = document->page()->renderingUpdateCount();
++    else
++        frame = static_cast<uint64_t>(MonotonicTime::now().secondsSinceEpoch().milliseconds() / 16);
++
++    static constexpr unsigned minimumReads = 8;
++    static constexpr unsigned heavyFramesToMove = 10;
++    static constexpr unsigned readsToMoveAtOnce = 1000;
++    auto readsOutweighDrawing = [&] {
++        // In microseconds: what the reads wait for, and what drawing costs more on
++        // the CPU, a part for each call and a part for the area (1000 pixels each).
++        double reads = counts.reads * 250.;
++        double drawing = counts.draws * 20. + counts.area / 1000;
++        return counts.reads >= minimumReads && reads > 2 * drawing;
++    };
++    if (!counts.counting || frame != counts.frame) {
++        // A frame without a read ends the row too.
++        bool follows = counts.counting && frame == counts.frame + 1;
++        counts.heavyFrames = counts.counting && readsOutweighDrawing() ? counts.heavyFrames + 1 : 0;
++        if (!follows)
++            counts.heavyFrames = std::min(counts.heavyFrames, 1u);
++        counts.frame = frame;
++        counts.reads = 0;
++        counts.draws = 0;
++        counts.area = 0;
++        counts.counting = true;
++    }
++    ++counts.reads;
++    if (counts.heavyFrames < heavyFramesToMove && !(counts.reads >= readsToMoveAtOnce && readsOutweighDrawing()))
++        return;
++
++    // Only while nothing but the canvas and its current state has to be moved;
++    // otherwise at a later read.
++    auto format = pixelFormat();
++    if (m_stateStack.size() != 1 || state().hasClip || state().targetSwitcher || m_printRecorder || is<PaintRenderingContext2D>(*this)
++        || (format != PixelFormat::BGRA8 && format != PixelFormat::RGBA8))
++        return;
++    RefPtr scriptExecutionContext = protect(canvasBase())->scriptExecutionContext();
++    RefPtr from = m_buffer;
++    if (!scriptExecutionContext || !from)
++        return;
++    IntRect rect { { }, canvasBase().size() };
++    PixelBufferFormat pixels { AlphaPremultiplication::Premultiplied, format, colorSpace() };
++    RefPtr contents = from->getPixelBuffer(pixels, rect);
++    RefPtr to = ImageBuffer::create(rect.size(), RenderingMode::Unaccelerated, RenderingPurpose::Canvas, 1, colorSpace(), format, scriptExecutionContext->graphicsClient());
++    counts.moved = true; // One try.
++    if (!contents || !to)
++        return;
++    to->putPixelBuffer(*contents, rect, { }, AlphaPremultiplication::Premultiplied);
++    auto& context = to->context();
++    context.setShadowsIgnoreTransforms(true);
++    context.setImageInterpolationQuality(defaultInterpolationQuality);
++    context.setStrokeThickness(1);
++    context.save(); // As in ensureBackingStore().
++    context.mergeAllChanges(from->context().state());
++    context.setCTM(from->context().getCTM());
++    from->context().restore();
++    clearContentsFromLayer();
++    m_buffer = to;
++    m_bufferNativeImage = nullptr;
++    updateMemoryCost(to->memoryCost());
++    static const bool logs = std::getenv("SUMMIT_CANVAS_READ_LOG");
++    if (logs)
++        WTFLogAlways("Summit: a canvas of %d x %d that is read often is drawn on the CPU now", rect.width(), rect.height());
++
++    if (RefPtr canvasElement = dynamicDowncast<HTMLCanvasElement>(canvasBase())) {
++        canvasElement->invalidateStyleAndLayerComposition();
++        if (CheckedPtr renderer = canvasElement->renderBox())
++            renderer->repaint();
++    }
++}
++#endif
++
+ RefPtr<ImageBuffer> CanvasRenderingContext2DBase::allocateImageBuffer() const
+ {
+     if (!protect(canvasBase())->validateArea())
+@@ -4275,6 +4506,10 @@ RefPtr<ImageBuffer> CanvasRenderingContext2DBase::allocateImageBuffer() const
+     if (!scriptExecutionContext)
+         return nullptr;
+     RenderingMode renderingMode = !willReadFrequently() && protect(canvasBase())->shouldAccelerate() ? RenderingMode::Accelerated : RenderingMode::Unaccelerated;
++#if USE(SUMMIT)
++    if (m_readBacks.moved)
++        renderingMode = RenderingMode::Unaccelerated;
++#endif
+     if (auto renderingModeForTesting = this->renderingModeForTesting())
+         renderingMode = *renderingModeForTesting;
+     return ImageBuffer::create(canvasBase().size(), renderingMode, RenderingPurpose::Canvas, 1, colorSpace(), pixelFormat(), scriptExecutionContext->graphicsClient());
 diff --git a/Source/WebCore/html/canvas/CanvasRenderingContext2DBase.h b/Source/WebCore/html/canvas/CanvasRenderingContext2DBase.h
-index 6408c69b79e7386736df0fbaf49cd4bd8d069d13..baf300de5877f0222d2f9f335bd991e3f5d0912c 100644
+index 6408c69b79e7386736df0fbaf49cd4bd8d069d13..65f0bc5cf9b81fef35525e08f57d3c6b59d55553 100644
 --- a/Source/WebCore/html/canvas/CanvasRenderingContext2DBase.h
 +++ b/Source/WebCore/html/canvas/CanvasRenderingContext2DBase.h
 @@ -54,6 +54,7 @@
@@ -42114,7 +42245,17 @@ index 6408c69b79e7386736df0fbaf49cd4bd8d069d13..baf300de5877f0222d2f9f335bd991e3
  class CanvasRenderingContext2DBase : public CanvasRenderingContext, public CanvasPath {
      WTF_MAKE_TZONE_ALLOCATED(CanvasRenderingContext2DBase);
      friend class CanvasFilterContextSwitcher;
-@@ -350,6 +372,9 @@ public:
+@@ -101,6 +123,9 @@ public:
+     bool isAccelerated() const;
+     bool hasDrawableContent() const;
+     bool ensureBackingStore();
++#if USE(SUMMIT)
++    void willReadBack();
++#endif
+ #if ENABLE(PIXEL_FORMAT_RGBA16F)
+     bool isHDR() const final;
+     void setDynamicRangeLimit(PlatformDynamicRangeLimit) final;
+@@ -350,6 +375,9 @@ public:
          Color shadowColor;
          double globalAlpha;
          AffineTransform transform;
@@ -42124,7 +42265,7 @@ index 6408c69b79e7386736df0fbaf49cd4bd8d069d13..baf300de5877f0222d2f9f335bd991e3
          std::optional<AffineTransform> transformInverse;
          Vector<double> lineDash;
          double lineDashOffset;
-@@ -405,6 +430,12 @@ protected:
+@@ -405,6 +433,12 @@ protected:
      static constexpr auto DefaultFontFamily = "sans-serif"_s;
  
      const State& state() const LIFETIME_BOUND { return m_stateStack.last(); }
@@ -42137,6 +42278,26 @@ index 6408c69b79e7386736df0fbaf49cd4bd8d069d13..baf300de5877f0222d2f9f335bd991e3
      void realizeSaves();
      State& modifiableState() LIFETIME_BOUND { ASSERT(!m_unrealizedSaveCount || m_stateStack.size() >= MaxSaveCount); return m_stateStack.last(); }
  
+@@ -620,6 +654,19 @@ private:
+     const CanvasRenderingContext2DSettings m_settings;
+     bool m_hasDeferredOperations { false };
+     mutable bool m_hasCreatedImageBuffer { false };
++#if USE(SUMMIT)
++    // A canvas on the GPU that is read often is moved to the CPU, once (summit#798).
++    struct ReadBacks {
++        uint64_t frame { 0 };
++        unsigned reads { 0 };
++        unsigned draws { 0 };
++        double area { 0 };
++        unsigned heavyFrames { 0 };
++        bool counting { false };
++        bool moved { false };
++    };
++    ReadBacks m_readBacks;
++#endif
+ #if ENABLE(PIXEL_FORMAT_RGBA16F)
+     const bool m_canStoreEDRContent;
+     const bool m_shouldShowEDRContent;
 diff --git a/Source/WebCore/html/canvas/GPUCanvasContext.cpp b/Source/WebCore/html/canvas/GPUCanvasContext.cpp
 index ea20bb59c81e9f33cae4b88b5cd022f851095863..4c4636709577fb551773da2b6386f8c31c2395c9 100644
 --- a/Source/WebCore/html/canvas/GPUCanvasContext.cpp
@@ -150084,7 +150245,7 @@ index 6b0c54ad0fc4bd3bda6e4855055e1f55a6a9dd8c..05dc197aeaf2281bc50fa2304cace9fb
      bool hitTest(const HitTestRequest&, const HitTestLocation&, HitTestResult&);
  
 diff --git a/Source/WebCore/rendering/RenderLayerBacking.cpp b/Source/WebCore/rendering/RenderLayerBacking.cpp
-index 6f6047c75bdd584e863f097f62c327bc75ee5787..7b252b067842522275e99fceb16a6ff6c6a73817 100644
+index 6f6047c75bdd584e863f097f62c327bc75ee5787..2816a60ef702a464049c75984244e6bbe9635ad2 100644
 --- a/Source/WebCore/rendering/RenderLayerBacking.cpp
 +++ b/Source/WebCore/rendering/RenderLayerBacking.cpp
 @@ -142,6 +142,15 @@
@@ -150249,7 +150410,21 @@ index 6f6047c75bdd584e863f097f62c327bc75ee5787..7b252b067842522275e99fceb16a6ff6
      if (needsFullRepaint && canIssueSetNeedsDisplay())
          setContentsNeedDisplay();
  }
-@@ -1778,6 +1894,44 @@ private:
+@@ -1616,6 +1732,13 @@ bool RenderLayerBacking::updateConfiguration(const RenderLayer* compositingAnces
+ 
+         layerConfigChanged = true;
+     }
++#if USE(SUMMIT)
++    else if (renderer->isRenderHTMLCanvas() && graphicsLayer->hasContentsDisplayDelegate()) {
++        // A canvas that was moved to the CPU, on a layer that stays (summit#798).
++        graphicsLayer->setContentsDisplayDelegate(nullptr, GraphicsLayer::ContentsLayerPurpose::Canvas);
++        layerConfigChanged = true;
++    }
++#endif
+ #if ENABLE(MODEL_ELEMENT)
+     else if (is<RenderModel>(renderer)) {
+         RefPtr element = downcast<HTMLModelElement>(renderer->element());
+@@ -1778,6 +1901,44 @@ private:
  LayoutRect RenderLayerBacking::computePrimaryGraphicsLayerRect(const RenderLayer* compositedAncestor, const LayoutRect& parentGraphicsLayerRect) const
  {
      ComputedOffsets compositedBoundsOffset(*m_owningLayer, compositedAncestor, compositedBounds(), parentGraphicsLayerRect, { });
@@ -150294,7 +150469,7 @@ index 6f6047c75bdd584e863f097f62c327bc75ee5787..7b252b067842522275e99fceb16a6ff6
      return LayoutRect(encloseRectToDevicePixels(LayoutRect(toLayoutPoint(compositedBoundsOffset.fromParentGraphicsLayer()), compositedBounds().size()),
          pixelSnappingScaleFactor()));
  }
-@@ -1888,6 +2042,22 @@ void RenderLayerBacking::updateGeometry(const RenderLayer* compositedAncestor)
+@@ -1888,6 +2049,22 @@ void RenderLayerBacking::updateGeometry(const RenderLayer* compositedAncestor)
  #endif
      updateBlendMode(style);
      updateContentsScalingFilters(style);
@@ -150317,7 +150492,7 @@ index 6f6047c75bdd584e863f097f62c327bc75ee5787..7b252b067842522275e99fceb16a6ff6
  
  #if ENABLE(VIDEO)
      updateVideoGravity(style);
-@@ -2185,8 +2355,18 @@ void RenderLayerBacking::updateGeometry(const RenderLayer* compositedAncestor)
+@@ -2185,8 +2362,18 @@ void RenderLayerBacking::updateGeometry(const RenderLayer* compositedAncestor)
  
      positionOverflowControlsLayers();
  
@@ -150337,7 +150512,7 @@ index 6f6047c75bdd584e863f097f62c327bc75ee5787..7b252b067842522275e99fceb16a6ff6
  
  #if ENABLE(MODEL_ELEMENT)
      if (is<RenderModel>(renderer))
-@@ -4112,6 +4292,56 @@ void RenderLayerBacking::updateDirectlyCompositedBackgroundColor(PaintedContents
+@@ -4112,6 +4299,56 @@ void RenderLayerBacking::updateDirectlyCompositedBackgroundColor(PaintedContents
      didUpdateContentsRect = true;
  }
  
@@ -150394,7 +150569,7 @@ index 6f6047c75bdd584e863f097f62c327bc75ee5787..7b252b067842522275e99fceb16a6ff6
  // Only bitmap images are directly composited, so the layer shows the image's current frame at its natural size.
  static RefPtr<NativeImage> nativeImageForDirectlyCompositedImage(Image& image)
  {
-@@ -4156,7 +4386,14 @@ void RenderLayerBacking::updateDirectlyCompositedBackgroundImage(PaintedContents
+@@ -4156,7 +4393,14 @@ void RenderLayerBacking::updateDirectlyCompositedBackgroundImage(PaintedContents
      graphicsLayer->setContentsTilePhase(geometry.phase);
      graphicsLayer->setContentsRect(geometry.destinationRect);
      graphicsLayer->setContentsClippingRect(FloatRoundedRect(geometry.destinationRect));
@@ -150410,7 +150585,7 @@ index 6f6047c75bdd584e863f097f62c327bc75ee5787..7b252b067842522275e99fceb16a6ff6
          graphicsLayer->setContentsToNativeImage(nativeImage.get());
  
      didUpdateContentsRect = true;
-@@ -4229,6 +4466,11 @@ void RenderLayerBacking::updatePaintingPhases()
+@@ -4229,6 +4473,11 @@ void RenderLayerBacking::updatePaintingPhases()
  
  static bool supportsDirectlyCompositedBoxDecorations(const RenderLayerModelObject& renderer)
  {
@@ -150422,7 +150597,7 @@ index 6f6047c75bdd584e863f097f62c327bc75ee5787..7b252b067842522275e99fceb16a6ff6
      CheckedRef style = renderer.style();
      if (renderer.hasClip())
          return false;
-@@ -4556,6 +4798,29 @@ bool RenderLayerBacking::isDirectlyCompositedImage() const
+@@ -4556,6 +4805,29 @@ bool RenderLayerBacking::isDirectlyCompositedImage() const
          if (image->currentFrameOrientation() != ImageOrientation::Orientation::None)
              return false;
  
@@ -150452,7 +150627,7 @@ index 6f6047c75bdd584e863f097f62c327bc75ee5787..7b252b067842522275e99fceb16a6ff6
          return protect(m_graphicsLayer)->canDirectlyCompositeNativeImage();
      }
  
-@@ -4702,6 +4967,11 @@ void RenderLayerBacking::updateImageContents(PaintedContentsInfo& contentsInfo)
+@@ -4702,6 +4974,11 @@ void RenderLayerBacking::updateImageContents(PaintedContentsInfo& contentsInfo)
          if (!cachedImage->isLoaded())
              return;
  
@@ -150464,7 +150639,7 @@ index 6f6047c75bdd584e863f097f62c327bc75ee5787..7b252b067842522275e99fceb16a6ff6
          if (RefPtr nativeImage = nativeImageForDirectlyCompositedImage(*image))
              protect(m_graphicsLayer)->setContentsToNativeImage(nativeImage.get());
  
-@@ -4742,7 +5012,11 @@ LayoutRect RenderLayerBacking::contentsBox() const
+@@ -4742,7 +5019,11 @@ LayoutRect RenderLayerBacking::contentsBox() const
  #endif
  
      if (CheckedPtr renderViewTransitionCapture = dynamicDowncast<RenderViewTransitionCapture>(*renderBox))
