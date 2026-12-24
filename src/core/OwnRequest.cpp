@@ -2,6 +2,7 @@
 #include "NetworkSettings.h"
 #include <algorithm>
 #include <cctype>
+#include <condition_variable>
 #include <mutex>
 #include <utility>
 #ifndef _WIN32
@@ -11,6 +12,7 @@
 namespace summit::network {
 namespace {
 std::mutex gLock;
+std::condition_variable gGiven;
 RequestWay gWay;
 std::function<void()> gRefused;
 
@@ -38,20 +40,24 @@ bool ByTheHook(CURL* curl, const std::string& url, bool& proxied)
 
 RequestWay OwnWay()
 {
-    std::lock_guard lock(gLock);
-    if (gWay) return gWay;
+    std::unique_lock lock(gLock);
 #ifdef SUMMIT_LINUX_DESKTOP
-    return [](CURL*, const std::string&, bool&) { return false; };
-#else
-    return ByTheHook;
+    // A request at the start waits for the settings: failing, it would be
+    // tried again only after half an hour or more.
+    gGiven.wait_for(lock, std::chrono::minutes(1), [] { return gWay != nullptr; });
+    if (!gWay) return [](CURL*, const std::string&, bool&) { return false; };
 #endif
+    return gWay ? gWay : ByTheHook;
 }
 }
 
 void SetOwnRequestWay(RequestWay way)
 {
-    std::lock_guard lock(gLock);
-    gWay = std::move(way);
+    {
+        std::lock_guard lock(gLock);
+        gWay = std::move(way);
+    }
+    gGiven.notify_all();
 }
 
 void SetProxyRefused(std::function<void()> refused)
@@ -61,15 +67,14 @@ void SetProxyRefused(std::function<void()> refused)
 }
 
 OwnRequest::OwnRequest(std::string url)
-    : OwnRequest(std::move(url), OwnWay())
+    : OwnRequest(std::move(url), RequestWay())
 {
 }
 
 OwnRequest OwnRequest::Update(std::string url)
 {
-    auto way = OwnWay();
-    return OwnRequest(std::move(url), [way = std::move(way)](CURL* curl, const std::string& url, bool& proxied) {
-        if (!HasUpdateCurlHook()) return way(curl, url, proxied);
+    return OwnRequest(std::move(url), [](CURL* curl, const std::string& url, bool& proxied) {
+        if (!HasUpdateCurlHook()) return OwnWay()(curl, url, proxied);
         proxied = true;
         return ApplyToUpdateCurl(curl, url);
     });
@@ -190,7 +195,8 @@ CURLcode OwnRequest::Perform()
         for (auto option : {CURLOPT_PROXYUSERNAME, CURLOPT_PROXYPASSWORD, CURLOPT_DOH_URL}) curl_easy_setopt(curl, option, nullptr);
         curl_easy_setopt(curl, CURLOPT_RESOLVE, nullptr);
         fProxied = false;
-        if (!fWay || !fWay(curl, fURL, fProxied)) return Fail(CURLE_COULDNT_RESOLVE_PROXY, "The proxy or DNS setting cannot be followed.");
+        // The settings of this moment: they can change during the redirects.
+        if (!(fWay ? fWay : OwnWay())(curl, fURL, fProxied)) return Fail(CURLE_COULDNT_RESOLVE_PROXY, "The proxy or DNS setting cannot be followed.");
         curl_easy_setopt(curl, CURLOPT_URL, fURL.c_str());
         error[0] = 0;
         const CURLcode code = curl_easy_perform(curl);

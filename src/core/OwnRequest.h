@@ -12,7 +12,7 @@ namespace summit::network {
 using RequestWay = std::function<bool(CURL*, const std::string& url, bool& proxied)>;
 // The way of the requests that belong to no page, from the user's settings.
 // Set it before the first of them and again when the settings change; any
-// thread. On Linux they fail until then, and nothing leaves; elsewhere
+// thread. On Linux they wait for it, at most a minute; elsewhere
 // SetCurlHook's settings are followed as long as this is not called.
 void SetOwnRequestWay(RequestWay);
 // Called when a proxy refused the name and password that the way gave, on the
