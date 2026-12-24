@@ -144439,7 +144439,7 @@ index 445f08d97f887e47f3b95da068279574fc4a27da..8083bdebac42b2ca2247462908fc7a22
      return sanitizeFilename(filename);
  }
 diff --git a/Source/WebCore/platform/network/soup/SoupNetworkSession.cpp b/Source/WebCore/platform/network/soup/SoupNetworkSession.cpp
-index 8f49c13ae943b8aeacb0b5c0fb3c08060961097d..5f0e22f5c60d095309c4c43394332a2791f56fe9 100644
+index 8f49c13ae943b8aeacb0b5c0fb3c08060961097d..7dc80aab87b1563bc666afe85ed66cf461bc262c 100644
 --- a/Source/WebCore/platform/network/soup/SoupNetworkSession.cpp
 +++ b/Source/WebCore/platform/network/soup/SoupNetworkSession.cpp
 @@ -38,12 +38,27 @@
@@ -144470,7 +144470,108 @@ index 8f49c13ae943b8aeacb0b5c0fb3c08060961097d..5f0e22f5c60d095309c4c43394332a27
  
  namespace WebCore {
  
-@@ -123,6 +138,10 @@ SoupNetworkSession::SoupNetworkSession(PAL::SessionID sessionID)
+@@ -97,6 +112,84 @@ private:
+     HashSet<String> m_certificates;
+ };
+ 
++#if USE(SUMMIT)
++// The hosts that are only reached over https (resources/hsts/preload.bin,
++// tools/hsts-preload.py), beside the network process's program. Sorted hashes,
++// the lowest bit says whether the host's subdomains count too. Mapped, so only
++// the pages that a search touches are read.
++static std::span<const uint8_t> hstsPreloadSummit()
++{
++    static NeverDestroyed<std::optional<FileSystem::MappedFileData>> file = []() -> std::optional<FileSystem::MappedFileData> {
++        GUniquePtr<char> program(g_file_read_link("/proc/self/exe", nullptr));
++        if (!program)
++            return std::nullopt;
++        GUniquePtr<char> folder(g_path_get_dirname(program.get()));
++        GUniquePtr<char> path(g_build_filename(folder.get(), "hsts", "preload.bin", nullptr));
++        auto mapped = FileSystem::mapFile(String::fromUTF8(path.get()).impl(), FileSystem::MappedFileMode::Shared);
++        if (!mapped || mapped->size() < 16 || memcmp(mapped->span().data(), "SHSTS1\0\0", 8))
++            return std::nullopt;
++        return mapped;
++    }();
++    return file.get() ? file.get()->span() : std::span<const uint8_t> { };
++}
++
++static bool isHSTSPreloadedNameSummit(const char* domain)
++{
++    auto bytes = hstsPreloadSummit();
++    if (bytes.empty() || !domain || !*domain)
++        return false;
++    auto at = [&](size_t index) {
++        uint64_t value;
++        memcpySpan(asMutableByteSpan(value), bytes.subspan(16 + index * 8, 8));
++        return GUINT64_FROM_LE(value);
++    };
++    const size_t count = (bytes.size() - 16) / 8;
++    GUniquePtr<char> ascii(g_hostname_to_ascii(domain)); // the enforcer asks with Unicode names
++    if (!ascii)
++        return false;
++    bool whole = true;
++    for (const char* name = ascii.get(); name; whole = false) {
++        uint64_t hash = 0xcbf29ce484222325ull;
++        for (const char* c = name; *c; ++c)
++            hash = (hash ^ static_cast<uint8_t>(g_ascii_tolower(*c))) * 0x100000001b3ull;
++        hash &= ~1ull;
++        size_t low = 0;
++        for (size_t high = count; low < high;) {
++            const size_t middle = low + (high - low) / 2;
++            if (at(middle) < hash)
++                low = middle + 1;
++            else
++                high = middle;
++        }
++        for (; low < count && (at(low) & ~1ull) == hash; ++low) {
++            if (whole || (at(low) & 1))
++                return true;
++        }
++        name = strchr(name, '.');
++        if (name)
++            ++name;
++    }
++    return false;
++}
++
++bool SoupNetworkSession::isHSTSPreloadedSummit(const URL& url)
++{
++    return isHSTSPreloadedNameSummit(makeUTF8CString(url.host()).legacyCStringPointer());
++}
++
++// Every enforcer asks its class, so the list counts in each session, private
++// and Tor ones too, and it is nothing that clearing could take away.
++template<GType (*type)()> static void useHSTSPreloadSummit()
++{
++    static gboolean (*known)(SoupHSTSEnforcer*, const char*);
++    auto* enforcer = SOUP_HSTS_ENFORCER_CLASS(g_type_class_ref(type()));
++    known = enforcer->has_valid_policy;
++    enforcer->has_valid_policy = [](SoupHSTSEnforcer* enforcer, const char* domain) -> gboolean {
++        return known(enforcer, domain) || isHSTSPreloadedNameSummit(domain);
++    };
++}
++#endif
++
+ SoupNetworkSession::SoupNetworkSession(PAL::SessionID sessionID)
+     : m_sessionID(sessionID)
+ {
+@@ -112,6 +205,15 @@ SoupNetworkSession::SoupNetworkSession(PAL::SessionID sessionID)
+     // when the packet is lost or delayed on the route.
+     static const int idleTimeout = 115;
+ 
++#if USE(SUMMIT)
++    static std::once_flag preload;
++    std::call_once(preload, [] {
++        // The one with a file has its own copy of the class once it exists.
++        useHSTSPreloadSummit<soup_hsts_enforcer_db_get_type>();
++        useHSTSPreloadSummit<soup_hsts_enforcer_get_type>();
++    });
++#endif
++
+     m_soupSession = adoptGRef(soup_session_new_with_options(
+         "max-conns", maxConnections,
+         "max-conns-per-host", maxConnectionsPerHost,
+@@ -123,6 +225,10 @@ SoupNetworkSession::SoupNetworkSession(PAL::SessionID sessionID)
      soup_session_add_feature_by_type(m_soupSession.get(), SOUP_TYPE_AUTH_NTLM);
      soup_session_add_feature_by_type(m_soupSession.get(), SOUP_TYPE_HSTS_ENFORCER);
      soup_session_add_feature_by_type(m_soupSession.get(), SOUP_TYPE_WEBSOCKET_EXTENSION_MANAGER);
@@ -144481,7 +144582,7 @@ index 8f49c13ae943b8aeacb0b5c0fb3c08060961097d..5f0e22f5c60d095309c4c43394332a27
  
      if (!initialAcceptLanguages().isNull())
          setAcceptLanguages(initialAcceptLanguages());
-@@ -148,6 +167,564 @@ SoupNetworkSession::SoupNetworkSession(PAL::SessionID sessionID)
+@@ -148,6 +254,564 @@ SoupNetworkSession::SoupNetworkSession(PAL::SessionID sessionID)
      setupLogger();
  }
  
@@ -145046,7 +145147,7 @@ index 8f49c13ae943b8aeacb0b5c0fb3c08060961097d..5f0e22f5c60d095309c4c43394332a27
  SoupNetworkSession::~SoupNetworkSession()
  {
      soup_session_abort(m_soupSession.get());
-@@ -332,11 +909,44 @@ static StringView hostForComparison(const URL& requestURL)
+@@ -332,11 +996,44 @@ static StringView hostForComparison(const URL& requestURL)
      return host;
  }
  
@@ -145084,7 +145185,7 @@ index 8f49c13ae943b8aeacb0b5c0fb3c08060961097d..5f0e22f5c60d095309c4c43394332a27
          return std::nullopt;
  
 +#if USE(SUMMIT)
-+    if (hostRequiresSecureTransportSummit(m_soupSession.get(), requestURL))
++    if (hostRequiresSecureTransportSummit(m_soupSession.get(), requestURL) || isHSTSPreloadedSummit(requestURL))
 +        return ResourceError::tlsError(requestURL, tlsErrors | hostRequiresSecureTransportErrorSummit, certificate);
 +#endif
 +
@@ -145092,7 +145193,7 @@ index 8f49c13ae943b8aeacb0b5c0fb3c08060961097d..5f0e22f5c60d095309c4c43394332a27
      if (it != m_allowedCertificates.end() && it->value.contains(certificate))
          return std::nullopt;
 diff --git a/Source/WebCore/platform/network/soup/SoupNetworkSession.h b/Source/WebCore/platform/network/soup/SoupNetworkSession.h
-index e80851eec48b53019340b533b8e82d25c020c70c..358beb54c8fb6dbd4cbd00bf2615e6ea0bd29656 100644
+index e80851eec48b53019340b533b8e82d25c020c70c..a98ae7eade42863ac83532b91f7147e7c4cb1447 100644
 --- a/Source/WebCore/platform/network/soup/SoupNetworkSession.h
 +++ b/Source/WebCore/platform/network/soup/SoupNetworkSession.h
 @@ -65,6 +65,9 @@ public:
@@ -145105,7 +145206,7 @@ index e80851eec48b53019340b533b8e82d25c020c70c..358beb54c8fb6dbd4cbd00bf2615e6ea
  
      static void setInitialAcceptLanguages(const UTF8CString&);
      void setAcceptLanguages(const UTF8CString&);
-@@ -77,6 +80,38 @@ public:
+@@ -77,6 +80,40 @@ public:
      void deleteHSTSCacheForHostNames(const Vector<String>&);
      void clearHSTSCache(WallTime);
  
@@ -145127,6 +145228,8 @@ index e80851eec48b53019340b533b8e82d25c020c70c..358beb54c8fb6dbd4cbd00bf2615e6ea
 +    // Beside the other errors for a host that asks for secure connections
 +    // only (HSTS): the interfaces offer no exception for it.
 +    static constexpr unsigned hostRequiresSecureTransportErrorSummit = 1u << 26;
++    // A host of the list of those that are only reached over https.
++    WEBCORE_EXPORT static bool isHSTSPreloadedSummit(const URL&);
 +    // The errors a certificate was accepted with although its connection
 +    // reported none (Certificate Transparency's), else 0: its responses carry
 +    // them, so its pages show as not secure.
@@ -169905,7 +170008,7 @@ index 0000000000000000000000000000000000000000..36f2d13505b55cf6abb5af24c339adfe
 +
 +} // namespace WebKit
 diff --git a/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.cpp b/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.cpp
-index 51eba53bd94d83d4ce210d46f3224f5a2af06823..0c46abdacb130de02097a77ed173e8fa07a7d945 100644
+index 51eba53bd94d83d4ce210d46f3224f5a2af06823..a8808793a56f7464835981051aed083add6d7408 100644
 --- a/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.cpp
 +++ b/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.cpp
 @@ -29,13 +29,18 @@
@@ -170043,7 +170146,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..0c46abdacb130de02097a77ed173e8fa
  
      m_soupMessage = m_currentRequest.createSoupMessage(m_session->blobRegistry());
      if (!m_soupMessage) {
-@@ -186,6 +275,17 @@ void NetworkDataTaskSoup::createRequest(ResourceRequest&& request, WasBlockingCo
+@@ -186,6 +275,19 @@ void NetworkDataTaskSoup::createRequest(ResourceRequest&& request, WasBlockingCo
          return;
      }
  
@@ -170053,15 +170156,17 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..0c46abdacb130de02097a77ed173e8fa
 +    // it): a third party's Strict-Transport-Security neither sets the
 +    // session's HSTS state nor is upgraded by it, so the state cannot carry
 +    // an identifier across sites (the HSTS supercookie). Pages upgrade or
-+    // block their insecure subresources themselves (mixed content).
-+    if (RegistrableDomain firstParty(m_currentRequest.firstPartyForCookies()); !firstParty.isEmpty() && !firstParty.matches(m_currentRequest.url()))
++    // block their insecure subresources themselves (mixed content). The list of
++    // hosts that comes with Summit is the same for everyone: it always counts.
++    const bool preloaded = m_currentRequest.url().protocolIs("http"_s) && SoupNetworkSession::isHSTSPreloadedSummit(m_currentRequest.url());
++    if (RegistrableDomain firstParty(m_currentRequest.firstPartyForCookies()); !preloaded && !firstParty.isEmpty() && !firstParty.matches(m_currentRequest.url()))
 +        soup_message_disable_feature(m_soupMessage.get(), SOUP_TYPE_HSTS_ENFORCER);
 +#endif
 +
  #if HAVE(SOUP_COMPRESSION_DICTIONARY_SUPPORT)
      // libsoup writes Available-Dictionary and Dictionary-ID, extends Accept-Encoding, and asks for
      // the dictionary itself only if the server answers with dcb or dcz.
-@@ -220,6 +320,10 @@ void NetworkDataTaskSoup::createRequest(ResourceRequest&& request, WasBlockingCo
+@@ -220,8 +322,16 @@ void NetworkDataTaskSoup::createRequest(ResourceRequest&& request, WasBlockingCo
      if (blockCookies)
          soup_message_disable_feature(m_soupMessage.get(), SOUP_TYPE_COOKIE_JAR);
      m_isBlockingCookies = blockCookies;
@@ -170070,9 +170175,15 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..0c46abdacb130de02097a77ed173e8fa
 +        SummitSecureDNS::limitCloakedCookies(soupSession(), m_soupMessage.get());
 +#endif
  
++#if USE(SUMMIT)
++    if (!preloaded && ((m_currentRequest.url().protocolIs("https"_s) && !shouldAllowHSTSPolicySetting()) || (m_currentRequest.url().protocolIs("http"_s) && !shouldAllowHSTSProtocolUpgrade())))
++#else
      if ((m_currentRequest.url().protocolIs("https"_s) && !shouldAllowHSTSPolicySetting()) || (m_currentRequest.url().protocolIs("http"_s) && !shouldAllowHSTSProtocolUpgrade()))
++#endif
          soup_message_disable_feature(m_soupMessage.get(), SOUP_TYPE_HSTS_ENFORCER);
-@@ -244,10 +348,30 @@ void NetworkDataTaskSoup::createRequest(ResourceRequest&& request, WasBlockingCo
+     else
+         g_signal_connect(m_soupMessage.get(), "hsts-enforced", G_CALLBACK(hstsEnforced), this);
+@@ -244,10 +354,30 @@ void NetworkDataTaskSoup::createRequest(ResourceRequest&& request, WasBlockingCo
      g_signal_connect(m_soupMessage.get(), "request-certificate-password", G_CALLBACK(requestCertificatePasswordCallback), this);
      g_signal_connect(m_soupMessage.get(), "restarted", G_CALLBACK(restartedCallback), this);
      g_signal_connect(m_soupMessage.get(), "starting", G_CALLBACK(startingCallback), this);
@@ -170103,7 +170214,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..0c46abdacb130de02097a77ed173e8fa
  void NetworkDataTaskSoup::clearRequest()
  {
      if (m_state == State::Completed)
-@@ -291,13 +415,40 @@ void NetworkDataTaskSoup::resume()
+@@ -291,13 +421,40 @@ void NetworkDataTaskSoup::resume()
      if (m_soupMessage && !m_cancellable) {
          m_cancellable = adoptGRef(g_cancellable_new());
          if (m_shouldPreconnectOnly == PreconnectOnly::Yes) {
@@ -170146,7 +170257,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..0c46abdacb130de02097a77ed173e8fa
                  reinterpret_cast<GAsyncReadyCallback>(sendRequestCallback), new SendRequestData({ m_soupMessage, WTF::move(protectedThis) }));
              if (!g_cancellable_is_cancelled(protectCancellable.get()) && !m_networkLoadMetrics.fetchStart) {
                  auto* metrics = soup_message_get_metrics(m_soupMessage.get());
-@@ -305,6 +456,16 @@ void NetworkDataTaskSoup::resume()
+@@ -305,6 +462,16 @@ void NetworkDataTaskSoup::resume()
                  if (!m_networkLoadMetrics.redirectStart)
                      m_networkLoadMetrics.redirectStart = m_networkLoadMetrics.fetchStart;
              }
@@ -170163,7 +170274,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..0c46abdacb130de02097a77ed173e8fa
          }
          return;
      }
-@@ -312,9 +473,15 @@ void NetworkDataTaskSoup::resume()
+@@ -312,9 +479,15 @@ void NetworkDataTaskSoup::resume()
      if (m_file && !m_cancellable) {
          m_networkLoadMetrics.fetchStart = MonotonicTime::now();
          m_cancellable = adoptGRef(g_cancellable_new());
@@ -170179,7 +170290,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..0c46abdacb130de02097a77ed173e8fa
      }
  
      if (m_pendingResult) {
-@@ -324,7 +491,7 @@ void NetworkDataTaskSoup::resume()
+@@ -324,7 +497,7 @@ void NetworkDataTaskSoup::resume()
          else if (m_multipartInputStream)
              requestNextPartCallback(m_multipartInputStream.get(), pendingResult.get(), protectedThis.leakRef());
          else if (m_soupMessage) {
@@ -170188,7 +170299,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..0c46abdacb130de02097a77ed173e8fa
                  static_cast<SendRequestData*>(g_object_steal_data(G_OBJECT(pendingResult.get()), "wk-send-request-data")));
          } else if (m_file) {
              if (m_response.expectedContentLength() == -1)
-@@ -336,6 +503,42 @@ void NetworkDataTaskSoup::resume()
+@@ -336,6 +509,42 @@ void NetworkDataTaskSoup::resume()
      }
  }
  
@@ -170231,7 +170342,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..0c46abdacb130de02097a77ed173e8fa
  void NetworkDataTaskSoup::cancel()
  {
      if (m_state == State::Canceling || m_state == State::Completed)
-@@ -362,6 +565,14 @@ NetworkDataTask::State NetworkDataTaskSoup::state() const
+@@ -362,6 +571,14 @@ NetworkDataTask::State NetworkDataTaskSoup::state() const
  
  void NetworkDataTaskSoup::timeoutFired()
  {
@@ -170246,7 +170357,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..0c46abdacb130de02097a77ed173e8fa
      if (m_state == State::Canceling || m_state == State::Completed || !m_client) {
          clearRequest();
          return;
-@@ -374,6 +585,10 @@ void NetworkDataTaskSoup::timeoutFired()
+@@ -374,6 +591,10 @@ void NetworkDataTaskSoup::timeoutFired()
  
  void NetworkDataTaskSoup::startTimeout()
  {
@@ -170257,7 +170368,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..0c46abdacb130de02097a77ed173e8fa
      if (m_firstRequest.timeoutInterval() > 0)
          m_timeoutSource.startOneShot(1_s * m_firstRequest.timeoutInterval());
  }
-@@ -416,12 +631,97 @@ void NetworkDataTaskSoup::sendRequestCallback(SoupSession* soupSession, GAsyncRe
+@@ -416,12 +637,97 @@ void NetworkDataTaskSoup::sendRequestCallback(SoupSession* soupSession, GAsyncRe
  
      GUniqueOutPtr<GError> error;
      GRefPtr<GInputStream> inputStream = adoptGRef(soup_session_send_finish(soupSession, result, &error.outPtr()));
@@ -170355,7 +170466,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..0c46abdacb130de02097a77ed173e8fa
  enum class ShouldStartHTTPRedirection {
      No,
      Yes,
-@@ -466,11 +766,29 @@ static std::optional<IPAddress> remoteIPAddress(SoupMessage* message)
+@@ -466,11 +772,29 @@ static std::optional<IPAddress> remoteIPAddress(SoupMessage* message)
      return std::nullopt;
  }
  
@@ -170385,7 +170496,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..0c46abdacb130de02097a77ed173e8fa
  
      switch (shouldStartHTTPRedirection(m_response)) {
      case ShouldStartHTTPRedirection::Yes:
-@@ -497,6 +815,47 @@ void NetworkDataTaskSoup::setTimingAllowFailedFlag()
+@@ -497,6 +821,47 @@ void NetworkDataTaskSoup::setTimingAllowFailedFlag()
      m_networkLoadMetrics.failsTAOCheck = true;
  }
  
@@ -170433,7 +170544,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..0c46abdacb130de02097a77ed173e8fa
  void NetworkDataTaskSoup::dispatchDidReceiveResponse()
  {
      ASSERT(!m_response.isNull());
-@@ -510,6 +869,10 @@ void NetworkDataTaskSoup::dispatchDidReceiveResponse()
+@@ -510,6 +875,10 @@ void NetworkDataTaskSoup::dispatchDidReceiveResponse()
              return;
          }
  
@@ -170444,7 +170555,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..0c46abdacb130de02097a77ed173e8fa
          switch (policyAction) {
          case PolicyAction::Use:
              if (m_inputStream)
-@@ -635,6 +998,16 @@ gboolean NetworkDataTaskSoup::authenticateCallback(SoupMessage* soupMessage, Sou
+@@ -635,6 +1004,16 @@ gboolean NetworkDataTaskSoup::authenticateCallback(SoupMessage* soupMessage, Sou
      }
      ASSERT(task->m_soupMessage.get() == soupMessage);
  
@@ -170461,7 +170572,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..0c46abdacb130de02097a77ed173e8fa
      task->authenticate(AuthenticationChallenge(soupMessage, soupAuth, retrying));
      return TRUE;
  }
-@@ -646,6 +1019,10 @@ static inline bool isAuthenticationFailureStatusCode(int httpStatusCode)
+@@ -646,6 +1025,10 @@ static inline bool isAuthenticationFailureStatusCode(int httpStatusCode)
  
  void NetworkDataTaskSoup::completeAuthentication(const AuthenticationChallenge& challenge, const Credential& credential)
  {
@@ -170472,7 +170583,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..0c46abdacb130de02097a77ed173e8fa
      switch (challenge.protectionSpace().authenticationScheme()) {
      case ProtectionSpace::AuthenticationScheme::Default:
      case ProtectionSpace::AuthenticationScheme::HTTPBasic:
-@@ -698,6 +1075,10 @@ void NetworkDataTaskSoup::cancelAuthentication(const AuthenticationChallenge& ch
+@@ -698,6 +1081,10 @@ void NetworkDataTaskSoup::cancelAuthentication(const AuthenticationChallenge& ch
  void NetworkDataTaskSoup::authenticate(AuthenticationChallenge&& challenge)
  {
      ASSERT(m_soupMessage);
@@ -170483,7 +170594,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..0c46abdacb130de02097a77ed173e8fa
      if (m_storedCredentialsPolicy == StoredCredentialsPolicy::Use) {
          if (!m_initialCredential.isEmpty() || challenge.previousFailureCount()) {
              // The stored credential wasn't accepted, stop using it. There is a race condition
-@@ -744,6 +1125,13 @@ void NetworkDataTaskSoup::authenticate(AuthenticationChallenge&& challenge)
+@@ -744,6 +1131,13 @@ void NetworkDataTaskSoup::authenticate(AuthenticationChallenge&& challenge)
  
  void NetworkDataTaskSoup::continueAuthenticate(AuthenticationChallenge&& challenge)
  {
@@ -170497,7 +170608,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..0c46abdacb130de02097a77ed173e8fa
      m_client->didReceiveChallenge(AuthenticationChallenge(challenge), NegotiatedLegacyTLS::No, [this, protectedThis = protect(*this), challenge](AuthenticationChallengeDisposition disposition, const Credential& credential) {
          if (m_state == State::Canceling || m_state == State::Completed) {
              cancelAuthentication(challenge);
-@@ -758,6 +1146,9 @@ void NetworkDataTaskSoup::continueAuthenticate(AuthenticationChallenge&& challen
+@@ -758,6 +1152,9 @@ void NetworkDataTaskSoup::continueAuthenticate(AuthenticationChallenge&& challen
              return;
          }
  
@@ -170507,7 +170618,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..0c46abdacb130de02097a77ed173e8fa
          if (disposition == AuthenticationChallengeDisposition::UseCredential && !credential.isEmpty()) {
              if (m_storedCredentialsPolicy == StoredCredentialsPolicy::Use) {
                  // Eventually we will manage per-session credentials only internally or use some newly-exposed API from libsoup,
-@@ -854,6 +1245,9 @@ void NetworkDataTaskSoup::continueHTTPRedirection()
+@@ -854,6 +1251,9 @@ void NetworkDataTaskSoup::continueHTTPRedirection()
      URL redirectedURL = URL(m_response.url(), m_response.httpHeaderField(HTTPHeaderName::Location).impl());
      if (!redirectedURL.hasFragmentIdentifier() && request.url().hasFragmentIdentifier())
          redirectedURL.setFragmentIdentifier(request.url().fragmentIdentifier());
@@ -170517,7 +170628,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..0c46abdacb130de02097a77ed173e8fa
      request.setURL(WTF::move(redirectedURL));
  
      m_networkLoadMetrics.hasCrossOriginRedirect = m_networkLoadMetrics.hasCrossOriginRedirect || !SecurityOrigin::create(m_currentRequest.url())->canRequest(request.url(), WebCore::EmptyOriginAccessPatterns::singleton());
-@@ -914,11 +1308,20 @@ void NetworkDataTaskSoup::continueHTTPRedirection()
+@@ -914,11 +1314,20 @@ void NetworkDataTaskSoup::continueHTTPRedirection()
      clearRequest();
  
      auto response = ResourceResponse(m_response);
@@ -170539,7 +170650,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..0c46abdacb130de02097a77ed173e8fa
          if (request.url().protocolIsInHTTPFamily()) {
              m_networkLoadMetrics.fetchStart = { };
              m_networkLoadMetrics.responseEnd = { };
-@@ -1093,6 +1496,16 @@ void NetworkDataTaskSoup::gotHeadersCallback(SoupMessage* soupMessage, NetworkDa
+@@ -1093,6 +1502,16 @@ void NetworkDataTaskSoup::gotHeadersCallback(SoupMessage* soupMessage, NetworkDa
          return;
      }
      ASSERT(task->m_soupMessage.get() == soupMessage);
@@ -170556,7 +170667,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..0c46abdacb130de02097a77ed173e8fa
      task->didGetHeaders();
  }
  
-@@ -1371,6 +1784,20 @@ void NetworkDataTaskSoup::didFinishDownload()
+@@ -1371,6 +1790,20 @@ void NetworkDataTaskSoup::didFinishDownload()
  {
      ASSERT(!m_response.isNull());
      ASSERT(m_downloadOutputStream);
@@ -170577,7 +170688,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..0c46abdacb130de02097a77ed173e8fa
      g_output_stream_close(m_downloadOutputStream.get(), nullptr, nullptr);
      m_downloadOutputStream = nullptr;
  
-@@ -1382,11 +1809,15 @@ void NetworkDataTaskSoup::didFinishDownload()
+@@ -1382,11 +1815,15 @@ void NetworkDataTaskSoup::didFinishDownload()
          return;
      }
  
@@ -170593,7 +170704,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..0c46abdacb130de02097a77ed173e8fa
  
      clearRequest();
      auto* download = protect(NetworkProcess::singleton())->downloadManager().download(*m_pendingDownloadID);
-@@ -1472,6 +1903,30 @@ void NetworkDataTaskSoup::startingCallback(SoupMessage* soupMessage, NetworkData
+@@ -1472,6 +1909,30 @@ void NetworkDataTaskSoup::startingCallback(SoupMessage* soupMessage, NetworkData
          return;
  
      ASSERT(task->m_soupMessage.get() == soupMessage);
@@ -170624,7 +170735,18 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..0c46abdacb130de02097a77ed173e8fa
      task->didStartRequest();
  }
  
-@@ -1543,6 +1998,15 @@ void NetworkDataTaskSoup::restartedCallback(SoupMessage* soupMessage, NetworkDat
+@@ -1495,6 +1956,10 @@ bool NetworkDataTaskSoup::shouldAllowHSTSProtocolUpgrade() const
+ void NetworkDataTaskSoup::protocolUpgradedViaHSTS(SoupMessage* soupMessage)
+ {
+     m_response = ResourceResponse::syntheticRedirectResponse(m_currentRequest.url(), soupURIToURL(soup_message_get_uri(soupMessage)));
++#if USE(SUMMIT)
++    // No connection was made for it. The next one is checked by itself.
++    m_response.setIPAddressSpace(IPAddressSpace::Public);
++#endif
+     continueHTTPRedirection();
+ }
+ 
+@@ -1543,6 +2008,15 @@ void NetworkDataTaskSoup::restartedCallback(SoupMessage* soupMessage, NetworkDat
  
  void NetworkDataTaskSoup::didRestart()
  {
