@@ -97,6 +97,11 @@ for arch in "${ARCHES[@]}"; do
     fi
     echo "== $arch: packages"
     tools/linux/run.sh tools/linux/package.sh "$arch" "$PACKAGES"
+    # With the system's GTK and Qt, and an input method (#972).
+    if [ "$arch" = x86_64 ]; then
+        echo "== starting the installed packages' interfaces on a newer system"
+        tools/linux/packages-start-test.sh "$PACKAGES"
+    fi
     echo "== $arch: AppImage"
     tools/linux/run.sh tools/linux/appimage.sh "$arch" "$PACKAGES"
     # What the AppImage leaves to the system is newer there than here (#926).

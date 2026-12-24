@@ -1,0 +1,22 @@
+# What Summit's .deb packages need (package.sh, Depends), on a system with a
+# newer GTK and Qt than the build's (Dockerfile: Ubuntu 24.04), to start the
+# installed interfaces on (packages-start-test.sh). dpkg checks the list: a new
+# dependency of the packages belongs here too, with a new tag there.
+FROM ubuntu:26.04
+
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+    xvfb dbus python3 fontconfig fonts-dejavu-core libgtk-4-bin libgl1-mesa-dri libglx-mesa0 libegl1 libgles2 \
+    libatomic1 libavif16 libbrotli1 libdrm2 libenchant-2-2 libepoxy0 libexpat1 libfontconfig1 libfreetype6 libgbm1 \
+    libglib2.0-0t64 libgstreamer-gl1.0-0 libgstreamer-plugins-bad1.0-0 libgstreamer-plugins-base1.0-0 libgstreamer1.0-0 \
+    libharfbuzz-icu0 libharfbuzz0b libhyphen0 liblcms2-2 libmanette-0.2-0 libnghttp2-14 libpng16-16t64 libpsl5t64 \
+    libseccomp2 libsqlite3-0 libstdc++6 libsystemd0 libwayland-client0 libwayland-egl1 libwayland-server0 \
+    libwebp7 libwebpdemux2 libwebpmux3 libxkbcommon0 zlib1g bubblewrap xdg-dbus-proxy glib-networking ca-certificates \
+    gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-gl \
+    libadwaita-1-0 libgtk-4-1 libcairo-gobject2 libcairo2 libgdk-pixbuf-2.0-0 libgraphene-1.0-0 libpango-1.0-0 \
+    libpangocairo-1.0-0 libvulkan1 libx11-6 libglx0 libopengl0 libqt6core6 libqt6dbus6 libqt6gui6 \
+    libqt6opengl6 libqt6openglwidgets6 libqt6printsupport6 libqt6widgets6 qt6-wayland libxcb-cursor0 \
+ && rm -rf /var/lib/apt/lists/*
+
+# A person's GNOME has an input method, which holds on to a page's widget (#972).
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ibus-gtk4 \
+ && rm -rf /var/lib/apt/lists/*

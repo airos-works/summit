@@ -3058,6 +3058,7 @@ tools/linux/run.sh tools/linux/build-app.sh x86_64       # summit-gnome and summ
 SUMMIT_LINUX_NETWORK=none tools/linux/run.sh tools/linux/start-test.sh   # both start, bring a tab back and let closed tabs go, without a screen
 tools/linux/build-sync.sh x86_64                         # private rclone helper, host Go 1.26+
 tools/linux/run.sh tools/linux/package.sh x86_64         # .deb and .rpm into $SUMMIT_LINUX_ROOT/packages
+tools/linux/packages-start-test.sh $SUMMIT_LINUX_ROOT/packages   # they install and start on a newer system
 tools/linux/run.sh tools/linux/appimage.sh x86_64        # the AppImage, from package.sh's staged tree
 tools/linux/appimage-start-test.sh $SUMMIT_LINUX_ROOT/packages/Summit-*-x86_64.AppImage   # it starts on a newer system, on X11
 ```
@@ -3072,6 +3073,9 @@ the build image with Xvfb (tag 4 or later). The x86_64 AppImage gets the same
 test on Ubuntu 26.04, unpacked and on X11 (`tools/linux/appimage-start-test.sh`,
 `Dockerfile.start`): on the build's own Ubuntu 24.04 a library that does not
 match the system's cannot show (#926).
+The .deb packages get the test as well, installed on Ubuntu 26.04 with the GTK
+and Qt they meet there and IBus's input method for GNOME
+(`tools/linux/packages-start-test.sh`, `Dockerfile.packages`).
 The test also opens and closes twelve tabs and fails when their web processes
 stay: on GNOME nothing of a closed tab may keep the page's widget, which holds
 the page (GTK's input methods for Wayland and IBus did, #972: they are connected only
