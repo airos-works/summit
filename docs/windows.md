@@ -104,12 +104,10 @@ that directory. Quit Summit before uninstalling.
   Alt+X opens the toolbar menu with actions for the current tab.
 * **Summit Sync…** in the toolbar menu connects your normal profile to an
   [encrypted vault on your drive](sync.md). You can opt in to addresses,
-  form history, website passwords and eligible Summit passkeys. Unlock
-  sync and reload the page to use saved details. Use **Saved sign-ins**
-  to review account names or remove an entry. Windows protects sign-ins
-  for your user with DPAPI. Passkey requests requiring local user
-  verification need Windows Hello. Hardware keys and credentials from
-  other managers stay outside Summit Sync.
+  form history, website passwords and eligible Summit passkeys. Hardware
+  keys and credentials from other managers stay outside Summit Sync.
+* Summit offers to [save passwords](#saved-passwords) and fills them, with
+  or without Sync.
 * **Preferences → Privacy → Block ads and trackers** switches between standard
   and aggressive rules. **Compatibility** offers the shared presets for sites that
   gate access on the browser name. This changes how the browser identifies
@@ -515,6 +513,35 @@ Cookies and site data (#819). Sites that stay signed in keep their cookies and d
 up to two seconds for the engine when it quits. What is not finished by then, or never began because of a crash, a kill or Windows shutting down, is
 cleared at the next start before the first page loads: `clear-on-quit.json` beside the profile notes it from the start on
 (`src/core/QuitClearing.h`). With nothing chosen there is no such file. The tabs that were open come back as always.
+
+## Saved passwords
+
+After you sign in to a site, Summit asks whether to save the password (#935): **Save**, **Update**, **Never for this
+site** or **Cancel**. When you choose the field of a saved account, it asks which one to fill. No page gets anything
+before that, and a frame of another site or a page without https never does. Private and
+Tor windows neither save nor fill. All of this works without Summit Sync. If Sync is connected and locked, passwords
+wait until you unlock it.
+
+**Preferences → Sign-ins and sync** has the switch, the sites you never want to be asked about, and:
+
+* **Saved sign-ins**, also in the toolbar menu: search, show, copy, edit and remove passwords, and remove passkeys.
+* **Check passwords** finds weak and reused ones. If you tick it, it also asks Have I Been Pwned which are known from
+  data breaches; only the first 5 characters of a password's SHA-1 hash leave the computer.
+* **Import** and **Export** use the CSV files of Chrome, Edge and Firefox. An exported file is clear text that only your
+  Windows account can open; delete it when you are done.
+
+**Who can see them.** `sign-ins.bin` in the profile folder is encrypted with DPAPI for your Windows account. That
+protects it from other accounts and from someone who takes the drive. It does not protect it from programs that you
+run: they can ask Windows for the same key. Before Summit shows, copies, edits or exports a password, Windows asks who you are:
+with Windows Hello or, where that is not set up, with your Windows password. The answer counts for one minute and for
+that window. An account without a password only gets a click, and the list says that anyone at the computer can see them. Filling asks Windows Hello where it is set up. A copied password leaves the clipboard after 30 seconds and
+when Summit quits, and stays out of the clipboard history and the cloud clipboard. The debugging server (MCP) has no
+command for saved passwords.
+
+**When Windows cannot open them any more.** The key belongs to the account, so a profile copied to another
+computer, or a Windows password that was reset from outside, leaves a file that nobody can open. Summit never
+overwrites it. Preferences says so and offers **Start a new list**, which keeps the old file as `sign-ins-old-1.bin`.
+With Sync the passwords come back, and nothing is deleted on your other devices (#961).
 
 ## Debugging tools and summit-cli
 

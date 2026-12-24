@@ -1,4 +1,5 @@
 #include "PageTools.h"
+#include "Passwords.h"
 #include "Preferences.h"
 #include "SystemProxy.h"
 #include "Browser.h"
@@ -705,9 +706,32 @@ PreferencePage passwords(Application& app)
 {
     PreferencePage page { "autofill", L"Sign-ins and sync", L"\uE8D7" };
     auto& rows = page.rows;
-    rows.push_back(action("saved-passwords", L"Saved sign-ins", L"The passwords and passkeys on this computer. Windows Hello asks before one is shown.",
-        { { L"Open…", [&app](int) { app.sync->signIns(owner()); } } }));
+    const auto status = app.sync ? app.sync->service().GetStatus() : sync::Status {};
+    const bool closed = app.sync && app.sync->store().Unopenable();
+    rows.push_back(toggle(app, "save-passwords", L"Offer to save passwords", app.profile.savePasswords, status.connected && status.locked
+        ? L"Not while Summit Sync is locked: unlock it to save and fill passwords." : L"After you sign in to a site. Never in private or Tor windows."));
+    if (closed) rows.push_back(action("saved-passwords", L"Saved sign-ins", L"Windows cannot open them any more. They were saved for another Windows account, or its password was reset.",
+        { { L"Start a new list…", [&app](int) { startNewSignIns(owner(), app); } } }));
+    else rows.push_back(action("saved-passwords", L"Saved sign-ins", L"The passwords and passkeys on this computer. They are as safe as your Windows account: Windows protects them for it, and asks who you are before a password is shown or copied.",
+        { { L"Open…", [&app](int) { showSignIns(owner(), app); } } }));
     rows.back().enabled = !!app.sync;
+    rows.push_back(action("check-passwords", L"Check passwords", L"Finds weak and reused ones and, if you want, those known from data breaches.",
+        { { L"Check…", [&app](int) { checkPasswords(owner(), app); } } }));
+    rows.back().enabled = app.sync && !closed;
+    rows.push_back(action("import-passwords", L"Import passwords", L"From a CSV file that another browser or a password manager wrote.",
+        { { L"Choose a file…", [&app](int) { importPasswords(owner(), app); } } }));
+    rows.back().enabled = app.sync && !closed;
+    rows.push_back(action("export-passwords", L"Export passwords", L"To a CSV file in clear text, for another browser.",
+        { { L"Export…", [&app](int) { exportPasswords(owner(), app); } } }));
+    rows.back().enabled = app.sync && !closed;
+    const std::vector<std::string> never(app.profile.passwordNever.begin(), app.profile.passwordNever.end());
+    std::vector<std::wstring> sites;
+    for (const auto& origin : never) sites.push_back(wide(DisplayText(origin, 200)));
+    rows.push_back(list("password-never", L"Sites never asked about", L"You chose “Never for this site” there.", sites, { { L"Ask again", [&app, never](int item) {
+        app.profile.passwordNever.erase(never[size_t(item)]);
+        app.schedule();
+    }, true } }));
+    rows.back().empty = L"None";
     rows.push_back(action("sync-settings", L"Summit Sync", L"Bookmarks, settings, open tabs and sign-ins on your devices, encrypted in cloud storage you choose.",
         { { L"Open…", [&app](int) { app.sync->settings(owner()); } } }));
     rows.back().enabled = !!app.sync;

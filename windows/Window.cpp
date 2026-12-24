@@ -28,6 +28,7 @@
 #include <wtsapi32.h>
 #include "ReplaceBar.h"
 #include "PageCaptures.h"
+#include "Passwords.h"
 #include "SignIn.h"
 #include "core/PageAddress.h"
 #include "MainThread.h"
@@ -684,7 +685,7 @@ void Window::command(unsigned id)
         if (!privateMode && app.sync) app.sync->settings(hwnd);
         break;
     case SavedSignIns:
-        if (!privateMode && app.sync) app.sync->signIns(hwnd);
+        if (!privateMode && app.sync) showSignIns(hwnd, app);
         break;
     case RestoreSession: profile.restoreSession = !profile.restoreSession; app.schedule(); break;
     case AutoUpdate: profile.checkForUpdates = !profile.checkForUpdates; app.schedule(); break;

@@ -297,6 +297,10 @@ INT_PTR CALLBACK choiceProc(HWND dialog, UINT msg, WPARAM w, LPARAM l)
         SelectObject(dc, old);
         ReleaseDC(list, dc);
         ListBox_SetHorizontalExtent(list, width + 12);
+        if (!self.other.empty()) {
+            SetDlgItemTextW(dialog, 412, self.other.c_str());
+            ShowWindow(GetDlgItem(dialog, 412), SW_SHOW);
+        }
         EnableWindow(GetDlgItem(dialog, IDOK), self.rows.size() == 1);
         if (self.rows.size() == 1) ListBox_SetCurSel(list, 0);
         SetFocus(GetDlgItem(dialog, IDCANCEL));
@@ -308,6 +312,7 @@ INT_PTR CALLBACK choiceProc(HWND dialog, UINT msg, WPARAM w, LPARAM l)
         EnableWindow(GetDlgItem(dialog, IDOK), index != LB_ERR);
     else if (LOWORD(w) == IDOK && index >= 0) EndDialog(dialog, index + 1);
     else if (LOWORD(w) == IDCANCEL) EndDialog(dialog, 0);
+    else if (LOWORD(w) == 412) EndDialog(dialog, 0x10000);
     else return FALSE;
     return TRUE;
 }
@@ -326,7 +331,8 @@ int ChoiceDialog::run(HWND owner)
     auto answer = DialogBoxParamW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(105), owner, choiceProc,
         reinterpret_cast<LPARAM>(this));
     window = nullptr;
-    if (canceled || answer <= 0 || answer > rows.size()) return -1;
+    otherChosen = !canceled && answer == 0x10000;
+    if (canceled || otherChosen || answer <= 0 || answer > rows.size()) return -1;
     return static_cast<int>(answer) - 1;
 }
 
@@ -334,41 +340,5 @@ void ChoiceDialog::cancel()
 {
     canceled = true;
     if (window) PostMessageW(window, WM_COMMAND, IDCANCEL, 0);
-}
-
-void signInsDialog(HWND window, sync::LocalSignIns& store, WindowsHello& hello)
-{
-    if (hello.available() && !hello.verify(window, L"Manage saved Summit sign-ins")) return;
-    for (;;) {
-        std::vector<sync::SignInSummary> items;
-        if (!store.Summaries(items)) {
-            MessageBoxW(window, L"Couldn’t open saved sign-ins.", L"Summit", MB_ICONWARNING);
-            return;
-        }
-        if (items.empty()) {
-            MessageBoxW(window, L"No saved passwords or passkeys.", L"Summit", MB_OK);
-            return;
-        }
-        ChoiceDialog dialog { L"Saved sign-ins", L"Choose a saved password or passkey to remove.", L"Remove…" };
-        for (auto& entry : items) {
-            auto type = entry.id.empty() ? L"Password" : entry.backedUp ? L"Passkey (backed up)" :
-                entry.eligible ? L"Passkey" : L"Passkey (device only)";
-            std::wstring label = wide(entry.site) + L"   ·   " + wide(DisplayText(entry.user, 150)) + L"   ·   " + type;
-            std::time_t created = entry.created / 1000000;
-            std::tm time {};
-            wchar_t date[72] {};
-            if (created && !localtime_s(&time, &created) && std::wcsftime(date, std::size(date), L"   ·   %x %X", &time))
-                label += date;
-            dialog.rows.push_back(std::move(label));
-        }
-        int choice = dialog.run(window);
-        if (choice < 0) return;
-        auto question = dialog.rows[choice] + L"\n\nRemove this sign-in? Deletions sync to your other devices when this category is enabled.";
-        if (MessageBoxW(window, question.c_str(), L"Summit", MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING) != IDYES) continue;
-        if (!store.Forget(items[choice])) {
-            MessageBoxW(window, L"Couldn’t remove this sign-in.", L"Summit", MB_ICONWARNING);
-            return;
-        }
-    }
 }
 }

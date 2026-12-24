@@ -1,4 +1,6 @@
 #include "Sync.h"
+#include "Passwords.h"
+#include "Preferences.h"
 
 #include "DeviceTabs.h"
 #include "PageTools.h"
@@ -174,6 +176,8 @@ struct WinSync::Impl {
             const WinPasskeyStore hooks {list, add, removeKey, &store};
             engine.store(&hooks);
         }
+        // Without Sync nothing calls tick() at the start.
+        refreshScripts();
     }
     ~Impl()
     {
@@ -196,8 +200,10 @@ struct WinSync::Impl {
 
     uint32_t enabled() const
     {
+        // Passwords need no Sync (#935). Lock takes them away with it.
         auto state = service->GetStatus();
-        return state.connected && !state.locked ? state.categories & (sync::Forms | sync::Logins) : 0;
+        if (state.connected && state.locked) return 0;
+        return sync::Logins | (state.connected ? state.categories & sync::Forms : 0);
     }
 
     void refreshScripts()
@@ -306,6 +312,7 @@ struct WinSync::Impl {
         if (offer.Saving()) {
             dialog.title = offer.SignIn() ? (offer.update ? L"Update saved password?" : L"Save password?") : L"Save address?";
             dialog.action = offer.update ? L"Update" : L"Save";
+            if (offer.SignIn()) dialog.other = L"Never for this site";
             dialog.rows.push_back(offer.summary.empty() ? L"Account without a username" : wide(DisplayText(offer.summary, 240)));
         } else {
             dialog.title = offer.SignIn() ? L"Choose a saved sign-in" : L"Choose saved details";
@@ -314,8 +321,15 @@ struct WinSync::Impl {
                 dialog.rows.push_back(wide(DisplayText(entry.label + (entry.detail.empty() ? "" : "  ·  " + entry.detail), 240)));
         }
         int choice = dialog.run(owner);
+        if (dialog.otherChosen) {
+            app.profile.passwordNever.insert(offer.origin);
+            app.schedule();
+            refreshPreferences();
+            return;
+        }
         if (choice < 0 || !current()) return;
-        if (offer.SignIn() && hello.available() && !hello.verify(owner, L"Use saved Summit sign-ins")) return;
+        // The password to save was typed just now.
+        if (offer.SignIn() && !offer.Saving() && hello.available() && !hello.verify(owner, L"Use saved Summit sign-ins")) return;
         if (!current()) return;
         if (offer.Saving()) {
             bool ok = offer.SignIn() ? store.Save(offer.login) : sync::SaveAddress(offer, app.profile);
@@ -333,7 +347,7 @@ struct WinSync::Impl {
 };
 
 WinSync::WinSync(Application& app) : impl(std::make_unique<Impl>(app)) { }
-WinSync::~WinSync() = default;
+WinSync::~WinSync() { forgetCopiedSecret(); }
 
 void WinSync::configure(WKPageConfigurationRef config)
 {
@@ -375,13 +389,9 @@ void WinSync::settings(HWND owner)
     impl->service->Cancel();
 }
 
-void WinSync::signIns(HWND owner)
-{
-    signInsDialog(owner, impl->store, impl->hello);
-}
-
 sync::Service& WinSync::service() { return *impl->service; }
 sync::LocalSignIns& WinSync::store() { return impl->store; }
+WindowsHello& WinSync::hello() { return impl->hello; }
 
 void WinSync::tick()
 {
