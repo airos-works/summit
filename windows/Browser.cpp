@@ -179,7 +179,7 @@ bool update(HWND window, bool automatic)
     if (application) {
         application->save();
         if (const auto error = application->writer.Flush(); !error.empty()) {
-            if (!automatic) MessageBoxW(window, wide(error).c_str(), L"Summit", MB_ICONERROR);
+            if (!automatic) MessageBoxW(window, (L"Summit couldn’t save your changes.\n\n" + wide(error)).c_str(), L"Summit", MB_ICONERROR);
             return false;
         }
     }
@@ -285,6 +285,9 @@ Application::Application()
     profile.ApplySearchSettings();
     startCommands();
     application = shared = this;
+    writer.OnTrouble([](const std::string& reason) {
+        onMain([reason] { if (shared) shared->savingTrouble(reason); });
+    });
     startMainThread();
     if (startup.entry) startup.profile = startup.now();
     context = adopt(WKContextCreateWithConfiguration(adopt(WKContextConfigurationCreate()).get()));
@@ -355,7 +358,7 @@ Application::~Application()
     sync.reset();
     sinceLastVisit.reset();
     if (auto error = writer.Flush(); !error.empty())
-        MessageBoxW(nullptr, wide(error).c_str(), L"Summit profile", MB_ICONWARNING);
+        MessageBoxW(nullptr, (L"Summit couldn’t save your last changes.\n\n" + wide(error)).c_str(), L"Summit", MB_ICONWARNING);
     endMainThread();
     application = shared = nullptr;
 }
@@ -576,6 +579,23 @@ void Application::schedule()
     saveTimer = SetTimer(nullptr, 0, 900, [](HWND, UINT, UINT_PTR timer, DWORD) {
         if (application && application->saveTimer == timer) application->save();
     });
+}
+
+// Told once, and once more when it works again: ProfileWriter goes on trying
+// by itself (#837).
+void Application::savingTrouble(const std::string& reason)
+{
+    if (reason.empty() && !scrubWhenSaved.empty()) {
+        // The save that worked at last kept the file it replaced as a copy.
+        writer.Flush();
+        for (const auto& removal : std::exchange(scrubWhenSaved, {})) Profile::ScrubBackups(path, removal);
+    }
+    Window* front = nullptr;
+    for (const auto& window : windows)
+        if (!window->closing && (!front || window->hwnd == GetForegroundWindow())) front = window.get();
+    auto why = wide(reason);
+    while (!why.empty() && (why.back() == L'.' || iswspace(why.back()))) why.pop_back();
+    if (front) front->showToast(reason.empty() ? L"Your changes are saved again." : L"Summit can’t save your changes: " + why + L". It keeps trying.");
 }
 
 void Application::save()

@@ -47,6 +47,7 @@ bool Application::forgetHistory()
     if (windows.empty()) writer.Schedule(profile, path);
     else save();
     const auto error = writer.Flush();
+    if (!error.empty()) scrubWhenSaved.push_back(clear);
     Profile::ScrubBackups(path, clear);
     return error.empty();
 }

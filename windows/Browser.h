@@ -722,6 +722,8 @@ struct Application {
     fs::path path;
     Profile profile;
     ProfileWriter writer;
+    void savingTrouble(const std::string& reason); // empty: it works again
+    std::vector<std::function<void(Profile&)>> scrubWhenSaved;
     bool writable = true, restoring = false;
     // The profile could not be read at the start and can be now (#817): a
     // notice offers to start again, since nothing of this run is saved.
