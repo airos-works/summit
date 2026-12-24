@@ -3055,7 +3055,7 @@ tools/linux/run.sh tools/linux/build-deps.sh x86_64      # ICU, OpenSSL, ngtcp2,
 tools/linux/run.sh tools/linux/build-deps.sh arm64
 tools/linux/run.sh tools/linux/build-engine.sh x86_64    # WPE WebKit with -DSUMMIT_LINUX=ON, into /opt/summit
 tools/linux/run.sh tools/linux/build-app.sh x86_64       # summit-gnome and summit-kde
-SUMMIT_LINUX_NETWORK=none tools/linux/run.sh tools/linux/start-test.sh   # both start and bring a tab back, without a screen
+SUMMIT_LINUX_NETWORK=none tools/linux/run.sh tools/linux/start-test.sh   # both start, bring a tab back and let closed tabs go, without a screen
 tools/linux/build-sync.sh x86_64                         # private rclone helper, host Go 1.26+
 tools/linux/run.sh tools/linux/package.sh x86_64         # .deb and .rpm into $SUMMIT_LINUX_ROOT/packages
 tools/linux/run.sh tools/linux/appimage.sh x86_64        # the AppImage, from package.sh's staged tree
@@ -3072,6 +3072,12 @@ the build image with Xvfb (tag 4 or later). The x86_64 AppImage gets the same
 test on Ubuntu 26.04, unpacked and on X11 (`tools/linux/appimage-start-test.sh`,
 `Dockerfile.start`): on the build's own Ubuntu 24.04 a library that does not
 match the system's cannot show (#926).
+The test also opens and closes twelve tabs and fails when their web processes
+stay: on GNOME nothing of a closed tab may keep the page's widget, which holds
+the page (GTK's input methods for Wayland and IBus did, #972: they are connected only
+while the widget is realized). Summit raises its own limit of open files to 8192 where the system
+allows it (`AllowManyFiles()`), a page takes about ten, and gives other
+programs that it starts the old limit.
 
 - Libraries whose versions or sonames differ between the distributions are
   built from source (`tools/linux/build-deps.sh`): ICU 78 and libzip ship in

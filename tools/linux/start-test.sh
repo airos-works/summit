@@ -6,10 +6,12 @@
 #
 # With an AppImage it starts that one's two interfaces instead, unpacked, as a
 # distribution without Summit's packages has them; appimage-start-test.sh runs
-# this in a system newer than the build's.
+# this in a system newer than the build's. With a folder it starts the interfaces
+# installed there (packages-start-test.sh).
 #
 # Each must bring its window and the tab back (the test's server is asked for
-# the tab's page), still run some seconds later, and end by itself when asked.
+# the tab's page), still run some seconds later, let the processes of closed
+# tabs go, and end by itself when asked.
 # The limits are long: a busy build server took 17 seconds. A crash ends the wait.
 # GNOME draws with GTK's broadway, from an AppImage on X11. KDE needs an X
 # server: Qt 6.4's offscreen platform cannot show the pages' OpenGL widget. The
@@ -18,7 +20,8 @@ set -euo pipefail
 . "$(dirname "$0")/env.sh"
 summit_require_container "$@"
 summit_linux_arch x86_64
-APPIMAGE="${1:+$(realpath "$1")}"
+APPIMAGE="${1:+$(realpath "$1")}" INSTALLED=
+if [ -d "$APPIMAGE" ]; then INSTALLED="$APPIMAGE" APPIMAGE=; fi
 WORK="$(mktemp -d)"
 SERVER= DISPLAY_PID=
 command -v Xvfb >/dev/null || { echo "start-test.sh: this image has no Xvfb, which KDE's interface needs here" >&2; exit 2; }
@@ -37,6 +40,43 @@ server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler)
 with open(sys.argv[1] + '/port', 'w') as port: port.write(str(server.server_port))
 server.serve_forever()
 P
+# Opens tabs of one site through Summit's tool server and closes them. Of one
+# site the engine keeps one web process for later, so nearly all must end.
+cat > "$WORK/tabs.py" <<'P'
+import json, os, sys, time, urllib.request
+work, shell, site, pid = sys.argv[1:]
+TABS = 12
+def call(tool, **arguments):
+    body = json.dumps({'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': {'name': tool, 'arguments': arguments}}).encode()
+    head = {'Content-Type': 'application/json', 'Accept': 'application/json, text/event-stream', 'Authorization': 'Bearer start-test'}
+    answer = json.load(urllib.request.urlopen(urllib.request.Request('http://127.0.0.1:7791/mcp', body, head), timeout=60))
+    if 'error' in answer or answer['result'].get('isError'): sys.exit(f'{tool}: {json.dumps(answer)[:300]}')
+    return answer['result']['content'][0]['text']
+def tabs(): return [tab['id'] for window in json.loads(call('tabs')) for tab in window['tabs']]
+def processes():
+    found = []
+    for process in filter(str.isdigit, os.listdir('/proc')):
+        try: stat = open(f'/proc/{process}/stat').read()
+        except OSError: continue
+        if stat[stat.index('(') + 1:].startswith('WPEWebProcess') and stat[stat.rindex(')') + 2] != 'Z': found.append(process)
+    return found
+def wait(done, seconds):
+    end = time.time() + seconds
+    while not done() and time.time() < end: time.sleep(0.5)
+    return done()
+soft, hard = [line for line in open(f'/proc/{pid}/limits') if line.startswith('Max open files')][0].split()[3:5]
+if soft != 'unlimited' and int(soft) < (8192 if hard == 'unlimited' else min(8192, int(hard))): sys.exit(f'only {soft} open files of {hard}')
+first = tabs()
+for number in range(TABS): call('open_tab', url=f'{site}/{shell}-tab-{number}')
+asked = lambda: sum(f'/{shell}-tab-' in line for line in open(work + '/asked'))
+if not wait(lambda: asked() >= TABS, 120): sys.exit(f'only {asked()} of {TABS} new tabs loaded')
+most = len(processes())
+if most < TABS // 2: sys.exit(f'only {most} web processes for {TABS} tabs: this test sees nothing')
+for tab in tabs():
+    if tab not in first: call('tab_control', tab=tab, action='close')
+if not wait(lambda: len(processes()) <= 4, 60): sys.exit(f'{len(processes())} web processes (of {most}) still run after {TABS} tabs were closed')
+print(f'web processes: {most} with {TABS} more tabs, {len(processes())} after they were closed')
+P
 python3 -I "$WORK/server.py" "$WORK" & SERVER=$!
 for _ in $(seq 50); do [ -s "$WORK/port" ] && break; sleep 0.1; done
 PORT="$(cat "$WORK/port")"
@@ -45,7 +85,7 @@ export LC_ALL=C.UTF-8 LIBGL_ALWAYS_SOFTWARE=1 GSETTINGS_BACKEND=memory
 if [ -n "$APPIMAGE" ]; then
     install -m 755 "$APPIMAGE" "$WORK/Summit.AppImage"
     (cd "$WORK" && ./Summit.AppImage --appimage-extract >/dev/null)
-else
+elif [ -z "$INSTALLED" ]; then
     export LD_LIBRARY_PATH="$SUMMIT_PREFIX/lib:$SUMMIT_DEPS_PREFIX/lib"
 fi
 export GTK_A11Y=none NO_AT_BRIDGE=1
@@ -60,9 +100,10 @@ for shell in gnome kde; do
     mkdir -p "$XDG_CONFIG_HOME/summit" "$XDG_RUNTIME_DIR"
     chmod 700 "$XDG_RUNTIME_DIR"
     cat > "$XDG_CONFIG_HOME/summit/profile.json" <<J
-{"version": 1, "bookmarks": [], "history": [], "tabs": [], "windows": [{"selected": 0, "tabs": [{"title": "Came back", "url": "http://$HOST:$PORT/$shell"}]}]}
+{"version": 1, "bookmarks": [], "history": [], "tabs": [], "mcp": {"enabled": true, "port": 7791, "network": false, "askClients": false, "token": "start-test"}, "windows": [{"selected": 0, "tabs": [{"title": "Came back", "url": "http://$HOST:$PORT/$shell"}]}]}
 J
-    program="$SUMMIT_APP_BUILD/summit-$shell"
+    program="${INSTALLED:+$INSTALLED/bin/}"
+    program="${program:-$SUMMIT_APP_BUILD/}summit-$shell"
     [ -z "$APPIMAGE" ] || { program="$WORK/squashfs-root/AppRun"; export SUMMIT_SHELL=$shell; }
     if [ $shell = gnome ] && [ -z "$APPIMAGE" ]; then
         export GDK_BACKEND=broadway BROADWAY_DISPLAY=:7
@@ -84,15 +125,16 @@ J
         [ $i -lt 240 ] || { echo "the tab did not come back in 120 seconds"; kill -9 $pid; exit 1; }
         echo "the tab came back after $((i / 2)) s"
         sleep 3
+        python3 -I "$1/tabs.py" "$1" "$2" "$3" $pid || { kill -0 $pid 2>/dev/null || echo "ended while tabs opened and closed"; kill -9 $pid; exit 1; }
         kill -TERM $pid 2>/dev/null || { wait $pid; echo "ended after the tab came back: status $?"; exit 1; }
         for ((i = 0; i < 120; i++)); do kill -0 $pid 2>/dev/null || break; sleep 0.5; done
         kill -0 $pid 2>/dev/null && { echo "does not end"; kill -9 $pid; exit 1; }
         wait $pid || { echo "ended with status $?"; exit 1; }
-    ' "$program" "$WORK" $shell >"$WORK/$shell.log" 2>&1 || status=$?
+    ' "$program" "$WORK" $shell "http://$HOST:$PORT" >"$WORK/$shell.log" 2>&1 || status=$?
     # With NVIDIA's driver Summit starts once more after a crash (StartGuard.cpp).
     if grep -q "crashed while starting" "$WORK/$shell.log"; then status=1; fi
     if [ $status = 0 ]; then
-        echo "summit-$shell: starts, brings its tab back and ends ($(grep "came back after" "$WORK/$shell.log"))"
+        echo "summit-$shell: starts, brings its tab back and ends ($(grep "came back after" "$WORK/$shell.log"); $(grep "^web processes" "$WORK/$shell.log"))"
     else
         echo "summit-$shell: FAILED"
         tail -40 "$WORK/$shell.log"

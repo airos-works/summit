@@ -9,4 +9,9 @@ namespace summit::desktop {
 // An ordinary start does no more than look for the driver. Nothing is remembered: the next start is an ordinary one.
 void GuardStart(int argc, char** argv);
 
+// Each open page takes about ten of Summit's files, and a program that has used up its files ends or misbehaves. Desktops
+// give a program 1024 unless it asks for more, up to the system's own limit. Other programs that Summit
+// starts get the old limit back: some still use select(), which cannot take more. The engine's processes keep the new one.
+void AllowManyFiles();
+
 } // namespace summit::desktop

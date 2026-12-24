@@ -805,8 +805,12 @@ static void viewGtkConnectInputMethod(SummitWPEViewGtk* view)
 {
     if (!view->imContext)
         return;
-    gtk_im_context_set_client_widget(view->imContext->context, view->widget ? GTK_WIDGET(view->widget) : nullptr);
-    if (view->widget)
+    // GTK's input method holds its widget, which holds the page, whose input
+    // method this is: only while the widget is realized, as in GTK's own
+    // fields. Else none of them ever goes, and a closed tab keeps its process.
+    auto* widget = view->widget && gtk_widget_get_realized(GTK_WIDGET(view->widget)) ? GTK_WIDGET(view->widget) : nullptr;
+    gtk_im_context_set_client_widget(view->imContext->context, widget);
+    if (widget)
         imContextGtkContentType(view->imContext);
 }
 
@@ -1911,6 +1915,8 @@ static void widgetRealize(GtkWidget* gtkWidget)
         auto* root = gtk_widget_get_root(gtkWidget);
         toplevelGtkBind(SUMMIT_WPE_TOPLEVEL_GTK(toplevel), GTK_IS_WINDOW(root) ? GTK_WINDOW(root) : nullptr);
     }
+    if (widgetOwnsView(widget))
+        viewGtkConnectInputMethod(SUMMIT_WPE_VIEW_GTK(widget->view));
 }
 
 static void widgetUnrealize(GtkWidget* gtkWidget)
@@ -1919,6 +1925,8 @@ static void widgetUnrealize(GtkWidget* gtkWidget)
     if (widgetOwnsView(widget)) {
         if (auto* toplevel = wpe_view_get_toplevel(widget->view); toplevel && SUMMIT_IS_WPE_TOPLEVEL_GTK(toplevel))
             toplevelGtkUnbind(SUMMIT_WPE_TOPLEVEL_GTK(toplevel));
+        if (auto* input = SUMMIT_WPE_VIEW_GTK(widget->view)->imContext)
+            gtk_im_context_set_client_widget(input->context, nullptr);
     }
     GTK_WIDGET_CLASS(summit_web_view_widget_parent_class)->unrealize(gtkWidget);
 }

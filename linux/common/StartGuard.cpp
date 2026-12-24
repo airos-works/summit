@@ -14,8 +14,10 @@
 #include <ctime>
 #include <fcntl.h>
 #include <linux/close_range.h>
+#include <pthread.h>
 #include <string>
 #include <sys/prctl.h>
+#include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/syscall.h>
 #include <sys/wait.h>
@@ -32,6 +34,8 @@ namespace {
 constexpr const char* kSecondStart = "SUMMIT_SECOND_START";
 constexpr const char* kMesaVendor = "/usr/share/glvnd/egl_vendor.d/50_mesa.json";
 constexpr unsigned kGuardedSeconds = 10;
+constexpr int kFiles = 8192;
+rlimit sFilesBefore { };
 
 constexpr int kCrashes[] = { SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT, SIGTRAP, SIGSYS };
 
@@ -74,7 +78,7 @@ void Crash(int signal, siginfo_t* info, void*)
     auto parent = getpid();
     if (!_Fork()) {
         WaitForCoreDumpOf(parent);
-        for (int descriptor = STDERR_FILENO + 1; descriptor < 4096; ++descriptor)
+        for (int descriptor = STDERR_FILENO + 1; descriptor < kFiles; ++descriptor)
             shutdown(descriptor, SHUT_RDWR);
         _exit(0);
     }
@@ -187,6 +191,21 @@ bool DriverWorks(bool testing)
 }
 
 } // namespace
+
+void AllowManyFiles()
+{
+    rlimit limit { };
+    if (getrlimit(RLIMIT_NOFILE, &limit) || limit.rlim_cur == RLIM_INFINITY || limit.rlim_cur >= kFiles)
+        return;
+    sFilesBefore = limit;
+    limit.rlim_cur = limit.rlim_max == RLIM_INFINITY || limit.rlim_max > kFiles ? kFiles : limit.rlim_max;
+    if (setrlimit(RLIMIT_NOFILE, &limit)) {
+        fprintf(stderr, "Summit: the limit of open files stays as it is: %s\n", strerror(errno));
+        return;
+    }
+    // GLib forks for other programs. The engine's processes and tor come from posix_spawn(), which leaves this out.
+    pthread_atfork(nullptr, nullptr, [] { setrlimit(RLIMIT_NOFILE, &sFilesBefore); });
+}
 
 void GuardStart(int argc, char** argv)
 {
