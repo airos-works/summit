@@ -45438,10 +45438,22 @@ index e815eceeffbbd45cc57f362214d081e26b32e3c6..6676d67d09170a0c05d10cbd7ae85dc7
          mutableResponse().setTainting(m_responseTainting);
  }
 diff --git a/Source/WebCore/loader/cache/CachedResourceLoader.cpp b/Source/WebCore/loader/cache/CachedResourceLoader.cpp
-index ce76ecbad8c09e8ce80ab55e077ee7c60dbea096..9a573731d1be7a4852b26efe03786154d8609b09 100644
+index ce76ecbad8c09e8ce80ab55e077ee7c60dbea096..3f923b6192cef9008e618b78aa5692352b0b28d9 100644
 --- a/Source/WebCore/loader/cache/CachedResourceLoader.cpp
 +++ b/Source/WebCore/loader/cache/CachedResourceLoader.cpp
-@@ -640,7 +640,11 @@ bool CachedResourceLoader::canRequest(CachedResource::Type type, const URL& url,
+@@ -107,6 +107,11 @@
+ #include <wtf/text/WTFString.h>
+ #include "LocalFrameInlines.h"
+ 
++#if USE(SUMMIT)
++#include "IPAddressSpace.h"
++#include "LocalNetworkAccess.h"
++#endif
++
+ #if ENABLE(APPLICATION_MANIFEST)
+ #include "CachedApplicationManifest.h"
+ #endif
+@@ -640,7 +645,11 @@ bool CachedResourceLoader::canRequest(CachedResource::Type type, const URL& url,
              return false;
          }
  
@@ -45454,7 +45466,7 @@ index ce76ecbad8c09e8ce80ab55e077ee7c60dbea096..9a573731d1be7a4852b26efe03786154
              printAccessDeniedMessage(url);
              return false;
          }
-@@ -694,7 +698,11 @@ bool CachedResourceLoader::canRequestAfterRedirection(CachedResource::Type type,
+@@ -694,7 +703,11 @@ bool CachedResourceLoader::canRequestAfterRedirection(CachedResource::Type type,
          // FIXME: According to https://fetch.spec.whatwg.org/#http-redirect-fetch, we should check that the URL is HTTP(s) except if in navigation mode.
          // But we currently allow at least data URLs to be loaded.
  
@@ -45467,7 +45479,7 @@ index ce76ecbad8c09e8ce80ab55e077ee7c60dbea096..9a573731d1be7a4852b26efe03786154
              CACHEDRESOURCELOADER_RELEASE_LOG("canRequestAfterRedirection: URL was not allowed by SecurityOrigin::canRequest");
              printAccessDeniedMessage(url);
              return false;
-@@ -1380,6 +1388,10 @@ ResourceErrorOr<Ref<CachedResource>> CachedResourceLoader::requestResource(Cache
+@@ -1380,6 +1393,10 @@ ResourceErrorOr<Ref<CachedResource>> CachedResourceLoader::requestResource(Cache
      }
  
      if (!ResourceLoader::isPortAllowed(url)) {
@@ -45478,7 +45490,7 @@ index ce76ecbad8c09e8ce80ab55e077ee7c60dbea096..9a573731d1be7a4852b26efe03786154
          if (forPreload == ForPreload::No)
              FrameLoader::reportBlockedLoadFailed(frame, url);
          CACHEDRESOURCELOADER_RELEASE_LOG_WITH_FRAME("CachedResourceLoader::requestResource URL has a blocked port", frame.get());
-@@ -1412,7 +1424,7 @@ ResourceErrorOr<Ref<CachedResource>> CachedResourceLoader::requestResource(Cache
+@@ -1412,7 +1429,7 @@ ResourceErrorOr<Ref<CachedResource>> CachedResourceLoader::requestResource(Cache
              if (request.hasFragmentIdentifier())
                  urlToMatch.setFragmentIdentifier(request.fragmentIdentifier());
  
@@ -45487,6 +45499,34 @@ index ce76ecbad8c09e8ce80ab55e077ee7c60dbea096..9a573731d1be7a4852b26efe03786154
              madeHTTPS = results.summary.madeHTTPS;
              bool shouldBlock = results.shouldBlock();
              Vector<String> blockingIdentifiers = shouldBlock ? blockingContentRuleListIdentifiers(results) : Vector<String> { };
+@@ -1744,6 +1761,27 @@ CachedResourceLoader::RevalidationPolicy CachedResourceLoader::determineRevalida
+         return Reload;
+     }
+ 
++#if USE(SUMMIT)
++    // The network process keeps which address each frame's document came from
++    // (NetworkResourceLoader::recordLocalNetworkAccessFrame()). A document from
++    // this process's memory has no such record: what it asks of the local network
++    // is refused, a local page's own files among them, also with a permission
++    // (summit#864). So load it again, in an ordinary session mostly from the disk.
++    // On Back and Forward only a local page is: a private window has no disk
++    // cache, and would ask the server for every page again.
++    if (type == CachedResource::Type::MainResource && canDetermineConnectionAddressSpace()) {
++        if (RefPtr frame = this->frame(); frame && frame->settings().localNetworkAccessEnabled()) {
++            auto addressSpace = existingResource->response().ipAddressSpace();
++            bool isLocal = addressSpace == IPAddressSpace::Local || addressSpace == IPAddressSpace::Loopback;
++            bool isPrefetched = existingResource->type() == CachedResource::Type::MainResourcePrefetch;
++            if (isLocal || (!isPrefetched && cachePolicy(type, request.url()) != CachePolicy::HistoryBuffer)) {
++                LOG(ResourceLoading, "CachedResourceLoader::determineRevalidationPolicy reloading because the network process has to know the document's address.");
++                return Reload;
++            }
++        }
++    }
++#endif
++
+     if (request.cachePolicy() == ResourceRequestCachePolicy::DoNotUseAnyCache || request.cachePolicy() == ResourceRequestCachePolicy::ReloadIgnoringCacheData)
+         return Load;
+ 
 diff --git a/Source/WebCore/loader/haiku/PDFJSResourcesHaiku.h b/Source/WebCore/loader/haiku/PDFJSResourcesHaiku.h
 new file mode 100644
 index 0000000000000000000000000000000000000000..447fb46775db9899147977d777de40f9e4827cf4
