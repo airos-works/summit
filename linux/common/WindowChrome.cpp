@@ -85,7 +85,8 @@ void Window::updateChrome(bool modeChanged)
 {
     const summit::ChromeReveal::Modes modes { fCompact, fFocus, fBrowser->profile().verticalTabs && fWebApp.empty(),
         fPageFullscreen || fType == "popup" };
-    const bool changed = fReveal.setModes(modes) | fScrolled.Show();
+    const bool modesChanged = fReveal.setModes(modes), shown = fScrolled.Show();
+    const bool changed = modesChanged || shown;
     timeChrome();
     if ((changed || modeChanged) && fDelegate)
         fDelegate->chromeChanged();
@@ -99,7 +100,8 @@ void Window::setPageFullscreen(bool fullscreen)
 
 void Window::revealChrome(bool top, bool side)
 {
-    const bool changed = fReveal.reveal(top, side) | (top && fScrolled.Show());
+    const bool revealed = fReveal.reveal(top, side), shown = top && fScrolled.Show();
+    const bool changed = revealed || shown;
     timeChrome();
     if (changed && fDelegate)
         fDelegate->chromeChanged();

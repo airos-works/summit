@@ -1655,7 +1655,7 @@ void McpService::registerTools()
             // The gesture ends after a pause, so no momentum carries it past
             // the distance asked for.
             std::this_thread::sleep_for(std::chrono::milliseconds(250));
-            Sync([&browser, id, dx, dy, x, y] {
+            Sync([&browser, id, x, y] {
                 Tab& tab = ResolveTab(browser, id);
                 WPEView* view = ViewOf(tab);
                 const double px = x >= 0 ? x : wpe_view_get_width(view) / 2.0, py = y >= 0 ? y : wpe_view_get_height(view) / 2.0;

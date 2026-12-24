@@ -35,7 +35,6 @@ using summit::desktop::Tab;
 namespace summit::kde {
 namespace {
 
-constexpr auto kTabMime = "application/x-summit-tab"; // "window:tab", BrowserWindow.cpp's
 constexpr auto kGroupMime = "application/x-summit-group"; // "window:group"
 constexpr int kIndent = 14;
 constexpr int kPanelDelay = 450, kPanelLeave = 300;

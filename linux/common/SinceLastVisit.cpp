@@ -163,7 +163,7 @@ gboolean SinceLastVisit::message(WebKitUserContentManager* manager, JSCValue* va
                    unrecorded = tab->unrecorded(), partition = sincelastvisit::ContainerPartition(tab->container())]() mutable {
         // A container's tabs remember pages apart (their cookies are apart).
         auto outcome = sincelastvisit::Handle(self->fStore, preferences, page, message, sincelastvisit::Now(), unrecorded, partition);
-        OnMain([self, alive = std::weak_ptr<bool>(self->fAlive), pending = std::move(pending), outcome = std::move(outcome)] {
+        OnMain([alive = std::weak_ptr<bool>(self->fAlive), pending = std::move(pending), outcome = std::move(outcome)] {
             if (alive.expired())
                 return;
             JSCValue* result = jsc_value_new_string(jsc_value_get_context(pending->value), outcome.reply.c_str());

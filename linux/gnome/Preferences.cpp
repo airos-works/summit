@@ -1938,8 +1938,6 @@ void RunWhenAllowed(GtkWidget* anchor, const std::string& what, std::function<vo
 // Since Last Visit: the switch (the page menu's Track Changes), the style,
 // when pages not visited stop being tracked, and the tracked pages.
 namespace {
-void FillTrackedPages(AdwPreferencesGroup* group);
-
 // Refills the group once the store's worker has read the pages (the group
 // may be gone by then).
 void RefillTrackedPages(AdwPreferencesGroup* group)

@@ -78,7 +78,7 @@ void BrowserWindow::showDeviceTabs()
         open->setEnabled(item && item->parent() && !item->data(0, kURL).toString().isEmpty());
         remove->setEnabled(item != nullptr);
     };
-    auto fill = [=, this] {
+    auto fill = [=] {
         tree->clear();
         const auto devices = browser().deviceTabs();
         const QString wanted = search->text().trimmed();

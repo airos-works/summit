@@ -1342,7 +1342,7 @@ BrowserWindow::BrowserWindow(bool isPrivate, bool tor)
             bool outside = false;
             bool eventFilter(QObject*, QEvent* event) override
             {
-                if (event->type() >= QEvent::DragEnter && event->type() <= QEvent::Drop)                if (event->type() == QEvent::DragEnter || event->type() == QEvent::DragMove || event->type() == QEvent::Drop)
+                if (event->type() == QEvent::DragEnter || event->type() == QEvent::DragMove || event->type() == QEvent::Drop)
                     outside = false;
                 else if (event->type() == QEvent::DragLeave)
                     outside = true;

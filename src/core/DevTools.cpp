@@ -1894,8 +1894,11 @@ void Session::ClearStorage(StorageKind kind, const std::string& origin)
         StorageEdit(kind, origin, "DOMStorage.clearDOMStorageItems", "{\"storageId\":" + StorageID(kind, origin) + "}");
         return;
     }
-    if (const auto* area = FindArea(kind, origin))
-        for (const auto cookie : area->cookies) DeleteCookie(cookie);
+    // A copy: the answers replace the list.
+    if (const auto* area = FindArea(kind, origin)) {
+        const auto cookies = area->cookies;
+        for (const auto& cookie : cookies) DeleteCookie(cookie);
+    }
 }
 
 void Session::SetCookie(const Cookie& cookie)
