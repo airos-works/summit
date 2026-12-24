@@ -651,6 +651,7 @@ int main()
                 std::filesystem::permissions(folder, std::filesystem::perms::owner_all);
                 CHECK(Profile::LoadOrRestore(file).profile.homeURL == home("later") && with("later").Save(file, wrong));
             }
+#ifndef __HAIKU__ // no limit for a file's size there
             {
                 anew();
                 const auto files = [&] { return std::distance(std::filesystem::directory_iterator(folder), {}); };
@@ -668,6 +669,7 @@ int main()
                 CHECK(!written && failure == std::strerror(EFBIG) && kept() && files() == before);
                 CHECK(with("later").Save(file, wrong) && homeOf(file) == home("later"));
             }
+#endif
 #endif
             // The profile is gone (cut short between the two renames) or
             // damaged: later than the copy, which stays.
