@@ -181955,10 +181955,10 @@ index 0000000000000000000000000000000000000000..24f54f9575bad428a5eaf2a131ee9bca
 +} // namespace WebKit
 diff --git a/Source/WebKit/Platform/summit/SummitFingerprintingWPE.cpp b/Source/WebKit/Platform/summit/SummitFingerprintingWPE.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..9a38770f97462cbdae0c3f63e022d1a680b0423e
+index 0000000000000000000000000000000000000000..bdefcc8c81f3113e4d2fd6ed00968ff7824ef19e
 --- /dev/null
 +++ b/Source/WebKit/Platform/summit/SummitFingerprintingWPE.cpp
-@@ -0,0 +1,343 @@
+@@ -0,0 +1,356 @@
 +/*
 + * Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause
 + */
@@ -182066,19 +182066,24 @@ index 0000000000000000000000000000000000000000..9a38770f97462cbdae0c3f63e022d1a6
 +    return fallback != sites.end() && fallback->value > 0;
 +}
 +
-+// The site's choice (its own entry or a parent domain's), else the
-+// default; as WebViewContextHaiku::fingerprintingProtectionFor.
-+bool protects(const SessionFingerprinting& state, const String& host)
++// SUMMIT_FINGERPRINTING_PROTECTION=0 or 1 overrides the choices for every
++// site (testing).
++std::optional<bool> forcedProtection()
 +{
-+    // SUMMIT_FINGERPRINTING_PROTECTION=0 or 1 overrides the choices for
-+    // every site (testing).
 +    static const std::optional<bool> forced = []() -> std::optional<bool> {
 +        const char* value = getenv("SUMMIT_FINGERPRINTING_PROTECTION");
 +        if (!value || !*value)
 +            return std::nullopt;
 +        return strcmp(value, "0");
 +    }();
-+    if (forced)
++    return forced;
++}
++
++// The site's choice (its own entry or a parent domain's), else the
++// default; as WebViewContextHaiku::fingerprintingProtectionFor.
++bool protects(const SessionFingerprinting& state, const String& host)
++{
++    if (auto forced = forcedProtection())
 +        return *forced;
 +    return chosenFor(state.sites, host);
 +}
@@ -182147,11 +182152,18 @@ index 0000000000000000000000000000000000000000..9a38770f97462cbdae0c3f63e022d1a6
 +    // The worker's host is not known here: one protected host of the site is enough.
 +    auto domain = WebCore::RegistrableDomain::uncheckedCreateFromHost(site.host().toString());
 +    bool isProtected = protects(*state, site.host().toString());
-+    for (auto& [name, value] : state->sites)
-+        isProtected |= value > 0 && name != "*"_s && WebCore::RegistrableDomain::uncheckedCreateFromHost(name) == domain;
++    HashMap<String, bool> choices;
++    for (auto& [name, value] : state->sites) {
++        if (name != "*"_s && WebCore::RegistrableDomain::uncheckedCreateFromHost(name) != domain)
++            continue;
++        choices.set(name, value > 0);
++        isProtected |= value > 0 && name != "*"_s;
++    }
++    if (auto forced = forcedProtection())
++        choices = { { "*"_s, *forced } };
 +    if (isProtected)
 +        applyProtection(*state, site, policies);
-+    return { policies->advancedPrivacyProtections(), policies->noiseInjectionHashSalt(), policies->globalPrivacyControlEnabled(), policies->customUserAgent() };
++    return { policies->advancedPrivacyProtections(), policies->noiseInjectionHashSalt(), policies->globalPrivacyControlEnabled(), policies->customUserAgent(), WTF::move(choices) };
 +}
 +
 +} // namespace
@@ -182221,6 +182233,7 @@ index 0000000000000000000000000000000000000000..9a38770f97462cbdae0c3f63e022d1a6
 +        state->sites.remove(name);
 +    else
 +        state->sites.set(name, value);
++    updateRemoteWorkerSiteDefaultsSummit(sessionID(session));
 +    if (!wasProtected && protects(*state, name))
 +        endRemoteWorkersSummit(sessionID(session), name);
 +}
@@ -260447,10 +260460,10 @@ index f7ee8fac79615ed8b7c7600e82dcbb1a0dc59ed0..2d6731a576bc135bcfc629956717c34b
      virtual WebFullScreenManagerProxyClient& fullScreenManagerProxyClient() = 0;
 diff --git a/Source/WebKit/UIProcess/RemoteWorkerSessionsSummit.h b/Source/WebKit/UIProcess/RemoteWorkerSessionsSummit.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..c0a8c29b46494aecc6ef20d799f0830b39a6c73c
+index 0000000000000000000000000000000000000000..d4ff1603f20a6b2d8ee2b7d0e943df2fa834ef4f
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/RemoteWorkerSessionsSummit.h
-@@ -0,0 +1,59 @@
+@@ -0,0 +1,66 @@
 +#pragma once
 +
 +#if USE(SUMMIT)
@@ -260497,15 +260510,22 @@ index 0000000000000000000000000000000000000000..c0a8c29b46494aecc6ef20d799f0830b
 +void noteHardenedPageSummit(PAL::SessionID, const String& host);
 +
 +// What a page of a site would get in the session, for a service worker that starts before any page of the site was seen
-+// (a push after a restart). Later ones get what the last page had: SWServer::lastClientIfNoneIsLeftSummit().
++// (a push after a restart). Later ones get what the last page had (SWServer::lastClientIfNoneIsLeftSummit()), or this
++// where the site has been protected since.
 +struct ServiceWorkerDefaultsSummit {
 +    OptionSet<WebCore::AdvancedPrivacyProtections> advancedPrivacyProtections;
 +    std::optional<uint64_t> noiseInjectionHashSalt;
 +    std::optional<bool> globalPrivacyControlEnabled;
 +    String userAgent;
++    // The person's choices for protection: hosts of the site, each with its subdomains, and "*" for the others.
++    HashMap<String, bool> choices;
 +};
 +void setServiceWorkerDefaultsSummit(PAL::SessionID, Function<ServiceWorkerDefaultsSummit(const URL& site)>&&);
 +ServiceWorkerDefaultsSummit serviceWorkerDefaultsSummit(PAL::SessionID, const WebCore::Site&);
++
++// The choices have changed: a worker that starts from now on takes the new ones when they are stricter than the page
++// that starts it. The ones that run keep theirs, unless endRemoteWorkersSummit() ends them.
++void updateRemoteWorkerSiteDefaultsSummit(PAL::SessionID);
 +
 +} // namespace WebKit
 +
@@ -270250,7 +270270,7 @@ index cb440dcb247303a30f6c3c29a46b5629b9318e34..fc8d136635b1cb52acb4ff90b00eb42b
          }
      }
 diff --git a/Source/WebKit/UIProcess/WebProcessPool.cpp b/Source/WebKit/UIProcess/WebProcessPool.cpp
-index 6f4a40bade22ad33c98253da38e0711e9641f4a1..a3eed7aa6ccadd6b72f5aca9a45835b530bd509c 100644
+index 6f4a40bade22ad33c98253da38e0711e9641f4a1..c2760857195cf9a13acd94ca28d57b82625cd17f 100644
 --- a/Source/WebKit/UIProcess/WebProcessPool.cpp
 +++ b/Source/WebKit/UIProcess/WebProcessPool.cpp
 @@ -25,6 +25,13 @@
@@ -270599,7 +270619,7 @@ index 6f4a40bade22ad33c98253da38e0711e9641f4a1..a3eed7aa6ccadd6b72f5aca9a45835b5
      if (!m_remoteWorkerPreferences) {
          m_remoteWorkerPreferences = page->preferencesStore();
          for (Ref workerProcess : remoteWorkerProcesses())
-@@ -1743,6 +1926,95 @@ Ref<WebPageProxy> WebProcessPool::createWebPage(PageClient& pageClient, Ref<API:
+@@ -1743,6 +1926,105 @@ Ref<WebPageProxy> WebProcessPool::createWebPage(PageClient& pageClient, Ref<API:
      return page;
  }
  
@@ -270673,6 +270693,16 @@ index 6f4a40bade22ad33c98253da38e0711e9641f4a1..a3eed7aa6ccadd6b72f5aca9a45835b5
 +        process->updateRemoteWorkerPreferencesStore(preferences->store);
 +}
 +
++void updateRemoteWorkerSiteDefaultsSummit(PAL::SessionID sessionID)
++{
++    for (Ref processPool : WebProcessPool::allProcessPools()) {
++        for (Ref process : borrow(processPool->processes())) {
++            if (process->isRunningWorkers() && process->websiteDataStore() && process->sessionID() == sessionID)
++                process->setRemoteWorkerUserAgent(String());
++        }
++    }
++}
++
 +void endRemoteWorkersSummit(PAL::SessionID sessionID, const String& host)
 +{
 +    Vector<Ref<WebProcessProxy>> processes;
@@ -270695,7 +270725,7 @@ index 6f4a40bade22ad33c98253da38e0711e9641f4a1..a3eed7aa6ccadd6b72f5aca9a45835b5
  void WebProcessPool::updateRemoteWorkerUserAgent(const String& userAgent)
  {
      if (m_remoteWorkerUserAgent == userAgent)
-@@ -2547,7 +2819,15 @@ unsigned WebProcessPool::prewarmedProcessCountLimit() const
+@@ -2547,7 +2829,15 @@ unsigned WebProcessPool::prewarmedProcessCountLimit() const
      if (unsigned limit = m_configuration->prewarmedProcessCountLimitForTesting())
          return limit;
  
@@ -270711,7 +270741,7 @@ index 6f4a40bade22ad33c98253da38e0711e9641f4a1..a3eed7aa6ccadd6b72f5aca9a45835b5
  }
  
  void WebProcessPool::processForNavigation(WebPageProxy& page, WebFrameProxy& frame, const API::Navigation& navigation, WebProcessProxy& processInitiatingNavigation, const URL& sourceURL, BrowsingContextGroup& browsingContextGroup, WebProcessProxy::IsolatedProcessType isolatedProcessType, const Site& mainFrameSite, ProcessSwapRequestedByClient processSwapRequestedByClient, WebProcessProxy::LockdownMode lockdownMode, EnhancedSecurity enhancedSecurity, LoadedWebArchive loadedWebArchive, const FrameInfoData& frameInfo, Ref<WebsiteDataStore>&& dataStoreMoveIn, const std::optional<InheritedSite>& backForwardInheritedSite, CompletionHandler<void(Ref<WebProcessProxy>&&, SuspendedPageProxy*, ASCIILiteral)>&& completionHandler)
-@@ -2702,6 +2982,101 @@ void WebProcessPool::prepareProcessForNavigation(Ref<WebProcessProxy>&& processM
+@@ -2702,6 +2992,101 @@ void WebProcessPool::prepareProcessForNavigation(Ref<WebProcessProxy>&& processM
      });
  }
  
@@ -270813,7 +270843,7 @@ index 6f4a40bade22ad33c98253da38e0711e9641f4a1..a3eed7aa6ccadd6b72f5aca9a45835b5
  std::tuple<Ref<WebProcessProxy>, RefPtr<SuspendedPageProxy>, ASCIILiteral> WebProcessPool::processForNavigationInternal(WebPageProxy& page, WebFrameProxy& frame, const API::Navigation& navigation, WebProcessProxy& processInitiatingNavigation, const URL& pageSourceURL, BrowsingContextGroup& browsingContextGroup, WebProcessProxy::IsolatedProcessType isolatedProcessType, const Site& mainFrameSite, ProcessSwapRequestedByClient processSwapRequestedByClient, WebProcessProxy::LockdownMode lockdownMode, EnhancedSecurity enhancedSecurity, const FrameInfoData& frameInfo, Ref<WebsiteDataStore>&& dataStoreMoveIn, const std::optional<InheritedSite>& backForwardInheritedSite)
  {
      const Ref dataStore = WTF::move(dataStoreMoveIn);
-@@ -2796,7 +3171,20 @@ std::tuple<Ref<WebProcessProxy>, RefPtr<SuspendedPageProxy>, ASCIILiteral> WebPr
+@@ -2796,7 +3181,20 @@ std::tuple<Ref<WebProcessProxy>, RefPtr<SuspendedPageProxy>, ASCIILiteral> WebPr
      }
  
      bool isProcessInUseBySingleFrame = !siteIsolationEnabled || (sourceProcess->frameProcessCount() == 1 && frame.frameProcess().frameCount() <= 1);
@@ -270834,7 +270864,7 @@ index 6f4a40bade22ad33c98253da38e0711e9641f4a1..a3eed7aa6ccadd6b72f5aca9a45835b5
          tryPrewarmWithDomainInformation(sourceProcess, targetSite.domain());
          return { WTF::move(sourceProcess), nullptr, "Process has not yet committed any provisional loads"_s };
      }
-@@ -2922,6 +3310,17 @@ std::tuple<Ref<WebProcessProxy>, RefPtr<SuspendedPageProxy>, ASCIILiteral> WebPr
+@@ -2922,6 +3320,17 @@ std::tuple<Ref<WebProcessProxy>, RefPtr<SuspendedPageProxy>, ASCIILiteral> WebPr
          return { WTF::move(sourceProcess), nullptr, "Navigation within the same non-HTTP(s) protocol"_s };
  
      bool sourceURLIsInvalid = !sourceURL.isValid() || sourceURL.isEmpty();
@@ -270852,7 +270882,7 @@ index 6f4a40bade22ad33c98253da38e0711e9641f4a1..a3eed7aa6ccadd6b72f5aca9a45835b5
      if (!siteIsolationEnabled && (sourceURLIsInvalid || !targetURL.isValid() || targetSite.domain().matches(sourceURL)))
          return { WTF::move(sourceProcess), nullptr, "Navigation is same-site"_s };
  
-@@ -2968,6 +3367,10 @@ std::tuple<Ref<WebProcessProxy>, RefPtr<SuspendedPageProxy>, ASCIILiteral> WebPr
+@@ -2968,6 +3377,10 @@ std::tuple<Ref<WebProcessProxy>, RefPtr<SuspendedPageProxy>, ASCIILiteral> WebPr
          }
      }
  
@@ -270877,7 +270907,7 @@ index 16dea50af344758cc3831e2df403e7a01414685d..883e10c8ad3d058adcf27cc741975c4e
  #endif
      void textCheckerStateChanged();
 diff --git a/Source/WebKit/UIProcess/WebProcessProxy.cpp b/Source/WebKit/UIProcess/WebProcessProxy.cpp
-index bb69a050b35b61a8f1feadb8b37d7d120441a894..d3b2261f9ef64418380cb0df8823638ff78bfc07 100644
+index bb69a050b35b61a8f1feadb8b37d7d120441a894..c58ef54bb710e98ef94b7792733fbc221910ab68 100644
 --- a/Source/WebKit/UIProcess/WebProcessProxy.cpp
 +++ b/Source/WebKit/UIProcess/WebProcessProxy.cpp
 @@ -30,7 +30,10 @@
@@ -271109,25 +271139,28 @@ index bb69a050b35b61a8f1feadb8b37d7d120441a894..d3b2261f9ef64418380cb0df8823638f
      // shutDownProcess() can re-entrantly trigger maybeShutDown() when
      // cancelAsyncReplyHandlers() releases shutdown-preventing scope tokens.
      if (state() == State::Terminated || m_isShuttingDown || !canTerminateAuxiliaryProcess())
-@@ -3528,9 +3644,15 @@ void WebProcessProxy::establishRemoteWorkerContext(RemoteWorkerType workerType,
+@@ -3528,10 +3644,19 @@ void WebProcessProxy::establishRemoteWorkerContext(RemoteWorkerType workerType,
  
  void WebProcessProxy::setRemoteWorkerUserAgent(const String& userAgent)
  {
--    if (m_serviceWorkerInformation && m_serviceWorkerInformation->didRequestContext)
--        send(Messages::WebSWContextManagerConnection::SetUserAgent { userAgent }, 0);
--    if (m_sharedWorkerInformation && m_sharedWorkerInformation->didRequestContext)
-+    if (m_serviceWorkerInformation && m_serviceWorkerInformation->didRequestContext) {
 +#if USE(SUMMIT)
-+        auto defaults = m_site ? serviceWorkerDefaultsSummit(sessionID(), *m_site) : ServiceWorkerDefaultsSummit { };
-+        send(Messages::WebSWContextManagerConnection::SetUserAgent { userAgent, defaults.advancedPrivacyProtections, defaults.noiseInjectionHashSalt, defaults.globalPrivacyControlEnabled, defaults.userAgent }, 0);
++    // WebDriver's pages are never protected, so its workers aren't either.
++    auto defaults = m_site && !processPool().automationSession() ? serviceWorkerDefaultsSummit(sessionID(), *m_site) : ServiceWorkerDefaultsSummit { };
++    if (m_serviceWorkerInformation && m_serviceWorkerInformation->didRequestContext)
++        send(Messages::WebSWContextManagerConnection::SetUserAgent { userAgent, defaults.advancedPrivacyProtections, defaults.noiseInjectionHashSalt, defaults.globalPrivacyControlEnabled, defaults.userAgent, defaults.choices }, 0);
++    if (m_sharedWorkerInformation && m_sharedWorkerInformation->didRequestContext)
++        send(Messages::WebSharedWorkerContextManagerConnection::SetUserAgent { userAgent, defaults.advancedPrivacyProtections, defaults.noiseInjectionHashSalt, defaults.globalPrivacyControlEnabled, defaults.userAgent, defaults.choices }, 0);
 +#else
-+        send(Messages::WebSWContextManagerConnection::SetUserAgent { userAgent, { }, std::nullopt, std::nullopt, { } }, 0);
+     if (m_serviceWorkerInformation && m_serviceWorkerInformation->didRequestContext)
+-        send(Messages::WebSWContextManagerConnection::SetUserAgent { userAgent }, 0);
++        send(Messages::WebSWContextManagerConnection::SetUserAgent { userAgent, { }, std::nullopt, std::nullopt, { }, { } }, 0);
+     if (m_sharedWorkerInformation && m_sharedWorkerInformation->didRequestContext)
+-        send(Messages::WebSharedWorkerContextManagerConnection::SetUserAgent { userAgent }, 0);
++        send(Messages::WebSharedWorkerContextManagerConnection::SetUserAgent { userAgent, { }, std::nullopt, std::nullopt, { }, { } }, 0);
 +#endif
-+    }
-+    if (m_sharedWorkerInformation && m_sharedWorkerInformation->didRequestContext && !userAgent.isNull())
-         send(Messages::WebSharedWorkerContextManagerConnection::SetUserAgent { userAgent }, 0);
  }
  
+ void WebProcessProxy::updateRemoteWorkerPreferencesStore(const WebPreferencesStore& store)
 diff --git a/Source/WebKit/UIProcess/WebProcessProxy.h b/Source/WebKit/UIProcess/WebProcessProxy.h
 index 8b08691948f421529b70531d0e15db41f06d7112..8f8ba77101a28e2cdb5c99e316479bd5aba63059 100644
 --- a/Source/WebKit/UIProcess/WebProcessProxy.h
@@ -290123,10 +290156,10 @@ index 0000000000000000000000000000000000000000..144a88ccc56394f04eab1a72497ee654
 +}
 diff --git a/Source/WebKit/UIProcess/haiku/WebViewContextHaiku.cpp b/Source/WebKit/UIProcess/haiku/WebViewContextHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..97f031a1f93b38fb079cd145dc86e64e7dbfa056
+index 0000000000000000000000000000000000000000..e461673f5814b296d07c61d77dde2995732c32fd
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/WebViewContextHaiku.cpp
-@@ -0,0 +1,903 @@
+@@ -0,0 +1,917 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -290522,6 +290555,8 @@ index 0000000000000000000000000000000000000000..97f031a1f93b38fb079cd145dc86e64e
 +        auto apply = [&, hasStarted = !wasProtected && isProtected()](PAL::SessionID sessionID) {
 +            if (policy == "hardened"_s)
 +                setHardenedSitesSummit(sessionID, origins);
++            else
++                updateRemoteWorkerSiteDefaultsSummit(sessionID);
 +            if (hasStarted)
 +                endRemoteWorkersSummit(sessionID, host);
 +        };
@@ -290630,21 +290665,26 @@ index 0000000000000000000000000000000000000000..97f031a1f93b38fb079cd145dc86e64e
 +}
 +#endif
 +
-+bool WebViewContextHaiku::fingerprintingProtectionFor(const String& host) const
++// SUMMIT_FINGERPRINTING_PROTECTION=0 or 1 overrides the host's choice
++// for every site (testing).
++static std::optional<bool> forcedFingerprintingProtection()
 +{
-+    ASSERT(RunLoop::isMain());
-+    // Tor windows (#330) are always protected: no site can turn it off there.
-+    if (m_isTorHaiku)
-+        return true;
-+    // SUMMIT_FINGERPRINTING_PROTECTION=0 or 1 overrides the host's choice
-+    // for every site (testing).
 +    static const std::optional<bool> forced = []() -> std::optional<bool> {
 +        const char* value = getenv("SUMMIT_FINGERPRINTING_PROTECTION");
 +        if (!value || !*value)
 +            return std::nullopt;
 +        return strcmp(value, "0");
 +    }();
-+    if (forced)
++    return forced;
++}
++
++bool WebViewContextHaiku::fingerprintingProtectionFor(const String& host) const
++{
++    ASSERT(RunLoop::isMain());
++    // Tor windows (#330) are always protected: no site can turn it off there.
++    if (m_isTorHaiku)
++        return true;
++    if (auto forced = forcedFingerprintingProtection())
 +        return *forced;
 +    if (auto value = sitePolicyForHost("fingerprinting"_s, host))
 +        return *value > 0;
@@ -290772,11 +290812,18 @@ index 0000000000000000000000000000000000000000..97f031a1f93b38fb079cd145dc86e64e
 +    // The worker's host is not known here: one protected host of the site is enough.
 +    bool isProtected = fingerprintingProtectionFor(host);
 +    auto& policies = m_container ? m_extensionOwner->m_sitePolicies : m_sitePolicies;
-+    if (auto sites = policies.find("fingerprinting"_s); !isProtected && sites != policies.end()) {
++    if (auto sites = policies.find("fingerprinting"_s); sites != policies.end()) {
 +        auto domain = WebCore::RegistrableDomain::uncheckedCreateFromHost(host);
-+        for (auto& [name, value] : sites->value)
-+            isProtected |= value > 0 && name != "*"_s && WebCore::RegistrableDomain::uncheckedCreateFromHost(name) == domain;
++        for (auto& [name, value] : sites->value) {
++            if (name != "*"_s && WebCore::RegistrableDomain::uncheckedCreateFromHost(name) != domain)
++                continue;
++            defaults.choices.set(name, value > 0);
++            isProtected |= value > 0 && name != "*"_s;
++        }
 +    }
++    // Always protected, or the choice for every site from the environment.
++    if (m_isTorHaiku || forcedFingerprintingProtection())
++        defaults.choices = { { "*"_s, isProtected } };
 +    if (!isProtected)
 +        return defaults;
 +    if (!m_fingerprintingSecret)
@@ -330480,8 +330527,62 @@ index 6af843c36136727cd23570bf02fc902b7a3f413d..886e44b0e1d391a93c51fede5f8055d6
  #else
  using LibWebRTCProviderBase = WebCore::LibWebRTCProvider;
  #endif
+diff --git a/Source/WebKit/WebProcess/Storage/RemoteWorkerSiteDefaultsSummit.h b/Source/WebKit/WebProcess/Storage/RemoteWorkerSiteDefaultsSummit.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..27a0e782594a4061b6206ecefb83c11d47dad287
+--- /dev/null
++++ b/Source/WebKit/WebProcess/Storage/RemoteWorkerSiteDefaultsSummit.h
+@@ -0,0 +1,48 @@
++/*
++ * Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause
++ */
++
++#pragma once
++
++#if USE(SUMMIT)
++
++#include <WebCore/AdvancedPrivacyProtections.h>
++#include <optional>
++#include <wtf/HashMap.h>
++#include <wtf/OptionSet.h>
++#include <wtf/text/StringHash.h>
++#include <wtf/text/WTFString.h>
++
++namespace WebKit {
++
++// What a page of the workers' site would get now (UIProcess/RemoteWorkerSessionsSummit.h).
++struct RemoteWorkerSiteDefaultsSummit {
++    OptionSet<WebCore::AdvancedPrivacyProtections> protections;
++    std::optional<uint64_t> noiseInjectionHashSalt;
++    std::optional<bool> globalPrivacyControlEnabled;
++    String userAgent;
++    // The person's choices for hosts of the site, each with its subdomains, and "*" for the others.
++    HashMap<String, bool> choices;
++
++    // A page of the host is protected now, and the page that starts the worker is from before that.
++    bool isStricterThan(OptionSet<WebCore::AdvancedPrivacyProtections> given, const String& host) const
++    {
++        using enum WebCore::AdvancedPrivacyProtections;
++        if (!protections.contains(FingerprintingProtections) || given.contains(FingerprintingProtections))
++            return false;
++        String name = host.convertToASCIILowercase();
++        while (!name.isEmpty()) {
++            if (auto choice = choices.find(name); choice != choices.end())
++                return choice->value;
++            auto dot = name.find('.');
++            if (dot == notFound)
++                break;
++            name = name.substring(dot + 1);
++        }
++        return choices.get("*"_s);
++    }
++};
++
++} // namespace WebKit
++
++#endif // USE(SUMMIT)
 diff --git a/Source/WebKit/WebProcess/Storage/WebSWContextManagerConnection.cpp b/Source/WebKit/WebProcess/Storage/WebSWContextManagerConnection.cpp
-index ad4559d43f3b46f63897da2eb3ace4ec3e255f67..fe0a5daf07a1c35d1289e4c34f3ac8e61225ec71 100644
+index ad4559d43f3b46f63897da2eb3ace4ec3e255f67..06da9956b50e08318972b55d9eef1e1e9ddb3afd 100644
 --- a/Source/WebKit/WebProcess/Storage/WebSWContextManagerConnection.cpp
 +++ b/Source/WebKit/WebProcess/Storage/WebSWContextManagerConnection.cpp
 @@ -69,6 +69,7 @@
@@ -330492,88 +330593,96 @@ index ad4559d43f3b46f63897da2eb3ace4ec3e255f67..fe0a5daf07a1c35d1289e4c34f3ac8e6
  #include <WebCore/RemoteFrameClient.h>
  #include <WebCore/ScriptExecutionContextIdentifier.h>
  #include <WebCore/SerializedScriptValue.h>
-@@ -78,6 +79,7 @@
+@@ -78,6 +79,8 @@
  #include <WebCore/UserAgent.h>
  #include <WebCore/UserContentURLPattern.h>
  #include <wtf/Borrow.h>
++#include <wtf/CrossThreadCopier.h>
 +#include <wtf/Hasher.h>
  #include <wtf/ProcessID.h>
  
  #if USE(QUICK_LOOK)
-@@ -177,6 +179,21 @@ void WebSWContextManagerConnection::installServiceWorker(ServiceWorkerContextDat
+@@ -177,6 +180,22 @@ void WebSWContextManagerConnection::installServiceWorker(ServiceWorkerContextDat
          if (serviceWorkerPage)
              pageConfiguration.corsDisablingPatterns = serviceWorkerPage->corsDisablingPatterns();
  
 +#if USE(SUMMIT)
-+        if (userAgent.isNull()) {
-+            advancedPrivacyProtections.add(m_siteProtections);
++        // Below another site it is that site's choice that counts, which is not known here.
++        auto& topOrigin = contextData.registration.key.topOrigin();
++        RegistrableDomain topDomain { topOrigin };
++        if (userAgent.isNull() || (topDomain == m_site.domain() && m_siteDefaults.isStricterThan(advancedPrivacyProtections, topOrigin.host()))) {
++            advancedPrivacyProtections.add(m_siteDefaults.protections);
 +            if (!contextData.globalPrivacyControlEnabled)
-+                contextData.globalPrivacyControlEnabled = m_siteGlobalPrivacyControlEnabled;
-+            if (!contextData.noiseInjectionHashSalt && m_siteNoiseInjectionHashSalt) {
-+                // This noise is for pages of the worker's own site. Below another site the noise must not be the same.
-+                RegistrableDomain topDomain { contextData.registration.key.topOrigin() };
-+                contextData.noiseInjectionHashSalt = topDomain == m_site.domain() ? *m_siteNoiseInjectionHashSalt : computeHash(*m_siteNoiseInjectionHashSalt, topDomain.string());
-+            }
-+            if (!m_siteUserAgent.isEmpty())
-+                userAgent = m_siteUserAgent;
++                contextData.globalPrivacyControlEnabled = m_siteDefaults.globalPrivacyControlEnabled;
++            // This noise is for pages of the worker's own site. Below another site the noise must not be the same.
++            if (!contextData.noiseInjectionHashSalt && m_siteDefaults.noiseInjectionHashSalt)
++                contextData.noiseInjectionHashSalt = topDomain == m_site.domain() ? *m_siteDefaults.noiseInjectionHashSalt : computeHash(*m_siteDefaults.noiseInjectionHashSalt, topDomain.string());
++            if (!m_siteDefaults.userAgent.isEmpty())
++                userAgent = m_siteDefaults.userAgent;
 +        }
 +#endif
 +
          auto effectiveUserAgent =  WTF::move(userAgent);
          if (effectiveUserAgent.isNull())
              effectiveUserAgent = m_userAgent;
-@@ -284,15 +301,20 @@ void WebSWContextManagerConnection::installServiceWorker(ServiceWorkerContextDat
+@@ -284,15 +303,19 @@ void WebSWContextManagerConnection::installServiceWorker(ServiceWorkerContextDat
      });
  }
  
 -void WebSWContextManagerConnection::setUserAgent(String&& userAgent)
-+void WebSWContextManagerConnection::setUserAgent(String&& userAgent, OptionSet<AdvancedPrivacyProtections> siteProtections, std::optional<uint64_t> siteNoiseInjectionHashSalt, std::optional<bool> siteGlobalPrivacyControlEnabled, String&& siteUserAgent)
++void WebSWContextManagerConnection::setUserAgent(String&& userAgent, OptionSet<AdvancedPrivacyProtections> siteProtections, std::optional<uint64_t> siteNoiseInjectionHashSalt, std::optional<bool> siteGlobalPrivacyControlEnabled, String&& siteUserAgent, HashMap<String, bool>&& siteChoices)
  {
      if (!isMainThread()) {
 -        callOnMainRunLoop([protectedThis = Ref { *this }, userAgent = WTF::move(userAgent).isolatedCopy()]() mutable {
 -            protectedThis->setUserAgent(WTF::move(userAgent));
-+        callOnMainRunLoop([protectedThis = Ref { *this }, userAgent = WTF::move(userAgent).isolatedCopy(), siteProtections, siteNoiseInjectionHashSalt, siteGlobalPrivacyControlEnabled, siteUserAgent = WTF::move(siteUserAgent).isolatedCopy()]() mutable {
-+            protectedThis->setUserAgent(WTF::move(userAgent), siteProtections, siteNoiseInjectionHashSalt, siteGlobalPrivacyControlEnabled, WTF::move(siteUserAgent));
++        callOnMainRunLoop([protectedThis = Ref { *this }, userAgent = WTF::move(userAgent).isolatedCopy(), siteProtections, siteNoiseInjectionHashSalt, siteGlobalPrivacyControlEnabled, siteUserAgent = WTF::move(siteUserAgent).isolatedCopy(), siteChoices = crossThreadCopy(WTF::move(siteChoices))]() mutable {
++            protectedThis->setUserAgent(WTF::move(userAgent), siteProtections, siteNoiseInjectionHashSalt, siteGlobalPrivacyControlEnabled, WTF::move(siteUserAgent), WTF::move(siteChoices));
          });
          return;
      }
 -    m_userAgent = WTF::move(userAgent);
 +    if (!userAgent.isNull())
 +        m_userAgent = WTF::move(userAgent);
-+    m_siteProtections = siteProtections;
-+    m_siteNoiseInjectionHashSalt = siteNoiseInjectionHashSalt;
-+    m_siteGlobalPrivacyControlEnabled = siteGlobalPrivacyControlEnabled;
-+    m_siteUserAgent = WTF::move(siteUserAgent);
++#if USE(SUMMIT)
++    m_siteDefaults = { siteProtections, siteNoiseInjectionHashSalt, siteGlobalPrivacyControlEnabled, WTF::move(siteUserAgent), WTF::move(siteChoices) };
++#endif
  }
  
  void WebSWContextManagerConnection::serviceWorkerStarted(std::optional<ServiceWorkerJobDataIdentifier> jobDataIdentifier, ServiceWorkerIdentifier serviceWorkerIdentifier, bool doesHandleFetch)
 diff --git a/Source/WebKit/WebProcess/Storage/WebSWContextManagerConnection.h b/Source/WebKit/WebProcess/Storage/WebSWContextManagerConnection.h
-index 87e9cfb73fa35d7bd26225cecf6f565520c31c51..e2fc20ebc73945033510ca20b7b6f103b47e1172 100644
+index 87e9cfb73fa35d7bd26225cecf6f565520c31c51..32e364da185eb7d38549582d5b96646044ab1e0b 100644
 --- a/Source/WebKit/WebProcess/Storage/WebSWContextManagerConnection.h
 +++ b/Source/WebKit/WebProcess/Storage/WebSWContextManagerConnection.h
-@@ -131,7 +131,7 @@ private:
+@@ -29,6 +29,7 @@
+ #include "IdentifierTypes.h"
+ #include "MessageReceiver.h"
+ #include "NavigatingToAppBoundDomain.h"
++#include "RemoteWorkerSiteDefaultsSummit.h"
+ #include "UserContentControllerIdentifier.h"
+ #include "WebPageProxyIdentifier.h"
+ #include "WebPreferencesStore.h"
+@@ -131,7 +132,7 @@ private:
  #if ENABLE(SHAREABLE_RESOURCE) && PLATFORM(COCOA)
      void didSaveScriptsToDisk(WebCore::ServiceWorkerIdentifier, WebCore::ScriptBuffer&&, HashMap<URL, WebCore::ScriptBuffer>&& importedScripts);
  #endif
 -    void setUserAgent(String&& userAgent);
-+    void setUserAgent(String&& userAgent, OptionSet<WebCore::AdvancedPrivacyProtections> siteProtections, std::optional<uint64_t> siteNoiseInjectionHashSalt, std::optional<bool> siteGlobalPrivacyControlEnabled, String&& siteUserAgent);
++    void setUserAgent(String&& userAgent, OptionSet<WebCore::AdvancedPrivacyProtections> siteProtections, std::optional<uint64_t> siteNoiseInjectionHashSalt, std::optional<bool> siteGlobalPrivacyControlEnabled, String&& siteUserAgent, HashMap<String, bool>&& siteChoices);
      void close();
      void setThrottleState(bool isThrottleable);
      void setInspectable(WebCore::ServiceWorkerIsInspectable);
-@@ -164,6 +164,11 @@ private:
+@@ -164,6 +165,10 @@ private:
  
      HashSet<std::unique_ptr<RemoteWorkerFrameLoaderClient>> m_loaders;
      String m_userAgent;
-+    // For a worker of a site that no page was seen of yet (RemoteWorkerSessionsSummit.h).
-+    OptionSet<WebCore::AdvancedPrivacyProtections> m_siteProtections;
-+    std::optional<uint64_t> m_siteNoiseInjectionHashSalt;
-+    std::optional<bool> m_siteGlobalPrivacyControlEnabled;
-+    String m_siteUserAgent;
++#if USE(SUMMIT)
++    // For a worker of a site that no page was seen of yet, or only pages from before its protection.
++    RemoteWorkerSiteDefaultsSummit m_siteDefaults;
++#endif
      bool m_isThrottleable { true };
      const Ref<WebUserContentController> m_userContentController;
      std::optional<WebPreferencesStore> m_preferencesStore;
 diff --git a/Source/WebKit/WebProcess/Storage/WebSWContextManagerConnection.messages.in b/Source/WebKit/WebProcess/Storage/WebSWContextManagerConnection.messages.in
-index d1ad14363a3157874e4d009a4bcca745e6318c6c..653c6a0d4bac9aac087a3b2275cdd4da40d9a5ab 100644
+index d1ad14363a3157874e4d009a4bcca745e6318c6c..725ffb41eb1a1eb2ab8b297734cb88ed224949b5 100644
 --- a/Source/WebKit/WebProcess/Storage/WebSWContextManagerConnection.messages.in
 +++ b/Source/WebKit/WebProcess/Storage/WebSWContextManagerConnection.messages.in
 @@ -49,7 +49,7 @@ messages -> WebSWContextManagerConnection {
@@ -330581,20 +330690,37 @@ index d1ad14363a3157874e4d009a4bcca745e6318c6c..653c6a0d4bac9aac087a3b2275cdd4da
      DidSaveScriptsToDisk(WebCore::ServiceWorkerIdentifier serviceWorkerIdentifier, WebCore::ScriptBuffer script, HashMap<URL, WebCore::ScriptBuffer> importedScripts);
  #endif
 -    SetUserAgent(String userAgent)
-+    SetUserAgent(String userAgent, OptionSet<WebCore::AdvancedPrivacyProtections> siteProtections, std::optional<uint64_t> siteNoiseInjectionHashSalt, std::optional<bool> siteGlobalPrivacyControlEnabled, String siteUserAgent)
++    SetUserAgent(String userAgent, OptionSet<WebCore::AdvancedPrivacyProtections> siteProtections, std::optional<uint64_t> siteNoiseInjectionHashSalt, std::optional<bool> siteGlobalPrivacyControlEnabled, String siteUserAgent, HashMap<String, bool> siteChoices)
      UpdatePreferencesStore(struct WebKit::WebPreferencesStore store)
      Close()
      SetThrottleState(bool isThrottleable)
 diff --git a/Source/WebKit/WebProcess/Storage/WebSharedWorkerContextManagerConnection.cpp b/Source/WebKit/WebProcess/Storage/WebSharedWorkerContextManagerConnection.cpp
-index 7a30670b80a81e498f857842473ac8c6c2777b31..5274f961bf8ce0eefa1f7460dc8c01c70d0b0b37 100644
+index 7a30670b80a81e498f857842473ac8c6c2777b31..05fe1859ebd322a5cafb16ede3e3bbaf3bdebb9c 100644
 --- a/Source/WebKit/WebProcess/Storage/WebSharedWorkerContextManagerConnection.cpp
 +++ b/Source/WebKit/WebProcess/Storage/WebSharedWorkerContextManagerConnection.cpp
-@@ -119,7 +119,13 @@ void WebSharedWorkerContextManagerConnection::launchSharedWorker(WebCore::Client
+@@ -50,6 +50,7 @@
+ #include <WebCore/Page.h>
+ #include <WebCore/PageConfiguration.h>
+ #include <WebCore/ReferrerPolicy.h>
++#include <WebCore/RegistrableDomain.h>
+ #include <WebCore/RemoteFrameClient.h>
+ #include <WebCore/ScriptExecutionContextIdentifier.h>
+ #include <WebCore/SharedWorkerContextManager.h>
+@@ -119,7 +120,22 @@ void WebSharedWorkerContextManagerConnection::launchSharedWorker(WebCore::Client
  #endif
      pageConfiguration.storageProvider = makeUniqueRef<WebStorageProvider>(m_webPageProxyID, WebProcess::singleton().mediaKeysStorageDirectory(), WebProcess::singleton().mediaKeysStorageSalt());
  
 -    pageConfiguration.mainFrameCreationParameters = WebCore::PageConfiguration::LocalMainFrameCreationParameters { CompletionHandler<UniqueRef<WebCore::LocalFrameLoaderClient>(WebCore::LocalFrame&, WebCore::FrameLoader&)> { [webPageProxyID = m_webPageProxyID, pageID = m_pageID, userAgent = m_userAgent] (auto&, auto& frameLoader) mutable {
 +#if USE(SUMMIT)
++    if (WebCore::RegistrableDomain { origin.topOrigin } == m_site.domain() && m_siteDefaults.isStricterThan(initializationData.advancedPrivacyProtections, origin.topOrigin.host())) {
++        initializationData.advancedPrivacyProtections.add(m_siteDefaults.protections);
++        if (!initializationData.globalPrivacyControlEnabled)
++            initializationData.globalPrivacyControlEnabled = m_siteDefaults.globalPrivacyControlEnabled;
++        if (!initializationData.noiseInjectionHashSalt)
++            initializationData.noiseInjectionHashSalt = m_siteDefaults.noiseInjectionHashSalt;
++        if (!m_siteDefaults.userAgent.isEmpty())
++            initializationData.userAgent = m_siteDefaults.userAgent;
++    }
 +    // The worker's requests carry the user agent its scripts see: the one of the page that started it.
 +    auto workerUserAgent = initializationData.userAgent.isEmpty() ? m_userAgent : initializationData.userAgent;
 +#else
@@ -330604,6 +330730,67 @@ index 7a30670b80a81e498f857842473ac8c6c2777b31..5274f961bf8ce0eefa1f7460dc8c01c7
          return makeUniqueRefWithoutRefCountedCheck<RemoteWorkerFrameLoaderClient>(frameLoader, webPageProxyID, pageID, userAgent);
      } }, WebCore::SandboxFlags { }, WebCore::ReferrerPolicy::EmptyString };
  
+@@ -150,6 +166,15 @@ void WebSharedWorkerContextManagerConnection::launchSharedWorker(WebCore::Client
+     WebCore::SharedWorkerContextManager::singleton().registerSharedWorkerThread(WTF::move(sharedWorkerThreadProxy));
+ }
+ 
++void WebSharedWorkerContextManagerConnection::setUserAgent(String&& userAgent, OptionSet<WebCore::AdvancedPrivacyProtections> siteProtections, std::optional<uint64_t> siteNoiseInjectionHashSalt, std::optional<bool> siteGlobalPrivacyControlEnabled, String&& siteUserAgent, HashMap<String, bool>&& siteChoices)
++{
++    if (!userAgent.isNull())
++        m_userAgent = WTF::move(userAgent);
++#if USE(SUMMIT)
++    m_siteDefaults = { siteProtections, siteNoiseInjectionHashSalt, siteGlobalPrivacyControlEnabled, WTF::move(siteUserAgent), WTF::move(siteChoices) };
++#endif
++}
++
+ void WebSharedWorkerContextManagerConnection::close()
+ {
+     RELEASE_LOG(SharedWorker, "WebSharedWorkerContextManagerConnection::close: Shared worker process is requested to stop all shared workers (already stopped = %d)", isClosed());
+diff --git a/Source/WebKit/WebProcess/Storage/WebSharedWorkerContextManagerConnection.h b/Source/WebKit/WebProcess/Storage/WebSharedWorkerContextManagerConnection.h
+index 6bdeedf600b8d0637bdef389b72eb474a24bd946..28815ba7c3993dce35872b2c1c0faa37fc5fc222 100644
+--- a/Source/WebKit/WebProcess/Storage/WebSharedWorkerContextManagerConnection.h
++++ b/Source/WebKit/WebProcess/Storage/WebSharedWorkerContextManagerConnection.h
+@@ -28,6 +28,7 @@
+ #include "Connection.h"
+ #include "IdentifierTypes.h"
+ #include "MessageReceiver.h"
++#include "RemoteWorkerSiteDefaultsSummit.h"
+ #include "WebPageProxyIdentifier.h"
+ #include "WebPreferencesStore.h"
+ #include <WebCore/PageIdentifier.h>
+@@ -72,7 +73,7 @@ private:
+     // IPC Messages.
+     void launchSharedWorker(WebCore::ClientOrigin&&, WebCore::SharedWorkerIdentifier, WebCore::WorkerOptions&&, WebCore::WorkerFetchResult&&, WebCore::WorkerInitializationData&&);
+     void updatePreferencesStore(const WebPreferencesStore&);
+-    void setUserAgent(String&& userAgent) { m_userAgent = WTF::move(userAgent); }
++    void setUserAgent(String&& userAgent, OptionSet<WebCore::AdvancedPrivacyProtections> siteProtections, std::optional<uint64_t> siteNoiseInjectionHashSalt, std::optional<bool> siteGlobalPrivacyControlEnabled, String&& siteUserAgent, HashMap<String, bool>&& siteChoices);
+     void close();
+ 
+     const Ref<IPC::Connection> m_connectionToNetworkProcess;
+@@ -81,6 +82,10 @@ private:
+     WebPageProxyIdentifier m_webPageProxyID;
+     WebCore::PageIdentifier m_pageID;
+     String m_userAgent;
++#if USE(SUMMIT)
++    // For a worker that a page from before the site's protection starts.
++    RemoteWorkerSiteDefaultsSummit m_siteDefaults;
++#endif
+     const Ref<WebUserContentController> m_userContentController;
+     std::optional<WebPreferencesStore> m_preferencesStore;
+     WebCore::CrossOriginEmbedderPolicyValue m_crossOriginEmbedderPolicyValue;
+diff --git a/Source/WebKit/WebProcess/Storage/WebSharedWorkerContextManagerConnection.messages.in b/Source/WebKit/WebProcess/Storage/WebSharedWorkerContextManagerConnection.messages.in
+index 2ebca93885b3cc8cf16ac6a55a515e1c0cf044b6..cbe03ca444734bc21ad403eb201a58718daeabf9 100644
+--- a/Source/WebKit/WebProcess/Storage/WebSharedWorkerContextManagerConnection.messages.in
++++ b/Source/WebKit/WebProcess/Storage/WebSharedWorkerContextManagerConnection.messages.in
+@@ -30,7 +30,7 @@ messages -> WebSharedWorkerContextManagerConnection {
+     PostConnectEvent(WebCore::SharedWorkerIdentifier sharedWorkerIdentifier, WebCore::TransferredMessagePort port, WebCore::SecurityOriginData sourceOrigin) -> (bool success)
+     TerminateSharedWorker(WebCore::SharedWorkerIdentifier sharedWorkerIdentifier)
+     UpdatePreferencesStore(struct WebKit::WebPreferencesStore store)
+-    SetUserAgent(String userAgent)
++    SetUserAgent(String userAgent, OptionSet<WebCore::AdvancedPrivacyProtections> siteProtections, std::optional<uint64_t> siteNoiseInjectionHashSalt, std::optional<bool> siteGlobalPrivacyControlEnabled, String siteUserAgent, HashMap<String, bool> siteChoices)
+     Close()
+     SuspendSharedWorker(WebCore::SharedWorkerIdentifier sharedWorkerIdentifier)
+     ResumeSharedWorker(WebCore::SharedWorkerIdentifier sharedWorkerIdentifier)
 diff --git a/Source/WebKit/WebProcess/UserContent/WebUserContentController.cpp b/Source/WebKit/WebProcess/UserContent/WebUserContentController.cpp
 index 5e729ab816ec1bcba2d53288e4dfde6efc0e70a0..6dc8c97bb12807db98d69f50db3c93e7c2b04fa7 100644
 --- a/Source/WebKit/WebProcess/UserContent/WebUserContentController.cpp
