@@ -134816,7 +134816,7 @@ index 0000000000000000000000000000000000000000..d625abe118f86f78fcf71cd8cc714e8b
 +#endif // PLATFORM(HAIKU) && USE(SUMMIT)
 diff --git a/Source/WebCore/platform/network/curl/CurlNetworkSettingsHaiku.cpp b/Source/WebCore/platform/network/curl/CurlNetworkSettingsHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..77bb70a6973bcbfdcc3fa88cc94f7637f29f35d1
+index 0000000000000000000000000000000000000000..67b6a6c5e9d971467fab762a7771693eeb68b509
 --- /dev/null
 +++ b/Source/WebCore/platform/network/curl/CurlNetworkSettingsHaiku.cpp
 @@ -0,0 +1,1133 @@
@@ -134931,7 +134931,7 @@ index 0000000000000000000000000000000000000000..77bb70a6973bcbfdcc3fa88cc94f7637
 +                // Not while the network lock holds (#419): the script is
 +                // loaded without a proxy, and nothing else goes out either.
 +                if (String { object->getString("paused"_s) }.isEmpty())
-+                    settings->m_pac = CurlProxyAutoConfigHaiku::create(url, script);
++                    settings->m_pac = CurlProxyAutoConfigHaiku::create(url, script, proxy->getInteger("attempt"_s).value_or(0));
 +            }
 +        }
 +    }
@@ -136250,10 +136250,10 @@ index 0000000000000000000000000000000000000000..b2249b685bccbcff6e6890c89d5a1f2c
 +#endif // PLATFORM(HAIKU) && USE(SUMMIT)
 diff --git a/Source/WebCore/platform/network/curl/CurlProxyAutoConfigHaiku.cpp b/Source/WebCore/platform/network/curl/CurlProxyAutoConfigHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..39051ae95c8b7764e233f3c97002ce35ffa923ae
+index 0000000000000000000000000000000000000000..7835ddf6da5cc7287449bd47c12f17e719d3343f
 --- /dev/null
 +++ b/Source/WebCore/platform/network/curl/CurlProxyAutoConfigHaiku.cpp
-@@ -0,0 +1,467 @@
+@@ -0,0 +1,495 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -136276,6 +136276,7 @@ index 0000000000000000000000000000000000000000..39051ae95c8b7764e233f3c97002ce35
 +#include <sys/socket.h>
 +#include <unistd.h>
 +#include <wtf/MainThread.h>
++#include <wtf/NeverDestroyed.h>
 +#include <wtf/Threading.h>
 +#include <wtf/text/MakeString.h>
 +#include <wtf/text/StringBuilder.h>
@@ -136483,15 +136484,41 @@ index 0000000000000000000000000000000000000000..39051ae95c8b7764e233f3c97002ce35
 +    return { text.isNull() ? emptyString() : text, false };
 +}
 +
-+Ref<CurlProxyAutoConfigHaiku> CurlProxyAutoConfigHaiku::create(const String& url, const String& script)
++Ref<CurlProxyAutoConfigHaiku> CurlProxyAutoConfigHaiku::create(const String& url, const String& script, int attempt)
 +{
++    static Lock lock;
++    static NeverDestroyed<HashMap<String, ThreadSafeWeakPtr<CurlProxyAutoConfigHaiku>>> known WTF_GUARDED_BY_LOCK(lock);
++    auto key = makeString(attempt, ' ', url, '\n', script);
++    Locker listLocker { lock };
++    known.get().removeIf([](auto& entry) { return !entry.value.get(); });
++    if (RefPtr configuration = known.get().get(key).get()) {
++        configuration->namedAgain();
++        return configuration.releaseNonNull();
++    }
 +    Ref configuration = adoptRef(*new CurlProxyAutoConfigHaiku(url, script));
 +    {
 +        Locker locker { configuration->m_lock };
 +        if (configuration->m_state == State::Loading)
 +            configuration->startFetch();
 +    }
++    known.get().set(key.isolatedCopy(), configuration.get());
 +    return configuration;
++}
++
++// The settings are given out to every session in a row, and again when any of
++// them changes: only what failed a moment ago, or was loaded long ago, is
++// asked for again.
++void CurlProxyAutoConfigHaiku::namedAgain()
++{
++    Locker locker { m_lock };
++    if (m_state == State::Loading)
++        return;
++    auto age = MonotonicTime::now() - m_askedAt;
++    if (m_state == State::Ready ? age < 10_min || m_url.isEmpty() : age < 2_s)
++        return;
++    m_cache.clear();
++    releaseContext();
++    startFetch();
 +}
 +
 +CurlProxyAutoConfigHaiku::CurlProxyAutoConfigHaiku(const String& url, const String& script)
@@ -136536,6 +136563,7 @@ index 0000000000000000000000000000000000000000..39051ae95c8b7764e233f3c97002ce35
 +        return;
 +    }
 +    m_state = State::Loading;
++    m_askedAt = MonotonicTime::now();
 +    Thread::create("PAC fetch"_s, [protectedThis = Ref { *this }] {
 +        auto script = fetchScript(protectedThis->m_url);
 +        Locker locker { protectedThis->m_lock };
@@ -136723,10 +136751,10 @@ index 0000000000000000000000000000000000000000..39051ae95c8b7764e233f3c97002ce35
 +#endif // PLATFORM(HAIKU) && USE(SUMMIT)
 diff --git a/Source/WebCore/platform/network/curl/CurlProxyAutoConfigHaiku.h b/Source/WebCore/platform/network/curl/CurlProxyAutoConfigHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..71c814f769e44e6d35dade5c478e44fc07a17c03
+index 0000000000000000000000000000000000000000..6127000bc7fda2ac9c3e8a68b070ef8ffc529d32
 --- /dev/null
 +++ b/Source/WebCore/platform/network/curl/CurlProxyAutoConfigHaiku.h
-@@ -0,0 +1,81 @@
+@@ -0,0 +1,87 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
@@ -136737,7 +136765,7 @@ index 0000000000000000000000000000000000000000..71c814f769e44e6d35dade5c478e44fc
 +#include <wtf/HashMap.h>
 +#include <wtf/Lock.h>
 +#include <wtf/MonotonicTime.h>
-+#include <wtf/ThreadSafeRefCounted.h>
++#include <wtf/ThreadSafeWeakPtr.h>
 +#include <wtf/URL.h>
 +#include <wtf/text/StringHash.h>
 +#include <wtf/text/WTFString.h>
@@ -136757,9 +136785,12 @@ index 0000000000000000000000000000000000000000..71c814f769e44e6d35dade5c478e44fc
 +// (WPAD) that finds no script at all means no proxy.
 +// Whatever failed is asked again after 30 seconds, or once the network has
 +// changed. The main thread does not wait for a script that is being loaded.
-+class CurlProxyAutoConfigHaiku : public ThreadSafeRefCounted<CurlProxyAutoConfigHaiku> {
++class CurlProxyAutoConfigHaiku : public ThreadSafeRefCountedAndCanMakeThreadSafeWeakPtr<CurlProxyAutoConfigHaiku> {
 +public:
-+    static Ref<CurlProxyAutoConfigHaiku> create(const String& url, const String& script);
++    // One per script and process, for all sessions (summit#877). Another
++    // attempt is Try Again: the script is asked for, and runs, anew. Naming a
++    // script once more asks for it again when it had failed or is old.
++    static Ref<CurlProxyAutoConfigHaiku> create(const String& url, const String& script, int attempt = 0);
 +    ~CurlProxyAutoConfigHaiku();
 +
 +    // The libcurl proxy for url ("http://h:p", "https://h:p", "socks5h://h:p",
@@ -136777,6 +136808,7 @@ index 0000000000000000000000000000000000000000..71c814f769e44e6d35dade5c478e44fc
 +private:
 +    CurlProxyAutoConfigHaiku(const String& url, const String& script);
 +    void startFetch() WTF_REQUIRES_LOCK(m_lock);
++    void namedAgain();
 +    void noteNetworkChange() WTF_REQUIRES_LOCK(m_lock);
 +    String answerFor(const URL&) WTF_REQUIRES_LOCK(m_lock);
 +    // Null when the script has no usable answer.
@@ -136796,6 +136828,8 @@ index 0000000000000000000000000000000000000000..71c814f769e44e6d35dade5c478e44fc
 +    Condition m_condition;
 +    State m_state WTF_GUARDED_BY_LOCK(m_lock) { State::Loading };
 +    Fault m_fault WTF_GUARDED_BY_LOCK(m_lock) { Fault::None };
++    // When it was asked for last, and when that ended.
++    MonotonicTime m_askedAt WTF_GUARDED_BY_LOCK(m_lock);
 +    MonotonicTime m_failedAt WTF_GUARDED_BY_LOCK(m_lock);
 +    // The network change (in seconds) that was seen last.
 +    double m_networkChange WTF_GUARDED_BY_LOCK(m_lock) { 0 };
