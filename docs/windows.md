@@ -478,6 +478,13 @@ Since Last Visit, Shortcuts, History and data, Compatibility, and Developer. A c
   Return on one goes to it. Rules count after **Apply**, from a page's next load, once they are compiled (some 30
   seconds); the dialog and the Privacy page say while that is being done. Private windows use the same lists.
   The dialogs are `windows/FilterLists.cpp`, their texts `src/core/FilterListText.h`, for every platform.
+  The list for Windows' language is offered once, in a bar of the window (not in private windows or with blocking off).
+* **Block Element…** (#907) is the last line of a web page's menu. It outlines what is under the pointer: a click or
+  Return picks it, ↑ and ↓ take a larger or smaller part, Escape ends. The dialog has the rules that match the element;
+  the rule can be edited and tried on the page before it goes to My filters, from a private window too, as on the other
+  platforms. The picker (`resources/content-blocker/picker.js`) runs in a script world of its own and takes only real
+  input, so a page can neither call it nor pick in the person's place. The hint floats over the page: a bar would move
+  the page under the pointer. `windows/BlockElement.cpp`; the rules are `src/core/BlockElement.h`.
 * **Shortcuts → Change…** records the keys you press and says which command loses them.
 * **Network → Proxy** counts for pages, in private windows too, and for sync, updates, filter lists, language files and
   live folders. A proxy that fails is an error; nothing goes out without it instead. Windows' proxy

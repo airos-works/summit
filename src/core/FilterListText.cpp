@@ -105,6 +105,15 @@ std::string StatusText(const ContentBlockerService::Status& status)
     return "The lists are not in use yet.";
 }
 
+std::string RegionalOfferText(const std::vector<contentblocker::FilterList>& lists, const std::string& language)
+{
+    if (lists.empty()) return {};
+    std::string titles;
+    for (size_t i = 0; i < lists.size(); ++i)
+        titles += (!i ? "" : i + 1 == lists.size() ? " and " : ", ") + (lists[i].title.empty() ? lists[i].name : lists[i].title);
+    return "Summit can also block ads on " + (language.empty() ? std::string("local") : language) + " sites with " + titles + ".";
+}
+
 std::string ProblemsTitle(std::string_view text, size_t problems)
 {
     if (problems) return problems == 1 ? "1 line is not applied:" : std::to_string(problems) + " lines are not applied:";

@@ -1,5 +1,6 @@
 #include "SinceLastVisit.h"
 #include "Browser.h"
+#include "FilterLists.h"
 #include "Share.h"
 #include "BusyTabs.h"
 #include "Mcp.h"
@@ -743,7 +744,8 @@ void Window::command(unsigned id)
             else if (chosen == "restart") {
                 app.startAgain = true;
                 for (const auto& window : app.windows) PostMessageW(window->hwnd, WM_CLOSE, 0, 0);
-            } else if (app.busyTabs) app.busyTabs->command(chosen);
+            } else if (chosen == kRegionalOn || chosen == kRegionalOff) regionalAnswer(chosen == kRegionalOn);
+            else if (app.busyTabs) app.busyTabs->command(chosen);
             break;
         }
         if (app.sinceLastVisit && app.sinceLastVisit->command(id, tab())) break;

@@ -23,6 +23,11 @@ bool ownWorlds();
 // The tab with this id in any window.
 Tab* tabWithID(int64_t id);
 
+// BlockElement.cpp (#907): Block Element… of a page's menu, from a point in
+// the pixels of the page's window.
+bool canBlockElement(const Tab&);
+void blockElement(Tab&, POINT at);
+
 // SearchEngines.cpp: Add Search Engine for a page that describes its own (#721).
 void addPageEngine(Window&);
 }

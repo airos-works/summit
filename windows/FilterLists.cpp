@@ -456,6 +456,28 @@ void showMyFilters(HWND over)
     refreshPreferences();
 }
 
+std::optional<TranslationNotice> regionalNotice(const Window& window)
+{
+    auto& service = ContentBlockerService::Shared();
+    static bool settled = false;
+    if (settled || window.privateMode || !window.app.blockerStarted || !service.ListsReady() || service.CurrentLevel() == contentblocker::Level::Off) return std::nullopt;
+    const auto lists = service.RegionalOffer();
+    if (settled = lists.empty(); settled) return std::nullopt;
+    wchar_t locale[LOCALE_NAME_MAX_LENGTH] {}, name[80] {};
+    if (GetUserDefaultLocaleName(locale, int(std::size(locale)))) GetLocaleInfoEx(locale, LOCALE_SENGLISHLANGUAGENAME, name, int(std::size(name)));
+    return TranslationNotice { filterlists::RegionalOfferText(lists, utf8(name)), { { filterlists::kRegionalYes, kRegionalOn }, { filterlists::kRegionalNo, kRegionalOff } } };
+}
+
+void regionalAnswer(bool accept)
+{
+    ContentBlockerService::Shared().AnswerRegionalOffer(accept);
+    if (auto* app = Application::shared) for (auto& window : app->windows) {
+        window->layout();
+        window->invalidate();
+    }
+    refreshPreferences();
+}
+
 std::wstring blockerStatus()
 {
     static UINT_PTR looking = 0;

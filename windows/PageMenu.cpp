@@ -1,6 +1,7 @@
 #include "Browser.h"
 #include "DeviceTabs.h"
 #include "PictureInPicture.h"
+#include "Script.h"
 #include "SinceLastVisit.h"
 #include "Sync.h"
 #include "core/CloudSync.h"
@@ -129,6 +130,19 @@ void Tab::configureMenu()
                 append(search.list);
             } else WKArrayAppendItem(menu.get(), item);
             if (i == after) append(link.list);
+        }
+        if (!WKHitTestResultIsContentEditable(hit) && canBlockElement(tab)) {
+            // From the pointer, or the element the menu key was pressed on.
+            POINT at {};
+            GetCursorPos(&at);
+            ScreenToClient(tab.child, &at);
+            const auto box = WKHitTestResultGetElementBoundingBox(hit);
+            const RECT element { LONG(box.origin.x), LONG(box.origin.y), LONG(box.origin.x + box.size.width), LONG(box.origin.y + box.size.height) };
+            if (!IsRectEmpty(&element) && !PtInRect(&element, at)) at = { (element.left + element.right) / 2, (element.top + element.bottom) / 2 };
+            Items block { tab, {} };
+            block.separator();
+            block.add(L"Block Element…", [at](Tab& tab) { blockElement(tab, at); });
+            append(block.list);
         }
         *result = menu.release();
     };

@@ -36,6 +36,12 @@ bool CanRemove(const ListState&);
 // What the blocker is doing, or how many rules are in use.
 std::string StatusText(const ContentBlockerService::Status&);
 
+// The question at the first start, for the system's language ("German", or
+// "" when its name is not known), and its answers. Empty without lists.
+std::string RegionalOfferText(const std::vector<contentblocker::FilterList>&, const std::string& language);
+inline constexpr const char* kRegionalYes = "Turn On";
+inline constexpr const char* kRegionalNo = "No Thanks";
+
 // Above the lines of My filters that are not applied, and one of them.
 std::string ProblemsTitle(std::string_view text, size_t problems);
 std::string ProblemText(size_t line, const std::string& reason);

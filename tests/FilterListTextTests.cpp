@@ -69,6 +69,11 @@ int main()
 
     CHECK(ProblemsTitle(" \r\n", 0) == "No rules of your own yet." && ProblemsTitle("||a.example^", 0) == "Summit applies every rule.");
     CHECK(ProblemsTitle("x", 1) == "1 line is not applied:" && ProblemsTitle("x", 2) == "2 lines are not applied:" && ProblemText(3, "no") == "Line 3: no");
+    contentblocker::FilterList one, two;
+    one.title = "EasyList Germany";
+    two.name = "other";
+    CHECK(RegionalOfferText({}, "German").empty() && RegionalOfferText({ one }, "German") == "Summit can also block ads on German sites with EasyList Germany.");
+    CHECK(RegionalOfferText({ one, two }, "") == "Summit can also block ads on local sites with EasyList Germany and other.");
     if (!failures) std::cout << "ok\n";
     return failures != 0;
 }
