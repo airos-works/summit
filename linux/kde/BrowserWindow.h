@@ -63,6 +63,8 @@ void RunWhenAllowed(QWidget* anchor, const std::string& what, std::function<void
 QWidget* protectionPreferences(QWidget* parent);
 // Its switches for notices and widgets, and Filter lists (#939, FilterLists.cpp).
 void addFilterListRows(QFormLayout*);
+// Forgetting sites, those that are kept and those with data (#952, SiteDataPreferences.cpp).
+void addSiteDataRows(QFormLayout*);
 QWidget* sitePermissionsPage(QWidget* parent);
 // Starting (#728), the questions before closing (#729), the defaults for
 // every site (#730) and Memory Saver (#735): StartPreferences.cpp.

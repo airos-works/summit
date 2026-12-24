@@ -452,10 +452,19 @@ GtkWidget* BrowserWindow::buildShieldPanel()
         reinterpret_cast<void (*)(GObject*, const char*, int32_t)>(data)(G_OBJECT(row), "reader", adw_switch_row_get_active(row) ? 1 : -1);
     }), reinterpret_cast<gpointer>(+change));
 
-    auto* signedIn = add(SwitchRow("Stay signed in", "Keep its cookies when Summit clears data as it quits.", choices.shields.keepSignedIn), false);
-    g_signal_connect(signedIn, "notify::active", G_CALLBACK(+[](AdwSwitchRow* row, GParamSpec*, gpointer data) {
-        reinterpret_cast<void (*)(GObject*, const char*, int32_t)>(data)(G_OBJECT(row), "forget-on-close", adw_switch_row_get_active(row) ? 0 : -1);
-    }), reinterpret_cast<gpointer>(+change));
+    // #328, #952: kept also when Summit clears data as it quits.
+    auto* closing = adw_combo_row_new();
+    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(closing), "When its tabs close");
+    const char* closingLabels[] = { profile.forgetSitesOnClose ? "Default (forget it)" : "Default (keep it)", "Forget this site", "Keep it (stay signed in)", nullptr };
+    auto* closingModel = gtk_string_list_new(closingLabels);
+    adw_combo_row_set_model(ADW_COMBO_ROW(closing), G_LIST_MODEL(closingModel));
+    g_object_unref(closingModel);
+    adw_combo_row_set_selected(ADW_COMBO_ROW(closing), choices.shields.keepSignedIn ? 2 : choices.shields.forgetOnClose ? 1 : 0);
+    add(closing, false);
+    g_signal_connect(closing, "notify::selected", G_CALLBACK((+[](AdwComboRow* row, GParamSpec*, gpointer data) {
+        const guint index = adw_combo_row_get_selected(row);
+        reinterpret_cast<void (*)(GObject*, const char*, int32_t)>(data)(G_OBJECT(row), "forget-on-close", index == 1 ? 1 : index == 2 ? 0 : -1);
+    })), reinterpret_cast<gpointer>(+change));
 
     auto* forget = gtk_button_new_with_label("Forget This Site…");
     gtk_widget_add_css_class(forget, "destructive-action");

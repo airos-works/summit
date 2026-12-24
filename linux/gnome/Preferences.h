@@ -13,6 +13,8 @@ namespace summit::gnome {
 void AddProtectionPreferences(AdwPreferencesPage* privacy);
 // Its switches for notices and widgets, and Filter lists (#939, FilterLists.cpp).
 void AddFilterListRows(AdwPreferencesGroup*);
+// Forgetting sites, those that are kept and those with data (#952, SiteDataPreferences.cpp).
+void AddSiteDataRows(AdwPreferencesGroup*);
 // Preferences › General › Developer: extension developer mode (#443).
 void AddDeveloperPreferences(AdwPreferencesPage*);
 // Preferences › General › Web Apps: the installed apps, each removable (#75).

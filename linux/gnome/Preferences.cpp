@@ -441,11 +441,11 @@ void AddProtectionPreferences(AdwPreferencesPage* privacy)
     }), nullptr);
     adw_preferences_group_add(ADW_PREFERENCES_GROUP(data), clear);
 
-    // When Summit quits, clear (#328): sites kept signed in (the shield's
-    // "Stay signed in") keep their cookies and data.
+    // When Summit quits, clear (#328): the sites to keep (AddSiteDataRows)
+    // do not lose their cookies and data.
     auto* quit = adw_expander_row_new();
     adw_preferences_row_set_title(ADW_PREFERENCES_ROW(quit), "When Summit quits, clear");
-    adw_expander_row_set_subtitle(ADW_EXPANDER_ROW(quit), "Sites you stay signed in to (the shield) keep their cookies.");
+    adw_expander_row_set_subtitle(ADW_EXPANDER_ROW(quit), "The sites to keep do not lose their cookies.");
     static const std::pair<const char*, const char*> kinds[] = { { "history", "Browsing history" },
         { "cookies", "Cookies and website data" }, { "cache", "Cached pages and images" }, { "downloads", "The downloads list" } };
     for (const auto& [kind, title] : kinds) {
@@ -463,6 +463,7 @@ void AddProtectionPreferences(AdwPreferencesPage* privacy)
         adw_expander_row_add_row(ADW_EXPANDER_ROW(quit), row);
     }
     adw_preferences_group_add(ADW_PREFERENCES_GROUP(data), quit);
+    AddSiteDataRows(ADW_PREFERENCES_GROUP(data));
 
     // Private and Tor windows (#430), as air/OS's: locked or closed after
     // minutes without input.

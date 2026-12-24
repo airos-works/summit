@@ -430,8 +430,7 @@ certificate exceptions and bounce tracking protection.
   blocker's level, cross-site cookies (Block or Allow), fingerprinting
   protection, hiding cookie notices, removing tracking parameters, Block
   scripts, Only HTTPS (with what the page's connection is under it), hardened
-  mode, "Stay signed in" (the site keeps its
-  cookies when Summit clears data as it quits) and **Forget This Site**
+  mode, what happens when its tabs close (below) and **Forget This Site**
   (its cookies, storage and cache, history, downloads list entries and every
   choice the profile keeps for it; saved passwords stay). That is the whole site
   with every host under it, as its data is kept: from mail.example.com the
@@ -482,6 +481,20 @@ certificate exceptions and bounce tracking protection.
   engine drops a named script world nothing refers to between evaluations,
   so each page's content manager registers a handler in the picker's (and
   translation's) world to keep it.
+- **Forgetting sites** (#328, #952, Preferences › Privacy › History and Data;
+  `linux/common/SiteForgetting.cpp`, `linux/gnome/SiteDataPreferences.cpp`,
+  `linux/kde/SiteDataPreferences.cpp`): with "Forget sites when their last tab
+  closes" on, or "Forget this site" chosen in a site's shield, its cookies,
+  storage and cache go 30 seconds after its last tab closed (or went to
+  another site). Pinned tabs count as open, and so do those of the session
+  that the next start opens again. Quitting forgets the others at once;
+  `sites-to-forget.json` beside the profile notes them while they are open, so
+  that the next start forgets them after a crash. "Sites to keep" (the
+  shield's "Keep it") are never forgotten and keep their cookies when Summit
+  clears data as it quits. A choice counts for the site's whole data, which
+  is one registrable domain's. "Site data" lists the sites that have
+  something stored, containers' included, with a button to remove it; sizes
+  are the cache's, as the engine measures no others.
 - **Filter lists** (#939, Preferences › Privacy; `linux/gnome/FilterLists.cpp`,
   `linux/kde/FilterLists.cpp`, their texts from `core/FilterListText`): every
   list Summit offers with its number of rules, its last update and a switch,

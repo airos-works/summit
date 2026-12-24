@@ -85,6 +85,7 @@ namespace summit::desktop {
 
 class Browser;
 class LiveFolders;
+class SiteForgetting;
 class Window;
 
 // What changed in a tab (WindowDelegate::tabChanged), as bits.
@@ -2093,6 +2094,8 @@ public:
     // Feeds (#335): the feed button, the Feeds page, the refresher (Feeds.h).
     Feeds& feeds() { return *fFeeds; }
     LiveFolders& liveFolders() { return *fLiveFolders; }
+    // Sites forgotten when their last tab closes, and those with data (#952).
+    SiteForgetting& siteForgetting() { return *fSiteForgetting; }
     void liveFoldersShown();
     // Translating pages on this computer (#334, Translation.h).
     Translation& translation() { return *fTranslation; }
@@ -2237,6 +2240,7 @@ private:
     friend class Pages;
     friend class Feeds;
     friend class LiveFolders;
+    friend class SiteForgetting;
     friend class Translation;
     Browser() = default;
     // The profile's spaces in order, made when first asked for (Spaces.cpp).
@@ -2575,6 +2579,7 @@ private:
     std::unique_ptr<Pages> fPages;
     std::unique_ptr<Feeds> fFeeds;
     std::unique_ptr<LiveFolders> fLiveFolders;
+    std::unique_ptr<SiteForgetting> fSiteForgetting;
     std::unique_ptr<Translation> fTranslation;
     std::unique_ptr<SinceLastVisit> fSinceLastVisit;
     std::unique_ptr<Look> fLook;

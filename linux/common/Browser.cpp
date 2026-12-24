@@ -5,6 +5,7 @@
 #include "FileWork.h"
 #include "UpdateCheck.h"
 #include "LiveFolders.h"
+#include "SiteForgetting.h"
 #include "PageDrops.h"
 #include "DesktopProxy.h"
 #include "core/HttpSignIn.h"
@@ -2397,6 +2398,8 @@ std::string Browser::open(WPEDisplay* display)
     prepareTemporaryContainers();
     // What the last run was to clear when it quit (#328, #819).
     clearLeftOver();
+    // Sites that were to be forgotten when their tabs closed (#952).
+    fSiteForgetting = std::make_unique<SiteForgetting>(*this, fProfileWritable ? fConfigDir / "sites-to-forget.json" : std::filesystem::path());
     // Profiles whose deletion was cut short (#826).
     finishDeletions();
     scheduleUpdateCheck(true);
@@ -3534,6 +3537,8 @@ void Browser::tabsChanged()
     // The clean-up's timers follow the tabs (#633).
     for (auto& window : fWindows)
         window->scheduleCleanUp();
+    if (fSiteForgetting && !fQuitting)
+        fSiteForgetting->look();
 }
 
 void Browser::closeWindow(Window& window)
@@ -3588,6 +3593,8 @@ void Browser::closeWindow(Window& window)
         stopEnergyChecks();
     if (!lastNormal && !fQuitting)
         saveSoon();
+    if (fWindows.empty() && fSiteForgetting && !fQuitting)
+        fSiteForgetting->look();
 }
 
 void Browser::endPrivateBrowsing()
@@ -7508,6 +7515,8 @@ void Browser::configurePage(Tab& tab)
             // What the tab shows (website rules, #635: a tab that showed
             // nothing closes when a rule moves its page away).
             tab->fCommittedPage = tab->fUrl;
+            if (browser.fSiteForgetting)
+                browser.fSiteForgetting->look();
             tab->fErrorPage = !tab->fUrl.empty() && std::exchange(tab->fErrorPageComes, {}) == tab->fUrl;
             // The link under the pointer was the last page's; the pointer
             // may stay where it is.
@@ -8573,6 +8582,10 @@ void Browser::changeShield(Tab& tab, const std::string& permission, int32_t stat
     applyHardened();
     applyCrossSiteCookies();
     saveSoon();
+    fSiteForgetting->look();
+    // When its tabs close is nothing its pages show.
+    if (permission == "forget-on-close")
+        return;
     // Its pages load again with the change (the blocker's lists, hardened
     // mode and fingerprinting are decided as a page loads).
     for (auto& window : fWindows) {
@@ -8785,25 +8798,36 @@ void Browser::clearOnQuit()
     if (std::exchange(fQuitCleared, true))
         return;
     const auto work = summit::quitclearing::WorkOf(fProfile);
-    if (work.choices.empty())
+    const auto closed = fSiteForgetting ? fSiteForgetting->closing() : std::vector<std::string>();
+    if (work.choices.empty() && closed.empty())
         return;
     // What the engine has not finished when Summit is gone is cleared at the
     // next start, and so is what this start still clears.
     if (fQuitNote)
         fQuitNote->Keep(fProfile);
-    auto finished = std::make_shared<bool>(false);
-    clearChosen(work, [this, finished, whole = !fLeftOver] {
-        *finished = true;
-        if (fQuitNote && whole)
-            fQuitNote->End();
-    });
+    auto left = std::make_shared<int>(0);
+    if (!work.choices.empty()) {
+        ++*left;
+        clearChosen(work, [this, left, whole = !fLeftOver] {
+            --*left;
+            if (fQuitNote && whole)
+                fQuitNote->End();
+        });
+    }
+    if (!closed.empty()) {
+        ++*left;
+        fSiteForgetting->remove(closed, [this, left, closed] {
+            --*left;
+            fSiteForgetting->forgotten(closed);
+        });
+    }
     // Up to two seconds for the network process.
     const int64_t deadline = NowMs() + 2000;
-    while (!*finished && NowMs() < deadline) {
+    while (*left && NowMs() < deadline) {
         if (!g_main_context_iteration(nullptr, FALSE))
             g_usleep(5000);
     }
-    if (!*finished)
+    if (*left)
         g_message("Summit: website data is cleared at the next start");
 }
 
