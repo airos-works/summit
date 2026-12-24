@@ -425,25 +425,28 @@ const say = (message) => post('summitPip', JSON.stringify(message));
 const hostName = 'div';
 const prefix = String(Math.floor(Math.random() * 1e8) + 1e8);
 let current = null, next = 0, marked = null, told = false;
-// The engine finds the video by this attribute, which the page can see: it
-// goes as soon as it has been read (unless Automatic Picture in Picture, a
-// script of the same world, keeps one there).
+// The engine finds the video by a mark. Without kVideoMarks that is an
+// attribute, which the page can see: it goes as soon as it has been read
+// (unless Automatic Picture in Picture, a script of the same world, keeps one
+// there).
+const marks = globalThis.summitVideoMarks || { get: (video) => video.dataset.summitPip || '',
+  set: (video, token) => { video.dataset.summitPip = token; }, clear: (video) => { delete video.dataset.summitPip; } };
 const unmark = () => {
-  if (marked && !globalThis.summitAutoPip) delete marked.dataset.summitPip;
+  if (marked && !globalThis.summitAutoPip) marks.clear(marked);
   marked = null;
 };
 const tokenOf = (video) => {
   unmark();
-  if (!video.dataset.summitPip) {
-    video.dataset.summitPip = prefix + String(++next);
+  if (!marks.get(video)) {
+    marks.set(video, prefix + String(++next));
     marked = video;
   }
-  return video.dataset.summitPip;
+  return marks.get(video);
 };
 // Only the mark of now: a newer one has its own time.
 const unmarkIn = (time) => {
-  const token = marked && marked.dataset.summitPip;
-  if (token) setTimeout(() => { if (marked && marked.dataset.summitPip === token) unmark(); }, time);
+  const token = marked && marks.get(marked);
+  if (token) setTimeout(() => { if (marked && marks.get(marked) === token) unmark(); }, time);
 };
 const enter = (video) => {
   say({ type: 'enter', token: tokenOf(video) });
@@ -490,12 +493,14 @@ listeners.push(['enterpictureinpicture', (event) => { current = event.target; un
   ['leavepictureinpicture', (event) => { if (current === event.target) current = null; }],
   // The Picture in Picture button of the engine's own video controls (#83),
   // which cannot call this script from their world: they ask first whether
-  // the browser shows videos in their own window, then toggle.
+  // the browser shows videos in their own window, then toggle. An engine with
+  // the API of its own (this world has no stand-in) does not ask.
+  ...'pictureInPictureEnabled' in document ? [] : [
   ['summitpictureinpicturequery', (event) => { if (event.target instanceof HTMLVideoElement) event.preventDefault(); }],
   ['summitpictureinpicturetoggle', (event) => {
     if (current && current === event.target) say({ type: 'exit' });
     else if (allowed(event.target)) enter(event.target);
-  }],
+  }]],
   // The menu's choice may come late: the mark of a video under it goes with
   // the next press in the page.
   ['pointerdown', () => unmarkIn(1000)],
@@ -559,16 +564,30 @@ std::string FollowLinksNowScript(std::string_view channel)
     return "visualViewport.dispatchEvent(new MessageEvent('" + std::string(channel) + "', { cancelable: true, data: 'follow ' }))";
 }
 
+const char* const kVideoMarks = R"js(globalThis.summitVideoMarks ||= typeof Element.prototype.setUserInfo === 'function' ? (() => {
+const tokens = new WeakMap();
+const clear = (video) => {
+  const token = tokens.get(video);
+  if (token) video.setUserInfo('-pip-' + token);
+  tokens.delete(video);
+};
+return { get: (video) => tokens.get(video) || '', clear,
+  set: (video, token) => { clear(video); tokens.set(video, token); video.setUserInfo('+pip-' + token); } };
+})() : undefined;)js";
+
 const char* const kLargestVideoScript = R"js((() => {
+const marks = globalThis.summitVideoMarks || { get: (video) => video.dataset.summitPip || '',
+  set: (video, token) => { video.dataset.summitPip = token; }, clear: (video) => { delete video.dataset.summitPip; } };
 let best = null, area = 0;
 for (const video of document.querySelectorAll('video')) {
   const rect = video.getBoundingClientRect(), size = rect.width * rect.height, score = size * (video.paused ? 1 : 4);
   if (video.readyState > 0 && size > 0 && score > area && !video.hasAttribute('disablepictureinpicture')) { best = video; area = score; }
 }
 if (!best) return '';
-if (best.dataset.summitPip) return best.dataset.summitPip;
-const token = best.dataset.summitPip = String(Math.floor(Math.random() * 1e15) + 1e15);
-const unmark = () => { if (best.dataset.summitPip === token) delete best.dataset.summitPip; };
+if (marks.get(best)) return marks.get(best);
+const token = String(Math.floor(Math.random() * 1e15) + 1e15);
+marks.set(best, token);
+const unmark = () => { if (marks.get(best) === token) marks.clear(best); };
 best.addEventListener('enterpictureinpicture', unmark, { once: true });
 setTimeout(unmark, 6000);
 return token;

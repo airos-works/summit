@@ -14,6 +14,9 @@ const handler = globalThis.webkit && webkit.messageHandlers && webkit.messageHan
 if (!handler || !globalThis.HTMLVideoElement) return;
 const frame = String(Math.floor(Math.random() * 1e15));
 const prefix = String(Math.floor(Math.random() * 1e8) + 1e8);
+// How the engine finds the video: kVideoMarks (ui/PageScripts.h), else an attribute.
+const marks = globalThis.summitVideoMarks || { get: (video) => video.dataset.summitPip || '',
+  set: (video, token) => { video.dataset.summitPip = token; }, clear: (video) => { delete video.dataset.summitPip; } };
 let next = 0, timer = 0, sent = '', watched = null, stopped = false;
 const post = (message) => {
   const text = JSON.stringify(message);
@@ -53,8 +56,8 @@ const look = () => {
   }
   watched = best;
   if (!best || !about.playing) { if (sent) post({ frame }); return; }
-  if (!best.dataset.summitPip) best.dataset.summitPip = prefix + String(++next);
-  post({ frame, token: best.dataset.summitPip, ...about });
+  if (!marks.get(best)) marks.set(best, prefix + String(++next));
+  post({ frame, token: marks.get(best), ...about });
 };
 const soon = () => { if (!timer) timer = setTimeout(look, 100); };
 const sizes = globalThis.ResizeObserver ? new ResizeObserver(soon) : null;

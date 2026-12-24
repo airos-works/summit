@@ -1993,6 +1993,11 @@ private:
     void SavePageChosen(const BMessage& message);
     void PageContentsReceived(const BMessage& message);
     // Of the selected tab, by hand.
+    // What the engine tells of a page (B_WEBKIT_PAGE_NOTICE), or its stand-in.
+    void PageNotice(const BMessage& message);
+    void PopupBlocked(Tab& tab, const std::string& url);
+    void OpenBlockedPopup(Tab& tab, const std::string& url);
+    void DrmMissing(Tab& tab, const std::string& keySystem);
     void StartPictureInPicture(const std::string& token);
     void StartPictureInPicture(Tab& tab, const std::string& token, bool byItself = false);
     // The browser closes the window, not the person.

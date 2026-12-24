@@ -32,7 +32,9 @@ browser without the key system does, and reports the first key system other
 than Clear Key a page asks for; the window's notice bar then says that the
 site wants protected video (Widevine, FairPlay or PlayReady DRM) and that
 Summit can't play it. Ordinary YouTube videos ask for none.
-`SUMMIT_DRM_TRACE=1` prints each page's request. As the real method, the
+`SUMMIT_DRM_TRACE=1` prints each page's request. Newer engines
+have the method and tell Summit themselves (`B_WEBKIT_PAGE_NOTICE`, #789), so
+the script is left out there. As the real method, the
 stand-in exists only in secure contexts. Since 17 December (#608) it also
 answers `navigator.mediaCapabilities.decodingInfo()` calls that carry a
 `keySystemConfiguration` with `supported: false` and no `keySystemAccess`,

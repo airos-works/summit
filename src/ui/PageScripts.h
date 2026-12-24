@@ -66,6 +66,11 @@ PageStandIns StandInsForPages(bool popups, bool drm, bool pictureInPicture, std:
 // and for the open one (any isolated world).
 extern const char* const kFollowLinksScript;
 std::string FollowLinksNowScript(std::string_view channel);
+// The marks by which the engine finds a video, where the page cannot see them:
+// for an engine that has them (setUserInfo("+pip-<token>") in the browser's
+// world), before the other scripts of that world. Without it the mark is the
+// attribute data-summit-pip.
+extern const char* const kVideoMarks;
 // The token of the main frame's largest video, or empty; in any isolated world.
 extern const char* const kLargestVideoScript;
 // Passkey autofill (#111): tells the browser where a sign-in field marked

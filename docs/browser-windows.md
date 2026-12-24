@@ -99,8 +99,10 @@ Command-click opens a background tab (Shift brings it to the front); a
 `window.open()` that asks for a size opens its own window, sized to the
 request (the page gets the width and height it asked for; such a pop-up has
 no bookmarks bar and can be as narrow as its menu bar, about 335 pixels), and
-keeps its `window.opener`. Pop-ups need a click or key press; pages cannot
-open windows by themselves. Web app windows can be as small as 320×240.
+keeps its `window.opener`. Pop-ups need a click or key press, and one click
+opens one window (#789); pages cannot open windows by themselves. **Open
+Pop-up** in the notice of a refused one opens it as a link of that page: in
+its container, by its rules and without an opener. Web app windows can be as small as 320×240.
 
 ### Multiple windows
 

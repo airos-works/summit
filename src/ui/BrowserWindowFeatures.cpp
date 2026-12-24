@@ -12,6 +12,7 @@
 #include "core/PageAddress.h"
 #include "core/PasswordHealth.h"
 #include "core/PrivacyStats.h"
+#include "core/RequestOtr.h"
 #include "core/SinceLastVisit.h"
 #include "core/TestingSwitches.h"
 #include "core/Tor.h"
@@ -22,6 +23,7 @@
 #include "FaviconCache.h"
 #include "FeatureMessages.h"
 #include "Messages.h"
+#include "LinkRouter.h"
 #include "NoticeBar.h"
 #include "PageScripts.h"
 #include "core/SyncVault.h"
@@ -202,6 +204,13 @@ private:
         return "https://github.com/airos-works/summit/issues/new?title=" + encode(title + " on " + HostOf(url)) + "&body=" + encode(body);
     }
 };
+
+// Opened later as it is, never resolved like a typed address.
+bool PopupAddress(const std::string& url)
+{
+    return (url.starts_with("https://") || url.starts_with("http://")) && url.size() < 8192 && !HostOf(url).empty()
+        && std::none_of(url.begin(), url.end(), [](char c) { return static_cast<unsigned char>(c) <= ' ' || c == 0x7f; });
+}
 }
 
 std::string BrowserWindow::AddPageScripts(BWebKitView* view, bool unrecorded)
@@ -213,11 +222,23 @@ std::string BrowserWindow::AddPageScripts(BWebKitView* view, bool unrecorded)
     // browser's world, and the page's half reaches it by a random name.
     const bool popups = PageScriptEnabled("popups"), drm = PageScriptEnabled("drm"), pip = PageScriptEnabled("pip");
     std::string channel = "c" + sync::Hex(sync::RandomBytes(16));
+#if B_WEBKIT_HAS_PAGE_NOTICES
+    // The engine tells of blocked pop-ups and DRM and has the Picture in
+    // Picture API itself (PageNotice), so nothing stands in for them.
+    const auto standIns = StandInsForPages(false, false, pip, channel);
+    if (pip) {
+        view->SetPictureInPictureForPages(true);
+        view->AddScriptMessageHandler("summitPip", BMessenger(this), true);
+        view->AddUserScript(kVideoMarks, true, true, true);
+    }
+    view->AddUserScript(standIns.browser.c_str(), true, true, true);
+#else
     const auto standIns = StandInsForPages(popups, drm, pip, channel);
     for (const auto& [name, wanted] : { std::pair { "summitPopups", popups }, { "summitDrm", drm }, { "summitPip", pip } })
         if (wanted) view->AddScriptMessageHandler(name, BMessenger(this), true);
     view->AddUserScript(standIns.browser.c_str(), true, true, true);
     if (!standIns.page.empty()) view->AddUserScript(standIns.page.c_str(), true, true);
+#endif
     // The helpers that handle the user's saved data run in the browser's
     // own script world: the page's scripts cannot post to their handlers,
     // read the replies or change the built-ins they use.
@@ -382,21 +403,9 @@ void BrowserWindow::PageScriptMessage(BMessage& message)
         // from the tab's top document, for a web address, and opened later
         // as one (never resolved like a typed address).
         const auto url = text("url");
-        const bool web = url.starts_with("https://") || url.starts_with("http://");
-        const bool plain = std::none_of(url.begin(), url.end(), [](char c) { return static_cast<unsigned char>(c) <= ' ' || c == 0x7f; });
-        if (mainFrame && web && plain && url.size() < 8192 && OriginOf(tab->url) == origin && !HostOf(url).empty()) {
-            tab->blockedPopup = url;
-            tab->blockedPopupOrigin = origin;
-            ++tab->blockedPopups;
-            RefreshNoticeBar();
-        }
+        if (mainFrame && OriginOf(tab->url) == origin && PopupAddress(url)) PopupBlocked(*tab, url);
     } else if (tab && name == "summitDrm") {
-        const auto keySystem = text("keySystem");
-        if (!keySystem.empty() && keySystem.size() < 200 && tab->drmKeySystem.empty()) {
-            tab->drmKeySystem = keySystem;
-            if (std::getenv("SUMMIT_DRM_TRACE")) std::fprintf(stderr, "Summit: %s asked for DRM %s\n", tab->url.c_str(), keySystem.c_str());
-            RefreshNoticeBar();
-        }
+        DrmMissing(*tab, text("keySystem"));
     } else if (tab && name == "summitPip") {
         const auto type = text("type");
         if (type == "context") tab->pipToken = text("token");
@@ -1010,14 +1019,16 @@ void BrowserWindow::RefreshNoticeBar()
             + " more " + (count == 1 ? "file" : "files") + " waiting).", {{"Allow", answer(true)}, {"Block", answer(false)}});
         return;
     }
-    if (!tab->blockedPopup.empty()) {
+    if (tab->blockedPopups) {
         // Where the last one would go, and the site that asked.
         const std::string text = "Summit blocked " + std::string(tab->blockedPopups > 1
             ? std::to_string(tab->blockedPopups) + " pop-ups" : "a pop-up") + " from " + HostOf(tab->blockedPopupOrigin)
-            + " (to " + DisplayText(HostOf(tab->blockedPopup), 80) + ").";
+            + (tab->blockedPopup.empty() ? "." : " (to " + DisplayText(HostOf(tab->blockedPopup), 80) + ").");
         auto* dismiss = with(kOpenBlockedPopup, tab->id);
         dismiss->AddBool("dismiss", true);
-        fNoticeBar->SetNotice(text, {{"Open Pop-up", with(kOpenBlockedPopup, tab->id)},
+        // One without a web address of its own has nothing to open now.
+        if (tab->blockedPopup.empty()) fNoticeBar->SetNotice(text, {{"Always Allow", with(kAllowSitePopups, tab->id)}, {"Close", dismiss}});
+        else fNoticeBar->SetNotice(text, {{"Open Pop-up", with(kOpenBlockedPopup, tab->id)},
             {"Always Allow", with(kAllowSitePopups, tab->id)}, {"Close", dismiss}});
         return;
     }
@@ -1239,6 +1250,59 @@ void BrowserWindow::SchemeOpenRequested(const BMessage& message, Tab& tab)
     // A script's own navigation asks every time, even for a remembered app.
     fProtocolHandlers->Open(url, tab.id, checked.empty() ? tab.url : checked, !trusted);
 }
+
+void BrowserWindow::PopupBlocked(Tab& tab, const std::string& url)
+{
+    tab.blockedPopup = url;
+    tab.blockedPopupOrigin = OriginOf(tab.url);
+    ++tab.blockedPopups;
+    RefreshNoticeBar();
+}
+
+void BrowserWindow::OpenBlockedPopup(Tab& tab, const std::string& url)
+{
+    // As a link of that page, without an opener: its rules, its container and
+    // its visit.
+    if (!fPrivate && !tab.offTheRecord && RegistrableDomain(url) != RegistrableDomain(tab.url) && RoutesPageLink(url.c_str(), tab.url.c_str())) {
+        BMessage route(kRouteLink);
+        route.AddString("url", url.c_str());
+        be_app->PostMessage(&route);
+        return;
+    }
+    if (tab.offTheRecord && requestotr::OnSite(url, tab.offTheRecord->site)) fNewTabVisit = tab.offTheRecord;
+    int32 index = -1;
+    for (size_t i = 0; i < fTabs.size(); ++i) if (fTabs[i].id == tab.id) index = int32(i) + 1;
+    const int64 openerID = tab.id, before = fNextID;
+    CreateTab(url, true, nullptr, index, 0, 0, 0, tab.container);
+    NoteOpener(before, openerID);
+}
+
+void BrowserWindow::DrmMissing(Tab& tab, const std::string& keySystem)
+{
+    if (keySystem.empty() || keySystem.size() >= 200 || !tab.drmKeySystem.empty()) return;
+    tab.drmKeySystem = keySystem;
+    if (std::getenv("SUMMIT_DRM_TRACE")) std::fprintf(stderr, "Summit: %s asked for DRM %s\n", tab.url.c_str(), keySystem.c_str());
+    RefreshNoticeBar();
+}
+
+#if B_WEBKIT_HAS_PAGE_NOTICES
+void BrowserWindow::PageNotice(const BMessage& message)
+{
+    BMessenger sender;
+    if (message.FindMessenger("view", &sender) != B_OK) return;
+    auto* tab = FindTab(sender);
+    if (!tab) return;
+    const std::string kind = message.GetString("kind", ""), detail = message.GetString("detail", "");
+    if (kind == "popup") {
+        // Of the page itself, as "Always Allow" is for its site.
+        if (OriginOf(message.GetString("page_url", "")) == OriginOf(tab->url)) PopupBlocked(*tab, PopupAddress(detail) ? detail : "");
+    } else if (kind == "drm") DrmMissing(*tab, detail);
+    else if (kind == "picture-in-picture") {
+        if (tab->id == fSelected && !fClosingWindow) StartPictureInPicture(detail);
+        else tab->view->RefusePictureInPicture(detail.c_str());
+    }
+}
+#endif
 
 void BrowserWindow::StartPictureInPicture(const std::string& token)
 {

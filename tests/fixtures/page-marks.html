@@ -13,6 +13,14 @@ name, and the page itself adds nothing before it looks. -->
 <body>
 <h1>Page marks</h1>
 <p><button id="again">Look again</button> <button id="pop">Blocked pop-up</button> <a id="link" href="#here">A link in the page</a></p>
+<script>
+// Events of ours that nobody asked for: a page hears the ones it knows by name.
+// (The other events that Summit's code sends into pages are the web's own.)
+const ourEvents = ['summitpictureinpicturequery', 'summitpictureinpicturetoggle'];
+const heard = new Set();
+let asking = false;
+for (const type of ourEvents) addEventListener(type, () => { if (!asking) heard.add(type); }, true);
+</script>
 <video id="video" width="160" height="90" controls></video>
 <form><label>Name <input autocomplete="username"></label> <label>Password <input type="password" autocomplete="current-password"></label></form>
 <pre id="out">Looking…</pre>
@@ -113,8 +121,10 @@ const look = (view, where) => {
   // Events a script answers: a browser of this engine leaves them alone.
   const target = view.document.createElement('video');
   view.document.documentElement.append(target);
-  for (const type of ['summitpictureinpicturequery', 'summitpictureinpicturetoggle'])
+  asking = true;
+  for (const type of ourEvents)
     if (!target.dispatchEvent(new view.Event(type, { bubbles: true, cancelable: true }))) mark('event answered', type);
+  asking = false;
   target.remove();
 
   // A script around open() is in the stack of what the page passes to it.
@@ -139,6 +149,7 @@ const run = async () => {
   await new Promise((done) => { loaded.onload = done; loaded.src = location.pathname.replace(/[^/]*$/, 'platform.html'); document.body.append(loaded); setTimeout(done, 5000); });
   try { if (loaded.contentWindow.document) marks.push(...guarded(loaded.contentWindow, 'frame')); } catch (error) { marks.push({ where: 'frame', kind: 'not looked at', name: '', detail: String(error) }); }
   loaded.remove();
+  for (const type of heard) marks.push({ where: 'page', kind: 'event heard', name: type, detail: '' });
   window.pageMarks = marks;
   document.title = 'Page marks: ' + (marks.length || 'none');
   document.getElementById('out').textContent = marks.length ? marks.map((m) => [m.where, m.kind, m.name, m.detail].filter(Boolean).join(' · ')).join('\n') : 'None.';

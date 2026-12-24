@@ -9053,7 +9053,12 @@ void BrowserWindow::MessageReceived(BMessage* message)
             if (!tab || tab->processExited) break;
             const char* token = nullptr;
             if (message->FindString("token", &token) == B_OK && token && *token) StartPictureInPicture(token);
-            else tab->view->EvaluateJavaScriptIsolated(kLargestVideoScript, BMessenger(this), kPictureInPictureQuery, tab->loadGeneration);
+            else {
+                // In the world that is kept: only that one marks the video
+                // where the page does not see it.
+                const std::string script = std::string(kVideoMarks) + "\n" + kLargestVideoScript;
+                tab->view->EvaluateJavaScriptIsolated(script.c_str(), BMessenger(this), kPictureInPictureQuery, tab->loadGeneration, true);
+            }
             break;
         }
         case kPictureInPictureCommand: PictureInPictureCommand(*message); break;
@@ -9246,11 +9251,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
             const auto url = std::exchange(target->blockedPopup, {});
             target->blockedPopups = 0;
             RefreshNoticeBar();
-            if (!message->GetBool("dismiss", false) && !url.empty()) {
-                int32 index = 0;
-                for (size_t i = 0; i < fTabs.size(); ++i) if (fTabs[i].id == target->id) index = int32(i) + 1;
-                CreateTab(url, true, nullptr, index);
-            }
+            if (!message->GetBool("dismiss", false) && !url.empty()) OpenBlockedPopup(*target, url);
             break;
         }
         case kAllowSitePopups: {
@@ -9274,7 +9275,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
             const auto popup = std::exchange(target->blockedPopup, {});
             target->blockedPopups = 0;
             RefreshNoticeBar();
-            if (!popup.empty()) CreateTab(popup, true);
+            if (!popup.empty()) OpenBlockedPopup(*target, popup);
             break;
         }
         case kWaitForPage: case kStopPage: {
@@ -10280,6 +10281,9 @@ void BrowserWindow::MessageReceived(BMessage* message)
         case kPageMenuOpened: PageMenuOpened(*message); break;
         case kPageMenuClosed: PageMenuClosed(*message); break;
         case B_WEBKIT_NEW_PAGE_REQUESTED: NewPageRequested(*message); break;
+#if B_WEBKIT_HAS_PAGE_NOTICES
+        case B_WEBKIT_PAGE_NOTICE: PageNotice(*message); break;
+#endif
         case B_WEBKIT_LINK_OPEN_REQUESTED: LinkOpenRequested(*message); break;
         case B_WEBKIT_LINK_HOVERED: LinkHovered(*message); break;
         case kPreviewLink: {

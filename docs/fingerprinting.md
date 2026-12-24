@@ -515,9 +515,16 @@ for installed font names (#565–572).
 ## Summit's own scripts in pages (#789)
 
 A site could recognise Summit by what its scripts leave in the page. On air/OS
-they run in Summit's own world, with their message handlers. Only the
+they run in Summit's own world, with their message handlers, and nothing is in
+the page's: the engine has the Picture in Picture API and tells Summit of a
+refused pop-up and of a DRM system it does not have (`B_WEBKIT_PAGE_NOTICE`,
+`BrowserWindow::PageNotice`). The mark by which it finds a video is one the
+page cannot see (`kVideoMarks` in `src/ui/PageScripts.h`): a script of
+Summit's world sets it with `setUserInfo("+pip-<token>")`.
+
+Where the engine or the platform does not do that yet, the
 stand-ins for page APIs (`window.open` for blocked pop-ups, Picture in
-Picture, DRM) are in the page's: they have no name and no handler (one handler
+Picture, DRM) are in the page's world: they have no name and no handler (one handler
 is enough for `window.webkit` to appear), and reach Summit's world through an
 event with a random name for each view (`StandInsForPages`,
 `src/ui/PageScripts.h`, which says how to use them on every platform). What
@@ -574,9 +581,10 @@ Automatic Picture in Picture, while it plays). Those need the engine.
   A run counts only if it can fail: set `window.__summitTest = 1` in the page's
   console and look again, which must give one more mark. Known marks (#789):
   Dark Pages' custom property `--page-colors-turned` and its `data-page-colors`
-  attributes (without the browser's name, #789), and `data-summit-pip` on a video that plays while automatic
-  Picture in Picture is on. The page itself has nothing Dark Pages marks, so
-  try that one on a site too.
+  attributes (without the browser's name, #789), and `data-summit-pip` on a
+  video that plays while automatic Picture in Picture is on, except on air/OS,
+  where the engine keeps that mark out of the page. The page itself has nothing
+  Dark Pages marks, so try that one on a site too.
 
 ## Measurements
 
