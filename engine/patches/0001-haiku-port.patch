@@ -168412,7 +168412,7 @@ index 0000000000000000000000000000000000000000..36f2d13505b55cf6abb5af24c339adfe
 +
 +} // namespace WebKit
 diff --git a/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.cpp b/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.cpp
-index 51eba53bd94d83d4ce210d46f3224f5a2af06823..60a7de6c62388b9c3eed55062d869a1c170e0e05 100644
+index 51eba53bd94d83d4ce210d46f3224f5a2af06823..0c46abdacb130de02097a77ed173e8fa07a7d945 100644
 --- a/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.cpp
 +++ b/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.cpp
 @@ -29,13 +29,18 @@
@@ -168738,7 +168738,33 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..60a7de6c62388b9c3eed55062d869a1c
  void NetworkDataTaskSoup::cancel()
  {
      if (m_state == State::Canceling || m_state == State::Completed)
-@@ -416,12 +619,97 @@ void NetworkDataTaskSoup::sendRequestCallback(SoupSession* soupSession, GAsyncRe
+@@ -362,6 +565,14 @@ NetworkDataTask::State NetworkDataTaskSoup::state() const
+ 
+ void NetworkDataTaskSoup::timeoutFired()
+ {
++#if USE(SUMMIT)
++    // A download has no client any more, and nobody told it that it had ended.
++    if (isDownload() && m_state != State::Canceling && m_state != State::Completed) {
++        RefPtr<NetworkDataTaskSoup> protectedThis(this);
++        didFail(ResourceError::timeoutError(m_firstRequest.url()));
++        return;
++    }
++#endif
+     if (m_state == State::Canceling || m_state == State::Completed || !m_client) {
+         clearRequest();
+         return;
+@@ -374,6 +585,10 @@ void NetworkDataTaskSoup::timeoutFired()
+ 
+ void NetworkDataTaskSoup::startTimeout()
+ {
++#if USE(SUMMIT)
++    if (m_firstRequest.wasSchemeOptimisticallyUpgraded() && !m_limitsAnswerSummit)
++        return;
++#endif
+     if (m_firstRequest.timeoutInterval() > 0)
+         m_timeoutSource.startOneShot(1_s * m_firstRequest.timeoutInterval());
+ }
+@@ -416,12 +631,97 @@ void NetworkDataTaskSoup::sendRequestCallback(SoupSession* soupSession, GAsyncRe
  
      GUniqueOutPtr<GError> error;
      GRefPtr<GInputStream> inputStream = adoptGRef(soup_session_send_finish(soupSession, result, &error.outPtr()));
@@ -168836,7 +168862,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..60a7de6c62388b9c3eed55062d869a1c
  enum class ShouldStartHTTPRedirection {
      No,
      Yes,
-@@ -466,11 +754,29 @@ static std::optional<IPAddress> remoteIPAddress(SoupMessage* message)
+@@ -466,11 +766,29 @@ static std::optional<IPAddress> remoteIPAddress(SoupMessage* message)
      return std::nullopt;
  }
  
@@ -168866,7 +168892,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..60a7de6c62388b9c3eed55062d869a1c
  
      switch (shouldStartHTTPRedirection(m_response)) {
      case ShouldStartHTTPRedirection::Yes:
-@@ -497,6 +803,47 @@ void NetworkDataTaskSoup::setTimingAllowFailedFlag()
+@@ -497,6 +815,47 @@ void NetworkDataTaskSoup::setTimingAllowFailedFlag()
      m_networkLoadMetrics.failsTAOCheck = true;
  }
  
@@ -168914,7 +168940,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..60a7de6c62388b9c3eed55062d869a1c
  void NetworkDataTaskSoup::dispatchDidReceiveResponse()
  {
      ASSERT(!m_response.isNull());
-@@ -510,6 +857,10 @@ void NetworkDataTaskSoup::dispatchDidReceiveResponse()
+@@ -510,6 +869,10 @@ void NetworkDataTaskSoup::dispatchDidReceiveResponse()
              return;
          }
  
@@ -168925,7 +168951,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..60a7de6c62388b9c3eed55062d869a1c
          switch (policyAction) {
          case PolicyAction::Use:
              if (m_inputStream)
-@@ -635,6 +986,16 @@ gboolean NetworkDataTaskSoup::authenticateCallback(SoupMessage* soupMessage, Sou
+@@ -635,6 +998,16 @@ gboolean NetworkDataTaskSoup::authenticateCallback(SoupMessage* soupMessage, Sou
      }
      ASSERT(task->m_soupMessage.get() == soupMessage);
  
@@ -168942,7 +168968,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..60a7de6c62388b9c3eed55062d869a1c
      task->authenticate(AuthenticationChallenge(soupMessage, soupAuth, retrying));
      return TRUE;
  }
-@@ -646,6 +1007,10 @@ static inline bool isAuthenticationFailureStatusCode(int httpStatusCode)
+@@ -646,6 +1019,10 @@ static inline bool isAuthenticationFailureStatusCode(int httpStatusCode)
  
  void NetworkDataTaskSoup::completeAuthentication(const AuthenticationChallenge& challenge, const Credential& credential)
  {
@@ -168953,7 +168979,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..60a7de6c62388b9c3eed55062d869a1c
      switch (challenge.protectionSpace().authenticationScheme()) {
      case ProtectionSpace::AuthenticationScheme::Default:
      case ProtectionSpace::AuthenticationScheme::HTTPBasic:
-@@ -698,6 +1063,10 @@ void NetworkDataTaskSoup::cancelAuthentication(const AuthenticationChallenge& ch
+@@ -698,6 +1075,10 @@ void NetworkDataTaskSoup::cancelAuthentication(const AuthenticationChallenge& ch
  void NetworkDataTaskSoup::authenticate(AuthenticationChallenge&& challenge)
  {
      ASSERT(m_soupMessage);
@@ -168964,7 +168990,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..60a7de6c62388b9c3eed55062d869a1c
      if (m_storedCredentialsPolicy == StoredCredentialsPolicy::Use) {
          if (!m_initialCredential.isEmpty() || challenge.previousFailureCount()) {
              // The stored credential wasn't accepted, stop using it. There is a race condition
-@@ -744,6 +1113,13 @@ void NetworkDataTaskSoup::authenticate(AuthenticationChallenge&& challenge)
+@@ -744,6 +1125,13 @@ void NetworkDataTaskSoup::authenticate(AuthenticationChallenge&& challenge)
  
  void NetworkDataTaskSoup::continueAuthenticate(AuthenticationChallenge&& challenge)
  {
@@ -168978,7 +169004,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..60a7de6c62388b9c3eed55062d869a1c
      m_client->didReceiveChallenge(AuthenticationChallenge(challenge), NegotiatedLegacyTLS::No, [this, protectedThis = protect(*this), challenge](AuthenticationChallengeDisposition disposition, const Credential& credential) {
          if (m_state == State::Canceling || m_state == State::Completed) {
              cancelAuthentication(challenge);
-@@ -758,6 +1134,9 @@ void NetworkDataTaskSoup::continueAuthenticate(AuthenticationChallenge&& challen
+@@ -758,6 +1146,9 @@ void NetworkDataTaskSoup::continueAuthenticate(AuthenticationChallenge&& challen
              return;
          }
  
@@ -168988,19 +169014,56 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..60a7de6c62388b9c3eed55062d869a1c
          if (disposition == AuthenticationChallengeDisposition::UseCredential && !credential.isEmpty()) {
              if (m_storedCredentialsPolicy == StoredCredentialsPolicy::Use) {
                  // Eventually we will manage per-session credentials only internally or use some newly-exposed API from libsoup,
-@@ -1093,6 +1472,11 @@ void NetworkDataTaskSoup::gotHeadersCallback(SoupMessage* soupMessage, NetworkDa
+@@ -854,6 +1245,9 @@ void NetworkDataTaskSoup::continueHTTPRedirection()
+     URL redirectedURL = URL(m_response.url(), m_response.httpHeaderField(HTTPHeaderName::Location).impl());
+     if (!redirectedURL.hasFragmentIdentifier() && request.url().hasFragmentIdentifier())
+         redirectedURL.setFragmentIdentifier(request.url().fragmentIdentifier());
++#if USE(SUMMIT)
++    bool redirectsToHTTP = redirectedURL.protocolIs("http"_s);
++#endif
+     request.setURL(WTF::move(redirectedURL));
+ 
+     m_networkLoadMetrics.hasCrossOriginRedirect = m_networkLoadMetrics.hasCrossOriginRedirect || !SecurityOrigin::create(m_currentRequest.url())->canRequest(request.url(), WebCore::EmptyOriginAccessPatterns::singleton());
+@@ -914,11 +1308,20 @@ void NetworkDataTaskSoup::continueHTTPRedirection()
+     clearRequest();
+ 
+     auto response = ResourceResponse(m_response);
+-    m_client->willPerformHTTPRedirection(WTF::move(response), WTF::move(request), [this, protectedThis = protect(*this), wasBlockingCookies, isCrossOrigin, userAgent = WTF::move(userAgent)](const ResourceRequest& newRequest) {
++    m_client->willPerformHTTPRedirection(WTF::move(response), WTF::move(request), [this, protectedThis = protect(*this), wasBlockingCookies, isCrossOrigin, userAgent = WTF::move(userAgent)
++#if USE(SUMMIT)
++        , redirectsToHTTP
++#endif
++        ](const ResourceRequest& newRequest) {
+         if (newRequest.isNull() || m_state == State::Canceling)
+             return;
+ 
+         auto request = newRequest;
++#if USE(SUMMIT)
++        // The first host has answered over https. The next one gets the short
++        // time only if its address was upgraded too.
++        m_limitsAnswerSummit = redirectsToHTTP && request.url().protocolIs("https"_s);
++#endif
+         if (request.url().protocolIsInHTTPFamily()) {
+             m_networkLoadMetrics.fetchStart = { };
+             m_networkLoadMetrics.responseEnd = { };
+@@ -1093,6 +1496,16 @@ void NetworkDataTaskSoup::gotHeadersCallback(SoupMessage* soupMessage, NetworkDa
          return;
      }
      ASSERT(task->m_soupMessage.get() == soupMessage);
 +#if USE(SUMMIT)
 +    task->m_gotHeadersSummit = true;
++    // The short time an upgraded load gets is for its host to answer over
++    // https. It has: what it sends, a page or a download, may take longer. (Not
++    // once the send has finished: soup reads the start of a page before that.)
++    if (task->m_firstRequest.wasSchemeOptimisticallyUpgraded())
++        task->stopTimeout();
 +    if (task->isTopLevelNavigation() && !task->m_isBlockingCookies)
 +        holdOffTheRecordCookies(soupMessage);
 +#endif
      task->didGetHeaders();
  }
  
-@@ -1371,6 +1755,20 @@ void NetworkDataTaskSoup::didFinishDownload()
+@@ -1371,6 +1784,20 @@ void NetworkDataTaskSoup::didFinishDownload()
  {
      ASSERT(!m_response.isNull());
      ASSERT(m_downloadOutputStream);
@@ -169021,7 +169084,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..60a7de6c62388b9c3eed55062d869a1c
      g_output_stream_close(m_downloadOutputStream.get(), nullptr, nullptr);
      m_downloadOutputStream = nullptr;
  
-@@ -1382,11 +1780,15 @@ void NetworkDataTaskSoup::didFinishDownload()
+@@ -1382,11 +1809,15 @@ void NetworkDataTaskSoup::didFinishDownload()
          return;
      }
  
@@ -169037,7 +169100,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..60a7de6c62388b9c3eed55062d869a1c
  
      clearRequest();
      auto* download = protect(NetworkProcess::singleton())->downloadManager().download(*m_pendingDownloadID);
-@@ -1472,6 +1874,30 @@ void NetworkDataTaskSoup::startingCallback(SoupMessage* soupMessage, NetworkData
+@@ -1472,6 +1903,30 @@ void NetworkDataTaskSoup::startingCallback(SoupMessage* soupMessage, NetworkData
          return;
  
      ASSERT(task->m_soupMessage.get() == soupMessage);
@@ -169068,7 +169131,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..60a7de6c62388b9c3eed55062d869a1c
      task->didStartRequest();
  }
  
-@@ -1543,6 +1969,15 @@ void NetworkDataTaskSoup::restartedCallback(SoupMessage* soupMessage, NetworkDat
+@@ -1543,6 +1998,15 @@ void NetworkDataTaskSoup::restartedCallback(SoupMessage* soupMessage, NetworkDat
  
  void NetworkDataTaskSoup::didRestart()
  {
@@ -169085,7 +169148,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..60a7de6c62388b9c3eed55062d869a1c
      auto* metrics = soup_message_get_metrics(m_soupMessage.get());
      m_networkLoadMetrics.fetchStart = MonotonicTime::fromRawSeconds(Seconds::fromMicroseconds(soup_message_metrics_get_fetch_start(metrics)).seconds());
 diff --git a/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.h b/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.h
-index 0a7e52d01dd56d51e8436587c304e53f72d738f6..dc3026287e428feb0a4aba46266f33891877de6d 100644
+index 0a7e52d01dd56d51e8436587c304e53f72d738f6..98ab0e69d8b0f837971adb6385f800afecfbd4bf 100644
 --- a/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.h
 +++ b/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.h
 @@ -34,6 +34,10 @@
@@ -169128,7 +169191,7 @@ index 0a7e52d01dd56d51e8436587c304e53f72d738f6..dc3026287e428feb0a4aba46266f3389
      static void restartedCallback(SoupMessage*, NetworkDataTaskSoup*);
      void didRestart();
  
-@@ -160,7 +174,27 @@ private:
+@@ -160,7 +174,29 @@ private:
      WebCore::ContentSniffingPolicy m_shouldContentSniff;
      PreconnectOnly m_shouldPreconnectOnly { PreconnectOnly::No };
      GRefPtr<SoupMessage> m_soupMessage;
@@ -169144,6 +169207,8 @@ index 0a7e52d01dd56d51e8436587c304e53f72d738f6..dc3026287e428feb0a4aba46266f3389
 +    std::optional<WebCore::IPAddressSpace> m_localNetworkAllowedSummit;
 +    std::optional<WebCore::IPAddressSpace> m_localNetworkStopSummit;
 +    bool m_mayHaveSentRequestSummit { false };
++    // Whether an upgraded load has a short time to be answered in.
++    bool m_limitsAnswerSummit { true };
 +#endif
      GRefPtr<GFile> m_file;
 +#if USE(SUMMIT)
