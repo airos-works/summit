@@ -7,6 +7,7 @@
 #include "AutoFill.h"
 #include "AddressField.h"
 #include "TimeCompat.h"
+#include "FileLock.h"
 #include "HistoryVisits.h"
 #include "UserAgent.h"
 #include "Address.h"
@@ -22,6 +23,7 @@
 #include <charconv>
 #include <cmath>
 #include <cerrno>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
@@ -541,6 +543,7 @@ Profile Profile::FromJSON(const json& j, std::string& error)
             if (text.size() == 32 && text.find_first_not_of("0123456789abcdef") == text.npos)
                 profile.syncReceipt = text;
         }
+        profile.saves = Value(j, "saves", uint64_t { 0 });
         profile.lastClosedSessionID = Value(j, "lastClosedSessionID", uint64_t { 0 });
         if (auto closed = j.find("closedSessions"); closed != j.end() && closed->is_array()) {
             size_t before = Full(closed->size(), 26) ? closed->size() - 25 : 0; // the newest are last
@@ -1830,17 +1833,110 @@ void RemoveUnfinishedFiles(const std::filesystem::path& path, int64_t olderThan)
     RemoveUnfinished(path.parent_path(), olderThan, false, [name = path.filename().native()](const auto& of) { return of == name; });
 }
 
+// ---------------------------------------------------------------- a save cut short (#908)
+
+// Which save a temporary file of the profile has, and what a whole one is:
+// COUNT-LENGTH-CHECKSUM, in its name (profile.json.tmp-COUNT-LENGTH-CHECKSUM-X).
+struct UnfinishedSave {
+    uint64_t count = 0, length = 0, checksum = 0;
+};
+static uint64_t Checksum(std::string_view data)
+{
+    uint64_t hash = 0xcbf29ce484222325; // FNV-1a: against a cut or empty file, not an attacker
+    for (const unsigned char c : data) hash = (hash ^ c) * 0x100000001b3;
+    return hash;
+}
+static std::string NameOf(const UnfinishedSave& save)
+{
+    char text[64];
+    std::snprintf(text, sizeof text, "%llu-%llu-%016llx-", static_cast<unsigned long long>(save.count),
+        static_cast<unsigned long long>(save.length), static_cast<unsigned long long>(save.checksum));
+    return text;
+}
+static std::optional<UnfinishedSave> UnfinishedSaveOf(const std::filesystem::path& file, const std::filesystem::path& path)
+{
+    const auto start = (path.filename() += ".tmp-").native(), native = file.filename().native();
+    if (!native.starts_with(start)) return std::nullopt;
+    std::string name;
+    for (const auto c : native.substr(start.size())) {
+        if (c < '-' || c > 'z') return std::nullopt;
+        name += static_cast<char>(c);
+    }
+    UnfinishedSave save;
+    const char *c = name.data(), *end = c + name.size();
+    for (auto [value, base] : { std::pair { &save.count, 10 }, std::pair { &save.length, 10 }, std::pair { &save.checksum, 16 } }) {
+        const auto [stop, error] = std::from_chars(c, end, *value, base);
+        if (error != std::errc() || stop == end || *stop != '-') return std::nullopt;
+        c = stop + 1;
+    }
+    return c != end && save.count && name.starts_with(NameOf(save)) ? std::optional(save) : std::nullopt;
+}
+// Held while the profile is saved, and while a start looks for a save cut
+// short: such a file is then nobody's work. It is tried for `wait` at most, and
+// what cannot be locked (a read-only folder) is saved and read without.
+struct SavingLock {
+    SavingLock(std::filesystem::path path, std::chrono::milliseconds wait)
+        : descriptor(file::Open(path += ".lock"))
+        , held(descriptor >= 0 && Lock(descriptor, std::chrono::steady_clock::now() + wait))
+    {
+    }
+    static bool Lock(int descriptor, std::chrono::steady_clock::time_point end)
+    {
+        for (;;) {
+            const int failure = file::Lock(descriptor, false);
+            if (failure != EWOULDBLOCK || std::chrono::steady_clock::now() >= end) return !failure;
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+    }
+    ~SavingLock()
+    {
+        if (descriptor >= 0) file::Close(descriptor);
+    }
+    SavingLock(const SavingLock&) = delete;
+    SavingLock& operator=(const SavingLock&) = delete;
+    const int descriptor;
+    const bool held;
+};
+// Every save has a higher count than the ones before it, also of a profile
+// that was put together anew.
+static uint64_t SaveCount(const std::filesystem::path& path, uint64_t known, bool next)
+{
+    static std::mutex mutex;
+    static std::map<std::filesystem::path, uint64_t> counts;
+    std::lock_guard lock(mutex);
+    auto& count = counts[path];
+    count = std::max(count, known);
+    return next ? ++count : count;
+}
+
+void (*gWriteStepForTests)() = nullptr;
+#ifndef _WIN32
+static void WriteStep()
+{
+    if (gWriteStepForTests) gWriteStepForTests();
+}
+// The renames in it are on the disk too, or a power cut may undo them. Nothing
+// depends on it: not every file system can.
+static void FlushFolder(const std::filesystem::path& folder)
+{
+    const int descriptor = open(folder.empty() ? "." : folder.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (descriptor < 0) return;
+    (void)!fsync(descriptor);
+    close(descriptor);
+}
+#endif
 // Writes data to a new file beside path, on the disk before it returns, and
 // renames it to path.
 static void WriteFileAtomically(const std::filesystem::path& path, const std::string& data,
-    bool keepPrevious = false)
+    bool keepPrevious = false, uint64_t count = 0)
 {
+    const std::string save = count ? NameOf({ count, data.size(), Checksum(data) }) : std::string();
     Writing writing;
 #ifdef _WIN32
     // Keep the full Unicode path. ReplaceFile rotates the backup and publishes
     // the flushed snapshot without a gap in which profile.json is missing.
     auto temporary = path;
-    temporary += L".tmp-" + std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(GetTickCount64());
+    temporary += L".tmp-" + std::wstring(save.begin(), save.end()) + std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(GetTickCount64());
     {
         std::lock_guard lock(sWritingMutex);
         sWriting.insert((writing.file = temporary).filename());
@@ -1873,7 +1969,7 @@ static void WriteFileAtomically(const std::filesystem::path& path, const std::st
         throw;
     }
 #else
-    std::string temporary = path.string() + ".tmp-XXXXXX";
+    std::string temporary = path.string() + ".tmp-" + save + "XXXXXX";
     int fd = -1;
     {
         // Known as being written before anybody can take it for a leftover.
@@ -1882,6 +1978,7 @@ static void WriteFileAtomically(const std::filesystem::path& path, const std::st
         if (fd >= 0) sWriting.insert((writing.file = temporary).filename());
     }
     if (fd < 0) throw std::runtime_error(std::strerror(errno));
+    WriteStep();
     try {
         size_t written = 0;
         while (written < data.size()) {
@@ -1890,17 +1987,23 @@ static void WriteFileAtomically(const std::filesystem::path& path, const std::st
             if (count <= 0) throw std::runtime_error(std::strerror(errno));
             written += count;
         }
+        WriteStep();
         if (fsync(fd) != 0) throw std::runtime_error(std::strerror(errno));
+        WriteStep();
         const int closed = close(fd);
         fd = -1;
         if (closed != 0) throw std::runtime_error(std::strerror(errno));
         if (keepPrevious) rename(path.c_str(), PreviousCopy(path).c_str());
+        WriteStep();
         if (rename(temporary.c_str(), path.c_str()) != 0) throw std::runtime_error(std::strerror(errno));
     } catch (...) {
         if (fd >= 0) close(fd);
         unlink(temporary.c_str());
         throw;
     }
+    WriteStep();
+    if (keepPrevious) FlushFolder(path.parent_path());
+    WriteStep();
 #endif
 }
 
@@ -2006,25 +2109,89 @@ static void KeepAsItIs(const std::filesystem::path& path, int64_t now)
         if (const auto data = ReadProfileFile(path, kMaxProfileFile)) WriteFileAtomically(DamagedName(path, now), *data);
     } catch (const std::exception&) { }
 }
-ProfileLoad Profile::LoadOrRestore(const std::filesystem::path& path, int64_t now, std::chrono::milliseconds wait)
+// Summit was ended while it waited for the disk to have its last save, for
+// example by the desktop at the end of a logout: the whole file is there under
+// its temporary name (#908). It is used in place of the older profile or copy
+// that was read, when it certainly is the later one: by the count in both, not
+// by the files' times.
+static void UseUnfinishedSave(const std::filesystem::path& path, int64_t now, ProfileLoad& result)
+{
+    // Without a count an older Summit wrote it, perhaps later than the file.
+    if (!result.writable || !result.profile.saves) return;
+    std::map<uint64_t, std::filesystem::path, std::greater<>> found;
+    std::error_code error, ignored;
+    for (auto entry = std::filesystem::directory_iterator(path.parent_path(), error);
+        !error && entry != std::filesystem::directory_iterator(); entry.increment(error)) {
+        const auto save = UnfinishedSaveOf(entry->path(), path);
+        if (!save || save->count <= result.profile.saves || save->length > kMaxProfileFile) continue;
+#ifdef _WIN32
+        if (!std::filesystem::is_regular_file(entry->symlink_status(ignored))) continue;
+#else
+        struct stat status { };
+        if (lstat(entry->path().c_str(), &status) || !S_ISREG(status.st_mode) || status.st_uid != geteuid()) continue;
+#endif
+        found.emplace(save->count, entry->path());
+    }
+    if (found.empty()) return;
+    const SavingLock lock(path, std::chrono::milliseconds(500));
+    if (!lock.held) return; // another Summit saves it now
+    if (result.error.empty()) {
+        // Another one may have saved it since it was read.
+        std::string failure;
+        if (Profile::Load(path, failure).saves != result.profile.saves || !failure.empty()) return;
+    }
+    for (const auto& [count, file] : found) {
+        const auto save = UnfinishedSaveOf(file, path);
+        const auto data = ReadProfileFile(file, kMaxProfileFile);
+        if (!data || data->size() != save->length || Checksum(*data) != save->checksum) continue;
+        std::string failure;
+        Profile profile;
+        try {
+            profile = Profile::FromJSON(json::parse(*data), failure);
+        } catch (const std::exception&) { continue; }
+        if (!failure.empty() || profile.saves != count) continue;
+        // On the disk first, as in a save; if not, the next save writes it.
+        if (const int descriptor = file::Open(file); descriptor >= 0) {
+            const bool flushed = file::Flush(descriptor);
+            file::Close(descriptor);
+            if (flushed) {
+                if (result.error.empty()) std::filesystem::rename(path, PreviousCopy(path), ignored);
+                std::filesystem::rename(file, path, ignored);
+#ifndef _WIN32
+                FlushFolder(path.parent_path());
+#endif
+            }
+        }
+        std::fprintf(stderr, "Summit: the profile is from a save that was cut short\n");
+        result.profile = std::move(profile);
+        // Nothing was lost.
+        result.error.clear();
+        result.restoredFrom.clear();
+        result.restoredTime = 0;
+        if (result.profile.leftOut) {
+            KeepAsItIs(path, now);
+            result.profile.syncReceipt.clear(); // as in LoadFinished()
+        }
+        return;
+    }
+}
+// The profile, or the newest copy that can be read.
+static ProfileLoad LoadFinished(const std::filesystem::path& path, int64_t now, std::chrono::milliseconds wait)
 {
     ProfileLoad result;
     std::error_code ignored;
-    // Another Summit may be writing one now (only later is it known whether
-    // this one gets the profile's lock).
-    RemoveUnfinishedProfiles(path, kUnfinishedSeconds);
     // Damaged copies older than a week are of no more use (#425).
-    for (const auto& damaged : DamagedCopies(path)) {
-        if (auto time = ModificationTime(damaged); time && now - *time > kDamagedCopySeconds)
+    for (const auto& damaged : Profile::DamagedCopies(path)) {
+        if (auto time = ModificationTime(damaged); time && now - *time > Profile::kDamagedCopySeconds)
             std::filesystem::remove(damaged, ignored);
     }
     bool present = Present(path);
-    result.profile = Load(path, result.error);
+    result.profile = Profile::Load(path, result.error);
     // A virus scanner or a backup holds the file for a moment.
     for (const auto end = std::chrono::steady_clock::now() + wait; result.error == kUnreadable && std::chrono::steady_clock::now() < end;) {
         std::this_thread::sleep_for(std::chrono::milliseconds(50));
         present = Present(path);
-        result.profile = Load(path, result.error);
+        result.profile = Profile::Load(path, result.error);
     }
     const bool unreadable = result.error == kUnreadable;
     if (present && result.error.empty()) {
@@ -2038,14 +2205,14 @@ ProfileLoad Profile::LoadOrRestore(const std::filesystem::path& path, int64_t no
         result.writable = false;
         return result;
     }
-    const auto backups = Backups(path);
+    const auto backups = Profile::Backups(path);
     // A first start.
     if (!present && backups.empty()) return result;
     // Gone, with copies left: a save cut short between its two renames.
     if (!present) result.error = "The profile file is missing";
     for (const auto& backup : backups) {
         std::string failure;
-        auto restored = Load(backup, failure);
+        auto restored = Profile::Load(backup, failure);
         if (!failure.empty()) continue;
         result.profile = std::move(restored);
         result.profile.syncReceipt.clear();
@@ -2068,8 +2235,19 @@ ProfileLoad Profile::LoadOrRestore(const std::filesystem::path& path, int64_t no
     }
     return result;
 }
-std::string Profile::Serialize() const
+ProfileLoad Profile::LoadOrRestore(const std::filesystem::path& path, int64_t now, std::chrono::milliseconds wait)
 {
+    auto result = LoadFinished(path, now, wait);
+    UseUnfinishedSave(path, now, result);
+    SaveCount(path, result.profile.saves, false);
+    // Another Summit may be writing one now (only later is it known whether
+    // this one gets the profile's lock).
+    RemoveUnfinishedProfiles(path, kUnfinishedSeconds);
+    return result;
+}
+std::string Profile::Serialize(uint64_t count) const
+{
+    if (!count) count = saves;
     std::string data;
     {
         // Open windows' tabs first, then closed tabs and windows, newest first.
@@ -2339,6 +2517,7 @@ std::string Profile::Serialize() const
     // Keep just one history row in the JSON tree at a time. The rest
     // of the object is already encoded, including its closing brace.
     data.pop_back();
+    if (count) data += R"(,"saves":)" + std::to_string(count);
     if (!syncReceipt.empty()) data += R"(,"syncReceipt":)" + json(syncReceipt).dump();
     data += R"(,"history":[)";
     for (const auto& page : history) {
@@ -2398,13 +2577,15 @@ bool Profile::Save(const std::filesystem::path& path, std::string& error, int64_
     std::string data;
     try {
         std::filesystem::create_directories(path.parent_path());
-        data = Serialize();
         // The file this one replaces stays as the newest copy (#93).
         if (!copies) {
-            WriteFileAtomically(path, data);
+            WriteFileAtomically(path, Serialize());
             return true;
         }
-        WriteFileAtomically(path, data, true);
+        const SavingLock lock(path, std::chrono::milliseconds(0));
+        const auto count = SaveCount(path, saves, true);
+        data = Serialize(count);
+        WriteFileAtomically(path, data, true, count);
     } catch (const std::exception& e) {
         error = e.what();
         return false;

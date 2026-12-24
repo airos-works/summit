@@ -144,7 +144,9 @@ int main(int argc,char** argv)
         CHECK(read.bookmarks.Count()==kept.bookmarks.Count() && read.bookmarks.Contains("https://kept.example/"));
         // All of it: saved again, only that entry is missing.
         CHECK(read.Save(dir/"again.json",error));auto expected=full;expected["history"].erase(0);
-        CHECK(json::parse(std::ifstream(dir/"again.json"))==expected);
+        // Each save has a number of its own (#908).
+        auto again=json::parse(std::ifstream(dir/"again.json"));CHECK(again.value("saves",0)>full.value("saves",0));
+        again.erase("saves");expected.erase("saves");CHECK(again==expected);
     };
     for (const auto& bad:{json::array({json::array({1,-1})}),json::array({json::array({1,4294967296ULL})}),json::array({json::array({1})}),json::array({json::array({"time",7})})})
         leftOut("visitTransitions",bad);

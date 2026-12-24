@@ -522,8 +522,12 @@ per-command choice and press again are not offered.
   (`src/ui/FileWork.h`); one that cannot be written whole leaves the file there was.
 - A save writes a new file (`profile.json.tmp-…`) and renames it. One that was cut
   off, because Summit was killed or the computer went off, leaves that file with
-  the whole profile in it: the next start removes it when it is older than five
-  minutes, and Clear History and Forget This Site remove it at once (#849). Form
+  the whole profile in it. Its name says which save it is (`saves` in
+  `profile.json` counts them), how long it is and its checksum: the next start uses
+  the newest one that is whole and has a higher count than the profile, not a later
+  time, when nobody else saves the profile (`profile.json.lock`) (#908). It removes
+  the others when they are older than five
+  minutes, and Clear History and Forget This Site remove them at once (#849). Form
   history and the other files the core writes this way are cleaned with their
   first write after a start.
 - History keeps no user name and password of an address: a page opened as

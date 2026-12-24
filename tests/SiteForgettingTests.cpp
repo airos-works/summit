@@ -76,7 +76,7 @@ int main()
         "webApps", "updates", "lockPrivateWindows", "lastClosedSessionID", "closePrivateWindows", "lockPrivateWindowsOnScreenSaver",
         "deviceAccess", "extensions", "fingerprintingBlendIn", "hardenedEverywhere", "hardenUnfamiliar", "httpsOnly", "preloadPages",
         "recordDownloadOrigin", "shiftContextMenu", "selectionSearchButton", "hideToolbarWhileScrolling", "popUps", "smallWindowsAbove", "vpnNetworkLock", "vpnTimeZoneLookup", "webrtcIPPolicy", "services", "webFonts",
-        "newTabContainer", "temporaryContainers" };
+        "newTabContainer", "temporaryContainers", "saves" };
     const auto directory = std::filesystem::temp_directory_path() / ("summit-forget-test-" + std::to_string(getpid()));
     std::filesystem::create_directories(directory);
     const auto path = directory / "profile.json";

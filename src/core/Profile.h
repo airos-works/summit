@@ -322,6 +322,9 @@ WindowSession ReopenedWindow(std::vector<PageRecord> tabs);
 
 // Flush an owner-only temporary file before replacing an existing file.
 void WriteProfileFile(const std::filesystem::path&, const std::string& bytes);
+// For the tests, which end a process there: called after each step of such a
+// write (not on Windows).
+extern void (*gWriteStepForTests)();
 // A write that was cut off (Summit was killed, the computer went off) leaves
 // its unfinished file beside path, with everything in it (#849). Removes those:
 // ordinary files of this user with exactly such a name, none that this process
@@ -832,7 +835,8 @@ struct Profile {
     // In-memory variants use the same validation and size limits as disk
     // profiles. Sync supplies a document containing only portable fields.
     static Profile FromJSON(const nlohmann::json& document, std::string& error);
-    std::string Serialize() const;
+    // count: which save it is, else `saves`.
+    std::string Serialize(uint64_t count = 0) const;
     static Profile Load(const std::filesystem::path& path, std::string& error);
     // Load(), and when the file is damaged, the newest of its copies that
     // can be read (Backups()), so that a power cut that zero-filled the
@@ -842,6 +846,8 @@ struct Profile {
     static bool CanRead(const std::filesystem::path& path);
     // A file that is there and cannot be read (another program holds it, #817)
     // is tried again for as long as `wait`.
+    // A whole save that was cut short before its rename, and is later than the
+    // file, is used and takes its place (#908).
     static ProfileLoad LoadOrRestore(const std::filesystem::path& path, int64_t now = std::time(nullptr),
         std::chrono::milliseconds wait = std::chrono::seconds(4));
     // Writes the profile (a new file, then renamed over the old one). The
@@ -860,6 +866,9 @@ struct Profile {
     // Entries that FromJSON() left out: too long, too many, or of no known
     // form. LoadOrRestore() then keeps the file as it was (#896).
     size_t leftOut = 0;
+    // Which save the file was read from; each one has a higher number (#908).
+    // 0: none, or an older Summit's.
+    uint64_t saves = 0;
     // Set when FromJSON() took a password out of an address: the next Save()
     // takes it out of the copies too, once (snapshots share it).
     std::shared_ptr<std::atomic<bool>> cleanCopies;

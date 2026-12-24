@@ -16,6 +16,7 @@
 #include "core/DownloadHistory.h"
 #include "core/FormHistory.h"
 #include "core/LoadError.h"
+#include "core/FileLock.h"
 #include "core/ProfileLock.h"
 #include "core/BrowserProfiles.h"
 #include "core/PageProtections.h"
@@ -30,7 +31,17 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <cerrno>
+#include <chrono>
+#include <csignal>
+#include <cstring>
 #include <sys/stat.h>
+#ifndef _WIN32
+#include <fcntl.h>
+#include <sys/resource.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#endif
 #include <thread>
 #include "TestPosix.h"
 
@@ -434,7 +445,7 @@ int main()
             CHECK(std::chrono::abs(std::filesystem::last_write_time(folder / "profile-backup-2023-11-12.json") - date) < std::chrono::seconds(2));
             CHECK(text("profile-backup-2023-11-11.json") == damaged);
             CHECK(text("profile.json").find("secret") == std::string::npos);
-            CHECK(std::distance(std::filesystem::directory_iterator(folder), {}) == 5);
+            CHECK(std::distance(std::filesystem::directory_iterator(folder), {}) == 6); // and profile.json.lock
             CHECK(!loaded.profile.cleanCopies->load());
             std::filesystem::remove_all(folder);
         }
@@ -483,6 +494,255 @@ int main()
             expected.erase("form-history.json.3zN28Y");
             CHECK(names() == expected);
             CHECK(visited.Save(file, wrong) && !names().contains("profile.json.tmp-New123"));
+            std::filesystem::remove_all(folder);
+        }
+        // A save that was cut short after its file was whole is used (#908).
+        {
+            const auto folder = std::filesystem::temp_directory_path() / ("summit-cut-short-" + std::to_string(getpid()));
+            const auto file = folder / "profile.json", previous = folder / "profile.json.1";
+            const auto home = [](const char* name) { return "https://" + std::string(name) + ".example/"; };
+            const auto with = [&](const char* name) {
+                Profile profile = visited;
+                profile.homeURL = home(name);
+                return profile;
+            };
+            const auto anew = [&](int saves = 2) {
+                std::filesystem::remove_all(folder);
+                std::filesystem::create_directories(folder);
+                for (int save = 1; save <= saves; ++save) CHECK(with(save == saves ? "saved" : "before").Save(file, wrong));
+            };
+            // The process's own count goes on from one case to the next.
+            const auto count = [&] { return Profile::Load(file, wrong).saves; };
+            const auto name = [](uint64_t save, const std::string& data, const char* end = "aB3dE9") {
+                uint64_t hash = 0xcbf29ce484222325;
+                for (const unsigned char c : data) hash = (hash ^ c) * 0x100000001b3;
+                char text[128];
+                std::snprintf(text, sizeof text, "profile.json.tmp-%llu-%zu-%016llx-%s", static_cast<unsigned long long>(save), data.size(),
+                    static_cast<unsigned long long>(hash), end);
+                return std::string(text);
+            };
+            const auto put = [&](const std::string& leftover, const std::string& data) {
+                std::ofstream(folder / leftover, std::ios::binary) << data;
+                std::filesystem::permissions(folder / leftover, std::filesystem::perms::owner_read | std::filesystem::perms::owner_write);
+            };
+            const auto leave = [&](uint64_t save, const char* page) {
+                const auto data = with(page).Serialize(save);
+                put(name(save, data), data);
+                return folder / name(save, data);
+            };
+            const auto homeOf = [&](const std::filesystem::path& path) { return Profile::Load(path, wrong).homeURL; };
+            const auto kept = [&] { // the saved one, as without a leftover
+                const auto load = Profile::LoadOrRestore(file);
+                return load.error.empty() && load.writable && load.profile.homeURL == home("saved") && homeOf(file) == home("saved")
+                    && homeOf(previous) == home("before");
+            };
+            // Later than the profile: used, in its place, and saving goes on.
+            anew();
+            auto saves = count();
+            CHECK(saves >= 2 && Profile::Load(previous, wrong).saves == saves - 1);
+            auto leftover = leave(saves + 1, "later");
+            std::filesystem::last_write_time(leftover, std::filesystem::file_time_type::clock::now() - std::chrono::hours(5));
+            auto load = Profile::LoadOrRestore(file);
+            CHECK(load.error.empty() && load.restoredFrom.empty() && load.damagedCopy.empty() && load.writable);
+            CHECK(load.profile.homeURL == home("later") && load.profile.saves == saves + 1 && load.profile.history.size() == visited.history.size());
+            CHECK(homeOf(file) == home("later") && homeOf(previous) == home("saved") && !std::filesystem::exists(leftover));
+            CHECK(Profile::DamagedCopies(file).empty());
+            CHECK(load.profile.Save(file, wrong) && count() == saves + 2);
+            // A profile put together anew counts on.
+            CHECK(with("anew").Save(file, wrong) && count() == saves + 3);
+            // An older one, however new its file is: also after a clearing.
+            for (const int behind : {0, 1}) {
+                anew();
+                leave(count() - behind, "older");
+                CHECK(kept());
+            }
+            anew();
+            leftover = leave(count() + 1, "older");
+            Profile::ScrubBackups(file, [](Profile& profile) { profile.ClearHistory(); });
+            CHECK(!std::filesystem::exists(leftover));
+            auto cleared = with("saved");
+            cleared.ClearHistory();
+            CHECK(cleared.Save(file, wrong));
+            leave(count() - 1, "older");
+            load = Profile::LoadOrRestore(file);
+            CHECK(load.profile.history.empty() && load.profile.homeURL == home("saved"));
+            // Not whole: cut, empty or zero-filled, changed, no profile, or of another count than its name says.
+            anew();
+            saves = count();
+            const auto whole = with("later").Serialize(saves + 1);
+            auto changed = whole;
+            changed[changed.find("later")] = 'L';
+            for (const auto& data : {whole.substr(0, whole.size() / 2), std::string(), std::string(whole.size(), '\0'), changed}) {
+                put(name(saves + 1, whole), data);
+                CHECK(kept());
+            }
+            std::filesystem::remove(folder / name(saves + 1, whole));
+            for (const auto& data : {std::string("notes"), std::string("{\"version\":1"), with("later").Serialize(saves + 2), with("later").Serialize()}) {
+                put(name(saves + 1, data), data);
+                CHECK(kept());
+                std::filesystem::remove(folder / name(saves + 1, data));
+            }
+            // A newer version's, and too large.
+            auto newer = nlohmann::json::parse(whole);
+            newer["version"] = 2;
+            put(name(saves + 1, newer.dump()), newer.dump());
+            CHECK(kept());
+            const std::string large = "profile.json.tmp-" + std::to_string(saves + 1) + "-67108865-0000000000000000-aB3dE9";
+            put(large, "{}");
+            std::filesystem::resize_file(folder / large, 67108865);
+            CHECK(kept());
+            // An older Summit's names, and a link.
+            anew();
+            saves = count();
+            put("profile.json.tmp-aB3dE9", whole);
+            put("profile.json.tmp-4242-998877", whole);
+            put("profile.json.3zN28Y", whole);
+            CHECK(kept());
+            const auto later = with("later").Serialize(saves + 1);
+            put("elsewhere.json", later);
+            std::error_code noLink;
+            std::filesystem::create_symlink(folder / "elsewhere.json", folder / name(saves + 1, later), noLink);
+            CHECK(kept());
+            // An older Summit has saved since: it writes no count.
+            anew();
+            saves = count();
+            leave(saves + 1, "older");
+            auto uncounted = nlohmann::json::parse(with("saved").Serialize());
+            CHECK(!uncounted.contains("saves"));
+            std::ofstream(file) << uncounted.dump();
+            CHECK(kept());
+            // Several: the newest that is whole.
+            anew();
+            saves = count();
+            leave(saves + 1, "older");
+            leave(saves + 3, "later");
+            leave(saves + 2, "older");
+            const auto cut = with("cut").Serialize(saves + 4);
+            put(name(saves + 4, cut), cut.substr(1));
+            load = Profile::LoadOrRestore(file);
+            CHECK(load.profile.homeURL == home("later") && load.profile.saves == saves + 3);
+            load = Profile::LoadOrRestore(file); // and again: none of the others
+            CHECK(load.profile.homeURL == home("later") && homeOf(previous) == home("saved"));
+            // Another Summit saves the profile now.
+            anew();
+            leftover = leave(count() + 1, "later");
+            {
+                const int other = file::Open(folder / "profile.json.lock");
+                CHECK(other >= 0 && !file::Lock(other, false));
+                const auto start = std::chrono::steady_clock::now();
+                CHECK(kept() && std::filesystem::exists(leftover));
+                CHECK(std::chrono::steady_clock::now() - start < std::chrono::seconds(5)); // it does not hang
+#ifndef _WIN32
+                CHECK(fcntl(other, F_GETFD) & FD_CLOEXEC); // no page process keeps the lock
+#endif
+                file::Close(other);
+            }
+            CHECK(Profile::LoadOrRestore(file).profile.homeURL == home("later"));
+#ifndef _WIN32
+            // A read-only folder, or no room: as without the lock and the leftover.
+            if (geteuid()) {
+                anew();
+                std::filesystem::remove(folder / "profile.json.lock");
+                leftover = leave(count() + 1, "later");
+                std::filesystem::permissions(folder, std::filesystem::perms::owner_read | std::filesystem::perms::owner_exec);
+                std::string failure;
+                CHECK(kept() && std::filesystem::exists(leftover) && !with("later").Save(file, failure) && failure == std::strerror(EACCES));
+                CHECK(kept() && !std::filesystem::exists(folder / "profile.json.lock"));
+                std::filesystem::permissions(folder, std::filesystem::perms::owner_all);
+                CHECK(Profile::LoadOrRestore(file).profile.homeURL == home("later") && with("later").Save(file, wrong));
+            }
+            {
+                anew();
+                const auto files = [&] { return std::distance(std::filesystem::directory_iterator(folder), {}); };
+                const auto before = files();
+                struct rlimit limit, small;
+                CHECK(!getrlimit(RLIMIT_FSIZE, &limit));
+                small = limit;
+                small.rlim_cur = 100;
+                const auto old = std::signal(SIGXFSZ, SIG_IGN);
+                CHECK(!setrlimit(RLIMIT_FSIZE, &small));
+                std::string failure;
+                const bool written = with("later").Save(file, failure);
+                CHECK(!setrlimit(RLIMIT_FSIZE, &limit));
+                std::signal(SIGXFSZ, old);
+                CHECK(!written && failure == std::strerror(EFBIG) && kept() && files() == before);
+                CHECK(with("later").Save(file, wrong) && homeOf(file) == home("later"));
+            }
+#endif
+            // The profile is gone (cut short between the two renames) or
+            // damaged: later than the copy, which stays.
+            for (const bool damaged : {false, true}) {
+                anew();
+                leave(count() + 1, "later");
+                if (damaged) std::ofstream(file, std::ios::binary) << std::string(4096, '\0');
+                else std::filesystem::remove(file);
+                load = Profile::LoadOrRestore(file);
+                CHECK(load.error.empty() && load.restoredFrom.empty() && load.writable && load.profile.homeURL == home("later"));
+                CHECK(homeOf(file) == home("later") && homeOf(previous) == home("before") && load.damagedCopy.empty() != damaged);
+            }
+#ifndef _WIN32
+            // Ended after each step of a save: the start has the new profile
+            // as soon as its file is whole, and the one before it until then.
+            {
+                static int left;
+                int step = 0;
+                for (bool ended = true; ended; ++step) {
+                    anew();
+                    const auto child = fork();
+                    CHECK(child >= 0);
+                    if (!child) {
+                        left = step;
+                        gWriteStepForTests = [] {
+                            if (!left--) _exit(7);
+                        };
+                        std::string failure;
+                        _exit(with("later").Save(file, failure) ? 0 : 1);
+                    }
+                    int status = 0;
+                    CHECK(waitpid(child, &status, 0) == child && WIFEXITED(status) && (WEXITSTATUS(status) == 7 || !WEXITSTATUS(status)));
+                    ended = WEXITSTATUS(status) == 7;
+                    const bool whole = step > 0;
+                    CHECK(step != 3 || !std::filesystem::exists(file)); // between the two renames
+                    for (int start = 0; start < 2; ++start) {
+                        load = Profile::LoadOrRestore(file);
+                        CHECK(load.error.empty() && load.writable && load.restoredFrom.empty() && load.damagedCopy.empty());
+                        CHECK(load.profile.homeURL == home(whole ? "later" : "saved") && homeOf(file) == load.profile.homeURL);
+                    }
+                    CHECK(homeOf(previous) == home(whole ? "saved" : "before"));
+                    CHECK(load.profile.Save(file, wrong) && homeOf(file) == load.profile.homeURL);
+                }
+                CHECK(step == 7);
+            }
+#endif
+            // A profile that was deleted does not come back.
+            anew();
+            saves = count();
+            std::filesystem::remove_all(folder);
+            std::filesystem::create_directories(folder);
+            leave(saves + 1, "older");
+            load = Profile::LoadOrRestore(file);
+            CHECK(load.error.empty() && load.profile.homeURL.empty() && load.profile.history.empty() && !std::filesystem::exists(file));
+            // A newer Summit's profile is left alone.
+            anew();
+            saves = count();
+            std::ofstream(file) << newer.dump();
+            leave(saves + 9, "older");
+            load = Profile::LoadOrRestore(file);
+            CHECK(!load.writable && !load.error.empty() && nlohmann::json::parse(std::ifstream(file)) == newer);
+            // Sync's receipt stays. Something in it is left out: a copy is kept, as of the profile.
+            anew();
+            saves = count();
+            auto odd = nlohmann::json::parse(with("later").Serialize(saves + 1));
+            odd["syncReceipt"] = std::string(32, 'a');
+            put(name(saves + 1, odd.dump()), odd.dump());
+            load = Profile::LoadOrRestore(file);
+            CHECK(load.profile.homeURL == home("later") && load.profile.syncReceipt == std::string(32, 'a'));
+            // ...and Sync is joined anew (#961).
+            odd["saves"] = saves + 2;
+            odd["history"].push_back({{"url", 5}});
+            put(name(saves + 2, odd.dump()), odd.dump());
+            load = Profile::LoadOrRestore(file);
+            CHECK(load.profile.homeURL == home("later") && load.profile.leftOut == 1 && load.profile.syncReceipt.empty() && Profile::DamagedCopies(file).size() == 1);
             std::filesystem::remove_all(folder);
         }
         // A tab whose address has a password is not listed for other devices.
