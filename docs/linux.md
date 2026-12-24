@@ -2613,6 +2613,9 @@ shown in the parent page's layer for the iframe. Since 22 December 2026:
 - **Going back** in a frame passes the original requester on to the frame's new
   process, as other loads do. Without it, the network process refuses a page on
   this computer or the local network.
+- **A frame's size** goes to the UI process before the frame's page is loaded in
+  another process. Without it that page was first laid out in the size of the
+  whole tab, and its scripts read that size.
 - **A page that another page's process sees** (a pop-up, for the page that
   opened it) is not kept in the back/forward cache: the other process would keep
   the old child frames in `length`.
