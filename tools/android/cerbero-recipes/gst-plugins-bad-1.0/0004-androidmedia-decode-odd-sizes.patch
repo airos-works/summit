@@ -1,0 +1,46 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Summit <summit@localhost>
+Date: Thu, 24 Dec 2026 00:00:00 +0000
+Subject: [PATCH] androidmedia: decode pictures of odd sizes
+
+MediaCodec's decoders are configured with even sizes only: they refuse
+others with BAD_VALUE, and the pipeline ends. A VP8, VP9 or AV1 stream can
+have any size, and a call changes its size as it goes on. Give the decoder
+the size rounded up to even numbers, and the pictures the stream's own.
+---
+--- a/sys/androidmedia/gstamcvideodec.c
++++ b/sys/androidmedia/gstamcvideodec.c
+@@ -788,6 +788,15 @@
+     height = crop_bottom + 1 - crop_top;
+   }
+ 
++  /* The size given to a decoder is rounded up in set_format. Without a crop
++   * rectangle it comes back as it was given. */
++  if (self->input_state) {
++    if (width == GST_ROUND_UP_2 (self->input_state->info.width))
++      width = self->input_state->info.width;
++    if (height == GST_ROUND_UP_2 (self->input_state->info.height))
++      height = self->input_state->info.height;
++  }
++
+   if (width == 0 || height == 0) {
+     GST_ERROR_OBJECT (self, "Height or width not set");
+     return FALSE;
+@@ -1894,9 +1903,15 @@
+     return FALSE;
+   }
+ 
++  /* MediaCodec's decoders take even sizes only and refuse others with
++   * BAD_VALUE, but a VP8, VP9 or AV1 stream can have any size. The decoder
++   * takes the size of the pictures from the stream itself. */
++  if ((state->info.width | state->info.height) & 1)
++    GST_DEBUG_OBJECT (self, "Even decoder size for pictures of %dx%d",
++        state->info.width, state->info.height);
+   format =
+-      gst_amc_format_new_video (mime, state->info.width, state->info.height,
+-      &err);
++      gst_amc_format_new_video (mime, GST_ROUND_UP_2 (state->info.width),
++      GST_ROUND_UP_2 (state->info.height), &err);
+   if (!format) {
+     GST_ERROR_OBJECT (self, "Failed to create video format");
+     GST_ELEMENT_ERROR_FROM_ERROR (self, err);

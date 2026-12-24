@@ -25,8 +25,8 @@ MODULES = {"libWPEInjectedBundle.so", "libgioopenssl.so", "libgstcoreelements.so
            "libgstplayback.so", "libgstandroidmedia.so"}
 
 # A text only Summit's last patch of the plugin has (cerbero-recipes/
-# gst-plugins-bad-1.0). The engine must not ship with an older one (#811).
-PATCHED_PLUGIN = ("libgstandroidmedia.so", b"Failed to dequeue output buffer: %d")
+# gst-plugins-bad-1.0). The engine must not ship with an older one (#811, #836).
+PATCHED_PLUGIN = ("libgstandroidmedia.so", b"Even decoder size for pictures of %dx%d")
 
 
 def check_manifest(apk, play_bundle=None):

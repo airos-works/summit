@@ -75,12 +75,12 @@ summit_cerbero build "${build_options[@]}" -j "$SUMMIT_ANDROID_JOBS" \
 
 cp "$config" "$stamp"
 
-# The engine uses MediaCodec's encoders, which need Summit's last patch of this
+# The engine uses MediaCodec's codecs, which need Summit's last patch of this
 # plugin (recipes/gst-plugins-bad-1.0). Cerbero rebuilds a recipe when one of
 # its patches changes; make sure that it did. check-hardening.py looks for the
 # same text in the finished packages.
 plugin="$SUMMIT_DIST/lib/gstreamer-1.0/libgstandroidmedia.so"
-if ! grep -qaF "Failed to dequeue output buffer: %d" "$plugin"; then
+if ! grep -qaF "Even decoder size for pictures of %dx%d" "$plugin"; then
     echo "$plugin was built without Summit's patches (#811)" >&2
     exit 1
 fi
