@@ -6623,6 +6623,13 @@ void Browser::showLoadError(Tab& tab, const char* uri, GError* error, bool scrip
         return;
     }
     std::string html = ErrorPageHtml(text.title, text.explanation);
+    loadErrorPage(tab, html, uri);
+}
+
+void Browser::loadErrorPage(Tab& tab, const std::string& html, const char* uri)
+{
+    if (!tab.fView)
+        return;
     tab.fErrorPageComes = uri ? uri : "";
     webkit_web_view_load_alternate_html(tab.fView, html.c_str(), uri, uri);
 }
@@ -6963,9 +6970,7 @@ void Browser::certificateFailed(Tab& tab, const char* uri, GTlsCertificate* cert
             ? "The website's certificate has been revoked."
             : "The issuer is no longer trusted for this certificate.";
         auto html = ErrorPageHtml("Summit stopped the connection", reason);
-        if (tab.fView)
-            tab.fErrorPageComes = uri ? uri : "";
-            webkit_web_view_load_alternate_html(tab.fView, html.c_str(), uri, uri);
+        loadErrorPage(tab, html, uri);
         return;
     }
     const std::string sha256 = certificate ? CertificateSha256(certificate) : std::string();
@@ -6987,9 +6992,7 @@ void Browser::certificateFailed(Tab& tab, const char* uri, GTlsCertificate* cert
     auto text = summit::DescribeLoadFailure(summit::LoadFailure::Secure, url, "");
     if (!certificate || host.empty() || sha256.empty()) {
         std::string html = ErrorPageHtml(text.title, text.explanation);
-        if (tab.fView)
-            tab.fErrorPageComes = uri ? uri : "";
-            webkit_web_view_load_alternate_html(tab.fView, html.c_str(), uri, uri);
+        loadErrorPage(tab, html, uri);
         return;
     }
     // As air/OS's certificate alert (BrowserWindow.cpp): a host the person
@@ -7113,7 +7116,6 @@ void Browser::handlePermission(Tab& tab, WebKitPermissionRequest* request)
         webkit_permission_request_deny(request);
         return;
     }
-    auto* view = tab.fView;
     std::vector<std::string> permissions;
     auto* network = static_cast<const char*>(g_object_get_data(G_OBJECT(request), "summit-network-permission"));
     auto* networkOrigin = static_cast<const char*>(g_object_get_data(G_OBJECT(request), "summit-network-origin"));
@@ -8023,7 +8025,6 @@ void Browser::configurePage(Tab& tab)
             // asks before it goes to a site on the list.
             if (target && (!frame || webkit_frame_info_is_main_frame(frame)) && strcmp(target, "about:blank")
                 && !g_str_has_prefix(target, "about:blank#")) {
-                auto& browser = Browser::shared();
                 if (tab->fOtr && !summit::requestotr::OnSite(target, tab->fOtr->site)) {
                     webkit_policy_decision_ignore(decision);
                     std::string leaving = target;

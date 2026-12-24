@@ -2242,6 +2242,8 @@ private:
     bool waitsForScript(const Tab&) const;
     void proxyScriptAnswered();
     void retryOwnRequests();
+    // Summit's page about a load that failed, in place of the page at uri.
+    void loadErrorPage(Tab&, const std::string& html, const char* uri);
     // A page's certificate failed verification: the warning, or the
     // certificate trusted already given to the engine and the page loaded again.
     void certificateFailed(Tab&, const char* uri, GTlsCertificate*, GTlsCertificateFlags);

@@ -10,6 +10,8 @@ project(SummitLinux VERSION 0.1.0 LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS ON)
+# A line that only looks as if it belonged to the "if" above it.
+add_compile_options(-Werror=misleading-indentation)
 get_filename_component(SUMMIT_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/.." ABSOLUTE)
 
 option(SUMMIT_GNOME "Build the GNOME interface (GTK 4, libadwaita)" ON)
