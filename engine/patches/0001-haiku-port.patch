@@ -199983,10 +199983,26 @@ index c31803950d4d66cc02796e2cd192d50bb31994e5..640849f11ec62305d51527982cce3b9f
  RefPtr<WebKit::WebExtension> webkitWebExtensionToImpl(WebKitWebExtension*);
  
 diff --git a/Source/WebKit/UIProcess/API/glib/WebKitWebView.cpp b/Source/WebKit/UIProcess/API/glib/WebKitWebView.cpp
-index 50cd6b7c4d09a91e325928b320296d9bc1f4fb1d..5e1a76dea735e6c6bb1855fd2b37cef87aed4bdd 100644
+index 50cd6b7c4d09a91e325928b320296d9bc1f4fb1d..603bf259be15f4992e41bfee4f3b619f3bdd6dbf 100644
 --- a/Source/WebKit/UIProcess/API/glib/WebKitWebView.cpp
 +++ b/Source/WebKit/UIProcess/API/glib/WebKitWebView.cpp
-@@ -71,9 +71,28 @@
+@@ -27,6 +27,7 @@
+ #include "APINavigation.h"
+ #include "APIPageConfiguration.h"
+ #include "APISerializedScriptValue.h"
++#include "DrawingAreaProxy.h"
+ #include "FrameInfoData.h"
+ #include "ImageOptions.h"
+ #include "JavaScriptEvaluationResult.h"
+@@ -34,6 +35,7 @@
+ #include "PageLoadState.h"
+ #include "PlatformXRSystem.h"
+ #include "ProcessTerminationReason.h"
++#include "PageScaleFactor.h"
+ #include "ProvisionalPageProxy.h"
+ #include "RunJavaScriptParameters.h"
+ #include "SystemSettingsManagerProxy.h"
+@@ -71,9 +73,28 @@
  #include "WebKitWebResourcePrivate.h"
  #include "WebKitWebViewInternal.h"
  #include "WebKitWebViewPrivate.h"
@@ -200015,12 +200031,13 @@ index 50cd6b7c4d09a91e325928b320296d9bc1f4fb1d..5e1a76dea735e6c6bb1855fd2b37cef8
  #include "WebKitWindowPropertiesPrivate.h"
  #include "WebPageMessages.h"
  #include <JavaScriptCore/APICast.h>
-@@ -82,12 +101,14 @@
+@@ -82,12 +103,15 @@
  #include <WebCore/FloatSize.h>
  #include <WebCore/JSDOMExceptionHandling.h>
  #include <WebCore/RunJavaScriptParameters.h>
 +#include <WebCore/ShareData.h>
  #include <WebCore/SharedBuffer.h>
++#include <WebCore/TouchAction.h>
  #include <WebCore/URLSoup.h>
  #include <glib-object.h>
  #include <glib/gi18n-lib.h>
@@ -200030,7 +200047,7 @@ index 50cd6b7c4d09a91e325928b320296d9bc1f4fb1d..5e1a76dea735e6c6bb1855fd2b37cef8
  #include <wtf/SetForScope.h>
  #include <wtf/StdLibExtras.h>
  #include <wtf/TZoneMallocInlines.h>
-@@ -140,9 +161,13 @@
+@@ -140,9 +164,13 @@
  #include "WebKitJavascriptResultPrivate.h"
  #endif
  
@@ -200045,7 +200062,7 @@ index 50cd6b7c4d09a91e325928b320296d9bc1f4fb1d..5e1a76dea735e6c6bb1855fd2b37cef8
  
  using namespace WebKit;
  using namespace WebCore;
-@@ -273,7 +298,7 @@ enum {
+@@ -273,7 +301,7 @@ enum {
      PROP_PAGE_ICONS,
  #endif
  
@@ -200054,7 +200071,7 @@ index 50cd6b7c4d09a91e325928b320296d9bc1f4fb1d..5e1a76dea735e6c6bb1855fd2b37cef8
      PROP_WEB_EXTENSION_CONTEXT,
  #endif
  
-@@ -467,7 +492,7 @@ struct _WebKitWebViewPrivate {
+@@ -467,7 +495,7 @@ struct _WebKitWebViewPrivate {
  #if ENABLE(WEBXR) && USE(OPENXR)
      bool isImmersiveModeEnabled;
  #endif
@@ -200063,7 +200080,7 @@ index 50cd6b7c4d09a91e325928b320296d9bc1f4fb1d..5e1a76dea735e6c6bb1855fd2b37cef8
      GWeakPtr<WebKitWebExtensionContext> webExtensionContext;
  #endif
  };
-@@ -744,7 +769,7 @@ static WebKitFaviconDatabase* webkitWebViewGetFaviconDatabase(WebKitWebView* web
+@@ -744,7 +772,7 @@ static WebKitFaviconDatabase* webkitWebViewGetFaviconDatabase(WebKitWebView* web
  }
  #endif // PLATFORM(GTK) || ENABLE(2021_GLIB_API)
  
@@ -200072,7 +200089,7 @@ index 50cd6b7c4d09a91e325928b320296d9bc1f4fb1d..5e1a76dea735e6c6bb1855fd2b37cef8
  WebKitWebExtensionContext* webkitWebViewGetWebExtensionContext(WebKitWebView *webView)
  {
      return webView->priv->webExtensionContext.get();
-@@ -847,6 +872,41 @@ static bool webkitWebViewIsConstructed(WebKitWebView* webView)
+@@ -847,6 +875,41 @@ static bool webkitWebViewIsConstructed(WebKitWebView* webView)
      return !!webView->priv->loadObserver;
  }
  
@@ -200114,7 +200131,7 @@ index 50cd6b7c4d09a91e325928b320296d9bc1f4fb1d..5e1a76dea735e6c6bb1855fd2b37cef8
  static void webkitWebViewUpdateSettings(WebKitWebView* webView)
  {
      // The "settings" property is set on construction, and in that
-@@ -857,6 +917,10 @@ static void webkitWebViewUpdateSettings(WebKitWebView* webView)
+@@ -857,6 +920,10 @@ static void webkitWebViewUpdateSettings(WebKitWebView* webView)
  
      Ref page = getPage(webView);
      WebKitSettings* settings = webView->priv->settings.get();
@@ -200125,7 +200142,7 @@ index 50cd6b7c4d09a91e325928b320296d9bc1f4fb1d..5e1a76dea735e6c6bb1855fd2b37cef8
      page->setPreferences(*webkitSettingsGetPreferences(settings));
      page->setCanRunModal(webkit_settings_get_allow_modal_dialogs(settings));
      page->setCustomUserAgent(String::fromUTF8(webkit_settings_get_user_agent(settings)));
-@@ -907,6 +971,11 @@ static Ref<API::PageConfiguration> webkitWebViewCreatePageConfiguration(WebKitWe
+@@ -907,6 +974,11 @@ static Ref<API::PageConfiguration> webkitWebViewCreatePageConfiguration(WebKitWe
      auto pageConfiguration = API::PageConfiguration::create();
      pageConfiguration->setProcessPool(&webkitWebContextGetProcessPool(priv->context.get()));
      pageConfiguration->setPreferences(webkitSettingsGetPreferences(priv->settings.get()));
@@ -200137,7 +200154,7 @@ index 50cd6b7c4d09a91e325928b320296d9bc1f4fb1d..5e1a76dea735e6c6bb1855fd2b37cef8
      pageConfiguration->preferences().setAllowTestOnlyIPC(pageConfiguration->allowTestOnlyIPC());
      pageConfiguration->preferences().setUsesSingleWebProcess(pageConfiguration->processPool().usesSingleWebProcess());
      pageConfiguration->setRelatedPage(priv->relatedView ? &webkitWebViewGetPage(priv->relatedView) : nullptr);
-@@ -924,7 +993,7 @@ static Ref<API::PageConfiguration> webkitWebViewCreatePageConfiguration(WebKitWe
+@@ -924,7 +996,7 @@ static Ref<API::PageConfiguration> webkitWebViewCreatePageConfiguration(WebKitWe
          break;
      }
  
@@ -200146,7 +200163,7 @@ index 50cd6b7c4d09a91e325928b320296d9bc1f4fb1d..5e1a76dea735e6c6bb1855fd2b37cef8
      if (WebKitWebExtensionContext *ctx = webkitWebViewGetWebExtensionContext(webView); priv->webExtensionMode != WEBKIT_WEB_EXTENSION_MODE_NONE && ctx) {
          RefPtr<WebExtensionContext> context = webkitWebExtensionContextToImpl(ctx);
          pageConfiguration->setCrossOriginAccessControlCheckEnabled(false);
-@@ -950,6 +1019,20 @@ static Ref<API::PageConfiguration> webkitWebViewCreatePageConfiguration(WebKitWe
+@@ -950,6 +1022,20 @@ static Ref<API::PageConfiguration> webkitWebViewCreatePageConfiguration(WebKitWe
  
      pageConfiguration->setDefaultWebsitePolicies(webkitWebsitePoliciesGetWebsitePolicies(priv->websitePolicies.get()));
  
@@ -200167,7 +200184,7 @@ index 50cd6b7c4d09a91e325928b320296d9bc1f4fb1d..5e1a76dea735e6c6bb1855fd2b37cef8
      return pageConfiguration;
  }
  
-@@ -965,6 +1048,14 @@ static void webkitWebViewCreatePage(WebKitWebView* webView, Ref<API::PageConfigu
+@@ -965,6 +1051,14 @@ static void webkitWebViewCreatePage(WebKitWebView* webView, Ref<API::PageConfigu
          webView->priv->view = WKWPE::ViewPlatform::create(webkit_web_view_get_display(webView), configuration.get());
          if (auto* wpeView = webView->priv->view->wpeView())
              g_signal_connect_object(wpeView, "closed", G_CALLBACK(webkitWebViewClosePage), webView, G_CONNECT_SWAPPED);
@@ -200182,7 +200199,7 @@ index 50cd6b7c4d09a91e325928b320296d9bc1f4fb1d..5e1a76dea735e6c6bb1855fd2b37cef8
          return;
  #if USE(LIBWPE)
      }
-@@ -1061,7 +1152,7 @@ static void webkitWebViewConstructed(GObject* object)
+@@ -1061,7 +1155,7 @@ static void webkitWebViewConstructed(GObject* object)
      }
  #endif
  
@@ -200191,7 +200208,7 @@ index 50cd6b7c4d09a91e325928b320296d9bc1f4fb1d..5e1a76dea735e6c6bb1855fd2b37cef8
      if (!priv->websitePolicies && priv->webExtensionMode != WEBKIT_WEB_EXTENSION_MODE_NONE)
          priv->websitePolicies = adoptGRef(webkit_website_policies_new_with_policies("autoplay", WEBKIT_AUTOPLAY_ALLOW, nullptr));
  #endif
-@@ -1070,6 +1161,10 @@ static void webkitWebViewConstructed(GObject* object)
+@@ -1070,6 +1164,10 @@ static void webkitWebViewConstructed(GObject* object)
  
      Ref configuration = priv->relatedView && priv->relatedView->priv->configurationForNextRelatedView ? priv->relatedView->priv->configurationForNextRelatedView.releaseNonNull() : webkitWebViewCreatePageConfiguration(webView);
      webkitWebViewCreatePage(webView, WTF::move(configuration));
@@ -200202,7 +200219,7 @@ index 50cd6b7c4d09a91e325928b320296d9bc1f4fb1d..5e1a76dea735e6c6bb1855fd2b37cef8
      webkitWebContextWebViewCreated(priv->context.get(), webView);
  
      priv->loadObserver = PageLoadStateObserver::create(webView);
-@@ -1205,7 +1300,7 @@ static void webkitWebViewSetProperty(GObject* object, guint propId, const GValue
+@@ -1205,7 +1303,7 @@ static void webkitWebViewSetProperty(GObject* object, guint propId, const GValue
      case PROP_DEFAULT_CONTENT_SECURITY_POLICY:
          webView->priv->defaultContentSecurityPolicy = UTF8CString::unsafeFromUTF8(g_value_get_string(value));
          break;
@@ -200211,7 +200228,7 @@ index 50cd6b7c4d09a91e325928b320296d9bc1f4fb1d..5e1a76dea735e6c6bb1855fd2b37cef8
      case PROP_WEB_EXTENSION_CONTEXT:
          webView->priv->webExtensionContext.reset(static_cast<WebKitWebExtensionContext*>(g_value_get_object(value)));
          break;
-@@ -1340,7 +1435,7 @@ static void webkitWebViewGetProperty(GObject* object, guint propId, GValue* valu
+@@ -1340,7 +1438,7 @@ static void webkitWebViewGetProperty(GObject* object, guint propId, GValue* valu
          g_value_set_boxed(value, webkit_web_view_get_page_icons(webView));
          break;
  #endif
@@ -200220,7 +200237,7 @@ index 50cd6b7c4d09a91e325928b320296d9bc1f4fb1d..5e1a76dea735e6c6bb1855fd2b37cef8
      case PROP_WEB_EXTENSION_CONTEXT:
          g_value_set_object(value, webkitWebViewGetWebExtensionContext(webView));
          break;
-@@ -1962,7 +2057,7 @@ static void webkit_web_view_class_init(WebKitWebViewClass* webViewClass)
+@@ -1962,7 +2060,7 @@ static void webkit_web_view_class_init(WebKitWebViewClass* webViewClass)
          FALSE,
          WEBKIT_PARAM_READABLE);
  
@@ -200229,7 +200246,7 @@ index 50cd6b7c4d09a91e325928b320296d9bc1f4fb1d..5e1a76dea735e6c6bb1855fd2b37cef8
      /**
       * WebKitWebView:web-extension-context:
       *
-@@ -2808,8 +2903,64 @@ void webkitWebViewWillStartLoad(WebKitWebView* webView)
+@@ -2808,8 +2906,64 @@ void webkitWebViewWillStartLoad(WebKitWebView* webView)
          error.get());
  }
  
@@ -200294,7 +200311,7 @@ index 50cd6b7c4d09a91e325928b320296d9bc1f4fb1d..5e1a76dea735e6c6bb1855fd2b37cef8
      WebKitWebViewPrivate* priv = webView->priv;
      switch (loadEvent) {
      case WEBKIT_LOAD_STARTED:
-@@ -3003,49 +3154,67 @@ void webkitWebViewClosePage(WebKitWebView* webView)
+@@ -3003,49 +3157,67 @@ void webkitWebViewClosePage(WebKitWebView* webView)
      g_signal_emit(webView, signals[CLOSE], 0, NULL);
  }
  
@@ -200366,7 +200383,7 @@ index 50cd6b7c4d09a91e325928b320296d9bc1f4fb1d..5e1a76dea735e6c6bb1855fd2b37cef8
      gboolean returnValue;
      g_signal_emit(webView, signals[SCRIPT_DIALOG], 0, webView->priv->currentScriptDialog, &returnValue);
      webkit_script_dialog_unref(webView->priv->currentScriptDialog);
-@@ -3243,6 +3412,12 @@ void webkitWebViewPopulateContextMenu(WebKitWebView* webView, const Vector<WebCo
+@@ -3243,6 +3415,12 @@ void webkitWebViewPopulateContextMenu(WebKitWebView* webView, const Vector<WebCo
          webkit_context_menu_set_user_data(WEBKIT_CONTEXT_MENU(contextMenu.get()), userData);
      if (auto* contextMenuProxy = getPage(webView).activeContextMenu())
          webkitContextMenuSetPosition(contextMenu.get(), contextMenuProxy->menuLocation());
@@ -200379,7 +200396,7 @@ index 50cd6b7c4d09a91e325928b320296d9bc1f4fb1d..5e1a76dea735e6c6bb1855fd2b37cef8
  
      GRefPtr<WebKitHitTestResult> hitTestResult = adoptGRef(webkitHitTestResultCreate(hitTestResultData));
      gboolean returnValue;
-@@ -3785,6 +3960,192 @@ void webkit_web_view_load_request(WebKitWebView* webView, WebKitURIRequest* requ
+@@ -3785,6 +3963,225 @@ void webkit_web_view_load_request(WebKitWebView* webView, WebKitURIRequest* requ
      getPage(webView).loadRequest(WTF::move(resourceRequest));
  }
  
@@ -200412,9 +200429,10 @@ index 50cd6b7c4d09a91e325928b320296d9bc1f4fb1d..5e1a76dea735e6c6bb1855fd2b37cef8
 +}
 +#endif
 +
-+#if OS(ANDROID) && USE(SUMMIT)
-+// Pinch zoom on Android (wpeview's PageSurfaceView): the page's scale (not a
-+// zoom that lays the page out again), about a point of the view.
++#if USE(SUMMIT) && PLATFORM(WPE)
++// Pinch zoom (wpeview's PageSurfaceView on Android, PagePinch on Linux): the
++// page's scale (not a zoom that lays the page out again), about a point of the
++// view.
 +extern "C" WEBKIT_API double webkit_summit_web_view_get_page_scale(WebKitWebView*);
 +extern "C" WEBKIT_API double webkit_summit_web_view_get_minimum_page_scale(WebKitWebView*);
 +extern "C" WEBKIT_API void webkit_summit_web_view_scale_page(WebKitWebView*, double scale, int centerX, int centerY);
@@ -200444,6 +200462,38 @@ index 50cd6b7c4d09a91e325928b320296d9bc1f4fb1d..5e1a76dea735e6c6bb1855fd2b37cef8
 +    getPage(webView).scalePageInViewCoordinates(scale, WebCore::IntPoint(centerX, centerY));
 +}
 +
++// The steps of a pinch: the page's point under the fingers when they started
++// (startX, startY, in the view) is shown where they are now, at this scale. The
++// page is only laid out at the scale when the pinch is finished.
++extern "C" WEBKIT_API void webkit_summit_web_view_pinch(WebKitWebView*, double scale, double startX, double startY, double x, double y, gboolean finished);
++
++void webkit_summit_web_view_pinch(WebKitWebView* webView, double scale, double startX, double startY, double x, double y, gboolean finished)
++{
++    g_return_if_fail(WEBKIT_IS_WEB_VIEW(webView));
++    RefPtr drawingArea = getPage(webView).drawingArea();
++    if (!drawingArea || !WebKit::isValidScaleFactor(scale))
++        return;
++    WebCore::FloatPoint start(startX, startY);
++    WebCore::FloatPoint current(x, y);
++    if (finished)
++        drawingArea->commitPinchZoom(scale, start, current);
++    else
++        drawingArea->adjustPinchZoom(scale, start, current);
++}
++
++#if ENABLE(COORDINATED_TOUCH_EVENTS)
++// Whether the page's touch-action lets the touches of now zoom it.
++extern "C" WEBKIT_API gboolean webkit_summit_web_view_touches_may_pinch(WebKitWebView*);
++
++gboolean webkit_summit_web_view_touches_may_pinch(WebKitWebView* webView)
++{
++    g_return_val_if_fail(WEBKIT_IS_WEB_VIEW(webView), FALSE);
++    return WebCore::touchActionsAllowPinchZoom(getPage(webView).touchActionsForCurrentTouches());
++}
++#endif
++#endif
++
++#if OS(ANDROID) && USE(SUMMIT)
 +// tabs.setZoom on Android (summit#399): the page's zoom, which lays the page
 +// out again and which extensions' tabs.getZoom reads (pageZoomFactor). The
 +// view's zoom level stays the text zoom that wpeview sets from Android's font
@@ -200572,7 +200622,7 @@ index 50cd6b7c4d09a91e325928b320296d9bc1f4fb1d..5e1a76dea735e6c6bb1855fd2b37cef8
  /**
   * webkit_web_view_get_page_id:
   * @web_view: a #WebKitWebView
-@@ -6327,3 +6688,233 @@ void webkitWebViewLoadServiceWorker(WebKitWebView* webView, const URL& url, bool
+@@ -6327,3 +6724,233 @@ void webkitWebViewLoadServiceWorker(WebKitWebView* webView, const URL& url, bool
          completionHandler(success);
      });
  }
@@ -212172,6 +212222,44 @@ index e82b748de9d8e3a441747208e53cc308c1053171..57f0da399fe94ef4216979bebbc4cac6
      // Use in termination reports, since `terminate()` clears `processID()`.
      ProcessID lastProcessID() const { return processID() ?: m_terminatedProcessID; }
  
+diff --git a/Source/WebKit/UIProcess/CoordinatedGraphics/DrawingAreaProxyCoordinatedGraphics.cpp b/Source/WebKit/UIProcess/CoordinatedGraphics/DrawingAreaProxyCoordinatedGraphics.cpp
+index 8c77062e4d6fb12889d260f27493572e814b3ea3..a83cc65e240ae824e93363f712e9be11d3adaf41 100644
+--- a/Source/WebKit/UIProcess/CoordinatedGraphics/DrawingAreaProxyCoordinatedGraphics.cpp
++++ b/Source/WebKit/UIProcess/CoordinatedGraphics/DrawingAreaProxyCoordinatedGraphics.cpp
+@@ -201,6 +201,18 @@ void DrawingAreaProxyCoordinatedGraphics::commitTransientZoom(double scale, Floa
+ }
+ #endif
+ 
++#if USE(SUMMIT) && PLATFORM(WPE)
++void DrawingAreaProxyCoordinatedGraphics::adjustPinchZoom(double scale, FloatPoint start, FloatPoint current)
++{
++    send(Messages::DrawingArea::AdjustPinchZoom(scale, start, current));
++}
++
++void DrawingAreaProxyCoordinatedGraphics::commitPinchZoom(double scale, FloatPoint start, FloatPoint current)
++{
++    send(Messages::DrawingArea::CommitPinchZoom(scale, start, current));
++}
++#endif
++
+ void DrawingAreaProxyCoordinatedGraphics::enterAcceleratedCompositingMode(uint64_t, const LayerTreeContext& layerTreeContext)
+ {
+     enterAcceleratedCompositingMode(layerTreeContext);
+diff --git a/Source/WebKit/UIProcess/CoordinatedGraphics/DrawingAreaProxyCoordinatedGraphics.h b/Source/WebKit/UIProcess/CoordinatedGraphics/DrawingAreaProxyCoordinatedGraphics.h
+index 14bae05771320a8568cea163168ede6d050b0679..d675311004a0559ec696b79095ff3aa686e0bf8d 100644
+--- a/Source/WebKit/UIProcess/CoordinatedGraphics/DrawingAreaProxyCoordinatedGraphics.h
++++ b/Source/WebKit/UIProcess/CoordinatedGraphics/DrawingAreaProxyCoordinatedGraphics.h
+@@ -79,6 +79,10 @@ private:
+     void adjustTransientZoom(double scale, WebCore::FloatPoint originInLayerForPageScale, WebCore::FloatPoint originInVisibleRect) override;
+     void commitTransientZoom(double scale, WebCore::FloatPoint originInLayerForPageScale, std::optional<WebCore::FloatPoint> targetScrollPosition) override;
+ #endif
++#if USE(SUMMIT) && PLATFORM(WPE)
++    void adjustPinchZoom(double scale, WebCore::FloatPoint start, WebCore::FloatPoint current) override;
++    void commitPinchZoom(double scale, WebCore::FloatPoint start, WebCore::FloatPoint current) override;
++#endif
+ 
+     // IPC message handlers
+     void enterAcceleratedCompositingMode(uint64_t backingStoreStateID, const LayerTreeContext&) override;
 diff --git a/Source/WebKit/UIProcess/DisplayLink.cpp b/Source/WebKit/UIProcess/DisplayLink.cpp
 index a757f16e75a3d8d66ba317f05e0e36d9825d45e0..247561d0c75dc157fcd044fa452d30e6490c910d 100644
 --- a/Source/WebKit/UIProcess/DisplayLink.cpp
@@ -212339,7 +212427,7 @@ index 6defa226f595778b02d7201baef12a42014e37f4..583d85397c338f18913d64ba51030bc3
 +
  } // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/DrawingAreaProxy.h b/Source/WebKit/UIProcess/DrawingAreaProxy.h
-index ae5a4c66b44048fd8ff7df2cac697684d2bee9e1..99d91d5c0d906113ef61801c65c8f4d259d32822 100644
+index ae5a4c66b44048fd8ff7df2cac697684d2bee9e1..59b7a97d22f4472d256b2f6319a123951e716ec3 100644
 --- a/Source/WebKit/UIProcess/DrawingAreaProxy.h
 +++ b/Source/WebKit/UIProcess/DrawingAreaProxy.h
 @@ -51,6 +51,7 @@ class MachSendRight;
@@ -212350,7 +212438,18 @@ index ae5a4c66b44048fd8ff7df2cac697684d2bee9e1..99d91d5c0d906113ef61801c65c8f4d2
  enum class DelegatedScrollingMode : uint8_t;
  using FramesPerSecond = unsigned;
  using PlatformDisplayID = uint32_t;
-@@ -184,6 +185,12 @@ private:
+@@ -107,6 +108,10 @@ public:
+     // need it stated outright, because there `originInLayerForPageScale` is not a translation they can consume
+     // (see RemoteLayerTreeDrawingAreaProxyMac::commitTransientZoom()).
+     virtual void commitTransientZoom(double, WebCore::FloatPoint /* originInLayerForPageScale */, std::optional<WebCore::FloatPoint> /* targetScrollPosition */) { }
++#if USE(SUMMIT) && PLATFORM(WPE)
++    virtual void adjustPinchZoom(double, WebCore::FloatPoint, WebCore::FloatPoint) { }
++    virtual void commitPinchZoom(double, WebCore::FloatPoint, WebCore::FloatPoint) { }
++#endif
+     virtual std::optional<double> committedTransientZoomScale() const { return std::nullopt; }
+     virtual void pageScaleWillChangeOutsideOfZoomGesture() { }
+ 
+@@ -184,6 +189,12 @@ private:
      virtual void updateAcceleratedCompositingMode(uint64_t /* backingStoreStateID */, const LayerTreeContext&) { }
  #endif
  
@@ -340537,7 +340636,7 @@ index fff337cb2657c87acbfa68cbe921ad339d221124..bb8d2ad81ac3934c6da17c1d8ab19fd5
  #include "UpdateInfo.h"
  #include "WebDisplayRefreshMonitor.h"
 diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/DrawingAreaCoordinatedGraphicsGLib.cpp b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/DrawingAreaCoordinatedGraphicsGLib.cpp
-index b75d89c5cf3d27f1e34ae716c98e513317d8757d..34761249794e0629c8bb0f7579f1a60211e2b6b9 100644
+index b75d89c5cf3d27f1e34ae716c98e513317d8757d..e6514683be9d3e9ca19b7333069af7da8e1eaba7 100644
 --- a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/DrawingAreaCoordinatedGraphicsGLib.cpp
 +++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/DrawingAreaCoordinatedGraphicsGLib.cpp
 @@ -42,6 +42,9 @@
@@ -340818,7 +340917,61 @@ index b75d89c5cf3d27f1e34ae716c98e513317d8757d..34761249794e0629c8bb0f7579f1a602
  
  void DrawingAreaCoordinatedGraphics::activityStateDidChange(OptionSet<ActivityState> changed, ActivityStateChangeID, CompletionHandler<void()>&& completionHandler)
  {
-@@ -386,8 +572,108 @@ void DrawingAreaCoordinatedGraphics::resumePainting()
+@@ -362,6 +548,53 @@ void DrawingAreaCoordinatedGraphics::commitTransientZoom(double scale, FloatPoin
+ }
+ #endif
+ 
++#if USE(SUMMIT) && PLATFORM(WPE)
++// Where the scaled page starts, in the pixels of the page as it is laid out now:
++// its point under the fingers at the start moves with them. Everything counts
++// from the start of the pinch, so rounding does not add up over its steps.
++FloatPoint DrawingAreaCoordinatedGraphics::pinchZoomOrigin(double scale, FloatPoint start, FloatPoint current) const
++{
++    FloatPoint origin = m_transientZoomInitialOrigin;
++    origin.moveBy(start);
++    origin.scale(1 - scale / protect(m_webPage)->totalScaleFactor());
++    origin.move(current - start);
++    return origin;
++}
++
++void DrawingAreaCoordinatedGraphics::adjustPinchZoom(double scale, FloatPoint start, FloatPoint current)
++{
++    if (!m_transientZoom) {
++        RefPtr frameView = protect(m_webPage)->localMainFrameView();
++        if (!frameView)
++            return;
++        m_transientZoom = true;
++        m_transientZoomInitialOrigin = FloatPoint(frameView->scrollPosition());
++    }
++
++    if (!m_renderer)
++        return;
++    auto origin = pinchZoomOrigin(scale, start, current);
++    FloatPoint unscrolledOrigin(origin);
++    unscrolledOrigin.moveBy(-m_transientZoomInitialOrigin);
++    m_renderer->adjustTransientZoom(scale, origin, unscrolledOrigin);
++}
++
++void DrawingAreaCoordinatedGraphics::commitPinchZoom(double scale, FloatPoint start, FloatPoint current)
++{
++    // A pinch that began on the page before this one is not for this one.
++    if (!m_transientZoom)
++        return;
++
++    if (m_renderer) {
++        auto origin = pinchZoomOrigin(scale, start, current);
++        FloatPoint unscrolledOrigin(origin);
++        unscrolledOrigin.moveBy(-m_transientZoomInitialOrigin);
++        m_renderer->commitTransientZoom(scale, origin, unscrolledOrigin);
++    }
++    m_transientZoom = false;
++}
++#endif
++
+ void DrawingAreaCoordinatedGraphics::suspendPainting()
+ {
+     ASSERT(!m_isPaintingSuspended);
+@@ -386,8 +619,108 @@ void DrawingAreaCoordinatedGraphics::resumePainting()
          m_renderer->resume();
  }
  
@@ -340928,7 +341081,7 @@ index b75d89c5cf3d27f1e34ae716c98e513317d8757d..34761249794e0629c8bb0f7579f1a602
          return;
  
 diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/DrawingAreaCoordinatedGraphicsGLib.h b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/DrawingAreaCoordinatedGraphicsGLib.h
-index cbde15f67a2042b059008abc160656a5e65488d8..63da3aea8dfe306d7fba9c0057562ab09c0923cb 100644
+index cbde15f67a2042b059008abc160656a5e65488d8..372010a74943b685f4caddd592cb65fc8afc2798 100644
 --- a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/DrawingAreaCoordinatedGraphicsGLib.h
 +++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/DrawingAreaCoordinatedGraphicsGLib.h
 @@ -90,8 +90,19 @@ private:
@@ -340951,7 +341104,19 @@ index cbde15f67a2042b059008abc160656a5e65488d8..63da3aea8dfe306d7fba9c0057562ab0
  
      void activityStateDidChange(OptionSet<WebCore::ActivityState>, ActivityStateChangeID, CompletionHandler<void()>&&) override;
      void attachViewOverlayGraphicsLayer(WebCore::FrameIdentifier, WebCore::GraphicsLayer*) override;
-@@ -134,6 +145,27 @@ private:
+@@ -113,6 +124,11 @@ private:
+     void adjustTransientZoom(double scale, WebCore::FloatPoint origin) override;
+     void commitTransientZoom(double scale, WebCore::FloatPoint origin, CompletionHandler<void()>&&) override;
+ #endif
++#if USE(SUMMIT) && PLATFORM(WPE)
++    void adjustPinchZoom(double scale, WebCore::FloatPoint start, WebCore::FloatPoint current) override;
++    void commitPinchZoom(double scale, WebCore::FloatPoint start, WebCore::FloatPoint current) override;
++    WebCore::FloatPoint pinchZoomOrigin(double scale, WebCore::FloatPoint start, WebCore::FloatPoint current) const;
++#endif
+ 
+     void suspendPainting();
+     void resumePainting();
+@@ -134,8 +150,29 @@ private:
      std::unique_ptr<FrameRenderer> m_renderer;
  
      bool m_supportsAsyncScrolling { true };
@@ -340977,8 +341142,11 @@ index cbde15f67a2042b059008abc160656a5e65488d8..63da3aea8dfe306d7fba9c0057562ab0
 +    } m_frameOnlySettingsHaiku;
 +#endif
  
- #if PLATFORM(GTK)
+-#if PLATFORM(GTK)
++#if PLATFORM(GTK) || (USE(SUMMIT) && PLATFORM(WPE))
      bool m_transientZoom { false };
+     WebCore::FloatPoint m_transientZoomInitialOrigin;
+ #endif
 diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/FrameRenderer.cpp b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/FrameRenderer.cpp
 index 832cf9654eda96a582713c2bc24b76914546f982..73a7dc2957947d274efffba7eb065811670605e6 100644
 --- a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/FrameRenderer.cpp
@@ -341053,7 +341221,7 @@ index 832cf9654eda96a582713c2bc24b76914546f982..73a7dc2957947d274efffba7eb065811
      if (canUpdateRendering())
          updateRendering();
 diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/FrameRenderer.h b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/FrameRenderer.h
-index fd86c725ddaea2a7f6f4a16618e31efc70d8554d..89a9a4ce9e63599d39c022b7e18652935716b05b 100644
+index fd86c725ddaea2a7f6f4a16618e31efc70d8554d..b62867e0702faf1d5d79f8f3deb7c60fbc127cc6 100644
 --- a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/FrameRenderer.h
 +++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/FrameRenderer.h
 @@ -27,12 +27,16 @@
@@ -341096,7 +341264,15 @@ index fd86c725ddaea2a7f6f4a16618e31efc70d8554d..89a9a4ce9e63599d39c022b7e1865293
      virtual void updateRenderingWithForcedRepaint() = 0;
      virtual void scheduleRenderingUpdate() = 0;
      virtual void suspend();
-@@ -81,6 +94,14 @@ public:
+@@ -74,13 +87,21 @@ public:
+     virtual bool hasPendingRenderingUpdatesForTesting() const { return false; }
+ #endif
+ 
+-#if PLATFORM(GTK)
++#if PLATFORM(GTK) || (USE(SUMMIT) && PLATFORM(WPE))
+     virtual void adjustTransientZoom(double, WebCore::FloatPoint, WebCore::FloatPoint) = 0;
+     virtual void commitTransientZoom(double, WebCore::FloatPoint, WebCore::FloatPoint) = 0;
+ #endif
  
      virtual void releaseMemory(WTF::Critical) = 0;
  
@@ -341136,7 +341312,7 @@ index fd86c725ddaea2a7f6f4a16618e31efc70d8554d..89a9a4ce9e63599d39c022b7e1865293
  };
  
 diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/LayerTreeHost.cpp b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/LayerTreeHost.cpp
-index e6e5569fa2927fcbd954d01d084325c43a480074..6942b9a50104a39df6bbb0a856df220c19380f10 100644
+index e6e5569fa2927fcbd954d01d084325c43a480074..59456afc396146a3c3082ec2f15927ad33ffa625 100644
 --- a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/LayerTreeHost.cpp
 +++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/LayerTreeHost.cpp
 @@ -28,10 +28,14 @@
@@ -341595,7 +341771,7 @@ index e6e5569fa2927fcbd954d01d084325c43a480074..6942b9a50104a39df6bbb0a856df220c
      TraceScope traceScope(LayerTreeHostRenderingUpdateStart, LayerTreeHostRenderingUpdateEnd);
  
      m_renderingUpdateID++;
-@@ -212,8 +554,46 @@ void LayerTreeHost::updateRendering()
+@@ -212,25 +554,99 @@ void LayerTreeHost::updateRendering()
  
      Ref page = m_webPage;
      page->updateRendering();
@@ -341642,7 +341818,13 @@ index e6e5569fa2927fcbd954d01d084325c43a480074..6942b9a50104a39df6bbb0a856df220c
  
      if (m_overlayCompositingLayer)
          m_overlayCompositingLayer->flushCompositingState(visibleContentsRect());
-@@ -226,9 +606,45 @@ void LayerTreeHost::updateRendering()
+ 
+     OptionSet<FinalizeRenderingUpdateFlags> flags;
+-#if PLATFORM(GTK)
++#if PLATFORM(GTK) || (USE(SUMMIT) && PLATFORM(WPE))
+     if (!m_transientZoom)
+         flags.add(FinalizeRenderingUpdateFlags::ApplyScrollingTreeLayerPositions);
+ #else
      flags.add(FinalizeRenderingUpdateFlags::ApplyScrollingTreeLayerPositions);
  #endif
      page->finalizeRenderingUpdate(flags);
@@ -341686,8 +341868,11 @@ index e6e5569fa2927fcbd954d01d084325c43a480074..6942b9a50104a39df6bbb0a856df220c
          m_sceneState->setViewportSize(page->size(), page->deviceScaleFactor());
 +#endif
  
- #if PLATFORM(GTK)
+-#if PLATFORM(GTK)
++#if PLATFORM(GTK) || (USE(SUMMIT) && PLATFORM(WPE))
      // If we have an active transient zoom, we want the zoom to win over any changes
+     // that WebCore makes to the relevant layers, so re-apply our changes after flushing.
+     if (m_transientZoom)
 @@ -242,6 +658,16 @@ void LayerTreeHost::updateRendering()
  
      bool sceneNeedsComposition = m_sceneState->flush(m_renderingUpdateID);
@@ -342088,7 +342273,7 @@ index e6e5569fa2927fcbd954d01d084325c43a480074..6942b9a50104a39df6bbb0a856df220c
  
      ASSERT(!m_pendingRenderingUpdates.isEmpty() && m_pendingRenderingUpdates.first() <= renderingUpdateID);
      m_pendingRenderingUpdates.removeAllMatching([renderingUpdateID](uint64_t id) {
-@@ -529,8 +1242,14 @@ void LayerTreeHost::didCompositeRenderingUpdate(uint64_t renderingUpdateID)
+@@ -529,13 +1242,19 @@ void LayerTreeHost::didCompositeRenderingUpdate(uint64_t renderingUpdateID)
              updateRenderingWithForcedRepaint();
          else if (m_forcedRepaintAsyncCallback)
              m_forcedRepaintAsyncCallback();
@@ -342096,15 +342281,80 @@ index e6e5569fa2927fcbd954d01d084325c43a480074..6942b9a50104a39df6bbb0a856df220c
 +    }
 +#if USE(SUMMIT)
 +    else if (!m_isSuspended && (!m_layerTreeStateIsFrozen || updatesBeforeShownHaiku()) && pendingRenderingUpdateSchedule)
-+        scheduleRenderingUpdateRunLoopObserver();
+         scheduleRenderingUpdateRunLoopObserver();
 +#else
 +    else if (!m_isSuspended && !m_layerTreeStateIsFrozen && pendingRenderingUpdateSchedule)
-         scheduleRenderingUpdateRunLoopObserver();
++        scheduleRenderingUpdateRunLoopObserver();
 +#endif
  
      WTFEndSignpost(this, DidComposite);
  }
-@@ -676,6 +1395,13 @@ void LayerTreeHost::fillGLInformation(RenderProcessInfo&& info, CompletionHandle
+ 
+-#if PLATFORM(GTK)
++#if PLATFORM(GTK) || (USE(SUMMIT) && PLATFORM(WPE))
+ FloatPoint LayerTreeHost::constrainTransientZoomOrigin(double scale, FloatPoint origin) const
+ {
+     Ref webPage = m_webPage;
+@@ -569,6 +1288,12 @@ CoordinatedPlatformLayer* LayerTreeHost::layerForTransientZoom() const
+     if (!frameView)
+         return nullptr;
+ 
++#if USE(SUMMIT)
++    // A pinch can go on while the page is replaced by another.
++    if (!frameView->renderView() || !frameView->renderView()->layer())
++        return nullptr;
++#endif
++
+     RenderLayerBacking* renderViewBacking = frameView->renderView()->layer()->backing();
+     if (!renderViewBacking)
+         return nullptr;
+@@ -585,6 +1310,10 @@ void LayerTreeHost::applyTransientZoomToLayers(double scale, FloatPoint origin)
+     // FIXME: Scrollbars should stay in-place and change height while zooming.
+     FloatPoint constrainedOrigin = constrainTransientZoomOrigin(scale, origin);
+     auto* zoomLayer = layerForTransientZoom();
++#if USE(SUMMIT)
++    if (!zoomLayer)
++        return;
++#endif
+ 
+     TransformationMatrix transform;
+     transform.translate(constrainedOrigin.x(), constrainedOrigin.y());
+@@ -602,12 +1331,18 @@ void LayerTreeHost::adjustTransientZoom(double scale, FloatPoint origin, FloatPo
+     m_transientZoomScale = scale;
+     m_transientZoomOrigin = origin;
+ 
++#if USE(SUMMIT) && PLATFORM(WPE)
++    // The rendering update applies it to the layers. Fingers move more often than
++    // a busy page renders, and only the newest position is worth a frame.
++    scheduleRenderingUpdate();
++#else
+     applyTransientZoomToLayers(m_transientZoomScale, m_transientZoomOrigin);
+ 
+     if (canUpdateRendering())
+         updateRendering();
+     else
+         scheduleRenderingUpdate();
++#endif
+ }
+ 
+ void LayerTreeHost::commitTransientZoom(double scale, FloatPoint origin, FloatPoint unscrolledOrigin)
+@@ -619,8 +1354,13 @@ void LayerTreeHost::commitTransientZoom(double scale, FloatPoint origin, FloatPo
+         finalTransform.scale(scale);
+ 
+         auto* zoomLayer = layerForTransientZoom();
+-        Locker locker { zoomLayer->lock() };
+-        zoomLayer->setTransform(finalTransform);
++#if USE(SUMMIT)
++        if (zoomLayer)
++#endif
++        {
++            Locker locker { zoomLayer->lock() };
++            zoomLayer->setTransform(finalTransform);
++        }
+     }
+ 
+     m_transientZoom = false;
+@@ -676,6 +1416,13 @@ void LayerTreeHost::fillGLInformation(RenderProcessInfo&& info, CompletionHandle
  
  void LayerTreeHost::releaseMemory(WTF::Critical critical)
  {
@@ -342119,7 +342369,7 @@ index e6e5569fa2927fcbd954d01d084325c43a480074..6942b9a50104a39df6bbb0a856df220c
      m_compositor->releaseMemory(critical);
  }
 diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/LayerTreeHost.h b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/LayerTreeHost.h
-index 4d2dba40997d1d333f7347a3d12c09318739f402..144e6f9a10f281b515d310fbb2c9c1b09c39a7fa 100644
+index 4d2dba40997d1d333f7347a3d12c09318739f402..88846147cd462c535d9330ff3fb01424d628ad26 100644
 --- a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/LayerTreeHost.h
 +++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/LayerTreeHost.h
 @@ -43,6 +43,7 @@
@@ -342170,6 +342420,15 @@ index 4d2dba40997d1d333f7347a3d12c09318739f402..144e6f9a10f281b515d310fbb2c9c1b0
      void suspend() override;
      void resume() override;
      void sizeDidChange() override;
+@@ -137,7 +155,7 @@ private:
+     void foreachRegionInDamageHistoryForTesting(NOESCAPE const Function<void(const WebCore::Region&)>&) const override;
+     bool hasPendingRenderingUpdatesForTesting() const override;
+ #endif
+-#if PLATFORM(GTK)
++#if PLATFORM(GTK) || (USE(SUMMIT) && PLATFORM(WPE))
+     void adjustTransientZoom(double, WebCore::FloatPoint, WebCore::FloatPoint) override;
+     void commitTransientZoom(double, WebCore::FloatPoint, WebCore::FloatPoint) override;
+ 
 @@ -148,12 +166,54 @@ private:
  
      const WeakRef<WebPage> m_webPage;
@@ -342225,8 +342484,17 @@ index 4d2dba40997d1d333f7347a3d12c09318739f402..144e6f9a10f281b515d310fbb2c9c1b0
      bool m_forceFrameSync { false };
      bool m_compositionRequired { false };
  #if ENABLE(SCROLLING_THREAD)
+@@ -167,7 +227,7 @@ private:
+     std::optional<uint64_t> m_forcedRepaintRenderingUpdateID;
+     RunLoop::Timer m_pipelinedRenderingUpdateTimer;
+ 
+-#if PLATFORM(GTK)
++#if PLATFORM(GTK) || (USE(SUMMIT) && PLATFORM(WPE))
+     bool m_transientZoom { false };
+     double m_transientZoomScale { 1 };
+     WebCore::FloatPoint m_transientZoomOrigin;
 diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/NonCompositedFrameRenderer.cpp b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/NonCompositedFrameRenderer.cpp
-index 6a5e1c93d430bcb26356ab5d33b91f7903c6f4f4..7ae64e117eae84421120c15c4b8a94fe114dc336 100644
+index 6a5e1c93d430bcb26356ab5d33b91f7903c6f4f4..4823415363c089343087609d711ee5d207037dcd 100644
 --- a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/NonCompositedFrameRenderer.cpp
 +++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/NonCompositedFrameRenderer.cpp
 @@ -33,6 +33,7 @@
@@ -342722,8 +342990,17 @@ index 6a5e1c93d430bcb26356ab5d33b91f7903c6f4f4..7ae64e117eae84421120c15c4b8a94fe
          return false;
  
      setNeedsDisplay();
+@@ -349,7 +663,7 @@ void NonCompositedFrameRenderer::foreachRegionInDamageHistoryForTesting(NOESCAPE
+ }
+ #endif
+ 
+-#if PLATFORM(GTK)
++#if PLATFORM(GTK) || (USE(SUMMIT) && PLATFORM(WPE))
+ void NonCompositedFrameRenderer::adjustTransientZoom(double scale, FloatPoint, FloatPoint unscrolledOrigin)
+ {
+     Ref webPage = m_webPage;
 diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/NonCompositedFrameRenderer.h b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/NonCompositedFrameRenderer.h
-index 9365e5c7aa6eeafa436a244cd8006e53fe7d1a6c..5ce53ba739cab0b1889bad816efbcb112754fd96 100644
+index 9365e5c7aa6eeafa436a244cd8006e53fe7d1a6c..cbf159eb94b8c87c78e2c3665975d26f3c934145 100644
 --- a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/NonCompositedFrameRenderer.h
 +++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/NonCompositedFrameRenderer.h
 @@ -28,6 +28,9 @@
@@ -342761,7 +343038,15 @@ index 9365e5c7aa6eeafa436a244cd8006e53fe7d1a6c..5ce53ba739cab0b1889bad816efbcb11
      void updateRenderingWithForcedRepaint() override;
      void scheduleRenderingUpdate() override;
      bool canUpdateRendering() const override;
-@@ -77,6 +91,15 @@ private:
+@@ -70,13 +84,22 @@ private:
+     void resetDamageHistoryForTesting() override;
+     void foreachRegionInDamageHistoryForTesting(NOESCAPE const Function<void(const WebCore::Region&)>&) const override;
+ #endif
+-#if PLATFORM(GTK)
++#if PLATFORM(GTK) || (USE(SUMMIT) && PLATFORM(WPE))
+     void adjustTransientZoom(double, WebCore::FloatPoint, WebCore::FloatPoint) override;
+     void commitTransientZoom(double, WebCore::FloatPoint, WebCore::FloatPoint) override;
+ #endif
  
      void releaseMemory(WTF::Critical) override;
  
@@ -346236,7 +346521,7 @@ index bb1f59f13e27f0273b1e3d860b3eb27bba4ca45a..351cf5e6e6a20d0f4584b8da29bff418
  #endif
  }
 diff --git a/Source/WebKit/WebProcess/WebPage/DrawingArea.h b/Source/WebKit/WebProcess/WebPage/DrawingArea.h
-index 692472e914fa2a6d4e9187d8354f5de9426d2d55..e5074717d39cde0988de2fa1dae0f228d654ecc7 100644
+index 692472e914fa2a6d4e9187d8354f5de9426d2d55..04f51637ab7c2ba71f320ba6422c5a76b23ba8ae 100644
 --- a/Source/WebKit/WebProcess/WebPage/DrawingArea.h
 +++ b/Source/WebKit/WebProcess/WebPage/DrawingArea.h
 @@ -66,6 +66,9 @@ enum class DelegatedScrollingMode : uint8_t;
@@ -346292,17 +346577,25 @@ index 692472e914fa2a6d4e9187d8354f5de9426d2d55..e5074717d39cde0988de2fa1dae0f228
  #endif
  
  #if ENABLE(DAMAGE_TESTING)
-@@ -245,6 +270,8 @@ private:
+@@ -245,6 +270,16 @@ private:
  
  #if PLATFORM(COCOA) || USE(ACCELERATED_SURFACE)
      virtual void dispatchAfterEnsuringDrawing(IPC::AsyncReplyID) = 0;
 +#elif USE(SUMMIT)
 +    virtual void dispatchAfterEnsuringDrawing(IPC::AsyncReplyID) { }
++#endif
++
++#if USE(SUMMIT) && PLATFORM(WPE)
++    // Pinch zoom: the page at this scale, with its point that was under the
++    // fingers at start (in the view) at current. Adjusting only moves and scales
++    // the layers; committing lays the page out at the scale.
++    virtual void adjustPinchZoom(double, WebCore::FloatPoint, WebCore::FloatPoint) { }
++    virtual void commitPinchZoom(double, WebCore::FloatPoint, WebCore::FloatPoint) { }
  #endif
  
  #if PLATFORM(COCOA) || PLATFORM(GTK)
 diff --git a/Source/WebKit/WebProcess/WebPage/DrawingArea.messages.in b/Source/WebKit/WebProcess/WebPage/DrawingArea.messages.in
-index ce3676ca33d1246ce7c8dde9c75d9b4e500a259b..f2816489a293a30305975b45d6a1c223edf84487 100644
+index ce3676ca33d1246ce7c8dde9c75d9b4e500a259b..47f359f4a4cad9edea5f465452fc7fcc7791b341 100644
 --- a/Source/WebKit/WebProcess/WebPage/DrawingArea.messages.in
 +++ b/Source/WebKit/WebProcess/WebPage/DrawingArea.messages.in
 @@ -25,6 +25,10 @@
@@ -346316,6 +346609,16 @@ index ce3676ca33d1246ce7c8dde9c75d9b4e500a259b..f2816489a293a30305975b45d6a1c223
  #if USE(COORDINATED_GRAPHICS) || USE(TEXTURE_MAPPER)
      UpdateGeometry(WebCore::IntSize size) -> ()
  #endif
+@@ -63,4 +67,9 @@ messages -> DrawingArea {
+     AdjustTransientZoom(double scale, WebCore::FloatPoint origin)
+     CommitTransientZoom(double scale, WebCore::FloatPoint origin) -> ()
+ #endif
++
++#if USE(SUMMIT) && PLATFORM(WPE)
++    AdjustPinchZoom(double scale, WebCore::FloatPoint start, WebCore::FloatPoint current)
++    CommitPinchZoom(double scale, WebCore::FloatPoint start, WebCore::FloatPoint current)
++#endif
+ }
 diff --git a/Source/WebKit/WebProcess/WebPage/EventDispatcher.cpp b/Source/WebKit/WebProcess/WebPage/EventDispatcher.cpp
 index 5c9748ce3e39a5686262445a796af8ea08935cf4..b012e563415684dbc511d16d38d822e715ae1735 100644
 --- a/Source/WebKit/WebProcess/WebPage/EventDispatcher.cpp
