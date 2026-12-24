@@ -65,6 +65,8 @@ QWidget* protectionPreferences(QWidget* parent);
 void addFilterListRows(QFormLayout*);
 // Forgetting sites, those that are kept and those with data (#952, SiteDataPreferences.cpp).
 void addSiteDataRows(QFormLayout*);
+// Translation's rules and language packs (LanguagePreferences.cpp).
+void addTranslationRows(QFormLayout*);
 QWidget* sitePermissionsPage(QWidget* parent);
 // Starting (#728), the questions before closing (#729), the defaults for
 // every site (#730) and Memory Saver (#735): StartPreferences.cpp.

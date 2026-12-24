@@ -593,6 +593,7 @@ void AddTranslationGroup(AdwPreferencesPage* page)
         Browser::shared().saveSoon();
     }), nullptr);
     adw_preferences_group_add(ADW_PREFERENCES_GROUP(group), automatic);
+    AddTranslationRows(ADW_PREFERENCES_GROUP(group));
     adw_preferences_page_add(page, ADW_PREFERENCES_GROUP(group));
 }
 

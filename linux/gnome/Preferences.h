@@ -15,6 +15,8 @@ void AddProtectionPreferences(AdwPreferencesPage* privacy);
 void AddFilterListRows(AdwPreferencesGroup*);
 // Forgetting sites, those that are kept and those with data (#952, SiteDataPreferences.cpp).
 void AddSiteDataRows(AdwPreferencesGroup*);
+// Translation's rules and language packs (LanguagePreferences.cpp).
+void AddTranslationRows(AdwPreferencesGroup*);
 // Preferences › General › Developer: extension developer mode (#443).
 void AddDeveloperPreferences(AdwPreferencesPage*);
 // Preferences › General › Web Apps: the installed apps, each removable (#75).

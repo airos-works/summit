@@ -1903,6 +1903,13 @@ Pages are translated on the computer (#334), with air/OS's translator
   (`DecideTranslation`: never for the site, never or always for the language,
   whether to offer at all). *Translate Page…* (GNOME menu, KDE Tools) asks
   whatever the rules say, or says why it cannot.
+- **Translation rules** and **Language packs** (#952, Preferences › General ›
+  Translation; `linux/gnome/LanguagePreferences.cpp`,
+  `linux/kde/LanguagePreferences.cpp`): the rules in a list, to add and to
+  remove; each language's files with their size, downloaded ahead of time or
+  removed. A download goes on when Preferences close, and it is one of
+  Summit's own connections ("Translation models", which can be off) through the
+  profile's network settings. What packs and rules are is `core/TranslationModels`.
 - **Translate automatically when Blend in is on** uses downloaded language
   files on the selected page. It is off by default. The site and language
   rules still apply. See [automatic translation](page-translation.md#automatic-translation-with-blend-in-521).

@@ -143,8 +143,8 @@ const std::vector<Setting> kSettings {
         "Offer to translate pages in other languages"},
     {"translation-blend", "Translate automatically when Blend in is on", "languages", "translation, automatic translation", D,
         "Translate automatically with downloaded languages when Blend in is on"},
-    {"add-rule", "Translation rules", "languages", "always translate, never translate, site rules", A | W, "Add Rule", "", "", "Always translated"},
-    {"download-pack", "Language packs", "languages", "download languages, offline translation", A},
+    {"add-rule", "Translation rules", "languages", "always translate, never translate, site rules", All4, "Add Rule", "", "Translation Rules", "Always translated"},
+    {"download-pack", "Language packs", "languages", "download languages, offline translation, translate without a connection", D, "", "", "Language Packs"},
 
     {"since-last-visit", "Offer Track Changes in the page menu", "since-last-visit", "since last visit, tracked pages, changed pages, diff, watch page", All4,
         "", "", "", "Offer Track changes in the page menu"},

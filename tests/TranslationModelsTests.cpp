@@ -1,5 +1,7 @@
+#include "core/Profile.h"
 #include "core/TranslationModels.h"
 #include <nlohmann/json.hpp>
+#include <algorithm>
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
@@ -88,5 +90,54 @@ int main(int argc, char** argv)
     check(ReadTranslationModels("{}").empty(), "empty registry");
     check(ReadTranslationModels(R"({"models": []})").empty(), "no models");
     check(ReadTranslationModels(std::string(1024 * 1024 + 1, ' ')).empty(), "bounded registry");
+
+    // Language packs (#334, #952).
+    const auto cache = std::filesystem::temp_directory_path() / "summit-language-packs-test";
+    std::filesystem::create_directories(cache);
+    const auto names = TranslationLanguages(models);
+    check(std::find(names.begin(), names.end(), "en") != names.end(), "English among the languages");
+    auto write = [&](const TranslationModel& model) {
+        for (const auto& file : model.files) {
+            std::ofstream(cache / file.sha256).close();
+            std::filesystem::resize_file(cache / file.sha256, file.size);
+        }
+    };
+    auto clear = [&] {
+        for (const auto& model : models)
+            for (const auto& file : model.files) std::filesystem::remove(cache / file.sha256);
+    };
+    auto pack = [&](const std::string& code) {
+        for (const auto& each : LanguagePacks(models, cache))
+            if (each.code == code) return each;
+        return LanguagePack {};
+    };
+    clear();
+    check(LanguagePacks(models, cache).size() + 1 == names.size() && pack("en").code.empty(), "a pack for every language but English");
+    check(pack("de").models.size() == 2 && pack("de").size > 1000000 && !pack("de").downloaded, "both directions, not downloaded");
+    write(TranslationRoute(models, "de", "en").front());
+    check(!pack("de").downloaded, "one direction is not the pack");
+    write(TranslationRoute(models, "en", "de").front());
+    write(TranslationRoute(models, "fr", "en").front());
+    write(TranslationRoute(models, "en", "fr").front());
+    check(pack("de").downloaded && LanguagePackText(pack("de")).ends_with(" MB, downloaded"), "downloaded");
+    check(LanguagePacksText({}) == "0 languages; 0 MB downloaded", "a text for none");
+    const auto freed = RemoveLanguagePack(models, "de", cache);
+    check(freed > 0 && freed <= pack("de").size && !pack("de").downloaded, "removed");
+    check(pack("fr").downloaded, "another language keeps its files");
+    check(RemoveLanguagePack(models, "de", cache) == 0, "nothing left to remove");
+    clear();
+    std::filesystem::remove(cache);
+
+    // The rules, as Preferences list them.
+    TranslationPreferences preferences;
+    using Rule = TranslationRule;
+    check(AddTranslationRule(preferences, {Rule::Kind::Always, "de"}) && !AddTranslationRule(preferences, {Rule::Kind::Always, "de"}), "a rule once");
+    check(AddTranslationRule(preferences, {Rule::Kind::Never, "de"}) && preferences.always.empty() && preferences.never.contains("de"),
+        "a language is always or never translated");
+    check(AddTranslationRule(preferences, {Rule::Kind::NeverSite, "example.com"}) && !AddTranslationRule(preferences, {Rule::Kind::NeverSite, ""}), "a site");
+    check(TranslationRules(preferences) == std::vector<Rule> {{Rule::Kind::Never, "de"}, {Rule::Kind::NeverSite, "example.com"}}, "the rules listed");
+    check(TranslationRuleText({Rule::Kind::Always, "de"}) == "Always translate German"
+        && TranslationRuleText({Rule::Kind::NeverSite, "example.com"}) == "Never translate pages of example.com", "a rule's text");
+    check(RemoveTranslationRule(preferences, {Rule::Kind::Never, "de"}) && !RemoveTranslationRule(preferences, {Rule::Kind::Never, "de"}), "a rule removed");
     std::cout << checks << " translation model checks passed\n";
 }

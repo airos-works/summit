@@ -542,6 +542,7 @@ QGroupBox* translationGroup(QWidget* parent)
     auto* hint = new QLabel(QStringLiteral("Uses downloaded languages only. Use the Translate button to show the original or exclude a site."), group);
     hint->setWordWrap(true);
     form->addRow(hint);
+    addTranslationRows(form);
     return group;
 }
 
