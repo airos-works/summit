@@ -1644,12 +1644,19 @@ bool ContentBlockerService::FinishPrepared(const std::filesystem::path& director
 static void RemoveCutShortCompiles(const std::filesystem::path& store)
 {
     // The engine compiles into a temporary file beside the lists
-    // (ContentRuleList and a random part) and renames it when done; a quit
-    // during a compile leaves it (#599). The lists are "ContentRuleList-...".
+    // and renames it when done; a quit during a compile leaves it (#599). It is
+    // called ContentRuleList and a random part, on POSIX systems a hyphen and
+    // six letters or digits (#904). The lists are "ContentRuleList-summit...".
+    const auto cutShort = [](const std::string& name) {
+        constexpr std::string_view kStart = "ContentRuleList";
+        if (name.rfind(kStart, 0) != 0) return false;
+        const auto rest = std::string_view(name).substr(kStart.size());
+        if (rest.empty() || rest.front() != '-') return true;
+        return rest.size() == 7 && rest != "-summit" && std::all_of(rest.begin() + 1, rest.end(), [](unsigned char c) { return std::isalnum(c); });
+    };
     std::error_code code;
     for (auto entry = std::filesystem::directory_iterator(store, code); !code && entry != std::filesystem::directory_iterator(); entry.increment(code)) {
-        const auto name = entry->path().filename().string();
-        if (name.rfind("ContentRuleList", 0) == 0 && name.rfind("ContentRuleList-", 0) != 0) {
+        if (cutShort(entry->path().filename().string())) {
             std::error_code removal;
             std::filesystem::remove(entry->path(), removal);
         }

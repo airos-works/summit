@@ -26,6 +26,7 @@
 
 #include "core/ContentBlockerService.h"
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -412,8 +413,9 @@ void CheckPrepared(Record& record, FakePlatform& platform, const fs::path& state
     fs::remove_all(profile, code);
     fs::create_directories(profile / "Store");
     // A compile a quit cut short: the engine's temporary file in the store.
-    const auto cutShort = profile / "Store" / "ContentRuleListab12cd34.tmp";
-    std::ofstream(cutShort) << std::string(64, '\xff');
+    // Windows' name, then the one on POSIX systems (#904).
+    const std::array cutShort { profile / "Store" / "ContentRuleListab12cd34.tmp", profile / "Store" / "ContentRuleList-GsKowC" };
+    for (const auto& file : cutShort) std::ofstream(file) << std::string(64, '\xff');
     platform.fPrepared = state;
     Expect(service.ListsReady(), "prepared: ready before the start (nothing to wait for)");
     record.holdLookUp = true;
@@ -449,7 +451,8 @@ void CheckPrepared(Record& record, FakePlatform& platform, const fs::path& state
             Expect(std::find(record.lookedUp.begin(), record.lookedUp.end(), list) != record.lookedUp.end(), "prepared: " + list + " looked up");
     }
     std::printf("prepared: %zu lists in use after %.3f s\n", lists.size(), seconds);
-    Expect(!fs::exists(cutShort), "prepared: the cut-short compile removed");
+    for (const auto& file : cutShort)
+        Expect(!fs::exists(file), "prepared: the cut-short compile " + file.filename().string() + " removed");
     for (const auto& list : lists)
         Expect(fs::exists(profile / "Store" / ("ContentRuleList-" + list)), "prepared: " + list + " copied");
     std::string settings;
