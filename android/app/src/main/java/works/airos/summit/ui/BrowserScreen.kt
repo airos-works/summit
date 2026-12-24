@@ -609,8 +609,9 @@ private fun SlidingBars(
 @Composable
 private fun PreviewBar(browser: Browser, tab: Tab) {
   // The site, as in the address field: the end of a long host name stays in sight.
-  val address = remember(tab.url) {
-    (if (tab.url.startsWith("http://")) "http://" else "") + SummitCore.shortAddress(tab.url).substringBefore('/')
+  val shown = browser.offTheRecord.shownAddress(tab)
+  val address = remember(shown) {
+    (if (shown.startsWith("http://")) "http://" else "") + SummitCore.shortAddress(shown).substringBefore('/')
   }
   Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface)) {
     Row(Modifier.fillMaxWidth().padding(end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -822,7 +823,7 @@ private fun AddressField(browser: Browser, tab: Tab?, input: AddressInput, modif
     }
   }
   // A locked private tab (#479) shows nothing of its site.
-  val url = tab?.url.orEmpty().let { if (it == Browser.TOR_PAGE || (browser.privateLocked && tab?.private == true)) "" else it }
+  val url = tab?.let(browser.offTheRecord::shownAddress).orEmpty().let { if (it == Browser.TOR_PAGE || (browser.privateLocked && tab?.private == true)) "" else it }
   val blank = url.isEmpty() || url == "about:blank"
   // The address the field was given. While nothing is typed it follows the page that is shown; typed words stay.
   var given by remember(tab?.id) { mutableStateOf("") }
@@ -837,7 +838,7 @@ private fun AddressField(browser: Browser, tab: Tab?, input: AddressInput, modif
   // The lock is the connection's (#415), not the address's: an error page for an https address has none.
   val connection = if (url.isEmpty()) null else tab?.connection
   val secure = connection?.secure == true && url.startsWith("https://")
-  val notSecure = connection?.secure == false || (url.startsWith("http://") &&
+  val notSecure = connection?.secure == false || (url.startsWith("http://") && url == tab?.url &&
     // Not for an address whose page is not there yet.
     !(tab?.loading == true && connection == null && url != tab.committedUrl))
   // An onion site's connection is end-to-end encrypted by Tor, http:// too.

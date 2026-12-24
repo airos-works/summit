@@ -85,6 +85,9 @@ class OffTheRecord private constructor(private val appContext: Context, private 
 
   fun asking(tab: Tab) = pending.containsKey(tab.id)
 
+  /** The address to show for the tab: the site's while its question stands there, which Summit writes nowhere. */
+  fun shownAddress(tab: Tab) = pending[tab.id]?.target?.takeIf { tab.url == QUESTION_URL } ?: tab.url
+
   fun navigationStarted(tab: Tab, url: String) {
     if (url != QUESTION_URL) pending.remove(tab.id)
   }

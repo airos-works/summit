@@ -309,7 +309,7 @@ private fun TabCard(browser: Browser, tab: Tab, current: Boolean, aspect: Float,
         Image(picture, contentDescription = null, contentScale = ContentScale.Crop, alignment = Alignment.TopStart,
           modifier = Modifier.fillMaxSize())
       } else {
-        val host = remember(tab.url) { android.net.Uri.parse(tab.url).host?.removePrefix("www.") }
+        val host = remember(tab.url) { android.net.Uri.parse(browser.offTheRecord.shownAddress(tab)).host?.removePrefix("www.") }
         val title = tab.displayTitle
         Column(Modifier.align(Alignment.Center).padding(horizontal = 12.dp),
           horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
