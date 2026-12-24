@@ -1724,7 +1724,22 @@ class Browser private constructor(private val appContext: Context) {
         val picker = filePicker ?: return false
         val multiple = fileChooserParams.mode == FileChooserParams.MODE_OPEN_MULTIPLE
         picker.pick(fileChooserParams.acceptTypes.toList(), multiple) { uris ->
-          filePathCallback.onResult(if (uris.isNullOrEmpty()) null else Uploads.copy(appContext, uris, tab.id).toTypedArray())
+          if (uris.isNullOrEmpty()) filePathCallback.onResult(null)
+          else {
+            var ready = false
+            // A file that is not on the device yet takes a while.
+            handler.postDelayed({ if (!ready) showBarMessage(BarMessage(if (uris.size == 1) "Getting the file…" else "Getting the files…")) }, 1500)
+            Uploads.copy(appContext, uris, tab.id) { paths ->
+              ready = true
+              if (tab !in tabs) {
+                Uploads.release(appContext, tab.id)
+                filePathCallback.onResult(null)
+                return@copy
+              }
+              filePathCallback.onResult(paths?.toTypedArray())
+              if (paths == null) showBarMessage(BarMessage(if (uris.size == 1) "The file could not be read" else "Not all of the files could be read"))
+            }
+          }
         }
         return true
       }

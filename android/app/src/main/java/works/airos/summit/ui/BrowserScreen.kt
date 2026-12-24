@@ -348,8 +348,9 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
               val context = LocalContext.current
               ExtensionsScreen(browser.extensions, onAddFromFile = {
                 browser.filePicker?.pick(listOf("application/x-xpinstall", "application/x-chrome-extension", "application/zip", "*/*"), false) { uris ->
-                  val paths = uris?.let { works.airos.summit.browser.Uploads.copy(context, it) }.orEmpty()
-                  paths.firstOrNull()?.let { browser.extensions.install(java.io.File(it)) }
+                  if (!uris.isNullOrEmpty()) works.airos.summit.browser.Uploads.copy(context, uris) { paths ->
+                    paths?.firstOrNull()?.let { browser.extensions.install(java.io.File(it)) }
+                  }
                 }
               }, onDone = { panel = Panel.Page })
             }
