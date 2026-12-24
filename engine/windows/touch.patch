@@ -1,0 +1,254 @@
+--- a/Source/WebCore/dom/Element.cpp
++++ b/Source/WebCore/dom/Element.cpp
+@@ -579,6 +579,11 @@
+             return false;
+         }();
+         if (isSyntheticTouchEvent && !isAnyClick(mouseEvent) && mouseEvent.type() != eventNames().contextmenuEvent) {
++#if PLATFORM(WIN) && USE(SUMMIT)
++            // The mouse events of a tap (#906). A long press gives contextmenu alone.
++            if (isCompatibilityMouseEvent(mouseEvent) && (mouseEvent.button() == MouseButton::Right || pointerCaptureController.preventsCompatibilityMouseEventsForIdentifier(platformEvent.pointerId())))
++                return ShouldIgnoreMouseEvent::Yes;
++#endif
+ #if ENABLE(TOUCH_EVENTS) && !ENABLE(IOS_TOUCH_EVENTS)
+             if (isCompatibilityMouseEvent(mouseEvent) && pointerCaptureController.preventsCompatibilityMouseEventsForPrimaryTouch())
+                 return ShouldIgnoreMouseEvent::Yes;
+--- a/Source/WebCore/dom/PointerEvent.h
++++ b/Source/WebCore/dom/PointerEvent.h
+@@ -125,6 +125,9 @@
+     int32_t persistentDeviceId() const { return m_persistentDeviceId; }
+     String pointerType() const { return m_pointerType; }
+     bool isPrimary() const { return m_isPrimary; }
++#if PLATFORM(WIN) && USE(SUMMIT)
++    void setIsPrimarySummit(bool isPrimary) { m_isPrimary = isPrimary; }
++#endif
+     bool fractionalCoordinatesAllowed() const { return m_fractionalCoordinatesAllowed; }
+ 
+     double offsetX() override;
+--- a/Source/WebCore/page/PointerCaptureController.cpp
++++ b/Source/WebCore/page/PointerCaptureController.cpp
+@@ -208,6 +208,52 @@
+     });
+ }
+ 
++#if PLATFORM(WIN) && USE(SUMMIT)
++bool PointerCaptureController::dispatchTouchSummit(Element& target, const MouseEvent& mouseEvent, PointerID pointerId, bool isPrimary)
++{
++    auto& names = eventNames();
++    auto type = PointerEvent::typeFromMouseEventType(mouseEvent.type());
++    Function<Ref<PointerEvent>(const AtomString&)> make = [&](const AtomString& type) {
++        Ref event = PointerEvent::create(type, PointerEvent::buttonForType(type), mouseEvent, pointerId, touchPointerEventType());
++        event->setIsPrimarySummit(isPrimary);
++        return event;
++    };
++    Ref pointerEvent = make(type);
++    Ref capturingData = ensureCapturingDataForPointerEvent(pointerEvent);
++    if (capturingData->state != CapturingData::State::Ready)
++        return false;
++
++    // A finger does not hover: it arrives with pointerdown and leaves after pointerup.
++    if (RefPtr previousTarget = std::exchange(capturingData->previousTarget, &target); previousTarget != &target)
++        dispatchBoundaryEvents(previousTarget.get(), &target, make);
++    dispatchEvent(pointerEvent, &target);
++    if (type == names.pointerupEvent) {
++        dispatchBoundaryEvents(&target, nullptr, make);
++        capturingData->state = CapturingData::State::Finished;
++        capturingData->previousTarget = nullptr;
++    }
++    return pointerEvent->defaultPrevented();
++}
++
++RefPtr<Element> PointerCaptureController::touchTargetSummit(PointerID pointerId)
++{
++    RefPtr capturingData = m_activePointerIdsToCapturingData.get(pointerId);
++    if (!capturingData)
++        return nullptr;
++    RefPtr target = capturingData->pendingTargetOverride ? capturingData->pendingTargetOverride : capturingData->targetOverride;
++    return target && target->isConnected() ? target : nullptr;
++}
++
++// What a finger prevented is kept for the mouse events of its tap, until the next finger.
++void PointerCaptureController::forgetTouchesSummit()
++{
++    m_activePointerIdsToCapturingData.removeIf([](auto& entry) {
++        return entry.value->pointerType == touchPointerEventType();
++    });
++    updateHaveAnyCapturingElement();
++}
++#endif
++
+ void PointerCaptureController::touchWithIdentifierWasRemoved(PointerID pointerId)
+ {
+     m_activePointerIdsToCapturingData.remove(pointerId);
+--- a/Source/WebCore/page/PointerCaptureController.h
++++ b/Source/WebCore/page/PointerCaptureController.h
+@@ -89,6 +89,13 @@
+     void mouseButtonWasReleased(const PlatformMouseEvent&);
+ #endif
+ 
++#if PLATFORM(WIN) && USE(SUMMIT)
++    // A finger (#906). True when the page prevented the event.
++    bool dispatchTouchSummit(Element& target, const MouseEvent&, PointerID, bool isPrimary);
++    RefPtr<Element> touchTargetSummit(PointerID);
++    void forgetTouchesSummit();
++#endif
++
+     void dispatchEvent(PointerEvent&, EventTarget*);
+     WEBCORE_EXPORT void cancelPointer(PointerID, const IntPoint&, PointerEvent* existingCancelEvent = nullptr);
+     void processPendingPointerCapture(PointerID);
+--- a/Source/WebKit/PlatformWin.cmake
++++ b/Source/WebKit/PlatformWin.cmake
+@@ -9,6 +9,7 @@
+ 
+ if (USE_SUMMIT AND SUMMIT_WINDOWS_PORT)
+     include("${SUMMIT_WINDOWS_PORT}/Sync.cmake")
++    include("${SUMMIT_WINDOWS_PORT}/Touch.cmake")
+     if (ENABLE_MEDIA_STREAM)
+         include("${SUMMIT_WINDOWS_PORT}/MediaStreamWebKit.cmake")
+     endif ()
+--- a/Source/WebKit/Shared/NativeWebMouseEvent.h
++++ b/Source/WebKit/Shared/NativeWebMouseEvent.h
+@@ -95,6 +95,9 @@
+     static Ref<NativeWebMouseEvent> create(struct wpe_input_pointer_event*, float deviceScaleFactor, WebMouseEventSyntheticClickType = WebMouseEventSyntheticClickType::NoTap);
+ #elif PLATFORM(WIN)
+     static Ref<NativeWebMouseEvent> create(HWND, UINT message, WPARAM, LPARAM, bool, float deviceScaleFactor);
++#if USE(SUMMIT)
++    static Ref<NativeWebMouseEvent> create(WebMouseEventInit&&, const MSG&);
++#endif
+ #elif PLATFORM(HAIKU)
+     // movement: the pointer's move since the last event (movementX/Y), in
+     // logical pixels.
+--- a/Source/WebKit/Shared/win/NativeWebMouseEventWin.cpp
++++ b/Source/WebKit/Shared/win/NativeWebMouseEventWin.cpp
+@@ -40,6 +40,13 @@
+         createNativeEvent(hwnd, message, wParam, lParam)));
+ }
+ 
++#if USE(SUMMIT)
++Ref<NativeWebMouseEvent> NativeWebMouseEvent::create(WebMouseEventInit&& init, const MSG& nativeEvent)
++{
++    return adoptRef(*new NativeWebMouseEvent(WTF::move(init), nativeEvent));
++}
++#endif
++
+ NativeWebMouseEvent::NativeWebMouseEvent(WebMouseEventInit&& init, const MSG& nativeEvent)
+     : WebMouseEvent(WTF::move(init.event), WTF::move(init.mouse))
+     , m_nativeEvent(nativeEvent)
+--- a/Source/WebKit/UIProcess/win/WebView.cpp
++++ b/Source/WebKit/UIProcess/win/WebView.cpp
+@@ -87,6 +87,10 @@
+ #include "DrawingAreaProxyWC.h"
+ #endif
+ 
++#if USE(SUMMIT)
++#include "TouchInputWin.h"
++#endif
++
+ namespace WebKit {
+ using namespace WebCore;
+ 
+@@ -127,6 +131,9 @@
+         break;
+     case WM_DESTROY:
+         m_isBeingDestroyed = true;
++#if USE(SUMMIT)
++        m_touch = nullptr;
++#endif
+         closeInternal();
+         break;
+     case WM_ERASEBKGND:
+@@ -138,6 +145,17 @@
+     case WM_PRINTCLIENT:
+         lResult = onPrintClientEvent(hWnd, message, wParam, lParam, handled);
+         break;
++#if USE(SUMMIT)
++    case WM_POINTERDOWN:
++    case WM_POINTERUPDATE:
++    case WM_POINTERUP:
++    case WM_POINTERCAPTURECHANGED:
++        // A finger (#906). A pen goes on as a mouse.
++        if (!m_touch && !m_isBeingDestroyed)
++            m_touch = TouchInput::create(*m_page, hWnd);
++        handled = m_touch && protect(m_touch)->handle(message, wParam, lParam);
++        break;
++#endif
+     case WM_MOUSEACTIVATE:
+         setWasActivatedByMouseEvent(true);
+         handled = false;
+@@ -695,6 +713,12 @@
+         ::KillTimer(hWnd, UpdateActiveStateTimer);
+         updateActiveState();
+         break;
++#if USE(SUMMIT)
++    case TouchInput::kTimer:
++        if (m_touch)
++            protect(m_touch)->longPress();
++        break;
++#endif
+     }
+ 
+     handled = true;
+--- a/Source/WebKit/UIProcess/win/WebView.h
++++ b/Source/WebKit/UIProcess/win/WebView.h
+@@ -43,6 +43,9 @@
+ namespace WebKit {
+ 
+ class DrawingAreaProxy;
++#if USE(SUMMIT)
++class TouchInput;
++#endif
+ 
+ class WebView
+     : public API::ObjectImpl<API::Object::Type::View>
+@@ -182,6 +185,10 @@
+     HWND m_toolTipWindow { nullptr };
+     WTF::String m_toolTip;
+ 
++#if USE(SUMMIT)
++    RefPtr<TouchInput> m_touch;
++#endif
++
+     WebCore::IntSize m_nextResizeScrollOffset;
+ 
+     HCURSOR m_lastCursorSet { nullptr };
+--- a/Source/WebKit/WebProcess/WebPage/WebPage.h
++++ b/Source/WebKit/WebProcess/WebPage/WebPage.h
+@@ -2717,6 +2717,12 @@
+     void sendDidNotHandleTapAsClick(WebCore::LocalFrame* localRootFrame, WebCore::FloatPoint pointInLocalRootView);
+ #endif
+ 
++#if PLATFORM(WIN) && USE(SUMMIT)
++    void touchPointerSummit(uint8_t phase, WebCore::PointerID, bool primary, WebCore::FloatPoint, OptionSet<WebEventModifier>, CompletionHandler<void(uint8_t)>&&);
++    void touchScrollSummit(uint8_t phase, WebCore::FloatPoint, WebCore::FloatSize delta, WebCore::FloatSize velocity, double zoomFactor, CompletionHandler<void()>&&);
++    void touchSelectSummit(uint8_t phase, WebCore::FloatPoint, CompletionHandler<void(bool)>&&);
++    void touchDetachSummit();
++#endif
+     void cancelPointer(WebCore::PointerID, const WebCore::IntPoint&);
+     void touchWithIdentifierWasRemoved(WebCore::PointerID);
+     void resetPointerCapture();
+--- a/Source/WebKit/WebProcess/WebPage/WebPage.messages.in
++++ b/Source/WebKit/WebProcess/WebPage/WebPage.messages.in
+@@ -204,6 +204,12 @@
+     TouchEvent(Ref<WebKit::WebTouchEvent> event) -> (enum:uint32_t std::optional<WebKit::WebEventType> eventType, bool handled)
+ #endif
+ 
++#if PLATFORM(WIN) && USE(SUMMIT)
++    TouchPointerSummit(uint8_t phase, WebCore::PointerID pointerId, bool primary, WebCore::FloatPoint point, OptionSet<WebKit::WebEventModifier> modifiers) -> (uint8_t target)
++    TouchScrollSummit(uint8_t phase, WebCore::FloatPoint point, WebCore::FloatSize delta, WebCore::FloatSize velocity, double zoomFactor) -> ()
++    TouchSelectSummit(uint8_t phase, WebCore::FloatPoint point) -> (bool selected)
++#endif
++
+     CancelPointer(WebCore::PointerID pointerId, WebCore::IntPoint documentPoint)
+     TouchWithIdentifierWasRemoved(WebCore::PointerID pointerId)
+     ResetPointerCapture()
+--- a/Source/WebKit/WebProcess/WebPage/win/WebPageWin.cpp
++++ b/Source/WebKit/WebProcess/WebPage/win/WebPageWin.cpp
+@@ -65,6 +65,9 @@
+ 
+ void WebPage::platformDetach()
+ {
++#if USE(SUMMIT)
++    touchDetachSummit();
++#endif
+ }
+ 
+ void WebPage::getPlatformEditorState(LocalFrame&, EditorState&) const

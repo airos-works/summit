@@ -632,6 +632,8 @@ void Window::command(unsigned id)
     case ZoomIn:
     case ZoomOut:
         if (page) {
+            // Also what two fingers zoomed (#906).
+            if (id == ZoomReset && WKPageGetScaleFactor(page) != 1) WKPageSetScaleFactor(page, 1, WKPointMake(0, 0));
             tab()->setZoom(id == ZoomReset ? 1. : NextZoomLevel(tab()->zoom, id == ZoomIn ? 1 : -1));
             auto key = ZoomKey(tab()->record.url);
             if (!privateMode && !key.empty()) {
@@ -776,10 +778,14 @@ bool Window::handle(MSG& msg)
         if (pressed || key) hideSearchButton();
         if (key && msg.wParam == VK_ESCAPE) return true;
     }
-    if (msg.message == WM_LBUTTONUP || msg.message == WM_MBUTTONUP)
+    // A finger on a page sends no mouse messages (#906).
+    POINTER_INPUT_TYPE pointer = PT_POINTER;
+    const bool finger = (msg.message == WM_POINTERDOWN || msg.message == WM_POINTERUP) && GetPointerType(GET_POINTERID_WPARAM(msg.wParam), &pointer) && pointer == PT_TOUCH;
+    const bool fingerDown = finger && msg.message == WM_POINTERDOWN, fingerUp = finger && msg.message == WM_POINTERUP;
+    if (msg.message == WM_LBUTTONUP || msg.message == WM_MBUTTONUP || fingerUp)
         lastClick = { GetTickCount64(), msg.message == WM_MBUTTONUP, GetKeyState(VK_CONTROL) < 0, GetKeyState(VK_SHIFT) < 0, GetKeyState(VK_MENU) < 0 };
     // A click in another pane goes to it, and then to its page.
-    if (msg.message == WM_LBUTTONDOWN || msg.message == WM_RBUTTONDOWN || msg.message == WM_MBUTTONDOWN)
+    if (msg.message == WM_LBUTTONDOWN || msg.message == WM_RBUTTONDOWN || msg.message == WM_MBUTTONDOWN || fingerDown)
         if (const auto* shown = shownTiling(); shown && msg.hwnd != hwnd)
             for (auto id : shown->Tabs())
                 if (auto* pane = findTab(id); pane && pane != tab() && pane->child && (msg.hwnd == pane->child || IsChild(pane->child, msg.hwnd))) {
@@ -788,7 +794,7 @@ bool Window::handle(MSG& msg)
                 }
     const bool typing = msg.message == WM_KEYDOWN && (msg.hwnd == address || msg.hwnd == find) && GetKeyState(VK_CONTROL) >= 0
         && msg.wParam != VK_RETURN && (msg.wParam < VK_F1 || msg.wParam > VK_F24);
-    if (msg.message == WM_LBUTTONUP || msg.message == WM_MBUTTONUP || (msg.message == WM_KEYDOWN && !typing)) lastInput = GetTickCount64();
+    if (msg.message == WM_LBUTTONUP || msg.message == WM_MBUTTONUP || fingerUp || (msg.message == WM_KEYDOWN && !typing)) lastInput = GetTickCount64();
     if (cycleKey(msg) || mouseKey(msg)) return true;
     if (previewKey(msg)) return true;
     if (preview.frame && GetAncestor(msg.hwnd, GA_ROOT) == preview.frame && msg.message != WM_KEYDOWN && msg.message != WM_SYSKEYDOWN) return false;
