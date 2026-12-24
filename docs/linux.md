@@ -845,7 +845,11 @@ certificate exceptions and bounce tracking protection.
   Cancel and after one that the engine withdrew. For this Summit's libsoup
   replaces a cancelled sign-in of the proxy, as libsoup itself does for those
   of websites
-  (`tools/android/cerbero-recipes/libsoup/0009-proxy-asks-again.patch`).
+  (`tools/android/cerbero-recipes/libsoup/0009-proxy-asks-again.patch`). The
+  sign-in is kept for each proxy (host and port) in a window's session, in
+  memory, and used for every request to that proxy, also for those without
+  credentials for the site, as a page's icon (#980, `0010-…`): they do not
+  bring the question back.
 - **A proxy that cannot be reached** (#923): GIO reports it with the same
   errors as a site that does not answer, and also when a working SOCKS proxy
   could not reach the site. So when a page fails for want of a connection,

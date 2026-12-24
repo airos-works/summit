@@ -1,0 +1,214 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Summit <summit@localhost>
+Date: Fri, 25 Dec 2026 00:00:00 +0000
+Subject: [PATCH] auth: a sign-in for each proxy, for every message to it
+
+The auth manager kept one SoupAuth for whatever proxy, and a message with
+SOUP_MESSAGE_DO_NOT_USE_AUTH_CACHE went without it, so that the proxy asked
+again for the icon of a page and for other requests without credentials
+(summit#980). The sign-ins are now kept by the proxy's host and port, and
+go with every message whose connection ends at that proxy. The flag is about
+the server. soup_auth_manager_clear_cached_credentials () clears them too.
+
+Ours, not upstream as of December 2026.
+
+---
+--- a/libsoup/auth/soup-auth-manager.c
++++ b/libsoup/auth/soup-auth-manager.c
+@@ -13,6 +13,7 @@
+ 
+ #include "soup-auth-manager.h"
+ #include "soup.h"
++#include "soup-connection.h"
+ #include "soup-connection-auth.h"
+ #include "soup-message-private.h"
+ #include "soup-message-headers-private.h"
+@@ -53,7 +54,7 @@
+ 	GPtrArray *auth_types;
+ 	gboolean auto_ntlm;
+ 
+-	SoupAuth *proxy_auth;
++	GHashTable *proxy_auths;       /* host:port of the proxy -> SoupAuth */
+         GMutex mutex;
+ 	GHashTable *auth_hosts;
+ } SoupAuthManagerPrivate;
+@@ -84,6 +85,8 @@
+ 						  soup_uri_host_equal,
+ 						  NULL,
+ 						  (GDestroyNotify)soup_auth_host_free);
++	priv->proxy_auths = g_hash_table_new_full (g_str_hash, g_str_equal,
++						   g_free, g_object_unref);
+         g_mutex_init (&priv->mutex);
+ }
+ 
+@@ -96,7 +99,7 @@
+ 
+ 	g_hash_table_destroy (priv->auth_hosts);
+ 
+-	g_clear_object (&priv->proxy_auth);
++	g_hash_table_destroy (priv->proxy_auths);
+ 
+         g_mutex_clear (&priv->mutex);
+ 
+@@ -431,7 +434,7 @@
+         SoupHeaderName authorization_header = is_proxy ? SOUP_HEADER_PROXY_AUTHORIZATION : SOUP_HEADER_AUTHORIZATION;
+ 	char *token;
+ 
+-	if (soup_message_get_auth (msg))
++	if (is_proxy ? soup_message_get_proxy_auth (msg) : soup_message_get_auth (msg))
+ 		soup_message_headers_remove_common (soup_message_get_request_headers (msg), authorization_header);
+ 
+ 	if (!auth)
+@@ -487,20 +490,26 @@
+ 	return NULL;
+ }
+ 
+-static SoupAuth *
+-lookup_proxy_auth (SoupAuthManagerPrivate *priv, SoupMessage *msg)
++/* The HTTP proxy at the other end of @msg's connection, as host:port, or %NULL.
++ * Each has a sign-in of its own. */
++static char *
++get_proxy_place (SoupMessage *msg)
+ {
+-	SoupAuth *auth;
+-
+-	/* If the message already has a ready auth, use that instead */
+-	auth = soup_message_get_proxy_auth (msg);
+-	if (auth && soup_auth_is_ready (auth, msg))
+-		return auth;
++	SoupConnection *conn;
++	GUri *uri;
++	char *place = NULL;
+ 
+-	if (soup_message_query_flags (msg, SOUP_MESSAGE_DO_NOT_USE_AUTH_CACHE))
++	conn = soup_message_get_connection (msg);
++	if (!conn)
+ 		return NULL;
+ 
+-	return priv->proxy_auth;
++	/* Once a tunnel is open its connection has no proxy any more. */
++	uri = soup_connection_get_proxy_uri (conn);
++	if (uri)
++		place = g_strdup_printf ("%s:%d", g_uri_get_host (uri), g_uri_get_port (uri));
++	g_object_unref (conn);
++
++	return place;
+ }
+ 
+ static void
+@@ -685,6 +694,12 @@
+         SoupAuthManagerPrivate *priv = soup_auth_manager_get_instance_private (manager);
+ 	SoupAuth *auth = NULL, *prior_auth;
+ 	gboolean prior_auth_failed = FALSE;
++	char *place;
++
++	/* From a server: an answer like any other. */
++	place = get_proxy_place (msg);
++	if (!place)
++		return;
+ 
+         g_mutex_lock (&priv->mutex);
+ 
+@@ -695,26 +710,26 @@
+ 			prior_auth_failed = TRUE;
+ 	}
+ 
+-	if (!soup_message_query_flags (msg, SOUP_MESSAGE_DO_NOT_USE_AUTH_CACHE)) {
+-		/* A cancelled auth cannot ask any more: this message gets a new
+-		 * one, as record_auth_for_uri() does for servers. */
+-		if (priv->proxy_auth && soup_auth_is_cancelled (priv->proxy_auth))
+-			g_clear_object (&priv->proxy_auth);
+-		auth = priv->proxy_auth ? g_object_ref (priv->proxy_auth) : NULL;
+-	}
+-
+-	if (!auth) {
++	/* A cancelled auth cannot ask any more: this message gets a new
++	 * one, as record_auth_for_uri() does for servers.
++	 * SOUP_MESSAGE_DO_NOT_USE_AUTH_CACHE is about the server: the proxy
++	 * is the same for every message. */
++	auth = g_hash_table_lookup (priv->proxy_auths, place);
++	if (auth && !soup_auth_is_cancelled (auth))
++		g_object_ref (auth);
++	else {
+ 		auth = create_auth (priv, msg);
+ 		if (!auth) {
+                         g_mutex_unlock (&priv->mutex);
++			g_free (place);
+ 			return;
+                 }
+ 
+-		if (!soup_message_query_flags (msg, SOUP_MESSAGE_DO_NOT_USE_AUTH_CACHE))
+-			priv->proxy_auth = g_object_ref (auth);
++		g_hash_table_insert (priv->proxy_auths, g_strdup (place), g_object_ref (auth));
+ 	}
+ 
+         g_mutex_unlock (&priv->mutex);
++	g_free (place);
+ 
+ 	/* If we need to authenticate, try to do it. */
+ 	authenticate_auth (manager, auth, msg,
+@@ -731,15 +746,11 @@
+ 
+         g_mutex_lock (&priv->mutex);
+ 
+-	auth = lookup_proxy_auth (priv, msg);
+-	if (auth && soup_auth_is_ready (auth, msg)) {
+-		/* When not using cached credentials, update the Authorization header
+-		 * right before requeuing the message.
+-		 */
+-		if (soup_message_query_flags (msg, SOUP_MESSAGE_DO_NOT_USE_AUTH_CACHE))
+-			update_authorization_header (msg, auth, TRUE);
++	/* The one of proxy_auth_got_headers (). The header is written when the
++	 * message starts again. */
++	auth = soup_message_get_proxy_auth (msg);
++	if (auth && soup_auth_is_ready (auth, msg))
+ 		soup_session_requeue_message (priv->session, msg);
+-	}
+ 
+         g_mutex_unlock (&priv->mutex);
+ }
+@@ -749,13 +760,12 @@
+ {
+         SoupAuthManagerPrivate *priv = soup_auth_manager_get_instance_private (manager);
+ 	SoupAuth *auth;
+-
+-	if (soup_message_query_flags (msg, SOUP_MESSAGE_DO_NOT_USE_AUTH_CACHE))
+-		return;
++	char *place;
+ 
+         g_mutex_lock (&priv->mutex);
+ 
+-	if (soup_message_get_method (msg) != SOUP_METHOD_CONNECT) {
++	if (soup_message_get_method (msg) != SOUP_METHOD_CONNECT &&
++	    !soup_message_query_flags (msg, SOUP_MESSAGE_DO_NOT_USE_AUTH_CACHE)) {
+ 		auth = lookup_auth (priv, msg);
+ 		if (auth) {
+ 			authenticate_auth (manager, auth, msg, FALSE, FALSE, FALSE);
+@@ -766,14 +776,17 @@
+ 		update_authorization_header (msg, auth, FALSE);
+ 	}
+ 
+-	auth = lookup_proxy_auth (priv, msg);
++	place = get_proxy_place (msg);
++	auth = place ? g_hash_table_lookup (priv->proxy_auths, place) : NULL;
++	g_free (place);
+ 	if (auth) {
+ 		authenticate_auth (manager, auth, msg, FALSE, TRUE, FALSE);
+ 		if (!soup_auth_is_ready (auth, msg))
+ 			auth = NULL;
+ 	}
+-	soup_message_set_proxy_auth (msg, auth);
++	/* @msg may have started before, on another connection. */
+ 	update_authorization_header (msg, auth, TRUE);
++	soup_message_set_proxy_auth (msg, auth);
+ 
+         g_mutex_unlock (&priv->mutex);
+ }
+@@ -854,6 +867,7 @@
+ 
+         g_mutex_lock (&priv->mutex);
+ 	g_hash_table_remove_all (priv->auth_hosts);
++	g_hash_table_remove_all (priv->proxy_auths);
+         g_mutex_unlock (&priv->mutex);
+ }
+ 
