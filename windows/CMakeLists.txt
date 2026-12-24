@@ -147,6 +147,8 @@ add_library(summit_requests STATIC "${core}/OwnRequest.cpp")
 target_link_libraries(summit_requests PUBLIC summit_core summit_trust)
 target_link_libraries(Summit PRIVATE summit_requests)
 target_link_libraries(SummitUpdate PRIVATE summit_requests)
+# The proxy that both programs use (#875).
+target_sources(summit_requests PRIVATE SystemProxy.cpp)
 add_executable(TrustTests "${root}/tests/windows/TrustTests.cpp")
 target_link_libraries(TrustTests PRIVATE summit_trust)
 target_sources(Summit PRIVATE Autoplay.cpp)

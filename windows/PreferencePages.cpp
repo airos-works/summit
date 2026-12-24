@@ -1,5 +1,6 @@
 #include "PageTools.h"
 #include "Preferences.h"
+#include "SystemProxy.h"
 #include "Browser.h"
 #include "Clearing.h"
 #include "LinkRules.h"
@@ -522,16 +523,6 @@ PreferencePage privacy(Application& app)
 }
 
 // Of Windows' proxy settings.
-std::string internetSetting(const wchar_t* name)
-{
-    constexpr auto key = L"Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings";
-    DWORD size = 0;
-    if (RegGetValueW(HKEY_CURRENT_USER, key, name, RRF_RT_REG_SZ, nullptr, nullptr, &size) || size < sizeof(wchar_t) || size > 65536) return {};
-    std::wstring value(size / sizeof(wchar_t), L'\0');
-    if (RegGetValueW(HKEY_CURRENT_USER, key, name, RRF_RT_REG_SZ, nullptr, value.data(), &size)) return {};
-    return utf8(value.c_str());
-}
-
 PreferencePage network(Application& app)
 {
     auto& proxy = app.profile.network.proxy;
@@ -540,7 +531,7 @@ PreferencePage network(Application& app)
     rows.push_back(names(app, "proxy-manual", L"Proxy", proxy.mode, { { "system", L"Windows’ proxy" }, { "none", L"No proxy" }, { "manual", L"This server" } },
         app.proxyApplied.mode == "pac" ? L"Windows uses a proxy script, which Summit can’t follow: nothing loads until you go on without it or give a server. Tor windows always use Tor."
             : L"For pages, sync, updates, filter lists and language files. Tor windows always use Tor.", &Application::applyProxy));
-    if (proxy.mode == "system" && !proxy.withoutScript.empty() && app.proxyApplied.mode == "system" && proxy.withoutScript == internetSetting(L"AutoConfigURL"))
+    if (proxy.mode == "system" && !proxy.withoutScript.empty() && app.proxyApplied.mode == "system" && proxy.withoutScript == InternetSetting(L"AutoConfigURL"))
         rows.push_back(action("proxy-script", L"Windows’ proxy script is not followed", wide(proxy.withoutScript) + L"\nPages load without a proxy.",
             { { L"Stop loading without it", [&app](int) {
                   app.profile.network.proxy.withoutScript.clear();
@@ -1040,31 +1031,11 @@ bool ownWay(CURL* curl, const std::string& url, bool& proxied)
 
 }
 
-// The person's proxy, or Windows' when they follow that. The engine by itself
-// knows only the environment's. A set-up script (PAC) cannot be followed yet
-// (#879): mode "pac", with which nothing goes out until the person chooses.
+// The engine by itself knows only the environment's proxy. With a set-up script
+// nothing goes out until the person chooses (#879).
 network::ProxySettings Application::proxyInForce() const
 {
-    auto chosen = profile.network.proxy;
-    // "This server" without one yet: still Windows'.
-    if (chosen.mode == "manual" && !chosen.Manual()) chosen.mode = "system";
-    // One field stands for http and https here, as in the engine: with only an
-    // HTTP proxy, Summit's own requests go through it as the pages do (#875).
-    // The saved settings stay as they are.
-    auto forBoth = [](network::ProxySettings proxy) {
-        if (auto only = network::ProxyToOfferForHttps(proxy); !only.empty()) proxy.https = std::move(only);
-        return proxy;
-    };
-    if (chosen.mode != "system") return forBoth(std::move(chosen));
-    DWORD on = 0, size = sizeof(on);
-    if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings", L"ProxyEnable", RRF_RT_REG_DWORD, nullptr, &on, &size)) on = 0;
-    if (on)
-        if (auto proxy = network::ProxyFromWindows(internetSetting(L"ProxyServer"), internetSetting(L"ProxyOverride")); proxy.Manual()) return forBoth(std::move(proxy));
-    if (auto script = internetSetting(L"AutoConfigURL"); !script.empty() && script != chosen.withoutScript) {
-        chosen.mode = "pac";
-        chosen.pacURL = std::move(script);
-    }
-    return chosen;
+    return ProxyInForce(profile.network.proxy);
 }
 
 // Before anything can send: Summit's own requests, and sync's helper. Where

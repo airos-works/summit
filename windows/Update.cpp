@@ -2,6 +2,7 @@
 // off the UI thread and lets a check finish if the last window closes.
 #include "core/ReleaseSignature.h"
 #include "Instance.h"
+#include "SystemProxy.h"
 #include "core/OwnRequest.h"
 #include "core/RequestRoute.h"
 #include "core/UpdateCheck.h"
@@ -129,21 +130,23 @@ summit::network::ProxySettings ReadProxy()
 {
     const auto path = LocalFolder() / L"Profile.json";
     std::error_code error;
-    if (!fs::exists(path, error) && !error) return {};
+    if (!fs::exists(path, error) && !error) return ProxyInForce({});
     std::ifstream file(path, std::ios::binary);
     const auto profile = file ? nlohmann::json::parse(file, nullptr, false) : nlohmann::json();
     Require(profile.is_object(), "Could not read Summit’s network settings.");
     const auto network = profile.find("network");
-    auto proxy = network == profile.end() ? summit::network::ProxySettings {} : summit::network::FromJSON(*network).proxy;
-    if (proxy.mode == "manual" && !proxy.Manual()) proxy.mode = "system"; // as Application::proxyInForce
+    const auto chosen = network == profile.end() ? summit::network::ProxySettings {} : summit::network::FromJSON(*network).proxy;
+    auto proxy = ProxyInForce(chosen);
+    // Windows' set-up script: WinHTTP follows it.
+    if (proxy.mode == "pac" && chosen.mode != "pac") proxy.mode = "system";
     return proxy;
 }
 
 using Sink = std::function<void(const char*, DWORD)>;
 
-// The files of the release. With "Windows’ proxy" WinHTTP asks for them, which
-// knows Windows' settings, a script too; with another choice of Preferences
-// libcurl does, as for all of Summit's own requests.
+// The files of the release. libcurl asks for them, as for all of Summit's own
+// requests. Only where Windows has no fixed proxy WinHTTP does, which follows
+// Windows' set-up script.
 class Source {
 public:
     explicit Source(summit::network::ProxySettings settings)
@@ -224,7 +227,7 @@ void Source::ThroughProxy(const std::wstring& name, size_t limit, const Sink& wr
     Require(result != CURLE_HTTP_RETURNED_ERROR, unavailable);
     Require(result == CURLE_OK, transfer.limit < limit ? "The update download was interrupted."
         : summit::network::RouteFor(proxy, {}, url).proxy.empty() ? "Could not connect to the Summit release on GitHub."
-        : "Could not connect to the Summit release on GitHub through the proxy of Preferences › Network.");
+        : "Could not connect to the Summit release on GitHub through the proxy server.");
 }
 
 void Source::ThroughWindows(const std::wstring& name, size_t limit, const Sink& write, Progress* progress) const
