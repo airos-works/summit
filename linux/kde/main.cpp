@@ -970,6 +970,7 @@ int main(int argc, char** argv)
     }
     // In a GNOME session, which closes the display before that signal comes (#842). Plasma asks the windows.
     FollowSessionEnd([] {
+        Browser::shared().quit(); // the first-start assistant lets go then
         QApplication::closeAllWindows();
         QApplication::quit();
     });

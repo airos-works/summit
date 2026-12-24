@@ -83,7 +83,8 @@ public:
     void reject() override
     {
         // The first time it must be answered: Summit's own connections wait.
-        if (m_first && !m_finished)
+        // (Not when Summit quits, as at a log-out: it asks again next time.)
+        if (m_first && !m_finished && !Browser::shared().quitting())
             return;
         QWizard::reject();
     }
@@ -91,7 +92,7 @@ public:
 protected:
     void closeEvent(QCloseEvent* event) override
     {
-        if (m_first && !m_finished) {
+        if (m_first && !m_finished && !Browser::shared().quitting()) {
             event->ignore();
             return;
         }
