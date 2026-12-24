@@ -294,9 +294,12 @@ public:
     void Read(const std::function<void(const summit::Profile&)>& function) const override { function(fBrowser.profile()); }
     void Change(Kind kind, const std::function<bool(summit::Profile&)>& function) override
     {
+        const auto pages = fBrowser.profile().history.size();
         if (!function(fBrowser.profile()))
             return;
         fBrowser.saveSoon();
+        if (kind == Kind::History && fBrowser.profile().history.size() < pages)
+            fBrowser.clearSiteIcons();
         if (kind == Kind::Bookmarks)
             fBrowser.bookmarksEdited(true);
         else if (kind == Kind::History)
@@ -310,7 +313,8 @@ public:
         fBrowser.dropTabChanges();
         fBrowser.sinceLastVisit().forgetAll();
         fBrowser.updateFamiliarHosts();
-        fBrowser.saveAndScrub(removal);
+        fBrowser.clearSiteIcons();
+        fBrowser.saveAndScrub(removal, true);
     }
 
 private:

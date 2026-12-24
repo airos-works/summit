@@ -547,7 +547,14 @@ certificate exceptions and bounce tracking protection.
   the profile's backup copies (`profile.json.1` and the daily
   `profile-backup-*.json` ones), and its damaged copies are deleted: the
   profile is saved first, then the copies are scrubbed
-  (`Browser::saveAndScrub`, as air/OS's `SharedProfile`).
+  (`Browser::saveAndScrub`, as air/OS's `SharedProfile`). The copies also get the tabs open now
+  in place of those open when they were made. The engine's store of site icons
+  (`icondatabase` in the cache folder, the profile's and each container's) keeps
+  every page's address beside its icon, so it is emptied whole with any of these,
+  its write-ahead log too; the icons come back with their pages. The mark
+  `summit-cleared` in the folder says that nothing cleared is left: without it,
+  after a sudden stop or once after an update, the folder is deleted at the
+  start, before the engine opens it (`linux/common/SiteIconStore.h`).
 - **Containers** (#528, as air/OS's and Firefox's; docs/webextensions-containers.md).
   A container's tabs keep their own data, apart from the profile's and from
   each other's: cookies, site storage (local storage, IndexedDB, service

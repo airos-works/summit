@@ -10,6 +10,7 @@
 #include "core/HttpSignIn.h"
 #include "Secrets.h"
 #include "ShowInFolder.h"
+#include "SiteIconStore.h"
 #include "SyncStores.h"
 #include "TabCards.h"
 #include "VideoDrivers.h"
@@ -2526,6 +2527,9 @@ WebKitNetworkSession* Browser::makeSession(SessionKind kind, uint32_t container)
         // It leads the network process's name lookups now (applyNetworkSettings).
         if (kind == SessionKind::Profile && fPrivateSession)
             applyNetworkSettings(fPrivateSession);
+        PrepareSiteIcons(session);
+        if (kind == SessionKind::Profile)
+            PrepareContainerSiteIcons(fCacheDir / "containers");
         webkit_website_data_manager_set_favicons_enabled(webkit_network_session_get_website_data_manager(session), TRUE);
         webkit_cookie_manager_set_persistent_storage(webkit_network_session_get_cookie_manager(session),
             (data / "cookies.sqlite").c_str(), WEBKIT_COOKIE_PERSISTENT_STORAGE_SQLITE);
@@ -2664,6 +2668,20 @@ std::vector<WebKitNetworkSession*> Browser::sessionsForClearing()
     return profileSessions();
 }
 
+void Browser::clearSiteIcons(std::function<void()> done)
+{
+    // Whole, also for a time range or one site: its rows have no times and
+    // the icons come back with their pages.
+    const auto sessions = sessionsForClearing();
+    auto remaining = std::make_shared<size_t>(sessions.size());
+    auto shared = std::make_shared<std::function<void()>>(std::move(done));
+    for (auto* each : sessions)
+        ClearSiteIcons(each, [remaining, shared] {
+            if (--*remaining == 0 && *shared)
+                (*shared)();
+        });
+}
+
 const Browser::Container* Browser::findContainer(uint32_t id) const
 {
     if (!id)
@@ -2791,7 +2809,7 @@ void Browser::saveProfile()
     fWriter.Schedule(fProfile, fProfilePath);
 }
 
-void Browser::saveAndScrub(const std::function<void(summit::Profile&)>& removal)
+void Browser::saveAndScrub(std::function<void(summit::Profile&)> removal, bool history)
 {
     // Saved first, as air/OS's SharedProfile does: the save makes the file
     // it replaces profile.json.1 (#93), with what was just removed still in
@@ -2800,7 +2818,16 @@ void Browser::saveAndScrub(const std::function<void(summit::Profile&)>& removal)
     fTypedRedirects.Clear();
     for (auto& window : fWindows)
         window->fSearchSuggestions.Clear();
-    saveProfile();
+    if (history) {
+        // The copies also list tabs that were open when they were made and
+        // are closed since: they get the tabs open now.
+        saveSession();
+        removal = [removal = std::move(removal), windows = fProfile.windows](summit::Profile& copy) {
+            removal(copy);
+            copy.windows = windows;
+        };
+    } else
+        saveProfile();
     if (!fWriter.Flush().empty())
         fScrubWhenSaved.push_back(removal);
     if (fProfileWritable)
@@ -8185,7 +8212,7 @@ void Browser::clearBrowsingData(int64_t since, const ClearChoices& choices, std:
         updateFamiliarHosts();
         // The Privacy Report's counts say which sites were visited.
         fProtections->forgetStatisticsSince(since);
-        saveAndScrub(removal);
+        saveAndScrub(removal, true);
     }
     if (choices.downloads)
         fDownloads->clear();
@@ -8210,6 +8237,10 @@ void Browser::clearBrowsingData(int64_t since, const ClearChoices& choices, std:
     };
     auto pending = std::make_shared<Pending>();
     pending->done = std::move(done);
+    if (choices.history) {
+        ++pending->count;
+        clearSiteIcons([pending] { pending->finished(); });
+    }
     // The profile's session and every container's (#528, as Firefox).
     for (auto* each : types ? sessionsForClearing() : std::vector<WebKitNetworkSession*>()) {
         // WebKit's time-based clear handles cookies in the network
@@ -8635,6 +8666,7 @@ void Browser::forgetSite(const std::string& site)
 {
     if (site.empty())
         return;
+    clearSiteIcons();
     // The site's pages load again once its data is gone: sooner, they read
     // the old cookies and storage, and a page that writes as it loads
     // stores them again.
@@ -8675,7 +8707,7 @@ void Browser::forgetSite(const std::string& site)
     applyHardened();
     applyCrossSiteCookies();
     fLiveFolders->changed();
-    saveAndScrub(forget);
+    saveAndScrub(forget, true);
 }
 
 void Browser::clearChosen(const summit::quitclearing::Work& work, std::function<void()> done)
@@ -8690,9 +8722,16 @@ void Browser::clearChosen(const summit::quitclearing::Work& work, std::function<
     if (work.Has("downloads"))
         fDownloads->clear();
     if (removal)
-        saveAndScrub(removal);
+        saveAndScrub(removal, true);
     else
         saveProfile();
+    if (removal) {
+        done = [parts = std::make_shared<int>(2), done = std::move(done)] {
+            if (--*parts == 0)
+                done();
+        };
+        clearSiteIcons(done);
+    }
     // Sites kept signed in keep their cookies and data.
     if (const unsigned types = DataTypes(work.Has("cookies"), work.Has("cache")))
         clearWebsiteData(types, work.kept, { }, std::move(done));

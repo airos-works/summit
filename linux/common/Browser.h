@@ -1361,8 +1361,9 @@ public:
     void saveNow();
     // Saves the profile now, then removes from its backup copies what
     // removal removed from it (and deletes the damaged copies): for what
-    // was cleared or forgotten (#530).
-    void saveAndScrub(const std::function<void(summit::Profile&)>& removal);
+    // was cleared or forgotten (#530). history: pages were removed, so the
+    // copies also lose the tabs that are closed since.
+    void saveAndScrub(std::function<void(summit::Profile&)> removal, bool history = false);
     // Removes the history of the last seconds since the epoch (0: all of it,
     // with the recently closed tabs).
     static std::function<void(summit::Profile&)> historyRemoval(int64_t since);
@@ -1750,6 +1751,8 @@ public:
     // WebGPU, Web Audio, WebRTC and more) for a tab's site.
     summit::Profile::Hardening hardeningFor(const Tab&) const;
     void updateFamiliarHosts();
+    // The engine's site icons go with the history (SiteIconStore.h).
+    void clearSiteIcons(std::function<void()> done = { });
     // Turns it on or off for the site of the tab's page (normal windows only:
     // the choice is kept in the profile) and loads the page again.
     void setSiteHardened(Tab&, bool on);
