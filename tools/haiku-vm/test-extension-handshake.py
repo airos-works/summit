@@ -37,55 +37,86 @@ def mcp_forward(env):
     # token through stdin, including when starting Summit, so CI never logs it.
     port = loopback_port()
     forward = f'127.0.0.1:{port}:127.0.0.1:7828'
-    tunnel = subprocess.Popen([HERE / 'ssh.sh', '-N', '-o', 'ExitOnForwardFailure=yes', '-L', forward],
-                              stdin=subprocess.DEVNULL, env=env)
-    try:
-        deadline = time.monotonic() + 30
-        while True:
-            if tunnel.poll() is not None or time.monotonic() >= deadline:
-                raise SystemExit('Cannot reach Summit in the test VM')
-            try:
-                with socket.create_connection(('127.0.0.1', port), timeout=1):
-                    break
-            except OSError:
-                time.sleep(0.2)
-        yield f'http://127.0.0.1:{port}/mcp'
-    finally:
-        tunnel.terminate()
-        tunnel.wait(timeout=10)
-
-
-def wait_for_summit(env, url):
-    # ssh takes a connection also while nothing listens in the VM yet, and then
-    # closes it. Any answer over HTTP, a refusal too, is Summit's own.
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-    deadline = time.monotonic() + 90
-    while True:
+    with tempfile.TemporaryFile() as said:
+        tunnel = subprocess.Popen([HERE / 'ssh.sh', '-N', '-o', 'ExitOnForwardFailure=yes', '-L', forward],
+                                  stdin=subprocess.DEVNULL, stderr=said, env=env)
         try:
-            opener.open(url, timeout=10).close()
+            deadline = time.monotonic() + 30
+            while True:
+                if tunnel.poll() is not None or time.monotonic() >= deadline:
+                    raise SystemExit('Cannot reach Summit in the test VM')
+                try:
+                    with socket.create_connection(('127.0.0.1', port), timeout=1):
+                        break
+                except OSError:
+                    time.sleep(0.2)
+            yield f'http://127.0.0.1:{port}/mcp', said
+        finally:
+            tunnel.terminate()
+            tunnel.wait(timeout=10)
+            os.lseek(said.fileno(), 0, os.SEEK_SET)
+            sys.stderr.write(said.read().decode(errors='replace'))
+
+
+def refusals(said):
+    # What ssh writes when nothing listens on the port in the VM.
+    return os.pread(said.fileno(), 1 << 20, 0).count(b'open failed')
+
+
+def wait_for_summit(url, said):
+    # ssh takes a connection also while nothing listens in the VM yet, and then
+    # closes it. Any answer over HTTP, a refusal too, is Summit's own. Each try
+    # without one is printed. A connection that Summit took and closed without
+    # an answer is a fault, not a reason to ask again.
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    start = time.monotonic()
+    while True:
+        refused = refusals(said)
+        try:
+            opener.open(url, timeout=30).close()
             return
         except urllib.error.HTTPError as answer:
             answer.close()
             return
         except (OSError, http.client.HTTPException) as error:
-            if time.monotonic() >= deadline:
-                subprocess.run([HERE / 'ssh.sh', 'ps | grep Summit; tail -40 /Data/handshake.log'],
-                               stdin=subprocess.DEVNULL, env=env, timeout=60)
-                raise SystemExit(f'Summit does not answer in the test VM: {error}')
+            waited = time.monotonic() - start
+            # ssh writes its line before it closes the connection.
+            listening = refusals(said) == refused
+            print(f'No answer from Summit after {waited:.1f} s ({time.strftime("%H:%M:%S", time.gmtime())} UTC, '
+                  f'{"connection taken" if listening else "not listening"}): {type(error).__name__}: {error}', flush=True)
+            if listening:
+                raise SystemExit('Summit took a connection and did not answer')
+            if waited >= 90:
+                raise SystemExit('Summit does not listen in the test VM')
         time.sleep(0.5)
 
 
+def show_state(env):
+    # Whether Summit still runs, and what it and the system wrote.
+    print('State of the test VM:', flush=True)
+    try:
+        subprocess.run([HERE / 'ssh.sh', 'date; ps | grep -i summit; echo "== handshake.log"; tail -100 /Data/handshake.log; '
+                        'echo "== syslog"; grep -av sshd /var/log/syslog | tail -80'],
+                       stdin=subprocess.DEVNULL, env=env, timeout=60)
+    except subprocess.TimeoutExpired:
+        print('The test VM does not answer', flush=True)
+
+
 def privacy(env, token):
-    with mcp_forward(env) as url:
-        wait_for_summit(env, url)
-        for kind in ('normal', 'private'):
-            print(f'Testing privacy defaults in a {kind} window', flush=True)
-            command = [sys.executable, HERE.parent / 'privacy-selftest.py', '--require-all',
-                       '--url', url, '--token', '-']
-            if kind == 'private':
-                command.append('--private')
-            subprocess.run(command, input=token, env=dict(env, no_proxy='127.0.0.1'),
-                           timeout=150, check=True)
+    try:
+        with mcp_forward(env) as (url, said):
+            wait_for_summit(url, said)
+            for kind in ('normal', 'private'):
+                print(f'Testing privacy defaults in a {kind} window', flush=True)
+                command = [sys.executable, HERE.parent / 'privacy-selftest.py', '--require-all',
+                           '--url', url, '--token', '-']
+                if kind == 'private':
+                    command.append('--private')
+                subprocess.run(command, input=token, env=dict(env, no_proxy='127.0.0.1'),
+                               timeout=150, check=True)
+    except (SystemExit, subprocess.SubprocessError):
+        show_state(env)
+        raise
 
 
 class Handler(http.server.SimpleHTTPRequestHandler):
@@ -164,7 +195,7 @@ def run(vm, work, packages, server=None):
             # .test root, the test CT list or the hosts file entries.
             sys.path.insert(0, str(HERE.parents[1] / 'tests/privacy-proxy'))
             from vm_transport import test_transport
-            with mcp_forward(env) as url:
+            with mcp_forward(env) as (url, _):
                 test_transport(work, guest, url)
             return
         origin = f'http://10.0.2.2:{server.server_port}'
