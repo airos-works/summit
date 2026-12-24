@@ -71,6 +71,10 @@ page view out at the chosen size. Two limits follow from the engine:
   `updateDirectTargetHaiku()`'s rectangles to the view's ancestors would let
   the page keep the device's size there, scrolled or clipped.
 
+On Windows (`windows/ResponsiveDesign.cpp`; Ctrl+Shift+M or the menu) the same
+holds, with the devices and agents of `linux/common/Responsive.cpp`. Tor windows
+have no such mode: a size or an agent of its own would set the window apart.
+
 Touch events are not emulated (the Haiku build has none). The bar's
 controls are cut off at the right in windows narrower than it, rather than
 making the window wider.

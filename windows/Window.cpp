@@ -33,6 +33,7 @@
 #include <windowsx.h>
 #include <wtsapi32.h>
 #include "ReplaceBar.h"
+#include "ResponsiveDesign.h"
 #include "PageCaptures.h"
 #include "Passwords.h"
 #include "SignIn.h"
@@ -1119,7 +1120,7 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
             dismiss();
             // The find or replace bar has the keyboard again with the window.
             const auto focus = GetFocus();
-            leftControl = focus == find || ReplaceBar::owns(focus) ? focus : nullptr;
+            leftControl = focus == find || ReplaceBar::owns(focus) || ResponsiveBar::owns(focus) ? focus : nullptr;
             // A screen reader that presses it may activate it first.
             if (!searchButton || reinterpret_cast<HWND>(l) != searchButton) hideSearchButton();
             endCycle(true);

@@ -3,6 +3,7 @@
 #include "Instance.h"
 #include "Paint.h"
 #include "TorService.h"
+#include "../linux/common/Responsive.h"
 #include "core/ExternalLinks.h"
 #include "core/QuitClearing.h"
 #include "core/Address.h"
@@ -115,6 +116,7 @@ enum Command : unsigned {
     CopyHighlightLink = 328, ReadAloud = 329, // SmallCommands.cpp
     ShowTasks = 330, // TaskManager.cpp
     ShowPageTweaks = 334, // PageTweaks.cpp
+    ResponsiveMode = 335, // ResponsiveDesign.cpp
     CompactModeOn = 331, FocusModeOn = 332, // FocusMode.cpp
     LockPrivate = 333, // PrivateLock.cpp
     ExportBookmarksFile = 315, // ExportBookmarks.cpp
@@ -142,6 +144,7 @@ struct Sharing;
 class TabCard;
 class GroupPanel;
 class ReplaceBar;
+class ResponsiveBar;
 class PageCaptures;
 class SignIns;
 class TabSwitcher;
@@ -263,6 +266,8 @@ struct Tab {
     void navigate(std::string url, bool forPage = false);
     void show(bool);
     void resized(RECT);
+    desktop::ResponsiveState responsive;
+    RECT responsiveRect(RECT room) const;
     Tab* followerFor(WKNavigationActionRef) const;
     bool toOpenTab(WKNavigationActionRef);
     bool routed(WKNavigationActionRef);
@@ -596,6 +601,14 @@ struct Window {
     static constexpr UINT_PTR panelTimer = 9;
     std::unique_ptr<GroupPanel> panel;
     std::unique_ptr<ReplaceBar> replacing;
+    // Responsive Design Mode (ResponsiveDesign.cpp); the last choices are a
+    // new tab's.
+    std::unique_ptr<ResponsiveBar> responsive;
+    desktop::ResponsiveState lastResponsive;
+    bool canBeResponsive() const;
+    void toggleResponsive();
+    void setResponsive(Tab&, desktop::ResponsiveState);
+    void applyResponsive();
     void panelHover(int64_t key);
     void panelDue();
     void openPanel(int64_t key, bool focus);

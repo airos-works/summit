@@ -24,6 +24,7 @@
 #include "ui/PageScripts.h"
 #include "PictureInPicture.h"
 #include "ReplaceBar.h"
+#include "ResponsiveDesign.h"
 #include "BusyTabs.h"
 #include "PageCaptures.h"
 #include "Share.h"
@@ -847,6 +848,7 @@ int Application::run(const LaunchRequest& request)
         if (application->pip && application->pip->key(*message)) return true;
         if (MediaPanel::key(*message) || DownloadPanel::key(*message) || TabCard::key(*message) || GroupPanel::key(*message)) return true;
         if (ReplaceBar::owns(message->hwnd)) return ReplaceBar::key(*message);
+        if (ResponsiveBar::owns(message->hwnd)) return ResponsiveBar::key(*message);
         auto root = GetAncestor(message->hwnd, GA_ROOT);
         for (const auto& window : application->windows)
             if (window->hwnd == root || window->palette->list == root || (window->preview.frame && window->preview.frame == root)) return window->handle(*message);

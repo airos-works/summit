@@ -472,6 +472,7 @@ void Tab::show(bool on)
 
 void Tab::resized(RECT r)
 {
+    r = responsiveRect(r);
     if (child && !popped) SetWindowPos(child, nullptr, r.left, r.top, r.right - r.left, r.bottom - r.top,
         SWP_NOZORDER | SWP_NOACTIVATE);
 }
@@ -481,7 +482,8 @@ void Tab::applyUserAgent()
     if (!page) return;
     // Tor windows all present Safari on macOS, whatever the setting (#609).
     const auto& preset = FindUserAgentPreset(window.tor ? "safari-macos" : window.app.profile.userAgent);
-    WKPageSetCustomUserAgent(page, wkString(wide(preset.agent)).get());
+    const auto* device = window.tor ? nullptr : desktop::ResponsiveUserAgent(responsive);
+    WKPageSetCustomUserAgent(page, wkString(wide(device ? device : preset.agent)).get());
 }
 
 void Tab::setZoom(double value)

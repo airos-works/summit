@@ -37,7 +37,7 @@ constexpr Entry entries[] = {
     { "zoom-in", ZoomIn }, { "zoom-out", ZoomOut }, { "actual-size", ZoomReset }, { "bookmark", Star },
     { "device-tabs", OtherDevicesTabs }, { "import-browser", ImportBrowser }, { "new-live-folder", NewLiveFolder },
     { "new-small-window", NewSmallWindow }, { "small-window", OpenInSmallWindow },
-    { "show-bookmarks", ShowBookmarks }, { "bookmarks-bar", BookmarksBar }, { "show-history", HistoryMenu }, { "clear-history", ClearHistory }, { "downloads", Downloads }, { "save-page", SavePage }, { "view-source", ViewSource }, { "copy-highlight-link", CopyHighlightLink }, { "start-speaking", ReadAloud }, { "task-manager", ShowTasks }, { "page-tweaks", ShowPageTweaks }, { "compact-mode", CompactModeOn }, { "focus-mode", FocusModeOn }, { "lock-private-windows", LockPrivate },
+    { "show-bookmarks", ShowBookmarks }, { "bookmarks-bar", BookmarksBar }, { "show-history", HistoryMenu }, { "clear-history", ClearHistory }, { "downloads", Downloads }, { "save-page", SavePage }, { "view-source", ViewSource }, { "copy-highlight-link", CopyHighlightLink }, { "start-speaking", ReadAloud }, { "task-manager", ShowTasks }, { "page-tweaks", ShowPageTweaks }, { "responsive-design", ResponsiveMode }, { "compact-mode", CompactModeOn }, { "focus-mode", FocusModeOn }, { "lock-private-windows", LockPrivate },
     { "extensions", ManageExtensions }, { "copy-address", CopyAddress }, { "copy-clean-link", CopyCleanLink },
     { "copy-markdown", CopyMarkdown }, { "email-page", EmailPage }, { "share", SharePage }, { "vertical-tabs", VerticalTabs },
     { "preferences", Preferences }, { "reader", ReaderView }, { "picture-in-picture", PopVideo }, { "media-controls", MediaMenu }, { "rename-tab", RenameTab }, { "tab-icon", TabIcon }, { "tidy-tabs", TidyTabs }, { "mute-site", MuteSite }, { "merge-windows", MergeWindows }, { "jump-to-selection", JumpToSelection }, { "find-selection", FindSelection }, { "translate-page", TranslatePage }, { "split-view", SplitView }, { "next-pane", NextPane }, { "previous-pane", PreviousPane }, { "add-search-engine", AddEngine },
@@ -70,7 +70,7 @@ std::string builtIn(const wchar_t* name)
 void startCommands()
 {
     // Where Windows browsers have other keys than the registry.
-    shortcuts::SetFrontEndDefaults({ { "show-history", "Mod+H" }, { "extensions", "Mod+Shift+X" }, { "clear-history", "Mod+Shift+Delete" },
+    shortcuts::SetFrontEndDefaults({ { "show-history", "Mod+H" }, { "extensions", "Mod+Shift+X" }, { "responsive-design", "Mod+Shift+M" }, { "clear-history", "Mod+Shift+Delete" },
         { "next-tab", "Mod+Tab" }, { "previous-tab", "Mod+Shift+Tab" },
         { "reader", "Mod+Option+R" }, { "next-pane", "Mod+Option+]" }, { "previous-pane", "Mod+Option+[" } });
 }
@@ -179,6 +179,7 @@ bool Window::available(std::string_view id) const
     if (id == "lock-private-windows") return std::ranges::any_of(app.windows, [](auto& window) { return window->privateMode; });
     if (id == "compact-mode" || id == "focus-mode") return !compact;
     if (id == "merge-windows") return std::ranges::any_of(app.windows, [this](auto& window) { return takesTabsOf(*window); });
+    if (id == "responsive-design") return canBeResponsive();
     if (id == "page-tweaks") return !PageTweakHost(tab()->record.url).empty();
     if (id == "mute-site") return canMuteSite(*tab());
     if (id == "find-replace" || id.starts_with("capture-")) return tab()->page && !tab()->popped;
@@ -351,6 +352,7 @@ bool Window::pageCommand(unsigned id)
     case LockPrivate: app.lockPrivateWindows(); return true;
     case FocusModeOn: setModes(compactMode, !focusMode); return true;
     case ShowTasks: showTaskManager(app); return true;
+    case ResponsiveMode: toggleResponsive(); return true;
     case ShowPageTweaks: showPageTweaks(*tab()); return true;
     case EmailPage:
         if (webPage()) ShellExecuteW(hwnd, L"open", wide("mailto:?subject=" + PercentEncode(record.title) + "&body=" + PercentEncode(copied(record.url))).c_str(),

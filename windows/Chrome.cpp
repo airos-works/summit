@@ -13,6 +13,7 @@
 #include "Menu.h"
 #include "Palette.h"
 #include "ReplaceBar.h"
+#include "ResponsiveDesign.h"
 #include "PageCaptures.h"
 #include "ui/RemoteControlIcon.h"
 #include "core/UserAgent.h"
@@ -65,6 +66,7 @@ void Window::theme()
     palette->theme();
     if (liveList) liveList->restyle();
     if (replacing) replacing->restyle();
+    if (responsive) responsive->restyle();
 }
 
 void Window::layout()
@@ -73,6 +75,7 @@ void Window::layout()
     GetClientRect(hwnd, &client);
     int width = client.right;
     applyModes();
+    applyResponsive();
     // Vertical tabs need no row above the toolbar.
     const bool side = vertical();
     // The rows above the page, moved out of the window by lift while it is
@@ -208,7 +211,10 @@ void Window::layout()
         buttons.push_back(entry);
         SendMessageW(tip, TTM_ADDTOOLW, 0, reinterpret_cast<LPARAM>(&tool));
     });
-    if (replacing) replacing->place({ 0, toolbar + px(50) + row, width, bars + top });
+    // Next to the page, below a bar that searches in it.
+    const int device = responsive ? px(responsive->height()) : 0;
+    if (responsive) responsive->place({ 0, bars + top - device, width, bars + top });
+    if (replacing) replacing->place({ 0, toolbar + px(50) + row, width, bars + top - device });
     if (finding) {
         MoveWindow(find, width - px(371), toolbar + row + px(57), px(237), px(22), TRUE);
         button(FindPrev, width - px(112), toolbar + row + px(52), L"\uE70E", L"Previous match (Shift+Enter)");
@@ -522,6 +528,11 @@ void Window::paint(HDC target, RECT dirty)
     if (!tab() || IsRectEmpty(&dirty)) return;
     const auto* split = shownTiling();
     const bool start = split || !tab()->page || tab()->failed || tab()->covered || tab()->popped;
+    // Around a page of a device's size.
+    if (RECT around {}; !start && tab()->responsive.active && IntersectRect(&around, &dirty, &pageRect)) {
+        const auto color = colors();
+        Painter { target }.fill(around, mix(color.bar, color.ink, 40));
+    }
     if (!start && dirty.bottom > pageRect.top) {
         // The page paints itself: the bar above it and the sidebar are left.
         RECT above = dirty, beside {};
@@ -892,6 +903,7 @@ void Window::menu(unsigned kind)
         }
         add(root, ViewSource, (L"&View page source\t" + shortcutFor("view-source")).c_str(), tab()->page && !tab()->failed);
         add(root, Inspect, L"Web &Inspector\tF12", tab()->page);
+        if (!tor) add(root, ResponsiveMode, (L"Respo&nsive design mode\t" + shortcutFor("responsive-design")).c_str(), canBeResponsive(), tab()->responsive.active);
         // Since Last Visit: the next visit shows what changed since now.
         if (!privateMode && app.sinceLastVisit) app.sinceLastVisit->pageItem(root, *tab());
         if (tab()->captureChoiceSaved()) add(root, ForgetCapture, L"Forget camera and microphone choice for this site");
