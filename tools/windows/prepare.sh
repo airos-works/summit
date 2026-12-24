@@ -53,6 +53,7 @@ git -C "$checkout" apply "$repo/engine/windows/share.patch"
 git -C "$checkout" apply "$repo/engine/windows/site-data.patch"
 git -C "$checkout" apply "$repo/engine/windows/profile-folders.patch"
 git -C "$checkout" apply "$repo/engine/windows/session-connections.patch"
+git -C "$checkout" apply "$repo/engine/windows/new-window.patch"
 git -C "$checkout" apply "$repo/engine/windows/memory.patch"
 
 mkdir -p "$src"

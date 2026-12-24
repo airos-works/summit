@@ -1,0 +1,40 @@
+diff --git a/Source/WebKit/UIProcess/API/C/WKNavigationActionRef.cpp b/Source/WebKit/UIProcess/API/C/WKNavigationActionRef.cpp
+--- a/Source/WebKit/UIProcess/API/C/WKNavigationActionRef.cpp
++++ b/Source/WebKit/UIProcess/API/C/WKNavigationActionRef.cpp
+@@ -28,6 +28,10 @@
+ 
+ #include "APINavigationAction.h"
+ #include "WKAPICast.h"
++#if USE(SUMMIT) && PLATFORM(WIN)
++#include "WebMouseEvent.h"
++#include <WebCore/SandboxFlags.h>
++#endif
+ 
+ WKTypeID WKNavigationActionGetTypeID()
+ {
+@@ -65,3 +69,25 @@
+ {
+     return WebKit::toImpl(action)->isProcessingUnconsumedUserGesture();
+ }
++
++#if USE(SUMMIT) && PLATFORM(WIN)
++// Whether a new window for this action has to be the one that ui.createNewPage makes of the given configuration,
++// and not a tab that the application opens itself.
++extern "C" WK_EXPORT bool WKSummitNeedsEngineWindow(WKNavigationActionRef action)
++{
++    const auto& url = WebKit::toImpl(action)->request().url();
++    return WebKit::toImpl(action)->data().effectiveSandboxFlags.contains(WebCore::SandboxFlag::PropagatesToAuxiliaryBrowsingContexts)
++        && (url.protocolIsInHTTPFamily() || url.protocolIsData() || url.protocolIsBlob());
++}
++
++// What the click or key of this action was: 1 a mouse button, 2 the middle one, 4 Ctrl, 8 Shift, 16 Alt.
++extern "C" WK_EXPORT unsigned WKSummitNavigationActionClick(WKNavigationActionRef action)
++{
++    const auto& data = WebKit::toImpl(action)->data();
++    return (data.mouseButton != WebKit::WebMouseEventButton::None ? 1 : 0)
++        | (data.mouseButton == WebKit::WebMouseEventButton::Middle ? 2 : 0)
++        | (data.modifiers.contains(WebKit::WebEventModifier::ControlKey) ? 4 : 0)
++        | (data.modifiers.contains(WebKit::WebEventModifier::ShiftKey) ? 8 : 0)
++        | (data.modifiers.contains(WebKit::WebEventModifier::AltKey) ? 16 : 0);
++}
++#endif

@@ -43,6 +43,23 @@ bool webArchive(const std::string& url)
     constexpr std::wstring_view ending = L".webarchive";
     return name.size() > ending.size() && !_wcsicmp(name.c_str() + name.size() - ending.size(), ending.data());
 }
+
+// Summit's own functions of the engine, absent from an older one.
+template<typename Call> Call engineCall(const char* name)
+{
+    HMODULE engine = nullptr;
+    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+        reinterpret_cast<LPCWSTR>(&WKPageGetTypeID), &engine);
+    return engine ? reinterpret_cast<Call>(GetProcAddress(engine, name)) : nullptr;
+}
+
+// A new window that the engine makes, with what belongs to it, and that no
+// tab of Summit's own takes the place of.
+bool engineWindow(WKNavigationActionRef action)
+{
+    static const auto ask = engineCall<bool (*)(WKNavigationActionRef)>("WKSummitNeedsEngineWindow");
+    return ask && ask(action);
+}
 }
 
 // HTTPS-first may load another scheme than the one asked for.
@@ -152,7 +169,9 @@ void Tab::connect()
         }
         else if (from(info).storeOfferChosen(action) || from(info).handsOn(action))
             from(info).refuse(action, listener);
-        else if (WKNavigationActionGetNavigationType(action) == kWKFrameNavigationTypeLinkClicked && from(info).window.previewClick()
+        else if (engineWindow(action) && !adopt(WKNavigationActionCopyTargetFrameInfo(action)))
+            WKFramePolicyListenerUse(listener); // ui.createNewPage comes
+        else if (WKNavigationActionGetNavigationType(action) == kWKFrameNavigationTypeLinkClicked && from(info).window.previewClick(action)
             && from(info).window.previewLink(from(info), urlString(adopt(WKURLRequestCopyURL(adopt(WKNavigationActionCopyRequest(action)).get())).get()))) {
             from(info).window.lastClick = {};
             from(info).refuse(action, listener);
@@ -164,7 +183,7 @@ void Tab::connect()
             const auto url = urlString(adopt(WKURLRequestCopyURL(adopt(WKNavigationActionCopyRequest(action)).get())).get());
             from(info).refuse(action, listener);
             follower->navigate(url, true);
-        } else if (WKNavigationActionGetNavigationType(action) == kWKFrameNavigationTypeLinkClicked && from(info).window.backgroundClick()) {
+        } else if (WKNavigationActionGetNavigationType(action) == kWKFrameNavigationTypeLinkClicked && from(info).window.backgroundClick(action)) {
             // A link clicked with Ctrl or the middle button: a tab behind this one.
             auto& tab = from(info);
             tab.window.lastClick = {};
@@ -258,11 +277,11 @@ void Tab::connect()
     ui.createNewPage = [](WKPageRef, WKPageConfigurationRef config, WKNavigationActionRef action,
         WKWindowFeaturesRef, const void* info) -> WKPageRef {
         auto& source = from(info).window;
-        if (source.closing || from(info).storeOfferChosen(action) || from(info).handsOn(action) || from(info).routed(action)) return nullptr;
+        if (source.closing || from(info).storeOfferChosen(action) || from(info).handsOn(action) || (!engineWindow(action) && from(info).routed(action))) return nullptr;
         // A small window has no other tabs.
         auto& window = source.tabHome();
         // A middle or Ctrl+click opens the link behind this tab.
-        const bool behind = source.backgroundClick();
+        const bool behind = source.backgroundClick(action);
         const auto last = Tab::newID();
         // Its address is that of the link from the start, for Stop and Reload
         // (#821), when the page that opens it cannot write into the empty
@@ -423,13 +442,23 @@ void Tab::navigate(std::string url, bool forPage)
     changed();
 }
 
+// The keys and the button that the engine names for this action.
+Window::Click Window::clickOf(WKNavigationActionRef action) const
+{
+    static const auto ask = engineCall<unsigned (*)(WKNavigationActionRef)>("WKSummitNavigationActionClick");
+    if (!ask) return GetTickCount64() - lastClick.time < 1500 ? lastClick : Click {};
+    const auto bits = ask(action);
+    return { bits & 1 ? GetTickCount64() : 0, bool(bits & 2), bool(bits & 4), bool(bits & 8), bool(bits & 16) };
+}
+
 // The pane a plain click on a link loads in, while this one leads.
 Tab* Tab::followerFor(WKNavigationActionRef action) const
 {
     const auto* tiling = window.tilingOf(id);
     const auto other = tiling ? FollowerOf(*tiling, id) : 0;
-    if (!other || WKNavigationActionGetNavigationType(action) != kWKFrameNavigationTypeLinkClicked
-        || GetTickCount64() - window.lastClick.time > 1500 || window.lastClick.middle || window.lastClick.ctrl || window.lastClick.shift || window.lastClick.alt) return nullptr;
+    if (!other || WKNavigationActionGetNavigationType(action) != kWKFrameNavigationTypeLinkClicked) return nullptr;
+    const auto click = window.clickOf(action);
+    if (!click.time || click.middle || click.ctrl || click.shift || click.alt) return nullptr;
     auto frame = adopt(WKNavigationActionCopyTargetFrameInfo(action));
     if (!frame || !WKFrameInfoGetIsMainFrame(frame.get())) return nullptr;
     const auto url = urlString(adopt(WKURLRequestCopyURL(adopt(WKNavigationActionCopyRequest(action)).get())).get());
@@ -548,7 +577,7 @@ bool Tab::routed(WKNavigationActionRef action)
     if (WKNavigationActionGetNavigationType(action) != kWKFrameNavigationTypeLinkClicked || !WKNavigationActionHasUnconsumedUserGesture(action)
         || (provisional && window.lastInput < provisional) || window.preview.tab.get() == this) return false;
     const auto url = mainAddress(action);
-    return !url.empty() && window.app.routeFollowed(*this, url, !window.backgroundClick());
+    return !url.empty() && window.app.routeFollowed(*this, url, !window.backgroundClick(action));
 }
 
 // A site that another one replaces (#715).
@@ -564,7 +593,7 @@ bool Tab::rewritten(WKNavigationActionRef action)
     const auto url = mainAddress(action);
     auto other = url.empty() ? std::nullopt : window.app.rewrittenAddress(url);
     if (!other || (!added && record.url.substr(0, record.url.find('#')) == url.substr(0, url.find('#')))) return false;
-    const bool behind = window.backgroundClick() && type == kWKFrameNavigationTypeLinkClicked;
+    const bool behind = window.backgroundClick(action) && type == kWKFrameNavigationTypeLinkClicked;
     if (behind) window.lastClick = {};
     onMain([id = id, other = std::move(*other), behind, added] {
         auto* tab = tabWithID(id);
@@ -583,7 +612,8 @@ bool Tab::toOpenTab(WKNavigationActionRef action)
     if (WKNavigationActionGetNavigationType(action) != kWKFrameNavigationTypeLinkClicked || !WKNavigationActionHasUnconsumedUserGesture(action)
         || window.preview.tab.get() == this) return false;
     const auto held = [](int key) { return GetKeyState(key) < 0; };
-    if (held(VK_SHIFT) || held(VK_CONTROL) || held(VK_MENU) || (GetTickCount64() - window.lastClick.time < 1500 && (window.lastClick.shift || window.lastClick.alt))) return false;
+    const auto click = window.clickOf(action);
+    if (held(VK_SHIFT) || held(VK_CONTROL) || held(VK_MENU) || click.shift || click.alt) return false;
     auto request = adopt(WKNavigationActionCopyRequest(action));
     if (const auto method = adopt(WKURLRequestCopyHTTPMethod(request.get())); method && string(method.get()) != L"GET") return false;
     // In this page's place or in a new tab, not in a frame.

@@ -70,12 +70,13 @@ void registerClasses()
 }
 }
 
-bool Window::previewClick() const
+bool Window::previewClick(WKNavigationActionRef action) const
 {
-    if (compact || GetTickCount64() - lastClick.time > 1500 || lastClick.middle || lastClick.ctrl) return false;
+    const auto click = clickOf(action);
+    if (compact || !click.time || click.middle || click.ctrl) return false;
     switch (ParsePreviewClick(app.profile.tabPreferences.linkPreviewClick)) {
-    case PreviewClick::Shift: return lastClick.shift && !lastClick.alt;
-    case PreviewClick::Alt: return lastClick.alt && !lastClick.shift;
+    case PreviewClick::Shift: return click.shift && !click.alt;
+    case PreviewClick::Alt: return click.alt && !click.shift;
     case PreviewClick::Off: break;
     }
     return false;

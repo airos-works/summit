@@ -41,7 +41,7 @@ bool Tab::sentOverHttps(WKNavigationActionRef action)
     const auto secure = overHttps(url);
     if (secure.empty()) return false;
     const auto method = adopt(WKURLRequestCopyHTTPMethod(request.get()));
-    const bool added = !frame, behind = added && window.backgroundClick();
+    const bool added = !frame, behind = added && window.backgroundClick(action);
     // A form is not sent, and not made a plain request.
     const bool ask = (method && string(method.get()) != L"GET") || (!added && !httpsRounds.Another(secure));
     if (behind) window.lastClick = {};

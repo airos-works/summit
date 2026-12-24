@@ -478,9 +478,12 @@ struct Window {
         bool middle = false, ctrl = false, shift = false, alt = false;
     } lastClick;
     ULONGLONG lastInput = 0; // a key or a button, GetTickCount64; not typing in the window's own fields
-    bool backgroundClick() const
+    // What this action itself was clicked with, from the engine (Tab.cpp).
+    Click clickOf(WKNavigationActionRef) const;
+    bool backgroundClick(WKNavigationActionRef action) const
     {
-        return GetTickCount64() - lastClick.time < 1500 && (lastClick.middle || lastClick.ctrl) && !lastClick.shift;
+        const auto click = clickOf(action);
+        return (click.middle || click.ctrl) && !click.shift;
     }
     std::vector<Button> buttons;
     std::unique_ptr<Palette> palette;
@@ -835,7 +838,7 @@ struct Window {
     bool readerAlways() const;
     void setReaderAlways(bool);
     void readerMenu(POINT);
-    bool previewClick() const;
+    bool previewClick(WKNavigationActionRef) const;
     bool previewLink(Tab& source, const std::string& url);
     RECT previewPage() const;
     void layoutPreview();
