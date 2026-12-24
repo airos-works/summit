@@ -143234,10 +143234,10 @@ index 0000000000000000000000000000000000000000..09e42d8e9a598aa58a68373c51c4d590
 +#endif
 +
 diff --git a/Source/WebCore/platform/network/soup/WebKitFormDataInputStream.cpp b/Source/WebCore/platform/network/soup/WebKitFormDataInputStream.cpp
-index 7c1cbc4fb03da59bd0e5e5efc38a0f586f4a69ae..7bc00c083a3741a8a4b98c9fa235e1515016da83 100644
+index 7c1cbc4fb03da59bd0e5e5efc38a0f586f4a69ae..de3bab08e5b7102ae69841364bca1432976a34bb 100644
 --- a/Source/WebCore/platform/network/soup/WebKitFormDataInputStream.cpp
 +++ b/Source/WebCore/platform/network/soup/WebKitFormDataInputStream.cpp
-@@ -27,18 +27,46 @@
+@@ -27,18 +27,49 @@
  #include "WebKitFormDataInputStream.h"
  
  #include "BlobData.h"
@@ -143280,11 +143280,14 @@ index 7c1cbc4fb03da59bd0e5e5efc38a0f586f4a69ae..7bc00c083a3741a8a4b98c9fa235e151
 +    // The pending stream is the current element.
 +    RefPtr<PendingStreamState> pendingStream;
 +    RefPtr<PendingStreamWaiter> pendingWaiter;
++    // What was announced for each element, and a file that no longer has it.
++    Vector<uint64_t> announcedLengths;
++    bool fileFailed;
 +#endif
  };
  
  static void webkitFormDataInputStreamPollableInterfaceInit(GPollableInputStreamInterface*);
-@@ -54,6 +82,10 @@ static bool webkitFormDataInputStreamCreateNextStream(WebKitFormDataInputStream*
+@@ -54,6 +85,10 @@ static bool webkitFormDataInputStreamCreateNextStream(WebKitFormDataInputStream*
          priv->currentStream = nullptr;
          priv->currentStreamRangeLength = BlobDataItem::toEndOfFile;
      }
@@ -143295,8 +143298,32 @@ index 7c1cbc4fb03da59bd0e5e5efc38a0f586f4a69ae..7bc00c083a3741a8a4b98c9fa235e151
  
      const auto& elements = priv->formData->elements();
      if (elements.size() == priv->nextIndex)
-@@ -75,22 +107,71 @@ static bool webkitFormDataInputStreamCreateNextStream(WebKitFormDataInputStream*
+@@ -65,6 +100,20 @@ static bool webkitFormDataInputStreamCreateNextStream(WebKitFormDataInputStream*
+             GRefPtr bytes = gBytesNewStatic(data.span());
+             priv->currentStream = adoptGRef(g_memory_input_stream_new_from_bytes(bytes.get()));
+         }, [priv, cancellable] (const FormDataElement::EncodedFileData& fileData) {
++#if USE(SUMMIT)
++            // The request's length counts this file, so without it the server
++            // would wait for the rest: the request fails instead.
++            priv->fileFailed = true;
++            if (!fileData.fileModificationTimeMatchesExpectation())
++                return;
++            GRefPtr<GFile> file = gFileNewForPath(FileSystem::fileSystemRepresentation(fileData.filename.impl()));
++            GRefPtr<GInputStream> opened = adoptGRef(G_INPUT_STREAM(g_file_read(file.get(), cancellable, nullptr)));
++            if (!opened || (fileData.fileStart > 0 && !g_seekable_seek(G_SEEKABLE(opened.get()), fileData.fileStart, G_SEEK_SET, cancellable, nullptr)))
++                return;
++            priv->currentStream = WTF::move(opened);
++            priv->currentStreamRangeLength = priv->announcedLengths[priv->nextIndex - 1];
++            priv->fileFailed = false;
++#else
+             if (fileData.fileModificationTimeMatchesExpectation()) {
+                 GRefPtr<GFile> file = gFileNewForPath(FileSystem::fileSystemRepresentation(fileData.filename.impl()));
+                 priv->currentStream = adoptGRef(G_INPUT_STREAM(g_file_read(file.get(), cancellable, nullptr)));
+@@ -73,24 +122,95 @@ static bool webkitFormDataInputStreamCreateNextStream(WebKitFormDataInputStream*
+                 if (priv->currentStream)
+                     priv->currentStreamRangeLength = fileData.fileLength;
              }
++#endif
          }, [] (const FormDataElement::EncodedBlobData&) {
              ASSERT_NOT_REACHED();
 -        }, [] (const FormDataElement::PendingStreamData&) {
@@ -143342,33 +143369,72 @@ index 7c1cbc4fb03da59bd0e5e5efc38a0f586f4a69ae..7bc00c083a3741a8a4b98c9fa235e151
 +}
 +#endif
 +
++#if USE(SUMMIT)
++static gssize webkitFormDataInputStreamFileFailed(WebKitFormDataInputStream* stream, GError** error)
++{
++    stream->priv->fileFailed = true;
++    g_set_error_literal(error, g_quark_from_static_string("SummitUpload"), 1, "A file to be sent has changed or can't be read. Choose it again and send it once more.");
++    return -1;
++}
++#endif
++
++// Goes to the next element; false when its file failed.
++static bool webkitFormDataInputStreamAdvance(WebKitFormDataInputStream* stream, GCancellable* cancellable)
++{
++    while (!webkitFormDataInputStreamCreateNextStream(stream, cancellable)) {
++#if USE(SUMMIT)
++        if (stream->priv->fileFailed)
++            return false;
++#endif
++    }
++    return true;
++}
++
  static gssize webkitFormDataInputStreamRead(GInputStream* input, void* buffer, gsize count, GCancellable* cancellable, GError** error)
  {
      auto* stream = WEBKIT_FORM_DATA_INPUT_STREAM(input);
      auto* priv = stream->priv;
 +#if USE(SUMMIT)
-+    if (!priv->currentStream && !priv->pendingStream)
-+#else
-     if (!priv->currentStream)
-+#endif
-         while (!webkitFormDataInputStreamCreateNextStream(stream, cancellable)) { }
- 
-+#if USE(SUMMIT)
++    if (priv->fileFailed || (!priv->currentStream && !priv->pendingStream && !webkitFormDataInputStreamAdvance(stream, cancellable)))
++        return webkitFormDataInputStreamFileFailed(stream, error);
++
 +    while (priv->currentStream || priv->pendingStream) {
 +        if (priv->pendingStream) {
 +            auto bytesRead = webkitFormDataInputStreamReadPending(stream, buffer, count, error);
 +            if (bytesRead)
 +                return bytesRead;
-+            while (!webkitFormDataInputStreamCreateNextStream(stream, cancellable)) { }
++            if (!webkitFormDataInputStreamAdvance(stream, cancellable))
++                return webkitFormDataInputStreamFileFailed(stream, error);
 +            continue;
 +        }
 +#else
+     if (!priv->currentStream)
+-        while (!webkitFormDataInputStreamCreateNextStream(stream, cancellable)) { }
++        webkitFormDataInputStreamAdvance(stream, cancellable);
+ 
      while (priv->currentStream) {
 +#endif
          auto bytesToRead = count;
          if (priv->currentStreamRangeLength != BlobDataItem::toEndOfFile && static_cast<unsigned long long>(priv->currentStreamRangeLength) < count)
              bytesToRead = priv->currentStreamRangeLength;
-@@ -120,6 +201,10 @@ static gboolean webkitFormDataInputStreamClose(GInputStream* input, GCancellable
+@@ -105,7 +225,15 @@ static gssize webkitFormDataInputStreamRead(GInputStream* input, void* buffer, g
+             return bytesRead;
+         }
+ 
+-        while (!webkitFormDataInputStreamCreateNextStream(stream, cancellable)) { }
++#if USE(SUMMIT)
++        // The file got shorter while it was read, or since it was chosen.
++        if (priv->currentStreamRangeLength > 0)
++            return webkitFormDataInputStreamFileFailed(stream, error);
++        if (!webkitFormDataInputStreamAdvance(stream, cancellable))
++            return webkitFormDataInputStreamFileFailed(stream, error);
++#else
++        webkitFormDataInputStreamAdvance(stream, cancellable);
++#endif
+     }
+ 
+     return 0;
+@@ -120,6 +248,10 @@ static gboolean webkitFormDataInputStreamClose(GInputStream* input, GCancellable
          priv->currentStreamRangeLength = BlobDataItem::toEndOfFile;
      }
      priv->nextIndex = priv->formData->elements().size();
@@ -143379,7 +143445,21 @@ index 7c1cbc4fb03da59bd0e5e5efc38a0f586f4a69ae..7bc00c083a3741a8a4b98c9fa235e151
  
      return TRUE;
  }
-@@ -171,18 +256,75 @@ static gboolean webkitFormDataInputStreamCanPoll(GPollableInputStream* stream)
+@@ -145,6 +277,13 @@ GRefPtr<GInputStream> webkitFormDataInputStreamNew(Ref<FormData>&& formData)
+             break;
+         }
+     }
++#if USE(SUMMIT)
++    if (!stream->priv->canPoll) {
++        stream->priv->announcedLengths = stream->priv->formData->elements().map([](auto& element) {
++            return element.lengthInBytes([](auto&) -> uint64_t { return 0; });
++        });
++    }
++#endif
+ 
+     return adoptGRef(G_INPUT_STREAM((stream)));
+ }
+@@ -171,18 +310,75 @@ static gboolean webkitFormDataInputStreamCanPoll(GPollableInputStream* stream)
  static gboolean webkitFormDataInputStreamIsReadable(GPollableInputStream* stream)
  {
      auto* priv = WEBKIT_FORM_DATA_INPUT_STREAM(stream)->priv;
