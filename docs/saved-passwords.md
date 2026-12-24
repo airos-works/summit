@@ -30,6 +30,13 @@ seals every secret before it gets there (`src/ui/SecretVault.{h,cpp}`):
 - The data key is the generic key "summit-vault" in the "Summit" keyring.
   Records that older versions stored in the clear are sealed at the next start.
 
+The first use of a keyring makes the key store ask whether Summit may use it,
+once for each kind of access. Its window opens behind Summit's, so
+`src/ui/WatchedKeyStore` looks for it while a call waits, brings it to the
+front, once for each call, and says in the status bar that the key store waits
+for an answer (#870).
+It leaves the window where it is while another application is in front.
+
 ## Threat model
 
 | | No primary password | Primary password |

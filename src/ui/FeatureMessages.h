@@ -194,6 +194,9 @@ namespace summit {
 // kPasswordSaved: "error" when saving failed.
 constexpr uint32 kPasswordChecked = 'pwck';
 constexpr uint32 kPasswordSaved = 'pwsv';
+// The key store asks the user something and a call waits for the answer
+// (#870); "asks" false: no longer.
+constexpr uint32 kKeyStoreAsks = 'ksas';
 }
 namespace summit {
 // A page that could not be loaded (#89): its error page's Try Again ("tab"),

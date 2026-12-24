@@ -1,3 +1,4 @@
+#include "WatchedKeyStore.h"
 #include "SecretVault.h"
 #include "AutoFillStore.h"
 #include "FingerprintReader.h"
@@ -152,7 +153,7 @@ bool Derive(const std::string& password, const BMessage& record, Key& out)
 // remove, add, and put the old one back when adding fails).
 status_t ReadRecord(BMessage& record)
 {
-    BKeyStore store;
+    WatchedKeyStore store;
     BKey key;
     const status_t status = store.GetKey(kKeyring, B_KEY_TYPE_GENERIC, kVaultKey, key);
     if (status != B_OK) return status;
@@ -167,7 +168,7 @@ status_t WriteRecord(const BMessage& record)
     if (record.Flatten(&flat) != B_OK) return B_NO_MEMORY;
     BKey key(B_KEY_PURPOSE_GENERIC, kVaultKey, nullptr, static_cast<const uint8*>(flat.Buffer()), flat.BufferLength());
     OPENSSL_cleanse(const_cast<void*>(flat.Buffer()), flat.BufferLength());
-    BKeyStore store;
+    WatchedKeyStore store;
     store.AddKeyring(kKeyring);
     BKey old;
     const bool had = store.GetKey(kKeyring, B_KEY_TYPE_GENERIC, kVaultKey, old) == B_OK;
@@ -181,7 +182,7 @@ status_t WriteRecord(const BMessage& record)
 // keyrings (then the vault is made and they are sealed at once).
 bool AnyStoredSecrets()
 {
-    BKeyStore store;
+    WatchedKeyStore store;
     uint32 cookie = 0;
     BPasswordKey password;
     if (store.GetNextKey(kKeyring, B_KEY_TYPE_PASSWORD, B_KEY_PURPOSE_WEB, cookie, password) == B_OK) return true;

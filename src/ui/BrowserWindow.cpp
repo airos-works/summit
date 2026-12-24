@@ -9518,6 +9518,12 @@ void BrowserWindow::MessageReceived(BMessage* message)
         case kPasskeyConditionalChosen: ConditionalPasskeyChosen(*message); break;
         case fingerprint::kEvent: AutofillFingerprintEvent(*message); break;
         case B_WEBKIT_PASSKEYS_CHANGED: PasskeysChanged(*message); break;
+        case kKeyStoreAsks: {
+            constexpr char kWaiting[] = "The key store waits for your answer; its window may be behind this one.";
+            if (message->GetBool("asks", false)) fStatus->SetText(kWaiting);
+            else if (!strcmp(fStatus->Text(), kWaiting)) fStatus->SetText("Ready");
+            break;
+        }
         case kPasswordSaved: {
             const std::string error = message->GetString("error", "");
             if (!error.empty()) ShowError("Could not save the password: " + error);

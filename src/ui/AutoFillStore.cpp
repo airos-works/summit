@@ -1,3 +1,4 @@
+#include "WatchedKeyStore.h"
 #include "AutoFillStore.h"
 #include "core/AutoFill.h"
 #include "SecretVault.h"
@@ -25,7 +26,7 @@ namespace CardStore {
 std::vector<AutoFillCard> Cards()
 {
     std::vector<AutoFillCard> cards;
-    BKeyStore store;
+    WatchedKeyStore store;
     uint32 cookie = 0;
     BKey key;
     // A keyring that does not exist yet (no card was ever saved) answers at
@@ -71,7 +72,7 @@ std::string Save(AutoFillCard& card)
     BMallocIO data;
     if (record.Flatten(&data) != B_OK) return "The card could not be stored.";
     record.MakeEmpty();
-    BKeyStore store;
+    WatchedKeyStore store;
     // The keyring is made on first use; it exists from then on.
     store.AddKeyring(kKeyring);
     Remove(card.id);
@@ -84,7 +85,7 @@ bool Remove(const std::string& id)
 {
     // Found by enumeration, as PasskeyStore::Remove does: keystore_server
     // asks the user once per kind of access, and listing already asked.
-    BKeyStore store;
+    WatchedKeyStore store;
     uint32 cookie = 0;
     BKey key;
     while (store.GetNextKey(kKeyring, B_KEY_TYPE_GENERIC, B_KEY_PURPOSE_WEB, cookie, key) == B_OK) {
@@ -97,7 +98,7 @@ size_t SealLegacy()
 {
     std::vector<AutoFillCard> clear;
     {
-        BKeyStore store;
+        WatchedKeyStore store;
         uint32 cookie = 0;
         BKey key;
         while (store.GetNextKey(kKeyring, B_KEY_TYPE_GENERIC, B_KEY_PURPOSE_WEB, cookie, key) == B_OK) {

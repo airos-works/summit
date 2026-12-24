@@ -900,6 +900,10 @@ public:
             VpnChanged(*message);
             return;
         }
+        if (message->what == summit::kKeyStoreAsks) {
+            for (const auto& window : fWindows) window.messenger.SendMessage(message);
+            return;
+        }
         if (message->what == kNetworkLockContinue) {
             fNetworkLockWaived = true;
             SetNetworkPaused({});

@@ -1,3 +1,4 @@
+#include "WatchedKeyStore.h"
 #include "SyncStores.h"
 #include "PasswordStore.h"
 #include "core/BuildTarget.h"
@@ -43,7 +44,7 @@ std::string Bytes(const BMessage& fields, const char* name)
 
 bool ReadPasskeys(std::vector<Passkey>& passkeys, Originals* originals)
 {
-    BKeyStore store;
+    WatchedKeyStore store;
     BKey key;
     uint32 cookie = 0;
     status_t status;
@@ -144,7 +145,7 @@ bool Save(uint32_t groups, const Secrets& expected, const Secrets& after)
             return false;
         }, [](const Login& item) { return PasswordStore::Remove(item.origin, item.user); })) return false;
     if (!(groups & Passkeys)) return true;
-    BKeyStore store;
+    WatchedKeyStore store;
     const char* ring = KeyringName("Summit passkeys");
     if (!after.passkeys.empty()) store.AddKeyring(ring);
     return UpdateRecords(expected.passkeys, after.passkeys, [&](const Passkey& item, const Passkey* old) {
